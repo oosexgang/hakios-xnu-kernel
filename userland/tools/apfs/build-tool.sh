@@ -12,7 +12,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 OUT=${1:-$ROOT/apfs-work/apfs-tool}
 
 SRC=""
-for d in "$ROOT/xnu-src/xnu-8796.121.2/bsd/miscfs/apfs" "$ROOT/xnu/files/bsd/miscfs/apfs"; do
+for d in ${APFS_SRC:-} "$ROOT/../kernel/overlay/bsd/miscfs/apfs" "$ROOT/xnu-src/xnu-8796.121.2/bsd/miscfs/apfs" "$ROOT/xnu/files/bsd/miscfs/apfs"; do
 	[ -f "$d/apfs_lib.c" ] && { SRC=$d; break; }
 done
 [ -n "$SRC" ] || { echo "build-tool.sh: apfs_lib.c is in neither the kernel tree nor xnu/files" >&2; exit 1; }
@@ -33,6 +33,9 @@ if [ -f "$XNUBSD/vfs/vfs_unicode.c" ] && [ -f "$XNUBSD/sys/unicode.h" ]; then
 	mkdir -p "$OBJ/inc/sys" "$OBJ/inc/libkern"
 	cp "$XNUBSD/sys/unicode.h" "$OBJ/inc/sys/unicode.h"
 	printf '#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n' > "$OBJ/inc/libkern/libkern.h"
+	# (xnu-12377's vfs_unicode.c takes OS_FALLTHROUGH from <os/base.h>)
+	mkdir -p "$OBJ/inc/os"
+	printf '#define OS_FALLTHROUGH __attribute__((fallthrough))\n' > "$OBJ/inc/os/base.h"
 	cc -std=c11 -D_DEFAULT_SOURCE -DKERNEL_PRIVATE -O2 -w $TOOL_CFLAGS -I"$OBJ/inc" -I"$XNUBSD/vfs" -c -o "$OBJ/vfs_unicode.o" \
 		"$XNUBSD/vfs/vfs_unicode.c"
 	UNI="-DAPFS_HOST_UNICODE -DKERNEL_PRIVATE -I$OBJ/inc $OBJ/vfs_unicode.o"

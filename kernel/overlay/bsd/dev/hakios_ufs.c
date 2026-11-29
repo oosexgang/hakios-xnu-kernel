@@ -78,6 +78,17 @@ extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);   /* osfmk/arm
 #define UFS_WRITE_FIRST    2042368ULL                  /* darwin's blocks of 4096 */
 #define UFS_DARWIN_FIRST   25374720ULL                 /* its first LBA on the unit, as the GPT has it */
 #define UFS_DARWIN_BLOCKS  5242875ULL
+/*
+ * The data volume of iOS (an APFS container, written by bsd/miscfs/apfs): darwin's blocks from UFS_VAR_FIRST to its
+ * end, given out as /dev/ufs_darwin_var and /dev/rufs_darwin_var with ufs_write=1 -- past var_store's two slots
+ * (blocks 2097152..3145727), from 12 GiB: 8 GiB. Its writes go through this kernel's own driver into that window and
+ * nowhere else (ufshc_set_write_window), or, when that driver is not in, through the loader as /dev/rufs_darwin's do.
+ */
+#define UFS_VAR_FIRST      3145728ULL
+
+/* iokit/Kernel/HakiosMedia.cpp: an IOMedia "disk0" of BYTES */
+extern int hakios_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, int major, int minor);
+#define UFS_VAR_MINOR      BLOCK_MAX_PARTS
 
 struct loader_block_part {
 	char name[36];
@@ -642,11 +653,213 @@ ufs_write_restore(void)
 	lck_mtx_unlock(&ufs_write_mtx);
 }
 
+/* ---- the data volume: darwin from UFS_VAR_FIRST on ---- */
+
+static uint32_t ufs_var_bsize = 4096;            /* what the device is counted in (spec_open sets 512, then back) */
+static bool ufs_var_native;                     /* this kernel's own driver writes the window */
+static uint8_t ufs_var_lun;
+static uint64_t ufs_var_lba;                    /* the window's first block on its unit */
+static uint64_t ufs_var_writes, ufs_var_write_bytes, ufs_var_flushes, ufs_var_reads, ufs_var_read_bytes;
+static uint64_t ufs_var_loader_writes;          /* of the writes, those that went through the loader */
+static LCK_MTX_DECLARE(ufs_var_mtx, &ufs_lck_grp);      /* a block read, patched and written: one at a time */
+
+SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_writes,
+    "writes of the data volume (/dev/ufs_darwin_var)");
+SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_write_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_write_bytes,
+    "bytes written into the data volume");
+SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_reads, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_reads,
+    "reads of the data volume");
+SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_read_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_read_bytes,
+    "bytes read from the data volume");
+SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_flushes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_flushes,
+    "the data volume's flushes of the flash's write cache");
+SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_loader_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_loader_writes,
+    "writes of the data volume that went through the loader (this kernel's own driver not in)");
+
+static bool
+ufs_is_var(dev_t dev)
+{
+	return ufs_ready && ufs_write_part >= 0 && (uint32_t)minor(dev) == UFS_VAR_MINOR;
+}
+
+static uint64_t
+ufs_var_bytes(void)
+{
+	return ufs_part_bytes((uint32_t)ufs_write_part) - UFS_VAR_FIRST * 4096;
+}
+
+/* Whole blocks: through this kernel's own driver when it is in, else through the loader (flushed, read back) */
+static int
+ufs_var_write_blocks(uint64_t offset, const uint8_t *p, uint64_t len)
+{
+	int error = ENXIO;
+
+	if (ufs_var_native && ufs_native_on && ufshc_can_write()) {
+		error = ufshc_write(ufs_var_lun, ufs_var_lba * 4096 + offset, p, len);
+	}
+	if (error == ENXIO) {
+		error = ufs_write((uint32_t)ufs_write_part, UFS_VAR_FIRST * 4096 + offset, p, len);
+		ufs_write_restore();
+		ufs_var_loader_writes++;
+	}
+	if (error == 0) {
+		os_atomic_inc(&ufs_var_writes, relaxed);
+		os_atomic_add(&ufs_var_write_bytes, len, relaxed);
+	}
+	return error;
+}
+
+static int
+ufs_var_flush(void)
+{
+	int error = 0;
+
+	if (ufs_var_native && ufs_native_on && ufshc_can_write()) {
+		error = ufshc_flush(ufs_var_lun);
+	}
+	/* (through the loader every write is flushed and read back before it is answered) */
+	if (error == 0) {
+		os_atomic_inc(&ufs_var_flushes, relaxed);
+	}
+	return error == ENXIO ? 0 : error;
+}
+
+/*
+ * Bytes [offset, offset + len) of the data volume, read into p or written from it. A write of anything but whole
+ * blocks of 4096 (the device may be counted in 512-byte ones) is made whole here: the blocks around it read,
+ * patched, written.
+ */
+static int
+ufs_var_io(bool write, uint64_t offset, uint8_t *p, uint64_t len)
+{
+	uint64_t size = ufs_var_bytes();
+	uint8_t *bounce;
+	int error = 0;
+
+	if (offset > size || len > size - offset) {
+		return EINVAL;
+	}
+	if (!write) {
+		/* (through this kernel's own driver, looking at the request a while rather than sleeping: see hc_complete_spin) */
+		error = ENXIO;
+		if (ufs_var_native && ufs_native_on) {
+			error = ufshc_read_spin(ufs_var_lun, ufs_var_lba * 4096 + offset, p, len, 2000);
+		}
+		if (error == ENXIO) {
+			error = ufs_read((uint32_t)ufs_write_part, UFS_VAR_FIRST * 4096 + offset, p, len);
+		}
+		if (error == 0) {
+			os_atomic_inc(&ufs_var_reads, relaxed);
+			os_atomic_add(&ufs_var_read_bytes, len, relaxed);
+		}
+		return error;
+	}
+	if (offset % 4096 == 0 && len % 4096 == 0) {
+		return ufs_var_write_blocks(offset, p, len);
+	}
+	bounce = kalloc_data(ufs_buffer_size, Z_WAITOK);
+	if (bounce == NULL) {
+		return ENOMEM;
+	}
+	lck_mtx_lock(&ufs_var_mtx);
+	while (len > 0 && error == 0) {
+		uint64_t first = offset & ~4095ULL, skip = offset - first;
+		uint64_t span = (skip + len + 4095) & ~4095ULL, take;
+
+		if (span > ufs_buffer_size) {
+			span = ufs_buffer_size;
+		}
+		take = MIN(span - skip, len);
+		error = ufs_read((uint32_t)ufs_write_part, UFS_VAR_FIRST * 4096 + first, bounce, span);
+		if (error == 0) {
+			memcpy(bounce + skip, p, (size_t)take);
+			error = ufs_var_write_blocks(first, bounce, span);
+		}
+		offset += take;
+		p += take;
+		len -= take;
+	}
+	lck_mtx_unlock(&ufs_var_mtx);
+	kfree_data(bounce, ufs_buffer_size);
+	return error;
+}
+
+static void
+ufs_var_strategy(buf_t bp)
+{
+	uint64_t offset = (uint64_t)buf_blkno(bp) * ufs_var_bsize, len = buf_count(bp), size = ufs_var_bytes();
+	caddr_t mapped;
+	int error;
+
+	if (offset >= size) {
+		buf_seterror(bp, offset == size ? 0 : EINVAL);
+		buf_setresid(bp, buf_count(bp));
+		buf_biodone(bp);
+		return;
+	}
+	len = MIN(len, size - offset);
+	/* cluster I/O hands over pages with no kernel address yet: buf_map() gives them one */
+	if ((error = buf_map(bp, &mapped)) == 0) {
+		error = ufs_var_io(!(buf_flags(bp) & B_READ), offset, (uint8_t *)mapped, len);
+		buf_unmap(bp);
+	}
+	buf_setresid(bp, (uint32_t)(buf_count(bp) - (error ? 0 : len)));
+	if (error) {
+		buf_seterror(bp, error);
+	}
+	buf_biodone(bp);
+}
+
+static int
+ufs_var_ioctl(u_long cmd, caddr_t data)
+{
+	switch (cmd) {
+	case DKIOCGETBLOCKSIZE:
+		*(uint32_t *)data = ufs_var_bsize;
+		return 0;
+	case DKIOCSETBLOCKSIZE:
+		if (*(uint32_t *)data < 512 || *(uint32_t *)data > 4096 ||
+		    (*(uint32_t *)data & (*(uint32_t *)data - 1)) != 0) {
+			return EINVAL;
+		}
+		ufs_var_bsize = *(uint32_t *)data;
+		return 0;
+	case DKIOCGETPHYSICALBLOCKSIZE:
+		*(uint32_t *)data = 4096;
+		return 0;
+	case DKIOCGETBLOCKCOUNT:
+		*(uint64_t *)data = ufs_var_bytes() / ufs_var_bsize;
+		return 0;
+	case DKIOCISWRITABLE:
+		*(uint32_t *)data = 1;
+		return 0;
+	case DKIOCGETMAXBLOCKCOUNTREAD:
+	case DKIOCGETMAXBLOCKCOUNTWRITE:
+		*(uint64_t *)data = ufs_buffer_size / ufs_var_bsize;
+		return 0;
+	case DKIOCSYNCHRONIZE:
+	case DKIOCSYNCHRONIZECACHE:
+		return ufs_var_flush();
+	default:
+		return ENOTTY;
+	}
+}
+
+/* A flush of the data volume for the kernel's own callers (bsd/miscfs/apfs, at a commit) */
+int
+hakios_ufs_var_flush(void)
+{
+	return ufs_ready && ufs_write_part >= 0 ? ufs_var_flush() : ENXIO;
+}
+
 /* ---- the devices ---- */
 
 static int
 ufs_open(dev_t dev, int flags, __unused int devtype, __unused proc_t p)
 {
+	if (ufs_is_var(dev)) {
+		return 0;               /* the data volume: read and written */
+	}
 	if (!ufs_ready || (uint32_t)minor(dev) >= ufs_parts || (ufs_page->part[minor(dev)].flags & BLOCK_PART_UNIT)) {
 		return ENXIO;
 	}
@@ -663,7 +876,7 @@ ufs_copen(dev_t dev, int flags, int devtype, proc_t p)
 	if ((flags & FWRITE) && ufs_write_part >= 0 && (uint32_t)minor(dev) == (uint32_t)ufs_write_part) {
 		flags &= ~FWRITE;
 	}
-	return ufs_open(dev, flags, devtype, p);
+	return ufs_open(dev, flags, devtype, p);        /* (the data volume's is opened for writing there) */
 }
 
 static int
@@ -691,6 +904,10 @@ ufs_strategy(buf_t bp)
 	uint64_t offset, len, size;
 	int error;
 
+	if (ufs_is_var(buf_device(bp))) {
+		ufs_var_strategy(bp);
+		return;
+	}
 	if (!ufs_ready || part >= ufs_parts) {
 		buf_seterror(bp, ENXIO);
 		buf_biodone(bp);
@@ -726,6 +943,9 @@ ufs_ioctl(dev_t dev, u_long cmd, caddr_t data, __unused int fflag, __unused proc
 {
 	uint32_t part = (uint32_t)minor(dev), native;
 
+	if (ufs_is_var(dev)) {
+		return ufs_var_ioctl(cmd, data);
+	}
 	if (!ufs_ready || part >= ufs_parts) {
 		return ENXIO;
 	}
@@ -768,6 +988,9 @@ ufs_psize(dev_t dev)
 {
 	uint32_t part = (uint32_t)minor(dev);
 
+	if (ufs_is_var(dev)) {
+		return (int)ufs_var_bsize;
+	}
 	return ufs_ready && part < ufs_parts ? (int)ufs_bsize[part] : -1;
 }
 
@@ -782,14 +1005,18 @@ static int
 ufs_cread(dev_t dev, struct uio *uio, __unused int ioflag)
 {
 	uint32_t part = (uint32_t)minor(dev);
-	uint64_t size;
+	uint64_t size, base = 0;
 	uint8_t *bounce;
 	int error = 0;
+	bool var = ufs_is_var(dev);
 
-	if (!ufs_ready || part >= ufs_parts) {
+	if (var) {
+		part = (uint32_t)ufs_write_part;
+		base = UFS_VAR_FIRST * 4096;
+	} else if (!ufs_ready || part >= ufs_parts) {
 		return ENXIO;
 	}
-	size = ufs_part_bytes(part);
+	size = var ? ufs_var_bytes() : ufs_part_bytes(part);
 	if (uio_offset(uio) < 0) {
 		return EINVAL;
 	}
@@ -806,7 +1033,7 @@ ufs_cread(dev_t dev, struct uio *uio, __unused int ioflag)
 		if (want > size - at) {
 			want = size - at;
 		}
-		error = ufs_read(part, at, bounce, want);
+		error = ufs_read(part, base + at, bounce, want);
 		if (error == 0) {
 			error = uiomove((caddr_t)bounce, (int)want, uio);
 		}
@@ -827,9 +1054,36 @@ ufs_cwrite(dev_t dev, struct uio *uio, __unused int ioflag)
 	uint64_t nbs;
 	uint8_t *bounce;
 	int error = 0;
+	bool var = ufs_is_var(dev);
 
-	if (!ufs_ready || part >= ufs_parts || ufs_write_part < 0 || part != (uint32_t)ufs_write_part) {
+	if (!var && (!ufs_ready || part >= ufs_parts || ufs_write_part < 0 || part != (uint32_t)ufs_write_part)) {
 		return EROFS;
+	}
+	if (var) {
+		/* the data volume (its formatting, from user space): whole blocks inside it */
+		if (uio_offset(uio) < 0 || (uint64_t)uio_offset(uio) % 4096 != 0 || (uint64_t)uio_resid(uio) % 4096 != 0 ||
+		    (uint64_t)uio_offset(uio) > ufs_var_bytes() || (uint64_t)uio_resid(uio) > ufs_var_bytes() - (uint64_t)uio_offset(uio)) {
+			return EINVAL;
+		}
+		bounce = kalloc_data(ufs_buffer_size, Z_WAITOK);
+		if (bounce == NULL) {
+			return ENOMEM;
+		}
+		while (error == 0 && uio_resid(uio) > 0) {
+			user_ssize_t want = MIN(uio_resid(uio), (user_ssize_t)ufs_buffer_size);
+			off_t at = uio_offset(uio);
+
+			error = uiomove((caddr_t)bounce, (int)want, uio);
+			if (error == 0 && (error = ufs_var_write_blocks((uint64_t)at, bounce, (uint64_t)want)) != 0) {
+				uio_setoffset(uio, at);
+				uio_setresid(uio, uio_resid(uio) + want);
+			}
+		}
+		kfree_data(bounce, ufs_buffer_size);
+		if (error == 0) {
+			error = ufs_var_flush();
+		}
+		return error;
 	}
 	if (ufs_var_busy_pid != proc_selfpid()) {
 		/* one writer of the store at a time, and it says so first (kern.hakios.var_busy) */
@@ -900,9 +1154,13 @@ static const struct cdevsw ufs_cdevsw = {
  * so twenty seconds here is well inside both. Nothing else of the way out has happened yet: the
  * GPU, the DSPs and this kernel's transfer list are still as the run had them.
  */
+extern void apfs_rw_sync_all(void);    /* bsd/miscfs/apfs/apfs_rw.c */
+
 void
 hakios_var_save_on_return(void)
 {
+	/* the data volume on the flash (apfs_rw.c): its last changes committed, while the system is still whole */
+	apfs_rw_sync_all();
 	uint32_t ms = VAR_SAVE_MS;
 	uint64_t waited = 0;
 
@@ -1525,6 +1783,14 @@ hakios_ufs_init(void)
 		made++;
 	}
 	ufs_ready = true;
+	/* darwin, iOS's whole storage, as IOKit's disk0 (iokit/Kernel/HakiosMedia.cpp: MobileGestalt's disk capacity) */
+	for (uint32_t i = 0; i < ufs_parts; i++) {
+		if (!(ufs_page->part[i].flags & BLOCK_PART_UNIT) && strncmp((const char *)ufs_page->part[i].name, "darwin", 7) == 0) {
+			(void)hakios_media_publish("disk0", ufs_page->part[i].blocks * ufs_page->part[i].block_size,
+			    ufs_page->part[i].block_size, ufs_bmajor, (int)i);
+			break;
+		}
+	}
 	printf("ufs: %u partitions of the phone's storage as /dev/ufs_NAME and /dev/rufs_NAME, read only, "
 	    "through the loader's page at %llx and its %u KB buffer\n", made, pa, ufs_buffer_size >> 10);
 
@@ -1632,6 +1898,30 @@ hakios_ufs_init(void)
 		} else {
 			printf("ufs: this kernel's own UFS driver is not used: through the loader\n");
 		}
+	}
+
+	/*
+	 * The data volume, with ufs_write=1: /dev/ufs_darwin_var and /dev/rufs_darwin_var, darwin from UFS_VAR_FIRST
+	 * on. Its writes through this kernel's own driver into that window alone (ufs_var_native=0: through the
+	 * loader), when the driver is in and knows darwin's unit.
+	 */
+	if (ufs_write_part >= 0) {
+		uint32_t native = 1;
+
+		(void)devfs_make_node(makedev(ufs_bmajor, UFS_VAR_MINOR), DEVFS_BLOCK, UID_ROOT, GID_OPERATOR, 0640, "ufs_darwin_var");
+		(void)devfs_make_node(makedev(ufs_cmajor, UFS_VAR_MINOR), DEVFS_CHAR, UID_ROOT, GID_OPERATOR, 0640, "rufs_darwin_var");
+		PE_parse_boot_argn("ufs_var_native", &native, sizeof(native));
+		if (native != 0 && ufs_native_on && ufs_lun[ufs_write_part] != 0xff && ufs_lun_offset[ufs_write_part] % 4096 == 0) {
+			uint64_t first = ufs_lun_offset[ufs_write_part] / 4096;
+
+			ufs_var_lun = ufs_lun[ufs_write_part];
+			ufs_var_lba = first + UFS_VAR_FIRST;
+			ufs_var_native = ufshc_set_write_window(ufs_var_lun, ufs_var_lba,
+			    first + ufs_page->part[ufs_write_part].blocks) == 0;
+		}
+		printf("ufs: /dev/ufs_darwin_var: the data volume, darwin's blocks %llu..%llu (%llu MB), written %s\n",
+		    UFS_VAR_FIRST, (uint64_t)ufs_page->part[ufs_write_part].blocks - 1, ufs_var_bytes() >> 20,
+		    ufs_var_native ? "by this kernel's own driver, into that window only" : "through the loader");
 	}
 
 	if (PE_parse_boot_argn("ufs_bench", &check, sizeof(check)) && check != 0) {

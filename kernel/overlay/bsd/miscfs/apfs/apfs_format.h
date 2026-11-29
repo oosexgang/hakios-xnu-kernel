@@ -184,6 +184,152 @@ struct apfs_checkpoint_map_phys {
 };
 
 /*
+ * The space manager (Apple File System Reference, "Space Manager"), which the read path never needed and the
+ * write path lives by: an ephemeral object found through the checkpoint map. The container's blocks are counted
+ * in chunks of sm_blocks_per_chunk blocks, each with a bitmap block (a set bit: the block is in use); the chunks are
+ * described sm_chunks_per_cib at a time by chunk-info blocks, whose addresses are an array in the space manager
+ * itself, at sm_dev[].sm_addr_offset (with more than a block's worth of them, by cib-address blocks there instead).
+ * The bitmaps, chunk-info blocks and the free queues' nodes live in the internal pool, sm_ip_block_count blocks at
+ * sm_ip_base, which has a bitmap of its own (sm_ip_bm_base, a ring of copies). A block freed is not free at once:
+ * it goes into a free queue -- a B-tree keyed (xid, paddr) -- until no checkpoint older than the freeing one can
+ * want it.
+ */
+struct apfs_spaceman_device {
+	uint64_t sm_block_count;
+	uint64_t sm_chunk_count;
+	uint32_t sm_cib_count;
+	uint32_t sm_cab_count;
+	uint64_t sm_free_count;
+	uint32_t sm_addr_offset;        /* from the space manager's start: its cib (or cab) addresses */
+	uint32_t sm_reserved;
+	uint64_t sm_reserved2;
+} __attribute__((packed));
+
+#define APFS_SD_MAIN  0
+#define APFS_SD_TIER2 1
+#define APFS_SD_COUNT 2
+
+struct apfs_spaceman_free_queue {
+	uint64_t   sfq_count;
+	apfs_oid_t sfq_tree_oid;        /* physical (APFS_OBJECT_TYPE_BTREE, subtype SPACEMAN_FREE_QUEUE) */
+	apfs_xid_t sfq_oldest_xid;
+	uint16_t   sfq_tree_node_limit;
+	uint16_t   sfq_pad16;
+	uint32_t   sfq_pad32;
+	uint64_t   sfq_reserved;
+} __attribute__((packed));
+
+#define APFS_SFQ_IP    0
+#define APFS_SFQ_MAIN  1
+#define APFS_SFQ_TIER2 2
+#define APFS_SFQ_COUNT 3
+
+struct apfs_spaceman_allocation_zone_boundaries {
+	uint64_t saz_zone_start;
+	uint64_t saz_zone_end;
+} __attribute__((packed));
+
+#define APFS_SM_ALLOCZONE_NUM_PREVIOUS_BOUNDARIES 7
+#define APFS_SM_DATAZONE_ALLOCZONE_COUNT          8
+
+struct apfs_spaceman_allocation_zone_info_phys {
+	struct apfs_spaceman_allocation_zone_boundaries saz_current_boundaries;
+	struct apfs_spaceman_allocation_zone_boundaries saz_previous_boundaries[APFS_SM_ALLOCZONE_NUM_PREVIOUS_BOUNDARIES];
+	uint16_t saz_zone_id;
+	uint16_t saz_previous_boundary_index;
+	uint32_t saz_reserved;
+} __attribute__((packed));
+
+struct apfs_spaceman_datazone_info_phys {
+	struct apfs_spaceman_allocation_zone_info_phys sdz_allocation_zones[APFS_SD_COUNT][APFS_SM_DATAZONE_ALLOCZONE_COUNT];
+} __attribute__((packed));
+
+#define APFS_SPACEMAN_IP_BM_TX_MULTIPLIER   16
+#define APFS_SPACEMAN_IP_BM_INDEX_INVALID   0xffff
+#define APFS_SPACEMAN_IP_BM_BLOCK_COUNT_MAX 0xfffe
+#define APFS_SM_FLAG_VERSIONED              0x00000001
+
+struct apfs_spaceman_phys {
+	struct apfs_obj_phys sm_o;
+	uint32_t     sm_block_size;
+	uint32_t     sm_blocks_per_chunk;
+	uint32_t     sm_chunks_per_cib;
+	uint32_t     sm_cibs_per_cab;
+	struct apfs_spaceman_device sm_dev[APFS_SD_COUNT];
+	uint32_t     sm_flags;
+	uint32_t     sm_ip_bm_tx_multiplier;
+	uint64_t     sm_ip_block_count;
+	uint32_t     sm_ip_bm_size_in_blocks;
+	uint32_t     sm_ip_bm_block_count;
+	apfs_paddr_t sm_ip_bm_base;
+	apfs_paddr_t sm_ip_base;
+	uint64_t     sm_fs_reserve_block_count;
+	uint64_t     sm_fs_reserve_alloc_count;
+	struct apfs_spaceman_free_queue sm_fq[APFS_SFQ_COUNT];
+	uint16_t     sm_ip_bm_free_head;
+	uint16_t     sm_ip_bm_free_tail;
+	uint32_t     sm_ip_bm_xid_offset;      /* from the start: sm_ip_bm_size_in_blocks xids, one per bitmap copy in use */
+	uint32_t     sm_ip_bitmap_offset;      /* ...: sm_ip_bm_size_in_blocks uint16_t, which copy each bitmap block is */
+	uint32_t     sm_ip_bm_free_next_offset; /* ...: sm_ip_bm_block_count uint16_t, the free copies' ring */
+	uint32_t     sm_version;
+	uint32_t     sm_struct_size;
+	struct apfs_spaceman_datazone_info_phys sm_datazone;
+} __attribute__((packed));
+
+/* A chunk: where it starts, how many blocks, how many free, its bitmap block (0: all free, no bitmap yet) */
+struct apfs_chunk_info {
+	apfs_xid_t   ci_xid;
+	apfs_paddr_t ci_addr;
+	uint32_t     ci_block_count;
+	uint32_t     ci_free_count;
+	apfs_paddr_t ci_bitmap_addr;
+} __attribute__((packed));
+
+struct apfs_chunk_info_block {
+	struct apfs_obj_phys   cib_o;
+	uint32_t               cib_index;
+	uint32_t               cib_chunk_info_count;
+	struct apfs_chunk_info cib_chunk_info[];
+} __attribute__((packed));
+
+struct apfs_cib_addr_block {
+	struct apfs_obj_phys cab_o;
+	uint32_t             cab_index;
+	uint32_t             cab_cib_count;
+	apfs_paddr_t         cab_cib_addr[];
+} __attribute__((packed));
+
+/* A free queue's key; its value, a block count (uint64_t), is left out for a single block (a "ghost" record) */
+struct apfs_spaceman_free_queue_key {
+	apfs_xid_t   sfqk_xid;
+	apfs_paddr_t sfqk_paddr;
+} __attribute__((packed));
+
+#define APFS_OBJECT_TYPE_SPACEMAN_CAB       0x00000006
+#define APFS_OBJECT_TYPE_SPACEMAN_CIB       0x00000007
+#define APFS_OBJECT_TYPE_SPACEMAN_FREE_QUEUE 0x00000009
+#define APFS_OBJECT_TYPE_NX_REAP_LIST       0x00000012
+
+/* The reaper: what is being torn down a piece at a time (a deleted volume, a snapshot); nothing, for us */
+struct apfs_nx_reaper_phys {
+	struct apfs_obj_phys nr_o;
+	uint64_t   nr_next_reap_id;
+	uint64_t   nr_completed_id;
+	apfs_oid_t nr_head;
+	apfs_oid_t nr_tail;
+	uint32_t   nr_flags;
+	uint32_t   nr_rlcount;
+	uint32_t   nr_type;
+	uint32_t   nr_size;
+	apfs_oid_t nr_fs_oid;
+	apfs_oid_t nr_oid;
+	apfs_xid_t nr_xid;
+	uint32_t   nr_nrle_flags;
+	uint32_t   nr_state_buffer_size;
+	uint8_t    nr_state_buffer[];
+} __attribute__((packed));
+
+/*
  * Object maps
  *
  * A virtual object identifier means nothing by itself: it has to be looked up in an
@@ -702,6 +848,8 @@ struct apfs_x_field {
 #define APFS_XF_DATA_DEPENDENT    0x0001
 #define APFS_XF_DO_NOT_COPY       0x0002
 #define APFS_XF_CHILDREN_INHERIT  0x0008
+#define APFS_XF_USER_FIELD        0x0010
+#define APFS_XF_SYSTEM_FIELD      0x0020
 
 /* file mode bits, as APFS stores them */
 #define APFS_S_IFMT   0170000
