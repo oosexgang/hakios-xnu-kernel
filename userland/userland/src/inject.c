@@ -31,6 +31,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
@@ -53,6 +54,7 @@
 
 extern const void *_dyld_get_shared_cache_range(size_t *length);
 
+#include "coremotion_fix.h"
 #define CACHE_BASE 0x180000000UL                /* where the cache was built to be, before the slide */
 #define HAKIOS_GL "/redwood/lib/libhakios-gl.dylib"
 
@@ -787,6 +789,11 @@ number(int value)
 struct service {
 	CFMutableDictionaryRef properties;
 	volatile bool opened;
+	volatile int report_interval;   /* "ReportInterval" as a client last set it (us); 0: nobody wants events */
+	volatile int asked;             /* how many times a client has set it: a new one wants the current state */
+	IOHIDEventRef last;             /* the last event sent (the orientation's, the light's, the proximity's), for copyEvent */
+	volatile int detection_mode;    /* the proximity sensor's "DetectionMode" (0 off; 1..5 on), -1 before any */
+	volatile int modes;             /* how many times it was set */
 };
 
 /* The properties of a service of ours; the event server asks for them one at a time. */
@@ -834,6 +841,20 @@ service_set_property(__unused void *target, void *refcon, __unused IOHIDServiceC
 	    CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue(value)) {
 		((struct service *)refcon)->opened = true;
 	}
+	if (key != NULL && value != NULL && CFEqual(key, CFSTR("DetectionMode")) && CFGetTypeID(value) == CFNumberGetTypeID()) {
+		int mode = 0;
+
+		CFNumberGetValue(value, kCFNumberIntType, &mode);
+		((struct service *)refcon)->detection_mode = mode;
+		((struct service *)refcon)->modes++;
+	}
+	if (key != NULL && value != NULL && CFEqual(key, CFSTR("ReportInterval")) && CFGetTypeID(value) == CFNumberGetTypeID()) {
+		int interval = 0;
+
+		CFNumberGetValue(value, kCFNumberIntType, &interval);
+		((struct service *)refcon)->report_interval = interval;
+		((struct service *)refcon)->asked++;
+	}
 	if (key != NULL && value != NULL && CFEqual(key, CFSTR("TouchDetectionMode")) && CFGetTypeID(value) == CFNumberGetTypeID()) {
 		int mode = 0;
 
@@ -865,9 +886,19 @@ service_notification(__unused void *target, __unused void *refcon, __unused IOHI
 {
 }
 
+/* The last event of a service of ours that keeps one (the orientation's: a client that starts asks for it). */
+static IOHIDEventRef
+service_copy_event(__unused void *target, void *refcon, __unused IOHIDServiceClientRef service, __unused uint32_t type,
+    __unused IOHIDEventRef matching, __unused uint32_t options)
+{
+	IOHIDEventRef last = ((struct service *)refcon)->last;
+
+	return last != NULL ? (IOHIDEventRef)CFRetain(last) : NULL;
+}
+
 static const struct virtual_service_callbacks service_callbacks = {
 	.version = 2, .notification = service_notification, .setProperty = service_set_property,
-	.copyProperty = service_copy_property,
+	.copyProperty = service_copy_property, .copyEvent = service_copy_event,
 };
 
 /*
@@ -882,7 +913,8 @@ static const struct virtual_service_callbacks service_callbacks = {
  * the service is made again until the server has opened it.
  */
 static IOHIDServiceClientRef
-make_service(IOHIDEventSystemClientRef client, const char *product, int page, int usage, bool display)
+make_service_ours(IOHIDEventSystemClientRef client, const char *product, int page, int usage, bool display, CFDictionaryRef extra,
+    struct service **ours)
 {
 	struct service *made = calloc(1, sizeof(*made));
 	IOHIDServiceClientRef service = NULL;
@@ -911,6 +943,18 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 	if (display) {
 		CFDictionarySetValue(properties, CFSTR("DisplayIntegrated"), kCFBooleanTrue);
 	}
+	if (extra != NULL) {
+		CFIndex n = CFDictionaryGetCount(extra);
+		const void **keys = calloc((size_t)n, sizeof(void *)), **values = calloc((size_t)n, sizeof(void *));
+
+		CFDictionaryGetKeysAndValues(extra, keys, values);
+		for (CFIndex i = 0; i < n; i++) {
+			CFDictionarySetValue(properties, keys[i], values[i]);
+		}
+		free(keys);
+		free(values);
+	}
+	made->detection_mode = -1;
 	/* the dictionary stays: it is what service_copy_property() answers from */
 	made->properties = properties;
 	for (int attempt = 1; attempt <= 20; attempt++) {
@@ -930,7 +974,470 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 		CFRelease(service);
 		service = NULL;
 	}
+	if (ours != NULL) {
+		*ours = made;
+	}
 	return service;
+}
+
+static IOHIDServiceClientRef
+make_service(IOHIDEventSystemClientRef client, const char *product, int page, int usage, bool display)
+{
+	return make_service_ours(client, product, page, usage, display, NULL, NULL);
+}
+
+/* ---- backboardd: the motion sensors, and the device's orientation from them ------------------------- */
+
+/*
+ * The kernel has the phone's accelerometer, gyroscope and magnetometer from its sensor hub (bsd/dev/hakios_ssc.c,
+ * boot-arg sensors=1): their latest samples in sysctl kern.hakios.motion, in Android's frame and units, as float
+ * bits (sys/hakios_motion.h). They become HID services of ours here, where an iPhone's sensor processor has them:
+ *   - the device's orientation, {0x20, 0x8a} built in, which locationd's CLOrientationNotifier opens (an iPhone 11's
+ *     comes from its sensor processor) and from which CoreMotion gives backboardd the orientation the interface
+ *     turns with: event 10 (device orientation) with usage 0x64 + n (1 portrait, 2 upside down, 3 landscape left,
+ *     4 landscape right, 5 face up, 6 face down), and under it a vendor event {0xff15, 2} holding the time as 8
+ *     bytes, which locationd takes as the sample's time (without it every event is "stale" to it);
+ *   - the raw sensors, {0xff00, 3} accelerometer (event 13, g), {0xff00, 9} gyroscope (20, rad/s), {0xff00, 0xa}
+ *     magnetometer (21, microtesla), each only while a client has asked for reports ("ReportInterval").
+ * Apple's frame is Android's (x right, y up the screen, z out of it); its acceleration is the opposite of
+ * Android's and in g: flat on its back an iPhone reads z = -1 where Android reads +9.8.
+ */
+struct hakios_motion_sample {
+	uint64_t time, hub_time;
+	uint32_t v[3];
+	int32_t accuracy;
+	uint32_t count;
+};
+#define MOTION_SENSORS                  7       /* accelerometer, gyroscope, magnetometer, light, proximity, steps, pick-up */
+struct hakios_motion {
+	uint32_t version, streaming, found, rate[MOTION_SENSORS];
+	struct hakios_motion_sample sample[MOTION_SENSORS];
+};
+/* every sample of the last MOTION_RING of each (kern.hakios.motion_ring): each is sent, at its own time */
+#define MOTION_RING                     32
+struct hakios_motion_ring {
+	uint32_t version, count[MOTION_SENSORS];
+	struct {
+		uint64_t time;
+		uint32_t v[3];
+		int32_t accuracy;
+	} sample[MOTION_SENSORS][MOTION_RING];
+};
+
+extern IOHIDEventRef IOHIDEventCreateDeviceOrientationEventWithUsage(CFAllocatorRef allocator, uint64_t time, uint32_t usage,
+    uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateVendorDefinedEvent(CFAllocatorRef allocator, uint64_t time, uint32_t page, uint32_t usage,
+    uint32_t version, const uint8_t *data, CFIndex length, uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateAccelerometerEvent(CFAllocatorRef allocator, uint64_t time, double x, double y, double z,
+    uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateGyroEvent(CFAllocatorRef allocator, uint64_t time, double x, double y, double z,
+    uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateCompassEvent(CFAllocatorRef allocator, uint64_t time, double x, double y, double z,
+    uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateAmbientLightSensorEvent(CFAllocatorRef allocator, uint64_t time, uint32_t level, uint32_t options);
+extern IOHIDEventRef IOHIDEventCreateProximtyEvent(CFAllocatorRef allocator, uint64_t time, uint32_t mask, uint32_t options);   /* (sic) */
+
+#define HID_PAGE_SENSOR                 0x20
+#define HID_USAGE_DEVICE_ORIENTATION    0x8a
+#define HID_PAGE_APPLE_MOTION           0xff00
+#define HID_USAGE_ACCELEROMETER         0x03
+#define HID_USAGE_GYROSCOPE             0x09
+#define HID_USAGE_COMPASS               0x0a
+#define HID_USAGE_ALS                   0x04
+#define HID_USAGE_PROXIMITY             0x08
+#define HID_PAGE_APPLE_SPU              0xff0c
+#define HID_USAGE_WAKE_GESTURE          0x03
+#define PROXIMITY_NEAR                  0x440   /* an object at the top of the display: the receiver's bit (0x40, what an active
+						   detection takes: a call) and the crude one (0x400, what a passive one takes: a pocket) */
+#define ORIENTATION_USAGE_BASE          0x64
+#define STANDARD_GRAVITY                9.80665
+
+static struct {
+	IOHIDServiceClientRef orientation, sensor[3], light, proximity, wake;
+	struct service *orientation_ours, *sensor_ours[3], *light_ours, *proximity_ours, *wake_ours;
+	uint32_t pickup_seen;           /* the kernel's pick-up count last taken */
+	int woke;                       /* a raise was said (Detected) and not yet put down (Dismissed) */
+	uint32_t flat_ticks;            /* how long the phone has lain flat since */
+	uint32_t light_seen, proximity_seen;    /* the kernel's counts last taken */
+	int near;                       /* the proximity last sent: 1 near, 0 far, -1 none yet */
+	int modes_seen;                 /* the proximity service's "modes" when it was last answered */
+	uint32_t lux;                   /* the last light, in lux */
+	uint32_t seen[3];               /* the kernel's counts last sent */
+	int current;                    /* the orientation said last (1..6; 0: none yet) */
+	int asked_seen;                 /* the orientation service's "asked" when it was last answered */
+	int forced;                     /* boot-arg motion_force=N (1..6): that orientation, whatever the sensors say (a test) */
+	int intervals[4];               /* the services' ReportInterval when last said (orientation, then the sensors) */
+	uint32_t changes, sent[3], ticks;
+	int wanted;                     /* what kern.hakios.sensors_wanted was last set to (-1: not yet) */
+} motion = { .wanted = -1, .near = -1 };
+
+static float
+float_of(uint32_t bits)
+{
+	float f;
+
+	memcpy(&f, &bits, sizeof(f));
+	return f;
+}
+
+/*
+ * The orientation from the acceleration (Apple's, in g): the axis gravity is most along, held until another is
+ * clearly more so -- so that a phone tilted half way does not flap between two.
+ */
+static int
+orientation_of(double x, double y, double z, int was)
+{
+	double ax = fabs(x), ay = fabs(y), az = fabs(z);
+
+	if (az > 0.85) {
+		return z < 0 ? 5 : 6;
+	}
+	if (ay > 0.55 && ay > 1.3 * ax) {
+		return y < 0 ? 1 : 2;
+	}
+	if (ax > 0.55 && ax > 1.3 * ay) {
+		return x < 0 ? 3 : 4;
+	}
+	return was;
+}
+
+static void
+send_orientation(int orientation)
+{
+	uint64_t now = mach_absolute_time();
+	IOHIDEventRef event = IOHIDEventCreateDeviceOrientationEventWithUsage(NULL, now, ORIENTATION_USAGE_BASE + (uint32_t)orientation, 0);
+	IOHIDEventRef stamp = IOHIDEventCreateVendorDefinedEvent(NULL, now, 0xff15, 2, 0, (const uint8_t *)&now, sizeof(now), 0);
+
+	if (event == NULL) {
+		return;
+	}
+	if (stamp != NULL) {
+		IOHIDEventAppendEvent(event, stamp, 0);
+		CFRelease(stamp);
+	}
+	IOHIDVirtualServiceClientDispatchEvent(motion.orientation, event);
+	if (motion.orientation_ours->last != NULL) {
+		CFRelease(motion.orientation_ours->last);
+	}
+	motion.orientation_ours->last = event;
+}
+
+/* A service's last event, kept for copyEvent (and given back by the one before it). */
+static void
+keep_last(struct service *ours, IOHIDEventRef event)
+{
+	if (ours->last != NULL) {
+		CFRelease(ours->last);
+	}
+	ours->last = event;
+}
+
+/* The light: each new reading, and again once a second while a client asks for reports. */
+static void
+motion_light(const struct hakios_motion_ring *r)
+{
+	uint32_t count = r->count[3];
+	IOHIDEventRef event;
+
+	if (motion.light == NULL || (count == motion.light_seen && (motion.ticks % 50 != 0 || motion.light_ours->report_interval <= 0))) {
+		return;
+	}
+	if (count != motion.light_seen) {
+		float lux = float_of(r->sample[3][(count - 1) % MOTION_RING].v[0]);
+
+		motion.light_seen = count;
+		motion.lux = lux < 0 ? 0 : (uint32_t)(lux + 0.5f);
+		if (count <= 3) {
+			say("hakios: motion: light %u lux\n", motion.lux);
+		}
+	}
+	if (count == 0) {
+		return;
+	}
+	event = IOHIDEventCreateAmbientLightSensorEvent(NULL, mach_absolute_time(), motion.lux, 0);
+	if (event != NULL) {
+		IOHIDVirtualServiceClientDispatchEvent(motion.light, event);
+		keep_last(motion.light_ours, event);
+	}
+}
+
+/* The proximity: near or far when it changes, and when a client switches detection (it wants the state at once). */
+static void
+motion_proximity(const struct hakios_motion_ring *r)
+{
+	uint32_t count = r->count[4];
+	int near = motion.near, modes = motion.proximity_ours != NULL ? motion.proximity_ours->modes : 0;
+	IOHIDEventRef event;
+
+	if (motion.proximity == NULL) {
+		return;
+	}
+	if (modes != motion.modes_seen) {
+		motion.modes_seen = modes;
+		say("hakios: motion: a client sets the proximity's detection mode to %d\n", motion.proximity_ours->detection_mode);
+		if (motion.proximity_ours->detection_mode <= 0) {
+			return;
+		}
+		near = near < 0 ? 0 : near;
+		motion.near = -2;               /* (sent again below, whatever it was) */
+	}
+	if (count != motion.proximity_seen) {
+		motion.proximity_seen = count;
+		near = r->sample[4][(count - 1) % MOTION_RING].v[0] != 0;
+	}
+	if (near < 0 || near == motion.near || motion.proximity_ours->detection_mode <= 0) {
+		return;
+	}
+	if (motion.changes++ < 80) {
+		say("hakios: motion: the proximity sensor: %s\n", near ? "near" : "far");
+	}
+	motion.near = near;
+	event = IOHIDEventCreateProximtyEvent(NULL, mach_absolute_time(), near ? PROXIMITY_NEAR : 0, 0);
+	if (event != NULL) {
+		IOHIDVirtualServiceClientDispatchEvent(motion.proximity, event);
+		keep_last(motion.proximity_ours, event);
+	}
+}
+
+/*
+ * Raise to Wake. An iPhone's sensor processor tells it: CoreMotion inside SpringBoard (CLGestureService, the wake gesture
+ * manager SBLiftToWakeController listens to) reads vendor events of the processor's service {0xff0c, 3}, each a packet
+ * of type 6, 26 bytes: 6, the notification (1 detected, 2 dismissed), the start pose, the view pose (1 nominal), the
+ * mode (1 normal), the host awake, the orientation (1 portrait .. 4 landscape right), three bytes of configuration,
+ * two times in microseconds. Here the phone's sensor hub has the gesture (its pick-up detector, the kernel's sample
+ * 6): when it fires, "detected" -- SpringBoard lights the screen and shows the lock screen -- and when the phone has
+ * lain flat again for a second after it, "dismissed" -- SpringBoard puts the screen out again if nobody touched it.
+ */
+static void
+send_wake(int notification)
+{
+	static mach_timebase_info_data_t base;
+	uint8_t packet[26] = { 6, (uint8_t)notification, 0, 1, 1, 1, 1 };
+	uint64_t now = mach_absolute_time(), us;
+	IOHIDEventRef event;
+
+	if (base.denom == 0) {
+		mach_timebase_info(&base);
+	}
+	us = now * base.numer / base.denom / 1000;
+
+	if (motion.wake == NULL) {
+		return;
+	}
+	packet[6] = motion.current >= 1 && motion.current <= 4 ? (uint8_t)motion.current : 1;
+	memcpy(packet + 10, &us, 8);
+	memcpy(packet + 18, &us, 8);
+	event = IOHIDEventCreateVendorDefinedEvent(NULL, now, HID_PAGE_APPLE_SPU, HID_USAGE_WAKE_GESTURE, 0, packet, sizeof(packet), 0);
+	if (event != NULL) {
+		IOHIDVirtualServiceClientDispatchEvent(motion.wake, event);
+		CFRelease(event);
+	}
+	if (motion.changes++ < 80) {
+		say("hakios: motion: raise to wake: %s\n", notification == 1 ? "detected" : "dismissed");
+	}
+}
+
+static void
+motion_wake(const struct hakios_motion_ring *r)
+{
+	uint32_t count = r->count[6];
+
+	if (count != motion.pickup_seen) {
+		bool first = motion.pickup_seen == 0 && motion.ticks < 5;
+
+		motion.pickup_seen = count;
+		if (!first && motion.current != 6) {
+			/* (not face down: a lift, not the phone turned over on the table) */
+			motion.woke = 1;
+			motion.flat_ticks = 0;
+			send_wake(1);
+		}
+		return;
+	}
+	if (motion.woke) {
+		motion.flat_ticks = motion.current == 5 || motion.current == 6 ? motion.flat_ticks + 1 : 0;
+		if (motion.flat_ticks >= 50) {
+			motion.woke = 0;
+			send_wake(2);
+		}
+	}
+}
+
+/* 50 times a second: every sample the kernel has had since, to whoever asked for it; the orientation when it changes. */
+static void
+motion_tick(void)
+{
+	static const char *const names[] = { "portrait", "upside down", "landscape left", "landscape right", "face up", "face down" };
+	static struct hakios_motion_ring r;
+	size_t size = sizeof(r);
+	double a[3] = { 0, 0, 0 };
+	bool have_accel = false;
+	int now;
+
+	if (sysctlbyname("kern.hakios.motion_ring", &r, &size, NULL, 0) != 0 || size != sizeof(r) || r.version != 3) {
+		return;
+	}
+	for (int i = 0; i < 4; i++) {
+		struct service *ours = i == 0 ? motion.orientation_ours : motion.sensor_ours[i - 1];
+
+		if (ours != NULL && ours->report_interval != motion.intervals[i]) {
+			motion.intervals[i] = ours->report_interval;
+			say("hakios: motion: a client sets the %s's report interval to %d\n", i == 0 ? "orientation" : i == 1 ? "accelerometer" :
+			    i == 2 ? "gyroscope" : "compass", ours->report_interval);
+		}
+	}
+	{
+		/*
+		 * What the kernel streams: the accelerometer always (the orientation), the light sensor always (the
+		 * brightness), the step counter and the pick-up gesture always (counted all day, as an iPhone's sensor
+		 * processor counts them), the gyroscope and the magnetometer while a client of theirs has asked for reports.
+		 */
+		int want = 1 << 0 | 1 << 3 | 1 << 5 | 1 << 6;
+
+		for (int s = 1; s < 3; s++) {
+			if (motion.sensor_ours[s] != NULL && motion.sensor_ours[s]->report_interval > 0) {
+				want |= 1 << s;
+			}
+		}
+		if (motion.proximity_ours != NULL && motion.proximity_ours->detection_mode > 0) {
+			want |= 1 << 4;         /* (the proximity sensor's light is on only while somebody detects) */
+		}
+		if (want != motion.wanted && sysctlbyname("kern.hakios.sensors_wanted", NULL, NULL, &want, sizeof(want)) == 0) {
+			motion.wanted = want;
+		}
+	}
+	motion.ticks++;
+	for (int s = 0; s < 3; s++) {
+		uint32_t count = r.count[s];
+
+		if (count - motion.seen[s] > MOTION_RING) {
+			motion.seen[s] = count - MOTION_RING;
+		}
+		for (uint32_t c = motion.seen[s] + 1; c <= count && count != motion.seen[s]; c++) {
+			const uint32_t *v = r.sample[s][(c - 1) % MOTION_RING].v;
+			uint64_t time = r.sample[s][(c - 1) % MOTION_RING].time;
+			double x = float_of(v[0]), y = float_of(v[1]), z = float_of(v[2]);
+			IOHIDEventRef event;
+
+			if (s == 0) {
+				x = -x / STANDARD_GRAVITY;
+				y = -y / STANDARD_GRAVITY;
+				z = -z / STANDARD_GRAVITY;
+				a[0] = x;
+				a[1] = y;
+				a[2] = z;
+				have_accel = true;
+			}
+			if (motion.sensor[s] == NULL || motion.sensor_ours[s]->report_interval <= 0) {
+				continue;
+			}
+			event = s == 0 ? IOHIDEventCreateAccelerometerEvent(NULL, time, x, y, z, 0) :
+			    s == 1 ? IOHIDEventCreateGyroEvent(NULL, time, x, y, z, 0) : IOHIDEventCreateCompassEvent(NULL, time, x, y, z, 0);
+			if (event != NULL) {
+				IOHIDVirtualServiceClientDispatchEvent(motion.sensor[s], event);
+				CFRelease(event);
+				if (motion.sent[s]++ == 0) {
+					say("hakios: motion: the first %s event to a client (every %d us)\n", s == 0 ? "accelerometer" : s == 1 ?
+					    "gyroscope" : "compass", motion.sensor_ours[s]->report_interval);
+				}
+			}
+		}
+		motion.seen[s] = count;
+	}
+	motion_light(&r);
+	motion_proximity(&r);
+	motion_wake(&r);
+	if (motion.orientation == NULL || (!have_accel && motion.forced == 0 && motion.ticks % 50 != 0)) {
+		return;
+	}
+	now = motion.forced != 0 ? motion.forced : have_accel ? orientation_of(a[0], a[1], a[2], motion.current) : motion.current;
+	/*
+	 * Sent when it changes, and again once a second: a client that comes later -- CoreMotion inside this very program,
+	 * whose orientation code asks an iPhone's sensor processor for the last orientation ("No reply for
+	 * LastOrientation" here, where there is none) and otherwise waits for the next event -- has it within a second,
+	 * as it would have had the processor's answer.
+	 */
+	if (now != 0 && (now != motion.current || motion.orientation_ours->asked != motion.asked_seen || motion.ticks % 50 == 0)) {
+		if (now != motion.current && motion.changes++ < 40) {
+			say("hakios: motion: the device is %s (acceleration %.2f %.2f %.2f g)\n", names[now - 1], a[0], a[1], a[2]);
+		}
+		motion.current = now;
+		motion.asked_seen = motion.orientation_ours->asked;
+		send_orientation(now);
+	}
+}
+
+/* The services, when the kernel has the sensors (the sysctl is there with sensors=1, and answers in any case). */
+static void
+motion_start(IOHIDEventSystemClientRef client)
+{
+	static const char *const products[] = { "Redwood accelerometer", "Redwood gyroscope", "Redwood compass" };
+	static const int usages[] = { HID_USAGE_ACCELEROMETER, HID_USAGE_GYROSCOPE, HID_USAGE_COMPASS };
+	char arguments[1024] = "";
+	size_t size = sizeof(arguments) - 1;
+	dispatch_source_t timer;
+
+	if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) != 0 || strstr(arguments, "sensors=1") == NULL) {
+		return;
+	}
+	if (strstr(arguments, "motion_force=") != NULL) {
+		motion.forced = atoi(strstr(arguments, "motion_force=") + strlen("motion_force="));
+		motion.forced = motion.forced >= 1 && motion.forced <= 6 ? motion.forced : 0;
+	}
+	for (int s = 0; s < 3; s++) {
+		motion.sensor[s] = make_service_ours(client, products[s], HID_PAGE_APPLE_MOTION, usages[s], false, NULL, &motion.sensor_ours[s]);
+	}
+	/*
+	 * The orientation after the sensors it is worked out from, and before the light and proximity sensors. CoreMotion's
+	 * CLOrientationNotifier (in SpringBoard, backboardd and locationd alike) starts when a client wants the orientation --
+	 * backboardd's own as soon as the orientation service shows, SpringBoard's pocket detection as soon as the proximity
+	 * sensor does -- and finding then either no orientation service or no accelerometer, takes the sensor processor for
+	 * the one that works the orientation out and sends it its configuration through a driver interface ours have not: a
+	 * NULL called (CLOrientationNotifier::sendConfiguration), the three processes dead at once, in about one boot of two
+	 * (27.11: hometl1, hometl2 with the orientation first; fixA1 with it last). An iPhone's all come at once.
+	 */
+	motion.orientation = make_service_ours(client, "Redwood device orientation", HID_PAGE_SENSOR, HID_USAGE_DEVICE_ORIENTATION, false,
+	    NULL, &motion.orientation_ours);
+	{
+		/*
+		 * The light sensor, {0xff00, 4}: CoreBrightness's ALS manager and locationd read it (the panel's automatic
+		 * brightness itself is the kernel's, which has every reading: hakios_backlight.c); a sensor of no colour
+		 * channels (ALSSensorType 0). The proximity sensor, {0xff00, 8}: backboardd takes the one at the top of the
+		 * display (Placement 1) and switches it with "DetectionMode", 0 off.
+		 */
+		const void *als_keys[] = { CFSTR("ALSSensorType") }, *prox_keys[] = { CFSTR("Placement") };
+		const void *als_values[] = { number(0) }, *prox_values[] = { number(1) };
+		CFDictionaryRef als_extra = CFDictionaryCreate(NULL, als_keys, als_values, 1, &kCFTypeDictionaryKeyCallBacks,
+		    &kCFTypeDictionaryValueCallBacks);
+		CFDictionaryRef prox_extra = CFDictionaryCreate(NULL, prox_keys, prox_values, 1, &kCFTypeDictionaryKeyCallBacks,
+		    &kCFTypeDictionaryValueCallBacks);
+
+		motion.light = make_service_ours(client, "Redwood ambient light sensor", HID_PAGE_APPLE_MOTION, HID_USAGE_ALS, false,
+		    als_extra, &motion.light_ours);
+		motion.proximity = make_service_ours(client, "Redwood proximity sensor", HID_PAGE_APPLE_MOTION, HID_USAGE_PROXIMITY, false,
+		    prox_extra, &motion.proximity_ours);
+		say("hakios: motion: light sensor service %p, proximity %p\n", (void *)motion.light, (void *)motion.proximity);
+	}
+	motion.wake = make_service_ours(client, "Redwood wake gesture", HID_PAGE_APPLE_SPU, HID_USAGE_WAKE_GESTURE, false, NULL,
+	    &motion.wake_ours);
+	{
+		/* diagnostics: the Darwin notification com.hakios.wake.test says a raise, and three seconds later its end */
+		int token;
+
+		notify_register_dispatch("com.hakios.wake.test", &token, dispatch_get_main_queue(), ^(__unused int t) {
+			send_wake(1);
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ send_wake(2); });
+		});
+	}
+	say("hakios: motion: orientation service %p, accelerometer %p, gyroscope %p, compass %p\n", (void *)motion.orientation,
+	    (void *)motion.sensor[0], (void *)motion.sensor[1], (void *)motion.sensor[2]);
+	if (motion.orientation == NULL) {
+		return;
+	}
+	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_queue_create("redwood.motion", NULL));
+	dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), NSEC_PER_SEC / 50, NSEC_PER_MSEC);
+	dispatch_source_set_event_handler(timer, ^{ motion_tick(); });
+	dispatch_resume(timer);
 }
 
 /* One frame of the touch screen: the hand, and under it every finger that is down or has just lifted. */
@@ -1026,6 +1533,293 @@ micros(uint64_t absolute)
 	return absolute * timebase.numer / timebase.denom / 1000;
 }
 
+/* ---- backboardd: the HID devices programs make (a Bluetooth keyboard or game controller) -------------- */
+
+/*
+ * bluetoothd makes a device for a Bluetooth keyboard, mouse or game controller through IOHIDUserDevice, which the
+ * kernel's stand-in for IOHIDResource hands on to /dev/hakios-hid (iokit/Kernel/MiniIOHIDResource.cpp,
+ * bsd/dev/hakios_hid.c): the device's properties (its report descriptor among them) and its input reports. Each
+ * device becomes a HID service of ours here, with the usage of its first application collection, and each report
+ * keyboard events: the keys of the keyboard page (7), the consumer page (0xc: volume, play) and the button page (9),
+ * a key down when a usage appears in a report and up when it leaves -- what IOHIDFamily's event driver does for a
+ * keyboard. (A game pad's sticks are not events yet: they are said in the log, for what the device sends.)
+ */
+#include "hid_parse.h"
+
+extern CFTypeRef IOCFUnserialize(const char *buffer, CFAllocatorRef allocator, CFOptionFlags options, CFStringRef *error);
+
+#define HID_KEYS_HELD           32
+#define HID_DEVICES             8
+
+struct hid_device {
+	uint32_t id;
+	IOHIDServiceClientRef service;
+	struct hid_device_layout layout;
+	uint32_t held[256][HID_KEYS_HELD];      /* by report ID: the usages held */
+	uint8_t nheld[256];
+	unsigned reports;
+	char product[64];
+};
+
+static struct hid_device *hid_devices[HID_DEVICES];
+
+static int
+hid_number(CFDictionaryRef properties, CFStringRef key)
+{
+	CFNumberRef n = CFDictionaryGetValue(properties, key);
+	int value = 0;
+
+	if (n != NULL && CFGetTypeID(n) == CFNumberGetTypeID()) {
+		CFNumberGetValue(n, kCFNumberIntType, &value);
+	}
+	return value;
+}
+
+static void
+hid_add(IOHIDEventSystemClientRef client, uint32_t id, const char *xml)
+{
+	CFStringRef error = NULL;
+	CFTypeRef parsed = IOCFUnserialize(xml, NULL, 0, &error);
+	CFDictionaryRef properties = parsed != NULL && CFGetTypeID(parsed) == CFDictionaryGetTypeID() ? parsed : NULL;
+	CFDataRef descriptor;
+	CFStringRef name, transport;
+	CFMutableDictionaryRef extra;
+	struct hid_device *d;
+	int page = 1, usage = 6;
+	unsigned slot = 0;
+
+	if (properties == NULL) {
+		say("hakios: hid: device %u: its properties do not read\n", id);
+		if (parsed != NULL) {
+			CFRelease(parsed);
+		}
+		return;
+	}
+	while (slot < HID_DEVICES && hid_devices[slot] != NULL) {
+		slot++;
+	}
+	if (slot == HID_DEVICES || (d = calloc(1, sizeof(*d))) == NULL) {
+		CFRelease(parsed);
+		return;
+	}
+	d->id = id;
+	name = CFDictionaryGetValue(properties, CFSTR("Product"));
+	if (name == NULL || CFGetTypeID(name) != CFStringGetTypeID() ||
+	    !CFStringGetCString(name, d->product, sizeof(d->product), kCFStringEncodingUTF8)) {
+		strlcpy(d->product, "HID device", sizeof(d->product));
+	}
+	descriptor = CFDictionaryGetValue(properties, CFSTR("ReportDescriptor"));
+	if (descriptor == NULL || CFGetTypeID(descriptor) != CFDataGetTypeID() ||
+	    !hid_parse(CFDataGetBytePtr(descriptor), (unsigned)CFDataGetLength(descriptor), &d->layout)) {
+		say("hakios: hid: device %u \"%s\": its report descriptor does not read (%ld bytes): what was read is used\n", id,
+		    d->product, descriptor != NULL && CFGetTypeID(descriptor) == CFDataGetTypeID() ? (long)CFDataGetLength(descriptor) : -1L);
+	}
+	/* what the device is: a keyboard if it has a keyboard's collection, else its first */
+	for (unsigned i = 0; i < d->layout.napplications; i++) {
+		if (i == 0 || (d->layout.application[i].page == 1 && d->layout.application[i].usage == 6)) {
+			page = d->layout.application[i].page;
+			usage = d->layout.application[i].usage;
+		}
+		if (page == 1 && usage == 6) {
+			break;
+		}
+	}
+	say("hakios: hid: device %u \"%s\" (vendor %#x product %#x): %u input fields in %u collections, the service {%#x, %#x}\n",
+	    id, d->product, hid_number(properties, CFSTR("VendorID")), hid_number(properties, CFSTR("ProductID")),
+	    d->layout.nfields, d->layout.napplications, page, usage);
+	for (unsigned i = 0; i < d->layout.nfields && i < 24; i++) {
+		const struct hid_field *f = &d->layout.field[i];
+
+		say("hakios: hid:   report %u bit %u: %u x %u bits, page %#x, usages %#x-%#x (%u listed), %s%s, %d to %d\n", f->report,
+		    f->bit, f->count, f->size, f->page, f->usage_min, f->usage_max, f->nusages, f->constant ? "padding" :
+		    f->array ? "array" : "variables", f->relative ? " relative" : "", f->logical_min, f->logical_max);
+	}
+	extra = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	CFDictionarySetValue(extra, CFSTR("Built-In"), kCFBooleanFalse);
+	transport = CFDictionaryGetValue(properties, CFSTR("Transport"));
+	CFDictionarySetValue(extra, CFSTR("Transport"), transport != NULL ? transport : CFSTR("Bluetooth"));
+	for (unsigned i = 0; i < 3; i++) {
+		static const CFStringRef keys[3] = { CFSTR("VendorID"), CFSTR("ProductID"), CFSTR("CountryCode") };
+		CFTypeRef value = CFDictionaryGetValue(properties, keys[i]);
+
+		if (value != NULL) {
+			CFDictionarySetValue(extra, keys[i], value);
+		}
+	}
+	{
+		CFTypeRef value = CFDictionaryGetValue(properties, CFSTR("Manufacturer"));
+
+		CFDictionarySetValue(extra, CFSTR("Manufacturer"), value != NULL ? value : CFSTR(""));
+	}
+	d->service = make_service_ours(client, d->product, page, usage, false, extra, NULL);
+	CFRelease(extra);
+	CFRelease(parsed);
+	if (d->service == NULL) {
+		say("hakios: hid: device %u \"%s\": the event server did not take its service\n", id, d->product);
+	}
+	hid_devices[slot] = d;
+}
+
+static struct hid_device *
+hid_find(uint32_t id, unsigned *slot)
+{
+	for (unsigned i = 0; i < HID_DEVICES; i++) {
+		if (hid_devices[i] != NULL && hid_devices[i]->id == id) {
+			if (slot != NULL) {
+				*slot = i;
+			}
+			return hid_devices[i];
+		}
+	}
+	return NULL;
+}
+
+static void
+hid_key(struct hid_device *d, uint64_t time, uint32_t usage, bool down)
+{
+	IOHIDEventRef event;
+
+	if (d->reports <= 40) {
+		say("hakios: hid: device %u: %#x/%#x %s\n", d->id, usage >> 16, usage & 0xffff, down ? "down" : "up");
+	}
+	if (d->service == NULL) {
+		return;
+	}
+	event = IOHIDEventCreateKeyboardEvent(NULL, time, usage >> 16, usage & 0xffff, down, 0);
+	if (event != NULL) {
+		IOHIDVirtualServiceClientDispatchEvent(d->service, event);
+		CFRelease(event);
+	}
+}
+
+static void
+hid_report(struct hid_device *d, uint64_t time, const uint8_t *report, unsigned length)
+{
+	uint32_t keys[HID_KEYS_HELD];
+	int n = hid_keys(&d->layout, report, length, keys, HID_KEYS_HELD);
+	uint8_t id = d->layout.has_ids && length != 0 ? report[0] : 0;
+	uint32_t *held = d->held[id];
+
+	if (d->reports++ < 12) {
+		char hex[3 * 16 + 1] = "";
+
+		for (unsigned i = 0; i < length && i < 16; i++) {
+			snprintf(hex + 3 * i, sizeof(hex) - 3 * i, "%02x ", report[i]);
+		}
+		say("hakios: hid: device %u: report of %u bytes: %s(%d keys)\n", d->id, length, hex, n);
+	}
+	if (n < 0) {
+		return;
+	}
+	/* up: what was held and is not now; down: what is now and was not */
+	for (unsigned i = 0; i < d->nheld[id]; i++) {
+		bool still = false;
+
+		for (int k = 0; k < n && !still; k++) {
+			still = keys[k] == held[i];
+		}
+		if (!still) {
+			hid_key(d, time, held[i], false);
+		}
+	}
+	for (int k = 0; k < n; k++) {
+		bool was = false;
+
+		for (unsigned i = 0; i < d->nheld[id] && !was; i++) {
+			was = keys[k] == held[i];
+		}
+		if (!was) {
+			hid_key(d, time, keys[k], true);
+		}
+	}
+	memcpy(held, keys, (size_t)n * sizeof(keys[0]));
+	d->nheld[id] = (uint8_t)n;
+}
+
+static void
+hid_remove(uint32_t id)
+{
+	unsigned slot;
+	struct hid_device *d = hid_find(id, &slot);
+
+	if (d == NULL) {
+		return;
+	}
+	/* (the keys still held let go first) */
+	for (unsigned r = 0; r < 256; r++) {
+		for (unsigned i = 0; i < d->nheld[r]; i++) {
+			hid_key(d, mach_absolute_time(), d->held[r][i], false);
+		}
+	}
+	say("hakios: hid: device %u \"%s\" gone after %u reports\n", id, d->product, d->reports);
+	if (d->service != NULL) {
+		IOHIDVirtualServiceClientRemove(d->service);
+		CFRelease(d->service);
+	}
+	hid_devices[slot] = NULL;
+	free(d);
+}
+
+static void *
+hid_thread(void *arg)
+{
+	IOHIDEventSystemClientRef client = arg;
+	static uint8_t buffer[96 * 1024];
+	int device;
+	ssize_t n;
+
+	pthread_setname_np("hakios hid");
+	device = open(HAKIOS_HID_DEVICE, O_RDONLY);
+	if (device < 0) {
+		say("hakios: hid: %s: %s\n", HAKIOS_HID_DEVICE, strerror(errno));
+		return NULL;
+	}
+	while ((n = read(device, buffer, sizeof(buffer))) > 0) {
+		for (size_t at = 0; at + sizeof(struct hakios_hid_record) <= (size_t)n;) {
+			const struct hakios_hid_record *r = (const void *)(buffer + at);
+			const uint8_t *bytes = buffer + at + sizeof(*r);
+			struct hid_device *d;
+
+			if (at + sizeof(*r) + r->length > (size_t)n) {
+				break;
+			}
+			switch (r->type) {
+			case HAKIOS_HID_ADD:
+				if (r->length != 0 && bytes[r->length - 1] == 0) {
+					hid_add(client, r->device, (const char *)bytes);
+				}
+				break;
+			case HAKIOS_HID_REPORT:
+				if ((d = hid_find(r->device, NULL)) != NULL) {
+					hid_report(d, r->time, bytes, r->length);
+				}
+				break;
+			case HAKIOS_HID_REMOVE:
+				hid_remove(r->device);
+				break;
+			default:
+				break;
+			}
+			at += sizeof(*r) + ((r->length + 7u) & ~7u);
+		}
+	}
+	say("hakios: hid: %s: %s\n", HAKIOS_HID_DEVICE, n < 0 ? strerror(errno) : "closed");
+	close(device);
+	return NULL;
+}
+
+static void
+hid_start(IOHIDEventSystemClientRef client)
+{
+	pthread_t thread;
+
+	if (pthread_create(&thread, NULL, hid_thread, (void *)client) == 0) {
+		pthread_detach(thread);
+	}
+}
+
+static unsigned skipped_moves;          /* (input_thread: moves a later one of the same finger made stale) */
+
 static void *
 input_thread(__unused void *arg)
 {
@@ -1037,6 +1831,12 @@ input_thread(__unused void *arg)
 	int device;
 
 	pthread_setname_np("redwood input");
+	/*
+	 * Above the window server's own work: a touch that waits behind its drawing is a finger the screen follows late.
+	 * At the default priority, starting to pull an app up from the bottom, this thread's dispatch to the event server
+	 * took 116 and 187 ms and the samples behind it waited up to 292 ms (28.11, touch_lat=1).
+	 */
+	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 	{
 		char arguments[1024] = "";
 		size_t size = sizeof(arguments) - 1;
@@ -1059,7 +1859,8 @@ input_thread(__unused void *arg)
 			say("hakios: input: no HID client of type %d\n", types[i]);
 			continue;
 		}
-		IOHIDEventSystemClientScheduleWithDispatchQueue(client, dispatch_queue_create("redwood.input", NULL));
+		IOHIDEventSystemClientScheduleWithDispatchQueue(client, dispatch_queue_create("redwood.input",
+		    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0)));
 		screen = make_service(client, "Redwood touch screen", HID_PAGE_DIGITIZER, HID_USAGE_TOUCH_SCREEN, true);
 		if (screen == NULL) {
 			say("hakios: input: a HID client of type %d may not create services\n", types[i]);
@@ -1067,6 +1868,9 @@ input_thread(__unused void *arg)
 	}
 	if (screen != NULL) {
 		buttons = make_service(client, "Redwood buttons", HID_PAGE_CONSUMER, HID_USAGE_CONSUMER_CONTROL, false);
+		/* (boot-arg sensors=1: the motion sensors and the orientation; beside the touches, which wait for nothing) */
+		dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ motion_start(client); });
+		hid_start(client);              /* (a Bluetooth keyboard's or game controller's HID devices, from bluetoothd) */
 	}
 	say("hakios: input: touch screen service %p, buttons %p\n", (void *)screen, (void *)buttons);
 	dispatch_semaphore_signal(input_services_made); /* see wait_for_als_arrival() */
@@ -1074,8 +1878,36 @@ input_thread(__unused void *arg)
 		return NULL;
 	}
 
-	while (read(device, &t, sizeof(t)) == (ssize_t)sizeof(t)) {
+	/*
+	 * Every sample waiting is read at once, and of a finger's moves only the last before its next sample is sent: the
+	 * screen goes where the finger is now, not through each place it was while this thread waited. One at a time, a
+	 * wait of 187 ms left some 35 samples queued, sent one by one at 1 to 8 ms each while new ones kept coming, and the
+	 * screen trailed the finger for 0.3 s after it (28.11). Touches, lifts and buttons are all sent, in order.
+	 */
+	static struct hakios_touch batch[64];
+	ssize_t got;
+
+	while ((got = read(device, batch, sizeof(batch))) >= (ssize_t)sizeof(t)) {
+	    unsigned n = (unsigned)((size_t)got / sizeof(t));
+
+	    for (unsigned k = 0; k < n; k++) {
 		uint64_t read_at = mach_absolute_time();
+		bool later = false;
+
+		t = batch[k];
+		if (t.type == HAKIOS_TOUCH_MOVE) {
+			/* the finger's next sample in the batch: another move makes this one stale */
+			for (unsigned j = k + 1; j < n && !later; j++) {
+				if (batch[j].type <= HAKIOS_TOUCH_UP && batch[j].finger == t.finger) {
+					later = batch[j].type == HAKIOS_TOUCH_MOVE;
+					break;
+				}
+			}
+			if (later) {
+				skipped_moves++;
+				continue;
+			}
+		}
 
 		if (count++ < 4) {
 			say("hakios: input: sample type %u finger %u at %u %u\n", t.type, t.finger, t.x, t.y);
@@ -1102,10 +1934,11 @@ input_thread(__unused void *arg)
 		} else {
 			send_touch(screen, &t);
 			if (touch_latency) {
-				say("tl: i %u posted %llu read %llu sent %llu\n", t.type, micros(t.time), micros(read_at),
-				    micros(mach_absolute_time()));
+				say("tl: i %u posted %llu read %llu sent %llu (%u of %u read, %u moves skipped so far)\n", t.type,
+				    micros(t.time), micros(read_at), micros(mach_absolute_time()), k + 1, n, skipped_moves);
 			}
 		}
+	    }
 	}
 	say("hakios: input: %s: %s\n", HAKIOS_TOUCH_DEVICE, strerror(errno));
 	return NULL;
@@ -1607,7 +2440,8 @@ static mach_port_t ws_main;            /* the process's main thread: its outer f
  * had, the path the samples share (every address in half of them or more, from the outermost in: DEPTH:ADDRESS:COUNT)
  * and the addresses most often below it and the innermost frames -- where the time goes, as a call tree's hot path.
  */
-#define WS_TURN_MS 30
+#define WS_TURN_MS 30                   /* (boot-arg waitstack_ms=N instead) */
+static uint64_t ws_turn_ms = WS_TURN_MS;
 #define WS_TURN_SLOTS 2048
 static bool ws_turn_on;                         /* waitstack=sb */
 static uintptr_t ws_main_lo, ws_main_hi;        /* the main thread's stack */
@@ -1824,7 +2658,7 @@ ws_sampler(void *unused)
 						const uint64_t woke = ws_turn_woke, now = mach_absolute_time();
 
 						if (tb.denom == 0) mach_timebase_info(&tb);
-						if (woke != 0 && (now - woke) * tb.numer / tb.denom > WS_TURN_MS * 1000000ull) {
+						if (woke != 0 && (now - woke) * tb.numer / tb.denom > ws_turn_ms * 1000000ull) {
 							if (ws_turn_of != ws_turns + 1) {
 								if (ws_turn_samples != 0) ws_turn_say(cache, cache_length);
 								ws_turn_of = ws_turns + 1;
@@ -1990,6 +2824,9 @@ hakios_init(void)
 			ws_main_lo = ws_main_hi - pthread_get_stacksize_np(me);
 			ws_turn_on = true;
 			ws_full_on = strstr(arguments, "waitstack=sbfull") != NULL;
+			if (strstr(arguments, "waitstack_ms=") != NULL) {
+				ws_turn_ms = strtoull(strstr(arguments, "waitstack_ms=") + strlen("waitstack_ms="), NULL, 10);
+			}
 			CFRunLoopAddObserver(CFRunLoopGetMain(), CFRunLoopObserverCreate(NULL, kCFRunLoopAfterWaiting, true, LONG_MIN,
 			    ws_turn_observer, NULL), kCFRunLoopCommonModes);
 			CFRunLoopAddObserver(CFRunLoopGetMain(), CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting, true, LONG_MAX,
@@ -2001,6 +2838,8 @@ hakios_init(void)
 	if (strcmp(name, "backboardd") == 0) {
 		char arguments[1024] = "";
 		size_t size = sizeof(arguments) - 1;
+
+		coremotion_orientation_fix(slide, say);
 
 		/*
 		 * Boot-arg ca_vbl=1: CoreAnimation's frame clock from the display driver's refresh
@@ -2015,6 +2854,13 @@ hakios_init(void)
 		}
 		dyld_count_start(arguments);
 		wait_stack_start(arguments);
+		/*
+		 * No layer detached to the display: the window server hands an app's full-screen Metal layer (Maps' map) to the
+		 * display as a plane of its own under its frame, and this display has no planes -- MiniIOMobileFramebuffer puts
+		 * them together on the processor, two scaled screens and a blend a frame (11-15 frames a second in Maps against
+		 * 18 composited on the GPU, as everything else is). caenv=CA_DISABLE_DETACHED=0 detaches again.
+		 */
+		setenv("CA_DISABLE_DETACHED", "1", 0);
 		/*
 		 * Boot-arg caenv=NAME=VALUE (as many as wanted): into the window server's environment, for
 		 * CoreAnimation's own switches (CA_LOG_TRIPLE_BUFFERING=1, CA_FORCE_DOUBLE_BUFFERING=1 ...).
