@@ -21,7 +21,15 @@ diff --git a/bsd/dev/arm/kern_machdep.c b/bsd/dev/arm/kern_machdep.c
 diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
 --- a/bsd/dev/arm/systemcalls.c
 +++ b/bsd/dev/arm/systemcalls.c
-@@ -36,6 +36,92 @@
+@@ -29,6 +29,7 @@
+ #include <sys/sysproto.h>
+ #include <sys/kauth.h>
+ #include <sys/bitstring.h>
++#include <sys/sysctl.h>
+ 
+ #include <security/audit/audit.h>
+ 
+@@ -36,6 +37,92 @@
  #include <security/mac_framework.h>
  #endif
  
@@ -114,12 +122,137 @@ diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
  #if CONFIG_DTRACE
  extern int32_t dtrace_systrace_syscall(struct proc *, void *, int *);
  extern void dtrace_systrace_syscall_return(unsigned short, int, int *);
-@@ -181,6 +267,10 @@ unix_syscall(
+@@ -86,6 +173,121 @@ extern int mach_trap_count;
+  *
+  * Outputs:	none
+  */
++/*
++ * Boot-arg errtrace=NAME:ERRNO (hakios): every system call of a process named NAME that fails with ERRNO, said with its
++ * number and first four arguments -- which call it is that a daemon dies of ("Operation not supported by device" and
++ * no word of what was asked), to be made to work rather than the daemon kept from asking. NAME "*" for every process;
++ * ERRNO 0 for every failure. errtrace=NAME:ERRNO:SYSCALL: that system call only, and with the caller's frame chain (the
++ * return addresses, and the shared cache's slide to name them by) -- which code of the process asks, when the call
++ * itself is one many libraries make (__mac_syscall for the Sandbox's container: PosterBoard, 27.11).
++ */
++extern void hakios_tl(const char *format, ...) __printflike(1, 2);
++extern uint32_t hakios_task_slide(void);
++static char hakios_errtrace_name[MAXCOMLEN + 1];
++static int hakios_errtrace_errno = -1;          /* -1: not looked up yet; -2: off */
++static int hakios_errtrace_syscall = -1;        /* -1: every call, no frames */
++
++/* (sysctl kern.hakios.errtrace="NAME:ERRNO" the same in a run; "" off) */
++static void
++hakios_errtrace_set(const char *spec)
++{
++	const char *colon = strchr(spec, ':');
++
++	if (colon == NULL || colon == spec || (size_t)(colon - spec) > MAXCOMLEN) {
++		hakios_errtrace_errno = -2;
++		return;
++	}
++	memcpy(hakios_errtrace_name, spec, (size_t)(colon - spec));
++	hakios_errtrace_name[colon - spec] = 0;
++	int e = 0, call = -1;
++	const char *c;
++	for (c = colon + 1; *c >= '0' && *c <= '9'; c++) {
++		e = e * 10 + (*c - '0');
++	}
++	if (*c == ':') {
++		call = 0;
++		for (c++; *c >= '0' && *c <= '9'; c++) {
++			call = call * 10 + (*c - '0');
++		}
++	}
++	hakios_errtrace_syscall = call;
++	hakios_errtrace_errno = e;
++}
++
++static int
++hakios_errtrace_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
++{
++	char spec[48];
++	int error;
++
++	if (hakios_errtrace_errno >= 0) {
++		if (hakios_errtrace_syscall >= 0) {
++			snprintf(spec, sizeof(spec), "%s:%d:%d", hakios_errtrace_name, hakios_errtrace_errno, hakios_errtrace_syscall);
++		} else {
++			snprintf(spec, sizeof(spec), "%s:%d", hakios_errtrace_name, hakios_errtrace_errno);
++		}
++	} else {
++		spec[0] = 0;
++	}
++	error = sysctl_io_string(req, spec, sizeof(spec), 0, NULL);
++	if (error == 0 && req->newptr != USER_ADDR_NULL) {
++		hakios_errtrace_set(spec);
++	}
++	return error;
++}
++SYSCTL_DECL(_kern_hakios);
++SYSCTL_PROC(_kern_hakios, OID_AUTO, errtrace, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, hakios_errtrace_sysctl, "A",
++    "NAME:ERRNO: the failing system calls of that process said (errtrace=)");
++
++static void
++hakios_errtrace(struct proc *p, int code, const syscall_arg_t *args, int error)
++{
++	if (__improbable(hakios_errtrace_errno == -1)) {
++		char arg[48] = "";
++
++		hakios_errtrace_errno = -2;
++		if (PE_parse_boot_arg_str("errtrace", arg, sizeof(arg))) {
++			hakios_errtrace_set(arg);
++		}
++	}
++	if (hakios_errtrace_errno < 0 || (hakios_errtrace_errno != 0 && error != hakios_errtrace_errno) || error == EJUSTRETURN ||
++	    error == ERESTART) {
++		return;
++	}
++	if (strcmp(hakios_errtrace_name, "*") != 0 && strncmp(p->p_comm, hakios_errtrace_name, MAXCOMLEN) != 0) {
++		return;
++	}
++	if (hakios_errtrace_syscall >= 0 && code != hakios_errtrace_syscall) {
++		return;
++	}
++	hakios_tl("errtrace: %s[%d] syscall %d -> %d (%#llx %#llx %#llx %#llx)\n", p->p_comm, proc_getpid(p), code, error,
++	    (unsigned long long)args[0], (unsigned long long)args[1], (unsigned long long)args[2], (unsigned long long)args[3]);
++	if (hakios_errtrace_syscall >= 0) {
++		struct arm_saved_state *ss = find_user_regs(current_thread());
++		uint64_t fp, frame[2];
++		char frames[200];
++		int n;
++
++		if (ss == NULL || !is_saved_state64(ss)) {
++			return;
++		}
++		n = snprintf(frames, sizeof(frames), "errtrace:   slide %x lr %llx:", hakios_task_slide(),
++		    get_saved_state_lr(ss) & 0x0000007fffffffffULL);
++		fp = get_saved_state_fp(ss);
++		for (int i = 0; i < 14 && fp != 0 && (fp & 7) == 0 && n < (int)sizeof(frames) - 16; i++) {
++			if (copyin((user_addr_t)fp, frame, sizeof(frame)) != 0) {
++				break;
++			}
++			n += snprintf(frames + n, sizeof(frames) - (size_t)n, " %llx", frame[1] & 0x0000007fffffffffULL);
++			if (frame[0] <= fp) {
++				break;
++			}
++			fp = frame[0];
++		}
++		hakios_tl("%s\n", frames);
++	}
++}
++
+ void
+ unix_syscall(
+ 	struct arm_saved_state * state,
+@@ -181,6 +383,13 @@ unix_syscall(
  	error = (*(callp->sy_call))(proc, &uthread->uu_arg[0], &(uthread->uu_rval[0]));
  	AUDIT_SYSCALL_EXIT(code, proc, uthread, error);
  
 +	if (__improbable(systrace_level != 0)) {
 +		systrace_report(proc, syscode, uthread, error);
++	}
++	if (__improbable(error != 0)) {
++		hakios_errtrace(proc, syscode, &uthread->uu_arg[0], error);
 +	}
 +
  #if CONFIG_MACF
@@ -151,11 +284,12 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
  
  #if DEBUG_BSDINIT
  #define bsd_init_kprintf(x, ...) kprintf("bsd_init: " x, ## __VA_ARGS__)
-@@ -1002,6 +1009,14 @@ bsd_init(void)
+@@ -1002,6 +1009,15 @@ bsd_init(void)
  
  		bsd_init_kprintf("calling devfs_kernel_mount\n");
  		devfs_kernel_mount(mounthere);
 +		hakios_input_init();           /* /dev/hakios-touch */
++		hakios_hid_init();             /* /dev/hakios-hid: HID devices of programs (MiniIOHIDResource.cpp) */
 +		hakios_audio_init();           /* /dev/hakios-audio */
 +		hakios_virtio_blk_init();      /* /dev/rvblk0, a disk image of the host (QEMU) */
 +		hakios_sparse_init();          /* /dev/rsp0, part of an image too big to hold */
@@ -184,6 +318,177 @@ diff --git a/bsd/kern/kern_credential.c b/bsd/kern/kern_credential.c
  	{
  		void *naked_ptr = model_cred->cr_label;
  		void *signed_ptr;
+diff --git a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
+--- a/bsd/kern/kern_event.c
++++ b/bsd/kern/kern_event.c
+@@ -1998,6 +1998,7 @@ SECURITY_READ_ONLY_EARLY(static struct filterops) user_filtops = {
+ #pragma mark workloop_filtops
+ 
+ #define EPREEMPTDISABLED (-1)
++#define EKNOTE_HINT_DONE (-2)      /* NOTE_WL_DISCOVER_HINT went through: no knote stays */
+ 
+ static inline void
+ filt_wllock(struct kqworkloop *kqwl)
+@@ -2072,6 +2073,10 @@ filt_wlupdate(struct kqworkloop *kqwl, struct knote *kn,
+ 	uint64_t udata = 0;
+ 	struct turnstile *ts = TURNSTILE_NULL;
+ 
++	if (op == FILT_WLTOUCH && (kev->fflags & NOTE_WL_DISCOVER_HINT)) {
++		return EKNOTE_HINT_DONE;
++	}
++
+ 	filt_wllock(kqwl);
+ 
+ again:
+@@ -2152,6 +2157,18 @@ again:
+ 		new_owner = THREAD_NULL;
+ 	}
+ 
++	/*
++	 * A hint names an owner only for a workloop that has none and no servicer bound to it: it must not
++	 * take the workloop from the thread that holds it, which would then end its ownership in vain and
++	 * leave a stranger as the owner, and no servicer would ever be asked for the workloop's work.
++	 */
++	if ((kev->fflags & NOTE_WL_DISCOVER_HINT) &&
++	    (cur_owner != THREAD_NULL || kqr_thread(kqr) != THREAD_NULL || new_owner == THREAD_NULL)) {
++		/* nothing changes hands: phase 3 must not drop cur_owner's reference (the found one goes as extra) */
++		new_owner = cur_owner;
++		goto out;
++	}
++
+ 	if (error == 0) {
+ 		if ((kev->fflags & NOTE_WL_THREAD_REQUEST) && (kev->flags & EV_DELETE)) {
+ 			action = KQWL_UTQ_SET_QOS_INDEX;
+@@ -2199,6 +2216,20 @@ again:
+ 	if (new_owner == kqr_thread(kqr)) {
+ 		new_owner = THREAD_NULL;
+ 	}
++	/* a thread request that discovers no owner forgets one that was only hinted */
++	if ((kev->fflags & (NOTE_WL_THREAD_REQUEST | NOTE_WL_DISCOVER_OWNER)) == NOTE_WL_THREAD_REQUEST &&
++	    kqwl->kqwl_owner_hint) {
++		new_owner = THREAD_NULL;
++	}
++
++	if (cur_owner == new_owner) {
++		/* a discovery that is not a hint confirms the owner */
++		if ((kev->fflags & (NOTE_WL_DISCOVER_OWNER | NOTE_WL_DISCOVER_HINT)) == NOTE_WL_DISCOVER_OWNER) {
++			kqwl->kqwl_owner_hint = false;
++		}
++	} else {
++		kqwl->kqwl_owner_hint = new_owner != THREAD_NULL && (kev->fflags & NOTE_WL_DISCOVER_HINT);
++	}
+ 
+ 	if (cur_owner != new_owner) {
+ 		kqwl->kqwl_owner = new_owner;
+@@ -2317,6 +2348,9 @@ out:
+ 	if (extra_thread_ref) {
+ 		thread_deallocate_safe(extra_thread_ref);
+ 	}
++	if (error == 0 && (kev->fflags & NOTE_WL_DISCOVER_HINT)) {
++		return EKNOTE_HINT_DONE;
++	}
+ 	return error;
+ }
+ 
+@@ -2429,7 +2463,8 @@ filt_wlattach(struct knote *kn, struct kevent_qos_s *kev)
+ 	uint32_t command = (kn->kn_sfflags & NOTE_WL_COMMANDS_MASK);
+ 	switch (command) {
+ 	case NOTE_WL_THREAD_REQUEST:
+-		if (kn->kn_id != kqwl->kqwl_dynamicid) {
++		if (kn->kn_id != kqwl->kqwl_dynamicid ||
++		    (kn->kn_sfflags & NOTE_WL_DISCOVER_HINT)) {
+ 			error = EINVAL;
+ 			goto out;
+ 		}
+@@ -2461,6 +2496,11 @@ filt_wlattach(struct knote *kn, struct kevent_qos_s *kev)
+ 			error = EINVAL;
+ 			goto out;
+ 		}
++		/* a hint is a discovery */
++		if ((kn->kn_sfflags & (NOTE_WL_DISCOVER_HINT | NOTE_WL_DISCOVER_OWNER)) == NOTE_WL_DISCOVER_HINT) {
++			error = EINVAL;
++			goto out;
++		}
+ 		break;
+ 
+ 	case NOTE_WL_SYNC_IPC:
+@@ -2468,7 +2508,7 @@ filt_wlattach(struct knote *kn, struct kevent_qos_s *kev)
+ 			error = EINVAL;
+ 			goto out;
+ 		}
+-		if (kn->kn_sfflags & (NOTE_WL_UPDATE_QOS | NOTE_WL_DISCOVER_OWNER)) {
++		if (kn->kn_sfflags & (NOTE_WL_UPDATE_QOS | NOTE_WL_DISCOVER_OWNER | NOTE_WL_DISCOVER_HINT)) {
+ 			error = EINVAL;
+ 			goto out;
+ 		}
+@@ -2488,6 +2528,11 @@ filt_wlattach(struct knote *kn, struct kevent_qos_s *kev)
+ 		error = 0;
+ 		result = FILTER_THREADREQ_NODEFEER;
+ 	}
++	if (error == EKNOTE_HINT_DONE) {
++		/* the owner is known: the knote goes, with no error for userland */
++		knote_set_error(kn, 0);
++		return result;
++	}
+ out:
+ 	if (error) {
+ 		/* If userland wants ESTALE to be hidden, fail the attach anyway */
+@@ -2653,7 +2698,7 @@ filt_wlvalidate_kev_flags(struct knote *kn, struct kevent_qos_s *kev,
+ 	uint32_t new_commands = kev->fflags & NOTE_WL_COMMANDS_MASK;
+ 	uint32_t sav_commands = kn->kn_sfflags & NOTE_WL_COMMANDS_MASK;
+ 
+-	if ((kev->fflags & NOTE_WL_DISCOVER_OWNER) && (kev->flags & EV_DELETE)) {
++	if ((kev->fflags & (NOTE_WL_DISCOVER_OWNER | NOTE_WL_DISCOVER_HINT)) && (kev->flags & EV_DELETE)) {
+ 		return EINVAL;
+ 	}
+ 	if (kev->fflags & NOTE_WL_UPDATE_QOS) {
+@@ -2730,6 +2775,9 @@ filt_wltouch(struct knote *kn, struct kevent_qos_s *kev)
+ 		error = 0;
+ 		result = FILTER_THREADREQ_NODEFEER;
+ 	}
++	if (error == EKNOTE_HINT_DONE) {
++		return result;
++	}
+ 
+ out:
+ 	if (error) {
+@@ -3401,6 +3449,7 @@ kqworkloop_dealloc(struct kqworkloop *kqwl, bool hash_remove)
+ 		}
+ 		thread_deallocate(cur_owner);
+ 		kqwl->kqwl_owner = THREAD_NULL;
++		kqwl->kqwl_owner_hint = false;
+ 	}
+ 
+ 	if (kqwl->kqwl_state & KQ_HAS_TURNSTILE) {
+@@ -5645,6 +5694,7 @@ kqueue_threadreq_bind(struct proc *p, workq_threadreq_t kqr, thread_t thread,
+ 			 * owners and everything would basically go downhill from here.
+ 			 */
+ 			kqu.kqwl->kqwl_owner = THREAD_NULL;
++			kqu.kqwl->kqwl_owner_hint = false;
+ 			if (kqworkloop_override(kqu.kqwl)) {
+ 				thread_drop_kevent_override(thread);
+ 			}
+@@ -8922,12 +8972,18 @@ kev_post_msg_internal(struct kev_msg *event_msg, int wait)
+ 		total_size += event_msg->dv[i].data_length;
+ 	}
+ 
+-	if (total_size > MLEN) {
++	/*
++	 * HakiOS: an event may fill a cluster, not only a small mbuf. Apple80211's report of the link's quality
++	 * (event 39) is 592 bytes, the least IO80211 of iOS 27 takes (__dispatchlqmChangedEvent); Apple's drivers
++	 * hand it over through their user client, the port's through a kernel event -- which stopped here at MLEN
++	 * and was dropped, so wifid never heard the signal after a join and the status bar drew no bars.
++	 */
++	if (total_size > MCLBYTES) {
+ 		os_atomic_inc(&kevtstat.kes_toobig, relaxed);
+ 		return EMSGSIZE;
+ 	}
+ 
+-	m = m_get(wait, MT_DATA);
++	m = total_size > MLEN ? m_getcl(wait, MT_DATA, 0) : m_get(wait, MT_DATA);
+ 	if (m == 0) {
+ 		os_atomic_inc(&kevtstat.kes_nomem, relaxed);
+ 		return ENOMEM;
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
@@ -1125,6 +1430,38 @@ diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
  	if (blob->csb_entitlements != NULL) {
  		amfi->OSEntitlements_invalidate(blob->csb_entitlements);
  		osobject_release(blob->csb_entitlements);
+diff --git a/bsd/sys/event_private.h b/bsd/sys/event_private.h
+--- a/bsd/sys/event_private.h
++++ b/bsd/sys/event_private.h
+@@ -269,7 +269,16 @@ typedef uint64_t kqueue_id_t;
+ #define NOTE_WL_END_OWNERSHIP    0x00000020
+ #define NOTE_WL_DISCOVER_OWNER   0x00000080
+ #define NOTE_WL_IGNORE_ESTALE    0x00000100
+-#define NOTE_WL_UPDATES_MASK     0x000001f0 /* Mask of all the [in] updates above */
++/*
++ * A hint (iOS 27's libdispatch, xnu-13432): a SYNC_WAKE | DISCOVER_OWNER that tells who owns the
++ * workloop -- a sync waiter's word about the owner of an inner queue held without contention -- and
++ * leaves no knote behind. On an existing knote it changes nothing. An owner known only from a hint is
++ * forgotten by the next thread request that does not discover one, and confirmed by a plain discover.
++ * Without this a hinted knote stayed armed as "woken" and that thread's next SYNC_WAIT returned at
++ * once: the waiter went on with a queue it did not own.
++ */
++#define NOTE_WL_DISCOVER_HINT    0x00000200
++#define NOTE_WL_UPDATES_MASK     0x000003f0 /* Mask of all the [in] updates above */
+ 
+ #define NOTE_WL_UPDATE_OWNER     0 /* ... compatibility define ... */
+ 
+diff --git a/bsd/sys/eventvar.h b/bsd/sys/eventvar.h
+--- a/bsd/sys/eventvar.h
++++ b/bsd/sys/eventvar.h
+@@ -356,6 +356,7 @@ struct kqworkloop {
+ 	os_ref_atomic_t     kqwl_retains;                 /* retain references */
+ 	thread_qos_t        kqwl_wakeup_qos;              /* QoS/override woke */
+ 	_Atomic uint8_t     kqwl_iotier_override;         /* iotier override */
++	bool                kqwl_owner_hint;              /* kqwl_owner known only from NOTE_WL_DISCOVER_HINT */
+ 
+ #if CONFIG_PREADOPT_TG
+ 	/* The point of the kqwl_preadopt_tg_needs_redrive bit is to be able to
 diff --git a/bsd/sys/spawn_internal.h b/bsd/sys/spawn_internal.h
 --- a/bsd/sys/spawn_internal.h
 +++ b/bsd/sys/spawn_internal.h
