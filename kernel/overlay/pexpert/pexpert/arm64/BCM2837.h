@@ -7,6 +7,16 @@
 
 #define NO_MONITOR 1
 #define NO_ECORE 1
+/*
+ * Asymmetric cores: the phone's Cortex-A55s and Cortex-A78s, which the loader's device tree says apart ("cluster-type"
+ * E and P, from the board's small cores). With it XNU runs its Edge scheduler (sched.h: CONFIG_SCHED_EDGE), a pset
+ * for each cluster and threads placed on the performance cores first, spilling to the efficiency ones under load
+ * (sched_edge_cpu_init_completed's defaults, those of a system without CLPC). Without it every core was alike to the
+ * scheduler, which took the lowest-numbered idle one -- an A55 as often as not -- for the window server and the
+ * application in front: the home screen's pages 46 frames a second against 69 on the A78s alone, Settings' list 56
+ * against 86 (cpus=7 against cpus=4, the display driver's fps lines, 25 November).
+ */
+#define __ARM_AMP__ 1
 
 #define BCM2837
 #define BCM2837_BRINGUP
