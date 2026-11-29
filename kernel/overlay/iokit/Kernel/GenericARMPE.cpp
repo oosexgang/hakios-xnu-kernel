@@ -352,6 +352,8 @@ GenericARMPE::start(IOService * provider)
 	MiniIOMobileFramebufferStart(this);
 	MiniAppleKeyStoreStart();
 	MiniIONetworkStackStart();
+	MiniFairPlayStart();
+	MiniIOHIDResourceStart();
 	return true;
 }
 
