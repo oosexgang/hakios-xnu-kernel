@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64e-ios ]
+install-name:    '/System/Library/PrivateFrameworks/CoreGPS.framework/CoreGPS.dylib'
+exports:
+  - targets:         [ arm64e-ios ]
+    symbols:         [ '_$s7CoreGPS11isAvailableSbyF' ]
+...

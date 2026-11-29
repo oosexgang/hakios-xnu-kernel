@@ -81,6 +81,7 @@
 #include "hakios_board.h"
 #include <sys/hakios_ipa.h>
 #include <sys/hakios_nas.h>
+#include <sys/hakios_loc.h>
 #include <sys/hakios_qrtr.h>
 #include <sys/sysctl.h>
 
@@ -5132,6 +5133,9 @@ step_qrtr(void)
 
 static struct hakios_nas_client nas;
 static bool nas_opened;
+static struct hakios_loc_client loc;      /* the modem's GNSS (QMI LOC), opened beside NAS; see gnss_advance() */
+static bool loc_opened;
+static void loc_changed(void *context, const struct hakios_loc_state *state);
 static struct hakios_qrtr_port *dms_port;
 static uint32_t dms_node, dms_port_number;      /* where DMS is; 0: not seen */
 static volatile uint32_t dms_answers;
@@ -6044,6 +6048,11 @@ step_nas(void)
 		return false;
 	}
 	nas_opened = true;
+	if (hakios_loc_client_open(&loc, &qrtr_ops, loc_changed, NULL) == 0) {
+		loc_opened = true;
+	} else {
+		printf("mpss: %u: no port for LOC (GNSS)\n", step);
+	}
 	if (!probed) {
 		sim_probe_open();
 	}
@@ -6124,6 +6133,239 @@ step_nas(void)
 	return nas.connected;
 }
 
+/*
+ * The modem's GNSS receiver (QMI LOC, hakios_loc.c) for the GPS daemon: ios/userland/gnss_device.cpp
+ * writes kern.hakios.gnss_run 1 when gpsd starts a session and 0 when it stops it, and reads
+ * kern.hakios.gnss once a second while it runs. The session itself is started and stopped from the NAS
+ * thread (the link's sends are made there), at once (gnss_poke), and kept on a minute past gpsd's stop. kern.hakios.gnss answers
+ * ENODEV while the modem's location service is not there, so that gpsd's device knows there is no
+ * receiver rather than no fix.
+ */
+static volatile int gnss_wanted;
+/*
+ * The receiver goes on for a while after gpsd's session ends. locationd tries GNSS in short sessions -- three
+ * seconds, again a few seconds later, while the phone lies still --, and the modem's receiver needs from
+ * twenty seconds to a minute and a half after it starts to have the satellites (a fix of 8 satellites after
+ * 90 s, the first 3 after 20, on a test here). Stopped and started again at every short session it never got
+ * there; kept on between them it does, and the next session has a fix at once.
+ */
+#define GNSS_LINGER_US          (60ull * 1000 * 1000)
+static volatile uint64_t gnss_linger_until;     /* now_us(): the receiver is kept on until then */
+static volatile bool gnss_poke;                 /* gnss_advance() is wanted now, not at the NAS thread's next round */
+static struct hakios_gnss_fix gnss_fix;          /* the last report, as kern.hakios.gnss gives it */
+static struct hakios_loc_state gnss_seen;        /* for kern.hakios.gnss_state */
+/* help for the receiver from kern.hakios.gnss_inject, sent from the NAS thread: the latest of each kind */
+static struct hakios_gnss_hint gnss_hint_position, gnss_hint_time;
+static bool gnss_hint_position_pending, gnss_hint_time_pending;
+static LCK_GRP_DECLARE(gnss_lck_grp, "hakios-gnss");
+static LCK_MTX_DECLARE(gnss_lock, &gnss_lck_grp);
+
+/* The whole part of a non-negative float given as its bits (the kernel uses no floating point). */
+static uint32_t
+float_bits_whole(uint32_t bits)
+{
+	int exponent = (int)((bits >> 23) & 0xff) - 127;
+	uint32_t mantissa = (bits & 0x7fffff) | 0x800000;
+
+	if ((bits & 0x80000000u) || exponent < 0) return 0;
+	if (exponent > 30) return UINT32_MAX;
+	return exponent >= 23 ? mantissa << (exponent - 23) : mantissa >> (23 - exponent);
+}
+
+/* From the link's thread, when what LOC says has changed. */
+static void
+loc_changed(__unused void *context, const struct hakios_loc_state *state)
+{
+	static uint32_t told_reports;
+	static int32_t told_engine = -1, told_error;
+
+	lck_mtx_lock(&gnss_lock);
+	gnss_fix = state->fix;
+	gnss_seen = *state;
+	lck_mtx_unlock(&gnss_lock);
+	if (state->engine != told_engine) {
+		told_engine = state->engine;
+		printf("loc: the GNSS engine is %s\n", state->engine == 1 ? "ON" : state->engine == 2 ? "off" : "?");
+	}
+	if (state->last_error != told_error) {
+		told_error = state->last_error;
+		printf("loc: a request was refused: QMI error %d\n", state->last_error);
+	}
+	{
+		static int32_t told_mode = -1, told_position = -1, told_time = -1;
+		static uint32_t told_sky, told_tracked;
+
+		if (state->mode_status != told_mode) {
+			told_mode = state->mode_status;
+			printf("loc: standalone operation: %s (status %d)\n", told_mode == 0 ? "set" : "REFUSED", told_mode);
+		}
+		if (state->position_status != told_position) {
+			told_position = state->position_status;
+			printf("loc: the rough position: %s (status %d)\n", told_position == 0 ? "taken" : "REFUSED", told_position);
+		}
+		if (state->time_status != told_time) {
+			told_time = state->time_status;
+			printf("loc: the time: %s (status %d)\n", told_time == 0 ? "taken" : "REFUSED", told_time);
+		}
+		if (state->sky_reports != told_sky && (state->sky_reports <= 3 || state->sky_reports % 30 == 0 ||
+		    (state->sky.tracked != 0) != (told_tracked != 0))) {
+			const struct hakios_loc_sky *k = &state->sky;
+			told_sky = state->sky_reports;
+			told_tracked = k->tracked;
+			printf("loc: satellites %u: %u listed, %u heard, %u tracked, the strongest %u dB-Hz; heard by system: GPS %u, "
+			    "Galileo %u, GLONASS %u, BeiDou %u, QZSS %u, SBAS %u (list of %u bytes)\n", state->sky_reports, k->listed,
+			    k->heard, k->tracked, float_bits_whole(k->best_snr), k->by_system[1], k->by_system[2], k->by_system[5],
+			    k->by_system[6] + k->by_system[4], k->by_system[7], k->by_system[3], state->sky_tlv_size);
+		}
+	}
+	if (state->reports != told_reports && (state->reports <= 5 || state->reports % 60 == 0 ||
+	    (state->fixes == 1 && state->fix.valid))) {
+		told_reports = state->reports;
+		printf("loc: position report %u: session status %u, %s, %u satellites, technology %#x (%u with a position)\n",
+		    state->reports, state->fix.session_status, state->fix.valid ? "A POSITION" : "no position", state->fix.satellites,
+		    state->technology, state->fixes);
+	}
+}
+
+static void
+gnss_advance(void)
+{
+	if (!loc_opened || !loc.connected) {
+		return;
+	}
+	{
+		struct hakios_gnss_hint position, time;
+		bool give_position, give_time;
+
+		lck_mtx_lock(&gnss_lock);
+		position = gnss_hint_position;
+		time = gnss_hint_time;
+		give_position = gnss_hint_position_pending;
+		give_time = gnss_hint_time_pending;
+		gnss_hint_position_pending = gnss_hint_time_pending = false;
+		lck_mtx_unlock(&gnss_lock);
+		/* (no coordinates in the log) */
+		if (give_time) {
+			int error = hakios_loc_client_hint(&loc, &time);
+			printf("loc: the time is given to the receiver (to %u ms): %s\n", time.unc_ms, error == 0 ? "sent" : "NOT SENT");
+		}
+		if (give_position) {
+			int error = hakios_loc_client_hint(&loc, &position);
+			printf("loc: a rough position is given to the receiver (from %s, to %u m): %s\n",
+			    position.source == HAKIOS_GNSS_HINT_FROM_WIFI ? "Wi-Fi" : "elsewhere", float_bits_whole(position.hacc),
+			    error == 0 ? "sent" : "NOT SENT");
+		}
+	}
+	bool wanted = gnss_wanted || now_us() < gnss_linger_until;
+	if (wanted && !loc.running) {
+		int error = hakios_loc_client_start(&loc);
+		printf("loc: a session is asked for: %s\n", error == 0 ? "started" : "the request could not be sent");
+	} else if (!wanted && loc.running) {
+		(void)hakios_loc_client_stop(&loc);
+		printf("loc: the session is stopped\n");
+	}
+}
+
+static int
+sysctl_gnss SYSCTL_HANDLER_ARGS
+{
+	struct hakios_gnss_fix fix;
+
+#pragma unused(oidp, arg1, arg2)
+	if (!loc_opened || !loc.connected) {
+		return ENODEV;
+	}
+	lck_mtx_lock(&gnss_lock);
+	fix = gnss_fix;
+	lck_mtx_unlock(&gnss_lock);
+	fix.version = 2;
+	return SYSCTL_OUT(req, &fix, sizeof(fix));
+}
+
+static int
+sysctl_gnss_run SYSCTL_HANDLER_ARGS
+{
+	int value = gnss_wanted, error;
+
+#pragma unused(oidp, arg1, arg2)
+	error = sysctl_handle_int(oidp, &value, 0, req);
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	if (gnss_wanted && value == 0) {
+		gnss_linger_until = now_us() + GNSS_LINGER_US;
+	}
+	gnss_wanted = value != 0;
+	gnss_poke = true;
+	return 0;
+}
+
+/* gpsd's device gives the receiver help: struct hakios_gnss_hint, version 1 */
+static int
+sysctl_gnss_inject SYSCTL_HANDLER_ARGS
+{
+	struct hakios_gnss_hint hint;
+	int error;
+
+#pragma unused(oidp, arg1, arg2)
+	if (req->newptr == USER_ADDR_NULL) {
+		return EINVAL;
+	}
+	if (req->newlen != sizeof(hint)) {
+		return EINVAL;
+	}
+	error = SYSCTL_IN(req, &hint, sizeof(hint));
+	if (error != 0) {
+		return error;
+	}
+	if (hint.version != 1) {
+		return EINVAL;
+	}
+	lck_mtx_lock(&gnss_lock);
+	if (hint.kind == HAKIOS_GNSS_HINT_POSITION) {
+		gnss_hint_position = hint;
+		gnss_hint_position_pending = true;
+	} else if (hint.kind == HAKIOS_GNSS_HINT_TIME) {
+		gnss_hint_time = hint;
+		gnss_hint_time_pending = true;
+	} else {
+		error = EINVAL;
+	}
+	lck_mtx_unlock(&gnss_lock);
+	gnss_poke = error == 0;
+	return error;
+}
+
+static int
+sysctl_gnss_state SYSCTL_HANDLER_ARGS
+{
+	char line[480];
+	struct hakios_loc_state s;
+	int n;
+
+#pragma unused(oidp, arg1, arg2)
+	lck_mtx_lock(&gnss_lock);
+	s = gnss_seen;
+	lck_mtx_unlock(&gnss_lock);
+	n = snprintf(line, sizeof(line), "service %s, session %s (wanted %d), engine %d, reports %u, with a position %u, "
+	    "last: status %u, %u satellites, technology %#x, valid %u; last error %d; sky %u: %u listed, %u heard, %u tracked, "
+	    "best %u dB-Hz; mode %d, position given %u (status %d), time given %u (status %d)",
+	    loc_opened && loc.connected ? "there" : "not there", loc.running ? "running" : "stopped", gnss_wanted, s.engine, s.reports,
+	    s.fixes, s.fix.session_status, s.fix.satellites, s.technology, s.fix.valid, s.last_error, s.sky_reports, s.sky.listed,
+	    s.sky.heard, s.sky.tracked, float_bits_whole(s.sky.best_snr), s.mode_status, s.positions_given, s.position_status,
+	    s.times_given, s.time_status);
+	return SYSCTL_OUT(req, line, (size_t)n + 1);
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_gnss, "S,hakios_gnss_fix", "the modem's last GNSS position report (struct hakios_gnss_fix, version 2)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_run, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_gnss_run, "I", "1: a GNSS session is wanted (gpsd's device writes it)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_gnss_state, "A", "the modem's location service, its session and its reports");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_inject, CTLTYPE_OPAQUE | CTLFLAG_WR | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_gnss_inject, "S,hakios_gnss_hint", "help for the receiver: a rough position or the time (struct hakios_gnss_hint, version 1)");
+
 /* With modem=1: NAS asked every two seconds while the modem runs, on a thread of its own. */
 static volatile bool nas_wanted, nas_runs;
 
@@ -6134,8 +6376,14 @@ nas_thread(__unused void *parameter, __unused wait_result_t result)
 		if (nas_opened && nas.connected) {
 			nas_polls += hakios_nas_client_poll(&nas) == 0;
 		}
+		gnss_advance();
 		for (unsigned ms = 0; ms < 2000 && nas_wanted; ms += 100) {
 			sleep_ms(100);
+			/* gpsd asked for a session or gave help: at once, its sessions are short */
+			if (gnss_poke) {
+				gnss_poke = false;
+				gnss_advance();
+			}
 		}
 	}
 	nas_runs = false;
@@ -6168,6 +6416,13 @@ nas_stop(void)
 	if (nas_opened) {
 		hakios_nas_client_close(&nas);
 		nas_opened = false;
+	}
+	if (loc_opened) {
+		if (loc.running) {
+			(void)hakios_loc_client_stop(&loc);
+		}
+		hakios_loc_client_close(&loc);
+		loc_opened = false;
 	}
 	if (dms_port != NULL) {
 		qrtr_close(dms_port);

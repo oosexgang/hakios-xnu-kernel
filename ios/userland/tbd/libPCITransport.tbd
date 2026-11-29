@@ -1,0 +1,10 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64e-ios ]
+install-name:    '/usr/lib/libPCITransport.dylib'
+exports:
+  - targets:         [ arm64e-ios ]
+    symbols:         [ _TelephonyBasebandPCITransportCreate, _TelephonyBasebandPCITransportDeregisterTimeEvent,
+                       _TelephonyBasebandPCITransportInitParameters, _TelephonyBasebandPCITransportRegisterTimeEvent,
+                       _TelephonyBasebandPCITransportTimesync ]
+...
