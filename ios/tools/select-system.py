@@ -98,8 +98,12 @@ BIG_PROGRAM = 10 << 20           # daemons bigger than this (locationd, lskdd, .
 # its own): its VAD strips name the haptic chain n104_actuator_general and its Haptics/ the engine's
 # hapticengineconfig.plist. Without them audiomxd played nothing on the actuator ("Cannot find strips file
 # N104/VAD/n104_actuator_general") and CoreHaptics made no engine.
+# And of the audio server's own plug-ins, AirPlay's: airplayd loads it to make its endpoint manager (AirPlaySender's
+# manager_createAirPlayHALDriver opens /System/Library/Audio/Plug-Ins/HAL/AirPlayHalogen.driver), and without it airplayd
+# crashed as it started, every 5 s -- its job was dropped then, and audiomxd asked launchd for its service in a loop
+# instead: a core and a half of the two kept busy for nothing, the phone at 85 C (logs of 25.11).
 AUDIO = ('Library/Audio/Plug-Ins/', 'Library/Audio/Tunings/',
-         'System/Library/Audio/UISounds/')
+         'System/Library/Audio/UISounds/', 'System/Library/Audio/Plug-Ins/HAL/AirPlayHalogen.driver/')
 SKIP_AUDIO = ('System/Library/Audio/UISounds/nano/',)
 KEEP_LANG = ('en', 'Base', 'English', 'en_US', 'en_GB')
 

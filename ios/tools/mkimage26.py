@@ -15,7 +15,8 @@ usage: [IOS=DIR] mkimage26.py [--min | --prune] OUT.apfs      (IOS: the unpacked
   --metal with the system's Metal libraries (.metallib), which select-system.py leaves out, for a boot
           with metal=1: CoreAnimation, Core Image and Metal Performance Shaders read their shaders from
           them (the machine-learning ones excepted: METAL_LEFT_OUT). About 0.3 GB more: an image for the
-          flash (ios/tools/darwin-write.py), past what one fastboot download takes into RAM
+          flash (ios/tools/darwin-write.py), past what one fastboot download takes into RAM; and so with
+          the frameworks' resources whole as well (flash_resource: models, tables; 2.6 GB more)
 
 /System/Library/Extensions/HakiosMetal.bundle leads to /redwood/lib/HakiosMetal.bundle, the plug-in Metal opens
 when the kernel names it (boot-arg metal=1; metal/plugin, built by ios/userland/metal.sh into the small image).
@@ -29,9 +30,11 @@ as on 16.5 (enough for the restore-mode boot of the first probes, not for a norm
 import importlib.util
 import os
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
+import uuid
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -51,8 +54,12 @@ MIN_FILES = ['usr/lib/dyld', 'sbin/launchd', 'bin/ps', 'bin/df', 'usr/bin/uname'
              'System/Library/CoreServices/SystemVersion.plist']
 
 
-PRUNED_APPS = ('Podcasts', 'Maps', 'Freeform', 'Music', 'Books', 'Setup', 'Journal', 'Bridge', 'Fitness',
-               'SOSBuddy', 'Diagnostics', 'DiagnosticsService', 'SequoiaTranslator', 'Games', 'AppleTV', 'News',
+# Only the apps that cannot work here or must not run are left out; the --metal image goes to the flash, which
+# has no 4 GiB download limit, so the user apps that merely take space (Maps, Music, Books, Podcasts, News,
+# AppleTV, Freeform, Journal, Fitness, Games) are KEPT and registered (uicache -a at boot, root26-ios.sh).
+# Still pruned: Setup (the Setup Assistant must not come up), Bridge (Apple Watch companion), SOSBuddy and
+# Diagnostics (no cellular/field diagnostics), SequoiaTranslator (Translate), ContinuityCaptureShieldUI.
+PRUNED_APPS = ('Setup', 'Bridge', 'SOSBuddy', 'Diagnostics', 'DiagnosticsService', 'SequoiaTranslator',
                'ContinuityCaptureShieldUI')
 # What cannot work on this phone and is big (iOS 27's image is 4.59 GB with the rules above, over the
 # 4 GiB - 1 that fastboot can send in one download): the RAW camera's neural networks, Metal portrait
@@ -84,6 +91,40 @@ METAL_LEFT_OUT = ('System/Library/PrivateFrameworks/GESS.framework/', 'System/Li
                   'System/Library/Frameworks/MetalPerformanceShaders.framework/Frameworks/MPSNeuralNetwork.framework/',
                   'System/Library/PrivateFrameworks/GPUToolsReplay.framework/')
 METAL = False
+# --metal is the image for the flash, with 8.4 GB of room (SYSTEM_END) rather than a RAM disk's: there the frameworks'
+# resources go in whole -- the machine-learning models, the .bin and .dat tables and whatever is bigger than SMALL,
+# which select-system.py leaves out for the RAM disk -- but for sound and video and other languages' strings (about
+# 2.6 GB more, 7.4 GB in all). Programs open them and stop when they are not there: MessagesBlastDoor, the sandbox
+# every incoming message is parsed in, aborted at each start without its categorization model (MCCKitCategorization's
+# BlackPearl.mlpackage weight.bin, 3.2 MB, left out as a model), and fileindexerd read no FileProvider defaults
+# (default_factors_COREOS_FPFS_*_fbs.bin, 2 and 16 KB, left out as .bin). The applications' models likewise (5 MB).
+FLASH_LEFT_OUT_EXT = ('.mov', '.mp4', '.m4a', '.caf', '.wav', '.aiff', '.pcm', '.heic')
+# ... and of the parts of /System/Library select-system.py leaves out for the RAM disk (SKIP_SYSTEM_LIBRARY), those that
+# are small, 0.4 GB together. The notification bundles among them: safetyalertsd makes its settings from the strings of
+# UserNotifications/Bundles/com.apple.safetyalerts.gen.bundle, and without the bundle a nil went into a dictionary and it
+# aborted at every start. The system placeholders too (AppPlaceholders, 80 MB): installd registers one with LaunchServices
+# for every application of the system that can be deleted and downloaded again, installed or not, and iOS 27's
+# wallpapers are such applications (Astronomy is AegirProxyApp, Emoji EmojiPoster, Color GradientPoster). PosterBoard
+# takes an application with no placeholder for an old one that is installed only while one of its wallpapers is in use:
+# the gallery had every one of them "not installed", a Get button, out of Featured, the previews never shown (29.11).
+# Still out: the language data and preinstalled assets (0.8 GB each), the watch faces (0.4 GB), the sounds (AUDIO
+# excepted).
+FLASH_SYSTEM_LIBRARY = tuple(f'System/Library/{name}/' for name in (
+    'UserNotifications', 'Assistant', 'AccessibilityBundles', 'VideoProcessors', 'ScreenReader', 'Photos',
+    'Carrier Bundles', 'NanoPreferenceBundles', 'ImagingNetworks', 'ProductDocuments', 'AppPlaceholders'))
+
+
+def flash_resource(sel, rel):
+    """--metal: a framework's resource (or an application's model) the flash has room for, beyond select-system.py"""
+    lproj = re.search(r'/([^/]+)\.lproj/', rel)
+    if lproj and lproj.group(1) not in sel.KEEP_LANG:
+        return False
+    if rel.startswith('Applications/'):
+        return '.mlmodelc/' in rel
+    if rel.startswith(FLASH_SYSTEM_LIBRARY):
+        return True
+    return rel.startswith(sel.FRAMEWORKS) and not rel.endswith('.metallib') and \
+        not rel.lower().endswith(FLASH_LEFT_OUT_EXT)
 
 
 def pruned(rel):
@@ -119,7 +160,12 @@ def trim_loctable(src, dst):
         return False
     if not isinstance(table, dict):
         return False
-    kept = {k: v for k, v in table.items() if k in LOCTABLE_KEEP or k.startswith('Loc')}
+    # The language is the part before a '~' device-idiom suffix: an InfoPlist.loctable keys its English
+    # by 'en~iphone', not 'en' (MobilePhone, Preferences), and an exact match against LOCTABLE_KEEP drops
+    # it -- which left the Phone's long-press shortcut titles showing their keys (OPEN_RECENTS) because
+    # the English InfoPlist strings were gone. Keep a key when its base language is one we keep.
+    kept = {k: v for k, v in table.items()
+            if k.split('~', 1)[0] in LOCTABLE_KEEP or k.startswith('Loc')}
     with open(dst, 'wb') as f:
         plistlib.dump(kept, f, fmt=plistlib.FMT_BINARY)
     shutil.copystat(src, dst)
@@ -189,7 +235,8 @@ def selection(minimal):
             elif rel.startswith('private/var/'):
                 continue
             if sel.wanted_file(rel, os.path.getsize(full)) or rel in kept_files or \
-                    (METAL and rel.endswith('.metallib') and not rel.startswith(METAL_LEFT_OUT)):
+                    (METAL and rel.endswith('.metallib') and not rel.startswith(METAL_LEFT_OUT)) or \
+                    (METAL and flash_resource(sel, rel)):
                 chosen.append((rel, full))
     for sub, prefix, skip in (('os', 'System/Cryptexes/OS/', ('System/Library/Caches/com.apple.dyld/', 'System/DriverKit/')),
                               ('app', 'System/Cryptexes/App/', ())):
@@ -407,6 +454,11 @@ def main():
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         stripped = sum(pool.map(place, chosen))
     lprojs = english_lprojs()
+    # an identity of this image, new at every build: var_store keeps LaunchServices' database across boots only while the
+    # image on the flash is the one it was made under, as iOS makes it again after an update and not otherwise
+    # (userland/userland/src/var_store.c, launchservices_settle)
+    with open(os.path.join(WORK, 'System/Library/CoreServices/HakiosImageID'), 'w') as f:
+        f.write(str(uuid.uuid4()).upper() + '\n')
     # launchd: ours first (stage0), Apple's as launchd.ios
     os.replace(os.path.join(WORK, 'sbin/launchd'), os.path.join(WORK, 'sbin/launchd.ios'))
     shutil.copy2(OBJ + '/stage0', os.path.join(WORK, 'sbin/launchd'))
@@ -466,6 +518,25 @@ def main():
         if name.endswith(('.symbols', '.atlas')):
             continue
         os.link(os.path.join(CACHE, name), os.path.join(WORK, CACHE_DIR, name))
+    # SAPD_DIR=sapd/ios-build: the on-phone SAP/Mescal signer (ios/userland/inject_mescal.m POSTs to it at
+    # 127.0.0.1:8099). sapd and its 37 MB CoreFP/storeagent cache are too big for the RAM ramdisk (the loader's
+    # kernel+ramdisk download buffer is 62 MB), so they ride here on the darwin flash instead. The system part
+    # is mounted read only, which is all sapd needs: readCache only reads when the files are present. rc.jobs
+    # (ios/userland/root26-ios.sh, STOREFRONT=1) starts it with HOME=/usr/local/sapd-home.
+    sapd_dir = os.environ.get('SAPD_DIR')
+    if sapd_dir:
+        binary, cache = os.path.join(sapd_dir, 'sapd-ios'), os.path.join(sapd_dir, 'sap-cache')
+        if os.path.isfile(binary) and os.path.isdir(cache):
+            dst = os.path.join(WORK, 'usr/local/sapd')
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(binary, dst)
+            os.chmod(dst, 0o755)
+            home = os.path.join(WORK, 'usr/local/sapd-home/Library/Caches/ipatool/sap')
+            os.makedirs(os.path.dirname(home), exist_ok=True)
+            shutil.copytree(cache, home)
+            print(f'mkimage26: sapd + SAP cache placed at /usr/local/sapd (from {sapd_dir})')
+        else:
+            print(f'mkimage26: SAPD_DIR={sapd_dir} has no sapd-ios/sap-cache; sapd left out', file=sys.stderr)
     print(f'mkimage26: {len(chosen)} files ({stripped} arm64e Mach-Os rewritten by pacstrip), {lprojs} empty English '
           f'.lproj directories, cache from {CACHE}')
     subprocess.run([sys.executable, APFS, '-z', '-o', out[0], 'System=' + WORK], check=True)
