@@ -87,10 +87,10 @@ Leave `features = <>;` (none) for now. Every key is explained in `arch/arm64/boo
 ## 2. The UEFI
 
 The loader runs under a UEFI. Port Mu-Silicium for the phone: the platform package with the phone's
-memory map, the UEFI drivers extracted from the phone's own firmware -- the first phone's package has a
-whole port under `arch/arm64/boot/uefi/` on the `devices` branch, with its README -- and what every port needs,
-in `arch/arm64/boot/uefi/` (`apply.sh PHONE_FILES` puts both into a clone): the two changes in
-`arch/arm64/boot/uefi/mu-silicium.patch`:
+memory map, the UEFI drivers extracted from the phone's own firmware -- the first phone's device repository has a
+whole port in its uefi directory, with its README -- and what every port needs, which is kept with U-Boot's port in
+the organization's `hakios-uefi` repository, beside this one (its apply script puts both into a clone): the two
+changes every Mu-Silicium port carries:
 
 - the boot shim copies the payload that follows the UEFI image to a reserved address;
 - the boot manager starts the loader from it instead of showing a menu.

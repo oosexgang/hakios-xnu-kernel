@@ -959,6 +959,17 @@ sysctl_handle_int(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_r
 	return sysctl_io_number(req, value, sizeof(int), arg1, NULL);
 }
 
+/* what a program writes, taken in (XNU's SYSCTL_IN): no more than it gave */
+int
+fake_sysctl_in(struct sysctl_req *req, void *data, size_t size)
+{
+	if (req->newptr == NULL || size > req->newlen) {
+		return EINVAL;
+	}
+	memcpy(data, req->newptr, size);
+	return 0;
+}
+
 int
 fake_sysctl_out(struct sysctl_req *req, const void *data, size_t size)
 {

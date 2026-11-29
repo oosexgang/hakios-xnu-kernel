@@ -20,6 +20,11 @@ extern char log_text[];
 static volatile unsigned returned, gpu_stopped;
 void loader_return(void) { returned++; }
 void hakios_adreno_stop(void) { gpu_stopped++; }
+/* (what the queue calls of other drivers: the governor's hint as the interface moves, and kern.hakios.restart_phone's
+ * modem stop and PSCI reset -- none of which is under test here) */
+void hakios_cpufreq_hint(void) { }
+void hakios_mpss_stop(void) { }
+void psci_system_reset(void) { }
 void hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y);
 void hakios_input_init(void);
 

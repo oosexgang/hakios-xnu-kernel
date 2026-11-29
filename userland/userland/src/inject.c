@@ -1403,6 +1403,13 @@ motion_tick(void)
 }
 
 /* The services, when the kernel has the sensors (the sysctl is there with sensors=1, and answers in any case). */
+/* (the motion timer's handler) */
+static void
+motion_tick_f(__unused void *context)
+{
+	motion_tick();
+}
+
 static void
 ssc_motion_start(IOHIDEventSystemClientRef client)
 {
@@ -1455,6 +1462,7 @@ ssc_motion_start(IOHIDEventSystemClientRef client)
 	}
 	motion.wake = make_service_ours(client, "HakiOS wake gesture", HID_PAGE_APPLE_SPU, HID_USAGE_WAKE_GESTURE, false, NULL,
 	    &motion.wake_ours);
+#if __BLOCKS__   /* (always, built for Darwin; a host's compiler that has no blocks leaves the diagnostics out) */
 	{
 		/* diagnostics: the Darwin notification com.hakios.wake.test says a raise, and three seconds later its end */
 		int token;
@@ -1464,6 +1472,7 @@ ssc_motion_start(IOHIDEventSystemClientRef client)
 			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ send_wake(2); });
 		});
 	}
+#endif
 	say("hakios: motion: orientation service %p, accelerometer %p, gyroscope %p, compass %p\n", (void *)motion.orientation,
 	    (void *)motion.sensor[0], (void *)motion.sensor[1], (void *)motion.sensor[2]);
 	if (motion.orientation == NULL) {
@@ -1471,8 +1480,15 @@ ssc_motion_start(IOHIDEventSystemClientRef client)
 	}
 	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_queue_create("hakios.motion", NULL));
 	dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), NSEC_PER_SEC / 50, NSEC_PER_MSEC);
-	dispatch_source_set_event_handler(timer, ^{ motion_tick(); });
+	dispatch_source_set_event_handler_f(timer, motion_tick_f);
 	dispatch_resume(timer);
+}
+
+/* (ssc_motion_start on a queue of its own: the touches wait for nothing) */
+static void
+ssc_motion_start_f(void *client)
+{
+	ssc_motion_start((IOHIDEventSystemClientRef)client);
 }
 
 /* One frame of the touch screen: the hand, and under it every finger that is down or has just lifted. */
@@ -1978,7 +1994,7 @@ input_thread(__unused void *arg)
 		gyro_start(client);             /* (the gyroscope's rates, when the kernel gives them: hid_gyro.h) */
 		/* (boot-arg sensors=1 with a sensor hub: the motion sensors and the orientation from it, sys/board/motion.h;
 		 * beside the touches, which wait for nothing) */
-		dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ ssc_motion_start(client); });
+		dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), client, ssc_motion_start_f);
 		hid_start(client);              /* (a Bluetooth keyboard's or game controller's HID devices, from bluetoothd) */
 	}
 	say("hakios: input: touch screen service %p, buttons %p\n", (void *)screen, (void *)buttons);

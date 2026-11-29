@@ -21,7 +21,7 @@ The Redwood board package and its U-Boot/Mu-Silicium port are maintained outside
 building the shared loader. The UEFI repository boots this same generic `loader.efi` through U-Boot's `bootefi`
 service; it holds the board-specific menu, USB fastboot and UEFI integration.
 
-At EFI entry, the loader clears the text screen and shows the colored HackiOS banner before its hardware and recovery status lines.
+At EFI entry, the loader clears the text screen and shows the colored HakiOS banner before its hardware and recovery status lines.
 
 ## The parts
 
@@ -105,8 +105,8 @@ reads the battery through them.
 ## Where it runs
 
 Under a UEFI started with `fastboot boot`: [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium)
-on the phones (`arch/arm64/boot/uefi/` has the two changes the UEFI needs, and a phone's package its own port), stock firmware
-under QEMU.
+on the phones (the `hakios-uefi` repository has the two changes the UEFI needs, and a phone's device repository its own
+port), stock firmware under QEMU.
 
 ## What it writes to the phone's storage
 

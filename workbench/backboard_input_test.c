@@ -47,6 +47,8 @@ typedef unsigned char Boolean;
 static const int kCFTypeSetCallBacks, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks, kCFTypeArrayCallBacks;
 static const char cf_true[] = "true", cf_object[] = "a CoreFoundation object";
 #define kCFBooleanTrue          ((CFBooleanRef)cf_true)
+__attribute__((unused)) static const char cf_false[] = "false";
+#define kCFBooleanFalse         ((CFBooleanRef)cf_false)
 
 /* numbers that hold their value (a few at a time: the oldest is reused), so that what is set and asked can be read */
 static struct test_number {
@@ -126,6 +128,71 @@ typedef void *dispatch_queue_t, *dispatch_semaphore_t;
 static dispatch_queue_t dispatch_queue_create(const char *name, void *attr) { (void)name; (void)attr; return (void *)cf_object; }
 static long dispatch_semaphore_signal(dispatch_semaphore_t s) { (void)s; return 0; }
 static dispatch_semaphore_t dispatch_semaphore_create(long n) { (void)n; return (void *)cf_object; }
+
+/* what the main image's part has beyond inject26.c's: the sensor hub's services, started on a queue of their own (not
+ * started here: dispatch_async_f does nothing), and the HID devices programs make, described in XML (none here) */
+#define UNUSED_STUB             __attribute__((unused)) static
+typedef const void *CFDataRef;
+typedef unsigned long CFOptionFlags;
+typedef void *dispatch_source_t, *dispatch_queue_attr_t;
+typedef uint64_t dispatch_time_t;
+#define DISPATCH_SOURCE_TYPE_TIMER      NULL
+#define DISPATCH_TIME_NOW               0ull
+#define DISPATCH_QUEUE_SERIAL           NULL
+#define DISPATCH_QUEUE_PRIORITY_DEFAULT 0
+#ifndef QOS_CLASS_USER_INTERACTIVE
+#define QOS_CLASS_USER_INTERACTIVE      0x21
+#endif
+#ifndef NSEC_PER_SEC
+#define NSEC_PER_SEC                    1000000000ull
+#endif
+#ifndef NSEC_PER_MSEC
+#define NSEC_PER_MSEC                   1000000ull
+#endif
+UNUSED_STUB CFIndex CFDictionaryGetCount(CFDictionaryRef d) { (void)d; return 0; }
+UNUSED_STUB void CFDictionaryGetKeysAndValues(CFDictionaryRef d, const void **k, const void **v) { (void)d; (void)k; (void)v; }
+UNUSED_STUB CFDictionaryRef
+CFDictionaryCreate(CFAllocatorRef a, const void **k, const void **v, CFIndex n, const void *kc, const void *vc)
+{
+	(void)a; (void)k; (void)v; (void)n; (void)kc; (void)vc;
+	return cf_object;
+}
+UNUSED_STUB CFIndex CFDataGetLength(CFDataRef d) { (void)d; return 0; }
+UNUSED_STUB const uint8_t *CFDataGetBytePtr(CFDataRef d) { (void)d; return NULL; }
+UNUSED_STUB CFTypeID CFDataGetTypeID(void) { return 3; }
+UNUSED_STUB CFTypeID CFStringGetTypeID(void) { return 4; }
+UNUSED_STUB CFTypeID CFDictionaryGetTypeID(void) { return 5; }
+CFTypeRef IOCFUnserialize(const char *buffer, CFAllocatorRef allocator, CFOptionFlags options, CFStringRef *error);
+CFTypeRef
+IOCFUnserialize(const char *buffer, CFAllocatorRef allocator, CFOptionFlags options, CFStringRef *error)
+{
+	(void)buffer; (void)allocator; (void)options; (void)error;
+	return NULL;
+}
+UNUSED_STUB dispatch_queue_attr_t
+dispatch_queue_attr_make_with_qos_class(dispatch_queue_attr_t attr, int qos, int relative)
+{
+	(void)qos; (void)relative;
+	return attr;
+}
+UNUSED_STUB dispatch_queue_t dispatch_get_global_queue(long priority, unsigned long flags) { (void)priority; (void)flags; return (void *)cf_object; }
+UNUSED_STUB dispatch_queue_t dispatch_get_main_queue(void) { return (void *)cf_object; }
+UNUSED_STUB void dispatch_async_f(dispatch_queue_t q, void *context, void (*work)(void *)) { (void)q; (void)context; (void)work; }
+UNUSED_STUB dispatch_time_t dispatch_time(dispatch_time_t when, int64_t delta) { (void)delta; return when; }
+UNUSED_STUB dispatch_source_t
+dispatch_source_create(const void *type, uintptr_t handle, unsigned long mask, dispatch_queue_t q)
+{
+	(void)type; (void)handle; (void)mask; (void)q;
+	return (void *)cf_object;
+}
+UNUSED_STUB void
+dispatch_source_set_timer(dispatch_source_t s, dispatch_time_t start, uint64_t interval, uint64_t leeway)
+{
+	(void)s; (void)start; (void)interval; (void)leeway;
+}
+UNUSED_STUB void dispatch_source_set_event_handler_f(dispatch_source_t s, void (*handler)(void *)) { (void)s; (void)handler; }
+UNUSED_STUB void dispatch_resume(void *o) { (void)o; }
+UNUSED_STUB int pthread_set_qos_class_self_np(int qos, int relative) { (void)qos; (void)relative; return 0; }
 
 #define NOTIFY_TOKEN_INVALID    (-1)
 #define NOTIFY_STATUS_OK        0
