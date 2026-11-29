@@ -591,6 +591,7 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 	void *_deallocBytes;
 	NSUInteger _deallocLength;
 	NSUInteger _askedSamples;           /* a multisample texture given fewer samples than asked (hm_target_samples): what it answers */
+	MTLPixelFormat _askedFormat;        /* a Depth16Unorm texture, kept as Depth32Float (hm_depth16): the format it answers */
 }
 - (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device texture:(hakios_metal_texture *)texture
 			  descriptor:(MTLTextureDescriptor *)descriptor usage:(MTLTextureUsage)usage;
@@ -622,6 +623,7 @@ static unsigned hm_gmem_off(void);                    /* metal_gmem_off=N: GMEM'
 - (BOOL)hakiosMemoryless;         /* asked for with MTLStorageModeMemoryless */
 - (void)hakiosKeepMemoryAs:(const unsigned *)shape;   /* its memory to hm_memoryless_give at dealloc, as a texture of SHAPE */
 - (void)hakiosAskedSamples:(NSUInteger)count;   /* a multisample texture given fewer samples (hm_target_samples): the count it answers */
+- (void)hakiosAskedFormat:(MTLPixelFormat)format;   /* a Depth16Unorm texture kept as Depth32Float: the format it answers */
 @end
 
 /* A sampler state: hakios-metal's four TEX_SAMP words, computed once from the descriptor, under Metal's own base class
@@ -811,7 +813,7 @@ static unsigned hm_gmem_off(void);                    /* metal_gmem_off=N: GMEM'
  * image ("twiddled" into the GPU's order on an Apple GPU), and the bytes reach Metal again through
  * -newTextureWithBytesNoCopy:length:descriptor:deallocator:. Here the order is the plainest: the levels one after
  * another, each in rows of whole blocks (or pixels) packed tight -- and the no-copy texture reads exactly that, so the two
- * agree by construction. -watermark names the layout, so that bytes staged for another one are not taken for these. */
+ * agree by construction. -watermark is zero, the name of the plain layout (below). */
 @interface HakiosMetalTextureLayout : NSObject {
 	unsigned _blockW, _blockH, _bytes;   /* hakios_metal_format_block's */
 	NSUInteger _width, _height, _levels;
@@ -870,13 +872,18 @@ hm_tight_level(NSUInteger width, NSUInteger height, NSUInteger levels, unsigned 
 - (void)initializeTextureMemory:(void *)memory { (void)memory; }   /* nothing to set up: the bytes are rows, nothing else */
 - (void)finalizeTextureMemory:(void *)memory { (void)memory; }
 
-/* "hakios-tight-v1\0": this layout's name for staged bytes to be checked against (16 bytes, ImageIO keeps them) */
+/* The name ImageIO writes into a file it staged through this layout (an ATX's header keeps the 16 bytes) and checks a
+ * file's bytes against before it hands them over untouched. Zero, the name of no layout at all: what a process without
+ * a Metal device writes, a plain ATX. This layout IS plain -- blocks in rows, levels one after another -- so the two
+ * are the same bytes, and a file staged here must read as one by every process. With a name of its own
+ * ("hakios-tight-v1" until 30.11) a poster's snapshot, written by its extension (shown the device), was a twiddled
+ * ATX of an unknown GPU to PosterBoard and Settings (not shown it), which drew nothing: Astronomy's previews in the
+ * wallpaper gallery, black. */
 struct hm_watermark { uint64_t a, b; };
 - (struct hm_watermark)watermark
 {
-	struct hm_watermark w;
+	struct hm_watermark w = { 0, 0 };
 
-	memcpy(&w, "hakios-tight-v1", 16);
 	return w;
 }
 
@@ -4202,10 +4209,12 @@ hm_set_vertex_descriptor(hakios_metal_program *program, MTLVertexDescriptor *vd)
 	 * an output the function does not write. Their blends are handed over after the compile. */
 	/* blending and the write mask are hakios-metal's (hakios_metal_program_set_blend after the compile), dual-source
 	 * factors included: the draw takes a stage's [[color(0), index(1)]] as the second source */
+	/* (Depth16Unorm as well: its textures are Depth32Float here, hm_depth16 at -newTextureWithDescriptor:) */
 	if ([d depthAttachmentPixelFormat] != MTLPixelFormatInvalid && [d depthAttachmentPixelFormat] != MTLPixelFormatDepth32Float &&
-	    [d depthAttachmentPixelFormat] != MTLPixelFormatDepth32Float_Stencil8) {
-		return [NSString stringWithFormat:@"a depth attachment pixel format of %lu; Depth32Float (252) and Depth32Float_Stencil8 "
-						  "(260) are the depth formats served", (unsigned long)[d depthAttachmentPixelFormat]];
+	    [d depthAttachmentPixelFormat] != MTLPixelFormatDepth32Float_Stencil8 && [d depthAttachmentPixelFormat] != MTLPixelFormatDepth16Unorm) {
+		return [NSString stringWithFormat:@"a depth attachment pixel format of %lu; Depth32Float (252), Depth32Float_Stencil8 "
+						  "(260) and Depth16Unorm (250, kept as Depth32Float) are the depth formats served",
+				 (unsigned long)[d depthAttachmentPixelFormat]];
 	}
 	/* the stencil is the S8 plane of a Depth32Float_Stencil8 texture, so a stencil format is that one, alone or with the
 	 * same depth format beside it */
@@ -4932,6 +4941,20 @@ hm_memoryless_give(hakios_metal_texture *t, unsigned type, unsigned format, unsi
 	MTLTextureUsage usage;
 	MTLTextureSwizzleChannels swizzle;
 
+	if (descriptor != nil && [descriptor pixelFormat] == MTLPixelFormatDepth16Unorm) {
+		/* Depth16Unorm, kept as Depth32Float (hm_depth16): the same tests, depths from 0 to 1 when sampled, finer steps */
+		MTLTextureDescriptor *wide = [[descriptor copy] autorelease];
+		id made;
+
+		[wide setPixelFormat:MTLPixelFormatDepth32Float];
+		HM_ONCE("a Depth16Unorm texture was asked for; it is made Depth32Float, the depth format the hardware path here has, "
+			"and answers Depth16Unorm\n");
+		made = [self newTextureWithDescriptor:wide];
+		if (made != nil) {
+			[made hakiosAskedFormat:MTLPixelFormatDepth16Unorm];
+		}
+		return made;
+	}
 	if (hm_timeline_on() && descriptor != nil && [descriptor width] * [descriptor height] >= 500000) {
 		hm_print("timeline: a texture of %lux%lu, format %lu, storage %lu, usage %#lx (not a surface)\n", (unsigned long)[descriptor width],
 			 (unsigned long)[descriptor height], (unsigned long)[descriptor pixelFormat], (unsigned long)[descriptor storageMode],
@@ -5373,12 +5396,15 @@ hm_refuse_sampler(NSString *why)
 
 /* The whole of -supportsTextureSampleCount: as well: _MTLDevice's is one instruction that tail-calls this selector
  * (iOS 27.2's Metal, 0x1a5b45acc -> 0x1a8088c20), so this must not ask that one back -- it would be the other half of
- * an endless loop. One sample, as the iOS 16.5 port's driver answered (userland/userland/src/hakiosmetal.m): the core
- * makes two- and four-sample targets and resolves them, but a yes here is an application choosing MSAA where it chose
- * none before, which is a change of its own to measure. VFX's colour ramps ask before they make a target. */
+ * an endless loop. One sample and two: the core makes two- and four-sample targets and resolves them. Two, because
+ * iOS 27's own wallpaper will not draw without it -- its scene renderer (MercuryPoster's Celosia) asks for two and,
+ * told no, gives up ("MTLDevice does not support sampleCount: 2", the coordinator's setupFailed): the gallery's and
+ * the editor's iOS 27 were black but for the clock. Not four: a yes there is an application choosing MSAA where it
+ * chose none before, a change of its own to measure (VFX's colour ramps ask before they make a target), and one that
+ * asks for four anyway (Maps) is drawn with two (hm_target_samples). */
 - (BOOL)supportsSampleCount:(NSUInteger)count
 {
-	return count == 1;
+	return count == 1 || count == 2;
 }
 
 /* MTLArgumentDescriptor members, in the layout the front end reads back (HakiosMetalArgumentEncoder) */
@@ -5404,6 +5430,12 @@ hm_refuse_sampler(NSString *why)
  * layout here starts on a page. */
 - (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(MTLTextureDescriptor *)descriptor
 {
+	if (descriptor != nil && [descriptor pixelFormat] == MTLPixelFormatDepth16Unorm) {
+		MTLTextureDescriptor *wide = [[descriptor copy] autorelease];   /* (made as Depth32Float, hm_depth16) */
+
+		[wide setPixelFormat:MTLPixelFormatDepth32Float];
+		return [self heapTextureSizeAndAlignWithDescriptor:wide];
+	}
 	MTLTextureUsage usage = [descriptor usage] & ~(MTLTextureUsage)MTLTextureUsagePixelFormatView;
 	const MTLTextureType type = [descriptor textureType];
 	const BOOL depth = [descriptor pixelFormat] == MTLPixelFormatDepth32Float || [descriptor pixelFormat] == MTLPixelFormatDepth32Float_Stencil8;
@@ -5754,7 +5786,8 @@ HM_REFUSES_OUT_LOUD
 - (NSUInteger)width                 { return hakios_metal_texture_width(_texture); }
 - (NSUInteger)height                { return hakios_metal_texture_height(_texture); }
 - (NSUInteger)depth                 { return hakios_metal_texture_type(_texture) == MTLTextureType3D ? hakios_metal_texture_depth(_texture) : 1; }
-- (MTLPixelFormat)pixelFormat       { return _ycbcr != 0 ? _ycbcrFormat : (MTLPixelFormat)hakios_metal_texture_format(_texture); }
+- (MTLPixelFormat)pixelFormat       { return _ycbcr != 0 ? _ycbcrFormat : _askedFormat != 0 ? _askedFormat : (MTLPixelFormat)hakios_metal_texture_format(_texture); }
+- (void)hakiosAskedFormat:(MTLPixelFormat)format { _askedFormat = format; }
 - (MTLTextureType)textureType       { return (MTLTextureType)hakios_metal_texture_type(_texture); }
 - (MTLTextureUsage)usage            { return _usage; }
 - (NSUInteger)mipmapLevelCount      { return hakios_metal_texture_levels(_texture); }
