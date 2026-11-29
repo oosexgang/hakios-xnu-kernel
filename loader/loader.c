@@ -63,13 +63,14 @@ struct boot_video {
 };
 
 /*
- * The kernel's pexpert/arm64/boot.h, as kernel/patches/0002 leaves it: 608, the layout before xnu-12377 (which has 1024).
- * The two must agree. When they did not, the kernel read bootFlags and memSizeActual past what was written and zeroed here --
- * whatever an earlier run left in that memory, which moved with the payload's size. Some images booted; others gave
- * max_mem_actual garbage, scale_setup a thread_max of 0x7ffff600 and ulock_initialize a 16 GB hash: a panic in the first
- * second, every boot of those images. tests/tools_test.py compares the two.
+ * The kernel's pexpert/arm64/boot.h, as kernel/patches/0002 leaves it: 1024, xnu-12377's own. The two must agree. When they
+ * did not, the kernel read bootFlags and memSizeActual past what was written and zeroed here -- whatever an earlier run left
+ * in that memory, which moved with the payload's size. Some images booted; others gave max_mem_actual garbage, scale_setup a
+ * thread_max of 0x7ffff600 and ulock_initialize a 16 GB hash: a panic in the first second, every boot of those images.
+ * tests/tools_test.py compares the two. (608 until 25.11, the older loader's layout: a run's line was some 540 bytes by
+ * then, and three more arguments cut the last one, xl's wifi_mac, to "cc:42" -- the radio had no address, and no network.)
  */
-#define BOOT_LINE_LENGTH 608
+#define BOOT_LINE_LENGTH 1024
 
 struct boot_args {
 	uint16_t revision;
@@ -1052,7 +1053,16 @@ struct kernel_live {
 	uint64_t magic2;                /* "XNULIVE2": the kernel is new enough to have what follows */
 	uint64_t sound;                 /* (a virtual address too) the same for a recording of the sound */
 	uint64_t crumb;                 /* the last loader_checkpoint(n) the kernel passed */
+	uint64_t magic3;                /* "XNULIVE3": the kernel is new enough to have what follows */
+	uint64_t screen;                /* the physical address of the frame on the panel (flipping); 0: SCREEN.base */
+	uint64_t magic4;                /* "XNULIVE4": the kernel is new enough to have what follows */
+	uint64_t screen_seq;            /* odd while the kernel changes SCREEN and SCREEN_GEOMETRY */
+	uint64_t screen_geometry;       /* width | height << 16 | bytes per row << 32 of the frame at SCREEN; 0: SCREEN's own */
 };
+#define KERNEL_LIVE_MAGIC3      0x334556494c554e58ULL
+#define KERNEL_LIVE_MAGIC4      0x344556494c554e58ULL
+/* the geometry of the frame "oem screenshot" staged last, which "getvar screen" gives from then on (0: none staged) */
+static uint64_t shot_width, shot_height, shot_stride;
 
 /*
  * Battery state shared with XNU.  Qualcomm's charger firmware remains a UEFI
@@ -3876,8 +3886,23 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		}
 		if (n < BOOT_LINE_LENGTH - 1) ba->commandLine[n++] = ' ';
 	}
-	for (const char *c = pi.cmdline; *c && n < BOOT_LINE_LENGTH - 1; c++) {
-		ba->commandLine[n++] = *c;
+	{
+		const char *c = pi.cmdline;
+
+		for (; *c && n < BOOT_LINE_LENGTH - 1; c++) {
+			ba->commandLine[n++] = *c;
+		}
+		/* (said, not cut in silence: the arguments past the end are not the kernel's -- the last of them, a run's wifi_mac,
+		 * once left the radio without an address and the phone without a network, and nothing said why) */
+		if (*c) {
+			uint32_t lost = 0;
+
+			while (c[lost]) {
+				lost++;
+			}
+			print("THE BOOT LINE IS TOO LONG: %d bytes of the payload's arguments do not fit in the kernel's %d; from \"%s\" on "
+			    "they are left out\n", (uint64_t)lost, (uint64_t)BOOT_LINE_LENGTH, c);
+		}
 	}
 
 	/* --- device tree ---------------------------------------------------- */
@@ -3962,6 +3987,13 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	dt_prop_u32(&w, "effective-production-status-ap", 1);
 	dt_prop_u32(&w, "effective-security-mode-ap", 1);
 	dt_prop_u32(&w, "secure-boot", 1);
+	/*
+	 * The digest the boot chain uses and the security domain it is fused for, as iBoot reports them for the iPhone
+	 * (A13: SHA2-384; 1, the production domain). libimage4 chooses its chip by them (_darwin_el0_query_chip): without
+	 * the method it stopped every program linked with it, "non-sensical crypto hash method" -- cryptexd at each start.
+	 */
+	dt_prop_str(&w, "crypto-hash-method", "sha2-384");
+	dt_prop_u32(&w, "security-domain", 1);
 	dt_prop_u32(&w, "production-cert", 1);
 	dt_prop_u32(&w, "development-cert", 0);
 	dt_prop_u32(&w, "embedded-panic-log-size", PANIC_LOG_SIZE);
@@ -3972,6 +4004,15 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	dt_prop_u32(&w, "nvram-bank-count", 1);
 	dt_prop_u32(&w, "nvram-current-bank", 0);
 	dt_prop(&w, "nvram-proxy-data", nvram_image, sizeof(nvram_image));
+	/*
+	 * Where iBoot puts the properties of the boot manifest it booted with (its MANP). libimage4 opens the node as it
+	 * starts (_darwin_el0_init: /chosen, /product, /defaults, /chosen/manifest-properties, in that order, each a panic
+	 * if it is not there), so every program linked with it -- cryptexd first -- stopped with SIGTRAP before main, and
+	 * launchd started it again, over and over. There is no manifest here: the node is there, with nothing in it, and
+	 * a property asked of it is "not present", which libimage4 takes as it is (it asks for each one by name).
+	 */
+	dt_begin(&w, "manifest-properties");
+	dt_end(&w);
 	dt_begin(&w, "memory-map");
 	/*
 	 * "RAMDisk" becomes /dev/md0, the root (the kernel and launchd treat
@@ -4105,8 +4146,13 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		dt_prop_u64(&w, "bus-frequency", 100000000ULL);
 		dt_prop_u64(&w, "memory-frequency", 100000000ULL);
 		dt_prop_u64(&w, "peripheral-frequency", 24000000ULL);
+		/* the kernel's Edge scheduler places threads by the cluster type: E for the slower cores, P for the rest
+		 * (XNU's ml_parse_cpu_topology reads it as a number, 'E' or 'P') */
 		if (plat->small_cores & (1u << ((cpu_mpidr[i] >> plat->core_shift) & 31))) {
 			dt_prop_u32(&w, "small-core", 1);
+			dt_prop_u32(&w, "cluster-type", 'E');
+		} else {
+			dt_prop_u32(&w, "cluster-type", 'P');
 		}
 		dt_end(&w);
 	}
@@ -4664,7 +4710,11 @@ fb_command(char *cmd)
 			} else if (str_eq(var, "screen") && SCREEN.base != 0) {
 				/* width height bytes-per-row -- formatted here, not through the log, which a kernel run leaves full */
 				char geom[40], *o = geom;
+				/* (the last "oem screenshot"'s, when there was one: a frame the kernel showed may be of its own size) */
 				uint64_t v[3] = { SCREEN.width, SCREEN.height, SCREEN.stride };
+				if (shot_stride != 0) {
+					v[0] = shot_width, v[1] = shot_height, v[2] = shot_stride;
+				}
 				for (int k = 0; k < 3; k++) {
 					char digits[20];
 					int nd = 0;
@@ -4867,10 +4917,34 @@ fb_command(char *cmd)
 				fb_reply("FAIL", "no display");
 				return;
 			}
-			staged_data = (const char *)(uintptr_t)SCREEN.base;
-			staged_len = (uint64_t)SCREEN.stride * SCREEN.height;
+			/* (a kernel that shows frames by address says which: a buffer past the firmware's, in its reservation; or, a
+			 * newer one, any frame with its own geometry -- the window server's surface the pipe scans out and stretches) */
+			uint64_t shown = SCREEN.base, width = SCREEN.width, height = SCREEN.height, stride = SCREEN.stride;
+			if (running_live != NULL && running_live->magic2 == KERNEL_LIVE_MAGIC2 && running_live->magic3 == KERNEL_LIVE_MAGIC3) {
+				const volatile struct kernel_live *live = running_live;
+				uint64_t at = 0, geometry = 0;
+				int steady = 0;
+				for (int tries = 0; tries < 1000 && !steady; tries++) {
+					uint64_t seq = live->magic4 == KERNEL_LIVE_MAGIC4 ? live->screen_seq : 0;
+					__asm__ volatile ("dmb ish" : : : "memory");
+					at = live->screen;
+					geometry = live->magic4 == KERNEL_LIVE_MAGIC4 ? live->screen_geometry : 0;
+					__asm__ volatile ("dmb ish" : : : "memory");
+					steady = (seq & 1) == 0 && (live->magic4 != KERNEL_LIVE_MAGIC4 || live->screen_seq == seq);
+				}
+				uint64_t gw = geometry & 0xffff, gh = (geometry >> 16) & 0xffff, gs = geometry >> 32;
+				if (steady && geometry != 0 && at >= 0x80000000ULL && gw != 0 && gh != 0 && gw <= 8192 && gh <= 8192 && gs >= 4 * gw &&
+				    gs <= 65536) {
+					shown = at, width = gw, height = gh, stride = gs;
+				} else if (steady && at > SCREEN.base && at < SCREEN.base + 0x4000000ULL) {
+					shown = at;
+				}
+			}
+			shot_width = width, shot_height = height, shot_stride = stride;
+			staged_data = (const char *)(uintptr_t)shown;
+			staged_len = stride * height;
 			/* what the kernel drew went to memory, past our cache: drop the lines we still hold of it */
-			for (uint64_t at = SCREEN.base & ~63ULL; at < SCREEN.base + staged_len; at += 64) {
+			for (uint64_t at = shown & ~63ULL; at < shown + staged_len; at += 64) {
 				__asm__ volatile ("dc civac, %0" : : "r" (at) : "memory");
 			}
 			__asm__ volatile ("dsb sy" : : : "memory");

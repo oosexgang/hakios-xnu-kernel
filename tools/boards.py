@@ -65,7 +65,8 @@ SOC_SCHEMA = {
     'clocks': {'gcc': (int, True), 'gcc_disp_ahb_cbcr': (int, True), 'dispcc': (int, True),
                'dispcc_mdss_gdscr': (int, True), 'dispcc_mdss_ahb_cbcr': (int, True),
                'dispcc_mdss_pclk0_cbcr': (int, False), 'dispcc_mdss_mdp_cbcr': (int, False)},
-    'display': {'dsi0': (int, True), 'intf1': (int, False)},
+    'display': {'dsi0': (int, True), 'intf1': (int, False), 'scanout_pipe': (int, False), 'scanout_flush_bit': (int, False),
+                'ctl0': (int, False)},
     'thermal': {'tsens': ([int], True)},
     'spmi': {'core': (int, True), 'cnfg': (int, True), 'observer': (int, True), 'channels': (int, False),
              'ee': (int, False)},
@@ -88,7 +89,7 @@ BOARD_SCHEMA = {
             'gcc_debug_gpucc': (int, True), 'zap_must_authenticate': (bool, False),
             'speeds_khz': ([int], True), 'speed_levels': ([int], True), 'default_speed': (int, True),
             'alt_model': (str, False), 'alt_bins': ([int], False)},
-    'screen': {'statusbar_leading_shift': (int, True)},
+    'screen': {'statusbar_leading_shift': (int, True), 'flip_region': (int, False)},
     'wifi': {'radio_model': (int, True), 'early_pool_mb': (int, False)},
     'loader': {'fb_base': (U64, False), 'log_other_cpu': (bool, False), 'uefi_charger': (bool, False)},
     'uefi': {'fd_base': (U64, True), 'fd_size': (int, True), 'header_version': (int, False)},
@@ -119,9 +120,10 @@ FEATURE_BOOTARGS = {
     'wifi-wcn6750': 'wifi=1',
     'mic-wcd938x': 'mic=N with adsp=1',
     'modem-sm7325': 'modem=1',
+    'bluetooth-wcn6750': 'bt=-1 looks; bt=1 identifies the controller; bt=2 is Bluetooth for iOS',
 }
 # features that are a driver of one part as one phone has it wired, by the first word of their names
-PART_DRIVERS = ('touch', 'speaker', 'haptic', 'torch', 'camera', 'wifi', 'mic', 'modem')
+PART_DRIVERS = ('touch', 'speaker', 'haptic', 'torch', 'camera', 'wifi', 'mic', 'modem', 'bluetooth')
 # ... and of the board's own file
 FEATURE_NEEDS_OF_BOARD = {'gpu-a660': 'gpu', 'adsp': 'adsp', 'buttons-pmic': 'buttons'}
 GPU_SPEEDS = 5          # (struct hakios_board: gpu.speeds_khz)
@@ -465,7 +467,10 @@ def table_text(socs, boards):
                            f'.dispcc_mdss_mdp_cbcr = {clocks.get("dispcc_mdss_mdp_cbcr", 0):#x},')
             out.append('\t\t},')
         if 'intf1' in soc.get('display', {}):
-            out.append(f'\t\t.display = {{ .intf = {soc["display"]["intf1"]:#010x} }},')
+            d = soc['display']
+            flip = board.get('screen', {}).get('flip_region', 0) if 'scanout_pipe' in d and 'ctl0' in d else 0
+            out.append(f'\t\t.display = {{ .intf = {d["intf1"]:#010x}, .scanout_pipe = {d.get("scanout_pipe", 0):#010x}, '
+                       f'.ctl0 = {d.get("ctl0", 0):#010x}, .scanout_flush_bit = {d.get("scanout_flush_bit", 0)}, .flip_region = {flip:#x} }},')
         kind = {'dcs': 'HAKIOS_BACKLIGHT_DCS', 'soft': 'HAKIOS_BACKLIGHT_SOFT'}.get(light.get('type'), 'HAKIOS_BACKLIGHT_NONE')
         if dcs:
             out += [

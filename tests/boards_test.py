@@ -326,7 +326,7 @@ class Check(Sandbox):
             (self.soc, 'io_base = 0x400000', 'io_base = 0', 'io_base must not be 0'),
             (self.board, '"cpufreq-epss"', '"cpufreq-epss", "display-scan"', 'feature "display-scan" needs intf1'),
             (self.board, '"cpufreq-epss"]\n[backlight]\ntype = "dcs"\npanel_mode = "command"',
-             '"display-scan"]\n[backlight]\ntype = "dcs"\npanel_mode = "video"', 'needs a command-mode panel'),
+             '"display-scan"]\n[backlight]\ntype = "dcs"\npanel_mode = "video"', 'needs intf1 in [display]'),   # (a video panel is followed too)
             (self.soc, 'domain_cores = [4, 3, 1]', 'domain_cores = [4, 3]', 'domain_cores adds up to 7 cores, [platform] has 8'),
             (self.soc, 'domain_cores = [4, 3, 1]', 'domain_cores = [4, 2, 2]\n', None),
             (self.soc, 'domain_cores = [4, 3, 1]', 'domain_cores = [2, 2, 2, 1, 1]', 'one to four groups'),

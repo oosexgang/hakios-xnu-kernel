@@ -15,6 +15,13 @@ dispcc_mdss_mdp_cbcr = 0x1014       # disp_cc_mdss_mdp_clk    }
 [display]
 dsi0 = 0x0ae94000                   # mdss_dsi0, reg "dsi_ctrl" (DSI controller 2.5)
 intf1 = 0x0ae36000                  # mdss_dsi0, reg "mdp_intf_base": the interface the panel hangs on
+# The pipe the firmware scans its framebuffer out through (display_probe=1, 203506-run.log: SSPP vig0 fetches
+# 0xe1000000, 1080 x 2400, stride 4320) and the control path it is staged on (ctl0: layer0 vig0, intf1, dsc0) --
+# the device tree's sde node: qcom,sde-sspp-off vig0 0x5000 and qcom,sde-ctl-off 0x16000 from 0xae00000. A new
+# SRC0_ADDR takes at the next refresh once CTL_FLUSH has the pipe's bit (dpu_hw_ctl.c: SSPP_VIG0 is bit 0).
+scanout_pipe = 0x0ae05000
+scanout_flush_bit = 0
+ctl0 = 0x0ae16000
 
 # The PMIC arbiter: the way to the power management chips on the SPMI bus (qcom,spmi-pmic-arb, by
 # reg-names "core", "cnfg", "obsrvr" and "chnls"). The keys are read through it; the flashlight and the

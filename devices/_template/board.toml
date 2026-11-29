@@ -20,7 +20,7 @@ soc = "sm0000"                      # soc/sm0000.toml: where the blocks of the c
 # and these, each a driver of one part wired the way one phone has it -- list one only if your phone
 # has that part on the same pins and bus (kernel/overlay/bsd/dev/hakios_board.h, docs/drivers.md):
 #   touch-goodix, touch-ft3658u, speaker-aw88261, haptic-aw86927, torch-pm8350c, camera-redwood,
-#   wifi-wcn6750, mic-wcd938x, modem-sm7325
+#   wifi-wcn6750, mic-wcd938x, modem-sm7325, bluetooth-wcn6750
 features = []
 
 # The panel's light (docs/backlight.md).
@@ -95,6 +95,8 @@ type = "soft"                       # "dcs": MIPI DCS 0x51 through the DSI contr
 # front camera is a hole at the top left, where the status bar's clock would be drawn.
 # [screen]
 # statusbar_leading_shift = 24      # points (not pixels) the status bar's leading items move right
+# flip_region = 0x2300000           # bytes of the firmware's framebuffer reservation (Android's cont_splash_region):
+#                                   # room for frames shown by address, not copied (MiniIOMobileFramebuffer.cpp); 0: none
 
 # The loader (loader/) under this phone's UEFI, which tells boards apart by the framebuffer the firmware
 # reports. Needs [platform] in the SoC file. Leave the section out while the phone is started another way.

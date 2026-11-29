@@ -57,6 +57,8 @@ enum {
 	HAKIOS_HAS_MIC_WCD938X     = 1u << 12,  /* the microphones on a WCD938x codec, through the audio DSP (hakios_mic.c) */
 	HAKIOS_HAS_MODEM_SM7325    = 1u << 16,  /* an SM7325's modem, its packet engine and the SIM as this phone has them
 	                                         * (hakios_mpss.c, hakios_ipa.c, hakios_nas.c, hakios_cell.c) */
+	HAKIOS_HAS_BLUETOOTH_WCN6750 = 1u << 17, /* a WCN6750's Bluetooth on serial engine 7 of the first QUP, BT_EN on pin 85,
+	                                         * as redwood has it (hakios_bt.c, hakios_bt_host.c) */
 };
 
 /* how the panel's light is set (bsd/dev/hakios_backlight.c) */
@@ -84,6 +86,13 @@ struct hakios_board {
 	/* the display controller (soc: [display]) */
 	struct {
 		uint32_t intf;                  /* the interface the panel hangs on (INTF_*): its timing and counters */
+		/* the source pipe the firmware left scanning out its framebuffer (an SSPP: its SRC0_ADDR is where the frame
+		 * is fetched from), the control path whose flush makes a new address take at the next refresh (CTL_FLUSH, the
+		 * pipe's bit), and the length of the firmware's reservation the framebuffer begins (board: [screen]
+		 * flip_region): room for frames shown by address. 0: not known, frames are written into the one buffer */
+		uint32_t scanout_pipe, ctl0;
+		uint32_t scanout_flush_bit;
+		uint32_t flip_region;
 	} display;
 
 	/* the panel's light (board: [backlight]; soc: [display]) */
