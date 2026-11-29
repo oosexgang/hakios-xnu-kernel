@@ -237,7 +237,6 @@ LOADER
 F:	arch/arm64/boot/loader.c
 F:	arch/arm64/boot/efi.h
 F:	arch/arm64/boot/src/
-F:	arch/arm64/boot/uefi/
 F:	arch/arm64/boot/build.sh
 F:	bench
 F:	build.config.bench

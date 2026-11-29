@@ -73,7 +73,9 @@ hakios_drivers_init(void)
 	}
 	/* what everything else reads */
 	hakios_input_init();           /* /dev/hakios-touch: the queue every source of touches and keys feeds */
-	hakios_hid_init();             /* /dev/hakios-hid: the HID devices programs make (board/hid.c, MiniIOHIDResource.cpp) */
+	if (CONFIG_IOKIT_HID_RESOURCE) {
+		hakios_hid_init();     /* /dev/hakios-hid: the HID devices programs make (board/hid.c, MiniIOHIDResource.cpp) */
+	}
 	hakios_board_init();            /* which board this is and what it has, in the log (board/board.c) */
 
 	/* the processor */

@@ -21,6 +21,7 @@
 #define stat(path, st) t_stat(path, st)  /* (a macro with arguments: struct stat stays what it is) */
 #define lstat t_lstat
 #define chown t_chown
+#define fchown t_fchown
 #define chmod t_chmod
 #define mkdir t_mkdir
 #define symlink t_symlink
@@ -41,6 +42,7 @@
 #undef stat
 #undef lstat
 #undef chown
+#undef fchown
 #undef chmod
 #undef mkdir
 #undef symlink
@@ -66,6 +68,7 @@ int     system(const char *command);
 int     open(const char *path, int flags, ...);
 int     unlink(const char *path);
 int     chown(const char *path, unsigned uid, unsigned gid);
+int     fchown(int fd, unsigned uid, unsigned gid);
 int     chmod(const char *path, unsigned mode);
 int     mkdir(const char *path, unsigned mode);
 int     symlink(const char *target, const char *path);
@@ -252,6 +255,22 @@ int
 t_chown(const char *path, int uid, int gid)
 {
 	return answer(chown(host_path(path), (unsigned)uid, (unsigned)gid));
+}
+
+/* an open file's owner: given to mobile when the test runs as root; otherwise not looked at (and not refused, as the
+ * host would refuse it to anyone else) */
+int
+t_fchown(int fd, int uid, int gid)
+{
+	return getuid() == 0 ? answer(fchown(fd, (unsigned)uid, (unsigned)gid)) : 0;
+}
+
+/* the calls init makes directly (a disk's block count and size for the data volume, sync): none of them here */
+long
+mini_syscall(long number, long a, long b, long c, long d, long e, long f)
+{
+	(void)number; (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+	return -1;
 }
 
 int

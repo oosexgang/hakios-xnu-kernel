@@ -179,11 +179,15 @@ struct sysctl_oid {
 	sysctl_handler_t handler;
 	int flags;
 };
+/* the loader's log, a character at a time (osfmk/arm64/loader_return.c): here the log a test reads (log_text) */
+void loader_log_putc(char c);
 void fake_sysctl_register(struct sysctl_oid *oid);
 int sysctl_io_number(struct sysctl_req *req, long long value, size_t size, void *pointer, int *changed);
 int sysctl_handle_int(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req);
 int fake_sysctl_out(struct sysctl_req *req, const void *data, size_t size);
 #define SYSCTL_OUT(req, p, l)   fake_sysctl_out(req, p, l)
+int fake_sysctl_in(struct sysctl_req *req, void *data, size_t size);
+#define SYSCTL_IN(req, p, l)    fake_sysctl_in(req, p, l)
 #define OID_AUTO (-1)
 #define CTLFLAG_RD 1
 #define CTLFLAG_WR 2
@@ -193,6 +197,7 @@ int fake_sysctl_out(struct sysctl_req *req, const void *data, size_t size);
 #define CTLTYPE_INT 0
 #define CTLTYPE_STRING 0
 #define CTLTYPE_QUAD 0
+#define CTLTYPE_OPAQUE 0
 #define FAKE_OID(parent, nm, k, a1, a2, h, fl) \
 	static struct sysctl_oid fake_oid_##parent##_##nm = { #parent "." #nm, k, a1, a2, h, fl }; \
 	__attribute__((constructor)) static void fake_reg_##parent##_##nm(void) { fake_sysctl_register(&fake_oid_##parent##_##nm); }

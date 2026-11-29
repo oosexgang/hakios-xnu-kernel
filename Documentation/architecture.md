@@ -36,7 +36,7 @@ stock fastboot ──"fastboot boot"──► UEFI
 When the kernel is done, or panics, it returns to the loader, which still holds the phone's USB link.
 A reboot brings Android back.
 
-For the POCO X5 Pro's U-Boot path, see [the Redwood U-Boot build and console guide](../arch/arm64/boot/u-boot/README.md). U-Boot supplies the EFI environment and command shell; `loader.efi` still builds the XNU handoff.
+For the POCO X5 Pro's U-Boot path, see the organization's `hakios-uefi` repository (its U-Boot guide), which left this one with the rest of the board's firmware. U-Boot supplies the EFI environment and command shell; `loader.efi` still builds the XNU handoff.
 
 ## Three layers, three kinds of change
 
@@ -181,7 +181,7 @@ against the scripts that fetch).
 | Darwin itself (IPSW contents) | Apple's files are never redistributed. | Extracted on your machine from Apple's IPSW. |
 | The phone's firmware (GPU, DSP, touch) | The vendor's; taken from the same phone it runs on. | `adb pull` from its Android. |
 | theos (cctools linker, iPhoneOS SDK) | A third-party toolchain. The kernel can be linked with LLVM's own Mach-O tools instead, with the SDK's headers alone ([building.md](building.md)); the `darwin/` scripts need theos. | [theos.dev](https://theos.dev/docs/installation-linux) |
-| The UEFI for a phone | A port of Mu-Silicium per device. | `arch/arm64/boot/uefi/` has the changes every port needs; a phone's own port is in its package. |
+| The UEFI for a phone | A port of Mu-Silicium (or U-Boot) per device. | The `hakios-uefi` repository has what every port shares; a phone's own platform is in its device repository. |
 | **Renoir's resident loader, its recovery payload tool and the user-space root tree** | They live in the team's working tree (`darwin-renoir`), which has not been published. | Not available yet. `darwin/tools/boot26.py` and the `darwin/userland/*.sh` scripts need it. |
 
 The last row is the gap between this repository and booting Renoir from a clean checkout.

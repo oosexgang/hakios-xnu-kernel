@@ -194,6 +194,10 @@ for header in $(sed -n 's/^#include <\(.*\)>$/\1/p' "$HERE/../kernel/lx/src/lx_b
 	mkdir -p "$LXKPI_STUBS/$(dirname "$header")"
 	: > "$LXKPI_STUBS/$header"
 done
+# (but a Linux host's own linux/types.h stays reachable through it: glibc's sched.h, under pthread.h, includes
+# linux/sched/types.h, which needs its __u32 and the rest)
+printf '%s\n' '#if defined(__has_include_next)' '#if __has_include_next(<linux/types.h>)' '#include_next <linux/types.h>' \
+	'#endif' '#endif' > "$LXKPI_STUBS/linux/types.h"
 echo "== lx_base_test (host${SANITIZE[0]:+, sanitizers})"
 if "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -I"$LXKPI_STUBS" "$HERE/lx_base_test.c" -o "$WORK/lx_base_test"; then
 	scenarios "" "$WORK/lx_base_test"

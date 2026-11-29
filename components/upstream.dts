@@ -102,15 +102,6 @@
 		note = "not fetched by this repository: install it as theos documents";
 	};
 
-	mu-silicium {
-		what = "the UEFI the loader runs under, ported per phone";
-		source = "https://github.com/Project-Silicium/Mu-Silicium";
-		pins = "e51cd877e31c8fbb322032dc4cb6715e83d25ad3";
-		pinned-in = "arch/arm64/boot/uefi/BASE";
-		used-for = "UEFI ports (arch/arm64/boot/uefi; a phone's platform is in its device package)";
-		licence = "BSD-2-Clause-Patent";
-	};
-
 	mesa {
 		what = "freedreno and the AIR-to-NIR shader frontend patches, for OpenGL ES and Metal on the Adreno";
 		source = "https://archive.mesa3d.org/";
