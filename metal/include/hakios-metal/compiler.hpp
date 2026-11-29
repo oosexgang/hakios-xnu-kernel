@@ -43,8 +43,11 @@ struct Resource {
     // a member of an argument buffer (air_resource.argbuf_*): the set's own Metal [[buffer(n)]] and the member's byte
     // offset in it; INDEX is then the binding the front end allocated it, not a Metal index. ~0u: not a member
     uint32_t argbufSet = ~0u;
-    uint32_t argbufOffset = 0;
+    uint32_t argbufOffset = 0;   // kArgbufWhole: the set ITSELF, bound from its first byte (air_resource.argbuf_whole)
 };
+// the set's own bytes as a constant buffer, for the numbers constantDataAtIndex: writes into it beside the descriptors
+// (an offset no member has: a set is a few hundred bytes, never 4 GiB)
+constexpr uint32_t kArgbufWhole = ~0u;
 
 // Argument buffers: every member among RESOURCES bound into B from what its set holds -- the eight bytes at the
 // member's offset in the buffer bound at the set's Metal index, which MTLArgumentEncoder (or the application itself)
@@ -60,6 +63,8 @@ bool bindArgumentBuffers(const std::vector<Resource>& resources, Bindings* b, st
 // function here has; the front end reads the same members off the metadata (one air_resource each, whatever reads
 // them), and only the front end runs. False with *why: the front end refused the function, or it has no set there.
 bool argumentBufferLayout(const void* bitcode, size_t size, uint32_t set, std::vector<std::pair<uint32_t, uint32_t>>* members, std::string* why);
+// the function's arguments as Metal's pipeline reflection lists them (air_module_reflection's lines)
+bool functionReflection(const void* bitcode, size_t size, std::string* text, std::string* why);
 
 // a kernel compiled here, owning what its Kernel points into
 struct CompiledKernel {
@@ -76,6 +81,14 @@ struct CompiledKernel {
     // a [[threadgroup(0)]] argument the encoder sizes: it starts threadgroupArgBase bytes in, past the static arrays
     bool hasThreadgroupArg = false;
     uint32_t threadgroupArgBase = 0;
+    // [[threadgroup(n)]] for n below numThreadgroupArgs, end to end from threadgroupArgBase in index order, each
+    // 16-aligned; the second and later read their bases from constant buffer threadgroupBasesUbo - 1 (0: none), which
+    // the dispatch fills (Bindings::threadgroupBases): nir_air.h, threadgroup_bases_ubo
+    uint32_t numThreadgroupArgs = 0;
+    uint32_t threadgroupBasesUbo = 0;
+    // the buffers whose bound addresses the kernel compares (two [[buffer]] arguments asked whether they are one): words
+    // 8 + 2k, 9 + 2k of the same constant buffer, the address plus offset bound at runtimeAddressBindings[k]
+    std::vector<uint32_t> runtimeAddressBindings;
 };
 
 // a vertex or fragment function compiled here (render.hpp's Stage), owning what its Stage points into
@@ -110,6 +123,7 @@ bool hasCompiler();
 struct FunctionConstant {
     uint32_t index;
     uint64_t bits;
+    uint64_t more[3] = {0, 0, 0};   // bits 64 to 255 of a vector wider than 64 bits
 };
 using FunctionConstants = std::vector<FunctionConstant>;
 
@@ -134,8 +148,18 @@ struct KnownBuffer {
     std::vector<uint8_t> bytes;
     std::vector<uint8_t> fold;
 };
+// FB_SAMPLES: the samples of the colour attachments a fragment function that reads them (framebuffer fetch) draws into,
+// the pipeline's rasterSampleCount -- above 1 it reads its own sample of each and runs once a sample (lowerFbRead)
 std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants = {},
-                                           uint32_t iboBase = 0, const KnownBuffer* known = nullptr);
+                                           uint32_t iboBase = 0, const KnownBuffer* known = nullptr, uint32_t fbSamples = 1);
+// ...only as the stage cache holds it (HAKIOS_METAL_CACHE, then HAKIOS_METAL_CACHE_SEED): nullptr when it is not there,
+// nothing compiled -- what a draw may wait for, where a compile it may not (an uber shader's translation is 0.15-1 s)
+std::unique_ptr<CompiledStage> compileStageCached(const void* bitcode, size_t size, const FunctionConstants& constants = {},
+                                                 uint32_t iboBase = 0, const KnownBuffer* known = nullptr, uint32_t fbSamples = 1);
+// What the compiler is (the stage cache's key holds it): for whatever else is kept of what it says across boots
+const char* compilerBuild();
+// the stages of the writable cache (HAKIOS_METAL_CACHE) of other builds taken away; how many (stageCacheGeneration)
+unsigned stageCachePrune();
 // Which bytes of the constant buffer at [[buffer(BINDING)]] (LENGTH of them) the function's control flow depends on: what
 // an if's or a loop's condition is computed from, and what a memory access's address is, followed back through the
 // arithmetic to reads of that buffer at constant offsets (*MASK: LENGTH bytes, 1 where so). Reads whose values only go
@@ -144,7 +168,8 @@ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, st
 bool knownBufferControlBytes(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t binding, size_t length,
                              std::vector<uint8_t>* mask, std::string* why);
 // The name a stage compiled from these is filed under in the cache ("" with no cache configured): for the tests
-std::string stageCacheFileName(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase, const KnownBuffer* known);
+std::string stageCacheFileName(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase, const KnownBuffer* known,
+                               uint32_t fbSamples = 1);
 // The visible functions a pipeline links (MTLLinkedFunctions), for the compiles on this thread while a LinkedScope
 // lives: a call of a function a stage only declares, named NAME by its air.visible_function_references, is a call of
 // the linked function called NAME (the front end's air_to_nir_options::linked). Part of a compiled stage's cache name:
@@ -162,6 +187,28 @@ public:
 
 private:
     std::vector<LinkedFunction> saved_;
+};
+// A compute pipeline's stageInputDescriptor for the kernels compiled while one of these lives (the AIR front end's
+// air_stage_in, Metal's numbers): a kernel's [[stage_in]] attributes are fetched by the kernel from the buffers it names
+struct KernelStageInput {
+    struct Attribute { uint32_t location, format, offset, bufferIndex; };
+    struct Layout { uint32_t bufferIndex, stride, stepFunction, stepRate; };
+    std::vector<Attribute> attributes;
+    std::vector<Layout> layouts;
+    uint32_t indexType = 0, indexBufferIndex = 0;
+};
+// a plausible KernelStageInput for a kernel nothing describes (tools/sweep.cpp): every attribute in a buffer of its own from
+// FIRSTBUFFER down, tightly, in the format its type names, stepping by the thread's x; false when it has none
+bool guessStageInput(const void* bitcode, size_t size, uint32_t firstBuffer, KernelStageInput* out);
+class StageInScope {
+public:
+    explicit StageInScope(const KernelStageInput* input);
+    ~StageInScope();
+    StageInScope(const StageInScope&) = delete;
+    StageInScope& operator=(const StageInScope&) = delete;
+
+private:
+    const KernelStageInput* saved_;
 };
 // compileStage's choice for a stage that spilled with ir3's preamble (WITH) and was compiled again without it (WITHOUT):
 // the one that spills less, then the one with fewer registers; WITH on a tie. (CoreAnimation's fixed_frag_lph_cpf: 48

@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <chrono>
 #include <cstring>
+#include <dirent.h>
+#include <unistd.h>
 #include <condition_variable>
 #include <mutex>
 #include <set>
@@ -31,6 +33,40 @@ thread_local std::vector<LinkedFunction> tLinked;   // LinkedScope's
 
 LinkedScope::LinkedScope(std::vector<LinkedFunction> functions) : saved_(std::move(tLinked)) { tLinked = std::move(functions); }
 LinkedScope::~LinkedScope() { tLinked = std::move(saved_); }
+thread_local const KernelStageInput* tStageIn = nullptr;   // StageInScope's
+
+#ifdef HAKIOS_METAL_MESA
+bool guessStageInput(const void* bitcode, size_t size, uint32_t firstBuffer, KernelStageInput* out) {
+    static const struct { const char* name; uint32_t format, bytes; } kTypes[] = {
+        {"float", 28, 4}, {"float2", 29, 8}, {"float3", 30, 12}, {"float4", 31, 16}, {"half", 53, 2}, {"half2", 25, 4},
+        {"half3", 26, 6}, {"half4", 27, 8}, {"int", 32, 4}, {"int2", 33, 8}, {"int3", 34, 12}, {"int4", 35, 16},
+        {"uint", 36, 4}, {"uint2", 37, 8}, {"uint3", 38, 12}, {"uint4", 39, 16}, {"uchar4", 3, 4}, {"char4", 6, 4},
+        {"ushort2", 13, 4}, {"ushort4", 15, 8}, {"short2", 16, 4}, {"short4", 18, 8}, {"uchar", 45, 1}, {"ushort", 49, 2},
+    };
+    void* mem = ralloc_context(nullptr);
+    unsigned locations[31];
+    const char* types[31];
+    const int n = air_module_stage_in(mem, bitcode, size, locations, types, 31);
+    out->attributes.clear();
+    out->layouts.clear();
+    for (int i = 0; i < n && i < 31; i++) {
+        const char* t = types[i];
+        if (std::strncmp(t, "packed_", 7) == 0) t += 7;
+        uint32_t format = 31, bytes = 16;
+        for (const auto& k : kTypes)
+            if (std::strcmp(k.name, t) == 0) format = k.format, bytes = k.bytes;
+        const uint32_t buffer = firstBuffer - uint32_t(i);
+        out->attributes.push_back(KernelStageInput::Attribute{locations[i], format, 0, buffer});
+        out->layouts.push_back(KernelStageInput::Layout{buffer, bytes, 5, 1});
+    }
+    ralloc_free(mem);
+    return n > 0;
+}
+#else
+bool guessStageInput(const void*, size_t, uint32_t, KernelStageInput*) { return false; }
+#endif
+StageInScope::StageInScope(const KernelStageInput* input) : saved_(tStageIn) { tStageIn = input; }
+StageInScope::~StageInScope() { tStageIn = saved_; }
 
 #ifndef HAKIOS_METAL_MESA
 
@@ -41,16 +77,24 @@ std::unique_ptr<CompiledKernel> compileAir(const void*, size_t, std::string* why
     return nullptr;
 }
 
-std::unique_ptr<CompiledStage> compileStage(const void*, size_t, std::string* why, const FunctionConstants&, uint32_t, const KnownBuffer*) {
+std::unique_ptr<CompiledStage> compileStage(const void*, size_t, std::string* why, const FunctionConstants&, uint32_t, const KnownBuffer*, uint32_t) {
     *why = "no compiler in this build: it is linked in with MESA_BUILD= (tools/compiler.mk), and was not";
     return nullptr;
 }
+
+std::unique_ptr<CompiledStage> compileStageCached(const void*, size_t, const FunctionConstants&, uint32_t, const KnownBuffer*, uint32_t) { return nullptr; }
+
+const char* compilerBuild() { return "none"; }
 
 std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage>, std::shared_ptr<CompiledStage>, PixelFormat, std::string* why) {
     *why = "no compiler in this build: it is linked in with MESA_BUILD= (tools/compiler.mk), and was not";
     return nullptr;
 }
 
+bool functionReflection(const void*, size_t, std::string*, std::string* why) {
+    *why = "no compiler in this build: it is linked in with MESA_BUILD= (tools/compiler.mk), and was not";
+    return false;
+}
 bool argumentBufferLayout(const void*, size_t, uint32_t, std::vector<std::pair<uint32_t, uint32_t>>*, std::string* why) {
     *why = "no compiler in this build: it is linked in with MESA_BUILD= (tools/compiler.mk), and was not";
     return false;
@@ -61,7 +105,7 @@ bool knownBufferControlBytes(const void*, size_t, const FunctionConstants&, uint
     return false;
 }
 
-std::string stageCacheFileName(const void*, size_t, const FunctionConstants&, uint32_t, const KnownBuffer*) { return {}; }
+std::string stageCacheFileName(const void*, size_t, const FunctionConstants&, uint32_t, const KnownBuffer*, uint32_t) { return {}; }
 
 #else
 
@@ -155,7 +199,7 @@ uint8_t elementOf(nir_alu_type t) {
 // nir_tex_instr_need_sampler); an image intrinsic addresses src[0], a constant the front end wrote from the binding
 // (air_intrinsics.c:2306-2347), through IBO slot numSsbos + index (ir3_image.c:50-52). The front end emits no deref,
 // no handle and no texture_offset, so a non-constant index is refused by name rather than guessed at.
-bool walkTextures(nir_shader* nir, Kernel& k, uint32_t* highestSampler, std::string* why) {
+bool walkTextures(nir_shader* nir, Kernel& k, uint32_t* highestSampler, std::string* why, const air_shader_info* info = nullptr) {
     const std::string name = nir->info.name ? nir->info.name : "the kernel";
     *highestSampler = 0;
     bool anySampler = false;
@@ -214,6 +258,36 @@ bool walkTextures(nir_shader* nir, Kernel& k, uint32_t* highestSampler, std::str
                     }
                     if (!load && !store && !size) continue;
                     if (!nir_src_is_const(in->src[0])) {
+                        // an image at a mip level known only at run time (the front end's level slots): every slot of every
+                        // such binding takes this access's shape, each naming its level of the binding (KernelTexture)
+                        bool levels = false;
+                        for (unsigned r = 0; info != nullptr && r < info->num_resources; r++) {
+                            const air_resource& res = info->resources[r];
+                            if (res.level_of_plus1 == 0) continue;
+                            KernelTexture* t = nullptr;
+                            if (!slot(res.index, "image", &t)) return false;
+                            uint8_t dim = 0;
+                            const char* dimName = nullptr;
+                            if (!textureDim(nir_intrinsic_image_dim(in), &dim, &dimName)) {
+                                return refuse(why, name + ": an image at a run-time level is " + dimName + ": not served yet");
+                            }
+                            t->kind = kTexImage;
+                            t->dim = dim;
+                            t->isArray = nir_intrinsic_image_array(in) ? 1 : 0;
+                            t->levelOf = uint8_t(res.level_of_plus1);
+                            t->level = res.level == ~0u ? 0xff : uint8_t(res.level);
+                            if (store) {
+                                t->element = elementOf(nir_intrinsic_src_type(in));
+                                t->bits = uint8_t(nir_src_bit_size(in->src[3]));
+                                t->write = 1;
+                            } else if (load) {
+                                t->element = elementOf(nir_intrinsic_dest_type(in));
+                                t->bits = uint8_t(in->def.bit_size);
+                                t->read = 1;
+                            }
+                            levels = true;
+                        }
+                        if (levels) continue;
                         return refuse(why, name + " stores or loads through an image chosen at run time: only Metal's own [[texture(n)]] indices are served");
                     }
                     uint32_t index = uint32_t(nir_src_as_uint(in->src[0]));
@@ -263,6 +337,7 @@ struct Translation {
     ir3_shader_variant* v = nullptr;
     uint32_t* bin = nullptr;              // the assembled binary (ralloc'd under the variant)
     uint8_t fbTargets[kMaxTextureSlots] = {};   // lowerFbRead's slots: n + 1 where colour attachment n is read
+    uint32_t fbSamples = 1;               // the samples of the targets those slots read (compileStage's FB_SAMPLES)
     Translation() = default;
     Translation(const Translation&) = delete;
     Translation& operator=(const Translation&) = delete;
@@ -375,6 +450,96 @@ bool dropUnreadScratch(nir_shader* nir) {
     return true;
 }
 
+// A small scratch (the front end's allocas: load_scratch and store_scratch at offsets it computed, the whole shader's
+// SCRATCH_SIZE) as a local array of dwords instead, which ir3 keeps in registers up to 256 bytes (ir3_nir.c's
+// nir_lower_vars_to_scratch threshold, 16 * 16) and reads at an index computed at run time by relative addressing --
+// where scratch is private memory, a round trip to RAM each read. RenderBox's filter_blur_fragment copies its kernel's
+// offsets and weights into scratch and reads three of them back each turn of its loop, the texture coordinates waiting
+// on them: 3.1-5.3 ms for 77x184 to 184x125 pixels on the phone, iconservicesagent's icons blocking the window server's
+// frames behind them on the GPU. Every access must be one dwords can serve: 32-bit components at a 4-byte alignment,
+// 64-bit ones as two dwords, an 8- or 16-bit scalar inside one dword (a store read, merged and written back); else the
+// scratch is left as it is. HAKIOS_METAL_KEEP_SCRATCH=1: never (a bisect).
+bool scratchToLocal(nir_shader* nir) {
+    if (nir->scratch_size == 0 || nir->scratch_size > 256 || getenv("HAKIOS_METAL_KEEP_SCRATCH") != nullptr) return false;
+    nir_function_impl* entry = nir_shader_get_entrypoint(nir);
+    if (entry == nullptr) return false;
+    std::vector<nir_intrinsic_instr*> uses;
+    bool ok = true;
+    nir_foreach_function_impl(impl, nir) {
+        nir_foreach_block(block, impl) {
+            nir_foreach_instr(instr, block) {
+                if (instr->type != nir_instr_type_intrinsic) continue;
+                nir_intrinsic_instr* in = nir_instr_as_intrinsic(instr);
+                const bool load = in->intrinsic == nir_intrinsic_load_scratch, store = in->intrinsic == nir_intrinsic_store_scratch;
+                if (!load && !store) continue;
+                if (impl != entry) ok = false;
+                const unsigned bits = load ? in->def.bit_size : in->src[0].ssa->bit_size;
+                const unsigned comps = load ? in->def.num_components : in->src[0].ssa->num_components;
+                const unsigned align = nir_intrinsic_align(in);
+                if (bits == 32 || bits == 64) ok = ok && align >= 4;
+                else if (bits == 16) ok = ok && comps == 1 && align >= 2;
+                else if (bits == 8) ok = ok && comps == 1;
+                else ok = false;
+                uses.push_back(in);
+            }
+        }
+    }
+    if (!ok || uses.empty()) return false;
+    const unsigned words = (nir->scratch_size + 3) / 4;
+    nir_variable* var = nir_local_variable_create(entry, glsl_array_type(glsl_uint_type(), words, 0), "hakios_scratch");
+    nir_builder b = nir_builder_create(entry);
+    for (nir_intrinsic_instr* in : uses) {
+        b.cursor = nir_before_instr(&in->instr);
+        const bool load = in->intrinsic == nir_intrinsic_load_scratch;
+        nir_def* off = in->src[load ? 0 : 1].ssa;
+        if (off->bit_size != 32) off = nir_u2u32(&b, off);
+        nir_def* word = nir_ushr_imm(&b, off, 2);
+        auto at = [&](nir_def* index) { return nir_build_deref_array(&b, nir_build_deref_var(&b, var), index); };
+        const unsigned bits = load ? in->def.bit_size : in->src[0].ssa->bit_size;
+        const unsigned comps = load ? in->def.num_components : in->src[0].ssa->num_components;
+        if (load) {
+            nir_def* got[NIR_MAX_VEC_COMPONENTS];
+            for (unsigned c = 0; c < comps; c++) {
+                if (bits == 32) {
+                    got[c] = nir_load_deref(&b, at(nir_iadd_imm(&b, word, c)));
+                } else if (bits == 64) {
+                    nir_def* lo = nir_load_deref(&b, at(nir_iadd_imm(&b, word, 2 * c)));
+                    nir_def* hi = nir_load_deref(&b, at(nir_iadd_imm(&b, word, 2 * c + 1)));
+                    got[c] = nir_pack_64_2x32_split(&b, lo, hi);
+                } else {
+                    nir_def* w = nir_load_deref(&b, at(word));
+                    nir_def* shift = nir_imul_imm(&b, nir_iand_imm(&b, off, 3), 8);
+                    got[c] = nir_u2uN(&b, nir_ushr(&b, w, shift), bits);
+                }
+            }
+            nir_def_rewrite_uses(&in->def, nir_vec(&b, got, comps));
+        } else {
+            nir_def* value = in->src[0].ssa;
+            const unsigned mask = nir_intrinsic_write_mask(in);
+            for (unsigned c = 0; c < comps; c++) {
+                if (!((mask >> c) & 1)) continue;
+                nir_def* v = nir_channel(&b, value, c);
+                if (bits == 32) {
+                    nir_store_deref(&b, at(nir_iadd_imm(&b, word, c)), v, 1);
+                } else if (bits == 64) {
+                    nir_store_deref(&b, at(nir_iadd_imm(&b, word, 2 * c)), nir_unpack_64_2x32_split_x(&b, v), 1);
+                    nir_store_deref(&b, at(nir_iadd_imm(&b, word, 2 * c + 1)), nir_unpack_64_2x32_split_y(&b, v), 1);
+                } else {
+                    nir_deref_instr* d = at(word);
+                    nir_def* shift = nir_imul_imm(&b, nir_iand_imm(&b, off, 3), 8);
+                    nir_def* keep = nir_inot(&b, nir_ishl(&b, nir_imm_int(&b, int((1u << bits) - 1)), shift));
+                    nir_def* w = nir_iand(&b, nir_load_deref(&b, d), keep);
+                    nir_store_deref(&b, d, nir_ior(&b, w, nir_ishl(&b, nir_u2u32(&b, v), shift)), 1);
+                }
+            }
+        }
+        nir_instr_remove(&in->instr);
+    }
+    nir_metadata_preserve(entry, nir_metadata_control_flow);
+    nir->scratch_size = 0;
+    return true;
+}
+
 // HAKIOS_METAL_PHASES=1: each phase of a stage's compile timed, on standard error (where a specialisation's time goes)
 void phase(const char* what) {
     static const bool on = getenv("HAKIOS_METAL_PHASES") != nullptr;
@@ -395,7 +560,10 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
     if (known != nullptr) {
         key = 0xcbf29ce484222325ull;
         for (size_t i = 0; i < size; i++) key = (key ^ static_cast<const uint8_t*>(bitcode)[i]) * 0x100000001b3ull;
-        for (const FunctionConstant& f : supplied) key = (key ^ (uint64_t(f.index) * 0x9e3779b97f4a7c15ull ^ f.bits)) * 0x100000001b3ull;
+        for (const FunctionConstant& f : supplied) {
+            key = (key ^ (uint64_t(f.index) * 0x9e3779b97f4a7c15ull ^ f.bits)) * 0x100000001b3ull;
+            for (uint64_t m : f.more) key = (key ^ m) * 0x100000001b3ull;
+        }
         for (const LinkedFunction& l : tLinked) {
             for (uint8_t b : l.bitcode) key = (key ^ b) * 0x100000001b3ull;
             for (char ch : l.name) key = (key ^ uint8_t(ch)) * 0x100000001b3ull;
@@ -410,10 +578,25 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
         void* mem = known != nullptr ? ralloc_context(nullptr) : t.mem;
         air_constant_value* constants = nullptr;
         unsigned numConstants = air_module_function_constants(mem, bitcode, size, &constants);
+        // and the constants the linked functions' modules declare that this one does not: a pipeline's constants are
+        // its functions' (VFX's vfx::curves::spline::filled_* read kCurveFunctionConstantSpline_FillRule, which the
+        // fragment function that links them never declares)
+        for (const LinkedFunction& l : tLinked) {
+            air_constant_value* more = nullptr;
+            const unsigned numMore = air_module_function_constants(mem, l.bitcode.data(), l.bitcode.size(), &more);
+            for (unsigned j = 0; j < numMore; j++) {
+                bool have = false;
+                for (unsigned i = 0; i < numConstants && !have; i++) have = constants[i].index == more[j].index;
+                if (have) continue;
+                constants = reralloc(mem, constants, air_constant_value, numConstants + 1);
+                constants[numConstants++] = more[j];
+            }
+        }
         for (const FunctionConstant& f : supplied) {
             for (unsigned i = 0; i < numConstants; i++) {
                 if (constants[i].index == f.index) {
                     constants[i].bits = f.bits;
+                    for (unsigned m = 0; m < 3; m++) constants[i].more[m] = f.more[m];
                     constants[i].supplied = true;
                 }
             }
@@ -421,6 +604,20 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
         air_to_nir_options options{};
         options.constants = constants;
         options.num_constants = numConstants;
+        air_stage_in stageIn{};
+        if (tStageIn != nullptr) {
+            for (const KernelStageInput::Attribute& a : tStageIn->attributes) {
+                if (stageIn.num_attributes == 31) break;
+                stageIn.attributes[stageIn.num_attributes++] = air_stage_in_attribute{a.location, a.format, a.offset, a.bufferIndex};
+            }
+            for (const KernelStageInput::Layout& l : tStageIn->layouts) {
+                if (stageIn.num_layouts == 31) break;
+                stageIn.layouts[stageIn.num_layouts++] = air_stage_in_layout{l.bufferIndex, l.stride, l.stepFunction, l.stepRate};
+            }
+            stageIn.index_type = tStageIn->indexType;
+            stageIn.index_buffer_index = tStageIn->indexBufferIndex;
+            options.stage_in = &stageIn;
+        }
         std::vector<air_stitch_function> linked;
         for (const LinkedFunction& l : tLinked) linked.push_back(air_stitch_function{l.name.c_str(), l.bitcode.data(), l.bitcode.size()});
         options.linked = linked.empty() ? nullptr : linked.data();
@@ -508,13 +705,16 @@ bool inlineSamplersOf(const Translation& t, std::vector<std::pair<uint32_t, Samp
         d.magFilter = st.mag_filter == AIR_SAMPLER_BICUBIC ? 2 : st.mag_filter == AIR_SAMPLER_LINEAR ? 1 : 0;
         d.mipFilter = unsigned(st.mip_filter);
         d.normalizedCoordinates = !st.pixel_coord;
-        // AIR keeps MSL's compare_func numbering (none 0, less .. always 1 to 7, never 8 -- CoreAnimation's constexpr
-        // samplers all carry 8): none and never are a sampler that does not compare, which is what an ordinary sample()
-        // reads it as; a real comparison sampler is not served
-        if (st.compare_func != 0 && st.compare_func != 8) {
-            return refuse(why, what + " compares (compare_func " + std::to_string(st.compare_func) + " in MSL's numbering): comparison samplers are not served yet");
+        // AIR keeps MSL's compare_func numbering (none 0, less 1, less_equal 2, greater 3, greater_equal 4, equal 5,
+        // not_equal 6, always 7, never 8 -- CoreAnimation's constexpr samplers all carry 8): none and never are a sampler
+        // that does not compare, which is what an ordinary sample() reads it as; the rest are MTLCompareFunction's (Less 1,
+        // Equal 2, LessEqual 3, Greater 4, NotEqual 5, GreaterEqual 6, Always 7), which makeSampler serves for the API's
+        // samplers -- VFX's particle_quad_vert samples its shadow map through one
+        static const uint32_t kCompare[9] = {0, 1, 3, 4, 6, 2, 5, 7, 0};
+        if (unsigned(st.compare_func) > 8) {
+            return refuse(why, what + " compares with compare_func " + std::to_string(st.compare_func) + ", which MSL does not have");
         }
-        d.compareFunction = 0;
+        d.compareFunction = kCompare[st.compare_func];
         d.maxAnisotropy = st.max_anisotropy == 0 ? 1 : st.max_anisotropy;
         d.lodMinClamp = floatOfHalf(st.lod_min);
         d.lodMaxClamp = floatOfHalf(st.lod_max);
@@ -562,15 +762,17 @@ enum class PassOrder { kCompute, kGraphics };
 // command-line compiler builds them (ir3_cmdline.c:491-507) with what alloc_variant would have set (ir3_shader.c:
 // 279-355), ir3_compile_shader_nir, one ir3_shader_assemble (it frees the constant data it appends to the binary, so
 // there is no second call)
-// A framebuffer fetch lowered here, before ir3_nir_post_finalize would do it, so that the layer and the sample it reads
-// can be what they always are on this road: 0. nir_lower_fb_read builds txf_ms_fb's coordinate from load_layer_id
-// (which ir3 then makes a flat varying of VARYING_SLOT_LAYER, which no vertex stage here writes: layered targets are
-// refused) and its sample from load_sample_id (which makes ir3 load the sample id: MSAA is refused too). Only reads the
-// lowering itself added are zeroed: one the shader made of its own is left for the draw to refuse by name.
+// A framebuffer fetch lowered here, before ir3_nir_post_finalize would do it, so that the layer it reads can be what it
+// always is on this road: 0. nir_lower_fb_read builds txf_ms_fb's coordinate from load_layer_id (which ir3 then makes a
+// flat varying of VARYING_SLOT_LAYER, which no vertex stage here writes: layered targets are refused) and its sample
+// from load_sample_id. A single-sample target's one sample is 0 too; a multisample target's is the sample the stage runs
+// for (lowerFbRead). Only reads the lowering itself added are zeroed: one the shader made of its own is left for the
+// draw to refuse by name.
 // tools/mesa/ir3-dump.patch runs the same, so that a fixture and a compile here agree.
 namespace {
 struct FbReadCounts {
     unsigned layer = 0, sample = 0;
+    bool keepSample = false;   // a multisample target's fetch: the sample id the lowering added is the stage's own
 };
 bool countLayerSample(nir_builder*, nir_intrinsic_instr* in, void* data) {
     auto* c = static_cast<FbReadCounts*>(data);
@@ -580,7 +782,8 @@ bool countLayerSample(nir_builder*, nir_intrinsic_instr* in, void* data) {
 }
 bool zeroLayerSample(nir_builder* b, nir_intrinsic_instr* in, void* data) {
     const auto* own = static_cast<const FbReadCounts*>(data);
-    if (!((in->intrinsic == nir_intrinsic_load_layer_id && own->layer == 0) || (in->intrinsic == nir_intrinsic_load_sample_id && own->sample == 0))) {
+    if (!((in->intrinsic == nir_intrinsic_load_layer_id && own->layer == 0) ||
+          (in->intrinsic == nir_intrinsic_load_sample_id && own->sample == 0 && !own->keepSample))) {
         return false;
     }
     b->cursor = nir_before_instr(&in->instr);
@@ -745,11 +948,19 @@ bool lowerHalfDerivative(nir_builder* b, nir_intrinsic_instr* intr, void*) {
 // INSTRUCTION a slot of its own (num_samp, then num_samp++), so two reads of one target took two slots and a read of
 // [[color(1)]] could not be told from one of [[color(0)]]; here two reads of a target share a slot and each target has
 // one, which the draw fills with that attachment's view (KernelTexture::fbTarget). FB_TARGETS: n + 1 at each such slot.
-// False with *WHY when the slots would run past the table.
-bool lowerFbRead(nir_shader* nir, uint8_t fbTargets[kMaxTextureSlots], std::string* why) {
+// SAMPLES above 1: the targets are multisample (the pipeline's rasterSampleCount), each pixel's samples side by side in
+// their tiles, which a 2D texel fetch at the pixel does not address -- it read another place of the picture, and Maps'
+// roads, shores and hillshade, which blend with what is under them by fetching it, came out in blocks of the wrong
+// colour. There the fetch is txf_ms (isamm) of the stage's own sample from the target as the 2D multisample texture it
+// is, and the stage runs once a sample (uses_sample_shading: ir3's per_samp, the draw's PER_SAMP_MODE), as Metal runs
+// a fragment function that reads a multisample colour attachment and as turnip runs one that reads a multisample input
+// attachment. False with *WHY when the slots would run past the table.
+bool lowerFbRead(nir_shader* nir, uint8_t fbTargets[kMaxTextureSlots], uint32_t samples, std::string* why) {
     if (nir->info.stage != MESA_SHADER_FRAGMENT || !nir->info.fs.uses_fbfetch_output) return true;
+    const bool multisample = samples > 1;
     FbReadCounts own;
     nir_shader_intrinsics_pass(nir, countLayerSample, nir_metadata_all, &own);
+    own.keepSample = multisample;
     nir_lower_fb_read(nir);
     nir_shader_intrinsics_pass(nir, zeroLayerSample, nir_metadata_control_flow, &own);
     int slotOf[kMaxTextureSlots];   // a target's slot, -1 before its first read
@@ -778,17 +989,23 @@ bool lowerFbRead(nir_shader* nir, uint8_t fbTargets[kMaxTextureSlots], std::stri
                     slotOf[target] = int(nextFree++);
                 }
                 const unsigned slot = unsigned(slotOf[target]);
+                const int ms = nir_tex_instr_src_index(fb, nir_tex_src_ms_index);
+                if (multisample && ms < 0) {
+                    ok = false;
+                    continue;
+                }
                 b.cursor = nir_before_instr(instr);
                 nir_def* coord = fb->src[c].src.ssa;
                 nir_tex_instr* tx = nir_tex_instr_create(nir, 2);
-                tx->op = nir_texop_txf;
-                tx->sampler_dim = GLSL_SAMPLER_DIM_2D;
+                tx->op = multisample ? nir_texop_txf_ms : nir_texop_txf;
+                tx->sampler_dim = multisample ? GLSL_SAMPLER_DIM_MS : GLSL_SAMPLER_DIM_2D;
                 tx->coord_components = 2;
                 tx->dest_type = nir_type_float32;
                 tx->texture_index = slot;
                 tx->sampler_index = 0;
                 tx->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, nir_trim_vector(&b, coord, 2));
-                tx->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_int(&b, 0));
+                tx->src[1] = multisample ? nir_tex_src_for_ssa(nir_tex_src_ms_index, fb->src[ms].src.ssa)
+                                         : nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_int(&b, 0));
                 nir_def_init(&tx->instr, &tx->def, 4, 32);
                 nir_builder_instr_insert(&b, &tx->instr);
                 nir_def_rewrite_uses(&fb->def, &tx->def);
@@ -799,7 +1016,12 @@ bool lowerFbRead(nir_shader* nir, uint8_t fbTargets[kMaxTextureSlots], std::stri
         }
         nir_metadata_preserve(impl, nir_metadata_control_flow);
     }
-    if (!ok) return refuse(why, std::string(nir->info.name ? nir->info.name : "the function") + " reads its render targets through slots past the 16 the table holds");
+    if (!ok) {
+        return refuse(why, std::string(nir->info.name ? nir->info.name : "the function") +
+                               " reads its render targets through slots past the 16 the table holds, or with no sample to read");
+    }
+    // (once a sample: ir3 reads it as per_samp, which compileStage gives the draw as Stage::perSamp)
+    if (multisample) nir->info.fs.uses_sample_shading = true;
     return true;
 }
 
@@ -868,9 +1090,10 @@ bool compileVariant(Translation& t, PassOrder order, std::string* why) {
     nir_shader_intrinsics_pass(nir, lowerHalfDerivative, nir_metadata_control_flow, nullptr);
     nir_shader_instructions_pass(nir, lowerUclz, nir_metadata_control_flow, nullptr);
     ir3_nir_lower_io_to_temporaries(nir);
+    scratchToLocal(nir);
     ir3_finalize_nir(compiler, &nirOptions, nir);
     phase("ir3_finalize_nir");
-    if (!lowerFbRead(nir, t.fbTargets, why)) return false;
+    if (!lowerFbRead(nir, t.fbTargets, t.fbSamples, why)) return false;
 
     t.shader = static_cast<ir3_shader*>(rzalloc_size(nullptr, sizeof(ir3_shader)));
     t.shader->compiler = compiler;
@@ -886,6 +1109,10 @@ bool compileVariant(Translation& t, PassOrder order, std::string* why) {
     ir3_shader_variant* v = static_cast<ir3_shader_variant*>(rzalloc_size(t.shader, sizeof(ir3_shader_variant)));
     t.v = v;
     v->type = t.shader->type;   // the key stays zero: no ucp, msaa, sample shading or rasterflat (ir3_cmdline.c:336, 504)
+    // ... but a post-tessellation stage's: the patch's kind, which ir3_nir_lower_tess_eval reads its inputs by
+    if (v->type == MESA_SHADER_TESS_EVAL) {
+        v->key.tessellation = nir->info.tess._primitive_mode == TESS_PRIMITIVE_QUADS ? IR3_TESS_QUADS : IR3_TESS_TRIANGLES;
+    }
     v->compiler = compiler;
     v->const_state = static_cast<struct ir3_const_state*>(rzalloc_size(v, sizeof(struct ir3_const_state)));
     // the driver UBOs unassigned, as alloc_variant leaves them (ir3_shader.c:347-350): ir3_get_driver_ubo takes the next
@@ -957,9 +1184,11 @@ bool fillKernel(Translation& t, const KernelHome& out, uint32_t highestSampler, 
     // highest sampler named, which costs nothing when, as in every kernel so far, the texture count already covers it.
     uint32_t numSamp = uint32_t(v->num_samp);
     if (k.samplerMask != 0 && highestSampler + 1 > numSamp) numSamp = highestSampler + 1;
-    if (numSamp > 31) {
-        // SP_CS_CONFIG.NSAMP is 5 bits (a6xx.hpp: A6XX_SP_CS_CONFIG_NSAMP__MASK) and field() masks silently
-        return refuse(why, std::string(t.name()) + " counts " + std::to_string(numSamp) + " textures and images: NSAMP holds 31");
+    // (a kernel's NTEX is 8 bits and its NSAMP counts the samplers past 31 textures and images: compute.cpp; a draw
+    // stage's xS_CONFIG keeps NSAMP = numSamp, and render.cpp refuses one past 31)
+    if (numSamp > (v->type == MESA_SHADER_COMPUTE ? 255u : 31u)) {
+        return refuse(why, std::string(t.name()) + " counts " + std::to_string(numSamp) + " textures and images: " +
+                               (v->type == MESA_SHADER_COMPUTE ? "NTEX holds 255" : "NSAMP holds 31"));
     }
     out.name = t.nir->info.name ? t.nir->info.name : "kernel";
     for (unsigned i = 0; i < t.info.num_resources; i++) {
@@ -977,7 +1206,7 @@ bool fillKernel(Translation& t, const KernelHome& out, uint32_t highestSampler, 
         res.inlineSampler = r.inline_sampler;
         if (r.argbuf_set != ~0u) {
             res.argbufSet = r.argbuf_set;
-            res.argbufOffset = r.argbuf_offset;
+            res.argbufOffset = r.argbuf_whole ? kArgbufWhole : r.argbuf_offset;
         }
         // the shape the instructions address the index with, from the walk; a declared texture no instruction touches
         // keeps its zeros (kTexDimNone), which the dispatch then does not check a binding against
@@ -1157,7 +1386,7 @@ uint32_t writtenOutputRegid(const ir3_shader_variant* v, unsigned slot) {
 bool fillStage(Translation& t, const OutputClasses& oc, Stage& s, std::string* why) {
     const ir3_shader_variant* v = t.v;
     const bool vs = v->type == MESA_SHADER_VERTEX;
-    s.kind = vs ? kStageVertex : kStageFragment;
+    s.kind = vs ? kStageVertex : v->type == MESA_SHADER_TESS_EVAL ? kStageTessEval : kStageFragment;
     if (v->inputs_count > kMaxStageInputs) {
         return refuse(why, std::string(t.name()) + " has " + std::to_string(v->inputs_count) + " inputs: the Stage holds " + std::to_string(kMaxStageInputs));
     }
@@ -1243,7 +1472,10 @@ bool fillStage(Translation& t, const OutputClasses& oc, Stage& s, std::string* w
 }
 
 std::string stageName(const CompiledStage& s) {
-    return std::string(s.stage.kind == kStageVertex ? "the vertex stage " : "the fragment stage ") + s.name;
+    return std::string(s.stage.kind == kStageVertex      ? "the vertex stage "
+                       : s.stage.kind == kStageTessEval ? "the post-tessellation stage "
+                                                        : "the fragment stage ") +
+           s.name;
 }
 
 // the class a format holds its channels as, in the words the refusal uses
@@ -1268,7 +1500,7 @@ std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std
     // the textures, images and samplers as the instructions address them, before any lowering touches them
     auto out = std::make_unique<CompiledKernel>();
     uint32_t highestSampler = 0;
-    if (!walkTextures(t.nir, out->kernel, &highestSampler, why)) return nullptr;
+    if (!walkTextures(t.nir, out->kernel, &highestSampler, why, &t.info)) return nullptr;
     if (!nullTextures(t, out->kernel, false, why)) return nullptr;
     if (!inlineSamplersOf(t, &out->inlineSamplers, why)) return nullptr;
     if (!compileVariant(t, PassOrder::kCompute, why)) return nullptr;
@@ -1277,12 +1509,15 @@ std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std
     out->threadgroupBytes = t.info.threadgroup_bytes;
     out->hasThreadgroupArg = t.info.has_threadgroup_arg;
     out->threadgroupArgBase = t.info.threadgroup_arg_base;
+    out->numThreadgroupArgs = t.info.num_threadgroup_args;
+    out->threadgroupBasesUbo = t.info.threadgroup_bases_ubo;
+    out->runtimeAddressBindings.assign(t.info.runtime_address_bindings, t.info.runtime_address_bindings + t.info.num_runtime_addresses);
     return out;
 }
 
 namespace {
 std::unique_ptr<CompiledStage> compileStageOnce(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
-                                                const KnownBuffer* known);
+                                                const KnownBuffer* known, uint32_t fbSamples);
 }  // namespace
 
 // A stage compiled as turnip compiles it, unless that spills: ir3's preamble pass hoists what is uniform into a
@@ -1334,10 +1569,31 @@ const char* const kCacheBuild = HAKIOS_METAL_CACHE_BUILD;
 const char* const kCacheBuild = __DATE__ " " __TIME__;
 #endif
 
+// This build's generation of the cache: a hash of kCacheBuild and the layout of Stage, the first part of every stage's
+// file name. A stage compiled by another build can never be found again (its name mixes that build in), and with no
+// sign of it in the name it was never taken away either: /private/var/db/hakios-metal-cache came to 6750 stages of 18
+// builds, 116 MB of the memory /private/var lives in (26.11), where this build's were some 2000. With the generation
+// first, stageCachePrune takes the others away.
+static uint32_t stageCacheGeneration() {
+    static uint32_t g = 0;
+    if (g == 0) {
+        uint32_t h = 2166136261u;
+        auto mix = [&](const void* p, size_t n) {
+            for (size_t i = 0; i < n; i++) h = (h ^ static_cast<const uint8_t*>(p)[i]) * 16777619u;
+        };
+        const uint32_t layout[2] = {uint32_t(sizeof(Stage)), uint32_t(sizeof(Kernel))};
+        mix(kCacheBuild, strlen(kCacheBuild));
+        mix(layout, sizeof(layout));
+        g = h | 1;
+    }
+    return g;
+}
+
 // The file name of a stage in the cache (no directory), "" when no cache is configured: the writable directory
 // HAKIOS_METAL_CACHE, and the read-only ones HAKIOS_METAL_CACHE_SEED (':' between them) -- stages compiled on an
 // earlier boot and put into the system image, looked in after the writable one and never written.
-std::string stageCacheName(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase, const KnownBuffer* known) {
+std::string stageCacheName(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase, const KnownBuffer* known,
+                           uint32_t fbSamples) {
     const char* dir = getenv("HAKIOS_METAL_CACHE");
     const char* seed = getenv("HAKIOS_METAL_CACHE_SEED");
     if ((dir == nullptr || dir[0] == 0) && (seed == nullptr || seed[0] == 0)) return {};
@@ -1353,6 +1609,12 @@ std::string stageCacheName(const void* bitcode, size_t size, const FunctionConst
     mix(kCacheBuild, strlen(kCacheBuild));
     mix(layout, sizeof(layout));
     mix(bitcode, size);
+    // (a multisample target's fetch is another stage; a single-sample one's name is as it always was)
+    if (fbSamples > 1) {
+        static const char tag[] = "fbSamples";
+        mix(tag, sizeof(tag));
+        mix(&fbSamples, sizeof(fbSamples));
+    }
     for (const LinkedFunction& l : tLinked) {
         mix(l.name.data(), l.name.size() + 1);
         mix(l.bitcode.data(), l.bitcode.size());
@@ -1360,6 +1622,7 @@ std::string stageCacheName(const void* bitcode, size_t size, const FunctionConst
     for (const FunctionConstant& c : constants) {
         mix(&c.index, sizeof(c.index));
         mix(&c.bits, sizeof(c.bits));
+        mix(c.more, sizeof(c.more));
     }
     if (known != nullptr) {
         mix(&known->binding, sizeof(known->binding));
@@ -1376,8 +1639,8 @@ std::string stageCacheName(const void* bitcode, size_t size, const FunctionConst
             }
         }
     }
-    char name[64];
-    snprintf(name, sizeof(name), "/%016llx%016llx.stage", (unsigned long long)h[0], (unsigned long long)h[1]);
+    char name[80];
+    snprintf(name, sizeof(name), "/%08x-%016llx%016llx.stage", stageCacheGeneration(), (unsigned long long)h[0], (unsigned long long)h[1]);
     return name;
 }
 
@@ -1476,8 +1739,9 @@ std::unique_ptr<CompiledStage> stageCacheLoad(const std::string& path) {
 }
 }  // namespace
 
-std::string stageCacheFileName(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase, const KnownBuffer* known) {
-    return stageCacheName(bitcode, size, constants, iboBase, known);
+std::string stageCacheFileName(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase, const KnownBuffer* known,
+                               uint32_t fbSamples) {
+    return stageCacheName(bitcode, size, constants, iboBase, known, fbSamples);
 }
 
 bool knownBufferControlBytes(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t binding, size_t length,
@@ -1549,13 +1813,32 @@ bool knownBufferControlBytes(const void* bitcode, size_t size, const FunctionCon
     return true;
 }
 
-std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
-                                           const KnownBuffer* known) {
-    if (theCompiler() == nullptr) {
-        refuse(why, "ir3 has no compiler for chip 0x06030500");
-        return nullptr;
+const char* compilerBuild() { return kCacheBuild; }
+
+// Every stage of the writable cache (HAKIOS_METAL_CACHE) that is not of this build's generation, taken away: those of
+// other builds, and those named before the generation was in the name. How many went.
+unsigned stageCachePrune() {
+    const char* dir = getenv("HAKIOS_METAL_CACHE");
+    if (dir == nullptr || dir[0] == 0) return 0;
+    DIR* d = opendir(dir);
+    if (d == nullptr) return 0;
+    char mine[16];
+    snprintf(mine, sizeof(mine), "%08x-", stageCacheGeneration());
+    unsigned gone = 0;
+    while (struct dirent* e = readdir(d)) {
+        const size_t n = strlen(e->d_name);
+        if (n < 6 || strcmp(e->d_name + n - 6, ".stage") != 0 || strncmp(e->d_name, mine, 9) == 0) continue;
+        const std::string path = std::string(dir) + "/" + e->d_name;
+        if (unlink(path.c_str()) == 0) gone++;
     }
-    const std::string name = stageCacheName(bitcode, size, constants, iboBase, known);
+    closedir(d);
+    return gone;
+}
+
+std::unique_ptr<CompiledStage> compileStageCached(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase,
+                                                 const KnownBuffer* known, uint32_t fbSamples) {
+    if (theCompiler() == nullptr) return nullptr;
+    const std::string name = stageCacheName(bitcode, size, constants, iboBase, known, fbSamples);
     const std::string cached = stageCacheWritable(name);
     if (!cached.empty()) {
         if (std::unique_ptr<CompiledStage> s = stageCacheLoad(cached)) return s;
@@ -1570,14 +1853,26 @@ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, st
             if (std::unique_ptr<CompiledStage> s = stageCacheLoad(dir + name)) return s;
         }
     }
-    std::unique_ptr<CompiledStage> with = compileStageOnce(bitcode, size, why, constants, iboBase, known);
+    return nullptr;
+}
+
+std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
+                                           const KnownBuffer* known, uint32_t fbSamples) {
+    if (theCompiler() == nullptr) {
+        refuse(why, "ir3 has no compiler for chip 0x06030500");
+        return nullptr;
+    }
+    if (std::unique_ptr<CompiledStage> s = compileStageCached(bitcode, size, constants, iboBase, known, fbSamples)) return s;
+    const std::string name = stageCacheName(bitcode, size, constants, iboBase, known, fbSamples);
+    const std::string cached = stageCacheWritable(name);
+    std::unique_ptr<CompiledStage> with = compileStageOnce(bitcode, size, why, constants, iboBase, known, fbSamples);
     std::unique_ptr<CompiledStage> chosen;
     if (with == nullptr || with->stage.k.pvtmemSize == 0 || !theCompiler()->has_preamble) {
         chosen = std::move(with);
     } else {
         theCompiler()->has_preamble = false;
         std::string whyNot;
-        std::unique_ptr<CompiledStage> without = compileStageOnce(bitcode, size, &whyNot, constants, iboBase, known);
+        std::unique_ptr<CompiledStage> without = compileStageOnce(bitcode, size, &whyNot, constants, iboBase, known, fbSamples);
         theCompiler()->has_preamble = true;
         chosen = without != nullptr && preferWithoutPreamble(with->stage.k, without->stage.k) ? std::move(without) : std::move(with);
     }
@@ -1589,14 +1884,16 @@ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, st
 
 namespace {
 std::unique_ptr<CompiledStage> compileStageOnce(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
-                                                const KnownBuffer* known) {
+                                                const KnownBuffer* known, uint32_t fbSamples) {
     Translation t;
+    t.fbSamples = fbSamples;
     if (!translate(bitcode, size, t, why, constants, known)) return nullptr;
     // the stage is the module's named metadata (air.vertex / air.fragment / air.kernel: air_to_nir.c module_stage)
     const std::string name = t.info.entry_point ? t.info.entry_point : "the function";
     switch (t.nir->info.stage) {
     case MESA_SHADER_VERTEX:
     case MESA_SHADER_FRAGMENT:
+    case MESA_SHADER_TESS_EVAL:   // a post-tessellation vertex function: compiled; no draw takes it (render.hpp: kStageTessEval)
         break;
     case MESA_SHADER_COMPUTE:
     case MESA_SHADER_KERNEL:
@@ -1632,14 +1929,15 @@ std::unique_ptr<CompiledStage> compileStageOnce(const void* bitcode, size_t size
     if (!fillKernel(t, home, highestSampler, why)) return nullptr;
     if (!fillStage(t, classes, out->stage, why)) return nullptr;
     phase("fillKernel, fillStage");
-    // the fetch slots lowerFbRead made: sampled 2D floats the draw fills with the targets, and a stage that reads its
-    // targets (the barrier before its draws keys on fbRead, which ir3 no longer sees: it has no txf_ms_fb left)
+    // the fetch slots lowerFbRead made: sampled 2D floats the draw fills with the targets (2D multisample ones, read a
+    // sample at a time, for a multisample target), and a stage that reads its targets (the barrier before its draws keys
+    // on fbRead, which ir3 no longer sees: it has no txf_ms_fb left)
     for (uint32_t i = 0; i < kMaxTextureSlots; i++) {
         if (t.fbTargets[i] == 0) continue;
         KernelTexture& kt = out->stage.k.textures[i];
         kt = KernelTexture{};
         kt.kind = kTexSampled;
-        kt.dim = kTexDim2D;
+        kt.dim = t.fbSamples > 1 ? kTexDimMS : kTexDim2D;
         kt.element = kElemFloat;
         kt.read = 1;
         kt.fbTarget = t.fbTargets[i];
@@ -1715,10 +2013,8 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
         refuse(why, stageName(*fs) + " writes a sample mask: no multisampling is served");
         return nullptr;
     }
-    if (F.perSamp) {
-        refuse(why, stageName(*fs) + " runs per sample: no multisampling is served");
-        return nullptr;
-    }
+    // (a stage that runs once a sample is served: one that reads a multisample target, lowerFbRead, and the draw sets
+    // PER_SAMP_MODE for it, render.cpp)
     // (a dual-source stage is served: the draw takes its second colour as the blend's second source, render.cpp)
     if (F.readsPrimid) {
         refuse(why, stageName(*fs) + " reads the primitive id: not served");
@@ -1827,6 +2123,20 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
     return out;
 }
 
+bool functionReflection(const void* bitcode, size_t size, std::string* text, std::string* why) {
+    void* mem = ralloc_context(nullptr);
+    const char* out = nullptr;
+    const char* error = nullptr;
+    const int n = air_module_reflection(mem, bitcode, size, &out, &error);
+    if (n < 0) {
+        ralloc_free(mem);
+        return refuse(why, std::string("the front end could not read the function's arguments: ") + (error ? error : "no reason given"));
+    }
+    *text = out ? out : "";
+    ralloc_free(mem);
+    return true;
+}
+
 bool argumentBufferLayout(const void* bitcode, size_t size, uint32_t set, std::vector<std::pair<uint32_t, uint32_t>>* members, std::string* why) {
     // (Resident Evil 4 asks for encoders on one thread while it compiles on others: with one compiler for the process and
     // no lock around this, the same function's layout came back with 23 members, then 12, its set numbers garbage, and
@@ -1842,7 +2152,7 @@ bool argumentBufferLayout(const void* bitcode, size_t size, uint32_t set, std::v
     members->clear();
     for (unsigned i = 0; i < t.info.num_resources; i++) {
         const air_resource& r = t.info.resources[i];
-        if (r.argbuf_set == set) members->emplace_back(r.argbuf_id, r.argbuf_offset);
+        if (r.argbuf_set == set && !r.argbuf_whole) members->emplace_back(r.argbuf_id, r.argbuf_offset);
     }
     if (members->empty()) {
         // which sets it has, to tell an index asked wrong from a set the metadata does not describe
@@ -1889,6 +2199,12 @@ bool bindArgumentBuffers(const std::vector<Resource>& resources, Bindings* b, st
             return false;
         }
         const Binding& set = sets[r.argbufSet];
+        // the set itself, for the numbers in it: bound where the set is, the shader reading its members' offsets
+        if (r.argbufOffset == kArgbufWhole) {
+            if (b->buffers.size() <= r.index) b->buffers.resize(r.index + 1);
+            b->buffers[r.index] = set;
+            continue;
+        }
         if (set.offset + r.argbufOffset + 8 > set.buffer->length() || set.buffer->contents() == nullptr) {
             *why = "argument buffer " + std::to_string(r.argbufSet) + ": its member at byte " + std::to_string(r.argbufOffset) + " lies past the " +
                    std::to_string(set.buffer->length() - set.offset) + " bytes bound";

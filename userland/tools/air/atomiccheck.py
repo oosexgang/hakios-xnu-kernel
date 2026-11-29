@@ -182,6 +182,125 @@ define void @local_atomics(ptr addrspace(1) %0, ptr addrspace(1) %1, i32 %2) loc
 """
 
 
+# Compare-exchange, as Apple's code uses it (VFX's particle_compute_bounding_box_simd:
+# a float min/max done as a weak-CAS retry loop). Every thread adds 1 to [0] with
+# a retry loop of its own -- store the guess to a private word, exchange, compare
+# the guess with the old value returned, re-load the word for the next guess --
+# and writes buf1[i] = won * 16 + i + 1, where `won` is the value its exchange
+# succeeded against. If the exchange is atomic and returns the old value, the
+# sixteen `won`s are 0..15, a permutation, as for fetch_add above; a lost
+# update repeats one, and a result that is not the old value never stops the
+# loop or shifts them all. Then every thread exchanges [1] (1000) with a guess
+# that is always wrong: [1] must stay 1000, the result must be 1000 (counted
+# into [4]) and the private word must have been written back with 1000 (the
+# max and the min of the sixteen write-backs land in [2] and [3]).
+CAS_KERNEL = r'''source_filename = "cas"
+target datalayout = "e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-f64:64:64-v16:16:16-v24:32:32-v32:32:32-v48:64:64-v64:64:64-v96:128:128-v128:128:128-v192:256:256-v256:256:256-v512:512:512-v1024:1024:1024-n8:16:32"
+target triple = "air64-apple-ios16.5.0"
+
+declare i32 @air.atomic.global.load.i32(ptr addrspace(1), i32, i32, i1) local_unnamed_addr
+declare i32 @air.atomic.global.cmpxchg.weak.i32(ptr addrspace(1), ptr, i32, i32, i32, i32, i32, i1) local_unnamed_addr
+declare i32 @air.atomic.global.add.s.i32(ptr addrspace(1), i32, i32, i32, i1) local_unnamed_addr
+declare i32 @air.atomic.global.max.s.i32(ptr addrspace(1), i32, i32, i32, i1) local_unnamed_addr
+declare i32 @air.atomic.global.min.s.i32(ptr addrspace(1), i32, i32, i32, i1) local_unnamed_addr
+
+define void @cas(ptr addrspace(1) %0, ptr addrspace(1) %1, i32 %2) local_unnamed_addr {
+entry:
+  %e = alloca i32, align 4
+  %c0 = getelementptr inbounds i32, ptr addrspace(1) %0, i64 0
+  %first = call i32 @air.atomic.global.load.i32(ptr addrspace(1) %c0, i32 0, i32 2, i1 true)
+  br label %loop
+
+loop:
+  %guess = phi i32 [ %first, %entry ], [ %again, %loop ]
+  %tries = phi i32 [ 0, %entry ], [ %tries1, %loop ]
+  store i32 %guess, ptr %e, align 4
+  %plus = add i32 %guess, 1
+  %old = call i32 @air.atomic.global.cmpxchg.weak.i32(ptr addrspace(1) %c0, ptr %e, i32 %plus, i32 0, i32 0, i32 2, i32 0, i1 true)
+  %failed = icmp ne i32 %guess, %old
+  %again = load i32, ptr %e, align 4
+  ; (at most 64 tries: an exchange that never writes `expected` back retries the
+  ; same stale guess for ever, and should be a failed check, not a hung one)
+  %tries1 = add i32 %tries, 1
+  %more = icmp ult i32 %tries1, 64
+  %retry = and i1 %failed, %more
+  br i1 %retry, label %loop, label %done
+
+done:
+  %t0 = mul i32 %guess, 16
+  %t1 = add i32 %t0, %2
+  %t2 = add i32 %t1, 1
+  %w = zext i32 %2 to i64
+  %p1 = getelementptr inbounds i32, ptr addrspace(1) %1, i64 %w
+  store i32 %t2, ptr addrspace(1) %p1, align 4
+
+  %c1 = getelementptr inbounds i32, ptr addrspace(1) %0, i64 1
+  store i32 %2, ptr %e, align 4
+  %o1 = call i32 @air.atomic.global.cmpxchg.weak.i32(ptr addrspace(1) %c1, ptr %e, i32 -1, i32 0, i32 0, i32 2, i32 0, i1 true)
+  %back = load i32, ptr %e, align 4
+  %c2 = getelementptr inbounds i32, ptr addrspace(1) %0, i64 2
+  %c3 = getelementptr inbounds i32, ptr addrspace(1) %0, i64 3
+  %c4 = getelementptr inbounds i32, ptr addrspace(1) %0, i64 4
+  %mx = call i32 @air.atomic.global.max.s.i32(ptr addrspace(1) %c2, i32 %back, i32 0, i32 2, i1 true)
+  %mn = call i32 @air.atomic.global.min.s.i32(ptr addrspace(1) %c3, i32 %back, i32 0, i32 2, i1 true)
+  %ok = icmp eq i32 %o1, 1000
+  %oki = zext i1 %ok to i32
+  %cnt = call i32 @air.atomic.global.add.s.i32(ptr addrspace(1) %c4, i32 %oki, i32 0, i32 2, i1 true)
+  ret void
+}
+
+!llvm.module.flags = !{!0}
+!air.version = !{!1}
+!air.language_version = !{!2}
+!air.kernel = !{!3}
+
+!0 = !{i32 1, !"wchar_size", i32 4}
+!1 = !{i32 2, i32 5, i32 0}
+!2 = !{!"Metal", i32 3, i32 0, i32 0}
+!3 = !{ptr @cas, !4, !5}
+!4 = !{}
+!5 = !{!6, !7, !8}
+!6 = !{i32 0, !"air.buffer", !"air.buffer_size", i32 64, !"air.location_index", i32 0, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"int", !"air.arg_name", !"counters"}
+!7 = !{i32 1, !"air.buffer", !"air.buffer_size", i32 64, !"air.location_index", i32 1, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"int", !"air.arg_name", !"queue"}
+!8 = !{i32 2, !"air.thread_index_in_threadgroup", !"air.arg_type_name", !"uint", !"air.arg_name", !"tid"}
+'''
+
+
+def check_cas(d):
+    """The compare-exchange. Returns a list of complaints."""
+    words = [0] * 16
+    words[1] = 1000                # what no thread guesses
+    words[2] = -2147483648         # max of the write-backs starts at INT_MIN
+    words[3] = 2147483647          # min starts at INT_MAX
+    data = b"".join(struct.pack("<i", w) for w in words)
+    bufs, screen, out = run_kernel(d, "cas", CAS_KERNEL, data)
+    if bufs is None or 0 not in bufs or 1 not in bufs:
+        tail = "\n      ".join((out or "").strip().splitlines()[-5:])
+        return ["the compare-exchange kernel did not read both buffers back:\n      " + tail]
+    c, won = bufs[0], bufs[1]
+    bad = []
+    if c[0] != THREADS:
+        bad.append("cas [0] %d increments, want %d" % (c[0], THREADS))
+    if c[1] != 1000:
+        bad.append("cas [1] is %d: an exchange whose guess was wrong wrote it" % signed(c[1]))
+    if signed(c[2]) != 1000 or signed(c[3]) != 1000:
+        bad.append("cas: `expected` was written back as %d..%d, want 1000 (the current value)"
+                   % (signed(c[3]), signed(c[2])))
+    if c[4] != THREADS:
+        bad.append("cas: %d of %d failed exchanges returned the old value 1000" % (c[4], THREADS))
+    olds = []
+    for i in range(THREADS):
+        v = won[i]
+        if v == 0 or (v - 1) % 16 != i:
+            bad.append("cas queue[%-2d] = %#x: not written by its own thread" % (i, v))
+            continue
+        olds.append((v - 1) // 16)
+    if len(olds) == THREADS and sorted(olds) != list(range(THREADS)):
+        bad.append("cas: the values the exchanges won with are %s, not 0..15: a lost update"
+                   % sorted(olds))
+    return bad
+
+
 def initial_bytes():
     """What both buffers start as. Every word is chosen, none is left to the
     harness's pattern, so a slot nothing wrote reads as something invalid
@@ -326,6 +445,7 @@ def main(argv):
 
     local_bad = check_local(d)
     bad += local_bad
+    bad += check_cas(d)
 
     for line in bad:
         print("WRONG   " + line)
@@ -333,7 +453,9 @@ def main(argv):
     if bad:
         print("atomiccheck: %d of the checks failed on %s" % (len(bad), screen))
         return 1
-    print("atomiccheck: the eight atomic operations the corpus uses agree, on %s" % screen)
+    print("atomiccheck: the nine atomic operations the corpus uses agree, on %s" % screen)
+    print("atomiccheck: compare-exchange: sixteen retry loops won with 0..15, a wrong guess")
+    print("atomiccheck: left the word alone and was given the current value back")
     print("atomiccheck: five on device memory, three on threadgroup memory across two")
     print("atomiccheck: barriers, every thread seeing all sixteen contributions")
     print("atomiccheck: %d threads each incremented once and were given a distinct"

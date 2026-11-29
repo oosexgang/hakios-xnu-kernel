@@ -51,7 +51,8 @@ struct FormatInfo;
 // footprints, branchstack, immediates, uboRanges, numUbos/numSsbos/numIbos/numSamp, textures[]...). A Stage is a Kernel
 // plus what the 3D registers read of a vertex or fragment variant; the compute-only fields of its Kernel (localSize,
 // localIdRegid, workGroupIdRegid, numBufs, bufs, numwgConstRegid) stay at their zeros / kNoRegid / kNoConstRegid.
-enum StageKind : uint8_t { kStageVertex = 0, kStageFragment = 1 };
+// (kStageTessEval: a post-tessellation vertex function, compiled and not drawn: no pipeline here has a tessellator)
+enum StageKind : uint8_t { kStageVertex = 0, kStageFragment = 1, kStageTessEval = 2 };
 
 constexpr uint32_t kMaxStageInputs = 34;      // ir3_shader_variant::inputs[32 + 2]
 constexpr uint32_t kMaxStageOutputs = 32;     // ir3's outputs[], and the linkage's var[]
@@ -111,12 +112,12 @@ struct Stage {
     uint8_t pad1[3];
     uint32_t ijRegid[kIjCount];  // SYSTEM_VALUE_BARYCENTRIC_* -> HLSQ_CONTROL_3/4_REG, GRAS_CNTL, RB_RENDER_CONTROL0; sample/centroid ones refused
     uint32_t faceRegid;       // SYSTEM_VALUE_FRONT_FACE -> HLSQ_CONTROL_2_REG.FACEREGID, RB_RENDER_CONTROL1.FACENESS
-    uint32_t sampleIdRegid, sampleMaskInRegid;   // refused when valid (no MSAA)
+    uint32_t sampleIdRegid, sampleMaskInRegid;   // the sample id read (a stage run once a sample); the mask refused when valid
     uint32_t colorRegid[kMaxColorOutputs];       // FRAG_RESULT_DATA0 + i -> SP_FS_OUTPUT_REG[i].REGID (| HALF_PRECISION when colorHalf)
     uint8_t colorHalf[kMaxColorOutputs];
     uint32_t numColorOutputs; // highest written + 1; step one: exactly 1
     uint32_t depthRegid, sampleMaskRegid, stencilRefRegid;   // SP_FS_OUTPUT_CNTL0; refused when valid
-    uint8_t writesPos, writesSmask, writesStencilref, dualSrcBlend, hasKill, perSamp, readsPrimid, fbRead;   // the last six refused when set (hasKill allowed: early-z is off)
+    uint8_t writesPos, writesSmask, writesStencilref, dualSrcBlend, hasKill, perSamp, readsPrimid, fbRead;   // perSamp: PER_SAMP_MODE (a stage reading a multisample target)
     uint8_t needPixlod, needFullQuad;   // SP_FS_CTRL_REG0.PIXLODENABLE / LODPIXMASK (textures in the FS: step two)
     uint8_t pad2[2];
     uint32_t numSamplerPrefetch;        // SP_FS_PREFETCH_CNTL.COUNT, one SP_FS_PREFETCH_CMD each
@@ -276,6 +277,12 @@ struct ColorAttachment {
     StoreAction store = StoreAction::kStore;
     double clearColor[4] = {0, 0, 0, 0};
     uint32_t slice = 0;                          // a 2D array's layer, a cube's face or a 3D texture's depth plane drawn into
+    // a multisample attachment's resolveTexture (MTLStoreActionMultisampleResolve and StoreAndMultisampleResolve): the
+    // mean of each pixel's samples written into its level RESOLVE_LEVEL as the pass ends -- in a tile by the store's
+    // event blit, in sysmem by the 2D engine after the pass. STORE says whether the samples themselves are kept
+    // (Store: StoreAndMultisampleResolve) or not (DontCare: MultisampleResolve, which in a tile never writes them).
+    const Texture* resolve = nullptr;
+    uint32_t resolveLevel = 0;
 };
 
 struct RenderPass {
@@ -285,6 +292,8 @@ struct RenderPass {
     LoadAction load = LoadAction::kLoad;         // kClear: the 2D engine fills the whole target with clearColor before the draw (turnip's sysmem clear)
     StoreAction store = StoreAction::kStore;
     double clearColor[4] = {0, 0, 0, 0};         // MTLClearColor, RGBA whatever the format's memory order; whole numbers for an integer target
+    const Texture* resolve = nullptr;            // attachment 0's resolveTexture and its level (ColorAttachment::resolve)
+    uint32_t resolveLevel = 0;
     // Colour attachments 1 to 7, each the size of attachment 0. One the FS writes ([[color(n)]]) is RB_MRT[n]; one it
     // does not write is only cleared when it asks for a Clear, and otherwise left as it is -- what Metal leaves for an
     // output the function does not write.
@@ -484,6 +493,20 @@ struct Options {
                                     // buffer's sizes page at kVscTraceAt, so that a hang still says which packet it stopped at)
     bool gmemTileWfi = true;     // a CP_WAIT_FOR_IDLE after each tile's stores (turnip's tu6_render_tile): off only to measure it
     bool gmemLoad = true;        // each tile's load from memory (off: the fake's twin, whose stores then show GMEM's own contents)
+    bool gmemGrouped = false;    // (encodeGmem) the draws' state is in draw-state groups (CommandBuffer::appendGrouped): each tile and
+                                 // the binning pass begin with SP_FS_CTRL_REG0 0 (a draw the command processor skips may run the FS's
+                                 // early preamble of whatever that register last named: tu6_init_hw's note on chips with early
+                                 // preambles, this one among them), and the groups are put away after the tiles
+    bool gmemGroupedNoCtrlReset = false;   // (the bisect's: no SP_FS_CTRL_REG0 0 at a tile's start under gmemGrouped)
+    bool gmemCondDraws = true;   // in a binned pass, a tile no primitive reaches does not run its draws' words either, nor the texture
+                                 // caches' invalidation a framebuffer fetch takes there (both behind the tile's VSC_STATE bit, the
+                                 // predicate of the conditional loads and stores): nothing of either can reach it. The Control
+                                 // Center's opening, A/B in one boot (ccab4, 26.11): its glass passes with a fetch 0.59 -> 0.50 ms,
+                                 // the GPU 15.56 -> 15.27 ms a frame
+    bool gmemCondLoadStore = true;   // in a binned pass, a tile no primitive reaches neither loaded nor stored (its memory is what the
+                                     // bin would hold): turnip's conditional loads and stores. CoreAnimation's passes of a few draws
+                                     // into the full-screen RGBA16Float target loaded and stored the whole screen, 1 ms each, ten
+                                     // and more a frame in the Control Center. Off: every tile loads and stores, as before
     uint8_t rotate2d = 0;        // encodeBlit's RB_2D_BLIT_CNTL.ROTATE (a6xx_rotation: 0, 90, 180, 270, hflip, vflip as 0..5);
                                  // a quarter turn takes a destination rectangle of the source's sides swapped
 };
@@ -502,7 +525,13 @@ struct GmemPlan {
     // Where in GMEM each colour attachment's bin lies (RB_MRT's BASE_GMEM) and how much room it has there: GMEM below
     // the CCU's colour cache shared out by bytes a pixel. Fixed when the pass opens -- the draws are encoded with it --
     // while the bins' size waits for the render area at its end (gmemTiles).
+    // (BPP is a pixel's bytes in its bin, all its samples: a 4x BGRA8 attachment 16, as turnip's cpp)
     uint32_t base[kMaxColorOutputs] = {}, room[kMaxColorOutputs] = {}, bpp[kMaxColorOutputs] = {};
+    // the pass's sample count (every attachment's), and the depth and stencil attachments' bins, after the colours': a
+    // Depth32Float texture's depths (4 bytes a sample) and a Depth32Float_Stencil8 one's S8 plane apart (1 byte a sample),
+    // as turnip lays out D32_SFLOAT_S8_UINT (tu_attachment_gmem_offset_stencil); bpp 0 where the pass has none
+    uint32_t samples = 1;
+    uint32_t depthBase = 0, depthRoom = 0, depthBpp = 0, stencilBase = 0, stencilRoom = 0, stencilBpp = 0;
     // the attachments given no share (a mask): gmemPlan's LIKELY left them out. A draw that would write or read one
     // cannot be drawn in these tiles (gmemNeeds); its pass ends there, as at any draw a tile cannot replay.
     uint32_t unplanned = 0;
@@ -510,17 +539,29 @@ struct GmemPlan {
     // alignment) and the bins over it
     uint32_t area[4] = {}, x0 = 0, y0 = 0;
     uint32_t binW = 0, binH = 0, cols = 0, rows = 0;
+    // the bins' shape, which gmemTiles picks once (binW 0): false, as few columns as kTileMaxW allows -- strips of the
+    // screen's width; true, more columns while a bin is wider than tall and the bins stay within a quarter more than the
+    // strips' (turnip's tu_tiling_config_update_tile_layout). A small draw reaches fewer square bins than strips (each
+    // replayed in every bin it reaches) and a binned pass loads and stores only the bins its primitives reach: Maps' 4x
+    // pass is 112 strips of 832 x 16, every draw of a map tile in some 16 of them. Off: A/B in one boot each (26.11,
+    // kGmemSquareBins; Maps' 133 bins of 128 x 96) -- Maps' pass 11.31 against 11.28 ms, the window server's 8.15 against
+    // 8.58, the Control Center 58.4 against 58.2 frames a second: Maps' draws reach most bins of either shape
+    bool square = false;
     uint32_t tiles() const { return cols * rows; }
 };
-// whether PASS can be drawn in GMEM and how: its colour attachments the window's size, linear, single-sampled, 4 or 8
-// bytes a pixel, their rows with room for the event blit's 16 x 4 granules past the edges; no depth or stencil. A bin
+// whether PASS can be drawn in GMEM and how: its colour attachments the window's size, linear, 4 or 8 bytes a pixel, of
+// one sample count (1, 2 or 4: a multisample pass keeps its samples in the bins and resolves them as it stores, which
+// is what makes MSAA cheap on a tiler), their rows with room for the event blit's 16 x 4 granules past the edges; a
+// depth (and stencil) attachment loaded by nothing (DontCare or Clear) and kept by nothing (DontCare): it lives in the
+// bins alone, as Maps' memoryless 4x Depth32Float_Stencil8 does. A bin
 // holds the pixels of every attachment in LIKELY (a mask; attachment 0's always): GMEM shared among those alone, by bytes
 // a pixel, the others unplanned. The bases are fixed as the pass opens, so what a pass will touch is guessed then: by
 // its like's last frames (CommandQueue::likelyTouched). CoreAnimation's main pass has three attachments, the screen
 // (4 bytes a pixel), an RGBA16Float one and the path mask (8 and 4), and draws into the first two: shared among all
 // three, the first screen's bin was a quarter of GMEM and the bins 32 rows tall, 56 of them, where a third and 48 rows
 // do -- 38. False with *why otherwise (the pass then runs in sysmem, as before).
-bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t likely = ~0u);
+// SQUARE: the bins' shape (GmemPlan::square).
+bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t likely = ~0u, bool square = false);
 // the attachments a draw of PROGRAM writes or reads in PASS (drawnAttachments and its framebuffer fetches), as a mask
 uint32_t gmemNeeds(const Program& program, const RenderPass& pass);
 // PLAN's bins over the render area AREA (X0 Y0 X1 Y1 inclusive, inside the window): turnip's tiling of a render area
@@ -553,8 +594,12 @@ bool gmemDrawOk(const Program& program, const RenderPass& pass, const Draw& draw
 // CLEAR: the attachments cleared in GMEM instead of loaded (gmemClearWords' packing in CLEAR_WORDS), which
 // encodeBegin was told to leave unfilled
 // VSC: with Options::gmemBinning, the visibility streams' memory (vscBytes'), the draws having been encoded USE_VISIBILITY
+// CLEAR's bits 8 and 9: the depth and the stencil cleared in their bins (pass.clearDepth, pass.clearStencil).
+// RESOLVE: the multisample attachments whose samples the store averages into their resolveTexture (a mask)
+inline constexpr uint32_t kGmemClearDepthBit = 8, kGmemClearStencilBit = 9;
 void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& plan, uint64_t bodies, uint32_t bodyWords, uint64_t table, const Options& o,
-                uint32_t load, uint32_t store, bool fetch, uint32_t clear = 0, const uint32_t (*clearWords)[4] = nullptr, uint64_t vsc = 0);
+                uint32_t load, uint32_t store, bool fetch, uint32_t clear = 0, const uint32_t (*clearWords)[4] = nullptr, uint64_t vsc = 0,
+                uint32_t resolve = 0);
 // the visibility streams' memory a binned GMEM pass needs: each pipe's draw stream and its size word, each pipe's
 // primitive stream
 constexpr uint32_t kVscDrawPitch = 0x4000, kVscPrimPitch = 0x20000;
@@ -574,7 +619,7 @@ bool gmemClearWords(const FormatInfo& f, const double rgba[4], uint32_t out[4]);
 // the pass owns. VS_BINDINGS / FS_BINDINGS: Metal's per-stage [[buffer(n)]] (step one accepts none: a stage with
 // numUboRanges, numSsbos, numUbos or numTextureSlots > 0 is refused by name).
 // Refused by name, among others: a target without kTextureUsageRenderTarget, a target format whose element class the
-// FS colour output does not match, numColorOutputs != 1, depth/sample-mask/stencil outputs, writesPos, perSamp,
+// FS colour output does not match, numColorOutputs != 1, depth/sample-mask/stencil outputs, writesPos,
 // fbRead, dualSrcBlend, readsPrimid, numSamplerPrefetch != 0, a VS attribute the vertex descriptor does not describe or
 // describes in a format, step or layout not served or whose fetch runs past its bound buffer, instanceCount != 1, a primitive
 // other than triangles and strips, vertexCount 0, a viewport or scissor outside the target, a Clear colour with a
@@ -593,10 +638,14 @@ bool encodeBegin(pm4::Stream& stream, const RenderPass& pass, uint64_t table, ui
 // (GMEM: the pass's plan when it is drawn in tiles -- the attachments' bins in RB_MRT's BASE_GMEM, a framebuffer fetch
 // reading its bin in GMEM; nullptr in sysmem. AFTER_FETCH: the draw before it in the pass read its attachments too, so
 // in raster order a fetch needs no barrier)
+// (STATICS: where the state the draw's program and pass alone decide goes -- the depth and colour targets, MSAA, LRZ, the
+// program's configuration, code and immediates, the varyings, the FS's inputs and outputs: a draw-state group of its own,
+// CommandBuffer::appendGrouped -- or nullptr, in STREAM with the rest. STATICS_CACHED: that state is a group already, and
+// none of it is encoded. Neither for a stage with private memory or storage buffers: their state is the draw's table's.)
 bool encodeInPass(pm4::Stream& stream, const Program& program, const RenderPass& pass, const Draw& draw,
                   const Bindings& vsBindings, const Bindings& fsBindings, uint64_t vsProgram, uint64_t fsProgram,
                   uint64_t table, uint8_t* tableCpu, std::string* why, const Options& options = Options{}, const GmemPlan* gmem = nullptr,
-                  bool afterFetch = false);
+                  bool afterFetch = false, pm4::Stream* statics = nullptr, bool staticsCached = false);
 void encodeEnd(pm4::Stream& stream, const RenderPass& pass, uint64_t table, const Options& options = Options{});
 
 // A pass with no draw: the batch start, the pass begin, the Clear's fill, the tail. What -[MTLRenderCommandEncoder

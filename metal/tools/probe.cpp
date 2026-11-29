@@ -100,6 +100,7 @@
 #include "../tests/fixtures/tri_flat_fs_bc.hpp"
 #include "../tests/fixtures/tri_flat_vs_air.hpp"
 #include "../tests/fixtures/tri_flat_vs_bc.hpp"
+#include "../tests/fixtures/tri_fb_fs_bc.hpp"
 
 using namespace hakios::metal;
 
@@ -373,14 +374,254 @@ static const char* dimName(uint8_t dim) {
     return dim == kTexDim1D ? "1D" : dim == kTexDim2D ? "2D" : dim == kTexDim3D ? "3D" : dim == kTexDimCube ? "cube" : "undeclared";
 }
 
+
+// --msaa-gmem: a multisample pass as Maps draws it -- a 828 x 1792 4x BGRA8 target cleared, a 4x Depth32Float_Stencil8 one
+// cleared and never stored, resolved as the pass ends into a 1x BGRA8 texture -- drawn once in sysmem (the samples in
+// memory, the 2D engine's resolve after it) and once in tiles (the samples, depth and stencil in the bins, the store's
+// event blit resolving). Twenty-four triangles of their own depths and colours under Less + write, a framebuffer fetch
+// over a part of the screen that crosses the tiles (tri_fb_fs compiled for 4 samples: each sample's channels turned),
+// then four more triangles. The two resolved pictures must agree: to the byte where the two resolves round alike, at most
+// 1 apart where they do not. The twin: the tiles without the depth test differ in many pixels -- so agreeing says the
+// depth was tested in the bins. Then each mode's GPU time.
+static void msaaGmemProbe(Gpu& gpu, CommandQueue& queue, bool srgb = false) {
+    const uint32_t W = 828, H = 1792, N = 28;
+    std::string why;
+    TextureDesc cd;
+    cd.type = TextureType::k2DMultisample;
+    cd.samples = 4;
+    cd.format = srgb ? PixelFormat::kBGRA8UnormSrgb : PixelFormat::kBGRA8Unorm;
+    cd.width = W;
+    cd.height = H;
+    cd.usage = kTextureUsageRenderTarget | kTextureUsageRead;
+    TextureDesc dd = cd;
+    dd.format = PixelFormat::kDepth32FloatStencil8;
+    dd.usage = kTextureUsageRenderTarget;
+    TextureDesc od;
+    od.format = cd.format;
+    od.width = W;
+    od.height = H;
+    od.usage = kTextureUsageRenderTarget | kTextureUsageRead;
+    auto ms = Texture::make(gpu, cd, &why);
+    auto msd = ms ? Texture::make(gpu, dd, &why) : nullptr;
+    auto out = msd ? Texture::make(gpu, od, &why) : nullptr;
+    auto vb = out ? newBuffer(gpu, N * 3 * 32, &why) : nullptr;
+    if (vb == nullptr) {
+        report(false, "msaa gmem: the 4x colour, the 4x depth, the resolve texture, the vertices: " + why);
+        return;
+    }
+    {
+        std::mt19937 rng(7);
+        std::uniform_real_distribution<float> pos(-1.2f, 1.2f), z(0.05f, 0.95f), c(0.0f, 1.0f);
+        auto* f = static_cast<float*>(vb->contents());
+        for (uint32_t t = 0; t < N; t++) {
+            const float colour[4] = {c(rng), c(rng), c(rng), 1.0f};
+            for (uint32_t v = 0; v < 3; v++) {
+                const float vert[8] = {pos(rng), pos(rng), z(rng), 1.0f, colour[0], colour[1], colour[2], colour[3]};
+                memcpy(f + 8 * (3 * t + v), vert, 32);
+            }
+        }
+    }
+    Program depthProg{kernels::tri_pos_vs_air, kernels::tri_color_fs_air, Linkage{}, "tri_pos"};
+    depthProg.vertexDescriptor.attributes[0] = VertexAttribute{VertexFormat::kFloat4, 0, 0};
+    depthProg.vertexDescriptor.attributes[1] = VertexAttribute{VertexFormat::kFloat4, 16, 0};
+    depthProg.vertexDescriptor.layouts[0] = VertexLayout{32, VertexStep::kPerVertex, 1};
+    depthProg.samples = 4;
+    if (!hasCompiler()) {
+        report(false, "msaa gmem: no compiler in this probe (make ios MESA=1): the fetch is compiled here for 4 samples");
+        return;
+    }
+    std::shared_ptr<CompiledStage> fvs = compileStage(kernels::tri_flat_vs_bc, kernels::tri_flat_vs_bc_size, &why);
+    std::shared_ptr<CompiledStage> ffs = fvs ? compileStage(kernels::tri_fb_fs_bc, kernels::tri_fb_fs_bc_size, &why, {}, 0, nullptr, 4) : nullptr;
+    auto fprog = ffs ? linkProgram(fvs, ffs, cd.format, &why) : nullptr;
+    if (fprog == nullptr) {
+        report(false, "msaa gmem: tri_flat_vs + tri_fb_fs for 4 samples: " + why);
+        return;
+    }
+    Program fetch = fprog->program;
+    fetch.samples = 4;
+    const Viewport whole{0, 0, double(W), double(H), 0, 1};
+    // SPLIT: the pass in two, the first storing its samples (Store, no resolve) and the second loading them (Load) and
+    // resolving -- the event blit's multisample store and load against the memory sysmem draws into. STENCIL: the
+    // first eight triangles write their reference (Replace, Always) and the last four draw where the stencil equals it.
+    bool split = false, stencil = false;
+    auto run = [&](bool gmem, bool depthTest, unsigned* tiles, unsigned* gmemPasses, double* us) -> std::vector<uint8_t> {
+        fillBo(*out, 0x5a5a5a5au);
+        auto c = queue.commandBuffer();
+        c->setGmem(gmem);
+        c->setProfile(true);
+        RenderPass rp;
+        rp.color0 = ms.get();
+        rp.load = LoadAction::kClear;
+        rp.clearColor[0] = 0.25, rp.clearColor[1] = 0.5, rp.clearColor[2] = 0.75, rp.clearColor[3] = 1.0;
+        rp.store = StoreAction::kDontCare;
+        rp.resolve = out.get();
+        rp.depth = msd.get();
+        rp.depthLoad = LoadAction::kClear;
+        rp.depthStore = StoreAction::kDontCare;
+        rp.clearDepth = 1.0;
+        rp.stencil = msd.get();
+        rp.stencilLoad = LoadAction::kClear;
+        rp.stencilStore = StoreAction::kDontCare;
+        Bindings vsb;
+        vsb.buffers = {Binding{vb.get(), 0}};
+        bool ok = true;
+        auto tri = [&](uint32_t t) {
+            Draw d;
+            d.vertexStart = 3 * t;
+            d.vertexCount = 3;
+            d.viewport = whole;
+            if (depthTest) d.depth = DepthState{1, true};
+            if (stencil && (t < 8 || t + 4 >= N)) {
+                d.stencil.enabled = true;
+                d.stencil.front = t < 8 ? StencilFace{7, 0, 0, 2, 0xff, 0xff} : StencilFace{2, 0, 0, 0, 0xff, 0xff};   // Always/Replace, then Equal/Keep
+                d.stencil.back = d.stencil.front;
+                d.stencil.frontReference = d.stencil.backReference = 0x33;
+            }
+            ok = ok && c->draw(depthProg, rp, d, vsb, Bindings{});
+            rp.load = rp.depthLoad = rp.stencilLoad = LoadAction::kLoad;   // (the Clear spent by the first draw, as the plug-in spends it)
+        };
+        if (split) {
+            // (the first part keeps its samples and resolves nothing; the depth is not tested in this case, and is cleared
+            // anew by the second, so that both halves are drawn in tiles)
+            rp.store = StoreAction::kStore;
+            rp.resolve = nullptr;
+        }
+        unsigned firstHalf = 0;
+        for (uint32_t t = 0; t + 4 < N; t++) tri(t);
+        if (split) {
+            c->commit();
+            c->waitUntilCompleted();
+            if (c->status() != CommandBuffer::kCompleted) {
+                report(false, std::string("msaa gmem: the first half (") + (gmem ? "tiles" : "sysmem") + ") did not complete: " + c->error());
+                return {};
+            }
+            firstHalf = c->counts().gmemPasses;
+            c = queue.commandBuffer();
+            c->setGmem(gmem);
+            c->setProfile(true);
+            rp.store = StoreAction::kDontCare;
+            rp.resolve = out.get();
+            rp.depthLoad = rp.stencilLoad = LoadAction::kClear;
+        }
+        {
+            Draw d;
+            d.vertexCount = 6;
+            d.viewport = Viewport{100, 300, 600, 1000, 0, 1};
+            ok = ok && c->draw(fetch, rp, d, Bindings{}, Bindings{});
+            rp.load = rp.depthLoad = rp.stencilLoad = LoadAction::kLoad;   // (its Clears spent, as the plug-in spends them)
+        }
+        for (uint32_t t = N - 4; t < N; t++) tri(t);
+        if (!ok) {
+            report(false, std::string("msaa gmem: a draw refused (") + (gmem ? "tiles" : "sysmem") + "): " + c->error());
+            return {};
+        }
+        c->commit();
+        c->waitUntilCompleted();
+        if (c->status() != CommandBuffer::kCompleted) {
+            report(false, std::string("msaa gmem: the command buffer (") + (gmem ? "tiles" : "sysmem") + ") did not complete: " + c->error());
+            return {};
+        }
+        *tiles = c->counts().tiles;
+        *gmemPasses = c->counts().gmemPasses + firstHalf;
+        *us = gpuUs(*c);
+        return textureBo(*out);
+    };
+    auto compare = [&](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, uint64_t* past1, uint32_t* worst, std::string* first) {
+        uint64_t n = 0;
+        *past1 = 0;
+        *worst = 0;
+        for (uint32_t y = 0; y < H; y++)
+            for (uint32_t x = 0; x < W; x++) {
+                const uint8_t* p = a.data() + y * out->bytesPerRow() + x * 4ull;
+                const uint8_t* q = b.data() + y * out->bytesPerRow() + x * 4ull;
+                if (memcmp(p, q, 4) == 0) continue;
+                n++;
+                uint32_t d = 0;
+                for (int k = 0; k < 4; k++) d = std::max<uint32_t>(d, uint32_t(std::abs(int(p[k]) - int(q[k]))));
+                *worst = std::max(*worst, d);
+                if (d > 1) {
+                    (*past1)++;
+                    if (first->empty()) {
+                        uint32_t pw, qw;
+                        memcpy(&pw, p, 4);
+                        memcpy(&qw, q, 4);
+                        *first = "; the first past 1 at (" + std::to_string(x) + "," + std::to_string(y) + "): sysmem " + hex8(pw) + ", tiles " + hex8(qw);
+                    }
+                }
+            }
+        return n;
+    };
+    unsigned st = 0, sg = 0, gt = 0, gg = 0, tt = 0, tg = 0;
+    double sus = 0, gus = 0, tus = 0;
+    const std::vector<uint8_t> sys = run(false, true, &st, &sg, &sus), tiles = run(true, true, &gt, &gg, &gus), twin = run(true, false, &tt, &tg, &tus);
+    if (sys.empty() || tiles.empty() || twin.empty()) return;
+    if (srgb) {
+        // (sRGB: only how far the two resolves are apart -- the event blit and the 2D engine may average differently)
+        uint64_t past = 0;
+        uint32_t worst = 0;
+        std::string first;
+        const uint64_t off = compare(sys, tiles, &past, &worst, &first);
+        std::printf("probe: (msaa gmem, BGRA8 sRGB: %llu pixels differ from sysmem, %llu by more than 1, worst %u%s)\n", (unsigned long long)off,
+                    (unsigned long long)past, worst, first.c_str());
+        return;
+    }
+    uint64_t past1 = 0, twinPast = 0;
+    uint32_t worst = 0, twinWorst = 0;
+    std::string first, twinFirst;
+    const uint64_t off = compare(sys, tiles, &past1, &worst, &first);
+    const uint64_t twinOff = compare(sys, twin, &twinPast, &twinWorst, &twinFirst);
+    uint64_t changed = 0;
+    for (uint32_t y = 0; y < H; y++)
+        for (uint32_t x = 0; x < W; x++) changed += memcmp(sys.data() + y * out->bytesPerRow() + x * 4ull, "\x40\x80\xbf\xff", 4) != 0 &&
+                                                   memcmp(sys.data() + y * out->bytesPerRow() + x * 4ull, "\xbf\x80\x40\xff", 4) != 0;
+    report(sg == 0 && gg == 1 && gt > 1 && past1 == 0 && changed > 100000,
+           "msaa gmem: 828x1792 4x BGRA8 + 4x D32S8, 28 depth-tested triangles and a 4x fetch, resolved; in " + std::to_string(gt) + " tiles " +
+               std::to_string(off) + " pixels differ from sysmem, " + std::to_string(past1) + " by more than 1 (worst " + std::to_string(worst) + ")" + first +
+               "; " + std::to_string(changed) + " pixels drawn over the clear");
+    report(twinPast > 10000, "msaa gmem, the twin: the tiles without the depth test differ from sysmem in " + std::to_string(twinPast) + " pixels by more than 1 (must be many)");
+    // the stencil tested in the bins, and the samples stored by one pass and loaded by the next
+    for (int k = 0; k < 2; k++) {
+        stencil = k == 0;
+        split = k == 1;
+        unsigned a = 0, b = 0, c2 = 0, d2 = 0;
+        double u1 = 0, u2 = 0;
+        const std::vector<uint8_t> s2 = run(false, k == 0, &a, &b, &u1), g2 = run(true, k == 0, &c2, &d2, &u2);
+        stencil = split = false;
+        if (s2.empty() || g2.empty()) continue;
+        uint64_t p2 = 0, vsClear = 0;
+        uint32_t w2 = 0;
+        std::string f2;
+        const uint64_t o2 = compare(s2, g2, &p2, &w2, &f2);
+        for (uint32_t y = 0; y < H; y++)
+            for (uint32_t x = 0; x < W; x++) vsClear += memcmp(s2.data() + y * out->bytesPerRow() + x * 4ull, sys.data() + y * out->bytesPerRow() + x * 4ull, 4) != 0;
+        // (split: both halves in tiles, the second's load the first's stored samples; the stencil case must differ from the
+        // plain one where the last four triangles failed the test)
+        report(p2 == 0 && (k == 1 ? (d2 == 2) : (d2 == 1 && vsClear > 1000)),
+               std::string("msaa gmem, ") + (k == 0 ? "a stencil written then tested" : "two passes, the samples stored then loaded") + ": " + std::to_string(o2) +
+                   " pixels differ from sysmem, " + std::to_string(p2) + " by more than 1 (worst " + std::to_string(w2) + ")" + f2 + "; passes in tiles " +
+                   std::to_string(d2) + (k == 0 ? "; " + std::to_string(vsClear) + " pixels differ from the run without the stencil" : ""));
+    }
+    // the cost of each: the best of three
+    for (int k = 0; k < 2; k++) {
+        double s2 = 0, g2 = 0;
+        unsigned a = 0, b = 0;
+        run(false, true, &a, &b, &s2);
+        run(true, true, &a, &b, &g2);
+        sus = std::min(sus, s2);
+        gus = std::min(gus, g2);
+    }
+    std::printf("probe: (msaa gmem: the pass took the GPU %.0f us in sysmem with its resolve, %.0f us in %u tiles)\n", sus, gus, gt);
+}
+
 int main(int argc, char** argv) {
-    bool recover = false, bisect = false, binTrace = false;
+    bool recover = false, bisect = false, binTrace = false, msaaGmem = false;
     compute::Options chosen;   // what the dispatches of stage 5 are encoded with
     std::vector<std::pair<std::string, std::string>> metallibs;   // --metallib FILE FUNCTION: a kernel of the phone's own image
     for (int i = 1; i < argc; i++) {
         recover = recover || strcmp(argv[i], "--recover") == 0;
         bisect = bisect || strcmp(argv[i], "--bisect") == 0;
         binTrace = binTrace || strcmp(argv[i], "--bin-trace") == 0;
+        msaaGmem = msaaGmem || strcmp(argv[i], "--msaa-gmem") == 0;   // (that alone: msaaGmemProbe)
         // --notail: no end-of-dispatch events and waits of our own; the kernel's own CACHE_FLUSH_TS fence closes the
         // submission (28 October: with them every dispatch hung, without them end_only completed in 48 us)
         if (strcmp(argv[i], "--notail") == 0) chosen.tail = false;
@@ -425,6 +666,12 @@ int main(int argc, char** argv) {
     if (queue == nullptr) {
         report(false, "a queue: " + why);
         return 1;
+    }
+    if (msaaGmem) {
+        msaaGmemProbe(gpu, *queue);
+        msaaGmemProbe(gpu, *queue, true);
+        std::printf("probe: %d failed\n", failures);
+        return failures != 0;
     }
 
     // 1. a copy of a megabyte, checked byte for byte and around its edges
@@ -4211,6 +4458,59 @@ int main(int argc, char** argv) {
                     report(ok && completed(*cb) && rb.right == 4096 && (cb->counts().gmemPasses != 0) == k.gmem,
                            label + ": " + describeTexture(rb, k.two ? "bf 40 80 ff" : "80 bf 40 ff") + counts + status(*cb, gpu));
                 }
+                if (!completed(*cb)) break;
+            }
+        }
+        // 9u3. a fetch after a draw that does not fetch, over what an earlier fetch read: Clear 40 80 bf ff, then a fetch
+        // (80 bf 40 ff everywhere), then tri_flat over it all (20 40 80 ff), then a fetch again, which must read the flat
+        // draw: 40 80 20 ff. A texture unit still holding what the first fetch read gives bf 40 80 ff. Three ways: the
+        // driver's own (raster order for the fetching draws, the barrier before the first one after a draw that does not
+        // fetch); raster order for EVERY draw of the pass and no barrier (turnip's FLUSH_PER_OVERLAP for the subpass,
+        // Options::fbReadOrderAll); and raster order for the fetching draws alone with no barrier (the way SpringBoard's text
+        // was cut: a measurement, not judged).
+        if (t) {
+            const Program fbProg{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "tri_fb"};
+            const Program flatProg{kernels::tri_flat_vs_air, kernels::tri_flat_fs_air, Linkage{}, "tri_flat"};
+            const uint32_t want = 0xff208040u, stale = 0xff8040bfu;
+            for (int mode = 0; mode < 3; mode++) {
+                fillBo(*t, canary);
+                render::Options o;
+                o.gmem = true;
+                o.fbReadOrdered = true;
+                o.fbReadBarrier = mode == 0;
+                o.fbReadOrderAll = mode == 1;
+                auto cb = queue->commandBuffer();
+                RenderPass rp;
+                rp.color0 = t.get();
+                rp.load = LoadAction::kClear;
+                rp.clearColor[0] = 0.25;
+                rp.clearColor[1] = 0.5;
+                rp.clearColor[2] = 0.75;
+                rp.clearColor[3] = 1.0;
+                bool ok = cb->draw(fbProg, rp, drawOf(0, 6), Bindings{}, Bindings{}, o);
+                rp.load = LoadAction::kLoad;
+                ok = ok && cb->draw(flatProg, rp, drawOf(0, 6), Bindings{}, Bindings{}, o);
+                ok = ok && cb->draw(fbProg, rp, drawOf(0, 6), Bindings{}, Bindings{}, o);
+                cb->commit();
+                cb->waitUntilCompleted();
+                std::vector<uint8_t> bo = textureBo(*t);
+                uint32_t right = 0, staleCount = 0, other = 0;
+                for (uint32_t j = 0; j < H; j++) {
+                    for (uint32_t i = 0; i < W; i++) {
+                        uint32_t px;
+                        memcpy(&px, bo.data() + j * t->bytesPerRow() + uint64_t(i) * 4, 4);
+                        right += px == want;
+                        staleCount += px == stale;
+                        other += px != want && px != stale;
+                    }
+                }
+                const std::string label = std::string("framebuffer fetch after a draw that does not fetch (GMEM, ") +
+                                          (mode == 0 ? "the driver's barrier" : mode == 1 ? "raster order for every draw, no barrier" :
+                                                                                     "raster order for the fetches alone, no barrier: a measurement, not judged") +
+                                          "): " + std::to_string(right) + " read the flat draw (40 80 20 ff), " + std::to_string(staleCount) +
+                                          " the first fetch's (bf 40 80 ff), " + std::to_string(other) + " something else";
+                if (mode == 2) report(ok && completed(*cb), label + status(*cb, gpu));
+                else report(ok && completed(*cb) && right == W * H && cb->counts().gmemPasses != 0, label + status(*cb, gpu));
                 if (!completed(*cb)) break;
             }
         }

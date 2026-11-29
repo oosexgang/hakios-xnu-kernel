@@ -102,7 +102,7 @@ std::string textureFieldsConsistent(const Kernel& k) {
         return "numTextureSlots is " + std::to_string(k.numTextureSlots) + " but the highest sampled slot is " +
                (anySampled ? std::to_string(highestSampled) : std::string("none"));
     }
-    if (k.samplerMask >> kMaxTextureSlots) return "samplerMask " + hex(k.samplerMask) + " names a sampler at or past slot " + std::to_string(kMaxTextureSlots);
+    if (uint64_t(k.samplerMask) >> kMaxTextureSlots) return "samplerMask " + hex(k.samplerMask) + " names a sampler at or past slot " + std::to_string(kMaxTextureSlots);
     if (k.samplerMask && !anySampled) return "samplerMask " + hex(k.samplerMask) + " names a sampler but no texture slot is sampled";
     // ir3's num_samp = last DECLARED texture + 1 + num_images (ir3_compiler_nir.c), never below the slots the code samples
     if (k.numSamp < k.numTextureSlots) return "numSamp " + std::to_string(k.numSamp) + " is below numTextureSlots " + std::to_string(k.numTextureSlots);
@@ -398,8 +398,8 @@ TEST(texture_fields_refuse_mutations) {
     k.textures[1].read = 0;
     expectRefusal(textureFieldsConsistent(k), "texture slot 1 is declared but neither read nor written");
     k = kernels::tex_copy_air;
-    k.numTextureSlots = 17;
-    expectRefusal(textureFieldsConsistent(k), "numTextureSlots 17 exceeds the 16 slots");
+    k.numTextureSlots = 33;
+    expectRefusal(textureFieldsConsistent(k), "numTextureSlots 33 exceeds the 32 slots");
     k = kernels::tex_fill_air;
     k.samplerMask = 1;
     expectRefusal(textureFieldsConsistent(k), "samplerMask 0x1 names a sampler but no texture slot is sampled");
@@ -430,9 +430,7 @@ TEST(texture_fields_refuse_mutations) {
     k = kernels::tex_sample_gid_air;
     k.textures[0].write = 1;
     expectRefusal(textureFieldsConsistent(k), "texture slot 0 is sampled but written (only an image is)");
-    k = kernels::tex_sample_gid_air;
-    k.samplerMask = 1u << 16;
-    expectRefusal(textureFieldsConsistent(k), "samplerMask 0x10000 names a sampler at or past slot 16");
+    // (a sampler past the tables cannot be named any more: the mask is 32 bits and a kernel's tables hold 32)
     // and the unchanged fixtures pass
     expectRefusal(textureFieldsConsistent(kernels::tex_copy_air), "");
     expectRefusal(textureFieldsConsistent(kernels::tex_fill_air), "");
