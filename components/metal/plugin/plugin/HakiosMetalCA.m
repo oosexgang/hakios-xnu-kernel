@@ -2980,8 +2980,13 @@ hm_m2v_missing(const char *class, const char *selector)
  * Weather too: its animated skies are VFX's (Metal), and with no device the app ends at launch in VFX
  * (swift_getObjectType of the nil device); shown it, it opens and draws them.
  * Maps as well: VectorKit draws the whole map with Metal, and with no device the map stays empty.
+ * The wallpapers: Astronomy (AegirPoster) and iOS 27's (MercuryPosterExtension, its Celosia scene) draw with Metal
+ * and nothing else -- Astronomy ended at launch without it, iOS 27 stayed black but for the clock -- and PosterBoard
+ * itself makes the home screen's preview with a CARenderer on the system device: with none it put a nil command
+ * queue into the renderer's options and ended ("attempt to insert nil object", -[PBFHomeScreenPreviewImageBuilder
+ * _imageForView:]), the gallery closing under the finger and Settings' current wallpapers grey.
  */
-#define HM_SHOWN        "iconservicesagent,Weather,Maps"
+#define HM_SHOWN        "iconservicesagent,Weather,Maps,PosterBoard,AegirPoster,MercuryPosterExtension"
 
 /* whether this process is the window server, the client the CoreAnimation-only parts of this plug-in were made for */
 static bool
