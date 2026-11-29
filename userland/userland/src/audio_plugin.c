@@ -284,6 +284,18 @@ say(const char *format, ...)
 	write(2, line, (size_t)n);
 }
 
+/* the time since boot in milliseconds, as hkmark's marks and the kernel's lines give it */
+static unsigned long long
+uptime_ms(void)
+{
+	static mach_timebase_info_data_t tb;
+
+	if (tb.denom == 0) {
+		mach_timebase_info(&tb);
+	}
+	return mach_absolute_time() * tb.numer / tb.denom / 1000000ull;
+}
+
 /* The volume control's scale: a straight line of decibels over VOLUME_RANGE_DB. */
 static Float32
 scalar_to_db(Float32 scalar)
@@ -989,6 +1001,8 @@ codec_read(int16_t *samples, UInt32 frames)
 #endif
 }
 
+static unsigned bursts;          /* the actuator's: how many have begun (actuator_write()) */
+
 static OSStatus
 start_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unused UInt32 client)
 {
@@ -1001,7 +1015,11 @@ start_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unu
 	if (d->running++ == 0) {
 		d->anchor = mach_absolute_time();
 		d->periods = 0;
-		if (d->output != 0) {
+		if (d->object == OBJECT_ACTUATOR) {
+			unsigned long long t = uptime_ms();
+
+			say("hakios: audio: the actuator's output starts at %llu.%03llu\n", t / 1000, t % 1000);
+		} else if (d->output != 0) {
 			written = refused = 0;
 			say("hakios: audio: playing\n");
 		}
@@ -1025,6 +1043,10 @@ stop_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unus
 	if (d->running != 0 && --d->running == 0) {
 		if (d->object == OBJECT_CODEC) {
 			codec_close();
+		} else if (d->object == OBJECT_ACTUATOR) {
+			unsigned long long t = uptime_ms();
+
+			say("hakios: audio: the actuator's output stops at %llu.%03llu (%u bursts so far)\n", t / 1000, t % 1000, bursts);
 		} else if (d->output != 0) {
 			say("hakios: audio: stopped after %llu.%02llu s (%llu frames not taken by %s)\n", written / HAKIOS_AUDIO_RATE,
 			    written % HAKIOS_AUDIO_RATE * 100 / HAKIOS_AUDIO_RATE, refused, HAKIOS_AUDIO_DEVICE);
@@ -1078,11 +1100,16 @@ begin_end_io_operation(__unused AudioServerPlugInDriverRef driver, __unused Audi
  * CoreHaptics' patterns, UIKit's feedbacks, as waveforms of one channel -- goes to the kernel's motor
  * driver (/dev/hakios-haptic, bsd/dev/hakios_haptic.c, haptic=5), which plays Android's own
  * waveforms on the phone's motor by it. (iOS plays on this device at all only because the device
- * tree says the phone's haptics are "closed-loop": see mkidentity.py.) Said the first times, with
- * how loud.
+ * tree says the phone's haptics are "closed-loop": see mkidentity.py.) Said for every burst -- a
+ * stretch of samples that are not all zero, between silences: one a feedback, so a few a minute --
+ * with how long and how loud; once said only the first times, the log could not tell a feedback
+ * that never came from one that came after the twelfth (29.11, the lock screen's buttons).
  */
 static int haptic = -1;          /* the motor driver; -2: not there (the kernel runs without haptic=5) */
-static unsigned haptic_said;
+static bool in_burst;
+static UInt32 burst_frames;
+static int burst_peak;
+static unsigned long long burst_at;     /* when it began (uptime_ms()) */
 
 static void
 actuator_write(const int16_t *samples, UInt32 frames)
@@ -1101,10 +1128,20 @@ actuator_write(const int16_t *samples, UInt32 frames)
 	if (haptic >= 0) {
 		(void)write(haptic, samples, (size_t)frames * 2);
 	}
-	if (peak > 0 && haptic_said < 12) {
-		haptic_said++;
-		say("hakios: audio: the actuator plays: %u frames, peak %d of 32768%s\n", (unsigned)frames, peak,
-		    haptic >= 0 ? "" : " (no /dev/hakios-haptic: not felt)");
+	if (peak > 0) {
+		if (!in_burst) {
+			in_burst = true;
+			burst_at = uptime_ms();
+			bursts++;
+			burst_frames = 0;
+			burst_peak = 0;
+		}
+		burst_frames += frames;
+		burst_peak = peak > burst_peak ? peak : burst_peak;
+	} else if (in_burst) {
+		in_burst = false;
+		say("hakios: audio: the actuator plays burst %u at %llu.%03llu: %u frames, peak %d of 32768%s\n", bursts, burst_at / 1000,
+		    burst_at % 1000, (unsigned)burst_frames, burst_peak, haptic >= 0 ? "" : " (no /dev/hakios-haptic: not felt)");
 	}
 }
 
