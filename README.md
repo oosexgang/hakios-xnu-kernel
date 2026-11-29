@@ -63,7 +63,7 @@ How the pieces fit together: [docs/architecture.md](docs/architecture.md).
 | Package | Device | SoC | State |
 | --- | --- | --- | --- |
 | `renoir` | Xiaomi Mi 11 Lite 5G | Snapdragon 780G (SM7350) | iOS 27.2 (24B119) boots from RAM to the home screen. Verified on the phone on 2026-11-10. |
-| `redwood` | POCO X5 Pro 5G | Snapdragon 778G (SM7325) | iOS 27.2 (24B119) boots to the home screen, drawn by the Adreno through Metal ([docs/metal-glass.md](docs/metal-glass.md)) with its Liquid Glass; touch, the keys, seven cores at full speed, Wi-Fi; the system image on the port's own partition. Verified on the phone on 2026-11-11. |
+| `redwood` | POCO X5 Pro 5G | Snapdragon 778G (SM7325) | iOS 27.2 (24B119) boots to the home screen, drawn by the Adreno through Metal ([docs/metal-glass.md](docs/metal-glass.md)) with its Liquid Glass; touch, the keys, seven cores on XNU's Edge scheduler, Wi-Fi, Bluetooth ([docs/bluetooth.md](docs/bluetooth.md): keyboards and game controllers pair), the sensors (rotation, compass, auto-brightness, proximity, steps, Raise to Wake), the modem's GNSS in Maps, the camera, the flashlight, haptics and the microphone; iOS's 24 MHz timebase; the system image on the port's own partition and `/private/var` an APFS volume beside it, written by the kernel. Verified on the phone on 2026-11-29. |
 | `qemu-virt` | QEMU `virt` | — | In this branch. The iOS 16.5 generation runs there; not yet set up for the current kernel. |
 
 What works on each phone, what is written but not yet verified on it, and what is still off is in the
