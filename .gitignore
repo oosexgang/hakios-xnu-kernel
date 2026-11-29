@@ -37,3 +37,6 @@ ios/userland/obj27/
 
 # made by loader/build.sh from the device tree of your own IPSW (loader/mkidentity.py): Apple's data
 /loader/identity.h
+
+# the board lock xl takes for a run (BOARD.lock at the top)
+/*.lock
