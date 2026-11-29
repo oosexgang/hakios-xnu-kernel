@@ -72,7 +72,17 @@ a comment beside it in the code. This page is the map.
 - What iOS 26 and 27 need that xnu-12377 lacks or does differently:
   - `rd=md0` hidden from `kern.bootargs` (launchd takes it for the restore environment);
   - `security.mac.lockdown_mode_state_public`;
-  - the longer `posix_spawnattr` of iOS 27.
+  - the longer `posix_spawnattr` of iOS 27;
+  - workloops: `NOTE_WL_DISCOVER_HINT` (0x200, as xnu-13432 does it; `kern_event.c`, `sys/event_private.h`,
+    `sys/eventvar.h`). iOS 27's libdispatch sends it to tell the kernel who holds an inner queue taken
+    without contention: it names an owner only for a workloop that has none and no servicer, it leaves no
+    knote behind, and a thread request that discovers no owner forgets an owner known only from it.
+    Without it the hint's knote stayed armed as "woken": a thread's next `dispatch_sync` wait returned at
+    once, with a queue it did not own ("dispatch_sync called on queue already owned by current thread";
+    locationd's start hung on two cores or more), and a hint that took the workloop from its owner left
+    async work with no servicer.
+- Kernel events as large as a cluster (`kern_event.c`): Apple80211's link-quality report, which the Wi-Fi
+  driver posts as one, is 592 bytes, past the one small mbuf an event used to be held to.
 - Diagnostics: `systrace=`, `trace_sysctl=1`, and who killed a process and why, in the loader's log.
 
 ## 0007-vfs: file systems
