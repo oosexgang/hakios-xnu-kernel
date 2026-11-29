@@ -81,8 +81,10 @@ needs its feature in the board's `features`.
 | File | Part | Feature / boot argument | Portability |
 | --- | --- | --- | --- |
 | `bsd/dev/hakios_wifi.c`, `hakios_wlfw.c` | A WCN6750 on the SoC's Wi-Fi DSP: firmware load, bring-up. | `wifi-wcn6750` / `wifi=1` | part |
+| `bsd/dev/hakios_bt.c` | A WCN6750's Bluetooth on serial engine 7 of the first QUP, BT_EN on pin 85: power, UART, the phone's patch and NVM, Qualcomm's in-band sleep answered; the controller handed to Darwin. | `bluetooth-wcn6750` / `bt=2` | part |
+| `bsd/dev/hakios_bt_host.c`, `hakios_bt_hci.h`, `hakios_bt_qca.h`, `hakios_bt_queue.h`, `iokit/Kernel/HakiosBluetooth.cpp` | What bluetoothd opens: the service "bluetooth", the kernel control com.apple.uart.sk.bluetooth, a Skywalk pipe, /dev/btwake; Broadcom's vendor commands answered as bluetoothd's parsers read them. | — | any |
 | `bsd/dev/hakios_lx.c`, `hakios_qmi.c`, `hakios_sta.c` | The kernel's side of the Linux Wi-Fi driver's object; QMI; the station boundary. | — | any |
-| `bsd/dev/hakios_apple80211.c` | Apple80211 requests of iOS's Wi-Fi daemon, answered in the kernel. | — | any |
+| `bsd/dev/hakios_apple80211.c` | Apple80211 requests of iOS's Wi-Fi daemon, answered in the kernel; the link's quality (event 39, the 592-byte LQM of IO80211 27.2) every 2 s, from which wifid draws the status bar's bars. | — | any |
 | `bsd/dev/hakios_net.c` | `en0`, an Ethernet interface as far as iOS can tell. | — | any |
 | `bsd/dev/hakios_mpss.c`, `hakios_ipa.c`, `hakios_nas.c`, `hakios_cell.c` | The modem: started through TrustZone, its file systems served from the flash, the SIM and the network's registration, the IPA's data path as `en1`. Research: the modem comes up and finds the SIM, but has not registered yet. | `modem-sm7325` / `modem=1` | the SoC's addresses are built in for the SM7325 (`soc_*=` boot arguments override them); the modem's firmware is the phone's own |
 | `bsd/dev/hakios_virtio_net.c` | QEMU's network device behind `en0`. | `virtio` / `virtio_net=1` | any (QEMU) |

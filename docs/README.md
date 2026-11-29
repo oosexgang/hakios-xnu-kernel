@@ -9,6 +9,7 @@
 | [boot-args.md](boot-args.md) | Every boot argument the kernel reads. Generated from the sources. |
 | [backlight.md](backlight.md) | Brightness and Auto-Brightness: design, boot arguments, sysctls, testing. |
 | [thermal.md](thermal.md) | The thermal limiter: what it does at which temperature, tuning, testing. |
+| [bluetooth.md](bluetooth.md) | Bluetooth on the WCN6750: the driver, the bridge to iOS's bluetoothd, the firmware, what the phone showed. |
 | [metal-glass.md](metal-glass.md) | Metal on the Adreno for iOS 27: the pieces, how to build and boot them, what is still refused. |
 | [ios26-boot.md](ios26-boot.md) | The lab notebook: how iOS 26 and 27 were brought to the home screen on Renoir, the build and boot commands, measurements. |
 | [ram-budget.md](ram-budget.md) | Fitting the iOS system image into the phone's RAM. |

@@ -59,7 +59,7 @@ HakiOS 在搭载高通芯片的 Android 手机上运行 Apple 开源 XNU 内核�
 | 设备包 | 设备 | SoC | 状态 |
 | --- | --- | --- | --- |
 | `renoir` | 小米 11 青春版 5G（Mi 11 Lite 5G） | 骁龙 780G（SM7350） | iOS 27.2（24B119）从 RAM 启动到主屏幕。2026-11-10 已在真机验证。 |
-| `redwood` | POCO X5 Pro 5G | 骁龙 778G（SM7325） | iOS 27.2（24B119）可启动到主屏幕，由 Adreno 通过 Metal 绘制，包括液态玻璃（[docs/metal-glass.md](docs/metal-glass.md)）；触摸、按键、七个核心满速运行、Wi-Fi；系统镜像位于移植自己的分区。2026-11-11 在手机上验证。 |
+| `redwood` | POCO X5 Pro 5G | 骁龙 778G（SM7325） | iOS 27.2（24B119）可启动到主屏幕，由 Adreno 通过 Metal 绘制，包括液态玻璃（[docs/metal-glass.md](docs/metal-glass.md)）；触摸、按键、七个核心由 XNU 的 Edge 调度器调度、Wi-Fi、蓝牙（[docs/bluetooth.md](docs/bluetooth.md)：可配对键盘和游戏手柄）、传感器（自动旋转、指南针、自动亮度、接近感应、计步、抬起唤醒）、调制解调器的 GNSS 定位可用于地图、相机、手电筒、触觉反馈和麦克风；iOS 自己的 24 MHz 时基；系统镜像位于移植自己的分区，`/private/var` 是旁边的 APFS 卷，由内核写入。2026-11-29 在手机上验证。 |
 | `qemu-virt` | QEMU `virt` | — | 在本分支中。iOS 16.5 一代可在其上运行；尚未适配当前内核。 |
 
 每部手机上哪些可用、哪些已编写但尚未在真机验证、哪些仍关闭，见
