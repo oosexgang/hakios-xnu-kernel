@@ -96,6 +96,8 @@
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 #include <sys/hakios_audio.h>
+#include <sys/hakios_qrtr.h>
+#include <sys/hakios_motion.h>
 #include <sys/hakios_input.h>
 #include "hakios_board.h"
 
@@ -1824,7 +1826,7 @@ struct glink_packet {
  * carries APR, the audio services' own protocol (below; Android's apr_tal_rpmsg.c asks for no
  * particular intents: what the DSP sends there is a few hundred bytes, up to a few kilobytes).
  */
-enum { CHANNEL_QRTR, CHANNEL_APR, CHANNEL_PMIC, CHANNELS };
+enum { CHANNEL_QRTR, CHANNEL_APR, CHANNEL_PMIC, CHANNEL_FASTRPC, CHANNELS };
 
 struct glink_channel {
 	const char *name;
@@ -1862,6 +1864,8 @@ static struct {
 		[CHANNEL_APR] = { .name = "apr_audio_svc", .ours = 2, .intents = { { 0x200, 8 }, { 0x1000, 4 }, { 0x2000, 2 } } },
 		/* the battery manager's (battmgr below): answers of a few dozen bytes, a name of 128 */
 		[CHANNEL_PMIC] = { .name = "PMIC_RTR_ADSP_APPS", .ours = 3, .intents = { { 0x200, 6 }, { 0x1000, 2 }, { 0, 0 } } },
+		/* FastRPC's (hakios_fastrpc.c): its answers are 16 bytes each, a context and a value */
+		[CHANNEL_FASTRPC] = { .name = "fastrpcglink-apps-dsp", .ours = 4, .intents = { { 0x40, 16 }, { 0x200, 2 }, { 0, 0 } } },
 	},
 };
 
@@ -2292,10 +2296,19 @@ glink_send(struct glink_channel *channel, const void *data, uint32_t length)
 	return 0;
 }
 
-/* ---- QRTR: hello, and the services the DSP tells of (hakios_wifi.c, without ports of our own yet) ---- */
+/* ---- QRTR: hello, the services the DSP tells of, and ports of our own (hakios_mpss.c's, with the DSP's numbers) ---- */
 
+/*
+ * Ports of our own on the audio DSP's router, for the QMI clients of the rest of the kernel (sys/hakios_qrtr.h): the
+ * sensors' hub, Qualcomm's SSC, is one of the services this DSP offers (400, bsd/dev/hakios_ssc.c). It is the
+ * modem's code (hakios_mpss.c: why each thing is done so is said there), with what differs: no servers of ours to
+ * tell of (a lookup of the DSP's is said and left unanswered, as before), and the link's thread also carries APR and
+ * the battery's channel.
+ */
 #define QRTR_US                 1u
 #define QRTR_CONTROL            0xfffffffeu
+#define HAKIOS_QRTR_MAX         8192            /* the most a datagram holds, either way */
+#define QRTR_FIRST_PORT         0x4000u         /* where Linux begins numbering ports that ask for no number */
 enum { QRTR_DATA = 1, QRTR_HELLO = 2, QRTR_BYE = 3, QRTR_NEW_SERVER = 4, QRTR_DEL_SERVER = 5, QRTR_DEL_CLIENT = 6, QRTR_RESUME_TX = 7,
        QRTR_NEW_LOOKUP = 10, QRTR_DEL_LOOKUP = 11 };
 
@@ -2307,11 +2320,28 @@ struct qrtr_control {
 	uint32_t words[4];
 };
 
+struct hakios_qrtr_port {
+	uint32_t number;                        /* 0: free */
+	hakios_qrtr_receive_t receive;
+	hakios_qrtr_server_t server;
+	void *context;
+	struct {
+		uint32_t service, instance;     /* the instance as on the wire: version | instance << 8; 0: any */
+		bool asked;
+		bool fresh;                     /* not yet told of the services that were there before it */
+	} lookups[4];
+};
+
+static LCK_MTX_DECLARE(qrtr_lock, &adsp_lock_group);    /* the tables below */
+static LCK_MTX_DECLARE(qrtr_calling, &adsp_lock_group); /* held by the link's thread around a callback */
+static struct hakios_qrtr_port qrtr_ports[8];
 static struct {
 	uint32_t service, instance, node, port;
 	bool there;
 } qrtr_servers[64];
 static uint32_t qrtr_peer, qrtr_in, qrtr_out, qrtr_hellos, qrtr_lookups;
+static uint32_t qrtr_next_port = QRTR_FIRST_PORT;
+static thread_t link_thread_is;
 
 static int
 qrtr_out_packet(uint32_t type, uint32_t from_port, uint32_t to_node, uint32_t to_port, const void *data, uint32_t length)
@@ -2320,6 +2350,9 @@ qrtr_out_packet(uint32_t type, uint32_t from_port, uint32_t to_node, uint32_t to
 	struct qrtr_header *packet;
 	int error;
 
+	if (length == 0 || length > HAKIOS_QRTR_MAX) {
+		return EMSGSIZE;
+	}
 	packet = kalloc_data(sizeof(*packet) + padded, Z_WAITOK | Z_ZERO);
 	if (packet == NULL) {
 		return ENOMEM;
@@ -2338,6 +2371,37 @@ qrtr_out_packet(uint32_t type, uint32_t from_port, uint32_t to_node, uint32_t to
 	return error;
 }
 
+static bool
+qrtr_matches(uint32_t service, uint32_t instance, unsigned server)
+{
+	return qrtr_servers[server].there && qrtr_servers[server].service == service &&
+	       (instance == 0 || qrtr_servers[server].instance == instance);
+}
+
+/* Everybody who looked a service up is told that it has come, or gone. From the link's thread. */
+static void
+qrtr_tell(uint32_t service, uint32_t instance, uint32_t node, uint32_t port, bool arrived)
+{
+	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
+		for (unsigned l = 0; l < 4; l++) {
+			hakios_qrtr_server_t server = NULL;
+			void *context;
+
+			lck_mtx_lock(&qrtr_lock);
+			if (qrtr_ports[p].number != 0 && qrtr_ports[p].lookups[l].asked && !qrtr_ports[p].lookups[l].fresh &&
+			    qrtr_ports[p].lookups[l].service == service &&
+			    (qrtr_ports[p].lookups[l].instance == 0 || qrtr_ports[p].lookups[l].instance == instance)) {
+				server = qrtr_ports[p].server;
+			}
+			context = qrtr_ports[p].context;
+			lck_mtx_unlock(&qrtr_lock);
+			if (server != NULL) {
+				server(context, arrived, service, instance & 0xff, instance >> 8, node, port);
+			}
+		}
+	}
+}
+
 static void
 qrtr_control(const struct qrtr_header *header, const struct qrtr_control *control)
 {
@@ -2353,6 +2417,7 @@ qrtr_control(const struct qrtr_header *header, const struct qrtr_control *contro
 		printf("adsp: qrtr: HELLO FROM NODE %u; ours to it: %s\n", header->from_node, error == 0 ? "SENT" : "NOT SENT");
 		break;
 	case QRTR_NEW_SERVER:
+		lck_mtx_lock(&qrtr_lock);
 		for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
 			if (qrtr_servers[i].there && qrtr_servers[i].node == control->words[2] && qrtr_servers[i].port == control->words[3]) {
 				found = (int)i;
@@ -2369,37 +2434,50 @@ qrtr_control(const struct qrtr_header *header, const struct qrtr_control *contro
 			qrtr_servers[found].node = control->words[2];
 			qrtr_servers[found].port = control->words[3];
 		}
+		lck_mtx_unlock(&qrtr_lock);
 		printf("adsp: qrtr: a service: %u (%#x), version %u, instance %u, at node %u port %u\n", control->words[0],
 		    control->words[0], control->words[1] & 0xff, control->words[1] >> 8, control->words[2], control->words[3]);
+		qrtr_tell(control->words[0], control->words[1], control->words[2], control->words[3], true);
 		break;
 	case QRTR_DEL_SERVER:
-		printf("adsp: qrtr: service %u at node %u port %u has gone\n", control->words[0], control->words[2], control->words[3]);
+	case QRTR_BYE:
+		if (control->command == QRTR_BYE) {
+			printf("adsp: qrtr: BYE from node %u\n", header->from_node);
+		}
 		for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
-			if (qrtr_servers[i].there && qrtr_servers[i].node == control->words[2] && qrtr_servers[i].port == control->words[3]) {
-				qrtr_servers[i].there = false;
+			bool gone;
+
+			lck_mtx_lock(&qrtr_lock);
+			gone = qrtr_servers[i].there && (control->command == QRTR_BYE ? qrtr_servers[i].node == header->from_node :
+			    qrtr_servers[i].node == control->words[2] && qrtr_servers[i].port == control->words[3]);
+			qrtr_servers[i].there = qrtr_servers[i].there && !gone;
+			lck_mtx_unlock(&qrtr_lock);
+			if (gone) {
+				printf("adsp: qrtr: service %u at node %u port %u has gone\n", qrtr_servers[i].service, qrtr_servers[i].node,
+				    qrtr_servers[i].port);
+				qrtr_tell(qrtr_servers[i].service, qrtr_servers[i].instance, qrtr_servers[i].node, qrtr_servers[i].port, false);
 			}
 		}
 		break;
 	case QRTR_NEW_LOOKUP:
-		/* the DSP looks for a service of ours (a protection domain's locator, say): there are none yet */
+		/* the DSP looks for a service of ours (a protection domain's locator, say): there are none */
 		if (qrtr_lookups++ < 16) {
-			printf("adsp: qrtr: the DSP looks for service %u (%#x), instance %u: nobody here offers it\n", control->words[0],
+			tell("adsp: qrtr: the DSP looks for service %u (%#x), instance %u: nobody here offers it\n", control->words[0],
 			    control->words[0], control->words[1]);
 		}
-		break;
-	case QRTR_BYE:
-		printf("adsp: qrtr: BYE from node %u\n", header->from_node);
-		bzero(qrtr_servers, sizeof(qrtr_servers));
 		break;
 	default:
 		break;
 	}
 }
 
+/* A message from the channel: one datagram. From the link's thread, with qrtr_calling held. */
 static void
 qrtr_input(const uint8_t *data, uint32_t length)
 {
 	struct qrtr_header header;
+	hakios_qrtr_receive_t receive = NULL;
+	void *context = NULL;
 	uint32_t at;
 
 	if (length >= sizeof(header) && data[0] == 1) {
@@ -2445,8 +2523,147 @@ qrtr_input(const uint8_t *data, uint32_t length)
 		qrtr_control(&header, &control);
 		return;
 	}
-	printf("adsp: qrtr: a datagram of %u bytes from node %u port %u to our port %u: nobody here listens there\n", header.size,
-	    header.from_node, header.from_port, header.to_port);
+	lck_mtx_lock(&qrtr_lock);
+	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
+		if (qrtr_ports[p].number == header.to_port && header.type == QRTR_DATA) {
+			receive = qrtr_ports[p].receive;
+			context = qrtr_ports[p].context;
+		}
+	}
+	lck_mtx_unlock(&qrtr_lock);
+	if (receive != NULL) {
+		receive(context, header.from_node, header.from_port, data + at, header.size);
+	} else if (qrtr_in <= 64) {
+		printf("adsp: qrtr: a datagram of %u bytes from node %u port %u to our port %u: nobody here listens there\n", header.size,
+		    header.from_node, header.from_port, header.to_port);
+	}
+}
+
+/* Lookups made since the last look are told of the services that were there before them. From the link's thread. */
+static void
+qrtr_fresh(void)
+{
+	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
+		for (unsigned l = 0; l < 4; l++) {
+			hakios_qrtr_server_t server;
+			uint32_t service, instance;
+			void *context;
+
+			lck_mtx_lock(&qrtr_lock);
+			if (qrtr_ports[p].number == 0 || !qrtr_ports[p].lookups[l].fresh) {
+				lck_mtx_unlock(&qrtr_lock);
+				continue;
+			}
+			qrtr_ports[p].lookups[l].fresh = false;
+			server = qrtr_ports[p].server;
+			service = qrtr_ports[p].lookups[l].service;
+			instance = qrtr_ports[p].lookups[l].instance;
+			context = qrtr_ports[p].context;
+			lck_mtx_unlock(&qrtr_lock);
+			for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]) && server != NULL; i++) {
+				if (qrtr_matches(service, instance, i)) {
+					server(context, true, qrtr_servers[i].service, qrtr_servers[i].instance & 0xff,
+					    qrtr_servers[i].instance >> 8, qrtr_servers[i].node, qrtr_servers[i].port);
+				}
+			}
+		}
+	}
+}
+
+static struct hakios_qrtr_port *
+qrtr_open(hakios_qrtr_receive_t receive, hakios_qrtr_server_t server, void *context)
+{
+	struct hakios_qrtr_port *port = NULL;
+
+	lck_mtx_lock(&qrtr_lock);
+	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]) && port == NULL; p++) {
+		if (qrtr_ports[p].number == 0) {
+			port = &qrtr_ports[p];
+			bzero(port, sizeof(*port));
+			port->number = qrtr_next_port++;
+			port->receive = receive;
+			port->server = server;
+			port->context = context;
+		}
+	}
+	lck_mtx_unlock(&qrtr_lock);
+	return port;
+}
+
+static int
+qrtr_send(struct hakios_qrtr_port *port, uint32_t node, uint32_t to, const void *data, size_t length)
+{
+	if (port == NULL || port->number == 0 || length > HAKIOS_QRTR_MAX) {
+		return EINVAL;
+	}
+	return qrtr_out_packet(QRTR_DATA, port->number, node, to, data, (uint32_t)length);
+}
+
+static int
+qrtr_lookup(struct hakios_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
+{
+	int error = ENOSPC;
+
+	lck_mtx_lock(&qrtr_lock);
+	for (unsigned l = 0; l < 4 && error != 0 && port != NULL && port->number != 0; l++) {
+		if (!port->lookups[l].asked) {
+			port->lookups[l].service = service;
+			port->lookups[l].instance = instance != 0 ? (version & 0xff) | instance << 8 : 0;
+			port->lookups[l].asked = true;
+			port->lookups[l].fresh = true;
+			error = 0;
+		}
+	}
+	lck_mtx_unlock(&qrtr_lock);
+	return error;
+}
+
+static void
+qrtr_close(struct hakios_qrtr_port *port)
+{
+	struct qrtr_control gone = { .command = QRTR_DEL_CLIENT, .words = { QRTR_US, port ? port->number : 0 } };
+	bool outside = current_thread() != link_thread_is;
+
+	if (port == NULL || port->number == 0) {
+		return;
+	}
+	if (outside) {
+		lck_mtx_lock(&qrtr_calling);            /* (a callback of the port's that is running ends first) */
+	}
+	lck_mtx_lock(&qrtr_lock);
+	port->number = 0;
+	lck_mtx_unlock(&qrtr_lock);
+	if (outside) {
+		lck_mtx_unlock(&qrtr_calling);
+	}
+	if (qrtr_peer != 0 && glink.channel[CHANNEL_QRTR].open) {
+		qrtr_out_packet(QRTR_DEL_CLIENT, gone.words[1], qrtr_peer, QRTR_CONTROL, &gone, sizeof(gone));
+	}
+}
+
+static const struct hakios_qrtr_ops qrtr_ops = { .open = qrtr_open, .send = qrtr_send, .lookup = qrtr_lookup, .close = qrtr_close };
+
+/* The audio DSP's QRTR for the rest of the kernel: NULL until the link is up (sys/hakios_qrtr.h). */
+const struct hakios_qrtr_ops *
+hakios_adsp_qrtr(void)
+{
+	return glink.channel[CHANNEL_QRTR].open ? &qrtr_ops : NULL;
+}
+
+/* FastRPC's channel, for hakios_fastrpc.c: whether it is open both ways, and one message on it (may sleep). */
+bool
+hakios_adsp_fastrpc_open(void)
+{
+	return glink.up && glink.channel[CHANNEL_FASTRPC].open;
+}
+
+int
+hakios_adsp_fastrpc_send(const void *message, uint32_t length)
+{
+	if (!hakios_adsp_fastrpc_open()) {
+		return ENXIO;
+	}
+	return glink_send(&glink.channel[CHANNEL_FASTRPC], message, length);
 }
 
 /* ---- APR: the audio services' protocol, on the channel apr_audio_svc ------------------------------------- */
@@ -2853,10 +3070,16 @@ battmgr_start(void)
 	if (wanted == 0 || battmgr.runs) {
 		return;
 	}
+	/*
+	 * With battery=1 as well, the loader's way (Qualcomm's UEFI charger drivers) goes on, and this one
+	 * is what iOS is shown once the DSP answers (hakios_battery.c): the UEFI's state of charge is not
+	 * the cell's -- it read 15 % in every run of a day, the battery charging or not, with Android at
+	 * 19 % right after one of them and at 39 % after another. Both only read: the loader makes no
+	 * TakeAction call, and this sends gets on the channel the DSP opens anyway (its notices come
+	 * whether it is asked or not).
+	 */
 	if (option("battery")) {
-		/* (the loader's way, through Qualcomm's UEFI charger drivers: one way to the battery at a time) */
-		tell("adsp: battmgr: not with battery=1: the battery is asked about the loader's way\n");
-		return;
+		tell("adsp: battmgr: battery=1 as well: the loader's readings until the DSP answers, then the DSP's\n");
 	}
 	battmgr.wanted = true;
 	if (kernel_thread_start(battmgr_thread, NULL, &thread) == KERN_SUCCESS) {
@@ -2884,6 +3107,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 	struct glink_packet *packet;
 	bool gave_up = false;
 
+	link_thread_is = current_thread();
 	bzero(&last, sizeof(last));
 	dsp_words(&last);
 	while (link_wanted) {
@@ -2918,14 +3142,21 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 				break;
 			}
 			if (from == CHANNEL_QRTR) {
+				lck_mtx_lock(&qrtr_calling);
 				qrtr_input(packet->data, packet->length);
+				lck_mtx_unlock(&qrtr_calling);
 			} else if (from == CHANNEL_PMIC) {
 				battmgr_input(packet->data, packet->length);
+			} else if (from == CHANNEL_FASTRPC) {
+				hakios_fastrpc_input(packet->data, packet->length);
 			} else {
 				apr_input(packet->data, packet->length);
 			}
 			kfree_data(packet, sizeof(*packet) + packet->length);
 		}
+		lck_mtx_lock(&qrtr_calling);
+		qrtr_fresh();
+		lck_mtx_unlock(&qrtr_calling);
 	}
 	link_runs = false;
 	thread_terminate(current_thread());
@@ -2958,7 +3189,9 @@ link_stop(void)
 		channel->last = NULL;
 	}
 	lck_mtx_unlock(&glink_lock);
+	lck_mtx_lock(&qrtr_lock);
 	bzero(qrtr_servers, sizeof(qrtr_servers));
+	lck_mtx_unlock(&qrtr_lock);
 	qrtr_peer = 0;
 }
 
@@ -3150,6 +3383,8 @@ void
 hakios_adsp_stop(void)
 {
 	battmgr_stop();
+	hakios_ssc_dsp_down();                 /* (the sensors' streams stopped and their port given back first) */
+	hakios_fastrpc_dsp_down();             /* (and the sensors' domain no longer served) */
 	hakios_sound_dsp_down();               /* the amplifiers, the stream and the port first, while the DSP still listens */
 	lck_mtx_lock(&dsp_lock);
 	if (dsp_started) {
@@ -3221,6 +3456,8 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 		hakios_sound_dsp_up();         /* (boot-arg sound=N: the speakers' path, hakios_sound.c) */
 		hakios_mic_dsp_up();           /* (boot-arg mic=N: the microphones' path, hakios_mic.c) */
 		battmgr_start();                /* (how the battery is, from the DSP; battmgr=0: not asked) */
+		hakios_fastrpc_dsp_up();        /* (boot-arg sensors=1: its sensors' domain served its files: hakios_fastrpc.c) */
+		hakios_ssc_dsp_up(&qrtr_ops);   /* (boot-arg sensors=1: the motion sensors, from its sensor hub: hakios_ssc.c) */
 	} else {
 		tell("adsp: THE AUDIO DSP DID NOT COME UP: step %u failed (%s); see the kernel's own log for the steps\n", step + 1,
 		    last_write);

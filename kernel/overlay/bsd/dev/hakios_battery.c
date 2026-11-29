@@ -102,6 +102,8 @@ battery_snapshot(struct loader_battery *out)
 }
 
 static int battery_source_dsp;
+static uint64_t battery_dsp_at;         /* mach_absolute_time() of the DSP's last report */
+#define BATTERY_DSP_SILENT_S    60      /* the DSP's reports (every 10 s) missed this long: the loader's again */
 static int battery_shown_tenths = -1;   /* what iOS is shown, tenths of a percent (-1: nothing yet) */
 /*
  * Boot-arg battery_shown=N (a test): iOS is shown N percent whatever the cell says, the rest (voltage, current, the
@@ -117,12 +119,31 @@ SYSCTL_INT(_kern_hakios, OID_AUTO, battery_shown, CTLFLAG_RD | CTLFLAG_LOCKED, &
 extern void HakiosBatteryReport(const void *state, unsigned size);     /* iokit/Kernel/HakiosBattery.cpp */
 extern void hakios_tl(const char *format, ...) __printflike(1, 2);
 
+/* whether the audio DSP's battery manager has reported lately (hakios_battery_report): then its values are the ones */
+static bool
+battery_dsp_reports(void)
+{
+	uint64_t silent_ns;
+
+	if (!battery_source_dsp) {
+		return false;
+	}
+	absolutetime_to_nanoseconds(mach_absolute_time() - battery_dsp_at, &silent_ns);
+	if (silent_ns < (uint64_t)BATTERY_DSP_SILENT_S * NSEC_PER_SEC) {
+		return true;
+	}
+	printf("battery: the audio DSP has not reported for %d s: the loader's readings again\n", BATTERY_DSP_SILENT_S);
+	battery_source_dsp = 0;
+	return false;
+}
+
 /*
  * The firmware's reading as iOS's power source wants it (iokit/Kernel/HakiosBattery.cpp): the charge judged by
  * hakios_battery_core.h, the current the other way round (iOS's is more than 0 while the battery takes charge), and
  * charging only while charge goes in -- on a computer's port the phone can draw more than the port gives, and is
  * then on a charger and not charging, as iOS says of a battery on hold. Not while the audio DSP's battery manager
- * reports (hakios_battery_report): it knows better.
+ * reports (hakios_battery_report): it knows better -- the UEFI's state of charge is not the cell's (hakios_adsp.c,
+ * battmgr_start), so this is what is shown only until the DSP answers, or if it stops.
  */
 static void
 battery_tell_ios(const struct loader_battery *sample)
@@ -132,7 +153,7 @@ battery_tell_ios(const struct loader_battery *sample)
 	const int gaining = external && sample->current_ma < BAT_GAINING_MA;
 	struct hakios_battery_state state;
 
-	if (battery_source_dsp) {
+	if (battery_dsp_reports()) {
 		return;
 	}
 	battery_shown_tenths = bat_shown_tenths(battery_shown_tenths,
@@ -172,6 +193,10 @@ battery_poll(void)
 		battery_failures++;
 		return;
 	}
+	if (battery_dsp_reports()) {
+		battery_updates++;      /* (the sysctls keep the DSP's values) */
+		return;
+	}
 	battery_soc_percent = sample.soc_percent;
 	battery_voltage_mv = (sample.flags & LOADER_BATTERY_VOLTAGE_VALID) ? sample.voltage_mv : -1;
 	battery_current_ma = sample.current_ma;
@@ -204,6 +229,7 @@ SYSCTL_INT(_kern_hakios, OID_AUTO, battery_from_dsp, CTLFLAG_RD | CTLFLAG_LOCKED
 void
 hakios_battery_report(const struct hakios_battery_state *b)
 {
+	struct hakios_battery_state shown = *b;
 	int percent = (b->percent_hundredths + 50) / 100;
 
 	battery_soc_percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
@@ -224,9 +250,26 @@ hakios_battery_report(const struct hakios_battery_state *b)
 	if (b->cycles > 0) {
 		battery_cycles = b->cycles;
 	}
+	if (!battery_source_dsp) {
+		printf("battery: the audio DSP's battery manager reports (%d%%, as Android shows): its values from now on\n", percent);
+	}
 	battery_source_dsp = 1;
+	battery_dsp_at = mach_absolute_time();
 	battery_updates++;
-	HakiosBatteryReport(b, sizeof(*b));
+	/* (boot-arg battery_shown=N as with the loader's readings) */
+	if (battery_shown_override <= 100) {
+		shown.percent_hundredths = (int32_t)battery_shown_override * 100;
+	}
+	battery_shown_tenths = (shown.percent_hundredths + 5) / 10;
+	HakiosBatteryReport(&shown, sizeof(shown));
+	{
+		uint64_t now_ns;
+
+		/* (the same line a look as the loader's readings give, for ios/tools/frames.py) */
+		absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
+		hakios_tl("tl: b at %llu shown %d mv %d ma %d c %d external %d\n", now_ns / 1000, battery_shown_tenths,
+		    battery_voltage_mv, battery_current_ma, battery_temperature_c, battery_charger_present);
+	}
 }
 
 static void
@@ -237,7 +280,7 @@ battery_thread(__unused void *parameter, __unused wait_result_t result)
 		if (tick % 12 == 0) {
 			printf("battery: SOC=%d%%%s, V=%d mV, I=%d mA, T=%d C, battery=%d charger=%d charging=%d "
 			    "action=%d (%llu reads, %llu failed)\n", battery_soc_percent,
-			    battery_soc_estimated ? " (voltage estimate)" : "", battery_voltage_mv,
+			    battery_source_dsp ? " (the audio DSP's)" : battery_soc_estimated ? " (voltage estimate)" : " (the UEFI's)", battery_voltage_mv,
 			    battery_current_ma, battery_temperature_c, battery_present, battery_charger_present,
 			    battery_charging, battery_charger_action, battery_updates, battery_failures);
 		}
