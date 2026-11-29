@@ -106,6 +106,7 @@ struct apfs_dev {
 	int     (*read)(void *ctx, uint64_t off, void *buf, size_t len);
 	int     (*read_data)(void *ctx, uint64_t off, void *buf, size_t len);
 	int     (*write)(void *ctx, uint64_t off, const void *buf, size_t len);
+	int     (*flush)(void *ctx);    /* the device's write cache to its medium (NULL: nothing to do) */
 };
 
 /* A cached block's memory, given up while somebody may still be reading it (nx->retired) */
