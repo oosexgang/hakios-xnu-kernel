@@ -185,24 +185,23 @@ SECURITY_READ_ONLY_LATE(static mac_policy_handle_t) miniamfi_handle;
  * extension -- has had the path from containermanagerd and passes it in the environment as
  * CFFIXED_USER_HOME, which is where Foundation takes the home directory from. So that is the
  * answer: it is looked up among the strings exec left at the top of the stack of the process.
- * A process without the variable has no container, and gets what every process got before:
- * success and an untouched buffer.
+ * A process without the variable has no container, and is told so: ENOENT, as the Sandbox fails the request for
+ * a process it has not put in one. It used to get success and an untouched buffer, which the caller took for a
+ * path: SafariBookmarksSyncAgent (container-required com.apple.mobilesafari, started by launchd, which passes no
+ * container) made an NSString of what its stack held there, got nil and aborted in -[NSURL initFileURLWithPath:]
+ * at every start -- where a failure sends it to LaunchServices for MobileSafari's data container, the same one.
  */
 #define SANDBOX_SYSCALL_CONTAINER_PATH  4
 #define SANDBOX_CONTAINER_VARIABLE      "CFFIXED_USER_HOME="
 
+/*
+ * The container P was started in: its CFFIXED_USER_HOME, looked up among the strings exec left at the top of its stack.
+ * 0 and the path in BUF (BUFSIZE bytes) when it has one; ENOENT when it has none; ESRCH when it is going. P is held.
+ */
 static int
-minisandbox_container_path(user_addr_t arg)
+minisandbox_container_of(proc_t p, char *buf, size_t bufsize)
 {
-	struct {
-		int64_t     pid;
-		uint64_t    pidversion;
-		user_addr_t buffer;
-		user_size_t size;
-		uint64_t    check_pidversion;
-	} args;
 	const size_t prefix_len = sizeof(SANDBOX_CONTAINER_VARIABLE) - 1;
-	proc_t p;
 	task_t task;
 	vm_map_t map;
 	vm_map_copy_t copy = NULL;
@@ -213,32 +212,16 @@ minisandbox_container_path(user_addr_t arg)
 	const char *s, *end;
 	int error;
 
-	error = copyin(arg, &args, sizeof(args));
-	if (error) {
-		return error;
-	}
-	p = proc_find((int)args.pid);
-	if (p == PROC_NULL) {
-		return ESRCH;
-	}
-	if (args.check_pidversion && (uint64_t)proc_pidversion(p) != args.pidversion) {
-		proc_rele(p);
-		return ESRCH;
-	}
 	user_stack = p->user_stack;
 	argslen = p->p_argslen;
 	task = proc_task(p);
 	if (user_stack == 0 || argslen == 0 || task == TASK_NULL) {
-		proc_rele(p);
-		return 0;
+		return ENOENT;
 	}
-	/* the same way as sysctl_procargsx(): the task keeps the map alive once the process is let go */
-	task_reference(task);
-	proc_rele(p);
+	/* the same way as sysctl_procargsx(): a reference on the map, the copy made from it */
 	map = get_task_map_reference(task);
-	task_deallocate(task);
 	if (map == VM_MAP_NULL) {
-		return 0;
+		return ESRCH;
 	}
 	strings_size = vm_map_round_page(argslen, vm_map_page_mask(map));
 	if (kmem_alloc(kernel_map, &strings, strings_size, KMA_DATA | KMA_ZERO, VM_KERN_MEMORY_BSD) != KERN_SUCCESS) {
@@ -254,20 +237,197 @@ minisandbox_container_path(user_addr_t arg)
 			vm_map_copy_discard(copy);
 		}
 		kmem_free(kernel_map, strings, strings_size);
-		return 0;                       /* the process is on its way out, or has unmapped its own stack */
+		return ESRCH;                   /* the process is on its way out, or has unmapped its own stack */
 	}
 
 	end = (const char *)(strings + strings_size);
+	error = ENOENT;                         /* (unless the variable is there) */
 	for (s = end - argslen; s < end; s += len + 1) {
 		len = strnlen(s, end - s);
 		if (len > prefix_len && s + len < end && strncmp(s, SANDBOX_CONTAINER_VARIABLE, prefix_len) == 0) {
 			s += prefix_len;
 			len -= prefix_len;
-			error = len < args.size ? copyout(s, args.buffer, len + 1) : ENAMETOOLONG;
+			if (len < bufsize) {
+				memcpy(buf, s, len);
+				buf[len] = 0;
+				error = 0;
+			} else {
+				error = ENAMETOOLONG;
+			}
 			break;
 		}
 	}
 	kmem_free(kernel_map, strings, strings_size);
+	return error;
+}
+
+static int
+minisandbox_container_path(user_addr_t arg)
+{
+	struct {
+		int64_t     pid;
+		uint64_t    pidversion;
+		user_addr_t buffer;
+		user_size_t size;
+		uint64_t    check_pidversion;
+	} args;
+	char *container;
+	proc_t p;
+	int error;
+
+	error = copyin(arg, &args, sizeof(args));
+	if (error) {
+		return error;
+	}
+	p = proc_find((int)args.pid);
+	if (p == PROC_NULL) {
+		return ESRCH;
+	}
+	if (args.check_pidversion && (uint64_t)proc_pidversion(p) != args.pidversion) {
+		proc_rele(p);
+		return ESRCH;
+	}
+	container = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+	error = minisandbox_container_of(p, container, MAXPATHLEN);
+	proc_rele(p);
+	if (!error) {
+		const size_t len = strlen(container);
+
+		error = len < args.size ? copyout(container, args.buffer, len + 1) : ENAMETOOLONG;
+	}
+	kfree_data(container, MAXPATHLEN);
+	return error;
+}
+
+/*
+ * Request 2, "check": sandbox_check() and sandbox_check_by_audit_token() of libsystem_sandbox. The argument is
+ * { where the answer goes, pid, operation, filter type, filter, flags, pid version (flag 0x40000000: compared) }.
+ * Nothing is confined here, so every operation is allowed: nothing is written, and the answer stays 0. Asked with
+ * no operation the question is another one -- is the process sandboxed at all -- and the answer is what the Sandbox
+ * would say: yes for a program it gives a profile of its own, which on a device is every one whose signature names
+ * one (seatbelt-profiles, com.apple.private.sandbox.profile[:embedded]) or asks for the app sandbox (and then, here,
+ * only in the container it was started in, see below). BlastDoor's
+ * services refuse to run unsandboxed (MessagesBlastDoorService, the sandbox every incoming message is parsed in:
+ * "BlastDoor cannot run unsandboxed", a fatal error at each start, with an answer that was always no).
+ */
+#define SANDBOX_SYSCALL_CHECK           2
+#define SANDBOX_CHECK_BY_TOKEN          0x40000000ull
+
+extern kern_return_t miniamfi_entitlement_present(struct proc *proc, const char *name);
+extern kern_return_t miniamfi_entitlement_boolean(struct proc *proc, const char *name);
+
+static int
+minisandbox_check(user_addr_t arg)
+{
+	struct {
+		user_addr_t result;
+		int64_t     pid;
+		user_addr_t operation;
+		uint64_t    filter_type;
+		uint64_t    filter;
+		uint64_t    flags;
+		uint64_t    pidversion;
+	} args;
+	static const char *const profiles[] = {
+		"seatbelt-profiles", "com.apple.private.sandbox.profile", "com.apple.private.sandbox.profile:embedded",
+	};
+	bool sandboxed = false;
+	proc_t p;
+	int error;
+
+	error = copyin(arg, &args, sizeof(args));
+	if (error || args.operation != 0) {
+		return error;
+	}
+	p = proc_find((int)args.pid);
+	if (p == PROC_NULL) {
+		return ESRCH;
+	}
+	if ((args.flags & SANDBOX_CHECK_BY_TOKEN) && (uint32_t)proc_pidversion(p) != (uint32_t)args.pidversion) {
+		proc_rele(p);
+		return ESRCH;
+	}
+	for (unsigned i = 0; i < sizeof(profiles) / sizeof(profiles[0]) && !sandboxed; i++) {
+		sandboxed = miniamfi_entitlement_present(p, profiles[i]) == KERN_SUCCESS;
+	}
+	if (!sandboxed && miniamfi_entitlement_boolean(p, "com.apple.security.app-sandbox") == KERN_SUCCESS) {
+		/*
+		 * The app sandbox is a container's: on a device such a program always runs in one, and its code takes the two
+		 * together. Started without one -- PosterBoard, an app-sandboxed launchd job here, which RunningBoard would
+		 * have given its container -- "sandboxed" sent it after a container it has not got: its poster data store
+		 * "could not be created for an unknown reason which evades explanation", and the wallpaper was black. So
+		 * sandboxed only when it was given its container (CFFIXED_USER_HOME, as RunningBoard and pkd start an app or
+		 * an extension in one).
+		 */
+		char *container = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+
+		sandboxed = minisandbox_container_of(p, container, MAXPATHLEN) == 0;
+		kfree_data(container, MAXPATHLEN);
+	}
+	proc_rele(p);
+	if (sandboxed) {
+		const uint64_t one = 1;
+
+		return copyout(&one, args.result, sizeof(one));
+	}
+	return 0;
+}
+
+/*
+ * Request 5, "issue an extension": sandbox_extension_issue_file(), _mach(), _generic() and the rest -- a token that lets
+ * another, sandboxed process at a file (or a service, a class of IOKit) it is not allowed by its profile. The argument is
+ * { class, type, path or name, flags, the caller's buffer (16368 bytes: libsystem_sandbox's), pid, pid version }, and on
+ * success libsystem_sandbox hands that buffer back as the token. It "succeeded" here without writing anything, and the
+ * caller got its malloc'd buffer as it was: Foundation could not make a string of it when it archived a localized
+ * string (an _NSStringLocalizationResource carries a token for its bundle), "Unable to create a string from the sandbox
+ * extension token" -- and BackgroundShortcutRunner, indexing App Intents for Shortcuts, put the nil that came of it into
+ * a dictionary and aborted, every run, the indexing never finished. Nothing is confined, so the token opens nothing: it
+ * is written in the Sandbox's form (a hash, the version, the class and its length, the device and file numbers, the
+ * path), which is what is carried, stored and handed back to request 6 (consume), which takes any.
+ */
+#define SANDBOX_SYSCALL_EXTENSION_ISSUE 5
+#define SANDBOX_EXTENSION_TOKEN_SIZE    0x3ff0
+
+static int
+minisandbox_extension_issue(user_addr_t arg)
+{
+	struct {
+		user_addr_t ext_class;
+		uint64_t    type;
+		user_addr_t path;
+		uint64_t    flags;
+		user_addr_t buffer;
+		int64_t     pid;
+		uint64_t    pidversion;
+	} args;
+	char *ext_class, *path, *token;
+	size_t len;
+	int error, n;
+
+	error = copyin(arg, &args, sizeof(args));
+	if (error) {
+		return error;
+	}
+	if (args.ext_class == 0 || args.buffer == 0) {
+		return EINVAL;
+	}
+	ext_class = kalloc_data(256, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+	path = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+	token = kalloc_data(SANDBOX_EXTENSION_TOKEN_SIZE, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+	error = copyinstr(args.ext_class, ext_class, 256, &len);
+	if (!error && args.path != 0) {
+		error = copyinstr(args.path, path, MAXPATHLEN, &len);
+	}
+	if (!error) {
+		/* (the hash is the Sandbox's own secret's: zeros, as nothing checks it here) */
+		n = snprintf(token, SANDBOX_EXTENSION_TOKEN_SIZE,
+		    "0000000000000000000000000000000000000000000000000000000000000000;00;00000000;00000000;00000000;"
+		    "%016lx;%s;01;00000000;0000000000000000;%02llx;%s", strlen(ext_class), ext_class, args.type & 0xff, path);
+		error = (n > 0 && n < SANDBOX_EXTENSION_TOKEN_SIZE) ? copyout(token, args.buffer, (size_t)n + 1) : ENAMETOOLONG;
+	}
+	kfree_data(token, SANDBOX_EXTENSION_TOKEN_SIZE);
+	kfree_data(path, MAXPATHLEN);
+	kfree_data(ext_class, 256);
 	return error;
 }
 
@@ -284,6 +444,12 @@ minisandbox_policy_syscall(struct proc *p, int call, user_addr_t arg)
 	}
 	if (call == SANDBOX_SYSCALL_CONTAINER_PATH) {
 		return minisandbox_container_path(arg);
+	}
+	if (call == SANDBOX_SYSCALL_CHECK) {
+		return minisandbox_check(arg);
+	}
+	if (call == SANDBOX_SYSCALL_EXTENSION_ISSUE) {
+		return minisandbox_extension_issue(arg);
 	}
 	return 0;
 }

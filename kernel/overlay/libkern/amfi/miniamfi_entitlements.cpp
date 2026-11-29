@@ -26,6 +26,7 @@ int cs_entitlements_blob_get(struct proc *p, void **out_start, size_t *out_lengt
 kern_return_t miniamfi_entitlement_boolean(struct proc *proc, const char *name);
 kern_return_t miniamfi_entitlement_string(struct proc *proc, const char *name, const char *value);
 kern_return_t miniamfi_entitlement_object(struct proc *proc, const char *name, void **object);
+kern_return_t miniamfi_entitlement_present(struct proc *proc, const char *name);
 }
 
 /* The entitlements of a process as a dictionary, or NULL; the caller releases it. */
@@ -120,4 +121,22 @@ miniamfi_entitlement_object(struct proc *proc, const char *name, void **object)
 	}
 	*object = value;
 	return value != NULL ? KERN_SUCCESS : KERN_NOT_FOUND;
+}
+
+/* True if the entitlement is there at all, with any value but false. */
+kern_return_t
+miniamfi_entitlement_present(struct proc *proc, const char *name)
+{
+	OSDictionary *entitlements = copy_entitlements(proc);
+	kern_return_t result = KERN_NOT_FOUND;
+
+	if (entitlements != NULL) {
+		OSObject *value = entitlements->getObject(name);
+
+		if (value != NULL && value != kOSBooleanFalse) {
+			result = KERN_SUCCESS;
+		}
+		entitlements->release();
+	}
+	return result;
 }
