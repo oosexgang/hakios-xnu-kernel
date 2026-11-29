@@ -37,6 +37,10 @@ static struct {
 } *prof_pcs;
 static uint64_t prof_samples, prof_user, prof_lost;
 static task_t prof_task;
+/* boot-arg hakios_prof_main=1: the process's main thread alone (its first: the task's oldest thread) -- SpringBoard's
+ * turn of 200 ms when an application opens, without its other threads' samples beside it */
+static uint32_t prof_main_only;
+static thread_t prof_main;
 static char prof_name[17];
 static int prof_param = 1;
 static LCK_GRP_DECLARE(prof_grp, "hakios_prof");
@@ -62,6 +66,137 @@ prof_count(uint64_t pc)
 	lck_spin_unlock(&prof_lock);
 }
 
+/*
+ * Boot-arg hakios_pmu=1 (or 2) beside hakios_prof=NAME: the core's own counters (the ARMv8 PMU, as Linux's perf reads
+ * them) read at each sample as well, and what they counted since the last sample of the same CPU added to the thread
+ * found there both times -- when it has not been switched out between them (its c_switch the same) and the samples are
+ * at most 3 ms apart: what that thread did in that time. Each report then has a line a thread: its cycles (on the big
+ * cores and on the small ones), instructions, and per thousand instructions the events of the set -- 1: L1D refills,
+ * L2 refills, last-level misses (reads), and the cycles the back end and the front end stalled; 2: L1I refills, data
+ * and instruction TLB walks, mispredicted branches, L3 refills, memory accesses. Why the window server's or
+ * SpringBoard's main thread takes 250 ms to open an application on a 2.4 GHz Cortex-A78: few instructions a cycle
+ * (waiting on memory) or many instructions (work done that need not be).
+ */
+#define PMU_THREADS     48
+static uint32_t pmu_set;
+static uint32_t pmu_ready[PROF_CPUS];
+static struct {
+	thread_t thread;
+	uint32_t c_switch;
+	uint64_t at, cyc, ev[6];
+} pmu_last[PROF_CPUS];
+static struct {
+	uint64_t tid, cycBig, cycSmall, ev[6], samples;
+} pmu_threads[PMU_THREADS];
+
+static void
+pmu_program(void)
+{
+	static const uint32_t sets[2][6] = {
+		{ 0x08, 0x03, 0x17, 0x37, 0x24, 0x23 },      /* INST_RETIRED, L1D_CACHE_REFILL, L2D_CACHE_REFILL, LL_CACHE_MISS_RD, STALL_BACKEND, STALL_FRONTEND */
+		{ 0x08, 0x01, 0x34, 0x35, 0x10, 0x2a },      /* INST_RETIRED, L1I_CACHE_REFILL, DTLB_WALK, ITLB_WALK, BR_MIS_PRED, L3D_CACHE_REFILL */
+	};
+	const uint32_t *e = sets[pmu_set == 2 ? 1 : 0];
+
+	__builtin_arm_wsr64("PMCNTENCLR_EL0", 0xffffffffull);
+	__builtin_arm_wsr64("PMINTENCLR_EL1", 0xffffffffull);
+	__builtin_arm_wsr64("PMEVTYPER0_EL0", e[0]);
+	__builtin_arm_wsr64("PMEVTYPER1_EL0", e[1]);
+	__builtin_arm_wsr64("PMEVTYPER2_EL0", e[2]);
+	__builtin_arm_wsr64("PMEVTYPER3_EL0", e[3]);
+	__builtin_arm_wsr64("PMEVTYPER4_EL0", e[4]);
+	__builtin_arm_wsr64("PMEVTYPER5_EL0", e[5]);
+	__builtin_arm_wsr64("PMCCFILTR_EL0", 0);
+	/* E (enable), LC (a 64-bit cycle counter) */
+	__builtin_arm_wsr64("PMCR_EL0", (__builtin_arm_rsr64("PMCR_EL0") & ~0xffull) | 1u | (1u << 6));
+	__builtin_arm_wsr64("PMCNTENSET_EL0", 0x8000003full);
+	__builtin_arm_isb(15);
+}
+
+static void
+pmu_sample(thread_t th, int cpu, bool big)
+{
+	uint64_t cyc, ev[6], now = mach_absolute_time();
+
+	if (cpu < 0 || cpu >= PROF_CPUS) {
+		return;
+	}
+	if (!pmu_ready[cpu]) {
+		pmu_program();
+		pmu_ready[cpu] = 1;
+		pmu_last[cpu].thread = THREAD_NULL;
+	}
+	cyc = __builtin_arm_rsr64("PMCCNTR_EL0");
+	ev[0] = __builtin_arm_rsr64("PMEVCNTR0_EL0");
+	ev[1] = __builtin_arm_rsr64("PMEVCNTR1_EL0");
+	ev[2] = __builtin_arm_rsr64("PMEVCNTR2_EL0");
+	ev[3] = __builtin_arm_rsr64("PMEVCNTR3_EL0");
+	ev[4] = __builtin_arm_rsr64("PMEVCNTR4_EL0");
+	ev[5] = __builtin_arm_rsr64("PMEVCNTR5_EL0");
+	static uint64_t within;
+	if (within == 0) {
+		nanoseconds_to_absolutetime(3 * NSEC_PER_MSEC, &within);
+	}
+	if (pmu_last[cpu].thread == th && pmu_last[cpu].c_switch == th->c_switch && now - pmu_last[cpu].at < within) {
+		uint64_t tid = thread_tid(th);
+
+		lck_spin_lock(&prof_lock);
+		for (unsigned i = 0; i < PMU_THREADS; i++) {
+			if (pmu_threads[i].tid == tid || pmu_threads[i].tid == 0) {
+				pmu_threads[i].tid = tid;
+				if (big) {
+					pmu_threads[i].cycBig += cyc - pmu_last[cpu].cyc;
+				} else {
+					pmu_threads[i].cycSmall += cyc - pmu_last[cpu].cyc;
+				}
+				for (unsigned k = 0; k < 6; k++) {
+					pmu_threads[i].ev[k] += (uint32_t)(ev[k] - pmu_last[cpu].ev[k]);   /* (32-bit counters) */
+				}
+				pmu_threads[i].samples++;
+				break;
+			}
+		}
+		lck_spin_unlock(&prof_lock);
+	}
+	pmu_last[cpu].thread = th;
+	pmu_last[cpu].c_switch = th->c_switch;
+	pmu_last[cpu].at = now;
+	pmu_last[cpu].cyc = cyc;
+	for (unsigned k = 0; k < 6; k++) {
+		pmu_last[cpu].ev[k] = ev[k];
+	}
+}
+
+static void
+pmu_report(void)
+{
+	static const char *names[2][6] = {
+		{ "inst", "L1D", "L2", "LLC", "stallBE", "stallFE" },
+		{ "inst", "L1I", "dTLBwalk", "iTLBwalk", "brMiss", "L3" },
+	};
+	const unsigned set = pmu_set == 2 ? 1 : 0;
+
+	lck_spin_lock(&prof_lock);
+	for (unsigned i = 0; i < PMU_THREADS && pmu_threads[i].tid != 0; i++) {
+		const uint64_t cyc = pmu_threads[i].cycBig + pmu_threads[i].cycSmall, inst = pmu_threads[i].ev[0] ? pmu_threads[i].ev[0] : 1;
+
+		if (cyc < 20000000) {                  /* (under ~10 ms of a big core: not worth a line) */
+			continue;
+		}
+		/* per thousand instructions, and the stalls in tenths of a per cent of the cycles (set 1) */
+		hakios_tl("dpmu: tid %llu: %llu Mcycles (%llu on small cores), %llu Minst, IPC %llu.%02llu; per 1000 inst %s %llu, %s %llu, %s %llu; "
+		    "%s %llu, %s %llu%s (%llu samples)\n", pmu_threads[i].tid, cyc / 1000000, pmu_threads[i].cycSmall / 1000000,
+		    pmu_threads[i].ev[0] / 1000000, inst * 100 / (cyc ? cyc : 1) / 100, inst * 100 / (cyc ? cyc : 1) % 100,
+		    names[set][1], pmu_threads[i].ev[1] * 1000 / inst, names[set][2], pmu_threads[i].ev[2] * 1000 / inst,
+		    names[set][3], pmu_threads[i].ev[3] * 1000 / inst,
+		    names[set][4], set == 0 ? pmu_threads[i].ev[4] * 1000 / (cyc ? cyc : 1) : pmu_threads[i].ev[4] * 1000 / inst,
+		    names[set][5], set == 0 ? pmu_threads[i].ev[5] * 1000 / (cyc ? cyc : 1) : pmu_threads[i].ev[5] * 1000 / inst,
+		    set == 0 ? " (stalls per 1000 cycles)" : "", pmu_threads[i].samples);
+	}
+	bzero(pmu_threads, sizeof(pmu_threads));
+	lck_spin_unlock(&prof_lock);
+}
+
 static void
 prof_sample_cpu(void *arg __unused)
 {
@@ -69,8 +204,12 @@ prof_sample_cpu(void *arg __unused)
 	cpu_data_t *cd = getCpuDatap();
 	const arm_saved_state_t *st;
 
-	if (th == THREAD_NULL || get_threadtask(th) != prof_task || (st = (const arm_saved_state_t *)cd->cpu_int_state) == NULL) {
+	if (th == THREAD_NULL || get_threadtask(th) != prof_task || (st = (const arm_saved_state_t *)cd->cpu_int_state) == NULL ||
+	    (prof_main_only && th != prof_main)) {
 		return;
+	}
+	if (pmu_set != 0) {
+		pmu_sample(th, cpu_number(), cd->cpu_cluster_type != CLUSTER_TYPE_E);
 	}
 	if (PSR64_IS_USER(get_saved_state_cpsr(st))) {
 		prof_count(get_saved_state_pc(st) & 0x0000ffffffffffffull);   /* (the PAC bits off) */
@@ -173,6 +312,9 @@ prof_find(void)
 		if (p != NULL && strncmp(proc_name_address(p), prof_name, 16) == 0) {
 			task_reference(task);
 			found = task;
+			task_lock(task);
+			prof_main = queue_empty(&task->threads) ? THREAD_NULL : (thread_t)queue_first(&task->threads);
+			task_unlock(task);
 			break;
 		}
 	}
@@ -187,6 +329,8 @@ prof_thread(__unused void *arg, __unused wait_result_t wr)
 
 	PE_parse_boot_argn("hakios_prof_secs", &secs, sizeof(secs));
 	secs = MAX(secs, 1);    /* (0 would be a division by zero below, as a product that wrapped to 0 in 32 bits) */
+	PE_parse_boot_argn("hakios_pmu", &pmu_set, sizeof(pmu_set));
+	PE_parse_boot_argn("hakios_prof_main", &prof_main_only, sizeof(prof_main_only));
 	for (uint64_t tick = 1;; tick++) {
 		delay(1000);
 		if (prof_task == TASK_NULL || !prof_task->active) {
@@ -210,6 +354,9 @@ prof_thread(__unused void *arg, __unused wait_result_t wr)
 		if (tick % (secs * 1000ull) == 0) {
 			prof_images(prof_task);
 			prof_report();
+			if (pmu_set != 0) {
+				pmu_report();
+			}
 		}
 	}
 }

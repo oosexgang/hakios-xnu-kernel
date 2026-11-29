@@ -220,7 +220,7 @@ KERNEL_BUILD_DATE=${KERNEL_BUILD_DATE:-$(LC_ALL=C date -u)}
 export KERNEL_BUILD_DATE
 xnumake() {
 	HOST_CC="clang -include $XNUDEPS/hostinc/hostcompat.h -I$XNUDEPS/hostinc -Wno-unused-command-line-argument -Wno-error=implicit-function-declaration"
-	(cd "$XNU_SRC" && make DEFAULT_TARGET=build HAKIOS_OBJECTS="$WIFI_OBJECT" SDKROOT=iphoneos ARCH_CONFIGS="$ARCH_CONFIG" MACHINE_CONFIGS="$MACHINE_CONFIG" \
+	(cd "$XNU_SRC" && XNU_KERNEL_BUILD=1 make DEFAULT_TARGET=build HAKIOS_OBJECTS="$WIFI_OBJECT" SDKROOT=iphoneos ARCH_CONFIGS="$ARCH_CONFIG" MACHINE_CONFIGS="$MACHINE_CONFIG" \
 		KERNEL_CONFIGS="$KERNEL_CONFIG" ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=$XNU_ARCH RC_DARWIN_KERNEL_VERSION=${UPSTREAM_TAG#xnu-} \
 		BUILD_WERROR="$BUILD_WERROR" BUILD_LTO="$BUILD_LTO" DO_CTFMERGE=0 BUILD_DSYM=0 PLUTIL=plutil \
 		HOST_CC="$HOST_CC" \
@@ -228,15 +228,16 @@ xnumake() {
 }
 
 # objects of arm64 and arm64e builds share BUILD/obj (the old workspace did both): start over on a change
-if [ -f "$XNU_SRC/BUILD/obj/hakios-arch" ] && [ "$(cat "$XNU_SRC/BUILD/obj/hakios-arch")" != "$XNU_ARCH" ]; then
-	log "architecture changed: discarding BUILD/obj"
+# (and of the processor flags: kernel/env.sh XNU_CPU_FLAGS)
+if [ -f "$XNU_SRC/BUILD/obj/hakios-arch" ] && [ "$(cat "$XNU_SRC/BUILD/obj/hakios-arch")" != "$XNU_ARCH ${XNU_CPU_FLAGS:-}" ]; then
+	log "architecture or processor flags changed: discarding BUILD/obj"
 	rm -rf "$XNU_SRC/BUILD/obj"
 fi
-mkdir -p "$XNU_SRC/BUILD/obj" && echo "$XNU_ARCH" > "$XNU_SRC/BUILD/obj/hakios-arch"
+mkdir -p "$XNU_SRC/BUILD/obj" && echo "$XNU_ARCH ${XNU_CPU_FLAGS:-}" > "$XNU_SRC/BUILD/obj/hakios-arch"
 
 # --- 3. the kernel's own static libraries, against this tree's headers -------------------------
 LIB=$SL/lib/kernel
-want="$XNU_SRC $XNU_ARCH"
+want="$XNU_SRC $XNU_ARCH ${XNU_CPU_FLAGS:-}"
 if [ ! -f $LIB/libfirehose_kernel.a ] || [ ! -f $LIB/libpthread_kext.a ] || [ "$(cat $LIB/.for 2>/dev/null)" != "$want" ]; then
 	rm -f $LIB/libfirehose_kernel.a $LIB/libpthread_kext.a $LIB/.for
 	log "exporting the kernel's headers"
@@ -246,7 +247,7 @@ if [ ! -f $LIB/libfirehose_kernel.a ] || [ ! -f $LIB/libpthread_kext.a ] || [ "$
 	# setup.sh's -DXNU_KERNEL_PRIVATE=0 trips xnu-12377's headers (they test it both with #if and
 	# #ifdef: upsi.h, lock_rw.h), so it is left undefined; TargetConditionals.h comes from kernel/deps
 	log "building libfirehose_kernel.a"
-	xnu-clang -arch $XNU_ARCH -c -Os -mkernel -nostdinc -fno-builtin \
+	XNU_KERNEL_BUILD=1 xnu-clang -arch $XNU_ARCH -c -Os -mkernel -nostdinc -fno-builtin \
 		-DKERNEL=1 -DKERNEL_PRIVATE=1 -DPRIVATE=1 -D__DARWIN_64_BIT_INO_T=1 \
 		-DDISPATCH_USE_DTRACE=0 -DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1 \
 		-DOS_ATOMIC_CONFIG_STARVATION_FREE_ONLY=0 -DOS_FIREHOSE_SPI=1 -DARM64_BOARD_CONFIG_BCM2837 \
@@ -258,7 +259,7 @@ if [ ! -f $LIB/libfirehose_kernel.a ] || [ ! -f $LIB/libpthread_kext.a ] || [ "$
 	log "building libpthread_kext.a"
 	P=$XNUDEPS/libpthread
 	for f in kern_init kern_support kern_synch; do
-		xnu-clang -arch $XNU_ARCH -c -Os -mkernel -nostdinc -fno-builtin -fno-common -Wno-int-conversion \
+		XNU_KERNEL_BUILD=1 xnu-clang -arch $XNU_ARCH -c -Os -mkernel -nostdinc -fno-builtin -fno-common -Wno-int-conversion \
 			-DKERNEL=1 -DKERNEL_PRIVATE=1 -DPRIVATE=1 -D__PTHREAD_EXPOSE_INTERNALS__=1 -Dpthread_kern=pthread_kext_kern \
 			-Dcurrent_uthread=pthread_kext_current_uthread -D__DARWIN_64_BIT_INO_T=1 -DARM64_BOARD_CONFIG_BCM2837 \
 			-I$BD/build/pthread/inc -I$P -I$E/osfmk -I$E/bsd -I$E/libkern -I$E/pexpert -I$E/iokit -I$E/security \

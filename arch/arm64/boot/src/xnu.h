@@ -7,13 +7,14 @@ struct boot_video {
 };
 
 /*
- * The kernel's pexpert/arm64/boot.h, as kernel/patches/0002 leaves it: 608, the layout before xnu-12377 (which has 1024).
- * The two must agree. When they did not, the kernel read bootFlags and memSizeActual past what was written and zeroed here --
- * whatever an earlier run left in that memory, which moved with the payload's size. Some images booted; others gave
- * max_mem_actual garbage, scale_setup a thread_max of 0x7ffff600 and ulock_initialize a 16 GB hash: a panic in the first
- * second, every boot of those images. workbench/tools_test.py compares the two.
+ * The kernel's pexpert/arm64/boot.h, as kernel/patches/0002 leaves it: 1024, xnu-12377's own. The two must agree. When they
+ * did not, the kernel read bootFlags and memSizeActual past what was written and zeroed here -- whatever an earlier run left
+ * in that memory, which moved with the payload's size. Some images booted; others gave max_mem_actual garbage, scale_setup a
+ * thread_max of 0x7ffff600 and ulock_initialize a 16 GB hash: a panic in the first second, every boot of those images.
+ * workbench/tools_test.py compares the two. (608 until 25.11, the older loader's layout: a run's line was some 540 bytes by
+ * then, and three more arguments cut the last one, a run's wifi_mac, to "cc:42" -- the radio had no address, and no network.)
  */
-#define BOOT_LINE_LENGTH 608
+#define BOOT_LINE_LENGTH 1024
 
 struct boot_args {
 	uint16_t revision;

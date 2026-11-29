@@ -131,16 +131,18 @@ B = 'bsd/dev/board/'
 AREAS = [
     ('Display, graphics and input', ('iokit/Kernel/MiniIOMobileFramebuffer', 'iokit/Kernel/MiniIOSurface', 'iokit/Kernel/BoardGPU',
                                      B + 'adreno', B + 'backlight', B + 'input', B + 'drivers', B + 'goodix', B + 'fts', B + 'ft5x06',
-                                     B + 'buttons', B + 'virtio_input', B + 'imu')),
+                                     B + 'buttons', B + 'virtio_input', B + 'imu', B + 'ssc', B + 'fastrpc', B + 'hid',
+                                     'iokit/Kernel/MiniIOHIDResource')),
     ('Power, CPU and temperature', (B + 'cpufreq', B + 'scmi_perf', B + 'ddr', B + 'bench', B + 'thermal', B + 'cputop',
                                     B + 'battery', B + 'rtc', 'iokit/Kernel/BoardBattery', 'osfmk/arm64/cpu_idle', 'osfmk/arm64/psci_smp',
                                     'iokit/Kernel/GenericARMPE', 'iokit/Kernel/IOPMrootDomain')),
     ('Sound, camera, haptics, flashlight', (B + 'adsp', B + 'audio', B + 'sound', B + 'speaker', B + 'guard', B + 'mic',
                                             B + 'virtio_sound', B + 'camera', B + 'haptic', B + 'torch')),
     ('Wi-Fi, Bluetooth and network', (B + 'wifi', B + 'wlfw', B + 'qmi', B + 'lx', B + 'sta', B + 'net', B + 'virtio_net',
-                                      B + 'apple80211', B + 'bt_uart', 'iokit/Kernel/BoardWLAN', 'iokit/Kernel/MiniIONetworkStack')),
+                                      B + 'apple80211', B + 'bt_uart', B + 'bt_wcn6750', B + 'bt_host', B + 'mpss', B + 'loc',
+                                      'iokit/Kernel/BoardWLAN', 'iokit/Kernel/BoardBluetooth', 'iokit/Kernel/MiniIONetworkStack')),
     ('Storage and file systems', (B + 'ufs', B + 'virtio_blk', B + 'sparse', B + 'image', B + 'apfs_check', 'bsd/miscfs/',
-                                  'bsd/dev/memdev', 'bsd/vfs/')),
+                                  'bsd/dev/memdev', 'bsd/vfs/', 'iokit/Kernel/BoardMedia')),
 ]
 REST = 'Kernel core, processes and diagnostics'
 

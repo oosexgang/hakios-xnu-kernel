@@ -396,7 +396,8 @@ xattr_print_cb(void *ctx, const char *name, size_t name_len, const struct apfs_x
 {
 	(void)ctx;
 	(void)name_len;
-	printf("  xattr %-28s flags 0x%x  %u bytes%s\n", name, xa->flags, xa->data_len,
+	printf("  xattr %-28s flags 0x%x  %llu bytes%s\n", name, xa->flags,
+	    (xa->flags & APFS_XATTR_DATA_STREAM) ? (unsigned long long)xa->stream_size : (unsigned long long)xa->data_len,
 	    (xa->flags & APFS_XATTR_DATA_STREAM) ? " (in a data stream)" : "");
 	return 0;
 }

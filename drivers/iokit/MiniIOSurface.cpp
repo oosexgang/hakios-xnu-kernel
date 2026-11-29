@@ -88,6 +88,8 @@ enum {
 };
 
 #define kSurfaceLockReadOnly    1u
+#define kSurfaceLockAvoidSync   2u      /* kIOSurfaceLockAvoidSync: "don't wait for the GPU" -- without it a lock waits */
+#define SURFACE_LOCK_GPU_MS     500     /* how long a lock waits for the GPU to finish drawing into the surface (under gpuWait's second, past which a wait reports a hung core) */
 
 #define MINISURF_TABLE_SIZE     16384
 #define MINISURF_MAX_DIMENSION  16384
@@ -100,6 +102,7 @@ enum {
 static IOLock *         gSurfaceLock;
 static MiniIOSurface *  gSurfaceTable[MINISURF_TABLE_SIZE];     /* index = surface number; [0] unused */
 static uint32_t         gSurfaceNext = 1;
+extern "C" uint64_t     hakios_gpu_trim_all(void);     /* (BoardGPU.cpp) */
 static uint32_t         gSurfaceCount;
 static uint64_t         gSurfaceBytes;
 static uint32_t         gSurfaceUnheld;         /* surfaces around client memory that could not be made (said a few times) */
@@ -123,7 +126,7 @@ extern "C" void loader_log_line(const char *line);
 static void
 traceLine(const char * format, ...)
 {
-	char line[256];
+	char line[600];
 	va_list list;
 
 	va_start(list, format);
@@ -182,6 +185,33 @@ surfaceMemoryWriteBack(const void * from, vm_size_t bytes)
 	__asm__ volatile ("dsb sy" ::: "memory");
 }
 
+/* (what it costs, for sysctl kern.hakios.gpu_memory: locks that found the GPU's drawing newer than the cache, those of
+ * them that had to wait for the GPU, and the time they waited) */
+static uint64_t gSurfaceLockSyncs, gSurfaceLockWaits, gSurfaceLockWaited;
+
+void
+MiniIOSurfaceLockReport(uint64_t * syncs, uint64_t * waits, uint64_t * waitedUs)
+{
+	*syncs = gSurfaceLockSyncs;
+	*waits = gSurfaceLockWaits;
+	*waitedUs = gSurfaceLockWaited;
+}
+
+void
+MiniIOSurfaceReport(uint64_t * count, uint64_t * bytes, uint64_t * kept)
+{
+	*count = gSurfaceCount;
+	*bytes = gSurfaceBytes;
+	*kept = 0;
+	if (gSurfaceKeptLock != NULL) {
+		IOLockLock(gSurfaceKeptLock);
+		for (unsigned i = 0; i < SURFACE_KEPT; i++) {
+			*kept += gSurfaceKept[i].memory != NULL ? gSurfaceKept[i].memory->getCapacity() : 0;
+		}
+		IOLockUnlock(gSurfaceKeptLock);
+	}
+}
+
 void
 MiniIOSurfaceClearKept(void)
 {
@@ -213,6 +243,22 @@ surfaceMemoryClear(thread_call_param_t unused0 __unused, thread_call_param_t unu
 }
 
 /* Memory for a surface: the state page and `bytes` after it, all zeroes. */
+/*
+ * The display's size, whose frames of the window server's are made in one piece below 4 GB (MiniIOSurfaceSetScanout), for the
+ * display controller to fetch them itself: from pieces put aside as the display starts. Asked for when the window server
+ * makes its surfaces, there was no such piece any more (213452-run.log, 214528-run.log) -- the kernel's memory below 4 GB is
+ * a window of some 190 MB, taken in pages by then.
+ */
+#define SCANOUT_SLOTS   4
+static uint32_t gScanoutWidth, gScanoutHeight;
+static IOLock * gScanoutLock;
+static struct {
+	IOBufferMemoryDescriptor *      memory;
+	uint64_t                        phys;
+	bool                            busy;
+	bool                            lingering;     /* let go by its surface while somebody else still held the memory */
+} gScanoutSlot[SCANOUT_SLOTS];
+
 static IOBufferMemoryDescriptor *
 surfaceMemory(vm_size_t bytes)
 {
@@ -327,13 +373,76 @@ MiniIOSurface::free(void)
 		client->release();
 		client = NULL;
 	}
-	if (memory != NULL) {
+	if (memory != NULL && scanoutPhys != 0) {
+		/* (back to its place, for the window server's next frame; one somebody else still holds is not given again) */
+		IOLockLock(gScanoutLock);
+		for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
+			if (gScanoutSlot[i].memory == memory) {
+				if (memory->getRetainCount() == 2) {
+					gScanoutSlot[i].busy = false;
+				} else {
+					/*
+					 * Still held (the GPU's mapping of it, freed after the GPU is done; the display's hold on the frame
+					 * on the panel): given again once only the slot holds it (see the window server's next frame). Kept
+					 * busy for good, a window server that died -- backboardd's crash takes its frames with it -- left
+					 * the next one none: every frame of the rest of the boot copied by the processor (27.11, hometl2: "0
+					 * of them ... (scanout)", the frames' release some 14 ms late and the home screen at 30 a second).
+					 */
+					gScanoutSlot[i].lingering = true;
+					IOLog("MiniIOSurface: the window server's frame %u is let go, its memory still held (%d): given again when "
+					    "let go\n", sid, memory->getRetainCount());
+				}
+			}
+		}
+		IOLockUnlock(gScanoutLock);
+		memory->release();
+		memory = NULL;
+	} else if (memory != NULL) {
 		surfaceMemoryBack(memory);
 		memory = NULL;
 	}
 	OSObject::free();
 	OSAddAtomic64((SInt64) (mach_absolute_time() - began), (SInt64 *) &gSurfaceFreeing);
 	OSIncrementAtomic(&gSurfacesFreed);
+}
+
+unsigned
+MiniIOSurfaceSetScanout(uint32_t width, uint32_t height)
+{
+	/* a frame's rows as the window server lays them out (64-byte aligned, as a rule; 256 here) and room to spare */
+	const vm_size_t bytes = PAGE_SIZE + round_page(((width * 4 + 255) & ~255u) * (vm_size_t) height + 65536);
+	unsigned made = 0;
+
+	if (gScanoutLock != NULL || width == 0 || height == 0) {
+		return 0;
+	}
+	gScanoutLock = IOLockAlloc();
+	for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
+		IOBufferMemoryDescriptor * memory = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
+		    kIODirectionInOut | kIOMemoryPhysicallyContiguous, bytes, 0x00000000fffff000ULL);
+		uint64_t phys = memory != NULL ? memory->getPhysicalSegment(0, NULL, kIOMemoryMapperNone) : 0;
+
+		if (memory == NULL || phys == 0 || phys + bytes > 0x100000000ULL) {
+			IOLog("MiniIOSurface: scanout: no piece %u of %lu KB below 4 GB (%s %#llx)\n", i, (unsigned long) (bytes >> 10),
+			    memory == NULL ? "none given" : "given at", (unsigned long long) phys);
+			OSSafeReleaseNULL(memory);
+			break;
+		}
+		gScanoutSlot[i].memory = memory;
+		gScanoutSlot[i].phys = phys;
+		made++;
+	}
+	IOLog("MiniIOSurface: scanout: %u pieces of %lu KB below 4 GB put aside for the window server's %ux%u frames, the first at %#llx\n",
+	    made, (unsigned long) (bytes >> 10), width, height, (unsigned long long) gScanoutSlot[0].phys);
+	gScanoutWidth = made != 0 ? width : 0;
+	gScanoutHeight = made != 0 ? height : 0;
+	return made;
+}
+
+uint64_t
+MiniIOSurfaceScanoutAddress(MiniIOSurface * surface)
+{
+	return surface != NULL && surface->scanoutPhys != 0 ? surface->scanoutPhys + PAGE_SIZE + surface->info.offset : 0;
 }
 
 /* How many surfaces were made and freed since this was last asked, and the microseconds each took on average. */
@@ -526,6 +635,18 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 		onePlane = true;
 		lossless = true;
 	}
+	/*
+	 * ... and its ten-bit, extended-range kin, kCVPixelFormatType_Lossless_30RGBLE_XR: what a CAMetalLayer of an XR
+	 * format (BGR10_XR_sRGB, 555) is given its drawables in -- the Astronomy wallpaper's. Plain BGRA here as well, which
+	 * is what this port's Metal keeps the 32-bit XR formats in (metal texture.hpp). Left '&w3r', every drawable was
+	 * refused, CoreAnimation asked for new ones without end, and the memory ran out under the whole system (29.11: 212
+	 * surfaces of 6 MB, then the window server, SpringBoard and a dozen daemons ended on SIGBUS).
+	 */
+	if (format == '&w3r') {
+		format = 'BGRA';
+		onePlane = true;
+		lossless = true;
+	}
 	ew = dictNumber(props, "IOSurfaceElementWidth", 1);
 	eh = dictNumber(props, "IOSurfaceElementHeight", 1);
 	bpe = dictNumber(props, "IOSurfaceBytesPerElement", 0);
@@ -703,7 +824,51 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 		}
 	}
 
-	s->memory = surfaceMemory((vm_size_t) PAGE_SIZE + (wrapped ? 0 : alloc));
+	/* the window server's frames, the display's size: one piece below 4 GB, for the display controller (MiniIOSurfaceSetScanout) */
+	if (wrapped == NULL && planeCount == 0 && bpe == 4 && gScanoutWidth != 0 && width == gScanoutWidth && height == gScanoutHeight) {
+		char who[32] = "";
+
+		/* (QuartzCore's own frames for the display ask for the memory region "PurpleGfxMem", the display's on Apple's phones;
+		 * the window server's other surfaces of the display's size -- one more at start, made without -- took a piece each
+		 * otherwise, and the third frame CoreAnimation shows found none: a third of the frames copied, scan5's run) */
+		OSString * region = OSDynamicCast(OSString, props->getObject("IOSurfaceMemoryRegion"));
+
+		proc_selfname(who, sizeof(who));
+		if (strcmp(who, "backboardd") == 0 && region != NULL && region->isEqualTo("PurpleGfxMem")) {
+			IOLockLock(gScanoutLock);
+			for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
+				/* (a piece whose last holder has let go since its surface did) */
+				if (gScanoutSlot[i].busy && gScanoutSlot[i].lingering && gScanoutSlot[i].memory->getRetainCount() == 1) {
+					gScanoutSlot[i].busy = gScanoutSlot[i].lingering = false;
+					IOLog("MiniIOSurface: scanout: piece %u let go at last: given again\n", i);
+				}
+			}
+			for (unsigned i = 0; i < SCANOUT_SLOTS && s->memory == NULL; i++) {
+				if (gScanoutSlot[i].memory != NULL && !gScanoutSlot[i].busy &&
+				    gScanoutSlot[i].memory->getCapacity() >= (vm_size_t) PAGE_SIZE + alloc) {
+					gScanoutSlot[i].busy = true;
+					s->memory = gScanoutSlot[i].memory;
+					s->memory->retain();
+					s->scanoutPhys = gScanoutSlot[i].phys;
+				}
+			}
+			IOLockUnlock(gScanoutLock);
+			if (s->memory != NULL) {
+				bzero(s->memory->getBytesNoCopy(), (size_t) PAGE_SIZE + alloc);
+				surfaceMemoryWriteBack(s->memory->getBytesNoCopy(), (vm_size_t) PAGE_SIZE + alloc);
+			}
+			IOLog("MiniIOSurface: a %ux%u frame of the window server's (%u bytes): %s (%#llx)\n", width, height, alloc,
+			    s->scanoutPhys != 0 ? "in one piece, for the display controller" : "no piece put aside free, as any other",
+			    (unsigned long long) s->scanoutPhys);
+		}
+	}
+	if (s->memory == NULL) {
+		s->memory = surfaceMemory((vm_size_t) PAGE_SIZE + (wrapped ? 0 : alloc));
+	}
+	/* (none: the GPU's programs' kept buffers let go -- BoardGPU.cpp's trimming -- and once more) */
+	if (s->memory == NULL && hakios_gpu_trim_all() != 0) {
+		s->memory = surfaceMemory((vm_size_t) PAGE_SIZE + (wrapped ? 0 : alloc));
+	}
 	if (s->memory == NULL) {
 		IOLog("MiniIOSurface: no memory for %u bytes (%u surfaces, %llu MB in use)\n", alloc, gSurfaceCount,
 		    gSurfaceBytes >> 20);
@@ -1539,18 +1704,28 @@ IOSurfaceRootUserClient::methodCreate(IOExternalMethodArguments * args)
 
 		proc_selfname(procname, sizeof(procname));
 		/* what a traced program asks for, key by key (the first few surfaces) */
-		if (gSurfaceTraceOf[0] != 0 && strncmp(procname, gSurfaceTraceOf, strlen(gSurfaceTraceOf)) == 0 && keysSaid++ < 6) {
+		if (gSurfaceTraceOf[0] != 0 && strncmp(procname, gSurfaceTraceOf, strlen(gSurfaceTraceOf)) == 0 && keysSaid++ < 12) {
 			OSCollectionIterator * keys = OSCollectionIterator::withCollection(props);
-			char line[256];
+			char line[512];
 			size_t used = 0;
 			OSSymbol * key;
 
 			line[0] = 0;
 			while (keys != NULL && (key = OSDynamicCast(OSSymbol, keys->getNextObject())) != NULL && used < sizeof(line)) {
 				OSNumber * n = OSDynamicCast(OSNumber, props->getObject(key));
+				OSString * text = OSDynamicCast(OSString, props->getObject(key));
+				OSBoolean * yes = OSDynamicCast(OSBoolean, props->getObject(key));
 
-				used += (size_t) snprintf(line + used, sizeof(line) - used, " %s=%lld", key->getCStringNoCopy(),
-				    n ? (long long) n->unsigned64BitValue() : -1LL);
+				if (text != NULL) {
+					used += (size_t) snprintf(line + used, sizeof(line) - used, " %s=\"%s\"", key->getCStringNoCopy(),
+					    text->getCStringNoCopy());
+				} else if (yes != NULL) {
+					used += (size_t) snprintf(line + used, sizeof(line) - used, " %s=%s", key->getCStringNoCopy(),
+					    yes->isTrue() ? "true" : "false");
+				} else {
+					used += (size_t) snprintf(line + used, sizeof(line) - used, " %s=%lld", key->getCStringNoCopy(),
+					    n ? (long long) n->unsigned64BitValue() : -1LL);
+				}
 			}
 			OSSafeReleaseNULL(keys);
 			traceLine("MiniIOSurface: %s asks for a surface with%s\n", procname, line);
@@ -2598,10 +2773,63 @@ IOSurfaceRootUserClient::lockCommon(uint32_t sid, uint32_t options, user_addr_t 
 	return kIOReturnSuccess;
 }
 
+/*
+ * A lock waits for the GPU (IOSurfaceLock without kIOSurfaceLockAvoidSync, as Apple's IOSurface does): what a submission
+ * that names the surface's pixels draws is in them once the lock is taken, and out of this processor's cache, so that
+ * the rows read are the GPU's and not lines the cache held from before. Without it SpringBoard took a scene's snapshot
+ * from the surface while backboardd's GPU work for it was still running -- the passes done by then in the JPEG, the
+ * later ones not: Settings' card in the switcher without its title and account cell (29.11), and more often the
+ * busier the GPU. The surface's own `drawn` is the submission (BoardGPU.cpp, as the display's driver waits for it).
+ */
+static void
+surfaceSyncWithGPU(MiniIOSurface * s)
+{
+	const uint32_t fence = s->drawn;
+
+	if (fence == 0 || fence == s->cpuSynced) {
+		return;
+	}
+	OSIncrementAtomic64((volatile SInt64 *) &gSurfaceLockSyncs);
+	if (!MiniIOSurfaceDrawn(s, 0)) {
+		const uint64_t began = mach_absolute_time();
+		uint64_t ns;
+
+		OSIncrementAtomic64((volatile SInt64 *) &gSurfaceLockWaits);
+		const bool done = MiniIOSurfaceDrawn(s, SURFACE_LOCK_GPU_MS);
+		absolutetime_to_nanoseconds(mach_absolute_time() - began, &ns);
+		OSAddAtomic64((SInt64) (ns / 1000), (volatile SInt64 *) &gSurfaceLockWaited);
+		if (!done) {
+			return;         /* (a GPU that does not answer: the rows as they are, as before) */
+		}
+	}
+	if (s->kpixels != NULL) {
+		surfaceMemoryWriteBack(s->kpixels, (vm_size_t) s->info.allocSize);
+	}
+	s->cpuSynced = fence;
+}
+
 IOReturn
 IOSurfaceRootUserClient::trapLock(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6)
 {
-	return lockCommon((uint32_t) (uintptr_t) p1, (uint32_t) (uintptr_t) p2, (user_addr_t) (uintptr_t) p3);
+	const uint32_t sid = (uint32_t) (uintptr_t) p1, options = (uint32_t) (uintptr_t) p2;
+
+	if (!(options & kSurfaceLockAvoidSync)) {
+		struct minisurf_client_ref * ref;
+		MiniIOSurface * s = NULL;
+
+		IOLockLock(gSurfaceLock);
+		ref = findRef(sid, false);
+		if (ref != NULL && ref->surface != NULL) {
+			s = ref->surface;
+			s->retain();
+		}
+		IOLockUnlock(gSurfaceLock);
+		if (s != NULL) {
+			surfaceSyncWithGPU(s);
+			s->release();
+		}
+	}
+	return lockCommon(sid, options, (user_addr_t) (uintptr_t) p3);
 }
 
 IOReturn

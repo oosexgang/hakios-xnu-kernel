@@ -670,17 +670,14 @@ TEST(a_texture_dispatch_that_does_not_fit_is_refused_before_anything_reaches_the
     // the kernel's own counts: NSAMP's 5 bits, UBO descriptors nobody binds, indices past the tables
     {
         Kernel k = texFillLike();
-        k.numSamp = 32;
-        CHECK(has(refused(r, k, bind({}, {u32.get()})), "tex_fill: numSamp 32 does not fit SP_CS_CONFIG.NSAMP's 5 bits (31 at most)"));
+        k.numSamp = 256;
+        CHECK(has(refused(r, k, bind({}, {u32.get()})), "tex_fill: numSamp 256 does not fit SP_CS_CONFIG.NTEX's 8 bits (255 at most)"));
         k = texFillLike();
         k.numUbos = 2;   // indexed constant buffers: UBO descriptors, the highest (1) refused for want of its buffer
         CHECK(has(refused(r, k, bind({}, {u32.get()})), "tex_fill: no buffer bound at index 1 (a constant buffer it indexes)"));
         k = texCopyLike();
-        k.numTextureSlots = 17;
-        CHECK(has(refused(r, k, bind({}, {u32.get(), u32.get()})), "tex_copy names texture or sampler indices past 15: the tables hold 16"));
-        k = texSampleLike();
-        k.samplerMask = 1u << 16;
-        CHECK(has(refused(r, k, bind({Binding{out.get(), 0}}, {rgba.get()}, {&s})), "tex_sample_gid names texture or sampler indices past 15"));
+        k.numTextureSlots = 33;
+        CHECK(has(refused(r, k, bind({}, {u32.get(), u32.get()})), "tex_copy names texture or sampler indices past 31: the tables hold 32"));
     }
     CHECK_EQ(r.fake->stats().submits, 0u);
 }
@@ -753,6 +750,72 @@ TEST(a_dispatch_of_an_image_only_kernel_puts_a_storage_descriptor_at_ibo_0_and_n
     s = dispatched(r, texFillLike(), bind({}, {wide.get()}));
     CHECK_EQ(s.dispatches, 2u);
     if (!s.lastDispatch.ibo.empty()) checkIs2d(s.lastDispatch.ibo[0], *wide, false);
+}
+
+TEST(an_image_at_a_run_time_mip_level_gets_a_descriptor_a_level_and_a_hole_past_the_last) {
+    // compute_bloom_down_sample_lod's shape: the image at [[texture(0)]] is stored into at a level the kernel computes,
+    // through the slots the front end made for it -- texture 1 its level 0, 2 its level 1, 3 its level 2, 4 the hole
+    // past them (air_image_level_slots) -- and the kernel indexes them by the level. Each slot must be that level of the
+    // texture bound at 0: its own address, size and pitch; a level the texture has not got, and the hole, the table's
+    // hole descriptor
+    Rig r;
+    TextureDesc d;
+    d.format = PixelFormat::kR32Uint;
+    d.width = 64;
+    d.height = 32;
+    d.mipLevels = 2;
+    d.usage = kTextureUsageRead | kTextureUsageWrite;
+    std::string why;
+    auto tex = Texture::make(*r.gpu, d, &why);
+    CHECK(tex != nullptr);
+    if (tex == nullptr) return;
+    Kernel k = kernelLike("tex_fill_lod", 0, 5, 5, 0, 0);
+    for (uint32_t s = 1; s <= 4; s++) {
+        k.textures[s] = image2dUint();
+        k.textures[s].levelOf = 1;
+        k.textures[s].level = s == 4 ? 0xff : uint8_t(s - 1);
+    }
+    FakeGpu::Stats st = dispatched(r, k, bind({}, {tex.get()}));
+    CHECK_EQ(st.dispatches, 1u);
+    CHECK_EQ(st.lastDispatch.ibo.size(), size_t(5));
+    if (st.lastDispatch.ibo.size() < 5) return;
+    using namespace a6xx;
+    auto base = [](const TexConst& c) {
+        return c.dword[4] | uint64_t(fieldOf(c.dword[5], A6XX_TEX_CONST_5_BASE_HI__MASK, A6XX_TEX_CONST_5_BASE_HI__SHIFT)) << 32;
+    };
+    checkIs2d(st.lastDispatch.ibo[1], *tex, false);
+    const TexConst& l1 = st.lastDispatch.ibo[2];
+    CHECK_EQ(base(l1), tex->levelAddress(1));
+    CHECK_EQ(fieldOf(l1.dword[1], A6XX_TEX_CONST_1_WIDTH__MASK, A6XX_TEX_CONST_1_WIDTH__SHIFT), 32u);
+    CHECK_EQ(fieldOf(l1.dword[1], A6XX_TEX_CONST_1_HEIGHT__MASK, A6XX_TEX_CONST_1_HEIGHT__SHIFT), 16u);
+    CHECK_EQ(fieldOf(l1.dword[2], A6XX_TEX_CONST_2_PITCH__MASK, A6XX_TEX_CONST_2_PITCH__SHIFT), uint32_t(tex->level(1).pitch));
+    // level 2 the texture has not got, and the hole: neither names the texture's memory
+    for (uint32_t s = 3; s <= 4; s++) {
+        const uint64_t at = base(st.lastDispatch.ibo[s]);
+        CHECK(at < tex->gpuAddress() || at >= tex->gpuAddress() + tex->buffer()->length());
+    }
+}
+
+TEST(a_kernel_samples_a_texture_past_slot_15_through_the_32_slot_tables) {
+    // vfx_hybrid_composite reads textures up to index 19: a kernel's tables hold 32 (a draw stage's keep 16). Slot 20's
+    // descriptor must be where the TP reads slot 20, the count must cover it, and the slots below it nobody addressed
+    // are the zero descriptor
+    Rig r;
+    auto rgba = texture(r, PixelFormat::kRGBA8Unorm, 16, 8);
+    auto out = buffer(r, 4096, 0);
+    Kernel k = kernelLike("tex_past_15", 1, 1, 22, 21, 1);
+    k.textures[20] = sampled2d(kElemFloat);
+    std::vector<const Texture*> textures(21, nullptr);
+    textures[20] = rgba.get();
+    Sampler s = sampler();
+    FakeGpu::Stats st = dispatched(r, k, bind({Binding{out.get(), 0}}, textures, {&s}));
+    CHECK_EQ(st.dispatches, 1u);
+    CHECK_EQ(st.lastDispatch.textureCount, 21u);
+    CHECK_EQ(st.lastDispatch.tex.size(), size_t(21));
+    if (st.lastDispatch.tex.size() == 21) {
+        checkIs2d(st.lastDispatch.tex[20], *rgba, true);
+        CHECK(allZero(st.lastDispatch.tex[19].dword, 16));
+    }
 }
 
 TEST(an_image_kernel_stores_into_a_2d_array_or_a_3d_texture_through_a_layered_descriptor) {

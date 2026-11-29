@@ -11,12 +11,16 @@
  * it uses: the partition darwin, past the Darwin volume and both cryptexes. The kernel takes those
  * writes on /dev/rufs_darwin alone and refuses anything else (bsd/dev/board/ufs.c, ufs_write=1).
  *
- *   var_store save          pack /private/var into the store
+ *   var_store save          pack /private/var into the store (the volume on the flash, var_apfs=1: commit it, sync)
+ *   var_store save --pack   pack it into the store all the same (to move the volume on the flash)
  *   var_store load          unpack the newest good store into /private/var (init, at boot)
  *   var_store watch [SECS]  stay and save by itself (var_store=1, or var_store=new: a new data volume
  *                           this boot, not unpacked from the store): when the kernel says the run is ending, and
  *                           every SECS seconds besides (a launchd job of ours does this)
  *   var_store show          what the store holds, both slots
+ *   var_store verify        the newest store against /private/var as it is now, file by file (nothing written): a
+ *                           file the store holds that reads otherwise here is named -- after a boot that changed how
+ *                           the memory filesystem keeps its pages, what was unpacked must read back as it was packed
  *   var_store erase         forget both slots (the next boot starts empty again)
  *   var_store stamp PATH    write a line into PATH saying when: a marker for a run
  *   var_store bootok        tell the loader's boot guard that this generation came up
@@ -97,26 +101,114 @@ static const char *const SKIP[] = {
 	 * whatever the device tree says now -- a boot with torch=3 had "camera-flash" still false, AVFlashlight no
 	 * flashlight. Made again at every boot, as before /private/var was kept */
 	"containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches",
+	/* dirs_cleaner's trash: at every boot launchd's boot task moves /tmp, /var/run and /var/mobile/tmp in here
+	 * to be deleted, and dirs_cleaner deletes it only when the volume is short of space (less free than 5% of it,
+	 * 256 MB to 1 GB) -- on a phone's APFS it is purgeable space. Kept across boots here it only grew: a new
+	 * directory a boot, 16 MB of audiomxd's tunings each, 535 MB of a 1.1 GB volume, the RAM it lives in and a
+	 * save that no longer fit in var_save_ms (the store stood at an old generation) */
+	"dirs_cleaner",
+	"mobile/dirs_cleaner",
 	NULL,
 };
 
 /*
- * And by name, wherever it is: LaunchServices' database (com.apple.LaunchServices-*.csstore, in a data container
- * whose name is a UUID). 16.5 made it at every boot by walking /Applications, which is how an application put into
- * the system image appears; kept across boots it is the first boot's, and an application added since is never
- * registered ("Unable to register /Applications/Sileo.app", uicache included). lsd makes it again when it is missing.
+ * LaunchServices' database (com.apple.LaunchServices-*.csstore and the files beside it, in a data container whose
+ * name is a UUID) is kept across boots, as a phone keeps it, and made again only when the system is not the one it was
+ * made for -- as iOS makes it again after an update. It used to be left out altogether, for 16.5's reason: kept, it is
+ * the first boot's, and an application put into the system image since is never registered ("Unable to register
+ * /Applications/Sileo.app", uicache included). Made again at every boot, though, every one of its records had a new
+ * identity each boot (a record's persistent identifier carries the database's UUID): Shortcuts' ToolKit took all 393
+ * applications for changed and indexed their App Intents again at each boot, 80 s of a core.
+ *
+ * Which system it was made for: mkimage26 writes a new UUID into each image it builds (IMAGE_ID), and the one of the
+ * system the database was made under is kept beside it in /private/var (IMAGE_ID_KEPT, written at the end of every
+ * load). When the two differ -- another image on the flash -- or either is missing, the restored database is deleted
+ * at the end of the load and lsd makes a new one from the system as it is.
  */
+#define IMAGE_ID        "/System/Library/CoreServices/HakiosImageID"
+#define IMAGE_ID_KEPT   "db/hakios-image-id"
+#define LS_KEPT_MAX     64
+
+static char ls_kept[LS_KEPT_MAX][MAX_PATH];     /* the database's files restored by this load, whole paths */
+static unsigned ls_kept_count, ls_kept_lost;
+
 static int
 is_launchservices_store(const char *relative)
 {
 	static const char name[] = "com.apple.LaunchServices";
+	const char *base = relative;
 
+	/* (the file's name: com.apple.LaunchServices-NNN.csstore, ...unregisteredtypes-501.db, ...AppProtectionStore.plist,
+	 * and the derived store SystemDataOnly-com.apple.LaunchServices-NNN.csstore) */
 	for (const char *at = relative; *at != 0; at++) {
-		if ((at == relative || at[-1] == '/') && strncmp(at, name, sizeof(name) - 1) == 0) {
-			return 1;       /* (the name of the path or of a directory on it) */
+		if (*at == '/') {
+			base = at + 1;
+		}
+	}
+	for (const char *at = base; *at != 0; at++) {
+		if (strncmp(at, name, sizeof(name) - 1) == 0) {
+			return 1;
 		}
 	}
 	return 0;
+}
+
+/* the first line of a small file, without its end; 0 if there is none */
+static int
+read_line(const char *file, char *buf, size_t size)
+{
+	int fd = open(file, O_RDONLY, 0);
+	ssize_t n;
+
+	if (fd < 0) {
+		return 0;
+	}
+	n = read(fd, buf, size - 1);
+	close(fd);
+	if (n <= 0) {
+		return 0;
+	}
+	buf[n] = 0;
+	for (ssize_t i = 0; i < n; i++) {
+		if (buf[i] == '\n' || buf[i] == '\r') {
+			buf[i] = 0;
+			break;
+		}
+	}
+	return buf[0] != 0;
+}
+
+/*
+ * The end of a load: the restored database kept if it was made under this very image, deleted otherwise; and this
+ * image's identity written beside it, for the next load to compare.
+ */
+static void
+launchservices_settle(void)
+{
+	char now[128], kept[128], file[MAX_PATH];
+	const int have_now = read_line(IMAGE_ID, now, sizeof(now));
+	int fd;
+
+	strcpy(file, ROOT "/" IMAGE_ID_KEPT);
+	if (ls_kept_count != 0 || ls_kept_lost != 0) {
+		const int same = have_now && read_line(file, kept, sizeof(kept)) && strcmp(now, kept) == 0;
+
+		if (same && ls_kept_lost == 0) {
+			printf("var_store: LaunchServices' database kept (%u files: made under this image, %s)\n", ls_kept_count, now);
+		} else {
+			for (unsigned i = 0; i < ls_kept_count; i++) {
+				unlink(ls_kept[i]);
+			}
+			printf("var_store: LaunchServices' database left for lsd to make again (%s)\n",
+			    !have_now ? "this image has no identity" : ls_kept_lost ? "too many of its files to follow" :
+			    "made under another image");
+		}
+	}
+	if (have_now && (fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0) {
+		(void)write(fd, now, strlen(now));
+		(void)write(fd, "\n", 1);
+		close(fd);
+	}
 }
 
 enum { ENT_DIR = 1, ENT_FILE = 2, ENT_SYMLINK = 3, ENT_HARDLINK = 4, ENT_DIRTIME = 5 };
@@ -687,8 +779,54 @@ link_name(uint64_t ino, const char *relative, int remember)
  */
 static uint8_t xpack[XPACK];
 #define ACL_NAME        "com.hakios.acl"        /* the access control list in the archive (pack_xattrs) */
+/*
+ * ... and the data protection class of a file or a directory, one byte (fcntl F_GETPROTECTIONCLASS): not an attribute of
+ * the file system, and before it was kept every restored file came back as the memory filesystem's default --
+ * spotlightknowledged found its DocumentProcessing directory of the wrong class at every boot and stopped
+ */
+#define DPCLASS_NAME    "com.hakios.dpclass"
+#define SYS_FCNTL               92
+#define F_GETPROTECTIONCLASS    63
+#define F_SETPROTECTIONCLASS    64
+/*
+ * ... and its document ID and write generation, two 32-bit numbers (ffsctl RAMFSIOC_GET_DOCID / _GET_GENCOUNT, the
+ * memory filesystem's): APFS keeps both on disk, FileProvider knows a file by the one and a change of it by the other
+ */
+#define IDS_NAME        "com.hakios.ids"
+#define SYS_FFSCTL              245
+#define RAMFSIOC_GET_DOCID      0x40047201      /* _IOR('r', 1, uint32_t) */
+#define RAMFSIOC_SET_DOCID      0x80047202      /* _IOW('r', 2, uint32_t) */
+#define RAMFSIOC_GET_GENCOUNT   0x40047203      /* _IOR('r', 3, uint32_t) */
+#define RAMFSIOC_SET_GENCOUNT   0x80047204      /* _IOW('r', 4, uint32_t) */
+static uint32_t ids[2];                         /* the entry being made's (IDS_NAME), 0: none kept */
 static uint8_t acl[MAX_XATTR];                  /* the entry being made's, put on after its owner and mode */
 static size_t acl_size;
+static uint32_t dp_class;                        /* the entry being made's protection class (DPCLASS_NAME), 0: none kept */
+
+/*
+ * The protection class, document ID and write generation kept for the entry just made, put on it (a directory or a
+ * file; after its contents, which move the generation, and before its flags: UF_TRACKED gives a file without an ID a
+ * new one). Not a directory's generation: what is made in it after this moves it again.
+ */
+static void
+set_dpclass(int with_gencount)
+{
+	int fd;
+
+	if ((dp_class == 0 && ids[0] == 0 && ids[1] == 0) || (fd = open(path, O_RDONLY, 0)) < 0) {
+		return;
+	}
+	if (dp_class != 0) {
+		(void)mini_syscall(SYS_FCNTL, fd, F_SETPROTECTIONCLASS, (long)dp_class, 0, 0, 0);
+	}
+	if (ids[0] != 0) {
+		(void)mini_syscall(SYS_FFSCTL, fd, RAMFSIOC_SET_DOCID, (long)&ids[0], 0, 0, 0);
+	}
+	if (ids[1] != 0 && with_gencount) {
+		(void)mini_syscall(SYS_FFSCTL, fd, RAMFSIOC_SET_GENCOUNT, (long)&ids[1], 0, 0, 0);
+	}
+	close(fd);
+}
 
 static uint64_t
 pack_xattrs(uint32_t *count)
@@ -761,6 +899,42 @@ pack_xattrs(uint32_t *count)
 			memcpy(xpack + used + 8 + namelen, value, vlen);
 			used += 8 + namelen + vlen;
 			(*count)++;
+		}
+	}
+	{
+		struct stat st;
+		const uint32_t namelen = (uint32_t)strlen(DPCLASS_NAME), vlen = 1;
+		int fd;
+
+		if (lstat(path, &st) == 0 && ((st.st_mode & S_IFMT) == S_IFREG || (st.st_mode & S_IFMT) == S_IFDIR) && used + 8 + namelen + vlen <= XPACK &&
+		    (fd = open(path, O_RDONLY, 0)) >= 0) {
+			const long cls = mini_syscall(SYS_FCNTL, fd, F_GETPROTECTIONCLASS, 0, 0, 0, 0);
+
+			uint32_t got[2] = { 0, 0 };
+
+			(void)mini_syscall(SYS_FFSCTL, fd, RAMFSIOC_GET_DOCID, (long)&got[0], 0, 0, 0);
+			(void)mini_syscall(SYS_FFSCTL, fd, RAMFSIOC_GET_GENCOUNT, (long)&got[1], 0, 0, 0);
+			close(fd);
+			if (cls > 0 && cls < 256) {
+				const uint8_t one = (uint8_t)cls;
+
+				memcpy(xpack + used, &namelen, sizeof(namelen));
+				memcpy(xpack + used + 4, &vlen, sizeof(vlen));
+				memcpy(xpack + used + 8, DPCLASS_NAME, namelen);
+				memcpy(xpack + used + 8 + namelen, &one, vlen);
+				used += 8 + namelen + vlen;
+				(*count)++;
+			}
+			if ((got[0] != 0 || got[1] > 1) && used + 8 + strlen(IDS_NAME) + sizeof(got) <= XPACK) {
+				const uint32_t idlen = (uint32_t)strlen(IDS_NAME), glen = sizeof(got);
+
+				memcpy(xpack + used, &idlen, sizeof(idlen));
+				memcpy(xpack + used + 4, &glen, sizeof(glen));
+				memcpy(xpack + used + 8, IDS_NAME, idlen);
+				memcpy(xpack + used + 8 + idlen, got, glen);
+				used += 8 + idlen + glen;
+				(*count)++;
+			}
 		}
 	}
 	return used;
@@ -1030,9 +1204,7 @@ pack_tree(const char *relative)
 			} else {
 				strcpy(child, name);
 			}
-			if (!is_launchservices_store(child)) {
-				ok = pack_tree(child);
-			}
+			ok = pack_tree(child);
 			path[base] = 0;
 		}
 		arena_used = mark_a;
@@ -1223,6 +1395,9 @@ static char not_made_dir[MAX_PATH];
  * One entry out of the archive and into /private/var. make: with 0, the entry is only read past
  * (the first pass, which proves the archive's checksum before anything is made).
  */
+static int verifying;                   /* var_store verify: compare, make nothing */
+static uint64_t verified_same, verified_differ, verified_missing;
+
 static int
 unpack_one(int make)
 {
@@ -1245,6 +1420,29 @@ unpack_one(int make)
 		return 0;
 	}
 	relative[e.pathlen] = 0;
+	int check = verifying && e.kind == ENT_FILE;
+	if (check && !whole_path(relative, e.pathlen)) {
+		check = 0;
+	}
+	for (int i = 0; check && SKIP[i] != NULL; i++) {
+		const size_t n = strlen(SKIP[i]);
+
+		check = !(strncmp(relative, SKIP[i], n) == 0 && relative[n] == '/');
+	}
+	if (check && is_launchservices_store(relative)) {
+		check = 0;
+	}
+	int check_fd = -1, differs = 0;
+	if (check) {
+		struct stat cst;
+
+		check_fd = open(path, O_RDONLY, 0);
+		if (check_fd < 0) {
+			verified_missing++;
+		} else if (fstat(check_fd, &cst) != 0 || (uint64_t)cst.st_size != e.size) {
+			differs = 1;
+		}
+	}
 	if (make && !whole_path(relative, e.pathlen)) {
 		make = 0;               /* read past it: an archive is not to make names of its own choosing */
 	}
@@ -1266,9 +1464,13 @@ unpack_one(int make)
 		make = 0;
 		skipped_load++;
 	}
-	if (make && is_launchservices_store(relative)) {
-		make = 0;
-		skipped_load++;
+	if (make && e.kind == ENT_FILE && is_launchservices_store(relative)) {
+		/* (put back, and followed: launchservices_settle() deletes it again if it is another image's) */
+		if (ls_kept_count < LS_KEPT_MAX && strlen(path) < MAX_PATH) {
+			strcpy(ls_kept[ls_kept_count++], path);
+		} else {
+			ls_kept_lost++;
+		}
 	}
 	if (make && not_made_dir[0] != 0) {
 		const size_t n = strlen(not_made_dir);
@@ -1310,6 +1512,8 @@ unpack_one(int make)
 	}
 	/* the attributes, before the contents, as they were packed */
 	acl_size = 0;   /* (this entry's list, if it has one) */
+	dp_class = 0;
+	ids[0] = ids[1] = 0;
 	for (uint32_t i = 0; i < e.nxattr; i++) {
 		uint32_t namelen, vlen;
 
@@ -1327,7 +1531,13 @@ unpack_one(int make)
 			break;
 		}
 		name[namelen] = 0;
-		if (make && e.kind != ENT_HARDLINK && strcmp(name, ACL_NAME) == 0) {
+		if (strcmp(name, DPCLASS_NAME) == 0) {
+			dp_class = vlen == 1 ? value[0] : 0;
+		} else if (strcmp(name, IDS_NAME) == 0) {
+			if (vlen == sizeof(ids)) {
+				memcpy(ids, value, sizeof(ids));
+			}
+		} else if (make && e.kind != ENT_HARDLINK && strcmp(name, ACL_NAME) == 0) {
 			memcpy(acl, value, vlen);
 			acl_size = vlen;
 		} else if (make && e.kind != ENT_HARDLINK) {
@@ -1351,6 +1561,20 @@ unpack_one(int make)
 			if (!in(piece, want)) {
 				ok = 0;
 				break;
+			}
+			if (check_fd >= 0 && !differs) {
+				static uint8_t here[256 * 1024];
+				uint64_t got = 0;
+
+				while (got < want) {
+					ssize_t n = read(check_fd, here + got, (size_t)(want - got));
+
+					if (n <= 0) {
+						break;
+					}
+					got += (uint64_t)n;
+				}
+				differs = got != want || memcmp(here, piece, (size_t)want) != 0;
 			}
 			/*
 			 * A whole data volume goes in at once, faster than the memory filesystem can find
@@ -1384,6 +1608,15 @@ unpack_one(int make)
 		}
 		if (make) {
 			made_bytes += in_file;
+		}
+		if (check_fd >= 0) {
+			close(check_fd);
+			if (differs) {
+				verified_differ++;
+				printf("var_store: verify: differs: %s\n", relative);
+			} else {
+				verified_same++;
+			}
 		}
 	} else if (e.kind == ENT_SYMLINK || e.kind == ENT_HARDLINK) {
 		static char target[MAX_PATH];
@@ -1437,6 +1670,7 @@ unpack_one(int make)
 		chown(path, (int)e.uid, (int)e.gid);
 		chmod(path, (int)e.mode);
 		if (acl_size != 0) chmod_extended(path, KAUTH_UID_NONE, KAUTH_GID_NONE, -1, acl);
+		set_dpclass(0);
 		break;
 	case ENT_DIRTIME:
 		set_times(&e);
@@ -1456,6 +1690,7 @@ unpack_one(int make)
 		chown(path, (int)e.uid, (int)e.gid);
 		chmod(path, (int)e.mode);
 		if (acl_size != 0) chmod_extended(path, KAUTH_UID_NONE, KAUTH_GID_NONE, -1, acl);
+		set_dpclass(1);
 		set_times(&e);
 		if (e.flags != 0) {
 			chflags(path, (int)e.flags);
@@ -1540,6 +1775,7 @@ load(void)
 	printf("var_store: %llu directories, %llu files (%llu bytes), %llu links back in /private/var\n",
 	    (unsigned long long)made_dirs, (unsigned long long)made_files, (unsigned long long)made_bytes,
 	    (unsigned long long)made_links);
+	launchservices_settle();
 	if (skipped_load != 0) {
 		printf("var_store: %u entries left out (the skipped directories, var_store_skip)\n", skipped_load);
 	}
@@ -1547,6 +1783,27 @@ load(void)
 		printf("var_store: %llu files did not fit: %llu bytes of them are not there\n",
 		    (unsigned long long)short_files, (unsigned long long)lost_bytes);
 	}
+	return 1;
+}
+
+static int
+verify(void)
+{
+	struct head h;
+
+	memset(&h, 0, sizeof(h));
+	if (newest(&h) < 0) {
+		printf("var_store: verify: no store\n");
+		return 0;
+	}
+	verifying = 1;
+	if (!pass(&h, 0)) {
+		printf("var_store: verify: the store itself does not read back whole\n");
+		return 0;
+	}
+	printf("var_store: verify: generation %llu: %llu files the same, %llu differ, %llu not here\n",
+	    (unsigned long long)h.generation, (unsigned long long)verified_same, (unsigned long long)verified_differ,
+	    (unsigned long long)verified_missing);
 	return 1;
 }
 
@@ -1818,6 +2075,25 @@ stamp(const char *where)
 	return 1;
 }
 
+/* Is /private/var the data volume on the flash (the kernel's read-write APFS: kern.apfs_rw names it)? */
+static int
+var_on_flash(void)
+{
+	static char text[2048];
+	size_t len = sizeof(text) - 1;
+
+	if (sysctlbyname("kern.apfs_rw", text, &len, NULL, 0) != 0) {
+		return 0;
+	}
+	text[len < sizeof(text) ? len : sizeof(text) - 1] = 0;
+	for (const char *p = text; *p; p++) {
+		if (strncmp(p, "/private/var:", 13) == 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int
 main(int argc, char **argv, char **envp)
 {
@@ -1899,6 +2175,23 @@ main(int argc, char **argv, char **envp)
 	if (already == MAP_FAILED) {
 		already = NULL;
 	}
+	/*
+	 * The data volume on the flash itself (var_apfs=1: an APFS volume the kernel writes, fs/apfs/apfs_rw.c):
+	 * nothing to pack -- what it holds is on the flash already, committed every few seconds and at the end of the run.
+	 * `save` is then a commit now (sync), `watch` has nothing to wait for; `load` and `show` still read the store
+	 * (the first boot of that volume moves the store's archive into it: init.c, restore_var).
+	 */
+	/* (`save --pack`: packed into the store all the same -- to move the volume, as when its place on the flash changes) */
+	if ((strcmp(what, "watch") == 0 || strcmp(what, "save") == 0) && var_on_flash() &&
+	    !(argc > 2 && strcmp(argv[2], "--pack") == 0)) {
+		if (strcmp(what, "save") == 0) {
+			(void)mini_syscall(36 /* SYS_sync */, 0, 0, 0, 0, 0, 0);
+			printf("var_store: /private/var is the data volume on the flash (APFS): committed (sync), nothing to pack\n");
+		} else {
+			printf("var_store: /private/var is the data volume on the flash (APFS): nothing to watch\n");
+		}
+		return 0;
+	}
 	if (strcmp(what, "watch") == 0) {
 		/* (var_store=new as well: a data volume begun anew this boot, kept from now on -- init did not unpack the store) */
 		if (!boot_arg_is("var_store", "1") && !boot_arg_is("var_store", "new")) {
@@ -1912,7 +2205,7 @@ main(int argc, char **argv, char **envp)
 		}
 		return watch(argc > 2 ? (int)parse_number(argv[2]) : 0) ? 0 : 1;
 	}
-	fd = open(DEVICE, strcmp(what, "load") == 0 || strcmp(what, "show") == 0 ? O_RDONLY : O_RDWR, 0);
+	fd = open(DEVICE, strcmp(what, "load") == 0 || strcmp(what, "show") == 0 || strcmp(what, "verify") == 0 ? O_RDONLY : O_RDWR, 0);
 	if (fd < 0) {
 		printf("var_store: %s: %s (the kernel takes writes with ufs_write=1)\n", DEVICE,
 		    strerror(errno));
@@ -1923,6 +2216,8 @@ main(int argc, char **argv, char **envp)
 		release();
 	} else if (strcmp(what, "load") == 0) {
 		ok = load();
+	} else if (strcmp(what, "verify") == 0) {
+		ok = verify();
 	} else if (strcmp(what, "erase") == 0) {
 		ok = claim() && erase();        /* a write like any other: the claim first */
 		release();

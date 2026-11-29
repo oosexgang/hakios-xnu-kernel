@@ -309,10 +309,15 @@ run() { # run OEM-COMMAND LABEL
 		fi
 		local args
 		args=$(run_args) || return 1
-		# a run about Wi-Fi is given this phone's own radio address: firmware/NAME/wifi-mac, one line
+		# a run about Wi-Fi is given this phone's own radio address: firmware/NAME/wifi-mac, one line -- as one more of
+		# the run's arguments, so that a wifi_mac= of XL_CMDLINE is replaced, not doubled
 		case " $args " in
-		*" wifi="*) [ -s "firmware/$BOARD/wifi-mac" ] && args="$args wifi_mac=$(tr -d ' \n\r' < "firmware/$BOARD/wifi-mac")" ;;
+		*" wifi="*) [ -s "firmware/$BOARD/wifi-mac" ] &&
+			args=$(XL_CMDLINE="${XL_CMDLINE:-} wifi_mac=$(tr -d ' \n\r' < "firmware/$BOARD/wifi-mac")" run_args) ;;
 		esac
+		# (the loader puts some 200 bytes of its own first, and the kernel takes 1024 in all: loader/loader.c BOOT_LINE_LENGTH;
+		# what is past that is cut, and the loader says so in its log)
+		[ ${#args} -le 780 ] || say "warning: the run's arguments are ${#args} bytes: past some 800 the end of them is cut"
 		say "$BOARD: $args"
 		local identity=${BENCH_IDENTITY:-firmware/$BOARD/identity.bin}
 		if [ -s "$identity" ]; then
@@ -346,6 +351,13 @@ run() { # run OEM-COMMAND LABEL
 			*running*) silent=0 ;;
 			*) break ;;
 			esac
+			# the phone restarted into Android (bench reboot, or the watchdog's reset): the run is over, and
+			# asking on until the deadline would only hold the run's lock for nothing
+			if [ -z "$result" ] && [ -z "$(fastboot_serials)" ] && [ "$(state)" = android ]; then
+				say "the phone is in Android: the run is over"
+				[ -f "$log.live" ] && say "what the kernel said last: $log.live"
+				return 2
+			fi
 			[ "$(date +%s)" -ge "$deadline" ] && { result=; break; }
 			if [ -n "$follow" ] && [ $(($(date +%s) - followed)) -ge "$follow" ]; then
 				followed=$(date +%s)
@@ -434,8 +446,9 @@ ramdisk() { # ramdisk [FILE|none]
 screenshot() { # screenshot [FILE.png]
 	enter || return 1
 	local out=${1:-logs/screen.png} geom
-	geom=$(fb getvar screen | sed -n 's/^screen: //p')
-	[ -n "$geom" ] && staged logs/screen.raw "oem screenshot" 60 || { say "the loader has no display"; return 1; }
+	# (the geometry after the frame is staged: it is that frame's -- a surface the kernel shows as it is may be of its own size)
+	staged logs/screen.raw "oem screenshot" 60 && geom=$(fb getvar screen | sed -n 's/^screen: //p')
+	[ -n "$geom" ] || { say "the loader has no display"; return 1; }
 	# shellcheck disable=SC2086  # (three numbers)
 	python3 - logs/screen.raw "$out" $geom <<'PY' && rm -f logs/screen.raw && say "$out ($geom)"
 import struct, sys, zlib

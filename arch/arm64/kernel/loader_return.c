@@ -61,7 +61,9 @@ extern void hakios_goodix_quiesce(void);
 extern void hakios_fts_quiesce(void);
 extern void hakios_ft5x06_quiesce(void);
 extern void hakios_torch_quiesce(void);
+extern void hakios_bt_wcn6750_quiesce(void);
 extern void hakios_backlight_quiesce(void);
+extern void hakios_display_quiesce(void);   /* iokit/Kernel/MiniIOMobileFramebuffer.cpp: flipping undone */
 extern void hakios_thermal_quiesce(void);
 extern void hakios_scmi_perf_quiesce(void);
 extern void hakios_camera_quiesce(void);
@@ -395,6 +397,16 @@ struct loader_live {
 	uint64_t magic2;                /* "XNULIVE2": what follows is there (a loader may meet an older kernel) */
 	const uint64_t *sound;          /* loader_sound: the same for a recording of the sound */
 	volatile uint64_t crumb;        /* the last loader_checkpoint(n) passed, for a watching loader */
+	uint64_t magic3;                /* "XNULIVE3": what follows is there */
+	/* the physical address of the frame the panel shows, when the display driver shows frames by address (flipping,
+	 * iokit/Kernel/MiniIOMobileFramebuffer.cpp); 0: the firmware's framebuffer, as the loader knows it. "oem screenshot" */
+	volatile uint64_t screen;
+	uint64_t magic4;                /* "XNULIVE4": what follows is there */
+	/* ...and the frame's own geometry when it is not of the panel's: width | height << 16 | bytes per row << 32 (a surface
+	 * of the window server's, which the pipe stretches to the panel: scanout); 0: the panel's. SCREEN_SEQ is odd while the
+	 * two change, so that the loader never takes one frame's address with another's geometry */
+	volatile uint64_t screen_seq;
+	volatile uint64_t screen_geometry;
 };
 
 /*
@@ -410,7 +422,27 @@ struct loader_live loader_live = {
 	.log_wrapped = &loader_log_wrapped, .log_head = LOADER_LOG_HEAD, .log_ring = LOADER_LOG_RING,
 	.recording = loader_recording,
 	.magic2 = 0x324556494c554e58ULL, .sound = loader_sound,
+	.magic3 = 0x334556494c554e58ULL,
+	.magic4 = 0x344556494c554e58ULL,
 };
+
+void loader_screen_shown(uint64_t phys);
+void loader_screen_shown_frame(uint64_t phys, uint32_t width, uint32_t height, uint32_t stride);
+void
+loader_screen_shown_frame(uint64_t phys, uint32_t width, uint32_t height, uint32_t stride)
+{
+	loader_live.screen_seq++;
+	__builtin_arm_dmb(0xb);         /* (ish: the loader reads from core 0) */
+	loader_live.screen_geometry = (uint64_t)(width & 0xffff) | (uint64_t)(height & 0xffff) << 16 | (uint64_t)stride << 32;
+	loader_live.screen = phys;
+	__builtin_arm_dmb(0xb);
+	loader_live.screen_seq++;
+}
+void
+loader_screen_shown(uint64_t phys)
+{
+	loader_screen_shown_frame(phys, 0, 0, 0);
+}
 
 /* Valid from the first instruction of C code: does not depend on gVirtBase/gPhysBase being set up. */
 static inline uint64_t
@@ -586,6 +618,7 @@ loader_return(void)
 	hakios_ufs_quiesce();          /* this kernel's requests to the storage done, UEFI's list as it was, for the log */
 	hakios_adreno_quiesce();       /* the GPU block, if it was started, has tables in memory that is about to be reused */
 	hakios_wifi_quiesce();         /* the Wi-Fi DSP, if it still runs (a panic), is not left to itself */
+	hakios_bt_wcn6750_quiesce();   /* the WCN6750 (board/bt_wcn6750.c) held in reset, its UART stopped */
 	hakios_adsp_quiesce();         /* nor the audio DSP */
 	hakios_mpss_quiesce();         /* nor the modem */
 	hakios_ddr_quiesce();          /* and the vote for the memory's bandwidth taken away */
@@ -596,6 +629,7 @@ loader_return(void)
 	hakios_ft5x06_quiesce();       /* ... and the one on I2C, its bus's pins given back as they were found */
 	hakios_torch_quiesce();        /* the flashlight off, if it was lit */
 	hakios_backlight_quiesce();     /* the panel's light back where the loader expects it */
+	hakios_display_quiesce();       /* the panel back on the firmware's framebuffer, the frame on it copied there (flipping) */
 	hakios_thermal_quiesce();       /* the processors' groups back at the rows they were found at */
 	hakios_scmi_perf_quiesce();     /* ... and, where the firmware sets them (SCMI), at the levels they were found at */
 	hakios_camera_quiesce();       /* the camera powered down, if it was powered up */

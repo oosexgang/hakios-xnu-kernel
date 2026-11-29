@@ -4,7 +4,7 @@
  * boot-arg asks for it.
  *
  * The modem ("MPSS", Android's "modem") is a Hexagon of its own inside the SoC, exactly as the
- * Wi-Fi's and the audio's are (hakios_wifi.c, hakios_adsp.c): it stays in reset until somebody
+ * Wi-Fi's and the audio's are (board/wifi.c, board/adsp.c): it stays in reset until somebody
  * loads its signed image -- modem.mdt and modem.b00 to modem.b29 from /vendor/firmware_mnt/image
  * of its Android, 85 MB, in the system image under /fw (MODEM=1 SYSTEM=1 userland/build.sh, from
  * fw-modem/) -- into the 246 MB reserved for it and asks TrustZone to authenticate and start it.
@@ -12,11 +12,11 @@
  * "stopped"; GLINK for channels; QRTR on the channel "IPCRTR" for the modem's services, which
  * speak QMI (bsd/dev/board/qmi.c knows the protocol; here only two of its messages are made by
  * hand): the device management service is asked to put the modem online, and the network access
- * service what network it is on and how strong the signal is (bsd/dev/hakios_nas.c). What this
+ * service what network it is on and how strong the signal is (board/nas.c). What this
  * learns goes to sysctl kern.hakios.cellular_* for the rest of the system; calls, SMS and data
  * are for the steps after this one.
  *
- * The way is the modem's, which is the Wi-Fi DSP's: hakios_adsp.c's comments say why each
+ * The way is the modem's, which is the Wi-Fi DSP's: board/adsp.c's comments say why each
  * thing is done so; this file is that one with the modem's numbers (dt: qcom,mss@4080000,
  * qcom,smp2p-modem, qcom,glink/modem, reserved-memory mpss@8b800000):
  *   - processor 1 in the shared memory; its SMP2P items 435 (its) and 428 (ours); its last words
@@ -82,6 +82,7 @@
 #include "cache.h"
 #include <sys/board/ipa.h>
 #include <sys/board/nas.h>
+#include <sys/board/loc.h>
 #include <sys/board/qrtr.h>
 #include <sys/sysctl.h>
 
@@ -95,7 +96,7 @@ extern dev_t mdevlookup(int devid);
 extern int mdevgetkernelrange(dev_t dev, vm_offset_t *base, uint64_t *size);
 extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);   /* osfmk/arm64/caches_asm.s */
 
-/* What the Wi-Fi's DSP and this one both use (hakios_wifi.c). */
+/* What the Wi-Fi's DSP and this one both use (board/wifi.c). */
 extern lck_mtx_t hakios_aop_mailbox_lock;
 extern lck_mtx_t hakios_smem_alloc_lock;
 extern lck_mtx_t hakios_rsc_lock;            /* RPMh's sequencer, shared with the other DSP's driver */
@@ -121,7 +122,7 @@ static char last_write[96] = "nothing written";
 static bool leaving;                    /* on the way back to the loader after a panic: no lock is taken, nothing sleeps */
 
 /*
- * Every line goes to the log the loader reads from another core as well (as in hakios_wifi.c);
+ * Every line goes to the log the loader reads from another core as well (as in board/wifi.c);
  * with modem=1 only the few that say how it went (tell()), the rest to the kernel's own log.
  */
 extern void loader_log_putc(char c);
@@ -238,7 +239,7 @@ printable(char *to, size_t to_size, const void *from, size_t size)
 	return to;
 }
 
-/* ---- register access (as in hakios_wifi.c) ------------------------------------------------------- */
+/* ---- register access (as in board/wifi.c) ------------------------------------------------------- */
 
 /* One access is one plain "ldr" or "str" in a function of its own (board/mmio.h; a host test puts its model behind them) */
 #define HAKIOS_MMIO_EXACT
@@ -315,7 +316,7 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
 	wr(b->base + offset, value);
 }
 
-/* ---- the shared memory (hakios_wifi.c, step 1) --------------------------------------------------- */
+/* ---- the shared memory (board/wifi.c, step 1) --------------------------------------------------- */
 
 #define SMEM_PHYS_DEFAULT       0x80900000u   /* dt: reg of /soc/qcom,smem */
 static uint32_t smem_phys = SMEM_PHYS_DEFAULT;
@@ -626,7 +627,7 @@ show_crash_reason(void)
 	}
 }
 
-/* ---- the doorbells, and the mailbox to the always-on processor (hakios_wifi.c, steps 2 and 7) ------ */
+/* ---- the doorbells, and the mailbox to the always-on processor (board/wifi.c, steps 2 and 7) ------ */
 
 #define QMP_MAGIC               0x00
 #define QMP_MAGIC_VALUE         0x4d41494c
@@ -712,7 +713,7 @@ ring_aop(void)
 	wr(ipcc.base + IPCC_SEND, IPCC_AOP << 16 | 0);
 }
 
-/* Linux's qmp_open(), as hakios_wifi.c does it; what is done already is found done. Under the mailbox's lock. */
+/* Linux's qmp_open(), as board/wifi.c does it; what is done already is found done. Under the mailbox's lock. */
 static bool
 mailbox_open(void)
 {
@@ -1163,7 +1164,7 @@ image_file(const char *name, uint64_t *size, uint64_t *ours)
 {
 	*ours = 0;
 	{
-		const uint8_t *data = hakios_image_file("fw", name, size, NULL);  /* (hakios_image.c) */
+		const uint8_t *data = hakios_image_file("fw", name, size, NULL);  /* (board/image.c) */
 
 		if (data != NULL) {
 			return data;
@@ -1673,7 +1674,7 @@ static struct block smem_lock = { "shared memory's lock", 0x01f43000, 0x1000 };
 #define LOCK_OWNER              0x000
 #define LOCK_US                 1u
 
-/* Our item made in the partition, as Linux's qcom_smem_alloc_private() makes one (hakios_wifi.c: our_item_make()). */
+/* Our item made in the partition, as Linux's qcom_smem_alloc_private() makes one (board/wifi.c: our_item_make()). */
 static bool
 our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
 {
@@ -2019,7 +2020,7 @@ ipa_hardware_init(void)
 /*
  * The IPA reaches memory through the application processors' SMMU (dt of Linux: iommus 0x480 and
  * 0x482 of apps_smmu), where a stream nobody matches faults, and the hypervisor grants no bypass
- * (tried on 24 October: the S2CR stayed "fault"). So, as the Wi-Fi's radio has (hakios_wifi.c,
+ * (tried on 24 October: the S2CR stayed "fault"). So, as the Wi-Fi's radio has (board/wifi.c,
  * radio_space_on(), where the formats and the order of programming are explained): a translation
  * context of our own, with the first free match register and the lowest free context, and page
  * tables of ours. The IPA, though, is shown memory as it is: one table of 2 MB blocks maps the
@@ -2176,7 +2177,7 @@ ipa_space_on(void)
 	soc[(ipa_imem >> 21) & 0x1ff] = ipa_imem | IPA_BLOCK_DEVICE;
 	root[ipa_space_ddr >> 30] = kvtophys((vm_offset_t)ddr) | IPA_TABLE;
 	/* the rest of DDR (the phone has 6 or 8 GB from 0x80000000), as 1 GB blocks of the root: the data path's rings and
-	 * buffers (hakios_ipa.c) are wherever the kernel's memory is */
+	 * buffers (board/ipa.c) are wherever the kernel's memory is */
 	for (unsigned g = (ipa_space_ddr >> 30) + 1; g < (ipa_space_ddr >> 30) + 8; g++) {
 		root[g] = ((uint64_t)g << 30) | IPA_BLOCK;
 	}
@@ -2438,7 +2439,7 @@ ipa_firmware_load(void)
 	if (!option("modem_ipa_raw")) {
 		ipa_memory_init();
 		ipa_hardware_init();
-		/* this processor's own channels and endpoints, and the IPA's tables, before the modem (hakios_ipa.c); then en1 on them */
+		/* this processor's own channels and endpoints, and the IPA's tables, before the modem (board/ipa.c); then en1 on them */
 		if (hakios_ipa_data_setup()) {
 			hakios_cell_attach();
 		}
@@ -2506,7 +2507,7 @@ ipa_firmware_stop(void)
 /*
  * Android's kernel (this phone, dmesg): the IPA's firmware first, then modem.mdt and its segments
  * into 0x8b800000..0x9ae00000, "Power/Clock ready", and QRTR's "ready" after that. Here the modem
- * is watched for as the audio DSP is (hakios_adsp.c, step 7): its SMP2P item, its doorbells, its
+ * is watched for as the audio DSP is (board/adsp.c, step 7): its SMP2P item, its doorbells, its
  * "slave-kernel" word, and its last words in item 421 if it gives up.
  */
 static bool
@@ -2656,7 +2657,7 @@ step_start(void)
 	return ready_at != 0;
 }
 
-/* ---- GLINK (hakios_wifi.c; items 478 to 480 of our partition with the modem) ------------------- */
+/* ---- GLINK (board/wifi.c; items 478 to 480 of our partition with the modem) ------------------- */
 
 #define ITEM_GLINK_DESCRIPTOR   478
 #define ITEM_GLINK_OUR_QUEUE    479
@@ -3269,7 +3270,7 @@ glink_send(struct glink_channel *channel, const void *data, uint32_t length)
 	return 0;
 }
 
-/* ---- QRTR: the router's datagrams, and ports of ours (hakios_wifi.c) ------------------------------ */
+/* ---- QRTR: the router's datagrams, and ports of ours (board/wifi.c) ------------------------------ */
 
 /*
  * What goes over the channel: datagrams of Qualcomm's IPC router, each with a header that says
@@ -3277,8 +3278,8 @@ glink_send(struct glink_channel *channel, const void *data, uint32_t length)
  * services the modem offers ("new server": a service, an instance, a node, a port), and later
  * their going. We are node 1 (Linux's default, and what this phone's Android is); the modem says
  * who it is in what it sends. The interface for the rest of the kernel is sys/board/qrtr.h:
- * the four calls at the end of this section, which the NAS client (hakios_nas.c) and the QMI
- * helpers (hakios_qmi.c) take.
+ * the four calls at the end of this section, which the NAS client (board/nas.c) and the QMI
+ * helpers (board/qmi.c) take.
  */
 #define HAKIOS_QRTR_MAX        8192            /* the most a datagram holds, either way */
 #define QRTR_US                 1u
@@ -3771,7 +3772,7 @@ link_stop(void)
  * then reads and writes sectors of 512 bytes through that buffer.
  *
  * Here the four partitions are read whole into memory of ours when the steps begin (the phone's
- * storage through the loader, hakios_ufs.c: ufs=2, which the ordinary run has), the modem is
+ * storage through the loader, board/ufs.c: ufs=2, which the ordinary run has), the modem is
  * served out of that, and what it writes goes into that memory and no further: the storage is
  * not written. The modem is content with that for a run; what it would have saved is lost when
  * the run ends, as the next run reads the partitions afresh.
@@ -5448,7 +5449,7 @@ step_qrtr(void)
  * of two bytes, the value). The device management service (DMS, 2) is asked to put the modem
  * online -- message 0x2e, TLV 1 = 0 --: it starts in low power and stays there until somebody
  * does, which on Android is the RIL's first act. The network access service (NAS, 3) is then
- * asked, by hakios_nas.c, for the serving system (0x24: registered or not) and the signal (0x4f:
+ * asked, by board/nas.c, for the serving system (0x24: registered or not) and the signal (0x4f:
  * dBm, per radio); both are answers to questions, asked every second here and every two seconds
  * afterwards (modem=1), since no indication is asked for. What comes back is the kernel's to show:
  * sysctl kern.hakios.cellular_up, _registered, _bars, _dbm, _radio.
@@ -5461,6 +5462,9 @@ step_qrtr(void)
 
 static struct hakios_nas_client nas;
 static bool nas_opened;
+static struct hakios_loc_client loc;      /* the modem's GNSS (QMI LOC), opened beside NAS; see gnss_advance() */
+static bool loc_opened;
+static void loc_changed(void *context, const struct hakios_loc_state *state);
 static struct hakios_qrtr_port *dms_port;
 static uint32_t dms_node, dms_port_number;      /* where DMS is; 0: not seen */
 static volatile uint32_t dms_answers;
@@ -5682,7 +5686,7 @@ static bool keep;                       /* (defined below: the DSP and the link 
 #define DPM_OPEN_PORT           0x0020
 #define DATA_ENDPOINT_EMBEDDED  4               /* the IPA, "interface" 1: where the packets of this session go (as ModemManager binds it) */
 #define DATA_ENDPOINT_INTERFACE 1
-#define DATA_MUX                1               /* the QMAP mux id (hakios_cell.c carries mux 1) */
+#define DATA_MUX                1               /* the QMAP mux id (board/cell.c carries mux 1) */
 static struct hakios_qrtr_port *wds_port, *wda_port, *dpm_port;
 static uint32_t wds_node, wds_port_number, wda_node, wda_port_number, dpm_node, dpm_port_number;
 static volatile bool wds_started, wds_up, wds_bound, wda_set;
@@ -5704,7 +5708,7 @@ static void wds_send_start(void);
  *      Without this the modem knows no embedded port: WDA answers InvalidOperation, the mux bind
  *      Internal, the session InvalidOperation -- what cycles 38 to 41 got.
  *   2. WDA Set Data Format (0x1a, 0x20) on that port: raw IP in QMAP (v1: no checksum headers, as
- *      hakios_ipa.c programs the endpoints), at most 16 packets or 14 KB per downlink aggregate.
+ *      board/ipa.c programs the endpoints), at most 16 packets or 14 KB per downlink aggregate.
  *   3. WDS Bind Mux Data Port, Set IP Family, Start Network Interface: wds_advance() below.
  *
  * Each step goes on when the one before has been answered, or after 20 s without an answer.
@@ -5923,7 +5927,7 @@ wds_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 		}
 		tell("mpss: wds: THE DATA SESSION'S SETTINGS: address %s, gateway %s, netmask %s, DNS %s %s, MTU %u\n", a, g, mk, d1, d2, mtu);
 		if (ip != 0) {
-			hakios_cell_session(true, ip, mask, gw, dns1, dns2, mtu);   /* en1 (hakios_cell.c) */
+			hakios_cell_session(true, ip, mask, gw, dns1, dns2, mtu);   /* en1 (board/cell.c) */
 		}
 	}
 }
@@ -6391,6 +6395,11 @@ step_nas(void)
 		return false;
 	}
 	nas_opened = true;
+	if (hakios_loc_client_open(&loc, &qrtr_ops, loc_changed, NULL) == 0) {
+		loc_opened = true;
+	} else {
+		printf("mpss: %u: no port for LOC (GNSS)\n", step);
+	}
 	if (!probed) {
 		sim_probe_open();
 	}
@@ -6471,6 +6480,239 @@ step_nas(void)
 	return nas.connected;
 }
 
+/*
+ * The modem's GNSS receiver (QMI LOC, board/loc.c) for the GPS daemon: darwin/userland/gnss_device.cpp
+ * writes kern.hakios.gnss_run 1 when gpsd starts a session and 0 when it stops it, and reads
+ * kern.hakios.gnss once a second while it runs. The session itself is started and stopped from the NAS
+ * thread (the link's sends are made there), at once (gnss_poke), and kept on a minute past gpsd's stop. kern.hakios.gnss answers
+ * ENODEV while the modem's location service is not there, so that gpsd's device knows there is no
+ * receiver rather than no fix.
+ */
+static volatile int gnss_wanted;
+/*
+ * The receiver goes on for a while after gpsd's session ends. locationd tries GNSS in short sessions -- three
+ * seconds, again a few seconds later, while the phone lies still --, and the modem's receiver needs from
+ * twenty seconds to a minute and a half after it starts to have the satellites (a fix of 8 satellites after
+ * 90 s, the first 3 after 20, on a test here). Stopped and started again at every short session it never got
+ * there; kept on between them it does, and the next session has a fix at once.
+ */
+#define GNSS_LINGER_US          (60ull * 1000 * 1000)
+static volatile uint64_t gnss_linger_until;     /* now_us(): the receiver is kept on until then */
+static volatile bool gnss_poke;                 /* gnss_advance() is wanted now, not at the NAS thread's next round */
+static struct hakios_gnss_fix gnss_fix;          /* the last report, as kern.hakios.gnss gives it */
+static struct hakios_loc_state gnss_seen;        /* for kern.hakios.gnss_state */
+/* help for the receiver from kern.hakios.gnss_inject, sent from the NAS thread: the latest of each kind */
+static struct hakios_gnss_hint gnss_hint_position, gnss_hint_time;
+static bool gnss_hint_position_pending, gnss_hint_time_pending;
+static LCK_GRP_DECLARE(gnss_lck_grp, "hakios-gnss");
+static LCK_MTX_DECLARE(gnss_lock, &gnss_lck_grp);
+
+/* The whole part of a non-negative float given as its bits (the kernel uses no floating point). */
+static uint32_t
+float_bits_whole(uint32_t bits)
+{
+	int exponent = (int)((bits >> 23) & 0xff) - 127;
+	uint32_t mantissa = (bits & 0x7fffff) | 0x800000;
+
+	if ((bits & 0x80000000u) || exponent < 0) return 0;
+	if (exponent > 30) return UINT32_MAX;
+	return exponent >= 23 ? mantissa << (exponent - 23) : mantissa >> (23 - exponent);
+}
+
+/* From the link's thread, when what LOC says has changed. */
+static void
+loc_changed(__unused void *context, const struct hakios_loc_state *state)
+{
+	static uint32_t told_reports;
+	static int32_t told_engine = -1, told_error;
+
+	lck_mtx_lock(&gnss_lock);
+	gnss_fix = state->fix;
+	gnss_seen = *state;
+	lck_mtx_unlock(&gnss_lock);
+	if (state->engine != told_engine) {
+		told_engine = state->engine;
+		printf("loc: the GNSS engine is %s\n", state->engine == 1 ? "ON" : state->engine == 2 ? "off" : "?");
+	}
+	if (state->last_error != told_error) {
+		told_error = state->last_error;
+		printf("loc: a request was refused: QMI error %d\n", state->last_error);
+	}
+	{
+		static int32_t told_mode = -1, told_position = -1, told_time = -1;
+		static uint32_t told_sky, told_tracked;
+
+		if (state->mode_status != told_mode) {
+			told_mode = state->mode_status;
+			printf("loc: standalone operation: %s (status %d)\n", told_mode == 0 ? "set" : "REFUSED", told_mode);
+		}
+		if (state->position_status != told_position) {
+			told_position = state->position_status;
+			printf("loc: the rough position: %s (status %d)\n", told_position == 0 ? "taken" : "REFUSED", told_position);
+		}
+		if (state->time_status != told_time) {
+			told_time = state->time_status;
+			printf("loc: the time: %s (status %d)\n", told_time == 0 ? "taken" : "REFUSED", told_time);
+		}
+		if (state->sky_reports != told_sky && (state->sky_reports <= 3 || state->sky_reports % 30 == 0 ||
+		    (state->sky.tracked != 0) != (told_tracked != 0))) {
+			const struct hakios_loc_sky *k = &state->sky;
+			told_sky = state->sky_reports;
+			told_tracked = k->tracked;
+			printf("loc: satellites %u: %u listed, %u heard, %u tracked, the strongest %u dB-Hz; heard by system: GPS %u, "
+			    "Galileo %u, GLONASS %u, BeiDou %u, QZSS %u, SBAS %u (list of %u bytes)\n", state->sky_reports, k->listed,
+			    k->heard, k->tracked, float_bits_whole(k->best_snr), k->by_system[1], k->by_system[2], k->by_system[5],
+			    k->by_system[6] + k->by_system[4], k->by_system[7], k->by_system[3], state->sky_tlv_size);
+		}
+	}
+	if (state->reports != told_reports && (state->reports <= 5 || state->reports % 60 == 0 ||
+	    (state->fixes == 1 && state->fix.valid))) {
+		told_reports = state->reports;
+		printf("loc: position report %u: session status %u, %s, %u satellites, technology %#x (%u with a position)\n",
+		    state->reports, state->fix.session_status, state->fix.valid ? "A POSITION" : "no position", state->fix.satellites,
+		    state->technology, state->fixes);
+	}
+}
+
+static void
+gnss_advance(void)
+{
+	if (!loc_opened || !loc.connected) {
+		return;
+	}
+	{
+		struct hakios_gnss_hint position, time;
+		bool give_position, give_time;
+
+		lck_mtx_lock(&gnss_lock);
+		position = gnss_hint_position;
+		time = gnss_hint_time;
+		give_position = gnss_hint_position_pending;
+		give_time = gnss_hint_time_pending;
+		gnss_hint_position_pending = gnss_hint_time_pending = false;
+		lck_mtx_unlock(&gnss_lock);
+		/* (no coordinates in the log) */
+		if (give_time) {
+			int error = hakios_loc_client_hint(&loc, &time);
+			printf("loc: the time is given to the receiver (to %u ms): %s\n", time.unc_ms, error == 0 ? "sent" : "NOT SENT");
+		}
+		if (give_position) {
+			int error = hakios_loc_client_hint(&loc, &position);
+			printf("loc: a rough position is given to the receiver (from %s, to %u m): %s\n",
+			    position.source == HAKIOS_GNSS_HINT_FROM_WIFI ? "Wi-Fi" : "elsewhere", float_bits_whole(position.hacc),
+			    error == 0 ? "sent" : "NOT SENT");
+		}
+	}
+	bool wanted = gnss_wanted || now_us() < gnss_linger_until;
+	if (wanted && !loc.running) {
+		int error = hakios_loc_client_start(&loc);
+		printf("loc: a session is asked for: %s\n", error == 0 ? "started" : "the request could not be sent");
+	} else if (!wanted && loc.running) {
+		(void)hakios_loc_client_stop(&loc);
+		printf("loc: the session is stopped\n");
+	}
+}
+
+static int
+sysctl_gnss SYSCTL_HANDLER_ARGS
+{
+	struct hakios_gnss_fix fix;
+
+#pragma unused(oidp, arg1, arg2)
+	if (!loc_opened || !loc.connected) {
+		return ENODEV;
+	}
+	lck_mtx_lock(&gnss_lock);
+	fix = gnss_fix;
+	lck_mtx_unlock(&gnss_lock);
+	fix.version = 2;
+	return SYSCTL_OUT(req, &fix, sizeof(fix));
+}
+
+static int
+sysctl_gnss_run SYSCTL_HANDLER_ARGS
+{
+	int value = gnss_wanted, error;
+
+#pragma unused(oidp, arg1, arg2)
+	error = sysctl_handle_int(oidp, &value, 0, req);
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	if (gnss_wanted && value == 0) {
+		gnss_linger_until = now_us() + GNSS_LINGER_US;
+	}
+	gnss_wanted = value != 0;
+	gnss_poke = true;
+	return 0;
+}
+
+/* gpsd's device gives the receiver help: struct hakios_gnss_hint, version 1 */
+static int
+sysctl_gnss_inject SYSCTL_HANDLER_ARGS
+{
+	struct hakios_gnss_hint hint;
+	int error;
+
+#pragma unused(oidp, arg1, arg2)
+	if (req->newptr == USER_ADDR_NULL) {
+		return EINVAL;
+	}
+	if (req->newlen != sizeof(hint)) {
+		return EINVAL;
+	}
+	error = SYSCTL_IN(req, &hint, sizeof(hint));
+	if (error != 0) {
+		return error;
+	}
+	if (hint.version != 1) {
+		return EINVAL;
+	}
+	lck_mtx_lock(&gnss_lock);
+	if (hint.kind == HAKIOS_GNSS_HINT_POSITION) {
+		gnss_hint_position = hint;
+		gnss_hint_position_pending = true;
+	} else if (hint.kind == HAKIOS_GNSS_HINT_TIME) {
+		gnss_hint_time = hint;
+		gnss_hint_time_pending = true;
+	} else {
+		error = EINVAL;
+	}
+	lck_mtx_unlock(&gnss_lock);
+	gnss_poke = error == 0;
+	return error;
+}
+
+static int
+sysctl_gnss_state SYSCTL_HANDLER_ARGS
+{
+	char line[480];
+	struct hakios_loc_state s;
+	int n;
+
+#pragma unused(oidp, arg1, arg2)
+	lck_mtx_lock(&gnss_lock);
+	s = gnss_seen;
+	lck_mtx_unlock(&gnss_lock);
+	n = snprintf(line, sizeof(line), "service %s, session %s (wanted %d), engine %d, reports %u, with a position %u, "
+	    "last: status %u, %u satellites, technology %#x, valid %u; last error %d; sky %u: %u listed, %u heard, %u tracked, "
+	    "best %u dB-Hz; mode %d, position given %u (status %d), time given %u (status %d)",
+	    loc_opened && loc.connected ? "there" : "not there", loc.running ? "running" : "stopped", gnss_wanted, s.engine, s.reports,
+	    s.fixes, s.fix.session_status, s.fix.satellites, s.technology, s.fix.valid, s.last_error, s.sky_reports, s.sky.listed,
+	    s.sky.heard, s.sky.tracked, float_bits_whole(s.sky.best_snr), s.mode_status, s.positions_given, s.position_status,
+	    s.times_given, s.time_status);
+	return SYSCTL_OUT(req, line, (size_t)n + 1);
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_gnss, "S,hakios_gnss_fix", "the modem's last GNSS position report (struct hakios_gnss_fix, version 2)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_run, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_gnss_run, "I", "1: a GNSS session is wanted (gpsd's device writes it)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_gnss_state, "A", "the modem's location service, its session and its reports");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_inject, CTLTYPE_OPAQUE | CTLFLAG_WR | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_gnss_inject, "S,hakios_gnss_hint", "help for the receiver: a rough position or the time (struct hakios_gnss_hint, version 1)");
+
 /* With modem=1: NAS asked every two seconds while the modem runs, on a thread of its own. */
 static volatile bool nas_wanted, nas_runs;
 
@@ -6481,8 +6723,14 @@ nas_thread(__unused void *parameter, __unused wait_result_t result)
 		if (nas_opened && nas.connected) {
 			nas_polls += hakios_nas_client_poll(&nas) == 0;
 		}
+		gnss_advance();
 		for (unsigned ms = 0; ms < 2000 && nas_wanted; ms += 100) {
 			sleep_ms(100);
+			/* gpsd asked for a session or gave help: at once, its sessions are short */
+			if (gnss_poke) {
+				gnss_poke = false;
+				gnss_advance();
+			}
 		}
 	}
 	nas_runs = false;
@@ -6515,6 +6763,13 @@ nas_stop(void)
 	if (nas_opened) {
 		hakios_nas_client_close(&nas);
 		nas_opened = false;
+	}
+	if (loc_opened) {
+		if (loc.running) {
+			(void)hakios_loc_client_stop(&loc);
+		}
+		hakios_loc_client_close(&loc);
+		loc_opened = false;
 	}
 	if (dms_port != NULL) {
 		qrtr_close(dms_port);

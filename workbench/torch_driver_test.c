@@ -541,16 +541,16 @@ hot_while_dark(void)
 	dark_at_the_end();
 }
 
-/* trouble before the light: it is never lit (at 45 C, the hottest the battery may be: already too hot) */
+/* trouble before the light: it is never lit (at 48 C, where Android forbids the flashlight) */
 static void
 battery_hot(void)
 {
 	phone("phone-video");
-	battery_c = 45;
+	battery_c = 48;
 	boot_args = "torch=2 torch_secs=1";
 	hakios_torch_init();
 	WAIT_FOR(logged("torch: done"), 5000);
-	CHECK(logged("not lit: the battery is at 45 C"), "said in the log: %s", log_text);
+	CHECK(logged("not lit: the battery is at 48 C"), "said in the log: %s", log_text);
 	CHECK(times_lit == 0 && spmi.writes == 0, "not lit, nothing written (%u writes)", spmi.writes);
 	never();
 }
@@ -610,6 +610,36 @@ no_battery_at_all(void)
 	ask_for(0);
 	WAIT_FOR(!lit_now(), 3000);
 	CHECK(!lit_now() && times_lit == 1, "off when asked (%u times lit)", times_lit);
+	never();
+	dark_at_the_end();
+}
+
+/* the battery warming while Darwin has the light: Android's rule, dark from 48 C and lit again only at 46 C */
+static void
+battery_cooling(void)
+{
+	phone("phone-video");
+	boot_args = "torch=3";
+	hakios_torch_init();
+	WAIT_FOR(logged("THE LIGHT IS IOS'S"), 5000);
+	ask_for(1000);
+	WAIT_FOR(lit_now(), 3000);
+	CHECK(lit_now(), "lit at 30 C");
+	battery_c = 48;
+	WAIT_FOR(!lit_now(), 3000);
+	CHECK(!lit_now() && logged("the battery is at 48 C"), "off at 48 C: %s", log_text);
+	battery_c = 47;
+	ask_for(0);
+	usleep(100 * 1000);
+	ask_for(1000);
+	usleep(500 * 1000);
+	CHECK(!lit_now() && times_lit == 1, "still dark at 47 C when Darwin asks anew (lit %u times)", times_lit);
+	battery_c = 46;
+	ask_for(0);
+	usleep(100 * 1000);
+	ask_for(1000);
+	WAIT_FOR(lit_now(), 3000);
+	CHECK(lit_now() && times_lit == 2, "lit again at 46 C (lit %u times)", times_lit);
 	never();
 	dark_at_the_end();
 }
@@ -819,7 +849,7 @@ main(int argc, char **argv)
 		{ "fault_while_lit", fault_while_lit }, { "module_fault", module_fault }, { "channel_fault", channel_fault },
 		{ "hotter_still", hotter_still }, { "supply_droops", supply_droops }, { "flags_not_readable", flags_not_readable },
 		{ "channel_changes_hands", channel_changes_hands }, { "pmic_hot", pmic_hot }, { "first_generation_alarm", first_generation_alarm },
-		{ "first_generation_alarm_at_a_stage", first_generation_alarm_at_a_stage }, { "hot_while_dark", hot_while_dark }, { "battery_hot", battery_hot },
+		{ "first_generation_alarm_at_a_stage", first_generation_alarm_at_a_stage }, { "hot_while_dark", hot_while_dark }, { "battery_hot", battery_hot }, { "battery_cooling", battery_cooling },
 		{ "time_limit", time_limit }, { "write_does_not_stick", write_does_not_stick },
 		{ "lit_and_then_given_up", lit_and_then_given_up }, { "short_writes_and_reads", short_writes_and_reads },
 		{ "not_ours_to_write", not_ours_to_write }, { "another_part", another_part }, { "another_arbiter", another_arbiter },

@@ -317,6 +317,15 @@ chflags(const char *p, int flags)
 	return 0;
 }
 
+/* the system calls var_store makes directly (a file's protection class, ramfs's document ID and generation count,
+ * sync): the host has none of them, and a store without them is what a volume that keeps none gets */
+long
+mini_syscall(long number, long a, long b, long c, long d, long e, long f)
+{
+	(void)number; (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+	return -1;
+}
+
 /* the access control list: FAKE_ACL_PATH has one of four bytes, nothing else any */
 static const char *fake_acl_path = "";
 

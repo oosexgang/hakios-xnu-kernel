@@ -544,8 +544,16 @@ pm8008_put(uint8_t address, uint16_t reg, uint8_t value, bool force)
 		give_up(allowed ? "a write to the PM8008i after a fault" : "a PM8008i register that is not to be written");
 		return false;
 	}
+	/*
+	 * (only the bits the register keeps: MODE_CTL1 has three, the enable one -- a mode written as 0xff, from a read of
+	 * all ones that was no answer, reads back 0x07, and ended the camera for the run as it opened, 28.11)
+	 */
+	const uint8_t kept = address == PM8008_REGULATORS && offset == LDO_MODE_CTL1 ? 0x07 :
+	    address == PM8008_REGULATORS && offset == LDO_ENABLE ? 0x80 : 0xff;
+
 	for (unsigned go = 0; go < PM8008_GOES; go++) {
-		if (i2c_transfer(&pmic_bus, address, out, 3, NULL, 0) && pm8008_get(address, reg, &back, 1) && back == value) {
+		if (i2c_transfer(&pmic_bus, address, out, 3, NULL, 0) && pm8008_get(address, reg, &back, 1) && back != 0xff &&
+		    (back & kept) == (value & kept)) {
 			pm8008_retries += go;
 			return true;
 		}
@@ -598,8 +606,20 @@ ldo_on(unsigned n, unsigned mv)
 		give_up("a voltage that is not Android's");
 		return false;
 	}
-	if (!pm8008_get(PM8008_REGULATORS, (uint16_t)(base + LDO_ENABLE), &enable, 1) ||
-	    !pm8008_get(PM8008_REGULATORS, (uint16_t)(base + LDO_MODE_CTL1), &mode, 1)) {
+	/*
+	 * (a byte of all ones is no answer on this bus, not the register -- see below: asked again. Taken as it came, an
+	 * enable of 0xff said the LDO was on already, and a mode of 0xff was written back as one)
+	 */
+	bool answered = false;
+
+	for (int go = 0; go < 4 && !answered; go++) {
+		answered = pm8008_get(PM8008_REGULATORS, (uint16_t)(base + LDO_ENABLE), &enable, 1) &&
+		    pm8008_get(PM8008_REGULATORS, (uint16_t)(base + LDO_MODE_CTL1), &mode, 1) && enable != 0xff && mode != 0xff;
+		if (!answered) {
+			wait_ms(1);
+		}
+	}
+	if (!answered) {
 		give_up("a PM8008i that does not answer");
 		return false;
 	}
@@ -610,7 +630,7 @@ ldo_on(unsigned n, unsigned mv)
 	}
 	if (!pm8008_put(PM8008_REGULATORS, (uint16_t)(base + LDO_VSET_LB), (uint8_t)mv, false) ||
 	    !pm8008_put(PM8008_REGULATORS, (uint16_t)(base + LDO_VSET_UB), (uint8_t)(mv >> 8), false) ||
-	    !pm8008_put(PM8008_REGULATORS, (uint16_t)(base + LDO_MODE_CTL1), (uint8_t)((mode & ~7) | 7), false)) {
+	    !pm8008_put(PM8008_REGULATORS, (uint16_t)(base + LDO_MODE_CTL1), (uint8_t)7, false)) {   /* (normal mode: the three bits the register has) */
 		return false;
 	}
 	ldo_switched[n] = true;
@@ -1288,7 +1308,16 @@ pm8008_up(void)
 		return false;
 	}
 	say("camera: the PM8008i answers: revision %02x %02x %02x %02x\n", revid[0], revid[1], revid[2], revid[3]);
-	if (!pm8008_get(PM8008_CHIP, MISC_CHIP_ENABLE, &enable, 1)) {
+	/* (all ones is no answer on this bus: asked again -- see ldo_on) */
+	bool answered = false;
+
+	for (int go = 0; go < 4 && !answered; go++) {
+		answered = pm8008_get(PM8008_CHIP, MISC_CHIP_ENABLE, &enable, 1) && enable != 0xff;
+		if (!answered) {
+			wait_ms(1);
+		}
+	}
+	if (!answered) {
 		give_up("the PM8008i does not answer");
 		return false;
 	}
@@ -1367,34 +1396,46 @@ read_chip_id(void)
  * While powered up: the LDOs switched on still ready and not over their current. An over-current is
  * asked again 2 ms on before it counts: the lens motor's moves show one on LDO5 for an instant (at a
  * move of a few hundred steps, now and then), and the camera went on as before every time it was not
- * looked at then.
+ * looked at then. And a status of all ones or all zeros is a read that went wrong on the bit-banged bus,
+ * not the chip's (0xff, every bit, over-current included), asked again too. What counts is a state
+ * still there at three looks in a row, some three seconds of frames: taken at the first look, an
+ * LDO5 status of 0xbf and then 0xff ended the camera after a minute of the Camera app's preview
+ * (28.11), the chip well again at the next look.
  */
+#define LDO_BAD_LOOKS   3
+
+static unsigned ldo_bad[8];
+
 static bool
 healthy(void)
 {
 	for (unsigned n = 1; n <= PM8008_LDOS; n++) {
 		uint8_t status = 0;
+		bool read = false;
 
 		if (!ldo_switched[n]) {
 			continue;
 		}
-		for (int look = 0; look < 2; look++) {
-			if (!pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_STATUS1), &status, 1) || !(status & 0x80)) {
+		for (int look = 0; look < 3; look++) {
+			read = pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_STATUS1), &status, 1) && status != 0xff && status != 0;
+			if (read && (status & 0x80) && !(status & 0x20)) {
 				break;
 			}
-			if (!(status & 0x20)) {
-				break;
-			}
-			if (look == 0) {
-				say("camera: PM8008i LDO%u: status 0x%02x, asked again\n", n, status);
+			if (look < 2) {
+				say("camera: PM8008i LDO%u: status 0x%02x%s, asked again\n", n, status, read ? "" : " (a read gone wrong)");
 				wait_ms(2);
 			}
 		}
-		if (!(status & 0x80) || (status & 0x20)) {
-			say("camera: PM8008i LDO%u: status 0x%02x\n", n, status);
+		if (!read || !(status & 0x80) || (status & 0x20)) {
+			if (++ldo_bad[n] < LDO_BAD_LOOKS) {
+				say("camera: PM8008i LDO%u: status 0x%02x%s (%u look(s) so)\n", n, status, read ? "" : ", no good read", ldo_bad[n]);
+				continue;
+			}
+			say("camera: PM8008i LDO%u: status 0x%02x, %u looks in a row\n", n, status, ldo_bad[n]);
 			give_up("an LDO that is no longer well");
 			return false;
 		}
+		ldo_bad[n] = 0;
 	}
 	return true;
 }
@@ -3266,6 +3307,34 @@ exposure_limits(uint32_t *lines, uint32_t *gain, uint32_t *frame_lines)
  *             gain (0x100 is 1x) -- the registers its tables set the first exposure in
  *   OV02B10   0x14/0x15 the frame's extra lines, 0x0e/0x0f exposure (lines), 0x22 gain (16 is 1x)
  */
+/*
+ * (a look, once a session) what a SMIA sensor says its frame is: FRAME_LENGTH_LINES 0x0340 and LINE_LENGTH_PCK
+ * 0x0342 as it holds them, and its clock tree's dividers and multiplier (0x0300-0x030e) -- the wide camera's
+ * 4000x3000 mode, 30 frames a second by its table, gave 17.5 (28.11): its line and frame at the table's pixel
+ * clock of 933 MHz make 57 ms
+ */
+static void
+smia_look(void)
+{
+	static const uint16_t regs[] = { 0x0340, 0x0342, 0x0300, 0x0302, 0x0304, 0x0306, 0x0308, 0x030a, 0x030c, 0x030e, 0x0202 };
+	char line[256];
+	size_t at = 0;
+
+	if (hw->regs != REGS_SMIA) {
+		return;
+	}
+	for (size_t i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+		uint8_t where[2] = { (uint8_t)(regs[i] >> 8), (uint8_t)regs[i] }, v[2] = { 0, 0 };
+
+		if (i2c_transfer(&cci_bus, sensor_address(), where, 2, v, 2)) {
+			at += (size_t)snprintf(line + at, sizeof(line) - at, " %04x=%u", regs[i], (unsigned)(v[0] << 8 | v[1]));
+		} else {
+			at += (size_t)snprintf(line + at, sizeof(line) - at, " %04x=?", regs[i]);
+		}
+	}
+	say("camera: the %s sensor's timing as it holds it:%s\n", hw->name, line);
+}
+
 static bool
 exposure_write(uint32_t lines, uint32_t gain, uint32_t frame_lines)
 {
@@ -3552,6 +3621,25 @@ darwin_session(void)
 
 			last_frame = now;
 			darwin_frames_done++;
+			{
+				static uint64_t first_at, from_frame;
+				uint64_t t = mach_absolute_time();
+
+				if (darwin_frames_done <= 1 || first_at == 0) {
+					first_at = t;
+					from_frame = darwin_frames_done;
+				} else if (darwin_frames_done - from_frame == 150) {
+					uint64_t ns;
+
+					absolutetime_to_nanoseconds(t - first_at, &ns);
+					say("camera: 150 frames in %llu ms: one every %llu us\n", ns / 1000000, ns / 150000);
+					first_at = t;
+					from_frame = darwin_frames_done;
+				}
+			}
+			if (darwin_frames_done == 60) {
+				smia_look();
+			}
 			if ((ping != data || (pong != data && darwin_frames_done > 1)) && darwin_odd_frames++ < 8) {
 				say("camera: frame %llu: the CSID counted %u and %u bytes (the mode's frame is %u)\n", darwin_frames_done, ping, pong,
 				    data);

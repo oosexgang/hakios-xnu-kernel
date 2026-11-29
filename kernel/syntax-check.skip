@@ -17,3 +17,6 @@ osfmk/arm64/user_exception_trace.c
 bsd/dev/board/net.c
 bsd/dev/board/bt_host.c
 bsd/kern/kern_minimac.c
+
+# Skywalk's kernel pipe and the mbuf KPI's private headers (the Bluetooth bridge bluetoothd opens)
+bsd/dev/hakios_bt_host.c

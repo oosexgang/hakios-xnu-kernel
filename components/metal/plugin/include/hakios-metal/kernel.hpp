@@ -55,7 +55,12 @@ constexpr uint32_t kNoConstRegid = 0xff;
 // fewer refused what ir3 had compiled (Resident Evil 4's tonemap and deferred lighting push 9 and 11).
 constexpr uint32_t kMaxUboRanges = 32;
 constexpr uint32_t kMaxBufs = 4;
-constexpr uint32_t kMaxTextureSlots = 16;
+constexpr uint32_t kMaxTextureSlots = 32;
+// a draw's stages keep 16 (render.cpp lays both stages' texture and sampler tables into 4 KiB of the pass's table); a
+// kernel has 32: SP_CS_TEX_COUNT is 8 bits and 16 is Gallium's own choice for GL, not the GPU's, and ir3 reaches an
+// index past 15 through a register instead of folding it (ir3_cp.c). VFX's vfx_hybrid_composite reads 18 textures
+// at indices to 19 and stores two images at 17 and 18.
+constexpr uint32_t kMaxDrawTextureSlots = 16;
 
 // What one Metal texture index is to a kernel, as its instructions use it (see Kernel::textures).
 enum KernelTextureKind : uint8_t {
@@ -78,6 +83,9 @@ struct KernelTexture {
                        // its own 1x1 texture there, and the slot may be sampled in more than one dimension (nir_air.h)
     uint8_t fbTarget;  // a slot a framebuffer fetch reads ([[color(n)]] as an argument): n + 1, and the draw binds colour
                        // attachment n there at the level it draws; 0 for any other slot (compiler.cpp: lowerFbRead)
+    uint8_t levelOf = 0;   // an image slot that is one mip level of another binding (the front end's air_resource.level_of_plus1):
+                           // the texture bound at levelOf - 1, its level `level` (0xff: past the last, the hole); 0 for any other
+    uint8_t level = 0;
 };
 
 struct Kernel {

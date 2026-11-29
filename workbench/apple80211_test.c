@@ -28,6 +28,7 @@ bool hakios_sta_powered(void) { return powered; }
 static int power_asked = -1;              /* (what the last power request asked for: 1 on, 0 off) */
 int hakios_sta_ask_power(bool on) { power_asked = on; return 0; }
 int hakios_sta_ask_leave(void) { leaves++; return 0; }
+bool hakios_sta_country(char code[3]) { code[0] = 'U'; code[1] = 'S'; code[2] = 0; return true; }
 static bool join_by_darwin = true;         /* (whether the join told over is one Darwin asked for) */
 bool hakios_sta_join_by_darwin(void) { return join_by_darwin; }
 void hakios_sta_state(struct hakios_sta_state *out) { *out = state; }

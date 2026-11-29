@@ -40,14 +40,24 @@
  *              off) and the module is set to it -- never above Android's 125 mA; a read gives
  *              what is lit now
  *
- * Limits, whatever asks: Android's current at most; the light on for torch_max_s at a time at most
- * (default 30, never more than 120), after which it stays off until it is asked for anew (0, then
- * more); while it is on, ten times a second, the module's fault and over-temperature flags, the
- * PMIC's temperature alarm and the battery's temperature (at most 45 C; from the audio DSP's battery
- * manager with adsp=1, or the firmware's with battery=1; with neither the other two guard; one that
- * was known and is no longer reported, its source gone quiet, is trouble too): any of
- * them, a read that fails or a write that does not read back, and the light goes off and stays off
- * for the rest of the run. At the run's end (and on a panic's way out) it goes off.
+ * Limits, whatever asks: Android's current at most; with the boot-arg torch_max_s=N (1 to 3600),
+ * the light on for N s at a time at most, after which it stays off until it is asked for anew (0,
+ * then more). Without it no time limit (torch=2: 2 s), as Android's torch has none (its safety timer
+ * is the flash's, off for the torch, as here) nor Darwin's: the 30 s this once had by default put the
+ * light out under a lock screen button that still showed it on (29.11). While it is on, ten times a
+ * second, the module's fault and over-temperature flags, the PMIC's temperature alarm and the
+ * battery's temperature (from the audio DSP's battery manager with adsp=1, or the firmware's with
+ * battery=1; with neither the other two guard; one that was known and is no longer reported, its
+ * source gone quiet, is trouble). The battery too warm -- Android's rule on this phone, its
+ * /vendor/etc/thermal-normal.conf (AES-128-CBC, Xiaomi's key): the flashlight is forbidden at 48 C of
+ * its estimate of the case ([MONITOR-TEMP_STATE], temp_state 12100004, the last digit the flash's)
+ * and allowed again at 46 C; ours is the battery's -- before the light or while it is on: off until
+ * it is asked for anew, as at the time limit. A warm battery cools; having it end the light for the
+ * run (at 45 C, as it once did) left the lock screen's flashlight dead until a reboot (29.11: 44-46 C
+ * charging). Android's other flash rule, its LED's thermistor at 65 C, is the module's own
+ * over-temperature flags here. Any of the rest, a read that fails or a write that does not read
+ * back: the light goes off and stays off for the rest of the run. At the run's end (and on a panic's
+ * way out) it goes off.
  *
  * Register layouts: Linux drivers/spmi/spmi-pmic-arb.c (the arbiter, versions 5 to 8, through
  * board/spmi.h, which knows where each version has a peripheral's write channel in "chnls": 0x10000
@@ -212,7 +222,8 @@ spmi_read_once(const struct peripheral *p, uint8_t reg, uint8_t *bytes, uint32_t
 #define ANDROID_TORCH_MA        125             /* led:torch_0 while Android's flashlight is on */
 #define IRES_UA                 12500           /* its resolution ("qcom,ires-ua") */
 #define ANDROID_ITARGET         9               /* round(125000 / 12500) - 1: the most ever written */
-#define HOTTEST_BATTERY_C       45
+#define WARM_BATTERY_C          48              /* the light forbidden from here (Android: 48 C, thermal-normal.conf) */
+#define COOLED_BATTERY_C        46              /* ... until it is at this again (Android: 46 C) */
 
 static const uint8_t writable_regs[] = {
 	FLASH_SAFETY_TIMER0, FLASH_ITARGET0, FLASH_MODULE_EN, FLASH_IRESOLUTION, FLASH_STROBE_CTRL0, FLASH_EN_LED_CTRL,
@@ -402,8 +413,24 @@ trouble(void)
 	if (hakios_battery_went_quiet()) {
 		return "the battery's temperature, known earlier, is no longer reported (its source went quiet)";
 	}
-	if (hakios_battery_temperature() >= HOTTEST_BATTERY_C) {
-		snprintf(why, sizeof(why), "the battery is at %d C", hakios_battery_temperature());
+	return NULL;
+}
+
+/* The battery too warm for the light, or NULL: off until Darwin asks anew, not for the rest of the run. */
+static const char *
+too_warm(void)
+{
+	static char why[60];
+	static bool warm;
+	int c = hakios_battery_temperature();
+
+	if (c >= WARM_BATTERY_C) {
+		warm = true;
+	} else if (c <= COOLED_BATTERY_C) {
+		warm = false;
+	}
+	if (warm) {
+		snprintf(why, sizeof(why), "the battery is at %d C (light again at %d C)", c, COOLED_BATTERY_C);
 		return why;
 	}
 	return NULL;
@@ -503,7 +530,7 @@ dark(void)
 
 static volatile uint32_t wanted;                /* the level asked for last, 0 to 1000 */
 static volatile uint32_t asked;                 /* how many times one was */
-static uint32_t max_secs = 30;
+static uint32_t max_secs;                       /* torch_max_s; 0: no limit */
 
 static int
 torch_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
@@ -565,7 +592,7 @@ now_ms(void)
 static void
 serve(void)
 {
-	uint32_t applied = 0, times = 0, cut = 0;
+	uint32_t applied = 0, times = 0, cut = 0, warm = 0;
 	uint64_t since = 0, last_look = 0;
 	bool waiting_for_off = false;           /* cut at the limit: dark until Darwin asks for 0 */
 	int major = cdevsw_add(-1, &torch_cdevsw);
@@ -574,8 +601,8 @@ serve(void)
 		say("torch: /dev/hakios-torch cannot be made\n");
 		return;
 	}
-	say("torch: THE LIGHT IS DARWIN'S (/dev/hakios-torch) from here on, until the run ends: at most Android's %u mA, at most %u s "
-	    "at a time\n", ANDROID_TORCH_MA, max_secs);
+	say("torch: THE LIGHT IS DARWIN'S (/dev/hakios-torch) from here on, until the run ends: at most Android's %u mA, %u s at a "
+	    "time (0: no limit)\n", ANDROID_TORCH_MA, max_secs);
 	while (!broken) {
 		uint32_t want = wanted;
 		uint64_t now = now_ms();
@@ -590,6 +617,17 @@ serve(void)
 		}
 		if (waiting_for_off) {
 			want = 0;
+		}
+		if (want != applied && want != 0 && applied == 0) {
+			const char *why = too_warm();
+
+			if (why != NULL) {
+				warm++;
+				note("not lit: %s; off until Darwin asks again", why);
+				waiting_for_off = true;
+				wait_ms(20);
+				continue;
+			}
 		}
 		if (want != applied) {
 			if (want == 0 ? dark() : light(want)) {
@@ -608,7 +646,7 @@ serve(void)
 				break;
 			}
 		}
-		if (applied != 0 && now - since >= max_secs * 1000ull) {
+		if (applied != 0 && max_secs != 0 && now - since >= max_secs * 1000ull) {
 			cut++;
 			note("on for %u s, the limit: off until Darwin asks again", max_secs);
 			waiting_for_off = true;
@@ -630,6 +668,17 @@ serve(void)
 				give_up("trouble while lit");
 				break;
 			}
+			if ((why = too_warm()) != NULL) {
+				warm++;
+				note("OFF: %s; off until Darwin asks again", why);
+				waiting_for_off = true;
+				if (!dark()) {
+					break;
+				}
+				applied = 0;
+				shown = 0;
+				continue;
+			}
 		}
 		__atomic_store_n(&writing, false, __ATOMIC_SEQ_CST);
 		wait_ms(20);
@@ -639,7 +688,8 @@ serve(void)
 	}
 	__atomic_store_n(&writing, false, __ATOMIC_SEQ_CST);
 	shown = 0;
-	say("torch: the light is given up on (%u times lit, %u cut at %u s)\n", times, cut, max_secs);
+	say("torch: the light is given up on (%u times lit, %u cut at %u s, %u times the battery too warm)\n", times, cut, max_secs,
+	    warm);
 }
 
 /* ---- the start ------------------------------------------------------------------------------------- */
@@ -681,17 +731,19 @@ torch_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	flash.write = hakios_spmi_map_write(&arb, flash.channel);
 	PE_parse_boot_argn("torch_max_s", &max_secs, sizeof(max_secs));
-	max_secs = max_secs < 1 ? 1 : max_secs > 120 ? 120 : max_secs;
+	max_secs = max_secs > 3600 ? 3600 : max_secs;
 	if (level == 2) {
 		uint32_t secs = 2;
 		uint64_t until;
 		const char *why = NULL;
 
 		PE_parse_boot_argn("torch_secs", &secs, sizeof(secs));
-		secs = secs < 1 ? 1 : secs > max_secs ? max_secs : secs;
+		secs = secs < 1 ? 1 : max_secs != 0 && secs > max_secs ? max_secs : secs > 120 ? 120 : secs;
 		say("torch: the light ON at Android's %u mA (ITARGET %u, 12.5 mA steps) for %u s\n", ANDROID_TORCH_MA, ANDROID_ITARGET,
 		    secs);
-		if (light(1000)) {
+		if ((why = too_warm()) != NULL) {
+			note("not lit: %s", why);
+		} else if (light(1000)) {
 			uint8_t rt = 0, s1 = 0, s2 = 0;
 
 			wait_ms(50);
@@ -701,7 +753,7 @@ torch_thread(__unused void *parameter, __unused wait_result_t result)
 			note("lit at Android's %u mA; 50 ms on: interrupt status %#x (%s), channels %#x, temperature and supply %#x",
 			    ANDROID_TORCH_MA, rt, (rt & 0x10) ? "ramped up" : "NOT ramped up", s1, s2);
 			show_registers();
-			for (until = now_ms() + secs * 1000ull; now_ms() < until && (why = trouble()) == NULL;) {
+			for (until = now_ms() + secs * 1000ull; now_ms() < until && (why = trouble()) == NULL && (why = too_warm()) == NULL;) {
 				wait_ms(100);
 			}
 			if (why != NULL) {

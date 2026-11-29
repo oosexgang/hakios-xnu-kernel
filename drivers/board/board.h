@@ -65,6 +65,8 @@ enum {
 	                                         * board lists one of the two */
 	HAKIOS_HAS_TOUCH_FT5X06    = 1u << 21,  /* a FocalTech controller of the FT5x06 register family (FT5x06, FT5x46,
 	                                         * FT6x36 ...) on I2C, wired as touch-i2c { } says (board/ft5x06.c) */
+	HAKIOS_HAS_BLUETOOTH_WCN6750 = 1u << 22, /* a WCN6750's Bluetooth on serial engine 7 of the first QUP, BT_EN on pin 85,
+	                                         * as redwood has it (board/bt_wcn6750.c, board/bt_host.c) */
 	HAKIOS_HAS_CPUFREQ_SCMI = 1u << 16,     /* CPU performance queries via SCMI */
 };
 
@@ -108,6 +110,13 @@ struct hakios_board {
 	/* the display controller (soc: display { }) */
 	struct {
 		uint32_t intf;                  /* the interface the panel hangs on (INTF_*): its timing and counters */
+		/* the source pipe the firmware left scanning out its framebuffer (an SSPP: its SRC0_ADDR is where the frame
+		 * is fetched from), the control path whose flush makes a new address take at the next refresh (CTL_FLUSH, the
+		 * pipe's bit), and the length of the firmware's reservation the framebuffer begins (board: screen
+		 * flip-region): room for frames shown by address. 0: not known, frames are written into the one buffer */
+		uint32_t scanout_pipe, ctl0;
+		uint32_t scanout_flush_bit;
+		uint32_t flip_region;
 	} display;
 
 	/* the panel's light (board: backlight { }; soc: display { }) */
@@ -296,6 +305,12 @@ struct hakios_board {
 		 * (NULL: none, the controller runs its ROM) */
 		const char *firmware, *rampatch, *nvm;
 	} bluetooth;
+
+	/* a WCN6750's Bluetooth wired as redwood's (board: bt-wcn6750 { }, feature "bluetooth-wcn6750"): its UART's serial
+	 * engine and that engine's QUP wrapper */
+	struct {
+		uint32_t serial_engine, wrapper;
+	} bt_wcn6750;
 
 	/* the speaker's two amplifiers (board: speaker { }): the I2C bus they share and what tells them apart */
 	struct {

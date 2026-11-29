@@ -128,6 +128,7 @@ watch_main_loop(void)
 
 extern const void *_dyld_get_shared_cache_range(size_t *length);
 
+#include "coremotion_fix.h"
 #define CACHE_BASE 0x180000000UL                /* where the cache was built to be, before the slide */
 
 static uintptr_t slide;
@@ -1224,10 +1225,32 @@ display_link_with(id self, SEL selector, id target, SEL action)
 	return link;
 }
 
+/*
+ * iOS 27 runs SpringBoard's own animations through AnimationKit (InProcessAnimationManager), whose display links it makes
+ * itself (not through +displayLinkWithTarget:selector:, so never marked above) and asks a rate by the animation's speed:
+ * a page of the home screen settling after the finger is lifted asked for 20..120, 30 a second, and went at exactly 30
+ * (frames 33.3 ms apart, the window server's work 3 ms of them, 27.11: animA). That is ProMotion's power saving --
+ * UIKit's C2LowRefreshRateEnabled -- on a panel that refreshes at 120 whatever is drawn, and the phone it passes for
+ * has a 60 Hz panel and no lower rates at all. So a display link AnimationKit sets a rate on is marked as UIKit's in-process
+ * one is, and runs at the panel's rate (dl_max=1, the default).
+ */
+static void
+mark_animationkit_link(id link, const void *caller_address)
+{
+	Dl_info info;
+
+	if (dl_max && link != NULL && !full_rate(link) && dladdr(caller_address, &info) != 0 && info.dli_fname != NULL &&
+	    strstr(info.dli_fname, "/AnimationKit.framework/") != NULL) {
+		objc_setAssociatedObject(link, &dl_full, (id)kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);
+	}
+}
+
 static void
 set_fps(id self, SEL selector, long fps)
 {
 	char who[256];
+
+	mark_animationkit_link(self, __builtin_return_address(0));
 
 	if (dl_say && dl_said++ < DL_SAY_MAX) {
 		say("hakios: display link %p asked for %ld a second%s by %s\n", (void *)self, fps, full_rate(self) ? " (dropped)" : "",
@@ -1240,6 +1263,8 @@ static void
 set_range(id self, SEL selector, frame_rate_range range)
 {
 	char who[256];
+
+	mark_animationkit_link(self, __builtin_return_address(0));
 
 	if (dl_say && dl_said++ < DL_SAY_MAX) {
 		say("hakios: display link %p asked for %.0f..%.0f, %.0f a second%s by %s\n", (void *)self, range.minimum,
@@ -1368,6 +1393,257 @@ display_link_rates(void)
 	    dl_max ? "; " DL_FULL_FOR "'s at the panel's rate (dl_max=1)" : "");
 }
 
+/*
+ * UIKit's focus system in SpringBoard: its updates do nothing. With a hardware keyboard connected -- a Bluetooth
+ * game pad in its keyboard mode is one -- UIKit moves focus with the keys, and while the home screen's pages scroll it
+ * looks for the item to focus over and over (-[UIFocusSystem _updateFocusUpdateThrottle], updateFocusIfNeeded:
+ * -[UIFocusUpdateContext nextFocusedItem], the deepest preferred focusable item searched through every icon): 48 % of
+ * the main thread's samples in its turns of 30 ms and more, frames of 25 to 60 ms as a page swipe begins and ends, and
+ * 0.6 to 1.1 s more of SpringBoard's processor time in ten swipes than with the pad off (28.11, waitstack=sbfull).
+ * The keys still work in SpringBoard and in the applications, whose focus is their own; what is lost is moving
+ * between the home screen's icons with the arrow keys. Boot-arg sb_focus=1: as it was.
+ */
+static void
+focus_update_nothing(__unused id self, __unused SEL selector)
+{
+}
+
+static void
+focus_updates_off(void)
+{
+	char arguments[1024] = "";
+	size_t size = sizeof(arguments) - 1;
+	Class focus = objc_getClass("UIFocusSystem");
+	static const char *const selectors[] = { "updateFocusIfNeeded", "_updateFocusUpdateThrottle" };
+	unsigned done = 0;
+
+	if (focus == NULL || (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0 && boot_arg(arguments, "sb_focus=1"))) {
+		return;
+	}
+	for (unsigned i = 0; i < sizeof(selectors) / sizeof(selectors[0]); i++) {
+		Method m = class_getInstanceMethod(focus, sel_registerName(selectors[i]));
+
+		if (m != NULL) {
+			method_setImplementation(m, (IMP)focus_update_nothing);
+			done++;
+		}
+	}
+	say("hakios: SpringBoard's focus system updates nothing (%u of 2 methods; sb_focus=1: as it was)\n", done);
+}
+
+/*
+ * The home screen's pages without the work of a swipe's start and end. SpringBoardHome keeps icon views for the grid
+ * cells in view and a few "prefetched" past them (-[SBIconListView setCellVisibility:visibleGridCellIndexes:
+ * prefetchedGridCellIndexes:]): a page's icon views go back to a pool as it scrolls away and are made anew as it
+ * comes back -- 20 to 40 ms each here, an icon's gesture recognizers, label, image and, for a widget, its controller
+ * and scene -- in the update cycle's idle time while the page moves (-[SBFolderView _updateCycleIdleUntil:] ->
+ * _prefetchNextIconIfPossible:) or as the cells come into view; and every icon's content visibility goes "visible
+ * (transitioning)" as a swipe begins and back as it settles, and a page's out of view "hidden", each change taking a
+ * widget through its appearance and its scene's settings (-[SBHWidgetStackViewController viewIsAppearing:],
+ * -[CHUISWidgetHostViewController setPresentationMode:], setAnimationsPaused:, -[FBScene updateSettings...]). On the
+ * phone that was a turn of 35 to 60 ms of the main thread as the pan began and frames of 25 to 60 ms through and after
+ * the swipe (28.11, waitstack=sbfull waitstack_ms=6). So, for the home screen (root folder) pages:
+ *   - every cell counted prefetched: icon views made once and kept;
+ *   - while the folder itself is visible, a page and its icons scrolled out of view stay "visible", and no icon goes
+ *     "visible (transitioning)" (an application in front still hides them, through the folder's own visibility);
+ *   - no idle-time prefetching, which has nothing left to make.
+ * Ten swipes there and back: frames over 20 ms 33-35 (930-993 ms in them) -> 15 (465 ms), the way back with none.
+ * (Tried and left: keeping the neighbouring pages in view, -additionalPartialPagesToKeepVisible 1, which made the Today
+ * view's widgets anew at each return to the first page, 400 ms; prefetching while settled, which moved the work to
+ * the swipe's end; every cell counted in view, which kept the clock and widgets of the page out of view drawing.)
+ * Boot-arg sb_pages=0: as it was.
+ */
+typedef struct { unsigned long location, length; } index_range;
+static Class root_folder_view, icon_view_class;
+static id every_cell;
+static SEL icon_location;
+static void (*original_set_cell_visibility)(id, SEL, long, id, id);
+static void (*original_idle_until)(id, SEL, uint64_t);
+static void (*original_update_visible_cells)(id, SEL, BOOL, long, id);
+static void (*original_set_icon_visibility)(id, SEL, long);
+static void (*original_set_list_visibility)(id, SEL, long);
+static long updating_cells_visibility = -1;     /* (the folder's own visibility, inside the class method below; main thread) */
+
+static bool
+is_root_folder_view(id self)
+{
+	for (Class c = object_getClass(self); c != NULL && root_folder_view != NULL; c = class_getSuperclass(c)) {
+		if (c == root_folder_view) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void
+set_cell_visibility(id self, SEL selector, long cells, id visible, id prefetched)
+{
+	id location = ((id (*)(id, SEL))objc_msgSend)(self, icon_location);
+
+	if (location != nil && CFGetTypeID((CFTypeRef)location) == CFStringGetTypeID() &&
+	    CFEqual((CFStringRef)location, CFSTR("SBIconLocationRoot"))) {
+		prefetched = every_cell;
+	}
+	original_set_cell_visibility(self, selector, cells, visible, prefetched);
+}
+
+static void
+idle_until(id self, SEL selector, uint64_t deadline)
+{
+	if (is_root_folder_view(self)) {
+		return;
+	}
+	original_idle_until(self, selector, deadline);
+}
+
+static void
+update_visible_cells(id self, SEL selector, BOOL prefetch, long visibility, id context)
+{
+	long saved = updating_cells_visibility;
+
+	updating_cells_visibility = visibility;
+	original_update_visible_cells(self, selector, prefetch, visibility, context);
+	updating_cells_visibility = saved;
+}
+
+/* (-[SBIconListView updateIconViewVisibility] too, which hides the icons of a page that left view as the swipe
+ * settles, under the page's own visibility: while that is "visible", so are they) */
+static void (*original_update_icon_view_visibility)(id, SEL);
+static SEL content_visibility;
+
+static void
+update_icon_view_visibility(id self, SEL selector)
+{
+	long saved = updating_cells_visibility;
+
+	updating_cells_visibility = ((long (*)(id, SEL))objc_msgSend)(self, content_visibility);
+	original_update_icon_view_visibility(self, selector);
+	updating_cells_visibility = saved;
+}
+
+/* (SBHContentVisibility: 0 visible, 1 obscured, 2 hidden, 3 visible while transitioning) */
+static void
+set_list_visibility(id self, SEL selector, long visibility)
+{
+	if (updating_cells_visibility == 0 && (visibility == 1 || visibility == 2)) {
+		visibility = 0;
+	}
+	original_set_list_visibility(self, selector, visibility);
+}
+
+static void
+set_icon_visibility(id self, SEL selector, long visibility)
+{
+	if ((updating_cells_visibility == 0 && (visibility == 1 || visibility == 2)) ||
+	    (visibility == 3 && object_getClass(self) == icon_view_class)) {
+		visibility = 0;
+	}
+	original_set_icon_visibility(self, selector, visibility);
+}
+
+/*
+ * (and a widget's icon on a page out of view not taken for obscured by its being paused: -[SBIconView
+ * effectiveContentVisibility] is its content visibility, one step less while -isPaused, which an icon out of view is --
+ * and the widget's controller disappeared as its page left view and appeared again as it came back, at the start of
+ * the swipe back: -[SBIconView updateContentVisibilityOnCurrentImageView] -> +updateAppearStateForViewController:
+ * forContentVisibility: -> -[SBHWidgetStackViewController viewIsAppearing:]. An icon without such a controller -- the
+ * clock's, any application's -- is left paused as it was, its animations stopped out of view.)
+ */
+static long (*original_effective_visibility)(id, SEL);
+static SEL custom_controller;
+
+static long
+effective_visibility(id self, SEL selector)
+{
+	long visibility = original_effective_visibility(self, selector);
+
+	if (visibility == 1 && object_getClass(self) == icon_view_class &&
+	    ((id (*)(id, SEL))objc_msgSend)(self, custom_controller) != nil &&
+	    ((long (*)(id, SEL))objc_msgSend)(self, sel_registerName("contentVisibility")) == 0) {
+		visibility = 0;
+	}
+	return visibility;
+}
+
+/*
+ * (and the App Library, the page after the last, left warm: arriving at the last page asks it to prewarm its content
+ * and leaving asks it not to -- -[SBRootFolderView setShouldPrewarmContent:ofNonIconPageAtIndex:] ->
+ * -[SBHLibraryViewController setShouldPrewarmContent:] -> updateIconVisibility over every pod's icons, a turn of 21 to
+ * 38 ms as a swipe to the last page settled, each time (28.11). Once warm, it stays so.)
+ */
+static void (*original_library_prewarm)(id, SEL, BOOL);
+static bool library_warm;
+
+static void
+library_prewarm(id self, SEL selector, BOOL warm)
+{
+	if (!warm && library_warm) {
+		return;
+	}
+	library_warm = library_warm || warm;
+	original_library_prewarm(self, selector, warm);
+}
+
+static void
+home_screen_pages(void)
+{
+	char arguments[1024] = "";
+	size_t size = sizeof(arguments) - 1;
+	Class folder = objc_getClass("SBFolderView"), list = objc_getClass("SBIconListView"), index_set = objc_getClass("NSIndexSet");
+	Method cells = list ? class_getInstanceMethod(list, sel_registerName("setCellVisibility:visibleGridCellIndexes:prefetchedGridCellIndexes:")) : NULL;
+	Method idle = folder ? class_getInstanceMethod(folder, sel_registerName("_updateCycleIdleUntil:")) : NULL;
+	Method update = folder ? class_getClassMethod(folder,
+	    sel_registerName("updateVisibleCellsPrefetchingNextIconIfPossible:defaultContentVisibility:prefetchingContext:")) : NULL;
+	Method list_visibility = list ? class_getInstanceMethod(list, sel_registerName("setContentVisibility:")) : NULL;
+	Method icon_visibility;
+
+	root_folder_view = objc_getClass("SBRootFolderView");
+	icon_view_class = objc_getClass("SBIconView");
+	icon_location = sel_registerName("iconLocation");
+	icon_visibility = icon_view_class ? class_getInstanceMethod(icon_view_class, sel_registerName("setContentVisibility:")) : NULL;
+	if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0 && boot_arg(arguments, "sb_pages=0")) {
+		say("hakios: the home screen's pages: as they were (sb_pages=0)\n");
+		return;
+	}
+	if (cells == NULL || idle == NULL || update == NULL || list_visibility == NULL || icon_visibility == NULL || index_set == NULL ||
+	    root_folder_view == NULL || !class_respondsToSelector(list, icon_location)) {
+		say("hakios: the home screen's pages: as they were (methods not found)\n");
+		return;
+	}
+	every_cell = ((id (*)(Class, SEL, index_range))objc_msgSend)(index_set, sel_registerName("indexSetWithIndexesInRange:"),
+	    (index_range){ 0, 64 });
+	CFRetain((CFTypeRef)every_cell);
+	original_set_cell_visibility = (void (*)(id, SEL, long, id, id))method_setImplementation(cells, (IMP)set_cell_visibility);
+	original_idle_until = (void (*)(id, SEL, uint64_t))method_setImplementation(idle, (IMP)idle_until);
+	original_update_visible_cells = (void (*)(id, SEL, BOOL, long, id))method_setImplementation(update, (IMP)update_visible_cells);
+	original_set_list_visibility = (void (*)(id, SEL, long))method_setImplementation(list_visibility, (IMP)set_list_visibility);
+	original_set_icon_visibility = (void (*)(id, SEL, long))method_setImplementation(icon_visibility, (IMP)set_icon_visibility);
+	{
+		Method m = class_getInstanceMethod(objc_getClass("SBHLibraryViewController"), sel_registerName("setShouldPrewarmContent:"));
+
+		if (m != NULL) {
+			original_library_prewarm = (void (*)(id, SEL, BOOL))method_setImplementation(m, (IMP)library_prewarm);
+		}
+	}
+	content_visibility = sel_registerName("contentVisibility");
+	{
+		Method m = class_getInstanceMethod(list, sel_registerName("updateIconViewVisibility"));
+
+		if (m != NULL && class_respondsToSelector(list, content_visibility)) {
+			original_update_icon_view_visibility = (void (*)(id, SEL))method_setImplementation(m, (IMP)update_icon_view_visibility);
+		}
+	}
+	custom_controller = sel_registerName("customIconImageViewController");
+	{
+		Method effective = class_getInstanceMethod(icon_view_class, sel_registerName("effectiveContentVisibility"));
+
+		if (effective != NULL && class_respondsToSelector(icon_view_class, custom_controller)) {
+			original_effective_visibility = (long (*)(id, SEL))method_setImplementation(effective, (IMP)effective_visibility);
+		}
+	}
+	say("hakios: the home screen keeps its pages' icons and their visibility through swipes (sb_pages=0: as it was)\n");
+}
+
 __attribute__((constructor))
 static void
 hakios_springboard_init(void)
@@ -1405,6 +1681,8 @@ hakios_springboard_init(void)
 	load_tweaks();
 	/* (the rates SpringBoard's display links and animations ask the window server for: dl_max, anim_max) */
 	display_link_rates();
+	focus_updates_off();
+	home_screen_pages();
 	/*
 	 * Everything the Metal driver says, it says with printf, and SpringBoard's standard output
 	 * goes nowhere -- so inside this process every refusal our driver prints has been invisible.
@@ -1425,6 +1703,7 @@ hakios_springboard_init(void)
 	 */
 	setvbuf(stdout, NULL, _IONBF, 0);
 	slide = (uintptr_t)_dyld_get_shared_cache_range(&length) - CACHE_BASE;
+	coremotion_orientation_fix(slide, say);
 	activation = replace_method("SBLockdownManager", "_setupActivationState", 0x1c4bc8dfcUL, (IMP)setup_activation_state,
 	    NULL);
 	_dyld_register_func_for_add_image(image_added);         /* Siri's orb, whose framework comes late */

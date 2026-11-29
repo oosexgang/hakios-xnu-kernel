@@ -35,6 +35,9 @@
 #include "lx.h"
 #include "lx_wpa.h"
 
+/* the noise floor ath11k measures every signal against (ATH11K_DEFAULT_NOISE_FLOOR): it reports a signal as an SNR above it */
+#define LX_NOISE_FLOOR  (-95)
+
 int linuxkpi_debug_80211;			/* (which of the headers' own remarks are printed: none) */
 
 #define HEARD_MOST	128
@@ -130,7 +133,12 @@ struct lx_radio {
 	volatile bool joined;			/* keys set: frames pass */
 	volatile bool joining;
 	int reached;				/* how far the access point has come as the driver's station (IEEE80211_STA_...) */
-	int8_t signal;				/* dBm, of the last beacon of the network joined */
+	int8_t signal;				/* dBm: of the network joined, its last beacon or (quality) the driver's average */
+	/* what the driver last said of the network joined (boundary_quality): its rate, how it is sent */
+	uint32_t tx_kbps;
+	uint8_t tx_mcs, tx_nss, tx_kind;
+	uint16_t tx_mhz;
+	unsigned quality_asked, quality_signals;
 	int last_error;
 	unsigned sent, sent_lost, received, received_group, eapol, rekeys;
 	/*
@@ -2319,6 +2327,10 @@ boundary_state(struct hakios_sta_state *state)
 	struct lx_radio *radio = the_radio;
 
 	bzero(state, sizeof(*state));
+	if (radio != NULL && radio->regd != NULL) {
+		state->country[0] = (char)radio->regd->alpha2[0];
+		state->country[1] = (char)radio->regd->alpha2[1];
+	}
 	if (radio == NULL || radio->vif == NULL) {
 		return;
 	}
@@ -2333,12 +2345,106 @@ boundary_state(struct hakios_sta_state *state)
 		state->bss.frequency = radio->channel != NULL && radio->channel->def.chan != NULL ?
 		    radio->channel->def.chan->center_freq : radio->target.frequency;
 		state->bss.rssi = radio->joined ? radio->signal : radio->target.signal;
+		state->noise = LX_NOISE_FLOOR;
+		state->tx_kbps = radio->tx_kbps;
+		state->tx_mcs = radio->tx_mcs;
+		state->tx_nss = radio->tx_nss;
+		state->tx_kind = radio->tx_kind;
+		state->tx_mhz = radio->tx_mhz;
 		state->bss.beacon_interval = radio->target.interval;
 		state->bss.capability = radio->target.capability;
 		state->bss.elements_length = (uint16_t)radio->target.elements_length;
 		memcpy(state->bss.elements, radio->target.elements, radio->target.elements_length);
 	}
 	lx_os_unlock();
+}
+
+/*
+ * HOW THE NETWORK JOINED IS HEARD NOW. The signal of the join was the one ever said: the radio's firmware keeps the
+ * access point's beacons to itself once it is joined (beacon filtering), and the driver marks the data frames it hands up
+ * RX_FLAG_NO_SIGNAL_VAL -- so radio->signal stood at the join's value for as long as the network was kept. mac80211 asks
+ * the driver instead, as `iw station dump` does: sta_statistics(), whose signal is the average over the frames the
+ * firmware received (rssi_comb), or the beacons' if none (WMI_REQUEST_VDEV_STAT), and whose tx rate is the last one used.
+ * The noise floor is the driver's own assumption (LX_NOISE_FLOOR).
+ */
+
+/* a rate in kbit/s from what mac80211 says of it (802.11n/ac/ax at 20 MHz, one stream, the long guard interval) */
+static uint32_t
+rate_kbps(const struct rate_info *rate, uint8_t *kind, uint16_t *mhz)
+{
+	static const uint16_t ht[10] = { 6500, 13000, 19500, 26000, 39000, 52000, 58500, 65000, 78000, 86700 };
+	static const uint16_t he[12] = { 8600, 17200, 25800, 34400, 51600, 68800, 77400, 86000, 103200, 114700, 129000, 143400 };
+	uint32_t base, factor100;
+	unsigned nss = rate->nss != 0 ? rate->nss : 1;
+
+	switch (rate->bw) {
+	case RATE_INFO_BW_40: *mhz = 40; factor100 = 208; break;
+	case RATE_INFO_BW_80: *mhz = 80; factor100 = 450; break;
+	case RATE_INFO_BW_160: *mhz = 160; factor100 = 900; break;
+	default: *mhz = 20; factor100 = 100; break;
+	}
+	if (rate->flags & RATE_INFO_FLAGS_HE_MCS) {
+		*kind = HAKIOS_STA_RATE_HE;
+		base = rate->mcs < 12 ? he[rate->mcs] : he[11];
+	} else if (rate->flags & (RATE_INFO_FLAGS_VHT_MCS | RATE_INFO_FLAGS_MCS)) {
+		unsigned mcs = rate->flags & RATE_INFO_FLAGS_MCS ? rate->mcs % 8 : rate->mcs;
+
+		*kind = rate->flags & RATE_INFO_FLAGS_MCS ? HAKIOS_STA_RATE_HT : HAKIOS_STA_RATE_VHT;
+		if (rate->flags & RATE_INFO_FLAGS_MCS) {
+			nss = rate->mcs / 8 + 1;
+		}
+		base = mcs < 10 ? ht[mcs] : ht[9];
+		if (rate->flags & RATE_INFO_FLAGS_SHORT_GI) {
+			base = base * 10 / 9;
+		}
+	} else {
+		*kind = HAKIOS_STA_RATE_LEGACY;
+		*mhz = 20;
+		return (uint32_t)rate->legacy * 100;    /* (units of 100 kbit/s) */
+	}
+	return base * factor100 / 100 * nss;
+}
+
+static bool
+boundary_quality(void)
+{
+	struct lx_radio *radio = the_radio;
+	struct station_info *info;
+	bool changed = false;
+
+	if (radio == NULL || !radio->joined || radio->sta == NULL || radio->ops->sta_statistics == NULL ||
+	    (info = kzalloc(sizeof(*info), GFP_KERNEL)) == NULL) {
+		return (false);
+	}
+	radio->ops->sta_statistics(&radio->hw, radio->vif, radio->sta, info);
+	radio->quality_asked++;
+	lx_os_lock();
+	if (info->filled & BIT_ULL(NL80211_STA_INFO_SIGNAL) && info->signal < 0 && info->signal > -120) {
+		radio->quality_signals++;
+		changed |= radio->signal != info->signal;
+		radio->signal = info->signal;
+	}
+	if (info->filled & BIT_ULL(NL80211_STA_INFO_TX_BITRATE)) {
+		uint8_t kind;
+		uint16_t mhz;
+		uint32_t kbps = rate_kbps(&info->txrate, &kind, &mhz);
+
+		changed |= kbps != radio->tx_kbps;
+		radio->tx_kbps = kbps;
+		radio->tx_kind = kind;
+		radio->tx_mhz = mhz;
+		radio->tx_mcs = kind == HAKIOS_STA_RATE_LEGACY ? 0 : info->txrate.mcs;
+		radio->tx_nss = kind == HAKIOS_STA_RATE_LEGACY ? 0 : info->txrate.nss;
+	}
+	lx_os_unlock();
+	if (radio->quality_asked <= 3 || (radio->quality_asked % 150) == 0) {
+		lx_tell("lx: the network joined, asked of the driver (%u times, a signal %u of them): %d dBm, sent at %u kbit/s "
+		    "(%s MCS %u, %u streams, %u MHz)\n", radio->quality_asked, radio->quality_signals, radio->signal, radio->tx_kbps,
+		    radio->tx_kind == HAKIOS_STA_RATE_HE ? "HE" : radio->tx_kind == HAKIOS_STA_RATE_VHT ? "VHT" :
+		    radio->tx_kind == HAKIOS_STA_RATE_HT ? "HT" : "legacy", radio->tx_mcs, radio->tx_nss, radio->tx_mhz);
+	}
+	kfree(info);
+	return (changed);
 }
 
 static unsigned
@@ -2369,6 +2475,7 @@ static struct hakios_sta_ops boundary = {
 	.leave = boundary_leave,
 	.state = boundary_state,
 	.channels = boundary_channels,
+	.quality = boundary_quality,
 };
 
 /*

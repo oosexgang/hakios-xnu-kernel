@@ -174,7 +174,8 @@ units_past_the_eighth(void)
 	}
 }
 
-/* what the slots are given goes through ufshc_permitted(): a read to unit 0 passes, a write is counted and said */
+/* what the slots are given goes through ufshc_permitted(): a read to unit 0 passes, a write is counted and said (with
+ * no write window set: ufs_write=1 sets one, the data volume's) */
 static void
 permitted_or_said(void)
 {
@@ -187,7 +188,7 @@ permitted_or_said(void)
 	CHECK(!ufshc_permitted(upiu, UTRD_CT_UFS | UTRD_DD_OUT) && hc_refused == 1, "a write does not, and is counted: %llu",
 	    (unsigned long long)hc_refused);
 	for (unsigned i = 0; i < KEPT_LINES; i++) {
-		said |= strstr(hc_kept[i], "ufs: native: REFUSED (data from host to device)") != NULL;
+		said |= strstr(hc_kept[i], "ufs: native: REFUSED (data from host to device; as a write: no window to write into)") != NULL;
 	}
 	CHECK(said, "and said, with why");
 }

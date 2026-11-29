@@ -132,6 +132,7 @@ public:
 	IOBufferMemoryDescriptor *      snapshot;
 	uint32_t                        snapshotSeed;
 	uint32_t                        drawn;          /* the GPU's last submission that names the pixels (0: none; BoardGPU.cpp) */
+	uint32_t                        cpuSynced;      /* ...the one a lock last waited for and took out of the processor's cache */
 	/*
 	 * The display's driver is copying the pixels to the panel (MiniIOMobileFramebuffer show()): a submission that has the
 	 * GPU draw into them waits until it is done (BoardGPU.cpp submit). The window server draws its next frame into the
@@ -144,6 +145,9 @@ public:
 	struct minisurf_plane           planes[MINISURF_MAX_PLANES];
 	OSDictionary *                  values;
 	uint32_t                        useCount[2];
+	/* the physical address of `memory` when it is one piece below 4 GB, for the display controller to fetch the pixels
+	 * from itself (MiniIOSurfaceSetScanout); 0 otherwise */
+	uint64_t                        scanoutPhys;
 	uint32_t                        purgeable;
 	/*
 	 * Of `holders`, those of other parts of the kernel (MiniIOSurfaceCopy(): a swap the display has yet to show, a GPU
@@ -208,12 +212,24 @@ void            MiniIOSurfaceCost(uint32_t * made, uint64_t * making, uint32_t *
  * Only counted: nothing is taken from them (see the comment above it in MiniIOSurface.cpp).
  */
 extern "C" void MiniIOSurfaceVolatile(uint32_t * idle, uint64_t * idleBytes, uint32_t * marked, uint64_t * markedBytes);
+/* the surfaces there are, the bytes in them, and the memory kept for the next (BoardGPU.cpp: sysctl kern.hakios.gpu_memory) */
+void            MiniIOSurfaceReport(uint64_t * count, uint64_t * bytes, uint64_t * kept);
+/* locks that waited for the GPU's drawing (IOSurfaceLock without kIOSurfaceLockAvoidSync): taken out of the cache, waited, us */
+void            MiniIOSurfaceLockReport(uint64_t * syncs, uint64_t * waits, uint64_t * waitedUs);
 /* Clear the memory that is kept of surfaces that are gone, for the next ones: when the caller has a moment. */
 void            MiniIOSurfaceClearKept(void);
 /* Wait, for so many milliseconds at most, until the GPU is done with a surface's pixels (BoardGPU.cpp). */
 bool            MiniIOSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds);
 MiniIOSurface * MiniIOSurfaceCreateSimple(uint32_t width, uint32_t height, uint32_t pixelFormat);
 void            MiniIOSurfaceDrop(MiniIOSurface * surface);
+/*
+ * The display's size (the framebuffer driver's): the window server's surfaces of that size and BGRA are made of memory
+ * in one piece below 4 GB, which the display controller can show directly, scaled to the panel (MiniIOMobileFramebuffer:
+ * scanout) -- no copy of the frame by the processor. 0 x 0: none such.
+ */
+unsigned        MiniIOSurfaceSetScanout(uint32_t width, uint32_t height);
+/* where the display controller fetches SURFACE's first pixel from, or 0 when it cannot (not such a surface) */
+uint64_t        MiniIOSurfaceScanoutAddress(MiniIOSurface * surface);
 /* A Mach send right for the surface in the task (what IOSurfaceCreateMachPort gives); 0 on failure. */
 mach_port_name_t MiniIOSurfaceMakeSendRight(task_t task, MiniIOSurface * surface);
 

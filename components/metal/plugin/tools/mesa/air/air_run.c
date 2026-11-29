@@ -1460,9 +1460,37 @@ dispatch_kernel(struct pipe_screen *screen, const struct air_shader_info *info,
       pipe->set_sampler_views(pipe, PIPE_SHADER_COMPUTE, 0, num_tex, 0, false, views);
    }
 
+   /* The [[threadgroup(n)]] arguments, as the plug-in lays them out
+    * (hakios_metal_cb_set_threadgroup_length_at): end to end past the static
+    * arrays in index order, each 16-aligned, AIR_RUN_TG_LENGTH bytes each
+    * (256 when unset), the second and later's bases in the constant buffer the
+    * front end reads them from. */
+   unsigned shared_bytes = cs->info.shared_size;
+   if (info->has_threadgroup_arg) {
+      const char *tl = getenv("AIR_RUN_TG_LENGTH");
+      unsigned length = tl ? (unsigned)strtoul(tl, NULL, 0) : 256;
+      unsigned n = MAX2(info->num_threadgroup_args, 1), at = info->threadgroup_arg_base;
+      uint32_t bases[8] = { 0 };
+      for (unsigned i = 0; i < n && i < 8; i++) {
+         if (i)
+            bases[i - 1] = at;
+         at += ALIGN_POT(length, 16);
+      }
+      shared_bytes = at;
+      printf("air_run: %u threadgroup argument%s of %u bytes from byte %u: %u bytes of threadgroup "
+             "memory\n", n, n == 1 ? "" : "s", length, info->threadgroup_arg_base, shared_bytes);
+      if (info->threadgroup_bases_ubo) {
+         struct pipe_resource *b = pipe_buffer_create(screen, PIPE_BIND_CONSTANT_BUFFER,
+                                                      PIPE_USAGE_DEFAULT, sizeof(bases));
+         pipe_buffer_write(pipe, b, 0, sizeof(bases), bases);
+         pipe->set_constant_buffer(pipe, PIPE_SHADER_COMPUTE, info->threadgroup_bases_ubo - 1, false,
+                                   &(struct pipe_constant_buffer){
+                                      .buffer = b, .buffer_size = sizeof(bases) });
+      }
+   }
    void *cso = pipe->create_compute_state(pipe, &(struct pipe_compute_state){
       .ir_type = PIPE_SHADER_IR_NIR, .prog = cs,
-      .static_shared_mem = cs->info.shared_size });
+      .static_shared_mem = shared_bytes });
    if (!cso) {
       fprintf(stderr, "air_run: the driver would not make a compute state of it\n");
       return 1;
@@ -1619,8 +1647,47 @@ dispatch_kernel(struct pipe_screen *screen, const struct air_shader_info *info,
 static struct {
    unsigned index;
    uint64_t bits;
+   uint64_t more[3];   /* a vector wider than 64 bits: --fc INDEX=0xWORD:0xWORD... */
 } fc_set[64];
 static unsigned num_fc_set;
+
+/* --stage-in "LOC:FORMAT:OFFSET:BUFFER,...;BUFFER:STRIDE:STEP:RATE,...": a kernel's
+ * stageInputDescriptor, Metal's numbers (air_stage_in) */
+static struct air_stage_in stage_in;
+static bool have_stage_in;
+
+static bool
+parse_stage_in(const char *arg)
+{
+   const char *semi = strchr(arg, ';');
+   if (!semi)
+      return false;
+   memset(&stage_in, 0, sizeof(stage_in));
+   const char *p = arg;
+   while (p < semi && stage_in.num_attributes < 31) {
+      struct air_stage_in_attribute *a = &stage_in.attributes[stage_in.num_attributes];
+      if (sscanf(p, "%u:%u:%u:%u", &a->location, &a->format, &a->offset, &a->buffer_index) != 4)
+         return false;
+      stage_in.num_attributes++;
+      const char *comma = strchr(p, ',');
+      if (!comma || comma > semi)
+         break;
+      p = comma + 1;
+   }
+   p = semi + 1;
+   while (*p && stage_in.num_layouts < 31) {
+      struct air_stage_in_layout *l = &stage_in.layouts[stage_in.num_layouts];
+      if (sscanf(p, "%u:%u:%u:%u", &l->buffer_index, &l->stride, &l->step_function, &l->step_rate) != 4)
+         return false;
+      stage_in.num_layouts++;
+      const char *comma = strchr(p, ',');
+      if (!comma)
+         break;
+      p = comma + 1;
+   }
+   have_stage_in = true;
+   return true;
+}
 
 static bool
 apply_fc_values(struct air_constant_value *fc, unsigned num_fc)
@@ -1630,6 +1697,7 @@ apply_fc_values(struct air_constant_value *fc, unsigned num_fc)
       for (j = 0; j < num_fc; j++) {
          if (fc[j].index == fc_set[i].index) {
             fc[j].bits = fc_set[i].bits;
+            memcpy(fc[j].more, fc_set[i].more, sizeof(fc[j].more));
             fc[j].supplied = true;
             printf("air_run: function constant %u = 0x%llx\n", fc_set[i].index,
                    (unsigned long long)fc_set[i].bits);
@@ -1777,6 +1845,13 @@ main(int argc, char **argv)
          block[0] = x, block[1] = y, block[2] = z;
          argv += 2;
          argc -= 2;
+      } else if (!strcmp(argv[1], "--stage-in") && argc > 2) {
+         if (!parse_stage_in(argv[2])) {
+            fprintf(stderr, "air_run: --stage-in wants \"LOC:FORMAT:OFFSET:BUFFER,...;BUFFER:STRIDE:STEP:RATE,...\"\n");
+            return 2;
+         }
+         argv += 2;
+         argc -= 2;
       } else if (!strcmp(argv[1], "--fc") && argc > 2) {
          unsigned idx = 0;
          uint64_t val = 0;
@@ -1793,6 +1868,13 @@ main(int argc, char **argv)
          }
          fc_set[num_fc_set].index = idx;
          fc_set[num_fc_set].bits = val;
+         memset(fc_set[num_fc_set].more, 0, sizeof(fc_set[num_fc_set].more));
+         /* the words past the first, colon-separated, for a vector wider than 64 bits */
+         const char *rest = strchr(argv[2], ':');
+         for (unsigned w = 0; rest && w < 3; w++) {
+            fc_set[num_fc_set].more[w] = strtoull(rest + 1, NULL, 0);
+            rest = strchr(rest + 1, ':');
+         }
          num_fc_set++;
          argv += 2;
          argc -= 2;
@@ -1947,7 +2029,8 @@ main(int argc, char **argv)
                                             .stitch_functions = stitch_fns,
                                             .num_stitch_functions = num_stitch_fns,
                                             .linked = linked_fns,
-                                            .num_linked = num_linked_fns };
+                                            .num_linked = num_linked_fns,
+                                            .stage_in = have_stage_in ? &stage_in : NULL };
    struct air_shader_info info;
    const char *err;
    nir_shader *fs = air_to_nir(ctx, bitcode, bitcode_size, NULL, &air_options, options,

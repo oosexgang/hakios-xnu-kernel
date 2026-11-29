@@ -142,9 +142,9 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
     if (shared > kMaxSharedBytes) {
         return refuse(why, std::string(k.name) + " with " + n(shared) + " bytes of threadgroup memory: a group has " + n(kMaxSharedBytes) + " on this GPU");
     }
-    if (k.numSamp > 31) {
-        // SP_CS_CONFIG.NSAMP is 5 bits (a6xx.hpp: A6XX_SP_CS_CONFIG_NSAMP__MASK) and field() masks silently: 32 would be written as 0
-        return refuse(why, std::string(k.name) + ": numSamp " + n(k.numSamp) + " does not fit SP_CS_CONFIG.NSAMP's 5 bits (31 at most)");
+    if (k.numSamp > 255) {
+        // SP_CS_CONFIG.NTEX is 8 bits (a6xx.hpp: A6XX_SP_CS_CONFIG_NTEX__MASK) and field() masks silently
+        return refuse(why, std::string(k.name) + ": numSamp " + n(k.numSamp) + " does not fit SP_CS_CONFIG.NTEX's 8 bits (255 at most)");
     }
     // an indexed `constant` load ir3 kept as an ldc reads UBO descriptor n, Metal's [[buffer(n)]]: one per UBO ir3 counts,
     // the bound buffer past its offset and its length in vec4 (fd6_emit_ubos, fd6_const.cc:266-296), each bound and
@@ -154,6 +154,12 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
         return refuse(why, std::string(k.name) + " indexes " + n(k.numUbos) + " constant buffers: Metal's buffer table has 31");
     }
     for (uint32_t u = 0; u < k.numUbos; u++) {
+        if (bindings.threadgroupBasesUbo != 0 && u == bindings.threadgroupBasesUbo - 1) {
+            // the threadgroup bases: pushed into the constants below (the range must be there), no buffer behind them
+            ubos.push_back(0);
+            ubos.push_back(0);
+            continue;
+        }
         if (k.constantDataUbo != 0 && u == k.constantDataUbo - 1) {
             // the constant data (a module's constant table) where the program's words were uploaded (render.cpp's way)
             uint32_t d[2];
@@ -181,7 +187,7 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
         ubos.push_back(d[0]);
         ubos.push_back(d[1]);
     }
-    if (k.numTextureSlots > kMaxTextureSlots || (k.samplerMask >> kMaxTextureSlots) != 0) {
+    if (k.numTextureSlots > kMaxTextureSlots || (uint64_t(k.samplerMask) >> kMaxTextureSlots) != 0) {
         return refuse(why, std::string(k.name) + " names texture or sampler indices past " + n(kMaxTextureSlots - 1) + ": the tables hold " + n(kMaxTextureSlots));
     }
     a6xx_threadsize threadsize = k.doubleThreadsize ? THREAD128 : THREAD64;
@@ -280,7 +286,23 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
             // the image, and ir3 counts images up to the highest index) gets the hole descriptor: one FMT6_32_UINT element
             // over the table's own kTableHoleAt bytes, real memory nothing names (compute.hpp says why not zeros).
             uint32_t i = slot - k.numSsbos;
-            if (i < kMaxTextureSlots && k.textures[i].kind == kTexImage) {
+            if (i < kMaxTextureSlots && k.textures[i].kind == kTexImage && k.textures[i].levelOf != 0) {
+                // one mip level of the texture bound at levelOf - 1, which the kernel reaches at a level it computes
+                // (compute_bloom_down_sample_lod): that level's own rows, or the hole past the last level -- a store
+                // there is dropped and a load reads zero, as at a level the texture does not have
+                const KernelTexture& t = k.textures[i];
+                const uint32_t of = t.levelOf - 1u;
+                const Texture* tex = of < bindings.textures.size() ? bindings.textures[of] : nullptr;
+                if (tex == nullptr) {
+                    return refuse(why, std::string(k.name) + ": no texture bound at index " + n(of) + " (stored through at a run-time mip level)");
+                }
+                if (tex->type() != TextureType::k2D || !tex->isShaped(t) || t.element != tex->info().element || tex->compressed() ||
+                    (t.write && (tex->usage() & kTextureUsageWrite) == 0) || (t.read && (tex->usage() & kTextureUsageRead) == 0)) {
+                    return refuse(why, std::string(k.name) + " stores into or loads from texture " + n(of) +
+                                           " at a run-time mip level: a linear 2D texture of the kernel's element class, with that usage, is what that takes");
+                }
+                d = t.level != 0xff && t.level < tex->levels() ? tex->storageDescriptor(t.level) : bufferIbo(table + kTableHoleAt, 1);
+            } else if (i < kMaxTextureSlots && k.textures[i].kind == kTexImage) {
                 const Texture* tex = nullptr;
                 if (!boundTexture(i, &tex)) {
                     return false;
@@ -370,8 +392,22 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
     // (a source off 16 bytes is loaded direct from a snapshot of the words: render.cpp's PushedRange says why)
     struct Range { uint32_t offsetVec4, units; uint64_t from; std::vector<uint32_t> words; };
     std::vector<Range> ranges;
+    bool basesPushed = false;
     for (uint32_t i = 0; i < k.numUboRanges; i++) {
         const KernelUboRange& r = k.uboRanges[i];
+        if (bindings.threadgroupBasesUbo != 0 && r.block == bindings.threadgroupBasesUbo - 1) {
+            // the threadgroup arguments' bases, as the dispatch laid them out (Bindings::threadgroupBases)
+            if (r.offsetVec4 + r.sizeDwords / 4 > k.constlen) {
+                return refuse(why, std::string(k.name) + ": its threadgroup bases' range runs past its constlen");
+            }
+            Range g{r.offsetVec4, r.sizeDwords / 4, 0, std::vector<uint32_t>(r.sizeDwords, 0u)};
+            for (uint32_t d = 0; d < r.sizeDwords; d++) {
+                if (r.startDword + d < bindings.threadgroupBases.size()) g.words[d] = bindings.threadgroupBases[r.startDword + d];
+            }
+            ranges.push_back(std::move(g));
+            basesPushed = true;
+            continue;
+        }
         if (k.constantDataUbo != 0 && r.block == k.constantDataUbo - 1) {
             // the constant data's range: its words direct, zeros past their end (render.cpp: pushedRanges)
             if (r.offsetVec4 + r.sizeDwords / 4 > k.constlen) {
@@ -426,6 +462,10 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
         }
         ranges.push_back(std::move(g));
     }
+    if (bindings.threadgroupBasesUbo != 0 && !basesPushed) {
+        // read with an ldc instead, it would read the descriptor above, which names nothing: base 0, the first argument's bytes
+        return refuse(why, std::string(k.name) + ": ir3 did not push its threadgroup arguments' bases into its constants");
+    }
 
     // --- nothing is refused from here on: the stream, in computerator's order ---
     if (o.prelude) {
@@ -450,7 +490,18 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
     }
     reg(stream, REG_A6XX_HLSQ_CS_CNTL, hlsqCsCntl(k.constlen));
     {
-        uint32_t v[2] = {spCsConfig(nibo, k.numSamp, k.numSamp), k.instrlen};   // SP_CS_CONFIG, SP_CS_INSTRLEN
+        // NTEX ir3's num_samp, as Gallium writes it; NSAMP the same while it fits its 5 bits, which is every kernel with
+        // 16 textures or fewer. Past them (ir3 counts each image at its Metal index on top of the textures:
+        // vfx_hybrid_composite's 20 textures and images at 17 and 18 come to 39) NSAMP counts what it names, the sampler
+        // states: the highest the kernel samples with, plus one
+        uint32_t nsamp = k.numSamp;
+        if (nsamp > 31) {
+            nsamp = 1;
+            for (uint32_t i = 0; i < 32; i++)
+                if (k.samplerMask >> i & 1) nsamp = i + 1;
+            nsamp = std::min(nsamp, 31u);
+        }
+        uint32_t v[2] = {spCsConfig(nibo, k.numSamp, nsamp), k.instrlen};   // SP_CS_CONFIG, SP_CS_INSTRLEN
         stream.registers(REG_A6XX_SP_CS_CONFIG, v, 2);
     }
     reg(stream, REG_A6XX_SP_CS_CTRL_REG0,
@@ -698,6 +749,10 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
         const Texture* t = bindings.textures[i];
         if (t == nullptr) continue;
         bool writes = i < kMaxTextureSlots && k.textures[i].kind == kTexImage && k.textures[i].write;
+        // (or a mip level of it the kernel stores into through a level slot)
+        for (uint32_t s = 0; s < kMaxTextureSlots && !writes; s++) {
+            writes = k.textures[s].kind == kTexImage && k.textures[s].write && k.textures[s].levelOf == i + 1;
+        }
         use(*t->buffer(), writes);
         keep(t->buffer());
     }

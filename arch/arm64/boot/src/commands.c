@@ -42,9 +42,13 @@ fb_command(char *cmd)
 			} else if (str_eq(var, "screen") && SCREEN.base != 0) {
 				/* width height bytes-per-row */
 				char geom[64];
+				uint64_t v[3] = { SCREEN.width, SCREEN.height, SCREEN.stride };
 
-				format_into(geom, sizeof(geom), "%d %d %d", (uint64_t)SCREEN.width, (uint64_t)SCREEN.height,
-				    (uint64_t)SCREEN.stride);
+				/* (the last "oem screenshot"'s, when there was one: a frame the kernel showed may be of its own size) */
+				if (shot_stride != 0) {
+					v[0] = shot_width, v[1] = shot_height, v[2] = shot_stride;
+				}
+				format_into(geom, sizeof(geom), "%d %d %d", v[0], v[1], v[2]);
 				fb_reply("OKAY", geom);
 			} else {
 				fb_reply("OKAY", "");
@@ -248,10 +252,34 @@ fb_command(char *cmd)
 				fb_reply("FAIL", "no display");
 				return;
 			}
-			staged_data = (const char *)(uintptr_t)SCREEN.base;
-			staged_len = (uint64_t)SCREEN.stride * SCREEN.height;
+			/* (a kernel that shows frames by address says which: a buffer past the firmware's, in its reservation; or, a
+			 * newer one, any frame with its own geometry -- the window server's surface the pipe scans out and stretches) */
+			uint64_t shown = SCREEN.base, width = SCREEN.width, height = SCREEN.height, stride = SCREEN.stride;
+			if (running_live != NULL && running_live->magic2 == KERNEL_LIVE_MAGIC2 && running_live->magic3 == KERNEL_LIVE_MAGIC3) {
+				const volatile struct kernel_live *live = running_live;
+				uint64_t at = 0, geometry = 0;
+				int steady = 0;
+				for (int tries = 0; tries < 1000 && !steady; tries++) {
+					uint64_t seq = live->magic4 == KERNEL_LIVE_MAGIC4 ? live->screen_seq : 0;
+					__asm__ volatile ("dmb ish" : : : "memory");
+					at = live->screen;
+					geometry = live->magic4 == KERNEL_LIVE_MAGIC4 ? live->screen_geometry : 0;
+					__asm__ volatile ("dmb ish" : : : "memory");
+					steady = (seq & 1) == 0 && (live->magic4 != KERNEL_LIVE_MAGIC4 || live->screen_seq == seq);
+				}
+				uint64_t gw = geometry & 0xffff, gh = (geometry >> 16) & 0xffff, gs = geometry >> 32;
+				if (steady && geometry != 0 && at >= 0x80000000ULL && gw != 0 && gh != 0 && gw <= 8192 && gh <= 8192 && gs >= 4 * gw &&
+				    gs <= 65536) {
+					shown = at, width = gw, height = gh, stride = gs;
+				} else if (steady && at > SCREEN.base && at < SCREEN.base + 0x4000000ULL) {
+					shown = at;
+				}
+			}
+			shot_width = width, shot_height = height, shot_stride = stride;
+			staged_data = (const char *)(uintptr_t)shown;
+			staged_len = stride * height;
 			/* what the kernel drew went to memory, past our cache: drop the lines we still hold of it */
-			for (uint64_t at = SCREEN.base & ~63ULL; at < SCREEN.base + staged_len; at += 64) {
+			for (uint64_t at = shown & ~63ULL; at < shown + staged_len; at += 64) {
 				__asm__ volatile ("dc civac, %0" : : "r" (at) : "memory");
 			}
 			__asm__ volatile ("dsb sy" : : : "memory");

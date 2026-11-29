@@ -234,7 +234,9 @@ config AUDIO_DSP
 	select QCOM_QRTR
 	help
 	  The audio DSP started, its APR/GPR services, the WCD938x codec and the speakers' path, the microphones, the
-	  battery manager's details (board/adsp.c with board/sound.c and board/mic.c, adsp=1).
+	  battery manager's details (board/adsp.c with board/sound.c and board/mic.c, adsp=1); with sensors=1 the
+	  sensor hub on the same DSP, its registry served over FastRPC: the motion, light and proximity sensors, steps
+	  (board/ssc.c, board/fastrpc.c).
 
 config MODEM_SM7325
 	bool "SM7325's modem: started, its file systems, the SIM, data through the IPA"
@@ -243,8 +245,8 @@ config MODEM_SM7325
 	select QCOM_QRTR
 	help
 	  The modem started through TrustZone, its remote file system served from the storage, the SIM and the network's
-	  registration, the IPA's data path behind en1 (board/mpss.c, board/ipa.c, board/nas.c, board/cell.c, the board's
-	  "modem-sm7325", modem=1).
+	  registration, the IPA's data path behind en1, the GNSS receiver through QMI LOC (board/mpss.c, board/ipa.c,
+	  board/nas.c, board/cell.c, board/loc.c, the board's "modem-sm7325", modem=1).
 
 config SPEAKER_AMPS
 	bool "A look at the speaker amplifiers on I2C"
@@ -290,6 +292,17 @@ config BT_WCN_UART
 	  The controller powered, identified and given its firmware over the serial engine as a UART, then handed to
 	  bluetoothd through the registry, nodes, a Skywalk channel and a kernel control (board/bt_uart.c,
 	  board/bt_host.c, the board's "bluetooth-wcn-uart", bt=).
+
+config BT_WCN6750
+	bool "A WCN6750's Bluetooth wired as redwood has it, and Darwin's side of it"
+	default y
+	select QCOM_TLMM
+	select QCOM_RPMH
+	help
+	  The WCN6750 on serial engine 7 of the first QUP, its enable on pin 85: powered through RPMh, given the phone's
+	  patch and NVM at 3.2 Mbit/s, its in-band sleep answered, then handed to bluetoothd (board/bt_wcn6750.c,
+	  board/bt_host.c, the board's "bluetooth-wcn6750", bt=). What ran on the phone; bt_uart.c takes the wiring from
+	  the board instead.
 
 endmenu
 

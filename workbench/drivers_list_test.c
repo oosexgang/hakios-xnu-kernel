@@ -15,6 +15,7 @@ extern char log_text[];
 static char started[1024];
 #define STARTS(name) void name(void); void name(void) { strcat(started, #name " "); }
 STARTS(hakios_bt_uart_init)
+STARTS(hakios_bt_wcn6750_init) STARTS(hakios_hid_init)
 STARTS(hakios_scmi_perf_init)
 STARTS(hakios_input_init) STARTS(hakios_cpufreq_init) STARTS(hakios_virtio_input_init) STARTS(hakios_fts_init)
 STARTS(hakios_ft5x06_init)
@@ -67,7 +68,7 @@ all_once(const char *touch)
 		"hakios_buttons_init ", "hakios_rtc_init ", "hakios_battery_init ", "hakios_ufs_init ", "hakios_net_init ", "hakios_adreno_init ",
 		"hakios_backlight_init ", "hakios_thermal_init ", "hakios_wifi_init ", "hakios_adsp_init ", "hakios_mpss_init ", "hakios_audio_init ",
 		"hakios_virtio_sound_init ", "hakios_speaker_init ", "hakios_haptic_init ", "hakios_imu_init ", "hakios_torch_init ", "hakios_camera_init ",
-		"hakios_virtio_blk_init ", "hakios_sparse_init ", "hakios_apfs_check_init ",
+		"hakios_virtio_blk_init ", "hakios_sparse_init ", "hakios_apfs_check_init ", "hakios_bt_wcn6750_init ", "hakios_hid_init ",
 	};
 
 	for (unsigned i = 0; i < sizeof(every) / sizeof(every[0]); i++) {
@@ -88,6 +89,8 @@ all_once(const char *touch)
 	before("hakios_board_init ", "hakios_rtc_init ");            /* the board says where the clock is */
 	before("hakios_torch_init ", "hakios_bt_uart_init ");
 	before("hakios_camera_init ", "hakios_bt_uart_init ");
+	before("hakios_camera_init ", "hakios_bt_wcn6750_init ");     /* (the same RPMh and pins as the UART's driver) */
+	before("hakios_input_init ", "hakios_hid_init ");             /* the queue before the HID devices that feed it */
 	before("hakios_audio_init ", "hakios_virtio_sound_init ");    /* the device before its sinks */
 	before("hakios_virtio_blk_init ", "hakios_apfs_check_init "); /* the disk before what mounts it */
 	if (*touch) {

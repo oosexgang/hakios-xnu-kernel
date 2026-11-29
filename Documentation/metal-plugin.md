@@ -160,7 +160,8 @@ this machine: `metal_air_dump=1`, `components/metal/plugin/tools/airdump.py`, `s
 - **Compiled stages across boots.** `/private/var` starts empty at every boot of iOS 27 here. The stages a run
   compiled are taken off the phone over SSH (`darwin/tools/metal-cache-pull.sh`) into the next small image, where
   the plug-in reads them after its own cache (`/hakios/share/hakios-metal-cache`).
-- **Other processes.** Only the window server is shown the device (`metal_procs=NAME,NAME` shows it to others).
+- **Other processes.** The window server, iconservicesagent, Weather and Maps are shown the device (`metal_procs=NAME,NAME`
+  shows it to others). Weather draws its skies with VFX on Metal and, without a device, ends at launch.
   iconservicesagent draws iOS 26's icons with RenderBox, SwiftUI's renderer, and downsamples them with CoreImage.
   With `metal_procs=iconservicesagent` every pipeline it asks for now compiles: its custom effects link the visible
   functions they call (`custom_fn`, through the pipeline's linked functions), and CoreImage's stitched kernels
@@ -168,9 +169,11 @@ this machine: `metal_air_dump=1`, `components/metal/plugin/tools/airdump.py`, `s
   accumulates a path's coverage by programmable blending, every edge of the path in one draw; in a sysmem pass
   those draws are now kept in raster order (`FLUSH_PER_OVERLAP_AND_OVERWRITE`), without which the icons lost rows
   and had their right edges cut straight. The Settings rows looked at then have their icons, after some 20 s of
-  compiles on the first look. Not yet the default: the stages it compiles are not in the seeded cache, and the whole
-  of it has had one boot.
-  Without the device it draws the home screen's icons on the processor and leaves some of Settings' rows empty.
+  compiles on the first look. It is the default since: without the device it draws on the processor, and the
+  pictures it hands Settings for some rows (Wi-Fi, Bluetooth, Battery, Camera, Control Center in one boot) hold no
+  pixel with any alpha at all -- measured inside Preferences, on the `_image` of each row's `_SwiftUIProxyImage`;
+  the same rows on every opening, with the icon cache moved aside or the agent restarted. With the device all ten
+  rows of the first screen have their icons and the home screen's are whole.
 - **Tile shaders** stay refused while `supportsTileShaders` is NO, as it is.
 - **Other phones' GPUs.** The driver's tables are the A635's (chip 0x06030500, redwood's Adreno 642L). It
   refuses another chip by name rather than hang it (`hakios_metal_chip_known`). Renoir's Adreno 642

@@ -179,6 +179,7 @@ struct hakios_sta_join;
 struct hakios_sta_state;
 int hakios_sta_ask_join_standing(const struct hakios_sta_join *what __unused) { return ENXIO; }
 bool hakios_sta_busy(void) { return false; }
+int hakios_sta_ask_leave(void) { return 0; }
 void hakios_sta_state(struct hakios_sta_state *state __unused) { }
 bool hakios_wlfw_exchange(uint32_t s __unused) { return false; }
 bool hakios_wlfw_registers(uint64_t *address __unused, uint32_t *size __unused, bool *mission __unused) { return false; }

@@ -946,6 +946,19 @@ sysctl_io_number(struct sysctl_req *req, long long value, size_t size, void *poi
 	return 0;
 }
 
+/* XNU's: the int at arg1 read out and, given a new value, written (with arg1 NULL, arg2 read out alone) */
+int
+sysctl_handle_int(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req)
+{
+	int value = arg1 != NULL ? *(int *)arg1 : arg2;
+
+	(void)oidp;
+	if (arg1 == NULL && req->newptr != NULL) {
+		return EPERM;
+	}
+	return sysctl_io_number(req, value, sizeof(int), arg1, NULL);
+}
+
 int
 fake_sysctl_out(struct sysctl_req *req, const void *data, size_t size)
 {

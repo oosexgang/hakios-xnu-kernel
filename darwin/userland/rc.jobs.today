@@ -1,0 +1,26 @@
+# iOS 27 (RC_JOBS=ios/userland/rc.jobs.today STOREFRONT=1 wifi=1): open the App Store, dismiss the
+# first-run "What's New" onboarding by tapping Continue (bottom-centre, ~0.5,0.93), and leave it on the
+# Today tab so the probe's screenshots (300/450/560 s) capture the rendered catalog rather than onboarding.
+/redwood/bin/net_test wifi
+/redwood/bin/dropbear -F -E -s -p 22 -r /redwood/etc/ssh/dropbear_ed25519_host_key -D /redwood/etc/ssh &
+/redwood/bin/net_test announce en0 5 &
+# PART (a) PosterBoard: SpringBoard pid before, a long press-and-hold on the LOCK screen (what used to
+# respring), then SpringBoard pid after. Same pid = nothing resprang.
+/bin/ps -A
+/redwood/bin/rwtouch wait 45 swipe 0.5 0.5 0.5 0.5 4000
+/redwood/bin/rwtouch wait 2 swipe 0.5 0.45 0.5 0.45 3500
+/bin/ps -A
+# PART (b) catalog: unlock and drive the store through onboarding to the Today tab.
+# The "What's New" onboarding only appears once the store finishes bootstrapping (~3-4 min in), so the
+# old taps at 50-64 s fired too early and missed it. Launch once, then tap the Continue button position
+# (0.5,0.93) every 12 s across a 4-minute window so onboarding is dismissed whenever it shows; once past
+# it the store loads the Today feed, which triggers the apiToken -> Mescal -> sapd signing.
+/redwood/bin/rwtouch wait 8 swipe 0.5 0.985 0.5 0.3 200
+/var/jb/usr/bin/uiopen --bundleid com.apple.AppStore
+i=0
+while [ $i -lt 22 ]; do
+	/redwood/bin/rwtouch wait 12 tap 0.5 0.93
+	i=$((i+1))
+	if [ $((i % 6)) -eq 0 ]; then /bin/ps -A | /usr/bin/grep -c AppStore.app; fi
+done
+/bin/ps -A

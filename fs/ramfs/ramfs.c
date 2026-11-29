@@ -8,7 +8,8 @@
  * Nodes (files, directories, symlinks, socket names, named pipes) are plain kernel
  * structures; a directory is a list of (name, node) entries, so hard links
  * are just two entries naming one node. File contents are kept in
- * individually allocated pages hanging off the node. That copy is the truth:
+ * individually allocated pages hanging off the node -- pageable kernel memory, slabs of it (ramfs_page_alloc),
+ * which the VM's compressor takes when it lies cold, as it takes any process's. That copy is the truth:
  * read() and write() go straight to it, and the page cache is used only for
  * mmap, with page-in and page-out copying between the two. After a write(),
  * the pages of the page cache that hold what was written are brought up to
@@ -33,6 +34,7 @@
 #include <sys/dirent.h>
 #include <sys/errno.h>
 #include <sys/fcntl.h>
+#include <sys/fsctl.h>
 #include <sys/kauth.h>
 #include <sys/mount_internal.h>
 #include <sys/namei.h>
@@ -92,6 +94,18 @@ struct ramfs_node {
 	uint32_t            rn_vid;
 	struct timespec     rn_atime, rn_mtime, rn_ctime, rn_btime;
 	uint64_t            rn_size;            /* file: bytes; symlink: target length */
+	/*
+	 * What APFS has and FileProvider will not do without: its volume check (-[FPFSVolume setupForPath:error:])
+	 * wants VOL_CAP_FMT_DOCUMENT_ID, VOL_CAP_FMT_WRITE_GENERATION_COUNT and VOL_CAP_INT_CLONE of the volume, and
+	 * fails with ENODEV otherwise -- fileindexerd stopped at every start on it ("failed to subscribe to events ...
+	 * POSIX 19"). The write generation moves with every change of a file's contents or a directory's entries
+	 * (ATTR_CMN_GEN_COUNT; never 0, which says "not supported"); the document ID is a number given to a file for good
+	 * once it is tracked (UF_TRACKED), and handed on to the new copy that replaces it by a rename (a safe save), as
+	 * HFS and APFS do.
+	 */
+	uint32_t            rn_gencount;
+	uint32_t            rn_docid;
+	uint32_t            rn_xgen;            /* moves with every change of the extended attributes (a clone's copy) */
 
 	/*
 	 * Held across a write() and a change of size, which drop the mount lock while they copy and allocate:
@@ -135,6 +149,9 @@ struct ramfs_mount {
 	uint64_t            rm_slot_bytes;      /* the files' tables of their pages, together */
 	uint64_t            rm_max_pages;
 	uint64_t            rm_alloc_failures;
+	uint32_t            rm_next_docid;      /* the next document ID given (RAMFSIOC_SET_DOCID keeps it past any set) */
+	uint32_t            rm_mount_time;      /* when this was mounted, seconds: SPOTLIGHT_IOC_GET_MOUNT_TIME */
+	uint32_t            rm_last_mtime;      /* when anything here last changed, seconds: SPOTLIGHT_IOC_GET_LAST_MTIME */
 	struct ramfs_node **rm_hash;            /* every node by its number, for vfs_vget */
 };
 
@@ -166,12 +183,16 @@ ramfs_node_alloc(struct ramfs_mount *rm, enum vtype type, struct vnode_attr *vap
 	node->rn_type = type;
 	node->rn_mode = type == VLNK ? 0755 : (type == VDIR ? 0755 : 0644);
 	/*
-	 * hakios: a protection class for every file, D (none) unless one is asked for. Darwin 26 checks the
-	 * class of what it stores (PosterBoard's data store must be NSFileProtectionNone throughout, and
-	 * migrates it there when it is not); without one the check fails, setting it fails, and the
-	 * wallpaper store is never made. The class is kept and told, nothing is encrypted.
+	 * hakios: a protection class for every file. Darwin 26 checks the class of what it stores (PosterBoard's data
+	 * store must be NSFileProtectionNone throughout, and migrates it there when it is not); without one the check
+	 * fails, setting it fails, and the wallpaper store is never made. The class is kept and told, nothing is
+	 * encrypted. One not asked for is its directory's, as APFS gives it (ramfs_make), and the root's is C, the data
+	 * volume's default on a phone (NSFileProtectionCompleteUntilFirstUserAuthentication): with D for every file not
+	 * given one, spotlightknowledged found its DocumentProcessing directory "NSURLFileProtectionNone", made it again,
+	 * found it so again and stopped with a fatal error, over and over (27.11).
 	 */
-	node->rn_dpclass = PROTECTION_CLASS_D;
+	node->rn_dpclass = PROTECTION_CLASS_C;
+	node->rn_gencount = 1;
 	node->rn_atime = node->rn_mtime = node->rn_ctime = node->rn_btime = now;
 	TAILQ_INIT(&node->rn_entries);
 	TAILQ_INIT(&node->rn_xattrs);
@@ -220,109 +241,185 @@ ramfs_node_alloc(struct ramfs_mount *rm, enum vtype type, struct vnode_attr *vap
 }
 
 /*
- * A page of a file's contents, and giving it back. Not from a kalloc zone, as it once was: all the
- * kernel's zones share one ceiling, and a few hundred MB of files in data.kalloc.16384 met it --
- * first writes failing with ENOSPC ("there isn't enough space" while most of this filesystem's own
- * allowance was free: dpkg's database could not be written), then, on an allocation that may not
- * fail, the kernel panicked with the zone map exhausted. Straight from the VM instead, a wired page
- * of kernel_map each, as the contents of a RAM disk are. wait=false: never wait for memory (the
- * page-out path, which may be the pageout daemon looking for some).
+ * A file's pages. They were first zone memory, then a wired page of kernel_map each, as the contents of a RAM disk
+ * are -- and /private/var, kept across boots by var_store, came to a gigabyte of the 4.2 GB this kernel has (its
+ * map caches, IconServices', the window server's shaders, locationd's and the rest, cold nearly all of it), wired:
+ * the VM could neither compress any of it nor give its room to anything else, and what it took back instead was the
+ * pages of the system's libraries -- code. Opening an application read 2 to 46 MB of them from the flash again each
+ * time (kern.hakios.ufs_bytes), SpringBoard waiting on the reads, the hashing of the pages and their inflating
+ * (hakios_prof: ufs_request, ccsha256, libdeflate the most of its kernel samples), the opening animation standing
+ * still for 210-320 ms (26.11). So the pages are pageable kernel memory now, as imageboot's RAM disks are: slabs of
+ * RAMFS_SLAB_PAGES pages (kmem_alloc KMA_PAGEABLE), each page of a slab given out on its own, a slab given back to
+ * the VM whole once none of its pages is in use. Cold pages go to the compressor like any process's. (A page given
+ * back stays in its slab till it is given out again, zeroed then: the VM's REUSABLE hint is refused on kernel_map --
+ * vm_map.c's "map->pmap != kernel_pmap" -- and a cold one costs the compressor what it holds, nothing for zeros.)
+ *
+ * A page of a slab can be compressed, so touching it can fault, and the fault can wait for memory: the mount lock
+ * may be held across that (it is not a spin lock), but the pageout daemon must never wait for the mount lock in
+ * turn -- ramfs_pageout only tries it (hakios_vm_privileged), and the page stays dirty for another round.
+ *
+ * wait=false: never wait for memory (the page-out path): a page never used of a slab (zero, untouched) or a slab
+ * made without waiting.
  */
-/* the kernel's address ranges, for the line said when one of them is full (osfmk/vm/vm_kern.c) */
-extern struct mach_vm_range *kmem_range(vm_map_range_id_t range_id);
+#define RAMFS_SLAB_PAGES        128u    /* 2 MB a slab */
+struct ramfs_slab {
+	vm_offset_t base;
+	uint64_t    used[RAMFS_SLAB_PAGES / 64];        /* given out */
+	uint64_t    touched[RAMFS_SLAB_PAGES / 64];     /* given out before: to be zeroed when given out again */
+	uint32_t    nused;
+};
+static LCK_MTX_DECLARE(ramfs_slab_lock, &ramfs_lck_grp);
+static struct ramfs_slab **ramfs_slabs;         /* by base, ascending */
+static uint32_t ramfs_nslabs, ramfs_slabs_room;
+_Atomic uint64_t ramfs_slab_bytes;              /* pageable memory held for pages (the kernel's memory report) */
 
-static void
-ramfs_say_ranges(void)
+extern bool hakios_vm_privileged(void);
+
+/* the slab holding ADDR, by its base (ramfs_slab_lock held) */
+static struct ramfs_slab *
+ramfs_slab_of(vm_offset_t addr, uint32_t *at)
 {
-	static const char *const names[] = { "ptr0", "ptr1", "ptr2", "io", "data", "data-shared" };
+	uint32_t lo = 0, hi = ramfs_nslabs;
 
-	for (unsigned id = KMEM_RANGE_ID_FIRST; id <= KMEM_RANGE_ID_MAX; id++) {
-		struct mach_vm_range *r = kmem_range((vm_map_range_id_t)id);
+	while (lo < hi) {
+		uint32_t mid = (lo + hi) / 2;
 
-		printf("ramfs: kernel range %s: %#llx-%#llx (%llu MB)\n", names[id - KMEM_RANGE_ID_FIRST],
-		    (unsigned long long)r->min_address, (unsigned long long)r->max_address,
-		    (unsigned long long)((r->max_address - r->min_address) >> 20));
+		if (addr < ramfs_slabs[mid]->base) {
+			hi = mid;
+		} else if (addr >= ramfs_slabs[mid]->base + RAMFS_SLAB_PAGES * PAGE_SIZE) {
+			lo = mid + 1;
+		} else {
+			*at = mid;
+			return ramfs_slabs[mid];
+		}
 	}
+	return NULL;
 }
 
-/*
- * A page of file data, mapped in one of the kernel's two data ranges, which are as large and hold bags of
- * bytes; kmem_free() finds either by its address. Neither may be filled by files alone:
- *
- *   - kept in the private range (KMA_DATA) only, a Darwin session with a 4 GB system image filled it
- *     (KERN_NO_SPACE with free pages to spare: the addresses, not the memory, ran out), and the
- *     code-signature blobs that also live there could no longer be allocated -- launchd then stops the
- *     system on "unexpected exec of non-platform binary";
- *   - kept in the shared range (KMA_DATA_SHARED) first, a Darwin 27 session under QEMU filled that one
- *     (15 November: 927 MB of files), and what the kernel shares with other domains through it -- the
- *     data of Mach messages among them -- could not be allocated: SpringBoard and a dozen daemons died
- *     within a second ("Too many corpses being created") and the home screen went black.
- *
- * So the shared range takes files up to half of it, the private one after that, and the shared one
- * again, up to three quarters, only when the private one has no room either.
- */
-static _Atomic uint64_t ramfs_shared_pages;
-
-static bool
-ramfs_in_shared(vm_offset_t addr)
+/* a free page of a slab with one, preferring one never used when WAIT is false (ramfs_slab_lock held) */
+static void *
+ramfs_slab_take(bool wait, bool *zero)
 {
-	struct mach_vm_range *r = kmem_range(KMEM_RANGE_ID_DATA_SHARED);
+	for (int pass = 0; pass < 2; pass++) {
+		for (uint32_t i = ramfs_nslabs; i-- > 0;) {
+			struct ramfs_slab *slab = ramfs_slabs[i];
 
-	return addr >= r->min_address && addr < r->max_address;
-}
+			if (slab->nused == RAMFS_SLAB_PAGES) {
+				continue;
+			}
+			for (uint32_t w = 0; w < RAMFS_SLAB_PAGES / 64; w++) {
+				/* pass 0: never used (zero, nothing to do); pass 1: given back before */
+				uint64_t free = ~slab->used[w] & (pass == 0 ? ~slab->touched[w] : slab->touched[w]);
 
-static uint64_t
-ramfs_shared_cap(unsigned quarters)
-{
-	struct mach_vm_range *r = kmem_range(KMEM_RANGE_ID_DATA_SHARED);
+				if (free == 0) {
+					continue;
+				}
+				uint32_t bit = (uint32_t)__builtin_ctzll(free);
 
-	return ((r->max_address - r->min_address) / PAGE_SIZE) * quarters / 4;
+				slab->used[w] |= 1ull << bit;
+				*zero = pass == 1;
+				slab->touched[w] |= 1ull << bit;
+				slab->nused++;
+				return (void *)(slab->base + (w * 64 + bit) * PAGE_SIZE);
+			}
+		}
+		if (!wait) {
+			break;          /* (a page given back before would want zeroing, which may wait for memory) */
+		}
+	}
+	return NULL;
 }
 
 static void *
 ramfs_page_alloc(bool wait)
 {
-	vm_offset_t addr = 0;
-	kma_flags_t flags = KMA_KOBJECT | KMA_ZERO | (wait ? KMA_NONE : KMA_NOPAGEWAIT);
-	kern_return_t kr = KERN_NO_SPACE;
-	static _Atomic uint32_t private, refusals;
+	struct ramfs_slab *slab;
+	vm_offset_t base = 0;
+	bool zero = false;
+	void *page;
 
-	if (os_atomic_load(&ramfs_shared_pages, relaxed) < ramfs_shared_cap(2)) {
-		kr = kmem_alloc(kernel_map, &addr, PAGE_SIZE, flags | KMA_DATA_SHARED, VM_KERN_MEMORY_FILE);
-	}
-	if (kr == KERN_NO_SPACE) {
-		if (os_atomic_inc(&private, relaxed) == 1) {
-			printf("ramfs: files have half of the kernel's shared data range: pages go to the private "
-			    "data range\n");
-			ramfs_say_ranges();
+	lck_mtx_lock(&ramfs_slab_lock);
+	page = ramfs_slab_take(wait, &zero);
+	lck_mtx_unlock(&ramfs_slab_lock);
+	if (page == NULL) {
+		/* a slab more: its memory is the VM's to give when touched, zero */
+		slab = wait ? kalloc_type(struct ramfs_slab, Z_WAITOK | Z_ZERO | Z_NOFAIL) : kalloc_type(struct ramfs_slab, Z_NOWAIT | Z_ZERO);
+		if (slab == NULL || kmem_alloc(kernel_map, &base, RAMFS_SLAB_PAGES * PAGE_SIZE,
+		    KMA_PAGEABLE | KMA_DATA_SHARED | (wait ? KMA_NONE : KMA_NOPAGEWAIT), VM_KERN_MEMORY_FILE) != KERN_SUCCESS) {
+			if (slab != NULL) {
+				kfree_type(struct ramfs_slab, slab);
+			}
+			return NULL;
 		}
-		kr = kmem_alloc(kernel_map, &addr, PAGE_SIZE, flags | KMA_DATA, VM_KERN_MEMORY_FILE);
-	}
-	if (kr == KERN_NO_SPACE && os_atomic_load(&ramfs_shared_pages, relaxed) < ramfs_shared_cap(3)) {
-		kr = kmem_alloc(kernel_map, &addr, PAGE_SIZE, flags | KMA_DATA_SHARED, VM_KERN_MEMORY_FILE);
-	}
-	if (kr != KERN_SUCCESS) {
-		/* Which refusal it was: no page (the free list), or no room in the kernel's data ranges. */
-		uint32_t n = os_atomic_inc(&refusals, relaxed);
-		if ((n & (n - 1)) == 0) {
-			printf("ramfs: kmem_alloc refused a page (%u total): kern_return %d, waiting %d, free pages %u\n",
-			    n, kr, wait, vm_page_free_count);
+		slab->base = base;
+		lck_mtx_lock(&ramfs_slab_lock);
+		if (ramfs_nslabs == ramfs_slabs_room) {
+			uint32_t room = ramfs_slabs_room ? 2 * ramfs_slabs_room : 64;
+			struct ramfs_slab **more = wait ? kalloc_type(struct ramfs_slab *, room, Z_WAITOK | Z_ZERO | Z_NOFAIL) :
+			    kalloc_type(struct ramfs_slab *, room, Z_NOWAIT | Z_ZERO);
+
+			if (more == NULL) {
+				lck_mtx_unlock(&ramfs_slab_lock);
+				kmem_free(kernel_map, base, RAMFS_SLAB_PAGES * PAGE_SIZE);
+				kfree_type(struct ramfs_slab, slab);
+				return NULL;
+			}
+			if (ramfs_slabs != NULL) {
+				memcpy(more, ramfs_slabs, ramfs_nslabs * sizeof(*more));
+				kfree_type(struct ramfs_slab *, ramfs_slabs_room, ramfs_slabs);
+			}
+			ramfs_slabs = more;
+			ramfs_slabs_room = room;
 		}
-		return NULL;
+		uint32_t at = ramfs_nslabs;
+
+		while (at > 0 && ramfs_slabs[at - 1]->base > base) {
+			ramfs_slabs[at] = ramfs_slabs[at - 1];
+			at--;
+		}
+		ramfs_slabs[at] = slab;
+		ramfs_nslabs++;
+		os_atomic_add(&ramfs_slab_bytes, (uint64_t)RAMFS_SLAB_PAGES * PAGE_SIZE, relaxed);
+		page = ramfs_slab_take(wait, &zero);
+		lck_mtx_unlock(&ramfs_slab_lock);
+		if (page == NULL) {
+			return NULL;
+		}
 	}
-	if (ramfs_in_shared(addr)) {
-		os_atomic_inc(&ramfs_shared_pages, relaxed);
+	if (zero) {
+		bzero(page, PAGE_SIZE);
 	}
-	return (void *)addr;
+	return page;
 }
 
 static void
 ramfs_page_free(void *page)
 {
-	if (ramfs_in_shared((vm_offset_t)page)) {
-		os_atomic_dec(&ramfs_shared_pages, relaxed);
+	struct ramfs_slab *slab, *gone = NULL;
+	uint32_t at = 0;
+	const vm_offset_t addr = (vm_offset_t)page;
+
+	lck_mtx_lock(&ramfs_slab_lock);
+	slab = ramfs_slab_of(addr, &at);
+	if (slab == NULL) {
+		lck_mtx_unlock(&ramfs_slab_lock);
+		panic("ramfs: a page %p not of a slab given back", page);
 	}
-	kmem_free(kernel_map, (vm_offset_t)page, PAGE_SIZE);
+	const uint32_t index = (uint32_t)((addr - slab->base) / PAGE_SIZE);
+
+	slab->used[index / 64] &= ~(1ull << (index % 64));
+	if (--slab->nused == 0) {
+		/* the whole slab back to the VM */
+		memmove(&ramfs_slabs[at], &ramfs_slabs[at + 1], (ramfs_nslabs - at - 1) * sizeof(*ramfs_slabs));
+		ramfs_nslabs--;
+		gone = slab;
+		os_atomic_sub(&ramfs_slab_bytes, (uint64_t)RAMFS_SLAB_PAGES * PAGE_SIZE, relaxed);
+	}
+	lck_mtx_unlock(&ramfs_slab_lock);
+	if (gone != NULL) {
+		kmem_free(kernel_map, gone->base, RAMFS_SLAB_PAGES * PAGE_SIZE);
+		kfree_type(struct ramfs_slab, gone);
+	}
 }
 
 /*
@@ -509,6 +606,24 @@ ramfs_touch(struct ramfs_node *node, bool modified)
 	node->rn_ctime = now;
 	if (modified) {
 		node->rn_mtime = now;
+		if (++node->rn_gencount == 0) {
+			node->rn_gencount = 1;
+		}
+	}
+	node->rn_mount->rm_last_mtime = (uint32_t)now.tv_sec;
+}
+
+/* A document ID for NODE, if it has none yet. The mount lock is held. */
+static void
+ramfs_track(struct ramfs_node *node)
+{
+	struct ramfs_mount *rm = node->rn_mount;
+
+	if (node->rn_docid == 0) {
+		if (rm->rm_next_docid == 0) {
+			rm->rm_next_docid = 1;
+		}
+		node->rn_docid = rm->rm_next_docid++;
 	}
 }
 
@@ -697,6 +812,30 @@ ramfs_grow_slots(struct ramfs_node *node, uint64_t index, bool can_wait)
 	return 0;
 }
 
+/* Whether LEN bytes at P are all zero. */
+static bool
+ramfs_zeros(const void *p, size_t len)
+{
+	const uint8_t *b = p;
+
+	for (; len > 0 && ((uintptr_t)b & 7) != 0; len--) {
+		if (*b++ != 0) {
+			return false;
+		}
+	}
+	for (; len >= 8; len -= 8, b += 8) {
+		if (*(const uint64_t *)(const void *)b != 0) {
+			return false;
+		}
+	}
+	for (; len > 0; len--) {
+		if (*b++ != 0) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /*
  * After a file was cut: its table made as small as its size needs, and the room it took given back -- a
  * truncate to 32 GB and back to nothing must leave nothing charged. Only where a page of room is saved, so a
@@ -745,6 +884,12 @@ ramfs_shrink_slots(struct ramfs_node *node)
  * Copy len bytes (within one page) into the file at offset off, extending
  * the file if needed. *spare is a zeroed page the caller allocated without
  * the lock; it is consumed if the slot was empty. The mount lock is held.
+ *
+ * A page of nothing but zeros is not kept: a hole reads as zeros all the same (ramfs_fetch, ramfs_pagein), and these
+ * pages are wired memory the whole system goes short of. Zeros written where there is no page leave the hole; a page
+ * that zeros written into leave all zero is given back. Biome's and the Duet expert center's streams are files of
+ * 4 to 16 MB written through a mapping, a few KB of each used: 178 MB of the 1488 the data volume held were zero pages
+ * (27.11, zeropg), while the system read 3.9 GB of pages in again in its first four minutes for want of memory.
  */
 static int
 ramfs_store(struct ramfs_node *node, uint64_t off, const void *src, size_t len, void **spare, bool can_wait)
@@ -755,6 +900,24 @@ ramfs_store(struct ramfs_node *node, uint64_t off, const void *src, size_t len, 
 
 	if (error) {
 		return error;
+	}
+	if (ramfs_zeros(src, len)) {
+		void *page = node->rn_pages[index];
+
+		if (page != NULL) {
+			bzero((char *)page + (off & PAGE_MASK), len);
+			if (ramfs_zeros(page, PAGE_SIZE)) {
+				ramfs_page_free(page);
+				node->rn_pages[index] = NULL;
+				node->rn_nalloc--;
+				rm->rm_pages--;
+				os_atomic_dec(&ramfs_pages_in_use, relaxed);
+			}
+		}
+		if (off + len > node->rn_size) {
+			node->rn_size = off + len;
+		}
+		return 0;
 	}
 	if (node->rn_pages[index] == NULL) {
 		if (*spare == NULL || rm->rm_pages >= rm->rm_max_pages) {
@@ -919,24 +1082,45 @@ ramfs_lookup(struct vnop_lookup_args *ap)
 
 /* create, mkdir, symlink and mknod are one operation with different node types */
 static int
+ramfs_insert(vnode_t dvp, struct ramfs_node *node, struct componentname *cnp, vnode_t *vpp);
+
+static int
 ramfs_make(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, struct vnode_attr *vap, enum vtype type, const char *target)
 {
 	struct ramfs_node *dir = RAMFS_NODE(dvp);
 	struct ramfs_mount *rm = dir->rn_mount;
 	struct ramfs_node *node;
-	struct ramfs_dirent *de;
-	int error;
 
 	if (cnp->cn_namelen > RAMFS_MAX_NAME) {
 		return ENAMETOOLONG;
 	}
 	node = ramfs_node_alloc(rm, type, vap);
-	de = ramfs_dirent_alloc(cnp->cn_nameptr, (size_t)cnp->cn_namelen);
+	/* (a class not asked for: the directory's, as APFS has it inherited) */
+	if (vap == NULL || !VATTR_IS_ACTIVE(vap, va_dataprotect_class) || vap->va_dataprotect_class == 0) {
+		node->rn_dpclass = dir->rn_dpclass != 0 ? dir->rn_dpclass : PROTECTION_CLASS_C;
+	}
 	if (type == VLNK) {
 		node->rn_size = strlen(target);
 		node->rn_target = kalloc_data(node->rn_size + 1, Z_WAITOK | Z_NOFAIL);
 		memcpy(node->rn_target, target, node->rn_size + 1);
 	}
+	return ramfs_insert(dvp, node, cnp, vpp);
+}
+
+/*
+ * Name NODE -- made, filled and named by nothing yet -- CNP in DVP, and give it a vnode (ramfs_make, clonefile).
+ * The name is no longer than RAMFS_MAX_NAME. The node is freed if this fails.
+ */
+static int
+ramfs_insert(vnode_t dvp, struct ramfs_node *node, struct componentname *cnp, vnode_t *vpp)
+{
+	struct ramfs_node *dir = RAMFS_NODE(dvp);
+	struct ramfs_mount *rm = dir->rn_mount;
+	const enum vtype type = node->rn_type;
+	struct ramfs_dirent *de;
+	int error;
+
+	de = ramfs_dirent_alloc(cnp->cn_nameptr, (size_t)cnp->cn_namelen);
 
 	lck_mtx_lock(&rm->rm_lock);
 	rm->rm_nodes++;
@@ -955,6 +1139,9 @@ ramfs_make(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, struct vnode_at
 	}
 	node->rn_ino = rm->rm_next_ino++;
 	ramfs_hash_insert(rm, node);
+	if (node->rn_bsdflags & UF_TRACKED) {
+		ramfs_track(node);      /* (made tracked) */
+	}
 	if (type == VDIR) {
 		node->rn_nlink = 2;
 		node->rn_parent = dir;
@@ -1186,6 +1373,13 @@ ramfs_rename(struct vnop_rename_args *ap)
 			victim->rn_nlink--;
 			ramfs_touch(victim, false);
 		}
+		/* a safe save: a new copy put in place of a tracked file takes on its document ID (HFS's and APFS's way) */
+		if ((victim->rn_bsdflags & UF_TRACKED) && victim->rn_docid != 0 && node->rn_docid == 0) {
+			node->rn_docid = victim->rn_docid;
+			node->rn_bsdflags |= UF_TRACKED;
+			victim->rn_docid = 0;
+			victim->rn_bsdflags &= ~UF_TRACKED;
+		}
 		tde->rd_node = node;
 		ramfs_touch(tdir, true);
 	} else {
@@ -1303,6 +1497,412 @@ out:
 	return error;
 }
 
+/* ------------------------------------------------------------------------ */
+/* clonefile(2)                                                             */
+
+/*
+ * clonefile(2): a copy of a file, a symlink or a directory tree, made at once. APFS makes it by sharing the blocks
+ * until one side writes; here the pages are copied, which reads the same. FileProvider will not take a volume
+ * without it (VOL_CAP_INT_CLONE, see rn_gencount), and with it copyfile(3) and NSFileManager clone rather than
+ * read and write a copy byte by byte.
+ */
+
+/* DST (nobody else's yet) gets a copy of SRC's pages; a hole stays a hole */
+static int
+ramfs_copy_pages(struct ramfs_node *src, struct ramfs_node *dst)
+{
+	struct ramfs_mount *rm = src->rn_mount;
+	void *spare = NULL;
+	uint64_t size, npages;
+	int error = 0;
+
+	lck_mtx_lock(&rm->rm_lock);
+	size = src->rn_size;
+	npages = (size + PAGE_MASK) / PAGE_SIZE;
+	if (npages != 0) {
+		/* (may drop the lock: SRC's pages are looked at only below, each time after the lock is taken again) */
+		error = ramfs_grow_slots(dst, npages - 1, true);
+	}
+	for (uint64_t i = 0; error == 0 && i < npages; i++) {
+		if (i >= src->rn_nslots || src->rn_pages[i] == NULL) {
+			continue;
+		}
+		if (spare == NULL) {
+			lck_mtx_unlock(&rm->rm_lock);
+			spare = ramfs_page_alloc(true);
+			lck_mtx_lock(&rm->rm_lock);
+			if (spare == NULL) {
+				error = ENOMEM;
+				break;
+			}
+			if (i >= src->rn_nslots || src->rn_pages[i] == NULL) {
+				continue;       /* (the file shrank meanwhile) */
+			}
+		}
+		if (rm->rm_pages >= rm->rm_max_pages) {
+			error = ENOSPC;
+			break;
+		}
+		memcpy(spare, src->rn_pages[i], PAGE_SIZE);
+		dst->rn_pages[i] = spare;
+		spare = NULL;
+		dst->rn_nalloc++;
+		rm->rm_pages++;
+		os_atomic_inc(&ramfs_pages_in_use, relaxed);
+	}
+	if (error == 0) {
+		dst->rn_size = size;
+		/* past the end reads as zeros, whatever a mapping left in SRC's last page */
+		if ((size & PAGE_MASK) != 0 && dst->rn_pages[npages - 1] != NULL) {
+			bzero((char *)dst->rn_pages[npages - 1] + (size & PAGE_MASK), PAGE_SIZE - (size & PAGE_MASK));
+		}
+	}
+	lck_mtx_unlock(&rm->rm_lock);
+	if (spare != NULL) {
+		ramfs_page_free(spare);
+	}
+	return error;
+}
+
+static void
+ramfs_drop_xattrs(struct ramfs_node *node)
+{
+	struct ramfs_xattr *xa;
+
+	while ((xa = TAILQ_FIRST(&node->rn_xattrs)) != NULL) {
+		TAILQ_REMOVE(&node->rn_xattrs, xa, rx_link);
+		ramfs_xattr_free(xa);
+	}
+}
+
+static struct ramfs_xattr *
+ramfs_xattr_at(struct ramfs_node *node, uint32_t index)
+{
+	struct ramfs_xattr *xa = TAILQ_FIRST(&node->rn_xattrs);
+
+	while (xa != NULL && index-- > 0) {
+		xa = TAILQ_NEXT(xa, rx_link);
+	}
+	return xa;
+}
+
+/*
+ * DST (nobody else's yet) gets a copy of SRC's extended attributes. Without WITH_ACL the ACL stays behind: VFS gives
+ * the clone its own (the source's with CLONE_ACL, or what the target directory hands down).
+ */
+static int
+ramfs_copy_xattrs(struct ramfs_node *src, struct ramfs_node *dst, bool with_acl)
+{
+	struct ramfs_mount *rm = src->rn_mount;
+	struct ramfs_xattr *xa, *fresh;
+	uint32_t index = 0, tries = 0, gen;
+	size_t namelen, size;
+
+	for (;;) {
+		lck_mtx_lock(&rm->rm_lock);
+		gen = src->rn_xgen;
+		xa = ramfs_xattr_at(src, index);
+		if (xa == NULL) {
+			lck_mtx_unlock(&rm->rm_lock);
+			return 0;
+		}
+		namelen = xa->rx_namelen;
+		size = xa->rx_size;
+		lck_mtx_unlock(&rm->rm_lock);
+
+		/* allocated without the lock (what waits for memory must not hold up the pager) */
+		fresh = kalloc_type(struct ramfs_xattr, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+		fresh->rx_name = kalloc_data(namelen + 1, Z_WAITOK | Z_NOFAIL);
+		fresh->rx_namelen = namelen;
+		fresh->rx_size = size;
+		if (size != 0 && (fresh->rx_data = kalloc_data(size, Z_WAITOK)) == NULL) {
+			ramfs_xattr_free(fresh);
+			ramfs_drop_xattrs(dst);
+			return ENOMEM;
+		}
+
+		lck_mtx_lock(&rm->rm_lock);
+		if (src->rn_xgen != gen) {
+			/* changed meanwhile: from the start again */
+			lck_mtx_unlock(&rm->rm_lock);
+			ramfs_xattr_free(fresh);
+			ramfs_drop_xattrs(dst);
+			index = 0;
+			if (++tries > 64) {
+				return EAGAIN;
+			}
+			continue;
+		}
+		xa = ramfs_xattr_at(src, index);
+		memcpy(fresh->rx_name, xa->rx_name, namelen + 1);
+		if (size != 0) {
+			memcpy(fresh->rx_data, xa->rx_data, size);
+		}
+		lck_mtx_unlock(&rm->rm_lock);
+		index++;
+
+		if (!with_acl && strcmp(fresh->rx_name, KAUTH_FILESEC_XATTR) == 0) {
+			ramfs_xattr_free(fresh);
+		} else {
+			TAILQ_INSERT_TAIL(&dst->rn_xattrs, fresh, rx_link);
+		}
+	}
+}
+
+/*
+ * A clone of SVP named CNP in DVP: a new node with the source's contents (its pages, a symlink's target), extended
+ * attributes, times and class, and the owner, mode and flags VAP gives it. A clone is a new document: no document ID,
+ * not tracked. Without the owner copied (VNODE_CLONEFILE_NOOWNERCOPY) a file loses its set-ID bits, as clonefile(2)
+ * has it.
+ */
+static int
+ramfs_clone_node(vnode_t svp, vnode_t dvp, struct componentname *cnp, struct vnode_attr *vap, uint32_t flags,
+    bool with_acl, vnode_t *vpp)
+{
+	struct ramfs_node *src = RAMFS_NODE(svp);
+	struct ramfs_mount *rm = src->rn_mount;
+	struct ramfs_node *node;
+	int error = 0;
+
+	if (cnp->cn_namelen > RAMFS_MAX_NAME) {
+		return ENAMETOOLONG;
+	}
+	if (src->rn_type == VREG) {
+		ramfs_sync_mapping(svp, src);
+	}
+	node = ramfs_node_alloc(rm, src->rn_type, vap);
+	if (src->rn_type == VLNK) {
+		/* a symlink's target never changes, and the vnode keeps the node */
+		node->rn_size = src->rn_size;
+		node->rn_target = kalloc_data(node->rn_size + 1, Z_WAITOK | Z_NOFAIL);
+		memcpy(node->rn_target, src->rn_target, node->rn_size + 1);
+	}
+
+	lck_mtx_lock(&rm->rm_lock);
+	node->rn_dpclass = src->rn_dpclass;
+	node->rn_btime = src->rn_btime;
+	node->rn_mtime = src->rn_mtime;
+	node->rn_atime = src->rn_atime;
+	lck_mtx_unlock(&rm->rm_lock);
+	node->rn_bsdflags &= ~UF_TRACKED;
+	if ((flags & VNODE_CLONEFILE_NOOWNERCOPY) && node->rn_type == VREG) {
+		node->rn_mode &= ~(S_ISUID | S_ISGID);
+	}
+
+	if (src->rn_type == VREG) {
+		error = ramfs_copy_pages(src, node);
+	}
+	if (error == 0) {
+		error = ramfs_copy_xattrs(src, node, with_acl);
+	}
+	if (error) {
+		lck_mtx_lock(&rm->rm_lock);
+		rm->rm_nodes++;         /* (what ramfs_node_free takes off) */
+		ramfs_node_free(node);
+		lck_mtx_unlock(&rm->rm_lock);
+		return error;
+	}
+	return ramfs_insert(dvp, node, cnp, vpp);
+}
+
+/* The names in DIR, each with its terminator, one after another: *COUNTP of them in *SIZEP bytes (NULL for none). */
+static char *
+ramfs_dir_names(struct ramfs_node *dir, uint32_t *countp, size_t *sizep)
+{
+	struct ramfs_mount *rm = dir->rn_mount;
+	struct ramfs_dirent *de;
+	size_t want, have = 0;
+	char *buf = NULL;
+
+	for (;;) {
+		lck_mtx_lock(&rm->rm_lock);
+		want = 0;
+		TAILQ_FOREACH(de, &dir->rn_entries, rd_link) {
+			want += de->rd_namelen + 1;
+		}
+		if (buf != NULL && want <= have) {
+			char *at = buf;
+			uint32_t count = 0;
+
+			TAILQ_FOREACH(de, &dir->rn_entries, rd_link) {
+				memcpy(at, de->rd_name, de->rd_namelen + 1);
+				at += de->rd_namelen + 1;
+				count++;
+			}
+			lck_mtx_unlock(&rm->rm_lock);
+			*countp = count;
+			*sizep = have;
+			return buf;
+		}
+		lck_mtx_unlock(&rm->rm_lock);
+		if (buf != NULL) {
+			kfree_data(buf, have);
+			buf = NULL;
+		}
+		if (want == 0) {
+			*countp = 0;
+			*sizep = 0;
+			return NULL;
+		}
+		have = want + 256;      /* (room for a few more made meanwhile) */
+		buf = kalloc_data(have, Z_WAITOK | Z_NOFAIL);
+	}
+}
+
+struct ramfs_clone_dir {
+	struct ramfs_clone_dir *next;
+	vnode_t src, dst;               /* a directory and its clone, an iocount on each */
+};
+
+/*
+ * What is in the directory SVP, cloned into its new clone DVP, and so on down, a directory at a time from a list (no
+ * recursion: the kernel stack is small and a tree can be deep). Each item is cloned as it is, its ACL with it.
+ * Ownership as for the top (TOP): the source's, or with VNODE_CLONEFILE_NOOWNERCOPY the top clone's.
+ */
+static int
+ramfs_clone_tree(vnode_t svp, vnode_t dvp, struct ramfs_node *top, uint32_t flags)
+{
+	struct ramfs_mount *rm = top->rn_mount;
+	struct ramfs_clone_dir *list, *work;
+	int error = 0;
+
+	list = kalloc_type(struct ramfs_clone_dir, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+	list->src = svp;
+	list->dst = dvp;
+	vnode_get(svp);
+	vnode_get(dvp);
+
+	while ((work = list) != NULL) {
+		struct ramfs_node *sdir = RAMFS_NODE(work->src);
+		uint32_t count = 0;
+		size_t size = 0;
+		char *names = error ? NULL : ramfs_dir_names(sdir, &count, &size);
+		char *name = names;
+
+		list = work->next;
+		for (uint32_t i = 0; i < count && error == 0; i++, name += strlen(name) + 1) {
+			struct componentname cn;
+			struct vnode_attr va;
+			struct ramfs_node *child;
+			vnode_t cvp = NULLVP, nvp = NULLVP;
+
+			bzero(&cn, sizeof(cn));
+			cn.cn_nameiop = CREATE;
+			cn.cn_flags = ISLASTCN;
+			cn.cn_pnbuf = name;
+			cn.cn_pnlen = (int)strlen(name) + 1;
+			cn.cn_nameptr = name;
+			cn.cn_namelen = (int)strlen(name);
+
+			do {
+				struct ramfs_dirent *de;
+
+				lck_mtx_lock(&rm->rm_lock);
+				de = ramfs_dir_find(sdir, name, (size_t)cn.cn_namelen);
+				if (de == NULL) {
+					lck_mtx_unlock(&rm->rm_lock);
+					error = ENOENT;
+					break;
+				}
+				error = ramfs_vget_locked(rm, de->rd_node, work->src, &cn, &cvp);
+			} while (error == EAGAIN);
+			if (error == ENOENT) {
+				error = 0;      /* gone meanwhile */
+				continue;
+			}
+			if (error) {
+				break;
+			}
+
+			child = RAMFS_NODE(cvp);
+			VATTR_INIT(&va);
+			lck_mtx_lock(&rm->rm_lock);
+			VATTR_SET(&va, va_mode, child->rn_mode);
+			VATTR_SET(&va, va_flags, child->rn_bsdflags & ~(UF_DATAVAULT | SF_RESTRICTED));
+			if (flags & VNODE_CLONEFILE_NOOWNERCOPY) {
+				VATTR_SET(&va, va_uid, top->rn_uid);
+				VATTR_SET(&va, va_gid, top->rn_gid);
+			} else {
+				VATTR_SET(&va, va_uid, child->rn_uid);
+				VATTR_SET(&va, va_gid, child->rn_gid);
+			}
+			lck_mtx_unlock(&rm->rm_lock);
+
+			if (child->rn_type == VREG || child->rn_type == VLNK || child->rn_type == VDIR) {
+				error = ramfs_clone_node(cvp, work->dst, &cn, &va, flags, true, &nvp);
+			} else {
+				/* a device node, a FIFO, a socket: nothing in it to copy */
+				error = ramfs_make(work->dst, &nvp, &cn, &va, child->rn_type, NULL);
+			}
+			if (error == 0 && child->rn_type == VDIR) {
+				struct ramfs_clone_dir *sub = kalloc_type(struct ramfs_clone_dir, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+
+				sub->src = cvp;         /* (the iocounts go with it) */
+				sub->dst = nvp;
+				sub->next = list;
+				list = sub;
+			} else {
+				vnode_put(cvp);
+				if (nvp != NULLVP) {
+					vnode_put(nvp);
+				}
+			}
+		}
+		if (names != NULL) {
+			kfree_data(names, size);
+		}
+		vnode_put(work->src);
+		vnode_put(work->dst);
+		kfree_type(struct ramfs_clone_dir, work);
+	}
+	return error;
+}
+
+static int
+ramfs_clonefile(struct vnop_clonefile_args *ap)
+{
+	vnode_t fvp = ap->a_fvp, dvp = ap->a_dvp;
+	struct ramfs_node *src = RAMFS_NODE(fvp);
+	struct ramfs_node *dir = RAMFS_NODE(dvp);
+	struct ramfs_mount *rm = src->rn_mount;
+	int error = 0;
+
+	if (ap->a_flags & ~VNODE_CLONEFILE_NOOWNERCOPY) {
+		return ENOTSUP;
+	}
+	if (src->rn_type != VREG && src->rn_type != VLNK && src->rn_type != VDIR) {
+		return ENOTSUP;
+	}
+	if (src->rn_type == VDIR) {
+		/* not into itself or below itself: the clone would go on cloning itself */
+		lck_mtx_lock(&rm->rm_lock);
+		for (struct ramfs_node *up = dir; up != NULL; up = (up == rm->rm_root) ? NULL : up->rn_parent) {
+			if (up == src) {
+				error = EINVAL;
+				break;
+			}
+		}
+		lck_mtx_unlock(&rm->rm_lock);
+		if (error) {
+			return error;
+		}
+	}
+	error = ramfs_clone_node(fvp, dvp, ap->a_cnp, ap->a_vap, ap->a_flags, false, ap->a_vpp);
+	if (error || src->rn_type != VDIR) {
+		return error;
+	}
+	/*
+	 * The tree under it. Its clone is there to see while it is made, and what was cloned before a failure (out of
+	 * space) stays, as after a cp -R that ran out: the error is told all the same.
+	 */
+	error = ramfs_clone_tree(fvp, *ap->a_vpp, RAMFS_NODE(*ap->a_vpp), ap->a_flags);
+	if (error) {
+		vnode_put(*ap->a_vpp);
+		*ap->a_vpp = NULLVP;
+	}
+	return error;
+}
+
 static int
 ramfs_open(__unused struct vnop_open_args *ap)
 {
@@ -1349,6 +1949,13 @@ ramfs_getattr(struct vnop_getattr_args *ap)
 	VATTR_RETURN(vap, va_filerev, 0);
 	VATTR_RETURN(vap, va_gen, 0);
 	VATTR_RETURN(vap, va_dataprotect_class, node->rn_dpclass);
+	VATTR_RETURN(vap, va_document_id, node->rn_docid);
+	/*
+	 * (a directory's too, moved as its entries change, as HFS has it: FileIndexerDaemon asks it of every directory it
+	 * lists, and VFS fails a getattrlist for an attribute the filesystem does not give -- EINVAL, and the lister of
+	 * each application's Documents failed, "PageCookie.Error.creation")
+	 */
+	VATTR_RETURN(vap, va_write_gencount, node->rn_gencount);
 	if (node->rn_type == VDIR && node->rn_parent != NULL) {
 		VATTR_RETURN(vap, va_parentid, node->rn_parent->rn_ino);
 		/*
@@ -1437,6 +2044,9 @@ ramfs_setattr(struct vnop_setattr_args *ap)
 	}
 	if (VATTR_IS_ACTIVE(vap, va_flags)) {
 		node->rn_bsdflags = vap->va_flags;
+		if (vap->va_flags & UF_TRACKED) {
+			ramfs_track(node);
+		}
 		VATTR_SET_SUPPORTED(vap, va_flags);
 	}
 	if (VATTR_IS_ACTIVE(vap, va_dataprotect_class)) {
@@ -1731,10 +2341,62 @@ ramfs_readlink(struct vnop_readlink_args *ap)
  */
 #define RAMFS_APFSIOC_MARK_PURGEABLE    _IOWR('J', 68, uint64_t)
 
+/*
+ * SPOTLIGHT_IOC_GET_MOUNT_TIME / _GET_LAST_MTIME (sys/fsctl.h): when the volume was mounted and when anything on it
+ * last changed. fseventsd asks both of every volume it keeps a log of ("failed to get mount time" with ENOTTY here),
+ * and by the mount time tells a log of this very mount from one of an earlier one. RAMFSIOC_GET/SET_DOCID and
+ * RAMFSIOC_GET/SET_GENCOUNT (ffsctl(2)): a file's document ID and write generation, read and put back as they were by
+ * var_store, which restores /private/var at boot -- APFS keeps both on disk, and FileProvider tells a file by the
+ * one and a change of it by the other. Setting is for root only; the mount's next ID is kept past what is set.
+ */
+#define RAMFSIOC_GET_DOCID              _IOR('r', 1, uint32_t)
+#define RAMFSIOC_SET_DOCID              _IOW('r', 2, uint32_t)
+#define RAMFSIOC_GET_GENCOUNT           _IOR('r', 3, uint32_t)
+#define RAMFSIOC_SET_GENCOUNT           _IOW('r', 4, uint32_t)
+
 static int
 ramfs_ioctl(struct vnop_ioctl_args *ap)
 {
-	if (ap->a_command == RAMFS_APFSIOC_MARK_PURGEABLE) {
+	struct ramfs_node *node = RAMFS_NODE(ap->a_vp);
+	struct ramfs_mount *rm = node->rn_mount;
+	uint32_t *value = (uint32_t *)(void *)ap->a_data;
+
+	switch (ap->a_command) {
+	case RAMFS_APFSIOC_MARK_PURGEABLE:
+		return 0;
+	case SPOTLIGHT_IOC_GET_MOUNT_TIME:
+		*value = rm->rm_mount_time;
+		return 0;
+	case SPOTLIGHT_IOC_GET_LAST_MTIME:
+		*value = rm->rm_last_mtime;
+		return 0;
+	case RAMFSIOC_GET_DOCID:
+		*value = node->rn_docid;
+		return 0;
+	case RAMFSIOC_SET_DOCID:
+		if (!vfs_context_issuser(ap->a_context)) {
+			return EPERM;
+		}
+		lck_mtx_lock(&rm->rm_lock);
+		node->rn_docid = *value;
+		if (*value != 0 && *value >= rm->rm_next_docid) {
+			rm->rm_next_docid = *value + 1;
+		}
+		lck_mtx_unlock(&rm->rm_lock);
+		return 0;
+	case RAMFSIOC_GET_GENCOUNT:
+		*value = node->rn_gencount;
+		return 0;
+	case RAMFSIOC_SET_GENCOUNT:
+		if (!vfs_context_issuser(ap->a_context)) {
+			return EPERM;
+		}
+		if (*value == 0) {
+			return EINVAL;
+		}
+		lck_mtx_lock(&rm->rm_lock);
+		node->rn_gencount = *value;
+		lck_mtx_unlock(&rm->rm_lock);
 		return 0;
 	}
 	if (IOCGROUP(ap->a_command) == 'J') {
@@ -1891,7 +2553,17 @@ ramfs_pageout(struct vnop_pageout_args *ap)
 	}
 	addr += ap->a_pl_offset;
 
-	lck_mtx_lock(&rm->rm_lock);
+	/* the pageout daemon does not wait for the mount lock: its holder may be waiting for memory (ramfs_page_alloc) */
+	if (!lck_mtx_try_lock(&rm->rm_lock)) {
+		if (hakios_vm_privileged()) {
+			ubc_upl_unmap(upl);
+			if (commit) {
+				ubc_upl_abort_range(upl, ap->a_pl_offset, size, UPL_ABORT_FREE_ON_EMPTY);
+			}
+			return EAGAIN;
+		}
+		lck_mtx_lock(&rm->rm_lock);
+	}
 	for (upl_size_t done = 0; done < size && off + done < node->rn_size && !error; done += PAGE_SIZE) {
 		size_t len = (size_t)MIN((uint64_t)PAGE_SIZE, node->rn_size - (off + done));
 		uint64_t index = (off + done) / PAGE_SIZE;
@@ -2038,6 +2710,7 @@ ramfs_setxattr(struct vnop_setxattr_args *ap)
 			fresh = NULL;
 			node->rn_xattr_bytes = bytes;
 			rm->rm_pages = rm->rm_pages - had + need;
+			node->rn_xgen++;
 			ramfs_touch(node, false);
 		}
 	}
@@ -2067,6 +2740,7 @@ ramfs_removexattr(struct vnop_removexattr_args *ap)
 		TAILQ_REMOVE(&node->rn_xattrs, xa, rx_link);
 		node->rn_xattr_bytes -= xa->rx_namelen + xa->rx_size;
 		rm->rm_pages -= had - ramfs_xattr_pages(node->rn_xattr_bytes);
+		node->rn_xgen++;
 		ramfs_touch(node, false);
 	}
 	lck_mtx_unlock(&rm->rm_lock);
@@ -2154,6 +2828,7 @@ const struct vnodeopv_entry_desc ramfs_vnodeop_entries[] = {
 	{ .opve_op = &vnop_link_desc, .opve_impl = (VOPFUNC)ramfs_link },
 	{ .opve_op = &vnop_rename_desc, .opve_impl = (VOPFUNC)ramfs_rename },
 	{ .opve_op = &vnop_renamex_desc, .opve_impl = (VOPFUNC)ramfs_renamex },
+	{ .opve_op = &vnop_clonefile_desc, .opve_impl = (VOPFUNC)ramfs_clonefile },
 	{ .opve_op = &vnop_mkdir_desc, .opve_impl = (VOPFUNC)ramfs_mkdir },
 	{ .opve_op = &vnop_rmdir_desc, .opve_impl = (VOPFUNC)ramfs_rmdir },
 	{ .opve_op = &vnop_symlink_desc, .opve_impl = (VOPFUNC)ramfs_symlink },
@@ -2227,6 +2902,12 @@ ramfs_mount(mount_t mp, __unused vnode_t devvp, __unused user_addr_t data, __unu
 	lck_mtx_init(&rm->rm_lock, &ramfs_lck_grp, LCK_ATTR_NULL);
 	rm->rm_mp = mp;
 	rm->rm_next_ino = RAMFS_ROOT_INO + 1;
+	{
+		struct timespec now;
+
+		nanotime(&now);
+		rm->rm_mount_time = rm->rm_last_mtime = (uint32_t)now.tv_sec;
+	}
 	/*
 	 * A runaway writer must not be able to take the whole machine: half of memory at most (pages are taken
 	 * only as files are written). A quarter was too little once /private/var was kept between boots
@@ -2379,14 +3060,17 @@ ramfs_vfs_getattr(mount_t mp, struct vfs_attr *fsap, __unused vfs_context_t ctx)
 		     * package installed under the prefix was "Unable to register", with nothing tried on its files.
 		     */
 		    VOL_CAP_FMT_PERSISTENTOBJECTIDS |
-		    VOL_CAP_FMT_PATH_FROM_ID;
+		    VOL_CAP_FMT_PATH_FROM_ID |
+		    VOL_CAP_FMT_DOCUMENT_ID |
+		    VOL_CAP_FMT_WRITE_GENERATION_COUNT;
 		cap->capabilities[VOL_CAPABILITIES_INTERFACES] =
 		    VOL_CAP_INT_ADVLOCK |
 		    VOL_CAP_INT_FLOCK |
 		    VOL_CAP_INT_EXTENDED_SECURITY |
 		    VOL_CAP_INT_EXTENDED_ATTR |
 		    VOL_CAP_INT_RENAME_SWAP |
-		    VOL_CAP_INT_RENAME_EXCL;
+		    VOL_CAP_INT_RENAME_EXCL |
+		    VOL_CAP_INT_CLONE;
 		cap->valid[VOL_CAPABILITIES_FORMAT] =
 		    VOL_CAP_FMT_PERSISTENTOBJECTIDS |
 		    VOL_CAP_FMT_SYMBOLICLINKS |
@@ -2402,7 +3086,9 @@ ramfs_vfs_getattr(mount_t mp, struct vfs_attr *fsap, __unused vfs_context_t ctx)
 		    VOL_CAP_FMT_2TB_FILESIZE |
 		    VOL_CAP_FMT_OPENDENYMODES |
 		    VOL_CAP_FMT_HIDDEN_FILES |
-		    VOL_CAP_FMT_PATH_FROM_ID;
+		    VOL_CAP_FMT_PATH_FROM_ID |
+		    VOL_CAP_FMT_DOCUMENT_ID |
+		    VOL_CAP_FMT_WRITE_GENERATION_COUNT;
 		cap->valid[VOL_CAPABILITIES_INTERFACES] =
 		    VOL_CAP_INT_SEARCHFS |
 		    VOL_CAP_INT_ATTRLIST |
@@ -2420,7 +3106,8 @@ ramfs_vfs_getattr(mount_t mp, struct vfs_attr *fsap, __unused vfs_context_t ctx)
 		    VOL_CAP_INT_EXTENDED_ATTR |
 		    VOL_CAP_INT_NAMEDSTREAMS |
 		    VOL_CAP_INT_RENAME_SWAP |
-		    VOL_CAP_INT_RENAME_EXCL;
+		    VOL_CAP_INT_RENAME_EXCL |
+		    VOL_CAP_INT_CLONE;
 		VFSATTR_SET_SUPPORTED(fsap, f_capabilities);
 	}
 	/*

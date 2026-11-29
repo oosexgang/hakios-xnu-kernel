@@ -6,6 +6,7 @@
 #include <kern/kalloc.h>
 #include <libkern/libkern.h>
 #include <miscfs/apfs/apfs.h>
+#include <miscfs/apfs/apfs_rw.h>
 #include <sys/attr.h>
 #include <sys/buf.h>
 #include <sys/disk.h>
@@ -1237,6 +1238,7 @@ apfs_mount(mount_t mp, vnode_t devvp, user_addr_t data, vfs_context_t ctx)
 		/* nothing about a mounted volume can change, least of all to read-write */
 		return vfs_iswriteupgrade(mp) ? EROFS : 0;
 	}
+	bool rw = false;
 	if (devvp != NULLVP) {
 		/* mounted as the root: VFS found the device and owns the vnode */
 		return apfs_mountroot(mp, devvp, ctx);
@@ -1267,6 +1269,8 @@ apfs_mount(mount_t mp, vnode_t devvp, user_addr_t data, vfs_context_t ctx)
 				container = (uint32_t)strtoul(opt + 3, NULL, 10);
 			} else if (strncmp(opt + 1, "v=", 2) == 0) {
 				volume = (int)strtoul(opt + 3, NULL, 10);
+			} else if (strcmp(opt + 1, "rw") == 0) {
+				rw = true;      /* read-write (apfs_rw.c): only when asked, and not with MNT_RDONLY */
 			} else {
 				error = EINVAL;
 			}
@@ -1278,6 +1282,16 @@ apfs_mount(mount_t mp, vnode_t devvp, user_addr_t data, vfs_context_t ctx)
 	}
 	if (error == 0 && !vnode_isblk(vp)) {
 		error = ENOTBLK;
+	}
+	if (error == 0 && rw && !vfs_isrdonly(mp)) {
+		/* the volume to be written: its own layer (the device's iocount goes with it) */
+		error = apfs_rw_mount(mp, vp, path, volume, ctx);
+		kfree_data(path, MAXPATHLEN);
+		return error;
+	}
+	if (error == 0 && !vfs_isrdonly(mp)) {
+		/* anything else is read only, as it always was */
+		vfs_setflags(mp, MNT_RDONLY);
 	}
 	if (error == 0) {
 		bool shared = false;
@@ -1330,6 +1344,9 @@ apfs_mount(mount_t mp, vnode_t devvp, user_addr_t data, vfs_context_t ctx)
 static int
 apfs_unmount(mount_t mp, int mntflags, vfs_context_t ctx)
 {
+	if (apfs_rw_owns(mp)) {
+		return apfs_rw_unmount(mp, mntflags, ctx);
+	}
 	struct apfs_mount *am = APFS_MP(mp);
 	int error = vflush(mp, NULLVP, (mntflags & MNT_FORCE) ? FORCECLOSE : 0);
 
@@ -1361,6 +1378,9 @@ apfs_unmount(mount_t mp, int mntflags, vfs_context_t ctx)
 static int
 apfs_root(mount_t mp, vnode_t *vpp, __unused vfs_context_t ctx)
 {
+	if (apfs_rw_owns(mp)) {
+		return apfs_rw_root(mp, vpp, vfs_context_current());
+	}
 	struct apfs_mount *am = APFS_MP(mp);
 
 	return apfs_node_vnode(am, am->am_root_id, NULLVP, NULL, vpp);
@@ -1369,12 +1389,18 @@ apfs_root(mount_t mp, vnode_t *vpp, __unused vfs_context_t ctx)
 static int
 apfs_vget(mount_t mp, ino64_t ino, vnode_t *vpp, __unused vfs_context_t ctx)
 {
+	if (apfs_rw_owns(mp)) {
+		return apfs_rw_vget(mp, ino, vpp, vfs_context_current());
+	}
 	return apfs_node_vnode(APFS_MP(mp), (uint64_t)ino, NULLVP, NULL, vpp);
 }
 
 static int
 apfs_vfs_getattr(mount_t mp, struct vfs_attr *fsap, __unused vfs_context_t ctx)
 {
+	if (apfs_rw_owns(mp)) {
+		return apfs_rw_vfs_getattr(mp, fsap, vfs_context_current());
+	}
 	struct apfs_mount *am = APFS_MP(mp);
 	uint64_t files = am->am_vol.num_files + am->am_vol.num_dirs;
 
@@ -1446,8 +1472,11 @@ apfs_vfs_getattr(mount_t mp, struct vfs_attr *fsap, __unused vfs_context_t ctx)
 
 /* Nothing is ever dirty. */
 static int
-apfs_sync(__unused mount_t mp, __unused int waitfor, __unused vfs_context_t ctx)
+apfs_sync(mount_t mp, int waitfor, __unused vfs_context_t ctx)
 {
+	if (apfs_rw_owns(mp)) {
+		return apfs_rw_sync(mp, waitfor, vfs_context_current());
+	}
 	return 0;
 }
 

@@ -72,6 +72,7 @@ psci_smp_boot_cpu_number(void)
 #define PSCI_CPU_OFF            0x84000002u
 #define PSCI_CPU_ON             0xC4000003u
 #define PSCI_AFFINITY_INFO      0xC4000004u
+#define PSCI_SYSTEM_RESET       0x84000009u
 #define PSCI_AFFINITY_OFF       1
 
 #define PSCI_SMP_START_SECONDS  5       /* how long a started core is waited for */
@@ -126,6 +127,21 @@ psci_call(uint64_t function, uint64_t arg1, uint64_t arg2, uint64_t arg3)
                     "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17");
 	}
 	return (int64_t)x0;
+}
+
+static const char *psci_error(int64_t status);
+
+/*
+ * The whole phone restarted by its firmware: it comes up as it does from the power key, in Android. The
+ * way out when the loader is no longer there to return to (its USB gone while the kernel runs on), which
+ * loader_return() would only hang in. Returns only if the firmware refuses.
+ */
+void
+psci_system_reset(void)
+{
+	int64_t status = psci_call(PSCI_SYSTEM_RESET, 0, 0, 0);
+
+	printf("psci: SYSTEM_RESET was refused: %s\n", psci_error(status));
 }
 
 static const char *

@@ -598,6 +598,44 @@ mach_absolute_time(void)
 
 static int mach_timebase_info(mach_timebase_info_data_t *tb) { tb->numer = tb->denom = 1; return 0; }
 
+/* the still's queue (one serial queue of utility class, made once): here the work is done at once, on the caller's
+ * thread; dispatch_once's block calls nothing of a blocks runtime (a global block: its isa is all it needs) */
+typedef unsigned int dispatch_qos_class_t;
+typedef long dispatch_once_t;
+typedef void *dispatch_queue_attr_t;
+#define QOS_CLASS_UTILITY       0x11
+#define DISPATCH_QUEUE_SERIAL   NULL
+void *_NSConcreteGlobalBlock[32];
+static void
+dispatch_once(dispatch_once_t *once, void (^block)(void))
+{
+	if (*once == 0) {
+		*once = 1;
+		block();
+	}
+}
+static dispatch_queue_attr_t
+dispatch_queue_attr_make_with_qos_class(dispatch_queue_attr_t attr, dispatch_qos_class_t qos, int relative)
+{
+	(void)qos;
+	(void)relative;
+	return attr;
+}
+static dispatch_queue_t dispatch_queue_create(const char *label, dispatch_queue_attr_t attr) { (void)label; (void)attr; return (dispatch_queue_t)1; }
+static void dispatch_async_f(dispatch_queue_t queue, void *context, void (*work)(void *)) { (void)queue; work(context); }
+/* the capture thread's class (user interactive, as the preview's frames need): the host's scheduler is left as it is */
+static int pthread_set_qos_class_self_np(unsigned int qos, int relative) { (void)qos; (void)relative; return 0; }
+
+/* the thread's processor time, as Darwin's clock_gettime_nsec_np gives it */
+static uint64_t
+clock_gettime_nsec_np(clockid_t clock)
+{
+	struct timespec ts;
+
+	clock_gettime(clock, &ts);
+	return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+}
+
 /* ---- the kernel's /dev/hakios-camera, the test's ----------------------------------------------------------------- */
 
 #include "../userland/userland/src/board/camera.h"
