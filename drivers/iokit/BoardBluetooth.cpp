@@ -54,7 +54,7 @@ board_bt_publish(void)
 	BoardBluetooth * made;
 	IOService * platform;
 	uint8_t address[6];
-	uint32_t encoding = 3, speed = 3000000;
+	uint32_t encoding = 3, speed = 3000000;     /* (bluetoothd asks for this speed; the bridge keeps it, the UART runs as it runs) */
 
 	if (published != NULL) {
 		return 0;

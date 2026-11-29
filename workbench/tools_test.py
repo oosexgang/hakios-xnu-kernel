@@ -285,11 +285,14 @@ class Repository(unittest.TestCase):
         # boot_args is written by the loader (src/xnu.h) and read by the kernel through boot.h (kernel/patches/0002). The
         # line's length moves bootFlags and memSizeActual: when the two disagree the kernel sizes its memory
         # from whatever lies past what the loader wrote, and panics in its first second.
+        # (The patch's hunk of arm64/boot.h: the length as it leaves it -- a changed line, or, where the patch keeps
+        # xnu's own 1024, the unchanged line it shows around its comment.)
         loader = re.findall(r'(?m)^#define BOOT_LINE_LENGTH (\d+)$', (ROOT / 'arch/arm64/boot/src/xnu.h').read_text())
-        kernel = re.findall(r'(?m)^\+#define BOOT_LINE_LENGTH (\d+)$',
-                            (ROOT / 'kernel/patches/0002-platform-arm64.patch').read_text())
+        patch = (ROOT / 'kernel/patches/0002-platform-arm64.patch').read_text()
+        hunk = patch[patch.index('+++ b/pexpert/pexpert/arm64/boot.h'):].split('\ndiff --git ')[0]
+        kernel = re.findall(r'(?m)^[+ ]#define BOOT_LINE_LENGTH (\d+)$', hunk)
         self.assertEqual(len(loader), 1, 'arch/arm64/boot/src/xnu.h defines BOOT_LINE_LENGTH once')
-        self.assertEqual(len(kernel), 1, 'the patch sets boot.h BOOT_LINE_LENGTH once')
+        self.assertEqual(len(kernel), 1, 'the patch leaves boot.h one BOOT_LINE_LENGTH')
         self.assertEqual(loader, kernel, 'the loader and the kernel disagree on the length of the boot line')
 
     def test_every_defconfig_reads_and_names_arguments_that_are_read(self):

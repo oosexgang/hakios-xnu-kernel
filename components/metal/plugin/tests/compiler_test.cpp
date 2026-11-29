@@ -666,6 +666,28 @@ TEST(compiler_matches_the_stage_fixtures) {
         for (uint32_t i = 0; i < fbFs->stage.numInputs; i++) layer |= fbFs->stage.inputs[i].slot == 22;   // VARYING_SLOT_LAYER
         CHECK(!layer);
     }
+    // the same fetch compiled for a 4x target: txf_ms (isamm) of the sample the stage runs for, from a 2D multisample slot,
+    // the stage run once a sample -- not a 2D texel fetch at the pixel, which reads the samples side by side as pixels
+    {
+        std::vector<uint8_t> bc = bitcodeOf("tri_fb_fs");
+        std::string why;
+        std::shared_ptr<CompiledStage> s = bc.empty() ? nullptr : compileStage(bc.data(), bc.size(), &why, {}, 0, nullptr, 4);
+        CHECK(s != nullptr);
+        if (s == nullptr) std::printf("       tri_fb_fs for 4 samples: %s\n", why.c_str());
+        if (s) {
+            CHECK_EQ(uint32_t(s->stage.k.textures[0].fbTarget), 1u);
+            CHECK_EQ(uint32_t(s->stage.k.textures[0].dim), uint32_t(kTexDimMS));
+            CHECK_EQ(uint32_t(s->stage.perSamp), 1u);
+            CHECK(s->stage.sampleIdRegid != uint32_t(a6xx::kRegidNone));
+            CHECK(s->listing.find("isamm") != std::string::npos);
+            if (s->listing.find("isamm") == std::string::npos) std::printf("%s\n", s->listing.c_str());
+        }
+        std::shared_ptr<CompiledStage> one = bc.empty() ? nullptr : compileStage(bc.data(), bc.size(), &why, {}, 0, nullptr, 1);
+        if (one) {
+            CHECK_EQ(uint32_t(one->stage.k.textures[0].dim), uint32_t(kTexDim2D));
+            CHECK_EQ(uint32_t(one->stage.perSamp), 0u);
+        }
+    }
     // a framebuffer fetch beside the front end's null texture (CoreAnimation's fixed_frag_lph_cpf): the null slot sits
     // high in the table, and the fetch takes the lowest free slot, not one past the highest -- which ran past 16
     {
@@ -946,9 +968,8 @@ TEST(compiler_link_refuses_what_the_first_draw_does_not_serve) {
     m->stage.fbRead = 1;   // a framebuffer fetch is the draw's to serve now (its slot is checked there): the pipeline links
     CHECK(link(vs, m) != nullptr);
     m = copyOf(fs);
-    m->stage.perSamp = 1;
-    CHECK(link(vs, m) == nullptr);
-    expectRefusal(why, "the fragment stage tri_flat_fs runs per sample: no multisampling is served");
+    m->stage.perSamp = 1;   // a stage that runs once a sample (one reading a multisample target): the draw sets PER_SAMP_MODE
+    CHECK(link(vs, m) != nullptr);
     m = copyOf(fs);
     m->stage.dualSrcBlend = 1;   // links: the draw takes the second colour as the blend's second source
     CHECK(link(vs, m) != nullptr);
@@ -1527,10 +1548,18 @@ TEST(a_compiled_stage_comes_back_from_the_cache_and_from_a_seed) {
     std::string why;
     setenv("HAKIOS_METAL_CACHE", writable.c_str(), 1);
     unsetenv("HAKIOS_METAL_CACHE_SEED");
+    // (asked for as the cache holds it alone -- compileStageCached, what a draw may wait for -- before it is there: nothing,
+    // and nothing compiled or filed)
+    CHECK(compileStageCached(bc.data(), bc.size()) == nullptr);
+    CHECK(files(writable).empty());
     auto first = compileStage(bc.data(), bc.size(), &why);
     CHECK(first != nullptr);
     const std::vector<std::string> filed = files(writable);
     CHECK_EQ(filed.size(), size_t(1));
+    {
+        auto cached = compileStageCached(bc.data(), bc.size());
+        CHECK(cached != nullptr && first != nullptr && cached->words == first->words);
+    }
     auto again = compileStage(bc.data(), bc.size(), &why);
     CHECK(again != nullptr && first != nullptr && again->words == first->words && again->stage.k.numWords == first->stage.k.numWords);
     if (filed.size() == 1) {

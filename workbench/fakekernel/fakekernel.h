@@ -84,6 +84,10 @@ typedef void (*thread_call_func_t)(thread_call_param_t p0, thread_call_param_t p
 #define PZERO                           22
 #define PCATCH                          0x100
 thread_call_t thread_call_allocate(thread_call_func_t func, thread_call_param_t p0);
+/* (with a priority and options, which change nothing here) */
+#define THREAD_CALL_PRIORITY_HIGH       0
+#define THREAD_CALL_PRIORITY_KERNEL     1
+#define thread_call_allocate_with_options(func, p0, priority, options) thread_call_allocate((func), (p0))
 bool thread_call_enter_delayed(thread_call_t call, uint64_t deadline);
 bool thread_call_cancel(thread_call_t call);
 
@@ -98,6 +102,8 @@ bool thread_call_cancel(thread_call_t call);
 #define os_atomic_add(pointer, value, order)    __sync_add_and_fetch((pointer), (value))
 #define os_atomic_inc(pointer, order)           __sync_add_and_fetch((pointer), 1)
 #define os_atomic_cmpxchg(pointer, old, new, order)     __sync_bool_compare_and_swap((pointer), (old), (new))
+#define os_atomic_load(pointer, order)          __atomic_load_n((pointer), __ATOMIC_SEQ_CST)
+#define os_atomic_store(pointer, value, order)  __atomic_store_n((pointer), (value), __ATOMIC_SEQ_CST)
 typedef int boolean_t;
 #ifndef TRUE
 #define TRUE                            1
@@ -175,6 +181,7 @@ struct sysctl_oid {
 };
 void fake_sysctl_register(struct sysctl_oid *oid);
 int sysctl_io_number(struct sysctl_req *req, long long value, size_t size, void *pointer, int *changed);
+int sysctl_handle_int(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req);
 int fake_sysctl_out(struct sysctl_req *req, const void *data, size_t size);
 #define SYSCTL_OUT(req, p, l)   fake_sysctl_out(req, p, l)
 #define OID_AUTO (-1)
@@ -273,6 +280,9 @@ int proc_pid(proc_t p);                 /* (fake_pid, whichever process it is) *
 #define buf_seterror(bp, e)     ((bp)->error = (e))
 #define buf_setresid(bp, n)     ((bp)->resid = (uint32_t)(n))
 #define buf_biodone(bp)         ((bp)->done = true)
+/* (a request's pages, given a kernel address: here they have one already) */
+static inline int buf_map(buf_t bp, caddr_t *io_addr) { *io_addr = (caddr_t)bp->data; return 0; }
+static inline int buf_unmap(buf_t bp) { (void)bp; return 0; }
 struct bdevsw {
 	int (*d_open)(dev_t dev, int flags, int type, proc_t p);
 	int (*d_close)(dev_t dev, int flags, int type, proc_t p);
@@ -295,6 +305,9 @@ struct bdevsw {
 #define DKIOCGETBLOCKCOUNT      0x40086419ul
 #define DKIOCISWRITABLE         0x4004641dul
 #define DKIOCGETMAXBLOCKCOUNTREAD 0x40086440ul
+#define DKIOCGETMAXBLOCKCOUNTWRITE 0x40086441ul
+#define DKIOCSYNCHRONIZE        0x80206416ul
+#define DKIOCSYNCHRONIZECACHE   0x20006416ul
 #define DKIOCGETPHYSICALBLOCKSIZE 0x4004644dul
 int bdevsw_add(int index, const struct bdevsw *devsw);
 int bdevsw_remove(int index, const struct bdevsw *devsw);

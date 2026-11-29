@@ -82,7 +82,7 @@ diff --git a/bsd/conf/Makefile.arm64 b/bsd/conf/Makefile.arm64
 diff --git a/bsd/conf/files b/bsd/conf/files
 --- a/bsd/conf/files
 +++ b/bsd/conf/files
-@@ -108,6 +108,56 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
+@@ -108,6 +108,61 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
  bsd/dev/unix_startup.c			standard
  
  bsd/dev/monotonic.c         optional config_cpu_counters
@@ -93,6 +93,11 @@ diff --git a/bsd/conf/files b/bsd/conf/files
 +bsd/dev/board/goodix.c	standard
 +bsd/dev/board/bt_uart.c	standard
 +bsd/dev/board/bt_host.c	standard
++bsd/dev/board/bt_wcn6750.c	standard
++bsd/dev/board/hid.c	standard
++bsd/dev/board/loc.c	standard
++bsd/dev/board/ssc.c	standard
++bsd/dev/board/fastrpc.c	standard
 +bsd/dev/board/fts.c	standard
 +bsd/dev/board/ft5x06.c	standard
 +bsd/dev/board/cputop.c	standard
@@ -139,7 +144,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
  
  bsd/libkern/crc32.c			standard
  bsd/libkern/random.c			standard
-@@ -155,6 +205,14 @@ bsd/miscfs/devfs/devfs_vfsops.c		optional devfs
+@@ -155,6 +210,19 @@ bsd/miscfs/devfs/devfs_vfsops.c		optional devfs
  bsd/miscfs/mockfs/mockfs_fsnode.c	optional mockfs
  bsd/miscfs/mockfs/mockfs_vfsops.c	optional mockfs
  bsd/miscfs/mockfs/mockfs_vnops.c	optional mockfs
@@ -150,11 +155,16 @@ diff --git a/bsd/conf/files b/bsd/conf/files
 +bsd/miscfs/apfs/apfs_store.c		optional apfs
 +bsd/miscfs/apfs/apfs_vfsops.c		optional apfs
 +bsd/miscfs/apfs/apfs_vnops.c		optional apfs
++bsd/miscfs/apfs/apfs_node.c		optional apfs
++bsd/miscfs/apfs/apfs_w.c		optional apfs
++bsd/miscfs/apfs/apfs_bt.c		optional apfs
++bsd/miscfs/apfs/apfs_fsw.c		optional apfs
++bsd/miscfs/apfs/apfs_rw.c		optional apfs
 +bsd/miscfs/ramfs/ramfs.c			optional ramfs
  
  bsd/miscfs/routefs/routefs_ops.c	optional routefs
  
-@@ -380,6 +438,7 @@ bsd/security/audit/audit_syscalls.c		standard
+@@ -380,6 +448,7 @@ bsd/security/audit/audit_syscalls.c		standard
  bsd/security/audit/audit_worker.c		optional config_audit
  
  bsd/pthread/pthread_shims.c		standard
@@ -162,7 +172,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
  bsd/pthread/pthread_priority.c		standard
  bsd/pthread/pthread_workqueue.c		standard
  
-@@ -403,6 +462,7 @@ bsd/kern/kern_debug.c			standard
+@@ -403,6 +472,7 @@ bsd/kern/kern_debug.c			standard
  bsd/kern/kern_symfile.c			standard
  bsd/kern/kern_descrip.c			standard
  bsd/kern/kern_guarded.c			standard
@@ -197,7 +207,7 @@ diff --git a/iokit/IOKit/IOCircularDataQueueImplementation.h b/iokit/IOKit/IOCir
 diff --git a/iokit/conf/files b/iokit/conf/files
 --- a/iokit/conf/files
 +++ b/iokit/conf/files
-@@ -80,6 +80,16 @@ iokit/Kernel/IOSubMemoryDescriptor.cpp			optional iokitcpp
+@@ -80,6 +80,19 @@ iokit/Kernel/IOSubMemoryDescriptor.cpp			optional iokitcpp
  iokit/Kernel/IOGuardPageMemoryDescriptor.cpp		optional iokitcpp
  
  iokit/Kernel/IOPlatformExpert.cpp			optional iokitcpp
@@ -209,12 +219,15 @@ diff --git a/iokit/conf/files b/iokit/conf/files
 +iokit/Kernel/BoardBattery.cpp			optional iokitcpp
 +iokit/Kernel/BoardHaptics.cpp			optional iokitcpp
 +iokit/Kernel/BoardBluetooth.cpp		optional iokitcpp
++iokit/Kernel/BoardMedia.cpp			optional iokitcpp
++iokit/Kernel/MiniFairPlay.cpp				optional iokitcpp
++iokit/Kernel/MiniIOHIDResource.cpp			optional iokitcpp
 +iokit/Kernel/MiniAppleKeyStore.cpp			optional iokitcpp
 +iokit/Kernel/MiniIONetworkStack.cpp			optional iokitcpp
  iokit/Kernel/IOPlatformIO.cpp				optional iokitcpp
  
  iokit/Kernel/IOCPU.cpp					optional iokitcpp
-@@ -111,8 +121,10 @@ iokit/Tests/TestServices/TestIODeviceMemoryRosetta.cpp optional iokitcpp
+@@ -111,8 +124,10 @@ iokit/Tests/TestServices/TestIODeviceMemoryRosetta.cpp optional iokitcpp
  iokit/Tests/TestServices/TestIOUserClient2022Entitlements.cpp optional iokitcpp
  iokit/Tests/TestServices/TestIOServiceUserNotification.cpp optional iokitcpp
  iokit/Tests/TestServices/TestIODataQueues.cpp optional iokitcpp
@@ -413,7 +426,7 @@ diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
  osfmk/arm64/bcopy.s standard
  osfmk/arm64/bzero.s standard
  osfmk/arm/caches.c		standard
-@@ -123,6 +123,15 @@ osfmk/arm64/corecrypto/sha256_compress_arm64.s	standard
+@@ -123,6 +123,16 @@ osfmk/arm64/corecrypto/sha256_compress_arm64.s	standard
  osfmk/arm64/x86_64_compat.c	standard
  
  osfmk/arm/counter.c	standard
@@ -425,6 +438,7 @@ diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
 +osfmk/arm64/psci_smp.c	optional nos_arm_asm
 +osfmk/arm64/a64emu.c	standard
 +osfmk/arm64/prof.c	standard
++osfmk/arm64/vm_bsd.c	standard
 +osfmk/arm64/cpu_idle.c	standard
  
  # ECC Support

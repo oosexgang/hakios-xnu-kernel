@@ -145,6 +145,32 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 extern CFTypeRef MGCopyAnswer(CFStringRef key);
 extern CFTypeRef SecTaskCopyValueForEntitlement(void *task, CFStringRef entitlement, CFErrorRef *error);
 
+/*
+ * SERVE MODE (on when injected, unless HAKIOS_FP_WATCH_ONLY is set). The real fairplayd.H2 reads a
+ * few feature flags and returns from main at once -- it declines to work on this SEP-less device --
+ * so an AppleMediaServices thread doing a FairPlay MIG RPC into com.apple.fairplayd waits for a reply
+ * that never comes, and the App Store's whole bootstrap (seventeen promises) queues behind that one
+ * wait (userland/src/inject_store.c). _AMSFairPlayGetDeviceType is cut on the client side already, but
+ * the newer Swift AMS (AppleMediaServicesKitInternal) calls other FairPlay routines (HW info, Mescal
+ * session, anisette OTP, ADI synchronize) over the same service, and those still block.
+ *
+ * Since we are inside the process, we take the service over. We check in to com.apple.fairplayd and
+ * com.apple.fairplayd.versioned and answer EVERY routine with a standard MIG error reply
+ * (mig_reply_error with RetCode = KERN_FAILURE, reply id = request id + 100). A MIG client treats a
+ * non-success RetCode as the routine's own return, so each FairPlay call returns an error at once and
+ * AMS takes its fairPlayXFailed path -- "FairPlay has nothing here" -- exactly as cutting the device
+ * type did, but for every routine at once. The loop never returns, so the process stays up instead of
+ * exiting in 0 s, and launchd stops the ten-second respawn thrash.
+ */
+extern mach_port_t bootstrap_port;
+extern kern_return_t bootstrap_check_in(mach_port_t bp, const char *service_name, mach_port_t *server_port);
+
+typedef struct {
+	mach_msg_header_t Head;
+	NDR_record_t NDR;
+	kern_return_t RetCode;
+} hakios_mig_reply_error_t;
+
 #define CACHE_BASE 0x180000000UL
 
 static uintptr_t slide;
@@ -606,6 +632,78 @@ __attribute__((used)) static struct {
 	{ (const void *)watched_mkdir, (const void *)mkdir },
 };
 
+/*
+ * Take over the FairPlay MIG service: answer every routine with an error so no AMS FairPlay call ever
+ * blocks. Returns only if it cannot check in to a single service (then the daemon's own main runs, as
+ * before); otherwise it serves for ever and the process stays alive.
+ */
+static void
+fairplay_serve(void)
+{
+	static const char *const services[] = {
+		"com.apple.fairplayd", "com.apple.fairplayd.versioned",
+	};
+	mach_port_t set = MACH_PORT_NULL;
+	int checked = 0;
+
+	if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET, &set) != KERN_SUCCESS) {
+		say("hakios: fairplayd: could not make a port set; not serving\n");
+		return;
+	}
+	for (unsigned i = 0; i < sizeof(services) / sizeof(services[0]); i++) {
+		mach_port_t sp = MACH_PORT_NULL;
+		kern_return_t kr = bootstrap_check_in(bootstrap_port, services[i], &sp);
+
+		if (kr == KERN_SUCCESS && MACH_PORT_VALID(sp)) {
+			mach_port_move_member(mach_task_self(), sp, set);
+			checked++;
+			say("hakios: fairplayd: SERVING %s\n", services[i]);
+		} else {
+			say("hakios: fairplayd: check-in %s failed %#x\n", services[i], kr);
+		}
+	}
+	if (checked == 0) {
+		say("hakios: fairplayd: checked in to nothing; letting the daemon run as before\n");
+		return;
+	}
+	say("hakios: fairplayd: serving %d FairPlay service(s), erroring every routine\n", checked);
+	for (;;) {
+		union {
+			mach_msg_header_t Head;
+			unsigned char space[8192];
+		} req;
+		kern_return_t kr = mach_msg(&req.Head, MACH_RCV_MSG, 0, sizeof(req), set,
+		    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+		int id;
+		mach_port_t reply;
+
+		if (kr != KERN_SUCCESS) {
+			say("hakios: fairplayd: recv %#x\n", kr);
+			continue;
+		}
+		id = req.Head.msgh_id;
+		reply = req.Head.msgh_remote_port;      /* the client's send-once reply right */
+		if (MACH_PORT_VALID(reply)) {
+			hakios_mig_reply_error_t rep;
+
+			memset(&rep, 0, sizeof(rep));
+			rep.Head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+			rep.Head.msgh_size = sizeof(rep);
+			rep.Head.msgh_remote_port = reply;
+			rep.Head.msgh_local_port = MACH_PORT_NULL;
+			rep.Head.msgh_voucher_port = MACH_PORT_NULL;
+			rep.Head.msgh_id = id + 100;
+			rep.NDR = NDR_record;
+			rep.RetCode = KERN_FAILURE;
+			kr = mach_msg(&rep.Head, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+			    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+			say("hakios: fairplayd: MIG id %d -> error reply (send %#x)\n", id, kr);
+		} else {
+			say("hakios: fairplayd: MIG id %d, no reply port (dropped)\n", id);
+		}
+	}
+}
+
 __attribute__((constructor))
 static void
 hakios_fairplay_init(void)
@@ -645,5 +743,10 @@ hakios_fairplay_init(void)
 		for (int i = 0; argv != NULL && argc != NULL && i < *argc && i < 6; i++) {
 			say("hakios: fairplayd: argv[%d] = %s\n", i, (*argv)[i] != NULL ? (*argv)[i] : "(null)");
 		}
+	}
+	if (getenv("HAKIOS_FP_WATCH_ONLY") == NULL) {
+		say("hakios: fairplayd: taking over the FairPlay service (serve mode)\n");
+		fairplay_serve();       /* does not return once it has checked in: the process stays up */
+		say("hakios: fairplayd: serve mode could not start; the daemon's own main will run\n");
 	}
 }

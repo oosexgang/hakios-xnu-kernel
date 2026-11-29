@@ -26,6 +26,7 @@
 #include "log.h"
 
 extern void hakios_bt_uart_init(void);
+extern void hakios_bt_wcn6750_init(void);
 extern void hakios_scmi_perf_init(void);
 extern void hakios_prof_start(void);            /* osfmk/arm64/prof.c */
 extern void hakios_backlight_init(void);        /* bsd/dev/board/backlight.c */
@@ -72,6 +73,7 @@ hakios_drivers_init(void)
 	}
 	/* what everything else reads */
 	hakios_input_init();           /* /dev/hakios-touch: the queue every source of touches and keys feeds */
+	hakios_hid_init();             /* /dev/hakios-hid: the HID devices programs make (board/hid.c, MiniIOHIDResource.cpp) */
 	hakios_board_init();            /* which board this is and what it has, in the log (board/board.c) */
 
 	/* the processor */
@@ -146,6 +148,9 @@ hakios_drivers_init(void)
 	}
 	if (CONFIG_BT_WCN_UART) {
 		hakios_bt_uart_init();  /* boot-arg bt=1: Bluetooth UART identification, after RPMh/SPMI users */
+	}
+	if (CONFIG_BT_WCN6750) {
+		hakios_bt_wcn6750_init();  /* boot-arg bt=N: a WCN6750 wired as redwood's, for bluetoothd */
 	}
 
 	/* storage that is not the phone's own */

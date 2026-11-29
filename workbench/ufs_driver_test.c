@@ -231,6 +231,16 @@ ufshc_read(uint8_t lun __unused, uint64_t offset, uint8_t *dst, uint64_t len)
 	return 0;
 }
 void ufshc_report(const char *when __unused) {}
+/* (the same read, its caller spinning a while before it sleeps: here there is no waiting either way) */
+int ufshc_read_spin(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len, uint32_t spin_us __unused) { return ufshc_read(lun, offset, dst, len); }
+/* the data volume's writes (ufs_write=1 with the native driver): no controller here, so nothing may be written */
+int ufshc_set_write_window(uint8_t lun __unused, uint64_t first __unused, uint64_t end __unused) { return ENXIO; }
+bool ufshc_can_write(void) { return false; }
+int ufshc_write(uint8_t lun __unused, uint64_t offset __unused, const uint8_t *src __unused, uint64_t len __unused) { return EROFS; }
+int ufshc_flush(uint8_t lun __unused) { return 0; }
+/* Settings' disk0 (BoardMedia.cpp) and the data volume's last commit (fs/apfs/apfs_rw.c): neither is here */
+int hakios_media_publish(const char *bsd_name __unused, uint64_t bytes __unused, uint32_t block_size __unused, int major __unused, int minor __unused) { return 0; }
+void apfs_rw_sync_all(void) {}
 
 static void
 partition(uint32_t index, const char *name, uint32_t block_size, uint64_t blocks, uint64_t start_lba, uint8_t flags)

@@ -2468,7 +2468,7 @@ glink_send(const void *data, uint32_t length)
  * ("new server": a service, an instance, a node, a port), and later their going. We are node 1
  * (Linux's default, and what this phone's Android is); the DSP says who it is in what it sends.
  * The interface for the rest of the kernel is sys/board/qrtr.h: the four calls at the end of
- * this section, handed to the QMI helpers (drivers/modem/hakios_qmi.c), which is what speaks to the
+ * this section, handed to the QMI helpers (drivers/modem/board/qmi.c), which is what speaks to the
  * services.
  */
 #define HAKIOS_QRTR_MAX        8192            /* the most a datagram holds, either way */
@@ -3904,6 +3904,17 @@ hakios_wifi_stop(void)
 	for (unsigned ms = 0; whole_runs && ms < 40000; ms += 10) {
 		sleep_ms(10);
 	}
+	/*
+	 * The network left before the radio goes: the access point told (deauthentication), as Android's driver tells it when
+	 * the phone restarts. Left joined, the access point keeps our station until it times it out, and the next run's join
+	 * found it so: authenticated, then three association requests unanswered (29.11). A second at the most.
+	 */
+	if (hakios_sta_ask_leave() == 0) {
+		for (unsigned ms = 0; hakios_sta_busy() && ms < 1000; ms += 10) {
+			sleep_ms(10);
+		}
+		tell("wifi: the network is left before the radio goes off\n");
+	}
 	hakios_apple80211_summary();
 	lck_mtx_lock(&dsp_lock);
 	if (dsp_started && !dirty) {
@@ -4006,8 +4017,8 @@ join_given(uint64_t began)
 		tell("wifi: THE NETWORK OF THE FILE IS JOINED, %llu.%llu s after the kernel began on the radio\n", (now_us() - began) /
 		    1000000, (now_us() - began) / 100000 % 10);
 	} else {
-		tell("wifi: THE NETWORK OF THE FILE IS NOT JOINED (%d, %d): the radio waits to be asked. The last of what was said:\n",
-		    error, state->last_error);
+		tell("wifi: THE NETWORK OF THE FILE IS NOT JOINED (%d, %d) yet: it is tried again (board/sta.c). The last of what "
+		    "was said:\n", error, state->last_error);
 		say_kept();
 	}
 	kfree_data(state, sizeof(*state));

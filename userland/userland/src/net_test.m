@@ -18,6 +18,8 @@
  *   reach NAME            what SCNetworkReachability says: the question applications ask first
  *   nwpath SECONDS        what Network.framework says about the path, and again on every change
  *   wait SECONDS
+ *   name                  the device's name (ComputerName), "iPhone" or boot-arg devname=, once configd has made
+ *                         its configuration; also done beside "wifi"
  *   wifi                  what the job com.hakios.wifi runs in every image: if the kernel was
  *                         started with wifi=1, wait for the radio's interface (en0) to appear,
  *                         and ask for it to be configured by DHCP ("dhcp en0") only if configd
@@ -88,6 +90,17 @@ extern CFArrayRef SCDynamicStoreCopyKeyList(SCDynamicStoreRef store, CFStringRef
 extern CFPropertyListRef SCDynamicStoreCopyValue(SCDynamicStoreRef store, CFStringRef key);
 extern Boolean SCDynamicStoreSetNotificationKeys(SCDynamicStoreRef store, CFArrayRef keys, CFArrayRef patterns);
 extern CFRunLoopSourceRef SCDynamicStoreCreateRunLoopSource(CFAllocatorRef allocator, SCDynamicStoreRef store, CFIndex order);
+typedef const struct __SCPreferences *SCPreferencesRef;
+extern SCPreferencesRef SCPreferencesCreate(CFAllocatorRef allocator, CFStringRef name, CFStringRef prefsID);
+extern CFPropertyListRef SCPreferencesGetValue(SCPreferencesRef prefs, CFStringRef key);
+extern Boolean SCPreferencesLock(SCPreferencesRef prefs, Boolean wait);
+extern Boolean SCPreferencesUnlock(SCPreferencesRef prefs);
+extern Boolean SCPreferencesSetComputerName(SCPreferencesRef prefs, CFStringRef name, CFStringEncoding encoding);
+extern Boolean SCPreferencesCommitChanges(SCPreferencesRef prefs);
+extern Boolean SCPreferencesApplyChanges(SCPreferencesRef prefs);
+extern CFDictionaryRef SCPreferencesPathGetValue(SCPreferencesRef prefs, CFStringRef path);
+extern int SCError(void);
+extern const char *SCErrorString(int status);
 
 static double
 seconds(void)
@@ -394,6 +407,95 @@ reach(const char *name)
  * makes has none (Settings then shows a spinner where the tick belongs). Only a kernel without
  * those IOKit objects gets the call.
  */
+/*
+ * The device's name, which a restored iPhone has from its set-up and this one has not: Settings' Bluetooth pane says
+ * "discoverable as (null)" (BluetoothSettings asks SCDynamicStoreCopyComputerName) and bluetoothd names its radio
+ * "iOS". Written the way iOS writes it, into the system configuration's preferences, and only once configd has made
+ * its own (CurrentSet): preferences of ours with nothing but a name in them would be taken for a configuration, and
+ * the Wi-Fi's network service would not be made. "iPhone", what MobileGestalt answers here; boot-arg devname=NAME
+ * (no spaces) names it otherwise. bluetoothd sees the change and writes the radio's name again.
+ * Whether there is a name is read from the preferences, where it is kept between boots -- Settings > General > About
+ * puts the user's there, through lockdownd -- and not from configd's store: configd shows the name there
+ * (Setup:/System) only to a process with com.apple.developer.device-information.user-assigned-device-name, as
+ * bluetoothd, lockdownd and Settings have, and to anyone else it is not there at all. Asked there, every boot took
+ * the device for unnamed and named it "iPhone" over the user's name.
+ * (After the MediaTek port's net_test, darwin-redwood x6826b, runs 760-762.)
+ */
+static NSString *
+named_in(SCPreferencesRef preferences)
+{
+	NSDictionary *system = (__bridge NSDictionary *)SCPreferencesPathGetValue(preferences, CFSTR("/System/System"));
+	id name = [system isKindOfClass:NSDictionary.class] ? system[@"ComputerName"] : nil;
+
+	return [name isKindOfClass:NSString.class] && [name length] != 0 ? name : nil;
+}
+
+static void
+device_name(void)
+{
+	char arguments[1024] = "", chosen[64] = "iPhone";
+	size_t size = sizeof(arguments) - 1;
+	double start = seconds();
+	SCPreferencesRef preferences = NULL;
+
+	if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0) {
+		for (const char *word = strtok(arguments, " "); word != NULL; word = strtok(NULL, " ")) {
+			if (strncmp(word, "devname=", 8) == 0 && word[8] != 0) {
+				snprintf(chosen, sizeof(chosen), "%s", word + 8);
+			}
+		}
+	}
+	for (;;) {
+		if (preferences != NULL) {
+			CFRelease(preferences);
+		}
+		preferences = SCPreferencesCreate(NULL, CFSTR("net_test"), NULL);
+		NSString *has = preferences != NULL ? named_in(preferences) : nil;
+
+		if (has != nil) {
+			printf("net_test: name: the device is named \"%s\" already\n", has.UTF8String);
+			CFRelease(preferences);
+			return;
+		}
+		if (preferences != NULL && SCPreferencesGetValue(preferences, CFSTR("CurrentSet")) != NULL) {
+			break;
+		}
+		if (seconds() - start > 90) {
+			printf("net_test: name: configd has made no configuration in 90 s: the name is left unset\n");
+			if (preferences != NULL) {
+				CFRelease(preferences);
+			}
+			return;
+		}
+		sleep(1);
+	}
+	CFStringRef name = CFStringCreateWithCString(NULL, chosen, kCFStringEncodingUTF8);
+	bool locked = SCPreferencesLock(preferences, true);
+	bool done = name != NULL && SCPreferencesSetComputerName(preferences, name, kCFStringEncodingUTF8) &&
+	    SCPreferencesCommitChanges(preferences) && SCPreferencesApplyChanges(preferences);
+	int error = done ? 0 : SCError();
+
+	if (locked) {
+		SCPreferencesUnlock(preferences);
+	}
+	CFRelease(preferences);
+	if (name != NULL) {
+		CFRelease(name);
+	}
+	if (!done) {
+		printf("net_test: name: \"%s\" not set: %s\n", chosen, SCErrorString(error));
+		return;
+	}
+	preferences = SCPreferencesCreate(NULL, CFSTR("net_test"), NULL);
+	NSString *has = preferences != NULL ? named_in(preferences) : nil;
+
+	printf("net_test: name: \"%s\" %s after %.1f s\n", chosen, has != nil && [has isEqualToString:@(chosen)] ?
+	    "written and read back" : "written, NOT read back", seconds() - start);
+	if (preferences != NULL) {
+		CFRelease(preferences);
+	}
+}
+
 static void
 wifi(void)
 {
@@ -701,7 +803,17 @@ main(int argc, char **argv)
 				nwpath(atof(argv[++i]));
 			} else if (strcmp(step, "wait") == 0 && i + 1 < argc) {
 				usleep((useconds_t)(atof(argv[++i]) * 1e6));
+			} else if (strcmp(step, "name") == 0) {
+				device_name();
 			} else if (strcmp(step, "wifi") == 0) {
+				/* the job com.hakios.wifi is the one of ours every image with configd runs at its start: the
+				 * name goes with it, beside the wait for the radio and not before it */
+				fflush(stdout);
+				if (fork() == 0) {
+					device_name();
+					fflush(stdout);
+					_exit(0);
+				}
 				wifi();
 			} else if (strcmp(step, "watch") == 0 && i + 1 < argc) {
 				watch(atof(argv[++i]));

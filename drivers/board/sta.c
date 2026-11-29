@@ -18,7 +18,11 @@
  * be joined (a wrong passphrase), the standing one is joined again. And when the access point sends
  * the station away (a router restarting, or dropping a station it thinks idle: deauthentication),
  * the standing network is joined again after a moment, then less and less often while that fails:
- * wifid does not, since it never joined that network itself.
+ * wifid does not, since it never joined that network itself. So too when the standing network could
+ * not be joined at all -- at the start, or when the radio came back on: an access point that still
+ * holds the station of a run that ended without leaving it can authenticate it and then let three
+ * association requests go unanswered while it lets the old one go (29.11: no network for the whole
+ * run, and nobody tried again; the next boot, the same access point answered at once).
  */
 #include <kern/clock.h>
 #include <kern/kalloc.h>
@@ -57,6 +61,14 @@ static uint64_t rejoin_at;                      /* when the standing network is 
 static unsigned rejoin_tries;                   /* ... and how many times that has been tried since it was last joined */
 static bool rejoining;                          /* the join under way is such a one */
 static bool join_by_darwin;                     /* the join under way, or the last, was asked_join_by_darwin (the thread's) */
+/*
+ * A network joined is asked of every QUALITY_MS how it is heard (ops->quality()), and Apple80211 told when that changes:
+ * wifid draws the status bar's bars from the signal it is told of last, and was told it once, at the join -- and the
+ * radio's firmware keeps the joined access point's beacons to itself, so the signal of the join was the only one there was.
+ */
+#define QUALITY_MS      2000
+static bool sta_joined;                         /* a network is joined, as far as this thread knows */
+static uint64_t quality_at;                     /* when it is asked next (0: not) */
 
 static struct hakios_sta_bss *heard;           /* by the last scan that came to an end */
 static unsigned heard_count;
@@ -113,12 +125,45 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 				}
 				continue;
 			}
-			if (rejoin_at != 0 && sta_ops != NULL) {
-				/* (with no station, a rejoin's time come and gone would wake this at once, every time: not slept to) */
-				lck_mtx_sleep_deadline(&sta_lock, LCK_SLEEP_DEFAULT, (event_t)&sta_ops, THREAD_UNINT, rejoin_at);
-			} else {
-				lck_mtx_sleep(&sta_lock, LCK_SLEEP_DEFAULT, (event_t)&sta_ops, THREAD_UNINT);
+			if (sta_joined && quality_at != 0 && sta_ops != NULL && sta_ops->quality != NULL &&
+			    mach_absolute_time() >= quality_at) {
+				break;
 			}
+			{
+				/* (with no station, a rejoin's time come and gone would wake this at once, every time: not slept to) */
+				uint64_t deadline = sta_ops != NULL ? rejoin_at : 0;
+
+				if (sta_joined && quality_at != 0 && sta_ops != NULL && sta_ops->quality != NULL &&
+				    (deadline == 0 || quality_at < deadline)) {
+					deadline = quality_at;
+				}
+				if (deadline != 0) {
+					lck_mtx_sleep_deadline(&sta_lock, LCK_SLEEP_DEFAULT, (event_t)&sta_ops, THREAD_UNINT, deadline);
+				} else {
+					lck_mtx_sleep(&sta_lock, LCK_SLEEP_DEFAULT, (event_t)&sta_ops, THREAD_UNINT);
+				}
+			}
+		}
+		if (!(asked_power || asked_leave || asked_join || asked_scan)) {
+			/* nothing asked: the quality tick (the wait above ends so only with a station side that has quality()) */
+			bool changed;
+
+			ops = sta_ops;
+			clock_interval_to_deadline(QUALITY_MS, NSEC_PER_MSEC, &quality_at);
+			sta_calls = true;
+			lck_mtx_unlock(&sta_lock);
+			/*
+			 * Told every time, changed or not: wifid takes the link's quality as a running report, as Apple's drivers send
+			 * it every few seconds; told only on a change, a signal that held still was told once, 2 s after the join,
+			 * before wifid had set the link up to take it -- and the bars stayed at none.
+			 */
+			changed = ops->quality();
+			hakios_apple80211_event(HAKIOS_STA_QUALITY, changed);
+			lck_mtx_lock(&sta_lock);
+			sta_calls = false;
+			lck_mtx_unlock(&sta_lock);
+			thread_wakeup((event_t)&sta_calls);
+			continue;
 		}
 		ops = sta_ops;
 		/* one thing at a time, in the order that makes sense when several wait */
@@ -155,6 +200,9 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 				kfree_data(state, sizeof(*state));
 			}
 			error = ops->power(power_on);
+			if (!power_on) {
+				sta_joined = false;
+			}
 			if (!power_on && was_joined) {
 				hakios_apple80211_event(HAKIOS_STA_LINK, 0);
 			}
@@ -174,11 +222,21 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 			}
 			lck_mtx_unlock(&sta_lock);
 		} else if (leave) {
+			sta_joined = false;
 			ops->leave();
 			hakios_apple80211_event(HAKIOS_STA_LINK, 0);
 		} else if (do_join) {
+			uint8_t tried[sizeof(join.ssid)];
+			uint8_t tried_length = join.ssid_length;
+			bool tried_standing;
+
+			memcpy(tried, join.ssid, sizeof(tried));
 			error = ops->join(&join);
 			bzero(&join, sizeof(join));
+			sta_joined = error == 0;
+			if (error == 0) {
+				clock_interval_to_deadline(QUALITY_MS, NSEC_PER_MSEC, &quality_at);
+			}
 			hakios_apple80211_event(HAKIOS_STA_JOIN_DONE, error);
 			if (error == 0) {
 				hakios_apple80211_event(HAKIOS_STA_LINK, 1);
@@ -191,12 +249,18 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 				asked_join_by_darwin = false;
 			}
 			bzero(&fallback, sizeof(fallback));
+			/* (compared now, after the join: whoever asked for the standing one names it so once the join is asked) */
+			tried_standing = standing.ssid_length != 0 && standing.ssid_length == tried_length &&
+			    memcmp(standing.ssid, tried, tried_length) == 0;
 			if (error == 0) {
 				rejoin_tries = 0;
-			} else if (do_rejoin) {
+			} else if (do_rejoin || tried_standing) {
 				rejoin_later();
 			}
 			lck_mtx_unlock(&sta_lock);
+			if (error != 0 && tried_standing && !do_rejoin) {
+				hakios_wifi_tell("wifi: the network of the file is not joined (%d): it is tried again in a moment\n", error);
+			}
 			if (do_rejoin && error == 0) {
 				hakios_wifi_tell("wifi: THE NETWORK OF THE FILE IS JOINED AGAIN after it was lost\n");
 			} else if (do_rejoin) {
@@ -289,6 +353,7 @@ hakios_sta_lost(int error)
 {
 	hakios_apple80211_event(HAKIOS_STA_LINK, error != 0 ? error : ECONNRESET);
 	lck_mtx_lock(&sta_lock);
+	sta_joined = false;
 	if (sta_ops != NULL) {
 		rejoin_later();
 	}
@@ -477,6 +542,27 @@ hakios_sta_channels(struct hakios_sta_channel *out, unsigned most)
 	memcpy(out, channels, count * sizeof(*out));
 	lck_mtx_unlock(&sta_lock);
 	return count;
+}
+
+/* The country whose rules the radio keeps to, as the station side says (two letters; "00", the world's, is no country). */
+bool
+hakios_sta_country(char code[3])
+{
+	struct hakios_sta_state *state = kalloc_data(sizeof(*state), Z_WAITOK | Z_ZERO);
+	bool known = false;
+
+	if (state == NULL) {
+		return false;
+	}
+	hakios_sta_state(state);
+	if (state->country[0] >= 'A' && state->country[0] <= 'Z' && state->country[1] >= 'A' && state->country[1] <= 'Z') {
+		code[0] = state->country[0];
+		code[1] = state->country[1];
+		code[2] = 0;
+		known = true;
+	}
+	kfree_data(state, sizeof(*state));
+	return known;
 }
 
 bool

@@ -22,6 +22,7 @@
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
 #include <sys/board/input.h>
+#include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
@@ -468,13 +469,51 @@ static bool park_wanted;
 #define GOV_UP_BUSY             90
 #define GOV_DOWN_LOOKS          4
 #define GOV_ROWS                40
+/*
+ * And while the interface moves -- a finger on the screen, or a frame shown (hakios_cpufreq_hint(): the touch driver's
+ * samples, the display's swaps) in the last GOV_HINT_MS -- no governed group below GOV_HINT_PCT of its top speed. By
+ * load alone a frame's work came in bursts of a few milliseconds every 8.3, half the look busy or less, and the governor
+ * held the big cores at 691-806 MHz between gestures and well into each: on the home screen's pages a frame in six
+ * came 26 ms or more after the one before, the cores' rows at the bottom in the thermal lines of those seconds
+ * (tour warm2, 25.11). Up at the next look (PARK_MS) after the hint, down as before once the hints stop.
+ */
+#define GOV_HINT_MS             200
+/*
+ * The top speed itself: the Control Center opened and closed for 120 s, the floor changed every 10 s in the same boot
+ * (sysctl, tour govab, 27.11): at 100 % 62.1 frames a second and 11 seconds of 41 under 55; at 80 % 59.9 and 19 of 52 --
+ * SpringBoard's main thread works the whole of each frame of the opening (19-20 ms of every 20) and goes as fast as its
+ * core. The panel's thermal limits (LMh) still have the last word on a hot phone.
+ */
+#define GOV_HINT_PCT            100
+/* (boot-arg gov_hint_pct=N and sysctl kern.hakios.gov_hint_pct: another floor while the interface moves, 0 to 100 -- for
+ * an A/B in one boot, the governor taking a change at its next look) */
+static uint32_t gov_hint_pct = GOV_HINT_PCT;
+SYSCTL_DECL(_kern_hakios);
+SYSCTL_UINT(_kern_hakios, OID_AUTO, gov_hint_pct, CTLFLAG_RW | CTLFLAG_LOCKED, &gov_hint_pct, 0,
+    "the governed groups' floor while the interface moves, in % of their top speed");
+static uint64_t gov_hint_at;            /* mach_absolute_time() of the last hint */
+static uint64_t gov_hint_span;          /* GOV_HINT_MS in absolute time */
+static uint32_t gov_hinted;             /* looks under a hint since the last line in the log */
 static struct gov_group {
 	vm_offset_t base;               /* 0: not governed */
 	uint32_t rows, khz[GOV_ROWS], top, row, down_looks, down_most;
 	uint32_t cores;                 /* the kernel's cores in it, by cpu number */
+	uint32_t hint_row;              /* the lowest row while the interface moves (gov_hint_pct) */
+	uint32_t hint_pct;              /* ...for that floor */
 	uint64_t looks_at[GOV_ROWS];    /* (for the log: how many looks at each row) */
 } gov[CPUFREQ_GROUPS];
 static bool gov_on;
+
+/* the lowest row of G at gov_hint_pct of its top speed or more */
+static void
+gov_hint_row(struct gov_group *g)
+{
+	const uint32_t pct = MIN(gov_hint_pct, 100u);
+
+	for (g->hint_row = 0; g->hint_row < g->top && g->khz[g->hint_row] < g->khz[g->top] / 100 * pct; g->hint_row++) {
+	}
+	g->hint_pct = pct;
+}
 
 static void
 gov_set(struct gov_group *g, uint32_t row)
@@ -528,18 +567,31 @@ gov_start(void)
 			g->rows = row + 1;
 		}
 		g->top = g->rows - 1;
+		PE_parse_boot_argn("gov_hint_pct", &gov_hint_pct, sizeof(gov_hint_pct));
+		gov_hint_row(g);
 		/* (an index into khz[] and looks_at[]: never past the table, whatever the register reads; Linux bounds it too) */
 		g->row = MIN(rd(g->base + layout->perf_state), g->top);
 		gov_on = true;
-		printf("cpufreq: group %u (cores %#x) by its load: %u rows, %u to %u MHz\n", d, g->cores, g->rows, g->khz[0] / 1000,
-		    g->khz[g->top] / 1000);
+		printf("cpufreq: group %u (cores %#x) by its load: %u rows, %u to %u MHz; %u MHz at least while the interface moves\n", d,
+		    g->cores, g->rows, g->khz[0] / 1000, g->khz[g->top] / 1000, g->khz[g->hint_row] / 1000);
 	}
+}
+
+/* The interface moves: a touch sample, a frame shown (see GOV_HINT_MS). Any context but an interrupt's; cheap. */
+void
+hakios_cpufreq_hint(void)
+{
+	os_atomic_store(&gov_hint_at, mach_absolute_time(), relaxed);
 }
 
 /* a look: BUSY the share of the last look each core was busy, in percent */
 static void
 gov_look(const uint32_t *busy)
 {
+	const uint64_t hint = os_atomic_load(&gov_hint_at, relaxed);
+	const bool moving = hint != 0 && mach_absolute_time() - hint < gov_hint_span;
+
+	gov_hinted += moving;
 	for (uint32_t d = 0; d < CPUFREQ_GROUPS; d++) {
 		struct gov_group *g = &gov[d];
 		uint32_t most = 0, want, need;
@@ -558,6 +610,12 @@ gov_look(const uint32_t *busy)
 		}
 		if (most >= GOV_UP_BUSY) {
 			want = g->top;
+		}
+		if (g->hint_pct != MIN(gov_hint_pct, 100u)) {
+			gov_hint_row(g);
+		}
+		if (moving && want < g->hint_row) {
+			want = g->hint_row;
 		}
 		if (want >= g->row) {
 			gov_set(g, want);
@@ -607,6 +665,7 @@ park_thread(void *arg __unused, wait_result_t wr __unused)
 		return;
 	}
 	nanoseconds_to_absolutetime(10 * NSEC_PER_SEC, &ten);
+	nanoseconds_to_absolutetime(GOV_HINT_MS * NSEC_PER_MSEC, &gov_hint_span);
 	parked = parking;
 	if (parking) {
 		sched_perfcontrol_update_recommended_cores(big);
@@ -669,8 +728,18 @@ park_thread(void *arg __unused, wait_result_t wr __unused)
 				}
 				memset(gov[d].looks_at, 0, sizeof(gov[d].looks_at));
 			}
-			hakios_tl("tl: k %u looks, %u times the small cores taken, %u times parked again;%s\n", park_stat.looks,
-			    park_stat.unparked, park_stat.parks, rows);
+			/* (and how often programs read the timer themselves: each one a trap to the EL0 vector's 24 MHz answer, locore.s) */
+			extern uint64_t hakios_tb_emulated;
+			static uint64_t tb_said;
+			uint64_t tb_now = hakios_tb_emulated, tb_ns;
+
+			absolutetime_to_nanoseconds(now - said, &tb_ns);
+			hakios_tl("tl: k %u looks (%u while the interface moved), %u times the small cores taken, %u times parked again, %s now;%s; "
+			    "timer reads trapped: %llu/s\n",
+			    park_stat.looks, gov_hinted, park_stat.unparked, park_stat.parks, !parking ? "never parked" : parked ? "parked" : "taken",
+			    rows, tb_ns >= 1000000 ? (tb_now - tb_said) * 1000ull / (tb_ns / 1000000ull) : 0ull);
+			tb_said = tb_now;
+			gov_hinted = 0;
 			memset(&park_stat, 0, sizeof(park_stat));
 			said = now;
 		}

@@ -17,5 +17,7 @@ void MiniIOSurfaceStart(IOService * provider);
 void MiniIOMobileFramebufferStart(IOService * provider);
 void MiniAppleKeyStoreStart(void);
 void MiniIONetworkStackStart(void);
+void MiniFairPlayStart(void);
+void MiniIOHIDResourceStart(void);
 
 #endif /* _IOKIT_MINIDRIVERS_H */

@@ -66,6 +66,8 @@ K:	battery-uefi; battery=
 BLUETOOTH
 F:	drivers/board/bt_uart.c
 F:	drivers/board/bt_host.c
+F:	drivers/board/bt_wcn6750.c
+F:	drivers/board/bt_wcn6750_qca.h
 F:	drivers/board/bt_hci.h
 F:	drivers/board/bt_qca.h
 F:	drivers/board/bt_queue.h
@@ -76,9 +78,10 @@ T:	workbench/bt_hci_test.c
 T:	workbench/bt_qca_test.c
 T:	workbench/bt_queue_test.c
 T:	workbench/bt_host_test.c
+T:	workbench/bt_wcn6750_test.c
 D:	Documentation/bluetooth.md
 D:	Documentation/drivers.md
-K:	bluetooth-wcn-uart; bt=, bt_fw=, bt_quirks=
+K:	bluetooth-wcn-uart, bluetooth-wcn6750; bt=, bt_fw=, bt_quirks=, bt_baud=, bt_nvm=, bt_nvm_file=
 
 BOARDS AND DEVICE PACKAGES
 F:	arch/arm64/boot/dts/
@@ -106,6 +109,8 @@ BUTTONS AND INPUT
 F:	drivers/board/buttons.c
 F:	drivers/board/input.c
 F:	drivers/board/virtio_input.c
+F:	drivers/board/hid.c
+F:	drivers/iokit/MiniIOHIDResource.cpp
 F:	include/board/input.h
 T:	workbench/buttons_driver_test.c
 T:	workbench/input_queue_test.c
@@ -263,13 +268,15 @@ F:	drivers/board/mpss.c
 F:	drivers/board/nas.c
 F:	drivers/board/cell.c
 F:	drivers/board/ipa.c
+F:	drivers/board/loc.c
 F:	include/board/ipa.h
+F:	include/board/loc.h
 F:	include/board/nas.h
 T:	workbench/cell_driver_test.c
 T:	workbench/mpss_driver_test.c
 T:	workbench/nas_test.c
 T:	workbench/qmi/run.sh
-K:	mpss=
+K:	mpss=; modem=; gnss
 
 ORIENTATION AND SENSORS
 F:	drivers/board/imu.c
@@ -278,6 +285,9 @@ F:	drivers/board/sensor_axes_core.h
 F:	drivers/board/sensors_core.h
 F:	drivers/board/lsm6dso_core.h
 F:	drivers/board/bmi160_core.h
+F:	drivers/board/ssc.c
+F:	drivers/board/fastrpc.c
+F:	include/board/motion.h
 T:	workbench/imu_driver_test.c
 T:	workbench/orientation_test.c
 T:	workbench/sensor_axes_test.c
@@ -337,6 +347,7 @@ F:	security/
 F:	crypto/
 F:	components/sep/
 F:	drivers/iokit/MiniAppleKeyStore.cpp
+F:	drivers/iokit/MiniFairPlay.cpp
 T:	workbench/minicrypto_test.c
 
 STORAGE
@@ -344,11 +355,12 @@ F:	drivers/board/ufs.c
 F:	drivers/board/ufshc.c
 F:	drivers/board/ufshc.h
 F:	drivers/board/virtio_blk.c
+F:	drivers/iokit/BoardMedia.cpp
 T:	workbench/ufs_driver_test.c
 T:	workbench/ufs_whitelist_test.c
 T:	workbench/ufs_native_read_test.c
 D:	Documentation/porting.md
-K:	ufs=, ufs_native=
+K:	ufs=, ufs_native=, ufs_write=, var_apfs=
 
 THE DRIVERS' COMMON PARTS
 F:	drivers/board/kernel.h

@@ -126,6 +126,8 @@ void MiniIOMobileFramebufferShow(const uint8_t *pixels __unused, uint32_t width 
     uint32_t row_bytes __unused) {}
 void HakiosGPUStart(void) {}
 void HakiosGPUStop(void) {}
+/* what the GPU's user clients hold, from BoardGPU.cpp (for the log at a fault): none here */
+int hakios_gpu_memory_report(char *out, size_t room) { if (room > 0) { out[0] = 0; } return 0; }
 void hakios_tl(const char *format __unused, ...) {}
 
 /* the small image's files: none, unless a scenario puts one there */

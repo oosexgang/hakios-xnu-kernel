@@ -11,7 +11,8 @@
  * Where the kernel has a flashlight (boot-arg torch=3, bsd/dev/board/torch.c: /dev/hakios-torch takes a
  * level of 0 to 1000), each FigFlashlightLocal is given a device and a stream of ours
  * (-_createDeviceAndStream), whose "TorchLevel" goes to the kernel; it says it is available
- * (-isAvailable), and the capture stack's thermal monitor does not take the level down
+ * (-isAvailable, and in the "FlashlightAvailable" notification a client is sent as it connects),
+ * and the capture stack's thermal monitor does not take the level down
  * (-[FigCaptureThermalMonitor maxTorchLevel] 1, -[FigFlashlightLocal isOverheated] NO): the kernel's
  * driver guards the light itself -- Android's current at most, a time limit, the module's fault and
  * temperature flags, the PMIC's and the battery's temperature. Everything else of FigFlashlightLocal is
@@ -230,6 +231,27 @@ is_available(__unused id self, __unused SEL selector)
 	return YES;
 }
 
+/*
+ * What a client is told of the flashlight's availability, as it connects (-[FigFlashlightLocal notifyForCurrentState])
+ * and as the capture devices come and go (-_handleDeviceAvailabilityChangedNotification:): not -isAvailable, which
+ * answers a client that asks, but -[BWFigCaptureDeviceVendor isActiveDefaultDeviceAvailableToFlashlight:] of the
+ * camera's device vendor -- none without the camera (cam=5), and a message to nil is NO. SpringBoard, which takes the
+ * flashlight's state from what it is told, was told "not available", and the lock screen's flashlight button stayed
+ * off (29.11: "FlashlightAvailable = 0" to SpringBoard while -isAvailable said yes). The flashlight is the kernel's: in
+ * that notification it is available, as -isAvailable says; the others go as Apple's code posts them.
+ */
+typedef void (*post_fn)(id, SEL, CFStringRef, id);
+static post_fn original_post;
+
+static void
+post_notification(id self, SEL selector, CFStringRef name, id value)
+{
+	if (name != NULL && CFStringCompare(name, CFSTR("FlashlightAvailable"), 0) == kCFCompareEqualTo) {
+		value = (id)kCFBooleanTrue;
+	}
+	original_post(self, selector, name, value);
+}
+
 static BOOL
 is_overheated(__unused id self, __unused SEL selector)
 {
@@ -278,6 +300,13 @@ flashlight_init(void)
 	}
 	original_create = (int_fn)was;
 	replace("FigFlashlightLocal", "isAvailable", "B@:", (IMP)is_available, NULL);
+	{
+		IMP was = NULL;
+
+		if (replace("FigFlashlightLocal", "_postNotification:withValue:", "v@:^{}@", (IMP)post_notification, &was)) {
+			original_post = (post_fn)was;
+		}
+	}
 	replace("FigFlashlightLocal", "isOverheated", "B@:", (IMP)is_overheated, NULL);
 	replace("FigCaptureThermalMonitor", "maxTorchLevel", "f@:", (IMP)max_torch_level, NULL);
 	say("hakios: cameracaptured: the flashlight is the kernel's (/dev/hakios-torch)\n");

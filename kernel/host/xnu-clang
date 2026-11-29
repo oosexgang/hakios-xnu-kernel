@@ -26,5 +26,8 @@ export IPHONEOS_DEPLOYMENT_TARGET=${XNU_SDK_VERSION:-16.5}
 # the clang: XNU_CLANG_DIR, or the one the kernel was built with (kernel/build.sh keeps it in host/clang-dir)
 [ -n "${XNU_CLANG_DIR:-}" ] || XNU_CLANG_DIR=$(cat "$HB/../clang-dir" 2>/dev/null)
 export XNU_CLANG_DIR    # (and for the linker clang runs: host/llvm/ld)
+# (XNU_KERNEL_BUILD: set by kernel/build.sh for the kernel's own compiles, which then get XNU_CPU_FLAGS: kernel/env.sh)
+cpu=()
+[ -n "${XNU_KERNEL_BUILD:-}" ] && read -r -a cpu <<< "${XNU_CPU_FLAGS:-}"
 exec "${XNU_CLANG_DIR:-/usr/bin}/$drv" -include "$HB/../../hostinc/xnu_clang_compat.h" -target arm64-apple-darwin --ld-path="$HB/ld64" \
-  "${quiet[@]}" "${extra[@]}" "${args[@]}"
+  "${quiet[@]}" "${extra[@]}" "${cpu[@]}" "${args[@]}"

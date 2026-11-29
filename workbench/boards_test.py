@@ -428,7 +428,7 @@ class Check(Sandbox):
             (self.soc, 'io-base = <0x400000>;', 'io-base = <0>;', 'io-base must not be 0'),
             (self.board, '"cpufreq-epss"', '"cpufreq-epss", "display-scan"', 'feature "display-scan" needs intf1'),
             (self.board, '"cpufreq-epss";\n\tbacklight {\n\t\ttype = "dcs";\n\t\tpanel-mode = "command";',
-             '"display-scan";\n\tbacklight {\n\t\ttype = "dcs";\n\t\tpanel-mode = "video";', 'needs a command-mode panel'),
+             '"display-scan";\n\tbacklight {\n\t\ttype = "dcs";\n\t\tpanel-mode = "video";', 'needs intf1 in display { }'),   # (a video panel's readout is followed too: what it needs is the SoC's interface)
             (self.soc, 'domain-cores = <4 3 1>;', 'domain-cores = <4 3>;', 'domain-cores adds up to 7 cores, platform { } has 8'),
             (self.soc, 'domain-cores = <4 3 1>;', 'domain-cores = <4 2 2>;\n', None),
             (self.soc, 'domain-cores = <4 3 1>;', 'domain-cores = <2 2 2 1 1>;', 'one to four groups'),

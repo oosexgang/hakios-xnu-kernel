@@ -18,7 +18,7 @@ config IOKIT_GPU
 	  driver is.
 
 config IOKIT_BLUETOOTH
-	def_bool BT_WCN_UART
+	def_bool BT_WCN_UART || BT_WCN6750
 	help
 	  The registry entry bluetoothd looks for (BoardBluetooth.cpp): there when the Bluetooth driver is.
 
@@ -26,3 +26,21 @@ config IOKIT_KEYSTORE
 	def_bool y
 	help
 	  AppleKeyStore for a device without a passcode (MiniAppleKeyStore.cpp).
+
+config IOKIT_MEDIA
+	def_bool QCOM_UFS
+	help
+	  An IOMedia "disk0" the size of the port's partition, for Settings' capacity (BoardMedia.cpp, published by the
+	  storage's driver).
+
+config IOKIT_HID_RESOURCE
+	def_bool y
+	help
+	  IOHIDResource: the HID devices programs make through IOHIDUserDevice (bluetoothd's keyboards and game
+	  controllers), to /dev/hakios-hid for backboardd (MiniIOHIDResource.cpp, board/hid.c).
+
+config IOKIT_FAIRPLAY
+	def_bool y
+	help
+	  A service named as FairPlay's driver, with its user client, for adid: every selector logged once with the shape of
+	  its arguments and refused -- the instrument for reading what adid asks (MiniFairPlay.cpp).

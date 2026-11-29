@@ -39,6 +39,10 @@
  *              for HAPTIC_MAX_MS at most, after which the motor rests for as long before it plays
  *              again. The gain follows how loud Darwin's waveform is: Android's own (0x80) from a third
  *              of full scale up, five eighths of it for the softest, never above it (gain_for()).
+ *              A tap starts as soon as that loudness is known -- a third of full scale reached, or 256
+ *              frames of the waveform heard, or the waveform over (boot-arg haptic_settle) -- 0.4 to
+ *              6 ms after Darwin's first write of it (it writes 5 ms ahead of when it means it played);
+ *              the tap's registers are set while the chip waits, so the start is one write of the go bit.
  *
  *   haptic_tap_gain=N  with 5: every tap at this one gain (1..0x80, Android's; more is taken as 0x80), whatever
  *              Darwin's loudness, and as the shortest of Android's short waveforms (1..10, by their lengths
@@ -63,6 +67,7 @@
  */
 #include <kern/clock.h>
 #include <kern/thread.h>
+#include <kern/sched_prim.h>
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <machine/machine_routines.h>
@@ -586,7 +591,9 @@ play_effect(unsigned effect)
 #define ACTIVE_US               30000           /* a write that was not silence counts for this long */
 #define SILENT_BELOW            256             /* of 32768: samples no larger are silence */
 #define TAP_US                  60000           /* longer than this, and it is a vibration, not a tap */
-#define SETTLE_US               8000            /* how long Darwin's waveform is listened to before a tap: its loudness */
+#define SETTLE_US               8000            /* how long Darwin's waveform is listened to before a tap at most: its loudness */
+#define SETTLE_FRAMES           256             /* ... or until this much of it is heard (48 kHz: 5.3 ms), or it has ended, */
+#define LOUD_ENOUGH             (32767 / 3)     /* ... or it is this loud already: Android's full gain, which more cannot raise */
 #define FOLLOW_US               20000           /* how often a vibration's strength follows Darwin's */
 
 #define TOLD_EVENTS             24              /* the first so many taps and vibrations are each said */
@@ -595,6 +602,10 @@ static volatile uint64_t heard_us;              /* when the last write that was 
 static volatile uint64_t quiet_us;              /* when the last write that was silence came */
 static volatile uint64_t onset_us;              /* when Darwin's last waveform began: the first write not silence after a pause */
 static volatile uint32_t heard_peak;            /* the largest sample of that waveform, or since the service last looked */
+static volatile uint32_t onset_frames;          /* how much of that waveform has been heard, in frames from its first loud one */
+static uint32_t settle_frames = SETTLE_FRAMES;  /* boot-arg haptic_settle */
+static bool staged;                             /* a tap's registers are set (stage_tap()) */
+static uint8_t staged_gain;
 static uint64_t written_frames;
 static unsigned taps, loops, capped;            /* what has been played, for the run's end */
 
@@ -616,25 +627,44 @@ haptic_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		if ((error = uiomove((caddr_t)samples, (int)bytes, uio)) != 0) {
 			break;
 		}
+		unsigned first = (unsigned)(bytes / 2);
+
 		for (unsigned i = 0; i < bytes / 2; i++) {
 			uint32_t v = samples[i] < 0 ? (uint32_t)-(int32_t)samples[i] : (uint32_t)samples[i];
 
 			peak = v > peak ? v : peak;
+			if (v > SILENT_BELOW && first == bytes / 2) {
+				first = i;
+			}
 		}
 		written_frames += (uint64_t)bytes / 2;
 		if (peak > SILENT_BELOW) {
 			uint64_t now = now_us();
+			uint32_t before = onset_frames;
+			bool onset = heard_us == 0 || quiet_us > heard_us || now - heard_us >= ACTIVE_US;
 
-			if (heard_us == 0 || quiet_us > heard_us || now - heard_us >= ACTIVE_US) {
+			if (onset) {
 				onset_us = now;
 				heard_peak = 0;
+				before = onset_frames = 0;
 			}
+			onset_frames = before + (uint32_t)(bytes / 2) - (onset ? first : 0);
 			heard_us = now;
 			if (peak > heard_peak) {
 				heard_peak = peak;
 			}
+			/* the service at once, rather than at its next look, when there is something to decide (serve()) */
+			if (onset || (before < settle_frames && onset_frames >= settle_frames) || heard_peak >= LOUD_ENOUGH) {
+				thread_wakeup((event_t)&onset_frames);
+			}
 		} else {
-			quiet_us = now_us();
+			uint64_t now = now_us();
+
+			if (heard_us > quiet_us && onset_frames < settle_frames) {
+				quiet_us = now;
+				thread_wakeup((event_t)&onset_frames);  /* a waveform shorter than the settling: it has ended */
+			}
+			quiet_us = now;
 		}
 	}
 	return error;
@@ -657,6 +687,7 @@ hakios_haptic_pretend(uint32_t peak)
 	if (heard_us == 0 || quiet_us > heard_us || now - heard_us >= ACTIVE_US) {
 		onset_us = now;
 		heard_peak = 0;
+		onset_frames = 0;                       /* (no samples: settled by the clock, SETTLE_US) */
 	}
 	heard_us = now;
 	if (peak > heard_peak) {
@@ -682,6 +713,7 @@ start_waveform(unsigned waveform, bool forever, uint8_t gain)
 {
 	uint8_t go = 0x01;
 
+	staged = false;
 	if (!put(AW_PLAYCFG3, 0x04) || !put(AW_WAVCFG1, (uint8_t)waveform) || !put(AW_WAVCFG2, 0x00) ||
 	    !put(AW_WAVCFG9, forever ? 0xf0 : 0x00) || !put(AW_PLAYCFG2, gain)) {
 		return false;
@@ -700,6 +732,43 @@ stop_waveform(void)
 
 	if (!regs_write(AW_PLAYCFG4, &stop, 1) || !wait_standby(50)) {
 		give_up("it does not stop");
+		return false;
+	}
+	return true;
+}
+
+/*
+ * A tap's registers set beforehand, while the chip waits in standby: then the tap itself is one write
+ * of the go bit (and of the gain, when it is not the last one), about 0.3 ms on this bus, where all of
+ * start_waveform()'s writes, each read back, take some 4.5 ms. Nothing else writes them between taps;
+ * a vibration (start_waveform(11, true, ...)) does, and they are set again once it is over.
+ */
+static void
+stage_tap(void)
+{
+	uint8_t gain = tap_gain != 0 ? (uint8_t)tap_gain : android_regs[AW_PLAYCFG2];
+
+	staged = put(AW_PLAYCFG3, 0x04) && put(AW_WAVCFG1, (uint8_t)tap_waveform) && put(AW_WAVCFG2, 0x00) &&
+	    put(AW_WAVCFG9, 0x00) && put(AW_PLAYCFG2, gain);
+	staged_gain = gain;
+}
+
+static bool
+start_tap(uint8_t gain)
+{
+	uint8_t go = 0x01;
+
+	if (!staged) {
+		return start_waveform(tap_waveform, false, gain);
+	}
+	if (gain != staged_gain) {
+		if (!put(AW_PLAYCFG2, gain)) {
+			return false;
+		}
+		staged_gain = gain;
+	}
+	if (!regs_write(AW_PLAYCFG4, &go, 1)) {
+		give_up("the start was not acknowledged");
 		return false;
 	}
 	return true;
@@ -725,7 +794,7 @@ chip_state(void)
 static uint8_t
 gain_for(uint32_t peak)
 {
-	uint32_t top = android_regs[AW_PLAYCFG2], low = top * 5 / 8, third = 32767 / 3;
+	uint32_t top = android_regs[AW_PLAYCFG2], low = top * 5 / 8, third = LOUD_ENOUGH;
 
 	return (uint8_t)(peak >= third ? top : low + (top - low) * peak / third);
 }
@@ -761,14 +830,15 @@ serve(void)
 			 * a tap -- once its first milliseconds are heard: a waveform begins softly, and they say how
 			 * loud it is; one that goes on without a pause, a vibration.
 			 */
-			if (active && onset_us != tap_onset && now - onset_us >= settle) {
+			if (active && onset_us != tap_onset && (onset_frames >= settle_frames || peak >= LOUD_ENOUGH ||
+			    quiet_us > heard_us || now - onset_us >= settle)) {
 				uint64_t began = onset_us;
 
 				if (state == TAP && !wait_standby(0) && !stop_waveform()) {
 					break;
 				}
 				/* (a fault the chip latched in the last tap, after the last look below, is found here, not once the next plays) */
-				if (!healthy("before a tap") || !start_waveform(tap_waveform, false, tap)) {
+				if (!healthy("before a tap") || !(state == IDLE ? start_tap(tap) : start_waveform(tap_waveform, false, tap))) {
 					break;
 				}
 				state = TAP;
@@ -776,9 +846,12 @@ serve(void)
 				tap_onset = began;
 				taps++;
 				if (taps + loops <= TOLD_EVENTS) {
+					uint64_t started = now_us() - began;
+
 					wait_ms(4);
 					say("haptic: tap %u: Darwin's waveform peaks at %u of 32768: Android's waveform %u at gain 0x%02x; the "
-					    "chip's state %u\n", taps, peak, tap_waveform, tap, chip_state());
+					    "chip's state %u; started %llu us after the waveform's first write\n", taps, peak, tap_waveform, tap,
+					    chip_state(), started);
 				}
 				break;
 			}
@@ -846,7 +919,16 @@ serve(void)
 				break;
 			}
 		}
-		wait_ms(4);
+		if (state == IDLE && !staged && !active && !broken) {
+			stage_tap();
+		}
+		/* a look every 4 ms, or at once when haptic_write() has something to decide */
+		if (leaving) {
+			wait_ms(4);
+		} else {
+			assert_wait_timeout((event_t)&onset_frames, THREAD_UNINT, 4000, NSEC_PER_USEC);
+			thread_block(THREAD_CONTINUE_NULL);
+		}
 	}
 	say("haptic: the motor is given up on (%u taps and %u vibrations played, %u cut at %u ms)\n", taps, loops, capped,
 	    HAPTIC_MAX_MS);
@@ -943,6 +1025,14 @@ hakios_haptic_init(void)
 	if (PE_parse_boot_argn("haptic_tap_gain", &tap_gain, sizeof(tap_gain)) && tap_gain > android_regs[AW_PLAYCFG2]) {
 		say("haptic: haptic_tap_gain=%#x is above Android's gain: 0x%02x\n", tap_gain, android_regs[AW_PLAYCFG2]);
 		tap_gain = android_regs[AW_PLAYCFG2];
+	}
+	/*
+	 * haptic_settle=N: how much of Darwin's waveform, in frames at 48 kHz, is heard before a tap starts (its
+	 * loudness says the tap's gain); 256 (5.3 ms of waveform) unless said. 0: by the clock only, SETTLE_US
+	 * after the waveform's first write.
+	 */
+	if (PE_parse_boot_argn("haptic_settle", &settle_frames, sizeof(settle_frames)) && settle_frames == 0) {
+		settle_frames = UINT32_MAX;
 	}
 	if (kernel_thread_start(haptic_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);

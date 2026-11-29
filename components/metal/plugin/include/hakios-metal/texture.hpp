@@ -87,6 +87,18 @@ enum class PixelFormat : uint32_t {
     // ycbcr_matrix (fixed_frag's fc_has_ycbcr_matrix). The TP's NV12 format reads exactly that. Over a surface alone,
     // and for reading alone.
     kYCbCr8_420_2P = 500,
+    // Apple's extended-range ("XR") colour formats, what a CAMetalLayer of a wide-gamut screen is drawn in (ClockKitUI's
+    // quad views, the Astronomy wallpaper's: 555), accepted by -[CAMetalLayer setPixelFormat:] only on a device that
+    // answers -supportsExtendedXR. There is no XR in the A6xx and nothing wide on this panel: the 32-bit ones are kept as
+    // the 8-bit BGRA they come out as (the kernel makes their surfaces 'BGRA': MiniIOSurface.cpp, 'w30r' and 'b3a8'),
+    // in [0, 1], the range a value is shown in here in any case; the 64-bit ones ('w40a') as half floats, the range kept.
+    // Every reader and writer of them is this port's Metal, so they agree.
+    kBGR10A8_2P_XR = 550,      // (private: XR colour and an alpha plane, 'b3a8'; one plane of BGRA here)
+    kBGR10A8_2P_XR_sRGB = 551,
+    kBGRA10_XR = 552,
+    kBGRA10_XR_sRGB = 553,
+    kBGR10_XR = 554,
+    kBGR10_XR_sRGB = 555,
     // ASTC, 128 bits a block of W x H texels: what an asset catalogue's images are on Apple's GPUs (ImageIO stages them
     // through -newTextureLayoutWithDescriptor:). Sampled alone; written by -replaceRegion: in whole blocks.
     // ETC2 and EAC, 4 x 4 blocks of 8 bytes (one or three channels, a 1-bit alpha) or 16 (two channels, or RGBA): sampled
@@ -342,6 +354,8 @@ public:
     // the descriptor a stib/ldib addresses it through, at IBO slot numSsbos + index: the same without PITCHALIGN,
     // MIPLVLS and SAMPLES (fd6_view.c:383-397)
     a6xx::TexConst storageDescriptor() const;
+    // level L of a 2D texture as an image of its own: its rows, its pitch, its size (a kernel storing at a run-time level)
+    a6xx::TexConst storageDescriptor(uint32_t level) const;
     // whether a shader that addresses a texture as T (its dim and array form) addresses this one as what it is: the
     // TP reads the descriptor's TYPE and DEPTH, not the instruction's dimension, so any other pairing reads wrong texels
     bool isShaped(const KernelTexture& t) const;

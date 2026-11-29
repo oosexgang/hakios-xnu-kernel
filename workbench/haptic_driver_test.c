@@ -782,7 +782,9 @@ a_vibration_that_softens(void)
 		}
 		CHECK(start != NULL && strstr(line, "changed 0 times") == NULL, "it changed: %s", log_text);
 	}
-	CHECK(device.reg[0x07] == 0x58, "the gain followed: %#x", device.reg[0x07]);
+	/* (the gain followed down to 0x58, as the log says; once the motor has stopped, the next tap's registers are set
+	 * ahead of it -- stage_tap(), so that a tap starts with one write -- and the gain is the tap's, Android's 0x80) */
+	CHECK(device.reg[0x07] == 0x80, "the next tap staged after the stop: %#x", device.reg[0x07]);
 }
 
 /* ... and one that goes on past the limit is cut there */

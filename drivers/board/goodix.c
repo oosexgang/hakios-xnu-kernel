@@ -76,6 +76,17 @@ goodix_wait_us(uint32_t us)
 #define TLMM_PHYS               (hakios_board()->pins.tlmm)     /* the SoC file's pins { } */
 #define HAKIOS_TLMM             tlmm
 #include "tlmm.h"                    /* a pin's two registers, and the four things done with them */
+/* the pin's interrupt detector (Linux pinctrl-msm.c, sc7280's PINGROUP: intr_cfg_reg +8, intr_status_reg +0xc;
+ * enable bit 0, polarity 1, detection [3:2], RAW_STATUS_EN 4): with RAW_STATUS_EN an edge is latched into the status
+ * register whether or not the interrupt goes anywhere -- Linux keeps it so for an edge interrupt so that "edges are
+ * latched while the line is masked" -- and stays there until it is written 0 */
+#define GPIO_INTR_CFG(n)        (tlmm + 0x1000UL * (n) + 8)
+#define GPIO_INTR_STATUS(n)     (tlmm + 0x1000UL * (n) + 0xc)
+#define INTR_ENABLE             (1u << 0)
+#define INTR_POLARITY           (1u << 1)
+#define INTR_DETECTION(v)       ((uint32_t)(v) << 2)    /* 2 with POLARITY: the falling edge */
+#define INTR_DETECTION_MASK     (3u << 2)
+#define INTR_RAW_STATUS_EN      (1u << 4)
 
 /* Which pins, which serial engine and which of its clocks: the board file's touch { } (board/board.h). */
 #define WIRED                   (&hakios_board()->touch)
@@ -1379,19 +1390,55 @@ bring_up(void)
 	return false;
 }
 
+/*
+ * The chip says it has a report by pulling its interrupt line low for a moment, 240 times a second while a finger is on
+ * the glass -- and a moment it is: looked at every 8 ms the line was found low about once in ten looks, so that a finger
+ * moving went to iOS some twelve times a second (most reports by the look every 80 ms, the rest when a look happened to
+ * fall in a pulse), and a page dragged slowly moved in jerks, a quick swipe now and then never seen at all (29.11,
+ * touch_lat=1: 80-90 ms between the positions of a finger). The pin's own edge detector latches every pulse instead
+ * (GPIO_INTR_*): the falling edge, raw status on, the interrupt itself left off, as it was.
+ */
+static void
+touch_latch_on(void)
+{
+	uint32_t cfg = rd(GPIO_INTR_CFG(PIN_INT));
+
+	cfg &= ~(INTR_ENABLE | INTR_DETECTION_MASK);
+	cfg |= INTR_DETECTION(2) | INTR_POLARITY | INTR_RAW_STATUS_EN;
+	wr(GPIO_INTR_CFG(PIN_INT), cfg);
+	wr(GPIO_INTR_STATUS(PIN_INT), 0);
+}
+
+/* a report waits: the line low now, or a pulse latched since the last look (taken back here, before the report is read,
+ * so that the chip's next pulse is latched anew) */
+static bool
+touch_pending(void)
+{
+	bool latched = (rd(GPIO_INTR_STATUS(PIN_INT)) & 1) != 0;
+
+	if (latched) {
+		wr(GPIO_INTR_STATUS(PIN_INT), 0);
+	}
+	return latched || !gpio_get(PIN_INT);
+}
+
 static void
 goodix_thread(__unused void *parameter, __unused wait_result_t result)
 {
-	unsigned idle = 0, idle_looks;
-	uint32_t poll_us = 8000, latency = 0, reads = 0;
+	unsigned idle = 0, idle_looks, hot = 0;
+	uint32_t poll_us = 8000, fast_us = 4000, latency = 0, reads = 0;
 	uint64_t before = 0, reading = 0;
 
 	PE_parse_boot_argn("touch_poll_us", &poll_us, sizeof(poll_us));
+	PE_parse_boot_argn("touch_fast_us", &fast_us, sizeof(fast_us));
 	PE_parse_boot_argn("touch_lat", &latency, sizeof(latency));
 	if (poll_us < 250 || poll_us > 100000) {
 		poll_us = 8000;
 	}
-	idle_looks = 80000 / poll_us;   /* a report read every 80 ms even with the line high, in case it is missed */
+	if (fast_us < 250 || fast_us > poll_us) {
+		fast_us = poll_us;
+	}
+	idle_looks = 80000 / poll_us;   /* a report read every 80 ms even with no pulse, in case one is missed after all */
 
 	tlmm = ml_io_map(TLMM_PHYS, TLMM_SIZE);
 	gcc = ml_io_map(GCC_PHYS, GCC_SIZE);
@@ -1424,7 +1471,9 @@ goodix_thread(__unused void *parameter, __unused wait_result_t result)
 		thread_terminate(current_thread());
 		return;
 	}
-	printf("goodix: %s touch screen ready; the interrupt line is looked at every %u us\n", chip_name(), poll_us);
+	touch_latch_on();
+	printf("goodix: %s touch screen ready; the interrupt line and its latched edges looked at every %u us, every %u us "
+	    "while a finger moves\n", chip_name(), poll_us, fast_us);
 	{
 		uint32_t rate = 0;
 
@@ -1441,9 +1490,10 @@ goodix_thread(__unused void *parameter, __unused wait_result_t result)
 	for (unsigned tick = 1; !__atomic_load_n(&leaving, __ATOMIC_SEQ_CST); tick++) {
 		uint64_t looked = micros_now(), read_at;
 
-		/* the interrupt line is low while a report waits; look anyway every 80 ms in case it is missed */
-		if (!gpio_get(PIN_INT)) {
+		/* a report waits (the line low, or a pulse latched); look anyway every 80 ms in case one is missed */
+		if (touch_pending()) {
 			idle = 0;
+			hot = 100000 / fast_us;         /* (looked at quickly for 100 ms after a report: the chip's own pace) */
 			if (!chip_look()) {
 				break;
 			}
@@ -1462,13 +1512,18 @@ goodix_thread(__unused void *parameter, __unused wait_result_t result)
 			reading += micros_now() - looked;
 		}
 		before = looked;
-		if (tick % (60 * (1000000 / poll_us)) == 0) {
+		if (tick % (60 * (1000000 / poll_us)) == 0 && hot == 0) {
 			printf("%s: so far %u reports in %u looks (%u bad), %u finger positions, the last at %u, %u; "
 			    "interrupt line %s; a report takes %llu us to read; the line looked at every %u us, reports %s a second\n",
 			    chip_name(), seen.reports, seen.polls, seen.bad, seen.touches, seen.last_x, seen.last_y,
 			    gpio_get(PIN_INT) ? "high" : "low", reads ? reading / reads : 0, poll_us, report_rate);
 		}
-		sleep_us(poll_us);
+		if (hot != 0) {
+			hot--;
+			sleep_us(fast_us);
+		} else {
+			sleep_us(poll_us);
+		}
 	}
 	thread_terminate(current_thread());     /* (the run's end has the chip) */
 }

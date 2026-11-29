@@ -797,7 +797,9 @@ graft_tree(const char *from, const char *to, int top, int *made, int *linked)
 		return 0;
 	}
 	mode = st.st_mode & 07777;
-	if (mkdir(to, mode) != 0 || chown(to, 0, 0) != 0) {
+	/* (on the data volume kept on the flash the tree is there from a boot before: brought up to date, not made) */
+	if ((mkdir(to, mode) != 0 && !(errno == EEXIST && lstat(to, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR)) ||
+	    chown(to, 0, 0) != 0) {
 		return 0;
 	}
 	(*made)++;
@@ -834,11 +836,22 @@ graft_tree(const char *from, const char *to, int top, int *made, int *linked)
 			if (lstat(f, &st) != 0) {
 				ok = 0;
 			} else if (copy_it) {
-				ok = copy_tree(f, t, linked);
+				struct stat was;
+
+				/* a copy made before is the prefix's own state now (its packages' database): kept */
+				ok = lstat(t, &was) == 0 ? 1 : copy_tree(f, t, linked);
 			} else if ((st.st_mode & S_IFMT) == S_IFDIR) {
 				ok = graft_tree(f, t, 0, made, linked);
 			} else {
-				ok = symlink(f, t) == 0;
+				struct stat was;
+
+				/* a link made before is made again (the image may have moved on); a real file put there is kept */
+				if (lstat(t, &was) == 0 && (was.st_mode & S_IFMT) != S_IFLNK) {
+					ok = 1;
+				} else {
+					(void)unlink(t);
+					ok = symlink(f, t) == 0;
+				}
 				(*linked)++;
 			}
 			if (!ok) {
@@ -1025,6 +1038,137 @@ rtc_count(long *seconds)
 static long host_rtc_offset;
 static int host_rtc_offset_known;
 
+/*
+ * var_apfs=1: /private/var is the data volume on the flash, as on a phone -- an APFS volume in darwin from block
+ * 3145728 to its end (the kernel's /dev/ufs_darwin_var, board/ufs.c), written by the kernel itself
+ * (fs/apfs/apfs_rw.c) and committed as it goes, instead of a memory filesystem packed into the store and
+ * unpacked again (var_store). The first time, that stretch is no container yet: it gets the empty one this image
+ * carries (/etc/var-apfs.tmpl, tools/apfs/mkvarapfs.py: the 79 blocks mkapfs writes), and then the store's
+ * last archive is moved into it (restore_var). A volume that does not mount leaves the memory filesystem, as before.
+ */
+#define VAR_APFS_DEV    "/dev/ufs_darwin_var"
+#define VAR_APFS_RAW    "/dev/rufs_darwin_var"
+#define VAR_APFS_MOVED  "/private/var/.hakios-var-moved"
+#define MG_CACHE        "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/" \
+                        "com.apple.MobileGestalt.plist"
+/* which system image this is (mkimage26 writes a new UUID into each), and which one LaunchServices' database was made under */
+#define IMAGE_ID        "/System/Library/CoreServices/HakiosImageID"
+#define IMAGE_ID_KEPT   "/private/var/db/hakios-image-id"
+#define LS_DAEMONS      "/private/var/mobile/Containers/Data/InternalDaemon"
+static int var_is_apfs;
+
+static uint64_t
+fnv64(const unsigned char *p, size_t n, uint64_t h)
+{
+	for (size_t i = 0; i < n; i++) {
+		h = (h ^ p[i]) * 0x100000001b3ULL;
+	}
+	return h;
+}
+
+/*
+ * The template's runs into the device, once: 1 when a container is there (now or already), 0 when none could be.
+ * FORCE (var_apfs=format): written over whatever container is there -- a new, empty data volume.
+ */
+static int
+var_apfs_format(int force)
+{
+	static unsigned char buf[65536];
+	struct {
+		char     magic[8];
+		uint32_t version, bs;
+		uint64_t blocks;
+		uint32_t runs, pad;
+		uint64_t hash;
+	} __attribute__((packed)) head;
+	uint64_t dev_blocks = 0, h = 0xcbf29ce484222325ULL, data_at;
+	uint32_t dev_bs = 0;
+	int fd = open(VAR_APFS_RAW, O_RDWR, 0), tfd = -1, ok = 0;
+
+	if (fd < 0) {
+		printf("  %s: %s (ufs_write=1?)\n", VAR_APFS_RAW, strerror(errno));
+		return 0;
+	}
+	if (pread(fd, buf, 4096, 0) != 4096) {
+		printf("  %s: block 0 does not read: %s\n", VAR_APFS_RAW, strerror(errno));
+		goto out;
+	}
+	if (memcmp(buf + 32, "NXSB", 4) == 0 && !force) {
+		ok = 1;                 /* (made before) */
+		goto out;
+	}
+	tfd = open(in_image("/etc/var-apfs.tmpl"), O_RDONLY, 0);
+	if (tfd < 0 || read(tfd, &head, sizeof(head)) != (ssize_t)sizeof(head) || memcmp(head.magic, "HKVAPFS1", 8) != 0 ||
+	    head.version != 1 || head.bs != 4096 || head.runs == 0 || head.runs > 4096) {
+		printf("  the empty data volume (/etc/var-apfs.tmpl): not there or not one\n");
+		goto out;
+	}
+	if (mini_syscall(SYS_ioctl, fd, 0x40086419 /* DKIOCGETBLOCKCOUNT */, (long)&dev_blocks, 0, 0, 0) != 0 ||
+	    mini_syscall(SYS_ioctl, fd, 0x40046418 /* DKIOCGETBLOCKSIZE */, (long)&dev_bs, 0, 0, 0) != 0 ||
+	    dev_bs == 0 || dev_blocks * dev_bs < head.blocks * 4096) {
+		printf("  %s: %llu blocks of %u, the volume wants %llu of 4096: not made\n", VAR_APFS_RAW,
+		    (unsigned long long)dev_blocks, dev_bs, (unsigned long long)head.blocks);
+		goto out;
+	}
+	/* the whole of it checked before anything is written */
+	for (ssize_t n; (n = read(tfd, buf, sizeof(buf))) > 0;) {
+		h = fnv64(buf, (size_t)n, h);
+	}
+	if (h != head.hash) {
+		printf("  the empty data volume (/etc/var-apfs.tmpl) does not check out: not made\n");
+		goto out;
+	}
+	data_at = sizeof(head) + (uint64_t)head.runs * 16;
+	for (uint32_t r = 0; r < head.runs; r++) {
+		uint64_t run[2], left;
+
+		if (pread(tfd, run, 16, (off_t)(sizeof(head) + r * 16)) != 16 || run[0] + run[1] > head.blocks) {
+			printf("  the empty data volume: run %u is not one\n", r);
+			goto out;
+		}
+		for (left = run[1] * 4096; left > 0;) {
+			size_t n = left > sizeof(buf) ? sizeof(buf) : (size_t)left;
+			off_t to = (off_t)(run[0] * 4096 + (run[1] * 4096 - left));
+
+			if (pread(tfd, buf, n, (off_t)data_at) != (ssize_t)n || pwrite(fd, buf, n, to) != (ssize_t)n) {
+				printf("  the empty data volume: writing it: %s\n", strerror(errno));
+				goto out;
+			}
+			data_at += n;
+			left -= n;
+		}
+	}
+	ok = pread(fd, buf, 4096, 0) == 4096 && memcmp(buf + 32, "NXSB", 4) == 0;
+	printf("  the data volume made on the flash: %llu blocks (%llu MB), %u runs of the empty one written%s\n",
+	    (unsigned long long)head.blocks, (unsigned long long)(head.blocks * 4096 >> 20), head.runs,
+	    ok ? "" : " -- but its block 0 does not read back as a container");
+out:
+	if (tfd >= 0) {
+		close(tfd);
+	}
+	close(fd);
+	return ok;
+}
+
+static int
+mount_var_apfs(void)
+{
+	const char *wanted = boot_arg("var_apfs");
+
+	if (wanted == NULL || (strcmp(wanted, "1") != 0 && strcmp(wanted, "format") != 0)) {
+		return 0;
+	}
+	if (!var_apfs_format(strcmp(wanted, "format") == 0)) {
+		return 0;
+	}
+	if (mount("apfs", "/private/var", 0, (void *)(VAR_APFS_DEV ",rw")) != 0) {
+		printf("  mount %s on /private/var read-write: %s -- a memory filesystem instead\n", VAR_APFS_DEV, strerror(errno));
+		return 0;
+	}
+	var_is_apfs = 1;
+	return 1;
+}
+
 static void
 mount_writable(void)
 {
@@ -1036,11 +1180,16 @@ mount_writable(void)
 	struct stat st;
 
 	printf("\n-- writable filesystem --\n");
-	ok = mount("ramfs", "/private/var", 0, NULL) == 0;
-	if (!ok) {
-		printf("  mount: %s\n", strerror(errno));
+	if (mount_var_apfs()) {
+		ok = 1;
+		check(ok, "mount the data volume (APFS on the flash, read-write) on /private/var");
+	} else {
+		ok = mount("ramfs", "/private/var", 0, NULL) == 0;
+		if (!ok) {
+			printf("  mount: %s\n", strerror(errno));
+		}
+		check(ok, "mount a memory filesystem on /private/var");
 	}
-	check(ok, "mount a memory filesystem on /private/var");
 
 	/* the directories of the data volume, as listed in the template that ships with Darwin (darwin165/mkvarskel.py) */
 	read_whole(in_image("/etc/var.skel"), skeleton, sizeof(skeleton));
@@ -1066,8 +1215,11 @@ mount_writable(void)
 		} else if (count == 3 && f[0][0] == 'l') {
 			symlink(f[1], f[2]);
 		} else if (count == 6 && f[0][0] == 'f') {
-			/* a file of ours to start with (build.sh: the var/ directory): mode, owner, group, path, source in the image */
-			if (!copy_file(in_image(f[5]), f[4], (int)parse_number(f[1], 8), (int)parse_number(f[2], 10),
+			/* a file of ours to start with (build.sh: the var/ directory): mode, owner, group, path, source in the image
+			 * -- to start with: on the volume kept on the flash, one that is there is what iOS made of it since */
+			if (var_is_apfs && stat(f[4], &st) == 0) {
+				files++;
+			} else if (!copy_file(in_image(f[5]), f[4], (int)parse_number(f[1], 8), (int)parse_number(f[2], 10),
 			    (int)parse_number(f[3], 10))) {
 				printf("  %s: %s\n", f[4], strerror(errno));
 			}
@@ -1134,8 +1286,14 @@ mount_writable(void)
 		 * /var/jb/Applications was "Unable to register", with nothing on the files even looked at.
 		 */
 		if (strcmp(jb, "/private/preboot/jb") == 0 && stat("/private/preboot/jb-rw", &st) == 0) {
+			char was[64];
+			ssize_t wl;
+
 			if (mount("ramfs", "/private/preboot/jb-rw", 0, NULL) == 0 &&
-			    symlink("/private/preboot/jb-rw/procursus", "/private/var/jb") == 0) {
+			    (symlink("/private/preboot/jb-rw/procursus", "/private/var/jb") == 0 ||
+			    /* (the link a boot before made, on the volume kept on the flash) */
+			    (errno == EEXIST && (wl = readlink("/private/var/jb", was, sizeof(was) - 1)) > 0 &&
+			    (was[wl] = 0, strcmp(was, "/private/preboot/jb-rw/procursus") == 0)))) {
 				to = "/private/preboot/jb-rw/procursus";
 			} else {
 				printf("  the prefix on /private/preboot/jb-rw: %s\n", strerror(errno));
@@ -1206,6 +1364,126 @@ mount_writable(void)
  * out leaves what the skeleton made, and the boot goes on either way -- so a bad store cannot
  * keep the phone from starting.
  */
+/* the first line of a small file, without its end; 0 if there is none */
+static int
+first_line(const char *file, char *buf, size_t size)
+{
+	int fd = open(file, O_RDONLY, 0);
+	ssize_t n;
+
+	if (fd < 0) {
+		return 0;
+	}
+	n = read(fd, buf, size - 1);
+	close(fd);
+	if (n <= 0) {
+		return 0;
+	}
+	buf[n] = 0;
+	for (ssize_t i = 0; i < n; i++) {
+		if (buf[i] == '\n' || buf[i] == '\r') {
+			buf[i] = 0;
+			break;
+		}
+	}
+	return buf[0] != 0;
+}
+
+/* A + "/" + B into OUT (SIZE bytes): 0 if it does not fit */
+static int
+path_join(char *out, size_t size, const char *a, const char *b)
+{
+	size_t la = strlen(a), lb = strlen(b);
+
+	if (la + 1 + lb + 1 > size) {
+		return 0;
+	}
+	memcpy(out, a, la);
+	out[la] = '/';
+	memcpy(out + la + 1, b, lb + 1);
+	return 1;
+}
+
+static int
+is_launchservices_file(const char *name)
+{
+	static const char ls[] = "com.apple.LaunchServices";
+
+	for (const char *at = name; *at != 0; at++) {
+		if (strncmp(at, ls, sizeof(ls) - 1) == 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/*
+ * LaunchServices' database (com.apple.LaunchServices-*.csstore and the files beside it, in lsd's container's
+ * Library/Caches) made again when the system image is another one than it was made under, as iOS makes it again after
+ * an update -- what var_store's load did (launchservices_settle) while /private/var came out of the store at every
+ * boot. On the data volume of the flash nothing ran it: a new system image kept the last one's database, and what the
+ * new one brought was never registered -- the system placeholders of AppPlaceholders (29.11), which PosterBoard needs
+ * to take the wallpapers' applications for installed.
+ */
+static void
+launchservices_for_this_image(void)
+{
+	static char buf[4096], inner[4096];
+	static char doomed[16][512];
+	char now[128], kept[128], dir[512];
+	unsigned count = 0;
+	off_t position = 0;
+	ssize_t n;
+	int fd;
+	const int have_now = first_line(IMAGE_ID, now, sizeof(now));
+
+	if (have_now && first_line(IMAGE_ID_KEPT, kept, sizeof(kept)) && strcmp(now, kept) == 0) {
+		printf("  LaunchServices' database kept: made under this system image\n");
+		return;
+	}
+	if ((fd = open(LS_DAEMONS, O_RDONLY | O_DIRECTORY, 0)) >= 0) {
+		while ((n = getdirentries(fd, buf, sizeof(buf), &position)) > 0) {
+			for (ssize_t at = 0; at < n; at += ((struct dirent *)(buf + at))->d_reclen) {
+				const char *name = ((struct dirent *)(buf + at))->d_name;
+				off_t inner_position = 0;
+				ssize_t m;
+				int dfd;
+
+				if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || !path_join(dir, sizeof(dir), LS_DAEMONS, name) ||
+				    strlen(dir) + sizeof("/Library/Caches") > sizeof(dir)) {
+					continue;
+				}
+				strcpy(dir + strlen(dir), "/Library/Caches");
+				if ((dfd = open(dir, O_RDONLY | O_DIRECTORY, 0)) < 0) {
+					continue;
+				}
+				while ((m = getdirentries(dfd, inner, sizeof(inner), &inner_position)) > 0) {
+					for (ssize_t i = 0; i < m; i += ((struct dirent *)(inner + i))->d_reclen) {
+						const char *file = ((struct dirent *)(inner + i))->d_name;
+
+						if (is_launchservices_file(file) && count < 16 &&
+						    path_join(doomed[count], sizeof(doomed[count]), dir, file)) {
+							count++;
+						}
+					}
+				}
+				close(dfd);
+			}
+		}
+		close(fd);
+	}
+	for (unsigned i = 0; i < count; i++) {
+		(void)unlink(doomed[i]);
+	}
+	printf("  LaunchServices' database (%u files) left for lsd to make again: %s\n", count,
+	    !have_now ? "this system image has no identity" : "made under another system image");
+	if (have_now && (fd = open(IMAGE_ID_KEPT, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0) {
+		(void)write(fd, now, strlen(now));
+		(void)write(fd, "\n", 1);
+		close(fd);
+	}
+}
+
 static void
 restore_var(void)
 {
@@ -1213,15 +1491,30 @@ restore_var(void)
 	char *argv[3];
 	int status = 0;
 	pid_t pid;
+	struct stat st;
 
+	if (var_is_apfs && stat(VAR_APFS_MOVED, &st) == 0) {
+		printf("\n-- the data volume: on the flash (APFS), as the last boot left it --\n");
+		/*
+		 * ...but for MobileGestalt's cache of its answers, which it makes again when it is missing: the store never
+		 * kept it (var_store.c's SKIP), since here the hardware is what the boot-args say it is -- a boot with cam=5
+		 * after boots without it had "still-camera" false, SpringBoard no camera on the lock screen (29.11). A phone's
+		 * cache is made again when its system changes; this one's hardware changes from boot to boot.
+		 */
+		if (unlink(MG_CACHE) == 0) {
+			printf("  MobileGestalt's cache of answers dropped, to be made anew from this boot's device tree\n");
+		}
+		launchservices_for_this_image();
+		return;
+	}
 	if (wanted != NULL && strcmp(wanted, "new") == 0) {
 		/* var_store=new: begun anew, the store not read -- what another system left in it (iOS 16.5's data
 		 * volume under iOS 27 has its data migrator run instead of SpringBoard) -- and saved at the end as with 1 */
 		printf("\n-- the data volume: a new one (var_store=new), the store not read --\n");
-		return;
+		goto moved;
 	}
 	if (wanted == NULL || strcmp(wanted, "1") != 0) {
-		return;
+		goto moved;
 	}
 	printf("\n-- the data volume of the last boot --\n");
 	argv[0] = (char *)in_image("/bin/var_store");
@@ -1235,6 +1528,17 @@ restore_var(void)
 	}
 	if (pid < 0 || wait4(pid, &status, 0, NULL) != pid || !WIFEXITED(status)) {
 		printf("  var_store did not run\n");
+	}
+moved:
+	/* the volume on the flash: what the store had is in it now, for good (it is not unpacked again) */
+	if (var_is_apfs) {
+		int fd = open(VAR_APFS_MOVED, O_WRONLY | O_CREAT, 0644);
+
+		if (fd >= 0) {
+			close(fd);
+		}
+		(void)mini_syscall(36 /* SYS_sync */, 0, 0, 0, 0, 0, 0);
+		printf("  the data volume on the flash (APFS) from now on: %s\n", fd >= 0 ? "moved in" : strerror(errno));
 	}
 }
 

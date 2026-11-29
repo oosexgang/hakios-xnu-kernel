@@ -1141,6 +1141,8 @@ begin_end_io_operation(__unused AudioServerPlugInDriverRef driver, __unused Audi
 static int haptic = -1;          /* the motor driver; -2: not there (the kernel runs without haptic=5) */
 static unsigned haptic_played;   /* I/O cycles with something to feel in them, since the actuator started */
 static int haptic_peak;
+static unsigned haptic_bursts;   /* ...and stretches of them between silences: one a feedback (counted, not said, on the I/O thread) */
+static bool haptic_in_burst;
 
 /* (when the actuator starts, not on the I/O thread: an open() there could keep it past its deadline) */
 static void
@@ -1153,13 +1155,15 @@ haptic_open(void)
 	}
 	haptic_played = 0;
 	haptic_peak = 0;
+	haptic_bursts = 0;
+	haptic_in_burst = false;
 }
 
 static void
 haptic_stopped(void)
 {
-	say("hakios: audio: the actuator stops: %u cycles played, peak %d of 32768%s\n", haptic_played, haptic_peak,
-	    __atomic_load_n(&haptic, __ATOMIC_ACQUIRE) >= 0 ? "" : " (no /dev/hakios-haptic: not felt)");
+	say("hakios: audio: the actuator stops: %u bursts in %u cycles played, peak %d of 32768%s\n", haptic_bursts, haptic_played,
+	    haptic_peak, __atomic_load_n(&haptic, __ATOMIC_ACQUIRE) >= 0 ? "" : " (no /dev/hakios-haptic: not felt)");
 }
 
 static void
@@ -1179,7 +1183,9 @@ actuator_write(const int16_t *samples, UInt32 frames)
 	if (peak > 0) {
 		haptic_played++;
 		haptic_peak = peak > haptic_peak ? peak : haptic_peak;
+		haptic_bursts += !haptic_in_burst;
 	}
+	haptic_in_burst = peak > 0;
 	/* (said once, the first time: the rest when the actuator stops, off this thread) */
 	if (peak > 0 && !said) {
 		said = true;

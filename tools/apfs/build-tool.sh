@@ -31,6 +31,9 @@ if [ -f "$XNUBSD/vfs/vfs_unicode.c" ] && [ -f "$XNUBSD/sys/unicode.h" ]; then
 	mkdir -p "$OBJ/inc/sys" "$OBJ/inc/libkern"
 	cp "$XNUBSD/sys/unicode.h" "$OBJ/inc/sys/unicode.h"
 	printf '#include <stdbool.h>\n#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n' > "$OBJ/inc/libkern/libkern.h"
+	# (xnu-12377's vfs_unicode.c takes OS_FALLTHROUGH from <os/base.h>)
+	mkdir -p "$OBJ/inc/os"
+	printf '#define OS_FALLTHROUGH __attribute__((fallthrough))\n' > "$OBJ/inc/os/base.h"
 	cc -std=c11 -D_DEFAULT_SOURCE -DKERNEL_PRIVATE -O2 -w $TOOL_CFLAGS -I"$OBJ/inc" -I"$XNUBSD/vfs" -c -o "$OBJ/vfs_unicode.o" \
 		"$XNUBSD/vfs/vfs_unicode.c"
 	UNI="-DAPFS_HOST_UNICODE -DKERNEL_PRIVATE -I$OBJ/inc $OBJ/vfs_unicode.o"

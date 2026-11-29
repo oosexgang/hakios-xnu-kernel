@@ -272,8 +272,23 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	}
 	const char *base_cmdline = (PLAT->uart != 0 && !own_serial) ? "debug=0x8 serial=3 " : "debug=0x8 ";
 	uint32_t n = 0;
-	for (const char *c = base_cmdline; *c && n < BOOT_LINE_LENGTH - 1; c++) {
-		ba->commandLine[n++] = *c;
+	{
+		const char *c = base_cmdline;
+
+		for (; *c && n < BOOT_LINE_LENGTH - 1; c++) {
+			ba->commandLine[n++] = *c;
+		}
+		/* (said, not cut in silence: the arguments past the end are not the kernel's -- the last of them, a run's wifi_mac,
+		 * once left the radio without an address and the phone without a network, and nothing said why) */
+		if (*c) {
+			uint32_t lost = 0;
+
+			while (c[lost]) {
+				lost++;
+			}
+			print("THE BOOT LINE IS TOO LONG: %d bytes of the payload's arguments do not fit in the kernel's %d; from \"%s\" on "
+			    "they are left out\n", (uint64_t)lost, (uint64_t)BOOT_LINE_LENGTH, c);
+		}
 	}
 	if (low_dma != 0) {
 		char text[48] = "lowdma=0x";
@@ -456,6 +471,13 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	dt_prop_u32(&w, "effective-production-status-ap", 1);
 	dt_prop_u32(&w, "effective-security-mode-ap", 1);
 	dt_prop_u32(&w, "secure-boot", 1);
+	/*
+	 * The digest the boot chain uses and the security domain it is fused for, as iBoot reports them for the iPhone
+	 * (A13: SHA2-384; 1, the production domain). libimage4 chooses its chip by them (_darwin_el0_query_chip): without
+	 * the method it stopped every program linked with it, "non-sensical crypto hash method" -- cryptexd at each start.
+	 */
+	dt_prop_str(&w, "crypto-hash-method", "sha2-384");
+	dt_prop_u32(&w, "security-domain", 1);
 	dt_prop_u32(&w, "production-cert", 1);
 	dt_prop_u32(&w, "development-cert", 0);
 	dt_prop_u32(&w, "embedded-panic-log-size", PANIC_LOG_SIZE);
@@ -466,6 +488,15 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	dt_prop_u32(&w, "nvram-bank-count", 1);
 	dt_prop_u32(&w, "nvram-current-bank", 0);
 	dt_prop(&w, "nvram-proxy-data", nvram_image, sizeof(nvram_image));
+	/*
+	 * Where iBoot puts the properties of the boot manifest it booted with (its MANP). libimage4 opens the node as it
+	 * starts (_darwin_el0_init: /chosen, /product, /defaults, /chosen/manifest-properties, in that order, each a panic
+	 * if it is not there), so every program linked with it -- cryptexd first -- stopped with SIGTRAP before main, and
+	 * launchd started it again, over and over. There is no manifest here: the node is there, with nothing in it, and
+	 * a property asked of it is "not present", which libimage4 takes as it is (it asks for each one by name).
+	 */
+	dt_begin(&w, "manifest-properties");
+	dt_end(&w);
 	dt_begin(&w, "memory-map");
 	/*
 	 * "RAMDisk" becomes /dev/md0, the root (the kernel and launchd treat
@@ -602,8 +633,13 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		dt_prop_u64(&w, "bus-frequency", 100000000ULL);
 		dt_prop_u64(&w, "memory-frequency", 100000000ULL);
 		dt_prop_u64(&w, "peripheral-frequency", 24000000ULL);
+		/* the kernel's Edge scheduler places threads by the cluster type: E for the slower cores, P for the rest
+		 * (XNU's ml_parse_cpu_topology reads it as a number, 'E' or 'P') */
 		if (plat->small_cores & (1u << ((cpu_mpidr[i] >> plat->core_shift) & 31))) {
 			dt_prop_u32(&w, "small-core", 1);
+			dt_prop_u32(&w, "cluster-type", 'E');
+		} else {
+			dt_prop_u32(&w, "cluster-type", 'P');
 		}
 		dt_end(&w);
 	}

@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64e-ios ]
+install-name:    '/usr/lib/libTelephonyUtilDynamic.dylib'
+exports:
+  - targets:         [ arm64e-ios ]
+    symbols:         [ _TelephonyUtilTransportFree ]
+...
