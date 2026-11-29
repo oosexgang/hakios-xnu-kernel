@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: MIT
 #include "hakios-metal/render.hpp"
 
+#include <mutex>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -36,7 +37,17 @@ bool refuse(std::string* why, const std::string& text) {
     return false;
 }
 
-const char* stageName(const Stage& s) { return s.k.name != nullptr ? s.k.name : s.kind == kStageVertex ? "the vertex stage" : "the fragment stage"; }
+const char* stageName(const Stage& s) {
+    return s.k.name != nullptr ? s.k.name : s.kind == kStageVertex ? "the vertex stage" : s.kind == kStageTessEval ? "the post-tessellation stage" : "the fragment stage";
+}
+
+// a stage's name at the head of a refusal's sentence, its string made only when one is (a std::string of it at the top
+// of vertexFetch and stageTextures was an allocation for each, every draw)
+struct StageNameOf {
+    const Stage& s;
+};
+std::string operator+(StageNameOf a, const char* b) { return std::string(stageName(a.s)) + b; }
+std::string operator+(const std::string& a, StageNameOf b) { return a + stageName(b.s); }
 
 void reg(pm4::Stream& st, uint32_t r, uint32_t v) { st.registers(r, &v, 1); }
 
@@ -97,7 +108,8 @@ void loadIndirect(pm4::Stream& st, const Stage& s, a6xx_state_type type, uint32_
 }
 
 void loadDirect(pm4::Stream& st, const Stage& s, a6xx_state_type type, uint32_t dstOff, uint32_t units, const uint32_t* data, uint32_t dwords) {
-    std::vector<uint32_t> w;
+    static thread_local std::vector<uint32_t> w;   // (kept: a new one was an allocation for every load, several a draw)
+    w.clear();
     w.reserve(3 + dwords);
     w.push_back(loadState6_0(dstOff, type, SS6_DIRECT, shaderBlock(s), units));
     w.push_back(0);
@@ -177,8 +189,8 @@ bool checkStage(const Stage& s, std::string* why) {
             return refuse(why, name() + " stores through texture " + n(i) + " as an image: images in a draw (the 3D IBO table) are not served");
         }
     }
-    if (k.numTextureSlots > kMaxTextureSlots || (k.samplerMask >> kMaxTextureSlots) != 0) {
-        return refuse(why, name() + " names texture or sampler indices past " + n(kMaxTextureSlots - 1) + ": the tables hold " + n(kMaxTextureSlots));
+    if (k.numTextureSlots > kMaxDrawTextureSlots || (k.samplerMask >> kMaxDrawTextureSlots) != 0) {
+        return refuse(why, name() + " names texture or sampler indices past " + n(kMaxDrawTextureSlots - 1) + ": the tables hold " + n(kMaxDrawTextureSlots));
     }
     for (uint32_t i = k.numTextureSlots; i < kMaxTextureSlots; i++) {
         if (k.textures[i].kind == kTexSampled) {
@@ -377,7 +389,7 @@ struct VertexFetch {
 // a step other than per vertex, a stride of 0, no buffer bound at the layout's index, and a fetch that reads past the
 // bound length for the draw's last vertex (Metal requires the bytes to be there; the GPU would read whatever follows).
 bool vertexFetch(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, const Bindings& b, VertexFetch* f, std::string* why) {
-    const std::string name = stageName(vs);
+    const StageNameOf name{vs};
     for (uint32_t i = 0; i < vs.numInputs; i++) {
         const StageInput& in = vs.inputs[i];
         if (in.sysval || in.regid == kRegidNone) continue;
@@ -562,15 +574,15 @@ bool clearWords(const FormatInfo& f, const double colour[4], ClearWords* out, st
 // slot without a sampler zeros, dummy_sampler) -- compute's rule (compute.cpp), the table in the pass's kTableFsAt.
 // Every prefetch's slots must name a loaded texture and a bound sampler: the prefetch reads them before the FS's
 // first instruction, and a slot past the count would be a stale descriptor.
-constexpr uint32_t kFsTexConstAt = kTableFsAt;                       // kMaxTextureSlots * 64 = 1024 bytes, 64-aligned
-constexpr uint32_t kFsTexSampAt = kTableFsAt + kMaxTextureSlots * 64;  // kMaxTextureSlots * 16 = 256 bytes
+constexpr uint32_t kFsTexConstAt = kTableFsAt;                       // kMaxDrawTextureSlots * 64 = 1024 bytes, 64-aligned
+constexpr uint32_t kFsTexSampAt = kTableFsAt + kMaxDrawTextureSlots * 64;  // kMaxDrawTextureSlots * 16 = 256 bytes
 // The VS's, the same group into SB6_VS_TEX by CP_LOAD_STATE6_GEOM with SP_VS_TEX_* (fd6_texture.cc's VS_TEX): past the
 // FS's, as the VS's own part of the table is the 3D IBO table's (kGfxIboAt) and full with it.
-constexpr uint32_t kVsTexConstAt = kFsTexSampAt + kMaxTextureSlots * 16;
-constexpr uint32_t kVsTexSampAt = kVsTexConstAt + kMaxTextureSlots * 64;
-static_assert(kVsTexConstAt % 64 == 0 && kVsTexSampAt + kMaxTextureSlots * 16 <= kTableFsAt + 4096, "the two stages' tables fit the FS's part of the pass's table");
+constexpr uint32_t kVsTexConstAt = kFsTexSampAt + kMaxDrawTextureSlots * 16;
+constexpr uint32_t kVsTexSampAt = kVsTexConstAt + kMaxDrawTextureSlots * 64;
+static_assert(kVsTexConstAt % 64 == 0 && kVsTexSampAt + kMaxDrawTextureSlots * 16 <= kTableFsAt + 4096, "the two stages' tables fit the FS's part of the pass's table");
 // ...and past them the copies of the constant ranges bound where the command processor cannot load from (PushedRange::copy)
-constexpr uint32_t kConstCopyAt = kVsTexSampAt + kMaxTextureSlots * 16;
+constexpr uint32_t kConstCopyAt = kVsTexSampAt + kMaxDrawTextureSlots * 16;
 constexpr uint32_t kConstCopyEnd = kTableFsAt + 4096;
 static_assert(kConstCopyAt % 16 == 0 && kConstCopyAt < kConstCopyEnd, "room for the constant copies, 16-aligned");
 
@@ -596,9 +608,8 @@ bool placeCopies(std::vector<PushedRange>* ranges, uint32_t* at, const Stage& st
 
 struct StageTextures {
     uint32_t numTex = 0, numSamp = 0;
-    uint32_t texWords[kMaxTextureSlots][16] = {};
-    uint32_t sampWords[kMaxTextureSlots][4] = {};
-    std::vector<const Texture*> used;
+    uint32_t texWords[kMaxDrawTextureSlots][16] = {};
+    uint32_t sampWords[kMaxDrawTextureSlots][4] = {};
 };
 
 const char* elementOf(uint8_t e) { return e == kElemFloat ? "float" : e == kElemUint ? "uint" : e == kElemInt ? "int" : "?"; }
@@ -611,6 +622,8 @@ struct Attachment {
     StoreAction store;
     const double* clearColor;
     uint32_t slice = 0;   // the layer, face or depth plane: its memory is that many slices on (Texture::sliceBytes)
+    const Texture* resolve = nullptr;   // its resolveTexture and level (ColorAttachment::resolve)
+    uint32_t resolveLevel = 0;
 };
 Attachment attachmentOf(const RenderPass& p, uint32_t i);
 
@@ -643,14 +656,14 @@ const Texture* firstAttachment(const RenderPass& pass) {
 }
 
 Attachment attachmentOf(const RenderPass& p, uint32_t i) {
-    if (i == 0) return Attachment{p.color0, p.level, p.load, p.store, p.clearColor, p.slice};
+    if (i == 0) return Attachment{p.color0, p.level, p.load, p.store, p.clearColor, p.slice, p.resolve, p.resolveLevel};
     const ColorAttachment& c = p.more[i - 1];
-    return Attachment{c.texture, c.level, c.load, c.store, c.clearColor, c.slice};
+    return Attachment{c.texture, c.level, c.load, c.store, c.clearColor, c.slice, c.resolve, c.resolveLevel};
 }
 
 bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, StageTextures* out, std::string* why, const GmemPlan* gmem = nullptr) {
     const Kernel& k = fs.k;
-    const std::string name = stageName(fs);
+    const StageNameOf name{fs};
     out->numTex = k.numTextureSlots;
     if (out->numTex == 0) {
         if (fs.numSamplerPrefetch != 0) {
@@ -672,16 +685,27 @@ bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, S
                 return refuse(why, name + " reads [[color(" + n(kt.fbTarget - 1u) + ")]] through framebuffer fetch from slice " + n(a.slice) +
                                        ": a fetch from a layer, face or plane past the first is not served");
             }
-            TexConst d = a.texture->levelDescriptor(a.level);
+            // A multisample attachment is read a sample at a time, as the 2D multisample texture it is (its samples side by
+            // side in its tiles: a 2D texel fetch at the pixel reads another place of the picture), by a stage compiled
+            // for it (compiler.cpp lowerFbRead: kTexDimMS, txf_ms of the sample the stage runs for)
+            const bool msFetch = kt.dim == kTexDimMS;
+            if (msFetch != (a.texture->samples() > 1)) {
+                return refuse(why, name + " reads [[color(" + n(kt.fbTarget - 1u) + ")]] through framebuffer fetch compiled for " +
+                                       (msFetch ? "a multisample" : "a single-sample") + " target, and the attachment has " + n(a.texture->samples()) +
+                                       " sample(s): the program is made for the pass's count (hakios_metal_program_new_bitcode_samples)");
+            }
+            TexConst d = msFetch ? a.texture->sampledDescriptor() : a.texture->levelDescriptor(a.level);
             if (gmem != nullptr) {
                 // In a tile the attachment is its bin in GMEM, which the fetch reads where the draws before it in the
                 // tile left it (tu_emit_input_attachments' patch for GMEM): GMEM's layout, the bin's width a row, the bin
                 // at GMEM's base (0 on this chip: the kernel's GMEM_BASE, as Linux answers for the A650 family) plus the
                 // attachment's place; the TP takes the tile's corner off the coordinates (SP_TP_WINDOW_OFFSET). No
                 // swap: GMEM holds the components in the RB's order, and the store puts the swap back.
+                // A multisample one keeps its descriptor's sample count, its row the bin's width of all its samples
+                // (turnip's cpp: the format's bytes times the samples), and is read a sample at a time as in memory.
                 d.dword[0] &= ~(A6XX_TEX_CONST_0_TILE_MODE__MASK | A6XX_TEX_CONST_0_SWAP__MASK);
                 d.dword[0] |= A6XX_TEX_CONST_0_TILE_MODE(TILE6_2);
-                d.dword[2] = A6XX_TEX_CONST_2_TYPE(A6XX_TEX_2D) | A6XX_TEX_CONST_2_PITCH(gmem->binW * a.texture->info().bytesPerPixel);
+                d.dword[2] = A6XX_TEX_CONST_2_TYPE(A6XX_TEX_2D) | A6XX_TEX_CONST_2_PITCH(gmem->binW * a.texture->info().bytesPerPixel * a.texture->samples());
                 d.dword[3] = 0;
                 d.dword[4] = gmem->base[kt.fbTarget - 1u];
                 d.dword[5] &= A6XX_TEX_CONST_5_DEPTH__MASK;
@@ -701,7 +725,6 @@ bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, S
             // through it reads its one texel as the 2D sample does (probe 9s), so whatever is in that texel is what both read.
             TexConst d = tex->sampledDescriptor();
             memcpy(out->texWords[t], d.dword, sizeof d.dword);
-            out->used.push_back(tex);
             continue;
         }
         if (!tex->isShaped(kt)) {
@@ -719,10 +742,9 @@ bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, S
         }
         TexConst d = tex->sampledDescriptor();
         memcpy(out->texWords[t], d.dword, sizeof d.dword);
-        out->used.push_back(tex);
     }
     out->numSamp = 1;
-    for (uint32_t m = 0; m < kMaxTextureSlots; m++) {
+    for (uint32_t m = 0; m < kMaxDrawTextureSlots; m++) {
         if ((k.samplerMask >> m) & 1) out->numSamp = m + 1;
     }
     for (uint32_t m = 0; m < out->numSamp; m++) {
@@ -807,7 +829,6 @@ static_assert(kMaxGfxIbos >= kMaxVertexBuffers, "the table holds an IBO per Meta
 struct GfxIbos {
     uint32_t count = 0;
     uint32_t words[kMaxVertexBuffers][16] = {};
-    std::vector<const Buffer*> used;
 };
 
 bool gfxIbos(const Stage& vs, const Bindings& vsb, const Stage& fs, const Bindings& fsb, uint32_t fsBase, GfxIbos* out, std::string* why) {
@@ -821,12 +842,12 @@ bool gfxIbos(const Stage& vs, const Bindings& vsb, const Stage& fs, const Bindin
             if (slot >= b->buffers.size() || b->buffers[slot].buffer == nullptr) {
                 // ir3 counts SSBOs by the highest one the function declares, not by the ones it reaches
                 // (shader_info.num_ssbos), so an unbound slot may be one no instruction reads, as mask_color_fragment's
-                // 1 is. The one that cannot be told from a read is the highest, refused as before; one below it gets
-                // turnip's null descriptor (all zeros, tu_descriptor_set.cc's nullDescriptor), which a load reads as 0
-                // and a store leaves alone, never another binding's memory.
-                if (tableSlot + 1 == s->k.numSsbos) {
-                    return refuse(why, std::string(stageName(*s)) + ": no buffer bound at index " + n(slot) + " (a device buffer it addresses)");
-                }
+                // 1 is. Every unbound slot, the highest too, gets turnip's null descriptor (all zeros,
+                // tu_descriptor_set.cc's nullDescriptor), which a load reads as 0 and a store leaves alone, never another
+                // binding's memory. The highest was refused once, for being the one a read cannot be told from; but a
+                // read the draw never makes is what an Apple GPU leaves unbound as well: VFX's particle_quad_vert
+                // addresses prev_next [[buffer(13)]] only for ribbons, and binds it only for them -- refused, every
+                // particle draw of WeatherUI's skies (clouds, stars, rain) was dropped.
                 out->count = std::max(out->count, tableSlot + 1);
                 continue;
             }
@@ -846,7 +867,6 @@ bool gfxIbos(const Stage& vs, const Bindings& vsb, const Stage& fs, const Bindin
                 }
                 TexConst d = bufferIbo(x.buffer->gpuAddress() + x.offset, uint32_t(elements));
                 memcpy(out->words[tableSlot], d.dword, sizeof d.dword);
-                out->used.push_back(x.buffer);
             }
             out->count = std::max(out->count, tableSlot + 1);
         }
@@ -974,7 +994,10 @@ void depthClearStream(pm4::Stream& stream, const Texture& depth, double clearDep
 // SOLID_C0, FMT6_8_UINT through R2D_INT8, TILE6_3 as the plane is laid out), then the colour CCU and the depth CCU
 // cleaned -- the depth CCU holds stencil -- and the depth one invalidated, as depthClearStream does
 void stencilClearStream(pm4::Stream& stream, const Texture& t, uint32_t value, uint64_t table) {
-    const uint32_t W = t.width(), H = t.height();
+    // (a multisample plane is filled whole, as fillStream fills a multisample depth: every byte of its pitch, its rows to 16
+    // -- one value, so however its tiles order the samples)
+    const bool whole = t.samples() > 1;
+    const uint32_t W = whole ? uint32_t(t.stencilPitch()) : t.width(), H = whole ? (t.height() + 15) / 16 * 16 : t.height();
     const uint32_t blit = rb2dBlitCntlClear(FMT6_8_UINT, R2D_INT8);
     const uint64_t at = t.gpuAddress() + t.stencilOffset();
     reg(stream, REG_A6XX_RB_2D_UNKNOWN_8C01, 0);
@@ -995,11 +1018,12 @@ void stencilClearStream(pm4::Stream& stream, const Texture& t, uint32_t value, u
 }
 
 // the depth attachment's Clear and the stencil attachment's, each when asked for (tu_clear_sysmem_attachment, each aspect in turn)
-void zsClears(pm4::Stream& stream, const RenderPass& pass, uint64_t table) {
-    if (pass.depth != nullptr && pass.depthLoad == LoadAction::kClear) {
+// (SKIP's bits kGmemClearDepthBit and kGmemClearStencilBit: cleared in the tiles instead, encodeGmem)
+void zsClears(pm4::Stream& stream, const RenderPass& pass, uint64_t table, uint32_t skip = 0) {
+    if (pass.depth != nullptr && pass.depthLoad == LoadAction::kClear && !((skip >> kGmemClearDepthBit) & 1)) {
         depthClearStream(stream, *pass.depth, pass.clearDepth, table, pass.depthLevel, pass.depthSlice);
     }
-    if (pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear) {
+    if (pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear && !((skip >> kGmemClearStencilBit) & 1)) {
         stencilClearStream(stream, *pass.stencil, pass.clearStencil, table);
     }
 }
@@ -1024,42 +1048,45 @@ bool checkTarget(const RenderPass& pass, std::string* why) {
         const Texture& t = *a.texture;
         const FormatInfo& f = t.info();
         // (attachment 0's sentences are the ones a single target always had; a later one's name its index)
-        const std::string which = "colour attachment " + n(i), of = i == 0 ? std::string() : " of " + which, at = i == 0 ? std::string() : which + ": ";
+        // (made only for a refusal: three strings for each attachment were three allocations every draw)
+        const auto which = [&] { return "colour attachment " + n(i); };
+        const auto of = [&] { return i == 0 ? std::string() : " of " + which(); };
+        const auto at = [&] { return i == 0 ? std::string() : which() + ": "; };
         if ((t.usage() & kTextureUsageRenderTarget) == 0) {
-            return refuse(why, "the " + n(t.width()) + " x " + n(t.height()) + " " + f.name + " texture" + of +
+            return refuse(why, "the " + n(t.width()) + " x " + n(t.height()) + " " + f.name + " texture" + of() +
                                    " was made without render-target usage (MTLTextureUsageRenderTarget, 4); a draw needs it");
         }
         if (t.type() != TextureType::k2D && t.type() != TextureType::k2DMultisample && t.type() != TextureType::k2DArray && t.type() != TextureType::kCube &&
             t.type() != TextureType::k3D && t.type() != TextureType::kCubeArray) {
-            return refuse(why, at + "a colour attachment of texture type " + n(uint32_t(t.type())) +
+            return refuse(why, at() + "a colour attachment of texture type " + n(uint32_t(t.type())) +
                                    ": 2D (2), 2D multisample (4), a 2D array's layer (3), a cube's or cube array's face (5, 6) and a 3D texture's plane (7) are served");
         }
         // a slice of a 2D array, a cube (array) or a 3D texture (Texture::depth() counts them all: layers, faces, planes)
         const uint32_t slices = (t.type() == TextureType::k2DArray || t.type() == TextureType::kCube || t.type() == TextureType::kCubeArray ||
                                  t.type() == TextureType::k3D) ? t.depth() : 1;
         if (a.slice >= slices) {
-            return refuse(why, at + "slice " + n(a.slice) + " of a texture of " + n(slices));
+            return refuse(why, at() + "slice " + n(a.slice) + " of a texture of " + n(slices));
         }
         if (!rbMrtPitchValid(uint32_t(t.bytesPerRow())) || t.buffer()->length() >= (1ull << 32)) {
-            return refuse(why, at + "the target's pitch of " + n(t.bytesPerRow()) + " bytes or its " + n(t.buffer()->length()) +
+            return refuse(why, at() + "the target's pitch of " + n(t.bytesPerRow()) + " bytes or its " + n(t.buffer()->length()) +
                                    " bytes do not fit RB_MRT_PITCH / RB_MRT_ARRAY_PITCH");
         }
         if (a.load != LoadAction::kLoad && a.load != LoadAction::kDontCare && a.load != LoadAction::kClear) {
-            return refuse(why, at + "load action " + n(uint32_t(a.load)) + ": MTLLoadAction is DontCare (0), Load (1) or Clear (2)");
+            return refuse(why, at() + "load action " + n(uint32_t(a.load)) + ": MTLLoadAction is DontCare (0), Load (1) or Clear (2)");
         }
         // DontCare is served as a Store: in sysmem the RB writes the target's memory as it draws, and what DontCare
         // allows -- the contents undefined after the pass -- includes keeping them
         if (a.store != StoreAction::kStore && a.store != StoreAction::kDontCare) {
-            return refuse(why, at + "store action " + n(uint32_t(a.store)) + ": Store (1) and DontCare (0) are served");
+            return refuse(why, at() + "store action " + n(uint32_t(a.store)) + ": Store (1) and DontCare (0) are served");
         }
         if (f.depth) {
-            return refuse(why, std::string("a ") + f.name + " texture as " + which + ": a depth format is the depth attachment's");
+            return refuse(why, std::string("a ") + f.name + " texture as " + which() + ": a depth format is the depth attachment's");
         }
         if (a.level >= t.levels()) {
-            return refuse(why, which + " names mip level " + n(a.level) + " of a texture of " + n(t.levels()));
+            return refuse(why, which() + " names mip level " + n(a.level) + " of a texture of " + n(t.levels()));
         }
         if (t.samples() != firstAttachment(pass)->samples()) {
-            return refuse(why, which + " has " + n(t.samples()) + " sample(s) beside another attachment's " + n(firstAttachment(pass)->samples()) +
+            return refuse(why, which() + " has " + n(t.samples()) + " sample(s) beside another attachment's " + n(firstAttachment(pass)->samples()) +
                                    ": a pass's attachments share one sample count");
         }
         // (attachments of different sizes are Metal's to allow: the window is the smallest of them, windowOf below)
@@ -1079,6 +1106,10 @@ bool checkTarget(const RenderPass& pass, std::string* why) {
         const Attachment c = attachmentOf(pass, 0).texture != nullptr ? attachmentOf(pass, 0) : Attachment{nullptr, 0, LoadAction::kLoad, StoreAction::kStore, nullptr, 0};
         if (pass.depthLevel >= d.levels()) {
             return refuse(why, "the depth attachment names mip level " + n(pass.depthLevel) + " of a texture of " + n(d.levels()));
+        }
+        if (pass.stencil != nullptr && pass.depthLevel != 0) {
+            return refuse(why, "a stencil attachment at mip level " + n(pass.depthLevel) + ": a depth-stencil texture's S8 plane is laid out for level 0 "
+                               "alone (texture.cpp, textureBytes)");
         }
         const TextureLevel DL = d.level(pass.depthLevel);
         // a depth larger than the colour is drawn in the colour's window (windowOf: the smallest attachment): Metal's
@@ -1271,7 +1302,13 @@ namespace {
 // the pass's table, which the batch start pointed the border colours at and the tail writes, is the pass's)
 bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings,
                 const Bindings& fsBindings, uint64_t vsProgram, uint64_t fsProgram, uint64_t table, uint8_t* tableCpu, std::string* why,
-                const Options& o, bool whole, const GmemPlan* gmem = nullptr, bool afterFetch = false) {
+                const Options& oIn, bool whole, const GmemPlan* gmem = nullptr, bool afterFetch = false, pm4::Stream* statics = nullptr,
+                bool staticsCached = false) {
+    // (the state the program and pass alone decide: into STATICS when given, not at all when it is a group already --
+    // encodeInPass)
+    Options o = oIn;
+    if (staticsCached) o.zsNone = o.mrt = o.msaaOff = o.renderCntl = o.lrzOff = o.programConfig = o.vpc = o.fsInputs = o.fsOutputs = false;
+    pm4::Stream& stat = statics != nullptr ? *statics : stream;
     const Stage& vs = program.vs;
     // A [[color(n)]] the pass has no attachment n for is written nowhere: Metal leaves that pipeline slot's format Invalid
     // and discards the output (CoreAnimation's fixed_frag_lph_cpf writes three into passes of one). The stage is drawn
@@ -1290,7 +1327,9 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     if (fs.kind != kStageFragment) {
         return refuse(why, std::string(stageName(fs)) + " is not a fragment stage");
     }
-    if (!checkStage(vs, why) || !checkStage(fs, why)) {
+    // (the stages, the target and the link checked by the draw that made the static group this one sets: the same program
+    // and pass -- encodeInPass's STATICS_CACHED)
+    if (!staticsCached && (!checkStage(vs, why) || !checkStage(fs, why))) {
         return false;
     }
     // each stage's pushed constant ranges out of its own [[buffer(n)]] table (Metal's setVertexBuffer / setFragmentBuffer)
@@ -1338,16 +1377,16 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     if (fs.sampleMaskRegid != kRegidNone || fs.writesSmask) {
         return refuse(why, std::string(stageName(fs)) + " writes a sample mask: no multisampling is served");
     }
-    if (fs.sampleIdRegid != kRegidNone || fs.sampleMaskInRegid != kRegidNone) {
-        return refuse(why, std::string(stageName(fs)) + " reads the sample id or the sample mask: no multisampling is served");
+    // (the sample id is served -- a stage that runs once a sample reads which; the coverage mask is not)
+    if (fs.sampleMaskInRegid != kRegidNone) {
+        return refuse(why, std::string(stageName(fs)) + " reads the sample mask: not served");
     }
     if (validReg(fs.ijRegid[IJ_PERSP_SAMPLE]) || validReg(fs.ijRegid[IJ_PERSP_CENTROID]) || validReg(fs.ijRegid[IJ_LINEAR_SAMPLE]) ||
         validReg(fs.ijRegid[IJ_LINEAR_CENTROID])) {
         return refuse(why, std::string(stageName(fs)) + " reads centroid or per-sample barycentrics: no multisampling is served");
     }
-    if (fs.perSamp) {
-        return refuse(why, std::string(stageName(fs)) + " runs per sample: no multisampling is served");
-    }
+    // (a stage that runs once a sample -- one that reads a multisample target, compiler.cpp lowerFbRead -- is drawn so:
+    // PER_SAMP_MODE, the draw's fs inputs below)
     // (a dual-source stage, [[color(0), index(1)]]: ir3 gives its second colour FRAG_RESULT_DATA1, which is not an
     // attachment but the blend's second source -- one target, two output registers, DUAL_COLOR_IN_ENABLE in the four
     // places tu6_emit_fs_outputs and tu6_emit_blend set it)
@@ -1367,7 +1406,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         }
     }
     // --- the target ---
-    if (!checkTarget(pass, why)) {
+    if (!staticsCached && !checkTarget(pass, why)) {
         return false;
     }
     // a pipeline's rasterSampleCount other than the attachments' is drawn at the attachments' count: Metal's API
@@ -1457,9 +1496,10 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
                                    ": MTLCompareFunction and MTLStencilOperation run 0 to 7");
         }
     }
-    if (depthTest && pass.depth == nullptr) {
-        return refuse(why, "a depth test (compare " + n(draw.depth.compare) + (draw.depth.write ? ", write" : "") + ") with no depth attachment");
-    }
+    // A depth test on a pass with no depth attachment is not run, as in Metal (and Vulkan): there is nothing to test
+    // against, every fragment passes and nothing is written -- RB_DEPTH_CNTL 0 and EARLY_Z below, as for no test.
+    // VectorKit (Maps) sets its depth/stencil states on passes it gives no depth buffer on this GPU, and every draw of
+    // its map was refused.
     // --- the draw ---
     pc_di_primtype prim = DI_PT_TRILIST;
     switch (draw.primitive) {
@@ -1551,12 +1591,15 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     }
     // --- the link: ir3_link_shaders over the two stages' tables (src/link.cpp), recomputed here so that a hand-built
     // Program needs none and the one linkProgram stored cannot disagree with the registers
+    // (only the static state reads it: the varyings, the FS's inputs and outputs)
     Linkage link{};
-    if (!render::link(vs, fs, &link, why)) {
-        return false;
-    }
-    if (link.cnt == 0 || link.cnt > kMaxStageOutputs || link.positionLoc == kLocNone || link.maxLoc == 0) {
-        return refuse(why, "the link of " + std::string(stageName(vs)) + " and " + stageName(fs) + " has no position entry");
+    if (!staticsCached) {
+        if (!render::link(vs, fs, &link, why)) {
+            return false;
+        }
+        if (link.cnt == 0 || link.cnt > kMaxStageOutputs || link.positionLoc == kLocNone || link.maxLoc == 0) {
+            return refuse(why, "the link of " + std::string(stageName(vs)) + " and " + stageName(fs) + " has no position entry");
+        }
     }
 
     // --- nothing is refused from here on: the table, then the stream ---
@@ -1565,12 +1608,22 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     }
     memset(tableCpu + kTableFbReadFlushAt, 0, 4);   // (the draw's own table: zero before the flush below writes it)
     memcpy(tableCpu + kGfxIboAt, ibos.words, size_t(ibos.count) * 64);
-    memset(tableCpu + kFsTexConstAt, 0, kMaxTextureSlots * 64);
-    memset(tableCpu + kFsTexSampAt, 0, kMaxTextureSlots * 16);
-    memcpy(tableCpu + kFsTexConstAt, fsTex.texWords, sizeof fsTex.texWords);
-    memcpy(tableCpu + kFsTexSampAt, fsTex.sampWords, sizeof fsTex.sampWords);
-    memcpy(tableCpu + kVsTexConstAt, vsTex.texWords, sizeof vsTex.texWords);
-    memcpy(tableCpu + kVsTexSampAt, vsTex.sampWords, sizeof vsTex.sampWords);
+    /*
+     * The slots the stages use, and no more: the table is a piece of a slab, zeroed as the slab was taken
+     * (CommandQueue::takeBuffer) and written by this draw alone, and a stage reads only as many descriptors as its
+     * SP_xS_TEX_COUNT says. All sixteen of both stages, after zeroing the FS's, were some 3.8 KB a draw into
+     * write-combined memory -- CoreAnimation's draws bind two to four.
+     */
+    auto slots = [](const StageTextures& t) { return std::min<uint32_t>(std::max(t.numTex, t.numSamp), kMaxDrawTextureSlots); };
+    const uint32_t fsSlots = slots(fsTex), vsSlots = slots(vsTex);
+    if (fsSlots != 0) {
+        memcpy(tableCpu + kFsTexConstAt, fsTex.texWords, size_t(fsSlots) * sizeof fsTex.texWords[0]);
+        memcpy(tableCpu + kFsTexSampAt, fsTex.sampWords, size_t(fsSlots) * sizeof fsTex.sampWords[0]);
+    }
+    if (vsSlots != 0) {
+        memcpy(tableCpu + kVsTexConstAt, vsTex.texWords, size_t(vsSlots) * sizeof vsTex.texWords[0]);
+        memcpy(tableCpu + kVsTexSampAt, vsTex.sampWords, size_t(vsSlots) * sizeof vsTex.sampWords[0]);
+    }
     MrtWords mrts[kMaxColorOutputs] = {};
     uint32_t srgbMask = 0;
     for (uint32_t i = 0; i < numRt; i++) {
@@ -1652,27 +1705,28 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // stencil. A6XX's RB_DEPTH_BUFFER_INFO has no tile field: the RB reads and writes depth TILE6_3, the only layout the
     // hardware has for it (fd6_layout.c:157-164), which is how texture.cpp lays a Depth32Float texture out.
     if (o.zsNone && pass.depth == nullptr) {
-        regs(stream, REG_A6XX_RB_DEPTH_BUFFER_INFO, {A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_NONE), 0, 0, 0, 0, 0});
-        reg(stream, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_NONE));
-        reg(stream, REG_A6XX_RB_STENCIL_INFO, 0);
+        regs(stat, REG_A6XX_RB_DEPTH_BUFFER_INFO, {A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_NONE), 0, 0, 0, 0, 0});
+        reg(stat, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_NONE));
+        reg(stat, REG_A6XX_RB_STENCIL_INFO, 0);
     }
-    if (pass.depth != nullptr) {
+    if (pass.depth != nullptr && !staticsCached) {
         const Texture& d = *pass.depth;
         // (a depth array's layer: that many tiled planes on, sliceBytes apart)
         const uint64_t depthAt = d.levelAddress(pass.depthLevel) + uint64_t(pass.depthSlice) * d.sliceBytes();
-        regs(stream, REG_A6XX_RB_DEPTH_BUFFER_INFO,
+        // (in a tile the depths are in their bin, BASE_GMEM the plan's: tu6_emit_zs's tu_attachment_gmem_offset)
+        regs(stat, REG_A6XX_RB_DEPTH_BUFFER_INFO,
              {A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_32), A6XX_RB_DEPTH_BUFFER_PITCH(uint32_t(d.level(pass.depthLevel).pitch)),
-              A6XX_RB_DEPTH_BUFFER_ARRAY_PITCH(uint32_t(d.depthPlaneBytes())), uint32_t(depthAt), uint32_t(depthAt >> 32), 0});
-        reg(stream, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_32));
-        regs(stream, REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE, {0, 0, 0});
+              A6XX_RB_DEPTH_BUFFER_ARRAY_PITCH(uint32_t(d.depthPlaneBytes())), uint32_t(depthAt), uint32_t(depthAt >> 32), gmem != nullptr ? gmem->depthBase : 0u});
+        reg(stat, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_32));
+        regs(stat, REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE, {0, 0, 0});
         if (pass.stencil != nullptr) {
             // the S8 plane as a separate stencil buffer (tu6_emit_zs's D32_SFLOAT_S8_UINT branch): SEPARATE_STENCIL, its
             // pitch and layer, its base, BASE_GMEM 0; A6XX's RB_STENCIL_INFO has no tile field -- stencil is TILE6_3, as laid out
             const uint64_t sb = d.gpuAddress() + d.stencilOffset();
-            regs(stream, REG_A6XX_RB_STENCIL_INFO, {A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL, uint32_t(d.stencilPitch() >> 6), uint32_t(d.stencilPlaneBytes() >> 6),
-                                                    uint32_t(sb), uint32_t(sb >> 32), 0});
+            regs(stat, REG_A6XX_RB_STENCIL_INFO, {A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL, uint32_t(d.stencilPitch() >> 6), uint32_t(d.stencilPlaneBytes() >> 6),
+                                                    uint32_t(sb), uint32_t(sb >> 32), gmem != nullptr ? gmem->stencilBase : 0u});
         } else {
-            reg(stream, REG_A6XX_RB_STENCIL_INFO, 0);
+            reg(stat, REG_A6XX_RB_STENCIL_INFO, 0);
         }
     }
     // 5. the colour target (tu6_emit_mrt, tu_cmd_buffer.cc:482-576; r3d_dst, tu_clear_blit.cc:1380-1408; fd6 emit_mrt,
@@ -1685,15 +1739,15 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     if (o.mrt) {
         for (uint32_t i = 0; i < numRt; i++) {
             const MrtWords& m = mrts[i];
-            regs(stream, regRbMrt(REG_A6XX_RB_MRT_BUF_INFO, i), {m.bufInfo, m.pitch, m.arrayPitch, m.baseLo, m.baseHi, m.baseGmem});
-            reg(stream, regSpFsMrtReg(i), m.spFsMrtReg);
-            regs(stream, regRbMrtFlagBuffer(REG_A6XX_RB_MRT_FLAG_BUFFER_ADDR, i), {m.flagLo, m.flagHi, m.flagPitch});
+            regs(stat, regRbMrt(REG_A6XX_RB_MRT_BUF_INFO, i), {m.bufInfo, m.pitch, m.arrayPitch, m.baseLo, m.baseHi, m.baseGmem});
+            reg(stat, regSpFsMrtReg(i), m.spFsMrtReg);
+            regs(stat, regRbMrtFlagBuffer(REG_A6XX_RB_MRT_FLAG_BUFFER_ADDR, i), {m.flagLo, m.flagHi, m.flagPitch});
         }
-        reg(stream, REG_A6XX_GRAS_LRZ_MRT_BUF_INFO_0, A6XX_GRAS_LRZ_MRT_BUF_INFO_0_COLOR_FORMAT(mrtFormatOf(mrts[0].bufInfo)));
-        reg(stream, REG_A6XX_RB_DITHER_CNTL, 0);
-        reg(stream, REG_A6XX_RB_SRGB_CNTL, srgbMask);
-        reg(stream, REG_A6XX_SP_SRGB_CNTL, srgbMask);
-        reg(stream, REG_A6XX_GRAS_MAX_LAYER_INDEX, 0);
+        reg(stat, REG_A6XX_GRAS_LRZ_MRT_BUF_INFO_0, A6XX_GRAS_LRZ_MRT_BUF_INFO_0_COLOR_FORMAT(mrtFormatOf(mrts[0].bufInfo)));
+        reg(stat, REG_A6XX_RB_DITHER_CNTL, 0);
+        reg(stat, REG_A6XX_RB_SRGB_CNTL, srgbMask);
+        reg(stat, REG_A6XX_SP_SRGB_CNTL, srgbMask);
+        reg(stat, REG_A6XX_GRAS_MAX_LAYER_INDEX, 0);
     }
     // 6. one sample (tu6_emit_msaa, tu_cmd_buffer.cc:892-910; fd6 emit_msaa, fd6_gmem.cc:1037-1061): RAS_MSAA_CNTL 0 and
     // DEST_MSAA_CNTL MSAA_DISABLE in the three blocks, the sample-location configs 0 (fd6_context.cc:300-306),
@@ -1703,51 +1757,52 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // configs stay 0, the standard locations (tu6_emit_sample_locations without custom ones).
     if (o.msaaOff) {
         const a3xx_msaa_samples m = samples == 4 ? MSAA_FOUR : samples == 2 ? MSAA_TWO : MSAA_ONE;
-        regs(stream, REG_A6XX_SP_TP_RAS_MSAA_CNTL, {A6XX_SP_TP_RAS_MSAA_CNTL_SAMPLES(m),
+        regs(stat, REG_A6XX_SP_TP_RAS_MSAA_CNTL, {A6XX_SP_TP_RAS_MSAA_CNTL_SAMPLES(m),
                                                     m == MSAA_ONE ? A6XX_SP_TP_DEST_MSAA_CNTL_MSAA_DISABLE : A6XX_SP_TP_DEST_MSAA_CNTL_SAMPLES(m)});
-        reg(stream, REG_A6XX_SP_TP_SAMPLE_CONFIG, 0);
-        regs(stream, REG_A6XX_GRAS_RAS_MSAA_CNTL, {A6XX_GRAS_RAS_MSAA_CNTL_SAMPLES(m),
+        reg(stat, REG_A6XX_SP_TP_SAMPLE_CONFIG, 0);
+        regs(stat, REG_A6XX_GRAS_RAS_MSAA_CNTL, {A6XX_GRAS_RAS_MSAA_CNTL_SAMPLES(m),
                                                    m == MSAA_ONE ? A6XX_GRAS_DEST_MSAA_CNTL_MSAA_DISABLE : A6XX_GRAS_DEST_MSAA_CNTL_SAMPLES(m), 0});   // ..., GRAS_SAMPLE_CONFIG
-        regs(stream, REG_A6XX_RB_RAS_MSAA_CNTL, {A6XX_RB_RAS_MSAA_CNTL_SAMPLES(m),
+        regs(stat, REG_A6XX_RB_RAS_MSAA_CNTL, {A6XX_RB_RAS_MSAA_CNTL_SAMPLES(m),
                                                  m == MSAA_ONE ? A6XX_RB_DEST_MSAA_CNTL_MSAA_DISABLE : A6XX_RB_DEST_MSAA_CNTL_SAMPLES(m), 0});       // ..., RB_SAMPLE_CONFIG
-        reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, 0);
+        reg(stat, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, 0);
     }
     // 7. RB_RENDER_CNTL: CCUSINGLECACHELINESIZE 2 in both pipelines (tu_cmd_buffer.cc:633-693; fd6_gmem.cc:531-552), 0 in
     // r3d_dst (tu_clear_blit.cc:1408) -- renderCntlZero for the bisect. A plain type-4: has_cp_reg_write is false here.
     if (o.renderCntl) {
         uint32_t flagMrts = 0;
         for (uint32_t i = 0; i < numRt; i++) flagMrts |= mrts[i].flagPitch != 0 ? 1u << i : 0u;
-        reg(stream, REG_A6XX_RB_RENDER_CNTL, o.renderCntlZero ? 0u : rbRenderCntlSysmem() | A6XX_RB_RENDER_CNTL_FLAG_MRTS(flagMrts));
+        reg(stat, REG_A6XX_RB_RENDER_CNTL, o.renderCntlZero ? 0u : rbRenderCntlSysmem() | A6XX_RB_RENDER_CNTL_FLAG_MRTS(flagMrts));
     }
     // 8. LRZ off (tu_lrz.cc:936-944 via a zero state; r3d :1622-1623; fd6 build_lrz with no zsbuf, fd6_emit.cc:262-270)
     // and fd6's zeroed LRZ buffer registers (emit_lrz, fd6_gmem.cc:250-260): BASE (2), PITCH, FAST_CLEAR_BUFFER_BASE (2)
     if (o.lrzOff) {
-        reg(stream, REG_A6XX_GRAS_LRZ_CNTL, 0);
-        reg(stream, REG_A6XX_RB_LRZ_CNTL, 0);
-        regs(stream, REG_A6XX_GRAS_LRZ_BUFFER_BASE, {0, 0, 0, 0, 0});
+        reg(stat, REG_A6XX_GRAS_LRZ_CNTL, 0);
+        reg(stat, REG_A6XX_RB_LRZ_CNTL, 0);
+        regs(stat, REG_A6XX_GRAS_LRZ_BUFFER_BASE, {0, 0, 0, 0, 0});
     }
     // 9. program config (tu6_emit_program_config, tu_pipeline.cc:1272-1300; fd6 setup_config_stateobj, fd6_program.cc:
     // 400-458): HLSQ_INVALIDATE_CMD for the five graphics stages and the 3D IBOs, then SP_xS_CONFIG / HLSQ_xS_CNTL per
     // stage with HS, DS and GS off (NTEX = NSAMP = num_samp = 0; CONSTLEN in the field's units of 4 vec4, the FS's 0 is
     // ENABLED alone), SP_IBO_COUNT 0 (fd6's nibo(fs))
     if (o.programConfig) {
-        reg(stream, REG_A6XX_HLSQ_INVALIDATE_CMD,
+        reg(stat, REG_A6XX_HLSQ_INVALIDATE_CMD,
             A6XX_HLSQ_INVALIDATE_CMD_VS_STATE | A6XX_HLSQ_INVALIDATE_CMD_HS_STATE | A6XX_HLSQ_INVALIDATE_CMD_DS_STATE |
                 A6XX_HLSQ_INVALIDATE_CMD_GS_STATE | A6XX_HLSQ_INVALIDATE_CMD_FS_STATE | A6XX_HLSQ_INVALIDATE_CMD_GFX_IBO);
-        reg(stream, REG_A6XX_SP_VS_CONFIG, spXsConfig(vs.k.numSamp, vs.k.numSamp, vs.k.numSsbos));
-        reg(stream, REG_A6XX_HLSQ_VS_CNTL, hlsqVsCntl(vs.k.constlen));
-        reg(stream, REG_A6XX_SP_HS_CONFIG, 0);
-        reg(stream, REG_A6XX_HLSQ_HS_CNTL, 0);
-        reg(stream, REG_A6XX_SP_DS_CONFIG, 0);
-        reg(stream, REG_A6XX_HLSQ_DS_CNTL, 0);
-        reg(stream, REG_A6XX_SP_GS_CONFIG, 0);
-        reg(stream, REG_A6XX_HLSQ_GS_CNTL, 0);
-        reg(stream, REG_A6XX_SP_FS_CONFIG, spXsConfig(fs.k.numSamp, fs.k.numSamp, fs.k.numSsbos));
-        reg(stream, REG_A6XX_HLSQ_FS_CNTL, hlsqFsCntl(fs.k.constlen));
+        reg(stat, REG_A6XX_SP_VS_CONFIG, spXsConfig(vs.k.numSamp, vs.k.numSamp, vs.k.numSsbos));
+        reg(stat, REG_A6XX_HLSQ_VS_CNTL, hlsqVsCntl(vs.k.constlen));
+        reg(stat, REG_A6XX_SP_HS_CONFIG, 0);
+        reg(stat, REG_A6XX_HLSQ_HS_CNTL, 0);
+        reg(stat, REG_A6XX_SP_DS_CONFIG, 0);
+        reg(stat, REG_A6XX_HLSQ_DS_CNTL, 0);
+        reg(stat, REG_A6XX_SP_GS_CONFIG, 0);
+        reg(stat, REG_A6XX_HLSQ_GS_CNTL, 0);
+        reg(stat, REG_A6XX_SP_FS_CONFIG, spXsConfig(fs.k.numSamp, fs.k.numSamp, fs.k.numSsbos));
+        reg(stat, REG_A6XX_HLSQ_FS_CNTL, hlsqFsCntl(fs.k.constlen));
         // the 3D IBO table's count (fd6's nibo(fs); here the larger of the two stages', the table being one), and the table
         // itself: CP_LOAD_STATE6 (the plain opcode) of ST6_SHADER into SB6_IBO, as both witnesses load it (tu_pipeline.cc:
         // 183, fd6_image.cc:308-335 -- bindless there, from the table here, the SP_CS_IBO way), then SP_IBO at it
         reg(stream, REG_A6XX_SP_IBO_COUNT, ibos.count);
+        // (how many and where: the draw's bindings and its own table -- STREAM, never STATICS)
         if (ibos.count != 0) {
             uint32_t w[3] = {loadState6_0(0, ST6_SHADER, SS6_INDIRECT, SB6_IBO, ibos.count), CP_LOAD_STATE6_1_EXT_SRC_ADDR(uint32_t(table + kGfxIboAt)),
                              CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(uint32_t((table + kGfxIboAt) >> 32))};
@@ -1765,20 +1820,23 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // tu_shader.cc:1397-1421) into the stage's own block
     auto programOf = [&](const Stage& s, const Bindings& b, const std::vector<PushedRange>& ranges, const std::vector<uint32_t>& ubos, uint64_t address,
                          uint32_t ctrlReg0, uint32_t regCtrl0, uint32_t regInstrlen, uint32_t regObjFirstExec, uint32_t regHwStackOffset) {
-        reg(stream, regCtrl0, ctrlReg0);
-        reg(stream, regInstrlen, s.k.instrlen);
-        // (the CS's field helpers: the VS's and the FS's registers lay their fields out the same, and tu6_emit_xs writes
-        // every stage's through the VS's)
-        const PrivateMemory pm = s.k.pvtmemSize != 0 ? b.privateMemory : PrivateMemory{};
-        regs(stream, regObjFirstExec,
-             {0, uint32_t(address), uint32_t(address >> 32), A6XX_SP_CS_PVT_MEM_PARAM_MEMSIZEPERITEM(pm.perFiber), uint32_t(pm.address),
-              uint32_t(pm.address >> 32), A6XX_SP_CS_PVT_MEM_SIZE_TOTALPVTMEMSIZE(pm.perSp) | (pm.perWave ? A6XX_SP_CS_PVT_MEM_SIZE_PERWAVEMEMLAYOUT : 0u)});
-        reg(stream, regHwStackOffset, A6XX_SP_CS_PVT_MEM_HW_STACK_OFFSET_OFFSET(pm.perSp));
-        loadIndirect(stream, s, ST6_SHADER, 0, std::min(s.k.instrlen, kInstrCacheSize), address);
-        if (s.k.numImmediates != 0) {
-            std::vector<uint32_t> imm(s.k.immediates, s.k.immediates + s.k.numImmediates);
-            imm.resize((imm.size() + 3) & ~size_t(3), 0);
-            loadDirect(stream, s, ST6_CONSTANTS, s.k.immediatesOffsetVec4, uint32_t(imm.size() / 4), imm.data(), uint32_t(imm.size()));
+        if (!staticsCached) {
+            reg(stat, regCtrl0, ctrlReg0);
+            reg(stat, regInstrlen, s.k.instrlen);
+            // (the CS's field helpers: the VS's and the FS's registers lay their fields out the same, and tu6_emit_xs writes
+            // every stage's through the VS's)
+            const PrivateMemory pm = s.k.pvtmemSize != 0 ? b.privateMemory : PrivateMemory{};
+            regs(stat, regObjFirstExec,
+                 {0, uint32_t(address), uint32_t(address >> 32), A6XX_SP_CS_PVT_MEM_PARAM_MEMSIZEPERITEM(pm.perFiber), uint32_t(pm.address),
+                  uint32_t(pm.address >> 32), A6XX_SP_CS_PVT_MEM_SIZE_TOTALPVTMEMSIZE(pm.perSp) | (pm.perWave ? A6XX_SP_CS_PVT_MEM_SIZE_PERWAVEMEMLAYOUT : 0u)});
+            reg(stat, regHwStackOffset, A6XX_SP_CS_PVT_MEM_HW_STACK_OFFSET_OFFSET(pm.perSp));
+            loadIndirect(stat, s, ST6_SHADER, 0, std::min(s.k.instrlen, kInstrCacheSize), address);
+            if (s.k.numImmediates != 0) {
+                static thread_local std::vector<uint32_t> imm;
+                imm.assign(s.k.immediates, s.k.immediates + s.k.numImmediates);
+                imm.resize((imm.size() + 3) & ~size_t(3), 0);
+                loadDirect(stat, s, ST6_CONSTANTS, s.k.immediatesOffsetVec4, uint32_t(imm.size() / 4), imm.data(), uint32_t(imm.size()));
+            }
         }
         for (const PushedRange& r : ranges) {
             if (r.copy) {
@@ -1901,28 +1959,28 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             const Linkage::Var& a = link.var[2 * i];
             const bool hasB = 2 * i + 1 < link.cnt;
             const Linkage::Var& b = link.var[hasB ? 2 * i + 1 : 2 * i];
-            reg(stream, regSpVsOutReg(i), spVsOutReg(a.regid, a.compmask, hasB ? b.regid : 0u, hasB ? b.compmask : 0u));
+            reg(stat, regSpVsOutReg(i), spVsOutReg(a.regid, a.compmask, hasB ? b.regid : 0u, hasB ? b.compmask : 0u));
         }
         for (uint32_t i = 0; i < (link.cnt + 3) / 4; i++) {
             uint32_t loc[4] = {0, 0, 0, 0};
             for (uint32_t j = 0; j < 4 && 4 * i + j < link.cnt; j++) loc[j] = link.var[4 * i + j].loc;
-            reg(stream, regSpVsVpcDstReg(i), spVsVpcDstReg(loc[0], loc[1], loc[2], loc[3]));
+            reg(stat, regSpVsVpcDstReg(i), spVsVpcDstReg(loc[0], loc[1], loc[2], loc[3]));
         }
-        reg(stream, REG_A6XX_VPC_VS_PACK, vpcVsPack(link.maxLoc, link.positionLoc, link.psizeLoc));
-        reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(0));
-        reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(0));
-        reg(stream, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(0, 0));
-        reg(stream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone));
-        reg(stream, REG_A6XX_SP_VS_PRIMITIVE_CNTL, spVsPrimitiveCntl(link.cnt));
-        reg(stream, REG_A6XX_VPC_VS_LAYER_CNTL, vpcVsLayerCntl());
-        reg(stream, REG_A6XX_VPC_VS_LAYER_CNTL_V2, vpcVsLayerCntl());
-        reg(stream, REG_A6XX_GRAS_VS_LAYER_CNTL, 0);
-        stream.registers(regVpcVaryingInterpMode(0), link.interpMode, kVpcVaryingRegs);
-        stream.registers(regVpcVaryingPsReplMode(0), link.psReplMode, kVpcVaryingRegs);
-        reg(stream, REG_A6XX_PC_PS_CNTL, 0);
-        reg(stream, REG_A6XX_VPC_SO_CNTL, 0);
-        reg(stream, REG_A6XX_VPC_SO_STREAM_CNTL, 0);
-        reg(stream, REG_A6XX_PC_SO_STREAM_CNTL, 0);
+        reg(stat, REG_A6XX_VPC_VS_PACK, vpcVsPack(link.maxLoc, link.positionLoc, link.psizeLoc));
+        reg(stat, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(0));
+        reg(stat, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(0));
+        reg(stat, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(0, 0));
+        reg(stat, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone));
+        reg(stat, REG_A6XX_SP_VS_PRIMITIVE_CNTL, spVsPrimitiveCntl(link.cnt));
+        reg(stat, REG_A6XX_VPC_VS_LAYER_CNTL, vpcVsLayerCntl());
+        reg(stat, REG_A6XX_VPC_VS_LAYER_CNTL_V2, vpcVsLayerCntl());
+        reg(stat, REG_A6XX_GRAS_VS_LAYER_CNTL, 0);
+        stat.registers(regVpcVaryingInterpMode(0), link.interpMode, kVpcVaryingRegs);
+        stat.registers(regVpcVaryingPsReplMode(0), link.psReplMode, kVpcVaryingRegs);
+        reg(stat, REG_A6XX_PC_PS_CNTL, 0);
+        reg(stat, REG_A6XX_VPC_SO_CNTL, 0);
+        reg(stat, REG_A6XX_VPC_SO_STREAM_CNTL, 0);
+        reg(stat, REG_A6XX_PC_SO_STREAM_CNTL, 0);
     }
     // 13. the FS's inputs (tu6_emit_fs_inputs, tu_shader.cc:1627-1812; fd6 emit_fs_inputs, fd6_program.cc:921-1112):
     // SP_FS_PREFETCH_CNTL with no prefetch commands and IJ_WRITE_DISABLE when no perspective pixel barycentric is read;
@@ -1930,9 +1988,13 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // registers in ir3_bary order into the register fields' order); HLSQ_FS_CNTL_0; GRAS_CNTL and RB_RENDER_CONTROL0
     // with the same IJ bits and COORD_MASK (IJ_LINEAR_PIXEL also when the FS reads its face or its coordinate: need_size,
     // :1747-1756), RB_RENDER_CONTROL0's UNK10 with varyings, RB_RENDER_CONTROL1 from the face/sample regids; the
-    // sample registers 0; VPC_VAR_DISABLE[0..3] = ~varmask; VPC_CNTL_0 with NUMNONPOSVAR = total_in
+    // sample registers (:1773-1782): PER_SAMP_MODE in RB_ and GRAS_SAMPLE_CNTL for a stage that runs once a sample, the
+    // sample id's flag where it is read, the fragment coordinate at the sample then (FRAGCOORD_SAMPLE), 0 otherwise;
+    // VPC_VAR_DISABLE[0..3] = ~varmask; VPC_CNTL_0 with NUMNONPOSVAR = total_in
+    const bool perSamp = fs.perSamp != 0;
+    const a6xx_fragcoord_sample_mode fragcoordMode = perSamp ? FRAGCOORD_SAMPLE : FRAGCOORD_CENTER;
     const bool needSize = validReg(fs.faceRegid) || fs.fragcoordCompmask != 0;
-    const uint32_t ijbits = ijBits(ij, needSize, false);
+    const uint32_t ijbits = ijBits(ij, needSize, perSamp && validReg(ij[IJ_PERSP_CENTER_RHW]));
     if (o.fsInputs) {
         {
             // with the prefetch commands after it in the same pkt4 (fd6 emit_fs_inputs, fd6_program.cc:947-971; A6XX keeps the
@@ -1943,25 +2005,27 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
                 const SamplerPrefetch& pf = fs.prefetch[i];
                 w[1 + i] = spFsPrefetchCmd(pf.src, pf.sampId, pf.texId, pf.dst, pf.wrmask, pf.half != 0, pf.cmd);
             }
-            stream.registers(REG_A6XX_SP_FS_PREFETCH_CNTL, w, 1 + fs.numSamplerPrefetch);
+            stat.registers(REG_A6XX_SP_FS_PREFETCH_CNTL, w, 1 + fs.numSamplerPrefetch);
         }
-        regs(stream, REG_A6XX_HLSQ_CONTROL_1_REG,
+        regs(stat, REG_A6XX_HLSQ_CONTROL_1_REG,
              {hlsqControl1Reg(), hlsqControl2Reg(fs.faceRegid, fs.sampleIdRegid, fs.sampleMaskInRegid, ij[IJ_PERSP_CENTER_RHW]),
               hlsqControl3Reg(ij[IJ_PERSP_PIXEL], ij[IJ_LINEAR_PIXEL], ij[IJ_PERSP_CENTROID], ij[IJ_LINEAR_CENTROID]),
               hlsqControl4Reg(ij[IJ_PERSP_SAMPLE], ij[IJ_LINEAR_SAMPLE], fs.fragCoordRegid, validReg(fs.fragCoordRegid) ? fs.fragCoordRegid + 2 : kRegidNone),
               hlsqControl5Reg()});
-        reg(stream, REG_A6XX_HLSQ_FS_CNTL_0, hlsqFsCntl0(fsThreads, fs.totalIn != 0));
-        reg(stream, REG_A6XX_GRAS_CNTL, grasCntl(ijbits, fs.fragcoordCompmask));
-        regs(stream, REG_A6XX_RB_RENDER_CONTROL0,
+        reg(stat, REG_A6XX_HLSQ_FS_CNTL_0, hlsqFsCntl0(fsThreads, fs.totalIn != 0));
+        reg(stat, REG_A6XX_GRAS_CNTL, grasCntl(ijbits, fs.fragcoordCompmask));
+        regs(stat, REG_A6XX_RB_RENDER_CONTROL0,
              {rbRenderControl0(ijbits, fs.fragcoordCompmask, fs.totalIn != 0),
-              rbRenderControl1(validReg(fs.faceRegid), validReg(fs.sampleIdRegid), validReg(fs.sampleMaskInRegid), validReg(ij[IJ_PERSP_CENTER_RHW]))});
-        reg(stream, REG_A6XX_RB_SAMPLE_CNTL, 0);
-        reg(stream, REG_A6XX_GRAS_LRZ_PS_INPUT_CNTL, 0);
-        reg(stream, REG_A6XX_GRAS_SAMPLE_CNTL, 0);
+              rbRenderControl1(validReg(fs.faceRegid), validReg(fs.sampleIdRegid), validReg(fs.sampleMaskInRegid), validReg(ij[IJ_PERSP_CENTER_RHW]),
+                               fragcoordMode)});
+        reg(stat, REG_A6XX_RB_SAMPLE_CNTL, perSamp ? A6XX_RB_SAMPLE_CNTL_PER_SAMP_MODE : 0u);
+        reg(stat, REG_A6XX_GRAS_LRZ_PS_INPUT_CNTL,
+            (validReg(fs.sampleIdRegid) ? A6XX_GRAS_LRZ_PS_INPUT_CNTL_SAMPLEID : 0u) | A6XX_GRAS_LRZ_PS_INPUT_CNTL_FRAGCOORDSAMPLEMODE(fragcoordMode));
+        reg(stat, REG_A6XX_GRAS_SAMPLE_CNTL, perSamp ? A6XX_GRAS_SAMPLE_CNTL_PER_SAMP_MODE : 0u);
         uint32_t disable[kVpcVarDisableRegs];
         for (uint32_t i = 0; i < kVpcVarDisableRegs; i++) disable[i] = vpcVarDisable(link.varmask[i]);
-        stream.registers(regVpcVarDisable(0), disable, kVpcVarDisableRegs);
-        reg(stream, REG_A6XX_VPC_CNTL_0, vpcCntl0(fs.totalIn, kLocNone, fs.totalIn != 0, kLocNone));
+        stat.registers(regVpcVarDisable(0), disable, kVpcVarDisableRegs);
+        reg(stat, REG_A6XX_VPC_CNTL_0, vpcCntl0(fs.totalIn, kLocNone, fs.totalIn != 0, kLocNone));
     }
     // 14. the FS's outputs (tu6_emit_fs_outputs, tu_shader.cc:1816-1898; fd6 emit_fs_outputs :1114-1184 and
     // build_prog_fb_rast, fd6_emit.cc:302-350): SP_FS_OUTPUT_CNTL0 with no depth/sample-mask/stencil register, MRT 1 in
@@ -1977,11 +2041,12 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         // (a depth written by the stage, into a pass with a depth attachment: its register, and FRAG_WRITES_Z, as
         // tu6_emit_fs_outputs sets them for a stage writing FRAG_RESULT_DEPTH)
         const bool fragDepth = fs.depthRegid != kRegidNone && pass.depth != nullptr;
-        std::vector<uint32_t> out = {components, spFsOutputCntl0(fragDepth ? fs.depthRegid : kRegidNone, kRegidNone, kRegidNone, dual),
-                                     A6XX_SP_FS_OUTPUT_CNTL1_MRT(numRt)};
-        for (uint32_t i = 0; i < numOut; i++) out.push_back(spFsOutputReg(fs.colorRegid[i], fs.colorHalf[i] != 0));
-        stream.registers(REG_A6XX_SP_FS_RENDER_COMPONENTS, out.data(), uint32_t(out.size()));
-        regs(stream, REG_A6XX_RB_FS_OUTPUT_CNTL0, {(fragDepth ? A6XX_RB_FS_OUTPUT_CNTL0_FRAG_WRITES_Z : 0u) | (dual ? A6XX_RB_FS_OUTPUT_CNTL0_DUAL_COLOR_IN_ENABLE : 0u),
+        uint32_t out[3 + kMaxColorOutputs] = {components, spFsOutputCntl0(fragDepth ? fs.depthRegid : kRegidNone, kRegidNone, kRegidNone, dual),
+                                              A6XX_SP_FS_OUTPUT_CNTL1_MRT(numRt)};
+        uint32_t outCount = 3;
+        for (uint32_t i = 0; i < numOut && i < kMaxColorOutputs; i++) out[outCount++] = spFsOutputReg(fs.colorRegid[i], fs.colorHalf[i] != 0);
+        stat.registers(REG_A6XX_SP_FS_RENDER_COMPONENTS, out, outCount);
+        regs(stat, REG_A6XX_RB_FS_OUTPUT_CNTL0, {(fragDepth ? A6XX_RB_FS_OUTPUT_CNTL0_FRAG_WRITES_Z : 0u) | (dual ? A6XX_RB_FS_OUTPUT_CNTL0_DUAL_COLOR_IN_ENABLE : 0u),
                                                    A6XX_RB_FS_OUTPUT_CNTL1_MRT(numRt), components});
     }
     // 15. the rasterizer (tu6_emit_rast, tu_pipeline.cc:3120-3218; fd6_rasterizer.cc:22-140): GRAS_CL_CNTL with Metal's
@@ -2166,8 +2231,9 @@ bool encode(pm4::Stream& stream, const Program& program, const RenderPass& pass,
 
 bool encodeInPass(pm4::Stream& stream, const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings,
                   const Bindings& fsBindings, uint64_t vsProgram, uint64_t fsProgram, uint64_t table, uint8_t* tableCpu, std::string* why,
-                  const Options& o, const GmemPlan* gmem, bool afterFetch) {
-    return encodeDraw(stream, program, pass, draw, vsBindings, fsBindings, vsProgram, fsProgram, table, tableCpu, why, o, false, gmem, afterFetch);
+                  const Options& o, const GmemPlan* gmem, bool afterFetch, pm4::Stream* statics, bool staticsCached) {
+    return encodeDraw(stream, program, pass, draw, vsBindings, fsBindings, vsProgram, fsProgram, table, tableCpu, why, o, false, gmem, afterFetch,
+                      statics, staticsCached);
 }
 
 bool encodeBegin(pm4::Stream& stream, const RenderPass& pass, uint64_t table, uint8_t* tableCpu, std::string* why, const Options& o, uint32_t skipClears) {
@@ -2181,7 +2247,7 @@ bool encodeBegin(pm4::Stream& stream, const RenderPass& pass, uint64_t table, ui
     tableStart(tableCpu);
     passStart(stream, windowOf(pass).first, windowOf(pass).second, table, o);
     clearAll(stream, pass, clears, table, skipClears);
-    zsClears(stream, pass, table);
+    zsClears(stream, pass, table, skipClears);
     return true;
 }
 
@@ -2192,13 +2258,31 @@ uint32_t alignUp(uint32_t v, uint32_t a) { return (v + a - 1) / a * a; }
 uint32_t divUp(uint32_t v, uint32_t d) { return (v + d - 1) / d; }
 }  // namespace
 
-bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t likely) {
+bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t likely, bool square) {
     likely |= 1u;   // (attachment 0: every pass draws into it)
-    if (pass.color0 == nullptr || pass.depth != nullptr || pass.stencil != nullptr) {
-        return refuse(why, "a pass without colour attachment 0, or with depth or stencil: sysmem");
+    if (pass.color0 == nullptr) {
+        return refuse(why, "a pass without colour attachment 0: sysmem");
     }
     const auto [W, H] = windowOf(pass);
     if (W == 0 || H == 0 || W > 0x3fff || H > 0x3fff) return refuse(why, "an empty or oversized window");
+    const uint32_t S = pass.color0->samples();
+    if (S != 1 && S != 2 && S != 4) return refuse(why, "colour attachment 0 of " + n(S) + " samples: 1, 2 or 4 in GMEM");
+    // The depth (and stencil) in the bins alone: neither loaded from memory nor stored into it, as Maps' memoryless
+    // 4x Depth32Float_Stencil8 is drawn -- the load and store of depth through the event blit are not what the phone's
+    // GMEM test has measured, so a pass that keeps its depth stays in sysmem
+    if (pass.depth != nullptr) {
+        const Texture& d = *pass.depth;
+        const std::string which = std::string("the depth attachment (") + d.info().name + " " + n(d.width()) + "x" + n(d.height()) + ")";
+        if (!d.info().depth || d.samples() != S || pass.depthLevel != 0 || pass.depthSlice != 0 || d.width() != W || d.height() != H) {
+            return refuse(why, which + ": GMEM takes a depth texture of the pass's samples and window, level and slice 0");
+        }
+        if (pass.depthLoad == LoadAction::kLoad || pass.depthStore != StoreAction::kDontCare) {
+            return refuse(why, which + " loaded or stored: GMEM keeps a depth in the bins alone (DontCare or Clear, then DontCare)");
+        }
+    }
+    if (pass.stencil != nullptr && (pass.stencil != pass.depth || pass.stencilLoad == LoadAction::kLoad || pass.stencilStore != StoreAction::kDontCare)) {
+        return refuse(why, "the stencil attachment loaded or stored, or not the depth texture's S8 plane: GMEM keeps a stencil in the bins alone");
+    }
     uint32_t bytes = 0;   // a pixel's, every attachment's together
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         const Attachment a = attachmentOf(pass, i);
@@ -2207,9 +2291,28 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
         const FormatInfo& f = t.info();
         const std::string which = "colour attachment " + n(i) + " (" + f.name + " " + n(t.width()) + "x" + n(t.height()) + ")";
         // (the formats the phone's GMEM test draws; another size or class is left in sysmem until one does)
-        if (t.samples() != 1 || f.depth || f.twoPlane || f.blockW != 1 || f.blockH != 1 || f.pvrtcBpp != 0 ||
+        if (t.samples() != S || f.depth || f.twoPlane || f.blockW != 1 || f.blockH != 1 || f.pvrtcBpp != 0 ||
             (f.bytesPerPixel != 4 && f.bytesPerPixel != 8) || f.element != kElemFloat) {
-            return refuse(why, which + ": GMEM takes single-sampled 4- and 8-byte float formats");
+            return refuse(why, which + ": GMEM takes 4- and 8-byte float formats of the pass's one sample count");
+        }
+        if (a.resolve != nullptr) {
+            // the resolve is the store's event blit into it: one sample, the attachment's format and window, linear
+            // (or UBWC, as a store into one is), rows with room for the granules as below
+            const Texture& r = *a.resolve;
+            const FormatInfo& rf = r.info();
+            if (S == 1 || r.samples() != 1 || rf.fmt6 != f.fmt6 || rf.swap != f.swap || a.resolveLevel >= r.levels() ||
+                r.level(a.resolveLevel).width != W || r.level(a.resolveLevel).height != H) {
+                return refuse(why, which + ": its resolve is into a single-sample texture of its format and the window's size");
+            }
+            const TextureLevel RL = r.level(a.resolveLevel);
+            const uint64_t rstart = r.levelAddress(a.resolveLevel) - r.buffer()->gpuAddress();
+            if (RL.pitch < uint64_t(alignUp(W, kGmemAlignW)) * rf.bytesPerPixel || RL.pitch % 64 != 0 ||
+                rstart + uint64_t(alignUp(H, kGmemAlignH)) * RL.pitch > r.buffer()->length()) {
+                return refuse(why, which + ": its resolve texture's rows have no room for the event blit's granules past the edge");
+            }
+        }
+        if (S != 1 && (a.load == LoadAction::kLoad || a.store == StoreAction::kStore) && t.compressed()) {
+            return refuse(why, which + ": a compressed multisample attachment loaded or stored");
         }
         if (a.level >= t.levels()) return refuse(why, which + ": no such level");
         // (a compressed one is loaded and stored by the same event blit, told the UBWC layout: encodeGmem)
@@ -2221,21 +2324,25 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
         // loaded, but both must lie inside the texture's buffer.
         const uint64_t base = t.levelAddress(a.level) + (a.slice != 0 ? uint64_t(a.slice) * t.sliceBytes() : 0);
         const uint64_t start = base - t.buffer()->gpuAddress();
-        if (L.pitch < uint64_t(alignUp(W, kGmemAlignW)) * f.bytesPerPixel || L.pitch % 64 != 0 ||
+        if (L.pitch < uint64_t(alignUp(W, kGmemAlignW)) * f.bytesPerPixel * S || L.pitch % 64 != 0 ||
             start + uint64_t(alignUp(H, kGmemAlignH)) * L.pitch > t.buffer()->length()) {
             return refuse(why, which + ": rows without room for the event blit's granules past the edge");
         }
-        if ((likely >> i) & 1) bytes += f.bytesPerPixel;
+        if ((likely >> i) & 1) bytes += f.bytesPerPixel * S;
     }
+    // (the depth's 4 bytes a sample and the stencil's 1, after the colours, shared out by bytes as they are)
+    const uint32_t depthBpp = pass.depth != nullptr ? 4 * S : 0, stencilBpp = pass.stencil != nullptr ? S : 0;
+    bytes += depthBpp + stencilBpp;
     // GMEM below the colour cache in shares by bytes a pixel, each 16 KiB aligned (bins of whole 32 x 16 granules fit
     // their share whatever the bins' shape), among the likely attachments; an unlikely one has none (its base 0, inside
     // the bins: a stray write there would show, not hang the colour cache above them)
     GmemPlan p;
+    p.samples = S;
     uint32_t before = 0;
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         const Attachment a = attachmentOf(pass, i);
         if (a.texture == nullptr) continue;
-        p.bpp[i] = a.texture->info().bytesPerPixel;
+        p.bpp[i] = a.texture->info().bytesPerPixel * S;
         if (((likely >> i) & 1) == 0) {
             p.unplanned |= 1u << i;
             continue;
@@ -2244,10 +2351,34 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
         before += p.bpp[i];
         p.room[i] = (uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu) - p.base[i];
     }
+    if (depthBpp != 0) {
+        p.depthBpp = depthBpp;
+        p.depthBase = uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu;
+        before += depthBpp;
+        p.depthRoom = (uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu) - p.depthBase;
+    }
+    if (stencilBpp != 0) {
+        p.stencilBpp = stencilBpp;
+        p.stencilBase = uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu;
+        before += stencilBpp;
+        p.stencilRoom = (uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu) - p.stencilBase;
+    }
     const uint32_t whole[4] = {0, 0, W - 1, H - 1};
+    p.square = square;
     if (!gmemTiles(&p, whole)) return refuse(why, "a bin too wide for GMEM");
     *plan = p;
     return true;
+}
+
+// the rows a bin BINW wide holds in every attachment's room, a multiple of kTileAlignH (below it: none fits)
+static uint32_t binRows(const GmemPlan& p, uint32_t binW) {
+    uint32_t fit = kTileMaxH;
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        if (p.bpp[i] != 0 && ((p.unplanned >> i) & 1) == 0) fit = std::min(fit, p.room[i] / (binW * p.bpp[i]) / kTileAlignH * kTileAlignH);
+    }
+    if (p.depthBpp != 0) fit = std::min(fit, p.depthRoom / (binW * p.depthBpp) / kTileAlignH * kTileAlignH);
+    if (p.stencilBpp != 0) fit = std::min(fit, p.stencilRoom / (binW * p.stencilBpp) / kTileAlignH * kTileAlignH);
+    return fit;
 }
 
 bool gmemTiles(GmemPlan* plan, const uint32_t area[4]) {
@@ -2261,13 +2392,35 @@ bool gmemTiles(GmemPlan* plan, const uint32_t area[4]) {
     if (p.binW == 0) {
         p.cols = divUp(alignUp(w, kTileAlignW), kTileMaxW);
         p.binW = alignUp(divUp(w, p.cols), kTileAlignW);
+        const uint32_t stripRows = binRows(p, p.binW);
+        // (square: of the bins GMEM holds -- each height a multiple of kTileAlignH with the widest bin that fits it, a
+        // multiple of kTileAlignW -- the one closest to as tall as wide, as long as they stay within a quarter more than
+        // the strips', then the columns balanced. Adding columns to the strips instead lost a bin's area to the rows'
+        // alignment: Maps' 832 x 16 went to 416 x 32 and stopped there)
+        const uint32_t most = stripRows >= kTileAlignH ? p.cols * divUp(h, stripRows) * 5 / 4 : 0;
+        uint32_t bestW = 0;
+        double bestSkew = 0;
+        for (uint32_t bh = kTileAlignH; p.square && most != 0 && bh <= std::min(kTileMaxH, alignUp(h, kTileAlignH)); bh += kTileAlignH) {
+            uint32_t bw = std::min(kTileMaxW, alignUp(w, kTileAlignW));
+            for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+                if (p.bpp[i] != 0 && ((p.unplanned >> i) & 1) == 0) bw = std::min(bw, p.room[i] / (bh * p.bpp[i]));
+            }
+            if (p.depthBpp != 0) bw = std::min(bw, p.depthRoom / (bh * p.depthBpp));
+            if (p.stencilBpp != 0) bw = std::min(bw, p.stencilRoom / (bh * p.stencilBpp));
+            bw = bw / kTileAlignW * kTileAlignW;
+            if (bw < kTileAlignW) break;
+            if (divUp(w, bw) * divUp(h, bh) > most) continue;
+            const double skew = std::fabs(std::log(double(bw) / double(bh)));
+            if (bestW == 0 || skew < bestSkew) bestW = bw, bestSkew = skew;
+        }
+        if (bestW != 0) {
+            p.cols = divUp(w, bestW);
+            p.binW = alignUp(divUp(w, p.cols), kTileAlignW);
+        }
     } else {
         p.cols = divUp(w, p.binW);
     }
-    uint32_t fit = kTileMaxH;
-    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-        if (p.bpp[i] != 0 && ((p.unplanned >> i) & 1) == 0) fit = std::min(fit, p.room[i] / (p.binW * p.bpp[i]) / kTileAlignH * kTileAlignH);
-    }
+    const uint32_t fit = binRows(p, p.binW);
     if (fit < kTileAlignH) return false;
     p.rows = divUp(h, fit);
     p.binH = alignUp(divUp(h, p.rows), kTileAlignH);
@@ -2288,8 +2441,9 @@ bool gmemShare(GmemPlan* plan, uint32_t touched) {
             changed = true;
             continue;
         }
-        // (up to the next touched attachment's bin: the bases rise with the index, gmemPlan's shares in order)
-        uint32_t end = top;
+        // (up to the next touched attachment's bin: the bases rise with the index, gmemPlan's shares in order, the depth's
+        // and the stencil's after them all)
+        uint32_t end = plan->depthBpp != 0 ? plan->depthBase : plan->stencilBpp != 0 ? plan->stencilBase : top;
         for (uint32_t j = i + 1; j < kMaxColorOutputs; j++) {
             if (plan->bpp[j] != 0 && ((touched >> j) & 1) != 0 && ((plan->unplanned >> j) & 1) == 0) {
                 end = plan->base[j];
@@ -2360,7 +2514,7 @@ bool drawArea(const RenderPass& pass, const Draw& draw, uint32_t area[4]) {
 
 uint32_t gmemNeeds(const Program& program, const RenderPass& pass) {
     uint32_t mask = drawnAttachments(program, pass);
-    for (uint32_t i = 0; i < kMaxTextureSlots && i < program.fs.k.numTextureSlots; i++) {
+    for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < program.fs.k.numTextureSlots; i++) {
         if (program.fs.k.textures[i].fbTarget != 0) mask |= 1u << (program.fs.k.textures[i].fbTarget - 1u);
     }
     return mask;
@@ -2381,7 +2535,7 @@ bool gmemDrawOk(const Program& program, const RenderPass& pass, const Draw& draw
         return refuse(why, "a stage that writes its device buffers: replayed per tile it would write them per tile");
     }
     for (const Stage* s : {&program.vs, &program.fs}) {
-        for (uint32_t i = 0; i < kMaxTextureSlots && i < s->k.numTextureSlots; i++) {
+        for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < s->k.numTextureSlots; i++) {
             if (s->k.textures[i].kind == kTexImage) return refuse(why, "a stage that writes a texture");
         }
     }
@@ -2399,8 +2553,43 @@ bool gmemDrawOk(const Program& program, const RenderPass& pass, const Draw& draw
     return true;
 }
 
+// A header of a stream this driver wrote itself (pm4::Stream), read back: its parity is right by construction, so not
+// checked -- pm4::decode's checks, out of line, were a tenth of encoding a draw, read for every packet of every draw
+// two or three times over (appendGrouped, appendDeduped, appendStream)
+static inline pm4::Header ownHeader(uint32_t word) {
+    pm4::Header h;
+    if ((word >> 28) == 4) {
+        h.kind = pm4::Header::kRegisters;
+        h.count = word & 0x7f;
+        h.reg = (word >> 8) & 0x3ffff;
+    } else {
+        h.kind = pm4::Header::kCommand;
+        h.count = word & 0x3fff;
+        h.opcode = (word >> 16) & 0x7f;
+    }
+    return h;
+}
+
+// BODY's packets onto STREAM behind a CP_COND_REG_EXEC: they run only if the predicate the last CP_REG_TEST set holds
+// (turnip's tu_cond_exec_start and tu_cond_exec_end around a load's or a store's blit)
+static void condExec(pm4::Stream& stream, const pm4::Stream& body) {
+    const std::vector<uint32_t>& w = body.words();
+    if (w.empty()) return;
+    const uint32_t c[2] = {kCondRegExecPredTest, uint32_t(w.size())};
+    stream.packet(CP_COND_REG_EXEC, c, 2);
+    for (size_t i = 0; i < w.size();) {
+        const pm4::Header h = ownHeader(w[i]);
+        if (h.kind == pm4::Header::kRegisters) {
+            stream.registers(h.reg, &w[i + 1], h.count);
+        } else {
+            stream.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
+        }
+        i += 1 + h.count;
+    }
+}
+
 void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& plan, uint64_t bodies, uint32_t bodyWords, uint64_t table, const Options& o,
-                uint32_t load, uint32_t store, bool fetch, uint32_t clear, const uint32_t (*clearWords)[4], uint64_t vsc) {
+                uint32_t load, uint32_t store, bool fetch, uint32_t clear, const uint32_t (*clearWords)[4], uint64_t vsc, uint32_t resolve) {
     const auto [W, H] = windowOf(pass);
     // the colour cache out of the tiles' way (it is not pipelined: after a WFI, as the sysmem value is written)
     stream.waitForIdle();
@@ -2410,33 +2599,39 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
     const uint32_t bx1 = std::min(alignUp(plan.area[2] + 1, kGmemAlignW), alignUp(W, kGmemAlignW)) - 1;
     const uint32_t by1 = std::min(alignUp(plan.area[3] + 1, kGmemAlignH), alignUp(H, kGmemAlignH)) - 1;
     regs(stream, REG_A6XX_RB_BLIT_SCISSOR_TL, {regXY(plan.area[0] & ~(kGmemAlignW - 1), plan.area[1] & ~(kGmemAlignH - 1)), regXY(bx1, by1)});
-    reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, 0);
+    // (the bins' sample count, every attachment's: event_blit_setup's RB_BLIT_GMEM_MSAA_CNTL. A destination of as many
+    // samples is loaded and stored sample for sample, one of one sample is the resolve -- each pixel's samples averaged)
+    const a3xx_msaa_samples gmemSamples = plan.samples == 4 ? MSAA_FOUR : plan.samples == 2 ? MSAA_TWO : MSAA_ONE;
+    reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, A6XX_RB_BLIT_GMEM_MSAA_CNTL_SAMPLES(gmemSamples));
     reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
     // one attachment's load or store (event_blit_run): its memory as the destination, its bin where RB_MRT's BASE_GMEM
-    // puts it (plan.base, which the draws were given)
-    auto blit = [&](uint32_t i, a6xx_blit_event_type type) {
+    // puts it (plan.base, which the draws were given) -- or, RESOLVING, its resolveTexture's memory, of one sample
+    auto blitInto = [&](pm4::Stream& stream, uint32_t i, a6xx_blit_event_type type, bool resolving = false) {
         const Attachment a = attachmentOf(pass, i);
-        const Texture& t = *a.texture;
+        const Texture& t = resolving ? *a.resolve : *a.texture;
+        const uint32_t level = resolving ? a.resolveLevel : a.level, slice = resolving ? 0 : a.slice;
         const FormatInfo& f = t.info();
-        const uint64_t base = t.levelAddress(a.level) + (a.slice != 0 ? uint64_t(a.slice) * t.sliceBytes() : 0);
+        const uint64_t base = t.levelAddress(level) + (slice != 0 ? uint64_t(slice) * t.sliceBytes() : 0);
+        const uint32_t samples = t.samples() == 4 ? A6XX_RB_BLIT_DST_INFO_SAMPLES(MSAA_FOUR) : t.samples() == 2 ? A6XX_RB_BLIT_DST_INFO_SAMPLES(MSAA_TWO) : 0u;
         if (t.compressed()) {
             // A UBWC attachment: the destination as fdl6_view_init gives it for a blit (RB_BLIT_DST_INFO: TILE6_3, the
             // tiled layout's WZYX, FLAGS) and its flag buffer in RB_BLIT_FLAG_DST, the address and FLAG_BUFFER_PITCH's
             // pitch and layer -- turnip's event_blit_run (tu_clear_blit.cc:1990-1995) for the load and the store alike.
             // The store compresses the bin's granules into memory, the load decompresses them into the bin.
-            regs(stream, REG_A6XX_RB_BLIT_DST_INFO, {rbBlitDstInfo(colorFmt(f), TILE6_3, WZYX) | A6XX_RB_BLIT_DST_INFO_FLAGS, uint32_t(base), uint32_t(base >> 32),
-                                                     uint32_t(t.level(a.level).pitch) >> 6});
+            regs(stream, REG_A6XX_RB_BLIT_DST_INFO, {rbBlitDstInfo(colorFmt(f), TILE6_3, WZYX) | A6XX_RB_BLIT_DST_INFO_FLAGS | samples, uint32_t(base),
+                                                     uint32_t(base >> 32), uint32_t(t.level(level).pitch) >> 6});
             regs(stream, REG_A6XX_RB_BLIT_FLAG_DST, {uint32_t(t.flagAddress()), uint32_t(t.flagAddress() >> 32),
                                                      A6XX_RB_BLIT_FLAG_DST_PITCH_PITCH(t.flagPitch()) | A6XX_RB_BLIT_FLAG_DST_PITCH_ARRAY_PITCH(t.flagLayerSize() >> 2)});
         } else {
             regs(stream, REG_A6XX_RB_BLIT_DST_INFO,
-                 {rbBlitDstInfo(colorFmt(f), TILE6_LINEAR, f.swap), uint32_t(base), uint32_t(base >> 32), uint32_t(t.level(a.level).pitch) >> 6});
+                 {rbBlitDstInfo(colorFmt(f), TILE6_LINEAR, f.swap) | samples, uint32_t(base), uint32_t(base >> 32), uint32_t(t.level(level).pitch) >> 6});
             regs(stream, REG_A6XX_RB_BLIT_FLAG_DST, {0, 0, 0});
         }
         reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, plan.base[i]);
         reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(type, false));
         event(stream, BLIT);
     };
+    auto blit = [&](uint32_t i, a6xx_blit_event_type type, bool resolving = false) { blitInto(stream, i, type, resolving); };
     const uint32_t bin = binControlGmem(o.binControlLrzFeedback, plan.binW, plan.binH);
     // The pipes: as fd's gmem layout groups bins (freedreno_gmem.c: tpp_y up by 2 until the rows fit the pipes, then
     // tpp_x up by 1), and each tile's place in its pipe the order the tiles are drawn in
@@ -2482,6 +2677,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
         event(stream, UNK_2C);
         reg(stream, REG_A6XX_RB_WINDOW_OFFSET, regXY(0, 0));
         reg(stream, REG_A6XX_SP_TP_WINDOW_OFFSET, regXY(0, 0));
+        if (o.gmemGrouped && !o.gmemGroupedNoCtrlReset) reg(stream, REG_A6XX_SP_FS_CTRL_REG0, 0);
         if (o.gmemBinningStage != 1) stream.indirect(bodies, bodyWords);
         event(stream, UNK_2D);
         // the VSC wrote through the UCHE and the command processor reads the streams uncached: flushed and waited for
@@ -2535,6 +2731,10 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
             reg(stream, REG_A6XX_SP_WINDOW_OFFSET, regXY(x1, y1));
             reg(stream, REG_A6XX_SP_TP_WINDOW_OFFSET, regXY(x1, y1));
             const bool streams = vsc != 0 && (o.gmemBinningStage == 0 || o.gmemBinningStage >= 3);
+            // Turnip's conditional loads and stores (tu_render_pass_cond_config): where the binning pass found no
+            // primitive the tile is left as memory has it -- no load, no store. Not an attachment's the tiles clear
+            // (a Clear is no primitive: its tiles must be stored), nor a resolve (stored whatever the draws).
+            const bool conditional = streams && o.gmemBinningStage == 0 && o.gmemCondLoadStore;
             if (streams) {
                 // this tile's streams: its pipe's, and its place in the pipe (fd6_emit_tile_prep)
                 const uint32_t pipe = (ty / tppY) * pipesX + tx / tppX;
@@ -2554,6 +2754,10 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
                 } else if (o.gmemBinningStage != 6) {
                     stream.packet(CP_SET_BIN_DATA5_OFFSET, w, 4);
                 }
+                // the tile's bit of what the binning pass left in its pipe's VSC_STATE, as the predicate of the
+                // conditional loads and stores below (tu6_emit_tile_select's tu6_emit_cond_for_load_stores, after the
+                // CP_WAIT_FOR_ME above)
+                if (conditional) command1(stream, CP_REG_TEST, cpRegTest0(REG_A6XX_VSC_STATE_REG(pipe), n, true));
                 command1(stream, CP_SET_VISIBILITY_OVERRIDE, o.gmemBinningStage == 5 ? 1 : 0);
                 if (o.gmemBinningStage != 4) command1(stream, CP_SKIP_IB2_ENABLE_GLOBAL, 1);   // (fd6_emit_tile_prep's, with a binning pass)
                 crumb(0x200 + ty * plan.cols + tx);
@@ -2561,8 +2765,17 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
                 command1(stream, CP_SET_VISIBILITY_OVERRIDE, 1);
                 command1(stream, CP_SET_MODE, 0);
             }
+            // (the bins' samples again: a draw's MSAA state sets RB_BLIT_GMEM_MSAA_CNTL to 0, and the last tile's draws ran)
+            if (plan.samples > 1) reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, A6XX_RB_BLIT_GMEM_MSAA_CNTL_SAMPLES(gmemSamples));
             for (uint32_t i = 0; o.gmemLoad && i < kMaxColorOutputs; i++) {
-                if ((load >> i) & 1) blit(i, BLIT_EVENT_LOAD);
+                if (!((load >> i) & 1)) continue;
+                if (conditional && !((clear >> i) & 1)) {
+                    pm4::Stream body;
+                    blitInto(body, i, BLIT_EVENT_LOAD);
+                    condExec(stream, body);
+                } else {
+                    blit(i, BLIT_EVENT_LOAD);
+                }
             }
             // a Clear in the tile (clear_gmem_attachment): the base format, the colour, all four components
             for (uint32_t i = 0; clearWords != nullptr && i < kMaxColorOutputs; i++) {
@@ -2574,14 +2787,35 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
                 regs(stream, REG_A6XX_RB_BLIT_CLEAR_COLOR_DW0, {clearWords[i][0], clearWords[i][1], clearWords[i][2], clearWords[i][3]});
                 event(stream, BLIT);
             }
+            // ...and the depth's and the stencil's in their bins (tu_emit_clear_gmem_attachment's D32_SFLOAT_S8_UINT: the
+            // depth as Z32_FLOAT, its float's bits; the stencil plane as S8_UINT, its value; every sample of the bin)
+            for (uint32_t zs = 0; zs < 2; zs++) {
+                if (!((clear >> (zs == 0 ? kGmemClearDepthBit : kGmemClearStencilBit)) & 1)) continue;
+                const float depth = float(pass.clearDepth);
+                uint32_t value = pass.clearStencil & 0xff;
+                if (zs == 0) memcpy(&value, &depth, 4);
+                reg(stream, REG_A6XX_RB_BLIT_DST_INFO, rbBlitDstInfo(zs == 0 ? FMT6_32_FLOAT : FMT6_8_UINT, TILE6_LINEAR, WZYX));
+                reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(BLIT_EVENT_CLEAR, false, 0xf));
+                reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, zs == 0 ? plan.depthBase : plan.stencilBase);
+                reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
+                regs(stream, REG_A6XX_RB_BLIT_CLEAR_COLOR_DW0, {value, 0, 0, 0});
+                event(stream, BLIT);
+            }
             // A framebuffer fetch reads GMEM through the texture caches, which still hold what the last tile's fetches
             // read at the same GMEM addresses (probe "GMEM: framebuffer fetch": 9221 pixels of 24 tiles from the tile
             // before): dropped once a tile, the loads waited for first
+            // (and, under gmemCondDraws, both the invalidation and the draws behind the tile's bit: where no primitive
+            // reaches the tile nothing of the draws can, and a fetch has nothing to read -- the CC's glass passes, a few
+            // draws over 56 tiles of which most stay empty, each ran its draws' words and dropped the texture caches)
+            pm4::Stream drawn;
+            pm4::Stream& into = conditional && o.gmemCondDraws ? drawn : stream;
             if (fetch) {
-                stream.waitForIdle();
-                event(stream, CACHE_INVALIDATE);
+                into.waitForIdle();
+                event(into, CACHE_INVALIDATE);
             }
-            stream.indirect(bodies, bodyWords);   // (an IB2: the draws' words once in memory, not once a tile in the stream)
+            if (o.gmemGrouped && !o.gmemGroupedNoCtrlReset) reg(stream, REG_A6XX_SP_FS_CTRL_REG0, 0);
+            into.indirect(bodies, bodyWords);   // (an IB2: the draws' words once in memory, not once a tile in the stream)
+            if (&into == &drawn) condExec(stream, drawn);
             crumb(0x300 + ty * plan.cols + tx);
             // The command processor queues each tile's streams and lets one go only at this marker (tu6_render_tile's,
             // under hw binning): without it the third tile's CP_SET_BIN_DATA5 found the queue full and its draws hung
@@ -2589,13 +2823,28 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
             if (streams && o.gmemBinningStage != 9) command1(stream, CP_SET_MARKER, setMarker0(RM6_BIN_END_OF_DRAWS) | A6XX_CP_SET_MARKER_0_USES_GMEM);
             command1(stream, CP_SKIP_IB2_ENABLE_GLOBAL, 0);
             command1(stream, CP_SET_MARKER, setMarker0(RM6_BIN_RESOLVE) | A6XX_CP_SET_MARKER_0_USES_GMEM);
+            if (plan.samples > 1) reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, A6XX_RB_BLIT_GMEM_MSAA_CNTL_SAMPLES(gmemSamples));
             for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-                if ((store >> i) & 1) blit(i, BLIT_EVENT_STORE);
+                if (((store >> i) & 1) && conditional && !((clear >> i) & 1)) {
+                    pm4::Stream body;
+                    blitInto(body, i, BLIT_EVENT_STORE);
+                    condExec(stream, body);
+                } else if ((store >> i) & 1) {
+                    blit(i, BLIT_EVENT_STORE);
+                }
+                // (the resolve: the bin's samples averaged into the resolveTexture -- tu_store_gmem_attachment's fast path,
+                // a store whose destination has fewer samples than GMEM)
+                if ((resolve >> i) & 1) blit(i, BLIT_EVENT_STORE, true);
             }
             if (o.gmemTileWfi) stream.waitForIdle();
             command1(stream, CP_SET_MARKER, setMarker0(RM6_BIN_RENDER_END));
             crumb(0x400 + ty * plan.cols + tx);
         }
+    }
+    // (the draw-state groups put away: a draw after this pass, in sysmem, would otherwise have the last of them run before it)
+    if (o.gmemGrouped) {
+        const uint32_t off[3] = {setDrawState0(0, CP_SET_DRAW_STATE__0_DISABLE_ALL_GROUPS, 0), 0, 0};
+        stream.packet(CP_SET_DRAW_STATE, off, 3);
     }
     // the stores out of the blit cache (tu6_tile_render_end's FD_CCU_CLEAN_BLIT_CACHE: PC_CCU_RESOLVE_TS on A6XX), waited
     // for as the tail waits for its flushes; then the CCU back where every other pass here expects it
@@ -2800,13 +3049,60 @@ void encodeBytes(pm4::Stream& stream, uint64_t from, uint64_t to, uint64_t lengt
 
 }  // namespace render
 
+namespace {
+// What of a draw's words is its program, as Gallium's program state object and turnip's PROGRAM_CONFIG and shader draw
+// states have it: HLSQ_INVALIDATE_CMD, the stages' SP_xS_CONFIG / HLSQ_xS_CNTL, each stage's CTRL_REG0, INSTRLEN, the
+// OBJ_START block and HW_STACK_OFFSET, and the preloads of its code (ST6_SHADER into SB6_VS_SHADER / SB6_FS_SHADER).
+// Both witnesses invalidate and preload only when the program changes, and load the constants, textures and samplers of
+// every draw without an invalidate; this driver did both for every draw -- in a pass in tiles, in every tile again:
+// Maps' 106 draws in 112 tiles preloaded their code some 12 000 times a frame.
+bool programRegister(uint32_t reg) {
+    using namespace a6xx;
+    switch (reg) {
+    case REG_A6XX_HLSQ_INVALIDATE_CMD:
+    case REG_A6XX_SP_VS_CONFIG: case REG_A6XX_HLSQ_VS_CNTL: case REG_A6XX_SP_HS_CONFIG: case REG_A6XX_HLSQ_HS_CNTL:
+    case REG_A6XX_SP_DS_CONFIG: case REG_A6XX_HLSQ_DS_CNTL: case REG_A6XX_SP_GS_CONFIG: case REG_A6XX_HLSQ_GS_CNTL:
+    case REG_A6XX_SP_FS_CONFIG: case REG_A6XX_HLSQ_FS_CNTL:
+    case REG_A6XX_SP_VS_CTRL_REG0: case REG_A6XX_SP_VS_INSTRLEN: case REG_A6XX_SP_VS_PVT_MEM_HW_STACK_OFFSET:
+    case REG_A6XX_SP_FS_CTRL_REG0: case REG_A6XX_SP_FS_INSTRLEN: case REG_A6XX_SP_FS_PVT_MEM_HW_STACK_OFFSET:
+        return true;
+    default:
+        return (reg >= REG_A6XX_SP_VS_OBJ_FIRST_EXEC_OFFSET && reg < REG_A6XX_SP_VS_OBJ_FIRST_EXEC_OFFSET + 7) ||
+               (reg >= REG_A6XX_SP_FS_OBJ_FIRST_EXEC_OFFSET && reg < REG_A6XX_SP_FS_OBJ_FIRST_EXEC_OFFSET + 7);
+    }
+}
+// ...and a load of a stage's code (W: the packet's first word)
+bool programLoad(uint32_t opcode, uint32_t w) {
+    using namespace a6xx;
+    if (opcode != CP_LOAD_STATE6 && opcode != CP_LOAD_STATE6_GEOM && opcode != CP_LOAD_STATE6_FRAG) return false;
+    const uint32_t type = (w & CP_LOAD_STATE6_0_STATE_TYPE__MASK) >> CP_LOAD_STATE6_0_STATE_TYPE__SHIFT;
+    const uint32_t block = (w & CP_LOAD_STATE6_0_STATE_BLOCK__MASK) >> CP_LOAD_STATE6_0_STATE_BLOCK__SHIFT;
+    return type == ST6_SHADER && (block == SB6_VS_SHADER || block == SB6_FS_SHADER);
+}
+// the program part of a draw's words, in order (each register write as reg, value; each load as its words)
+void programPart(const std::vector<uint32_t>& w, std::vector<uint32_t>* out) {
+    out->clear();
+    for (size_t i = 0; i < w.size();) {
+        const pm4::Header h = render::ownHeader(w[i]);
+        if (h.kind == pm4::Header::kRegisters) {
+            for (uint32_t k = 0; k < h.count; k++) {
+                if (programRegister(h.reg + k)) out->push_back(h.reg + k), out->push_back(w[i + 1 + k]);
+            }
+        } else if (h.count != 0 && programLoad(h.opcode, w[i + 1])) {
+            out->insert(out->end(), w.begin() + ptrdiff_t(i), w.begin() + ptrdiff_t(i + 1 + h.count));
+        }
+        i += 1 + h.count;
+    }
+}
+}  // namespace
+
 // a pass's words onto the command buffer's stream, packet by packet, behind a NOP that marks where an encoder began
 // (for whoever reads the stream back)
 void appendStream(pm4::Stream& to, const pm4::Stream& from) {
     const std::vector<uint32_t>& w = from.words();
     to.packet(pm4::kNop, nullptr, 0);
     for (size_t i = 0; i < w.size();) {
-        pm4::Header h = pm4::decode(w[i]);
+        pm4::Header h = render::ownHeader(w[i]);
         if (h.kind == pm4::Header::kRegisters) {
             to.registers(h.reg, &w[i + 1], h.count);
         } else {
@@ -2826,14 +3122,18 @@ bool appendDeduped(pm4::Stream& to, const pm4::Stream& from, CommandBuffer::RegS
     bool forgot = false;
     using namespace a6xx;
     const std::vector<uint32_t>& w = from.words();
+    // (the program the draw before had, in this stream: its invalidate and preloads left out -- programPart)
+    static thread_local std::vector<uint32_t> program;
+    programPart(w, &program);
+    const bool sameProgram = !program.empty() && program == regs.program;
     to.packet(pm4::kNop, nullptr, 0);
     for (size_t i = 0; i < w.size();) {
-        pm4::Header h = pm4::decode(w[i]);
+        pm4::Header h = render::ownHeader(w[i]);
         if (h.kind == pm4::Header::kRegisters) {
             uint32_t runStart = 0, runLen = 0;
             for (uint32_t k = 0; k < h.count; k++) {
                 const uint32_t reg = h.reg + k, value = w[i + 1 + k];
-                const bool same = regs.hold(reg, value) && reg != REG_A6XX_HLSQ_INVALIDATE_CMD;
+                const bool same = (regs.hold(reg, value) && reg != REG_A6XX_HLSQ_INVALIDATE_CMD) || (sameProgram && reg == REG_A6XX_HLSQ_INVALIDATE_CMD);
                 if (!same) {
                     if (runLen == 0) runStart = k;
                     runLen++;
@@ -2855,9 +3155,348 @@ bool appendDeduped(pm4::Stream& to, const pm4::Stream& from, CommandBuffer::RegS
                 forgot = true;
                 break;
             }
+            if (!(sameProgram && h.count != 0 && programLoad(h.opcode, w[i + 1]))) to.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
+        }
+        i += 1 + h.count;
+    }
+    if (!forgot) regs.program = program;
+    return forgot;
+}
+
+// What the draws of tiled passes cost in words, for a diagnostic (hakios_metal_draw_stats: the plug-in prints them with
+// metal_fps=sample): relaxed counters, read and cleared by whoever asks
+namespace drawstats {
+std::atomic<uint64_t> draws{0}, wordsIn{0}, regPackets{0}, regPacketsKept{0}, regsHeld{0}, hintMisses{0}, groupsSeen{0},
+    groupsSameSeg{0}, groupsSameContent{0}, groupsBuilt{0}, wordsToGpu{0}, joined{0}, contentWords{0};
+std::atomic<uint64_t> builtBy[8], wordsBy[8], segWordsBy[8];   // (by group: built, their contents' words, the draw's own words in them)
+std::atomic<uint64_t> staticOverlap{0};   // (registers a draw's other words wrote that its static group holds: must stay 0)
+uint32_t changed[0x10000];   // (how often each register's packet was kept: a value it did not hold; races are of no matter here)
+uint32_t loads[256];         // (and the loads by opcode, state block and type: CP_LOAD_STATE6's word 0 bits 18-21 and 14-15)
+}  // namespace drawstats
+
+namespace {
+// The draw-state group of a register a draw writes (CommandBuffer::appendGrouped): the program (programPart: the
+// invalidate, the stages' configuration, their code's preloads) first -- set only when the program changes, and then
+// the resources' with it --, the rest of the stages' (SP_*, TPL1_*, HLSQ_*, with the constants', textures' and
+// samplers' loads), the rasterizer's (GRAS_*), the colour and depth blocks' (RB_*), the varyings' (VPC_*), the
+// primitives' and the vertex fetch's (PC_*, VFD_*), the rest. The command processor runs the groups set for a draw in
+// the order of their ids. A group is set again only when what it holds changes: most draws of a pass change the
+// resources' (their tables) and the vertex fetch's, and little else.
+uint32_t drawGroupOf(uint32_t reg, bool oneProgram = false) {
+    if (programRegister(reg)) return oneProgram ? 1 : 0;
+    if (reg >= 0xa800 && reg < 0xc000) return 1;
+    if (reg >= 0x8000 && reg < 0x8800) return 2;
+    if (reg >= 0x8800 && reg < 0x9000) return 3;
+    if (reg >= 0x9000 && reg < 0x9800) return 4;
+    if (reg >= 0x9800 && reg < 0xa800) return 5;
+    return 6;
+}
+}  // namespace
+
+constexpr uint32_t kGroupedFromTiles = 8;   // (CommandBuffer::draw: a pass of fewer tiles keeps its draws' state inline)
+constexpr uint32_t kDrawGroupModes = a6xx::CP_SET_DRAW_STATE__0_BINNING | a6xx::CP_SET_DRAW_STATE__0_GMEM | a6xx::CP_SET_DRAW_STATE__0_SYSMEM;
+
+// appendDeduped for a pass in tiles: the draw's registers and loads go into draw-state groups (OpenPass::DrawGroup), and
+// what the tiles read for the draw is a CP_SET_DRAW_STATE naming the groups that changed, then the draw. The command
+// processor runs a group's words only when a draw it does not skip comes (the firmware skips the draw states of a
+// draw it skips: tu_cmd_buffer.cc's note on draws of no instances), so a tile the draw misses (the binning pass's
+// visibility, USE_VISIBILITY) costs it some ten words, not the draw's hundred-odd. Read again in every tile, the draws'
+// own words were 29% of Maps' 4x pass of 112 tiles: 3.6 ms of 12.5 when they were read twice (mapsab3, 26.11). A group
+// holds all of its registers -- those this draw leaves out (a joined draw of the same static state writes fewer) as
+// the pass's last values --, since only the last group set before a drawn draw is run. Packets the registers are not
+// safe across (anything but a draw's own: waits, events, markers, loads, draws) have every group set again.
+bool CommandBuffer::appendGrouped(pm4::Stream& to, const pm4::Stream& from, const StaticUse* su) {
+    using namespace a6xx;
+    OpenPass& p = *open_;
+    const bool oneProgram = (gmemOff_ & kGmemGroupsOneProgram) != 0, allDirty = (gmemOff_ & kGmemGroupsAllDirty) != 0;
+    static thread_local pm4::Stream seg[OpenPass::kDrawGroups], content;
+    static thread_local std::vector<uint32_t> wrote[OpenPass::kDrawGroups];
+    /*
+     * A draw's words hold all of its state, and the draw before's mostly the same: CoreAnimation's draws of a pass differ
+     * in a vertex buffer's address, a texture, a constant or two. Taking every register of every draw apart into the
+     * groups was a fifth of backboardd's processor time while the home screen's pages moved or Control Center opened
+     * (27.11, ~20 of the 32 us a draw cost). A register packet whose every value the groups' registers hold already
+     * changes nothing: in the contents those registers come among the ones the draw leaves out, with the same values --
+     * as a joined draw's registers it does not write do. So such a packet is left out, and a group no other word of the
+     * draw touches is not built again. What the groups hold is looked up in a copy indexed by register, the encoding
+     * thread's (thread_local; MIRROR.gen marks the entries of a pass: a pass taken up on another thread, or a new one,
+     * gets a new mark -- 64 bits, never reused). Never the program's registers: their order is part of the program
+     * (HLSQ_INVALIDATE_CMD, written again, is a command).
+     */
+    static constexpr uint32_t kMirrored = 0x10000;
+    // (a register's value and its pass's mark side by side, 8 bytes: one cache line for both where two arrays of 256 and
+    // 512 KB took two -- the packet check was a fifth of appendGrouped's time on the phone, smp6. The marks are this
+    // thread's own count of passes, 32 bits: at its wrap every entry is cleared, so an old pass's never passes for a new one's)
+    struct Slot {
+        uint32_t value, gen;
+    };
+    struct Mirror {
+        std::vector<Slot> slot = std::vector<Slot>(kMirrored, Slot{0, 0});
+        uint32_t last = 0;
+        uint32_t newGen() {
+            if (++last == 0) {
+                std::fill(slot.begin(), slot.end(), Slot{0, 0});
+                last = 1;
+            }
+            return last;
+        }
+    };
+    static thread_local Mirror mirror;
+    if (p.groupMirror != &mirror || p.groupGen == 0) {
+        p.groupMirror = &mirror;
+        p.groupGen = mirror.newGen();
+    }
+    const uint32_t gen = uint32_t(p.groupGen);
+    bool forgot = false;
+    for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) {
+        seg[g].clear();
+        wrote[g].clear();
+    }
+    auto hold = [&](uint32_t g, uint32_t reg, uint32_t value) {
+        OpenPass::DrawGroup& G = p.groups[g];
+        size_t i = G.hint;
+        drawstats::regsHeld.fetch_add(1, std::memory_order_relaxed);
+        // (a few places on first: a draw writes its registers in order, but leaves out some the group holds -- 36 of a
+        // CoreAnimation draw's 64 missed the place right after the last, and each then searched the whole group)
+        size_t near = i;
+        while (near < G.regs.size() && near < i + 8 && G.regs[near] < reg) near++;
+        if (near < G.regs.size() && G.regs[near] == reg) i = near;
+        if (i < G.regs.size() && G.regs[i] == reg) {
+            G.values[i] = value;
+        } else {
+            drawstats::hintMisses.fetch_add(1, std::memory_order_relaxed);
+            auto it = std::lower_bound(G.regs.begin(), G.regs.end(), reg);
+            i = size_t(it - G.regs.begin());
+            if (it == G.regs.end() || *it != reg) {
+                G.regs.insert(it, reg);
+                G.values.insert(G.values.begin() + ptrdiff_t(i), value);
+            } else {
+                G.values[i] = value;
+            }
+        }
+        G.hint = i + 1;
+        wrote[g].push_back(reg);
+        if (reg < kMirrored && !programRegister(reg)) mirror.slot[reg] = Slot{value, gen};
+    };
+    auto reemit = [&](pm4::Stream& into, const std::vector<uint32_t>& w) {
+        for (size_t i = 0; i < w.size();) {
+            const pm4::Header h = render::ownHeader(w[i]);
+            if (h.kind == pm4::Header::kRegisters) into.registers(h.reg, &w[i + 1], h.count);
+            else into.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
+            i += 1 + h.count;
+        }
+    };
+    /*
+     * Where a group's words go: the rest of the group slab, as groupPiece takes it, without a Piece -- its shared_ptr's
+     * release, an acquire-release atomic, came right after the copy into write-combined memory and waited for those
+     * writes to leave: an eighth of appendGrouped's time on the phone (smp6). A slab of its own when this one is full, or a
+     * group too large for one, through groupPiece (command.cpp's kSlabBytes and kPieceAlign: 256 KB and 256 bytes).
+     */
+    auto groupWords = [&](const std::vector<uint32_t>& c, uint64_t* gpu) -> bool {
+        constexpr uint64_t kGroupSlabBytes = 256 * 1024, kGroupAlign = 256;
+        const uint64_t bytes = (4 * c.size() + kGroupAlign - 1) & ~(kGroupAlign - 1);
+        uint8_t* cpu = nullptr;
+        if (groupSlab_ != nullptr && bytes <= kGroupSlabBytes / 4 && groupSlabUsed_ <= kGroupSlabBytes && kGroupSlabBytes - groupSlabUsed_ >= bytes &&
+            groupSlab_->length() >= kGroupSlabBytes) {
+            *gpu = groupSlab_->gpuAddress() + groupSlabUsed_;
+            cpu = static_cast<uint8_t*>(groupSlab_->contents()) + groupSlabUsed_;
+            groupSlabUsed_ += bytes;
+        } else {
+            Piece at;
+            std::string why;
+            if (!groupPiece(4 * c.size(), &at, &why)) {
+                fail("no memory for a draw-state group: " + why);
+                return false;
+            }
+            *gpu = at.gpuAddress();
+            cpu = at.contents();
+        }
+        std::memcpy(cpu, c.data(), 4 * c.size());
+        return true;
+    };
+    /*
+     * The draw's static state (render::encodeInPass's STATICS): group 0 whole, the program's and the pass's alone, made
+     * into a group once a pass for each kind of draw and set again by its address whenever a draw of another kind came
+     * between -- CoreAnimation's draws take turns among a few programs, and building their program group, and the
+     * colour, raster and varying groups their programs changed, for every draw was most of a draw call's time
+     * (metal_fps=sample, 28.11: 4.4 groups and 270 words a draw rebuilt for some 64 registers that changed). The
+     * other groups never hold a register of it: encodeDraw writes those into STATICS alone.
+     */
+    uint64_t staticGpu = 0;
+    uint32_t staticCount = 0;
+    const std::vector<uint32_t>* staticMark = nullptr;
+    if (su != nullptr) {
+        if (su->found >= 0) {
+            const OpenPass::StaticGroup& e = p.statics[size_t(su->found)];
+            staticGpu = e.gpu;
+            staticCount = e.words;
+        } else if (su->words != nullptr && su->words->size() != 0) {
+            // (the registers it holds marked for the pass, this thread's: the other groups must never write one)
+            static thread_local std::vector<uint32_t> mark(kMirrored, 0);
+            const std::vector<uint32_t>& sw = su->words->words();
+            for (size_t i = 0; i < sw.size();) {
+                const pm4::Header h = render::ownHeader(sw[i]);
+                if (h.kind == pm4::Header::kRegisters) {
+                    for (uint32_t k = 0; k < h.count; k++) {
+                        if (h.reg + k < kMirrored) mark[h.reg + k] = gen;
+                    }
+                }
+                i += 1 + h.count;
+            }
+            staticMark = &mark;
+            if (!groupWords(su->words->words(), &staticGpu)) return true;
+            staticCount = uint32_t(su->words->size());
+            p.statics.push_back(OpenPass::StaticGroup{su->hash, *su->key, staticGpu, staticCount});
+            drawstats::wordsToGpu.fetch_add(staticCount, std::memory_order_relaxed);
+        }
+    }
+    // the groups the draw changes set, before it
+    auto setGroups = [&]() -> bool {
+        uint32_t entries[3 * OpenPass::kDrawGroups + 3], n = 0;
+        if (staticGpu != 0 && staticGpu != p.staticSet) {
+            // (DIRTY: it loads the program's code and immediates, as the program group's did; the resources' group is set
+            // again after it below, as after a program group)
+            entries[n++] = setDrawState0(staticCount, kDrawGroupModes | CP_SET_DRAW_STATE__0_DIRTY, 0);
+            entries[n++] = uint32_t(staticGpu);
+            entries[n++] = uint32_t(staticGpu >> 32);
+            p.staticSet = staticGpu;
+            drawstats::builtBy[7].fetch_add(1, std::memory_order_relaxed);
+        }
+        for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) {
+            OpenPass::DrawGroup& G = p.groups[g];
+            // (a program set anew invalidates what the stages had loaded: the resources' group set again after it, as
+            // turnip's DIRTY shader states are, whatever it holds)
+            if (g == 1 && n != 0 && entries[0] >> CP_SET_DRAW_STATE__0_GROUP_ID__SHIFT == 0) G.last.clear();
+            /*
+             * The same words as the draw before wrote here: then the same registers, so the rest of the group (those it
+             * leaves out) are as they were when the group was last built -- only a draw's own words change a group's
+             * registers, and the draw before's were these --, and the contents would come out as G.last. Most draws of
+             * a pass write all of their state again and change one or two groups of the seven: building and comparing
+             * every group for each of them was a fifth of backboardd's time while Control Center opened (27.11).
+             */
+            const std::vector<uint32_t>& segWords = seg[g].words();
+            drawstats::groupsSeen.fetch_add(1, std::memory_order_relaxed);
+            if (!G.last.empty() && segWords == G.lastSeg) {
+                drawstats::groupsSameSeg.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+            G.lastSeg = segWords;
+            if (seg[g].size() == 0 && (!G.last.empty() || G.regs.empty())) continue;
+            // the registers of the group this draw left out, as the pass last had them, then the draw's own words
+            std::vector<uint32_t>& W = wrote[g];
+            if (!std::is_sorted(W.begin(), W.end())) std::sort(W.begin(), W.end());
+            content.clear();
+            // (G.regs is sorted too, and asked in order: the place in W only moves on -- a binary search for each of the
+            // group's registers was the hottest loop of a draw call, smp2)
+            size_t wi = 0;
+            auto written = [&](uint32_t r) {
+                while (wi < W.size() && W[wi] < r) wi++;
+                return wi < W.size() && W[wi] == r;
+            };
+            for (size_t i = 0; i < G.regs.size();) {
+                if (written(G.regs[i])) {
+                    i++;
+                    continue;
+                }
+                size_t j = i + 1;
+                while (j < G.regs.size() && G.regs[j] == G.regs[j - 1] + 1 && !written(G.regs[j])) j++;
+                content.registers(G.regs[i], &G.values[i], uint32_t(j - i));
+                i = j;
+            }
+            reemit(content, seg[g].words());
+            const std::vector<uint32_t>& c = content.words();
+            drawstats::contentWords.fetch_add(c.size(), std::memory_order_relaxed);
+            if (c.empty() || c == G.last) {
+                drawstats::groupsSameContent.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+            drawstats::groupsBuilt.fetch_add(1, std::memory_order_relaxed);
+            drawstats::wordsToGpu.fetch_add(c.size(), std::memory_order_relaxed);
+            drawstats::builtBy[g].fetch_add(1, std::memory_order_relaxed);
+            drawstats::wordsBy[g].fetch_add(c.size(), std::memory_order_relaxed);
+            drawstats::segWordsBy[g].fetch_add(G.lastSeg.size(), std::memory_order_relaxed);
+            /*
+             * Where the group's words go: the rest of the group slab, as groupPiece takes it, without a Piece -- its
+             * shared_ptr's release, an acquire-release atomic, came right after the copy into write-combined memory and
+             * waited for those writes to leave: an eighth of appendGrouped's time on the phone (smp6). A slab of its own
+             * when this one is full, or a group too large for one, through groupPiece (command.cpp's kSlabBytes and
+             * kPieceAlign: 256 KB and 256 bytes).
+             */
+            uint64_t gpu = 0;
+            if (!groupWords(c, &gpu)) return false;
+            G.last = c;
+            // (DIRTY on the programs': it loads state, which runs again however the group was set before -- turnip's)
+            entries[n++] = setDrawState0(uint32_t(c.size()), kDrawGroupModes | (g <= 1 || allDirty ? CP_SET_DRAW_STATE__0_DIRTY : 0u), g);
+            entries[n++] = uint32_t(gpu);
+            entries[n++] = uint32_t(gpu >> 32);
+        }
+        if (n != 0) to.packet(CP_SET_DRAW_STATE, entries, n);
+        for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) {
+            seg[g].clear();
+            wrote[g].clear();
+        }
+        return true;
+    };
+    const std::vector<uint32_t>& w = from.words();
+    drawstats::draws.fetch_add(1, std::memory_order_relaxed);
+    drawstats::wordsIn.fetch_add(w.size(), std::memory_order_relaxed);
+    to.packet(pm4::kNop, nullptr, 0);
+    for (size_t i = 0; i < w.size();) {
+        const pm4::Header h = render::ownHeader(w[i]);
+        if (h.kind == pm4::Header::kRegisters) drawstats::regPackets.fetch_add(1, std::memory_order_relaxed);
+        if (h.kind == pm4::Header::kRegisters && h.count != 0 && h.reg + h.count <= kMirrored) {
+            uint32_t k = 0;
+            const Slot* m = &mirror.slot[h.reg];
+            while (k < h.count && m[k].gen == gen && m[k].value == w[i + 1 + k]) k++;
+            if (k == h.count) {
+                i += 1 + h.count;
+                continue;
+            }
+            drawstats::regPacketsKept.fetch_add(1, std::memory_order_relaxed);
+            for (uint32_t q = k; q < h.count; q++) {
+                if (!(m[q].gen == gen && m[q].value == w[i + 1 + q])) drawstats::changed[h.reg + q]++;
+            }
+        }
+        if (h.kind == pm4::Header::kRegisters) {
+            if (staticMark != nullptr) {
+                for (uint32_t k = 0; k < h.count; k++) {
+                    if (h.reg + k < kMirrored && (*staticMark)[h.reg + k] == gen) drawstats::staticOverlap.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+            for (uint32_t k = 0; k < h.count;) {
+                const uint32_t g = drawGroupOf(h.reg + k, oneProgram);
+                uint32_t n = 1;
+                while (k + n < h.count && drawGroupOf(h.reg + k + n, oneProgram) == g) n++;
+                seg[g].registers(h.reg + k, &w[i + 1 + k], n);
+                for (uint32_t j = 0; j < n; j++) hold(g, h.reg + k + j, w[i + 1 + k + j]);
+                k += n;
+            }
+        } else if (h.opcode == CP_LOAD_STATE6 || h.opcode == CP_LOAD_STATE6_GEOM || h.opcode == CP_LOAD_STATE6_FRAG) {
+            if (h.count != 0) drawstats::loads[((h.opcode & 3) << 6) | (((w[i + 1] >> 18) & 0xf) << 2) | ((w[i + 1] >> 14) & 3)]++;
+            seg[h.count != 0 && programLoad(h.opcode, w[i + 1]) && !oneProgram ? 0 : 1].packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
+        } else if (h.opcode == CP_DRAW_INDX_OFFSET || h.opcode == CP_DRAW_INDIRECT_MULTI) {
+            if (!setGroups()) return true;
+            to.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
+        } else {
+            switch (h.opcode) {
+            case pm4::kNop: case CP_WAIT_MEM_GTE: case CP_SKIP_IB2_ENABLE_GLOBAL: case CP_WAIT_FOR_IDLE: case CP_WAIT_REG_MEM:
+            case CP_EVENT_WRITE: case CP_SET_MODE: case CP_SET_VISIBILITY_OVERRIDE: case CP_SET_MARKER: case CP_REG_TO_MEM:
+            case pm4::kMemcpy: case pm4::kWaitMemWrites: case pm4::kWaitForMe:
+                break;
+            default:
+                // (what the registers hold is no longer known here: every group set again before the next draw)
+                for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) p.groups[g].last.clear();
+                p.staticSet = 0;
+                forgot = true;
+                break;
+            }
             to.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
         }
         i += 1 + h.count;
+    }
+    // (state after the last draw: in the groups' registers already, set again before the next draw)
+    for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) {
+        if (seg[g].size() != 0) p.groups[g].last.clear();
     }
     return forgot;
 }
@@ -2882,7 +3521,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     // it gives is undefined in Metal; here it is the null texture's zero, as Apple's GPUs answer. Both stages alike.
     for (const auto& [k, given, with, at] : {std::tuple<const Kernel*, const Bindings*, Bindings*, const Bindings**>{&program.vs.k, &vsBindings, &vsWithNull, &vsb},
                                              {&program.fs.k, &fsBindings, &fsWithNull, &fsb}}) {
-        for (uint32_t i = 0; i < kMaxTextureSlots && i < k->numTextureSlots; i++) {
+        for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < k->numTextureSlots; i++) {
             const KernelTexture& kt = k->textures[i];
             if (kt.kind != kTexSampled || kt.fbTarget != 0) continue;
             const bool unbound = i >= given->textures.size() || given->textures[i] == nullptr;
@@ -2937,11 +3576,13 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
                  open_->pass.stencil == pass.stencil && !(pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear) &&
                  pass.load != LoadAction::kClear &&
                  !(pass.depth != nullptr && pass.depthLoad == LoadAction::kClear) && pass.store == open_->pass.store &&
-                 pass.depthStore == open_->pass.depthStore && std::memcmp(&open_->options, &options, sizeof options) == 0;
+                 pass.depthStore == open_->pass.depthStore && pass.resolve == open_->pass.resolve && pass.resolveLevel == open_->pass.resolveLevel &&
+                 std::memcmp(&open_->options, &options, sizeof options) == 0;
     for (uint32_t i = 0; joins && i < kMaxColorOutputs - 1; i++) {
         // (the attachments past 0 the same textures and stores, none asking for a Clear: the same pass)
         const ColorAttachment &a = pass.more[i], &b = open_->pass.more[i];
-        joins = a.texture == b.texture && a.level == b.level && a.store == b.store && (a.texture == nullptr || a.load != LoadAction::kClear);
+        joins = a.texture == b.texture && a.level == b.level && a.store == b.store && a.resolve == b.resolve && a.resolveLevel == b.resolveLevel &&
+                (a.texture == nullptr || a.load != LoadAction::kClear);
     }
     // GMEM is decided as a pass opens, before its first draw is encoded (a draw in a tile is encoded for the tile:
     // encodeInPass). A draw a tile cannot replay ends a GMEM pass and opens a sysmem one of its own.
@@ -2973,7 +3614,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         closePass();
     }
     render::GmemPlan plan;
-    bool gmem = false, dual = false;
+    bool gmem = false, dual = false, promoted = false, tunedChoice = false;
     uint64_t tuneKey = 0, kind = 0;
     uint32_t ordinal = 0;
     if (joins) {
@@ -2981,9 +3622,16 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         dual = open_->dual;
         plan = open_->plan;
     } else if (options.gmem && gmem_) {
-        gmem = render::gmemPlan(pass, &plan, &gmemWhy_) && tileable;
+        gmem = render::gmemPlan(pass, &plan, &gmemWhy_, ~0u, (gmemOff_ & kGmemSquareBins) != 0) && tileable;
         if (!tileable) gmemWhy_ = gmemWhy;
-        if (gmem && gmemMinDraws_ != 0) {
+        if (gmem && plan.samples > 1) {
+            // A multisample pass in tiles whatever its draws (turnip's fallback_use_bypass: never sysmem with MSAA): in
+            // sysmem every sample goes through memory -- Maps' 4x pass, its screen's colour, depth and stencil, 34 ms a
+            // frame, a full-screen draw 1 to 7 ms -- where in the bins they never leave the chip and the store writes
+            // the resolved pixels alone
+            kind = render::tuneKeyOf(pass);
+            ordinal = ordinals_[kind]++;
+        } else if (gmem && gmemMinDraws_ != 0) {
             // Both ways, unless this pass's like has had few draws for a while: then it is sysmem and recorded only so
             // (a light pass is most of CoreAnimation's, and recording each of its draws twice was 7.5 us a draw on the
             // phone). By the peak of its recent times, not the last: an animation's heavy passes come between light
@@ -2992,7 +3640,14 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             kind = render::tuneKeyOf(pass);
             ordinal = ordinals_[kind]++;
             const uint32_t peak = queue_.peakDraws(kind, ordinal), last = queue_.lastDraws(kind, ordinal);
-            if (peak != 0 && peak < gmemMinDraws_ / 2) {
+            // (and by what the GPU took for its like, either way: CommandQueue::likeVerdict; the key apart from the
+            // tuned branch's below, whose keys have the draws' class in their low byte)
+            const uint64_t like = (kind * 0x100000001b3ull ^ (uint64_t(ordinal) << 8 | 0xa5)) | 1;
+            if (tuning_ && !(gmemOff_ & kGmemByDrawsAlone)) tuneKey = like;
+            promoted = tuneKey != 0 && plan.samples <= 1 && queue_.likeVerdict(like) > 0;
+            if (promoted) {
+                // tiles alone: its like's times say so whatever its draws (the bar's other side, as below)
+            } else if (peak != 0 && peak < gmemMinDraws_ / 2) {
                 gmem = false;
                 gmemWhy_ = "its like weighed " + std::to_string(peak) + " at most lately (draws, fetching ones weighted)";
             } else if (last >= gmemMinDraws_ && !(gmemOff_ & kGmemAlwaysDual)) {
@@ -3015,10 +3670,17 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             const uint32_t cls = last <= 1 ? 0 : last < 16 ? 1 : last < 64 ? 2 : last < 128 ? 3 : 4;
             tuneKey = (kind * 0x100000001b3ull ^ (uint64_t(ordinal) << 8 | cls)) | 1;
             gmem = queue_.preferGmem(tuneKey);
+            tunedChoice = true;
         }
         // GMEM shared among the attachments the pass's like has touched lately, and those this draw needs and the pass
-        // clears, rather than among all it has (gmemPlan's LIKELY): CoreAnimation's main pass in 38 bins, not 56
-        if (gmem && kind != 0 && !(gmemOff_ & (kGmemEveryAttachment | kGmemNoLikely))) {
+        // clears, rather than among all it has (gmemPlan's LIKELY): CoreAnimation's main pass in 38 bins, not 56.
+        // Not a pass with a depth or stencil: those live in the bins alone (gmemPlan), and a draw into an attachment its
+        // like did not touch ends the tiles there -- what they held of the depth is gone, the pass going on loads the
+        // depth from memory that never had it, and its draws fail the depth test: RenderBox's icon passes in
+        // iconservicesagent (a cleared depth, the coverage attachments touched now and then), Settings' icon drawn
+        // without its background (28.11; with metal_gmem_off=65536 whole, and with this: whole, CoreAnimation's own
+        // passes, which have no depth, still narrowed)
+        if (gmem && kind != 0 && pass.depth == nullptr && pass.stencil == nullptr && !(gmemOff_ & (kGmemEveryAttachment | kGmemNoLikely))) {
             uint32_t likely = queue_.likelyTouched(kind, ordinal), attached = 0;
             for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
                 const Texture* t = i == 0 ? pass.color0 : pass.more[i - 1].texture;
@@ -3029,7 +3691,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             likely |= needs;
             render::GmemPlan narrow;
             std::string unused;
-            if ((attached & ~likely) != 0 && render::gmemPlan(pass, &narrow, &unused, likely)) plan = narrow;
+            if ((attached & ~likely) != 0 && render::gmemPlan(pass, &narrow, &unused, likely, (gmemOff_ & kGmemSquareBins) != 0)) plan = narrow;
         }
     }
     Piece passTable;
@@ -3049,6 +3711,9 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
                 const double* cc = i == 0 ? pass.clearColor : pass.more[i - 1].clearColor;
                 if (t != nullptr && la == LoadAction::kClear && render::gmemClearWords(t->info(), cc, gmemClearWords_[i])) gmemClears_ |= 1u << i;
             }
+            // (a GMEM plan has the depth and stencil only in their bins: their Clear is there too)
+            if (pass.depth != nullptr && pass.depthLoad == LoadAction::kClear) gmemClears_ |= 1u << render::kGmemClearDepthBit;
+            if (pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear) gmemClears_ |= 1u << render::kGmemClearStencilBit;
         }
         if (!render::encodeBegin(head, pass, passTable.gpuAddress(), passTable.contents(), &why, options, gmemClears_) ||
             (dual && !render::encodeBegin(headSys, pass, passTable.gpuAddress(), passTable.contents(), &why, options))) {
@@ -3062,7 +3727,10 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     // sample count and options are the last draw's in this pass: deduplication dropped every word of it anyway, and
     // making the words was most of a draw's encoding (some 190 of its 350). Not after a packet that made the
     // deduplication forget what the registers hold (staticKey emptied then).
-    std::vector<uint8_t> staticKey;
+    // (its bytes in the vector the pass's previous key had: a new one was an allocation every draw)
+    static thread_local std::vector<uint8_t> keySpare;
+    std::vector<uint8_t> staticKey = std::move(keySpare);
+    staticKey.clear();
     if (options.dedupRegs) {
         staticKey.reserve(2 * sizeof(void*) + 3 * sizeof(uint32_t) + sizeof program.blend + sizeof program.moreBlend + sizeof encodeOptions);
         const void* ptrs[2] = {program.vs.k.words, program.fs.k.words};
@@ -3073,10 +3741,48 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         add(&program.blend, sizeof program.blend);
         add(program.moreBlend, sizeof program.moreBlend);
         add(&encodeOptions, sizeof encodeOptions);
-        if (joins && !open_->staticKey.empty() && open_->staticKey == staticKey) {
-            encodeOptions.zsNone = encodeOptions.mrt = encodeOptions.msaaOff = encodeOptions.renderCntl = encodeOptions.lrzOff = false;
-            encodeOptions.vpc = encodeOptions.fsInputs = encodeOptions.fsOutputs = false;
+    }
+    /*
+     * In a pass whose draws' state goes into draw-state groups, that state as a group of its own (appendGrouped's statics):
+     * found by the key among the pass's, it is not encoded at all; else encoded apart, all of it, to be made one. Not for
+     * a stage with private memory or device buffers (their state is in the draw's own table), a pass recorded both ways
+     * (its sysmem words are the same draw's), or the groups' bisect switches.
+     */
+    const bool groupedNow = joins ? (open_->gmem && open_->grouped)
+                                  : (gmem && plan.tiles() >= kGroupedFromTiles && plan.samples <= 1 && !(gmemOff_ & kGmemInlineState) && options.dedupRegs);
+    // (for every draw of such a pass or none: one whose static state went into the groups by register would leave its
+    // values there, set again over the static group's by the next draw that rebuilt those groups -- on the phone the GPU
+    // hung, 28.11, st1. A stage's private memory is in its static state: its place and layout in the key.)
+    const bool staticsOk = groupedNow && !dual && !staticKey.empty() && !(gmemOff_ & (kGmemGroupsOneProgram | kGmemGroupsAllDirty | kGmemNoStatics));
+    if (staticsOk) {
+        for (const auto& [stage, b] : {std::pair<const Stage*, const Bindings*>{&program.vs, vsb}, {&program.fs, fsb}}) {
+            if (stage->k.pvtmemSize == 0) continue;
+            const PrivateMemory& pm = b->privateMemory;
+            const uint64_t words[3] = {pm.address, uint64_t(pm.perFiber) << 32 | pm.perSp, pm.perWave ? 1u : 0u};
+            staticKey.insert(staticKey.end(), reinterpret_cast<const uint8_t*>(words), reinterpret_cast<const uint8_t*>(words) + sizeof words);
         }
+    }
+    int staticFound = -1;
+    uint64_t staticHash = 0;
+    static thread_local pm4::Stream staticWords;
+    staticWords.clear();
+    if (staticsOk) {
+        staticHash = 0xcbf29ce484222325ull;
+        for (uint8_t c : staticKey) staticHash = (staticHash ^ c) * 0x100000001b3ull;
+        if (joins) {
+            for (size_t k = 0; k < open_->statics.size(); k++) {
+                const OpenPass::StaticGroup& e = open_->statics[k];
+                if (e.hash == staticHash && e.key == staticKey) {
+                    staticFound = int(k);
+                    break;
+                }
+            }
+        }
+        if (staticFound >= 0) drawstats::joined.fetch_add(1, std::memory_order_relaxed);
+    } else if (options.dedupRegs && joins && !open_->staticKey.empty() && open_->staticKey == staticKey) {
+        drawstats::joined.fetch_add(1, std::memory_order_relaxed);
+        encodeOptions.zsNone = encodeOptions.mrt = encodeOptions.msaaOff = encodeOptions.renderCntl = encodeOptions.lrzOff = false;
+        encodeOptions.vpc = encodeOptions.fsInputs = encodeOptions.fsOutputs = false;
     }
     if (gmemOff_ & kGmemFetchBarrier) encodeOptions.fbReadOrdered = false;
     if (gmemOff_ & kGmemSysmemUnordered) encodeOptions.fbReadOrderedSysmem = false;
@@ -3087,7 +3793,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     // (a binned pass's draws are skipped by the tiles they miss: USE_VISIBILITY, which an override of 1 ignores)
     if (gmem && (options.gmemBinning || gmemBinning_) && queue_.binningOk() && options.gmemBinningStage < 3) encodeOptions.visCullUse = true;
     if (!render::encodeInPass(body, program, pass, d, *vsb, *fsb, vsProgram, fsProgram, table.gpuAddress(), table.contents(), &why, encodeOptions,
-                              gmem ? &plan : nullptr, afterFetch)) {
+                              gmem ? &plan : nullptr, afterFetch, staticsOk && staticFound < 0 ? &staticWords : nullptr, staticFound >= 0)) {
         gmemClears_ = 0;
         return refuseWork(why);
     }
@@ -3120,7 +3826,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
                 // full-screen pass of SpringBoard's "home" stayed in sysmem without its reason ever being seen)
                 if (!gmem) {
                     profiled_.back().sysmemWhy = !(options.gmem && gmem_) ? std::string("GMEM off (metal_gmem=1 turns it on)")
-                                                 : tuneKey != 0           ? std::string("the queue measured such passes cheaper in sysmem")
+                                                 : tunedChoice            ? std::string("the queue measured such passes cheaper in sysmem")
                                                  : gmemWhy_.empty()       ? std::string("not said")
                                                                           : gmemWhy_;
                 }
@@ -3130,6 +3836,11 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         open_->pass = pass;
         open_->options = options;
         open_->table = passTable.gpuAddress();
+        // (what was undefined as the pass opened, before its own writes make it defined: a Load of it loads nothing)
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+            const Texture* t = i == 0 ? pass.color0 : pass.more[i - 1].texture;
+            if (t != nullptr && t->buffer()->discarded() && !(gmemOff_ & kGmemLoadUndefined)) open_->undefined |= 1u << i;
+        }
         if (dual) {
             appendDeduped(open_->sysStream, headSys, open_->regs);
             open_->headGmem = std::move(head);
@@ -3146,6 +3857,13 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         gmemClears_ = 0;
         open_->kind = kind;
         open_->ordinal = ordinal;
+        open_->promoted = promoted;
+        // (draw-state groups for a pass of several tiles: a tile or two reads every draw anyway, and the groups cost the
+        // processor here what the deduplication does. Not a multisample one: Maps' 4x pass draws layers that reach
+        // nearly every tile, so few draws are skipped, and a drawn draw's whole groups cost the tiles more than the
+        // inline words' differences -- 11.90 ms a frame with groups against 11.51 inline, where the window server's
+        // passes took 8.87 against 10.07 (mapsab5, metal_gmem_cycle, 26.11))
+        open_->grouped = gmem && plan.tiles() >= kGroupedFromTiles && plan.samples <= 1 && !(gmemOff_ & kGmemInlineState) && options.dedupRegs;
         useAttachments(pass);
         counts_.passes++;
     }
@@ -3158,7 +3876,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             open_->area[3] = std::max(open_->area[3], a[3]);
         }
         open_->written |= render::drawnAttachments(program, pass);
-        for (uint32_t i = 0; i < kMaxTextureSlots && i < program.fs.k.numTextureSlots; i++) {
+        for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < program.fs.k.numTextureSlots; i++) {
             if (program.fs.k.textures[i].fbTarget != 0) open_->read |= 1u << (program.fs.k.textures[i].fbTarget - 1u);
         }
     }
@@ -3193,10 +3911,19 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         drawsProfiled_.push_back(dt);
         if (timed) drawStamp(uint32_t(2 * dt.slot));
     }
-    if (options.dedupRegs && open_->options.dedupRegs) {
+    if (open_->gmem && open_->grouped) {
+        const StaticUse su{staticFound, &staticWords, &staticKey, staticHash};
+        bool forgot = appendGrouped(into, body, staticsOk ? &su : nullptr);
+        if (open_->dual) forgot = appendDeduped(open_->sysStream, bodySys, open_->regs) || forgot;
+        if (forgot) staticKey.clear();
+        std::swap(open_->staticKey, staticKey);
+        keySpare = std::move(staticKey);
+    } else if (options.dedupRegs && open_->options.dedupRegs) {
         bool forgot = appendDeduped(into, body, open_->gmem ? open_->bodyRegs : open_->regs);
         if (open_->dual) forgot = appendDeduped(open_->sysStream, bodySys, open_->regs) || forgot;
-        open_->staticKey = forgot ? std::vector<uint8_t>() : std::move(staticKey);
+        if (forgot) staticKey.clear();
+        std::swap(open_->staticKey, staticKey);
+        keySpare = std::move(staticKey);
     } else {
         appendStream(into, body);
         if (open_->dual) appendStream(open_->sysStream, bodySys);
@@ -3394,7 +4121,7 @@ void CommandBuffer::closePass() {
     if (open_->kind != 0 && open_->gmem) queue_.noteTouched(open_->kind, open_->ordinal, open_->written | open_->read | open_->clears | open_->missed);
     if (open_->dual) {
         // recorded both ways: tiles for a pass of enough draws (gmemWeight), else the sysmem words, head and all
-        if (weight >= gmemMinDraws_) {
+        if (weight >= gmemMinDraws_ || open_->plan.samples > 1 || open_->promoted) {
             appendStream(stream_, open_->headGmem);
         } else {
             appendStream(stream_, open_->sysStream);
@@ -3429,7 +4156,14 @@ void CommandBuffer::closePass() {
         // the tiles": 1224468 of them)
         // (and of GMEM only the attachments the tiles touch take a share: CoreAnimation's passes after its main one keep
         // the RGBA16Float screen and the path mask attached and draw into the first screen alone, in 56 bins where 14 do)
-        const uint32_t touched = (gmemOff_ & kGmemEveryAttachment) ? ~0u : (open_->written | open_->read | open_->clears);
+        // (a multisample attachment with a resolveTexture is resolved whether the draws touched it or not: it has a bin)
+        uint32_t resolving = 0;
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+            const Texture* t = i == 0 ? open_->pass.color0 : open_->pass.more[i - 1].texture;
+            const Texture* r = i == 0 ? open_->pass.resolve : open_->pass.more[i - 1].resolve;
+            if (t != nullptr && r != nullptr) resolving |= 1u << i;
+        }
+        const uint32_t touched = (gmemOff_ & kGmemEveryAttachment) ? ~0u : (open_->written | open_->read | open_->clears | resolving);
         const bool shared = !(gmemOff_ & kGmemNoShare) && render::gmemShare(&plan, touched);
         if (open_->area[0] <= open_->area[2] && open_->area[1] <= open_->area[3] && !(gmemOff_ & kGmemWholeArea) && open_->clears == 0) {
             render::gmemTiles(&plan, open_->area);
@@ -3445,10 +4179,12 @@ void CommandBuffer::closePass() {
             const Texture* t = i == 0 ? open_->pass.color0 : open_->pass.more[i - 1].texture;
             const bool every = (gmemOff_ & kGmemEveryAttachment) != 0;
             const bool cleared = (open_->clears >> i) & 1;   // (cleared in the tiles: stored though no draw wrote it)
-            if (t == nullptr || (!every && !cleared && (((open_->written | open_->read) >> i) & 1) == 0)) continue;
+            if (t == nullptr || (!every && !cleared && (((open_->written | open_->read | resolving) >> i) & 1) == 0)) continue;
             const LoadAction la = i == 0 ? open_->pass.load : open_->pass.more[i - 1].load;
             const StoreAction sa = i == 0 ? open_->pass.store : open_->pass.more[i - 1].store;
-            if (!cleared && (every || !(la == LoadAction::kDontCare && inside))) load |= 1u << i;
+            // (a Load of undefined memory loads nothing, as DontCare: Buffer::discarded)
+            const bool undefinedLoad = la == LoadAction::kLoad && ((open_->undefined >> i) & 1) != 0;
+            if (!cleared && (every || !((la == LoadAction::kDontCare || undefinedLoad) && inside))) load |= 1u << i;
             if ((every || cleared || ((open_->written >> i) & 1)) && (sa != StoreAction::kDontCare || open_->goesOn)) store |= 1u << i;
         }
         // Binned only with the grid's corner at the window's: the hardware bins the binning pass's primitives on a grid from
@@ -3469,9 +4205,26 @@ void CommandBuffer::closePass() {
             vsc = v->gpuAddress();
         }
         pm4::Stream tiles;
-        render::encodeGmem(tiles, open_->pass, plan, ib.gpuAddress(), uint32_t(w.size()), open_->table, open_->options, load, store, open_->read != 0,
-                           open_->clears, open_->clearWords, vsc);
+        render::Options tileOptions = open_->options;
+        if (gmemOff_ & kGmemUncondLoadStore) tileOptions.gmemCondLoadStore = false;
+        if (gmemOff_ & kGmemUncondDraws) tileOptions.gmemCondDraws = false;
+        tileOptions.gmemGrouped = open_->grouped;
+        if (gmemOff_ & kGmemGroupsNoCtrlReset) tileOptions.gmemGroupedNoCtrlReset = true;
+        render::encodeGmem(tiles, open_->pass, plan, ib.gpuAddress(), uint32_t(w.size()), open_->table, tileOptions, load, store, open_->read != 0,
+                           open_->clears, open_->clearWords, vsc, resolving);
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+            const Texture* r = i == 0 ? open_->pass.resolve : open_->pass.more[i - 1].resolve;
+            if ((resolving >> i) & 1) {
+                use(*r->buffer(), true);
+                keep(r->buffer());
+            }
+        }
         appendStream(stream_, tiles);
+        // the GPU-only attachments the tiles touched and did not store: undefined now (Buffer::discarded)
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+            const Texture* t = i == 0 ? open_->pass.color0 : open_->pass.more[i - 1].texture;
+            if (t != nullptr && (((open_->written | open_->read | open_->clears | resolving) >> i) & 1) != 0 && ((store >> i) & 1) == 0) t->buffer()->setDiscarded(true);
+        }
         counts_.gmemPasses++;
         if (vsc != 0) counts_.binnedPasses++;
         counts_.tiles += plan.tiles();
@@ -3487,11 +4240,67 @@ void CommandBuffer::closePass() {
     render::encodeEnd(tail, open_->pass, open_->table, open_->options);
     appendStream(stream_, tail);
     stampEnd();
+    // A pass drawn in sysmem has its samples in memory: its resolves are the 2D engine's, after it (as the plug-in's
+    // copy at -endEncoding was), each pixel's samples averaged into the resolveTexture
+    const bool tiled = open_->gmem;
+    const RenderPass done = open_->pass;
     retirePass();
+    for (uint32_t i = 0; !tiled && i < kMaxColorOutputs; i++) {
+        const render::Attachment a = render::attachmentOf(done, i);
+        if (a.texture == nullptr || a.resolve == nullptr) continue;
+        const uint32_t w = a.texture->level(a.level).width, h = a.texture->level(a.level).height;
+        if (!blit(*a.texture, a.level, render::BlitRect{0, 0, w, h}, *a.resolve, a.resolveLevel, render::BlitRect{0, 0, w, h}, false)) return;
+    }
 }
+
+/*
+ * Passes' records kept between command buffers, with the memory of their streams, shadows and draw-state groups.
+ * CoreAnimation makes a command buffer a frame: each frame's first pass was a new record whose streams grew from
+ * nothing -- every doubling a copy, every large free a madvise --, and every pass's groups were freed and grown again:
+ * the growing and copying were a fifth of backboardd's draw calls while Control Center opened (metal_fps=sample, smp2,
+ * 28.11). Any thread's (a command buffer may be destroyed on the one its completion came on), a few at most. The
+ * record's type is private to CommandBuffer: kept here as an address and the function that deletes it (command.cpp's
+ * ~CommandBuffer gives its last one back).
+ */
+namespace sparepass {
+namespace {
+struct Kept {
+    std::mutex lock;
+    std::vector<std::pair<void*, void (*)(void*)>> kept;
+};
+Kept& kept() {
+    static Kept* k = new Kept;   // (never destroyed: a thread may give one back as the process exits)
+    return *k;
+}
+constexpr size_t kMost = 4;
+}  // namespace
+
+void* take() {
+    Kept& k = kept();
+    std::lock_guard<std::mutex> g(k.lock);
+    if (k.kept.empty()) return nullptr;
+    void* p = k.kept.back().first;
+    k.kept.pop_back();
+    return p;
+}
+
+void give(void* p, void (*destroy)(void*)) {
+    if (p == nullptr) return;
+    Kept& k = kept();
+    {
+        std::lock_guard<std::mutex> g(k.lock);
+        if (k.kept.size() < kMost) {
+            k.kept.emplace_back(p, destroy);
+            return;
+        }
+    }
+    destroy(p);
+}
+}  // namespace sparepass
 
 std::unique_ptr<CommandBuffer::OpenPass> CommandBuffer::takePass() {
     if (sparePass_ != nullptr) return std::move(sparePass_);
+    if (void* p = sparepass::take()) return std::unique_ptr<OpenPass>(static_cast<OpenPass*>(p));
     return std::make_unique<OpenPass>();
 }
 
@@ -3502,7 +4311,18 @@ void CommandBuffer::retirePass() {
     pm4::Stream bodies = std::move(p.bodies), sys = std::move(p.sysStream), head = std::move(p.headGmem);
     RegShadow regs = std::move(p.regs), bodyRegs = std::move(p.bodyRegs);
     std::vector<uint8_t> key = std::move(p.staticKey);
+    OpenPass::DrawGroup groups[OpenPass::kDrawGroups];
+    for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) groups[g] = std::move(p.groups[g]);
     p = OpenPass{};
+    for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) {
+        OpenPass::DrawGroup& G = groups[g];
+        G.regs.clear();
+        G.values.clear();
+        G.last.clear();
+        G.lastSeg.clear();
+        G.hint = 0;
+        p.groups[g] = std::move(G);
+    }
     bodies.clear();
     sys.clear();
     head.clear();
@@ -3540,6 +4360,13 @@ bool CommandBuffer::clear(const RenderPass& pass, const render::Options& options
     appendStream(stream_, added);
     stampEnd();
     useAttachments(pass);
+    // (a pass that only clears resolves as one that draws: its samples, the clear colour, into the resolveTexture)
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        const render::Attachment a = render::attachmentOf(pass, i);
+        if (a.texture == nullptr || a.resolve == nullptr) continue;
+        const uint32_t w = a.texture->level(a.level).width, h = a.texture->level(a.level).height;
+        if (!blit(*a.texture, a.level, render::BlitRect{0, 0, w, h}, *a.resolve, a.resolveLevel, render::BlitRect{0, 0, w, h}, false)) return false;
+    }
     return true;
 }
 

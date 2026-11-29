@@ -111,6 +111,23 @@ bool CommandBuffer::piece(uint64_t bytes, Piece* out, std::string* why) {
     return true;
 }
 
+bool CommandBuffer::groupPiece(uint64_t bytes, Piece* out, std::string* why) {
+    bytes = (std::max<uint64_t>(bytes, 1) + kPieceAlign - 1) & ~(kPieceAlign - 1);
+    if (bytes > kSlabBytes / 4) return piece(bytes, out, why);
+    if (groupSlab_ == nullptr || kSlabBytes - groupSlabUsed_ < bytes) {
+        groupSlab_ = queue_.takeSlab(kSlabBytes, why);
+        groupSlabUsed_ = 0;
+        if (groupSlab_ == nullptr) return false;
+        slabs_.push_back(groupSlab_);
+        use(*groupSlab_, false);
+        keep(groupSlab_);
+    }
+    out->buffer = groupSlab_;
+    out->offset = groupSlabUsed_;
+    groupSlabUsed_ += bytes;
+    return true;
+}
+
 uint64_t CommandBuffer::programAddress(const Kernel& k, std::string* why) {
     const uint32_t n = std::max<uint32_t>(k.numWords, 1);
     auto same = [&](const Uploaded& u) {
@@ -365,6 +382,18 @@ bool CommandQueue::preferGmem(uint64_t key) {
     return t.passes % (ratio > 1.5 ? 64 : 16) == 0 ? !better : better;
 }
 
+int CommandQueue::likeVerdict(uint64_t key) {
+    std::lock_guard<std::mutex> g(lock_);
+    Tune& t = tune_[key];
+    t.passes++;
+    // (a few sysmem times first: one heavy frame is not a heavy pass)
+    if (t.runs[0] < 4) return 0;
+    if (t.runs[1] == 0) return t.us[0] >= kHeavySysmemUs && t.passes % 16 == 4 ? 1 : 0;
+    const bool tiles = t.us[1] < 0.85 * t.us[0];
+    if (t.passes % kLikeRetry == 0) return tiles ? 0 : (t.us[0] >= kHeavySysmemUs ? 1 : 0);
+    return tiles ? 1 : 0;
+}
+
 namespace {
 uint64_t kindKey(uint64_t kind, uint32_t ordinal) { return kind * 0x100000001b3ull ^ ordinal; }
 }  // namespace
@@ -500,12 +529,46 @@ void CommandBuffer::waitUntilCompleted() {
     done_.wait(g, [this] { return finished_ || status_ <= kEnqueued; });
 }
 
+namespace {
+/*
+ * The lists of buffers command buffers used (CommandBuffer::use), their memory kept for the next: a list grew from nothing
+ * every frame -- CoreAnimation's some 245 draws a frame, several buffers each --, every doubling a copy and every large
+ * free a madvise, the madvise 2 to 9 % of backboardd's draw calls while Control Center opened (metal_fps=sample, smp4,
+ * 28.11). Any thread's, a few at most.
+ */
+struct SpareUses {
+    std::mutex lock;
+    std::vector<std::vector<BoUse>> kept;
+};
+SpareUses& spareUses() {
+    static SpareUses* s = new SpareUses;   // (never destroyed: a buffer may be destroyed as the process exits)
+    return *s;
+}
+constexpr size_t kSpareUses = 4;
+}  // namespace
+
+namespace sparepass {
+void* take();
+void give(void* p, void (*destroy)(void*));
+}  // namespace sparepass
+
 CommandBuffer::~CommandBuffer() {
     // (a buffer never completed may be destroyed with the GPU still on it -- an error -- and its stamps are then not
     // given back; one that completed has had its readers)
     if (finished_) {
         queue_.giveBuffer(std::move(profileStamps_));
         queue_.giveBuffer(std::move(drawStamps_));
+    }
+    // the record of its last pass, with its streams' memory, for the next command buffer's first pass (render.cpp)
+    if (sparePass_ != nullptr) sparepass::give(sparePass_.release(), [](void* p) { delete static_cast<OpenPass*>(p); });
+    // ...and its list of the buffers it used, for the next one's (CommandQueue::commandBuffer)
+    if (uses_.capacity() != 0) {
+        SpareUses& u = spareUses();
+        std::lock_guard<std::mutex> g(u.lock);
+        if (u.kept.size() < kSpareUses) {
+            uses_.clear();
+            u.kept.push_back(std::move(uses_));
+        }
     }
 }
 
@@ -523,6 +586,7 @@ void CommandBuffer::finish(Status s) {
     handlers_.clear();
     kept_.clear();
     slab_.reset();
+    groupSlab_.reset();
     queue_.giveSlabs(&slabs_);   // (done with: the GPU has finished with this buffer, or never had it)
     keptAny_.clear();
     {
@@ -638,6 +702,15 @@ CommandQueue::~CommandQueue() {
 
 std::shared_ptr<CommandBuffer> CommandQueue::commandBuffer() {
     std::shared_ptr<CommandBuffer> cb(new CommandBuffer(*this));
+    {
+        SpareUses& u = spareUses();
+        std::lock_guard<std::mutex> g(u.lock);
+        if (!u.kept.empty()) {
+            cb->uses_ = std::move(u.kept.back());
+            u.kept.pop_back();
+            cb->uses_.clear();
+        }
+    }
     std::lock_guard<std::mutex> g(lock_);
     if (!spareStreams_.empty()) {
         cb->stream_.adopt(std::move(spareStreams_.back()));

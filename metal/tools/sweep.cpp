@@ -63,6 +63,11 @@ bool compileApart(bool kernel, const uint8_t* bc, uint64_t len, std::string* why
         close(fds[0]);
         dup2(fds[1], 2);   // the child's assertion text goes up the pipe too
         std::string w;
+        // (a kernel with [[stage_in]]: a plausible stageInputDescriptor, every attribute in a buffer of its own from 30 down,
+        // as a pipeline would describe it -- the fetch is compiled either way, and the formats are the types' own)
+        KernelStageInput guess;
+        const bool guessed = kernel && guessStageInput(bc, len, 30, &guess);
+        StageInScope stageIn(guessed ? &guess : nullptr);
         bool ok = kernel ? compileAir(bc, len, &w, gConstants) != nullptr : compileStage(bc, len, &w, gConstants) != nullptr;
         std::string msg = std::string(ok ? "OK\n" : "NO\n") + w;
         (void)!write(fds[1], msg.data(), msg.size());
@@ -167,12 +172,17 @@ int threadsCompare(const std::vector<Compiled>& fns, unsigned threads) {
 
 int main(int argc, char** argv) {
     bool verbose = false;
+    bool reflect = false;   // -R: with -f, the function's arguments as pipeline reflection lists them
     unsigned threads = 0;
     std::vector<Compiled> compiled;
     std::deque<std::vector<uint8_t>> kept;
     std::string only, air;
     std::vector<std::string> files;
     for (int i = 1; i < argc; i++) {
+        if (std::strcmp(argv[i], "-R") == 0) {
+            reflect = true;
+            continue;
+        }
         if (std::strcmp(argv[i], "-v") == 0) {
             verbose = true;
         } else if (std::strcmp(argv[i], "-j") == 0 && i + 1 < argc) {
@@ -250,6 +260,10 @@ int main(int argc, char** argv) {
                         c.stage.k.numWords, (unsigned long long)h, c.stage.k.pvtmemSize, ms, gHaveKnown ? ", its buffer known" : "");
         };
         say(*st, std::chrono::duration<double, std::milli>(t1 - t0).count());
+        if (st->stage.kind == kStageVertex) {
+            std::printf("sweep: %s: a vertex stage, position regid %#x, %u outputs\n", air.c_str(), unsigned(st->stage.positionRegid),
+                        unsigned(st->stage.numOutputs));
+        }
         for (const KnownBuffer& kb : gMoreKnown) {
             const auto a = std::chrono::steady_clock::now();
             auto more = compileStage(bc.data(), bc.size(), &why, gConstants, 0, &kb);
@@ -277,6 +291,24 @@ int main(int argc, char** argv) {
             continue;
         }
         uint32_t here[3] = {}, hereTaken[3] = {};
+        // the library's visible functions, linked into every function compiled from it as a pipeline links them
+        // (MTLLinkedFunctions: VFX's fragment functions call make_lighting_resources and applySystemTreatments so, and
+        // were refused here for a link the device makes): the front end takes the ones a module declares
+        // (every library named, not this one alone: WeatherUI's custom shaders link VFX's functions, as their pipelines do)
+        std::vector<LinkedFunction> visible = gLinked;
+        for (const std::string& other : files) {
+            std::ifstream oin(other, std::ios::binary);
+            std::vector<uint8_t> odata((std::istreambuf_iterator<char>(oin)), std::istreambuf_iterator<char>());
+            MetalLibrary olib;
+            if (odata.empty() || !olib.parse(odata.data(), odata.size())) continue;
+            for (const MetalFunction& v : olib.functions()) {
+                const uint8_t* vbc = nullptr;
+                uint64_t vlen = 0;
+                if (v.type == MetalFunction::kVisible && olib.bitcode(v, &vbc, &vlen))
+                    visible.push_back(LinkedFunction{v.name, std::vector<uint8_t>(vbc, vbc + vlen)});
+            }
+        }
+        LinkedScope libraryScope(visible);
         for (const MetalFunction& f : lib.functions()) {
             int t = f.type == MetalFunction::kVertex ? 0 : f.type == MetalFunction::kFragment ? 1 : f.type == MetalFunction::kKernel ? 2 : -1;
             if (t < 0) continue;
@@ -301,6 +333,11 @@ int main(int argc, char** argv) {
                     std::printf("sweep: %s: %llu bytes of bitcode, fnv %08x\n", f.name.c_str(), (unsigned long long)len, h);
                 }
                 // (one function by name is compiled in this process, so that Mesa's own debug output reaches the terminal)
+                if (reflect && !only.empty()) {
+                    std::string text, rwhy;
+                    if (functionReflection(bc, len, &text, &rwhy)) std::printf("sweep: %s reflection:\n%s", f.name.c_str(), text.c_str());
+                    else std::printf("sweep: %s reflection: %s\n", f.name.c_str(), rwhy.c_str());
+                }
                 if (!only.empty() && t != 2) {
                     // the stage's tables as a draw reads them: what samples what, and through which sampler
                     const auto t0 = std::chrono::steady_clock::now();
@@ -317,9 +354,23 @@ int main(int argc, char** argv) {
                             std::printf(" [tex %u samp %u]", st->stage.prefetch[i].texId, st->stage.prefetch[i].sampId);
                         for (const auto& [index, smp] : st->inlineSamplers) std::printf(" inline sampler at %u", index);
                         std::printf("\n");
+                        // (SWEEP_LISTING=1: ir3's disassembly of it, with its statistics -- registers, nops, syncs)
+                        if (getenv("SWEEP_LISTING") != nullptr) std::fputs(st->listing.c_str(), stdout);
+                        // a vertex stage's position register, as the link takes it (link.cpp: none is "writes no position")
+                        if (t == 0) {
+                            std::printf("sweep: %s: position regid %#x, %u outputs\n", f.name.c_str(), unsigned(st->stage.positionRegid),
+                                        unsigned(st->stage.numOutputs));
+                        }
                     }
                 } else {
-                    ok = !only.empty() ? compileAir(bc, len, &why, gConstants) != nullptr : compileApart(t == 2, bc, len, &why);
+                    if (!only.empty()) {
+                        KernelStageInput guess;
+                        const bool guessed = guessStageInput(bc, len, 30, &guess);
+                        StageInScope stageIn(guessed ? &guess : nullptr);
+                        ok = compileAir(bc, len, &why, gConstants) != nullptr;
+                    } else {
+                        ok = compileApart(t == 2, bc, len, &why);
+                    }
                 }
             }
             seen[t]++;
