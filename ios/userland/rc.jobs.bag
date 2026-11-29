@@ -1,0 +1,37 @@
+# iOS 27 (RC_JOBS=ios/userland/rc.jobs.bag root26-ios.sh, with STOREFRONT=1 and wifi=1): what this
+# phone can reach, measured BEFORE the store is opened, so that the store's own silence can be read
+# against it. libhakios-store says the store's reachability gate by itself: it prints the NWPath
+# status once in every run, switch or no switch.
+#
+# Why these, and in this order. The store never asks for its bag or for amp-api because it is stuck
+# in ASKBootstrapV2.start(), waiting on a prerequisite whose await is never resumed, and the suspect
+# is a prerequisite waiting for the network path: AppStoreKit.NWPathNetworkInquiry.isLikelyReachable
+# is (status & ~2) == 1, true only for satisfied(1) and satisfiable(3). So: the path as
+# Network.framework sees it, what configd actually published (a missing State:/Network/Global/IPv4
+# is the usual reason a path stays unsatisfied), the legacy answer applications ask first, and then
+# the two transfers that decide the rest.
+#   bag.itunes.apple.com is a plain unauthenticated GET on 17.x -- 56 KB, fetched by this phone in
+#   half a second once before, and it hands back a storefront in its headers.
+#   amp-api.apps.apple.com is served only by Fastly, which this device cannot reach: it can only
+#   arrive through the redirect in in_pcbconnect plus snipipe.py on the computer. A 401 from it is a
+#   SUCCESS here -- it means the tunnel carried real TLS to Apple's own server and got an answer.
+#   (No "&" in these URLs on purpose: these lines go through a shell, which would background them.)
+#
+# Nothing here needs the network up at a particular second: the phone unlocks itself and opens the
+# store itself, and the log is read afterwards -- the router throws this phone off Wi-Fi every five
+# to eight minutes, and three earlier runs were lost to driving this from the computer instead.
+/redwood/bin/net_test wifi
+/redwood/bin/dropbear -F -E -s -p 22 -r /redwood/etc/ssh/dropbear_ed25519_host_key -D /redwood/etc/ssh &
+/redwood/bin/net_test announce en0 5 &
+/redwood/bin/net_test show
+/redwood/bin/net_test nwpath 8
+/redwood/bin/net_test store
+/redwood/bin/net_test reach bag.itunes.apple.com
+/redwood/bin/net_test fetch https://bag.itunes.apple.com/bag.xml
+/redwood/bin/net_test fetch https://amp-api.apps.apple.com/v1/catalog/us/genres
+/redwood/bin/rwtouch wait 100 swipe 0.5 0.985 0.5 0.3 200
+/redwood/bin/rwtouch wait 5 tap 0.32 0.582
+/redwood/bin/rwtouch wait 3 tap 0.32 0.582
+/var/jb/usr/bin/uiopen --bundleid com.apple.AppStore
+/redwood/bin/rwtouch wait 25 tap 0.32 0.582
+/bin/ps -A

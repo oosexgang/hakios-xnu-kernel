@@ -122,13 +122,19 @@
 #include <mach/mach.h>
 #include <mach/thread_act.h>
 #include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 #include <dlfcn.h>
 #include <objc/message.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <errno.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
+#include <dispatch/dispatch.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <Block.h>
 #include <objc/runtime.h>
 #include <pthread.h>
 #include <signal.h>
@@ -172,6 +178,7 @@ static size_t replacement_count(void);
 static void image_added(const struct mach_header *header, intptr_t image_slide);
 static void make_account_types(void);
 static const char *knob(const char *name);     /* a switch from /var/hakios-store.conf; see knob() */
+static bool noisy(const char *name);            /* a report asked for by name (the log is small); see noisy() */
 static const char *who_i_am(void);              /* this process name; defined below */
 static void dump_tracked_promises(void);        /* defined with the bootstrap hooks */
 static void force_resolve_prereqs(void);        /* defined with the bootstrap hooks */
@@ -245,26 +252,66 @@ static unsigned serial;
  */
 static const char *who = "store";
 
-/* Best-effort copy of a log line to the host line sink (192.168.9.80:8100), eviction-proof. */
+/*
+ * The computer the store's helpers live on: sapd (:8099), the line sink (:8100), itsproxy (:8101), snipipe
+ * (:8443). It moves with the network the phone is on, so it is a switch (HAKIOS_HOST in
+ * /var/hakios-store.conf, STORE_CONF) and not a constant: with the old address compiled in, every one of
+ * those was aimed at a machine that was no longer there.
+ */
+static const char *
+host_ip(void)
+{
+	const char *h = knob("HAKIOS_HOST");
+
+	return h != NULL && *h != '\0' ? h : "192.168.9.80";
+}
+
+/*
+ * Best-effort copy of a log line to the host line sink (HAKIOS_HOST:8100), eviction-proof. NEVER BLOCKS:
+ * say() calls this from whatever thread logs -- the store's main thread during its bootstrap among them --
+ * and the old blocking connect() waited out the kernel's connect timeout (tens of seconds) for every line
+ * whenever the sink was unreachable; one run left 155 of them stuck in SYN_SENT. Now the connect is
+ * non-blocking with a 150 ms bound, and after a failure the sink is left alone for 30 s.
+ */
 static void
 sink_send(const char *buf, int n)
 {
-	int s = socket(AF_INET, SOCK_STREAM, 0);
+	static time_t dead_until;
+	const char *off = knob("HAKIOS_SINK");
 	struct sockaddr_in addr;
-	struct timeval tv = { .tv_sec = 0, .tv_usec = 300000 };
+	struct pollfd p;
+	int s, err = 0;
+	socklen_t len = sizeof(err);
+	time_t now = time(NULL);
 
-	if (s < 0 || n <= 0) {
-		if (s >= 0) { close(s); }
+	if (n <= 0 || (off != NULL && *off == '0') || now < dead_until) {
 		return;
 	}
-	setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	s = socket(AF_INET, SOCK_STREAM, 0);
+	if (s < 0) {
+		return;
+	}
+	fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
 	memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;
 	addr.sin_port = htons(8100);
-	addr.sin_addr.s_addr = inet_addr("192.168.1.18");
-	if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
-		write(s, buf, (size_t)n);
+	addr.sin_addr.s_addr = inet_addr(host_ip());
+	if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+		if (errno != EINPROGRESS) {
+			dead_until = now + 30;
+			close(s);
+			return;
+		}
+		p.fd = s;
+		p.events = POLLOUT;
+		p.revents = 0;
+		if (poll(&p, 1, 150) != 1 || getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err != 0) {
+			dead_until = now + 30;
+			close(s);
+			return;
+		}
 	}
+	(void)write(s, buf, (size_t)n);
 	close(s);
 }
 
@@ -338,7 +385,9 @@ step_in(int which)
 	unsigned n = __sync_add_and_fetch(&serial, 1);
 
 	entered[which]++;
-	say("hakios: store: -> #%u %s\n", n, counted[which]);
+	if (noisy("HAKIOS_TRACE_STEPS")) {
+		say("hakios: store: -> #%u %s\n", n, counted[which]);
+	}
 	return n;
 }
 
@@ -346,7 +395,9 @@ static void
 step_out(int which, unsigned n, bool got_something)
 {
 	returned[which]++;
-	say("hakios: store: <- #%u %s%s\n", n, counted[which], got_something ? "" : " (nil)");
+	if (noisy("HAKIOS_TRACE_STEPS")) {
+		say("hakios: store: <- #%u %s%s\n", n, counted[which], got_something ? "" : " (nil)");
+	}
 }
 
 /*
@@ -354,6 +405,26 @@ step_out(int which, unsigned n, bool got_something)
  * "Failed to send exception EXC_CORPSE_NOTIFY" and nothing else, so a fault in here would be a
  * silent exit. This turns one into an address, unslid, which "ipsw dyld a2s" turns into a name.
  */
+/*
+ * A FRAME POINTER THAT IS NOT ONE. The walkers below read [fp] and [fp + 8], and a frame pointer that
+ * is merely non-zero and eight-aligned is not necessarily memory: a stale or register-garbage value
+ * (0x7c00000000000200, measured) passes both tests and the read is a crash -- which is how the App
+ * Store died inside a report. A real stack frame of this process is an address in the stack's range
+ * and the next frame is a little way up from this one, so both are required before the dereference.
+ */
+static bool
+frame_ok(uintptr_t fp, uintptr_t previous)
+{
+	if (fp == 0 || (fp & 7) != 0 || fp < 0x100000000UL || fp > 0x7fffffffffffUL) {
+		return false;
+	}
+	/* up the stack, and not a leap: frames of one thread are within a few pages of each other */
+	if (previous != 0 && (fp <= previous || fp - previous > 0x40000UL)) {
+		return false;
+	}
+	return true;
+}
+
 /*
  * Up the frame pointers: on arm64 each frame holds the previous one at [fp] and its return address
  * at [fp + 8]. Unslid, so that "ipsw dyld a2s" turns each into a name.
@@ -364,14 +435,83 @@ frames_from(uintptr_t fp, char *text, size_t size)
 	size_t used = 0;
 
 	text[0] = 0;
-	for (unsigned i = 0; i < 10 && fp != 0 && (fp & 7) == 0 && used + 20 < size; i++) {
+	for (unsigned i = 0; i < 10 && frame_ok(fp, 0) && used + 20 < size; i++) {
 		uintptr_t next = ((uintptr_t *)fp)[0], ret = ((uintptr_t *)fp)[1];
 
 		if (ret == 0) {
 			break;
 		}
 		used += (size_t)snprintf(text + used, size - used, " %#lx", ret - slide);
-		fp = next > fp ? next : 0;      /* the chain only ever goes up the stack */
+		fp = frame_ok(next, fp) ? next : 0;     /* the chain only ever goes up the stack */
+	}
+}
+
+/*
+ * Which loaded image a RUNTIME (slid) address is in, and its offset there. frames_from subtracts the
+ * CACHE slide from everything, which is right for cache frames and gibberish for our own injected libs
+ * (they land at 0xe1.../0xe2...). This names the image and the base-relative offset instead, so a crash
+ * in one of our dylibs maps straight to a function (nm on the same build). Walks __TEXT of each image.
+ */
+static const char *
+image_at(uintptr_t slid, uintptr_t *offset_out)
+{
+	for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+		const struct mach_header *h = _dyld_get_image_header(i);
+		const char *name = _dyld_get_image_name(i);
+		const struct load_command *lc;
+		uintptr_t p;
+
+		if (h == NULL || h->magic != MH_MAGIC_64) {
+			continue;
+		}
+		p = (uintptr_t)h + sizeof(struct mach_header_64);
+		for (uint32_t c = 0; c < h->ncmds; c++) {
+			lc = (const struct load_command *)p;
+			if (lc->cmd == LC_SEGMENT_64) {
+				const struct segment_command_64 *seg = (const void *)lc;
+
+				if (strcmp(seg->segname, "__TEXT") == 0) {
+					uintptr_t base = (uintptr_t)h;        /* mach header sits at the slid __TEXT base */
+
+					if (slid >= base && slid < base + seg->vmsize) {
+						const char *slash = name != NULL ? strrchr(name, '/') : NULL;
+
+						if (offset_out != NULL) {
+							*offset_out = slid - base;
+						}
+						return slash != NULL ? slash + 1 : (name != NULL ? name : "?");
+					}
+				}
+			}
+			p += lc->cmdsize;
+		}
+	}
+	if (offset_out != NULL) {
+		*offset_out = 0;
+	}
+	return NULL;
+}
+
+/* up the frame pointers, each annotated with its image+offset (the thing frames_from cannot give) */
+static void
+frames_annotated(uintptr_t fp, char *text, size_t size)
+{
+	size_t used = 0;
+
+	text[0] = 0;
+	for (unsigned i = 0; i < 12 && frame_ok(fp, 0) && used + 48 < size; i++) {
+		uintptr_t next = ((uintptr_t *)fp)[0], ret = ((uintptr_t *)fp)[1], off = 0;
+		const char *img = ret != 0 ? image_at(ret, &off) : NULL;
+
+		if (ret == 0) {
+			break;
+		}
+		if (img != NULL) {
+			used += (size_t)snprintf(text + used, size - used, " %s+%#lx", img, off);
+		} else {
+			used += (size_t)snprintf(text + used, size - used, " %#lx", ret - slide);
+		}
+		fp = frame_ok(next, fp) ? next : 0;
 	}
 }
 
@@ -613,28 +753,121 @@ new_brotli(id self, SEL cmd, void *a, void *b, void *c, void *d)
  * for the content that is never asked for, and it costs a run rather than a read.
  */
 /*
- * Route the App Store media-account auth (auth.itunes.apple.com) through a host proxy: rewrite the URL
- * here, before the task is made, so the device talks plain HTTP to the host and the host does the real
- * HTTPS to Apple -- we then read every request/response body on the host and pace the calls to avoid
- * HTTP 429. Only auth.itunes is touched. Returns the (possibly rewritten) request.
+ * Hosts routed through the host proxy (itsproxy.py on 192.168.1.18:8101): the device talks plain HTTP to
+ * the host and the host does the real HTTPS to Apple. Two reasons a host goes here:
+ *   - auth.itunes.apple.com: media-account auth, so the host can read/pace the GrandSlam calls.
+ *   - amp-api* and is*-ssl.mzstatic.com: the Today-feed catalog API and its image CDN.
+ *
+ * OFF BY DEFAULT SINCE 18.11, AND WHY. The reason written here for proxying amp-api -- "Fastly edges
+ * the DEVICE cannot reach, SYN goes out and nothing comes back" -- was not true. It was measured on a
+ * phone that had NO NETWORK AT ALL: the kernel had been rebuilt without HAKIOS_DEVICES (1 board
+ * instead of 3), so the board carried no Wi-Fi driver, en0 never existed, and every connection failed
+ * the same way whatever its destination. With the board back, this phone fetched
+ * https://amp-api.apps.apple.com/v1/catalog/us/genres itself: status 401 in 5.1 s, x-cdn: fsly,
+ * x-served-by: cache-fra -- a real answer from Fastly, direct, with no proxy and no redirect in the
+ * kernel (which never fired once: Network.framework does not go through in_pcbconnect).
+ *
+ * So the rewrite now does the damage it was written to undo: it sends the Today feed to
+ * 192.168.1.18:8101, and when itsproxy.py is not running there the store's own tasks come back
+ * "COMPLETED status 0, 0 bytes" and Today is empty -- the very symptom the proxy was meant to cure.
+ * HAKIOS_PROXY_HOSTS=1 puts it back, for a network where these hosts really are out of reach.
  */
+static int
+host_should_be_proxied(const char *u)
+{
+	const char *on = knob("HAKIOS_PROXY_HOSTS");
+
+	if (on == NULL || *on == '0') {
+		return 0;
+	}
+	return strstr(u, "https://auth.itunes.apple.com") == u
+	    || strstr(u, "https://amp-api") == u            /* amp-api[-edge|-search-edge].apps.apple.com */
+	    || strstr(u, "https://is1-ssl.mzstatic.com") == u
+	    || strstr(u, "https://is2-ssl.mzstatic.com") == u
+	    || strstr(u, "https://is3-ssl.mzstatic.com") == u
+	    || strstr(u, "https://is4-ssl.mzstatic.com") == u
+	    || strstr(u, "https://is5-ssl.mzstatic.com") == u;
+}
+
+/*
+ * The catalog hosts, whether or not the proxy is on. amp-api / mzstatic are the Today feed and its
+ * image CDN; these are the requests that must not go out over HTTP/3.
+ */
+static int
+host_is_catalog(const char *u)
+{
+	return strstr(u, "https://amp-api") == u
+	    || strstr(u, "https://is1-ssl.mzstatic.com") == u
+	    || strstr(u, "https://is2-ssl.mzstatic.com") == u
+	    || strstr(u, "https://is3-ssl.mzstatic.com") == u
+	    || strstr(u, "https://is4-ssl.mzstatic.com") == u
+	    || strstr(u, "https://is5-ssl.mzstatic.com") == u;
+}
+
+/*
+ * WHY HTTP/3 MUST BE TURNED OFF. amp-api is served by Fastly, which advertises HTTP/3, and AMS's
+ * session takes it: the catalog request then leaves as QUIC over UDP/443. This phone's network path
+ * does not carry that -- the task comes back "status 0, 0 bytes" with nothing ever sent over TCP, and
+ * Today stays empty. The same request forced to HTTP/1.1/2 reaches amp-api over TCP: net_test proved
+ * the DEVICE itself gets a real answer (401 without a token, so 200 with one) straight from Fastly.
+ * -[NSMutableURLRequest setAssumesHTTP3Capable:NO] drops the h3 hint; the request then uses TCP, which
+ * works direct (no proxy) or through itsproxy (HAKIOS_PROXY_HOSTS=1) for a network that cannot reach
+ * Fastly at all. This is why the proxy is not needed for the feed on a normal network: h3 was the wall.
+ */
+static void
+disable_http3(id mutable_request)
+{
+	SEL sel = sel_registerName("setAssumesHTTP3Capable:");
+
+	if (mutable_request != NULL &&
+	    ((bool (*)(id, SEL, SEL))objc_msgSend)(mutable_request, sel_registerName("respondsToSelector:"), sel)) {
+		((void (*)(id, SEL, bool))objc_msgSend)(mutable_request, sel, false);
+	}
+}
+
+/*
+ * THE APPSSO WALL. CFNetwork runs an AppSSO (single sign-on) authorization pass over requests to Apple
+ * domains before they leave. On this port it fails -- jetpackassetd logs
+ * "com.apple.AppSSO.AuthorizationError code -1000" four times and then never prepares a request at all
+ * (-[AMSURLSession _prepareRequest:...] NEVER ENTERED, zero tasks), so the jetpack packs that draw the
+ * Today feed are never fetched and the page stays empty. CFNetwork exposes the opt-out as
+ * -[NSMutableURLRequest set_preventsAppSSO:]; setting it makes the request skip the SSO pass entirely.
+ * HAKIOS_NO_APPSSO=1 applies it to every request in the hooked processes.
+ */
+static void
+prevent_appsso(id mutable_request)
+{
+	SEL sel = sel_registerName("set_preventsAppSSO:");
+
+	if (mutable_request != NULL &&
+	    ((bool (*)(id, SEL, SEL))objc_msgSend)(mutable_request, sel_registerName("respondsToSelector:"), sel)) {
+		static bool said;
+
+		((void (*)(id, SEL, bool))objc_msgSend)(mutable_request, sel, true);
+		if (!said) {
+			said = true;
+			say("hakios: store: AppSSO prevented on requests (set_preventsAppSSO:YES)\n");
+		}
+	}
+}
+
 static void *
 rewrite_to_proxy(void *request_)
 {
 	id request = (id)request_;
 	id url = request != NULL ? ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("URL")) : NULL;
 	id s = url != NULL ? ((id (*)(id, SEL))objc_msgSend)(url, sel_registerName("absoluteString")) : NULL;
-	char u[400] = "";
+	char u[1024] = "";
 
 	if (s != NULL) {
 		((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(
 		    s, sel_registerName("getCString:maxLength:encoding:"), u, (long)sizeof(u), 4);
 	}
-	if (strstr(u, "https://auth.itunes.apple.com") == u) {
-		char nu[460];
+	if (host_should_be_proxied(u)) {
+		char nu[1100];
 		id ns, newurl, mreq;
 
-		snprintf(nu, sizeof(nu), "http://192.168.1.18:8101/_/%s", u + 8 /* strlen("https://") */);
+		snprintf(nu, sizeof(nu), "http://%s:8101/_/%s", host_ip(), u + 8 /* strlen("https://") */);
 		ns = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
 		    sel_registerName("stringWithUTF8String:"), nu);
 		newurl = ((id (*)(id, SEL, id))objc_msgSend)((id)objc_getClass("NSURL"),
@@ -883,6 +1116,670 @@ new_addCookiesBlocking(id self, SEL cmd, void *account, void *client, void *bag,
  * std::type_info (the Itanium ABI puts __type_name there), so every C++ exception thrown anywhere
  * in the process says what it was.
  */
+/*
+ * A WINDOW INTO app.js (HAKIOS_JS_PROBE=1). The jetpack is a JS app and the Today feed is fetched by
+ * the JS, which never happens. The JS/Swift layer cannot be hooked here (MSHookFunction crash-loops the
+ * shared cache on arm64e), but JSContext is JavaScriptCore -- an ObjC class -- so method_setImplementation
+ * on -[JSContext initWithVirtualMachine:] is safe, and once we hold the context we can run OUR OWN
+ * diagnostic JavaScript in it and read the result as a plain NSString (no Swift, no re-entrant description
+ * of a thrown exception -- toString gives a string we log directly). This is the "reading environment":
+ * a REPL into the store's JS app to see how far app.js gets and why it does not request amp-api-edge.
+ */
+static id g_jsctx;                      /* the JetEngine JSContext app.js runs in */
+static id (*old_jsctx_init)(id, SEL, id);
+static id
+new_jsctx_init(id self, SEL cmd, id vm)
+{
+	id r = old_jsctx_init(self, cmd, vm);
+
+	if (r != NULL) {
+		g_jsctx = r;
+	}
+	return r;
+}
+
+/*
+ * app.js's context is created before our init hook installs, so also capture it from a method the live
+ * context answers constantly: -[JSContext objectForKeyedSubscript:] fires whenever native reads a JS
+ * global. Passive (store the pointer, call through) -- catches the real running context even when the
+ * init hook missed it.
+ */
+static id (*old_jsctx_subscript)(id, SEL, id);
+static id
+new_jsctx_subscript(id self, SEL cmd, id key)
+{
+	g_jsctx = self;
+	return old_jsctx_subscript(self, cmd, key);
+}
+
+static void
+probe_js(const char *label, const char *script)
+{
+	id ctx = g_jsctx;
+	char buf[1400];
+	id s, val, str;
+
+	if (ctx == NULL || objc_getClass("JSContext") == Nil) {
+		return;
+	}
+	s = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
+	    sel_registerName("stringWithUTF8String:"), script);
+	if (s == NULL) {
+		return;
+	}
+	val = ((id (*)(id, SEL, id))objc_msgSend)(ctx, sel_registerName("evaluateScript:"), s);
+	str = val != NULL ? ((id (*)(id, SEL))objc_msgSend)(val, sel_registerName("toString")) : NULL;
+	say("hakios: store: JS[%s] = %s\n", label, str != NULL ? text_of(str, buf, sizeof(buf)) : "(nil)");
+}
+
+static void
+probe_js_app(void)
+{
+	const char *on = knob("HAKIOS_JS_PROBE");
+
+	if (on == NULL || *on == '0' || g_jsctx == NULL) {
+		return;
+	}
+	/* what the JS environment exposes, and whether app.js's own top-level object graph is there */
+	probe_js("globals", "(function(){try{return Object.getOwnPropertyNames(globalThis).slice(0,80).join(',');}catch(e){return 'ERR:'+e;}})()");
+	probe_js("jet", "(function(){try{var k=[];for(var p in globalThis){if(/jet|app|store|page|today|feed|engine|nav|tab/i.test(p))k.push(p);}return k.slice(0,40).join(',');}catch(e){return 'ERR:'+e;}})()");
+}
+
+/*
+ * WHAT IS INSIDE THE JETPACK: is the Today content side-packed (a render problem) or is it only the UI
+ * shell and the content must be fetched (a fetch problem)? JPReader parses the package into data
+ * segments and file entries. -[JPFileEntry pathname] is a plain ObjC getter -- hooking it to say each
+ * pathname is passive and cannot crash the parse. If the pack carries files that are the Today feed
+ * (a page document, editorial JSON), their pathnames show it is side-packed; if only templates/assets,
+ * the content is separate. One line per distinct pathname, capped. HAKIOS always on (cheap).
+ */
+static id (*old_fileentry_pathname)(id, SEL);
+static id
+new_fileentry_pathname(id self, SEL cmd)
+{
+	id p = old_fileentry_pathname(self, cmd);
+	static int shown;
+	char buf[300];
+
+	if (p != NULL && shown < 80) {
+		shown++;
+		say("hakios: store: JETPACK file: %s\n", text_of(p, buf, sizeof(buf)));
+	}
+	return p;
+}
+
+/*
+ * WHAT THE STORE'S JS APP SAYS. The Today page is drawn by a JavaScript app that jetpackassetd fetches as
+ * ios-appstore.jetpack (apps.mzstatic.com, 725 KB; its payload is encrypted, entropy 7.95 bits/byte, so it
+ * cannot be read on the host). The clear text exists once: when JetEngine hands it to JavaScriptCore. These
+ * passive hooks on JSC's ObjC entry points write every source of 1 KB or more to the store's own tmp
+ * directory as hakios_js_N.js and say its length and URL (HAKIOS_JS_DUMP=1, AppStore only), so the Today
+ * page's own conditions for fetching its feed can be read off the code. The memory-mapped variant only
+ * says the file it maps: that file is the clear text already. If none of them fires, JetEngine is on the
+ * C API (JSEvaluateScript) instead.
+ */
+extern void *NSTemporaryDirectory(void);
+
+static void
+dump_js(id source, id url, const char *via)
+{
+	static int n;
+	const char *on = knob("HAKIOS_JS_DUMP");
+	const char *me = who_i_am();
+	char ubuf[400], dbuf[400], path[600];
+	long len;
+	id dir, pathns;
+	bool wrote;
+
+	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0 || source == NULL || n >= 60) {
+		return;
+	}
+	if (!((bool (*)(id, SEL, Class))objc_msgSend)(source, sel_registerName("isKindOfClass:"),
+	    objc_getClass("NSString"))) {
+		return;
+	}
+	n++;
+	len = ((long (*)(id, SEL))objc_msgSend)(source, sel_registerName("length"));
+	text_of(url, ubuf, sizeof(ubuf));
+	if (len < 1024) {
+		say("hakios: store: JS SOURCE #%d via %s: %ld chars (small, not saved) url=%s\n", n, via, len,
+		    url != NULL ? ubuf : "(none)");
+		return;
+	}
+	dir = (id)NSTemporaryDirectory();
+	text_of(dir, dbuf, sizeof(dbuf));
+	snprintf(path, sizeof(path), "%s/hakios_js_%d.js", dbuf, n);
+	pathns = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
+	    sel_registerName("stringWithUTF8String:"), path);
+	wrote = pathns != NULL && ((bool (*)(id, SEL, id, bool, unsigned long, id *))objc_msgSend)(source,
+	    sel_registerName("writeToFile:atomically:encoding:error:"), pathns, false, 4 /* UTF-8 */, NULL);
+	say("hakios: store: JS SOURCE #%d via %s: %ld chars url=%s -> %s%s\n", n, via, len,
+	    url != NULL ? ubuf : "(none)", path, wrote ? "" : " (NOT WRITTEN)");
+}
+
+static id (*old_js_eval)(id, SEL, id);
+static id
+new_js_eval(id self, SEL cmd, id script)
+{
+	dump_js(script, NULL, "evaluateScript:");
+	return old_js_eval(self, cmd, script);
+}
+
+static id (*old_js_eval_url)(id, SEL, id, id);
+static id
+new_js_eval_url(id self, SEL cmd, id script, id url)
+{
+	dump_js(script, url, "evaluateScript:withSourceURL:");
+	return old_js_eval_url(self, cmd, script, url);
+}
+
+static id (*old_jsscript_source)(id, SEL, long, id, id, id, id, id *);
+static id
+new_jsscript_source(id cls, SEL cmd, long type, id source, id url, id cache, id vm, id *error)
+{
+	dump_js(source, url, "+[JSScript scriptOfType:withSource:]");
+	return old_jsscript_source(cls, cmd, type, source, url, cache, vm, error);
+}
+
+static id (*old_jsscript_mapped)(id, SEL, long, id, id, id, id, id *);
+static id
+new_jsscript_mapped(id cls, SEL cmd, long type, id file, id url, id cache, id vm, id *error)
+{
+	char fbuf[400], ubuf[400], swap[600];
+	static int shown;
+	const char *on = knob("HAKIOS_JS_SWAP");
+	const char *fp, *cut;
+
+	text_of(file, fbuf, sizeof(fbuf));
+	if (shown < 40) {
+		shown++;
+		say("hakios: store: JS FILE mapped (type %ld): %s url=%s\n", type, fbuf, text_of(url, ubuf, sizeof(ubuf)));
+	}
+	/*
+	 * JetEngine unpacks the jetpack afresh on every launch into Library/Caches/JetPackResourceBundles/<new
+	 * uuids>/app.js, so a file changed there is gone by the next launch. An instrumented copy left at
+	 * <the store's container>/Library/Caches/hakios-app.js is mapped instead (HAKIOS_JS_SWAP=1), with no
+	 * bytecode cache, which was made from the original source and would not match.
+	 */
+	fp = strncmp(fbuf, "file://", 7) == 0 ? fbuf + 7 : fbuf;
+	cut = strstr(fp, "/Library/Caches/");
+	if (on != NULL && *on != '0' && cut != NULL) {
+		snprintf(swap, sizeof(swap), "%.*s/Library/Caches/hakios-app.js", (int)(cut - fp), fp);
+		if (access(swap, R_OK) == 0) {
+			id ps = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
+			    sel_registerName("stringWithUTF8String:"), swap);
+			id nu = ps != NULL ? ((id (*)(id, SEL, id))objc_msgSend)((id)objc_getClass("NSURL"),
+			    sel_registerName("fileURLWithPath:"), ps) : NULL;
+
+			if (nu != NULL) {
+				say("hakios: store: JS SWAP app.js -> %s\n", swap);
+				return old_jsscript_mapped(cls, cmd, type, nu, url, NULL, vm, error);
+			}
+		}
+	}
+	return old_jsscript_mapped(cls, cmd, type, file, url, cache, vm, error);
+}
+
+/*
+ * THE JETPACK IS A JAVASCRIPT APP (app.js, index.js, localization/*.json), not Today content -- so the
+ * feed is fetched BY the JS, and the empty Today means app.js never reaches its fetch. If app.js throws
+ * during init, JavaScriptCore stores it in the context's `exception`. -[JSContext exception] is a plain
+ * ObjC getter; hooking it to say any non-nil exception (capped) is passive and safe, and names a JS
+ * error if there is one. A hang with no throw leaves it nil -- then the gate is the offline watchdog
+ * (JSFreshnessWatchdog.isOfflineBag), not an error.
+ */
+static id (*old_jsctx_exception)(id, SEL);
+static id
+new_jsctx_exception(id self, SEL cmd)
+{
+	id exc = old_jsctx_exception(self, cmd);
+	static int shown;
+	char buf[400];
+
+	if (exc != NULL && shown < 40) {
+		shown++;
+		say("hakios: store: JS EXCEPTION: %s\n", text_of(exc, buf, sizeof(buf)));
+	}
+	return exc;
+}
+
+static void marks_line(const char *line);
+
+/* the storefront apiToken, as the answer from the token service gives it (see keep_api_token) */
+static char api_token[1200];
+
+/* an AMSMediaToken holding whatever token is in hand AT THIS MOMENT (the apiToken, if it has arrived) */
+static id
+a_media_token(void)
+{
+	Class tokCls = objc_getClass("AMSMediaToken");
+	Class dateCls = objc_getClass("NSDate");
+	Class strCls = objc_getClass("NSString");
+	id str, date, alloc;
+
+	if (tokCls == Nil || dateCls == Nil || strCls == Nil) {
+		return nil;
+	}
+	str = ((id (*)(id, SEL, const char *))objc_msgSend)((id)strCls, sel_registerName("stringWithUTF8String:"),
+	    api_token[0] != 0 ? api_token : "hakios-media-token");
+	date = ((id (*)(id, SEL, double))objc_msgSend)((id)dateCls, sel_registerName("dateWithTimeIntervalSinceNow:"),
+	    36000.0);
+	alloc = ((id (*)(id, SEL))objc_msgSend)((id)tokCls, sel_registerName("alloc"));
+	return alloc != nil ? ((id (*)(id, SEL, id, id, double, bool))objc_msgSend)(alloc,
+	    sel_registerName("initWithString:expirationDate:lifetime:valid:"), str, date, 36000.0, true) : nil;
+}
+
+/*
+ * THE TODAY FEED GATE: the media token (HAKIOS_FAKE_MEDIA_TOKEN=1). The Today editorial feed is built by
+ * AppStoreKit.HttpAction.start, which resolves a media token FIRST (via -[AMSMediaTokenService
+ * fetchMediaToken], the ObjC seam PersonalizedMediaTokenService bridges to) and only chains the
+ * AMSURLSession task creation after it succeeds. On this port there is no signed-in Apple ID (account
+ * token path -> noAccount) and no genuine SEP (PAT/BAA path fails), so fetchMediaToken rejects and the
+ * start promise rejects BEFORE any URLSession task exists -- the GET is NEVER built, which is exactly
+ * why amp-api sees only preconnects and Today stays empty. We answer a resolved promise holding a
+ * constructed AMSMediaToken so start() proceeds and the editorial GET is actually emitted; whether
+ * amp-api then serves editorial with it or rejects it is the next thing we learn. fetchMediaToken is an
+ * ObjC method, so method_setImplementation is safe (no MSHookFunction, no Swift).
+ */
+static id (*old_fetchMediaToken)(id, SEL);
+static id
+new_fetchMediaToken(id self, SEL cmd)
+{
+	const char *on = knob("HAKIOS_FAKE_MEDIA_TOKEN");
+	const char *me = who_i_am();
+	Class tokCls = objc_getClass("AMSMediaToken");
+	Class dateCls = objc_getClass("NSDate");
+	Class strCls = objc_getClass("NSString");
+	Class promiseCls = objc_getClass("AMSPromise");
+	id str, date, alloc, tok, promise;
+	static bool said;
+
+	/* ONLY in the AppStore app process -- the Today feed's HttpAction runs there. In appstored/
+	 * amsaccountsd a fake media token breaks the daemon's own token logic (SIGILL crash-loop, which
+	 * cascades to the app stalling because it can't reach appstored over XPC). */
+	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0 ||
+	    tokCls == Nil || dateCls == Nil || strCls == Nil || promiseCls == Nil) {
+		id real = old_fetchMediaToken(self, cmd);
+
+		/* what the genuine path answers, when it is allowed to run: result, or the error that stops it */
+		if (real != NULL && me != NULL && strcmp(me, "AppStore") == 0 &&
+		    ((bool (*)(id, SEL, SEL))objc_msgSend)(real, sel_registerName("respondsToSelector:"),
+		    sel_registerName("addFinishBlock:"))) {
+			((void (*)(id, SEL, id))objc_msgSend)(real, sel_registerName("addFinishBlock:"),
+			    (id)^(id result, id error) {
+				char eb[500] = "nil", line[800];
+
+				if (error != NULL) {
+					char db[120] = "", ib[200] = "";
+					id dom = ((id (*)(id, SEL))objc_msgSend)(error, sel_registerName("domain"));
+					long long code = ((long long (*)(id, SEL))objc_msgSend)(error,
+					    sel_registerName("code"));
+					id info = ((id (*)(id, SEL))objc_msgSend)(error,
+					    sel_registerName("userInfo"));
+
+					snprintf(eb, sizeof(eb), "%s/%lld %s",
+					    dom != NULL ? text_of(dom, db, sizeof(db)) : "?", code,
+					    info != NULL ? text_of(info, ib, sizeof(ib)) : "");
+				}
+				snprintf(line, sizeof(line), "net mediaToken result=%s error=%s\n",
+				    result != NULL ? object_getClassName(result) : "nil", eb);
+				marks_line(line);
+			});
+		}
+		return real;
+	}
+	/*
+	 * THE TOKEN THE SERVER ACCEPTS. amp-api answers 401 to a made-up token and 200 to the storefront
+	 * apiToken (measured, both) -- that token is the one kept by keep_api_token when the genuine path
+	 * fetches it, and the genuine path only runs because it is started here. So the token is BUILT WHEN
+	 * IT IS HANDED OVER, not before: a promise built three seconds in, when the apiToken had not yet
+	 * arrived, was the 401. The real promise is passed through if it ever resolves; otherwise the
+	 * apiToken is waited for, second by second, and only after sixty is a placeholder used -- which
+	 * at least keeps the app from waiting forever. Fifteen was too few: on a boot where the token came
+	 * later, the placeholder went out first, amp-api answered 401, and the Apps page said "Cannot
+	 * Connect" for good, the real token arriving seconds after it was no longer asked for.
+	 */
+	{
+		Class mutable = objc_getClass("AMSMutablePromise");
+		id ours = mutable != Nil ? ((id (*)(id, SEL))objc_msgSend)(((id (*)(Class, SEL))objc_msgSend)(
+		    mutable, sel_registerName("alloc")), sel_registerName("init")) : nil;
+		id real = ours != nil ? old_fetchMediaToken(self, cmd) : nil;
+
+		if (ours == nil || real == nil || !((bool (*)(id, SEL, SEL))objc_msgSend)(real,
+		    sel_registerName("respondsToSelector:"), sel_registerName("addFinishBlock:"))) {
+			return real != nil ? real : old_fetchMediaToken(self, cmd);
+		}
+		((void (*)(id, SEL, id))objc_msgSend)(real, sel_registerName("addFinishBlock:"),
+		    (id)^(id result, id error) {
+			if (((bool (*)(id, SEL))objc_msgSend)(ours, sel_registerName("isFinished"))) {
+				return;
+			}
+			if (result != NULL) {
+				say("hakios: store: fetchMediaToken -> the token Apple issued\n");
+				((void (*)(id, SEL, id))objc_msgSend)(ours, sel_registerName("finishWithResult:"),
+				    result);
+			} else {
+				id made = a_media_token();
+
+				say("hakios: store: the real media token was refused; the %s instead\n",
+				    api_token[0] != 0 ? "storefront apiToken" : "placeholder");
+				if (made != nil) {
+					((void (*)(id, SEL, id))objc_msgSend)(ours,
+					    sel_registerName("finishWithResult:"), made);
+				}
+			}
+		});
+		for (unsigned second = 1; second <= 60; second++) {
+			bool last = second == 60;
+
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (long long)second * NSEC_PER_SEC),
+			    dispatch_get_global_queue(0, 0), ^{
+				id made;
+
+				if (((bool (*)(id, SEL))objc_msgSend)(ours, sel_registerName("isFinished")) ||
+				    (api_token[0] == 0 && !last)) {
+					return;
+				}
+				made = a_media_token();
+				say("hakios: store: fetchMediaToken -> the %s, after %u s\n",
+				    api_token[0] != 0 ? "storefront apiToken" : "placeholder", second);
+				if (made != nil) {
+					((void (*)(id, SEL, id))objc_msgSend)(ours,
+					    sel_registerName("finishWithResult:"), made);
+				}
+			});
+		}
+		if (!said) {
+			said = true;
+			say("hakios: store: fetchMediaToken: the real token first, then the storefront apiToken\n");
+		}
+		return ours;
+	}
+}
+
+/*
+ * THE TODAY TAB URL. The Today page issues no amp-api GET because its tab carries no editorial pageUrl:
+ * the tabs come from -[AMSBag arrayForKey:<tabs-key>] / -[AMSBag objectForKey:] (real AMSBag, not the
+ * ISAMSBagShim my other hook watches), and if that returns nil the store uses fallbackTabs whose
+ * editorialPageUrls are empty -> pageUrl nil -> no request. HAKIOS_BAG_LOG=1 logs every AMSBag key read
+ * and whether it was nil, in AppStore, to find the exact tabs key and confirm the nil. ObjC, safe.
+ */
+static id (*old_amsbag_arrayForKey)(id, SEL, id);
+static id
+new_amsbag_arrayForKey(id self, SEL cmd, id key)
+{
+	id r = old_amsbag_arrayForKey(self, cmd, key);
+	const char *on = knob("HAKIOS_BAG_LOG");
+	char k[120] = "";
+	static int shown_a;
+
+	if (on != NULL && *on != '0' && key != NULL && who_i_am() != NULL && strcmp(who_i_am(), "AppStore") == 0) {
+		CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
+		if (shown_a < 120) {
+			shown_a++;
+			say("hakios: store: AMSBag arrayForKey \"%s\" -> %s\n", k, r != NULL ? "array" : "NIL");
+		}
+	}
+	return r;
+}
+
+static id (*old_amsbag_objectForKey)(id, SEL, id);
+static id
+new_amsbag_objectForKey(id self, SEL cmd, id key)
+{
+	id r = old_amsbag_objectForKey(self, cmd, key);
+	const char *on = knob("HAKIOS_BAG_LOG");
+	char k[120] = "";
+	static int shown_o;
+
+	if (on != NULL && *on != '0' && key != NULL && who_i_am() != NULL && strcmp(who_i_am(), "AppStore") == 0) {
+		CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
+		if (shown_o < 120 && (strstr(k, "tab") || strstr(k, "page") || strstr(k, "oday") ||
+		    strstr(k, "editorial") || strstr(k, "nav"))) {
+			shown_o++;
+			say("hakios: store: AMSBag objectForKey \"%s\" -> %s\n", k, r != NULL ? "value" : "NIL");
+		}
+	}
+	return r;
+}
+
+/* NSString from cstr */
+static id
+nsstr_(const char *s)
+{
+	return ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
+	    sel_registerName("stringWithUTF8String:"), s);
+}
+
+/* { default: slug, subscriber: slug, non-subscriber: slug } (EditorialPageKey rawValues) */
+static id
+editorial_dict_(const char *slug)
+{
+	id d = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSMutableDictionary"),
+	    sel_registerName("dictionary"));
+	id v = nsstr_(slug);
+
+	((void (*)(id, SEL, id, id))objc_msgSend)(d, sel_registerName("setObject:forKey:"), v, nsstr_("default"));
+	((void (*)(id, SEL, id, id))objc_msgSend)(d, sel_registerName("setObject:forKey:"), v, nsstr_("subscriber"));
+	((void (*)(id, SEL, id, id))objc_msgSend)(d, sel_registerName("setObject:forKey:"), v, nsstr_("non-subscriber"));
+	return d;
+}
+
+/*
+ * THE TODAY TAB URL. iOS 27 AppStoreKit.Tab.init(deserializing:) builds the Today page URL not from the
+ * tab's "url" but from per-entry "editorial-page-names"/"editorial-page-ids" (dicts keyed by
+ * default/subscriber/non-subscriber). The real AppStore bag's today entry lacks these keys, so
+ * Tab.editorialPageUrls[.default] is nil -> pageUrl nil -> "No URL was available" -> only bare-host
+ * preconnect, never the /v1/editorial GET. The whole bag is snapshotted then tree-decoded, which is why
+ * arrayForKey/objectForKey never fire for tabs; the tabs value is read via -[AMSBag dictionaryForKey:@"tabs"].
+ * Here we patch that dict in flight: add editorial-page-names/ids = {all keys: slug} to the today entry.
+ * Slug defaults to "today" (HAKIOS_TODAY_SLUG overrides). ObjC containers only, safe.
+ */
+static id (*old_amsbag_dictForKey)(id, SEL, id);
+static id
+new_amsbag_dictForKey(id self, SEL cmd, id key)
+{
+	id r = old_amsbag_dictForKey(self, cmd, key);
+	const char *me = who_i_am();
+	const char *on = knob("HAKIOS_TODAY_URL");
+	const char *slug;
+	char k[120] = "";
+	id md, std, mstd;
+	long n, i;
+	static bool said;
+
+	if (key == NULL || me == NULL || strcmp(me, "AppStore") != 0)
+		return r;
+	CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
+	if (knob("HAKIOS_BAG_LOG") != NULL && *knob("HAKIOS_BAG_LOG") != '0' &&
+	    (strstr(k, "tab") || strstr(k, "page")))
+		say("hakios: store: AMSBag dictionaryForKey \"%s\" -> %s\n", k, r != NULL ? "dict" : "NIL");
+	if (on == NULL || *on == '0' || r == NULL || strcmp(k, "tabs") != 0)
+		return r;
+
+	slug = knob("HAKIOS_TODAY_SLUG");
+	if (slug == NULL || *slug == '\0')
+		slug = "today";
+
+	md = ((id (*)(id, SEL))objc_msgSend)(r, sel_registerName("mutableCopy"));
+	((void (*)(id, SEL))objc_msgSend)(md, sel_registerName("autorelease"));
+	std = ((id (*)(id, SEL, id))objc_msgSend)(md, sel_registerName("objectForKey:"), nsstr_("standard"));
+	if (std == NULL)
+		return md;
+	mstd = ((id (*)(id, SEL))objc_msgSend)(std, sel_registerName("mutableCopy"));
+	((void (*)(id, SEL))objc_msgSend)(mstd, sel_registerName("autorelease"));
+	n = ((long (*)(id, SEL))objc_msgSend)(mstd, sel_registerName("count"));
+	for (i = 0; i < n; i++) {
+		id ent = ((id (*)(id, SEL, long))objc_msgSend)(mstd, sel_registerName("objectAtIndex:"), i);
+		id eid = ((id (*)(id, SEL, id))objc_msgSend)(ent, sel_registerName("objectForKey:"), nsstr_("id"));
+		char idb[40] = "";
+
+		if (eid != NULL)
+			CFStringGetCString((CFStringRef)eid, idb, sizeof(idb), kCFStringEncodingUTF8);
+		if (strcmp(idb, "today") != 0)
+			continue;
+		id ment = ((id (*)(id, SEL))objc_msgSend)(ent, sel_registerName("mutableCopy"));
+		((void (*)(id, SEL))objc_msgSend)(ment, sel_registerName("autorelease"));
+		((void (*)(id, SEL, id, id))objc_msgSend)(ment, sel_registerName("setObject:forKey:"),
+		    editorial_dict_(slug), nsstr_("editorial-page-names"));
+		((void (*)(id, SEL, id, id))objc_msgSend)(ment, sel_registerName("setObject:forKey:"),
+		    editorial_dict_(slug), nsstr_("editorial-page-ids"));
+		((void (*)(id, SEL, id, id))objc_msgSend)(ment, sel_registerName("setObject:forKey:"),
+		    nsstr_(slug), nsstr_("metrics-page-context"));
+		((void (*)(id, SEL, long, id))objc_msgSend)(mstd,
+		    sel_registerName("replaceObjectAtIndex:withObject:"), i, ment);
+		if (!said) {
+			said = true;
+			say("hakios: store: PATCHED Today tab editorial-page-names/ids slug=%s\n", slug);
+		}
+	}
+	((void (*)(id, SEL, id, id))objc_msgSend)(md, sel_registerName("setObject:forKey:"), mstd, nsstr_("standard"));
+	return md;
+}
+
+/*
+ * Patch the "tabs" bag value: add editorial-page-names/ids to the today entry so Tab.editorialPageUrls
+ * is non-nil -> pageUrl non-nil -> the Today page builds the amp-api /v1/editorial GET (which then goes
+ * out as a catalog dataTask: HTTP/3 off + sapd-signed, and amp-api answers 200). Returns a patched
+ * mutableCopy, or the original if it is not the {standard:[...]} tabs shape. ObjC containers only.
+ */
+static id
+patch_today_tabs(id r, const char *slug)
+{
+	id md, std, mstd;
+	long n, i;
+
+	if (r == NULL)
+		return r;
+	md = ((id (*)(id, SEL))objc_msgSend)(r, sel_registerName("mutableCopy"));
+	if (md == NULL)
+		return r;
+	((void (*)(id, SEL))objc_msgSend)(md, sel_registerName("autorelease"));
+	std = ((id (*)(id, SEL, id))objc_msgSend)(md, sel_registerName("objectForKey:"), nsstr_("standard"));
+	if (std == NULL)
+		return r;
+	mstd = ((id (*)(id, SEL))objc_msgSend)(std, sel_registerName("mutableCopy"));
+	if (mstd == NULL)
+		return r;
+	((void (*)(id, SEL))objc_msgSend)(mstd, sel_registerName("autorelease"));
+	n = ((long (*)(id, SEL))objc_msgSend)(mstd, sel_registerName("count"));
+	for (i = 0; i < n; i++) {
+		id ent = ((id (*)(id, SEL, long))objc_msgSend)(mstd, sel_registerName("objectAtIndex:"), i);
+		id eid = ((id (*)(id, SEL, id))objc_msgSend)(ent, sel_registerName("objectForKey:"), nsstr_("id"));
+		char idb[40] = "";
+		id ment;
+
+		if (eid != NULL)
+			CFStringGetCString((CFStringRef)eid, idb, sizeof(idb), kCFStringEncodingUTF8);
+		if (strcmp(idb, "today") != 0)
+			continue;
+		ment = ((id (*)(id, SEL))objc_msgSend)(ent, sel_registerName("mutableCopy"));
+		if (ment == NULL)
+			continue;
+		((void (*)(id, SEL))objc_msgSend)(ment, sel_registerName("autorelease"));
+		((void (*)(id, SEL, id, id))objc_msgSend)(ment, sel_registerName("setObject:forKey:"),
+		    editorial_dict_(slug), nsstr_("editorial-page-names"));
+		((void (*)(id, SEL, id, id))objc_msgSend)(ment, sel_registerName("setObject:forKey:"),
+		    editorial_dict_(slug), nsstr_("editorial-page-ids"));
+		((void (*)(id, SEL, id, id))objc_msgSend)(ment, sel_registerName("setObject:forKey:"),
+		    nsstr_(slug), nsstr_("metrics-page-context"));
+		((void (*)(id, SEL, long, id))objc_msgSend)(mstd,
+		    sel_registerName("replaceObjectAtIndex:withObject:"), i, ment);
+	}
+	((void (*)(id, SEL, id, id))objc_msgSend)(md, sel_registerName("setObject:forKey:"), mstd, nsstr_("standard"));
+	return md;
+}
+
+/*
+ * Patch the "tabs/standard" bag value, which comes back as the ARRAY of tab entries directly (not the
+ * {standard:[...]} wrapper). Add editorial-page-names/ids to the today entry. Returns a patched mutable
+ * array, or the original if it is not an array of {id,...} entries.
+ */
+static id
+patch_today_tabs_array(id arr, const char *slug)
+{
+	id marr;
+	long n, i;
+
+	if (arr == NULL ||
+	    !((bool (*)(id, SEL, Class))objc_msgSend)(arr, sel_registerName("isKindOfClass:"),
+	        objc_getClass("NSArray")))
+		return arr;
+	marr = ((id (*)(id, SEL))objc_msgSend)(arr, sel_registerName("mutableCopy"));
+	if (marr == NULL)
+		return arr;
+	((void (*)(id, SEL))objc_msgSend)(marr, sel_registerName("autorelease"));
+	n = ((long (*)(id, SEL))objc_msgSend)(marr, sel_registerName("count"));
+	for (i = 0; i < n; i++) {
+		id ent = ((id (*)(id, SEL, long))objc_msgSend)(marr, sel_registerName("objectAtIndex:"), i);
+		id eid;
+		char idb[40] = "";
+		id ment;
+
+		if (!((bool (*)(id, SEL, Class))objc_msgSend)(ent, sel_registerName("isKindOfClass:"),
+		        objc_getClass("NSDictionary")))
+			continue;
+		eid = ((id (*)(id, SEL, id))objc_msgSend)(ent, sel_registerName("objectForKey:"), nsstr_("id"));
+		if (eid != NULL)
+			CFStringGetCString((CFStringRef)eid, idb, sizeof(idb), kCFStringEncodingUTF8);
+		if (strcmp(idb, "today") != 0)
+			continue;
+		ment = ((id (*)(id, SEL))objc_msgSend)(ent, sel_registerName("mutableCopy"));
+		if (ment == NULL)
+			continue;
+		((void (*)(id, SEL))objc_msgSend)(ment, sel_registerName("autorelease"));
+		((void (*)(id, SEL, id, id))objc_msgSend)(ment, sel_registerName("setObject:forKey:"),
+		    editorial_dict_(slug), nsstr_("editorial-page-names"));
+		((void (*)(id, SEL, id, id))objc_msgSend)(ment, sel_registerName("setObject:forKey:"),
+		    editorial_dict_(slug), nsstr_("editorial-page-ids"));
+		((void (*)(id, SEL, id, id))objc_msgSend)(ment, sel_registerName("setObject:forKey:"),
+		    nsstr_(slug), nsstr_("metrics-page-context"));
+		((void (*)(id, SEL, long, id))objc_msgSend)(marr,
+		    sel_registerName("replaceObjectAtIndex:withObject:"), i, ment);
+	}
+	return marr;
+}
+
+/*
+ * iOS 27 AppStoreKit reads the typed "tabs" value through this ObjC bridging shim (AMSContractBagShim),
+ * not through AMSBag's own getters -- which is why the dictionaryForKey:/arrayForKey: hooks never saw it.
+ * Here, when AppStore asks for "tabs" and HAKIOS_TODAY_URL is set, splice editorial-page-names/ids into
+ * the today entry so the Today page actually issues its editorial GET.
+ */
+static id (*old_contract_bagvalue)(id, SEL, id, long);
+static id
+new_contract_bagvalue(id self, SEL cmd, id key, long valueType)
+{
+	id r = old_contract_bagvalue(self, cmd, key, valueType);
+	const char *me = who_i_am();
+	const char *on = knob("HAKIOS_TODAY_URL");
+	const char *slug;
+	char k[120] = "";
+	static bool said;
+
+	/* tabs are read by appstored and/or the AppStore app -- patch wherever it is asked for */
+	if (key == NULL || me == NULL || (strcmp(me, "AppStore") != 0 && strcmp(me, "appstored") != 0))
+		return r;
+	CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
+	if (knob("HAKIOS_BAG_LOG") != NULL && *knob("HAKIOS_BAG_LOG") != '0') {
+		static int shown;
+		if (shown < 150) { shown++;
+			say("hakios: store: %s ContractBag _bagValueForBagKey \"%s\" type=%ld -> %s\n", me, k,
+			    valueType, r != NULL ? "value" : "NIL");
+		}
+	}
+	if (on == NULL || *on == '0' || r == NULL || strcmp(k, "tabs") != 0)
+		return r;
+	slug = knob("HAKIOS_TODAY_SLUG");
+	if (slug == NULL || *slug == '\0')
+		slug = "today";
+	if (!said) {
+		said = true;
+		say("hakios: store: PATCHED Today tab via ContractBag _bagValueForBagKey(tabs) slug=%s\n", slug);
+	}
+	return patch_today_tabs(r, slug);
+}
+
 static id (*old_processStream)(id, SEL, void *, void *, void *, id *);
 static id
 new_processStream(id self, SEL cmd, void *stream, void *verifier, void *options, id *error)
@@ -895,7 +1792,10 @@ new_processStream(id self, SEL cmd, void *stream, void *verifier, void *options,
 	result = old_processStream(self, cmd, stream, verifier, options, error);
 	returned[COUNT_processStream]++;
 	{
-		/* and who owns the result next: whoever is on the stack when it is handed back */
+		/* and who owns the result next: whoever is on the stack when it is handed back.
+		 * (No object_getClassName(result) here: the processStream result is a JetEngine Swift value,
+		 * not an ObjC object, so treating it as one sends objc_msgSend to a non-isa word and faults at
+		 * address 1 -- that was a crash this session, from JetEngine's async frame.) */
 		char frames[10 * 20 + 1] = "";
 
 		frames_from((uintptr_t)__builtin_frame_address(0), frames, sizeof(frames));
@@ -1029,7 +1929,7 @@ log_live_error(id domain, long code, id info)
 {
 	char dt[64] = "";
 
-	if (domain == NULL) {
+	if (domain == NULL || !noisy("HAKIOS_TRACE_ERRORS")) {
 		return;
 	}
 	text_of(domain, dt, sizeof(dt));
@@ -1062,16 +1962,19 @@ new_errorWith(id self, SEL cmd, void *domain, long code, void *info)
 		char line[160];
 		size_t used = 0;
 
-		for (int i = 0; i < 5 && frame != NULL && ((unsigned long)frame & 7) == 0; i++) {
+		for (int i = 0; i < 5 && frame_ok((uintptr_t)frame, 0); i++) {
 			int w = snprintf(line + used, sizeof(line) - used, " %lx", frame[1] - slide);
+			unsigned long *next = (unsigned long *)frame[0];
 
 			if (w < 0 || (size_t)w >= sizeof(line) - used) {
 				break;
 			}
 			used += (size_t)w;
-			frame = (unsigned long *)frame[0];
+			frame = frame_ok((uintptr_t)next, (uintptr_t)frame) ? next : NULL;
 		}
-		say("hakios: store: an error is made from%s\n", used != 0 ? line : " (nowhere)");
+		if (noisy("HAKIOS_TRACE_ERRORS")) {
+			say("hakios: store: an error is made from%s\n", used != 0 ? line : " (nowhere)");
+		}
 	}
 	log_live_error((id)domain, code, (id)info);
 	return old_errorWith(self, cmd, domain, code, info);
@@ -1092,16 +1995,19 @@ new_errorInit(id self, SEL cmd, void *domain, long code, void *info)
 		char line[160];
 		size_t used = 0;
 
-		for (int i = 0; i < 5 && frame != NULL && ((unsigned long)frame & 7) == 0; i++) {
+		for (int i = 0; i < 5 && frame_ok((uintptr_t)frame, 0); i++) {
 			int w = snprintf(line + used, sizeof(line) - used, " %lx", frame[1] - slide);
+			unsigned long *next = (unsigned long *)frame[0];
 
 			if (w < 0 || (size_t)w >= sizeof(line) - used) {
 				break;
 			}
 			used += (size_t)w;
-			frame = (unsigned long *)frame[0];
+			frame = frame_ok((uintptr_t)next, (uintptr_t)frame) ? next : NULL;
 		}
-		say("hakios: store: an error is begun from%s\n", used != 0 ? line : " (nowhere)");
+		if (noisy("HAKIOS_TRACE_ERRORS")) {
+			say("hakios: store: an error is begun from%s\n", used != 0 ? line : " (nowhere)");
+		}
 	}
 	log_live_error((id)domain, code, (id)info);
 	return old_errorInit(self, cmd, domain, code, info);
@@ -1363,9 +2269,25 @@ say_the_fault(int signal_number, siginfo_t *info, void *context_in)
 		lr = (uintptr_t)__darwin_arm_thread_state64_get_lr(context->uc_mcontext->__ss);
 		fp = (uintptr_t)__darwin_arm_thread_state64_get_fp(context->uc_mcontext->__ss);
 	}
-	frames_from(fp, frames, sizeof(frames));
-	say("hakios: store: signal %d at %p, pc %#lx, lr %#lx, called from%s (unslid)\n", signal_number,
-	    info != NULL ? info->si_addr : NULL, pc - slide, lr - slide, frames);
+	{
+		uintptr_t pco = 0, lro = 0;
+		const char *pci = image_at(pc, &pco), *lri = image_at(lr, &lro);
+		char ipc[96], ilr[96];
+
+		if (pci != NULL) {
+			snprintf(ipc, sizeof(ipc), "%s+%#lx", pci, pco);
+		} else {
+			snprintf(ipc, sizeof(ipc), "%#lx(unslid)", pc - slide);
+		}
+		if (lri != NULL) {
+			snprintf(ilr, sizeof(ilr), "%s+%#lx", lri, lro);
+		} else {
+			snprintf(ilr, sizeof(ilr), "%#lx(unslid)", lr - slide);
+		}
+		frames_annotated(fp, frames, sizeof(frames));
+		say("hakios: store: signal %d at %p, pc %s, lr %s, called from%s\n", signal_number,
+		    info != NULL ? info->si_addr : NULL, ipc, ilr, frames);
+	}
 	signal(signal_number, SIG_DFL);
 	raise(signal_number);
 }
@@ -1402,6 +2324,7 @@ static id (*old_perform_request)(id, SEL, id, id);
 static id (*old_perform_request_block)(id, SEL, id, id);
 static void (*old_resume_base)(id, SEL);
 static void (*old_resume_local)(id, SEL);
+static void (*old_resume_data)(id, SEL);
 static id (*old_create_request)(id, SEL, id);
 static id (*old_session_promise)(id, SEL);
 static id (*old_data_task_promise)(id, SEL, id);
@@ -1611,6 +2534,26 @@ sign_token_request(id task)
 	if (ssv_anisette == NULL) {
 		return;
 	}
+	/*
+	 * With FairPlay stubbed (inject_fairplay.c) the ADI one-time password this draws can no longer be
+	 * made, and SSVAnisetteAddHeadersToURLRequest faults in objc_retain on the nil it gets back -- a
+	 * crash loop in amsaccountsd/AppStore the instant the token task resumes (new_resume_local+0xd8,
+	 * logs/024954-run.log). AMS builds and signs its own request anyway, so this extra attachment is
+	 * off unless asked for; the anonymous catalog does not need the apiToken signed.
+	 */
+	{
+		const char *on = knob("HAKIOS_SIGN_TOKEN");
+
+		if (on == NULL || *on == '0') {
+			static bool said;
+
+			if (!said) {
+				said = true;
+				say("hakios: store: token anisette attach is OFF (FairPlay stubbed; HAKIOS_SIGN_TOKEN=1 to force)\n");
+			}
+			return;
+		}
+	}
 	request = ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("currentRequest"));
 	if (request == NULL) {
 		return;
@@ -1648,13 +2591,1485 @@ sign_token_request(id task)
 	    existing != NULL ? "ATTACHED" : "STILL MISSING", (void *)error);
 }
 
+/*
+ * Route amp-api and the image CDN through the host proxy, done HERE at resume for the same reason
+ * sign_token_request is: these requests are built by a StoreServices/JetEngine internal that none of the
+ * dataTask creation hooks ever see (confirmed: 0 "TASK CREATED", yet the tasks resume and complete with
+ * status 0 reaching Fastly/Akamai h3 edges the device cannot). The task answers -_setCurrentRequest:, so
+ * swap in a mutable copy whose URL points at itsproxy (http://192.168.1.18:8101/_/<host>/<path>); the
+ * host then does the real HTTPS and relays. mutableCopy preserves the headers, so the already-signed
+ * X-Apple-ActionSignature / apiToken ride along and amp-api answers 200.
+ */
+static void
+proxy_rewrite_at_resume(id task)
+{
+	id request, url, s, mut, newurl, ns;
+	char u[1024] = "";
+	char nu[1100];
+	SEL setter = sel_registerName("_setCurrentRequest:");
+
+	request = ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("currentRequest"));
+	if (request == NULL) {
+		return;
+	}
+	url = ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("URL"));
+	s = url != NULL ? ((id (*)(id, SEL))objc_msgSend)(url, sel_registerName("absoluteString")) : NULL;
+	if (s != NULL) {
+		((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(
+		    s, sel_registerName("getCString:maxLength:encoding:"), u, (long)sizeof(u), 4);
+	}
+	/* amp-api / mzstatic: turn HTTP/3 off on the TASK itself before it starts, whatever built the
+	 * request -- the task carries its own _assumesHTTP3Capable, and read at connect time it decides
+	 * QUIC vs TCP. Done for the catalog whether or not the proxy is on (see disable_http3). */
+	if (host_is_catalog(u)) {
+		SEL th3 = sel_registerName("set_assumesHTTP3Capable:");
+
+		if (((bool (*)(id, SEL, SEL))objc_msgSend)(task, sel_registerName("respondsToSelector:"), th3)) {
+			((void (*)(id, SEL, bool))objc_msgSend)(task, th3, false);
+			say("hakios: store: catalog task HTTP/3 off (%s)\n", u);
+		}
+	}
+	if (!host_should_be_proxied(u)) {
+		return;
+	}
+	snprintf(nu, sizeof(nu), "http://%s:8101/_/%s", host_ip(), u + 8 /* strlen("https://") */);
+	ns = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
+	    sel_registerName("stringWithUTF8String:"), nu);
+	newurl = ((id (*)(id, SEL, id))objc_msgSend)((id)objc_getClass("NSURL"),
+	    sel_registerName("URLWithString:"), ns);
+	mut = ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("mutableCopy"));	/* +1, carries the headers */
+	if (mut == NULL || newurl == NULL) {
+		return;
+	}
+	((void (*)(id, SEL, id))objc_msgSend)(mut, sel_registerName("setURL:"), newurl);
+	/*
+	 * The catalog/image tasks are __NSCFLocalDataTask, which (unlike the token task) answers no
+	 * _setCurrentRequest:. The probe showed no request-setter at all, so swap the request straight into
+	 * the task's ivars. The load has not started yet (we run before old_resume), so _currentRequest is
+	 * what CFNetwork will read. Ownership: mutableCopy gave +1; each ivar we set takes a retain, then we
+	 * release our own +1, and we release whatever the ivar held before.
+	 */
+	if (((bool (*)(id, SEL, SEL))objc_msgSend)(task, sel_registerName("respondsToSelector:"), setter)) {
+		((void (*)(id, SEL, id))objc_msgSend)(task, setter, mut);
+		((void (*)(id, SEL))objc_msgSend)(mut, sel_registerName("autorelease"));
+		say("hakios: store: COMPLETED proxy-at-resume(setter) -> %s\n", nu);
+	} else {
+		Class c = object_getClass(task);
+		Ivar ivc = class_getInstanceVariable(c, "_currentRequest");
+		Ivar ivo = class_getInstanceVariable(c, "_originalRequest");
+		SEL retain_s = sel_registerName("retain"), release_s = sel_registerName("release");
+
+		if (ivc != NULL) {
+			id old = object_getIvar(task, ivc);
+
+			((id (*)(id, SEL))objc_msgSend)(mut, retain_s);
+			object_setIvar(task, ivc, mut);
+			if (old != NULL) {
+				((void (*)(id, SEL))objc_msgSend)(old, release_s);
+			}
+		}
+		if (ivo != NULL) {
+			id old = object_getIvar(task, ivo);
+
+			((id (*)(id, SEL))objc_msgSend)(mut, retain_s);
+			object_setIvar(task, ivo, mut);
+			if (old != NULL) {
+				((void (*)(id, SEL))objc_msgSend)(old, release_s);
+			}
+		}
+		((void (*)(id, SEL))objc_msgSend)(mut, release_s);	/* drop the mutableCopy +1 */
+		say("hakios: store: COMPLETED proxy-at-resume(ivar c=%p o=%p) -> %s\n",
+		    (void *)ivc, (void *)ivo, nu);
+	}
+}
+
+/*
+ * The real cure: rewrite the URL to the proxy at TASK CREATION, not resume. The probe showed the catalog
+ * task is built with -[__NSCFLocalSessionTask initWithOriginalRequest:ident:taskGroup:]; by resume it has
+ * already frozen a CFURLRequest from that request, so swapping the ivar then (even though it "took", 352x)
+ * changed nothing on the wire. Rewriting the originalRequest at init is before any CFURLRequest exists, so
+ * the task is built against the proxy URL from the start. mutableCopy carries the apiToken header along.
+ */
+static void *
+request_rewritten_to_proxy(void *request_)
+{
+	id request = (id)request_;
+	id url, s, mut, newurl, ns;
+	char u[1024] = "";
+	char nu[1100];
+
+	if (request == NULL) {
+		return request_;
+	}
+	url = ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("URL"));
+	s = url != NULL ? ((id (*)(id, SEL))objc_msgSend)(url, sel_registerName("absoluteString")) : NULL;
+	if (s != NULL) {
+		((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(
+		    s, sel_registerName("getCString:maxLength:encoding:"), u, (long)sizeof(u), 4);
+	}
+	/* amp-api / mzstatic: always a mutable copy with HTTP/3 turned off (the feed's real wall); the
+	 * proxy URL is swapped in only when HAKIOS_PROXY_HOSTS is set, for a network that can't reach Fastly. */
+	{
+		const char *nosso = knob("HAKIOS_NO_APPSSO");
+		bool want_sso_off = nosso != NULL && *nosso != '0';
+
+		if (!host_is_catalog(u) && !want_sso_off) {
+			return request_;
+		}
+		mut = ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("mutableCopy"));
+		if (mut == NULL) {
+			return request_;
+		}
+		if (want_sso_off) {
+			prevent_appsso(mut);
+		}
+		if (!host_is_catalog(u)) {
+			((void (*)(id, SEL))objc_msgSend)(mut, sel_registerName("autorelease"));
+			return (void *)mut;
+		}
+	}
+	disable_http3(mut);
+	if (host_should_be_proxied(u)) {
+		snprintf(nu, sizeof(nu), "http://%s:8101/_/%s", host_ip(), u + 8 /* strlen("https://") */);
+		ns = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
+		    sel_registerName("stringWithUTF8String:"), nu);
+		newurl = ((id (*)(id, SEL, id))objc_msgSend)((id)objc_getClass("NSURL"),
+		    sel_registerName("URLWithString:"), ns);
+		if (newurl != NULL) {
+			((void (*)(id, SEL, id))objc_msgSend)(mut, sel_registerName("setURL:"), newurl);
+			say("hakios: store: catalog no-h3 + proxy -> %s\n", nu);
+		} else {
+			say("hakios: store: catalog no-h3 (proxy url failed) %s\n", u);
+		}
+	} else {
+		(void)ns; (void)newurl; (void)nu;
+		say("hakios: store: catalog no-h3 direct %s\n", u);
+	}
+	((void (*)(id, SEL))objc_msgSend)(mut, sel_registerName("autorelease"));
+	return (void *)mut;
+}
+
+static id (*old_task_init)(id, SEL, void *, void *, void *);
+static id
+new_task_init(id self, SEL _cmd, void *request, void *ident, void *group)
+{
+	return old_task_init(self, _cmd, request_rewritten_to_proxy(request), ident, group);
+}
+
+/*
+ * The reliable cure: rewrite the URL at REQUEST creation, before any task or CFURLRequest exists. Every
+ * amp-api request is an NSURLRequest built through the designated initializer or, for a mutable one,
+ * -setURL:. Rewriting the URL to the proxy here means the task that is later built from this request --
+ * by whatever private StoreServices path -- is born pointing at the proxy. The apiToken header is added
+ * by JetEngine's amp-api client afterward and rides along regardless of the URL host.
+ */
+/*
+ * A MARKER FROM THE STORE'S JS APP. The instrumented app.js (HAKIOS_JS_SWAP) reports each step by fetching
+ * https://hk.invalid/<n>/<message>. Reading those back from the task reports lost most of them (the loader
+ * log drops its middle, and the reports name only some tasks), so the request is caught here, as it is
+ * built, and its URL appended at once to <the store's tmp>/hakios-marks.txt, which is read over SSH.
+ */
+static void
+marks_line(const char *line)
+{
+	static char path[600];
+	int fd;
+
+	if (path[0] == 0) {
+		char d[500];
+
+		text_of((id)NSTemporaryDirectory(), d, sizeof(d));
+		snprintf(path, sizeof(path), "%s/hakios-marks.txt", d);
+	}
+	fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+	if (fd >= 0) {
+		(void)write(fd, line, strlen(line));
+		close(fd);
+	}
+}
+
+static void
+js_mark(id url)
+{
+	char u[700];
+	id s;
+
+	if (url == NULL) {
+		return;
+	}
+	s = ((id (*)(id, SEL))objc_msgSend)(url, sel_registerName("absoluteString"));
+	if (s == NULL || !((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(s,
+	    sel_registerName("getCString:maxLength:encoding:"), u, (long)sizeof(u) - 2, 4)) {
+		return;
+	}
+	if (strncmp(u, "https://hk.invalid/", 19) == 0) {
+		strcat(u, "\n");
+		marks_line(u + 19);
+	} else if (strstr(u, "amp-api") != NULL) {
+		/* the store's own Media API requests: is the feed request ever BUILT? */
+		char line[760];
+
+		snprintf(line, sizeof(line), "req %.700s\n", u);
+		marks_line(line);
+	}
+}
+
+/*
+ * WAYPOINTS OF AN AMS REQUEST, in the store (HAKIOS_JS_SWAP runs). The JS app's Media API fetch (amp-api
+ * /v1/editorial/...) is handed to net.fetch and never becomes a URLSession task, while its generic fetches
+ * do. Each step AMS takes a request through writes "net <step> <url>" to the marks file, and the two
+ * asynchronous protocol-handler steps also write "<step>.done" when they call their completion handler:
+ * the last waypoint the feed's request reaches is where it stops.
+ */
+static void
+net_way(const char *step, id request)
+{
+	const char *on = knob("HAKIOS_JS_SWAP");
+	const char *me = who_i_am();
+	char ub[2048] = "-", line[2300];
+
+	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0) {
+		return;
+	}
+	if (request != NULL && ((bool (*)(id, SEL, SEL))objc_msgSend)(request, sel_registerName("respondsToSelector:"),
+	    sel_registerName("URL"))) {
+		id u = ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("URL"));
+		id us = u != NULL ? ((id (*)(id, SEL))objc_msgSend)(u, sel_registerName("absoluteString")) : NULL;
+
+		if (us != NULL) {
+			((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(us,
+			    sel_registerName("getCString:maxLength:encoding:"), ub, (long)sizeof(ub), 4);
+		}
+	}
+	snprintf(line, sizeof(line), "net %s %s\n", step, ub);
+	marks_line(line);
+}
+
+/* a completion handler that says it was called, then calls the real one (two pointer-sized arguments
+ * forwarded untouched: enough for (request, error) and for any one-argument handler) */
+static id
+net_done_wrap(const char *step, id request, id handler)
+{
+	char tag[700], ub[500] = "-";
+	void *orig;
+
+	if (handler == NULL) {
+		return handler;
+	}
+	if (request != NULL && ((bool (*)(id, SEL, SEL))objc_msgSend)(request, sel_registerName("respondsToSelector:"),
+	    sel_registerName("URL"))) {
+		id u = ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("URL"));
+		id us = u != NULL ? ((id (*)(id, SEL))objc_msgSend)(u, sel_registerName("absoluteString")) : NULL;
+
+		if (us != NULL) {
+			((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(us,
+			    sel_registerName("getCString:maxLength:encoding:"), ub, (long)sizeof(ub), 4);
+		}
+	}
+	snprintf(tag, sizeof(tag), "net %s.done %s\n", step, ub);
+	orig = _Block_copy((const void *)handler);
+	{
+		char *saved = strdup(tag);
+		void (^w)(id, id) = ^(id a, id b) {
+			const char *on = knob("HAKIOS_JS_SWAP");
+
+			if (on != NULL && *on != '0') {
+				marks_line(saved);
+			}
+			((void (^)(id, id))orig)(a, b);
+		};
+
+		return (id)_Block_copy((const void *)w);
+	}
+}
+
+static id (*old_sess_promise)(id, SEL, id);
+static id new_sess_promise(id self, SEL cmd, id p) { net_way("session.requestPromise", NULL); return old_sess_promise(self, cmd, p); }
+static id (*old_sess_promise_act)(id, SEL, id, id);
+static id new_sess_promise_act(id self, SEL cmd, id p, id a) { net_way("session.requestPromise+act", NULL); return old_sess_promise_act(self, cmd, p, a); }
+static id (*old_sess_req_act)(id, SEL, id, id);
+static id new_sess_req_act(id self, SEL cmd, id r, id a) { net_way("session.request+act", r); return old_sess_req_act(self, cmd, r, a); }
+/*
+ * THE STOREFRONT apiToken, kept. The answer is JSON; the token is the long string value in it, and what
+ * it is called is not guessed: every string value is considered and the longest one wins, which for this
+ * answer is the token. Only its length is ever said out loud.
+ */
+static void
+keep_api_token(id data)
+{
+	id str = ((id (*)(id, SEL, id, unsigned long))objc_msgSend)(((id (*)(Class, SEL))objc_msgSend)(
+	    (Class)objc_getClass("NSString"), sel_registerName("alloc")),
+	    sel_registerName("initWithData:encoding:"), data, 4);
+	char body[2048] = "";
+	const char *p;
+	char best[1200] = "";
+	size_t best_len = 0;
+
+	if (str == NULL) {
+		return;
+	}
+	((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(str,
+	    sel_registerName("getCString:maxLength:encoding:"), body, (long)sizeof(body), 4);
+	/* the longest quoted string in the body */
+	for (p = body; *p != 0; p++) {
+		if (*p == '"') {
+			const char *end = strchr(p + 1, '"');
+			size_t len = end != NULL ? (size_t)(end - p - 1) : 0;
+
+			if (end == NULL) {
+				break;
+			}
+			if (len > best_len && len < sizeof(best)) {
+				best_len = len;
+				memcpy(best, p + 1, len);
+				best[len] = 0;
+			}
+			p = end;
+		}
+	}
+	if (best_len > 40 && best_len != strlen(api_token)) {
+		memcpy(api_token, best, best_len + 1);
+		say("hakios: store: the storefront apiToken is in hand (%zu characters)\n", best_len);
+	}
+}
+
+/*
+ * WHAT THE SERVER ANSWERS A MEDIA API REQUEST. The request now goes out and comes back, so the body of
+ * the answer is the next thing to read -- and it is handed to a block whose shape is not in any header.
+ * A block carries its own signature when it was compiled with one (BLOCK_HAS_SIGNATURE), so the shape
+ * is asked for rather than guessed: calling a two-argument block as a three-argument one reads a
+ * register the caller never set.
+ */
+static const char *
+block_signature(id blk)
+{
+	struct layout {
+		void *isa;
+		int flags;
+		int reserved;
+		void *invoke;
+		struct descriptor {
+			unsigned long reserved;
+			unsigned long size;
+		} *descriptor;
+	} *b = (struct layout *)blk;
+	const char **after;
+
+	if (b == NULL || b->descriptor == NULL || (b->flags & (1 << 30)) == 0) {
+		return NULL;
+	}
+	after = (const char **)(b->descriptor + 1);
+	if ((b->flags & (1 << 25)) != 0) {
+		after += 2; /* copy and dispose come first */
+	}
+	return *after;
+}
+
+/*
+ * THE APPS PAGE ICONS. amp-api answers every app with two artworks in platformAttributes.ios: `artwork`,
+ * the real app icon (…/app-icon-production…), and `iconArtwork`, which the App Store's lists actually
+ * draw -- and on this port the server fills iconArtwork with a PLACEHOLDER (…/Placeholder.mill…) for
+ * every app while giving the real icon in `artwork`. Measured in the groupings and catalog bodies: 18/18
+ * and 6/6 placeholder iconArtwork beside a real artwork. So the answer is mended in place: wherever an
+ * object carries both, and iconArtwork's url is a placeholder while artwork's is not, iconArtwork's url is
+ * set to artwork's. The data is parsed, walked and reserialised, and put back on the result with -setData:
+ * before the original completion runs, so the renderer -- stock JS included -- sees real icons.
+ */
+static int
+fix_icons_walk(id obj)
+{
+	int changed = 0;
+
+	if (obj == NULL) {
+		return 0;
+	}
+	if (((bool (*)(id, SEL, Class))objc_msgSend)(obj, sel_registerName("isKindOfClass:"),
+	    objc_getClass("NSDictionary"))) {
+		/*
+		 * Each app carries several icon variants, and the server places a placeholder in EVERY "icon"
+		 * one -- iconArtwork, customIconArtwork (under customAttributes), circularIconArtwork -- while
+		 * the real icon sits in its sibling without "Icon" (artwork, customArtwork, circularArtwork).
+		 * The App Store's lists read customIconArtwork, so mending iconArtwork alone left them blank.
+		 */
+		static const struct { CFStringRef icon, art; } pairs[] = {
+			{ CFSTR("iconArtwork"), CFSTR("artwork") },
+			{ CFSTR("customIconArtwork"), CFSTR("customArtwork") },
+			{ CFSTR("circularIconArtwork"), CFSTR("circularArtwork") },
+			{ CFSTR("ovalIconArtwork"), CFSTR("ovalArtwork") },
+		};
+
+		for (unsigned pi = 0; pi < sizeof(pairs) / sizeof(pairs[0]); pi++) {
+			id ia = ((id (*)(id, SEL, id))objc_msgSend)(obj, sel_registerName("objectForKey:"),
+			    (id)pairs[pi].icon);
+			id aw = ((id (*)(id, SEL, id))objc_msgSend)(obj, sel_registerName("objectForKey:"),
+			    (id)pairs[pi].art);
+
+			if (ia == NULL || aw == NULL ||
+			    !((bool (*)(id, SEL, Class))objc_msgSend)(ia, sel_registerName("isKindOfClass:"),
+			    objc_getClass("NSMutableDictionary")) ||
+			    !((bool (*)(id, SEL, Class))objc_msgSend)(aw, sel_registerName("isKindOfClass:"),
+			    objc_getClass("NSDictionary"))) {
+				continue;
+			}
+			{
+				id iau = ((id (*)(id, SEL, id))objc_msgSend)(ia, sel_registerName("objectForKey:"),
+				    (id)CFSTR("url"));
+				id awu = ((id (*)(id, SEL, id))objc_msgSend)(aw, sel_registerName("objectForKey:"),
+				    (id)CFSTR("url"));
+
+				if (iau != NULL && awu != NULL &&
+				    ((bool (*)(id, SEL, id))objc_msgSend)(iau, sel_registerName("containsString:"),
+				    (id)CFSTR("Placeholder.mill")) &&
+				    !((bool (*)(id, SEL, id))objc_msgSend)(awu, sel_registerName("containsString:"),
+				    (id)CFSTR("Placeholder.mill"))) {
+					((void (*)(id, SEL, id, id))objc_msgSend)(ia,
+					    sel_registerName("setObject:forKey:"), awu, (id)CFSTR("url"));
+					changed++;
+				}
+			}
+		}
+		{
+			id values = ((id (*)(id, SEL))objc_msgSend)(obj, sel_registerName("allValues"));
+			long n = values != NULL ? ((long (*)(id, SEL))objc_msgSend)(values,
+			    sel_registerName("count")) : 0;
+
+			for (long i = 0; i < n; i++) {
+				changed += fix_icons_walk(((id (*)(id, SEL, long))objc_msgSend)(values,
+				    sel_registerName("objectAtIndex:"), i));
+			}
+		}
+	} else if (((bool (*)(id, SEL, Class))objc_msgSend)(obj, sel_registerName("isKindOfClass:"),
+	    objc_getClass("NSArray"))) {
+		long n = ((long (*)(id, SEL))objc_msgSend)(obj, sel_registerName("count"));
+
+		for (long i = 0; i < n; i++) {
+			changed += fix_icons_walk(((id (*)(id, SEL, long))objc_msgSend)(obj,
+			    sel_registerName("objectAtIndex:"), i));
+		}
+	}
+	return changed;
+}
+
+/* parse the answer, mend its icons, and if any changed put the reserialised body back on the result */
+static void
+fix_icons_in_result(id result)
+{
+	id data = result != NULL ? ((id (*)(id, SEL))objc_msgSend)(result, sel_registerName("data")) : NULL;
+	Class js = objc_getClass("NSJSONSerialization");
+	id root, err = NULL;
+	int changed;
+
+	if (data == NULL || js == Nil) {
+		return;
+	}
+	root = ((id (*)(Class, SEL, id, unsigned long, id *))objc_msgSend)(js,
+	    sel_registerName("JSONObjectWithData:options:error:"), data, 1 /* MutableContainers */, &err);
+	if (root == NULL) {
+		return;
+	}
+	changed = fix_icons_walk(root);
+	if (changed > 0) {
+		id out = ((id (*)(Class, SEL, id, unsigned long, id *))objc_msgSend)(js,
+		    sel_registerName("dataWithJSONObject:options:error:"), root, 0, &err);
+
+		if (out != NULL) {
+			((void (*)(id, SEL, id))objc_msgSend)(result, sel_registerName("setData:"), out);
+			if (knob("HAKIOS_JS_SWAP") != NULL) {
+				char line[80];
+
+				snprintf(line, sizeof(line), "net icons mended: %d\n", changed);
+				marks_line(line);
+			}
+		}
+	}
+}
+
+/*
+ * MENDING ON READ, not on the completion block. Replacing the body with -setData: inside the request
+ * completion did not reach the renderer: JetEngine reads the answer's bytes by its own path, not from the
+ * AMSURLResult that completion hands back. The one place every reader must pass is the getter itself, so
+ * -[AMSURLResult data] is hooked: for an amp-api answer it mends the icons once (keyed on the object, so a
+ * second read is free) and returns the mended bytes to whoever asked, JetEngine included.
+ */
+static id (*old_result_data)(id, SEL);
+static id
+new_result_data(id self, SEL cmd)
+{
+	id data = old_result_data(self, cmd);
+	static const void *key = &key;
+	id cached;
+
+	if (knob("HAKIOS_FIX_ICONS") == NULL || data == NULL) {
+		return data;
+	}
+	cached = objc_getAssociatedObject(self, key);
+	if (cached != NULL) {
+		return cached == (id)kCFBooleanFalse ? data : cached;
+	}
+	{
+		id resp = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("response"));
+		id url = resp != NULL ? ((id (*)(id, SEL))objc_msgSend)(resp, sel_registerName("URL")) : NULL;
+		id us = url != NULL ? ((id (*)(id, SEL))objc_msgSend)(url, sel_registerName("absoluteString")) : NULL;
+		bool amp = us != NULL && ((bool (*)(id, SEL, id))objc_msgSend)(us,
+		    sel_registerName("containsString:"), (id)CFSTR("amp-api"));
+		Class js = objc_getClass("NSJSONSerialization");
+		id root, err = NULL, out = NULL;
+		int changed = 0;
+
+		if (amp && js != Nil) {
+			root = ((id (*)(Class, SEL, id, unsigned long, id *))objc_msgSend)(js,
+			    sel_registerName("JSONObjectWithData:options:error:"), data, 1, &err);
+			if (root != NULL) {
+				changed = fix_icons_walk(root);
+				if (changed > 0) {
+					out = ((id (*)(Class, SEL, id, unsigned long, id *))objc_msgSend)(js,
+					    sel_registerName("dataWithJSONObject:options:error:"), root, 0, &err);
+				}
+			}
+		}
+		if (out != NULL) {
+			static int total;
+
+			objc_setAssociatedObject(self, key, out, 1 /* RETAIN_NONATOMIC */);
+			total += changed;
+			if (total <= 200) {
+				say("hakios: store: icons mended on read: %d (total %d)\n", changed, total);
+			}
+			return out;
+		}
+		objc_setAssociatedObject(self, key, (id)kCFBooleanFalse, 1);
+		return data;
+	}
+}
+
+static void (*old_sess_create)(id, SEL, id, unsigned long long, id, id, id);
+static void new_sess_create(id self, SEL cmd, id r, unsigned long long sp, id a, id h1, id h2)
+{
+	const char *on = knob("HAKIOS_JS_SWAP");
+	char ub[2048] = "";
+	id u = r != NULL ? ((id (*)(id, SEL))objc_msgSend)(r, sel_registerName("URL")) : NULL;
+	id us = u != NULL ? ((id (*)(id, SEL))objc_msgSend)(u, sel_registerName("absoluteString")) : NULL;
+
+	net_way("session.createDataTask", r);
+	if (us != NULL) {
+		((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(us,
+		    sel_registerName("getCString:maxLength:encoding:"), ub, (long)sizeof(ub), 4);
+	}
+	/*
+	 * THE REAL TOKEN. amp-api answers 401 to the made-up media token, and the token it would accept is
+	 * one the phone already gets: the storefront apiToken, which comes back 200 because sapd signs the
+	 * request. Its answer passes through this very block, so it is read here and kept for
+	 * -fetchMediaToken to hand out. Only the length is written down, never the token itself.
+	 */
+	/* HAKIOS_DUMP_CATALOG=1: the first catalog/apps answer's raw body to /var/hakios-catalog.bin, to see
+	 * with our own eyes whether it carries app artwork (the Apps page renders only placeholder icons). */
+	if (knob("HAKIOS_DUMP_CATALOG") != NULL && ((strstr(ub, "/v1/catalog/") != NULL &&
+	    strstr(ub, "/apps") != NULL) || strstr(ub, "/groupings/") != NULL) && h2 != NULL) {
+		int grp = strstr(ub, "/groupings/") != NULL;
+		void *orig = _Block_copy((const void *)h2);
+		void (^wrap)(id, id) = ^(id result, id error) {
+			static int done;
+			id data = result != NULL ? ((id (*)(id, SEL))objc_msgSend)(result,
+			    sel_registerName("data")) : NULL;
+
+			if (data != NULL && !done) {
+				done = 1;
+				char d[500], fp[600];
+				bool ok;
+				id ps;
+
+				text_of((id)NSTemporaryDirectory(), d, sizeof(d));
+				snprintf(fp, sizeof(fp), "%s/hakios-%s.bin", d, grp ? "groupings" : "catalog");
+				ps = ((id (*)(Class, SEL, const char *))objc_msgSend)((Class)objc_getClass("NSString"),
+				    sel_registerName("stringWithUTF8String:"), fp);
+				ok = ((bool (*)(id, SEL, id, unsigned long long))objc_msgSend)(data,
+				    sel_registerName("writeToFile:atomically:"), ps, 1);
+				say("hakios: store: catalog/apps body -> %s (%s)\n", fp, ok ? "ok" : "FAILED");
+			}
+			((void (^)(id, id))orig)(result, error);
+		};
+
+		h2 = (id)_Block_copy((const void *)wrap);
+	}
+	if (strstr(ub, "apiToken") != NULL && h2 != NULL) {
+		void *orig = _Block_copy((const void *)h2);
+		void (^wrap)(id, id) = ^(id result, id error) {
+			id data = result != NULL ? ((id (*)(id, SEL))objc_msgSend)(result,
+			    sel_registerName("data")) : NULL;
+
+			if (data != NULL) {
+				keep_api_token(data);
+			}
+			((void (^)(id, id))orig)(result, error);
+		};
+
+		h2 = (id)_Block_copy((const void *)wrap);
+	}
+	if (on != NULL && *on != '0' && strstr(ub, "amp-api") != NULL && strstr(ub, "/v1/") != NULL &&
+	    h2 != NULL) {
+		void *orig = _Block_copy((const void *)h2);
+		char *tag = strndup(ub, 120);
+		struct timeval started;
+
+		gettimeofday(&started, NULL);
+		void (^wrap)(id, id) = ^(id result, id error) {
+			struct timeval now;
+			long long ms;
+
+			gettimeofday(&now, NULL);
+			ms = (now.tv_sec - started.tv_sec) * 1000 + (now.tv_usec - started.tv_usec) / 1000;
+			char line[1400], eb[500] = "nil", body[600] = "";
+			long long status = -1;
+			id data = NULL;
+
+			if (result != NULL) {
+				status = ((long long (*)(id, SEL))objc_msgSend)(result,
+				    sel_registerName("responseStatusCode"));
+				data = ((id (*)(id, SEL))objc_msgSend)(result, sel_registerName("data"));
+			}
+			if (data != NULL) {
+				id str = ((id (*)(id, SEL, id, unsigned long))objc_msgSend)(
+				    ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSString"),
+				    sel_registerName("alloc")), sel_registerName("initWithData:encoding:"), data, 4);
+				long long len = ((long long (*)(id, SEL))objc_msgSend)(data,
+				    sel_registerName("length"));
+
+				snprintf(body, sizeof(body), "%lld bytes: ", len);
+				if (str != NULL) {
+					((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(str,
+					    sel_registerName("getCString:maxLength:encoding:"),
+					    body + strlen(body), (long)(sizeof(body) - strlen(body)), 4);
+				}
+			}
+			if (error != NULL) {
+				id dom = ((bool (*)(id, SEL, SEL))objc_msgSend)(error,
+				    sel_registerName("respondsToSelector:"), sel_registerName("domain"))
+				    ? ((id (*)(id, SEL))objc_msgSend)(error, sel_registerName("domain")) : NULL;
+				long long code = dom != NULL ? ((long long (*)(id, SEL))objc_msgSend)(error,
+				    sel_registerName("code")) : 0;
+				char db[200] = "";
+
+				snprintf(eb, sizeof(eb), "%s %s/%lld", object_getClassName(error),
+				    dom != NULL ? text_of(dom, db, sizeof(db)) : "(no domain)", code);
+			}
+			snprintf(line, sizeof(line),
+			    "net ANSWER %s ms=%lld status=%lld result=%s error=%s body=%.400s\n", tag, ms, status,
+			    result != NULL ? object_getClassName(result) : "nil", eb, body);
+			marks_line(line);
+			((void (^)(id, id))orig)(result, error);
+		};
+
+		h2 = (id)_Block_copy((const void *)wrap);
+	}
+	old_sess_create(self, cmd, r, sp, a, h1, h2);
+}
+/*
+ * WHAT THE FIRST TASK CAME BACK WITH. A reconfigure is AMS starting the request again, and it is the step
+ * right before the Media API request dies: the task it is handed is the one that already ran, so its
+ * status, its error and whether this is a redirect say what AMS is reacting to.
+ */
+/*
+ * THE ANSWER AMS REFUSES. A task that ends -999 with no bytes, no -cancel and no invalidation is one
+ * whose RESPONSE was declined: the data delegate is asked what to do with it and answers "cancel"
+ * (NSURLSessionResponseCancel = 0). So the response is written down -- its status and the storefront it
+ * came back with, which AMS compares against the request's -- together with the disposition AMS picks.
+ */
+static void (*old_got_response)(id, SEL, id, id, id, id);
+static void
+new_got_response(id self, SEL cmd, id session, id task, id response, id handler)
+{
+	const char *on = knob("HAKIOS_JS_SWAP");
+	id req = task != NULL ? ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("originalRequest")) : NULL;
+	id u = req != NULL ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
+	char ub[300] = "-";
+
+	if (u != NULL) {
+		text_of(u, ub, sizeof(ub));
+	}
+	if (on != NULL && *on != '0' && strstr(ub, "amp-api") != NULL && handler != NULL) {
+		long long status = -1;
+		char sf[120] = "-", ct[120] = "-", line[900];
+		char *tag = strndup(ub, 110);
+		void *orig = _Block_copy((const void *)handler);
+
+		if (response != NULL && ((bool (*)(id, SEL, SEL))objc_msgSend)(response,
+		    sel_registerName("respondsToSelector:"), sel_registerName("statusCode"))) {
+			static const char *const names[] = { "X-Apple-Store-Front", "Content-Type" };
+			char *into[] = { sf, ct };
+
+			status = ((long long (*)(id, SEL))objc_msgSend)(response, sel_registerName("statusCode"));
+			for (unsigned i = 0; i < 2; i++) {
+				id key = ((id (*)(Class, SEL, const char *))objc_msgSend)(
+				    (Class)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"),
+				    names[i]);
+				id value = key != NULL ? ((id (*)(id, SEL, id))objc_msgSend)(response,
+				    sel_registerName("valueForHTTPHeaderField:"), key) : NULL;
+
+				if (value != NULL) {
+					text_of(value, into[i], 120);
+				}
+			}
+		}
+		snprintf(line, sizeof(line), "net RESPONSE status=%lld storefront=%s type=%s %.100s\n", status,
+		    sf, ct, tag);
+		marks_line(line);
+		{
+			void (^wrap)(long long) = ^(long long disposition) {
+				char d[200];
+
+				snprintf(d, sizeof(d), "net RESPONSE disposition=%lld (0 = cancel) %s\n",
+				    disposition, tag);
+				marks_line(d);
+				((void (^)(long long))orig)(disposition);
+			};
+
+			handler = (id)_Block_copy((const void *)wrap);
+		}
+	}
+	old_got_response(self, cmd, session, task, response, handler);
+}
+
+/*
+ * THE WHOLE SESSION, not the task. The editorial task ends "completed, 0 bytes, -999" without any
+ * -cancel of its own, and that is what happens to every task of a session that is invalidated: the
+ * tasks are cancelled where they stand. So both doors are watched, on AMS's session and on the
+ * NSURLSession under it, each with the frames of whoever shut it.
+ */
+static void (*old_ams_invalidate)(id, SEL);
+static void (*old_url_invalidate)(id, SEL);
+static void (*old_url_finish)(id, SEL);
+
+static void
+invalidate_note(const char *what, id self)
+{
+	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	char frames[700], line[1000];
+
+	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0) {
+		return;
+	}
+	frames_annotated((uintptr_t)__builtin_frame_address(0), frames, sizeof(frames));
+	snprintf(line, sizeof(line), "net INVALIDATE %s (%s) from%s\n", what, object_getClassName(self),
+	    frames);
+	marks_line(line);
+}
+
+static void
+new_ams_invalidate(id self, SEL cmd)
+{
+	invalidate_note("ams.invalidateAndCancel", self);
+	old_ams_invalidate(self, cmd);
+}
+
+static void
+new_url_invalidate(id self, SEL cmd)
+{
+	invalidate_note("url.invalidateAndCancel", self);
+	old_url_invalidate(self, cmd);
+}
+
+static void
+new_url_finish(id self, SEL cmd)
+{
+	invalidate_note("url.finishTasksAndInvalidate", self);
+	old_url_finish(self, cmd);
+}
+
+/*
+ * IS THE MEDIA API TASK EVER STARTED? Its completion never reaches the session delegate, and the error
+ * AMS ends up formatting is the task's own -999, which is also what a task that was never resumed holds.
+ * So every resume of an amp-api task is written down, by the class that really answers it.
+ */
+static void
+resume_note(id task)
+{
+	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	id req = task != NULL ? ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("originalRequest")) : NULL;
+	id u = req != NULL ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
+	char ub[300] = "-", line[500];
+
+	if (u != NULL) {
+		text_of(u, ub, sizeof(ub));
+	}
+	if (on != NULL && *on != '0' && me != NULL && strcmp(me, "AppStore") == 0 &&
+	    strstr(ub, "amp-api") != NULL) {
+		snprintf(line, sizeof(line), "net RESUME %s %.140s\n", object_getClassName(task), ub);
+		marks_line(line);
+	}
+}
+
+static void
+new_resume_data(id self, SEL cmd)
+{
+	resume_note(self);
+	old_resume_data(self, cmd);
+}
+
+/*
+ * HOW THE TASK ENDED, from the session's own delegate: the error with its whole userInfo, and the
+ * metrics, which say whether the request reached the network at all. A task cancelled before any
+ * transaction has no transaction metrics; one the server refused has them, with a response.
+ */
+static void (*old_ams_complete)(id, SEL, id, id, id);
+static void
+new_ams_complete(id self, SEL cmd, id session, id task, id error)
+{
+	const char *on = knob("HAKIOS_JS_SWAP");
+	char ub[300] = "-", eb[700] = "nil", line[1300];
+	id req = task != NULL ? ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("originalRequest")) : NULL;
+	id u = req != NULL ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
+	long long got = 0, sent = 0, count = -1;
+
+	if (u != NULL) {
+		text_of(u, ub, sizeof(ub));
+	}
+	if (on == NULL || *on == '0' || strstr(ub, "amp-api") == NULL) {
+		old_ams_complete(self, cmd, session, task, error);
+		return;
+	}
+	if (error != NULL) {
+		char db[120] = "", ib[400] = "";
+		id dom = ((id (*)(id, SEL))objc_msgSend)(error, sel_registerName("domain"));
+		long long code = ((long long (*)(id, SEL))objc_msgSend)(error, sel_registerName("code"));
+		id info = ((id (*)(id, SEL))objc_msgSend)(error, sel_registerName("userInfo"));
+
+		snprintf(eb, sizeof(eb), "%s/%lld %s", dom != NULL ? text_of(dom, db, sizeof(db)) : "?", code,
+		    info != NULL ? text_of(info, ib, sizeof(ib)) : "");
+	}
+	if (task != NULL) {
+		id metrics = ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("_incompleteTaskMetrics"));
+		id trans = metrics != NULL ? ((id (*)(id, SEL))objc_msgSend)(metrics,
+		    sel_registerName("transactionMetrics")) : NULL;
+
+		got = ((long long (*)(id, SEL))objc_msgSend)(task, sel_registerName("countOfBytesReceived"));
+		sent = ((long long (*)(id, SEL))objc_msgSend)(task, sel_registerName("countOfBytesSent"));
+		if (trans != NULL) {
+			count = ((long long (*)(id, SEL))objc_msgSend)(trans, sel_registerName("count"));
+		}
+	}
+	snprintf(line, sizeof(line), "net DONE sent=%lld got=%lld transactions=%lld error=%s %.110s\n", sent,
+	    got, count, eb, ub);
+	marks_line(line);
+	old_ams_complete(self, cmd, session, task, error);
+}
+
+/* the redirect delegate: what AMS is offered, and whether it says yes (the new request) or no (nil) */
+static void (*old_will_redirect)(id, SEL, id, id, id, id, id);
+static void
+new_will_redirect(id self, SEL cmd, id session, id task, id response, id request, id handler)
+{
+	const char *on = knob("HAKIOS_JS_SWAP");
+	char ub[300] = "-", line[800];
+	id u = request != NULL ? ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("URL")) : NULL;
+	id old = task != NULL ? ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("originalRequest")) : NULL;
+	id oldu = old != NULL ? ((id (*)(id, SEL))objc_msgSend)(old, sel_registerName("URL")) : NULL;
+	char ob[300] = "-";
+	long long status = -1;
+
+	if (u != NULL) {
+		text_of(u, ub, sizeof(ub));
+	}
+	if (oldu != NULL) {
+		text_of(oldu, ob, sizeof(ob));
+	}
+	if (response != NULL && ((bool (*)(id, SEL, SEL))objc_msgSend)(response,
+	    sel_registerName("respondsToSelector:"), sel_registerName("statusCode"))) {
+		status = ((long long (*)(id, SEL))objc_msgSend)(response, sel_registerName("statusCode"));
+	}
+	if (on != NULL && *on != '0' && (strstr(ub, "amp-api") != NULL || strstr(ob, "amp-api") != NULL)) {
+		snprintf(line, sizeof(line), "net REDIRECT status=%lld to=%.140s from=%.140s\n", status, ub, ob);
+		marks_line(line);
+	}
+	old_will_redirect(self, cmd, session, task, response, request, handler);
+}
+
+/*
+ * THE RESPONSE THAT STARTED THE RECONFIGURE, and the redirect AMS is asked to follow. A task that ends
+ * "cancelled" (-999) with no -cancel anywhere is a delegate's refusal: the redirect handler called with
+ * nil. So both are written down -- what the server answered, and where it wanted to send us.
+ */
+static void
+resp_note(const char *step, id request, id response)
+{
+	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	char ub[300] = "-", line[900], loc[300] = "";
+	long long status = -1;
+	id u = NULL;
+
+	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0 || response == NULL) {
+		return;
+	}
+	if (request != NULL && ((bool (*)(id, SEL, SEL))objc_msgSend)(request,
+	    sel_registerName("respondsToSelector:"), sel_registerName("URL"))) {
+		u = ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("URL"));
+	}
+	if (u != NULL) {
+		text_of(u, ub, sizeof(ub));
+	}
+	if (strstr(ub, "amp-api") == NULL) {
+		return;
+	}
+	if (((bool (*)(id, SEL, SEL))objc_msgSend)(response, sel_registerName("respondsToSelector:"),
+	    sel_registerName("statusCode"))) {
+		id headers = ((id (*)(id, SEL))objc_msgSend)(response, sel_registerName("allHeaderFields"));
+		id where;
+
+		status = ((long long (*)(id, SEL))objc_msgSend)(response, sel_registerName("statusCode"));
+		where = headers != NULL ? ((id (*)(id, SEL, const char *))objc_msgSend)(headers,
+		    sel_registerName("objectForKey:"), (const char *)NULL) : NULL;
+		(void)where;
+		if (headers != NULL) {
+			id key = ((id (*)(Class, SEL, const char *))objc_msgSend)((Class)objc_getClass("NSString"),
+			    sel_registerName("stringWithUTF8String:"), "Location");
+			id value = key != NULL ? ((id (*)(id, SEL, id))objc_msgSend)(headers,
+			    sel_registerName("objectForKey:"), key) : NULL;
+
+			if (value != NULL) {
+				text_of(value, loc, sizeof(loc));
+			}
+		}
+	}
+	snprintf(line, sizeof(line), "net %s status=%lld location=%.150s %.100s\n", step, status,
+	    loc[0] != 0 ? loc : "-", ub);
+	marks_line(line);
+}
+
+static void
+reconf_note(const char *step, id newreq, id task, bool redirect)
+{
+	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	char ub[300] = "-", line[900], eb[200] = "nil";
+	long long status = -1;
+	id u, req = newreq;
+
+	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0) {
+		return;
+	}
+	u = req != NULL && ((bool (*)(id, SEL, SEL))objc_msgSend)(req, sel_registerName("respondsToSelector:"),
+	    sel_registerName("URL")) ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
+	if (u != NULL) {
+		text_of(u, ub, sizeof(ub));
+	}
+	if (strstr(ub, "amp-api") == NULL) {
+		return;
+	}
+	if (task != NULL) {
+		id resp = ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("response"));
+		id terr = ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("error"));
+
+		if (resp != NULL && ((bool (*)(id, SEL, SEL))objc_msgSend)(resp,
+		    sel_registerName("respondsToSelector:"), sel_registerName("statusCode"))) {
+			status = ((long long (*)(id, SEL))objc_msgSend)(resp, sel_registerName("statusCode"));
+		}
+		if (terr != NULL) {
+			char db[120] = "";
+			id dom = ((id (*)(id, SEL))objc_msgSend)(terr, sel_registerName("domain"));
+			long long code = ((long long (*)(id, SEL))objc_msgSend)(terr, sel_registerName("code"));
+
+			snprintf(eb, sizeof(eb), "%s/%lld", dom != NULL ? text_of(dom, db, sizeof(db)) : "?", code);
+		}
+	}
+	snprintf(line, sizeof(line), "net %s redirect=%d oldstatus=%lld olderror=%s %.100s\n", step, redirect,
+	    status, eb, ub);
+	marks_line(line);
+}
+
+static id (*old_sess_reconf)(id, SEL, id, id, id, bool);
+static id new_sess_reconf(id self, SEL cmd, id r, id t, id h, bool redir)
+{
+	net_way("session._reconfigure", r);
+	reconf_note("session._reconfigure", r, t, redir);
+	return old_sess_reconf(self, cmd, r, t, h, redir);
+}
+static id (*old_enc_req)(id, SEL, id, id);
+static id
+new_enc_req(id self, SEL cmd, id r, id params)
+{
+	char step[200];
+	long long an = ((long long (*)(id, SEL))objc_msgSend)(self, sel_registerName("anisetteType"));
+	long long me = ((long long (*)(id, SEL))objc_msgSend)(self, sel_registerName("mescalType"));
+	bool rss = ((bool (*)(id, SEL))objc_msgSend)(self, sel_registerName("enableRemoteSecuritySigning"));
+	bool ak = ((bool (*)(id, SEL))objc_msgSend)(self, sel_registerName("alwaysIncludeAuthKitHeaders"));
+	id fpdi = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("fpdiNetworkProvider"));
+
+	snprintf(step, sizeof(step), "encoder[anisette=%lld mescal=%lld rss=%d authkit=%d fpdi=%s]", an, me, rss, ak,
+	    fpdi != NULL ? "yes" : "no");
+	net_way(step, r);
+	{
+		id p = old_enc_req(self, cmd, r, params);
+		const char *on = knob("HAKIOS_JS_SWAP");
+		id u = r != NULL ? ((id (*)(id, SEL))objc_msgSend)(r, sel_registerName("URL")) : NULL;
+		id us = u != NULL ? ((id (*)(id, SEL))objc_msgSend)(u, sel_registerName("absoluteString")) : NULL;
+		char ub[2048] = "";
+
+		if (us != NULL) {
+			((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(us,
+			    sel_registerName("getCString:maxLength:encoding:"), ub, (long)sizeof(ub), 4);
+		}
+		/* does the encoder's promise for a Media API request ever finish, and how */
+		if (p != NULL && on != NULL && *on != '0' && strstr(ub, "amp-api") != NULL && strstr(ub, "/v1/") != NULL) {
+			char *tag = strndup(ub, 160);
+
+			((void (*)(id, SEL, id))objc_msgSend)(p, sel_registerName("addFinishBlock:"), (id)^(id res, id err) {
+				char eb[600] = "", rb[200] = "", line[1000];
+
+				if (err != NULL) {
+					text_of(err, eb, sizeof(eb));
+				}
+				if (res != NULL) {
+					snprintf(rb, sizeof(rb), "%s", object_getClassName(res));
+				}
+				snprintf(line, sizeof(line), "net encoder.finished %s result=%s error=%s\n", tag,
+				    res != NULL ? rb : "nil", err != NULL ? eb : "nil");
+				marks_line(line);
+			});
+			marks_line("net encoder.finish-observer attached\n");
+		}
+		return p;
+	}
+}
+
+/* switches that take one encoding step away from the store's requests, to find the one that never ends */
+static long long (*old_enc_anisette)(id, SEL);
+static long long new_enc_anisette(id self, SEL cmd)
+{
+	const char *k = knob("HAKIOS_NO_ANISETTE"), *me = who_i_am();
+
+	return k != NULL && *k != '0' && me != NULL && strcmp(me, "AppStore") == 0 ? 0 : old_enc_anisette(self, cmd);
+}
+static long long (*old_enc_mescal)(id, SEL);
+static long long new_enc_mescal(id self, SEL cmd)
+{
+	const char *k = knob("HAKIOS_NO_MESCAL"), *me = who_i_am();
+
+	return k != NULL && *k != '0' && me != NULL && strcmp(me, "AppStore") == 0 ? 0 : old_enc_mescal(self, cmd);
+}
+static bool (*old_enc_rss)(id, SEL);
+static bool new_enc_rss(id self, SEL cmd)
+{
+	const char *k = knob("HAKIOS_NO_RSS"), *me = who_i_am();
+
+	return k != NULL && *k != '0' && me != NULL && strcmp(me, "AppStore") == 0 ? false : old_enc_rss(self, cmd);
+}
+static bool (*old_enc_authkit)(id, SEL);
+static bool new_enc_authkit(id self, SEL cmd)
+{
+	const char *k = knob("HAKIOS_NO_AUTHKIT"), *me = who_i_am();
+
+	return k != NULL && *k != '0' && me != NULL && strcmp(me, "AppStore") == 0 ? false : old_enc_authkit(self, cmd);
+}
+static void (*old_media_reconf)(id, SEL, id, id, bool, id);
+static void new_media_reconf(id self, SEL cmd, id r, id t, bool redir, id h)
+{
+	net_way("media.reconfigure", r);
+	reconf_note("media.reconfigure", r, t, redir);
+	old_media_reconf(self, cmd, r, t, redir, h);
+}
+static void (*old_proto_reconf5)(id, SEL, id, id, bool, bool, id);
+static void new_proto_reconf5(id self, SEL cmd, id r, id t, bool comp, bool redir, id h)
+{
+	net_way("proto.reconfigure", r);
+	reconf_note("proto.reconfigure", r, t, redir);
+	old_proto_reconf5(self, cmd, r, t, comp, redir, h);
+}
+static void (*old_proto_decorate)(id, SEL, id, id, id, id, bool, bool, id);
+static void new_proto_decorate(id self, SEL cmd, id r, id t, id resp, id props, bool comp, bool redir, id h)
+{
+	net_way("proto.decorate", r);
+	reconf_note("proto.decorate", r, t, redir);
+	resp_note("decorate.response", r, resp);
+	old_proto_decorate(self, cmd, r, t, resp, props, comp, redir, h);
+}
+/* JetEngine's own bag (AMSKitAMSBag over AppleMediaServicesKit's Swift bag): which keys its requests' encoder
+ * asks for, and whether a snapshot of it ever comes back (net_way runs only) */
+static void
+akbag_note(const char *what, id key)
+{
+	char kb[160] = "-", line[260];
+	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+
+	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0) {
+		return;
+	}
+	if (key != NULL) {
+		text_of(key, kb, sizeof(kb));
+	}
+	snprintf(line, sizeof(line), "akbag %s %s\n", what, kb);
+	marks_line(line);
+}
+#define AKBAG_GETTER(name, sel) \
+	static id (*old_akbag_##name)(id, SEL, id); \
+	static id new_akbag_##name(id self, SEL cmd, id key) { akbag_note(sel, key); return old_akbag_##name(self, cmd, key); }
+AKBAG_GETTER(url, "URLForKey:")
+AKBAG_GETTER(bool, "boolForKey:")
+AKBAG_GETTER(dict, "dictionaryForKey:")
+AKBAG_GETTER(array, "arrayForKey:")
+AKBAG_GETTER(string, "stringForKey:")
+/*
+ * THE FETCH TIMEOUT. JetEngine asks its own bag for "fetch-timeout" at the moment it starts a Media API
+ * request, and the request dies cancelled (NSURLErrorDomain -999) rather than refused, so the value
+ * behind that key is a suspect; HAKIOS_FETCH_TIMEOUT=N answers N seconds instead.
+ *
+ * -doubleForKey: RETURNS AN OBJECT, not a double -- "- (id)doubleForKey:(id)key" in the class. Reading
+ * it as a double printed "nan" for every key AND left x0 holding whatever had been there, which the
+ * caller sent a message to: that is the 0x3050 receiver the App Store died on, inside
+ * ams_configureWithClientInfo:bag:. The instrument was wrong, so what it said about the bag said
+ * nothing at all -- the "nan" was mine, not the bag's.
+ */
+static id (*old_akbag_double)(id, SEL, id);
+static id
+new_akbag_double(id self, SEL cmd, id key)
+{
+	id value = old_akbag_double(self, cmd, key);
+	char kb[160] = "-", vb[200] = "", line[420];
+	const char *me = who_i_am();
+
+	if (key != NULL) {
+		text_of(key, kb, sizeof(kb));
+	}
+	if (me != NULL && strcmp(me, "AppStore") == 0) {
+		const char *on = knob("HAKIOS_JS_SWAP");
+		const char *over = knob("HAKIOS_FETCH_TIMEOUT");
+
+		if (value != NULL) {
+			text_of(value, vb, sizeof(vb));
+		}
+		if (on != NULL && *on != '0') {
+			snprintf(line, sizeof(line), "akbag doubleForKey: %s = %s\n", kb,
+			    value != NULL ? vb : "nil");
+			marks_line(line);
+		}
+		/*
+		 * Answered in the shape the caller expects: a FROZEN bag value holding the number, built with
+		 * the key and the value type of the very value that failed, so neither is guessed.
+		 */
+		if (over != NULL && *over != '0' && strcmp(kb, "fetch-timeout") == 0 && value != NULL) {
+			double want = atof(over);
+			Class number = objc_getClass("NSNumber");
+			Class bagvalue = objc_getClass("AMSBagValue");
+
+			if (want > 0 && number != Nil && bagvalue != Nil) {
+				unsigned long long type = ((unsigned long long (*)(id, SEL))objc_msgSend)(value,
+				    sel_registerName("valueType"));
+				id k = ((id (*)(id, SEL))objc_msgSend)(value, sel_registerName("key"));
+				id n = ((id (*)(Class, SEL, double))objc_msgSend)(number,
+				    sel_registerName("numberWithDouble:"), want);
+				id made = ((id (*)(Class, SEL, id, id, unsigned long long))objc_msgSend)(bagvalue,
+				    sel_registerName("frozenBagValueWithKey:value:valueType:"), k, n, type);
+
+				snprintf(line, sizeof(line), "akbag fetch-timeout %s -> %.3f (type %llu, %s)\n",
+				    vb, want, type, made != NULL ? object_getClassName(made) : "nil");
+				marks_line(line);
+				if (made != NULL) {
+					return made;
+				}
+			}
+		}
+	}
+	return value;
+}
+AKBAG_GETTER(integer, "integerForKey:")
+static void (*old_akbag_snapshot)(id, SEL, id);
+static void
+new_akbag_snapshot(id self, SEL cmd, id completion)
+{
+	akbag_note("createSnapshot", NULL);
+	old_akbag_snapshot(self, cmd, completion);
+}
+
+/*
+ * WHY A MEDIA API REQUEST FAILS WITH AMSErrorDomain 306. The answer's completion block is called with
+ * no result and that error, and the error is MADE here: the frames of its birth name
+ * -[AMSURLSession _formatError:task:decodedObject:] and -[AMSURLSession _retryTask:action:]. The error
+ * handed IN is the real one (the task's own, or a decoded body's), so it is what gets written down --
+ * with the task's error beside it, which is the one CFNetwork reported.
+ */
+static void
+error_note(const char *what, id error, id task)
+{
+	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	char line[1200], eb[400] = "nil", tb[400] = "nil", ub[300] = "-";
+
+	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0) {
+		return;
+	}
+	if (error != NULL) {
+		char db[160] = "";
+		id dom = ((id (*)(id, SEL))objc_msgSend)(error, sel_registerName("domain"));
+		long long code = ((long long (*)(id, SEL))objc_msgSend)(error, sel_registerName("code"));
+		id info = ((id (*)(id, SEL))objc_msgSend)(error, sel_registerName("userInfo"));
+		char ib[200] = "";
+
+		snprintf(eb, sizeof(eb), "%s/%lld %s", dom != NULL ? text_of(dom, db, sizeof(db)) : "?", code,
+		    info != NULL ? text_of(info, ib, sizeof(ib)) : "");
+	}
+	if (task != NULL) {
+		id terr = ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("error"));
+		id req = ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("originalRequest"));
+		id url = req != NULL ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
+
+		if (terr != NULL) {
+			char db[160] = "";
+			id dom = ((id (*)(id, SEL))objc_msgSend)(terr, sel_registerName("domain"));
+			long long code = ((long long (*)(id, SEL))objc_msgSend)(terr, sel_registerName("code"));
+
+			snprintf(tb, sizeof(tb), "%s/%lld", dom != NULL ? text_of(dom, db, sizeof(db)) : "?", code);
+		}
+		if (url != NULL) {
+			text_of(url, ub, sizeof(ub));
+		}
+	}
+	snprintf(line, sizeof(line), "net %s in=%s task=%s %.120s\n", what, eb, tb, ub);
+	marks_line(line);
+}
+
+/*
+ * WHO CANCELS IT. The task's own error is NSURLErrorDomain -999: the Media API request is not refused by
+ * the server, it is CANCELLED here, AMS retries it and then formats the 306 the JavaScript sees. -cancel
+ * is an ObjC method on the task, so the one call that matters can be caught with its own frames: the
+ * canceller names itself.
+ */
+static void (*old_local_cancel)(id, SEL);
+static void (*old_cf_cancel)(id, SEL);
+static void (*old_task_cancel)(id, SEL);
+static void
+cancel_note(id self)
+{
+	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	id req = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("originalRequest"));
+	id url = req != NULL ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
+	char ub[300] = "-";
+
+	if (url != NULL) {
+		text_of(url, ub, sizeof(ub));
+	}
+	if (on != NULL && *on != '0' && me != NULL && strcmp(me, "AppStore") == 0 &&
+	    strstr(ub, "amp-api") != NULL) {
+		char frames[700], line[1100];
+
+		frames_annotated((uintptr_t)__builtin_frame_address(0), frames, sizeof(frames));
+		snprintf(line, sizeof(line), "net CANCEL %s %.120s from%s\n", object_getClassName(self), ub,
+		    frames);
+		marks_line(line);
+	}
+}
+
+static void
+new_task_cancel(id self, SEL cmd)
+{
+	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	id req = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("originalRequest"));
+	id url = req != NULL ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
+	char ub[300] = "-";
+
+	if (url != NULL) {
+		text_of(url, ub, sizeof(ub));
+	}
+	if (on != NULL && *on != '0' && me != NULL && strcmp(me, "AppStore") == 0 &&
+	    strstr(ub, "amp-api") != NULL) {
+		char frames[700], line[1100];
+
+		frames_annotated((uintptr_t)__builtin_frame_address(0), frames, sizeof(frames));
+		snprintf(line, sizeof(line), "net CANCEL %s %.120s from%s\n", object_getClassName(self), ub,
+		    frames);
+		marks_line(line);
+	}
+	old_task_cancel(self, cmd);
+}
+
+/* the concrete classes: a data task's -cancel is theirs, and the base class's is never reached */
+static void
+new_local_cancel(id self, SEL cmd)
+{
+	cancel_note(self);
+	old_local_cancel(self, cmd);
+}
+
+static void
+new_cf_cancel(id self, SEL cmd)
+{
+	cancel_note(self);
+	old_cf_cancel(self, cmd);
+}
+
+static id (*old_format_error)(id, SEL, id, id, id);
+static id
+new_format_error(id self, SEL cmd, id error, id task, id decoded)
+{
+	error_note("formatError", error, task);
+	return old_format_error(self, cmd, error, task, decoded);
+}
+
+static id (*old_retry_task)(id, SEL, id, id);
+static id
+new_retry_task(id self, SEL cmd, id task, id action)
+{
+	char line[300], ab[200] = "nil";
+
+	if (action != NULL) {
+		text_of(action, ab, sizeof(ab));
+	}
+	error_note("retryTask", NULL, task);
+	snprintf(line, sizeof(line), "net retryTask action=%.150s\n", ab);
+	marks_line(line);
+	return old_retry_task(self, cmd, task, action);
+}
+
+static void (*old_proto_didcreate)(id, SEL, id, id, id);
+static void
+new_proto_didcreate(id self, SEL cmd, id t, id r, id h)
+{
+	const char *on = knob("HAKIOS_JS_SWAP");
+	char ub[2048] = "";
+	id u = r != NULL ? ((id (*)(id, SEL))objc_msgSend)(r, sel_registerName("URL")) : NULL;
+
+	net_way("proto.didCreateTask", r);
+	if (u != NULL) {
+		text_of(u, ub, sizeof(ub));
+	}
+	/*
+	 * Which CLASS the task really is -- and what becomes of it. Absence of a -resume is no evidence
+	 * (the preconnect task, which plainly ran, left no resume line either: that hook is blind), so the
+	 * task itself is asked, twice: now and three seconds later. A task still "suspended" was never
+	 * started; one "completed" with no bytes and -999 was thrown away before it could run.
+	 */
+	if (on != NULL && *on != '0' && strstr(ub, "amp-api") != NULL && t != NULL) {
+		static const char *const states[] = { "running", "suspended", "cancelling", "completed" };
+		long long st = ((long long (*)(id, SEL))objc_msgSend)(t, sel_registerName("state"));
+		unsigned long long which = (unsigned long long)((long long (*)(id, SEL))objc_msgSend)(t,
+		    sel_registerName("taskIdentifier"));
+		char line[300];
+		id kept = ((id (*)(id, SEL))objc_msgSend)(t, sel_registerName("retain"));
+		char *tag = strndup(ub, 110);
+
+		snprintf(line, sizeof(line), "net task class=%s id=%llu state=%s\n", object_getClassName(t),
+		    which, st >= 0 && st < 4 ? states[st] : "?");
+		marks_line(line);
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC),
+		    dispatch_get_global_queue(0, 0), ^{
+			long long now = ((long long (*)(id, SEL))objc_msgSend)(kept, sel_registerName("state"));
+			long long got = ((long long (*)(id, SEL))objc_msgSend)(kept,
+			    sel_registerName("countOfBytesReceived"));
+			id err = ((id (*)(id, SEL))objc_msgSend)(kept, sel_registerName("error"));
+			char eb[200] = "nil", later[600];
+
+			if (err != NULL) {
+				char db[120] = "";
+				id dom = ((id (*)(id, SEL))objc_msgSend)(err, sel_registerName("domain"));
+				long long code = ((long long (*)(id, SEL))objc_msgSend)(err,
+				    sel_registerName("code"));
+
+				snprintf(eb, sizeof(eb), "%s/%lld",
+				    dom != NULL ? text_of(dom, db, sizeof(db)) : "?", code);
+			}
+			snprintf(later, sizeof(later), "net task id=%llu after 3s state=%s got=%lld error=%s %s\n",
+			    which, now >= 0 && now < 4 ? states[now] : "?", got, eb, tag);
+			marks_line(later);
+		});
+	}
+	old_proto_didcreate(self, cmd, t, r, h);
+}
+
+static id
+url_rewritten_to_proxy(id url)
+{
+	id s = url != NULL ? ((id (*)(id, SEL))objc_msgSend)(url, sel_registerName("absoluteString")) : NULL;
+	char u[1024] = "";
+	char nu[1100];
+	id ns, newurl;
+
+	if (s != NULL) {
+		((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(
+		    s, sel_registerName("getCString:maxLength:encoding:"), u, (long)sizeof(u), 4);
+	}
+	if (!host_should_be_proxied(u)) {
+		return url;
+	}
+	snprintf(nu, sizeof(nu), "http://%s:8101/_/%s", host_ip(), u + 8 /* strlen("https://") */);
+	ns = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
+	    sel_registerName("stringWithUTF8String:"), nu);
+	newurl = ((id (*)(id, SEL, id))objc_msgSend)((id)objc_getClass("NSURL"),
+	    sel_registerName("URLWithString:"), ns);
+	if (newurl == NULL) {
+		return url;
+	}
+	say("hakios: store: COMPLETED proxy-at-url -> %s\n", nu);
+	return newurl;
+}
+
+static id (*old_req_initURL)(id, SEL, id, long, double);
+
+static id
+new_req_initURL(id self, SEL _cmd, id url, long policy, double timeout)
+{
+	id r = old_req_initURL(self, _cmd, url_rewritten_to_proxy(url), policy, timeout);
+	const char *nosso = knob("HAKIOS_NO_APPSSO");
+
+	js_mark(url);
+
+	/* CFNetwork runs an AppSSO pass over Apple-domain requests before they leave; on this port it
+	 * fails (jetpackassetd: com.apple.AppSSO.AuthorizationError -1000) and the request is never even
+	 * prepared, so the jetpack packs that draw Today never download. Opt out at birth. */
+	if (nosso != NULL && *nosso != '0') {
+		prevent_appsso(r);
+	}
+	return r;
+}
+
+static void (*old_mreq_setURL)(id, SEL, id);
+static void
+new_mreq_setURL(id self, SEL _cmd, id url)
+{
+	id s = url != NULL ? ((id (*)(id, SEL))objc_msgSend)(url, sel_registerName("absoluteString")) : NULL;
+	char u[1024] = "";
+	int catalog;
+
+	if (s != NULL) {
+		((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(
+		    s, sel_registerName("getCString:maxLength:encoding:"), u, (long)sizeof(u), 4);
+	}
+	catalog = host_is_catalog(u);
+	js_mark(url);
+	old_mreq_setURL(self, _cmd, url_rewritten_to_proxy(url));
+	/* amp-api / mzstatic: this mutable request must not go out over HTTP/3, or it leaves as QUIC/UDP
+	 * and the task comes back status 0 with nothing on the wire (see disable_http3). Off whether or not
+	 * the proxy rewrote the URL. */
+	if (catalog) {
+		disable_http3(self);
+		say("hakios: store: catalog request HTTP/3 off (%s)\n", u);
+	}
+	{
+		const char *nosso = knob("HAKIOS_NO_APPSSO");
+
+		if (nosso != NULL && *nosso != '0') {
+			prevent_appsso(self);
+		}
+	}
+}
+
 static void
 new_resume_base(id self, SEL _cmd)
 {
 	entered[COUNT_resume]++;
+	{
+		/* ... and is it ever RESUMED as a network task (HAKIOS_JS_SWAP runs only) */
+		const char *on = knob("HAKIOS_JS_SWAP");
+		id rq = on != NULL && *on != '0' ? ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("currentRequest")) : NULL;
+		id ru = rq != NULL ? ((id (*)(id, SEL))objc_msgSend)(rq, sel_registerName("URL")) : NULL;
+		id rs = ru != NULL ? ((id (*)(id, SEL))objc_msgSend)(ru, sel_registerName("absoluteString")) : NULL;
+		char ub[600], line[700];
+
+		if (rs != NULL && ((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(rs,
+		    sel_registerName("getCString:maxLength:encoding:"), ub, (long)sizeof(ub), 4) &&
+		    strstr(ub, "amp-api") != NULL) {
+			snprintf(line, sizeof(line), "resume %s\n", ub);
+			marks_line(line);
+		}
+	}
 	say_resume(self, "NSURLSessionTask");
 	remember_task(self);
 	sign_token_request(self);
+	proxy_rewrite_at_resume(self);
 	old_resume_base(self, _cmd);
 	returned[COUNT_resume]++;
 }
@@ -1663,8 +4078,10 @@ static void
 new_resume_local(id self, SEL _cmd)
 {
 	entered[COUNT_resumeLocal]++;
+	resume_note(self);
 	say_resume(self, "__NSCFLocalSessionTask");
 	sign_token_request(self);
+	proxy_rewrite_at_resume(self);
 	old_resume_local(self, _cmd);
 }
 
@@ -1711,6 +4128,7 @@ one_report(unsigned seconds)
 	 */
 	say("hakios: store: KEY brotli entered %lu returned %lu, processStream entered %lu returned %lu\n",
 	    entered[COUNT_brotli], returned[COUNT_brotli], entered[COUNT_processStream], returned[COUNT_processStream]);
+	(void)probe_js_app;             /* JS probe retired; the media-token gate is the live lead */
 	/* ... and the one answer jetpackassetd waits on before it does anything at all */
 	say("hakios: store(%s): KEY the device has been unlocked since boot: %d\n", who,
 	    unlocked_since_boot_now());
@@ -2053,6 +4471,20 @@ knob(const char *name)
 		i += n + 1;
 	}
 	return getenv(name);
+}
+
+/*
+ * THE LOG IS 1.3 MB. The kernel keeps that much of what is said, and xl reads it from there; past it, nothing more
+ * is kept. Each AMS error named by its maker's frames (four lines, some 1500 of them a run), and each promise
+ * finished in and out, filled it within the first minutes after boot, and the lines a test was looking for were
+ * gone before it ran. Those reports are now asked for by name: HAKIOS_TRACE_ERRORS=1, HAKIOS_TRACE_STEPS=1.
+ */
+static bool
+noisy(const char *name)
+{
+	const char *on = knob(name);
+
+	return on != NULL && *on != '0';
 }
 
 static long long
@@ -2405,6 +4837,40 @@ new_fp_get_device_type(void *out)
 	if (!said) {
 		said = true;
 		say("hakios: store: AMSFairPlayGetDeviceType answered an error, without asking FairPlay\n");
+	}
+	return 1;
+}
+
+/*
+ * ... and _AMSFairPlayGetHardwareInfo(outPtr), which the Mescal session init needs before it ever reaches
+ * signData. The real one asks FairPlay for a 24-byte hardware-info blob whose first word must be in [1,0x14]
+ * and returns 1 on success; on this phone FairPlay (MiniFairPlay answers zeros) gives 0, the range check
+ * fails, and AMS raises "Mescal Failed: Failed to fetch hardware info" -- so our -[AMSMescalSession
+ * signData:bag:error:] -> sapd hook (inject_mescal.m) is never reached and the storefront apiToken never
+ * gets its X-Apple-ActionSignature, which is why amp-api (the Today feed) returns status 0. We answer a fake
+ * success so the session inits and reaches signData; the actual signature is still made by sapd (host CoreFP),
+ * so these bytes only have to pass the range check. HAKIOS_NO_FP_HWINFO=1 puts the real one back.
+ */
+static int (*old_fp_get_hardware_info)(void *);
+
+static int
+new_fp_get_hardware_info(void *out)
+{
+	static bool said;
+	const char *off = knob("HAKIOS_NO_FP_HWINFO");
+
+	if (off != NULL && *off != '0') {
+		return old_fp_get_hardware_info != NULL ? old_fp_get_hardware_info(out) : 0;
+	}
+	if (out != NULL) {
+		unsigned char *p = out;
+
+		memset(p, 0, 24);
+		p[0] = 1;       /* first word 1: in AMS's accepted [1,0x14] range */
+	}
+	if (!said) {
+		said = true;
+		say("hakios: store: AMSFairPlayGetHardwareInfo answered fake success (24 bytes, type 1); sapd signs\n");
 	}
 	return 1;
 }
@@ -3029,6 +5495,84 @@ hook_ams_log(void)
 }
 
 /*
+ * THE CURE FOR THE EMPTY CATALOG. amp-api is served only by Fastly, which this device cannot reach (SYN
+ * never answered, task status 0); the HOST reaches it. The ObjC/Swift request path could not be redirected
+ * (JetEngine builds its requests through Swift URLRequest, bypassing every NSURLRequest/task hook). So we
+ * drop below it: hook connect() itself. Every :443 the App Store opens is sent instead to the host's
+ * snipipe (192.168.1.18:8443), a transparent SNI-routing byte pipe that reads the TLS ClientHello's SNI,
+ * dials the real server, and forwards raw bytes -- so the TLS stays end-to-end between the device and the
+ * REAL Apple/Fastly server (real cert, no pinning). IPv6 :443 is refused so the stack falls back to IPv4,
+ * which we redirect. Gated to the AppStore app so the account daemons' working auth is left untouched.
+ */
+/*
+ * Done as a dyld __interpose, not MSHookFunction: inline-patching the shared-cache connect() on arm64e
+ * crash-loops the app (990 signal 11). The interpose rebinds the symbol instead, which never patches code.
+ * The original is reached through dlsym(RTLD_NEXT) -- a plain pointer call, so no interpose recursion --
+ * with a raw syscall as the last-ditch fallback. The interpose is global across the store processes, so
+ * everything except the App Store app, and everything that is not a :443 connect, is a straight pass
+ * through to the real connect(); only AppStore's :443 is sent to the snipipe.
+ */
+static int (*real_connect_p)(int, const struct sockaddr *, socklen_t);
+static int
+real_connect_call(int fd, const struct sockaddr *addr, socklen_t len)
+{
+	if (real_connect_p == NULL) {
+		real_connect_p = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "connect");
+	}
+	if (real_connect_p != NULL) {
+		return real_connect_p(fd, addr, len);
+	}
+	return (int)syscall(SYS_connect, fd, addr, (int)len);
+}
+
+static int
+my_connect(int fd, const struct sockaddr *addr, socklen_t len)
+{
+	const char *prog = getprogname();
+
+	if (prog != NULL && strcmp(prog, "AppStore") == 0 && addr != NULL) {
+		if (addr->sa_family == AF_INET &&
+		    ntohs(((const struct sockaddr_in *)addr)->sin_port) == 443) {
+			struct sockaddr_in red;
+			static int shown;
+
+			memset(&red, 0, sizeof(red));
+			red.sin_family = AF_INET;
+			red.sin_port = htons(8443);
+			red.sin_addr.s_addr = inet_addr(host_ip());
+			if (shown < 30) {
+				char ip[INET_ADDRSTRLEN] = "";
+
+				inet_ntop(AF_INET, &((const struct sockaddr_in *)addr)->sin_addr, ip, sizeof(ip));
+				shown++;
+				say("hakios: store: COMPLETED connect %s:443 -> %s:8443 (snipipe)\n", ip, host_ip());
+			}
+			return real_connect_call(fd, (const struct sockaddr *)&red, (socklen_t)sizeof(red));
+		}
+		if (addr->sa_family == AF_INET6 &&
+		    ntohs(((const struct sockaddr_in6 *)addr)->sin6_port) == 443) {
+			static int shown6;
+
+			if (shown6 < 20) {
+				shown6++;
+				say("hakios: store: COMPLETED connect IPv6 :443 refused (force IPv4 via snipipe)\n");
+			}
+			errno = EHOSTUNREACH;
+			return -1;
+		}
+	}
+	return real_connect_call(fd, addr, len);
+}
+
+
+__attribute__((used)) static const struct {
+	const void *replacement;
+	const void *replacee;
+} _interpose_connect __attribute__((section("__DATA,__interpose"))) = {
+	(const void *)(uintptr_t)my_connect, (const void *)(uintptr_t)connect
+};
+
+/*
  * jetpackassetd does nothing at all before the device's first unlock: its own classes are called
  * DefaultBeforeFirstUnlockChecker and beforeFirstUnlockChecker, it listens for
  * com.apple.mobile.keybagd.first_unlock, and it asks MKBDeviceUnlockedSinceBoot(). Nothing of its bag
@@ -3228,6 +5772,119 @@ __asm__(
 extern void hakios_tramp_init(void);
 extern void hakios_tramp_resolve(void);
 extern void hakios_call_resolve(void *promise, void *arg, void *fn);
+
+/*
+ * WATCH (do not force) the offline verdict (HAKIOS_WATCH_OFFLINE=1). JSFreshnessWatchdog.BagContract
+ * .isOfflineBag getter @0x20b7d1d6c is a plain Bool getter (self in x20, reads one byte, returns w0).
+ * Forcing the resident session invalid made the store worse (white screen), so instead READ what the
+ * watchdog decides: if the JS app is told offline, it will not fetch the Today feed. Register-preserving
+ * trampoline modelled on the promise tracker (which is safe), NOT a C passthrough and NOT the cont-spy
+ * shape (which crashes): call old with x20 untouched, log the Bool, return it. Capped.
+ */
+void *old_isoffline_g;
+void hakios_record_isoffline(long v);
+void
+hakios_record_isoffline(long v)
+{
+	static int shown;
+
+	if (shown < 20) {
+		shown++;
+		say("hakios: store: JSFreshnessWatchdog isOfflineBag -> %s\n", (v & 1) ? "OFFLINE(true)" : "online(false)");
+	}
+}
+
+__asm__(
+"	.text\n	.p2align 2\n"
+"_hakios_tramp_isoffline:\n"
+"	pacibsp\n"
+"	stp x29, x30, [sp, #-16]!\n"
+"	mov x29, sp\n"
+"	adrp x17, _old_isoffline_g@PAGE\n"
+"	ldr  x17, [x17, _old_isoffline_g@PAGEOFF]\n"
+"	blr  x17\n"                     /* x20 (self) untouched -> getter reads self, returns w0 */
+"	stp x0, x1, [sp, #-16]!\n"      /* save the Bool result */
+"	bl  _hakios_record_isoffline\n" /* x0 already = the Bool */
+"	ldp x0, x1, [sp], #16\n"
+"	ldp x29, x30, [sp], #16\n"
+"	retab\n"
+);
+extern void hakios_tramp_isoffline(void);
+
+/*
+ * SAFE bootstrap/offline observation on LARGE functions (normal pacibsp/stp prologue, unlike the tiny
+ * adrp-first isOfflineBag getter that MSHookFunction cannot relocate). Two reads, both HAKIOS_WATCH_
+ * BOOTSTRAP=1, AppStore only:
+ *   - JSFreshnessWatchdog.didFinishBootstrap() @0x20b7d37cc (yyF, self in x20, void): says when the
+ *     bootstrap finishes. If it never fires in a stuck "Loading..." run, the bootstrap hangs; if it
+ *     fires and Today is still empty, the gate is the post-bootstrap feed fetch.
+ *   - JSFreshnessWatchdog.init(observableBag:isOffline:bagPolicy:networkInquiry:process:) @0x20b7d29c8:
+ *     the 2nd arg x1 is the isOffline Bool -- read it at construction (the watchdog's offline verdict)
+ *     without touching the crashing getter.
+ * Trampolines: didFinish calls old first then logs (promise-tracker pattern, safe); init saves the arg
+ * registers around the recorder, logs x1, restores, then calls old with every register as the caller set it.
+ */
+void *old_didfinish_g, *old_wdinit_g;
+void hakios_record_didfinish(void);
+void hakios_record_wdoffline(long isoffline);
+void
+hakios_record_didfinish(void)
+{
+	static int shown;
+
+	if (shown < 10) {
+		shown++;
+		say("hakios: store: JSFreshnessWatchdog.didFinishBootstrap() -- bootstrap finished\n");
+	}
+}
+void
+hakios_record_wdoffline(long isoffline)
+{
+	static int shown;
+
+	if (shown < 10) {
+		shown++;
+		say("hakios: store: JSFreshnessWatchdog init isOffline=%s\n", (isoffline & 1) ? "TRUE" : "false");
+	}
+}
+
+__asm__(
+"	.text\n	.p2align 2\n"
+"_hakios_tramp_didfinish:\n"            /* didFinishBootstrap(): self in x20, void -> call old, then log */
+"	pacibsp\n"
+"	stp x29, x30, [sp, #-16]!\n"
+"	mov x29, sp\n"
+"	adrp x17, _old_didfinish_g@PAGE\n"
+"	ldr  x17, [x17, _old_didfinish_g@PAGEOFF]\n"
+"	blr  x17\n"                     /* x20 (self) untouched */
+"	bl  _hakios_record_didfinish\n"
+"	ldp x29, x30, [sp], #16\n"
+"	retab\n"
+"	.p2align 2\n"
+"_hakios_tramp_wdinit:\n"               /* init(...isOffline x1...): read x1, preserve all args, call old */
+"	pacibsp\n"
+"	stp x29, x30, [sp, #-16]!\n"
+"	mov x29, sp\n"
+"	stp x0, x1, [sp, #-16]!\n"      /* save the five arg/context pairs the init needs */
+"	stp x2, x3, [sp, #-16]!\n"
+"	stp x4, x5, [sp, #-16]!\n"
+"	stp x6, x7, [sp, #-16]!\n"
+"	stp x8, x20, [sp, #-16]!\n"
+"	mov x0, x1\n"                   /* x1 = isOffline -> recorder arg */
+"	bl  _hakios_record_wdoffline\n"
+"	ldp x8, x20, [sp], #16\n"       /* restore every register the real init set */
+"	ldp x6, x7, [sp], #16\n"
+"	ldp x4, x5, [sp], #16\n"
+"	ldp x2, x3, [sp], #16\n"
+"	ldp x0, x1, [sp], #16\n"
+"	adrp x17, _old_wdinit_g@PAGE\n"
+"	ldr  x17, [x17, _old_wdinit_g@PAGEOFF]\n"
+"	blr  x17\n"                     /* original args intact -> real init runs; x0 = result */
+"	ldp x29, x30, [sp], #16\n"
+"	retab\n"
+);
+extern void hakios_tramp_didfinish(void);
+extern void hakios_tramp_wdinit(void);
 
 static void
 dump_tracked_promises(void)
@@ -3642,6 +6299,14 @@ hook_fairplay(void)
 	hook(target, (void *)new_fp_get_device_type, (void **)&old_fp_get_device_type);
 	say("hakios: store: AMSFairPlayGetDeviceType (%p) is replaced before anything can block in it\n",
 	    target);
+	/* ... and the hardware-info fetch the Mescal session needs before signData (0x18ccd460c on 24B119):
+	 * without it signData->sapd is never reached and the storefront apiToken goes unsigned (amp-api = status 0). */
+	if (slide != 0) {
+		void *hw = (void *)(0x18ccd460cUL + slide);
+
+		hook(hw, (void *)new_fp_get_hardware_info, (void **)&old_fp_get_hardware_info);
+		say("hakios: store: AMSFairPlayGetHardwareInfo (%p) is replaced so Mescal reaches signData -> sapd\n", hw);
+	}
 	(void)0;
 }
 
@@ -4173,8 +6838,30 @@ new_active_account(id self, SEL cmd)
 static id
 new_active_account_type(id self, SEL cmd, void *media_type)
 {
+	id account = local_account_of(self, "ams_activeiTunesAccountForMediaType:");
+	Class promise_class;
+	const char *bare;
+
 	(void)cmd, (void)media_type;
-	return local_account_of(self, "ams_activeiTunesAccountForMediaType:");
+	/*
+	 * On iOS 26/27 the caller is AppStoreKit's +[ASKClient getStorefrontIdentifierPromise:], which sends
+	 * the answer -continueWithBlock: and then -ams_storefront on what that resolves -- so this method
+	 * returns a Promise<ACAccount>, not the account. Answering with the bare account made
+	 * teach_account_to_be_a_promise's stand-in run and crash in the continuation block (objc_retain on a
+	 * bad block pointer, +[ASKClient getStorefrontIdentifierPromise:]_block_invoke, logs/034254-run.log).
+	 * A finished AMSPromise holding the local account lets Apple's own -continueWithBlock: copy and invoke
+	 * the block correctly. HAKIOS_ACTIVE_TYPE_ACCOUNT=1 returns the bare account (16.5 behaviour).
+	 */
+	bare = knob("HAKIOS_ACTIVE_TYPE_ACCOUNT");
+	if (bare != NULL && *bare != '0') {
+		return account;
+	}
+	promise_class = objc_getClass("AMSPromise");
+	if (promise_class == Nil) {
+		return account;
+	}
+	return ((id (*)(id, SEL, id))objc_msgSend)((id)promise_class, sel_registerName("promiseWithResult:"),
+	    account);
 }
 
 /*
@@ -4757,17 +7444,64 @@ new_region_perform(id self, SEL cmd)
 	return a_finished_promise();
 }
 
-static void (*old_add_absinthe)(id, SEL, void *, void *, void *, BOOL);
-static void (*old_add_storefront_header)(id, SEL, void *, void *, void *, void *);
-
+/*
+ * WHETHER A DECORATION FAILS, and with what. Each decoration answers a promise; the request's own task is
+ * cancelled when one of them rejects, which is the -999 with no bytes the Media API request dies of. The
+ * promise is only watched, never answered for, and only for a Media API request.
+ */
 static void
+watch_decoration(const char *step, void *request, id promise)
+{
+	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	id url = request != NULL ? ((id (*)(id, SEL))objc_msgSend)((id)request, sel_registerName("URL")) : NULL;
+	char ub[300] = "-";
+
+	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0 || promise == NULL) {
+		return;
+	}
+	if (url != NULL) {
+		text_of(url, ub, sizeof(ub));
+	}
+	if (strstr(ub, "amp-api") == NULL) {
+		return;
+	}
+	{
+		char *tag = strdup(step);
+
+		((void (*)(id, SEL, id))objc_msgSend)(promise, sel_registerName("addFinishBlock:"),
+		    (id)^(id result, id error) {
+			char eb[400] = "nil", line[700];
+
+			if (error != NULL) {
+				char db[120] = "";
+				id dom = ((id (*)(id, SEL))objc_msgSend)(error, sel_registerName("domain"));
+				long long code = ((long long (*)(id, SEL))objc_msgSend)(error,
+				    sel_registerName("code"));
+				id info = ((id (*)(id, SEL))objc_msgSend)(error, sel_registerName("userInfo"));
+				char ib[200] = "";
+
+				snprintf(eb, sizeof(eb), "%s/%lld %s",
+				    dom != NULL ? text_of(dom, db, sizeof(db)) : "?", code,
+				    info != NULL ? text_of(info, ib, sizeof(ib)) : "");
+			}
+			snprintf(line, sizeof(line), "net decoration %s error=%s\n", tag, eb);
+			marks_line(line);
+		});
+	}
+}
+
+static id (*old_add_absinthe)(id, SEL, void *, void *, void *, BOOL);
+static id (*old_add_storefront_header)(id, SEL, void *, void *, void *, void *);
+
+static id
 new_add_storefront_header(id self, SEL cmd, void *request, void *account, void *media_type, void *bag)
 {
 	char text[300] = "(no URL)";
 	id url = request != NULL ? ((id (*)(id, SEL))objc_msgSend)((id)request, sel_registerName("URL")) : NULL;
 
 	keep_bag((id)bag, "the storefront header step");
-	old_add_storefront_header(self, cmd, request, account, media_type, bag);
+	id ret = old_add_storefront_header(self, cmd, request, account, media_type, bag);
+	watch_decoration("storefront", request, ret);
 	if (url != NULL) {
 		text_of(url, text, sizeof(text));
 	}
@@ -4777,22 +7511,23 @@ new_add_storefront_header(id self, SEL cmd, void *request, void *account, void *
 
 		say("hakios: store: the token request: asking the absinthe step for a signature (bag %s)\n",
 		    use != NULL ? "in hand" : "STILL NONE");
-		old_add_absinthe((id)objc_getClass("AMSURLRequestDecoration"),
+		(void)old_add_absinthe((id)objc_getClass("AMSURLRequestDecoration"),
 		    sel_registerName("addAbsintheHeadersToRequest:buyParams:bag:shouldUseRemoteSigningIfAvailable:"),
 		    request, NULL, use, NO);
 	}
+	return ret;
 }
 
 /* where a bag is handed over for a request that has one: the GUID step, which names the lack of one */
-static void (*old_add_guid)(id, SEL, void *, void *, BOOL);
-static void (*old_add_guid_promise)(id, SEL, void *, void *, BOOL);
+static id (*old_add_guid)(id, SEL, void *, void *, BOOL);
+static id (*old_add_guid_promise)(id, SEL, void *, void *, BOOL);
 
 /*
  * Neither of the two GUID decorations is where "Skipping GUID parameter addition as bag was not provided"
  * comes from: both are taken and never entered, so the line is said somewhere else (Swift, most likely).
  * They are kept, and say so, rather than being tried again.
  */
-static void
+static id
 new_add_guid_promise(id self, SEL cmd, void *request, void *promise, BOOL preserve)
 {
 	id url = request != NULL ? ((id (*)(id, SEL))objc_msgSend)((id)request, sel_registerName("URL")) : NULL;
@@ -4803,10 +7538,12 @@ new_add_guid_promise(id self, SEL cmd, void *request, void *promise, BOOL preser
 	}
 	say("hakios: store: a request is being built: %.200s (bag promise %s)\n", text,
 	    promise != NULL ? "given" : "NOT given");
-	old_add_guid_promise(self, cmd, request, promise, preserve);
+	id ret = old_add_guid_promise(self, cmd, request, promise, preserve);
+	watch_decoration("guid.promise", request, ret);
+	return ret;
 }
 
-static void
+static id
 new_add_guid(id self, SEL cmd, void *request, void *bag, BOOL preserve)
 {
 	/*
@@ -4822,7 +7559,9 @@ new_add_guid(id self, SEL cmd, void *request, void *bag, BOOL preserve)
 	}
 	say("hakios: store: a request is being built: %.200s (bag %s)\n", text, bag != NULL ? "given" : "NOT given");
 	keep_bag((id)bag, "the GUID step");
-	old_add_guid(self, cmd, request, bag, preserve);
+	id ret = old_add_guid(self, cmd, request, bag, preserve);
+	watch_decoration("guid.parameter", request, ret);
+	return ret;
 }
 
 /*
@@ -4832,8 +7571,8 @@ new_add_guid(id self, SEL cmd, void *request, void *bag, BOOL preserve)
  * from these. They name the request the store is building when it has no bag -- the request that never
  * goes out.
  */
-static void (*old_add_guid_matching)(id, SEL, void *, void *, void *, BOOL);
-static void (*old_add_guid_header_matching)(id, SEL, void *, void *, void *);
+static id (*old_add_guid_matching)(id, SEL, void *, void *, void *, BOOL);
+static id (*old_add_guid_header_matching)(id, SEL, void *, void *, void *);
 
 static void
 say_request(const char *what, void *request, void *url_matched, void *bag)
@@ -4852,18 +7591,22 @@ say_request(const char *what, void *request, void *url_matched, void *bag)
 	keep_bag((id)bag, what);
 }
 
-static void
+static id
 new_add_guid_matching(id self, SEL cmd, void *request, void *url_matched, void *bag, BOOL preserve)
 {
 	say_request("a request wants a GUID parameter:", request, url_matched, bag);
-	old_add_guid_matching(self, cmd, request, url_matched, bag, preserve);
+	id ret = old_add_guid_matching(self, cmd, request, url_matched, bag, preserve);
+	watch_decoration("guid.matching", request, ret);
+	return ret;
 }
 
-static void
+static id
 new_add_guid_header_matching(id self, SEL cmd, void *request, void *url_matched, void *bag)
 {
 	say_request("a request wants a GUID header:", request, url_matched, bag);
-	old_add_guid_header_matching(self, cmd, request, url_matched, bag);
+	id ret = old_add_guid_header_matching(self, cmd, request, url_matched, bag);
+	watch_decoration("guid.header", request, ret);
+	return ret;
 }
 
 /*
@@ -4892,7 +7635,7 @@ new_bag_for_profile(id self, SEL cmd, void *profile, long version, void *process
 	return bag;
 }
 
-static void
+static id
 new_add_absinthe(id self, SEL cmd, void *request, void *buy_params, void *bag, BOOL remote_signing)
 {
 	char urltext[260] = "(no request)";
@@ -4908,7 +7651,9 @@ new_add_absinthe(id self, SEL cmd, void *request, void *buy_params, void *bag, B
 		say("hakios: store: ABSINTHE step for %.120s, bag %s, remote signing %d\n", urltext,
 		    bag != NULL ? "given" : "(nil) and none kept", remote_signing ? 1 : 0);
 	}
-	old_add_absinthe(self, cmd, request, buy_params, bag, remote_signing);
+	id ret = old_add_absinthe(self, cmd, request, buy_params, bag, remote_signing);
+	watch_decoration("absinthe", request, ret);
+	return ret;
 }
 
 static id
@@ -5114,6 +7859,14 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 	(void)cmd, (void)media_type, (void)update_storefront;
 	entered[COUNT_afterUpdating]++;
 	/*
+	 * With FairPlay unblocked the App Store bootstrap now reaches this account for the first time and a
+	 * caller sends the account -continueWithBlock: (a promise's message), which an ACAccount does not know
+	 * -- the App Store and amsaccountsd both died of that unrecognized selector (logs/021255-run.log). The
+	 * account this path hands out in a finished promise is the very one that is messaged, so teach ACAccount
+	 * to answer the promise's message here too, not only on the passthrough path below. Idempotent.
+	 */
+	teach_account_to_be_a_promise();
+	/*
 	 * AMS FIRST, NOW THAT THERE IS AN ACCOUNT TO FIND (HAKIOS_ACCOUNT_PASSTHROUGH=0 puts it back).
 	 *
 	 * This answer was written for a phone with no account at all, where the original waited for one that
@@ -5201,7 +7954,36 @@ new_bagValue(id self, SEL cmd, void *error)
 	 */
 	entered[COUNT_bagValue]++;
 	frames_from((uintptr_t)__builtin_frame_address(0), frames, sizeof(frames));
-	result = old_bagValue(self, cmd, error);
+	/*
+	 * WHICH KEY NEVER COMES BACK (HAKIOS_BAG_TRACE=1, AppStore). A JS call into the native `bag` blocks
+	 * for ever in -[AMSPromise resultWithError:] under this method (a sync wait nobody fulfils), and the
+	 * key of a read that never returns is never noted below. So each read is written to the marks file
+	 * before and after: the "bag>" with no "bag<" is the key the store's JS thread is stuck on.
+	 */
+	{
+		const char *trace = knob("HAKIOS_BAG_TRACE");
+		const char *me = who_i_am();
+		bool tr = trace != NULL && *trace != '0' && me != NULL && strcmp(me, "AppStore") == 0;
+		char tkey[120] = "(no key)", tline[240];
+		unsigned tid = pthread_mach_thread_np(pthread_self());
+
+		if (tr) {
+			SEL ks = sel_registerName("key");
+			id k0 = class_getInstanceMethod(object_getClass(self), ks) != NULL ?
+			    ((id (*)(id, SEL))objc_msgSend)(self, ks) : NULL;
+
+			if (k0 != NULL) {
+				text_of(k0, tkey, sizeof(tkey));
+			}
+			snprintf(tline, sizeof(tline), "bag> %s tid %u\n", tkey, tid);
+			marks_line(tline);
+		}
+		result = old_bagValue(self, cmd, error);
+		if (tr) {
+			snprintf(tline, sizeof(tline), "bag< %s %s tid %u\n", tkey, result != NULL ? "value" : "nil", tid);
+			marks_line(tline);
+		}
+	}
 	returned[COUNT_bagValue]++;
 	/*
 	 * The key, and NOT by asking the AMSBagValue to describe itself. That is what the first version
@@ -5215,7 +7997,42 @@ new_bagValue(id self, SEL cmd, void *error)
 		id key = class_getInstanceMethod(object_getClass(self), key_sel) != NULL ?
 		    ((id (*)(id, SEL))objc_msgSend)(self, key_sel) : NULL;
 
-		note_bagkey(key != NULL ? text_of(key, which, sizeof(which)) : "(no key)", result != NULL);
+		const char *kstr = key != NULL ? text_of(key, which, sizeof(which)) : "(no key)";
+
+		note_bagkey(kstr, result != NULL);
+		/*
+		 * THE TODAY TAB URL. "tabs/standard" comes back as the array of tab entries; the today entry
+		 * carries no editorial-page-names/ids, so Tab.editorialPageUrls is nil, pageUrl is nil, and the
+		 * Today page never issues its /v1/editorial GET. Splice the keys in so the GET is built (it then
+		 * leaves h3-off and sapd-signed; amp-api answers 200). HAKIOS_TODAY_URL gates it.
+		 */
+		if (result != NULL && (strcmp(kstr, "tabs/standard") == 0 || strcmp(kstr, "tabs") == 0)) {
+			const char *on = knob("HAKIOS_TODAY_URL");
+			static bool told_class;
+
+			/* the patch below acts only on an NSArray: say what came back, once, when it is not that */
+			if (!told_class) {
+				told_class = true;
+				say("hakios: store: bag value %s is a %s\n", kstr, object_getClassName((id)result));
+			}
+
+			if (on != NULL && *on != '0') {
+				const char *slug = knob("HAKIOS_TODAY_SLUG");
+				static bool said;
+				id patched;
+
+				if (slug == NULL || *slug == '\0')
+					slug = "today";
+				patched = patch_today_tabs_array((id)result, slug);
+				if (patched != (id)result) {
+					if (!said) {
+						said = true;
+						say("hakios: store: PATCHED Today tab via AMSBagValue(%s) slug=%s\n", kstr, slug);
+					}
+					return (void *)patched;
+				}
+			}
+		}
 	}
 	return result;
 }
@@ -5514,9 +8331,62 @@ new_bagValue_store(id self, SEL cmd, id key, long valueType)
 	return result;
 }
 
+/*
+ * THE REACHABILITY GATE, AND WHY AN AWAIT CAN WAIT FOR EVER. Static read of AppStoreKit (cache
+ * 24B119): AppStoreKit.makeNetworkInquiry() (@0x20b681dd8) is unconditional -- it allocates
+ * NWPathNetworkInquiry, takes that class's metadata accessor (...CMa @0x20b467fdc) and the
+ * NetworkInquiry witness table and returns the existential. No branch, no preference, no second
+ * implementation: nothing outside the process can make the store believe it is online.
+ * NWPathNetworkInquiry.isLikelyReachable (@0x20b786bf8) reads [[self->evaluator path] status] --
+ * self in x20 (Swift's self register), the evaluator at ivar +0x10 -- and answers
+ * (status & ~2) == 1, so TRUE only for NWPathStatusSatisfied(1) and Satisfiable(3), FALSE for
+ * Invalid(0) and Unsatisfied(2). JSFreshnessWatchdog is handed that inquiry beside the bag and
+ * BagOfflinePolicy, and NetworkInquiry.observe(on:_:) is how a caller waits for the path to become
+ * usable -- an await on a path that stays Invalid is never resumed, which is the shape the
+ * continuation spy reports above.
+ *
+ * NWPath and NWPathEvaluator are plain ObjC classes of Network.framework (_OBJC_CLASS_$_NWPath),
+ * and the Swift getter reaches them through objc_msgSend, so the answer can be changed with
+ * method_setImplementation -- not by patching a getter inside the shared cache, which is the inline
+ * patch that crash-looped connect().
+ *
+ * The real status is said ONCE in every run whether the switch is on or not: that is the
+ * measurement, and it costs nothing. HAKIOS_FORCE_REACHABLE=1 then answers Satisfied(1) for every
+ * NWPath in this process. It is a QUESTION, not a cure: if the bootstrap advances with it, the
+ * stuck await was the path, and the work after that is why the path is Invalid at all (net_test
+ * nwpath says the status; a missing State:/Network/Global/IPv4 in configd is the usual reason).
+ */
+static long (*old_nwpath_status)(id, SEL);
+
+static long
+new_nwpath_status(id self, SEL sel)
+{
+	static bool said_real;
+	static bool said_forced;
+	const char *on = knob("HAKIOS_FORCE_REACHABLE");
+	long real = old_nwpath_status != NULL ? old_nwpath_status(self, sel) : 0;
+
+	if (!said_real) {
+		said_real = true;
+		say("hakios: store: NWPath status %ld (1 satisfied, 3 satisfiable: reachable; 0 invalid, 2 unsatisfied: not)\n",
+		    real);
+	}
+	if (on == NULL || *on == '0') {
+		return real;
+	}
+	if (!said_forced) {
+		said_forced = true;
+		say("hakios: store: NWPath status answered as 1 (satisfied) instead of %ld\n", real);
+	}
+	return 1;
+}
+
 static struct replacement replacements[] = {
 	{ "ISAMSBagShim", "arrayForKey:", false, (IMP)new_arrayForKey_store, (IMP *)&old_arrayForKey_store, false },
+	/* the path the store's reachability gate reads: said every run, forced only on the switch */
+	{ "NWPath", "status", false, (IMP)new_nwpath_status, (IMP *)&old_nwpath_status, false },
 	{ "ISAMSBagShim", "_bagValueForKey:valueType:", false, (IMP)new_bagValue_store, (IMP *)&old_bagValue_store, false },
+	{ "AMSContractBagShim", "_bagValueForBagKey:bagValueType:", false, (IMP)new_contract_bagvalue, (IMP *)&old_contract_bagvalue, false },
 	/* the door every consumer of a storefront goes through */
 	{ "ACAccount", "ams_storefront", false, (IMP)new_ams_storefront, (IMP *)&old_ams_storefront, false },
 	{ "ACAccount", "ams_storefrontForMediaType:", false, (IMP)new_ams_storefront_media,
@@ -5644,6 +8514,62 @@ static struct replacement replacements[] = {
 	  (IMP)new_addCookiesBlocking, (IMP *)&old_addCookiesBlocking, false },
 	{ "ACAccountStore", "_updateStorefrontInLocalAccount:", false, (IMP)new_updateStorefront,
 	  (IMP *)&old_updateStorefront, false },
+	{ "JPFileEntry", "pathname", false, (IMP)new_fileentry_pathname, (IMP *)&old_fileentry_pathname, false },
+	/* waypoints of an AMS request (net_way) */
+	{ "AMSURLSession", "dataTaskPromiseWithRequestPromise:", false, (IMP)new_sess_promise, (IMP *)&old_sess_promise, false },
+	{ "AMSURLSession", "dataTaskPromiseWithRequestPromise:activity:", false, (IMP)new_sess_promise_act, (IMP *)&old_sess_promise_act, false },
+	{ "AMSURLSession", "dataTaskPromiseWithRequest:activity:", false, (IMP)new_sess_req_act, (IMP *)&old_sess_req_act, false },
+	{ "AMSURLSession", "createDataTaskWithRequest:signpostID:activity:dataTaskCreationCompletionHandler:requestCompletionHandler:", false,
+	  (IMP)new_sess_create, (IMP *)&old_sess_create, false },
+	{ "AMSURLSession", "_reconfigureNewRequest:originalTask:protocolHandler:redirect:", false, (IMP)new_sess_reconf, (IMP *)&old_sess_reconf, false },
+	{ "AMSURLRequestEncoder", "requestByEncodingRequest:parameters:", false, (IMP)new_enc_req, (IMP *)&old_enc_req, false },
+	{ "AMSMediaProtocolHandler", "reconfigureNewRequest:originalTask:redirect:completionHandler:", false,
+	  (IMP)new_media_reconf, (IMP *)&old_media_reconf, false },
+	{ "AMSURLProtocolHandler", "reconfigureNewRequest:originalTask:compressRequestBody:redirect:completionHandler:", false,
+	  (IMP)new_proto_reconf5, (IMP *)&old_proto_reconf5, false },
+	{ "AMSURLProtocolHandler", "_decorateReconfiguredRequest:originalTask:taskInfoOriginalResponse:originalProperties:compressRequestBody:redirect:completionHandler:", false,
+	  (IMP)new_proto_decorate, (IMP *)&old_proto_decorate, false },
+	{ "AMSURLProtocolHandler", "didCreateTask:fromRequest:completionHandler:", false, (IMP)new_proto_didcreate, (IMP *)&old_proto_didcreate, false },
+	{ "NSURLSessionTask", "cancel", false, (IMP)new_task_cancel, (IMP *)&old_task_cancel, false },
+	{ "__NSCFLocalDataTask", "cancel", false, (IMP)new_local_cancel, (IMP *)&old_local_cancel, false },
+	{ "__NSCFURLSessionTask", "cancel", false, (IMP)new_cf_cancel, (IMP *)&old_cf_cancel, false },
+	{ "AMSURLSession", "URLSession:dataTask:didReceiveResponse:completionHandler:", false,
+	  (IMP)new_got_response, (IMP *)&old_got_response, false },
+	{ "AMSURLSession", "invalidateAndCancel", false, (IMP)new_ams_invalidate, (IMP *)&old_ams_invalidate, false },
+	{ "NSURLSession", "invalidateAndCancel", false, (IMP)new_url_invalidate, (IMP *)&old_url_invalidate, false },
+	{ "NSURLSession", "finishTasksAndInvalidate", false, (IMP)new_url_finish, (IMP *)&old_url_finish, false },
+	{ "AMSURLResult", "data", false, (IMP)new_result_data, (IMP *)&old_result_data, false },
+	{ "AMSURLSession", "URLSession:task:didCompleteWithError:", false, (IMP)new_ams_complete,
+	  (IMP *)&old_ams_complete, false },
+	{ "AMSURLSession", "URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:", false,
+	  (IMP)new_will_redirect, (IMP *)&old_will_redirect, false },
+	{ "AMSURLSession", "_formatError:task:decodedObject:", false, (IMP)new_format_error, (IMP *)&old_format_error, false },
+	{ "AMSURLSession", "_retryTask:action:", false, (IMP)new_retry_task, (IMP *)&old_retry_task, false },
+	{ "_TtC9JetEngine12AMSKitAMSBag", "URLForKey:", false, (IMP)new_akbag_url, (IMP *)&old_akbag_url, false },
+	{ "_TtC9JetEngine12AMSKitAMSBag", "boolForKey:", false, (IMP)new_akbag_bool, (IMP *)&old_akbag_bool, false },
+	{ "_TtC9JetEngine12AMSKitAMSBag", "dictionaryForKey:", false, (IMP)new_akbag_dict, (IMP *)&old_akbag_dict, false },
+	{ "_TtC9JetEngine12AMSKitAMSBag", "arrayForKey:", false, (IMP)new_akbag_array, (IMP *)&old_akbag_array, false },
+	{ "_TtC9JetEngine12AMSKitAMSBag", "stringForKey:", false, (IMP)new_akbag_string, (IMP *)&old_akbag_string, false },
+	{ "_TtC9JetEngine12AMSKitAMSBag", "doubleForKey:", false, (IMP)new_akbag_double, (IMP *)&old_akbag_double, false },
+	{ "_TtC9JetEngine12AMSKitAMSBag", "integerForKey:", false, (IMP)new_akbag_integer, (IMP *)&old_akbag_integer, false },
+	{ "_TtC9JetEngine12AMSKitAMSBag", "createSnapshotWithCompletion:", false, (IMP)new_akbag_snapshot, (IMP *)&old_akbag_snapshot, false },
+	/* the store's JS app in clear text, as JetEngine hands it to JavaScriptCore (HAKIOS_JS_DUMP=1) */
+	{ "JSContext", "evaluateScript:", false, (IMP)new_js_eval, (IMP *)&old_js_eval, false },
+	{ "JSContext", "evaluateScript:withSourceURL:", false, (IMP)new_js_eval_url, (IMP *)&old_js_eval_url, false },
+	{ "JSScript", "scriptOfType:withSource:andSourceURL:andBytecodeCache:inVirtualMachine:error:", true,
+	  (IMP)new_jsscript_source, (IMP *)&old_jsscript_source, false },
+	{ "JSScript", "scriptOfType:memoryMappedFromASCIIFile:withSourceURL:andBytecodeCache:inVirtualMachine:error:", true,
+	  (IMP)new_jsscript_mapped, (IMP *)&old_jsscript_mapped, false },
+	/* JSContext capture hooks removed: the JS probe did not pay off (the agents found the media-token
+	 * gate directly), and objectForKeyedSubscript: is a hot path best left unhooked. Functions kept
+	 * above, unregistered, for reference. */
+	{ "AMSMediaTokenService", "fetchMediaToken", false, (IMP)new_fetchMediaToken, (IMP *)&old_fetchMediaToken, false },
+	{ "AMSBag", "arrayForKey:", false, (IMP)new_amsbag_arrayForKey, (IMP *)&old_amsbag_arrayForKey, false },
+	{ "AMSBag", "objectForKey:", false, (IMP)new_amsbag_objectForKey, (IMP *)&old_amsbag_objectForKey, false },
+	{ "AMSBag", "dictionaryForKey:", false, (IMP)new_amsbag_dictForKey, (IMP *)&old_amsbag_dictForKey, false },
+	/* -[JSContext exception] hook removed: that getter is called in the JS hot path and taking the
+	 * exception's description from inside it re-enters JavaScriptCore and SIGSEGVs the store (AppStore
+	 * [365] signal 11). Keep new_jsctx_exception defined but unregistered for reference. */
 	{ "JPReader", "processStream:signatureVerifier:options:error:", false, (IMP)new_processStream,
 	  (IMP *)&old_processStream, false },
 	{ "JEBrotliDecoder", "decompressStreamWithAvailableIn:nextIn:availableOut:nextOut:", false, (IMP)new_brotli,
@@ -5674,6 +8600,10 @@ static struct replacement replacements[] = {
 	{ "NSError", "initWithDomain:code:userInfo:", false, (IMP)new_errorInit, (IMP *)&old_errorInit, false },
 	{ "NSURLSessionTask", "resume", false, (IMP)new_resume_base, (IMP *)&old_resume_base, false },
 	{ "__NSCFLocalSessionTask", "resume", false, (IMP)new_resume_local, (IMP *)&old_resume_local, false },
+	{ "__NSCFLocalDataTask", "resume", false, (IMP)new_resume_data, (IMP *)&old_resume_data, false },
+	{ "NSURLRequest", "initWithURL:cachePolicy:timeoutInterval:", false, (IMP)new_req_initURL,
+	  (IMP *)&old_req_initURL, false },
+	{ "NSMutableURLRequest", "setURL:", false, (IMP)new_mreq_setURL, (IMP *)&old_mreq_setURL, false },
 };
 
 static size_t
@@ -5682,15 +8612,102 @@ replacement_count(void)
 	return sizeof(replacements) / sizeof(replacements[0]);
 }
 
+/*
+ * FORCE A FRESH SESSION (HAKIOS_RESIDENT_INVALID=1). The jetpack is a JS app; the Today feed is fetched
+ * BY the JS and that fetch never happens, so the store may be serving a cached/offline "resident
+ * session" (JSFreshnessWatchdog) that persists across boots under var_store=1. AppStoreKit reads
+ * `AppStoreKit_debugAlwaysTreatResidentSessionAsInvalid` (a JetEngine.PreferenceKey<Bool> from
+ * NSUserDefaults): set it YES and the watchdog treats the resident session as invalid every time, so
+ * the store must bootstrap and fetch fresh instead of reusing a stale offline session. This is a
+ * defaults value, not a hook -- no re-entrancy, no crash. AppStore only, once.
+ */
+static void
+set_resident_invalid(void)
+{
+	static bool done;
+	const char *on = knob("HAKIOS_RESIDENT_INVALID");
+	const char *me = who_i_am();
+	id ud, std, key;
+
+	if (done || on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0) {
+		return;
+	}
+	if (objc_getClass("NSUserDefaults") == NULL || objc_getClass("NSString") == NULL) {
+		return;
+	}
+	std = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSUserDefaults"),
+	    sel_registerName("standardUserDefaults"));
+	key = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
+	    sel_registerName("stringWithUTF8String:"), "AppStoreKit_debugAlwaysTreatResidentSessionAsInvalid");
+	if (std != NULL && key != NULL) {
+		((void (*)(id, SEL, bool, id))objc_msgSend)(std, sel_registerName("setBool:forKey:"), true, key);
+		done = true;
+		say("hakios: store: AppStoreKit_debugAlwaysTreatResidentSessionAsInvalid=YES (force fresh session)\n");
+	}
+}
+
+static void
+install_offline_watch(void)
+{
+	static bool done;
+	const char *on = knob("HAKIOS_WATCH_OFFLINE");
+	const char *me = who_i_am();
+	MSHookFunction_t hook;
+
+	if (done || on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0 || slide == 0) {
+		return;
+	}
+	if (objc_getClass("JSFreshnessWatchdog") == Nil) {       /* wait until AppStoreKit is in */
+		return;
+	}
+	hook = substrate_hook();
+	if (hook == NULL) {
+		return;
+	}
+	done = true;
+	hook((void *)(0x20b7d1d6cUL + slide), (void *)hakios_tramp_isoffline, &old_isoffline_g);
+	say("hakios: store: watching JSFreshnessWatchdog.isOfflineBag (read-only)\n");
+}
+
+static void
+install_bootstrap_watch(void)
+{
+	static bool done;
+	const char *on = knob("HAKIOS_WATCH_BOOTSTRAP");
+	const char *me = who_i_am();
+	MSHookFunction_t hook;
+
+	if (done || on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0 || slide == 0) {
+		return;
+	}
+	if (objc_getClass("JSFreshnessWatchdog") == Nil) {
+		return;
+	}
+	hook = substrate_hook();
+	if (hook == NULL) {
+		return;
+	}
+	done = true;
+	hook((void *)(0x20b7d37ccUL + slide), (void *)hakios_tramp_didfinish, &old_didfinish_g);
+	hook((void *)(0x20b7d29c8UL + slide), (void *)hakios_tramp_wdinit, &old_wdinit_g);
+	say("hakios: store: watching didFinishBootstrap + watchdog init isOffline (large funcs, safe)\n");
+}
+
 static void
 image_added(__unused const struct mach_header *header, __unused intptr_t image_slide)
 {
 	if (watch_only) {
 		return;
 	}
+	set_resident_invalid();         /* force a fresh resident session, not a cached offline one */
+	install_offline_watch();        /* read (not force) the watchdog's offline verdict */
+	install_bootstrap_watch();      /* when bootstrap finishes + isOffline at watchdog init (large funcs) */
 	hook_fairplay();                /* as soon as AppleMediaServices is there, before it runs */
 	hook_bootstrap();               /* ... and trace the store bootstrap phases (AppStore, if asked) */
 	hook_ams_log();                 /* ... and the logging call that kills appstored, once its framework is in */
+	/* hook_connect() disabled: MSHookFunction on the shared-cache connect() crash-loops AppStore (990 vs 13
+	 * baseline). The redirect belongs below userspace -- at the kernel connect path -- or via a carefully
+	 * guarded dyld interpose; left out of the known-good build. snipipe (host :8443) stays ready. */
 	hook_first_unlock();            /* ... and the question jetpackassetd will not start without */
 	for (size_t i = 0; i < sizeof(replacements) / sizeof(replacements[0]); i++) {
 		struct replacement *r = &replacements[i];
@@ -5855,6 +8872,7 @@ hakios_store_init(void)
 	name_uncaught_exceptions();
 	hook_fairplay();                /* first of all: the one call that never comes back */
 	hook_ams_log();                 /* ... and, if its framework is already in, the call that kills appstored */
+	/* hook_connect() disabled (see note at the other call site): MSHookFunction(connect) crash-loops. */
 	hook_first_unlock();            /* ... and the first-unlock question, which MobileKeyBag always answers */
 	{
 		/*

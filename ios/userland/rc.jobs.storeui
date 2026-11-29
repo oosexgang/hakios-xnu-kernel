@@ -1,0 +1,27 @@
+# iOS 27 (RC_JOBS=ios/userland/rc.jobs.storeui root26-ios.sh, with STOREFRONT=1 and wifi=1): the
+# network and SSH up, the phone unlocked, and then nothing on purpose. The App Store is opened,
+# killed and opened again from the computer over SSH, and the screen is taken by `xl screenshot`
+# while the run lasts -- for the questions that have to be asked of a store that is running, and
+# that a fixed list of jobs cannot ask: what the white screen turns into, how long it lasts, and
+# what changes when a switch in /var/hakios-store.conf is written between two launches.
+#
+# var_store=1 is required, not optional: the remembered Wi-Fi network and its passphrase live in
+# /var, so with var_store=0 the radio comes up (en0 exists) and never joins -- configd then says
+# State:/Network/Interface/en0/Link = { Active = 0 }, no DHCP runs, no address, and the path stays
+# unsatisfied(2). Two runs were spent on that.
+#
+# The two taps are the notification dialogs that stand over the home screen after an unlock
+# (Wallet's among them): "Don't Allow" spans x 0.15-0.49 at y 0.582. They are tapped at x 0.27, the gap
+# between the Wallet and Settings icons beneath: usually only one dialog comes, and at 0.32 the spare
+# tap landed on Settings (x 0.31-0.46, y 0.54-0.61), so the store was later opened over Settings and
+# its onboarding's Continue returned there instead of to Today.
+# (oslog=NAME,... in the boot-args: those processes' log from the start, into /private/var/tmp/oslog-boot.txt)
+/redwood/bin/oslog --boot &
+/redwood/bin/net_test wifi
+/redwood/bin/dropbear -F -E -s -p 22 -r /redwood/etc/ssh/dropbear_ed25519_host_key -D /redwood/etc/ssh &
+/redwood/bin/net_test announce en0 5 &
+/redwood/bin/net_test nwpath 4
+/redwood/bin/rwtouch wait 60 swipe 0.5 0.985 0.5 0.3 200
+/redwood/bin/rwtouch wait 5 tap 0.27 0.582
+/redwood/bin/rwtouch wait 3 tap 0.27 0.582
+/bin/ps -A
