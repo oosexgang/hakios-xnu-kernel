@@ -3079,6 +3079,23 @@ hm_own_cache_dir(const char *dir)
 	return access(dir, W_OK | X_OK) == 0;
 }
 
+/*
+ * Whether DIR is a directory the system made for every user to keep a cache of their own in: root's, open to all and
+ * sticky (01777), as the image's var.skel makes HM_CACHE_DIR, which the window server may not make itself in
+ * /private/var/db. hm_own_cache_dir() refuses it to every user but root -- and root would close it (0700) on everyone
+ * else -- so each user's stages go into a directory of its own inside it (HM_CACHE_DIR/UID), made 0700 and taken only
+ * as hm_own_cache_dir() takes any: one someone else made there first (the sticky bit leaves it theirs) or a link is
+ * passed over, never used. Without it the window server's cache went to /var/tmp, empty at every boot, and every boot
+ * compiled CoreAnimation's warm-up anew (28 to 40 s, with chronod and three others aborting meanwhile).
+ */
+static bool
+hm_shared_cache_parent(const char *dir)
+{
+	struct stat st;
+
+	return lstat(dir, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == 0 && (st.st_mode & 07777) == 01777;
+}
+
 - (instancetype)initWithAcceleratorPort:(io_service_t)port
 {
 	/* (hakios) the window server is shown the device, and the processes of hm_shown(): every other client of this
@@ -3260,13 +3277,17 @@ hm_own_cache_dir(const char *dir)
 	/* (a process that may not use HM_CACHE_DIR -- the window server's sandbox, or one of hm_shown()'s that is not root --
 	 * falls back on /var/tmp as before, and past a directory there that another user holds on one of its own: a cache
 	 * for this boot only is better than none, and one shared with another user is worse than none) */
+	/* (HM_CACHE_DIR made by the system for all, root's and sticky: this user's directory inside it, HM_CACHE_DIR/UID --
+	 * hm_shared_cache_parent()) */
 	{
-		char mine[64];
+		char mine[64], shared[sizeof(HM_CACHE_DIR) + 16];
 		const char *dir = NULL;
+		const bool parent = hm_shared_cache_parent(HM_CACHE_DIR);
 
 		snprintf(mine, sizeof(mine), "/var/tmp/hakios-metal-cache-%u", (unsigned)geteuid());
-		if (hm_own_cache_dir(HM_CACHE_DIR)) {
-			dir = HM_CACHE_DIR;
+		snprintf(shared, sizeof(shared), "%s/%u", HM_CACHE_DIR, (unsigned)geteuid());
+		if (hm_own_cache_dir(parent ? shared : HM_CACHE_DIR)) {
+			dir = parent ? shared : HM_CACHE_DIR;
 		} else if (hm_own_cache_dir("/var/tmp/hakios-metal-cache")) {
 			dir = "/var/tmp/hakios-metal-cache";
 		} else if (hm_own_cache_dir(mine)) {

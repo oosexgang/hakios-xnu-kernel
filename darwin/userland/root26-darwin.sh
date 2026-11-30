@@ -192,7 +192,8 @@ printf 'd\t700\t501\t501\t/private/var/mobile/tmp\n' >> "$T/etc/var.skel"
 # the GPU, kept across boots by var_store. The plug-in's own mkdir fails in the window server, which may not write in
 # /private/var/db: without this line its cache went to /var/tmp, empty at every boot, and backboardd compiled its 200
 # and more stages anew each time -- most of its processor time in ir3 while the interface moved (hakios_prof=backboardd,
-# 25.11: ir3_legalize, merge_sets_interfere, ir3_spill at the top)
+# 25.11: ir3_legalize, merge_sets_interfere, ir3_spill at the top). Root's, open to all and sticky: each user keeps
+# its stages in a directory of its own inside it, HM_CACHE_DIR/UID, 0700 (hm_shared_cache_parent)
 printf 'd\t1777\t0\t0\t/private/var/db/hakios-metal-cache\n' >> "$T/etc/var.skel"
 # the libraries the kernel inserts (kern.exec_inject, set by init): LIBRARY NAME..., one line each; @apps is
 # every application (below)
