@@ -1226,10 +1226,22 @@ commandBufferCommit(id self, __unused SEL _cmd)
 		return;
 	}
 	c->committed = YES;
-	for (void (^handler)(id) in c->scheduled) {
-		handler(self);
-	}
 	hakios_metal_cb_commit(c->cb, commandBufferDone, [self retain]);
+	/* the scheduled handlers once the commit has reached the kernel (HakiosMetalCA.m -waitUntilScheduled), not before it */
+	if ([c->scheduled count] != 0) {
+		NSArray *scheduled = [c->scheduled copy];
+		hakios_metal_cb *cb = c->cb;
+
+		[self retain];
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+			hakios_metal_cb_wait_scheduled(cb);
+			for (void (^handler)(id) in scheduled) {
+				handler(self);
+			}
+			[scheduled release];
+			[self release];
+		});
+	}
 }
 
 static void
@@ -1248,8 +1260,13 @@ commandBufferWait(id self, __unused SEL _cmd)
 }
 
 static void
-commandBufferWaitScheduled(__unused id self, __unused SEL _cmd)
+commandBufferWaitScheduled(id self, __unused SEL _cmd)
 {
+	struct commandbuffer *c = slotState(self);
+
+	if (c != NULL && c->committed) {
+		hakios_metal_cb_wait_scheduled(c->cb);   /* (deferred recording: until the commit has reached the kernel) */
+	}
 }
 
 static void

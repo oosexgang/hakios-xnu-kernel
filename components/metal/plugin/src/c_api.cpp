@@ -1906,6 +1906,19 @@ void hakios_metal_cb_wait(hakios_metal_cb* cb) {
     cb->cb->waitUntilCompleted();
 }
 
+uint32_t hakios_metal_cb_fence(hakios_metal_cb* cb) {
+    syncOne(cb);
+    return cb->cb->fenceNumber();
+}
+
+int hakios_metal_queue_fence_passed(hakios_metal_queue* q, uint32_t fence) {
+    return q != nullptr && q->queue != nullptr && q->queue->fencePassed(fence) ? 1 : 0;
+}
+
+void hakios_metal_cb_wait_scheduled(hakios_metal_cb* cb) {
+    syncOne(cb);   // the posted commit has run: CommandQueue::submit has handed the buffer to the kernel (or it failed)
+}
+
 enum hakios_metal_status hakios_metal_cb_status(hakios_metal_cb* cb) {
     syncOne(cb);
     return static_cast<enum hakios_metal_status>(cb->cb->status());
