@@ -393,6 +393,7 @@ private:
         };
         std::vector<StaticGroup> statics;
         uint64_t staticSet = 0;
+        bool nonStatic = false;     // a draw of the pass went into the groups by register: no static group after it (render.cpp)
         bool lastFetched = false;   // the last draw read its attachments (render::encodeInPass's AFTER_FETCH for the next)
     };
     void closePass();
@@ -467,6 +468,9 @@ private:
     std::condition_variable done_;
     bool finished_ = false;                             // (under lock_) the handlers have run: waitUntilCompleted returns
     uint32_t fence_ = 0;
+public:
+    uint32_t fenceNumber() const { return fence_; }   // its submission's, once committed (0 before; metal_canary)
+private:
     uint64_t faultsAtCommit_ = 0;                       // the GPU's reset count then: one more by completion = given up, not run
     std::unique_ptr<Bo> commands_;
     int64_t committedAt_ = 0, completedAt_ = 0;
@@ -484,6 +488,8 @@ public:
     // reset, their memory never reused (for tests and diagnostics)
     size_t quarantinedCount();
     Gpu& gpu() { return gpu_; }
+    // whether the GPU has passed submission FENCE of this queue, now, without waiting (metal_canary)
+    bool fencePassed(uint32_t fence) { return fence != 0 && gpu_.wait(id_, fence, 0) == 0; }
     // the buffers kept for command streams, idle (to see that they are given back and used again)
     size_t idleCommandBuffers();
     // What a draw binds at the slot the front end reserves for Metal's null texture (Kernel: KernelTexture::isNull): a

@@ -3366,6 +3366,15 @@ bool CommandBuffer::appendGrouped(pm4::Stream& to, const pm4::Stream& from, cons
             entries[n++] = uint32_t(staticGpu);
             entries[n++] = uint32_t(staticGpu >> 32);
             p.staticSet = staticGpu;
+            /*
+             * Group 0 holds the static group now, not the program group the draw before may have set: that one is to be
+             * set again before the next draw that has none -- not taken for still there because its words are the same.
+             * And the other way round below: a program group set takes group 0 from the static group. Without both, a
+             * pass whose draws took turns with and without a static group (RenderBox's large text: its path and
+             * accumulator draws) ran draws with another draw's program and state -- the weather widget's temperature and
+             * its lines under it not drawn at all in WidgetRenderer (30.11; metal_gmem_off's NoStatics brought them back).
+             */
+            p.groups[0].last.clear();
             drawstats::builtBy[7].fetch_add(1, std::memory_order_relaxed);
         }
         for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) {
@@ -3431,6 +3440,7 @@ bool CommandBuffer::appendGrouped(pm4::Stream& to, const pm4::Stream& from, cons
             uint64_t gpu = 0;
             if (!groupWords(c, &gpu)) return false;
             G.last = c;
+            if (g == 0) p.staticSet = 0;   // (group 0 is the program group's now: a static group is set again, above)
             // (DIRTY on the programs': it loads state, which runs again however the group was set before -- turnip's)
             entries[n++] = setDrawState0(uint32_t(c.size()), kDrawGroupModes | (g <= 1 || allDirty ? CP_SET_DRAW_STATE__0_DIRTY : 0u), g);
             entries[n++] = uint32_t(gpu);
@@ -3762,7 +3772,16 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     // (for every draw of such a pass or none: one whose static state went into the groups by register would leave its
     // values there, set again over the static group's by the next draw that rebuilt those groups -- on the phone the GPU
     // hung, 28.11, st1. A stage's private memory is in its static state: its place and layout in the key.)
-    const bool staticsOk = groupedNow && !dual && !staticKey.empty() && !(gmemOff_ & (kGmemGroupsOneProgram | kGmemGroupsAllDirty | kGmemNoStatics));
+    /*
+     * ... and "for every draw or none" holds by the pass, not by the draw: a draw that cannot have one (a stage's device
+     * buffers, an empty key) puts its static state into the groups by register, and a static group after it is then
+     * overwritten by those registers as the groups are set again (each tile's start runs them after group 0) -- RenderBox
+     * takes turns between such draws and others in one pass, and the weather widget's temperature and lines under it were
+     * never drawn in WidgetRenderer (30.11; NoStatics brought them back). So once a draw of the pass went in by register,
+     * the rest of the pass does too.
+     */
+    const bool staticsOk = groupedNow && !dual && !staticKey.empty() && !(joins && open_->nonStatic) &&
+                           !(gmemOff_ & (kGmemGroupsOneProgram | kGmemGroupsAllDirty | kGmemNoStatics));
     if (staticsOk) {
         for (const auto& [stage, b] : {std::pair<const Stage*, const Bindings*>{&program.vs, vsb}, {&program.fs, fsb}}) {
             if (stage->k.pvtmemSize == 0) continue;
@@ -3921,6 +3940,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         if (timed) drawStamp(uint32_t(2 * dt.slot));
     }
     if (open_->gmem && open_->grouped) {
+        if (!staticsOk) open_->nonStatic = true;
         const StaticUse su{staticFound, &staticWords, &staticKey, staticHash};
         bool forgot = appendGrouped(into, body, staticsOk ? &su : nullptr);
         if (open_->dual) forgot = appendDeduped(open_->sysStream, bodySys, open_->regs) || forgot;
