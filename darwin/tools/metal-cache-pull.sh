@@ -30,6 +30,13 @@ done
 stages=("$NEW"/*.stage)
 n=0
 [ -e "${stages[0]}" ] && n=${#stages[@]}
+# (a stage of another build of the compiler is never found again -- its name begins with another generation, or, older
+# still, with none -- and only takes room in every image: what was pulled names this build's, the rest goes; the seed
+# had come to 1934 stages of builds long gone, 12 MB of every small image)
+if [ "$n" -gt 0 ]; then
+	gen=$(basename "${stages[0]}" | grep -o '^[0-9a-f]\{8\}-' || true)
+	[ -n "$gen" ] && find "${OUT:?}" -maxdepth 1 -name '*.stage' ! -name "$gen*" -delete
+fi
 cp "$NEW"/*.stage "$OUT/" 2> /dev/null || true
 rm -rf "$NEW"
 echo "metal-cache-pull: $n stages from the phone; $(ls "$OUT" | wc -l) in $OUT ($(du -sh "$OUT" | cut -f1)); root26-darwin.sh carries them"
