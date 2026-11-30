@@ -3527,10 +3527,16 @@ TEST(a_draw_refuses_a_texture_the_fs_cannot_sample) {
     wrongClass.textures = {ints.get()};
     wrongClass.samplers = {&smp};
     refusedWith(texProgram(), wrongClass, "texture 0 is R32Uint (uint); tri_tex_fs_air reads it as texture2d<float>");
+    // a texture made without shader-read usage is sampled all the same, as Apple's driver samples it (PosterBoard's
+    // downsample_4_frag_lph samples a target it made as a render target only)
     Bindings unreadable;
     unreadable.textures = {writeOnly.get()};
     unreadable.samplers = {&smp};
-    refusedWith(texProgram(), unreadable, "texture 0 was made without shader-read usage; tri_tex_fs_air samples it");
+    {
+        Encoded e(r, texProgram(), pass, wholeDraw(6), render::Options{}, Bindings{}, unreadable);
+        CHECK(e.ok);
+        if (!e.ok) std::printf("       %s\n", e.error.c_str());
+    }
     // the prefetch's own slots: a texture index the FS does not declare, a bindless or unknown command
     Bindings ok;
     ok.textures = {tex.get()};
@@ -3956,6 +3962,52 @@ TEST(a_texture_over_an_iosurface_draws_into_the_surfaces_memory) {
         CHECK(head);
         CHECK_EQ(q[128 + 48 * 4], 0u);   // past the width in the first row: not the texture's
     }
+}
+
+// One plane of a '420f' surface as a plain texture (PosterBoard's kernel writes the luma through R8Uint): the plane's rows
+// from the offset the caller read off the surface, its own pitch, a format of its element's bytes -- and refused by
+// name when the element, the size, the alignment or the memory is wrong.
+TEST(a_plane_of_a_two_plane_surface_is_a_texture_of_its_own) {
+    using namespace a6xx;
+    Rig r;
+    const uint32_t k420f = 0x34323066u;
+    r.fake->addSurface(13, 64, 64, 128, k420f, 0, 2);
+    TextureDesc d;
+    d.format = PixelFormat::kR8Uint;
+    d.width = d.height = 64;
+    d.usage = kTextureUsageWrite;
+    std::string why;
+    const Texture::PlaneView luma{0, 128, 64, 64, 1}, chroma{128 * 64, 128, 32, 32, 2};
+    auto y = Texture::wrapSurfacePlane(*r.gpu, 13, d, luma, &why);
+    CHECK(y != nullptr);
+    if (y == nullptr) {
+        std::fprintf(stderr, "  %s\n", why.c_str());
+        return;
+    }
+    CHECK_EQ(y->gpuAddress(), y->buffer()->gpuAddress());
+    CHECK_EQ(y->bytesPerRow(), uint64_t(128));
+    TextureDesc c = d;
+    c.format = PixelFormat::kRG8Unorm;
+    c.width = c.height = 32;
+    c.usage = kTextureUsageRead;
+    auto uv = Texture::wrapSurfacePlane(*r.gpu, 13, c, chroma, &why);
+    CHECK(uv != nullptr);
+    if (uv != nullptr) CHECK_EQ(uv->gpuAddress(), uv->buffer()->gpuAddress() + 128 * 64);
+    auto refusedWith = [&](const TextureDesc& desc, const Texture::PlaneView& p, const char* want) {
+        std::string w;
+        CHECK(Texture::wrapSurfacePlane(*r.gpu, 13, desc, p, &w) == nullptr);
+        CHECK(has(w, want));
+        if (!has(w, want)) std::fprintf(stderr, "  got \"%s\"\n", w.c_str());
+    };
+    TextureDesc wide = d;
+    wide.format = PixelFormat::kRGBA8Unorm;   // (four bytes a pixel over a one-byte plane, the whole width: past the row)
+    refusedWith(wide, luma, "a format of the element's bytes, and the plane's size at most");
+    TextureDesc big = d;
+    big.height = 65;
+    refusedWith(big, luma, "the plane's size at most");
+    const Texture::PlaneView odd{8, 128, 64, 64, 1}, past{128 * 64 * 2, 128, 64, 64, 1};
+    refusedWith(d, odd, "multiples of 64 bytes");
+    refusedWith(d, past, "the rows inside the surface");
 }
 
 // CoreAnimation's YCbCr8_420_2P (500) over a '420f' surface: one texture of both planes, the luma at the surface's

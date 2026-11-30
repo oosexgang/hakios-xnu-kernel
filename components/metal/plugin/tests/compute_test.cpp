@@ -654,14 +654,25 @@ TEST(a_texture_dispatch_that_does_not_fit_is_refused_before_anything_reaches_the
         k.textures[0].isArray = 1;
         CHECK(has(refused(r, k, bind({}, {u32.get()})), "tex_fill addresses texture 0 as 2D array image; texture 0 is of type 2"));
         k = texFillLike();
-        k.textures[0].read = 1;   // read_write: a load needs read usage too
-        CHECK(has(refused(r, k, bind({}, {writeOnly.get()})), "texture 0 was made without shader-read usage; tex_fill loads from it"));
+        // read_write through a texture made write-only: served, as Apple's driver serves it (only Metal's validation
+        // layer holds a kernel to the usage)
+        k.textures[0].read = 1;
+        const uint32_t groups[3] = {8, 4, 1}, local[3] = {8, 8, 1};
+        auto cb = r.queue->commandBuffer();
+        CHECK(cb->dispatch(k, groups, local, bind({}, {writeOnly.get()})));
+        if (!cb->error().empty()) std::printf("       %s\n", cb->error().c_str());
     }
     // a sampled texture with nothing at its index, or the wrong class or usage; the image at 0 is fine
     CHECK(has(refused(r, texCopyLike(), bind({}, {u32.get()})), "tex_copy: no texture bound at index 1"));
     CHECK(has(refused(r, texCopyLike(), bind({}, {u32.get(), nullptr})), "tex_copy: no texture bound at index 1"));
     CHECK(has(refused(r, texCopyLike(), bind({}, {u32.get(), f32.get()})), "texture 1 is R32Float (float); tex_copy reads it as texture2d<uint>"));
-    CHECK(has(refused(r, texCopyLike(), bind({}, {u32.get(), writeOnly.get()})), "texture 1 was made without shader-read usage; tex_copy reads it"));
+    {
+        // (a read of a texture made without shader-read usage: served, as above)
+        const uint32_t groups[3] = {8, 4, 1}, local[3] = {8, 8, 1};
+        auto cb = r.queue->commandBuffer();
+        CHECK(cb->dispatch(texCopyLike(), groups, local, bind({}, {u32.get(), writeOnly.get()})));
+        if (!cb->error().empty()) std::printf("       %s\n", cb->error().c_str());
+    }
     // a sampler the kernel names with nothing at its index
     CHECK(has(refused(r, texSampleLike(), bind({Binding{out.get(), 0}}, {rgba.get()})), "tex_sample_gid: no sampler bound at index 0"));
     CHECK(has(refused(r, texSampleLike(), bind({Binding{out.get(), 0}}, {rgba.get()}, {nullptr})), "tex_sample_gid: no sampler bound at index 0"));

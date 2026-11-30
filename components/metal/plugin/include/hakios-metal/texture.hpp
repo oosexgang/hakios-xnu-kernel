@@ -262,6 +262,15 @@ public:
     };
     static std::shared_ptr<Texture> wrapSurface(Gpu& gpu, uint32_t surfaceId, const TextureDesc& desc, std::string* why,
                                                 const SurfacePlane* chroma = nullptr);
+    // One plane of a surface of several ('420f' and the like) as a plain colour texture: its rows ROW_BYTES apart from
+    // OFFSET in the surface's memory (IOSurfaceGetBaseAddressOfPlane less IOSurfaceGetBaseAddress), PLANE_WIDTH x
+    // PLANE_HEIGHT elements of ELEMENT_BYTES -- an R8 view of the luma that a kernel writes, as PosterBoard's does.
+    struct PlaneView {
+        uint64_t offset;
+        uint32_t rowBytes, width, height, elementBytes;
+    };
+    static std::shared_ptr<Texture> wrapSurfacePlane(Gpu& gpu, uint32_t surfaceId, const TextureDesc& desc, const PlaneView& plane,
+                                                     std::string* why);
     // -[MTLBuffer newTextureWithDescriptor:offset:bytesPerRow:]: a texture whose rows are BUFFER's bytes from OFFSET,
     // BYTES_PER_ROW apart -- the same memory, so a write through either is seen through the other. One level of a
     // colour format, 1D or 2D; the rows the TP takes (a pitch and a start that are multiples of 64 bytes, as for a

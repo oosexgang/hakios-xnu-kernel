@@ -5203,6 +5203,39 @@ hm_memoryless_give(hakios_metal_texture *t, unsigned type, unsigned format, unsi
 			}
 		}
 	}
+	/*
+	 * One plane of a surface of several as a plain texture: an R8 view of a '420f' surface's luma, an RG8 one of its
+	 * chroma -- what a kernel writes a frame through (PosterBoard's, over a 1024x2048 '420f': refused as "2 planes" until
+	 * 30.11). The plane where the surface's own description puts it, at the GPU's alignment or refused by name. (The
+	 * private two-plane formats, 500 and 540, below: both planes as one texture, sampled.)
+	 */
+	if (IOSurfaceGetPlaneCount(surface) > 1 && plane < IOSurfaceGetPlaneCount(surface) && [descriptor pixelFormat] != 500 &&
+	    [descriptor pixelFormat] != 540) {
+		const uint8_t *base = IOSurfaceGetBaseAddress(surface), *at = IOSurfaceGetBaseAddressOfPlane(surface, plane);
+		hakios_metal_texture *one = base != NULL && at != NULL && at >= base ?
+			hakios_metal_texture_new_iosurface_plane(_gpu, IOSurfaceGetID(surface), (unsigned)[descriptor pixelFormat],
+								 (unsigned)[descriptor width], (unsigned)[descriptor height], (unsigned)usage,
+								 (uint64_t)(at - base), (unsigned)IOSurfaceGetBytesPerRowOfPlane(surface, plane),
+								 (unsigned)IOSurfaceGetWidthOfPlane(surface, plane),
+								 (unsigned)IOSurfaceGetHeightOfPlane(surface, plane),
+								 (unsigned)IOSurfaceGetBytesPerElementOfPlane(surface, plane)) : NULL;
+
+		if (one == NULL) {
+			return hm_refuse_texture([NSString stringWithFormat:@"plane %lu of IOSurface %u ('%c%c%c%c', %zu planes) as format %lu: %s",
+								    (unsigned long)plane, IOSurfaceGetID(surface),
+								    (char)(IOSurfaceGetPixelFormat(surface) >> 24), (char)(IOSurfaceGetPixelFormat(surface) >> 16),
+								    (char)(IOSurfaceGetPixelFormat(surface) >> 8), (char)IOSurfaceGetPixelFormat(surface),
+								    IOSurfaceGetPlaneCount(surface), (unsigned long)[descriptor pixelFormat],
+								    base == NULL || at == NULL ? "the surface has no address for the plane" : hakios_metal_error()]);
+		}
+		HM_ONCE("a texture over plane %lu of a surface of %zu planes ('%c%c%c%c'), format %lu: the plane's rows as they lie\n",
+			(unsigned long)plane, IOSurfaceGetPlaneCount(surface), (char)(IOSurfaceGetPixelFormat(surface) >> 24),
+			(char)(IOSurfaceGetPixelFormat(surface) >> 16), (char)(IOSurfaceGetPixelFormat(surface) >> 8),
+			(char)IOSurfaceGetPixelFormat(surface), (unsigned long)[descriptor pixelFormat]);
+		t = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:one descriptor:descriptor usage:usage];
+		[t hakiosSetIOSurface:surface plane:plane];
+		return t;
+	}
 	if (([descriptor pixelFormat] == 500 || [descriptor pixelFormat] == 540) && IOSurfaceGetPlaneCount(surface) == 2 && plane == 0) {
 		/* the private two-plane formats a decoded picture is sampled through, read and never drawn into: 500,
 		 * CoreAnimation's for a photo, sampled as RGB; and 540 (MTLPixelFormatRGB8_420_2P by the descriptor's own
