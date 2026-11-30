@@ -388,10 +388,13 @@ struct KeptTranslation {
     nir_shader* nir;
     air_shader_info info;
 };
-std::mutex gKeptLock;
-std::condition_variable gKeptChanged;
-std::vector<KeptTranslation> gKept;
-std::vector<uint64_t> gTranslating;   // (under gKeptLock) the keys a thread is translating now: the others wait for it
+// (never destroyed, as the contexts are not: the list is what holds them, and destroyed at exit it left them reachable
+// from nothing -- LeakSanitizer's 448 KB "leaked" in 168 blocks -- while a queue's thread still compiling as the process
+// ends would have taken a destroyed lock)
+std::mutex& gKeptLock = *new std::mutex;
+std::condition_variable& gKeptChanged = *new std::condition_variable;
+std::vector<KeptTranslation>& gKept = *new std::vector<KeptTranslation>;
+std::vector<uint64_t>& gTranslating = *new std::vector<uint64_t>;   // (under gKeptLock) the keys a thread is translating now: the others wait for it
 constexpr size_t kKeptTranslations = 6;
 
 // T a clone of KEY's kept NIR, true; or false, and KEY marked as this thread's to translate (doneTranslating after).
