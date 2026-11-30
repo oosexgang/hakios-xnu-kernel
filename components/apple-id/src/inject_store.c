@@ -136,6 +136,7 @@
 #include <poll.h>
 #include <Block.h>
 #include <objc/runtime.h>
+#include <os/log.h>
 #include <pthread.h>
 #include <signal.h>
 #include <time.h>
@@ -161,6 +162,7 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 
 static uintptr_t slide;
 static bool watch_only;         /* accountsd: looked at, never changed (see the constructor) */
+static bool first_pass_pending; /* the constructor's first pass over the images is to come or under way */
 static bool g_absinthe_only;    /* amsaccountsd: install only the ISAMSBagShim absinthe-requests row */
 static CFStringRef storefront;
 
@@ -4272,6 +4274,13 @@ static void *
 late_report(__unused void *ignored)
 {
 	sleep(5);
+	/*
+	 * Not while the constructor is still in its first pass over the images (see swift_module_in()): that
+	 * pass holds dyld's loader lock, and what NSBundle does next may want it.
+	 */
+	while (__atomic_load_n(&first_pass_pending, __ATOMIC_ACQUIRE)) {
+		usleep(100 * 1000);
+	}
 	tell_who_i_am();
 	if (who != NULL && strcmp(who, "accountsd") == 0) {
 		make_account_types();   /* after the daemon has its own database open */
@@ -5580,6 +5589,8 @@ __attribute__((used)) static const struct {
  * and the App Store's content is a JetPack that only this daemon fetches (URLJetPackAssetFetcher takes
  * its downloadsBaseURL from the bag). So the store's "Loading..." and this question may be the same
  * thing. What the phone answers is printed in every report; HAKIOS_UNLOCKED=1 answers 1 instead.
+ * (It was not the same thing: MobileKeyBag answers 1 by itself, and the jetpackassetd that never answered
+ * was deadlocked in this library's own first pass over its images -- see swift_module_in().)
  */
 static int (*old_unlocked_since_boot)(void);
 
@@ -8693,6 +8704,98 @@ install_bootstrap_watch(void)
 	say("hakios: store: watching didFinishBootstrap + watchdog init isOffline (large funcs, safe)\n");
 }
 
+/*
+ * The Swift classes among the rows ("_TtC9JetEngine12AMSKitAMSBag") are looked up only once their module's
+ * image is in. objc_getClass() of a Swift name that is not there is not a miss in a table: the Swift
+ * runtime's class hook demangles the name and scans the type records of every image for it -- and
+ * image_added() runs once per image, under dyld's loader lock. jetpackassetd has no JetEngine, so that was
+ * eight full scans for each of its images, seconds of them while the phone boots, and it ended in a
+ * deadlock: the scan's first os_log_create() (the Swift runtime's tracing) waited for libsystem_trace's
+ * one-time setup, which this library's report thread had begun (NSBundle's logger) and which itself
+ * waited for the loader lock the scanning thread held. The daemon never reached main(), its XPC service
+ * was never listened on, and the App Store stood on "Loading..." until JetEngine gave up on it after 45 s
+ * (a jetpackassetd started later, on demand, answered at once). Now the libsystem_trace setup is done
+ * first thing in the constructor, the report thread waits for the first pass, and a Swift row costs
+ * nothing until its module arrives.
+ */
+static char swift_modules[4][32];
+static unsigned swift_module_count;
+
+static bool
+swift_module_of(const char *class_name, char *module, size_t size)
+{
+	const char *p;
+	char *end;
+	unsigned long n;
+
+	if (strncmp(class_name, "_Tt", 3) != 0) {
+		return false;
+	}
+	for (p = class_name + 3; *p != '\0' && (*p < '0' || *p > '9'); p++) {
+	}
+	n = strtoul(p, &end, 10);
+	if (n == 0 || n >= size || strnlen(end, n) < n) {
+		return false;
+	}
+	memcpy(module, end, n);
+	module[n] = '\0';
+	return true;
+}
+
+static bool
+swift_module_in(const char *module)
+{
+	for (unsigned i = 0; i < __atomic_load_n(&swift_module_count, __ATOMIC_ACQUIRE); i++) {
+		if (strcmp(swift_modules[i], module) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* the image's own name (LC_ID_DYLIB), read from its header: no dyld call, which would want the loader lock */
+static const char *
+image_install_name(const struct mach_header *header)
+{
+	const struct load_command *command;
+
+	if (header == NULL || header->magic != MH_MAGIC_64) {
+		return NULL;
+	}
+	command = (const struct load_command *)((const struct mach_header_64 *)(const void *)header + 1);
+	for (uint32_t i = 0; i < header->ncmds; i++) {
+		if (command->cmd == LC_ID_DYLIB) {
+			return (const char *)command + ((const struct dylib_command *)(const void *)command)->dylib.name.offset;
+		}
+		command = (const struct load_command *)(const void *)((const char *)command + command->cmdsize);
+	}
+	return NULL;
+}
+
+static void
+note_swift_module(const struct mach_header *header)
+{
+	const char *name = image_install_name(header);
+	const char *base = name != NULL ? strrchr(name, '/') : NULL;
+	char module[sizeof(swift_modules[0])];
+
+	if (base == NULL) {
+		return;
+	}
+	base++;
+	for (size_t i = 0; i < sizeof(replacements) / sizeof(replacements[0]); i++) {
+		if (!swift_module_of(replacements[i].class_name, module, sizeof(module)) || strcmp(module, base) != 0) {
+			continue;
+		}
+		if (!swift_module_in(module) && swift_module_count < sizeof(swift_modules) / sizeof(swift_modules[0])) {
+			strlcpy(swift_modules[swift_module_count], module, sizeof(swift_modules[0]));
+			__atomic_store_n(&swift_module_count, swift_module_count + 1, __ATOMIC_RELEASE);
+			say("hakios: store: %s is in: its Swift classes are looked for from now on\n", module);
+		}
+		return;
+	}
+}
+
 static void
 image_added(__unused const struct mach_header *header, __unused intptr_t image_slide)
 {
@@ -8709,11 +8812,17 @@ image_added(__unused const struct mach_header *header, __unused intptr_t image_s
 	 * baseline). The redirect belongs below userspace -- at the kernel connect path -- or via a carefully
 	 * guarded dyld interpose; left out of the known-good build. snipipe (host :8443) stays ready. */
 	hook_first_unlock();            /* ... and the question jetpackassetd will not start without */
+	note_swift_module(header);
 	for (size_t i = 0; i < sizeof(replacements) / sizeof(replacements[0]); i++) {
 		struct replacement *r = &replacements[i];
+		char module[sizeof(swift_modules[0])];
 		Class cls;
 		Method method;
 		IMP original;
+
+		if (!r->done && swift_module_of(r->class_name, module, sizeof(module)) && !swift_module_in(module)) {
+			continue;               /* a Swift class whose module is not in (see swift_module_in()) */
+		}
 
 		if (g_absinthe_only && strcmp(r->class_name, "ISAMSBagShim") != 0) {
 			continue;               /* amsaccountsd: only the absinthe-requests row, nothing else */
@@ -8759,6 +8868,13 @@ hakios_store_init(void)
 {
 	const char *name = getprogname();
 	size_t length = 0;
+
+	/*
+	 * libsystem_trace's one-time setup, here, before this library has a thread of its own: done later, on
+	 * the report thread, it waited for dyld's loader lock while the first pass over the images held that
+	 * lock and waited for it (see swift_module_in())
+	 */
+	(void)os_log_create("com.hakios.store", "init");
 
 	/*
 	 * Both of them: appstored holds the bag, but AppStore.app has an AppleMediaServices of its own
@@ -8901,10 +9017,12 @@ hakios_store_init(void)
 	{
 		pthread_t thread;
 
+		__atomic_store_n(&first_pass_pending, true, __ATOMIC_RELEASE);
 		if (pthread_create(&thread, NULL, late_report, NULL) == 0) {
 			pthread_detach(thread);
 		}
 	}
 	hook_mach_services();
 	_dyld_register_func_for_add_image(image_added);         /* also called for every image already there */
+	__atomic_store_n(&first_pass_pending, false, __ATOMIC_RELEASE);
 }
