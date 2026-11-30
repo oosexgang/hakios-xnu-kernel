@@ -612,7 +612,13 @@ static void hm_fps_core(double seconds);   /* metal_fps: the core's time in a dr
 static BOOL hm_fps_on(void);                          /* metal_fps: command buffers timed pass by pass */
 static NSUInteger hm_target_samples(NSUInteger asked);       /* metal_max_samples: the samples a multisample target is given */
 #define HM_CACHE_DIR  "/private/var/db/hakios-metal-cache"     /* compiled stages, kept across boots by var_store */
-#define HM_CACHE_SEED "/hakios/share/hakios-metal-cache"     /* the same, baked into the image (read-only) */
+/* where the small image is mounted, every path of it below: /hakios as common's mkimage26.py mounts it; a tree that mounts
+ * it elsewhere says so when it builds the plug-in (-DHM_IMAGE_ROOT=...) -- with the path written out, the seed of the
+ * stage cache, QuartzCore-default.metallib and the Vulkan driver were looked for where that tree had nothing */
+#ifndef HM_IMAGE_ROOT
+#define HM_IMAGE_ROOT "/hakios"
+#endif
+#define HM_CACHE_SEED HM_IMAGE_ROOT "/share/hakios-metal-cache"     /* the same, baked into the image (read-only) */
 static BOOL hm_gmem_on(void);                         /* metal_gmem=1: tiled rendering where a pass allows it */
 static BOOL hm_binning_on(void);                      /* metal_gmem_binning=1: the hardware's binning in GMEM passes */
 static unsigned hm_gmem_off(void);                    /* metal_gmem_off=N: GMEM's refinements off, by bit */
@@ -2450,7 +2456,7 @@ hm_bitcode_for(id function, NSString *pipeline, BOOL vertex)
 
 			if (device == nil) device = MTLCreateSystemDefaultDevice();   /* (the function's own answered nil) */
 			NSError *e = nil;
-			id lib = [device newLibraryWithURL:[NSURL fileURLWithPath:@"/hakios/share/ca-share/QuartzCore-default.metallib"]
+			id lib = [device newLibraryWithURL:[NSURL fileURLWithPath:@HM_IMAGE_ROOT "/share/ca-share/QuartzCore-default.metallib"]
 						     error:&e];
 			hm_print("inplace_copy for edr_scale: device %s, library %s%s\n", device ? "yes" : "nil", lib ? "opened" : "not opened: ",
 				 lib ? "" : [[e description] UTF8String]);
@@ -3150,7 +3156,7 @@ hm_own_cache_dir(const char *dir)
 			native_bridge_metal_variant_hook = hm_m2v_variant;
 		}
 		mkdir("/private/var/db/m2v", 0700);
-		id device = native_bridge_metal_open("/hakios/lib/libvulkan_freedreno.dylib",
+		id device = native_bridge_metal_open(HM_IMAGE_ROOT "/lib/libvulkan_freedreno.dylib",
 		    access("/private/var/db/m2v", W_OK) == 0 ? "/private/var/db/m2v" : "/private/var/tmp/m2v", 0, hm_m2v_missing);
 		if (device != nil) {
 			hm_print("device: %s (metal2vulkan over Turnip, class %s)\n", [[device name] UTF8String],
@@ -3565,7 +3571,7 @@ hm_print_callers(const char *what)
 	/* QuartzCore's of this image (the iPhone X's) has no default.metallib beside it; the one made of its own functions
 	 * file (hakios: merge_metallib.py, the four uber shaders, one variant each -- hm_bitcode_for() picks the variant a
 	 * pipeline needs) stands in for it, from where the image puts it */
-	NSString *ours = @"/hakios/share/ca-share/QuartzCore-default.metallib";
+	NSString *ours = @HM_IMAGE_ROOT "/share/ca-share/QuartzCore-default.metallib";
 	NSString *beside = [frame stringByAppendingPathComponent:@"default.metallib"];
 	if ([path rangeOfString:@"QuartzCore.framework"].location != NSNotFound && ![fm fileExistsAtPath:beside] &&
 	    [fm fileExistsAtPath:ours]) {
