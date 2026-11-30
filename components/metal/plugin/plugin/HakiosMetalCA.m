@@ -5309,6 +5309,35 @@ hm_memoryless_give(hakios_metal_texture *t, unsigned type, unsigned format, unsi
 								    IOSurfaceGetID(surface), shape, (unsigned long)plane, (unsigned long)[descriptor usage], named,
 								    rotation, hakios_metal_error()]);
 	}
+	/*
+	 * A ten-bit view (RGB10A2Unorm, BGR10A2Unorm) of a surface asked for as 'w30r', which the kernel made BGRA and marked
+	 * (MiniIOSurface.cpp, HakiosAskedPixelFormat): the pixels are what the surface's maker wrote, ten bits a colour and
+	 * two bits of padding, and VideoToolbox reads them so -- the padding as alpha, zero, and its pictures came out
+	 * transparent. On Apple's GPU the surface keeps its FourCC and its driver reads no alpha in it; here the view reads
+	 * alpha as one (a swizzle, which reads alone see: what is drawn into the surface is drawn as it is).
+	 */
+	if (([descriptor pixelFormat] == MTLPixelFormatRGB10A2Unorm || [descriptor pixelFormat] == MTLPixelFormatBGR10A2Unorm) && plane == 0) {
+		CFTypeRef asked = IOSurfaceCopyValue(surface, CFSTR("HakiosAskedPixelFormat"));
+		uint32_t four = 0;
+
+		if (asked != NULL && CFGetTypeID(asked) == CFNumberGetTypeID()) {
+			CFNumberGetValue((CFNumberRef)asked, kCFNumberSInt32Type, &four);
+		}
+		if (asked != NULL) {
+			CFRelease(asked);
+		}
+		if (four == 'w30r' || four == 'w30R') {
+			hakios_metal_texture *opaque = hakios_metal_texture_new_swizzled(texture, MTLTextureSwizzleRed, MTLTextureSwizzleGreen,
+											  MTLTextureSwizzleBlue, MTLTextureSwizzleOne);
+
+			if (opaque != NULL) {
+				HM_ONCE("a ten-bit view of a surface asked for as '%c%c%c%c' reads alpha as one: its two top bits are padding\n",
+					(char)(four >> 24), (char)(four >> 16), (char)(four >> 8), (char)four);
+				hakios_metal_texture_free(texture);
+				texture = opaque;
+			}
+		}
+	}
 	t = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:texture descriptor:descriptor usage:usage];
 	[t hakiosSetIOSurface:surface plane:plane];
 	return t;
