@@ -1241,6 +1241,68 @@ md_key_int(const struct air_md *node, const char *key, uint64_t *out)
    return i >= 0 && md_int(node, i + 1, out);
 }
 
+/* The global an `air.location_index` names instead of a number, as its index in
+ * the module's list, or -1: the shape of a resource whose index is a function of
+ * the pipeline's function constants (`!"air.location_index", ptr addrspace(2)
+ * @_ZL33__metal_implicit_attr_int_expr_86, i32 1`), which an air.static_init
+ * computes and stores. md_key_int reads no number there and the index stayed 0,
+ * so all ten textures of VideoToolbox's VTMTSComputeFunction1x1 were texture 0
+ * and the pipeline was refused as one that both samples and stores through it.
+ */
+static const struct air_md *md_key_node(const struct air_md *node, const char *key);
+
+static int
+md_op_global(const struct air_module *m, const struct air_md *node, unsigned i)
+{
+   if (!node || i >= node->num_ops || !node->ops[i] || node->ops[i]->kind != AIR_MD_VALUE ||
+       !node->ops[i]->value || node->ops[i]->value->kind != AIR_VALUE_GLOBAL)
+      return -1;
+   for (unsigned g = 0; g < m->num_globals; g++) {
+      if (&m->globals[g]->base == node->ops[i]->value)
+         return (int)g;
+   }
+   return -1;
+}
+
+static int
+md_key_global(const struct air_module *m, const struct air_md *node, const char *key)
+{
+   int i = md_key(node, key);
+   return i < 0 ? -1 : md_op_global(m, node, (unsigned)i + 1);
+}
+
+/* Remember that RESOURCE (bound as PARAM) takes its index from the global NODE's
+ * location names, or exists only when its air.function_constant predicate
+ * (`!{ptr @__metal_implicit_fc_pred_N, !"bool", !"name"}`) holds, when either
+ * is so; false only when there are more of them than are served. */
+static bool
+note_computed_location(struct air_ctx *c, const struct air_md *node, unsigned param,
+                       const struct air_resource *resource)
+{
+   int g = md_key_global(c->m, node, "air.location_index");
+   /* (the predicate matters only beside a computed index: an argument with a numbered index that a false predicate
+    * gates is kept -- QuartzCore's fixed_frag reads such buffers whatever its unsupplied constants say, and taking
+    * them out of the interface left its body with a UBO past num_ubos) */
+   int pred = g >= 0 ? md_op_global(c->m, md_key_node(node, "air.function_constant"), 0) : -1;
+   if (g < 0 || !resource)
+      return true;
+   if (resource->kind == AIR_RESOURCE_THREADGROUP_BUFFER) {
+      /* its index chose a slot of tg_params_plus1 already */
+      air_error(c, "interface: a threadgroup buffer whose air.location_index is computed");
+      return false;
+   }
+   if (c->num_computed_locations >= ARRAY_SIZE(c->computed_locations)) {
+      air_error(c, "interface: more than %u resources whose air.location_index is computed",
+                (unsigned)ARRAY_SIZE(c->computed_locations));
+      return false;
+   }
+   c->computed_locations[c->num_computed_locations++] = (struct air_computed_location) {
+      .param = param, .global = g, .predicate = pred,
+      .resource = (unsigned)(resource - c->info->resources),
+   };
+   return true;
+}
+
 /* the operand after the key, when it is a nested node: the shape Apple uses for
  * a key whose value is itself a list, as `air.function_constant` is
  * (`!{ptr @__metal_implicit_fc_pred_6, !"bool", !"vtx_attr_has_texcoords"}`)
@@ -3115,9 +3177,9 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
       default:
          return air_error(c, "interface: a buffer in address space %u", (unsigned)as);
       }
-      add_resource(c, rk, index, size, read, write, param, node);
+      struct air_resource *r = add_resource(c, rk, index, size, read, write, param, node);
       c->params[param] = air_val_ptr(c, p);
-      return true;
+      return note_computed_location(c, node, param, r);
    }
 
    if (md_key(node, "air.indirect_buffer") >= 0)
@@ -3137,19 +3199,19 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
          .binding = index,
          .is_image = write,
       };
-      add_resource(c, write ? AIR_RESOURCE_IMAGE : AIR_RESOURCE_TEXTURE, index, 0,
-                   sample || read, write, param, node);
+      struct air_resource *r = add_resource(c, write ? AIR_RESOURCE_IMAGE : AIR_RESOURCE_TEXTURE, index, 0,
+                                            sample || read, write, param, node);
       c->params[param] = air_val_ptr(c, p);
-      return true;
+      return note_computed_location(c, node, param, r);
    }
 
    if (md_key(node, "air.sampler") >= 0) {
       uint64_t index = 0;
       md_key_int(node, "air.location_index", &index);
       struct air_ptr p = { .class = AIR_PTR_SAMPLER, .binding = index };
-      add_resource(c, AIR_RESOURCE_SAMPLER, index, 0, true, false, param, node);
+      struct air_resource *r = add_resource(c, AIR_RESOURCE_SAMPLER, index, 0, true, false, param, node);
       c->params[param] = air_val_ptr(c, p);
-      return true;
+      return note_computed_location(c, node, param, r);
    }
 
    /* A TILE SHADER's imageblock. Named here rather than left to the catch-all
@@ -7744,8 +7806,11 @@ plan_global_folding(struct air_ctx *c)
       bool ok = true;
       unsigned stores = 0;
 
+      /* (llvm.used and llvm.compiler.used, which plan_globals skips, list the
+       * global to keep it and are no access to it: VideoToolbox's implicit
+       * location expressions are all in llvm.compiler.used) */
       for (unsigned k = 0; ok && k < c->m->num_globals; k++) {
-         if (k != i && const_mentions(c->m->globals[k]->init, &g->base, 8))
+         if (k != i && !c->global_plan[k].skip && const_mentions(c->m->globals[k]->init, &g->base, 8))
             ok = false;
       }
 
@@ -8054,6 +8119,66 @@ materialise_globals(struct air_ctx *c)
  * this is where a function constant turns into the program-scope variable the
  * body reads (AV1SW computes kPixelShift from kBitDepth that way).
  */
+/* The resources note_computed_location bound at index 0, given their indices:
+ * the values the air.static_init stored into the globals their locations name,
+ * which plan_global_folding let fold and the store's translation found constant
+ * (they are arithmetic on function constants). And the resources whose
+ * argument's predicate folded to false taken out: the argument does not exist in
+ * this specialisation, nothing is bound to it, and its index is often the
+ * constant's "none" (VideoToolbox gives ~0 to every texture a transfer does not
+ * use) -- kept, it set bit 4294967295 of textures_used. Run after
+ * run_static_initializers and before the body, which is the first reader of the
+ * parameters' bindings.
+ */
+static const struct air_global_plan *
+folded_global(struct air_ctx *c, int global)
+{
+   const struct air_global_plan *gpl = c->global_plan && global >= 0 ? &c->global_plan[global] : NULL;
+   return gpl && gpl->fold && gpl->known ? gpl : NULL;
+}
+
+static bool
+resolve_computed_locations(struct air_ctx *c)
+{
+   unsigned removed = 0;
+
+   for (unsigned i = 0; i < c->num_computed_locations; i++) {
+      const struct air_computed_location *l = &c->computed_locations[i];
+      const unsigned ri = l->resource - removed;
+      struct air_resource *r = &c->info->resources[ri];
+      const struct air_global_plan *pred = folded_global(c, l->predicate);
+
+      if (pred && pred->bits == 0) {
+         memmove(r, r + 1, (c->info->num_resources - ri - 1) * sizeof(*r));
+         c->info->num_resources--;
+         removed++;
+         continue;
+      }
+      const struct air_global_plan *gpl = folded_global(c, l->global);
+      const char *gname = c->m->globals[l->global]->base.name;
+      if (!gpl) {
+         /* Not known here -- most often a module compiled without the constants its pipeline
+          * would supply (sweep with no -c: CoreRE's fsRectLightSpill and others). It keeps index 0,
+          * as before this was read at all, and says so: refusing it would refuse what a run
+          * without those constants drew, and a pipeline Metal specialised arrives with numbers. */
+         air_note(c, "%s's air.location_index is the value of %s, which %s: bound at 0",
+                  r->name ? r->name : "a resource", gname ? gname : "a global",
+                  c->global_plan && c->global_plan[l->global].fold
+                     ? "its air.static_init does not make a constant (a function constant it reads "
+                       "was not supplied?)"
+                     : "is not a variable only an air.static_init stores");
+         continue;
+      }
+      if (gpl->bits >= 128)
+         return air_error(c, "interface: %s's air.location_index comes to %llu, past the 128 "
+                             "resources of a kind Metal has",
+                          r->name ? r->name : "a resource", (unsigned long long)gpl->bits);
+      r->index = (unsigned)gpl->bits;
+      c->params[l->param]->ptr.binding = (unsigned)gpl->bits;
+   }
+   return true;
+}
+
 static void
 run_static_initializers(struct air_ctx *c)
 {
@@ -8454,6 +8579,8 @@ air_to_nir(void *mem_ctx, const void *bitcode, size_t size, const char *entry_po
       materialise_globals(&c);
    if (!c.error[0])
       run_static_initializers(&c);
+   if (!c.error[0])
+      resolve_computed_locations(&c);
 
    if (!c.error[0]) {
       if (stitch) {
