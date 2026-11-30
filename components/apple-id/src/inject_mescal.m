@@ -23,6 +23,8 @@
 #include <objc/runtime.h>
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 #include <stdarg.h>
 #include <string.h>
 #include <unistd.h>
@@ -238,6 +240,108 @@ new_fp_exchange(id self, SEL _cmd, id data, NSError **error)
 	return old_fp_exchange(self, _cmd, data, error);
 }
 
+/*
+ * PRIVATE ACCESS TOKENS, refused at once. Before it uses the storefront token, AppleMediaServices asks for
+ * a media token backed by a Private Access Token: -[AMSMediaTokenService _fetchPatBasedToken:...] makes an
+ * NSPPrivateAccessTokenFetcher with the challenge it keeps (in /var, which survives a reboot now) and calls
+ * -fetchTokenWithQueue:completionHandler:, which goes to networkserviceproxy. A token needs Apple's
+ * attestation of the device, which this phone cannot give, and the daemon never answers at all -- it sits in
+ * its run loop -- so AMS waits out its 30-second promise ("Error fetching Private Access Token: Promise Timed
+ * Out") and only then fetches the storefront token, which comes in 0.2 s. Every launch of the App Store spent
+ * those 30 s on "Loading...". Measured in the App Store: the fetch called at 0.6 ms, the fallback at 30405 ms.
+ *
+ * Where Private Access Tokens are not available, the fetcher fails, and AMS falls back at once. So the
+ * fetcher fails here, on the queue it was given, with the completion's own shape: (NSData *token, NSError *).
+ * A completion of any other shape is passed through untouched.
+ */
+static void (*old_pat_fetch)(id, SEL, dispatch_queue_t, id);
+static bool pat_hooked;
+
+static const char *
+block_signature(id block)
+{
+	struct {
+		void *isa;
+		int flags, reserved;
+		void *invoke;
+		struct {
+			unsigned long reserved, size;
+			void *rest[3];
+		} *descriptor;
+	} *b = (__bridge void *)block;
+
+	if (block == nil || (b->flags & (1 << 30)) == 0) {
+		return NULL;
+	}
+	return (const char *)b->descriptor->rest[(b->flags & (1 << 25)) != 0 ? 2 : 0];
+}
+
+static void
+new_pat_fetch(id self, SEL cmd, dispatch_queue_t queue, id handler)
+{
+	const char *signature = block_signature(handler);
+	static int told;
+
+	if (signature == NULL || strcmp(signature, "v24@?0@\"NSData\"8@\"NSError\"16") != 0) {
+		old_pat_fetch(self, cmd, queue, handler);
+		return;
+	}
+	if (told < 3) {
+		told++;
+		say("hakios: mescal: a Private Access Token is asked for: refused at once (none can be had here)\n");
+	}
+	void (^done)(NSData *, NSError *) = handler;
+	NSError *error = [NSError errorWithDomain:@"NSPErrorDomain" code:1 userInfo:@{
+		NSLocalizedDescriptionKey: @"Private Access Tokens are not available on this device" }];
+	dispatch_async(queue != nil ? queue : dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+		done(nil, error);
+	});
+}
+
+static void
+hook_pat_fetcher(void)
+{
+	Class fetcher = objc_getClass("NSPPrivateAccessTokenFetcher");
+	Method method = fetcher != Nil ? class_getInstanceMethod(fetcher,
+	    sel_registerName("fetchTokenWithQueue:completionHandler:")) : NULL;
+
+	if (pat_hooked || method == NULL) {
+		return;
+	}
+	pat_hooked = true;
+	old_pat_fetch = (void (*)(id, SEL, dispatch_queue_t, id))method_getImplementation(method);
+	method_setImplementation(method, (IMP)new_pat_fetch);
+	say("hakios: mescal: -[NSPPrivateAccessTokenFetcher fetchTokenWithQueue:completionHandler:] refuses at once\n");
+}
+
+/*
+ * NetworkServiceProxy is soft-linked by AMS, so it usually arrives after this library. Its image is told by
+ * its own name, read from its header: this runs under dyld's loader lock, and nothing that could want
+ * another lock (no class lookup, no os_log) happens before the one image that matters is here.
+ */
+static void
+pat_image_added(const struct mach_header *header, __unused intptr_t slide)
+{
+	const struct load_command *command;
+	const char *name = NULL, *base;
+
+	if (pat_hooked || header == NULL || header->magic != MH_MAGIC_64) {
+		return;
+	}
+	command = (const struct load_command *)((const struct mach_header_64 *)(const void *)header + 1);
+	for (uint32_t i = 0; i < header->ncmds; i++) {
+		if (command->cmd == LC_ID_DYLIB) {
+			name = (const char *)command + ((const struct dylib_command *)(const void *)command)->dylib.name.offset;
+			break;
+		}
+		command = (const struct load_command *)(const void *)((const char *)command + command->cmdsize);
+	}
+	base = name != NULL ? strrchr(name, '/') : NULL;
+	if (base != NULL && strcmp(base + 1, "NetworkServiceProxy") == 0) {
+		hook_pat_fetcher();
+	}
+}
+
 __attribute__((constructor))
 static void
 hakios_mescal_init(void)
@@ -339,4 +443,5 @@ hakios_mescal_init(void)
 			say("hakios: mescal: -[AMSMescalSession signData:bag:] not found\n");
 		}
 	}
+	_dyld_register_func_for_add_image(pat_image_added);    /* also called for every image already there */
 }
