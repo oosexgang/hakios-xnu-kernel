@@ -190,6 +190,12 @@ hakios_metal_texture *hakios_metal_texture_new_iosurface(hakios_metal_device *de
  * CHROMA_ROW_BYTES its rows; both planes are sampled as one texture. */
 hakios_metal_texture *hakios_metal_texture_new_iosurface2(hakios_metal_device *device, unsigned surface_id, unsigned plane,
     unsigned pixel_format, unsigned width, unsigned height, unsigned usage, uint64_t chroma_offset, unsigned chroma_row_bytes);
+/* one plane of a surface of several ('420f' and the like) as a plain colour texture: PLANE_OFFSET where the plane starts
+ * in the surface's memory (IOSurfaceGetBaseAddressOfPlane less IOSurfaceGetBaseAddress), PLANE_ROW_BYTES its rows,
+ * PLANE_WIDTH x PLANE_HEIGHT elements of ELEMENT_BYTES; a format of the element's bytes (R8 over a luma plane). */
+hakios_metal_texture *hakios_metal_texture_new_iosurface_plane(hakios_metal_device *device, unsigned surface_id, unsigned pixel_format,
+    unsigned width, unsigned height, unsigned usage, uint64_t plane_offset, unsigned plane_row_bytes, unsigned plane_width,
+    unsigned plane_height, unsigned element_bytes);
 /* -[MTLBuffer newTextureWithDescriptor:offset:bytesPerRow:]: a texture over BUFFER's bytes from OFFSET, BYTES_PER_ROW apart
  * (the same memory). NULL with the reason: a pitch or start that is not a multiple of 64 bytes, a pitch past the
  * descriptor's field (4 MiB less 64 bytes), rows past the buffer, a format, type or level count a buffer does not take. */

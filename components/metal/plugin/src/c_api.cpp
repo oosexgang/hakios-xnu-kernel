@@ -677,6 +677,26 @@ hakios_metal_texture* hakios_metal_texture_new_iosurface2(hakios_metal_device* d
     return textureOverSurface(d, surfaceId, plane, pixelFormat, width, height, usage, &chroma);
 }
 
+hakios_metal_texture* hakios_metal_texture_new_iosurface_plane(hakios_metal_device* d, unsigned surfaceId, unsigned pixelFormat, unsigned width,
+                                                               unsigned height, unsigned usage, uint64_t planeOffset, unsigned planeRowBytes,
+                                                               unsigned planeWidth, unsigned planeHeight, unsigned elementBytes) {
+    TextureDesc desc;
+    desc.format = PixelFormat(pixelFormat);
+    desc.width = width;
+    desc.height = height;
+    desc.usage = usage;
+    std::string why;
+    const Texture::PlaneView plane{planeOffset, planeRowBytes, planeWidth, planeHeight, elementBytes};
+    std::shared_ptr<Texture> t = Texture::wrapSurfacePlane(*d->gpu, surfaceId, desc, plane, &why);
+    if (t == nullptr) {
+        failed(why);
+        return nullptr;
+    }
+    auto* r = new hakios_metal_texture;
+    r->texture = std::move(t);
+    return r;
+}
+
 hakios_metal_texture* hakios_metal_texture_new_buffer(hakios_metal_buffer* b, unsigned type, unsigned pixelFormat, unsigned width, unsigned height, unsigned usage,
                                                       uint64_t offset, uint64_t bytesPerRow) {
     TextureDesc desc;

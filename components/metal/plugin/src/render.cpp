@@ -737,9 +737,9 @@ bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, S
             return refuse(why, "texture " + n(t) + " is " + tex->info().name + " (" + elementOf(tex->info().element) + "); " + name + " reads it as texture2d<" +
                                    elementOf(kt.element) + ">");
         }
-        if ((tex->usage() & kTextureUsageRead) == 0) {
-            return refuse(why, "texture " + n(t) + " was made without shader-read usage; " + name + " samples it");
-        }
+        // (a texture made without shader-read usage is sampled all the same, as Apple's driver samples it -- Metal's
+        // validation layer alone holds a draw to the usage: PosterBoard's downsample_4_frag_lph samples a target it made
+        // as a render target only, and the draw was refused; a colour texture's layout here is the same whatever its usage)
         TexConst d = tex->sampledDescriptor();
         memcpy(out->texWords[t], d.dword, sizeof d.dword);
     }
