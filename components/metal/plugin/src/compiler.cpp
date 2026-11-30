@@ -109,6 +109,8 @@ bool knownBufferControlBytes(const void*, size_t, const FunctionConstants&, uint
 
 std::string stageCacheFileName(const void*, size_t, const FunctionConstants&, uint32_t, const KnownBuffer*, uint32_t) { return {}; }
 
+unsigned stageCachePrune() { return 0; }   // (no compiler, no stages of its own: nothing to take away)
+
 #else
 
 namespace {
