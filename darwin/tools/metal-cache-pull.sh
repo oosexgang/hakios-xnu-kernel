@@ -21,9 +21,10 @@ rm -rf "$NEW"
 mkdir -p "$NEW" "$OUT"
 # (the server is dropbear, whose scp speaks the old protocol: -O; the phone's host key is the same at every boot,
 # made from ../ssh/ssh_host_ed25519_key)
-# (HM_CACHE_DIR, or /var/tmp/hakios-metal-cache where the plug-in could not make that one: the window server's
-# sandbox; whichever has them)
-for dir in /private/var/db/hakios-metal-cache /private/var/tmp/hakios-metal-cache; do
+# (the window server's -- mobile's -- directory inside HM_CACHE_DIR, which the image makes for all users to keep one
+# each in (HakiosMetalCA.m: hm_shared_cache_parent); HM_CACHE_DIR itself as an older plug-in used it; or
+# /var/tmp/hakios-metal-cache where the plug-in could not make either: whichever has them)
+for dir in /private/var/db/hakios-metal-cache/501 /private/var/db/hakios-metal-cache /private/var/tmp/hakios-metal-cache; do
 	scp -O -q -i "$KEY" -o StrictHostKeyChecking=accept-new "root@$1:$dir/*.stage" "$NEW/" 2> /dev/null && break
 done
 stages=("$NEW"/*.stage)
