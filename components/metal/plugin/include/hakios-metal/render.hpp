@@ -429,6 +429,9 @@ static_assert(kTableBorderColorAt % 128 == 0 && kTableBorderColorAt + 3 * 128 <=
 // Each group switchable, as compute::Options are: the instrument that found the TIMESTAMP bit. The defaults are the
 // whole stream as turnip's sysmem pass and r3d path have it; the *Alt fields pick the other witness's value where the
 // two disagree, so one boot of --bisect can tell which the hardware wants.
+// Options::staticsExclude: the static groups' blocks written with the draw's own words instead (the bisect's, 01.12)
+inline constexpr uint32_t kStaticsZs = 1, kStaticsMrt = 2, kStaticsMsaa = 4, kStaticsRenderCntl = 8, kStaticsLrz = 16, kStaticsProgramConfig = 32,
+                          kStaticsPrograms = 64, kStaticsVpc = 128, kStaticsFsInputs = 256, kStaticsFsOutputs = 512;
 struct Options {
     bool batchStart = true;      // CP_SET_MODE 0, PC_CCU_INVALIDATE_COLOR/DEPTH + CACHE_INVALIDATE (fd6's three), HLSQ_INVALIDATE_CMD all,
                                  // WFI, kStaticState, CP_SET_DRAW_STATE disable-all, kStaticStateAfterDrawState, the 32 VFD_FETCH sizes,
@@ -455,6 +458,7 @@ struct Options {
     bool fsInputs = true;        // SP_FS_PREFETCH_CNTL, HLSQ_CONTROL_1..5_REG, HLSQ_FS_CNTL_0, GRAS_CNTL, RB_RENDER_CONTROL0/1, RB_SAMPLE_CNTL,
                                  // GRAS_LRZ_PS_INPUT_CNTL, GRAS_SAMPLE_CNTL, VPC_VAR_DISABLE[0..3], VPC_CNTL_0
     bool fsOutputs = true;       // SP_FS_OUTPUT_CNTL0/1, SP_FS_OUTPUT_REG[0], SP/RB_RENDER_COMPONENTS, RB_FS_OUTPUT_CNTL0/1
+    uint8_t staticsExcludeLo = 0, staticsExcludeHi = 0;   // (kStatics*, low and high byte: blocks kept out of a static group, the bisect's)
     bool rast = true;            // GRAS_CL_CNTL, GRAS_SU_CNTL, GRAS_SU_POINT_MINMAX/SIZE, poly offsets, PC_PRIMITIVE_CNTL_0, polygon modes,
                                  // PC_RASTER_CNTL, VPC_UNKNOWN_9107, RB_UNKNOWN_8A00.., GRAS_SC_CNTL
     bool viewportScissor = true; // GRAS_CL_VPORT[0] (y scale negative), GRAS_SC_VIEWPORT_SCISSOR[0], GRAS_CL_Z_CLAMP[0], guardband, RB_Z_CLAMP, GRAS_SC_SCREEN_SCISSOR[0]

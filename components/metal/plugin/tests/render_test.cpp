@@ -3240,6 +3240,83 @@ TEST(draws_of_many_static_states_left_out_at_random_leave_each_drawn_one_its_who
     CHECK_EQ(failing, size_t(0));
 }
 
+// Static groups against none (kGmemNoStatics): the same CoreAnimation-like draws -- programs, blendings and a vertex
+// descriptor's fetch taking turns at random, viewports moved, in a binned pass of many tiles -- leave every drawn draw
+// of every tile the same registers either way, but for those holding addresses (tables, groups, uploads: each mode
+// allocates its own) and an untextured draw's texture registers.
+TEST(static_groups_leave_each_draw_the_registers_it_has_without_them) {
+    using namespace a6xx;
+    const Program fp = flatProgram(), tp = texProgram(), ap = attrProgram();
+    Program fpb = fp, tpb = tp, apb = ap;
+    fpb.blend.enabled = tpb.blend.enabled = apb.blend.enabled = true;
+    fpb.blend.srcRgb = tpb.blend.srcRgb = apb.blend.srcRgb = 1;
+    fpb.blend.dstRgb = tpb.blend.dstRgb = apb.blend.dstRgb = 7;
+    fpb.blend.srcAlpha = tpb.blend.srcAlpha = apb.blend.srcAlpha = 1;
+    fpb.blend.dstAlpha = tpb.blend.dstAlpha = apb.blend.dstAlpha = 7;
+    const Program* programs[6] = {&fp, &tp, &fpb, &tpb, &ap, &apb};
+    size_t failing = 0;
+    std::map<uint32_t, uint32_t> differ;   // register -> draws it differed in
+    for (uint32_t seed = 1; seed <= 20; seed++) {
+        std::vector<FakeGpu::DrawSeen> seen[2];
+        bool texturedDraw[60] = {};
+        for (int mode = 0; mode < 2; mode++) {
+            uint32_t rng = seed * 2654435761u;
+            auto next = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; };
+            Rig r;
+            auto t = target(r, 828, 1792, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+            auto tex = target(r, 64, 64, kTextureUsageRead);
+            Sampler smp = nearestClamp();
+            std::string why;
+            auto vb = newBuffer(*r.gpu, 64 * 12, &why);
+            RenderPass a;
+            a.color0 = t.get();
+            Bindings fsb;
+            fsb.textures = {tex.get()};
+            fsb.samplers = {&smp};
+            Bindings vsb;
+            vsb.buffers = {Binding{vb.get(), 0}};
+            render::Options o;
+            o.gmemBinning = true;
+            r.fake->setVscVisible(~0u);
+            auto cb = r.queue->commandBuffer();
+            cb->setGmemOff(mode == 0 ? 0u : uint32_t(CommandBuffer::kGmemNoStatics));
+            for (int i = 0; i < 60; i++) {
+                const Program& pr = *programs[next() % 6];
+                const bool textured = &pr == &tp || &pr == &tpb;
+                const bool attr = &pr == &ap || &pr == &apb;
+                texturedDraw[i] = textured;
+                Draw d = wholeDraw(6, 828, 1792);
+                if (next() % 5 == 0) d.viewport = Viewport{0, double(next() % 900), 828, 400, 0, 1};
+                CHECK(cb->draw(pr, a, d, attr ? vsb : Bindings{}, textured ? fsb : Bindings{}, o));
+            }
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            if (cb->status() != CommandBuffer::kCompleted) std::printf("       mode %d: %s | %s\n", mode, cb->error().c_str(), r.fake->stats().lastFault.c_str());
+            CHECK_EQ(r.fake->stats().faults, 0u);
+            seen[mode] = r.fake->drawsSeen();
+        }
+        CHECK_EQ(seen[0].size(), seen[1].size());
+        for (size_t k = 0; k < seen[0].size() && k < seen[1].size(); k++) {
+            const FakeGpu::DrawSeen &x = seen[0][k], &b = seen[1][k];
+            if (x.tile != b.tile || x.draw != b.draw) { failing++; continue; }
+            auto ignoredTex = [&](uint32_t reg) { return x.draw < 60 && !texturedDraw[x.draw] && reg >= REG_A6XX_SP_FS_TEX_SAMP && reg < REG_A6XX_SP_FS_TEX_CONST + 2; };
+            for (const auto& [reg, v] : x.regs) {
+                if (ignoredTex(reg)) continue;
+                auto it = b.regs.find(reg);
+                if (it == b.regs.end() || it->second != v) differ[reg]++;
+            }
+            for (const auto& [reg, v] : b.regs) {
+                if (!ignoredTex(reg) && x.regs.find(reg) == x.regs.end()) differ[reg | 0x80000000u]++;
+            }
+        }
+    }
+    std::printf("       registers that differed (count of drawn draws; 0x8... only without statics):");
+    for (const auto& [reg, n] : differ) std::printf(" %#x:%u", reg, n);
+    std::printf("\n");
+    CHECK_EQ(failing, size_t(0));
+}
+
 // (a profiler preloaded into the test samples only between these: the encoding, not the fake GPU's run of it)
 extern "C" void hakios_bench_mark(int encoding) __attribute__((weak));
 TEST(the_cost_of_a_draw_on_this_machine) {

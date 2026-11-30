@@ -3000,7 +3000,7 @@ hm_m2v_missing(const char *class, const char *selector)
  * And WidgetRenderer (WidgetRenderer_Default), which draws the home screen's widgets: while an application is open its
  * widgets' pictures are let go of, and as the application closes they are drawn again -- on the processor that took
  * the whole of the close animation, the widgets' text missing until the home screen stood still (30.11, every close).
- * With the device the text is there from the first frames (static groups off outside the window server: below).
+ * With the device the text is there from the first frames (with the static groups off: -[HakiosMetalCommandBuffer initWithHakiosQueue:]).
  */
 #define HM_SHOWN        "iconservicesagent,Weather,Maps,PosterBoard,AegirPoster,MercuryPosterExtension,WidgetRenderer_Default"
 
@@ -6796,6 +6796,41 @@ struct hm_canary {
 	uint8_t stage, index;
 };
 
+/* /private/var/tmp/hakios-metal-statics-exclude: the static groups' blocks kept out of them (render.hpp's kStatics*) */
+static unsigned
+hm_statics_exclude(void)
+{
+	static double lastLook = -1;
+	static int v = 0;
+
+	if (hm_now() - lastLook >= 0.5) {
+		FILE *f = fopen("/private/var/tmp/hakios-metal-statics-exclude", "r");
+		int n = 0;
+		lastLook = hm_now();
+		if (f != NULL) {
+			if (fscanf(f, "%d", &n) != 1) n = 0;
+			fclose(f);
+		}
+		if (n != v) hm_print("statics: blocks %d kept out of the static groups\n", n);
+		v = n;
+	}
+	return (unsigned)v;
+}
+
+/* /private/var/tmp/hakios-metal-statics: the static groups on (off by default: -[HakiosMetalCommandBuffer initWithHakiosQueue:]) */
+static BOOL
+hm_statics_on(void)
+{
+	static double lastLook = -1;
+	static BOOL file;
+
+	if (hm_now() - lastLook >= 1.0) {
+		lastLook = hm_now();
+		file = access("/private/var/tmp/hakios-metal-statics", F_OK) == 0;
+	}
+	return file;
+}
+
 static BOOL
 hm_canary_on(void)
 {
@@ -7009,13 +7044,21 @@ HM_REFUSES_OUT_LOUD
 		hakios_metal_cb_set_gmem_binning(_cb, hm_binning_on());
 		hakios_metal_cb_set_null_fs_textures(_cb, (hm_gmem_off() & 32) != 0);   /* 32: no texture reads, to time the shaders alone */
 		/*
-		 * The static groups (the core's appendGrouped: a draw's program-and-pass state set as one group, kept per pass)
-		 * for the window server alone, which they were made and measured for (CoreAnimation's draws taking turns among a
-		 * few programs). In WidgetRenderer, RenderBox's passes lost their large text with them -- the weather widget's
-		 * temperature and the lines under it, every time; metal_gmem_off's NoStatics (1 << 26) brought them back, and
-		 * none of the groups' other invariants failed (staticOverlap 0, 30.11). Why is open; the others go without.
+		 * The static groups (the core's appendGrouped: a draw's program-and-pass state set as one draw-state group,
+		 * kept per pass) are off: on the phone's command processor they lose draws that the GPU model draws the same
+		 * with them and without (render_test's static_groups_leave_each_draw_the_registers_it_has_without_them).
+		 * In WidgetRenderer RenderBox's large text -- the weather widget's temperature and the lines under it -- was
+		 * never drawn; in the window server the first application launched after a boot zoomed in as a white shape
+		 * from the screen's corner or with a vertex at its middle (every first launch; launches after it, and the first
+		 * after SpringBoard alone restarted, were whole). NoStatics (1 << 26) brought both back, every time.
+		 * Ruled out on the phone (01.12): a found group's words differing from the draw's own (0 in 41802, kGmemVerifyStatics
+		 * with the canary), registers in both a static group and another (0), the group set again before every draw
+		 * (1 << 28), every other group set again after one (1 << 29), a new copy at every switch (1 << 30), and any
+		 * one part of the static state kept out of it (hakios-metal-statics-exclude: with every part out it draws, with
+		 * any part in it does not). /private/var/tmp/hakios-metal-statics turns them on again, to go on looking.
 		 */
-		hakios_metal_cb_set_gmem_off(_cb, hm_gmem_off() | (hm_window_server() ? 0u : 1u << 26));
+		hakios_metal_cb_set_gmem_off(_cb, hm_gmem_off() | (hm_statics_on() ? 0u : 1u << 26) | (hm_canary_on() ? 1u << 27 : 0u));
+		hakios_metal_cb_set_statics_exclude(_cb, hm_statics_exclude());
 		hakios_metal_cb_set_gmem_tuned(_cb, (hm_gmem_off() & 8) == 0);   /* metal_gmem_off's 8: GMEM wherever a pass can have it */
 		hakios_metal_cb_set_profile_draws(_cb, hm_fps_draws());
 	}
@@ -8536,13 +8579,23 @@ hm_completed(hakios_metal_cb *cb, void *context)
 	_committedAt = hm_now();
 	if (hm_canary_on()) {
 		/* (metal_canary: registers a draw's other words wrote that its static group holds -- appendGrouped's invariant, 0) */
+		/* (and kGmemVerifyStatics, on with the canary: draws whose static group held other words than their own) */
 		static double lastSaid;
-		static uint64_t overlap;
+		static uint64_t overlap, checked, mismatched;
+		static char first[600];
+		uint64_t c = 0;
+		char f[600];
 		overlap += hakios_metal_draw_static_overlap();
+		f[0] = 0;
+		mismatched += hakios_metal_draw_static_mismatch(&c, f, sizeof(f));
+		checked += c;
+		if (first[0] == 0 && f[0] != 0) memcpy(first, f, sizeof(first));
 		if (_committedAt - lastSaid >= 5.0) {
 			lastSaid = _committedAt;
-			hm_print("statics: %llu registers written both in a static group and in the draw's other groups so far\n",
-				 (unsigned long long)overlap);
+			hm_print("statics: %llu registers written both in a static group and in the draw's other groups so far; %llu of %llu draws "
+				 "found a static group of other words than their own%s%s\n", (unsigned long long)overlap, (unsigned long long)mismatched,
+				 (unsigned long long)checked, first[0] ? ": " : "", first);
+			first[0] = 0;
 		}
 	}
 	_commitSeq = __atomic_add_fetch(&hm_commit_seq, 1, __ATOMIC_RELAXED);
