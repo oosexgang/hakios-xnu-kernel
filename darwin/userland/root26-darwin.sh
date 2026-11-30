@@ -588,11 +588,15 @@ cat > $T/etc/rc.jobs <<'EOF'
 EOF
 fi
 # (first: /private/var saved as the run ends, with boot-arg var_store=1; without it var_store ends at once)
+# (then the package manager's prefix made ready, as 16.5's job lists did: prep.sh runs usr/libexec/firmware, which puts
+#  "firmware 27.2" and the cy+ packages into dpkg's database -- what most tweaks depend on ("Depends: firmware (>= 15.0)"),
+#  and which no job of iOS 27 ran, so apt called every such package not installable -- and registers the prefix's own
+#  applications; with the image made JB=0 there is no /var/jb, the exec fails and nothing else changes)
 # (the job runner, init.c run_command, is not a shell: a line is words and an optional final "&", with ">> FILE"
 #  the one redirect; no "[ -x ]", no env prefix. sapd is a plain program whose output is appended to /var; it
 #  sets its own HOME to /usr/local/sapd-home, since the runner forces HOME=/var/mobile. The system image places
 #  sapd on the flash with SAPD_DIR, so the line is harmless when it is absent: exec fails and the store falls back.)
-{ echo "/hakios/bin/var_store watch &"; [ -n "${SAPD_RC:-}" ] && echo "/usr/local/sapd >> /var/sapd.log &"; cat $T/etc/rc.jobs; } > $T/etc/rc.jobs.new && mv $T/etc/rc.jobs.new $T/etc/rc.jobs
+{ echo "/hakios/bin/var_store watch &"; echo "/var/jb/bin/sh /var/jb/prep.sh &"; [ -n "${SAPD_RC:-}" ] && echo "/usr/local/sapd >> /var/sapd.log &"; cat $T/etc/rc.jobs; } > $T/etc/rc.jobs.new && mv $T/etc/rc.jobs.new $T/etc/rc.jobs
 # The image is what somebody would be handed to run this on a second phone, and two of the things put in it
 # are secrets: the Wi-Fi network's name and passphrase, and this machine's ssh keys. One small file each in
 # an image of megabytes: said here, and the image is then readable by its owner alone.
