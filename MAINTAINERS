@@ -271,6 +271,10 @@ T:	workbench/nas_test.c
 T:	workbench/qmi/run.sh
 K:	mpss=
 
+OPENCORE
+F:	tools/opencore.sh
+D:	Documentation/opencore.md
+
 ORIENTATION AND SENSORS
 F:	drivers/board/imu.c
 F:	drivers/board/orientation_core.h

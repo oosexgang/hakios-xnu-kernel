@@ -1850,7 +1850,150 @@ diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
-@@ -2793,6 +2793,8 @@ vc_initialize(__unused struct vc_info * vinfo_p)
+@@ -1293,6 +1293,15 @@ static int vc_rendered_char_size = 0;
+ #define REN_MAX_DEPTH   32
+ static unsigned char vc_rendered_char[ISO_CHAR_HEIGHT * ((REN_MAX_DEPTH / 8) * ISO_CHAR_WIDTH)];
+ 
++/*
++ * hakios: console_scale=2 draws the console's 8 x 16 font at 16 x 32 (on a 32-bit framebuffer): a phone's screen
++ * has the pixels of a large monitor in a hand's width. Every place that turns a character cell into pixels goes
++ * by VC_CHAR_WIDTH and VC_CHAR_HEIGHT.
++ */
++static unsigned int vc_text_scale = 1;
++#define VC_CHAR_WIDTH   (ISO_CHAR_WIDTH * vc_text_scale)
++#define VC_CHAR_HEIGHT  (ISO_CHAR_HEIGHT * vc_text_scale)
++
+ #if defined(XNU_TARGET_OS_OSX)
+ #define CONFIG_VC_PROGRESS_METER_SUPPORT        1
+ #endif /* XNU_TARGET_OS_OSX */
+@@ -1336,7 +1345,7 @@ vc_clear_screen(unsigned int xx, unsigned int yy, unsigned int scrreg_top,
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowscanbytes >> 2;
+ 	rowlongs = vinfo.v_rowbytes >> 2;
+ 
+@@ -1563,6 +1572,41 @@ vc_paint_char_32(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 	if (attrs_previous) {
+ 		theCharPrevious = NULL;
+ 	}
++	if (vc_text_scale > 1) {
++		/* hakios: each pixel of the font a vc_text_scale-pixel square (console_scale) */
++		where = (uint32_t*)(vinfo.v_baseaddr +
++		    (yy * VC_CHAR_HEIGHT * vinfo.v_rowbytes) +
++		    (xx * VC_CHAR_WIDTH * 4));
++		for (i = 0; i < ISO_CHAR_HEIGHT; i++) {
++			uint32_t row[ISO_CHAR_WIDTH], lastpixel = 0;
++			int x;
++			for (x = 0; x < ISO_CHAR_WIDTH; x++) {
++				uint32_t val = *theChar++, save = val;
++				if ((attrs & ATTR_BOLD) && lastpixel && !save) {
++					val = 0xFFFFFFFF;
++				}
++				if (attrs & ATTR_REVERSE) {
++					val = ~val;
++				}
++				if ((attrs & ATTR_UNDER) && i == ISO_CHAR_HEIGHT - 1) {
++					val = ~val;
++				}
++				row[x] = (vc_color_back & ~val) | (vc_color_fore & val);
++				lastpixel = save;
++			}
++			for (unsigned int dy = 0; dy < vc_text_scale; dy++) {
++				uint32_t *store = where;
++				for (x = 0; x < ISO_CHAR_WIDTH; x++) {
++					for (unsigned int dx = 0; dx < vc_text_scale; dx++) {
++						*store++ = row[x];
++					}
++				}
++				where = (uint32_t*)(((unsigned char*)where) + vinfo.v_rowbytes);
++			}
++		}
++		return;
++	}
++
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+ 	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+ 	    (xx * ISO_CHAR_WIDTH * 4));
+@@ -1708,9 +1752,9 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
+ 	}
+ 
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx /** ISO_CHAR_WIDTH*/ * vinfo.v_depth));
+-	for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++	    (yy * VC_CHAR_HEIGHT * vinfo.v_rowbytes) +
++	    (xx /** ISO_CHAR_WIDTH*/ * vinfo.v_depth * vc_text_scale));
++	for (line = 0; line < (int)VC_CHAR_HEIGHT; line++) {
+ 		switch (vinfo.v_depth) {
+ 		case 8:
+ 			where[0] = ~where[0];
+@@ -1722,7 +1766,7 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
+ 			}
+ 			break;
+ 		case 32:
+-			for (col = 0; col < 8; col++) {
++			for (col = 0; col < (int)VC_CHAR_WIDTH; col++) {
+ 				where[col] = ~where[col];
+ 			}
+ 			break;
+@@ -1740,7 +1784,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+ 
+@@ -1751,7 +1795,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 	i = (scrreg_bottom - scrreg_top) - num;
+ 
+ 	while (i-- > 0) {
+-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++		for (line = 0; line < VC_CHAR_HEIGHT; line++) {
+ 			/*
+ 			 * Only copy what is displayed
+ 			 */
+@@ -1774,7 +1818,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+ 
+@@ -1784,7 +1828,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 	i = (scrreg_bottom - scrreg_top) - num;
+ 
+ 	while (i-- > 0) {
+-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++		for (line = 0; line < VC_CHAR_HEIGHT; line++) {
+ 			/*
+ 			 * Only copy what is displayed
+ 			 */
+@@ -2782,8 +2826,15 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
+ static void
+ vc_initialize(__unused struct vc_info * vinfo_p)
+ {
+-	vinfo.v_rows = vinfo.v_height / ISO_CHAR_HEIGHT;
+-	vinfo.v_columns = vinfo.v_width / ISO_CHAR_WIDTH;
++	unsigned int scale = 1;
++	/* hakios: console_scale=2, the font at twice its size; only the 32-bit painter draws it so */
++	if (!PE_parse_boot_argn("console_scale", &scale, sizeof(scale)) || scale != 2 ||
++	    (vinfo.v_depth != 32 && vinfo.v_depth != 30)) {
++		scale = 1;
++	}
++	vc_text_scale = scale;
++	vinfo.v_rows = vinfo.v_height / VC_CHAR_HEIGHT;
++	vinfo.v_columns = vinfo.v_width / VC_CHAR_WIDTH;
+ 	vinfo.v_rowscanbytes = ((vinfo.v_depth + 7) / 8) * vinfo.v_width;
+ 	vc_uiscale = vinfo.v_scale;
+ 	if (vc_uiscale > kMaxProgressData) {
+@@ -2793,6 +2844,8 @@ vc_initialize(__unused struct vc_info * vinfo_p)
  	}
  }
  
@@ -1859,7 +2002,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  void
  initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  {
-@@ -2801,6 +2803,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2801,6 +2854,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  	boolean_t graphics_now;
  	uint32_t delay;
  
@@ -1867,7 +2010,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	if (boot_vinfo) {
  		struct vc_info new_vinfo = vinfo;
  		boolean_t makeMapping = FALSE;
-@@ -2847,6 +2850,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2847,6 +2901,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  #ifndef __LP64__
  			new_vinfo.v_physaddr |= (((uint64_t) boot_vinfo->v_baseAddrHigh) << 32);
  #endif
@@ -1875,7 +2018,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  			kprintf("initialize_screen: b=%08llX, w=%08X, h=%08X, r=%08X, d=%08X\n",                  /* (BRINGUP) */
  			    new_vinfo.v_physaddr, new_vinfo.v_width, new_vinfo.v_height, new_vinfo.v_rowbytes, new_vinfo.v_type);       /* (BRINGUP) */
  		}
-@@ -2860,8 +2864,12 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2860,8 +2915,12 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  			gc_acquired = TRUE;
  		} else {
  			if (makeMapping) {
@@ -1889,7 +2032,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  				 * Framebuffers would normally use VM_WIMG_RT, which
  				 * io_map doesn't support.  However this buffer is set up
  				 * by the bootloader and doesn't require D$ cleaning, so
-@@ -2877,7 +2885,9 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2877,7 +2936,9 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  				} else {
  					newMapSize = (unsigned int) round_page(new_vinfo.v_height * new_vinfo.v_rowbytes);                      /* Remember size */
  				}
@@ -1899,7 +2042,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  			}
  			new_vinfo.v_baseaddr = newVideoVirt + boot_vinfo->v_offset;                     /* Set the new framebuffer address */
  		}
-@@ -2927,6 +2937,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2927,6 +2988,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  			gc_ops.show_cursor  = vc_reverse_cursor;
  			gc_ops.update_color = vc_update_color;
  			gc_initialize(&vinfo);
