@@ -3001,6 +3001,72 @@ wait_stack_start(const char *arguments)
 	say("hakios: waitstack=1: the stacks of the busy threads sampled every 2 ms, said every 5 s\n");
 }
 
+/*
+ * The window server's shader warm-up off its main thread. CoreAnimation's renderer, made inside +[CAWindowServer
+ * serverWithOptions:] (AccelServer::renderer()), warms its Metal pipelines up: CA::OGL::MetalContext::warmup_shaders
+ * queues them on its pipeline queue and waits for them all (dispatch_barrier_sync), and only after that does
+ * backboardd's StartWindowServer let other processes see the displays (-enableOutOfProcessDisplayObservation). On an
+ * iPhone the pipelines come compiled and that is milliseconds. Here, on the first boot after the Metal plug-in's
+ * compiler has changed (its stage cache holds nothing of this build), it translated CoreAnimation's two uber shaders,
+ * 14 s each, and every process that asked +[CADisplay displays] meanwhile was answered 0xfb294002 ("not yet") for
+ * five seconds and then aborted in query_displays ("Unable to query displays from server (-81182718)"): chronod,
+ * contextstored, callservicesd and replicatord, on every such boot. The warm-up is a virtual function whose base
+ * (CA::OGL::Context's) does nothing, and the pipelines it asks for are built on the pipeline queue as CoreAnimation
+ * builds any other asynchronously: a thread of its own waits for them as well as the main thread did.
+ */
+#define VT27_METAL_CONTEXT      0x1e224df10UL   /* vtable for CA::OGL::MetalContext (iOS 27.2) */
+#define VT27_WARMUP_SLOT        0xf0            /* its warmup_shaders(bool) */
+#define CA27_WARMUP_SHADERS     0x1845d5db8UL   /* CA::OGL::MetalContext::warmup_shaders(bool) */
+#define CA27_WARMUP_DIVERSITY   0x59b           /* the slot's signature: key IA, its address blended with this */
+
+static void (*warmup_original)(void *context, bool flag);
+
+static void
+warmup_in_the_background(void *context, bool flag)
+{
+	static dispatch_queue_t queue;
+	static dispatch_once_t once;
+
+	dispatch_once(&once, ^{
+		queue = dispatch_queue_create("hakios.ca-warmup",
+		    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+	});
+	say("hakios: CoreAnimation's shader warm-up goes on off the window server's main thread\n");
+	dispatch_async(queue, ^{
+		const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+
+		warmup_original(context, flag);
+		say("hakios: CoreAnimation's shader warm-up done in %.2f s\n",
+		    (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e9);
+	});
+}
+
+static void
+warmup_off_the_main_thread(uintptr_t cache, size_t cache_length)
+{
+	uintptr_t *entry = (uintptr_t *)(VT27_METAL_CONTEXT + 0x10 + VT27_WARMUP_SLOT + slide);
+	vm_address_t page = (vm_address_t)entry & ~(vm_address_t)(vm_page_size - 1);
+	uintptr_t found;
+
+	if ((uintptr_t)entry < cache || (uintptr_t)entry + sizeof(*entry) > cache + cache_length) {
+		say("hakios: CoreAnimation's warm-up: the table is not in this cache; left alone\n");
+		return;
+	}
+	found = (uintptr_t)ptrauth_strip((void *)*entry, ptrauth_key_asia);
+	if (found != CA27_WARMUP_SHADERS + slide) {
+		say("hakios: CoreAnimation's warm-up: found %#lx, expected %#lx; left alone\n", found - slide, CA27_WARMUP_SHADERS);
+		return;
+	}
+	if (vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
+		say("hakios: CoreAnimation's warm-up: the table cannot be made writable; left alone\n");
+		return;
+	}
+	warmup_original = (void (*)(void *, bool))ptrauth_sign_unauthenticated((void *)found, ptrauth_key_function_pointer, 0);
+	*entry = (uintptr_t)ptrauth_sign_unauthenticated(ptrauth_strip((void *)&warmup_in_the_background, ptrauth_key_function_pointer),
+	    ptrauth_key_asia, ptrauth_blend_discriminator(entry, CA27_WARMUP_DIVERSITY));
+	vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ);
+}
+
 __attribute__((constructor))
 static void
 hakios_init(void)
@@ -3057,6 +3123,7 @@ hakios_init(void)
 		dyld_count_start(arguments);
 		wait_stack_start(arguments);
 		edr_server_start();
+		warmup_off_the_main_thread((uintptr_t)cache, length);
 		/*
 		 * No layer detached to the display: the window server hands an app's full-screen Metal layer (Maps' map) to the
 		 * display as a plane of its own under its frame, and this display has no planes -- MiniIOMobileFramebuffer puts
