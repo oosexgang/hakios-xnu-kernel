@@ -290,20 +290,11 @@ rm -f "$ENT"
 for job in "$J"/*audiomxd* "$J"/*bluetoothd*; do
 	if [ -e "$job" ]; then echo "  job $(basename "$job")"; fi
 done
-# No EDR here: backboardd's job names com.apple.libEDR.Notification, whose server (EDRServerStartService)
-# CoreBrightness starts, and CoreBrightness has no display to run here. launchd kept the port and queued
-# every request: CoreAnimation in backboardd asks EDR at each display state change while holding the lock
-# its display thread needs, and waited out libEDR's timeout, about 40 s: one frame in 40 s on Darwin 27.
-# Without the name a lookup fails at once and libEDR answers that there is no EDR.
-python3 - "$J/com.apple.backboardd.plist" <<'PY'
-import plistlib, sys
-with open(sys.argv[1], 'rb') as f:
-    job = plistlib.load(f)
-if job.get('MachServices', {}).pop('com.apple.libEDR.Notification', None) is not None:
-    with open(sys.argv[1], 'wb') as f:
-        plistlib.dump(job, f)
-    print('  backboardd: no com.apple.libEDR.Notification')
-PY
+# backboardd's job keeps com.apple.libEDR.Notification: libhakios.dylib starts libEDR's server inside backboardd
+# (inject.c edr_server_start), as CoreBrightness does on an iPhone and cannot here (it has no display to run).
+# Taken out of the job before that server existed: launchd kept the port, queued every request, and CoreAnimation
+# waited out libEDR's timeout (about 40 s) holding the lock its display thread needs. Out of the job with no server,
+# CoreAnimation asked libEDR for a client again each time it wanted the display's EDR state, 44 times a second.
 # Jobs that cost the phone more than they give it: ScreenTimeAgent (Screen Time) keeps a core busy all the
 # time on Darwin 27 here (ustacks=top: ~90 % of a core, touched or not) while the window server draws in
 # software. Without the job its Mach services are unknown and their clients fail at once.
