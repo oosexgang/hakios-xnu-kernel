@@ -312,6 +312,16 @@ def english_lprojs():
     return made
 
 
+def device_target(target):
+    """a link's target as the phone resolves it: the extraction wrote 190 of the IPSW's absolute links with this
+    machine's path to the rootfs in front (/home/.../ios27/rootfs/System/...), which on the phone is nothing --
+    /System/Library/LocationBundles/MercuryPosterExtension.appex among them, and locationd, asked for authorization in
+    that bundle's name, failed CLAppMonitor's assert `bundle != nullptr` and died (the wallpaper gallery's crashes)"""
+    if target == ROOT or target.startswith(ROOT + '/'):
+        return target[len(ROOT):] or '/'
+    return target
+
+
 def links(minimal):
     """the symbolic links of the root filesystem (all of them: they cost nothing)"""
     out = []
@@ -322,7 +332,7 @@ def links(minimal):
                 rel = full[len(ROOT) + 1:]
                 if minimal and '/' in rel and not rel.startswith(('usr/lib/', 'System/Library/Frameworks/')):
                     continue
-                out.append((rel, os.readlink(full)))
+                out.append((rel, device_target(os.readlink(full))))
     return out
 
 
@@ -523,6 +533,9 @@ def main():
     shutil.copy2(STAGE0, os.path.join(WORK, 'sbin/launchd'))
     for rel, target in links(minimal):
         dst = os.path.join(WORK, rel)
+        # (a link an earlier build left with the host's path in it is made again)
+        if os.path.islink(dst) and os.readlink(dst) != target and device_target(os.readlink(dst)) == target:
+            os.remove(dst)
         if os.path.lexists(dst) or rel.startswith('System/Library/LaunchDaemons'):
             continue
         os.makedirs(os.path.dirname(dst), exist_ok=True)
