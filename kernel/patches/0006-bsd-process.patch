@@ -743,7 +743,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	if (px_persona->pspi_flags & POSIX_SPAWN_PERSONA_GROUPS) {
  		if (px_persona->pspi_ngroups > NGROUPS_MAX) {
  			return EINVAL;
-@@ -3981,17 +4150,57 @@ spawn_validate_persona(struct _posix_spawn_persona_info *px_persona)
+@@ -3981,17 +4150,67 @@ spawn_validate_persona(struct _posix_spawn_persona_info *px_persona)
  	}
  
  	persona = persona_lookup(px_persona->pspi_id);
@@ -751,9 +751,20 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 -		return ESRCH;
 -	}
 +	/* hakios: no personas exist in this port; a missing one is not an error (see spawn_persona_adopt) */
++
++	/*
++	 * hakios: the checks below are for a caller that is neither root nor entitled to manage personas -- the
++	 * entitlement Apple's own check (above, taken out) asked of every persona spawn. Sileo
++	 * (com.apple.private.persona-mgmt) runs mkdir, chown, chmod, mv, apt and dpkg as root this way from its own
++	 * uid 501; refused (EPERM at the start of posix_spawn), no package was ever moved into apt's archives or
++	 * installed and its queue said "Queued" for ever. miniamfi reads a process's entitlements from its
++	 * signature, so an application without this one is still refused.
++	 */
++	const bool may_manage = kauth_cred_issuser(mycred) || IOCurrentTaskHasEntitlement(PERSONA_MGMT_ENTITLEMENT);
  
  	// non-root process should not be allowed to set persona with uid/gid 0
- 	if (!kauth_cred_issuser(mycred) &&
+-	if (!kauth_cred_issuser(mycred) &&
++	if (!may_manage &&
  	    (px_persona->pspi_uid == 0 || px_persona->pspi_gid == 0)) {
  		error = EPERM;
  	}
@@ -761,7 +772,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	 * hakios: nor with group 0 among its groups, or a group membership uid of 0: with the entitlement check gone that
 +	 * was the way left round the check above (wheel's files, root's group list)
 +	 */
-+	if (!kauth_cred_issuser(mycred) && (px_persona->pspi_flags & POSIX_SPAWN_PERSONA_GROUPS)) {
++	if (!may_manage && (px_persona->pspi_flags & POSIX_SPAWN_PERSONA_GROUPS)) {
 +		if (px_persona->pspi_gmuid == 0) {
 +			error = EPERM;
 +		}
@@ -775,10 +786,9 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	 * hakios: and no identity it has not got, as setuid(), setgid() and setgroups() keep it: any other uid, gid,
 +	 * group or group-membership uid is somebody else's (a daemon's files, its processes to signal, operator's disks)
 +	 */
-+	if (!kauth_cred_issuser(mycred)) {
++	if (!may_manage) {
 +		posix_cred_t pcred = posix_cred_get(mycred);
- 
--	persona_put(persona);
++
 +		if ((px_persona->pspi_flags & POSIX_SPAWN_PERSONA_UID) && px_persona->pspi_uid != pcred->cr_ruid &&
 +		    px_persona->pspi_uid != pcred->cr_uid && px_persona->pspi_uid != pcred->cr_svuid) {
 +			error = EPERM;
@@ -798,14 +808,15 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +			}
 +		}
 +	}
-+
+ 
+-	persona_put(persona);
 +	if (persona) {
 +		persona_put(persona);
 +	}
  	return error;
  }
  
-@@ -4038,7 +4247,36 @@ spawn_persona_adopt(proc_t p, struct _posix_spawn_persona_info *px_persona)
+@@ -4038,7 +4257,36 @@ spawn_persona_adopt(proc_t p, struct _posix_spawn_persona_info *px_persona)
  	 */
  	persona = persona_lookup(px_persona->pspi_id);
  	if (!persona) {
@@ -843,7 +854,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	}
  
  	return persona_proc_adopt(p, persona,
-@@ -4333,6 +4571,7 @@ int
+@@ -4333,6 +4581,7 @@ int
  posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
  {
  	proc_t p = ap;
@@ -851,7 +862,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	user_addr_t pid = uap->pid;
  	int ival[2];            /* dummy retval for setpgid() */
  	char *subsystem_root_path = NULL;
-@@ -4452,6 +4691,28 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+@@ -4452,6 +4701,28 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
  			if ((error = copyin(px_args.attrp, &px_sa, px_sa_offset)) != 0) {
  				goto bad;
  			}
@@ -880,7 +891,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  
  			imgp->ip_px_sa = &px_sa;
  		}
-@@ -4891,6 +5152,7 @@ do_fork1:
+@@ -4891,6 +5162,7 @@ do_fork1:
  		struct kaudit_record *save_uu_ar = uthread->uu_ar;
  		uthread->uu_ar = NULL;
  #endif
@@ -888,7 +899,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  		error = exec_handle_file_actions(imgp,
  		    imgp->ip_px_sa != NULL ? px_sa.psa_flags : 0);
  #if CONFIG_AUDIT
-@@ -4912,6 +5174,7 @@ do_fork1:
+@@ -4912,6 +5184,7 @@ do_fork1:
  		struct kaudit_record *save_uu_ar = uthread->uu_ar;
  		uthread->uu_ar = NULL;
  #endif
@@ -896,7 +907,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  		error = exec_handle_port_actions(imgp, &port_actions);
  #if CONFIG_AUDIT
  		/* Restore the AUE_POSIX_SPAWN audit record. */
-@@ -4953,6 +5216,7 @@ do_fork1:
+@@ -4953,6 +5226,7 @@ do_fork1:
  				goto bad;
  			}
  
@@ -904,7 +915,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  			error = spawn_posix_cred_adopt(p, imgp->ip_px_pcred_info);
  			if (error != 0) {
  				goto bad;
-@@ -4974,6 +5238,7 @@ do_fork1:
+@@ -4974,6 +5248,7 @@ do_fork1:
  			 * to ensure that the new persona has access to the image/file
  			 * being executed.
  			 */
@@ -912,7 +923,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  			error = spawn_persona_adopt(p, imgp->ip_px_persona);
  			if (error != 0) {
  				goto bad;
-@@ -5052,6 +5317,7 @@ do_fork1:
+@@ -5052,6 +5327,7 @@ do_fork1:
  
  #if MAC_SPAWN   /* XXX */
  	if (uap->mac_p != USER_ADDR_NULL) {
@@ -920,7 +931,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  		error = mac_execve_enter(uap->mac_p, imgp);
  		if (error) {
  			goto bad;
-@@ -5063,6 +5329,7 @@ do_fork1:
+@@ -5063,6 +5339,7 @@ do_fork1:
  	 * Warning: If activation failed after point of no return, it returns error
  	 * as 0 and pretends the call succeeded.
  	 */
@@ -928,7 +939,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	error = exec_activate_image(imgp);
  #if defined(HAS_APPLE_PAC)
  	const uint8_t disable_user_jop = imgp->ip_flags & IMGPF_NOJOP ? TRUE : FALSE;
-@@ -5219,6 +5486,10 @@ bad_px_sa:
+@@ -5219,6 +5496,10 @@ bad_px_sa:
  	}
  
  bad:
@@ -939,7 +950,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  
  	if (error == 0) {
  		/* reset delay idle sleep status if set */
-@@ -5282,6 +5553,7 @@ bad:
+@@ -5282,6 +5563,7 @@ bad:
  
  		/* Set task exception ports now that we can check entitlements */
  		if (imgp->ip_px_spa != NULL) {
@@ -947,7 +958,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  			error = exec_handle_exception_port_actions(imgp, &port_actions);
  		}
  
-@@ -5325,8 +5597,11 @@ bad:
+@@ -5325,8 +5607,11 @@ bad:
  				memlimit_options &= ~MEMLIMIT_INACTIVE_FATAL;
  				memlimit_active = -1;
  			}
@@ -959,7 +970,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  		}
  
  		/* Has jetsam relaunch behavior? */
-@@ -5358,6 +5633,7 @@ bad:
+@@ -5358,6 +5643,7 @@ bad:
  			task_set_thread_limit(new_task, (uint16_t)px_sa.psa_thread_limit);
  		}
  		if (error == 0 && imgp->ip_px_sa != NULL && px_sa.psa_conclave_mem_limit > 0) {
@@ -967,7 +978,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  			error = task_set_conclave_mem_limit_internal(new_task, px_sa.psa_conclave_mem_limit);
  		}
  
-@@ -5411,6 +5687,7 @@ bad:
+@@ -5411,6 +5697,7 @@ bad:
  		 * exec_activate_image because task_bank_init checks entitlements that
  		 * aren't loaded until subsequent calls (including exec_resettextvp).
  		 */
@@ -975,7 +986,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  		error = proc_transstart(p, 0, 0);
  
  		if (error == 0) {
-@@ -5473,6 +5750,7 @@ bad:
+@@ -5473,6 +5760,7 @@ bad:
  	if (error == 0 && imgp->ip_px_sa != NULL) {
  		struct _posix_spawnattr *psa = (struct _posix_spawnattr *) imgp->ip_px_sa;
  
@@ -983,7 +994,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  		error = exec_handle_spawnattr_policy(p, imgp->ip_new_thread, psa->psa_apptype, psa->psa_qos_clamp,
  		    psa->psa_darwin_role, &port_actions);
  	}
-@@ -5537,6 +5815,7 @@ bad:
+@@ -5537,6 +5825,7 @@ bad:
  	 * fire.
  	 */
  	if (error == 0) {
@@ -991,7 +1002,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  		error = process_signature(p, imgp);
  
  		/*
-@@ -5765,6 +6044,9 @@ bad:
+@@ -5765,6 +6054,9 @@ bad:
  #endif
  
  	assert(spawn_no_exec || exec_failure_reason == NULL);
@@ -1001,7 +1012,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	return error;
  }
  
-@@ -6724,16 +7006,145 @@ bad:
+@@ -6724,16 +7016,145 @@ bad:
   * Note:	The argument and environment vectors are user space pointers
   *		to arrays of user space pointers.
   */
@@ -1147,7 +1158,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	/*
  	 * Adjust space reserved for the path name by however much padding it
  	 * needs. Doing this here since we didn't know if this would be a 32-
-@@ -6897,6 +7308,114 @@ exec_extract_strings(struct image_params *imgp)
+@@ -6897,6 +7318,114 @@ exec_extract_strings(struct image_params *imgp)
  		imgp->ip_envc++;
  	}
  
@@ -1262,7 +1273,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	/* Save space for envv[] NULL terminator */
  	if (imgp->ip_argspace < new_ptr_size) {
  		error = E2BIG;
-@@ -7789,11 +8308,33 @@ handle_mac_transition:
+@@ -7789,11 +8318,33 @@ handle_mac_transition:
  	 * Also, ensure we always see a modified identity version (rdar://129775819).
  	 */
  	int previous_pid_version = proc_get_ro(p)->p_idversion;
@@ -1301,7 +1312,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	task_set_uniqueid(proc_task(p));
  
  	/*
-@@ -8767,6 +9308,11 @@ process_signature(proc_t p, struct image_params *imgp)
+@@ -8767,6 +9318,11 @@ process_signature(proc_t p, struct image_params *imgp)
  	}
  
  done:
