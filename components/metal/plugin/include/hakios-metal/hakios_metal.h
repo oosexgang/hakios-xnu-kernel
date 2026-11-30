@@ -645,6 +645,13 @@ void hakios_metal_cb_fail(hakios_metal_cb *cb, const char *why);
 /* CALLBACK(CB, CONTEXT) runs once, after completion or error, on the queue's thread; may be NULL */
 void hakios_metal_cb_commit(hakios_metal_cb *cb, void (*callback)(hakios_metal_cb *cb, void *context), void *context);
 void hakios_metal_cb_wait(hakios_metal_cb *cb);
+/* until the commit has reached the kernel (Metal's waitUntilScheduled): with deferred recording hakios_metal_cb_commit
+ * only posts it to the queue's recording thread, and the GPU has nothing of it when that call returns */
+void hakios_metal_cb_wait_scheduled(hakios_metal_cb *cb);
+/* (metal_canary) the submission number a committed buffer was given, 0 before; whether QUEUE's submission FENCE has
+ * been passed by the GPU, now, without waiting */
+uint32_t hakios_metal_cb_fence(hakios_metal_cb *cb);
+int hakios_metal_queue_fence_passed(hakios_metal_queue *queue, uint32_t fence);
 enum hakios_metal_status hakios_metal_cb_status(hakios_metal_cb *cb);
 /* why it ended in HAKIOS_METAL_ERROR, or "" */
 const char *hakios_metal_cb_error(hakios_metal_cb *cb);

@@ -2075,8 +2075,13 @@ HM_REFUSES_OUT_LOUD
 	NSMutableArray *_turned;                 /* HakiosMetalTexture: turned framebuffers drawn here, copied into their surfaces at commit */
 	NSMutableArray *_arenas;                 /* HakiosMetalBuffer: the arenas its encoders' small bytes are in (hm_arena_*) */
 	NSUInteger _arenaUsed;                   /* ...of the last of them */
+	struct hm_canary *_canary;               /* metal_canary: the draws' buffer bytes, fingerprinted at commit (hm_canary_*) */
+	unsigned _canaryCount;
+	uint64_t _commitSeq;                     /* (metal_canary) this process's commits, in order */
+	BOOL _wasHeld;                           /* (metal_canary) its commit was held for an event */
 }
 - (instancetype)initWithHakiosQueue:(HakiosMetalCommandQueue *)queue;
+- (void)hakiosCanaryNote:(id)buffer offset:(uint64_t)offset stage:(unsigned)stage index:(unsigned)index;
 - (HakiosMetalBuffer *)hakiosArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset;
 - (void)hakiosTurnAtCommit:(id)texture;
 - (hakios_metal_cb *)hakiosCommandBuffer;
@@ -2991,8 +2996,13 @@ hm_m2v_missing(const char *class, const char *selector)
  * itself makes the home screen's preview with a CARenderer on the system device: with none it put a nil command
  * queue into the renderer's options and ended ("attempt to insert nil object", -[PBFHomeScreenPreviewImageBuilder
  * _imageForView:]), the gallery closing under the finger and Settings' current wallpapers grey.
+ *
+ * And WidgetRenderer (WidgetRenderer_Default), which draws the home screen's widgets: while an application is open its
+ * widgets' pictures are let go of, and as the application closes they are drawn again -- on the processor that took
+ * the whole of the close animation, the widgets' text missing until the home screen stood still (30.11, every close).
+ * With the device the text is there from the first frames (static groups off outside the window server: below).
  */
-#define HM_SHOWN        "iconservicesagent,Weather,Maps,PosterBoard,AegirPoster,MercuryPosterExtension"
+#define HM_SHOWN        "iconservicesagent,Weather,Maps,PosterBoard,AegirPoster,MercuryPosterExtension,WidgetRenderer_Default"
 
 /* whether this process is the window server, the client the CoreAnimation-only parts of this plug-in were made for */
 static bool
@@ -6769,7 +6779,182 @@ hm_arenas_give(NSArray *arenas)
 	pthread_mutex_unlock(&hm_arena_lock);
 }
 
+/*
+ * metal_canary (a diagnostic: boot-arg metal_canary=1, or /private/var/tmp/hakios-metal-canary present): every draw's
+ * vertex and fragment buffers -- the first HM_CANARY_BYTES from where each is bound -- fingerprinted when the command
+ * buffer is committed and again when the GPU is done with it, before its handlers run. Bytes that differ were written
+ * while the GPU had them: a client reusing a buffer before its frame is done, or this plug-in handing memory on early.
+ * (Metal lets a client fill a buffer after encoding a draw, up to the commit; after the commit it is a race.) Looked for
+ * when an app's card in the close animation lost its lower part or one triangle of its quad (30.11).
+ */
+#define HM_CANARY_MAX 512
+#define HM_CANARY_BYTES 256
+struct hm_canary {
+	id buffer;                      /* retained */
+	uint64_t offset, hash;
+	uint32_t length;
+	uint8_t stage, index;
+};
+
+static BOOL
+hm_canary_on(void)
+{
+	static int boot = -1;
+	static double lastLook = -1;
+	static BOOL file;
+
+	if (boot < 0) {
+		char args[1024] = "";
+		size_t size = sizeof(args) - 1;
+
+		boot = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_canary=1") != NULL;
+	}
+	if (boot) return YES;
+	if (hm_now() - lastLook >= 1.0) {
+		lastLook = hm_now();
+		file = access("/private/var/tmp/hakios-metal-canary", F_OK) == 0;
+	}
+	return file;
+}
+
+static uint64_t
+hm_canary_hash(const uint8_t *p, uint32_t n)
+{
+	uint64_t h = 1469598103934665603ull;
+
+	for (uint32_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
+	return h;
+}
+
+static unsigned hm_canary_checked, hm_canary_changed;
+/*
+ * ... and the exact question: when a command buffer is committed, for each range its draws bind, the last command
+ * buffer that bound the same range -- has the GPU passed its submission? If not, the bytes the client has just
+ * written for this one are bytes that one is still going to read: a reuse before the GPU is done, with no doubt about
+ * late completion handlers (the fingerprint above can be fooled by those).
+ */
+#define HM_REUSE_SLOTS 8192
+static struct { const void *buffer; uint64_t offset, hash; uint32_t fence; hakios_metal_queue *queue; double at; } hm_reuse[HM_REUSE_SLOTS];
+static pthread_mutex_t hm_reuse_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned hm_reuse_checked, hm_reuse_racing;
+
+/*
+ * (an A/B on the phone: /private/var/tmp/hakios-metal-depth holding K, 1..8 -- a commit waits, 100 ms at most, until
+ * at most K of this process's earlier command buffers are still on the GPU. CoreAnimation draws for a 120 Hz panel
+ * while the GPU takes 20 ms and more for an animation's frames; whether it then writes per-draw constants the GPU has
+ * not read yet is what this asks.)
+ */
+static unsigned
+hm_depth_limit(void)
+{
+	static double lastLook = -1;
+	static unsigned k;
+
+	if (hm_now() - lastLook >= 1.0) {
+		lastLook = hm_now();
+		FILE *f = fopen("/private/var/tmp/hakios-metal-depth", "r");
+		unsigned v = 0;
+		if (f != NULL) {
+			if (fscanf(f, "%u", &v) != 1) v = 0;
+			fclose(f);
+		}
+		k = v > 8 ? 8 : v;
+	}
+	return k;
+}
+
+static pthread_mutex_t hm_depth_lock = PTHREAD_MUTEX_INITIALIZER;
+static id hm_depth_ring[9];
+static unsigned hm_depth_at;
+static unsigned hm_depth_waits;
+static double hm_depth_waited;
+
+/* (an A/B on the phone: /private/var/tmp/hakios-sched-old present -- -waitUntilScheduled and the scheduled handlers as
+ * before 30.11, at once after the commit call, whether the commit has reached the kernel or not) */
+static BOOL
+hm_sched_old(void)
+{
+	static double lastLook = -1;
+	static BOOL file;
+
+	if (hm_now() - lastLook >= 1.0) {
+		lastLook = hm_now();
+		file = access("/private/var/tmp/hakios-sched-old", F_OK) == 0;
+	}
+	return file;
+}
+static uint64_t hm_commit_seq, hm_completed_max_seq;    /* (metal_canary) commits numbered; the highest whose completion has come */
+static unsigned hm_completed_out_of_order;              /* completions that came after a later commit's */
+
 @implementation HakiosMetalCommandBuffer
+
+- (void)hakiosCanaryNote:(id)buffer offset:(uint64_t)offset stage:(unsigned)stage index:(unsigned)index
+{
+	const uint8_t *base = buffer != nil ? (const uint8_t *)[(id<MTLBuffer>)buffer contents] : NULL;
+	const NSUInteger length = buffer != nil ? [(id<MTLBuffer>)buffer length] : 0;
+
+	if (base == NULL || offset >= length) return;
+	@synchronized (self) {
+		if (_committed) return;
+		for (unsigned k = _canaryCount > 8 ? _canaryCount - 8 : 0; k < _canaryCount; k++) {
+			if (_canary[k].buffer == buffer && _canary[k].offset == offset) return;   /* (the same as a draw just before) */
+		}
+		if (_canary == NULL) _canary = calloc(HM_CANARY_MAX, sizeof(*_canary));
+		if (_canary == NULL || _canaryCount >= HM_CANARY_MAX) return;
+		struct hm_canary *c = &_canary[_canaryCount++];
+		c->buffer = [buffer retain];
+		c->offset = offset;
+		c->length = (uint32_t)MIN((NSUInteger)HM_CANARY_BYTES, length - offset);
+		c->stage = (uint8_t)stage, c->index = (uint8_t)index;
+	}
+}
+
+/* at commit: the fingerprints */
+- (void)hakiosCanaryCommit
+{
+	for (unsigned k = 0; k < _canaryCount; k++) {
+		struct hm_canary *c = &_canary[k];
+		c->hash = hm_canary_hash((const uint8_t *)[(id<MTLBuffer>)c->buffer contents] + c->offset, c->length);
+	}
+}
+
+/* at completion, before the handlers: the same bytes again */
+- (void)hakiosCanaryCheck
+{
+	for (unsigned k = 0; k < _canaryCount; k++) {
+		struct hm_canary *c = &_canary[k];
+		const uint8_t *p = (const uint8_t *)[(id<MTLBuffer>)c->buffer contents] + c->offset;
+
+		__atomic_add_fetch(&hm_canary_checked, 1, __ATOMIC_RELAXED);
+		if (hm_canary_hash(p, c->length) != c->hash) {
+			const unsigned n = __atomic_add_fetch(&hm_canary_changed, 1, __ATOMIC_RELAXED);
+			if (n <= 40 || (n & (n - 1)) == 0) {
+				NSString *bl = [(id<MTLBuffer>)c->buffer label], *cl = [self label];
+				hm_print("canary: %s buffer %u's bytes %llu..+%u (%s, %lu bytes) changed while the GPU had them; command buffer "
+					 "\"%s\" (commit %llu, %s, queue \"%s\"), %.1f ms after its commit; %u of %u checked so far\n",
+					 c->stage ? "fragment" : "vertex", c->index,
+					 c->offset, c->length, bl != nil ? [bl UTF8String] : "no label", (unsigned long)[(id<MTLBuffer>)c->buffer length],
+					 cl != nil ? [cl UTF8String] : "", _commitSeq, _wasHeld ? "held" : "not held",
+					 [_queue label] != nil ? [[_queue label] UTF8String] : "", (hm_now() - _committedAt) * 1000, n, hm_canary_checked);
+			}
+		}
+	}
+	for (unsigned k = 0; k < _canaryCount; k++) {
+		[_canary[k].buffer release];
+		_canary[k].buffer = nil;
+	}
+	_canaryCount = 0;
+	{
+		static double lastSaid;
+		const double now = hm_now();
+		if (now - lastSaid >= 5.0) {
+			lastSaid = now;
+			hm_print("canary: so far %u changed of %u checked; %u completions after a later commit's; depth limit %u, %u waits; "
+				 "reuse before the GPU was done %u of %u\n", hm_canary_changed, hm_canary_checked, hm_completed_out_of_order,
+				 hm_depth_limit(), hm_depth_waits, hm_reuse_racing, hm_reuse_checked);
+		}
+	}
+}
 
 /* LENGTH bytes copied into this buffer's arena: the arena, and where in it at *OFFSET; nil for more than an arena holds
  * (the caller makes a buffer of its own then) */
@@ -6823,7 +7008,14 @@ HM_REFUSES_OUT_LOUD
 		hakios_metal_cb_set_gmem_min_draws(_cb, hm_gmem_draws());
 		hakios_metal_cb_set_gmem_binning(_cb, hm_binning_on());
 		hakios_metal_cb_set_null_fs_textures(_cb, (hm_gmem_off() & 32) != 0);   /* 32: no texture reads, to time the shaders alone */
-		hakios_metal_cb_set_gmem_off(_cb, hm_gmem_off());
+		/*
+		 * The static groups (the core's appendGrouped: a draw's program-and-pass state set as one group, kept per pass)
+		 * for the window server alone, which they were made and measured for (CoreAnimation's draws taking turns among a
+		 * few programs). In WidgetRenderer, RenderBox's passes lost their large text with them -- the weather widget's
+		 * temperature and the lines under it, every time; metal_gmem_off's NoStatics (1 << 26) brought them back, and
+		 * none of the groups' other invariants failed (staticOverlap 0, 30.11). Why is open; the others go without.
+		 */
+		hakios_metal_cb_set_gmem_off(_cb, hm_gmem_off() | (hm_window_server() ? 0u : 1u << 26));
 		hakios_metal_cb_set_gmem_tuned(_cb, (hm_gmem_off() & 8) == 0);   /* metal_gmem_off's 8: GMEM wherever a pass can have it */
 		hakios_metal_cb_set_profile_draws(_cb, hm_fps_draws());
 	}
@@ -6865,6 +7057,8 @@ HM_REFUSES_OUT_LOUD
 	if (_cb != NULL) {
 		hakios_metal_cb_free(_cb);   /* one in flight is waited for inside; one completed is not */
 	}
+	for (unsigned k = 0; k < _canaryCount; k++) [_canary[k].buffer release];
+	free(_canary);
 	/* (its GPU work is over now: the arenas may be written again) */
 	if (_arenas != nil) hm_arenas_give(_arenas);
 	[_arenas release];
@@ -8336,8 +8530,23 @@ hm_completed(hakios_metal_cb *cb, void *context)
 		HM_ONCE("a command buffer was committed twice; Metal asserts on that, this plug-in does nothing the second time\n");
 		return;
 	}
-	_committed = YES;
+	@synchronized (self) {
+		_committed = YES;
+	}
 	_committedAt = hm_now();
+	if (hm_canary_on()) {
+		/* (metal_canary: registers a draw's other words wrote that its static group holds -- appendGrouped's invariant, 0) */
+		static double lastSaid;
+		static uint64_t overlap;
+		overlap += hakios_metal_draw_static_overlap();
+		if (_committedAt - lastSaid >= 5.0) {
+			lastSaid = _committedAt;
+			hm_print("statics: %llu registers written both in a static group and in the draw's other groups so far\n",
+				 (unsigned long long)overlap);
+		}
+	}
+	_commitSeq = __atomic_add_fetch(&hm_commit_seq, 1, __ATOMIC_RELAXED);
+	if (_canaryCount != 0) [self hakiosCanaryCommit];
 	/* each turned framebuffer drawn into, laid into its surface by the 2D engine after everything that drew it */
 	for (HakiosMetalTexture *t in _turned) {
 		[t hakiosTurnInto:_cb];
@@ -8352,10 +8561,26 @@ hm_completed(hakios_metal_cb *cb, void *context)
 		NSArray *waits = [_waits copy];
 
 		_sent = dispatch_semaphore_create(0);
+		_wasHeld = YES;
 		[self retain];
+		const double heldAt = hm_now();
+		const BOOL ownWait = !met;
 		[_queue hakiosDefer:^{
 			for (NSArray *w in waits) {
 				[[w objectAtIndex:0] hakiosWaitFor:[[w objectAtIndex:1] unsignedLongLongValue]];
+			}
+			{
+				/* (how often and how long the GPU gets a command buffer later than its commit: whatever was shown meanwhile
+				 * did not have it -- metal_canary says each one) */
+				static unsigned held;
+				const unsigned n = __atomic_add_fetch(&held, 1, __ATOMIC_RELAXED);
+				if (hm_canary_on() && (n <= 60 || (n & (n - 1)) == 0)) {
+					NSString *cl = [self label];
+					hm_print("held: command buffer \"%s\" (queue \"%s\") reached the GPU %.1f ms after its commit, %s %lu event "
+						 "values (%u so)\n", cl != nil ? [cl UTF8String] : "", [_queue label] != nil ? [[_queue label] UTF8String] : "",
+						 (hm_now() - heldAt) * 1000, ownWait ? "waiting itself for" : "behind a held one; its own waits",
+						 (unsigned long)[waits count], n);
+				}
 			}
 			[waits release];
 			hakios_metal_cb_commit(_cb, hm_completed, self);
@@ -8370,6 +8595,67 @@ hm_completed(hakios_metal_cb *cb, void *context)
 
 		hakios_metal_cb_commit(_cb, hm_completed, self);
 		hm_fps_commit(hm_now() - began);
+	}
+	if (_canaryCount != 0) {
+		const uint32_t fence = hakios_metal_cb_fence(_cb);
+		hakios_metal_queue *q = [_queue hakiosQueue];
+		const double now = hm_now();
+
+		pthread_mutex_lock(&hm_reuse_lock);
+		for (unsigned k = 0; k < _canaryCount && fence != 0; k++) {
+			const void *b = (const void *)_canary[k].buffer;
+			const uint64_t o = _canary[k].offset;
+			const unsigned slot = (unsigned)(((uintptr_t)b >> 4) * 2654435761u ^ (o >> 4) * 40503u) % HM_REUSE_SLOTS;
+			if (hm_reuse[slot].buffer == b && hm_reuse[slot].offset == o && hm_reuse[slot].fence != 0 && hm_reuse[slot].fence != fence) {
+				hm_reuse_checked++;
+				/* (the same bytes bound again, unchanged -- a table -- is no reuse at all) */
+				if (hm_reuse[slot].hash != _canary[k].hash &&
+				    !hakios_metal_queue_fence_passed(hm_reuse[slot].queue, hm_reuse[slot].fence)) {
+					const unsigned n = ++hm_reuse_racing;
+					if (n <= 30 || (n & (n - 1)) == 0) {
+						NSString *bl = [(id<MTLBuffer>)_canary[k].buffer label];
+						hm_print("reuse: %s buffer %u's bytes at %llu (%s) written for submission %u while submission %u, which "
+							 "binds them too and was committed %.1f ms ago, is not done on the GPU (%u so, of %u checked)\n",
+							 _canary[k].stage ? "fragment" : "vertex", _canary[k].index, o, bl != nil ? [bl UTF8String] : "no label",
+							 fence, hm_reuse[slot].fence, (now - hm_reuse[slot].at) * 1000, n, hm_reuse_checked);
+					}
+				}
+			}
+			hm_reuse[slot].buffer = b, hm_reuse[slot].offset = o, hm_reuse[slot].fence = fence, hm_reuse[slot].queue = q;
+			hm_reuse[slot].hash = _canary[k].hash;
+			hm_reuse[slot].at = now;
+		}
+		pthread_mutex_unlock(&hm_reuse_lock);
+	}
+	{
+		const unsigned k = hm_depth_limit();
+		id older = nil;
+
+		if (k != 0) {
+			pthread_mutex_lock(&hm_depth_lock);
+			const unsigned slot = hm_depth_at % (k + 1);
+			older = hm_depth_ring[slot];          /* the one committed K + 1 commits ago (taken over: released below) */
+			hm_depth_ring[slot] = [self retain];
+			hm_depth_at++;
+			pthread_mutex_unlock(&hm_depth_lock);
+		}
+		if (older != nil) {
+			const double began = hm_now();
+			BOOL waited = NO;
+			while ([(id<MTLCommandBuffer>)older status] < MTLCommandBufferStatusCompleted && hm_now() - began < 0.1) {
+				waited = YES;
+				usleep(200);
+			}
+			if (waited) {
+				const unsigned n = __atomic_add_fetch(&hm_depth_waits, 1, __ATOMIC_RELAXED);
+				hm_depth_waited += hm_now() - began;
+				if ((n & (n - 1)) == 0) {
+					hm_print("depth: %u commits waited for the GPU to come within %u command buffers, %.1f ms each\n", n, k,
+						 hm_depth_waited * 1000 / n);
+				}
+			}
+			[older release];
+		}
 	}
 	[self hakiosDeliverScheduled];
 }
@@ -8389,8 +8675,24 @@ hm_completed(hakios_metal_cb *cb, void *context)
 	if (!_committed) {
 		HM_ONCE("a command buffer was waited on for scheduling before it was committed; Metal would wait for ever, "
 			"this plug-in returns\n");
+		return;
 	}
-	/* committed: hakios_metal_cb_commit returned with it scheduled, so there is nothing left to wait for */
+	/*
+	 * Not "committed, so scheduled": a commit held for an event goes to the GPU from the queue's serial queue later
+	 * (_sent), and with deferred recording even an immediate one is only posted to the queue's recording thread. A
+	 * caller that hands the drawing on after this -- CoreAnimation does with an app's snapshot -- had another queue's
+	 * frame reach the kernel first and show the picture half drawn: the first frames of an app's close, the card's
+	 * lower part missing below a straight line (30.11, filmed; the switcher's snapshot without its title, 29.11, the
+	 * same race seen from the processor's side). So: until the commit has run and reached the kernel.
+	 */
+	if (hm_sched_old()) {
+		return;
+	}
+	if (_sent != NULL) {
+		dispatch_semaphore_wait(_sent, DISPATCH_TIME_FOREVER);
+		dispatch_semaphore_signal(_sent);
+	}
+	hakios_metal_cb_wait_scheduled(_cb);
 }
 
 - (void)waitUntilCompleted
@@ -8434,15 +8736,50 @@ hm_completed(hakios_metal_cb *cb, void *context)
 		scheduled = _scheduled;
 		_scheduled = nil;
 	}
-	for (id handler in scheduled) {
-		[self hakiosDeliver:(MTLCommandBufferHandler)handler];
+	if ([scheduled count] == 0) {
+		[scheduled release];
+		return;
 	}
-	[scheduled release];
+	if (hm_sched_old()) {
+		for (id handler in scheduled) {
+			[self hakiosDeliver:(MTLCommandBufferHandler)handler];
+		}
+		[scheduled release];
+		return;
+	}
+	/* (once the commit has reached the kernel, as -waitUntilScheduled waits for: off this thread, which a deferred
+	 * recording leaves free to go on, and in order with whatever the handlers tell) */
+	[self retain];
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+		hakios_metal_cb_wait_scheduled(_cb);
+		for (id handler in scheduled) {
+			[self hakiosDeliver:(MTLCommandBufferHandler)handler];
+		}
+		[scheduled release];
+		[self release];
+	});
 }
 
 - (void)hakiosCompletedNow
 {
 	NSArray *completed;
+
+	if (hm_canary_on() && _commitSeq != 0) {
+		uint64_t max = __atomic_load_n(&hm_completed_max_seq, __ATOMIC_RELAXED);
+		if (_commitSeq < max) {
+			const unsigned n = __atomic_add_fetch(&hm_completed_out_of_order, 1, __ATOMIC_RELAXED);
+			if (n <= 20 || (n & (n - 1)) == 0) {
+				NSString *ql = [_queue label];
+				hm_print("canary: commit %llu completes after commit %llu's has (%u so); %s, %lu event waits, queue \"%s\", "
+					 "%.1f ms after its commit\n", _commitSeq, max, n, _wasHeld ? "HELD for an event" : "not held",
+					 (unsigned long)[_waits count], ql != nil ? [ql UTF8String] : "", (hm_now() - _committedAt) * 1000);
+			}
+		}
+		while (max < _commitSeq && !__atomic_compare_exchange_n(&hm_completed_max_seq, &max, _commitSeq, NO, __ATOMIC_RELAXED,
+									 __ATOMIC_RELAXED)) {
+		}
+	}
+	if (_canaryCount != 0) [self hakiosCanaryCheck];
 
 	[self error];   /* built now, on the completing thread, so that a handler reading -error gets the sentence */
 	/* the events this buffer signals, now that its work is done: before its handlers, which may read them */
@@ -11075,6 +11412,14 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 	}
 	for (unsigned i = 0; i < _fsHighest; i++) {
 		fs[i] = _fsBuffers[i] != nil ? [_fsBuffers[i] hakiosBuffer] : NULL;
+	}
+	if (hm_canary_on()) {
+		for (unsigned i = 0; i < _vsHighest; i++) {
+			if (_vsBuffers[i] != nil) [_commandBuffer hakiosCanaryNote:_vsBuffers[i] offset:_vsOffsets[i] stage:0 index:i];
+		}
+		for (unsigned i = 0; i < _fsHighest; i++) {
+			if (_fsBuffers[i] != nil) [_commandBuffer hakiosCanaryNote:_fsBuffers[i] offset:_fsOffsets[i] stage:1 index:i];
+		}
 	}
 	for (unsigned i = 0; i < _fsHighestTexture; i++) {
 		fsTex[i] = _fsTextures[i] != nil ? [_fsTextures[i] hakiosTexture] : NULL;
