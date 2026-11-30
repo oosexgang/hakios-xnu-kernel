@@ -78,6 +78,11 @@ void hakios_metal_draw_loads(uint32_t out[256]);
 /* (registers a tiled draw wrote outside its static state's own group that the group holds: 0 unless something is wrong;
  * the count cleared) */
 uint64_t hakios_metal_draw_static_overlap(void);
+/* kGmemVerifyStatics (metal_gmem_off 1 << 27): draws whose static group, found by its key, held other words than the
+ * draw's own -- since the last call; *checked the draws compared, first the first difference's description */
+uint64_t hakios_metal_draw_static_mismatch(uint64_t *checked, char *first, size_t size);
+/* the static groups' blocks (render.hpp's kStatics*) written with each draw's own words instead: the bisect's, 01.12 */
+void hakios_metal_cb_set_statics_exclude(hakios_metal_cb *cb, uint32_t blocks);
 
 hakios_metal_device *hakios_metal_open(void);
 /* whether this driver's tables are for a GPU of that chip ID (hakios_metal_open() refuses any other, with hakios_metal_error()) */

@@ -200,8 +200,15 @@ public:
                       kGmemSquareBins = 1u << 25,
                       // (a draw's static state in the groups by register, encoded for every draw, as before: no group of
                       // its own -- CommandBuffer::OpenPass::statics)
-                      kGmemNoStatics = 1u << 26 };
+                      kGmemNoStatics = 1u << 26,
+                      // (a diagnostic: a draw whose static group was found by its key has its static words made anyway
+                      // and compared with the group's -- drawstats::staticMismatch; the groups keep a copy of their words)
+                      kGmemVerifyStatics = 1u << 27,
+                      // (the static groups' bisect, 01.12: set again before every draw; every other group set again
+                      // after one; a new copy of the words at every switch instead of the address the pass had)
+                      kGmemStaticsEveryDraw = 1u << 28, kGmemStaticsAllAfter = 1u << 29, kGmemStaticsNewCopy = 1u << 30 };
     void setGmemOff(uint32_t bits) { gmemOff_ = bits; }
+    void setStaticsExclude(uint32_t blocks) { staticsExclude_ = blocks; }   // (render::kStatics*: the bisect's)
     // GMEM or sysmem for each pass by CommandQueue::preferGmem (each pass stamped for it) rather than GMEM whenever a
     // pass can have it: what the plug-in asks; off by default, so that a test gets the mode it asks for
     void setGmemTuned(bool on) { tuning_ = on; }
@@ -254,6 +261,7 @@ private:
     void drawStamp(uint32_t slot);
     bool gmem_ = true;
     uint32_t gmemOff_ = 0;
+    uint32_t staticsExclude_ = 0;
     uint32_t gmemMinDraws_ = 0;
     bool gmemBinning_ = false;
     bool nullFsTextures_ = false;
@@ -390,6 +398,9 @@ private:
             std::vector<uint8_t> key;
             uint64_t gpu;
             uint32_t words;
+            std::vector<uint32_t> copy;   // (kGmemVerifyStatics alone: the words, for the comparison)
+            uintptr_t cpu = 0;            // (where the words are, write-combined: kGmemStaticsNewCopy's bisect reads them)
+            uint64_t lastCopy = 0;        // (kGmemStaticsNewCopy: the copy set last)
         };
         std::vector<StaticGroup> statics;
         uint64_t staticSet = 0;

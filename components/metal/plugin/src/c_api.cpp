@@ -31,6 +31,9 @@ extern std::atomic<uint64_t> draws, wordsIn, regPackets, regPacketsKept, regsHel
 extern std::atomic<uint64_t> builtBy[8], wordsBy[8], segWordsBy[8];
 extern uint32_t changed[0x10000], loads[256];
 extern std::atomic<uint64_t> staticOverlap;
+extern std::atomic<uint64_t> staticChecked, staticMismatch;
+extern std::mutex staticMismatchLock;
+extern std::string staticMismatchFirst;
 }  // namespace hakios::metal::drawstats
 
 using namespace hakios::metal;
@@ -1025,6 +1028,10 @@ void hakios_metal_cb_set_gmem_off(hakios_metal_cb* cb, unsigned bits) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, bits] { cb->cb->setGmemOff(bits); });
     cb->cb->setGmemOff(bits);
 }
+void hakios_metal_cb_set_statics_exclude(hakios_metal_cb* cb, uint32_t blocks) {
+    if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, blocks] { cb->cb->setStaticsExclude(blocks); });
+    cb->cb->setStaticsExclude(blocks);
+}
 
 void hakios_metal_cb_set_gmem_tuned(hakios_metal_cb* cb, int on) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, on] { cb->cb->setGmemTuned(on != 0); });
@@ -1957,3 +1964,13 @@ void hakios_metal_draw_loads(uint32_t out[256]) {
 }
 
 uint64_t hakios_metal_draw_static_overlap(void) { return hakios::metal::drawstats::staticOverlap.exchange(0, std::memory_order_relaxed); }
+uint64_t hakios_metal_draw_static_mismatch(uint64_t* checked, char* first, size_t size) {
+    namespace ds = hakios::metal::drawstats;
+    if (checked != nullptr) *checked = ds::staticChecked.exchange(0, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> l(ds::staticMismatchLock);
+    if (first != nullptr && size != 0) {
+        snprintf(first, size, "%s", ds::staticMismatchFirst.c_str());
+    }
+    ds::staticMismatchFirst.clear();
+    return ds::staticMismatch.exchange(0, std::memory_order_relaxed);
+}
