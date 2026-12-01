@@ -25,16 +25,9 @@ print:
 	@echo $(HAKIOS_METAL_IOS_MESA_LIBS)
 MK
 )
-# Metal on Vulkan (boot-arg metal_m2v=1) is not built here: the plug-in imports its five functions weakly and
-# finds them NULL, so the linker is told they may stay undefined
-M2V_LEFT=
-for f in open first_problem status formats variant_hook; do
-	M2V_LEFT="$M2V_LEFT -Wl,-U,_native_bridge_metal_$f"
-done
-# shellcheck disable=SC2086  # (DYN, MESA_LIBS and M2V_LEFT are lists of words)
+# shellcheck disable=SC2086  # (DYN and MESA_LIBS are lists of words)
 $DYN -bundle -framework Foundation -framework IOKit -framework IOSurface -framework Metal -lobjc \
-	-I"$M/include" -I"$M/plugin" -o "$OBJ/HakiosMetal" "$M/plugin/HakiosMetalCA.m" "$M/plugin/ca_paths.c" "$M/out/ios/libhakios-metal.a" $MESA_LIBS -lc++ \
-	$M2V_LEFT
+	-I"$M/include" -I"$M/plugin" -o "$OBJ/HakiosMetal" "$M/plugin/HakiosMetalCA.m" "$M/plugin/ca_paths.c" "$M/out/ios/libhakios-metal.a" $MESA_LIBS -lc++
 pac_strip "$OBJ/HakiosMetal"
 "$LDID" -S "$OBJ/HakiosMetal"
 if [ "$(uname -s)" = Darwin ]; then SIZE=$(stat -f %z "$OBJ/HakiosMetal"); else SIZE=$(stat -c %s "$OBJ/HakiosMetal"); fi

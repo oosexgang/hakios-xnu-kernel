@@ -589,7 +589,7 @@ static struct { uintptr_t base; uint64_t size; uint32_t surface; } host_surfaces
 static unsigned host_surfaces_next;
 static pthread_mutex_t host_surfaces_lock = PTHREAD_MUTEX_INITIALIZER;
 
-__attribute__((visibility("default")))     /* (called by AdrenoMetal's frontend, outside Turnip) */
+__attribute__((visibility("default")))     /* (called by whoever maps the surface, outside Turnip) */
 void
 hakios_drm_host_surface(const void *base, uint64_t size, uint32_t surface)
 {

@@ -329,8 +329,7 @@ in 287 us; the hang on purpose reset in 2.1 s and the fill after it landed.
  the kernel's HakiosGPU (hakios: drivers/gpu/hakios.gpu.cpp) -> the Adreno 7c+ Gen 3 (chip id 0x06030500)
 ```
 
-UniXNU's AdrenoMetal goes another way (Metal to Vulkan, then Mesa's Turnip). This driver does not use its code. The
-numbers that describe the GPU are Mesa's (NOTICE).
+The numbers that describe the GPU are Mesa's (NOTICE).
 
 ## License
 
