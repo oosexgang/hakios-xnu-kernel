@@ -386,6 +386,9 @@ MiniIOSurface::free(void)
 
 	OSSafeReleaseNULL(values);
 	OSSafeReleaseNULL(snapshot);
+	if (snapshotLock != NULL) {
+		IOLockFree(snapshotLock);
+	}
 	OSSafeReleaseNULL(clientMap);
 	if (client != NULL) {
 		client->complete();
@@ -933,6 +936,12 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 		    kIODirectionInOut | kIOMemoryKernelUserShared | kIOMapWriteCombineCache,
 		    (vm_size_t) round_page_64((uint64_t) alloc + 4 * (uint64_t) bpr) + PAGE_SIZE, PAGE_SIZE);
 		if (s->snapshot != NULL) {
+			s->snapshotLock = IOLockAlloc();
+			if (s->snapshotLock == NULL) {
+				s->release();
+				*error = kIOReturnNoMemory;
+				return NULL;
+			}
 			memcpy(s->snapshot->getBytesNoCopy(), s->kpixels, alloc);
 			s->snapshotSeed = s->shared()->seed;
 		}
@@ -1296,8 +1305,25 @@ MiniIOSurfaceStart(IOService * provider)
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
+/* Called with the GPU lock held. Keep the last complete snapshot until every writer has let go.
+ * A new write lock cannot return halfway through the copy, even if the seed changed at lock time. */
+bool
+MiniIOSurface::refreshSnapshot(void)
+{
+	IOLockLock(snapshotLock);
+	uint32_t seed = shared()->seed;
+	bool changed = writers == 0 && seed != snapshotSeed;
+	if (changed) {
+		memcpy(snapshot->getBytesNoCopy(), kpixels, (size_t) info.allocSize);
+		snapshotSeed = seed;
+	}
+	IOLockUnlock(snapshotLock);
+	return changed;
+}
+
 /* One surface as one client has it. */
 struct minisurf_client_ref {
+	uint32_t        writers;                /* write locks to release if the client exits */
 	MiniIOSurface * surface;                /* held */
 	IOMemoryMap *   map;                    /* the whole of it in the client's address space */
 	IOMemoryMap *   pixelMap;               /* ... the pixels, where those are another client's memory */
@@ -1366,7 +1392,7 @@ class IOSurfaceRootUserClient : public IOUserClient
 	IOReturn methodEventRemoveListener(IOExternalMethodArguments * args);
 	void forgetEventWaits(void);
 	static void eventTell(MiniSharedEvent * event, uint64_t value);
-	IOReturn lockCommon(uint32_t sid, uint32_t options, user_addr_t seedOut);
+	IOReturn lockCommon(uint32_t sid, uint32_t options, user_addr_t seedOut, bool locking);
 	IOReturn useCountCommon(uint32_t sid, uint32_t category, int delta);
 
 public:
@@ -1523,6 +1549,11 @@ IOSurfaceRootUserClient::dropRef(struct minisurf_client_ref * ref)
 {
 	MiniIOSurface * s = ref->surface;
 
+	if (ref->writers != 0) {
+		IOLockLock(s->snapshotLock);
+		s->writers -= ref->writers;
+		IOLockUnlock(s->snapshotLock);
+	}
 	for (unsigned c = 0; c < 2; c++) {
 		s->useCount[c] -= ref->use[c];
 	}
@@ -2946,7 +2977,7 @@ IOSurfaceRootUserClient::trapDecrementUseCount(void * p1, void * p2, void * p3, 
  * What matters is the seed, which tells readers that the pixels may have changed.
  */
 IOReturn
-IOSurfaceRootUserClient::lockCommon(uint32_t sid, uint32_t options, user_addr_t seedOut)
+IOSurfaceRootUserClient::lockCommon(uint32_t sid, uint32_t options, user_addr_t seedOut, bool locking)
 {
 	struct minisurf_client_ref * ref;
 	uint32_t seed = 0;
@@ -2957,7 +2988,21 @@ IOSurfaceRootUserClient::lockCommon(uint32_t sid, uint32_t options, user_addr_t 
 		struct minisurf_shared * sh = ref->surface->shared();
 
 		if (!(options & kSurfaceLockReadOnly)) {
+			MiniIOSurface * s = ref->surface;
+			if (s->snapshotLock != NULL) {
+				IOLockLock(s->snapshotLock);
+				if (locking) {
+					s->writers++;
+					ref->writers++;
+				} else if (ref->writers != 0) {
+					s->writers--;
+					ref->writers--;
+				}
+			}
 			sh->seed++;
+			if (s->snapshotLock != NULL) {
+				IOLockUnlock(s->snapshotLock);
+			}
 		}
 		seed = sh->seed;
 	}
@@ -3027,13 +3072,13 @@ IOSurfaceRootUserClient::trapLock(void * p1, void * p2, void * p3, void * p4, vo
 			s->release();
 		}
 	}
-	return lockCommon(sid, options, (user_addr_t) (uintptr_t) p3);
+	return lockCommon(sid, options, (user_addr_t) (uintptr_t) p3, true);
 }
 
 IOReturn
 IOSurfaceRootUserClient::trapUnlock(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6)
 {
-	return lockCommon((uint32_t) (uintptr_t) p1, (uint32_t) (uintptr_t) p2, (user_addr_t) (uintptr_t) p3);
+	return lockCommon((uint32_t) (uintptr_t) p1, (uint32_t) (uintptr_t) p2, (user_addr_t) (uintptr_t) p3, false);
 }
 
 /*
