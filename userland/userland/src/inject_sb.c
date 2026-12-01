@@ -32,6 +32,7 @@
  *     answered, with that program's layers.
  */
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CGGeometry.h>
 #include <IOKit/IOKitLib.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -41,6 +42,7 @@
 #include <notify.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <math.h>
 #include <stdarg.h>
 #include <sys/stat.h>
 #include <stdbool.h>
@@ -1644,6 +1646,162 @@ home_screen_pages(void)
 	say("hakios: the home screen keeps its pages' icons and their visibility through swipes (sb_pages=0: as it was)\n");
 }
 
+/*
+ * The card's clip held through the close gesture's end. When the finger lets go of an app being closed, SpringBoard
+ * lays the switcher out for the end of the close -- the card's clipping view (_SBFActualClippingView) goes to its final
+ * bounds, 414x414 of the 896 points the card is tall -- and commits that (-[SBFluidSwitcherGestureWorkspaceTransaction
+ * handleTransitionRequestForGestureComplete:fromGestureManager:] flushes; else UIKit's next update cycle does); the
+ * presentation modifiers that animate the clip there from the whole card are attached only after that commit
+ * (BSRunLoopPerformAfterCACommit), by a later update cycle. On an iPhone the clip has modifiers already, from the finger
+ * dragging the card. Here, for a close begun right after the app opened, SpringBoard's main thread is still busy with
+ * the opening (150-400 ms of processor time a transition, app-open-limits) and the drag never got its modifiers: the
+ * window server drew the card clipped to its upper 46% -- the "half" of the close animation, straight across under
+ * Bluetooth, 2-4 frames (01.12: 2 of 18 such closes, the commits logged in SpringBoard, the frames recorded). So a
+ * clip that jumps with no modifiers and no animation of its own keeps its old bounds and position on screen (an
+ * animation from the old value to the old value) until its first modifier comes, 0.6 s at most.
+ * /private/var/tmp/hakios-no-clip-hold turns it off.
+ */
+#define SB_HOLD_SECONDS 0.6
+static void (*sb_uiview_set_bounds)(id, SEL, CGRect);
+static void (*sb_uiview_set_center)(id, SEL, CGPoint);
+static void (*sb_old_add_modifier)(id, SEL, id);
+
+static bool
+sb_hold_off(void)
+{
+	static int off = -1;
+	if (off < 0) off = access("/private/var/tmp/hakios-no-clip-hold", F_OK) == 0;
+	return off;
+}
+
+static long
+sb_modifier_count(id layer)
+{
+	id mods = ((id (*)(id, SEL))objc_msgSend)(layer, sel_registerName("presentationModifiers"));
+	return mods != nil ? ((long (*)(id, SEL))objc_msgSend)(mods, sel_registerName("count")) : 0;
+}
+
+static bool sb_animated(id layer, const char *keyPath);
+
+static void
+sb_hold(id layer, const char *keyPath, const void *value, const char *type, size_t size)
+{
+	(void)size;
+	/* (a hold already there is what the screen shows: layout sets the frame several times over, the later old values
+	 * are the new ones -- replacing it held the clip at its final 414 points, the very "half") */
+	{
+		char k[48];
+		snprintf(k, sizeof(k), "hakios.hold.%s", keyPath);
+		if (sb_animated(layer, k)) return;
+	}
+	id key = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), keyPath);
+	char holdKey[48];
+	snprintf(holdKey, sizeof(holdKey), "hakios.hold.%s", keyPath);
+	id hk = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), holdKey);
+	id v = ((id (*)(id, SEL, const void *, const char *))objc_msgSend)((id)objc_getClass("NSValue"), sel_registerName("valueWithBytes:objCType:"), value, type);
+	id a = ((id (*)(id, SEL, id))objc_msgSend)((id)objc_getClass("CABasicAnimation"), sel_registerName("animationWithKeyPath:"), key);
+	((void (*)(id, SEL, id))objc_msgSend)(a, sel_registerName("setFromValue:"), v);
+	((void (*)(id, SEL, id))objc_msgSend)(a, sel_registerName("setToValue:"), v);
+	((void (*)(id, SEL, double))objc_msgSend)(a, sel_registerName("setDuration:"), SB_HOLD_SECONDS);
+	((void (*)(id, SEL, id, id))objc_msgSend)(layer, sel_registerName("addAnimation:forKey:"), a, hk);
+}
+
+static bool
+sb_animated(id layer, const char *keyPath)
+{
+	id key = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), keyPath);
+	return ((id (*)(id, SEL, id))objc_msgSend)(layer, sel_registerName("animationForKey:"), key) != nil;
+}
+
+static void
+sb_clip_set_bounds(id self, SEL cmd, CGRect b)
+{
+	id layer = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("layer"));
+	CGRect old = ((CGRect (*)(id, SEL))objc_msgSend)(layer, sel_registerName("bounds"));
+	long nm = sb_modifier_count(layer);
+
+	sb_uiview_set_bounds(self, cmd, b);
+	if (sb_hold_off() || nm != 0 || old.size.height < 100 || fabs(b.size.height - old.size.height) < old.size.height * 0.2 ||
+	    sb_animated(layer, "bounds")) {
+		return;
+	}
+	sb_hold(layer, "bounds", &old, "{CGRect={CGPoint=dd}{CGSize=dd}}", sizeof(old));
+}
+
+static void
+sb_clip_set_center(id self, SEL cmd, CGPoint c)
+{
+	id layer = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("layer"));
+	CGPoint old = ((CGPoint (*)(id, SEL))objc_msgSend)(layer, sel_registerName("position"));
+	long nm = sb_modifier_count(layer);
+	bool holding = ((id (*)(id, SEL, id))objc_msgSend)(layer, sel_registerName("animationForKey:"),
+	    ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "hakios.hold.bounds")) != nil;
+
+	sb_uiview_set_center(self, cmd, c);
+	/* (with its bounds: the position that went with them) */
+	if (sb_hold_off() || nm != 0 || !holding || sb_animated(layer, "position")) {
+		return;
+	}
+	sb_hold(layer, "position", &old, "{CGPoint=dd}", sizeof(old));
+}
+
+static void (*sb_uiview_set_frame)(id, SEL, CGRect);
+
+static void
+sb_clip_set_frame(id self, SEL cmd, CGRect f)
+{
+	id layer = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("layer"));
+	CGRect old = ((CGRect (*)(id, SEL))objc_msgSend)(layer, sel_registerName("bounds"));
+	CGPoint oldp = ((CGPoint (*)(id, SEL))objc_msgSend)(layer, sel_registerName("position"));
+	long nm = sb_modifier_count(layer);
+
+	sb_uiview_set_frame(self, cmd, f);
+	if (sb_hold_off() || nm != 0 || old.size.height < 100 || fabs(f.size.height - old.size.height) < old.size.height * 0.2 ||
+	    sb_animated(layer, "bounds")) {
+		return;
+	}
+	sb_hold(layer, "bounds", &old, "{CGRect={CGPoint=dd}{CGSize=dd}}", sizeof(old));
+	if (!sb_animated(layer, "position")) sb_hold(layer, "position", &oldp, "{CGPoint=dd}", sizeof(oldp));
+}
+
+static void
+sb_add_modifier(id self, SEL cmd, id modifier)
+{
+	sb_old_add_modifier(self, cmd, modifier);
+	for (int k = 0; k < 2; k++) {
+		id hk = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"),
+		    k == 0 ? "hakios.hold.bounds" : "hakios.hold.position");
+		if (((id (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("animationForKey:"), hk) != nil) {
+			((void (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("removeAnimationForKey:"), hk);
+		}
+	}
+}
+
+static void
+sb_clip_hold_install(void)
+{
+	Class clip = objc_getClass("_SBFActualClippingView"), view = objc_getClass("UIView"), layer = objc_getClass("CALayer");
+	Method b = class_getInstanceMethod(view, sel_registerName("setBounds:")), c = class_getInstanceMethod(view, sel_registerName("setCenter:"));
+	Method fr = class_getInstanceMethod(view, sel_registerName("setFrame:"));
+	Method m = class_getInstanceMethod(layer, sel_registerName("addPresentationModifier:"));
+
+	if (clip == Nil || b == NULL || c == NULL || m == NULL) {
+		say("hakios: SpringBoard: the card's clip hold: %s\n", clip == Nil ? "no _SBFActualClippingView" : "a method is missing");
+		return;
+	}
+	sb_uiview_set_bounds = (void (*)(id, SEL, CGRect))method_getImplementation(b);
+	sb_uiview_set_center = (void (*)(id, SEL, CGPoint))method_getImplementation(c);
+	/* (the clipping view's own setBounds:/setCenter:, calling UIView's: no other view pays for it) */
+	class_addMethod(clip, sel_registerName("setBounds:"), (IMP)sb_clip_set_bounds, method_getTypeEncoding(b));
+	class_addMethod(clip, sel_registerName("setCenter:"), (IMP)sb_clip_set_center, method_getTypeEncoding(c));
+	if (fr != NULL) {
+		sb_uiview_set_frame = (void (*)(id, SEL, CGRect))method_getImplementation(fr);
+		class_addMethod(clip, sel_registerName("setFrame:"), (IMP)sb_clip_set_frame, method_getTypeEncoding(fr));
+	}
+	sb_old_add_modifier = (void (*)(id, SEL, id))method_getImplementation(m);
+	method_setImplementation(m, (IMP)sb_add_modifier);
+}
+
 __attribute__((constructor))
 static void
 hakios_springboard_init(void)
@@ -1739,6 +1897,7 @@ hakios_springboard_init(void)
 	    (IMP *)&original_ring_charging_level);
 	battery_lvl = (IMP)original_battery_level;
 	battery_st  = (IMP)original_battery_state;
+	sb_clip_hold_install();
 	say("hakios: SpringBoard: activation %s, setup assistant %s, application snapshots %s, the side button's long press %s, "
 	    "battery level %s, battery state %s, poster switcher %s\n",
 	    activation ? "answered here" : "NOT replaced", original_set_setup_required_reason ? "refused" : "NOT replaced",
