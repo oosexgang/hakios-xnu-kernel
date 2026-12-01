@@ -100,7 +100,7 @@ LAUNCHDAEMONS=../ios27/jobs26 WORK=../ios27/image-tree-prune \
     python3 darwin/tools/mkimage26.py --prune --metal ../ios27/system27-metal.apfs
 DARWIN_WRITE=yes python3 darwin/tools/darwin-write.py write ../ios27/system27-metal.apfs 0     # from Android
 ./bench enter && ./bench ramdisk ../ios27/flashboot.apfs
-BENCH_RAMDISK=../ios27/root26-darwin.apfs ./bench run
+BENCH_RAMDISK=../ios27/root26-darwin.apfs BENCH_CMDLINE="root_apfs=ufs_darwin ufs=2 bootcpu=7" ./bench run
 ```
 
 The two FIPS values are 27.2's; another build's come from the first boot's log ("In variable" and "MAC
