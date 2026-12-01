@@ -477,11 +477,11 @@ if [ -n "${STOREFRONT:-}" ]; then
 	echo "/hakios/lib/libhakios-mescal.dylib appstored itunesstored itunescloudd storekitd storekitagent gamed musicd videosubscriptionsd bookassetd bookdatastored promotedcontentd sportsd watchlistd attributionkitd appinstallationmetricsd managedappdistributiond askpermissiond mediasetupd appconduitd appmanagedfeaturesd companiond demod momentsd networkserviceproxy AppStore MobileStore Music Books News Podcasts Weather WeatherWidget com.apple.weatherkit.authservice" >> $T/etc/inject.conf
 	# sapd ON THE PHONE: the SAP/Mescal signer the inject above POSTs to at 127.0.0.1:8099. It is ipatool's
 	# engine -- Apple's macOS CoreFP run in a Unicorn x86 emulator -- cross-built for ios/arm64 on Linux
-	# (../../sapd/ios-build/build-sapd-ios.sh). The binary (8.6 MB) and its CoreFP/storeagent cache (37 MB) are
+	# (tools/sapd/build-ios.sh). The binary (8.6 MB) and its SAP asset cache (37 MB) are
 	# too big for this RAM ramdisk: the loader stages kernel+ramdisk in one shot and its download buffer is
 	# 62 MB (fastboot max-download-size 0x03f00000), which the base ramdisk already nearly fills. So they ride
 	# on the darwin flash partition instead -- mkimage26.py places them at /usr/local/sapd and
-	# /usr/local/sapd-home (set SAPD_DIR=sapd/ios-build when building the system image) -- and rc.jobs here
+	# /usr/local/sapd-home (set SAPD_DIR to the build output when building the system image) -- and rc.jobs here
 	# only starts sapd from there, read-only, under HOME=/usr/local/sapd-home (readCache never writes when the
 	# files are present). sapd does the small SAP setup handshake with Apple (fpinit/mzstatic) over the phone's
 	# own Wi-Fi. No host. (If the system image was built without SAPD_DIR, the start line below just finds no

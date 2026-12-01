@@ -1,0 +1,15 @@
+// Built on the host inside the pinned ipatool module, where internal/sap is accessible.
+package main
+
+import (
+	"context"
+	"log"
+
+	"github.com/majd/ipatool/v2/internal/sap/assets"
+)
+
+func main() {
+	if _, err := assets.Load(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+}
