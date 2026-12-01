@@ -971,8 +971,8 @@ deviceUnifiedMemory(__unused id self, __unused SEL _cmd)
 
 /*
  * What CoreImage's CIMetalDeviceGetLimits reads of a device and _MTLDevice does not answer (Apple's own GPU devices do): without
- * them every CIContext creation throws, and a process drawing symbols through CoreImage (iconservicesagent) ends. UniXNU's
- * AdrenoMetal found this on iPadOS 17; the answers are the same here: no memory of its own, the system's shared.
+ * them every CIContext creation throws, and a process drawing symbols through CoreImage (iconservicesagent) ends (iPadOS 17
+ * asks the same); the answers: no memory of its own, the system's shared.
  */
 static uint64_t
 deviceNoDedicatedMemory(__unused id self, __unused SEL _cmd)
@@ -1531,7 +1531,7 @@ registerQueueClass(void)
  * is started again. A device that is shown to a process that cannot use it costs that process, so it is shown to as few as the
  * experiment needs.
  *
- * Besides the level, a file HakiosMetal.clients beside the bundle (the way UniXNU's AdrenoMetal chooses its clients) names more
+ * Besides the level, a file HakiosMetal.clients beside the bundle names more
  * processes, one per line, "*" for every one: an image can show the device to the one program being worked on without a boot-arg.
  */
 static BOOL
