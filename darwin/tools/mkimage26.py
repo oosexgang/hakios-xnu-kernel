@@ -590,8 +590,8 @@ def main():
         if name.endswith(('.symbols', '.atlas')):
             continue
         os.link(os.path.join(CACHE, name), os.path.join(WORK, CACHE_DIR, name))
-    # SAPD_DIR=sapd/ios-build: the on-phone SAP/Mescal signer (ios/userland/inject_mescal.m POSTs to it at
-    # 127.0.0.1:8099). sapd and its 37 MB CoreFP/storeagent cache are too big for the RAM ramdisk (the loader's
+    # SAPD_DIR (tools/sapd/build-ios.sh output): the on-phone SAP/Mescal signer (ios/userland/inject_mescal.m POSTs to it at
+    # 127.0.0.1:8099). sapd and its 37 MB SAP asset cache are too big for the RAM ramdisk (the loader's
     # kernel+ramdisk download buffer is 62 MB), so they ride here on the darwin flash instead. The system part
     # is mounted read only, which is all sapd needs: readCache only reads when the files are present. rc.jobs
     # (ios/userland/root26-ios.sh, STOREFRONT=1) starts it with HOME=/usr/local/sapd-home.

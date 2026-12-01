@@ -2,6 +2,7 @@
 
 | Document | What it answers |
 | --- | --- |
+| [sapd](../tools/sapd/README.md) | Where the on-device SAP signer comes from, how to cross-build it on Linux and include it in the phone images. |
 | [layout.md](layout.md) | Where everything is: each directory, and which directory of the kernel's tree it is. |
 | [architecture.md](architecture.md) | How the boot chain, the kernel, the loader and Darwin user space fit together; what is data, what is a driver, what is the same for every device; what is not in the repository. |
 | [porting.md](porting.md) | How to bring the project up on another Qualcomm phone, step by step. |
@@ -42,4 +43,3 @@ Next to the code:
 | [../darwin/README.md](../darwin/README.md) | What Darwin's user space needs: each library and tool, and what each needs. |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Where a change goes, and the rules. |
 | [../components/upstream.dts](../components/upstream.dts) | Everything taken from elsewhere, at the exact version, with its licence. |
-
