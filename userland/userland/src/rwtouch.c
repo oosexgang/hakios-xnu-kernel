@@ -10,6 +10,9 @@
  *                                (what is dragged is held where it was taken, neither flung nor sprung back);
  *                                GRAB milliseconds of staying still first, for what has to be picked up
  *                                before it will move -- an icon of the home screen wants about 700
+ *   flick X0 Y0 X1 Y1 MS         as a finger flicks: from rest, faster and faster (the way t squared grows), and
+ *                                let go on the move at the end -- swipe and drag stay still a sample's time before
+ *                                letting go, which UIKit reads as a drag that stopped, not a fling
  *   hold X Y MS                  touch and stay
  *   zigzag X Y0 Y1 MS N [STEP]   touch at Y0, go to Y1 in MS milliseconds and back again, N times, then let go;
  *                                a sample every STEP milliseconds (default 8, what the touch screen gives, as
@@ -85,6 +88,39 @@ sleep_until(uint64_t start, uint64_t at)
  * frame after another: those came out at 21 ms apart, 48 samples a second, fewer than the display's
  * 60 frames, and an application that is moved by the samples drew no more frames than that.)
  */
+static void
+flick(double x0, double y0, double x1, double y1, int ms)
+{
+	uint64_t start, total_us = (uint64_t)(ms > 0 ? ms : 1) * 1000;
+
+	post(HAKIOS_TOUCH_DOWN, x0, y0);
+	start = mach_absolute_time();
+	for (uint64_t at = SAMPLE_MS * 1000;; at += SAMPLE_MS * 1000) {
+		double part;
+
+		if (at > total_us) {
+			at = total_us;
+		}
+		part = (double)at / (double)total_us;
+		part *= part;
+		sleep_until(start, at);
+		post(HAKIOS_TOUCH_MOVE, x0 + (x1 - x0) * part, y0 + (y1 - y0) * part);
+		if (at == total_us) {
+			break;
+		}
+	}
+	/* (off the glass where the next sample would have been, at the speed it had: still moving) */
+	{
+		const double ahead = 2.0 * SAMPLE_MS * 1000 / (double)total_us;
+		double ux = x1 + (x1 - x0) * ahead, uy = y1 + (y1 - y0) * ahead;
+
+		ux = ux < 0 ? 0 : ux > 1 ? 1 : ux;
+		uy = uy < 0 ? 0 : uy > 1 ? 1 : uy;
+		sleep_until(start, total_us + SAMPLE_MS * 1000);
+		post(HAKIOS_TOUCH_UP, ux, uy);
+	}
+}
+
 static void
 drag(double x0, double y0, double x1, double y1, int ms, int hold, int grab)
 {
@@ -203,6 +239,9 @@ main(int argc, char **argv)
 
 			drag(atof(argv[i + 1]), atof(argv[i + 2]), atof(argv[i + 3]), atof(argv[i + 4]), ms ? ms : 300, 0, 0);
 			i += ms ? 5 : 4;
+		} else if (strcmp(step, "flick") == 0 && left >= 5) {
+			flick(atof(argv[i + 1]), atof(argv[i + 2]), atof(argv[i + 3]), atof(argv[i + 4]), atoi(argv[i + 5]));
+			i += 5;
 		} else if (strcmp(step, "drag") == 0 && left >= 6) {
 			int grab = left >= 7 && argv[i + 7][0] >= '0' && argv[i + 7][0] <= '9' ? atoi(argv[i + 7]) : 0;
 
