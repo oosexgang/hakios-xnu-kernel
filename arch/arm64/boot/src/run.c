@@ -95,6 +95,21 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		}
 		resident_rd_size = pi.resident_rd;
 	}
+	if (pi.resident != NULL) {
+		/* (the resident image in the payload: copied where one sent over USB would lie, then the same as one) */
+		if (pi.resident_rd != 0) {
+			print("a payload with both rdres and a resident image: not started\n");
+			return 0;
+		}
+		if (RESIDENT_RD_OFFSET + (uint64_t)pi.resident_size > win_size) {
+			print("resident image %x: past the RAM given to the kernel (%x bytes): not started\n",
+			    (uint64_t)pi.resident_size, win_size);
+			return 0;
+		}
+		memcpy((void *)(phys_base + RESIDENT_RD_OFFSET), pi.resident, pi.resident_size);
+		resident_rd_size = pi.resident_size;
+		print("resident image from the payload: %x bytes\n", (uint64_t)pi.resident_size);
+	}
 	if (resident_rd_size != 0) {
 		uint64_t res_pa = phys_base + RESIDENT_RD_OFFSET;
 		uint64_t res_size = (resident_rd_size + PAGE_SIZE_MAX - 1) & ~(PAGE_SIZE_MAX - 1);
