@@ -28,8 +28,27 @@ nor Apple cache is part of this repository. For a cached Unicorn source archive,
 
 ## Include it in a phone build
 
-Use the usual board, IPSW and Metal settings for the build. Set `STOREFRONT=1` when building
-the ramdisk with `darwin/userland/root26-darwin.sh`; this adds the startup line to `etc/rc.jobs`.
+### App Store catalog
+
+With your usual board, IPSW and Metal settings, run the ramdisk build from the
+repository root. This is the `STORE_CONF` profile used for the catalog on iOS 27:
+
+```sh
+STOREFRONT=1 \
+STORE_CONF='HAKIOS_MAKE_TYPES=1;HAKIOS_FAKE_MEDIA_TOKEN=1;HAKIOS_NO_APPSSO=1;HAKIOS_FIX_ICONS=1' \
+bash darwin/userland/root26-darwin.sh
+```
+
+`STOREFRONT=1` adds the `sapd` boot job. It does not enable these four switches by default.
+They cover different parts of the storefront: account type creation (`MAKE_TYPES`), media
+token handling for the Today feed (`FAKE_MEDIA_TOKEN`), AppSSO request handling (`NO_APPSSO`)
+and catalog icons (`FIX_ICONS`). They describe the tested catalog setup, not requirements for
+the signer itself. `HAKIOS_HOST` is not needed for the on-device signer.
+
+The build splits `STORE_CONF` at semicolons. On the phone, `cat /var/hakios-store.conf`
+should show one setting per line. After editing the file, restart the affected processes:
+each reads it once.
+
 Pass the exported `SAPD_DIR` to `darwin/tools/mkimage26.py` when building the **system image**.
 Its log should say `sapd + SAP cache placed at /usr/local/sapd`. Both images are needed:
 the executable and read-only assets live on flash, the boot job in the ramdisk.
