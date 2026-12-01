@@ -48,6 +48,9 @@ SDK       ?= $(abspath $(firstword $(wildcard $(DARWIN_SDK) $(THEOS)/sdks/iPhone
 ifeq ($(shell uname),Darwin)
 IOS_CXX   ?= xcrun clang++ -arch arm64 -isysroot $(SDK) -miphoneos-version-min=16.0
 IOS_AR    ?= ar rcs
+# (render_test's hakios_bench_mark is a weak import a sampler may give: Apple's linker wants it named as left undefined,
+# where Linux's takes a weak symbol that is not there as it is)
+HOSTLIBS  += -Wl,-U,_hakios_bench_mark
 else
 # On Linux the cross compiler is hakios's wrapper around clang and the cctools linker (xnu-deps/host/bin, laid out by
 # xnu-deps/setup.sh), and the archive must be in the form Apple's ld reads: with GNU ar's symbol table the probe failed
