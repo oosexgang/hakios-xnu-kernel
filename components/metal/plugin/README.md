@@ -29,6 +29,27 @@ What there is today, and what each part is checked by:
 | `hakios_metal.h` | the core as C, for the plug-in (`HakiosMetal.m`): device, buffers, textures and samplers in Metal's own numbers, libraries, kernels compiled in-process with what they bind (and, per texture resource, the dimension, element class and access the instructions make), queue, command buffers with copy, fill and dispatch (`dispatch2` with textures and samplers), one completion callback; and the render path: a `program` (a vertex and a fragment function compiled and linked for one colour format, `hakios_metal_program_new`/`_new_bitcode`, its per-stage resources), textures with usage bit 4, `hakios_metal_cb_draw` (one pass: `MTLRenderPassDescriptor`'s attachment 0, `MTLViewport`, `MTLScissorRect`, the primitive, vertex start and count; buffer tables of 0 only, refused by name otherwise) | `c_api_test` on the fake GPU, with the compiler (fill_id's resources by kind and index, a dispatch missing a buffer refused by name, one with both completing; tri_flat's program from its two bitcodes, its draws completing with and without a viewport and scissor, the program and the texture freed in flight, nine draw and program refusals on their sentences) and without (compiling and `program_new_bitcode` refuse by name); on the phone, through Metal's own objects, hakios's `metal_compute_test` (`logs/222820-run.log`) -- the draw not yet |
 | `fake_gpu.hpp` | a GPU for the tests: the requests answered in the process, the packets run by an interpreter as strict as the command processor (bad parity, a count past the end, an unknown opcode, an address outside every buffer: a fault), a dispatch checked against the registers it wrote, its texture state included (the two `SB6_CS_TEX` loads against `SP_CS_TEX_*`, every 2D descriptor's format, pitch and rows against the buffers, every sampler's wrap modes and border table); a draw (`CP_DRAW_INDX_OFFSET`) checked the same way: the sysmem pass begun, both stages enabled and preloaded from their 128-aligned programs by their own opcode, the constants within the decoded constlen, `RB_MRT[0]` inside a buffer and agreeing with `SP_FS_MRT_REG`, the output path to it, no depth or stencil, the scissors inside the window, the viewport finite, the link's stride and count agreed, the VARYING and barycentric copies agreed, MSAA off, `RB_CCU_CNTL` after a WFI, and the two flushes after the last draw | itself, by the tests above; and it fails as the kernel fails: a hang ends the submission's wait, and either the GPU is reset and FAULTS counts it (boot-arg `gpu_recover=1`) or nothing is waited for again. It rasterizes nothing: coverage, the fill rule, interpolation, the y orientation and the bytes are the phone's |
 
+## What is served now
+
+The dated notes below say "not yet" for much of what was added after them. What the driver serves today, with
+where its encoder is and whether a phone run is on record:
+
+| What | Where | On the phone |
+|---|---|---|
+| Several colour attachments (up to 8) | `render.cpp` (`RB_MRT[i]`, `SP_FS_MRT_REG[i]`), `kMaxColorOutputs` in `render.hpp` | `logs/182202-run.log`, `182352-run.log` |
+| Depth (Depth32Float) and stencil (Depth32Float_Stencil8) | `render.cpp` (`RB_DEPTH_BUFFER_*`, `RB_STENCIL_CONTROL`) | depth: `logs/154449-run.log`; stencil: a probe line, no run on record |
+| Blending, dual-source included | `blendWords` in `render.cpp` | `logs/150855-run.log` (dual-source: a probe line) |
+| GMEM tiles, binning | `gmemPlan`, `encodeGmem` in `render.cpp`; `metal_gmem_draws` (56), `metal_gmem_binning` | `Documentation/metal-plugin.md` (redwood's default) |
+| Primitive restart at the all-ones index | `PC_RESTART_INDEX` in `render.cpp` | `logs/161507-run.log` |
+| Indirect draws (`CP_DRAW_INDIRECT_MULTI`) and dispatches (`CP_EXEC_CS_INDIRECT`) | `render.cpp`, `compute.cpp` | probe lines, no run on record |
+| MSAA 2 (4 with `metal_max_samples=4`), resolved in sysmem and in GMEM | `texture.cpp`, `render.cpp`; `hm_target_samples` in `HakiosMetalCA.m` | Maps at 2 and 4 (a note in `HakiosMetalCA.m`), no log named |
+| UBWC for sampled RGBA8/BGRA8 textures; render targets with `metal_ubwc_rt=1` | `texture.cpp` (`fdl6_layout`, flag buffer), `hm_compress` in `HakiosMetalCA.m` | a probe line for reads; render targets not measured |
+| Mipmaps, 1D, 1D and 2D arrays, cube, cube arrays, 3D (one level) | `texture.cpp`; `generateMipmaps` in `render.cpp` | probe lines, no run on record |
+| Compiled stages kept on disk | `stageCache*` in `compiler.cpp`; `HM_CACHE_DIR` in `HakiosMetalCA.m` | `Documentation/metal-plugin.md` |
+
+Still refused by name: indirect command buffers, mesh and tessellated draws, tile shaders, the sample mask and
+per-sample interpolation, UBWC on a multisample target or a texture kernels write.
+
 What the fake GPU does not do: run a shader instruction, or judge a register's value beyond the checks named in
 `fake_gpu.hpp`. A dispatch it accepts is well formed and names only memory the GPU was given; whether the GPU runs it
 is the phone's to say. It said no once for a reason the fake could not see: CP_EVENT_WRITE's TIMESTAMP bit makes the

@@ -1,6 +1,7 @@
-// hakios-metal: the render path. ONE draw of a Program (a vertex and a fragment stage) into ONE colour target in
-// SYSMEM (direct render, no GMEM tiling, no binning) mode, encoded the way compute.cpp encodes a dispatch: one
-// stream, a table the pass owns, every refusal by name before a word is written.
+// hakios-metal: the render path. Passes of draws of a Program (a vertex and a fragment stage) into up to eight colour
+// targets and a depth/stencil target, in SYSMEM or in GMEM tiles (with binning), encoded the way compute.cpp encodes
+// a dispatch: one stream, a table the pass owns, every refusal by name before a word is written. (It began as one
+// draw into one target in sysmem; README.md, "What is served now".)
 //
 // SPDX-License-Identifier: MIT
 //
