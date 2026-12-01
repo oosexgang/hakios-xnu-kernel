@@ -9,6 +9,7 @@
 #define _IOKIT_MINIIOSURFACE_H
 
 #include <IOKit/IOService.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 
@@ -140,6 +141,9 @@ public:
 	 */
 	IOBufferMemoryDescriptor *      snapshot;
 	uint32_t                        snapshotSeed;
+	IOLock *                        snapshotLock;   /* serializes a new write lock with the snapshot copy */
+	uint32_t                        writers;
+	bool                            refreshSnapshot(void);
 	uint32_t                        drawn;          /* the GPU's last submission that names the pixels (0: none; BoardGPU.cpp) */
 	uint32_t                        cpuSynced;      /* ...the one a lock last waited for and took out of the processor's cache */
 	/*
