@@ -2081,8 +2081,61 @@ diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
-@@ -2793,6 +2793,8 @@ vc_initialize(__unused struct vc_info * vinfo_p)
+@@ -2779,6 +2779,47 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
+ 	simple_unlock(&vc_progress_lock);
+ }
+ 
++/*
++ * hakios: the boot screen's bar. When the loader shows a boot logo (HakiOS OpenCore's Kernel > BootLogo) it gives the
++ * row under it, boot-arg hakios_bar_y, and the window server's shaders -- compiled on the first start, read from their
++ * cache after it -- move a bar there (HakiosGPU's kHakiosBootProgress, from hakios-metal): HakiOS's cream on its dark
++ * khaki, two fifths of the screen wide. The window server's first frame ends it (kPEReleaseScreen): nothing of it is
++ * drawn after that. (macOS's progress meter, which this is in the place of, is compiled for macOS alone.)
++ */
++static uint32_t hakios_bar_y;
++static bool     hakios_bar_gone;
++static uint32_t hakios_bar_drawn = UINT32_MAX;
++
++void hakios_boot_progress(uint32_t done, uint32_t expected);
++
++void
++hakios_boot_progress(uint32_t done, uint32_t expected)
++{
++	uint32_t width, height, x0, fill;
++
++	if (hakios_bar_y == 0 || expected == 0 || hakios_bar_gone || vinfo.v_baseaddr == 0 || vinfo.v_depth != 32) {
++		return;
++	}
++	width = vinfo.v_width * 2 / 5;
++	height = vinfo.v_width / 135 > 2 ? vinfo.v_width / 135 : 2;
++	if (hakios_bar_y + height > vinfo.v_height) {
++		return;
++	}
++	x0 = (vinfo.v_width - width) / 2;
++	fill = done >= expected ? width : (uint32_t)((uint64_t)done * width / expected);
++	if (fill == hakios_bar_drawn) {
++		return;
++	}
++	hakios_bar_drawn = fill;
++	for (uint32_t y = 0; y < height; y++) {
++		uint32_t *row = (uint32_t *)(vinfo.v_baseaddr + (vm_offset_t)(hakios_bar_y + y) * vinfo.v_rowbytes) + x0;
++
++		for (uint32_t x = 0; x < width; x++) {
++			row[x] = x < fill ? 0x00ece8d2 : 0x002e311d;
++		}
++	}
++}
++
+ static void
+ vc_initialize(__unused struct vc_info * vinfo_p)
+ {
+@@ -2791,8 +2832,13 @@ vc_initialize(__unused struct vc_info * vinfo_p)
+ 	} else if (!vc_uiscale) {
+ 		vc_uiscale = 1;
  	}
++	if (!PE_parse_boot_argn("hakios_bar_y", &hakios_bar_y, sizeof(hakios_bar_y)) || hakios_bar_y >= vinfo.v_height) {
++		hakios_bar_y = 0;
++	}
  }
  
 +extern void loader_checkpoint(uint64_t n);
@@ -2090,7 +2143,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  void
  initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  {
-@@ -2801,6 +2803,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2801,6 +2847,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  	boolean_t graphics_now;
  	uint32_t delay;
  
@@ -2098,7 +2151,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	if (boot_vinfo) {
  		struct vc_info new_vinfo = vinfo;
  		boolean_t makeMapping = FALSE;
-@@ -2847,6 +2850,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2847,6 +2894,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  #ifndef __LP64__
  			new_vinfo.v_physaddr |= (((uint64_t) boot_vinfo->v_baseAddrHigh) << 32);
  #endif
@@ -2106,7 +2159,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  			kprintf("initialize_screen: b=%08llX, w=%08X, h=%08X, r=%08X, d=%08X\n",                  /* (BRINGUP) */
  			    new_vinfo.v_physaddr, new_vinfo.v_width, new_vinfo.v_height, new_vinfo.v_rowbytes, new_vinfo.v_type);       /* (BRINGUP) */
  		}
-@@ -2860,8 +2864,12 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2860,8 +2908,12 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  			gc_acquired = TRUE;
  		} else {
  			if (makeMapping) {
@@ -2120,7 +2173,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  				 * Framebuffers would normally use VM_WIMG_RT, which
  				 * io_map doesn't support.  However this buffer is set up
  				 * by the bootloader and doesn't require D$ cleaning, so
-@@ -2877,7 +2885,9 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2877,7 +2929,9 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  				} else {
  					newMapSize = (unsigned int) round_page(new_vinfo.v_height * new_vinfo.v_rowbytes);                      /* Remember size */
  				}
@@ -2130,7 +2183,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  			}
  			new_vinfo.v_baseaddr = newVideoVirt + boot_vinfo->v_offset;                     /* Set the new framebuffer address */
  		}
-@@ -2927,6 +2937,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2927,6 +2981,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  			gc_ops.show_cursor  = vc_reverse_cursor;
  			gc_ops.update_color = vc_update_color;
  			gc_initialize(&vinfo);
@@ -2138,6 +2191,14 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  		}
  	}
  
+@@ -3004,6 +3059,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 		break;
+ 
+ 	case kPEReleaseScreen:
++		hakios_bar_gone = TRUE;         /* (the window server's first frame: the boot screen's bar is over) */
+ 		gc_acquired = FALSE;
+ 		gc_desire_text = FALSE;
+ 		gc_enable( FALSE );
 diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
 --- a/osfmk/prng/prng_random.c
 +++ b/osfmk/prng/prng_random.c

@@ -39,6 +39,40 @@ static int starts_with(const char *s, const char *prefix);
  */
 static int cores_left_on;
 
+/*
+ * The payload's boot logo ("bootlogo": HakiOS OpenCore's Kernel > BootLogo, made by its OcBootLogoLib):
+ * "HKLOGO2\0", u32 width, u32 height, then the pixels as the framebuffer takes them, rows from the top. The screen made
+ * black, the picture in its middle, and the loader's own lines kept off the screen from here on: what the phone shows
+ * until the window server's first frame. The row under it where the kernel's progress bar goes (boot-arg
+ * hakios_bar_y); 0 when nothing was shown (no logo, a verbose boot, no screen, or a picture that does not fit).
+ */
+static uint32_t
+show_boot_logo(const uint8_t *logo, uint32_t size)
+{
+	uint32_t w, h, x0, y0;
+	uint8_t *fb = (uint8_t *)(uintptr_t)SCREEN.base;
+
+	if (logo == NULL || size < 16 || memcmp(logo, "HKLOGO2", 8) != 0 || SCREEN.base == 0) {
+		return 0;
+	}
+	memcpy(&w, logo + 8, 4);
+	memcpy(&h, logo + 12, 4);
+	if (w == 0 || h == 0 || w > SCREEN.width || h * 2 > SCREEN.height || (uint64_t)w * h * 4 > size - 16) {
+		print("the boot logo (%dx%d) does not fit the screen: the log stays\n", (uint64_t)w, (uint64_t)h);
+		return 0;
+	}
+	x0 = (SCREEN.width - w) / 2;
+	y0 = (SCREEN.height - h) / 2;
+	screen_quiet = 1;
+	for (uint32_t y = 0; y < SCREEN.height; y++) {
+		memset(fb + (uint64_t)y * SCREEN.stride, 0, (size_t)SCREEN.width * 4);
+	}
+	for (uint32_t y = 0; y < h; y++) {
+		memcpy(fb + (uint64_t)(y0 + y) * SCREEN.stride + (uint64_t)x0 * 4, logo + 16 + (uint64_t)y * w * 4, (size_t)w * 4);
+	}
+	flush_dcache(SCREEN.base, SCREEN.base + (uint64_t)SCREEN.stride * SCREEN.height);
+	return y0 + h + h / 3;
+}
 static int
 run_kernel(int have_checkpoint, uint64_t checkpoint)
 {
@@ -254,6 +288,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	ba->memSizeActual = win_size - PANIC_LOG_RESERVE;
 	ba->topOfKernelData = top;
 	/* any display the firmware has set up: the phone's panel, or QEMU's ramfb */
+	uint32_t bar_y = 0;             /* the row of the boot screen's bar, under the boot logo; 0: no logo shown */
 	if (SCREEN.base != 0) {
 		/*
 		 * v_display is how iBoot says "graphics mode": the kernel then keeps
@@ -262,6 +297,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		int verbose = 0;
 		for (const char *c = pi.cmdline; *c; c++) {
 			verbose |= starts_with(c, "-v") && (c[2] == ' ' || c[2] == 0) && (c == pi.cmdline || c[-1] == ' ');
+		}
+		if (!verbose) {
+			bar_y = show_boot_logo(pi.logo, pi.logo_size);
 		}
 		ba->video.v_baseAddr = SCREEN.base;
 		ba->video.v_display = verbose ? 0 : 1;
@@ -322,6 +360,15 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		text[k++] = (char)('0' + (LOW_DMA_SIZE >> 20) % 10);
 		text[k++] = ' ';
 		text[k] = 0;
+		for (const char *c = text; *c && n < BOOT_LINE_LENGTH - 1; c++) {
+			ba->commandLine[n++] = *c;
+		}
+	}
+	/* the boot logo on the screen: where the kernel's bar goes under it (osfmk/console/video_console.c) */
+	if (bar_y != 0) {
+		char text[32];
+
+		format_into(text, sizeof(text), "hakios_bar_y=%d ", (uint64_t)bar_y);
 		for (const char *c = text; *c && n < BOOT_LINE_LENGTH - 1; c++) {
 			ba->commandLine[n++] = *c;
 		}

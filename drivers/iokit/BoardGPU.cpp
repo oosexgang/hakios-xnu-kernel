@@ -95,6 +95,7 @@ enum {
 	kMsmSubmitQueueNew      = 0x4a,
 	kMsmSubmitQueueClose    = 0x4b,
 	kMsmSubmitQueueQuery    = 0x4c,
+	kHakiosBootProgress    = 0x7a,         /* ours: how far the window server's shaders are, for the boot screen's bar */
 	kHakiosUserMemory      = 0x7b,         /* ours: pages of the caller's own as a buffer (Linux's userptr: hakios-metal, Turnip) */
 	kHakiosHost            = 0x7c,         /* ours: pages of the caller's own memory as a buffer (Metal's no-copy buffers) */
 	kHakiosGPUWorked       = 0x7d,         /* ours: how long the 3D core itself has worked, and on how many */
@@ -186,6 +187,12 @@ struct hakios_show {
 	uint64_t pixels;
 	uint32_t width, height, rowBytes, pad;
 };
+/* kHakiosBootProgress: DONE of EXPECTED of the window server's shaders, looked up or compiled before its first frame:
+ * the bar under the boot logo (osfmk/console/video_console.c, hakios_boot_progress; nothing where there is none) */
+struct hakios_boot_progress {
+	uint32_t done, expected;
+};
+extern "C" void hakios_boot_progress(uint32_t done, uint32_t expected);
 /*
  * kHakiosGPUWorked: the GPU's own side of a measurement a program makes with its own clock.
  *
@@ -2079,6 +2086,7 @@ HakiosGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments
 		struct hakios_user_memory user;
 		struct hakios_show show;
 		struct hakios_worked worked;
+		struct hakios_boot_progress progress;
 	} r;
 	size_t size = args->structureInputSize;
 	struct gpu_buffer * b;
@@ -2216,6 +2224,9 @@ HakiosGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments
 	}
 	case kHakiosShow:
 		ret = show(&r.show);
+		break;
+	case kHakiosBootProgress:
+		hakios_boot_progress(r.progress.done, r.progress.expected);
 		break;
 	case kHakiosHost:
 		ret = hostBuffer(&r.host);

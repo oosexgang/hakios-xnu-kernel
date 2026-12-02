@@ -16,6 +16,8 @@ struct payload_info {
 	uint32_t resident_size;
 	const uint8_t *identity;        /* which iPhone Darwin is told it runs on (identity_given.c), when the payload says */
 	uint32_t identity_size;
+	const uint8_t *logo;            /* the boot logo (HakiOS OpenCore's Kernel > BootLogo): "HKLOGO2", width, height, pixels */
+	uint32_t logo_size;
 	int usb_mode;
 };
 
@@ -227,6 +229,9 @@ parse_payload(struct payload_info *pi, int verbose)
 		} else if (str_eq(name, "identity")) {
 			pi->identity = p + sizeof(*e);           /* made from the IPSW of whoever boots it: identity_given.c */
 			pi->identity_size = e->size;
+		} else if (str_eq(name, "bootlogo")) {
+			pi->logo = p + sizeof(*e);               /* shown instead of the log while the kernel starts (run.c) */
+			pi->logo_size = e->size;
 		} else if (str_eq(name, "usb")) {
 			pi->usb_mode = 1;                         /* stay in the loader and take commands over USB */
 		}

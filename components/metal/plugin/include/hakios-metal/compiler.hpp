@@ -160,6 +160,9 @@ std::unique_ptr<CompiledStage> compileStageCached(const void* bitcode, size_t si
 const char* compilerBuild();
 // the stages of the writable cache (HAKIOS_METAL_CACHE) of other builds taken away; how many (stageCacheGeneration)
 unsigned stageCachePrune();
+// Called once for every stage compileStage() is asked for, as it returns (from a cache or compiled): the boot screen's
+// bar under the logo moves with them (c_api.cpp, the window server only). nullptr: nobody listens.
+extern void (*stageLookedUp)();
 // Which bytes of the constant buffer at [[buffer(BINDING)]] (LENGTH of them) the function's control flow depends on: what
 // an if's or a loop's condition is computed from, and what a memory access's address is, followed back through the
 // arithmetic to reads of that buffer at constant offsets (*MASK: LENGTH bytes, 1 where so). Reads whose values only go
