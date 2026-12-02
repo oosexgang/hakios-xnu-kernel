@@ -157,7 +157,7 @@ recover_phone() {
 			case "$s" in
 			fastboot) say "the phone is back in its bootloader (BENCH_HOME=fastboot)"; return 0 ;;
 			android) say "the phone came up in Android: sending it to its bootloader"; adb reboot bootloader ;;
-			loader*) fb reboot > /dev/null ;;
+			loader*) fb reboot-bootloader > /dev/null ;;
 			esac
 		else
 			case "$s" in
@@ -407,9 +407,15 @@ fresh() {
 	fi
 	[ -s "$PHONE.ramdisk" ] && IFS=$'\t' read -r rwho rwhat rsize < "$PHONE.ramdisk"
 	say "a kernel has run in this session of the loader: the phone is restarted, and the loader started anew"
-	fb reboot > /dev/null
 	rm -f "$PHONE.ours"
-	wait_for android 120 || true
+	if [ "${BENCH_HOME:-android}" = fastboot ]; then
+		# (into the phone's own fastboot: where Android is gone a plain restart ends on nothing that answers USB)
+		fb reboot-bootloader > /dev/null
+		wait_for fastboot 120 || true
+	else
+		fb reboot > /dev/null
+		wait_for android 120 || true
+	fi
 	enter || return 1
 	if [ -n "${rwhat:-}" ] && [ ! -s "$PHONE.ramdisk" ]; then
 		[ -f "$rwhat" ] || { say "the resident image $rwhat is not here to send again" >&2; return 1; }
