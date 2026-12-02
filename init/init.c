@@ -177,6 +177,8 @@ mount_cryptex(const char *name, const char *container, const char *flashdev)
 	check(1, what);
 }
 
+static int first_line(const char *file, char *buf, size_t size);
+
 static void
 flash_root(const char *dev)
 {
@@ -210,6 +212,12 @@ flash_root(const char *dev)
 	 */
 	if (stat("/flash/sbin/launchd.darwin", &fw_st) == 0) {
 		printf("  a system image of ours: its jobs, applications and shared cache are in it\n");
+		{
+			/* which one (mkimage26 writes a new UUID into each): what is on the flash, seen from here */
+			char id[64];
+
+			printf("  its image id: %s\n", first_line("/flash/System/Library/CoreServices/HakiosImageID", id, sizeof(id)) ? id : "none (older than image ids)");
+		}
 		ok = sysctlbyname("kern.hakios_switch_root", NULL, NULL, "/flash private/preboot", 22) == 0;
 		if (!ok) {
 			printf("  switching the root: %s\n", strerror(errno));
