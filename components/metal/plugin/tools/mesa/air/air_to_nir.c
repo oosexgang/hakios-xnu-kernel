@@ -4205,7 +4205,9 @@ translate_pointer_null_cmp(struct air_ctx *c, const struct air_inst *in, bool *d
        (buf->ptr.class != AIR_PTR_SSBO && buf->ptr.class != AIR_PTR_UBO))
       return true;
    nir_def *is_null;
-   if (buf->ptr.class == AIR_PTR_SSBO)
+   if (buf->ptr.is_null)
+      is_null = buf->ptr.is_null;   /* a nullable carried phi: whether `null` was the edge taken */
+   else if (buf->ptr.class == AIR_PTR_SSBO)
       is_null = nir_ieq_imm(&c->b, nir_get_ssbo_size(&c->b, nir_imm_int(&c->b, buf->ptr.binding)), 0);
    else
       is_null = nir_imm_false(&c->b);
@@ -6892,6 +6894,10 @@ undef_operand(const struct air_value *v)
  * and selecting the value). Memory only -- every place is a buffer the pipeline
  * binds or the module's own constants, so every one is readable. */
 #define PTR_PHI_PLACES_MOST 16
+
+/* the offset a nullable carried pointer phi holds over its `null` edge (resolve_pointer_phi): no
+ * buffer here is 4 GiB long, so no real offset is this one */
+#define NULL_OFFSET 0xffffffffu
 struct ptr_phi {
    nir_def *which, *off;
    unsigned n;
@@ -6985,6 +6991,7 @@ resolve_pointer_phi(struct air_ctx *c, const struct air_inst *in, const bool *li
 {
    struct air_val *first = NULL;
    bool carried = false;   /* an operand over a loop edge, or offsets same_ptr cannot equate */
+   bool nullable = false;  /* an operand that is `null` */
    for (unsigned k = 0; k < in->num_operands; k++) {
       if (!in->targets[k] || !live[in->targets[k]->index])
          continue;
@@ -7003,6 +7010,17 @@ resolve_pointer_phi(struct air_ctx *c, const struct air_inst *in, const bool *li
          continue;
       if (undef_operand(in->operands[k]))
          continue;
+      /* `null` over an edge: the phi is the other operands' resource, or no pointer at all.
+       * A constant is no translated value, so without this it looked like an operand over
+       * a loop edge and was refused when stored (SetupAssistantSupportUI's textFragment, the
+       * "hello" of the setup assistant: the glyph cell's pointer, null outside the grid, and
+       * `icmp eq %p, null` before any load through it). Carried: the register holds
+       * NULL_OFFSET over that edge, and is_null says so. */
+      const struct air_constant *nk = air_value_as_constant(in->operands[k]);
+      if (nk && nk->ckind == AIR_CONST_NULL) {
+         nullable = true;
+         continue;
+      }
       struct hash_entry *e = _mesa_hash_table_search(c->values, in->operands[k]);
       if (!e) {
          carried = true;   /* over a loop edge: stored, and checked, when the edge is */
@@ -7027,7 +7045,10 @@ resolve_pointer_phi(struct air_ctx *c, const struct air_inst *in, const bool *li
                           "a loop edge, so which resource it is depends on the "
                           "iteration");   /* every live operand over a back edge: nothing to name the resource by */
    if (!first)
-      return air_error(c, "instruction: a phi of pointers with no reachable operand");
+      return air_error(c, "instruction: a phi of pointers with no reachable operand%s",
+                       nullable ? " but null" : "");
+   if (nullable)
+      carried = true;
    if (!carried) {
       air_set(c, &in->base, first);
       return true;
@@ -7046,6 +7067,8 @@ resolve_pointer_phi(struct air_ctx *c, const struct air_inst *in, const bool *li
    _mesa_hash_table_insert(c->phi_regs, in, reg);
    struct air_ptr p = first->ptr;
    p.offset = nir_load_reg(&c->b, reg);
+   if (nullable)
+      p.is_null = nir_ieq_imm(&c->b, p.offset, NULL_OFFSET);
    air_set(c, &in->base, air_val_ptr(c, p));
    return true;
 }
@@ -7479,7 +7502,12 @@ translate_body(struct air_ctx *c)
             }
             if (in->base.type->kind == AIR_TYPE_POINTER && undef_operand(in->operands[k]))
                continue;   /* the register holds whatever it held: undef over this edge */
-            if (in->base.type->kind == AIR_TYPE_POINTER) {
+            const struct air_constant *nk = in->base.type->kind == AIR_TYPE_POINTER
+                                               ? air_value_as_constant(in->operands[k]) : NULL;
+            if (nk && nk->ckind == AIR_CONST_NULL) {
+               /* a nullable carried pointer phi: null over this edge */
+               val = nir_imm_int(&c->b, (int)NULL_OFFSET);
+            } else if (in->base.type->kind == AIR_TYPE_POINTER) {
                /* a carried pointer phi (resolve_pointer_phi): the operand's offset, once
                 * it is known to name the phi's resource -- over a loop edge this is the
                 * first time it is seen at all
