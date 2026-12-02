@@ -27,6 +27,7 @@
 #include <netinet/in.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -39,9 +40,55 @@
 
 #include "absinthe_bag.h"
 
-/* The host that runs sapd also runs a tiny line sink here, so our log survives the kernel log flood. */
-#define KC_SINK_HOST "192.168.1.18"
+/* The computer that runs the helpers also runs a tiny line sink, so our log survives the kernel log flood. */
 #define KC_SINK_PORT 8100
+
+/*
+ * That computer: HAKIOS_HOST in /var/hakios-store.conf (NAME=value lines, as inject_store.c reads them) or in the
+ * environment. Unset, there is none: no line sink and no sign-in proxy, every request goes out directly.
+ */
+static char kc_host_text[64];
+
+static void
+kc_host_read(void)
+{
+	char text[2048];
+	int fd = open("/var/hakios-store.conf", O_RDONLY);
+	ssize_t got = fd >= 0 ? read(fd, text, sizeof(text) - 1) : -1;
+	const char *env = getenv("HAKIOS_HOST");
+	int found = 0;
+
+	if (fd >= 0) {
+		close(fd);
+	}
+	text[got > 0 ? got : 0] = 0;
+	for (char *line = text; line != NULL && *line != 0;) {
+		char *end = strchr(line, '\n');
+
+		if (end != NULL) {
+			*end = 0;
+		}
+		if (strncmp(line, "HAKIOS_HOST=", 12) == 0) {
+			strlcpy(kc_host_text, line + 12, sizeof(kc_host_text));
+			found = 1;
+		}
+		line = end != NULL ? end + 1 : NULL;
+	}
+	if (!found && env != NULL) {
+		strlcpy(kc_host_text, env, sizeof(kc_host_text));
+	}
+	kc_host_text[strcspn(kc_host_text, "\r# \t")] = 0;
+}
+
+/* say() logs from any thread, so the file is read once for all of them. */
+static const char *
+kc_host(void)
+{
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+
+	pthread_once(&once, kc_host_read);
+	return kc_host_text[0] != 0 ? kc_host_text : NULL;
+}
 
 typedef int OSStatus;
 
@@ -92,7 +139,7 @@ say(const char *format, ...)
 			close(fd);
 		}
 		/* And best-effort to the host line sink over Wi-Fi, so it can be read live without ssh. */
-		s = socket(AF_INET, SOCK_STREAM, 0);
+		s = kc_host() != NULL ? socket(AF_INET, SOCK_STREAM, 0) : -1;
 		if (s >= 0) {
 			struct sockaddr_in addr;
 			struct timeval tv = { .tv_sec = 0, .tv_usec = 300000 };
@@ -101,7 +148,7 @@ say(const char *format, ...)
 			memset(&addr, 0, sizeof(addr));
 			addr.sin_family = AF_INET;
 			addr.sin_port = htons(KC_SINK_PORT);
-			addr.sin_addr.s_addr = inet_addr(KC_SINK_HOST);
+			addr.sin_addr.s_addr = inet_addr(kc_host());
 			if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
 				write(s, line, (size_t)n);
 			}
@@ -327,7 +374,7 @@ say_long(const char *s)
 		write(fd, s, (size_t)n);
 		close(fd);
 	}
-	sk = socket(AF_INET, SOCK_STREAM, 0);
+	sk = kc_host() != NULL ? socket(AF_INET, SOCK_STREAM, 0) : -1;
 	if (sk >= 0) {
 		struct sockaddr_in addr;
 		struct timeval tv = { .tv_sec = 0, .tv_usec = 300000 };
@@ -336,7 +383,7 @@ say_long(const char *s)
 		memset(&addr, 0, sizeof(addr));
 		addr.sin_family = AF_INET;
 		addr.sin_port = htons(KC_SINK_PORT);
-		addr.sin_addr.s_addr = inet_addr(KC_SINK_HOST);
+		addr.sin_addr.s_addr = inet_addr(kc_host());
 		if (connect(sk, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
 			write(sk, s, (size_t)n);
 		}
@@ -537,7 +584,6 @@ my_arrayForKey(id self, SEL cmd, id key)
  * to the host, and the host does the real HTTPS to Apple. Only auth.itunes.apple.com is redirected; the
  * signed catalog traffic is untouched.
  */
-#define KC_PROXY "http://192.168.1.18:8101/_/"
 
 static id
 rewrite_request(id request)
@@ -552,11 +598,11 @@ rewrite_request(id request)
 	}
 	/* ONLY GrandSlam (gsa) via proxy. auth.itunes (AMS media otp) must go DIRECT: AMS rejects a proxied
 	 * URL with AMSErrorDomain 300 "URL not trusted", which broke media sign-in after GrandSlam succeeded. */
-	if (strstr(u, "https://gsa.apple.com/grandslam") == u) {
+	if (strstr(u, "https://gsa.apple.com/grandslam") == u && kc_host() != NULL) {
 		char nu[460];
 		id ns, newurl, mreq;
 
-		snprintf(nu, sizeof(nu), KC_PROXY "%s", u + strlen("https://"));
+		snprintf(nu, sizeof(nu), "http://%s:8101/_/%s", kc_host(), u + strlen("https://"));
 		ns = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
 		    sel_registerName("stringWithUTF8String:"), nu);
 		newurl = ((id (*)(id, SEL, id))objc_msgSend)((id)objc_getClass("NSURL"),
@@ -589,11 +635,11 @@ hooked_urlWithString(id self, SEL _cmd, id str)
 		char u[400] = "";
 		((char (*)(id, SEL, char *, long, unsigned long))objc_msgSend)(
 		    str, sel_registerName("getCString:maxLength:encoding:"), u, (long)sizeof(u), 4);
-		if (strncmp(u, "https://gsa.apple.com/grandslam", 31) == 0) {
+		if (strncmp(u, "https://gsa.apple.com/grandslam", 31) == 0 && kc_host() != NULL) {
 			char nu[460];
 			id ns;
 
-			snprintf(nu, sizeof(nu), "http://192.168.1.18:8101/_/%s", u + 8);
+			snprintf(nu, sizeof(nu), "http://%s:8101/_/%s", kc_host(), u + 8);
 			ns = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
 			    sel_registerName("stringWithUTF8String:"), nu);
 			say("hakios: kc: url-rewrite %s -> %s\n", u, nu);
