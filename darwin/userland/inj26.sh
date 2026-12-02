@@ -47,7 +47,7 @@ $DYN -dynamiclib -install_name /hakios/lib/libhakios-camapp.dylib -lobjc -o "$O/
 # (libhakios-statusbar.dylib, in every application, also names an uncaught exception on the console: darwin/userland/uncaught.c,
 # and has HEIC pictures decoded by VideoToolbox rather than its tile decoder, which fails here: darwin/userland/heic_vt.c --
 # in SpringBoard too, through libhakios-sb.dylib)
-# the App Store's SAP (Mescal) signature, made by the host's sapd, and the storefront it answers with
+# the App Store's SAP (Mescal) signature, made by sapd on the phone (tools/sapd), and the storefront it answers with
 # (components/apple-id/src/inject_mescal.m and inject_store.c; root26-darwin.sh STOREFRONT=1 injects them into the store daemons)
 $DYN -dynamiclib -install_name /hakios/lib/libhakios-mescal.dylib -framework Foundation -lobjc -fobjc-arc -o "$O/libhakios-mescal.dylib" "$RN/../components/apple-id/src/inject_mescal.m"
 # ... and the one keychain class Apple ID sign-in cannot store on a phone with no passcode

@@ -140,6 +140,7 @@ F:	userland/
 F:	init/
 F:	lib/
 F:	components/apple-id/
+F:	tools/sapd/
 F:	components/location/
 F:	components/statusbar/
 F:	components/tweaks/

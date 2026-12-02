@@ -594,7 +594,7 @@ def main():
     # 127.0.0.1:8099). sapd and its 37 MB SAP asset cache are too big for the RAM ramdisk (the loader's
     # kernel+ramdisk download buffer is 62 MB), so they ride here on the darwin flash instead. The system part
     # is mounted read only, which is all sapd needs: readCache only reads when the files are present. rc.jobs
-    # (ios/userland/root26-ios.sh, STOREFRONT=1) starts it with HOME=/usr/local/sapd-home.
+    # (darwin/userland/root26-darwin.sh, STOREFRONT=1) starts it, and it sets HOME=/usr/local/sapd-home itself.
     sapd_dir = os.environ.get('SAPD_DIR')
     if sapd_dir:
         binary, cache = os.path.join(sapd_dir, 'sapd-ios'), os.path.join(sapd_dir, 'sap-cache')

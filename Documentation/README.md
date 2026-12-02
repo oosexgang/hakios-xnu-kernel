@@ -2,7 +2,7 @@
 
 | Document | What it answers |
 | --- | --- |
-| [sapd](../tools/sapd/README.md) | Where the on-device SAP signer comes from, how to cross-build it on Linux and include it in the phone images. |
+| [sapd](../tools/sapd/README.md) | What the on-device SAP signer is for, where its parts come from, how to build it on Linux, put it into the phone's images and check that it works; the App Store catalog's settings. |
 | [layout.md](layout.md) | Where everything is: each directory, and which directory of the kernel's tree it is. |
 | [architecture.md](architecture.md) | How the boot chain, the kernel, the loader and Darwin user space fit together; what is data, what is a driver, what is the same for every device; what is not in the repository. |
 | [porting.md](porting.md) | How to bring the project up on another Qualcomm phone, step by step. |
