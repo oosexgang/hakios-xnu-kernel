@@ -258,14 +258,15 @@ static const char *who = "store";
  * The computer the store's helpers live on: sapd (:8099), the line sink (:8100), itsproxy (:8101), snipipe
  * (:8443). It moves with the network the phone is on, so it is a switch (HAKIOS_HOST in
  * /var/hakios-store.conf, STORE_CONF) and not a constant: with the old address compiled in, every one of
- * those was aimed at a machine that was no longer there.
+ * those was aimed at a machine that was no longer there. Unset, there is none: the sink, the proxy and the
+ * SNI pipe stay off and everything goes out directly -- the signer itself runs on the phone (tools/sapd).
  */
 static const char *
 host_ip(void)
 {
 	const char *h = knob("HAKIOS_HOST");
 
-	return h != NULL && *h != '\0' ? h : "192.168.9.80";
+	return h != NULL && *h != '\0' ? h : NULL;
 }
 
 /*
@@ -286,7 +287,7 @@ sink_send(const char *buf, int n)
 	socklen_t len = sizeof(err);
 	time_t now = time(NULL);
 
-	if (n <= 0 || (off != NULL && *off == '0') || now < dead_until) {
+	if (n <= 0 || (off != NULL && *off == '0') || now < dead_until || host_ip() == NULL) {
 		return;
 	}
 	s = socket(AF_INET, SOCK_STREAM, 0);
@@ -755,7 +756,7 @@ new_brotli(id self, SEL cmd, void *a, void *b, void *c, void *d)
  * for the content that is never asked for, and it costs a run rather than a read.
  */
 /*
- * Hosts routed through the host proxy (itsproxy.py on 192.168.1.18:8101): the device talks plain HTTP to
+ * Hosts routed through the host proxy (itsproxy.py on HAKIOS_HOST:8101): the device talks plain HTTP to
  * the host and the host does the real HTTPS to Apple. Two reasons a host goes here:
  *   - auth.itunes.apple.com: media-account auth, so the host can read/pace the GrandSlam calls.
  *   - amp-api* and is*-ssl.mzstatic.com: the Today-feed catalog API and its image CDN.
@@ -770,7 +771,7 @@ new_brotli(id self, SEL cmd, void *a, void *b, void *c, void *d)
  * kernel (which never fired once: Network.framework does not go through in_pcbconnect).
  *
  * So the rewrite now does the damage it was written to undo: it sends the Today feed to
- * 192.168.1.18:8101, and when itsproxy.py is not running there the store's own tasks come back
+ * HAKIOS_HOST:8101, and when itsproxy.py is not running there the store's own tasks come back
  * "COMPLETED status 0, 0 bytes" and Today is empty -- the very symptom the proxy was meant to cure.
  * HAKIOS_PROXY_HOSTS=1 puts it back, for a network where these hosts really are out of reach.
  */
@@ -779,7 +780,7 @@ host_should_be_proxied(const char *u)
 {
 	const char *on = knob("HAKIOS_PROXY_HOSTS");
 
-	if (on == NULL || *on == '0') {
+	if (on == NULL || *on == '0' || host_ip() == NULL) {
 		return 0;
 	}
 	return strstr(u, "https://auth.itunes.apple.com") == u
@@ -2598,7 +2599,7 @@ sign_token_request(id task)
  * sign_token_request is: these requests are built by a StoreServices/JetEngine internal that none of the
  * dataTask creation hooks ever see (confirmed: 0 "TASK CREATED", yet the tasks resume and complete with
  * status 0 reaching Fastly/Akamai h3 edges the device cannot). The task answers -_setCurrentRequest:, so
- * swap in a mutable copy whose URL points at itsproxy (http://192.168.1.18:8101/_/<host>/<path>); the
+ * swap in a mutable copy whose URL points at itsproxy (http://HAKIOS_HOST:8101/_/<host>/<path>); the
  * host then does the real HTTPS and relays. mutableCopy preserves the headers, so the already-signed
  * X-Apple-ActionSignature / apiToken ride along and amp-api answers 200.
  */
@@ -5508,10 +5509,10 @@ hook_ams_log(void)
  * never answered, task status 0); the HOST reaches it. The ObjC/Swift request path could not be redirected
  * (JetEngine builds its requests through Swift URLRequest, bypassing every NSURLRequest/task hook). So we
  * drop below it: hook connect() itself. Every :443 the App Store opens is sent instead to the host's
- * snipipe (192.168.1.18:8443), a transparent SNI-routing byte pipe that reads the TLS ClientHello's SNI,
+ * snipipe (HAKIOS_HOST:8443), a transparent SNI-routing byte pipe that reads the TLS ClientHello's SNI,
  * dials the real server, and forwards raw bytes -- so the TLS stays end-to-end between the device and the
  * REAL Apple/Fastly server (real cert, no pinning). IPv6 :443 is refused so the stack falls back to IPv4,
- * which we redirect. Gated to the AppStore app so the account daemons' working auth is left untouched.
+ * which we redirect. Gated to the AppStore app so the account daemons' working auth is left untouched, and to a HAKIOS_HOST set.
  */
 /*
  * Done as a dyld __interpose, not MSHookFunction: inline-patching the shared-cache connect() on arm64e
@@ -5539,7 +5540,7 @@ my_connect(int fd, const struct sockaddr *addr, socklen_t len)
 {
 	const char *prog = getprogname();
 
-	if (prog != NULL && strcmp(prog, "AppStore") == 0 && addr != NULL) {
+	if (prog != NULL && strcmp(prog, "AppStore") == 0 && addr != NULL && host_ip() != NULL) {
 		if (addr->sa_family == AF_INET &&
 		    ntohs(((const struct sockaddr_in *)addr)->sin_port) == 443) {
 			struct sockaddr_in red;
