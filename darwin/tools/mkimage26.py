@@ -77,9 +77,10 @@ MIN_FILES = ['usr/lib/dyld', 'sbin/launchd', 'bin/ps', 'bin/df', 'usr/bin/uname'
 # Only the apps that cannot work here or must not run are left out; the --metal image goes to the flash, which
 # has no 4 GiB download limit, so the user apps that merely take space (Maps, Music, Books, Podcasts, News,
 # AppleTV, Freeform, Journal, Fitness, Games) are KEPT and registered (uicache -a at boot, root26-ios.sh).
-# Still pruned: Setup (the Setup Assistant must not come up), Bridge (Apple Watch companion), SOSBuddy and
-# Diagnostics (no cellular/field diagnostics), SequoiaTranslator (Translate), ContinuityCaptureShieldUI.
-PRUNED_APPS = ('Setup', 'Bridge', 'SOSBuddy', 'Diagnostics', 'DiagnosticsService', 'SequoiaTranslator',
+# Still pruned: Bridge (Apple Watch companion), SOSBuddy and Diagnostics (no cellular/field diagnostics),
+# SequoiaTranslator (Translate), ContinuityCaptureShieldUI. Setup (the setup assistant, "Hello") is kept since Metal
+# draws it: SpringBoard shows it with boot-arg setup=1 on a new data volume (userland/src/inject26.c).
+PRUNED_APPS = ('Bridge', 'SOSBuddy', 'Diagnostics', 'DiagnosticsService', 'SequoiaTranslator',
                'ContinuityCaptureShieldUI')
 # What cannot work on this phone and is big (Darwin 27's image is 4.59 GB with the rules above, over the
 # 4 GiB - 1 that fastboot can send in one download): the RAW camera's neural networks, Metal portrait
@@ -378,8 +379,62 @@ def wallpaper_identifier(name):
     raise SystemExit(f"WALLPAPER={name}: one of {', '.join(STRIPE)}")
 
 
-def default_wallpaper():
+# The screen class the window server draws (MiniIOMobileFramebuffer: 1125 x 2436, an iPhone X's), and the one the
+# IPSW's own wallpapers are made for (iPhone12,1: 828 x 1792)
+SCREEN_CLASS = '375w-812h@3x~iphone'
+IPSW_CLASS = '414w-896h@2x~iphone'
+
+
+def stock_wallpapers():
     """
+    The IPSW's own wallpapers, the default among them (DefaultWallpapers~iphone.plist: 7565, "iOS 17"), offered for
+    the screen class drawn here: each bundle made for IPSW_CLASS gets a twin for SCREEN_CLASS beside it -- the same
+    files (hard links), named for that class, its Wallpaper.plist saying so. WallpaperKit takes a wallpaper only for
+    its own screen class ("no compatible wallpaper" for the iPhone 11's on this one, and PosterBoard's fallback was
+    black); the layered animations scale to the screen.
+    """
+    import plistlib
+
+    root = os.path.join(WORK, 'Library/Wallpaper/Collections')
+    made = 0
+    for collection in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        walls = os.path.join(root, collection, 'Wallpapers')
+        if not os.path.isdir(walls):
+            continue
+        for name in sorted(os.listdir(walls)):
+            if IPSW_CLASS not in name or not name.endswith('.wallpaper'):
+                continue
+            src, dst = os.path.join(walls, name), os.path.join(walls, name.replace(IPSW_CLASS, SCREEN_CLASS))
+            if os.path.exists(dst):
+                continue
+            for top, _, files in os.walk(src):
+                here = os.path.join(dst, os.path.relpath(top, src).replace(IPSW_CLASS, SCREEN_CLASS))
+                os.makedirs(here, exist_ok=True)
+                for f in files:
+                    target = os.path.join(here, f.replace(IPSW_CLASS, SCREEN_CLASS))
+                    if f == 'Wallpaper.plist' and top == src:
+                        with open(os.path.join(top, f), 'rb') as h:
+                            meta = plistlib.load(h)
+                        meta['logicalScreenClass'] = SCREEN_CLASS
+
+                        def renamed(v):
+                            if isinstance(v, dict):
+                                return {k: renamed(x) for k, x in v.items()}
+                            return v.replace(IPSW_CLASS, SCREEN_CLASS) if isinstance(v, str) else v
+                        meta['assets'] = renamed(meta.get('assets', {}))
+                        with open(target, 'wb') as h:
+                            plistlib.dump(meta, h)
+                    else:
+                        try:
+                            os.link(os.path.join(top, f), target)
+                        except OSError:
+                            shutil.copy2(os.path.join(top, f), target)
+            made += 1
+    print(f'mkimage26: the stock wallpapers for {SCREEN_CLASS}: {made}')
+
+
+def default_wallpaper():
+    """(WALLPAPER=COLOUR: the default wallpaper a Stripe one instead of the stock one, as before Metal)
     The wallpaper Darwin gives a new device, one it can draw here. DefaultWallpapers~iphone.plist names
     7565 (collection "Darwin 17"), whose files are for the iPhone 11's screen class (414w-896h@2x) only,
     and pictures in HEIC; the display here is 375w-812h@3x, WallpaperKit finds "no compatible
@@ -508,7 +563,8 @@ def main():
     out = [a for a in sys.argv[1:] if not a.startswith('--')]
     if len(out) != 1:
         sys.exit(__doc__)
-    wallpaper_identifier(os.environ.get('WALLPAPER', 'yellow'))     # (a wrong name stops the build here, not after it)
+    if os.environ.get('WALLPAPER', 'stock') != 'stock':
+        wallpaper_identifier(os.environ['WALLPAPER'])               # (a wrong name stops the build here, not after it)
     if not os.access(PACSTRIP, os.X_OK):                            # (and so does a missing pacstrip)
         sys.exit(f'mkimage26: no pacstrip at {PACSTRIP} (darwin/userland/env.sh builds it; or PACSTRIP=FILE)')
     if os.path.exists(WORK):
@@ -583,7 +639,9 @@ def main():
     elif not os.path.lexists(ld):
         os.symlink('/hakios/LaunchDaemons', ld)
     if not minimal:
-        default_wallpaper()
+        stock_wallpapers()
+        if os.environ.get('WALLPAPER', 'stock') != 'stock':
+            default_wallpaper()
     if PRUNE:
         trim_emoji()
     if not minimal:

@@ -204,6 +204,7 @@ setup_activation_state(id self, __unused SEL selector)
 
 /* -[SBSetupManager _setSetupRequiredReason:]: 0 = no need for the setup assistant */
 static void (*original_set_setup_required_reason)(id self, SEL selector, long reason);
+static int setup_wanted;                /* boot-arg setup=1: SpringBoard shows the setup assistant when it is not done */
 
 static void
 set_setup_required_reason(id self, SEL selector, long reason)
@@ -1865,8 +1866,19 @@ hakios_springboard_init(void)
 	activation = replace_method("SBLockdownManager", "_setupActivationState", 0x1c4bc8dfcUL, (IMP)setup_activation_state,
 	    NULL);
 	_dyld_register_func_for_add_image(image_added);         /* Siri's orb, whose framework comes late */
-	replace_method("SBSetupManager", "_setSetupRequiredReason:", 0x1c4cdd3a4UL, (IMP)set_setup_required_reason,
-	    (IMP *)&original_set_setup_required_reason);
+	/* boot-arg setup=1: the setup assistant ("Hello") as on an iPhone, when the purplebuddy state says it is not done
+	 * (a new data volume: the small image carries no such state, root26-darwin.sh SETUP=1). Metal draws it, and
+	 * activation is answered above and by mobileactivationd (libhakios-mad). Without it: refused, as before. */
+	{
+		char args[1024] = { 0 };
+		size_t size = sizeof(args) - 1;
+
+		setup_wanted = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "setup=1") != NULL;
+	}
+	if (!setup_wanted) {
+		replace_method("SBSetupManager", "_setSetupRequiredReason:", 0x1c4cdd3a4UL, (IMP)set_setup_required_reason,
+		    (IMP *)&original_set_setup_required_reason);
+	}
 	snapshot_format = replace_method_of_kind('+', "XBApplicationSnapshotManifestImpl", "_outputFormatForSnapshot:",
 	    0x1f1c91480UL, (IMP)snapshot_output_format, NULL);
 	plain_vibrancy();
@@ -1900,7 +1912,8 @@ hakios_springboard_init(void)
 	sb_clip_hold_install();
 	say("hakios: SpringBoard: activation %s, setup assistant %s, application snapshots %s, the side button's long press %s, "
 	    "battery level %s, battery state %s, poster switcher %s\n",
-	    activation ? "answered here" : "NOT replaced", original_set_setup_required_reason ? "refused" : "NOT replaced",
+	    activation ? "answered here" : "NOT replaced",
+	    setup_wanted ? "as on an iPhone (setup=1)" : original_set_setup_required_reason ? "refused" : "NOT replaced",
 	    snapshot_format ? "as JPEG" : "NOT changed", original_lock_long_press ? "checked" : "NOT checked",
 	    battery_lvl ? "from QG" : "NOT replaced", battery_st ? "from QG" : "NOT replaced",
 	    poster_switcher ? "not offered" : "NOT withheld");
