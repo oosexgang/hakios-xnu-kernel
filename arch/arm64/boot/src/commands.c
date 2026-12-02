@@ -354,6 +354,23 @@ fb_command(char *cmd)
 				compose_logs(NULL, 0);
 			}
 			fb_reply("OKAY", "");
+		} else if (starts_with(cmd, "reboot-bootloader") || starts_with(cmd, "oem reboot-bootloader")) {
+			/*
+			 * Into the phone's own fastboot, as its bootloader does it (Qualcomm ABL, RebootDevice(FASTBOOT_MODE)):
+			 * a platform-specific reset with the data "RESET_PARAM" and the reason 2. Where Android is gone, a
+			 * plain restart ends on nothing that answers USB.
+			 */
+			static struct {
+				uint16_t name[12];
+				uint8_t reason;
+			} __attribute__((packed)) data = {
+				{ 'R', 'E', 'S', 'E', 'T', '_', 'P', 'A', 'R', 'A', 'M', 0 }, 2 /* FASTBOOT_MODE */
+			};
+
+			fb_reply("OKAY", "");
+			BS->stall(200000);
+			ST->rt->reset_system(3 /* EfiResetPlatformSpecific */, 0, sizeof(data), &data);
+			ST->rt->reset_system(0 /* EfiResetCold */, 0, 0, NULL);
 		} else if (starts_with(cmd, "reboot") || starts_with(cmd, "oem reboot")) {
 			fb_reply("OKAY", "");
 			BS->stall(200000);
