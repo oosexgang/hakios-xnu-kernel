@@ -1,0 +1,47 @@
+/dts-v1/;
+
+// Xiaomi Redmi Note 10 JE. Started by tools/boards.py new from redmi-note-10-je.dts.
+// Every value here is to be checked against the device before it is relied on (Documentation/porting.md).
+/ {
+	name = "redmi-note-10-je";              // what the loader puts in /chosen/darwin-board
+	description = "Xiaomi Redmi Note 10 JE";
+	soc = "sm4350";
+
+	// Nothing yet: a feature is listed once its driver has been seen to work on this board
+	// (Documentation/porting.md goes through them in the order to try).
+	features = "cpufreq-epss", "buttons-pmic";
+
+	// The panel: Novatek NT36672C (1080x2400 @60Hz), PM6150L WLED5 backlight
+	backlight {
+		type = "soft";
+	};
+
+	// The keys on the PMICs, for the feature "buttons-pmic": SPMI slave << 8 | the high byte of the
+	// peripheral's registers.
+	buttons {
+		pon = <0x408>;
+		pon-name = "the PM6150L's power-on block";
+		volume-up = <0x0c1>;
+		volume-up-name = "GPIO2 of the PM6350";
+	};
+
+	// The PMIC's real-time clock, read once at boot (rtc=0 leaves it alone): SPMI slave << 8 | the high byte
+	// of its RTC_RW block's registers.
+	rtc {
+		peripheral = <0x661>;
+		name = "the PMK8350's RTC";
+	};
+
+	// The audio DSP, for the feature "adsp": its reserved memory is from the tree; the directory with
+	// this phone's adsp.mdt and its parts is yours to name (arch/arm64/boot/dts/_template/board.dts).
+	// adsp {
+		// firmware = "fw-audio-redmi-note-10-je";
+		// memory = <0x86700000>;
+		// memory-size = <0x02800000>;
+	// };
+
+	// The microphones' codec, for the feature "mic-wcd938x": its reset pin is from the tree.
+	mic {
+		codec-reset = <83>;
+	};
+};
