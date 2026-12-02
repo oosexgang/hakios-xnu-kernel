@@ -192,6 +192,11 @@ sed_inplace -e 's|^l\t/usr/share/zoneinfo\t/private/var/db/timezone/zoneinfo$|l\
 # done the way iOS 26's SetupAssistant and SpringBoard read it (with iOS 16.5's file unlocking started
 # Setup.app, whose screen the software renderer cannot draw)
 cp -r "$US/var" "$T/var"
+# SETUP=1 (the default): no purplebuddy state at all, so a new data volume starts with the setup assistant as an
+# iPhone does -- with boot-arg setup=1, which lets SpringBoard show it (inject26.c); SETUP=0: marked done, as before
+if [ "${SETUP:-1}" = 1 ]; then
+	rm -f "$T/var/mobile/Library/Preferences/com.apple.purplebuddy.plist"
+else
 python3 - "$T/var/mobile/Library/Preferences/com.apple.purplebuddy.plist" <<'PY'
 import datetime, plistlib, sys
 p = sys.argv[1]
@@ -200,6 +205,7 @@ d.update(SetupDone=True, SetupFinishedAllSteps=True, SetupVersion=99, ForceNoBud
          SetupState='SetupUsingAssistant', SetupLastExit=datetime.datetime(2026, 10, 1))
 plistlib.dump(d, open(p, 'wb'), fmt=plistlib.FMT_BINARY)
 PY
+fi
 printf 'd\t755\t0\t0\t/private/var/root/Library/Preferences/ByHost\nd\t755\t501\t501\t/private/var/mobile/Library/Preferences/ByHost\n' >> "$T/etc/var.skel"
 (cd "$T/var" && find . -type f | sed 's|^\./||' | sort) | while read -r f; do
 	case $f in mobile/*) owner=501 ;; *) owner=0 ;; esac
