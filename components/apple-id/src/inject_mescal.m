@@ -8,7 +8,7 @@
  * provisioning, and fairplayd is dead besides). The signature is NOT rooted in the Secure Enclave,
  * though -- it is Apple's software, and ipatool's engine makes an Apple-accepted one by running the
  * macOS CoreFP under emulation (Unicorn, x86 translated to arm64). That engine runs ON THE PHONE now as
- * `sapd` (ios/userland/sapd, cross-built for ios/arm64 on Linux; started by rc.jobs), reached at
+ * `sapd` (tools/sapd, cross-built for ios/arm64 on Linux; started by rc.jobs), reached at
  * 127.0.0.1:8099. sapd itself does the small SAP setup handshake with Apple (fpinit/mzstatic) over the
  * phone's own Wi-Fi; nothing runs on a host computer any more.
  *
@@ -29,7 +29,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define SAPD_URL "http://127.0.0.1:8099/sign"   /* sapd runs on the phone itself now (ios/userland/sapd, rc.jobs); no host */
+#define SAPD_URL "http://127.0.0.1:8099/sign"   /* sapd runs on the phone itself (tools/sapd, rc.jobs); no host */
 
 static bool ours;
 
