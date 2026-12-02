@@ -63,6 +63,8 @@ struct air_ptr {
    bool is_image;                    /* a texture the shader writes: an image, not a view */
    nir_def *offset;                  /* bytes, 32-bit; NULL means zero */
    const struct air_type *pointee;   /* for sizes, and for loads without a type */
+   nir_def *is_null;                 /* a carried phi one of whose operands is `null`: true when
+                                      * that one was taken (resolve_pointer_phi); NULL: never null */
 };
 
 enum air_val_kind {
