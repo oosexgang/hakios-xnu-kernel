@@ -10,6 +10,10 @@
 #include <TargetConditionals.h>
 #endif
 
+#include <dirent.h>
+#include <stdlib.h>
+
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -272,6 +276,56 @@ static hakios_metal_device* deviceOn(std::unique_ptr<Transport> t) {
     return d;
 }
 
+#ifdef __APPLE__
+#if TARGET_OS_IPHONE || defined(HAKIOS_METAL_IOKIT)
+// The boot screen's bar (the kernel's hakios_boot_progress, HakiosGPU's request 0x7a): the window server's stages, found
+// in the cache or compiled, of as many as its cache holds -- what the last boots asked for -- or of 200 when it is empty
+// (the first start: CoreAnimation's warm-up is 200 and more). The kernel draws it only while the boot logo is up.
+namespace {
+constexpr uint32_t kBootProgress = 0x7a;
+Transport* gBootTransport;
+std::atomic<uint32_t> gBootDone;
+uint32_t gBootExpected = 200;
+
+uint32_t stagesCached() {
+    const char* dir = getenv("HAKIOS_METAL_CACHE");
+    DIR* d = dir != nullptr ? opendir(dir) : nullptr;
+    if (d == nullptr) return 0;
+    uint32_t n = 0;
+    while (struct dirent* e = readdir(d)) {
+        const size_t len = strlen(e->d_name);
+        n += len > 6 && strcmp(e->d_name + len - 6, ".stage") == 0;
+    }
+    closedir(d);
+    return n;
+}
+
+void bootTick() {
+    Transport* t = gBootTransport;
+    const uint32_t done = ++gBootDone;
+    if (t == nullptr) return;
+    if (done > 2 * gBootExpected) {
+        gBootTransport = nullptr;       // (long past the first frame: the kernel no longer draws it)
+        return;
+    }
+    struct {
+        uint32_t done, expected;
+    } progress = {done, gBootExpected};
+    if (t->call(kBootProgress, &progress, sizeof(progress)) == ENOSYS) gBootTransport = nullptr;   // (an older kernel)
+}
+
+void bootProgressFrom(Transport& t) {
+    const char* name = getprogname();
+    if (name == nullptr || strcmp(name, "backboardd") != 0 || gBootTransport != nullptr) return;
+    const uint32_t cached = stagesCached();
+    gBootExpected = cached == 0 ? 200 : cached < 40 ? 40 : cached > 400 ? 400 : cached;
+    gBootTransport = &t;
+    stageLookedUp = bootTick;
+}
+}  // namespace
+#endif
+#endif
+
 hakios_metal_device* hakios_metal_open(void) {
 #ifdef __APPLE__
 #if TARGET_OS_IPHONE || defined(HAKIOS_METAL_IOKIT)
@@ -290,6 +344,7 @@ hakios_metal_device* hakios_metal_open(void) {
         delete d;
         return nullptr;
     }
+    bootProgressFrom(d->gpu->transport());
     return d;
 #endif
 #endif

@@ -33,6 +33,8 @@ namespace {
 thread_local std::vector<LinkedFunction> tLinked;   // LinkedScope's
 }
 
+void (*stageLookedUp)() = nullptr;
+
 LinkedScope::LinkedScope(std::vector<LinkedFunction> functions) : saved_(std::move(tLinked)) { tLinked = std::move(functions); }
 LinkedScope::~LinkedScope() { tLinked = std::move(saved_); }
 thread_local const KernelStageInput* tStageIn = nullptr;   // StageInScope's
@@ -1901,6 +1903,12 @@ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, st
         refuse(why, "ir3 has no compiler for chip 0x06030500");
         return nullptr;
     }
+    // (said as it returns, found or compiled: the boot screen's bar)
+    struct LookedUp {
+        ~LookedUp() {
+            if (stageLookedUp != nullptr) stageLookedUp();
+        }
+    } lookedUp;
     if (std::unique_ptr<CompiledStage> s = compileStageCached(bitcode, size, constants, iboBase, known, fbSamples)) return s;
     const std::string name = stageCacheName(bitcode, size, constants, iboBase, known, fbSamples);
     const std::string cached = stageCacheWritable(name);
