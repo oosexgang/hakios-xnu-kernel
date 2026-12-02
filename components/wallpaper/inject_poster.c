@@ -6,7 +6,8 @@
  * collections poster (com.apple.WallpaperKit.CollectionsPoster) showing the device's default wallpaper
  * ([[PBFWallpaperKitBridge defaultBridge] defaultWallpaperIdentifier], which the image builder makes
  * Stripe, drawn by CoreAnimation: darwin/tools/mkimage26.py default_wallpaper()); on every other one
- * com.apple.MercuryPoster, whose 3D scene is drawn with Metal, which this phone has not got: black.
+ * com.apple.MercuryPoster, whose 3D scene is drawn with Metal: black without the GPU's Metal, and with it (metal=1)
+ * left alone, as below.
  * (Without the hero poster PosterBoard makes a legacy poster from the wallpaper of an older Darwin, and on a
  * new device there is none: black as well.)
  *
@@ -233,6 +234,24 @@ software_metal(void)
 	size_t size = sizeof(args) - 1;
 
 	return sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "rwa_software=1") != NULL;
+}
+
+/* boot-arg WORD (NAME=VALUE) given, as a whole word */
+static bool
+boot_arg_given(const char *word)
+{
+	char args[1024] = "";
+	size_t size = sizeof(args) - 1, n = strlen(word);
+
+	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0) {
+		return false;
+	}
+	for (const char *p = args; (p = strstr(p, word)) != NULL; p += n) {
+		if ((p == args || p[-1] == ' ') && (p[n] == ' ' || p[n] == 0)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /* the classes FrontBoard makes a watchdog's delegate, looked at first: asking the runtime for every class
@@ -636,6 +655,15 @@ poster_init(void)
 		    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
 		dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), later, NULL, watchdogs_off_later);
 		dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), later, NULL, watchdogs_off_later);
+	}
+
+	/*
+	 * With the GPU's Metal (metal=1) Mercury draws: the hero poster stays what iOS 27 gives this device, its own
+	 * first wallpaper. poster_collections=1 keeps the collections poster with the default wallpaper instead.
+	 */
+	if (boot_arg_given("metal=1") && !boot_arg_given("poster_collections=1")) {
+		say("hakios: PosterBoard: Metal is here: the hero poster left as iOS 27 has it (poster_collections=1: not)\n");
+		return;
 	}
 
 	Method initial = method_of("PBFInitialPosterHelper", true, "initialPosterConfigurationsWithModelCoordinatorProvider:role:", "@@:@@");
