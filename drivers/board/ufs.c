@@ -982,6 +982,7 @@ ufs_serve(buf_t bp)
 {
 	uint32_t part = (uint32_t)minor(buf_device(bp));
 	uint64_t offset, len, size;
+	caddr_t mapped;
 	int error;
 
 	if (ufs_is_var(buf_device(bp))) {
@@ -1010,7 +1011,17 @@ ufs_serve(buf_t bp)
 	if (offset + len > size) {
 		len = size - offset;
 	}
-	error = ufs_read(part, offset, (uint8_t *)buf_dataptr(bp), len);
+	/*
+	 * cluster I/O (file data through the page cache) hands over pages with no kernel address yet, as
+	 * ufs_var_strategy() says: buf_map() gives them one (ubc_upl_map; for any other request it is buf_dataptr()), and
+	 * buf_unmap() takes it back before the request is done. Read into buf_dataptr() of a B_CLUSTER request, a read
+	 * of the system volume ended with its pages freed while still mapped (pmap_assert_free from cluster_iodone, seen
+	 * with ufs_native=1, containermanagerd crashing on what it had read).
+	 */
+	if ((error = buf_map(bp, &mapped)) == 0) {
+		error = ufs_read(part, offset, (uint8_t *)mapped, len);
+		buf_unmap(bp);
+	}
 	buf_setresid(bp, (uint32_t)(buf_count(bp) - (error ? 0 : len)));
 	if (error) {
 		buf_seterror(bp, error);

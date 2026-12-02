@@ -38,13 +38,14 @@ for f in "$IOS/flashboot.apfs" "$ROOT"; do
 	[ -f "$f" ] || { echo "ios.sh: no $f (darwin/userland/root26-darwin.sh makes it)" >&2; exit 1; }
 done
 # (the flash boot: init mounts the darwin partition as the root, read through the loader's block service (ufs=2) from
-# a core of the kernel's own -- not ufs_native=1, the kernel's own UFS driver: on redwood with it containermanagerd
-# crashed on what it read and the kernel panicked (pmap_assert_free) within seconds of backboardd's start; the window server told the panel's rate, GMEM binning, the thermal limiter in charge from 80 C: at 120 Hz
+# a core of the kernel's own; the window server told the panel's rate, GMEM binning, the thermal limiter in charge from 80 C: at 120 Hz
 # without it the chip passed 83 C and the kernel hung, and at its default 70 C it held the cores to 1.1-1.9 GHz and
 # the frames fell from 116 a second to 77)
 ARGS="gpu=1 metal=1 root_apfs=ufs_darwin ufs=2 bootcpu=7 fb_hz=$HZ metal_gmem_binning=1"
 ARGS="$ARGS atm_diagnostic_config=0x20000000 thermal=2 th_trip=800 th_clear=740"
-[ -n "$SAVE" ] && ARGS="$ARGS var_apfs=1 ufs_write=1"
+# (the data volume through the kernel's own UFS driver, ufs_native=1: through the loader each request waited up to 2 ms
+# and the first start on an empty volume sat on the Apple logo for minutes)
+[ -n "$SAVE" ] && ARGS="$ARGS var_apfs=1 ufs_write=1 ufs_native=1"
 
 cd "$R"
 case "$(./bench state 2>/dev/null | head -1)" in
