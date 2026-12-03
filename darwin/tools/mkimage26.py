@@ -50,6 +50,9 @@ APFS = REPO + '/tools/apfs/mkapfs.py'
 PACSTRIP = os.environ.get('PACSTRIP') or REPO + '/arch/arm64/tools/pacstrip'    # (darwin/userland/env.sh builds it)
 WORK = os.environ.get("WORK", I + "/image-tree")
 CACHE_DIR = 'System/Cryptexes/OS/System/Library/Caches/com.apple.dyld'
+# ipsw's address-to-symbol caches (ipsw macho a2s, ipsw dyld a2s), which it leaves beside the binary it was asked
+# about: not Darwin's, and never for the phone
+A2S = '.a2s'
 IMAGE_ROOT = 'hakios'                            # where stage0 mounts the small image
 STAGE0 = os.environ.get('STAGE0') or OBJ + '/stage0'
 
@@ -256,7 +259,7 @@ def selection(minimal):
     for dp, dn, fns in os.walk(ROOT):
         for fn in fns:
             full = os.path.join(dp, fn)
-            if os.path.islink(full) or not os.path.isfile(full):
+            if os.path.islink(full) or not os.path.isfile(full) or fn.endswith(A2S):
                 continue
             rel = full[len(ROOT) + 1:]
             if rel.startswith(sel.STAGED_APPS):
@@ -273,7 +276,7 @@ def selection(minimal):
         for dp, dn, fns in os.walk(base):
             for fn in fns:
                 full = os.path.join(dp, fn)
-                if os.path.islink(full) or not os.path.isfile(full):
+                if os.path.islink(full) or not os.path.isfile(full) or fn.endswith(A2S):
                     continue
                 rel = full[len(base) + 1:]
                 if not rel.startswith(skip):
