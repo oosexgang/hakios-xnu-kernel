@@ -25,6 +25,13 @@
  * When the writer has stopped, a line in the log says how long it wrote, at what rate, how much
  * of it was not silence and how loud: the only way to "hear" a machine one cannot listen to.
  * (The audio server writes for as long as its device runs, a second or two beyond the sound.)
+ *
+ * /dev/hakios-out: files for the bench, in the same slot, with boot-arg out_mb=N and no rec_sound. A run's
+ * program writes into N MB of one piece (init/to_bench.c packs a directory so) and the loader hands what was
+ * written to the host as it hands a recording of the sound ("bench out"): the shader stages the window
+ * server compiled, off a phone with no network, for the next image.
+ *
+ *                 "RWOUT001", the bytes written after it
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
@@ -301,6 +308,86 @@ static const struct cdevsw audio_cdevsw = {
 	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
 };
 
+/* /dev/hakios-out (out_mb=N): what has been written into it, after its magic */
+static LCK_MTX_DECLARE(out_lock, &audio_lck_grp);
+static uint8_t *out_base;
+static uint64_t out_size, out_used;
+
+static int
+out_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
+{
+	int error = 0;
+
+	lck_mtx_lock(&out_lock);
+	while (uio_resid(uio) > 0) {
+		user_ssize_t bytes = uio_resid(uio);
+
+		if (out_used >= out_size) {
+			error = ENOSPC;
+			break;
+		}
+		if ((uint64_t)bytes > out_size - out_used) {
+			bytes = (user_ssize_t)(out_size - out_used);
+		}
+		if (bytes > (1 << 20)) {
+			bytes = 1 << 20;
+		}
+		error = uiomove((caddr_t)(out_base + out_used), (int)bytes, uio);
+		if (error) {
+			break;
+		}
+		out_used += (uint64_t)bytes;
+		loader_sound[1] = out_used;
+	}
+	lck_mtx_unlock(&out_lock);
+	return error;
+}
+
+static const struct cdevsw out_cdevsw = {
+	.d_open = audio_open, .d_close = audio_close, .d_read = eno_rdwrt, .d_write = out_write,
+	.d_ioctl = eno_ioctl, .d_stop = eno_stop, .d_reset = eno_reset, .d_select = eno_select,
+	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
+};
+
+static void
+out_init(void)
+{
+	uint32_t megabytes = 0;
+	vm_offset_t memory = 0;
+	int major;
+
+	if (!PE_parse_boot_argn("out_mb", &megabytes, sizeof(megabytes)) || megabytes == 0) {
+		return;
+	}
+	if (rec_base != NULL) {
+		printf("hakios-out: not with rec_sound: the recording has the loader's slot\n");
+		return;
+	}
+	if (megabytes > 256) {
+		megabytes = 256;
+	}
+	out_size = (uint64_t)megabytes << 20;
+	/* one piece of physical memory: the loader sends it over USB as it lies */
+	if (kmem_alloc_contig(kernel_map, &memory, out_size, PAGE_MASK, 0, 0, KMA_KOBJECT | KMA_ZERO | KMA_DATA,
+	    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+		printf("hakios-out: no memory for %u MB\n", megabytes);
+		return;
+	}
+	major = cdevsw_add(-1, &out_cdevsw);
+	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0600, "hakios-out") == NULL) {
+		printf("hakios-out: cannot create the device\n");
+		kmem_free(kernel_map, memory, out_size);
+		return;
+	}
+	out_base = (uint8_t *)memory;
+	memcpy(out_base, "RWOUT001", 8);
+	out_used = 8;
+	loader_sound[0] = kvtophys(memory);
+	loader_sound[1] = out_used;
+	loader_sound[2] = (uint64_t)memory;
+	printf("hakios-out: /dev/hakios-out takes %u MB for the bench (\"bench out\") at %#llx\n", megabytes, loader_sound[0]);
+}
+
 static void
 audio_recording_init(void)
 {
@@ -357,4 +444,5 @@ hakios_audio_init(void)
 	}
 	report_call = thread_call_allocate(audio_report, NULL);
 	audio_recording_init();
+	out_init();
 }
