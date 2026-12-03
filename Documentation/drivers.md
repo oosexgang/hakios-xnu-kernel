@@ -37,6 +37,7 @@ needs its feature in the board's `features`.
 | `iokit/Kernel/MiniIOSurface.cpp` | IOSurface. | any |
 | `iokit/Kernel/MiniAppleKeyStore.cpp` | AppleKeyStore: a device without a passcode. | any |
 | `iokit/Kernel/MiniIONetworkStack.cpp`, `BoardWLAN.cpp` | The registry entries by which Darwin finds network interfaces. | any |
+| `iokit/Kernel/MiniIOReport.cpp` | IOReportHub: libIOReport's subscriptions to the drivers' reports (IOReporter), and their samples and deltas. The display reports the swaps it showed, the late ones and the ones given up, in the Field category. | any |
 | `iokit/Kernel/BoardBattery.cpp` | The battery as Darwin looks for it (IOPMPowerSource). Fed by `board/battery.c` or the audio DSP. Says how long the charge lasts too (below). | any |
 | `iokit/Kernel/BoardGPU.cpp` | The GPU for user space: the interface of Linux's msm DRM driver, as Mesa's freedreno speaks it. | any Adreno the kernel has started |
 | `libkern/amfi/`, `bsd/kern/kern_minimac.c` | AMFI and Sandbox policies. | any |

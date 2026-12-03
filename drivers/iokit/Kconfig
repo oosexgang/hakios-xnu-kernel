@@ -39,6 +39,12 @@ config IOKIT_HID_RESOURCE
 	  IOHIDResource: the HID devices programs make through IOHIDUserDevice (bluetoothd's keyboards and game
 	  controllers), to /dev/hakios-hid for backboardd (MiniIOHIDResource.cpp, board/hid.c).
 
+config IOKIT_REPORT
+	def_bool y
+	help
+	  IOReportHub: what libIOReport subscribes to the drivers' reports through, and reads them with -- powerd's,
+	  thermalmonitord's, wifid's, analyticsd's (MiniIOReport.cpp). The display reports its swaps there.
+
 config IOKIT_FAIRPLAY
 	def_bool y
 	help

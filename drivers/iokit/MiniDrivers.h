@@ -7,6 +7,7 @@
  *   MiniIOMobileFramebuffer.cpp    IOMobileFramebuffer: the display (the boot framebuffer)
  *   MiniAppleKeyStore.cpp          AppleKeyStore: the keybag of a device without a passcode
  *   MiniIONetworkStack.cpp         IONetworkStack: what configd's interface namer waits for
+ *   MiniIOReport.cpp               IOReportHub: what libIOReport reads the drivers' reports through
  */
 #ifndef _IOKIT_MINIDRIVERS_H
 #define _IOKIT_MINIDRIVERS_H
@@ -19,5 +20,6 @@ void MiniAppleKeyStoreStart(void);
 void MiniIONetworkStackStart(void);
 void MiniFairPlayStart(void);
 void MiniIOHIDResourceStart(void);
+void MiniIOReportStart(void);
 
 #endif /* _IOKIT_MINIDRIVERS_H */
