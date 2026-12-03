@@ -7,6 +7,9 @@
 #include <map>
 #include <mutex>
 #include <cstring>
+#if defined(__APPLE__)
+#include <pthread.h>
+#endif
 
 namespace hakios::metal {
 
@@ -862,6 +865,12 @@ void CommandQueue::submit(std::shared_ptr<CommandBuffer> cb) {
 }
 
 void CommandQueue::waiter(const std::shared_ptr<bool>& orphaned) {
+#if defined(__APPLE__)
+    // At the class Metal's own completion thread has. Made by std::thread it had the default one, and in the Control
+    // Center's closing, every core busy with the animation, it went without a core for some 350 ms: the window
+    // server's buffers had run in 11-18 ms each, and their completions all came at once at the end of that.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
     std::unique_lock<std::mutex> g(lock_);
     for (;;) {
         changed_.wait(g, [this] { return quit_ || !inFlight_.empty(); });
