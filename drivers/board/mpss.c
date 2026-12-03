@@ -6504,6 +6504,20 @@ static struct hakios_loc_state gnss_seen;        /* for kern.hakios.gnss_state *
 /* help for the receiver from kern.hakios.gnss_inject, sent from the NAS thread: the latest of each kind */
 static struct hakios_gnss_hint gnss_hint_position, gnss_hint_time;
 static bool gnss_hint_position_pending, gnss_hint_time_pending;
+/*
+ * XTRA, the predicted orbits (board/loc.h): darwin/userland/xtra_fetch.m writes the file into kern.hakios.gnss_xtra, and the
+ * NAS thread gives it to the receiver a part at a time, each after the receiver has said it took the one before. Once the
+ * location service is there the receiver is asked what it has and where more is (kern.hakios.gnss_xtra_info).
+ */
+#define GNSS_XTRA_MAX           (256 * 1024)
+#define GNSS_XTRA_WAIT_US       (5ull * 1000 * 1000)    /* for the receiver's word on a part */
+static uint8_t *gnss_xtra;                       /* the file being given, or NULL */
+static uint32_t gnss_xtra_size, gnss_xtra_part_size, gnss_xtra_parts;
+static uint32_t gnss_xtra_next;                  /* the part to send next, 1 to parts */
+static uint32_t gnss_xtra_taken_before;          /* the receiver's count of parts taken when the last one went */
+static uint32_t gnss_xtra_refused_before;        /* and of requests refused */
+static uint64_t gnss_xtra_sent_us;               /* when it went */
+static bool gnss_xtra_asked;                     /* the receiver was asked what it has, since its service came */
 static LCK_GRP_DECLARE(gnss_lck_grp, "hakios-gnss");
 static LCK_MTX_DECLARE(gnss_lock, &gnss_lck_grp);
 
@@ -6565,6 +6579,33 @@ loc_changed(__unused void *context, const struct hakios_loc_state *state)
 			    k->by_system[6] + k->by_system[4], k->by_system[7], k->by_system[3], state->sky_tlv_size);
 		}
 	}
+	{
+		static uint32_t told_taken, told_part, told_servers, told_requests, told_hours;
+		static int32_t told_part_status = -1, told_validity = -1;
+		static uint64_t told_from;
+		const struct hakios_loc_xtra *x = &state->xtra;
+
+		if (x->parts_taken != told_taken || x->part_number != told_part || x->part_status != told_part_status) {
+			told_taken = x->parts_taken;
+			told_part = x->part_number;
+			told_part_status = x->part_status;
+			gnss_poke = true;       /* the next part, now */
+		}
+		if (x->validity_status != told_validity || x->valid_from != told_from || x->valid_hours != told_hours) {
+			told_validity = x->validity_status;
+			told_from = x->valid_from;
+			told_hours = x->valid_hours;
+			printf("loc: XTRA the receiver has: from %llu (s since 1970) for %u hours (status %d)\n",
+			    (unsigned long long)x->valid_from, x->valid_hours, x->validity_status);
+		}
+		if (x->servers != told_servers || x->requests != told_requests) {
+			told_servers = x->servers;
+			told_requests = x->requests;
+			printf("loc: XTRA: %u server%s named, the first %s; files of %u bytes at most, parts of %u; asked for %u time%s\n",
+			    x->servers, x->servers == 1 ? "" : "s", x->servers != 0 ? x->server[0] : "-", x->max_file, x->max_part,
+			    x->requests, x->requests == 1 ? "" : "s");
+		}
+	}
 	if (state->reports != told_reports && (state->reports <= 5 || state->reports % 60 == 0 ||
 	    (state->fixes == 1 && state->fix.valid))) {
 		told_reports = state->reports;
@@ -6574,12 +6615,81 @@ loc_changed(__unused void *context, const struct hakios_loc_state *state)
 	}
 }
 
+/* XTRA's part of gnss_advance(): the question once the service is there, and the next part of a file being given. */
+static void
+gnss_xtra_advance(void)
+{
+	struct hakios_loc_xtra x;
+	const char *end = NULL;
+	bool have;
+
+	/* (the file, its size and the first part number are set together, under the lock, by sysctl_gnss_xtra) */
+	lck_mtx_lock(&gnss_lock);
+	x = gnss_seen.xtra;
+	have = gnss_xtra != NULL;
+	lck_mtx_unlock(&gnss_lock);
+	if (!gnss_xtra_asked) {
+		gnss_xtra_asked = true;
+		(void)hakios_loc_client_xtra_query(&loc);
+	}
+	if (!have) {
+		return;
+	}
+	if (gnss_xtra_next > 1) {
+		/* the part sent last: taken, refused, or not answered yet */
+		if (x.parts_taken > gnss_xtra_taken_before && x.part_number == gnss_xtra_next - 1) {
+			if (gnss_xtra_next > gnss_xtra_parts) {
+				end = "the receiver took every part";
+			}
+		} else if (x.part_status > 0 && x.part_number == gnss_xtra_next - 1) {
+			end = "the receiver REFUSED a part";
+		} else if (x.refused > gnss_xtra_refused_before) {
+			end = "the receiver REFUSED the request";
+		} else if (now_us() - gnss_xtra_sent_us > GNSS_XTRA_WAIT_US) {
+			end = "the receiver said NOTHING of a part";
+		} else {
+			return;
+		}
+	} else {
+		gnss_xtra_part_size = x.max_part != 0 && x.max_part < 1024 ? x.max_part : 1024;
+		gnss_xtra_parts = (gnss_xtra_size + gnss_xtra_part_size - 1) / gnss_xtra_part_size;
+		if (gnss_xtra_parts > 0xffff) {
+			end = "too many parts";
+		}
+	}
+	if (end == NULL) {
+		uint32_t at = (gnss_xtra_next - 1) * gnss_xtra_part_size;
+		uint32_t size = gnss_xtra_size - at < gnss_xtra_part_size ? gnss_xtra_size - at : gnss_xtra_part_size;
+
+		gnss_xtra_taken_before = x.parts_taken;
+		gnss_xtra_refused_before = x.refused;
+		gnss_xtra_sent_us = now_us();
+		if (hakios_loc_client_xtra_part(&loc, gnss_xtra_size, (uint16_t)gnss_xtra_parts, (uint16_t)gnss_xtra_next,
+		    gnss_xtra + at, (uint16_t)size) != 0) {
+			end = "a part could not be sent";
+		} else {
+			gnss_xtra_next++;
+			return;
+		}
+	}
+	printf("loc: XTRA of %u bytes in %u parts of %u: %s (part %u, status %d; QMI error %d)\n", gnss_xtra_size,
+	    gnss_xtra_parts, gnss_xtra_part_size, end, x.part_number, x.part_status, x.refused_error);
+	lck_mtx_lock(&gnss_lock);
+	kfree_data(gnss_xtra, gnss_xtra_size);
+	gnss_xtra = NULL;
+	gnss_xtra_size = gnss_xtra_next = 0;
+	lck_mtx_unlock(&gnss_lock);
+	(void)hakios_loc_client_xtra_query(&loc);       /* what the receiver has now */
+}
+
 static void
 gnss_advance(void)
 {
 	if (!loc_opened || !loc.connected) {
+		gnss_xtra_asked = false;
 		return;
 	}
+	gnss_xtra_advance();
 	{
 		struct hakios_gnss_hint position, time;
 		bool give_position, give_time;
@@ -6704,6 +6814,70 @@ sysctl_gnss_state SYSCTL_HANDLER_ARGS
 	return SYSCTL_OUT(req, line, (size_t)n + 1);
 }
 
+/* xtra_fetch gives the file: the receiver gets it a part at a time from the NAS thread */
+static int
+sysctl_gnss_xtra SYSCTL_HANDLER_ARGS
+{
+	uint8_t *data;
+	size_t size = req->newlen;
+	int error;
+
+#pragma unused(oidp, arg1, arg2)
+	if (req->newptr == USER_ADDR_NULL) {
+		return EINVAL;
+	}
+	if (!loc_opened || !loc.connected) {
+		return ENODEV;
+	}
+	if (size == 0 || size > GNSS_XTRA_MAX) {
+		return EINVAL;
+	}
+	data = kalloc_data(size, Z_WAITOK);
+	if (data == NULL) {
+		return ENOMEM;
+	}
+	error = SYSCTL_IN(req, data, size);
+	if (error != 0) {
+		kfree_data(data, size);
+		return error;
+	}
+	lck_mtx_lock(&gnss_lock);
+	if (gnss_xtra != NULL) {
+		error = EBUSY;
+	} else {
+		gnss_xtra = data;
+		gnss_xtra_size = (uint32_t)size;
+		gnss_xtra_next = 1;
+		data = NULL;
+	}
+	lck_mtx_unlock(&gnss_lock);
+	if (data != NULL) {
+		kfree_data(data, size);
+	}
+	gnss_poke = error == 0;
+	return error;
+}
+
+/* what the receiver says of XTRA: struct hakios_loc_xtra, version 1 */
+static int
+sysctl_gnss_xtra_info SYSCTL_HANDLER_ARGS
+{
+	struct hakios_loc_xtra x;
+
+#pragma unused(oidp, arg1, arg2)
+	if (!loc_opened || !loc.connected) {
+		return ENODEV;
+	}
+	lck_mtx_lock(&gnss_lock);
+	x = gnss_seen.xtra;
+	lck_mtx_unlock(&gnss_lock);
+	return SYSCTL_OUT(req, &x, sizeof(x));
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_xtra, CTLTYPE_OPAQUE | CTLFLAG_WR | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_gnss_xtra, "S", "an XTRA file (Qualcomm's predicted orbits) for the receiver");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_xtra_info, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_gnss_xtra_info, "S,hakios_loc_xtra", "what the receiver says of XTRA (struct hakios_loc_xtra, version 1)");
 SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
     sysctl_gnss, "S,hakios_gnss_fix", "the modem's last GNSS position report (struct hakios_gnss_fix, version 2)");
 SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_run, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,

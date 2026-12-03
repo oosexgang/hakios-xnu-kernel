@@ -276,6 +276,7 @@ F:	include/board/nas.h
 T:	workbench/cell_driver_test.c
 T:	workbench/mpss_driver_test.c
 T:	workbench/nas_test.c
+T:	workbench/loc_xtra_test.c
 T:	workbench/qmi/run.sh
 K:	mpss=; modem=; gnss
 

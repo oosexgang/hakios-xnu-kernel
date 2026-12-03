@@ -20,13 +20,19 @@
 #define LOC_STOP                0x0023
 #define LOC_POSITION_REPORT     0x0024
 #define LOC_SV_INFO             0x0025
+#define LOC_EVENT_XTRA_WANTED   0x0029
 #define LOC_ENGINE_STATE        0x002b
+#define LOC_INJECT_ORBITS       0x0035          /* the older form, refused here (not supported) */
+#define LOC_INJECT_XTRA         0x00a7
+#define LOC_GET_XTRA_SOURCE     0x0036
+#define LOC_GET_XTRA_VALIDITY   0x0037
 #define LOC_INJECT_UTC_TIME     0x0038
 #define LOC_INJECT_POSITION     0x0039
 #define LOC_SET_OPERATION_MODE  0x004a
 
 #define LOC_EVENT_POSITION_REPORT       (1ull << 0)
 #define LOC_EVENT_GNSS_SV_INFO          (1ull << 1)
+#define LOC_EVENT_XTRA_REQUEST          (1ull << 5)
 #define LOC_EVENT_ENGINE_STATE          (1ull << 7)
 #define LOC_EVENT_FIX_SESSION_STATE     (1ull << 8)
 
@@ -46,6 +52,9 @@
 
 #define LOC_SESSION_ID          1
 
+/* the largest XTRA part a request carries (QMI_LOC_MAX_PREDICTED_ORBITS_PART_LEN_V02) */
+#define LOC_XTRA_PART_MAX       1024
+
 static uint16_t
 le16(const uint8_t *p)
 {
@@ -62,6 +71,39 @@ static uint64_t
 le64(const uint8_t *p)
 {
 	return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32;
+}
+
+/*
+ * A Server List TLV: the number of servers (one byte), then each URL as a string of a length byte and its characters.
+ * A list that does not fit that to its last URL is not taken at all (the servers known stay); a URL longer than the
+ * state keeps is left out of it.
+ */
+static void
+loc_xtra_servers(struct hakios_loc_xtra *x, const uint8_t *value, uint16_t size)
+{
+	char server[HAKIOS_LOC_XTRA_SERVERS][HAKIOS_LOC_XTRA_URL];
+	unsigned count, at = 1, kept = 0;
+
+	if (size < 1) return;
+	count = value[0];
+	for (unsigned i = 0; i < count; i++) {
+		unsigned length;
+
+		if (at >= size) return;
+		length = value[at];
+		if (at + 1 + length > size) return;
+		if (length != 0 && length < HAKIOS_LOC_XTRA_URL && kept < HAKIOS_LOC_XTRA_SERVERS) {
+			memcpy(server[kept], value + at + 1, length);
+			server[kept][length] = 0;
+			kept++;
+		}
+		at += 1 + length;
+	}
+	if (kept != 0) {
+		memcpy(x->server, server, sizeof(server[0]) * kept);
+		for (unsigned i = kept; i < HAKIOS_LOC_XTRA_SERVERS; i++) x->server[i][0] = 0;
+		x->servers = kept;
+	}
 }
 
 int
@@ -104,9 +146,40 @@ hakios_loc_apply(struct hakios_loc_state *state, const void *frame, size_t lengt
 				next.last_error = le16(value + 2);
 				changed = true;
 			}
+			if (le16(value) != 0 && (message == LOC_INJECT_XTRA || message == LOC_INJECT_ORBITS)) {
+				/* an XTRA part refused outright: no indication comes for it */
+				next.xtra.refused++;
+				next.xtra.refused_error = le16(value + 2);
+				changed = true;
+			}
 		} else if (data[0] == 4 && message == LOC_ENGINE_STATE && type == 1 && size == 4) {
 			next.engine = (int32_t)le32(value);
 			changed = next.engine != state->engine;
+		} else if (data[0] == 4 && (message == LOC_INJECT_XTRA || message == LOC_INJECT_ORBITS || message == LOC_GET_XTRA_SOURCE ||
+		    message == LOC_GET_XTRA_VALIDITY || message == LOC_EVENT_XTRA_WANTED)) {
+			struct hakios_loc_xtra *x = &next.xtra;
+
+			if (message == LOC_EVENT_XTRA_WANTED && type == 1 && size == 8) {
+				/* the receiver's own request: Allowed Sizes first, then (0x10) the servers */
+				x->max_file = le32(value);
+				x->max_part = le32(value + 4);
+			} else if (message == LOC_EVENT_XTRA_WANTED && type == 0x10) {
+				loc_xtra_servers(x, value, size);
+			} else if (type == 1 && size == 4) {
+				if (message == LOC_INJECT_XTRA || message == LOC_INJECT_ORBITS) x->part_status = (int32_t)le32(value);
+				else if (message == LOC_GET_XTRA_VALIDITY) x->validity_status = (int32_t)le32(value);
+			} else if ((message == LOC_INJECT_XTRA || message == LOC_INJECT_ORBITS) && type == 0x10 && size == 2) {
+				x->part_number = le16(value);
+			} else if (message == LOC_GET_XTRA_VALIDITY && type == 0x10 && size == 10) {
+				x->valid_from = le64(value);
+				x->valid_hours = le16(value + 8);
+			} else if (message == LOC_GET_XTRA_SOURCE && type == 0x10 && size == 8) {
+				x->max_file = le32(value);
+				x->max_part = le32(value + 4);
+			} else if (message == LOC_GET_XTRA_SOURCE && type == 0x11) {
+				loc_xtra_servers(x, value, size);
+			}
+			changed = true;
 		} else if (data[0] == 4 && type == 1 && size == 4 &&
 		    (message == LOC_SET_OPERATION_MODE || message == LOC_INJECT_POSITION || message == LOC_INJECT_UTC_TIME)) {
 			/* the outcome of a request comes as an indication with its status */
@@ -156,6 +229,9 @@ hakios_loc_apply(struct hakios_loc_state *state, const void *frame, size_t lengt
 			}
 		}
 	}
+	if (data[0] == 4 && (message == LOC_INJECT_XTRA || message == LOC_INJECT_ORBITS) && next.xtra.part_status == 0)
+		next.xtra.parts_taken++;
+	if (data[0] == 4 && message == LOC_EVENT_XTRA_WANTED) next.xtra.requests++;
 	if (report) {
 		/*
 		 * A position only when the report has one, and only for success or an intermediate report
@@ -215,7 +291,7 @@ loc_server(void *context, bool arrived, uint32_t service, uint32_t version, uint
 static int
 loc_send(struct hakios_loc_client *client, uint16_t message, const uint8_t *tlvs, size_t size)
 {
-	uint8_t frame[96];
+	uint8_t frame[7 + 32 + LOC_XTRA_PART_MAX];   /* (an XTRA part with its TLVs is the largest request) */
 
 	if (size > sizeof(frame) - 7) return -1;
 	client->transaction++;
@@ -227,7 +303,7 @@ loc_send(struct hakios_loc_client *client, uint16_t message, const uint8_t *tlvs
 	frame[4] = (uint8_t)(message >> 8);
 	frame[5] = (uint8_t)size;
 	frame[6] = (uint8_t)(size >> 8);
-	memcpy(frame + 7, tlvs, size);
+	if (size != 0) memcpy(frame + 7, tlvs, size);
 	return client->transport->send(client->port, client->peer_node, client->peer_port, frame, 7 + size);
 }
 
@@ -251,6 +327,8 @@ hakios_loc_client_open(struct hakios_loc_client *client, const struct hakios_qrt
 	    transport->send == NULL || transport->close == NULL) return -1;
 	*client = (struct hakios_loc_client){0};
 	client->state.mode_status = client->state.position_status = client->state.time_status = -1;
+	client->state.xtra.version = 1;
+	client->state.xtra.validity_status = client->state.xtra.part_status = -1;
 	client->transport = transport;
 	client->changed = changed;
 	client->context = context;
@@ -273,7 +351,7 @@ hakios_loc_client_start(struct hakios_loc_client *client)
 
 	if (client == NULL || client->port == NULL || !client->connected) return -1;
 	n += put_tlv(tlvs + n, 0x01, LOC_EVENT_POSITION_REPORT | LOC_EVENT_GNSS_SV_INFO | LOC_EVENT_ENGINE_STATE |
-	    LOC_EVENT_FIX_SESSION_STATE, 8);
+	    LOC_EVENT_FIX_SESSION_STATE | LOC_EVENT_XTRA_REQUEST, 8);
 	/*
 	 * Who registers, as Android's HAL says it (TLVs newer than location_service_v02.h of 2016, taken from its
 	 * request): a client name 0x10 ("MHAL"), a client type 0x11 (1), no position request notices 0x12. (GNSS SV
@@ -343,6 +421,45 @@ hakios_loc_client_stop(struct hakios_loc_client *client)
 	client->running = false;
 	client->state.fix.valid = 0;
 	return error;
+}
+
+int
+hakios_loc_client_xtra_query(struct hakios_loc_client *client)
+{
+	int error;
+
+	if (client == NULL || client->port == NULL || !client->connected) return -1;
+	error = loc_send(client, LOC_GET_XTRA_VALIDITY, NULL, 0);
+	if (error != 0) return error;
+	return loc_send(client, LOC_GET_XTRA_SOURCE, NULL, 0);
+}
+
+/*
+ * Inject XTRA Data: Total Size 0x01, Total Parts 0x02, Part Number 0x03, the part 0x04 (its length in two bytes, then the
+ * bytes), Format 0x10 (0: Qualcomm's XTRA) -- the TLVs of the older Inject Predicted Orbits Data, which this modem
+ * refuses. The receiver answers each part with an indication; the next part goes after it.
+ */
+int
+hakios_loc_client_xtra_part(struct hakios_loc_client *client, uint32_t total, uint16_t parts, uint16_t part,
+    const uint8_t *data, uint16_t size)
+{
+	uint8_t tlvs[32 + LOC_XTRA_PART_MAX];
+	size_t n = 0;
+
+	if (client == NULL || client->port == NULL || !client->connected || data == NULL || size == 0 ||
+	    size > LOC_XTRA_PART_MAX || part == 0 || part > parts) return -1;
+	n += put_tlv(tlvs + n, 0x01, total, 4);
+	n += put_tlv(tlvs + n, 0x02, parts, 2);
+	n += put_tlv(tlvs + n, 0x03, part, 2);
+	tlvs[n++] = 0x04;
+	tlvs[n++] = (uint8_t)(size + 2);
+	tlvs[n++] = (uint8_t)((size + 2) >> 8);
+	tlvs[n++] = (uint8_t)size;
+	tlvs[n++] = (uint8_t)(size >> 8);
+	memcpy(tlvs + n, data, size);
+	n += size;
+	n += put_tlv(tlvs + n, 0x10, 0, 4);
+	return loc_send(client, LOC_INJECT_XTRA, tlvs, n);
 }
 
 void

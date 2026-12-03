@@ -4,7 +4,10 @@
  * satellites, and the help it is given -- a rough position and the time, as Android's location HAL gives
  * them before a session. Wire IDs and TLVs follow Qualcomm's location_service_v02.h (Register Events 0x21,
  * Start 0x22, Stop 0x23, Position Report 0x24, GNSS SV Info 0x25, Engine State 0x2b, Inject UTC Time 0x38,
- * Inject Position 0x39, Set Operation Mode 0x4a). Transport-independent like board/nas.h.
+ * Inject Position 0x39, Set Operation Mode 0x4a; for XTRA, the predicted orbits: Inject XTRA Data 0xa7 (this modem
+ * refuses the older Inject Predicted Orbits Data 0x35: QMI error 94, not supported), Get Predicted Orbits Data Source
+ * 0x36 and Validity 0x37, and the receiver's request for them 0x29).
+ * Transport-independent like board/nas.h.
  */
 #ifndef _SYS_HAKIOS_LOC_H_
 #define _SYS_HAKIOS_LOC_H_
@@ -69,6 +72,30 @@ struct hakios_loc_sky {
 	uint32_t by_system[8];  /* heard, by QMI LOC system: 1 GPS, 2 Galileo, 3 SBAS, 4 Compass, 5 GLONASS, 6 BeiDou, 7 QZSS */
 };
 
+/*
+ * XTRA, Qualcomm's predicted orbits: a file of some 50-64 KB from Qualcomm's servers that saves the receiver
+ * downloading the satellites' orbits from the sky (half a minute and more at each cold start). What the receiver
+ * says of them, and of the last injection. sysctl kern.hakios.gnss_xtra_info gives it as it is here (version 1):
+ * keep it and its reader (darwin/userland/xtra_fetch.m) together.
+ */
+#define HAKIOS_LOC_XTRA_SERVERS 3
+#define HAKIOS_LOC_XTRA_URL     128
+struct hakios_loc_xtra {
+	uint32_t version;          /* 1 */
+	int32_t validity_status;   /* of Get Predicted Orbits Data Validity: 0 success; -1 not answered yet */
+	uint64_t valid_from;       /* the data the receiver has: from, seconds since 1970 (0: none) */
+	uint32_t valid_hours;      /* for so many hours */
+	uint32_t max_file;         /* the largest file the receiver takes, bytes (0: not told) */
+	uint32_t max_part;         /* the largest part of one request */
+	uint32_t servers;          /* the receiver's own list of where to get them, best first */
+	char server[HAKIOS_LOC_XTRA_SERVERS][HAKIOS_LOC_XTRA_URL];
+	uint32_t requests;         /* the receiver asked for them (event 0x29) so many times */
+	int32_t part_status;       /* the last Inject XTRA Data indication: status (-1: none) */
+	uint32_t part_number;      /* and the part it was for */
+	uint32_t parts_taken;      /* indications with status 0, all injections together */
+	uint32_t refused;          /* Inject XTRA Data requests the receiver's response refused */
+	int32_t refused_error;     /* the last one's QMI error (94: not supported) */
+};
 struct hakios_loc_state {
 	struct hakios_gnss_fix fix;
 	int32_t engine;            /* Engine State: 1 on, 2 off; 0: none told */
@@ -83,6 +110,7 @@ struct hakios_loc_state {
 	int32_t position_status;   /* Inject Position, */
 	int32_t time_status;       /* and Inject UTC Time; -1: none yet */
 	uint32_t positions_given, times_given;
+	struct hakios_loc_xtra xtra;
 };
 
 /* Apply one complete QMI LOC frame. 1: state changed; 0: ignored; -1: malformed. */
@@ -114,6 +142,11 @@ int hakios_loc_client_start(struct hakios_loc_client *client);
 /* Give the receiver a rough position or the time (struct hakios_gnss_hint). */
 int hakios_loc_client_hint(struct hakios_loc_client *client, const struct hakios_gnss_hint *hint);
 int hakios_loc_client_stop(struct hakios_loc_client *client);
+/* Ask what XTRA data the receiver has and where it would get more (indications 0x37 and 0x36 into state.xtra). */
+int hakios_loc_client_xtra_query(struct hakios_loc_client *client);
+/* One part (1..parts, at most 1024 bytes) of an XTRA file of TOTAL bytes; its indication comes into state.xtra. */
+int hakios_loc_client_xtra_part(struct hakios_loc_client *client, uint32_t total, uint16_t parts, uint16_t part,
+    const uint8_t *data, uint16_t size);
 void hakios_loc_client_close(struct hakios_loc_client *client);
 
 #endif
