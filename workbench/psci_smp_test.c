@@ -35,10 +35,12 @@ static void test_delay(uint32_t interval, uint32_t scale);      /* (below: a cor
 
 #define CORES   3                               /* the kernel's cpus 0 (the boot processor), 1 and 2 */
 
-typedef struct { uint32_t cpu_phys_id; } cpu_data_t;
-static cpu_data_t cpu_data[CORES] = { { 0x000 }, { 0x100 }, { 0x200 } };     /* MPIDR: core n is n << 8 */
+typedef struct { uint32_t cpu_phys_id, cpu_sleep_token; } cpu_data_t;
+static cpu_data_t cpu_data[CORES] = { { 0x000, 0 }, { 0x100, 0 }, { 0x200, 0 } };     /* MPIDR: core n is n << 8 */
 static int this_cpu;
 #define cpu_number()                            this_cpu
+#define getCpuDatap()                           (&cpu_data[this_cpu])
+#define ARM_CPU_ON_SLEEP_PATH                   0x50535553u    /* (what cpu_exit_wait() waits for) */
 static cpu_data_t *cpu_datap(int cpu) { return cpu >= 0 && cpu < CORES ? &cpu_data[cpu] : NULL; }
 static int ml_get_max_cpu_number(void) { return CORES - 1; }
 static struct { int cpu_id; } boot_processor;
@@ -62,6 +64,11 @@ static void thread_bind(processor_t processor) { (void)processor; }
 #define __builtin_arm_dsb(what)                 ((void)(what), __sync_synchronize())
 #define __builtin_arm_sev()                     ((void)0)
 #define __builtin_arm_wfi()                     ((void)0)
+#define __builtin_arm_isb(what)                 ((void)(what))
+#define ISB_SY                                  0xf
+#define CNTV_CTL_EL0_ENABLE                     1
+#define ml_get_timebase()                       test_clock()
+#define panic(...)                              abort()
 #define DSB_SY                                  0xf
 #define DAIFSC_ALL                              0xf
 #define CNTV_CTL_EL0_IMASKED                    2
@@ -95,7 +102,10 @@ gic_v3_irq_signal_stop(uint32_t phys_id)
 		on_stop_signal(phys_id);
 	}
 }
-void gic_v3_irq_cpu_shutdown(void) {}
+static unsigned cpu_shutdowns, quiesces;
+void gic_v3_irq_cpu_shutdown(void) { cpu_shutdowns++; }
+/* the drivers' shared interrupts disabled in the distributor: only for the end of the system */
+void gic_v3_irq_quiesce(void) { quiesces++; }
 static bool stop_sent_to(uint32_t phys_id)
 {
 	for (unsigned i = 0; i < nstops; i++) {
@@ -170,6 +180,15 @@ static uint64_t firmware(uint64_t function, uint64_t arg1, uint64_t arg2, uint64
 #define volatile(...)   ("" ::: "memory"); x0 = firmware(x0, x1, x2, x3)
 #define GENERIC_PSCI_SMP 1
 #include "../arch/arm64/kernel/psci_smp.c"
+
+/* what the system's sleep on the boot processor calls (no scenario here sleeps it) */
+uint64_t wake_abstime;
+volatile bool hakios_buttons_woke;
+bool hakios_buttons_power_down(void) { return false; }
+bool hakios_sleep_alive(bool feed) { (void)feed; return true; }
+void gic_v3_irq_sleep_enter(void) {}
+void gic_v3_irq_sleep_exit(void) {}
+void arm_init_cpu(cpu_data_t *cpu_data_ptr, uint64_t hib_header_phys) { (void)cpu_data_ptr; (void)hib_header_phys; abort(); }
 #undef volatile
 #undef __asm__
 #undef printf
@@ -338,6 +357,42 @@ late_fault_of_another_core(void)
 	CHECK(!logged("psci: cpu 2 did not stop"), "core 2 stopped");
 }
 
+/*
+ * A core that goes for the system's sleep (GenericARMCPU::quiesceCPU()) says it goes, as cpu_exit_wait() waits for, and
+ * switches itself off with the drivers' shared interrupts left on: they are the system's, which wakes and takes them.
+ * Disabled in the distributor with each core that went, the system woke without its storage's, screen's or touch's,
+ * and a phone reset itself seconds later.
+ */
+static void
+sleeping_core_leaves_device_interrupts(void)
+{
+	this_cpu = 1;
+	if (setjmp(core_gone) == 0) {
+		psci_smp_cpu_sleep();
+		CHECK(false, "came back from CPU_OFF");
+	}
+	this_cpu = 0;
+	CHECK(cpu_data[1].cpu_sleep_token == ARM_CPU_ON_SLEEP_PATH, "said it goes: 0x%x", cpu_data[1].cpu_sleep_token);
+	CHECK(psci_smp_cpu_stage[1] == PSCI_SMP_CPU_OFF, "stage %u", psci_smp_cpu_stage[1]);
+	CHECK(cpu_shutdowns == 1, "its own interrupts put away: %u", cpu_shutdowns);
+	CHECK(quiesces == 0, "the devices' interrupts disabled %u times", quiesces);
+	CHECK(logged("sleep: cpu 1 switches off"), "said so");
+}
+
+/* ... while one that ends the system takes them with it: none may fire under the boot loader. */
+static void
+ending_core_takes_device_interrupts(void)
+{
+	this_cpu = 1;
+	if (setjmp(core_gone) == 0) {
+		psci_smp_cpu_off();
+	}
+	this_cpu = 0;
+	CHECK(cpu_shutdowns == 1 && quiesces == 1, "shut down %u, devices' interrupts disabled %u times", cpu_shutdowns,
+	    quiesces);
+	CHECK(cpu_data[1].cpu_sleep_token == 0, "no sleep said: 0x%x", cpu_data[1].cpu_sleep_token);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -345,6 +400,8 @@ main(int argc, char **argv)
 		{ "refused_start_not_counted", refused_start_not_counted },
 		{ "new_core_ends_system_at_once", new_core_ends_system_at_once },
 		{ "late_fault_of_another_core", late_fault_of_another_core },
+		{ "sleeping_core_leaves_device_interrupts", sleeping_core_leaves_device_interrupts },
+		{ "ending_core_takes_device_interrupts", ending_core_takes_device_interrupts },
 	};
 
 	if (argc < 2) {

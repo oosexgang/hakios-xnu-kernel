@@ -71,6 +71,8 @@ written_at_all(const char *name)
 #define __builtin_arm_wsr64(name, value)        wsr64((name), (value))
 #define __builtin_arm_isb(what)                 ((void)(what))
 #define ISB_SY                                  0xf
+#define __builtin_arm_dsb(what)                 ((void)(what), __sync_synchronize())
+#define DSB_SY                                  0xf
 
 /* ---- what the kernel gives it ------------------------------------------------------------------ */
 

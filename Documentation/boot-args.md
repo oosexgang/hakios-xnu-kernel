@@ -250,16 +250,21 @@ beside the code, so the file named in each heading has the full explanation.
 
 | Argument | What the source says |
 | --- | --- |
-| `epoch` | says what time it was then -- the boot-arg epoch= (seconds since 1970, put there by the host scripts) or, failing that, the property boot-epoch of /chosen (the loader, from the firmware's clock) -- and the kernel's own timer counts from there. |
+| `epoch` | says what time it was then -- the boot-arg epoch= (seconds since 1970, put there by the host scripts) or, failing that, the property boot-epoch of /chosen (the loader, from the firmware's clock) -- and the counter of the generic timer counts from there. |
 | `iokit_busy` | iokit_busy=S: S seconds after this, the services that are still busy -- matching, starting or waiting -- with their busy count, and the registry root's. iOS's configd makes the network's default configuration only once the registry is quiet (its InterfaceNamer waits up to 300 s otherwise); this says… |
 | `machine_name` | machine_name=0: the plain "arm64" this used to be.) |
-| `small_cores_after` | later (boot-arg small_cores_after=S; 0: at once). |
 
 ### `iokit/Kernel/IOPMrootDomain.cpp`
 
 | Argument | What the source says |
 | --- | --- |
-| `syssleep` | syssleep=1 gives the old behaviour back. |
+| `syssleep` | hakios: the system sleeps with boot-arg syssleep=1. |
+
+### `osfmk/arm64/psci_smp.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `sleep_wake_after` | - boot-arg sleep_wake_after=SECONDS, after so long (for tests with nobody at the phone). |
 
 ## Sound, camera, haptics, flashlight
 

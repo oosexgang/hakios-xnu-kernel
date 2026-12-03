@@ -90,6 +90,12 @@ static uint32_t gic_intid_most = 1019;  /* the last INTID the distributor has, f
 static uint32_t gic_espi_most;          /* ... and the last extended SPI; 0: it has none */
 static vm_size_t   gicr_size;
 static vm_offset_t gicr_cpu_base[MAX_CPUS]; /* each processor's redistributor frame */
+/*
+ * Its CPU interface and its redistributor's part set up (gic_v3_irq_cpu_init()), and not shut down since: a processor
+ * switched off for the system's sleep (gic_v3_irq_cpu_shutdown()) and started again on waking is set up again -- it
+ * was not, and with its interrupts all disabled it waited for ever for its first signal (processor_cpu_reinit()).
+ */
+static bool gic_cpu_up[MAX_CPUS];
 
 /*
  * Acknowledged, not yet EOI'd; 0: none. The signal between processors is interrupt 0 and reads
@@ -126,6 +132,8 @@ void gic_v3_spi_unmask(uint32_t intid);
 void gic_v3_spi_detach(uint32_t intid);
 uint64_t gic_v3_spi_count(uint32_t intid);
 void gic_v3_irq_cpu_shutdown(void);
+void gic_v3_irq_sleep_enter(void);
+void gic_v3_irq_sleep_exit(void);
 void gic_v3_irq_signal(uint32_t phys_id);
 void gic_v3_irq_signal_stop(uint32_t phys_id);
 
@@ -398,24 +406,33 @@ gic_v3_irq_quiesce(void)
 }
 
 /*
- * This processor is leaving for good: the firmware is about to be asked to switch it off
- * (psci_smp_cpu_off(), and the boot processor in the loader's stub when the kernel has a core of
- * its own). Nothing may be left that could interrupt it. The redistributor outlives the core, and
- * so does what is pending in it: the "stop" signal that reached a core whose interrupts were off
- * (every core is in that state while another one panics), or its timer. A core asked to go with
- * an interrupt pending and the CPU interface still passing it on does not go cleanly, and the
- * next kernel that is started on it hangs.
+ * This processor is leaving: the firmware is about to be asked to switch it off (psci_smp_cpu_off(), the boot processor
+ * in the loader's stub when the kernel has a core of its own, and each other one for the system's sleep). Nothing may be
+ * left that could interrupt it. The redistributor outlives the core, and so does what is pending in it: the "stop" signal
+ * that reached a core whose interrupts were off (every core is in that state while another one panics), or its timer. A
+ * core asked to go with an interrupt pending and the CPU interface still passing it on does not go cleanly, and the next
+ * kernel that is started on it hangs.
+ *
+ * Only this processor's part: the drivers' shared interrupts are the system's, and go with it (gic_v3_irq_quiesce(), by
+ * whoever ends it). A core that went to sleep took them all with it, and the system woke without its storage's, its
+ * screen's or its touch's.
  */
 void
 gic_v3_irq_cpu_shutdown(void)
 {
 	vm_offset_t gicr;
+	int cpu;
 
 	if (gicd_base == 0) {
 		return;
 	}
-	gic_v3_irq_quiesce();
-	gicr = gicr_cpu_base[cpu_number()];
+	cpu = cpu_number();
+	if (gic_active_iar[cpu] != 0) {
+		__builtin_arm_wsr64("ICC_EOIR1_EL1", gic_active_iar[cpu] & ~GIC_IAR_TAKEN);
+		__builtin_arm_isb(ISB_SY);
+		gic_active_iar[cpu] = 0;
+	}
+	gicr = gicr_cpu_base[cpu];
 	if (gicr != 0) {
 		gic_write32(gicr + GICR_ICENABLER0, 0xffffffffu);
 		gic_write32(gicr + GICR_ICPENDR0, 0xffffffffu);
@@ -423,10 +440,47 @@ gic_v3_irq_cpu_shutdown(void)
 	}
 	__builtin_arm_wsr64("ICC_IGRPEN1_EL1", 0);
 	__builtin_arm_isb(ISB_SY);
+	gic_cpu_up[cpu_number()] = false;      /* started again (the system's wake), it is set up again */
 }
 
 /* the distance between redistributors when the device tree gives one (redistributor-stride), else 0 */
 static uint64_t gicr_stride;
+
+/*
+ * The system's sleep, on the boot processor alone (osfmk/arm64/psci_smp.c psci_smp_sleep_boot_cpu()): of its interrupts
+ * only its own virtual timer may wake it, which it sets itself to look at the power button and the clock. Every other
+ * interrupt -- the devices', the other processors' signals -- has the default priority, which the priority mask then
+ * holds back: it stays pending in the distributor and is taken once the system is awake, and the processor's WFI is not
+ * ended by it meanwhile (it would be, whatever PSTATE masks, by anything the CPU interface signals).
+ */
+#define GIC_PRIORITY_SLEEP_TIMER        0x00
+#define GIC_PRIORITY_SLEEP_MASK         0x40
+
+void
+gic_v3_irq_sleep_enter(void)
+{
+	vm_offset_t gicr = gicr_cpu_base[cpu_number()];
+
+	if (gicr != 0) {
+		*(volatile uint8_t *)(gicr + GICR_IPRIORITYR(GIC_INTID_VTIMER)) = GIC_PRIORITY_SLEEP_TIMER;
+	}
+	__builtin_arm_dsb(DSB_SY);
+	__builtin_arm_wsr64("ICC_PMR_EL1", GIC_PRIORITY_SLEEP_MASK);
+	__builtin_arm_isb(ISB_SY);
+}
+
+void
+gic_v3_irq_sleep_exit(void)
+{
+	vm_offset_t gicr = gicr_cpu_base[cpu_number()];
+
+	if (gicr != 0) {
+		*(volatile uint8_t *)(gicr + GICR_IPRIORITYR(GIC_INTID_VTIMER)) = GIC_PRIORITY_DEFAULT;
+	}
+	__builtin_arm_dsb(DSB_SY);
+	__builtin_arm_wsr64("ICC_PMR_EL1", 0xff);
+	__builtin_arm_isb(ISB_SY);
+}
 
 static vm_offset_t
 gic_find_redistributor(void)
@@ -518,6 +572,8 @@ gic_v3_irq_cpu_init(void)
 				gic_espi_most = GIC_INTID_ESPI_MIN - 1 + 32 * ((typer >> 27) + 1);
 			}
 		}
+	} else if (gic_cpu_up[cpu]) {
+		return;                 /* already set up, and not shut down since */
 	}
 
 	/* System-register CPU interface */
@@ -579,6 +635,7 @@ gic_v3_irq_cpu_init(void)
 	__builtin_arm_wsr64("ICC_BPR1_EL1", 0);
 	__builtin_arm_wsr64("ICC_IGRPEN1_EL1", 1);
 	__builtin_arm_isb(ISB_SY);
+	gic_cpu_up[cpu] = true;
 
 	ml_install_interrupt_handler(NULL, 0, NULL, gic_irq_handler, NULL);
 	kprintf("gic: v3, distributor %p, cpu %d's redistributor %p, virtual timer on PPI %d\n",
