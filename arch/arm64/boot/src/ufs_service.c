@@ -350,7 +350,7 @@ static void
 block_poll(void)
 {
 	uint64_t ask = (uint64_t)(uintptr_t)&block_shared.ask;
-	uint32_t request, part, op;
+	uint32_t request, part, op, was_stage;
 	uint64_t lba, count, bytes, started;
 	efi_status s = 0x8000000000000002ULL;     /* EFI_INVALID_PARAMETER: a request out of bounds */
 
@@ -366,6 +366,8 @@ block_poll(void)
 	op = block_shared.ask.op;
 	started = READ_SYSREG(CNTVCT_EL0);
 	bytes = 0;
+	was_stage = block_area.watch.stage;
+	watch_stage(WATCH_BLOCK_READ, request);
 	/* (bounded by what this core listed, not by what the shared page says now) */
 	if (part < block_parts_kept && block_part_kept[part].block_size != 0 && count != 0 &&
 	    count <= BLOCK_BUFFER_SIZE / block_part_kept[part].block_size &&
@@ -467,4 +469,5 @@ block_poll(void)
 	block_shared.answer.answered = request;
 	clean_dcache((uint64_t)(uintptr_t)&block_shared.answer,
 	    (uint64_t)(uintptr_t)&block_shared.answer + sizeof(block_shared.answer));
+	watch_stage(was_stage, 0);
 }
