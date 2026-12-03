@@ -1098,6 +1098,8 @@ std::shared_ptr<Texture> Texture::wrapSurface(Gpu& gpu, uint32_t surfaceId, cons
         {0x32433068u, 4},   // '2C0h': two halves
         {0x32433066u, 8},   // '2C0f': two floats
         {0x52476841u, 8},   // 'RGhA': four halves
+        {0x26526841u, 8},   // '&RhA': four halves (compressed on Apple's GPUs), as 'RGhA' here: WidgetRenderer's 352x352
+                            // widgets, 8 bytes a pixel in their rows -- refused, they were asked for again and again
         {0x52476641u, 16},  // 'RGfA': four floats
     };
     uint32_t surfaceBytes = 0;
