@@ -21,11 +21,11 @@ needs its feature in the board's `features`.
 | File | What | Portability |
 | --- | --- | --- |
 | `osfmk/arm64/gic_v3_irq.c` | Interrupts through a GICv3. | any (addresses from the loader) |
-| `osfmk/arm64/psci_smp.c` | The other cores, started through PSCI. `cpus=N`. | any |
+| `osfmk/arm64/psci_smp.c` | The other cores, started through PSCI. `cpus=N`. The system's sleep (`syssleep=1`): the other cores switched off, the boot processor waiting in WFI for the power button or a wake; seen on a phone, seven sleeps in a row. | any |
 | `osfmk/arm64/loader_return.c` | Return to the loader with the log, on exit and on panic. | any |
 | `osfmk/arm64/a64emu.c` | The few arm64e instructions an ARMv8.2 core lacks, emulated when they trap. | any |
 | `osfmk/arm64/prof.c`, `user_exception_trace.c` | A sampling profiler (`hakios_prof=NAME`) and crash descriptions (`systrace=`). | any |
-| `iokit/Kernel/GenericARMPE.cpp` | The platform expert: CPUs, the time of day. | any |
+| `iokit/Kernel/GenericARMPE.cpp` | The platform expert: CPUs, the time of day, the wakes powerd asks for. | any |
 | `bsd/dev/board/board.c` | Which board this is; `hw.board.*`. | data |
 | `bsd/dev/board/drivers.c` | The list every driver below is started from, in order. | any |
 
@@ -60,7 +60,7 @@ global surfaces.
 | `bsd/dev/board/goodix.c` | Goodix GT9916 or FocalTech FT3680 touch controller on an SPI serial engine. | `touch-goodix` / `touchscreen=1`; `touchscreen=-1` only looks | part; which engine, its clocks, the pins and the supply are data (`touch { }`) |
 | `bsd/dev/board/fts.c` | FocalTech FT3658U touch controller on an SPI serial engine. | `touch-ft3658u` / `touchscreen=1`; `touchscreen=-1` only looks | part; which engine, its clocks, the pins and the supplies are data (`touch { }`) |
 | `bsd/dev/board/ft5x06.c` | FocalTech touch controller of the FT5x06 register family (FT5x06, FT5x46, FT6x36 ...) on I2C, the bus driven by hand on two of the SoC's pins. Reads only: nothing is written into the chip, no firmware is uploaded (a chip without its own flash, an FT8719, is not this driver's). Not run on a phone. | `touch-ft5x06`, `touch-i2c { }` / `touchscreen=1`; `touchscreen=-1` only looks (the pins, the chip's identity); `ft5x06_steps=N` | part; its pins, address, supplies, fingers and coordinates are data (`touch-i2c { }`) |
-| `bsd/dev/board/buttons.c` | Power and volume keys on the PMIC, through the SPMI arbiter. | `buttons-pmic` / `buttons=1` | data (`spmi { }`, `buttons { }`); arbiter versions 5, 7 and 8 ([chipsets.md](chipsets.md)) |
+| `bsd/dev/board/buttons.c` | Power and volume keys on the PMIC, through the SPMI arbiter; the power key also wakes the system from sleep. | `buttons-pmic` / `buttons=1` | data (`spmi { }`, `buttons { }`); arbiter versions 5, 7 and 8 ([chipsets.md](chipsets.md)) |
 | `bsd/dev/board/rtc.c` | The PMIC's real-time clock, read once at boot and never written: `hw.rtc_seconds`, which process 1 keeps the time of day by across boots without the host (`/private/var/db/rtc-offset`). | `rtc { }` / on unless `rtc=0` | data (`spmi { }`, `rtc { }`); the RTC_RW block of the PM8941's layout (PM8998, PM8150, PM8250) and the PMK8350's |
 | `bsd/dev/board/virtio_input.c` | QEMU's tablet and keyboard as touch and buttons. | `virtio` / `virtio_input=1` | any (QEMU) |
 | `bsd/dev/board/imu.c` | An ST LSM6DSO or a Bosch BMI160 accelerometer and gyroscope on I2C (the board's feature says which chip; the BMI160's part is from its datasheet as remembered and has not met a chip): the phone's orientation, `hw.sensors.*`, which backboardd's library gives to Darwin as an iPhone's always-on processor does (`userland/userland/src/hid_orientation.h`; `orientation_hid=0`: not), and its samples, about 10 a second, to Darwin's motion stack as an iPhone's motion processor does (`userland/userland/src/hid_motion.h`; `motion_hid=0`: not), with the gyroscope's rates in the same samples, from a gyroscope service of their own (`userland/userland/src/hid_gyro.h`; the gyroscope is switched on only for that, and `gyro_hid=0` keeps it powered down). | `imu-lsm6dso` or `imu-bmi160` / `sensors=` | part; which pins it is on, its address, its range and how it is turned on the board are data (`imu { }`); each chip's facts are a header of its own, `board/lsm6dso_core.h` and `board/bmi160_core.h`, and a row of the driver's table of chips; the turn and the orientation are `board/sensor_axes_core.h`, `board/sensors_core.h` |
@@ -180,7 +180,7 @@ driver's work (`cancel_work_sync`) as before.
 | `bsd/dev/board/apple80211.c` | Apple80211 requests of Darwin's Wi-Fi daemon, answered in the kernel; the link's quality (event 39, the 592-byte LQM of IO80211 27.2) every 2 s, from which wifid draws the status bar's bars. | — | any |
 | `bsd/dev/board/net.c` | `en0`, an Ethernet interface as far as Darwin can tell. | — | any |
 | `bsd/dev/board/mpss.c`, `board/ipa.c`, `board/nas.c`, `board/cell.c` | The modem: started through TrustZone, its file systems served from the flash, the SIM and the network's registration, the IPA's data path. | `modem-sm7325` / `modem=1` | part |
-| `bsd/dev/board/loc.c` | The modem's GNSS receiver (QMI LOC): sessions, fixes, the position and time hints a first fix needs, for gpsd's device (`components/location/gnss_device.cpp`). | `modem=1` | phone |
+| `bsd/dev/board/loc.c` | The modem's GNSS receiver (QMI LOC): sessions, fixes, the position and time hints a first fix needs, XTRA (the predicted orbits `xtra_fetch` downloads), for gpsd's device (`components/location/gnss_device.cpp`). | `modem=1` | phone |
 | `bsd/dev/board/virtio_net.c` | QEMU's network device behind `en0`. | `virtio` / `virtio_net=1` | any (QEMU) |
 
 ## Storage, file systems
