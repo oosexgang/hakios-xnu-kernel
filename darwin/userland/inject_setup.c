@@ -13,20 +13,32 @@
  *   (mobileactivationd answers "Activated", libhakios-mad), so the flow is not needed. Boot-arg setup_activation=1
  *   keeps it.
  *
- * Each by its controllerNeedsToRun answering NO (BuddyActivationFlow's is a class method).
+ * - "iPhone Partially Set Up" (Setup.BuddyPostActivationAppStateController): after a run that ended inside the
+ *   assistant, "erase and start over" or "continue". Erase spins for good here (no erasing from Setup on this phone),
+ *   and the pane took no taps meanwhile (run 140745, 3.12). Left out: the assistant goes on with what was set up.
+ *   Boot-arg setup_partial=1 keeps it.
+ *
+ * Each by its controllerNeedsToRun answering NO (BuddyActivationFlow's is a class method). What is done is said on
+ * the console: an application's standard error goes nowhere the run's log sees.
  */
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <fcntl.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 
 static void
 say(const char *text)
 {
-	write(2, text, strlen(text));
+	static int fd = -2;
+
+	if (fd == -2) {
+		fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+	}
+	write(fd >= 0 ? fd : 2, text, strlen(text));
 }
 
 static bool
@@ -73,6 +85,15 @@ activation_not_needed(id self, SEL cmd)
 	return false;
 }
 
+static bool
+partial_not_needed(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	say("hakios: Setup: the partial setup pane is not needed (continued)\n");
+	return false;
+}
+
 static void
 leave_out(const char *class_name, bool class_method, const char *what, const char *keep, IMP answer)
 {
@@ -101,4 +122,6 @@ setup_init(void)
 	leave_out("_TtC5Setup25BuddyAppearanceController", false, "Appearance", "setup_appearance=1", (IMP)appearance_not_needed);
 	leave_out("BuddyActivationFlow", true, "activation flow", "setup_activation=1", (IMP)activation_not_needed);
 	leave_out("ActivationController", false, "activation", "setup_activation=1", (IMP)activation_not_needed);
+	leave_out("_TtC5Setup37BuddyPostActivationAppStateController", false, "partial setup", "setup_partial=1",
+	    (IMP)partial_not_needed);
 }
