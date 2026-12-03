@@ -376,6 +376,7 @@ GenericARMPE::start(IOService * provider)
 	MiniIONetworkStackStart();
 	MiniFairPlayStart();
 	MiniIOHIDResourceStart();
+	MiniIOReportStart();
 	return true;
 }
 

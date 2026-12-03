@@ -38,6 +38,7 @@ extern struct vc_info vinfo;            /* the boot framebuffer, as the text con
 }
 
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IOKernelReporters.h>
 
 #include "MiniIOSurface.h"
 
@@ -548,6 +549,13 @@ public:
 	uint32_t        fStatHeld, fStatLost;   /* swaps that waited for the one before; that gave up waiting */
 	uint64_t        fSwapTime;              /* when the last swap was handed over */
 	uint32_t        fStatSwapsLate;         /* swaps that came more than a refresh and a quarter after the one before (and no pause) */
+	/*
+	 * The same three for IOReport (MiniIOReport.cpp), as a phone's display driver has them: a channel group
+	 * "Display", subgroup "Swaps", in the Field category (counts worth keeping in the device's analytics). These are
+	 * never set back to zero; the ones above are, at every line of statistics.
+	 */
+	IOSimpleReporter * fReporter;
+	uint64_t        fReportLate, fReportLost;
 	uint64_t        fStatWaiting;           /* how long frames waited for the GPU here */
 	struct {
 		uint32_t sid, drawn;
@@ -647,10 +655,61 @@ public:
 	MiniIOSurface * scanoutOf(const uint8_t * swap, MiniIOSurface ** surfaces, uint64_t * address);
 public:
 	void flipQuiesce(void);
+	virtual IOReturn configureReport(IOReportChannelList * channels, IOReportConfigureAction action, void * result,
+	    void * destination) APPLE_KEXT_OVERRIDE;
+	virtual IOReturn updateReport(IOReportChannelList * channels, IOReportUpdateAction action, void * result,
+	    void * destination) APPLE_KEXT_OVERRIDE;
 private:
+	void startReporting(void);
 };
 
 OSDefineMetaClassAndStructors(IOMobileFramebuffer, IOService);
+
+#define kReportSwapsShown       IOREPORT_MAKEID('S', 'w', 'a', 'p', 's', ' ', ' ', ' ')
+#define kReportSwapsLate        IOREPORT_MAKEID('S', 'w', 'a', 'p', 'L', 'a', 't', 'e')
+#define kReportSwapsLost        IOREPORT_MAKEID('S', 'w', 'a', 'p', 'L', 'o', 's', 't')
+
+void
+IOMobileFramebuffer::startReporting(void)
+{
+	fReporter = IOSimpleReporter::with(this, kIOReportCategoryField, kIOReportUnitEvents);
+	if (fReporter == NULL) {
+		return;
+	}
+	fReporter->addChannel(kReportSwapsShown, "Swaps shown");
+	fReporter->addChannel(kReportSwapsLate, "Swaps late");
+	fReporter->addChannel(kReportSwapsLost, "Swaps given up");
+	if (IOReportLegend::addReporterLegend(this, fReporter, "Display", "Swaps") != kIOReturnSuccess) {
+		OSSafeReleaseNULL(fReporter);
+	}
+}
+
+IOReturn
+IOMobileFramebuffer::configureReport(IOReportChannelList * channels, IOReportConfigureAction action, void * result,
+    void * destination)
+{
+	IOReturn ret = IOService::configureReport(channels, action, result, destination);
+
+	if (fReporter != NULL) {
+		(void) fReporter->configureReport(channels, action, result, destination);
+	}
+	return ret;
+}
+
+IOReturn
+IOMobileFramebuffer::updateReport(IOReportChannelList * channels, IOReportUpdateAction action, void * result,
+    void * destination)
+{
+	IOReturn ret = IOService::updateReport(channels, action, result, destination);
+
+	if (fReporter != NULL) {
+		fReporter->setValue(kReportSwapsShown, (int64_t) fSwapsShown);
+		fReporter->setValue(kReportSwapsLate, (int64_t) fReportLate);
+		fReporter->setValue(kReportSwapsLost, (int64_t) fReportLost);
+		(void) fReporter->updateReport(channels, action, result, destination);
+	}
+	return ret;
+}
 
 static IOMobileFramebuffer * gLightFramebuffer;      /* (backend soft) whom a new light is shown by */
 
@@ -959,6 +1018,7 @@ IOMobileFramebuffer::start(IOService * provider)
 	setProperty("HakiosWaitsForGPU", kOSBooleanTrue);
 	publishModes();
 	setName("disp0");
+	startReporting();
 	registerService();
 	return true;
 }
@@ -2132,12 +2192,14 @@ IOMobileFramebuffer::present(const uint8_t * swap)
 	}
 	IOLockLock(fSwapLock);
 	fStatSwapsLate += fSwapTime != 0 && now - fSwapTime > period && now - fSwapTime < pause;
+	fReportLate += fSwapTime != 0 && now - fSwapTime > period && now - fSwapTime < pause;
 	fSwapTime = now;
 	fStatHeld += fSwapsWaiting >= swapQueue();
 	while (fSwapsWaiting >= swapQueue()) {
 		if (IOLockSleepDeadline(fSwapLock, &fSwapsWaiting, deadline, THREAD_UNINT) == THREAD_TIMED_OUT &&
 		    fSwapsWaiting >= swapQueue()) {
 			fStatLost++;                    /* (the GPU has stopped answering: the frame before is waiting for it) */
+			fReportLost++;
 			IOLockUnlock(fSwapLock);
 			return;
 		}
@@ -2283,6 +2345,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			fSwapFirst = (fSwapFirst + 1) % SWAP_QUEUE;
 			fSwapsWaiting--;
 			fStatLost++;
+			fReportLost++;
 			IOLockWakeup(fSwapLock, &fSwapsWaiting, true);
 			IOLockUnlock(fSwapLock);
 			return;
