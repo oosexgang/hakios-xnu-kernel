@@ -292,6 +292,44 @@ button_unread(const struct peripheral *p, struct button *b)
 	hakios_touch_post(HAKIOS_BUTTON_UP, b->record, 0, 0);
 }
 
+/*
+ * The system's sleep (osfmk/arm64/psci_smp.c psci_smp_sleep_boot_cpu()): the boot processor, the only one left, looks at
+ * the power button ten times a second, with no thread and its interrupts off -- a read of the bus, under the bus's spin
+ * lock, which no processor that has gone can be holding. A press wakes the system; the poll thread then says it, so that
+ * the screen comes on (the press may be over by the time the thread runs again).
+ */
+bool hakios_buttons_power_down(void);
+volatile bool hakios_buttons_woke;
+
+bool
+hakios_buttons_power_down(void)
+{
+	uint8_t status;
+
+	return power.usable && spmi_read(&pon, REG_RT_STATUS, &status, 1) == NULL && (status & pon_kpdpwr) != 0;
+}
+
+/*
+ * After a wake by the power button: its press reported if it is over already. One that is still held is left to the
+ * looks that follow, which report it as any other (reporting it here as well would be a second press: the screen
+ * would come on and go off again).
+ */
+static void
+buttons_woken(bool held)
+{
+	if (!hakios_buttons_woke) {
+		return;
+	}
+	hakios_buttons_woke = false;
+	if (held || power.down || !power.live) {
+		return;
+	}
+	printf("buttons: power PRESSED to wake the system (released before it was awake)\n");
+	power.presses++;
+	hakios_touch_post(HAKIOS_BUTTON_DOWN, power.record, 0, 0);
+	hakios_touch_post(HAKIOS_BUTTON_UP, power.record, 0, 0);
+}
+
 /* One look at both peripherals. */
 static void
 buttons_poll(void)
@@ -304,6 +342,7 @@ buttons_poll(void)
 		problem = spmi_read(&pon, REG_RT_STATUS, &status, 1);
 		if (problem == NULL) {
 			pon.unread = 0;
+			buttons_woken((status & pon_kpdpwr) != 0);
 			button_look(&power, status & pon_kpdpwr);
 			button_look(&volume_down, status & pon_resin);
 		} else {

@@ -41,20 +41,13 @@
 #include <kern/processor.h>
 
 /*
- * The boot processor's number. (Not the kernel's master_cpu: nothing sets it in this kernel, it stays -1,
- * and with it the boot processor took itself for another core at the return to the loader.)
+ * The boot processor's number. (Not master_cpu, which nothing set in this kernel: at -1 the boot
+ * processor took itself for another core at the return to the loader.)
  */
 static inline int
 psci_smp_boot_cpu(void)
 {
 	return master_processor->cpu_id;
-}
-
-/* The same, for those that cannot see processor_t's fields (iokit/Kernel/GenericARMPE.cpp) */
-int
-psci_smp_boot_cpu_number(void)
-{
-	return psci_smp_boot_cpu();
 }
 #include <arm/caches_internal.h>
 #include <arm/cpu_data_internal.h>
@@ -66,6 +59,8 @@ psci_smp_boot_cpu_number(void)
 #include <pexpert/device_tree.h>
 #include <pexpert/arm64/board_config.h>
 #include <vm/pmap.h>
+
+extern void loader_log_line(const char *line);     /* osfmk/arm64/loader_return.c: the log the loader keeps whole */
 
 #if defined(GENERIC_PSCI_SMP)
 
@@ -321,15 +316,18 @@ psci_smp_start_cpu(int cpu)
 }
 
 /*
- * The calling processor switches itself off. Its interrupted work, if any, is abandoned where
- * it was: only for the end of the system.
+ * The calling processor switches itself off, for the end of the system (SYSTEM_ENDS: the drivers' shared interrupts go
+ * with it) or for its sleep (they stay, for the boot processor to take on waking).
  */
-void
-psci_smp_cpu_off(void)
+static void __dead2
+psci_smp_switch_off(bool system_ends)
 {
 	__builtin_arm_wsr("DAIFSet", DAIFSC_ALL);
 	/* leave nothing behind that would interrupt a core that is no longer there */
 	__builtin_arm_wsr64("CNTV_CTL_EL0", CNTV_CTL_EL0_IMASKED);
+	if (system_ends) {
+		gic_v3_irq_quiesce();
+	}
 	gic_v3_irq_cpu_shutdown();
 	os_atomic_store(&psci_smp_cpu_stage[cpu_number()], PSCI_SMP_CPU_OFF, release);
 	__builtin_arm_dsb(DSB_SY);
@@ -338,6 +336,13 @@ psci_smp_cpu_off(void)
 	for (;;) {
 		__builtin_arm_wfi();    /* the firmware refused: stay out of the way all the same */
 	}
+}
+
+/* The calling processor switches itself off. Its interrupted work, if any, is abandoned where it was: only for the end of the system. */
+void
+psci_smp_cpu_off(void)
+{
+	psci_smp_switch_off(true);
 }
 
 static void
@@ -476,6 +481,192 @@ psci_smp_stop_here(void)
 			__builtin_arm_wfi();
 		}
 	}
+}
+
+
+/*
+ * Any other processor at the system's sleep (GenericARMCPU::quiesceCPU(), at the end of cpu_sleep()): it says it is on
+ * its way, as Apple's do in ml_arm_sleep() -- the processor that took it down waits for that (cpu_exit_wait(), a panic
+ * after 10 s), and so does the boot processor before it sleeps itself -- and switches itself off. It comes back through
+ * CPU_ON on waking (processor_wake(), psci_smp_start_cpu()); its state is the scheduler's, saved before it came here.
+ */
+void
+psci_smp_cpu_sleep(void)
+{
+	char line[60];
+
+	snprintf(line, sizeof(line), "hakios: sleep: cpu %d switches off\n", cpu_number());
+	loader_log_line(line);
+	getCpuDatap()->cpu_sleep_token = ARM_CPU_ON_SLEEP_PATH;
+	__builtin_arm_dsb(DSB_SY);
+	psci_smp_switch_off(false);
+}
+
+/*
+ * The system's sleep, on the boot processor: where Apple's processors power down, at the end of IOCPUSleepKernel()
+ * (processor_sleep() -> cpu_sleep() -> PE_cpu_machine_quiesce() -> GenericARMCPU::quiesceCPU()). The other processors
+ * have switched themselves off by then (CPU_OFF, quiesceCPU on each), and IOCPUSleepKernel() starts them again on wake.
+ * This one stays on -- its state is the kernel's, which nothing here could restore -- and waits in WFI, with nothing but
+ * its own virtual timer let through to it (gic_v3_irq_sleep_enter()): ten times a second it looks at the power button
+ * (bsd/dev/board/buttons.c) and the clock, and every ten seconds it feeds the hypervisor's watchdog and the heartbeat a
+ * watching loader goes by (osfmk/arm64/loader_return.c). Interrupts of the devices stay pending meanwhile and are taken
+ * on waking. It wakes for:
+ *   - the power button;
+ *   - a wake asked for (psci_sleep_wake_at: powerd's "wake", the alarms and maintenance of iokit/Kernel/GenericARMPE.cpp);
+ *   - the host's request to end the run (the loader's), so that it ends as any other;
+ *   - boot-arg sleep_wake_after=SECONDS, after so long (for tests with nobody at the phone).
+ * Waking is Apple's way back from a power-down without the power-down: arm_init_cpu() on this processor, as its reset
+ * vector would go -- as Apple's own virtual machines do in their sleep tests (ml_arm_sleep(), test_sleep_in_vm).
+ * mach_absolute_time() stops across the sleep (wake_abstime, cpu_timebase_init()); the counter goes on, and the time of
+ * day is read from it (GenericARMPE::getGMTTimeOfDay()), so the calendar takes in the time asleep when it is read again
+ * on waking (clock_wakeup_calendar()).
+ */
+#define PSCI_SLEEP_TICK_MS      100
+#define PSCI_SLEEP_ALIVE_S      10
+
+uint64_t psci_sleep_wake_at;            /* mach_absolute_time() of a wake asked for, 0: none */
+
+extern bool hakios_buttons_power_down(void);
+extern volatile bool hakios_buttons_woke;
+extern bool hakios_sleep_alive(bool feed);
+extern void gic_v3_irq_sleep_enter(void);
+extern void gic_v3_irq_sleep_exit(void);
+extern uint64_t wake_abstime;
+extern void arm_init_cpu(cpu_data_t *cpu_data_ptr, uint64_t hib_header_phys);
+
+static uint64_t
+psci_sleep_counter(void)
+{
+	__builtin_arm_isb(ISB_SY);
+	return __builtin_arm_rsr64("CNTVCT_EL0");
+}
+
+/* so many ticks of the counter from now, for an interval in mach_absolute_time() (a day of it fits) */
+static uint64_t
+psci_sleep_ticks(uint64_t abstime, uint64_t frequency)
+{
+	uint64_t ns;
+
+	absolutetime_to_nanoseconds(abstime, &ns);
+	return ns / 1000 * frequency / 1000000;
+}
+
+void
+psci_smp_sleep_boot_cpu(void)
+{
+	cpu_data_t *cdp = getCpuDatap();
+	uint64_t frequency = __builtin_arm_rsr64("CNTFRQ_EL0");
+	uint64_t tick = frequency * PSCI_SLEEP_TICK_MS / 1000, alive = frequency * PSCI_SLEEP_ALIVE_S;
+	uint64_t began, now, next, last_alive, wake_at = 0, test_at = 0, pending = 0, isr = 0, iar, other = 0;
+	uint32_t after = 0, others_on = 0, looks = 0, early = 0, others = 0;
+	const char *reason = NULL;
+	char line[256];
+
+	loader_log_line("hakios: sleep: the boot processor is the last one\n");
+	/* the others have said they go (quiesceCPU); the firmware says when they have gone, if it can tell at all */
+	for (int cpu = 0; cpu <= ml_get_max_cpu_number(); cpu++) {
+		cpu_data_t *other = cpu_datap(cpu);
+		uint64_t until = psci_sleep_counter() + 2 * frequency;
+		int64_t state;
+
+		if (other == NULL || other == cdp || !(psci_smp_started & (1u << cpu))) {
+			continue;
+		}
+		while (other->cpu_sleep_token != ARM_CPU_ON_SLEEP_PATH && psci_sleep_counter() < until) {
+			;
+		}
+		do {
+			state = psci_call(PSCI_AFFINITY_INFO, other->cpu_phys_id, 0, 0);
+		} while (state != PSCI_AFFINITY_OFF && state >= 0 && psci_sleep_counter() < until);
+		if (state != PSCI_AFFINITY_OFF && state >= 0) {
+			others_on++;
+		}
+	}
+
+	/* what mach_absolute_time() says now is what it says on waking (ml_arm_sleep()) */
+	wake_abstime = ml_get_timebase();
+	cdp->cpu_sleep_token = ARM_CPU_ON_SLEEP_PATH;
+	now = psci_sleep_counter();
+	if (psci_sleep_wake_at != 0) {
+		wake_at = now + (psci_sleep_wake_at > wake_abstime ? psci_sleep_ticks(psci_sleep_wake_at - wake_abstime, frequency) : 0);
+	}
+	if (PE_parse_boot_argn("sleep_wake_after", &after, sizeof(after)) && after != 0) {
+		test_at = now + (uint64_t)after * frequency;
+	}
+	snprintf(line, sizeof(line), "hakios: sleep: the system sleeps (%u processor%s still on); it wakes for the power button%s%s\n",
+	    others_on, others_on == 1 ? "" : "s", wake_at != 0 ? ", the wake asked for" : "", test_at != 0 ? ", sleep_wake_after" : "");
+	loader_log_line(line);
+	if (wake_at != 0) {
+		snprintf(line, sizeof(line), "hakios: sleep: the wake asked for is in %llu s\n", (wake_at - now) / frequency);
+		loader_log_line(line);
+	}
+
+	gic_v3_irq_sleep_enter();
+	began = last_alive = now;
+	next = now + tick;
+	while (reason == NULL) {
+		bool feed;
+
+		__builtin_arm_wsr64("CNTV_CVAL_EL0", next);
+		__builtin_arm_wsr64("CNTV_CTL_EL0", CNTV_CTL_EL0_ENABLE);
+		__builtin_arm_isb(ISB_SY);
+		__builtin_arm_dsb(DSB_SY);
+		__builtin_arm_wfi();
+		/*
+		 * The timer's interrupt taken and ended, as gic_irq_handler() does, though with interrupts off: under the
+		 * hypervisor it stays pending until it is, and every WFI after the first ended at once (some 3 million a
+		 * second). Only it gets past the priority mask; anything else counted (it would be a bug).
+		 */
+		iar = __builtin_arm_rsr64("ICC_IAR1_EL1");
+		if ((iar & 0xffffff) < 1020) {
+			__builtin_arm_wsr64("ICC_EOIR1_EL1", iar);
+			__builtin_arm_isb(ISB_SY);
+			if ((iar & 0xffffff) != 27) {
+				others++;
+				other = iar & 0xffffff;
+			}
+		}
+		now = psci_sleep_counter();
+		if (now < next) {
+			/* ended by something else than the timer: what the CPU interface had for it, the first time */
+			if (early++ == 0) {
+				pending = __builtin_arm_rsr64("ICC_HPPIR1_EL1");
+				isr = __builtin_arm_rsr64("ISR_EL1");
+			}
+			continue;
+		}
+		__builtin_arm_wsr64("CNTV_CTL_EL0", CNTV_CTL_EL0_IMASKED);
+		__builtin_arm_isb(ISB_SY);
+		looks++;
+		next = now + tick;
+		feed = now - last_alive >= alive;
+		if (feed) {
+			last_alive = now;
+		}
+		if (hakios_sleep_alive(feed)) {
+			reason = "the host asks for the run to end";
+		} else if (hakios_buttons_power_down()) {
+			hakios_buttons_woke = true;
+			reason = "the power button";
+		} else if (wake_at != 0 && now >= wake_at) {
+			reason = "the wake asked for";
+		} else if (test_at != 0 && now >= test_at) {
+			reason = "sleep_wake_after";
+		}
+	}
+	gic_v3_irq_sleep_exit();
+	/*
+	 * looks: ten a second. WFIs ended early: by something the priority mask let through, which a processor that sleeps
+	 * should not have -- the first one's highest pending interrupt (ICC_HPPIR1_EL1, 1023: none) and ISR_EL1 (I 0x80,
+	 * F 0x40) say what.
+	 */
+	snprintf(line, sizeof(line), "hakios: sleep: awake after %llu.%01llu s and %u looks: %s; %u WFIs ended early "
+	    "(the first with interrupt %llu pending, ISR 0x%llx); %u other interrupts taken (the last %llu)\n",
+	    (now - began) / frequency, (now - began) * 10 / frequency % 10, looks, reason, early, pending & 0xffffff, isr,
+	    others, other);
+	loader_log_line(line);
+	arm_init_cpu(cdp, 0);
+	panic("arm_init_cpu() came back on waking");
 }
 
 #endif /* defined(GENERIC_PSCI_SMP) */

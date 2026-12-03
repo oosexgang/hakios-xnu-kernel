@@ -758,7 +758,7 @@ loader_return_timer(__unused thread_call_param_t p0, __unused thread_call_param_
 	 * hand-over itself (psci_smp_stop_others) from a secondary core died in a data abort.
 	 */
 	{
-		int boot_cpu = master_processor->cpu_id;      /* (not master_cpu: that one is not set on this path) */
+		int boot_cpu = master_processor->cpu_id;      /* (master_cpu was never set in this kernel) */
 
 		if (!PE_parse_boot_argn("return_cpu", &cpu, sizeof(cpu)) && cpu_number() != boot_cpu) {
 			cpu = (uint32_t)boot_cpu;
@@ -940,12 +940,9 @@ memory_short(void)
 	memory_volatile_surfaces(" (memory short)");
 }
 
-/* Every HV_WDT_PET_SECONDS: feed the watchdog if there is one, and show any watching loader a sign of life. */
 static void
-hv_wdt_pet(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+hv_wdt_feed(void)
 {
-	uint64_t deadline;
-
 	if (hv_wdt_enabled) {
 		register uint64_t x0 __asm__("x0") = VIRT_WDT_PET;
 		register uint64_t x1 __asm__("x1") = 0;
@@ -955,6 +952,32 @@ hv_wdt_pet(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 		__asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3) : :
 		    "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17");
 	}
+}
+
+/*
+ * For the boot processor while the system sleeps (psci_smp_sleep_boot_cpu()), when no thread call runs: the watchdog fed
+ * and the heartbeat raised (FEED), as hv_wdt_pet() does, so that neither the hypervisor nor a watching loader takes a
+ * sleeping kernel for a hung one. Says whether the host has asked for the run to end: the system wakes for that.
+ */
+bool hakios_sleep_alive(bool feed);
+
+bool
+hakios_sleep_alive(bool feed)
+{
+	if (feed) {
+		hv_wdt_feed();
+		loader_live.heartbeat++;
+	}
+	return loader_live.stop != 0;
+}
+
+/* Every HV_WDT_PET_SECONDS: feed the watchdog if there is one, and show any watching loader a sign of life. */
+static void
+hv_wdt_pet(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+{
+	uint64_t deadline;
+
+	hv_wdt_feed();
 	if (++loader_live.heartbeat % MEMORY_REPORT_BEATS == 0) {
 		memory_report();
 	} else {

@@ -11,7 +11,7 @@ extern "C" {
 #include <pexpert/pexpert.h>
 
 #include <pexpert/arm64/board_config.h>
-#include <kern/cpu_number.h>
+#include <kern/cpu_number.h>        /* boot_cpu_id: the boot processor's number (arm_init()) */
 }
 #include <machine/machine_routines.h>
 #include <IOKit/IOPlatformExpert.h>
@@ -20,26 +20,38 @@ extern "C" {
 #include <IOKit/IOCPU.h>
 #include <kern/clock.h>
 #include <kern/thread_call.h>
+#include <IOKit/pwr_mgt/RootDomain.h>
+#include <IOKit/pwr_mgt/IOPMPrivate.h>
 
 #include "MiniDrivers.h"
 #include "build_date.h"
 
 extern "C" {
-kern_return_t processor_start(processor_t processor);
 kern_return_t processor_exit(processor_t processor);
-extern uint32_t processor_avail_count;
 
 /* osfmk/arm64/psci_smp.c and gic_v3_irq.c */
 void psci_smp_init(void);
-int psci_smp_boot_cpu_number(void);     /* (the kernel's master_cpu is never set on this kernel: it stays -1) */
 kern_return_t psci_smp_start_cpu(int cpu);
 void psci_smp_cpu_running(void);
 void psci_smp_cpu_off(void) __dead2;
+void psci_smp_cpu_sleep(void) __dead2;
+void psci_smp_sleep_boot_cpu(void) __dead2;
+void ml_cpu_init_completed(void);
+/* the scheduler knows every processor (ml_cpu_init_completed()): the system may sleep (iokit/Kernel/IOPMrootDomain.cpp) */
+bool hakios_cpus_ready;
+extern uint64_t psci_sleep_wake_at;
 void gic_v3_irq_signal(uint32_t phys_id);
+uint64_t ml_get_hwclock(void);
+void loader_log_line(const char *line);        /* osfmk/arm64/loader_return.c: the log the loader keeps whole */
 
 /* the kernel's version string, with the date it was built (libkern/version.h, which the build makes from a template) */
 extern const char version[];
 }
+
+static void cpusReady(thread_call_param_t, thread_call_param_t);
+static long hwSeconds(void);
+static void scheduledWake(void);
+static void registerWakeSettings(void);
 
 /*
  * GenericARMCPU: registers a device-tree CPU node with the kernel. The closed
@@ -69,7 +81,6 @@ public:
 	virtual const OSSymbol * getCPUName(void) APPLE_KEXT_OVERRIDE;
 
 	static int cpuNumberOfNub(IOService * nub);
-	void run(void);
 };
 
 OSDefineMetaClassAndStructors(GenericARMCPU, IOCPU);
@@ -86,7 +97,10 @@ GenericARMCPU::cpuNumberOfNub(IOService * nub)
 	return ml_get_cpu_number(*(const uint32_t *)reg->getBytesNoCopy());
 }
 
-/* Registers the processor; run() starts it. */
+/*
+ * Registers the processor, and that starts it: ml_processor_register() boots every processor it registers when there is
+ * no AppleARMSMP (processor_boot(): the boot processor's initCPU() here, the others through startCPU()).
+ */
 bool
 GenericARMCPU::start(IOService * provider)
 {
@@ -108,25 +122,19 @@ GenericARMCPU::start(IOService * provider)
 	info.phys_id = physID;
 	info.cluster_id = topology->cluster_id;
 	info.cluster_type = topology->cluster_type;
+	/*
+	 * Before it is registered: registering starts it, and it says it runs (initCPU()) before ml_processor_register()
+	 * returns -- set after, this took that back, and IOKit believed no processor ran: IOCPUSleepKernel() would have left
+	 * them all running into the system's sleep, and the scheduler was never told they were up (cpusReady()).
+	 */
+	setCPUState(kIOCPUStateUninitalized);
 	if (ml_processor_register(&info, &machProcessor, &ipi_handler, &pmi_handler) != KERN_SUCCESS) {
 		IOLog("GenericARMCPU: ml_processor_register failed\n");
 		return false;
 	}
-
-	setCPUState(kIOCPUStateUninitalized);
 	registerService();
 	IOLog("GenericARMCPU: cpu %u (phys id 0x%x) registered\n", (unsigned)getCPUNumber(), physID);
 	return true;
-}
-
-/*
- * The boot processor: runs cpu_machine_init() -> initCPU(true) on it, right here.
- * Any other: cpu_start() -> startCPU(), and the new core comes to initCPU() by itself.
- */
-void
-GenericARMCPU::run(void)
-{
-	processor_start(machProcessor);
 }
 
 /* On the processor itself, with its interrupts off, when it joins (or rejoins) the scheduler. */
@@ -146,14 +154,20 @@ GenericARMCPU::initCPU(bool boot)
 	}
 }
 
-/* On the processor itself, at the end of processor_exit(): it is to stop for good. */
+/*
+ * On the processor itself, at the end of processor_exit() (cpu_sleep()): it is to stop, for good or until the system
+ * wakes. The boot processor comes here only when the system sleeps (IOCPUSleepKernel(), the last processor to go): it
+ * sleeps in osfmk/arm64/psci_smp.c and goes from there the way Apple's take on waking (arm_init_cpu()).
+ */
 void
 GenericARMCPU::quiesceCPU(void)
 {
-	if (getCPUNumber() != (UInt32)psci_smp_boot_cpu_number()) {
+	if (getCPUNumber() != (UInt32)boot_cpu_id) {
 		setCPUState(kIOCPUStateStopped);
-		psci_smp_cpu_off();
+		psci_smp_cpu_sleep();
 	}
+	scheduledWake();
+	psci_smp_sleep_boot_cpu();
 }
 
 kern_return_t
@@ -165,7 +179,13 @@ GenericARMCPU::startCPU(vm_offset_t start_paddr, vm_offset_t arg_paddr)
 void
 GenericARMCPU::haltCPU(void)
 {
-	if (getCPUNumber() != (UInt32)psci_smp_boot_cpu_number()) {
+	char line[100];
+
+	/* (IOCPUSleepKernel(), for each processor before processor_sleep(): the loader's log has where a sleep got to) */
+	snprintf(line, sizeof(line), "hakios: sleep: cpu %u to go%s\n", (unsigned)getCPUNumber(),
+	    getCPUNumber() == (UInt32)boot_cpu_id ? ", the boot processor, last" : "");
+	loader_log_line(line);
+	if (getCPUNumber() != (UInt32)boot_cpu_id) {
 		processor_exit(machProcessor);
 	}
 }
@@ -215,6 +235,60 @@ GenericARMPE::probe(IOService * provider, SInt32 * score)
 	return this;
 }
 
+/*
+ * Every processor of the topology up: the scheduler is told so (ml_cpu_init_completed(), which AppleARMSMP calls once its
+ * processors are registered and booted). Only then does the Edge scheduler build its policy between the clusters
+ * (sched_edge_cpu_init_completed(): threads spill from the performance cores to the efficiency ones, weighted, never
+ * back; realtime ones stay in their own kind of cluster), and the scheduler take charge of the cores' power -- without
+ * which it refuses the system's sleep (panic "Attempting to sleep before all CPUS are registered" in
+ * IOCPUSleepKernel()). It waits for every processor of the topology to finish starting and panics for one that does
+ * not: so it is told only once each of them says it runs (initCPU()), looked at again every second for a minute, and
+ * until then the system does not sleep (hakios_cpus_ready, iokit/Kernel/IOPMrootDomain.cpp).
+ */
+static GenericARMCPU * gCPUs[MAX_CPUS];
+
+static void
+cpusReady(thread_call_param_t, thread_call_param_t)
+{
+	static thread_call_t again;
+	static unsigned int looks;
+	unsigned int running = 0, topology = ml_get_topology_info()->max_cpu_id + 1;
+	char states[MAX_CPUS + 1] = { };
+
+	for (unsigned int number = 0; number < MAX_CPUS && number < topology; number++) {
+		UInt32 state = gCPUs[number] != NULL ? gCPUs[number]->getCPUState() : kIOCPUStateUnregistered;
+
+		states[number] = "-usR"[state < kIOCPUStateCount ? state : 0];
+		running += state == kIOCPUStateRunning;
+	}
+	char line[200];
+
+	looks++;
+	if (running == topology) {
+		ml_cpu_init_completed();
+		hakios_cpus_ready = true;
+		snprintf(line, sizeof(line), "GenericARMPE: all %u processors are running (%s): the scheduler is told\n", topology,
+		    states);
+		loader_log_line(line);
+		return;
+	}
+	if (looks == 1 || looks == 60) {
+		snprintf(line, sizeof(line), "GenericARMPE: %u of %u processors are running (%s: R running, s stopped, u not yet, "
+		    "- none)%s\n", running, topology, states,
+		    looks == 60 ? ": given up, the system does not sleep" : ": looked at again each second");
+		loader_log_line(line);
+	}
+	if (looks < 60) {
+		uint64_t deadline;
+
+		if (again == NULL) {
+			again = thread_call_allocate(cpusReady, NULL);
+		}
+		clock_interval_to_deadline(1, NSEC_PER_SEC, &deadline);
+		thread_call_enter_delayed(again, deadline);
+	}
+}
+
 bool
 GenericARMPE::start(IOService * provider)
 {
@@ -231,10 +305,10 @@ GenericARMPE::start(IOService * provider)
 
 	/*
 	 * super::start() published the /cpus children as nubs. Attach a CPU driver to each
-	 * one the kernel has a number for, register them all -- that settles the CPU count --
-	 * and then start them, the boot processor first.
+	 * one the kernel has a number for and register it, which starts it; then the count
+	 * is settled.
 	 */
-	static GenericARMCPU * cpus[MAX_CPUS];        /* (static: the slower cores may be started later, see below) */
+	GenericARMCPU * cpus[MAX_CPUS] = { };
 	unsigned int count = 0;
 	OSIterator * iter = getChildIterator(gIOServicePlane);
 	if (iter != NULL) {
@@ -261,61 +335,19 @@ GenericARMPE::start(IOService * provider)
 		}
 		iter->release();
 	}
-	int boot = psci_smp_boot_cpu_number();         /* (the boot processor's: the kernel's master_cpu stays -1 here) */
-
-	if (boot >= 0 && boot < MAX_CPUS && cpus[boot] != NULL) {
+	if (boot_cpu_id >= 0 && boot_cpu_id < MAX_CPUS && cpus[boot_cpu_id] != NULL) {
 		/* Unblocks everything that waits for the CPU count to be known. */
 		ml_set_max_cpus(count);
-		if (count > 1) {
-			psci_smp_init();
-		}
-		/*
-		 * The slower cores (an L2 access penalty, the loader's "small-core") are started 28 seconds
-		 * later (boot-arg small_cores_after=S; 0: at once). With all seven from the start the lock
-		 * screen came 1.5 s later than with the four big ones alone (26.5-27.0 s after the kernel
-		 * began instead of 25.3-25.5: start-up's other work shares memory and cache with
-		 * SpringBoard's), while that work as a whole was done earlier (34 s instead of 38). With
-		 * the slower cores joining once the lock screen is there: 25.3 s and 36 s.
-		 */
-		uint32_t later = 28;
-		static thread_call_t later_call;
-		static bool held;               /* (some core waits for that: not on a machine whose cores are all alike) */
-
-		PE_parse_boot_argn("small_cores_after", &later, sizeof(later));
-		cpus[boot]->run();
-		for (unsigned int number = 0; number < MAX_CPUS; number++) {
-			if (cpus[number] != NULL && number != (unsigned int)boot) {
-				if (later != 0 && ml_get_topology_info()->cpus[number].l2_access_penalty != 0) {
-					held = true;
-					continue;
-				}
-				cpus[number]->run();
-			}
-		}
-		/* the slower cores' start, if any wait; and, a moment after the last has started, how many run */
-		uint64_t deadline;
-
-		later_call = thread_call_allocate([](thread_call_param_t, thread_call_param_t) {
-			for (unsigned int number = 0; held && number < MAX_CPUS; number++) {
-				if (cpus[number] != NULL && ml_get_topology_info()->cpus[number].l2_access_penalty != 0) {
-					cpus[number]->run();
-				}
-			}
-			IOLog("GenericARMPE: %s%u processor%s running\n", held ? "the slower cores started too: " : "all started: ",
-			    processor_avail_count, processor_avail_count == 1 ? "" : "s");
-		}, NULL);
-		clock_interval_to_deadline(held ? later : 1, NSEC_PER_SEC, &deadline);
-		thread_call_enter_delayed(later_call, deadline);
-		if (count > 1) {
-			IOLog("GenericARMPE: %u of %u processors are running\n", processor_avail_count, count);
-		}
+		memcpy(gCPUs, cpus, sizeof(gCPUs));
+		cpusReady(NULL, NULL);
 	} else {
 		/*
 		 * The boot core's own node gave no CPU (no state or reg, or its start refused): nothing would ever say how many
 		 * there are, and whatever waits in ml_wait_max_cpus() would wait for good, without a word. Said, and the count
 		 * set all the same (the boot core runs whatever this says: it is the one running this).
 		 */
-		IOLog("GenericARMPE: THE BOOT PROCESSOR (%d) HAS NO CPU OBJECT: %u others made, none started\n", boot, count);
+		IOLog("GenericARMPE: THE BOOT PROCESSOR (%d) HAS NO CPU OBJECT: %u others made, none started\n", boot_cpu_id,
+		    count);
 		ml_set_max_cpus(count ? count : 1);
 	}
 
@@ -377,6 +409,7 @@ GenericARMPE::start(IOService * provider)
 	MiniFairPlayStart();
 	MiniIOHIDResourceStart();
 	MiniIOReportStart();
+	registerWakeSettings();
 	return true;
 }
 
@@ -384,13 +417,25 @@ GenericARMPE::start(IOService * provider)
  * The time of day. There is no driver for a real-time clock here; whoever started the kernel
  * says what time it was then -- the boot-arg epoch= (seconds since 1970, put there by the
  * host scripts) or, failing that, the property boot-epoch of /chosen (the loader, from the
- * firmware's clock) -- and the kernel's own timer counts from there. Without either, or with
- * one earlier than this kernel was built, the calendar starts at the build (build_date.h):
- * a time we know to have passed, where 1970 has every daemon catch up on fifty-six years once
- * the network says the date. Process 1 may raise it further from what the volumes last wrote.
+ * firmware's clock) -- and the counter of the generic timer counts from there. Without either, or
+ * with one earlier than this kernel was built, the calendar starts at the build (build_date.h): a
+ * time we know to have passed, where 1970 has every daemon catch up on fifty-six years once the
+ * network says the date. Process 1 may raise it further from what the volumes last wrote. The
+ * counter, not mach_absolute_time(): that stops while the system sleeps, and on waking the kernel
+ * learns how long it slept from this clock (clock_wakeup_calendar()).
  */
-static long gBootEpoch;         /* the calendar time at which the system timer read zero */
+static long gBootEpoch;         /* the calendar time at which the counter read zero */
 static bool gBootEpochKnown;
+
+/* The counter in seconds (it goes on while the system sleeps), in the kernel's timebase. */
+static long
+hwSeconds(void)
+{
+	uint64_t ns;
+
+	absolutetime_to_nanoseconds(ml_get_hwclock(), &ns);
+	return (long) (ns / NSEC_PER_SEC);
+}
 
 static void
 findBootEpoch(void)
@@ -398,8 +443,6 @@ findBootEpoch(void)
 	uint64_t epoch = 0;
 	long earliest;
 	const char * from = "epoch=";
-	clock_sec_t secs;
-	clock_usec_t usecs;
 
 	if (gBootEpochKnown) {
 		return;
@@ -416,7 +459,6 @@ findBootEpoch(void)
 		}
 		OSSafeReleaseNULL(chosen);
 	}
-	clock_get_system_microtime(&secs, &usecs);
 	if (epoch < (uint64_t) earliest) {
 		if (epoch == 0) {
 			printf("GenericARMPE: no time given: the calendar starts at %ld, this kernel's build\n", earliest);
@@ -426,32 +468,123 @@ findBootEpoch(void)
 		}
 		epoch = (uint64_t) earliest;
 	}
-	gBootEpoch = (long) epoch - (long) secs;
+	gBootEpoch = (long) epoch - hwSeconds();
 }
 
 long
 GenericARMPE::getGMTTimeOfDay(void)
 {
-	clock_sec_t secs;
-	clock_usec_t usecs;
-
 	findBootEpoch();
 	if (gBootEpoch == 0) {
 		return 0;
 	}
-	clock_get_system_microtime(&secs, &usecs);
-	return gBootEpoch + (long) secs;
+	return gBootEpoch + hwSeconds();
 }
 
 void
 GenericARMPE::setGMTTimeOfDay(long secs)
 {
-	clock_sec_t uptime;
-	clock_usec_t usecs;
-
-	clock_get_system_microtime(&uptime, &usecs);
-	gBootEpoch = secs - (long) uptime;
+	gBootEpoch = secs - hwSeconds();
 	gBootEpochKnown = true;
+}
+
+/*
+ * Wakes asked for while the system sleeps: the alarms and powerd's maintenance, which on an iPhone the real-time
+ * clock's driver takes (the same settings of the power management's root domain): a date for each kind, and the
+ * debug wake so many seconds after sleeping. The earliest of them, at the time of day above, is given to the sleeping
+ * processor as an interval (osfmk/arm64/psci_smp.c) when the system goes to sleep: quiesceCPU().
+ */
+enum { kWakeCalendar, kWakeMaintenance, kWakeSleepService, kWakeKinds };
+static long gWakeUTC[kWakeKinds];       /* seconds since 1970; 0: none */
+static long gWakeRelative;              /* seconds after sleeping; 0: none */
+
+/* An IOPMCalendarStruct (UTC) in seconds since 1970; 0 for one without a year (a wake taken back). */
+static long
+calendarSeconds(const IOPMCalendarStruct * c)
+{
+	long y = (long) c->year, m = c->month, d = c->day;
+
+	if (c->year == 0 || m < 1 || m > 12 || d < 1 || d > 31) {
+		return 0;
+	}
+	/* days from 1970-01-01 to that date (the proleptic Gregorian calendar, Howard Hinnant's days_from_civil) */
+	y -= m <= 2;
+	long era = (y >= 0 ? y : y - 399) / 400;
+	long yoe = y - era * 400;
+	long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+	long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	long days = era * 146097 + doe - 719468;
+
+	return days * 86400 + c->hour * 3600 + c->minute * 60 + c->second;
+}
+
+static IOReturn
+wakeSetting(OSObject * target, const OSSymbol * type, OSObject * value, uintptr_t refcon)
+{
+	OSData * data = OSDynamicCast(OSData, value);
+	OSNumber * number = OSDynamicCast(OSNumber, value);
+	long secs = 0;
+
+	if (data != NULL && data->getLength() == sizeof(IOPMCalendarStruct)) {
+		secs = calendarSeconds((const IOPMCalendarStruct *) data->getBytesNoCopy());
+	}
+	if (refcon < kWakeKinds) {
+		gWakeUTC[refcon] = secs;
+	} else if (number != NULL) {
+		gWakeRelative = (long) number->unsigned32BitValue();
+	}
+	findBootEpoch();
+	IOLog("GenericARMPE: a wake asked for: %s, %ld s from now\n", type->getCStringNoCopy(),
+	    refcon < kWakeKinds ? (secs != 0 ? secs - (gBootEpoch + hwSeconds()) : 0) : gWakeRelative);
+	return kIOReturnSuccess;
+}
+
+static void
+registerWakeSettings(void)
+{
+	static const char * const names[kWakeKinds + 1] = {
+		kIOPMSettingAutoWakeCalendarKey, kIOPMSettingMaintenanceWakeCalendarKey, kIOPMSettingSleepServiceWakeCalendarKey,
+		kIOPMSettingDebugWakeRelativeKey,
+	};
+	IOPMrootDomain * root = IOService::getPMRootDomain();
+	OSObject * handle = NULL;
+
+	if (root == NULL) {
+		IOLog("GenericARMPE: no power management root: wakes asked for are not kept\n");
+		return;
+	}
+	for (uintptr_t i = 0; i <= kWakeKinds; i++) {
+		const OSSymbol * one[2] = { OSSymbol::withCString(names[i]), NULL };
+
+		if (root->registerPMSettingController(one, wakeSetting, NULL, i, &handle) != kIOReturnSuccess) {
+			IOLog("GenericARMPE: %s cannot be taken\n", names[i]);
+		}
+		/* (the handle is kept for the system's life: nothing here gives the settings back) */
+		one[0]->release();
+	}
+}
+
+/* At the system's sleep, on the boot processor alone: the earliest wake asked for, as mach_absolute_time(). */
+static void
+scheduledWake(void)
+{
+	long now = gBootEpoch + hwSeconds(), earliest = 0;
+	uint64_t interval;
+
+	for (int i = 0; i < kWakeKinds; i++) {
+		if (gWakeUTC[i] != 0 && (earliest == 0 || gWakeUTC[i] < earliest)) {
+			earliest = gWakeUTC[i];
+		}
+	}
+	if (gWakeRelative != 0 && (earliest == 0 || now + gWakeRelative < earliest)) {
+		earliest = now + gWakeRelative;
+	}
+	if (earliest == 0) {
+		psci_sleep_wake_at = 0;
+		return;
+	}
+	nanoseconds_to_absolutetime((uint64_t) (earliest > now ? earliest - now : 0) * NSEC_PER_SEC, &interval);
+	psci_sleep_wake_at = mach_absolute_time() + interval;
 }
 
 /* Device-tree nodes to drop entirely. */

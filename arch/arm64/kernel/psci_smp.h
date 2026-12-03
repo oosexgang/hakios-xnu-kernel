@@ -16,7 +16,6 @@ __BEGIN_DECLS
 #define PSCI_SMP_CPU_OFF        4       /* it has switched itself off, or is about to */
 
 extern void             psci_smp_init(void);
-extern int              psci_smp_boot_cpu_number(void);   /* the boot processor's number (master_cpu is never set) */
 extern kern_return_t    psci_smp_start_cpu(int cpu);
 extern void             psci_smp_cpu_reached(uint32_t stage);
 extern void             psci_smp_cpu_running(void);
@@ -24,6 +23,11 @@ extern void             psci_smp_cpu_off(void) __dead2;
 
 extern void             psci_smp_stop_others(void);
 extern void             psci_smp_stop_here(void);
+
+/* The system's sleep, on the boot processor (GenericARMCPU::quiesceCPU()); and a wake asked for, in mach_absolute_time() */
+extern void             psci_smp_cpu_sleep(void) __dead2;
+extern void             psci_smp_sleep_boot_cpu(void) __dead2;
+extern uint64_t         psci_sleep_wake_at;
 
 /* osfmk/arm64/gic_v3_irq.c */
 extern void             gic_v3_irq_signal(uint32_t phys_id);
