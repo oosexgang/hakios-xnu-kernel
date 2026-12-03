@@ -20,6 +20,9 @@
 /hakios/bin/rwtouch swipe 0.5 0.8 0.5 0.3 150 wait 1 swipe 0.5 0.3 0.5 0.8 150 wait 1 swipe 0.5 0.8 0.5 0.3 150 wait 1 swipe 0.5 0.3 0.5 0.8 150 wait 1
 /hakios/bin/rwtouch swipe 0.5 0.8 0.5 0.3 150 wait 1 swipe 0.5 0.3 0.5 0.8 150 wait 1 swipe 0.5 0.8 0.5 0.3 150 wait 1 swipe 0.5 0.3 0.5 0.8 150 wait 3
 /hakios/bin/rwtouch swipe 0.5 0.995 0.5 0.55 150 wait 3
+# (the stages the window server compiled, for the next image, with boot-arg out_mb=N: "bench out" after the run,
+# darwin/tools/bench-out.py --stages into $OBJ/metal-cache-seed; without out_mb this says so and goes on)
+/hakios/bin/to_bench /private/var/db/hakios-metal-cache/501 /private/var/db/hakios-metal-cache /private/var/tmp/hakios-metal-cache
 /hakios/bin/net_test waitaddr en0 30
 /hakios/bin/net_test show
 /bin/ps -A

@@ -46,7 +46,7 @@ CC="xnu-clang -arch arm64 -Os -static -nostdlib -ffreestanding -fno-stack-protec
 LD="-Wl,-e,_start -Wl,-pagezero_size,0x100000000"
 $CC -I"$RN/../lib/libmini" -c "$RN/../lib/libmini/mini.c" -o "$OBJ/mini.o"
 $CC -c "$RN/../lib/libmini/start.S" -o "$OBJ/start.o"
-for prog in init stage0 child var_store; do
+for prog in init stage0 child var_store to_bench; do
 	$CC -I"$RN/../lib/libmini" $LD -o "$OBJ/$prog" "$RN/../init/$prog.c" "$OBJ/mini.o" "$OBJ/start.o"
 done
 # what the default job list asks the network (net_test waitaddr), as the libraries are: arm64e, pacstrip
@@ -97,6 +97,8 @@ cp "$OBJ/child" "$T/bin/child"           # (init execs it and collects its exit 
 # /private/var between boots (init/var_store.c): init unpacks the last one with boot-arg var_store=1, and the
 # job list's first line saves it when the run ends (ufs_write=1 lets it write darwin past the system's volumes)
 cp "$OBJ/var_store" "$T/bin/var_store"
+# files for the bench through /dev/hakios-out, boot-arg out_mb=N (init/to_bench.c; "bench out" on the host)
+cp "$OBJ/to_bench" "$T/bin/to_bench"
 cp "$OBJ/net_test" "$T/bin/net_test"
 cp "$OBJ/devname_test" "$T/bin/devname_test"
 cp "$OBJ/oslog" "$T/bin/oslog"

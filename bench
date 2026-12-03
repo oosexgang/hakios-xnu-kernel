@@ -12,6 +12,8 @@
 #   bench screenshot [F]   the phone's screen as a PNG (default logs/screen.png); during a run too
 #   bench recording [F]    the screen recording the last run made (rec_secs=N), as a video
 #   bench sound [F]        the sound the last run recorded (rec_sound=N), as a WAV file
+#   bench out [F]          what the last run wrote into /dev/hakios-out (out_mb=N, init/to_bench.c), raw
+#                       (default logs/out.raw; darwin/tools/bench-out.py makes files of it)
 #   bench stop             end the run in progress (the kernel returns as when its time is up)
 #   bench selftest         only the kernel-to-loader return path
 #   bench hang             make the loader hang on purpose: tests the watchdog
@@ -502,6 +504,8 @@ recording) fetch_staged "oem recording" logs/recording.raw "recording (rec_secs=
 	tools/recording.py logs/recording.raw "${2:-logs/recording.mp4}" && rm -f logs/recording.raw ;;
 sound) fetch_staged "oem sound" logs/sound.raw "sound recording (rec_sound=N)" &&
 	"arch/arm64/boot/dts/$BOARD/legacy/tools/sound.py" logs/sound.raw "${2:-logs/sound.wav}" && rm -f logs/sound.raw ;;
+out) fetch_staged "oem sound" "${2:-logs/out.raw}" "files (out_mb=N and to_bench)" &&
+	say "$(wc -c < "${2:-logs/out.raw}") bytes in ${2:-logs/out.raw}" ;;
 stop) not_anothers_run stop && fb oem stop | grep -q OKAY && say "asked the kernel to come back" ;;
 memmap) enter && fb oem memmap > /dev/null && fetch_log logs/loader.log && sed -n '/^memory map/,$p' logs/loader.log ;;
 hang) enter && fb oem hang; say "waiting for the watchdog..."; t0=$(date +%s)
