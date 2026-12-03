@@ -89,6 +89,28 @@ fb_command(char *cmd)
 			staged_data = (const char *)block_buffer;
 			staged_len = len;
 			fb_reply("OKAY", "");
+		} else if (starts_with(cmd, "oem peek ") && !busy) {
+			/*
+			 * "oem peek ADDRESS LENGTH" (hex, at most 4 MB, inside the window a kernel is given): that memory as it is
+			 * into the staged buffer, for "fastboot get_staged". After a hang the watchdog resets the phone without
+			 * clearing its RAM, so the log of the kernel that hung is still where it wrote it: its last seconds,
+			 * which the host never fetched (darwin/tools or bench hanglog).
+			 */
+			const char *c = cmd + 9;
+			uint64_t at, len;
+
+			if (!number_given(&c, 16, &at) || !number_given(&c, 16, &len) || *c != 0) {
+				fb_reply("FAIL", "oem peek ADDRESS LENGTH, the two in hex");
+				return;
+			}
+			if (len == 0 || len > 4 * 1024 * 1024 || win_size == 0 || at < win_base || len > win_size ||
+			    at - win_base > win_size - len) {
+				fb_reply("FAIL", "not inside the kernel's window, or longer than 4 MB");
+				return;
+			}
+			staged_data = (const char *)(uintptr_t)at;
+			staged_len = len;
+			fb_reply("OKAY", "");
 		} else if (starts_with(cmd, "oem dsu") && !busy) {
 			dsu_command(cmd);
 		} else if (starts_with(cmd, "oem ramdisk crc") && !busy) {
@@ -397,9 +419,11 @@ usb_poll_command(void)
 	if (USB == NULL) {
 		return;         /* this run was not started over USB */
 	}
+	watch_stage(WATCH_USB_RX, 0);
 	if (!usb_rx_queued && usb_connected && !EFI_ERROR(USB->send(USB_EP_OUT, 511, usb_rx_buf))) {
 		usb_rx_queued = 1;
 	}
+	watch_stage(WATCH_USB_EVENT, 0);
 	USB->handle_event(&msg, &size, &data);
 	if (msg == UsbDeviceEventDeviceStateChange) {
 		usb_connected = (data.device_state == UsbDeviceStateConnected);
@@ -416,6 +440,8 @@ usb_poll_command(void)
 	n = data.transfer.bytes_completed < sizeof(cmd) - 1 ? data.transfer.bytes_completed : sizeof(cmd) - 1;
 	memcpy(cmd, usb_rx_buf, (size_t)n);
 	cmd[n] = 0;
+	watch_stage(WATCH_USB_COMMAND, (uint32_t)(uint8_t)cmd[0] | (uint32_t)(uint8_t)cmd[1] << 8 | (uint32_t)(uint8_t)cmd[2] << 16 |
+	    (uint32_t)(uint8_t)cmd[3] << 24);
 	fb_command(cmd);
 }
 

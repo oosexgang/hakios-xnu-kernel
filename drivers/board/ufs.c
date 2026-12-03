@@ -157,6 +157,21 @@ _Static_assert(__builtin_offsetof(struct loader_block, ask) == 128,
 #define UFS_TIMEOUT_MS     20000        /* core 0 answers in well under a second; this is for a dead loader */
 
 static volatile struct loader_block *ufs_page;
+
+/*
+ * Right after the page, at its size: where the loader is in its loop on core 0 (xnuloader/block_page.h, struct
+ * loader_watch). A loader that stops going round answers neither USB nor this kernel's reads and stops feeding the
+ * watchdog, while this kernel runs on for minutes (logs/202318-run.log.live); ufs_watch_loader() says where it stopped.
+ */
+#define WATCH_MAGIC        0x4843544157524457ULL       /* "WDRWATCH" */
+struct loader_watch {
+	uint64_t magic;
+	uint64_t freq;
+	volatile uint64_t beats;
+	volatile uint64_t stage_at;
+	volatile uint32_t stage, detail;
+} __attribute__((aligned(128)));
+static volatile struct loader_watch *ufs_watch;
 static uint8_t *ufs_buffer;             /* the loader's data buffer: filled by it for a read, here for a write */
 static uint32_t ufs_buffer_size, ufs_parts, ufs_seq;
 static volatile bool ufs_closing;      /* the run is ending: nothing more is asked of the loader */
@@ -877,10 +892,16 @@ ufs_var_strategy(buf_t bp)
 		return;
 	}
 	len = MIN(len, size - offset);
-	/* cluster I/O hands over pages with no kernel address yet: buf_map() gives them one */
-	if ((error = buf_map(bp, &mapped)) == 0) {
+	/*
+	 * cluster I/O hands over pages with no kernel address yet: buf_map_range() gives them one, this request's range
+	 * alone. (buf_map() maps the whole UPL, and once: the cluster layer splits one UPL into several requests, which
+	 * this driver's threads serve at once, and the second thread's map failed -- its request ended in an error and
+	 * the UPL's pages were freed while the first still had them mapped: pmap_assert_free. buf_map_range() waits for
+	 * the UPL's mapping to be free instead.)
+	 */
+	if ((error = buf_map_range(bp, &mapped)) == 0) {
 		error = ufs_var_io(!(buf_flags(bp) & B_READ), offset, (uint8_t *)mapped, len);
-		buf_unmap(bp);
+		buf_unmap_range(bp);
 	}
 	buf_setresid(bp, (uint32_t)(buf_count(bp) - (error ? 0 : len)));
 	if (error) {
@@ -1012,15 +1033,13 @@ ufs_serve(buf_t bp)
 		len = size - offset;
 	}
 	/*
-	 * cluster I/O (file data through the page cache) hands over pages with no kernel address yet, as
-	 * ufs_var_strategy() says: buf_map() gives them one (ubc_upl_map; for any other request it is buf_dataptr()), and
-	 * buf_unmap() takes it back before the request is done. Read into buf_dataptr() of a B_CLUSTER request, a read
-	 * of the system volume ended with its pages freed while still mapped (pmap_assert_free from cluster_iodone, seen
-	 * with ufs_native=1, containermanagerd crashing on what it had read).
+	 * cluster I/O (file data through the page cache) hands over pages with no kernel address yet: buf_map_range()
+	 * gives them one, as ufs_var_strategy() says why (for any other request it is buf_dataptr()), and
+	 * buf_unmap_range() takes it back in this thread before the request is done.
 	 */
-	if ((error = buf_map(bp, &mapped)) == 0) {
+	if ((error = buf_map_range(bp, &mapped)) == 0) {
 		error = ufs_read(part, offset, (uint8_t *)mapped, len);
-		buf_unmap(bp);
+		buf_unmap_range(bp);
 	}
 	buf_setresid(bp, (uint32_t)(buf_count(bp) - (error ? 0 : len)));
 	if (error) {
@@ -1902,6 +1921,86 @@ SYSCTL_PROC(_kern_hakios, OID_AUTO, ufs_native, CTLTYPE_INT | CTLFLAG_RW | CTLFL
 SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_fallbacks, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_native_fallbacks,
     "times a read of this kernel's own UFS driver failed and the loader's was used instead");
 
+/* ---- the loader watched ---- */
+
+static const char *
+ufs_watch_stage_name(uint32_t stage)
+{
+	switch (stage) {
+	case 1: return "the top of its loop";
+	case 2: return "feeding the hypervisor's watchdog";
+	case 3: return "the firmware's charger protocols";
+	case 4: return "looking at this kernel's request";
+	case 41: return "a read or write of this kernel's through the firmware's Block I/O";
+	case 5: return "looking at USB";
+	case 51: return "the firmware's USB: queueing the receive";
+	case 52: return "the firmware's USB: its events";
+	case 53: return "a USB command";
+	case 54: return "the firmware's USB: waiting for a transfer";
+	case 55: return "feeding the watchdog from a USB wait";
+	case 6: return "the pause between passes";
+	default: return "a stage this kernel does not know";
+	}
+}
+
+/*
+ * Once a second: has the loader gone round its loop? Silent for three seconds, said once with where it stands (the stage,
+ * its detail, how long it has been in it); said again when it goes round again. The log stays in memory across the
+ * watchdog's reset, where "fastboot oem peek" finds it.
+ */
+static void
+ufs_watch_loader(void *param __unused, wait_result_t wr __unused)
+{
+	uint64_t last = ufs_watch->beats, quiet = 0, rounds = 0;
+	bool said = false;
+
+	for (;;) {
+		uint64_t beats;
+
+		IOSleep(1000);
+		beats = ufs_watch->beats;
+		/* (said again once the log is kept: what the kernel prints as it starts does not reach the run's log) */
+		if (++rounds == 30) {
+			printf("ufs: the loader's loop is watched (%llu passes so far)\n", beats);
+		}
+		if (beats != last) {
+			if (said) {
+				printf("ufs: the loader goes round again after %llu s silent (%llu passes now)\n", quiet, beats);
+			}
+			last = beats;
+			quiet = 0;
+			said = false;
+			continue;
+		}
+		if (++quiet >= 3 && !said) {
+			uint64_t now = __builtin_arm_rsr64("CNTVCT_EL0"), at = ufs_watch->stage_at, freq = ufs_watch->freq;
+			uint32_t stage = ufs_watch->stage, detail = ufs_watch->detail;
+
+			said = true;
+			printf("ufs: THE LOADER IS SILENT: no pass of its loop for %llu s (%llu passes); it is at stage %u, %s, detail %#x, "
+			    "for %llu ms; this kernel's request %u, answered %u\n", quiet, beats, stage, ufs_watch_stage_name(stage), detail,
+			    freq != 0 && now > at ? (now - at) * 1000 / freq : 0, ufs_page->ask.request, ufs_page->answer.answered);
+		}
+	}
+}
+
+static void
+ufs_watch_start(void)
+{
+	thread_t thread;
+
+	ufs_watch = (volatile struct loader_watch *)((volatile uint8_t *)ufs_page + sizeof(struct loader_block));
+	if (ufs_watch->magic != WATCH_MAGIC) {
+		printf("ufs: the loader keeps no watch of its loop (an older loader)\n");
+		ufs_watch = NULL;
+		return;
+	}
+	if (kernel_thread_start(ufs_watch_loader, NULL, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+		printf("ufs: the loader's loop is watched (%llu passes so far)\n", ufs_watch->beats);
+	}
+}
+
 /* ---- bringing it up ---- */
 
 void
@@ -1915,7 +2014,8 @@ hakios_ufs_init(void)
 		return;                 /* the loader was not asked for ufs=2: there is nothing to read through */
 	}
 	base = ml_io_map_unmappable((vm_offset_t)(pa & ~(UFS_PAGE - 1)),
-	    ((pa & (UFS_PAGE - 1)) + sizeof(struct loader_block) + UFS_PAGE - 1) & ~(UFS_PAGE - 1), VM_WIMG_WCOMB);
+	    ((pa & (UFS_PAGE - 1)) + sizeof(struct loader_block) + sizeof(struct loader_watch) + UFS_PAGE - 1) & ~(UFS_PAGE - 1),
+	    VM_WIMG_WCOMB);
 	ufs_page = (volatile struct loader_block *)(base + (pa & (UFS_PAGE - 1)));
 	if (ufs_page->magic != BLOCK_MAGIC || ufs_page->version != BLOCK_VERSION ||
 	    ufs_page->size != sizeof(struct loader_block) || ufs_page->parts > BLOCK_MAX_PARTS) {
@@ -1934,6 +2034,7 @@ hakios_ufs_init(void)
 	    ((buffer_pa & (UFS_PAGE - 1)) + ufs_buffer_size + UFS_PAGE - 1) & ~(UFS_PAGE - 1), VM_WIMG_DEFAULT) +
 	    (buffer_pa & (UFS_PAGE - 1)));
 	ufs_seq = ufs_page->answer.answered;      /* a loader that served an earlier kernel counts on from there */
+	ufs_watch_start();
 
 	ufs_bmajor = bdevsw_add(-1, &ufs_bdevsw);
 	ufs_cmajor = ufs_bmajor < 0 ? -1 : cdevsw_add_with_bdev(-1, &ufs_cdevsw, ufs_bmajor);

@@ -1,6 +1,25 @@
 /* Part of the loader (included by loader.c, not compiled alone): ufs=2: the kernel reads the phone's storage through the loader: the page's place, the controller, the firmware's tables. */
 /* (8 KB is as far as this target aligns; the kernel maps whole 16 KB pages around both) */
-static struct loader_block block_shared __attribute__((aligned(0x2000)));
+static struct {
+	struct loader_block block;
+	struct loader_watch watch;     /* (block_page.h: right after the page, at its size) */
+} block_area __attribute__((aligned(0x2000)));
+#define block_shared block_area.block
+_Static_assert(__builtin_offsetof(__typeof__(block_area), watch) == sizeof(struct loader_block),
+    "the watch is right after the page, where the kernel looks for it");
+
+/* Where the loop of othercore_start.c is, for the kernel to read (block_page.h, struct loader_watch). */
+static void
+watch_stage(uint32_t stage, uint32_t detail)
+{
+	struct loader_watch *w = &block_area.watch;
+
+	w->stage = stage;
+	w->detail = detail;
+	w->stage_at = READ_SYSREG(CNTVCT_EL0);
+	clean_dcache((uint64_t)(uintptr_t)w, (uint64_t)(uintptr_t)w + sizeof(*w));
+}
+
 static void block_io2_probe(efi_handle h, efi_block_io *bio);
 static int block_probe_requested;       /* ufs_probe=1: block_io2_probe() at block_start() */
 static efi_block_io *block_bios[BLOCK_MAX_PARTS];

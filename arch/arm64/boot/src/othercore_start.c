@@ -99,11 +99,17 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 	status = psci_call(PSCI_CPU_ON, mpidr, (uint64_t)(uintptr_t)&other_cpu_entry, (uint64_t)(uintptr_t)&other_cpu_start);
 
 	started = last_pet = last_battery = last_beat_at = READ_SYSREG(CNTVCT_EL0);
+	block_area.watch.magic = WATCH_MAGIC;
+	block_area.watch.freq = READ_SYSREG(CNTFRQ_EL0);
+	block_area.watch.beats = 0;
+	watch_stage(WATCH_PASS, 0);
 	print("core %x: the firmware answers %d to the request to start it\n", mpidr, (uint64_t)status);
 	if (PLAT->log_other_cpu) {
 		flush_log();
 	}
 	while (status == 0) {
+		block_area.watch.beats++;
+		watch_stage(WATCH_PASS, 0);
 		/*
 		 * The first seconds are the ones in which a new arrangement goes wrong, and a machine
 		 * that resets takes this loader's memory with it: where there is storage for the log,
@@ -152,12 +158,14 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 		 * After that a kernel that neither returns nor hangs visibly meets the watchdog.
 		 */
 		if (wdt_armed && seconds_since(last_pet) >= 5 && seconds_since(started) < budget + 60) {
+			watch_stage(WATCH_WDT, 0);
 			wdt_pet();
 			last_pet = READ_SYSREG(CNTVCT_EL0);
 		}
 		/* Qualcomm's UEFI charger stack owns the PMIC/GLINK side; keep XNU's cache live. */
 		if (charger_enabled && seconds_since(last_battery) >= 5 && hc_list_is_uefis()) {
 			/* (not while the kernel's own transfer list is in: Qualcomm's DXEs are not to touch the storage) */
+			watch_stage(WATCH_CHARGER, 0);
 			charger_poll();
 			last_battery = READ_SYSREG(CNTVCT_EL0);
 		}
@@ -181,9 +189,12 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 			}
 		}
 		if (block_enabled) {
+			watch_stage(WATCH_BLOCK, 0);
 			block_poll();
 		}
+		watch_stage(WATCH_USB, 0);
 		usb_poll_command();
+		watch_stage(WATCH_PAUSE, 0);
 		if (block_enabled) {
 			/*
 			 * The pause is spent looking at the kernel's mailbox: with one look a pass, a

@@ -123,3 +123,32 @@ struct loader_block {
 
 _Static_assert(__builtin_offsetof(struct loader_block, ask) == 128,
     "the page must stay the size it was: the fields before ask have to fit in what was padding");
+
+/*
+ * Right after the page, at its size (a multiple of 128): where this loader is in its loop while a kernel runs, for the
+ * kernel to say when the loader stops going round (bsd/dev/board/ufs.c, ufs_watch_loader). A phone whose loader stopped
+ * answering USB mid-run kept running for minutes after it (logs/202318-run.log.live: the loader silent from 155 s, the
+ * kernel drawing until 292 s), and nothing said where the loader stood. The page's own layout and size are untouched.
+ */
+#define WATCH_MAGIC        0x4843544157524457ULL       /* "WDRWATCH" */
+struct loader_watch {
+	uint64_t magic;
+	uint64_t freq;                 /* CNTFRQ_EL0, for stage_at */
+	volatile uint64_t beats;       /* passes of the loop while a kernel runs */
+	volatile uint64_t stage_at;    /* CNTVCT_EL0 when the stage began */
+	volatile uint32_t stage, detail;
+} __attribute__((aligned(128)));
+
+/* the stages (watch_stage(), ufs_block.c) */
+#define WATCH_PASS         1       /* the top of a pass */
+#define WATCH_WDT          2       /* feeding the hypervisor's watchdog */
+#define WATCH_CHARGER      3       /* the firmware's charger protocols */
+#define WATCH_BLOCK        4       /* block_poll(): a request of the kernel's looked at */
+#define WATCH_BLOCK_READ   41      /* ... and served through the firmware's Block I/O (detail: the request) */
+#define WATCH_USB          5       /* usb_poll_command() */
+#define WATCH_USB_RX       51      /* the firmware's USB: the receive queued */
+#define WATCH_USB_EVENT    52      /* the firmware's USB: its events */
+#define WATCH_USB_COMMAND  53      /* a command (detail: its first four bytes) */
+#define WATCH_USB_WAIT     54      /* a transfer waited for (detail: the endpoint) */
+#define WATCH_USB_WDT      55      /* the watchdog fed from that wait */
+#define WATCH_PAUSE        6       /* the pause between passes */
