@@ -116,8 +116,10 @@ new_should_hactivate(id self, SEL _cmd)
 
 /*
  * ... and the state the daemon actually hands back to clients: wrap
- * -[MobileActivationDaemon getActivationStateWithCompletionBlock:] to say the string it reports (and, if
- * it is not already "Activated", force it), so there is no doubt what the App Store receives.
+ * -[MobileActivationDaemon getActivationStateWithCompletionBlock:] to say what it reports and make it "Activated".
+ * 16.5 handed a string; 27.2 hands a dictionary (its ActivationState among other keys): read as a string, it ended
+ * the daemon (-[__NSSingleEntryDictionaryI _getCString:...], runs 001519 to 142338, 3.12), and Setup waited on
+ * it for good ("Written and Spoken Languages"). A string stays a string, a dictionary a dictionary.
  */
 static void (*old_get_state)(id, SEL, void (^)(id, id));
 
@@ -125,13 +127,31 @@ static void
 new_get_state(id self, SEL _cmd, void (^block)(id, id))
 {
 	void (^wrapped)(id, id) = ^(id state, id err) {
+		CFTypeRef st = (CFTypeRef)state;
 		char s[128] = "(nil)";
 
-		if (state != NULL) {
-			CFStringGetCString((CFStringRef)state, s, sizeof(s), kCFStringEncodingUTF8);
+		if (st != NULL && CFGetTypeID(st) == CFStringGetTypeID()) {
+			CFStringGetCString((CFStringRef)st, s, sizeof(s), kCFStringEncodingUTF8);
+			say("hakios: mad: getActivationState -> \"%s\" (err %p); forcing \"Activated\"\n", s, (void *)err);
+			block((id)CFSTR("Activated"), NULL);
+			return;
 		}
-		say("hakios: mad: getActivationState -> \"%s\" (err %p); forcing \"Activated\"\n", s, (void *)err);
-		block((id)CFSTR("Activated"), NULL);
+		if (st != NULL && CFGetTypeID(st) == CFDictionaryGetTypeID()) {
+			CFMutableDictionaryRef copy = CFDictionaryCreateMutableCopy(NULL, 0, (CFDictionaryRef)st);
+			CFTypeRef was = CFDictionaryGetValue(copy, CFSTR("ActivationState"));
+
+			if (was != NULL && CFGetTypeID(was) == CFStringGetTypeID()) {
+				CFStringGetCString((CFStringRef)was, s, sizeof(s), kCFStringEncodingUTF8);
+			}
+			CFDictionarySetValue(copy, CFSTR("ActivationState"), CFSTR("Activated"));
+			say("hakios: mad: getActivationState -> a dictionary of %ld, ActivationState \"%s\" (err %p); forcing "
+			    "\"Activated\"\n", (long)CFDictionaryGetCount((CFDictionaryRef)st), s, (void *)err);
+			/* (autoreleased: the reply may outlive this call) */
+			block(((id (*)(id, SEL))objc_msgSend)((id)copy, sel_registerName("autorelease")), NULL);
+			return;
+		}
+		say("hakios: mad: getActivationState -> neither a string nor a dictionary (err %p): passed on\n", (void *)err);
+		block(state, err);
 	};
 	old_get_state(self, _cmd, wrapped);
 }
