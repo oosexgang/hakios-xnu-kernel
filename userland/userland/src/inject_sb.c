@@ -136,6 +136,46 @@ watch_main_loop(void)
 	}
 }
 
+/*
+ * "rwtouch open BUNDLE": the application with that bundle identifier opened, by name and not by where its icon is
+ * (rc.jobs.fps tapped "the third row's second icon", which on this phone's home screen is Games, not Settings: the
+ * runs that were to measure Settings' list measured Games crashing and the home screen under the swipes). rwtouch
+ * writes the identifier to OPEN_REQUEST and posts com.hakios.open; LSApplicationWorkspace opens it, as a tap would.
+ */
+#define OPEN_REQUEST "/private/var/tmp/hakios-open"
+
+static void
+open_requested(void)
+{
+	char bundle[256];
+	int fd = open(OPEN_REQUEST, O_RDONLY);
+	ssize_t n = fd >= 0 ? read(fd, bundle, sizeof(bundle) - 1) : -1;
+	Class workspace = objc_getClass("LSApplicationWorkspace");
+	CFStringRef name;
+	BOOL opened = NO;
+
+	if (fd >= 0) {
+		close(fd);
+	}
+	while (n > 0 && (bundle[n - 1] == '\n' || bundle[n - 1] == ' ')) {
+		n--;
+	}
+	if (n <= 0 || workspace == Nil) {
+		say("hakios: open: nothing to open (%s: %s)\n", OPEN_REQUEST, workspace == Nil ? "no LSApplicationWorkspace" : "empty");
+		return;
+	}
+	bundle[n] = 0;
+	name = CFStringCreateWithCString(NULL, bundle, kCFStringEncodingUTF8);
+	id w = ((id (*)(Class, SEL))objc_msgSend)(workspace, sel_registerName("defaultWorkspace"));
+	if (w != nil && name != NULL) {
+		opened = ((BOOL (*)(id, SEL, id))objc_msgSend)(w, sel_registerName("openApplicationWithBundleID:"), (id)name);
+	}
+	say("hakios: open: %s %s\n", bundle, opened ? "opened" : "NOT opened");
+	if (name != NULL) {
+		CFRelease(name);
+	}
+}
+
 /* ---- methods of SpringBoard's classes, replaced --------------------------------------------------- */
 
 extern const void *_dyld_get_shared_cache_range(size_t *length);
@@ -1982,6 +2022,9 @@ hakios_springboard_init(void)
 	});
 	notify_register_dispatch("com.hakios.switcher", &token, dispatch_get_main_queue(), ^(__unused int t) {
 		switcher();
+	});
+	notify_register_dispatch("com.hakios.open", &token, dispatch_get_main_queue(), ^(__unused int t) {
+		open_requested();
 	});
 	/*
 	 * Belt-and-suspenders unlock. The user can always swipe up to open the home screen -- that
