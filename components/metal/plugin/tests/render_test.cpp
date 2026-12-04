@@ -6452,6 +6452,23 @@ TEST(a_pass_heavy_in_sysmem_for_few_draws_is_tried_in_tiles_and_kept_there_if_ch
     CHECK_EQ(tiles, 1u);       // sysmem by the draws, tiles again once in kLikeRetry
 }
 
+// ...and an odd time in tiles, far above its like's in sysmem, keeps it out of tiles only until a time of the floor comes
+// back: one under half the average takes its place (the wallpaper's pass, 173 ms its one time in tiles against 10.5 in
+// sysmem)
+TEST(an_odd_dear_time_in_tiles_is_forgotten_at_the_next_cheap_one) {
+    Rig r;
+    const uint64_t key = 0x3001;
+    for (int i = 0; i < 4; i++) r.queue->tuned(key, false, 10500);
+    r.queue->tuned(key, true, 173000);
+    uint32_t tiles = 0;
+    for (uint32_t i = 0; i < CommandQueue::kLikeRetry; i++) tiles += r.queue->likeVerdict(key) > 0;
+    CHECK_EQ(tiles, 1u);       // sysmem, tiles again once in kLikeRetry
+    r.queue->tuned(key, true, 3000);
+    tiles = 0;
+    for (uint32_t i = 0; i < CommandQueue::kLikeRetry; i++) tiles += r.queue->likeVerdict(key) > 0;
+    CHECK_EQ(tiles, CommandQueue::kLikeRetry - 1);   // tiles from the one cheap time on
+}
+
 TEST(the_queue_picks_gmem_or_sysmem_by_what_each_cost_a_target) {
     Rig r;
     CHECK(!r.queue->preferGmem(1));   // nothing known: sysmem tried

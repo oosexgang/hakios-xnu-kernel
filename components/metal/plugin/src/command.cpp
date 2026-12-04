@@ -474,7 +474,11 @@ void CommandQueue::tuned(uint64_t key, bool gmem, double us) {
     std::lock_guard<std::mutex> g(lock_);
     Tune& t = tune_[key];
     double& avg = t.us[gmem ? 1 : 0];
-    avg = t.runs[gmem ? 1 : 0]++ == 0 ? us : 0.75 * avg + 0.25 * us;
+    // (a time under half the average takes its place: what a pass costs has a floor and its odd times lie above it --
+    // the wallpaper's 11 draws into 832x1856 took 173 ms their one time in tiles, against 10.5 in sysmem, and a quarter's
+    // weight on the next times would have kept them in sysmem for good, every app opened, logs/153645-run.log)
+    const bool first = t.runs[gmem ? 1 : 0]++ == 0;
+    avg = first || us < 0.5 * avg ? us : 0.75 * avg + 0.25 * us;
 }
 
 void CommandBuffer::stampStart(PassKind kind, uint32_t width, uint32_t height) {
