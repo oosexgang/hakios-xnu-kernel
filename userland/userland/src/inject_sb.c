@@ -1557,6 +1557,21 @@ set_cell_visibility(id self, SEL selector, long cells, id visible, id prefetched
 
 	if (location != nil && CFGetTypeID((CFTypeRef)location) == CFStringGetTypeID() &&
 	    CFEqual((CFStringRef)location, CFSTR("SBIconLocationRoot"))) {
+		static unsigned told;
+		static int log_cells = -1;
+
+		/* (what the home screen's pages are asked, the first 32 times: the cell visibility -- 0 none culled, as
+		 * -_iconVisibilityAssertions makes it, or 1 by the index sets -- and how many cells each set has; an
+		 * application opened and closed makes and drops icon views here, sb_cells=1 says it) */
+		if (log_cells < 0) {
+			log_cells = boot_arg_is_set("sb_cells=1");
+		}
+		if (told < 32 && log_cells) {
+			told++;
+			say("hakios: sb_cells: list %p cells %ld, visible %lu, prefetched %lu\n", (void *)self, cells,
+			    visible ? ((unsigned long (*)(id, SEL))objc_msgSend)(visible, sel_registerName("count")) : 0ul,
+			    prefetched ? ((unsigned long (*)(id, SEL))objc_msgSend)(prefetched, sel_registerName("count")) : 0ul);
+		}
 		prefetched = every_cell;
 	}
 	original_set_cell_visibility(self, selector, cells, visible, prefetched);
