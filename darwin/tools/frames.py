@@ -14,6 +14,8 @@ home screen's pages, Settings' list). For each phase, over the AFTER_S seconds a
   app                with LAYERS=NAME in the image (tl: o, inject_sb.c): that application's main-loop turns of 4 ms or
                      more over the phase, those over 16 ms (a frame at 60 Hz) and the longest -- a gap with no GPU work
                      in it and a long turn here is the application's own main thread
+  SpringBoard        with libhakios-sb (tl: a): SpringBoard's main-loop turns over 16 ms in the phase and the longest --
+                     an application opened or closed is SpringBoard's turn first, the window server's frames after it
   battery            with battery=1 (tl: b): the charge shown, the current into the battery, whether on a charger
   heat               with the kernel's thermal lines (tl: h, thermal=1, the default): the hottest sensor, and the
                      least each group of cores was allowed by the SoC's own limits hardware (below what was asked
@@ -48,7 +50,7 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     after = float(sys.argv[2]) * 1e6 if len(sys.argv) > 2 else 0.7e6
-    panel, touches, buffers, swaps, heat, battery, turns = set(), set(), set(), set(), set(), set(), set()
+    panel, touches, buffers, swaps, heat, battery, turns, sb = set(), set(), set(), set(), set(), set(), set(), set()
     for line in lines_of(sys.argv[1]):
         i = line.find('tl: ')
         if i < 0:
@@ -69,6 +71,10 @@ def main():
         m = re.match(r'o (\d+) (\d+) (\d+) (\d+)', t)
         if m:
             turns.add(tuple(int(x) for x in m.groups()))
+            continue
+        m = re.match(r'a (\d+) (\d+) (\d+)$', t)
+        if m:
+            sb.add(tuple(int(x) for x in m.groups()))
             continue
         m = re.match(r's \d+ at (\d+)', t)
         if m:
@@ -116,6 +122,10 @@ def main():
         if long:
             print(f"  {'':27s} app: {len(long)} main-loop turns of 4 ms or more, {sum(1 for x in long if x > 16000)} over 16 ms, "
                   f"the longest {max(long) / 1e3:.0f} ms")
+        sbl = [a[2] - a[0] for a in sb if any(g <= a[0] <= g + after for g in ph) and a[2] - a[0] > 16000]
+        if sbl:
+            print(f"  {'':27s} SpringBoard: {len(sbl)} main-loop turns over 16 ms, {sum(1 for x in sbl if x > 100000)} over 100, "
+                  f"the longest {max(sbl) / 1e3:.0f} ms")
         hot = [h for h in heat if ph[0] - 1e6 <= h[0] <= ph[-1] + after + 1e6]
         if hot:
             least = asked = None
