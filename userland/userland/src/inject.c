@@ -2807,6 +2807,14 @@ ws_sampler(void *unused)
 					ws_threads[slot].changed = ticks;
 				}
 				active = ws_threads[slot].changed != 0 && ticks - ws_threads[slot].changed <= 25;
+				/* (and the main thread in a long turn though it is not on a core: waiting for a reply is where a turn
+				 * that does not end stands, and a thread that waits uses no time -- it was never looked at) */
+				if (!active && threads[t] == ws_main && ws_turn_on && ws_turn_woke != 0) {
+					static mach_timebase_info_data_t wtb;
+
+					if (wtb.denom == 0) mach_timebase_info(&wtb);
+					active = (mach_absolute_time() - ws_turn_woke) * wtb.numer / wtb.denom > ws_turn_ms * 1000000ull;
+				}
 				if (!active || thread_suspend(threads[t]) != KERN_SUCCESS) {
 					mach_port_deallocate(mach_task_self(), threads[t]);
 					continue;
@@ -2948,6 +2956,11 @@ ws_sampler(void *unused)
 		mach_port_deallocate(mach_task_self(), self);
 		if (ws_turn_samples != 0 && ws_turn_of != ws_turns + 1) {
 			ws_turn_say(cache, cache_length);   /* (the long turn is over) */
+		} else if (ws_turn_samples >= 500) {
+			/* (a turn that goes on: what it has been doing said every 500 samples, a second or so, and counted again --
+			 * a turn that never ends was never said. The main thread is running again here, as for the end's) */
+			say("hakios: sbturn: (still in the same turn)\n");
+			ws_turn_say(cache, cache_length);
 		}
 		if (ticks % 2500 != 0) {
 			continue;
@@ -3079,13 +3092,25 @@ hakios_init(void)
 		return;
 	}
 	slide = (uintptr_t)cache - CACHE_BASE;
-	if (strcmp(name, "SpringBoard") == 0) {
+	char ws_arguments[1024] = "";
+	size_t ws_size = sizeof(ws_arguments) - 1;
+	/* boot-arg waitstack_app=NAME: the same for the program of that name, an application (its image made with
+	 * INJECT_MORE="/hakios/lib/libhakios.dylib NAME"): Settings stopped answering after it opened, its main thread
+	 * in one turn of its run loop that did not end */
+	bool ws_app = false;
+	if (sysctlbyname("kern.bootargs", ws_arguments, &ws_size, NULL, 0) == 0 && strstr(ws_arguments, "waitstack_app=") != NULL) {
+		const char *want = strstr(ws_arguments, "waitstack_app=") + strlen("waitstack_app=");
+		size_t want_length = strcspn(want, " ");
+
+		ws_app = strlen(name) == want_length && strncmp(name, want, want_length) == 0;
+	}
+	if (strcmp(name, "SpringBoard") == 0 || ws_app) {
 		char arguments[1024] = "";
 		size_t size = sizeof(arguments) - 1;
 
 		/* boot-arg waitstack=sb: the sampler in SpringBoard instead (its image made with WAITSTACK_SB=1, root26-darwin.sh),
 		 * and its main thread's long run loop turns profiled (ws_turn_say) */
-		if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0 && strstr(arguments, "waitstack=sb") != NULL) {
+		if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0 && (strstr(arguments, "waitstack=sb") != NULL || ws_app)) {
 			const pthread_t me = pthread_self();   /* (the constructor runs on the main thread) */
 
 			ws_main_hi = (uintptr_t)pthread_get_stackaddr_np(me);
