@@ -4,6 +4,7 @@
 # bundle identifier and closed with the home gesture five times over. SpringBoard's main-loop turns (tl: a) and the
 # application's (tl: o) say which of the opening's and closing's long turns are made once -- code paged in, views made
 # the first time -- and which come back at each: those are what a user feels.
+# (then cpu_test: the core's own speed, to set the turns against; darwin/userland/cpu_test.c)
 # (the stages the window server compiled, for the next image, as in rc.jobs.fps: "bench out" after the run)
 /hakios/bin/rwtouch wait 100 swipe 0.5 0.985 0.5 0.3 200 wait 25 tap 0.27 0.582 wait 3
 /hakios/bin/rwtouch open com.apple.Preferences wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3 open com.apple.MobileAddressBook wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3
@@ -11,5 +12,6 @@
 /hakios/bin/rwtouch open com.apple.Preferences wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3 open com.apple.MobileAddressBook wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3
 /hakios/bin/rwtouch open com.apple.Preferences wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3 open com.apple.MobileAddressBook wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3
 /hakios/bin/rwtouch open com.apple.Preferences wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3 open com.apple.MobileAddressBook wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3
+/hakios/bin/cpu_test 4
 /hakios/bin/to_bench /private/var/db/hakios-metal-cache/501 /private/var/db/hakios-metal-cache /private/var/tmp/hakios-metal-cache
 /bin/ps -A
