@@ -206,7 +206,10 @@ public:
                       kGmemVerifyStatics = 1u << 27,
                       // (the static groups' bisect, 01.12: set again before every draw; every other group set again
                       // after one; a new copy of the words at every switch instead of the address the pass had)
-                      kGmemStaticsEveryDraw = 1u << 28, kGmemStaticsAllAfter = 1u << 29, kGmemStaticsNewCopy = 1u << 30 };
+                      kGmemStaticsEveryDraw = 1u << 28, kGmemStaticsAllAfter = 1u << 29, kGmemStaticsNewCopy = 1u << 30,
+                      // (an attachment the pass neither stores nor reads, written all the same, keeps its bin and its
+                      // writes, as before: GmemPlan::dead)
+                      kGmemKeepDead = 1u << 31 };
     void setGmemOff(uint32_t bits) { gmemOff_ = bits; }
     void setStaticsExclude(uint32_t blocks) { staticsExclude_ = blocks; }   // (render::kStatics*: the bisect's)
     // GMEM or sysmem for each pass by CommandQueue::preferGmem (each pass stamped for it) rather than GMEM whenever a
@@ -566,6 +569,10 @@ public:
     static constexpr uint32_t kLikelyTimes = 16;
     uint32_t likelyTouched(uint64_t kind, uint32_t ordinal);
     void noteTouched(uint64_t kind, uint32_t ordinal, uint32_t touched);
+    // ...and the attachments a draw of it has ever read (a framebuffer fetch): ~0u when not seen yet. One never read and
+    // never stored is written for nothing (GmemPlan::dead); once read, it never is again.
+    uint32_t everRead(uint64_t kind, uint32_t ordinal);
+    void noteRead(uint64_t kind, uint32_t ordinal, uint32_t read);
 
 
 private:
@@ -599,7 +606,7 @@ private:
     std::unordered_map<uint64_t, Peak> peakDraws_;        // (under lock_) noteDraws' too: peakDraws'
     // (under lock_) noteTouched's, by kind and ordinal: how many times noted, and for each attachment the count at the
     // last time it was touched (0: never)
-    struct Touched { uint32_t times = 0; uint32_t at[kMaxColorOutputs] = {}; };
+    struct Touched { uint32_t times = 0; uint32_t at[kMaxColorOutputs] = {}; uint32_t everRead = 0; };
     std::unordered_map<uint64_t, Touched> touched_;
     std::condition_variable changed_;
     std::deque<std::shared_ptr<CommandBuffer>> inFlight_;
