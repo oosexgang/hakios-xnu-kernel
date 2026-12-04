@@ -2649,7 +2649,10 @@ static volatile uint32_t ws_turns;              /* turns ended */
 static struct {
 	uintptr_t pc;
 	uint32_t count, depth;
-} ws_turn_pc[WS_TURN_SLOTS], ws_turn_leaf[WS_TURN_SLOTS];
+} ws_turn_pc[WS_TURN_SLOTS], ws_turn_leaf[WS_TURN_SLOTS], ws_turn_other[WS_TURN_SLOTS];
+/* (the other threads busy while a long turn lasts, their six innermost frames: a main thread that waits -- for an
+ * image RenderBox renders, a reply -- waits on one of these; "hakios: sbturn others:") */
+static uint32_t ws_turn_other_samples;
 static uint32_t ws_turn_samples, ws_turn_of;    /* samples of the turn being profiled; ws_turns + 1 at its start */
 static uint64_t ws_turn_from;
 /* the main thread's processor time (us) and the time (mach) at the turn's first and last samples: busy, or waiting
@@ -2676,9 +2679,8 @@ ws_turn_observer(__unused CFRunLoopObserverRef observer, CFRunLoopActivity activ
 }
 
 static void
-ws_turn_count(uintptr_t pc, uint32_t depth, bool leaf)
+ws_turn_count_in(__typeof__(ws_turn_pc[0]) *table, uintptr_t pc, uint32_t depth)
 {
-	__typeof__(ws_turn_pc[0]) *table = leaf ? ws_turn_leaf : ws_turn_pc;
 	unsigned i = (unsigned)((pc >> 2) * 2654435761u % WS_TURN_SLOTS);
 
 	for (unsigned k = 0; k < WS_TURN_SLOTS; k++, i = (i + 1) % WS_TURN_SLOTS) {
@@ -2689,6 +2691,12 @@ ws_turn_count(uintptr_t pc, uint32_t depth, bool leaf)
 			return;
 		}
 	}
+}
+
+static void
+ws_turn_count(uintptr_t pc, uint32_t depth, bool leaf)
+{
+	ws_turn_count_in(leaf ? ws_turn_leaf : ws_turn_pc, pc, depth);
 }
 
 /*
@@ -2735,18 +2743,25 @@ ws_turn_say(uintptr_t cache, size_t cache_length)
 	}
 	snprintf(line + used, sizeof(line) - used, "\n");
 	write(say_out(), line, strlen(line));
-	/* below it: the addresses seen most often, then the innermost frames */
-	for (int leaf = 0; leaf < 2; leaf++) {
-		__typeof__(ws_turn_pc[0]) *table = leaf ? ws_turn_leaf : ws_turn_pc;
+	/* below it: the addresses seen most often, then the innermost frames, then the other threads' (DEPTH counted from
+	 * the innermost there, of ws_turn_other_samples) */
+	for (int leaf = 0; leaf < 3; leaf++) {
+		__typeof__(ws_turn_pc[0]) *table = leaf == 2 ? ws_turn_other : leaf ? ws_turn_leaf : ws_turn_pc;
+		const uint32_t of = leaf == 2 ? ws_turn_other_samples : ws_turn_samples;
 
-		used = (size_t)snprintf(line, sizeof(line), "hakios: sbturn %s:", leaf ? "innermost" : "below");
+		if (leaf == 2 && of == 0) break;
+		if (leaf == 2) {
+			used = (size_t)snprintf(line, sizeof(line), "hakios: sbturn others (%u samples):", of);
+		} else {
+			used = (size_t)snprintf(line, sizeof(line), "hakios: sbturn %s:", leaf ? "innermost" : "below");
+		}
 		for (said = 0; said < 24; said++) {
 			unsigned best = WS_TURN_SLOTS;
 
 			for (unsigned i = 0; i < WS_TURN_SLOTS; i++) {
 				if (table[i].count != 0 && (best == WS_TURN_SLOTS || table[i].count > table[best].count)) best = i;
 			}
-			if (best == WS_TURN_SLOTS || table[best].count * 20 < ws_turn_samples || used > sizeof(line) - 48) break;
+			if (best == WS_TURN_SLOTS || table[best].count * 20 < of || used > sizeof(line) - 48) break;
 			used = ws_clamp(used + (size_t)snprintf(line + used, sizeof(line) - used, " %u:", table[best].depth),
 			    sizeof(line));
 			ws_frame(line + used, sizeof(line) - used, table[best].pc, cache, cache_length);
@@ -2774,7 +2789,9 @@ ws_turn_say(uintptr_t cache, size_t cache_length)
 	ws_full_count = 0;
 	memset(ws_turn_pc, 0, sizeof(ws_turn_pc));
 	memset(ws_turn_leaf, 0, sizeof(ws_turn_leaf));
+	memset(ws_turn_other, 0, sizeof(ws_turn_other));
 	ws_turn_samples = 0;
+	ws_turn_other_samples = 0;
 }
 
 static void *
@@ -2911,6 +2928,17 @@ ws_sampler(void *unused)
 								memcpy(ws_full[ws_full_count], all, n * sizeof(all[0]));
 								ws_full_n[ws_full_count++] = (uint8_t)n;
 							}
+						}
+					}
+					/* (another thread, busy while the main thread's long turn lasts: its innermost frames) */
+					if (threads[t] != ws_main && ws_turn_on && ws_turn_woke != 0 && ws_turn_of == ws_turns + 1 &&
+					    ws_turn_samples != 0) {
+						ws_turn_other_samples++;
+						for (unsigned i = 0; i < n && i < 6; i++) {
+							bool again = false;
+
+							for (unsigned j = 0; j < i && !again; j++) again = all[j] == all[i];
+							if (!again) ws_turn_count_in(ws_turn_other, all[i], i);
 						}
 					}
 					ext.pth_name[0] = 0;
