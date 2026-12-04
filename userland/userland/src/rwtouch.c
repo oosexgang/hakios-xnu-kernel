@@ -21,6 +21,8 @@
  *   button NAME [MS]             press a button: home, lock, volup, voldown
  *   read                         print the samples that arrive, forever (to watch the queue)
  *   notify NAME                  post a Darwin notification (com.hakios.unlock: see inject_sb.c)
+ *   open BUNDLE                  open the application with that bundle identifier (com.apple.Preferences), whatever
+ *                                page its icon is on and wherever (SpringBoard's inject_sb.c: com.hakios.open)
  *   clock                        how long short sleeps really take (a check of the kernel's timers)
  * Positions are fractions of the screen: 0 0 is the top left corner, 1 1 the bottom right.
  * Example, "swipe up from the bottom edge two minutes after boot":
@@ -30,7 +32,9 @@
 #include <mach/mach_time.h>
 #include <notify.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include <sys/qos.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -248,6 +252,17 @@ main(int argc, char **argv)
 			drag(atof(argv[i + 1]), atof(argv[i + 2]), atof(argv[i + 3]), atof(argv[i + 4]), atoi(argv[i + 5]),
 			    atoi(argv[i + 6]), grab);
 			i += grab ? 7 : 6;
+		} else if (strcmp(step, "open") == 0 && left >= 1) {
+			int fd = open("/private/var/tmp/hakios-open", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+			bool written = fd >= 0 && write(fd, argv[i + 1], strlen(argv[i + 1])) == (ssize_t)strlen(argv[i + 1]);
+
+			if (fd >= 0) {
+				fchmod(fd, 0644);
+				close(fd);
+			}
+			printf("rwtouch: open %s: %s\n", argv[i + 1],
+			    written && notify_post("com.hakios.open") == NOTIFY_STATUS_OK ? "asked of SpringBoard" : "FAILED");
+			i += 1;
 		} else if (strcmp(step, "notify") == 0 && left >= 1) {
 			uint32_t status = notify_post(argv[i + 1]);
 
