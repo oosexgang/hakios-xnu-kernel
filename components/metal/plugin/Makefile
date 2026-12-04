@@ -109,7 +109,11 @@ IOS_LIBS     += $(HAKIOS_METAL_IOS_MESA_LIBS)
 # the compiled-stage cache's key (src/compiler.cpp: kCacheBuild): what the compiler is made of -- its source, the
 # driver's headers and the Mesa archives linked in -- and not when it was built, so that a cache kept on the phone
 # across boots (var_store) outlives a rebuild of the plug-in that changed nothing of the compiler
-IOS_CACHE_BUILD := $(shell cat src/compiler.cpp include/hakios-metal/*.hpp $(wildcard $(filter %.a,$(HAKIOS_METAL_IOS_MESA_LIBS))) 2>/dev/null \
+# (not the headers the compiler does not use: command.hpp, gpu.hpp, pm4.hpp, fake_gpu.hpp and metallib.hpp are the
+# command buffers', the device's and the library reader's, and an edit of a pass's bookkeeping in command.hpp emptied
+# the window server's cache as a compiler change would: 361 stages compiled again on the next boot)
+IOS_CACHE_HEADERS := $(filter-out %/command.hpp %/gpu.hpp %/pm4.hpp %/fake_gpu.hpp %/metallib.hpp,$(wildcard include/hakios-metal/*.hpp))
+IOS_CACHE_BUILD := $(shell cat src/compiler.cpp $(IOS_CACHE_HEADERS) $(wildcard $(filter %.a,$(HAKIOS_METAL_IOS_MESA_LIBS))) 2>/dev/null \
 	| (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-24)
 ifneq ($(strip $(IOS_CACHE_BUILD)),)
 IOS_CXXFLAGS += -DHAKIOS_METAL_CACHE_BUILD='"$(IOS_CACHE_BUILD)"'
