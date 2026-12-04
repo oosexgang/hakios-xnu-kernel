@@ -155,7 +155,7 @@ public:
     // what each costs, beside what it was (a draw pass with its target's size and its draws, a copy, a clear, a
     // dispatch). Read once the buffer has completed. metal_fps names a frame's slowest passes with it.
     enum PassKind : uint32_t { kPassDraw = 0, kPassCopy = 1, kPassClear = 2, kPassDispatch = 3 };
-    struct PassTime { PassKind kind; uint32_t width, height, draws; double us; uint32_t tiles = 0; uint64_t tuneKey = 0; uint8_t attached = 0, touched = 0; std::string sysmemWhy; };   // ATTACHED / TOUCHED: the colour attachments set, and those its draws wrote or read (a GMEM pass's)   // tiles 0: in sysmem; tuneKey: CommandQueue::preferGmem's
+    struct PassTime { PassKind kind; uint32_t width, height, draws; double us; uint32_t tiles = 0; uint64_t tuneKey = 0; uint8_t attached = 0, touched = 0; uint32_t fetches = 0, barriers = 0; std::string sysmemWhy; };   // ATTACHED / TOUCHED: the colour attachments set, and those its draws wrote or read (a GMEM pass's)   // tiles 0: in sysmem; tuneKey: CommandQueue::preferGmem's
     static constexpr uint32_t kMaxProfiled = 64;
     void setProfile(bool on) { profile_ = on; }
     // ...and each draw of a sysmem pass on its own, the first kMaxProfiledDraws: a wait for idle before it and after it,
@@ -366,6 +366,7 @@ private:
         uint32_t ordinal = 0, draws = 0;
         bool promoted = false;      // GMEM by what its like cost (CommandQueue::likeVerdict), its draws under the bar or not
         uint32_t fetches = 0;       // its draws that read their attachments (a framebuffer fetch): gmemWeight
+        uint32_t barriers = 0;      // ...those that had the fetch barrier (render.cpp:1709): in tiles a run's first, in sysmem each
         uint32_t missed = 0;        // attachments a draw needed that the plan had no bin for (GmemPlan::unplanned): it ended here
         uint32_t undefined = 0;     // attachments whose memory was undefined as the pass opened (Buffer::discarded): not loaded
         // A pass in tiles: each draw's state in draw-state groups (render.cpp: appendGrouped) rather than inline -- the
