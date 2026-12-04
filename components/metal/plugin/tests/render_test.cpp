@@ -6275,6 +6275,60 @@ TEST(gmem_is_shared_among_the_attachments_a_passs_like_touched) {
     (void)tiles4;
 }
 
+// ...and none for an attachment written for nothing: stored by nothing (DontCare) and never read by its like
+// (GmemPlan::dead). CoreAnimation's main pass writes its path renderer's colour into an RGBA16Float attachment it then
+// throws away; its bin made the phone's screen 38 bins where the screen alone takes some 20. Its like's first frame
+// shares GMEM among all (no history), the second among the two drawn into, the third among the screen alone -- the
+// second's writes dropped (no register for the slot) and the screen still right in every bin.
+TEST(an_attachment_written_for_nothing_has_no_bin) {
+    Rig r;
+    const Program mrt{kernels::tri_flat_vs_air, kernels::tri_mrt_fs_air, Linkage{}, "tri_mrt"};
+    auto t = target(r, 1125, 2436, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+    auto u = target(r, 1125, 2436, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kRGBA16Float);
+    auto w = target(r, 1125, 2436, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kR32Float);
+    fillCoords(*t);
+    RenderPass a;
+    a.color0 = t.get();
+    a.more[0].texture = u.get();
+    a.more[0].load = LoadAction::kDontCare;
+    a.more[0].store = StoreAction::kDontCare;
+    a.more[1].texture = w.get();
+    a.more[1].load = LoadAction::kDontCare;
+    a.more[1].store = StoreAction::kDontCare;
+    uint32_t tilesBefore = 0;
+    auto frame = [&](uint32_t gmemOff) {
+        auto cb = r.queue->commandBuffer();
+        cb->setGmemMinDraws(1);
+        cb->setGmemOff(gmemOff);
+        for (int i = 0; i < 2; i++) CHECK(cb->draw(mrt, a, wholeDraw(3, 1125, 2436), Bindings{}, Bindings{}));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        const auto s = r.fake->stats();
+        CHECK_EQ(s.faults, 0u);
+        if (s.faults) std::printf("       %s\n", s.lastFault.c_str());
+        const uint32_t tiles = s.tiles - tilesBefore;
+        tilesBefore = s.tiles;
+        return std::make_pair(cb->counts(), tiles);
+    };
+    auto [c1, tiles1] = frame(CommandBuffer::kGmemKeepDead);
+    auto [c2, tiles2] = frame(CommandBuffer::kGmemKeepDead);
+    auto [c3, tiles3] = frame(0);
+    auto [c4, tiles4] = frame(0);
+    CHECK_EQ(tiles1, 102u);
+    CHECK_EQ(tiles2, 78u);
+    CHECK(c3.gmemPasses == 1 && c3.passes == 1 && c4.passes == 1);
+    CHECK(tiles3 < tiles2 && tiles3 * 2 < tiles2 + 8);
+    CHECK_EQ(tiles4, tiles3);
+    CHECK_EQ(coordsWrong(*t), 0u);
+    // (kept as before: the second's bin again)
+    auto [c5, tiles5] = frame(CommandBuffer::kGmemKeepDead);
+    CHECK_EQ(tiles5, 78u);
+    (void)c1;
+    (void)c2;
+    (void)c5;
+}
+
 // ...but not a pass with a depth: the depth lives in the bins alone, and a draw its narrowed plan has no bin for would end
 // the tiles there and lose it -- the pass going on loads the depth from memory that never had it (Settings' icon in
 // iconservicesagent, RenderBox's pass with a cleared depth, drawn without its background, 28.11). Its like drew into the

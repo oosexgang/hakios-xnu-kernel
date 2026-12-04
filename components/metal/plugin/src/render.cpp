@@ -1655,7 +1655,9 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         // In a pass of depth alone it names the depth texture's, as RGBA8 -- 4 bytes a pixel as Depth32Float's plane is,
         // so its rows are the depth's rows -- which RB_MRT_CONTROL 0 never lets it write; memory the pass owns rather
         // than address 0, which nothing maps)
-        const Attachment a = attachmentOf(pass, i);
+        // (a dead one -- Options::deadMrt, its bin none -- as a slot with no attachment: its own format's rows from base 0
+        // ran past the bins into the CCU's colour cache)
+        const Attachment a = ((o.deadMrt >> i) & 1) ? Attachment{} : attachmentOf(pass, i);
         const Texture* named = a.texture != nullptr ? a.texture : firstAttachment(pass) != pass.depth ? firstAttachment(pass) : nullptr;
         if (named == nullptr) {
             const FormatInfo& rgba = *formatInfo(PixelFormat::kRGBA8Unorm);
@@ -1671,7 +1673,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     }
     // each attachment's bin in a pass drawn in tiles
     for (uint32_t i = 0; gmem != nullptr && i < numRt; i++) {
-        if (attachmentOf(pass, i).texture != nullptr) mrts[i].baseGmem = gmem->base[i];
+        if (attachmentOf(pass, i).texture != nullptr && ((o.deadMrt >> i) & 1) == 0) mrts[i].baseGmem = gmem->base[i];
     }
     const a6xx_threadsize fsThreads = fs.k.doubleThreadsize ? THREAD128 : THREAD64;
     const uint32_t* ij = fs.ijRegid;
