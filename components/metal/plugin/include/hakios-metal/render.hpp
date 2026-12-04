@@ -460,6 +460,7 @@ struct Options {
                                  // GRAS_LRZ_PS_INPUT_CNTL, GRAS_SAMPLE_CNTL, VPC_VAR_DISABLE[0..3], VPC_CNTL_0
     bool fsOutputs = true;       // SP_FS_OUTPUT_CNTL0/1, SP_FS_OUTPUT_REG[0], SP/RB_RENDER_COMPONENTS, RB_FS_OUTPUT_CNTL0/1
     uint8_t staticsExcludeLo = 0, staticsExcludeHi = 0;   // (kStatics*, low and high byte: blocks kept out of a static group, the bisect's)
+    uint8_t deadMrt = 0;         // colour attachments a draw's outputs are not written to (GmemPlan::dead: no register, RB_MRT_CONTROL 0)
     bool rast = true;            // GRAS_CL_CNTL, GRAS_SU_CNTL, GRAS_SU_POINT_MINMAX/SIZE, poly offsets, PC_PRIMITIVE_CNTL_0, polygon modes,
                                  // PC_RASTER_CNTL, VPC_UNKNOWN_9107, RB_UNKNOWN_8A00.., GRAS_SC_CNTL
     bool viewportScissor = true; // GRAS_CL_VPORT[0] (y scale negative), GRAS_SC_VIEWPORT_SCISSOR[0], GRAS_CL_Z_CLAMP[0], guardband, RB_Z_CLAMP, GRAS_SC_SCREEN_SCISSOR[0]
@@ -540,6 +541,13 @@ struct GmemPlan {
     // the attachments given no share (a mask): gmemPlan's LIKELY left them out. A draw that would write or read one
     // cannot be drawn in these tiles (gmemNeeds); its pass ends there, as at any draw a tile cannot replay.
     uint32_t unplanned = 0;
+    // Of those, the ones written for nothing: stored by nothing (DontCare, no resolve) and read by no draw of the pass's
+    // like (a framebuffer fetch: CommandQueue::everRead). CoreAnimation's main pass writes its path renderer's colour
+    // into attachment 1, RGBA16F, which it then throws away; with a bin of its own (8 bytes a pixel of the pass's 16)
+    // the screen was 38 bins, not 20, and a pass of 14 draws took 4.8 ms. A draw's output to one is not written (no
+    // register for the slot, RB_MRT_CONTROL 0: Options::deadMrt), and a draw that reads one ends the tiles before it, as
+    // a draw into an unplanned one does -- its like then never has it dead again.
+    uint32_t dead = 0;
     // the render area, X0 Y0 X1 Y1 inclusive (what the draws can touch), the grid's corner (aligned to the tile
     // alignment) and the bins over it
     uint32_t area[4] = {}, x0 = 0, y0 = 0;
