@@ -7211,7 +7211,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 		char line[160], more[64] = "";
 		id r0 = [c0 resolveTexture];
 		unsigned extra = 0;
-		BOOL fresh = YES;
+		BOOL fresh = YES, say = NO;
 
 		for (NSUInteger i = 1; i < 8; i++) extra += [[[d colorAttachments] objectAtIndexedSubscript:i] texture] != nil;
 		if (extra) snprintf(more, sizeof(more), " +%u colour", extra);
@@ -7224,9 +7224,11 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 			 (unsigned long)[[d stencilAttachment] loadAction], (unsigned long)[[d stencilAttachment] storeAction], more);
 		pthread_mutex_lock(&lock);
 		for (unsigned i = 0; i < told && i < 16; i++) fresh = fresh && strcmp(seen[i], line) != 0;
-		if (fresh && told < 16) strlcpy(seen[told++], line, sizeof(seen[0]));
+		/* (once 16 were said, none: "told <= 16" after the count had stopped at 16 said every shape not among them at
+		 * every pass -- iconservicesagent's icons, one line 296 times in 80 s, and the loader stopped under the log) */
+		if (fresh && told < 16) strlcpy(seen[told++], line, sizeof(seen[0])), say = YES;
 		pthread_mutex_unlock(&lock);
-		if (fresh && told <= 16) hm_print("fps: ... a pass: %s\n", line);
+		if (say) hm_print("fps: ... a pass: %s\n", line);
 	}
 	*texture = t0;
 	return YES;
