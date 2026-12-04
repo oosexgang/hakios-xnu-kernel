@@ -33,6 +33,7 @@
 #include <limits.h>
 #include <math.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <notify.h>
@@ -60,6 +61,30 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 
 static uintptr_t slide;
 
+/*
+ * Where the lines go: stderr, which a launchd job has as the console; in an application it is /dev/null
+ * (waitstack_app=Preferences said nothing at all), and there the console itself, as the Metal plug-in does
+ */
+static int
+say_out(void)
+{
+	static int fd = -1;
+
+	if (fd < 0) {
+		struct stat err, null;
+
+		fd = 2;
+		if (fstat(2, &err) == 0 && stat("/dev/null", &null) == 0 && S_ISCHR(err.st_mode) && err.st_rdev == null.st_rdev) {
+			int console = open("/dev/console", O_WRONLY | O_NOCTTY);
+
+			if (console >= 0) {
+				fd = console;
+			}
+		}
+	}
+	return fd;
+}
+
 static void
 say(const char *format, ...)
 {
@@ -73,7 +98,7 @@ say(const char *format, ...)
 	if (n > (int)sizeof(line) - 1) {
 		n = sizeof(line) - 1;
 	}
-	write(2, line, (size_t)n);
+	write(say_out(), line, (size_t)n);
 }
 
 /* Replace one entry of a virtual table (unslid address `slot`) that must now hold `expected`. */
@@ -2697,7 +2722,7 @@ ws_turn_say(uintptr_t cache, size_t cache_length)
 			if (ws_turn_pc[i].count == 0 || ws_turn_pc[i].depth != d || ws_turn_pc[i].count * 2 < ws_turn_samples) continue;
 			if (used > sizeof(line) - 48) {
 				snprintf(line + used, sizeof(line) - used, "\n");
-				write(2, line, strlen(line));
+				write(say_out(), line, strlen(line));
 				used = (size_t)snprintf(line, sizeof(line), "hakios: sbturn path:");
 			}
 			used = ws_clamp(used + (size_t)snprintf(line + used, sizeof(line) - used, " %u:", d), sizeof(line));
@@ -2709,7 +2734,7 @@ ws_turn_say(uintptr_t cache, size_t cache_length)
 		}
 	}
 	snprintf(line + used, sizeof(line) - used, "\n");
-	write(2, line, strlen(line));
+	write(say_out(), line, strlen(line));
 	/* below it: the addresses seen most often, then the innermost frames */
 	for (int leaf = 0; leaf < 2; leaf++) {
 		__typeof__(ws_turn_pc[0]) *table = leaf ? ws_turn_leaf : ws_turn_pc;
@@ -2731,7 +2756,7 @@ ws_turn_say(uintptr_t cache, size_t cache_length)
 			table[best].count = 0;
 		}
 		snprintf(line + used, sizeof(line) - used, "\n");
-		write(2, line, strlen(line));
+		write(say_out(), line, strlen(line));
 	}
 	/* (waitstack=sbfull: each sample's stack, in parts of 60 frames: the console cuts a line at 1022 characters) */
 	ws_full_turn++;
@@ -2743,7 +2768,7 @@ ws_turn_say(uintptr_t cache, size_t cache_length)
 				used += strlen(line + used);
 			}
 			snprintf(line + used, sizeof(line) - used, "\n");
-			write(2, line, strlen(line));
+			write(say_out(), line, strlen(line));
 		}
 	}
 	ws_full_count = 0;
@@ -2990,7 +3015,7 @@ ws_sampler(void *unused)
 				used += strlen(line + used);
 			}
 			snprintf(line + used, sizeof(line) - used, "\n");
-			write(2, line, strlen(line));
+			write(say_out(), line, strlen(line));
 			ws_seen[best].count = 0;
 		}
 		memset(ws_seen, 0, sizeof(ws_seen));
