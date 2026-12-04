@@ -9,10 +9,15 @@
  * mach_absolute_time (which traps to the kernel here: the counter Apple's cores have is not on a Cortex-A78) and of
  * reading CNTVCT_EL0 directly, the latency of a load at each working-set size (a pointer chase, random order: L1 64 KB,
  * L2 512 KB, L3 2 MB on the SM7325, then DRAM), copy bandwidth, a cached objc_msgSend, and malloc/free of 64 bytes.
+ * Then what memory costs the kernel: a page of fresh anonymous memory touched the first time (the fault, the zeroed
+ * page, its mapping), the same pages touched again, and a 1 MB malloc written and freed (the large allocator's own
+ * map and unmap) -- a compiler or a SpringBoard turn that builds much new is that, many times over.
  * A Cortex-A78 at 2.4 GHz: L1 ~1.7 ns, L2 ~5, L3 ~15, DRAM ~110; objc_msgSend ~2-3 ns; memcpy ~10 GB/s and more.
+ * A first touch of a 16 KB page: 1.1 us on an M-series Mac, a 1 MB malloc written and freed 19 us there.
  * (EXTRA_BIN=$OBJ/cpu_test root26-darwin.sh, and a line of the job list)
  */
 #include <mach/mach_time.h>
+#include <sys/mman.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdint.h>
@@ -149,6 +154,43 @@ malloc_ns(void)
 	return ns_since(t0) / n;
 }
 
+/* PAGES fresh anonymous pages of 16 KB touched once each (a fault each: the page zeroed and mapped), the time a page;
+ * AGAIN the same touched once more (mapped now: a store each) */
+static double
+fault_us(unsigned pages, double *again)
+{
+	const size_t page = 16384, size = (size_t)pages * page;
+	volatile char *m = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	uint64_t t0;
+
+	if (m == MAP_FAILED) return -1;
+	t0 = mach_absolute_time();
+	for (size_t i = 0; i < size; i += page) m[i] = 1;
+	const double us = ns_since(t0) / 1e3 / pages;
+	t0 = mach_absolute_time();
+	for (size_t i = 0; i < size; i += page) m[i] = 2;
+	*again = ns_since(t0) / pages;
+	munmap((void *)m, size);
+	return us;
+}
+
+/* a 1 MB malloc written whole and freed, ROUNDS times: the time of one */
+static double
+big_malloc_us(int rounds)
+{
+	uint64_t t0 = mach_absolute_time();
+
+	for (int i = 0; i < rounds; i++) {
+		char *p = malloc(1 << 20);
+
+		if (p == NULL) return -1;
+		memset(p, i, 1 << 20);
+		__asm__ volatile("" :: "r"(p) : "memory");
+		free(p);
+	}
+	return ns_since(t0) / 1e3 / rounds;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -167,6 +209,10 @@ main(int argc, char **argv)
 		snprintf(line + used, sizeof(line) - (size_t)used, " ns; copy %.1f GB/s; objc_msgSend %.1f ns; malloc+free %.1f ns",
 		    copy_gbs(), msgsend_ns(), malloc_ns());
 		printf("%s\n", line);
+		double again;
+		const double fault = fault_us(4096, &again);
+		printf("cpu_test %d: a fresh 16 KB page touched %.2f us (64 MB of them), touched again %.0f ns; a 1 MB malloc written "
+		    "and freed %.0f us\n", r, fault, again, big_malloc_us(64));
 		fflush(stdout);
 	}
 	return 0;
