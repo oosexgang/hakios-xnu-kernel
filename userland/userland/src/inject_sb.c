@@ -166,14 +166,36 @@ open_requested(void)
 	}
 	bundle[n] = 0;
 	name = CFStringCreateWithCString(NULL, bundle, kCFStringEncodingUTF8);
+	if (name == NULL) {
+		return;
+	}
+	/* (LSApplicationWorkspace's answer inside SpringBoard was NO and nothing opened: SpringBoard's own way first,
+	 * -[UIApplication launchApplicationWithIdentifier:suspended:], which SpringBoard implements; then FrontBoard's
+	 * service, which SpringBoard serves) */
+	const char *how = "nothing";
+	id app = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("UIApplication"), sel_registerName("sharedApplication"));
+	SEL launch = sel_registerName("launchApplicationWithIdentifier:suspended:");
+	if (app != nil && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(app, sel_registerName("respondsToSelector:"), launch)) {
+		opened = ((BOOL (*)(id, SEL, id, BOOL))objc_msgSend)(app, launch, (id)name, NO);
+		how = "launchApplicationWithIdentifier:suspended:";
+	}
+	Class fbs = objc_getClass("FBSSystemService");
+	if (!opened && fbs != Nil) {
+		id service = ((id (*)(Class, SEL))objc_msgSend)(fbs, sel_registerName("sharedService"));
+		SEL open = sel_registerName("openApplication:options:withResult:");
+		if (service != nil && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(service, sel_registerName("respondsToSelector:"), open)) {
+			((void (*)(id, SEL, id, id, id))objc_msgSend)(service, open, (id)name, nil, nil);
+			opened = YES;           /* (asked: its answer comes later, to no one) */
+			how = "FBSSystemService";
+		}
+	}
 	id w = ((id (*)(Class, SEL))objc_msgSend)(workspace, sel_registerName("defaultWorkspace"));
-	if (w != nil && name != NULL) {
+	if (!opened && w != nil) {
 		opened = ((BOOL (*)(id, SEL, id))objc_msgSend)(w, sel_registerName("openApplicationWithBundleID:"), (id)name);
+		how = "LSApplicationWorkspace";
 	}
-	say("hakios: open: %s %s\n", bundle, opened ? "opened" : "NOT opened");
-	if (name != NULL) {
-		CFRelease(name);
-	}
+	say("hakios: open: %s %s (%s)\n", bundle, opened ? "opened" : "NOT opened", how);
+	CFRelease(name);
 }
 
 /* ---- methods of SpringBoard's classes, replaced --------------------------------------------------- */
