@@ -78,9 +78,13 @@ say(const char *format, ...)
  * microseconds of mach_absolute_time, as the other "tl:" lines (tools/latency.py, tools/frames.py):
  *   tl: a WOKE COMMIT DONE
  * (a commit with nothing in it takes some microseconds; one that sends changes, a good deal more)
+ * In another program (LAYERS=NAME, root26-darwin.sh) the same, as "tl: o PID WOKE COMMIT DONE", for the turns that
+ * took 4 ms or more or whose commit took 1 ms or more: where an application's own main thread held its frames back
+ * (Settings' list stopped for 100 to 230 ms after a fling, the window server given nothing to draw)
  */
 #define CA_COMMIT_ORDER 2000000
 static uint64_t main_woke, commit_began;
+static bool main_other;
 static mach_timebase_info_data_t timebase;
 
 static uint64_t
@@ -97,7 +101,13 @@ main_loop_turn(__unused CFRunLoopObserverRef observer, CFRunLoopActivity activit
 	} else if (activity == kCFRunLoopBeforeWaiting && info == NULL) {
 		commit_began = now_us();
 	} else if (activity == kCFRunLoopBeforeWaiting && main_woke != 0) {
-		say("tl: a %llu %llu %llu\n", main_woke, commit_began, now_us());
+		uint64_t done = now_us();
+
+		if (!main_other) {
+			say("tl: a %llu %llu %llu\n", main_woke, commit_began, done);
+		} else if (done - main_woke >= 4000 || (commit_began >= main_woke && done - commit_began >= 1000)) {
+			say("tl: o %d %llu %llu %llu\n", getpid(), main_woke, commit_began, done);
+		}
 		main_woke = 0;
 	}
 }
@@ -1828,6 +1838,8 @@ hakios_springboard_init(void)
 		notify_register_dispatch("com.hakios.layers", &token, dispatch_get_main_queue(), ^(__unused int t) {
 			layers();
 		});
+		main_other = true;
+		watch_main_loop();
 		return;
 	}
 	/*
