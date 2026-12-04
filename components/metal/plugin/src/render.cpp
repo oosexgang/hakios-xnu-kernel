@@ -4002,6 +4002,8 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             if (program.fs.k.textures[i].fbTarget != 0) open_->read |= 1u << (program.fs.k.textures[i].fbTarget - 1u);
         }
     }
+    // (a barrier as render::encodeInPass puts it: in tiles before the first fetch of a run of them, in sysmem before each)
+    open_->barriers += program.fs.fbRead != 0 && (!open_->gmem || !afterFetch) ? 1 : 0;
     open_->lastFetched = program.fs.fbRead != 0;
     open_->fetches += program.fs.fbRead != 0 ? 1 : 0;
     open_->draws++;
@@ -4239,6 +4241,10 @@ void CommandBuffer::closePass() {
         return;
     }
     const uint32_t weight = gmemWeight(open_->draws, open_->fetches);
+    if ((profile_ || tuning_) && !profiled_.empty()) {
+        profiled_.back().fetches = open_->fetches;
+        profiled_.back().barriers = open_->barriers;
+    }
     if (open_->kind != 0) queue_.noteDraws(open_->kind, open_->ordinal, weight);
     // what it touched, for its like's GMEM next time (gmemPlan's LIKELY): known of a pass drawn for tiles, either way
     if (open_->kind != 0 && open_->gmem) queue_.noteTouched(open_->kind, open_->ordinal, open_->written | open_->read | open_->clears | open_->missed);

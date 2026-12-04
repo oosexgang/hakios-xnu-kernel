@@ -7647,10 +7647,12 @@ hm_fps_note(BOOL present, double gpu, double latency, hakios_metal_cb *cb)
 					hm_print("passes: %d passes, %.2f ms on the GPU\n", n, total / 1e3);
 					for (int i = 0; i < n; i++) {
 						hakios_metal_cb_pass_time(cb, (unsigned)i, &kind, &width, &height, &draws, &us);
-						unsigned attached = 0, touched = 0;
+						unsigned attached = 0, touched = 0, fetches = 0, barriers = 0;
 						hakios_metal_cb_pass_attachments(cb, (unsigned)i, &attached, &touched);
-						hm_print("passes:   %2d kind %u %ux%u draws %u tiles %d attached %#x touched %#x %.3f ms\n", i, kind, width, height,
-							 draws, hakios_metal_cb_pass_tiles(cb, (unsigned)i), attached, touched, us / 1e3);
+						hakios_metal_cb_pass_fetches(cb, (unsigned)i, &fetches, &barriers);
+						hm_print("passes:   %2d kind %u %ux%u draws %u (%u fetching, %u barriers) tiles %d attached %#x touched %#x %.3f ms\n", i,
+							 kind, width, height, draws, fetches, barriers, hakios_metal_cb_pass_tiles(cb, (unsigned)i), attached, touched,
+							 us / 1e3);
 					}
 				}
 			}

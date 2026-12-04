@@ -1157,6 +1157,15 @@ int hakios_metal_cb_pass_attachments(hakios_metal_cb* cb, unsigned i, unsigned* 
     return 0;
 }
 
+int hakios_metal_cb_pass_fetches(hakios_metal_cb* cb, unsigned i, unsigned* fetches, unsigned* barriers) {
+    syncOne(cb);
+    const std::vector<CommandBuffer::PassTime> t = cb->cb->passTimes();
+    if (i >= t.size()) return -1;
+    *fetches = t[i].fetches;
+    *barriers = t[i].barriers;
+    return 0;
+}
+
 int hakios_metal_cb_pass_tiles(hakios_metal_cb* cb, unsigned i) {
     syncOne(cb);
     const std::vector<CommandBuffer::PassTime> t = cb->cb->passTimes();
