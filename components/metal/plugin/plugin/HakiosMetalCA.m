@@ -10019,8 +10019,13 @@ hm_fold_keep(uint64_t key, const uint8_t *fold, unsigned length)
 	const uint64_t length = hakios_metal_buffer_length(buffers[_specBinding]), at = offsets[_specBinding];
 	if (bytes == NULL || at > length || length - at < _specLength) return [self hakiosSpecSaid:1], _program;
 	dispatch_once(&once, ^{
+		/* (user-initiated, said so: a queue made with no class takes the class of whoever sends it work, and the render
+		 * server's thread has none -- the first translation of CoreAnimation's uber shader took 17 s at start-up,
+		 * three queues waiting on it, every frame meanwhile drawn by the uber shader at 15 to 25 ms a full-screen draw
+		 * (logs/161538-run.log). Below the user-interactive threads that draw, above the start-up's own work) */
+		dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
 		for (unsigned i = 0; i < HM_SPEC_QUEUES; i++) {
-			compiling[i] = dispatch_queue_create("hakios.metal.specialise", DISPATCH_QUEUE_SERIAL);
+			compiling[i] = dispatch_queue_create("hakios.metal.specialise", attr);
 		}
 	});
 	/* the bytes that choose the path, found once (a translation of the uber shader: on a queue of the compiles, the frame
