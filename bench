@@ -127,7 +127,13 @@ state() {
 	device) echo android ;;
 	recovery | sideload | rescue) echo recovery ;;
 	unauthorized) echo unauthorized ;;
-	*) echo absent ;;
+	*)	# (Android with USB debugging off is on USB all the same, as a Xiaomi phone's MTP: vendor 0x2717, which adb
+		# does not see -- told apart from a phone that is off, which is not on USB at all)
+		if command -v ioreg > /dev/null && ioreg -p IOUSB -l -w0 2> /dev/null | grep -q '"idVendor" = 10007'; then
+			echo android-noadb
+		else
+			echo absent
+		fi ;;
 	esac
 }
 describe() {
@@ -139,6 +145,7 @@ describe() {
 	android) echo "in Android: bench enter takes it to its bootloader and starts the loader" ;;
 	recovery) echo "in recovery: adb reboot bootloader, then bench enter" ;;
 	unauthorized) echo "in Android, but this computer is not allowed on adb: accept the prompt on the phone's screen" ;;
+	android-noadb) echo "in Android with USB debugging off (seen on USB as MTP only): turn USB debugging on in Developer options, and bench takes it to its bootloader from then on; or hold power and volume down" ;;
 	absent) echo "not on USB: off, on its logo, or on another cable" ;;
 	esac
 }
