@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sbtree.py RUN.log [MIN_PERCENT] [TURN...]: SpringBoard's long turns as a call tree, from a run with boot-arg
+"""sbtree.py RUN.log [MIN_PERCENT] [TURN... | FROM-]: SpringBoard's long turns as a call tree, from a run with boot-arg
 waitstack=sbfull (userland/src/inject.c: "hakios: sbstack TURN SAMPLE PART:" lines, each sample's whole stack of the
 main thread, innermost first).
 
@@ -14,7 +14,7 @@ not by address. Printed:
 The snapshots bench keeps (BENCH_FOLLOW_KEEP=1) are read too, each line once, as frames.py does.
 Environment: DSC (default ~/ios27/dyld/dyld_shared_cache_arm64e), SBTREE_CACHE (default sbtree.a2s beside this
 tool's names file in $TMPDIR)."""
-import collections, glob, json, os, re, subprocess, sys
+import collections, concurrent.futures, glob, json, os, re, subprocess, sys
 
 DSC = os.environ.get('DSC', os.path.expanduser('~/ios27/dyld/dyld_shared_cache_arm64e'))
 TMP = os.environ.get('TMPDIR', '/tmp')
@@ -33,15 +33,29 @@ def lines_of(path):
                     yield line
 
 
+def a2s(frame):
+    out = subprocess.run(['ipsw', 'dyld', 'a2s', DSC, '0x' + frame, '--cache', A2S_CACHE],
+                         capture_output=True, text=True).stdout
+    m = re.search(r'^0x[0-9a-f]+: (.*?)(?: \+ \d+)?$', out, re.M)
+    return m.group(1) if m else frame
+
+
+def name_all(frames, names):
+    """the cache's addresses not named yet, eight ipsw at a time (some 0.7 s each, with its cache file made)"""
+    todo = sorted({f for f in frames if re.fullmatch(r'[0-9a-f]+', f) and f not in names})
+    if todo:
+        print(f'sbtree.py: naming {len(todo)} addresses', file=sys.stderr)
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            for f, n in zip(todo, pool.map(a2s, todo)):
+                names[f] = n
+
+
 def name_of(frame, names):
     """a frame's function: the cache's address named by ipsw, a library's own offset as it is"""
     if not re.fullmatch(r'[0-9a-f]+', frame):
         return re.sub(r'\+[0-9a-f]+$', '', frame)
     if frame not in names:
-        out = subprocess.run(['ipsw', 'dyld', 'a2s', DSC, '0x' + frame, '--cache', A2S_CACHE],
-                             capture_output=True, text=True).stdout
-        m = re.search(r'^0x[0-9a-f]+: (.*?)(?: \+ \d+)?$', out, re.M)
-        names[frame] = m.group(1) if m else frame
+        names[frame] = a2s(frame)
     return names[frame]
 
 
@@ -50,16 +64,22 @@ def main():
         sys.exit(__doc__)
     least = float(sys.argv[2]) if len(sys.argv) > 2 else 3.0
     only = set(sys.argv[3:])
+    lo = None
+    for a in list(only):            # (FROM- : that turn and every later one)
+        if a.endswith('-'):
+            lo = int(a[:-1])
+            only.discard(a)
     parts = collections.defaultdict(dict)
     for line in lines_of(sys.argv[1]):
         m = re.search(r'hakios: sbstack (\d+) (\d+) (\d+):(.*)', line)
-        if m and (not only or m.group(1) in only):
+        if m and (not only or m.group(1) in only) and (lo is None or int(m.group(1)) >= lo):
             parts[(int(m.group(1)), int(m.group(2)))][int(m.group(3))] = m.group(4).split()
     if not parts:
         sys.exit('sbtree.py: no sbstack lines (boot-arg waitstack=sbfull, an image made with WAITSTACK_SB=1)')
     names = json.load(open(NAMES)) if os.path.exists(NAMES) else {}
     stacks = []
     try:
+        name_all([f for p in parts.values() for fs in p.values() for f in fs], names)
         for key in sorted(parts):
             frames = [f for p in sorted(parts[key]) for f in parts[key][p]]
             stack = []
