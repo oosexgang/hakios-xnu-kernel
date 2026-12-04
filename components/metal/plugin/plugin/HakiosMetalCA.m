@@ -7673,14 +7673,16 @@ hm_fps_note(BOOL present, double gpu, double latency, hakios_metal_cb *cb)
 				}
 				const BOOL few = hm_timeline_on() && slowUs > 8000 && slowDraws <= 20 && fewShown < 15;
 				fewShown += few ? 1 : 0;
-				/* (metal_fps=mainpass: the draws of a pass of 40 draws or more over 4 ms, 6 of them -- a frame in motion's
-				 * full-screen pass, which is under the 20 ms a heavy pass is shown from) */
+				/* (metal_fps=draws,mainpass: the draws of a pass of 40 draws or more over 4 ms, 6 of them -- a frame in
+				 * motion's full-screen pass, which is under the 20 ms a heavy pass is shown from; the draws listed need
+				 * metal_fps=draws, and xl keeps one metal_fps= of a line, so both in the one value) */
 				static int mainOn = -1;
 				static unsigned mainShown;
 				if (mainOn < 0) {
 					char args[1024] = "";
 					size_t size = sizeof(args) - 1;
-					mainOn = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_fps=mainpass") != NULL;
+					mainOn = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 &&
+						 (strstr(args, "metal_fps=mainpass") != NULL || strstr(args, "metal_fps=draws,mainpass") != NULL);
 				}
 				const BOOL main = mainOn && slowUs > 4000 && slowDraws >= 40 && mainShown < 6;
 				mainShown += main ? 1 : 0;
