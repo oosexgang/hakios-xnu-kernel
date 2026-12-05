@@ -2720,6 +2720,56 @@ step_zap_load(void)
 
 /* ---- step 20: the 3D core's registers, its command processor started, its first command ------------------- */
 
+/*
+ * Which of the GPU's registers the command buffers of programs may write (and read): Linux's a660_protect_regs
+ * (a6xx_catalog.c; the 7c+ Gen 3, this GPU's chip ID, has the A660's), written as a6xx_set_cp_protect() writes them:
+ * 48 slots, the last range open to the end. The command processor reaches every register of the GPU block with its
+ * register writes, the GMU's, the GPU's clock controller and its SMMU among them; unprotected, one stray write --
+ * a command buffer read before it was all in memory, a program's mistake -- can switch off a clock or a power switch
+ * under the core's bus, which stops the bus and every core of the SoC behind it. Protected, it is a fault of the
+ * command processor (cp_protect_status, in the report of a submission that does not come back). Boot-arg
+ * adreno_protect=0 leaves the protection off, as before.
+ */
+#define CP_PROTECT_CNTL         GPU_WORD(0x084f)
+#define CP_PROTECT(n)           GPU_WORD(0x0850 + (n))
+#define CP_PROTECT_SLOTS        48
+#define PROTECT_RDONLY(reg, len) ((((uint32_t)(len) & 0x3fff) << 18) | ((reg) & 0x3ffff))
+#define PROTECT_NORDWR(reg, len) (1u << 31 | PROTECT_RDONLY(reg, len))
+static const uint32_t cp_protect[] = {
+	PROTECT_RDONLY(0x00000, 0x04ff), PROTECT_RDONLY(0x00501, 0x0005), PROTECT_RDONLY(0x0050b, 0x02f4),
+	PROTECT_NORDWR(0x0050e, 0x0000), PROTECT_NORDWR(0x00510, 0x0000), PROTECT_NORDWR(0x00534, 0x0000),
+	PROTECT_NORDWR(0x00800, 0x0082), PROTECT_NORDWR(0x008a0, 0x0008), PROTECT_NORDWR(0x008ab, 0x0024),
+	PROTECT_RDONLY(0x008de, 0x00ae), PROTECT_NORDWR(0x00900, 0x004d), PROTECT_NORDWR(0x0098d, 0x0272),
+	PROTECT_NORDWR(0x00e00, 0x0001), PROTECT_NORDWR(0x00e03, 0x000c), PROTECT_NORDWR(0x03c00, 0x00c3),
+	PROTECT_RDONLY(0x03cc4, 0x1fff), PROTECT_NORDWR(0x08630, 0x01cf), PROTECT_NORDWR(0x08e00, 0x0000),
+	PROTECT_NORDWR(0x08e08, 0x0000), PROTECT_NORDWR(0x08e50, 0x001f), PROTECT_NORDWR(0x08e80, 0x027f),
+	PROTECT_NORDWR(0x09624, 0x01db), PROTECT_NORDWR(0x09e60, 0x0011), PROTECT_NORDWR(0x09e78, 0x0187),
+	PROTECT_NORDWR(0x0a630, 0x01cf), PROTECT_NORDWR(0x0ae02, 0x0000), PROTECT_NORDWR(0x0ae50, 0x012f),
+	PROTECT_NORDWR(0x0b604, 0x0000), PROTECT_NORDWR(0x0b608, 0x0006), PROTECT_NORDWR(0x0be02, 0x0001),
+	PROTECT_NORDWR(0x0be20, 0x015f), PROTECT_NORDWR(0x0d000, 0x05ff), PROTECT_NORDWR(0x0f000, 0x0bff),
+	PROTECT_RDONLY(0x0fc00, 0x1fff), PROTECT_NORDWR(0x18400, 0x1fff), PROTECT_NORDWR(0x1a400, 0x1fff),
+	PROTECT_NORDWR(0x1f400, 0x0443), PROTECT_RDONLY(0x1f844, 0x007b), PROTECT_NORDWR(0x1f860, 0x0000),
+	PROTECT_NORDWR(0x1f887, 0x001b),
+	PROTECT_NORDWR(0x1f8c0, 0x0000),        /* (the last: to the end, LAST_SPAN_INF_RANGE) */
+};
+
+static void
+core_protect(void)
+{
+	const unsigned count = sizeof(cp_protect) / sizeof(cp_protect[0]);
+	uint32_t protect = 1;
+
+	PE_parse_boot_argn("adreno_protect", &protect, sizeof(protect));
+	if (!protect) {
+		return;
+	}
+	put(&gpu, "cp_protect_cntl", CP_PROTECT_CNTL, 1u << 3 | 1u << 1 | 1u << 0);     /* infinite last span, fault, on */
+	for (unsigned i = 0; i + 1 < count; i++) {
+		put(&gpu, "cp_protect", CP_PROTECT(i), cp_protect[i]);
+	}
+	put(&gpu, "cp_protect", CP_PROTECT(CP_PROTECT_SLOTS - 1), cp_protect[count - 1]);
+}
+
 static bool
 step_core_start(void)
 {
@@ -2773,6 +2823,7 @@ step_core_start(void)
 	if (gpu_profile != NULL && gpu_profile->uche_cmdq_config != 0) {
 		put(&gpu, "uche_cmdq_config", GPU_WORD(0x0e3c), gpu_profile->uche_cmdq_config);
 	}
+	core_protect();
 	put(&gpu, "cp_chicken_dbg", CP_CHICKEN_DBG, 1);
 	put(&gpu, "rbbm_gbif_client_qos_cntl", RBBM_GBIF_CLIENT_QOS_CNTL, 0);
 	put(&gpu, "cp_apriv_cntl", CP_APRIV_CNTL, 1u << 6 | 1u << 5 | 1u << 3 | 1u << 2 | 1u << 1);
@@ -3101,6 +3152,7 @@ core_bus_halt(bool for_good)
 }
 
 static bool core_stuck;                 /* the 3D core has not finished what it was given, and is not waited for */
+static bool gpu_gx_lost;                /* the 3D core's half found without power or clock: gx_on() */
 
 static void
 gpu_block_stop(void)
@@ -3110,7 +3162,7 @@ gpu_block_stop(void)
 
 	step = 0;
 	newest_step = ~0u;
-	if (core_runs && core_is_on) {
+	if (core_runs && core_is_on && !gpu_gx_lost) {
 		/* (what the core looks like when it is given back: a GMU that then does not answer may have its reasons here) */
 		printf("adreno: %u: the 3D core before it is stopped: status %#x, interrupts %#x, ring read up to %u of %u; the GMU "
 		    "sees it busy: %#x\n", step, rd(gpu.base + RBBM_STATUS), rd(gpu.base + RBBM_INT_0_STATUS),
@@ -3618,10 +3670,22 @@ hakios_gpu_space(uint64_t *used, uint32_t *live, uint64_t *largest, unsigned *ho
 	*refused = gpu_va_refused;
 }
 
-/* One 4K page of ours at an address of the 3D core's; after the last of a buffer's, hakios_gpu_mapped(). */
+/*
+ * One 4K page of ours at an address of the 3D core's; after the last of a buffer's, hakios_gpu_mapped(). A page the
+ * kernel does not manage (not memory it hands out: a carve-out, or a device's registers) is said, the first few of a
+ * run: a 3D core writing where no memory answers would stop the bus behind it, every core of the SoC with it.
+ */
+extern boolean_t pmap_valid_page(ppnum_t pn);
+static unsigned gpu_unmanaged_said;
+
 bool
 hakios_gpu_map(uint64_t address, uint64_t phys, bool read_only)
 {
+	if (gpu_unmanaged_said < 8 && !pmap_valid_page((ppnum_t)(phys >> PAGE_SHIFT))) {
+		gpu_unmanaged_said++;
+		printf("adreno: gpu: %#llx mapped to %#llx%s, a page the kernel does not manage\n", address, phys,
+		    read_only ? " (read only)" : "");
+	}
 	return space_map(&core_space, address, phys, PTE_CORE | (read_only ? PTE_READ_ONLY : 0));
 }
 
@@ -3787,6 +3851,51 @@ hakios_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7])
 }
 
 /*
+ * Whether the 3D core's half (GX) has power and its clock, by the GMU's word for it (the CX half, ours for the whole run):
+ * Linux's a6xx_gmu_gx_is_on(). A register of the 3D core read or written while GX has neither is a bus access nobody
+ * answers, and that does not stop at the core that made it -- the register bus behind it stops, and with it every core
+ * of the SoC, the loader's too, without a word. So every register of the 3D core touched after the steps is touched
+ * only once this has said yes; the first no is said, with what the GMU and the core's power switch say, and the GPU is
+ * then given nothing more (gpu_gx_lost; nor is it looked at or halted when it is given back). It is a guard, not the
+ * cause of the runs that stop dead on a submission never seen done (darwin/tools/gpuhang.py): one did, at 550 MHz,
+ * with it in place and never having said no.
+ */
+
+static bool
+gx_on(const char *when)
+{
+	uint32_t status;
+
+	if (gpu_gx_lost) {
+		return false;
+	}
+	status = rd(gmu.base + GMU_SPTPRAC_PWR_CLK_STATUS);
+	if ((status & 0xc0) == 0) {
+		return true;
+	}
+	/* (a moment's gap -- the GMU's own clock gating, if it does that -- is waited out, 50 ms at most, and said) */
+	for (int i = 0; i < 5000; i++) {
+		uint32_t again;
+
+		spin_us(10);
+		again = rd(gmu.base + GMU_SPTPRAC_PWR_CLK_STATUS);
+		if ((again & 0xc0) == 0) {
+			printf("adreno: gpu: the 3D core was without power or clock for a moment (%s, submission %u): sptprac %#x, "
+			    "back after %d us\n", when, gpu_fence, status, 10 * (i + 1));
+			return true;
+		}
+	}
+	gpu_gx_lost = true;
+	printf("adreno: gpu: THE 3D CORE HAS LOST ITS POWER OR CLOCK (%s, submission %u, the core has done %u): sptprac %#x "
+	    "(bit 6 power, 7 clock), gx_gdscr %#x, rpmh_power_state %#x, cx_busy %#x, gmu2host %#x, fence status %#x, fw_init "
+	    "%#x: nothing of it is touched again, nothing more is given it\n", when, gpu_fence,
+	    *(volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT), status, rd(gpucc.base + GPUCC_GX_GDSCR),
+	    rd(gmu.base + GMU_RPMH_POWER_STATE), rd(gmu.base + GMU_AO_GPU_CX_BUSY_STATUS), rd(gmu.base + GMU_GMU2HOST_INTR_INFO),
+	    rd(gmu.base + GMU_AHB_FENCE_STATUS), rd(gmu.base + GMU_CM3_FW_INIT_RESULT));
+	return false;
+}
+
+/*
  * Command buffers for the 3D core to run, in order: each an address and a count of words. As
  * Linux's a6xx_submit puts them in the ring. Returns the submission's number; 0: the ring is
  * full and the core is not reading it.
@@ -3806,7 +3915,7 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 	 * caller holds the lock hakios_gpu_stop() is called under, so what it sees here stays so until it lets go; a
 	 * submission that looked before taking the lock -- BoardGPU.cpp's externalMethod -- is turned away here.)
 	 */
-	if (!gpu_kept) {
+	if (!gpu_kept || !gx_on("a submission")) {
 		return 0;
 	}
 
@@ -3853,6 +3962,10 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 void
 hakios_gpu_ib(uint64_t ib[2])
 {
+	if (!gpu_kept || !gx_on("where the command processor is")) {
+		ib[0] = ib[1] = 0;
+		return;
+	}
 	ib[0] = rd(gpu.base + CP_IB1_REM_SIZE) != 0 ? (uint64_t)rd(gpu.base + CP_IB1_BASE + 4) << 32 | rd(gpu.base + CP_IB1_BASE) : 0;
 	ib[1] = rd(gpu.base + CP_IB2_REM_SIZE) != 0 ? (uint64_t)rd(gpu.base + CP_IB2_BASE + 4) << 32 | rd(gpu.base + CP_IB2_BASE) : 0;
 }
@@ -3865,6 +3978,9 @@ hakios_gpu_report(const char *why)
 
 	if (!gpu_kept) {
 		printf("adreno: gpu: %s: the GPU has been given back: nothing of it is read\n", why);
+		return;
+	}
+	if (!gx_on(why)) {
 		return;
 	}
 
@@ -3940,7 +4056,7 @@ hakios_gpu_recover(void)
 {
 	uint32_t fence_status;
 
-	if (!gpu_kept || !gpu_recover) {
+	if (!gpu_kept || !gpu_recover || gpu_gx_lost) {
 		return false;
 	}
 	if (gpu_recoveries >= GPU_RECOVERIES) {
