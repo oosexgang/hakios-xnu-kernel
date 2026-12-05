@@ -4620,7 +4620,10 @@ hm_compress_ok(void)
  * the whole screen at 1-2.6 ms with 1 to 12 draws: some 18 MB a blended full-screen draw at ~14 GB/s, at the memory's
  * ceiling, and the same in GMEM. Compression is what moves fewer bytes. Private storage, because this processor never
  * reads such a texture (Metal forbids -getBytes: and -replaceRegion: on one; the core refuses both on a compressed render
- * target by name). Off until it is measured on the phone; metal_noubwc still turns every compressed texture off.
+ * target by name). Off: measured on the phone (05.12, logs/124423-run.log against logs/111626-run.log) it made two of
+ * backboardd's render targets compressed in a whole run, a 258x258 and an 828x1792 -- the 832x1792, 832x1856 and 448x960
+ * ones stayed linear, why not yet known -- and the passes into that 828x1792 (3 attachments, 13 to 56
+ * tiles) took 2.8 ms at the median against 1.7, no frame more. metal_noubwc still turns every compressed texture off.
  */
 static BOOL
 hm_compress_rt_ok(void)
@@ -4912,6 +4915,13 @@ hm_memoryless_give(hakios_metal_texture *t, unsigned type, unsigned format, unsi
 			hm_print("timeline: a compressed texture of %lux%lu, format %lu, usage %#lx: %s\n", (unsigned long)[descriptor width],
 				 (unsigned long)[descriptor height], (unsigned long)[descriptor pixelFormat], (unsigned long)usage,
 				 texture != NULL ? "made" : hakios_metal_error());
+		}
+		/* (a render target made compressed, metal_ubwc_rt=1: the first 6 said, with metal_fps) */
+		static unsigned rtSaid;
+		if (texture != NULL && (usage & MTLTextureUsageRenderTarget) != 0 && hm_fps_on() && rtSaid < 6) {
+			rtSaid++;
+			hm_print("a compressed render target of %lux%lu, format %lu\n", (unsigned long)[descriptor width], (unsigned long)[descriptor height],
+				 (unsigned long)[descriptor pixelFormat]);
 		}
 		/* (a layout the core does not give -- a build without Mesa's, a size it has none for -- is a linear texture, as
 		 * before compression: the same pixels, more bytes) */
