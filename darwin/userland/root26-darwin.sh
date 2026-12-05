@@ -445,6 +445,8 @@ echo "/hakios/lib/libhakios-wallpaper.dylib CollectionsPoster" >> $T/etc/inject.
 # BlueTool: the job bluetoothd asks to boot its controller, which here the kernel boots (bsd/dev/board/bt_wcn6750.c, bt=2):
 # answered by the kernel's kern.hakios.bt_state (src: darwin/userland/inject_bluetool.c)
 echo "/hakios/lib/libhakios-bluetool.dylib BlueTool" >> $T/etc/inject.conf
+# SpringBoard: the Dynamic Island, round the camera's punch hole (boot-arg island=0: none; src: components/island/inject_island.c)
+echo "/hakios/lib/libhakios-island.dylib SpringBoard" >> $T/etc/inject.conf
 # SpringBoard: display mode changes that complete, there being no display driver to say so (src:
 # components/brightness/inject_backlight.c)
 echo "/hakios/lib/libhakios-backlight.dylib SpringBoard" >> $T/etc/inject.conf
