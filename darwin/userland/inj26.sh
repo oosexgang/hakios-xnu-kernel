@@ -87,8 +87,9 @@ $DYN -dynamiclib -install_name /hakios/lib/libhakios-setup.dylib -lobjc -o "$O/l
 # BlueTool: bluetoothd's "boot" and "init" answered by what the kernel did with the WCN6750's Bluetooth
 # (darwin/userland/inject_bluetool.c)
 $DYN -dynamiclib -install_name /hakios/lib/libhakios-bluetool.dylib -o "$O/libhakios-bluetool.dylib" "$RN/userland/inject_bluetool.c"
-# the Dynamic Island in SpringBoard: MobileGestalt's DeviceSupportsDynamicIsland answered yes (components/island/inject_island.c)
-$DYN -dynamiclib -install_name /hakios/lib/libhakios-island.dylib -framework CoreFoundation -Wl,-undefined,dynamic_lookup -o "$O/libhakios-island.dylib" "$RN/../components/island/inject_island.c"
+# the Dynamic Island in SpringBoard: MobileGestalt's DeviceSupportsDynamicIsland answered yes, the island drawn black and
+# placed round the camera's hole (components/island/inject_island.c)
+$DYN -dynamiclib -install_name /hakios/lib/libhakios-island.dylib -framework CoreFoundation -lobjc -Wl,-undefined,dynamic_lookup -o "$O/libhakios-island.dylib" "$RN/../components/island/inject_island.c"
 $DYN -dynamiclib -install_name /hakios/lib/libhakios-backlight.dylib -framework CoreFoundation -lobjc -o "$O/libhakios-backlight.dylib" "$RN/../components/brightness/inject_backlight.c"
 # the flashlight and the camera in cameracaptured, iOS 27's camera daemon: the kernel's /dev/hakios-torch and
 # /dev/hakios-camera (components/camera/src/inject_capture.c; the capture device and its picture processor are 16.5's,
