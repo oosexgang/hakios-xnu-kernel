@@ -15,7 +15,9 @@ if ! flock -n 9; then
 	flock 9
 fi
 echo "$(pwd) $(date +%T): $*" > "$LOCK.who"
-"$@"
+# (COMMAND without the lock's descriptor: a daemon it starts -- adb's server, which outlives the series -- kept it, and
+# the lock with it, after COMMAND had ended or was killed)
+"$@" 9>&-
 status=$?
 rm -f "$LOCK.who"
 exit $status
