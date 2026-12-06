@@ -17,7 +17,9 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
 #include <fcntl.h>
+#include <mach-o/getsect.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -185,6 +187,70 @@ picture(CALayer *layer, unsigned depth)
 	return made;
 }
 
+/*
+ * A picture of one's own over the poster: a PNG built into this library (inj26.sh with WALLPAPER_PNG=FILE: section
+ * __DATA,__hakios_wall -- the extension's sandbox need not let it read a file), else /hakios/share/wallpaper.png; shown by a layer of its own on top of every layer tree this process hands the window server, filling it (the picture
+ * cut to the tree's shape, not stretched). Without the file, or with boot-arg wallpaper_picture=0, the poster as it is.
+ */
+#define PICTURE_PATH "/hakios/share/wallpaper.png"
+#define PICTURE_NAME @"hakios-picture"
+
+static CGImageRef
+own_picture(void)
+{
+	static CGImageRef image;
+	static BOOL tried;
+
+	if (tried) return image;
+	tried = YES;
+	char args[1024] = "";
+	size_t size = sizeof(args) - 1;
+	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "wallpaper_picture=0") != NULL) return NULL;
+	Dl_info me;
+	unsigned long length = 0;
+	const uint8_t *built = NULL;
+	if (dladdr((const void *)own_picture, &me) != 0 && me.dli_fbase != NULL) {
+		built = getsectiondata((const struct mach_header_64 *)me.dli_fbase, "__DATA", "__hakios_wall", &length);
+	}
+	CGDataProviderRef data = built != NULL && length > 8 ? CGDataProviderCreateWithData(NULL, built, length, NULL)
+							     : CGDataProviderCreateWithFilename(PICTURE_PATH);
+	if (data == NULL) return NULL;
+	image = CGImageCreateWithPNGDataProvider(data, NULL, true, kCGRenderingIntentDefault);
+	CGDataProviderRelease(data);
+	say([NSString stringWithFormat:@"hakios: wallpaper: %s: %zux%zu", PICTURE_PATH, image != NULL ? CGImageGetWidth(image) : 0,
+		 image != NULL ? CGImageGetHeight(image) : 0]);
+	return image;
+}
+
+/* ROOT's own picture layer, made or kept on top and the size of ROOT */
+static void
+show_picture(CALayer *root, CGImageRef image)
+{
+	CALayer *mine = nil;
+
+	for (CALayer *s in [root sublayers]) {
+		if ([[s name] isEqualToString:PICTURE_NAME]) mine = s;
+	}
+	[CATransaction begin];
+	[CATransaction setDisableActions:YES];
+	if (mine == nil) {
+		mine = [CALayer layer];
+		[mine setName:PICTURE_NAME];
+		[mine setContents:(__bridge id)image];
+		[mine setContentsGravity:kCAGravityResizeAspectFill];
+		[mine setMasksToBounds:YES];
+		[mine setZPosition:1e6];
+		[root addSublayer:mine];
+		say([NSString stringWithFormat:@"hakios: wallpaper: the picture over a %.0fx%.0f %s", [root bounds].size.width,
+			 [root bounds].size.height, class_getName([root class])]);
+	} else if ([[root sublayers] lastObject] != mine) {
+		[mine removeFromSuperlayer];
+		[root addSublayer:mine];
+	}
+	if (!CGRectEqualToRect([mine frame], [root bounds])) [mine setFrame:[root bounds]];
+	[CATransaction commit];
+}
+
 static void
 look(void)
 {
@@ -229,7 +295,9 @@ look(void)
 			say([NSString stringWithFormat:@"hakios: wallpaper: %s[%d]: %@", getprogname(), getpid(), now]);
 		}
 	}
+	CGImageRef own = own_picture();
 	for (CALayer *l in roots) {
+		if (own != NULL && [l bounds].size.width > 0 && [l bounds].size.height > 0) show_picture(l, own);
 		if (mode() == 2) {
 			picture(l, 0);
 		} else {
