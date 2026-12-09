@@ -712,12 +712,10 @@ ldo_off(unsigned n)
 #define MCLK_D                  (hw->mclk_cmd + 16)
 #define MCLK_CBCR               (hw->mclk_cbcr)         /* [0] enable, [31] the clock is off */
 #define TITAN_TOP_GDSCR         (CAMERA.top_gdsc)       /* [0] collapse, [11] keep the registers, [31] on */
-#define CMD_UPDATE              1u
 #define GDSC_COLLAPSE           1u
 #define GDSC_ON                 (1u << 31)
 
 static vm_offset_t gcc, camcc;
-static uint32_t found_mclk_cfg_rcgr, found_mclk_cbcr, found_mclk_mnd[3];
 static bool gdsc_switched, mclk_switched, pll2_switched;
 
 /*
@@ -809,6 +807,7 @@ sensor_put(const struct hakios_cc *cc __unused, uint32_t offset, uint32_t value,
 }
 
 static struct hakios_cc camcc_sensor = { .name = "camcc", .put = sensor_put };
+static struct hakios_cc_journal mclk_rcg;      /* the MCLK RCG as mclk_on() found it */
 
 static const struct hakios_cc *
 sensor_cc(void)
@@ -926,19 +925,15 @@ mclk_on(uint32_t khz)
 		return false;
 	}
 
-	found_mclk_cfg_rcgr = rd(camcc + MCLK_CFG_RCGR);
-	found_mclk_cbcr = rd(camcc + MCLK_CBCR);
-	found_mclk_mnd[0] = rd(camcc + MCLK_M);
-	found_mclk_mnd[1] = rd(camcc + MCLK_N);
-	found_mclk_mnd[2] = rd(camcc + MCLK_D);
-	if (found_mclk_cbcr & 1) {
+	if (rd(camcc + MCLK_CBCR) & 1) {
 		give_up("MCLK is on already (somebody else's)");
 		return false;
 	}
 	/*
 	 * __clk_rcg2_configure() (hakios_cc_rcg_set()): from PLL2, M 1, N as ~(n - m), D as ~2d (2d = n), PLL2's source,
-	 * divider 10, dual-edge M/N; or from the crystal, divider 1. Then the branch. Neither is journaled: mclk_off()
-	 * puts them back.
+	 * divider 10, dual-edge M/N; or from the crystal, divider 1, journaled: mclk_off() puts the RCG back as found,
+	 * M, N and D with its configuration, all taken by one update. Then the branch, which mclk_off() switches off
+	 * first and waits for.
 	 */
 	const struct hakios_cc_rcg rcg = pll ? (struct hakios_cc_rcg){ .source = CAMERA.pll2_source, .halves = 20, .m = 1, .n = n } :
 	    (struct hakios_cc_rcg){ .source = 0, .halves = 2 };
@@ -948,7 +943,7 @@ mclk_on(uint32_t khz)
 		return false;
 	}
 	mclk_switched = true;
-	if (!hakios_cc_rcg_set(NULL, sensor_cc(), MCLK_CMD_RCGR, &rcg, 8, "MCLK's RCG")) {
+	if (!hakios_cc_rcg_set(&mclk_rcg, sensor_cc(), MCLK_CMD_RCGR, &rcg, 8, "MCLK's RCG")) {
 		give_up("an RCG that does not update");         /* (or a register that did not read back, said already) */
 		return false;
 	}
@@ -972,15 +967,8 @@ mclk_off(void)
 		wr(GPIO_CFG(hw->mclk_pin), found_mclk_cfg);
 	}
 	(void)hakios_cc_branch_off(sensor_cc(), MCLK_CBCR, "MCLK's branch");
-	wr(camcc + MCLK_CFG_RCGR, found_mclk_cfg_rcgr);
-	wr(camcc + MCLK_CMD_RCGR, rd(camcc + MCLK_CMD_RCGR) | CMD_UPDATE);
-	(void)wait_bits(MCLK_CMD_RCGR, CMD_UPDATE, 0, 500);
-	if (pll2_switched) {
-		wr(camcc + MCLK_M, found_mclk_mnd[0]);
-		wr(camcc + MCLK_N, found_mclk_mnd[1]);
-		wr(camcc + MCLK_D, found_mclk_mnd[2]);
-		pll2_down();
-	}
+	(void)hakios_cc_undo(&mclk_rcg);
+	pll2_down();
 	mclk_switched = false;
 	say("camera: MCLK off (branch %#x, RCG cfg %#x as found)\n", rd(camcc + MCLK_CBCR), rd(camcc + MCLK_CFG_RCGR));
 }
