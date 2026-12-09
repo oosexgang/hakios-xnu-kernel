@@ -20,13 +20,19 @@ make check                          # всё, что проверяется бе
 включать), лежит в пакете устройства, `board.dts` и `soc.dtsi`. Пакет можно держать в отдельном репозитории:
 
 ```sh
-tools/device.py init ../mido --name mido --soc sm7325 --description "Мой телефон"
+adb shell su -c 'cat /sys/firmware/fdt' > fdt.dtb     # дерево устройства с телефона под Android, нужен root
+dtc -I dtb -O dts fdt.dtb > phone.dts
+tools/device.py init ../mido --name mido --soc sm7325 --dts phone.dts --description "Мой телефон"
 ```
 
 Получится репозиторий с пакетом, `BUILDING.md`, `.gitignore` (IPSW, прошивки и дерево устройства Android туда не
-попадут) и проверкой на каждый push. Заполните `board.dts` по [porting.md](porting.md): каждый ключ объяснён в
-`arch/arm64/boot/dts/_template/board.dts`. Что телефон может включить дальше, скажет `tools/boards.py status mido`.
-Потом закоммитьте и запушьте репозиторий туда, откуда его смогут склонировать другие.
+попадут) и проверкой на каждый push. Из `phone.dts` пакет получает адреса блоков, ядра, панель и кнопки; чего в
+дереве нет, заполните по [porting.md](porting.md): каждый ключ объяснён в
+`arch/arm64/boot/dts/_template/board.dts`. Чтобы проверять пакет, подтяните его в рабочую копию ядра:
+`tools/device.py add --from ../mido`. Чего ему не хватает до первой загрузки, скажет `tools/boards.py doctor mido`,
+что телефон может включить дальше, `tools/boards.py status mido`; после правки в `../mido`
+`tools/device.py update mido` берёт её снова. Потом закоммитьте и запушьте репозиторий туда, откуда его смогут
+склонировать другие.
 
 ## 3. Ядро и образ одной командой
 
@@ -40,7 +46,7 @@ make phone FROM=https://github.com/вы/mido.git
 | Файл | Что это |
 | --- | --- |
 | `mido.payload` | Загрузчик, ядро и аргументы загрузки в одном контейнере |
-| `boot.img` | То же вместе с UEFI телефона (если сборка UEFI лежит в `firmware/mido/uefi/`) |
+| `boot.img` | То же вместе с UEFI телефона (если сборка UEFI лежит в `firmware/mido/uefi/`, а в `board.dts` есть раздел `uefi { }`: [porting.md](porting.md), шаг 2) |
 | `manifest.json` | Что вошло в образ: коммит, пакет, аргументы, SHA-256 каждого файла |
 | `README.md` | Как его загрузить |
 
