@@ -287,9 +287,5 @@ if [ "${XNU_WARNINGS:-0}" = 1 ]; then
 fi
 KF=$XNU_SRC/BUILD/obj/$OBJECT
 [ -f "$KF" ] || die "no $KF"
-if [ "$HOST_OS" = Darwin ]; then
-	KERNEL_SIZE=$(stat -L -f %z "$KF")
-else
-	KERNEL_SIZE=$(stat -L -c %s "$KF")
-fi
+KERNEL_SIZE=$(wc -c < "$KF" | tr -d ' ')   # (not stat: its options are BSD's or GNU's by which is first on PATH)
 log "kernel: $KF ($KERNEL_SIZE bytes)${WIFI_OBJECT:+, with the Wi-Fi driver}, linked with $TOOLCHAIN's tools"
