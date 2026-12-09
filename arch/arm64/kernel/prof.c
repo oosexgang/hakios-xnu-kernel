@@ -4,7 +4,9 @@
  * the kernel PC when the thread was in the kernel. Every hakios_prof_secs (default 10) the log gets the 60 commonest PCs
  * ("dprof: PC count": a user PC marked u, the return address beside it l, a kernel PC k, its caller's c) and the
  * process's images outside the shared cache with their load addresses and the cache's slide, so the PCs can be named
- * on the host (ipsw dyld a2s for the cache, nm for our own libraries). After Data A Live's pandora_prof.c (ShueiTsuki/data-a-live), without its call stacks.
+ * on the host (ipsw dyld a2s for the cache, nm for our own libraries). A cross-call waits while the CPU has interrupts
+ * off, so time spent so (a switch, a spin lock's hold) is counted where they come on again: current_thread() called
+ * from _enable_preemption() or ml_set_interrupts_enabled() high in the list is that, not those functions' own cost. After Data A Live's pandora_prof.c (ShueiTsuki/data-a-live), without its call stacks.
  */
 #include <kern/processor.h>
 #include <kern/thread.h>
