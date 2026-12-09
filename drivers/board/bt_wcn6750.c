@@ -51,6 +51,7 @@
 #include "log.h"
 #include "mmio.h"
 #include "time.h"
+#include "qcom_cc.h"
 #include "bt_hci.h"
 #include "bt_wcn6750_qca.h"
 
@@ -227,7 +228,9 @@ SYSCTL_INT(_kern_hakios, OID_AUTO, bt_state, CTLFLAG_RD | CTLFLAG_LOCKED, &bt_st
     "the Bluetooth controller: 0 none, 1 coming up, 2 Darwin's, 3 identified only, -1 failed");
 static bool leaving;                    /* on the way back to the loader: no sleeping, no locks */
 static bool en_changed, pins_changed, uart_changed, rcg_changed;
-static uint32_t added_votes, saved_pins[6], saved_rcg[5], saved_clk_sel;
+static uint32_t saved_pins[6], saved_rcg[5], saved_clk_sel;
+static struct hakios_cc gcc_cc = { .name = "gcc" };
+static struct hakios_cc_journal gcc_votes;      /* the votes clocks_on() added: dropped at cleanup */
 static uint32_t source_hz, clock_select, sampling;
 static uint32_t baud = BAUD_START;      /* the UART's speed now */
 static bool dfs;
@@ -554,8 +557,8 @@ clocks_on(void)
 {
 	uint32_t want = baud * sampling;
 
-	added_votes = VOTES & ~rd(GCC(GCC_VOTE));
-	wr(GCC(GCC_VOTE), rd(GCC(GCC_VOTE)) | VOTES);
+	gcc_cc.base = gcc;
+	(void)hakios_cc_votes_on(&gcc_votes, &gcc_cc, GCC_VOTE, VOTES, "qup0");
 	if (!branch_on(GCC(CBCR_M_AHB), 1000) || !branch_on(GCC(CBCR_S_AHB), 1000)) {
 		say("bt: the wrapper's AHB clocks stay off\n");
 		clocks_say(false);
@@ -1365,10 +1368,7 @@ power_down(void)
 		}
 		pins_changed = false;
 	}
-	if (added_votes) {
-		wr(GCC(GCC_VOTE), rd(GCC(GCC_VOTE)) & ~added_votes);
-		added_votes = 0;
-	}
+	(void)hakios_cc_undo(&gcc_votes);
 }
 
 /* What is there, nothing written */
