@@ -17,7 +17,7 @@ make check
 
 Runs the lint, validates the device packages that are present, checks that
 `Documentation/boot-args.md` is current, and runs the host tests. Nothing here needs a phone, a phone's package
-or Darwin: the tests run against three stand-in phones in `workbench/devices/`. CI runs the same on every push, plus
+or Darwin: the tests run against the stand-in phones in `workbench/devices/`. CI runs the same on every push, plus
 `kernel/verify.sh` and `kernel/syntax-check.sh` against Apple's release. It runs the same in the tree a release's
 tarball unpacks to, which has no git: the checks go over the files the release lists (`.tracked-files`,
 `tools/files.py`). Debian/Ubuntu packages for everything optional:
@@ -50,7 +50,6 @@ version), read by each target's own:
 | `build.config.arm64.llvm` | `kernel/env.sh` with `BUILD_CONFIG=build.config.arm64.llvm` (`make kernel-check`) | the kernel of `build.config.arm64`, its Mach-O tools LLVM's: `TOOLCHAIN=llvm`, `XNU_CLANG_DIR` the newest `/usr/lib/llvm-N/bin` with `ld64.lld` |
 | `build.config.loader` | `arch/arm64/boot/build.sh` (`make loader`) | `LOADER_CC=clang`, `LOADER_TARGET`, `LOADER_LINK=lld-link`, `LOADER_BASE=0xA1000000`, `LOADER_CFLAGS` (a payload reserved elsewhere: `-DPAYLOAD_BASE=`, `-DPAYLOAD_MAX_SIZE=`) |
 | `build.config.qemu` | `tools/qemu-kernel.sh`, `workbench/loader_boot_test.sh` | `QEMU`, `QEMU_CPU=cortex-a76`, `QEMU_MEMORY=6G`, `QEMU_ACCEL`, `QEMU_GIC=3`, `QEMU_FIRMWARE` (else the first of `QEMU_FIRMWARE_PLACES`) |
-| `build.config.darwin27` | `darwin/userland/env.sh` (the image scripts) | `IOS` (the unpacked IPSW, `../ios27`), `WALLPAPER=yellow`, `METAL` |
 | `build.config.bench` | `./bench` | `BENCH_BOARD`, `BENCH_SECS=180`, `BENCH_FOLLOW=10` |
 | `build.config.release` | `scripts/release.sh` | `RELEASE_NAME=hakios-kernel`, `RELEASE_DIR=build/release`, `RELEASE_GZIP_LEVEL=9` |
 
@@ -130,7 +129,8 @@ Requirements:
   ```
 
 The kernel is built with a table of the boards whose device packages are present. The repository
-describes no phone, so bring the phone's package in first:
+describes no phone but the emulator (and, on this branch, `arch/arm64/boot/dts/redmi-note-10-je`), so bring the
+phone's package in first:
 
 ```sh
 tools/device.py available   # the packages the devices branch has
