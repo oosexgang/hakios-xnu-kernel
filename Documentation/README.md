@@ -51,4 +51,5 @@ Next to the code:
 
 | 文档 | 内容 |
 | --- | --- |
+| [quickstart.zh.md](quickstart.zh.md) | 从一台干净的 Ubuntu 到为自己的手机构建一个镜像并用一条命令启动；手机放在自己的仓库里；日常工作的命令（[quickstart.ru.md](quickstart.ru.md)）。 |
 | [porting.zh.md](porting.zh.md) | 如何把本项目移植到另一款高通手机，按步骤进行（[porting.md](porting.md)）。 |
