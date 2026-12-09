@@ -301,6 +301,7 @@ K:	orient_; imu-lsm6dso; imu-bmi160; sensors=; orientation_hid=; motion_hid=; gy
 
 QEMU
 F:	tools/qemu-kernel.sh
+F:	tools/qemu-bench.sh
 F:	tools/qemu-root.sh
 F:	tools/qemu/
 F:	tools/qemu-init/
