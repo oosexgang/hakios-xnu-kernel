@@ -712,7 +712,6 @@ ldo_off(unsigned n)
 #define MCLK_D                  (hw->mclk_cmd + 16)
 #define MCLK_CBCR               (hw->mclk_cbcr)         /* [0] enable, [31] the clock is off */
 #define TITAN_TOP_GDSCR         (CAMERA.top_gdsc)       /* [0] collapse, [11] keep the registers, [31] on */
-#define CBCR_OFF                (1u << 31)
 #define CMD_UPDATE              1u
 #define GDSC_COLLAPSE           1u
 #define GDSC_ON                 (1u << 31)
@@ -1843,8 +1842,6 @@ struct rcg {
 	uint32_t        khz;
 	bool            odd;            /* from PLL0's odd output, not its even one */
 	uint32_t        cmd, source, divider;
-	uint32_t        found_cfg;
-	bool            set;
 };
 static struct rcg rcgs[] = {                    /* (where each is: the SoC file's camera { }, in clocks_up()) */
 	{ .name = "slow_ahb", .khz = 80000, .odd = false },            /* (an SM7325's PLL0 even, 600 MHz, / 7.5) */
@@ -1878,13 +1875,36 @@ struct branch {
 	const char *    name;
 	bool            gcc;
 	uint32_t        cbcr;
-	bool            set;
 };
 static struct branch branches[] = {            /* (the same) */
 	{ .name = "gcc camera_hf_axi", .gcc = true }, { .name = "gcc camera_sf_axi", .gcc = true },
 	{ .name = "cpas_ahb" }, { .name = "camnoc_axi" }, { .name = "csiphyN" }, { .name = "csiNphytimer" },
 	{ .name = "ife_lite_0_csid" }, { .name = "ife_lite_0_cphy_rx" }, { .name = "ife_lite_0" },
 };
+
+/*
+ * The writes of clocks_up(), through qcom_cc.h: what each sets read back (an RCG's configuration as camcc_any(),
+ * a branch's enable), a fault when it is not kept; an RCG's update as it is. Journaled: clocks_down() is the undo.
+ */
+static bool
+titan_put(const struct hakios_cc *cc, uint32_t offset, uint32_t value, uint32_t check, const char *name)
+{
+	wr(cc->base + offset, value);
+	if (check == 0 || (rd(cc->base + offset) & check) == (value & check)) {
+		return true;
+	}
+	if (check == CC_CBCR_ENABLE) {
+		say("camera: the branch %s does not take its enable (%#x)\n", name, rd(cc->base + offset));
+		give_up("a clock that does not read back");
+	} else {
+		say("camera: camcc %#x <- %#x, but it reads %#x\n", offset, value, rd(cc->base + offset));
+		give_up("a camcc register that did not read back");
+	}
+	return false;
+}
+
+static struct hakios_cc titan_camcc = { .name = "camcc", .put = titan_put }, titan_gcc = { .name = "gcc", .put = titan_put };
+static struct hakios_cc_journal titan_clocks;
 
 static bool
 clocks_up(void)
@@ -1907,43 +1927,21 @@ clocks_up(void)
 	for (unsigned i = 0; i < sizeof(branches) / sizeof(branches[0]); i++) {
 		branches[i].cbcr = branch_at[i];
 	}
+	titan_camcc.base = camcc;       /* (as mapped now) */
+	titan_gcc.base = gcc;
 	for (unsigned i = 0; i < sizeof(rcgs) / sizeof(rcgs[0]); i++) {
-		struct rcg *r = &rcgs[i];
-		uint32_t cfg = r->cmd + 4;
+		const struct hakios_cc_rcg c = { .source = rcgs[i].source, .halves = rcgs[i].divider + 1 };
 
-		r->found_cfg = rd(camcc + cfg);
-		if (!camcc_any(cfg, (r->found_cfg & ~0x371fu) | r->source << 8 | r->divider, 0x371f)) {
-			return false;
-		}
-		r->set = true;
-		wr(camcc + r->cmd, rd(camcc + r->cmd) | CMD_UPDATE);
-		if (!wait_bits(r->cmd, CMD_UPDATE, 0, 500)) {
-			say("camera: the RCG %s (%u kHz) does not take its configuration (cmd %#x)\n", r->name, r->khz, rd(camcc + r->cmd));
-			give_up("an RCG that does not update");
+		if (!hakios_cc_rcg_set(&titan_clocks, &titan_camcc, rcgs[i].cmd, &c, 8, rcgs[i].name)) {
+			give_up("an RCG that does not update");         /* (or one that did not read back, said already) */
 			return false;
 		}
 	}
+	/* (a branch on already is left on at the end too) */
 	for (unsigned i = 0; i < sizeof(branches) / sizeof(branches[0]); i++) {
-		struct branch *b = &branches[i];
-		vm_offset_t base = b->gcc ? gcc : camcc;
-
-		if (rd(base + b->cbcr) & 1) {
-			continue;               /* (on already: left on at the end too) */
-		}
-		wr(base + b->cbcr, rd(base + b->cbcr) | 1);
-		if (!(rd(base + b->cbcr) & 1)) {
-			say("camera: the branch %s does not take its enable (%#x)\n", b->name, rd(base + b->cbcr));
-			give_up("a clock that does not read back");
+		if (!hakios_cc_branch_on(&titan_clocks, branches[i].gcc ? &titan_gcc : &titan_camcc, branches[i].cbcr, branches[i].name)) {
+			give_up("a clock that does not come on");
 			return false;
-		}
-		b->set = true;
-		for (unsigned waited = 0; rd(base + b->cbcr) & CBCR_OFF; waited += 10) {
-			if (waited > 500) {
-				say("camera: the branch %s does not come on (%#x)\n", b->name, rd(base + b->cbcr));
-				give_up("a clock that does not come on");
-				return false;
-			}
-			spin_us(10);
 		}
 	}
 	say("camera: the camera's clocks on (%u RCGs, %u branches)\n", (unsigned)(sizeof(rcgs) / sizeof(rcgs[0])),
@@ -1951,28 +1949,11 @@ clocks_up(void)
 	return true;
 }
 
+/* the branches off, then the RCGs as they were and updated, last first */
 static void
 clocks_down(void)
 {
-	for (int i = (int)(sizeof(branches) / sizeof(branches[0])) - 1; i >= 0; i--) {
-		struct branch *b = &branches[i];
-		vm_offset_t base = b->gcc ? gcc : camcc;
-
-		if (b->set) {
-			wr(base + b->cbcr, rd(base + b->cbcr) & ~1u);
-			b->set = false;
-		}
-	}
-	for (int i = (int)(sizeof(rcgs) / sizeof(rcgs[0])) - 1; i >= 0; i--) {
-		struct rcg *r = &rcgs[i];
-
-		if (r->set) {
-			wr(camcc + r->cmd + 4, r->found_cfg);
-			wr(camcc + r->cmd, rd(camcc + r->cmd) | CMD_UPDATE);
-			(void)wait_bits(r->cmd, CMD_UPDATE, 0, 500);
-			r->set = false;
-		}
-	}
+	(void)hakios_cc_undo(&titan_clocks);
 	say("camera: the camera's clocks off\n");
 }
 
