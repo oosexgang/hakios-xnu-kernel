@@ -2,9 +2,9 @@
  * A sampling profiler for one process (boot-arg hakios_prof=NAME, e.g. backboardd): about 1000 times a second each other
  * CPU running a thread of that process is interrupted (cpu_xcall) and the PC it was at is counted -- the user PC, or
  * the kernel PC when the thread was in the kernel. Every hakios_prof_secs (default 10) the log gets the 60 commonest PCs
- * ("dprof: PC count", user ones first marked u, kernel ones k) and the process's images outside the shared cache with
- * their load addresses and the cache's slide, so the PCs can be named on the host (ipsw dyld a2s for the cache, nm
- * for our own libraries). After Data A Live's pandora_prof.c (ShueiTsuki/data-a-live), without its call stacks.
+ * ("dprof: PC count": a user PC marked u, the return address beside it l, a kernel PC k, its caller's c) and the
+ * process's images outside the shared cache with their load addresses and the cache's slide, so the PCs can be named
+ * on the host (ipsw dyld a2s for the cache, nm for our own libraries). After Data A Live's pandora_prof.c (ShueiTsuki/data-a-live), without its call stacks.
  */
 #include <kern/processor.h>
 #include <kern/thread.h>
@@ -218,6 +218,9 @@ prof_sample_cpu(void *arg __unused)
 		prof_user++;
 	} else {
 		prof_count(get_saved_state_pc(st) | 1);                         /* (odd: a kernel PC) */
+		/* ... and its caller's return address, marked 3: a leaf's own PC (current_thread(), a lock's
+		 * spin) says only that it is called often, not by whom */
+		prof_count((get_saved_state_lr(st) & ~3ull) | 3);
 	}
 	prof_samples++;
 }
@@ -295,7 +298,7 @@ prof_report(void)
 	ml_set_interrupts_enabled(istate);
 	hakios_tl("dprof: %s: %llu samples (%llu in user code), %llu lost\n", prof_name, samples, user, prof_lost);
 	for (unsigned t = 0; t < 100 && top[t].count; t++) {
-		hakios_tl("dprof: %c %#llx %u\n", (top[t].pc & 1) ? 'k' : (top[t].pc & 2) ? 'l' : 'u', top[t].pc & ~3ull,
+		hakios_tl("dprof: %c %#llx %u\n", "ulkc"[((top[t].pc & 1) << 1) | ((top[t].pc & 2) >> 1)], top[t].pc & ~3ull,
 		    top[t].count);
 	}
 }
