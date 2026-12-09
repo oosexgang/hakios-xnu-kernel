@@ -183,4 +183,190 @@ phone_perf 还不适合这部手机），`phone_ufs_bench` 给出闪存在 1 到
 
 在运行中的系统里，`hw.board.features` 显示内核为这块板子开启了什么。
 
-> 第 6 节及之后的内容尚未翻译，请阅读英文原文 [porting.md](porting.md#6-parts-that-need-a-driver)。
+## 6. 需要驱动的部件
+
+有些部件不只是地址的问题：触摸控制器在自己的总线上说自己的协议，功放有自己的寄存器。这些是驱动，位于
+`drivers/board/`，每个驱动都有一个以部件及其接线方式命名的功能（`touch-goodix`、`haptic-aw86927`……）。
+
+- 如果你的手机有**同样的部件、同样的接线**，列入该功能试一试。
+- 如果它用的是**某款 SPI 触摸控制器**（`touch-goodix`、`touch-ft3658u`），但在另一个串行引擎或另外的引脚上：
+  填写板级文件的 `touch { }`。`arch/arm64/boot/dts/_template/board.dts` 说明了每个值在设备树和 SoC 时钟驱动中
+  的位置；`tools/qupclocks.py gcc-SOC.c WRAPPER ENGINE` 会替你从该驱动中读出这个引擎的时钟及其投票。
+- 如果它的触摸控制器是 **I2C 上的 FocalTech 芯片**（设备树中某条 `i2c@` 总线下的 `focaltech,...` 节点：
+  FT5x06、FT5x46、FT6x36 及其同类，在骁龙手机上很常见）：列入 `touch-ft5x06` 并填写 `touch-i2c { }`——总线的
+  两个引脚、地址、中断和复位、手指数量和最大坐标，以及它的供电（如果是没有别的部件保持开启的 RPMh 稳压器）。
+  先用 `touchscreen=-1`，它只读取芯片的身份，不做任何改变；`touchscreen=1` 给芯片上电、复位并读取触摸，
+  `ft5x06_steps=N` 让初始化在第 N 步后停下。这个驱动不上传固件：自带闪存的芯片在复位后就能运行，不带闪存的
+  （显示触控一体芯片，FT8719 之类）则不能。它只在模型上运行过，还没有在手机上运行过。
+- 如果它有**同样的部件，但在别的引脚或别的总线上**，而驱动把这些写死在代码里，那就需要把它们改成数据。把这些
+  常量移到板级文件和 `board/board.h` 中，就像按键驱动把它的外设放在 `buttons { }`、闪光灯放在 `torch { }`、
+  振动马达的引脚放在 `haptic { }`、扬声器功放的总线和地址放在 `speaker { }` 中那样：
+  [arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.md#adding-a-kind-of-data) 逐步说明了做法。
+  这些驱动也示范了如何保证这样做是安全的：每个驱动的测试都会在部件位于别处的第二部手机上运行它
+  （`workbench/torch_driver_test.c`、`haptic_driver_test.c`、`speaker_driver_test.c`），于是代码中残留的第一部
+  手机的值，会表现为一个没有响应的部件。
+- 如果它有**别的部件**，就在现有驱动旁边写一个驱动，并在 `board/board.h` 中为它添加一个功能。
+  [writing-a-driver.md](writing-a-driver.md) 是指南，附有一个可以作为起点的示例驱动及其测试，以及驱动可以使用的
+  头文件：SoC 的引脚、在其中两个引脚上手工实现的 I2C、PMIC、RPMh。`board/goodix.c` 旁边的 `board/fts.c` 和
+  `board/ft5x06.c` 展示了同类部件的做法：三种触摸控制器，一个面向 Darwin 的接口（`/dev/hakios-touch`，
+  `bsd/sys/board/input.h`）。
+
+[drivers.md](drivers.md) 列出了每个驱动、它所针对的部件，以及它与某一部手机绑定的程度。先做触摸：没有触摸，
+手机只是一张图片。
+
+如果一块板子没有列入某个驱动的功能却要求启动它，该驱动会打印缺少哪一行，然后什么也不做。这是有意的：这些驱动
+会写引脚和 PMIC 寄存器。
+
+## 7. Darwin 用户空间
+
+用户空间对每部手机都相同：`darwin/userland/` 中的库和 `darwin/tools/` 构建的镜像。与设备有关的部分很少：
+
+- Darwin 被告知自己是哪一款 iPhone（`identity.h`，由 `arch/arm64/boot/build.sh` 根据 IPSW 的设备树生成），并由此
+  决定屏幕布局；
+- 左上角挖孔摄像头时状态栏时钟的偏移：板级文件中 `screen { }` 的 `statusbar-leading-shift`，单位为点
+  （由 `components/statusbar/inject_statusbar.c` 应用）；
+- 启动默认值，在板级文件的 `boot { }` 节中：`fastboot-product`（这部手机上 `fastboot getvar product` 的回答：
+  对于回答其他名字的手机，`./bench` 和 `darwin/tools/boot26.py` 什么也不启动）、`cpus` 和 `bootargs`
+  （一次普通运行的参数）。这一节是可选的；有这一节时，三个键都要有。
+
+镜像如何构建，以及 Darwin 在到达主屏幕的路上需要什么：[darwin26-boot.md](darwin26-boot.md)。
+
+## 8. 提交回来
+
+```sh
+make check
+```
+
+一个移植会去两个地方：
+
+| 内容 | 去处 |
+| --- | --- |
+| 设备包：`arch/arm64/boot/dts/NAME/` 目录，含 `board.dts` 和 `soc.dtsi`，如有 README 和笔记也一并带上 | `devices` 分支，作为其顶层的 `NAME/` 目录。 |
+| 新驱动及其功能、板级或 SoC 文件的新键 | 主分支。 |
+
+不提交任何生成的表：仓库里一张也没有。设备包这样提交：
+
+```sh
+git worktree add ../hakios-devices devices          # devices 分支的一个检出，与本检出并列
+tools/device.py export NAME ../hakios-devices       # 校验设备包，然后复制过去
+```
+
+在那里写它的 `README.md`（哪些能用，哪些在手机上验证过、何时验证，各个值从哪里来；已有的设备包展示了格式），
+然后提交并发送。其他人之后用 `tools/device.py add NAME` 获取它，这条命令会把它复制到他们的检出中，并用他们手中的
+代码校验。如果一个设备包需要主分支还没有的键或功能，这两处修改应当一起提交：在两边都说明这一点。其余内容见
+[CONTRIBUTING.md](../CONTRIBUTING.md)。
+
+### 或者放在自己的仓库里
+
+一部手机不必等待 `devices` 分支：它的设备包可以放在一个独立的仓库里，任何人都可以从那里构建。
+`tools/device.py init ../mido --name mido --soc sm7325 [--dts phone.dts]` 会创建这样一个仓库：其中有
+`tools/boards.py new` 生成的初始设备包，以及 `samples/device-repo/` 中的内容。下面是它的全部内容，包括以后才
+出现的部分（`_template/` 指 `arch/arm64/boot/dts/_template/`）：
+
+```
+my-phone/                        任意 git 托管上的仓库，名字随意                          由谁写出              进入 git
+  board.dts                      手机有什么、在哪里；name = "mido" 给设备包命名           device.py init       是
+                                 （_template/board.dts 解释每个键）                      (boards.py new)
+  soc.dtsi                       它的芯片的各个模块在哪里（_template/soc.dtsi）；如果       device.py init       是
+                                 这里有设备包用同一颗 SoC，就是它的副本
+  README.md                      哪些能用，哪些在手机上验证过、何时验证                    device.py init 给出   是
+                                                                                         格式，之后由你写
+  BUILDING.md                    如何从这个仓库构建和启动                                 device.py init       是
+  .gitignore                     永远不提交的内容（最后几行）                             device.py init       是
+  .github/workflows/check.yml    每次 push 都用内核对设备包的检查来检验                    device.py init       是
+  notes/, ...                    这部手机的其他任何东西：你自己的，随包一起取入            你                   是
+  images/                        供他人启动的镜像（images.md）                            make publish         是
+    README.md                    各版本的索引，最新的在前                                 每次发布重写          是
+    VERSION/                     DATE-COMMIT，除非 VERSION=v1（--version v1）
+      mido.payload               加载器、内核和启动参数                                   make publish         是
+      manifest.json              包含了什么，以及每个文件的 SHA-256                        make publish         是
+      README.md                  如何启动它                                               make publish         是
+      boot.img                   手机的 UEFI 加 payload：只由                             image.py publish     是
+                                 tools/image.py publish --with-uefi 生成                  --with-uefi
+  .git/                          git init，除非指定 --no-git                              device.py init       --
+  firmware/, build/, *.payload   厂商的固件；在这里运行内核工具时生成的东西                你，各工具            永不
+                                 （images/ 之外的 payload）
+  phone.dts, *.dtb, *.dtbo,      设备包起步时依据的 Android 设备树                        你                   永不
+  dts-android/
+  *.ipsw, *.im4p, *.apfs, *.dmg, Apple 的文件，以及由它们生成的 identity                  你                   永不
+  DeviceTree*.bin, identity.bin
+```
+
+只有顶层的 `board.dts` 和 `soc.dtsi` 是必需的：构建只读这两个文件。设备包就是 `board.dts`、`soc.dtsi`、
+`README.md` 和你的笔记；这也是 `tools/device.py add` 取进检出的内容，以及 `export` 发送到 `devices` 分支的内容，
+在那里一个设备包就是 `NAME/` 目录中的同样这些文件。标为“永不”的那几行，即使位于取入设备包的那个目录中，也会
+留在原处。（一个包含多部手机的仓库，每部手机一个目录，`NAME/board.dts`，与 `devices` 分支相同。）
+
+手机的仓库里，除了 `init`、你自己和 `make publish` 之外，什么都不会写入。构建产生的东西都在本仓库的检出中，
+git 在那里全部忽略：
+
+```
+arch/arm64/boot/dts/mido/        取入的设备包（tools/device.py add、make device、make phone），附带
+                                 .from：它从哪里来。在它自己的仓库中修改，而不是这里：update 会重新获取
+build/device-sources/            以 URL 给出的仓库的克隆
+build/boards/                    内核和加载器构建时所用的表，针对这里现有的设备包
+build/images/mido/               mido.payload、manifest.json、README.md，以及在有 firmware/mido/uefi/ 时的
+                                 boot.img（make phone、make image）；make images 时每次运行一个目录
+firmware/mido/uefi/              手机的 UEFI 构建产物，你自己的（第 2 步）
+```
+
+然后，在本仓库的一个检出中：
+
+```sh
+make phone FROM=https://git.example/you/my-phone.git DEVICE=mido   # 取入设备包，并为它构建内核
+tools/device.py add --from https://git.example/you/my-phone.git#v1   # 或者只取入它，指定标签或提交
+tools/device.py add --from ../mido                                   # 或者从你工作的目录取入
+```
+
+（一旦这块板子有了 `uefi { }` 节，并且是这里唯一有这一节的板子，`DEVICE=mido` 就可以省略：镜像工具正是据此
+知道指的是哪部手机。）
+
+仓库会被克隆到 `build/device-sources/`，其中的设备包复制到 `arch/arm64/boot/dts/`，并用这里的代码校验；
+`tools/device.py list` 说明每个设备包从哪里来，再次运行同一条命令或 `tools/device.py update mido` 会获取仓库
+当前的内容。`make phone` 最后生成一个包含加载器、内核和启动参数的镜像（`build/images/NAME/`），
+`make publish DEVICE=NAME REPO=DIR` 把它放进那个仓库的 `images/` 中，供他人启动（[images.md](images.md)）。
+内核的每个驱动和功能对你的手机都和对其他手机一样可用：一块板子开启什么由它的 `features` 决定，每个功能需要
+什么见 [features.md](features.md)（`tools/boards.py status NAME` 会告诉你你的板子接下来可以开启什么）。
+
+## 仍然与最初两部手机绑定的部分
+
+直说出来，免得有人踩坑才发现：
+
+- **GPU。** `board/adreno.c` 启动 A660 系列的 Adreno。两部手机之间的差异是数据（板级文件中的 `gpu { }`，功能
+  `gpu-a660`），GPU 各模块的位置也是数据（SoC 文件中的 `adreno { }`），所以第三部 642 或 642L 只需填写两节。
+  启动序列本身（GMU 的寄存器、时钟控制器的布局、zap shader 的交接）只在这两颗芯片上运行过：其他代际的 Adreno
+  需要修改驱动。zap shader 在交给 TrustZone 之前写入的内存（`board/adreno.c` 中的 `ZAP_MEMORY`，0x8b71a000）
+  是这两部手机的 `qcom,gpu-zap` 保留区；如果你的手机内存布局把它保留在别处，就必须在 `gpu=1` 走到第 19 步之前
+  改掉它，否则 shader 会写进内核正在使用的 RAM。
+- **内存带宽投票**（`ddr-rpmh`）的地址在 SoC 文件中（`rpmh { }`），但它假定了两部手机都具备的条件：sequencer
+  的第一个槽位组是 active 的，内存的总线时钟管理器名为 MC0、SH0 和 ACV。`ddr=1` 只查看并打印你的 SoC 有什么。
+- **声音、麦克风、摄像头和 Wi-Fi** 是特定部件的驱动：SoundWire 上的 WCD938x 编解码器，SoC 的 Wi-Fi DSP 上的
+  WCN6750 射频，SM7325 摄像头模块上的四种摄像头传感器芯片（`board/camera.c` 中的 `chips[]`）。它们是新手机上
+  工作量最大的部分。拥有这些部件的手机之间的所有差异都是数据：
+  - 在 SoC 文件中：各模块的位置（`pins { }`、`clocks { }`、`rpmh { }`、`ipc { }`、`lpass { }`、
+    `camera { }`），麦克风 SoundWire 的 LPASS 引脚（`lpass { }` 的 `swr-tx-pins`），以及这些部件的 DMA 所用的
+    SMMU 流（`smmu { }` 的 `audio-stream`、`wifi-stream`、`camera-stream`）；
+  - 在板级文件中：扬声器的总线、地址、声音引脚和 TDM 接口（`speaker { }`），编解码器的复位（`mic { }`），射频的
+    引脚、供电和固件文件（`wifi { }`），以及摄像头（`camera { }`：给它们供电的 PMIC，以及每个传感器一个
+    `sensor@N` 节点，含芯片型号、引脚、MCLK、CSI 接收器、供电和对焦马达的供电）。
+
+  留在代码里的是与每个部件通信的方式，以及对摄像头而言时钟控制器所用 PLL 的种类（Lucid PLL0 和 Zonda PLL2，
+  与 SM7325 相同）和其时钟的运行频率；每个时钟在哪里、PLL 如何配置、每个输出取自哪个时钟源，都在 SoC 文件的
+  `camera { }` 中，驱动据此算出分频。对于触摸控制器、按键、闪光灯、振动马达和扬声器功放，这就是全部：一部这些
+  部件接线不同的手机，只需填写板级文件中对应的节，不必修改驱动。[features.md](features.md) 列出了每个功能需要
+  什么。
+- **调制解调器**（`modem-sm7325`，`board/mpss.c`）的地址写在代码里：SM7325 上它所用的寄存器块、共享内存、命令
+  数据库和调制解调器保留内存的位置，各个镜像的 TrustZone 编号，以及 IPA 的 SMMU 流。它不要求任何文件中的任何
+  节，所以 `tools/boards.py status` 无法判断它是否适用：它只适用于使用这颗芯片、内存布局相同的手机
+  （[boot-args.md](boot-args.md) 中的 `soc_*` 启动参数可以给出其他地址，用于查看）。
+- **Darwin 的摄像头**（`components/camera/src/camera_device.c`，Darwin 16.5 那一代）按 iPhone X 的方式呈现两个
+  摄像头（光学参数和格式，Darwin 的拍摄栈按它们匹配预设）。手机的哪个传感器是后置、哪个是前置，以及某个传感器
+  的画面是否上下颠倒，由板子决定（`camera { }` 的 `darwin-sensor`、`darwin-front`，传感器的 `upside-down`）；
+  传感器的色彩调校按芯片查找（`fw/camera-CHIP.isp`，由 `components/camera/tools/camtuning.py` 根据手机的调校
+  文件生成）。
+- **写入手机存储**需要移植自己的一个分区，名为 `darwin`，以及它在板级文件 `storage { }` 中的 GPT 条目：两个
+  GUID、首块和末块，以及允许写入的起始块。加载器只对每个字段都与该条目一致的分区执行写入
+  （`arch/arm64/boot/src/own_partition.c`），内核也只在那里请求写入（`bsd/dev/board/ufs.c`），固件则把写入限制在
+  该分区内。没有 `storage { }` 的板子永远不会写入；读取照常工作，数据卷放在 RAM 中。
+- **Renoir 自己的启动路径**使用的加载器和工具还不在本仓库中（见 [architecture.md](architecture.md) 中的
+  “What is not in this repository”）。
