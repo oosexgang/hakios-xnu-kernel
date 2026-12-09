@@ -41,7 +41,7 @@ tools/boards.py doctor MIDO
 ## 4. UEFI（2）
 
 把 Mu-Silicium 移植到这台手机，把它的三个文件放进 `firmware/MIDO/uefi/`（`SILICIUM_UEFI.fd`、`BootShim.bin`、
-`device-tree.dtb`：见 [firmware/README.md](../firmware/README.md)），把它的地址写进板级文件
+`device-tree.dtb`：见 [firmware/README.md](../firmware/README.zh.md)），把它的地址写进板级文件
 （`uefi { fd-base; fd-size; }`）。然后：
 
 ```sh
