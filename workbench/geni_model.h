@@ -37,6 +37,14 @@ static struct {
 	uint32_t inject;                /* status bits the next command ends with, failed */
 	uint32_t short_by;              /* a read ends so many bytes early, as if done */
 	bool tx_status_lies;            /* the TX FIFO's status reads all ones */
+	unsigned slow, looks;           /* a slow line: the TX FIFO's words go out at one look in so many (0: two words every look) */
+	/* with UART firmware: what went out, and the read on the secondary sequencer */
+	uint8_t uart_out[512];
+	uint32_t uart_sent;
+	bool s_running, s_deaf, s_no_cancel;
+	uint32_t s_status;
+	unsigned s_starts, s_overruns, s_cancels, s_aborts;
+	unsigned bad_last;              /* the last word's valid bytes said as this (0: as they are) */
 	/* the command running */
 	bool running;
 	unsigned op, addr;
@@ -99,7 +107,11 @@ geni_wire(void)
 			geni.done_bytes = geni.length;  /* (done, short) */
 		}
 	} else {
-		geni.tx_words = geni.tx_words > 2 ? geni.tx_words - 2 : 0;     /* (two words a look; their bytes were taken as they came) */
+		if (geni.slow == 0) {
+			geni.tx_words = geni.tx_words > 2 ? geni.tx_words - 2 : 0;     /* (two words a look; their bytes were taken as they came) */
+		} else if (++geni.looks % geni.slow == 0 && geni.tx_words > 0) {
+			geni.tx_words--;
+		}
 	}
 	if (geni.done_bytes == geni.length && geni.tx_words == 0) {
 		geni.running = false;
@@ -119,7 +131,8 @@ geni_model_rd(vm_offset_t address)
 		return 0;
 	}
 	switch (offset) {
-	case 0x040: return geni.running;
+	case 0x040: return geni.running | (uint32_t)geni.s_running << 12;
+	case 0x640: return geni.s_status;
 	case 0x064: return geni.no_fifo;
 	case 0x068: return geni.protocol << 8 | geni.version;
 	case 0xe24: return geni.width << 24 | geni.tx_depth << 16;
@@ -136,8 +149,8 @@ geni_model_rd(vm_offset_t address)
 		geni_wire();
 		words = geni.rx_tail - geni.rx_head;
 		status = words;
-		if (words > 0 && !geni.running && geni.rx_last_bytes % 4 != 0) {
-			status |= 0x80000000u | (geni.rx_last_bytes % 4) << 28;
+		if (words > 0 && (geni.protocol == 2 || !geni.running) && (geni.rx_last_bytes % 4 != 0 || geni.bad_last)) {
+			status |= 0x80000000u | (geni.bad_last ? geni.bad_last : geni.rx_last_bytes % 4) << 28;
 		}
 		return status;
 	}
@@ -168,9 +181,11 @@ geni_model_wr(vm_offset_t address, uint32_t value)
 		geni.op = value >> 27;
 		geni.addr = value >> 9 & 0x7f;
 		geni.stop = !(value & 4);
-		geni.length = geni.op == 2 ? *geni_reg(0x270) : *geni_reg(0x26c);
+		geni.length = geni.op == 2 || geni.protocol == 2 ? *geni_reg(0x270) : *geni_reg(0x26c);
 		geni.done_bytes = 0;
-		geni.rx_head = geni.rx_tail = 0;
+		if (geni.protocol != 2) {
+			geni.rx_head = geni.rx_tail = 0;        /* (a UART's RX FIFO is its read's, not this command's) */
+		}
 		geni.dev.pointed = false;
 		*geni_reg(0x910) = 0;
 		if (geni.protocol == 3 && (geni.dev.away || geni.addr != geni.dev.addr)) {
@@ -186,6 +201,27 @@ geni_model_wr(vm_offset_t address, uint32_t value)
 		break;
 	case 0x618:
 		geni.status &= ~value;
+		break;
+	case 0x630:                             /* the read started */
+		if (geni.s_running) {
+			geni.s_overruns++;
+			geni.s_status |= 1u << 1;
+			fprintf(stderr, "MODEL: a read started while one runs\n");
+			break;
+		}
+		geni.s_running = true;
+		geni.s_starts++;
+		break;
+	case 0x634:
+		geni.s_cancels += (value & 4) != 0;
+		geni.s_aborts += (value & 2) != 0;
+		if (!geni.s_deaf && !((value & 4) && geni.s_no_cancel)) {
+			geni.s_status |= value & 4 ? 1u << 4 : value & 2 ? 1u << 5 : 0;
+			geni.s_running = false;
+		}
+		break;
+	case 0x648:
+		geni.s_status &= ~value;
 		break;
 	case 0x604:
 		geni.cancels += (value & 4) != 0;
@@ -210,6 +246,14 @@ geni_model_wr(vm_offset_t address, uint32_t value)
 		for (int j = 0; j < 4 && geni.done_bytes < geni.length; j++, geni.done_bytes++) {
 			uint8_t byte = (uint8_t)(value >> (8 * j));
 
+			if (geni.protocol == 2) {
+				if (geni.uart_sent < sizeof(geni.uart_out)) {
+					geni.uart_out[geni.uart_sent] = byte;
+				}
+				geni.uart_sent++;
+				continue;
+			}
+
 			if (geni.dev.nack_at != 0 && geni.done_bytes == geni.dev.nack_at) {
 				*geni_reg(0x910) = geni.done_bytes;
 				geni.status |= 1u << 10 | 1u << 3 | 1;
@@ -226,6 +270,22 @@ geni_model_wr(vm_offset_t address, uint32_t value)
 			}
 		}
 		break;
+	}
+}
+
+/* with UART firmware: bytes from the line into the RX FIFO, while the read runs; the last word a part one */
+static inline void
+geni_uart_feed(const uint8_t *bytes, uint32_t length)
+{
+	for (uint32_t i = 0; geni.s_running && i < length; i += 4) {
+		uint32_t word = 0, n = 0;
+
+		while (n < 4 && i + n < length) {
+			word |= (uint32_t)bytes[i + n] << (8 * n);
+			n++;
+		}
+		geni.rx[geni.rx_tail++ % GENI_MODEL_FIFO] = word;
+		geni.rx_last_bytes = n;
 	}
 }
 
