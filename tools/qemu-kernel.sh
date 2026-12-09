@@ -111,16 +111,23 @@ for code in $QEMU_FIRMWARE $QEMU_FIRMWARE_PLACES; do
 done
 [ -n "$firmware" ] || die "no aarch64 UEFI firmware (apt: qemu-efi-aarch64)"
 [ -n "$image" ] || [ -f "$HERE/arch/arm64/boot/loader.efi" ] || "$HERE/arch/arm64/boot/build.sh" > /dev/null || die "the loader does not build"
+loader=$HERE/arch/arm64/boot/loader.efi
 
 W=$(mktemp -d)
 trap 'kill "${qemu:-}" 2> /dev/null; rm -rf "$W"' EXIT       # (no qemu yet when it stops before starting one)
+# a payload where the loader of the tree does not look (QEMU_PAYLOAD_BASE, build.config.qemu): a loader of its own for it
+if [ -z "$image" ] && [ "$(printf '%d' "$QEMU_PAYLOAD_BASE")" != "$(printf '%d' 0xF0000000)" ]; then
+	LOADER_OUT=$W LOADER_CFLAGS="${LOADER_CFLAGS:-} -DPAYLOAD_BASE=${QEMU_PAYLOAD_BASE}ULL" "$HERE/arch/arm64/boot/build.sh" > /dev/null ||
+		die "the loader for a payload at $QEMU_PAYLOAD_BASE does not build"
+	loader=$W/loader.efi
+fi
 mkdir -p "$W/esp/EFI/BOOT"
 if [ -n "$image" ]; then
 	# the image's own loader and payload, untouched: what QEMU's UEFI starts is what a phone's would
 	"$HERE/tools/image.py" extract "$image" --payload "$W/payload.bin" --loader "$W/esp/EFI/BOOT/BOOTAA64.EFI" > /dev/null ||
 		die "$image: not an image tools/image.py made"
 else
-	cp "$HERE/arch/arm64/boot/loader.efi" "$W/esp/EFI/BOOT/BOOTAA64.EFI"
+	cp "$loader" "$W/esp/EFI/BOOT/BOOTAA64.EFI"
 	# (a device tree made into the blob the loader reads, as ./bench makes it; a blob as it is)
 	if [ -n "$identity" ] && [ "$(head -c 4 "$identity")" != IDNT ]; then
 		python3 "$HERE/arch/arm64/boot/mkidentity.py" --blob "$W/identity.bin" "$identity" > /dev/null || die "no identity made of $identity"
@@ -137,8 +144,8 @@ cp "${firmware%CODE.fd}VARS.fd" "$W/vars.fd" 2> /dev/null || truncate -s 64M "$W
 machine=("$QEMU" -M "virt,gic-version=$QEMU_GIC" -cpu "$QEMU_CPU" -smp "$cpus" -m "$QEMU_MEMORY" -accel "$QEMU_ACCEL"
 	-drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$W/vars.fd"
 	-drive "file=fat:rw:$W/esp,format=raw,if=virtio" -device virtio-rng-pci -device ramfb
-	-device "loader,file=$W/payload.bin,addr=0xF0000000,force-raw=on" -display "$display"
-	-serial chardev:console -monitor "unix:$monitor,server,nowait" -no-reboot "${devices[@]}" "${extra[@]}")
+	-device "loader,file=$W/payload.bin,addr=$QEMU_PAYLOAD_BASE,force-raw=on" -display "$display"
+	-serial chardev:console -monitor "unix:$monitor,server,nowait" -no-reboot "${devices[@]}" ${extra[@]+"${extra[@]}"})  # (extra may be empty: bash 3.2, macOS's, calls that unbound)
 if [ -n "$interactive" ]; then
 	# (in the foreground: a command a script puts in the background reads nothing of the terminal)
 	echo "qemu-kernel: the console is this terminal (Ctrl-C ends it); the serial log: $log" >&2

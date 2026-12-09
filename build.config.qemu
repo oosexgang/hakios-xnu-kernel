@@ -9,6 +9,9 @@
 # the emulator, and the processor it plays: an ARMv8.2 core of the phones' generation, as the kernel is built for
 export QEMU=${QEMU:-qemu-system-aarch64}
 export QEMU_CPU=${QEMU_CPU:-cortex-a76}
+# On a Mac with Apple's processors QEMU can run the kernel on the processor itself (Hypervisor.framework) instead
+# of translating it: the costs the kernel has are then a real core's (qemu-init's bench), and a boot to the shell
+# takes a third of the time. QEMU_ACCEL=hvf QEMU_CPU=host asks for it; on Linux it is TCG, as below.
 # the machine's memory: Darwin 27's window server and Metal's stand-in want more than 4 GB
 export QEMU_MEMORY=${QEMU_MEMORY:-6G}
 # how QEMU runs the code: TCG with a translation cache larger than its default, which a whole user space fills
@@ -18,4 +21,13 @@ export QEMU_GIC=${QEMU_GIC:-3}
 # an aarch64 UEFI build: QEMU_FIRMWARE, else the first of these that is there (Debian/Ubuntu: qemu-efi-aarch64);
 # its variables file is the one beside it (..._VARS.fd), else an empty one
 export QEMU_FIRMWARE=${QEMU_FIRMWARE:-}
-export QEMU_FIRMWARE_PLACES=${QEMU_FIRMWARE_PLACES:-/usr/share/AAVMF/AAVMF_CODE.fd /usr/share/qemu-efi-aarch64/QEMU_EFI.fd /usr/share/edk2/aarch64/QEMU_EFI.fd}
+export QEMU_FIRMWARE_PLACES=${QEMU_FIRMWARE_PLACES:-/usr/share/AAVMF/AAVMF_CODE.fd /usr/share/qemu-efi-aarch64/QEMU_EFI.fd /usr/share/edk2/aarch64/QEMU_EFI.fd /opt/homebrew/share/qemu/edk2-aarch64-code.fd /usr/local/share/qemu/edk2-aarch64-code.fd}
+# where QEMU puts the payload (the kernel, the RAM disk, the arguments) for the loader to find: the phones' place. The
+# UEFI Homebrew's QEMU comes with uses the memory there for itself and overwrites the payload before the loader reads it
+# (its arguments read as 40 MB of garbage); 0x80000000 is free under both. Another place than the default builds a
+# loader of its own for it (LOADER_OUT, PAYLOAD_BASE) for that boot.
+if [ "$(uname -s)" = Darwin ]; then
+	export QEMU_PAYLOAD_BASE=${QEMU_PAYLOAD_BASE:-0x80000000}
+else
+	export QEMU_PAYLOAD_BASE=${QEMU_PAYLOAD_BASE:-0xF0000000}
+fi
