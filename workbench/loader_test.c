@@ -1026,6 +1026,21 @@ unit(void)
 	CHECK(unit_seed_from_args("myidentity=0011223344556677", &seed) == 0, "another argument whose name ends so");
 }
 
+/* the loader's printf subset: %u takes an unsigned int and the %s after it its string (a %u it did not know took no
+ * argument, and the %s after it read the number as a string's address: the loader stopped with an exception) */
+static void
+print_formats(void)
+{
+	char text[96];
+
+	format_into(text, sizeof(text), "%u past the %u, from \"%s\"", 41u, 1023u, "rd=md0");
+	CHECK(strcmp(text, "41 past the 1023, from \"rd=md0\"") == 0, "%%u then %%s: \"%s\"", text);
+	format_into(text, sizeof(text), "%x %d %u %s", (uint64_t)0xf0000000ull, (uint64_t)12345678901ull, 4294967295u, "end");
+	CHECK(strcmp(text, "f0000000 12345678901 4294967295 end") == 0, "64-bit %%x and %%d beside %%u: \"%s\"", text);
+	format_into(text, 8, "%u%u%u", 1234u, 5678u, 9u);
+	CHECK(strcmp(text, "1234567") == 0, "cut to its room: \"%s\"", text);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1034,7 +1049,7 @@ main(int argc, char **argv)
 		{ "identity_given", identity_given }, { "identity_from_mkidentity", identity_from_mkidentity },
 		{ "unit", unit }, { "clock_as_seconds", clock_as_seconds }, { "nvram", nvram }, { "payload", payload }, { "packed_payload", packed_payload },
 		{ "payload_damaged_ones", payload_damaged_ones }, { "kernel_checked", kernel_checked }, { "device_tree_full", device_tree_full },
-		{ "command_numbers", command_numbers },
+		{ "command_numbers", command_numbers }, { "print_formats", print_formats },
 	};
 
 	if (argc < 2) {
