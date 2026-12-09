@@ -58,8 +58,9 @@ not right):
 
 ## Where packages are kept
 
-This branch describes no phone. It has the emulator's package (`arch/arm64/boot/dts/qemu-virt`) and the templates.
-Phones are packages on the repository's
+This branch has the emulator's package (`arch/arm64/boot/dts/qemu-virt`), the templates, and one phone's package that
+its maintainer keeps here: `arch/arm64/boot/dts/redmi-note-10-je` (Xiaomi Redmi Note 10 JE, SM4350). Other phones are
+packages on the repository's
 [`devices` branch](https://github.com/oosexgang/xnu-kernel-qcom/tree/devices): one directory each, with
 nothing of the code. They change at their own pace, and a phone can be added there without touching
 the kernel.
@@ -109,8 +110,8 @@ tools/boards.py compare renoir --dts device-tree.dts        # a board and its So
 
 None of the three is kept in the repository. The builds make them (`kernel/build.sh`,
 `arch/arm64/boot/build.sh`, `darwin/userland/inj26.sh`), so what is built knows exactly the boards whose packages
-were present: bring the package in, then build. The tests make their own, with three stand-in phones
-(`workbench/devices`).
+were present: bring the package in, then build. The tests make their own, with the stand-in phones
+of `workbench/devices`.
 
 `sysctl hw.board` shows what the running kernel found: `name`, `soc`, `description`, `features`.
 
