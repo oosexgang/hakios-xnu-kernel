@@ -285,6 +285,39 @@ given_back(void)
 	CHECK(device.driven_high == 0 && model.elsewhere == 0, "and nothing else was done to them");
 }
 
+/* registers read and written in one call each, as the part drivers do it; nobody there: false, values left, the stop made */
+static void
+registers(void)
+{
+	static const uint8_t out[3] = { 0x11, 0x22, 0x33 };
+	uint8_t in[3] = { 0 }, left[2] = { 0xee, 0xee };
+	unsigned writes, none;
+
+	a_bus();
+	CHECK(i2c_gpio_take(&bus), "taken");
+	CHECK(i2c_gpio_write_regs(&bus, ADDRESS, 0x30, out, 3), "written");
+	CHECK(device.reg[0x30] == 0x11 && device.reg[0x31] == 0x22 && device.reg[0x32] == 0x33 && device.bytes_in == 4,
+	    "the register and three values: %u", device.bytes_in);
+	CHECK(i2c_gpio_read_regs(&bus, ADDRESS, 0x30, in, 3) && memcmp(in, out, 3) == 0, "read back: %#x %#x %#x", in[0], in[1], in[2]);
+	CHECK(device.bytes_out == 3 && device.starts == 3 && device.stops == 2, "three bytes, no fourth; a second start: %u %u %u",
+	    device.bytes_out, device.starts, device.stops);
+	device.refuse_after = device.writes + 1;
+	CHECK(!i2c_gpio_write_regs(&bus, ADDRESS, 0x40, out, 3) && device.reg[0x40] == 0x11, "a value not acknowledged: false");
+	device.refuse_after = 0;
+	device.absent = true;
+	CHECK(!i2c_gpio_read_regs(&bus, ADDRESS, 0x30, left, 2) && left[0] == 0xee && left[1] == 0xee, "nobody there: values left");
+	writes = model.writes;
+	CHECK(!i2c_gpio_write_regs(&bus, ADDRESS, 0x30, out, 0), "nobody there: not written");
+	none = model.writes - writes;
+	writes = model.writes;
+	CHECK(!i2c_gpio_write_regs(&bus, ADDRESS, 0x30, out, 3), "nor three values");
+	CHECK(model.writes - writes == none, "no byte clocked out after the address went unanswered: %u pin writes, %u for none",
+	    model.writes - writes, none);
+	CHECK(device.stops == 6 && device.starts == 7, "each stopped, one start each: %u %u", device.starts, device.stops);
+	i2c_gpio_give_back(&bus);
+	never();
+}
+
 int
 main(int argc, char **argv)
 {
@@ -292,6 +325,7 @@ main(int argc, char **argv)
 		{ "a_write", a_write }, { "a_read", a_read }, { "every_bit", every_bit }, { "nobody_there", nobody_there },
 		{ "not_at_rest", not_at_rest }, { "stuck_midbyte", stuck_midbyte }, { "stuck_for_good", stuck_for_good },
 		{ "clock_held", clock_held }, { "clock_held_for_good", clock_held_for_good }, { "stuck_nine_clocks", stuck_nine_clocks }, { "given_back", given_back },
+		{ "registers", registers },
 	};
 
 	if (argc < 2) {

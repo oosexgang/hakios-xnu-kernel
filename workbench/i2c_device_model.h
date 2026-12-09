@@ -36,6 +36,7 @@ static struct {
 	unsigned midbyte;               /* it holds the data line low until it has seen this many more clocks */
 	unsigned driven_high;           /* a line driven high by the SoC: never, on an open-drain bus */
 	unsigned writes;                /* bytes written into its registers */
+	unsigned refuse_after;          /* a value written after this many is not taken nor acknowledged (0: every one is) */
 	void (*written)(uint8_t reg, uint8_t value);    /* a write the test wants to see or to change; NULL: the register takes it */
 	uint8_t (*read)(uint8_t reg);   /* a read the test answers; NULL: the register's value */
 	bool streams;                   /* stream_register is a port: bytes after the first go to it too, not to the next */
@@ -119,6 +120,8 @@ changed(void)
 					device.at = device.wide ? (uint8_t)(device.shift * 2) : device.shift;
 					device.expect_register = false;
 					device.bytes_in++;
+				} else if (device.refuse_after != 0 && device.writes >= device.refuse_after) {
+					ours = false;           /* (full: not taken, not acknowledged) */
 				} else {
 					if (device.written != NULL) {
 						device.written(device.at, device.shift);

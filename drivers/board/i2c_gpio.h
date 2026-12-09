@@ -173,4 +173,43 @@ i2c_gpio_unwedge(struct i2c_gpio *bus, unsigned *clocks)
 	return false;
 }
 
+/*
+ * `count' registers of the device at `addr' (7 bits) read from `reg' on, on a bus taken: a start, the
+ * address, the register, a second start, the bytes (all but the last acknowledged), a stop -- the
+ * transaction each part driver on such a bus wrote out. True if the device acknowledged its address
+ * both times and the register; else `values' are left as they were. The stop is made either way.
+ */
+static inline bool __attribute__((unused))
+i2c_gpio_read_regs(const struct i2c_gpio *bus, uint8_t addr, uint8_t reg, uint8_t *values, unsigned count)
+{
+	bool answered;
+
+	i2c_gpio_start(bus);
+	answered = i2c_gpio_write(bus, (uint8_t)(addr << 1)) && i2c_gpio_write(bus, reg);
+	if (answered) {
+		i2c_gpio_start(bus);
+		answered = i2c_gpio_write(bus, (uint8_t)(addr << 1 | 1));
+	}
+	for (unsigned i = 0; answered && i < count; i++) {
+		values[i] = i2c_gpio_read(bus, i + 1 < count);
+	}
+	i2c_gpio_stop(bus);
+	return answered;
+}
+
+/* `count' registers written from `reg' on, on a bus taken: true if every byte was acknowledged; no byte after one that was not */
+static inline bool __attribute__((unused))
+i2c_gpio_write_regs(const struct i2c_gpio *bus, uint8_t addr, uint8_t reg, const uint8_t *values, unsigned count)
+{
+	bool answered;
+
+	i2c_gpio_start(bus);
+	answered = i2c_gpio_write(bus, (uint8_t)(addr << 1)) && i2c_gpio_write(bus, reg);
+	for (unsigned i = 0; answered && i < count; i++) {
+		answered = i2c_gpio_write(bus, values[i]);
+	}
+	i2c_gpio_stop(bus);
+	return answered;
+}
+
 #endif /* HAKIOS_I2C_GPIO_H */
