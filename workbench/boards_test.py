@@ -2087,12 +2087,19 @@ class Repository(unittest.TestCase):
                 self.assertIn(f'| `{argument}` ', reference, f'{feature}: Documentation/boot-args.md has no {argument}=')
         self.assertEqual(sorted(set(boards.FEATURE_BOOTARGS) - {name for _, name in boards.feature_bits()}), [])
 
-    def test_the_repository_names_no_phone(self):
+    def test_the_repository_names_no_phone_but_those_its_readme_names(self):
         # phones are device packages, kept on the devices branch: what the repository tracks under
-        # arch/arm64/boot/dts/ is the emulator's board and the templates
+        # arch/arm64/boot/dts/ is the emulator's board, the templates, and the whole packages of the phones
+        # arch/arm64/boot/dts/README.md says this branch carries
         import files                    # (tools/, on the path: git's list, or a release's)
         tracked = files.listed(['arch/arm64/boot/dts'], root=ROOT)
-        self.assertEqual(sorted({name.split('/')[4] for name in tracked}), ['README.md', '_template', 'qemu-virt'])
+        readme = (ROOT / 'arch/arm64/boot/dts/README.md').read_text()
+        phones = sorted({name.split('/')[4] for name in tracked} - {'README.md', '_template', 'qemu-virt'})
+        for phone in phones:
+            self.assertIn(f'`arch/arm64/boot/dts/{phone}`', readme, f'{phone} is tracked here and the README does not say so')
+            for part in ('board.dts', 'soc.dtsi', 'README.md'):
+                self.assertIn(f'arch/arm64/boot/dts/{phone}/{part}', tracked, f'{phone} is tracked without its {part}')
+        self.assertIn('qemu-virt', {name.split('/')[4] for name in tracked})
 
     def test_the_tests_phones_are_valid_packages(self):
         boards.MORE_DEVICES.append(ROOT / 'workbench/devices')
