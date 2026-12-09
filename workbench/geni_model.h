@@ -9,6 +9,10 @@
  *   0x700 TX FIFO      a word, the first byte in its lowest; 0x780 RX FIFO likewise
  *   0x610 the status   done [0], failure [3], cancel [4], abort [5], NACK [10]; what 0x618 clears
  *
+ * A command not acknowledged says NACK, and in 0x910 (GP length) the bytes that went before it: 0 when
+ * the address was not, more when the device stopped taking data (`nack_at'). An error of the bus can be
+ * made to come with the next command (`inject').
+ *
  * The device takes the first byte of a write as the register it is to be read or written at, and the
  * rest as that register's and the next ones'; a read gives its registers from there. It can be away
  * (every command not acknowledged) or hold the bus (a command that never ends). The model counts the TX
@@ -30,6 +34,9 @@ static struct {
 	bool no_fifo;
 	bool deaf;                      /* takes neither a cancel nor an abort */
 	bool no_cancel;                 /* takes an abort, not a cancel */
+	uint32_t inject;                /* status bits the next command ends with, failed */
+	uint32_t short_by;              /* a read ends so many bytes early, as if done */
+	bool tx_status_lies;            /* the TX FIFO's status reads all ones */
 	/* the command running */
 	bool running;
 	unsigned op, addr;
@@ -43,6 +50,7 @@ static struct {
 	struct {
 		unsigned addr;
 		bool away, holds;       /* not there; holds the bus: a command never ends */
+		uint32_t nack_at;       /* a write's byte it does not acknowledge (0: every one) */
 		bool pointed;           /* this write's first byte has been taken as its register */
 		uint8_t at, reg[256];
 		uint32_t written;
@@ -75,20 +83,25 @@ geni_wire(void)
 		return;
 	}
 	if (geni.op == 2) {
-		while (geni.done_bytes < geni.length && geni.rx_tail - geni.rx_head < geni.rx_depth) {
+		uint32_t length = geni.length > geni.short_by ? geni.length - geni.short_by : 0;
+
+		while (geni.done_bytes < length && geni.rx_tail - geni.rx_head < geni.rx_depth) {
 			uint32_t word = 0, n = 0;
 
-			while (n < 4 && geni.done_bytes < geni.length) {
+			while (n < 4 && geni.done_bytes < length) {
 				word |= (uint32_t)geni.dev.reg[geni.dev.at++] << (8 * n++);
 				geni.done_bytes++;
 			}
 			geni.rx[geni.rx_tail++ % GENI_MODEL_FIFO] = word;
 			geni.rx_last_bytes = n;
 		}
+		if (geni.done_bytes == length) {
+			geni.done_bytes = geni.length;  /* (done, short) */
+		}
 	} else {
-		geni.tx_words = 0;      /* (each word's bytes were taken as it came) */
+		geni.tx_words = geni.tx_words > 2 ? geni.tx_words - 2 : 0;     /* (two words a look; their bytes were taken as they came) */
 	}
-	if (geni.done_bytes == geni.length) {
+	if (geni.done_bytes == geni.length && geni.tx_words == 0) {
 		geni.running = false;
 		geni.status |= 1;
 		geni.stops += geni.stop;
@@ -116,9 +129,9 @@ geni_model_rd(vm_offset_t address)
 		return geni.status;
 	case 0x800:
 		geni_wire();
-		return geni.tx_words;
+		return geni.tx_status_lies ? 0xffffffffu : geni.tx_words;
 	case 0x804: {
-		uint32_t words = geni.rx_tail - geni.rx_head, status = words;
+		uint32_t words, status;
 
 		geni_wire();
 		words = geni.rx_tail - geni.rx_head;
@@ -159,8 +172,14 @@ geni_model_wr(vm_offset_t address, uint32_t value)
 		geni.done_bytes = 0;
 		geni.rx_head = geni.rx_tail = 0;
 		geni.dev.pointed = false;
+		*geni_reg(0x910) = 0;
 		if (geni.protocol == 3 && (geni.dev.away || geni.addr != geni.dev.addr)) {
 			geni.status |= 1u << 10 | 1u << 3 | 1;  /* not acknowledged: NACK, failure, done */
+			break;
+		}
+		if (geni.inject != 0) {
+			geni.status |= geni.inject | 1u << 3 | 1;
+			geni.inject = 0;
 			break;
 		}
 		geni.running = true;
@@ -190,6 +209,13 @@ geni_model_wr(vm_offset_t address, uint32_t value)
 		}
 		for (int j = 0; j < 4 && geni.done_bytes < geni.length; j++, geni.done_bytes++) {
 			uint8_t byte = (uint8_t)(value >> (8 * j));
+
+			if (geni.dev.nack_at != 0 && geni.done_bytes == geni.dev.nack_at) {
+				*geni_reg(0x910) = geni.done_bytes;
+				geni.status |= 1u << 10 | 1u << 3 | 1;
+				geni.running = false;
+				break;
+			}
 
 			if (!geni.dev.pointed) {
 				geni.dev.at = byte;
