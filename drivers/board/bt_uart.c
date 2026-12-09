@@ -24,10 +24,13 @@
 #include "spmi.h"
 #include "bt_hci.h"
 #include "bt_qca.h"
+#include "qcom_cc.h"
 
 static vm_offset_t se, gcc, tlmm, wrapper, db, rsc_base, enable_read, enable_write;
 static bool returning, enable_changed, uart_changed, pins_changed, rcg_changed;
-static uint32_t added_votes, rail[8], rf_clock, saved_rcg[5], saved_pins[5];
+static uint32_t rail[8], rf_clock, saved_rcg[5], saved_pins[5];
+static struct hakios_cc gcc_cc = { .name = "gcc" };
+static struct hakios_cc_journal gcc_votes;      /* the votes clocks_on() added: dropped at cleanup */
 static unsigned rails_added;
 static bool rf_added;
 #define W (&hakios_board()->bluetooth)
@@ -277,8 +280,8 @@ clocks_on(void)
 	for (unsigned i = 0; i < 5; i++) {
 		mask |= 1u << W->votes[i];
 	}
-	added_votes = mask & ~rd(VOTE);
-	wr(VOTE, rd(VOTE) | mask);
+	gcc_cc.base = gcc;
+	(void)hakios_cc_votes_on(&gcc_votes, &gcc_cc, W->vote_register, mask, "qup");
 	for (unsigned i = 0; i < 3; i++) {
 		if (!wait_clear(gcc + W->clocks[i], 1u << 31, 1000)) {
 			hakios_say("bt-uart: GCC clock %u stays off\n", i);
@@ -755,10 +758,9 @@ bt_cleanup(void)
 		}
 		pins_changed = false;
 	}
-	if (added_votes) {
-		hakios_say("bt-uart: dropping GCC votes %#x\n", added_votes);
-		wr(VOTE, rd(VOTE) & ~added_votes);
-		added_votes = 0;
+	if (gcc_votes.count != 0) {
+		hakios_say("bt-uart: dropping GCC votes %#x\n", gcc_votes.entry[0].bit);
+		(void)hakios_cc_undo(&gcc_votes);
 	}
 	if (rf_added) {
 		uint32_t address = rf_clock + 4, zero = 0;
