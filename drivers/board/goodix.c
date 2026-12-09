@@ -231,7 +231,7 @@ io_supply_off(void)
 
 static uint32_t se_source_hz, se_clock_select;
 static struct hakios_cc gcc_cc = { .name = "gcc" };
-static struct hakios_cc_journal votes;  /* the votes clocks_on() found not taken: given back when the chip is powered down */
+static struct hakios_cc_journal gcc_journal;   /* the votes clocks_on() cast, the engine's RCG it set: back when powered down */
 
 #define GENI_SPI_NAME           "goodix"
 #include "geni_spi.h"               /* the engine's registers, SPI set up, a transfer, a recovery;
@@ -248,7 +248,7 @@ clocks_on(void)
 	const uint32_t group = VOTE_QUP_CORE_2X | VOTE_QUP_CORE | VOTE_QUP_M_AHB | VOTE_QUP_S_AHB;
 
 	gcc_cc.base = gcc;
-	(void)hakios_cc_votes_on(&votes, &gcc_cc, WIRED->vote_register, group, "qup wrapper");
+	(void)hakios_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, group, "qup wrapper");
 	if (rd(GCC_SE_DFSR) & 1) {
 		/* preset rates: the lowest that is at least 4 MHz */
 		for (uint32_t level = 0; level < 8; level++) {
@@ -265,15 +265,15 @@ clocks_on(void)
 			return false;
 		}
 	} else {
-		/* the crystal, undivided: nothing else has to be running (not journaled: left so at the end) */
-		if (!hakios_cc_rcg_set(NULL, &gcc_cc, WIRED->se_clock + 0x04, &xo, 8, "se")) {
+		/* the crystal, undivided: nothing else has to be running */
+		if (!hakios_cc_rcg_set(&gcc_journal, &gcc_cc, WIRED->se_clock + 0x04, &xo, 8, "se")) {
 			printf("goodix: the serial engine's clock does not take its configuration (%#x)\n", rd(GCC_SE_CMD));
 			return false;
 		}
 		se_source_hz = XO_HZ;
 		se_clock_select = 0;
 	}
-	(void)hakios_cc_votes_on(&votes, &gcc_cc, WIRED->vote_register, VOTE_SE, "se");
+	(void)hakios_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, VOTE_SE, "se");
 	for (int i = 0; i < 1000; i++) {
 		if (hakios_cc_cbcr_ready(rd(GCC_QUP_M_AHB_CBCR)) && hakios_cc_cbcr_ready(rd(GCC_QUP_S_AHB_CBCR)) &&
 		    !(rd(GCC_SE_CBCR) & CLOCK_OFF)) {
@@ -1274,8 +1274,8 @@ power_on(void)
 /*
  * Everything power_on(), clocks_on() and the bus did, undone, in the vendor driver's order (goodix_berlin_power_off():
  * reset, then the analog supply, then the I/O supply): the chip deselected while it still has its supply, held in
- * reset, its analog supply switched off, the clocks' votes this driver took given back, and the I/O supply's
- * request withdrawn. Once RPMh says the supply is off, nothing of ours drives the chip or pulls one of its lines up:
+ * reset, its analog supply switched off, the clocks' votes this driver took given back and the engine's RCG put
+ * back, and the I/O supply's request withdrawn. Once RPMh says the supply is off, nothing of ours drives the chip or pulls one of its lines up:
  * the bus pins are let go. Without an answer the chip may still be powered, and chip select stays high. Neither
  * sleeps nor takes a lock at the run's end (leaving): bounded by RPMh's own wait.
  */
@@ -1296,7 +1296,7 @@ power_down(void)
 		gpio_configure(PIN_INT, 0, PULL_NONE, 2, false);
 		int_pulled = false;
 	}
-	(void)hakios_cc_undo(&votes);
+	(void)hakios_cc_undo(&gcc_journal);
 	if (io_voted) {
 		(void)io_supply_off();
 	}
@@ -1527,7 +1527,7 @@ hakios_goodix_quiesce(void)
 {
 	__atomic_store_n(&leaving, true, __ATOMIC_SEQ_CST);
 	/* (nothing switched on, or all of it off again already: a chip that was not found) */
-	if (tlmm == 0 || !(io_voted || avdd_on || int_pulled || bus_taken || votes.count != 0)) {
+	if (tlmm == 0 || !(io_voted || avdd_on || int_pulled || bus_taken || gcc_journal.count != 0)) {
 		return;
 	}
 	for (unsigned i = 0; i < 100 && __atomic_load_n(&busy, __ATOMIC_SEQ_CST); i++) {
