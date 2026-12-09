@@ -4,7 +4,7 @@
  * XNU's own corecrypto they rest on (digest and HMAC framing, cc_clear, cc_cmp_safe) from the kernel tree.
  *
  * The published vectors, through the descriptors the kernel calls (FIPS 197, SP 800-38A, RFC 1321,
- * FIPS 180-4, RFC 2202, RFC 4231); and a context that holds no key. Not every caller looks at what a key
+ * FIPS 180-4, RFC 2202, RFC 4231, RFC 8439); and a context that holds no key. Not every caller looks at what a key
  * schedule returned (ESP's does not), so a key of a length AES does not take must leave nothing usable
  * behind, and a context that was never keyed -- zeroed memory, or garbage -- must be refused by every
  * mode rather than run zero rounds and give the plaintext back as the ciphertext.
@@ -77,6 +77,37 @@ test_selftests(void)
 	CHECK(failed == NULL, "the digests' boot self-test: %s", failed);
 	failed = mc_aes_selftest();
 	CHECK(failed == NULL, "AES's boot self-test: %s", failed);
+	failed = mc_chacha_selftest();
+	CHECK(failed == NULL, "ChaCha20's boot self-test: %s", failed);
+}
+
+/* RFC 8439 2.4.2: its sunscreen text under the keystream from counter 1, and blocks made in one call the same as
+ * made one at a time (the counter carried from one to the next) */
+static void
+test_chacha_vectors(void)
+{
+	static const char text[] = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the "
+	    "future, sunscreen would be it.";
+	static const uint8_t nonce[12] = { 0, 0, 0, 0, 0, 0, 0, 0x4a, 0, 0, 0, 0 };
+	uint8_t key[32], stream[128], one[128];
+
+	for (int i = 0; i < 32; i++) {
+		key[i] = (uint8_t)i;
+	}
+	mc_chacha20_blocks(key, 1, nonce, stream, 2);
+	for (size_t i = 0; i < sizeof(text) - 1; i++) {
+		stream[i] ^= (uint8_t)text[i];
+	}
+	check_hex("chacha20: RFC 8439 2.4.2, first 64 bytes", stream,
+	    "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0b"
+	    "f91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d8");
+	check_hex("chacha20: RFC 8439 2.4.2, the rest", stream + 64,
+	    "07ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab7793736"
+	    "5af90bbf74a35be6b40b8eedf2785e42874d");
+	mc_chacha20_blocks(key, 7, nonce, stream, 2);
+	mc_chacha20_blocks(key, 7, nonce, one, 1);
+	mc_chacha20_blocks(key, 8, nonce, one + 64, 1);
+	CHECK(memcmp(stream, one, sizeof(one)) == 0, "chacha20: two blocks in one call are not the two made one by one");
 }
 
 static void
@@ -294,6 +325,7 @@ main(void)
 	test_selftests();
 	test_aes_vectors();
 	test_digest_vectors();
+	test_chacha_vectors();
 	fflush(stdout);
 	test_bad_key();
 	printf("minicrypto_test: %d checks, %d failed\n", checks, failures);

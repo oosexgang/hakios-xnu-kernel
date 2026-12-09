@@ -406,13 +406,14 @@ diff --git a/makedefs/MakeInc.top b/makedefs/MakeInc.top
 diff --git a/osfmk/conf/files b/osfmk/conf/files
 --- a/osfmk/conf/files
 +++ b/osfmk/conf/files
-@@ -407,3 +407,6 @@ osfmk/corecrypto/ccsha512_ltc_di.c	standard
+@@ -407,3 +407,7 @@ osfmk/corecrypto/ccsha512_ltc_di.c	standard
  
  osfmk/prng/prng_random.c	standard
  osfmk/prng/entropy.c   standard
 +osfmk/minicrypto/mc_digests.c	standard
 +osfmk/minicrypto/mc_provider.c	standard
 +osfmk/minicrypto/mc_aes.c	standard
++osfmk/minicrypto/mc_chacha.c	standard
 diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
 --- a/osfmk/conf/files.arm64
 +++ b/osfmk/conf/files.arm64
