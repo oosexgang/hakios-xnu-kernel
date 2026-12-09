@@ -30,6 +30,7 @@ static unsigned accesses;
 static uint32_t camcc_memory[0x10000 / 4];
 static unsigned camcc_writes;
 static long camcc_deaf = -1;
+static long camcc_garbled = -1;         /* (a register that keeps the next write with bit 8 turned over) */
 /*
  * (and, for the scenarios of the MCLK, a camcc that answers: the MCLK RCG's update taken at once, what it takes
  * kept -- its configuration, M, N and D as they are at the update --, the branch running while enabled, PLL2 locked)
@@ -125,6 +126,10 @@ hakios_test_wr(vm_offset_t address, uint32_t value)
 				mclk_taken[r] = camcc_memory[(address - CAMCC_AT) / 4 + 1 + r];
 			}
 			value &= ~1u;
+		}
+		if ((long)(address - CAMCC_AT) == camcc_garbled) {
+			value ^= 1u << 8;
+			camcc_garbled = -1;
 		}
 		if ((long)(address - CAMCC_AT) != camcc_deaf) {
 			camcc_memory[(address - CAMCC_AT) / 4] = value;
@@ -563,6 +568,28 @@ mclk_put_back(void)
 	mclk_cmd_at = mclk_cbcr_at = pll2_mode_at = -1;
 }
 
+/*
+ * An RCG of the camera's clocks whose configuration does not read back as written: a fault, said; and at
+ * clocks_down() the RCG is put back as found. It was written but not marked as set, and stayed as written.
+ */
+static void
+titan_rcg_put_back(void)
+{
+	const uint32_t found = 0x00100004u;
+	uint32_t cfg;
+
+	CHECK(sensors_from_board(), "the board's sensors");
+	select_sensor(1);
+	camcc = CAMCC_AT;
+	cfg = CAMERA.slow_ahb_rcg + 4;
+	camcc_garbled = cfg;
+	camcc_memory[cfg / 4] = found;
+	CHECK(!clocks_up() && broken && logged("did not read back"), "refused: %s", log_text);
+	CHECK(camcc_memory[cfg / 4] != found, "written");
+	clocks_down();
+	CHECK(camcc_memory[cfg / 4] == found, "put back as found: %#x", camcc_memory[cfg / 4]);
+}
+
 /* a sensor's table (RWCTAB02): its head, `modes' modes, two power sequences of `power' entries, and `tables' */
 static uint8_t table[4096];
 
@@ -864,7 +891,7 @@ main(int argc, char **argv)
 		{ "pgpio_dropped", pgpio_dropped }, { "pgpio_given_up", pgpio_given_up }, { "unknown_chip", unknown_chip }, { "no_such_clock", no_such_clock }, { "no_sensor", no_sensor },
 		{ "clock_plan", clock_plan }, { "pm8008_whitelist", pm8008_whitelist },
 		{ "camcc_whitelist", camcc_whitelist }, { "titan_top_power_domain", titan_top_power_domain },
-		{ "mclk_put_back", mclk_put_back },
+		{ "mclk_put_back", mclk_put_back }, { "titan_rcg_put_back", titan_rcg_put_back },
 		{ "camera_table", camera_table }, { "ldo_past_seventh", ldo_past_seventh }, { "csiphy_past_fourth", csiphy_past_fourth },
 		{ "vaf_given_back", vaf_given_back }, { "rails_given_back", rails_given_back }, { "mode_past_limits", mode_past_limits },
 		{ "read_place_kept", read_place_kept },
