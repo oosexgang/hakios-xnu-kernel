@@ -51,6 +51,17 @@
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 die() { echo "qemu-kernel: $*" >&2; exit 1; }
+# a path made absolute without GNU's realpath (macOS has one without -e and -m): must_exist 1 is -e, 0 is -m
+absolute() {
+	local path=$1 must_exist=$2 dir
+	if [ "$must_exist" = 1 ] && [ ! -e "$path" ]; then
+		echo "$path: no such file" >&2
+		return 1
+	fi
+	dir=$(dirname "$path")
+	[ -d "$dir" ] || { echo "$dir: no such directory" >&2; return 1; }
+	printf '%s/%s\n' "$(cd "$dir" && pwd -P)" "$(basename "$path")"
+}
 # the emulator, its processor, memory and firmware: build.config.qemu (QEMU_BUILD_CONFIG: another file of the top)
 HAKIOS=$HERE
 export HAKIOS
@@ -60,27 +71,27 @@ until_text='Waiting on <dict|panic\(' seconds=300 screen='' log=$PWD/qemu-kernel
 with_devices=1 image='' identity=''
 while [ $# -gt 0 ] && [ "${1#--}" != "$1" ]; do
 	case $1 in
-	--image) image=$(realpath -e "$2") || exit 1; shift 2 ;;
+	--image) image=$(absolute "$2" 1) || exit 1; shift 2 ;;
 	--until) until_text=$2; shift 2 ;;
 	--seconds) seconds=$2; shift 2 ;;
-	--screen) screen=$(realpath -m "$2"); shift 2 ;;
+	--screen) screen=$(absolute "$2" 0); shift 2 ;;
 	--type) typed=$2; shift 2 ;;
 	--after) after=$2; shift 2 ;;
-	--log) log=$(realpath -m "$2"); shift 2 ;;
+	--log) log=$(absolute "$2" 0); shift 2 ;;
 	--boot-args) args=$2; shift 2 ;;
 	--defconfig) defconfig=$("$HERE/tools/defconfig.py" "$2") || exit 1; shift 2 ;;
-	--ramdisk) ramdisk=$(realpath -e "$2") || exit 1; shift 2 ;;
-	--identity) identity=$(realpath -e "$2") || exit 1; shift 2 ;;
-	--disk) disk=$(realpath -e "$2") || exit 1; shift 2 ;;
-	--audio) audio=$(realpath -m "$2"); shift 2 ;;
+	--ramdisk) ramdisk=$(absolute "$2" 1) || exit 1; shift 2 ;;
+	--identity) identity=$(absolute "$2" 1) || exit 1; shift 2 ;;
+	--disk) disk=$(absolute "$2" 1) || exit 1; shift 2 ;;
+	--audio) audio=$(absolute "$2" 0); shift 2 ;;
 	--cpus) cpus=$2; shift 2 ;;
 	--qemu) read -ra extra <<< "$2"; shift 2 ;;
 	--quiet) verbose=''; shift ;;
 	--no-devices) with_devices=''; shift ;;
 	--forward) forward=",hostfwd=tcp:127.0.0.1:${2%%:*}-:${2##*:}"; shift 2 ;;
 	--then) then=$2; shift 2 ;;
-	--monitor) monitor=$(realpath -m "$2"); shift 2 ;;
-	--qmp) qmp=$(realpath -m "$2"); shift 2 ;;
+	--monitor) monitor=$(absolute "$2" 0); shift 2 ;;
+	--qmp) qmp=$(absolute "$2" 0); shift 2 ;;
 	--interactive) interactive=1; shift ;;
 	--window) display=gtk; shift ;;
 	*) die "unknown option $1 (the head of this file lists them)" ;;
@@ -102,7 +113,7 @@ if [ -n "$disk" ]; then
 	devices+=(-drive "file=$disk,format=raw,if=none,id=disk0,readonly=on" -device 'virtio-blk-device,drive=disk0')
 fi
 [ -z "$qmp" ] || devices+=(-qmp "unix:$qmp,server,nowait")
-[ -n "$image" ] || { kernel=$(realpath -e "$1") || exit 1; }
+[ -n "$image" ] || { kernel=$(absolute "$1" 1) || exit 1; }
 command -v "$QEMU" > /dev/null || die "no $QEMU (apt: qemu-system-arm; QEMU in build.config.qemu)"
 firmware=
 # shellcheck disable=SC2086  # (a list of places, one a word)

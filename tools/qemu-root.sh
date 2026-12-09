@@ -10,7 +10,7 @@
 # XNU_CLANG_DIR: the directory of clang and ld64.lld (default: where clang is found).
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-out=$(realpath -m "${1:?usage: tools/qemu-root.sh OUT.img}")
+out=$(cd "$(dirname "${1:?usage: tools/qemu-root.sh OUT.img}")" && pwd -P)/$(basename "$1")   # (no GNU realpath on macOS)
 L=${XNU_CLANG_DIR:-$(dirname "$(command -v clang)")}
 [ -x "$L/ld64.lld" ] || { echo "qemu-root: no ld64.lld beside clang in $L (XNU_CLANG_DIR=DIR)" >&2; exit 1; }
 W=$(mktemp -d)
