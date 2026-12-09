@@ -306,6 +306,7 @@ static const struct {
 	{ "echo", "WORDS... say them", command_echo },
 	{ "clear", "the screen emptied", command_clear },
 	{ "time", "COMMAND... how long it took, and of the processors' time (getrusage)", command_time },
+	{ "bench", "[WHAT] [COUNT] the kernel's costs: a system call, a switch, a fault, a fork... in ns", command_bench },
 	{ "as", "UID:GID COMMAND... the command as that user and group, in a child", command_as },
 	{ "nice", "N COMMAND... the command in a child of that priority, -20 (first) to 20 (last)", command_nice },
 	{ "cd", "[DIR] where relative paths start from", command_cd },

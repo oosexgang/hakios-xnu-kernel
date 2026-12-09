@@ -55,6 +55,7 @@ The commands, by what of the kernel they try (one file of `tools/qemu-init/` eac
 | **The shell** (`main.c`) | |
 | `help`, `echo WORDS...`, `clear` | The commands, by group; words said back; the screen emptied (VT100's, which the kernel's video console takes). |
 | `time COMMAND...` | How long a command took on the clock, and of the processors' time in user space and in the kernel (getrusage). |
+| `bench [WHAT] [COUNT]` | The kernel's costs in nanoseconds, each over many repetitions (`bench.c`): a system call (getpid), the clock (gettimeofday), a byte through a pipe, a switch between two processes (a byte passed back and forth through two pipes), a Mach message to a port of its own, a fresh page's fault, a fork with its exit and wait. Its last line has them all, `bench: syscall=N time=N ...`, for comparing two kernels on one machine. |
 | `as UID:GID COMMAND...` | The command in a child that has become that user and group (setgroups, setgid, setuid): what the kernel lets a user who is not root do, and what it does not (EACCES, EPERM). |
 | `nice N COMMAND...` | The command in a child of that priority (setpriority, getpriority): -20 runs first, 20 last; only root may put a process sooner. |
 | `cd [DIR]`, `pwd` | The directory relative paths start from (chdir), and the kernel's path of it (F_GETPATH, as getcwd() asks it). |
