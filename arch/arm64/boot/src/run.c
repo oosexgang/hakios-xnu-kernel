@@ -782,7 +782,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 					continue;
 				}
 				if ((d->type >= 1 && d->type <= 6) || d->type == 9 || d->type == 10) {
-					clean_dcache(d->phys_start, d->phys_start + (d->pages << 12));
+					clean_mapped_dcache(d->phys_start, d->phys_start + (d->pages << 12));
 				}
 			}
 		}
