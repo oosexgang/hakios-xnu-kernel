@@ -161,8 +161,8 @@ diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
 +		/* hakios: a page freed once the system runs goes in front, to be the next one taken -- its lines are
 +		 * still in the caches, and the zeroing of a fresh page or the copy into it writes over them instead of
 +		 * evicting another's, as Linux's per-CPU lists of hot pages do. Apple's way, at the back, takes each
-+		 * time the page longest free: cold, and on a virtual machine perhaps compressed by its host. Boot-arg
-+		 * hakios_free_hot=0 puts them at the back again. */
++		 * time the page longest free: cold, and on a virtual machine perhaps compressed by its host.
++		 * Boot-arg hakios_free_hot=0: a freed page at the back of the free queue, as Apple has it (cold pages taken). */
 +		enter_first          = hakios_free_hot && startup_phase >= STARTUP_SUB_KMEM;
  		break;
  	}
