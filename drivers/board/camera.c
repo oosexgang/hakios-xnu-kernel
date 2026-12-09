@@ -718,7 +718,7 @@ ldo_off(unsigned n)
 #define GDSC_ON                 (1u << 31)
 
 static vm_offset_t gcc, camcc;
-static uint32_t found_mclk_cfg_rcgr, found_mclk_cbcr, found_gdscr, found_mclk_mnd[3];
+static uint32_t found_mclk_cfg_rcgr, found_mclk_cbcr, found_mclk_mnd[3];
 static bool gdsc_switched, mclk_switched, pll2_switched;
 
 /*
@@ -800,22 +800,41 @@ wait_bits(uint32_t offset, uint32_t mask, uint32_t want, uint32_t us)
 	return false;
 }
 
+#include "qcom_cc.h"
+
+/* camcc as qcom_cc.h switches it for the sensor: written only through camcc_put() (its list, each write read back) */
+static bool
+sensor_put(const struct hakios_cc *cc __unused, uint32_t offset, uint32_t value, uint32_t check, const char *name __unused)
+{
+	return camcc_put(offset, value, check);
+}
+
+static struct hakios_cc camcc_sensor = { .name = "camcc", .put = sensor_put };
+
+static const struct hakios_cc *
+sensor_cc(void)
+{
+	camcc_sensor.base = camcc;      /* (as mapped now) */
+	return &camcc_sensor;
+}
+
 static bool
 gdsc_on(void)
 {
-	found_gdscr = rd(camcc + TITAN_TOP_GDSCR);
-	if (!(found_gdscr & GDSC_COLLAPSE) && (found_gdscr & GDSC_ON)) {
+	uint32_t found = rd(camcc + TITAN_TOP_GDSCR);
+	bool on;
+
+	if (!(found & GDSC_COLLAPSE) && (found & GDSC_ON)) {
 		say("camera: the titan top power domain was on already\n");
 		return true;
 	}
-	if (!camcc_put(TITAN_TOP_GDSCR, found_gdscr & ~GDSC_COLLAPSE, GDSC_COLLAPSE)) {
-		return false;
-	}
-	gdsc_switched = true;
-	spin_us(1);
-	if (!wait_bits(TITAN_TOP_GDSCR, GDSC_ON, GDSC_ON, 100)) {
-		say("camera: the titan top power domain does not come on (%#x)\n", rd(camcc + TITAN_TOP_GDSCR));
-		give_up("a power domain that does not come on");
+	on = hakios_cc_gdsc_on(NULL, sensor_cc(), TITAN_TOP_GDSCR, "titan top GDSC");
+	/* (switched once the collapse bit is cleared, whether or not the power came) */
+	gdsc_switched = !(rd(camcc + TITAN_TOP_GDSCR) & GDSC_COLLAPSE);
+	if (!on) {
+		if (gdsc_switched) {
+			give_up("a power domain that does not come on");
+		}
 		return false;
 	}
 	say("camera: the titan top power domain on (%#x)\n", rd(camcc + TITAN_TOP_GDSCR));
@@ -825,13 +844,14 @@ gdsc_on(void)
 static void
 gdsc_off(void)
 {
+	bool off;
+
 	if (!gdsc_switched) {
 		return;
 	}
-	wr(camcc + TITAN_TOP_GDSCR, rd(camcc + TITAN_TOP_GDSCR) | GDSC_COLLAPSE);
+	off = hakios_cc_gdsc_off(sensor_cc(), TITAN_TOP_GDSCR, "titan top GDSC");
 	gdsc_switched = false;
-	say("camera: the titan top power domain %s (%#x)\n", wait_bits(TITAN_TOP_GDSCR, GDSC_ON, 0, 100) ? "off" : "NOT OFF",
-	    rd(camcc + TITAN_TOP_GDSCR));
+	say("camera: the titan top power domain %s (%#x)\n", off ? "off" : "NOT OFF", rd(camcc + TITAN_TOP_GDSCR));
 }
 
 /* MCLK at 19.2 MHz: the RCG from the crystal, divider 1, no M/N; then the branch; then the pin. */
