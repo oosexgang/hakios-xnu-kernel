@@ -1,0 +1,105 @@
+# 编写驱动
+
+> 英文原文：[writing-a-driver.md](writing-a-driver.md)，译自提交 5232360f。译文如与原文不一致，以原文为准。
+
+本文说明在这里如何为又一个部件编写驱动，并附有一个由 `make check` 构建和测试的示例：
+[examples/example_led.c](examples/example_led.c)，SoC 某个引脚上的一盏灯，以及它的测试
+[examples/example_led_test.c](examples/example_led_test.c)。请对照本页阅读这两个文件，然后复制它们。
+[drivers.md](drivers.md) 列出了已有的驱动；[porting.zh.md](porting.zh.md) 第 6 步说明一部手机什么时候需要新驱动。
+
+## 规则及其原因
+
+除了关于等待的那一条，每条规则在示例中都有对应的位置。
+
+| 驱动 | 原因 | 在示例中 |
+| --- | --- | --- |
+| 只在有它的启动参数时才启动 | 没人要求的驱动不得接触硬件。`led=0` 和不给参数是一样的：什么都不读，什么都不说。 | `example_led_init()`，1 |
+| 只在有该部件的板子上启动 | 内核对所有板子是同一个。部件的驱动会询问 `hakios_board_has(HAKIOS_HAS_…)`，被拒绝时说明 `board.dts` 缺少哪一行。 | `example_led_init()`，2 |
+| 从板子获取地址 | 芯片某个模块的位置来自 `hakios_board()`，绝不来自常量。没人描述过的机器没有板子（`hakios_board()` 为 NULL）。 | `ml_io_map(hakios_board()->pins.tlmm, …)` |
+| 有一个只读级别 | 在新手机上的第一次运行不应写入。级别 1 只读取并记录日志；它记录的内容说明级别 2 是否安全。 | `look()` |
+| 写之前先检查 | 那里的东西可能不是驱动所预期的：另一个部件，一个正在使用的引脚。说出来，然后不要动它。 | "is in use as function" |
+| 说出它在做什么 | `hakios_say()` 立即在加载器的日志中写一行（手机运行时就能读到），也写入内核的日志。这些行也是测试所检查的内容。 | 每一处 `hakios_say()` |
+| 不拖住启动 | 需要等待的工作放进驱动自己的线程。 | `kernel_thread_start()` |
+| 先声明等待，再看一次 | 一个睡到被唤醒为止的线程，会先读取自己的状态，然后睡眠。在这两者之间到来的唤醒不会唤醒任何人。所以：`assert_wait()`，再看一次唤醒可能改变的东西，如果确实变了就 `clear_wait()` 并重新来过，然后才 `thread_block()`。带超时的等待（`assert_wait_timeout()`）最坏只是迟到；不带超时的则会一直睡下去。 | 示例中没有；见 `board/backlight.c`（`pokes`）、`board/lx.c` |
+| 让硬件恢复原状 | 返回加载器时，每个驱动都要撤销它做过的事。这一过程中不能睡眠，也不能获取锁。 | `example_led_quiesce()` |
+
+## 驱动可以使用什么
+
+`drivers/board/` 中的头文件。每个头文件在开头几行说明它的用途；凡是接触硬件的，在 `workbench/` 中都有自己的
+测试。
+
+| 头文件 | 提供什么 | 数据在哪里 |
+| --- | --- | --- |
+| `board/board.h` | `hakios_board()`：板子的那一行，带有每个地址。`hakios_board_has()`：板子是否列入了某个功能。 | 设备包和 SoC 文件 |
+| `board/log.h` | `hakios_say()`：向两个日志各写一行；在内核日志不能写的地方，只写加载器的日志。 | — |
+| `board/mmio.h` | `rd()`、`wr()`：32 位寄存器。写操作必须在下一行之前到达时用 `HAKIOS_MMIO_SYNC`，对 hypervisor 模拟的部分用 `HAKIOS_MMIO_EXACT`。定义了 `HAKIOS_MMIO_TEST` 时，它们由测试提供。 | — |
+| `board/time.h` | `sleep_ms()`、`sleep_us()`、`spin_us()`（用于不能睡眠的地方）、`now_us()`。 | — |
+| `board/kernel.h` | 内核的头文件没有向 `bsd/dev` 提供的内核功能：`ml_io_map()`、`kvtophys()`、`thread_terminate()`、加载器的日志、内存盘。 | — |
+| `board/cache.h` | 另一个总线主设备绕过缓存读写的内存：`hakios_cache_clean()`、`hakios_cache_flush()`、`hakios_cache_invalidate()`；`hakios_barrier()`。在主机上只约束编译器。 | — |
+| `board/tlmm.h` | SoC 的引脚：`gpio_configure()`、`gpio_output()`、`gpio_set()`、`gpio_get()`。 | SoC 文件的 `pins { }` |
+| `board/qcom_cc.h` | 时钟控制器的 branch、投票、RCG、电源域和复位，按 Linux 的高通时钟驱动（其 `clk/qcom` 目录）的方式切换，每次修改都记入日志：`hakios_cc_undo()` 把原来的状态恢复回去。 | SoC 文件（控制器在哪里）；驱动（哪个寄存器是哪个时钟） |
+| `board/i2c_gpio.h` | 在其中两个引脚上手工实现的 I2C，用于这里没有人驱动的总线上的部件：获取和释放总线、起始条件、发送一个字节、接收一个字节。 | — |
+| `board/spmi.h` | 通过仲裁器访问 PMIC：查找通道、一次读、一次写、状态的含义。在 `hakios_spmi_lock()` 之下进行。 | `spmi { }` |
+| `board/cmd_db.h` | 按名称查找 RPMh 的资源：供电轨及其电平、稳压器、总线时钟管理器。 | `rpmh { }` |
+| `board/rpmh.h` | `hakios_rpmh_send()`：向 RPMh 发送请求并等待完成。在 `hakios_rpmh_lock()` 之下进行。 | `rpmh { }` |
+| `board/smem.h` | SoC 各处理器共享的内存：两个处理器之间的分区，以及按编号查找其中的条目。 | `ipc { }` |
+| `board/ipc.h` | 常开处理器的 mailbox 寄存器，以及处理器之间的 doorbell 寄存器；它所给出的 mailbox 能否放下一条消息。 | `ipc { }` |
+| `board/smp2p.h` | SMP2P 条目的结构，以及按名称取其中的一个字：两个处理器如何互相告知状态。 | — |
+| `board/glink_queue.h` | GLINK 在这块内存中所用的两个队列：标记的算术、消息的命令以及每条消息的长度。 | — |
+| `board/mdt.h` | 高通拆分处理器固件镜像的方式：检查头文件、它的各个段、哪些要加载，以及每个段是否位于该处理器的内存中。 | 板子的 `adsp { }`、`wifi { }`（内存） |
+| `board/smmu.h` | SMMU（MMU-500）的寄存器：流匹配、上下文 bank、转换设置。 | `smmu { }`（它在哪里，以及各部件的流） |
+| `board/scm.h` | `hakios_scm_call()`：对 TrustZone 的调用，被抢占时重新发起；外设认证服务的调用。 | — |
+| `board/qrtr_frame.h` | 经由 GLINK 到达的 QRTR 数据报：两种版本的头部，以及数据报的字节在哪里。 | — |
+
+还没有的东西先写在驱动里，等到第二个驱动也需要它时，再移到头文件中。
+
+## 步骤
+
+1. **复制示例**到 `drivers/board/NAME.c`。驱动根据数据可以在任何板子上工作；针对单一部件的驱动以该部件命名。
+   `scripts/new-driver.py NAME` 完成这一步以及第 4 步中机械性的那一半——复制测试、加入 `workbench/run.sh` 的
+   列表、在 `MAINTAINERS` 中加入这一部分——并打印其余要做的事。
+2. **数据。** 一个部件对应一个功能：`board/board.h` 中的一个 `HAKIOS_HAS_…` 位；`tools/boards.py` 中启动它的
+   启动参数（`FEATURE_BOOTARGS`）、它需要的节（`FEATURE_NEEDS`、`FEATURE_NEEDS_OF_BOARD`），如果是针对单一部件
+   的驱动，还有它在 `PART_DRIVERS` 中的前缀；它在 `arch/arm64/boot/dts/_template/board.dts` 顶部功能列表中的
+   名称，以及它在 [drivers.md](drivers.md) 中的那一行；然后运行
+   `tools/boards.py features > Documentation/features.md`。缺少其中任何一处，`make check` 都会失败。驱动需要的
+   地址如果还没有哪一节提供，就成为一个新键：[arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.md)
+   的“Adding a kind of data”列出了需要改动的七个地方。
+3. **编译它**：针对组装好的目录树，一秒钟即可完成，不需要内核工具链：
+
+   ```sh
+   kernel/syntax-check.sh --tree ../xnu-12377-hakios bsd/dev/NAME.c
+   ```
+
+4. **在主机上测试它。** 把示例的测试复制为 `workbench/NAME_driver_test.c`，并把它的名字加入
+   `workbench/run.sh` 中的列表。测试在 `rd()` 和 `wr()` 后面放一个硬件模型，包含驱动自己的文件，每个进程运行
+   一个场景。已有的模型：`workbench/tlmm_model.h`（引脚）、`workbench/spmi_model.h`（PMIC 仲裁器，也可以丢弃
+   传输）、`workbench/i2c_device_model.h`（两个引脚组成的总线上的一颗芯片）、`workbench/rsc_model.h`（RPMh 的
+   sequencer）、`workbench/cmd_db_image.h`（命令数据库）。先写驱动绝对不能做的事的场景。然后故意破坏驱动，一次
+   一行，确认每次都有一个场景失败（`workbench/mutate.sh` 在副本中完成这件事，并说明是哪个场景发现了这处修改；
+   `workbench/mutants.py TEST SOURCE` 自己做简单的修改，并打印出没有被任何场景发现的那些）：无论驱动做什么都能
+   通过的测试，什么也没有测试。在主机上，测试在地址和未定义行为 sanitizer 下运行：越过表的读取或未对齐的加载都会
+   失败。
+5. **加入构建**：在组装好的目录树的 `bsd/conf/files` 中加一行；在 `drivers/board/Kconfig` 中为它加一个
+   `config` 条目（[kconfig.md](kconfig.md) 的“Adding a driver”）；把它的启动函数作为 `bsd/dev/board/drivers.c`
+   列表中的又一行，放在 `if (CONFIG_NAME)` 之下、它所依赖的驱动之后（这个列表是启动每个驱动的地方，按顺序进行；
+   驱动自己决定是否有事要做）。然后运行 `kernel/export.sh`（[kernel/README.md](../kernel/README.md)）。它能否在
+   整个内核中编译和链接，只需一次构建即可知道，在任何 Linux 机器上都可以，不需要 theos：用 LLVM 的工具
+   （[building.zh.md](building.zh.md)）从头构建只需几分钟，`XNU_WARNINGS=1` 会显示编译器对这个文件的意见
+   （HakiOS 自己的文件没有警告；请保持这样）。`make analyze-kernel` 对它们运行 clang 的静态分析器，并列出在
+   HakiOS 代码行中发现的问题：赋值之前就使用的值、可能为空的指针、可能除以零的除法。它不知道 `uiomove()` 会填满
+   给它的缓冲区，因此对每次读取都会报告；其余的都值得看一看。
+6. **为它写文档**：在文件中用注释写出每个启动参数，形式为 `name=…`（`make docs` 把它们放进
+   [boot-args.md](boot-args.md)），并在 [drivers.md](drivers.md) 中加一行。设备节点在 `bsd/sys/board/*.h` 中的
+   接口如果被 Darwin 一侧编译使用，在 `userland/userland/src/board/` 中有一份副本：两处都要修改（`make lint` 会
+   检查程序看到的两者是否相同）。
+7. **在手机上**：先用级别 1。随修改一起附上日志行，并在设备包的 README 中写明看到了什么
+   （[CONTRIBUTING.md](../CONTRIBUTING.md)）。
+
+## 主机测试能说明什么，不能说明什么
+
+它能说明驱动如何处理它读到的内容：接触了哪些寄存器、按什么顺序、拒绝了什么、是否做了清理。它运行的是内核所
+编译的那个文件，既在主机上运行，也作为 arm64 代码运行。
+
+它无法说明模型就是硬件。从 Linux 驱动中得到的寄存器布局，与根据同一来源写出的模型彼此一致，但不一定与手机一致。
+手机上的级别 1 正是为此而设。
