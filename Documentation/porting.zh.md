@@ -1,6 +1,6 @@
 # 移植到另一款高通手机
 
-> 英文原文：[porting.md](porting.md)，译自提交 09e1cd4a。译文如与原文不一致，以原文为准。
+> 英文原文：[porting.md](porting.md)，译自提交 e9a309b9。译文如与原文不一致，以原文为准。
 
 本文按顺序说明移植需要做的事。请先读 [architecture.md](architecture.md)：它说明了哪些部分是数据，哪些是驱动，
 哪些对所有设备都相同。
@@ -69,7 +69,7 @@ tools/boards.py doctor mido  # 按步骤检查设备包：已有什么，第一�
 make check
 ```
 
-`doctor` 按本指南的步骤进行：`new` 留下待填的值（带文件中的行号），第 2、3 步还需要的东西（UEFI 节及其构建产物、
+`doctor` 按本指南的步骤进行：`new` 留下待填的值（带文件中的行号），注释中仍留着的模板用语（`CODENAME`，或者在另一个地址旁边的示例节点，例如 `clock-controller@100000`：`new` 会在这些位置写上设备树自己的 compatible 和地址），第 2、3 步还需要的东西（UEFI 节及其构建产物、
 加载器节、I/O 窗口），以及接下来可以列入的功能。只要 `check` 还不接受这个设备包，它的退出码就不为 0。
 `make check` 运行所有不需要手机的检查（脚本语法、板子、内核配置、文档和主机测试）：需要一个 C 编译器、
 Python 3.12 或更新版本以及 git（[building.zh.md](building.zh.md)）。
@@ -210,7 +210,8 @@ phone_perf 还不适合这部手机），`phone_ufs_bench` 给出闪存在 1 到
   手机的值，会表现为一个没有响应的部件。
 - 如果它有**别的部件**，就在现有驱动旁边写一个驱动，并在 `board/board.h` 中为它添加一个功能。
   [writing-a-driver.zh.md](writing-a-driver.zh.md) 是指南，附有一个可以作为起点的示例驱动及其测试，以及驱动可以使用的
-  头文件：SoC 的引脚、在其中两个引脚上手工实现的 I2C、PMIC、RPMh。`board/goodix.c` 旁边的 `board/fts.c` 和
+  头文件：SoC 的引脚、在其中两个引脚上手工实现的 I2C、PMIC、RPMh。对于一颗没人运行过的芯片，
+  [chipsets.zh.md](chipsets.zh.md) 说明这些头文件各自对它默认了什么（引脚在一个块中、PMIC 仲裁器的版本等）。`board/goodix.c` 旁边的 `board/fts.c` 和
   `board/ft5x06.c` 展示了同类部件的做法：三种触摸控制器，一个面向 Darwin 的接口（`/dev/hakios-touch`，
   `bsd/sys/board/input.h`）。
 

@@ -1,6 +1,6 @@
 # 芯片：所有骁龙通用的驱动
 
-> 英文原文：[chipsets.md](chipsets.md)，译自提交 14abcfe2。译文如与原文不一致，以原文为准。
+> 英文原文：[chipsets.md](chipsets.md)，译自提交 e9a309b9。译文如与原文不一致，以原文为准。
 
 **Common to every Snapdragon**（所有骁龙通用）菜单中的驱动（`drivers/board/Kconfig`，[kconfig.zh.md](kconfig.zh.md)）
 是为 SDM845 以来的每一颗高通芯片一次写成的：其中没有任何只属于某一颗芯片的内容。芯片给它们的是 SoC 文件（设备包
@@ -84,6 +84,26 @@
 **存储。** 厂商的设备树把主机的寄存器命名为 `ufs_mem`，Linux 的命名为 `std` 或不命名（`qcom,ufshc` 的第一个
 reg）；两者都能读取。
 
+## 新芯片上的共用辅助头文件
+
+通用驱动和部件驱动都通过 `drivers/board/` 中的辅助头文件访问硬件（[writing-a-driver.zh.md](writing-a-driver.zh.md)
+中的表格说明每个头文件为驱动提供什么）。对于一颗没人运行过的芯片，下表说明每个头文件从 SoC 文件中取得什么、对芯片
+默认了什么。如果默认的情况不成立，要修改的是这个辅助头文件，而不是每个使用它的驱动。
+
+| 头文件 | 来自 SoC 文件 | 默认的情况 | 在新芯片上 |
+| --- | --- | --- | --- |
+| `board/mmio.h`、`time.h`、`cache.h`、`kernel.h`、`log.h`、`board.h` | — | 不涉及任何芯片：属于内核和 arm64 架构 | 无需处理 |
+| `board/tlmm.h`，以及建立在它之上的 `board/i2c_gpio.h` | `pins { tlmm }` | 引脚在一个块中，GPIO n 的两个寄存器位于其中 0x1000 × n 处，配置字采用 Linux `pinctrl-msm.c` 的格式（上下拉 [1:0]、功能 [5:2]、驱动强度 [8:6]、输出 [9]）；最多 256 个引脚 | 节点只有一个 `reg` 的引脚控制器属于这种情况，`tools/boards.py new --dts` 会写出 `pins { }`。分成多个 tile 的（`reg-names` 为 "north"、"south" 等）则不是：`new` 会说明这一点，并且不写 `pins { }`；驱动引脚的部件驱动要等 `tlmm.h` 支持 tile |
+| `board/qcom_cc.h` | 各个控制器的位置：`clocks { gcc, dispcc }`、`adreno { gpucc }`、`camera { camcc }` | Linux 的 drivers/clk/qcom 中的寄存器类型：branch 的 CBCR（bit 0 打开，bit 31 表示关闭）、投票寄存器、RCG 的命令和配置寄存器、GDSC（bit 0 关断，bit 31 表示有电）、模块复位 | 哪个寄存器是哪个时钟由芯片决定：偏移在它的 `gcc-CODENAME.c` 和 `dispcc-CODENAME.c` 中，写进 SoC 文件的键（`clocks { }`、`camera { }`）或部件驱动自己的数据 |
+| `board/spmi.h` | `spmi { }` | 版本 5、7 或 8 的 PMIC 仲裁器，由其版本寄存器区分 | 不认识版本 2 和 3；版本 7 是凭记忆写的（见上文“PMIC 仲裁器”）。先用只读取的 `buttons=1` |
+| `board/cmd_db.h` | `rpmh { cmd-db, cmd-db-size }` | 命令数据库的格式与 Linux `cmd-db.c` 读取的相同 | 无需处理；其中的名称属于芯片及其 PMIC（`ddr=1` 和 `speaker_probe=1` 会打印数据库中有的名称） |
+| `board/rpmh.h` | `rpmh { rsc, tcs-offset }` | 定序器的第一个槽组是 active 槽组 | 如果设备树的 `qcom,tcs-config` 把别的类型列在前面，`new --dts` 会说明 |
+| `board/ipc.h` | `ipc { aoss, ipcc }` | 常开处理器的 QMP 邮箱，以及各处理器互相通知所用的 IPCC 模块（`qcom,ipcc`） | 缺少其中之一的设备树不会得到 `ipc { }`（其余都找到时，会提示缺少什么）：与其他处理器通信的驱动（`adsp`、`wifi-wcn6750`）不能列入 |
+| `board/smem.h`、`smp2p.h`、`glink_queue.h`、`qrtr_frame.h`、`mdt.h`、`scm.h` | `ipc { smem, smem-size, smem-lock }`（用于 `smem.h`） | Linux 中高通的格式和协议：共享内存、SMP2P、GLINK、QRTR、拆分的固件镜像、TrustZone 调用。不涉及任何芯片的寄存器 | 无需处理；哪个处理器、哪个镜像、哪个 TrustZone 编号由各个驱动决定 |
+| `board/smmu.h` | `smmu { apps }`，以及各部件的流 | Arm MMU-500（设备树中的 `qcom,qsmmu-v500`、`qcom,...-smmu-500`、`arm,mmu-500`） | 流由芯片决定：各部件节点的 `iommus` |
+| `board/cpufreq_hw.h` | `cpufreq { }` | EPSS 或 OSM 的布局 | 见上文“核心的调频模块” |
+| `board/geni_spi.h` | 板子的 `touch { serial-engine }` | Linux `qcom-geni-se.c` 所驱动的 QUPv3 串行引擎（GENI），以及引擎时钟的来源：晶振、600 MHz 的 GPLL0 及其一半（`rcg_rate()`） | 如果芯片的 GCC 用别的来源给引擎供时钟，需要把它们加进 `rcg_rate()`：`tools/qupclocks.py` 会显示芯片 `gcc-CODENAME.c` 中该引擎的时钟 |
+
 ## 点亮一颗芯片
 
 1. `tools/boards.py new NAME --soc SOC --dts phone.dts`（手机的设备树，用 `dtc -I dtb -O dts` 从其 `dtbo` 或
@@ -95,7 +115,8 @@ reg）；两者都能读取。
 4. 每次一个驱动，用它的启动参数（[porting.zh.md](porting.zh.md)，第 5 步）：每个驱动在写入任何东西之前，都会在
    日志中说出它发现了什么（仲裁器的版本、频率表、传感器的读数）。
 5. 之后是手机的各个部件（触摸、GPU、射频、音频、摄像头）：它们的驱动针对特定部件（[drivers.md](drivers.md)），
-   用一个自己的片段开启手机所具有的那些。
+   用一个自己的片段开启手机所具有的那些。它们与通用驱动共用哪些东西、其中哪些是新芯片可能没有的，见上文
+   “新芯片上的共用辅助头文件”。
 
 ## 尚未完成
 
