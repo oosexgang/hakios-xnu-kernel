@@ -359,7 +359,20 @@ diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
  MACHINE_FLAGS_ARM64_T8101 = -DARM64_BOARD_CONFIG_T8101			-mcpu=apple-a14
  MACHINE_FLAGS_ARM64_T8103 = -DARM64_BOARD_CONFIG_T8103                  -mcpu=apple-a14
  MACHINE_FLAGS_ARM64_T6000 = -DARM64_BOARD_CONFIG_T6000			-mcpu=apple-a14
-@@ -1148,10 +1149,14 @@ LDFILES_KERNEL_ONLY = $(TARGET)/all-kpi.exp $(TARGET)/all-alias.exp $(TARGET)/sy
+@@ -1098,8 +1099,10 @@ LDFLAGS_KERNEL_RELEASEARM64     = \
+ 	$(LDFLAGS_KERNEL_SEGARM64) \
+ 	$(LDFLAGS_KERNEL_STRIP_LTO)
+ 
+-LDFLAGS_KERNEL_ONLY_CONFIG_RELEASEARM64     = \
+-	-Wl,-exported_symbols_list,$(TARGET)/all-kpi.exp
++# hakios: no exported symbols list, as in DEVELOPMENT. Apple's (all-kpi.exp) names what its closed parts have and this
++# kernel has not -- SPTM's and the DARTs' calls, DriverKit's state copiers -- and the link of a RELEASE kernel stopped on
++# each; no extension is linked against this kernel's exports here.
++LDFLAGS_KERNEL_ONLY_CONFIG_RELEASEARM64     =
+ 
+ LDFLAGS_KERNEL_DEVELOPMENTARM64     = \
+ 	$(LDFLAGS_KERNEL_GENARM64) \
+@@ -1148,10 +1151,14 @@ LDFILES_KERNEL_ONLY = $(TARGET)/all-kpi.exp $(TARGET)/all-alias.exp $(TARGET)/sy
  # Default runtime libraries to be linked with the kernel
  #
  LD_KERNEL_LIBS	   = -lcc_kext
