@@ -75,6 +75,7 @@
 #define CHANNEL_COMMAND         0x00
 #define CHANNEL_STATUS          0x08
 #define CHANNEL_WDATA0          0x10            /* the bytes to write, the first in the lowest byte */
+#define CHANNEL_WDATA1          0x14            /* ... the fifth to the eighth */
 #define OBSERVER_DATA0          0x18            /* the bytes read, the first in the lowest byte */
 #define OBSERVER_DATA1          0x1c
 #define STATUS_DONE             0x1
@@ -90,6 +91,7 @@
 #define SPMI_SAYS_DENIED        "the arbiter refuses"
 #define SPMI_SAYS_FAILED        "the transfer failed (nobody at that address?)"
 #define SPMI_SAYS_DROPPED       "the transfer was dropped"
+#define SPMI_SAYS_NOT_ONE       "a transfer is one to eight registers"
 
 struct hakios_spmi {
 	vm_offset_t     core, cnfg;
@@ -310,6 +312,31 @@ hakios_spmi_write(vm_offset_t channel, uint8_t reg, uint8_t value)
 {
 	wr(channel + CHANNEL_WDATA0, value);
 	wr(channel + CHANNEL_COMMAND, COMMAND_WRITE | (uint32_t)reg << 4);
+	return hakios_spmi_problem(hakios_spmi_wait(channel));
+}
+
+/*
+ * One write of `count' (1 to 8) registers from `reg' on, in one transfer, as Linux's pmic_arb_write_cmd()
+ * makes it: for what the peripheral takes as one value over several registers (a regulator's set point,
+ * low byte and high byte), which written one at a time would be in force half-changed between the two.
+ * The caller holds the bus.
+ */
+static inline const char *
+hakios_spmi_write_bytes(vm_offset_t channel, uint8_t reg, const uint8_t *bytes, uint32_t count)
+{
+	uint32_t data[2] = { 0, 0 };
+
+	if (count == 0 || count > 8) {
+		return SPMI_SAYS_NOT_ONE;
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		data[i / 4] |= (uint32_t)bytes[i] << (8 * (i % 4));
+	}
+	wr(channel + CHANNEL_WDATA0, data[0]);
+	if (count > 4) {
+		wr(channel + CHANNEL_WDATA1, data[1]);
+	}
+	wr(channel + CHANNEL_COMMAND, COMMAND_WRITE | (uint32_t)reg << 4 | (count - 1));
 	return hakios_spmi_problem(hakios_spmi_wait(channel));
 }
 
