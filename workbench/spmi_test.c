@@ -385,6 +385,30 @@ channel_found(void)
 	CHECK(spmi.transfers == 0 && spmi.elsewhere == 0 && spmi.past_the_table == 0, "only the tables read");
 }
 
+/* several registers in one transfer: two, and eight across both data registers; none or nine are no transfer */
+static void
+several_written(void)
+{
+	static const uint8_t set_point[2] = { 0x08, 0x07 }, eight[8] = { 1, 2, 3, 4, 5, 6, 7, 8 }, nine[9] = { 0 };
+	vm_offset_t ours;
+
+	phone("phone-video");
+	CHECK(hakios_spmi_map(&arb), "mapped");
+	ours = hakios_spmi_map_write(&arb, 9);
+	CHECK(hakios_spmi_write_bytes(ours, 0x40, set_point, 2) == NULL && spmi.writes == 1, "two registers in one transfer (%u)",
+	    spmi.writes);
+	CHECK(spmi_get(&chip, 0x40) == 0x08 && spmi_get(&chip, 0x41) == 0x07 && spmi_get(&chip, 0x42) == (0x42 ^ 0xa5),
+	    "both, and nothing past them: %#x %#x", spmi_get(&chip, 0x40), spmi_get(&chip, 0x41));
+	CHECK(hakios_spmi_write_bytes(ours, 0x60, eight, 8) == NULL && spmi.writes == 2, "eight");
+	for (unsigned i = 0; i < 8; i++) {
+		CHECK(spmi_get(&chip, (uint8_t)(0x60 + i)) == eight[i], "register %#x: %#x", 0x60 + i, spmi_get(&chip, (uint8_t)(0x60 + i)));
+	}
+	CHECK(SAME(hakios_spmi_write_bytes(ours, 0x40, nine, 0), SPMI_SAYS_NOT_ONE) &&
+	    SAME(hakios_spmi_write_bytes(ours, 0x40, nine, 9), SPMI_SAYS_NOT_ONE), "none, nine: refused");
+	CHECK(SAME(hakios_spmi_write_bytes(hakios_spmi_map_write(&arb, 5), 0x40, set_point, 2), SPMI_SAYS_DENIED), "another system's");
+	CHECK(spmi.writes == 2 && spmi.elsewhere == 0, "%u writes, %u elsewhere", spmi.writes, spmi.elsewhere);
+}
+
 /* an arbiter that never ends a transfer: given up on after milliseconds, not waited for for ever */
 static void
 no_answer(void)
@@ -421,7 +445,7 @@ main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "mapped", mapped }, { "channels_not_said", channels_not_said }, { "another_soc", another_soc }, { "no_arbiter", no_arbiter }, { "another_version", another_version },
-		{ "reads", reads }, { "writes", writes }, { "channel_found", channel_found }, { "no_answer", no_answer }, { "statuses", statuses },
+		{ "reads", reads }, { "writes", writes }, { "channel_found", channel_found }, { "several_written", several_written }, { "no_answer", no_answer }, { "statuses", statuses },
 		{ "v8_mapped", v8_mapped }, { "v8_reads_and_writes", v8_reads_and_writes }, { "v8_not_taken", v8_not_taken },
 		{ "v7_mapped", v7_mapped }, { "v7_reads_and_writes", v7_reads_and_writes }, { "v7_first_bus", v7_first_bus },
 		{ "v7_not_taken", v7_not_taken }, { "second_bus_of_version_5", second_bus_of_version_5 },

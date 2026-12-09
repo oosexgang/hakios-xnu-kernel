@@ -7,7 +7,7 @@
  *   core        0x000 the version, 0x004 the number of channels, 0x900 + 4n which peripheral channel n is
  *   cnfg        0x700 + 4n which system may write through channel n
  *   observer    a system's reads: 0x80 a channel; a command at 0x00, the status at 0x08, the bytes at 0x18
- *   channels    writes: 0x10000 a channel; the byte at 0x10, then a command at 0x00, the status at 0x08
+ *   channels    writes: 0x10000 a channel; the bytes at 0x10 and 0x14, then a command at 0x00, the status at 0x08
  *
  * Version 7 (spmi_version_7() below) has two buses, whose channels the arbiter numbers in one row: the
  * numbers of both at 0x004 and 0x008 of its core, the table of channels at 0x2000 + 4n of it, a cnfg
@@ -56,7 +56,7 @@ static struct spmi_model {
 	uint32_t map[SPMI_CHANNELS], owner[SPMI_CHANNELS];
 	struct spmi_peripheral *peripheral[SPMI_PERIPHERALS];
 	uint32_t status[SPMI_CHANNELS], data0[SPMI_CHANNELS], data1[SPMI_CHANNELS];     /* a channel's read */
-	uint32_t wstatus[SPMI_CHANNELS], wdata0[SPMI_CHANNELS];                         /* ... and its write */
+	uint32_t wstatus[SPMI_CHANNELS], wdata0[SPMI_CHANNELS], wdata1[SPMI_CHANNELS];  /* ... and its write */
 	unsigned transfers, writes, denied;
 	unsigned elsewhere;             /* accesses where nothing of the arbiter is, and commands that are none */
 	unsigned past_the_table;        /* reads of a channel's entry past the number the arbiter says it has (version 7: of an
@@ -343,8 +343,10 @@ spmi_model_wr(uintptr_t address, uint32_t value)
 
 		if (reg == 0x10) {
 			spmi.wdata0[channel] = value;
-		} else if (reg == 0x00 && !(value & 1u << 27) && (value & 7) == 0) {
-			/* a write of one byte, by the system the channel is of */
+		} else if (reg == 0x14) {
+			spmi.wdata1[channel] = value;
+		} else if (reg == 0x00 && !(value & 1u << 27)) {
+			/* a write of one to eight bytes, by the system the channel is of */
 			spmi.transfers++;
 			if (spmi.deaf) {
 				spmi.wstatus[channel] = 0;
@@ -357,20 +359,24 @@ spmi_model_wr(uintptr_t address, uint32_t value)
 				spmi.drop_writes--;
 				spmi.wstatus[channel] = SPMI_DONE | SPMI_DROPPED;
 			} else {
-				uint8_t which = (uint8_t)(value >> 4 & 0xff), byte = (uint8_t)spmi.wdata0[channel];
+				uint8_t which = (uint8_t)(value >> 4 & 0xff);
 
 				spmi.writes++;
-				p->writes++;
-				if (p->written != NULL) {
-					p->written(p, which, byte);
-				} else {
-					p->reg[which] = byte;
+				for (uint32_t i = 0; i <= (value & 7); i++) {
+					uint8_t byte = (uint8_t)((i < 4 ? spmi.wdata0[channel] : spmi.wdata1[channel]) >> (8 * (i % 4)));
+
+					p->writes++;
+					if (p->written != NULL) {
+						p->written(p, (uint8_t)(which + i), byte);
+					} else {
+						p->reg[(uint8_t)(which + i)] = byte;
+					}
 				}
 				spmi.wstatus[channel] = SPMI_DONE;
 			}
 		} else {
 			spmi.elsewhere++;
-			fprintf(stderr, "MODEL: a write of %#x at +%#x of channel %u: not a one-byte write\n", value, reg, channel);
+			fprintf(stderr, "MODEL: a write of %#x at +%#x of channel %u: not a write's register or command\n", value, reg, channel);
 		}
 	} else {
 		spmi.elsewhere++;
