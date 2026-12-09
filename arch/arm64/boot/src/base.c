@@ -103,8 +103,8 @@ str_eq(const char *a, const char *b)
 }
 
 /*
- * The loader's printf subset -- %s, and %x and %d of 64-bit values, %% -- each character handed to PUT with TO: print()
- * puts them on the screen and into the log, format_into() into a string of its own.
+ * The loader's printf subset -- %s, %x and %d of 64-bit values, %u of an unsigned int, %% -- each character handed to PUT
+ * with TO: print() puts them on the screen and into the log, format_into() into a string of its own.
  */
 static void
 format_with(void (*put)(char, void *), void *to, const char *fmt, __builtin_va_list ap)
@@ -120,8 +120,10 @@ format_with(void (*put)(char, void *), void *to, const char *fmt, __builtin_va_l
 			while (*s) {
 				put(*s++, to);
 			}
-		} else if (*fmt == 'x' || *fmt == 'd') {
-			uint64_t v = __builtin_va_arg(ap, uint64_t);
+		} else if (*fmt == 'x' || *fmt == 'd' || *fmt == 'u') {
+			/* %u is an unsigned int, as C has it: read as one, not as the 64 bits of %x and %d (a %u the subset did not
+			 * know took no argument, and the %s after it took the number for a string's address) */
+			uint64_t v = *fmt == 'u' ? (uint64_t)__builtin_va_arg(ap, unsigned) : __builtin_va_arg(ap, uint64_t);
 			unsigned base = (*fmt == 'x') ? 16 : 10;
 			char tmp[24];
 			int i = 0;
