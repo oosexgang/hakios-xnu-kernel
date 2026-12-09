@@ -291,6 +291,11 @@ dsi_reachable(bool may_enable)
 		wr(dispcc + profile.dispcc_ahb_cbcr, clock | CBCR_ENABLE);
 		delay(10000);
 		if (rd(dispcc + profile.dispcc_ahb_cbcr) & CBCR_OFF) {
+			/* (both back as found: this one while GCC's still lets its register be written) */
+			wr(dispcc + profile.dispcc_ahb_cbcr, clock);
+			if (!(found & CBCR_ENABLE)) {
+				wr(gcc + profile.gcc_disp_ahb_cbcr, found);
+			}
 			return false;
 		}
 	}
