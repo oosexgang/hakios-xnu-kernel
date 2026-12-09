@@ -245,6 +245,17 @@ hakios_cc_branch_running(const struct hakios_cc *cc, uint32_t cbcr)
 }
 
 /*
+ * Whether a CBCR's value says its branch can be used: running, or gated by the hardware (HW_CTL), which stops it
+ * while nothing uses it, and then its halt bit says nothing (clk-branch.c skips the check: a QUP wrapper's S AHB
+ * clock reads 0x8000000a while idle)
+ */
+static inline bool __attribute__((unused))
+hakios_cc_cbcr_ready(uint32_t cbcr)
+{
+	return !(cbcr & CC_CBCR_OFF) || (cbcr & CC_CBCR_HW_CTL);
+}
+
+/*
  * A shared branch: this processor's vote (bit `bit` of the register at `vote`), then the wait for the
  * branch itself (its CBCR at `cbcr`; 0: none to wait on). A vote already cast is left alone.
  */
