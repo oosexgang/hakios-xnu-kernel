@@ -290,6 +290,17 @@ class Problems(list):
         self.append(as_written(f'{where}: {what}'))
 
 
+def perhaps(word, choices):
+    """', perhaps "X"' (or "X" or "Y") when WORD looks like a slip of one or two of CHOICES; '' when none is close."""
+    import difflib
+    choices = list(choices)
+    lower = {choice.lower(): choice for choice in choices}
+    found = [lower[match] for match in difflib.get_close_matches(word.lower(), list(lower), n=2, cutoff=0.6)]
+    if not found:
+        found = [choice for choice in choices if choice.lower().startswith(word.lower())][:2] if len(word) > 2 else []
+    return ', perhaps ' + ' or '.join(f'"{choice}"' for choice in sorted(found)) if found else ''
+
+
 def feature_bits():
     """The features the kernel knows, HAKIOS_HAS_* of board/board.h: [(bit, name as board.dts spells it)]."""
     found = re.findall(r'^\s*HAKIOS_HAS_([A-Z0-9_]+)\s*=\s*1u\s*<<\s*(\d+)', BOARD_HEADER.read_text(), re.M)
@@ -461,7 +472,7 @@ def check_table(where, table, schema, problems):
         if isinstance(value, dict):
             continue
         if key not in schema:
-            problems.add(where, f'unknown key "{key}" (known: {", ".join(sorted(schema))})')
+            problems.add(where, f'unknown key "{key}"{perhaps(key, schema)} (known: {", ".join(sorted(schema))})')
             continue
         kind = schema[key][0]
         if isinstance(kind, list) and isinstance(kind[0], dict):
@@ -501,7 +512,8 @@ def check_file(path, data, schema, problems):
         if not isinstance(value, dict):
             continue
         if section not in schema:
-            problems.add(rel, f'unknown section [{section}] (known: {", ".join(s for s in schema if s)})')
+            problems.add(rel, f'unknown section [{section}]{perhaps(section, (s for s in schema if s))} '
+                              f'(known: {", ".join(s for s in schema if s)})')
         else:
             check_table(f'{rel} [{section}]', value, schema[section], problems)
 
@@ -637,7 +649,10 @@ def load(problems=None):
         before = len(problems)
         check_file(path, data, BOARD_SCHEMA, problems)
         well_formed = len(problems) == before   # (what follows compares values: only if they are of the right kind)
-        if data.get('name') != name:
+        if data.get('name') == 'NAME':
+            problems.add(rel, 'name = \'NAME\': the template, copied as it is; tools/boards.py new NAME --soc SOC --dts phone.dts '
+                              'writes a board file with what the phone\'s device tree says (Documentation/porting.md, step 1)')
+        elif data.get('name') != name:
             problems.add(rel, f'name = {data.get("name")!r}: the directory is {shown(path.parent.parent)}/{name}')
         if not NAME.match(name):
             problems.add(rel, 'a board is named in lower-case letters, digits and dashes')
@@ -647,7 +662,8 @@ def load(problems=None):
         socs[name] = soc
         for feature in data.get('features', []):
             if feature not in known:
-                problems.add(rel, f'feature "{feature}" is not one the kernel knows ({", ".join(sorted(known))})')
+                problems.add(rel, f'feature "{feature}" is not one the kernel knows{perhaps(feature, known)} '
+                                  f'({", ".join(sorted(known))})')
             for need in feature_needs(feature, data, soc):
                 problems.add(rel, f'feature "{feature}" needs {need}')
         boards[name] = data
@@ -666,11 +682,12 @@ def load(problems=None):
                 problems.add(f'{rel} [backlight]', 'two bytes need "byte_order"')
             if 'max' in light and light.get('bytes') in (1, 2) and light['max'] >= 1 << (8 * light['bytes']):
                 problems.add(f'{rel} [backlight]', f'max does not fit in {light["bytes"]} byte(s)')
+            soft = '; until they are found, type "soft" works without them (Documentation/porting.md, step 1)'
             for section in ('clocks', 'display'):
                 if section not in soc:
-                    problems.add(rel, f'backlight type "dcs" needs [{section}] in soc.dtsi')
+                    problems.add(rel, f'backlight type "dcs" needs [{section}] in soc.dtsi{soft}')
             if clocks_missing(soc):
-                problems.add(rel, f'backlight type "dcs" needs {clocks_missing(soc)} in [clocks] of soc.dtsi')
+                problems.add(rel, f'backlight type "dcs" needs {clocks_missing(soc)} in [clocks] of soc.dtsi{soft}')
         motor = data.get('haptic')
         if motor is not None:
             wires = [motor[key] for key in ('sda', 'scl', 'reset', 'interrupt')]
@@ -1696,6 +1713,33 @@ def compare_text(name, board, soc, tree_soc, tree_board, tree_name):
     return as_written('\n'.join(out)) + '\n', counts['differ']
 
 
+def misplaced(name):
+    """What lies where NAME's package was looked for when it is no package there, in words; '' when nothing does."""
+    for directory in [DEVICES] + MORE_DEVICES:
+        place = Path(directory) / name
+        if not place.is_dir():
+            continue
+        if (place / 'board.toml').exists():
+            return f'; {shown(place)} has a board.toml of before: tools/boards.py convert {shown(place / "board.toml")}'
+        deeper = sorted(place.glob('*/board.dts'))
+        if deeper:
+            return f'; {shown(deeper[0])} is one directory too deep: a package is {shown(place)}/board.dts'
+        return f'; {shown(place)} is there, without a board.dts'
+    return ''
+
+
+def one_board(name):
+    """Every package loaded, for what is said of one: (socs, boards, what is wrong with NAME's package). A board that is
+    not there is a SystemExit that says what is near."""
+    problems = Problems()
+    socs, found = load(problems)
+    mine = [problem for problem in problems if f'/{name}/' in problem]
+    if name not in found and not mine:
+        raise SystemExit(f'no board "{name}"{perhaps(name, found)} (tools/boards.py list){misplaced(name)}')
+    return socs, found, mine
+
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--devices', action='append', default=[], type=Path, metavar='DIR',
@@ -1725,6 +1769,15 @@ def main(arguments=None):
     commands.add_parser('convert', help='a board.toml of before as board.dts').add_argument(
         'files', nargs='+', type=Path, metavar='FILE.toml')
     options = parser.parse_args(arguments)
+    for directory in options.devices:
+        if not directory.is_dir():
+            raise SystemExit(f'--devices {directory}: no such directory (it names a directory of packages, DIR/NAME/board.dts)')
+    for directory in options.devices + [Path(d) for d in os.environ.get('HAKIOS_DEVICES', '').split(os.pathsep) if d]:
+        if (directory / 'board.dts').exists():
+            # (a phone's own repository has its package at its top: tools/device.py takes it so, boards.py does not)
+            print(f'note: {directory} is one package, board.dts at its top; --devices and HAKIOS_DEVICES name the directory '
+                  f'that holds packages (DIR/NAME/board.dts). tools/device.py add --from {directory} brings it in',
+                  file=sys.stderr)
     MORE_DEVICES.extend(options.devices)
     MORE_DEVICES.extend(Path(d) for d in os.environ.get('HAKIOS_DEVICES', '').split(os.pathsep) if d)
 
@@ -1750,25 +1803,31 @@ def main(arguments=None):
         if not problems:
             print(f'{len(boards)} boards, {len({board["soc"] for board in boards.values()})} SoCs: ok')
         return 1 if problems else 0
+    if options.command in ('compare', 'show'):
+        # (one phone's, as status: and a package that is not right yet is compared and shown all the same, its problems
+        # said first, for comparing is how a porter finds what is wrong)
+        socs, boards, mine = one_board(options.board)
+        if options.board not in boards:
+            raise SystemExit('\n'.join(mine))
+        for problem in mine:
+            print(f'note: {problem}', file=sys.stderr)
+        if mine:
+            print(f'note: {options.board}: its files are not right yet (tools/boards.py check); taken as they are',
+                  file=sys.stderr)
     if options.command == 'status':
         # (one phone's: what is wrong with another package here is that package's, and `check` says it)
-        problems = Problems()
-        socs, boards = load(problems)
-        mine = [problem for problem in problems if f'/{options.board}/' in problem]
-        if options.board not in boards and not mine:
-            raise SystemExit(f'no board "{options.board}" (tools/boards.py list)')
+        socs, boards, mine = one_board(options.board)
         if mine:
             raise SystemExit('\n'.join(mine) + f'\n{options.board}: its files are not right yet: status says what a board '
                              'that passes tools/boards.py check can turn on')
         print(status_text(options.board, boards[options.board], socs[options.board]), end='')
         return 0
-    socs, boards = load()
+    if options.command in ('list', 'gen'):
+        socs, boards = load()
     if options.command == 'list':
         for name, board in sorted(boards.items()):
             print(f'{name:12} {board["soc"]:10} {board["description"]}')
     elif options.command == 'compare':
-        if options.board not in boards:
-            raise SystemExit(f'no board "{options.board}" (tools/boards.py list)')
         board = boards[options.board]
         tree_soc, tree_board, notes = tree_to_compare(tree_source(options.dts), options.panel)
         text, differ = compare_text(options.board, board, socs[options.board], tree_soc, tree_board, options.dts.name)
@@ -1777,8 +1836,6 @@ def main(arguments=None):
             print(as_written(f'note: {note}'))
         return 1 if differ else 0
     elif options.command == 'show':
-        if options.board not in boards:
-            raise SystemExit(f'no board "{options.board}" (tools/boards.py list)')
         board = boards[options.board]
         for title, data in ((f'arch/arm64/boot/dts/{options.board}/board.dts', board), (f'arch/arm64/boot/dts/{options.board}/soc.dtsi', socs[options.board])):
             print(f'// {title}')

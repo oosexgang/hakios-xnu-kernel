@@ -1115,7 +1115,8 @@ class Generate(Sandbox):
         # a SoC file with the clock controller's address alone is one a part's driver can use
         self.soc('gcc-disp-ahb-cbcr = <0x27004>;\n\t\tdispcc = <0xaf00000>;\n\t\tdispcc-mdss-gdscr = <0x3000>;\n\t\tdispcc-mdss-ahb-cbcr = <0x2080>;\n', '')
         self.assertEqual(self.problems(), 'devices/phone/board.dts: backlight type "dcs" needs gcc-disp-ahb-cbcr, dispcc, '
-                         'dispcc-mdss-gdscr, dispcc-mdss-ahb-cbcr in clocks { } of soc.dtsi')
+                         'dispcc-mdss-gdscr, dispcc-mdss-ahb-cbcr in clocks { } of soc.dtsi; until they are found, type "soft" '
+                         'works without them (Documentation/porting.md, step 1)')
         path = self.dir / 'devices/phone/board.dts'
         path.write_text(re.sub(r'(?s)\tbacklight \{.*?\n\t\};', '\tbacklight {\n\t\ttype = "soft";\n\t};', path.read_text(), count=1))
         self.assertEqual(self.problems(), '')
@@ -1924,6 +1925,77 @@ class DeviceTree(Sandbox):
     def test_an_existing_board_is_not_overwritten(self):
         with self.assertRaises(SystemExit):
             boards.new_board('phone', 'sm0001')
+
+
+class Slips(Sandbox):
+    """What tools/boards.py says of a porter's slips: a name, a key, a section or a feature a letter off, a package in
+    the wrong place, a directory of packages that is one package; and a package that is not right yet compared all the same."""
+
+    def tool(self, *arguments):
+        """tools/boards.py ARGUMENTS: (what it returned or stopped with, what it printed, what it printed on stderr)."""
+        said, complained = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(complained):
+            try:
+                code = boards.main(list(arguments))
+            except SystemExit as stop:
+                code = stop.code
+        return code, said.getvalue(), complained.getvalue()
+
+    def test_a_package_that_is_not_where_it_is_looked_for_is_looked_for_near(self):
+        code, _, _ = self.tool('status', 'phon')
+        self.assertIn('no board "phon", perhaps "phone" (tools/boards.py list)', str(code))
+        self.assertIn('perhaps "phone"', str(self.tool('status', 'Phone')[0]))
+        (self.dir / 'devices/mido/mido').mkdir(parents=True)
+        (self.dir / 'devices/mido/mido/board.dts').write_text(BOARD.replace('"phone"', '"mido"'))
+        self.assertIn('devices/mido/mido/board.dts is one directory too deep: a package is devices/mido/board.dts',
+                      str(self.tool('status', 'mido')[0]))
+        shutil.rmtree(self.dir / 'devices/mido/mido')
+        (self.dir / 'devices/mido/board.toml').write_text('name = "mido"\n')
+        self.assertIn('devices/mido has a board.toml of before: tools/boards.py convert devices/mido/board.toml',
+                      str(self.tool('compare', 'mido', '--dts', 'x')[0]))
+        (self.dir / 'devices/mido/board.toml').unlink()
+        self.assertIn('devices/mido is there, without a board.dts', str(self.tool('show', 'mido')[0]))
+
+    def test_a_slip_is_said_with_what_was_meant(self):
+        self.board('min = <1>;', 'mni = <1>;')
+        self.assertIn('backlight { }: unknown key "mni", perhaps "min" (known: ', self.problems())
+        self.board('mni = <1>;', 'min = <1>;')
+        self.board('\tthermal {', '\tthermall {')
+        self.assertIn('unknown section thermall { }, perhaps "thermal" (known: ', self.problems())
+        self.board('\tthermall {', '\tthermal {')
+        self.board('"cpufreq-epss"', '"cpufreq"')
+        self.assertIn('feature "cpufreq" is not one the kernel knows, perhaps "cpufreq-epss" or "cpufreq-scmi" (', self.problems())
+        self.board('"cpufreq"', '"warp-drive"')
+        self.assertIn('feature "warp-drive" is not one the kernel knows (', self.problems())     # (nothing near: nothing offered)
+        self.board('name = "phone";', 'name = "NAME";')
+        self.assertIn('devices/phone/board.dts: name = \'NAME\': the template, copied as it is; tools/boards.py new', self.problems())
+
+    def test_compare_and_show_take_a_package_that_is_not_right_yet(self):
+        self.soc('\t\tgcc-disp-ahb-cbcr = <0x27004>;\n', '')
+        self.assertIn('until they are found, type "soft" works without them', self.problems())
+        (self.dir / 'phone.dts').write_text(DTS)
+        code, said, complained = self.tool('compare', 'phone', '--dts', str(self.dir / 'phone.dts'), '--panel',
+                                           'qcom,mdss_dsi_first_cmd')
+        self.assertIn('phone against phone.dts', said)
+        self.assertIn('note: devices/phone/board.dts: backlight type "dcs" needs gcc-disp-ahb-cbcr', complained)
+        self.assertIn('note: phone: its files are not right yet (tools/boards.py check); taken as they are', complained)
+        code, said, complained = self.tool('show', 'phone')
+        self.assertEqual(code, 0)
+        self.assertIn('// arch/arm64/boot/dts/phone/board.dts', said)
+        self.assertIn('its files are not right yet', complained)
+        self.assertEqual(self.tool('list')[0].count('needs gcc-disp-ahb-cbcr'), 1)   # (list and gen still refuse it)
+
+    def test_a_directory_of_packages_is_one_that_holds_packages(self):
+        code, _, _ = self.tool('--devices', str(self.dir / 'nowhere'), 'list')
+        self.assertIn('nowhere: no such directory', str(code))
+        # a phone's own repository: its package at its top (tools/device.py init makes it so)
+        own = self.dir / 'my-phone'
+        own.mkdir()
+        (own / 'board.dts').write_text(BOARD.replace('"phone"', '"mido"'))
+        code, said, complained = self.tool('--devices', str(own), 'list')
+        self.assertEqual(code, 0)
+        self.assertIn(f'note: {own} is one package, board.dts at its top', complained)
+        self.assertIn(f'tools/device.py add --from {own} brings it in', complained)
 
 
 class Format(unittest.TestCase):
