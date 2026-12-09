@@ -6,6 +6,8 @@ On top of Apple's release there is a loader, drivers, and replacements for Apple
 No Apple files are in this repository: no firmware, no IPSW, no system images, no screenshots. You make them on
 your own machine from files you have.
 
+Documentation in Simplified Chinese: [中文](Documentation/README.md#中文).
+
 ## Status
 
 | What | State |
