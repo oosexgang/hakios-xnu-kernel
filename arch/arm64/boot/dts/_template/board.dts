@@ -295,7 +295,7 @@
 		// header-version = <1>;        // the Android boot image header its bootloader takes (default 1)
 	// };
 
-	// How darwin/tools/boot26.py starts this phone (--board NAME).
+	// How ./bench and darwin/tools/boot26.py (--board NAME) start this phone. Optional; when it is there, all three keys are.
 	// boot {
 		// fastboot-product = "codename"; // what `fastboot getvar product` must answer: the tool refuses any other phone
 		// cpus = <8>;                  // how many cores the kernel is given
