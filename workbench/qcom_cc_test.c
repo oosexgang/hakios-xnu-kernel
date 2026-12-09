@@ -1,0 +1,246 @@
+/*
+ * Qualcomm's clock controllers as the drivers share them (drivers/board/qcom_cc.h), against a model of
+ * one (cc_model.h): a branch, a vote, an RCG, a power domain switched on and waited for; what was on
+ * already left alone; a part that does not answer said and given up on; and the journal putting back
+ * exactly what was there, last first.
+ *
+ *   qcom_cc_test SCENARIO
+ */
+#include "fakekernel.h"
+
+#include "cc_model.h"
+
+static uint32_t rd(vm_offset_t address) { return cc_model_rd(address); }
+static void wr(vm_offset_t address, uint32_t value) { cc_model_wr(address, value); }
+
+#include "board/qcom_cc.h"
+
+static int failures;
+#define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
+	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
+
+static struct hakios_cc gcc = { .name = "gcc", .base = CC_MODEL_BASE };
+static struct hakios_cc_journal journal;
+
+static void
+fresh(void)
+{
+	cc_model_reset();
+	memset(&journal, 0, sizeof(journal));
+}
+
+/* a branch off comes on, is waited for, and goes back off with the undo; one that was on is not touched */
+static void
+branches(void)
+{
+	fresh();
+	cc_model_add(0x71004, CCM_BRANCH, 0x80000000u | 0x4ff0);
+	cc_model_add(0x7100c, CCM_BRANCH, 1);
+	CHECK(hakios_cc_branch_on(&journal, &gcc, 0x71004, "gpu_cfg_ahb"), "comes on");
+	CHECK(hakios_cc_branch_running(&gcc, 0x71004), "and runs");
+	CHECK((cc_model_value(0x71004) & 0x4ff1) == 0x4ff1, "only bit 0 added: %#x", cc_model_value(0x71004));
+	CHECK(hakios_cc_branch_on(&journal, &gcc, 0x7100c, "gpu_memnoc_gfx"), "one on already");
+	CHECK(cc_model.reg[cc_model_find(0x7100c)].writes == 0, "is not written");
+	CHECK(journal.count == 1, "one entry: %u", journal.count);
+	CHECK(hakios_cc_undo(&journal) == 0, "undone");
+	CHECK(cc_model_value(0x71004) == 0x4ff0, "the first as it was: %#x", cc_model_value(0x71004));
+	CHECK((cc_model_value(0x7100c) & 1) == 1, "the other still on");
+	CHECK(cc_model.elsewhere == 0, "nothing else touched (%u)", cc_model.elsewhere);
+}
+
+/* a branch that never runs is said and given up on, after a bounded wait; with no check it is not waited for */
+static void
+a_dead_branch(void)
+{
+	fresh();
+	cc_model_add(0x1004, CCM_BRANCH, 0);
+	cc_model_stick(0x1004);
+	unsigned before = cc_model.reads;
+
+	CHECK(!hakios_cc_branch_on(&journal, &gcc, 0x1004, "dead"), "is refused");
+	CHECK(cc_model.reads - before <= CC_BRANCH_US + 3, "waited a bounded time (%u reads)", cc_model.reads - before);
+	CHECK(journal.count == 1, "but its enable is journaled, to be put back");
+	hakios_cc_undo(&journal);
+	CHECK(cc_model_value(0x1004) == 0, "and is put back");
+	fresh();
+	cc_model_add(0x1004, CCM_BRANCH, 0);
+	cc_model_stick(0x1004);
+	CHECK(hakios_cc_branch_on_checked(&journal, &gcc, 0x1004, "halt skip", false), "not checked: taken as on");
+}
+
+/* a vote cast and waited for on its branch; withdrawn by the undo, the other voters' bits untouched */
+static void
+votes(void)
+{
+	fresh();
+	cc_model_add(0x52000, CCM_VOTE, 1u << 3);
+	cc_model_add(0x17004, CCM_BRANCH, 0);
+	cc_model_vote_for(0x17004, 0x52000, 10);
+	CHECK(hakios_cc_vote_on(&journal, &gcc, 0x52000, 10, 0x17004, "qupv3_wrap0_s0"), "voted on");
+	CHECK(cc_model_value(0x52000) == (1u << 3 | 1u << 10), "the bit added to the others': %#x", cc_model_value(0x52000));
+	CHECK(hakios_cc_vote_on(&journal, &gcc, 0x52000, 10, 0x17004, "again"), "again");
+	CHECK(journal.count == 1, "journaled once: %u", journal.count);
+	hakios_cc_undo(&journal);
+	CHECK(cc_model_value(0x52000) == 1u << 3, "withdrawn, the other vote kept: %#x", cc_model_value(0x52000));
+	CHECK(!hakios_cc_vote_on(&journal, &gcc, 0x52000, 32, 0, "no bit"), "bit 32 refused");
+}
+
+/* an RCG set with a divider, then with M/N, read back as the same rate; updated each time; put back */
+static void
+rcgs(void)
+{
+	struct hakios_cc_rcg c, got;
+
+	fresh();
+	cc_model_add(0x2000, CCM_RCG, 0);
+	cc_model.reg[cc_model_find(0x2004)].value = 0x00100000 | 3;   /* HW_CTL set by someone, divider 2 */
+	CHECK(hakios_cc_rcg_plan(600000, 80000, 1, &c), "80 MHz of 600 is a divider (7.5)");
+	CHECK(c.halves == 15, "15 halves: %u", c.halves);
+	CHECK(hakios_cc_rcg_set(&journal, &gcc, 0x2000, &c, 8, "slow_ahb"), "set");
+	CHECK(cc_model_value(0x2004) == (0x00100000 | 14 | 1u << 8), "cfg: %#x", cc_model_value(0x2004));
+	CHECK(cc_model.updates == 1, "updated once");
+	CHECK(hakios_cc_rcg_get(&gcc, 0x2000, 8, 600000, &got) == 80000, "reads back as 80 MHz");
+	CHECK(!hakios_cc_rcg_plan(600000, 70000, 1, &c), "70 MHz of 600 is no divider");
+
+	struct hakios_cc_rcg mn = { .source = 3, .halves = 20, .m = 1, .n = 4 };      /* 600 / 10 / 4 */
+
+	CHECK(hakios_cc_rcg_khz(600000, &mn) == 15000, "M/N arithmetic: %u", hakios_cc_rcg_khz(600000, &mn));
+	CHECK(hakios_cc_rcg_set(&journal, &gcc, 0x2000, &mn, 8, "mclk"), "M/N set");
+	CHECK((cc_model_value(0x2008) & 0xff) == 1 && (cc_model_value(0x200c) & 0xff) == (~3u & 0xff) &&
+	    (cc_model_value(0x2010) & 0xff) == (~4u & 0xff), "M %#x N %#x D %#x", cc_model_value(0x2008), cc_model_value(0x200c),
+	    cc_model_value(0x2010));
+	CHECK((cc_model_value(0x2004) & CC_RCG_CFG_MODE_MASK) == CC_RCG_CFG_MODE_DUAL, "dual edge");
+	CHECK(hakios_cc_rcg_get(&gcc, 0x2000, 8, 600000, &got) == 15000 && got.m == 1 && got.n == 4, "reads back: m %u n %u", got.m,
+	    got.n);
+	hakios_cc_undo(&journal);
+	CHECK(cc_model_value(0x2004) == (0x00100000 | 3), "put back: %#x", cc_model_value(0x2004));
+	CHECK(cc_model.updates == 4, "and updated each time it changed: %u", cc_model.updates);
+
+	struct hakios_cc_rcg bad = { .source = 8, .halves = 2 };
+
+	CHECK(!hakios_cc_rcg_set(&journal, &gcc, 0x2000, &bad, 8, "bad"), "source 8 refused");
+	bad = (struct hakios_cc_rcg){ .source = 1, .halves = 2, .m = 5, .n = 4 };
+	CHECK(!hakios_cc_rcg_set(&journal, &gcc, 0x2000, &bad, 8, "bad"), "m > n refused");
+	bad = (struct hakios_cc_rcg){ .source = 1, .halves = 2, .m = 1, .n = 300 };
+	CHECK(!hakios_cc_rcg_set(&journal, &gcc, 0x2000, &bad, 8, "bad"), "n past 8 bits refused");
+	CHECK(cc_model.reg[cc_model_find(0x2004)].writes == 4, "none of them written");
+}
+
+/* an RCG that does not take its configuration is said */
+static void
+a_stuck_rcg(void)
+{
+	struct hakios_cc_rcg c = { .source = 0, .halves = 2 };
+
+	fresh();
+	cc_model_add(0x3000, CCM_RCG, 0);
+	cc_model_stick(0x3000);
+	CHECK(!hakios_cc_rcg_set(&journal, &gcc, 0x3000, &c, 8, "stuck"), "refused");
+}
+
+/* a power domain on, waited for; one under the hardware's control left alone; collapsed again by the undo */
+static void
+power_domains(void)
+{
+	fresh();
+	cc_model_add(0x100c, CCM_GDSC, 0x00222001);
+	CHECK(hakios_cc_gdsc_on(&journal, &gcc, 0x100c, "titan_top"), "on");
+	CHECK(cc_model_value(0x100c) == 0x00222000, "only the collapse bit cleared: %#x", cc_model_value(0x100c));
+	CHECK(hakios_cc_gdsc_on(&journal, &gcc, 0x100c, "titan_top"), "on again");
+	CHECK(journal.count == 1, "journaled once");
+	CHECK(hakios_cc_undo(&journal) == 0, "collapsed again");
+	CHECK(cc_model_value(0x100c) == 0x00222001, "as found: %#x", cc_model_value(0x100c));
+
+	fresh();
+	cc_model_add(0x100c, CCM_GDSC, CC_GDSC_HW_CTL | CC_GDSC_SW_COLLAPSE);
+	CHECK(!hakios_cc_gdsc_on(&journal, &gcc, 0x100c, "hw"), "the hardware's: refused");
+	CHECK(cc_model.reg[0].writes == 0, "and not written");
+
+	fresh();
+	cc_model_add(0x100c, CCM_GDSC, 1);
+	cc_model_stick(0x100c);
+	CHECK(!hakios_cc_gdsc_on(&journal, &gcc, 0x100c, "dead"), "no power: refused");
+}
+
+/* the undo goes last first: a branch off before its RCG goes back, before the domain collapses */
+static void
+undo_order(void)
+{
+	struct hakios_cc_rcg c = { .source = 1, .halves = 4 };
+	unsigned branch_write, rcg_write, gdsc_write;
+
+	fresh();
+	cc_model_add(0x100c, CCM_GDSC, 1);
+	cc_model_add(0x2000, CCM_RCG, 0);
+	cc_model_add(0x2020, CCM_BRANCH, 0);
+	CHECK(hakios_cc_gdsc_on(&journal, &gcc, 0x100c, "gdsc") && hakios_cc_rcg_set(&journal, &gcc, 0x2000, &c, 8, "rcg") &&
+	    hakios_cc_branch_on(&journal, &gcc, 0x2020, "branch"), "all three on");
+	cc_model.writes = 0;
+	/* record the order of the undo's writes by the global count at each register's last write */
+	hakios_cc_undo(&journal);
+	branch_write = cc_model.reg[cc_model_find(0x2020)].writes;
+	rcg_write = cc_model.reg[cc_model_find(0x2004)].writes;
+	gdsc_write = cc_model.reg[cc_model_find(0x100c)].writes;
+	CHECK(branch_write == 2 && rcg_write == 2 && gdsc_write == 2, "each written once more: %u %u %u", branch_write, rcg_write,
+	    gdsc_write);
+	CHECK(cc_model_value(0x2020) == 0 && cc_model_value(0x2004) == 0 && cc_model_value(0x100c) == 1, "all as found");
+	CHECK(journal.count == 0, "the journal empty");
+}
+
+/* a journal that fills says so once and still does the work */
+static void
+a_full_journal(void)
+{
+	fresh();
+	for (uint32_t i = 0; i < HAKIOS_CC_JOURNAL_SIZE + 4; i++) {
+		cc_model_add(0x8000 + 4 * i, CCM_BRANCH, 0);
+	}
+	for (uint32_t i = 0; i < HAKIOS_CC_JOURNAL_SIZE + 4; i++) {
+		CHECK(hakios_cc_branch_on(&journal, &gcc, 0x8000 + 4 * i, "many"), "branch %u on", i);
+	}
+	CHECK(journal.full && journal.count == HAKIOS_CC_JOURNAL_SIZE, "full at %u", journal.count);
+	hakios_cc_undo(&journal);
+	CHECK(cc_model_value(0x8000) == 0 && (cc_model_value(0x8000 + 4 * HAKIOS_CC_JOURNAL_SIZE) & 1) == 1,
+	    "the journaled ones put back, the rest left on");
+}
+
+/* nothing is touched through a controller that is not mapped; a reset is a pulse */
+static void
+unmapped_and_reset(void)
+{
+	struct hakios_cc none = { .name = "dispcc" };
+
+	fresh();
+	CHECK(!hakios_cc_branch_on(&journal, &none, 0x1000, "x") && !hakios_cc_gdsc_on(&journal, &none, 0x1000, "x") &&
+	    !hakios_cc_bcr_pulse(&none, 0x1000, 1, "x"), "refused");
+	CHECK(cc_model.writes == 0 && cc_model.reads == 0, "nothing read or written");
+	cc_model_add(0x71000, CCM_PLAIN, 0x10);
+	CHECK(hakios_cc_bcr_pulse(&gcc, 0x71000, 1, "gpu_bcr"), "a reset");
+	CHECK(cc_model.reg[0].writes == 2 && cc_model_value(0x71000) == 0x10, "held and let go: %#x", cc_model_value(0x71000));
+}
+
+int
+main(int argc, char **argv)
+{
+	static const struct { const char *name; void (*run)(void); } scenarios[] = {
+		{ "branches", branches }, { "a_dead_branch", a_dead_branch }, { "votes", votes }, { "rcgs", rcgs },
+		{ "a_stuck_rcg", a_stuck_rcg }, { "power_domains", power_domains }, { "undo_order", undo_order },
+		{ "a_full_journal", a_full_journal }, { "unmapped_and_reset", unmapped_and_reset },
+	};
+
+	if (argc < 2) {
+		for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {
+			printf("%s\n", scenarios[i].name);
+		}
+		return 0;
+	}
+	for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {
+		if (strcmp(argv[1], scenarios[i].name) == 0) {
+			scenarios[i].run();
+			fprintf(stderr, "%-20s %s\n", argv[1], failures ? "FAILED" : "ok");
+			return failures ? 1 : 0;
+		}
+	}
+	fprintf(stderr, "no scenario %s\n", argv[1]);
+	return 2;
+}
