@@ -6,6 +6,7 @@
 #   - every shell script of the repository passes shellcheck (kernel/lx/build.sh apart)
 #   - every link and every repository path in the documentation points at something (tools/check-links.py)
 #   - components pins what the fetching scripts pin (tools/components.py)
+#   - every translation names its original and the commit it was translated from (tools/translations.py)
 #   - nothing that must not be published is there (tools/check-publishable.sh)
 #   - no C format says a number with %#0Nx, which leaves the 0x off a zero ("0000"): 0x%0Mx says it one way
 #   - every command of the QEMU shell (tools/qemu-init/main.c) has its row in Documentation/qemu.md
@@ -59,6 +60,7 @@ fi
 
 tools/check-links.py || failed=1
 tools/components.py check || failed=1
+tools/translations.py --check || failed=1
 
 tools/check-publishable.sh > /dev/null || { tools/check-publishable.sh; failed=1; }
 

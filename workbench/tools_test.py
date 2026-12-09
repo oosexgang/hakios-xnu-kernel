@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The repository's own checks, checked: tools/check-links.py finds a link and a path that lead nowhere
-and nothing else, tools/components.py finds a pin that the fetching script no longer has."""
+and nothing else, tools/components.py finds a pin that the fetching script no longer has, tools/translations.py
+a translation that names no original or no commit, and how far one is behind."""
 import contextlib
 import importlib.util
 import io
@@ -111,6 +112,48 @@ class Links(Sandbox):
         code, said, _ = self.run_tool(self.links)
         self.assertEqual(code, 0)
         self.assertIn('2 documents, ok', said)        # (README.md and docs/guide.md: not the one under userland/)
+
+
+class Translations(Sandbox):
+    def setUp(self):
+        super().setUp()
+        self.translations = tool('translations')
+        self.translations.ROOT = self.dir
+        self.write('docs/guide.md', 'A guide.\n')
+        self.commit()
+
+    def commit(self):
+        subprocess.run(['git', '-C', str(self.dir), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x'], check=True)
+        return subprocess.run(['git', '-C', str(self.dir), 'rev-parse', '--short=8', 'HEAD'], capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def test_a_translation_is_in_step_until_its_original_changes(self):
+        first = subprocess.run(['git', '-C', str(self.dir), 'rev-parse', '--short=8', 'HEAD'], capture_output=True, text=True).stdout.strip()
+        self.write('docs/guide.zh.md', f'# 指南\n\n> 英文原文：[guide.md](guide.md)，译自提交 {first}。译文如与原文不一致，以原文为准。\n\n指南。\n')
+        self.commit()
+        code, said, complained = self.run_tool(self.translations, ['--check'])
+        self.assertEqual((code, complained), (0, ''))
+        self.assertIn('translations: 1, each with its original and commit', said)
+        code, said, _ = self.run_tool(self.translations, [])
+        self.assertIn(f'docs/guide.md at {first}: in step', said)
+        # the translation's own commits do not count; the original's do
+        self.write('docs/guide.md', 'A guide, longer.\n')
+        self.commit()
+        self.write('docs/guide.md', 'A guide, longer still.\n')
+        self.commit()
+        code, said, _ = self.run_tool(self.translations, [])
+        self.assertIn(f'docs/guide.md at {first}: 2 commits since: git log {first}..HEAD -- docs/guide.md', said)
+        self.assertEqual(self.run_tool(self.translations, ['--check'])[0], 0, 'behind is said, not refused')
+
+    def test_a_header_that_is_missing_or_wrong_is_refused_with_the_reason(self):
+        self.write('docs/a.zh.md', '# 甲\n\n没有说明原文。\n')
+        self.write('docs/b.zh.md', '# 乙\n\n> 英文原文：[gone.md](gone.md)，译自提交 0123abcd。\n')
+        self.write('docs/c.zh.md', '# 丙\n\n> 英文原文：[guide.md](guide.md)，译自提交 0123abcd。\n')
+        code, _, complained = self.run_tool(self.translations, ['--check'])
+        self.assertEqual(code, 1)
+        self.assertIn('docs/a.zh.md: no "> 英文原文：', complained)
+        self.assertIn('docs/b.zh.md: its original docs/gone.md is not there', complained)
+        self.assertIn('docs/c.zh.md: 0123abcd is not a commit of this repository', complained)
 
 
 COMPONENT = '''	thing {
@@ -315,7 +358,7 @@ class Repository(unittest.TestCase):
                                 f'{path.name}: {name} is read by nothing here')
 
     def test_this_repository_passes_both(self):
-        for name, arguments in (('check-links', []), ('components', ['check'])):
+        for name, arguments in (('check-links', []), ('components', ['check']), ('translations', ['--check'])):
             done = subprocess.run([str(ROOT / 'tools' / f'{name}.py')] + arguments, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
 
