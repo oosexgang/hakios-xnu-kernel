@@ -187,6 +187,28 @@ undo_order(void)
 	CHECK(journal.count == 0, "the journal empty");
 }
 
+/*
+ * the undo writes only what was changed: a branch's enable cleared in what its CBCR holds then (a bit set there
+ * meanwhile stays), an RCG's M, N and D left as they are when only its divider was set
+ */
+static void
+undo_only_what_changed(void)
+{
+	struct hakios_cc_rcg c = { .source = 1, .halves = 4 };
+
+	fresh();
+	cc_model_add(0x2000, CCM_RCG, 0);
+	cc_model_add(0x2020, CCM_BRANCH, 0x80000000u | 0xff0);
+	CHECK(hakios_cc_rcg_set(&journal, &gcc, 0x2000, &c, 8, "rcg") && hakios_cc_branch_on(&journal, &gcc, 0x2020, "branch"), "on");
+	cc_model_wr(CC_MODEL_BASE + 0x2020, cc_model_value(0x2020) | CC_CBCR_FORCE_MEM_CORE);
+	CHECK(hakios_cc_undo(&journal) == 0, "undone");
+	CHECK(cc_model_value(0x2020) == (0xff0 | CC_CBCR_FORCE_MEM_CORE), "the enable cleared, the rest kept: %#x", cc_model_value(0x2020));
+	CHECK(cc_model.reg[cc_model_find(0x2008)].writes == 0 && cc_model.reg[cc_model_find(0x200c)].writes == 0 &&
+	    cc_model.reg[cc_model_find(0x2010)].writes == 0, "M, N, D not written");
+	CHECK(cc_model_value(0x2004) == 0 && cc_model.updates == 2, "the divider back, updated: %#x, %u", cc_model_value(0x2004),
+	    cc_model.updates);
+}
+
 /* a journal that fills says so once and still does the work */
 static void
 a_full_journal(void)
@@ -225,7 +247,8 @@ main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "branches", branches }, { "a_dead_branch", a_dead_branch }, { "votes", votes }, { "rcgs", rcgs },
 		{ "a_stuck_rcg", a_stuck_rcg }, { "power_domains", power_domains }, { "undo_order", undo_order },
-		{ "a_full_journal", a_full_journal }, { "unmapped_and_reset", unmapped_and_reset },
+		{ "undo_only_what_changed", undo_only_what_changed }, { "a_full_journal", a_full_journal },
+		{ "unmapped_and_reset", unmapped_and_reset },
 	};
 
 	if (argc < 2) {

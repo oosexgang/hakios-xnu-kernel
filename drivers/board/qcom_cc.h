@@ -93,9 +93,9 @@ struct hakios_cc {
 #endif
 
 enum hakios_cc_kind {
-	CC_KIND_BRANCH = 1,     /* written: the CBCR as it was; undone: put back, no wait */
+	CC_KIND_BRANCH = 1,     /* written: the CBCR as it was; undone: its enable cleared again, no wait */
 	CC_KIND_VOTE,           /* written: the vote register's bit; undone: cleared */
-	CC_KIND_RCG,            /* written: CFG_RCGR and M/N/D as they were; undone: put back and updated */
+	CC_KIND_RCG,            /* written: CFG_RCGR and M/N/D as they were; undone: put back (M/N/D if set) and updated */
 	CC_KIND_GDSC,           /* written: the GDSCR as it was; undone: collapsed again, and waited for */
 	CC_KIND_REG,            /* a register of the controller's otherwise: put back */
 };
@@ -105,7 +105,7 @@ struct hakios_cc_entry {
 	const struct hakios_cc *cc;
 	const char *            name;
 	uint32_t                offset, was;
-	uint32_t                bit;            /* a vote's bit; an RCG's M/N mask */
+	uint32_t                bit;            /* a vote's bit; an RCG's M/N mask, 0 when its M/N/D were not written */
 	uint32_t                mnd[3];         /* an RCG's M, N, D as they were */
 	uint8_t                 kind;           /* enum hakios_cc_kind */
 };
@@ -337,7 +337,7 @@ hakios_cc_rcg_set(struct hakios_cc_journal *j, const struct hakios_cc *cc, uint3
 		e->mnd[0] = rd(cc->base + cmd + CC_RCG_M);
 		e->mnd[1] = rd(cc->base + cmd + CC_RCG_N);
 		e->mnd[2] = rd(cc->base + cmd + CC_RCG_D);
-		e->bit = mask;
+		e->bit = mnd ? mask : 0;
 	}
 	if (mnd) {
 		wr(cc->base + cmd + CC_RCG_M, (rd(cc->base + cmd + CC_RCG_M) & ~mask) | (c->m & mask));
@@ -447,8 +447,10 @@ hakios_cc_put(struct hakios_cc_journal *j, const struct hakios_cc *cc, uint32_t 
 }
 
 /*
- * Everything the journal holds put back, last first: branches as they were, votes withdrawn, RCGs to
- * their configuration (and updated), power domains collapsed again. Nothing here sleeps or says
+ * Everything the journal holds put back, last first: branches off again, votes withdrawn, RCGs to
+ * their configuration (and updated), power domains collapsed again. Only what was changed is written:
+ * a branch's enable is cleared in what the CBCR holds now (its status bits are the hardware's, not the
+ * value read before), an RCG's M, N and D go back only when they were set. Nothing here sleeps or says
  * anything, so a driver's quiesce on the way back to the loader may call it. Returns how many did not
  * come back as they were.
  */
@@ -469,15 +471,17 @@ hakios_cc_undo(struct hakios_cc_journal *j)
 		}
 		switch (e->kind) {
 		case CC_KIND_BRANCH:
-			wr(cc->base + e->offset, e->was);
+			wr(cc->base + e->offset, rd(cc->base + e->offset) & ~CC_CBCR_ENABLE);
 			break;
 		case CC_KIND_VOTE:
 			wr(cc->base + e->offset, rd(cc->base + e->offset) & ~e->bit);
 			break;
 		case CC_KIND_RCG:
-			wr(cc->base + e->offset + CC_RCG_M, e->mnd[0]);
-			wr(cc->base + e->offset + CC_RCG_N, e->mnd[1]);
-			wr(cc->base + e->offset + CC_RCG_D, e->mnd[2]);
+			if (e->bit != 0) {
+				wr(cc->base + e->offset + CC_RCG_M, e->mnd[0]);
+				wr(cc->base + e->offset + CC_RCG_N, e->mnd[1]);
+				wr(cc->base + e->offset + CC_RCG_D, e->mnd[2]);
+			}
 			wr(cc->base + e->offset + CC_RCG_CFG, e->was);
 			wr(cc->base + e->offset, rd(cc->base + e->offset) | CC_RCG_CMD_UPDATE);
 			failed += !hakios_cc_wait(cc, e->offset, CC_RCG_CMD_UPDATE, 0, CC_RCG_US);
