@@ -1,6 +1,6 @@
 # 移植到另一款高通手机
 
-> 英文原文：[porting.md](porting.md)，译自提交 e9a309b9。译文如与原文不一致，以原文为准。
+> 英文原文：[porting.md](porting.md)，译自提交 e3f2256a。译文如与原文不一致，以原文为准。
 
 本文按顺序说明移植需要做的事。请先读 [architecture.md](architecture.md)：它说明了哪些部分是数据，哪些是驱动，
 哪些对所有设备都相同。
