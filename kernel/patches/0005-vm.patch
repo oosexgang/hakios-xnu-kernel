@@ -140,6 +140,33 @@ diff --git a/osfmk/vm/vm_dyld_pager.c b/osfmk/vm/vm_dyld_pager.c
  	case DYLD_CHAINED_PTR_64:
  		fixupPage64(userVA, contents, link_info, segInfo, pageIndex, false);
  		break;
+diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
+--- a/osfmk/vm/vm_resident.c
++++ b/osfmk/vm/vm_resident.c
+@@ -954,6 +954,9 @@ vm_pages_free_mask_clear(uint32_t index, int8_t bit)
+ 
+ #endif /* CONFIG_SPTM */
+ 
++/* hakios: freed pages in front of the free queue (see vm_page_free_queue_enter) */
++static TUNABLE(bool, hakios_free_hot, "hakios_free_hot", true);
++
+ __attribute__((always_inline))
+ void
+ vm_page_free_queue_enter(vm_memory_class_t class, vm_page_t mem, ppnum_t pnum)
+@@ -1010,7 +1013,12 @@ vm_page_free_queue_enter(vm_memory_class_t class, vm_page_t mem, ppnum_t pnum)
+ 		mem->vmp_on_specialq = VM_PAGE_SPECIAL_Q_EMPTY;
+ 		mem->vmp_lopage      = false;
+ 		mem->vmp_canonical   = true;
+-		enter_first          = false;
++		/* hakios: a page freed once the system runs goes in front, to be the next one taken -- its lines are
++		 * still in the caches, and the zeroing of a fresh page or the copy into it writes over them instead of
++		 * evicting another's, as Linux's per-CPU lists of hot pages do. Apple's way, at the back, takes each
++		 * time the page longest free: cold, and on a virtual machine perhaps compressed by its host. Boot-arg
++		 * hakios_free_hot=0 puts them at the back again. */
++		enter_first          = hakios_free_hot && startup_phase >= STARTUP_SUB_KMEM;
+ 		break;
+ 	}
+ 
 diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
 --- a/osfmk/vm/vm_shared_region.c
 +++ b/osfmk/vm/vm_shared_region.c
