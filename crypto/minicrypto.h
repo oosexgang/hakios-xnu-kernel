@@ -24,4 +24,8 @@ extern const struct ccmode_cbc mc_aes_cbc_encrypt, mc_aes_cbc_decrypt;
 extern const struct ccmode_ctr mc_aes_ctr_crypt;
 const char *mc_aes_selftest(void);
 
+/* ChaCha20's block function (RFC 8439 2.3): blocks of 64 bytes from counter on, into out */
+void mc_chacha20_blocks(const uint8_t key[32], uint32_t counter, const uint8_t nonce[12], uint8_t *out, size_t blocks);
+const char *mc_chacha_selftest(void);
+
 #endif /* _MINICRYPTO_H_ */
