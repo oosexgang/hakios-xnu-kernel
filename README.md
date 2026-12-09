@@ -80,7 +80,7 @@ More: [CONTRIBUTING.md](CONTRIBUTING.md).
 * @chainarb
 * @wryzzew
 * @hxfuxyyXD
-* @hualuo520
+* 🇨🇳 @hualuo520, Rhaenja Hun｜杭润嘉, Developer / Sponsor
 
 ## Licence
 
