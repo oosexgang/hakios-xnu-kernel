@@ -26,6 +26,7 @@
 #include <kern/misc_protos.h>      /* printf: declared there, and in a RELEASE kernel without strings a macro */
 #include <kern/startup.h>
 #include <kern/simple_lock.h>
+#include <kern/percpu.h>
 #include <machine/machine_routines.h>
 #include <libkern/crypto/register_crypto.h>
 #include <libkern/crypto/rand.h>
@@ -68,6 +69,8 @@ static struct {
 	/* the entropy source failed a health test and has not delivered since */
 	bool unhealthy;
 	uint64_t health_failures;
+	/* how many times something was mixed in: a CPU's fast generator keyed before the last time is keyed again */
+	uint64_t gen;
 	simple_lock_data_t lock;
 } mc_prng;
 
@@ -140,8 +143,11 @@ mc_prng_mix(size_t nbytes, const void *seed, bool from_entropy_source)
 	}
 	boolean_t intr = mc_prng_lock();
 	int rc = ccdrbg_generate(&mc_prng_info, (struct ccdrbg_state *)mc_prng.state, sizeof(discard), discard, nbytes, seed);
-	if (rc == CCDRBG_STATUS_OK && from_entropy_source) {
-		mc_prng.unhealthy = false;
+	if (rc == CCDRBG_STATUS_OK) {
+		mc_prng.gen++;
+		if (from_entropy_source) {
+			mc_prng.unhealthy = false;
+		}
 	}
 	mc_prng_unlock(intr);
 	cc_clear(sizeof(discard), discard);
@@ -222,11 +228,101 @@ mc_prng_await_entropy(struct cckprng_ctx *ctx)
 	}
 }
 
+/* ------------------------------------------- per-CPU fast generators --- */
+
+/*
+ * read_random() of a few bytes -- a fork's, an exec's, a socket's, a zone's -- ran the HMAC-DRBG each time: three
+ * HMACs of SHA-256 in C under one lock for every CPU, microseconds a call and half the time of a fork. As Linux's
+ * get_random_bytes() (drivers/char/random.c: crng_make_state, crng_fast_key_erasure), each CPU now has a ChaCha20
+ * key drawn from the DRBG and makes its own output with it. Of each batch of blocks the first 32 bytes are the
+ * next key and the rest is handed out, wiped as it goes: what was handed out cannot be made again from what is
+ * left (fast key erasure). A CPU draws a new key whenever anything was mixed into the DRBG since (mc_prng.gen),
+ * and after MC_FAST_REKEY_BYTES. Requests over MC_FAST_MAX, and every request before lockdown or while the
+ * entropy source is unhealthy, go to the DRBG as before.
+ */
+#define MC_FAST_BLOCKS          4                       /* 256 bytes a batch: a key and 224 to hand out */
+#define MC_FAST_MAX             128
+#define MC_FAST_REKEY_BYTES     (1u << 20)
+
+struct mc_fast {
+	uint8_t key[32];
+	uint8_t batch[MC_FAST_BLOCKS * 64];
+	uint32_t at;            /* the first byte of batch not handed out yet; sizeof(batch) when there is none */
+	uint32_t since_key;     /* bytes handed out since the key came from the DRBG */
+	uint64_t gen;           /* mc_prng.gen when it did */
+	bool keyed;
+};
+static struct mc_fast PERCPU_DATA(mc_fast);
+
+/* a new key from the DRBG, the batch made with the old one thrown away; false if the DRBG may not be used now */
+static bool
+mc_fast_key(struct mc_fast *f)
+{
+	boolean_t intr = mc_prng_lock();
+	bool ok = !mc_prng.unhealthy &&
+	    ccdrbg_generate(&mc_prng_info, (struct ccdrbg_state *)mc_prng.state, sizeof(f->key), f->key, 0, NULL) ==
+	    CCDRBG_STATUS_OK;
+
+	f->gen = mc_prng.gen;
+	mc_prng_unlock(intr);
+	cc_clear(sizeof(f->batch), f->batch);
+	f->at = sizeof(f->batch);
+	f->since_key = 0;
+	f->keyed = ok;
+	return ok;
+}
+
+/* the next batch: its first 32 bytes the next key, the rest to hand out */
+static void
+mc_fast_refill(struct mc_fast *f)
+{
+	static const uint8_t nonce[12];
+
+	mc_chacha20_blocks(f->key, 0, nonce, f->batch, MC_FAST_BLOCKS);
+	memcpy(f->key, f->batch, sizeof(f->key));
+	cc_clear(sizeof(f->key), f->batch);
+	f->at = sizeof(f->key);
+}
+
+static bool
+mc_fast_generate(size_t nbytes, uint8_t *out)
+{
+	if (nbytes > MC_FAST_MAX || startup_phase < STARTUP_SUB_LOCKDOWN || !mc_prng.ready ||
+	    os_atomic_load(&mc_prng.unhealthy, relaxed)) {
+		return false;
+	}
+	boolean_t intr = ml_set_interrupts_enabled(FALSE);
+	struct mc_fast *f = PERCPU_GET(mc_fast);
+
+	if ((!f->keyed || f->gen != os_atomic_load(&mc_prng.gen, relaxed) || f->since_key >= MC_FAST_REKEY_BYTES) &&
+	    !mc_fast_key(f)) {
+		ml_set_interrupts_enabled(intr);
+		return false;
+	}
+	while (nbytes > 0) {
+		if (f->at == sizeof(f->batch)) {
+			mc_fast_refill(f);
+		}
+		size_t n = MIN(nbytes, sizeof(f->batch) - f->at);
+		memcpy(out, f->batch + f->at, n);
+		cc_clear(n, f->batch + f->at);
+		f->at += (uint32_t)n;
+		f->since_key += (uint32_t)n;
+		out += n;
+		nbytes -= n;
+	}
+	ml_set_interrupts_enabled(intr);
+	return true;
+}
+
 static void
 mc_prng_generate(struct cckprng_ctx *ctx, unsigned gen_idx __unused, size_t nbytes, void *out)
 {
 	uint8_t *p = out;
 
+	if (mc_fast_generate(nbytes, p)) {
+		return;
+	}
 	while (nbytes > 0) {
 		size_t n = MIN(nbytes, (size_t)1024);
 		boolean_t intr = mc_prng_lock();
@@ -760,6 +856,9 @@ minicrypto_init(void)
 	if (failed == NULL) {
 		failed = mc_aes_selftest();
 	}
+	if (failed == NULL) {
+		failed = mc_chacha_selftest();
+	}
 	if (failed != NULL) {
 		panic("minicrypto: %s self-test failed", failed);
 	}
@@ -770,7 +869,7 @@ minicrypto_init(void)
 	}
 	/* The PRNG context is ours; the kernel only hands the pointer back to us. */
 	register_and_init_prng((struct cckprng_ctx *)(void *)&mc_prng, &mc_prng_funcs);
-	printf("minicrypto: registered (md5, sha1, sha2, hmac, aes-ecb/cbc/ctr, hmac-drbg prng); no xts/gcm, no RSA; "
-	    "des, 3des and chacha20-poly1305 refused\n");
+	printf("minicrypto: registered (md5, sha1, sha2, hmac, aes-ecb/cbc/ctr, hmac-drbg prng with chacha20 per CPU); no "
+	    "xts/gcm, no RSA; des, 3des and chacha20-poly1305 refused\n");
 }
 STARTUP(EARLY_BOOT, STARTUP_RANK_FIRST, minicrypto_init);
