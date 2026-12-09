@@ -46,8 +46,14 @@ extern void loader_log_line(const char *line);
 /*
  * A "tl:" line, for the kernel's drivers: into the loader's log as it is written -- the kernel's own
  * log keeps only the last of a run, and a live look at the loader's (BENCH_FOLLOW) then misses nothing.
+ *
+ * Boot-arg tl_console=1: into the kernel's console as well. In QEMU the loader's log is read only when the kernel
+ * returns to it, and the shell's runs do not: the profiler's lines (hakios_prof=, "dprof:") are then on the serial port
+ * as they come. Not for a phone, whose console is slow.
  */
 void hakios_tl(const char *format, ...) __printflike(1, 2);
+
+static uint32_t tl_console = 2;         /* 2: not yet looked up */
 
 void
 hakios_tl(const char *format, ...)
@@ -59,6 +65,14 @@ hakios_tl(const char *format, ...)
 	vsnprintf(line, sizeof(line), format, list);
 	va_end(list);
 	loader_log_line(line);
+	if (tl_console == 2) {
+		uint32_t on = 0;
+
+		tl_console = PE_parse_boot_argn("tl_console", &on, sizeof(on)) && on != 0;
+	}
+	if (tl_console) {
+		printf("%s", line);
+	}
 }
 
 static bool
