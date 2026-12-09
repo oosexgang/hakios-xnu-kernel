@@ -101,9 +101,8 @@ regulator(void)
 	    rsc.sent[0].data, rsc.sent[1].address, rsc.sent[1].data, rsc.sent[2].address, rsc.sent[2].data);
 	CHECK(io.voted, "voted");
 	CHECK(hakios_vreg_off(&request, &io) && hakios_vreg_send(RSC, TCS_OFFSET, &request) == NULL, "given back");
-	CHECK(rsc.sends == 6 && rsc.sent[3].address == 0x41104 && rsc.sent[3].data == 0 && rsc.sent[4].data == 0 &&
-	    rsc.sent[5].address == 0x41100 && rsc.sent[5].data == 0, "enable, mode, voltage to 0: %#x=%u ... %#x=%u", rsc.sent[3].address,
-	    rsc.sent[3].data, rsc.sent[5].address, rsc.sent[5].data);
+	CHECK(rsc.sends == 4 && rsc.sent[3].address == 0x41104 && rsc.sent[3].data == 0, "the enable alone to 0: %u sent, %#x=%u", rsc.sends,
+	    rsc.sent[3].address, rsc.sent[3].data);
 	CHECK(!io.voted, "no longer voted");
 	CHECK(rsc.elsewhere == 0 && canary_whole(), "nothing touched outside");
 }

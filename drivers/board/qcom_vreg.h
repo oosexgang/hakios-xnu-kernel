@@ -261,9 +261,10 @@ hakios_vreg_level(struct hakios_vreg_request *r, struct hakios_vreg *v, uint32_t
 }
 
 /*
- * What this driver asks of a supply given back: a regulator's enable, mode and voltage back to 0 (no
- * request of ours: the others' votes are what RPMh then follows), a rail at its first place. Only what
- * `voted' says is ours; nothing is added for a supply never voted for.
+ * What this driver asks of a supply given back: a regulator's enable to 0, its voltage and mode left as
+ * they were asked (as Linux's rpmh_regulator_disable() leaves them: a voltage of 0 is none the regulator
+ * has, and with the enable off ours no longer keeps it on), a rail at its first place. Only what `voted'
+ * says is ours; nothing is added for a supply never voted for.
  */
 static inline bool __attribute__((unused))
 hakios_vreg_off(struct hakios_vreg_request *r, struct hakios_vreg *v)
@@ -274,8 +275,7 @@ hakios_vreg_off(struct hakios_vreg_request *r, struct hakios_vreg *v)
 	if (v->kind == CMD_DB_ARC) {
 		return hakios_vreg_add(r, v, ARC_LEVEL, 0, false);
 	}
-	return hakios_vreg_add(r, v, VRM_ENABLE, 0, false) && hakios_vreg_add(r, v, VRM_MODE, 0, false) &&
-	       hakios_vreg_add(r, v, VRM_VOLTAGE, 0, false);
+	return hakios_vreg_add(r, v, VRM_ENABLE, 0, false);
 }
 
 /*
