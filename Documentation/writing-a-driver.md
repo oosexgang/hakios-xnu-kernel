@@ -37,6 +37,7 @@ hardware has a test of its own in `workbench/`.
 | `board/cache.h` | Memory another master reads or writes past the caches: `hakios_cache_clean()`, `hakios_cache_flush()`, `hakios_cache_invalidate()`; `hakios_barrier()`. On a host, only the compiler is held. | — |
 | `board/tlmm.h` | The SoC's pins: `gpio_configure()`, `gpio_output()`, `gpio_set()`, `gpio_get()`. | `pins { }` of the SoC file |
 | `board/qcom_cc.h` | A clock controller's branches, votes, RCGs, power domains and resets, switched as Linux's clock drivers for Qualcomm do (drivers/clk/qcom), each change journaled: `hakios_cc_undo()` puts back what was there. | The SoC file (where the controller is); the driver (which register is which clock) |
+| `board/qcom_pll.h` | A clock controller's alpha PLLs of every kind (default, Fabia, Trion, Lucid, Lucid EVO and OLE, Zonda): configured, started and waited for until locked, stopped, their rate read back, as Linux's `clk-alpha-pll.c` does; journaled with `qcom_cc.h`. | The SoC file or the driver (where each PLL is, its kind and configuration) |
 | `board/i2c_gpio.h` | I2C by hand on two of those pins, for a part on a bus nobody here drives: the bus taken and given back, a start, a byte out, a byte in. | — |
 | `board/spmi.h` | The PMICs, through the arbiter: a channel's lookup, one read, one write, what a status means. Under `hakios_spmi_lock()`. | `spmi { }` |
 | `board/cmd_db.h` | RPMh's resources by name: a supply rail and its levels, a regulator, a bus clock manager. | `rpmh { }` |

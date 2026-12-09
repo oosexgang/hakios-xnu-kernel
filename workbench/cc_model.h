@@ -34,13 +34,13 @@ static struct {
 	unsigned count, writes, reads, elsewhere, updates;
 } cc_model;
 
-static void
+static inline void
 cc_model_reset(void)
 {
 	memset(&cc_model, 0, sizeof(cc_model));
 }
 
-static int
+static inline int
 cc_model_add(uint32_t offset, int kind, uint32_t value)
 {
 	int i = (int)cc_model.count++;
@@ -58,7 +58,7 @@ cc_model_add(uint32_t offset, int kind, uint32_t value)
 	return i;
 }
 
-static int
+static inline int
 cc_model_find(uint32_t offset)
 {
 	for (unsigned i = 0; i < cc_model.count; i++) {
@@ -69,7 +69,7 @@ cc_model_find(uint32_t offset)
 	return -1;
 }
 
-static uint32_t
+static inline uint32_t
 cc_model_value(uint32_t offset)
 {
 	int i = cc_model_find(offset);
@@ -77,7 +77,7 @@ cc_model_value(uint32_t offset)
 	return i < 0 ? 0xdeadbeef : cc_model.reg[i].value;
 }
 
-static void
+static inline void
 cc_model_vote_for(uint32_t branch, uint32_t vote, unsigned bit)
 {
 	int b = cc_model_find(branch), v = cc_model_find(vote);
@@ -86,13 +86,13 @@ cc_model_vote_for(uint32_t branch, uint32_t vote, unsigned bit)
 	cc_model.reg[b].vote_bit = 1u << bit;
 }
 
-static void
+static inline void
 cc_model_stick(uint32_t offset)
 {
 	cc_model.reg[cc_model_find(offset)].stuck = true;
 }
 
-static uint32_t
+static inline uint32_t
 cc_model_rd(vm_offset_t address)
 {
 	int i = cc_model_find((uint32_t)(address - CC_MODEL_BASE));
@@ -127,7 +127,7 @@ cc_model_rd(vm_offset_t address)
 	return v;
 }
 
-static void
+static inline void
 cc_model_wr(vm_offset_t address, uint32_t value)
 {
 	int i = cc_model_find((uint32_t)(address - CC_MODEL_BASE));
