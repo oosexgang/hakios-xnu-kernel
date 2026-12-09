@@ -56,3 +56,4 @@ Next to the code:
 | [building.zh.md](building.zh.md) | 每种构建需要什么、产出什么；验证过什么、在哪里验证（[building.md](building.md)）。 |
 | [writing-a-driver.zh.md](writing-a-driver.zh.md) | 这里如何编写驱动：规则及其原因、驱动可以使用的头文件、步骤，附示例驱动及其测试（[writing-a-driver.md](writing-a-driver.md)）。 |
 | [chipsets.zh.md](chipsets.zh.md) | 所有骁龙通用的驱动：各自需要芯片的什么，认识每个模块的哪些代际，如何点亮一颗芯片（[chipsets.md](chipsets.md)）。 |
+| [troubleshooting.zh.md](troubleshooting.zh.md) | 某条消息或某个现象是什么意思、该怎么办：工具、构建、启动时的内核日志、每个驱动、各项检查（[troubleshooting.md](troubleshooting.md)）。 |
