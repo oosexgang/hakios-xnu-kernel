@@ -1,7 +1,7 @@
 #!/bin/bash
 # darwin/tools/series.sh TAG "EXTRA ARGS" [...] : the phone taken to its fastboot from wherever it is (park), enter tried again until
 # it works, and the phone parked in its fastboot again at the end
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../.." || exit
 export PATH=/opt/homebrew/opt/coreutils/libexec/gnubin:/opt/homebrew/bin:$PATH
 BASE="gpu=1 metal=1 root_apfs=ufs_darwin ufs=2 bootcpu=7 fb_hz=120 metal_gmem_binning=1 atm_diagnostic_config=0x20000000 thermal=2 th_trip=800 th_clear=740 gpu_log=1 touch_lat=1 metal_procs=SpringBoard out_mb=64"
 # The phone into its own fastboot from wherever it is, without a hand: its bootloader waits there for good, where our

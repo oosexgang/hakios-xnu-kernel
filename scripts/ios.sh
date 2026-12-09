@@ -24,7 +24,7 @@ done
 export PATH
 IOS=${IOS:-$(cd "$R/.." && pwd)/ios27}
 ROOT=${ROOT:-$IOS/root26-darwin.apfs}
-SAVE= SECS=0 HZ=120
+SAVE='' SECS=0 HZ=120
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--save) SAVE=1 ;;
