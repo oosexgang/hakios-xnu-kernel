@@ -93,7 +93,8 @@ reg of `qcom,ufshc`); both are read.
 
 1. `tools/boards.py new NAME --soc SOC --dts phone.dts` (the phone's tree, decompiled from its `dtbo` or `dtb`
    with `dtc -I dtb -O dts`): the board and the SoC file, with what was found and a note of what was not.
-2. `tools/boards.py check`, then `tools/boards.py status NAME`: what each feature still needs.
+2. `tools/boards.py check`, then `tools/boards.py doctor NAME` (what is left before the first boot) and
+   `tools/boards.py status NAME` (what each feature still needs).
 3. `KCONFIG_FRAGMENTS=bringup kernel/build.sh`: a kernel of the common drivers alone. At boot it says
    `kconfig: made of bringup.config, without ...`.
 4. One driver at a time, by its boot argument ([porting.md](porting.md), step 5): each says in the log what it found
