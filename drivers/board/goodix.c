@@ -227,30 +227,28 @@ io_supply_off(void)
 #define CLOCK_OFF               (1u << 31)
 #define XO_HZ                   19200000
 
+#include "qcom_cc.h"
+
 static uint32_t se_source_hz, se_clock_select;
-static uint32_t votes_added;    /* the votes clocks_on() found not taken: given back when the chip is powered down */
+static struct hakios_cc gcc_cc = { .name = "gcc" };
+static struct hakios_cc_journal votes;  /* the votes clocks_on() found not taken: given back when the chip is powered down */
 
 #define GENI_SPI_NAME           "goodix"
 #include "geni_spi.h"               /* the engine's registers, SPI set up, a transfer, a recovery;
                                          * the engine's clock's rate */
 
 /*
- * An AHB clock in hardware gated mode (bit 1) may say it is off while its bus is idle, even with the vote taken
- * (Linux's clk-branch.c does not wait for it either): the engine was given up for that, and its pins driven by hand
+ * The AHB clocks are waited for as ready (hakios_cc_cbcr_ready): one in hardware gated mode may say it is off while
+ * its bus is idle, even with the vote taken, and the engine was given up for that, its pins driven by hand
  */
-static bool
-ahb_clock_ready(uint32_t status)
-{
-	return !(status & CLOCK_OFF) || (status & (1u << 1));
-}
-
 static bool
 clocks_on(void)
 {
+	static const struct hakios_cc_rcg xo = { .source = 0, .halves = 2 };     /* the crystal, undivided */
 	const uint32_t group = VOTE_QUP_CORE_2X | VOTE_QUP_CORE | VOTE_QUP_M_AHB | VOTE_QUP_S_AHB;
 
-	votes_added |= group & ~rd(GCC_VOTE);
-	wr(GCC_VOTE, rd(GCC_VOTE) | group);
+	gcc_cc.base = gcc;
+	(void)hakios_cc_votes_on(&votes, &gcc_cc, WIRED->vote_register, group, "qup wrapper");
 	if (rd(GCC_SE_DFSR) & 1) {
 		/* preset rates: the lowest that is at least 4 MHz */
 		for (uint32_t level = 0; level < 8; level++) {
@@ -267,23 +265,17 @@ clocks_on(void)
 			return false;
 		}
 	} else {
-		/* the crystal, undivided: nothing else has to be running */
-		wr(GCC_SE_CFG, (rd(GCC_SE_CFG) & ~0x371fu) | 1);
-		wr(GCC_SE_CMD, rd(GCC_SE_CMD) | 1);
-		for (int i = 0; i < 500 && (rd(GCC_SE_CMD) & 1); i++) {
-			sleep_us(10);
-		}
-		if (rd(GCC_SE_CMD) & 1) {
+		/* the crystal, undivided: nothing else has to be running (not journaled: left so at the end) */
+		if (!hakios_cc_rcg_set(NULL, &gcc_cc, WIRED->se_clock + 0x04, &xo, 8, "se")) {
 			printf("goodix: the serial engine's clock does not take its configuration (%#x)\n", rd(GCC_SE_CMD));
 			return false;
 		}
 		se_source_hz = XO_HZ;
 		se_clock_select = 0;
 	}
-	votes_added |= VOTE_SE & ~rd(GCC_VOTE);
-	wr(GCC_VOTE, rd(GCC_VOTE) | VOTE_SE);
+	(void)hakios_cc_votes_on(&votes, &gcc_cc, WIRED->vote_register, VOTE_SE, "se");
 	for (int i = 0; i < 1000; i++) {
-		if (ahb_clock_ready(rd(GCC_QUP_M_AHB_CBCR)) && ahb_clock_ready(rd(GCC_QUP_S_AHB_CBCR)) &&
+		if (hakios_cc_cbcr_ready(rd(GCC_QUP_M_AHB_CBCR)) && hakios_cc_cbcr_ready(rd(GCC_QUP_S_AHB_CBCR)) &&
 		    !(rd(GCC_SE_CBCR) & CLOCK_OFF)) {
 			return true;
 		}
@@ -1304,10 +1296,7 @@ power_down(void)
 		gpio_configure(PIN_INT, 0, PULL_NONE, 2, false);
 		int_pulled = false;
 	}
-	if (votes_added != 0) {
-		wr(GCC_VOTE, rd(GCC_VOTE) & ~votes_added);
-		votes_added = 0;
-	}
+	(void)hakios_cc_undo(&votes);
 	if (io_voted) {
 		(void)io_supply_off();
 	}
@@ -1538,7 +1527,7 @@ hakios_goodix_quiesce(void)
 {
 	__atomic_store_n(&leaving, true, __ATOMIC_SEQ_CST);
 	/* (nothing switched on, or all of it off again already: a chip that was not found) */
-	if (tlmm == 0 || !(io_voted || avdd_on || int_pulled || bus_taken || votes_added != 0)) {
+	if (tlmm == 0 || !(io_voted || avdd_on || int_pulled || bus_taken || votes.count != 0)) {
 		return;
 	}
 	for (unsigned i = 0; i < 100 && __atomic_load_n(&busy, __ATOMIC_SEQ_CST); i++) {
