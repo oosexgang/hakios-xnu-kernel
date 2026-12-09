@@ -132,5 +132,162 @@ Darwin 27 的库和小镜像，都是根据这个布局（arch/、fs/、componen
 | 设置 `fbscale=2` 时 Darwin 27 停在启动转圈 | `fbscale=2` 不适用于 Darwin 27。 | 去掉它（[darwin26-boot.md](darwin26-boot.md)，Darwin 27，第 9 项）。 |
 | 某个驱动的表现与重组之前不同 | 原来写在驱动中的常量变成了板级文件和 SoC 文件中的数据。 | 把 `sysctl hw.board` 以及该驱动最初的几行日志与板级文件对照：每个值都会打印出来，或者可以在那里读到（[building.zh.md](building.zh.md)）。 |
 
-> “Hardware, one piece at a time”一节及之后的内容尚未翻译，请阅读英文原文
-> [troubleshooting.md](troubleshooting.md#hardware-one-piece-at-a-time)。
+## 逐个开启硬件
+
+只有在列入了驱动的功能、并传入了它的启动参数时，驱动才会启动。大多数驱动都有一个只读取并记录日志的级别：先用它
+（`backlight=1`、`thermal=1`；按键驱动永远只读取）。尝试的顺序见 [porting.zh.md](porting.zh.md) 第 5 步；所有驱动
+见 [drivers.md](drivers.md)，所有参数见 [boot-args.md](boot-args.md)。显示画面不需要 GPU：没有它，Darwin 用软件
+绘制。
+
+### 亮度（[backlight.md](backlight.md)）
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| 面板不跟随滑块变化；日志中有 `backend dcs (backlight=1: looking only)` | 级别 1 读取 DSI 控制器并记录日志。它什么也不写。 | `backlight=2`。 |
+| `backlight: board unknown, backend soft ...`，或者画面变暗而面板的背光不变 | 内核不认识这块板子，或者 `backlight { }` 写的是 `soft`：显示驱动把每个像素调暗。 | 不认识的板子，见上面的 `board: not one of ...`。对于接受 DCS 亮度的面板，填写 `backlight { }`，以及 SoC 文件的 `clocks { }` 和 `display { }`。 |
+| `backlight: NAME: no complete DCS profile (DSI 0x..., N to N, N bytes): nothing done` | 后端是 `dcs`（板子指定的，或 `bl_backend=dcs`），但 DSI 控制器的地址、某个时钟控制器的地址、范围或字节数缺失或不可能成立。 | 填写这三节。`bl_dsi=`、`bl_min=`、`bl_max=` 和 `bl_bytes=` 可以在写进文件之前试验数值。 |
+| `backlight: dcs: the display block is off or its registers have no clock: nothing done` | 在 SoC 文件给出的偏移处，GCC 中显示模块的总线时钟没有打开，MDSS 电源域读出为关闭，或者 MDSS 总线时钟没有打开。 | 用该 SoC 的 Linux `gcc-*.c` 和 `dispcc-*.c` 核对 `clocks { }` 中的 `gcc-disp-ahb-cbcr`、`dispcc-mdss-gdscr` 和 `dispcc-mdss-ahb-cbcr`。 |
+| `backlight: dcs: not a DSI controller of 2.2 or later (no command FIFO): nothing done` | 在该地址读到的不是这样的控制器。前一行显示读到的版本。 | 检查 `display { }` 中的 `dsi0`（设备树的 `mdss_dsi0`，"dsi_ctrl"）。`bl_dsi=0x...` 可以试另一个地址。 |
+| `backlight: dcs: the controller is off (the firmware did not leave the panel lit through it): nothing done` | 面板不是通过该地址上的控制器点亮的（前一行中为 `OFF`）。 | 同上：使用面板所接的那个控制器的地址。 |
+| `backlight: dcs: the controller runs a video-mode panel, the profile says command mode: going by the controller`（或者反过来） | `backlight { }` 中的 `panel-mode` 与控制器实际运行的不同。驱动按控制器的模式继续。 | 改正 `panel-mode`。 |
+| `backlight: dcs: brightness N NOT SENT in 20 ms (int ..., status ...): no more commands this run` | 控制器没有报告命令完成：控制器或模式不对。本次运行中不再使用 DCS。 | 检查 `dsi0` 和 `panel-mode`。回到 `backlight=1`，读 `backlight: dcs: DSI controller at ...` 这一行。 |
+
+### 温度（[thermal.md](thermal.md)）
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `thermal: this board's file has no thermal { } (arch/arm64/boot/dts/NAME/board.dts): nothing read` | 板级文件没有 `thermal { }` 节，或者内核不认识这块板子。 | 加上带 `floor-mhz` 的 `thermal { }`，每个核心分组一个值。SoC 文件需要先有 `thermal { }` 和 `cpufreq { }`。 |
+| `thermal: this board's SoC file has no [cpufreq]: looking only` | `thermal=2` 没有可以限制的调频模块，于是按 `thermal=1` 继续。 | 在 SoC 文件中加上 `cpufreq { }`。 |
+| `thermal: th_clear < th_trip < th_critical does not hold (N, N, N): the defaults` | 几个 `th_*` 启动参数互相矛盾。改用 62.0、70.0 和 95.0 °C。 | 以 0.1 度为单位传入，且 clear 小于 trip 小于 critical。 |
+| `thermal: hottest sensor -273.0 C` | 没有任何传感器有读数：没有有效的，或者全部在 −40 到 150 °C 之外而被忽略。此时限制器不做任何限制。 | 检查 SoC 文件 `thermal { }` 中的 `tsens`（设备树的 `tsens_tm_physical`），并与 Android 的读数对照。 |
+| `thermal=2`，手机很烫，却没有 `held back N of N` 行 | 限制器从不把某个分组提高到启动时所找到的行之上。没有 `cpufreq=1` 时，各分组停在 300 MHz，它也从不写入。 | 同时传入 `cpufreq=1`。在负载下（`cpuload=1000`），这一行应当在 70 °C 左右出现。 |
+
+### CPU 频率
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `cpufreq: disabled: this board's board.dts lists no "cpufreq-epss"` | 传入了 `cpufreq=1`，但板子没有列入该功能。 | 在 SoC 文件中写 `cpufreq { }`，然后在 `features` 中加入 `cpufreq-epss`。 |
+| `cpufreq: group N (...): the hardware is not in charge of its clock: left alone` | 该分组的模块读出其使能位为 0：固件自己管理这个分组的时钟，或者 `cpufreq { }` 指的不是这个模块（`epss`、`domains` 错误，或 `block` 写成了另一种布局）。 | 用设备树中的 `qcom,cpufreq-hw` 或 `-epss` 节点核对 `cpufreq { }`（[chipsets.zh.md](chipsets.zh.md)）；`tools/boards.py new --dts` 会写出它。 |
+| 一切都很慢 | 没有 `cpufreq=1` 时，所有核心都运行在 300 MHz。 | `cpufreq=1`。日志中每个分组都有 `cpufreq: group N ...: row N -> N of the frequency table, N MHz` 时，说明成功了。 |
+| 使用 `cpufreq=1` 时手机发烫 | 它让每个核心分组都运行在最高一行，没有任何限制。 | `thermal=2`（[thermal.md](thermal.md)）。 |
+
+### 按键
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `buttons: disabled: no spmi { } in the SoC file or no buttons { } in the board file` | 列入了该功能，但仲裁器的地址或某个按键的外设缺失。 | 填写这两节。 |
+| `buttons: this driver knows versions 5, 7 and 8 of the arbiter only: no buttons` | 前一行中读到的版本低于 5；或者是版本 8 而 `spmi { }` 中没有 `channel-map`；或者是版本 7 而总线没有通道（数量在同一行中）或 `bus` 不是 0 或 1；或者是版本 5 或 8 却写了只有版本 7 仲裁器才有的 `bus = <1>`。 | 检查 `spmi { }` 中的 `core`，版本 7 的 `bus`（节点的 `qcom,bus-id`），以及版本 8 的 `channel-map`（[chipsets.zh.md](chipsets.zh.md)）。版本 2 和 3 需要修改 `board/spmi.h`。 |
+| `buttons: no channel of the arbiter is NAME (slave N, peripheral 0x...)` | 仲裁器的表中没有该外设的通道。 | 检查 `buttons { }` 中的 `pon` 和 `volume-up`：SPMI 从设备号乘以 256，加上外设寄存器地址的高字节（`0x18d`：从设备 1，寄存器 `0x8d00`）。 |
+| `buttons: ... a power-on block of subtype 0x..., which has no keys this driver reads: left alone` | `buttons { }` 中的 `pon` 是一个没有按键的开机模块：次要 PMIC 的，或者 PMK8350 中不属于操作系统的那一半（子类型 8）。 | `pon` 应当是主 PMIC 的模块（子类型 1 或 4），或者 PMK8350 的 `pon_hlos`（子类型 9）（[chipsets.zh.md](chipsets.zh.md)）。 |
+| `buttons: ... which is not what this driver knows (type 0x..., subtype 0x... to 0x...): left alone` | 该地址上的外设不是开机模块，或者不是 GPIO。前一行显示它报告的类型。 | 同样是这两个值。 |
+| `buttons: NAME: no answer from the arbiter`、`... the arbiter refuses`、`... the transfer failed (nobody at that address?)`、`... the transfer was dropped` | SPMI 总线上的一次读取失败了；文字是仲裁器状态所表示的内容。 | 读取经由 `spmi { }` 的 `observer`，对 `ee` 指定的系统，到 `buttons { }` 的外设：检查这三者。 |
+| `buttons: volume up's pin is not an enabled input with a pull-up. ...: volume up is left alone` | 把它设为这样需要写 PMIC，而这个驱动不写。前一行显示该引脚的模式、上下拉以及是否使能。 | 检查 `buttons { }` 中的 `volume-up` 是否就是该按键的 GPIO。 |
+| `buttons: a key reads as held before anything was watched: .... It is not reported until it has been seen released` | 驱动启动时，有一个按键读出为按下状态。 | 松开它。随后会出现 `buttons: NAME is released now: believed from here on`。 |
+| `buttons: nothing that can be read: no buttons`、`buttons: more than half of N reads have failed: giving up` | 两个外设都没有通过上面的检查，或者总线不再响应。 | 前面的几行说明哪项检查失败了。 |
+
+### SoC 引脚上的部件
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `touch: disabled: ...`、`fts: disabled: ...`、`speaker: disabled: ...`、`camera: disabled: the SoC file does not say where the pins, the clock controller, RPMh, the SMMU and the camera subsystem's blocks are (pins { }, clocks { }, rpmh { }, smmu { }, camera { })`、`haptic: disabled: the SoC file does not say where the pins are (pins { })`、`mic: disabled: the SoC file does not say where the pins and the audio subsystem's blocks are (pins { }, lpass { })`、`adsp: disabled: the SoC file does not say where RPMh and the way to the other processors are (rpmh { }, ipc { }): ...`、`sound: disabled: the SoC file does not say where the pins and the SMMU are (pins { }, smmu { })`、`wifi: disabled: the SoC file does not say where ... are (rpmh { }, pins { }, spmi { }, ipc { }, smmu { }), or the board file where the Wi-Fi DSP's memory is (wifi { } dsp_memory): ...` | 列入了驱动的功能，但 SoC 文件缺少驱动获取地址所需的某一节。`tools/boards.py check` 会拒绝这样的板子，所以这是一个由不同于检查过的文件构建出的内核。 | 填写该节（`arch/arm64/boot/dts/_template/soc.dtsi` 说明每个值在设备树中的位置），然后重新构建。 |
+
+### 写入存储
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `ufs: darwin: no write will be served: this board's file does not say which partition that is (storage { })`、`ufs: nothing takes writes: this board's file does not say which partition is the port's own (storage { })` | 在没有 `storage { }` 的板子上使用了 `ufs_write=1`。按设计，什么也不写。 | 创建分区，然后描述它：`arch/arm64/boot/dts/_template/board.dts` 说明每个值对应分区表中的哪一项。 |
+| `ufs: darwin: no write will be served: its unique GUID is not the one it had`（或者它的类型 GUID、起止位置、块、逻辑单元、只读） | 有一个名为 `darwin` 的分区，但它 GPT 条目中的某个字段与 `storage { }` 所写的不同。加载器拒绝整次运行的所有写入。 | 把 `storage { }` 与手机的分区表对照。重新创建的分区会有新的唯一 GUID。 |
+| `ufs: the loader offers no partition to write into (...)` | 要求内核写入，但加载器没有提供该分区，或者提供的起始块与这个内核的板级文件所写的不同。 | `ufs_write=1` 也要放在加载器的命令行上；用同一个设备包构建加载器和内核。 |
+
+### 读取存储和内存盘
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `ufs: the loader's page at ADDR is not used: REASON` | 内核通过这一页向加载器请求存储的块，而页中的内容无法构成任何请求：缓冲区不是整块，块大小不是 2 的幂，分区大小溢出。不会创建设备。 | 加载器和内核不是同一次构建的，或者加载器的页被覆盖了：从同一个检出构建两者。 |
+| `ufs: native: the whitelist is WRONG, ...` | 内核自己的 UFS 驱动在发出第一条命令之前，先用虚构的命令测试它的命令检查，结果检查放过了一条不该放过的命令，或者拒绝了一条应当放过的命令。不使用该驱动；读取经由加载器进行。 | 内核是用修改过的 `board/ufshc.c` 构建的：`workbench/ufs_whitelist_test.c`（`make check` 的一部分）会显示问题所在。 |
+| `sparse: N of those have an entry that points past the image's blocks: the image is damaged` | 稀疏镜像的表中引用了镜像中没有的块；读出来是零。 | 用 `mksparse.py` 重新生成镜像。 |
+| `hakios_image: /DIR/NAME: a path longer than 95 bytes is not looked up` | 某个驱动请求固件文件时用的路径太长，无法查找。 | 在板级文件中用更短的名称或目录（`adsp { } firmware`、`gpu { } firmware`）。 |
+
+### 触摸
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `touch: disabled: the board file does not say how the controller is wired (touch { }, with analog_enable and vendor_pins)`、`fts: disabled: ... (touch { }, with analog_supply)` | 列入了该功能，但没有 `touch { }`，或缺少该控制器驱动所用的键；`tools/boards.py check` 会拒绝这样的板子。 | 填写 `touch { }`：`arch/arm64/boot/dts/_template/board.dts` 说明每个值从哪里来。 |
+| `goodix: as found (touchscreen=-1: looking only): votes ..., clocks ...; pins ...`、`fts: as found (touchscreen=-1: looking only): ...` | `phone_look` 对触摸屏使用的级别：从时钟控制器和引脚控制器读出固件留下的状态；控制器本身既不上电，也不与之通信。 | 把引脚配置（`cfg`）与 Android 的对照（`/sys/kernel/debug/gpio`，或设备树中触摸节点的 `pinctrl`）：Android 启动触摸屏之后，功能和驱动强度应当相同。`touchscreen=1` 启动它。 |
+| `focaltech: no firmware built in (focaltech_fw.h is empty): the chip is not started` | 面板是 FocalTech FT3680 变体（其 strap 表明如此），它自己不保存固件：由驱动发送，而这个内核构建时没有带固件。 | `tools/mk-focaltech-fw.py` 根据手机自己的固件文件生成 `focaltech_fw.h`；然后重新构建。 |
+| `goodix: clocks stay off: ...`、`fts: clocks stay off: ...` | 投票之后，串行引擎的时钟没有启动。 | `touch { }` 的 `clocks`、`vote-register` 和 `votes` 是你 SoC 的时钟驱动（`gcc-SOC.c`）中该引擎及其 wrapper 的值：三个 `halt_reg`、`enable_reg` 以及五个 `enable_mask` 位。另一个 wrapper 的引擎有不同的位。`tools/qupclocks.py gcc-SOC.c WRAPPER ENGINE` 会打印这三行。 |
+| `goodix: RPMh: no regulator "NAME"`、`fts: no RPMh regulator NAME` | 命令数据库中没有这个名称的稳压器。 | `io-supply` 和 `analog-supply` 是 RPMh 中的名称：第三个 PMIC 的 L2 稳压器是 `ldoc2`。`ddr=1` 和 `speaker_probe=1` 会打印数据库中有的名称。 |
+| `fts: no application ID 0x5652 ...`、`goodix: ... no answer` | 控制器在总线上没有响应。 | 时钟已经运行时，问题在引脚：把 `bus-pins`、`reset` 和 `interrupt` 与设备树中总线和控制器的节点对照。两个驱动都还会在同样的引脚上手工尝试总线，并说明哪个数据引脚有响应。 |
+| `ft5x06: disabled: the board file does not say how the controller is wired (touch-i2c { })`、`... names a supply, and the SoC file does not say where RPMh is` | 列入了 `touch-ft5x06` 但没有它的节，或者该节指定了一个稳压器，而 SoC 文件没有 `rpmh { }`。 | 填写 `touch-i2c { }`（`arch/arm64/boot/dts/_template/board.dts`）；`tools/boards.py check` 在构建之前就会给出同样的提示。 |
+| `ft5x06: nobody answers at 0x38: a chip that is not there, not powered or held in reset` | 该地址没有应答。在 `touchscreen=-1` 时什么都不上电：固件关闭的芯片不会响应，前一行会说明它的复位是否被拉住。 | 试试 `touchscreen=1`，它会给芯片上电并复位。然后：把 `sda`、`scl` 和 `address` 与设备树对照，以及供电：如果没有别人保持稳压器开启，就写出它们的名称（`io-supply`、`analog-supply`）。 |
+| `ft5x06: the chip at 0x38 reads identity 0xff (or 0x00): one that runs no firmware` | 芯片有应答，但没有内容：它处于 boot ROM 中。不带闪存的型号（FT8006、FT8716、FT8719 等）每次上电都由 Android 的驱动下发固件。 | 这里无能为力：该驱动不上传固件。 |
+| `ft5x06: ... answers identity 0x..., NOT ONE THIS DRIVER HAS A NAME FOR` | 驱动不认识这款芯片的名称；照样按该系列读取，不向它写入任何东西。 | 如果触摸结果正确，请告诉我们这个 identity；如果随后出现 `ft5x06: a report that cannot be one`，说明它不属于这个系列。 |
+| `ft5x06: a report that cannot be one: status ..., N slots, ...` | 手指数多于 `contacts`，同一根手指出现两次，或者位置超出 `coordinates`。 | 把 `touch-i2c { }` 的 `contacts` 和 `coordinates` 与设备树对照（`focaltech,max-touch-number`、`focaltech,display-coords`）；`ft5x06_trace=1` 显示芯片给出的内容。 |
+| `ft5x06: the I2C bus is not at rest (gpioN reads 0, ...)` | 在驱动接触总线之前，总线上有一根线为低：供电关闭时没有上拉，或者有别的设备拉住了它。 | 检查 I/O 供电（`io-supply`），以及 `sda` 和 `scl` 是否就是这条总线的引脚。 |
+
+### 扬声器功放
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `speaker: disabled: the board file does not say which pins the amplifiers are on (speaker { })` | 列入了该功能，但没有 `speaker { }`；`tools/boards.py check` 会拒绝这样的板子。 | 总线的两根线、两个地址、两个中断引脚以及声音的四个引脚及其功能：`arch/arm64/boot/dts/_template/board.dts` 说明每个值在设备树中的位置。 |
+| `speaker: nobody at I2C address 0xNN: not powered, or not there` | 该地址没有应答。在音频 DSP 运行之前使用 `speaker_probe=2` 时，这很常见：功放的供电可能是关着的。 | 把 `addresses` 与设备树中功放的 `reg` 对照；用 `adsp=1` 再看一次。 |
+| `speaker: the I2C bus is not at rest (gpioN reads 0, ...): not touched` | 在发送任何东西之前，总线上有一根线为低。驱动不会驱动一条它发现不空闲的总线。唯一的例外是立即让功放断电时：如果某个功放在一个字节中途被切断而拉低了数据线，驱动会对总线发送时钟来释放它（`the I2C bus was held low: ... after N clocks`）。 | 把 `sda` 和 `scl` 与总线的 pinctrl 节点对照；级别 1（`speaker_probe=1`）显示每个引脚当时的状态。 |
+| `speaker: the I2C bus is not at rest (...): nine clocks did not free it`、`speaker: the amplifier 0xNN, slot N: 0x04 <- 0x.... NOT ACKNOWLEDGED: NOT KNOWN TO BE POWERED DOWN, to be tried again` | 一次立即断电没有读回确认：功放可能仍然开着。驱动在每次停止时（`sound=4` 时每 200 ms）以及 panic 退出时都会再试，并且直到运行结束，`sound:` 都会用静音代替 Darwin 的声音发给 DSP（`THE AMPLIFIERS ARE GIVEN UP ON`）。`IS POWERED DOWN, at try N` 说明在第几次成功。 | 一根线一直被拉低，是接线或供电故障：重启之后用 `speaker_probe=1` 查看各个引脚。 |
+| `speaker: the amplifier 0xNN, slot N is there: chip ID 0x...., an amplifier this list does not know` | 有东西应答，但不是驱动所列系列中的芯片。 | 驱动只配置 AW88261（ID 0x2113）；别的芯片需要它自己的寄存器配置。 |
+
+### 振动马达
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `haptic: disabled: the board file does not say which pins the chip is on (haptic { })` | 列入了该功能，但没有 `haptic { }`；`tools/boards.py check` 会拒绝这样的板子。 | 芯片的 I2C 线、复位和中断（作为 SoC 的引脚），以及同一部手机 Android 日志中的 `f0-calibration`（`f0_cali_data`）。 |
+| `haptic: nobody answers at 0x5a on the bus of gpioN/N`，然后是 `(the reset pin does not drive high: the chip is held in reset or not powered)` | 使用 `haptic=1` 时，这是预期的：只查看时芯片保持在复位状态。 | `haptic=2` 释放复位并读取芯片，仍然不向它写入任何东西。 |
+| `haptic: ...: THE CHIP IS PUT INTO RESET (gpioN low) and nothing more is done` | 某次写入没有得到应答或读回不一致，芯片报告了故障，或者它不是预期的芯片。原因在这一行的开头。 | 对于 "NOT THE AW86927 EXPECTED"：别的芯片需要它自己的驱动。对于写入不生效：检查 `haptic { }` 中的引脚。 |
+
+### 运动传感器
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `imu: disabled: the board file does not say which pins the chip is on, its address, its range and how it is turned (imu { })` | 列入了该功能，但没有可用的 `imu { }`；`tools/boards.py check` 会拒绝这样的板子。 | 芯片的 I2C 线和中断（作为 SoC 的引脚），它的地址（其节点的 `reg`），它的量程，以及 `mount`（模板中有说明）。 |
+| `imu: nobody answers at 0x6a on the bus of gpioN/N` | 在这些引脚上，没有芯片应答它的地址。 | 检查引脚和地址（LSM6DSO：0x6a 或 0x6b，取决于 SA0 的接法；BMI160：0x68 或 0x69，取决于 SDO）。在大多数手机上，这颗芯片属于传感器 DSP，位于应用处理器不驱动的总线上：那样的话，这个驱动不适用于该手机。 |
+| `imu: the chip at 0x.. answers WHO_AM_I 0x..: NOT THE LSM6DSO'S 0x6c`（或 `CHIP_ID 0x..: NOT THE BMI160'S 0xd1`） | 有东西应答，但不是板子所列功能对应的芯片。 | 如果是两者中的另一个，就改为列入它的功能（`imu-lsm6dso`、`imu-bmi160`；向 BMI160 询问 LSM6DSO 的 identity 时，它会回答陀螺仪输出的一个字节，可能是任何数）。别的芯片（例如 BMI260 或 BMI270，它们不是换了编号的 BMI160）需要它自己的驱动；`sensors=2` 不会向它写入任何东西。 |
+| `imu: 0x7e <- 0x..., PMU_STATUS reads 0x..: NOT CARRIED OUT in N ms` | BMI160 接收了打开加速度计（0x11）或陀螺仪（0x15）的命令，但没有表明它在测量。 | 原因尚不清楚；驱动的等待时间和 PMU_STATUS 的含义来自记忆中的数据手册（`drivers/board/bmi160_core.h`），还没有在芯片上见过：请发送完整的 `imu:` 日志。 |
+| `imu: disabled: this board's board.dts lists both "imu-lsm6dso" and "imu-bmi160"` | 一个 `imu { }` 对应了两颗芯片；`tools/boards.py check` 会拒绝这样的板子。 | 只列入手机上有的那一颗。 |
+| `imu: ...: NOTHING MORE IS DONE with the chip in this run` | 某个字节没有得到应答，某次写入读回不一致，复位没有结束，或者总线不空闲。原因在这一行的开头。 | 对于总线不空闲：有别的东西在使用这些引脚（检查 SoC 的串行引擎没有配置在这些引脚上）。 |
+| 手机横放时显示 `imu: portrait (...)` | 板子的 `mount` 与芯片的实际朝向不符。 | 按各个方向拿着手机，读出同一行中芯片自己的数值，据此写出 `mount`。 |
+
+### 闪光灯
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `torch: disabled: the board file does not say which peripherals of the PMIC the light is (torch { })` | 列入了该功能，但没有 `torch { }`；`tools/boards.py check` 会拒绝这样的板子。 | `torch { }` 中的 `flash` 和 `alarm`：PM8350C 的 `qcom,flash_led@ee00` 和 `qcom,temp-alarm@a00`，各自写成从设备号 << 8 加上其寄存器地址的高字节。`tools/boards.py new --dts` 会读出这两个值。 |
+| `torch: no channel of the arbiter is the PM8350C's flash LED module` | 仲裁器的表中没有 `torch { }` 所指外设的通道。 | 检查从设备号：设备树中 `qcom,pm8350c@` 后面的数字。 |
+
+### GPU（[metal-glass.md](metal-glass.md)）
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `adreno: disabled: the board lists "gpu-a660" but its board.dts has no usable gpu { } section` | 板子要求启用 GPU，但缺少 `gpu { }`，或者其中没有芯片 ID 或频率。（没有 `gpu-a660` 的板子不会提到 GPU。） | 根据手机的 Android 设备树填写 `gpu { }`（[porting.zh.md](porting.zh.md)，第 5 步），或者去掉 `gpu-a660`。 |
+| `adreno: disabled: the SoC file does not say where the GPU's blocks are (adreno { }, clocks { }, rpmh { })` | 驱动需要的某个地址缺失。 | 填写 SoC 文件中的这三节。 |
+| `adreno: THE GPU IS NOT STARTED: the small image has no DIR/FILE (the phone's /vendor/firmware/FILE goes into fw-gpu/); the system draws with its software renderer` | 传入了 `gpu=1`，但 `gpu { }` 的 `firmware` 所指的目录中缺少某个固件文件。 | 从同一部手机上 `adb pull` 该文件，然后重新构建小镜像。固件永远不提交。 |
+| `adreno: step N: FAILED; the steps after it are not attempted`，然后是 `adreno: THE GPU IS NOT STARTED: step N (...) failed; the system draws with its software renderer` | 初始化在那一步停下了。该步骤自己的日志在上面。 | 把 `gpu { }` 和 `adreno { }` 与设备树对照。这个序列只在两颗芯片上运行过：别的代际的 Adreno 需要修改驱动（[porting.zh.md](porting.zh.md)，“仍然与最初两部手机绑定的部分”）。 |
+| 使用 `gpu=0` 时没有应用图标、没有玻璃效果、界面缺少部分内容 | 它们是用 GPU 绘制的，软件渲染器会略过它们。这是预期的。 | [darwin26-boot.md](darwin26-boot.md)，Darwin 27，第 10 项。 |
+
+### 蓝牙（[drivers.md](drivers.md)，“Wi-Fi, network”）
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `bt-uart: no /fw/NAME in the RAM disks: ...` | 使用了 `bt=2`，但 `bluetooth { }` 指定的补丁或配置文件不在小镜像中。 | 从同一部手机上 `adb pull /vendor/bt_firmware/image/ userland/fw-bt/`，然后重新构建小镜像（`userland/README.md`）；或者用 `bt_fw=0` 试试控制器的 ROM。 |
+| `bt-uart: /fw/NAME (N bytes) is neither a TLV file nor an ELF one` | 该文件不是控制器的固件，或者被截断了。 | 把它的大小与手机上的对照；把 `rampatch` 和 `nvm` 的名称与 `vendor/bt_firmware/image` 中的文件对照。 |
+| `bt-uart: the serial engine's clocks are off: its registers are read once they are on` | bootloader 让 UART 的时钟保持关闭。只查看的运行（`bt=-1`）在这里停止；`bt=1` 和 `bt=2` 在为其时钟投票之后再读取引擎。 | 什么也不用做：说出来，是为了让你带着这个前提去读后面的行。如果之后出现 `GCC clock N stays off`，那才是问题所在。 |
+| `bt-uart: a packet of N bytes went out in part, or not at all: the controller is out of step ...` | UART 没有发完 bluetoothd 的某个数据包（控制器拉住了它的线，或者引擎出错）：控制器会错误地解读后面的内容，所以不再向它发送任何东西。 | 在重启之前蓝牙都是关闭的。前面的几行（`TX FIFO stays full`、`TX error`、`TX timed out`）说明了经过；连同 `uart_state` 的输出一起报告。 |
+| `bt-uart: segment N refused (status 0x..)`，或 `segment N: no answer within 2 s` | 控制器不接受补丁：是另一颗芯片的，或者它需要协议中的某个步骤，而这个驱动没有发送。 | 日志中的 `product id`、`ROM version` 和 `SoC id` 行说明它是哪颗芯片：文件必须是手机的 Android 发送给它的那一个。请报告这些行。 |
+| 一直没有出现 `bt: com.apple.uart.sk.bluetooth connected by bluetoothd` | bluetoothd 没有找到控制器，或者在打开内核控制接口之前就退出了。 | 必须先出现 `bt: service "bluetooth" registered (address ...)`；没有 `/chosen mac-address-bluetooth0`（由加载器提供）就没有这个服务。 |
+
+### Wi-Fi（[drivers.md](drivers.md)，“Wi-Fi, network”）
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `wifi: N: TRUSTZONE DOES NOT SHUT THE DSP DOWN: the call returns ..., its answer is ...` | 运行结束时 DSP 仍在运行。射频在 SMMU 中的流被设为故障，所以它无法再写入不属于内核的内存；下一次运行将从一个并不安静的射频开始。 | 在下一次使用 `wifi=1` 运行之前，把手机关机再开机。连同前面的行（`the DSP is asked to stop`）一起报告这一行。 |
+| 恰好在网络断开、或者在已连接 Wi-Fi 的情况下运行结束时，手机宕机或日志中断 | 可能是已知的竞争条件：在站点被拆除的过程中，Darwin 发送了一帧（[drivers.md](drivers.md)，“Wi-Fi, network”）。 | 报告日志的最后几行。不带 `wifi=1` 的运行不受影响。 |
+
+> “Images”一节及之后的内容尚未翻译，请阅读英文原文 [troubleshooting.md](troubleshooting.md#images-imagesmd)。
