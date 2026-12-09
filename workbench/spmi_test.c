@@ -364,6 +364,27 @@ writes(void)
 	CHECK(spmi.elsewhere == 0, "%u accesses where nothing of the arbiter is", spmi.elsewhere);
 }
 
+/*
+ * A peripheral's channel: of the two the chip has, the one this system writes through, though another
+ * system's comes first; a peripheral with only another system's, that one, to be read; one with none, none
+ */
+static void
+channel_found(void)
+{
+	static struct spmi_peripheral read_only = { .id = 0x3a1 };
+	bool ours = false;
+
+	phone("phone-video");
+	spmi_channel(2, &read_only, spmi.ee + 1);
+	CHECK(hakios_spmi_map(&arb), "mapped");
+	CHECK(hakios_spmi_find(&arb, chip.id, &ours) == 9 && ours, "the chip's: ours, 9, not the other system's 5");
+	CHECK(hakios_spmi_find(&arb, other.id, &ours) == 10 && ours, "the other peripheral's: 10");
+	CHECK(hakios_spmi_find(&arb, read_only.id, &ours) == 2 && !ours, "one only another system writes through: found, not ours");
+	CHECK(hakios_spmi_find(&arb, 0x5a5, &ours) == -1 && !ours, "a peripheral without a channel: none");
+	CHECK(hakios_spmi_find(&arb, chip.id, NULL) == 9, "without asking whose");
+	CHECK(spmi.transfers == 0 && spmi.elsewhere == 0 && spmi.past_the_table == 0, "only the tables read");
+}
+
 /* an arbiter that never ends a transfer: given up on after milliseconds, not waited for for ever */
 static void
 no_answer(void)
@@ -400,7 +421,7 @@ main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "mapped", mapped }, { "channels_not_said", channels_not_said }, { "another_soc", another_soc }, { "no_arbiter", no_arbiter }, { "another_version", another_version },
-		{ "reads", reads }, { "writes", writes }, { "no_answer", no_answer }, { "statuses", statuses },
+		{ "reads", reads }, { "writes", writes }, { "channel_found", channel_found }, { "no_answer", no_answer }, { "statuses", statuses },
 		{ "v8_mapped", v8_mapped }, { "v8_reads_and_writes", v8_reads_and_writes }, { "v8_not_taken", v8_not_taken },
 		{ "v7_mapped", v7_mapped }, { "v7_reads_and_writes", v7_reads_and_writes }, { "v7_first_bus", v7_first_bus },
 		{ "v7_not_taken", v7_not_taken }, { "second_bus_of_version_5", second_bus_of_version_5 },

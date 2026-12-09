@@ -200,6 +200,37 @@ hakios_spmi_channel_owner(const struct hakios_spmi *arb, uint32_t n)
 	return rd(arb->cnfg + (arb->map != 0 || hakios_spmi_is_v7(arb) ? 4 * n : ARB_OWNER(n))) & 7;
 }
 
+/*
+ * The bus's channel of a peripheral (`id': slave << 8 | peripheral), as Linux's spmi-pmic-arb.c chooses
+ * one when several are that peripheral's, one per system that may write to it: the first, unless a later
+ * one is this system's. -1: none is. `ours', if not NULL, says whether the one chosen may be written
+ * through (else only read). What each driver of a PMIC's peripheral had its own loop for.
+ */
+static inline int
+hakios_spmi_find(const struct hakios_spmi *arb, uint16_t id, bool *ours)
+{
+	int found = -1;
+	bool writable = false;
+
+	for (uint32_t n = 0; n < arb->channels; n++) {
+		uint32_t map = hakios_spmi_channel_map(arb, n);
+		bool mine;
+
+		if (map == 0 || SPMI_ID_OF(map) != id) {
+			continue;
+		}
+		mine = hakios_spmi_channel_owner(arb, n) == arb->system;
+		if (found < 0 || mine) {
+			found = (int)n;
+			writable = mine;
+		}
+	}
+	if (ours != NULL) {
+		*ours = writable;
+	}
+	return found;
+}
+
 /* where channel n's registers for reading are (mapped with the arbiter) */
 static inline vm_offset_t
 hakios_spmi_observer(const struct hakios_spmi *arb, uint32_t n)
