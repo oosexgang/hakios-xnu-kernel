@@ -55,7 +55,7 @@ import files  # noqa: E402  (the repository's own files: git's list, or a releas
 BRANCH = 'devices'              # where packages are kept when nothing else is said
 NOTE = '.from'                  # arch/arm64/boot/dts/NAME/.from: where a package that was brought in is from
 # a line of arch/arm64/boot/dts/_template/README.md that a README somebody has written no longer has
-TEMPLATE_LINE = 'One sentence: how far it boots'
+TEMPLATE_LINE = boards.README_FORM
 SAMPLE = Path(__file__).resolve().parents[1] / 'samples/device-repo'   # (the repository's own, wherever boards look)
 # what a phone's repository has around its package, which is the repository's and not the package's: its git, its
 # check, how to build from it, its images

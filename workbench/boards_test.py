@@ -1997,6 +1997,92 @@ class Slips(Sandbox):
         self.assertIn(f'note: {own} is one package, board.dts at its top', complained)
         self.assertIn(f'tools/device.py add --from {own} brings it in', complained)
 
+class Doctor(Sandbox):
+    """tools/boards.py doctor: a package being started, step by step, as Documentation/porting.md goes."""
+
+    tool = Slips.tool
+
+    def started(self):
+        """A package as tools/boards.py new leaves it, from the test's device tree and its command-mode panel."""
+        (self.dir / 'phone2.dts').write_text(DTS)
+        with contextlib.redirect_stdout(io.StringIO()):
+            boards.new_board('phone2', 'sm0002', self.dir / 'phone2.dts', 'qcom,mdss_dsi_first_cmd', 'Another phone')
+        return self.dir / 'devices/phone2'
+
+    def board_of(self, package, old, new, file='board.dts'):
+        path = package / file
+        self.assertIn(old, path.read_text())
+        path.write_text(path.read_text().replace(old, new))
+
+    def test_a_new_package_is_taken_through_the_steps(self):
+        package = self.started()
+        code, said, _ = self.tool('doctor', 'phone2')
+        self.assertEqual(code, 1, said)                 # (tools/boards.py check refuses it until the offsets are in)
+        self.assertTrue(said.startswith('phone2: Another phone (sm0002), devices/phone2/\n'), said[:80])
+        for step in ('Step 1. The board and SoC files', 'Step 2. The UEFI', 'Step 3. The loader', 'Step 4. The first boot',
+                     'Step 5. One piece at a time'):
+            self.assertIn(f'\n{step}\n', said)
+        # what check refuses, with the way round it; each value left to fill in, by its line in the file
+        self.assertIn('to do  board.dts: backlight type "dcs" needs gcc-disp-ahb-cbcr, dispcc-mdss-gdscr, dispcc-mdss-ahb-cbcr '
+                      'in clocks { } of soc.dtsi; until they are found, type "soft" works without them', said)
+        lines = (package / 'soc.dtsi').read_text().splitlines()
+        number = next(i for i, line in enumerate(lines, 1) if '// gcc-disp-ahb-cbcr = <0x...>;' in line)
+        self.assertIn(f'to do  soc.dtsi, line {number}: gcc-disp-ahb-cbcr is left to fill in (gcc_disp_ahb_clk: its .halt_reg)', said)
+        self.assertNotIn('io-base is left to fill in', said)                  # (step 3's, said there)
+        self.assertNotIn('swr-tx-pins', said)                                  # (a section commented out waits for its feature)
+        self.assertIn('no README.md', said)
+        self.assertIn('to do  no uefi { } section', said)
+        self.assertIn('to do  firmware/phone2/uefi/ has not SILICIUM_UEFI.fd, BootShim.bin, device-tree.dtb', said)
+        self.assertIn('to do  no loader { } section: fb-base is the address the loader prints at its start', said)
+        self.assertIn('to do  io-base and io-size in platform { } of soc.dtsi', said)
+        self.assertIn('ok     no feature listed: the first boot touches nothing of the phone', said)
+        self.assertIn('start with one core (cpus=1), then all 4', said)
+        self.assertRegex(said, r'can be listed next: cpufreq-epss \(cpufreq=1\), .*buttons-pmic \(buttons=1\)')
+        self.assertTrue(said.endswith('phone2: 5 things to do before the first boot (Documentation/porting.md)\n'), said[-90:])
+        # the panel's light in software: check takes it, and the offsets are still to fill in, but no longer in the way
+        self.board_of(package, 'type = "dcs";', 'type = "soft";')
+        code, said, _ = self.tool('doctor', 'phone2')
+        self.assertEqual(code, 0, said)
+        self.assertIn('ok     board.dts and soc.dtsi pass tools/boards.py check', said)
+        self.assertIn('gcc-disp-ahb-cbcr is left to fill in', said)
+        self.assertIn('phone2: 4 things to do before the first boot', said)
+
+    def test_a_package_ready_for_its_first_boot_is_said_to_be(self):
+        uefi = self.dir / 'firmware/phone/uefi'
+        uefi.mkdir(parents=True)
+        for name in boards.UEFI_FILES:
+            (uefi / name).write_bytes(b'x')
+        self.board('\tloader {', '\tuefi {\n\t\tfd-base = <0x9fd00000>;\n\t\tfd-size = <0x200000>;\n\t};\n'
+                                 '\tboot {\n\t\tfastboot-product = "mido";\n\t\tcpus = <8>;\n\t\tbootargs = "cpufreq=1";\n\t};\n\tloader {')
+        self.board('description = "A phone";', 'description = "Maker Model";')
+        (self.dir / 'devices/phone/README.md').write_text('# Maker Model\n\nBoots to the home screen.\n')
+        code, said, _ = self.tool('doctor', 'phone')
+        self.assertEqual(code, 0, said)
+        self.assertNotIn('  to do  ', said)
+        self.assertIn('ok     uefi { }: fd-base 0x9fd00000, fd-size 0x200000', said)
+        self.assertIn('ok     firmware/phone/uefi/ has the port\'s build', said)
+        self.assertIn('ok     loader { }: fb-base 0xe1000000; the loader knows the phone by it and passes darwin-board = "phone"', said)
+        self.assertIn('ok     platform { }: 8 cores, io-base 0x400000', said)
+        self.assertIn('ok     1 feature listed: cpufreq-epss', said)
+        self.assertIn('ok     boot { }: ./bench starts nothing on a phone whose fastboot is not "mido"', said)
+        self.assertNotIn('can be listed next: cpufreq-epss', said)          # (it is listed already)
+        self.assertTrue(said.endswith('phone: nothing left to do before the first boot (Documentation/porting.md)\n'))
+        # a description that is the package's name, and the README's form left as it was, are said, not counted
+        self.board('description = "Maker Model";', 'description = "phone";')
+        (self.dir / 'devices/phone/README.md').write_text((ROOT / 'arch/arm64/boot/dts/_template/README.md').read_text())
+        code, said, _ = self.tool('doctor', 'phone')
+        self.assertIn('description = "phone": the package\'s name', said)
+        self.assertIn('README.md is the template\'s form still', said)
+        self.assertIn('nothing left to do before the first boot', said)
+
+    def test_a_package_that_cannot_be_read_is_said_to_be(self):
+        self.board('min = <1>;', 'min = 1;')
+        code, said, _ = self.tool('doctor', 'phone')
+        self.assertEqual(code, 1)
+        self.assertIn('to do  board.dts: line ', said)
+        self.assertIn('the board file is not read, so nothing more is said', said)
+        self.assertNotIn('Step 2', said)
+
 
 class Format(unittest.TestCase):
     """The files' syntax (tools/boardfile.py): a device tree source's, a small part of it."""

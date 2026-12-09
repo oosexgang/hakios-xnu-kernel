@@ -67,8 +67,13 @@ Then:
 
 ```sh
 tools/boards.py check        # says which file and why, until everything is consistent
+tools/boards.py doctor mido  # the package step by step: what is there, what is left before the first boot
 make check
 ```
+
+`doctor` follows this guide's steps: the values `new` left to fill in, by their line in the file, what steps 2 and 3
+still need (the UEFI's section and its build, the loader's section, the I/O window), and the features that can be
+listed next. It exits non-zero while `check` refuses the package.
 
 A file that was written by hand, or taken from someone else's port, can be held against the phone's own
 tree at any time:
