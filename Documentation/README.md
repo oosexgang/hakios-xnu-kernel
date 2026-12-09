@@ -60,3 +60,4 @@ Next to the code:
 | [boot-args.zh.md](boot-args.zh.md) | 启动参数：说明部分和移植时最先用到的参数；完整的参数表由源码注释生成，保持英文（[boot-args.md](boot-args.md)）。 |
 | [kconfig.zh.md](kconfig.zh.md) | 内核配置：哪些驱动会被启动，配置片段，添加驱动时的 Kconfig 条目（[kconfig.md](kconfig.md)）。 |
 | [glossary.zh.md](glossary.zh.md) | 术语表：本项目、Qualcomm 平台和 Apple 的词，以及本译文所用的中文说法（[glossary.md](glossary.md)）。 |
+| [qemu.zh.md](qemu.zh.md) | 在 QEMU 中运行内核：没有手机时启动、试用和测量内核（qemu-kernel.sh、qemu-bench.sh、make qemu）（[qemu.md](qemu.md)）。 |
