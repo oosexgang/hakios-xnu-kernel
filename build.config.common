@@ -8,7 +8,8 @@
 # assembled tree beside the repository comes from it (xnu-12377.121.6 -> ../xnu-12377-hakios).
 
 # Apple's kernel configuration: DEVELOPMENT is what every build here is (assertions on, the debugger's hooks
-# in); RELEASE and DEBUG are Apple's other two, never built here. The object is
+# in). RELEASE builds and boots too, without them: under QEMU (tools/qemu-bench.sh) its system calls, pipes,
+# switches, messages and forks take 16 to 29 per cent less time. DEBUG is never built here. The object is
 # BUILD/obj/mach.<config>.<machine>, in lower case.
 export KERNEL_CONFIG=${KERNEL_CONFIG:-DEVELOPMENT}
 # warnings are not errors (Apple's code has some under this compiler), no link-time optimisation, no dSYM
