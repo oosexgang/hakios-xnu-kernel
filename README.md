@@ -80,6 +80,7 @@ More: [CONTRIBUTING.md](CONTRIBUTING.md).
 * @chainarb
 * @wryzzew
 * @hxfuxyyXD
+* @hualuo520
 
 ## Licence
 
