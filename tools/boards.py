@@ -41,7 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import boardfile  # noqa: E402
-from devicetree import from_dts  # noqa: E402  (what a device tree says of a board: tools/devicetree.py)
+from devicetree import compatibles, from_dts  # noqa: E402  (what a device tree says of a board: tools/devicetree.py)
 
 ROOT = Path(__file__).resolve().parents[1]
 DEVICES = ROOT / 'arch/arm64/boot/dts'
@@ -1444,10 +1444,21 @@ class Writer:
         return '/dts-v1/;\n\n' + '\n'.join(self.lines).rstrip() + '\n'
 
 
+def soc_template():
+    """The template of a SoC file: the one beside the packages, or this checkout's."""
+    template = DEVICES / '_template' / 'soc.dtsi'
+    return template if template.exists() else Path(__file__).resolve().parent.parent / 'arch/arm64/boot/dts/_template/soc.dtsi'
+
+
 def template_says(template):
     """What the template of a SoC file says of each section and key: {section: the comment lines above
     its node}, {(section, key): the comment after the value, with the lines that continue it}."""
-    above, after, section, pending, last = {}, {}, '', [], None
+    return template_read(template)[:2]
+
+
+def template_read(template):
+    """template_says(), and {(section, key): the value the template gives as its example, a number}."""
+    above, after, examples, section, pending, last = {}, {}, {}, '', [], None
     for line in template.read_text().splitlines() if template.exists() else []:
         text = line.strip()
         header = re.fullmatch(r'([\w-]+) \{', text)
@@ -1458,16 +1469,35 @@ def template_says(template):
         elif value:
             last = (section, boardfile.key_of(value[1]))
             after[last], pending = [value[2]], []
+            number = re.match(r'[\w-]+ = <(0x[0-9a-fA-F]+)>;', text)
+            if number:
+                examples[last] = int(number[1], 16)
         elif text.startswith('//') and last and len(line.expandtabs(8)) - len(line.expandtabs(8).lstrip()) >= 24:
             after[last].append(text[2:].strip())                  # a comment that goes on under the value's
         elif text.startswith('//'):
             pending, last = pending + [text[2:].strip()], None
         else:
             pending, last = [], None
-    return above, after
+    return above, after, examples
 
 
-def soc_section(out, section, values, above, after, keys=None, more=(), commented=False):
+def with_this_node(said, example, value):
+    """A template's comment of a value with its example node's address (clock-controller@100000) made the value's."""
+    if example is None or not isinstance(value, int) or example == value:
+        return said
+    return [re.sub(rf'@{example:x}\b', f'@{value:x}', line) for line in said]
+
+
+def the_chip_s_words(text, found):
+    """A new SoC file's comments in the chip's words where the tree has them: the template's qcom,CODENAME-gcc and the
+    like the tree's own compatible strings, CODENAME the chip's code name. What is left, doctor says."""
+    for kind, compatible in found.items():
+        if kind != 'codename':
+            text = re.sub(rf'qcom,CODENAME-{kind}\b', compatible, text)
+    return text.replace('CODENAME', found['codename']) if 'codename' in found else text
+
+
+def soc_section(out, section, values, above, after, keys=None, more=(), commented=False, examples=None):
     """A section of a new SoC file: each value with what the template says of its key; a key it has no
     value for is left commented out, to be filled in. more: (key, value, comment) to offer commented out.
     commented: the whole section, for one that cannot be complete from a tree and is needed by one feature only."""
@@ -1478,7 +1508,8 @@ def soc_section(out, section, values, above, after, keys=None, more=(), commente
     for key in keys or values:
         name = boardfile.name_of(key)
         if key in values:
-            out.prop(f'{name} = {soc_value(key, values[key])};', after.get((section, key), []))
+            out.prop(f'{name} = {soc_value(key, values[key])};',
+                     with_this_node(after.get((section, key), []), (examples or {}).get((section, key)), values[key]))
         else:
             said = after.get((section, key), [''])
             out.prop(f'{name} = <0x...>;', [('TO FILL IN: ' + said[0]).rstrip(': ')], commented=True)
@@ -1629,27 +1660,25 @@ def new_board(name, soc_name, dts=None, panel=None, description=None, moved=Fals
         out.prop(f'description = "{soc_name}";')
         out.blank()
         # each value with what the template says of its key: the file explains itself
-        template = DEVICES / '_template' / 'soc.dtsi'
-        above, after = template_says(template if template.exists() else
-                                     Path(__file__).resolve().parent.parent / 'arch/arm64/boot/dts' / '_template' / 'soc.dtsi')
+        above, after, examples = template_read(soc_template())
         clocks = soc.get('clocks', {})
         if light.get('type') == 'dcs' or clocks:
-            soc_section(out, 'clocks', clocks, above, after,
-                        ('gcc', 'gcc_disp_ahb_cbcr', 'dispcc', 'dispcc_mdss_gdscr', 'dispcc_mdss_ahb_cbcr'))
+            soc_section(out, 'clocks', clocks, above, after, examples=examples,
+                        keys=('gcc', 'gcc_disp_ahb_cbcr', 'dispcc', 'dispcc_mdss_gdscr', 'dispcc_mdss_ahb_cbcr'))
         for part in ('display', 'pins', 'spmi', 'rpmh', 'ipc', 'smmu', 'adreno', 'thermal', 'cpufreq'):
             if part in soc:
-                soc_section(out, part, soc[part], above, after)
+                soc_section(out, part, soc[part], above, after, examples=examples)
         if 'lpass' in soc:
             # the microphones' SoundWire pins are in no tree's words the tool reads: the section waits, commented out,
             # until they are filled in for the feature that needs it
-            soc_section(out, 'lpass', soc['lpass'], above, after, commented=True,
+            soc_section(out, 'lpass', soc['lpass'], above, after, examples=examples, commented=True,
                         keys=('tx_macro', 'va_macro', 'tx_swr', 'tx_swr_hctl', 'lpi', 'lpi_slew', 'swr_tx_pins', 'swr_tx_slew'))
         if 'platform' in soc:
-            soc_section(out, 'platform', soc['platform'], above, after, more=(
+            soc_section(out, 'platform', soc['platform'], above, after, examples=examples, more=(
                 ('io_base', 0x00400000, 'TO FILL IN for loader { }: one window over the SoC\'s peripherals, never 0'),
                 ('io_size', 0x3FC00000, '(these two are what the Snapdragon 7-series ports use)')))
         out.end()
-        soc_path.write_text(out.text())
+        soc_path.write_text(the_chip_s_words(out.text(), compatibles(tree_source(dts)) if dts else {}))
         said(f'wrote {shown(soc_path)}')
     for note in notes:
         print(as_written(f'note: {note}'))
@@ -1796,6 +1825,28 @@ def left_to_fill_in(path):
     return found
 
 
+def template_words_left(path):
+    """The template's words that a file still has where its own belong: [(line, what)]. CODENAME, the template's word
+    for the chip's code name, and in a SoC file a value's comment that names the template's example node
+    (clock-controller@100000) beside another address. tools/boards.py new puts the tree's in their place."""
+    examples = template_read(soc_template())[2] if path.name == 'soc.dtsi' else {}
+    found, section = [], ''
+    for number, line in enumerate(path.read_text().splitlines() if path.exists() else [], 1):
+        text = line.strip()
+        header = re.fullmatch(r'(?://\s*)?([\w-]+) \{', text)
+        if header:
+            section = boardfile.key_of(header[1])
+        if 'CODENAME' in line:
+            found.append((number, 'CODENAME is the template\'s word for the chip\'s code name (the X of its GCC\'s '
+                                  'compatible, qcom,X-gcc; Linux\'s gcc-X.c)'))
+        value = re.match(r'([\w-]+) = <(0x[0-9a-fA-F]+)>;\s*//(.*)', text)
+        example = examples.get((section, boardfile.key_of(value[1]))) if value else None
+        if example is not None and int(value[2], 16) != example and re.search(rf'@{example:x}\b', value[3]):
+            found.append((number, f'the comment names the template\'s node, @{example:x}: this one is at '
+                                  f'@{int(value[2], 16):x}'))
+    return found
+
+
 def listable(feature, board, soc):
     """Whether tools/boards.py status would say the feature can be listed: what it needs is there, and it is no one
     part's driver nor the emulator's."""
@@ -1837,6 +1888,9 @@ def doctor_text(name, board, soc, mine, directory):
             if only_for:
                 continue                                    # (asked for by a later step, which says so)
             todo(f'{file}, line {number}: {key} is left to fill in' + (f' ({what})' if what else ''), before_boot=False)
+    for file in ('soc.dtsi', 'board.dts'):
+        for number, what in template_words_left(directory / file):
+            todo(f'{file}, line {number}: {what}', before_boot=False)
     if board.get('description') == name:
         todo(f'description = "{name}": the package\'s name; "Maker Model" is what logs, lists and the README show',
              before_boot=False)
