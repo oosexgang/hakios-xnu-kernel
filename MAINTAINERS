@@ -347,7 +347,9 @@ T:	workbench/qmi/run.sh
 
 QUALCOMM'S CLOCKS AND POWER DOMAINS
 F:	drivers/board/qcom_cc.h
+F:	drivers/board/qcom_pll.h
 T:	workbench/qcom_cc_test.c
+T:	workbench/qcom_pll_test.c
 D:	Documentation/writing-a-driver.md
 
 SECURITY AND CRYPTOGRAPHY
