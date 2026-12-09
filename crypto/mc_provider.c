@@ -23,6 +23,7 @@
 #include <mach/mach_types.h>
 #include <kern/clock.h>
 #include <kern/debug.h>
+#include <kern/misc_protos.h>      /* printf: declared there, and in a RELEASE kernel without strings a macro */
 #include <kern/startup.h>
 #include <kern/simple_lock.h>
 #include <machine/machine_routines.h>
@@ -48,7 +49,6 @@
 #endif
 
 extern void read_random(void *buffer, u_int numBytes);
-extern int printf(const char *format, ...) __printflike(1, 2);
 
 /* ------------------------------------------------------- kernel PRNG --- */
 
