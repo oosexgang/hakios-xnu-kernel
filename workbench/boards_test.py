@@ -2333,11 +2333,11 @@ class Repository(unittest.TestCase):
     def test_the_repository_names_no_phone_but_those_its_readme_names(self):
         # phones are device packages, kept on the devices branch: what the repository tracks under
         # arch/arm64/boot/dts/ is the emulator's board, the templates, and the whole packages of the phones
-        # arch/arm64/boot/dts/README.md says this branch carries
+        # arch/arm64/boot/dts/README.md says this branch carries (and that README's translation)
         import files                    # (tools/, on the path: git's list, or a release's)
         tracked = files.listed(['arch/arm64/boot/dts'], root=ROOT)
         readme = (ROOT / 'arch/arm64/boot/dts/README.md').read_text()
-        phones = sorted({name.split('/')[4] for name in tracked} - {'README.md', '_template', 'qemu-virt'})
+        phones = sorted({name.split('/')[4] for name in tracked} - {'README.md', 'README.zh.md', '_template', 'qemu-virt'})
         for phone in phones:
             self.assertIn(f'`arch/arm64/boot/dts/{phone}`', readme, f'{phone} is tracked here and the README does not say so')
             for part in ('board.dts', 'soc.dtsi', 'README.md'):

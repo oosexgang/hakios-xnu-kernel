@@ -16,7 +16,7 @@ Apple 的内核和 Darwin 的词。每个条目说明该术语的一般含义，
 | **`build/boards` tables**（板子表） | `tools/boards.py gen` 根据现有的设备包和 SoC 文件写出的三个头文件：`board_table.h`（内核的）、`platforms.h`（加载器的）、`user_boards.h`（插入库的）。从不提交；每次构建自己生成。 |
 | **`darwin-board`** | 加载器交给内核的设备树中的属性 `/chosen/darwin-board`：板子的名称。内核据此查找自己的那一行（`drivers/board/board.c` 中的 `hakios_board()`）。 |
 | **`darwin-renoir`** | 团队的工作目录树，没有公开。`darwin/` 中的脚本在仓库旁边寻找它；见 [architecture.md](architecture.zh.md) 中的 "What is not in this repository"。 |
-| **Device package**（设备包） | 一个目录 `NAME/`，含有一部手机的 `board.dts`、README 和说明。设备包保存在 `devices` 分支上；`tools/device.py add NAME` 把一个设备包复制到检出的 `arch/arm64/boot/dts/NAME/` 中。见 [arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.md)。 |
+| **Device package**（设备包） | 一个目录 `NAME/`，含有一部手机的 `board.dts`、README 和说明。设备包保存在 `devices` 分支上；`tools/device.py add NAME` 把一个设备包复制到检出的 `arch/arm64/boot/dts/NAME/` 中。见 [arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.zh.md)。 |
 | **Device repository**（设备仓库） | 一部手机自己的、独立于本仓库的 git 仓库：顶层是它的设备包，还有 `BUILDING.md`、`.gitignore` 和每次推送时的检查（`tools/device.py init` 根据 `samples/device-repo/` 生成），以及发布在 `images/` 中的镜像。`tools/device.py add --from URL` 和 `make phone FROM=URL` 从它构建。 |
 | **`devices` branch**（`devices` 分支） | 保存设备包的 git 分支，每部手机一个目录，不含任何代码。主分支不描述任何手机。 |
 | **Export**（导出） | 两个互不相关的命令。`kernel/export.sh` 把在组装好的目录树中所做的工作取回到 `kernel/overlay/` 和 `kernel/patches/`。`tools/device.py export` 把在检出中制作的设备包复制到 `devices` 分支的检出中。 |
