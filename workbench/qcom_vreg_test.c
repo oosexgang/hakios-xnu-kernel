@@ -9,14 +9,30 @@
  */
 #include "fakekernel.h"
 #include "rsc_model.h"
+#include "spmi_model.h"
 
 #define RSC             0x18200000u
 #define TCS_OFFSET      0xd00u
 #define TCS             (RSC + TCS_OFFSET)
+#define OBSERVER        0x0c440000u     /* (a PMIC arbiter of version 5, this system its first) */
+#define CHANNELS        0x0c600000u
 
-/* (the sequencer's version, at its beginning, is the test's: 2; the rest is the slot set's) */
-static uint32_t rd(vm_offset_t address) { return address == RSC ? 0x00020000u : rsc_model_rd(address); }
-static void wr(vm_offset_t address, uint32_t value) { rsc_model_wr(address, value); }
+/* (the sequencer's version, at its beginning, is the test's: 2; the rest is the slot set's, or the arbiter's) */
+static uint32_t
+rd(vm_offset_t address)
+{
+	return spmi_model_has(address) ? spmi_model_rd(address) : address == RSC ? 0x00020000u : rsc_model_rd(address);
+}
+
+static void
+wr(vm_offset_t address, uint32_t value)
+{
+	if (spmi_model_has(address)) {
+		spmi_model_wr(address, value);
+	} else {
+		rsc_model_wr(address, value);
+	}
+}
 
 #define KERNEL 1
 #include "cmd_db_image.h"
@@ -228,12 +244,129 @@ too_many_and_nothing(void)
 	nothing_sent("an empty request");
 }
 
+/* ---- a PMIC's regulator over SPMI ---------------------------------------------------------------------- */
+
+static bool never_ready;
+
+/* a PMIC5 LDO: ready while enabled (unless never_ready) */
+static void
+ldo_written(struct spmi_peripheral *p, uint8_t reg, uint8_t value)
+{
+	p->reg[reg] = value;
+	if (reg == 0x46) {
+		p->reg[0x08] = (value & 0x80) && !never_ready ? 0x80 : 0;
+	}
+}
+
+static struct spmi_peripheral ldo = { .id = 0x143, .written = ldo_written }, theirs = { .id = 0x144, .written = ldo_written },
+                              gpio = { .id = 0x1c4 };
+
+/* LDO4 as the boot loader left it: 2.8 V, low power, off; LDO5 another system's; a GPIO */
+static void
+pmic(void)
+{
+	memset(&spmi, 0, sizeof(spmi));
+	pthread_mutex_init(&spmi.lock, NULL);
+	spmi.version = 0x50000000;
+	spmi.observer = OBSERVER;
+	spmi.channels = CHANNELS;
+	never_ready = false;
+	for (struct spmi_peripheral *p = &ldo; p != NULL; p = p == &ldo ? &theirs : p == &theirs ? &gpio : NULL) {
+		memset(p->reg, 0, sizeof(p->reg));
+		p->writes = 0;
+		p->reg[0x04] = 0x04;            /* LDO */
+		p->reg[0x05] = 0x50;
+		p->reg[0x40] = 0xf0;            /* 2800 mV */
+		p->reg[0x41] = 0x0a;
+		p->reg[0x45] = PMIC5_LDO_MODE_LPM;
+		p->reg[0x46] = 0x01;            /* (a bit that is not the enable's) */
+	}
+	gpio.reg[0x04] = 0x10;
+	spmi_channel(7, &ldo, 0);
+	spmi_channel(8, &theirs, 1);
+	spmi_channel(9, &gpio, 0);
+}
+
+static struct hakios_pmic_vreg
+pmic_vreg(const char *name, uint32_t channel, bool writable)
+{
+	return (struct hakios_pmic_vreg){ .name = name, .read = OBSERVER + 0x80 * channel,
+		                          .write = writable ? CHANNELS + 0x10000 * channel : 0, .range = VREG_PMIC5_PLDO };
+}
+
+/* read as it is; set to 1.8 V in high power mode, the set point in one transfer; on and ready; put back as found */
+static void
+pmic_regulator(void)
+{
+	struct hakios_pmic_vreg ldo4 = pmic_vreg("ldo4", 7, true);
+	struct hakios_pmic_vreg_state s = { 0 };
+	uint8_t found[256];
+
+	pmic();
+	memcpy(found, ldo.reg, sizeof(found));
+	CHECK(hakios_pmic_vreg_read(&ldo4, &s) == NULL && s.type == 0x04 && s.subtype == 0x50 && s.mv == 2800 && !s.enabled && !s.ready &&
+	    s.mode == PMIC5_LDO_MODE_LPM, "read: type %#x, %u mV, %s, mode %u", s.type, s.mv, s.enabled ? "on" : "off", s.mode);
+	CHECK(hakios_pmic_vreg_set(&ldo4, 1800, PMIC5_LDO_MODE_HPM) == NULL, "set");
+	CHECK(ldo.reg[0x40] == 0x08 && ldo.reg[0x41] == 0x07 && ldo.reg[0x45] == 7, "1800 mV, high power: %#x %#x, mode %u", ldo.reg[0x40],
+	    ldo.reg[0x41], ldo.reg[0x45]);
+	CHECK(spmi.writes == 2 && ldo.writes == 3, "the set point in one transfer, the mode in another: %u transfers", spmi.writes);
+	CHECK(hakios_pmic_vreg_set(&ldo4, 1800, -1) == NULL && spmi.writes == 2, "the same again: nothing written");
+	CHECK(hakios_pmic_vreg_enable(&ldo4, true) == NULL && ldo.reg[0x46] == 0x81, "on, the other bit kept: %#x", ldo.reg[0x46]);
+	CHECK(hakios_pmic_vreg_read(&ldo4, &s) == NULL && s.enabled && s.ready && s.mv == 1800, "on and ready at 1800 mV");
+	CHECK(hakios_pmic_vreg_restore(&ldo4) == NULL && memcmp(found, ldo.reg, sizeof(found)) == 0 && !ldo4.changed,
+	    "put back as found: %u mV, mode %u, enable %#x", ldo.reg[0x40] | ldo.reg[0x41] << 8, ldo.reg[0x45], ldo.reg[0x46]);
+	CHECK(theirs.writes == 0 && gpio.writes == 0 && spmi.elsewhere == 0, "nothing else written");
+	CHECK(hakios_pmic_vreg_restore(&ldo4) == NULL && ldo.writes == 8, "put back once (enable, mode, the set point's two): %u", ldo.writes);
+}
+
+/*
+ * Refused, nothing written: a set point outside the regulator's range, a peripheral that is no regulator,
+ * one without a channel to write through; the arbiter's refusal of another system's channel said
+ */
+static void
+pmic_refused(void)
+{
+	struct hakios_pmic_vreg ldo4 = pmic_vreg("ldo4", 7, true), not_one = pmic_vreg("gpio", 9, true);
+	struct hakios_pmic_vreg read_only = pmic_vreg("ldo4", 7, false), ldo5 = pmic_vreg("ldo5", 8, true);
+
+	pmic();
+	CHECK(said_is(hakios_pmic_vreg_set(&ldo4, 1200, PMIC5_LDO_MODE_HPM), PMIC_VREG_SAYS_RANGE), "1.2 V of a PLDO");
+	CHECK(said_is(hakios_pmic_vreg_set(&ldo4, 3600, PMIC5_LDO_MODE_HPM), PMIC_VREG_SAYS_RANGE), "3.6 V");
+	CHECK(said_is(hakios_pmic_vreg_set(&ldo4, 1800, 9), PMIC_VREG_SAYS_RANGE), "mode 9");
+	CHECK(spmi.transfers == 0, "not even read: %u", spmi.transfers);
+	CHECK(said_is(hakios_pmic_vreg_set(&not_one, 1800, -1), PMIC_VREG_SAYS_NOT_ONE) &&
+	    said_is(hakios_pmic_vreg_enable(&not_one, true), PMIC_VREG_SAYS_NOT_ONE), "a GPIO is no regulator");
+	CHECK(said_is(hakios_pmic_vreg_set(&read_only, 1800, -1), PMIC_VREG_SAYS_READ_ONLY) &&
+	    said_is(hakios_pmic_vreg_enable(&read_only, true), PMIC_VREG_SAYS_READ_ONLY), "no channel to write through");
+	CHECK(spmi.writes == 0 && ldo.writes == 0 && gpio.writes == 0, "nothing written");
+	CHECK(said_is(hakios_pmic_vreg_set(&ldo5, 1800, -1), SPMI_SAYS_DENIED), "another system's: the arbiter refuses");
+	CHECK(theirs.writes == 0 && !ldo4.changed && !not_one.changed, "nothing changed");
+}
+
+/* a regulator that never says it is ready: said after a bounded wait, and taken back off */
+static void
+pmic_never_ready(void)
+{
+	struct hakios_pmic_vreg ldo4 = pmic_vreg("ldo4", 7, true);
+	uint64_t start, taken;
+
+	pmic();
+	never_ready = true;
+	start = mach_absolute_time();
+	CHECK(said_is(hakios_pmic_vreg_enable(&ldo4, true), PMIC_VREG_SAYS_NOT_READY), "not ready");
+	absolutetime_to_nanoseconds(mach_absolute_time() - start, &taken);
+	CHECK(taken < 1000000000ull, "after a bounded wait: %llu us", (unsigned long long)(taken / 1000));
+	CHECK(ldo4.changed && (ldo.reg[0x46] & 0x80), "its enable written, to be put back");
+	CHECK(hakios_pmic_vreg_restore(&ldo4) == NULL && ldo.reg[0x46] == 0x01, "off again: %#x", ldo.reg[0x46]);
+}
+
 int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "regulator", regulator }, { "out_of_range", out_of_range }, { "wrong_kind", wrong_kind }, { "rails", rails },
 		{ "no_answer_and_busy", no_answer_and_busy }, { "too_many_and_nothing", too_many_and_nothing },
+		{ "pmic_regulator", pmic_regulator }, { "pmic_refused", pmic_refused }, { "pmic_never_ready", pmic_never_ready },
 	};
 
 	if (argc < 2) {

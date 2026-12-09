@@ -22,11 +22,23 @@
  * to the withdrawal. So a driver that gives back what `voted' says it holds, at its end and again on
  * the way back to the loader, leaves nothing of its own behind.
  *
+ * A regulator that RPMh does not hold -- one of a PMIC the application processor owns, or one another
+ * processor left as it was -- is switched in the PMIC itself, over SPMI (board/spmi.h): its peripheral's
+ * registers, as Linux's qcom_spmi-regulator.c has them for PMIC5's regulators (and PM8008's, which are
+ * the same behind I2C):
+ *
+ *   0x04 type, 0x05 subtype; 0x08 status, [7] ready; 0x40, 0x41 the set point in mV, low byte first;
+ *   0x45 the mode (PMIC5_LDO_MODE_..., PMIC5_SMPS_MODE_...); 0x46 enable, [7]
+ *
+ * What was there before this driver first changed it is kept, and put back by hakios_pmic_vreg_restore().
+ * A transfer at a time, whoever asks: the caller holds hakios_spmi_lock(). The PMIC4 generation's
+ * regulators set their voltage otherwise (a range and a step); they are not covered.
+ *
  * Which supply a part has, at what voltage, is the board's (board.dts) and never this file's; the
  * ranges below are those of the PMIC's kinds of regulator, which are the same on every phone.
  *
- * The file that includes this one has rd() and wr() (board/mmio.h), for board/rpmh.h, and maps the
- * command database itself (it is memory: see board/cmd_db.h).
+ * The file that includes this one has rd() and wr() (board/mmio.h), for board/rpmh.h and board/spmi.h,
+ * and maps the command database itself (it is memory: see board/cmd_db.h).
  */
 #ifndef HAKIOS_QCOM_VREG_H
 #define HAKIOS_QCOM_VREG_H
@@ -35,8 +47,11 @@
 #include <stdint.h>
 
 #include "cmd_db.h"
+#include "kernel.h"
 #include "log.h"
 #include "rpmh.h"
+#include "spmi.h"  /* (which wants kernel.h's ml_io_map()) */
+#include "time.h"
 
 #define VRM_VOLTAGE             0x0
 #define VRM_ENABLE              0x4
@@ -296,6 +311,194 @@ hakios_vreg_send(vm_offset_t rsc, uint32_t tcs_offset, struct hakios_vreg_reques
 	}
 	r->count = 0;
 	return problem;
+}
+
+/* ---- a PMIC's regulator over SPMI ------------------------------------------------------------------- */
+
+#define PMIC_VREG_TYPE          0x04
+#define PMIC_VREG_SUBTYPE       0x05
+#define PMIC_VREG_STATUS1       0x08
+#define PMIC_VREG_VSET_LB       0x40
+#define PMIC_VREG_VSET_UB       0x41
+#define PMIC_VREG_MODE          0x45
+#define PMIC_VREG_ENABLE        0x46
+#define PMIC_VREG_READY         (1u << 7)       /* STATUS1: it has reached its set point */
+#define PMIC_VREG_ON            (1u << 7)       /* ENABLE */
+#define PMIC_VREG_READY_US      1000            /* how long one may take to be ready once enabled */
+
+/* the peripheral types that are regulators (qcom_spmi-regulator.c: enum spmi_regulator_type) */
+#define PMIC_TYPE_BUCK          0x03
+#define PMIC_TYPE_LDO           0x04
+#define PMIC_TYPE_FTS           0x1c
+#define PMIC_TYPE_ULT_LDO       0x21
+#define PMIC_TYPE_ULT_BUCK      0x22
+
+#define PMIC_VREG_SAYS_NOT_ONE  "the peripheral is no regulator"
+#define PMIC_VREG_SAYS_RANGE    "a set point outside the regulator's range"
+#define PMIC_VREG_SAYS_READ_ONLY "the regulator's channel is another system's: it is only read"
+#define PMIC_VREG_SAYS_NOT_READY "the regulator does not become ready"
+
+/* one regulator of a PMIC, as a driver keeps it */
+struct hakios_pmic_vreg {
+	const char *            name;           /* in what is said: the board's name for it, "ldo4" */
+	vm_offset_t             read;           /* its channel in the observer (hakios_spmi_observer()) */
+	vm_offset_t             write;          /* its channel mapped for writing (hakios_spmi_map_write()); 0: read only */
+	struct hakios_vreg_range range;         /* what its kind can be set to */
+	bool                    changed;        /* `was' holds what was there before this driver changed it */
+	uint8_t                 was[4];         /* VSET_LB, VSET_UB, MODE, ENABLE as found */
+};
+
+/* what a regulator says of itself */
+struct hakios_pmic_vreg_state {
+	uint8_t         type, subtype, mode;
+	uint32_t        mv;                     /* its set point */
+	bool            enabled, ready;
+};
+
+static inline bool
+hakios_pmic_vreg_type(uint8_t type)
+{
+	return type == PMIC_TYPE_BUCK || type == PMIC_TYPE_LDO || type == PMIC_TYPE_FTS || type == PMIC_TYPE_ULT_LDO ||
+	       type == PMIC_TYPE_ULT_BUCK;
+}
+
+/* What the regulator says of itself: two reads, its type and status, its set point to its enable. NULL, or what went wrong. */
+static inline const char * __attribute__((unused))
+hakios_pmic_vreg_read(const struct hakios_pmic_vreg *p, struct hakios_pmic_vreg_state *s)
+{
+	uint8_t head[5], set[7];
+	const char *problem;
+
+	if ((problem = hakios_spmi_read(p->read, PMIC_VREG_TYPE, head, 5)) != NULL ||
+	    (problem = hakios_spmi_read(p->read, PMIC_VREG_VSET_LB, set, 7)) != NULL) {
+		return problem;
+	}
+	s->type = head[0];
+	s->subtype = head[1];
+	s->ready = (head[4] & PMIC_VREG_READY) != 0;
+	s->mv = (uint32_t)set[0] | (uint32_t)set[1] << 8;
+	s->mode = set[PMIC_VREG_MODE - PMIC_VREG_VSET_LB];
+	s->enabled = (set[PMIC_VREG_ENABLE - PMIC_VREG_VSET_LB] & PMIC_VREG_ON) != 0;
+	return hakios_pmic_vreg_type(s->type) ? NULL : PMIC_VREG_SAYS_NOT_ONE;
+}
+
+/* the regulator read and checked before a write: one that is not a regulator, or not ours to write, is refused */
+static inline const char *
+hakios_pmic_vreg_before(struct hakios_pmic_vreg *p, struct hakios_pmic_vreg_state *s)
+{
+	const char *problem;
+
+	if (p->write == 0) {
+		return PMIC_VREG_SAYS_READ_ONLY;
+	}
+	if ((problem = hakios_pmic_vreg_read(p, s)) != NULL) {
+		hakios_say("vreg: PMIC regulator %s: %s (type %#x)\n", p->name, problem, s->type);
+		return problem;
+	}
+	if (!p->changed) {
+		p->was[0] = (uint8_t)s->mv;
+		p->was[1] = (uint8_t)(s->mv >> 8);
+		p->was[2] = s->mode;
+		p->was[3] = s->enabled ? PMIC_VREG_ON : 0;
+	}
+	return NULL;
+}
+
+/*
+ * The regulator's set point to `mv' (rounded up to its range's step) and, if `mode' is not negative, its
+ * mode; the set point in one transfer, so that it is never in force half-changed. Out of its range:
+ * refused, nothing written. NULL, or what went wrong.
+ */
+static inline const char * __attribute__((unused))
+hakios_pmic_vreg_set(struct hakios_pmic_vreg *p, uint32_t mv, int mode)
+{
+	struct hakios_pmic_vreg_state s = { 0 };
+	uint32_t at = hakios_vreg_set_point(&p->range, mv);
+	const char *problem;
+
+	if (at == 0 || mode > 7) {
+		hakios_say("vreg: PMIC regulator %s cannot be set to %u mV (%u to %u), mode %d\n", p->name, mv, p->range.min_mv,
+		    p->range.max_mv, mode);
+		return PMIC_VREG_SAYS_RANGE;
+	}
+	if ((problem = hakios_pmic_vreg_before(p, &s)) != NULL) {
+		return problem;
+	}
+	if (s.mv != at) {
+		const uint8_t set[2] = { (uint8_t)at, (uint8_t)(at >> 8) };
+
+		p->changed = true;
+		if ((problem = hakios_spmi_write_bytes(p->write, PMIC_VREG_VSET_LB, set, 2)) != NULL) {
+			return problem;
+		}
+	}
+	if (mode >= 0 && s.mode != (uint8_t)mode) {
+		p->changed = true;
+		problem = hakios_spmi_write(p->write, PMIC_VREG_MODE, (uint8_t)mode);
+	}
+	return problem;
+}
+
+/*
+ * The regulator on, and waited for until it says it is ready (PMIC_VREG_READY_US at most), or off. The
+ * enable register's other bits are kept. NULL, or what went wrong.
+ */
+static inline const char * __attribute__((unused))
+hakios_pmic_vreg_enable(struct hakios_pmic_vreg *p, bool on)
+{
+	struct hakios_pmic_vreg_state s = { 0 };
+	const char *problem;
+	uint8_t enable;
+
+	if ((problem = hakios_pmic_vreg_before(p, &s)) != NULL) {
+		return problem;
+	}
+	if (s.enabled != on) {
+		if ((problem = hakios_spmi_read(p->read, PMIC_VREG_ENABLE, &enable, 1)) != NULL) {
+			return problem;
+		}
+		p->changed = true;
+		enable = on ? enable | PMIC_VREG_ON : enable & (uint8_t)~PMIC_VREG_ON;
+		if ((problem = hakios_spmi_write(p->write, PMIC_VREG_ENABLE, enable)) != NULL) {
+			return problem;
+		}
+	}
+	for (uint32_t waited = 0; on; waited += 50) {
+		uint8_t status = 0;
+
+		if ((problem = hakios_spmi_read(p->read, PMIC_VREG_STATUS1, &status, 1)) != NULL) {
+			return problem;
+		}
+		if (status & PMIC_VREG_READY) {
+			break;
+		}
+		if (waited >= PMIC_VREG_READY_US) {
+			hakios_say("vreg: PMIC regulator %s is not ready %u us after its enable (status %#x)\n", p->name, waited, status);
+			return PMIC_VREG_SAYS_NOT_READY;
+		}
+		spin_us(50);
+	}
+	return NULL;
+}
+
+/* What this driver changed of the regulator put back: its enable first, then its mode and its set point. */
+static inline const char * __attribute__((unused))
+hakios_pmic_vreg_restore(struct hakios_pmic_vreg *p)
+{
+	const char *problem;
+	uint8_t enable;
+
+	if (!p->changed) {
+		return NULL;
+	}
+	if ((problem = hakios_spmi_read(p->read, PMIC_VREG_ENABLE, &enable, 1)) != NULL ||
+	    (problem = hakios_spmi_write(p->write, PMIC_VREG_ENABLE, (uint8_t)((enable & ~PMIC_VREG_ON) | p->was[3]))) != NULL ||
+	    (problem = hakios_spmi_write(p->write, PMIC_VREG_MODE, p->was[2])) != NULL ||
+	    (problem = hakios_spmi_write_bytes(p->write, PMIC_VREG_VSET_LB, p->was, 2)) != NULL) {
+		return problem;
+	}
+	p->changed = false;
+	return NULL;
 }
 
 #endif /* HAKIOS_QCOM_VREG_H */
