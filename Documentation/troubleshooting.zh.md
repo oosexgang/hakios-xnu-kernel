@@ -290,4 +290,57 @@ Darwin 27 的库和小镜像，都是根据这个布局（arch/、fs/、componen
 | `wifi: N: TRUSTZONE DOES NOT SHUT THE DSP DOWN: the call returns ..., its answer is ...` | 运行结束时 DSP 仍在运行。射频在 SMMU 中的流被设为故障，所以它无法再写入不属于内核的内存；下一次运行将从一个并不安静的射频开始。 | 在下一次使用 `wifi=1` 运行之前，把手机关机再开机。连同前面的行（`the DSP is asked to stop`）一起报告这一行。 |
 | 恰好在网络断开、或者在已连接 Wi-Fi 的情况下运行结束时，手机宕机或日志中断 | 可能是已知的竞争条件：在站点被拆除的过程中，Darwin 发送了一帧（[drivers.md](drivers.md)，“Wi-Fi, network”）。 | 报告日志的最后几行。不带 `wifi=1` 的运行不受影响。 |
 
-> “Images”一节及之后的内容尚未翻译，请阅读英文原文 [troubleshooting.md](troubleshooting.md#images-imagesmd)。
+## 镜像（[images.md](images.md)）
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `image.py: which phone? --board NAME (here: ...)` | 有不止一个带 `uefi { }` 节点的设备包，或者一个也没有。 | `--board NAME`，或者 `make image DEVICE=NAME`。 |
+| `image.py: no kernel ...: kernel/build.sh` | 内核还没有构建，或者是在别处构建的。 | `make kernel`，或者 `--kernel FILE`。 |
+| `image.py: ... kernel ... does not know NAME` | 内核是在取入手机的设备包之前构建的：它的板子表中没有这部手机的那一行，在手机上所有驱动都会保持关闭。 | `make kernel`，然后再生成镜像。 |
+| `image.py: ... does not know NAME: it was built before the package was here` | 加载器是在 `tools/device.py add` 取入手机的设备包之前构建的：它只认识构建时就有的板子。 | `make loader`（`arch/arm64/boot/build.sh`），然后再生成镜像。 |
+| `image.py: the loader was built with an identity from an IPSW (Apple's data) ...` | `publish` 拒绝带有 iPhone 身份信息的加载器：要传给别人的镜像不能带有它。 | 删除 `arch/arm64/boot/identity.h`，在 IPSW 旁边没有 `DeviceTree.bin` 的情况下运行 `arch/arm64/boot/build.sh`，然后再次 `make image`、`make publish`。你自己的副本可以带有它：`tools/image.py personalize`。 |
+| `image.py: FILE holds an identity blob (IDNT)`（或 `an Apple image file (IM4P)`、`an iPhone's device tree`） | 不管文件放在什么名称下，它的字节中含有 Apple 的数据。 | 从检出重新构建镜像（`make image`）；个人化的镜像（`*-mine.*`）只用于你自己的手机。 |
+| `verify`：`NOT AS PUBLISHED: files manifest.json does not list: ...` 或 `files in no image: ...` | 手机的 `images/` 中有某个文件，没有任何镜像的清单提到它：个人化的副本、`DeviceTree.bin`、IPSW。 | 把它从仓库中移除（`git rm`）；只有 `tools/image.py publish` 会往那里放文件。 |
+| `image.py: ... is not what manifest.json says it is` | 镜像中的某个文件在构建之后被改动了。 | 重新构建镜像。 |
+| `payload entry 'NAME' says N bytes, M are left: the payload is damaged`、`... has no end to its text`、`the payload says it has N bytes, more than ...` | 加载器用实际存在的内容核对 payload 中的大小，结果对不上：文件在复制时被截断，或者不是 `mkpayload.py` 或 `image.py` 生成的。其中的任何内容都不会运行。 | 重新构建或下载镜像；`tools/image.py verify` 会用清单核对镜像。 |
+| `identity: the payload's is N bytes, more than the 32768 there is room for: the one built in` | 身份信息大于设备树在加载器自己的节点之外所能容纳的大小。 | 由 `mkidentity.py --blob` 根据 iPhone 设备树生成的身份信息只有几 KB：从 `DeviceTree.bin` 重新生成。 |
+| `the device tree does not fit its 10000 bytes: the kernel is not started` | 加载器为内核写出的设备树会超过它的 64 KB，覆盖到后面的启动参数。 | 连同日志一起报告：payload 中的某样东西（最可能是身份信息）比任何手机的都大。 |
+| `rdres N: past the RAM given to the kernel` | payload 中指向已在内存中的根镜像的字（QEMU 的 `--rdres`）超出了窗口。 | 与手机无关：这是为 QEMU 手工制作的 payload，需要重新制作。 |
+| `identity: the payload's is not one (N bytes): the one built in` | 加载器发现了一个无法读取的 `identity` 条目：不是 `mkidentity.py --blob` 生成的，或者版本不同。 | 用同一个检出的工具，再运行一次 `tools/image.py personalize IMAGE --identity DeviceTree.bin`。 |
+
+## 与手机共度的一天（`scripts/phone-day.sh`、`scripts/phone-ready.py`、`tools/logcheck.py`）
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `phone-day.sh: not ready (above): no run started` | `scripts/phone-ready.py` 发现 `./bench` 需要的某样东西为 MISSING；相应的行在上面，也在 `summary.md` 中。 | 按每个 MISSING 行所说的做；`--no-check` 照样开始。 |
+| `OLD  kernel  ..., built ..., before commit ...` | 内核（或加载器）是在其源码最近一次修改（一个提交，或一个未提交的文件）之前构建的：手机将运行修改之前的内容。 | `make kernel`（`make loader`，然后 `./bench reload`）。由 `BENCH_KERNEL` 指定的内核不检查。 |
+| `MISSING  loader  ... does not know NAME` | 加载器是在取入手机的设备包之前构建的。 | `make loader`，然后 `./bench reload`。 |
+| `MISSING  kernel  ... does not know NAME`、`bench: warning: ... does not know NAME` | 内核是在取入手机的设备包之前构建的：它的板子表中没有这部手机的行，所以所有驱动都保持关闭。 | `make kernel`。 |
+| `MISSING  identity  none: the loader was built without one` | Darwin 不会得知自己运行在哪一款 iPhone 上。 | 把你自己的 IPSW 中的 `DeviceTree.bin` 放为 `firmware/NAME/identity.bin`，或者设置 `BENCH_IDENTITY=FILE`。 |
+| `NOTE  phone_bt: bt firmware  no ... in userland/fw-bt` | 使用 `bt=2` 的那次运行将找不到控制器的补丁。 | `adb pull /vendor/bt_firmware/image/ userland/fw-bt/`，然后重新构建小镜像；或者那一天不带 `phone_bt`。 |
+| `no log: the run did not come back` | `./bench run` 没有留下新的日志：内核在加载器取回日志之前卡住了，或者手机不在。`./bench` 的输出在旁边的 `RUN.bench` 中。 | `./bench state`；如果内核卡住了，它最后的输出在 `logs/*.log.live` 中（`BENCH_FOLLOW`）。 |
+| `RUN did not go all the way (above)` | `tools/logcheck.py` 在那次运行的日志中发现某个部分为 STOPPED、出现 panic，或者没有内核；这一天在此停止。 | 摘要中有决定结果的那一行；[phone-test.ru.md](phone-test.ru.md) 说明每次运行必须输出什么。`--keep-going` 照样运行其余的部分。 |
+| `kernel: NOT STARTED (no Darwin Kernel Version line)` | 日志中没有任何内核的内容：加载器没有启动它（加载器自己的行在上面），或者这不是一次运行的日志。 | 用 `./bench log` 查看加载器一侧；[porting.zh.md](porting.zh.md)，第 4 步。 |
+| 某个部分为 `said`，既不是 ok 也不是 STOPPED | 它输出了日志，但没有任何表示启动成功或停止的词：只查看的级别，或者在两者之间结束的驱动。 | `tools/logcheck.py --all LOG` 显示它的每一行。 |
+
+## 各项检查（`make check`）
+
+`make check` 包括 lint、第一节的板子检查（覆盖取入的每个设备包）、启动参数参考，以及 `workbench/run.sh`
+（[workbench/README.md](../workbench/README.md)）。CI 运行同样的内容，另外还有 `kernel/verify.sh` 和
+`kernel/syntax-check.sh`。
+
+| 看到的内容 | 含义 | 怎么办 |
+| --- | --- | --- |
+| ``Documentation/boot-args.md is not what the sources say: run `make docs` `` | 源码中的某个启动参数或其注释改变了。参考文档是根据源码生成的。 | `make docs`，并提交结果。 |
+| ``FILE.md:N: link to ..., which is not there``、``FILE.md:N: `...` is not in the repository`` | `tools/check-links.py`：某个相对链接，或者某个以仓库顶层目录开头、写在反引号中的路径，指向的东西不存在。 | 改正它。含有 `NAME`、`SOC`、`*` 或 `...` 的路径不检查。有意删除的路径，放在 `Documentation/migrating.md` 所用的两个注释标记之间。 |
+| `components: ...: FILE does not pin "..." (it changed there, or here)` | 某个获取东西的脚本与清单指定了不同的版本。 | 两者一起修改。 |
+| `binary: ./FILE (...)`、`firmware/Apple file name: ./FILE`、`home path: ...`、`secret: ...`、`byte array (N rows): ...` | `tools/check-publishable.sh` 发现了不能发布的东西。它检查检出中的每个文件，包括被忽略的文件：你在那里构建的一个 `loader.efi` 就足以触发。 | 把该文件移出检出（[CONTRIBUTING.md](../CONTRIBUTING.md)，“What must never be committed”）。 |
+| `workbench/run.sh` 的某个 `== ...` 标题下出现 `FAILED (failures=N)` | 某个工具的测试失败了。`workbench/run.sh` 只显示其最后三行。 | 单独运行它以查看原因：`python3 workbench/boards_test.py`。常见原因之一是 `[SECTION] KEY is not explained in the template`：添加了一个键，却没有在 `arch/arm64/boot/dts/_template/` 中写上它的说明行（[arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.md#adding-a-kind-of-data)）。 |
+| `lint: no shellcheck on this machine: only the syntax was checked`、`== (no aarch64-linux-gnu-gcc or qemu-aarch64: the aarch64 run is left out)`、`== (no clang or lld-link: the loader is not built)` | 不是失败。没有安装的东西会被略过，并说明出来。CI 拥有全部这些工具。 | `sudo apt-get install gcc-aarch64-linux-gnu qemu-user shellcheck clang lld`。 |
+| `make check` 通过而 CI 失败 | CI 还会组装 Apple 的发布版本，并针对它编译 overlay。 | `make verify-kernel` 和 `make syntax-kernel`，它们需要联网。修改驱动之后，`kernel/syntax-check.sh --tree DIR` 几秒钟就能给出结果。 |
+
+## 在哪里提问
+
+仓库的 issue 表单（`.github/ISSUE_TEMPLATE/`）：一个用于报告不能工作的问题，一个用于新手机，一个用于文档。
+说明验证过什么，并贴上日志中的相关行。不要附上 Apple 的文件、手机厂商的固件或设备树：从中读出的数值是事实，
+可以写（[CONTRIBUTING.md](../CONTRIBUTING.md)）。
