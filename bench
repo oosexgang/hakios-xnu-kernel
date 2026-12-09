@@ -80,7 +80,7 @@ import sys
 sys.path.insert(0, 'tools')
 import boards
 name = sys.argv[1] or None
-found = {n: b for n, b in boards.load()[1].items() if 'uefi' in b}
+found = {n: b for n, b in boards.usable(name, 'bench')[1].items() if 'uefi' in b}
 if name is None:
     if len(found) != 1:
         sys.exit('bench: which phone? BENCH_BOARD=NAME (here: ' + (', '.join(sorted(found)) or

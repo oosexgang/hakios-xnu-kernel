@@ -1997,6 +1997,51 @@ class Slips(Sandbox):
         self.assertIn(f'note: {own} is one package, board.dts at its top', complained)
         self.assertIn(f'tools/device.py add --from {own} brings it in', complained)
 
+class OnePhone(Sandbox):
+    """What a tool that works on one phone takes (image.py, mkboot.py, phone-ready.py, bench, boot26.py): every package
+    that is right, a note for each that is not, and the one it was asked for only if it is right."""
+
+    def usable(self, name=None):
+        complained = io.StringIO()
+        with contextlib.redirect_stderr(complained):
+            try:
+                found = boards.usable(name, 'tool')[1]
+            except SystemExit as stop:
+                return stop.code, complained.getvalue()
+        return sorted(found), complained.getvalue()
+
+    def test_one_package_s_slip_does_not_stop_a_tool_working_on_another(self):
+        (self.dir / 'devices/broken').mkdir()
+        (self.dir / 'devices/broken/board.dts').write_text(BOARD.replace('"phone"', '"broken"').replace('min = <1>;', 'mni = <1>;'))
+        (self.dir / 'devices/broken/soc.dtsi').write_text(SOC)
+        found, complained = self.usable()
+        self.assertEqual(found, ['phone'])
+        self.assertIn('tool: note: broken is left out, its files are not right yet (1 problem, tools/boards.py check): '
+                      'devices/broken/board.dts backlight { }: unknown key "mni"', complained)
+        self.assertEqual(self.usable('phone')[0], ['phone'])
+        # the one asked for is never taken as it is: its problems, all of them
+        code, _ = self.usable('broken')
+        self.assertIn('tool: broken: its files are not right yet (tools/boards.py check):\ndevices/broken/board.dts', code)
+        # a package that cannot be read at all is left out the same way
+        (self.dir / 'devices/broken/board.dts').write_text('/ {\n\tname = "broken"\n};\n')
+        found, complained = self.usable('phone')
+        self.assertEqual(found, ['phone'])
+        self.assertIn('tool: note: broken is left out', complained)
+        with self.assertRaises(SystemExit):           # (the builds' table is still all or nothing)
+            boards.load()
+
+    def test_what_concerns_no_one_package_is_said_and_stops_nothing(self):
+        for name in ('second', 'third'):
+            (self.dir / f'devices/{name}').mkdir()
+            (self.dir / f'devices/{name}/soc.dtsi').write_text(SOC)
+            (self.dir / f'devices/{name}/board.dts').write_text(
+                BOARD.replace('"phone"', f'"{name}"').replace('\t\tfb-base', '\t\t// fb-base'))
+        self.assertIn('more than one board with loader { } and no fb-base', self.problems())
+        found, complained = self.usable('phone')
+        self.assertEqual(found, ['phone', 'second', 'third'])
+        self.assertIn('tool: note: devices: more than one board with loader { } and no fb-base', complained)
+
+
 class Doctor(Sandbox):
     """tools/boards.py doctor: a package being started, step by step, as Documentation/porting.md goes."""
 

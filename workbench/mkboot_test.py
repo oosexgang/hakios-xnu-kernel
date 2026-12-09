@@ -2,6 +2,10 @@
 """arch/arm64/boot/mkboot.py: the boot image a phone's bootloader is given, made of a UEFI that is not a real one."""
 import hashlib
 import importlib.util
+import io
+import contextlib
+import shutil
+import tempfile
 import struct
 import unittest
 import zlib
@@ -54,6 +58,26 @@ class Image(unittest.TestCase):
 
     def test_the_same_inputs_give_the_same_file(self):
         self.assertEqual(mkboot.pack(SHIM, IMAGE, DTB, PAYLOAD, UEFI), mkboot.pack(SHIM, IMAGE, DTB, PAYLOAD, UEFI))
+
+    def test_the_phone_is_the_one_package_with_a_uefi_node_that_is_right(self):
+        boards = mkboot.boards
+        directory = Path(tempfile.mkdtemp())
+        saved = (boards.ROOT, boards.DEVICES)
+        self.addCleanup(lambda: (setattr(boards, 'ROOT', saved[0]), setattr(boards, 'DEVICES', saved[1]),
+                                 shutil.rmtree(directory)))
+        boards.ROOT, boards.DEVICES = directory, directory / 'dts'
+        for name, features in (('zeta', '<>'), ('eta', '"no-such-feature"')):
+            (boards.DEVICES / name).mkdir(parents=True)
+            (boards.DEVICES / name / 'soc.dtsi').write_text('/ {\n\tname = "sm0001";\n\tdescription = "A chip";\n};\n')
+            (boards.DEVICES / name / 'board.dts').write_text(
+                f'/ {{\n\tname = "{name}";\n\tdescription = "Phone";\n\tsoc = "sm0001";\n\tfeatures = {features};\n'
+                '\tbacklight {\n\t\ttype = "soft";\n\t};\n\tuefi {\n\t\tfd-base = <0x9FD00000>;\n\t\tfd-size = <0x1000>;\n\t};\n};\n')
+        complained = io.StringIO()
+        with contextlib.redirect_stderr(complained):
+            self.assertEqual(mkboot.uefi_board(None), ('zeta', UEFI))
+        self.assertIn('mkboot.py: note: eta is left out', complained.getvalue())
+        with self.assertRaisesRegex(SystemExit, 'mkboot.py: eta: its files are not right yet'):
+            mkboot.uefi_board('eta')
 
     def test_a_uefi_of_another_size_is_refused(self):
         with self.assertRaisesRegex(SystemExit, 'fd-size'):

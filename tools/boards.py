@@ -928,6 +928,14 @@ def load(problems=None):
         if 'rtc' in data and 'spmi' not in soc:
             # (no feature to list: the section is the board's word that the clock is there, and the arbiter the way to it)
             problems.add(rel, '[rtc] needs [spmi] in soc.dtsi')
+    between(boards, problems)
+    if own and problems:
+        raise SystemExit('\n'.join(problems))
+    return socs, boards
+
+
+def between(boards, problems):
+    """What is wrong of boards together rather than of one: the loader tells them apart by their framebuffer."""
     fallbacks = [name for name, data in boards.items() if 'loader' in data and 'fb_base' not in data['loader']]
     if len(fallbacks) > 1:
         problems.add('devices', 'more than one board with [loader] and no fb_base (' + ', '.join(fallbacks) +
@@ -937,9 +945,6 @@ def load(problems=None):
         base = data.get('loader', {}).get('fb_base')
         if base is not None and seen.setdefault(base, name) != name:
             problems.add(f'{shown(DEVICES / name / "board.dts")} [loader]', f'fb_base {base:#x} is also that of {seen[base]}')
-    if own and problems:
-        raise SystemExit('\n'.join(problems))
-    return socs, boards
 
 
 GUID = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
@@ -1746,6 +1751,31 @@ def one_board(name):
     if name not in found and not mine:
         raise SystemExit(f'no board "{name}"{perhaps(name, found)} (tools/boards.py list){misplaced(name)}')
     return socs, found, mine
+
+
+def usable(name=None, prog='boards.py'):
+    """The packages a tool that works on one phone may take: (socs, boards) as load() gives them, without the packages
+    whose files are not right, each left out with a note on stderr, so that one package's slip does not stop a tool
+    working on another. NAME, the phone the tool was asked for: its own problems are a SystemExit. What concerns no
+    one package (two boards with one fb-base, say) is a note too. The builds keep to load(): a table is all or nothing."""
+    problems, together = Problems(), Problems()
+    socs, found = load(problems)
+    between(found, together)
+    names = sorted({path.parent.name for path in board_files()} | set(found))
+    mine = {other: [p for p in problems if f'/{other}/' in p and p not in together] for other in names}
+    if name is not None and mine.get(name):
+        raise SystemExit(f'{prog}: {name}: its files are not right yet (tools/boards.py check):\n' + '\n'.join(mine[name]))
+    for other in names:
+        if mine[other]:
+            print(f'{prog}: note: {other} is left out, its files are not right yet ({len(mine[other])} problem{"s" if len(mine[other]) > 1 else ""}, '
+                  f'tools/boards.py check): {mine[other][0]}', file=sys.stderr)
+            socs.pop(other, None)
+            found.pop(other, None)
+    together = Problems()
+    between(found, together)       # (of those that are left: one left out may have been the other half)
+    for problem in together:
+        print(f'{prog}: note: {problem}', file=sys.stderr)
+    return socs, found
 
 
 def left_to_fill_in(path):

@@ -79,7 +79,7 @@ def check(serial, key, value):
 
 
 # which phone, and the boot arguments of its board with this run's own (tools/boards.py; tested there)
-options.board, board = boards.board_to_boot(boards.load()[1], options.board)
+options.board, board = boards.board_to_boot(boards.usable(options.board, 'boot26.py')[1], options.board)
 boot = board['boot']
 boot_args = boards.boot_arguments(board, options.boot_arg + (
     [f'loader_return_after={options.return_after}'] if options.return_after else []))

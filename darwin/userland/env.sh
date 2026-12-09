@@ -30,7 +30,7 @@ import os, sys
 sys.path.insert(0, "tools")
 import boards
 named = os.environ.get("HAKIOS_BOARD")
-found = [n for n, b in boards.load()[1].items() if "uefi" in b]
+found = [n for n, b in boards.usable(None, "env.sh")[1].items() if "uefi" in b]
 print(named or (found[0] if len(found) == 1 else ""))')
 fi
 SDK=${DARWIN_SDK:-$THEOS/sdks/iPhoneOS16.5.sdk}   # (DARWIN_SDK: another place of it, as kernel/build.sh takes)

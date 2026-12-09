@@ -148,6 +148,14 @@ class Build(Sandbox):
         self.assertNotIn('tools/device.py add', str(stop.exception.code))
         self.assertEqual(image.board_of('zeta')[0], 'zeta')            # (named, it is built for)
 
+    def test_another_package_that_is_not_right_yet_does_not_stop_this_phone_s_image(self):
+        (boards.DEVICES / 'eta').mkdir()
+        (boards.DEVICES / 'eta/board.dts').write_text(BOARD.replace('zeta', 'eta').replace('\tfeatures', '\tfeatures = <>;\n\tfeaturez'))
+        self.build()
+        code, _ = self.tool('build', '--board', 'eta', '--kernel', str(self.dir / 'kernel'), '--loader',
+                            str(self.dir / 'loader.efi'), '--out', str(self.out))
+        self.assertIn('image.py: eta: its files are not right yet (tools/boards.py check):', str(code))
+
     def test_with_the_phone_s_uefi_a_boot_image_that_carries_the_payload(self):
         self.uefi()
         self.build()

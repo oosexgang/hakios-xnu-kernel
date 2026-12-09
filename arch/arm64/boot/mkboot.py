@@ -44,7 +44,7 @@ UEFI_FILES = ('SILICIUM_UEFI.fd', 'BootShim.bin', 'device-tree.dtb')
 
 def uefi_board(name):
     """(name, uefi { } of its board): the board named, or the only one here that has a uefi { } node."""
-    found = {n: board['uefi'] for n, board in boards.load()[1].items() if 'uefi' in board}
+    found = {n: board['uefi'] for n, board in boards.usable(name, 'mkboot.py')[1].items() if 'uefi' in board}
     if name is None:
         if len(found) != 1:
             raise SystemExit('mkboot.py: which phone? --board NAME (here: ' +

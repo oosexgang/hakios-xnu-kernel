@@ -248,6 +248,16 @@ class Checkout(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn('no phone "theta" here', said)
 
+    def test_another_package_that_is_not_right_yet_is_left_out_with_a_note(self):
+        self.phone('eta')
+        (boards.DEVICES / 'eta/soc.dtsi').unlink()
+        self.env['BENCH_BOARD'] = 'zeta'
+        code, said = self.run_main('phone_first')
+        self.assertEqual(code, 0, said)
+        self.assertIn('phone-ready.py: note: eta is left out, its files are not right yet (1 problem', said)
+        del self.env['BENCH_BOARD']
+        self.assertEqual(self.run_main('phone_first')[0], 0)          # (zeta is the only phone that can be taken)
+
 
 if __name__ == '__main__':
     unittest.main()

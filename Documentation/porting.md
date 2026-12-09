@@ -135,8 +135,10 @@ BENCH_BOARD=mido ./bench log      # the loader alone, started with fastboot boot
 ```
 
 `./bench` needs step 2 done: it takes only a board with a `uefi { }` section, and packs the UEFI from
-`firmware/mido/uefi/`. It reads every package that is here, so `tools/boards.py check` has to pass for all of them,
-not only for yours.
+`firmware/mido/uefi/`. Yours has to pass `tools/boards.py check`; another package here that does not is left out
+with a note (`bench: note: NAME is left out ...`), as `tools/image.py`, `mkboot.py` and `scripts/phone-ready.py` do.
+The builds are stricter: the loader's and the kernel's tables take every package here, and stop at one that fails
+(`tools/device.py remove NAME` takes it away).
 
 At start it prints `display W x H at ADDRESS`. Put that address in the board file:
 
