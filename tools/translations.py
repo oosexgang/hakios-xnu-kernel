@@ -10,7 +10,7 @@
 A translation is a file NAME.zh.md beside its original. Its first lines say which, in the form the Chinese documents
 use (Documentation/README.md, 中文):
 
-  > 英文原文：[porting.md](porting.md)，译自提交 04a482ef。译文如与原文不一致，以原文为准。
+  > 英文原文：[porting.md](porting.md)，译自提交 0c9a08e5。译文如与原文不一致，以原文为准。
 
 ("俄文原文" for one translated from a Russian document.) When the original changes, the translation is brought in step
 and the commit in that line moved on.
@@ -51,10 +51,16 @@ def read(name):
     return original, found[3]
 
 
+def ancestor(commit):
+    """Whether COMMIT is in HEAD's history (rev-list's COMMIT..HEAD counts from any commit at all)."""
+    done = git('merge-base', '--is-ancestor', commit, 'HEAD')
+    return done is not None and done.returncode == 0
+
+
 def since(original, commit):
     """How many commits have changed ORIGINAL after COMMIT; None when that cannot be known (no git, an unknown commit)."""
     done = git('rev-list', '--count', f'{commit}..HEAD', '--', original)
-    if done is None or done.returncode != 0:
+    if done is None or done.returncode != 0 or not ancestor(commit):
         return None
     return int(done.stdout.strip() or 0)
 
@@ -75,8 +81,9 @@ def problems():
             done = git('cat-file', '-e', f'{commit}^{{commit}}')
             if done is None or done.returncode != 0:
                 found.append(f'{name}: {commit} is not a commit of this repository')
-            elif since(original, commit) is None:
-                found.append(f'{name}: {commit} is not an ancestor of HEAD')
+            elif not ancestor(commit):
+                found.append(f'{name}: {commit} is not in the history of HEAD (a rebase rewrites the commits: '
+                             f'name the one that is, git log --oneline -- {original})')
     return found
 
 

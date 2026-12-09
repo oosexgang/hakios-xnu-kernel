@@ -1,6 +1,6 @@
 # 芯片：所有骁龙通用的驱动
 
-> 英文原文：[chipsets.md](chipsets.md)，译自提交 b248ad5d。译文如与原文不一致，以原文为准。
+> 英文原文：[chipsets.md](chipsets.md)，译自提交 14abcfe2。译文如与原文不一致，以原文为准。
 
 **Common to every Snapdragon**（所有骁龙通用）菜单中的驱动（`drivers/board/Kconfig`，[kconfig.zh.md](kconfig.zh.md)）
 是为 SDM845 以来的每一颗高通芯片一次写成的：其中没有任何只属于某一颗芯片的内容。芯片给它们的是 SoC 文件（设备包
