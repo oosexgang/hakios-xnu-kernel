@@ -1,6 +1,6 @@
 # 移植到另一款高通手机
 
-> 英文原文：[porting.md](porting.md)，译自提交 0c9a08e5。译文如与原文不一致，以原文为准。
+> 英文原文：[porting.md](porting.md)，译自提交 09e1cd4a。译文如与原文不一致，以原文为准。
 
 本文按顺序说明移植需要做的事。请先读 [architecture.md](architecture.md)：它说明了哪些部分是数据，哪些是驱动，
 哪些对所有设备都相同。
@@ -125,8 +125,11 @@ arch/arm64/boot/build.sh
 BENCH_BOARD=mido ./bench log      # 只启动加载器（用 fastboot boot）；它的日志，也保存在 logs/loader.log
 ```
 
-`./bench` 要求第 2 步已经完成：它只接受带 `uefi { }` 节的板子，并从 `firmware/mido/uefi/` 打包 UEFI。它会读取
-这里的每一个设备包，所以 `tools/boards.py check` 必须对所有设备包都通过，而不只是你的那个。
+`./bench` 要求第 2 步已经完成：它只接受带 `uefi { }` 节的板子，并从 `firmware/mido/uefi/` 打包 UEFI。你的设备包
+必须通过 `tools/boards.py check`；这里其他没有通过检查的设备包会被略过，并给出一条说明
+（`bench: note: NAME is left out ...`），`tools/image.py`、`mkboot.py` 和 `scripts/phone-ready.py` 也是这样。
+构建则更严格：加载器和内核的表会读取这里的每一个设备包，遇到没有通过检查的就停止（`tools/device.py remove NAME`
+可以把它拿掉）。
 
 启动时它会打印 `display W x H at ADDRESS`。把这个地址写进板级文件：
 

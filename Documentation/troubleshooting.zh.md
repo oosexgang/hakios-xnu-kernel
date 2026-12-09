@@ -1,6 +1,6 @@
 # 故障排查
 
-> 英文原文：[troubleshooting.md](troubleshooting.md)，译自提交 d4a0515d。译文如与原文不一致，以原文为准。
+> 英文原文：[troubleshooting.md](troubleshooting.md)，译自提交 09e1cd4a。译文如与原文不一致，以原文为准。
 
 某条消息或某个现象是什么意思、该怎么办，按出现的位置分类。每一条都来自某篇文档或打印该消息的源码，并指向它。
 “看到的内容”一栏是程序原样输出的英文，没有翻译，便于搜索。
@@ -41,6 +41,8 @@ tools/boards.py doctor NAME      # 正在起步的设备包：按步骤说明第
 | `domain_cores adds up to N cores, platform { } has N`、`floor_mhz: one value for each of the N groups of cores (...)` | `cpufreq { }` 中的核心分组、`platform { }` 中的核心数以及板子的温度下限必须一致。 | 改正 `domain-cores`（每个调频分组的核心数）或 `floor-mhz`（每个分组一个下限）。 |
 | `no board "NAME" (tools/boards.py list)`，可能带有 `, perhaps "OTHER"`，或说明那里实际有什么（`has a board.toml of before`、`is one directory too deep`、`is there, without a board.dts`） | 对一块设备包不在、或者不在查找位置的板子运行了 `status`、`doctor`、`show` 或 `compare`。 | `tools/device.py add NAME`，或者用 `--devices DIR` 或 `HAKIOS_DEVICES` 指明它所在的目录。设备包是 `DIR/NAME/board.dts`。 |
 | `--devices DIR: no such directory`、`note: DIR is one package, board.dts at its top` | `--devices` 和 `HAKIOS_DEVICES` 指定的是存放设备包的目录，每个设备包一个子目录。手机自己的仓库（`tools/device.py init`）则把设备包放在顶层。 | 把这个仓库取进来：`tools/device.py add --from DIR`。 |
+| `TOOL: note: NAME is left out, its files are not right yet (N problems, tools/boards.py check): ...` | 一个针对某部手机工作的工具（`./bench`、`tools/image.py`、`mkboot.py`、`scripts/phone-ready.py`、`boot26.py`）发现另一个设备包没有通过检查，于是不带它继续。行尾是它的第一个问题。 | 对这部手机来说什么也不用做。修正那个设备包，或者把它拿掉（`tools/device.py remove NAME`）：构建仍然会在它那里停止。 |
+| `TOOL: NAME: its files are not right yet (tools/boards.py check):`，后面是它的问题 | 工具被要求处理的那部手机没有通过检查。 | 修正列出的问题（第一节）。 |
 | `note: ...: its files are not right yet (tools/boards.py check); taken as they are` | 对一个没有通过检查的设备包运行了 `compare` 或 `show`：照样比较和显示，先打印它的问题。 | 修正上面打印出的问题。 |
 | `tools/boards.py new --dts FILE` 之后出现的 `note: ...`，例如 `note: [SECTION] not found in the tree` 或 `note: no panel node in the tree (it may be in the dtbo: dump that as well)` | 设备树中没有说明的内容。文件照样写出了。 | 手工填写这些值。有多个面板时传入 `--panel NODE`。运行中的 Android 的设备树已经应用了 overlay（[porting.zh.md](porting.zh.md)，“需要从手机上取得的东西”）。 |
 
