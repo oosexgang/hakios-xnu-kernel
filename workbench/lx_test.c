@@ -101,7 +101,6 @@ uint64_t gic_v3_spi_count(uint32_t intid __unused) { return 0; }
 #define trunc_page(x)                   ((x) & ~(vm_offset_t)PAGE_MASK)
 #define os_atomic_or(p, v, order)       __atomic_fetch_or((p), (v), __ATOMIC_SEQ_CST)
 #define os_atomic_xchg(p, v, order)     __atomic_exchange_n((p), (v), __ATOMIC_SEQ_CST)
-#define os_atomic_store(p, v, order)    __atomic_store_n((p), (v), __ATOMIC_SEQ_CST)
 #define panic(...)                      abort()
 #include "board/lx.c"
 
