@@ -46,7 +46,8 @@ On a phone's first day NAME goes `phone_first`, `phone_look`, `phone_metal`, `ph
 `tools/defconfig.py --list` names all the defconfigs. The runs in order and what each must say:
 [Documentation/phone-test.ru.md](Documentation/phone-test.ru.md).
 
-A new phone: [Documentation/porting.md](Documentation/porting.md). The Redwood (POCO X5 Pro) files are kept in the
+A new phone: [Documentation/porting.md](Documentation/porting.md), and on one page
+[Documentation/porting-checklist.md](Documentation/porting-checklist.md). The Redwood (POCO X5 Pro) files are kept in the
 separate `poco-x5-pro-device` and `poco-x5-pro-uefi` repositories; this kernel is not tied to one phone.
 
 ## Layout

@@ -1,7 +1,8 @@
 # Porting to another Qualcomm phone
 
 What a port takes, in the order to do it. Read [architecture.md](architecture.md) first: it says
-which parts are data, which are drivers and which are the same for every device.
+which parts are data, which are drivers and which are the same for every device. The steps up to the first boot, each
+with its command and what "done" looks like, are also on one page: [porting-checklist.md](porting-checklist.md).
 
 A realistic target is a Qualcomm phone with an unlockable bootloader and a UEFI port in
 [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium). A phone on a SoC that is already
