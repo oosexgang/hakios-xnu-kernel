@@ -43,3 +43,11 @@ Next to the code:
 | [../darwin/README.md](../darwin/README.md) | What Darwin's user space needs: each library and tool, and what each needs. |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Where a change goes, and the rules. |
 | [../components/upstream.dts](../components/upstream.dts) | Everything taken from elsewhere, at the exact version, with its licence. |
+
+## 中文
+
+简体中文译文。每篇开头写明英文原文和翻译时依据的提交；译文与原文不一致时，以原文为准。
+
+| 文档 | 内容 |
+| --- | --- |
+| [porting.zh.md](porting.zh.md) | 如何把本项目移植到另一款高通手机，按步骤进行（[porting.md](porting.md)）。 |
