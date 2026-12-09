@@ -48,6 +48,14 @@ branches(void)
 	CHECK(cc_model.elsewhere == 0, "nothing else touched (%u)", cc_model.elsewhere);
 }
 
+/* a branch is ready when it runs, or when the hardware gates it (its halt bit then says nothing) */
+static void
+ready_branches(void)
+{
+	CHECK(hakios_cc_cbcr_ready(0x1) && hakios_cc_cbcr_ready(0x8000000a) && hakios_cc_cbcr_ready(0x2), "running, or gated");
+	CHECK(!hakios_cc_cbcr_ready(0x80000001) && !hakios_cc_cbcr_ready(0x80000000), "off, and not gated");
+}
+
 /* a branch that never runs is said and given up on, after a bounded wait; with no check it is not waited for */
 static void
 a_dead_branch(void)
@@ -333,7 +341,7 @@ int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
-		{ "branches", branches }, { "a_dead_branch", a_dead_branch }, { "votes", votes },
+		{ "branches", branches }, { "ready_branches", ready_branches }, { "a_dead_branch", a_dead_branch }, { "votes", votes },
 		{ "votes_in_one_write", votes_in_one_write }, { "rcgs", rcgs },
 		{ "a_stuck_rcg", a_stuck_rcg }, { "power_domains", power_domains }, { "undo_order", undo_order },
 		{ "undo_only_what_changed", undo_only_what_changed }, { "a_drivers_own_write", a_drivers_own_write },
