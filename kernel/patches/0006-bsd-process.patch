@@ -1574,6 +1574,21 @@ diff --git a/bsd/kern/lockdown_mode.c b/bsd/kern/lockdown_mode.c
  __startup_func
  void
  lockdown_mode_init(void)
+diff --git a/bsd/kern/mach_loader.c b/bsd/kern/mach_loader.c
+--- a/bsd/kern/mach_loader.c
++++ b/bsd/kern/mach_loader.c
+@@ -1342,7 +1342,10 @@ parse_machfile(
+ 		} else {
+ 			/* Check properties of static executables (disallowed except for development) */
+ #if !(DEVELOPMENT || DEBUG)
+-			return LOAD_FAILURE;
++			/* hakios: but for process 1 -- a port's first init, as QEMU's (tools/qemu-init/), is static */
++			if (proc_getpid(p) != 1) {
++				return LOAD_FAILURE;
++			}
+ #endif
+ 		}
+ 		break;
 diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
 --- a/bsd/kern/ubc_subr.c
 +++ b/bsd/kern/ubc_subr.c
