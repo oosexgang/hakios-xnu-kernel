@@ -21,6 +21,14 @@
  * Anything else stays an undefined instruction (EXC_BAD_INSTRUCTION), as before. The first few
  * emulations of each kind are logged with the process and the address.
  */
+/*
+ * The setters of a saved state are Apple's for kernels with DTrace or of DEVELOPMENT only (mach/arm/thread_status.h);
+ * the emulation sets the PC, LR and registers in every kernel, RELEASE among them (which did not build without them).
+ */
+#define HAS_SET_SAVED_STATE_PC          1
+#define HAS_SET_SAVED_STATE_LR          1
+#define HAS_SET_SAVED_STATE_REG         1
+#define HAS_SET_SAVED_STATE_CPSR        1
 #include <mach/mach_types.h>
 #include <mach/arm/thread_status.h>
 #include <kern/task.h>
