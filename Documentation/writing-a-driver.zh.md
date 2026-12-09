@@ -81,7 +81,7 @@
    通过的测试，什么也没有测试。在主机上，测试在地址和未定义行为 sanitizer 下运行：越过表的读取或未对齐的加载都会
    失败。
 5. **加入构建**：在组装好的目录树的 `bsd/conf/files` 中加一行；在 `drivers/board/Kconfig` 中为它加一个
-   `config` 条目（[kconfig.md](kconfig.md) 的“Adding a driver”）；把它的启动函数作为 `bsd/dev/board/drivers.c`
+   `config` 条目（[kconfig.zh.md](kconfig.zh.md) 的“添加驱动”）；把它的启动函数作为 `bsd/dev/board/drivers.c`
    列表中的又一行，放在 `if (CONFIG_NAME)` 之下、它所依赖的驱动之后（这个列表是启动每个驱动的地方，按顺序进行；
    驱动自己决定是否有事要做）。然后运行 `kernel/export.sh`（[kernel/README.md](../kernel/README.md)）。它能否在
    整个内核中编译和链接，只需一次构建即可知道，在任何 Linux 机器上都可以，不需要 theos：用 LLVM 的工具

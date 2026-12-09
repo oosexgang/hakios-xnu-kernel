@@ -14,7 +14,7 @@ scripts/setup-ubuntu.sh             # 全部安装
 make check                          # 所有不需要手机的检查：必须通过
 ```
 
-`iPhoneOS16.5.sdk` 的头文件以及（可选的）theos 需要另外安装：[building.md](building.md)。
+`iPhoneOS16.5.sdk` 的头文件以及（可选的）theos 需要另外安装：[building.zh.md](building.zh.md)。
 
 ## 2. 自己的手机放在自己的仓库里
 

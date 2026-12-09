@@ -72,7 +72,7 @@ make check
 `doctor` 按本指南的步骤进行：`new` 留下待填的值（带文件中的行号），第 2、3 步还需要的东西（UEFI 节及其构建产物、
 加载器节、I/O 窗口），以及接下来可以列入的功能。只要 `check` 还不接受这个设备包，它的退出码就不为 0。
 `make check` 运行所有不需要手机的检查（脚本语法、板子、内核配置、文档和主机测试）：需要一个 C 编译器、
-Python 3.12 或更新版本以及 git（[building.md](building.md)）。
+Python 3.12 或更新版本以及 git（[building.zh.md](building.zh.md)）。
 
 手写的文件，或从别人的移植中拿来的文件，随时都可以和手机自己的设备树对照：
 
@@ -141,7 +141,7 @@ BENCH_BOARD=mido ./bench log      # 只启动加载器（用 fastboot boot）；
 
 ## 4. 第一次启动：只有显示
 
-构建内核（[building.md](building.md)），在不开启任何硬件功能的情况下启动。内核的日志经由加载器传回。按以下顺序
+构建内核（[building.zh.md](building.zh.md)），在不开启任何硬件功能的情况下启动。内核的日志经由加载器传回。按以下顺序
 查找：
 
 | 日志中的行 | 含义 |
@@ -160,7 +160,7 @@ BENCH_BOARD=mido ./bench log      # 只启动加载器（用 fastboot boot）；
 把功能加入 `features`，重新构建，并传入启动参数。大多数驱动都有一个“只读”级别，只读取并记录日志而不写入：
 先用它。所有启动参数见 [boot-args.md](boot-args.md)；所有驱动见 [drivers.md](drivers.md)；每个功能在列入之前
 需要写明什么，逐个键列在 [features.md](features.md) 中；各个骁龙通用驱动认识每个模块的哪些代际，以及只用这些
-驱动为新芯片构建的内核，见 [chipsets.md](chipsets.md)。
+驱动为新芯片构建的内核，见 [chipsets.zh.md](chipsets.zh.md)。
 
 | 步骤 | 板级或 SoC 文件中 | 启动参数 | 成功的标志 |
 | --- | --- | --- | --- |
@@ -170,7 +170,7 @@ BENCH_BOARD=mido ./bench log      # 只启动加载器（用 fastboot boot）；
 | CPU 频率 | `cpufreq-epss`、`cpufreq { }` | `cpufreq=1` | 每个分组都有 `cpufreq: group N …: row A -> B …, NNNN MHz`。然后用 `thermal=2`。 |
 | 内存带宽 | `ddr-rpmh`、`rpmh { }` | `ddr=1`（只看），`ddr=2` 配合 `cpufreq=1` | `ddr:` 行显示找到的 RPMh 资源，然后是投票。 |
 | GPU（Adreno 642、642L、643） | `gpu-a660`、`gpu { }`、SoC 文件中的 `adreno { }` | `gpu=1` | `adreno: NAME: Adreno … (chip …)`，然后是编号的各个步骤，直到测得 GPU 时钟达到所要求的速度。显示画面不需要它：没有它 Darwin 用软件绘制。[metal-glass.md](metal-glass.md) |
-| 按键 | `buttons-pmic`、`spmi { }`、`buttons { }` | `buttons=1` | `buttons: PMIC arbiter version 0x5…`（或 `0x7…`、`0x8…`：[chipsets.md](chipsets.md)），每个按键的外设都找到且类型符合预期，然后每次按下和松开都有日志。该驱动只读取。 |
+| 按键 | `buttons-pmic`、`spmi { }`、`buttons { }` | `buttons=1` | `buttons: PMIC arbiter version 0x5…`（或 `0x7…`、`0x8…`：[chipsets.zh.md](chipsets.zh.md)），每个按键的外设都找到且类型符合预期，然后每次按下和松开都有日志。该驱动只读取。 |
 | 电池 | `battery-uefi`，`loader { }` 中的 `uefi-charger` | `battery=1` | `battery: Qualcomm UEFI cache at …`，然后电量与 Android 显示的一致。没有 `uefi-charger` 时加载器从不询问固件。 |
 | 音频 DSP | `adsp`、`adsp { }` | `adsp=1` | DSP 的各项服务起来。 |
 
@@ -206,7 +206,7 @@ phone_perf 还不适合这部手机），`phone_ufs_bench` 给出闪存在 1 到
   （`workbench/torch_driver_test.c`、`haptic_driver_test.c`、`speaker_driver_test.c`），于是代码中残留的第一部
   手机的值，会表现为一个没有响应的部件。
 - 如果它有**别的部件**，就在现有驱动旁边写一个驱动，并在 `board/board.h` 中为它添加一个功能。
-  [writing-a-driver.md](writing-a-driver.md) 是指南，附有一个可以作为起点的示例驱动及其测试，以及驱动可以使用的
+  [writing-a-driver.zh.md](writing-a-driver.zh.md) 是指南，附有一个可以作为起点的示例驱动及其测试，以及驱动可以使用的
   头文件：SoC 的引脚、在其中两个引脚上手工实现的 I2C、PMIC、RPMh。`board/goodix.c` 旁边的 `board/fts.c` 和
   `board/ft5x06.c` 展示了同类部件的做法：三种触摸控制器，一个面向 Darwin 的接口（`/dev/hakios-touch`，
   `bsd/sys/board/input.h`）。

@@ -2,7 +2,7 @@
 
 > 英文原文：[chipsets.md](chipsets.md)，译自提交 b248ad5d。译文如与原文不一致，以原文为准。
 
-**Common to every Snapdragon**（所有骁龙通用）菜单中的驱动（`drivers/board/Kconfig`，[kconfig.md](kconfig.md)）
+**Common to every Snapdragon**（所有骁龙通用）菜单中的驱动（`drivers/board/Kconfig`，[kconfig.zh.md](kconfig.zh.md)）
 是为 SDM845 以来的每一颗高通芯片一次写成的：其中没有任何只属于某一颗芯片的内容。芯片给它们的是 SoC 文件（设备包
 的 `soc.dtsi`：各个地址，由 `tools/boards.py new --dts` 从手机的设备树中读出）；一个模块的不同代际之间的差异，
 由 SoC 文件或模块本身（它的版本寄存器）来区分，绝不依据芯片的名称。
