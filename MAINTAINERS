@@ -353,7 +353,9 @@ T:	workbench/qcom_pll_test.c
 D:	Documentation/writing-a-driver.md
 
 QUALCOMM'S SUPPLIES AND BUSES THROUGH RPMH
+F:	drivers/board/qcom_icc.h
 F:	drivers/board/qcom_vreg.h
+T:	workbench/qcom_icc_test.c
 T:	workbench/qcom_vreg_test.c
 D:	Documentation/writing-a-driver.md
 
