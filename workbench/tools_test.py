@@ -155,6 +155,23 @@ class Translations(Sandbox):
         self.assertIn('docs/b.zh.md: its original docs/gone.md is not there', complained)
         self.assertIn('docs/c.zh.md: 0123abcd is not a commit of this repository', complained)
 
+    def test_a_commit_that_a_rebase_left_behind_is_refused(self):
+        run = lambda *a: subprocess.run(['git', '-C', str(self.dir), '-c', 'user.name=t', '-c', 'user.email=t@t', *a],
+                                        check=True, capture_output=True, text=True).stdout.strip()
+        base = run('rev-parse', 'HEAD')
+        run('checkout', '-qb', 'side')
+        self.write('docs/guide.md', 'A guide, on a side branch.\n')
+        side = self.commit()
+        run('checkout', '-q', '-')
+        self.write('docs/guide.zh.md', f'# 指南\n\n> 英文原文：[guide.md](guide.md)，译自提交 {side}。\n')
+        self.commit()
+        code, _, complained = self.run_tool(self.translations, ['--check'])
+        self.assertEqual(code, 1)
+        self.assertIn(f'docs/guide.zh.md: {side} is not in the history of HEAD (a rebase rewrites the commits', complained)
+        code, said, _ = self.run_tool(self.translations, [])
+        self.assertIn('cannot tell here', said)
+        self.assertTrue(base)
+
 
 COMPONENT = '''	thing {
 		what = "a thing";

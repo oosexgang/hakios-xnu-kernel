@@ -1,6 +1,6 @@
 # 编写驱动
 
-> 英文原文：[writing-a-driver.md](writing-a-driver.md)，译自提交 5232360f。译文如与原文不一致，以原文为准。
+> 英文原文：[writing-a-driver.md](writing-a-driver.md)，译自提交 d398cf3f。译文如与原文不一致，以原文为准。
 
 本文说明在这里如何为又一个部件编写驱动，并附有一个由 `make check` 构建和测试的示例：
 [examples/example_led.c](examples/example_led.c)，SoC 某个引脚上的一盏灯，以及它的测试
@@ -37,7 +37,7 @@
 | `board/kernel.h` | 内核的头文件没有向 `bsd/dev` 提供的内核功能：`ml_io_map()`、`kvtophys()`、`thread_terminate()`、加载器的日志、内存盘。 | — |
 | `board/cache.h` | 另一个总线主设备绕过缓存读写的内存：`hakios_cache_clean()`、`hakios_cache_flush()`、`hakios_cache_invalidate()`；`hakios_barrier()`。在主机上只约束编译器。 | — |
 | `board/tlmm.h` | SoC 的引脚：`gpio_configure()`、`gpio_output()`、`gpio_set()`、`gpio_get()`。 | SoC 文件的 `pins { }` |
-| `board/qcom_cc.h` | 时钟控制器的 branch、投票、RCG、电源域和复位，按 Linux 的高通时钟驱动（其 `clk/qcom` 目录）的方式切换，每次修改都记入日志：`hakios_cc_undo()` 把原来的状态恢复回去。 | SoC 文件（控制器在哪里）；驱动（哪个寄存器是哪个时钟） |
+| `board/qcom_cc.h` | 时钟控制器的 branch、投票、RCG、电源域和复位，按 Linux 中高通的时钟驱动（drivers/clk/qcom）的方式切换，每次修改都记入日志：`hakios_cc_undo()` 把原来的状态恢复回去。 | SoC 文件（控制器在哪里）；驱动（哪个寄存器是哪个时钟） |
 | `board/i2c_gpio.h` | 在其中两个引脚上手工实现的 I2C，用于这里没有人驱动的总线上的部件：获取和释放总线、起始条件、发送一个字节、接收一个字节。 | — |
 | `board/spmi.h` | 通过仲裁器访问 PMIC：查找通道、一次读、一次写、状态的含义。在 `hakios_spmi_lock()` 之下进行。 | `spmi { }` |
 | `board/cmd_db.h` | 按名称查找 RPMh 的资源：供电轨及其电平、稳压器、总线时钟管理器。 | `rpmh { }` |
