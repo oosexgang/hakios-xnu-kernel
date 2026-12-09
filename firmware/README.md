@@ -1,7 +1,7 @@
 # firmware/
 
 What belongs to one phone and is never published: its own files, kept here, by the phone's package name, for the tools
-that look for them. Git ignores everything in this directory but this file (`.gitignore`), and
+that look for them. Git ignores everything in this directory but this file and its translation (`.gitignore`), and
 `tools/check-publishable.sh` and `tools/image.py publish` hold that line too.
 
 ```
