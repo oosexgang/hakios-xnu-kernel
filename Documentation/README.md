@@ -57,3 +57,4 @@ Next to the code:
 | [writing-a-driver.zh.md](writing-a-driver.zh.md) | 这里如何编写驱动：规则及其原因、驱动可以使用的头文件、步骤，附示例驱动及其测试（[writing-a-driver.md](writing-a-driver.md)）。 |
 | [chipsets.zh.md](chipsets.zh.md) | 所有骁龙通用的驱动：各自需要芯片的什么，认识每个模块的哪些代际，如何点亮一颗芯片（[chipsets.md](chipsets.md)）。 |
 | [troubleshooting.zh.md](troubleshooting.zh.md) | 某条消息或某个现象是什么意思、该怎么办：工具、构建、启动时的内核日志、每个驱动、各项检查（[troubleshooting.md](troubleshooting.md)）。 |
+| [boot-args.zh.md](boot-args.zh.md) | 启动参数：说明部分和移植时最先用到的参数；完整的参数表由源码注释生成，保持英文（[boot-args.md](boot-args.md)）。 |
