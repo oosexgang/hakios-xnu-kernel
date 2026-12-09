@@ -181,6 +181,7 @@ bench_mach(unsigned count)
 		uint32_t bits, size, remote_port, local_port, voucher_port;
 		int32_t id;
 		uint64_t number;
+		uint8_t trailer[200];   /* what the kernel adds on receiving: without room for it the receive fails */
 	} message;
 	uint32_t self = (uint32_t)trap8(TRAP_task_self, 0, 0, 0, 0, 0, 0, 0, 0), port = 0;
 	int64_t start;
@@ -244,7 +245,7 @@ command_bench(int argc, char **argv)
 			say(" ");
 		}
 		if (ns < 0) {
-			say("failed");
+			say("  failed     ");
 		} else {
 			say_padded((uint64_t)ns, 8);
 			say(" ns  ");
