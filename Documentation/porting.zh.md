@@ -104,7 +104,7 @@ Mu-Silicium 移植都带有这两处修改：
 两者都在 `arch/arm64/boot/src/conventions.h` 中）。加载器会让内核的内存避开这段范围。
 
 构建出的三个文件放进本检出的 `firmware/NAME/uefi/`（`SILICIUM_UEFI.fd`、`BootShim.bin`、`device-tree.dtb`：
-[firmware/README.md](../firmware/README.md) 说明 Mu-Silicium 把它们分别放在哪里；git 忽略这个目录，它们永远不会
+[firmware/README.md](../firmware/README.zh.md) 说明 Mu-Silicium 把它们分别放在哪里；git 忽略这个目录，它们永远不会
 被发布），板级文件则写明这个 UEFI 在哪里运行：
 
 ```dts
@@ -163,7 +163,7 @@ BENCH_BOARD=mido ./bench log      # 只启动加载器（用 fastboot boot）；
 `tools/boards.py status NAME` 列出你这块板子的每个功能：已开启、可以列入，或者还缺哪一节。下表每一行彼此独立。
 把功能加入 `features`，重新构建，并传入启动参数。大多数驱动都有一个“只读”级别，只读取并记录日志而不写入：
 先用它。所有启动参数见 [boot-args.md](boot-args.md)；所有驱动见 [drivers.md](drivers.md)；每个功能在列入之前
-需要写明什么，逐个键列在 [features.md](features.md) 中；各个骁龙通用驱动认识每个模块的哪些代际，以及只用这些
+需要写明什么，逐个键列在 [features.md](features.zh.md) 中；各个骁龙通用驱动认识每个模块的哪些代际，以及只用这些
 驱动为新芯片构建的内核，见 [chipsets.zh.md](chipsets.zh.md)。
 
 | 步骤 | 板级或 SoC 文件中 | 启动参数 | 成功的标志 |
@@ -331,7 +331,7 @@ tools/device.py add --from ../mido                                   # 或者从
 当前的内容。`make phone` 最后生成一个包含加载器、内核和启动参数的镜像（`build/images/NAME/`），
 `make publish DEVICE=NAME REPO=DIR` 把它放进那个仓库的 `images/` 中，供他人启动（[images.md](images.md)）。
 内核的每个驱动和功能对你的手机都和对其他手机一样可用：一块板子开启什么由它的 `features` 决定，每个功能需要
-什么见 [features.md](features.md)（`tools/boards.py status NAME` 会告诉你你的板子接下来可以开启什么）。
+什么见 [features.md](features.zh.md)（`tools/boards.py status NAME` 会告诉你你的板子接下来可以开启什么）。
 
 ## 仍然与最初两部手机绑定的部分
 
@@ -358,7 +358,7 @@ tools/device.py add --from ../mido                                   # 或者从
   留在代码里的是与每个部件通信的方式，以及对摄像头而言时钟控制器所用 PLL 的种类（Lucid PLL0 和 Zonda PLL2，
   与 SM7325 相同）和其时钟的运行频率；每个时钟在哪里、PLL 如何配置、每个输出取自哪个时钟源，都在 SoC 文件的
   `camera { }` 中，驱动据此算出分频。对于触摸控制器、按键、闪光灯、振动马达和扬声器功放，这就是全部：一部这些
-  部件接线不同的手机，只需填写板级文件中对应的节，不必修改驱动。[features.md](features.md) 列出了每个功能需要
+  部件接线不同的手机，只需填写板级文件中对应的节，不必修改驱动。[features.md](features.zh.md) 列出了每个功能需要
   什么。
 - **调制解调器**（`modem-sm7325`，`board/mpss.c`）的地址写在代码里：SM7325 上它所用的寄存器块、共享内存、命令
   数据库和调制解调器保留内存的位置，各个镜像的 TrustZone 编号，以及 IPA 的 SMMU 流。它不要求任何文件中的任何
