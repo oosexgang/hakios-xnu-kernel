@@ -74,7 +74,9 @@ tools/boards.py doctor mido  # the package step by step: what is there, what is 
 make check
 ```
 
-`doctor` follows this guide's steps: the values `new` left to fill in, by their line in the file, what steps 2 and 3
+`doctor` follows this guide's steps: the values `new` left to fill in, by their line in the file, the template's
+words still in a comment (`CODENAME`, or an example node such as `clock-controller@100000` beside another
+address: `new` writes the tree's own compatible and address in their place), what steps 2 and 3
 still need (the UEFI's section and its build, the loader's section, the I/O window), and the features that can be
 listed next. It exits non-zero while `check` refuses the package. `make check` runs every check that needs no phone
 (the scripts' syntax, the boards, the kernel's configuration, the documents and the host tests): it needs a C compiler, Python 3.12 or newer and

@@ -2059,6 +2059,31 @@ class Doctor(Sandbox):
         self.assertIn(old, path.read_text())
         path.write_text(path.read_text().replace(old, new))
 
+    def test_a_new_soc_file_is_in_the_chip_s_words_and_what_is_left_of_the_template_is_said(self):
+        # the tree's clock controllers where the template's example has others: their own addresses and compatibles
+        (self.dir / 'phone3.dts').write_text(DTS.replace('clock-controller@100000', 'clock-controller@1400000')
+                                             .replace('0x00 0x100000 0x00 0x1f0000', '0x00 0x1400000 0x00 0x1f0000'))
+        with contextlib.redirect_stdout(io.StringIO()):
+            boards.new_board('phone3', 'sm0003', self.dir / 'phone3.dts')
+        soc = (self.dir / 'devices/phone3/soc.dtsi').read_text()
+        self.assertIn('gcc = <0x01400000>;             // clock-controller@1400000 (qcom,shima-gcc)', soc)
+        self.assertIn('dispcc = <0x0af00000>;          // clock-controller@af00000 (qcom,shima-dispcc)', soc)
+        self.assertIn('(gcc-shima.c, dispcc-shima.c)', soc)
+        self.assertNotIn('CODENAME', soc)
+        self.assertNotIn('template\'s', self.tool('doctor', 'phone3')[1])
+        self.assertEqual(devicetree.compatibles(DTS), {'gcc': 'qcom,shima-gcc', 'dispcc': 'qcom,shima-dispcc', 'gpucc': 'qcom,shima-gpucc',
+                                                       'codename': 'shima'})
+        # a file written from the template by hand, or by an older tool: doctor names each line
+        path = self.dir / 'devices/phone3/soc.dtsi'
+        path.write_text(soc.replace('clock-controller@1400000 (qcom,shima-gcc)', 'clock-controller@100000 (qcom,CODENAME-gcc)'))
+        number = next(i for i, line in enumerate(path.read_text().splitlines(), 1) if 'gcc = <' in line)
+        said = self.tool('doctor', 'phone3')[1]
+        self.assertIn(f'to do  soc.dtsi, line {number}: CODENAME is the template\'s word for the chip\'s code name', said)
+        self.assertIn(f'to do  soc.dtsi, line {number}: the comment names the template\'s node, @100000: this one is at '
+                      '@1400000', said)
+        # without the tree's word for it, CODENAME stays, and is said
+        self.assertEqual(boards.the_chip_s_words('gcc-CODENAME.c', {}), 'gcc-CODENAME.c')
+
     def test_a_new_package_is_taken_through_the_steps(self):
         package = self.started()
         code, said, _ = self.tool('doctor', 'phone2')

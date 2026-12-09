@@ -300,6 +300,26 @@ def first_stream(node):
     return found[:2] if len(found) >= 2 else None
 
 
+CONTROLLERS = {kind: re.compile(rf'qcom,(?!lpi-)[\w-]+-{kind}(-[\w-]+)?|qcom,{kind}-[\w-]+')
+               for kind in ('gcc', 'dispcc', 'gpucc', 'camcc', 'pinctrl')}
+
+
+def compatibles(text):
+    """{kind: the compatible string of the tree's node} for the SoC's clock controllers and its pin controller (gcc,
+    dispcc, gpucc, camcc, pinctrl), and 'codename': the chip's code name as its GCC's compatible says it (qcom,yupik-gcc:
+    yupik), the word Linux's and the vendor's file names use (gcc-yupik.c). What the tree does not have is not there."""
+    found = {}
+    for node in parse_dts(text).walk():
+        for string in strings(node.props.get('compatible')):
+            for kind, pattern in CONTROLLERS.items():
+                if pattern.fullmatch(string) and kind not in found:
+                    found[kind] = string
+    gcc = re.fullmatch(r'qcom,([\w-]+?)-gcc(-[\w-]+)?|qcom,gcc-([\w-]+)', found.get('gcc', ''))
+    if gcc:
+        found['codename'] = gcc[1] or gcc[3]
+    return found
+
+
 def from_dts(text, panel=None):
     """What a device tree says of a board, and what it leaves open. Returns (soc_values, board_values, notes)."""
     tree = parse_dts(text)
