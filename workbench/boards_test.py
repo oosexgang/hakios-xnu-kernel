@@ -1439,6 +1439,21 @@ class DeviceTree(Sandbox):
         self.assertIsNone(found('debug@18591000 { compatible = "qcom,cpufreq-hw-epss-debug"; reg = <0x18591000 0x800>; '
                                 'reg-names = "domain-top"; };'))
 
+    def test_a_pin_controller_in_tiles_is_said_and_not_taken_for_one_block(self):
+        soc, _, notes = devicetree.from_dts('/ { soc { #address-cells = <2>; #size-cells = <2>; pinctrl@3400000 { '
+                                            'compatible = "qcom,sm0845-pinctrl"; reg = <0 0x03500000 0 0x300000>, '
+                                            '<0 0x03900000 0 0x300000>, <0 0x03d00000 0 0x300000>; '
+                                            'reg-names = "east", "north", "south"; gpio-controller; }; }; };')
+        self.assertNotIn('pins', soc)
+        self.assertIn('the pin controller pinctrl@3400000 has its pins in tiles (east, north, south): pins { } and '
+                      'board/tlmm.h know one block', '\n'.join(notes))
+        # one block, as Linux's trees of the later chips have it: taken
+        soc, _, notes = devicetree.from_dts('/ { soc { #address-cells = <2>; #size-cells = <2>; pinctrl@f100000 { '
+                                            'compatible = "qcom,sm0280-tlmm"; reg = <0 0x0f100000 0 0x300000>; '
+                                            'gpio-controller; }; }; };')
+        self.assertEqual(soc['pins'], {'tlmm': 0x0f100000})
+        self.assertNotIn('tiles', '\n'.join(notes))
+
     def test_linuxs_own_trees_are_read(self):
         # Linux's trees name the TSENS controllers' and the UFS host's regs less often than the vendor's: their first
         soc, _, _ = devicetree.from_dts('''/ { soc@0 { #address-cells = <2>; #size-cells = <2>;

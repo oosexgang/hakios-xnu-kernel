@@ -57,7 +57,8 @@ hardware has a test of its own in `workbench/`.
 | `board/qrtr_frame.h` | QRTR's datagrams as they arrive over GLINK: the header in either version, and where the datagram's bytes are. | — |
 
 What is not there yet is written in the driver first, and moves to a header when a second driver
-needs it.
+needs it. What each header takes for granted of a chip, for a chip nobody has run, is in
+[chipsets.md](chipsets.md#the-shared-helpers-on-a-new-chip).
 
 ## Steps
 

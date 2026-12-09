@@ -89,6 +89,27 @@ first reg of a `qcom,tsens-v2` node, which `tools/boards.py new --dts` reads as 
 **The storage.** The vendor's trees name the host's registers `ufs_mem`, Linux's `std` or not at all (the first
 reg of `qcom,ufshc`); both are read.
 
+## The shared helpers on a new chip
+
+The common drivers and the part drivers reach the hardware through the helpers of `drivers/board/` (the table in
+[writing-a-driver.md](writing-a-driver.md#what-a-driver-has-at-hand) says what each gives a driver). On a chip nobody
+has run, this is what each takes from the SoC file and what it takes for granted of the chip. Where that does not
+hold, the helper is the place to work, not each driver that uses it.
+
+| Header | From the SoC file | What it takes for granted | On a new chip |
+| --- | --- | --- | --- |
+| `board/mmio.h`, `time.h`, `cache.h`, `kernel.h`, `log.h`, `board.h` | — | Nothing of a chip: the kernel's and the arm64 architecture's | Nothing to do |
+| `board/tlmm.h`, and `board/i2c_gpio.h` on it | `pins { tlmm }` | One block of pins, GPIO n's two registers 0x1000 × n into it, the configuration word of Linux's `pinctrl-msm.c` (pull [1:0], function [5:2], drive [8:6], output [9]); up to 256 pins | A pin controller whose node has one `reg` is of this kind, and `tools/boards.py new --dts` writes `pins { }`. One in tiles (`reg-names` such as "north" and "south") is not: `new` says so and writes none, and the part drivers that drive pins wait for tiles in `tlmm.h` |
+| `board/qcom_cc.h` | Where each controller is: `clocks { gcc, dispcc }`, `adreno { gpucc }`, `camera { camcc }` | The kinds of register of Linux's drivers/clk/qcom: a branch's CBCR (on in bit 0, off in bit 31), a vote register, an RCG's command and configuration registers, a GDSC (bit 0 collapses it, bit 31 says it has power), a block's reset | Which register is which clock is the chip's: the offsets are in its `gcc-CODENAME.c` and `dispcc-CODENAME.c`, and go into the SoC file's keys (`clocks { }`, `camera { }`) or the part driver's own data |
+| `board/spmi.h` | `spmi { }` | A PMIC arbiter of version 5, 7 or 8, told by its version register | Versions 2 and 3 are not known; version 7 is written from memory ("The PMIC arbiter" above). Start with `buttons=1`, which only reads |
+| `board/cmd_db.h` | `rpmh { cmd-db, cmd-db-size }` | The command database as Linux's `cmd-db.c` reads it | Nothing; the names in it are the chip's and its PMICs' (`ddr=1` and `speaker_probe=1` print names the database has) |
+| `board/rpmh.h` | `rpmh { rsc, tcs-offset }` | The sequencer's first slot set is an active one | `new --dts` says when the tree's `qcom,tcs-config` lists another kind first |
+| `board/ipc.h` | `ipc { aoss, ipcc }` | The always-on processor's QMP mailbox, and an IPCC block (`qcom,ipcc`) that the processors ring each other through | A tree without one of them gets no `ipc { }` (and a note of what is missing when the rest was found): the drivers that talk to another processor (`adsp`, `wifi-wcn6750`) cannot be listed |
+| `board/smem.h`, `smp2p.h`, `glink_queue.h`, `qrtr_frame.h`, `mdt.h`, `scm.h` | `ipc { smem, smem-size, smem-lock }` (for `smem.h`) | Qualcomm's formats and protocols as Linux has them: the shared memory, SMP2P, GLINK, QRTR, the split firmware images, TrustZone's calls. No chip's registers | Nothing; which processor, image and TrustZone number is each driver's |
+| `board/smmu.h` | `smmu { apps }`, and the parts' streams | An Arm MMU-500 (the trees' `qcom,qsmmu-v500`, `qcom,...-smmu-500`, `arm,mmu-500`) | The streams are the chip's: the `iommus` of each part's node |
+| `board/cpufreq_hw.h` | `cpufreq { }` | The EPSS or the OSM layout | "The cores' frequency block" above |
+| `board/geni_spi.h` | The board's `touch { serial-engine }` | QUPv3 serial engines (GENI) as Linux's `qcom-geni-se.c` drives them, and the engine clock's sources: the crystal, GPLL0 at 600 MHz and its half (`rcg_rate()`) | A chip whose GCC feeds the engines from other sources needs them in `rcg_rate()`: `tools/qupclocks.py` shows the engine's clock in the chip's `gcc-CODENAME.c` |
+
 ## Bringing up a chip
 
 1. `tools/boards.py new NAME --soc SOC --dts phone.dts` (the phone's tree, decompiled from its `dtbo` or `dtb`
@@ -100,7 +121,8 @@ reg of `qcom,ufshc`); both are read.
 4. One driver at a time, by its boot argument ([porting.md](porting.md), step 5): each says in the log what it found
    (the arbiter's version, the frequency table, the sensors' readings) before it writes anything.
 5. The parts of the phone (touch, GPU, radio, audio, camera) after: their drivers are of particular parts
-   ([drivers.md](drivers.md)), and a fragment of one's own turns on those the phone has.
+   ([drivers.md](drivers.md)), and a fragment of one's own turns on those the phone has. What they share with
+   the common drivers, and what of it a new chip may not have, is "The shared helpers on a new chip" above.
 
 ## Not done yet
 
