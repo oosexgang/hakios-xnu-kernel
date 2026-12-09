@@ -133,6 +133,25 @@ The commands, by what of the kernel they try (one file of `tools/qemu-init/` eac
 | `input [COUNT]` | What the touch screen and the buttons say (`/dev/hakios-touch`), as the kernel's input path hands it on. |
 | `tone HZ [SECONDS]` | A sine wave written to the sound device, through the virtio sound driver. |
 
+## Measuring a kernel
+
+The shell's `bench` says what a system call, the clock, a byte through a pipe, a switch between processes, a Mach
+message, a page fault and a fork cost this kernel, in nanoseconds. `tools/qemu-bench.sh` does it without a hand:
+it boots the kernel some rounds (`--rounds N`, 3 by default) with a root of `tools/qemu-root.sh`, types `bench`,
+and keeps the median of each number; given two kernels, it puts them side by side with the second's change in per
+cent (less is faster):
+
+```sh
+tools/qemu-bench.sh KERNEL                     # one kernel's costs
+tools/qemu-bench.sh --rounds 5 OLD NEW         # a change measured: the same machine, the same root, both kernels
+```
+
+`--cpus N` and `--boot-args ARGS` are passed on to the boot; `ROOT=FILE` uses a root of one's own. On a Mac with
+Apple's processors it asks QEMU to run the kernel on the processor itself (HVF, `QEMU_ACCEL=hvf QEMU_CPU=host`),
+and a system call then costs about what it costs on a phone. Under TCG, QEMU's translation on any other machine,
+every number is many times that, and a switch between processes costs what QEMU's own TLB costs it: compare two
+kernels there, never a number with a phone's.
+
 ## What `make qemu` holds
 
 `workbench/qemu_boot_test.sh` boots the kernel on two processors with all of the machine's devices, types
