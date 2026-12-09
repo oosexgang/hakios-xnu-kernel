@@ -59,3 +59,4 @@ Next to the code:
 | [troubleshooting.zh.md](troubleshooting.zh.md) | 某条消息或某个现象是什么意思、该怎么办：工具、构建、启动时的内核日志、每个驱动、各项检查（[troubleshooting.md](troubleshooting.md)）。 |
 | [boot-args.zh.md](boot-args.zh.md) | 启动参数：说明部分和移植时最先用到的参数；完整的参数表由源码注释生成，保持英文（[boot-args.md](boot-args.md)）。 |
 | [kconfig.zh.md](kconfig.zh.md) | 内核配置：哪些驱动会被启动，配置片段，添加驱动时的 Kconfig 条目（[kconfig.md](kconfig.md)）。 |
+| [glossary.zh.md](glossary.zh.md) | 术语表：本项目、Qualcomm 平台和 Apple 的词，以及本译文所用的中文说法（[glossary.md](glossary.md)）。 |
