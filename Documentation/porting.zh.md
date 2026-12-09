@@ -2,7 +2,7 @@
 
 > 英文原文：[porting.md](porting.md)，译自提交 ee3bf0a1。译文如与原文不一致，以原文为准。
 
-本文按顺序说明移植需要做的事。请先读 [architecture.md](architecture.md)：它说明了哪些部分是数据，哪些是驱动，
+本文按顺序说明移植需要做的事。请先读 [architecture.md](architecture.zh.md)：它说明了哪些部分是数据，哪些是驱动，
 哪些对所有设备都相同。到第一次启动为止的各个步骤，连同每一步的命令和“完成”是什么样子，
 也写在一页上：[porting-checklist.zh.md](porting-checklist.zh.md)。
 
@@ -373,5 +373,5 @@ tools/device.py add --from ../mido                                   # 或者从
   GUID、首块和末块，以及允许写入的起始块。加载器只对每个字段都与该条目一致的分区执行写入
   （`arch/arm64/boot/src/own_partition.c`），内核也只在那里请求写入（`bsd/dev/board/ufs.c`），固件则把写入限制在
   该分区内。没有 `storage { }` 的板子永远不会写入；读取照常工作，数据卷放在 RAM 中。
-- **Renoir 自己的启动路径**使用的加载器和工具还不在本仓库中（见 [architecture.md](architecture.md) 中的
+- **Renoir 自己的启动路径**使用的加载器和工具还不在本仓库中（见 [architecture.md](architecture.zh.md) 中的
   “What is not in this repository”）。

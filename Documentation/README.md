@@ -65,3 +65,4 @@ Next to the code:
 | [porting-checklist.zh.md](porting-checklist.zh.md) | 移植检查清单：从设备树到第一次启动，每一步的命令和“完成”的样子（[porting-checklist.md](porting-checklist.md)）。 |
 | [firmware/README.zh.md](../firmware/README.zh.md) | 每台手机自己的、永不发布的文件放在哪里：UEFI 的构建、Wi-Fi 地址、身份信息，以及谁读取它们（[firmware/README.md](../firmware/README.md)）。 |
 | [features.zh.md](features.zh.md) | 每个功能需要什么：SoC 文件和板级文件中的哪些 section，用哪个启动参数启动（[features.md](features.md)）。 |
+| [architecture.zh.md](architecture.zh.md) | 架构：启动链，设备数据、驱动和移植本身三层，内核、加载器和 Darwin 用户空间各在哪里，本仓库中没有什么（[architecture.md](architecture.md)）。 |
