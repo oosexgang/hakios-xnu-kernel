@@ -1,6 +1,6 @@
 # 编写驱动
 
-> 英文原文：[writing-a-driver.md](writing-a-driver.md)，译自提交 e9a309b9。译文如与原文不一致，以原文为准。
+> 英文原文：[writing-a-driver.md](writing-a-driver.md)，译自提交 e3f2256a。译文如与原文不一致，以原文为准。
 
 本文说明在这里如何为又一个部件编写驱动，并附有一个由 `make check` 构建和测试的示例：
 [examples/example_led.c](examples/example_led.c)，SoC 某个引脚上的一盏灯，以及它的测试
