@@ -807,6 +807,7 @@ static struct {
 } rpmh;
 
 static uint32_t gcc_vote;
+static uint32_t gcc_se_cfg;     /* the serial engine's RCG's configuration (its update is taken at once: it reads 0) */
 
 static union {
 	struct cmd_db_header header;
@@ -861,6 +862,9 @@ model_rd(vm_offset_t address)
 	if (gcc != 0 && address == GCC_VOTE) {
 		return gcc_vote;
 	}
+	if (gcc != 0 && address == GCC_SE_CFG) {
+		return gcc_se_cfg;
+	}
 	if (b != NULL && address == b->rpmh.rsc) {
 		return 0x00020000;              /* (a version 2 sequencer) */
 	}
@@ -904,6 +908,10 @@ model_wr(vm_offset_t address, uint32_t value)
 	}
 	if (gcc != 0 && address == GCC_VOTE) {
 		gcc_vote = value;
+		return;
+	}
+	if (gcc != 0 && address == GCC_SE_CFG) {
+		gcc_se_cfg = value;
 		return;
 	}
 	if (b != NULL && address >= b->rpmh.rsc + b->rpmh.tcs_offset && address < b->rpmh.rsc + b->rpmh.tcs_offset + 0x2a0) {
@@ -1046,6 +1054,24 @@ not_found_powered_down(void)
 	powered_down("not found");
 }
 
+/*
+ * The serial engine's RCG, set to the crystal for the bus (no preset rates), is put back as it was found when the chip
+ * is powered down; it was left on the crystal
+ */
+static void
+se_clock_put_back(void)
+{
+	const uint32_t found = 0x00004000u | 3u << 8 | 9;     /* (another source and divider, a bit outside the fields) */
+
+	wired_phone(true);
+	mapped();
+	gcc_se_cfg = found;
+	CHECK(clocks_on() && gcc_se_cfg == (0x4000u | 1), "on the crystal: %#x", gcc_se_cfg);
+	power_down();
+	CHECK(gcc_se_cfg == found, "put back as found: %#x", gcc_se_cfg);
+	CHECK(gcc_vote == 1u << 20, "the votes given back: %#x", gcc_vote);
+}
+
 /* the run's end: the thread stops reading, and the chip is powered down */
 static void
 run_end_puts_it_away(void)
@@ -1110,6 +1136,7 @@ main(int argc, char **argv)
 		{ "focaltech_no_event", focaltech_no_event }, { "focaltech_count_zero", focaltech_count_zero }, { "focaltech_fallen_silent", focaltech_fallen_silent },
 		{ "int_pull_up_waits_for_supply", int_pull_up_waits_for_supply }, { "not_found_powered_down", not_found_powered_down },
 		{ "run_end_puts_it_away", run_end_puts_it_away }, { "run_end_mid_transfer", run_end_mid_transfer },
+		{ "se_clock_put_back", se_clock_put_back },
 	};
 
 	if (argc < 2) {
