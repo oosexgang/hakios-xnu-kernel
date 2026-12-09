@@ -230,7 +230,7 @@ static void
 smem_partition_at(uint32_t offset, uint32_t size, uint16_t one, uint16_t other)
 {
 	struct smem_table_entry entry = { .offset = offset, .size = size, .host0 = one, .host1 = other, .cacheline = 64 };
-	struct smem_partition header = { .magic = "$PRT", .host0 = one, .host1 = other, .size = size,
+	struct smem_partition header = { .magic = { '$', 'P', 'R', 'T' }, .host0 = one, .host1 = other, .size = size,
 		                         .free_uncached = sizeof(header), .free_cached = size };
 	struct smem_table table;
 
@@ -264,7 +264,7 @@ smem_item_made(uint16_t item, const void *data, uint32_t length)
 static void
 shared_memory(void)
 {
-	struct smem_table table = { .magic = "$TOC", .version = 1 };
+	struct smem_table table = { .magic = { '$', 'T', 'O', 'C' }, .version = 1 };
 
 	smem_bytes = aligned_alloc(4096, SMEM_BYTES);
 	memset(smem_bytes, 0, SMEM_BYTES);
