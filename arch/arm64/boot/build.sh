@@ -25,6 +25,8 @@ export HAKIOS
 # shellcheck source=../../../build.config.loader
 . "$TOP/${LOADER_BUILD_CONFIG:-build.config.loader}"
 DT=${IDENTITY:-${IOS:-$TOP/../ios27}/DeviceTree.bin}
+# LOADER_OUT=DIR: loader.efi (and loader.obj) there instead of here, e.g. one of another PAYLOAD_BASE for QEMU
+OUT=$(cd "${LOADER_OUT:-$HERE}" && pwd)
 cd "$HERE"
 if [ -s "$DT" ]; then
 	python3 mkidentity.py "$DT" > identity.h.new
@@ -39,9 +41,9 @@ fi
 # shellcheck disable=SC2086  # (LOADER_CFLAGS: flags, one a word)
 "$LOADER_CC" --target="$LOADER_TARGET" -ffreestanding -fno-builtin -fno-stack-protector -fshort-wchar \
   -mgeneral-regs-only -O1 -Wall -Wextra -Wno-unused-parameter -I"$TOP/build/boards" $LOADER_CFLAGS \
-  ${LOADER_IDENTITY:+-DLOADER_IDENTITY="\"$(realpath "$LOADER_IDENTITY")\""} -c loader.c -o loader.obj
+  ${LOADER_IDENTITY:+-DLOADER_IDENTITY="\"$(realpath "$LOADER_IDENTITY")\""} -c loader.c -o "$OUT/loader.obj"
 # /base: UEFI loads an image at its preferred address when that is free. The PE default (0x140000000)
 # is in the middle of the phone's largest block of RAM, which XNU needs in one piece.
 # /Brepro: no link time in the file, so the same sources give the same loader.efi byte for byte.
-"$LOADER_LINK" /subsystem:efi_application /entry:efi_main /nodefaultlib /base:"$LOADER_BASE" /Brepro /out:loader.efi loader.obj
-ls -la loader.efi
+"$LOADER_LINK" /subsystem:efi_application /entry:efi_main /nodefaultlib /base:"$LOADER_BASE" /Brepro /out:"$OUT/loader.efi" "$OUT/loader.obj"
+ls -la "$OUT/loader.efi"
