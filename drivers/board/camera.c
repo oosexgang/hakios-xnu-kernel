@@ -936,30 +936,24 @@ mclk_on(uint32_t khz)
 		give_up("MCLK is on already (somebody else's)");
 		return false;
 	}
-	if (pll) {
-		/* __clk_rcg2_configure(): M 1, N as ~(n - m), D as ~2d (2d = n), then PLL2's source, divider 2 * 10 - 1, dual-edge M/N */
-		if (!pll2_up() || !camcc_put(MCLK_M, (found_mclk_mnd[0] & ~0xffu) | 1, 0xff) ||
-		    !camcc_put(MCLK_N, (found_mclk_mnd[1] & ~0xffu) | (~(n - 1) & 0xff), 0xff) ||
-		    !camcc_put(MCLK_D, (found_mclk_mnd[2] & ~0xffu) | (~n & 0xff), 0xff)) {
-			mclk_switched = true;
-			return false;
-		}
+	/*
+	 * __clk_rcg2_configure() (hakios_cc_rcg_set()): from PLL2, M 1, N as ~(n - m), D as ~2d (2d = n), PLL2's source,
+	 * divider 10, dual-edge M/N; or from the crystal, divider 1. Then the branch. Neither is journaled: mclk_off()
+	 * puts them back.
+	 */
+	const struct hakios_cc_rcg rcg = pll ? (struct hakios_cc_rcg){ .source = CAMERA.pll2_source, .halves = 20, .m = 1, .n = n } :
+	    (struct hakios_cc_rcg){ .source = 0, .halves = 2 };
+
+	if (pll && !pll2_up()) {
+		mclk_switched = true;
+		return false;
 	}
 	mclk_switched = true;
-	if (!camcc_put(MCLK_CFG_RCGR, (found_mclk_cfg_rcgr & ~0x371fu) | (pll ? (uint32_t)CAMERA.pll2_source << 8 | 2u << 12 | 19u : 0u << 8 | 1u), 0x371f) ||
-	    !camcc_put(MCLK_CMD_RCGR, rd(camcc + MCLK_CMD_RCGR) | CMD_UPDATE, 0)) {
+	if (!hakios_cc_rcg_set(NULL, sensor_cc(), MCLK_CMD_RCGR, &rcg, 8, "MCLK's RCG")) {
+		give_up("an RCG that does not update");         /* (or a register that did not read back, said already) */
 		return false;
 	}
-	if (!wait_bits(MCLK_CMD_RCGR, CMD_UPDATE, 0, 500)) {
-		say("camera: MCLK's RCG does not take its configuration (cmd %#x)\n", rd(camcc + MCLK_CMD_RCGR));
-		give_up("an RCG that does not update");
-		return false;
-	}
-	if (!camcc_put(MCLK_CBCR, found_mclk_cbcr | 1, 1)) {
-		return false;
-	}
-	if (!wait_bits(MCLK_CBCR, CBCR_OFF, 0, 500)) {
-		say("camera: MCLK's branch does not come on (%#x)\n", rd(camcc + MCLK_CBCR));
+	if (!hakios_cc_branch_on(NULL, sensor_cc(), MCLK_CBCR, "MCLK's branch")) {
 		give_up("a clock that does not come on");
 		return false;
 	}
@@ -978,8 +972,7 @@ mclk_off(void)
 	if (pins_found) {
 		wr(GPIO_CFG(hw->mclk_pin), found_mclk_cfg);
 	}
-	wr(camcc + MCLK_CBCR, rd(camcc + MCLK_CBCR) & ~1u);
-	(void)wait_bits(MCLK_CBCR, CBCR_OFF, CBCR_OFF, 500);
+	(void)hakios_cc_branch_off(sensor_cc(), MCLK_CBCR, "MCLK's branch");
 	wr(camcc + MCLK_CFG_RCGR, found_mclk_cfg_rcgr);
 	wr(camcc + MCLK_CMD_RCGR, rd(camcc + MCLK_CMD_RCGR) | CMD_UPDATE);
 	(void)wait_bits(MCLK_CMD_RCGR, CMD_UPDATE, 0, 500);
