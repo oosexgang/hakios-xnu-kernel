@@ -201,6 +201,20 @@ class Bench(unittest.TestCase):
         self.assertRegex(done.stdout, r'Flashlight +ok', 'what each part said, looked at')
         self.assertNotIn('does not know', done.stdout + done.stderr)
 
+    def test_another_package_that_is_not_right_yet_does_not_stop_the_phone_s_run(self):
+        # a second phone being started beside it, its soc.dtsi not written yet: zeta is the only phone bench can take
+        (self.top / 'arch/arm64/boot/dts/eta').mkdir()
+        (self.top / 'arch/arm64/boot/dts/eta/board.dts').write_text(BOARD.replace('zeta', 'eta'))
+        done = self.bench('state')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('bench: note: eta is left out, its files are not right yet (1 problem, tools/boards.py check): '
+                      'arch/arm64/boot/dts/eta/board.dts: there is no soc.dtsi beside it', done.stderr)
+        self.at('loader')
+        self.assertIn('loader: the phone is in the resident loader (zeta), ready for a run', self.bench('state').stdout)
+        done = self.bench('state', BENCH_BOARD='eta')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('bench: eta: its files are not right yet (tools/boards.py check):', done.stdout + done.stderr)
+
     def test_another_phones_bootloader_is_not_started_from(self):
         self.at('fastboot', product='omega')
         done = self.bench('run')
