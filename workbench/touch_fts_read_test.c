@@ -261,6 +261,23 @@ the_crystal_without_presets(void)
 	    gcc_reg[(se_clock_offset + 0x08) / 4]);
 }
 
+/* ... and put back as it was found when the controller is powered off, with the votes; it was left on the crystal */
+static void
+the_crystal_put_back(void)
+{
+	const uint32_t found = 0x4000u | CFG(3, 9);
+
+	clock_controller(false);
+	gcc_reg[(se_clock_offset + 0x08) / 4] = found;
+	gcc_reg[vote_offset / 4] = 1u << 30;
+	CHECK(clocks_on(12000000) && gcc_reg[(se_clock_offset + 0x08) / 4] == (0x4000u | 1), "on the crystal");
+	__atomic_store_n(&pins_found, true, __ATOMIC_SEQ_CST);
+	fts_power_off();
+	CHECK(gcc_reg[(se_clock_offset + 0x08) / 4] == found, "put back as found: %#x", gcc_reg[(se_clock_offset + 0x08) / 4]);
+	CHECK(gcc_reg[vote_offset / 4] == 1u << 30, "the votes given back: %#x", gcc_reg[vote_offset / 4]);
+	CHECK(logged("clock votes 0x"), "the votes dropped said: %s", log_text);
+}
+
 static void
 configuration_not_taken(void)
 {
@@ -345,6 +362,7 @@ main(int argc, char **argv)
 		{ "lowest_preset_above", lowest_preset_above }, { "first_of_two_alike", first_of_two_alike }, { "preset_of_the_rate_asked", preset_of_the_rate_asked },
 		{ "no_preset_high_enough", no_preset_high_enough }, { "the_crystal_without_presets", the_crystal_without_presets },
 		{ "configuration_not_taken", configuration_not_taken }, { "votes_refused", votes_refused },
+		{ "the_crystal_put_back", the_crystal_put_back },
 		{ "clocks_stay_off", clocks_stay_off },
 	};
 

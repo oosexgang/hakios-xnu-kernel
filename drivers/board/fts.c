@@ -210,7 +210,8 @@ supply_off(const char *name, uint32_t *asked)
 
 static uint32_t se_source_hz, se_clock_select;
 static struct hakios_cc gcc_cc = { .name = "gcc" };
-static struct hakios_cc_journal clock_votes;    /* the votes bring-up found off and set: the only ones powering off drops */
+static struct hakios_cc_journal gcc_journal;    /* the votes bring-up found off and set (the only ones powering off drops),
+                                                 * and the engine's RCG it set */
 
 /* clk-branch.c skips the halt bit for an AHB branch in hardware gated mode:
  * it may report OFF while idle, even after our GCC vote was accepted.
@@ -233,7 +234,7 @@ clocks_on(uint32_t target_hz)
 
 	/* (the wrapper's votes may be another engine's of the same wrapper already: those are left when this driver is done) */
 	gcc_cc.base = gcc;
-	(void)hakios_cc_votes_on(&clock_votes, &gcc_cc, WIRED->vote_register, wrapper_votes, "qup wrapper");
+	(void)hakios_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, wrapper_votes, "qup wrapper");
 	if (rd(GCC_SE_DFSR) & 1) {
 		/* Pick a source no lower than the requested SPI frequency. */
 		for (uint32_t level = 0; level < 8; level++) {
@@ -250,15 +251,15 @@ clocks_on(uint32_t target_hz)
 			return false;
 		}
 	} else {
-		/* the crystal, undivided: nothing else has to be running (not journaled: left so at the end) */
-		if (!hakios_cc_rcg_set(NULL, &gcc_cc, WIRED->se_clock + 0x04, &xo, 8, "se")) {
+		/* the crystal, undivided: nothing else has to be running */
+		if (!hakios_cc_rcg_set(&gcc_journal, &gcc_cc, WIRED->se_clock + 0x04, &xo, 8, "se")) {
 			printf("fts: the serial engine's clock does not take its configuration (%#x)\n", rd(GCC_SE_CMD));
 			return false;
 		}
 		se_source_hz = XO_HZ;
 		se_clock_select = 0;
 	}
-	(void)hakios_cc_votes_on(&clock_votes, &gcc_cc, WIRED->vote_register, VOTE_SE, "se");
+	(void)hakios_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, VOTE_SE, "se");
 	const uint32_t votes = wrapper_votes | VOTE_SE;
 	if ((rd(GCC_VOTE) & votes) != votes) {
 		printf("fts: GCC clock votes not accepted (%#x)\n", rd(GCC_VOTE));
@@ -463,7 +464,11 @@ pins_record(void)
 static void
 fts_power_off(void)
 {
-    uint32_t dropped = clock_votes.count != 0 ? clock_votes.entry[0].bit : 0;    /* (one entry: votes in one register) */
+    uint32_t dropped = 0;
+
+    for (unsigned i = 0; i < gcc_journal.count; i++) {
+        dropped |= gcc_journal.entry[i].kind == CC_KIND_VOTE ? gcc_journal.entry[i].bit : 0;
+    }
 
     if (!__atomic_load_n(&pins_found, __ATOMIC_SEQ_CST)) {
         return;                         /* (nothing was touched, or it has been done already) */
@@ -471,7 +476,7 @@ fts_power_off(void)
     gpio_output(PIN_RESET, false, PULL_UP, 8);
     supply_off(WIRED->analog_supply, &analog_supply_at);
     supply_off(WIRED->io_supply, &io_supply_at);
-    (void)hakios_cc_undo(&clock_votes);
+    (void)hakios_cc_undo(&gcc_journal);
     for (unsigned i = 0; i < PINS; i++) {
         if (pin_number[i] != PIN_RESET) {
             wr(GPIO_IO(pin_number[i]), pin_found_io[i] & 2);    /* (the level first, as gpio_output()) */
