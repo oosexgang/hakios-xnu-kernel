@@ -687,7 +687,7 @@ main(int argc, char **argv)
 	    "not_an_event", "darwins", "not_darwins", "firmware", "firmware_elf", "firmware_refused", "firmware_missing", "firmware_rom",
 	    "firmware_junk", "firmware_no_reset",
 	    "fifo_narrow", "fifo_shallow", "fifo_four", "rx_shallow", "rx_four", "shortest_version", "short_complete", "other_first",
-	    "last_word_four", "no_mapping", "clocks_off", "look_clocks_off", "second_bus" };
+	    "last_word_four", "no_mapping", "clocks_off", "look_clocks_off", "second_bus", "clocks_twice" };
 	if (argc < 2) {
 		for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {
 			puts(scenarios[i]);
@@ -747,6 +747,13 @@ main(int argc, char **argv)
 			usleep(1000);           /* (time for a thread started after all to have done something) */
 		}
 		CHECK(!touches && !mappings && !log_text[0], "unsupported mode does nothing: %s", log_text);
+	} else if (!strcmp(scenario, "clocks_twice")) {
+		/* the clocks switched on twice before a cleanup: every vote the driver cast is dropped, the firmware's kept */
+		gcc = b->clocks.gcc;
+		CHECK(clocks_on() && clocks_on(), "on, twice: %s", log_text);
+		bt_cleanup();
+		CHECK(clocks[b->bluetooth.vote_register / 4] == ((1u << b->bluetooth.votes[0]) | (1u << 30)),
+		    "the votes as found: %#x", clocks[b->bluetooth.vote_register / 4]);
 	} else {
 		wrong_protocol = !strcmp(scenario, "wrong_protocol");
 		silent = !strcmp(scenario, "silent");
