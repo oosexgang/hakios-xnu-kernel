@@ -317,6 +317,7 @@ D:	Documentation/qemu.md
 QUALCOMM'S BUSES AND SERVICES
 F:	drivers/board/geni_se.h
 F:	drivers/board/geni_i2c.h
+F:	drivers/board/geni_uart.h
 F:	drivers/board/geni_spi.h
 F:	drivers/board/i2c_gpio.h
 F:	drivers/board/tlmm.h
@@ -336,6 +337,7 @@ F:	include/board/qmi.h
 F:	include/board/qrtr.h
 T:	workbench/geni_se_test.c
 T:	workbench/geni_i2c_test.c
+T:	workbench/geni_uart_test.c
 T:	workbench/geni_spi_test.c
 T:	workbench/i2c_gpio_test.c
 T:	workbench/tlmm_test.c
