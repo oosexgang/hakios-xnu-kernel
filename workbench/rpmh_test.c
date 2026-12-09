@@ -8,7 +8,11 @@
 #include "fakekernel.h"
 #include "rsc_model.h"
 
-static uint32_t rd(vm_offset_t address) { return rsc_model_rd(address); }
+#define RSC             0x18220000u
+#define TCS_OFFSET      0xd00u
+
+/* (the sequencer's RSC_DRV_ID: version 2) */
+static uint32_t rd(vm_offset_t address) { return address == RSC ? 0x00020000u : rsc_model_rd(address); }
 static void wr(vm_offset_t address, uint32_t value) { rsc_model_wr(address, value); }
 
 #define KERNEL 1
@@ -18,7 +22,12 @@ static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 #define SAME(a, b) ((a) != NULL && strcmp((a), (b)) == 0)
-#define TCS             0x18220d00u
+#define TCS             (RSC + TCS_OFFSET)
+
+static unsigned locks, unlocks;
+
+void hakios_rpmh_lock(void) { locks++; }
+void hakios_rpmh_unlock(void) { unlocks++; }
 
 static void
 sequencer(void)
@@ -128,12 +137,33 @@ trigger_left_set(void)
 	as_found();
 }
 
+/* sent under the lock, the lock let go also when RPMh does not answer; on the way out, not taken */
+static void
+shared(void)
+{
+	static const uint32_t address = 0x41100, data = 1;
+	const char *problem;
+
+	sequencer();
+	fake_delay_divisor = 1000;
+	CHECK(hakios_rpmh_send_shared(RSC, TCS_OFFSET, &address, &data, 1, false) == NULL && locks == 1 && unlocks == 1, "locked: %u %u",
+	    locks, unlocks);
+	rsc.deaf = true;
+	problem = hakios_rpmh_send_shared(RSC, TCS_OFFSET, &address, &data, 1, false);
+	CHECK(SAME(problem, RPMH_SAYS_NO_ANSWER) && locks == 2 && unlocks == 2, "no answer: let go all the same");
+	rsc.deaf = false;
+	CHECK(hakios_rpmh_send_shared(RSC, TCS_OFFSET, &address, &data, 1, true) == NULL && locks == 2 && unlocks == 2 && rsc.triggers == 3,
+	    "leaving: sent, the lock not taken");
+	as_found();
+}
+
 int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "three_writes", three_writes }, { "one_after_another", one_after_another }, { "not_a_request", not_a_request },
 		{ "no_answer", no_answer }, { "in_use", in_use }, { "trigger_left_set", trigger_left_set },
+		{ "shared", shared },
 	};
 
 	if (argc < 2) {
