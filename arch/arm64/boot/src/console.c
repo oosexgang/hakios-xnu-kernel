@@ -103,3 +103,23 @@ clean_dcache(uint64_t start, uint64_t end)
 	}
 	__asm__ volatile ("dsb sy" ::: "memory");
 }
+
+/*
+ * The same over memory the firmware may not have mapped all of: a page by page, each page asked of the MMU first (AT S1E1R,
+ * PAR_EL1's bit 0 set: no translation) and left alone if it has none. A cache maintenance instruction on an address with no
+ * translation is a data abort on a real core; EDK2 leaves a guard page under its stacks unmapped (PcdCpuStackGuard), and the
+ * loader's clean of the whole memory map before the kernel stopped there under a hypervisor (QEMU with HVF), where under
+ * QEMU's emulation the instruction had passed.
+ */
+static void
+clean_mapped_dcache(uint64_t start, uint64_t end)
+{
+	for (uint64_t page = start & ~0xfffULL; page < end; page += 0x1000) {
+		uint64_t par;
+
+		__asm__ volatile ("at s1e1r, %1\n\tisb\n\tmrs %0, par_el1" : "=r" (par) : "r" (page) : "memory");
+		if ((par & 1) == 0) {
+			clean_dcache(page < start ? start : page, page + 0x1000 < end ? page + 0x1000 : end);
+		}
+	}
+}
