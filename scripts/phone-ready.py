@@ -98,7 +98,7 @@ def current(report, what, path, sources, how):
 
 def board_named(name):
     """(name, its board) of the phone: NAME, or the only package here with a uefi { } node."""
-    phones = {n: b for n, b in boards.load()[1].items() if 'uefi' in b}
+    phones = {n: b for n, b in boards.usable(name, 'phone-ready.py')[1].items() if 'uefi' in b}
     if name is None:
         if len(phones) != 1:
             raise SystemExit('phone-ready.py: which phone? BENCH_BOARD=NAME or --board NAME (here: ' +

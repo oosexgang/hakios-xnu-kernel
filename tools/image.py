@@ -162,7 +162,7 @@ def git_says(*arguments):
 
 def board_of(name):
     """(name, its board) of the package named, or of the only one here with a uefi { } node."""
-    found = boards.load()[1]
+    found = boards.usable(name, 'image.py')[1]
     phones = {n: b for n, b in found.items() if 'uefi' in b}
     if name is None:
         if len(phones) != 1:

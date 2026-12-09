@@ -58,7 +58,7 @@ def the_board():
     named = os.environ.get('HAKIOS_BOARD')
     if named:
         return named
-    found = [n for n, b in boards.load()[1].items() if 'uefi' in b]
+    found = [n for n, b in boards.usable(None, 'darwin-write')[1].items() if 'uefi' in b]
     if len(found) != 1:
         sys.exit('darwin-write: which phone? HAKIOS_BOARD=NAME')
     return found[0]
