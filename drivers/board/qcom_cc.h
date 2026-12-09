@@ -279,6 +279,37 @@ hakios_cc_vote_on(struct hakios_cc_journal *j, const struct hakios_cc *cc, uint3
 	return true;
 }
 
+/*
+ * Several votes in one register cast in one write, as the drivers of the serial engines cast them (the register
+ * written with them added even when all are cast already), and not waited for: the driver waits for the branches
+ * it needs. The bits that were not cast are journaled as one entry -- one with the entry before it, when that is
+ * a vote in the same register: votes cast in steps go back in one write.
+ */
+static inline bool __attribute__((unused))
+hakios_cc_votes_on(struct hakios_cc_journal *j, const struct hakios_cc *cc, uint32_t vote, uint32_t mask, const char *name)
+{
+	uint32_t was;
+
+	if (!hakios_cc_mapped(cc, name)) {
+		return false;
+	}
+	was = rd(cc->base + vote);
+	if (mask & ~was) {
+		struct hakios_cc_entry *last = j != NULL && j->count > 0 ? &j->entry[j->count - 1] : NULL;
+
+		if (last != NULL && last->kind == CC_KIND_VOTE && last->cc == cc && last->offset == vote) {
+			last->bit |= mask & ~was;
+		} else {
+			struct hakios_cc_entry *e = hakios_cc_note(j, cc, name, CC_KIND_VOTE, vote, was);
+
+			if (e != NULL) {
+				e->bit = mask & ~was;
+			}
+		}
+	}
+	return hakios_cc_write(cc, vote, was | mask, mask, name);
+}
+
 /* An RCG's configuration: which of its parents, the divider in halves (2: divide by 1; 0: bypass), and
  * M/N (n 0: none) */
 struct hakios_cc_rcg {

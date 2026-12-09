@@ -85,6 +85,36 @@ votes(void)
 	CHECK(!hakios_cc_vote_on(&journal, &gcc, 0x52000, 32, 0, "no bit"), "bit 32 refused");
 }
 
+/*
+ * several votes cast in one write, the register written even when all were cast; those not cast before journaled
+ * once, and together with the votes cast just before in the same register: withdrawn in one write
+ */
+static void
+votes_in_one_write(void)
+{
+	struct hakios_cc_rcg c = { .source = 0, .halves = 2 };
+
+	fresh();
+	cc_model_add(0x52000, CCM_VOTE, 1u << 3 | 1u << 20);
+	cc_model_add(0x52004, CCM_VOTE, 0);
+	cc_model_add(0x2000, CCM_RCG, 0);
+	CHECK(hakios_cc_votes_on(&journal, &gcc, 0x52000, 0xf << 18, "qup wrapper"), "cast");
+	CHECK(cc_model_value(0x52000) == (1u << 3 | 0xfu << 18), "added to the others': %#x", cc_model_value(0x52000));
+	CHECK(cc_model.reg[0].writes == 1 && journal.count == 1 && journal.entry[0].bit == 0xbu << 18, "one write, one entry for "
+	    "three: %u, %u, %#x", cc_model.reg[0].writes, journal.count, journal.entry[0].bit);
+	CHECK(hakios_cc_rcg_set(NULL, &gcc, 0x2000, &c, 8, "se") && hakios_cc_votes_on(&journal, &gcc, 0x52000, 1u << 27, "se"), "the "
+	    "engine's, after an RCG not journaled");
+	CHECK(journal.count == 1 && journal.entry[0].bit == (0xbu << 18 | 1u << 27), "in the same entry: %u, %#x", journal.count,
+	    journal.entry[0].bit);
+	CHECK(hakios_cc_votes_on(&journal, &gcc, 0x52000, 1u << 27, "again") && cc_model.reg[0].writes == 3 && journal.count == 1,
+	    "cast again: written, nothing journaled");
+	CHECK(hakios_cc_votes_on(&journal, &gcc, 0x52004, 1u, "other") && journal.count == 2, "another register: its own entry");
+	hakios_cc_undo(&journal);
+	CHECK(cc_model_value(0x52000) == (1u << 3 | 1u << 20) && cc_model.reg[0].writes == 4, "withdrawn in one write, the others' "
+	    "kept: %#x, %u writes", cc_model_value(0x52000), cc_model.reg[0].writes);
+	CHECK(cc_model_value(0x52004) == 0, "and the other register's");
+}
+
 /* an RCG set with a divider, then with M/N, read back as the same rate; updated each time; put back */
 static void
 rcgs(void)
@@ -303,7 +333,8 @@ int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
-		{ "branches", branches }, { "a_dead_branch", a_dead_branch }, { "votes", votes }, { "rcgs", rcgs },
+		{ "branches", branches }, { "a_dead_branch", a_dead_branch }, { "votes", votes },
+		{ "votes_in_one_write", votes_in_one_write }, { "rcgs", rcgs },
 		{ "a_stuck_rcg", a_stuck_rcg }, { "power_domains", power_domains }, { "undo_order", undo_order },
 		{ "undo_only_what_changed", undo_only_what_changed }, { "a_drivers_own_write", a_drivers_own_write },
 		{ "a_full_journal", a_full_journal },
