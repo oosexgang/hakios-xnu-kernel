@@ -120,4 +120,29 @@ hakios_rpmh_send_rsc(vm_offset_t rsc, uint32_t tcs_offset, const uint32_t *addre
 	           address, data, count);
 }
 
+/* the lock around the first slot set (bsd/dev/input.c) */
+void hakios_rpmh_lock(void);
+void hakios_rpmh_unlock(void);
+
+/*
+ * hakios_rpmh_send_rsc() under hakios_rpmh_lock(), as every driver that asks RPMh for something had it
+ * written out: the lock is not taken when `leaving' (on the way back to the loader the other cores are
+ * stopped, and whoever held it may never let it go). NULL, or what went wrong.
+ */
+static inline const char * __attribute__((unused))
+hakios_rpmh_send_shared(vm_offset_t rsc, uint32_t tcs_offset, const uint32_t *address, const uint32_t *data, unsigned count,
+    bool leaving)
+{
+	const char *problem;
+
+	if (!leaving) {
+		hakios_rpmh_lock();
+	}
+	problem = hakios_rpmh_send_rsc(rsc, tcs_offset, address, data, count);
+	if (!leaving) {
+		hakios_rpmh_unlock();
+	}
+	return problem;
+}
+
 #endif /* HAKIOS_RPMH_H */
