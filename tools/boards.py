@@ -4,6 +4,9 @@
   tools/boards.py list                 the boards, one a line
   tools/boards.py show BOARD           one board with its SoC's values filled in
   tools/boards.py status BOARD         what the board has on, what it could turn on, what the rest waits for
+  tools/boards.py doctor BOARD         a package being started, by the steps of Documentation/porting.md: what is
+                                       there, what is left to fill in, what comes next; non-zero while
+                                       tools/boards.py check refuses it
   tools/boards.py check                validate every file; non-zero exit and the reasons if one is wrong
   tools/boards.py gen [--out DIR]      write the tables the code is built with, for the boards that are there:
                                        the kernel's (board_table.h), the loader's (platforms.h) and
@@ -1712,6 +1715,12 @@ def compare_text(name, board, soc, tree_soc, tree_board, tree_name):
                 if counts['unsaid'] else ''))
     return as_written('\n'.join(out)) + '\n', counts['differ']
 
+# what the firmware/NAME/uefi/ of step 2 holds: the port's build, which mkboot.py, ./bench and tools/image.py pack
+UEFI_FILES = ('SILICIUM_UEFI.fd', 'BootShim.bin', 'device-tree.dtb')
+# a line of arch/arm64/boot/dts/_template/README.md that a README somebody has written no longer has (tools/device.py's too)
+README_FORM = 'One sentence: how far it boots'
+TO_FILL_IN = re.compile(r'^\s*//\s*([\w-]+) = .*?//\s*TO FILL IN( for [\w ]+\{ \})?:?\s*(.*)$')
+
 
 def misplaced(name):
     """What lies where NAME's package was looked for when it is no package there, in words; '' when nothing does."""
@@ -1739,6 +1748,138 @@ def one_board(name):
     return socs, found, mine
 
 
+def left_to_fill_in(path):
+    """The values a file still has to be given: [(line, key, what the template says of it, the section's name
+    when the value is asked for by that section only)], from the TO FILL IN that tools/boards.py new left. Those of a
+    section that is commented out as a whole wait for the feature that needs it, and are not counted."""
+    found, waiting = [], 0
+    for number, line in enumerate(path.read_text().splitlines() if path.exists() else [], 1):
+        text = line.strip()
+        if re.fullmatch(r'//\s*[\w-]+ \{', text):
+            waiting += 1
+        elif waiting and re.fullmatch(r'//\s*\};', text):
+            waiting -= 1
+        elif not waiting:
+            said = TO_FILL_IN.match(line)
+            if said:
+                found.append((number, said[1], said[3].strip(), (said[2] or '').replace(' for ', '').strip()))
+    return found
+
+
+def listable(feature, board, soc):
+    """Whether tools/boards.py status would say the feature can be listed: what it needs is there, and it is no one
+    part's driver nor the emulator's."""
+    return feature not in board.get('features', []) and feature != 'virtio' and not feature_needs(feature, board, soc) and \
+        feature.split('-')[0] not in PART_DRIVERS and \
+        (feature != 'battery-uefi' or bool(board.get('loader', {}).get('uefi_charger')))
+
+
+def doctor_text(name, board, soc, mine, directory):
+    """A package as a porter going through Documentation/porting.md wants it: step by step, what is there and what is
+    left. Returns (the text, how many things are left before the first boot)."""
+    out, left = [], [0]
+
+    def step(title):
+        out.extend(['', title])
+
+    def ok(text):
+        out.append(f'  ok     {text}')
+
+    def todo(text, before_boot=True):
+        out.append(f'  to do  {text}')
+        left[0] += before_boot
+
+    def note(text):
+        out.append(f'  -      {text}')
+
+    rel = shown(directory)
+    out.append(f'{name}: ' + (f'{board["description"]} ({board["soc"]}), ' if board else '') + f'{rel}/')
+    step('Step 1. The board and SoC files')
+    for problem in mine:
+        todo(problem.replace(f'{rel}/', ''))
+    if not board:
+        out += ['', f'{name}: the board file is not read, so nothing more is said: tools/boards.py check, then this again', '']
+        return as_written('\n'.join(out)), left[0]
+    if not mine:
+        ok('board.dts and soc.dtsi pass tools/boards.py check')
+    for file in ('soc.dtsi', 'board.dts'):
+        for number, key, what, only_for in left_to_fill_in(directory / file):
+            if only_for:
+                continue                                    # (asked for by a later step, which says so)
+            todo(f'{file}, line {number}: {key} is left to fill in' + (f' ({what})' if what else ''), before_boot=False)
+    if board.get('description') == name:
+        todo(f'description = "{name}": the package\'s name; "Maker Model" is what logs, lists and the README show',
+             before_boot=False)
+    readme = directory / 'README.md'
+    if not readme.exists():
+        todo('no README.md: arch/arm64/boot/dts/_template/README.md is its form (what works, and how that was seen)',
+             before_boot=False)
+    elif README_FORM in readme.read_text():
+        note('README.md is the template\'s form still: say in it what works once something does')
+
+    step('Step 2. The UEFI')
+    uefi = board.get('uefi')
+    if uefi:
+        ok(f'uefi {{ }}: fd-base {uefi["fd_base"]:#x}, fd-size {uefi["fd_size"]:#x}')
+    else:
+        todo('no uefi { } section: fd-base and fd-size of the phone\'s Mu-Silicium port (./bench, mkboot.py and '
+             'tools/image.py pack the boot image with them)')
+    built = ROOT / 'firmware' / name / 'uefi'
+    missing = [file for file in UEFI_FILES if not (built / file).exists()]
+    if missing:
+        todo(f'{shown(built)}/ has not {", ".join(missing)}: the port\'s build (firmware/README.md says where '
+             'Mu-Silicium leaves each)')
+    else:
+        ok(f'{shown(built)}/ has the port\'s build')
+
+    step('Step 3. The loader')
+    loader, platform = board.get('loader'), soc.get('platform')
+    if loader and 'fb_base' in loader:
+        ok(f'loader {{ }}: fb-base {loader["fb_base"]:#x}; the loader knows the phone by it and passes darwin-board = "{name}"')
+    elif loader is not None:
+        todo('loader { } has no fb-base: the loader tells phones apart by it (only the emulator goes without)')
+    else:
+        todo('no loader { } section: fb-base is the address the loader prints at its start, "display W x H at ADDRESS" '
+             f'(BENCH_BOARD={name} ./bench log)')
+    if platform is None:
+        todo('no platform { } in soc.dtsi: the interrupt controller, the cores and PSCI (tools/boards.py new --dts reads '
+             'them from the device tree; arch/arm64/boot/dts/_template/soc.dtsi has each key)')
+    elif 'io_base' not in platform or 'io_size' not in platform:
+        todo('io-base and io-size in platform { } of soc.dtsi: one window over the SoC\'s peripherals, not starting at 0; '
+             'no device tree has it (the 7-series ports use 0x00400000 and 0x3fc00000)')
+    else:
+        ok(f'platform {{ }}: {platform.get("cores", "?")} cores, io-base {platform["io_base"]:#x}')
+
+    step('Step 4. The first boot')
+    listed = board.get('features', [])
+    if not listed:
+        ok('no feature listed: the first boot touches nothing of the phone (BENCH_DEFCONFIG=phone_first ./bench run)')
+    else:
+        ok(f'{len(listed)} feature{"s" if len(listed) != 1 else ""} listed: {", ".join(listed)}')
+    if isinstance(platform, dict) and isinstance(platform.get('cores'), int) and platform['cores'] > 1:
+        note(f'start with one core (cpus=1), then all {platform["cores"]}; a hang at the second is psci or core-shift '
+             'in soc.dtsi')
+    boot = board.get('boot')
+    if boot:
+        ok(f'boot {{ }}: ./bench starts nothing on a phone whose fastboot is not "{boot["fastboot_product"]}"')
+    else:
+        note('no boot { } section, which is optional: fastboot-product in it makes ./bench refuse another phone, '
+             'cpus and bootargs are a plain run\'s')
+
+    step('Step 5. One piece at a time')
+    ready = [feature for _, feature in feature_bits() if listable(feature, board, soc)]
+    if ready:
+        note('can be listed next: ' + ', '.join(f'{feature} ({FEATURE_BOOTARGS[feature]})' if feature in FEATURE_BOOTARGS
+                                                 else feature for feature in ready))
+    else:
+        note('nothing more can be listed with what the files have now')
+    note(f'tools/boards.py status {name} has every feature and what each still needs')
+    out.append('')
+    out.append(f'{name}: ' + (f'{left[0]} thing{"s" if left[0] != 1 else ""} to do before the first boot'
+                              if left[0] else 'nothing left to do before the first boot') +
+               ' (Documentation/porting.md)')
+    return as_written('\n'.join(out)) + '\n', left[0]
+
 
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1750,6 +1891,8 @@ def main(arguments=None):
     commands.add_parser('list', help='the boards, one a line')
     commands.add_parser('show', help='one board with its SoC\'s values').add_argument('board', metavar='BOARD')
     commands.add_parser('status', help='what a board has on, and what it can turn on next').add_argument('board', metavar='BOARD')
+    commands.add_parser('doctor', help='a new package, step by step: what is there and what is left').add_argument(
+        'board', metavar='BOARD')
     commands.add_parser('check', help='validate every board and SoC file')
     commands.add_parser('features', help='Documentation/features.md: what each feature needs written down')
     commands.add_parser('gen', help='write the tables the code is built with').add_argument(
@@ -1803,6 +1946,12 @@ def main(arguments=None):
         if not problems:
             print(f'{len(boards)} boards, {len({board["soc"] for board in boards.values()})} SoCs: ok')
         return 1 if problems else 0
+    if options.command == 'doctor':
+        socs, boards, mine = one_board(options.board)
+        found = next(path.parent for path in board_files() if path.parent.name == options.board)
+        text, left = doctor_text(options.board, boards.get(options.board), socs.get(options.board, {}), mine, found)
+        print(text, end='')
+        return 1 if mine else 0
     if options.command in ('compare', 'show'):
         # (one phone's, as status: and a package that is not right yet is compared and shown all the same, its problems
         # said first, for comparing is how a porter finds what is wrong)
