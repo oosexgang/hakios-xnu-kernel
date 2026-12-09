@@ -30,6 +30,12 @@ static unsigned accesses;
 static uint32_t camcc_memory[0x10000 / 4];
 static unsigned camcc_writes;
 static long camcc_deaf = -1;
+/*
+ * (and, for the scenarios of the MCLK, a camcc that answers: the MCLK RCG's update taken at once, what it takes
+ * kept -- its configuration, M, N and D as they are at the update --, the branch running while enabled, PLL2 locked)
+ */
+static long mclk_cmd_at = -1, mclk_cbcr_at = -1, pll2_mode_at = -1;
+static uint32_t mclk_taken[4];
 
 static bool
 in_camcc(vm_offset_t address)
@@ -90,7 +96,13 @@ hakios_test_rd(vm_offset_t address)
 {
 	accesses++;
 	if (in_camcc(address)) {
-		return camcc_memory[(address - CAMCC_AT) / 4];
+		long at = (long)(address - CAMCC_AT);
+		uint32_t v = camcc_memory[at / 4];
+
+		if (at == mclk_cbcr_at) {
+			return v & 1 ? v & ~(1u << 31) : v | 1u << 31;
+		}
+		return at == pll2_mode_at ? v | 1u << 31 | 1u << 29 : v;
 	}
 	if (in_rsc(address)) {
 		return rsc_rd((uint32_t)(address - RSC_AT));
@@ -108,6 +120,12 @@ hakios_test_wr(vm_offset_t address, uint32_t value)
 	}
 	if (in_camcc(address)) {
 		camcc_writes++;
+		if ((long)(address - CAMCC_AT) == mclk_cmd_at && (value & 1)) {
+			for (unsigned r = 0; r < 4; r++) {
+				mclk_taken[r] = camcc_memory[(address - CAMCC_AT) / 4 + 1 + r];
+			}
+			value &= ~1u;
+		}
 		if ((long)(address - CAMCC_AT) != camcc_deaf) {
 			camcc_memory[(address - CAMCC_AT) / 4] = value;
 		}
@@ -515,6 +533,36 @@ titan_top_power_domain(void)
 	    "on but asked to collapse: the collapse taken away (%#x)", camcc_memory[TITAN_TOP_GDSCR / 4]);
 }
 
+/*
+ * MCLK at 24 MHz from PLL2, and off again: the RCG as found -- a configuration with an M/N counter of its own, as
+ * Android leaves it -- with its M, N and D, all four taken by the update that puts it back. M, N and D went back
+ * after that update, and the RCG ran on with PLL2's M/N under the configuration it was found with.
+ */
+static void
+mclk_put_back(void)
+{
+	static const uint32_t found[4] = { 0x2613u, 0xab01u, 0xffb5u, 0xffb4u };   /* cfg (dual edge, source 6, /10), m, n, d */
+
+	CHECK(sensors_from_board(), "the board's sensors");
+	select_sensor(1);
+	camcc = CAMCC_AT;
+	mclk_cmd_at = MCLK_CMD_RCGR;
+	mclk_cbcr_at = MCLK_CBCR;
+	pll2_mode_at = PLL2_BASE + PLL2_MODE;
+	for (unsigned r = 0; r < 4; r++) {
+		camcc_memory[MCLK_CFG_RCGR / 4 + r] = found[r];
+	}
+	CHECK(mclk_on(24000) && !broken, "on at 24 MHz: %s", log_text);
+	CHECK(mclk_taken[0] != found[0] && (mclk_taken[1] & 0xff) == 1, "PLL2's configuration taken: cfg %#x m %#x", mclk_taken[0],
+	    mclk_taken[1]);
+	mclk_off();
+	for (unsigned r = 0; r < 4; r++) {
+		CHECK(camcc_memory[MCLK_CFG_RCGR / 4 + r] == found[r], "register %u as found: %#x", r, camcc_memory[MCLK_CFG_RCGR / 4 + r]);
+		CHECK(mclk_taken[r] == found[r], "register %u taken by the last update as found: %#x, not %#x", r, mclk_taken[r], found[r]);
+	}
+	mclk_cmd_at = mclk_cbcr_at = pll2_mode_at = -1;
+}
+
 /* a sensor's table (RWCTAB02): its head, `modes' modes, two power sequences of `power' entries, and `tables' */
 static uint8_t table[4096];
 
@@ -816,6 +864,7 @@ main(int argc, char **argv)
 		{ "pgpio_dropped", pgpio_dropped }, { "pgpio_given_up", pgpio_given_up }, { "unknown_chip", unknown_chip }, { "no_such_clock", no_such_clock }, { "no_sensor", no_sensor },
 		{ "clock_plan", clock_plan }, { "pm8008_whitelist", pm8008_whitelist },
 		{ "camcc_whitelist", camcc_whitelist }, { "titan_top_power_domain", titan_top_power_domain },
+		{ "mclk_put_back", mclk_put_back },
 		{ "camera_table", camera_table }, { "ldo_past_seventh", ldo_past_seventh }, { "csiphy_past_fourth", csiphy_past_fourth },
 		{ "vaf_given_back", vaf_given_back }, { "rails_given_back", rails_given_back }, { "mode_past_limits", mode_past_limits },
 		{ "read_place_kept", read_place_kept },
