@@ -63,3 +63,4 @@ Next to the code:
 | [glossary.zh.md](glossary.zh.md) | 术语表：本项目、Qualcomm 平台和 Apple 的词，以及本译文所用的中文说法（[glossary.md](glossary.md)）。 |
 | [qemu.zh.md](qemu.zh.md) | 在 QEMU 中运行内核：没有手机时启动、试用和测量内核（qemu-kernel.sh、qemu-bench.sh、make qemu）（[qemu.md](qemu.md)）。 |
 | [porting-checklist.zh.md](porting-checklist.zh.md) | 移植检查清单：从设备树到第一次启动，每一步的命令和“完成”的样子（[porting-checklist.md](porting-checklist.md)）。 |
+| [firmware/README.zh.md](../firmware/README.zh.md) | 每台手机自己的、永不发布的文件放在哪里：UEFI 的构建、Wi-Fi 地址、身份信息，以及谁读取它们（[firmware/README.md](../firmware/README.md)）。 |
