@@ -5,7 +5,7 @@
  * one before it), not one machine against another: under QEMU without hardware help each is many times
  * what a phone takes.
  *
- *   bench [WHAT] [COUNT]       WHAT: syscall, time, pipe, switch, fork, fault, mach; all of them without it
+ *   bench [WHAT] [COUNT]       WHAT: syscall, time, pipe, switch, fork, fault, zero, mach; all of them without it
  *
  * Its last line puts every number on one line, "bench: syscall=N time=N ...", for a script to compare
  * (tools/qemu-bench.sh).
@@ -163,6 +163,39 @@ bench_fault(unsigned count)
 	return took * 1000 / (int64_t)(rounds * pages);
 }
 
+/* a page zeroed in user space, by the instruction the kernel zeroes a fresh page with (dc zva), over the same 4 MB a
+ * round of fault touches: what of fault's time is the zeroing alone, and how fast this machine zeroes (per page) */
+static int64_t
+bench_zero(unsigned count)
+{
+	const unsigned pages = 256;
+	unsigned rounds = count / pages == 0 ? 1 : count / pages;
+	long at = syscall6(SYS_mmap, 0, (long)pages * PAGE, PROT_RW, MAP_PRIVATE | MAP_ANON, -1, 0);
+	uint64_t dczid;
+	int64_t start;
+
+	if (at < 0 && at > -4096) {
+		return -1;
+	}
+	__asm__ volatile ("mrs %0, dczid_el0" : "=r" (dczid));
+	if (dczid & 16) {               /* DZP: dc zva is not allowed here */
+		syscall6(SYS_munmap, at, (long)pages * PAGE, 0, 0, 0, 0);
+		return -1;
+	}
+	for (unsigned p = 0; p < pages; p++) {
+		((volatile char *)at)[(long)p * PAGE] = 1;   /* faulted in before the clock starts */
+	}
+	start = now_us();
+	for (unsigned r = 0; r < rounds; r++) {
+		for (long a = at; a < at + (long)pages * PAGE; a += 4L << (dczid & 15)) {
+			__asm__ volatile ("dc zva, %0" : : "r" (a) : "memory");
+		}
+	}
+	start = per_time(start, rounds * pages);
+	syscall6(SYS_munmap, at, (long)pages * PAGE, 0, 0, 0, 0);
+	return start;
+}
+
 #define TRAP_task_self          (-28)
 #define TRAP_port_allocate      (-16)
 #define TRAP_port_mod_refs      (-19)
@@ -221,6 +254,7 @@ static const struct {
 	{ "switch", "a byte between two processes: one switch", bench_switch, 20000 },
 	{ "mach", "a Mach message to its own port and back", bench_mach, 50000 },
 	{ "fault", "a fresh page touched: fault, zeroed page, mapping", bench_fault, 16384 },
+	{ "zero", "a page zeroed in user space (dc zva), no fault", bench_zero, 65536 },
 	{ "fork", "fork, exit, wait", bench_fork, 300 },
 };
 
@@ -258,7 +292,7 @@ command_bench(int argc, char **argv)
 		at = ns < 0 ? append(line, at, sizeof(line), "failed") : append_number(line, at, sizeof(line), (uint64_t)ns);
 	}
 	if (ran == 0) {
-		say("bench [syscall|time|pipe|switch|mach|fault|fork] [COUNT]\n");
+		say("bench [syscall|time|pipe|switch|mach|fault|zero|fork] [COUNT]\n");
 		return;
 	}
 	append(line, at, sizeof(line), "\n");
