@@ -86,6 +86,14 @@
 struct hakios_cc {
 	const char *            name;           /* in what is said: "gcc", "camcc" */
 	vm_offset_t             base;           /* 0: not mapped, nothing is touched */
+	/*
+	 * The driver's own write, when it has one: its list of the registers it may write, and what it reads
+	 * back. `check' is what this write sets (a branch's enable, an RCG's fields, a domain's collapse bit; 0:
+	 * nothing to read back). False: not written, or not kept, and said by the driver; the sequence stops
+	 * there. NULL: wr(). The undo writes without it, and only where it has written.
+	 */
+	bool                    (*put)(const struct hakios_cc *cc, uint32_t offset, uint32_t value, uint32_t check,
+	    const char *name);
 };
 
 #ifndef HAKIOS_CC_JOURNAL_SIZE
@@ -124,6 +132,17 @@ hakios_cc_mapped(const struct hakios_cc *cc, const char *name)
 		hakios_say("cc: %s: its clock controller is not mapped; nothing done\n", name);
 		return false;
 	}
+	return true;
+}
+
+/* one write of a sequence: through the driver's own write when it has one */
+static inline bool
+hakios_cc_write(const struct hakios_cc *cc, uint32_t offset, uint32_t value, uint32_t check, const char *name)
+{
+	if (cc->put != NULL) {
+		return cc->put(cc, offset, value, check, name);
+	}
+	wr(cc->base + offset, value);
 	return true;
 }
 
@@ -184,7 +203,9 @@ hakios_cc_branch_on_checked(struct hakios_cc_journal *j, const struct hakios_cc 
 		return true;
 	}
 	hakios_cc_note(j, cc, name, CC_KIND_BRANCH, cbcr, was);
-	wr(cc->base + cbcr, was | CC_CBCR_ENABLE);
+	if (!hakios_cc_write(cc, cbcr, was | CC_CBCR_ENABLE, CC_CBCR_ENABLE, name)) {
+		return false;
+	}
 	if (check && !hakios_cc_wait(cc, cbcr, CC_CBCR_OFF, 0, CC_BRANCH_US)) {
 		hakios_say("cc: %s %s (%#x) does not come on: %#x\n", cc->name, name, cbcr, rd(cc->base + cbcr));
 		return false;
@@ -206,7 +227,9 @@ hakios_cc_branch_off(const struct hakios_cc *cc, uint32_t cbcr, const char *name
 	if (!hakios_cc_mapped(cc, name)) {
 		return false;
 	}
-	wr(cc->base + cbcr, rd(cc->base + cbcr) & ~CC_CBCR_ENABLE);
+	if (!hakios_cc_write(cc, cbcr, rd(cc->base + cbcr) & ~CC_CBCR_ENABLE, 0, name)) {
+		return false;
+	}
 	if (!hakios_cc_wait(cc, cbcr, CC_CBCR_OFF, CC_CBCR_OFF, CC_BRANCH_US)) {
 		hakios_say("cc: %s %s (%#x) still runs (another voter): %#x\n", cc->name, name, cbcr, rd(cc->base + cbcr));
 		return false;
@@ -245,7 +268,9 @@ hakios_cc_vote_on(struct hakios_cc_journal *j, const struct hakios_cc *cc, uint3
 		if (e != NULL) {
 			e->bit = 1u << bit;
 		}
-		wr(cc->base + vote, was | 1u << bit);
+		if (!hakios_cc_write(cc, vote, was | 1u << bit, 1u << bit, name)) {
+			return false;
+		}
 	}
 	if (cbcr != 0 && !hakios_cc_wait(cc, cbcr, CC_CBCR_OFF, 0, CC_BRANCH_US)) {
 		hakios_say("cc: %s %s (vote %#x bit %u) does not come on: %#x\n", cc->name, name, vote, bit, rd(cc->base + cbcr));
@@ -339,15 +364,17 @@ hakios_cc_rcg_set(struct hakios_cc_journal *j, const struct hakios_cc *cc, uint3
 		e->mnd[2] = rd(cc->base + cmd + CC_RCG_D);
 		e->bit = mnd ? mask : 0;
 	}
-	if (mnd) {
-		wr(cc->base + cmd + CC_RCG_M, (rd(cc->base + cmd + CC_RCG_M) & ~mask) | (c->m & mask));
-		wr(cc->base + cmd + CC_RCG_N, (rd(cc->base + cmd + CC_RCG_N) & ~mask) | (~(c->n - c->m) & mask));
-		wr(cc->base + cmd + CC_RCG_D, (rd(cc->base + cmd + CC_RCG_D) & ~mask) | (~c->n & mask));
+	if (mnd && (!hakios_cc_write(cc, cmd + CC_RCG_M, (rd(cc->base + cmd + CC_RCG_M) & ~mask) | (c->m & mask), mask, name) ||
+	    !hakios_cc_write(cc, cmd + CC_RCG_N, (rd(cc->base + cmd + CC_RCG_N) & ~mask) | (~(c->n - c->m) & mask), mask, name) ||
+	    !hakios_cc_write(cc, cmd + CC_RCG_D, (rd(cc->base + cmd + CC_RCG_D) & ~mask) | (~c->n & mask), mask, name))) {
+		return false;
 	}
 	cfg = (was & ~CC_RCG_CFG_MASK) | hakios_cc_rcg_div_field(c->halves) | (uint32_t)c->source << CC_RCG_CFG_SRC_SHIFT |
 	    (mnd ? CC_RCG_CFG_MODE_DUAL : 0);
-	wr(cc->base + cmd + CC_RCG_CFG, cfg);
-	wr(cc->base + cmd, rd(cc->base + cmd) | CC_RCG_CMD_UPDATE);
+	if (!hakios_cc_write(cc, cmd + CC_RCG_CFG, cfg, CC_RCG_CFG_MASK, name) ||
+	    !hakios_cc_write(cc, cmd, rd(cc->base + cmd) | CC_RCG_CMD_UPDATE, 0, name)) {
+		return false;
+	}
 	if (!hakios_cc_wait(cc, cmd, CC_RCG_CMD_UPDATE, 0, CC_RCG_US)) {
 		hakios_say("cc: %s %s (%#x) does not take its configuration: cmd %#x cfg %#x\n", cc->name, name, cmd,
 		    rd(cc->base + cmd), rd(cc->base + cmd + CC_RCG_CFG));
@@ -394,7 +421,9 @@ hakios_cc_gdsc_on(struct hakios_cc_journal *j, const struct hakios_cc *cc, uint3
 		return false;
 	}
 	hakios_cc_note(j, cc, name, CC_KIND_GDSC, gdscr, was);
-	wr(cc->base + gdscr, was & ~CC_GDSC_SW_COLLAPSE);
+	if (!hakios_cc_write(cc, gdscr, was & ~CC_GDSC_SW_COLLAPSE, CC_GDSC_SW_COLLAPSE, name)) {
+		return false;
+	}
 	if (!hakios_cc_wait(cc, gdscr, CC_GDSC_PWR_ON, CC_GDSC_PWR_ON, CC_GDSC_US)) {
 		hakios_say("cc: %s %s (%#x) does not come on: %#x\n", cc->name, name, gdscr, rd(cc->base + gdscr));
 		return false;
@@ -411,7 +440,9 @@ hakios_cc_gdsc_off(const struct hakios_cc *cc, uint32_t gdscr, const char *name)
 	if (!hakios_cc_mapped(cc, name)) {
 		return false;
 	}
-	wr(cc->base + gdscr, rd(cc->base + gdscr) | CC_GDSC_SW_COLLAPSE);
+	if (!hakios_cc_write(cc, gdscr, rd(cc->base + gdscr) | CC_GDSC_SW_COLLAPSE, 0, name)) {
+		return false;
+	}
 	if (!hakios_cc_wait(cc, gdscr, CC_GDSC_PWR_ON, 0, CC_GDSC_US)) {
 		hakios_say("cc: %s %s (%#x) does not go off: %#x\n", cc->name, name, gdscr, rd(cc->base + gdscr));
 		return false;
@@ -429,21 +460,22 @@ hakios_cc_bcr_pulse(const struct hakios_cc *cc, uint32_t bcr, uint32_t us, const
 		return false;
 	}
 	was = rd(cc->base + bcr);
-	wr(cc->base + bcr, was | 1u);
+	if (!hakios_cc_write(cc, bcr, was | 1u, 0, name)) {
+		return false;
+	}
 	spin_us(us == 0 ? 1 : us);
-	wr(cc->base + bcr, was & ~1u);
-	return true;
+	return hakios_cc_write(cc, bcr, was & ~1u, 0, name);
 }
 
-/* Any other register of a controller, journaled (a PLL's, a divider's) */
-static inline void __attribute__((unused))
+/* Any other register of a controller, journaled (a PLL's, a divider's); read back whole by the driver's own write */
+static inline bool __attribute__((unused))
 hakios_cc_put(struct hakios_cc_journal *j, const struct hakios_cc *cc, uint32_t offset, uint32_t value, const char *name)
 {
 	if (!hakios_cc_mapped(cc, name)) {
-		return;
+		return false;
 	}
 	hakios_cc_note(j, cc, name, CC_KIND_REG, offset, rd(cc->base + offset));
-	wr(cc->base + offset, value);
+	return hakios_cc_write(cc, offset, value, ~0u, name);
 }
 
 /*

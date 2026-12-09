@@ -209,6 +209,64 @@ undo_only_what_changed(void)
 	    cc_model.updates);
 }
 
+/* a driver's own write: what it was asked to write and to read back, in order; one it refuses */
+static struct { uint32_t offset, check; } puts_seen[16];
+static unsigned puts_count;
+static uint32_t put_refused = ~0u;
+
+static bool
+own_put(const struct hakios_cc *cc, uint32_t offset, uint32_t value, uint32_t check, const char *name __unused)
+{
+	if (puts_count < 16) {
+		puts_seen[puts_count].offset = offset;
+		puts_seen[puts_count++].check = check;
+	}
+	if (offset == put_refused) {
+		return false;
+	}
+	wr(cc->base + offset, value);
+	return true;
+}
+
+/*
+ * A controller with a write of the driver's own: every write of a sequence goes through it, with the bits it sets
+ * to be read back; one it refuses stops the sequence there; the undo does not use it
+ */
+static void
+a_drivers_own_write(void)
+{
+	static const struct hakios_cc own = { .name = "camcc", .base = CC_MODEL_BASE, .put = own_put };
+	struct hakios_cc_rcg mn = { .source = 3, .halves = 20, .m = 1, .n = 4 };
+	static const uint32_t order[][2] = { { 0x2008, 0xff }, { 0x200c, 0xff }, { 0x2010, 0xff }, { 0x2004, CC_RCG_CFG_MASK },
+		{ 0x2000, 0 }, { 0x2020, CC_CBCR_ENABLE }, { 0x100c, CC_GDSC_SW_COLLAPSE }, { 0x52000, 1u << 4 } };
+
+	fresh();
+	puts_count = 0;
+	put_refused = ~0u;
+	cc_model_add(0x2000, CCM_RCG, 0);
+	cc_model_add(0x2020, CCM_BRANCH, 0);
+	cc_model_add(0x100c, CCM_GDSC, 1);
+	cc_model_add(0x52000, CCM_VOTE, 0);
+	CHECK(hakios_cc_rcg_set(&journal, &own, 0x2000, &mn, 8, "mclk") && hakios_cc_branch_on(&journal, &own, 0x2020, "branch") &&
+	    hakios_cc_gdsc_on(&journal, &own, 0x100c, "gdsc") && hakios_cc_vote_on(&journal, &own, 0x52000, 4, 0, "vote"), "all on");
+	CHECK(puts_count == sizeof(order) / sizeof(order[0]), "a write each: %u", puts_count);
+	for (unsigned i = 0; i < puts_count && i < sizeof(order) / sizeof(order[0]); i++) {
+		CHECK(puts_seen[i].offset == order[i][0] && puts_seen[i].check == order[i][1], "write %u: %#x, checking %#x", i,
+		    puts_seen[i].offset, puts_seen[i].check);
+	}
+	hakios_cc_undo(&journal);
+	CHECK(puts_count == sizeof(order) / sizeof(order[0]), "the undo does not use it: %u", puts_count);
+	CHECK(cc_model_value(0x2004) == 0 && cc_model_value(0x2020) == 0 && cc_model_value(0x100c) == 1, "but undoes");
+
+	/* the configuration refused: no update asked for */
+	fresh();
+	put_refused = 0x2004;
+	cc_model_add(0x2000, CCM_RCG, 0);
+	CHECK(!hakios_cc_rcg_set(&journal, &own, 0x2000, &mn, 8, "mclk"), "refused");
+	CHECK(cc_model.reg[cc_model_find(0x2000)].writes == 0 && cc_model.updates == 0, "and the RCG not updated");
+	put_refused = ~0u;
+}
+
 /* a journal that fills says so once and still does the work */
 static void
 a_full_journal(void)
@@ -247,7 +305,8 @@ main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "branches", branches }, { "a_dead_branch", a_dead_branch }, { "votes", votes }, { "rcgs", rcgs },
 		{ "a_stuck_rcg", a_stuck_rcg }, { "power_domains", power_domains }, { "undo_order", undo_order },
-		{ "undo_only_what_changed", undo_only_what_changed }, { "a_full_journal", a_full_journal },
+		{ "undo_only_what_changed", undo_only_what_changed }, { "a_drivers_own_write", a_drivers_own_write },
+		{ "a_full_journal", a_full_journal },
 		{ "unmapped_and_reset", unmapped_and_reset },
 	};
 
