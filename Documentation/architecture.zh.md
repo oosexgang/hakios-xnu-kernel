@@ -108,7 +108,7 @@ device packages                     tools/boards.py gen        build/boards/boar
 - 启动时内核按 `/chosen/darwin-board` 找到自己那一行。驱动在启动前询问 `hakios_board_has(HAKIOS_HAS_…)`，并从
   `hakios_board()` 读取地址。不在表中的板子没有任何功能：在没有人描述过的机器上，不会碰任何手机的东西。
 
-细节和每一个键：[arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.md)、
+细节和每一个键：[arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.zh.md)、
 `arch/arm64/boot/dts/_template/board.dts` 和 `arch/arm64/boot/dts/_template/soc.dtsi`。
 
 ## 内核

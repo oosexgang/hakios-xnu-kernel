@@ -63,7 +63,7 @@
    的驱动，还有它在 `PART_DRIVERS` 中的前缀；它在 `arch/arm64/boot/dts/_template/board.dts` 顶部功能列表中的
    名称，以及它在 [drivers.md](drivers.md) 中的那一行；然后运行
    `tools/boards.py features > Documentation/features.md`。缺少其中任何一处，`make check` 都会失败。驱动需要的
-   地址如果还没有哪一节提供，就成为一个新键：[arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.md)
+   地址如果还没有哪一节提供，就成为一个新键：[arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.zh.md)
    的“Adding a kind of data”列出了需要改动的七个地方。
 3. **编译它**：针对组装好的目录树，一秒钟即可完成，不需要内核工具链：
 

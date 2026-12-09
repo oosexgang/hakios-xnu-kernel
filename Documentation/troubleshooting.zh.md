@@ -49,7 +49,7 @@ tools/boards.py doctor NAME      # 正在起步的设备包：按步骤说明第
 ## 设备包
 
 `tools/device.py` 把手机的设备包从 `devices` 分支，或从 `--from SOURCE`（一个目录、一个分支或一个提交）取进
-`arch/arm64/boot/dts/`。更多内容：[arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.md)。
+`arch/arm64/boot/dts/`。更多内容：[arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.zh.md)。
 
 | 看到的内容 | 含义 | 怎么办 |
 | --- | --- | --- |
