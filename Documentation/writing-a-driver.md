@@ -59,8 +59,12 @@ needs it.
    data; one of a single part is named after the part. `scripts/new-driver.py NAME` does this step and the
    mechanical half of step 4 -- the test copied, in `workbench/run.sh`'s list, the part in `MAINTAINERS` -- and
    prints the rest.
-2. **Data.** A part gets a feature: a `HAKIOS_HAS_…` bit in `board/board.h` and its name in
-   `tools/boards.py`. An address the driver needs that no section has yet becomes a key:
+2. **Data.** A part gets a feature: a `HAKIOS_HAS_…` bit in `board/board.h`; in `tools/boards.py` the boot argument
+   that starts it (`FEATURE_BOOTARGS`), the sections it needs (`FEATURE_NEEDS`, `FEATURE_NEEDS_OF_BOARD`) and, for
+   one part's driver, its prefix in `PART_DRIVERS`; its name in the list of features at the top of
+   `arch/arm64/boot/dts/_template/board.dts` and its row in [drivers.md](drivers.md); then
+   `tools/boards.py features > Documentation/features.md`. `make check` fails while one of them is missing. An
+   address the driver needs that no section has yet becomes a key:
    [arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.md), "Adding a kind of data", has the seven places.
 3. **Compile it** against an assembled tree, in a second, without the kernel toolchain:
 
@@ -79,8 +83,9 @@ needs it.
    change; `workbench/mutants.py TEST SOURCE` makes the simple changes itself and prints those nothing
    caught): a test that passes whatever the driver does tests nothing. On the host the tests run under
    the address and undefined-behaviour sanitizers: a read past a table, or an unaligned load, fails.
-5. **Add it to the build**: its line in `bsd/conf/files` of an assembled tree, and its start function
-   as one more line of the list in `bsd/dev/board/drivers.c`, after what it needs (the list is
+5. **Add it to the build**: its line in `bsd/conf/files` of an assembled tree; a `config` entry for it in
+   `drivers/board/Kconfig` ([kconfig.md](kconfig.md), "Adding a driver"); and its start function as one more line of
+   the list in `bsd/dev/board/drivers.c`, under `if (CONFIG_NAME)`, after what it needs (the list is
    where every driver is started, in order; a driver decides for itself whether it has anything
    to do). Then `kernel/export.sh` ([kernel/README.md](../kernel/README.md)). That it compiles and
    links in the whole kernel is a build away, on any Linux machine, without theos: with LLVM's tools
