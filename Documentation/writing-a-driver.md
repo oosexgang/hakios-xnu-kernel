@@ -42,7 +42,7 @@ hardware has a test of its own in `workbench/`.
 | `board/spmi.h` | The PMICs, through the arbiter: a channel's lookup, one read, one write, what a status means. Under `hakios_spmi_lock()`. | `spmi { }` |
 | `board/cmd_db.h` | RPMh's resources by name: a supply rail and its levels, a regulator, a bus clock manager. | `rpmh { }` |
 | `board/rpmh.h` | `hakios_rpmh_send()`: a request to RPMh and the wait for it. Under `hakios_rpmh_lock()`. | `rpmh { }` |
-| `board/qcom_vreg.h` | A supply through RPMh: a PMIC's regulator on at a voltage in a mode, a rail (CX, MX) at a level, given back; a value the regulator cannot have refused before anything is sent; whether a vote of ours is still in force. | `rpmh { }`; the board (which supply, how many mV) |
+| `board/qcom_vreg.h` | A supply through RPMh: a PMIC's regulator on at a voltage in a mode, a rail (CX, MX) at a level, given back; a value the regulator cannot have refused before anything is sent; whether a vote of ours is still in force. A PMIC's regulator over SPMI: read, set, on and ready, put back as found. | `rpmh { }`, `spmi { }`; the board (which supply, how many mV) |
 | `board/smem.h` | The memory the SoC's processors share: the partition of two processors, and its items by number. | `ipc { }` |
 | `board/ipc.h` | The registers of the always-on processor's mailbox and of the doorbells between the processors, and whether the mailbox it gives is one a message fits in. | `ipc { }` |
 | `board/smp2p.h` | An SMP2P item's shape, and a word of it by name: how two processors tell each other their state. | — |
