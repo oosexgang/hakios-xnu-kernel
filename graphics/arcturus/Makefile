@@ -32,7 +32,7 @@ HOSTOUT   = out/host$(if $(SAN),-$(SAN))
 # an unset one would turn into a silent empty set. As components/metal/plugin/ of a tree with kernel/env.sh, that tree, and XNUDEPS as
 # that file sets it (export it, or source kernel/env.sh first); as arcturus-engine/ of the older tree, that tree and its
 # xnu-deps/; beside it, HAKIOS= or the workspace of old
-HAKIOS    ?= $(if $(wildcard ../kernel/env.sh),..,$(if $(wildcard ../../../kernel/env.sh),../../..,$(if $(wildcard ../xnu/apply.sh),..,../workspace)))
+HAKIOS    ?= $(if $(wildcard ../../kernel/env.sh),../..,$(if $(wildcard ../kernel/env.sh),..,$(if $(wildcard ../../../kernel/env.sh),../../..,$(if $(wildcard ../xnu/apply.sh),..,../workspace))))
 XNUDEPS   ?= $(abspath $(HAKIOS))/xnu-deps
 # arm64 for iOS 16.5; arm64e for iOS 26 and 27, whose processes load no other (darwin/userland/arcturus.sh)
 IOS_ARCH  ?= arm64
@@ -63,7 +63,7 @@ CORE      = src/pm4.cpp src/gpu.cpp src/command.cpp src/compute.cpp src/texture.
 HOST      = $(CORE) src/fake_gpu.cpp
 TESTS     = $(wildcard validation/*_test.cpp) validation/main.cpp
 
-.PHONY: test tsan asan check ios darwin clean sweep
+.PHONY: test tsan asan check ios darwin clean sweep helper helper-test
 
 # (and the front end's archive: a test binary linked before the front end changed passed or failed for the old one)
 $(HOSTOUT)/tests: $(HOST) $(TESTS) $(wildcard include/arcturus-engine/*.hpp) $(wildcard validation/fixtures/*.hpp) validation/test.hpp runtime/ca_paths.c runtime/ca_paths.h \
@@ -143,5 +143,16 @@ out/ios/arcturus-engine-tests: validation/main.cpp validation/render_test.cpp va
 validation/fixtures/%_bc.hpp: out/host/kernels/%.bc tools/bc-header.py
 	python3 -I tools/bc-header.py $< $* > $@
 
+CARGO     ?= $(or $(shell command -v cargo 2>/dev/null),$(firstword $(wildcard $(HOME)/.rustup/toolchains/*/bin/cargo)))
+RUSTC     ?= $(or $(shell command -v rustc 2>/dev/null),$(patsubst %/cargo,%/rustc,$(CARGO)))
+
+helper:
+	@test -n "$(CARGO)" || { echo "arcturus: cargo not found on PATH or ~/.rustup" >&2; exit 1; }
+	PATH="$(dir $(CARGO)):$(PATH)" RUSTC="$(RUSTC)" $(CARGO) build --manifest-path helper/Cargo.toml --release
+
+helper-test:
+	@test -n "$(CARGO)" || { echo "arcturus: cargo not found on PATH or ~/.rustup" >&2; exit 1; }
+	PATH="$(dir $(CARGO)):$(PATH)" RUSTC="$(RUSTC)" $(CARGO) test --manifest-path helper/Cargo.toml
+
 clean:
-	rm -rf out
+	rm -rf out helper/target

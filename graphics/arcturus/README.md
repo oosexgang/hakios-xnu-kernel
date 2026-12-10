@@ -70,6 +70,7 @@ Arcturus Engine translates high-level graphics and compute workloads directly in
 | `src/` | Core C++17 implementation (`render.cpp`, `command.cpp`, `compute.cpp`, `texture.cpp`, `compiler.cpp`, `link.cpp`, `metallib.cpp`, `pm4.cpp`, `gpu.cpp`, `iokit_transport.cpp`, `c_api.cpp`, `fake_gpu.cpp`) |
 | `runtime/` | Apple OS compositor/graphics runtime layer (`ArcturusEngine.m`, `ArcturusEngineCA.m`, `ArcturusEngine.plist`) and runtime integration checks (`runtime/validation/`) |
 | `validation/` | Host unit & regression validation suite (`render_test.cpp`, `a6xx_test.cpp`, `command_test.cpp`, `texture_test.cpp`, `ubwc_test.cpp`, etc.) plus IR/bitcode test fixtures |
+| `helper/` | Rust CLI & library (`arcturus-helper`) for `.stage`/`.kernel` cache inspection, pruning, warmup status, and live log analysis |
 | `tools/` | `probe.cpp` (on-device hardware bring-up & microbenchmark probe), `sweep.cpp`, `check-a6xx.py`, `ir3-kernel.cc`, Mesa `ir3` build scripts & patches |
 
 ---
@@ -80,6 +81,8 @@ Arcturus Engine translates high-level graphics and compute workloads directly in
 ```sh
 make test -j4        # Build and execute unit suite against FakeGpu
 make check -j4       # Run unit tests + plugin integration tests (macOS)
+make helper-test     # Run Rust helper unit tests (cargo test)
+make helper          # Build release binary of arcturus-helper
 make tsan            # Run suite under ThreadSanitizer
 make asan            # Run suite under AddressSanitizer
 ```
