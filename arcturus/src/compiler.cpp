@@ -2604,6 +2604,14 @@ bool argumentBufferLayout(const void* bitcode, size_t size, uint32_t set, std::v
 #endif
 
 bool bindArgumentBuffers(const std::vector<Resource>& resources, Bindings* b, std::vector<std::shared_ptr<const void>>* kept, std::string* why) {
+    bool hasArgbuf = false;
+    for (const Resource& r : resources) {
+        if (r.argbufSet != ~0u) {
+            hasArgbuf = true;
+            break;
+        }
+    }
+    if (!hasArgbuf) return true;
     // the sets as the caller bound them: a member's allocated index may be a set's own Metal index (the front end
     // allocates above the direct arguments, and a set is not one), so a member bound there must not change where the
     // next member's set is read from
