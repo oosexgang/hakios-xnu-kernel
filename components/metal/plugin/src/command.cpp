@@ -1,5 +1,5 @@
-#include "hakios-metal/command.hpp"
-#include "hakios-metal/texture.hpp"
+#include "arcturus-engine/command.hpp"
+#include "arcturus-engine/texture.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -11,7 +11,7 @@
 #include <pthread.h>
 #endif
 
-namespace hakios::metal {
+namespace arcturus::engine {
 
 namespace {
 constexpr size_t kCommandBo = 64 * 1024;           // one command buffer's packets, at most (grown when needed)
@@ -60,14 +60,24 @@ std::shared_ptr<Buffer> bufferAt(uint64_t address, uint64_t* offset) {
 std::atomic<uint32_t> gBuffersMade{0}, gBuffersReused{0};
 std::atomic<uint64_t> gBytesMade{0};
 
-std::shared_ptr<Buffer> newBuffer(Gpu& gpu, uint64_t length, std::string* why) {
-    gBuffersMade++;
-    gBytesMade += length;
+std::shared_ptr<Buffer> newBuffer(Gpu& gpu, uint64_t length, std::string* why, bool zero) {
     int error = 0;
-    std::unique_ptr<Bo> bo = gpu.newBo(length, kBoWriteCombined, &error);
+    bool reused = false;
+    std::unique_ptr<Bo> bo = gpu.newBo(length, kBoWriteCombined, &error, zero, &reused);
     if (bo == nullptr) {
         *why = "the driver gave no buffer of " + std::to_string(length) + " bytes: " + strerror(error);
         return nullptr;
+    }
+    if (!zero && reused && bo->cpu() != nullptr && length < bo->size()) {
+        // Ensure padded trailing words past length (used by vec4 UBO fetches) are zeroed even on unzeroed pooled buffers.
+        const uint64_t tail = std::min<uint64_t>(64, bo->size() - length);
+        memset(static_cast<uint8_t*>(bo->cpu()) + length, 0, size_t(tail));
+    }
+    if (reused) {
+        gBuffersReused++;
+    } else {
+        gBuffersMade++;
+        gBytesMade += length;
     }
     return addressed(new Buffer(std::move(bo), length));
 }
@@ -81,7 +91,7 @@ constexpr uint64_t kPieceAlign = 256;
 constexpr uint64_t kPageAlign = 4096;
 }  // namespace
 
-bool CommandBuffer::piece(uint64_t bytes, Piece* out, std::string* why) {
+bool CommandBuffer::piece(uint64_t bytes, Piece* out, std::string* why, bool zero) {
     bytes = (std::max<uint64_t>(bytes, 1) + kPieceAlign - 1) & ~(kPieceAlign - 1);
     const uint64_t align = bytes >= kPageAlign ? kPageAlign : kPieceAlign;
     if (slab_ != nullptr) {
@@ -89,18 +99,19 @@ bool CommandBuffer::piece(uint64_t bytes, Piece* out, std::string* why) {
     }
     if (bytes > kSlabBytes / 4) {
         // (a piece this large in a slab would leave most of the slab unused when the next one did not fit)
-        out->buffer = queue_.takeBuffer(bytes, why);
+        out->buffer = queue_.takeBuffer(bytes, why, zero);
         out->offset = 0;
         if (out->buffer != nullptr) slabs_.push_back(out->buffer);
     } else {
         if (slab_ == nullptr || kSlabBytes - slabUsed_ < bytes) {
-            slab_ = queue_.takeSlab(kSlabBytes, why);
+            slab_ = queue_.takeSlab(kSlabBytes, why, false);
             slabUsed_ = 0;
             if (slab_ != nullptr) slabs_.push_back(slab_);
         }
         out->buffer = slab_;
         out->offset = slabUsed_;
         if (slab_ != nullptr) {
+            if (zero) std::memset(out->contents(), 0, bytes);
             slabUsed_ += bytes;
         }
     }
@@ -118,7 +129,7 @@ bool CommandBuffer::groupPiece(uint64_t bytes, Piece* out, std::string* why) {
     bytes = (std::max<uint64_t>(bytes, 1) + kPieceAlign - 1) & ~(kPieceAlign - 1);
     if (bytes > kSlabBytes / 4) return piece(bytes, out, why);
     if (groupSlab_ == nullptr || kSlabBytes - groupSlabUsed_ < bytes) {
-        groupSlab_ = queue_.takeSlab(kSlabBytes, why);
+        groupSlab_ = queue_.takeSlab(kSlabBytes, why, false);
         groupSlabUsed_ = 0;
         if (groupSlab_ == nullptr) return false;
         slabs_.push_back(groupSlab_);
@@ -127,6 +138,7 @@ bool CommandBuffer::groupPiece(uint64_t bytes, Piece* out, std::string* why) {
     }
     out->buffer = groupSlab_;
     out->offset = groupSlabUsed_;
+    std::memset(out->contents(), 0, bytes);
     groupSlabUsed_ += bytes;
     return true;
 }
@@ -161,7 +173,7 @@ uint64_t sizeClass(uint64_t bytes) {
 }
 }  // namespace
 
-std::shared_ptr<Buffer> CommandQueue::takeBuffer(uint64_t bytes, std::string* why) {
+std::shared_ptr<Buffer> CommandQueue::takeBuffer(uint64_t bytes, std::string* why, bool zero) {
     const uint64_t size = sizeClass(bytes);
     std::shared_ptr<Buffer> b;
     {
@@ -173,9 +185,9 @@ std::shared_ptr<Buffer> CommandQueue::takeBuffer(uint64_t bytes, std::string* wh
             freeBytes_ -= size;
         }
     }
-    if (b == nullptr) return newBuffer(gpu_, size, why);
+    if (b == nullptr) return newBuffer(gpu_, size, why, zero);
     gBuffersReused++;
-    memset(b->contents(), 0, size);   // (as a new one comes from the kernel)
+    if (zero) memset(b->contents(), 0, size);   // (as a new one comes from the kernel)
     return b;
 }
 
@@ -183,12 +195,12 @@ void CommandQueue::giveBuffer(std::shared_ptr<Buffer> b) {
     // (only one no one else holds, of a size takeBuffer makes: a piece's buffer kept elsewhere is still someone's)
     if (b == nullptr || b.use_count() != 1 || b->contents() == nullptr || b->length() != sizeClass(b->length())) return;
     std::lock_guard<std::mutex> g(poolLock_);
-    if (freeBytes_ + b->length() > (32ull << 20)) return;
+    if (freeBytes_ + b->length() > (128ull << 20)) return;
     freeBytes_ += b->length();
     freeBuffers_[b->length()].push_back(std::move(b));
 }
 
-std::shared_ptr<Buffer> CommandQueue::takeSlab(uint64_t bytes, std::string* why) { return takeBuffer(bytes, why); }
+std::shared_ptr<Buffer> CommandQueue::takeSlab(uint64_t bytes, std::string* why, bool zero) { return takeBuffer(bytes, why, zero); }
 
 size_t CommandQueue::quarantinedCount() {
     std::lock_guard<std::mutex> g(lock_);
@@ -247,7 +259,7 @@ struct SurfaceEntry {
     SurfaceInfo info;
 };
 std::map<std::pair<const Gpu*, uint32_t>, SurfaceEntry> gSurfaceIds;
-constexpr size_t kRecentSurfaces = 4;
+constexpr size_t kRecentSurfaces = 16;
 std::vector<std::pair<const Gpu*, std::shared_ptr<Buffer>>> gRecentSurfaces;   // (the last one wrapped at the back)
 
 // with the lock held: B wrapped just now; what falls out of the recent ones goes to *DROPPED, let go by the caller after
@@ -406,12 +418,13 @@ bool CommandQueue::preferGmem(uint64_t key) {
 int CommandQueue::likeVerdict(uint64_t key) {
     std::lock_guard<std::mutex> g(lock_);
     Tune& t = tune_[key];
+    // (two sysmem times first; count probe passes only once those two exist so async completion never skips the first probe)
+    if (t.runs[0] < 2) return 0;
     t.passes++;
-    // (a few sysmem times first: one heavy frame is not a heavy pass)
-    if (t.runs[0] < 4) return 0;
-    if (t.runs[1] == 0) return t.us[0] >= kHeavySysmemUs && t.passes % 16 == 4 ? 1 : 0;
-    const bool tiles = t.us[1] < 0.85 * t.us[0];
-    if (t.passes % kLikeRetry == 0) return tiles ? 0 : (t.us[0] >= kHeavySysmemUs ? 1 : 0);
+    if (t.runs[1] == 0) return t.us[0] >= kHeavySysmemUs && t.passes % 8 == 1 ? 1 : 0;
+    const bool heavy = t.us[0] >= kHeavySysmemUs;
+    const bool tiles = t.us[1] < (heavy ? 0.95 : 0.85) * t.us[0];
+    if (t.passes % kLikeRetry == 0) return tiles ? 0 : (heavy ? 1 : 0);
     return tiles ? 1 : 0;
 }
 
@@ -429,7 +442,8 @@ void CommandQueue::noteDraws(uint64_t kind, uint32_t ordinal, uint32_t draws) {
     std::lock_guard<std::mutex> g(lock_);
     lastDraws_[kindKey(kind, ordinal)] = draws;
     Peak& p = peakDraws_[kindKey(kind, ordinal)];
-    if (draws >= p.draws || ++p.below >= 16) p.draws = draws, p.below = 0;
+    // Hold peak through brief idle pauses (e.g. between Control Center / folder / app transitions) before decaying.
+    if (draws >= p.draws || ++p.below >= 24) p.draws = draws, p.below = 0;
 }
 
 uint32_t CommandQueue::likelyTouched(uint64_t kind, uint32_t ordinal) {
@@ -623,12 +637,16 @@ void CommandBuffer::finish(Status s, bool recycle) {
     if (recycle) {
         // the GPU has finished with this buffer, or never had it: its slabs and the memory it kept go back, before the
         // handlers, which touch nothing of them (the stamps they may read are held apart) and may let go of the queue
+        clearCaches();
         kept_.clear();
         slab_.reset();
         groupSlab_.reset();
         queue_.giveSlabs(&slabs_);
         keptAny_.clear();
     }
+    hwInited_ = false;
+    ccuSysmem_ = false;
+    nullTex_.reset();
     // (when !recycle -- a wait that timed out with no reset -- kept_, slab_, slabs_ and keptAny_ stay referenced so none
     // of their memory is freed or pooled while the GPU may still be reading it; the queue quarantines the whole buffer)
     for (auto& h : handlers_) {
@@ -643,7 +661,7 @@ void CommandBuffer::finish(Status s, bool recycle) {
 }
 
 bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& to, uint64_t toOffset, uint64_t length) {
-    closePass();
+    closePass(true);
     if (status_ > kEnqueued) {
         return fail("copy after commit");
     }
@@ -684,7 +702,7 @@ bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& 
 }
 
 bool CommandBuffer::fill(const Buffer& b, uint64_t offset, uint64_t length, uint8_t value) {
-    closePass();
+    closePass(true);
     if (status_ > kEnqueued) {
         return fail("fill after commit");
     }
@@ -836,7 +854,7 @@ void CommandQueue::submit(std::shared_ptr<CommandBuffer> cb) {
         cb->finish(CommandBuffer::kError);   // a blit that was refused: nothing of it reaches the GPU
         return;
     }
-    cb->closePass();   // the last pass's tail
+    cb->closePass(true);   // the last pass's tail
     // every command buffer ends with the GPU idle: what Metal's completion promises, that the work is done
     cb->stream_.waitMemWrites();
     cb->stream_.waitForIdle();
@@ -945,4 +963,4 @@ void CommandQueue::waiter(const std::shared_ptr<bool>& orphaned) {
     }
 }
 
-}  // namespace hakios::metal
+}  // namespace arcturus::engine
