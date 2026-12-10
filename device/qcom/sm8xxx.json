@@ -1,0 +1,16 @@
+{
+  "family": "sm8xxx",
+  "soc_examples": ["sm8150", "sm8250", "sm8350", "sm8450", "sm8550", "sm8650", "sm8750"],
+  "cpus": 8,
+  "default_defconfig": "qcom_generic",
+  "bootargs": [
+    "-v",
+    "console_screen=1",
+    "console_scale=2",
+    "launchd_unsecure_cache=1",
+    "cpus=8",
+    "bootcpu=7",
+    "thermal=0"
+  ],
+  "notes": "Portable Snapdragon 8-series OpenDuet/OpenCore baseline profile."
+}

@@ -1,0 +1,18 @@
+{
+  "family": "qcom-generic",
+  "soc_examples": ["sm6150", "sm7125", "sm7250", "sm7325", "sm8150", "sm8250", "sm8350", "sm8450", "sm8550"],
+  "default_defconfig": "qcom_generic",
+  "io_window": {
+    "base": "0x00400000",
+    "size": "0x3FC00000"
+  },
+  "bootargs": [
+    "-v",
+    "console_screen=1",
+    "console_scale=2",
+    "launchd_unsecure_cache=1",
+    "cpus=1",
+    "thermal=0"
+  ],
+  "notes": "Portable Snapdragon initial bring-up profile via OpenDuet + OpenCore; safe single-core and quiet thermal defaults."
+}

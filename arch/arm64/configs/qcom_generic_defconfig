@@ -1,0 +1,7 @@
+# Portable Qualcomm Snapdragon bring-up via OpenCore & OpenDuet: safe console + single-core start
+-v
+cpus=1
+console_screen=1
+console_scale=2
+launchd_unsecure_cache=1
+thermal=0
