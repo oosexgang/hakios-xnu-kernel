@@ -3878,8 +3878,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             }
             likely = (likely | needs) & ~dead;
             render::GmemPlan narrow;
-            std::string unused;
-            if ((attached & ~likely) != 0 && render::gmemPlan(pass, &narrow, &unused, likely, (gmemOff_ & kGmemSquareBins) != 0)) {
+            if ((attached & ~likely) != 0 && render::gmemPlan(pass, &narrow, nullptr, likely, (gmemOff_ & kGmemSquareBins) != 0)) {
                 narrow.dead = dead & narrow.unplanned;
                 plan = narrow;
             }
