@@ -1,7 +1,7 @@
 #!/bin/bash
 # Metal's compiled shader stages off a running phone, for the next small image: no boot compiles them again.
 #
-#   darwin/tools/metal-cache-pull.sh ADDRESS      the phone booted with rc.jobs.ssh (or any list that starts the
+#   darwin/tools/arcturus-cache-pull.sh ADDRESS   the phone booted with rc.jobs.ssh (or any list that starts the
 #                                              server), after it has drawn what the next boots should not wait for
 #
 # The window server keeps each stage it compiles in /private/var/db/hakios-metal-cache (HakiosMetalCA.m:
@@ -24,19 +24,20 @@ mkdir -p "$NEW" "$OUT"
 # (the window server's -- mobile's -- directory inside HM_CACHE_DIR, which the image makes for all users to keep one
 # each in (HakiosMetalCA.m: hm_shared_cache_parent); HM_CACHE_DIR itself as an older plug-in used it; or
 # /var/tmp/hakios-metal-cache where the plug-in could not make either: whichever has them)
-for dir in /private/var/db/hakios-metal-cache/501 /private/var/db/hakios-metal-cache /private/var/tmp/hakios-metal-cache; do
-	scp -O -q -i "$KEY" -o StrictHostKeyChecking=accept-new "root@$1:$dir/*.stage" "$NEW/" 2> /dev/null && break
+for dir in /private/var/db/arcturus-engine-cache/501 /private/var/db/arcturus-engine-cache /var/tmp/arcturus-engine-cache /private/var/db/hakios-metal-cache/501 /private/var/db/hakios-metal-cache /private/var/tmp/hakios-metal-cache; do
+	scp -O -q -i "$KEY" -o StrictHostKeyChecking=accept-new "root@$1:$dir/*.stage" "$NEW/" 2> /dev/null && {
+		scp -O -q -i "$KEY" -o StrictHostKeyChecking=accept-new "root@$1:$dir/*.kernel" "$NEW/" 2> /dev/null || true
+		break
+	}
 done
 stages=("$NEW"/*.stage)
 n=0
 [ -e "${stages[0]}" ] && n=${#stages[@]}
-# (a stage of another build of the compiler is never found again -- its name begins with another generation, or, older
-# still, with none -- and only takes room in every image: what was pulled names this build's, the rest goes; the seed
-# had come to 1934 stages of builds long gone, 12 MB of every small image)
 if [ "$n" -gt 0 ]; then
 	gen=$(basename "${stages[0]}" | grep -o '^[0-9a-f]\{8\}-' || true)
-	[ -n "$gen" ] && find "${OUT:?}" -maxdepth 1 -name '*.stage' ! -name "$gen*" -delete
+	[ -n "$gen" ] && find "${OUT:?}" -maxdepth 1 \( -name '*.stage' -o -name '*.kernel' \) ! -name "$gen*" -delete
 fi
 cp "$NEW"/*.stage "$OUT/" 2> /dev/null || true
+cp "$NEW"/*.kernel "$OUT/" 2> /dev/null || true
 rm -rf "$NEW"
-echo "metal-cache-pull: $n stages from the phone; $(ls "$OUT" | wc -l) in $OUT ($(du -sh "$OUT" | cut -f1)); root26-darwin.sh carries them"
+echo "arcturus-cache-pull: $n stages from the phone; $(ls "$OUT" | wc -l) in $OUT ($(du -sh "$OUT" | cut -f1)); root26-darwin.sh carries them"
