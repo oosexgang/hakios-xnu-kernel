@@ -1,10 +1,10 @@
-#include "hakios-metal/gpu.hpp"
-#include "hakios-metal/pm4.hpp"
+#include "arcturus-engine/gpu.hpp"
+#include "arcturus-engine/pm4.hpp"
 
 #include <cerrno>
 #include <cstring>
 
-namespace hakios::metal {
+namespace arcturus::engine {
 
 namespace {
 constexpr uint64_t kPage = 0x4000;  // Darwin's page; the driver rounds to its own (4 KB) inside it
@@ -41,14 +41,53 @@ uint64_t Gpu::faults() {
     return param(kParamFaults, &v) == 0 ? v : 0;
 }
 
-std::unique_ptr<Bo> Gpu::newBo(uint64_t size, uint32_t flags, int* error) {
+std::unique_ptr<Bo> Gpu::newBo(uint64_t size, uint32_t flags, int* error, bool zero, bool* reused) {
     *error = 0;
+    if (reused != nullptr) *reused = false;
     if (size == 0) {
         *error = EINVAL;
         return nullptr;
     }
+    const uint64_t want = (size + kPage - 1) & ~(kPage - 1);
+    if (poolEnabled_) {
+        PooledBo found{};
+        bool hit = false;
+        {
+            std::lock_guard<std::mutex> g(poolLock_);
+            size_t bestIdx = pool_.size();
+            const uint64_t maxAccept = want >= 65536 ? want + (want >> 2) : want;
+            for (size_t i = pool_.size(); i > 0; --i) {
+                const PooledBo& p = pool_[i - 1];
+                if (p.flags != flags || p.size < want || p.size > maxAccept) continue;
+                if (p.size == want) {
+                    bestIdx = i - 1;
+                    break;
+                }
+                if (bestIdx == pool_.size() || p.size < pool_[bestIdx].size) {
+                    bestIdx = i - 1;
+                }
+            }
+            if (bestIdx != pool_.size()) {
+                found = pool_[bestIdx];
+                pool_.erase(pool_.begin() + ptrdiff_t(bestIdx));
+                poolBytes_ -= found.size;
+                hit = true;
+            }
+        }
+        if (hit) {
+            if (zero && found.cpu != nullptr) {
+                memset(found.cpu, 0, found.size);
+            }
+            std::unique_ptr<Bo> bo(new Bo(*this, found.handle, found.size, found.iova, found.cpu, flags));
+            bo->counted_ = true;
+            bo->poolable_ = true;
+            allocated_ += found.size;
+            if (reused != nullptr) *reused = true;
+            return bo;
+        }
+    }
     MsmGemNew n{};
-    n.size = (size + kPage - 1) & ~(kPage - 1);
+    n.size = want;
     n.flags = flags;
     if ((*error = t_->call(kGemNew, &n, sizeof(n))) != 0) {
         return nullptr;
@@ -68,8 +107,9 @@ std::unique_ptr<Bo> Gpu::newBo(uint64_t size, uint32_t flags, int* error) {
         *error = ENOMEM;
         return nullptr;
     }
-    std::unique_ptr<Bo> bo(new Bo(*this, n.handle, n.size, info.value, cpu));
+    std::unique_ptr<Bo> bo(new Bo(*this, n.handle, n.size, info.value, cpu, flags));
     bo->counted_ = true;
+    bo->poolable_ = true;
     allocated_ += n.size;
     return bo;
 }
@@ -118,6 +158,31 @@ void Gpu::release(Bo& bo) {
         allocated_ -= bo.size_;
         bo.counted_ = false;
     }
+    constexpr uint64_t kMaxPoolBytes = 128ull << 20;
+    constexpr uint64_t kMaxPoolEntry = 16ull << 20;
+    constexpr size_t kMaxPoolCount = 256;
+    if (poolEnabled_ && bo.poolable_ && bo.size_ <= kMaxPoolEntry) {
+        std::vector<PooledBo> evict;
+        {
+            std::lock_guard<std::mutex> g(poolLock_);
+            if (!closing_) {
+                pool_.push_back(PooledBo{bo.handle_, bo.flags_, bo.size_, bo.iova_, bo.cpu_});
+                poolBytes_ += bo.size_;
+                bo.owned_ = false;
+                while ((poolBytes_ > kMaxPoolBytes || pool_.size() > kMaxPoolCount) && !pool_.empty()) {
+                    evict.push_back(pool_.front());
+                    poolBytes_ -= pool_.front().size;
+                    pool_.erase(pool_.begin());
+                }
+            }
+        }
+        for (const PooledBo& e : evict) {
+            if (e.cpu != nullptr) t_->unmap(e.handle, e.cpu);
+            DrmGemClose c{e.handle, 0};
+            t_->call(kGemClose, &c, sizeof(c));
+        }
+        if (!bo.owned_) return;
+    }
     if (bo.cpu_ != nullptr) {
         t_->unmap(bo.handle_, bo.cpu_);
     }
@@ -131,6 +196,18 @@ Gpu::~Gpu() {
         queuesGone_.wait(g, [this] { return queues_ == 0; });
     }
     forgetSurfaceBuffers(this);
+    std::vector<PooledBo> drain;
+    {
+        std::lock_guard<std::mutex> g(poolLock_);
+        closing_ = true;
+        drain.swap(pool_);
+        poolBytes_ = 0;
+    }
+    for (const PooledBo& e : drain) {
+        if (e.cpu != nullptr) t_->unmap(e.handle, e.cpu);
+        DrmGemClose c{e.handle, 0};
+        t_->call(kGemClose, &c, sizeof(c));
+    }
 }
 
 Gpu::QueueHold::QueueHold(Gpu& gpu) : gpu_(gpu) {
@@ -179,6 +256,7 @@ int Gpu::submit(uint32_t queue, const Bo& commands, const std::vector<std::pair<
     }
     // the command buffer is the first of the buffers; the others follow it once each, read or written
     std::vector<MsmSubmitBo> bos;
+    bos.reserve(uses.size() + 1);
     bos.push_back(MsmSubmitBo{kSubmitBoRead, commands.handle(), commands.gpuAddress()});
     for (const BoUse& u : uses) {
         if (u.bo == &commands) {
@@ -189,6 +267,7 @@ int Gpu::submit(uint32_t queue, const Bo& commands, const std::vector<std::pair<
             if (b.handle == u.bo->handle()) {
                 b.flags |= u.write ? kSubmitBoWrite : kSubmitBoRead;
                 seen = true;
+                break;
             }
         }
         if (!seen) {
@@ -235,4 +314,4 @@ void Gpu::cpuFini(const Bo& bo) {
     t_->call(kGemCpuFini, &f, sizeof(f));
 }
 
-}  // namespace hakios::metal
+}  // namespace arcturus::engine
