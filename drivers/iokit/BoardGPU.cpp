@@ -267,6 +267,7 @@ static bool gGPUCached;                         /* boot-arg gpu_cached=1 */
 extern "C" uint32_t hakios_gpu_fair_ms;       /* (board/adreno.c, where sysctl kern.hakios.gpu_fair_ms changes it) */
 #define gGPUFairMs hakios_gpu_fair_ms
 extern "C" void hakios_cputop_start(void);
+extern "C" void hakios_display_poll_settle(void);
 static uint64_t gGPUFairWaits, gGPUFairWaited;  /* submissions that waited so, and for how long together (absolute time) */
 static TUNABLE(uint32_t, gGPUClientSnapshot, "gpu_client_snapshot", 1);
 static bool gGPUSaidSetIova;                    /* MSM_INFO_SET_IOVA has been refused out loud once */
@@ -288,9 +289,9 @@ gpuWait(uint32_t fence, uint64_t milliseconds)
 	uint64_t began = mach_absolute_time(), patience;
 
 	nanoseconds_to_absolutetime(milliseconds * NSEC_PER_MSEC, &patience);
-	for (bool waited = false;; waited = true) {
+	for (uint32_t iter = 0;; iter++) {
 		if (hakios_gpu_done(fence)) {
-			if (waited) {
+			if (iter != 0) {
 				gGPUStat.waits++;
 				gGPUStat.waiting += mach_absolute_time() - began;
 			}
@@ -299,8 +300,9 @@ gpuWait(uint32_t fence, uint64_t milliseconds)
 		if (mach_absolute_time() - began >= patience || gGPUReported) {
 			break;                  /* (a GPU that has stopped answering is not waited for again) */
 		}
+		const uint32_t askUs = iter < 8 ? 50 : iter < 16 ? 100 : GPU_ASK_AGAIN_US;
 		IOLockUnlock(gGPULock);
-		delay_for_interval(GPU_ASK_AGAIN_US, NSEC_PER_USEC);
+		delay_for_interval(askUs, NSEC_PER_USEC);
 		IOLockLock(gGPULock);
 	}
 	/*
@@ -538,10 +540,10 @@ struct gpu_kept {
 	uint64_t                        address, size, since;
 	uint32_t                        flags;
 };
-#define GPU_KEPT                48
-#define GPU_KEPT_BYTES          (160ull << 20)
+#define GPU_KEPT                96
+#define GPU_KEPT_BYTES          (192ull << 20)
 #define GPU_KEPT_SECONDS        60              /* a buffer not asked for again in so long is let go */
-#define GPU_KEEP_FROM           (256u << 10)    /* bytes: smaller ones are not worth it */
+#define GPU_KEEP_FROM           (16u << 10)     /* bytes: smaller ones are not worth it */
 static TUNABLE(uint32_t, gGPUKeep, "gpu_keep", 1);      /* boot-arg gpu_keep=0 (a test): none kept; gpu_keep=2: kept ones cleared when given again */
 
 class HakiosGPUUserClient : public IOUserClient
@@ -1734,11 +1736,14 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 		if (!reading) {
 			break;
 		}
-		if (waited == 0) {
+		if (waited == 1) {
 			gGPUStat.shownWaits++;
 		}
 		IOLockUnlock(gGPULock);
-		delay_for_interval(100, NSEC_PER_USEC);
+		if (waited != 0) {
+			delay_for_interval(100, NSEC_PER_USEC);
+		}
+		hakios_display_poll_settle();
 		IOLockLock(gGPULock);
 	}
 	if (gGPUFairMs != 0 && fYields && fLastFence != 0 && !hakios_gpu_done(fLastFence)) {
