@@ -1,4 +1,4 @@
-#include "hakios-metal/texture.hpp"
+#include "arcturus-engine/texture.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -7,13 +7,13 @@
 #include <unordered_map>
 #include <cstring>
 
-#ifdef HAKIOS_METAL_MESA
+#ifdef ARCTURUS_ENGINE_MESA
 // (Mesa's headers carry their own C++ guards)
 #include "fdl/freedreno_layout.h"
 #include "common/freedreno_dev_info.h"
 #endif
 
-namespace hakios::metal {
+namespace arcturus::engine {
 
 namespace {
 
@@ -480,10 +480,13 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
     if (desc.compressed) {
         // UBWC as Mesa lays it out for this chip (fdl6_layout with the tile mode and UBWC asked for, as turnip asks when
         // an image is optimal): the flag buffer first, then the tiled data, at offsets fdl gives
-#ifdef HAKIOS_METAL_MESA
+#ifdef ARCTURUS_ENGINE_MESA
         if (desc.type != TextureType::k2D || desc.mipLevels != 1 || desc.samples != 1 ||
-            (desc.format != PixelFormat::kRGBA8Unorm && desc.format != PixelFormat::kBGRA8Unorm)) {
-            refuse(why, std::string("a compressed ") + info->name + " texture: one level of 2D, single-sampled RGBA8Unorm or BGRA8Unorm is what is served");
+            (desc.format != PixelFormat::kRGBA8Unorm && desc.format != PixelFormat::kRGBA8UnormSrgb &&
+             desc.format != PixelFormat::kBGRA8Unorm && desc.format != PixelFormat::kBGRA8UnormSrgb &&
+             (desc.format != PixelFormat::kRGBA16Float || (desc.usage & kTextureUsageRenderTarget) == 0))) {
+            refuse(why, std::string("a compressed ") + info->name +
+                            " texture: one level of 2D, single-sampled RGBA8Unorm, RGBA8Unorm_sRGB, BGRA8Unorm, BGRA8Unorm_sRGB, or RGBA16Float render target is what is served");
             return nullptr;
         }
         // (no kernel stores into one: before A7XX a storage image is left uncompressed, there being no UBWC through the
@@ -507,7 +510,8 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
         fdl_layout l{};
         l.ubwc = true;
         l.tile_mode = a6xx::TILE6_3;
-        if (dev == nullptr || !fdl6_layout(&l, dev, PIPE_FORMAT_R8G8B8A8_UNORM, 1, desc.width, desc.height, 1, 1, 1, false, false, true, nullptr) || !l.ubwc) {
+        const enum pipe_format pf = desc.format == PixelFormat::kRGBA16Float ? PIPE_FORMAT_R16G16B16A16_FLOAT : PIPE_FORMAT_R8G8B8A8_UNORM;
+        if (dev == nullptr || !fdl6_layout(&l, dev, pf, 1, desc.width, desc.height, 1, 1, 1, false, false, true, nullptr) || !l.ubwc) {
             refuse(why, "no UBWC layout for a " + n(desc.width) + " x " + n(desc.height) + " texture on this chip");
             return nullptr;
         }
@@ -1534,4 +1538,4 @@ bool makeSampler(const SamplerDesc& d, Sampler* out, std::string* why) {
     return true;
 }
 
-}  // namespace hakios::metal
+}  // namespace arcturus::engine
