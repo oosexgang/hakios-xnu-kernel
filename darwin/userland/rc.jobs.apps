@@ -13,5 +13,5 @@
 /hakios/bin/rwtouch open com.apple.Preferences wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3 open com.apple.MobileAddressBook wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3
 /hakios/bin/rwtouch open com.apple.Preferences wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3 open com.apple.MobileAddressBook wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 3
 /hakios/bin/cpu_test 4
-/hakios/bin/to_bench /private/var/db/hakios-metal-cache/501 /private/var/db/hakios-metal-cache /private/var/tmp/hakios-metal-cache
+/hakios/bin/to_bench /private/var/db/arcturus-engine-cache/501 /private/var/db/arcturus-engine-cache /private/var/tmp/arcturus-engine-cache /private/var/db/hakios-metal-cache/501 /private/var/db/hakios-metal-cache /private/var/tmp/hakios-metal-cache
 /bin/ps -A
