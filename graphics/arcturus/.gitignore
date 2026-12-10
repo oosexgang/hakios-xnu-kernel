@@ -1,4 +1,5 @@
 out/
+helper/target/
 .DS_Store
 *.o
 *.d

@@ -1,0 +1,10 @@
+[package]
+name = "arcturus-helper"
+version = "0.1.0"
+edition = "2021"
+description = "Cache, telemetry, and workspace diagnostics helper for Arcturus Engine"
+license = "MIT"
+
+[[bin]]
+name = "arcturus-helper"
+path = "src/main.rs"
