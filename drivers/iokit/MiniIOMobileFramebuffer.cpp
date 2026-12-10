@@ -3458,7 +3458,7 @@ publishAccelerator(IOService * provider)
 	gAcceleratorTakesProperties = hasMetal || hasArcturus;
 	if (accelerator != NULL && accelerator->init() && accelerator->attach(provider)) {
 		accelerator->setName("sgx");
-		accelerator->setProperty("ArcturusEngineVersion", "2.0-lineage");
+		accelerator->setProperty("ArcturusEngineVersion", "2.0-arcturus");
 		accelerator->setProperty("ArcturusRenderer", "Adreno 642L Tile-First");
 		/* (before registerService: whoever finds the service finds it with them) */
 		if (gAcceleratorTakesProperties) {
