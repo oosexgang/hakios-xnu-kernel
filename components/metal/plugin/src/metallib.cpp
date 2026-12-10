@@ -1,8 +1,8 @@
-#include "hakios-metal/metallib.hpp"
+#include "arcturus-engine/metallib.hpp"
 
 #include <cstring>
 
-namespace hakios::metal {
+namespace arcturus::engine {
 
 namespace {
 uint16_t u16(const uint8_t* p) { return uint16_t(p[0] | p[1] << 8); }
@@ -144,4 +144,4 @@ bool MetalLibrary::bitcode(const MetalFunction& f, const uint8_t** bytes, uint64
     return true;
 }
 
-}  // namespace hakios::metal
+}  // namespace arcturus::engine
