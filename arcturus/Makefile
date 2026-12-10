@@ -32,9 +32,9 @@ HOSTOUT   = out/host$(if $(SAN),-$(SAN))
 # an unset one would turn into a silent empty set. As components/metal/plugin/ of a tree with kernel/env.sh, that tree, and XNUDEPS as
 # that file sets it (export it, or source kernel/env.sh first); as arcturus-engine/ of the older tree, that tree and its
 # xnu-deps/; beside it, HAKIOS= or the workspace of old
-HAKIOS    ?= $(if $(wildcard ../../../kernel/env.sh),../../..,$(if $(wildcard ../xnu/apply.sh),..,../workspace))
+HAKIOS    ?= $(if $(wildcard ../kernel/env.sh),..,$(if $(wildcard ../../../kernel/env.sh),../../..,$(if $(wildcard ../xnu/apply.sh),..,../workspace)))
 XNUDEPS   ?= $(abspath $(HAKIOS))/xnu-deps
-# arm64 for iOS 16.5; arm64e for iOS 26 and 27, whose processes load no other (darwin/userland/metal.sh)
+# arm64 for iOS 16.5; arm64e for iOS 26 and 27, whose processes load no other (darwin/userland/arcturus.sh)
 IOS_ARCH  ?= arm64
 -include tools/kernels.mk
 -include tools/compiler.mk
