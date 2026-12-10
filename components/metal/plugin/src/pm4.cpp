@@ -1,10 +1,10 @@
-#include "hakios-metal/pm4.hpp"
+#include "arcturus-engine/pm4.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cstring>
 
-namespace hakios::metal::pm4 {
+namespace arcturus::engine::pm4 {
 
 Header decode(uint32_t word) {
     Header h;
@@ -54,11 +54,18 @@ void Stream::command(uint32_t opcode, uint32_t count) {
 // appendGrouped, and push_back then a range insert for each was a sixth of what encoding a draw cost)
 // a header and its words at the end: room made once, the words copied in without being zeroed first (a resize's
 // zeroes, then the copy over them, were a draw call's __bzero, smp2)
-static void append(std::vector<uint32_t>& words, uint32_t header, const uint32_t* values, size_t n) {
+static inline void append(std::vector<uint32_t>& words, uint32_t header, const uint32_t* values, size_t n) {
     const size_t at = words.size();
-    if (at + 1 + n > words.capacity()) words.reserve(std::max(2 * words.capacity(), at + 1 + n));
+    if (__builtin_expect(at + 1 + n > words.capacity(), 0)) words.reserve(std::max<size_t>(512, std::max(2 * words.capacity(), at + 1 + n)));
     words.push_back(header);
-    if (n != 0) words.insert(words.end(), values, values + n);
+    if (n == 1) {
+        words.push_back(values[0]);
+    } else if (n == 2) {
+        words.push_back(values[0]);
+        words.push_back(values[1]);
+    } else if (n != 0) {
+        words.insert(words.end(), values, values + n);
+    }
 }
 
 void Stream::registers(uint32_t reg, const uint32_t* values, uint32_t count) {
@@ -113,4 +120,4 @@ void Stream::packet(uint32_t opcode, const uint32_t* words, uint32_t count) {
     append(words_, type7(opcode, count), words, count);
 }
 
-}  // namespace hakios::metal::pm4
+}  // namespace arcturus::engine::pm4
