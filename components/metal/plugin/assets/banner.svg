@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-label="Arcturus Engine">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#050811"/>
+      <stop offset="55%" stop-color="#0a1224"/>
+      <stop offset="100%" stop-color="#070b17"/>
+    </linearGradient>
+    <radialGradient id="amberGlow" cx="18%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.28"/>
+      <stop offset="45%" stop-color="#ea580c" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#050811" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cyanGlow" cx="82%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#0284c7" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#050811" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="65%" stop-color="#e2e8f0"/>
+      <stop offset="100%" stop-color="#7dd3fc"/>
+    </linearGradient>
+    <linearGradient id="accentLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0"/>
+      <stop offset="25%" stop-color="#f59e0b"/>
+      <stop offset="75%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="tileGrid" width="64" height="64" patternUnits="userSpaceOnUse">
+      <path d="M 64 0 L 0 0 0 64" fill="none" stroke="#1e293b" stroke-width="1" opacity="0.45"/>
+      <circle cx="0" cy="0" r="1.5" fill="#38bdf8" opacity="0.25"/>
+    </pattern>
+  </defs>
+
+  <!-- Base cosmic canvas -->
+  <rect width="1280" height="360" rx="14" fill="url(#bg)"/>
+  <rect width="1280" height="360" rx="14" fill="url(#tileGrid)"/>
+  <rect width="1280" height="360" rx="14" fill="url(#amberGlow)"/>
+  <rect width="1280" height="360" rx="14" fill="url(#cyanGlow)"/>
+
+  <!-- Subtle outer frame -->
+  <rect x="1.5" y="1.5" width="1277" height="357" rx="13" fill="none" stroke="#1e293b" stroke-width="1.5"/>
+
+  <!-- Right-side stylized GMEM tile lattice -->
+  <g transform="translate(940, 68)" opacity="0.85">
+    <rect x="0" y="0" width="64" height="44" rx="5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2" opacity="0.5"/>
+    <rect x="74" y="0" width="64" height="44" rx="5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2" opacity="0.7"/>
+    <rect x="148" y="0" width="64" height="44" rx="5" fill="#0f172a" stroke="#f59e0b" stroke-width="1.2" opacity="0.65"/>
+    <rect x="0" y="54" width="64" height="44" rx="5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2" opacity="0.75"/>
+    <rect x="74" y="54" width="64" height="44" rx="5" fill="#172554" stroke="#38bdf8" stroke-width="1.6"/>
+    <rect x="148" y="54" width="64" height="44" rx="5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2" opacity="0.55"/>
+    <rect x="0" y="108" width="64" height="44" rx="5" fill="#0f172a" stroke="#f59e0b" stroke-width="1.2" opacity="0.6"/>
+    <rect x="74" y="108" width="64" height="44" rx="5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2" opacity="0.8"/>
+    <rect x="148" y="108" width="64" height="44" rx="5" fill="#1e293b" stroke="#f59e0b" stroke-width="1.4" opacity="0.85"/>
+    <rect x="0" y="162" width="64" height="44" rx="5" fill="#0f172a" stroke="#1e293b" stroke-width="1.2" opacity="0.65"/>
+    <rect x="74" y="162" width="64" height="44" rx="5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2" opacity="0.45"/>
+    <rect x="148" y="162" width="64" height="44" rx="5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2" opacity="0.7"/>
+  </g>
+
+  <!-- Left-side Arcturus star emblem -->
+  <g transform="translate(132, 180)">
+    <circle cx="0" cy="0" r="56" fill="#0b1120" stroke="#1e293b" stroke-width="1.5"/>
+    <circle cx="0" cy="0" r="44" fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="6 5" opacity="0.75"/>
+    <circle cx="0" cy="0" r="30" fill="none" stroke="#38bdf8" stroke-width="1" opacity="0.6"/>
+    <!-- 4-point star flare -->
+    <path d="M 0 -36 L 7 -7 L 36 0 L 7 7 L 0 36 L -7 7 L -36 0 L -7 -7 Z" fill="#f59e0b"/>
+    <circle cx="0" cy="0" r="6" fill="#fffbeb"/>
+  </g>
+
+  <!-- Typography block -->
+  <text x="224" y="148" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="56" font-weight="800" letter-spacing="4" fill="url(#titleGrad)">ARCTURUS ENGINE</text>
+  <rect x="224" y="168" width="620" height="2.5" rx="1.25" fill="url(#accentLine)"/>
+  <text x="224" y="206" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="600" letter-spacing="2.2" fill="#94a3b8">ADRENO PM4 COMPILER  •  ADAPTIVE GMEM SCHEDULER  •  AIR/IR3 PIPELINE</text>
+
+  <!-- Feature chips -->
+  <g transform="translate(224, 236)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">
+    <rect x="0" y="0" width="166" height="28" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-width="1" opacity="0.9"/>
+    <text x="83" y="18" text-anchor="middle" fill="#7dd3fc">ADRENO A6xx / 642L+</text>
+
+    <rect x="180" y="0" width="150" height="28" rx="6" fill="#0f172a" stroke="#f59e0b" stroke-width="1" opacity="0.9"/>
+    <text x="255" y="18" text-anchor="middle" fill="#fcd34d">120 HZ TILE PIPELINE</text>
+
+    <rect x="344" y="0" width="144" height="28" rx="6" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+    <text x="416" y="18" text-anchor="middle" fill="#cbd5e1">UBWC &amp; STAGE CACHE</text>
+  </g>
+</svg>
