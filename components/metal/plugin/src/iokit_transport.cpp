@@ -8,9 +8,9 @@
 #include <cerrno>
 #include <cstdio>
 
-#include "hakios-metal/gpu.hpp"
+#include "arcturus-engine/gpu.hpp"
 
-namespace hakios::metal {
+namespace arcturus::engine {
 
 namespace {
 
@@ -33,7 +33,7 @@ public:
         default:
             // the kernel's own answer would be lost in a plain EIO: a code no case names is a failure nobody has
             // looked at yet, so it is printed where it happens
-            fprintf(stderr, "hakios-metal: the driver's request %u answered %#x\n", request, unsigned(r));
+            fprintf(stderr, "arcturus-engine: the driver's request %u answered %#x\n", request, unsigned(r));
             return EIO;
         }
     }
@@ -80,4 +80,4 @@ std::unique_ptr<Transport> openKernelGpu(std::string* why) {
     return std::unique_ptr<Transport>(new KernelGpu(c));
 }
 
-}  // namespace hakios::metal
+}  // namespace arcturus::engine
