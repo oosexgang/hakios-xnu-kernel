@@ -1,5 +1,5 @@
 /*
- * The Arcturus Engine C ABI, for hakios's runtime plug-in (arcturus/runtime/ArcturusEngineCA.m), which is C and
+ * The Arcturus Engine C ABI, for hakios's runtime plug-in (graphics/arcturus/runtime/ArcturusEngineCA.m), which is C and
  * Objective-C and does not take C++ classes. Every object is an opaque pointer, every call says by its result whether
  * it worked, and a failure leaves its reason for arcturus_engine_error().
  *

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="arcturus/assets/banner.jpg" alt="Arcturus Engine Banner" width="100%">
+  <img src="graphics/arcturus/assets/banner.jpg" alt="Arcturus Engine Banner" width="100%">
 </p>
 
 # HakiOS kernel
@@ -63,7 +63,7 @@ separate `poco-x5-pro-device` and `poco-x5-pro-uefi` repositories; this kernel i
 | `fs/` | APFS, read and written, and the file system in memory |
 | `crypto/`, `security/` | The kernel's cryptography provider and the AMFI replacement |
 | `init/`, `lib/` | The first programs Darwin runs and their small C library |
-| `arcturus/` | **Arcturus Engine** GPU driver, PM4/GMEM scheduler, AIR→NIR→IR3 compiler, and runtime plug-in |
+| `graphics/arcturus/` | **Arcturus Engine** GPU driver, PM4/GMEM scheduler, AIR→NIR→IR3 compiler, runtime plug-in & Rust helper |
 | `components/` | Parts of Darwin: Apple ID, the keystore, camera, sound, brightness, wallpaper, status bar, tweaks |
 | `kernel/` | Apple's release, the patches to it, and the tools that build the kernel |
 | `darwin/` | Darwin 26/27 user space: the image and library builders |
