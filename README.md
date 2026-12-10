@@ -28,8 +28,17 @@ More: [booting Darwin](Documentation/darwin26-boot.md), [drivers](Documentation/
 
 ## Build
 
+Unified product workflow (`envsetup.sh` / `out/target/product/<codename>/`):
+
+    source ./envsetup.sh
+    lunch hakios_redwood-userdebug
+    mka bootimage        # OpenCore EFI + OpenDuet boot.img
+    mka package          # out/target/product/redwood/ bundle (manifest, SHA256SUMS, zip)
+
+Or directly step by step:
+
 1. Kernel: `kernel/build.sh` (or `make kernel-check`, with LLVM's tools).
-2. Loader: `arch/arm64/boot/build.sh`.
+2. Loader & OpenCore/OpenDuet: `arch/arm64/boot/build.sh`, then `tools/opencore.sh` (or `make package DEVICE=redwood`).
 3. Darwin's images: `darwin/userland/inj26.sh`, then `darwin/userland/root26-darwin.sh`.
 
 What each step needs: [Documentation/building.md](Documentation/building.md).
@@ -58,6 +67,8 @@ separate `poco-x5-pro-device` and `poco-x5-pro-uefi` repositories; this kernel i
 
 | Directory | What |
 | --- | --- |
+| `boot/opencore/` | **HakiOS OpenCore** & **OpenDuet** UEFI boot kit (portable Snapdragon ADB dumper, `EFI/` builder, `boot.img` packager) |
+| `device/` | Declarative device and SoC product manifests (`device/common/`, `device/qcom/`, `device/xiaomi/redwood/`) |
 | `arch/arm64/` | The loader, the UEFI port, the boards (`boot/dts/`), the defconfigs (`configs/`) |
 | `drivers/` | The drivers (`board/`) and the IOKit replacements (`iokit/`) |
 | `fs/` | APFS, read and written, and the file system in memory |
