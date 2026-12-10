@@ -138,11 +138,11 @@ fi
 # specialisation of CoreAnimation's uber shader is compiled again the first time a frame needs it, mid-gesture. The
 # plug-in looks in /hakios/share/hakios-metal-cache after its own cache (HakiosMetalCA.m: HM_CACHE_SEED); a stage of
 # another build of the compiler is never taken (its name has the build in it), only room.
-SEED=${METAL_CACHE_SEED:-$OBJ/metal-cache-seed}
+SEED=${ARCTURUS_CACHE_SEED:-${METAL_CACHE_SEED:-$OBJ/metal-cache-seed}}
 if [ -d "$SEED" ] && [ -n "$(ls "$SEED"/*.stage 2> /dev/null)" ]; then
-	mkdir -p "$T/share/hakios-metal-cache"
-	cp "$SEED"/*.stage "$T/share/hakios-metal-cache/"
-	echo "  Metal: $(ls "$SEED"/*.stage | wc -l) compiled stages from an earlier boot ($(du -sh "$SEED" | cut -f1))"
+	mkdir -p "$T/share/arcturus-engine-cache"
+	cp "$SEED"/*.stage "$T/share/arcturus-engine-cache/"
+	echo "  Arcturus: $(ls "$SEED"/*.stage | wc -l) compiled stages from an earlier boot ($(du -sh "$SEED" | cut -f1))"
 fi
 cp "$OBJ"/*.dylib "$T/lib/"
 # (the test tweak's filter beside it: a scenario copies both into /var/jb/usr/lib/TweakInject, components/tweaks/tweak_test.c)
@@ -224,6 +224,7 @@ printf 'd\t700\t501\t501\t/private/var/mobile/tmp\n' >> "$T/etc/var.skel"
 # and more stages anew each time -- most of its processor time in ir3 while the interface moved (hakios_prof=backboardd,
 # 25.11: ir3_legalize, merge_sets_interfere, ir3_spill at the top). Root's, open to all and sticky: each user keeps
 # its stages in a directory of its own inside it, HM_CACHE_DIR/UID, 0700 (hm_shared_cache_parent)
+printf 'd\t1777\t0\t0\t/private/var/db/arcturus-engine-cache\n' >> "$T/etc/var.skel"
 printf 'd\t1777\t0\t0\t/private/var/db/hakios-metal-cache\n' >> "$T/etc/var.skel"
 # the libraries the kernel inserts (kern.exec_inject, set by init): LIBRARY NAME..., one line each; @apps is
 # every application (below)
@@ -272,12 +273,19 @@ fi
 mkdir -p "$T/lib/HakiosAudio.driver"
 cp "$OBJ/HakiosAudio" "$T/lib/HakiosAudio.driver/HakiosAudio"
 cp "$RN/../components/audio/audio_plugin.plist" "$T/lib/HakiosAudio.driver/Info.plist"
-# the Metal plug-in (darwin/userland/metal.sh), when it has been built: Metal opens it with boot-arg metal=1 through the
-# system image's /System/Library/Extensions/HakiosMetal.bundle (mkimage26.py)
-if [ -f "$OBJ/HakiosMetal" ]; then
+# Arcturus Engine plug-in (darwin/userland/metal.sh): installed as /hakios/lib/ArcturusEngine.bundle, with
+# HakiosMetal.bundle symlinked to it so flashed system images (/System/Library/Extensions/HakiosMetal.bundle)
+# resolve directly to ArcturusEngine.
+if [ -f "$OBJ/ArcturusEngine" ]; then
+	mkdir -p "$T/lib/ArcturusEngine.bundle"
+	cp "$OBJ/ArcturusEngine" "$T/lib/ArcturusEngine.bundle/ArcturusEngine"
+	cp "$IOS_REPO/components/metal/plugin/runtime/ArcturusEngine.plist" "$T/lib/ArcturusEngine.bundle/Info.plist"
+	ln -sfn ArcturusEngine.bundle "$T/lib/HakiosMetal.bundle"
+	echo "  Arcturus Engine: lib/ArcturusEngine.bundle (HakiosMetal.bundle -> ArcturusEngine.bundle)"
+elif [ -f "$OBJ/HakiosMetal" ]; then
 	mkdir -p "$T/lib/HakiosMetal.bundle"
 	cp "$OBJ/HakiosMetal" "$T/lib/HakiosMetal.bundle/HakiosMetal"
-	cp "$IOS_REPO/components/metal/plugin/plugin/HakiosMetal.plist" "$T/lib/HakiosMetal.bundle/Info.plist"
+	cp "$IOS_REPO/components/metal/plugin/runtime/ArcturusEngine.plist" "$T/lib/HakiosMetal.bundle/Info.plist"
 	echo "  the Metal plug-in: lib/HakiosMetal.bundle"
 fi
 
