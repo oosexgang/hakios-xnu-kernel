@@ -2068,6 +2068,7 @@ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, st
 namespace {
 constexpr uint32_t kKernelCacheMagic = 0x4b434d48;   // "HMCK"
 
+// Deterministic .kernel cache filename keyed on compiler build, kernel ABI layout, AIR bitcode, constants, and stageIn.
 std::string kernelCacheName(const void* bitcode, size_t size, const FunctionConstants& constants, const KernelStageInput* stageIn) {
     uint64_t h[2] = {0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
     auto mix = [&](const void* p, size_t n) {
@@ -2102,6 +2103,7 @@ std::string kernelCacheName(const void* bitcode, size_t size, const FunctionCons
     return name;
 }
 
+// Clone a CompiledKernel and rebind internal Kernel pointers to the clone's vectors.
 std::unique_ptr<CompiledKernel> cloneKernel(const CompiledKernel& src) {
     auto k = std::make_unique<CompiledKernel>(src);
     k->kernel.words = k->words.data();
@@ -2113,6 +2115,7 @@ std::unique_ptr<CompiledKernel> cloneKernel(const CompiledKernel& src) {
     return k;
 }
 
+// Validate cached kernel bounds before trusting deserialized register/table counts.
 bool kernelWithinLimits(const CompiledKernel& c) {
     const Kernel& k = c.kernel;
     const uint64_t bytes = 4ull * c.words.size();
@@ -2120,6 +2123,7 @@ bool kernelWithinLimits(const CompiledKernel& c) {
            128ull * k.instrlen <= bytes && k.constantDataOffset % 4 == 0 && uint64_t(k.constantDataOffset) + k.constantDataSize <= bytes;
 }
 
+// Atomically serialize a compiled compute kernel to disk for cross-boot reuse.
 void kernelCacheSave(const std::string& path, const CompiledKernel& k) {
     if (path.empty()) return;
     CacheWriter w;
@@ -2162,6 +2166,7 @@ void kernelCacheSave(const std::string& path, const CompiledKernel& k) {
     if (!written || rename(tmp.c_str(), path.c_str()) != 0) remove(tmp.c_str());
 }
 
+// Deserialize and bounds-check a cached compute kernel from writable cache or read-only seed.
 std::unique_ptr<CompiledKernel> kernelCacheLoad(const std::string& path, bool trusted) {
     FILE* f = fopen(path.c_str(), "rb");
     if (f == nullptr) return nullptr;
