@@ -604,11 +604,15 @@ def main():
     if not os.path.lexists(hal):
         os.makedirs(os.path.dirname(hal), exist_ok=True)
         os.symlink('/hakios/lib/HakiosAudio.driver', hal)
-    # the Metal plug-in: Metal opens /System/Library/Extensions/<the accelerator's MetalPluginName>.bundle
+    # Arcturus Engine plug-in: /System/Library/Extensions/HakiosMetal.bundle -> /hakios/lib/HakiosMetal.bundle (-> ArcturusEngine.bundle)
     plugin = os.path.join(WORK, 'System/Library/Extensions/HakiosMetal.bundle')
     if not os.path.lexists(plugin):
         os.makedirs(os.path.dirname(plugin), exist_ok=True)
         os.symlink('/hakios/lib/HakiosMetal.bundle', plugin)
+    arcturus_plugin = os.path.join(WORK, 'System/Library/Extensions/ArcturusEngine.bundle')
+    if not os.path.lexists(arcturus_plugin):
+        os.makedirs(os.path.dirname(arcturus_plugin), exist_ok=True)
+        os.symlink('/hakios/lib/ArcturusEngine.bundle', arcturus_plugin)
     # the jobs are ours (/hakios/LaunchDaemons, from mkjobs.py), as on 16.5: Apple's own lists go
     for rel in ('System/Library/NanoLaunchDaemons', 'System/Library/LaunchAngels', 'System/Library/xpc/launchd.plist'):
         path = os.path.join(WORK, rel)
