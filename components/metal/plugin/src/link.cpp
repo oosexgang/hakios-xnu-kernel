@@ -19,11 +19,11 @@
 // a draw that happened. The COL/BFC fallback of ir3_find_output (ir3_shader.h:1197-1215, GL's two-sided colour) is
 // not ported: hakios's front end assigns VARYING_SLOT_VAR0 + n to every Metal varying and never COL0/BFC0
 // (air_to_nir.c translate_output / translate_input), so the fallback could never fire on a Stage from it.
-#include "hakios-metal/render.hpp"
+#include "arcturus-engine/render.hpp"
 
-#include "hakios-metal/a6xx.hpp"
+#include "arcturus-engine/a6xx.hpp"
 
-namespace hakios::metal::render {
+namespace arcturus::engine::render {
 
 namespace {
 
@@ -187,4 +187,4 @@ bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
     return true;
 }
 
-}  // namespace hakios::metal::render
+}  // namespace arcturus::engine::render
