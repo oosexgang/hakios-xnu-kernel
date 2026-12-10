@@ -37,10 +37,10 @@
 #include <thread>
 #include <vector>
 
-#include "hakios-metal/compiler.hpp"
-#include "hakios-metal/metallib.hpp"
+#include "arcturus-engine/compiler.hpp"
+#include "arcturus-engine/metallib.hpp"
 
-using namespace hakios::metal;
+using namespace arcturus::engine;
 
 namespace {
 // compile in a child: true when it compiled; else *why is the refusal, or "the compiler aborted: " and the last line

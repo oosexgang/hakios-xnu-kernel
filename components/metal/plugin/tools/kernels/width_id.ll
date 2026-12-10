@@ -6,7 +6,7 @@
 ;       out[gid] = width * 1000 + (gid & 63);
 ;     }
 ;
-; The width is the SIMD-group's: 64 on the A635 in every stage (hakios-metal keeps ir3 to its single threadsize), the
+; The width is the SIMD-group's: 64 on the A635 in every stage (arcturus-engine keeps ir3 to its single threadsize), the
 ; number the device reports as the pipeline's threadExecutionWidth. Resident Evil 4's mainCS and
 ; CS_MiniClusterCompaction take it, which the front end refused as an input it did not know. The gid term makes every
 ; word differ, so a kernel that wrote one word for all would show. Hand-written, ours, MIT; the metadata's shape is

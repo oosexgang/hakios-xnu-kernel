@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks every constant in include/hakios-metal/a6xx.hpp against Mesa's generated register headers.
+"""Checks every constant in include/arcturus-engine/a6xx.hpp against Mesa's generated register headers.
 
     python3 -I tools/check-a6xx.py [MESA_GEN_DIR] [A6XX_HPP]
 
@@ -177,7 +177,7 @@ def main(argv):
     if not gen_dir:
         sys.exit(__doc__.strip())
     here = os.path.dirname(os.path.abspath(__file__))
-    hpp = argv[2] if len(argv) > 2 else os.path.join(here, "..", "include", "hakios-metal", "a6xx.hpp")
+    hpp = argv[2] if len(argv) > 2 else os.path.join(here, "..", "include", "arcturus-engine", "a6xx.hpp")
 
     defines, enums, scales, muls, arrays, text = read_headers(gen_dir)
     items = read_hpp(hpp)

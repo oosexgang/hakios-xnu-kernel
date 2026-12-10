@@ -21,7 +21,7 @@
 ;
 ; Why the positions are literals chosen by compare-and-select and not read from
 ; a buffer: the first draw binds NO buffer in either stage (the contract's first
-; decision, hakios-metal 4c8c901). No Mesa 25.0.7 driver drives the graphics
+; decision, arcturus-engine 4c8c901). No Mesa 25.0.7 driver drives the graphics
 ; IBO table non-bindless, so a `device float2 *p` indexed by vid would need a
 ; load state no witness emits; turnip's own clear path draws from exactly this
 ; shape of VS (nir_load_vertex_id and bcsel of load_const, tu_clear_blit.cc:

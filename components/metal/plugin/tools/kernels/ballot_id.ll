@@ -6,7 +6,7 @@
 ;       out[gid] = (gid & 1) ? uint(m >> 32) : uint(m);
 ;     }
 ;
-; Dispatched in groups of 64, one group of 64 lanes each (hakios-metal keeps ir3 to its single threadsize), so the
+; Dispatched in groups of 64, one group of 64 lanes each (arcturus-engine keeps ir3 to its single threadsize), so the
 ; mask's bit l is (group base + l) % 3 == 0: a pattern that differs from group to group, and a high half that is not
 ; zero -- a 32-lane mask or a truncated one reads 0 in every odd word. Resident Evil 4's culling passes elect a lane
 ; with a ballot, which the front end refused. Hand-written, ours, MIT; the metadata's shape is Apple's convention, as

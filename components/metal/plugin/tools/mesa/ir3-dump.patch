@@ -1,15 +1,15 @@
-Teach ir3_compiler to write the variant out: -o FILE, a hakios::metal::Kernel fixture.
+Teach ir3_compiler to write the variant out: -o FILE, a arcturus::engine::Kernel fixture.
 
 ir3_compiler prints a listing of what it compiled and keeps the binary to itself.
-hakios-metal dispatches kernels with raw PM4, as Mesa's computerator does, and
+arcturus-engine dispatches kernels with raw PM4, as Mesa's computerator does, and
 needs the words together with the layout ir3 chose around them: where the driver
 params go, which UBO ranges were pushed to consts and to where, the immediates
 and their offset, the register ids of the ids the hardware loads, constlen,
 instrlen, the register footprint. No listing carries all of that, and the AIR
 path has no other place where the variant exists -- the frontend is reached only
 through this tool. So -o FILE writes the variant as the same C++ fixture that
-hakios-metal's tools/ir3-kernel writes for a text kernel (its
-include/hakios-metal/kernel.hpp documents every field and the register that
+arcturus-engine's tools/ir3-kernel writes for a text kernel (its
+include/arcturus-engine/kernel.hpp documents every field and the register that
 reads it), and -s FILE carries the kernel text (the .ll) into it for the record.
 
 The variant is assembled once: ir3_shader_assemble frees the constant data it
@@ -26,13 +26,13 @@ and element class and width, and which sampler indices it names. The dispatch
 sizes its tables from these, not from ir3's num_samp, which counts textures and
 images together and ignores sampler indices (ir3_compiler_nir.c), nor from the
 front end's resource list, which says what was declared and not what the code
-does. The same walk lives in hakios-metal's src/compiler.cpp, and compiler_test
+does. The same walk lives in arcturus-engine's src/compiler.cpp, and compiler_test
 holds the two to each other over tools/kernels/*.ll. A sampled slot the front
 end reserved for Metal's null texture (air_resource.null_texture) is marked as
 such: the draw binds its own texture there, whatever the application bound.
 
 -o is stage-aware (29 October): a VERTEX or FRAGMENT variant is written as a
-hakios::metal::Stage (include/hakios-metal/render.hpp) -- the Kernel as its
+arcturus::engine::Stage (include/arcturus-engine/render.hpp) -- the Kernel as its
 first member, then inputs[] (slot, regid, compmask, inloc, sysval, bary, flat,
 half) and outputs[] (slot, regid, half, and the output's declared class in the
 pad: float or integer, read off the NIR's shader_out variables before lowering)
@@ -53,7 +53,7 @@ lower IO first, so io_to_temporaries found nothing to copy and left orphan
 temporaries whose undef stores nir_opt_undef happened to remove; a second
 store_output to one slot would have won in ir3's setup_output. Compute keeps
 the old order (it has no IO variables) and its fixtures do not change.
-hakios-metal's compileStage runs the same passes in the same order, and
+arcturus-engine's compileStage runs the same passes in the same order, and
 compiler_test holds each Stage compiled there to the fixture written here.
 
 SPDX-License-Identifier: MIT
@@ -88,9 +88,9 @@ SPDX-License-Identifier: MIT
     ir3_shader_disasm(so, bin, stdout);
  }
  
-+/* -o FILE: the compiled variant written out as a hakios::metal::Kernel fixture,
-+ * in the format hakios-metal's tools/ir3-kernel writes for a text kernel (its
-+ * include/hakios-metal/kernel.hpp documents every field and the register that
++/* -o FILE: the compiled variant written out as a arcturus::engine::Kernel fixture,
++ * in the format arcturus-engine's tools/ir3-kernel writes for a text kernel (its
++ * include/arcturus-engine/kernel.hpp documents every field and the register that
 + * reads it): constexpr arrays of the words and the immediates, a constexpr
 + * Kernel with every field in order, and the listing as comments. The two
 + * writers are kept in step by hand; a field added to the struct is added to
@@ -129,7 +129,7 @@ SPDX-License-Identifier: MIT
 + * index (ir3_compiler_nir.c: num_samp = last texture used + 1 + num_images),
 + * so the dispatch cannot size its tables from it; and the front end's resource
 + * list says what was declared, not what the code does with it. The walk is the
-+ * one hakios-metal's compileAir makes in-process (src/compiler.cpp), so that a
++ * one arcturus-engine's compileAir makes in-process (src/compiler.cpp), so that a
 + * fixture and an in-process compile agree field for field (compiler_test):
 + *
 + *   nir_tex_instr          slot texture_index, kind sampled (1): sam/saml with
@@ -350,7 +350,7 @@ SPDX-License-Identifier: MIT
 +static int read_file(const char *filename, void **ptr, size_t *size);
 +
 +/* A framebuffer fetch lowered before ir3_nir_post_finalize would, with the
-+ * layer and the sample it reads made 0 -- what hakios-metal's compiler does
++ * layer and the sample it reads made 0 -- what arcturus-engine's compiler does
 + * (src/compiler.cpp: lowerFbReadSingleLayer, which says why), so that its
 + * fixtures and its compiles agree. Only the reads the lowering added: the
 + * shader's own are counted first and left alone. */
@@ -736,7 +736,7 @@ SPDX-License-Identifier: MIT
 +/* -o for a VERTEX or FRAGMENT variant: the fields of render.hpp's Stage after
 + * its Kernel, in the struct's order, each with a comment, from the variant the
 + * way turnip and fd6 read them (the field comments in render.hpp name the
-+ * register each feeds). The same semantics live in hakios-metal's compileStage
++ * register each feeds). The same semantics live in arcturus-engine's compileStage
 + * (src/compiler.cpp), and compiler_test holds the two to each other field for
 + * field, so a rule changed here is changed there. Slot namespaces differ by
 + * stage -- VARYING_SLOT_POS and FRAG_RESULT_DEPTH are both 0, PSIZ and
@@ -957,12 +957,12 @@ SPDX-License-Identifier: MIT
 +   uint32_t num_words = v->info.size / 4;
 +
 +   fprintf(out,
-+           "// %s: hakios::metal::%s fixture, generated by ir3_compiler -o (tools/mesa/ir3-dump.patch)\n"
++           "// %s: arcturus::engine::%s fixture, generated by ir3_compiler -o (tools/mesa/ir3-dump.patch)\n"
 +           "// from %s for %s (chip id 0x%" PRIx64 ", gen %u). Do not edit; recompile the %s.\n"
 +           "// SPDX-License-Identifier: MIT\n"
 +           "#pragma once\n\n"
-+           "#include \"hakios-metal/%s.hpp\"\n\n"
-+           "namespace hakios::metal::kernels {\n\n",
++           "#include \"arcturus-engine/%s.hpp\"\n\n"
++           "namespace arcturus::engine::kernels {\n\n",
 +           name, stage_fixture ? "Stage" : "Kernel", in_path, fd_dev_name(dev_id), dev_id->chip_id,
 +           dev_info->chip, stage_fixture ? "shader" : "kernel", stage_fixture ? "render" : "kernel");
 +
@@ -990,7 +990,7 @@ SPDX-License-Identifier: MIT
 +
 +   fputs("// The listing (ir3_shader_disasm):\n", out);
 +   emit_comment_block(out, listing);
-+   fputs("\n} // namespace hakios::metal::kernels\n", out);
++   fputs("\n} // namespace arcturus::engine::kernels\n", out);
 +   fclose(out);
 +   free(listing);
 +   printf("wrote %s\n", path);
@@ -1029,7 +1029,7 @@ SPDX-License-Identifier: MIT
     printf("    -c, --chip-id ID - specify chip-id (e.g. 0x007506030500)\n");
     printf("    -h, --help       - show this message\n");
     printf("    -v, --verbose    - verbose compiler/debug messages\n");
-+   printf("    -o, --output FILE - write the variant as a hakios::metal::Kernel fixture\n");
++   printf("    -o, --output FILE - write the variant as a arcturus::engine::Kernel fixture\n");
 +   printf("    -s, --source FILE - the kernel text to carry in the fixture (with -o)\n");
 +   printf("    -n, --name NAME   - the fixture's name (with -o; default: the entry point's)\n");
  }
@@ -1068,7 +1068,7 @@ SPDX-License-Identifier: MIT
     compiler = ir3_compiler_create(NULL, &dev_id, fd_dev_info_raw(&dev_id),
 -                                  &(struct ir3_compiler_options) {});
 +                                  /* the framebuffer fetch through the FS's own texture table, as
-+                                   * hakios-metal's compiler and turnip have it (not bindless set 0) */
++                                   * arcturus-engine's compiler and turnip have it (not bindless set 0) */
 +                                  &(struct ir3_compiler_options) {.bindless_fb_read_descriptor = -1});
  
     if (air_file) {
@@ -1087,7 +1087,7 @@ SPDX-License-Identifier: MIT
 +       * nir_opt_undef removes later -- right output by luck, and a second
 +       * store_output to one slot would win in ir3's setup_output. Compute has
 +       * no IO variables, so its order stays as it was and its fixtures do not
-+       * move; hakios-metal's compileAir keeps the compute order too, and its
++       * move; arcturus-engine's compileAir keeps the compute order too, and its
 +       * compileStage this one, so that a stage compiled there is this fixture.
 +       */
 +      if (stage == MESA_SHADER_COMPUTE || stage == MESA_SHADER_KERNEL)
@@ -1112,7 +1112,7 @@ SPDX-License-Identifier: MIT
 +
     const struct ir3_shader_nir_options options = {};
  
-+   /* hakios-metal's compileStage takes a 16-bit derivative at 32 bits (src/compiler.cpp:
++   /* arcturus-engine's compileStage takes a 16-bit derivative at 32 bits (src/compiler.cpp:
 +    * lowerHalfDerivative says why); so does the fixture */
 +   /* and its [[point_coord]] as a VARYING_SLOT_PNTC input (src/compiler.cpp: lowerPointCoord) */
 +   if (nir->info.stage == MESA_SHADER_FRAGMENT)
@@ -1128,7 +1128,7 @@ SPDX-License-Identifier: MIT
     shader->nir = nir;
  
     ir3_nir_post_finalize(shader);
-+   /* the varyings at 32 bits across the VPC, as hakios-metal's compileStage has them */
++   /* the varyings at 32 bits across the VPC, as arcturus-engine's compileStage has them */
 +   if (nir_shader_intrinsics_pass(nir, widen_half_varyings, nir_metadata_control_flow, NULL))
 +      ir3_optimize_loop(compiler, &shader->options.nir_options, nir);
  
@@ -1188,7 +1188,7 @@ SPDX-License-Identifier: MIT
        return ret;
     }
 -   dump_info(v, info);
-+   /* the prefetch's sampler as hakios-metal's compileStage corrects it */
++   /* the prefetch's sampler as arcturus-engine's compileStage corrects it */
 +   if (!fix_prefetch_samplers(nir, v)) {
 +      fprintf(stderr, "a prefetched texture is sampled through more than one sampler\n");
 +      return -1;

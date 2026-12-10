@@ -14,7 +14,7 @@
 ; Why this variant exists beside tex_sample.ll: there `coords[gid]` is a load from
 ; a constant buffer at an offset that depends on the thread, which ir3 leaves as
 ; an `ldc` through UBO descriptor 1 rather than pushing it into the constant
-; file -- and hakios-metal's dispatch binds pushed ranges only (compute.hpp: "a
+; file -- and arcturus-engine's dispatch binds pushed ranges only (compute.hpp: "a
 ; constant buffer (a UBO range)"), no UBO descriptor table. A texture test should
 ; not also carry that gap, so here every input is a system value or a texture.
 ; With a grid of W x H threads over a W x H texture, thread (x, y) samples the

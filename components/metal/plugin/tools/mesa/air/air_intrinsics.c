@@ -1279,7 +1279,7 @@ discard_op(struct air_ctx *c, const struct air_inst *in)
  *
  * air.simd_ballot is a 64-bit mask with one bit per lane, and it is exact
  * only while a group has at most 64 lanes. That is the driver's to promise,
- * not this frontend's: hakios-metal builds every variant with zeroed
+ * not this frontend's: arcturus-engine builds every variant with zeroed
  * shader_options, IR3_SINGLE_ONLY, so ir3 never doubles the threadsize and a
  * group is threadsize_base, 64 lanes, in every stage -- the execution width
  * the device reports. A driver that lets ir3 run 128 would get the low half
@@ -1341,7 +1341,7 @@ simd_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n,
                              "bool into a 64-bit mask");
       air_note(c, "air.simd_ballot is a mask of the SIMD group this implementation "
                   "has, 64 lanes when the driver keeps ir3 to its single threadsize "
-                  "(hakios-metal does), not Metal's 32: a shader that truncates it to "
+                  "(arcturus-engine does), not Metal's 32: a shader that truncates it to "
                   "32 bits and indexes it by lane & 31 sees two groups of 32 in it");
       air_set(c, &in->base, air_val_ssa(c, nir_ballot(&c->b, 1, 64, a0)));
       return true;
@@ -2544,11 +2544,11 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
        * would then emit stib.b.typed.*.u16/u32 for a half or float value --
        * a typed store converts its source as the type says, so the texture
        * would receive the bit pattern of 1.0h read as the integer 15360 (that
-       * much is the ISA's rule, not a measurement: hakios-metal's dispatch
+       * much is the ISA's rule, not a measurement: arcturus-engine's dispatch
        * refuses a uint-typed kernel over a float format before it runs, and
        * that refusal is what the old typing hit on the phone with Apple's
        * MetalFaceMask_Clear, a texture2d<half, write>). With the store typed
-       * by its value, hakios-metal's tex_fill_h.ll landed 2048 of 2048 exact
+       * by its value, arcturus-engine's tex_fill_h.ll landed 2048 of 2048 exact
        * half bit patterns in an RGBA16Float image on 29 October (hakios
        * logs/012127-run.log). Signedness still comes from the name (.u/.s). */
       unsigned value_arg = arg;
