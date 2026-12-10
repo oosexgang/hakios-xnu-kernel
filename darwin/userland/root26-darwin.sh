@@ -139,10 +139,11 @@ fi
 # plug-in looks in /hakios/share/hakios-metal-cache after its own cache (HakiosMetalCA.m: HM_CACHE_SEED); a stage of
 # another build of the compiler is never taken (its name has the build in it), only room.
 SEED=${ARCTURUS_CACHE_SEED:-${METAL_CACHE_SEED:-$OBJ/metal-cache-seed}}
-if [ -d "$SEED" ] && [ -n "$(ls "$SEED"/*.stage 2> /dev/null)" ]; then
+if [ -d "$SEED" ] && { [ -n "$(ls "$SEED"/*.stage 2> /dev/null)" ] || [ -n "$(ls "$SEED"/*.kernel 2> /dev/null)" ]; }; then
 	mkdir -p "$T/share/arcturus-engine-cache"
-	cp "$SEED"/*.stage "$T/share/arcturus-engine-cache/"
-	echo "  Arcturus: $(ls "$SEED"/*.stage | wc -l) compiled stages from an earlier boot ($(du -sh "$SEED" | cut -f1))"
+	cp "$SEED"/*.stage "$T/share/arcturus-engine-cache/" 2> /dev/null || true
+	cp "$SEED"/*.kernel "$T/share/arcturus-engine-cache/" 2> /dev/null || true
+	echo "  Arcturus: $(ls "$SEED"/*.stage "$SEED"/*.kernel 2>/dev/null | wc -l) compiled cache entries from an earlier boot ($(du -sh "$SEED" | cut -f1))"
 fi
 cp "$OBJ"/*.dylib "$T/lib/"
 # (the test tweak's filter beside it: a scenario copies both into /var/jb/usr/lib/TweakInject, components/tweaks/tweak_test.c)
@@ -273,19 +274,19 @@ fi
 mkdir -p "$T/lib/HakiosAudio.driver"
 cp "$OBJ/HakiosAudio" "$T/lib/HakiosAudio.driver/HakiosAudio"
 cp "$RN/../components/audio/audio_plugin.plist" "$T/lib/HakiosAudio.driver/Info.plist"
-# Arcturus Engine plug-in (darwin/userland/metal.sh): installed as /hakios/lib/ArcturusEngine.bundle, with
+# Arcturus Engine plug-in (darwin/userland/arcturus.sh): installed as /hakios/lib/ArcturusEngine.bundle, with
 # HakiosMetal.bundle symlinked to it so flashed system images (/System/Library/Extensions/HakiosMetal.bundle)
 # resolve directly to ArcturusEngine.
 if [ -f "$OBJ/ArcturusEngine" ]; then
 	mkdir -p "$T/lib/ArcturusEngine.bundle"
 	cp "$OBJ/ArcturusEngine" "$T/lib/ArcturusEngine.bundle/ArcturusEngine"
-	cp "$IOS_REPO/components/metal/plugin/runtime/ArcturusEngine.plist" "$T/lib/ArcturusEngine.bundle/Info.plist"
+	cp "$IOS_REPO/arcturus/runtime/ArcturusEngine.plist" "$T/lib/ArcturusEngine.bundle/Info.plist"
 	ln -sfn ArcturusEngine.bundle "$T/lib/HakiosMetal.bundle"
 	echo "  Arcturus Engine: lib/ArcturusEngine.bundle (HakiosMetal.bundle -> ArcturusEngine.bundle)"
 elif [ -f "$OBJ/HakiosMetal" ]; then
 	mkdir -p "$T/lib/HakiosMetal.bundle"
 	cp "$OBJ/HakiosMetal" "$T/lib/HakiosMetal.bundle/HakiosMetal"
-	cp "$IOS_REPO/components/metal/plugin/runtime/ArcturusEngine.plist" "$T/lib/HakiosMetal.bundle/Info.plist"
+	cp "$IOS_REPO/arcturus/runtime/ArcturusEngine.plist" "$T/lib/HakiosMetal.bundle/Info.plist"
 	echo "  the Metal plug-in: lib/HakiosMetal.bundle"
 fi
 
