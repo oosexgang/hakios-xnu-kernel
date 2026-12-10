@@ -13,7 +13,7 @@
 ; no parameters has it.
 ;
 ; The colour is a literal and not a `constant float4&`: the first draw binds no
-; buffer in either stage (the contract's first decision, hakios-metal 4c8c901),
+; buffer in either stage (the contract's first decision, arcturus-engine 4c8c901),
 ; so this FS has constlen 0 and pushes nothing. The four values are exactly the
 ; RGBA8Unorm bytes 0x20, 0x40, 0x80, 0xff after the hardware's round-to-nearest
 ; (n/255 for integral n is reproduced by UNORM conversion without ambiguity), so

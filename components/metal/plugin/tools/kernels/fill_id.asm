@@ -1,6 +1,6 @@
 ; fill_id: out[gid] = gid * K + c, for every invocation of the grid.
 ;
-; SPDX-License-Identifier: MIT. Ours, written for hakios-metal; nothing of Apple's.
+; SPDX-License-Identifier: MIT. Ours, written for arcturus-engine; nothing of Apple's.
 ; The shape (directives, then a value stored through stib into IBO 0 at the
 ; invocation's own index, then end) is the pattern of Mesa's computerator
 ; example invocationid.asm (MIT), which is where this syntax is documented by

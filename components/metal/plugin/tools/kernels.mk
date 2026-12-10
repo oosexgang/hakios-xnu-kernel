@@ -65,13 +65,13 @@ MESA_ARCHIVES = $(addprefix $(MESA_BUILD)/,$(MESA_ARCHIVE_PATHS))
 MESA_LIBS = -Wl,--start-group $(MESA_ARCHIVES) -Wl,--end-group -lz -lm -pthread
 
 KERNEL_ASM      = $(wildcard tools/kernels/*.asm)
-KERNEL_FIXTURES = $(patsubst tools/kernels/%.asm,tests/fixtures/%.hpp,$(KERNEL_ASM))
+KERNEL_FIXTURES = $(patsubst tools/kernels/%.asm,validation/fixtures/%.hpp,$(KERNEL_ASM))
 
 .PHONY: ir3-kernel fixtures
 
 ir3-kernel: out/host/ir3-kernel
 
-out/host/ir3-kernel: tools/ir3-kernel.cc include/hakios-metal/kernel.hpp tools/kernels.mk
+out/host/ir3-kernel: tools/ir3-kernel.cc include/arcturus-engine/kernel.hpp tools/kernels.mk
 	@mkdir -p $(dir $@)
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -O1 -g -Iinclude $(MESA_DEFS) $(MESA_INC) -o $@ tools/ir3-kernel.cc $(MESA_LIBS)
 
@@ -79,7 +79,7 @@ out/host/ir3-kernel: tools/ir3-kernel.cc include/hakios-metal/kernel.hpp tools/k
 # `make fixtures` and `make air-fixtures` need; without it a source that merely looks newer (a fresh clone writes the
 # files in no particular order) leaves its fixture as it was committed, instead of stopping `make test` on a missing Mesa.
 ifneq ($(wildcard $(MESA_BUILD)/build.ninja),)
-tests/fixtures/%.hpp: tools/kernels/%.asm out/host/ir3-kernel
+validation/fixtures/%.hpp: tools/kernels/%.asm out/host/ir3-kernel
 	out/host/ir3-kernel --chip-id $(CHIP_ID) -o $@ $<
 endif
 
@@ -104,7 +104,7 @@ IR3_COMPILER_LINK_ARGS = $(shell grep -s -m1 -A4 '^build src/gallium/drivers/fre
 	| grep -m1 ' LINK_ARGS = ' | sed 's/^ LINK_ARGS = //')
 KERNEL_LL        = $(wildcard tools/kernels/*.ll)
 KERNEL_BC        = $(patsubst tools/kernels/%.ll,out/host/kernels/%.bc,$(KERNEL_LL))
-KERNEL_AIR_FIXTURES = $(patsubst tools/kernels/%.ll,tests/fixtures/%_air.hpp,$(KERNEL_LL))
+KERNEL_AIR_FIXTURES = $(patsubst tools/kernels/%.ll,validation/fixtures/%_air.hpp,$(KERNEL_LL))
 
 out/host/ir3-dump/ir3_cmdline.c: tools/mesa/ir3-dump.patch $(IR3_CMDLINE_C)
 	@mkdir -p $(dir $@)
@@ -126,7 +126,7 @@ out/host/kernels/%.bc: tools/kernels/%.ll
 	$(LLVM_AS) -o $@ $<
 
 ifneq ($(wildcard $(MESA_BUILD)/build.ninja),)
-tests/fixtures/%_air.hpp: out/host/kernels/%.bc tools/kernels/%.ll $(IR3_COMPILER)
+validation/fixtures/%_air.hpp: out/host/kernels/%.bc tools/kernels/%.ll $(IR3_COMPILER)
 	$(IR3_COMPILER) --chip-id $(CHIP_ID) -o $@ -s tools/kernels/$*.ll -n $*_air $< > out/host/kernels/$*.listing
 endif
 

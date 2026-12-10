@@ -1461,7 +1461,7 @@ dispatch_kernel(struct pipe_screen *screen, const struct air_shader_info *info,
    }
 
    /* The [[threadgroup(n)]] arguments, as the plug-in lays them out
-    * (hakios_metal_cb_set_threadgroup_length_at): end to end past the static
+    * (arcturus_engine_cb_set_threadgroup_length_at): end to end past the static
     * arrays in index order, each 16-aligned, AIR_RUN_TG_LENGTH bytes each
     * (256 when unset), the second and later's bases in the constant buffer the
     * front end reads them from. */

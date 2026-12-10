@@ -1,7 +1,7 @@
 #!/bin/bash
 # Mesa's shader compiler for the driver on the phone: the AIR front end (tools/mesa/air) and ir3 with the
 # patches in tools/mesa, cross-built for iOS with the kernel's compiler. What `make ios MESA=1` links
-# (tools/compiler.mk: HAKIOS_METAL_IOS_MESA_LIBS) and nothing else: the archives of the front end, ir3,
+# (tools/compiler.mk: ARCTURUS_ENGINE_IOS_MESA_LIBS) and nothing else: the archives of the front end, ir3,
 # NIR and Mesa's utilities. No driver of Mesa's and no OpenGL comes out of it.
 #
 #   tools/mk-mesa.sh            into $XNUDEPS/build/mesa: mesa-VERSION/ (the sources, patched) and

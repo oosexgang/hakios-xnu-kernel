@@ -124,7 +124,7 @@ struct air_sampler_state {
  * air_resource.null_texture), and inventing one that nothing can bind would be
  * worse than refusing to.
  */
-#define AIR_MAX_TEXTURES 32   /* a kernel's (hakios-metal kMaxTextureSlots); a draw stage's are 16, refused there */
+#define AIR_MAX_TEXTURES 32   /* a kernel's (arcturus-engine kMaxTextureSlots); a draw stage's are 16, refused there */
 
 struct air_resource {
    enum air_resource_kind kind;
