@@ -95,6 +95,7 @@
 #include <IOKit/IOKitLib.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <pthread/qos.h>
 #include <execinfo.h>
 #include <ptrauth.h>
 #include <mach-o/dyld.h>
@@ -2231,6 +2232,7 @@ HM_REFUSES_OUT_LOUD
 	NSMutableIndexSet *_visibilityCounted;      /* the result words (offset / 8) a draw of this encoder has counted into */
 	struct ca_paths_map _mask;                  /* CoreAnimation's path mask: each band's columns where it may not be 0 */
 	BOOL _inPathDraw;                           /* -hakiosPathDraw: is drawing (its draw is not judged again) */
+	BOOL _vsTexDirty;                           /* vertex textures/samplers need syncing to core before draw */
 }
 - (instancetype)initWithHakiosCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
 			       colorTexture:(ArcturusTexture *)texture;
@@ -6738,42 +6740,40 @@ struct hm_canary {
 static unsigned
 hm_statics_exclude(void)
 {
-	static double lastLook = -1;
+	static uint32_t polls;
 	static int v = 0;
 
-	if (hm_now() - lastLook >= 0.5) {
+	if ((__atomic_fetch_add(&polls, 1, __ATOMIC_RELAXED) & 127u) == 0) {
 		FILE *f = fopen("/private/var/tmp/arcturus-engine-statics-exclude", "r");
 		int n = 0;
-		lastLook = hm_now();
 		if (f != NULL) {
 			if (fscanf(f, "%d", &n) != 1) n = 0;
 			fclose(f);
 		}
 		if (n != v) hm_print("statics: blocks %d kept out of the static groups\n", n);
-		v = n;
+		__atomic_store_n(&v, n, __ATOMIC_RELAXED);
 	}
-	return (unsigned)v;
+	return (unsigned)__atomic_load_n(&v, __ATOMIC_RELAXED);
 }
 
 /* /private/var/tmp/arcturus-engine-statics: the static groups on (off by default: -[ArcturusCommandBuffer initWithHakiosQueue:]) */
 static BOOL
 hm_statics_on(void)
 {
-	static double lastLook = -1;
+	static uint32_t polls;
 	static BOOL file;
 
-	if (hm_now() - lastLook >= 1.0) {
-		lastLook = hm_now();
-		file = access("/private/var/tmp/arcturus-engine-statics", F_OK) == 0;
+	if ((__atomic_fetch_add(&polls, 1, __ATOMIC_RELAXED) & 127u) == 0) {
+		__atomic_store_n(&file, access("/private/var/tmp/arcturus-engine-statics", F_OK) == 0, __ATOMIC_RELAXED);
 	}
-	return file;
+	return __atomic_load_n(&file, __ATOMIC_RELAXED);
 }
 
 static BOOL
 hm_canary_on(void)
 {
 	static int boot = -1;
-	static double lastLook = -1;
+	static uint32_t polls;
 	static BOOL file;
 
 	if (boot < 0) {
@@ -6783,11 +6783,10 @@ hm_canary_on(void)
 		boot = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_canary=1") != NULL;
 	}
 	if (boot) return YES;
-	if (hm_now() - lastLook >= 1.0) {
-		lastLook = hm_now();
-		file = access("/private/var/tmp/arcturus-engine-canary", F_OK) == 0;
+	if ((__atomic_fetch_add(&polls, 1, __ATOMIC_RELAXED) & 2047u) == 0) {
+		__atomic_store_n(&file, access("/private/var/tmp/arcturus-engine-canary", F_OK) == 0, __ATOMIC_RELAXED);
 	}
-	return file;
+	return __atomic_load_n(&file, __ATOMIC_RELAXED);
 }
 
 static uint64_t
@@ -6820,20 +6819,19 @@ static unsigned hm_reuse_checked, hm_reuse_racing;
 static unsigned
 hm_depth_limit(void)
 {
-	static double lastLook = -1;
+	static uint32_t polls;
 	static unsigned k;
 
-	if (hm_now() - lastLook >= 1.0) {
-		lastLook = hm_now();
+	if ((__atomic_fetch_add(&polls, 1, __ATOMIC_RELAXED) & 127u) == 0) {
 		FILE *f = fopen("/private/var/tmp/arcturus-engine-depth", "r");
 		unsigned v = 0;
 		if (f != NULL) {
 			if (fscanf(f, "%u", &v) != 1) v = 0;
 			fclose(f);
 		}
-		k = v > 8 ? 8 : v;
+		__atomic_store_n(&k, v > 8 ? 8 : v, __ATOMIC_RELAXED);
 	}
-	return k;
+	return __atomic_load_n(&k, __ATOMIC_RELAXED);
 }
 
 static pthread_mutex_t hm_depth_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -6847,14 +6845,13 @@ static double hm_depth_waited;
 static BOOL
 hm_sched_old(void)
 {
-	static double lastLook = -1;
+	static uint32_t polls;
 	static BOOL file;
 
-	if (hm_now() - lastLook >= 1.0) {
-		lastLook = hm_now();
-		file = access("/private/var/tmp/hakios-sched-old", F_OK) == 0;
+	if ((__atomic_fetch_add(&polls, 1, __ATOMIC_RELAXED) & 127u) == 0) {
+		__atomic_store_n(&file, access("/private/var/tmp/hakios-sched-old", F_OK) == 0, __ATOMIC_RELAXED);
 	}
-	return file;
+	return __atomic_load_n(&file, __ATOMIC_RELAXED);
 }
 static uint64_t hm_commit_seq, hm_completed_max_seq;    /* (metal_canary) commits numbered; the highest whose completion has come */
 static unsigned hm_completed_out_of_order;              /* completions that came after a later commit's */
@@ -6963,8 +6960,26 @@ static unsigned hm_completed_out_of_order;              /* completions that came
 
 HM_REFUSES_OUT_LOUD
 
+static BOOL
+hm_touch_lat_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		on = hm_boot_arg_set("touch_lat=1");
+	}
+	return on != 0;
+}
+
 - (instancetype)initWithHakiosQueue:(ArcturusCommandQueue *)queue
 {
+	if (hm_window_server()) {
+		static __thread BOOL qosSet;
+		if (!qosSet) {
+			qosSet = YES;
+			pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+		}
+	}
 	/* what IOGPUMetalCommandBuffer sends to super. THIS CALL BLOCKS when the queue's semaphore is empty, so by the
 	 * time it returns a slot is held and owed (see -hakiosPaySlot) */
 	self = [super initWithQueue:queue retainedReferences:YES synchronousDebugMode:NO];
@@ -6973,7 +6988,9 @@ HM_REFUSES_OUT_LOUD
 	}
 	_queue = [queue retain];
 	_cb = arcturus_engine_cb_new([queue hakiosQueue]);
-	_createdAt = hm_now();
+	if (hm_fps_on() || hm_timeline_on() || hm_touch_lat_on()) {
+		_createdAt = hm_now();
+	}
 	if (_cb != NULL) {
 		arcturus_engine_cb_skip_refused(_cb, !hm_strict());
 		arcturus_engine_cb_set_profile(_cb, hm_fps_on());
@@ -7695,25 +7712,25 @@ hm_gmem_off(void)
 			cycleFrom = hm_now();
 		}
 	}
-	/* (and /private/var/tmp/hakios-gmem-off, when it is there, a number: in its place from then on, looked at every
-	 * half second -- a bisect's variants one after another in one boot, said by a script on the phone) */
+	/* (and /private/var/tmp/hakios-gmem-off, when it is there, a number: in its place from then on, looked at periodically
+	 * without trapping the timer on every command buffer) */
 	{
-		static double lastLook = -1;
+		static uint32_t polls;
 		static int fromFile = -1;
-		if (hm_now() - lastLook >= 0.5) {
-			lastLook = hm_now();
+		if ((__atomic_fetch_add(&polls, 1, __ATOMIC_RELAXED) & 127u) == 0) {
 			FILE *f = fopen("/private/var/tmp/hakios-gmem-off", "r");
 			int v = -1;
 			if (f != NULL) {
 				if (fscanf(f, "%d", &v) != 1) v = -1;
 				fclose(f);
 			}
-			if (v != fromFile) {
-				fromFile = v;
-				if (v >= 0) hm_print("metal_gmem_off=%d from /private/var/tmp/hakios-gmem-off\n", v);
+			const int prev = __atomic_exchange_n(&fromFile, v, __ATOMIC_RELAXED);
+			if (v != prev && v >= 0) {
+				hm_print("metal_gmem_off=%d from /private/var/tmp/hakios-gmem-off\n", v);
 			}
 		}
-		if (fromFile >= 0) return (unsigned)fromFile;
+		const int cur = __atomic_load_n(&fromFile, __ATOMIC_RELAXED);
+		if (cur >= 0) return (unsigned)cur;
 	}
 	if (cycleCount == 0) {
 		return (unsigned)bits;
@@ -8492,25 +8509,19 @@ static void
 hm_completed(arcturus_engine_cb *cb, void *context)
 {
 	ArcturusCommandBuffer *self = (ArcturusCommandBuffer *)context;
+	const BOOL needTime = hm_fps_on() || hm_timeline_on() || hm_touch_lat_on();
+	const double now = needTime ? hm_now() : 0.0;
 
-	hm_timeline([self hakiosCreatedAt], [self GPUStartTime], hm_now(), (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e9);
-	{
-		/* (hakios) boot-arg touch_lat=1: "tl: M made US committed US done US gpu US" of every command buffer, in
-		 * the microseconds of mach_absolute_time the other "tl:" lines use (the display's tl: v and tl: y beside it) */
-		static int lines = -1;
-
-		if (lines < 0) {
-			char args[1024] = "";
-			size_t size = sizeof(args) - 1;
-
-			lines = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "touch_lat=1") != NULL;
-		}
-		if (lines) {
-			fprintf(stderr, "tl: M made %.0f committed %.0f done %.0f gpu %.0f\n", [self hakiosCreatedAt] * 1e6,
-				[self GPUStartTime] * 1e6, hm_now() * 1e6, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e3);
-		}
+	if (hm_timeline_on()) {
+		hm_timeline([self hakiosCreatedAt], [self GPUStartTime], now, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e9);
 	}
-	hm_fps_note(NO, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e9, hm_now() - [self GPUStartTime], cb);
+	if (hm_touch_lat_on()) {
+		fprintf(stderr, "tl: M made %.0f committed %.0f done %.0f gpu %.0f\n", [self hakiosCreatedAt] * 1e6,
+			[self GPUStartTime] * 1e6, now * 1e6, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e3);
+	}
+	if (hm_fps_on()) {
+		hm_fps_note(NO, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e9, now - [self GPUStartTime], cb);
+	}
 	/* arcturus-engine's queue thread has no autorelease pool of its own, and the NSError built here and whatever a
 	 * handler autoreleases would otherwise leak, silently, once per command buffer */
 	@autoreleasepool {
@@ -8537,7 +8548,8 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 	@synchronized (self) {
 		_committed = YES;
 	}
-	_committedAt = hm_now();
+	const BOOL trackCommitTime = hm_fps_on() || hm_timeline_on() || hm_touch_lat_on() || hm_canary_on();
+	_committedAt = trackCommitTime ? hm_now() : 0.0;
 	if (hm_canary_on()) {
 		/* (metal_canary: registers a draw's other words wrote that its static group holds -- appendGrouped's invariant, 0) */
 		/* (and kGmemVerifyStatics, on with the canary: draws whose static group held other words than their own) */
@@ -8569,7 +8581,9 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 	for (NSArray *w in _waits) {
 		met = met && [[w objectAtIndex:0] hakiosReached:[[w objectAtIndex:1] unsignedLongLongValue]];
 	}
-	hm_fps_encoded(_committedAt - _createdAt, !met || [_queue hakiosDeferring]);
+	if (hm_fps_on()) {
+		hm_fps_encoded(_committedAt - _createdAt, !met || [_queue hakiosDeferring]);
+	}
 	if (!met || [_queue hakiosDeferring]) {
 		/* held: committed to the GPU from the queue's own serial queue once every value it waits for has come */
 		NSArray *waits = [_waits copy];
@@ -8605,10 +8619,10 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 		return;
 	}
 	{
-		const double began = hm_now();
+		const double began = hm_fps_on() ? hm_now() : 0.0;
 
 		arcturus_engine_cb_commit(_cb, hm_completed, self);
-		hm_fps_commit(hm_now() - began);
+		if (began != 0.0) hm_fps_commit(hm_now() - began);
 	}
 	if (_canaryCount != 0) {
 		const uint32_t fence = arcturus_engine_cb_fence(_cb);
@@ -10715,6 +10729,7 @@ hm_prewarm_start(void)
 	_colorTexture = [texture retain];
 	_pass = *pass;
 	_frontFacingWinding = MTLWindingClockwise;   /* Metal's default */
+	_vsTexDirty = YES;
 	hm_mask_begin(&_pass, &_mask);
 	return self;
 }
@@ -10966,6 +10981,9 @@ hm_prewarm_start(void)
 		table[index] = texture;
 		ptrs[index] = texture != nil ? [(ArcturusTexture *)texture hakiosTexture] : NULL;
 	}
+	if (vertex) {
+		_vsTexDirty = YES;
+	}
 	[(ArcturusTexture *)texture hakiosRefreshShadow];
 	if (texture != nil && index + 1 > *highest) {
 		*highest = (unsigned)index + 1;
@@ -10996,6 +11014,9 @@ hm_prewarm_start(void)
 	}
 	if (sampler != nil && index + 1 > *highest) {
 		*highest = (unsigned)index + 1;
+	}
+	if (vertex) {
+		_vsTexDirty = YES;
 	}
 }
 - (void)setVertexTexture:(id)texture atIndex:(NSUInteger)index           { [self hakiosSetTexture:texture atIndex:index vertex:YES]; }
@@ -11707,7 +11728,10 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 			}
 		}
 	}
-	arcturus_engine_cb_set_vertex_textures(cb, _vsTexPtr, _vsHighestTexture, _vsSampPtr, _vsHighestSampler);
+	if (_vsTexDirty || _vsHighestTexture != 0 || _vsHighestSampler != 0) {
+		arcturus_engine_cb_set_vertex_textures(cb, _vsTexPtr, _vsHighestTexture, _vsSampPtr, _vsHighestSampler);
+		_vsTexDirty = NO;
+	}
 	arcturus_engine_program *program = [_pipeline hakiosProgramFor:_fsBufPtr offsets:_fsOffsets count:_fsHighest];
 
 	hm_dump_config(arcturus_engine_program_name(program), _fsBufPtr, _fsOffsets, _fsHighest);
