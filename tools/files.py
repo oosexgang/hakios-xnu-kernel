@@ -20,7 +20,7 @@ LISTED = '.tracked-files'
 # (what is never the repository's in a tree with no git: anywhere, and at its top -- .gitignore's directories of
 # build output, logs and device packages brought in)
 SKIP_ANYWHERE = {'.git', '__pycache__'}
-SKIP_AT_TOP = {'build', 'logs', 'devices'}
+SKIP_AT_TOP = {'build', 'out', 'logs', 'devices'}
 
 
 def checkout(root):

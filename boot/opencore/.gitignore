@@ -1,0 +1,12 @@
+# what opencore reads off a phone and builds from it: the maker's files, never published
+/out/
+*.img
+*.fd
+*.dtb
+*.efi
+*.ipsw
+*.apfs
+# Google's platform-tools, when unpacked beside the tool
+/platform-tools/
+__pycache__/
+.DS_Store

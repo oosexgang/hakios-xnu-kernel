@@ -1,0 +1,68 @@
+{
+ "_comment": "Phones whose HakiOS ports exist. framebuffer: the screen the phone's bootloader leaves lit. status: what was seen, and where it is recorded. Values are added only when they are known.",
+ "redwood": {
+  "title": "POCO X5 Pro 5G",
+  "vendor": "xiaomi",
+  "soc": "sm7325",
+  "framebuffer": "0xE1000000",
+  "bootargs": [
+   "launchd_unsecure_cache=1",
+   "cpufreq=1",
+   "touchscreen=1",
+   "buttons=1",
+   "backlight=1",
+   "thermal=2",
+   "th_trip=800",
+   "th_clear=740",
+   "ufs=2",
+   "bootcpu=7",
+   "gpu=1",
+   "metal=1",
+   "fb_hz=120",
+   "metal_gmem_binning=1"
+  ],
+  "cpus": 8,
+  "darwin": {
+   "seen": [
+    "24B119"
+   ],
+   "note": "Darwin 27.2 home screen, 120 Hz + Arcturus Engine GMEM/PM4 scheduler."
+  }
+ },
+ "renoir": {
+  "title": "Xiaomi Mi 11 Lite 5G",
+  "soc": "sm7350",
+  "darwin": {
+   "seen": [
+    "24B119",
+    "23G90"
+   ],
+   "note": "Home screen from RAM, drawn in software."
+  }
+ },
+ "macan": {
+  "title": "OnePlus Ace 6T",
+  "soc": "sm8845",
+  "darwin": {
+   "seen": [
+    "24B119"
+   ],
+   "note": "Home screen on the author's tree."
+  }
+ },
+ "nabu": {
+  "title": "Xiaomi Pad 5",
+  "soc": "sm8150",
+  "apple": {
+   "name": "iPad 9",
+   "model": "iPad12,1",
+   "system": "iPadOS"
+  },
+  "darwin": {
+   "seen": [
+    "24B119"
+   ],
+   "note": "Home screen; system image installed once as an Android DSU."
+  }
+ }
+}

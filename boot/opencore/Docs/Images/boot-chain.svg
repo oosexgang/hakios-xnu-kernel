@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="150" viewBox="0 0 960 150" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <rect width="960" height="150" rx="14" fill="#0d1117"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/>
+    </marker>
+  </defs>
+  <g font-size="15" text-anchor="middle">
+    <rect x="20" y="40" width="130" height="56" rx="9" fill="#161b22" stroke="#30363d"/>
+    <text x="85" y="64" fill="#e6edf3" font-weight="600">fastboot boot</text>
+    <text x="85" y="84" fill="#8b949e" font-size="12">boot.img, from RAM</text>
+
+    <rect x="178" y="40" width="130" height="56" rx="9" fill="#161b22" stroke="#30363d"/>
+    <text x="243" y="64" fill="#e6edf3" font-weight="600">ABL</text>
+    <text x="243" y="84" fill="#8b949e" font-size="12">the phone's own</text>
+
+    <rect x="336" y="40" width="130" height="56" rx="9" fill="#1f2a1a" stroke="#bdb76b"/>
+    <text x="401" y="64" fill="#bdb76b" font-weight="700">OpenDuet</text>
+    <text x="401" y="84" fill="#c9c58a" font-size="12">OpenCore's UEFI</text>
+
+    <rect x="494" y="40" width="130" height="56" rx="9" fill="#161b22" stroke="#30363d"/>
+    <text x="559" y="64" fill="#e6edf3" font-weight="600">loader.efi</text>
+    <text x="559" y="84" fill="#8b949e" font-size="12">HakiOS's loader</text>
+
+    <rect x="652" y="40" width="130" height="56" rx="9" fill="#161b22" stroke="#30363d"/>
+    <text x="717" y="64" fill="#e6edf3" font-weight="600">XNU</text>
+    <text x="717" y="84" fill="#8b949e" font-size="12">the HakiOS kernel</text>
+
+    <rect x="810" y="40" width="130" height="56" rx="9" fill="#161b22" stroke="#30363d"/>
+    <text x="875" y="64" fill="#e6edf3" font-weight="600">Boot Menu</text>
+    <text x="875" y="84" fill="#8b949e" font-size="12">then the shell</text>
+  </g>
+  <g stroke="#8b949e" stroke-width="2" marker-end="url(#arrow)">
+    <line x1="152" y1="68" x2="175" y2="68"/>
+    <line x1="310" y1="68" x2="333" y2="68"/>
+    <line x1="468" y1="68" x2="491" y2="68"/>
+    <line x1="626" y1="68" x2="649" y2="68"/>
+    <line x1="784" y1="68" x2="807" y2="68"/>
+  </g>
+  <text x="480" y="128" fill="#8b949e" font-size="13" text-anchor="middle">any Snapdragon phone with an unlocked bootloader; nothing written to the phone</text>
+</svg>
