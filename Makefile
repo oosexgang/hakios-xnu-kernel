@@ -31,6 +31,11 @@ help:
 	@echo "make changed        the tests of what changed since the last commit, run (scripts/tests-for.py --changed --run)"
 	@echo "make new-driver NAME=name  a new driver from the guide's example, with its test (scripts/new-driver.py)"
 	@echo "make release VERSION=x.y   the sources of a release, checked, in build/release/ (scripts/release.sh)"
+	@echo "make package DEVICE=NAME [MODE=auto|open|full]   build product package in out/target/product/NAME/"
+	@echo "make bootimage DEVICE=NAME   build OpenCore EFI + OpenDuet boot.img into out/target/product/NAME/"
+	@echo "make opencore [CMD=\"...\"]   run embedded HakiOS OpenCore (boot/opencore)"
+	@echo "make arcturus       build and test graphics/arcturus + arcturus-helper"
+	@echo "make clean-out      remove out/target packaging outputs"
 	@echo "make kernel         build the kernel (kernel/build.sh; Documentation/building.md says what it needs)"
 	@echo "make loader         build the loader (arch/arm64/boot/build.sh: clang and lld)"
 	@echo "make kernel-check   compile every file and link the kernel with LLVM's tools, warnings shown (no theos)"
@@ -177,3 +182,22 @@ qemu:
 	workbench/qemu_boot_test.sh $(KERNEL)
 	workbench/qemu_post_test.sh $(KERNEL)
 	workbench/qemu_smp_test.sh $(KERNEL)
+
+DEVICE ?= redwood
+VARIANT ?= userdebug
+MODE ?= auto
+.PHONY: package bootimage opencore arcturus clean-out
+package:
+	scripts/package.sh --device $(DEVICE) --variant $(VARIANT) --mode $(MODE) $(if $(DEFCONFIG),--defconfig $(DEFCONFIG))
+
+bootimage:
+	scripts/package.sh --device $(DEVICE) --variant $(VARIANT) --mode $(MODE) --no-zip $(if $(DEFCONFIG),--defconfig $(DEFCONFIG))
+
+opencore:
+	tools/opencore.sh $(CMD)
+
+arcturus:
+	$(MAKE) -C graphics/arcturus check helper-test helper
+
+clean-out:
+	rm -rf out
