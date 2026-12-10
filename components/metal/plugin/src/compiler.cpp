@@ -1,4 +1,4 @@
-#include "hakios-metal/compiler.hpp"
+#include "arcturus-engine/compiler.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -11,10 +11,12 @@
 #include <mutex>
 #include <set>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#ifdef HAKIOS_METAL_MESA
+#ifdef ARCTURUS_ENGINE_MESA
 // Mesa's headers carry their own C++ guards (and templates behind them: no extern "C" around these) and are not clean
 // under -Wextra, so the Makefile hands them in as system headers (tools/compiler.mk)
 #include "nir.h"
@@ -24,10 +26,10 @@
 #include "ir3/ir3_shader.h"
 #include "common/freedreno_dev_info.h"
 #include "util/ralloc.h"
-#include "hakios-metal/a6xx.hpp"
+#include "arcturus-engine/a6xx.hpp"
 #endif
 
-namespace hakios::metal {
+namespace arcturus::engine {
 
 namespace {
 thread_local std::vector<LinkedFunction> tLinked;   // LinkedScope's
@@ -39,7 +41,7 @@ LinkedScope::LinkedScope(std::vector<LinkedFunction> functions) : saved_(std::mo
 LinkedScope::~LinkedScope() { tLinked = std::move(saved_); }
 thread_local const KernelStageInput* tStageIn = nullptr;   // StageInScope's
 
-#ifdef HAKIOS_METAL_MESA
+#ifdef ARCTURUS_ENGINE_MESA
 bool guessStageInput(const void* bitcode, size_t size, uint32_t firstBuffer, KernelStageInput* out) {
     static const struct { const char* name; uint32_t format, bytes; } kTypes[] = {
         {"float", 28, 4}, {"float2", 29, 8}, {"float3", 30, 12}, {"float4", 31, 16}, {"half", 53, 2}, {"half2", 25, 4},
@@ -72,7 +74,7 @@ bool guessStageInput(const void*, size_t, uint32_t, KernelStageInput*) { return 
 StageInScope::StageInScope(const KernelStageInput* input) : saved_(tStageIn) { tStageIn = input; }
 StageInScope::~StageInScope() { tStageIn = saved_; }
 
-#ifndef HAKIOS_METAL_MESA
+#ifndef ARCTURUS_ENGINE_MESA
 
 bool hasCompiler() { return false; }
 
@@ -89,6 +91,7 @@ std::unique_ptr<CompiledStage> compileStage(const void*, size_t, std::string* wh
 std::unique_ptr<CompiledStage> compileStageCached(const void*, size_t, const FunctionConstants&, uint32_t, const KnownBuffer*, uint32_t) { return nullptr; }
 
 const char* compilerBuild() { return "none"; }
+uint32_t stageCacheGen() { return 0; }
 
 std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage>, std::shared_ptr<CompiledStage>, PixelFormat, std::string* why) {
     *why = "no compiler in this build: it is linked in with MESA_BUILD= (tools/compiler.mk), and was not";
@@ -134,6 +137,7 @@ struct ThreadCompiler {
         // set 0, which this driver never binds
         ir3_compiler_options options{};
         options.bindless_fb_read_descriptor = -1;
+        options.disable_cache = true;
         // the GLSL type cache, which ir3 uses for the driver UBOs' types (get_driver_ubo_type: a module's constant table
         // is read through one); a reference for each compiler, given back with it
         glsl_type_singleton_init_or_ref();
@@ -467,9 +471,9 @@ bool dropUnreadScratch(nir_shader* nir) {
 // on them: 3.1-5.3 ms for 77x184 to 184x125 pixels on the phone, iconservicesagent's icons blocking the window server's
 // frames behind them on the GPU. Every access must be one dwords can serve: 32-bit components at a 4-byte alignment,
 // 64-bit ones as two dwords, an 8- or 16-bit scalar inside one dword (a store read, merged and written back); else the
-// scratch is left as it is. HAKIOS_METAL_KEEP_SCRATCH=1: never (a bisect).
+// scratch is left as it is. ARCTURUS_ENGINE_KEEP_SCRATCH=1: never (a bisect).
 bool scratchToLocal(nir_shader* nir) {
-    if (nir->scratch_size == 0 || nir->scratch_size > 256 || getenv("HAKIOS_METAL_KEEP_SCRATCH") != nullptr) return false;
+    if (nir->scratch_size == 0 || nir->scratch_size > 256 || getenv("ARCTURUS_ENGINE_KEEP_SCRATCH") != nullptr) return false;
     nir_function_impl* entry = nir_shader_get_entrypoint(nir);
     if (entry == nullptr) return false;
     std::vector<nir_intrinsic_instr*> uses;
@@ -549,9 +553,9 @@ bool scratchToLocal(nir_shader* nir) {
     return true;
 }
 
-// HAKIOS_METAL_PHASES=1: each phase of a stage's compile timed, on standard error (where a specialisation's time goes)
+// ARCTURUS_ENGINE_PHASES=1: each phase of a stage's compile timed, on standard error (where a specialisation's time goes)
 void phase(const char* what) {
-    static const bool on = getenv("HAKIOS_METAL_PHASES") != nullptr;
+    static const bool on = getenv("ARCTURUS_ENGINE_PHASES") != nullptr;
     if (!on) return;
     static thread_local std::chrono::steady_clock::time_point last;
     const auto now = std::chrono::steady_clock::now();
@@ -659,7 +663,7 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
     // ...and the branches the folded values decide taken away at once, with what only they used: ir3's own passes
     // would do the same, but only after running over the whole uber shader first (ir3_finalize_nir, 494 of a
     // specialisation's 700 ms on this machine)
-    if (known != nullptr && getenv("HAKIOS_METAL_NO_EARLY_DCE") == nullptr) {
+    if (known != nullptr && getenv("ARCTURUS_ENGINE_NO_EARLY_DCE") == nullptr) {
         for (bool progress = true; progress;) {
             progress = nir_opt_dead_cf(t.nir);
             progress = nir_opt_dce(t.nir) || progress;
@@ -1243,9 +1247,9 @@ bool fillKernel(Translation& t, const KernelHome& out, uint32_t highestSampler, 
     }
     out.words.assign(t.bin, t.bin + v->info.size / 4);
     out.immediates.assign(cs->immediates, cs->immediates + cs->immediates_count);
-    // (HAKIOS_METAL_LISTING=0: none -- the disassembly is a fifth of a CoreAnimation stage's compile, and the window
+    // (ARCTURUS_ENGINE_LISTING=0: none -- the disassembly is a fifth of a CoreAnimation stage's compile, and the window
     // server reads no listing)
-    static const bool listings = [] { const char* e = getenv("HAKIOS_METAL_LISTING"); return e == nullptr || e[0] != '0'; }();
+    static const bool listings = [] { const char* e = getenv("ARCTURUS_ENGINE_LISTING"); return e == nullptr || e[0] != '0'; }();
     if (listings) {
         char* text = nullptr;
         size_t length = 0;
@@ -1494,7 +1498,7 @@ const char* className(uint8_t element) { return element == kElemFloat ? "floats"
 
 bool hasCompiler() { return theCompiler() != nullptr; }
 
-std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants) {
+std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants) {
     if (theCompiler() == nullptr) {
         refuse(why, "ir3 has no compiler for chip 0x06030500");
         return nullptr;
@@ -1535,7 +1539,7 @@ std::unique_ptr<CompiledStage> compileStageOnce(const void* bitcode, size_t size
 // registers the ISA addresses and still spilled to private memory -- 512 bytes a fiber, 144 reloads; without the
 // preamble the same function needs 21 registers and spills nothing. A stage that spills is compiled again without
 // it, and that one is taken when it spills less.
-// Stages compiled before, kept on disk (HAKIOS_METAL_CACHE=DIR): a CoreAnimation uber shader variant takes up to a
+// Stages compiled before, kept on disk (ARCTURUS_ENGINE_CACHE=DIR): a CoreAnimation uber shader variant takes up to a
 // second to compile, and the window server draws nothing while one does -- 66 of them in a minute of use on the
 // phone, every time the process starts. A stage is filed under a hash of what made it (the bitcode, the constants,
 // IBO_BASE, the known buffer) and of this build (the layout of Stage is written as it lies in memory); what comes
@@ -1579,19 +1583,19 @@ struct CacheReader {
 };
 constexpr uint32_t kCacheMagic = 0x53434d48;   // "HMCS"
 // What the compiler is, for the cache's key: the Makefile's hash of this file, the driver's headers and the Mesa
-// archives linked in (HAKIOS_METAL_CACHE_BUILD), so that a stage compiled before stays good across a rebuild of the
+// archives linked in (ARCTURUS_ENGINE_CACHE_BUILD), so that a stage compiled before stays good across a rebuild of the
 // library that changed nothing of the compiler -- with __DATE__ and __TIME__ every rebuild of the plug-in (any file
 // of the core recompiles them all) emptied a cache that var_store had kept across boots, and the window server paid
 // its 66 to 103 first compiles again. Without the define, the old key: a build is its own.
-#ifdef HAKIOS_METAL_CACHE_BUILD
-const char* const kCacheBuild = HAKIOS_METAL_CACHE_BUILD;
+#ifdef ARCTURUS_ENGINE_CACHE_BUILD
+const char* const kCacheBuild = ARCTURUS_ENGINE_CACHE_BUILD;
 #else
 const char* const kCacheBuild = __DATE__ " " __TIME__;
 #endif
 
 // This build's generation of the cache: a hash of kCacheBuild and the layout of Stage, the first part of every stage's
 // file name. A stage compiled by another build can never be found again (its name mixes that build in), and with no
-// sign of it in the name it was never taken away either: /private/var/db/hakios-metal-cache came to 6750 stages of 18
+// sign of it in the name it was never taken away either: /private/var/db/arcturus-engine-cache came to 6750 stages of 18
 // builds, 116 MB of the memory /private/var lives in (26.11), where this build's were some 2000. With the generation
 // first, stageCachePrune takes the others away.
 static uint32_t stageCacheGeneration() {
@@ -1610,12 +1614,12 @@ static uint32_t stageCacheGeneration() {
 }
 
 // The file name of a stage in the cache (no directory), "" when no cache is configured: the writable directory
-// HAKIOS_METAL_CACHE, and the read-only ones HAKIOS_METAL_CACHE_SEED (':' between them) -- stages compiled on an
+// ARCTURUS_ENGINE_CACHE, and the read-only ones ARCTURUS_ENGINE_CACHE_SEED (':' between them) -- stages compiled on an
 // earlier boot and put into the system image, looked in after the writable one and never written.
 std::string stageCacheName(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase, const KnownBuffer* known,
                            uint32_t fbSamples) {
-    const char* dir = getenv("HAKIOS_METAL_CACHE");
-    const char* seed = getenv("HAKIOS_METAL_CACHE_SEED");
+    const char* dir = getenv("ARCTURUS_ENGINE_CACHE");
+    const char* seed = getenv("ARCTURUS_ENGINE_CACHE_SEED");
     if ((dir == nullptr || dir[0] == 0) && (seed == nullptr || seed[0] == 0)) return {};
     uint64_t h[2] = {0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
     auto mix = [&](const void* p, size_t n) {
@@ -1666,7 +1670,7 @@ std::string stageCacheName(const void* bitcode, size_t size, const FunctionConst
 
 // the writable cache's path for NAME, "" when there is none
 std::string stageCacheWritable(const std::string& name) {
-    const char* dir = getenv("HAKIOS_METAL_CACHE");
+    const char* dir = getenv("ARCTURUS_ENGINE_CACHE");
     if (dir == nullptr || dir[0] == 0 || name.empty()) return {};
     return std::string(dir) + name;
 }
@@ -1855,11 +1859,12 @@ bool knownBufferControlBytes(const void* bitcode, size_t size, const FunctionCon
 }
 
 const char* compilerBuild() { return kCacheBuild; }
+uint32_t stageCacheGen() { return stageCacheGeneration(); }
 
-// Every stage of the writable cache (HAKIOS_METAL_CACHE) that is not of this build's generation, taken away: those of
+// Every stage of the writable cache (ARCTURUS_ENGINE_CACHE) that is not of this build's generation, taken away: those of
 // other builds, and those named before the generation was in the name. How many went.
 unsigned stageCachePrune() {
-    const char* dir = getenv("HAKIOS_METAL_CACHE");
+    const char* dir = getenv("ARCTURUS_ENGINE_CACHE");
     if (dir == nullptr || dir[0] == 0) return 0;
     DIR* d = opendir(dir);
     if (d == nullptr) return 0;
@@ -1868,7 +1873,9 @@ unsigned stageCachePrune() {
     unsigned gone = 0;
     while (struct dirent* e = readdir(d)) {
         const size_t n = strlen(e->d_name);
-        if (n < 6 || strcmp(e->d_name + n - 6, ".stage") != 0 || strncmp(e->d_name, mine, 9) == 0) continue;
+        const bool isCacheFile = (n >= 6 && strcmp(e->d_name + n - 6, ".stage") == 0) ||
+                                 (n >= 7 && strcmp(e->d_name + n - 7, ".kernel") == 0);
+        if (!isCacheFile || strncmp(e->d_name, mine, 9) == 0) continue;
         const std::string path = std::string(dir) + "/" + e->d_name;
         if (unlink(path.c_str()) == 0) gone++;
     }
@@ -1876,25 +1883,123 @@ unsigned stageCachePrune() {
     return gone;
 }
 
-std::unique_ptr<CompiledStage> compileStageCached(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase,
-                                                 const KnownBuffer* known, uint32_t fbSamples) {
+std::unique_ptr<CompiledStage> cloneStage(const CompiledStage& src) {
+    auto s = std::make_unique<CompiledStage>(src);
+    s->stage.k.words = s->words.data();
+    s->stage.k.numWords = uint32_t(s->words.size());
+    s->stage.k.immediates = s->immediates.empty() ? nullptr : s->immediates.data();
+    s->stage.k.numImmediates = uint32_t(s->immediates.size());
+    s->stage.k.name = s->name.c_str();
+    s->stage.k.source = "";
+    return s;
+}
+
+struct StageMemEntry {
+    std::string path;
+    off_t size = 0;
+    time_t mtimeSec = 0;
+    long mtimeNsec = 0;
+    std::shared_ptr<const CompiledStage> stage;
+};
+
+struct StageMemCache {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::unordered_map<std::string, StageMemEntry> mem;
+    std::unordered_set<std::string> inFlight;
+};
+
+StageMemCache& stageMemCache() {
+    static StageMemCache* c = new StageMemCache();
+    return *c;
+}
+
+bool statStageFile(const std::string& path, off_t* size, time_t* mtimeSec, long* mtimeNsec) {
+    struct stat st;
+    if (path.empty() || stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    *size = st.st_size;
+    *mtimeSec = st.st_mtime;
+#if defined(__APPLE__)
+    *mtimeNsec = st.st_mtimespec.tv_nsec;
+#else
+    *mtimeNsec = st.st_mtim.tv_nsec;
+#endif
+    return true;
+}
+
+std::string stageMemKey(const std::string& dir, const std::string& name) {
+    return dir + name;
+}
+
+std::unique_ptr<CompiledStage> lookupStageMem(const std::string& fullPath) {
+    if (fullPath.empty()) return nullptr;
+    off_t sz = 0;
+    time_t sec = 0;
+    long nsec = 0;
+    if (!statStageFile(fullPath, &sz, &sec, &nsec)) return nullptr;
+    std::lock_guard<std::mutex> lk(stageMemCache().mu);
+    auto it = stageMemCache().mem.find(fullPath);
+    if (it == stageMemCache().mem.end()) return nullptr;
+    if (it->second.size == sz && it->second.mtimeSec == sec && it->second.mtimeNsec == nsec && it->second.stage != nullptr) {
+        return cloneStage(*it->second.stage);
+    }
+    stageMemCache().mem.erase(it);
+    return nullptr;
+}
+
+void storeStageMem(const std::string& fullPath, const std::shared_ptr<const CompiledStage>& stage) {
+    if (fullPath.empty() || stage == nullptr) return;
+    off_t sz = 0;
+    time_t sec = 0;
+    long nsec = 0;
+    if (!statStageFile(fullPath, &sz, &sec, &nsec)) return;
+    StageMemCache& c = stageMemCache();
+    std::lock_guard<std::mutex> lk(c.mu);
+    if (c.mem.size() >= 1024 && c.mem.find(fullPath) == c.mem.end()) c.mem.clear();
+    c.mem[fullPath] = StageMemEntry{fullPath, sz, sec, nsec, stage};
+}
+
+std::unique_ptr<CompiledStage> compileStageCachedInto(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase,
+                                                      const KnownBuffer* known, uint32_t fbSamples, std::string* hitPath) {
     if (theCompiler() == nullptr) return nullptr;
     const std::string name = stageCacheName(bitcode, size, constants, iboBase, known, fbSamples);
     const std::string cached = stageCacheWritable(name);
     if (!cached.empty()) {
-        if (std::unique_ptr<CompiledStage> s = stageCacheLoad(cached, false)) return s;
+        if (std::unique_ptr<CompiledStage> s = lookupStageMem(cached)) {
+            if (hitPath != nullptr) *hitPath = cached;
+            return s;
+        }
+        if (std::unique_ptr<CompiledStage> s = stageCacheLoad(cached, false)) {
+            storeStageMem(cached, std::make_shared<const CompiledStage>(*cloneStage(*s)));
+            if (hitPath != nullptr) *hitPath = cached;
+            return s;
+        }
     }
     if (!name.empty()) {
-        const char* seed = getenv("HAKIOS_METAL_CACHE_SEED");
+        const char* seed = getenv("ARCTURUS_ENGINE_CACHE_SEED");
         for (const char* p = seed; p != nullptr && *p != 0;) {
             const char* colon = strchr(p, ':');
             const std::string dir(p, colon != nullptr ? size_t(colon - p) : strlen(p));
             p = colon != nullptr ? colon + 1 : nullptr;
             if (dir.empty()) continue;
-            if (std::unique_ptr<CompiledStage> s = stageCacheLoad(dir + name, true)) return s;
+            const std::string full = stageMemKey(dir, name);
+            if (std::unique_ptr<CompiledStage> s = lookupStageMem(full)) {
+                if (hitPath != nullptr) *hitPath = full;
+                return s;
+            }
+            if (std::unique_ptr<CompiledStage> s = stageCacheLoad(full, true)) {
+                storeStageMem(full, std::make_shared<const CompiledStage>(*cloneStage(*s)));
+                if (hitPath != nullptr) *hitPath = full;
+                return s;
+            }
         }
     }
     return nullptr;
+}
+
+std::unique_ptr<CompiledStage> compileStageCached(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase,
+                                                 const KnownBuffer* known, uint32_t fbSamples) {
+    return compileStageCachedInto(bitcode, size, constants, iboBase, known, fbSamples, nullptr);
 }
 
 std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
@@ -1912,9 +2017,39 @@ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, st
     if (std::unique_ptr<CompiledStage> s = compileStageCached(bitcode, size, constants, iboBase, known, fbSamples)) return s;
     const std::string name = stageCacheName(bitcode, size, constants, iboBase, known, fbSamples);
     const std::string cached = stageCacheWritable(name);
+    // Deduplicate concurrent compiles of the identical specialization key across pipelines while still respecting
+    // disk/seed changes cleanly via cached path validation.
+    bool enteredInFlight = false;
+    if (!name.empty()) {
+        StageMemCache& c = stageMemCache();
+        std::unique_lock<std::mutex> lk(c.mu);
+        while (c.inFlight.count(name) != 0) {
+            c.cv.wait(lk);
+            lk.unlock();
+            if (std::unique_ptr<CompiledStage> s = compileStageCached(bitcode, size, constants, iboBase, known, fbSamples)) return s;
+            lk.lock();
+        }
+        c.inFlight.insert(name);
+        enteredInFlight = true;
+    }
+    struct InFlightGuard {
+        std::string key;
+        bool active;
+        ~InFlightGuard() {
+            if (!active) return;
+            StageMemCache& c = stageMemCache();
+            {
+                std::lock_guard<std::mutex> lk(c.mu);
+                c.inFlight.erase(key);
+            }
+            c.cv.notify_all();
+        }
+    } guard{name, enteredInFlight};
+
     std::unique_ptr<CompiledStage> with = compileStageOnce(bitcode, size, why, constants, iboBase, known, fbSamples);
+    const bool tryWithoutPreamble = with != nullptr && with->stage.k.pvtmemSize != 0 && theCompiler()->has_preamble;
     std::unique_ptr<CompiledStage> chosen;
-    if (with == nullptr || with->stage.k.pvtmemSize == 0 || !theCompiler()->has_preamble) {
+    if (!tryWithoutPreamble) {
         chosen = std::move(with);
     } else {
         theCompiler()->has_preamble = false;
@@ -1923,8 +2058,259 @@ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, st
         theCompiler()->has_preamble = true;
         chosen = without != nullptr && preferWithoutPreamble(with->stage.k, without->stage.k) ? std::move(without) : std::move(with);
     }
-    if (chosen != nullptr && !cached.empty()) stageCacheSave(cached, *chosen);
+    if (chosen != nullptr && !cached.empty()) {
+        stageCacheSave(cached, *chosen);
+        storeStageMem(cached, std::make_shared<const CompiledStage>(*cloneStage(*chosen)));
+    }
     return chosen;
+}
+
+namespace {
+constexpr uint32_t kKernelCacheMagic = 0x4b434d48;   // "HMCK"
+
+std::string kernelCacheName(const void* bitcode, size_t size, const FunctionConstants& constants, const KernelStageInput* stageIn) {
+    uint64_t h[2] = {0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
+    auto mix = [&](const void* p, size_t n) {
+        for (size_t i = 0; i < n; i++) {
+            const uint8_t b = static_cast<const uint8_t*>(p)[i];
+            h[0] = (h[0] ^ b) * 0x100000001b3ull;
+            h[1] = (h[1] ^ b) * 0x1000193ull + (h[1] >> 29);
+        }
+    };
+    const uint32_t layout[2] = {uint32_t(sizeof(CompiledKernel)), uint32_t(sizeof(Kernel))};
+    mix(kCacheBuild, strlen(kCacheBuild));
+    mix(layout, sizeof(layout));
+    mix(bitcode, size);
+    for (const FunctionConstant& c : constants) {
+        mix(&c.index, sizeof(c.index));
+        mix(&c.bits, sizeof(c.bits));
+        mix(c.more, sizeof(c.more));
+    }
+    if (stageIn != nullptr) {
+        static const char tag[] = "stageIn";
+        mix(tag, sizeof(tag));
+        mix(&stageIn->indexType, sizeof(stageIn->indexType));
+        mix(&stageIn->indexBufferIndex, sizeof(stageIn->indexBufferIndex));
+        const uint32_t na = uint32_t(stageIn->attributes.size()), nl = uint32_t(stageIn->layouts.size());
+        mix(&na, sizeof(na));
+        if (!stageIn->attributes.empty()) mix(stageIn->attributes.data(), stageIn->attributes.size() * sizeof(KernelStageInput::Attribute));
+        mix(&nl, sizeof(nl));
+        if (!stageIn->layouts.empty()) mix(stageIn->layouts.data(), stageIn->layouts.size() * sizeof(KernelStageInput::Layout));
+    }
+    char name[80];
+    snprintf(name, sizeof(name), "/%08x-%016llx%016llx.kernel", stageCacheGeneration(), (unsigned long long)h[0], (unsigned long long)h[1]);
+    return name;
+}
+
+std::unique_ptr<CompiledKernel> cloneKernel(const CompiledKernel& src) {
+    auto k = std::make_unique<CompiledKernel>(src);
+    k->kernel.words = k->words.data();
+    k->kernel.numWords = uint32_t(k->words.size());
+    k->kernel.immediates = k->immediates.empty() ? nullptr : k->immediates.data();
+    k->kernel.numImmediates = uint32_t(k->immediates.size());
+    k->kernel.name = k->name.c_str();
+    k->kernel.source = "";
+    return k;
+}
+
+bool kernelWithinLimits(const CompiledKernel& c) {
+    const Kernel& k = c.kernel;
+    const uint64_t bytes = 4ull * c.words.size();
+    return k.numUboRanges <= kMaxUboRanges && k.numTextureSlots <= kMaxTextureSlots && k.numBufs <= kMaxBufs &&
+           128ull * k.instrlen <= bytes && k.constantDataOffset % 4 == 0 && uint64_t(k.constantDataOffset) + k.constantDataSize <= bytes;
+}
+
+void kernelCacheSave(const std::string& path, const CompiledKernel& k) {
+    if (path.empty()) return;
+    CacheWriter w;
+    w.u32(kKernelCacheMagic);
+    w.raw(&k.kernel, sizeof(k.kernel));
+    w.u32(uint32_t(k.words.size()));
+    w.raw(k.words.data(), k.words.size() * 4);
+    w.u32(uint32_t(k.immediates.size()));
+    w.raw(k.immediates.data(), k.immediates.size() * 4);
+    w.u32(uint32_t(k.resources.size()));
+    for (const Resource& r : k.resources) {
+        w.u32(uint32_t(r.kind));
+        w.u32(r.index);
+        w.u32(r.sizeBytes);
+        const uint8_t flags[8] = {r.read, r.write, r.irWrite, r.textureDim, r.textureArray, r.element, r.nullTexture, r.inlineSampler};
+        w.raw(flags, sizeof(flags));
+        w.str(r.typeName);
+        w.u32(r.argbufSet);
+        w.u32(r.argbufOffset);
+    }
+    w.u32(uint32_t(k.inlineSamplers.size()));
+    for (const auto& is : k.inlineSamplers) {
+        w.u32(is.first);
+        w.raw(&is.second, sizeof(is.second));
+    }
+    w.u32(k.threadgroupBytes);
+    w.u32(k.hasThreadgroupArg ? 1 : 0);
+    w.u32(k.threadgroupArgBase);
+    w.u32(k.numThreadgroupArgs);
+    w.u32(k.threadgroupBasesUbo);
+    w.u32(uint32_t(k.runtimeAddressBindings.size()));
+    if (!k.runtimeAddressBindings.empty()) w.raw(k.runtimeAddressBindings.data(), k.runtimeAddressBindings.size() * 4);
+    w.str(k.name);
+    w.str(k.listing);
+    const std::string tmp = path + "." + std::to_string(std::hash<std::thread::id>()(std::this_thread::get_id())) + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "wb");
+    if (f == nullptr) return;
+    const bool written = fwrite(w.out.data(), 1, w.out.size(), f) == w.out.size();
+    fclose(f);
+    if (!written || rename(tmp.c_str(), path.c_str()) != 0) remove(tmp.c_str());
+}
+
+std::unique_ptr<CompiledKernel> kernelCacheLoad(const std::string& path, bool trusted) {
+    FILE* f = fopen(path.c_str(), "rb");
+    if (f == nullptr) return nullptr;
+    struct stat st;
+    if (!trusted && (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || (st.st_uid != geteuid() && st.st_uid != 0) ||
+                     (st.st_mode & (S_IWGRP | S_IWOTH)) != 0)) {
+        fclose(f);
+        return nullptr;
+    }
+    std::string data;
+    char chunk[65536];
+    for (size_t n; (n = fread(chunk, 1, sizeof(chunk), f)) > 0;) data.append(chunk, n);
+    fclose(f);
+    CacheReader r{reinterpret_cast<const uint8_t*>(data.data()), reinterpret_cast<const uint8_t*>(data.data()) + data.size()};
+    auto k = std::make_unique<CompiledKernel>();
+    if (r.u32() != kKernelCacheMagic || !r.raw(&k->kernel, sizeof(k->kernel))) return nullptr;
+    k->words.resize(r.count(4));
+    r.raw(k->words.data(), k->words.size() * 4);
+    k->immediates.resize(r.count(4));
+    r.raw(k->immediates.data(), k->immediates.size() * 4);
+    k->resources.resize(r.count(4 * 3 + 8 + 4 + 4 * 2));
+    for (Resource& res : k->resources) {
+        res.kind = Resource::Kind(r.u32());
+        res.index = r.u32();
+        res.sizeBytes = r.u32();
+        uint8_t flags[8] = {};
+        r.raw(flags, sizeof(flags));
+        res.read = flags[0], res.write = flags[1], res.irWrite = flags[2], res.textureDim = flags[3];
+        res.textureArray = flags[4], res.element = flags[5], res.nullTexture = flags[6], res.inlineSampler = flags[7];
+        res.typeName = r.str();
+        res.argbufSet = r.u32();
+        res.argbufOffset = r.u32();
+    }
+    k->inlineSamplers.resize(r.count(4 + sizeof(Sampler)));
+    for (auto& is : k->inlineSamplers) {
+        is.first = r.u32();
+        r.raw(&is.second, sizeof(is.second));
+    }
+    k->threadgroupBytes = r.u32();
+    k->hasThreadgroupArg = r.u32() != 0;
+    k->threadgroupArgBase = r.u32();
+    k->numThreadgroupArgs = r.u32();
+    k->threadgroupBasesUbo = r.u32();
+    k->runtimeAddressBindings.resize(r.count(4));
+    if (!k->runtimeAddressBindings.empty()) r.raw(k->runtimeAddressBindings.data(), k->runtimeAddressBindings.size() * 4);
+    k->name = r.str();
+    k->listing = r.str();
+    if (!r.ok || r.p != r.end) return nullptr;
+    k->kernel.words = k->words.data();
+    k->kernel.numWords = uint32_t(k->words.size());
+    k->kernel.immediates = k->immediates.empty() ? nullptr : k->immediates.data();
+    k->kernel.numImmediates = uint32_t(k->immediates.size());
+    k->kernel.name = k->name.c_str();
+    k->kernel.source = "";
+    if (!kernelWithinLimits(*k)) return nullptr;
+    return k;
+}
+
+struct KernelMemCache {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::unordered_map<std::string, std::shared_ptr<const CompiledKernel>> mem;
+    std::unordered_set<std::string> inFlight;
+};
+
+KernelMemCache& kernelMemCache() {
+    static KernelMemCache* c = new KernelMemCache();
+    return *c;
+}
+
+std::unique_ptr<CompiledKernel> lookupKernelCached(const std::string& name) {
+    if (name.empty()) return nullptr;
+    {
+        std::lock_guard<std::mutex> lk(kernelMemCache().mu);
+        auto it = kernelMemCache().mem.find(name);
+        if (it != kernelMemCache().mem.end() && it->second != nullptr) return cloneKernel(*it->second);
+    }
+    auto store = [&](const std::shared_ptr<const CompiledKernel>& k) {
+        KernelMemCache& c = kernelMemCache();
+        std::lock_guard<std::mutex> lk(c.mu);
+        if (c.mem.size() >= 1024 && c.mem.find(name) == c.mem.end()) c.mem.clear();
+        c.mem[name] = k;
+    };
+    const std::string cached = stageCacheWritable(name);
+    if (!cached.empty()) {
+        if (std::unique_ptr<CompiledKernel> k = kernelCacheLoad(cached, false)) {
+            store(std::make_shared<const CompiledKernel>(*cloneKernel(*k)));
+            return k;
+        }
+    }
+    const char* seed = getenv("ARCTURUS_ENGINE_CACHE_SEED");
+    for (const char* p = seed; p != nullptr && *p != 0;) {
+        const char* colon = strchr(p, ':');
+        const std::string dir(p, colon != nullptr ? size_t(colon - p) : strlen(p));
+        p = colon != nullptr ? colon + 1 : nullptr;
+        if (dir.empty()) continue;
+        if (std::unique_ptr<CompiledKernel> k = kernelCacheLoad(dir + name, true)) {
+            store(std::make_shared<const CompiledKernel>(*cloneKernel(*k)));
+            return k;
+        }
+    }
+    return nullptr;
+}
+}  // namespace
+
+std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants) {
+    if (theCompiler() == nullptr) {
+        refuse(why, "ir3 has no compiler for chip 0x06030500");
+        return nullptr;
+    }
+    const std::string name = kernelCacheName(bitcode, size, constants, tStageIn);
+    if (std::unique_ptr<CompiledKernel> k = lookupKernelCached(name)) return k;
+    bool enteredInFlight = false;
+    {
+        KernelMemCache& c = kernelMemCache();
+        std::unique_lock<std::mutex> lk(c.mu);
+        while (c.inFlight.count(name) != 0) {
+            c.cv.wait(lk);
+            lk.unlock();
+            if (std::unique_ptr<CompiledKernel> k = lookupKernelCached(name)) return k;
+            lk.lock();
+        }
+        c.inFlight.insert(name);
+        enteredInFlight = true;
+    }
+    struct InFlightGuard {
+        std::string key;
+        bool active;
+        ~InFlightGuard() {
+            if (!active) return;
+            KernelMemCache& c = kernelMemCache();
+            {
+                std::lock_guard<std::mutex> lk(c.mu);
+                c.inFlight.erase(key);
+            }
+            c.cv.notify_all();
+        }
+    } guard{name, enteredInFlight};
+
+    std::unique_ptr<CompiledKernel> out = compileAirOnce(bitcode, size, why, constants);
+    if (out != nullptr) {
+        const std::string cached = stageCacheWritable(name);
+        if (!cached.empty()) kernelCacheSave(cached, *out);
+        KernelMemCache& c = kernelMemCache();
+        std::lock_guard<std::mutex> lk(c.mu);
+        if (c.mem.size() >= 1024 && c.mem.find(name) == c.mem.end()) c.mem.clear();
+        c.mem[name] = std::make_shared<const CompiledKernel>(*cloneKernel(*out));
+    }
+    return out;
 }
 
 
@@ -2301,4 +2687,4 @@ bool preferWithoutPreamble(const Kernel& with, const Kernel& without) {
     return without.pvtmemSize < with.pvtmemSize || (without.pvtmemSize == with.pvtmemSize && without.maxReg < with.maxReg);
 }
 
-}  // namespace hakios::metal
+}  // namespace arcturus::engine
