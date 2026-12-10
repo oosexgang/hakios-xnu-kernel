@@ -3,13 +3,13 @@
 # the executable of ArcturusEngine.bundle, which root26-darwin.sh puts into /hakios/lib/ArcturusEngine.bundle
 # (and symlinks HakiosMetal.bundle -> ArcturusEngine.bundle for flashed system volume compatibility).
 #
-# Built from arcturus/runtime/ArcturusEngineCA.m + runtime/ca_paths.c over out/ios/libarcturus-engine.a
-# (make ios MESA=1) and Mesa's compiler archives (arcturus/tools/mk-mesa.sh).
+# Built from graphics/arcturus/runtime/ArcturusEngineCA.m + runtime/ca_paths.c over out/ios/libarcturus-engine.a
+# (make ios MESA=1) and Mesa's compiler archives (graphics/arcturus/tools/mk-mesa.sh).
 set -e
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=env.sh
 source "$RN/userland/env.sh"
-M=$IOS_REPO/arcturus
+M=$IOS_REPO/graphics/arcturus
 export IOS_ARCH=arm64e
 mkdir -p "$OBJ"
 "$M/tools/mk-mesa.sh" > "$OBJ/mk-mesa.log" 2>&1 || { tail -20 "$OBJ/mk-mesa.log" >&2; exit 1; }
