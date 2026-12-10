@@ -1,13 +1,13 @@
-#include "hakios-metal/compute.hpp"
+#include "arcturus-engine/compute.hpp"
 
 #include <algorithm>
 #include <cstring>
 
-#include "hakios-metal/a6xx.hpp"
-#include "hakios-metal/command.hpp"
-#include "hakios-metal/texture.hpp"
+#include "arcturus-engine/a6xx.hpp"
+#include "arcturus-engine/command.hpp"
+#include "arcturus-engine/texture.hpp"
 
-namespace hakios::metal {
+namespace arcturus::engine {
 
 namespace compute {
 
@@ -718,8 +718,10 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
         return refuseWork(why);
     }
     counts_.dispatches++;
+    hwInited_ = false;
+    ccuSysmem_ = false;
     const std::vector<uint32_t>& w = added.words();
-    closePass();   // a dispatch reads what the draws before it wrote: their pass's tail first
+    closePass(true);   // a dispatch reads what the draws before it wrote: their pass's tail first
     stampStart(kPassDispatch, groups ? groups[0] : 0, groups ? groups[1] : 0);
     stream_.packet(pm4::kNop, nullptr, 0);   // (a marker between encoders in the stream, for whoever reads it back)
     for (size_t i = 0; i < w.size();) {
@@ -756,4 +758,4 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
     return true;
 }
 
-}  // namespace hakios::metal
+}  // namespace arcturus::engine
