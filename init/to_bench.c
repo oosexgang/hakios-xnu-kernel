@@ -66,6 +66,52 @@ put_file(int out, const char *dir, const char *name, uint64_t *bytes)
 	return 1;
 }
 
+static int
+scan_dir(int out, const char *dir, int depth, int *files, uint64_t *bytes)
+{
+	char sub[1024];
+	int dfd = open(dir, O_RDONLY, 0), done = 0;
+	off_t position = 0;
+	ssize_t n;
+
+	if (dfd < 0) {
+		return -2;
+	}
+	while (!done && (n = getdirentries(dfd, names, sizeof(names), &position)) > 0) {
+		for (ssize_t at = 0; at < n;) {
+			struct dirent *d = (struct dirent *)(names + at);
+			struct stat st;
+
+			at += d->d_reclen;
+			if (strcmp(d->d_name, ".") == 0 || strcmp(d->d_name, "..") == 0) {
+				continue;
+			}
+			size_t dl = strlen(dir), nl = strlen(d->d_name);
+			if (depth > 0 && dl + 1 + nl + 1 <= sizeof(sub)) {
+				memcpy(sub, dir, dl);
+				sub[dl] = '/';
+				memcpy(sub + dl + 1, d->d_name, nl + 1);
+				if (lstat(sub, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR) {
+					if (scan_dir(out, sub, depth - 1, files, bytes) < 0) {
+						done = 1;
+						break;
+					}
+					continue;
+				}
+			}
+			int r = put_file(out, dir, d->d_name, bytes);
+
+			if (r < 0) {
+				done = 1;
+				break;
+			}
+			*files += r;
+		}
+	}
+	close(dfd);
+	return done ? -1 : 0;
+}
+
 int
 main(int argc, char **argv, char **envp)
 {
@@ -94,33 +140,16 @@ main(int argc, char **argv, char **envp)
 		return 1;
 	}
 	for (; i < argc; i++) {
-		int dfd = open(argv[i], O_RDONLY, 0), done = 0;
-		off_t position = 0;
-		ssize_t n;
+		int r = scan_dir(out, argv[i], 1, &files, &bytes);
 
-		if (dfd < 0) {
+		if (r == -2) {
 			printf("to_bench: %s: %s\n", argv[i], strerror(errno));
 			continue;
 		}
-		while (!done && (n = getdirentries(dfd, names, sizeof(names), &position)) > 0) {
-			for (ssize_t at = 0; at < n;) {
-				struct dirent *d = (struct dirent *)(names + at);
-
-				at += d->d_reclen;
-				if (strcmp(d->d_name, ".") == 0 || strcmp(d->d_name, "..") == 0) {
-					continue;
-				}
-				int r = put_file(out, argv[i], d->d_name, &bytes);
-
-				if (r < 0) {
-					printf("to_bench: %s is full\n", OUT);
-					done = 1;
-					break;
-				}
-				files += r;
-			}
+		if (r == -1) {
+			printf("to_bench: %s is full\n", OUT);
+			break;
 		}
-		close(dfd);
 		printf("to_bench: %s: so far %d files, %llu bytes\n", argv[i], files, (unsigned long long)bytes);
 	}
 	close(out);
