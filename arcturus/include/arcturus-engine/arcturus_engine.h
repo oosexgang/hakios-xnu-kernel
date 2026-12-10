@@ -1,7 +1,7 @@
 /*
- * The driver's core as C, for hakios's Metal plug-in (userland/src/ArcturusEngine.m), which is C and Objective-C and does
- * not take C++ classes. Every object is an opaque pointer, every call says by its result whether it worked, and a
- * failure leaves its reason for arcturus_engine_error().
+ * The Arcturus Engine C ABI, for hakios's runtime plug-in (arcturus/runtime/ArcturusEngineCA.m), which is C and
+ * Objective-C and does not take C++ classes. Every object is an opaque pointer, every call says by its result whether
+ * it worked, and a failure leaves its reason for arcturus_engine_error().
  *
  *   device          the GPU, or NULL when the kernel has none to give (no gpu=1, no firmware, QEMU)
  *   buffer          GPU memory with its CPU mapping (write-combined) and its GPU address
