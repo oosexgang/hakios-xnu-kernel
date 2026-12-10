@@ -1,14 +1,15 @@
-#include "hakios-metal/fake_gpu.hpp"
+#include "arcturus-engine/fake_gpu.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <chrono>
 #include <cstring>
 
-#include "hakios-metal/a6xx.hpp"
-#include "hakios-metal/pm4.hpp"
+#include "arcturus-engine/a6xx.hpp"
+#include "arcturus-engine/pm4.hpp"
 
-namespace hakios::metal {
+namespace arcturus::engine {
 
 namespace {
 // The fake GPU reads a header with arithmetic of its own and not with pm4::decode: while the two were one function an
@@ -2994,4 +2995,4 @@ int FakeGpu::call(uint32_t request, void* data, size_t size) {
     }
 }
 
-}  // namespace hakios::metal
+}  // namespace arcturus::engine
