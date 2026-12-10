@@ -4,7 +4,7 @@
 
 # Arcturus Engine
 
-High-throughput userspace GPU execution engine, PM4 command stream compiler, and adaptive tile-memory scheduler targeting Qualcomm Adreno A6xx/A7xx GPUs (validated on Adreno 642L @ 550 MHz, SM7325 / POCO X5 Pro `redwood`) on **hakios**.
+High-throughput userspace GPU execution engine, PM4 command stream compiler, and adaptive tile-memory scheduler targeting Qualcomm Adreno A6xx/A7xx GPUs on **hakios**.
 
 Arcturus Engine translates high-level graphics and compute workloads directly into native Adreno PM4 Indirect Buffer streams, driving hardware submission via the kernel DRM/MSM transport (`iokit_transport.cpp` / `gpu.cpp`) without an intermediate Vulkan or OpenGL driver layer.
 
