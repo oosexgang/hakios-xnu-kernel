@@ -1,0 +1,8 @@
+# iOS 27 (RC_JOBS=darwin/userland/rc.jobs.island root26-darwin.sh): the Dynamic Island with something in it. The lock
+# screen swiped up once SpringBoard has drawn it, 25 s for the start-up's background work (the tap: Wallet's first-boot
+# alert, as in rc.jobs.apps), then Clock opened on its Timers tab (the last of its tab bar), its green start button
+# tapped, and the home gesture: a running timer is a live activity, shown in the island beside the camera
+# (components/island), which the screenshot at the end shows. (Inside Clock the island is there too, black on black.)
+/hakios/bin/rwtouch wait 100 swipe 0.5 0.985 0.5 0.3 200 wait 25 tap 0.27 0.582 wait 3
+/hakios/bin/rwtouch open com.apple.mobiletimer wait 5 tap 0.84 0.935 wait 2 tap 0.867 0.52 wait 3 swipe 0.5 0.995 0.5 0.55 150 wait 5
+/bin/ps -A
