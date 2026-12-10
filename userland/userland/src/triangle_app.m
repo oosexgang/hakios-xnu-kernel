@@ -141,7 +141,7 @@ extern id MTLCreateSystemDefaultDevice(void);
 static const char *rwt_metallib =
     "/System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib";
 static const char *rwt_fragment = "clearFragment01";
-static const char *rwt_bundle = "/hakios/lib/HakiosMetal.bundle";
+static const char *rwt_bundle = "/hakios/lib/ArcturusEngine.bundle";
 
 /* The two colours, as the bytes a BGRA8Unorm attachment must end up holding. */
 static const unsigned char rwt_clear_bgra[4]    = { 255, 0, 0, 255 };     /* pure blue */
@@ -317,8 +317,8 @@ rwt_make_device(void)
 		    "NOTHING and asks for no second device -- which is also the road a game "
 		    "takes, and the reason this is the interesting boot", name);
 		rwt_say("triangle: device: it calls itself \"%s\"", [[found name] UTF8String]);
-		if (strcmp(name, "HakiosMetalDevice") != 0) {
-			rwt_say("triangle: device: and that is NOT HakiosMetalDevice, so the "
+		if (strcmp(name, "ArcturusDevice") != 0 && strcmp(name, "HakiosMetalDevice") != 0) {
+			rwt_say("triangle: device: and that is NOT ArcturusDevice, so the "
 			    "frames below belong to something else in this image");
 		}
 		return [found retain];
@@ -326,16 +326,16 @@ rwt_make_device(void)
 	rwt_say("triangle: device: MTLCreateSystemDefaultDevice() = nil, so Metal has no "
 	    "device of its own here and this process builds one -- steps 3, 4 and 5 by hand");
 
-	rwt_step("opening the Metal plug-in bundle");
+	rwt_step("opening the Arcturus Engine plug-in bundle");
 	NSBundle *bundle = [NSBundle bundleWithPath:
 	    [NSString stringWithUTF8String:rwt_bundle]];
 
 	if (bundle == nil) {
 		rwt_say("triangle: NOT MEASURED: NSBundle would not open %s, so this image has "
-		    "no Metal driver to ask", rwt_bundle);
+		    "no Arcturus driver to ask", rwt_bundle);
 		return nil;
 	}
-	Class cls = [bundle classNamed:@"HakiosMetalDevice"];
+	Class cls = [bundle classNamed:@"ArcturusDevice"];
 
 	if (cls == Nil) {
 		cls = [bundle principalClass];
