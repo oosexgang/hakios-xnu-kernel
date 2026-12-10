@@ -1,4 +1,4 @@
-hakios-metal is MIT licensed (LICENSE).
+arcturus-engine is MIT licensed (LICENSE).
 
 The numbers in it that describe the Adreno GPU -- the layout of the command processor's packet headers, the opcodes,
 the register offsets and their bitfields, the texture and buffer descriptor words, the sequence of state a compute
