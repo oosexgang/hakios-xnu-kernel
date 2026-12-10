@@ -1,0 +1,45 @@
+{
+  "codename": "redwood",
+  "vendor": "xiaomi",
+  "title": "POCO X5 Pro 5G",
+  "product": "hakios_redwood",
+  "soc": "sm7325",
+  "soc_family": "sm7xxx",
+  "gpu": "Adreno 642L",
+  "cpus": 8,
+  "framebuffer": "0xE1000000",
+  "display": {
+    "width": 1080,
+    "height": 2400
+  },
+  "default_defconfig": "phone_arcturus",
+  "boot": {
+    "fastboot_product": "redwood",
+    "header_version": 1,
+    "page": 4096,
+    "ab": true,
+    "dynamic_partitions": true
+  },
+  "bootargs": [
+    "launchd_unsecure_cache=1",
+    "cpufreq=1",
+    "touchscreen=1",
+    "buttons=1",
+    "backlight=1",
+    "thermal=2",
+    "th_trip=800",
+    "th_clear=740",
+    "ufs=2",
+    "bootcpu=7",
+    "gpu=1",
+    "metal=1",
+    "fb_hz=120",
+    "metal_gmem_binning=1"
+  ],
+  "apple": {
+    "name": "iPhone 11",
+    "model": "iPhone12,1",
+    "system": "iOS",
+    "build": "24B119"
+  }
+}

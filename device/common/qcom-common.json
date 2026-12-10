@@ -1,0 +1,18 @@
+{
+  "family": "qcom-common",
+  "arch": "arm64",
+  "uefi": {
+    "driver": "OpenDuet",
+    "payload_base": "0xF0000000",
+    "payload_max": "0x04000000",
+    "console_scale": 2
+  },
+  "default_defconfig": "qcom_generic",
+  "bootargs": [
+    "-v",
+    "console_screen=1",
+    "console_scale=2",
+    "launchd_unsecure_cache=1",
+    "thermal=0"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "family": "sm7xxx",
+  "soc": "sm7325",
+  "marketing_name": "Qualcomm Snapdragon 778G / 780G",
+  "gpu": "Adreno 642L",
+  "cpus": 8,
+  "default_defconfig": "phone_arcturus",
+  "bootargs": [
+    "-v",
+    "console_screen=1",
+    "console_scale=2",
+    "launchd_unsecure_cache=1",
+    "cpufreq=1",
+    "ufs=2",
+    "bootcpu=7",
+    "thermal=2",
+    "th_trip=800",
+    "th_clear=740"
+  ]
+}

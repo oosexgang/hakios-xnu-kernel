@@ -1,0 +1,9 @@
+# Darwin 27 + Arcturus Engine on Snapdragon: 120 Hz, GMEM binning, UFS, thermal guard
+include phone_metal
+ufs=2
+bootcpu=7
+fb_hz=120
+metal_gmem_binning=1
+thermal=2
+th_trip=800
+th_clear=740
