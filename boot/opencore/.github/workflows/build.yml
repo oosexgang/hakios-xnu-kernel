@@ -1,0 +1,74 @@
+name: build
+on: [push, pull_request]
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Compile
+        run: python -m compileall -q Library Platform Utilities
+      - name: Commands that need no phone
+        run: |
+          python -m Platform.OpenCore --version
+          python -m Platform.OpenCore --help
+          python -m Platform.OpenCore devices
+      - name: Validate the sample config
+        run: python Utilities/ocvalidate/ocvalidate.py Docs/Sample.plist
+      - name: A broken config is an error, not a traceback
+        shell: bash
+        run: |
+          printf '<plist><dict><key>x' > broken.plist
+          if python Utilities/ocvalidate/ocvalidate.py broken.plist > out.txt 2>&1; then exit 1; fi
+          cat out.txt
+          grep -q "ERROR" out.txt && ! grep -q Traceback out.txt
+      - name: The launcher, run from another folder
+        if: runner.os != 'Windows'
+        run: |
+          cp Docs/Sample.plist "$RUNNER_TEMP/config.plist"
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/opencore" --version
+          python "$GITHUB_WORKSPACE/Utilities/ocvalidate/ocvalidate.py" config.plist
+  openduet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: LLVM
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm qemu-system-arm
+      - name: Build OpenDuet
+        run: python -c "from pathlib import Path; from Library import OcDuetLib; print(OcDuetLib.build(Path('OpenDuet.bin')).stat().st_size)"
+      - name: OpenDuet has no warnings
+        run: python -c "import subprocess, sys; from Library import OcDuetLib; clang = OcDuetLib.tools()[0]; sys.exit(subprocess.run([clang, *OcDuetLib.FLAGS, '-Werror', '-fsyntax-only', 'Platform/OpenDuet/OpenDuet.c']).returncode)"
+      - name: Pack an image with OpenDuet, a stand-in payload and an AVB footer, and read it back
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from Library import OcAvbLib, OcBootImageLib, OcDuetLib
+          payload = OcBootImageLib.payload([('loader.efi', b'MZ' + bytes(510)), ('kernel', bytes(4096))], '-v')
+          for version in range(5):
+              dtb = b'' if version >= 3 else bytes.fromhex('d00dfeed00000038') + bytes(48)
+              image = OcDuetLib.boot_image(Path('OpenDuet.bin').read_bytes(), payload, dtb, None, version,
+                                           os_version=OcBootImageLib.os_version_of('14', '2024-07-05'))
+              if version == 3:
+                  image = OcAvbLib.hash_footer(image, 0, {'com.android.build.boot.os_version': '14'})
+              Path(f'v{version}.img').write_bytes(image)
+          PY
+          for v in 0 1 2 3 4; do python -m Platform.OpenCore info v$v.img; done
+          python -m Platform.OpenCore info v3.img | grep -q "com.android.build.boot.os_version = 14"
+          python -m Platform.OpenCore info v1.img | grep -q "14.0.0, patch 2024-07"
+          python -m Platform.OpenCore info v1.img | grep -q "clock: 20[0-9][0-9]-"
+      - name: Start it in QEMU as ABL starts it (no payload, so it stops at its first check)
+        run: |
+          timeout 60 qemu-system-aarch64 -M virt,gic-version=3 -cpu cortex-a76 -m 2G -kernel OpenDuet.bin -display none -serial file:serial.log -monitor none -no-reboot || true
+          cat serial.log
+          grep -q "OpenDuet: MMU on" serial.log
