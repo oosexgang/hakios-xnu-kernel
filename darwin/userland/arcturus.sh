@@ -1,34 +1,27 @@
 #!/bin/bash
-# The Metal plug-in for iOS 26/27, arm64e, into $OBJ (darwin/userland/env.sh): $OBJ/HakiosMetal, the executable of
-# HakiosMetal.bundle, which root26-darwin.sh puts into the small image as /hakios/lib/HakiosMetal.bundle and the
-# system image links into /System/Library/Extensions (mkimage26.py). Metal loads it in every program that asks for
-# a device once the kernel names it (boot-arg metal=1), CoreAnimation's renderer in backboardd first.
+# Arcturus Engine (arcturus-engine) for iOS 26/27, arm64e, into $OBJ (darwin/userland/env.sh): $OBJ/ArcturusEngine,
+# the executable of ArcturusEngine.bundle, which root26-darwin.sh puts into /hakios/lib/ArcturusEngine.bundle
+# (and symlinks HakiosMetal.bundle -> ArcturusEngine.bundle for flashed system volume compatibility).
 #
-# It is components/metal/plugin/plugin/HakiosMetalCA.m, the plug-in that serves CoreAnimation (with plugin/ca_paths.c), over components/metal/plugin/'s driver built with its
-# compiler (make ios MESA=1) and Mesa's compiler archives (components/metal/plugin/tools/mk-mesa.sh). Like the other libraries:
-# pacstrip, then ldid; root26-darwin.sh signs it ad hoc with the rest.
+# Built from arcturus/runtime/ArcturusEngineCA.m + runtime/ca_paths.c over out/ios/libarcturus-engine.a
+# (make ios MESA=1) and Mesa's compiler archives (arcturus/tools/mk-mesa.sh).
 set -e
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=env.sh
 source "$RN/userland/env.sh"
-M=$IOS_REPO/components/metal/plugin
+M=$IOS_REPO/arcturus
 export IOS_ARCH=arm64e
-# (every time: it copies the front end in again and ninja rebuilds what changed, so an edit of components/metal/plugin/tools/mesa/air
-# is in this plug-in)
 mkdir -p "$OBJ"
 "$M/tools/mk-mesa.sh" > "$OBJ/mk-mesa.log" 2>&1 || { tail -20 "$OBJ/mk-mesa.log" >&2; exit 1; }
 make -s -C "$M" ios MESA=1 IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" -j"$(nproc)"
-# the archives the driver's compiler links, as components/metal/plugin/tools/compiler.mk lists them (HAKIOS_METAL_IOS_MESA_LIBS)
-MESA_LIBS=$(make -s -C "$M" -f /dev/stdin IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" print <<'MK'
-include tools/compiler.mk
-print:
-	@echo $(HAKIOS_METAL_IOS_MESA_LIBS)
-MK
-)
+TMPMK=$(mktemp /tmp/arcturus-mesa-libs.XXXXXX.mk)
+trap 'rm -f "$TMPMK"' EXIT
+printf 'include tools/compiler.mk\nprint:\n\t@echo $(ARCTURUS_ENGINE_IOS_MESA_LIBS)\n' > "$TMPMK"
+MESA_LIBS=$(make -s -C "$M" -f "$TMPMK" IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" print)
 # shellcheck disable=SC2086  # (DYN and MESA_LIBS are lists of words)
 $DYN -bundle -framework Foundation -framework IOKit -framework IOSurface -framework Metal -lobjc \
-	-I"$M/include" -I"$M/plugin" -o "$OBJ/HakiosMetal" "$M/plugin/HakiosMetalCA.m" "$M/plugin/ca_paths.c" "$M/out/ios/libhakios-metal.a" $MESA_LIBS -lc++
-pac_strip "$OBJ/HakiosMetal"
-"$LDID" -S "$OBJ/HakiosMetal"
-if [ "$(uname -s)" = Darwin ]; then SIZE=$(stat -f %z "$OBJ/HakiosMetal"); else SIZE=$(stat -c %s "$OBJ/HakiosMetal"); fi
-echo "  HakiosMetal: $(file -b "$OBJ/HakiosMetal" | cut -c1-60), $SIZE bytes"
+	-I"$M/include" -I"$M/runtime" -o "$OBJ/ArcturusEngine" "$M/runtime/ArcturusEngineCA.m" "$M/runtime/ca_paths.c" "$M/out/ios/libarcturus-engine.a" $MESA_LIBS -lc++
+pac_strip "$OBJ/ArcturusEngine"
+"$LDID" -S "$OBJ/ArcturusEngine"
+if [ "$(uname -s)" = Darwin ]; then SIZE=$(stat -f %z "$OBJ/ArcturusEngine"); else SIZE=$(stat -c %s "$OBJ/ArcturusEngine"); fi
+echo "  ArcturusEngine: $(file -b "$OBJ/ArcturusEngine" | cut -c1-60), $SIZE bytes"
