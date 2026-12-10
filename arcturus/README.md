@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Arcturus Engine Banner" width="100%">
+  <img src="assets/banner.jpg" alt="Arcturus Engine Banner" width="100%">
 </p>
 
 # Arcturus Engine
@@ -27,12 +27,12 @@ Arcturus Engine translates high-level graphics and compute workloads directly in
                     │ AIR → NIR → ir3
         ┌───────────▼───────────┐
         │  Compiler & Linker    │  In-process AIR/NIR frontend + Mesa ir3 backend
-        │ compiler.cpp/link.cpp │  & persistent .stage / -fold-.stage cache
+        │ compiler.cpp/link.cpp │  & persistent .stage / .kernel / -fold-.stage cache
         └───────────┬───────────┘
                     │ PM4 Type 4 / Type 7 streams
         ┌───────────▼───────────┐
-        │   GPU / DRM Transport │  BO pooling (128 MB / 256 BOs), fence waiter,
-        │  gpu.cpp / pm4.cpp    │  GPU recovery & telemetry counters
+        │   GPU / DRM Transport │  BO pooling (128 MB / 192 MB kernel kept), fence
+        │  gpu.cpp / pm4.cpp    │  waiter, GPU recovery & zero-trap telemetry
         └───────────────────────┘
 ```
 
@@ -47,8 +47,8 @@ Arcturus Engine translates high-level graphics and compute workloads directly in
 
 ### 2. In-Process Shader Compiler & Persistent Stage Cache (`compiler.cpp`, `link.cpp`, `ArcturusEngineCA.m`)
 - Compiles Apple IR (`.metallib` / bitcode) through hakios's AIR-to-NIR frontend and Mesa's `ir3` backend (`tools/mesa/`), linking VS/FS varyings and register allocations natively (`render::link`).
-- **Control-Byte Folding & Async Specialization**: Analyses constant-buffer control flow (`arcturus_engine_function_control_bytes`) to fold large uber-shaders (57k+ instruction words) down to compact specialized variants (~64–128 words) on dedicated `QOS_CLASS_USER_INITIATED` specialization queues.
-- **Persistent `.stage` & `-fold-.stage` Seed Cache**: Caches compiled programs and fold masks by compiler generation and AIR/constant hash so UI transitions (Lock Screen, Home paging, Control Center glass blur, folders, app launches) start warm without runtime compilation hitches.
+- **Control-Byte Folding & Async Specialization**: Analyses constant-buffer control flow (`arcturus_engine_function_control_bytes`) to fold large uber-shaders (57k+ instruction words) down to compact specialized variants (~64–128 words) on dedicated `QOS_CLASS_USER_INITIATED` specialization queues with lock-free/mutex `_specFast[32]` lookup and `QOS_CLASS_USER_INTERACTIVE` window-server promotion.
+- **Persistent `.stage`, `.kernel` & `-fold-.stage` Seed Cache**: Caches both graphics stages and compute kernels (`compileAir`) in memory and on disk by compiler generation and AIR/constant hash, paired with a native iOS 27 `Arcturus Shader Cache` dialog (`Start`/`Hide`) so UI transitions (Lock Screen, Home paging, Control Center glass blur, folders, app launches) start warm without runtime compilation hitches.
 
 ### 3. Memory, Surface & UBWC Management (`texture.cpp`, `gpu.cpp`, `ArcturusEngineCA.m`)
 - **UBWC Compression (`fdl6_layout`)**: Compresses 2D render targets and sampled `RGBA8`/`BGRA8`/`RGBA16Float` textures via flag buffers and hardware 2D engine blits (`compress` / `freshen`).
@@ -65,7 +65,7 @@ Arcturus Engine translates high-level graphics and compute workloads directly in
 
 | Path | Description |
 |---|---|
-| `assets/` | Project branding & vector banner (`banner.svg`) |
+| `assets/` | Project branding & banners (`banner.jpg`, `banner.svg`) |
 | `include/arcturus-engine/` | Public C ABI (`arcturus_engine.h`) and internal C++ headers (`a6xx.hpp`, `pm4.hpp`, `gpu.hpp`, `command.hpp`, `render.hpp`, `compute.hpp`, `texture.hpp`, `compiler.hpp`, `kernel.hpp`, `metallib.hpp`, `fake_gpu.hpp`) |
 | `src/` | Core C++17 implementation (`render.cpp`, `command.cpp`, `compute.cpp`, `texture.cpp`, `compiler.cpp`, `link.cpp`, `metallib.cpp`, `pm4.cpp`, `gpu.cpp`, `iokit_transport.cpp`, `c_api.cpp`, `fake_gpu.cpp`) |
 | `runtime/` | Apple OS compositor/graphics runtime layer (`ArcturusEngine.m`, `ArcturusEngineCA.m`, `ArcturusEngine.plist`) and runtime integration checks (`runtime/validation/`) |
@@ -92,7 +92,7 @@ make test MESA=1 -j4
 ### Target Device Build (iOS / arm64e for hakios)
 From the parent kernel workspace (`hakios-gpu`):
 ```sh
-bash ./darwin/userland/metal.sh
+bash ./darwin/userland/arcturus.sh
 ```
 Or standalone with an iOS SDK:
 ```sh
