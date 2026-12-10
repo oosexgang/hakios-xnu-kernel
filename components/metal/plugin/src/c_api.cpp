@@ -3,11 +3,12 @@
 #include <deque>
 #include <mutex>
 #include <thread>
-// hakios_metal.h over the C++ core.
+// arcturus_engine.h over the C++ core.
 #include <string>
 
 #ifdef __APPLE__
 #include <TargetConditionals.h>
+#include <pthread.h>
 #endif
 
 #include <dirent.h>
@@ -20,16 +21,16 @@
 #include <optional>
 #include <vector>
 
-#include "hakios-metal/command.hpp"
-#include "hakios-metal/compiler.hpp"
-#include "hakios-metal/fake_gpu.hpp"
-#include "hakios-metal/hakios_metal.h"
-#include "hakios-metal/a6xx.hpp"
-#include "hakios-metal/metallib.hpp"
-#include "../tests/fixtures/null_fs_bc.hpp"
-#include "hakios-metal/texture.hpp"
+#include "arcturus-engine/command.hpp"
+#include "arcturus-engine/compiler.hpp"
+#include "arcturus-engine/fake_gpu.hpp"
+#include "arcturus-engine/arcturus_engine.h"
+#include "arcturus-engine/a6xx.hpp"
+#include "arcturus-engine/metallib.hpp"
+#include "../validation/fixtures/null_fs_bc.hpp"
+#include "arcturus-engine/texture.hpp"
 
-namespace hakios::metal::drawstats {
+namespace arcturus::engine::drawstats {
 extern std::atomic<uint64_t> draws, wordsIn, regPackets, regPacketsKept, regsHeld, hintMisses, groupsSeen, groupsSameSeg, groupsSameContent,
     groupsBuilt, wordsToGpu, joined, contentWords;
 extern std::atomic<uint64_t> builtBy[8], wordsBy[8], segWordsBy[8];
@@ -38,9 +39,9 @@ extern std::atomic<uint64_t> staticOverlap;
 extern std::atomic<uint64_t> staticChecked, staticMismatch;
 extern std::mutex staticMismatchLock;
 extern std::string staticMismatchFirst;
-}  // namespace hakios::metal::drawstats
+}  // namespace arcturus::engine::drawstats
 
-using namespace hakios::metal;
+using namespace arcturus::engine;
 
 namespace {
 thread_local std::string lastError;
@@ -52,7 +53,7 @@ const char* failed(const std::string& why) {
 }  // namespace
 
 namespace {
-// Deferred recording (hakios_metal_queue_set_deferred): what a command buffer is told to record is done by one thread
+// Deferred recording (arcturus_engine_queue_set_deferred): what a command buffer is told to record is done by one thread
 // of the queue's own, in the order it was told, while the caller goes on -- CoreAnimation's render thread then spends
 // on a draw only the copy of its arguments, and the encoding (some 40 us a draw on the phone, 2 November) runs on
 // another core beside its next work. One thread for all of a queue's command buffers: CommandQueue's pools are not made
@@ -108,6 +109,10 @@ private:
     }
     struct Job { std::shared_ptr<std::atomic<int>> pending; std::function<void()> f; };
     void run() {
+#ifdef __APPLE__
+        // Match the compositor's UI QoS so deferred recording and GPU submission stay on performance cores during animation.
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
         worker_ = true;
         std::unique_lock<std::mutex> g(m_);
         for (;;) {
@@ -134,57 +139,57 @@ private:
 thread_local bool Deferrer::worker_ = false;
 }  // namespace
 
-struct hakios_metal_device {
+struct arcturus_engine_device {
     std::unique_ptr<Gpu> gpu;
 };
-struct hakios_metal_buffer {
+struct arcturus_engine_buffer {
     std::shared_ptr<Buffer> buffer;
 };
-struct hakios_metal_library {
+struct arcturus_engine_library {
     std::vector<uint8_t> bytes;   // the library's own copy: MetalLibrary points into it
     MetalLibrary lib;
 };
-struct hakios_metal_kernel {
+struct arcturus_engine_kernel {
     std::shared_ptr<CompiledKernel> kernel;   // shared with every command buffer that dispatched it and has not completed
 };
-struct hakios_metal_queue {
+struct arcturus_engine_queue {
     std::shared_ptr<CommandQueue> queue;   // (its command buffers hold it too: freed with the last of them)
-    std::shared_ptr<Deferrer> deferrer;   // hakios_metal_queue_set_deferred's; destroyed first (its thread drains)
-    ~hakios_metal_queue() { deferrer.reset(); }
+    std::shared_ptr<Deferrer> deferrer;   // arcturus_engine_queue_set_deferred's; destroyed first (its thread drains)
+    ~arcturus_engine_queue() { deferrer.reset(); }
 };
-struct hakios_metal_cb {
+struct arcturus_engine_cb {
     std::shared_ptr<CommandBuffer> cb;
-    // hakios_metal_cb_set_vertex_textures's tables, sticky as an encoder's state is: the texture objects held so that
+    // arcturus_engine_cb_set_vertex_textures's tables, sticky as an encoder's state is: the texture objects held so that
     // what a later draw names is alive, the samplers copied (their four words are all a draw takes)
     std::vector<std::shared_ptr<Texture>> vsTextures;
     std::vector<std::optional<Sampler>> vsSamplers;
-    uint32_t threadgroupLength = 0;   // hakios_metal_cb_set_threadgroup_length's, for the dispatches that follow
-    uint32_t threadgroupLengths[8] = {};   // by [[threadgroup(n)]]: hakios_metal_cb_set_threadgroup_length_at's (0 is the above)
-    std::shared_ptr<Buffer> indirect;  // hakios_metal_cb_set_indirect's, for the next draw alone
-    std::vector<CommandBuffer::DrawTime> drawTimes;   // hakios_metal_cb_draw_time's, read at its first call (I 0)
+    uint32_t threadgroupLength = 0;   // arcturus_engine_cb_set_threadgroup_length's, for the dispatches that follow
+    uint32_t threadgroupLengths[8] = {};   // by [[threadgroup(n)]]: arcturus_engine_cb_set_threadgroup_length_at's (0 is the above)
+    std::shared_ptr<Buffer> indirect;  // arcturus_engine_cb_set_indirect's, for the next draw alone
+    std::vector<CommandBuffer::DrawTime> drawTimes;   // arcturus_engine_cb_draw_time's, read at its first call (I 0)
     uint64_t indirectOffset = 0;
     std::shared_ptr<Deferrer> deferrer;   // the queue's, when it records deferred
     // jobs posted for this buffer and not yet done; shared so a job counting itself done keeps the counter alive even
     // if the command buffer was freed inside that job (a completion handler releasing the last reference)
     std::shared_ptr<std::atomic<int>> pending = std::make_shared<std::atomic<int>>(0);
 };
-struct hakios_metal_texture {
+struct arcturus_engine_texture {
     std::shared_ptr<Texture> texture;   // its Buffer is kept by every command buffer that dispatched over it
 };
-struct hakios_metal_sampler {
+struct arcturus_engine_sampler {
     Sampler sampler;                    // four words, copied into each dispatch's table: nothing of it stays on the GPU
 };
-struct hakios_metal_program {
+struct arcturus_engine_program {
     std::shared_ptr<CompiledProgram> program;   // shared with every command buffer that drew with it and has not completed
-    unsigned color = 0;                         // the colour format it was linked for (hakios_metal_program_specialize links again)
+    unsigned color = 0;                         // the colour format it was linked for (arcturus_engine_program_specialize links again)
 };
 
 namespace {
 // deferred recording: whether this call is to be posted rather than done here, and copies of what it names that outlive
 // the caller's (the handles are a shared_ptr each: a copy keeps the object alive whatever the caller frees meanwhile)
-bool deferring(hakios_metal_cb* cb) { return cb->deferrer != nullptr && !Deferrer::inWorker(); }
-void syncAll(hakios_metal_cb* cb) { if (cb->deferrer != nullptr) cb->deferrer->drainAll(); }
-void syncOne(hakios_metal_cb* cb) { if (cb->deferrer != nullptr) cb->deferrer->drain(cb->pending.get()); }
+bool deferring(arcturus_engine_cb* cb) { return cb->deferrer != nullptr && !Deferrer::inWorker(); }
+void syncAll(arcturus_engine_cb* cb) { if (cb->deferrer != nullptr) cb->deferrer->drainAll(); }
+void syncOne(arcturus_engine_cb* cb) { if (cb->deferrer != nullptr) cb->deferrer->drain(cb->pending.get()); }
 template <class H>
 struct Handles {
     std::vector<H> copies;
@@ -209,11 +214,11 @@ template <class T>
 const T* ptrOf(const std::vector<T>& v, const T* original) { return original != nullptr ? v.data() : nullptr; }
 // a render pass and the textures and buffer it names (made in place: it points into itself)
 struct PassCopy {
-    hakios_metal_render_pass pass;
-    hakios_metal_texture color0, depth, stencil, more[7], resolve[8];
-    hakios_metal_buffer visibility;
+    arcturus_engine_render_pass pass;
+    arcturus_engine_texture color0, depth, stencil, more[7], resolve[8];
+    arcturus_engine_buffer visibility;
     bool given = false;
-    void take(const hakios_metal_render_pass* p) {
+    void take(const arcturus_engine_render_pass* p) {
         if (p == nullptr) return;
         given = true;
         pass = *p;
@@ -228,36 +233,36 @@ struct PassCopy {
             if (p->resolve[i] != nullptr) { resolve[i] = *p->resolve[i]; pass.resolve[i] = &resolve[i]; }
         }
     }
-    const hakios_metal_render_pass* get() const { return given ? &pass : nullptr; }
+    const arcturus_engine_render_pass* get() const { return given ? &pass : nullptr; }
 };
 // a draw done on the queue's thread is refused there: what the caller would have done with a refusal, done there
-void refusedThere(hakios_metal_cb* cb, int r) {
+void refusedThere(arcturus_engine_cb* cb, int r) {
     if (r == 0) return;
-    std::fprintf(stderr, "HakiosMetal: refused (deferred): %s\n", lastError.c_str());
+    std::fprintf(stderr, "ArcturusEngine: refused (deferred): %s\n", lastError.c_str());
     cb->cb->refuseWork(lastError);
 }
 }  // namespace
 
-namespace hakios::metal { extern std::atomic<uint32_t> gBuffersMade, gBuffersReused; extern std::atomic<uint64_t> gBytesMade; }
+namespace arcturus::engine { extern std::atomic<uint32_t> gBuffersMade, gBuffersReused; extern std::atomic<uint64_t> gBytesMade; }
 extern "C" {
-void hakios_metal_buffer_counts(unsigned* made, unsigned* reused, unsigned long long* bytes) {
-    *made = hakios::metal::gBuffersMade.exchange(0);
-    *reused = hakios::metal::gBuffersReused.exchange(0);
-    *bytes = hakios::metal::gBytesMade.exchange(0);
+void arcturus_engine_buffer_counts(unsigned* made, unsigned* reused, unsigned long long* bytes) {
+    *made = arcturus::engine::gBuffersMade.exchange(0);
+    *reused = arcturus::engine::gBuffersReused.exchange(0);
+    *bytes = arcturus::engine::gBytesMade.exchange(0);
 }
 
 
-const char* hakios_metal_error(void) { return lastError.c_str(); }
+const char* arcturus_engine_error(void) { return lastError.c_str(); }
 
-void hakios_metal_draw_stats(uint64_t out[13]) {
-    namespace d = hakios::metal::drawstats;
+void arcturus_engine_draw_stats(uint64_t out[13]) {
+    namespace d = arcturus::engine::drawstats;
     std::atomic<uint64_t>* c[13] = {&d::draws, &d::wordsIn, &d::regPackets, &d::regPacketsKept, &d::regsHeld, &d::hintMisses, &d::groupsSeen,
                                     &d::groupsSameSeg, &d::groupsSameContent, &d::groupsBuilt, &d::wordsToGpu, &d::joined, &d::contentWords};
     for (int i = 0; i < 13; i++) out[i] = c[i]->exchange(0, std::memory_order_relaxed);
 }
 
-void hakios_metal_draw_group_stats(uint64_t built[8], uint64_t words[8], uint64_t own[8]) {
-    namespace d = hakios::metal::drawstats;
+void arcturus_engine_draw_group_stats(uint64_t built[8], uint64_t words[8], uint64_t own[8]) {
+    namespace d = arcturus::engine::drawstats;
     for (int g = 0; g < 8; g++) {
         built[g] = d::builtBy[g].exchange(0, std::memory_order_relaxed);
         words[g] = d::wordsBy[g].exchange(0, std::memory_order_relaxed);
@@ -267,17 +272,17 @@ void hakios_metal_draw_group_stats(uint64_t built[8], uint64_t words[8], uint64_
 
 // Tiles, GMEM offsets and the shader compiler are built for one chip (a6xx.hpp). A kernel that does not say (0) is taken at its
 // word that it is that one: only a chip it names as another is refused, so that the window server stays on OpenGL ES there.
-bool hakios_metal_chip_known(uint32_t chip) { return chip == 0 || chip == a6xx::kChipId; }
-[[maybe_unused]] static bool chipKnown(uint32_t chip) { return hakios_metal_chip_known(chip); }
+bool arcturus_engine_chip_known(uint32_t chip) { return chip == 0 || chip == a6xx::kChipId; }
+[[maybe_unused]] static bool chipKnown(uint32_t chip) { return arcturus_engine_chip_known(chip); }
 
-static hakios_metal_device* deviceOn(std::unique_ptr<Transport> t) {
-    auto* d = new hakios_metal_device;
+static arcturus_engine_device* deviceOn(std::unique_ptr<Transport> t) {
+    auto* d = new arcturus_engine_device;
     d->gpu = std::make_unique<Gpu>(std::move(t));
     return d;
 }
 
 #ifdef __APPLE__
-#if TARGET_OS_IPHONE || defined(HAKIOS_METAL_IOKIT)
+#if TARGET_OS_IPHONE || defined(ARCTURUS_ENGINE_IOKIT)
 // The boot screen's bar (the kernel's hakios_boot_progress, HakiosGPU's request 0x7a): the window server's stages, found
 // in the cache or compiled, of as many as its cache holds -- what the last boots asked for -- or of 200 when it is empty
 // (the first start: CoreAnimation's warm-up is 200 and more). The kernel draws it only while the boot logo is up.
@@ -288,7 +293,7 @@ std::atomic<uint32_t> gBootDone;
 uint32_t gBootExpected = 200;
 
 uint32_t stagesCached() {
-    const char* dir = getenv("HAKIOS_METAL_CACHE");
+    const char* dir = getenv("ARCTURUS_ENGINE_CACHE");
     DIR* d = dir != nullptr ? opendir(dir) : nullptr;
     if (d == nullptr) return 0;
     uint32_t n = 0;
@@ -326,16 +331,16 @@ void bootProgressFrom(Transport& t) {
 #endif
 #endif
 
-hakios_metal_device* hakios_metal_open(void) {
+arcturus_engine_device* arcturus_engine_open(void) {
 #ifdef __APPLE__
-#if TARGET_OS_IPHONE || defined(HAKIOS_METAL_IOKIT)
+#if TARGET_OS_IPHONE || defined(ARCTURUS_ENGINE_IOKIT)
     std::string why;
     std::unique_ptr<Transport> t = openKernelGpu(&why);
     if (t == nullptr) {
         failed(why);
         return nullptr;
     }
-    hakios_metal_device* d = deviceOn(std::move(t));
+    arcturus_engine_device* d = deviceOn(std::move(t));
     if (!chipKnown(d->gpu->chipId())) {
         char text[160];
         snprintf(text, sizeof(text), "the GPU's chip ID is %#x: the tables of this driver are the Adreno's of chip ID %#x (a6xx.hpp), another's would hang it",
@@ -345,6 +350,7 @@ hakios_metal_device* hakios_metal_open(void) {
         return nullptr;
     }
     bootProgressFrom(d->gpu->transport());
+    d->gpu->setPoolEnabled(true);
     return d;
 #endif
 #endif
@@ -352,16 +358,16 @@ hakios_metal_device* hakios_metal_open(void) {
     return nullptr;
 }
 
-hakios_metal_device* hakios_metal_open_fake(void) { return deviceOn(std::make_unique<FakeGpu>(true)); }
+arcturus_engine_device* arcturus_engine_open_fake(void) { return deviceOn(std::make_unique<FakeGpu>(true)); }
 
-void hakios_metal_close(hakios_metal_device* d) { delete d; }
+void arcturus_engine_close(arcturus_engine_device* d) { delete d; }
 
-uint64_t hakios_metal_gpu_id(hakios_metal_device* d) { return d->gpu->chipId(); }
+uint64_t arcturus_engine_gpu_id(arcturus_engine_device* d) { return d->gpu->chipId(); }
 
-int hakios_metal_has_compiler(void) { return hasCompiler() ? 1 : 0; }
+int arcturus_engine_has_compiler(void) { return hasCompiler() ? 1 : 0; }
 
-hakios_metal_library* hakios_metal_library_open(const void* data, size_t size) {
-    auto* l = new hakios_metal_library;
+arcturus_engine_library* arcturus_engine_library_open(const void* data, size_t size) {
+    auto* l = new arcturus_engine_library;
     l->bytes.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
     if (!l->lib.parse(l->bytes.data(), l->bytes.size())) {
         failed(l->lib.why());
@@ -371,29 +377,29 @@ hakios_metal_library* hakios_metal_library_open(const void* data, size_t size) {
     return l;
 }
 
-void hakios_metal_library_free(hakios_metal_library* l) { delete l; }
-unsigned hakios_metal_library_count(hakios_metal_library* l) { return unsigned(l->lib.functions().size()); }
+void arcturus_engine_library_free(arcturus_engine_library* l) { delete l; }
+unsigned arcturus_engine_library_count(arcturus_engine_library* l) { return unsigned(l->lib.functions().size()); }
 
-const char* hakios_metal_library_name(hakios_metal_library* l, unsigned i) {
+const char* arcturus_engine_library_name(arcturus_engine_library* l, unsigned i) {
     return i < l->lib.functions().size() ? l->lib.functions()[i].name.c_str() : nullptr;
 }
 
-int hakios_metal_library_type(hakios_metal_library* l, unsigned i) {
+int arcturus_engine_library_type(arcturus_engine_library* l, unsigned i) {
     return i < l->lib.functions().size() ? int(l->lib.functions()[i].type) : -1;
 }
 
-static FunctionConstants constantsOf(const hakios_metal_constant* c, unsigned count) {
+static FunctionConstants constantsOf(const arcturus_engine_constant* c, unsigned count) {
     FunctionConstants out;
     for (unsigned i = 0; c != nullptr && i < count; i++) out.push_back(FunctionConstant{c[i].index, c[i].bits, {c[i].more[0], c[i].more[1], c[i].more[2]}});
     return out;
 }
 
-hakios_metal_kernel* hakios_metal_kernel_compile_bitcode(const void* bitcode, size_t size) {
-    return hakios_metal_kernel_compile_bitcode_constants(bitcode, size, nullptr, 0);
+arcturus_engine_kernel* arcturus_engine_kernel_compile_bitcode(const void* bitcode, size_t size) {
+    return arcturus_engine_kernel_compile_bitcode_constants(bitcode, size, nullptr, 0);
 }
 
-hakios_metal_kernel* hakios_metal_kernel_compile_bitcode_stage_in(const void* bitcode, size_t size, const hakios_metal_constant* constants, unsigned count,
-                                                                 const hakios_metal_stage_in* stageIn) {
+arcturus_engine_kernel* arcturus_engine_kernel_compile_bitcode_stage_in(const void* bitcode, size_t size, const arcturus_engine_constant* constants, unsigned count,
+                                                                 const arcturus_engine_stage_in* stageIn) {
     KernelStageInput input;
     if (stageIn != nullptr) {
         for (unsigned i = 0; i < stageIn->num_attributes && i < 31; i++) {
@@ -408,22 +414,22 @@ hakios_metal_kernel* hakios_metal_kernel_compile_bitcode_stage_in(const void* bi
         input.indexBufferIndex = stageIn->index_buffer_index;
     }
     StageInScope scope(stageIn != nullptr ? &input : nullptr);
-    return hakios_metal_kernel_compile_bitcode_constants(bitcode, size, constants, count);
+    return arcturus_engine_kernel_compile_bitcode_constants(bitcode, size, constants, count);
 }
 
-hakios_metal_kernel* hakios_metal_kernel_compile_bitcode_constants(const void* bitcode, size_t size, const hakios_metal_constant* constants, unsigned count) {
+arcturus_engine_kernel* arcturus_engine_kernel_compile_bitcode_constants(const void* bitcode, size_t size, const arcturus_engine_constant* constants, unsigned count) {
     std::string why;
     std::unique_ptr<CompiledKernel> k = compileAir(bitcode, size, &why, constantsOf(constants, count));
     if (k == nullptr) {
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_kernel;
+    auto* r = new arcturus_engine_kernel;
     r->kernel = std::move(k);
     return r;
 }
 
-hakios_metal_kernel* hakios_metal_kernel_compile(hakios_metal_library* l, const char* function) {
+arcturus_engine_kernel* arcturus_engine_kernel_compile(arcturus_engine_library* l, const char* function) {
     const MetalFunction* f = l->lib.find(function != nullptr ? function : "");
     const uint8_t* bytes = nullptr;
     uint64_t length = 0;
@@ -435,16 +441,16 @@ hakios_metal_kernel* hakios_metal_kernel_compile(hakios_metal_library* l, const 
         failed(std::string(function) + " is not a kernel (TYPE " + std::to_string(f->type) + "); only those run here yet");
         return nullptr;
     }
-    return hakios_metal_kernel_compile_bitcode(bytes, size_t(length));
+    return arcturus_engine_kernel_compile_bitcode(bytes, size_t(length));
 }
 
-void hakios_metal_kernel_free(hakios_metal_kernel* k) { delete k; }
-const char* hakios_metal_kernel_name(hakios_metal_kernel* k) { return k->kernel->name.c_str(); }
-unsigned hakios_metal_kernel_resource_count(hakios_metal_kernel* k) { return unsigned(k->kernel->resources.size()); }
+void arcturus_engine_kernel_free(arcturus_engine_kernel* k) { delete k; }
+const char* arcturus_engine_kernel_name(arcturus_engine_kernel* k) { return k->kernel->name.c_str(); }
+unsigned arcturus_engine_kernel_resource_count(arcturus_engine_kernel* k) { return unsigned(k->kernel->resources.size()); }
 
-uint64_t hakios_metal_device_allocated_bytes(hakios_metal_device* d) { return d != nullptr && d->gpu ? d->gpu->allocatedBytes() : 0; }
+uint64_t arcturus_engine_device_allocated_bytes(arcturus_engine_device* d) { return d != nullptr && d->gpu ? d->gpu->allocatedBytes() : 0; }
 
-int hakios_metal_argument_buffer_layout(const void* bitcode, size_t size, unsigned set, unsigned* ids, unsigned* offsets, unsigned max) {
+int arcturus_engine_argument_buffer_layout(const void* bitcode, size_t size, unsigned set, unsigned* ids, unsigned* offsets, unsigned max) {
     std::vector<std::pair<uint32_t, uint32_t>> members;
     std::string why;
     if (!argumentBufferLayout(bitcode, size, set, &members, &why)) {
@@ -458,7 +464,7 @@ int hakios_metal_argument_buffer_layout(const void* bitcode, size_t size, unsign
     return int(members.size());
 }
 
-int hakios_metal_function_reflection(const void* bitcode, size_t size, char* out, size_t outSize) {
+int arcturus_engine_function_reflection(const void* bitcode, size_t size, char* out, size_t outSize) {
     std::string text, why;
     if (!functionReflection(bitcode, size, &text, &why)) {
         failed(why);
@@ -472,50 +478,58 @@ int hakios_metal_function_reflection(const void* bitcode, size_t size, char* out
     return int(text.size());
 }
 
-int hakios_metal_kernel_resource(hakios_metal_kernel* k, unsigned i, unsigned* kind, unsigned* index, unsigned* sizeBytes) {
+int arcturus_engine_kernel_resource(arcturus_engine_kernel* k, unsigned i, unsigned* kind, unsigned* index, unsigned* sizeBytes) {
     if (i >= k->kernel->resources.size()) return -1;
     const Resource& r = k->kernel->resources[i];
-    if (kind) *kind = unsigned(r.kind);   // Resource::Kind is numbered as hakios_metal_resource_kind is
+    if (kind) *kind = unsigned(r.kind);   // Resource::Kind is numbered as arcturus_engine_resource_kind is
     if (index) *index = r.index;
     if (sizeBytes) *sizeBytes = r.sizeBytes;
     return 0;
 }
 
-void hakios_metal_kernel_threadgroup_size(hakios_metal_kernel* k, unsigned size[3]) {
+void arcturus_engine_kernel_threadgroup_size(arcturus_engine_kernel* k, unsigned size[3]) {
     for (int i = 0; i < 3; i++) size[i] = k->kernel->kernel.localSizeVariable ? 0 : k->kernel->kernel.localSize[i];
 }
 
-unsigned hakios_metal_kernel_max_threads(hakios_metal_kernel*) { return compute::kMaxLocalThreads; }
-unsigned hakios_metal_kernel_execution_width(hakios_metal_kernel* k) { return k->kernel->kernel.doubleThreadsize ? 128 : 64; }
-unsigned hakios_metal_kernel_threadgroup_memory(hakios_metal_kernel* k) { return k->kernel->threadgroupBytes; }
+unsigned arcturus_engine_kernel_max_threads(arcturus_engine_kernel*) { return compute::kMaxLocalThreads; }
+unsigned arcturus_engine_kernel_execution_width(arcturus_engine_kernel* k) { return k->kernel->kernel.doubleThreadsize ? 128 : 64; }
+unsigned arcturus_engine_kernel_threadgroup_memory(arcturus_engine_kernel* k) { return k->kernel->threadgroupBytes; }
 
-hakios_metal_buffer* hakios_metal_buffer_new(hakios_metal_device* d, uint64_t length) {
+static arcturus_engine_buffer* bufferNewImpl(arcturus_engine_device* d, uint64_t length, bool zero) {
     std::string why;
-    auto b = newBuffer(*d->gpu, length ? length : 1, &why);
+    auto b = newBuffer(*d->gpu, length ? length : 1, &why, zero);
     if (b == nullptr) {
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_buffer;
+    auto* r = new arcturus_engine_buffer;
     r->buffer = std::move(b);
     return r;
 }
 
-void hakios_metal_buffer_free(hakios_metal_buffer* b) { delete b; }
-void* hakios_metal_buffer_contents(hakios_metal_buffer* b) { return b->buffer->contents(); }
-uint64_t hakios_metal_buffer_length(hakios_metal_buffer* b) { return b->buffer->length(); }
-uint64_t hakios_metal_buffer_gpu_address(hakios_metal_buffer* b) { return b->buffer->gpuAddress(); }
+arcturus_engine_buffer* arcturus_engine_buffer_new(arcturus_engine_device* d, uint64_t length) {
+    return bufferNewImpl(d, length, true);
+}
+
+arcturus_engine_buffer* arcturus_engine_buffer_new_unzeroed(arcturus_engine_device* d, uint64_t length) {
+    return bufferNewImpl(d, length, false);
+}
+
+void arcturus_engine_buffer_free(arcturus_engine_buffer* b) { delete b; }
+void* arcturus_engine_buffer_contents(arcturus_engine_buffer* b) { return b->buffer->contents(); }
+uint64_t arcturus_engine_buffer_length(arcturus_engine_buffer* b) { return b->buffer->length(); }
+uint64_t arcturus_engine_buffer_gpu_address(arcturus_engine_buffer* b) { return b->buffer->gpuAddress(); }
 
 // --- textures and samplers ---------------------------------------------------------------------------------------------
 
-hakios_metal_texture* hakios_metal_texture_new(hakios_metal_device* d, unsigned type, unsigned pixelFormat, unsigned width, unsigned height,
+arcturus_engine_texture* arcturus_engine_texture_new(arcturus_engine_device* d, unsigned type, unsigned pixelFormat, unsigned width, unsigned height,
                                                unsigned usage) {
-    return hakios_metal_texture_new_levels(d, type, pixelFormat, width, height, 1, usage);
+    return arcturus_engine_texture_new_levels(d, type, pixelFormat, width, height, 1, usage);
 }
 
-unsigned hakios_metal_texture_levels(hakios_metal_texture* t) { return t->texture->levels(); }
+unsigned arcturus_engine_texture_levels(arcturus_engine_texture* t) { return t->texture->levels(); }
 
-hakios_metal_texture* hakios_metal_texture_new_3d(hakios_metal_device* d, unsigned pixelFormat, unsigned width, unsigned height, unsigned depth,
+arcturus_engine_texture* arcturus_engine_texture_new_3d(arcturus_engine_device* d, unsigned pixelFormat, unsigned width, unsigned height, unsigned depth,
                                                   unsigned usage) {
     TextureDesc desc;
     desc.type = TextureType::k3D;
@@ -530,12 +544,12 @@ hakios_metal_texture* hakios_metal_texture_new_3d(hakios_metal_device* d, unsign
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(t);
     return r;
 }
 
-hakios_metal_texture* hakios_metal_texture_new_array(hakios_metal_device* d, unsigned pixelFormat, unsigned width, unsigned height, unsigned layers,
+arcturus_engine_texture* arcturus_engine_texture_new_array(arcturus_engine_device* d, unsigned pixelFormat, unsigned width, unsigned height, unsigned layers,
                                                      unsigned usage) {
     TextureDesc desc;
     desc.type = TextureType::k2DArray;
@@ -550,12 +564,12 @@ hakios_metal_texture* hakios_metal_texture_new_array(hakios_metal_device* d, uns
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(t);
     return r;
 }
 
-hakios_metal_texture* hakios_metal_texture_new_layers(hakios_metal_device* d, unsigned type, unsigned pixelFormat, unsigned width, unsigned height,
+arcturus_engine_texture* arcturus_engine_texture_new_layers(arcturus_engine_device* d, unsigned type, unsigned pixelFormat, unsigned width, unsigned height,
                                                       unsigned layers, unsigned usage) {
     TextureDesc desc;
     desc.type = TextureType(type);
@@ -570,12 +584,12 @@ hakios_metal_texture* hakios_metal_texture_new_layers(hakios_metal_device* d, un
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(t);
     return r;
 }
 
-hakios_metal_texture* hakios_metal_texture_new_layered(hakios_metal_device* d, unsigned type, unsigned pixelFormat, unsigned width, unsigned height,
+arcturus_engine_texture* arcturus_engine_texture_new_layered(arcturus_engine_device* d, unsigned type, unsigned pixelFormat, unsigned width, unsigned height,
                                                        unsigned layers, unsigned levels, unsigned usage) {
     TextureDesc desc;
     desc.type = TextureType(type);
@@ -591,12 +605,12 @@ hakios_metal_texture* hakios_metal_texture_new_layered(hakios_metal_device* d, u
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(t);
     return r;
 }
 
-hakios_metal_texture* hakios_metal_texture_new_cube(hakios_metal_device* d, unsigned pixelFormat, unsigned size, unsigned usage) {
+arcturus_engine_texture* arcturus_engine_texture_new_cube(arcturus_engine_device* d, unsigned pixelFormat, unsigned size, unsigned usage) {
     TextureDesc desc;
     desc.type = TextureType::kCube;
     desc.format = PixelFormat(pixelFormat);
@@ -609,12 +623,12 @@ hakios_metal_texture* hakios_metal_texture_new_cube(hakios_metal_device* d, unsi
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(t);
     return r;
 }
 
-hakios_metal_texture* hakios_metal_texture_new_multisample(hakios_metal_device* d, unsigned pixelFormat, unsigned width, unsigned height, unsigned samples,
+arcturus_engine_texture* arcturus_engine_texture_new_multisample(arcturus_engine_device* d, unsigned pixelFormat, unsigned width, unsigned height, unsigned samples,
                                                           unsigned usage) {
     TextureDesc desc;
     desc.type = TextureType::k2DMultisample;
@@ -629,15 +643,15 @@ hakios_metal_texture* hakios_metal_texture_new_multisample(hakios_metal_device* 
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(t);
     return r;
 }
 
-unsigned hakios_metal_texture_samples(hakios_metal_texture* t) { return t->texture->samples(); }
-unsigned hakios_metal_texture_depth(hakios_metal_texture* t) { return t->texture->depth(); }
+unsigned arcturus_engine_texture_samples(arcturus_engine_texture* t) { return t->texture->samples(); }
+unsigned arcturus_engine_texture_depth(arcturus_engine_texture* t) { return t->texture->depth(); }
 
-int hakios_metal_texture_replace_3d(hakios_metal_texture* t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d, const void* bytes,
+int arcturus_engine_texture_replace_3d(arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d, const void* bytes,
                                     uint64_t bytesPerRow, uint64_t bytesPerImage) {
     std::string why;
     if (!t->texture->replaceSlices(level, x, y, z, w, h, d, bytes, bytesPerRow, bytesPerImage, &why)) {
@@ -647,7 +661,7 @@ int hakios_metal_texture_replace_3d(hakios_metal_texture* t, unsigned level, uns
     return 0;
 }
 
-int hakios_metal_texture_read_3d(hakios_metal_texture* t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d, void* bytes,
+int arcturus_engine_texture_read_3d(arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d, void* bytes,
                                  uint64_t bytesPerRow, uint64_t bytesPerImage) {
     std::string why;
     if (!t->texture->readSlices(level, x, y, z, w, h, d, bytes, bytesPerRow, bytesPerImage, &why)) {
@@ -657,7 +671,7 @@ int hakios_metal_texture_read_3d(hakios_metal_texture* t, unsigned level, unsign
     return 0;
 }
 
-hakios_metal_texture* hakios_metal_texture_new_levels(hakios_metal_device* d, unsigned type, unsigned pixelFormat, unsigned width, unsigned height,
+arcturus_engine_texture* arcturus_engine_texture_new_levels(arcturus_engine_device* d, unsigned type, unsigned pixelFormat, unsigned width, unsigned height,
                                                       unsigned levels, unsigned usage) {
     TextureDesc desc;
     desc.mipLevels = levels;
@@ -672,17 +686,17 @@ hakios_metal_texture* hakios_metal_texture_new_levels(hakios_metal_device* d, un
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(t);
     return r;
 }
 
-unsigned hakios_metal_texture_origin(hakios_metal_texture* t) {
+unsigned arcturus_engine_texture_origin(arcturus_engine_texture* t) {
     const Texture& x = *t->texture;
     return x.compressed() ? 3 : x.overBufferRows() ? 2 : x.surface() != 0 ? 1 : 0;
 }
 
-hakios_metal_texture* hakios_metal_texture_new_compressed(hakios_metal_device* d, unsigned pixelFormat, unsigned width, unsigned height, unsigned usage) {
+arcturus_engine_texture* arcturus_engine_texture_new_compressed(arcturus_engine_device* d, unsigned pixelFormat, unsigned width, unsigned height, unsigned usage) {
     TextureDesc desc;
     desc.format = PixelFormat(pixelFormat);
     desc.width = width;
@@ -695,13 +709,13 @@ hakios_metal_texture* hakios_metal_texture_new_compressed(hakios_metal_device* d
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(t);
     return r;
 }
 
 namespace {
-hakios_metal_texture* textureOverSurface(hakios_metal_device* d, unsigned surfaceId, unsigned plane, unsigned pixelFormat, unsigned width, unsigned height,
+arcturus_engine_texture* textureOverSurface(arcturus_engine_device* d, unsigned surfaceId, unsigned plane, unsigned pixelFormat, unsigned width, unsigned height,
                                          unsigned usage, const Texture::SurfacePlane* chroma) {
     if (plane != 0) {
         failed("plane " + std::to_string(plane) + " of IOSurface " + std::to_string(surfaceId) + ": a single-plane surface (plane 0) is what is served");
@@ -718,24 +732,24 @@ hakios_metal_texture* textureOverSurface(hakios_metal_device* d, unsigned surfac
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(t);
     return r;
 }
 }  // namespace
 
-hakios_metal_texture* hakios_metal_texture_new_iosurface(hakios_metal_device* d, unsigned surfaceId, unsigned plane, unsigned pixelFormat, unsigned width,
+arcturus_engine_texture* arcturus_engine_texture_new_iosurface(arcturus_engine_device* d, unsigned surfaceId, unsigned plane, unsigned pixelFormat, unsigned width,
                                                          unsigned height, unsigned usage) {
     return textureOverSurface(d, surfaceId, plane, pixelFormat, width, height, usage, nullptr);
 }
 
-hakios_metal_texture* hakios_metal_texture_new_iosurface2(hakios_metal_device* d, unsigned surfaceId, unsigned plane, unsigned pixelFormat, unsigned width,
+arcturus_engine_texture* arcturus_engine_texture_new_iosurface2(arcturus_engine_device* d, unsigned surfaceId, unsigned plane, unsigned pixelFormat, unsigned width,
                                                           unsigned height, unsigned usage, uint64_t chromaOffset, unsigned chromaRowBytes) {
     const Texture::SurfacePlane chroma{chromaOffset, chromaRowBytes};
     return textureOverSurface(d, surfaceId, plane, pixelFormat, width, height, usage, &chroma);
 }
 
-hakios_metal_texture* hakios_metal_texture_new_iosurface_plane(hakios_metal_device* d, unsigned surfaceId, unsigned pixelFormat, unsigned width,
+arcturus_engine_texture* arcturus_engine_texture_new_iosurface_plane(arcturus_engine_device* d, unsigned surfaceId, unsigned pixelFormat, unsigned width,
                                                                unsigned height, unsigned usage, uint64_t planeOffset, unsigned planeRowBytes,
                                                                unsigned planeWidth, unsigned planeHeight, unsigned elementBytes) {
     TextureDesc desc;
@@ -750,12 +764,12 @@ hakios_metal_texture* hakios_metal_texture_new_iosurface_plane(hakios_metal_devi
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(t);
     return r;
 }
 
-hakios_metal_texture* hakios_metal_texture_new_buffer(hakios_metal_buffer* b, unsigned type, unsigned pixelFormat, unsigned width, unsigned height, unsigned usage,
+arcturus_engine_texture* arcturus_engine_texture_new_buffer(arcturus_engine_buffer* b, unsigned type, unsigned pixelFormat, unsigned width, unsigned height, unsigned usage,
                                                       uint64_t offset, uint64_t bytesPerRow) {
     TextureDesc desc;
     desc.type = TextureType(type);
@@ -769,12 +783,12 @@ hakios_metal_texture* hakios_metal_texture_new_buffer(hakios_metal_buffer* b, un
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(t);
     return r;
 }
 
-hakios_metal_texture* hakios_metal_texture_new_view(hakios_metal_texture* t, unsigned pixelFormat, unsigned type, unsigned baseLevel, unsigned levels,
+arcturus_engine_texture* arcturus_engine_texture_new_view(arcturus_engine_texture* t, unsigned pixelFormat, unsigned type, unsigned baseLevel, unsigned levels,
                                                     unsigned baseSlice, unsigned slices) {
     std::string why;
     std::shared_ptr<Texture> v = Texture::view(t->texture, PixelFormat(pixelFormat), TextureType(type), baseLevel, levels, baseSlice, slices, &why);
@@ -782,12 +796,12 @@ hakios_metal_texture* hakios_metal_texture_new_view(hakios_metal_texture* t, uns
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(v);
     return r;
 }
 
-hakios_metal_texture* hakios_metal_texture_new_swizzled(hakios_metal_texture* t, unsigned red, unsigned green, unsigned blue, unsigned alpha) {
+arcturus_engine_texture* arcturus_engine_texture_new_swizzled(arcturus_engine_texture* t, unsigned red, unsigned green, unsigned blue, unsigned alpha) {
     std::string why;
     const uint8_t s[4] = {uint8_t(red > 255 ? 255 : red), uint8_t(green > 255 ? 255 : green), uint8_t(blue > 255 ? 255 : blue),
                           uint8_t(alpha > 255 ? 255 : alpha)};
@@ -796,12 +810,12 @@ hakios_metal_texture* hakios_metal_texture_new_swizzled(hakios_metal_texture* t,
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_texture;
+    auto* r = new arcturus_engine_texture;
     r->texture = std::move(v);
     return r;
 }
 
-int hakios_metal_texture_plan_bytes(unsigned type, unsigned pixelFormat, unsigned width, unsigned height, unsigned depth, unsigned levels, unsigned samples,
+int arcturus_engine_texture_plan_bytes(unsigned type, unsigned pixelFormat, unsigned width, unsigned height, unsigned depth, unsigned levels, unsigned samples,
                                     unsigned usage, uint64_t* bytes) {
     TextureDesc d;
     d.type = TextureType(type);
@@ -822,24 +836,24 @@ int hakios_metal_texture_plan_bytes(unsigned type, unsigned pixelFormat, unsigne
     return 0;
 }
 
-uint64_t hakios_metal_texture_allocated_bytes(hakios_metal_texture* t) { return t->texture->buffer()->length(); }
+uint64_t arcturus_engine_texture_allocated_bytes(arcturus_engine_texture* t) { return t->texture->buffer()->length(); }
 
-unsigned hakios_metal_texture_iosurface(hakios_metal_texture* t) { return t->texture->surface(); }
-uint64_t hakios_metal_texture_resource_id(hakios_metal_texture* t) { return t->texture->resourceId(); }
-uint64_t hakios_metal_sampler_resource_id(hakios_metal_sampler* s) { return s->sampler.id; }
+unsigned arcturus_engine_texture_iosurface(arcturus_engine_texture* t) { return t->texture->surface(); }
+uint64_t arcturus_engine_texture_resource_id(arcturus_engine_texture* t) { return t->texture->resourceId(); }
+uint64_t arcturus_engine_sampler_resource_id(arcturus_engine_sampler* s) { return s->sampler.id; }
 
-void hakios_metal_texture_free(hakios_metal_texture* t) { delete t; }
-void hakios_metal_texture_set_gpu_only(hakios_metal_texture* t, int on) { t->texture->buffer()->setGpuOnly(on != 0); }
-void* hakios_metal_texture_contents(hakios_metal_texture* t) { return t->texture->contents(); }
-uint64_t hakios_metal_texture_bytes_per_row(hakios_metal_texture* t) { return t->texture->bytesPerRow(); }
-uint64_t hakios_metal_texture_gpu_address(hakios_metal_texture* t) { return t->texture->gpuAddress(); }
-unsigned hakios_metal_texture_width(hakios_metal_texture* t) { return t->texture->width(); }
-unsigned hakios_metal_texture_height(hakios_metal_texture* t) { return t->texture->height(); }
-unsigned hakios_metal_texture_format(hakios_metal_texture* t) { return unsigned(t->texture->format()); }
-unsigned hakios_metal_texture_type(hakios_metal_texture* t) { return unsigned(t->texture->type()); }
-unsigned hakios_metal_texture_usage(hakios_metal_texture* t) { return t->texture->usage(); }
-unsigned hakios_metal_texture_bytes_per_pixel(hakios_metal_texture* t) { return t->texture->info().bytesPerPixel; }
-int hakios_metal_format_block(unsigned pixelFormat, unsigned* blockW, unsigned* blockH, unsigned* bytes) {
+void arcturus_engine_texture_free(arcturus_engine_texture* t) { delete t; }
+void arcturus_engine_texture_set_gpu_only(arcturus_engine_texture* t, int on) { t->texture->buffer()->setGpuOnly(on != 0); }
+void* arcturus_engine_texture_contents(arcturus_engine_texture* t) { return t->texture->contents(); }
+uint64_t arcturus_engine_texture_bytes_per_row(arcturus_engine_texture* t) { return t->texture->bytesPerRow(); }
+uint64_t arcturus_engine_texture_gpu_address(arcturus_engine_texture* t) { return t->texture->gpuAddress(); }
+unsigned arcturus_engine_texture_width(arcturus_engine_texture* t) { return t->texture->width(); }
+unsigned arcturus_engine_texture_height(arcturus_engine_texture* t) { return t->texture->height(); }
+unsigned arcturus_engine_texture_format(arcturus_engine_texture* t) { return unsigned(t->texture->format()); }
+unsigned arcturus_engine_texture_type(arcturus_engine_texture* t) { return unsigned(t->texture->type()); }
+unsigned arcturus_engine_texture_usage(arcturus_engine_texture* t) { return t->texture->usage(); }
+unsigned arcturus_engine_texture_bytes_per_pixel(arcturus_engine_texture* t) { return t->texture->info().bytesPerPixel; }
+int arcturus_engine_format_block(unsigned pixelFormat, unsigned* blockW, unsigned* blockH, unsigned* bytes) {
     const FormatInfo* f = formatInfo(PixelFormat(pixelFormat));
     if (f == nullptr) {
         failed("pixel format " + std::to_string(pixelFormat) + ": not one of the formats served");
@@ -851,11 +865,11 @@ int hakios_metal_format_block(unsigned pixelFormat, unsigned* blockW, unsigned* 
     return 1;
 }
 
-int hakios_metal_texture_replace(hakios_metal_texture* t, unsigned x, unsigned y, unsigned w, unsigned h, const void* bytes, uint64_t bytesPerRow) {
-    return hakios_metal_texture_replace_level(t, 0, x, y, w, h, bytes, bytesPerRow);
+int arcturus_engine_texture_replace(arcturus_engine_texture* t, unsigned x, unsigned y, unsigned w, unsigned h, const void* bytes, uint64_t bytesPerRow) {
+    return arcturus_engine_texture_replace_level(t, 0, x, y, w, h, bytes, bytesPerRow);
 }
 
-int hakios_metal_texture_replace_level(hakios_metal_texture* t, unsigned level, unsigned x, unsigned y, unsigned w, unsigned h, const void* bytes,
+int arcturus_engine_texture_replace_level(arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned w, unsigned h, const void* bytes,
                                        uint64_t bytesPerRow) {
     std::string why;
     if (!t->texture->replace(level, x, y, w, h, bytes, bytesPerRow, &why)) {
@@ -865,7 +879,7 @@ int hakios_metal_texture_replace_level(hakios_metal_texture* t, unsigned level, 
     return 0;
 }
 
-int hakios_metal_buffer_holds_region(hakios_metal_buffer* b, uint64_t offset, hakios_metal_texture* t, unsigned w, unsigned h, unsigned d,
+int arcturus_engine_buffer_holds_region(arcturus_engine_buffer* b, uint64_t offset, arcturus_engine_texture* t, unsigned w, unsigned h, unsigned d,
                                      uint64_t bytesPerRow, uint64_t bytesPerImage) {
     const uint64_t length = b->buffer->length();
     uint64_t bytes = 0;
@@ -878,11 +892,11 @@ int hakios_metal_buffer_holds_region(hakios_metal_buffer* b, uint64_t offset, ha
     return 0;
 }
 
-int hakios_metal_texture_read(hakios_metal_texture* t, unsigned x, unsigned y, unsigned w, unsigned h, void* bytes, uint64_t bytesPerRow) {
-    return hakios_metal_texture_read_level(t, 0, x, y, w, h, bytes, bytesPerRow);
+int arcturus_engine_texture_read(arcturus_engine_texture* t, unsigned x, unsigned y, unsigned w, unsigned h, void* bytes, uint64_t bytesPerRow) {
+    return arcturus_engine_texture_read_level(t, 0, x, y, w, h, bytes, bytesPerRow);
 }
 
-int hakios_metal_texture_read_level(hakios_metal_texture* t, unsigned level, unsigned x, unsigned y, unsigned w, unsigned h, void* bytes,
+int arcturus_engine_texture_read_level(arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned w, unsigned h, void* bytes,
                                     uint64_t bytesPerRow) {
     std::string why;
     if (!t->texture->read(level, x, y, w, h, bytes, bytesPerRow, &why)) {
@@ -892,7 +906,7 @@ int hakios_metal_texture_read_level(hakios_metal_texture* t, unsigned level, uns
     return 0;
 }
 
-hakios_metal_sampler* hakios_metal_sampler_new(hakios_metal_device*, const struct hakios_metal_sampler_desc* c) {
+arcturus_engine_sampler* arcturus_engine_sampler_new(arcturus_engine_device*, const struct arcturus_engine_sampler_desc* c) {
     SamplerDesc d;
     d.minFilter = c->min_filter;
     d.magFilter = c->mag_filter;
@@ -906,7 +920,7 @@ hakios_metal_sampler* hakios_metal_sampler_new(hakios_metal_device*, const struc
     d.maxAnisotropy = c->max_anisotropy;
     d.compareFunction = c->compare_function;
     d.borderColor = c->border_color;
-    auto* r = new hakios_metal_sampler;
+    auto* r = new arcturus_engine_sampler;
     std::string why;
     if (!makeSampler(d, &r->sampler, &why)) {
         delete r;
@@ -916,10 +930,10 @@ hakios_metal_sampler* hakios_metal_sampler_new(hakios_metal_device*, const struc
     return r;
 }
 
-void hakios_metal_sampler_free(hakios_metal_sampler* s) { delete s; }
-const uint32_t* hakios_metal_sampler_words(hakios_metal_sampler* s) { return s->sampler.words; }
+void arcturus_engine_sampler_free(arcturus_engine_sampler* s) { delete s; }
+const uint32_t* arcturus_engine_sampler_words(arcturus_engine_sampler* s) { return s->sampler.words; }
 
-int hakios_metal_kernel_resource_texture(hakios_metal_kernel* k, unsigned i, unsigned* textureType, unsigned* element, unsigned* access) {
+int arcturus_engine_kernel_resource_texture(arcturus_engine_kernel* k, unsigned i, unsigned* textureType, unsigned* element, unsigned* access) {
     if (i >= k->kernel->resources.size()) return -1;
     const Resource& r = k->kernel->resources[i];
     if (r.kind != Resource::kTexture && r.kind != Resource::kImage && r.kind != Resource::kSampler) return -1;
@@ -945,38 +959,38 @@ int hakios_metal_kernel_resource_texture(hakios_metal_kernel* k, unsigned i, uns
     return 0;
 }
 
-hakios_metal_queue* hakios_metal_queue_new(hakios_metal_device* d) {
+arcturus_engine_queue* arcturus_engine_queue_new(arcturus_engine_device* d) {
     std::string why;
     auto q = CommandQueue::make(*d->gpu, &why);
     if (q == nullptr) {
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_queue;
+    auto* r = new arcturus_engine_queue;
     r->queue = std::move(q);
     return r;
 }
 
-void hakios_metal_queue_free(hakios_metal_queue* q) {
-    // (freed inside a deferred job's completion handler: the deferrer's reference to the graveyard, as hakios_metal_cb_free
+void arcturus_engine_queue_free(arcturus_engine_queue* q) {
+    // (freed inside a deferred job's completion handler: the deferrer's reference to the graveyard, as arcturus_engine_cb_free
     // does, should it be the last; the CommandQueue itself goes with its last command buffer, wherever that is)
     if (Deferrer::inWorker() && q->deferrer != nullptr) Deferrer::retire(std::move(q->deferrer));
     delete q;
 }
 
-void hakios_metal_queue_set_deferred(hakios_metal_queue* q, int on) {
+void arcturus_engine_queue_set_deferred(arcturus_engine_queue* q, int on) {
     if (on && q->deferrer == nullptr) q->deferrer = std::make_shared<Deferrer>();
     if (!on) q->deferrer.reset();
 }
 
-hakios_metal_cb* hakios_metal_cb_new(hakios_metal_queue* q) {
-    auto* r = new hakios_metal_cb;
+arcturus_engine_cb* arcturus_engine_cb_new(arcturus_engine_queue* q) {
+    auto* r = new arcturus_engine_cb;
     r->cb = q->queue->commandBuffer();
     r->deferrer = q->deferrer;
     return r;
 }
 
-void hakios_metal_cb_free(hakios_metal_cb* cb) {
+void arcturus_engine_cb_free(arcturus_engine_cb* cb) {
     syncOne(cb);
     // one in flight is waited for first: its callback is handed this very pointer. One already completed is not, and
     // must not be: the last reference may go inside its own callback (an Objective-C object released there), and
@@ -993,7 +1007,7 @@ void hakios_metal_cb_free(hakios_metal_cb* cb) {
     delete cb;
 }
 
-int hakios_metal_cb_copy(hakios_metal_cb* cb, hakios_metal_buffer* from, uint64_t fromOffset, hakios_metal_buffer* to,
+int arcturus_engine_cb_copy(arcturus_engine_cb* cb, arcturus_engine_buffer* from, uint64_t fromOffset, arcturus_engine_buffer* to,
                          uint64_t toOffset, uint64_t length) {
     syncAll(cb);
     if (!cb->cb->copy(*from->buffer, fromOffset, *to->buffer, toOffset, length)) {
@@ -1006,7 +1020,7 @@ int hakios_metal_cb_copy(hakios_metal_cb* cb, hakios_metal_buffer* from, uint64_
     return 0;
 }
 
-int hakios_metal_cb_fill(hakios_metal_cb* cb, hakios_metal_buffer* b, uint64_t offset, uint64_t length, uint8_t value) {
+int arcturus_engine_cb_fill(arcturus_engine_cb* cb, arcturus_engine_buffer* b, uint64_t offset, uint64_t length, uint8_t value) {
     syncAll(cb);
     if (!cb->cb->fill(*b->buffer, offset, length, value)) {
         failed(cb->cb->error().empty() ? cb->cb->lastSkipped() : cb->cb->error());
@@ -1016,8 +1030,8 @@ int hakios_metal_cb_fill(hakios_metal_cb* cb, hakios_metal_buffer* b, uint64_t o
     return 0;
 }
 
-int hakios_metal_cb_blit(hakios_metal_cb* cb, hakios_metal_texture* from, unsigned fromLevel, unsigned sx, unsigned sy, unsigned sw, unsigned sh,
-                         hakios_metal_texture* to, unsigned toLevel, unsigned dx, unsigned dy, unsigned dw, unsigned dh, int linear) {
+int arcturus_engine_cb_blit(arcturus_engine_cb* cb, arcturus_engine_texture* from, unsigned fromLevel, unsigned sx, unsigned sy, unsigned sw, unsigned sh,
+                         arcturus_engine_texture* to, unsigned toLevel, unsigned dx, unsigned dy, unsigned dw, unsigned dh, int linear) {
     syncAll(cb);
     if (!cb->cb->blit(*from->texture, fromLevel, render::BlitRect{sx, sy, sw, sh}, *to->texture, toLevel, render::BlitRect{dx, dy, dw, dh}, linear != 0)) {
         failed(cb->cb->error().empty() ? cb->cb->lastSkipped() : cb->cb->error());
@@ -1028,7 +1042,7 @@ int hakios_metal_cb_blit(hakios_metal_cb* cb, hakios_metal_texture* from, unsign
     return 0;
 }
 
-int hakios_metal_cb_blit_rotated(hakios_metal_cb* cb, hakios_metal_texture* from, hakios_metal_texture* to, unsigned rotation) {
+int arcturus_engine_cb_blit_rotated(arcturus_engine_cb* cb, arcturus_engine_texture* from, arcturus_engine_texture* to, unsigned rotation) {
     syncAll(cb);
     render::Options o;
     o.rotate2d = uint8_t(rotation > 5 ? 6 : rotation);   // (a value past 5 still refused by encodeBlit, not wrapped into range)
@@ -1042,17 +1056,17 @@ int hakios_metal_cb_blit_rotated(hakios_metal_cb* cb, hakios_metal_texture* from
     return 0;
 }
 
-void hakios_metal_cb_skip_refused(hakios_metal_cb* cb, int on) {
+void arcturus_engine_cb_skip_refused(arcturus_engine_cb* cb, int on) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, on] { cb->cb->setSkipRefused(on != 0); });
     cb->cb->setSkipRefused(on != 0);
 }
 
-void hakios_metal_cb_set_profile(hakios_metal_cb* cb, int on) {
+void arcturus_engine_cb_set_profile(arcturus_engine_cb* cb, int on) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, on] { cb->cb->setProfile(on != 0); });
     cb->cb->setProfile(on != 0);
 }
 
-int hakios_metal_cb_pass_time(hakios_metal_cb* cb, unsigned i, unsigned* kind, unsigned* width, unsigned* height, unsigned* draws, double* us) {
+int arcturus_engine_cb_pass_time(arcturus_engine_cb* cb, unsigned i, unsigned* kind, unsigned* width, unsigned* height, unsigned* draws, double* us) {
     syncOne(cb);
     const std::vector<CommandBuffer::PassTime> t = cb->cb->passTimes();
     if (i >= t.size()) return i == 0 ? 0 : -1;
@@ -1064,7 +1078,7 @@ int hakios_metal_cb_pass_time(hakios_metal_cb* cb, unsigned i, unsigned* kind, u
     return int(t.size());
 }
 
-void hakios_metal_cb_counts(hakios_metal_cb* cb, unsigned* passes, unsigned* draws, unsigned* dispatches, unsigned* copies, unsigned* clears) {
+void arcturus_engine_cb_counts(arcturus_engine_cb* cb, unsigned* passes, unsigned* draws, unsigned* dispatches, unsigned* copies, unsigned* clears) {
     syncOne(cb);
     const CommandBuffer::Counts& c = cb->cb->counts();
     if (passes) *passes = c.passes;
@@ -1074,46 +1088,51 @@ void hakios_metal_cb_counts(hakios_metal_cb* cb, unsigned* passes, unsigned* dra
     if (clears) *clears = c.clears;
 }
 
-void hakios_metal_cb_set_gmem(hakios_metal_cb* cb, int on) {
+void arcturus_engine_cb_set_gmem(arcturus_engine_cb* cb, int on) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, on] { cb->cb->setGmem(on != 0); });
     cb->cb->setGmem(on != 0);
 }
 
-void hakios_metal_cb_set_gmem_off(hakios_metal_cb* cb, unsigned bits) {
+void arcturus_engine_cb_set_gmem_off(arcturus_engine_cb* cb, unsigned bits) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, bits] { cb->cb->setGmemOff(bits); });
     cb->cb->setGmemOff(bits);
 }
-void hakios_metal_cb_set_statics_exclude(hakios_metal_cb* cb, uint32_t blocks) {
+void arcturus_engine_cb_set_statics_exclude(arcturus_engine_cb* cb, uint32_t blocks) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, blocks] { cb->cb->setStaticsExclude(blocks); });
     cb->cb->setStaticsExclude(blocks);
 }
 
-void hakios_metal_cb_set_gmem_tuned(hakios_metal_cb* cb, int on) {
+void arcturus_engine_cb_set_gmem_tuned(arcturus_engine_cb* cb, int on) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, on] { cb->cb->setGmemTuned(on != 0); });
     cb->cb->setGmemTuned(on != 0);
 }
 
-void hakios_metal_cb_set_gmem_min_draws(hakios_metal_cb* cb, unsigned draws) {
+void arcturus_engine_cb_set_gmem_min_draws(arcturus_engine_cb* cb, unsigned draws) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, draws] { cb->cb->setGmemMinDraws(draws); });
     cb->cb->setGmemMinDraws(draws);
 }
 
-void hakios_metal_cb_set_gmem_binning(hakios_metal_cb* cb, int on) {
+void arcturus_engine_cb_set_gmem_max_tiles(arcturus_engine_cb* cb, unsigned tiles) {
+    if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, tiles] { cb->cb->setGmemMaxTiles(tiles); });
+    cb->cb->setGmemMaxTiles(tiles);
+}
+
+void arcturus_engine_cb_set_gmem_binning(arcturus_engine_cb* cb, int on) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, on] { cb->cb->setGmemBinning(on != 0); });
     cb->cb->setGmemBinning(on != 0);
 }
 
-void hakios_metal_cb_set_null_fs_textures(hakios_metal_cb* cb, int on) {
+void arcturus_engine_cb_set_null_fs_textures(arcturus_engine_cb* cb, int on) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, on] { cb->cb->setNullFsTextures(on != 0); });
     cb->cb->setNullFsTextures(on != 0);
 }
 
-void hakios_metal_cb_set_profile_draws(hakios_metal_cb* cb, int on) {
+void arcturus_engine_cb_set_profile_draws(arcturus_engine_cb* cb, int on) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, on] { cb->cb->setProfileDraws(on != 0); });
     cb->cb->setProfileDraws(on != 0);
 }
 
-int hakios_metal_cb_draw_place(hakios_metal_cb* cb, unsigned i, unsigned* pass, unsigned area[4]) {
+int arcturus_engine_cb_draw_place(arcturus_engine_cb* cb, unsigned i, unsigned* pass, unsigned area[4]) {
     syncOne(cb);
     if (cb->drawTimes.empty()) cb->drawTimes = cb->cb->drawTimes();
     if (i >= cb->drawTimes.size()) return -1;
@@ -1122,7 +1141,7 @@ int hakios_metal_cb_draw_place(hakios_metal_cb* cb, unsigned i, unsigned* pass, 
     return int(cb->drawTimes.size());
 }
 
-int hakios_metal_cb_draw_time(hakios_metal_cb* cb, unsigned i, const char** name, double* us) {
+int arcturus_engine_cb_draw_time(arcturus_engine_cb* cb, unsigned i, const char** name, double* us) {
     syncOne(cb);
     if (cb->drawTimes.empty() || i == 0) cb->drawTimes = cb->cb->drawTimes();
     if (i >= cb->drawTimes.size()) return i == 0 ? 0 : -1;
@@ -1131,24 +1150,24 @@ int hakios_metal_cb_draw_time(hakios_metal_cb* cb, unsigned i, const char** name
     return int(cb->drawTimes.size());
 }
 
-unsigned hakios_metal_cb_binned_passes(hakios_metal_cb* cb) {
+unsigned arcturus_engine_cb_binned_passes(arcturus_engine_cb* cb) {
     syncOne(cb);
     return cb->cb->counts().binnedPasses;
 }
 
-void hakios_metal_cb_gmem_counts(hakios_metal_cb* cb, unsigned* passes, unsigned* tiles) {
+void arcturus_engine_cb_gmem_counts(arcturus_engine_cb* cb, unsigned* passes, unsigned* tiles) {
     syncOne(cb);
     if (passes) *passes = cb->cb->counts().gmemPasses;
     if (tiles) *tiles = cb->cb->counts().tiles;
 }
 
-const char* hakios_metal_cb_gmem_refusal(hakios_metal_cb* cb) {
+const char* arcturus_engine_cb_gmem_refusal(arcturus_engine_cb* cb) {
     syncOne(cb); return cb->cb->gmemRefusal().c_str(); }
 
-const char* hakios_metal_cb_pass_sysmem_why(hakios_metal_cb* cb, unsigned i) {
+const char* arcturus_engine_cb_pass_sysmem_why(arcturus_engine_cb* cb, unsigned i) {
     syncOne(cb); return cb->cb->passSysmemWhy(i); }
 
-int hakios_metal_cb_pass_attachments(hakios_metal_cb* cb, unsigned i, unsigned* attached, unsigned* touched) {
+int arcturus_engine_cb_pass_attachments(arcturus_engine_cb* cb, unsigned i, unsigned* attached, unsigned* touched) {
     syncOne(cb);
     const std::vector<CommandBuffer::PassTime> t = cb->cb->passTimes();
     if (i >= t.size()) return -1;
@@ -1157,7 +1176,7 @@ int hakios_metal_cb_pass_attachments(hakios_metal_cb* cb, unsigned i, unsigned* 
     return 0;
 }
 
-int hakios_metal_cb_pass_fetches(hakios_metal_cb* cb, unsigned i, unsigned* fetches, unsigned* barriers) {
+int arcturus_engine_cb_pass_fetches(arcturus_engine_cb* cb, unsigned i, unsigned* fetches, unsigned* barriers) {
     syncOne(cb);
     const std::vector<CommandBuffer::PassTime> t = cb->cb->passTimes();
     if (i >= t.size()) return -1;
@@ -1166,13 +1185,13 @@ int hakios_metal_cb_pass_fetches(hakios_metal_cb* cb, unsigned i, unsigned* fetc
     return 0;
 }
 
-int hakios_metal_cb_pass_tiles(hakios_metal_cb* cb, unsigned i) {
+int arcturus_engine_cb_pass_tiles(arcturus_engine_cb* cb, unsigned i) {
     syncOne(cb);
     const std::vector<CommandBuffer::PassTime> t = cb->cb->passTimes();
     return i < t.size() ? int(t[i].tiles) : -1;
 }
 
-int hakios_metal_cb_refuse(hakios_metal_cb* cb, const char* why) {
+int arcturus_engine_cb_refuse(arcturus_engine_cb* cb, const char* why) {
     if (deferring(cb)) {
         std::string w = why != nullptr ? why : "refused";
         cb->deferrer->post(cb->pending, [cb, w] { cb->cb->refuseWork(w); });
@@ -1182,13 +1201,13 @@ int hakios_metal_cb_refuse(hakios_metal_cb* cb, const char* why) {
     return -1;
 }
 
-unsigned hakios_metal_cb_skipped(hakios_metal_cb* cb, const char** last) {
+unsigned arcturus_engine_cb_skipped(arcturus_engine_cb* cb, const char** last) {
     syncOne(cb);
     if (last != nullptr) *last = cb->cb->lastSkipped().c_str();
     return cb->cb->skipped();
 }
 
-int hakios_metal_cb_generate_mipmaps(hakios_metal_cb* cb, hakios_metal_texture* t) {
+int arcturus_engine_cb_generate_mipmaps(arcturus_engine_cb* cb, arcturus_engine_texture* t) {
     syncAll(cb);
     if (!cb->cb->generateMipmaps(*t->texture)) {
         failed(cb->cb->error().empty() ? cb->cb->lastSkipped() : cb->cb->error());
@@ -1201,8 +1220,8 @@ int hakios_metal_cb_generate_mipmaps(hakios_metal_cb* cb, hakios_metal_texture* 
 namespace {
 // the dispatches' shared half: the bindings from the C tables, the dispatch itself (DO), and what has to live until
 // the GPU is done with it
-int dispatchWith(hakios_metal_cb* cb, hakios_metal_kernel* k, hakios_metal_buffer* const* buffers, const uint64_t* offsets, unsigned count,
-                 hakios_metal_texture* const* textures, unsigned textureCount, hakios_metal_sampler* const* samplers, unsigned samplerCount,
+int dispatchWith(arcturus_engine_cb* cb, arcturus_engine_kernel* k, arcturus_engine_buffer* const* buffers, const uint64_t* offsets, unsigned count,
+                 arcturus_engine_texture* const* textures, unsigned textureCount, arcturus_engine_sampler* const* samplers, unsigned samplerCount,
                  const std::function<bool(const Bindings&)>& dispatch) {
     Bindings b;
     b.buffers.resize(count);
@@ -1278,20 +1297,20 @@ int dispatchWith(hakios_metal_cb* cb, hakios_metal_kernel* k, hakios_metal_buffe
 }
 }  // namespace
 
-int hakios_metal_cb_dispatch2(hakios_metal_cb* cb, hakios_metal_kernel* k, const unsigned groups[3], const unsigned threads[3],
-                              hakios_metal_buffer* const* buffers, const uint64_t* offsets, unsigned count,
-                              hakios_metal_texture* const* textures, unsigned textureCount,
-                              hakios_metal_sampler* const* samplers, unsigned samplerCount) {
+int arcturus_engine_cb_dispatch2(arcturus_engine_cb* cb, arcturus_engine_kernel* k, const unsigned groups[3], const unsigned threads[3],
+                              arcturus_engine_buffer* const* buffers, const uint64_t* offsets, unsigned count,
+                              arcturus_engine_texture* const* textures, unsigned textureCount,
+                              arcturus_engine_sampler* const* samplers, unsigned samplerCount) {
     syncAll(cb);
     const uint32_t g[3] = {groups[0], groups[1], groups[2]}, t[3] = {threads[0], threads[1], threads[2]};
     return dispatchWith(cb, k, buffers, offsets, count, textures, textureCount, samplers, samplerCount,
                         [&](const Bindings& b) { return cb->cb->dispatch(k->kernel->kernel, g, t, b); });
 }
 
-int hakios_metal_cb_dispatch_indirect(hakios_metal_cb* cb, hakios_metal_kernel* k, hakios_metal_buffer* args, uint64_t argsOffset, const unsigned threads[3],
-                                      hakios_metal_buffer* const* buffers, const uint64_t* offsets, unsigned count,
-                                      hakios_metal_texture* const* textures, unsigned textureCount,
-                                      hakios_metal_sampler* const* samplers, unsigned samplerCount) {
+int arcturus_engine_cb_dispatch_indirect(arcturus_engine_cb* cb, arcturus_engine_kernel* k, arcturus_engine_buffer* args, uint64_t argsOffset, const unsigned threads[3],
+                                      arcturus_engine_buffer* const* buffers, const uint64_t* offsets, unsigned count,
+                                      arcturus_engine_texture* const* textures, unsigned textureCount,
+                                      arcturus_engine_sampler* const* samplers, unsigned samplerCount) {
     syncAll(cb);
     const uint32_t t[3] = {threads[0], threads[1], threads[2]};
     const int r = dispatchWith(cb, k, buffers, offsets, count, textures, textureCount, samplers, samplerCount,
@@ -1300,19 +1319,19 @@ int hakios_metal_cb_dispatch_indirect(hakios_metal_cb* cb, hakios_metal_kernel* 
     return r;
 }
 
-void hakios_metal_cb_set_threadgroup_length(hakios_metal_cb* cb, unsigned length) {
+void arcturus_engine_cb_set_threadgroup_length(arcturus_engine_cb* cb, unsigned length) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, length] { cb->threadgroupLength = length; });
     cb->threadgroupLength = length;
 }
 
-void hakios_metal_cb_set_threadgroup_length_at(hakios_metal_cb* cb, unsigned index, unsigned length) {
-    if (index == 0) return hakios_metal_cb_set_threadgroup_length(cb, length);
+void arcturus_engine_cb_set_threadgroup_length_at(arcturus_engine_cb* cb, unsigned index, unsigned length) {
+    if (index == 0) return arcturus_engine_cb_set_threadgroup_length(cb, length);
     if (index >= 8) return;
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, index, length] { cb->threadgroupLengths[index] = length; });
     cb->threadgroupLengths[index] = length;
 }
 
-int hakios_metal_cb_append(hakios_metal_cb* cb, hakios_metal_cb* other) {
+int arcturus_engine_cb_append(arcturus_engine_cb* cb, arcturus_engine_cb* other) {
     syncAll(cb);
     if (!cb->cb->append(*other->cb)) {
         failed(cb->cb->error().empty() ? cb->cb->lastSkipped() : cb->cb->error());
@@ -1321,7 +1340,7 @@ int hakios_metal_cb_append(hakios_metal_cb* cb, hakios_metal_cb* other) {
     return 0;
 }
 
-void hakios_metal_cb_set_indirect(hakios_metal_cb* cb, hakios_metal_buffer* args, uint64_t offset) {
+void arcturus_engine_cb_set_indirect(arcturus_engine_cb* cb, arcturus_engine_buffer* args, uint64_t offset) {
     if (deferring(cb)) {
         std::shared_ptr<Buffer> b = args != nullptr ? args->buffer : nullptr;
         return cb->deferrer->post(cb->pending, [cb, b, offset] { cb->indirect = b; cb->indirectOffset = offset; });
@@ -1330,39 +1349,39 @@ void hakios_metal_cb_set_indirect(hakios_metal_cb* cb, hakios_metal_buffer* args
     cb->indirectOffset = offset;
 }
 
-int hakios_metal_cb_dispatch(hakios_metal_cb* cb, hakios_metal_kernel* k, const unsigned groups[3], const unsigned threads[3],
-                             hakios_metal_buffer* const* buffers, const uint64_t* offsets, unsigned count) {
-    return hakios_metal_cb_dispatch2(cb, k, groups, threads, buffers, offsets, count, nullptr, 0, nullptr, 0);
+int arcturus_engine_cb_dispatch(arcturus_engine_cb* cb, arcturus_engine_kernel* k, const unsigned groups[3], const unsigned threads[3],
+                             arcturus_engine_buffer* const* buffers, const uint64_t* offsets, unsigned count) {
+    return arcturus_engine_cb_dispatch2(cb, k, groups, threads, buffers, offsets, count, nullptr, 0, nullptr, 0);
 }
 
 // --- the render path: a program of two stages, and one draw of it -------------------------------------------------------
 
-static hakios_metal_program* programOf(std::shared_ptr<CompiledStage> vs, std::shared_ptr<CompiledStage> fs, unsigned colorPixelFormat) {
+static arcturus_engine_program* programOf(std::shared_ptr<CompiledStage> vs, std::shared_ptr<CompiledStage> fs, unsigned colorPixelFormat) {
     std::string why;
     std::unique_ptr<CompiledProgram> p = linkProgram(std::move(vs), std::move(fs), PixelFormat(colorPixelFormat), &why);
     if (p == nullptr) {
         failed(why);
         return nullptr;
     }
-    auto* r = new hakios_metal_program;
+    auto* r = new arcturus_engine_program;
     r->program = std::move(p);
     r->color = colorPixelFormat;
     return r;
 }
 
-hakios_metal_program* hakios_metal_program_new_bitcode(const void* vsBitcode, size_t vsSize, const void* fsBitcode, size_t fsSize, unsigned colorPixelFormat) {
-    return hakios_metal_program_new_bitcode_constants(vsBitcode, vsSize, nullptr, 0, fsBitcode, fsSize, nullptr, 0, colorPixelFormat);
+arcturus_engine_program* arcturus_engine_program_new_bitcode(const void* vsBitcode, size_t vsSize, const void* fsBitcode, size_t fsSize, unsigned colorPixelFormat) {
+    return arcturus_engine_program_new_bitcode_constants(vsBitcode, vsSize, nullptr, 0, fsBitcode, fsSize, nullptr, 0, colorPixelFormat);
 }
 
 namespace {
-hakios_metal_program* newProgram(const void* vsBitcode, size_t vsSize, const hakios_metal_constant* vsConstants, unsigned vsCount,
-                                 const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants, unsigned fsCount,
+arcturus_engine_program* newProgram(const void* vsBitcode, size_t vsSize, const arcturus_engine_constant* vsConstants, unsigned vsCount,
+                                 const void* fsBitcode, size_t fsSize, const arcturus_engine_constant* fsConstants, unsigned fsCount,
                                  unsigned colorPixelFormat, unsigned samples);
 }  // namespace
 
-hakios_metal_program* hakios_metal_program_new_bitcode_linked(const void* vsBitcode, size_t vsSize, const hakios_metal_constant* vsConstants, unsigned vsCount,
-                                                              const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants, unsigned fsCount,
-                                                              const hakios_metal_linked* linked, unsigned count, unsigned colorPixelFormat) {
+arcturus_engine_program* arcturus_engine_program_new_bitcode_linked(const void* vsBitcode, size_t vsSize, const arcturus_engine_constant* vsConstants, unsigned vsCount,
+                                                              const void* fsBitcode, size_t fsSize, const arcturus_engine_constant* fsConstants, unsigned fsCount,
+                                                              const arcturus_engine_linked* linked, unsigned count, unsigned colorPixelFormat) {
     std::vector<LinkedFunction> functions;
     for (unsigned i = 0; i < count; i++) {
         if (linked[i].name == nullptr || linked[i].bitcode == nullptr) continue;
@@ -1370,13 +1389,13 @@ hakios_metal_program* hakios_metal_program_new_bitcode_linked(const void* vsBitc
         functions.push_back(LinkedFunction{linked[i].name, std::vector<uint8_t>(b, b + linked[i].size)});
     }
     LinkedScope scope(std::move(functions));
-    return hakios_metal_program_new_bitcode_samples(vsBitcode, vsSize, vsConstants, vsCount, fsBitcode, fsSize, fsConstants, fsCount, nullptr, 0,
+    return arcturus_engine_program_new_bitcode_samples(vsBitcode, vsSize, vsConstants, vsCount, fsBitcode, fsSize, fsConstants, fsCount, nullptr, 0,
                                                     colorPixelFormat, 1);
 }
 
-hakios_metal_program* hakios_metal_program_new_bitcode_samples(const void* vsBitcode, size_t vsSize, const hakios_metal_constant* vsConstants, unsigned vsCount,
-                                                               const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants, unsigned fsCount,
-                                                               const hakios_metal_linked* linked, unsigned count, unsigned colorPixelFormat,
+arcturus_engine_program* arcturus_engine_program_new_bitcode_samples(const void* vsBitcode, size_t vsSize, const arcturus_engine_constant* vsConstants, unsigned vsCount,
+                                                               const void* fsBitcode, size_t fsSize, const arcturus_engine_constant* fsConstants, unsigned fsCount,
+                                                               const arcturus_engine_linked* linked, unsigned count, unsigned colorPixelFormat,
                                                                unsigned samples) {
     if (samples != 1 && samples != 2 && samples != 4) {
         failed("rasterSampleCount " + std::to_string(samples) + ": 1, 2 or 4 are served");
@@ -1391,21 +1410,21 @@ hakios_metal_program* hakios_metal_program_new_bitcode_samples(const void* vsBit
     // (an empty scope where there are none: a call of the other entry points inside one keeps that one's)
     std::optional<LinkedScope> scope;
     if (!functions.empty()) scope.emplace(std::move(functions));
-    hakios_metal_program* p = newProgram(vsBitcode, vsSize, vsConstants, vsCount, fsBitcode, fsSize, fsConstants, fsCount, colorPixelFormat, samples);
+    arcturus_engine_program* p = newProgram(vsBitcode, vsSize, vsConstants, vsCount, fsBitcode, fsSize, fsConstants, fsCount, colorPixelFormat, samples);
     if (p != nullptr) p->program->program.samples = samples;
     return p;
 }
 
-hakios_metal_program* hakios_metal_program_new_bitcode_constants(const void* vsBitcode, size_t vsSize, const hakios_metal_constant* vsConstants, unsigned vsCount,
-                                                                 const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants, unsigned fsCount,
+arcturus_engine_program* arcturus_engine_program_new_bitcode_constants(const void* vsBitcode, size_t vsSize, const arcturus_engine_constant* vsConstants, unsigned vsCount,
+                                                                 const void* fsBitcode, size_t fsSize, const arcturus_engine_constant* fsConstants, unsigned fsCount,
                                                                  unsigned colorPixelFormat) {
     return newProgram(vsBitcode, vsSize, vsConstants, vsCount, fsBitcode, fsSize, fsConstants, fsCount, colorPixelFormat, 1);
 }
 
 namespace {
 // the two stages compiled and linked; SAMPLES the targets' count a fragment function that reads them is compiled for
-hakios_metal_program* newProgram(const void* vsBitcode, size_t vsSize, const hakios_metal_constant* vsConstants, unsigned vsCount,
-                                 const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants, unsigned fsCount,
+arcturus_engine_program* newProgram(const void* vsBitcode, size_t vsSize, const arcturus_engine_constant* vsConstants, unsigned vsCount,
+                                 const void* fsBitcode, size_t fsSize, const arcturus_engine_constant* fsConstants, unsigned fsCount,
                                  unsigned colorPixelFormat, unsigned samples) {
     std::string why;
     std::unique_ptr<CompiledStage> vs = compileStage(vsBitcode, vsSize, &why, constantsOf(vsConstants, vsCount));
@@ -1431,12 +1450,12 @@ hakios_metal_program* newProgram(const void* vsBitcode, size_t vsSize, const hak
 }
 }  // namespace
 
-hakios_metal_program* hakios_metal_program_specialize(hakios_metal_program* base, const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants,
+arcturus_engine_program* arcturus_engine_program_specialize(arcturus_engine_program* base, const void* fsBitcode, size_t fsSize, const arcturus_engine_constant* fsConstants,
                                                      unsigned fsCount, unsigned binding, const void* bytes, size_t length) {
-    return hakios_metal_program_specialize_part(base, fsBitcode, fsSize, fsConstants, fsCount, binding, bytes, nullptr, length);
+    return arcturus_engine_program_specialize_part(base, fsBitcode, fsSize, fsConstants, fsCount, binding, bytes, nullptr, length);
 }
 
-int hakios_metal_function_control_bytes(const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants, unsigned fsCount,
+int arcturus_engine_function_control_bytes(const void* fsBitcode, size_t fsSize, const arcturus_engine_constant* fsConstants, unsigned fsCount,
                                         unsigned binding, size_t length, uint8_t* mask) {
     if (fsBitcode == nullptr || fsSize == 0 || mask == nullptr) {
         failed("the control bytes need the function's bitcode and room for the mask");
@@ -1453,7 +1472,7 @@ int hakios_metal_function_control_bytes(const void* fsBitcode, size_t fsSize, co
 }
 
 namespace {
-hakios_metal_program* specializeOf(hakios_metal_program* base, const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants,
+arcturus_engine_program* specializeOf(arcturus_engine_program* base, const void* fsBitcode, size_t fsSize, const arcturus_engine_constant* fsConstants,
                                    unsigned fsCount, unsigned binding, const void* bytes, const uint8_t* fold, size_t length, bool cachedOnly) {
     if (base == nullptr || fsBitcode == nullptr || fsSize == 0 || bytes == nullptr) {
         failed("a specialisation needs the program, its fragment function's bitcode and the buffer's bytes");
@@ -1482,35 +1501,36 @@ hakios_metal_program* specializeOf(hakios_metal_program* base, const void* fsBit
     p->program.blend = was.blend;
     for (uint32_t i = 0; i + 1 < kMaxColorOutputs; i++) p->program.moreBlend[i] = was.moreBlend[i];
     p->program.samples = was.samples;
-    auto* r = new hakios_metal_program;
+    auto* r = new arcturus_engine_program;
     r->program = std::move(p);
     r->color = base->color;
     return r;
 }
 }  // namespace
 
-hakios_metal_program* hakios_metal_program_specialize_part(hakios_metal_program* base, const void* fsBitcode, size_t fsSize,
-                                                          const hakios_metal_constant* fsConstants, unsigned fsCount, unsigned binding,
+arcturus_engine_program* arcturus_engine_program_specialize_part(arcturus_engine_program* base, const void* fsBitcode, size_t fsSize,
+                                                          const arcturus_engine_constant* fsConstants, unsigned fsCount, unsigned binding,
                                                           const void* bytes, const uint8_t* fold, size_t length) {
     return specializeOf(base, fsBitcode, fsSize, fsConstants, fsCount, binding, bytes, fold, length, false);
 }
 
-hakios_metal_program* hakios_metal_program_specialize_cached(hakios_metal_program* base, const void* fsBitcode, size_t fsSize,
-                                                            const hakios_metal_constant* fsConstants, unsigned fsCount, unsigned binding,
+arcturus_engine_program* arcturus_engine_program_specialize_cached(arcturus_engine_program* base, const void* fsBitcode, size_t fsSize,
+                                                            const arcturus_engine_constant* fsConstants, unsigned fsCount, unsigned binding,
                                                             const void* bytes, const uint8_t* fold, size_t length) {
     return specializeOf(base, fsBitcode, fsSize, fsConstants, fsCount, binding, bytes, fold, length, true);
 }
 
-const char* hakios_metal_compiler_build(void) { return compilerBuild(); }
-unsigned hakios_metal_cache_prune(void) { return stageCachePrune(); }
+const char* arcturus_engine_compiler_build(void) { return compilerBuild(); }
+unsigned arcturus_engine_cache_prune(void) { return stageCachePrune(); }
+unsigned arcturus_engine_cache_generation(void) { return stageCacheGen(); }
 
-unsigned hakios_metal_program_stage_words(hakios_metal_program* p, unsigned stage) {
+unsigned arcturus_engine_program_stage_words(arcturus_engine_program* p, unsigned stage) {
     if (p == nullptr || stage > 1) return 0;
     return (stage == 0 ? p->program->program.vs : p->program->program.fs).k.numWords;
 }
 
 // FUNCTION of LIBRARY as WANT (a vertex or a fragment function): its bitcode, or nullptr with the reason left
-static bool functionBitcode(hakios_metal_library* l, const char* function, MetalFunction::Type want, const uint8_t** bytes, uint64_t* length) {
+static bool functionBitcode(arcturus_engine_library* l, const char* function, MetalFunction::Type want, const uint8_t** bytes, uint64_t* length) {
     const MetalFunction* f = l->lib.find(function != nullptr ? function : "");
     if (f == nullptr || !l->lib.bitcode(*f, bytes, length)) {
         failed(std::string("no function ") + (function ? function : "(null)") + " in the library's " + std::to_string(l->lib.functions().size()));
@@ -1523,7 +1543,7 @@ static bool functionBitcode(hakios_metal_library* l, const char* function, Metal
     return true;
 }
 
-hakios_metal_program* hakios_metal_program_new(hakios_metal_library* vsLibrary, const char* vs, hakios_metal_library* fsLibrary, const char* fs,
+arcturus_engine_program* arcturus_engine_program_new(arcturus_engine_library* vsLibrary, const char* vs, arcturus_engine_library* fsLibrary, const char* fs,
                                                unsigned colorPixelFormat) {
     const uint8_t* vsBytes = nullptr;
     const uint8_t* fsBytes = nullptr;
@@ -1531,23 +1551,23 @@ hakios_metal_program* hakios_metal_program_new(hakios_metal_library* vsLibrary, 
     if (!functionBitcode(vsLibrary, vs, MetalFunction::kVertex, &vsBytes, &vsLength) || !functionBitcode(fsLibrary, fs, MetalFunction::kFragment, &fsBytes, &fsLength)) {
         return nullptr;
     }
-    return hakios_metal_program_new_bitcode(vsBytes, size_t(vsLength), fsBytes, size_t(fsLength), colorPixelFormat);
+    return arcturus_engine_program_new_bitcode(vsBytes, size_t(vsLength), fsBytes, size_t(fsLength), colorPixelFormat);
 }
 
-void hakios_metal_program_free(hakios_metal_program* p) { delete p; }
-const char* hakios_metal_program_name(hakios_metal_program* p) { return p->program->name.c_str(); }
+void arcturus_engine_program_free(arcturus_engine_program* p) { delete p; }
+const char* arcturus_engine_program_name(arcturus_engine_program* p) { return p->program->name.c_str(); }
 
 // STAGE 0 is the vertex stage, 1 the fragment stage; another number has no resources
-static const CompiledStage* stageOf(hakios_metal_program* p, unsigned stage) {
+static const CompiledStage* stageOf(arcturus_engine_program* p, unsigned stage) {
     return stage == 0 ? p->program->vs.get() : stage == 1 ? p->program->fs.get() : nullptr;
 }
 
-unsigned hakios_metal_program_resource_count(hakios_metal_program* p, unsigned stage) {
+unsigned arcturus_engine_program_resource_count(arcturus_engine_program* p, unsigned stage) {
     const CompiledStage* s = stageOf(p, stage);
     return s != nullptr ? unsigned(s->resources.size()) : 0;
 }
 
-int hakios_metal_program_resource(hakios_metal_program* p, unsigned stage, unsigned i, unsigned* kind, unsigned* index, unsigned* sizeBytes) {
+int arcturus_engine_program_resource(arcturus_engine_program* p, unsigned stage, unsigned i, unsigned* kind, unsigned* index, unsigned* sizeBytes) {
     const CompiledStage* s = stageOf(p, stage);
     if (s == nullptr || i >= s->resources.size()) return -1;
     const Resource& r = s->resources[i];
@@ -1557,7 +1577,7 @@ int hakios_metal_program_resource(hakios_metal_program* p, unsigned stage, unsig
     return 0;
 }
 
-int hakios_metal_program_set_vertex_attribute(hakios_metal_program* p, unsigned index, unsigned format, unsigned offset, unsigned bufferIndex) {
+int arcturus_engine_program_set_vertex_attribute(arcturus_engine_program* p, unsigned index, unsigned format, unsigned offset, unsigned bufferIndex) {
     if (index >= kMaxVertexAttributes) {
         failed("vertex attribute " + std::to_string(index) + ": MTLVertexDescriptor's attributes are 0 to 30");
         return -1;
@@ -1566,7 +1586,7 @@ int hakios_metal_program_set_vertex_attribute(hakios_metal_program* p, unsigned 
     return 0;
 }
 
-int hakios_metal_program_set_vertex_layout(hakios_metal_program* p, unsigned bufferIndex, unsigned stride, unsigned stepFunction, unsigned stepRate) {
+int arcturus_engine_program_set_vertex_layout(arcturus_engine_program* p, unsigned bufferIndex, unsigned stride, unsigned stepFunction, unsigned stepRate) {
     if (bufferIndex >= kMaxVertexBuffers) {
         failed("vertex layout " + std::to_string(bufferIndex) + ": MTLVertexDescriptor's layouts are 0 to 30");
         return -1;
@@ -1575,12 +1595,12 @@ int hakios_metal_program_set_vertex_layout(hakios_metal_program* p, unsigned buf
     return 0;
 }
 
-void hakios_metal_program_set_blend(hakios_metal_program* p, int enabled, unsigned rgbOp, unsigned alphaOp, unsigned srcRgb, unsigned dstRgb,
+void arcturus_engine_program_set_blend(arcturus_engine_program* p, int enabled, unsigned rgbOp, unsigned alphaOp, unsigned srcRgb, unsigned dstRgb,
                                     unsigned srcAlpha, unsigned dstAlpha, unsigned writeMask) {
-    hakios_metal_program_set_blend_at(p, 0, enabled, rgbOp, alphaOp, srcRgb, dstRgb, srcAlpha, dstAlpha, writeMask);
+    arcturus_engine_program_set_blend_at(p, 0, enabled, rgbOp, alphaOp, srcRgb, dstRgb, srcAlpha, dstAlpha, writeMask);
 }
 
-int hakios_metal_program_set_samples(hakios_metal_program* p, unsigned samples) {
+int arcturus_engine_program_set_samples(arcturus_engine_program* p, unsigned samples) {
     if (samples != 1 && samples != 2 && samples != 4) {
         failed("rasterSampleCount " + std::to_string(samples) + ": 1, 2 or 4 are served");
         return -1;
@@ -1589,7 +1609,7 @@ int hakios_metal_program_set_samples(hakios_metal_program* p, unsigned samples) 
     return 0;
 }
 
-int hakios_metal_program_set_blend_at(hakios_metal_program* p, unsigned index, int enabled, unsigned rgbOp, unsigned alphaOp, unsigned srcRgb,
+int arcturus_engine_program_set_blend_at(arcturus_engine_program* p, unsigned index, int enabled, unsigned rgbOp, unsigned alphaOp, unsigned srcRgb,
                                       unsigned dstRgb, unsigned srcAlpha, unsigned dstAlpha, unsigned writeMask) {
     if (index >= kMaxColorOutputs) {
         failed("blend of colour attachment " + std::to_string(index) + ": there are 8, 0 to 7");
@@ -1600,7 +1620,7 @@ int hakios_metal_program_set_blend_at(hakios_metal_program* p, unsigned index, i
     return 0;
 }
 
-unsigned hakios_metal_program_color_writes(hakios_metal_program* p) {
+unsigned arcturus_engine_program_color_writes(arcturus_engine_program* p) {
     const Program& program = p->program->program;
     unsigned mask = 0;
     for (uint32_t i = 0; i < kMaxColorOutputs && i < program.fs.numColorOutputs; i++) {
@@ -1612,7 +1632,7 @@ unsigned hakios_metal_program_color_writes(hakios_metal_program* p) {
 }
 
 // the C interface's pass as the core's: attachment 0, 1 to 7, the depth attachment and their actions
-static RenderPass passOf(const struct hakios_metal_render_pass* pass) {
+static RenderPass passOf(const struct arcturus_engine_render_pass* pass) {
     RenderPass rp;
     if (pass == nullptr) return rp;
     rp.color0 = pass->color0 != nullptr ? pass->color0->texture.get() : nullptr;
@@ -1650,50 +1670,58 @@ static RenderPass passOf(const struct hakios_metal_render_pass* pass) {
 }
 
 // the pass's texture objects, alive until the GPU is done with them, whatever the caller frees meanwhile
-static void keepPassAlive(hakios_metal_cb* cb, const struct hakios_metal_render_pass* pass) {
+static void keepPassAlive(arcturus_engine_cb* cb, const struct arcturus_engine_render_pass* pass) {
     if (pass->color0 != nullptr) cb->cb->keepAlive(pass->color0->texture);
     for (const auto& m : pass->more) {
         if (m.texture != nullptr) cb->cb->keepAlive(m.texture->texture);
     }
     if (pass->depth != nullptr) cb->cb->keepAlive(pass->depth->texture);
-    for (const hakios_metal_texture* r : pass->resolve) {
+    for (const arcturus_engine_texture* r : pass->resolve) {
         if (r != nullptr) cb->cb->keepAlive(r->texture);   // (the resolveTextures the pass writes as it ends)
     }
     if (pass->visibility != nullptr) cb->cb->keep(pass->visibility->buffer);   // the result words the draws write
 }
 
-int hakios_metal_cb_draw(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios_metal_render_pass* pass,
-                         const struct hakios_metal_viewport* viewport, const struct hakios_metal_scissor* scissor, unsigned primitive,
-                         unsigned vertexStart, unsigned vertexCount, unsigned instanceCount, hakios_metal_buffer* const* vsBuffers,
-                         const uint64_t* vsOffsets, unsigned vsCount, hakios_metal_buffer* const* fsBuffers, const uint64_t* fsOffsets, unsigned fsCount) {
-    return hakios_metal_cb_draw2(cb, p, pass, viewport, scissor, primitive, vertexStart, vertexCount, instanceCount, vsBuffers, vsOffsets, vsCount, fsBuffers,
+int arcturus_engine_cb_draw(arcturus_engine_cb* cb, arcturus_engine_program* p, const struct arcturus_engine_render_pass* pass,
+                         const struct arcturus_engine_viewport* viewport, const struct arcturus_engine_scissor* scissor, unsigned primitive,
+                         unsigned vertexStart, unsigned vertexCount, unsigned instanceCount, arcturus_engine_buffer* const* vsBuffers,
+                         const uint64_t* vsOffsets, unsigned vsCount, arcturus_engine_buffer* const* fsBuffers, const uint64_t* fsOffsets, unsigned fsCount) {
+    return arcturus_engine_cb_draw2(cb, p, pass, viewport, scissor, primitive, vertexStart, vertexCount, instanceCount, vsBuffers, vsOffsets, vsCount, fsBuffers,
                                  fsOffsets, fsCount, nullptr, 0, nullptr, 0);
 }
 
 namespace {
 // the draws of the C interface in one: INDEX_BUFFER non-NULL is an indexed draw
-int drawCommon(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios_metal_render_pass* pass, const struct hakios_metal_viewport* viewport,
-               const struct hakios_metal_scissor* scissor, unsigned primitive, unsigned vertexStart, unsigned vertexCount, unsigned instanceCount,
-               hakios_metal_buffer* indexBuffer, unsigned indexType, uint64_t indexOffset, int baseVertex, unsigned baseInstance,
-               hakios_metal_buffer* const* vsBuffers, const uint64_t* vsOffsets, unsigned vsCount, hakios_metal_buffer* const* fsBuffers,
-               const uint64_t* fsOffsets, unsigned fsCount, hakios_metal_texture* const* fsTextures, unsigned fsTextureCount,
-               hakios_metal_sampler* const* fsSamplers, unsigned fsSamplerCount) {
-    // an indirect draw's words in place of the counts (hakios_metal_cb_set_indirect): taken first, so that this draw
+int drawCommon(arcturus_engine_cb* cb, arcturus_engine_program* p, const struct arcturus_engine_render_pass* pass, const struct arcturus_engine_viewport* viewport,
+               const struct arcturus_engine_scissor* scissor, unsigned primitive, unsigned vertexStart, unsigned vertexCount, unsigned instanceCount,
+               arcturus_engine_buffer* indexBuffer, unsigned indexType, uint64_t indexOffset, int baseVertex, unsigned baseInstance,
+               arcturus_engine_buffer* const* vsBuffers, const uint64_t* vsOffsets, unsigned vsCount, arcturus_engine_buffer* const* fsBuffers,
+               const uint64_t* fsOffsets, unsigned fsCount, arcturus_engine_texture* const* fsTextures, unsigned fsTextureCount,
+               arcturus_engine_sampler* const* fsSamplers, unsigned fsSamplerCount) {
+    // an indirect draw's words in place of the counts (arcturus_engine_cb_set_indirect): taken first, so that this draw
     // alone has them whether it is drawn or refused
     std::shared_ptr<Buffer> indirect = std::move(cb->indirect);
     cb->indirect = nullptr;
     // the two [[buffer(n)]] tables by Metal's index (setVertexBuffer / setFragmentBuffer); render::encode reads what each
     // stage's pushed ranges name and refuses a range with nothing bound by name
-    auto table = [](hakios_metal_buffer* const* buffers, const uint64_t* offsets, unsigned count) {
-        Bindings b;
+    static thread_local Bindings vsb, fsb;
+    static thread_local std::vector<std::shared_ptr<const void>> members;
+    static thread_local std::string whyMembers;
+    auto fillTable = [](Bindings& b, arcturus_engine_buffer* const* buffers, const uint64_t* offsets, unsigned count) {
         b.buffers.resize(count);
         for (unsigned i = 0; i < count; i++) {
-            if (buffers != nullptr && buffers[i] != nullptr) b.buffers[i] = Binding{buffers[i]->buffer.get(), offsets != nullptr ? offsets[i] : 0};
+            b.buffers[i] = (buffers != nullptr && buffers[i] != nullptr)
+                               ? Binding{buffers[i]->buffer.get(), offsets != nullptr ? offsets[i] : 0}
+                               : Binding{};
         }
-        return b;
+        b.textures.clear();
+        b.samplers.clear();
+        b.threadgroupBases.clear();
+        b.sharedBytes = 0;
+        b.threadgroupBasesUbo = 0xffffffffu;
     };
-    Bindings vsb = table(vsBuffers, vsOffsets, vsCount);
-    // the vertex stage's textures and samplers, as hakios_metal_cb_set_vertex_textures left them, and its own constexpr
+    fillTable(vsb, vsBuffers, vsOffsets, vsCount);
+    // the vertex stage's textures and samplers, as arcturus_engine_cb_set_vertex_textures left them, and its own constexpr
     // samplers past them, as the fragment stage's below
     for (const auto& t : cb->vsTextures) vsb.textures.push_back(t.get());
     for (const auto& m : cb->vsSamplers) vsb.samplers.push_back(m ? &*m : nullptr);
@@ -1701,7 +1729,7 @@ int drawCommon(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios
         if (vsb.samplers.size() <= index) vsb.samplers.resize(index + 1, nullptr);
         vsb.samplers[index] = &sampler;
     }
-    Bindings fsb = table(fsBuffers, fsOffsets, fsCount);
+    fillTable(fsb, fsBuffers, fsOffsets, fsCount);
     // the fragment stage's [[texture(n)]] and [[sampler(n)]] by Metal's index (setFragmentTexture / setFragmentSamplerState)
     fsb.textures.resize(fsTextureCount, nullptr);
     for (unsigned i = 0; i < fsTextureCount; i++) {
@@ -1717,8 +1745,8 @@ int drawCommon(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios
         fsb.samplers[index] = &sampler;
     }
     // both stages' argument-buffer members, from what the sets hold, at the indices the front end gave them
-    std::vector<std::shared_ptr<const void>> members;
-    std::string whyMembers;
+    members.clear();
+    whyMembers.clear();
     if (!bindArgumentBuffers(p->program->vs->resources, &vsb, &members, &whyMembers) ||
         !bindArgumentBuffers(p->program->fs->resources, &fsb, &members, &whyMembers)) {
         failed(whyMembers);
@@ -1768,7 +1796,7 @@ int drawCommon(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios
         d.cullMode = pass->cull_mode;
         d.winding = pass->winding;
         if (pass->stencil_state_set) {
-            auto face = [](const hakios_metal_render_pass::hakios_metal_stencil_face& f) {
+            auto face = [](const arcturus_engine_render_pass::arcturus_engine_stencil_face& f) {
                 return StencilFace{f.compare, f.stencil_fail, f.depth_fail, f.pass, f.read_mask, f.write_mask};
             };
             d.stencil.enabled = true;
@@ -1806,15 +1834,18 @@ int drawCommon(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios
 }
 }  // namespace
 
-void hakios_metal_cb_set_vertex_textures(hakios_metal_cb* cb, hakios_metal_texture* const* textures, unsigned textureCount,
-                                         hakios_metal_sampler* const* samplers, unsigned samplerCount) {
+void arcturus_engine_cb_set_vertex_textures(arcturus_engine_cb* cb, arcturus_engine_texture* const* textures, unsigned textureCount,
+                                         arcturus_engine_sampler* const* samplers, unsigned samplerCount) {
+    if (!deferring(cb) && textureCount == 0 && samplerCount == 0 && cb->vsTextures.empty() && cb->vsSamplers.empty()) {
+        return;
+    }
     if (deferring(cb)) {
-        auto t = std::make_shared<Handles<hakios_metal_texture>>();
-        auto m = std::make_shared<Handles<hakios_metal_sampler>>();
+        auto t = std::make_shared<Handles<arcturus_engine_texture>>();
+        auto m = std::make_shared<Handles<arcturus_engine_sampler>>();
         t->take(textures, textureCount);
         m->take(samplers, samplerCount);
         return cb->deferrer->post(cb->pending, [cb, t, m, textureCount, samplerCount] {
-            hakios_metal_cb_set_vertex_textures(cb, t->get(), textureCount, m->get(), samplerCount);
+            arcturus_engine_cb_set_vertex_textures(cb, t->get(), textureCount, m->get(), samplerCount);
         });
     }
     cb->vsTextures.assign(textureCount, nullptr);
@@ -1830,20 +1861,20 @@ void hakios_metal_cb_set_vertex_textures(hakios_metal_cb* cb, hakios_metal_textu
 namespace {
 // a draw's arguments as the C interface takes them, copied (deferred recording)
 struct DrawCopy {
-    hakios_metal_program program;
+    arcturus_engine_program program;
     PassCopy pass;
-    std::optional<hakios_metal_viewport> viewport;
-    std::optional<hakios_metal_scissor> scissor;
-    Handles<hakios_metal_buffer> vs, fs;
+    std::optional<arcturus_engine_viewport> viewport;
+    std::optional<arcturus_engine_scissor> scissor;
+    Handles<arcturus_engine_buffer> vs, fs;
     std::vector<uint64_t> vsOffsets, fsOffsets;
     const uint64_t *vsOffsetsGiven = nullptr, *fsOffsetsGiven = nullptr;
-    Handles<hakios_metal_texture> fsTextures;
-    Handles<hakios_metal_sampler> fsSamplers;
-    hakios_metal_buffer index;
-    void take(hakios_metal_program* p, const struct hakios_metal_render_pass* rp, const struct hakios_metal_viewport* v,
-              const struct hakios_metal_scissor* sc, hakios_metal_buffer* const* vsb, const uint64_t* vso, unsigned vsn,
-              hakios_metal_buffer* const* fsb, const uint64_t* fso, unsigned fsn, hakios_metal_texture* const* fst, unsigned fstn,
-              hakios_metal_sampler* const* fss, unsigned fssn) {
+    Handles<arcturus_engine_texture> fsTextures;
+    Handles<arcturus_engine_sampler> fsSamplers;
+    arcturus_engine_buffer index;
+    void take(arcturus_engine_program* p, const struct arcturus_engine_render_pass* rp, const struct arcturus_engine_viewport* v,
+              const struct arcturus_engine_scissor* sc, arcturus_engine_buffer* const* vsb, const uint64_t* vso, unsigned vsn,
+              arcturus_engine_buffer* const* fsb, const uint64_t* fso, unsigned fsn, arcturus_engine_texture* const* fst, unsigned fstn,
+              arcturus_engine_sampler* const* fss, unsigned fssn) {
         program = *p;
         pass.take(rp);
         if (v != nullptr) viewport = *v;
@@ -1857,24 +1888,24 @@ struct DrawCopy {
         fsTextures.take(fst, fstn);
         fsSamplers.take(fss, fssn);
     }
-    const hakios_metal_viewport* vp() const { return viewport ? &*viewport : nullptr; }
-    const hakios_metal_scissor* sc() const { return scissor ? &*scissor : nullptr; }
+    const arcturus_engine_viewport* vp() const { return viewport ? &*viewport : nullptr; }
+    const arcturus_engine_scissor* sc() const { return scissor ? &*scissor : nullptr; }
     const uint64_t* vso() const { return ptrOf(vsOffsets, vsOffsetsGiven); }
     const uint64_t* fso() const { return ptrOf(fsOffsets, fsOffsetsGiven); }
 };
 }  // namespace
 
-int hakios_metal_cb_draw2(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios_metal_render_pass* pass,
-                          const struct hakios_metal_viewport* viewport, const struct hakios_metal_scissor* scissor, unsigned primitive,
-                          unsigned vertexStart, unsigned vertexCount, unsigned instanceCount, hakios_metal_buffer* const* vsBuffers,
-                          const uint64_t* vsOffsets, unsigned vsCount, hakios_metal_buffer* const* fsBuffers, const uint64_t* fsOffsets, unsigned fsCount,
-                          hakios_metal_texture* const* fsTextures, unsigned fsTextureCount, hakios_metal_sampler* const* fsSamplers,
+int arcturus_engine_cb_draw2(arcturus_engine_cb* cb, arcturus_engine_program* p, const struct arcturus_engine_render_pass* pass,
+                          const struct arcturus_engine_viewport* viewport, const struct arcturus_engine_scissor* scissor, unsigned primitive,
+                          unsigned vertexStart, unsigned vertexCount, unsigned instanceCount, arcturus_engine_buffer* const* vsBuffers,
+                          const uint64_t* vsOffsets, unsigned vsCount, arcturus_engine_buffer* const* fsBuffers, const uint64_t* fsOffsets, unsigned fsCount,
+                          arcturus_engine_texture* const* fsTextures, unsigned fsTextureCount, arcturus_engine_sampler* const* fsSamplers,
                           unsigned fsSamplerCount) {
     if (deferring(cb)) {
         auto c = std::make_shared<DrawCopy>();
         c->take(p, pass, viewport, scissor, vsBuffers, vsOffsets, vsCount, fsBuffers, fsOffsets, fsCount, fsTextures, fsTextureCount, fsSamplers, fsSamplerCount);
         cb->deferrer->post(cb->pending, [=] {
-            refusedThere(cb, hakios_metal_cb_draw2(cb, &c->program, c->pass.get(), c->vp(), c->sc(), primitive, vertexStart, vertexCount, instanceCount,
+            refusedThere(cb, arcturus_engine_cb_draw2(cb, &c->program, c->pass.get(), c->vp(), c->sc(), primitive, vertexStart, vertexCount, instanceCount,
                                                    c->vs.get(), c->vso(), vsCount, c->fs.get(), c->fso(), fsCount, c->fsTextures.get(), fsTextureCount,
                                                    c->fsSamplers.get(), fsSamplerCount));
         });
@@ -1884,17 +1915,17 @@ int hakios_metal_cb_draw2(hakios_metal_cb* cb, hakios_metal_program* p, const st
                       fsBuffers, fsOffsets, fsCount, fsTextures, fsTextureCount, fsSamplers, fsSamplerCount);
 }
 
-int hakios_metal_cb_draw3(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios_metal_render_pass* pass,
-                          const struct hakios_metal_viewport* viewport, const struct hakios_metal_scissor* scissor, unsigned primitive,
-                          unsigned vertexStart, unsigned vertexCount, unsigned instanceCount, unsigned baseInstance, hakios_metal_buffer* const* vsBuffers,
-                          const uint64_t* vsOffsets, unsigned vsCount, hakios_metal_buffer* const* fsBuffers, const uint64_t* fsOffsets, unsigned fsCount,
-                          hakios_metal_texture* const* fsTextures, unsigned fsTextureCount, hakios_metal_sampler* const* fsSamplers,
+int arcturus_engine_cb_draw3(arcturus_engine_cb* cb, arcturus_engine_program* p, const struct arcturus_engine_render_pass* pass,
+                          const struct arcturus_engine_viewport* viewport, const struct arcturus_engine_scissor* scissor, unsigned primitive,
+                          unsigned vertexStart, unsigned vertexCount, unsigned instanceCount, unsigned baseInstance, arcturus_engine_buffer* const* vsBuffers,
+                          const uint64_t* vsOffsets, unsigned vsCount, arcturus_engine_buffer* const* fsBuffers, const uint64_t* fsOffsets, unsigned fsCount,
+                          arcturus_engine_texture* const* fsTextures, unsigned fsTextureCount, arcturus_engine_sampler* const* fsSamplers,
                           unsigned fsSamplerCount) {
     if (deferring(cb)) {
         auto c = std::make_shared<DrawCopy>();
         c->take(p, pass, viewport, scissor, vsBuffers, vsOffsets, vsCount, fsBuffers, fsOffsets, fsCount, fsTextures, fsTextureCount, fsSamplers, fsSamplerCount);
         cb->deferrer->post(cb->pending, [=] {
-            refusedThere(cb, hakios_metal_cb_draw3(cb, &c->program, c->pass.get(), c->vp(), c->sc(), primitive, vertexStart, vertexCount, instanceCount,
+            refusedThere(cb, arcturus_engine_cb_draw3(cb, &c->program, c->pass.get(), c->vp(), c->sc(), primitive, vertexStart, vertexCount, instanceCount,
                                                    baseInstance, c->vs.get(), c->vso(), vsCount, c->fs.get(), c->fso(), fsCount, c->fsTextures.get(),
                                                    fsTextureCount, c->fsSamplers.get(), fsSamplerCount));
         });
@@ -1904,12 +1935,12 @@ int hakios_metal_cb_draw3(hakios_metal_cb* cb, hakios_metal_program* p, const st
                       vsCount, fsBuffers, fsOffsets, fsCount, fsTextures, fsTextureCount, fsSamplers, fsSamplerCount);
 }
 
-int hakios_metal_cb_draw_indexed(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios_metal_render_pass* pass,
-                                 const struct hakios_metal_viewport* viewport, const struct hakios_metal_scissor* scissor, unsigned primitive,
-                                 unsigned indexCount, unsigned indexType, hakios_metal_buffer* indexBuffer, uint64_t indexOffset, unsigned instanceCount,
-                                 int baseVertex, unsigned baseInstance, hakios_metal_buffer* const* vsBuffers, const uint64_t* vsOffsets, unsigned vsCount,
-                                 hakios_metal_buffer* const* fsBuffers, const uint64_t* fsOffsets, unsigned fsCount, hakios_metal_texture* const* fsTextures,
-                                 unsigned fsTextureCount, hakios_metal_sampler* const* fsSamplers, unsigned fsSamplerCount) {
+int arcturus_engine_cb_draw_indexed(arcturus_engine_cb* cb, arcturus_engine_program* p, const struct arcturus_engine_render_pass* pass,
+                                 const struct arcturus_engine_viewport* viewport, const struct arcturus_engine_scissor* scissor, unsigned primitive,
+                                 unsigned indexCount, unsigned indexType, arcturus_engine_buffer* indexBuffer, uint64_t indexOffset, unsigned instanceCount,
+                                 int baseVertex, unsigned baseInstance, arcturus_engine_buffer* const* vsBuffers, const uint64_t* vsOffsets, unsigned vsCount,
+                                 arcturus_engine_buffer* const* fsBuffers, const uint64_t* fsOffsets, unsigned fsCount, arcturus_engine_texture* const* fsTextures,
+                                 unsigned fsTextureCount, arcturus_engine_sampler* const* fsSamplers, unsigned fsSamplerCount) {
     if (deferring(cb) && indexBuffer == nullptr) {
         // (refused on the recording thread, in its place among the jobs: here it would write the command buffer's error
         // while that thread records into the same buffer)
@@ -1922,7 +1953,7 @@ int hakios_metal_cb_draw_indexed(hakios_metal_cb* cb, hakios_metal_program* p, c
         c->take(p, pass, viewport, scissor, vsBuffers, vsOffsets, vsCount, fsBuffers, fsOffsets, fsCount, fsTextures, fsTextureCount, fsSamplers, fsSamplerCount);
         c->index = *indexBuffer;
         cb->deferrer->post(cb->pending, [=] {
-            refusedThere(cb, hakios_metal_cb_draw_indexed(cb, &c->program, c->pass.get(), c->vp(), c->sc(), primitive, indexCount, indexType, &c->index,
+            refusedThere(cb, arcturus_engine_cb_draw_indexed(cb, &c->program, c->pass.get(), c->vp(), c->sc(), primitive, indexCount, indexType, &c->index,
                                                           indexOffset, instanceCount, baseVertex, baseInstance, c->vs.get(), c->vso(), vsCount,
                                                           c->fs.get(), c->fso(), fsCount, c->fsTextures.get(), fsTextureCount, c->fsSamplers.get(),
                                                           fsSamplerCount));
@@ -1940,12 +1971,12 @@ int hakios_metal_cb_draw_indexed(hakios_metal_cb* cb, hakios_metal_program* p, c
     return r;
 }
 
-int hakios_metal_cb_clear(hakios_metal_cb* cb, const struct hakios_metal_render_pass* pass) {
+int arcturus_engine_cb_clear(arcturus_engine_cb* cb, const struct arcturus_engine_render_pass* pass) {
     // (no pass is posted too: a clear refused records into the buffer as one served does, on the recording thread)
     if (deferring(cb)) {
         auto c = std::make_shared<PassCopy>();
         c->take(pass);
-        cb->deferrer->post(cb->pending, [cb, c] { refusedThere(cb, hakios_metal_cb_clear(cb, c->get())); });
+        cb->deferrer->post(cb->pending, [cb, c] { refusedThere(cb, arcturus_engine_cb_clear(cb, c->get())); });
         return 0;
     }
     if (!cb->cb->clear(passOf(pass))) {
@@ -1956,7 +1987,7 @@ int hakios_metal_cb_clear(hakios_metal_cb* cb, const struct hakios_metal_render_
     return 0;
 }
 
-void hakios_metal_cb_fail(hakios_metal_cb* cb, const char* why) {
+void arcturus_engine_cb_fail(arcturus_engine_cb* cb, const char* why) {
     if (deferring(cb)) {
         std::string w = why != nullptr ? why : "refused";
         return cb->deferrer->post(cb->pending, [cb, w] { cb->cb->refuse(w); });
@@ -1964,50 +1995,50 @@ void hakios_metal_cb_fail(hakios_metal_cb* cb, const char* why) {
     cb->cb->refuse(why != nullptr ? why : "refused");
 }
 
-void hakios_metal_cb_commit(hakios_metal_cb* cb, void (*callback)(hakios_metal_cb*, void*), void* context) {
-    if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, callback, context] { hakios_metal_cb_commit(cb, callback, context); });
+void arcturus_engine_cb_commit(arcturus_engine_cb* cb, void (*callback)(arcturus_engine_cb*, void*), void* context) {
+    if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, callback, context] { arcturus_engine_cb_commit(cb, callback, context); });
     if (callback != nullptr) {
         cb->cb->addCompletedHandler([cb, callback, context](CommandBuffer&) { callback(cb, context); });
     }
     cb->cb->commit();
 }
 
-void hakios_metal_cb_wait(hakios_metal_cb* cb) {
+void arcturus_engine_cb_wait(arcturus_engine_cb* cb) {
     syncOne(cb);
     cb->cb->waitUntilCompleted();
 }
 
-uint32_t hakios_metal_cb_fence(hakios_metal_cb* cb) {
+uint32_t arcturus_engine_cb_fence(arcturus_engine_cb* cb) {
     syncOne(cb);
     return cb->cb->fenceNumber();
 }
 
-int hakios_metal_queue_fence_passed(hakios_metal_queue* q, uint32_t fence) {
+int arcturus_engine_queue_fence_passed(arcturus_engine_queue* q, uint32_t fence) {
     return q != nullptr && q->queue != nullptr && q->queue->fencePassed(fence) ? 1 : 0;
 }
 
-void hakios_metal_cb_wait_scheduled(hakios_metal_cb* cb) {
+void arcturus_engine_cb_wait_scheduled(arcturus_engine_cb* cb) {
     syncOne(cb);   // the posted commit has run: CommandQueue::submit has handed the buffer to the kernel (or it failed)
 }
 
-enum hakios_metal_status hakios_metal_cb_status(hakios_metal_cb* cb) {
+enum arcturus_engine_status arcturus_engine_cb_status(arcturus_engine_cb* cb) {
     syncOne(cb);
-    return static_cast<enum hakios_metal_status>(cb->cb->status());
+    return static_cast<enum arcturus_engine_status>(cb->cb->status());
 }
 
-const char* hakios_metal_cb_error(hakios_metal_cb* cb) {
+const char* arcturus_engine_cb_error(arcturus_engine_cb* cb) {
     syncOne(cb);
     return cb->cb->error().c_str();
 }
-int64_t hakios_metal_cb_gpu_nanoseconds(hakios_metal_cb* cb) {
+int64_t arcturus_engine_cb_gpu_nanoseconds(arcturus_engine_cb* cb) {
     syncOne(cb);
     return cb->cb->gpuNanoseconds();
 }
 
 }  // extern "C"
 
-int hakios_metal_draw_changed(uint32_t* regs, uint32_t* counts, int n) {
-    namespace d = hakios::metal::drawstats;
+int arcturus_engine_draw_changed(uint32_t* regs, uint32_t* counts, int n) {
+    namespace d = arcturus::engine::drawstats;
     int got = 0;
     for (int k = 0; k < n; k++) {
         uint32_t best = 0, at = 0;
@@ -2022,14 +2053,14 @@ int hakios_metal_draw_changed(uint32_t* regs, uint32_t* counts, int n) {
     return got;
 }
 
-void hakios_metal_draw_loads(uint32_t out[256]) {
-    namespace d = hakios::metal::drawstats;
+void arcturus_engine_draw_loads(uint32_t out[256]) {
+    namespace d = arcturus::engine::drawstats;
     for (int i = 0; i < 256; i++) out[i] = d::loads[i], d::loads[i] = 0;
 }
 
-uint64_t hakios_metal_draw_static_overlap(void) { return hakios::metal::drawstats::staticOverlap.exchange(0, std::memory_order_relaxed); }
-uint64_t hakios_metal_draw_static_mismatch(uint64_t* checked, char* first, size_t size) {
-    namespace ds = hakios::metal::drawstats;
+uint64_t arcturus_engine_draw_static_overlap(void) { return arcturus::engine::drawstats::staticOverlap.exchange(0, std::memory_order_relaxed); }
+uint64_t arcturus_engine_draw_static_mismatch(uint64_t* checked, char* first, size_t size) {
+    namespace ds = arcturus::engine::drawstats;
     if (checked != nullptr) *checked = ds::staticChecked.exchange(0, std::memory_order_relaxed);
     std::lock_guard<std::mutex> l(ds::staticMismatchLock);
     if (first != nullptr && size != 0) {
