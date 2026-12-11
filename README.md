@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="graphics/arcturus/assets/banner.jpg" alt="Arcturus Engine Banner" width="100%">
-</p>
-
 # HakiOS kernel
 
 Apple's XNU kernel (`xnu-12377.121.6`, Darwin 26 and 27) made to boot on Qualcomm phones and in QEMU.
