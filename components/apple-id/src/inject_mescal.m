@@ -136,6 +136,31 @@ new_sig_from_data(id self, SEL _cmd, id data, NSInteger type, id bag)
 }
 
 /*
+ * The synchronous form, +[AMSMescal signatureFromData:type:bag:error:], is the one Weather signs with
+ * (WeatherDaemon's WDSJWTMescalSigner, in weatherd and com.apple.weatherkit.authservice). The same sapd
+ * signature goes back; Apple's own runs only when sapd gives nothing. "type" is an NSInteger, as above.
+ */
+static id (*old_sig_sync)(id, SEL, id, NSInteger, id, NSError **);
+
+static id
+new_sig_sync(id self, SEL _cmd, id data, NSInteger type, id bag, NSError **error)
+{
+	NSData *signature = [data isKindOfClass:[NSData class]] ? sapd_sign(data) : nil;
+
+	if (signature.length > 0) {
+		say("hakios: mescal: signatureFromData (type %ld) %lu bytes -> sapd %lu bytes (\"%s\")\n", (long)type,
+		    (unsigned long)[data length], (unsigned long)signature.length, getprogname());
+		if (error != NULL) {
+			*error = nil;
+		}
+		return signature;
+	}
+	say("hakios: mescal: signatureFromData (type %ld) %lu bytes -> sapd gave nothing, falling back (\"%s\")\n", (long)type,
+	    (unsigned long)[data length], getprogname());
+	return old_sig_sync(self, _cmd, data, type, bag, error);
+}
+
+/*
  * The real signing primitive on iOS 27: -[AMSMescalFairPlay signData:error:]. It is this method that runs
  * the FairPlay crypto -- getHardwareInfo (our C hook), then SAPInit (fails -42605 on this phone), then the
  * signature -- so replacing it outright is what finally bypasses the whole FairPlay SAP session. We hand the
@@ -167,11 +192,12 @@ new_fp_signData(id self, SEL _cmd, id data, NSError **error)
  * returns nil and the signer is never created -- signData is never called. We let the init yield a usable
  * object anyway (a fresh bare instance when the real one fails) and say it isComplete, so AMS goes on to call
  * signData, which we send to sapd. The FairPlay SAP crypto is never needed on the device.
+ * Its type is a number too (a long long in the cache), so it is declared as one, like "type" above.
  */
-static id (*old_fp_initType)(id, SEL, id, id, NSError **);
+static id (*old_fp_initType)(id, SEL, intptr_t, id, NSError **);
 
 static id
-new_fp_initType(id self, SEL _cmd, id type, id logKey, NSError **error)
+new_fp_initType(id self, SEL _cmd, intptr_t type, id logKey, NSError **error)
 {
 	NSError *e = nil;
 	id result = old_fp_initType(self, _cmd, type, logKey, &e);
@@ -393,6 +419,19 @@ hakios_mescal_init(void)
 			say("hakios: mescal: +[AMSMescal signaturePromiseFromData:type:bag:] not found\n");
 		}
 	}
+	/* the synchronous form, which Weather signs with */
+	{
+		Class mescal = objc_getClass("AMSMescal");
+		Method cm = mescal != Nil ? class_getClassMethod(mescal, sel_registerName("signatureFromData:type:bag:error:")) : NULL;
+
+		if (cm != NULL) {
+			old_sig_sync = (id (*)(id, SEL, id, NSInteger, id, NSError **))method_getImplementation(cm);
+			method_setImplementation(cm, (IMP)new_sig_sync);
+			say("hakios: mescal: +[AMSMescal signatureFromData:type:bag:error:] now returns sapd's signature\n");
+		} else {
+			say("hakios: mescal: +[AMSMescal signatureFromData:type:bag:error:] not found\n");
+		}
+	}
 	/* the primitive that actually runs the FairPlay crypto -- replacing it is what makes amp-api authorise */
 	{
 		Class fp = objc_getClass("AMSMescalFairPlay");
@@ -411,7 +450,7 @@ hakios_mescal_init(void)
 			Method cm2 = class_getInstanceMethod(fp, sel_registerName("isComplete"));
 
 			if (im != NULL) {
-				old_fp_initType = (id (*)(id, SEL, id, id, NSError **))method_getImplementation(im);
+				old_fp_initType = (id (*)(id, SEL, intptr_t, id, NSError **))method_getImplementation(im);
 				method_setImplementation(im, (IMP)new_fp_initType);
 				say("hakios: mescal: -[AMSMescalFairPlay initWithMescalType:logKey:error:] survives SAPInit failure\n");
 			}
