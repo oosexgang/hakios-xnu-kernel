@@ -43,6 +43,8 @@
 #include <mach/vm_param.h>
 extern "C" void flush_dcache64(addr64_t addr, unsigned count, int phys);
 #include <sys/systm.h>
+#include <sys/proc.h>
+#include <sys/signal.h>
 
 #include "MiniIOSurface.h"
 #include <vm/vm_kern_xnu.h>             /* kmem_alloc for the allocation diagnostic (gemNew) */
@@ -232,7 +234,7 @@ struct hakios_worked {
 #define MSM_SUBMIT_BO_READ      0x0001          /* a submission's buffer flags: read by it ... */
 #define MSM_SUBMIT_BO_WRITE     0x0002          /* ... written by it */
 #define GPU_BUFFERS             8192            /* a client's, at most */
-#define GPU_BUFFER_MAX          (256u << 20)
+#define GPU_BUFFER_MAX          (4ull << 30)    /* allow large game heaps (was 256 MiB) */
 #define GPU_SUBMIT_CMDS         128
 #define GPU_IB_WORDS_MOST       0xfffffu        /* CP_INDIRECT_BUFFER's size field: 20 bits */
 
@@ -282,6 +284,109 @@ static struct {
 	uint32_t shownWaits;                    /* submissions that waited for the display's copy of a surface they draw into */
 } gGPUStat;
 
+/*
+ * Track which pid submitted each recent fence so repeated GPU hangs from an app/daemon can terminate the
+ * offending process instead of leaving the GPU wedged for WindowServer. Protected by gGPULock.
+ */
+#define GPU_OWNERS              512
+#define GPU_BLAME_S             60
+static struct {
+	uint32_t fence;
+	int32_t pid;
+} gGPUOwners[GPU_OWNERS];
+static int32_t gGPUGuiltyPid = -1;
+static uint64_t gGPUGuiltyAt;
+extern "C" void loader_log_line(const char *line);
+
+static void
+gpuOwnerNote(uint32_t fence, int pid)
+{
+	if (fence != 0) {
+		gGPUOwners[fence % GPU_OWNERS].fence = fence;
+		gGPUOwners[fence % GPU_OWNERS].pid = pid;
+	}
+}
+
+static int
+gpuStuckOwner(uint32_t * stuck)
+{
+	uint32_t best = 0;
+	int pid = -1;
+
+	for (unsigned i = 0; i < GPU_OWNERS; i++) {
+		uint32_t f = gGPUOwners[i].fence;
+
+		if (f != 0 && !hakios_gpu_done(f) && (best == 0 || (int32_t)(f - best) < 0)) {
+			best = f;
+			pid = gGPUOwners[i].pid;
+		}
+	}
+	*stuck = best;
+	return pid;
+}
+
+static void __printflike(1, 2)
+blameSay(const char * format, ...)
+{
+	char line[300];
+	va_list list;
+
+	va_start(list, format);
+	vsnprintf(line, sizeof(line), format, list);
+	va_end(list);
+	loader_log_line(line);
+	IOLog("%s", line);
+}
+
+static void
+gpuBlame(int pid, uint32_t fence)
+{
+	uint64_t now = mach_absolute_time(), ns = 0;
+	char name[32] = "?";
+
+	if (pid <= 0) {
+		blameSay("HakiosGPU: hang blame: submission %u has no pid recorded\n", fence);
+		return;
+	}
+	proc_name(pid, name, sizeof(name));
+	if (gGPUGuiltyAt != 0) {
+		absolutetime_to_nanoseconds(now - gGPUGuiltyAt, &ns);
+	}
+	if (pid == gGPUGuiltyPid && gGPUGuiltyAt != 0 && ns < (uint64_t)GPU_BLAME_S * NSEC_PER_SEC) {
+		if (pid > 1 && strncmp(name, "backboardd", 10) != 0) {
+			blameSay("HakiosGPU: hang blame: %s[%d] hung GPU twice (fence %u, %llu s after first): killing\n",
+			    name, pid, fence, (unsigned long long)(ns / NSEC_PER_SEC));
+			proc_signal(pid, SIGKILL);
+		} else {
+			blameSay("HakiosGPU: hang blame: %s[%d] hung GPU twice (fence %u): protected system pid kept\n",
+			    name, pid, fence);
+		}
+		gGPUGuiltyPid = -1;
+		gGPUGuiltyAt = 0;
+		return;
+	}
+	blameSay("HakiosGPU: hang blame: GPU hung on %s[%d] fence %u (repeat within %us terminates client)\n",
+	    name, pid, fence, GPU_BLAME_S);
+	gGPUGuiltyPid = pid;
+	gGPUGuiltyAt = now;
+}
+
+static void
+gpuStopped(const char * why)
+{
+	uint32_t stuck = 0;
+	int guilty = gpuStuckOwner(&stuck);
+
+	hakios_gpu_report(why);
+	gpuSayWhose();
+	gGPUReported = !hakios_gpu_recover();
+	if (!gGPUReported) {
+		gpuBlame(guilty, stuck);
+	} else if (guilty > 0) {
+		blameSay("HakiosGPU: hang blame: core stopped on pid %d fence %u\n", guilty, stuck);
+	}
+}
+
 /* Wait for the 3D core to be done with submission `fence`; with the lock held, which is let go of while waiting. */
 static bool
 gpuWait(uint32_t fence, uint64_t milliseconds)
@@ -314,9 +419,7 @@ gpuWait(uint32_t fence, uint64_t milliseconds)
 	 * wait has failed, and says so: the submission did not finish.
 	 */
 	if (milliseconds >= 1000 && !gGPUReported) {
-		hakios_gpu_report("no answer");
-		gpuSayWhose();
-		gGPUReported = !hakios_gpu_recover();
+		gpuStopped("no answer");
 	}
 	return false;
 }
@@ -444,6 +547,8 @@ HakiosGPU::start(IOService * provider)
 	return true;
 }
 
+static void spareStart(void);
+
 void
 HakiosGPUStart(void)
 {
@@ -456,6 +561,7 @@ HakiosGPUStart(void)
 	hakios_cputop_start();                         /* (boot-arg cputop=S: who the CPUs work for; bsd/dev/board/cputop.c) */
 	gGPUFairMs = MIN(gGPUFairMs, 500u);             /* (a wait of a second is taken for a GPU that has stopped: gpuWait) */
 	gGPULock = IOLockAlloc();
+	spareStart();
 	gpu = OSTypeAlloc(HakiosGPU);
 	if (gpu == NULL || provider == NULL || !gpu->init() || !gpu->attach(provider)) {
 		OSSafeReleaseNULL(gpu);
@@ -545,6 +651,231 @@ struct gpu_kept {
 #define GPU_KEPT_SECONDS        60              /* a buffer not asked for again in so long is let go */
 #define GPU_KEEP_FROM           (16u << 10)     /* bytes: smaller ones are not worth it */
 static TUNABLE(uint32_t, gGPUKeep, "gpu_keep", 1);      /* boot-arg gpu_keep=0 (a test): none kept; gpu_keep=2: kept ones cleared when given again */
+
+/*
+ * Pre-allocated spare GPU buffers (1..32 MiB): a background thread keeps recently allocated sizes wired,
+ * zeroed, cache-flushed, and mapped into the GPU SMMU so gemNew serves hot allocations without blocking frames.
+ */
+#define GPU_SPARE_SIZES         6
+#define GPU_SPARE_EACH          2
+#define GPU_SPARES              (GPU_SPARE_SIZES * GPU_SPARE_EACH)
+#define GPU_SPARE_FROM          (1ull << 20)
+#define GPU_SPARE_TO            (32ull << 20)
+#define GPU_SPARE_BYTES         (96ull << 20)
+#define GPU_SPARE_SECONDS       300
+#define GPU_SPARE_RUN           256
+#define GPU_SPARE_PRIORITY      20
+static TUNABLE(uint32_t, gGPUSpare, "gpu_spare", 1);
+struct gpu_spare_size {
+	uint64_t                        size, last;
+	uint32_t                        asked;
+};
+struct gpu_spare {
+	IOBufferMemoryDescriptor *      memory;
+	uint64_t                        address, size;
+	bool                            making;
+};
+static struct gpu_spare_size gSpareSizes[GPU_SPARE_SIZES];
+static struct gpu_spare gSpares[GPU_SPARES];
+static uint64_t gSpareBytes;
+static uint32_t gSpareGiven, gSpareMissed, gSpareMade;
+extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void * parameter, integer_t priority,
+    thread_t * new_thread);
+extern "C" void thread_deallocate(thread_t thread);
+
+extern "C" uint64_t hakios_gpu_trim_all(void);
+
+static IOBufferMemoryDescriptor *
+gpuMakeMemory(uint64_t size)
+{
+	IOBufferMemoryDescriptor * memory = NULL;
+
+	for (int attempt = 0; attempt < 2; attempt++) {
+		memory = IOBufferMemoryDescriptor::inTaskWithOptions(NULL, kIODirectionInOut |
+		    kIOMemoryPageable | (gGPUCached ? 0 : kIOMapWriteCombineCache), (vm_size_t) size, PAGE_SIZE);
+		if (memory != NULL && memory->prepare() != kIOReturnSuccess) {
+			memory->release();
+			memory = NULL;
+		}
+		if (memory != NULL || attempt != 0 || hakios_gpu_trim_all() == 0) {
+			break;
+		}
+	}
+	if (memory != NULL) {
+		IOMemoryMap * passing = memory->map(kIOMapAnywhere | kIOMapDefaultCache);
+		if (passing != NULL) {
+			bzero((void *) passing->getVirtualAddress(), (size_t) size);
+			hakios_gpu_to_memory((void *) passing->getVirtualAddress(), size);
+			passing->release();
+		}
+	}
+	return memory;
+}
+
+static void
+spareAsked(uint64_t size, bool missed)
+{
+	struct gpu_spare_size * e = NULL, * least = NULL;
+
+	if (gGPUSpare == 0 || size < GPU_SPARE_FROM || size > GPU_SPARE_TO) {
+		return;
+	}
+	for (uint32_t i = 0; i < GPU_SPARE_SIZES && e == NULL; i++) {
+		struct gpu_spare_size * s = &gSpareSizes[i];
+
+		if (s->size == size) {
+			e = s;
+		} else if (least == NULL || (least->size != 0 && (s->size == 0 || s->last < least->last))) {
+			least = s;
+		}
+	}
+	if (e == NULL) {
+		if (!missed) {
+			return;
+		}
+		e = least;
+		e->size = size;
+		e->asked = 0;
+	}
+	e->last = mach_absolute_time();
+	if (missed) {
+		e->asked++;
+		gSpareMissed++;
+	}
+	IOLockWakeup(gGPULock, &gSpares, false);
+}
+
+static void
+spareDrop(struct gpu_spare * s)
+{
+	if (hakios_gpu_ready()) {
+		if (hakios_gpu_unmap(s->address, s->size)) {
+			hakios_gpu_address_free(s->address, s->size);
+		} else {
+			s->memory->retain();
+		}
+	}
+	s->memory->release();
+	s->memory = NULL;
+	gSpareBytes -= s->size;
+	s->size = 0;
+}
+
+static void
+spareThread(void * parameter __unused, wait_result_t result __unused)
+{
+	IOLockLock(gGPULock);
+	for (;;) {
+		uint64_t now = mach_absolute_time(), old, size = 0, deadline;
+		struct gpu_spare * slot = NULL;
+
+		nanoseconds_to_absolutetime(GPU_SPARE_SECONDS * NSEC_PER_SEC, &old);
+		for (uint32_t i = 0; i < GPU_SPARE_SIZES; i++) {
+			if (gSpareSizes[i].size != 0 && now - gSpareSizes[i].last > old) {
+				bzero(&gSpareSizes[i], sizeof(gSpareSizes[i]));
+			}
+		}
+		for (uint32_t i = 0; i < GPU_SPARES; i++) {
+			bool wanted = false;
+
+			if (gSpares[i].memory == NULL || gSpares[i].making) {
+				continue;
+			}
+			for (uint32_t j = 0; j < GPU_SPARE_SIZES; j++) {
+				wanted |= gSpareSizes[j].size == gSpares[i].size;
+			}
+			if (!wanted) {
+				spareDrop(&gSpares[i]);
+			}
+		}
+		for (uint32_t j = 0; size == 0 && j < GPU_SPARE_SIZES && hakios_gpu_ready(); j++) {
+			struct gpu_spare_size * e = &gSpareSizes[j];
+			uint32_t have = 0;
+
+			if (e->size == 0 || gSpareBytes + e->size > GPU_SPARE_BYTES) {
+				continue;
+			}
+			for (uint32_t i = 0; i < GPU_SPARES; i++) {
+				have += (gSpares[i].memory != NULL || gSpares[i].making) && gSpares[i].size == e->size;
+			}
+			if (have < MIN(e->asked, (uint32_t) GPU_SPARE_EACH)) {
+				size = e->size;
+			}
+		}
+		for (uint32_t i = 0; size != 0 && slot == NULL && i < GPU_SPARES; i++) {
+			if (gSpares[i].memory == NULL && !gSpares[i].making) {
+				slot = &gSpares[i];
+			}
+		}
+		if (slot == NULL) {
+			clock_interval_to_deadline(30, NSEC_PER_SEC, &deadline);
+			(void) IOLockSleepDeadline(gGPULock, &gSpares, deadline, THREAD_UNINT);
+			continue;
+		}
+		slot->making = true;
+		slot->size = size;
+		gSpareBytes += size;
+		IOLockUnlock(gGPULock);
+
+		IOBufferMemoryDescriptor * memory = gpuMakeMemory(size);
+		uint64_t address = 0;
+		bool mapped = memory != NULL;
+
+		IOLockLock(gGPULock);
+		if (mapped && (!hakios_gpu_ready() || (address = hakios_gpu_address(size)) == 0)) {
+			mapped = false;
+		}
+		for (uint64_t offset = 0; mapped && offset < size; offset += 4096) {
+			IOByteCount got = 0;
+			addr64_t phys = memory->getPhysicalSegment(offset, &got, kIOMemoryMapperNone);
+
+			mapped = phys != 0 && hakios_gpu_map(address + offset, phys, false);
+			if (mapped && ((offset >> 12) + 1) % GPU_SPARE_RUN == 0 && offset + 4096 < size) {
+				hakios_gpu_mapped();
+				IOLockUnlock(gGPULock);
+				IOLockLock(gGPULock);
+				mapped = hakios_gpu_ready();
+			}
+		}
+		if (mapped) {
+			hakios_gpu_mapped();
+			slot->memory = memory;
+			slot->address = address;
+			gSpareMade++;
+		} else {
+			if (address != 0 && hakios_gpu_ready()) {
+				if (hakios_gpu_unmap(address, size)) {
+					hakios_gpu_address_free(address, size);
+				} else {
+					memory->retain();
+				}
+			}
+			if (memory != NULL) {
+				memory->release();
+			}
+			slot->size = 0;
+			gSpareBytes -= size;
+			clock_interval_to_deadline(5, NSEC_PER_SEC, &deadline);
+			slot->making = false;
+			(void) IOLockSleepDeadline(gGPULock, &gSpareMade, deadline, THREAD_UNINT);
+			continue;
+		}
+		slot->making = false;
+	}
+}
+
+static void
+spareStart(void)
+{
+	thread_t thread;
+
+	if (gGPUSpare != 0 &&
+	    kernel_thread_start_priority((thread_continue_t) spareThread, NULL, GPU_SPARE_PRIORITY, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+		IOLog("HakiosGPU: pre-allocated spare buffers enabled (%llu-%llu MiB, %u each, %llu MiB max; gpu_spare=0 to disable)\n",
+		    GPU_SPARE_FROM >> 20, GPU_SPARE_TO >> 20, GPU_SPARE_EACH, GPU_SPARE_BYTES >> 20);
+	}
+}
 
 class HakiosGPUUserClient : public IOUserClient
 {
@@ -1270,33 +1601,40 @@ HakiosGPUUserClient::gemNew(struct msm_gem_new * request)
 			return kIOReturnSuccess;
 		}
 	}
+	for (uint32_t i = 0; gGPUSpare != 0 && !(request->flags & MSM_BO_GPU_READONLY) && i < GPU_SPARES; i++) {
+		struct gpu_spare * s = &gSpares[i];
+
+		if (s->memory == NULL || s->making || s->size != size) {
+			continue;
+		}
+		for (uint32_t n = 0; n < GPU_BUFFERS; n++) {
+			uint32_t h = (fNextBuffer + n) % GPU_BUFFERS;
+
+			if (fBuffers[h].memory == NULL) {
+				b = &fBuffers[h];
+				bzero(b, sizeof(*b));
+				b->memory = s->memory;
+				b->kernel = NULL;
+				b->address = s->address;
+				b->size = size;
+				b->flags = request->flags;
+				fNextBuffer = h + 1;
+				fBufferCount++;
+				fBufferBytes += size;
+				request->handle = h + 1;
+				s->memory = NULL;
+				s->size = 0;
+				gSpareBytes -= size;
+				gSpareGiven++;
+				spareAsked(size, false);
+				IOLockUnlock(gGPULock);
+				return kIOReturnSuccess;
+			}
+		}
+		break;
+	}
 	IOLockUnlock(gGPULock);
-	/*
-	 * The memory is no task's (pageable, wired here by prepare(), mapped only into the client that asks for it), not
-	 * the kernel's: kernel buffers come from the kernel's shared data range, which the Metal clients' buffers filled until
-	 * every allocation of the system's, IOSurfaces' too, failed with KERN_NO_SPACE. The zeroes are pushed out of the cache
-	 * through a passing kernel mapping.
-	 */
-	for (int attempt = 0; attempt < 2; attempt++) {
-		memory = IOBufferMemoryDescriptor::inTaskWithOptions(NULL, kIODirectionInOut | kIOMemoryPageable |
-		    (gGPUCached ? 0 : kIOMapWriteCombineCache), (vm_size_t) size, PAGE_SIZE);
-		if (memory != NULL && memory->prepare() != kIOReturnSuccess) {
-			memory->release();
-			memory = NULL;
-		}
-		/* (none: every program's kept buffers let go, and once more) */
-		if (memory != NULL || attempt != 0 || hakios_gpu_trim_all() == 0) {
-			break;
-		}
-	}
-	if (memory != NULL) {
-		IOMemoryMap * passing = memory->map(kIOMapAnywhere | kIOMapDefaultCache);
-		if (passing != NULL) {
-			bzero((void *) passing->getVirtualAddress(), (size_t) size);
-			hakios_gpu_to_memory((void *) passing->getVirtualAddress(), size);
-			passing->release();
-		}
-	}
+	memory = gpuMakeMemory(size);
 	if (memory == NULL) {
 		/* Why: the same size from the kernel's shared data range directly, for its error */
 		static uint32_t asked;
@@ -1309,7 +1647,7 @@ HakiosGPUUserClient::gemNew(struct msm_gem_new * request)
 				kmem_free(kernel_map, probe, (vm_size_t) size);
 			}
 		}
-		IOLog("HakiosGPU: no memory for a buffer of %llu bytes (%u buffers, %llu MB with this client)\n", size, fBufferCount,
+		blameSay("HakiosGPU: no memory for a buffer of %llu bytes (%u buffers, %llu MB with this client)\n", size, fBufferCount,
 		    fBufferBytes >> 20);
 		return kIOReturnNoMemory;
 	}
@@ -1320,6 +1658,7 @@ HakiosGPUUserClient::gemNew(struct msm_gem_new * request)
 		b->kernel = NULL;               /* (no kernel mapping is kept: gpu_cached=1 and gpu_keep=2 have nothing to clear) */
 		gGPUStat.made++;
 		gGPUStat.making += mach_absolute_time() - began;
+		spareAsked(size, true);
 	}
 	IOLockUnlock(gGPULock);
 	if (b == NULL) {
@@ -1864,13 +2203,12 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 	 * for a program that submits without waiting.)
 	 */
 	if (request->fence == 0 && !gGPUReported) {
-		hakios_gpu_report("the ring is full");
-		gpuSayWhose();
-		gGPUReported = !hakios_gpu_recover();
+		gpuStopped("the ring is full");
 		if (!gGPUReported) {
 			request->fence = hakios_gpu_submit(addresses, words, count);
 		}
 	}
+	gpuOwnerNote(request->fence, fPid);
 	/* (after the submission given again, too: clientClose() and gpu_fair_ms wait for this one) */
 	fLastFence = request->fence != 0 ? request->fence : fLastFence;
 	if (gpu_log && request->fence != 0) {
