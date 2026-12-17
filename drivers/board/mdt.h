@@ -95,7 +95,12 @@ mdt_header_whole(const uint8_t *header, uint32_t count, uint64_t size, uint32_t 
 		}
 	}
 	*hashes = seen == 1 ? found.file_size : 0;
-	return seen == 1 && found.file_size != 0 && found.offset == MDT_ELF_HEADER + (uint64_t)MDT_SEGMENT * count &&
+	/*
+	 * The hashes right behind the headers in the .mdt, whatever offset the segment itself gives (a split image packs
+	 * them so: the POCO X5 Pro's audio DSP says 0x1000 in its own ELF, and its .mdt has them at the headers' end), as
+	 * Linux's qcom_mdt_read_metadata() takes them
+	 */
+	return seen == 1 && found.file_size != 0 &&
 	       MDT_ELF_HEADER + (uint64_t)MDT_SEGMENT * count + found.file_size == size;
 }
 
