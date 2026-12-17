@@ -46,7 +46,7 @@ stage1_darwin() {
 	for tool in git curl tar xz make cc clang flex bison m4 perl xcrun; do
 		command -v "$tool" > /dev/null || die "not installed: $tool"
 	done
-	sdk=$(/usr/bin/xcrun --sdk iphoneos --show-sdk-path) || die "no iPhoneOS SDK in Xcode (xcode-select -p?)"
+	sdk=$(/usr/bin/xcrun --sdk "${DARWIN_SDK:-iphoneos}" --show-sdk-path) || die "no iPhoneOS SDK in Xcode (xcode-select -p?)"
 	[ -d "$sdk/usr/include" ] || die "no iPhoneOS SDK headers in $sdk"
 
 	fetch AvailabilityVersions https://github.com/apple-oss-distributions/AvailabilityVersions.git \
@@ -57,12 +57,13 @@ stage1_darwin() {
 		a6c70ca0e544347a0377babf748f831577ec24f9        # libpthread-514.100.2
 	mkdir -p "$D/host/bin"
 	for tool in mig migcom unifdef; do
-		path=$(/usr/bin/xcrun --sdk iphoneos --find "$tool") || die "Xcode does not provide $tool"
+		path=$(/usr/bin/xcrun --sdk "${DARWIN_SDK:-iphoneos}" --find "$tool" 2> /dev/null) ||
+			path=$(dirname "$(/usr/bin/xcrun --find mig)")/../libexec/$tool    # (migcom, beside mig)
 		[ -x "$path" ] || die "Xcode tool is missing: $path"
 		ln -sfn "$path" "$D/host/bin/$tool"
 	done
 	for tool in nm otool strip lipo libtool nmedit ctf_insert codesign_allocate install_name_tool ld; do
-		path=$(/usr/bin/xcrun --sdk iphoneos --find "$tool") || die "Xcode does not provide $tool"
+		path=$(/usr/bin/xcrun --sdk "${DARWIN_SDK:-iphoneos}" --find "$tool") || die "Xcode does not provide $tool"
 		[ -x "$path" ] || die "Xcode tool is missing: $path"
 		name=$tool
 		[ "$tool" != ld ] || name=ld64

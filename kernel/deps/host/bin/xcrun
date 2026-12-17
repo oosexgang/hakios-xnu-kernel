@@ -28,7 +28,7 @@ esac
 if [ -n "$find" ]; then
   for d in "$HB" /usr/bin; do [ -x "$d/$find" ] && { echo "$d/$find"; exit 0; }; done
   # on macOS, what is not here is Xcode's
-  [ -x /usr/bin/xcrun ] && exec /usr/bin/xcrun --sdk iphoneos -f "$find"
+  [ -x /usr/bin/xcrun ] && exec /usr/bin/xcrun --sdk "${DARWIN_SDK:-iphoneos}" -f "$find"
   exit 1
 fi
 [ $# -gt 0 ] && exec "$@"

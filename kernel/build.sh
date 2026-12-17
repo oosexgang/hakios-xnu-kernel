@@ -41,7 +41,7 @@ if [ "$HOST_OS" = Darwin ]; then
 			XNU_CLANG_DIR=$(dirname "$(/usr/bin/xcrun --find clang)")
 		fi
 	fi
-	DARWIN_SDK=${DARWIN_SDK:-$(/usr/bin/xcrun --sdk iphoneos --show-sdk-path)}
+	DARWIN_SDK=${DARWIN_SDK:-$(/usr/bin/xcrun --sdk "${DARWIN_SDK:-iphoneos}" --show-sdk-path)}
 	TOOLCHAIN=${TOOLCHAIN:-apple}
 else
 	export XNU_CLANG_DIR=${XNU_CLANG_DIR:-/usr/bin}
@@ -145,10 +145,10 @@ apple)
 	[ "$HOST_OS" = Darwin ] || die "TOOLCHAIN=apple is only available on macOS"
 	log "Mach-O tools: Xcode's, from the iPhoneOS SDK"
 	for t in nm otool strip lipo libtool nmedit ctf_insert codesign_allocate install_name_tool; do
-		tool=$(/usr/bin/xcrun --sdk iphoneos --find "$t") || die "Xcode does not provide $t"
+		tool=$(/usr/bin/xcrun --sdk "${DARWIN_SDK:-iphoneos}" --find "$t") || die "Xcode does not provide $t"
 		link "$tool" "host/bin/$t"
 	done
-	tool=$(/usr/bin/xcrun --sdk iphoneos --find ld) || die "Xcode does not provide ld"
+	tool=$(/usr/bin/xcrun --sdk "${DARWIN_SDK:-iphoneos}" --find ld) || die "Xcode does not provide ld"
 	link "$tool" host/bin/ld64
 	;;
 cctools)
