@@ -847,6 +847,7 @@ focaltech_write(uint8_t address, const uint8_t *data, uint32_t length)
 #define FTS_FLASH_PACKET_LENGTH         32		/* bytes per PRAM write */
 
 #include "focaltech_fw.h"
+extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);   /* board/image.c */
 
 /*
  * Vendor fts_read_bootid(): send { 0x55, 0xAA } as a 2-byte framed write (treated as a write of
@@ -967,9 +968,23 @@ focaltech_probe(bool verbose)
 	if (focaltech_wait_valid(&high, &low)) {
 		return true;
 	}
-	if (FOCALTECH_FW_LENGTH == 0) {
-		/* (the build's stand-in focaltech_fw.h: started, the boot ROM would jump into empty PRAM) */
-		printf("focaltech: no firmware built in (focaltech_fw.h is empty): the chip is not started\n");
+	/*
+	 * The firmware: the phone's own (Android's /vendor/firmware/focaltech_ts_fw_*.bin, which the loader read from the
+	 * phone's partitions this start, or a RAM disk's fw/ has), else the one built in (tools/mk-focaltech-fw.py)
+	 */
+	const uint8_t *firmware = focaltech_fw;
+	uint64_t firmware_length = FOCALTECH_FW_LENGTH;
+	uint64_t found = 0;
+	const uint8_t *phone = darwin_image_file("fw", "focaltech_ts_fw*", &found, NULL);
+
+	if (phone != NULL && found > 0 && found <= 256 * 1024) {
+		printf("focaltech: the phone's own firmware, %llu bytes\n", found);
+		firmware = phone;
+		firmware_length = found;
+	}
+	if (firmware_length == 0) {
+		/* (the build's stand-in focaltech_fw.h, and none from the phone: started, the boot ROM would jump into empty PRAM) */
+		printf("focaltech: no firmware (none from the phone, focaltech_fw.h is empty): the chip is not started\n");
 		return false;
 	}
 
@@ -980,8 +995,8 @@ focaltech_probe(bool verbose)
 		return false;
 	}
 
-	printf("focaltech: downloading %u bytes of firmware to PRAM...\n", FOCALTECH_FW_LENGTH);
-	if (!focaltech_write_pram(focaltech_fw, FOCALTECH_FW_LENGTH)) {
+	printf("focaltech: downloading %llu bytes of firmware to PRAM...\n", firmware_length);
+	if (!focaltech_write_pram(firmware, (uint32_t)firmware_length)) {
 		printf("focaltech: PRAM download failed\n");
 		return false;
 	}

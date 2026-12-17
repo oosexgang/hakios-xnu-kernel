@@ -12,6 +12,8 @@
  * or twice a session and its driver keeps it while the phone runs, so nothing gives it back.
  */
 #include <kern/kalloc.h>
+#include <pexpert/device_tree.h>
+#include <pexpert/pexpert.h>
 #include <kern/locks.h>
 #include <libkern/libkern.h>
 #include <sys/errno.h>
@@ -167,6 +169,57 @@ out:
 	return data;
 }
 
+/*
+ * The phone's own firmware, read by the loader from the phone's partitions (its vendor, modem, bluetooth, dsp: fwread.c
+ * of arm64-opencore's loader) each time it starts the kernel, and left in the kernel's static memory as one pack that
+ * /chosen/memory-map names "FirmwarePack": "FWPK", the count, then entries of a 48-byte name, an offset and a size.
+ * A file a RAM disk's fw/ has comes from there first: the pack is what a disk lacks, not what overrides it.
+ */
+#define FIRMWARE_PACK_MAGIC     0x4b505746u
+struct firmware_pack_entry {
+	char name[48];
+	uint64_t offset, size;
+};
+
+static const uint8_t *
+firmware_pack_file(const char *name, uint64_t *size)
+{
+	DTEntry map;
+	const void *value;
+	unsigned int length;
+	const uint64_t *where;
+	const uint8_t *pack;
+	const uint32_t *head;
+
+	if (SecureDTLookupEntry(NULL, "/chosen/memory-map", &map) != kSuccess ||
+	    SecureDTGetProperty(map, "FirmwarePack", &value, &length) != kSuccess || length < 2 * sizeof(uint64_t)) {
+		return NULL;
+	}
+	where = value;
+	if (where[0] == 0 || where[1] < 4096) {
+		return NULL;
+	}
+	pack = (const uint8_t *)ml_static_ptovirt((vm_offset_t)where[0]);
+	head = (const uint32_t *)pack;
+	if (head[0] != FIRMWARE_PACK_MAGIC || 16 + (uint64_t)head[1] * sizeof(struct firmware_pack_entry) > where[1]) {
+		return NULL;
+	}
+	for (uint32_t i = 0; i < head[1]; i++) {
+		const struct firmware_pack_entry *e = (const struct firmware_pack_entry *)(pack + 16) + i;
+
+		size_t n = strlen(name);
+		bool prefix = n != 0 && name[n - 1] == '*';    /* "focaltech_ts_fw*": the first that begins so */
+
+		if (e->offset > where[1] || e->size > where[1] - e->offset ||
+		    (prefix ? strncasecmp(e->name, name, n - 1) : strncasecmp(e->name, name, sizeof(e->name))) != 0) {
+			continue;
+		}
+		*size = e->size;
+		return pack + e->offset;
+	}
+	return NULL;
+}
+
 const uint8_t *
 darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out)
 {
@@ -183,6 +236,17 @@ darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_o
 		if (data != NULL) {
 			if (disk_out != NULL) {
 				*disk_out = disk;
+			}
+			return data;
+		}
+	}
+	/* (the firmware's folders only, fw/ and a profile's fw-gpu/ and the like: the pack has nothing else) */
+	if (strncmp(dir[0] == '/' ? dir + 1 : dir, "fw", 2) == 0) {
+		const uint8_t *data = firmware_pack_file(name, size);
+
+		if (data != NULL) {
+			if (disk_out != NULL) {
+				*disk_out = -1;
 			}
 			return data;
 		}
