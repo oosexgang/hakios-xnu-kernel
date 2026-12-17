@@ -85,7 +85,9 @@ PRUNED_APPS = ('Bridge', 'SOSBuddy', 'Diagnostics', 'DiagnosticsService', 'Sequo
 # RAM_APPS=0: and the user apps that merely take space, for an image that goes into RAM in one fastboot download (the
 # flash's image keeps them): Darwin 27.2's is 4.6 GB with them
 RAM_LEFT_OUT_APPS = ('Freeform', 'Maps', 'Music', 'Books', 'Podcasts', 'News', 'AppleTV', 'Journal', 'Fitness', 'Games',
-                     'Health', 'FindMy', 'Tips', 'Stocks')
+                     'Health', 'FindMy', 'Tips', 'Stocks',
+                     # (and what wants the network or the GPU: Setup is shown with setup=1 only, drawn by Metal)
+                     'Setup', 'Weather', 'AppStore', 'iCloud+', 'Home', 'Preview', 'GameCenterWidgets')
 if os.environ.get('RAM_APPS') == '0':
     PRUNED_APPS += RAM_LEFT_OUT_APPS
 # What cannot work on this phone and is big (Darwin 27's image is 4.59 GB with the rules above, over the
