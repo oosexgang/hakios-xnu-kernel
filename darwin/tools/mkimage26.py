@@ -82,6 +82,12 @@ MIN_FILES = ['usr/lib/dyld', 'sbin/launchd', 'bin/ps', 'bin/df', 'usr/bin/uname'
 # draws it: SpringBoard shows it with boot-arg setup=1 on a new data volume (userland/src/inject26.c).
 PRUNED_APPS = ('Bridge', 'SOSBuddy', 'Diagnostics', 'DiagnosticsService', 'SequoiaTranslator',
                'ContinuityCaptureShieldUI')
+# RAM_APPS=0: and the user apps that merely take space, for an image that goes into RAM in one fastboot download (the
+# flash's image keeps them): Darwin 27.2's is 4.6 GB with them
+RAM_LEFT_OUT_APPS = ('Freeform', 'Maps', 'Music', 'Books', 'Podcasts', 'News', 'AppleTV', 'Journal', 'Fitness', 'Games',
+                     'Health', 'FindMy', 'Tips', 'Stocks')
+if os.environ.get('RAM_APPS') == '0':
+    PRUNED_APPS += RAM_LEFT_OUT_APPS
 # What cannot work on this phone and is big (Darwin 27's image is 4.59 GB with the rules above, over the
 # 4 GiB - 1 that fastboot can send in one download): the RAW camera's neural networks, Metal portrait
 # filters, the A13 camera ISP's firmware, DriverKit

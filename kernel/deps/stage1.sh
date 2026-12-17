@@ -26,7 +26,9 @@ log() { echo "stage1: $*"; }
 die() { echo "stage1: $*" >&2; exit 1; }
 
 missing=
-for tool in git curl tar xz make cc flex bison m4 perl autoreconf automake; do
+autotools="autoreconf automake"
+[ "$(uname -s)" != Darwin ] || autotools=       # (stage1_darwin builds nothing that needs them)
+for tool in git curl tar xz make cc flex bison m4 perl $autotools; do
 	command -v "$tool" > /dev/null || missing="$missing $tool"
 done
 [ -z "$missing" ] || die "not installed:$missing"
