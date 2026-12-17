@@ -31,7 +31,7 @@ IPSW=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 OUT=${2:-$(dirname "$IPSW")}
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-for tool in unzip 7z ipsw cc python3; do
+for tool in unzip 7z cc python3; do
 	command -v $tool > /dev/null || { echo "unpack.sh: $tool is not installed" >&2; exit 1; }
 done
 WORK=$OUT/unpack.tmp
@@ -81,11 +81,11 @@ PY
 image() { # image PATH-IN-IPSW: the disk image out of the IPSW, decrypted, in WORK; its path on stdout
 	local image
 	image=$WORK/$(basename "$1")
-	unzip -o -q -j "$IPSW" "$1" -d "$WORK" || return 1
 	if [ "${image%.aea}" != "$image" ]; then
-		(cd "$WORK" && ipsw fw aea "$image" -o "$WORK" > /dev/null 2>&1) || { echo "unpack.sh: ipsw could not decrypt $1" >&2; return 1; }
-		rm "$image"
 		image=${image%.aea}
+		python3 "$HERE/aea.py" decrypt "$IPSW" "$1" "$image" >&2 || { echo "unpack.sh: could not decrypt $1" >&2; return 1; }
+	else
+		unzip -o -q -j "$IPSW" "$1" -d "$WORK" || return 1
 	fi
 	[ -s "$image" ] || { echo "unpack.sh: $1: no image came out of the IPSW" >&2; return 1; }
 	echo "$image"
@@ -150,7 +150,7 @@ while read -r name path; do
 	rootfs | cryptex/os | cryptex/app) unpack "$name" "$path" ;;
 	devicetree)
 		unzip -o -q -j "$IPSW" "$path" -d "$WORK"
-		ipsw img4 im4p extract "$WORK/$(basename "$path")" -o "$OUT/DeviceTree.bin" > /dev/null 2>&1
+		python3 "$HERE/im4p.py" "$WORK/$(basename "$path")" "$OUT/DeviceTree.bin"
 		echo "unpack.sh: the device tree: $(basename "$path")" ;;
 	esac
 done < "$WORK/parts"
