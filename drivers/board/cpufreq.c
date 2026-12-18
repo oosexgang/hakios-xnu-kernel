@@ -462,8 +462,12 @@ static bool park_wanted;
  * at the speed it had, with GOV_HEADROOM_PCT to spare: up at once, to the top at once from GOV_UP_BUSY, and down
  * only after GOV_DOWN_LOOKS looks wanted it, to the most any of them wanted. A group with a core the kernel has
  * not got -- the small one, whose core 0 is the loader's, serving the flash while the kernel runs -- stays at
- * its top row. Not with thermal=2, which holds the rows back itself. At the run's end every group is put back
- * at its top row (darwin_ddr_quiesce, on every way back).
+ * its top row. With thermal=2 the limiter (board/thermal.c) says the highest row a governed group may have now
+ * (darwin_cpufreq_cap) instead of writing the row itself, and the governor stays under it. (It used to be one or the
+ * other: a phone with thermal=2 had no governor, every core at the top row's voltage with nothing to do, and the
+ * limiter had to wait for 80 C to do anything about it. On a POCO X5 Pro the hottest sensor then read 55-58 C with
+ * the phone idle on its home screen.) At the run's end every group is put back at its top row (darwin_ddr_quiesce,
+ * on every way back).
  */
 #define GOV_HEADROOM_PCT        125
 #define GOV_UP_BUSY             90
@@ -485,34 +489,67 @@ static bool park_wanted;
  * core. The panel's thermal limits (LMh) still have the last word on a hot phone.
  */
 #define GOV_HINT_PCT            100
+/*
+ * Not every frame is the interface moving under a finger, though. The home screen of a phone left alone draws ten frames
+ * a second (a live wallpaper, a clock), and each of them was a hint that held every governed group at its top row for the
+ * next 200 ms: 1136 looks of 1136, the governor at work and the cores never below 2400 MHz (POCO X5 Pro, 18.12). So a
+ * frame counts only when the one before it came at most GOV_FRAME_MS earlier, and it is a hint for the top speed only
+ * within GOV_TOUCH_MS of a finger (the opening and the gliding a touch sets going); frames that follow one another with no
+ * finger, a film or an animated wallpaper, have GOV_FRAME_PCT for their floor, and their load for the rest.
+ */
+#define GOV_FRAME_MS            40
+#define GOV_TOUCH_MS            2000
+#define GOV_FRAME_PCT           60
 /* (boot-arg gov_hint_pct=N and sysctl kern.darwin.gov_hint_pct: another floor while the interface moves, 0 to 100 -- for
  * an A/B in one boot, the governor taking a change at its next look) */
 static uint32_t gov_hint_pct = GOV_HINT_PCT;
 SYSCTL_DECL(_kern_darwin);
 SYSCTL_UINT(_kern_darwin, OID_AUTO, gov_hint_pct, CTLFLAG_RW | CTLFLAG_LOCKED, &gov_hint_pct, 0,
     "the governed groups' floor while the interface moves, in % of their top speed");
-static uint64_t gov_hint_at;            /* mach_absolute_time() of the last hint */
-static uint64_t gov_hint_span;          /* GOV_HINT_MS in absolute time */
+static uint32_t gov_frame_pct = GOV_FRAME_PCT;         /* (boot-arg gov_frame_pct=N, sysctl kern.darwin.gov_frame_pct) */
+SYSCTL_UINT(_kern_darwin, OID_AUTO, gov_frame_pct, CTLFLAG_RW | CTLFLAG_LOCKED, &gov_frame_pct, 0,
+    "the governed groups' floor while frames follow one another with no finger on the screen, in % of their top speed");
+static uint64_t gov_hint_at;            /* mach_absolute_time() of the last touch */
+static uint64_t gov_frame_at;           /* ... of the last frame, and of the last that came soon after another */
+static uint64_t gov_frames_at;
+static uint64_t gov_hint_span;          /* GOV_HINT_MS in absolute time, GOV_FRAME_MS and GOV_TOUCH_MS */
+static uint64_t gov_frame_span, gov_touch_span;
 static uint32_t gov_hinted;             /* looks under a hint since the last line in the log */
 static struct gov_group {
 	vm_offset_t base;               /* 0: not governed */
 	uint32_t rows, khz[GOV_ROWS], top, row, down_looks, down_most;
 	uint32_t cores;                 /* the kernel's cores in it, by cpu number */
-	uint32_t hint_row;              /* the lowest row while the interface moves (gov_hint_pct) */
-	uint32_t hint_pct;              /* ...for that floor */
+	uint32_t hint_row, frame_row;   /* the lowest row while the interface moves (gov_hint_pct), while frames come (gov_frame_pct) */
+	uint32_t hint_pct, frame_pct;   /* ...for those floors */
+	volatile uint32_t cap;          /* the highest row it may have now: the thermal limiter's word */
 	uint64_t looks_at[GOV_ROWS];    /* (for the log: how many looks at each row) */
 } gov[CPUFREQ_GROUPS];
 static bool gov_on;
 
-/* the lowest row of G at gov_hint_pct of its top speed or more */
-static void
-gov_hint_row(struct gov_group *g)
+/* the lowest row of G at PCT of its top speed or more */
+static uint32_t
+gov_row_at(const struct gov_group *g, uint32_t pct)
 {
-	const uint32_t pct = MIN(gov_hint_pct, 100u);
+	uint32_t row = 0;
 
-	for (g->hint_row = 0; g->hint_row < g->top && g->khz[g->hint_row] < g->khz[g->top] / 100 * pct; g->hint_row++) {
+	while (row < g->top && g->khz[row] < g->khz[g->top] / 100 * pct) {
+		row++;
 	}
-	g->hint_pct = pct;
+	return row;
+}
+
+/* the floors' rows, when one of the two has been changed */
+static void
+gov_floors(struct gov_group *g)
+{
+	const uint32_t hint = MIN(gov_hint_pct, 100u), frame = MIN(gov_frame_pct, 100u);
+
+	if (g->hint_pct != hint || g->frame_pct != frame) {
+		g->hint_row = gov_row_at(g, hint);
+		g->frame_row = gov_row_at(g, frame);
+		g->hint_pct = hint;
+		g->frame_pct = frame;
+	}
 }
 
 static void
@@ -530,12 +567,15 @@ gov_start(void)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
 	const struct darwin_board *board = darwin_board();
-	uint32_t on = 1, thermal = 1, had[CPUFREQ_GROUPS] = { 0 };
+	uint32_t on = 1, had[CPUFREQ_GROUPS] = { 0 };
+
+	nanoseconds_to_absolutetime(GOV_HINT_MS * NSEC_PER_MSEC, &gov_hint_span);
+	nanoseconds_to_absolutetime(GOV_FRAME_MS * NSEC_PER_MSEC, &gov_frame_span);
+	nanoseconds_to_absolutetime(GOV_TOUCH_MS * NSEC_PER_MSEC, &gov_touch_span);
 
 	PE_parse_boot_argn("cpu_gov", &on, sizeof(on));
-	PE_parse_boot_argn("thermal", &thermal, sizeof(thermal));
-	if (!on || thermal >= 2) {
-		printf("cpufreq: every group at its top row (%s)\n", !on ? "cpu_gov=0" : "thermal=2 holds them back itself");
+	if (!on) {
+		tell("cpufreq: every group at its top row (cpu_gov=0)\n");
 		return;
 	}
 	for (unsigned int i = 0; i < topology->num_cpus && i < 32; i++) {
@@ -566,35 +606,81 @@ gov_start(void)
 			g->khz[row] = top_khz = khz;
 			g->rows = row + 1;
 		}
-		g->top = g->rows - 1;
+		g->top = g->cap = g->rows - 1;
 		PE_parse_boot_argn("gov_hint_pct", &gov_hint_pct, sizeof(gov_hint_pct));
-		gov_hint_row(g);
+		PE_parse_boot_argn("gov_frame_pct", &gov_frame_pct, sizeof(gov_frame_pct));
+		g->hint_pct = g->frame_pct = UINT32_MAX;
+		gov_floors(g);
 		/* (an index into khz[] and looks_at[]: never past the table, whatever the register reads; Linux bounds it too) */
 		g->row = MIN(rd(g->base + layout->perf_state), g->top);
 		gov_on = true;
-		printf("cpufreq: group %u (cores %#x) by its load: %u rows, %u to %u MHz; %u MHz at least while the interface moves\n", d,
-		    g->cores, g->rows, g->khz[0] / 1000, g->khz[g->top] / 1000, g->khz[g->hint_row] / 1000);
+		tell("cpufreq: group %u (cores %#x) by its load: %u rows, %u to %u MHz; %u MHz at least under a finger, %u while frames come\n", d,
+		    g->cores, g->rows, g->khz[0] / 1000, g->khz[g->top] / 1000, g->khz[g->hint_row] / 1000, g->khz[g->frame_row] / 1000);
 	}
 }
 
-/* The interface moves: a touch sample, a frame shown (see GOV_HINT_MS). Any context but an interrupt's; cheap. */
+/* A frame shown (see GOV_FRAME_MS): the display driver's swaps. Any context but an interrupt's; cheap. */
+void
+darwin_cpufreq_frame(void)
+{
+	const uint64_t now = mach_absolute_time(), before = os_atomic_load(&gov_frame_at, relaxed);
+
+	os_atomic_store(&gov_frame_at, now, relaxed);
+	if (before != 0 && now - before <= gov_frame_span) {
+		os_atomic_store(&gov_frames_at, now, relaxed);
+	}
+}
+
+/* A finger on the screen: a touch sample (see GOV_HINT_MS). Any context but an interrupt's; cheap. */
 void
 darwin_cpufreq_hint(void)
 {
 	os_atomic_store(&gov_hint_at, mach_absolute_time(), relaxed);
 }
 
+/* When that last was (0: not yet), for the display's driver, which refreshes faster under a finger. */
+uint64_t
+darwin_touched_at(void)
+{
+	return os_atomic_load(&gov_hint_at, relaxed);
+}
+
+/*
+ * For the thermal limiter: whether the governor sets GROUP's row (then its top row in *TOP), and the highest row GROUP may
+ * have from here on. The governor takes it at its next look (PARK_MS); the register is written by the governor alone.
+ */
+bool
+darwin_cpufreq_governed(unsigned group, uint32_t *top)
+{
+	if (!gov_on || group >= CPUFREQ_GROUPS || gov[group].base == 0) {
+		return false;
+	}
+	*top = gov[group].top;
+	return true;
+}
+
+void
+darwin_cpufreq_cap(unsigned group, uint32_t row)
+{
+	if (group < CPUFREQ_GROUPS && gov[group].base != 0) {
+		gov[group].cap = MIN(row, gov[group].top);
+	}
+}
+
 /* a look: BUSY the share of the last look each core was busy, in percent */
 static void
 gov_look(const uint32_t *busy)
 {
-	const uint64_t hint = os_atomic_load(&gov_hint_at, relaxed);
-	const bool moving = hint != 0 && mach_absolute_time() - hint < gov_hint_span;
+	const uint64_t touch = os_atomic_load(&gov_hint_at, relaxed), frames = os_atomic_load(&gov_frames_at, relaxed);
+	const uint64_t now = mach_absolute_time();
+	const bool drawing = frames != 0 && now - frames < gov_hint_span;
+	const bool moving = touch != 0 && (now - touch < gov_hint_span || (drawing && now - touch < gov_touch_span));
 
 	gov_hinted += moving;
 	for (uint32_t d = 0; d < CPUFREQ_GROUPS; d++) {
 		struct gov_group *g = &gov[d];
 		uint32_t most = 0, want, need;
+		const uint32_t cap = g->cap;
 
 		if (g->base == 0) {
 			continue;
@@ -611,11 +697,15 @@ gov_look(const uint32_t *busy)
 		if (most >= GOV_UP_BUSY) {
 			want = g->top;
 		}
-		if (g->hint_pct != MIN(gov_hint_pct, 100u)) {
-			gov_hint_row(g);
+		gov_floors(g);
+		if (moving) {
+			want = MAX(want, g->hint_row);
+		} else if (drawing) {
+			want = MAX(want, g->frame_row);
 		}
-		if (moving && want < g->hint_row) {
-			want = g->hint_row;
+		want = MIN(want, cap);
+		if (g->row > cap) {             /* (too hot for the row it has: down to the limit at once) */
+			gov_set(g, cap);
 		}
 		if (want >= g->row) {
 			gov_set(g, want);
@@ -665,7 +755,6 @@ park_thread(void *arg __unused, wait_result_t wr __unused)
 		return;
 	}
 	nanoseconds_to_absolutetime(10 * NSEC_PER_SEC, &ten);
-	nanoseconds_to_absolutetime(GOV_HINT_MS * NSEC_PER_MSEC, &gov_hint_span);
 	parked = parking;
 	if (parking) {
 		sched_perfcontrol_update_recommended_cores(big);

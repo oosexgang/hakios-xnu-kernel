@@ -11,7 +11,8 @@
  *     hottest is at or above th_trip, given back one row a second at or below th_clear, all the way down
  *     to the group's floor at once at th_critical. Never above the row the group was at when this started
  *     (cpufreq=1 raises them first; without it nothing is ever raised here), never below its floor (the
- *     first row at the profile's floor_mhz: the interface must stay usable);
+ *     first row at the profile's floor_mhz: the interface must stay usable). A group whose row follows its load
+ *     (board/cpufreq.c's governor) is given the limit and stays under it; the others' rows are written here;
  *   - the panel's light: darwin_backlight_set_cap(), from full when nothing is held back down to 60%
  *     when everything is (an AMOLED at full white is heat as well), as an iPhone dims when hot.
  *
@@ -66,6 +67,8 @@ extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 extern uint32_t darwin_adreno_core_mhz(void);
 extern int darwin_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top);
 extern int darwin_scmi_perf_set(unsigned domain, uint32_t level);
+extern bool darwin_cpufreq_governed(unsigned group, uint32_t *top);     /* board/cpufreq.c: its governor sets this group's row */
+extern void darwin_cpufreq_cap(unsigned group, uint32_t row);           /* ... no higher than this */
 
 #define say darwin_say
 
@@ -93,6 +96,7 @@ static struct th_policy in_force = { 700, 620, 950 };
 static vm_offset_t tsens[TH_CONTROLLERS], epss[TH_DOMAINS];
 static uint32_t top_row[TH_DOMAINS], floor_row[TH_DOMAINS], row_now[TH_DOMAINS];
 static unsigned groups;                         /* how many groups of cores the board has */
+static bool governed[TH_DOMAINS];               /* ... whose row the governor sets, under our limit */
 static bool scmi;                               /* the groups are SCMI performance domains (no EPSS) */
 static volatile int32_t hottest = TH_NONE;
 static volatile uint32_t step, most;
@@ -218,7 +222,10 @@ read_table(unsigned d)
 	 * whatever the register reads (Linux's qcom_cpufreq_get_freq() bounds it the same way); the rows written are between
 	 * the floor and this one
 	 */
-	top_row[d] = row_now[d] = MIN(rd(epss[d] + layout->perf_state), last);
+	top_row[d] = MIN(rd(epss[d] + layout->perf_state), last);
+	/* (governed: the row now is the load's, not the most it may have) */
+	governed[d] = mode >= 2 && darwin_cpufreq_governed(d, &top_row[d]);
+	row_now[d] = top_row[d];
 	if (floor_row[d] == UINT32_MAX || floor_row[d] > top_row[d]) {
 		floor_row[d] = top_row[d];
 	}
@@ -234,6 +241,9 @@ apply(uint32_t s)
 			if (darwin_scmi_perf_set(d, row) == 0) {
 				row_now[d] = row;
 			}
+		} else if (governed[d]) {
+			darwin_cpufreq_cap(d, row);
+			row_now[d] = row;
 		} else if (epss[d] != 0 && row != row_now[d]) {
 			wr(epss[d] + layout->perf_state, row);
 			row_now[d] = row;
@@ -454,7 +464,7 @@ darwin_thermal_quiesce(void)
 		return;
 	}
 	for (unsigned d = 0; d < TH_DOMAINS; d++) {
-		if (epss[d] != 0 && row_now[d] != top_row[d]) {
+		if (epss[d] != 0 && !governed[d] && row_now[d] != top_row[d]) {       /* (governed: darwin_cpufreq_quiesce()) */
 			wr(epss[d] + layout->perf_state, top_row[d]);
 			row_now[d] = top_row[d];
 		}

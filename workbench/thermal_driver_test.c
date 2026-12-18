@@ -128,6 +128,10 @@ darwin_test_wr(vm_offset_t a, uint32_t v)
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 void darwin_backlight_set_cap(uint32_t level) { cap = level; }
 uint32_t darwin_adreno_core_mhz(void) { return 550; }
+/* the governor of board/cpufreq.c: which groups it has (a bit each), and what it was told */
+static uint32_t governed_groups, told_cap[3] = { 99, 99, 99 };
+bool darwin_cpufreq_governed(unsigned group, uint32_t *top) { if (!((governed_groups >> group) & 1)) { return false; } *top = ROWS - 1; return true; }
+void darwin_cpufreq_cap(unsigned group, uint32_t row) { told_cap[group] = row; }
 
 void
 darwin_tl(const char *format, ...)
@@ -283,6 +287,30 @@ heat_and_cool(void)
 	CHECK(cap == 1000, "the panel too: %u", cap);
 	CHECK(foreign == 0, "no other register");
 	CHECK(scmi_asked == 0, "an EPSS board never asks SCMI: %u", scmi_asked);
+}
+
+/* groups the governor has (board/cpufreq.c): told the limit, their rows never written here, nor read as the most they may have */
+static void
+governed_groups_told(void)
+{
+	phone(500);
+	governed_groups = 1u << 0 | 1u << 1;
+	perf[0] = perf[1] = 0;                  /* (idle: the governor has them low as this starts) */
+	boot_args = "thermal=2 th_period_ms=100";
+	darwin_thermal_init();
+	CHECK(get("most") == 5, "from the top row, not from the idle one: %u", get("most"));
+	phone(720);
+	perf[0] = perf[1] = 0;
+	WAIT_FOR(get("step") == 5 && told_cap[0] == 3 && told_cap[1] == 4 && perf[2] == 4, 3000);
+	CHECK(told_cap[0] == 3 && told_cap[1] == 4 && told_cap[2] == 99, "the limits told: %u %u %u", told_cap[0], told_cap[1], told_cap[2]);
+	CHECK(perf[0] == 0 && perf[1] == 0 && perf[2] == 4 && writes == 4, "only the other's row written: %u %u %u, %u writes", perf[0], perf[1],
+	    perf[2], writes);
+	phone(550);
+	perf[0] = perf[1] = 0;
+	perf[2] = 4;
+	WAIT_FOR(get("step") == 0 && told_cap[0] == ROWS - 1 && told_cap[1] == ROWS - 1, 3000);
+	CHECK(told_cap[0] == ROWS - 1 && told_cap[1] == ROWS - 1, "given back: %u %u", told_cap[0], told_cap[1]);
+	CHECK(perf[0] == 0 && perf[1] == 0 && foreign == 0, "still never written: %u %u", perf[0], perf[1]);
 }
 
 /* a chip of the OSM's layout (SDM845 to SM8250), its two groups' blocks not one size apart: looked at and held back the same */
@@ -763,7 +791,7 @@ main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "looks_by_default", looks_by_default }, { "off_when_asked", off_when_asked },
-		{ "throttled_by_the_hardware", throttled_by_the_hardware }, { "look_only", look_only }, { "heat_and_cool", heat_and_cool },
+		{ "throttled_by_the_hardware", throttled_by_the_hardware }, { "look_only", look_only }, { "heat_and_cool", heat_and_cool }, { "governed_groups_told", governed_groups_told },
 		{ "osm_chip", osm_chip }, { "group_not_in_charge", group_not_in_charge },
 		{ "critical", critical }, { "never_raises", never_raises }, { "row_past_the_table", row_past_the_table }, { "sensor_between_readings", sensor_between_readings }, { "silent_sensors", silent_sensors }, { "hottest_sensor_silent", hottest_sensor_silent }, { "silence_said_once_each_time", silence_said_once_each_time },
 		{ "tuned_while_running", tuned_while_running }, { "thresholds_held_to_sense", thresholds_held_to_sense }, { "unknown_board", unknown_board }, { "board_without_thermal", board_without_thermal },
