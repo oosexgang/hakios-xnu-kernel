@@ -141,6 +141,8 @@ watch_main_loop(void)
  * (rc.jobs.fps tapped "the third row's second icon", which on this phone's home screen is Games, not Settings: the
  * runs that were to measure Settings' list measured Games crashing and the home screen under the swipes). rwtouch
  * writes the identifier to OPEN_REQUEST and posts com.darwin.open; LSApplicationWorkspace opens it, as a tap would.
+ * With a colon in it, it is an address ("prefs:root=General&path=About": one page of Settings, so that a job list can
+ * walk through them all and the log says which one stops the application).
  */
 #define OPEN_REQUEST "/private/var/tmp/darwin-open"
 
@@ -167,6 +169,35 @@ open_requested(void)
 	bundle[n] = 0;
 	name = CFStringCreateWithCString(NULL, bundle, kCFStringEncodingUTF8);
 	if (name == NULL) {
+		return;
+	}
+	if (strchr(bundle, ':') != NULL) {
+		/* (-[SpringBoard applicationOpenURL:] is there and takes it, and nothing comes of it: UIKit's own way, whose
+		 * answer says whether something did) */
+		id shell = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("UIApplication"), sel_registerName("sharedApplication"));
+		SEL way = sel_registerName("openURL:options:completionHandler:");
+		CFURLRef url = CFURLCreateWithString(NULL, name, NULL);
+		CFDictionaryRef none = CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		char *which = strdup(bundle);
+
+		if (url != NULL && none != NULL && which != NULL && shell != nil &&
+		    ((BOOL (*)(id, SEL, SEL))objc_msgSend)(shell, sel_registerName("respondsToSelector:"), way)) {
+			say("darwin: open: %s asked for\n", bundle);
+			((void (*)(id, SEL, id, id, void (^)(BOOL)))objc_msgSend)(shell, way, (id)url, (id)none, ^(BOOL done) {
+				say("darwin: open: %s %s\n", which, done ? "opened" : "NOT opened");
+				free(which);
+			});
+		} else {
+			say("darwin: open: %s: no way to open an address here\n", bundle);
+			free(which);
+		}
+		if (url != NULL) {
+			CFRelease(url);
+		}
+		if (none != NULL) {
+			CFRelease(none);
+		}
+		CFRelease(name);
 		return;
 	}
 	/* (LSApplicationWorkspace's answer inside SpringBoard was NO and nothing opened: SpringBoard's own way first,
