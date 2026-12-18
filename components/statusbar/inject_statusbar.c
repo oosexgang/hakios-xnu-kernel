@@ -46,11 +46,11 @@ leading_shift(void)
 			const UInt8 *p = CFDataGetBytePtr((CFDataRef)board);
 
 			if (n > 0 && p[n - 1] == 0) n--;        /* (the property is a string with its end) */
-			for (size_t i = 0; i < sizeof(hakios_user_boards) / sizeof(hakios_user_boards[0]); i++) {
-				const char *name = hakios_user_boards[i].name;
+			for (size_t i = 0; i < sizeof(darwin_user_boards) / sizeof(darwin_user_boards[0]); i++) {
+				const char *name = darwin_user_boards[i].name;
 
 				if (strlen(name) == (size_t)n && memcmp(p, name, (size_t)n) == 0) {
-					points = hakios_user_boards[i].statusbar_leading_shift;
+					points = darwin_user_boards[i].statusbar_leading_shift;
 				}
 			}
 		}
@@ -96,7 +96,7 @@ statusbar26_init(void)
 	}
 	int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
 	if (fd >= 0) {
-		dprintf(fd, "hakios: statusbar %s[%d]: leading metric +%.0f pt in %u UIKit/StatusKitUI providers\n",
+		dprintf(fd, "darwin: statusbar %s[%d]: leading metric +%.0f pt in %u UIKit/StatusKitUI providers\n",
 		    getprogname(), getpid(), shift, hooked);
 		close(fd);
 	}

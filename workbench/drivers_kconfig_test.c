@@ -14,16 +14,16 @@ extern char log_text[];
 
 static char started[1024];
 #define STARTS(name) void name(void); void name(void) { strcat(started, #name " "); }
-STARTS(hakios_bt_uart_init)
-STARTS(hakios_bt_wcn6750_init) STARTS(hakios_hid_init)
-STARTS(hakios_scmi_perf_init)
-STARTS(hakios_input_init) STARTS(hakios_cpufreq_init) STARTS(hakios_virtio_input_init) STARTS(hakios_fts_init)
-STARTS(hakios_ft5x06_init)
-STARTS(hakios_goodix_init) STARTS(hakios_prof_start) STARTS(hakios_buttons_init) STARTS(hakios_rtc_init) STARTS(hakios_battery_init)
-STARTS(hakios_ufs_init) STARTS(hakios_net_init) STARTS(hakios_adreno_init) STARTS(hakios_backlight_init)
-STARTS(hakios_thermal_init) STARTS(hakios_wifi_init) STARTS(hakios_adsp_init) STARTS(hakios_mpss_init) STARTS(hakios_audio_init)
-STARTS(hakios_virtio_sound_init) STARTS(hakios_speaker_init) STARTS(hakios_haptic_init) STARTS(hakios_imu_init) STARTS(hakios_torch_init)
-STARTS(hakios_camera_init) STARTS(hakios_virtio_blk_init) STARTS(hakios_sparse_init) STARTS(hakios_apfs_check_init)
+STARTS(darwin_bt_uart_init)
+STARTS(darwin_bt_wcn6750_init) STARTS(darwin_hid_init)
+STARTS(darwin_scmi_perf_init)
+STARTS(darwin_input_init) STARTS(darwin_cpufreq_init) STARTS(darwin_virtio_input_init) STARTS(darwin_fts_init)
+STARTS(darwin_ft5x06_init)
+STARTS(darwin_goodix_init) STARTS(darwin_prof_start) STARTS(darwin_buttons_init) STARTS(darwin_rtc_init) STARTS(darwin_battery_init)
+STARTS(darwin_ufs_init) STARTS(darwin_net_init) STARTS(darwin_adreno_init) STARTS(darwin_backlight_init)
+STARTS(darwin_thermal_init) STARTS(darwin_wifi_init) STARTS(darwin_adsp_init) STARTS(darwin_mpss_init) STARTS(darwin_audio_init)
+STARTS(darwin_virtio_sound_init) STARTS(darwin_speaker_init) STARTS(darwin_haptic_init) STARTS(darwin_imu_init) STARTS(darwin_torch_init)
+STARTS(darwin_camera_init) STARTS(darwin_virtio_blk_init) STARTS(darwin_sparse_init) STARTS(darwin_apfs_check_init)
 
 /* a kernel of a fragment that leaves the GPU, two of the touch screens' drivers, the modem and QEMU's disk out */
 #define CONFIG_ADRENO_A6XX      0
@@ -51,12 +51,12 @@ off_is_not_started(void)
 {
 	board = "phone-video";
 	boot_args = "";
-	hakios_drivers_init();
-	CHECK(strstr(started, "hakios_adreno_init") == NULL && strstr(started, "hakios_mpss_init") == NULL &&
-	    strstr(started, "hakios_virtio_blk_init") == NULL && strstr(started, "hakios_apfs_check_init") == NULL,
+	darwin_drivers_init();
+	CHECK(strstr(started, "darwin_adreno_init") == NULL && strstr(started, "darwin_mpss_init") == NULL &&
+	    strstr(started, "darwin_virtio_blk_init") == NULL && strstr(started, "darwin_apfs_check_init") == NULL,
 	    "the GPU, the modem and the disk image not started: %s", started);
-	CHECK(strstr(started, "hakios_wifi_init") != NULL && strstr(started, "hakios_ufs_init") != NULL &&
-	    strstr(started, "hakios_cpufreq_init") != NULL && strstr(started, "hakios_bt_uart_init") != NULL,
+	CHECK(strstr(started, "darwin_wifi_init") != NULL && strstr(started, "darwin_ufs_init") != NULL &&
+	    strstr(started, "darwin_cpufreq_init") != NULL && strstr(started, "darwin_bt_uart_init") != NULL,
 	    "the others are: %s", started);
 	CHECK(logged("kconfig: made of test.config, without TOUCH_GOODIX TOUCH_FT5X06 ADRENO_A6XX MODEM_SM7325 VIRTIO_BLK APFS_CHECK"),
 	    "said first: %s", log_text);
@@ -68,8 +68,8 @@ touch_driver_left_out(void)
 {
 	board = "phone-video";                  /* (its touch controller is a Goodix) */
 	boot_args = "touchscreen=1";
-	hakios_drivers_init();
-	CHECK(strstr(started, "hakios_goodix_init") == NULL, "not started: %s", started);
+	darwin_drivers_init();
+	CHECK(strstr(started, "darwin_goodix_init") == NULL, "not started: %s", started);
 	CHECK(logged("touch: this board's Goodix touch screen has no driver in this kernel (CONFIG_TOUCH_GOODIX)"), "said: %s", log_text);
 }
 
@@ -79,8 +79,8 @@ touch_i2c_driver_left_out(void)
 {
 	board = "phone-i2c";
 	boot_args = "touchscreen=1";
-	hakios_drivers_init();
-	CHECK(strstr(started, "hakios_ft5x06_init") == NULL, "not started: %s", started);
+	darwin_drivers_init();
+	CHECK(strstr(started, "darwin_ft5x06_init") == NULL, "not started: %s", started);
 	CHECK(logged("touch: this board's FocalTech FT5x06-family touch screen has no driver in this kernel (CONFIG_TOUCH_FT5X06)"),
 	    "said: %s", log_text);
 }
@@ -90,8 +90,8 @@ touch_driver_kept(void)
 {
 	board = "phone-cmd";                    /* (its touch controller is an FT3658U) */
 	boot_args = "touchscreen=1";
-	hakios_drivers_init();
-	CHECK(strstr(started, "hakios_fts_init") != NULL && !logged("touch:"), "started, nothing said: %s / %s", started, log_text);
+	darwin_drivers_init();
+	CHECK(strstr(started, "darwin_fts_init") != NULL && !logged("touch:"), "started, nothing said: %s / %s", started, log_text);
 }
 
 int

@@ -1,6 +1,6 @@
 # iOS 27 (RC_JOBS=ios/userland/rc.jobs.bag root26-ios.sh, with STOREFRONT=1 and wifi=1): what this
 # phone can reach, measured BEFORE the store is opened, so that the store's own silence can be read
-# against it. libhakios-store says the store's reachability gate by itself: it prints the NWPath
+# against it. libdarwin-store says the store's reachability gate by itself: it prints the NWPath
 # status once in every run, switch or no switch.
 #
 # Why these, and in this order. The store never asks for its bag or for amp-api because it is stuck

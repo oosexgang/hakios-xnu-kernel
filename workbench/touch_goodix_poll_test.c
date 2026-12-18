@@ -21,7 +21,7 @@ static struct { uint32_t type, finger, x, y; } posted[64];
 static unsigned posts;
 
 void
-hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
+darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 {
 	if (posts < 64) {
 		posted[posts].type = type;
@@ -41,24 +41,24 @@ static uint32_t model_rd(vm_offset_t address);
 static void model_wr(vm_offset_t address, uint32_t value);
 static vm_offset_t model_database(vm_offset_t phys);
 
-uint32_t hakios_test_rd(vm_offset_t address) { return model_rd(address); }
-void hakios_test_wr(vm_offset_t address, uint32_t value) { if (address == reset_io) { reset_high = (value >> 1) & 1; } model_wr(address, value); }
+uint32_t darwin_test_rd(vm_offset_t address) { return model_rd(address); }
+void darwin_test_wr(vm_offset_t address, uint32_t value) { if (address == reset_io) { reset_high = (value >> 1) & 1; } model_wr(address, value); }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { return model_database(phys); }
-void hakios_tl(const char *format __unused, ...) { }
+void darwin_tl(const char *format __unused, ...) { }
 static unsigned rpmh_locks;             /* (taken in a thread's context; at the run's end, where the other cores are stopped, not) */
-void hakios_rpmh_lock(void) { rpmh_locks++; }
-void hakios_rpmh_unlock(void) { }
+void darwin_rpmh_lock(void) { rpmh_locks++; }
+void darwin_rpmh_unlock(void) { }
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/goodix.c"
 #undef printf
 
 /* (the run's end's put-away: looked for, so that a driver without one is a scenario that fails, not a test that does not build) */
-#pragma weak hakios_goodix_quiesce
+#pragma weak darwin_goodix_quiesce
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
@@ -228,7 +228,7 @@ one_finger(void)
 	CHECK(chip.reads == 1 && chip.last_read_address == REPORT && chip.last_read_length == 8 + 16 + 2, "one read of the header "
 	    "and two fingers' room: %u, %#x, %u", chip.reads, chip.last_read_address, chip.last_read_length);
 	CHECK(chip.writes == 1 && chip.written_address == REPORT && chip.written == 0, "the chip told: %u writes", chip.writes);
-	CHECK(posts == 1 && was(0, HAKIOS_TOUCH_DOWN, 0, 100 * 65535 / 1000, 200 * 65535 / 2000), "down: %u posts, %u %u", posts,
+	CHECK(posts == 1 && was(0, DARWIN_TOUCH_DOWN, 0, 100 * 65535 / 1000, 200 * 65535 / 2000), "down: %u posts, %u %u", posts,
 	    posted[0].x, posted[0].y);
 }
 
@@ -251,7 +251,7 @@ three_fingers(void)
 	goodix_poll();
 	CHECK(chip.reads == 2 && chip.last_read_address == REPORT + 8 && chip.last_read_length == 8 * 3 + 2, "then the three: %u "
 	    "reads, the last at %#x, %u bytes", chip.reads, chip.last_read_address, chip.last_read_length);
-	CHECK(posts == 3 && was(2, HAKIOS_TOUCH_DOWN, 2, 300 * 65535 / 1000, 600 * 65535 / 2000), "three down: %u", posts);
+	CHECK(posts == 3 && was(2, DARWIN_TOUCH_DOWN, 2, 300 * 65535 / 1000, 600 * 65535 / 2000), "three down: %u", posts);
 }
 
 /* ten, the most: read; eleven: not believed */
@@ -316,7 +316,7 @@ at_the_edge(void)
 	chip.report[8 + 5] = 2000 >> 8;
 	sum_into(chip.report + 8, 8 + 2);
 	goodix_poll();
-	CHECK(was(0, HAKIOS_TOUCH_DOWN, 0, 65535, 65535), "at the edge: %u %u", posted[0].x, posted[0].y);
+	CHECK(was(0, DARWIN_TOUCH_DOWN, 0, 65535, 65535), "at the edge: %u %u", posted[0].x, posted[0].y);
 }
 
 /* the chip asks to be reset: reset, said, and nothing posted */
@@ -433,7 +433,7 @@ reset_lifts(void)
 	chip.report[2] = GOODIX_REQUEST_RESET;
 	sum_into(chip.report, 8);
 	goodix_poll();
-	CHECK(posts == 2 && posted[1].type == HAKIOS_TOUCH_UP && posted[1].finger == 0, "lifted at the reset: %u posts", posts);
+	CHECK(posts == 2 && posted[1].type == DARWIN_TOUCH_UP && posted[1].finger == 0, "lifted at the reset: %u posts", posts);
 }
 
 static bool
@@ -465,7 +465,7 @@ reads_failing_lift(void)
 	}
 	CHECK(posts == 1, "still down after %u failed reads, one gone between", 2 * (READS_FAILED_MOST - 1));
 	goodix_poll();
-	CHECK(posts == 2 && posted[1].type == HAKIOS_TOUCH_UP && posted[1].finger == 0, "lifted: %u posts", posts);
+	CHECK(posts == 2 && posted[1].type == DARWIN_TOUCH_UP && posted[1].finger == 0, "lifted: %u posts", posts);
 	for (unsigned i = 0; i < 2 * READS_FAILED_MOST; i++) {
 		goodix_poll();
 	}
@@ -481,7 +481,7 @@ lifted(void)
 	goodix_poll();
 	report(GOODIX_STATUS_TOUCH, 0);
 	goodix_poll();
-	CHECK(posts == 2 && posted[1].type == HAKIOS_TOUCH_UP && posted[1].finger == 0, "up: %u posts", posts);
+	CHECK(posts == 2 && posted[1].type == DARWIN_TOUCH_UP && posted[1].finger == 0, "up: %u posts", posts);
 }
 
 /* ---- FocalTech's FT3680: no firmware of its own; the boot ROM, or the application the driver sent ---------------- */
@@ -611,7 +611,7 @@ fallen_silent(void)
 		goodix_poll();
 		usleep(4000);
 	}
-	CHECK(posts == 2 && posted[1].type == HAKIOS_TOUCH_UP && posted[1].finger == 0, "lifted within a second: %u posts", posts);
+	CHECK(posts == 2 && posted[1].type == DARWIN_TOUCH_UP && posted[1].finger == 0, "lifted within a second: %u posts", posts);
 	for (unsigned i = 0; i < 20; i++) {
 		goodix_poll();
 		usleep(4000);
@@ -669,7 +669,7 @@ rest_never_read(void)
 		goodix_poll();
 		usleep(4000);
 	}
-	CHECK(posts == 6 && posted[3].type == HAKIOS_TOUCH_UP && posted[5].type == HAKIOS_TOUCH_UP, "the three lifted: %u posts",
+	CHECK(posts == 6 && posted[3].type == DARWIN_TOUCH_UP && posted[5].type == DARWIN_TOUCH_UP, "the three lifted: %u posts",
 	    posts);
 }
 
@@ -709,10 +709,10 @@ focaltech_no_event(void)
 	CHECK(posts == 0, "no event in a slot: no finger down (%u posts, type %u finger %u)", posts, posted[0].type, posted[0].finger);
 	ft_report(r, 1, down, 1);
 	focaltech_report(r);
-	CHECK(posts == 1 && was(0, HAKIOS_TOUCH_DOWN, 2, 1000 * 65535 / 9999, 2000 * 65535 / 19999), "down: %u posts", posts);
+	CHECK(posts == 1 && was(0, DARWIN_TOUCH_DOWN, 2, 1000 * 65535 / 9999, 2000 * 65535 / 19999), "down: %u posts", posts);
 	ft_report(r, 1, none, 1);
 	focaltech_report(r);
-	CHECK(posts == 2 && posted[1].type == HAKIOS_TOUCH_UP && posted[1].finger == 2, "then no event for it: up (%u posts)", posts);
+	CHECK(posts == 2 && posted[1].type == DARWIN_TOUCH_UP && posted[1].finger == 2, "then no event for it: up (%u posts)", posts);
 }
 
 /* a report that says no finger and has one in contact: not believed, the finger left as it was; one that is empty lifts it */
@@ -732,7 +732,7 @@ focaltech_count_zero(void)
 	CHECK(posts == 1 && focaltech_contact[1].down, "count 0 with a finger in contact: nothing moved or lifted (%u posts)", posts);
 	ft_report(r, 0, NULL, 0);
 	focaltech_report(r);
-	CHECK(posts == 2 && was(1, HAKIOS_TOUCH_UP, 1, 1000 * 65535 / 9999, 2000 * 65535 / 19999), "an empty report: up where it "
+	CHECK(posts == 2 && was(1, DARWIN_TOUCH_UP, 1, 1000 * 65535 / 9999, 2000 * 65535 / 19999), "an empty report: up where it "
 	    "was (%u posts)", posts);
 }
 
@@ -766,7 +766,7 @@ focaltech_fallen_silent(void)
 	ft_report(ft_frame, 1, down, 1);
 	spi_transfer = ft_report_transfer;
 	chip_poll();
-	CHECK(posts == 1 && posted[0].type == HAKIOS_TOUCH_DOWN && posted[0].finger == 1, "down: %u posts", posts);
+	CHECK(posts == 1 && posted[0].type == DARWIN_TOUCH_DOWN && posted[0].finger == 1, "down: %u posts", posts);
 	start = mach_absolute_time();
 	while (ms_since(start) < 400) {
 		chip_poll();
@@ -780,7 +780,7 @@ focaltech_fallen_silent(void)
 		usleep(80 * 1000);
 	}
 	took = ms_since(start);
-	CHECK(posts == 2 && posted[1].type == HAKIOS_TOUCH_UP && posted[1].finger == 1 && took >= 200 && took < 600,
+	CHECK(posts == 2 && posted[1].type == DARWIN_TOUCH_UP && posted[1].finger == 1 && took >= 200 && took < 600,
 	    "lifted after a quarter of a second: %u posts after %llu ms", posts, (unsigned long long)took);
 }
 
@@ -817,7 +817,7 @@ static union {
 static vm_offset_t
 model_database(vm_offset_t phys)
 {
-	const struct hakios_board *b = hakios_board();
+	const struct darwin_board *b = darwin_board();
 
 	return b != NULL && phys == b->rpmh.cmd_db ? (vm_offset_t)&database : phys;
 }
@@ -849,7 +849,7 @@ chip_out(void)
 static uint32_t
 model_rd(vm_offset_t address)
 {
-	const struct hakios_board *b = hakios_board();
+	const struct darwin_board *b = darwin_board();
 
 	if (tlmm != 0 && address >= tlmm && address < tlmm + TLMM_SIZE) {
 		unsigned n = (unsigned)((address - tlmm) / 0x1000);
@@ -879,7 +879,7 @@ model_rd(vm_offset_t address)
 static void
 model_wr(vm_offset_t address, uint32_t value)
 {
-	const struct hakios_board *b = hakios_board();
+	const struct darwin_board *b = darwin_board();
 
 	if (tlmm != 0 && address >= tlmm && address < tlmm + TLMM_SIZE) {
 		unsigned n = (unsigned)((address - tlmm) / 0x1000);
@@ -1047,7 +1047,7 @@ static void
 not_found_powered_down(void)
 {
 	wired_phone(false);
-	hakios_goodix_init();
+	darwin_goodix_init();
 	CHECK(waited_for("no goodix touch screen", 5000), "given up: %s", log_text);
 	usleep(20 * 1000);
 	CHECK(rpmh.triggers >= 1, "(the I/O supply was asked for: %u)", rpmh.triggers);
@@ -1076,15 +1076,15 @@ se_clock_put_back(void)
 static void
 run_end_puts_it_away(void)
 {
-	void (*volatile put_away)(void) = hakios_goodix_quiesce;       /* (NULL where the driver has none) */
+	void (*volatile put_away)(void) = darwin_goodix_quiesce;       /* (NULL where the driver has none) */
 	unsigned reads, locks;
 
 	wired_phone(true);
-	hakios_goodix_init();
+	darwin_goodix_init();
 	CHECK(waited_for("touch screen ready", 5000), "found: %s", log_text);
 	usleep(20 * 1000);
 	CHECK(chip.reads > 0, "the thread reads the chip's report (%u reads)", chip.reads);
-	CHECK(put_away != NULL, "the driver has nothing for the run's end (no hakios_goodix_quiesce())");
+	CHECK(put_away != NULL, "the driver has nothing for the run's end (no darwin_goodix_quiesce())");
 	if (put_away == NULL) {
 		reads = chip.reads;
 		usleep(50 * 1000);
@@ -1105,7 +1105,7 @@ run_end_puts_it_away(void)
 static void
 run_end_mid_transfer(void)
 {
-	void (*volatile put_away)(void) = hakios_goodix_quiesce;
+	void (*volatile put_away)(void) = darwin_goodix_quiesce;
 
 	wired_phone(true);
 	mapped();
@@ -1114,7 +1114,7 @@ run_end_mid_transfer(void)
 	bitbang_out = PIN_MOSI;
 	bitbang_init();
 	gpio_set(PIN_CS, false);                /* (selected, and the thread stopped there) */
-	CHECK(put_away != NULL, "the driver has nothing for the run's end (no hakios_goodix_quiesce())");
+	CHECK(put_away != NULL, "the driver has nothing for the run's end (no darwin_goodix_quiesce())");
 	if (put_away != NULL) {
 		put_away();
 		powered_down("at the run's end, a transfer cut off");

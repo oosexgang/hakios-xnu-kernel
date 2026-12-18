@@ -1,13 +1,13 @@
-# Commands run by the launchd job com.hakios.demo (RC_JOBS=rc.jobs.triangle).
+# Commands run by the launchd job com.darwin.demo (RC_JOBS=rc.jobs.triangle).
 #
-# WHAT THIS BOOT IS FOR. HakiosTriangle.app -- an application of this port's own, a plain
+# WHAT THIS BOOT IS FOR. DarwinTriangle.app -- an application of this port's own, a plain
 # bundle in /Applications that SpringBoard launches -- opens a window, makes a CAMetalLayer,
 # takes a drawable from it, draws one triangle and presents it. Three things that no measurement
 # so far could even ask are asked here, and they fail SEPARATELY, which is why the list below
 # runs two different processes:
 #
 #   1  DOES THE DRIVER WORK OUTSIDE APPLE'S DAEMONS. Every Metal result this port has was
-#      measured inside backboardd, SpringBoard, mediaserverd or a /hakios/bin diagnostic.
+#      measured inside backboardd, SpringBoard, mediaserverd or a /darwin/bin diagnostic.
 #      An application is a different process with a different launch path, a different user
 #      (mobile) and UIKit above it, and nobody has ever tried one.
 #   2  DOES THE DRAWABLE WORK. -[CAMetalLayer nextDrawable] asks a device exactly one thing,
@@ -22,7 +22,7 @@
 # and src/triangle_app.m asks Metal FIRST and only builds its own when Metal has none:
 #
 #   discovery ON    MetalPluginName on the IOAcceleratorES service (boot-arg metal=1 and
-#                   /hakios/bin/metal_props on). MTLCreateSystemDefaultDevice() answers our
+#                   /darwin/bin/metal_props on). MTLCreateSystemDefaultDevice() answers our
 #                   plug-in device and the application adds NOTHING. THIS IS THE ROAD A GAME
 #                   TAKES, so it is the more interesting of the two and the one to prefer.
 #   discovery OFF   MTLCreateSystemDefaultDevice() answers nil and the application walks
@@ -70,13 +70,13 @@
 #                      its own inputs are newer or when SYSTEM=1 says so. Without it the boot
 #                      runs the old image, the application is not there, and only step 5 (the --layer line) says
 #                      anything.
-#                      GL=1 for /hakios/lib/libhakios-air.dylib -- no compiler library, no
+#                      GL=1 for /darwin/lib/libdarwin-air.dylib -- no compiler library, no
 #                      pipeline, and the driver says so by name. build.sh now hashes
 #                      ../components/metal/tools/mesa/air/ against $M/built-from-air and rebuilds it when they
 #                      differ, so the stale-library trap of logs/235006-run.log (docs/metal.md
 #                      10.47: driver rebuilt, library byte for byte the same) is closed; this
 #                      is a double-check and not the only guard:
-#                        nm -gU xnu-deps/build/mesa/out/libhakios-air.dylib | grep from_surface
+#                        nm -gU xnu-deps/build/mesa/out/libdarwin-air.dylib | grep from_surface
 #
 #                      QUIET=1 IS NOT OPTIONAL HERE, AND logs/055044-run.log IS WHY: that boot
 #                      had no QUIET, and the whole of this application's output is MISSING from
@@ -101,11 +101,11 @@
 #                      metal_profile=1 is what makes that possible: it claims Apple2, so
 #                      MPSDevice::GetMPSDevice's ladder finds a yes and SpringBoard no longer
 #                      aborts in the Siri orb (docs/metal.md 10.47). gpu=1 so the kernel has an
-#                      Adreno and kHakiosSurface can hand a surface's memory over as a GPU
+#                      Adreno and kDarwinSurface can hand a surface's memory over as a GPU
 #                      buffer; touchscreen=1 because the lock screen is swiped away below.
 #                      NO -v, so the kernel's own console does not write on the panel over the
 #                      picture.
-#                      WITH metal=1 IN THE LINE, KEEP /hakios/bin/metal_props on IN STEP 1a
+#                      WITH metal=1 IN THE LINE, KEEP /darwin/bin/metal_props on IN STEP 1a
 #                      BELOW: that is the discovery-on road, and it is the one worth measuring.
 #                      Without metal=1 the metal_props line answers 0xe00002c7, the properties
 #                      stay unset, and the application takes the other road and says so.
@@ -269,11 +269,11 @@
 #
 # 1. IS THE BUNDLE EVEN IN THE IMAGE. Cheapest possible line and it comes first, because a
 #    forgotten SYSTEM=1 makes everything below meaningless in a way that is otherwise hard to
-#    tell apart from a refused launch. It must list FIVE entries -- HakiosTriangle, Info.plist,
+#    tell apart from a refused launch. It must list FIVE entries -- DarwinTriangle, Info.plist,
 #    PkgInfo and the two icons -- all REAL FILES owned by root:wheel (vol_ls leaves out "." and
 #    ".."). A symbolic link here is a bundle LaunchServices will refuse ("Unable to register");
 #    nothing here at all means the system image is the old one, and then only the --layer step says anything.
-/hakios/bin/vol_ls ls /Applications/HakiosTriangle.app
+/darwin/bin/vol_ls ls /Applications/DarwinTriangle.app
 #
 # 1a. METAL'S OWN DISCOVERY, SWITCHED ON. Without this the registry has no MetalPluginName and
 #     CoreAnimation keeps OpenGL ES: the boot of 22 October 01:39 had camtl=1 and still logged
@@ -287,28 +287,28 @@
 #     metal_profile=1 claims Apple2, and the boot of 01:18 had SpringBoard alive with it. So
 #     THIS boot is the first that can have both a window server on Metal and an application on
 #     it, and if SpringBoard aborts again that pairing is what the log is about.
-/hakios/bin/metal_props on
+/darwin/bin/metal_props on
 #
 # 2. The lock screen out of the way, the way rc.jobs.unlock does it, and time for SpringBoard
 #    to have finished coming up. Forty seconds is what rc.jobs.launch waits for the same thing.
-/hakios/bin/rwtouch wait 40 swipe 0.5 0.985 0.5 0.3 250 wait 6
+/darwin/bin/rwtouch wait 40 swipe 0.5 0.985 0.5 0.3 250 wait 6
 #
 # 3. THE APPLICATION, launched the way a link launches one: SpringBoard is asked to open the
-#    bundle's own URL scheme (src/triangle_app.plist, CFBundleURLTypes -> hakiostriangle).
+#    bundle's own URL scheme (src/triangle_app.plist, CFBundleURLTypes -> darwintriangle).
 #    This needs no icon to be tapped and no icon position to be guessed, and SpringBoard knows
 #    the scheme because LaunchServices rebuilt its database by walking /Applications at boot.
 #
 #    IF THIS LINE SAYS "it REFUSES", the launch can still be done by hand and the run is not
 #    wasted: the icon is a blue square with an orange triangle in its lower left corner -- the
 #    same picture the application draws -- and tapping it gives exactly the same log lines.
-/hakios/bin/battery_test open hakiostriangle://
+/darwin/bin/battery_test open darwintriangle://
 #
 # 4. Who is running, from a program of Apple's that knows nothing about any of this. The list
-#    must have a HakiosTriangle in it; if it does not, SpringBoard took the URL and the
+#    must have a DarwinTriangle in it; if it does not, SpringBoard took the URL and the
 #    process died before exec, and the kernel's own lines above are where to look.
 #
 #    TAKE THE SCREENSHOT ANY TIME AFTER THIS LINE: ./xl screenshot logs/triangle.png
-/hakios/bin/rwtouch wait 20
+/darwin/bin/rwtouch wait 20
 /bin/ps -A
 #
 # 5. THE DRAWABLE AGAIN, IN A PROCESS WITH NO WINDOW, and the ORDER HERE IS THE ONE DECISION IN
@@ -344,12 +344,12 @@
 #    never been done here, and the CAImageQueue a drawable is registered in is the layer's. If
 #    this line dies, the last "triangle: step:" line names the call, and nothing the
 #    application already measured is lost, which is the other half of why it runs last.
-/hakios/bin/triangle_app --layer
+/darwin/bin/triangle_app --layer
 #
 # 6. And then nothing but time, so that the application keeps repainting and the screenshot can
 #    be taken again -- once while the application is alone on the GPU and once after step 5 has
 #    also used it, which is worth having as two photographs rather than one.
-/hakios/bin/rwtouch wait 180
+/darwin/bin/rwtouch wait 180
 /bin/ps -A
 #
 # ------------------------------------------------------------------------------------------
@@ -360,7 +360,7 @@
 # of the log is a RING, and it is not in chronological order once it has wrapped. If this
 # application's lines are missing ALTOGETHER -- not even "triangle: start:" -- check for a wrap
 # before concluding anything: if lines stamped later in the boot stand ABOVE lines stamped
-# earlier, or if the job echoes ("$ /hakios/bin/...") stop partway down, then the buffer
+# earlier, or if the job echoes ("$ /darwin/bin/...") stop partway down, then the buffer
 # wrapped and the absence means nothing. That is exactly what logs/055044-run.log is: built
 # without QUIET=1, 1321 of its console lines are launchd's accounting from the single second
 # 05:50:45, the echoes stop after the third job line, and not one line of this application
@@ -426,14 +426,14 @@
 #       here would mean the kernel stopped aligning and the import should then be REFUSED by
 #       name rather than succeed.
 #
-#   grep -a 'hakiosmetal: no drawable:' logs/NNNNNN-run.log
+#   grep -a 'darwinmetal: no drawable:' logs/NNNNNN-run.log
 #       the driver's own refusals, which are the second reference for every nil above: the
 #       plane, the surface id, the pixel format, the geometry disagreement, the Adreno pitch
 #       rule, or a compiler library without rwa_texture_from_surface. Each names its number.
 #       EMPTY is the answer.
 #
-#   grep -a 'hakiosdrawable:' logs/NNNNNN-run.log
-#       the bridge's own one-off lines, once a process: whether libhakios-air.dylib is loaded
+#   grep -a 'darwindrawable:' logs/NNNNNN-run.log
+#       the bridge's own one-off lines, once a process: whether libdarwin-air.dylib is loaded
 #       here and whether it has rwa_texture_from_surface, and whether this process had
 #       IOSurfaceGetID.
 #
@@ -446,14 +446,14 @@
 #       WHICH ROAD THE DEVICE CAME BY, which is the first thing to read in this log now that
 #       there are two. In order it must say:
 #
-#         "the registry switch is MetalPluginName HakiosMetal, MetalPluginClassName
-#          HakiosMetalDevice, so Metal's own discovery WILL run" -- read out of the registry
+#         "the registry switch is MetalPluginName DarwinMetal, MetalPluginClassName
+#          DarwinMetalDevice, so Metal's own discovery WILL run" -- read out of the registry
 #          before Metal is asked anything, and it must agree with what metal_props printed.
 #          "(none)" here with metal=1 in the command line means metal_props failed.
 #
 #       and then exactly ONE of these two, never both:
 #
-#         "Metal's own discovery gave HakiosMetalDevice, so this process adds NOTHING"
+#         "Metal's own discovery gave DarwinMetalDevice, so this process adds NOTHING"
 #              the discovery-on road, and the road a game takes. Nothing else of the device
 #              section follows it: no bundle, no step 4, no step 5, no MTLAddDevice.
 #         "MTLCreateSystemDefaultDevice() = nil, so Metal has no device of its own here and
@@ -465,7 +465,7 @@
 #       cannot be read off the log afterwards because the process would be dead -- see the next
 #       grep, which is the one that catches it.
 #
-#   grep -a 'userabort: triangle_app\|userabort: HakiosTriangle' logs/NNNNNN-run.log
+#   grep -a 'userabort: triangle_app\|userabort: DarwinTriangle' logs/NNNNNN-run.log
 #       must be EMPTY. If a frame of it unslides to MTLCreateSystemDefaultDevice + 140
 #       (0x181a34bc8), the process registered a second Metal device and Apple's own assertion
 #       killed it -- "MTLCreateSystemDefaultDevice doesn't know what to do with more than one
@@ -475,9 +475,9 @@
 #   grep -a 'triangle: step:' logs/NNNNNN-run.log | tail -3
 #       where it stopped, if it stopped.
 #
-#   grep -a 'HakiosGPU: request' logs/NNNNNN-run.log
+#   grep -a 'DarwinGPU: request' logs/NNNNNN-run.log
 #       empty. A line here is the kernel being asked something it does not know, and 0x7e
-#       (kHakiosSurface) is the request the whole drawable depends on.
+#       (kDarwinSurface) is the request the whole drawable depends on.
 #
 #   grep -a 'MiniIOSurface' logs/NNNNNN-run.log
 #       NOT expected to be empty, and that is the point of grepping it. "selector 40 not

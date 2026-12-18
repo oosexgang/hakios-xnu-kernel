@@ -4,7 +4,7 @@
     python3 -I tools/check-a6xx.py [MESA_GEN_DIR] [A6XX_HPP]
 
 MESA_GEN_DIR is the directory with a6xx.xml.h, adreno_pm4.xml.h and adreno_common.xml.h, as Mesa's build writes
-them (build/src/freedreno/registers/adreno/); when it is not given, the environment variable HAKIOS_MESA_GEN is.
+them (build/src/freedreno/registers/adreno/); when it is not given, the environment variable DARWIN_MESA_GEN is.
 A6XX_HPP defaults to the header of the project this script is in.
 
 What is checked, by name:
@@ -173,7 +173,7 @@ def read_hpp(path):
 
 
 def main(argv):
-    gen_dir = argv[1] if len(argv) > 1 else os.environ.get("HAKIOS_MESA_GEN")
+    gen_dir = argv[1] if len(argv) > 1 else os.environ.get("DARWIN_MESA_GEN")
     if not gen_dir:
         sys.exit(__doc__.strip())
     here = os.path.dirname(os.path.abspath(__file__))

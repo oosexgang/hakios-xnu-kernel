@@ -16,8 +16,8 @@
  *
  * Shared by board/cpufreq.c and board/thermal.c; compiled by the host tests as well.
  */
-#ifndef _HAKIOS_CPUFREQ_HW_H
-#define _HAKIOS_CPUFREQ_HW_H
+#ifndef _DARWIN_CPUFREQ_HW_H
+#define _DARWIN_CPUFREQ_HW_H
 
 #include <stdint.h>
 
@@ -39,22 +39,22 @@ struct cpufreq_hw_layout {
 };
 
 static const struct cpufreq_hw_layout cpufreq_hw_layouts[] = {
-	[HAKIOS_CPUFREQ_EPSS] = { "EPSS", 0x0, 0x100, 4, 0x320, 0x020, 0xff, 0x324 },
-	[HAKIOS_CPUFREQ_OSM] = { "OSM", 0x0, 0x110, 32, 0x920, 0x704, 0x3ff, 0x924 },
+	[DARWIN_CPUFREQ_EPSS] = { "EPSS", 0x0, 0x100, 4, 0x320, 0x020, 0xff, 0x324 },
+	[DARWIN_CPUFREQ_OSM] = { "OSM", 0x0, 0x110, 32, 0x920, 0x704, 0x3ff, 0x924 },
 };
 
 /* the layout of the board's block (EPSS's for a value the table does not know: that is what the SoC file's default is) */
 static inline const struct cpufreq_hw_layout *
-cpufreq_hw_layout(const struct hakios_board *board)
+cpufreq_hw_layout(const struct darwin_board *board)
 {
-	return &cpufreq_hw_layouts[board->cpufreq.block == HAKIOS_CPUFREQ_OSM ? HAKIOS_CPUFREQ_OSM : HAKIOS_CPUFREQ_EPSS];
+	return &cpufreq_hw_layouts[board->cpufreq.block == DARWIN_CPUFREQ_OSM ? DARWIN_CPUFREQ_OSM : DARWIN_CPUFREQ_EPSS];
 }
 
 /* where a group's block is: its own address where the SoC file gives each, else one step of the block's size from the first */
 static inline uint32_t
-cpufreq_hw_domain(const struct hakios_board *board, unsigned group)
+cpufreq_hw_domain(const struct darwin_board *board, unsigned group)
 {
-	if (group < HAKIOS_CPU_GROUPS && board->cpufreq.domains[group] != 0) {
+	if (group < DARWIN_CPU_GROUPS && board->cpufreq.domains[group] != 0) {
 		return board->cpufreq.domains[group];
 	}
 	return board->cpufreq.epss + group * board->cpufreq.epss_domain_size;
@@ -62,7 +62,7 @@ cpufreq_hw_domain(const struct hakios_board *board, unsigned group)
 
 /* how much of a group's block is mapped: its size, and never less than the layout reaches */
 static inline uint32_t
-cpufreq_hw_map_size(const struct hakios_board *board)
+cpufreq_hw_map_size(const struct darwin_board *board)
 {
 	uint32_t extent = cpufreq_hw_layout(board)->extent;
 
@@ -90,4 +90,4 @@ cpufreq_hw_khz(uint32_t entry)
 	return (entry >> 30) ? CPUFREQ_HW_XO_KHZ * (entry & 0xff) : CPUFREQ_HW_ALTERNATE_KHZ;
 }
 
-#endif /* _HAKIOS_CPUFREQ_HW_H */
+#endif /* _DARWIN_CPUFREQ_HW_H */

@@ -280,7 +280,7 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 		print("pac: the keys of this session's first run, again (a core keeps the first it was given)\n");
 	}
 	memcpy((void *)(uintptr_t)keys_pa, keys, sizeof(keys));
-	g_probe_keys_pa = keys_pa;      /* hakios: let the core-200 probe read the same block */
+	g_probe_keys_pa = keys_pa;      /* darwin: let the core-200 probe read the same block */
 	pac_program_keys(keys);
 	uint64_t sctlr_before, sctlr_after;
 	__asm__ volatile("mrs %0, SCTLR_EL1" : "=r"(sctlr_before));
@@ -386,7 +386,7 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 	}
 	print("pac: keys IA %x %x IB %x %x GA %x %x\n", keys[0], keys[1], keys[2], keys[3], keys[8], keys[9]);
 	/*
-	 * hakios: PAC round-trip self-test on THIS hardware, with the kernel's keys + the exact IA
+	 * darwin: PAC round-trip self-test on THIS hardware, with the kernel's keys + the exact IA
 	 * key and modifier the first failing kernel auth uses (static_if_init: blraa x8, #0x2abe).
 	 * On real FPAC silicon (Oryon) a failed autia faults; so if we print ROUNDTRIP-OK the loader's
 	 * IA sign matches what the kernel's blraa expects (a kernel-side failure is then a key-load /
@@ -406,7 +406,7 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 		    mod, v, s, stripped, a, a == v ? "ROUNDTRIP-OK" : "ROUNDTRIP-FAIL");
 	}
 	/*
-	 * hakios: isolate "key register as programmed" vs "key as the kernel re-loads it from
+	 * darwin: isolate "key register as programmed" vs "key as the kernel re-loads it from
 	 * pac_std_keys memory".  Read the 10 key words back out of the section (exactly what the
 	 * kernel's PAC_INIT_KEY_STATE does), compare to what we programmed, re-program from the
 	 * read-back copy, and re-check STARTUP[0]'s auth.  If this now faults/poisons, the keys the

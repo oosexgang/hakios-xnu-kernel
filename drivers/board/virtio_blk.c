@@ -104,7 +104,7 @@ struct blk_device {
 	lck_mtx_t            lock;
 };
 
-static LCK_GRP_DECLARE(blk_lck_grp, "hakios-virtio-blk");
+static LCK_GRP_DECLARE(blk_lck_grp, "darwin-virtio-blk");
 static struct blk_device blk_dev;
 static bool blk_ready;
 static struct blk_device *blk_driven;   /* the device set going: reset on the way back to the loader */
@@ -112,7 +112,7 @@ static int blk_bmajor = -1, blk_cmajor = -1;
 
 /* One of this driver's devices: every request is a trip through the hypervisor */
 bool
-hakios_virtio_blk_dev(dev_t dev)
+darwin_virtio_blk_dev(dev_t dev)
 {
 	return (blk_bmajor >= 0 && major(dev) == blk_bmajor) ||
 	       (blk_cmajor >= 0 && major(dev) == blk_cmajor);
@@ -491,7 +491,7 @@ blk_attach(struct blk_device *d, int slot)
 }
 
 void
-hakios_virtio_blk_init(void)
+darwin_virtio_blk_init(void)
 {
 	uint32_t enabled = 0;
 	vm_offset_t bus;
@@ -501,7 +501,7 @@ hakios_virtio_blk_init(void)
 	if (!PE_parse_boot_argn("virtio_blk", &enabled, sizeof(enabled)) || !enabled) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_VIRTIO)) {
+	if (!darwin_board_has(DARWIN_HAS_VIRTIO)) {
 		printf("virtio-blk: disabled: this board's board.dts lists no \"virtio\"\n");
 		return;
 	}
@@ -549,7 +549,7 @@ hakios_virtio_blk_init(void)
 }
 
 void
-hakios_virtio_blk_quiesce(void)
+darwin_virtio_blk_quiesce(void)
 {
 	if (blk_driven != NULL) {
 		reg_write(blk_driven, VIRTIO_STATUS, 0);        /* reset: no request finished into this kernel's memory later */

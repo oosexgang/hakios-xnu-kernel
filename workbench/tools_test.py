@@ -284,7 +284,7 @@ class Repository(unittest.TestCase):
         # the block from which the kernel may write into the port's partition is no number in either: both
         # take it from the board's file, and the kernel refuses a loader whose value is not its own
         self.assertEqual(ours['BLOCK_WRITE_FIRST'], '(PLAT->own.write_first)')
-        self.assertIn('hakios_board()->storage.write_first', theirs['UFS_WRITE_FIRST'])
+        self.assertIn('darwin_board()->storage.write_first', theirs['UFS_WRITE_FIRST'])
         ufs = (ROOT / 'drivers/board/ufs.c').read_text()
         self.assertIn('ufs_page->write_first != UFS_WRITE_FIRST', ufs)
         for path in loader + [ROOT / 'drivers/board/ufs.c']:

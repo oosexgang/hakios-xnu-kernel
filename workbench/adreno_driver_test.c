@@ -84,7 +84,7 @@ static bool frames_run;                 /* the display interface's frame counter
 static unsigned frame_reads;
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	if (address == INTF + 0xac) {           /* INTF_FRAME_COUNT */
 		frame_reads++;
@@ -96,7 +96,7 @@ hakios_test_rd(vm_offset_t address)
 }
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	if (write_count < WRITES) {
 		writes[write_count].address = address;
@@ -124,18 +124,18 @@ uint64_t kvtophys(vm_offset_t va) { return va; }
 void loader_return(void) {}
 void MiniIOMobileFramebufferShow(const uint8_t *pixels __unused, uint32_t width __unused, uint32_t height __unused,
     uint32_t row_bytes __unused) {}
-void HakiosGPUStart(void) {}
-void HakiosGPUStop(void) {}
+void DarwinGPUStart(void) {}
+void DarwinGPUStop(void) {}
 /* what the GPU's user clients hold, from BoardGPU.cpp (for the log at a fault): none here */
-int hakios_gpu_memory_report(char *out, size_t room) { if (room > 0) { out[0] = 0; } return 0; }
-void hakios_tl(const char *format __unused, ...) {}
+int darwin_gpu_memory_report(char *out, size_t room) { if (room > 0) { out[0] = 0; } return 0; }
+void darwin_tl(const char *format __unused, ...) {}
 
 /* the small image's files: none, unless a scenario puts one there */
 static const uint8_t *image_data;
 static uint64_t image_size;
 
 const uint8_t *
-hakios_image_file(const char *dir __unused, const char *name __unused, uint64_t *size, int *disk_out)
+darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size, int *disk_out)
 {
 	*disk_out = 1;
 	*size = image_size;
@@ -165,7 +165,7 @@ test_scm_call(uint64_t function __unused, uint64_t arguments __unused, uint64_t 
 	*answer = ~0ull;
 	return -1;
 }
-#define hakios_scm_call test_scm_call
+#define darwin_scm_call test_scm_call
 
 /*
  * Memory as the SMMU sees it: what this processor's cache held of a 4K page when it was last written
@@ -195,7 +195,7 @@ test_cache_flush(uintptr_t start, uintptr_t end)
 		memcpy(snapshots[i].bytes, (const void *)page, 4096);
 	}
 }
-#define hakios_cache_flush test_cache_flush
+#define darwin_cache_flush test_cache_flush
 
 static bool
 in_memory(const void *table)
@@ -211,7 +211,7 @@ in_memory(const void *table)
 #pragma GCC diagnostic ignored "-Wformat"
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #define get adreno_get
 #define set adreno_set
 #include "board/board.c"
@@ -257,7 +257,7 @@ quiesce_second_stream(void)
 	*reg(SMMU + SMMU_SMR(SECOND_MATCH)) = SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | 1;
 	*reg(SMMU + SMMU_S2CR(SECOND_MATCH)) = core_space.context;
 	*reg(SMMU + smmu_context(&core_space) + SMMU_CB_SCTLR) = SMMU_SCTLR_ON | core_space.control;
-	hakios_adreno_quiesce();
+	darwin_adreno_quiesce();
 
 	int smr = written(SMMU + SMMU_SMR(SECOND_MATCH), 0, 0), s2cr = written(SMMU + SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT, 0);
 	int sctlr = written(SMMU + smmu_context(&core_space) + SMMU_CB_SCTLR, 0, 0);
@@ -321,25 +321,25 @@ map_fails_between_levels(void)
 	CHECK(tables_not_in_memory(&space) == 0 && in_memory(space.tables[3].table), "and after that commit, in memory");
 }
 
-/* hakios_gpu_unmap() of addresses nothing was mapped at: no tables are made for them */
+/* darwin_gpu_unmap() of addresses nothing was mapped at: no tables are made for them */
 static void
 unmap_makes_no_tables(void)
 {
 	phone();
-	CHECK(hakios_gpu_map(0x01000000, 0x80000000, false), "a page is mapped");
+	CHECK(darwin_gpu_map(0x01000000, 0x80000000, false), "a page is mapped");
 	CHECK(core_space.table_count == 3, "with three tables (%u)", core_space.table_count);
-	hakios_gpu_unmap(0x40000000, 0x10000);
+	darwin_gpu_unmap(0x40000000, 0x10000);
 	CHECK(core_space.table_count == 3, "an unmap where nothing was mapped makes none (%u tables)", core_space.table_count);
 	CHECK(core_space.root[1] == 0, "nor an entry in the root for them: %#llx", (unsigned long long)core_space.root[1]);
-	hakios_gpu_unmap(0x01200000, 0x1000);
+	darwin_gpu_unmap(0x01200000, 0x1000);
 	CHECK(core_space.table_count == 3, "nor where the level above has a table and the level below none (%u)",
 	    core_space.table_count);
-	hakios_gpu_unmap(0x01000000, 0x1000);
+	darwin_gpu_unmap(0x01000000, 0x1000);
 	CHECK(core_space.table_count == 3 && core_space.tables[2].table[0] == 0, "the page mapped is unmapped (%#llx)",
 	    (unsigned long long)core_space.tables[2].table[0]);
 	allocations = 0;
 	fail_allocation = 0;
-	hakios_gpu_unmap(0x7f00000000ull, 0x4000);
+	darwin_gpu_unmap(0x7f00000000ull, 0x4000);
 	CHECK(allocations == 0, "and no memory was asked for (%u)", allocations);
 }
 
@@ -396,7 +396,7 @@ steps_from_4(const char *arguments)
 	boot_args = arguments;
 	*reg(GPUCC + GPUCC_CX_GDSCR) = GDSC_SW_COLLAPSE;
 	*reg(GCC + GCC_GPU_SNOC_DVM_GFX_CBCR) = CBCR_OFF;      /* (stays off, and step 5 must have it) */
-	hakios_adreno_init();
+	darwin_adreno_init();
 }
 
 /* a step fails after CX was switched on (here 5; the same for 6 to 13): CX goes off again, and the clocks step 5 voted for */

@@ -1,4 +1,4 @@
-# HakiOS kernel
+# Darwin kernel
 
 Apple's XNU kernel (`xnu-12377.121.6`, Darwin 26 and 27) made to boot on Qualcomm phones and in QEMU.
 On top of Apple's release there is a loader, drivers, and replacements for Apple's closed parts.
@@ -27,7 +27,7 @@ More: [booting Darwin](Documentation/darwin26-boot.md), [drivers](Documentation/
 Unified product workflow (`envsetup.sh` / `out/target/product/<codename>/`):
 
     source ./envsetup.sh
-    lunch hakios_redwood-userdebug
+    lunch darwin_redwood-userdebug
     mka bootimage        # OpenCore EFI + OpenDuet boot.img
     mka package          # out/target/product/redwood/ bundle (manifest, SHA256SUMS, zip)
 
@@ -63,7 +63,7 @@ separate `poco-x5-pro-device` and `poco-x5-pro-uefi` repositories; this kernel i
 
 | Directory | What |
 | --- | --- |
-| `boot/opencore/` | **HakiOS OpenCore** & **OpenDuet** UEFI boot kit (portable Snapdragon ADB dumper, `EFI/` builder, `boot.img` packager) |
+| `boot/opencore/` | **Darwin OpenCore** & **OpenDuet** UEFI boot kit (portable Snapdragon ADB dumper, `EFI/` builder, `boot.img` packager) |
 | `device/` | Declarative device and SoC product manifests (`device/common/`, `device/qcom/`, `device/xiaomi/redwood/`) |
 | `arch/arm64/` | The loader, the UEFI port, the boards (`boot/dts/`), the defconfigs (`configs/`) |
 | `drivers/` | The drivers (`board/`) and the IOKit replacements (`iokit/`) |
@@ -99,5 +99,5 @@ More: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
-Our work is MIT (`LICENSES/preferred/MIT`). What extends Apple's kernel and what came from HakiOS is APSL 2.0
+Our work is MIT (`LICENSES/preferred/MIT`). What extends Apple's kernel and what came from Darwin is APSL 2.0
 (`LICENSES/other/APSL-2.0`). The list: [NOTICE.md](NOTICE.md).

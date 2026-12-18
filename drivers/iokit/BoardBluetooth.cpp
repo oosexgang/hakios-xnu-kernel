@@ -9,7 +9,7 @@
  * and Settings' Bluetooth (BluetoothManager) attaches only once the service is there. The address is the one the
  * loader put into the device tree for MobileGestalt (/chosen mac-address-bluetooth0): the same in both places.
  *
- * As HakiOS's MediaTek port and the OnePlus Nord 2 port of iOS built on it found (frxncyyy/ios-denniz, piece 0722,
+ * As Darwin's MediaTek port and the OnePlus Nord 2 port of iOS built on it found (frxncyyy/ios-denniz, piece 0722,
  * Apple Public Source License 2.0).
  */
 #include <IOKit/IOLib.h>

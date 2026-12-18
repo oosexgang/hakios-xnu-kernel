@@ -1,5 +1,5 @@
 /*
- * HakiOS: the kernel's side of the Wi-Fi driver's object.
+ * Darwin: the kernel's side of the Wi-Fi driver's object.
  *
  * The driver of the phone's radio is Linux's ath11k, compiled unmodified outside this tree on a
  * layer that gives it the kernel interfaces it expects, and tied into one object that the
@@ -36,9 +36,9 @@
 #include "cache.h"
 #include "board.h"
 
-#define say hakios_wifi_say
+#define say darwin_wifi_say
 
-static LCK_GRP_DECLARE(lx_lock_group, "hakios-lx");
+static LCK_GRP_DECLARE(lx_lock_group, "darwin-lx");
 static LCK_MTX_DECLARE(lx_lock, &lx_lock_group);
 
 /* ---- memory ------------------------------------------------------------------------------------------ */
@@ -66,7 +66,7 @@ static unsigned long lx_early_pool_bytes;
 static void
 lx_reserve_radio_pool(void)
 {
-    const struct hakios_board *board = hakios_board();
+    const struct darwin_board *board = darwin_board();
 
     if (board == NULL || board->wifi.early_pool_mb == 0 || lx_early_pool != 0) return;
     lx_early_pool_bytes = (unsigned long)board->wifi.early_pool_mb << 20;
@@ -105,9 +105,9 @@ lx_os_radio_memory(unsigned long size, unsigned long long *address)
 	}
 	physical = kvtophys(cached);
 	bzero((void *)cached, size);
-	hakios_cache_flush(cached, cached + size);
+	darwin_cache_flush(cached, cached + size);
 	uncached = ml_io_map_unmappable(physical, size, VM_WIMG_WCOMB);
-	if (uncached == 0 || !hakios_wifi_radio_map(physical, size, address)) {
+	if (uncached == 0 || !darwin_wifi_radio_map(physical, size, address)) {
 		/* (given back as it was had: the memory in one piece, the early pool for the next try, the second view) */
 		say("lx: the radio cannot be shown %lu bytes of ours: given back\n", size);
 		if (uncached != 0) {
@@ -135,7 +135,7 @@ lx_os_map_registers(unsigned long long physical, unsigned long size)
 	uint64_t window = 0, window_size = 0;
 	vm_offset_t mapped;
 
-	if (!hakios_wifi_radio_window(&window, &window_size) || size == 0 || physical < window || physical - window > window_size ||
+	if (!darwin_wifi_radio_window(&window, &window_size) || size == 0 || physical < window || physical - window > window_size ||
 	    size > window_size - (physical - window)) {
 		say("lx: %#lx bytes at %#llx are not where the radio's registers can be: not mapped\n", size, physical);
 		return NULL;
@@ -155,7 +155,7 @@ lx_os_print(const char *text)
 void
 lx_os_tell(const char *text)
 {
-	hakios_wifi_tell("%s", text);
+	darwin_wifi_tell("%s", text);
 }
 
 void
@@ -258,13 +258,13 @@ lx_os_random(void *buffer, unsigned long size)
 unsigned
 lx_os_option(const char *name)
 {
-	return hakios_wifi_option(name);
+	return darwin_wifi_option(name);
 }
 
 unsigned
 lx_os_radio_model(void)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 
 	return board != NULL ? board->wifi.radio_model : 0;     /* the board's wifi { } radio_model */
 }
@@ -273,7 +273,7 @@ int
 lx_os_firmware(const char *name, const void **data, unsigned long *size)
 {
 	uint64_t length = 0;
-	const uint8_t *file = hakios_wifi_driver_file(name, &length);
+	const uint8_t *file = darwin_wifi_driver_file(name, &length);
 
 	if (file == NULL) {
 		return ENOENT;
@@ -286,19 +286,19 @@ lx_os_firmware(const char *name, const void **data, unsigned long *size)
 int
 lx_os_rproc_boot(void)
 {
-	return hakios_wifi_dsp_is_up() ? 0 : ENXIO;
+	return darwin_wifi_dsp_is_up() ? 0 : ENXIO;
 }
 
 int
 lx_os_radio_address(unsigned char *address)
 {
-	return hakios_wifi_radio_address(address);
+	return darwin_wifi_radio_address(address);
 }
 
 int
 lx_os_network(unsigned char *name, unsigned *name_length, unsigned char *passphrase, unsigned *passphrase_length)
 {
-	return hakios_wifi_network(name, name_length, passphrase, passphrase_length);
+	return darwin_wifi_network(name, name_length, passphrase, passphrase_length);
 }
 
 /* ---- frames: the radio as the link behind en0 (sys/board/net.h) ------------------------------------ */
@@ -312,7 +312,7 @@ lx_os_network(unsigned char *name, unsigned *name_length, unsigned char *passphr
 
 struct lx_frame {
 	uint16_t length;
-	uint8_t bytes[HAKIOS_NET_FRAME_MAX];
+	uint8_t bytes[DARWIN_NET_FRAME_MAX];
 };
 
 static bool lx_link_attached;
@@ -347,7 +347,7 @@ lx_link_transmit(mbuf_t packet, size_t length)
 	struct lx_frame *frame;
 
 	lck_mtx_lock(&lx_queue_lock);
-	if (length > HAKIOS_NET_FRAME_MAX || lx_queue_in - lx_queue_out == LX_QUEUE) {
+	if (length > DARWIN_NET_FRAME_MAX || lx_queue_in - lx_queue_out == LX_QUEUE) {
 		lx_queue_dropped++;
 		lck_mtx_unlock(&lx_queue_lock);
 		return false;
@@ -364,7 +364,7 @@ lx_link_transmit(mbuf_t packet, size_t length)
 	return true;
 }
 
-static struct hakios_net_link lx_link = {
+static struct darwin_net_link lx_link = {
 	.name = "the phone's radio (ath11k)",
 	.wireless = true,
 	.transmit = lx_link_transmit,
@@ -395,7 +395,7 @@ lx_os_net_attach(const unsigned char *address)
 		lx_queue_made = true;
 	}
 	memcpy(lx_link.address, address, sizeof(lx_link.address));
-	lx_link_attached = hakios_net_attach(&lx_link);
+	lx_link_attached = darwin_net_attach(&lx_link);
 	say("lx: %s\n", lx_link_attached ? "the radio is the link behind en0" : "EN0 HAS A LINK ALREADY: the radio's frames go "
 	    "nowhere");
 }
@@ -406,11 +406,11 @@ lx_os_net_attach(const unsigned char *address)
  * turns up twelve seconds later is one it has already failed to open.
  */
 void
-hakios_lx_net_early(void)
+darwin_lx_net_early(void)
 {
 	uint8_t address[6];
 
-	if (hakios_wifi_radio_address(address)) {
+	if (darwin_wifi_radio_address(address)) {
         lx_reserve_radio_pool();
 		lx_os_net_attach(address);
 	}
@@ -420,15 +420,15 @@ void
 lx_os_net_link(int up)
 {
 	if (lx_link_attached) {
-		hakios_net_link_state(up != 0);
+		darwin_net_link_state(up != 0);
 	}
 }
 
 void
 lx_os_net_input(const unsigned char *frame, unsigned long length)
 {
-	if (lx_link_attached && length <= HAKIOS_NET_FRAME_MAX) {
-		hakios_net_input(frame, length);
+	if (lx_link_attached && length <= DARWIN_NET_FRAME_MAX) {
+		darwin_net_input(frame, length);
 	}
 }
 
@@ -501,7 +501,7 @@ lx_os_irq_msi(unsigned long long *address, unsigned *data)
 {
 	uint32_t first = 0;
 
-	if (!hakios_wifi_radio_msi(address, data, &first)) {
+	if (!darwin_wifi_radio_msi(address, data, &first)) {
 		return 0;
 	}
 	lx_irq_first = first;
@@ -517,7 +517,7 @@ lx_os_irq_attach(unsigned vector, void (*function)(void *), void *argument)
 		return EINVAL;
 	}
 	if (lx_irq_thread == THREAD_NULL) {
-		hakios_wifi_tell("lx: wifi_irq: THE GIC'S DISTRIBUTOR IS WRITTEN for the radio's interrupts: each vector's SPI (%u + v) edge-"
+		darwin_wifi_tell("lx: wifi_irq: THE GIC'S DISTRIBUTOR IS WRITTEN for the radio's interrupts: each vector's SPI (%u + v) edge-"
 		    "triggered, group 1, routed to this processor, then enabled\n", lx_irq_first);
 		if (kernel_thread_start(lx_irq_runs, NULL, &lx_irq_thread) != KERN_SUCCESS) {
 			lx_irq_thread = THREAD_NULL;
@@ -607,15 +607,15 @@ lx_os_irq_count(unsigned vector)
 /* ---- the station (sys/board/sta.h) --------------------------------------------------------------------- */
 
 void
-lx_os_station(const struct hakios_sta_ops *ops)
+lx_os_station(const struct darwin_sta_ops *ops)
 {
-	hakios_sta_attach(ops);
+	darwin_sta_attach(ops);
 }
 
 void
 lx_os_station_lost(int error)
 {
-	hakios_sta_lost(error);
+	darwin_sta_lost(error);
 }
 
 /* ---- the driver ---------------------------------------------------------------------------------------- */
@@ -647,19 +647,19 @@ lx_transmit(__unused const unsigned char *frame, __unused unsigned long length)
 }
 
 int
-hakios_lx_start(void)
+darwin_lx_start(void)
 {
 	return lx_start();
 }
 
 void
-hakios_lx_stop(void)
+darwin_lx_stop(void)
 {
 	lx_stop();
 }
 
 int
-hakios_lx_prepare(void)
+darwin_lx_prepare(void)
 {
 	return lx_prepare();
 }

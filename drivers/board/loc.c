@@ -79,9 +79,9 @@ le64(const uint8_t *p)
  * state keeps is left out of it.
  */
 static void
-loc_xtra_servers(struct hakios_loc_xtra *x, const uint8_t *value, uint16_t size)
+loc_xtra_servers(struct darwin_loc_xtra *x, const uint8_t *value, uint16_t size)
 {
-	char server[HAKIOS_LOC_XTRA_SERVERS][HAKIOS_LOC_XTRA_URL];
+	char server[DARWIN_LOC_XTRA_SERVERS][DARWIN_LOC_XTRA_URL];
 	unsigned count, at = 1, kept = 0;
 
 	if (size < 1) return;
@@ -92,7 +92,7 @@ loc_xtra_servers(struct hakios_loc_xtra *x, const uint8_t *value, uint16_t size)
 		if (at >= size) return;
 		length = value[at];
 		if (at + 1 + length > size) return;
-		if (length != 0 && length < HAKIOS_LOC_XTRA_URL && kept < HAKIOS_LOC_XTRA_SERVERS) {
+		if (length != 0 && length < DARWIN_LOC_XTRA_URL && kept < DARWIN_LOC_XTRA_SERVERS) {
 			memcpy(server[kept], value + at + 1, length);
 			server[kept][length] = 0;
 			kept++;
@@ -101,16 +101,16 @@ loc_xtra_servers(struct hakios_loc_xtra *x, const uint8_t *value, uint16_t size)
 	}
 	if (kept != 0) {
 		memcpy(x->server, server, sizeof(server[0]) * kept);
-		for (unsigned i = kept; i < HAKIOS_LOC_XTRA_SERVERS; i++) x->server[i][0] = 0;
+		for (unsigned i = kept; i < DARWIN_LOC_XTRA_SERVERS; i++) x->server[i][0] = 0;
 		x->servers = kept;
 	}
 }
 
 int
-hakios_loc_apply(struct hakios_loc_state *state, const void *frame, size_t length)
+darwin_loc_apply(struct darwin_loc_state *state, const void *frame, size_t length)
 {
 	const uint8_t *data = frame;
-	struct hakios_loc_state next;
+	struct darwin_loc_state next;
 	uint16_t message, payload_size;
 	bool report, have_lat = false, have_lon = false, have_hacc = false, changed = false;
 
@@ -123,7 +123,7 @@ hakios_loc_apply(struct hakios_loc_state *state, const void *frame, size_t lengt
 	report = data[0] == 4 && message == LOC_POSITION_REPORT;
 	if (report) {
 		/* a report stands alone: nothing of the last one is carried over */
-		next.fix = (struct hakios_gnss_fix){ .version = 2 };
+		next.fix = (struct darwin_gnss_fix){ .version = 2 };
 		next.reports++;
 		next.technology = 0;
 		changed = true;
@@ -157,7 +157,7 @@ hakios_loc_apply(struct hakios_loc_state *state, const void *frame, size_t lengt
 			changed = next.engine != state->engine;
 		} else if (data[0] == 4 && (message == LOC_INJECT_XTRA || message == LOC_INJECT_ORBITS || message == LOC_GET_XTRA_SOURCE ||
 		    message == LOC_GET_XTRA_VALIDITY || message == LOC_EVENT_XTRA_WANTED)) {
-			struct hakios_loc_xtra *x = &next.xtra;
+			struct darwin_loc_xtra *x = &next.xtra;
 
 			if (message == LOC_EVENT_XTRA_WANTED && type == 1 && size == 8) {
 				/* the receiver's own request: Allowed Sizes first, then (0x10) the servers */
@@ -190,7 +190,7 @@ hakios_loc_apply(struct hakios_loc_state *state, const void *frame, size_t lengt
 			changed = true;
 		} else if (data[0] == 4 && message == LOC_SV_INFO && type == 0x10 && size >= 1 &&
 		    size == 1 + (size_t)value[0] * LOC_SV_INFO_SIZE) {
-			struct hakios_loc_sky sky = { .listed = value[0] };
+			struct darwin_loc_sky sky = { .listed = value[0] };
 			for (unsigned i = 0; i < value[0]; i++) {
 				const uint8_t *sv = value + 1 + i * LOC_SV_INFO_SIZE;
 				uint32_t valid = le32(sv), system = le32(sv + 4), snr = le32(sv + 24);
@@ -210,7 +210,7 @@ hakios_loc_apply(struct hakios_loc_state *state, const void *frame, size_t lengt
 			/* a list laid out otherwise than this file knows: said, not read */
 			next.sky_reports++;
 			next.sky_tlv_size = size;
-			next.sky = (struct hakios_loc_sky){0};
+			next.sky = (struct darwin_loc_sky){0};
 			changed = true;
 		} else if (report) {
 			switch (type) {
@@ -218,12 +218,12 @@ hakios_loc_apply(struct hakios_loc_state *state, const void *frame, size_t lengt
 			case 0x10: if (size == 8) { next.fix.lat = le64(value); have_lat = true; } break;
 			case 0x11: if (size == 8) { next.fix.lon = le64(value); have_lon = true; } break;
 			case 0x12: if (size == 4) { next.fix.hacc = le32(value); have_hacc = true; } break;
-			case 0x18: if (size == 4) { next.fix.speed = le32(value); next.fix.has |= HAKIOS_GNSS_HAS_SPEED; } break;
-			case 0x1a: if (size == 4) { next.fix.alt = le32(value); next.fix.has |= HAKIOS_GNSS_HAS_ALT; } break;
-			case 0x1c: if (size == 4) { next.fix.vacc = le32(value); next.fix.has |= HAKIOS_GNSS_HAS_VACC; } break;
-			case 0x20: if (size == 4) { next.fix.course = le32(value); next.fix.has |= HAKIOS_GNSS_HAS_COURSE; } break;
+			case 0x18: if (size == 4) { next.fix.speed = le32(value); next.fix.has |= DARWIN_GNSS_HAS_SPEED; } break;
+			case 0x1a: if (size == 4) { next.fix.alt = le32(value); next.fix.has |= DARWIN_GNSS_HAS_ALT; } break;
+			case 0x1c: if (size == 4) { next.fix.vacc = le32(value); next.fix.has |= DARWIN_GNSS_HAS_VACC; } break;
+			case 0x20: if (size == 4) { next.fix.course = le32(value); next.fix.has |= DARWIN_GNSS_HAS_COURSE; } break;
 			case 0x23: if (size == 4) next.technology = le32(value); break;
-			case 0x25: if (size == 8) { next.fix.utc_ms = (int64_t)le64(value); next.fix.has |= HAKIOS_GNSS_HAS_UTC; } break;
+			case 0x25: if (size == 8) { next.fix.utc_ms = (int64_t)le64(value); next.fix.has |= DARWIN_GNSS_HAS_UTC; } break;
 			case 0x2c: if (size >= 1) next.fix.satellites = value[0]; break;
 			default: break;
 			}
@@ -257,11 +257,11 @@ hakios_loc_apply(struct hakios_loc_state *state, const void *frame, size_t lengt
 static void
 loc_receive(void *context, uint32_t node, uint32_t port, const void *data, size_t length)
 {
-	struct hakios_loc_client *client = context;
+	struct darwin_loc_client *client = context;
 
 	if (!client->connected || node != client->peer_node || port != client->peer_port) return;
 	client->answers++;
-	if (hakios_loc_apply(&client->state, data, length) == 1 && client->changed != NULL)
+	if (darwin_loc_apply(&client->state, data, length) == 1 && client->changed != NULL)
 		client->changed(client->context, &client->state);
 }
 
@@ -269,7 +269,7 @@ static void
 loc_server(void *context, bool arrived, uint32_t service, uint32_t version, uint32_t instance,
     uint32_t node, uint32_t port)
 {
-	struct hakios_loc_client *client = context;
+	struct darwin_loc_client *client = context;
 
 	(void)version;
 	(void)instance;
@@ -289,7 +289,7 @@ loc_server(void *context, bool arrived, uint32_t service, uint32_t version, uint
 
 /* One request: header (type 0, transaction, message, length) and the TLVs already laid out. */
 static int
-loc_send(struct hakios_loc_client *client, uint16_t message, const uint8_t *tlvs, size_t size)
+loc_send(struct darwin_loc_client *client, uint16_t message, const uint8_t *tlvs, size_t size)
 {
 	uint8_t frame[7 + 32 + LOC_XTRA_PART_MAX];   /* (an XTRA part with its TLVs is the largest request) */
 
@@ -318,14 +318,14 @@ put_tlv(uint8_t *at, uint8_t type, uint64_t value, unsigned size)
 }
 
 int
-hakios_loc_client_open(struct hakios_loc_client *client, const struct hakios_qrtr_ops *transport,
-    void (*changed)(void *, const struct hakios_loc_state *), void *context)
+darwin_loc_client_open(struct darwin_loc_client *client, const struct darwin_qrtr_ops *transport,
+    void (*changed)(void *, const struct darwin_loc_state *), void *context)
 {
 	int error;
 
 	if (client == NULL || transport == NULL || transport->open == NULL || transport->lookup == NULL ||
 	    transport->send == NULL || transport->close == NULL) return -1;
-	*client = (struct hakios_loc_client){0};
+	*client = (struct darwin_loc_client){0};
 	client->state.mode_status = client->state.position_status = client->state.time_status = -1;
 	client->state.xtra.version = 1;
 	client->state.xtra.validity_status = client->state.xtra.part_status = -1;
@@ -336,14 +336,14 @@ hakios_loc_client_open(struct hakios_loc_client *client, const struct hakios_qrt
 	if (client->port == NULL) return -1;
 	error = transport->lookup(client->port, QMI_LOC, 0, 0);
 	if (error != 0) {
-		hakios_loc_client_close(client);
+		darwin_loc_client_close(client);
 		return error;
 	}
 	return 0;
 }
 
 int
-hakios_loc_client_start(struct hakios_loc_client *client)
+darwin_loc_client_start(struct darwin_loc_client *client)
 {
 	uint8_t tlvs[48];
 	size_t n = 0;
@@ -377,14 +377,14 @@ hakios_loc_client_start(struct hakios_loc_client *client)
 }
 
 int
-hakios_loc_client_hint(struct hakios_loc_client *client, const struct hakios_gnss_hint *hint)
+darwin_loc_client_hint(struct darwin_loc_client *client, const struct darwin_gnss_hint *hint)
 {
 	uint8_t tlvs[64];
 	size_t n = 0;
 	int error;
 
 	if (client == NULL || client->port == NULL || !client->connected || hint == NULL || hint->version != 1) return -1;
-	if (hint->kind == HAKIOS_GNSS_HINT_TIME) {
+	if (hint->kind == DARWIN_GNSS_HINT_TIME) {
 		/* Inject UTC Time: timeUtc (ms since 1970), timeUnc (ms) */
 		n += put_tlv(tlvs + n, 0x01, (uint64_t)hint->utc_ms, 8);
 		n += put_tlv(tlvs + n, 0x02, hint->unc_ms, 4);
@@ -392,7 +392,7 @@ hakios_loc_client_hint(struct hakios_loc_client *client, const struct hakios_gns
 		if (error == 0) client->state.times_given++;
 		return error;
 	}
-	if (hint->kind != HAKIOS_GNSS_HINT_POSITION) return -1;
+	if (hint->kind != DARWIN_GNSS_HINT_POSITION) return -1;
 	/*
 	 * Inject Position as Android sends it: latitude 0x10, longitude 0x11, circular horizontal uncertainty
 	 * 0x12, its confidence 0x13 (68%), the time it was so 0x1b, the source 0x1d.
@@ -409,7 +409,7 @@ hakios_loc_client_hint(struct hakios_loc_client *client, const struct hakios_gns
 }
 
 int
-hakios_loc_client_stop(struct hakios_loc_client *client)
+darwin_loc_client_stop(struct darwin_loc_client *client)
 {
 	uint8_t tlvs[8];
 	size_t n;
@@ -424,7 +424,7 @@ hakios_loc_client_stop(struct hakios_loc_client *client)
 }
 
 int
-hakios_loc_client_xtra_query(struct hakios_loc_client *client)
+darwin_loc_client_xtra_query(struct darwin_loc_client *client)
 {
 	int error;
 
@@ -440,7 +440,7 @@ hakios_loc_client_xtra_query(struct hakios_loc_client *client)
  * refuses. The receiver answers each part with an indication; the next part goes after it.
  */
 int
-hakios_loc_client_xtra_part(struct hakios_loc_client *client, uint32_t total, uint16_t parts, uint16_t part,
+darwin_loc_client_xtra_part(struct darwin_loc_client *client, uint32_t total, uint16_t parts, uint16_t part,
     const uint8_t *data, uint16_t size)
 {
 	uint8_t tlvs[32 + LOC_XTRA_PART_MAX];
@@ -463,7 +463,7 @@ hakios_loc_client_xtra_part(struct hakios_loc_client *client, uint32_t total, ui
 }
 
 void
-hakios_loc_client_close(struct hakios_loc_client *client)
+darwin_loc_client_close(struct darwin_loc_client *client)
 {
 	if (client != NULL && client->port != NULL) {
 		client->transport->close(client->port);

@@ -3,7 +3,7 @@
 # killed and opened again from the computer over SSH, and the screen is taken by `xl screenshot`
 # while the run lasts -- for the questions that have to be asked of a store that is running, and
 # that a fixed list of jobs cannot ask: what the white screen turns into, how long it lasts, and
-# what changes when a switch in /var/hakios-store.conf is written between two launches.
+# what changes when a switch in /var/darwin-store.conf is written between two launches.
 #
 # var_store=1 is required, not optional: the remembered Wi-Fi network and its passphrase live in
 # /var, so with var_store=0 the radio comes up (en0 exists) and never joins -- configd then says

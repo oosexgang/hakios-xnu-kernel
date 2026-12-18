@@ -4,8 +4,8 @@
  * attributes) and those of a context bank, at its own page. What a driver writes into them, and which
  * stream and context are its, is the driver's.
  */
-#ifndef _HAKIOS_SMMU_H
-#define _HAKIOS_SMMU_H
+#ifndef _DARWIN_SMMU_H
+#define _DARWIN_SMMU_H
 
 /* the global registers, in the first page */
 #define SMMU_SCR0               0x000           /* bit 0: the whole SMMU off; bit 10: a stream nobody matches
@@ -44,4 +44,4 @@
 #define SMMU_MAIR0              0xf404ff44      /* Linux's: 0 uncached, 1 cached, 2 device */
 #define SMMU_FSR_ALL            0xc00001fe      /* every kind of fault, and "several" */
 
-#endif /* _HAKIOS_SMMU_H */
+#endif /* _DARWIN_SMMU_H */

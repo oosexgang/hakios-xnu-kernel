@@ -20,7 +20,7 @@
 #
 #   workbench/qemu_boot_test.sh KERNEL
 #
-# KERNEL is what kernel/build.sh made (../xnu-12377-hakios/BUILD/obj/mach.development.bcm2837); left out
+# KERNEL is what kernel/build.sh made (../xnu-12377-darwin/BUILD/obj/mach.development.bcm2837); left out
 # (exit 0, saying so) where there is none, or no QEMU, or no ld64.lld to build the root's program with.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

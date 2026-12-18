@@ -4,7 +4,7 @@
 # LOADER_BUILD_CONFIG names another file of the repository's top; each value can be given in the environment
 # instead, and what is given there is kept.
 # shellcheck source=build.config.common
-. "$HAKIOS/build.config.common"
+. "$DARWIN_TREE/build.config.common"
 
 # the compiler and the target: a UEFI application is a PE image, as clang makes for Windows on arm64
 export LOADER_CC=${LOADER_CC:-clang}

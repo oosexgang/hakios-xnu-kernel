@@ -81,7 +81,7 @@ extern unsigned long gVirtBase, gPhysBase;
 uint32_t psci_smp_hvc;
 
 /*
- * hakios: where the loader wants the other cores started (/chosen/hakios,secondary-entry), 0 if
+ * darwin: where the loader wants the other cores started (/chosen/darwin,secondary-entry), 0 if
  * nowhere in particular. Its code puts the pointer-authentication keys in place first -- under
  * Qualcomm's hypervisor the kernel's own writes to those registers do not take -- and goes on to the
  * address given as the CPU_ON context, the kernel's reset vector.
@@ -166,12 +166,12 @@ psci_smp_init(void)
 		extern void loader_log_line(const char *line);
 		char line[120];
 		int found = SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
-		    SecureDTGetProperty(chosen, "hakios,secondary-entry", &prop, &size) == kSuccess;
+		    SecureDTGetProperty(chosen, "darwin,secondary-entry", &prop, &size) == kSuccess;
 
 		if (found && size == sizeof(uint64_t)) {
 			memcpy(&psci_smp_loader_entry, prop, sizeof(psci_smp_loader_entry));
 		}
-		snprintf(line, sizeof(line), "hakios: psci_smp_init: secondary-entry %s, size %u, 0x%llx\n",
+		snprintf(line, sizeof(line), "darwin: psci_smp_init: secondary-entry %s, size %u, 0x%llx\n",
 		    found ? "found" : "not found", found ? size : 0, psci_smp_loader_entry);
 		loader_log_line(line);
 	}
@@ -262,7 +262,7 @@ psci_smp_start_cpu(int cpu)
 	{
 		extern void loader_log_line(const char *line);
 		char line[120];
-		snprintf(line, sizeof(line), "hakios: psci CPU_ON cpu %d (MPIDR 0x%x) at 0x%llx, kernel entry 0x%llx\n", cpu,
+		snprintf(line, sizeof(line), "darwin: psci CPU_ON cpu %d (MPIDR 0x%x) at 0x%llx, kernel entry 0x%llx\n", cpu,
 		    phys_id, psci_smp_loader_entry ? psci_smp_loader_entry : entry, entry);
 		loader_log_line(line);
 	}
@@ -495,7 +495,7 @@ psci_smp_cpu_sleep(void)
 {
 	char line[60];
 
-	snprintf(line, sizeof(line), "hakios: sleep: cpu %d switches off\n", cpu_number());
+	snprintf(line, sizeof(line), "darwin: sleep: cpu %d switches off\n", cpu_number());
 	loader_log_line(line);
 	getCpuDatap()->cpu_sleep_token = ARM_CPU_ON_SLEEP_PATH;
 	__builtin_arm_dsb(DSB_SY);
@@ -526,9 +526,9 @@ psci_smp_cpu_sleep(void)
 
 uint64_t psci_sleep_wake_at;            /* mach_absolute_time() of a wake asked for, 0: none */
 
-extern bool hakios_buttons_power_down(void);
-extern volatile bool hakios_buttons_woke;
-extern bool hakios_sleep_alive(bool feed);
+extern bool darwin_buttons_power_down(void);
+extern volatile bool darwin_buttons_woke;
+extern bool darwin_sleep_alive(bool feed);
 extern void gic_v3_irq_sleep_enter(void);
 extern void gic_v3_irq_sleep_exit(void);
 extern uint64_t wake_abstime;
@@ -562,7 +562,7 @@ psci_smp_sleep_boot_cpu(void)
 	const char *reason = NULL;
 	char line[256];
 
-	loader_log_line("hakios: sleep: the boot processor is the last one\n");
+	loader_log_line("darwin: sleep: the boot processor is the last one\n");
 	/* the others have said they go (quiesceCPU); the firmware says when they have gone, if it can tell at all */
 	for (int cpu = 0; cpu <= ml_get_max_cpu_number(); cpu++) {
 		cpu_data_t *other = cpu_datap(cpu);
@@ -593,11 +593,11 @@ psci_smp_sleep_boot_cpu(void)
 	if (PE_parse_boot_argn("sleep_wake_after", &after, sizeof(after)) && after != 0) {
 		test_at = now + (uint64_t)after * frequency;
 	}
-	snprintf(line, sizeof(line), "hakios: sleep: the system sleeps (%u processor%s still on); it wakes for the power button%s%s\n",
+	snprintf(line, sizeof(line), "darwin: sleep: the system sleeps (%u processor%s still on); it wakes for the power button%s%s\n",
 	    others_on, others_on == 1 ? "" : "s", wake_at != 0 ? ", the wake asked for" : "", test_at != 0 ? ", sleep_wake_after" : "");
 	loader_log_line(line);
 	if (wake_at != 0) {
-		snprintf(line, sizeof(line), "hakios: sleep: the wake asked for is in %llu s\n", (wake_at - now) / frequency);
+		snprintf(line, sizeof(line), "darwin: sleep: the wake asked for is in %llu s\n", (wake_at - now) / frequency);
 		loader_log_line(line);
 	}
 
@@ -643,10 +643,10 @@ psci_smp_sleep_boot_cpu(void)
 		if (feed) {
 			last_alive = now;
 		}
-		if (hakios_sleep_alive(feed)) {
+		if (darwin_sleep_alive(feed)) {
 			reason = "the host asks for the run to end";
-		} else if (hakios_buttons_power_down()) {
-			hakios_buttons_woke = true;
+		} else if (darwin_buttons_power_down()) {
+			darwin_buttons_woke = true;
 			reason = "the power button";
 		} else if (wake_at != 0 && now >= wake_at) {
 			reason = "the wake asked for";
@@ -660,7 +660,7 @@ psci_smp_sleep_boot_cpu(void)
 	 * should not have -- the first one's highest pending interrupt (ICC_HPPIR1_EL1, 1023: none) and ISR_EL1 (I 0x80,
 	 * F 0x40) say what.
 	 */
-	snprintf(line, sizeof(line), "hakios: sleep: awake after %llu.%01llu s and %u looks: %s; %u WFIs ended early "
+	snprintf(line, sizeof(line), "darwin: sleep: awake after %llu.%01llu s and %u looks: %s; %u WFIs ended early "
 	    "(the first with interrupt %llu pending, ISR 0x%llx); %u other interrupts taken (the last %llu)\n",
 	    (now - began) / frequency, (now - began) * 10 / frequency % 10, looks, reason, early, pending & 0xffffff, isr,
 	    others, other);
@@ -683,7 +683,7 @@ psci_smp_sleep_boot_cpu(void)
 #include <kern/sched_prim.h>
 
 unsigned
-hakios_slow_cores(void)
+darwin_slow_cores(void)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
 	unsigned count = 0;
@@ -695,7 +695,7 @@ hakios_slow_cores(void)
 }
 
 int
-hakios_bind_slow_core(unsigned n)
+darwin_bind_slow_core(unsigned n)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
 	unsigned seen = 0;

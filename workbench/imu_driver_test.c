@@ -195,7 +195,7 @@ chip_read(uint8_t reg)
 }
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	if (bmi_back_at != 0 && device.starts >= bmi_back_at) {
 		bmi_back_at = 0;                /* the BMI160's reset is over: it answers again */
@@ -215,7 +215,7 @@ static bool (*volatile stop_after)(vm_offset_t address, uint32_t before);
 static volatile bool stopped;
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	uint32_t offset = (uint32_t)(address - model.base), pin = offset / 0x1000;
 	uint32_t before = address >= model.base && pin < PINS ? (offset % 0x1000 == 0 ? model.cfg[pin] : model.io[pin]) : 0;
@@ -235,12 +235,12 @@ hakios_test_wr(vm_offset_t address, uint32_t value)
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 
-void hakios_imu_init(void);
-void hakios_imu_quiesce(void);
+void darwin_imu_init(void);
+void darwin_imu_quiesce(void);
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/imu.c"
 
@@ -288,11 +288,11 @@ phone(const char *name, uint8_t identity)
 {
 	board = name;
 	fake_delay_divisor = 5;
-	tlmm_model_at(hakios_board() != NULL ? hakios_board()->pins.tlmm : 0);
-	if (hakios_board() != NULL && hakios_board()->imu.sda != hakios_board()->imu.scl) {
-		sda_pin = hakios_board()->imu.sda;
-		scl_pin = hakios_board()->imu.scl;
-		int_pin = hakios_board()->imu.interrupt;
+	tlmm_model_at(darwin_board() != NULL ? darwin_board()->pins.tlmm : 0);
+	if (darwin_board() != NULL && darwin_board()->imu.sda != darwin_board()->imu.scl) {
+		sda_pin = darwin_board()->imu.sda;
+		scl_pin = darwin_board()->imu.scl;
+		int_pin = darwin_board()->imu.interrupt;
 	}
 	model.after_write = changed;
 	model.cfg[I2C_DEVICE_SDA] = model.cfg[I2C_DEVICE_SCL] = AS_FOUND;
@@ -344,7 +344,7 @@ following(void)
 	phone("phone-video", 0x6c);
 	chip_reads(-8192, 0, 0);
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("the orientation is followed from here on") && get("samples") >= 2, 10000);
 	CHECK(logged("the orientation is followed from here on"), "followed: %s", log_text);
 }
@@ -357,10 +357,10 @@ off_by_default(void)
 {
 	phone("phone-video", 0x6c);
 	boot_args = "";
-	hakios_imu_init();
+	darwin_imu_init();
 	usleep(50000);
 	CHECK(model.writes == 0 && model.reads == 0 && !logged("imu:"), "nothing touched, nothing said: %s", log_text);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(model.writes == 0, "and nothing at the run's end");
 }
 
@@ -370,7 +370,7 @@ look_only(void)
 {
 	phone("phone-video", 0x6c);
 	boot_args = "sensors=1";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(logged("imu: level 1: a look, reading only"), "the level is said: %s", log_text);
 	CHECK(logged("imu: the chip at 0x6a answers WHO_AM_I 0x6c, an LSM6DSO (0x6c)"), "the identity, against the LSM6DSO's: %s", log_text);
@@ -380,7 +380,7 @@ look_only(void)
 	CHECK(output_reads == 0 && !logged("followed"), "no samples at a look");
 	CHECK(!logged("NOTHING MORE"), "nothing was wrong");
 	pins_as_found();
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.writes == 0, "nor at the run's end: %u", device.writes);
 	pins_as_found();
 }
@@ -391,7 +391,7 @@ look_at_another_chip(void)
 {
 	phone("phone-video", 0x6a);
 	boot_args = "sensors=1";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(logged("answers WHO_AM_I 0x6a: NOT THE LSM6DSO'S 0x6c"), "said: %s", log_text);
 	CHECK(device.writes == 0, "nothing written");
@@ -404,11 +404,11 @@ another_chip_refused(void)
 {
 	phone("phone-video", 0x69);             /* (an LSM6DS3's) */
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(logged("answers WHO_AM_I 0x69: NOT THE LSM6DSO'S 0x6c") && logged("another chip: NOTHING MORE IS DONE"), "said: %s", log_text);
 	CHECK(device.writes == 0 && resets == 0 && output_reads == 0, "not reset, not configured, not read: %u bytes written", device.writes);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.writes == 0, "nor written at the run's end");
 	pins_as_found();
 }
@@ -420,7 +420,7 @@ nobody_there(void)
 	phone("phone-video", 0x6c);
 	device.absent = true;
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(logged("imu: nobody answers at 0x6a on the bus of gpio116/117") &&
 	    logged("a byte was not acknowledged: NOTHING MORE IS DONE"), "said: %s", log_text);
@@ -437,7 +437,7 @@ bus_not_at_rest(void)
 	lines();
 	device.was_sda = false;                 /* (held low from before the driver looks) */
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(logged("imu: the I2C bus is not at rest (gpio116 reads 0, gpio117 reads 1): not touched") &&
 	    logged("the I2C bus is not at rest: NOTHING MORE IS DONE") && !logged("nobody answers"), "said: %s", log_text);
@@ -457,7 +457,7 @@ configured(void)
 	CHECK(logged("104 Hz, +-4 g"), "the board's range said: %s", log_text);
 	CHECK(only_the_control_registers(), "nothing but CTRL3_C, CTRL1_XL and CTRL2_G was written");
 	CHECK(device.driven_high == 0 && model.elsewhere == 0, "the bus was used as a bus");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /*
@@ -488,7 +488,7 @@ orientation_through_the_mounting(void)
 	WAIT_FOR(strcmp(get_string("accel"), "500 500 0") == 0, 2000);
 	CHECK(strcmp(get_string("accel"), "500 500 0") == 0, "%s", get_string("accel"));
 	CHECK(only_the_control_registers(), "reading wrote nothing");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /* the run's end: the reading stops, the accelerometer is powered down, the pins are as they were found */
@@ -499,7 +499,7 @@ teardown(void)
 
 	following();
 	CHECK(device.reg[CTRL1_XL] != 0, "on while the run goes on");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.reg[CTRL1_XL] == 0, "CTRL1_XL 0, power-down, at the run's end: %#x", device.reg[CTRL1_XL]);
 	CHECK(device.reg[CTRL2_G] == 0 && logged("imu: at the run's end: the gyroscope is powered down (CTRL2_G 0)"),
 	    "the gyroscope too: %#x, %s", device.reg[CTRL2_G], log_text);
@@ -527,7 +527,7 @@ lost_while_following(void)
 	usleep(200000);
 	CHECK(output_reads == taken, "no more reads");
 	device.absent = false;
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.reg[CTRL1_XL] == 0 && logged("is powered down (CTRL1_XL 0)"), "powered down at the run's end: %s", log_text);
 	pins_as_found();
 }
@@ -544,7 +544,7 @@ lost_is_not_known(void)
 	CHECK(logged("a byte was not acknowledged: NOTHING MORE IS DONE"), "said: %s", log_text);
 	CHECK(get("orientation") == 0, "not known (0) once nothing more is read: %u", get("orientation"));
 	device.absent = false;
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /*
@@ -564,7 +564,7 @@ given_to_darwin(void)
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(get("hid") == 0, "0 once the chip is lost: %u", get("hid"));
 	device.absent = false;
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(get("hid") == 0, "and after the run's end: %u", get("hid"));
 }
 
@@ -574,7 +574,7 @@ given_until_the_end(void)
 {
 	following();
 	CHECK(get("hid") == 1, "1 while followed: %u", get("hid"));
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(get("hid") == 0, "0 from the run's end on: %u", get("hid"));
 }
 
@@ -585,12 +585,12 @@ kept_from_darwin(void)
 	phone("phone-video", 0x6c);
 	chip_reads(-8192, 0, 0);
 	boot_args = "sensors=2 orientation_hid=0";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(get("orientation") == 1, 5000);
 	CHECK(get("orientation") == 1, "followed all the same: portrait (1): %u", get("orientation"));
 	CHECK(get("hid") == 0, "not given to Darwin: %u", get("hid"));
 	CHECK(logged("Darwin is not given it (orientation_hid=0)"), "said: %s", log_text);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /*
@@ -606,7 +606,7 @@ motion_given_to_darwin(void)
 	following();
 	CHECK(get("motion") == 1 && get("hid") == 1, "1 while followed: motion %u, hid %u", get("motion"), get("hid"));
 	CHECK(logged("and its motion stack the samples (hw.sensors.motion 1)"), "said: %s", log_text);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(get("motion") == 0, "0 from the run's end on: %u", get("motion"));
 }
 
@@ -616,12 +616,12 @@ motion_kept_from_darwin(void)
 	phone("phone-video", 0x6c);
 	chip_reads(-8192, 0, 0);
 	boot_args = "sensors=2 motion_hid=0";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(get("orientation") == 1, 5000);
 	CHECK(get("hid") == 1, "the orientation given as ever: %u", get("hid"));
 	CHECK(get("motion") == 0, "the samples not given: %u", get("motion"));
 	CHECK(logged("not its motion stack the samples (motion_hid=0)"), "said: %s", log_text);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 static void
@@ -630,10 +630,10 @@ motion_not_without_the_orientation(void)
 	phone("phone-video", 0x6c);
 	chip_reads(-8192, 0, 0);
 	boot_args = "sensors=2 orientation_hid=0";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(get("orientation") == 1, 5000);
 	CHECK(get("hid") == 0 && get("motion") == 0, "hid %u, motion %u", get("hid"), get("motion"));
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /*
@@ -667,7 +667,7 @@ timed_sample(void)
 	CHECK(mg[0] == 0 && mg[1] == 0 && mg[2] == -1000, "face up's milli-g: %d %d %d", mg[0], mg[1], mg[2]);
 	CHECK(later > number && later_time > time, "sample %u at %llu after sample %u at %llu", later, later_time, number, time);
 	CHECK(strcmp(get_string("accel"), "0 0 -1000") == 0, "hw.sensors.accel says the same: %s", get_string("accel"));
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /*
@@ -682,7 +682,7 @@ zeros_before_the_first_sample(void)
 
 	phone("phone-video", 0x6c);
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("the orientation is followed from here on") && get("samples") >= 3, 10000);
 	CHECK(get("samples") >= 3, "read: %u", get("samples"));
 	CHECK(get("orientation") == 0, "zeros are not known (0): %u", get("orientation"));
@@ -692,7 +692,7 @@ zeros_before_the_first_sample(void)
 	WAIT_FOR(get("orientation") == 1, 3000);
 	CHECK(get("orientation") == 1, "portrait (1): %u", get("orientation"));
 	CHECK(get("samples") - before <= 3, "named from the first real sample: %u samples", get("samples") - before);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /* a chip that holds the data line down at the run's end (cut off in a byte it was sending): clocked free, then powered down */
@@ -706,7 +706,7 @@ wedged_at_the_end(void)
 	device.midbyte = 5;
 	lines();
 	device.was_sda = false;                 /* (held low from before the run's end looks) */
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(logged("imu: at the run's end: the bus came back after"), "said: %s", log_text);
 	CHECK(device.reg[CTRL1_XL] == 0 && logged("is powered down (CTRL1_XL 0)"), "powered down: %s", log_text);
 	pins_as_found();
@@ -719,12 +719,12 @@ write_does_not_stick(void)
 	phone("phone-video", 0x6c);
 	deaf_register = CTRL3_C;
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(logged("imu: 0x12 <- 0x44, reads 0x04: NOT AS WRITTEN") && logged("did not read back as written: NOTHING MORE IS DONE"),
 	    "said: %s", log_text);
 	CHECK(!register_written[CTRL1_XL] && output_reads == 0, "not switched on, not read");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(!register_written[CTRL1_XL], "and nothing to switch off at the run's end");
 	pins_as_found();
 }
@@ -736,7 +736,7 @@ reset_does_not_end(void)
 	phone("phone-video", 0x6c);
 	reset_never_ends = true;
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(logged("the chip's reset does not end: NOTHING MORE IS DONE"), "said: %s", log_text);
 	CHECK(!register_written[CTRL1_XL] && written_after_reset == 0, "nothing written after the reset");
@@ -763,10 +763,10 @@ stopped_in_a_read(const char *args)
 	phone("phone-video", 0x6c);
 	stop_after = chip_holding_the_data_line;
 	boot_args = args;
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(stopped, 5000);
 	CHECK(stopped && !model.input[I2C_DEVICE_SDA], "stopped while the chip holds the data line low: %s", log_text);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(model.input[I2C_DEVICE_SDA] && model.input[I2C_DEVICE_SCL], "the bus at rest after the run's end: data %u, clock %u",
 	    model.input[I2C_DEVICE_SDA], model.input[I2C_DEVICE_SCL]);
 	CHECK(logged("imu: at the run's end: the bus came back after"), "said: %s", log_text);
@@ -795,10 +795,10 @@ stopped_taking_the_pins_first(void)
 	phone("phone-video", 0x6c);
 	stop_after = taking_the_pins;
 	boot_args = "sensors=1";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(stopped, 5000);
 	CHECK(stopped && model.cfg[I2C_DEVICE_SDA] != AS_FOUND, "stopped with the data pin taken: %#x", model.cfg[I2C_DEVICE_SDA]);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.writes == 0, "nothing written to the chip: %u bytes", device.writes);
 	pins_as_found();
 }
@@ -811,7 +811,7 @@ stopped_taking_the_pins(void)
 	stop_after = taking_the_pins;
 	WAIT_FOR(stopped, 5000);
 	CHECK(stopped && model.cfg[I2C_DEVICE_SDA] != AS_FOUND, "stopped with the data pin taken: %#x", model.cfg[I2C_DEVICE_SDA]);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.reg[CTRL1_XL] == 0 && logged("is powered down (CTRL1_XL 0)"), "powered down: %s", log_text);
 	pins_as_found();
 }
@@ -854,7 +854,7 @@ gyro_answering(const char *args)
 	chip_rates(1000, 0, 0);
 	gyro_wobbles = true;
 	boot_args = args;
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(get("gyro") == 1, 10000);
 }
 
@@ -872,7 +872,7 @@ gyro_configured(void)
 	    "said: %s", log_text);
 	CHECK(logged("with the gyroscope's rates once it is seen to answer (hw.sensors.gyro)"), "said: %s", log_text);
 	CHECK(get("gyro") == 0, "the rates given before the gyroscope was seen to answer: %u", get("gyro"));
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.reg[CTRL2_G] == 0 && device.reg[CTRL1_XL] == 0, "powered down: CTRL2_G %#x, CTRL1_XL %#x", device.reg[CTRL2_G],
 	    device.reg[CTRL1_XL]);
 	CHECK(logged("imu: at the run's end: the gyroscope is powered down (CTRL2_G 0)"), "said: %s", log_text);
@@ -907,7 +907,7 @@ gyro_rates_through_the_mounting(void)
 	chip_rates(-1, 1, 1);
 	CHECK(rates_said(1, 1, 1), "a count is 1.22 milli-rad/s, rounded to the nearest");
 	CHECK(only_the_control_registers(), "reading wrote nothing");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(get("gyro") == 0, "given after the run's end: %u", get("gyro"));
 	CHECK(device.reg[CTRL2_G] == 0, "not powered down at the run's end: %#x", device.reg[CTRL2_G]);
 }
@@ -925,7 +925,7 @@ gyro_kept_off(const char *args, const char *said)
 	CHECK(get("gyro") == 0 && sample_says(mg, rate) == 5, "rates given: hw.sensors.gyro %u, %s", get("gyro"), get_string("sample"));
 	CHECK(!logged("imu: the gyroscope answers"), "said: %s", log_text);
 	CHECK(said == NULL || logged(said), "not said \"%s\": %s", said, log_text);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(!register_written[CTRL2_G] && !logged("the gyroscope is powered down"), "written at the run's end: %s", log_text);
 }
 
@@ -955,10 +955,10 @@ gyro_not_without_darwin(void)
 static void
 gyro_board_mount_refused(void)
 {
-	static struct hakios_board mirrored;
+	static struct darwin_board mirrored;
 
 	phone("phone-video", 0x6c);
-	mirrored = *hakios_board();
+	mirrored = *darwin_board();
 	mirrored.imu.sign[0] = (int8_t)-mirrored.imu.sign[0];   /* ("y", "x", "-z": a turn, which no accelerometer's mount is) */
 	found = &mirrored;
 	gyro_kept_off("sensors=2", "the gyroscope is not switched on: the board's mount (imu { }) is not a turn");
@@ -976,7 +976,7 @@ gyro_zeros_not_given(void)
 	chip_reads(-8192, 0, 0);
 	chip_rates(0, 0, 0);
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	for (int waited = 0; waited < 15000 && !logged("does not answer"); waited += 5) {
 		given |= get("gyro") != 0 || sample_says(mg, rate) == 8;
 		usleep(5000);
@@ -987,7 +987,7 @@ gyro_zeros_not_given(void)
 	CHECK(device.reg[CTRL2_G] == 0, "not powered down: %#x", device.reg[CTRL2_G]);
 	WAIT_FOR(get("orientation") == 1, 3000);
 	CHECK(get("orientation") == 1 && get("motion") == 1, "the accelerometer not followed as ever");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /* a gyroscope that answered and then reads the very same for ten seconds: held stuck, its rates taken back */
@@ -1011,7 +1011,7 @@ gyro_stuck_taken_back(void)
 	gyro_wobbles = true;                    /* (and it is not taken back up: stuck is for the run) */
 	WAIT_FOR(get("samples") >= before + 10, 3000);
 	CHECK(get("gyro") == 0 && sample_says(mg, rate) == 5, "given again: %s", get_string("sample"));
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /* the chip lost: the rates are not given any more (hw.sensors.gyro 0); the run's end powers it down all the same */
@@ -1024,7 +1024,7 @@ gyro_lost_with_the_chip(void)
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(get("gyro") == 0 && get("motion") == 0, "given after the chip was lost: gyro %u, motion %u", get("gyro"), get("motion"));
 	device.absent = false;
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.reg[CTRL2_G] == 0 && logged("the gyroscope is powered down (CTRL2_G 0)"), "not powered down: %s", log_text);
 }
 
@@ -1037,14 +1037,14 @@ gyro_lost_with_the_chip(void)
 static void
 bmi160_phone(uint8_t identity, uint8_t range)
 {
-	static struct hakios_board with_bmi160;
+	static struct darwin_board with_bmi160;
 
 	bmi160 = true;
 	chip_address = 0x68;
 	output_register = BMI_DATA_GYR;
 	phone("phone-video", identity);
-	with_bmi160 = *hakios_board();
-	with_bmi160.features = (with_bmi160.features & ~HAKIOS_HAS_IMU_LSM6DSO) | HAKIOS_HAS_IMU_BMI160;
+	with_bmi160 = *darwin_board();
+	with_bmi160.features = (with_bmi160.features & ~DARWIN_HAS_IMU_LSM6DSO) | DARWIN_HAS_IMU_BMI160;
 	with_bmi160.imu.address = 0x68;
 	with_bmi160.imu.full_scale = range;
 	found = &with_bmi160;
@@ -1113,7 +1113,7 @@ bmi160_following(const char *args)
 	chip_rates(1000, 0, 0);
 	gyro_wobbles = true;
 	boot_args = args;
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("the orientation is followed from here on") && get("samples") >= 2, 10000);
 	CHECK(logged("the orientation is followed from here on"), "followed: %s", log_text);
 }
@@ -1124,14 +1124,14 @@ bmi160_look_only(void)
 {
 	bmi160_phone(0xd1, 4);
 	boot_args = "sensors=1";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(logged("imu: the chip at 0x68 answers CHIP_ID 0xd1, a BMI160 (0xd1)"), "the identity, against the BMI160's: %s", log_text);
 	CHECK(device.writes == 0 && device.starts >= 2 && bmi_command_count == 0, "read, and nothing written: %u bytes", device.writes);
 	CHECK(!logged("followed") && !logged("NOTHING MORE"), "no samples at a look, nothing wrong: %s", log_text);
 	bmi160_nothing_given("at a look");
 	pins_as_found();
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.writes == 0, "nor at the run's end: %u", device.writes);
 	pins_as_found();
 }
@@ -1143,13 +1143,13 @@ bmi160_another_chip_refused(void)
 	bmi160_phone(0x24, 4);
 	device.reg[WHO_AM_I] = 0x6c;            /* (what the other row's identity register would say: not looked at) */
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(logged("imu: the chip at 0x68 answers CHIP_ID 0x24: NOT THE BMI160'S 0xd1") && logged("another chip: NOTHING MORE IS DONE"),
 	    "said: %s", log_text);
 	CHECK(device.writes == 0 && resets == 0, "not reset, not configured: %u bytes written", device.writes);
 	bmi160_nothing_given("another chip");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.writes == 0, "nor written at the run's end");
 	pins_as_found();
 }
@@ -1161,13 +1161,13 @@ bmi160_nobody_there(void)
 	bmi160_phone(0xd1, 4);
 	device.absent = true;
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 5000);
 	CHECK(logged("imu: nobody answers at 0x68 on the bus of gpio116/117") &&
 	    logged("a byte was not acknowledged: NOTHING MORE IS DONE"), "said: %s", log_text);
 	bmi160_nothing_given("nobody there");
 	device.absent = false;
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.writes == 0, "nothing written, nor at the run's end: %u", device.writes);
 	pins_as_found();
 }
@@ -1180,7 +1180,7 @@ bmi160_under_the_other_feature(void)
 	output_register = BMI_DATA_GYR;
 	phone("phone-video", 0xd1);             /* (at 0x6a, where the board says its LSM6DSO is) */
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 5000);
 	/* (the LSM6DSO's identity register is the high byte of the BMI160's gyroscope y: here -22's 0xff, and whatever turns it) */
 	CHECK(logged("answers WHO_AM_I 0xff: NOT THE LSM6DSO'S 0x6c"), "said: %s", log_text);
@@ -1201,7 +1201,7 @@ bmi160_configured(void)
 	chip_reads(-8192, 0, 0);
 	boot_args = "sensors=2";
 	bmi160_nothing_given("before the driver starts");
-	hakios_imu_init();
+	darwin_imu_init();
 	for (int waited = 0; waited < 10000 && !logged("the orientation is followed from here on"); waited += 1) {
 		/*
 		 * (looked at all the while: nothing given, nothing read of the output, until the last register is written -- what
@@ -1237,7 +1237,7 @@ bmi160_configured(void)
 	    "the rate and the board's range said: %s", log_text);
 	CHECK(bmi160_written_as_it_wants(), "written as the chip wants it");
 	CHECK(device.driven_high == 0 && model.elsewhere == 0, "the bus was used as a bus");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /*
@@ -1270,7 +1270,7 @@ bmi160_orientation_through_the_mounting(void)
 	CHECK(strcmp(get_string("accel"), "-4000 -4000 -12") == 0, "all the range (Darwin's x the chip's -y, its y the chip's x), and 100 "
 	    "counts are 12.2 milli-g: %s", get_string("accel"));
 	CHECK(bmi160_commands_were("reading", 3, 0xb6, 0x11, 0x15) && bmi160_written_as_it_wants(), "reading wrote nothing");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /* a board at +-16 g: ACC_RANGE 0x0c, 2048 counts a g */
@@ -1280,7 +1280,7 @@ bmi160_the_board_s_range(void)
 	bmi160_phone(0xd1, 16);
 	chip_reads(-2048, 0, 0);
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(get("orientation") == 1, 10000);
 	CHECK(device.reg[BMI_ACC_RANGE] == 0x0c && logged("imu: 0x41 <- 0x0c, reads 0x0c") && logged("100 Hz, +-16 g"),
 	    "ACC_RANGE: +-16 g, 0x0c: %#x; %s", device.reg[BMI_ACC_RANGE], log_text);
@@ -1288,7 +1288,7 @@ bmi160_the_board_s_range(void)
 	chip_reads(0, 1024, -3072);
 	WAIT_FOR(strcmp(get_string("accel"), "-500 0 1500") == 0, 3000);
 	CHECK(strcmp(get_string("accel"), "-500 0 1500") == 0, "%s", get_string("accel"));
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /* a range the chip has not (the board's row by hand: tools/boards.py refuses the file): disabled, nothing touched */
@@ -1297,11 +1297,11 @@ bmi160_no_such_range(void)
 {
 	bmi160_phone(0xd1, 3);
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	usleep(50000);
 	CHECK(logged("imu: disabled: the board file does not say which pins the chip is on, its address, its range"), "said: %s", log_text);
 	CHECK(model.writes == 0 && model.reads == 0, "nothing touched");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(model.writes == 0, "nor at the run's end");
 }
 
@@ -1333,7 +1333,7 @@ bmi160_gyro_rates_through_the_mounting(void)
 	chip_rates(2000, -2000, 3);
 	CHECK(rates_said(-2128, -2128, 3), "2000 counts are 2.1285 rad/s, three 3.19 milli-rad/s");
 	CHECK(bmi160_commands_were("reading", 3, 0xb6, 0x11, 0x15) && bmi160_written_as_it_wants(), "reading wrote nothing");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(get("gyro") == 0, "given after the run's end: %u", get("gyro"));
 	CHECK(device.reg[BMI_PMU_STATUS] == 0, "not powered down at the run's end: PMU_STATUS %#x", device.reg[BMI_PMU_STATUS]);
 }
@@ -1356,7 +1356,7 @@ bmi160_gyro_kept_off(const char *args, const char *said)
 	CHECK(get("gyro") == 0 && sample_says(mg, rate) == 5, "rates given: hw.sensors.gyro %u, %s", get("gyro"), get_string("sample"));
 	CHECK(!logged("imu: the gyroscope answers") && !logged("its gyroscope too"), "said: %s", log_text);
 	CHECK(said == NULL || logged(said), "not said \"%s\": %s", said, log_text);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(bmi160_commands_were("the run's end", 3, 0xb6, 0x11, 0x10) && !logged("the gyroscope is powered down"),
 	    "the accelerometer suspended, the gyroscope not written to: %s", log_text);
 	CHECK(device.reg[BMI_PMU_STATUS] == 0, "PMU_STATUS %#x", device.reg[BMI_PMU_STATUS]);
@@ -1395,7 +1395,7 @@ bmi160_teardown(void)
 	WAIT_FOR(get("gyro") == 1, 10000);
 	CHECK(get("hid") == 1 && get("motion") == 1 && get("gyro") == 1, "given while the run goes on: %s", log_text);
 	CHECK(device.reg[BMI_PMU_STATUS] == 0x14, "on while the run goes on: %#x", device.reg[BMI_PMU_STATUS]);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(get("hid") == 0 && get("motion") == 0 && get("gyro") == 0, "given after the run's end");
 	CHECK(bmi160_commands_were("the run's end", 5, 0xb6, 0x11, 0x15, 0x14, 0x10), "the gyroscope suspended, then the accelerometer");
 	CHECK(device.reg[BMI_PMU_STATUS] == 0, "PMU_STATUS 0, both suspended, at the run's end: %#x", device.reg[BMI_PMU_STATUS]);
@@ -1425,7 +1425,7 @@ bmi160_end_while_the_gyroscope_starts(void)
 	bmi_gyro_start_reads = 40;
 	bmi_start_held = true;
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	for (int waited = 0; waited < 50000 && !(bmi_command_count >= 3 && bmi_busy != 0); waited++) {
 		usleep(200);
 	}
@@ -1433,7 +1433,7 @@ bmi160_end_while_the_gyroscope_starts(void)
 	CHECK(!logged("NOT CARRIED OUT"), "the scenario looked too late: the driver's wait for the gyroscope was over: %s", log_text);
 	__atomic_store_n(&leaving, true, __ATOMIC_SEQ_CST);     /* (as the run's end does first: the start goes on from here) */
 	bmi_start_held = false;
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(logged("imu: the run ends: NOTHING MORE IS DONE") && !logged("the gyroscope measures") && !register_written[BMI_GYR_CONF] &&
 	    !register_written[BMI_GYR_RANGE], "the thread went on with the chip after the run's end began: %s", log_text);
 	CHECK(bmi_dropped == 0, "%u commands came while the gyroscope was starting, and were dropped", bmi_dropped);
@@ -1455,7 +1455,7 @@ bmi160_suspend_said_again(void)
 {
 	bmi160_following("sensors=2");
 	bmi_drop_next = true;
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(bmi_dropped == 1 && bmi160_commands_were("the run's end", 6, 0xb6, 0x11, 0x15, 0x14, 0x14, 0x10), "said again, once");
 	CHECK(device.reg[BMI_PMU_STATUS] == 0 && logged("the gyroscope is powered down (CMD 0x14") &&
 	    logged("the accelerometer is powered down (CMD 0x10"), "both suspended: PMU_STATUS %#x, %s", device.reg[BMI_PMU_STATUS], log_text);
@@ -1467,7 +1467,7 @@ bmi160_gyroscope_does_not_stop(void)
 {
 	bmi160_following("sensors=2");
 	bmi_deaf_command = 0x14;
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(logged("imu: at the run's end: the gyroscope COULD NOT BE POWERED DOWN") &&
 	    logged("the accelerometer is powered down (CMD 0x10"), "said: %s", log_text);
 	CHECK(device.reg[BMI_PMU_STATUS] == 0x04, "PMU_STATUS %#x", device.reg[BMI_PMU_STATUS]);
@@ -1492,7 +1492,7 @@ bmi160_lost_is_not_known(void)
 	usleep(200000);
 	CHECK(output_reads == taken, "no more reads");
 	device.absent = false;
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.reg[BMI_PMU_STATUS] == 0 && logged("the accelerometer is powered down (CMD 0x10"), "powered down at the run's end: "
 	    "PMU_STATUS %#x, %s", device.reg[BMI_PMU_STATUS], log_text);
 	pins_as_found();
@@ -1505,7 +1505,7 @@ bmi160_lost_for_good(void)
 	bmi160_following("sensors=2");
 	device.absent = true;
 	WAIT_FOR(logged("imu: done"), 5000);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(logged("the gyroscope COULD NOT BE POWERED DOWN") && logged("the accelerometer COULD NOT BE POWERED DOWN") &&
 	    !logged("is powered down"), "said: %s", log_text);
 	pins_as_found();
@@ -1518,12 +1518,12 @@ bmi160_reset_does_not_end(void)
 	bmi160_phone(0xd1, 4);
 	reset_never_ends = true;
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 10000);
 	CHECK(logged("the chip's reset does not end: NOTHING MORE IS DONE"), "said: %s", log_text);
 	CHECK(bmi160_commands_were("the reset", 1, 0xb6) && written_after_reset == 0, "nothing written after the reset");
 	bmi160_nothing_given("the reset not ended");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(bmi_command_count == 1, "and nothing to switch off at the run's end");
 }
 
@@ -1534,7 +1534,7 @@ bmi160_reset_takes_its_time(void)
 	bmi_reset_transfers = 20;
 	bmi160_following("sensors=2");
 	CHECK(resets == 1 && device.reg[BMI_PMU_STATUS] == 0x14, "configured after it: PMU_STATUS %#x", device.reg[BMI_PMU_STATUS]);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /* the accelerometer's command acknowledged and not carried out: stopped, no register written, nothing given */
@@ -1544,14 +1544,14 @@ bmi160_accelerometer_does_not_start(void)
 	bmi160_phone(0xd1, 4);
 	bmi_deaf_command = 0x11;
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 10000);
 	CHECK(logged("imu: 0x7e <- 0x11, PMU_STATUS reads 0x00: NOT CARRIED OUT in 20 ms") &&
 	    logged("a command was not carried out: NOTHING MORE IS DONE"), "said: %s", log_text);
 	CHECK(bmi160_commands_were("the accelerometer deaf", 2, 0xb6, 0x11) && !register_written[BMI_ACC_CONF] &&
 	    !register_written[BMI_ACC_RANGE], "nothing written after it");
 	bmi160_nothing_given("the accelerometer not started");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.reg[BMI_PMU_STATUS] == 0, "suspended at the run's end: %#x", device.reg[BMI_PMU_STATUS]);
 }
 
@@ -1562,13 +1562,13 @@ bmi160_gyroscope_does_not_start(void)
 	bmi160_phone(0xd1, 4);
 	bmi_deaf_command = 0x15;
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 10000);
 	CHECK(logged("imu: 0x7e <- 0x15, PMU_STATUS reads 0x10: NOT CARRIED OUT in 150 ms") &&
 	    logged("a command was not carried out: NOTHING MORE IS DONE"), "said: %s", log_text);
 	CHECK(!register_written[BMI_GYR_CONF] && !register_written[BMI_GYR_RANGE], "nothing written after it");
 	bmi160_nothing_given("the gyroscope not started");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.reg[BMI_PMU_STATUS] == 0 && logged("the accelerometer is powered down (CMD 0x10"), "suspended at the run's end: "
 	    "%#x, %s", device.reg[BMI_PMU_STATUS], log_text);
 }
@@ -1580,13 +1580,13 @@ bmi160_write_does_not_stick(void)
 	bmi160_phone(0xd1, 4);
 	deaf_register = BMI_ACC_RANGE;
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("imu: done"), 10000);
 	CHECK(logged("imu: 0x41 <- 0x05, reads 0x03: NOT AS WRITTEN") && logged("did not read back as written: NOTHING MORE IS DONE"),
 	    "said: %s", log_text);
 	CHECK(bmi160_commands_were("a deaf register", 2, 0xb6, 0x11), "the gyroscope not switched on after it");
 	bmi160_nothing_given("a register not as written");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(bmi160_commands_were("the run's end", 3, 0xb6, 0x11, 0x10) && device.reg[BMI_PMU_STATUS] == 0, "the accelerometer "
 	    "suspended at the run's end: %#x", device.reg[BMI_PMU_STATUS]);
 	pins_as_found();
@@ -1612,7 +1612,7 @@ bmi160_gyro_stuck_taken_back(void)
 	WAIT_FOR(get("samples") >= before + 2, 3000);
 	CHECK(sample_says(mg, rate) == 5 && get("samples") >= before + 2 && get("motion") == 1, "the samples go on without rates: %s",
 	    get_string("sample"));
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(device.reg[BMI_PMU_STATUS] == 0 && bmi_dropped == 0, "PMU_STATUS %#x at the run's end", device.reg[BMI_PMU_STATUS]);
 }
 
@@ -1620,19 +1620,19 @@ bmi160_gyro_stuck_taken_back(void)
 static void
 bmi160_and_lsm6dso_listed(void)
 {
-	static struct hakios_board both;
+	static struct darwin_board both;
 
 	phone("phone-video", 0x6c);
-	both = *hakios_board();
-	both.features |= HAKIOS_HAS_IMU_BMI160;
+	both = *darwin_board();
+	both.features |= DARWIN_HAS_IMU_BMI160;
 	found = &both;
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	usleep(50000);
 	CHECK(logged("imu: disabled: this board's board.dts lists both \"imu-lsm6dso\" and \"imu-bmi160\": a board has one motion sensor"),
 	    "said: %s", log_text);
 	CHECK(model.writes == 0 && model.reads == 0 && model.elsewhere == 0, "nothing touched");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(model.writes == 0, "nor at the run's end");
 }
 
@@ -1642,10 +1642,10 @@ level_past_the_last(void)
 {
 	phone("phone-video", 0x6c);
 	boot_args = "sensors=7";
-	hakios_imu_init();
+	darwin_imu_init();
 	WAIT_FOR(logged("the orientation is followed from here on"), 10000);
 	CHECK(logged("imu: level 2:"), "level 2: %s", log_text);
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 }
 
 /* a board that does not list the part: said, nothing touched */
@@ -1654,11 +1654,11 @@ not_listed(void)
 {
 	phone("phone-keys", 0x6c);
 	boot_args = "sensors=2";
-	hakios_imu_init();
+	darwin_imu_init();
 	usleep(50000);
 	CHECK(logged("imu: disabled: this board's board.dts lists no \"imu-lsm6dso\" nor \"imu-bmi160\""), "said: %s", log_text);
 	CHECK(model.writes == 0 && model.reads == 0 && model.elsewhere == 0, "nothing touched");
-	hakios_imu_quiesce();
+	darwin_imu_quiesce();
 	CHECK(model.writes == 0, "nor at the run's end");
 }
 

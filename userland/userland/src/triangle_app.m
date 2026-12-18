@@ -1,9 +1,9 @@
 /*
- * HakiosTriangle -- an application of this port's own, and the first process that is not
+ * DarwinTriangle -- an application of this port's own, and the first process that is not
  * one of Apple's daemons to ask this Metal driver for a frame.
  *
  * WHY IT EXISTS. Every Metal result this port has was measured inside backboardd,
- * SpringBoard, mediaserverd or a /hakios/bin diagnostic. Three things no daemon can
+ * SpringBoard, mediaserverd or a /darwin/bin diagnostic. Three things no daemon can
  * answer are answered here, and the three are independent:
  *
  *   1  does the driver work in an ORDINARY APPLICATION process -- a bundle in
@@ -81,7 +81,7 @@
  *                   our plug-in device and this process adds NOTHING. This is the road a
  *                   game takes, so it is the more interesting of the two.
  *   discovery OFF   MTLCreateSystemDefaultDevice() answers nil, and this program walks
- *                   discovery's steps 3, 4 and 5 itself out of /hakios/lib/HakiosMetal.bundle
+ *                   discovery's steps 3, 4 and 5 itself out of /darwin/lib/DarwinMetal.bundle
  *                   -- the bundle, the class, -initWithAcceleratorPort:, MTLAddDevice --
  *                   exactly as ../../components/metal/src/metal_drv_test.m does. Worth keeping, because then the only
  *                   Metal device in the system is the one made here, which makes every frame
@@ -141,7 +141,7 @@ extern id MTLCreateSystemDefaultDevice(void);
 static const char *rwt_metallib =
     "/System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib";
 static const char *rwt_fragment = "clearFragment01";
-static const char *rwt_bundle = "/hakios/lib/ArcturusEngine.bundle";
+static const char *rwt_bundle = "/darwin/lib/ArcturusEngine.bundle";
 
 /* The two colours, as the bytes a BGRA8Unorm attachment must end up holding. */
 static const unsigned char rwt_clear_bgra[4]    = { 255, 0, 0, 255 };     /* pure blue */
@@ -317,7 +317,7 @@ rwt_make_device(void)
 		    "NOTHING and asks for no second device -- which is also the road a game "
 		    "takes, and the reason this is the interesting boot", name);
 		rwt_say("triangle: device: it calls itself \"%s\"", [[found name] UTF8String]);
-		if (strcmp(name, "ArcturusDevice") != 0 && strcmp(name, "HakiosMetalDevice") != 0) {
+		if (strcmp(name, "ArcturusDevice") != 0 && strcmp(name, "DarwinMetalDevice") != 0) {
 			rwt_say("triangle: device: and that is NOT ArcturusDevice, so the "
 			    "frames below belong to something else in this image");
 		}
@@ -359,7 +359,7 @@ rwt_make_device(void)
 		    "hand the device class");
 		return nil;
 	}
-	rwt_step("-initWithAcceleratorPort: (this opens HakiosGPU and the compiler library)");
+	rwt_step("-initWithAcceleratorPort: (this opens DarwinGPU and the compiler library)");
 	id device = ((id (*)(id, SEL, io_service_t))objc_msgSend)([cls alloc],
 	    sel_getUid("initWithAcceleratorPort:"), service);
 
@@ -797,7 +797,7 @@ rwt_frame(struct rwt_frame_state *state)
 		if (drawable == nil) {
 			state->failures++;
 			rwt_say("triangle: frame %u: nextDrawable gave NIL. Either the driver "
-			    "refused the texture -- look for \"hakiosmetal: no drawable:\" "
+			    "refused the texture -- look for \"darwinmetal: no drawable:\" "
 			    "just above -- or all %lu drawables of the pool are still in "
 			    "flight, which means the presents are not completing",
 			    state->frame,
@@ -1256,7 +1256,7 @@ main(int argc, char *argv[])
 	int layer_mode = argc > 1 && strcmp(argv[1], "--layer") == 0;
 
 	rwt_open_console();
-	rwt_say("triangle: start: HakiosTriangle, pid %d, uid %d, mode %s", (int)getpid(),
+	rwt_say("triangle: start: DarwinTriangle, pid %d, uid %d, mode %s", (int)getpid(),
 	    (int)getuid(), layer_mode ? "--layer (no UIKit, no window)" : "application");
 	if (layer_mode) {
 		int bad;

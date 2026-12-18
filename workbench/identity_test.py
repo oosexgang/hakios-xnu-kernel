@@ -40,7 +40,7 @@ class Identity(unittest.TestCase):
                 first = identity.seed_of('phone')
                 self.assertEqual(identity.seed_of('phone'), first)
                 self.assertNotEqual(identity.seed_of('other'), first)
-                kept = Path(home) / 'hakios/identity/phone'
+                kept = Path(home) / 'darwin/identity/phone'
                 self.assertEqual(kept.read_text(), f'{first:016x}\n')
                 self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
                 self.assertFalse(str(kept).startswith(str(ROOT)))

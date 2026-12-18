@@ -1,5 +1,5 @@
 /*
- * HakiosWLAN: the registry entries by which Darwin finds the Wi-Fi interface.
+ * DarwinWLAN: the registry entries by which Darwin finds the Wi-Fi interface.
  *
  * en0 is made with the BSD interface KPI (bsd/dev/board/net.c) and has no IOKit object behind
  * it of its own; Darwin looks for two, as IO80211Family would have made them:
@@ -8,7 +8,7 @@
  *     "Infrastructure", and IO80211.framework binds to an interface through a service whose
  *     IOInterfaceName is the interface's name. The service has no user client, on purpose:
  *     the framework's attempt to open one fails, it says "Falling back to IOCTL path", and
- *     from then on every request is an ioctl on a socket, which drivers/wifi/hakios_apple80211.c
+ *     from then on every request is an ioctl on a socket, which drivers/wifi/darwin_apple80211.c
  *     answers.
  *   - SystemConfiguration (SCNetworkInterfaceCopyAll) lists the network interfaces it finds as
  *     objects of the class IONetworkInterface, and calls one a Wi-Fi interface when its parent
@@ -40,7 +40,7 @@
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSNumber.h>
 
-extern "C" void HakiosWLANStart(const char * interface, const uint8_t * address);
+extern "C" void DarwinWLANStart(const char * interface, const uint8_t * address);
 
 class IONetworkController : public IOService
 {
@@ -70,25 +70,25 @@ class IONetworkInterface : public IOService
 
 OSDefineMetaClassAndStructors(IONetworkInterface, IOService);
 
-class HakiosWLAN : public IONetworkInterface
+class DarwinWLAN : public IONetworkInterface
 {
-	OSDeclareDefaultStructors(HakiosWLAN);
+	OSDeclareDefaultStructors(DarwinWLAN);
 
 public:
 	virtual IOReturn newUserClient(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties,
 	    IOUserClient ** handler) APPLE_KEXT_OVERRIDE;
 };
 
-OSDefineMetaClassAndStructors(HakiosWLAN, IONetworkInterface);
+OSDefineMetaClassAndStructors(DarwinWLAN, IONetworkInterface);
 
 /* There is none (see the top); that somebody asked shows that the service was found. */
 IOReturn
-HakiosWLAN::newUserClient(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties, IOUserClient ** handler)
+DarwinWLAN::newUserClient(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties, IOUserClient ** handler)
 {
 	static unsigned said;
 
 	if (said++ < 8) {
-		IOLog("HakiosWLAN: a user client of type %u is asked for: there is none\n", (unsigned) type);
+		IOLog("DarwinWLAN: a user client of type %u is asked for: there is none\n", (unsigned) type);
 	}
 	return kIOReturnUnsupported;
 }
@@ -113,7 +113,7 @@ publish(IOService * service, IOService * provider, const char * name)
 
 /* Once, when the interface of a radio exists. */
 void
-HakiosWLANStart(const char * interface, const uint8_t * address)
+DarwinWLANStart(const char * interface, const uint8_t * address)
 {
 	static bool started;
 
@@ -122,14 +122,14 @@ HakiosWLANStart(const char * interface, const uint8_t * address)
 	 * same "wlan" node, both interfaces marked primary. The first one stands for the radio.)
 	 */
 	if (OSCompareAndSwap8(0, 1, (volatile UInt8 *) &started) == false) {
-		IOLog("HakiosWLAN: %s: the radio's services are there already\n", interface);
+		IOLog("DarwinWLAN: %s: the radio's services are there already\n", interface);
 		return;
 	}
 	IOService * platform = IOService::getPlatform();
 	OSDictionary * match = IOService::nameMatching("wlan");
 	IOService * node = match != NULL ? IOService::copyMatchingService(match) : NULL;   /* the device tree's */
 	IO80211Controller * controller = OSTypeAlloc(IO80211Controller);
-	HakiosWLAN * wlan = OSTypeAlloc(HakiosWLAN);
+	DarwinWLAN * wlan = OSTypeAlloc(DarwinWLAN);
 	OSData * mac;
 	OSNumber * number;
 	unsigned long long unit = 0;
@@ -139,7 +139,7 @@ HakiosWLANStart(const char * interface, const uint8_t * address)
 		OSSafeReleaseNULL(wlan);
 		OSSafeReleaseNULL(node);
 		OSSafeReleaseNULL(match);
-		IOLog("HakiosWLAN: cannot create the services\n");
+		IOLog("DarwinWLAN: cannot create the services\n");
 		started = 0;                    /* (nothing made: the next attach tries again) */
 		return;
 	}
@@ -152,11 +152,11 @@ HakiosWLANStart(const char * interface, const uint8_t * address)
 	}
 	controller->setProperty("IOBuiltin", true);
 	OSSafeReleaseNULL(match);
-	controller = (IO80211Controller *) publish(controller, node != NULL ? node : platform, "HakiosWLANController");
+	controller = (IO80211Controller *) publish(controller, node != NULL ? node : platform, "DarwinWLANController");
 	OSSafeReleaseNULL(node);
 	if (controller == NULL) {
 		wlan->release();
-		IOLog("HakiosWLAN: the controller did not start\n");
+		IOLog("DarwinWLAN: the controller did not start\n");
 		started = 0;                    /* (no controller under the node: the next attach tries again) */
 		return;
 	}
@@ -179,8 +179,8 @@ HakiosWLANStart(const char * interface, const uint8_t * address)
 	wlan->setProperty("IOBuiltin", true);
 	wlan->setProperty("IOPrimaryInterface", true);
 	wlan->setProperty("IO80211InterfaceRole", "Infrastructure");
-	if (publish(wlan, controller, "HakiosWLAN") == NULL) {
-		IOLog("HakiosWLAN: the service did not start\n");
+	if (publish(wlan, controller, "DarwinWLAN") == NULL) {
+		IOLog("DarwinWLAN: the service did not start\n");
 	} else {
 		wlan->release();
 	}

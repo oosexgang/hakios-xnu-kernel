@@ -165,16 +165,16 @@ button_for_key(uint16_t key)
 	switch (key) {
 	case 116: /* KEY_POWER */
 	case 38:  /* KEY_L */
-		return HAKIOS_BUTTON_LOCK;
+		return DARWIN_BUTTON_LOCK;
 	case 115: /* KEY_VOLUMEUP */
 	case 103: /* KEY_UP */
-		return HAKIOS_BUTTON_VOLUME_UP;
+		return DARWIN_BUTTON_VOLUME_UP;
 	case 114: /* KEY_VOLUMEDOWN */
 	case 108: /* KEY_DOWN */
-		return HAKIOS_BUTTON_VOLUME_DOWN;
+		return DARWIN_BUTTON_VOLUME_DOWN;
 	case 102: /* KEY_HOME */
 	case 35:  /* KEY_H */
-		return HAKIOS_BUTTON_HOME;
+		return DARWIN_BUTTON_HOME;
 	}
 	return 0;
 }
@@ -202,19 +202,19 @@ input_event(struct input_device *d, const struct input_event *e)
 		} else if (e->code == KEY_F11 && e->value < 2) {
 			/* five more fingers, for as long as the key is held: the way out of board/input.c */
 			for (uint32_t i = 0; i < 5; i++) {
-				hakios_touch_post(e->value ? HAKIOS_TOUCH_DOWN : HAKIOS_TOUCH_UP, 5 + i, 13107 + 9830 * i, 32768);
+				darwin_touch_post(e->value ? DARWIN_TOUCH_DOWN : DARWIN_TOUCH_UP, 5 + i, 13107 + 9830 * i, 32768);
 			}
 		} else if ((button = button_for_key(e->code)) != 0 && e->value < 2) {   /* 2 = key repeat */
-			hakios_touch_post(e->value ? HAKIOS_BUTTON_DOWN : HAKIOS_BUTTON_UP, button, 0, 0);
+			darwin_touch_post(e->value ? DARWIN_BUTTON_DOWN : DARWIN_BUTTON_UP, button, 0, 0);
 		}
 		break;
 	case EV_SYN:
 		if (d->pressed && !d->touching) {
-			hakios_touch_post(HAKIOS_TOUCH_DOWN, 0, d->x, d->y);
+			darwin_touch_post(DARWIN_TOUCH_DOWN, 0, d->x, d->y);
 		} else if (d->pressed && d->moved) {
-			hakios_touch_post(HAKIOS_TOUCH_MOVE, 0, d->x, d->y);
+			darwin_touch_post(DARWIN_TOUCH_MOVE, 0, d->x, d->y);
 		} else if (!d->pressed && d->touching) {
-			hakios_touch_post(HAKIOS_TOUCH_UP, 0, d->x, d->y);
+			darwin_touch_post(DARWIN_TOUCH_UP, 0, d->x, d->y);
 		}
 		d->touching = d->pressed;
 		d->moved = false;
@@ -308,7 +308,7 @@ input_attach(struct input_device *d, int slot)
 }
 
 void
-hakios_virtio_input_init(void)
+darwin_virtio_input_init(void)
 {
 	uint32_t enabled = 0;
 	vm_offset_t bus;
@@ -316,7 +316,7 @@ hakios_virtio_input_init(void)
 	if (!PE_parse_boot_argn("virtio_input", &enabled, sizeof(enabled)) || !enabled) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_VIRTIO)) {
+	if (!darwin_board_has(DARWIN_HAS_VIRTIO)) {
 		printf("virtio-input: disabled: this board's board.dts lists no \"virtio\" (an emulator's MMIO transport)\n");
 		return;
 	}
@@ -346,7 +346,7 @@ hakios_virtio_input_init(void)
 }
 
 void
-hakios_virtio_input_quiesce(void)
+darwin_virtio_input_quiesce(void)
 {
 	for (int i = 0; i < device_count; i++) {
 		reg_write(&devices[i], VIRTIO_STATUS, 0);       /* reset: no more events written into this kernel's buffers */

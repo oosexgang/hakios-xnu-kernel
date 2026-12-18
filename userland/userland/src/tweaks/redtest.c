@@ -22,19 +22,19 @@ static void say(const char *s) {
 static void (*orig_setIcon)(id, SEL, id);
 static int hit;
 static void my_setIcon(id self, SEL _cmd, id icon) {
-	if (!hit) { hit = 1; say("hakios: tweak hook fired: -[SBIconView setIcon:]\n"); }
+	if (!hit) { hit = 1; say("darwin: tweak hook fired: -[SBIconView setIcon:]\n"); }
 	orig_setIcon(self, _cmd, icon);
 }
 
 __attribute__((constructor))
 static void redtest_init(void) {
-	say("hakios: test tweak loaded\n");
+	say("darwin: test tweak loaded\n");
 	Class c = objc_getClass("SBIconView");
 	SEL s = sel_registerName("setIcon:");
 	if (c && class_getInstanceMethod(c, s)) {
 		MSHookMessageEx(c, s, (IMP)my_setIcon, (IMP *)&orig_setIcon);
-		say("hakios: tweak hooked -[SBIconView setIcon:]\n");
+		say("darwin: tweak hooked -[SBIconView setIcon:]\n");
 	} else {
-		say("hakios: tweak: no SBIconView setIcon:\n");
+		say("darwin: tweak: no SBIconView setIcon:\n");
 	}
 }

@@ -9,8 +9,8 @@
  * start with.
  * Register layout: Linux drivers/spi/spi-geni-qcom.c and drivers/soc/qcom/qcom-geni-se.c.
  */
-#ifndef HAKIOS_GENI_SPI_H
-#define HAKIOS_GENI_SPI_H
+#ifndef DARWIN_GENI_SPI_H
+#define DARWIN_GENI_SPI_H
 
 /*
  * The rate a root clock generator (RCG) of the engine's clock gives, from its configuration -- its source
@@ -239,4 +239,4 @@ geni_transfer(const uint8_t *tx, uint8_t *rx, uint32_t length)
 	return false;
 }
 
-#endif /* HAKIOS_GENI_SPI_H */
+#endif /* DARWIN_GENI_SPI_H */

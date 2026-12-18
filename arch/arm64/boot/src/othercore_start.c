@@ -71,7 +71,7 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 	running_slide = slide;
 	other_cpu_start.entry = entry;
 	other_cpu_start.boot_args = boot_args_pa;
-	other_cpu_start.probe_keys_pa = g_probe_keys_pa;                 /* hakios probe inputs */
+	other_cpu_start.probe_keys_pa = g_probe_keys_pa;                 /* darwin probe inputs */
 	other_cpu_probe_key0 = other_cpu_probe_key1 = other_cpu_probe_autia = 0;
 	other_cpu_stage = 0;
 	other_cpu_done = 0;
@@ -217,7 +217,7 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 		__asm__ volatile ("msr S3_0_C12_C12_7, %0\nisb" : : "r" (group1));
 		__asm__ volatile ("msr daif, %0" : : "r" (daif));
 	}
-	/* hakios: report the core-200 PAC probe (written by the stub with its caches off) */
+	/* darwin: report the core-200 PAC probe (written by the stub with its caches off) */
 	flush_dcache((uint64_t)(uintptr_t)&other_cpu_probe_key0, (uint64_t)(uintptr_t)&other_cpu_probe_key0 + 8);
 	flush_dcache((uint64_t)(uintptr_t)&other_cpu_probe_key1, (uint64_t)(uintptr_t)&other_cpu_probe_key1 + 8);
 	flush_dcache((uint64_t)(uintptr_t)&other_cpu_probe_autia, (uint64_t)(uintptr_t)&other_cpu_probe_autia + 8);

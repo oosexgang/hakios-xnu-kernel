@@ -100,19 +100,19 @@ pins_changed(void)
 }
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	i2c_device_looked_at(address);
 	return tlmm_model_rd(address);
 }
 
-void hakios_test_wr(vm_offset_t address, uint32_t value) { tlmm_model_wr(address, value); }
+void darwin_test_wr(vm_offset_t address, uint32_t value) { tlmm_model_wr(address, value); }
 /* the IOKit service Darwin's haptic server waits for (iokit/Kernel/BoardHaptics.cpp): counted, not made; and taken away */
 static unsigned haptics_published, haptics_gone;
-void HakiosHapticsReady(void);
-void HakiosHapticsReady(void) { haptics_published++; }
-void HakiosHapticsGone(void);
-void HakiosHapticsGone(void) { haptics_gone++; }
+void DarwinHapticsReady(void);
+void DarwinHapticsReady(void) { haptics_published++; }
+void DarwinHapticsGone(void);
+void DarwinHapticsGone(void) { haptics_gone++; }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 
 /*
@@ -124,7 +124,7 @@ static uint8_t waveforms[1024];
 static size_t waveforms_size;
 
 const uint8_t *
-hakios_wifi_file(const char *name, uint64_t *size)
+darwin_wifi_file(const char *name, uint64_t *size)
 {
 	if (waveforms_size == 0 || strcmp(name, "aw8697_haptic.bin") != 0) {
 		return NULL;
@@ -169,12 +169,12 @@ make_waveforms(unsigned count, unsigned each)
 {
 	make_waveforms_of(count, each, NULL);
 }
-void hakios_haptic_init(void);
-void hakios_haptic_quiesce(void);
+void darwin_haptic_init(void);
+void darwin_haptic_quiesce(void);
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #define get haptic_get
 #include "board/board.c"
 #include "board/haptic.c"
@@ -191,11 +191,11 @@ phone(const char *name, uint16_t chip)
 {
 	board = name;
 	fake_delay_divisor = 5;
-	tlmm_model_at(hakios_board() != NULL ? hakios_board()->pins.tlmm : 0);
-	if (hakios_board() != NULL && hakios_board()->haptic.sda != hakios_board()->haptic.scl) {
-		sda_pin = hakios_board()->haptic.sda;
-		scl_pin = hakios_board()->haptic.scl;
-		reset_pin_of_chip = hakios_board()->haptic.reset;
+	tlmm_model_at(darwin_board() != NULL ? darwin_board()->pins.tlmm : 0);
+	if (darwin_board() != NULL && darwin_board()->haptic.sda != darwin_board()->haptic.scl) {
+		sda_pin = darwin_board()->haptic.sda;
+		scl_pin = darwin_board()->haptic.scl;
+		reset_pin_of_chip = darwin_board()->haptic.reset;
 	}
 	model.after_write = pins_changed;
 	model.cfg[I2C_DEVICE_SDA] = model.cfg[I2C_DEVICE_SCL] = AS_FOUND;
@@ -241,10 +241,10 @@ off_by_default(void)
 {
 	phone("phone-video", 0x9270);
 	boot_args = "";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	usleep(50000);
 	CHECK(model.writes == 0 && !logged("haptic:"), "nothing written, nothing said: %s", log_text);
-	hakios_haptic_quiesce();
+	darwin_haptic_quiesce();
 	CHECK(model.writes == 0, "and nothing at the run's end");
 }
 
@@ -254,7 +254,7 @@ look_only(void)
 {
 	phone("phone-video", 0x9270);
 	boot_args = "haptic=1";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 5000);
 	CHECK(logged("haptic: level 1: a look, reading only"), "the level is said: %s", log_text);
 	CHECK(logged("nobody answers at 0x5a") && logged("does not drive high: the chip is held in reset or not powered"),
@@ -264,7 +264,7 @@ look_only(void)
 	CHECK(logged("function 0, pull 1, 2 mA, input") && logged("function 1, pull 3, 2 mA, input"),
 	    "each pin as it was found, its drive strength in mA: %s", log_text);
 	never();
-	hakios_haptic_quiesce();
+	darwin_haptic_quiesce();
 	CHECK(model.cfg[RESET] == HELD_IN_RESET, "nor at the run's end");
 }
 
@@ -276,7 +276,7 @@ reset_released(void)
 	device.reg[0x7c] = 0x11;                /* the last register compared, other than Android's */
 	device.reg[0x32] = 0x22;                /* a data port: not read, so not compared */
 	boot_args = "haptic=2";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 10000);
 	CHECK(logged("haptic: the reset is released: gpio35 low for 5 ms, then high") && resets_released == 1, "released once: %u",
 	    resets_released);
@@ -288,7 +288,7 @@ reset_released(void)
 	CHECK(logged("registers differ from what Android leaves in them"), "its registers are read and compared");
 	CHECK(!in_reset(), "the chip stays out of reset while the run goes on");
 	never();
-	hakios_haptic_quiesce();
+	darwin_haptic_quiesce();
 	CHECK(in_reset(), "at the run's end the chip is back in reset");
 	never();
 }
@@ -303,12 +303,12 @@ found_released(void)
 	pins_changed();                         /* (the chip out of reset, as it was left) */
 	resets_released = 0;
 	boot_args = "haptic=2";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 10000);
 	CHECK(logged("haptic: the reset is found released already (gpio35 drives high)") && resets_released == 0,
 	    "said, not released again: %u", resets_released);
 	CHECK(!in_reset(), "out of reset while the run goes on");
-	hakios_haptic_quiesce();
+	darwin_haptic_quiesce();
 	CHECK(in_reset(), "at the run's end the chip is put in reset all the same");
 	never();
 }
@@ -348,7 +348,7 @@ configured(void)
 
 	phone("phone-video", 0x9270);
 	boot_args = "haptic=3";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
 	CHECK(logged("haptic: Android's configuration is written"), "said: %s", log_text);
 	for (unsigned i = 0; i < sizeof(androids) / sizeof(androids[0]); i++) {
@@ -361,7 +361,7 @@ configured(void)
 	CHECK(logged("no aw8697_haptic.bin in fw/"), "without the waveforms' file nothing is loaded, and that is said");
 	CHECK(!logged("PUT INTO RESET") && !in_reset(), "nothing was wrong: the chip stays out of reset for the run");
 	CHECK(device.driven_high == 0 && model.elsewhere == 0, "the bus was used as a bus");
-	hakios_haptic_quiesce();
+	darwin_haptic_quiesce();
 	CHECK(in_reset(), "at the run's end the chip is back in reset");
 }
 
@@ -371,7 +371,7 @@ another_wiring(void)
 {
 	phone("phone-keys", 0x9270);
 	boot_args = "haptic=3";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
 	CHECK(model.base == 0x01100000 && sda_pin == 110 && scl_pin == 111 && reset_pin_of_chip == 9, "that board's pins: %#x, %u/%u, %u",
 	    model.base, sda_pin, scl_pin, reset_pin_of_chip);
@@ -381,7 +381,7 @@ another_wiring(void)
 	    device.reg[0x79]);
 	CHECK(model.cfg[36] == 0 && model.cfg[37] == 0 && model.cfg[35] == 0 && model.io[35] == 0, "the first phone's pins are not touched");
 	CHECK(device.driven_high == 0 && model.elsewhere == 0 && analog_while_closed == 0, "and the rest is as on the first");
-	hakios_haptic_quiesce();
+	darwin_haptic_quiesce();
 	CHECK(in_reset(), "back in reset at the run's end");
 }
 
@@ -392,7 +392,7 @@ write_does_not_stick(void)
 	phone("phone-video", 0x9270);
 	deaf_register = 0x1d;
 	boot_args = "haptic=3";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
 	CHECK(logged("0x1d <- 0xcf, reads 0x00: NOT AS WRITTEN"), "said which and what it reads: %s", log_text);
 	CHECK(logged("a register did not read back as written: THE CHIP IS PUT INTO RESET") && in_reset(), "into reset");
@@ -407,7 +407,7 @@ fault_reported(void)
 	phone("phone-video", 0x9270);
 	device.reg[0x02] = 0x20;
 	boot_args = "haptic=3";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
 	CHECK(logged("after the configuration: the chip reports 0x20: UNDER-VOLTAGE"), "said which: %s", log_text);
 	CHECK(logged("a fault: THE CHIP IS PUT INTO RESET") && in_reset(), "into reset");
@@ -420,7 +420,7 @@ another_chip(void)
 {
 	phone("phone-video", 0x9260);
 	boot_args = "haptic=3";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 10000);
 	CHECK(logged("haptic: the chip at 0x5a is 0x9260: NOT THE AW86927 EXPECTED"), "said: %s", log_text);
 	CHECK(logged("THE CHIP IS PUT INTO RESET") && in_reset(), "and it is back in reset");
@@ -434,7 +434,7 @@ nobody_there(void)
 	phone("phone-video", 0x9270);
 	model.after_write = changed;            /* (no chip: the reset pin frees nobody) */
 	boot_args = "haptic=4";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 10000);
 	CHECK(logged("nobody answers at 0x5a") && logged("drives high: the chip should answer"), "said: %s", log_text);
 	CHECK(logged("the chip does not answer: THE CHIP IS PUT INTO RESET") && in_reset(), "the pin is low again");
@@ -449,7 +449,7 @@ waveforms_loaded(void)
 	make_waveforms(3, 40);
 	waveforms[waveforms_size] = 0x55;       /* (past the file's end: not in its sum) */
 	boot_args = "haptic=3";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
 	CHECK(ram_written_closed == 0 && register_written[0x2d] && register_written[0x2e], "the RAM opened before it is written, "
 	    "both bytes of its base said: %u bytes written closed", ram_written_closed);
@@ -470,7 +470,7 @@ waveforms_do_not_add_up(void)
 	make_waveforms(3, 40);
 	waveforms[1] ^= 1;
 	boot_args = "haptic=3";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
 	CHECK(logged("aw8697_haptic.bin does not add up"), "said: %s", log_text);
 	CHECK(!register_written[0x42] && !logged("are in the chip's RAM"), "nothing of it written");
@@ -484,7 +484,7 @@ ram_reads_back_wrong(void)
 	make_waveforms(3, 40);
 	ram_wrong_at = 0x800 + 50;
 	boot_args = "haptic=3";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
 	CHECK(logged("the RAM reads back differently at 0x800"), "said where: %s", log_text);
 	CHECK(logged("THE CHIP IS PUT INTO RESET") && in_reset(), "into reset");
@@ -498,7 +498,7 @@ waveforms_too_short(void)
 	memset(waveforms, 0x11, 7);
 	waveforms_size = 7;
 	boot_args = "haptic=3";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
 	CHECK(logged("no aw8697_haptic.bin in fw/") && !logged("does not add up"), "said: %s", log_text);
 	CHECK(!register_written[0x42] && !register_written[0x2d] && !in_reset(), "nothing of it written, nothing wrong");
@@ -511,7 +511,7 @@ waveforms_in_whole_pieces(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(1, 59);
 	boot_args = "haptic=3";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
 	CHECK(logged("haptic: Android's waveforms: 64 bytes from 0x800 on, 1 waveforms") &&
 	    logged("are in the chip's RAM and read back as written"), "said: %s", log_text);
@@ -526,7 +526,7 @@ an_effect_played(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(3, 40);
 	boot_args = "haptic=4 haptic_effect=3";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
 	CHECK(logged("haptic: waveform 3 is played once") && logged("the waveform has played"), "said: %s", log_text);
 	CHECK(device.reg[0x0a] == 3 && device.reg[0x0b] == 0 && device.reg[0x12] == 0, "waveform 3, then the end, not repeated");
@@ -541,7 +541,7 @@ effect_played(const char *boot, unsigned played)
 	phone("phone-video", 0x9270);
 	make_waveforms(12, 40);
 	boot_args = boot;
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
 	CHECK(device.reg[0x0a] == played, "waveform %u played (%u)", played, device.reg[0x0a]);
 }
@@ -570,7 +570,7 @@ darwin_plays(int16_t level, unsigned ms)
 		samples[i] = (int16_t)(i % 2 ? -level : level);
 	}
 	for (unsigned t = 0; t < ms; t += 5) {
-		CHECK(fake_dev_write("hakios-haptic", samples, sizeof(samples)) == 0, "written");
+		CHECK(fake_dev_write("darwin-haptic", samples, sizeof(samples)) == 0, "written");
 		usleep(5000);
 	}
 }
@@ -582,7 +582,7 @@ a_tap_for_darwin(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(11, 8);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	darwin_plays(20000, 20);
 	WAIT_FOR(logged("haptic: tap 1:"), 2000);
@@ -605,7 +605,7 @@ a_tap_at_a_fixed_gain(void)
 	phone("phone-video", 0x9270);
 	make_waveforms_of(11, 0, uneven);
 	boot_args = "haptic=5 haptic_tap_gain=0x57";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	CHECK(logged("haptic: taps at the fixed gain 0x57 (haptic_tap_gain), as waveform 3, the shortest (12 samples"),
 	    "the tap chosen by its length, and said: %s", log_text);
@@ -630,7 +630,7 @@ a_tap_by_default_unchanged(void)
 	phone("phone-video", 0x9270);
 	make_waveforms_of(11, 0, uneven);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	darwin_plays(20000, 20);
 	WAIT_FOR(logged("haptic: tap 1:"), 2000);
@@ -647,7 +647,7 @@ a_tap_gain_bounded(void)
 	phone("phone-video", 0x9270);
 	make_waveforms_of(11, 0, uneven);
 	boot_args = "haptic=5 haptic_tap_gain=0x200";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	CHECK(logged("haptic: haptic_tap_gain=0x200 is above Android's gain: 0x80"), "said: %s", log_text);
 	darwin_plays(1500, 20);
@@ -665,33 +665,33 @@ a_sample_at_a_time(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(11, 8);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	for (unsigned t = 0; t < 20 && !logged("haptic: tap 1:"); t++) {
-		CHECK(fake_dev_write("hakios-haptic", &sample, sizeof(sample)) == 0, "written");
+		CHECK(fake_dev_write("darwin-haptic", &sample, sizeof(sample)) == 0, "written");
 		usleep(1000);
 	}
 	WAIT_FOR(logged("haptic: tap 1:"), 2000);
 	CHECK(logged("haptic: tap 1: Darwin's waveform peaks at 20000 of 32768"), "said: %s", log_text);
 }
 
-/* the microphone's stand-in for Darwin (hakios_haptic_pretend): 256 is silence, as from Darwin; louder, a tap */
+/* the microphone's stand-in for Darwin (darwin_haptic_pretend): 256 is silence, as from Darwin; louder, a tap */
 static void
 pretended(void)
 {
 	phone("phone-video", 0x9270);
 	make_waveforms(11, 8);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	for (unsigned t = 0; t < 20; t++) {
-		hakios_haptic_pretend(256);
+		darwin_haptic_pretend(256);
 		usleep(5000);
 	}
 	usleep(100000);
 	CHECK(!logged("haptic: tap") && !logged("haptic: vibration"), "silence: %s", log_text);
 	for (unsigned t = 0; t < 4; t++) {
-		hakios_haptic_pretend(3000);
+		darwin_haptic_pretend(3000);
 		usleep(5000);
 	}
 	WAIT_FOR(logged("haptic: tap 1:"), 2000);
@@ -705,7 +705,7 @@ a_vibration_for_darwin(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(11, 8);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	darwin_plays(20000, 300);
 	WAIT_FOR(logged("haptic: vibration 1:"), 2000);
@@ -723,12 +723,12 @@ a_long_write(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(11, 8);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	for (unsigned i = 0; i < 600; i++) {
 		samples[i] = (int16_t)(i % 2 ? -100 : 100);
 	}
-	CHECK(fake_dev_write("hakios-haptic", samples, sizeof(samples)) == 0 && written_frames == 600, "every sample taken: %llu",
+	CHECK(fake_dev_write("darwin-haptic", samples, sizeof(samples)) == 0 && written_frames == 600, "every sample taken: %llu",
 	    (unsigned long long)written_frames);
 }
 
@@ -739,7 +739,7 @@ a_vibration_that_does_not_stop(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(11, 8);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	darwin_plays(20000, 300);
 	WAIT_FOR(logged("haptic: vibration 1:"), 2000);
@@ -756,7 +756,7 @@ a_vibration_that_softens(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(11, 8);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	/* (again, up to three times, if this test's thread was not run for 30 ms on a busy computer: a pause in
 	 * Darwin's waveform, and the motor rightly stopped before the soft part) */
@@ -794,7 +794,7 @@ a_vibration_cut_at_the_limit(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(11, 8);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	/* (again, as above, if a pause of this test's own let the motor stop before the limit) */
 	for (unsigned tries = 0; tries < 3 && !logged("CUT at the limit"); tries++) {
@@ -811,7 +811,7 @@ a_whisper_is_not_played(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(11, 8);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	register_written[0x09] = false;
 	darwin_plays(256, 300);
@@ -830,11 +830,11 @@ nothing_to_play(bool corrupt)
 		waveforms[1] ^= 1;
 	}
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done") || logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	/* what would be a tap, and then a vibration, if the motor were Darwin's (the microphone's stand-in: no device needed) */
 	for (unsigned t = 0; t < 60; t++) {
-		hakios_haptic_pretend(20000);
+		darwin_haptic_pretend(20000);
 		usleep(5000);
 	}
 	usleep(100000);
@@ -844,7 +844,7 @@ nothing_to_play(bool corrupt)
 	    logged("Android's waveforms are not in the chip's RAM: nothing is played"), "and why is said: %s", log_text);
 	CHECK(!logged("THE MOTOR PLAYS WHAT DARWIN PLAYS") && logged("haptic: done"), "the motor is not offered to Darwin");
 	CHECK(!register_written[0x42] && !in_reset(), "nothing of the file written, nothing wrong");
-	hakios_haptic_quiesce();
+	darwin_haptic_quiesce();
 	CHECK(in_reset(), "back in reset at the run's end");
 }
 
@@ -862,7 +862,7 @@ an_effect_cut_on_a_slow_bus(void)
 	device.stretch = 90;                    /* (about half a millisecond each acknowledge: a read a millisecond or more) */
 	keeps_playing = true;
 	boot_args = "haptic=4 haptic_effect=2";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 30000);
 	CHECK(logged("haptic: waveform 2 is played once") && logged("STILL PLAYING after 1000 ms: stopped"), "said: %s", log_text);
 	/* (the look under way when the limit comes, and the stop's own write: a few ms past it, no more) */
@@ -881,7 +881,7 @@ a_fault_after_a_tap(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(11, 8);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	darwin_plays(20000, 20);
 	WAIT_FOR(logged("haptic: tap 1:"), 2000);
@@ -908,11 +908,11 @@ not_listed(void)
 {
 	phone("qemu-virt", 0x9270);
 	boot_args = "haptic=5";
-	hakios_haptic_init();
+	darwin_haptic_init();
 	usleep(50000);
 	CHECK(logged("haptic: disabled: this board's board.dts lists no \"haptic-aw86927\""), "said: %s", log_text);
 	CHECK(model.writes == 0 && model.elsewhere == 0, "nothing touched");
-	hakios_haptic_quiesce();
+	darwin_haptic_quiesce();
 	CHECK(model.writes == 0, "nor at the run's end");
 }
 

@@ -53,7 +53,7 @@ diff --git a/SETUP/kextsymboltool/kextsymboltool.c b/SETUP/kextsymboltool/kextsy
 -		err = kError;
 -		goto finish;
 +		/*
-+		 * HakiOS builds XNU without the full DriverKit / IOUserServer surface, so a few
++		 * Darwin builds XNU without the full DriverKit / IOUserServer surface, so a few
 +		 * declared exports -- the generated *_Invoke and _Dispatch dispatch symbols -- are
 +		 * not present in the kernel.  A stock build has them, keeps num_removed_syms at 0 and
 +		 * never reaches here.  Omit the absent symbols from the set and carry on rather than
@@ -234,7 +234,7 @@ diff --git a/iokit/conf/files b/iokit/conf/files
  iokit/Tests/TestServices/TestIODataQueues.cpp optional iokitcpp
 -./Tests/TestServices/TestDextRematch.iig.cpp optional iokitcpp
 -iokit/Tests/TestServices/TestDextRematchKernel.cpp optional iokitcpp
-+# hakios: an xnu-internal DriverKit test whose iig output no SDK carries (Apple's iig is closed and
++# darwin: an xnu-internal DriverKit test whose iig output no SDK carries (Apple's iig is closed and
 +# macOS-only); left out unless the option iig_test_dext_rematch is configured
 +./Tests/TestServices/TestDextRematch.iig.cpp optional iig_test_dext_rematch
 +iokit/Tests/TestServices/TestDextRematchKernel.cpp optional iig_test_dext_rematch
@@ -365,7 +365,7 @@ diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
  
 -LDFLAGS_KERNEL_ONLY_CONFIG_RELEASEARM64     = \
 -	-Wl,-exported_symbols_list,$(TARGET)/all-kpi.exp
-+# hakios: no exported symbols list, as in DEVELOPMENT. Apple's (all-kpi.exp) names what its closed parts have and this
++# darwin: no exported symbols list, as in DEVELOPMENT. Apple's (all-kpi.exp) names what its closed parts have and this
 +# kernel has not -- SPTM's and the DARTs' calls, DriverKit's state copiers -- and the link of a RELEASE kernel stopped on
 +# each; no extension is linked against this kernel's exports here.
 +LDFLAGS_KERNEL_ONLY_CONFIG_RELEASEARM64     =
@@ -381,12 +381,12 @@ diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
 -# Link binary support library
 -ifneq ($(CURRENT_MACHINE_CONFIG),NONE)
 +LD_KERNEL_ARCHIVES = $(LDFLAGS_KERNEL_SDK) -lfirehose_kernel -lpthread_kext
-+# hakios: objects made outside this tree (the Wi-Fi driver, board/lx.c), linked when given
-+LD_KERNEL_ARCHIVES += $(HAKIOS_OBJECTS)
++# darwin: objects made outside this tree (the Wi-Fi driver, board/lx.c), linked when given
++LD_KERNEL_ARCHIVES += $(DARWIN_OBJECTS)
 +
-+# Link binary support library.  hakios: BCM2837 is a non-Apple board with no closed
++# Link binary support library.  darwin: BCM2837 is a non-Apple board with no closed
 +# KernelSupport lib$(CURRENT_MACHINE_CONFIG).os.*.a; its platform code is built into the kernel
-+# (GenericARMPE and the HakiOS drivers), so skip the force_load for it.
++# (GenericARMPE and the Darwin drivers), so skip the force_load for it.
 +ifeq ($(filter NONE BCM2837,$(CURRENT_MACHINE_CONFIG)),)
          LDFLAGS_KERNEL_ONLY += -rdynamic -Wl,-force_load,$(KDKROOT)/System/Library/KernelSupport/lib$(CURRENT_MACHINE_CONFIG).os.$(CURRENT_KERNEL_CONFIG).a
  endif
@@ -422,7 +422,7 @@ diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
  osfmk/arm64/sptm/pmap/pmap_ppl_interface.c	optional nos_arm_asm config_sptm
  osfmk/arm64/sptm/start_sptm.s		optional nos_arm_asm config_sptm
 -osfmk/arm64/amcc_rorgn_sptm.c		optional nos_arm_asm config_sptm
-+#osfmk/arm64/amcc_rorgn_sptm.c		optional nos_arm_asm config_sptm   # hakios: Apple AMCC/CTRR lockdown, N/A on BCM2837
++#osfmk/arm64/amcc_rorgn_sptm.c		optional nos_arm_asm config_sptm   # darwin: Apple AMCC/CTRR lockdown, N/A on BCM2837
  osfmk/arm64/sptm/arm_init_sptm.c	optional config_sptm
  osfmk/arm64/sop.c			optional config_sptm
  
@@ -437,7 +437,7 @@ diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
 +#osfmk/arm64/amcc_rorgn_ppl.c optional nos_arm_asm config_pmap_ppl
 +#osfmk/arm64/amcc_rorgn_ppl_amcc.c optional nos_arm_asm config_pmap_ppl
 +#osfmk/arm64/amcc_rorgn_common.c optional nos_arm_asm
-+#osfmk/arm64/amcc_rorgn_pv_ctrr.c optional nos_arm_asm   # hakios: Apple AMCC/CTRR lockdown, N/A on BCM2837
++#osfmk/arm64/amcc_rorgn_pv_ctrr.c optional nos_arm_asm   # darwin: Apple AMCC/CTRR lockdown, N/A on BCM2837
  osfmk/arm64/bcopy.s standard
  osfmk/arm64/bzero.s standard
  osfmk/arm/caches.c		standard
@@ -466,7 +466,7 @@ diff --git a/osfmk/kern/kalloc.h b/osfmk/kern/kalloc.h
   * @param type          the type which the pointer will be checked against.
   */
 +#if XNU_NO_TYPE_BUILTINS
-+/* hakios: toolchains without __builtin_xnu_types_compatible skip the check. */
++/* darwin: toolchains without __builtin_xnu_types_compatible skip the check. */
 +#define KALLOC_TYPE_IS_COMPATIBLE_PTR(ptr, type)  (1)
 +#else
  #define KALLOC_TYPE_IS_COMPATIBLE_PTR(ptr, type)                         \

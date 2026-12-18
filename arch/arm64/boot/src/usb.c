@@ -55,7 +55,7 @@ usb_dummy_notify(void *event, void *ctx)
 static int
 usb_start(void)
 {
-	static const efi_guid usb_guid = HAKIOS_USB_DEVICE_GUID;
+	static const efi_guid usb_guid = DARWIN_USB_DEVICE_GUID;
 	static const efi_guid qcom_usb_guid = QCOM_USB_DEVICE_GUID;
 	static const efi_guid init_guid = QCOM_USB_INIT_EVENT_GUID;
 	static const void *cfg = usb_cfg_desc, *ss_cfg = usb_ss_cfg_desc;
@@ -71,7 +71,7 @@ usb_start(void)
 			BS->close_event(event);
 		}
 		if (EFI_ERROR(BS->locate_protocol(&qcom_usb_guid, NULL, (void **)&USB))) {
-			print("usb: HakiOS and vendor device protocols not found\n");
+			print("usb: Darwin and vendor device protocols not found\n");
 			return 0;
 		}
 	}

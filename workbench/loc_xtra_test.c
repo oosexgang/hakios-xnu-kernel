@@ -14,7 +14,7 @@ static int failures;
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 
 static uint8_t frame[512], tlvs[400];
-static struct hakios_loc_state state;
+static struct darwin_loc_state state;
 
 static void
 fresh(void)
@@ -68,7 +68,7 @@ validity(void)
 	v[9] = 0;
 	n = status(0, 0);
 	n = tlv(n, 0x10, v, sizeof(v));
-	CHECK(hakios_loc_apply(&state, frame, message(4, 0x37, n)) == 1, "a change");
+	CHECK(darwin_loc_apply(&state, frame, message(4, 0x37, n)) == 1, "a change");
 	CHECK(state.xtra.validity_status == 0 && state.xtra.valid_from == from && state.xtra.valid_hours == 168,
 	    "status %d, from %llu, %u hours", state.xtra.validity_status, (unsigned long long)state.xtra.valid_from,
 	    state.xtra.valid_hours);
@@ -107,14 +107,14 @@ source(void)
 	n = status(0, 0);
 	n = tlv(n, 0x10, sizes, sizeof(sizes));
 	n = servers(n, 0x11, urls, 3, 0);
-	CHECK(hakios_loc_apply(&state, frame, message(4, 0x36, n)) == 1, "a change");
+	CHECK(darwin_loc_apply(&state, frame, message(4, 0x36, n)) == 1, "a change");
 	CHECK(state.xtra.max_file == 133120 && state.xtra.max_part == 10240, "sizes %u, %u", state.xtra.max_file,
 	    state.xtra.max_part);
 	CHECK(state.xtra.servers == 3 && strcmp(state.xtra.server[0], urls[0]) == 0 && strcmp(state.xtra.server[2], urls[2]) == 0,
 	    "%u servers, the first %s", state.xtra.servers, state.xtra.server[0]);
 	/* a list whose last URL runs past the TLV: the servers already known are kept */
 	n = servers(0, 0x11, urls, 2, 1);
-	hakios_loc_apply(&state, frame, message(4, 0x36, n));
+	darwin_loc_apply(&state, frame, message(4, 0x36, n));
 	CHECK(state.xtra.servers == 3, "kept (%u)", state.xtra.servers);
 }
 
@@ -127,7 +127,7 @@ request(void)
 	fresh();
 	n = tlv(0, 1, sizes, sizeof(sizes));
 	n = servers(n, 0x10, urls, 1, 0);
-	CHECK(hakios_loc_apply(&state, frame, message(4, 0x29, n)) == 1, "a change");
+	CHECK(darwin_loc_apply(&state, frame, message(4, 0x29, n)) == 1, "a change");
 	CHECK(state.xtra.requests == 1 && state.xtra.max_part == 512 && state.xtra.servers == 1, "request %u, part %u, %u servers",
 	    state.xtra.requests, state.xtra.max_part, state.xtra.servers);
 }
@@ -141,12 +141,12 @@ parts(void)
 	fresh();
 	n = status(0, 0);
 	n = tlv(n, 0x10, &part, 2);
-	CHECK(hakios_loc_apply(&state, frame, message(4, 0xa7, n)) == 1, "a change");
+	CHECK(darwin_loc_apply(&state, frame, message(4, 0xa7, n)) == 1, "a change");
 	CHECK(state.xtra.parts_taken == 1 && state.xtra.part_number == 1 && state.xtra.part_status == 0, "taken");
 	part = 2;
 	n = status(0, 10);                      /* a format it does not read */
 	n = tlv(n, 0x10, &part, 2);
-	hakios_loc_apply(&state, frame, message(4, 0x35, n));
+	darwin_loc_apply(&state, frame, message(4, 0x35, n));
 	CHECK(state.xtra.parts_taken == 1 && state.xtra.part_number == 2 && state.xtra.part_status == 10, "refused");
 }
 
@@ -158,30 +158,30 @@ refused(void)
 
 	fresh();
 	n = tlv(0, 2, result, sizeof(result));
-	CHECK(hakios_loc_apply(&state, frame, message(2, 0xa7, n)) == 1, "a change");
+	CHECK(darwin_loc_apply(&state, frame, message(2, 0xa7, n)) == 1, "a change");
 	CHECK(state.xtra.refused == 1 && state.xtra.refused_error == 94, "refused %u, error %d", state.xtra.refused,
 	    state.xtra.refused_error);
 	result[0] = 0;
 	result[1] = 0;
 	n = tlv(0, 2, result, sizeof(result));
-	hakios_loc_apply(&state, frame, message(2, 0xa7, n));
+	darwin_loc_apply(&state, frame, message(2, 0xa7, n));
 	CHECK(state.xtra.refused == 1, "a success is no refusal");
 }
 
 static uint8_t sent[2048];
 static size_t sent_length;
 
-static struct hakios_qrtr_port *
-fake_open(hakios_qrtr_receive_t receive, hakios_qrtr_server_t server, void *context)
+static struct darwin_qrtr_port *
+fake_open(darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
 {
 	(void)receive;
 	(void)server;
 	(void)context;
-	return (struct hakios_qrtr_port *)sent;
+	return (struct darwin_qrtr_port *)sent;
 }
 
 static int
-fake_send(struct hakios_qrtr_port *port, uint32_t node, uint32_t to, const void *data, size_t length)
+fake_send(struct darwin_qrtr_port *port, uint32_t node, uint32_t to, const void *data, size_t length)
 {
 	(void)port;
 	(void)node;
@@ -192,7 +192,7 @@ fake_send(struct hakios_qrtr_port *port, uint32_t node, uint32_t to, const void 
 }
 
 static int
-fake_lookup(struct hakios_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
+fake_lookup(struct darwin_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
 {
 	(void)port;
 	(void)service;
@@ -202,7 +202,7 @@ fake_lookup(struct hakios_qrtr_port *port, uint32_t service, uint32_t version, u
 }
 
 static void
-fake_close(struct hakios_qrtr_port *port)
+fake_close(struct darwin_qrtr_port *port)
 {
 	(void)port;
 }
@@ -210,15 +210,15 @@ fake_close(struct hakios_qrtr_port *port)
 static void
 wire(void)
 {
-	static const struct hakios_qrtr_ops ops = { .open = fake_open, .send = fake_send, .lookup = fake_lookup, .close = fake_close };
-	struct hakios_loc_client client;
+	static const struct darwin_qrtr_ops ops = { .open = fake_open, .send = fake_send, .lookup = fake_lookup, .close = fake_close };
+	struct darwin_loc_client client;
 	uint8_t data[1024];
 	const uint8_t *q;
 
 	for (unsigned i = 0; i < sizeof(data); i++) data[i] = (uint8_t)i;
-	CHECK(hakios_loc_client_open(&client, &ops, NULL, NULL) == 0, "open");
+	CHECK(darwin_loc_client_open(&client, &ops, NULL, NULL) == 0, "open");
 	client.connected = true;
-	CHECK(hakios_loc_client_xtra_part(&client, 64145, 63, 5, data, sizeof(data)) == 0, "sent");
+	CHECK(darwin_loc_client_xtra_part(&client, 64145, 63, 5, data, sizeof(data)) == 0, "sent");
 	CHECK(sent[0] == 0 && sent[3] == 0xa7 && sent[4] == 0, "Inject XTRA Data");
 	CHECK((size_t)(sent[5] | sent[6] << 8) == sent_length - 7, "the length");
 	q = sent + 7;
@@ -233,9 +233,9 @@ wire(void)
 	CHECK(q[0] == 0x10 && q[1] == 4, "the format");
 	q += 7;
 	CHECK((size_t)(q - sent) == sent_length, "nothing more");
-	CHECK(hakios_loc_client_xtra_part(&client, 64145, 63, 0, data, 10) != 0, "no part 0");
-	CHECK(hakios_loc_client_xtra_part(&client, 2000, 2, 1, data, 1025) != 0, "no part over 1024 bytes");
-	CHECK(hakios_loc_client_xtra_query(&client) == 0 && sent[3] == 0x36 && sent_length == 7, "the questions, Source last");
+	CHECK(darwin_loc_client_xtra_part(&client, 64145, 63, 0, data, 10) != 0, "no part 0");
+	CHECK(darwin_loc_client_xtra_part(&client, 2000, 2, 1, data, 1025) != 0, "no part over 1024 bytes");
+	CHECK(darwin_loc_client_xtra_query(&client) == 0 && sent[3] == 0x36 && sent_length == 7, "the questions, Source last");
 }
 
 int

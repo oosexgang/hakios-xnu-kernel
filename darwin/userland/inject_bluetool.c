@@ -1,5 +1,5 @@
 /*
- * libhakios-bluetool.dylib: inside BlueTool (/usr/sbin/BlueTool -R, the job com.apple.BlueTool), the service bluetoothd
+ * libdarwin-bluetool.dylib: inside BlueTool (/usr/sbin/BlueTool -R, the job com.apple.BlueTool), the service bluetoothd
  * asks to bring its controller up, answered for this phone's controller.
  *
  * On an iPhone 11 BlueTool boots the Broadcom module: it asks MobileGestalt who made the Wi-Fi (kMGQWifiVendor, from the
@@ -10,7 +10,7 @@
  * on its own queue, answers nobody meanwhile -- Settings hung in -[CBXpcConnection _sendBarrier] once it went to the
  * background (logs/141813-run.log in hakios-sm7325).
  *
- * So in this process com.apple.BlueTool answers by what the kernel did (sysctl kern.hakios.bt_state):
+ * So in this process com.apple.BlueTool answers by what the kernel did (sysctl kern.darwin.bt_state):
  *   {"script": "boot" or "init", "btaddress"}  result 0 once the controller is Darwin's (state 2) -- waited for while
  *                                              its bring-up is under way (state 1), a minute at most -- else 1, which
  *                                              bluetoothd takes for a failed boot;
@@ -81,7 +81,7 @@ bt_state(void)
 	int state = 0;
 	size_t size = sizeof(state);
 
-	return sysctlbyname("kern.hakios.bt_state", &state, &size, NULL, 0) == 0 ? state : -2;
+	return sysctlbyname("kern.darwin.bt_state", &state, &size, NULL, 0) == 0 ? state : -2;
 }
 
 /* boot and init: done by the kernel -- 0 once the controller is Darwin's, 1 when it is not and will not be */
@@ -94,7 +94,7 @@ booted(const char *script)
 		usleep(100000);
 		state = bt_state();
 	}
-	say("hakios: BlueTool: \"%s\": the kernel's controller is %s (kern.hakios.bt_state %d)\n", script,
+	say("darwin: BlueTool: \"%s\": the kernel's controller is %s (kern.darwin.bt_state %d)\n", script,
 	    state == 2 ? "Darwin's: done" : state == 1 ? "still coming up after a minute" : state == 3 ? "identified only (bt=1)" :
 	    state == -1 ? "powered down after a failed bring-up" : "not there", state);
 	return state == 2 ? 0 : 1;
@@ -123,12 +123,12 @@ answer(xpc_connection_t peer, xpc_object_t message)
 		if (strcmp(script, "boot") == 0 || strcmp(script, "init") == 0) {
 			result = booted(script);
 		} else {
-			say("hakios: BlueTool: \"%s\": nothing to do for the kernel's controller\n", script);
+			say("darwin: BlueTool: \"%s\": nothing to do for the kernel's controller\n", script);
 		}
 		xpc_dictionary_set_int64(reply, "result", result);
 		xpc_dictionary_set_int64(inner, "result", result);
 	} else if (command != NULL) {
-		say("hakios: BlueTool: command \"%s\": nothing to do for the kernel's controller\n", command);
+		say("darwin: BlueTool: command \"%s\": nothing to do for the kernel's controller\n", command);
 		xpc_dictionary_set_string(reply, "output", "");
 		xpc_dictionary_set_string(inner, "output", "");
 		xpc_dictionary_set_int64(inner, "result", 0);
@@ -136,7 +136,7 @@ answer(xpc_connection_t peer, xpc_object_t message)
 		/* (neither: said whole, and answered as a command would be, an empty output and result 0) */
 		char *text = xpc_copy_description(message);
 
-		say("hakios: BlueTool: asked %s\n", text != NULL ? text : "(?)");
+		say("darwin: BlueTool: asked %s\n", text != NULL ? text : "(?)");
 		free(text);
 		xpc_dictionary_set_string(reply, "output", "");
 		xpc_dictionary_set_int64(reply, "result", 0);
@@ -170,6 +170,6 @@ bluetool_init(void)
 		xpc_connection_resume(peer);
 	});
 	xpc_connection_resume(listener);
-	say("hakios: BlueTool: com.apple.BlueTool answers for the kernel's controller (kern.hakios.bt_state %d)\n", bt_state());
+	say("darwin: BlueTool: com.apple.BlueTool answers for the kernel's controller (kern.darwin.bt_state %d)\n", bt_state());
 	dispatch_main();
 }

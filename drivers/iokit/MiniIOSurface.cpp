@@ -34,9 +34,9 @@
 
 #include "MiniIOSurface.h"
 
-extern "C" void hakios_tl(const char * format, ...) __printflike(1, 2);
-/* hakios: once user space owns the console the kernel's IOLog reaches no log we can read: say it in the loader's */
-#define IOLog(...) hakios_tl(__VA_ARGS__)
+extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
+/* darwin: once user space owns the console the kernel's IOLog reaches no log we can read: say it in the loader's */
+#define IOLog(...) darwin_tl(__VA_ARGS__)
 
 static_assert(sizeof(struct minisurf_plane) == 0x80, "plane layout");
 static_assert(sizeof(struct minisurf_result) == 0x68, "result layout");
@@ -121,7 +121,7 @@ static IOLock *         gSurfaceLock;
 static OSArray *        gBridgedKeys;
 static MiniIOSurface *  gSurfaceTable[MINISURF_TABLE_SIZE];     /* index = surface number; [0] unused */
 static uint32_t         gSurfaceNext = 1;
-extern "C" uint64_t     hakios_gpu_trim_all(void);     /* (BoardGPU.cpp) */
+extern "C" uint64_t     darwin_gpu_trim_all(void);     /* (BoardGPU.cpp) */
 static uint32_t         gSurfaceCount;
 static uint64_t         gSurfaceBytes;
 static uint32_t         gSurfaceUnheld;         /* surfaces around client memory that could not be made (said a few times) */
@@ -204,7 +204,7 @@ surfaceMemoryWriteBack(const void * from, vm_size_t bytes)
 	__asm__ volatile ("dsb sy" ::: "memory");
 }
 
-/* (what it costs, for sysctl kern.hakios.gpu_memory: locks that found the GPU's drawing newer than the cache, those of
+/* (what it costs, for sysctl kern.darwin.gpu_memory: locks that found the GPU's drawing newer than the cache, those of
  * them that had to wait for the GPU, and the time they waited) */
 static uint64_t gSurfaceLockSyncs, gSurfaceLockWaits, gSurfaceLockWaited;
 
@@ -889,7 +889,7 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 		s->memory = surfaceMemory((vm_size_t) PAGE_SIZE + (wrapped ? 0 : alloc));
 	}
 	/* (none: the GPU's programs' kept buffers let go -- BoardGPU.cpp's trimming -- and once more) */
-	if (s->memory == NULL && hakios_gpu_trim_all() != 0) {
+	if (s->memory == NULL && darwin_gpu_trim_all() != 0) {
 		s->memory = surfaceMemory((vm_size_t) PAGE_SIZE + (wrapped ? 0 : alloc));
 	}
 	if (s->memory == NULL) {
@@ -998,14 +998,14 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 	 * The ten-bit FourCCs without alpha ('w30r': two bits of padding, not alpha) made BGRA above: whoever made the surface
 	 * still holds it to be what it asked for -- a CVPixelBuffer keeps its own FourCC, and VideoToolbox reads one of 'w30r'
 	 * through RGB10A2Unorm, whose two top bits are alpha, zero in every such pixel: its pictures came out transparent.
-	 * The FourCC asked for is kept in the values, where this port's Metal reads it (HakiosMetalCA.m: a ten-bit view of
+	 * The FourCC asked for is kept in the values, where this port's Metal reads it (DarwinMetalCA.m: a ten-bit view of
 	 * such a surface reads alpha as one).
 	 */
 	if (asked != format && (asked == 'w30r' || asked == 'w30R') && s->values != NULL) {
 		OSNumber * n = OSNumber::withNumber(asked, 32);
 
 		if (n != NULL) {
-			s->values->setObject("HakiosAskedPixelFormat", n);
+			s->values->setObject("DarwinAskedPixelFormat", n);
 			n->release();
 			s->updateValuesState();
 		}

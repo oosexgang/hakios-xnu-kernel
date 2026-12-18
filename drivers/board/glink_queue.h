@@ -8,8 +8,8 @@
  * their numbers, and how long each is, are here too. Whose doorbell is rung, and what is done with each,
  * is each driver's.
  */
-#ifndef HAKIOS_GLINK_QUEUE_H
-#define HAKIOS_GLINK_QUEUE_H
+#ifndef DARWIN_GLINK_QUEUE_H
+#define DARWIN_GLINK_QUEUE_H
 
 #include <mach/mach_types.h>
 
@@ -119,4 +119,4 @@ glink_message_length(const struct glink_message *message, uint32_t piece)
 	return (whole + 7) & ~7ull;
 }
 
-#endif /* HAKIOS_GLINK_QUEUE_H */
+#endif /* DARWIN_GLINK_QUEUE_H */

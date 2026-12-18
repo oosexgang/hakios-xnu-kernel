@@ -69,14 +69,14 @@ publish(uint32_t flags, int soc, int mv, int ma, int c)
 static unsigned reported, reported_size;
 static unsigned char last_report[256];
 void
-HakiosBatteryReport(const void *state, unsigned size)
+DarwinBatteryReport(const void *state, unsigned size)
 {
 	reported++;
 	reported_size = size;
 	memcpy(last_report, state, size < sizeof(last_report) ? size : sizeof(last_report));
 }
 
-void hakios_tl(const char *format __unused, ...) {}
+void darwin_tl(const char *format __unused, ...) {}
 
 /*
  * The driver's copy of the cache, which a test can have the loader write into while it is made: half of it
@@ -117,37 +117,37 @@ clock_ahead(unsigned seconds)
  * report is made when the driver says the loader's cache is passed on again -- after its look at which source is in
  * use, before it goes on with the cache's values.
  */
-struct hakios_battery_state;
-static const struct hakios_battery_state *report_when_passed_on;
+struct darwin_battery_state;
+static const struct darwin_battery_state *report_when_passed_on;
 static int said_while_reported(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
 /* the driver's includes are the kernel's: the fake kernel answers for them */
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
 #include "board/board.c"
-#include "board/log.h"                  /* (the driver's own, here first: its hakios_say() is the one below) */
-#define hakios_say said_while_reported
+#include "board/log.h"                  /* (the driver's own, here first: its darwin_say() is the one below) */
+#define darwin_say said_while_reported
 #define memcpy copy_while_updated
 #define mach_absolute_time driver_clock
 #include "board/battery.c"
 #undef mach_absolute_time
 #undef memcpy
-#undef hakios_say
+#undef darwin_say
 #undef printf                           /* (the driver's is its own: what the test prints is the test's) */
 
 static int
 said_while_reported(const char *format, ...)
 {
-	const struct hakios_battery_state *report;
+	const struct darwin_battery_state *report;
 	va_list list;
 	int length;
 
 	va_start(list, format);
-	length = hakios_vsay(true, format, list);
+	length = darwin_vsay(true, format, list);
 	va_end(list);
 	if (strstr(format, "is passed on again") != NULL &&
 	    (report = __atomic_exchange_n(&report_when_passed_on, NULL, __ATOMIC_RELAXED)) != NULL) {
-		hakios_battery_report(report);
+		darwin_battery_report(report);
 	}
 	return length;
 }
@@ -193,8 +193,8 @@ read_and_followed(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | CHARGER | VOLTAGE_VALID | CHARGING, 73, 4012, 850, 31);
-	CHECK(hakios_battery_temperature() == -273, "the temperature is not known before the first look");
-	hakios_battery_init();
+	CHECK(darwin_battery_temperature() == -273, "the temperature is not known before the first look");
+	darwin_battery_init();
 	/* (a look's values are taken one after another: waited for until the last of them is in) */
 	WAIT_FOR(s("battery_soc") == 73 && s("battery_temperature_c") == 31 && s("battery_charger_action") == 7, 2000);
 	CHECK(s("battery_soc") == 73 && s("battery_voltage_mv") == 4012 && s("battery_current_ma") == 850 &&
@@ -202,7 +202,7 @@ read_and_followed(void)
 	    s("battery_current_ma"), s("battery_temperature_c"));
 	CHECK(s("battery_present") == 1 && s("battery_charger_present") == 1 && s("battery_charging") == 1 &&
 	    s("battery_soc_estimated") == 0 && s("battery_charger_action") == 7, "the flags, one a sysctl");
-	CHECK(hakios_battery_temperature() == 31, "... and for the flashlight's guard: %d C", hakios_battery_temperature());
+	CHECK(darwin_battery_temperature() == 31, "... and for the flashlight's guard: %d C", darwin_battery_temperature());
 	CHECK(mapped == 1 && mapped_elsewhere == 0, "the cache's page is mapped once, and nothing else");
 	CHECK(logged("battery: Qualcomm UEFI cache at pa") && logged("polling every 5 seconds"), "said where a run can be watched: %s", log_text);
 	/* (the thread takes the values, then says them: the line is waited for on its own) */
@@ -220,7 +220,7 @@ estimated_and_without_voltage(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | ESTIMATED, 40, 3700, 0, 25);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(s("battery_soc") == 40, 2000);
 	CHECK(s("battery_soc_estimated") == 1, "an estimate is said to be one");
 	CHECK(s("battery_voltage_mv") == -1, "a voltage the firmware does not vouch for is not passed on: %d", s("battery_voltage_mv"));
@@ -232,7 +232,7 @@ torn_update(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 55, 3800, -200, 28);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(s("battery_soc") == 55, 2000);
 	cache->sequence++;                      /* an update begins ... */
 	cache->soc_percent = 99;
@@ -252,7 +252,7 @@ updated_while_copied(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 30, 3500, 0, 28);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(s("battery_soc") == 30, 2000);
 	race_mv = 4200;
 	race_soc = 90;                          /* (armed: the next copy is torn -- its percent the old, its voltage the new) */
@@ -268,7 +268,7 @@ empty_and_full(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 0, 3300, 0, 20);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(s("battery_soc") == 0, 2000);
 	CHECK(s("battery_soc") == 0, "0%% is taken: %d", s("battery_soc"));
 	publish(VALID | PRESENT | VOLTAGE_VALID, 100, 4400, 0, 20);
@@ -282,7 +282,7 @@ impossible_values(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 61, 3900, 0, 27);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(s("battery_soc") == 61, 2000);
 	publish(VALID | PRESENT | VOLTAGE_VALID, 150, 3900, 0, 27);
 	usleep(250 * 1000);
@@ -303,7 +303,7 @@ not_a_cache(void)
 	cache->magic = 0x1122334455667788ull;
 	cache->soc_percent = 50;
 	cache->flags = VALID;
-	hakios_battery_init();
+	darwin_battery_init();
 	usleep(250 * 1000);
 	CHECK(s("battery_soc") == -1 && s("battery_temperature_c") == -273, "unknown stays unknown: %d%%, %d C", s("battery_soc"),
 	    s("battery_temperature_c"));
@@ -317,7 +317,7 @@ shorter_cache(void)
 	phone("phone-cmd");
 	cache->size = sizeof(*cache) - 4;
 	publish(VALID, 50, 0, 0, 20);
-	hakios_battery_init();
+	darwin_battery_init();
 	usleep(250 * 1000);
 	CHECK(s("battery_soc") == -1, "not read: %d", s("battery_soc"));
 	CHECK(logged("battery: bad xnuloader cache at") && !logged("polling every 5 seconds"), "said, and not watched: %s", log_text);
@@ -332,7 +332,7 @@ goes_bad_later(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 61, 3900, 0, 27);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(s("battery_soc") == 61, 2000);
 	cache->magic ^= 1;
 	publish(VALID | PRESENT | VOLTAGE_VALID, 11, 3400, 0, 27);
@@ -360,7 +360,7 @@ another_version(void)
 	phone("phone-cmd");
 	cache->version = 2;
 	publish(VALID, 50, 0, 0, 20);
-	hakios_battery_init();
+	darwin_battery_init();
 	usleep(250 * 1000);
 	CHECK(s("battery_soc") == -1, "a cache of a layout this driver does not know is not read: %d", s("battery_soc"));
 	CHECK(logged("battery: bad xnuloader cache at") && logged("version 2"), "and why is said: %s", log_text);
@@ -373,7 +373,7 @@ no_address(void)
 	phone("phone-cmd");
 	boot_args = "battery=1";
 	publish(VALID, 50, 0, 0, 20);
-	hakios_battery_init();
+	darwin_battery_init();
 	usleep(150 * 1000);
 	CHECK(mapped == 0 && mapped_elsewhere == 0 && s("battery_soc") == -1, "nothing mapped, nothing known");
 	CHECK(logged("battery: xnuloader did not provide battery_shared_pa"), "and why is said: %s", log_text);
@@ -389,7 +389,7 @@ asked_for_none(void)
 	snprintf(arguments, sizeof(arguments), "battery=0 battery_shared_pa=%#llx", CACHE_PA);
 	boot_args = arguments;
 	publish(VALID, 50, 0, 0, 20);
-	hakios_battery_init();
+	darwin_battery_init();
 	usleep(150 * 1000);
 	CHECK(mapped == 0 && s("battery_soc") == -1 && !logged("battery:"), "battery=0: nothing mapped, nothing said");
 }
@@ -399,7 +399,7 @@ address_zero(void)
 {
 	phone("phone-cmd");
 	boot_args = "battery=1 battery_shared_pa=0";
-	hakios_battery_init();
+	darwin_battery_init();
 	usleep(150 * 1000);
 	CHECK(mapped == 0 && mapped_elsewhere == 0, "nothing mapped at 0");
 	CHECK(logged("battery: xnuloader did not provide battery_shared_pa"), "said: %s", log_text);
@@ -414,7 +414,7 @@ off_by_default(void)
 	snprintf(arguments, sizeof(arguments), "battery_shared_pa=%#llx", CACHE_PA);
 	boot_args = arguments;
 	publish(VALID, 50, 0, 0, 20);
-	hakios_battery_init();
+	darwin_battery_init();
 	usleep(150 * 1000);
 	CHECK(mapped == 0 && s("battery_soc") == -1, "without battery=1 the page is not even mapped");
 	CHECK(!logged("battery:"), "and nothing is said: %s", log_text);
@@ -425,7 +425,7 @@ board_without_it(void)
 {
 	phone("qemu-virt");
 	publish(VALID, 50, 0, 0, 20);
-	hakios_battery_init();
+	darwin_battery_init();
 	usleep(150 * 1000);
 	CHECK(mapped == 0 && mapped_elsewhere == 0 && s("battery_soc") == -1, "a board that does not list the feature maps nothing");
 	CHECK(!logged("battery:"), "and says nothing: %s", log_text);
@@ -435,14 +435,14 @@ board_without_it(void)
 static void
 from_the_dsp(void)
 {
-	struct hakios_battery_state state = {
+	struct darwin_battery_state state = {
 		.size = sizeof(state), .percent_hundredths = 8349, .voltage_uv = 4201000, .current_ua = -512000,
 		.temperature_hundredths = 3149, .present = 1, .external = 1, .status = 1, .full_uah = 4100000,
 		.design_uah = 4250000, .cycles = 212,
 	};
 
 	phone("phone-cmd");
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(s("battery_soc") == 83 && s("battery_voltage_mv") == 4201 && s("battery_current_ma") == -512 &&
 	    s("battery_temperature_c") == 31, "rounded to what the sysctls carry: %d%%, %d mV, %d mA, %d C", s("battery_soc"),
 	    s("battery_voltage_mv"), s("battery_current_ma"), s("battery_temperature_c"));
@@ -453,7 +453,7 @@ from_the_dsp(void)
 	CHECK(reported == 1 && reported_size == sizeof(state), "handed on whole to the power source Darwin reads");
 	state.percent_hundredths = 10160;       /* (a gauge above its own full charge: 102%) */
 	state.full_uah = 0;
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(s("battery_soc") == 100 && s("battery_full_uah") == 4100000, "never above 100%%; a value not known yet keeps the last");
 	state.design_uah = 0;
 	state.cycles = 0;
@@ -461,18 +461,18 @@ from_the_dsp(void)
 	state.external = 0;
 	state.status = 2;
 	state.percent_hundredths = -100;        /* (a gauge that has lost its way: under nothing) */
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(s("battery_design_uah") == 4250000 && s("battery_cycles") == 212, "nor the design's charge, nor the cycles");
 	CHECK(s("battery_present") == 0 && s("battery_charger_present") == 0 && s("battery_charging") == 0, "no battery, no charger: said");
 	CHECK(s("battery_soc") == 0, "never under 0%%: %d", s("battery_soc"));
 	state.percent_hundredths = 10000;
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(s("battery_soc") == 100, "100%% is 100%%: %d", s("battery_soc"));
 }
 
-/* ---- what Darwin is told, from the firmware's readings (hakios_battery_core.h) ----------------------- */
+/* ---- what Darwin is told, from the firmware's readings (darwin_battery_core.h) ----------------------- */
 
-static const struct hakios_battery_state *told(void) { return (const struct hakios_battery_state *)(const void *)last_report; }
+static const struct darwin_battery_state *told(void) { return (const struct darwin_battery_state *)(const void *)last_report; }
 
 /* the arithmetic: the table, the resistance, the firmware's figure believed only when the voltage agrees */
 static void
@@ -498,9 +498,9 @@ a_stale_figure_is_not_shown(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | CHARGER | VOLTAGE_VALID | CHARGING, 15, 4405, -373, 45);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(reported > 0, 2000);
-	CHECK(reported > 0 && reported_size == sizeof(struct hakios_battery_state), "Darwin is told");
+	CHECK(reported > 0 && reported_size == sizeof(struct darwin_battery_state), "Darwin is told");
 	CHECK(told()->percent_hundredths >= 9900, "nearly full, not 15%%: %d", told()->percent_hundredths);
 	CHECK(told()->status == 1 && told()->external == 1 && told()->current_ua == 373000, "charging, 373 mA in, Darwin's way round: %d %d %d",
 	    told()->status, told()->external, told()->current_ua);
@@ -515,7 +515,7 @@ on_a_port_that_gives_too_little(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | CHARGER | VOLTAGE_VALID | CHARGING, 60, 3900, 450, 40);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(reported > 0, 2000);
 	CHECK(told()->external == 1 && told()->status == 3 && told()->current_ua == -450000, "not charging: %d, %d mA",
 	    told()->status, told()->current_ua / 1000);
@@ -531,7 +531,7 @@ shown_a_little_at_a_time(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 64, 3960, 200, 30);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(s("battery_shown") == 640, 2000);
 	CHECK(s("battery_shown") == 640, "the first: %d", s("battery_shown"));
 	publish(VALID | PRESENT | VOLTAGE_VALID, 60, 3950, 200, 30);
@@ -545,16 +545,16 @@ shown_a_little_at_a_time(void)
 static void
 the_dsp_knows_better(void)
 {
-	struct hakios_battery_state state = {
+	struct darwin_battery_state state = {
 		.size = sizeof(state), .percent_hundredths = 5100, .voltage_uv = 3900000, .current_ua = -100000,
 		.temperature_hundredths = 3000, .present = 1, .external = 0, .status = 2,
 	};
 
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 64, 3960, 200, 30);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(reported > 0, 2000);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	reported = 0;
 	publish(VALID | PRESENT | VOLTAGE_VALID, 20, 3700, 200, 30);
 	usleep(250 * 1000);
@@ -570,22 +570,22 @@ loader_goes_quiet(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 70, 3990, 300, 31);
-	hakios_battery_init();
-	WAIT_FOR(hakios_battery_temperature() == 31, 2000);
-	CHECK(hakios_battery_temperature() == 31, "known: %d C", hakios_battery_temperature());
+	darwin_battery_init();
+	WAIT_FOR(darwin_battery_temperature() == 31, 2000);
+	CHECK(darwin_battery_temperature() == 31, "known: %d C", darwin_battery_temperature());
 	clock_ahead(50);
 	usleep(250 * 1000);                     /* (looks at the same cache: nothing new, still within the minute) */
-	CHECK(hakios_battery_temperature() == 31 && !logged("nothing new"), "believed for a minute: %d C", hakios_battery_temperature());
+	CHECK(darwin_battery_temperature() == 31 && !logged("nothing new"), "believed for a minute: %d C", darwin_battery_temperature());
 	clock_ahead(61);
 	/* (said by the driver's own thread: nothing else need ask) */
 	EVENTUALLY(logged("battery: nothing new from xnuloader's cache for 60 s"), 2000, "a quiet loader is said: %s", log_text);
-	CHECK(hakios_battery_temperature() == -273, "and its temperature is not known any more: %d C", hakios_battery_temperature());
+	CHECK(darwin_battery_temperature() == -273, "and its temperature is not known any more: %d C", darwin_battery_temperature());
 	usleep(250 * 1000);
-	(void)hakios_battery_temperature();
+	(void)darwin_battery_temperature();
 	CHECK(times_said("nothing new from") == 1, "said once, not at every look: %u", times_said("nothing new from"));
 	publish(VALID | PRESENT | VOLTAGE_VALID, 69, 3985, 300, 33);
-	WAIT_FOR(hakios_battery_temperature() == 33, 2000);
-	CHECK(hakios_battery_temperature() == 33, "polling again, it is known again: %d C", hakios_battery_temperature());
+	WAIT_FOR(darwin_battery_temperature() == 33, 2000);
+	CHECK(darwin_battery_temperature() == 33, "polling again, it is known again: %d C", darwin_battery_temperature());
 	EVENTUALLY(logged("battery: xnuloader's cache has news again"), 2000, "and that is said: %s", log_text);
 	usleep(250 * 1000);
 	CHECK(times_said("has news again") == 1 && times_said("nothing new from") == 1, "once each: %s", log_text);
@@ -595,27 +595,27 @@ loader_goes_quiet(void)
 static void
 dsp_goes_quiet(void)
 {
-	struct hakios_battery_state state = {
+	struct darwin_battery_state state = {
 		.size = sizeof(state), .percent_hundredths = 6000, .voltage_uv = 3900000, .current_ua = -100000,
 		.temperature_hundredths = 3149, .present = 1, .external = 0, .status = 2,
 	};
 
 	phone("phone-cmd");
 	clock_ahead(120);
-	CHECK(hakios_battery_temperature() == -273 && !logged("nothing new"), "nothing ever heard: not known, and nothing to say");
+	CHECK(darwin_battery_temperature() == -273 && !logged("nothing new"), "nothing ever heard: not known, and nothing to say");
 	clock_ahead(0);
-	hakios_battery_report(&state);
-	CHECK(hakios_battery_temperature() == 31, "known: %d C", hakios_battery_temperature());
+	darwin_battery_report(&state);
+	CHECK(darwin_battery_temperature() == 31, "known: %d C", darwin_battery_temperature());
 	clock_ahead(59);
-	CHECK(hakios_battery_temperature() == 31, "believed for a minute: %d C", hakios_battery_temperature());
+	CHECK(darwin_battery_temperature() == 31, "believed for a minute: %d C", darwin_battery_temperature());
 	clock_ahead(61);
-	CHECK(hakios_battery_temperature() == -273, "a minute without a report: not known any more (%d C)", hakios_battery_temperature());
-	CHECK(hakios_battery_temperature() == -273 && hakios_battery_temperature() == -273, "nor at the next questions");
+	CHECK(darwin_battery_temperature() == -273, "a minute without a report: not known any more (%d C)", darwin_battery_temperature());
+	CHECK(darwin_battery_temperature() == -273 && darwin_battery_temperature() == -273, "nor at the next questions");
 	CHECK(times_said("battery: nothing new from the audio DSP's battery manager for 60 s") == 1, "said once: %s", log_text);
-	hakios_battery_report(&state);
-	CHECK(hakios_battery_temperature() == 31, "a report again: known again (%d C)", hakios_battery_temperature());
+	darwin_battery_report(&state);
+	CHECK(darwin_battery_temperature() == 31, "a report again: known again (%d C)", darwin_battery_temperature());
 	CHECK(times_said("battery: the audio DSP's battery manager has news again") == 1, "and said once: %s", log_text);
-	(void)hakios_battery_temperature();
+	(void)darwin_battery_temperature();
 	CHECK(times_said("nothing new from") == 1 && times_said("has news again") == 1, "once each: %s", log_text);
 }
 
@@ -627,42 +627,42 @@ dsp_goes_quiet(void)
 static void
 dsp_quiet_loader_takes_over(void)
 {
-	struct hakios_battery_state state = {
+	struct darwin_battery_state state = {
 		.size = sizeof(state), .percent_hundredths = 5100, .voltage_uv = 3900000, .current_ua = -100000,
 		.temperature_hundredths = 2500, .present = 1, .external = 0, .status = 2,
 	};
 
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 64, 3960, 200, 30);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(reported > 0, 2000);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	reported = 0;
 	publish(VALID | PRESENT | VOLTAGE_VALID, 20, 3700, 200, 35);
 	usleep(250 * 1000);
 	CHECK(reported == 0 && s("battery_from_dsp") == 1, "the DSP's: %u reports from the cache", reported);
-	CHECK(s("battery_soc") == 51 && hakios_battery_temperature() == 25, "the sysctls and the guard keep the DSP's: %d%%, %d C",
-	    s("battery_soc"), hakios_battery_temperature());
+	CHECK(s("battery_soc") == 51 && darwin_battery_temperature() == 25, "the sysctls and the guard keep the DSP's: %d%%, %d C",
+	    s("battery_soc"), darwin_battery_temperature());
 	clock_ahead(61);
 	publish(VALID | PRESENT | VOLTAGE_VALID, 50, 3880, 200, 36);
 	WAIT_FOR(s("battery_from_dsp") == 0 && reported > 0, 2000);
 	CHECK(s("battery_from_dsp") == 0 && reported > 0, "a quiet DSP gives way to the cache, which is new");
-	CHECK(hakios_battery_temperature() == 36 && s("battery_soc") == 50, "the cache's: %d C, %d%%", hakios_battery_temperature(),
+	CHECK(darwin_battery_temperature() == 36 && s("battery_soc") == 50, "the cache's: %d C, %d%%", darwin_battery_temperature(),
 	    s("battery_soc"));
 	CHECK(logged("nothing new from the audio DSP's battery manager for 60 s: xnuloader's cache, which is new, is passed on again"),
 	    "and that is said: %s", log_text);
 	CHECK(told()->percent_hundredths >= 4900 && told()->percent_hundredths <= 5100, "what is shown goes on from the DSP's 51%%: %d",
 	    told()->percent_hundredths);
 	usleep(250 * 1000);
-	CHECK(hakios_battery_temperature() == 36, "not quiet: the cache is the source now, and was new a moment ago (%d C)",
-	    hakios_battery_temperature());
-	hakios_battery_report(&state);
+	CHECK(darwin_battery_temperature() == 36, "not quiet: the cache is the source now, and was new a moment ago (%d C)",
+	    darwin_battery_temperature());
+	darwin_battery_report(&state);
 	CHECK(s("battery_from_dsp") == 1 && logged("battery: the audio DSP's battery manager speaks again"), "the DSP again: %s", log_text);
 	reported = 0;
 	publish(VALID | PRESENT | VOLTAGE_VALID, 49, 3870, 200, 36);
 	usleep(250 * 1000);
-	CHECK(reported == 0 && hakios_battery_temperature() == 25, "and the cache is not passed on: %u, %d C", reported,
-	    hakios_battery_temperature());
+	CHECK(reported == 0 && darwin_battery_temperature() == 25, "and the cache is not passed on: %u, %d C", reported,
+	    darwin_battery_temperature());
 }
 
 /*
@@ -673,16 +673,16 @@ dsp_quiet_loader_takes_over(void)
 static void
 dsp_speaks_as_the_cache_is_taken(void)
 {
-	struct hakios_battery_state state = {
+	struct darwin_battery_state state = {
 		.size = sizeof(state), .percent_hundredths = 5100, .voltage_uv = 3900000, .current_ua = -100000,
 		.temperature_hundredths = 2500, .present = 1, .external = 0, .status = 2,
 	};
 
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 64, 3960, 200, 30);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(reported > 0, 2000);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	clock_ahead(61);
 	__atomic_store_n(&report_when_passed_on, &state, __ATOMIC_RELAXED);
 	publish(VALID | PRESENT | VOLTAGE_VALID, 50, 3880, 200, 36);
@@ -690,9 +690,9 @@ dsp_speaks_as_the_cache_is_taken(void)
 	usleep(250 * 1000);
 	CHECK(logged("battery: the audio DSP's battery manager speaks again"), "the DSP spoke while the cache was taken: %s", log_text);
 	CHECK(s("battery_from_dsp") == 1, "the DSP is the source");
-	CHECK(s("battery_soc") == 51 && s("battery_voltage_mv") == 3900 && hakios_battery_temperature() == 25,
+	CHECK(s("battery_soc") == 51 && s("battery_voltage_mv") == 3900 && darwin_battery_temperature() == 25,
 	    "and what is kept is the DSP's, not the cache's: %d%%, %d mV, %d C", s("battery_soc"), s("battery_voltage_mv"),
-	    hakios_battery_temperature());
+	    darwin_battery_temperature());
 }
 
 /* full on the charger, taking nothing: full, not "not charging" */
@@ -701,7 +701,7 @@ full_on_the_charger(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | CHARGER | VOLTAGE_VALID, 100, 4450, 0, 30);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(reported > 0, 2000);
 	CHECK(told()->percent_hundredths == 10000 && told()->external == 1 && told()->status == 4, "full: %d%%, status %d",
 	    told()->percent_hundredths / 100, told()->status);
@@ -717,7 +717,7 @@ a_current_that_cannot_be(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 70, 3990, -60000, 31);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(reported > 0, 2000);
 	CHECK(reported > 0 && told()->percent_hundredths == 7000, "the firmware's 70%%, which the voltage at rest agrees with, not empty: %d",
 	    told()->percent_hundredths);
@@ -739,35 +739,35 @@ a_current_that_cannot_be(void)
 static void
 a_temperature_that_cannot_be(void)
 {
-	struct hakios_battery_state state = {
+	struct darwin_battery_state state = {
 		.size = sizeof(state), .percent_hundredths = 6000, .voltage_uv = 3900000, .current_ua = -100000,
 		.temperature_hundredths = INT32_MAX, .present = 1, .external = 0, .status = 2,
 	};
 
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 70, 3990, 300, 31);
-	CHECK(!hakios_battery_went_quiet(), "nothing known yet, nothing lost");
-	hakios_battery_init();
-	WAIT_FOR(hakios_battery_temperature() == 31, 2000);
-	CHECK(hakios_battery_temperature() == 31 && !hakios_battery_went_quiet(), "known: %d C", hakios_battery_temperature());
+	CHECK(!darwin_battery_went_quiet(), "nothing known yet, nothing lost");
+	darwin_battery_init();
+	WAIT_FOR(darwin_battery_temperature() == 31, 2000);
+	CHECK(darwin_battery_temperature() == 31 && !darwin_battery_went_quiet(), "known: %d C", darwin_battery_temperature());
 	publish(VALID | PRESENT | VOLTAGE_VALID, 70, 3990, 300, -400);
 	WAIT_FOR(s("battery_temperature_c") != 31, 2000);
-	CHECK(hakios_battery_temperature() == -273 && s("battery_temperature_c") == -273, "-400 C is not a temperature: %d C",
-	    hakios_battery_temperature());
-	CHECK(hakios_battery_went_quiet(), "and the guard is told the one known is no longer reported");
+	CHECK(darwin_battery_temperature() == -273 && s("battery_temperature_c") == -273, "-400 C is not a temperature: %d C",
+	    darwin_battery_temperature());
+	CHECK(darwin_battery_went_quiet(), "and the guard is told the one known is no longer reported");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 70, 3990, 300, INT32_MAX);
 	WAIT_FOR(told()->temperature_hundredths == -27300, 2000);
-	CHECK(told()->temperature_hundredths == -27300 && hakios_battery_temperature() == -273,
+	CHECK(told()->temperature_hundredths == -27300 && darwin_battery_temperature() == -273,
 	    "nor the int's end, for Darwin as for the guard: %d", told()->temperature_hundredths);
 	publish(VALID | PRESENT | VOLTAGE_VALID, 70, 3990, 300, 33);
-	WAIT_FOR(hakios_battery_temperature() == 33, 2000);
-	CHECK(hakios_battery_temperature() == 33 && !hakios_battery_went_quiet(), "a temperature again: %d C", hakios_battery_temperature());
-	hakios_battery_report(&state);
-	CHECK(s("battery_temperature_c") == -273 && hakios_battery_went_quiet(), "the DSP's int's end neither: %d C",
+	WAIT_FOR(darwin_battery_temperature() == 33, 2000);
+	CHECK(darwin_battery_temperature() == 33 && !darwin_battery_went_quiet(), "a temperature again: %d C", darwin_battery_temperature());
+	darwin_battery_report(&state);
+	CHECK(s("battery_temperature_c") == -273 && darwin_battery_went_quiet(), "the DSP's int's end neither: %d C",
 	    s("battery_temperature_c"));
 	state.temperature_hundredths = 2950;
-	hakios_battery_report(&state);
-	CHECK(hakios_battery_temperature() == 30 && !hakios_battery_went_quiet(), "and its 29.5 C is: %d C", hakios_battery_temperature());
+	darwin_battery_report(&state);
+	CHECK(darwin_battery_temperature() == 30 && !darwin_battery_went_quiet(), "and its 29.5 C is: %d C", darwin_battery_temperature());
 }
 
 /*
@@ -779,7 +779,7 @@ at_the_edges(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 70, 3990, 20000, -40);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(reported > 0 && told()->temperature_hundredths == -4000, 2000);
 	CHECK(told()->current_ua == -20000000 && told()->temperature_hundredths == -4000, "20 A out of it, at -40 C: %d uA, %d",
 	    told()->current_ua, told()->temperature_hundredths);
@@ -810,33 +810,33 @@ at_the_edges(void)
 	CHECK(told()->current_ua == -302000 && told()->temperature_hundredths == -27300, "nor 101 C: %d", told()->temperature_hundredths);
 	/* the DSP's, in hundredths: its edges the same, looked at before they are rounded */
 	{
-		struct hakios_battery_state state = {
+		struct darwin_battery_state state = {
 			.size = sizeof(state), .percent_hundredths = 6000, .voltage_uv = 3900000, .current_ua = -100000,
 			.temperature_hundredths = -4000, .present = 1, .external = 0, .status = 2,
 		};
 
-		hakios_battery_report(&state);
+		darwin_battery_report(&state);
 		CHECK(s("battery_temperature_c") == -40, "the DSP's -40.00 C: %d", s("battery_temperature_c"));
 		state.temperature_hundredths = -100;
-		hakios_battery_report(&state);
+		darwin_battery_report(&state);
 		CHECK(s("battery_temperature_c") == -1, "its -1.00 C, not 0 C: %d", s("battery_temperature_c"));
 		state.temperature_hundredths = -149;
-		hakios_battery_report(&state);
+		darwin_battery_report(&state);
 		CHECK(s("battery_temperature_c") == -1, "its -1.49 C: %d", s("battery_temperature_c"));
 		state.temperature_hundredths = -150;
-		hakios_battery_report(&state);
+		darwin_battery_report(&state);
 		CHECK(s("battery_temperature_c") == -2, "its -1.50 C: %d", s("battery_temperature_c"));
 		state.temperature_hundredths = 2949;
-		hakios_battery_report(&state);
+		darwin_battery_report(&state);
 		CHECK(s("battery_temperature_c") == 29, "its 29.49 C: %d", s("battery_temperature_c"));
 		state.temperature_hundredths = 10000;
-		hakios_battery_report(&state);
+		darwin_battery_report(&state);
 		CHECK(s("battery_temperature_c") == 100, "its 100.00 C: %d", s("battery_temperature_c"));
 		state.temperature_hundredths = 10001;
-		hakios_battery_report(&state);
+		darwin_battery_report(&state);
 		CHECK(s("battery_temperature_c") == -273, "not its 100.01 C: %d", s("battery_temperature_c"));
 		state.temperature_hundredths = -4001;
-		hakios_battery_report(&state);
+		darwin_battery_report(&state);
 		CHECK(s("battery_temperature_c") == -273, "nor its -40.01 C: %d", s("battery_temperature_c"));
 	}
 }
@@ -851,7 +851,7 @@ shown_as_told(void)
 	snprintf(arguments, sizeof(arguments), "%s battery_shown=100", boot_args);
 	boot_args = arguments;
 	publish(VALID | PRESENT | VOLTAGE_VALID, 40, 3750, 200, 30);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(reported > 0, 2000);
 	CHECK(told()->percent_hundredths == 10000 && s("battery_soc") == 40, "100%% shown, the firmware's 40%% read: %d, %d",
 	    told()->percent_hundredths, s("battery_soc"));
@@ -945,30 +945,30 @@ time_told(int e, int f)
 static void
 time_to_empty(void)
 {
-	struct hakios_battery_state state = {
+	struct darwin_battery_state state = {
 		.size = sizeof(state), .percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -500000,
 		.temperature_hundredths = 3000, .present = 1, .external = 0, .status = 2, .charge_uah = 2500000,
 		.full_uah = 4000000, .minutes_to_empty = 77, .minutes_to_full = 78,
 	};
 
 	phone("phone-cmd");
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(reported == 1 && reported_size == sizeof(state) && time_told(-1, -1) && s("battery_minutes") == -1,
 	    "one reading: not known, whatever the source left there (%d)", told()->minutes_to_empty);
 	CHECK(told()->charge_uah == 2500000 && told()->current_ua == -500000 && told()->percent_hundredths == 6250,
 	    "the rest handed on as it was");
 	clock_ahead(15);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(-1, -1) && !logged("min until"), "a quarter of a minute: not yet");
 	clock_ahead(31);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(300, -1) && s("battery_minutes") == 300 && s("battery_average_ma") == -500,
 	    "2500 mAh at 500 mA: %d min, %d mA", told()->minutes_to_empty, s("battery_average_ma"));
 	CHECK(times_said("at -500 mA on average, 300 min until it is empty") == 1, "said once: %s", log_text);
 	/* the phone draws more: the average follows, a look at a time, and the log is not told again */
 	state.current_ua = -1500000;
 	clock_ahead(61);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(told()->minutes_to_empty > 145 && told()->minutes_to_empty < 155 && told()->minutes_to_full == -1 &&
 	    s("battery_average_ma") < -990 && s("battery_average_ma") > -1010,
 	    "half a minute at 1.5 A after 500 mA: about 1 A, %d min at %d mA", told()->minutes_to_empty, s("battery_average_ma"));
@@ -978,17 +978,17 @@ time_to_empty(void)
 	state.percent_hundredths = 5000;
 	state.current_ua = -1000000;
 	clock_ahead(62);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(told()->minutes_to_empty >= 119 && told()->minutes_to_empty <= 121, "half of 4000 mAh at 1 A: %d", told()->minutes_to_empty);
 	/* ... and its full charge with it: the one it said before is kept */
 	state.full_uah = 0;
 	clock_ahead(63);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(told()->minutes_to_empty >= 119 && told()->minutes_to_empty <= 121, "the full charge learnt earlier: %d", told()->minutes_to_empty);
 	/* no battery: no time */
 	state.present = 0;
 	clock_ahead(64);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(-1, -1) && s("battery_minutes") == -1, "no battery, no time: %d", told()->minutes_to_empty);
 }
 
@@ -996,47 +996,47 @@ time_to_empty(void)
 static void
 time_to_full(void)
 {
-	struct hakios_battery_state state = {
+	struct darwin_battery_state state = {
 		.size = sizeof(state), .percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -500000,
 		.temperature_hundredths = 3000, .present = 1, .external = 0, .status = 2, .charge_uah = 2500000,
 		.full_uah = 4000000,
 	};
 
 	phone("phone-cmd");
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	clock_ahead(40);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(300, -1), "on the battery: %d", told()->minutes_to_empty);
 	state.external = 1;
 	state.status = 1;
 	state.current_ua = 1000000;
 	clock_ahead(41);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(-1, -1) && s("battery_average_ma") == 1000, "the charger put in: not the old average's time (%d)",
 	    told()->minutes_to_full);
 	clock_ahead(72);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(-1, 90) && s("battery_minutes") == 90, "1500 mAh missing at 1 A: %d", told()->minutes_to_full);
 	CHECK(times_said("at 1000 mA on average, 90 min until it is full") == 1 && times_said("min until") == 2, "said at the turn: %s",
 	    log_text);
 	state.charge_uah = 4000000;
 	state.current_ua = 100000;
 	clock_ahead(102);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(-1, 0), "full while it still takes a little: none left, %d", told()->minutes_to_full);
 	state.status = 4;
 	state.current_ua = 0;
 	clock_ahead(103);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	clock_ahead(140);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(-1, -1), "full and on hold: nothing to count, %d", told()->minutes_to_full);
 	/* a port that gives less than the phone draws: on a charger, not charging, nothing said */
 	state.status = 3;
 	state.charge_uah = 3000000;
 	state.current_ua = -200000;
 	clock_ahead(180);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(-1, -1), "on a charger and losing charge: no time to full, and none to empty said (%d)",
 	    told()->minutes_to_full);
 }
@@ -1045,44 +1045,44 @@ time_to_full(void)
 static void
 time_not_said(void)
 {
-	struct hakios_battery_state state = {
+	struct darwin_battery_state state = {
 		.size = sizeof(state), .percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -12000,
 		.temperature_hundredths = 3000, .present = 1, .external = 0, .status = 2, .charge_uah = 2500000,
 		.full_uah = 4000000,
 	};
 
 	phone("phone-cmd");
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	clock_ahead(35);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(-1, -1) && s("battery_average_ma") == -12, "12 mA is no rate to count by: %d", told()->minutes_to_empty);
 	state.current_ua = -400000;
 	clock_ahead(36 + 60);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	clock_ahead(36 + 60 + 31);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(375, -1), "400 mA: %d", told()->minutes_to_empty);
 	/* a reading whose current cannot be: not averaged, the time as it was */
 	state.current_ua = INT32_MIN;
 	clock_ahead(36 + 60 + 40);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(375, -1) && s("battery_average_ma") == -400, "not looked at: %d min, %d mA", told()->minutes_to_empty,
 	    s("battery_average_ma"));
 	/* ... and if it comes with the charger, it is not the battery's time that is said for the charger's */
 	state.external = 1;
 	state.status = 1;
 	clock_ahead(36 + 60 + 45);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(-1, -1), "the average is of the other way: nothing said (%d)", told()->minutes_to_empty);
 	/* the source says nothing for two minutes: what it says then is one look */
 	state.external = 0;
 	state.status = 2;
 	state.current_ua = -400000;
 	clock_ahead(36 + 60 + 50);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(375, -1), "back on the battery within the minute: the average goes on, %d", told()->minutes_to_empty);
 	clock_ahead(36 + 60 + 50 + 121);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(-1, -1), "after a silence: begun anew, %d", told()->minutes_to_empty);
 }
 
@@ -1092,7 +1092,7 @@ time_without_a_charge(void)
 {
 	phone("phone-cmd");
 	publish(VALID | PRESENT | VOLTAGE_VALID, 60, 3900, 400, 30);
-	hakios_battery_init();
+	darwin_battery_init();
 	WAIT_FOR(reported > 0, 2000);
 	CHECK(time_told(-1, -1), "the first look: %d", told()->minutes_to_empty);
 	clock_ahead(40);
@@ -1112,7 +1112,7 @@ static void
 time_asked_for_none(void)
 {
 	static char arguments[128];
-	struct hakios_battery_state state = {
+	struct darwin_battery_state state = {
 		.size = sizeof(state), .percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -500000,
 		.temperature_hundredths = 3000, .present = 1, .external = 0, .status = 2, .charge_uah = 2500000,
 		.full_uah = 4000000,
@@ -1121,9 +1121,9 @@ time_asked_for_none(void)
 	phone("phone-cmd");
 	snprintf(arguments, sizeof(arguments), "%s battery_time=0", boot_args);
 	boot_args = arguments;
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	clock_ahead(40);
-	hakios_battery_report(&state);
+	darwin_battery_report(&state);
 	CHECK(time_told(-2, -2) && s("battery_minutes") == -2 && s("battery_average_ma") == 0 && !logged("min until"),
 	    "nothing: %d, %d mA", told()->minutes_to_empty, s("battery_average_ma"));
 	CHECK(told()->charge_uah == 2500000 && s("battery_soc") == 63, "the rest as ever");

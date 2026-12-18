@@ -76,10 +76,10 @@
  * keeps the same bounds from the same file, and the GUIDs of the partition besides
  * (arch/arm64/boot/src/own_partition.c).
  */
-#define UFS_OWN            (hakios_board() != NULL && hakios_board()->storage.blocks != 0)
-#define UFS_WRITE_FIRST    (UFS_OWN ? hakios_board()->storage.write_first : UINT64_MAX)        /* darwin's blocks of 4096 */
-#define UFS_DARWIN_FIRST   (UFS_OWN ? hakios_board()->storage.first_lba : UINT64_MAX)          /* its first LBA on the unit, as the GPT has it */
-#define UFS_DARWIN_BLOCKS  (UFS_OWN ? hakios_board()->storage.blocks : 0)
+#define UFS_OWN            (darwin_board() != NULL && darwin_board()->storage.blocks != 0)
+#define UFS_WRITE_FIRST    (UFS_OWN ? darwin_board()->storage.write_first : UINT64_MAX)        /* darwin's blocks of 4096 */
+#define UFS_DARWIN_FIRST   (UFS_OWN ? darwin_board()->storage.first_lba : UINT64_MAX)          /* its first LBA on the unit, as the GPT has it */
+#define UFS_DARWIN_BLOCKS  (UFS_OWN ? darwin_board()->storage.blocks : 0)
 /*
  * The data volume of iOS (an APFS container, written by fs/apfs): darwin's blocks from UFS_VAR_FIRST to its
  * end, given out as /dev/ufs_darwin_var and /dev/rufs_darwin_var with ufs_write=1 -- past var_store's two slots
@@ -90,7 +90,7 @@
 #define UFS_VAR_FIRST      3145728ULL
 
 /* iokit/Kernel/BoardMedia.cpp: an IOMedia "disk0" of BYTES */
-extern int hakios_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, int major, int minor);
+extern int darwin_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, int major, int minor);
 #define UFS_VAR_MINOR      BLOCK_MAX_PARTS
 
 struct loader_block_part {
@@ -175,7 +175,7 @@ static volatile struct loader_watch *ufs_watch;
 static uint8_t *ufs_buffer;             /* the loader's data buffer: filled by it for a read, here for a write */
 static uint32_t ufs_buffer_size, ufs_parts, ufs_seq;
 static volatile bool ufs_closing;      /* the run is ending: nothing more is asked of the loader */
-static volatile bool ufs_asking;       /* a request is about to be raised, or raised and not answered (see hakios_ufs_close) */
+static volatile bool ufs_asking;       /* a request is about to be raised, or raised and not answered (see darwin_ufs_close) */
 static uint32_t ufs_bsize[BLOCK_MAX_PARTS];   /* the block size each device is counted in (spec_open sets 512) */
 static int ufs_bmajor = -1, ufs_cmajor = -1;
 static bool ufs_ready, ufs_dead;
@@ -199,7 +199,7 @@ static uint32_t ufs_native_luns;                /* how many units are mapped (LU
 static volatile bool ufs_native_on;
 static uint64_t ufs_native_fallbacks, ufs_mailbox_refused;
 
-static LCK_GRP_DECLARE(ufs_lck_grp, "hakios-ufs");
+static LCK_GRP_DECLARE(ufs_lck_grp, "darwin-ufs");
 static LCK_MTX_DECLARE(ufs_lock, &ufs_lck_grp);
 /* One writer at a time; never held while the mailbox is, nor while user memory is touched. */
 static LCK_MTX_DECLARE(ufs_write_mtx, &ufs_lck_grp);
@@ -210,7 +210,7 @@ static LCK_MTX_DECLARE(ufs_write_mtx, &ufs_lck_grp);
  * The volume is packed and written by a program, not by this kernel, so the kernel's part is to
  * say when and to let only one program at a time do it:
  *
- *   kern.hakios.var_save   the handshake. The saver writes VAR_SAVE_IDLE when it starts and is
+ *   kern.darwin.var_save   the handshake. The saver writes VAR_SAVE_IDLE when it starts and is
  *                           then the one that will be asked; on the orderly way back to the loader
  *                           (loader_return_after expired, or "bench stop") the kernel writes
  *                           VAR_SAVE_WANTED and waits, and the saver writes VAR_SAVE_DONE when the
@@ -218,7 +218,7 @@ static LCK_MTX_DECLARE(ufs_write_mtx, &ufs_lck_grp);
  *                           nothing waited for, so a run without a saver returns as it always did.
  *                           A panic does not come this way at all -- there is no program left to
  *                           ask -- and then the store simply keeps what it had.
- *   kern.hakios.var_busy   the claim. A write to /dev/rufs_darwin is refused unless the writer
+ *   kern.darwin.var_busy   the claim. A write to /dev/rufs_darwin is refused unless the writer
  *                           holds it, so two savers cannot interleave into one slot. It is held by
  *                           process number, and a claimant may take it from a process that is gone
  *                           (a saver killed in the middle leaves no lock behind for the rest of the
@@ -240,24 +240,24 @@ static volatile bool ufs_write_busy;            /* a write of ours has this kern
 static bool ufs_write_out, ufs_write_was_native;        /* the list is out for writing, and was in before */
 static uint64_t ufs_writes, ufs_write_bytes, ufs_write_errors, ufs_write_refused;
 
-SYSCTL_DECL(_kern_hakios);
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_requests, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_requests,
+SYSCTL_DECL(_kern_darwin);
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_requests, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_requests,
     "requests the phone's storage has answered through the loader");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_errors, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_errors,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_errors, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_errors,
     "requests the phone's storage has refused or not answered");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_bytes,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_bytes,
     "bytes read from the phone's storage");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_wait_us, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_wait_us,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_wait_us, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_wait_us,
     "microseconds spent waiting for core 0's answers");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_copy_us, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_copy_us,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_copy_us, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_copy_us,
     "microseconds spent copying out of the loader's buffer");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_writes,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_writes,
     "requests written into darwin and read back by the loader");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_write_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_write_bytes,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_write_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_write_bytes,
     "bytes written into darwin");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_write_errors, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_write_errors,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_write_errors, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_write_errors,
     "writes the loader refused or did not finish");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_write_refused, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_write_refused,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_write_refused, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_write_refused,
     "writes refused here: not darwin, or not past what the build writes");
 
 /* The handshake: 1 to register as the saver, 3 to say the volume is in the flash. 2 is the kernel's. */
@@ -282,7 +282,7 @@ ufs_sysctl_var_save(__unused struct sysctl_oid *oidp, __unused void *arg1, __unu
 	return 0;
 }
 
-SYSCTL_PROC(_kern_hakios, OID_AUTO, var_save, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_kern_darwin, OID_AUTO, var_save, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     ufs_sysctl_var_save, "I", "the data volume's saver: 1 registers, 2 is the kernel asking, 3 is done");
 
 /* The claim on the store: 1 takes it, 0 gives it back; reading says which process holds it. */
@@ -322,7 +322,7 @@ ufs_sysctl_var_busy(__unused struct sysctl_oid *oidp, __unused void *arg1, __unu
 	return error;
 }
 
-SYSCTL_PROC(_kern_hakios, OID_AUTO, var_busy, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_kern_darwin, OID_AUTO, var_busy, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     ufs_sysctl_var_busy, "I", "the claim a writer of /dev/rufs_darwin must hold: 1 takes it, 0 gives it back");
 
 /* what was stored so far is stored, and seen by core 0, before what follows (the loader reads the page there) */
@@ -401,7 +401,7 @@ ufs_request(uint32_t op, uint32_t part, uint64_t lba, uint64_t count, uint8_t *d
 	ufs_page->ask.op = op;
 	/*
 	 * The run may have begun to end since ufs_closing was looked at above -- a write's bytes
-	 * were being copied into the buffer meanwhile -- and hakios_ufs_close, having found nothing
+	 * were being copied into the buffer meanwhile -- and darwin_ufs_close, having found nothing
 	 * asked, may be on its way back to the loader already: a request raised now would be
 	 * served after the kernel is gone (in the next run, from a buffer the loader has filled with
 	 * its own reads by then: a write of whatever is in it). So this says it is asking first, and
@@ -492,7 +492,7 @@ ufs_request(uint32_t op, uint32_t part, uint64_t lba, uint64_t count, uint8_t *d
 
 /* One of this driver's devices (block or character): a request to it costs tens of microseconds */
 bool
-hakios_ufs_dev(dev_t dev)
+darwin_ufs_dev(dev_t dev)
 {
 	return ufs_ready && ((ufs_bmajor >= 0 && major(dev) == ufs_bmajor) ||
 	       (ufs_cmajor >= 0 && major(dev) == ufs_cmajor));
@@ -503,7 +503,7 @@ hakios_ufs_dev(dev_t dev)
  * the loader's own clock says how long ReadBlocks itself took) and copying out of its buffer.
  */
 void
-hakios_ufs_report(const char *when)
+darwin_ufs_report(const char *when)
 {
 	uint64_t loader_ns = 0;
 
@@ -622,7 +622,7 @@ ufs_native_out(const char *why)
 	return error;
 }
 
-/* The way chosen (ufs_native=, kern.hakios.ufs_native); if this kernel's own fails, the loader's */
+/* The way chosen (ufs_native=, kern.darwin.ufs_native); if this kernel's own fails, the loader's */
 static int
 ufs_read(uint32_t part, uint64_t offset, uint8_t *dst, uint64_t len)
 {
@@ -649,7 +649,7 @@ ufs_read(uint32_t part, uint64_t offset, uint8_t *dst, uint64_t len)
 		/*
 		 * This kernel's own list went back in while the read waited for the loader's mailbox --
 		 * the writing over (ufs_write_restore puts the list in with the mailbox held, and says
-		 * reads may go through it only after), or kern.hakios.ufs_native=1 -- so the mailbox
+		 * reads may go through it only after), or kern.darwin.ufs_native=1 -- so the mailbox
 		 * refused it, rightly, and the read goes through the list instead. Without this, every
 		 * read that came in during the switch was an error for nothing (a page of the system
 		 * volume, with DSU=2). A list that may be in but is not usable (lost, the path off)
@@ -757,17 +757,17 @@ static uint64_t ufs_var_writes, ufs_var_write_bytes, ufs_var_flushes, ufs_var_re
 static uint64_t ufs_var_loader_writes;          /* of the writes, those that went through the loader */
 static LCK_MTX_DECLARE(ufs_var_mtx, &ufs_lck_grp);      /* a block read, patched and written: one at a time */
 
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_writes,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_var_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_writes,
     "writes of the data volume (/dev/ufs_darwin_var)");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_write_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_write_bytes,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_var_write_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_write_bytes,
     "bytes written into the data volume");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_reads, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_reads,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_var_reads, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_reads,
     "reads of the data volume");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_read_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_read_bytes,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_var_read_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_read_bytes,
     "bytes read from the data volume");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_flushes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_flushes,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_var_flushes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_flushes,
     "the data volume's flushes of the flash's write cache");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_var_loader_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_loader_writes,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_var_loader_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_var_loader_writes,
     "writes of the data volume that went through the loader (this kernel's own driver not in)");
 
 static bool
@@ -947,7 +947,7 @@ ufs_var_ioctl(u_long cmd, caddr_t data)
 
 /* A flush of the data volume for the kernel's own callers (bsd/miscfs/apfs, at a commit) */
 int
-hakios_ufs_var_flush(void)
+darwin_ufs_var_flush(void)
 {
 	return ufs_ready && ufs_write_part >= 0 ? ufs_var_flush() : ENXIO;
 }
@@ -1274,7 +1274,7 @@ ufs_cwrite(dev_t dev, struct uio *uio, __unused int ioflag)
 		return error;
 	}
 	if (ufs_var_busy_pid != proc_selfpid()) {
-		/* one writer of the store at a time, and it says so first (kern.hakios.var_busy) */
+		/* one writer of the store at a time, and it says so first (kern.darwin.var_busy) */
 		ufs_write_refused++;
 		return EPERM;
 	}
@@ -1345,7 +1345,7 @@ static const struct cdevsw ufs_cdevsw = {
 extern void apfs_rw_sync_all(void);    /* fs/apfs/apfs_rw.c */
 
 void
-hakios_var_save_on_return(void)
+darwin_var_save_on_return(void)
 {
 	/* the data volume on the flash (apfs_rw.c): its last changes committed, while the system is still whole */
 	apfs_rw_sync_all();
@@ -1484,7 +1484,7 @@ ufs_bench(__unused void *arg, __unused wait_result_t wr)
 		base += total;
 	}
 	kfree_data(dst, ufs_buffer_size);
-	hakios_ufs_report("after the bench");
+	darwin_ufs_report("after the bench");
 }
 
 /* ---- this kernel's own driver: which unit is which, and whether it reads what the loader reads ---- */
@@ -1515,7 +1515,7 @@ ufs_entry(const char *name)
  * storage, ENOENT without the partition; nothing is written.
  */
 int
-hakios_ufs_read_partition(const char *name, uint64_t offset, uint8_t *dst, uint64_t len, uint64_t *bytes)
+darwin_ufs_read_partition(const char *name, uint64_t offset, uint8_t *dst, uint64_t len, uint64_t *bytes)
 {
 	uint32_t part;
 
@@ -1895,7 +1895,7 @@ ufs_native_bench(void)
 	ufshc_report("after the bench");
 }
 
-/* kern.hakios.ufs_native: 1 while reads go through this kernel's own driver; 0 or 1 may be set */
+/* kern.darwin.ufs_native: 1 while reads go through this kernel's own driver; 0 or 1 may be set */
 static int
 ufs_sysctl_native(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
 {
@@ -1912,13 +1912,13 @@ ufs_sysctl_native(__unused struct sysctl_oid *oidp, __unused void *arg1, __unuse
 		ufs_native_on = true;
 	} else {
 		ufs_native_on = false;
-		ufs_native_out("kern.hakios.ufs_native=0");
+		ufs_native_out("kern.darwin.ufs_native=0");
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern_hakios, OID_AUTO, ufs_native, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_kern_darwin, OID_AUTO, ufs_native, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     ufs_sysctl_native, "I", "1: the phone's storage is read by this kernel's own UFS driver, 0: through the loader");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_fallbacks, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_native_fallbacks,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_fallbacks, CTLFLAG_RD | CTLFLAG_LOCKED, &ufs_native_fallbacks,
     "times a read of this kernel's own UFS driver failed and the loader's was used instead");
 
 /* ---- the loader watched ---- */
@@ -2004,7 +2004,7 @@ ufs_watch_start(void)
 /* ---- bringing it up ---- */
 
 void
-hakios_ufs_init(void)
+darwin_ufs_init(void)
 {
 	uint64_t pa = 0, buffer_pa;
 	uint32_t check = 0, made = 0;
@@ -2062,7 +2062,7 @@ hakios_ufs_init(void)
 	/* darwin, iOS's whole storage, as IOKit's disk0 (iokit/Kernel/BoardMedia.cpp: MobileGestalt's disk capacity) */
 	for (uint32_t i = 0; i < ufs_parts; i++) {
 		if (!(ufs_page->part[i].flags & BLOCK_PART_UNIT) && strncmp((const char *)ufs_page->part[i].name, "darwin", 7) == 0) {
-			(void)hakios_media_publish("disk0", ufs_page->part[i].blocks * ufs_page->part[i].block_size,
+			(void)darwin_media_publish("disk0", ufs_page->part[i].blocks * ufs_page->part[i].block_size,
 			    ufs_page->part[i].block_size, ufs_bmajor, (int)i);
 			break;
 		}
@@ -2164,18 +2164,18 @@ hakios_ufs_init(void)
 			if (compare != 0) {
 				/* right here, in bsd_init's thread, and then back to the loader */
 				ufs_native_check();
-				hakios_ufs_report("after the check");
+				darwin_ufs_report("after the check");
 				loader_return();
 			}
 			ufs_native_on = true;
 			compare = 0;
 			if (PE_parse_boot_argn("ufs_native_bench", &compare, sizeof(compare)) && compare != 0) {
 				ufs_native_bench();
-				hakios_ufs_report("after the bench");
+				darwin_ufs_report("after the bench");
 				loader_return();
 			}
 			printf("ufs: the partitions (LUN 0-%u) are read by this kernel's own UFS driver, its list in the "
-			    "controller (kern.hakios.ufs_native=0: through the loader)\n", ufs_native_luns - 1);
+			    "controller (kern.darwin.ufs_native=0: through the loader)\n", ufs_native_luns - 1);
 		} else {
 			printf("ufs: this kernel's own UFS driver is not used: through the loader\n");
 		}
@@ -2214,7 +2214,7 @@ hakios_ufs_init(void)
 	if (PE_parse_boot_argn("ufs_check", &check, sizeof(check)) && check == 2) {
 		/* right here, whichever way the partitions are read (ufs_native=), and back to the loader */
 		ufs_check((void *)1, THREAD_AWAKENED);
-		hakios_ufs_report("after the check");
+		darwin_ufs_report("after the check");
 		loader_return();
 	}
 	if (check == 1) {
@@ -2233,7 +2233,7 @@ hakios_ufs_init(void)
  * interrupt controller away -- which, with the system volume read from the storage (DSU=2), it was.
  */
 void
-hakios_ufs_close(void)
+darwin_ufs_close(void)
 {
 	uint64_t deadline;
 

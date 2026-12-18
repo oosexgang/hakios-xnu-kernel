@@ -217,7 +217,7 @@ typedef struct efi_cpu_arch {
 /* Index of fields in EFI_SYSTEM_CONTEXT_AARCH64 viewed as an array of u64 */
 enum { EXC_CTX_FP = 29, EXC_CTX_LR = 30, EXC_CTX_SP = 31, EXC_CTX_ELR = 96, EXC_CTX_SPSR = 97, EXC_CTX_ESR = 99, EXC_CTX_FAR = 100 };
 
-/* HakiOS's polled EFI USB gadget protocol; U-Boot implements it over its USB device-controller API. */
+/* Darwin's polled EFI USB gadget protocol; U-Boot implements it over its USB device-controller API. */
 enum { UsbDeviceEventNoEvent, UsbDeviceEventDeviceStateChange, UsbDeviceEventTransferNotification, UsbDeviceEventOemEvent };
 enum { UsbDeviceTransferStatusActive, UsbDeviceTransferStatusCompleteOK, UsbDeviceTransferStatusCancelled,
        UsbDeviceTransferStatusCompleteError };
@@ -254,8 +254,8 @@ typedef struct {
 } usb_device_protocol;
 
 #define EFI_CPU_ARCH_GUID       { 0x26baccb1, 0x6f42, 0x11d4, { 0xbc, 0xe7, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81 } }
-#define HAKIOS_USB_DEVICE_GUID  { 0x0ebd8a1f, 0x88b5, 0x4b1e, { 0xa6, 0x59, 0x8d, 0x79, 0xf2, 0x94, 0x2b, 0x31 } }
-/* Fallback used when the loader runs under the stock Qualcomm UEFI instead of HakiOS U-Boot. */
+#define DARWIN_USB_DEVICE_GUID  { 0x0ebd8a1f, 0x88b5, 0x4b1e, { 0xa6, 0x59, 0x8d, 0x79, 0xf2, 0x94, 0x2b, 0x31 } }
+/* Fallback used when the loader runs under the stock Qualcomm UEFI instead of Darwin U-Boot. */
 #define QCOM_USB_DEVICE_GUID    { 0xd9d9ce48, 0x44b8, 0x4f49, { 0x8e, 0x3e, 0x2a, 0x3b, 0x92, 0x7d, 0xc6, 0xc1 } }
 #define QCOM_USB_INIT_EVENT_GUID { 0x1c0cffce, 0xfc8d, 0x4e44, { 0x8c, 0x78, 0x9c, 0x9e, 0x5b, 0x53, 0x0d, 0x36 } }
 #define EFI_GOP_GUID            { 0x9042a9de, 0x23dc, 0x4a38, { 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a } }

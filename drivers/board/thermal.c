@@ -12,7 +12,7 @@
  *     to the group's floor at once at th_critical. Never above the row the group was at when this started
  *     (cpufreq=1 raises them first; without it nothing is ever raised here), never below its floor (the
  *     first row at the profile's floor_mhz: the interface must stay usable);
- *   - the panel's light: hakios_backlight_set_cap(), from full when nothing is held back down to 60%
+ *   - the panel's light: darwin_backlight_set_cap(), from full when nothing is held back down to 60%
  *     when everything is (an AMOLED at full white is heat as well), as an iPhone dims when hot.
  *
  * At the run's end the rows are given back, so the loader is not left slow.
@@ -21,7 +21,7 @@
  * hottest sensor; each group's frequency as the hardware allows it now (EPSS's DOMAIN_STATE, the OSM's current vote: the limit its
  * own LMh, the SoC's limits-management hardware, sets when hot -- below the row asked for when it throttles,
  * whatever this driver does) and as asked (PERF_STATE's row); and the GPU's core clock as the SoC's frequency
- * counter measures it (hakios_adreno_core_mhz(); 0 while the GPU is not up). A frame rate that drops as the
+ * counter measures it (darwin_adreno_core_mhz(); 0 while the GPU is not up). A frame rate that drops as the
  * phone warms is then told apart from one that is slow by itself (darwin/tools/frames.py shows them per gesture).
  *
  * Boot-args:
@@ -42,7 +42,7 @@
  *
  * Adding a device: the TSENS controllers ("tsens_tm_physical") and the frequency block ("cpufreq-hw") in its
  * SoC's file, the floors in its board file. GPU frequency is not touched here: the GPU's speed belongs to
- * its GMU (bsd/dev/board/adreno.c, boot-arg adreno_speed); hakios_thermal_step() tells it how far to go.
+ * its GMU (bsd/dev/board/adreno.c, boot-arg adreno_speed); darwin_thermal_step() tells it how far to go.
  */
 #include <kern/clock.h>
 #include <kern/sched_prim.h>
@@ -61,24 +61,24 @@
 #include "thermal_core.h"
 #include "log.h"
 
-extern void hakios_backlight_set_cap(uint32_t level);
-extern void hakios_tl(const char *format, ...) __printflike(1, 2);
-extern uint32_t hakios_adreno_core_mhz(void);
-extern int hakios_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top);
-extern int hakios_scmi_perf_set(unsigned domain, uint32_t level);
+extern void darwin_backlight_set_cap(uint32_t level);
+extern void darwin_tl(const char *format, ...) __printflike(1, 2);
+extern uint32_t darwin_adreno_core_mhz(void);
+extern int darwin_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top);
+extern int darwin_scmi_perf_set(unsigned domain, uint32_t level);
 
-#define say hakios_say
+#define say darwin_say
 
 /* ---- what differs between devices: the board's data (board/board.h) -------------------------------- */
 
-#define TH_CONTROLLERS          HAKIOS_TSENS_MAX        /* a SoC has up to so many TSENS controllers ... */
+#define TH_CONTROLLERS          DARWIN_TSENS_MAX        /* a SoC has up to so many TSENS controllers ... */
 #define TH_SENSORS              16              /* ... of up to 16 sensors each */
-#define TH_DOMAINS              HAKIOS_CPU_GROUPS       /* the groups of cores, at most (the board says how many) */
+#define TH_DOMAINS              DARWIN_CPU_GROUPS       /* the groups of cores, at most (the board says how many) */
 
 #define TSENS_STATUS(sensor)    (0xa0 + 4 * (sensor))
-static const struct cpufreq_hw_layout *layout = &cpufreq_hw_layouts[HAKIOS_CPUFREQ_EPSS];  /* (the board's, at the start) */
+static const struct cpufreq_hw_layout *layout = &cpufreq_hw_layouts[DARWIN_CPUFREQ_EPSS];  /* (the board's, at the start) */
 
-static const struct hakios_board *this_board;      /* (hakios_board(), looked up once) */
+static const struct darwin_board *this_board;      /* (darwin_board(), looked up once) */
 static uint32_t mode = 1;
 static struct th_policy policy = { 700, 620, 950 };
 /*
@@ -97,7 +97,7 @@ static bool scmi;                               /* the groups are SCMI performan
 static volatile int32_t hottest = TH_NONE;
 static volatile uint32_t step, most;
 
-#define HAKIOS_MMIO_SYNC
+#define DARWIN_MMIO_SYNC
 #include "mmio.h"
 
 /* the rows of the board's groups, as text: "8 8 8" */
@@ -190,8 +190,8 @@ tell_look(int32_t t, unsigned which)
 		aa += (size_t)snprintf(asked + aa, sizeof(asked) - aa, "%s%u", d ? "," : "", row_mhz(d, rd(epss[d] + layout->perf_state)));
 	}
 	absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
-	hakios_tl("tl: h at %llu hottest %d sensor %u limit %s asked %s gpu %u\n", now_ns / 1000, t, which,
-	    limits[0] ? limits : "-", asked[0] ? asked : "-", hakios_adreno_core_mhz());
+	darwin_tl("tl: h at %llu hottest %d sensor %u limit %s asked %s gpu %u\n", now_ns / 1000, t, which,
+	    limits[0] ? limits : "-", asked[0] ? asked : "-", darwin_adreno_core_mhz());
 }
 
 /* a group's frequency table: its top row and the first row at or above its floor */
@@ -231,7 +231,7 @@ apply(uint32_t s)
 		uint32_t row = th_row(top_row[d], floor_row[d], s);
 
 		if (d < groups && scmi && row != row_now[d]) {
-			if (hakios_scmi_perf_set(d, row) == 0) {
+			if (darwin_scmi_perf_set(d, row) == 0) {
 				row_now[d] = row;
 			}
 		} else if (epss[d] != 0 && row != row_now[d]) {
@@ -239,7 +239,7 @@ apply(uint32_t s)
 			row_now[d] = row;
 		}
 	}
-	hakios_backlight_set_cap(th_backlight_cap(s, most, 600));
+	darwin_backlight_set_cap(th_backlight_cap(s, most, 600));
 }
 
 #define PERIOD_MS       1000
@@ -312,7 +312,7 @@ th_thread(__unused void *argument, __unused wait_result_t result)
 
 /* how far the processors are held back now, 0 to `*of` (for the GPU's driver, should it want to follow) */
 uint32_t
-hakios_thermal_step(uint32_t *of)
+darwin_thermal_step(uint32_t *of)
 {
 	if (of != NULL) {
 		*of = most;
@@ -358,7 +358,7 @@ SYSCTL_PROC(_hw_thermal, OID_AUTO, critical, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_
 /* ---- start and end ------------------------------------------------------------------------------- */
 
 void
-hakios_thermal_init(void)
+darwin_thermal_init(void)
 {
 	thread_t thread;
 	int32_t value;
@@ -367,7 +367,7 @@ hakios_thermal_init(void)
 	if (mode == 0) {
 		return;
 	}
-	this_board = hakios_board();
+	this_board = darwin_board();
 	if (this_board == NULL || this_board->thermal.tsens[0] == 0) {
 		say("thermal: this board's file has no thermal { } (arch/arm64/boot/dts/NAME/board.dts): nothing read\n");
 		mode = 0;
@@ -377,7 +377,7 @@ hakios_thermal_init(void)
 		uint32_t found, top;
 
 		/* SCMI: the firmware's levels are the rows, its highest the top, where it was found the floor */
-		for (groups = 0; groups < TH_DOMAINS && hakios_scmi_perf_domain(groups, &found, &top); groups++) {
+		for (groups = 0; groups < TH_DOMAINS && darwin_scmi_perf_domain(groups, &found, &top); groups++) {
 			top_row[groups] = row_now[groups] = top;
 			floor_row[groups] = found;
 		}
@@ -414,7 +414,7 @@ hakios_thermal_init(void)
 			most = top_row[d] - floor_row[d] > most ? top_row[d] - floor_row[d] : most;
 		}
 	} else {
-		groups = hakios_board_cpu_groups();
+		groups = darwin_board_cpu_groups();
 	}
 	/* (looking only, the groups' registers are read and never written: what the hardware allows, in tell_look) */
 	layout = cpufreq_hw_layout(this_board);
@@ -446,9 +446,9 @@ hakios_thermal_init(void)
 
 /* At the run's end: the groups back where they were found. */
 void
-hakios_thermal_quiesce(void)
+darwin_thermal_quiesce(void)
 {
-	/* SCMI: nothing is asked here -- hakios_scmi_perf_quiesce(), called after this, asks each domain back to the level
+	/* SCMI: nothing is asked here -- darwin_scmi_perf_quiesce(), called after this, asks each domain back to the level
 	 * it was found at, held back or not */
 	if (mode < 2 || step == 0 || scmi) {
 		return;

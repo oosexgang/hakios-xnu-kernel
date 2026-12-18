@@ -13,12 +13,12 @@ config BOARD
 config INPUT_QUEUE
 	def_bool y
 	help
-	  /dev/hakios-touch, the queue every source of touches and keys feeds (board/input.c). Not a choice.
+	  /dev/darwin-touch, the queue every source of touches and keys feeds (board/input.c). Not a choice.
 
 config AUDIO_QUEUE
 	def_bool y
 	help
-	  /dev/hakios-audio, what Darwin plays, handed to a sink (board/audio.c). Not a choice.
+	  /dev/darwin-audio, what Darwin plays, handed to a sink (board/audio.c). Not a choice.
 
 config NET_EN0
 	def_bool y
@@ -347,6 +347,6 @@ config PROFILER
 	bool "A sampling profiler of a process"
 	default y
 	help
-	  Where the threads of the process hakios_prof=NAME are, sampled (board/cputop.c and the profiler it starts).
+	  Where the threads of the process darwin_prof=NAME are, sampled (board/cputop.c and the profiler it starts).
 
 endmenu

@@ -29,7 +29,7 @@ The files are written as a device tree source is, the syntax a porter reads in t
 (tools/boardfile.py says what of it they take).
 
 A board is a device package: a directory NAME with board.dts and soc.dtsi in it. Packages are looked
-for in arch/arm64/boot/dts/ and in the directories of --devices DIR and of HAKIOS_DEVICES.
+for in arch/arm64/boot/dts/ and in the directories of --devices DIR and of DARWIN_DEVICES.
 The repository itself has the emulator's board and a template; phones are packages kept apart from it
 (tools/device.py brings one in).
 """
@@ -55,7 +55,7 @@ KERNEL_TABLE = 'board_table.h'   # the kernel's table (bsd/dev/board/board.c inc
 LOADER_TABLE = 'platforms.h'            # the loader's (arch/arm64/boot/src/platform.h includes it)
 USER_TABLE = 'user_boards.h'          # user space's (darwin/userland/)
 # Where else device packages are looked for, besides arch/arm64/boot/dts/: the directories of --devices and of
-# HAKIOS_DEVICES (as PATH is written). A package is DIR/NAME/board.dts with DIR/NAME/soc.dtsi.
+# DARWIN_DEVICES (as PATH is written). A package is DIR/NAME/board.dts with DIR/NAME/soc.dtsi.
 MORE_DEVICES = []
 
 NAME = re.compile(r'^[a-z0-9][a-z0-9-]*$')
@@ -67,8 +67,8 @@ class U64(int):
 
 
 # key: (type, required). Types: str, int (32-bit), U64, bool, [int] and so on; a tuple of strings is a choice.
-TSENS_MAX = 8   # HAKIOS_TSENS_MAX (drivers/board/board.h)
-CAMERA_CLOCKS = 8       # HAKIOS_CAMERA_CLOCKS (the same)
+TSENS_MAX = 8   # DARWIN_TSENS_MAX (drivers/board/board.h)
+CAMERA_CLOCKS = 8       # DARWIN_CAMERA_CLOCKS (the same)
 # where camcc has what the camera's driver switches (offsets in it, and the GCC's camera clocks in the GCC):
 # one each, and a list each of the MCLKs and of the CSI receivers' clocks
 CAMCC_OFFSETS = ('top_gdsc', 'pll0', 'pll2', 'slow_ahb_rcg', 'camnoc_axi_rcg', 'cphy_rx_rcg', 'ife_csid_rcg', 'ife_rcg',
@@ -128,7 +128,7 @@ CAMERA_SENSOR = {'name': (str, True), 'chip': (CAMERA_CHIPS, True), 'cci': ([int
                  'reset': (int, True), 'mclk': (int, True), 'mclk_pin': (int, True), 'csiphy': (int, True),
                  'vana': (SUPPLY, False), 'vdig': (SUPPLY, False), 'vio': (SUPPLY, False),
                  'focus_motor': (('dw9800',), False), 'focus_supply': (FOCUS_SUPPLY, False), 'upside_down': (bool, False)}
-CAMERA_SENSORS_MOST = 4         # (struct hakios_board's room)
+CAMERA_SENSORS_MOST = 4         # (struct darwin_board's room)
 BOARD_SCHEMA = {
     '': {'name': (str, True), 'description': (str, True), 'soc': (str, True), 'features': ([str], True)},
     'backlight': {'type': (('dcs', 'soft', 'none'), True), 'panel_mode': (('command', 'video'), False),
@@ -241,7 +241,7 @@ TOUCH_CHIPS = ('touch-goodix', 'touch-ft3658u', 'touch-ft5x06')
 # what a chip of the FT5x06 family can say (board/ft5x06_report.h): so many fingers, coordinates of 12 bits; and the
 # analog supply its data sheets allow, 2.6 to 3.6 V
 FT5X06_CONTACTS, FT5X06_COORDINATE_MAX, FT5X06_ANALOG_MV = 10, 0xfff, (2600, 3600)
-GPU_SPEEDS = 5          # (struct hakios_board: gpu.speeds_khz)
+GPU_SPEEDS = 5          # (struct darwin_board: gpu.speeds_khz)
 # the accelerometer's ranges an LSM6DSO has (board/lsm6dso_core.h), in g; a BMI160 has the same four (board/bmi160_core.h)
 IMU_FULL_SCALES = (2, 4, 8, 16)
 # the motion sensor's chips, each a feature: board/imu.c drives the one the board lists, on the one [imu]
@@ -252,7 +252,7 @@ IMU_AXIS = re.compile(r'([+-]?)([xyz])')
 
 def imu_mounting(mount):
     """An imu { } mount (three of "x", "-y", ...: Darwin's x, y and z as the chip's axes) as (axis, sign), the two
-    lists of struct hakios_board's imu; None when it is not a turn of the chip (each of the chip's axes once)."""
+    lists of struct darwin_board's imu; None when it is not a turn of the chip (each of the chip's axes once)."""
     found = [IMU_AXIS.fullmatch(text) if isinstance(text, str) else None for text in mount]
     if len(found) != 3 or None in found:
         return None
@@ -305,14 +305,14 @@ def perhaps(word, choices):
 
 
 def feature_bits():
-    """The features the kernel knows, HAKIOS_HAS_* of board/board.h: [(bit, name as board.dts spells it)]."""
-    found = re.findall(r'^\s*HAKIOS_HAS_([A-Z0-9_]+)\s*=\s*1u\s*<<\s*(\d+)', BOARD_HEADER.read_text(), re.M)
+    """The features the kernel knows, DARWIN_HAS_* of board/board.h: [(bit, name as board.dts spells it)]."""
+    found = re.findall(r'^\s*DARWIN_HAS_([A-Z0-9_]+)\s*=\s*1u\s*<<\s*(\d+)', BOARD_HEADER.read_text(), re.M)
     return sorted((int(bit), name.lower().replace('_', '-')) for name, bit in found)
 
 
 def features_of_header():
     """... as a dictionary from that spelling to the C name."""
-    return {name: 'HAKIOS_HAS_' + name.upper().replace('-', '_') for _, name in feature_bits()}
+    return {name: 'DARWIN_HAS_' + name.upper().replace('-', '_') for _, name in feature_bits()}
 
 
 # what of [clocks] the display's registers need before they can be touched: asked for by what touches them
@@ -880,7 +880,7 @@ def load(problems=None):
                                   'machine for one without a SoC)')
         cores = soc.get('platform', {}).get('cores')
         if isinstance(cores, int) and not 1 <= cores <= 8:
-            # (the loader keeps a table of eight cores' MPIDRs, arch/arm64/boot/src/run.c, and HAKIOS's boards have eight)
+            # (the loader keeps a table of eight cores' MPIDRs, arch/arm64/boot/src/run.c, and DARWIN_TREE's boards have eight)
             problems.add(rel, f'soc.dtsi [platform]: cores is {cores}: one to eight')
         groups = soc.get('cpufreq', {}).get('domain_cores', [])
         if groups and (not 1 <= len(groups) <= 4 or any(not 1 <= n <= 255 for n in groups)):
@@ -968,12 +968,12 @@ def table_text(socs, boards):
            ' * It has a row for every device package that was there when it was made (the build makes it',
            ' * anew each time); to change a board, change its file.',
            ' */',
-           '#ifndef _HAKIOS_BOARD_TABLE_H',
-           '#define _HAKIOS_BOARD_TABLE_H',
+           '#ifndef _DARWIN_BOARD_TABLE_H',
+           '#define _DARWIN_BOARD_TABLE_H',
            '',
-           '/* (struct hakios_board and the features are board/board.h, which bsd/dev/board/board.c includes first) */',
+           '/* (struct darwin_board and the features are board/board.h, which bsd/dev/board/board.c includes first) */',
            '',
-           'const struct hakios_board hakios_boards[] = {']
+           'const struct darwin_board darwin_boards[] = {']
     for name in sorted(boards):
         board, soc = boards[name], socs[name]
         features = ' | '.join(known[f] for f in board['features']) or '0'
@@ -1007,7 +1007,7 @@ def table_text(socs, boards):
             flip = board.get('screen', {}).get('flip_region', 0) if 'scanout_pipe' in d and 'ctl0' in d else 0
             out.append(f'\t\t.display = {{ .intf = {d["intf1"]:#010x}, .scanout_pipe = {d.get("scanout_pipe", 0):#010x}, '
                        f'.ctl0 = {d.get("ctl0", 0):#010x}, .scanout_flush_bit = {d.get("scanout_flush_bit", 0)}, .flip_region = {flip:#x} }},')
-        kind = {'dcs': 'HAKIOS_BACKLIGHT_DCS', 'soft': 'HAKIOS_BACKLIGHT_SOFT'}.get(light.get('type'), 'HAKIOS_BACKLIGHT_NONE')
+        kind = {'dcs': 'DARWIN_BACKLIGHT_DCS', 'soft': 'DARWIN_BACKLIGHT_SOFT'}.get(light.get('type'), 'DARWIN_BACKLIGHT_NONE')
         if dcs:
             out += [
                 '\t\t.backlight = {',
@@ -1033,7 +1033,7 @@ def table_text(socs, boards):
             if cpufreq.get('domains'):
                 out.append('\t\t\t.domains = { ' + ', '.join(f'{a:#010x}' for a in cpufreq['domains']) + ' },')
             if cpufreq.get('block', 'epss') != 'epss':
-                out.append(f'\t\t\t.block = HAKIOS_CPUFREQ_{cpufreq["block"].upper()},')
+                out.append(f'\t\t\t.block = DARWIN_CPUFREQ_{cpufreq["block"].upper()},')
             out.append('\t\t},')
         spmi = soc.get('spmi')
         if spmi:
@@ -1234,15 +1234,15 @@ def table_text(socs, boards):
     names = ', '.join(c_string(bits.get(bit, '?')) for bit in range(max(bits) + 1))
     out += ['};',
             '',
-            'const unsigned hakios_board_count = sizeof(hakios_boards) / sizeof(hakios_boards[0]);',
+            'const unsigned darwin_board_count = sizeof(darwin_boards) / sizeof(darwin_boards[0]);',
             '',
             '/* the features by their bit, as board.dts spells them */',
-            f'const char *const hakios_feature_names[] = {{ {names} }};',
-            'const unsigned hakios_feature_count = sizeof(hakios_feature_names) / sizeof(hakios_feature_names[0]);',
+            f'const char *const darwin_feature_names[] = {{ {names} }};',
+            'const unsigned darwin_feature_count = sizeof(darwin_feature_names) / sizeof(darwin_feature_names[0]);',
             '/* ... and room for all of them in one line, a space between two and the end */',
-            f'#define HAKIOS_FEATURES_TEXT {sum(len(bits.get(bit, "?")) + 1 for bit in range(max(bits) + 1))}',
+            f'#define DARWIN_FEATURES_TEXT {sum(len(bits.get(bit, "?")) + 1 for bit in range(max(bits) + 1))}',
             '',
-            '#endif /* _HAKIOS_BOARD_TABLE_H */',
+            '#endif /* _DARWIN_BOARD_TABLE_H */',
             '']
     return '\n'.join(out)
 
@@ -1300,21 +1300,21 @@ def user_boards_text(socs, boards):
            ' * What user space is told of a board. The libraries of darwin/userland/ read the board\'s name from',
            ' * IODeviceTree:/chosen/darwin-board, as the loader set it, and look it up here.',
            ' */',
-           '#ifndef _HAKIOS_BOARDS_H',
-           '#define _HAKIOS_BOARDS_H',
+           '#ifndef _DARWIN_BOARDS_H',
+           '#define _DARWIN_BOARDS_H',
            '',
-           'struct hakios_user_board {',
+           'struct darwin_user_board {',
            '\tconst char *name;',
            '\tint statusbar_leading_shift;    /* points the status bar\'s leading items move right, past a camera there */',
            '};',
            '',
-           'static const struct hakios_user_board hakios_user_boards[] = {']
+           'static const struct darwin_user_board darwin_user_boards[] = {']
     for name in sorted(boards):
         screen = boards[name].get('screen', {})
         out.append(f'\t{{ {c_string(name)}, {screen.get("statusbar_leading_shift", 0)} }},')
     out += ['};',
             '',
-            '#endif /* _HAKIOS_BOARDS_H */',
+            '#endif /* _DARWIN_BOARDS_H */',
             '']
     return '\n'.join(out)
 
@@ -1999,14 +1999,14 @@ def main(arguments=None):
     for directory in options.devices:
         if not directory.is_dir():
             raise SystemExit(f'--devices {directory}: no such directory (it names a directory of packages, DIR/NAME/board.dts)')
-    for directory in options.devices + [Path(d) for d in os.environ.get('HAKIOS_DEVICES', '').split(os.pathsep) if d]:
+    for directory in options.devices + [Path(d) for d in os.environ.get('DARWIN_DEVICES', '').split(os.pathsep) if d]:
         if (directory / 'board.dts').exists():
             # (a phone's own repository has its package at its top: tools/device.py takes it so, boards.py does not)
-            print(f'note: {directory} is one package, board.dts at its top; --devices and HAKIOS_DEVICES name the directory '
+            print(f'note: {directory} is one package, board.dts at its top; --devices and DARWIN_DEVICES name the directory '
                   f'that holds packages (DIR/NAME/board.dts). tools/device.py add --from {directory} brings it in',
                   file=sys.stderr)
     MORE_DEVICES.extend(options.devices)
-    MORE_DEVICES.extend(Path(d) for d in os.environ.get('HAKIOS_DEVICES', '').split(os.pathsep) if d)
+    MORE_DEVICES.extend(Path(d) for d in os.environ.get('DARWIN_DEVICES', '').split(os.pathsep) if d)
 
     if options.command == 'new':
         new_board(options.name, options.soc, options.dts, options.panel, options.description)

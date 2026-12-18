@@ -9,7 +9,7 @@
  * What is read is only believed while it is new: a cache whose loader has stopped polling still looks whole, and
  * an audio DSP that has stopped answering simply says nothing more. The source in use that has said nothing new
  * for BATTERY_QUIET_SECONDS is taken for quiet: its temperature is no longer handed out (-273), which the
- * flashlight's guard takes for trouble (hakios_battery_went_quiet()), and this is said once, and once again when
+ * flashlight's guard takes for trouble (darwin_battery_went_quiet()), and this is said once, and once again when
  * it speaks again. A quiet audio DSP gives way to the loader's cache while that is new.
  */
 #include <kern/clock.h>
@@ -27,7 +27,7 @@
 #include "battery_core.h"
 /* what is said goes to the loader's log as it is said, and to the kernel's (board/log.h) */
 #include "log.h"
-#define printf hakios_say
+#define printf darwin_say
 
 #define LOADER_BATTERY_MAGIC            0x2154544142574452ULL
 #define LOADER_BATTERY_VERSION          1
@@ -54,24 +54,24 @@ static int battery_temperature_c = -273, battery_present, battery_charger_presen
 static int battery_charging, battery_soc_estimated, battery_charger_action = -1;
 static uint64_t battery_updates, battery_failures;
 
-SYSCTL_NODE(_kern, OID_AUTO, hakios, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "the values HakiOS' drivers keep");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_soc, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_NODE(_kern, OID_AUTO, darwin, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "the values Darwin' drivers keep");
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_soc, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_soc_percent, 0, "battery state of charge, 0..100 percent, or -1 if unknown");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_voltage_mv, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_voltage_mv, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_voltage_mv, 0, "battery voltage in millivolts, or -1 if unknown");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_current_ma, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_current_ma, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_current_ma, 0, "battery current reported by Qualcomm firmware, in milliamps");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_temperature_c, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_temperature_c, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_temperature_c, 0, "battery temperature reported by Qualcomm firmware, in Celsius");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_present, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_present, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_present, 0, "1 if Qualcomm firmware reports a battery");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_charger_present, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_charger_present, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_charger_present, 0, "1 if Qualcomm firmware reports an attached charger");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_charging, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_charging, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_charging, 0, "1 while an attached charger is charging a non-full battery");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_soc_estimated, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_soc_estimated, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_soc_estimated, 0, "1 only when SOC had to be estimated from voltage");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_charger_action, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_charger_action, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_charger_action, 0, "last Qualcomm charger action, for diagnostics");
 
 /* what was loaded so far is loaded before what follows (the loader writes the cache on another core) */
@@ -172,7 +172,7 @@ battery_plausible_c(int c)
 
 /* for others in the kernel (the flashlight's thermal guard): -273 while it is not known, or no longer */
 int
-hakios_battery_temperature(void)
+darwin_battery_temperature(void)
 {
 	return battery_quiet() ? -273 : battery_temperature_c;
 }
@@ -183,7 +183,7 @@ hakios_battery_temperature(void)
  * battery was ever heard of, nor where no temperature that can be was ever said.
  */
 bool
-hakios_battery_went_quiet(void)
+darwin_battery_went_quiet(void)
 {
 	return __atomic_load_n(&battery_temperature_was_known, __ATOMIC_RELAXED) &&
 	       (battery_quiet() || battery_temperature_c == -273);
@@ -198,10 +198,10 @@ static int battery_shown_tenths = -1;   /* what iOS is shown, tenths of a percen
  */
 static uint32_t battery_shown_override = ~0u;
 
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_shown, CTLFLAG_RD | CTLFLAG_LOCKED, &battery_shown_tenths, 0,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_shown, CTLFLAG_RD | CTLFLAG_LOCKED, &battery_shown_tenths, 0,
     "the charge iOS is shown, tenths of a percent: the firmware's when the voltage agrees, else the voltage's (-1 if none)");
 
-extern void HakiosBatteryReport(const void *state, unsigned size);     /* iokit/Kernel/BoardBattery.cpp */
+extern void DarwinBatteryReport(const void *state, unsigned size);     /* iokit/Kernel/BoardBattery.cpp */
 
 /*
  * How long the charge lasts, for Darwin's power source to say beside the percentage (battery_core.h has what is
@@ -218,14 +218,14 @@ static int battery_minutes = BAT_TIME_UNKNOWN, battery_average_ma;
 static int battery_time_said_way = 2;           /* which way the charge went when a time was last said in the log */
 static int battery_full_uah;                    /* (below, with the audio DSP's other figures) */
 
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_minutes, CTLFLAG_RD | CTLFLAG_LOCKED, &battery_minutes, 0,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_minutes, CTLFLAG_RD | CTLFLAG_LOCKED, &battery_minutes, 0,
     "minutes until the battery is empty, or full while it takes charge; -1 not known, -2 not worked out (battery_time=0)");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_average_ma, CTLFLAG_RD | CTLFLAG_LOCKED, &battery_average_ma, 0,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_average_ma, CTLFLAG_RD | CTLFLAG_LOCKED, &battery_average_ma, 0,
     "the battery's current averaged over about a minute, in milliamps, more than 0 while it takes charge");
 
 /* What is handed on gets its minutes, and the average its look. Under battery_report_lock, as all of a report. */
 static void
-battery_time_tell(struct hakios_battery_state *state)
+battery_time_tell(struct darwin_battery_state *state)
 {
 	uint64_t now_ns;
 	int way, minutes;
@@ -258,8 +258,8 @@ battery_time_tell(struct hakios_battery_state *state)
 }
 
 /*
- * HakiosBatteryReport() takes one caller at a time, and two threads call it: the loader's readings here and the audio DSP's
- * battery manager (hakios_battery_report()). Both at once had the service's properties replaced under the other's
+ * DarwinBatteryReport() takes one caller at a time, and two threads call it: the loader's readings here and the audio DSP's
+ * battery manager (darwin_battery_report()). Both at once had the service's properties replaced under the other's
  * update, or two power sources made at the first reading. The lock is held around each report, and the readings
  * here look again under it whether the DSP has taken over. The values kept for the sysctls and for the flashlight's
  * guard are taken under it too, with the look at which source is in use: the loader's readings took theirs after
@@ -267,16 +267,16 @@ battery_time_tell(struct hakios_battery_state *state)
  * quiet -- was written over by the cache's, the DSP then the source and its temperature, its charge not the ones
  * kept until it reported again.
  */
-static LCK_GRP_DECLARE(battery_lock_group, "hakios-battery");
+static LCK_GRP_DECLARE(battery_lock_group, "darwin-battery");
 static LCK_MTX_DECLARE(battery_report_lock, &battery_lock_group);
-extern void hakios_tl(const char *format, ...) __printflike(1, 2);
+extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 
 /*
  * The firmware's reading as iOS's power source wants it (iokit/Kernel/BoardBattery.cpp): the charge judged by
- * hakios_battery_core.h, the current the other way round (iOS's is more than 0 while the battery takes charge), and
+ * darwin_battery_core.h, the current the other way round (iOS's is more than 0 while the battery takes charge), and
  * charging only while charge goes in -- on a computer's port the phone can draw more than the port gives, and is
  * then on a charger and not charging, as iOS says of a battery on hold. Not while the audio DSP's battery manager
- * reports (hakios_battery_report): it knows better.
+ * reports (darwin_battery_report): it knows better.
  */
 static void
 battery_tell_ios(const struct loader_battery *sample)
@@ -286,7 +286,7 @@ battery_tell_ios(const struct loader_battery *sample)
 	/* (a current that cannot be is none: battery_core.h, BAT_MOST_MA) */
 	const int ma = sample->current_ma >= -BAT_MOST_MA && sample->current_ma <= BAT_MOST_MA ? sample->current_ma : 0;
 	const int gaining = external && ma < BAT_GAINING_MA;
-	struct hakios_battery_state state;
+	struct darwin_battery_state state;
 
 	if (battery_source_dsp) {
 		return;
@@ -309,7 +309,7 @@ battery_tell_ios(const struct loader_battery *sample)
 	lck_mtx_lock(&battery_report_lock);
 	if (!battery_source_dsp) {
 		battery_time_tell(&state);
-		HakiosBatteryReport(&state, sizeof(state));
+		DarwinBatteryReport(&state, sizeof(state));
 	}
 	lck_mtx_unlock(&battery_report_lock);
 	{
@@ -317,7 +317,7 @@ battery_tell_ios(const struct loader_battery *sample)
 
 		/* (a line a look, beside the thermal ones: darwin/tools/frames.py shows what the battery did in each phase) */
 		absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
-		hakios_tl("tl: b at %llu shown %d mv %d ma %d c %d external %d\n", now_ns / 1000, battery_shown_tenths, mv,
+		darwin_tl("tl: b at %llu shown %d mv %d ma %d c %d external %d\n", now_ns / 1000, battery_shown_tenths, mv,
 		    -ma, battery_plausible_c(sample->temperature_c), external);
 	}
 }
@@ -386,21 +386,21 @@ battery_poll(void)
  */
 static int battery_design_uah, battery_cycles;  /* (and battery_full_uah, above) */
 
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_full_uah, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_full_uah, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_full_uah, 0, "the battery's full charge as the fuel gauge has learnt it, in uAh (0 if unknown)");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_design_uah, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_design_uah, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_design_uah, 0, "the battery's charge as designed, in uAh (0 if unknown)");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_cycles, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_cycles, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_cycles, 0, "the battery's charge cycles (0 if unknown)");
-SYSCTL_INT(_kern_hakios, OID_AUTO, battery_from_dsp, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_INT(_kern_darwin, OID_AUTO, battery_from_dsp, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_source_dsp, 0, "1 when the values come from the audio DSP's battery manager");
 
 void
-hakios_battery_report(const struct hakios_battery_state *b)
+darwin_battery_report(const struct darwin_battery_state *b)
 {
 	int percent = (b->percent_hundredths + 50) / 100;
 	const int hundredths = b->temperature_hundredths;
-	struct hakios_battery_state told = *b;  /* what is handed on: the DSP's, and how long the charge lasts */
+	struct darwin_battery_state told = *b;  /* what is handed on: the DSP's, and how long the charge lasts */
 	bool back;
 
 	/* (under the lock, as the loader's readings: see battery_report_lock) */
@@ -435,7 +435,7 @@ hakios_battery_report(const struct hakios_battery_state *b)
 	__atomic_store_n(&battery_heard, true, __ATOMIC_RELAXED);
 	battery_updates++;
 	battery_time_tell(&told);
-	HakiosBatteryReport(&told, sizeof(told));
+	DarwinBatteryReport(&told, sizeof(told));
 	lck_mtx_unlock(&battery_report_lock);
 	if (back) {
 		printf("battery: the audio DSP's battery manager speaks again: its readings are passed on again\n");
@@ -461,14 +461,14 @@ battery_thread(__unused void *parameter, __unused wait_result_t result)
 }
 
 void
-hakios_battery_init(void)
+darwin_battery_init(void)
 {
 	uint32_t enabled = 0;
 	uint64_t shared_pa = 0;
 	vm_offset_t page;
 	thread_t thread;
 
-	if (!hakios_board_has(HAKIOS_HAS_BATTERY_UEFI)) return;
+	if (!darwin_board_has(DARWIN_HAS_BATTERY_UEFI)) return;
 	if (!PE_parse_boot_argn("battery", &enabled, sizeof(enabled)) || !enabled) return;
 	PE_parse_boot_argn("battery_shown", &battery_shown_override, sizeof(battery_shown_override));
 	/* battery_shared_pa=ADDRESS: the page the loader shares the charger's state in (the loader gives it) */

@@ -1,5 +1,5 @@
 /*
- * A virtio sound device as the sink of /dev/hakios-audio (see sys/board/audio.h).
+ * A virtio sound device as the sink of /dev/darwin-audio (see sys/board/audio.h).
  *
  * Under QEMU's "virt" machine a "virtio-sound-device" plays what Darwin plays: through the host's
  * sound system, or into a file ("-audiodev wav"), whichever back end QEMU is given. Like the
@@ -8,7 +8,7 @@
  * QEMU's and means nothing on the phone.
  *
  * The device has four queues; two are used. Over the control queue its first output stream is
- * set to the one format of /dev/hakios-audio and started, once and for good: a started stream
+ * set to the one format of /dev/darwin-audio and started, once and for good: a started stream
  * that is given nothing plays nothing. The samples go out over the transmit queue, a hundredth
  * of a second to a buffer. The device gives a buffer back when it has played it, which is what
  * paces us: what does not fit into the buffers waits in a ring, and what does not fit into the
@@ -90,8 +90,8 @@ struct snd_pcm_status {
 	uint32_t latency_bytes;
 };
 
-#define PERIOD_FRAMES           (HAKIOS_AUDIO_RATE / 100)
-#define PERIOD_BYTES            (PERIOD_FRAMES * HAKIOS_AUDIO_FRAME)
+#define PERIOD_FRAMES           (DARWIN_AUDIO_RATE / 100)
+#define PERIOD_BYTES            (PERIOD_FRAMES * DARWIN_AUDIO_FRAME)
 #define TX_BUFFERS              (QUEUE_SIZE / 2)        /* two descriptors each: 0.32 s in the device at most */
 #define RING_FRAMES             16384                   /* a power of two: 0.34 s more */
 #define MAX_STREAMS             8
@@ -99,7 +99,7 @@ struct snd_pcm_status {
 /* one transmit buffer: what the device reads, then what it writes */
 struct tx_buffer {
 	uint32_t stream_id;
-	int16_t  frames[PERIOD_FRAMES * HAKIOS_AUDIO_CHANNELS];
+	int16_t  frames[PERIOD_FRAMES * DARWIN_AUDIO_CHANNELS];
 	struct snd_pcm_status status;
 };
 
@@ -125,9 +125,9 @@ static uint64_t shared_phys;
 static struct queue control, tx;
 static uint32_t stream;
 
-static LCK_GRP_DECLARE(sound_lck_grp, "hakios-virtio-sound");
+static LCK_GRP_DECLARE(sound_lck_grp, "darwin-virtio-sound");
 static LCK_MTX_DECLARE(sound_lock, &sound_lck_grp);
-static int16_t ring[RING_FRAMES * HAKIOS_AUDIO_CHANNELS];
+static int16_t ring[RING_FRAMES * DARWIN_AUDIO_CHANNELS];
 static uint32_t ring_head, ring_tail;           /* in frames; play from head, add at tail */
 static uint16_t tx_free[TX_BUFFERS];
 static uint32_t tx_free_count;
@@ -294,7 +294,7 @@ sound_attach(int slot)
 	uint8_t streams[sizeof(uint32_t) + MAX_STREAMS * SND_PCM_INFO_SIZE];     /* a status word, then the streams */
 	struct snd_query_info query = { .code = SND_R_PCM_INFO, .size = SND_PCM_INFO_SIZE };
 	struct snd_pcm_set_params params = { .code = SND_R_PCM_SET_PARAMS, .buffer_bytes = TX_BUFFERS * PERIOD_BYTES,
-		                             .period_bytes = PERIOD_BYTES, .channels = HAKIOS_AUDIO_CHANNELS,
+		                             .period_bytes = PERIOD_BYTES, .channels = DARWIN_AUDIO_CHANNELS,
 		                             .format = SND_PCM_FMT_S16, .rate = SND_PCM_RATE_48000 };
 	struct snd_pcm_hdr command = { 0 };
 	uint32_t status, count;
@@ -364,7 +364,7 @@ sound_attach(int slot)
 }
 
 void
-hakios_virtio_sound_init(void)
+darwin_virtio_sound_init(void)
 {
 	uint32_t enabled = 0;
 	vm_offset_t bus;
@@ -372,7 +372,7 @@ hakios_virtio_sound_init(void)
 	if (!PE_parse_boot_argn("virtio_sound", &enabled, sizeof(enabled)) || !enabled) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_VIRTIO)) {
+	if (!darwin_board_has(DARWIN_HAS_VIRTIO)) {
 		printf("virtio-sound: disabled: this board's board.dts lists no \"virtio\"\n");
 		return;
 	}
@@ -389,7 +389,7 @@ hakios_virtio_sound_init(void)
 		if (sound_attach(slot)) {
 			printf("virtio-sound: device in slot %d, stream %u\n", slot, stream);
 			poll_call = thread_call_allocate(sound_poll, NULL);
-			hakios_audio_set_sink("the virtio sound device", sound_play);
+			darwin_audio_set_sink("the virtio sound device", sound_play);
 		}
 		return;
 	}
@@ -397,7 +397,7 @@ hakios_virtio_sound_init(void)
 }
 
 void
-hakios_virtio_sound_quiesce(void)
+darwin_virtio_sound_quiesce(void)
 {
 	if (sound_driven) {
 		reg_write(VIRTIO_STATUS, 0);    /* reset: nothing more read from, or written into, this kernel's buffers */

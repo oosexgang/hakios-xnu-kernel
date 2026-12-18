@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-os.environ.pop('HAKIOS_DEVICES', None)  # (the phones of the machine it runs on are not the test's)
+os.environ.pop('DARWIN_DEVICES', None)  # (the phones of the machine it runs on are not the test's)
 spec = importlib.util.spec_from_file_location('phone_ready', ROOT / 'scripts/phone-ready.py')
 ready = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ready)
@@ -31,7 +31,7 @@ BOARD = ('/ {{\n\tname = "{name}";\n\tdescription = "Phone {name}";\n\tsoc = "sm
          '\t\trampatch = "patch.tlv";\n\t\tnvm = "conf.bin";\n\t}};\n'
          '\tuefi {{\n\t\tfd-base = <0x9FD00000>;\n\t\tfd-size = <0x1000>;\n\t}};\n}};\n')
 KERNEL = b'\xcf\xfa\xed\xfe' + bytes(range(64)) + b'\0zeta\0'
-LOADER = b'MZ' + b'\0' * 62 + b'hakios-placeholder\0zeta\0' + b'\x90' * 64
+LOADER = b'MZ' + b'\0' * 62 + b'darwin-placeholder\0zeta\0' + b'\x90' * 64
 DEFCONFIGS = {'phone_first': '# the first run\nbacklight=1\n', 'phone_bt': '# Bluetooth\ninclude phone_first\nbt=2\n',
               'phone_rom': '# the controller on its ROM\ninclude phone_bt\nbt_fw=0\n', 'phone_air': '# Wi-Fi\nwifi=1\n'}
 HOUR = 3600
@@ -200,7 +200,7 @@ class Checkout(unittest.TestCase):
         (self.dir / 'mine.bin').write_bytes(b'IDNT')
         self.assertEqual(self.lines()['identity'], ('ok', str(self.dir / 'mine.bin') + ' (BENCH_IDENTITY)'))
         del self.env['BENCH_IDENTITY']
-        self.loader.write_bytes(LOADER.replace(b'hakios-placeholder', b'iPhone99,9'))
+        self.loader.write_bytes(LOADER.replace(b'darwin-placeholder', b'iPhone99,9'))
         self.assertEqual(self.lines()['identity'][0], 'ok', 'built into the loader')
 
     def test_tools(self):

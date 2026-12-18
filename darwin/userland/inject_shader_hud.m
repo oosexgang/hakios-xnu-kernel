@@ -176,7 +176,7 @@ is_ui_display_window_class(const char *cls)
 				[self tryPresentWithAttempt:attempt + 1];
 			});
 		} else {
-			hud_log("hakios: arcturus-hud: timed out waiting for SpringBoard UI window\n");
+			hud_log("darwin: arcturus-hud: timed out waiting for SpringBoard UI window\n");
 		}
 		return;
 	}
@@ -200,7 +200,7 @@ is_ui_display_window_class(const char *cls)
 		[targetWin addSubview:_hostView];
 		_attachedWindow = targetWin;
 		char msg[180];
-		snprintf(msg, sizeof(msg), "hakios: arcturus-hud: attached iOS 27 dialog to %s (lvl=%.0f)\n",
+		snprintf(msg, sizeof(msg), "darwin: arcturus-hud: attached iOS 27 dialog to %s (lvl=%.0f)\n",
 		         object_getClassName(targetWin), (double)targetWin.windowLevel);
 		hud_log(msg);
 	}
@@ -363,7 +363,7 @@ is_ui_display_window_class(const char *cls)
 - (void)onStartTapped
 {
 	if (_started || _dismissing) return;
-	hud_log("hakios: arcturus-hud: Start tapped by user\n");
+	hud_log("darwin: arcturus-hud: Start tapped by user\n");
 	_started = YES;
 	_startedAt = CACurrentMediaTime();
 	touch_marker_file(kWarmupGoPath);
@@ -377,7 +377,7 @@ is_ui_display_window_class(const char *cls)
 
 - (void)onHideTapped
 {
-	hud_log("hakios: arcturus-hud: Hide tapped by user\n");
+	hud_log("darwin: arcturus-hud: Hide tapped by user\n");
 	touch_marker_file(kWarmupDonePath);
 	[self dismiss];
 }
@@ -471,7 +471,7 @@ arcturus_shader_hud_init(void)
 	const char *prog = getprogname();
 	if (prog == NULL || strcmp(prog, "SpringBoard") != 0) return;
 
-	hud_log("hakios: arcturus-hud: initialized in SpringBoard\n");
+	hud_log("darwin: arcturus-hud: initialized in SpringBoard\n");
 	dispatch_async(dispatch_get_main_queue(), ^{
 		[ArcturusShaderHudController startWhenReady];
 	});

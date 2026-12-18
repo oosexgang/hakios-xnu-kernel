@@ -46,7 +46,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  		}
  
 -		dev = mdevadd(devid, base >> 12, (unsigned)size >> 12, phys);   /* Go add the device */
-+		dev = mdevadd(devid, base >> 12, (unsigned)(size >> 12), phys);   /* Go add the device (hakios: shifted, then cut: a disk of 4 GB or more) */
++		dev = mdevadd(devid, base >> 12, (unsigned)(size >> 12), phys);   /* Go add the device (darwin: shifted, then cut: a disk of 4 GB or more) */
  	}
  
  #endif /* CONFIG_MEMDEV_INSECURE */
@@ -87,7 +87,7 @@ diff --git a/bsd/miscfs/bindfs/bind_vfsops.c b/bsd/miscfs/bindfs/bind_vfsops.c
 -	/* check entitlement */
 -	if (!IOCurrentTaskHasEntitlement(BINDFS_ENTITLEMENT)) {
 +	/*
-+	 * check entitlement -- hakios: or process 1, the port's own init, unsigned, which binds
++	 * check entitlement -- darwin: or process 1, the port's own init, unsigned, which binds
 +	 * its choice of launchd jobs and the like onto the read-only Darwin root volume before it
 +	 * hands over to launchd (userland/src/init.c, root_apfs=)
 +	 */
@@ -103,7 +103,7 @@ diff --git a/bsd/miscfs/devfs/devfs_vfsops.c b/bsd/miscfs/devfs/devfs_vfsops.c
  		return ENOTSUP;
  	}
 +	/*
-+	 * hakios: readable by everyone. Every launchd job here has the console as its standard output
++	 * darwin: readable by everyone. Every launchd job here has the console as its standard output
 +	 * and error, and Darwin 26's launchd opens them read-write after taking on the job's user: with
 +	 * 0622 every daemon that is not root (logd, distnoted, ...) failed to spawn with EACCES.
 +	 */
@@ -169,7 +169,7 @@ diff --git a/bsd/sys/disk_private.h b/bsd/sys/disk_private.h
  	boolean_t mi_mdev; /* Is this a memdev device? */
  	boolean_t mi_phys; /* Physical memory? */
 -	uint32_t mi_base; /* Base page number of the device? */
-+	uint64_t mi_base; /* Base page number of the device (hakios: a kernel VA page number does not fit in 32 bits) */
++	uint64_t mi_base; /* Base page number of the device (darwin: a kernel VA page number does not fit in 32 bits) */
  	uint64_t mi_size; /* Size of the device (in ) */
  } dk_memdev_info_t;
  
@@ -189,7 +189,7 @@ diff --git a/bsd/vfs/vfs_attrlist.c b/bsd/vfs/vfs_attrlist.c
  	                         ATTR_VOL_MOUNTEXTFLAGS)
  
 +/*
-+ * hakios: with ATTR_CMN_FULLPATH, which this layer builds for any filesystem (attrlist_build_path).
++ * darwin: with ATTR_CMN_FULLPATH, which this layer builds for any filesystem (attrlist_build_path).
 + * Darwin 27's CoreServicesInternal reads the root volume's ATTR_VOL_ATTRIBUTES once and drops from
 + * every URL resource property's attribute group what the volume does not list as valid: without
 + * it the canonical path (NSURLCanonicalPathKey) was never asked for, LaunchServices could not make
@@ -213,7 +213,7 @@ diff --git a/bsd/vfs/vfs_attrlist.c b/bsd/vfs/vfs_attrlist.c
  }
  
 +/*
-+ * hakios: boot-arg trace_attr=name[,name...] (p_comm) logs what such a process asks getattrlist,
++ * darwin: boot-arg trace_attr=name[,name...] (p_comm) logs what such a process asks getattrlist,
 + * fgetattrlist and getattrlistbulk for and what it gets (common and extended-common attributes,
 + * options, the full path built for ATTR_CMN_FULLPATH): a newer userland asks for paths in ways this
 + * kernel may answer differently; fsgetpath too (bsd/vfs/vfs_syscalls.c). At most 300 lines a boot.
@@ -260,7 +260,7 @@ diff --git a/bsd/vfs/vfs_attrlist.c b/bsd/vfs/vfs_attrlist.c
 +		return;
 +	}
 +	vname = vp != NULL && vp->v_name != NULL ? vp->v_name : "-";
-+	snprintf(line, sizeof(line), "hakios: attr %s[%d] %s cmn %#x fork %#x opt %#llx -> %d got cmn %#x fork %#x path [%s]\n",
++	snprintf(line, sizeof(line), "darwin: attr %s[%d] %s cmn %#x fork %#x opt %#llx -> %d got cmn %#x fork %#x path [%s]\n",
 +	    name, proc_selfpid(), vname, alp->commonattr, alp->forkattr, options, error,
 +	    error == 0 && abp != NULL ? abp->actual.commonattr : 0, error == 0 && abp != NULL ? abp->actual.forkattr : 0,
 +	    fullpath != NULL ? fullpath : "-");
@@ -418,7 +418,7 @@ diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
 +#include <pexpert/pexpert.h>
 +
 +/*
-+ * hakios: boot-arg trace_open=name[,name...] (p_comm) puts every path such a process looks up --
++ * darwin: boot-arg trace_open=name[,name...] (p_comm) puts every path such a process looks up --
 + * open, stat, access, getattrlist all come through here -- and what came of it into the loader's log,
 + * to see which file a daemon looks for and does not find. At most 400 lines a boot.
 + */
@@ -436,7 +436,7 @@ diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
 +		if (!PE_parse_boot_arg_str("trace_open", wanted, sizeof(wanted))) {
 +			wanted[0] = '\0';
 +		}
-+		/* hakios: trace_open_path=SUBSTRING, only the paths with it (the 400 lines go further) */
++		/* darwin: trace_open_path=SUBSTRING, only the paths with it (the 400 lines go further) */
 +		if (!PE_parse_boot_arg_str("trace_open_path", only, sizeof(only))) {
 +			only[0] = '\0';
 +		}
@@ -467,7 +467,7 @@ diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
 +		char line[220];
 +
 +		lines++;
-+		snprintf(line, sizeof(line), "hakios: open %s[%d] %s -> %d\n", name, proc_selfpid(), path, error);
++		snprintf(line, sizeof(line), "darwin: open %s[%d] %s -> %d\n", name, proc_selfpid(), path, error);
 +		loader_log_line(line);
 +	}
 +	return error;
@@ -517,7 +517,7 @@ diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
 +		char line[160];
 +
 +		if (name != NULL) {
-+			snprintf(line, sizeof(line), "hakios: fsgetpath %s[%d] obj %#llx opt %#x -> EINVAL (options)\n",
++			snprintf(line, sizeof(line), "darwin: fsgetpath %s[%d] obj %#llx opt %#x -> EINVAL (options)\n",
 +			    name, proc_selfpid(), objid, options);
 +			loader_log_line(line);
 +		}
@@ -529,14 +529,14 @@ diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
  	*retval = (user_ssize_t)length; /* may be superseded by error */
  out:
 +	{
-+		/* hakios: boot-arg trace_attr (bsd/vfs/vfs_attrlist.c) */
++		/* darwin: boot-arg trace_attr (bsd/vfs/vfs_attrlist.c) */
 +		extern const char *attr_trace_wanted(void);
 +		extern void loader_log_line(const char *line);
 +		const char *name = attr_trace_wanted();
 +		char line[300];
 +
 +		if (name != NULL) {
-+			snprintf(line, sizeof(line), "hakios: fsgetpath %s[%d] fsid %#x obj %#llx opt %#x -> %d [%s]\n",
++			snprintf(line, sizeof(line), "darwin: fsgetpath %s[%d] fsid %#x obj %#llx opt %#x -> %d [%s]\n",
 +			    name, proc_selfpid(), fsid.val[0], objid, options, error, error == 0 ? realpath : "-");
 +			loader_log_line(line);
 +		}

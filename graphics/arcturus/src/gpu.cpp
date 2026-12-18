@@ -115,9 +115,9 @@ std::unique_ptr<Bo> Gpu::newBo(uint64_t size, uint32_t flags, int* error, bool z
 }
 
 std::unique_ptr<Bo> Gpu::surfaceBo(uint32_t surfaceId, SurfaceInfo* out, int* error) {
-    HakiosSurface s{};
+    DarwinSurface s{};
     s.surface = surfaceId;
-    if ((*error = t_->call(kHakiosSurface, &s, sizeof(s))) != 0) {
+    if ((*error = t_->call(kDarwinSurface, &s, sizeof(s))) != 0) {
         return nullptr;
     }
     MsmGemInfo info{};

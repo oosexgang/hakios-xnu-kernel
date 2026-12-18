@@ -127,17 +127,17 @@ static vm_offset_t tlmm;
 static uint32_t level;
 static bool switched_on;                /* the accelerometer was (or may have been) switched on: the run's end switches it off */
 static bool gyro_switched_on;           /* ... and the gyroscope */
-static bool leaving;                    /* the run's end has the chip (hakios_imu_quiesce()) */
+static bool leaving;                    /* the run's end has the chip (darwin_imu_quiesce()) */
 static bool busy;                       /* the thread is using the bus: the run's end waits for it */
 static bool on_bus;                     /* ... from just before it takes the pins until it gives them back */
 
 /* every line to the loader's log as well (and to the console when that may be written) */
-HAKIOS_DEFINE_SAY(!__atomic_load_n(&leaving, __ATOMIC_SEQ_CST) && ml_get_interrupts_enabled())
+DARWIN_DEFINE_SAY(!__atomic_load_n(&leaving, __ATOMIC_SEQ_CST) && ml_get_interrupts_enabled())
 
 #include "mmio.h"
 #include "time.h"
 
-#define wait_ms(ms)             hakios_wait_ms((ms), __atomic_load_n(&leaving, __ATOMIC_SEQ_CST))   /* (spun on the way out) */
+#define wait_ms(ms)             darwin_wait_ms((ms), __atomic_load_n(&leaving, __ATOMIC_SEQ_CST))   /* (spun on the way out) */
 
 #define POLL_MS                 100     /* how often the output is read: at most 10 samples a second (this file's head) */
 #define ODR_104_HZ              4       /* CTRL1_XL's output data rate code for 104 Hz (lsm6dso_core.h: lsm6dso_ctrl1_xl()); CTRL2_G's too */
@@ -149,15 +149,15 @@ HAKIOS_DEFINE_SAY(!__atomic_load_n(&leaving, __ATOMIC_SEQ_CST) && ml_get_interru
 
 /* ---- pins ------------------------------------------------------------------------------------------ */
 
-#define TLMM_PHYS               (hakios_board()->pins.tlmm)     /* the SoC file's pins { } */
-#define HAKIOS_TLMM             tlmm
+#define TLMM_PHYS               (darwin_board()->pins.tlmm)     /* the SoC file's pins { } */
+#define DARWIN_TLMM             tlmm
 #include "tlmm.h"                    /* a pin's two registers */
 
 /* which pins, and where on the bus: the board's imu { } */
-#define PIN_SDA                 (hakios_board()->imu.sda)
-#define PIN_SCL                 (hakios_board()->imu.scl)
-#define PIN_INT                 (hakios_board()->imu.interrupt)
-#define ADDRESS                 (hakios_board()->imu.address)
+#define PIN_SDA                 (darwin_board()->imu.sda)
+#define PIN_SCL                 (darwin_board()->imu.scl)
+#define PIN_INT                 (darwin_board()->imu.interrupt)
+#define ADDRESS                 (darwin_board()->imu.address)
 
 static void
 show_pins(void)
@@ -319,7 +319,7 @@ put(uint8_t reg, uint8_t value)
 
 /*
  * What this file knows of a chip: one row each of chips[], below the two chips' own parts. The board's feature says
- * which row (hakios_imu_init()); everything after that is the row's.
+ * which row (darwin_imu_init()); everything after that is the row's.
  */
 struct imu_counts {
 	int16_t gyro[3], accel[3];      /* one read of the output: x, y, z of each half, in the chip's axes and counts */
@@ -327,7 +327,7 @@ struct imu_counts {
 
 struct imu_chip {
 	const char *feature;            /* what a board lists for it */
-	uint32_t has;                   /* ... as board.h has it (HAKIOS_HAS_*) */
+	uint32_t has;                   /* ... as board.h has it (DARWIN_HAS_*) */
 	const char *a, *of;             /* "an LSM6DSO", "THE LSM6DSO'S": as the identity's line says them */
 	const char *identity;           /* its identity register's name ... */
 	uint8_t identity_reg, identity_is;      /* ... its number, and what the chip answers there */
@@ -346,7 +346,7 @@ struct imu_chip {
 	const char *off_failed;         /* ... and when it could not be, in the line of a gyroscope held stuck */
 };
 
-static const struct imu_chip *chip;     /* the board's (hakios_imu_init()) */
+static const struct imu_chip *chip;     /* the board's (darwin_imu_init()) */
 
 /* Is the chip there, and is it the board's? */
 static bool
@@ -649,7 +649,7 @@ _Static_assert(LSM6DSO_OUTPUT_BYTES == OUTPUT_BYTES && BMI160_OUTPUT_BYTES == OU
 
 static const struct imu_chip chips[] = {
 	{
-		.feature = "imu-lsm6dso", .has = HAKIOS_HAS_IMU_LSM6DSO, .a = "an LSM6DSO", .of = "THE LSM6DSO'S",
+		.feature = "imu-lsm6dso", .has = DARWIN_HAS_IMU_LSM6DSO, .a = "an LSM6DSO", .of = "THE LSM6DSO'S",
 		.identity = "WHO_AM_I", .identity_reg = LSM6DSO_REG_WHO_AM_I, .identity_is = LSM6DSO_WHO_AM_I,
 		.output_reg = LSM6DSO_REG_OUTX_L_G, .decode = lsm6dso_counts, .rate_hz = 104,
 		.gyro_too = "; its gyroscope too, for Darwin's motion stack: 104 Hz, +-2000 dps",
@@ -659,7 +659,7 @@ static const struct imu_chip chips[] = {
 		.gyro_off_is = "CTRL2_G 0", .accel_off_is = "CTRL1_XL 0", .off_failed = ": NOT WRITTEN",
 	},
 	{
-		.feature = "imu-bmi160", .has = HAKIOS_HAS_IMU_BMI160, .a = "a BMI160", .of = "THE BMI160'S",
+		.feature = "imu-bmi160", .has = DARWIN_HAS_IMU_BMI160, .a = "a BMI160", .of = "THE BMI160'S",
 		.identity = "CHIP_ID", .identity_reg = BMI160_REG_CHIP_ID, .identity_is = BMI160_CHIP_ID,
 		.output_reg = BMI160_REG_DATA_GYR, .decode = bmi160_counts, .rate_hz = 100,
 		.gyro_too = "; its gyroscope too, for Darwin's motion stack: 100 Hz, +-2000 dps",
@@ -675,7 +675,7 @@ static const struct imu_chip chips[] = {
 static bool
 configure(void)
 {
-	say("imu: the chip is reset and its accelerometer switched on: %u Hz, +-%u g%s\n", chip->rate_hz, hakios_board()->imu.full_scale,
+	say("imu: the chip is reset and its accelerometer switched on: %u Hz, +-%u g%s\n", chip->rate_hz, darwin_board()->imu.full_scale,
 	    gyro_wanted ? chip->gyro_too : "");
 	return chip->configure();
 }
@@ -937,9 +937,9 @@ imu_thread(__unused void *parameter, __unused wait_result_t result)
 }
 
 void
-hakios_imu_init(void)
+darwin_imu_init(void)
 {
-	const struct hakios_board *b;
+	const struct darwin_board *b;
 	thread_t thread;
 	int range;
 
@@ -948,7 +948,7 @@ hakios_imu_init(void)
 		return;
 	}
 	for (unsigned i = 0; i < sizeof(chips) / sizeof(chips[0]); i++) {
-		if (!hakios_board_has(chips[i].has)) {
+		if (!darwin_board_has(chips[i].has)) {
 			continue;
 		}
 		if (chip != NULL) {
@@ -967,7 +967,7 @@ hakios_imu_init(void)
 		level = 0;
 		return;
 	}
-	b = hakios_board();
+	b = darwin_board();
 	if (b->pins.tlmm == 0) {
 		say("imu: disabled: the SoC file does not say where the pins are (pins { })\n");
 		level = 0;
@@ -1016,7 +1016,7 @@ hakios_imu_init(void)
  * powered down if they were switched on, the pins as they were found.
  */
 void
-hakios_imu_quiesce(void)
+darwin_imu_quiesce(void)
 {
 	unsigned clocks = 0;
 	bool off, came_back;

@@ -2,7 +2,7 @@
  * QMI, the message protocol the firmware of Qualcomm's processors speaks (the Wi-Fi DSP's
  * "WLFW" service among them): the helpers a client needs, under the names and with the meaning
  * of Linux's <linux/soc/qcom/qmi.h>, so that a driver written for Linux -- ath11k's qmi.c --
- * compiles against this header unchanged. The implementation (drivers/modem/hakios_qmi.c) is ours,
+ * compiles against this header unchanged. The implementation (drivers/modem/darwin_qmi.c) is ours,
  * written from what the interface and the wire format are publicly described to be; nothing of
  * Linux's implementation is in it.
  *
@@ -19,8 +19,8 @@
  * from the router's delivery thread, with no lock of the helpers held; they may send. A reply
  * wakes the thread waiting in qmi_txn_wait().
  */
-#ifndef _SYS_HAKIOS_QMI_H_
-#define _SYS_HAKIOS_QMI_H_
+#ifndef _SYS_DARWIN_QMI_H_
+#define _SYS_DARWIN_QMI_H_
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -97,9 +97,9 @@ extern const struct qmi_elem_info qmi_response_type_v01_ei[];
  *   decode: the message of `length` bytes at `buffer` by `ei` into `structure` (which the caller
  *           has zeroed: what the message does not have is left as it is).
  */
-int hakios_qmi_encode(uint8_t type, uint16_t message, uint16_t transaction, const struct qmi_elem_info *ei, const void *structure,
+int darwin_qmi_encode(uint8_t type, uint16_t message, uint16_t transaction, const struct qmi_elem_info *ei, const void *structure,
     void *buffer, size_t size);
-int hakios_qmi_decode(const void *buffer, size_t length, const struct qmi_elem_info *ei, void *structure);
+int darwin_qmi_decode(const void *buffer, size_t length, const struct qmi_elem_info *ei, void *structure);
 
 /* ---- the router's addresses -------------------------------------------------------------------- */
 
@@ -151,7 +151,7 @@ struct qmi_handle {
 	struct socket *sock;            /* what kernel_connect() is given; not NULL while the handle is in use */
 };
 
-struct hakios_qrtr_ops;
+struct darwin_qrtr_ops;
 
 struct qmi_txn {
 	struct qmi_handle *qmi;
@@ -167,12 +167,12 @@ struct qmi_txn {
 
 /*
  * `largest`: the biggest message that will be taken (bigger ones are dropped). 0, or a negative
- * errno: -ENXIO where there is no router (hakios_qmi_set_transport() has not been called).
+ * errno: -ENXIO where there is no router (darwin_qmi_set_transport() has not been called).
  */
 int qmi_handle_init(struct qmi_handle *qmi, size_t largest, const struct qmi_ops *ops, const struct qmi_msg_handler *handlers);
 /* Bind a handle to a specific processor's QRTR transport (e.g. WPSS or MPSS). */
-int hakios_qmi_handle_init_transport(struct qmi_handle *qmi, size_t largest, const struct qmi_ops *ops,
-    const struct qmi_msg_handler *handlers, const struct hakios_qrtr_ops *transport);
+int darwin_qmi_handle_init_transport(struct qmi_handle *qmi, size_t largest, const struct qmi_ops *ops,
+    const struct qmi_msg_handler *handlers, const struct darwin_qrtr_ops *transport);
 /* Also while other threads wait on the handle: their transactions end with -ENETRESET. */
 void qmi_handle_release(struct qmi_handle *qmi);
 /* Ask for a service: ops->new_server is called for every server of it there is and will be. */
@@ -192,31 +192,31 @@ void qmi_txn_cancel(struct qmi_txn *txn);
  * Wait for the reply: what decoding it gave (not negative: the bytes decoded), -ETIMEDOUT, or
  * the error of a reply that could not be decoded. The transaction is over either way.
  */
-int hakios_qmi_txn_wait_ms(struct qmi_txn *txn, uint64_t milliseconds);
+int darwin_qmi_txn_wait_ms(struct qmi_txn *txn, uint64_t milliseconds);
 
 /*
  * Linux's qmi_txn_wait() takes the time in "jiffies", of which the caller's Linux has HZ a second.
  * HZ is looked up where qmi_txn_wait() is used, so it is the caller's whatever it is (a number,
- * a variable); a caller without one defines HAKIOS_QMI_JIFFIES_TO_MS(j) itself before this.
+ * a variable); a caller without one defines DARWIN_QMI_JIFFIES_TO_MS(j) itself before this.
  */
-#ifndef HAKIOS_QMI_JIFFIES_TO_MS
-#define HAKIOS_QMI_JIFFIES_TO_MS(j)    ((uint64_t)(j) * 1000 / HZ)
+#ifndef DARWIN_QMI_JIFFIES_TO_MS
+#define DARWIN_QMI_JIFFIES_TO_MS(j)    ((uint64_t)(j) * 1000 / HZ)
 #endif
-#define qmi_txn_wait(txn, timeout)      hakios_qmi_txn_wait_ms((txn), HAKIOS_QMI_JIFFIES_TO_MS(timeout))
+#define qmi_txn_wait(txn, timeout)      darwin_qmi_txn_wait_ms((txn), DARWIN_QMI_JIFFIES_TO_MS(timeout))
 
 /*
  * The server that requests without an address go to. In Linux this is a connect() on the
  * handle's socket, which is how ath11k does it; here that call is this one.
  */
-int hakios_qmi_connect(struct socket *sock, uint32_t node, uint32_t port);
-#ifndef HAKIOS_QMI_NO_KERNEL_CONNECT
+int darwin_qmi_connect(struct socket *sock, uint32_t node, uint32_t port);
+#ifndef DARWIN_QMI_NO_KERNEL_CONNECT
 static inline int
 kernel_connect(struct socket *sock, void *address, __attribute__((unused)) int length, __attribute__((unused)) int flags)
 {
 	const struct sockaddr_qrtr *sq = address;       /* (a pointer of whatever type the caller's Linux has for it) */
 
-	return hakios_qmi_connect(sock, sq->sq_node, sq->sq_port);
+	return darwin_qmi_connect(sock, sq->sq_node, sq->sq_port);
 }
 #endif
 
-#endif /* _SYS_HAKIOS_QMI_H_ */
+#endif /* _SYS_DARWIN_QMI_H_ */

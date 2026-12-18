@@ -5,14 +5,14 @@
  * What both Bluetooth drivers had written out.
  *
  * The rate is the driver's: the engine's clock at one of its preset rates (`clock_select'), divided so
- * that it runs at the baud rate times hakios_geni_uart_sampling() -- hakios_geni_se_clock_plan() finds
+ * that it runs at the baud rate times darwin_geni_uart_sampling() -- darwin_geni_se_clock_plan() finds
  * the two. Bytes come out of the RX FIFO a word at a time; the last word of a read the line has gone
  * quiet after says how many of its bytes are the line's.
  *
- * hakios_geni_uart_release() stops the read and puts back what setting up wrote.
+ * darwin_geni_uart_release() stops the read and puts back what setting up wrote.
  */
-#ifndef HAKIOS_GENI_UART_H
-#define HAKIOS_GENI_UART_H
+#ifndef DARWIN_GENI_UART_H
+#define DARWIN_GENI_UART_H
 
 #include "geni_se.h"
 
@@ -46,14 +46,14 @@
 #define GENI_UART_SAYS_TIMEOUT  "the transmit did not end in time"
 
 /* the UART's registers setting it up writes, kept to be put back */
-static const uint16_t hakios_geni_uart_kept[] = {
+static const uint16_t darwin_geni_uart_kept[] = {
 	GENI_UART_LOOPBACK_CFG, GENI_UART_TX_TRANS_CFG, GENI_UART_TX_WORD_LEN, GENI_UART_TX_STOP_BIT_LEN, GENI_UART_RX_TRANS_CFG,
 	GENI_UART_RX_WORD_LEN, GENI_UART_RX_STALE_CNT, GENI_UART_TX_PARITY_CFG, GENI_UART_RX_PARITY_CFG, GENI_UART_MANUAL_RFR,
 };
-#define GENI_UART_KEPT          (sizeof(hakios_geni_uart_kept) / sizeof(hakios_geni_uart_kept[0]))
+#define GENI_UART_KEPT          (sizeof(darwin_geni_uart_kept) / sizeof(darwin_geni_uart_kept[0]))
 
-struct hakios_geni_uart {
-	struct hakios_geni_se se;
+struct darwin_geni_uart {
+	struct darwin_geni_se se;
 	bool            set_up;
 	uint32_t        word;           /* a word of the RX FIFO not yet all taken ... */
 	unsigned        left;           /* ... and its bytes left */
@@ -63,17 +63,17 @@ struct hakios_geni_uart {
 
 /* how many samples a bit: 16 from QUP 2.5 on, 32 before (qcom_geni_serial.c) */
 static inline unsigned __attribute__((unused))
-hakios_geni_uart_sampling(uint32_t qup_version)
+darwin_geni_uart_sampling(uint32_t qup_version)
 {
 	return qup_version >= 0x20050000 ? 16 : 32;
 }
 
 /* wait for a status bit of the secondary sequencer, `us' at most */
 static inline bool
-hakios_geni_uart_s_wait(const struct hakios_geni_se *se, uint32_t bit, uint32_t us)
+darwin_geni_uart_s_wait(const struct darwin_geni_se *se, uint32_t bit, uint32_t us)
 {
 	for (uint32_t waited = 0;; waited += 10) {
-		if (hakios_geni_se_rd(se, GENI_SE_S_IRQ_STATUS) & bit) {
+		if (darwin_geni_se_rd(se, GENI_SE_S_IRQ_STATUS) & bit) {
 			return true;
 		}
 		if (waited >= us) {
@@ -88,42 +88,42 @@ hakios_geni_uart_s_wait(const struct hakios_geni_se *se, uint32_t bit, uint32_t 
  * stop_rx_fifo), what is in the RX FIFO thrown away, its status cleared. False when it took neither.
  */
 static inline bool
-hakios_geni_uart_stop_rx(struct hakios_geni_uart *u)
+darwin_geni_uart_stop_rx(struct darwin_geni_uart *u)
 {
-	const struct hakios_geni_se *se = &u->se;
+	const struct darwin_geni_se *se = &u->se;
 	bool done = true;
 
-	if (hakios_geni_se_rd(se, GENI_SE_STATUS) & GENI_UART_S_ACTIVE) {
-		hakios_geni_se_wr(se, GENI_SE_S_CMD_CTRL, 1u << 2);
-		done = hakios_geni_uart_s_wait(se, GENI_UART_S_CANCEL, GENI_SE_CANCEL_US);
+	if (darwin_geni_se_rd(se, GENI_SE_STATUS) & GENI_UART_S_ACTIVE) {
+		darwin_geni_se_wr(se, GENI_SE_S_CMD_CTRL, 1u << 2);
+		done = darwin_geni_uart_s_wait(se, GENI_UART_S_CANCEL, GENI_SE_CANCEL_US);
 		if (!done) {
-			hakios_geni_se_wr(se, GENI_SE_S_CMD_CTRL, 1u << 1);
-			done = hakios_geni_uart_s_wait(se, GENI_UART_S_ABORT, GENI_SE_CANCEL_US);
+			darwin_geni_se_wr(se, GENI_SE_S_CMD_CTRL, 1u << 1);
+			done = darwin_geni_uart_s_wait(se, GENI_UART_S_ABORT, GENI_SE_CANCEL_US);
 		}
 	}
-	for (unsigned i = 0; i < 256 && (hakios_geni_se_rd(se, GENI_SE_RX_FIFO_STATUS) & 0x01ffffff); i++) {
-		(void)hakios_geni_se_rd(se, GENI_SE_RX_FIFO);
+	for (unsigned i = 0; i < 256 && (darwin_geni_se_rd(se, GENI_SE_RX_FIFO_STATUS) & 0x01ffffff); i++) {
+		(void)darwin_geni_se_rd(se, GENI_SE_RX_FIFO);
 	}
-	hakios_geni_se_wr(se, GENI_SE_S_IRQ_CLEAR, 0xffffffff);
+	darwin_geni_se_wr(se, GENI_SE_S_IRQ_CLEAR, 0xffffffff);
 	u->left = 0;
 	if (!done) {
-		hakios_say("geni-uart: %s: the read takes neither a cancel nor an abort (status %#x)\n", se->name,
-		    hakios_geni_se_rd(se, GENI_SE_STATUS));
+		darwin_say("geni-uart: %s: the read takes neither a cancel nor an abort (status %#x)\n", se->name,
+		    darwin_geni_se_rd(se, GENI_SE_STATUS));
 	}
 	return done;
 }
 
 /* The read stopped and started again: the next bytes are the line's from here on. False if it would not stop. */
 static inline bool __attribute__((unused))
-hakios_geni_uart_restart_rx(struct hakios_geni_uart *u)
+darwin_geni_uart_restart_rx(struct darwin_geni_uart *u)
 {
 	if (!u->set_up) {
 		return false;
 	}
-	if (!hakios_geni_uart_stop_rx(u)) {
+	if (!darwin_geni_uart_stop_rx(u)) {
 		return false;
 	}
-	hakios_geni_se_wr(&u->se, GENI_SE_S_CMD0, GENI_UART_START);
+	darwin_geni_se_wr(&u->se, GENI_SE_S_CMD0, GENI_UART_START);
 	return true;
 }
 
@@ -132,10 +132,10 @@ hakios_geni_uart_restart_rx(struct hakios_geni_uart *u)
  * `divider' (both sequencers), a read started. NULL, or what is wrong: then nothing was written.
  */
 static inline const char * __attribute__((unused))
-hakios_geni_uart_setup(struct hakios_geni_uart *u, unsigned clock_select, uint32_t divider, bool flow)
+darwin_geni_uart_setup(struct darwin_geni_uart *u, unsigned clock_select, uint32_t divider, bool flow)
 {
-	const struct hakios_geni_se *se = &u->se;
-	const char *wrong = hakios_geni_se_check(&u->se, GENI_SE_UART);
+	const struct darwin_geni_se *se = &u->se;
+	const char *wrong = darwin_geni_se_check(&u->se, GENI_SE_UART);
 
 	if (wrong != NULL) {
 		return wrong;
@@ -145,27 +145,27 @@ hakios_geni_uart_setup(struct hakios_geni_uart *u, unsigned clock_select, uint32
 	}
 	if (!u->se.saved) {
 		for (unsigned i = 0; i < GENI_UART_KEPT; i++) {
-			u->kept[i] = hakios_geni_se_rd(se, hakios_geni_uart_kept[i]);
+			u->kept[i] = darwin_geni_se_rd(se, darwin_geni_uart_kept[i]);
 		}
 	}
 	if (u->set_up) {
-		(void)hakios_geni_uart_stop_rx(u);
+		(void)darwin_geni_uart_stop_rx(u);
 	}
 	/* geni_se_init(UART_RX_WM, the RX FIFO's depth less two): no TX watermark, the secondary's status too */
-	hakios_geni_se_init(&u->se, GENI_UART_RX_WM, u->se.rx_depth - 2, GENI_SE_M_POLLED & ~GENI_SE_M_TX_WATERMARK, GENI_SE_M_POLLED);
-	hakios_geni_se_wr(se, GENI_UART_LOOPBACK_CFG, 0);
-	hakios_geni_se_wr(se, GENI_UART_TX_TRANS_CFG, flow ? 0 : 2);
-	hakios_geni_se_wr(se, GENI_UART_TX_WORD_LEN, 8);
-	hakios_geni_se_wr(se, GENI_UART_TX_STOP_BIT_LEN, 0);
-	hakios_geni_se_wr(se, GENI_UART_RX_TRANS_CFG, 0);
-	hakios_geni_se_wr(se, GENI_UART_RX_WORD_LEN, 8);
-	hakios_geni_se_wr(se, GENI_UART_RX_STALE_CNT, 10 * 16);        /* sixteen characters' silence */
-	hakios_geni_se_wr(se, GENI_UART_TX_PARITY_CFG, 0);
-	hakios_geni_se_wr(se, GENI_UART_RX_PARITY_CFG, 0);
-	hakios_geni_se_wr(se, GENI_UART_MANUAL_RFR, 0);
-	(void)hakios_geni_se_packing(&u->se, 8, 4, false, true, true);
-	(void)hakios_geni_se_clock(&u->se, clock_select, divider, true);
-	hakios_geni_se_wr(se, GENI_SE_S_CMD0, GENI_UART_START);
+	darwin_geni_se_init(&u->se, GENI_UART_RX_WM, u->se.rx_depth - 2, GENI_SE_M_POLLED & ~GENI_SE_M_TX_WATERMARK, GENI_SE_M_POLLED);
+	darwin_geni_se_wr(se, GENI_UART_LOOPBACK_CFG, 0);
+	darwin_geni_se_wr(se, GENI_UART_TX_TRANS_CFG, flow ? 0 : 2);
+	darwin_geni_se_wr(se, GENI_UART_TX_WORD_LEN, 8);
+	darwin_geni_se_wr(se, GENI_UART_TX_STOP_BIT_LEN, 0);
+	darwin_geni_se_wr(se, GENI_UART_RX_TRANS_CFG, 0);
+	darwin_geni_se_wr(se, GENI_UART_RX_WORD_LEN, 8);
+	darwin_geni_se_wr(se, GENI_UART_RX_STALE_CNT, 10 * 16);        /* sixteen characters' silence */
+	darwin_geni_se_wr(se, GENI_UART_TX_PARITY_CFG, 0);
+	darwin_geni_se_wr(se, GENI_UART_RX_PARITY_CFG, 0);
+	darwin_geni_se_wr(se, GENI_UART_MANUAL_RFR, 0);
+	(void)darwin_geni_se_packing(&u->se, 8, 4, false, true, true);
+	(void)darwin_geni_se_clock(&u->se, clock_select, divider, true);
+	darwin_geni_se_wr(se, GENI_SE_S_CMD0, GENI_UART_START);
 	u->set_up = true;
 	u->left = 0;
 	return NULL;
@@ -173,10 +173,10 @@ hakios_geni_uart_setup(struct hakios_geni_uart *u, unsigned clock_select, uint32
 
 /* a transmit gone wrong: the command cancelled, or aborted (board/geni_se.h), the reason said and given */
 static inline const char *
-hakios_geni_uart_tx_failed(const struct hakios_geni_uart *u, const char *wrong, uint32_t status)
+darwin_geni_uart_tx_failed(const struct darwin_geni_uart *u, const char *wrong, uint32_t status)
 {
-	hakios_say("geni-uart: %s: %s (status %#x)\n", u->se.name, wrong, status);
-	(void)hakios_geni_se_cancel(&u->se);
+	darwin_say("geni-uart: %s: %s (status %#x)\n", u->se.name, wrong, status);
+	(void)darwin_geni_se_cancel(&u->se);
 	return wrong;
 }
 
@@ -185,9 +185,9 @@ hakios_geni_uart_tx_failed(const struct hakios_geni_uart *u, const char *wrong, 
  * most `us' after the last word went in. NULL, or what went wrong (the command then cancelled).
  */
 static inline const char * __attribute__((unused))
-hakios_geni_uart_write(struct hakios_geni_uart *u, const uint8_t *bytes, uint32_t length, uint32_t us)
+darwin_geni_uart_write(struct darwin_geni_uart *u, const uint8_t *bytes, uint32_t length, uint32_t us)
 {
-	const struct hakios_geni_se *se = &u->se;
+	const struct darwin_geni_se *se = &u->se;
 
 	if (!u->set_up) {
 		return GENI_UART_SAYS_NOT_SET_UP;
@@ -195,40 +195,40 @@ hakios_geni_uart_write(struct hakios_geni_uart *u, const uint8_t *bytes, uint32_
 	if (length == 0) {
 		return NULL;
 	}
-	hakios_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, 0xffffffff);
-	hakios_geni_se_wr(se, GENI_UART_TX_TRANS_LEN, length);
-	hakios_geni_se_wr(se, GENI_SE_M_CMD0, GENI_UART_START);
+	darwin_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, 0xffffffff);
+	darwin_geni_se_wr(se, GENI_UART_TX_TRANS_LEN, length);
+	darwin_geni_se_wr(se, GENI_SE_M_CMD0, GENI_UART_START);
 	for (uint32_t i = 0; i < length; i += 4) {
 		uint32_t word = 0;
 
 		for (uint32_t j = 0; j < 4 && i + j < length; j++) {
 			word |= (uint32_t)bytes[i + j] << (8 * j);
 		}
-		for (uint32_t waited = 0; (hakios_geni_se_rd(se, GENI_SE_TX_FIFO_STATUS) & 0x0fffffff) >= se->tx_depth; waited += 10) {
-			uint32_t status = hakios_geni_se_rd(se, GENI_SE_M_IRQ_STATUS);
+		for (uint32_t waited = 0; (darwin_geni_se_rd(se, GENI_SE_TX_FIFO_STATUS) & 0x0fffffff) >= se->tx_depth; waited += 10) {
+			uint32_t status = darwin_geni_se_rd(se, GENI_SE_M_IRQ_STATUS);
 
 			if (status & GENI_SE_M_ERRORS) {
-				return hakios_geni_uart_tx_failed(u, GENI_UART_SAYS_TX_ERROR, status);
+				return darwin_geni_uart_tx_failed(u, GENI_UART_SAYS_TX_ERROR, status);
 			}
 			if (waited >= GENI_UART_TX_ROOM_US) {
-				return hakios_geni_uart_tx_failed(u, GENI_UART_SAYS_TX_FULL, status);
+				return darwin_geni_uart_tx_failed(u, GENI_UART_SAYS_TX_FULL, status);
 			}
 			spin_us(10);
 		}
-		hakios_geni_se_wr(se, GENI_SE_TX_FIFO, word);
+		darwin_geni_se_wr(se, GENI_SE_TX_FIFO, word);
 	}
 	for (uint32_t waited = 0;; waited += 10) {
-		uint32_t status = hakios_geni_se_rd(se, GENI_SE_M_IRQ_STATUS);
+		uint32_t status = darwin_geni_se_rd(se, GENI_SE_M_IRQ_STATUS);
 
 		if (status & GENI_SE_M_ERRORS) {
-			return hakios_geni_uart_tx_failed(u, GENI_UART_SAYS_TX_ERROR, status);
+			return darwin_geni_uart_tx_failed(u, GENI_UART_SAYS_TX_ERROR, status);
 		}
 		if (status & GENI_SE_M_CMD_DONE) {
-			hakios_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, status);
+			darwin_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, status);
 			return NULL;
 		}
 		if (waited >= us) {
-			return hakios_geni_uart_tx_failed(u, GENI_UART_SAYS_TIMEOUT, status);
+			return darwin_geni_uart_tx_failed(u, GENI_UART_SAYS_TIMEOUT, status);
 		}
 		spin_us(10);
 	}
@@ -240,9 +240,9 @@ hakios_geni_uart_write(struct hakios_geni_uart *u, const uint8_t *bytes, uint32_
  * does is taken out and thrown away (left there, it would stop every read after it). Never waits.
  */
 static inline bool __attribute__((unused))
-hakios_geni_uart_byte(struct hakios_geni_uart *u, uint8_t *byte)
+darwin_geni_uart_byte(struct darwin_geni_uart *u, uint8_t *byte)
 {
-	const struct hakios_geni_se *se = &u->se;
+	const struct darwin_geni_se *se = &u->se;
 
 	if (!u->set_up) {
 		return false;
@@ -256,14 +256,14 @@ hakios_geni_uart_byte(struct hakios_geni_uart *u, uint8_t *byte)
 			u->left--;
 			return true;
 		}
-		errors = hakios_geni_se_rd(se, GENI_SE_S_IRQ_STATUS) & GENI_UART_S_ERRORS;
+		errors = darwin_geni_se_rd(se, GENI_SE_S_IRQ_STATUS) & GENI_UART_S_ERRORS;
 		if (errors != 0) {
-			hakios_geni_se_wr(se, GENI_SE_S_IRQ_CLEAR, errors);
+			darwin_geni_se_wr(se, GENI_SE_S_IRQ_CLEAR, errors);
 			if (u->rx_errors++ < 4) {
-				hakios_say("geni-uart: %s: read error %#x\n", se->name, errors);
+				darwin_say("geni-uart: %s: read error %#x\n", se->name, errors);
 			}
 		}
-		status = hakios_geni_se_rd(se, GENI_SE_RX_FIFO_STATUS);
+		status = darwin_geni_se_rd(se, GENI_SE_RX_FIFO_STATUS);
 		words = status & 0x01ffffff;
 		if (words == 0) {
 			return false;
@@ -273,38 +273,38 @@ hakios_geni_uart_byte(struct hakios_geni_uart *u, uint8_t *byte)
 			unsigned valid = status >> 28 & 7;
 
 			if (valid > 4) {
-				(void)hakios_geni_se_rd(se, GENI_SE_RX_FIFO);
+				(void)darwin_geni_se_rd(se, GENI_SE_RX_FIFO);
 				u->left = 0;
 				if (u->thrown++ < 4) {
-					hakios_say("geni-uart: %s: the RX FIFO's last word said to hold %u bytes of 4: thrown away\n", se->name,
+					darwin_say("geni-uart: %s: the RX FIFO's last word said to hold %u bytes of 4: thrown away\n", se->name,
 					    valid);
 				}
 				continue;
 			}
 			u->left = valid != 0 ? valid : 4;
 		}
-		u->word = hakios_geni_se_rd(se, GENI_SE_RX_FIFO);
+		u->word = darwin_geni_se_rd(se, GENI_SE_RX_FIFO);
 	}
 	return false;
 }
 
 /* The read stopped, the UART's registers and the engine's as they were found */
 static inline void __attribute__((unused))
-hakios_geni_uart_release(struct hakios_geni_uart *u)
+darwin_geni_uart_release(struct darwin_geni_uart *u)
 {
 	if (u->se.base == 0) {
 		return;
 	}
 	if (u->set_up) {
-		(void)hakios_geni_uart_stop_rx(u);
+		(void)darwin_geni_uart_stop_rx(u);
 	}
 	if (u->se.saved) {
 		for (unsigned i = 0; i < GENI_UART_KEPT; i++) {
-			hakios_geni_se_wr(&u->se, hakios_geni_uart_kept[i], u->kept[i]);
+			darwin_geni_se_wr(&u->se, darwin_geni_uart_kept[i], u->kept[i]);
 		}
 	}
-	hakios_geni_se_restore(&u->se);
+	darwin_geni_se_restore(&u->se);
 	u->set_up = false;
 }
 
-#endif /* HAKIOS_GENI_UART_H */
+#endif /* DARWIN_GENI_UART_H */

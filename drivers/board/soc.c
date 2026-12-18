@@ -3,13 +3,13 @@
  * mailbox to the always-on processor (one message at a time), the allocation of items in the shared
  * memory (whose hardware lock both the Wi-Fi and the audio DSP take under the same number, so it does not
  * keep the two apart), RPMh's sequencer (TCS 0 of the RSC), and a free match register and context of the
- * SMMU, found and taken. hakios_wifi.c, hakios_adsp.c, hakios_sound.c and hakios_camera.c use them.
+ * SMMU, found and taken. darwin_wifi.c, darwin_adsp.c, darwin_sound.c and darwin_camera.c use them.
  */
 #include <kern/locks.h>
 
-static LCK_GRP_DECLARE(hakios_soc_lock_group, "hakios-soc");
+static LCK_GRP_DECLARE(darwin_soc_lock_group, "darwin-soc");
 
-LCK_MTX_DECLARE(hakios_aop_mailbox_lock, &hakios_soc_lock_group);
-LCK_MTX_DECLARE(hakios_smem_alloc_lock, &hakios_soc_lock_group);
-LCK_MTX_DECLARE(hakios_rsc_lock, &hakios_soc_lock_group);
-LCK_MTX_DECLARE(hakios_smmu_lock, &hakios_soc_lock_group);
+LCK_MTX_DECLARE(darwin_aop_mailbox_lock, &darwin_soc_lock_group);
+LCK_MTX_DECLARE(darwin_smem_alloc_lock, &darwin_soc_lock_group);
+LCK_MTX_DECLARE(darwin_rsc_lock, &darwin_soc_lock_group);
+LCK_MTX_DECLARE(darwin_smmu_lock, &darwin_soc_lock_group);

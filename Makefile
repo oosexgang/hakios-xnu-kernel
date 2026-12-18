@@ -22,8 +22,8 @@ help:
 	@echo "make boards         validate the device packages, write the tables the code is built with (build/boards)"
 	@echo "make docs           regenerate Documentation/boot-args.md from the sources"
 	@echo "make verify-kernel  Apple's release + overlay + patches assemble and export back unchanged (network)"
-	@echo "make syntax-kernel  compile the kernel files HakiOS adds, for syntax and types, with this machine's clang (network)"
-	@echo "make analyze-kernel clang's static analyzer on the files HakiOS adds; what it finds, to be judged (network; TREE=DIR)"
+	@echo "make syntax-kernel  compile the kernel files Darwin adds, for syntax and types, with this machine's clang (network)"
+	@echo "make analyze-kernel clang's static analyzer on the files Darwin adds; what it finds, to be judged (network; TREE=DIR)"
 	@echo "make analyze-userland the same analyzer on the Darwin side's libraries and programs (DARWIN_SDK=DIR)"
 	@echo "make logcheck [LOG=FILE]   what a run's log says, part by part (the newest of logs/ unless told)"
 	@echo "make ready [RUNS=\"phone_look phone_bt\"] is everything here that those runs need, before the phone is connected"
@@ -33,7 +33,7 @@ help:
 	@echo "make release VERSION=x.y   the sources of a release, checked, in build/release/ (scripts/release.sh)"
 	@echo "make package DEVICE=NAME [MODE=auto|open|full]   build product package in out/target/product/NAME/"
 	@echo "make bootimage DEVICE=NAME   build OpenCore EFI + OpenDuet boot.img into out/target/product/NAME/"
-	@echo "make opencore [CMD=\"...\"]   run embedded HakiOS OpenCore (boot/opencore)"
+	@echo "make opencore [CMD=\"...\"]   run embedded Darwin OpenCore (boot/opencore)"
 	@echo "make arcturus       build and test graphics/arcturus + arcturus-helper"
 	@echo "make clean-out      remove out/target packaging outputs"
 	@echo "make kernel         build the kernel (kernel/build.sh; Documentation/building.md says what it needs)"
@@ -61,7 +61,7 @@ boards:
 # the kernel's configuration (Documentation/kconfig.md): every Kconfig file and fragment checked, and what the
 # configuration of KCONFIG_FRAGMENTS (or of FRAGMENTS=...) has on and off -- build.config.arm64's, as the kernel's build
 # takes it, unless the environment says otherwise
-FRAGMENTS ?= $(shell HAKIOS=$(CURDIR) bash -c '. ./build.config.arm64 >/dev/null 2>&1; echo $$KCONFIG_FRAGMENTS')
+FRAGMENTS ?= $(shell DARWIN_TREE=$(CURDIR) bash -c '. ./build.config.arm64 >/dev/null 2>&1; echo $$KCONFIG_FRAGMENTS')
 .PHONY: kconfig
 kconfig:
 	tools/kconfig.py check
@@ -174,7 +174,7 @@ kernel-check:
 	BUILD_CONFIG=build.config.arm64.llvm XNU_WARNINGS=1 kernel/build.sh
 
 # the kernel kernel/build.sh made, unless told otherwise
-KERNEL ?= ../xnu-12377-hakios/BUILD/obj/mach.development.bcm2837
+KERNEL ?= ../xnu-12377-darwin/BUILD/obj/mach.development.bcm2837
 # (an image takes KERNEL only when it is given: else tools/image.py's own choice, BENCH_KERNEL or XNU_SRC's, as bench's)
 IMAGE_KERNEL = $(if $(filter command line environment,$(origin KERNEL)),--kernel $(KERNEL))
 .PHONY: qemu

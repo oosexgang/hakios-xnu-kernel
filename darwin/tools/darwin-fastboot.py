@@ -10,7 +10,7 @@ darwin-write.py does this from Android, with root, and reads it back; this is fo
 The bootloader's fastboot writes the chunks it is given and passes over DONT_CARE ones, so of darwin only the
 system part is written: blocks 0 to the image's end, which must be before SYSTEM_END (bsd/dev/board/ufs.c,
 UFS_WRITE_FIRST), where the running kernel's part begins -- the data iOS keeps between runs. The partition's size is
-the board's storage { } (arch/arm64/boot/dts/BOARD/board.dts; HAKIOS_BOARD, default redwood): the sparse image says
+the board's storage { } (arch/arm64/boot/dts/BOARD/board.dts; DARWIN_BOARD, default redwood): the sparse image says
 it in its header, and a bootloader refuses one that is larger than the partition it is flashed into.
 
 Sparse format (AOSP libsparse, sparse_format.h): a 28-byte header (0xed26ff3a, 1.0, 28, 12, block size, blocks,
@@ -30,7 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 
 def partition_blocks():
-    board = os.environ.get('HAKIOS_BOARD', 'redwood')
+    board = os.environ.get('DARWIN_BOARD', 'redwood')
     with open(os.path.join(ROOT, 'arch/arm64/boot/dts', board, 'board.dts')) as f:
         text = f.read()
     storage = re.search(r'storage\s*\{(.*?)\};', text, re.S)
@@ -92,7 +92,7 @@ def flash(image):
     if os.environ.get('DARWIN_WRITE') != 'yes':
         raise SystemExit('darwin-fastboot: DARWIN_WRITE=yes is what says to write to the phone')
     product = subprocess.run(['fastboot', 'getvar', 'product'], capture_output=True, text=True).stderr
-    board = os.environ.get('HAKIOS_BOARD', 'redwood')
+    board = os.environ.get('DARWIN_BOARD', 'redwood')
     if f'product: {board}' not in product:
         raise SystemExit(f'darwin-fastboot: the phone in fastboot is not a {board} ({product.strip()}): no write')
     out = image + '.sparse'

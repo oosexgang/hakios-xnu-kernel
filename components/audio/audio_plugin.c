@@ -1,5 +1,5 @@
 /*
- * HakiosAudio.driver: the output device of Darwin on this machine.
+ * DarwinAudio.driver: the output device of Darwin on this machine.
  *
  * Audio devices reach the audio server's hardware layer (the "HAL" of CoreAudio, inside
  * mediaserverd) in two ways: kernel drivers through IOAudio2 -- that is how an iPhone's own
@@ -16,7 +16,7 @@
  * with nothing plugged in plays through, with a volume, the volume display and the place in
  * Control Center that go with it. So this presents four devices under those names:
  *
- *   "Speaker"   a stereo output whose samples are written to /dev/hakios-audio, where the
+ *   "Speaker"   a stereo output whose samples are written to /dev/darwin-audio, where the
  *               kernel takes them to whatever can play them (see sys/board/audio.h), and a
  *               stereo input that is always silent (on an iPhone: what the amplifiers measure)
  *   "Hawking"   one silent input and nothing else. The virtual audio device will not build the
@@ -25,10 +25,10 @@
  *               only port is this input; without it everything stays on the null port.
  *   "Actuator"  one output of one channel: the iPhone's Taptic Engine, on which Darwin plays its
  *               haptics as waveforms (through the chain 'd22_actuator_general'); its samples go to
- *               the kernel's motor driver, /dev/hakios-haptic (see actuator_write())
+ *               the kernel's motor driver, /dev/darwin-haptic (see actuator_write())
  *   "Codec"     one input of one channel: on an iPhone, the audio codec that the built-in
  *               microphones are on, of which the virtual audio device makes the built-in microphone
- *               port; its samples come from the kernel, /dev/hakios-mic (the phone's main
+ *               port; its samples come from the kernel, /dev/darwin-mic (the phone's main
  *               microphone, boot-arg mic=4), which listens only while this input runs (see codec_read())
  *
  * CoreAudio's own null device ("Null_Device", described in the framework's Info.plist, playing
@@ -39,11 +39,11 @@
  * speakers first ('d22_speaker_general', from /Library/Audio/Tunings/D22: equalisers,
  * compressors, speaker protection), at the volume Darwin has set.
  *
- * The device has no clock but the system's: it claims to play exactly HAKIOS_AUDIO_RATE frames
+ * The device has no clock but the system's: it claims to play exactly DARWIN_AUDIO_RATE frames
  * a second of mach_absolute_time(), and the HAL's I/O thread paces itself by that.
  *
  * The speaker's output has a volume control, as the iPhone's own speaker has: what is set on it
- * goes to the kernel (ioctl HAKIOS_AUDIO_SET_VOLUME), which sets the amplifiers' level by it -- on
+ * goes to the kernel (ioctl DARWIN_AUDIO_SET_VOLUME), which sets the amplifiers' level by it -- on
  * the phone, so far under the loudest it allows. Its scale is 48 dB in a straight line of
  * decibels, 3 dB for each of Darwin's sixteen steps; 0 is silence. What Darwin does with it (the phone,
  * 15 October): the virtual audio device sets it once, to its top (0 dB), when it takes the
@@ -214,7 +214,7 @@ struct device {
 
 #define MIC_SOURCE              'imic'
 /*
- * iOS 26/27 (HAKIOS_IOS27; the identity an iPhone 11, N104): VirtualAudio takes the device "Codec" for the built-in
+ * iOS 26/27 (DARWIN_IOS27; the identity an iPhone 11, N104): VirtualAudio takes the device "Codec" for the built-in
  * microphone and makes its port of the product's four microphones (bottom, back, front, the second bottom one:
  * 'imic', 'smic', 'fmic', 'lmic', from its transducer database, not from us), whose chains take four channels
  * (Library/Audio/Tunings/N104/VAD: busChannelCounts 4, an AUChannelSelector). A route with more microphones than the
@@ -223,7 +223,7 @@ struct device {
  * same samples of the phone's one microphone, declares 'MCCs' with 4, and its data source control has the four and
  * takes any of them as the current ones (VirtualAudio sets all four at once: 16 bytes).
  */
-#ifdef HAKIOS_IOS27
+#ifdef DARWIN_IOS27
 #define CODEC_CHANNELS          4
 static const UInt32 mic_sources[] = { 'imic', 'smic', 'fmic', 'lmic' };
 static const char *const mic_names[] = { "Bottom", "Back", "Front", "Bottom 2" };
@@ -240,7 +240,7 @@ static UInt32 mic_selected_count = 1;
 
 static struct device devices[] = {
 	{ .object = OBJECT_SPEAKER, .uid = CFSTR("Speaker"), .output = OBJECT_SPEAKER_OUTPUT, .input = OBJECT_SPEAKER_INPUT,
-	  .output_channels = HAKIOS_AUDIO_CHANNELS, .input_channels = 2 },
+	  .output_channels = DARWIN_AUDIO_CHANNELS, .input_channels = 2 },
 	{ .object = OBJECT_HAWKING, .uid = CFSTR("Hawking"), .input = OBJECT_HAWKING_INPUT, .input_channels = 1 },
 	{ .object = OBJECT_ACTUATOR, .uid = CFSTR("Actuator"), .output = OBJECT_ACTUATOR_OUTPUT, .output_channels = 1 },
 	{ .object = OBJECT_CODEC, .uid = CFSTR("Codec"), .input = OBJECT_CODEC_INPUT, .input_channels = CODEC_CHANNELS },
@@ -255,7 +255,7 @@ static struct device devices[] = {
  * has them as a data source control on the input, which the HAL answers those properties from. There
  * is one microphone here, at the bottom: 'imic', the iPhone's internal (bottom) one.
  */
-#define MANUFACTURER            CFSTR("HakiOS")
+#define MANUFACTURER            CFSTR("Darwin")
 /* how often a device says where its clock is, in frames: also the largest I/O buffer the HAL will use */
 #define TIMESTAMP_PERIOD        16384
 
@@ -270,7 +270,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t io_lock = PTHREAD_MUTEX_INITIALIZER;
 /* the volume's changes, one at a time, so that the kernel is given them in the order they were made */
 static pthread_mutex_t volume_lock = PTHREAD_MUTEX_INITIALIZER;
-static int sink = -1;                   /* /dev/hakios-audio */
+static int sink = -1;                   /* /dev/darwin-audio */
 static Float64 ticks_per_frame;
 static UInt64 written, refused;         /* frames since the speaker's I/O started */
 static Boolean inactive[OBJECT_LAST + 1];       /* streams the HAL has switched off */
@@ -315,13 +315,13 @@ db_to_scalar(Float32 db)
 static void
 volume_to_kernel(Float32 level)
 {
-	struct hakios_audio_volume v = { (uint32_t)lround(-scalar_to_db(level) * 8), level <= 0 };
+	struct darwin_audio_volume v = { (uint32_t)lround(-scalar_to_db(level) * 8), level <= 0 };
 
-	if (sink < 0 || ioctl(sink, HAKIOS_AUDIO_SET_VOLUME, &v) < 0) {
-		say("hakios: audio: the volume %.3f could not be given to the kernel (%s)\n", level, strerror(errno));
+	if (sink < 0 || ioctl(sink, DARWIN_AUDIO_SET_VOLUME, &v) < 0) {
+		say("darwin: audio: the volume %.3f could not be given to the kernel (%s)\n", level, strerror(errno));
 		return;
 	}
-	say("hakios: audio: the volume is %.3f: %s%.1f dB under the loudest\n", level, v.muted ? "silence, " : "",
+	say("darwin: audio: the volume is %.3f: %s%.1f dB under the loudest\n", level, v.muted ? "silence, " : "",
 	    v.below / 8.0);
 }
 
@@ -337,7 +337,7 @@ device_of(AudioObjectID object)
 	return NULL;
 }
 
-/* The one format of a stream: 16-bit samples at HAKIOS_AUDIO_RATE, so many channels. */
+/* The one format of a stream: 16-bit samples at DARWIN_AUDIO_RATE, so many channels. */
 static AudioStreamBasicDescription
 format_of(AudioObjectID stream)
 {
@@ -345,7 +345,7 @@ format_of(AudioObjectID stream)
 	UInt32 channels = stream == d->output ? d->output_channels : d->input_channels;
 
 	return (AudioStreamBasicDescription) {
-		       .mSampleRate = HAKIOS_AUDIO_RATE, .mFormatID = kAudioFormatLinearPCM,
+		       .mSampleRate = DARWIN_AUDIO_RATE, .mFormatID = kAudioFormatLinearPCM,
 		       .mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
 		       .mBytesPerPacket = 2 * channels, .mFramesPerPacket = 1, .mBytesPerFrame = 2 * channels,
 		       .mChannelsPerFrame = channels, .mBitsPerChannel = 16,
@@ -385,9 +385,9 @@ initialize(__unused AudioServerPlugInDriverRef driver, AudioServerPlugInHostRef 
 
 	host = the_host;
 	mach_timebase_info(&timebase);
-	ticks_per_frame = 1e9 * timebase.denom / timebase.numer / HAKIOS_AUDIO_RATE;
-	sink = open(HAKIOS_AUDIO_DEVICE, O_WRONLY);
-	say("hakios: audio: the speaker is with the HAL (%s: %s)\n", HAKIOS_AUDIO_DEVICE, sink < 0 ? strerror(errno) : "open");
+	ticks_per_frame = 1e9 * timebase.denom / timebase.numer / DARWIN_AUDIO_RATE;
+	sink = open(DARWIN_AUDIO_DEVICE, O_WRONLY);
+	say("darwin: audio: the speaker is with the HAL (%s: %s)\n", DARWIN_AUDIO_DEVICE, sink < 0 ? strerror(errno) : "open");
 	return 0;
 }
 
@@ -633,14 +633,14 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 			v.empty = v.size == 0;
 			break;
 		case kAudioDevicePropertyNominalSampleRate:
-			v.u.number = HAKIOS_AUDIO_RATE;
+			v.u.number = DARWIN_AUDIO_RATE;
 			v.size = sizeof(Float64);
 			break;
 		case kAudioDevicePropertyAvailableNominalSampleRates:
-			v.u.range.mMinimum = v.u.range.mMaximum = HAKIOS_AUDIO_RATE;
+			v.u.range.mMinimum = v.u.range.mMaximum = DARWIN_AUDIO_RATE;
 			v.size = sizeof(AudioValueRange);
 			break;
-#ifdef HAKIOS_IOS27
+#ifdef DARWIN_IOS27
 		case 'cust':                    /* kAudioObjectPropertyCustomPropertyInfoList: the codec's 'MCCs' */
 			if (d->object == OBJECT_CODEC) {
 				v.u.words[0] = CUSTOM_MAX_INPUT_CHANNELS;
@@ -702,7 +702,7 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 		case kAudioStreamPropertyAvailableVirtualFormats:
 		case kAudioStreamPropertyAvailablePhysicalFormats:
 			v.u.ranged.mFormat = format_of(object);
-			v.u.ranged.mSampleRateRange.mMinimum = v.u.ranged.mSampleRateRange.mMaximum = HAKIOS_AUDIO_RATE;
+			v.u.ranged.mSampleRateRange.mMinimum = v.u.ranged.mSampleRateRange.mMaximum = DARWIN_AUDIO_RATE;
 			v.size = sizeof(AudioStreamRangedDescription);
 			break;
 		}
@@ -749,7 +749,7 @@ unknown(AudioObjectID object, const AudioObjectPropertyAddress *address)
 	if (told) {
 		return;
 	}
-	say("hakios: audio: asked of object %u (%s) what it does not have: '%c%c%c%c' (%#x), scope '%c%c%c%c', element %u\n",
+	say("darwin: audio: asked of object %u (%s) what it does not have: '%c%c%c%c' (%#x), scope '%c%c%c%c', element %u\n",
 	    (unsigned)object, device_of(object) ? CFStringGetCStringPtr(device_of(object)->uid, kCFStringEncodingUTF8) : "-",
 	    (int)(s >> 24 & 0xff), (int)(s >> 16 & 0xff), (int)(s >> 8 & 0xff), (int)(s & 0xff), (unsigned)s,
 	    (int)(c >> 24 & 0xff), (int)(c >> 16 & 0xff), (int)(c >> 8 & 0xff), (int)(c & 0xff), (unsigned)address->mElement);
@@ -922,7 +922,7 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
 		return 0;
 	}
 	if (address->mSelector == kAudioDevicePropertyNominalSampleRate) {
-		return size == sizeof(Float64) && *(const Float64 *)data == HAKIOS_AUDIO_RATE ? 0 : kAudioDeviceUnsupportedFormatError;
+		return size == sizeof(Float64) && *(const Float64 *)data == DARWIN_AUDIO_RATE ? 0 : kAudioDeviceUnsupportedFormatError;
 	}
 	/* a format: the one we have, or nothing */
 	if (size != sizeof(AudioStreamBasicDescription)) {
@@ -937,7 +937,7 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
 }
 
 /*
- * The microphone (the device "Codec"): /dev/hakios-mic is open while the input runs, and the kernel
+ * The microphone (the device "Codec"): /dev/darwin-mic is open while the input runs, and the kernel
  * listens only while it is open. A read gives what has come and never waits; what it does not
  * give is silence. Said when it starts and stops, with how much came.
  */
@@ -949,21 +949,21 @@ static int mic_peak;
 static void
 codec_open(void)
 {
-	mic = open("/dev/hakios-mic", O_RDONLY | O_NONBLOCK);
+	mic = open("/dev/darwin-mic", O_RDONLY | O_NONBLOCK);
 	mic_frames = mic_heard = mic_short = mic_first = 0;
 	mic_peak = 0;
-	say("hakios: audio: the microphone is listened to (/dev/hakios-mic: %s)\n", mic < 0 ? strerror(errno) : "open");
+	say("darwin: audio: the microphone is listened to (/dev/darwin-mic: %s)\n", mic < 0 ? strerror(errno) : "open");
 }
 
 static void
 codec_close(void)
 {
-	say("hakios: audio: the microphone stops: %llu.%02llu s asked for, %llu.%02llu s of it from the kernel (peak %d of 32768), "
-	    "%llu reads short\n", mic_frames / HAKIOS_AUDIO_RATE, mic_frames % HAKIOS_AUDIO_RATE * 100 / HAKIOS_AUDIO_RATE,
-	    mic_heard / HAKIOS_AUDIO_RATE, mic_heard % HAKIOS_AUDIO_RATE * 100 / HAKIOS_AUDIO_RATE, mic_peak, mic_short);
+	say("darwin: audio: the microphone stops: %llu.%02llu s asked for, %llu.%02llu s of it from the kernel (peak %d of 32768), "
+	    "%llu reads short\n", mic_frames / DARWIN_AUDIO_RATE, mic_frames % DARWIN_AUDIO_RATE * 100 / DARWIN_AUDIO_RATE,
+	    mic_heard / DARWIN_AUDIO_RATE, mic_heard % DARWIN_AUDIO_RATE * 100 / DARWIN_AUDIO_RATE, mic_peak, mic_short);
 	if (mic_heard > 0) {
-		say("hakios: audio: the microphone's first samples were %llu.%02llu s after the input started\n",
-		    mic_first / HAKIOS_AUDIO_RATE, mic_first % HAKIOS_AUDIO_RATE * 100 / HAKIOS_AUDIO_RATE);
+		say("darwin: audio: the microphone's first samples were %llu.%02llu s after the input started\n",
+		    mic_first / DARWIN_AUDIO_RATE, mic_first % DARWIN_AUDIO_RATE * 100 / DARWIN_AUDIO_RATE);
 	}
 	if (mic >= 0) {
 		close(mic);
@@ -1042,7 +1042,7 @@ start_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unu
 	if (first) {
 		/* (the speaker's: the actuator has an output too, and starting it is no reason to count the speaker's afresh) */
 		if (d->object == OBJECT_SPEAKER) {
-			say("hakios: audio: playing\n");
+			say("darwin: audio: playing\n");
 		}
 		if (d->object == OBJECT_ACTUATOR) {
 			haptic_open();
@@ -1074,8 +1074,8 @@ stop_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unus
 		} else if (d->object == OBJECT_ACTUATOR) {
 			haptic_stopped();
 		} else if (d->output != 0) {
-			say("hakios: audio: stopped after %llu.%02llu s (%llu frames not taken by %s)\n", written / HAKIOS_AUDIO_RATE,
-			    written % HAKIOS_AUDIO_RATE * 100 / HAKIOS_AUDIO_RATE, refused, HAKIOS_AUDIO_DEVICE);
+			say("darwin: audio: stopped after %llu.%02llu s (%llu frames not taken by %s)\n", written / DARWIN_AUDIO_RATE,
+			    written % DARWIN_AUDIO_RATE * 100 / DARWIN_AUDIO_RATE, refused, DARWIN_AUDIO_DEVICE);
 		}
 	}
 	pthread_mutex_unlock(&io_lock);
@@ -1133,7 +1133,7 @@ begin_end_io_operation(__unused AudioServerPlugInDriverRef driver, __unused Audi
 /*
  * What Darwin plays on the actuator -- the haptics: the system's feedbacks and the ringer's vibration,
  * CoreHaptics' patterns, UIKit's feedbacks, as waveforms of one channel -- goes to the kernel's motor
- * driver (/dev/hakios-haptic, bsd/dev/board/haptic.c, haptic=5), which plays Android's own
+ * driver (/dev/darwin-haptic, bsd/dev/board/haptic.c, haptic=5), which plays Android's own
  * waveforms on the phone's motor by it. (Darwin plays on this device at all only because the device
  * tree says the phone's haptics are "closed-loop": see mkidentity.py.) Said the first time, and when
  * the actuator stops how often and how loud.
@@ -1149,7 +1149,7 @@ static void
 haptic_open(void)
 {
 	if (__atomic_load_n(&haptic, __ATOMIC_ACQUIRE) == -1) {
-		int fd = open("/dev/hakios-haptic", O_WRONLY | O_NONBLOCK);
+		int fd = open("/dev/darwin-haptic", O_WRONLY | O_NONBLOCK);
 
 		__atomic_store_n(&haptic, fd >= 0 ? fd : -2, __ATOMIC_RELEASE);
 	}
@@ -1162,8 +1162,8 @@ haptic_open(void)
 static void
 haptic_stopped(void)
 {
-	say("hakios: audio: the actuator stops: %u bursts in %u cycles played, peak %d of 32768%s\n", haptic_bursts, haptic_played,
-	    haptic_peak, __atomic_load_n(&haptic, __ATOMIC_ACQUIRE) >= 0 ? "" : " (no /dev/hakios-haptic: not felt)");
+	say("darwin: audio: the actuator stops: %u bursts in %u cycles played, peak %d of 32768%s\n", haptic_bursts, haptic_played,
+	    haptic_peak, __atomic_load_n(&haptic, __ATOMIC_ACQUIRE) >= 0 ? "" : " (no /dev/darwin-haptic: not felt)");
 }
 
 static void
@@ -1189,8 +1189,8 @@ actuator_write(const int16_t *samples, UInt32 frames)
 	/* (said once, the first time: the rest when the actuator stops, off this thread) */
 	if (peak > 0 && !said) {
 		said = true;
-		say("hakios: audio: the actuator plays: %u frames, peak %d of 32768%s\n", (unsigned)frames, peak,
-		    fd >= 0 ? "" : " (no /dev/hakios-haptic: not felt)");
+		say("darwin: audio: the actuator plays: %u frames, peak %d of 32768%s\n", (unsigned)frames, peak,
+		    fd >= 0 ? "" : " (no /dev/darwin-haptic: not felt)");
 	}
 }
 
@@ -1213,7 +1213,7 @@ do_io_operation(__unused AudioServerPlugInDriverRef driver, __unused AudioObject
 		actuator_write(buffer, frames);
 	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == d->output) {
 		/* the kernel takes it all or leaves it: this thread must not wait */
-		if (sink < 0 || write(sink, buffer, (size_t)frames * HAKIOS_AUDIO_FRAME) < 0) {
+		if (sink < 0 || write(sink, buffer, (size_t)frames * DARWIN_AUDIO_FRAME) < 0) {
 			refused += frames;
 		}
 		written += frames;
@@ -1231,7 +1231,7 @@ static AudioServerPlugInDriverInterface *driver = &interface;
 
 /* The factory named in the bundle's Info.plist. */
 void *
-HakiosAudio_Create(__unused CFAllocatorRef allocator, CFUUIDRef type)
+DarwinAudio_Create(__unused CFAllocatorRef allocator, CFUUIDRef type)
 {
 	return CFEqual(type, kAudioServerPlugInTypeUUID) ? &driver : NULL;
 }

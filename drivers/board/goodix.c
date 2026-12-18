@@ -1,6 +1,6 @@
 /*
  * A touch screen on SPI: either a Goodix GT9916 ("Berlin-D") or a FocalTech FT3680, as a source of
- * touches for /dev/hakios-touch (sys/board/input.h). Which serial engine, clocks, pins and supplies
+ * touches for /dev/darwin-touch (sys/board/input.h). Which serial engine, clocks, pins and supplies
  * is the board's touch { }. Only with boot-arg touchscreen=1; touchscreen=-1 only looks: the clocks', pins' and
  * straps' state as the firmware left them, in the log, and nothing powered, configured or sent.
  *
@@ -36,7 +36,7 @@
 #include <sys/board/input.h>
 #include <sys/systm.h>
 
-extern void hakios_tl(const char *format, ...) __printflike(1, 2);
+extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 
 static vm_offset_t tlmm, gcc, se, rsc, cmd_db;
 
@@ -51,10 +51,10 @@ static vm_offset_t tlmm, gcc, se, rsc, cmd_db;
  * while the phone runs.
  */
 #include "log.h"
-#define printf hakios_say
+#define printf darwin_say
 
 /*
- * The run's end has the chip (hakios_goodix_quiesce()): the poll thread stops, and what was switched on is switched
+ * The run's end has the chip (darwin_goodix_quiesce()): the poll thread stops, and what was switched on is switched
  * off. There the other processors are stopped and interrupts are off, so RPMh is asked without its lock, and waited
  * for by spinning, as the other drivers ask it on the way back to the loader.
  */
@@ -73,8 +73,8 @@ goodix_wait_us(uint32_t us)
 
 /* ---- pins (TLMM) ------------------------------------------------------------------------------- */
 
-#define TLMM_PHYS               (hakios_board()->pins.tlmm)     /* the SoC file's pins { } */
-#define HAKIOS_TLMM             tlmm
+#define TLMM_PHYS               (darwin_board()->pins.tlmm)     /* the SoC file's pins { } */
+#define DARWIN_TLMM             tlmm
 #include "tlmm.h"                    /* a pin's two registers, and the four things done with them */
 /* the pin's interrupt detector (Linux pinctrl-msm.c, sc7280's PINGROUP: intr_cfg_reg +8, intr_status_reg +0xc;
  * enable bit 0, polarity 1, detection [3:2], RAW_STATUS_EN 4): with RAW_STATUS_EN an edge is latched into the status
@@ -89,7 +89,7 @@ goodix_wait_us(uint32_t us)
 #define INTR_RAW_STATUS_EN      (1u << 4)
 
 /* Which pins, which serial engine and which of its clocks: the board file's touch { } (board/board.h). */
-#define WIRED                   (&hakios_board()->touch)
+#define WIRED                   (&darwin_board()->touch)
 #define PIN_MISO                ((unsigned)WIRED->data_in)
 #define PIN_MOSI                ((unsigned)WIRED->data_out)
 #define PIN_CLK                 ((unsigned)WIRED->clock)
@@ -103,11 +103,11 @@ goodix_wait_us(uint32_t us)
 
 /* ---- the I/O supply (RPMh) ----------------------------------------------------------------------- */
 
-#define CMD_DB_PHYS             (hakios_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (hakios_board()->rpmh.cmd_db_size)
-#define RSC_PHYS                (hakios_board()->rpmh.rsc)      /* the application processor's "DRV 2" */
+#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
+#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
+#define RSC_PHYS                (darwin_board()->rpmh.rsc)      /* the application processor's "DRV 2" */
 #define RSC_SIZE                0x10000UL
-#define TCS(reg)                (rsc + hakios_board()->rpmh.tcs_offset + (reg))           /* command slot set 0, an "active" one */
+#define TCS(reg)                (rsc + darwin_board()->rpmh.tcs_offset + (reg))           /* command slot set 0, an "active" one */
 #define sleep_us goodix_wait_us
 #include "rpmh.h"                    /* a slot set's registers, and one request through it */
 #undef sleep_us
@@ -129,12 +129,12 @@ rpmh_address(const char *name)
 		printf("goodix: the command database is not mapped\n");
 		return 0;
 	}
-	if (!hakios_cmd_db_valid(db)) {
+	if (!darwin_cmd_db_valid(db)) {
 		printf("goodix: no command database (magic %02x %02x %02x %02x)\n", db->magic[0], db->magic[1], db->magic[2],
 		    db->magic[3]);
 		return 0;
 	}
-	return hakios_cmd_db_address(db, CMD_DB_SIZE, name);
+	return darwin_cmd_db_address(db, CMD_DB_SIZE, name);
 }
 
 /* Send up to three register writes to RPMh and wait until they are done (board/rpmh.h); NULL, or what went wrong, said. */
@@ -146,11 +146,11 @@ rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
 
 	/* (the slots are shared: the memory's vote, Bluetooth's supplies, the audio DSP's may be sent at the same time) */
 	if (locked) {
-		hakios_rpmh_lock();
+		darwin_rpmh_lock();
 	}
-	problem = hakios_rpmh_send_rsc(rsc, hakios_board()->rpmh.tcs_offset, address, data, count);
+	problem = darwin_rpmh_send_rsc(rsc, darwin_board()->rpmh.tcs_offset, address, data, count);
 	if (locked) {
-		hakios_rpmh_unlock();
+		darwin_rpmh_unlock();
 	}
 
 	if (problem != NULL) {
@@ -205,7 +205,7 @@ io_supply_off(void)
 
 /* ---- clocks (GCC) -------------------------------------------------------------------------------- */
 
-#define GCC_PHYS                (hakios_board()->clocks.gcc)    /* the SoC file's clocks { } */
+#define GCC_PHYS                (darwin_board()->clocks.gcc)    /* the SoC file's clocks { } */
 #define GCC_SIZE                0x100000UL     /* (as far as tools/boards.py lets touch { } reach) */
 #define GCC_VOTE                (gcc + WIRED->vote_register)    /* the application processor's votes */
 /* the clocks of the touch controller's serial engine (SE) and of its group (QUP): which bits and offsets is the board's */
@@ -230,25 +230,25 @@ io_supply_off(void)
 #include "qcom_cc.h"
 
 static uint32_t se_source_hz, se_clock_select;
-static struct hakios_cc gcc_cc = { .name = "gcc" };
-static struct hakios_cc_journal gcc_journal;   /* the votes clocks_on() cast, the engine's RCG it set: back when powered down */
+static struct darwin_cc gcc_cc = { .name = "gcc" };
+static struct darwin_cc_journal gcc_journal;   /* the votes clocks_on() cast, the engine's RCG it set: back when powered down */
 
 #define GENI_SPI_NAME           "goodix"
 #include "geni_spi.h"               /* the engine's registers, SPI set up, a transfer, a recovery;
                                          * the engine's clock's rate */
 
 /*
- * The AHB clocks are waited for as ready (hakios_cc_cbcr_ready): one in hardware gated mode may say it is off while
+ * The AHB clocks are waited for as ready (darwin_cc_cbcr_ready): one in hardware gated mode may say it is off while
  * its bus is idle, even with the vote taken, and the engine was given up for that, its pins driven by hand
  */
 static bool
 clocks_on(void)
 {
-	static const struct hakios_cc_rcg xo = { .source = 0, .halves = 2 };     /* the crystal, undivided */
+	static const struct darwin_cc_rcg xo = { .source = 0, .halves = 2 };     /* the crystal, undivided */
 	const uint32_t group = VOTE_QUP_CORE_2X | VOTE_QUP_CORE | VOTE_QUP_M_AHB | VOTE_QUP_S_AHB;
 
 	gcc_cc.base = gcc;
-	(void)hakios_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, group, "qup wrapper");
+	(void)darwin_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, group, "qup wrapper");
 	if (rd(GCC_SE_DFSR) & 1) {
 		/* preset rates: the lowest that is at least 4 MHz */
 		for (uint32_t level = 0; level < 8; level++) {
@@ -266,16 +266,16 @@ clocks_on(void)
 		}
 	} else {
 		/* the crystal, undivided: nothing else has to be running */
-		if (!hakios_cc_rcg_set(&gcc_journal, &gcc_cc, WIRED->se_clock + 0x04, &xo, 8, "se")) {
+		if (!darwin_cc_rcg_set(&gcc_journal, &gcc_cc, WIRED->se_clock + 0x04, &xo, 8, "se")) {
 			printf("goodix: the serial engine's clock does not take its configuration (%#x)\n", rd(GCC_SE_CMD));
 			return false;
 		}
 		se_source_hz = XO_HZ;
 		se_clock_select = 0;
 	}
-	(void)hakios_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, VOTE_SE, "se");
+	(void)darwin_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, VOTE_SE, "se");
 	for (int i = 0; i < 1000; i++) {
-		if (hakios_cc_cbcr_ready(rd(GCC_QUP_M_AHB_CBCR)) && hakios_cc_cbcr_ready(rd(GCC_QUP_S_AHB_CBCR)) &&
+		if (darwin_cc_cbcr_ready(rd(GCC_QUP_M_AHB_CBCR)) && darwin_cc_cbcr_ready(rd(GCC_QUP_S_AHB_CBCR)) &&
 		    !(rd(GCC_SE_CBCR) & CLOCK_OFF)) {
 			return true;
 		}
@@ -542,7 +542,7 @@ contacts_release(void)
 	for (uint32_t id = 0; id < GOODIX_MAX_TOUCHES; id++) {
 		if (contact[id].down) {
 			contact[id].down = false;
-			hakios_touch_post(HAKIOS_TOUCH_UP, id, contact[id].x, contact[id].y);
+			darwin_touch_post(DARWIN_TOUCH_UP, id, contact[id].x, contact[id].y);
 		}
 	}
 	focaltech_release();
@@ -604,9 +604,9 @@ goodix_report(const uint8_t *touches, uint32_t count)
 		}
 		contact[id].seen = true;
 		if (!contact[id].down) {
-			hakios_touch_post(HAKIOS_TOUCH_DOWN, id, x, y);
+			darwin_touch_post(DARWIN_TOUCH_DOWN, id, x, y);
 		} else if (contact[id].x != x || contact[id].y != y) {
-			hakios_touch_post(HAKIOS_TOUCH_MOVE, id, x, y);
+			darwin_touch_post(DARWIN_TOUCH_MOVE, id, x, y);
 		}
 		contact[id].down = true;
 		contact[id].x = x;
@@ -616,7 +616,7 @@ goodix_report(const uint8_t *touches, uint32_t count)
 	for (uint32_t id = 0; id < GOODIX_MAX_TOUCHES; id++) {
 		if (contact[id].down && !contact[id].seen) {
 			contact[id].down = false;
-			hakios_touch_post(HAKIOS_TOUCH_UP, id, contact[id].x, contact[id].y);
+			darwin_touch_post(DARWIN_TOUCH_UP, id, contact[id].x, contact[id].y);
 		}
 	}
 }
@@ -1042,7 +1042,7 @@ focaltech_contact_update(uint32_t id, uint32_t event, uint32_t x, uint32_t y,
 		focaltech_contact[id].seen = true;
 		if (focaltech_contact[id].down) {
 			focaltech_contact[id].down = false;
-			hakios_touch_post(HAKIOS_TOUCH_UP, id, focaltech_contact[id].x, focaltech_contact[id].y);
+			darwin_touch_post(DARWIN_TOUCH_UP, id, focaltech_contact[id].x, focaltech_contact[id].y);
 		}
 		return;
 	}
@@ -1062,9 +1062,9 @@ focaltech_contact_update(uint32_t id, uint32_t event, uint32_t x, uint32_t y,
 	focaltech_contact[id].seen = true;
 	if (!focaltech_contact[id].down) {
 		focaltech_contact[id].down = true;
-		hakios_touch_post(HAKIOS_TOUCH_DOWN, id, x, y);
+		darwin_touch_post(DARWIN_TOUCH_DOWN, id, x, y);
 	} else if (focaltech_contact[id].x != x || focaltech_contact[id].y != y) {
-		hakios_touch_post(HAKIOS_TOUCH_MOVE, id, x, y);
+		darwin_touch_post(DARWIN_TOUCH_MOVE, id, x, y);
 	}
 	focaltech_contact[id].x = x;
 	focaltech_contact[id].y = y;
@@ -1080,7 +1080,7 @@ focaltech_release(void)
 	for (uint32_t i = 0; i < FOCALTECH_MAX_TOUCHES; i++) {
 		if (focaltech_contact[i].down) {
 			focaltech_contact[i].down = false;
-			hakios_touch_post(HAKIOS_TOUCH_UP, i, focaltech_contact[i].x, focaltech_contact[i].y);
+			darwin_touch_post(DARWIN_TOUCH_UP, i, focaltech_contact[i].x, focaltech_contact[i].y);
 		}
 	}
 }
@@ -1132,7 +1132,7 @@ focaltech_report(const uint8_t *report)
 	for (uint32_t i = 0; i < FOCALTECH_MAX_TOUCHES; i++) {
 		if (!focaltech_contact[i].seen && focaltech_contact[i].down) {
 			focaltech_contact[i].down = false;
-			hakios_touch_post(HAKIOS_TOUCH_UP, i, focaltech_contact[i].x, focaltech_contact[i].y);
+			darwin_touch_post(DARWIN_TOUCH_UP, i, focaltech_contact[i].x, focaltech_contact[i].y);
 		}
 	}
 }
@@ -1296,7 +1296,7 @@ power_down(void)
 		gpio_configure(PIN_INT, 0, PULL_NONE, 2, false);
 		int_pulled = false;
 	}
-	(void)hakios_cc_undo(&gcc_journal);
+	(void)darwin_cc_undo(&gcc_journal);
 	if (io_voted) {
 		(void)io_supply_off();
 	}
@@ -1490,7 +1490,7 @@ goodix_thread(__unused void *parameter, __unused wait_result_t result)
 			reads++;
 			reading += read_at - looked;
 			if (latency) {
-				hakios_tl("tl: c before %llu seen %llu read %llu\n", before, looked, read_at);
+				darwin_tl("tl: c before %llu seen %llu read %llu\n", before, looked, read_at);
 			}
 		} else if (++idle >= idle_looks) {
 			idle = 0;
@@ -1523,7 +1523,7 @@ goodix_thread(__unused void *parameter, __unused wait_result_t result)
  * and the I/O supply's request withdrawn without RPMh's lock, as the other drivers withdraw theirs there.
  */
 void
-hakios_goodix_quiesce(void)
+darwin_goodix_quiesce(void)
 {
 	__atomic_store_n(&leaving, true, __ATOMIC_SEQ_CST);
 	/* (nothing switched on, or all of it off again already: a chip that was not found) */
@@ -1539,7 +1539,7 @@ hakios_goodix_quiesce(void)
 }
 
 void
-hakios_goodix_init(void)
+darwin_goodix_init(void)
 {
 	int32_t enabled = 0;
 	thread_t thread;
@@ -1549,7 +1549,7 @@ hakios_goodix_init(void)
 	}
 	looking_only = enabled == -1;
 	/* (called only on a board that lists "touch-goodix": bsd/dev/board/drivers.c) */
-	if (hakios_board()->pins.tlmm == 0 || hakios_board()->clocks.gcc == 0 || hakios_board()->rpmh.cmd_db == 0) {
+	if (darwin_board()->pins.tlmm == 0 || darwin_board()->clocks.gcc == 0 || darwin_board()->rpmh.cmd_db == 0) {
 		printf("touch: disabled: the SoC file does not say where the pins, the clock controller and RPMh are (pins { }, clocks { }, rpmh { })\n");
 		return;
 	}

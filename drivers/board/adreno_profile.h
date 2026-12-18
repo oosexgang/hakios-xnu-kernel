@@ -4,8 +4,8 @@
  * tree (the SoC's -gpu.dtsi), Linux's adreno-gpulist.h and adreno_a6xx_gmu.c. A board has a profile
  * only if it lists the feature "gpu-a660" and has a gpu { } section.
  */
-#ifndef HAKIOS_ADRENO_PROFILE_H
-#define HAKIOS_ADRENO_PROFILE_H
+#ifndef DARWIN_ADRENO_PROFILE_H
+#define DARWIN_ADRENO_PROFILE_H
 
 #include "board.h"
 
@@ -37,10 +37,10 @@ static struct adreno_board_profile adreno_of_board;
 static const struct adreno_board_profile *
 adreno_profile_for_board(void)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 	struct adreno_board_profile *p = &adreno_of_board;
 
-	if (!hakios_board_has(HAKIOS_HAS_GPU_A660) || board->gpu.chip_id == 0 || board->gpu.speed_count == 0 ||
+	if (!darwin_board_has(DARWIN_HAS_GPU_A660) || board->gpu.chip_id == 0 || board->gpu.speed_count == 0 ||
 	    board->gpu.speed_count > 5) {
 		return NULL;
 	}

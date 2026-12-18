@@ -27,16 +27,16 @@ static int failures;
 #define SAME(a, b) ((a) != NULL && strcmp((a), (b)) == 0)
 
 static struct spmi_peripheral chip = { .id = 0x1c4 }, other = { .id = 0x2ee };
-static struct hakios_spmi arb;
+static struct darwin_spmi arb;
 
 /* the model where the board's SoC file has the arbiter; channel 5 is another system's, 9 this one's */
 static void
 phone(const char *name)
 {
-	const struct hakios_board *b;
+	const struct darwin_board *b;
 
 	board = name;
-	b = hakios_board();
+	b = darwin_board();
 	spmi.core = b->spmi.core;
 	spmi.cnfg = b->spmi.cnfg;
 	spmi.channels = b->spmi.channels;
@@ -57,8 +57,8 @@ static void
 version_8(void)
 {
 	phone("phone-scmi");
-	spmi.channel_map = hakios_board()->spmi.channel_map;
-	spmi.observer = hakios_board()->spmi.observer;
+	spmi.channel_map = darwin_board()->spmi.channel_map;
+	spmi.observer = darwin_board()->spmi.observer;
 	spmi.version = 0x80000000;
 }
 
@@ -68,11 +68,11 @@ v8_mapped(void)
 {
 	version_8();
 	spmi.says_channels = 1000 + 1;
-	CHECK(hakios_spmi_map(&arb) && arb.version == 0x80000000 && arb.channels == 1000 && arb.map != 0, "taken: %#x, %u channels",
+	CHECK(darwin_spmi_map(&arb) && arb.version == 0x80000000 && arb.channels == 1000 && arb.map != 0, "taken: %#x, %u channels",
 	    arb.version, arb.channels);
-	CHECK(SPMI_ID_OF(hakios_spmi_channel_map(&arb, 9)) == chip.id && hakios_spmi_channel_map(&arb, 30) == 0,
-	    "the table apart says whose a channel is: %#x", hakios_spmi_channel_map(&arb, 9));
-	CHECK(hakios_spmi_channel_owner(&arb, 5) == 1 && hakios_spmi_channel_owner(&arb, 9) == 0, "... and its cnfg who writes through it");
+	CHECK(SPMI_ID_OF(darwin_spmi_channel_map(&arb, 9)) == chip.id && darwin_spmi_channel_map(&arb, 30) == 0,
+	    "the table apart says whose a channel is: %#x", darwin_spmi_channel_map(&arb, 9));
+	CHECK(darwin_spmi_channel_owner(&arb, 5) == 1 && darwin_spmi_channel_owner(&arb, 9) == 0, "... and its cnfg who writes through it");
 	CHECK(spmi.elsewhere == 0 && spmi.past_the_table == 0, "%u accesses where nothing of the arbiter is", spmi.elsewhere);
 }
 
@@ -84,14 +84,14 @@ v8_reads_and_writes(void)
 	vm_offset_t ours;
 
 	version_8();
-	CHECK(hakios_spmi_map(&arb), "mapped");
-	CHECK(hakios_spmi_observer(&arb, 9) == arb.observer + 9 * 0x20, "channel 9 read at 0x120 into the observer");
-	CHECK(hakios_spmi_read(hakios_spmi_observer(&arb, 9), 0x40, bytes, 2) == NULL && bytes[0] == (0x40 ^ 0xa5) &&
+	CHECK(darwin_spmi_map(&arb), "mapped");
+	CHECK(darwin_spmi_observer(&arb, 9) == arb.observer + 9 * 0x20, "channel 9 read at 0x120 into the observer");
+	CHECK(darwin_spmi_read(darwin_spmi_observer(&arb, 9), 0x40, bytes, 2) == NULL && bytes[0] == (0x40 ^ 0xa5) &&
 	    bytes[1] == (0x41 ^ 0xa5), "two registers read: %#x %#x", bytes[0], bytes[1]);
-	ours = hakios_spmi_map_write(&arb, 9);
-	CHECK(ours == hakios_board()->spmi.channels + 9 * 0x200, "channel 9 written at 0x1200 into the channels");
-	CHECK(hakios_spmi_write(ours, 0x46, 0x80) == NULL && spmi_get(&chip, 0x46) == 0x80 && chip.writes == 1, "written");
-	CHECK(SAME(hakios_spmi_write(hakios_spmi_map_write(&arb, 5), 0x46, 0x11), SPMI_SAYS_DENIED), "another system's: refused");
+	ours = darwin_spmi_map_write(&arb, 9);
+	CHECK(ours == darwin_board()->spmi.channels + 9 * 0x200, "channel 9 written at 0x1200 into the channels");
+	CHECK(darwin_spmi_write(ours, 0x46, 0x80) == NULL && spmi_get(&chip, 0x46) == 0x80 && chip.writes == 1, "written");
+	CHECK(SAME(darwin_spmi_write(darwin_spmi_map_write(&arb, 5), 0x46, 0x11), SPMI_SAYS_DENIED), "another system's: refused");
 	CHECK(spmi.elsewhere == 0, "%u accesses where nothing of the arbiter is", spmi.elsewhere);
 }
 
@@ -100,33 +100,33 @@ v8_reads_and_writes(void)
 static void
 v8_not_taken(void)
 {
-	static struct hakios_board copy;
+	static struct darwin_board copy;
 
 	version_8();
 	spmi.version = 0x70000000;
-	CHECK(!hakios_spmi_map(&arb), "version 7 with a table of channels: not taken");
+	CHECK(!darwin_spmi_map(&arb), "version 7 with a table of channels: not taken");
 	spmi.version = 0x80000000;
 	spmi.says_channels = 0 + 1;
-	CHECK(!hakios_spmi_map(&arb), "no channels: not taken");
+	CHECK(!darwin_spmi_map(&arb), "no channels: not taken");
 	spmi.says_channels = 0x2000 + 1;
-	CHECK(!hakios_spmi_map(&arb), "8192, which its 13 bits say as none: not taken");
+	CHECK(!darwin_spmi_map(&arb), "8192, which its 13 bits say as none: not taken");
 	spmi.says_channels = 0x2000;
-	CHECK(hakios_spmi_map(&arb) && arb.channels == 0x1fff, "8191, as many as the tables hold: taken (%u)", arb.channels);
-	copy = *hakios_board();
+	CHECK(darwin_spmi_map(&arb) && arb.channels == 0x1fff, "8191, as many as the tables hold: taken (%u)", arb.channels);
+	copy = *darwin_board();
 	copy.spmi.ee = 1;
 	found = &copy;
-	CHECK(!hakios_spmi_map(&arb), "this system the arbiter's second: not taken");
+	CHECK(!darwin_spmi_map(&arb), "this system the arbiter's second: not taken");
 	copy.spmi.ee = 0;
-	CHECK(hakios_spmi_map(&arb), "(the first again: taken)");
+	CHECK(darwin_spmi_map(&arb), "(the first again: taken)");
 	copy.spmi.bus = 1;
-	CHECK(!hakios_spmi_map(&arb), "a second bus of a version 8 arbiter: not taken");
+	CHECK(!darwin_spmi_map(&arb), "a second bus of a version 8 arbiter: not taken");
 }
 
 /* ---- version 7 ------------------------------------------------------------------------------------------ */
 
 /* (the same address as the chip's, on the arbiter's other bus: what a read or a write through the wrong bus's channel finds) */
 static struct spmi_peripheral namesake = { .id = 0x1c4 };
-static struct hakios_board v7_board;
+static struct darwin_board v7_board;
 
 /*
  * A SoC file whose arbiter says it is of version 7, the phone's PMICs on its bus `bus', this system its `ee':
@@ -138,7 +138,7 @@ static void
 version_7(uint32_t bus, uint32_t ee)
 {
 	board = "phone-buses";
-	v7_board = *hakios_board();
+	v7_board = *darwin_board();
 	v7_board.spmi.bus = bus;
 	v7_board.spmi.ee = ee;
 	found = &v7_board;
@@ -160,16 +160,16 @@ static void
 v7_mapped(void)
 {
 	version_7(1, 1);
-	CHECK(hakios_spmi_map(&arb) && arb.version == 0x70000000 && arb.channels == 40 && arb.first == 24 && arb.system == 1,
+	CHECK(darwin_spmi_map(&arb) && arb.version == 0x70000000 && arb.channels == 40 && arb.first == 24 && arb.system == 1,
 	    "taken: %#x, %u channels after %u", arb.version, arb.channels, arb.first);
-	CHECK(SPMI_ID_OF(hakios_spmi_channel_map(&arb, 9)) == chip.id && SPMI_ID_OF(hakios_spmi_channel_map(&arb, 10)) == other.id &&
-	    hakios_spmi_channel_map(&arb, 11) == 0 && hakios_spmi_channel_map(&arb, 30) == 0,
-	    "the table says whose a channel of this bus is: %#x, %#x", hakios_spmi_channel_map(&arb, 9), hakios_spmi_channel_map(&arb, 11));
-	CHECK(hakios_spmi_channel_owner(&arb, 5) == 2 && hakios_spmi_channel_owner(&arb, 9) == 1,
-	    "... and the bus's cnfg who writes through it: %u, %u", hakios_spmi_channel_owner(&arb, 5), hakios_spmi_channel_owner(&arb, 9));
+	CHECK(SPMI_ID_OF(darwin_spmi_channel_map(&arb, 9)) == chip.id && SPMI_ID_OF(darwin_spmi_channel_map(&arb, 10)) == other.id &&
+	    darwin_spmi_channel_map(&arb, 11) == 0 && darwin_spmi_channel_map(&arb, 30) == 0,
+	    "the table says whose a channel of this bus is: %#x, %#x", darwin_spmi_channel_map(&arb, 9), darwin_spmi_channel_map(&arb, 11));
+	CHECK(darwin_spmi_channel_owner(&arb, 5) == 2 && darwin_spmi_channel_owner(&arb, 9) == 1,
+	    "... and the bus's cnfg who writes through it: %u, %u", darwin_spmi_channel_owner(&arb, 5), darwin_spmi_channel_owner(&arb, 9));
 	for (uint32_t n = 0; n < arb.channels; n++) {
-		(void)hakios_spmi_channel_map(&arb, n);
-		(void)hakios_spmi_channel_owner(&arb, n);
+		(void)darwin_spmi_channel_map(&arb, n);
+		(void)darwin_spmi_channel_owner(&arb, n);
 	}
 	CHECK(spmi.elsewhere == 0 && spmi.past_the_table == 0, "%u accesses where nothing of the arbiter is, %u of the other bus's",
 	    spmi.elsewhere, spmi.past_the_table);
@@ -184,16 +184,16 @@ v7_reads_and_writes(void)
 	vm_offset_t ours;
 
 	version_7(1, 1);
-	CHECK(hakios_spmi_map(&arb), "mapped");
-	CHECK(hakios_spmi_observer(&arb, 9) == hakios_board()->spmi.observer + 0x8000 + (24 + 9) * 0x20,
+	CHECK(darwin_spmi_map(&arb), "mapped");
+	CHECK(darwin_spmi_observer(&arb, 9) == darwin_board()->spmi.observer + 0x8000 + (24 + 9) * 0x20,
 	    "channel 9 of the bus read at 0x8000 + 33 * 0x20 into the observer");
-	CHECK(hakios_spmi_read(hakios_spmi_observer(&arb, 9), 0x40, bytes, 2) == NULL && bytes[0] == (0x40 ^ 0xa5) &&
+	CHECK(darwin_spmi_read(darwin_spmi_observer(&arb, 9), 0x40, bytes, 2) == NULL && bytes[0] == (0x40 ^ 0xa5) &&
 	    bytes[1] == (0x41 ^ 0xa5), "two registers read, of this bus's chip: %#x %#x", bytes[0], bytes[1]);
-	ours = hakios_spmi_map_write(&arb, 9);
-	CHECK(ours == hakios_board()->spmi.channels + (24 + 9) * 0x1000, "channel 9 of the bus written at 33 * 0x1000 into the channels");
-	CHECK(hakios_spmi_write(ours, 0x46, 0x80) == NULL && spmi_get(&chip, 0x46) == 0x80 && chip.writes == 1, "written");
+	ours = darwin_spmi_map_write(&arb, 9);
+	CHECK(ours == darwin_board()->spmi.channels + (24 + 9) * 0x1000, "channel 9 of the bus written at 33 * 0x1000 into the channels");
+	CHECK(darwin_spmi_write(ours, 0x46, 0x80) == NULL && spmi_get(&chip, 0x46) == 0x80 && chip.writes == 1, "written");
 	CHECK(namesake.writes == 0 && spmi_get(&namesake, 0x46) == (0x46 ^ 0x3c), "... and not to the other bus's chip");
-	CHECK(SAME(hakios_spmi_write(hakios_spmi_map_write(&arb, 5), 0x46, 0x11), SPMI_SAYS_DENIED), "another system's: refused");
+	CHECK(SAME(darwin_spmi_write(darwin_spmi_map_write(&arb, 5), 0x46, 0x11), SPMI_SAYS_DENIED), "another system's: refused");
 	CHECK(spmi.elsewhere == 0 && spmi.past_the_table == 0, "%u accesses where nothing of the arbiter is", spmi.elsewhere);
 }
 
@@ -204,16 +204,16 @@ v7_first_bus(void)
 	uint8_t byte = 0;
 
 	version_7(0, 0);
-	CHECK(hakios_spmi_map(&arb) && arb.channels == 40 && arb.first == 0 && arb.system == 0, "taken: %u channels after %u",
+	CHECK(darwin_spmi_map(&arb) && arb.channels == 40 && arb.first == 0 && arb.system == 0, "taken: %u channels after %u",
 	    arb.channels, arb.first);
-	CHECK(SPMI_ID_OF(hakios_spmi_channel_map(&arb, 9)) == chip.id && hakios_spmi_channel_owner(&arb, 5) == 1 &&
-	    hakios_spmi_channel_owner(&arb, 9) == 0, "its tables");
-	CHECK(hakios_spmi_observer(&arb, 9) == hakios_board()->spmi.observer + 9 * 0x20, "channel 9 read at 9 * 0x20 into the observer");
-	CHECK(hakios_spmi_read(hakios_spmi_observer(&arb, 9), 0x10, &byte, 1) == NULL && byte == (0x10 ^ 0xa5), "read: %#x", byte);
-	CHECK(hakios_spmi_map_write(&arb, 9) == hakios_board()->spmi.channels + 9 * 0x1000, "channel 9 written at 9 * 0x1000");
-	CHECK(hakios_spmi_write(hakios_spmi_map_write(&arb, 9), 0x46, 0x80) == NULL && spmi_get(&chip, 0x46) == 0x80, "written");
+	CHECK(SPMI_ID_OF(darwin_spmi_channel_map(&arb, 9)) == chip.id && darwin_spmi_channel_owner(&arb, 5) == 1 &&
+	    darwin_spmi_channel_owner(&arb, 9) == 0, "its tables");
+	CHECK(darwin_spmi_observer(&arb, 9) == darwin_board()->spmi.observer + 9 * 0x20, "channel 9 read at 9 * 0x20 into the observer");
+	CHECK(darwin_spmi_read(darwin_spmi_observer(&arb, 9), 0x10, &byte, 1) == NULL && byte == (0x10 ^ 0xa5), "read: %#x", byte);
+	CHECK(darwin_spmi_map_write(&arb, 9) == darwin_board()->spmi.channels + 9 * 0x1000, "channel 9 written at 9 * 0x1000");
+	CHECK(darwin_spmi_write(darwin_spmi_map_write(&arb, 9), 0x46, 0x80) == NULL && spmi_get(&chip, 0x46) == 0x80, "written");
 	spmi.version = 0x70010000;
-	CHECK(hakios_spmi_map(&arb) && arb.channels == 40, "a later revision of 7 is taken too");
+	CHECK(darwin_spmi_map(&arb) && arb.channels == 40, "a later revision of 7 is taken too");
 	CHECK(spmi.elsewhere == 0 && spmi.past_the_table == 0, "%u accesses where nothing of the arbiter is", spmi.elsewhere);
 }
 
@@ -224,18 +224,18 @@ v7_not_taken(void)
 {
 	version_7(1, 1);
 	spmi.bus_channels[1] = 0;
-	CHECK(!hakios_spmi_map(&arb) && arb.version == 0x70000000, "a second bus without channels: not taken");
+	CHECK(!darwin_spmi_map(&arb) && arb.version == 0x70000000, "a second bus without channels: not taken");
 	spmi.bus_channels[1] = 40;
 	spmi.bus_channels[0] = 473;
-	CHECK(!hakios_spmi_map(&arb), "473 + 40 channels, more than 512: not taken");
+	CHECK(!darwin_spmi_map(&arb), "473 + 40 channels, more than 512: not taken");
 	spmi.bus_channels[0] = 472;
-	CHECK(hakios_spmi_map(&arb) && arb.first == 472, "472 + 40: taken");
+	CHECK(darwin_spmi_map(&arb) && arb.first == 472, "472 + 40: taken");
 	spmi.bus_channels[0] = 24;
 	v7_board.spmi.bus = 2;
-	CHECK(!hakios_spmi_map(&arb), "a third bus: not taken");
+	CHECK(!darwin_spmi_map(&arb), "a third bus: not taken");
 	v7_board.spmi.bus = 0;
 	spmi.bus_channels[0] = 0;
-	CHECK(!hakios_spmi_map(&arb), "a first bus without channels: not taken");
+	CHECK(!darwin_spmi_map(&arb), "a first bus without channels: not taken");
 	CHECK(spmi.transfers == 0, "nothing asked of a PMIC meanwhile");
 }
 
@@ -244,8 +244,8 @@ static void
 second_bus_of_version_5(void)
 {
 	phone("phone-buses");
-	CHECK(hakios_board()->spmi.bus == 1, "(the SoC file names the second bus)");
-	CHECK(!hakios_spmi_map(&arb) && arb.version == 0x50000000, "not taken (%#x)", arb.version);
+	CHECK(darwin_board()->spmi.bus == 1, "(the SoC file names the second bus)");
+	CHECK(!darwin_spmi_map(&arb) && arb.version == 0x50000000, "not taken (%#x)", arb.version);
 }
 
 /* the arbiter of a board: its version, how many channels, who we are to it */
@@ -253,11 +253,11 @@ static void
 mapped(void)
 {
 	phone("phone-video");
-	CHECK(hakios_spmi_map(&arb), "a version 5 arbiter is taken");
+	CHECK(darwin_spmi_map(&arb), "a version 5 arbiter is taken");
 	CHECK(arb.version == 0x50000000 && arb.channels == SPMI_CHANNELS && arb.system == 0, "version %#x, %u channels, system %u",
 	    arb.version, arb.channels, arb.system);
-	CHECK(SPMI_ID_OF(hakios_spmi_channel_map(&arb, 9)) == chip.id && hakios_spmi_channel_map(&arb, 30) == 0, "the table says whose a channel is");
-	CHECK(hakios_spmi_channel_owner(&arb, 5) == 1 && hakios_spmi_channel_owner(&arb, 9) == 0, "... and who writes through it");
+	CHECK(SPMI_ID_OF(darwin_spmi_channel_map(&arb, 9)) == chip.id && darwin_spmi_channel_map(&arb, 30) == 0, "the table says whose a channel is");
+	CHECK(darwin_spmi_channel_owner(&arb, 5) == 1 && darwin_spmi_channel_owner(&arb, 9) == 0, "... and who writes through it");
 	CHECK(spmi.elsewhere == 0, "%u accesses where nothing of the arbiter is", spmi.elsewhere);
 }
 
@@ -267,13 +267,13 @@ channels_not_said(void)
 {
 	phone("phone-video");
 	spmi.says_channels = 0 + 1;             /* none */
-	CHECK(hakios_spmi_map(&arb) && arb.channels == 512, "no channels said: %u", arb.channels);
+	CHECK(darwin_spmi_map(&arb) && arb.channels == 512, "no channels said: %u", arb.channels);
 	spmi.says_channels = 0x7ff + 1;         /* more than an arbiter has */
-	CHECK(hakios_spmi_map(&arb) && arb.channels == 512, "2047 said: %u", arb.channels);
+	CHECK(darwin_spmi_map(&arb) && arb.channels == 512, "2047 said: %u", arb.channels);
 	spmi.says_channels = 512 + 1;
-	CHECK(hakios_spmi_map(&arb) && arb.channels == 512, "512 said: %u", arb.channels);
+	CHECK(darwin_spmi_map(&arb) && arb.channels == 512, "512 said: %u", arb.channels);
 	spmi.says_channels = 40 + 1;
-	CHECK(hakios_spmi_map(&arb) && arb.channels == 40, "40 said: %u", arb.channels);
+	CHECK(darwin_spmi_map(&arb) && arb.channels == 40, "40 said: %u", arb.channels);
 	CHECK(spmi.elsewhere == 0, "%u accesses where nothing of the arbiter is", spmi.elsewhere);
 }
 
@@ -284,9 +284,9 @@ another_soc(void)
 	uint8_t byte = 0;
 
 	phone("phone-keys");
-	CHECK(hakios_spmi_map(&arb) && arb.system == 2, "system %u", arb.system);
-	CHECK(hakios_spmi_channel_owner(&arb, 9) == 2, "the owner is read from that SoC's block");
-	CHECK(hakios_spmi_read(hakios_spmi_observer(&arb, 9), 0x10, &byte, 1) == NULL && byte == (0x10 ^ 0xa5),
+	CHECK(darwin_spmi_map(&arb) && arb.system == 2, "system %u", arb.system);
+	CHECK(darwin_spmi_channel_owner(&arb, 9) == 2, "the owner is read from that SoC's block");
+	CHECK(darwin_spmi_read(darwin_spmi_observer(&arb, 9), 0x10, &byte, 1) == NULL && byte == (0x10 ^ 0xa5),
 	    "a read goes through the third system's part of the observer: %#x", byte);
 	CHECK(spmi.elsewhere == 0, "%u accesses where nothing of the arbiter is", spmi.elsewhere);
 }
@@ -296,8 +296,8 @@ static void
 no_arbiter(void)
 {
 	board = "nobody-described-this";
-	CHECK(!hakios_spmi_map(&arb) && arb.version == 0, "no arbiter is taken (version %#x)", arb.version);
-	CHECK(hakios_spmi_map_write(&arb, 3) == 0, "... and no channel to write through");
+	CHECK(!darwin_spmi_map(&arb) && arb.version == 0, "no arbiter is taken (version %#x)", arb.version);
+	CHECK(darwin_spmi_map_write(&arb, 3) == 0, "... and no channel to write through");
 	CHECK(maps == 0 && spmi.elsewhere == 0 && spmi.transfers == 0, "%u mappings, %u accesses", maps, spmi.elsewhere);
 }
 
@@ -307,11 +307,11 @@ another_version(void)
 {
 	phone("phone-video");
 	spmi.version = 0x80000000;
-	CHECK(!hakios_spmi_map(&arb) && arb.version == 0x80000000, "version 8 without its table of channels is not taken (%#x)", arb.version);
+	CHECK(!darwin_spmi_map(&arb) && arb.version == 0x80000000, "version 8 without its table of channels is not taken (%#x)", arb.version);
 	spmi.version = 0x30000000;
-	CHECK(!hakios_spmi_map(&arb) && arb.version == 0x30000000, "nor version 3 (%#x)", arb.version);
+	CHECK(!darwin_spmi_map(&arb) && arb.version == 0x30000000, "nor version 3 (%#x)", arb.version);
 	spmi.version = 0x50010000;
-	CHECK(hakios_spmi_map(&arb), "a later revision of 5 is");
+	CHECK(darwin_spmi_map(&arb), "a later revision of 5 is");
 }
 
 /* reads: one register, eight, the first in the lowest byte; a read that fails leaves the bytes alone */
@@ -322,17 +322,17 @@ reads(void)
 	const char *problem;
 
 	phone("phone-video");
-	CHECK(hakios_spmi_map(&arb), "mapped");
-	CHECK(hakios_spmi_read(hakios_spmi_observer(&arb, 9), 0x40, bytes, 1) == NULL && bytes[0] == (0x40 ^ 0xa5) && bytes[1] == 0,
+	CHECK(darwin_spmi_map(&arb), "mapped");
+	CHECK(darwin_spmi_read(darwin_spmi_observer(&arb, 9), 0x40, bytes, 1) == NULL && bytes[0] == (0x40 ^ 0xa5) && bytes[1] == 0,
 	    "one register: %#x %#x", bytes[0], bytes[1]);
-	CHECK(hakios_spmi_read(hakios_spmi_observer(&arb, 5), 0x41, bytes, 1) == NULL && bytes[0] == (0x41 ^ 0xa5),
+	CHECK(darwin_spmi_read(darwin_spmi_observer(&arb, 5), 0x41, bytes, 1) == NULL && bytes[0] == (0x41 ^ 0xa5),
 	    "a read needs no channel of our own: %#x", bytes[0]);
-	CHECK(hakios_spmi_read(hakios_spmi_observer(&arb, 9), 0x08, bytes, 8) == NULL, "eight registers");
+	CHECK(darwin_spmi_read(darwin_spmi_observer(&arb, 9), 0x08, bytes, 8) == NULL, "eight registers");
 	for (unsigned i = 0; i < 8; i++) {
 		CHECK(bytes[i] == ((0x08 + i) ^ 0xa5), "byte %u is register %#x's: %#x", i, 0x08 + i, bytes[i]);
 	}
 	chip.silent = true;
-	problem = hakios_spmi_read(hakios_spmi_observer(&arb, 9), 0x08, kept, 3);
+	problem = darwin_spmi_read(darwin_spmi_observer(&arb, 9), 0x08, kept, 3);
 	CHECK(SAME(problem, SPMI_SAYS_FAILED), "nobody at the address: %s", problem ? problem : "no problem");
 	CHECK(kept[0] == 1 && kept[1] == 2 && kept[2] == 3, "the bytes are as they were");
 	CHECK(spmi.transfers == 4 && spmi.writes == 0 && spmi.elsewhere == 0, "%u transfers, %u writes, %u elsewhere", spmi.transfers,
@@ -347,19 +347,19 @@ writes(void)
 	vm_offset_t ours, theirs;
 
 	phone("phone-video");
-	CHECK(hakios_spmi_map(&arb), "mapped");
-	ours = hakios_spmi_map_write(&arb, 9);
-	theirs = hakios_spmi_map_write(&arb, 5);
+	CHECK(darwin_spmi_map(&arb), "mapped");
+	ours = darwin_spmi_map_write(&arb, 9);
+	theirs = darwin_spmi_map_write(&arb, 5);
 	CHECK(ours != 0 && theirs != 0 && ours != theirs, "each channel has its own registers for writing");
-	CHECK(hakios_spmi_write(ours, 0x46, 0x80) == NULL && spmi_get(&chip, 0x46) == 0x80, "the register has the byte: %#x",
+	CHECK(darwin_spmi_write(ours, 0x46, 0x80) == NULL && spmi_get(&chip, 0x46) == 0x80, "the register has the byte: %#x",
 	    spmi_get(&chip, 0x46));
 	CHECK(spmi_get(&chip, 0x45) == (0x45 ^ 0xa5) && spmi_get(&chip, 0x47) == (0x47 ^ 0xa5) && other.writes == 0,
 	    "and nothing beside it");
-	problem = hakios_spmi_write(theirs, 0x46, 0x11);
+	problem = darwin_spmi_write(theirs, 0x46, 0x11);
 	CHECK(SAME(problem, SPMI_SAYS_DENIED) && spmi.denied == 1, "another system's channel: %s", problem ? problem : "no problem");
 	CHECK(spmi_get(&chip, 0x46) == 0x80 && chip.writes == 1, "which changed nothing");
 	chip.silent = true;
-	problem = hakios_spmi_write(ours, 0x46, 0x00);
+	problem = darwin_spmi_write(ours, 0x46, 0x00);
 	CHECK(SAME(problem, SPMI_SAYS_FAILED), "nobody at the address: %s", problem ? problem : "no problem");
 	CHECK(spmi.elsewhere == 0, "%u accesses where nothing of the arbiter is", spmi.elsewhere);
 }
@@ -376,12 +376,12 @@ channel_found(void)
 
 	phone("phone-video");
 	spmi_channel(2, &read_only, spmi.ee + 1);
-	CHECK(hakios_spmi_map(&arb), "mapped");
-	CHECK(hakios_spmi_find(&arb, chip.id, &ours) == 9 && ours, "the chip's: ours, 9, not the other system's 5");
-	CHECK(hakios_spmi_find(&arb, other.id, &ours) == 10 && ours, "the other peripheral's: 10");
-	CHECK(hakios_spmi_find(&arb, read_only.id, &ours) == 2 && !ours, "one only another system writes through: found, not ours");
-	CHECK(hakios_spmi_find(&arb, 0x5a5, &ours) == -1 && !ours, "a peripheral without a channel: none");
-	CHECK(hakios_spmi_find(&arb, chip.id, NULL) == 9, "without asking whose");
+	CHECK(darwin_spmi_map(&arb), "mapped");
+	CHECK(darwin_spmi_find(&arb, chip.id, &ours) == 9 && ours, "the chip's: ours, 9, not the other system's 5");
+	CHECK(darwin_spmi_find(&arb, other.id, &ours) == 10 && ours, "the other peripheral's: 10");
+	CHECK(darwin_spmi_find(&arb, read_only.id, &ours) == 2 && !ours, "one only another system writes through: found, not ours");
+	CHECK(darwin_spmi_find(&arb, 0x5a5, &ours) == -1 && !ours, "a peripheral without a channel: none");
+	CHECK(darwin_spmi_find(&arb, chip.id, NULL) == 9, "without asking whose");
 	CHECK(spmi.transfers == 0 && spmi.elsewhere == 0 && spmi.past_the_table == 0, "only the tables read");
 }
 
@@ -393,19 +393,19 @@ several_written(void)
 	vm_offset_t ours;
 
 	phone("phone-video");
-	CHECK(hakios_spmi_map(&arb), "mapped");
-	ours = hakios_spmi_map_write(&arb, 9);
-	CHECK(hakios_spmi_write_bytes(ours, 0x40, set_point, 2) == NULL && spmi.writes == 1, "two registers in one transfer (%u)",
+	CHECK(darwin_spmi_map(&arb), "mapped");
+	ours = darwin_spmi_map_write(&arb, 9);
+	CHECK(darwin_spmi_write_bytes(ours, 0x40, set_point, 2) == NULL && spmi.writes == 1, "two registers in one transfer (%u)",
 	    spmi.writes);
 	CHECK(spmi_get(&chip, 0x40) == 0x08 && spmi_get(&chip, 0x41) == 0x07 && spmi_get(&chip, 0x42) == (0x42 ^ 0xa5),
 	    "both, and nothing past them: %#x %#x", spmi_get(&chip, 0x40), spmi_get(&chip, 0x41));
-	CHECK(hakios_spmi_write_bytes(ours, 0x60, eight, 8) == NULL && spmi.writes == 2, "eight");
+	CHECK(darwin_spmi_write_bytes(ours, 0x60, eight, 8) == NULL && spmi.writes == 2, "eight");
 	for (unsigned i = 0; i < 8; i++) {
 		CHECK(spmi_get(&chip, (uint8_t)(0x60 + i)) == eight[i], "register %#x: %#x", 0x60 + i, spmi_get(&chip, (uint8_t)(0x60 + i)));
 	}
-	CHECK(SAME(hakios_spmi_write_bytes(ours, 0x40, nine, 0), SPMI_SAYS_NOT_ONE) &&
-	    SAME(hakios_spmi_write_bytes(ours, 0x40, nine, 9), SPMI_SAYS_NOT_ONE), "none, nine: refused");
-	CHECK(SAME(hakios_spmi_write_bytes(hakios_spmi_map_write(&arb, 5), 0x40, set_point, 2), SPMI_SAYS_DENIED), "another system's");
+	CHECK(SAME(darwin_spmi_write_bytes(ours, 0x40, nine, 0), SPMI_SAYS_NOT_ONE) &&
+	    SAME(darwin_spmi_write_bytes(ours, 0x40, nine, 9), SPMI_SAYS_NOT_ONE), "none, nine: refused");
+	CHECK(SAME(darwin_spmi_write_bytes(darwin_spmi_map_write(&arb, 5), 0x40, set_point, 2), SPMI_SAYS_DENIED), "another system's");
 	CHECK(spmi.writes == 2 && spmi.elsewhere == 0, "%u writes, %u elsewhere", spmi.writes, spmi.elsewhere);
 }
 
@@ -418,10 +418,10 @@ no_answer(void)
 	uint64_t start, taken;
 
 	phone("phone-video");
-	CHECK(hakios_spmi_map(&arb), "mapped");
+	CHECK(darwin_spmi_map(&arb), "mapped");
 	spmi.deaf = true;
 	start = mach_absolute_time();
-	problem = hakios_spmi_read(hakios_spmi_observer(&arb, 9), 0x08, &byte, 1);
+	problem = darwin_spmi_read(darwin_spmi_observer(&arb, 9), 0x08, &byte, 1);
 	absolutetime_to_nanoseconds(mach_absolute_time() - start, &taken);
 	CHECK(SAME(problem, SPMI_SAYS_NO_ANSWER) && byte == 0x5a, "said, and the byte left alone: %s", problem ? problem : "no problem");
 	CHECK(taken >= 2000000 && taken < 1000000000, "after the two milliseconds a transfer may take: %llu ns", (unsigned long long)taken);
@@ -431,13 +431,13 @@ no_answer(void)
 static void
 statuses(void)
 {
-	CHECK(hakios_spmi_problem(STATUS_DONE) == NULL, "done, and nothing else: no problem");
-	CHECK(SAME(hakios_spmi_problem(0), SPMI_SAYS_NO_ANSWER), "not done");
-	CHECK(SAME(hakios_spmi_problem(STATUS_FAILURE | STATUS_DENIED | STATUS_DROPPED), SPMI_SAYS_NO_ANSWER), "not done, whatever else");
-	CHECK(SAME(hakios_spmi_problem(STATUS_DONE | STATUS_DENIED), SPMI_SAYS_DENIED), "refused");
-	CHECK(SAME(hakios_spmi_problem(STATUS_DONE | STATUS_FAILURE), SPMI_SAYS_FAILED), "failed");
-	CHECK(SAME(hakios_spmi_problem(STATUS_DONE | STATUS_DROPPED), SPMI_SAYS_DROPPED), "dropped");
-	CHECK(SAME(hakios_spmi_problem(STATUS_DONE | STATUS_DENIED | STATUS_FAILURE), SPMI_SAYS_DENIED), "refused comes before failed");
+	CHECK(darwin_spmi_problem(STATUS_DONE) == NULL, "done, and nothing else: no problem");
+	CHECK(SAME(darwin_spmi_problem(0), SPMI_SAYS_NO_ANSWER), "not done");
+	CHECK(SAME(darwin_spmi_problem(STATUS_FAILURE | STATUS_DENIED | STATUS_DROPPED), SPMI_SAYS_NO_ANSWER), "not done, whatever else");
+	CHECK(SAME(darwin_spmi_problem(STATUS_DONE | STATUS_DENIED), SPMI_SAYS_DENIED), "refused");
+	CHECK(SAME(darwin_spmi_problem(STATUS_DONE | STATUS_FAILURE), SPMI_SAYS_FAILED), "failed");
+	CHECK(SAME(darwin_spmi_problem(STATUS_DONE | STATUS_DROPPED), SPMI_SAYS_DROPPED), "dropped");
+	CHECK(SAME(darwin_spmi_problem(STATUS_DONE | STATUS_DENIED | STATUS_FAILURE), SPMI_SAYS_DENIED), "refused comes before failed");
 }
 
 int

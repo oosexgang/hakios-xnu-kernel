@@ -42,8 +42,8 @@
  * Included right after hid_motion.h, whose feed, kernel numbers and service declarations it uses, and compiled with the
  * input part by workbench/backboard_input_test.c and backboard_input16_test.c.
  */
-#ifndef HAKIOS_HID_GYRO_H
-#define HAKIOS_HID_GYRO_H
+#ifndef DARWIN_HID_GYRO_H
+#define DARWIN_HID_GYRO_H
 
 #define HID_USAGE_GYRO                  0x09
 #define HID_EVENT_GYRO                  20      /* kIOHIDEventTypeGyro */
@@ -120,36 +120,36 @@ gyro_thread(void *client)
 	bool failed = false;
 	int waited = 0;
 
-	pthread_setname_np("hakios gyro");
+	pthread_setname_np("darwin gyro");
 	mach_timebase_info(&base);
 	while (orientation_kernel_number("hw.sensors.hid") != 1) {
 		if (++waited > ORIENTATION_WAIT_S) {
-			say("hakios: gyro: the kernel does not follow the sensor for Darwin (hw.sensors.hid; sensors=2): no gyroscope "
+			say("darwin: gyro: the kernel does not follow the sensor for Darwin (hw.sensors.hid; sensors=2): no gyroscope "
 			    "service\n");
 			return NULL;
 		}
 		sleep(1);
 	}
 	if (orientation_kernel_number("hw.sensors.motion") != 1) {
-		say("hakios: gyro: the samples are not for Darwin's motion stack (hw.sensors.motion; motion_hid=0): no gyroscope "
+		say("darwin: gyro: the samples are not for Darwin's motion stack (hw.sensors.motion; motion_hid=0): no gyroscope "
 		    "service\n");
 		return NULL;
 	}
 	for (waited = 0; orientation_kernel_number("hw.sensors.gyro") != 1; sleep(1)) {
 		if (++waited > ORIENTATION_WAIT_S || !motion_for_darwin()) {
-			say("hakios: gyro: the kernel gives no gyroscope's rates (hw.sensors.gyro; gyro_hid=0, or a gyroscope that does "
+			say("darwin: gyro: the kernel gives no gyroscope's rates (hw.sensors.gyro; gyro_hid=0, or a gyroscope that does "
 			    "not answer): no gyroscope service\n");
 			return NULL;
 		}
 	}
 	gyro_event_create = (gyro_event_fn)dlsym(RTLD_DEFAULT, "IOHIDEventCreateGyroEvent");
 	if (gyro_event_create == NULL) {
-		say("hakios: gyro: this Darwin's IOKit has no IOHIDEventCreateGyroEvent: no gyroscope service\n");
+		say("darwin: gyro: this Darwin's IOKit has no IOHIDEventCreateGyroEvent: no gyroscope service\n");
 		return NULL;
 	}
-	service = make_service_kept((IOHIDEventSystemClientRef)client, "HakiOS gyroscope", HID_PAGE_APPLE_VENDOR, HID_USAGE_GYRO,
+	service = make_service_kept((IOHIDEventSystemClientRef)client, "Darwin gyroscope", HID_PAGE_APPLE_VENDOR, HID_USAGE_GYRO,
 	    false, &kept);
-	say("hakios: gyro: service %p (page %#x, usage %#x), at most every %d ms\n", (void *)service, HID_PAGE_APPLE_VENDOR,
+	say("darwin: gyro: service %p (page %#x, usage %#x), at most every %d ms\n", (void *)service, HID_PAGE_APPLE_VENDOR,
 	    HID_USAGE_GYRO, MOTION_KERNEL_MS);
 	if (service == NULL) {
 		return NULL;
@@ -158,7 +158,7 @@ gyro_thread(void *client)
 		long long asked = kept->report_interval;
 
 		if (asked != said) {
-			say("hakios: gyro: asked for rates every %lld us (%s)\n", asked, motion_interval(asked) == 0 ? "none" :
+			say("darwin: gyro: asked for rates every %lld us (%s)\n", asked, motion_interval(asked) == 0 ? "none" :
 			    motion_interval(asked) < 0 ? "not configured: every sample read" :
 			    motion_interval(asked) <= MOTION_KERNEL_MS * 1000 ? "every sample read: the kernel reads no more often" :
 			    "one at least that long after the last");
@@ -168,17 +168,17 @@ gyro_thread(void *client)
 		    motion_feed_take(&feed, sample.number, sample.time * base.numer / base.denom / 1000, asked)) {
 			if (gyro_send(service, &sample)) {
 				if (sent++ == 0) {
-					say("hakios: gyro: the first rates sent: %d %d %d milli-rad/s\n", sample.mrad[0], sample.mrad[1],
+					say("darwin: gyro: the first rates sent: %d %d %d milli-rad/s\n", sample.mrad[0], sample.mrad[1],
 					    sample.mrad[2]);
 				}
 			} else if (!failed) {
-				say("hakios: gyro: no event could be made for a sample's rates\n");
+				say("darwin: gyro: no event could be made for a sample's rates\n");
 				failed = true;
 			}
 		}
 		usleep(MOTION_LOOK_MS * 1000);
 	}
-	say("hakios: gyro: the kernel no longer gives the gyroscope's rates (%u sent): the service falls silent\n", sent);
+	say("darwin: gyro: the kernel no longer gives the gyroscope's rates (%u sent): the service falls silent\n", sent);
 	return NULL;
 }
 
@@ -196,4 +196,4 @@ gyro_start(IOHIDEventSystemClientRef client)
 	}
 }
 
-#endif /* HAKIOS_HID_GYRO_H */
+#endif /* DARWIN_HID_GYRO_H */

@@ -100,7 +100,7 @@
 #include "kernel.h"
 
 extern void apfs_stats_print(void);     /* bsd/miscfs/apfs/apfs_vfsops.c */
-extern void hakios_sparse_report(void);
+extern void darwin_sparse_report(void);
 
 /* how memory stands, for the progress line (osfmk/vm, bsd/vfs) */
 extern unsigned int vm_page_free_count, vm_page_wire_count, memorystatus_available_pages;
@@ -538,7 +538,7 @@ watch_tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 		printf("apfs-check: STUCK: no progress for %d s after entry %llu, at %s, in %s\n",
 		    WATCH_SECONDS, cs->entries, cs->path + cs->rel, watch_phase);
 		apfs_stats_print();
-		hakios_sparse_report();
+		darwin_sparse_report();
 		printf("apfs-check: going back to the loader with that\n");
 		loader_return();
 		return;
@@ -1228,7 +1228,7 @@ apfs_check_concurrent(void)
  *
  *   apfs_check=7
  *   apfs_dev=md0              the container to write in (default rvblk0)
- *   apfs_write_path=/hakios/x   the file in it, by path from the volume's root
+ *   apfs_write_path=/darwin/x   the file in it, by path from the volume's root
  *   apfs_write_at=N           where in the file (default 0)
  *   apfs_write_len=N          how many bytes (default 4096, at most APFS_WRITE_MAX)
  *   apfs_write_byte=N         what to fill them with (default 0xa5)
@@ -1565,7 +1565,7 @@ out:
  * read back, so what is reported came off the device.
  *
  *   apfs_check=8
- *   apfs_dev=md1              the store volume (default rvblk0); its name must be HakiosStore
+ *   apfs_dev=md1              the store volume (default rvblk0); its name must be DarwinStore
  *   apfs_store_len=N          how many bytes of payload (default 40000)
  *   apfs_store_seed=N         which pattern (default 1); a different seed is a different payload
  *   apfs_store_note=N         the writer's own number, kept in the header (default 0)
@@ -1900,7 +1900,7 @@ apfs_check_census(uint32_t mode, struct census *cs)
 	}
 
 walk:
-	hakios_ufs_report("before the walk");
+	darwin_ufs_report("before the walk");
 	start = mach_absolute_time();
 	cs->t0 = start;
 	watch_start(cs);
@@ -1941,8 +1941,8 @@ walk:
 		    cs->no_hash ? " (apfs_hash=0)" : "");
 	}
 	apfs_stats_print();
-	hakios_sparse_report();
-	hakios_ufs_report("after the walk");
+	darwin_sparse_report();
+	darwin_ufs_report("after the walk");
 	printf("apfs-check: compare with tools/apfs/verify.py sum\n");
 
 give_back:
@@ -1977,7 +1977,7 @@ apfs_check_runner(void *arg, wait_result_t wr)
 }
 
 /*
- * sysctl kern.hakios_switch_root="INCOMING OUTGOING": the volume mounted on INCOMING
+ * sysctl kern.darwin_switch_root="INCOMING OUTGOING": the volume mounted on INCOMING
  * becomes the root, and what was the root until now is mounted on OUTGOING inside it (a
  * path without a leading slash, which must be a directory there -- on the Darwin volume, a
  * synthetic one).  devfs stays on /dev (vfs_switch_root() keeps it there).  This is how
@@ -1985,22 +1985,22 @@ apfs_check_runner(void *arg, wait_result_t wr)
  * small image, whose init mounts the volume, puts in place what the system needs on it
  * and then asks for this (userland/src/init.c, boot-arg root_apfs=).  Process 1 only, once.
  */
-static int hakios_root_switched;
+static int darwin_root_switched;
 
 static int
-hakios_sysctl_switch_root SYSCTL_HANDLER_ARGS
+darwin_sysctl_switch_root SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
 	char buf[512], *outgoing;
 	int error;
 
 	if (req->newptr == USER_ADDR_NULL) {
-		return SYSCTL_OUT(req, hakios_root_switched ? "1" : "0", 2);
+		return SYSCTL_OUT(req, darwin_root_switched ? "1" : "0", 2);
 	}
 	if (proc_getpid(current_proc()) != 1 || suser(kauth_cred_get(), NULL) != 0) {
 		return EPERM;
 	}
-	if (hakios_root_switched) {
+	if (darwin_root_switched) {
 		return EBUSY;
 	}
 	if (req->newlen == 0 || req->newlen >= sizeof(buf)) {
@@ -2017,15 +2017,15 @@ hakios_sysctl_switch_root SYSCTL_HANDLER_ARGS
 	}
 	*outgoing++ = '\0';
 	error = vfs_switch_root(buf, outgoing, 0);
-	printf("hakios: %s is the root now, the one before it on /%s: %d\n", buf, outgoing, error);
+	printf("darwin: %s is the root now, the one before it on /%s: %d\n", buf, outgoing, error);
 	if (error == 0) {
-		hakios_root_switched = 1;
+		darwin_root_switched = 1;
 	}
 	return error;
 }
 
-SYSCTL_PROC(_kern, OID_AUTO, hakios_switch_root, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED,
-    NULL, 0, hakios_sysctl_switch_root, "A",
+SYSCTL_PROC(_kern, OID_AUTO, darwin_switch_root, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED,
+    NULL, 0, darwin_sysctl_switch_root, "A",
     "write \"INCOMING OUTGOING\": the volume on INCOMING becomes the root (process 1, once)");
 
 /*
@@ -2070,7 +2070,7 @@ apfs_volume_mount(void)
 }
 
 void
-hakios_apfs_check_init(void)
+darwin_apfs_check_init(void)
 {
 	uint32_t mode = 0;
 	thread_t th;

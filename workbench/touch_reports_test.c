@@ -15,7 +15,7 @@ static struct { uint32_t type, finger, x, y; } posted[64];
 static unsigned posts;
 
 void
-hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
+darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 {
 	if (posts < 64) {
 		posted[posts].type = type;
@@ -26,17 +26,17 @@ hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 	posts++;
 }
 
-uint32_t hakios_test_rd(vm_offset_t address __unused) { return 0; }
-void hakios_test_wr(vm_offset_t address __unused, uint32_t value __unused) { }
+uint32_t darwin_test_rd(vm_offset_t address __unused) { return 0; }
+void darwin_test_wr(vm_offset_t address __unused, uint32_t value __unused) { }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { return phys; }
-void hakios_tl(const char *format __unused, ...) { }
-void hakios_rpmh_lock(void) { }
-void hakios_rpmh_unlock(void) { }
+void darwin_tl(const char *format __unused, ...) { }
+void darwin_rpmh_lock(void) { }
+void darwin_rpmh_unlock(void) { }
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/goodix.c"
 #undef printf
@@ -76,23 +76,23 @@ goodix_fingers(void)
 	max_y = 2000;
 	goodix_touch(t, 2, 0, 500, 1000);
 	goodix_report(t, 1);
-	CHECK(posts == 1 && was(0, HAKIOS_TOUCH_DOWN, 2, 32767, 32767), "down at the middle: %u %u", posted[0].x, posted[0].y);
+	CHECK(posts == 1 && was(0, DARWIN_TOUCH_DOWN, 2, 32767, 32767), "down at the middle: %u %u", posted[0].x, posted[0].y);
 	goodix_touch(t, 2, 0, 1000, 0);
 	goodix_report(t, 1);
-	CHECK(posts == 2 && was(1, HAKIOS_TOUCH_MOVE, 2, 65535, 0), "moved to the edge: %u %u", posted[1].x, posted[1].y);
+	CHECK(posts == 2 && was(1, DARWIN_TOUCH_MOVE, 2, 65535, 0), "moved to the edge: %u %u", posted[1].x, posted[1].y);
 	goodix_report(t, 1);
 	CHECK(posts == 2, "held still: nothing more");
 	goodix_touch(t, 2, 0, 1000, 1000);
 	goodix_report(t, 1);
-	CHECK(posts == 3 && was(2, HAKIOS_TOUCH_MOVE, 2, 65535, 32767), "moved down only: a move too");
+	CHECK(posts == 3 && was(2, DARWIN_TOUCH_MOVE, 2, 65535, 32767), "moved down only: a move too");
 	goodix_touch(t, 2, 0, 1000, 0);
 	goodix_report(t, 1);
 	posts = 2;                              /* (and back: the move forgotten, for the numbers below) */
 	goodix_touch(t + 8, 9, 0, 250, 500);
 	goodix_report(t, 2);
-	CHECK(posts == 3 && was(2, HAKIOS_TOUCH_DOWN, 9, 16383, 16383), "another finger, the last number there is");
+	CHECK(posts == 3 && was(2, DARWIN_TOUCH_DOWN, 9, 16383, 16383), "another finger, the last number there is");
 	goodix_report(t, 0);
-	CHECK(posts == 5 && was(3, HAKIOS_TOUCH_UP, 2, 65535, 0) && was(4, HAKIOS_TOUCH_UP, 9, 16383, 16383),
+	CHECK(posts == 5 && was(3, DARWIN_TOUCH_UP, 2, 65535, 0) && was(4, DARWIN_TOUCH_UP, 9, 16383, 16383),
 	    "both lifted where they were");
 	goodix_report(t, 0);
 	CHECK(posts == 5, "and lifted once");
@@ -116,11 +116,11 @@ goodix_left_out_and_mirrored(void)
 	flip = 3;
 	goodix_touch(t, 0, 0, 0, 1000);
 	goodix_report(t, 1);
-	CHECK(posts == 3 && was(2, HAKIOS_TOUCH_DOWN, 0, 65535, 0), "mirrored both ways: %u %u", posted[2].x, posted[2].y);
+	CHECK(posts == 3 && was(2, DARWIN_TOUCH_DOWN, 0, 65535, 0), "mirrored both ways: %u %u", posted[2].x, posted[2].y);
 	flip = 1;
 	goodix_touch(t, 5, 0, 0, 1000);
 	goodix_report(t, 1);
-	CHECK(posts == 5 && was(3, HAKIOS_TOUCH_DOWN, 5, 65535, 65535) && was(4, HAKIOS_TOUCH_UP, 0, 65535, 0),
+	CHECK(posts == 5 && was(3, DARWIN_TOUCH_DOWN, 5, 65535, 65535) && was(4, DARWIN_TOUCH_UP, 0, 65535, 0),
 	    "left-right only (and the finger before lifted): %u %u", posted[3].x, posted[3].y);
 }
 
@@ -173,22 +173,22 @@ focaltech_fingers(void)
 	focaltech_touch(report, 0, FOCALTECH_EVENT_DOWN, 3, 5000, 10000);
 	focaltech_touch(report, 1, FOCALTECH_EVENT_DOWN, 7, 10000, 0);
 	focaltech_report(report);
-	CHECK(posts == 2 && was(0, HAKIOS_TOUCH_DOWN, 3, 32767, 32767) && was(1, HAKIOS_TOUCH_DOWN, 7, 65535, 0),
+	CHECK(posts == 2 && was(0, DARWIN_TOUCH_DOWN, 3, 32767, 32767) && was(1, DARWIN_TOUCH_DOWN, 7, 65535, 0),
 	    "two down: %u %u, %u %u", posted[0].x, posted[0].y, posted[1].x, posted[1].y);
 	focaltech_touch(report, 0, FOCALTECH_EVENT_CONTACT, 3, 0, 20000);
 	focaltech_touch(report, 1, FOCALTECH_EVENT_UP, 7, 10000, 0);
 	focaltech_report(report);
-	CHECK(posts == 4 && was(2, HAKIOS_TOUCH_MOVE, 3, 0, 65535) && was(3, HAKIOS_TOUCH_UP, 7, 65535, 0),
+	CHECK(posts == 4 && was(2, DARWIN_TOUCH_MOVE, 3, 0, 65535) && was(3, DARWIN_TOUCH_UP, 7, 65535, 0),
 	    "one moved, one lifted by its event");
 	memset(report, 0xff, sizeof(report));
 	focaltech_report(report);
-	CHECK(posts == 5 && was(4, HAKIOS_TOUCH_UP, 3, 0, 65535), "the other lifted by leaving the report");
+	CHECK(posts == 5 && was(4, DARWIN_TOUCH_UP, 3, 0, 65535), "the other lifted by leaving the report");
 	focaltech_report(report);
 	CHECK(posts == 5, "once");
 	flip = 1;
 	focaltech_touch(report, 0, FOCALTECH_EVENT_DOWN, 9, 0, 0);
 	focaltech_report(report);
-	CHECK(posts == 6 && was(5, HAKIOS_TOUCH_DOWN, 9, 65535, 0), "mirrored left-right: %u %u", posted[5].x, posted[5].y);
+	CHECK(posts == 6 && was(5, DARWIN_TOUCH_DOWN, 9, 65535, 0), "mirrored left-right: %u %u", posted[5].x, posted[5].y);
 	memset(report, 0xff, sizeof(report));
 	focaltech_report(report);                       /* (9 lifted) */
 	focaltech_touch(report, 0, FOCALTECH_EVENT_DOWN, 10, 0, 0);
@@ -216,13 +216,13 @@ focaltech_past_the_side(void)
 	memset(report, 0xff, sizeof(report));
 	focaltech_touch(report, 0, FOCALTECH_EVENT_DOWN, 1, 12000, 25000);
 	focaltech_report(report);
-	CHECK(posts == 1 && was(0, HAKIOS_TOUCH_DOWN, 1, 65535, 65535), "at the far edges: %u %u", posted[0].x, posted[0].y);
+	CHECK(posts == 1 && was(0, DARWIN_TOUCH_DOWN, 1, 65535, 65535), "at the far edges: %u %u", posted[0].x, posted[0].y);
 	memset(report, 0xff, sizeof(report));
 	focaltech_report(report);
 	flip = 3;
 	focaltech_touch(report, 0, FOCALTECH_EVENT_DOWN, 1, 12000, 25000);
 	focaltech_report(report);
-	CHECK(posts == 3 && was(2, HAKIOS_TOUCH_DOWN, 1, 0, 0), "mirrored: at the near edges, %u %u", posted[2].x, posted[2].y);
+	CHECK(posts == 3 && was(2, DARWIN_TOUCH_DOWN, 1, 0, 0), "mirrored: at the near edges, %u %u", posted[2].x, posted[2].y);
 }
 
 /* CRC-16 reflected 0x8408 from 0xffff, nothing xored after (CRC-16/MCRF4XX): 0x6f91 for "123456789" */

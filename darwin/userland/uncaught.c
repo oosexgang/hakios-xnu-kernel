@@ -1,6 +1,6 @@
 /*
  * An exception nothing catches, named on the console before the application aborts (linked into
- * libhakios-statusbar.dylib, which etc/inject.conf gives every application): an application's log does not reach
+ * libdarwin-statusbar.dylib, which etc/inject.conf gives every application): an application's log does not reach
  * ours, and the kernel's backtrace of the abort shows only where the exception was rethrown. Camera and Photos
  * aborted so after photographs were taken (logs/093853-run.log, logs/095629-run.log in hakios-sm7325), both
  * where NSXPC rethrows (-[_NSXPCConnectionRequestedReplies endTransactionForSequence:completionHandler:]) from a
@@ -54,7 +54,7 @@ uncaught(id exception)
 	char line[300];
 	size_t used = 0;
 
-	say("hakios: %s: uncaught %s: %.300s\n", getprogname(), name != NULL ? name : "?", reason != NULL ? reason : "(no reason)");
+	say("darwin: %s: uncaught %s: %.300s\n", getprogname(), name != NULL ? name : "?", reason != NULL ? reason : "(no reason)");
 	for (long i = 0; i < count && i < 20; i++) {
 		id number = ((id (*)(id, SEL, long))objc_msgSend)(addresses, sel_registerName("objectAtIndex:"), i);
 		unsigned long a = ((unsigned long (*)(id, SEL))objc_msgSend)(number, sel_registerName("unsignedLongValue"));
@@ -65,7 +65,7 @@ uncaught(id exception)
 		}
 		used += (size_t)w;
 	}
-	say("hakios: %s: thrown from%s\n", getprogname(), used != 0 ? line : " (no addresses)");
+	say("darwin: %s: thrown from%s\n", getprogname(), used != 0 ? line : " (no addresses)");
 	if (previous_handler != NULL) {
 		previous_handler(exception);
 	}
@@ -90,7 +90,7 @@ file_url_with_path(id self, SEL selector, id path, BOOL is_directory)
 	if (path == nil) {
 		if (!told) {
 			told = 1;
-			say("hakios: %s: a file URL from a nil path given nil, not an exception (App Intents)\n", getprogname());
+			say("darwin: %s: a file URL from a nil path given nil, not an exception (App Intents)\n", getprogname());
 		}
 		((void (*)(id, SEL))objc_msgSend)(self, sel_registerName("release"));
 		return nil;

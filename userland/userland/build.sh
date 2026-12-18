@@ -5,7 +5,7 @@
 #   root.apfs        the small image: our init and test programs, etc/rc, and the launchd jobs
 #                    (LaunchDaemons/), an APFS container (../../tools/apfs/mkapfs.py). It travels in
 #                    the payload next to the kernel (the second RAM disk, /dev/md1) and is mounted
-#                    on /hakios. Rebuilt every time.
+#                    on /darwin. Rebuilt every time.
 #                      RC=<file>    etc/rc: rc.launchd (default) hands process 1 to the Darwin launchd
 #                                   after init's checks; rc.darwin runs a few Darwin programs and halts
 #                      JOBS="..."   labels of the stock Darwin launchd jobs to load (default: DARWIN_JOBS)
@@ -19,15 +19,15 @@
 #                                   init hands the list to the kernel (etc/inject.conf -> sysctl kern.exec_inject)
 #                      STOREFRONT=1 ... and ../../components/apple-id/first-generation/inject_store.c inside appstored: the storefront answered,
 #                                   and a bag request watched for (an experiment; see that file)
-#                      EXTRA="..."  more programs for /hakios/bin (files on this machine): one-off
+#                      EXTRA="..."  more programs for /darwin/bin (files on this machine): one-off
 #                                   diagnostics, which a file given as RC_JOBS can then run
-#                      EXTRA_SHARE="..." directories on this machine to copy whole into /hakios/share,
+#                      EXTRA_SHARE="..." directories on this machine to copy whole into /darwin/share,
 #                                   each under its own name: the data a one-off diagnostic reads, when it
 #                                   needs more than a program (../../components/metal/tools/air/intrincheck.py --emit writes such
 #                                   a directory). This goes into the boot volume, which every recipe
 #                                   carries and which the flash recipe puts in RAM, so its size is paid
 #                                   for at every boot -- a few megabytes, not more
-#                      RC_JOBS=<file> what the job com.hakios.demo runs: rc.jobs (default), or
+#                      RC_JOBS=<file> what the job com.darwin.demo runs: rc.jobs (default), or
 #                                   rc.jobs.unlock, which also swipes the lock screen away (for the phone,
 #                                   where nothing else can touch the screen yet).
 #                                   A job list cannot assume a shell. Darwin 16.5's own root has none at all
@@ -42,7 +42,7 @@
 #                                   air_run grew --buffer.
 #                      GL=1         with an OpenGL ES implementation for the window server: Mesa
 #                                   (../../components/metal/tools/mk-mesa.sh fetches and builds it) behind src/eagl.c, as
-#                                   lib/libOSMesa.8.dylib (15 MB) and lib/libhakios-gl.dylib. Where the
+#                                   lib/libOSMesa.8.dylib (15 MB) and lib/libdarwin-gl.dylib. Where the
 #                                   kernel has started the phone's GPU, CoreAnimation then draws with its
 #                                   OpenGL ES renderer, by that GPU (boot-arg gpu=1); anywhere else -- QEMU,
 #                                   no boot-arg, no firmware in ../fw-gpu -- the library is not even loaded
@@ -136,33 +136,33 @@ DARWIN_JOBS=${JOBS-"
 # WIFID=0 leaves it out.
 [ "${WIFID-1}" != 0 ] && DARWIN_JOBS="$DARWIN_JOBS com.apple.wifid"
 # The programs (file names) started with a library of ours inside them: "LIBRARY NAME..." per line
-# (src/inject.c is libhakios.dylib, src/inject_sb.c is libhakios-sb.dylib, src/inject_media.c is
-# libhakios-media.dylib).
+# (src/inject.c is libdarwin.dylib, src/inject_sb.c is libdarwin-sb.dylib, src/inject_media.c is
+# libdarwin-media.dylib).
 # What Sileo runs from /bin (see the package manager's prefix below): the system image's /bin, or the
 # boot volume's bin, bound over the Darwin volume's /bin when that is the root (init/init.c, flash_root).
 SILEO_BIN="chmod cp mkdir mv rm"
-# (libhakios-tweaks is the tweak loader of the package manager's prefix, ../../components/tweaks/inject_tweaks.c: in
+# (libdarwin-tweaks is the tweak loader of the package manager's prefix, ../../components/tweaks/inject_tweaks.c: in
 # SpringBoard the library above opens it, here it is named for the programs that have no library of
 # ours -- Settings, where a tweak's own pane belongs. Add a program's name to have tweaks in it.)
 # Darwin 26: only src/inject26.c, in backboardd (the touch screen and the buttons); the Darwin 16.5 libraries
 # patch 16.5's addresses
 case "$(basename "$DARWIN_FW")" in darwin26*) DARWIN26=1 ;; *) DARWIN26=0 ;; esac
 if [ "$DARWIN26" = 1 ]; then
-	INJECT=${INJECT-"/hakios/lib/libhakios26.dylib backboardd SpringBoard PosterBoard"}
+	INJECT=${INJECT-"/darwin/lib/libdarwin26.dylib backboardd SpringBoard PosterBoard"}
 fi
-INJECT=${INJECT-"/hakios/lib/libhakios.dylib backboardd containermanagerd containermanagerd_system
-/hakios/lib/libhakios-sb.dylib SpringBoard
-/hakios/lib/libhakios-media.dylib mediaserverd
-/hakios/lib/libhakios-app.dylib Sileo
-/hakios/lib/libhakios-tweaks.dylib Preferences"}
+INJECT=${INJECT-"/darwin/lib/libdarwin.dylib backboardd containermanagerd containermanagerd_system
+/darwin/lib/libdarwin-sb.dylib SpringBoard
+/darwin/lib/libdarwin-media.dylib mediaserverd
+/darwin/lib/libdarwin-app.dylib Sileo
+/darwin/lib/libdarwin-tweaks.dylib Preferences"}
 # STOREFRONT=1: and a library of ours inside appstored as well (../../components/apple-id/first-generation/inject_store.c). It is not in the
 # list above because it changes what the daemon believes: AMS's account is made to answer with the
 # storefront Apple's bag server returned for this device, which is how the App Store is asked whether
 # a storefront is the only thing it is missing. It also writes down whether a bag request is ever
 # built at all. For an experiment, not for an image anybody else boots.
 [ -n "$STOREFRONT" ] && INJECT="$INJECT
-/hakios/lib/libhakios-store.dylib appstored AppStore
-/hakios/lib/libhakios-fairplay.dylib fairplayd.H2"
+/darwin/lib/libdarwin-store.dylib appstored AppStore
+/darwin/lib/libdarwin-fairplay.dylib fairplayd.H2"
 mkdir -p obj
 
 if [ -z "$PREBUILT" ] && ! command -v ld64 >/dev/null; then PREBUILT=1; fi
@@ -198,8 +198,8 @@ cp obj/child root/bin/child
 # ends: the program and its job together, away from the Darwin job list below, which several working
 # copies are editing at once.
 [ -f obj/var_store ] && cp obj/var_store root/bin/
-cp launchd/varstore.plist root/LaunchDaemons/com.hakios.varstore.plist
-echo "HakiOS: image built $(date '+%Y-%m-%d %H:%M')" > root/etc/motd
+cp launchd/varstore.plist root/LaunchDaemons/com.darwin.varstore.plist
+echo "Darwin: image built $(date '+%Y-%m-%d %H:%M')" > root/etc/motd
 # 300000 bytes, byte i = (i*31 + (i>>8)) & 0xff; init verifies it through read() and mmap()
 python3 -c "import sys; sys.stdout.buffer.write(bytes((i*31 + (i>>8)) & 0xff for i in range(300000)))" > root/share/pattern.bin
 # EXTRA_SHARE: whole directories of data for a one-off diagnostic, each under its own name. Here and
@@ -261,9 +261,9 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 		# (with src/drawable.m beside it: the IOSurface a CAMetalLayer hands a
 		# device, as a texture. A file of its own because it answers CoreAnimation and
 		# not Metal, and the two meet in one method -- docs/metal.md 10.46.)
-		$DYN -dynamiclib -install_name /hakios/lib/libhakios-metal.dylib \
+		$DYN -dynamiclib -install_name /darwin/lib/libdarwin-metal.dylib \
 			-framework Foundation -framework IOKit -framework Metal -framework IOSurface -lobjc \
-			-o obj/libhakios-metal.dylib ../../components/metal/src/metal_driver.m src/drawable.m
+			-o obj/libdarwin-metal.dylib ../../components/metal/src/metal_driver.m src/drawable.m
 		# and the program that walks Metal's own steps 4 and 5 against it
 		$DYN -framework Foundation -framework IOKit -framework Metal -framework IOSurface -lobjc \
 			-o obj/metal_drv_test ../../components/metal/src/metal_drv_test.m
@@ -276,14 +276,14 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 		# the way ../../components/metal/src/metal_drv_test.m does. The bundle is assembled further down, where
 		# a PREBUILT tree can assemble it too.
 		# (signed, if ldid is there, for the entitlements an application has and a
-		# /hakios/bin program does not: see src/triangle_app.entitlements, which says
+		# /darwin/bin program does not: see src/triangle_app.entitlements, which says
 		# why none of them is needed to RUN. Signed here rather than in the bundle, so
-		# that the copy in /hakios/bin carries the same signature.)
+		# that the copy in /darwin/bin carries the same signature.)
 		$DYN -framework Foundation -framework UIKit -framework QuartzCore \
 			-framework Metal -framework IOSurface -framework IOKit -lobjc \
-			-o obj/HakiosTriangle src/triangle_app.m &&
-			{ ${LDID:-ldid} -Ssrc/triangle_app.entitlements obj/HakiosTriangle 2>/dev/null ||
-			  echo "build.sh: no ldid: HakiosTriangle is unsigned, which still runs (AMFI here accepts everything) but holds no entitlements"; }
+			-o obj/DarwinTriangle src/triangle_app.m &&
+			{ ${LDID:-ldid} -Ssrc/triangle_app.entitlements obj/DarwinTriangle 2>/dev/null ||
+			  echo "build.sh: no ldid: DarwinTriangle is unsigned, which still runs (AMFI here accepts everything) but holds no entitlements"; }
 		# what the device ANSWERS when an application asks what it supports
 		# (../../components/metal/src/metal_caps.m). It takes the device from MTLCreateSystemDefaultDevice() so
 		# that the ivars behind Apple's inherited answers are filled by the registration
@@ -323,46 +323,46 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 			{ ${LDID:-ldid} -Ssrc/wifipw_test.entitlements obj/wifipw_test 2>/dev/null ||
 			  echo "build.sh: no ldid: wifipw_test is unsigned, and the keychain will refuse it (-34018)"; }
 		# our library for inside stock Darwin programs (the jobs in INJECT are started with it)
-		$DYN -dynamiclib -install_name /hakios/lib/libhakios.dylib -framework CoreFoundation -framework IOKit -lobjc \
-			-o obj/libhakios.dylib src/inject.c
-		$DYN -dynamiclib -install_name /hakios/lib/libhakios-sb.dylib -framework CoreFoundation -framework IOKit -lobjc \
-			-o obj/libhakios-sb.dylib src/inject_sb.c
-		$DYN -dynamiclib -install_name /hakios/lib/libhakios26.dylib -framework CoreFoundation -framework IOKit -framework IOSurface -lobjc \
+		$DYN -dynamiclib -install_name /darwin/lib/libdarwin.dylib -framework CoreFoundation -framework IOKit -lobjc \
+			-o obj/libdarwin.dylib src/inject.c
+		$DYN -dynamiclib -install_name /darwin/lib/libdarwin-sb.dylib -framework CoreFoundation -framework IOKit -lobjc \
+			-o obj/libdarwin-sb.dylib src/inject_sb.c
+		$DYN -dynamiclib -install_name /darwin/lib/libdarwin26.dylib -framework CoreFoundation -framework IOKit -framework IOSurface -lobjc \
 			-Wl,-U,_IOMobileFramebufferSwapBegin -Wl,-U,_IOMobileFramebufferSwapEnd -Wl,-U,_IOMobileFramebufferSwapSetLayer \
 			-Wl,-U,_IOMobileFramebufferSwapSetEventWait -Wl,-U,_IOMobileFramebufferSwapSetEventSignal \
-			-o obj/libhakios26.dylib src/inject26.c &&   # (the framework's five calls: dyld finds them in backboardd, which has it)
-			/usr/bin/codesign -f -s - obj/libhakios26.dylib   # Darwin 26's dyld: "missing code signature" otherwise
+			-o obj/libdarwin26.dylib src/inject26.c &&   # (the framework's five calls: dyld finds them in backboardd, which has it)
+			/usr/bin/codesign -f -s - obj/libdarwin26.dylib   # Darwin 26's dyld: "missing code signature" otherwise
 		# ... the tweak loader of the package manager's prefix (../../components/tweaks/inject_tweaks.c): it goes into a
 		# program either as the one library the kernel inserts or opened by a library of ours
-		$DYN -dynamiclib -install_name /hakios/lib/libhakios-tweaks.dylib -framework CoreFoundation -lobjc \
-			-o obj/libhakios-tweaks.dylib ../../components/tweaks/inject_tweaks.c
+		$DYN -dynamiclib -install_name /darwin/lib/libdarwin-tweaks.dylib -framework CoreFoundation -lobjc \
+			-o obj/libdarwin-tweaks.dylib ../../components/tweaks/inject_tweaks.c
 		# ... and inside an application, to say what killed it (src/inject_app.c)
-		$DYN -dynamiclib -install_name /hakios/lib/libhakios-app.dylib -lobjc \
-			-o obj/libhakios-app.dylib src/inject_app.c
-		$DYN -O2 -dynamiclib -install_name /hakios/lib/libhakios-media.dylib -framework CoreFoundation -framework CoreMedia \
+		$DYN -dynamiclib -install_name /darwin/lib/libdarwin-app.dylib -lobjc \
+			-o obj/libdarwin-app.dylib src/inject_app.c
+		$DYN -O2 -dynamiclib -install_name /darwin/lib/libdarwin-media.dylib -framework CoreFoundation -framework CoreMedia \
 			-framework CoreVideo -framework IOSurface -lobjc \
-			-o obj/libhakios-media.dylib src/inject_media.c ../../components/camera/src/camera_device.c ../../components/camera/src/camera_isp.c
+			-o obj/libdarwin-media.dylib src/inject_media.c ../../components/camera/src/camera_device.c ../../components/camera/src/camera_isp.c
 		# ... and inside appstored (STOREFRONT=1), which answers with a storefront and watches for a bag
 		# request being built (../../components/apple-id/first-generation/inject_store.c)
 		# (-lc++abi for __cxa_throw: every C++ exception thrown in the process is watched, which is how
 		#  the jetpack parser's rejections are seen -- a throw somebody catches logs nothing of itself)
-		$DYN -O2 -dynamiclib -install_name /hakios/lib/libhakios-store.dylib -framework CoreFoundation -lobjc \
-			-lc++abi -o obj/libhakios-store.dylib ../../components/apple-id/first-generation/inject_store.c
+		$DYN -O2 -dynamiclib -install_name /darwin/lib/libdarwin-store.dylib -framework CoreFoundation -lobjc \
+			-lc++abi -o obj/libdarwin-store.dylib ../../components/apple-id/first-generation/inject_store.c
 		# ... and inside fairplayd.H2, which starts and leaves at once: what it looks for, and where it
 		# gives up (../../components/apple-id/first-generation/inject_fairplay.c; watches only, replaces nothing)
-		$DYN -O2 -dynamiclib -install_name /hakios/lib/libhakios-fairplay.dylib -framework CoreFoundation \
+		$DYN -O2 -dynamiclib -install_name /darwin/lib/libdarwin-fairplay.dylib -framework CoreFoundation \
 			-framework IOKit -framework Security -lMobileGestalt \
-			-o obj/libhakios-fairplay.dylib ../../components/apple-id/first-generation/inject_fairplay.c
+			-o obj/libdarwin-fairplay.dylib ../../components/apple-id/first-generation/inject_fairplay.c
 		# the output device of the audio server: a plug-in for CoreAudio's HAL
-		$DYN -bundle -framework CoreFoundation -o obj/HakiosAudio ../../components/audio/audio_plugin.c
+		$DYN -bundle -framework CoreFoundation -o obj/DarwinAudio ../../components/audio/audio_plugin.c
 		# The same driver again as a loadable bundle, which is the form Metal's own
 		# discovery wants: step 3 builds the path /System/Library/Extensions/<name>.bundle
 		# and opens it with NSBundle, and -[NSBundle classNamed:] then tests that the class
 		# came out of that bundle (0x1811e0dac). The dylib above cannot serve as the
 		# executable: dyld uniques images by install_name, so a process that already has
-		# /hakios/lib/libhakios-metal.dylib would bind the bundle to it and fail that test.
+		# /darwin/lib/libdarwin-metal.dylib would bind the bundle to it and fail that test.
 		$DYN -bundle -framework Foundation -framework IOKit -framework Metal -framework IOSurface -lobjc \
-			-o obj/HakiosMetal ../../components/metal/src/metal_driver.m src/drawable.m
+			-o obj/DarwinMetal ../../components/metal/src/metal_driver.m src/drawable.m
 		if [ -n "$GL" ]; then
 			# the OpenGL ES library, and the table of functions that hands CoreAnimation's calls to it
 			# (Mesa says beside the library what it was built from: one from other patches is built again)
@@ -371,18 +371,18 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 				../../components/metal/tools/mk-mesa.sh
 			# ... and the compiler library separately, because the hash above covers the PATCHES
 			# and the library is built from ../../components/metal/tools/mesa/air/, which they do not mention. Two boots
-			# of 22 October carried a libhakios-air.dylib three hours older than the driver beside
+			# of 22 October carried a libdarwin-air.dylib three hours older than the driver beside
 			# it while rwa_render_shape had grown IN THE MIDDLE -- the image was the mismatch the
 			# contract warns about, and nothing in it said so. Silence is what made it expensive:
 			# the library is stripped, so the driver found the symbols it wanted and read a stride
 			# where a pixel format was.
 			[ "$(cat $M/built-from-air 2>/dev/null)" = "$(cat ../../components/metal/tools/mesa/air/* | sha256sum)" ] || {
-				echo "build.sh: ../../components/metal/tools/mesa/air/ has changed since libhakios-air.dylib was built"
+				echo "build.sh: ../../components/metal/tools/mesa/air/ has changed since libdarwin-air.dylib was built"
 				AIR=1 ../../components/metal/tools/mk-mesa.sh
 			}
 			./mkeagl.py src/eagl_slots.txt $M/gl.xml $M/exported-gl.txt src/eagl.c > obj/eagl_gen.h
-			$DYN -dynamiclib -install_name /hakios/lib/libhakios-gl.dylib -Iobj -framework CoreFoundation \
-				-framework IOKit -framework IOSurface -lobjc $M/libOSMesa.8.dylib -o obj/libhakios-gl.dylib \
+			$DYN -dynamiclib -install_name /darwin/lib/libdarwin-gl.dylib -Iobj -framework CoreFoundation \
+				-framework IOKit -framework IOSurface -lobjc $M/libOSMesa.8.dylib -o obj/libdarwin-gl.dylib \
 				src/eagl.c src/gl_osmesa.c
 			$DYN -framework CoreFoundation -framework IOKit $M/libOSMesa.8.dylib -o obj/gl_test src/gl_test.c
 			# ... and what this GPU makes of an unsigned integer turned into a float (src/u2f_test.c)
@@ -398,7 +398,7 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 			# Adreno out (../../components/metal/tools/mesa/air/air_metal.h). It is copied whether or not
 			# GL is wanted, because ../../components/metal/src/metal_driver.m dlopens it by that path --
 			# and its absence is a sentence the driver prints, not a crash.
-			[ -f $M/libhakios-air.dylib ] && cp $M/libhakios-air.dylib obj/
+			[ -f $M/libdarwin-air.dylib ] && cp $M/libdarwin-air.dylib obj/
 		fi
 	fi
 	# (drawable_test is built in the same block as surf_test, so it is copied with it)
@@ -432,13 +432,13 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 	[ -f obj/camera_test ] && cp obj/camera_test root/bin/
 	[ -f obj/camera_avtest ] && cp obj/camera_avtest root/bin/
 	[ -f obj/record_test ] && cp obj/record_test root/bin/
-	# The same binary as the application below, under /hakios/bin, for its --layer mode:
+	# The same binary as the application below, under /darwin/bin, for its --layer mode:
 	# a CAMetalLayer with no window and no UIKit, driven once. That mode cannot say whether
 	# a frame reaches the panel, and it answers the two questions that come before it -- does
 	# the driver work outside Apple's daemons, and does nextDrawable give a texture -- in a
 	# process whose output is certainly in the log, because the job list runs it. An
 	# application launched by SpringBoard is a process this file cannot promise that about.
-	[ -f obj/HakiosTriangle ] && cp obj/HakiosTriangle root/bin/triangle_app
+	[ -f obj/DarwinTriangle ] && cp obj/DarwinTriangle root/bin/triangle_app
 	for f in $EXTRA; do cp "$f" root/bin/; done
 	#
 	# ... and the application bundle itself, staged in obj/ and copied into
@@ -448,19 +448,19 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 	# links is refused by LaunchServices ("Unable to register"), and the registrar that
 	# walks /Applications at boot passes over mount points. So the icons are generated here
 	# rather than linked from anywhere, and the plist and the executable are copied.
-	if [ -f obj/HakiosTriangle ]; then
-		rm -rf obj/HakiosTriangle.app
-		mkdir -p obj/HakiosTriangle.app
-		cp obj/HakiosTriangle obj/HakiosTriangle.app/
-		cp src/triangle_app.plist obj/HakiosTriangle.app/Info.plist
-		printf 'APPL????' > obj/HakiosTriangle.app/PkgInfo
+	if [ -f obj/DarwinTriangle ]; then
+		rm -rf obj/DarwinTriangle.app
+		mkdir -p obj/DarwinTriangle.app
+		cp obj/DarwinTriangle obj/DarwinTriangle.app/
+		cp src/triangle_app.plist obj/DarwinTriangle.app/Info.plist
+		printf 'APPL????' > obj/DarwinTriangle.app/PkgInfo
 		# The icon is the picture the application draws: an orange triangle over the
 		# lower left half of a blue square, by the same rule the shader covers a pixel
 		# by ((x+0.5)/w < (y+0.5)/h). So the home screen states the prediction, and an
 		# icon that comes out with its halves the other way round says the arithmetic in
 		# this one line disagrees with the arithmetic in src/triangle_app.m. No alpha
 		# channel: Darwin masks an icon itself and an icon with alpha comes out wrong.
-		python3 - obj/HakiosTriangle.app <<-'PY'
+		python3 - obj/DarwinTriangle.app <<-'PY'
 		import struct, sys, zlib
 		out = sys.argv[1]
 		for size, scale in ((120, 2), (180, 3)):
@@ -482,70 +482,70 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 		# holds no trust cache (libkern/amfi/miniamfi.c), and the kernel is built without
 		# config_enforce_signed_code. What a signature would still buy is entitlements,
 		# and this application asks the system for nothing that needs one.
-		echo "  HakiosTriangle.app: $(du -sk obj/HakiosTriangle.app | cut -f1) KB for /Applications"
+		echo "  DarwinTriangle.app: $(du -sk obj/DarwinTriangle.app | cut -f1) KB for /Applications"
 	fi
 	# /dev and /private/var exist so that this image can also be the root on its own:
 	# devfs is mounted on /dev, and init puts a ramfs on /private/var
 	mkdir -p root/dev root/private/var
 	mkdir -p root/lib
-	cp obj/libhakios.dylib obj/libhakios-sb.dylib obj/libhakios26.dylib root/lib/
-	[ -f obj/libhakios-media.dylib ] && cp obj/libhakios-media.dylib root/lib/     # (as with cpu_test)
-	[ -f obj/libhakios-store.dylib ] && cp obj/libhakios-store.dylib root/lib/
-	[ -f obj/libhakios-fairplay.dylib ] && cp obj/libhakios-fairplay.dylib root/lib/
-	[ -f obj/libhakios-app.dylib ] && cp obj/libhakios-app.dylib root/lib/
-	[ -f obj/libhakios-tweaks.dylib ] && cp obj/libhakios-tweaks.dylib root/lib/
-	[ -f obj/libhakios-metal.dylib ] && cp obj/libhakios-metal.dylib root/lib/
-	[ -f obj/libhakios-air.dylib ] && cp obj/libhakios-air.dylib root/lib/
+	cp obj/libdarwin.dylib obj/libdarwin-sb.dylib obj/libdarwin26.dylib root/lib/
+	[ -f obj/libdarwin-media.dylib ] && cp obj/libdarwin-media.dylib root/lib/     # (as with cpu_test)
+	[ -f obj/libdarwin-store.dylib ] && cp obj/libdarwin-store.dylib root/lib/
+	[ -f obj/libdarwin-fairplay.dylib ] && cp obj/libdarwin-fairplay.dylib root/lib/
+	[ -f obj/libdarwin-app.dylib ] && cp obj/libdarwin-app.dylib root/lib/
+	[ -f obj/libdarwin-tweaks.dylib ] && cp obj/libdarwin-tweaks.dylib root/lib/
+	[ -f obj/libdarwin-metal.dylib ] && cp obj/libdarwin-metal.dylib root/lib/
+	[ -f obj/libdarwin-air.dylib ] && cp obj/libdarwin-air.dylib root/lib/
 	# Darwin 26: the Metal driver's compiler and its test program from Mesa 26
 	# (../../components/metal/tools/mk-mesa26.sh), which replace the Mesa 25 ones above when they have been built
 	M26=../xnu-deps/build/mesa26/out
-	if [ -f $M26/libhakios-air.dylib ]; then
+	if [ -f $M26/libdarwin-air.dylib ]; then
 		[ "$(cat $M26/built-from-air 2>/dev/null)" = "$(cat ../../components/metal/tools/mesa/air/* | shasum -a 256)" ] ||
-			echo "build.sh: WARNING: ../../components/metal/tools/mesa/air/ changed since $M26/libhakios-air.dylib was built (../../components/metal/tools/mk-mesa26.sh)"
-		cp $M26/libhakios-air.dylib root/lib/
+			echo "build.sh: WARNING: ../../components/metal/tools/mesa/air/ changed since $M26/libdarwin-air.dylib was built (../../components/metal/tools/mk-mesa26.sh)"
+		cp $M26/libdarwin-air.dylib root/lib/
 		mkdir -p root/bin
 		cp $M26/air_run root/bin/
 		# tools/air/glasscase: tools/air/glassref's draws again on the phone's GPU (rc.launchd26.glasscase)
-		$DYN -I../../components/metal/tools/mesa/air -o obj/glasscase ../../components/metal/tools/air/glasscase.c -L$M26 -lhakios-air &&
+		$DYN -I../../components/metal/tools/mesa/air -o obj/glasscase ../../components/metal/tools/air/glasscase.c -L$M26 -ldarwin-air &&
 			cp obj/glasscase root/bin/
 	fi
 	# the pipelines a metal_bisect run skips one after another (../../components/metal/src/metal_driver.m), when there is a list
 	if [ -f bisect.txt ]; then cp bisect.txt root/bisect.txt; else rm -f root/bisect.txt; fi
 	if [ -f "${TAPS:-taps.txt}" ]; then cp "${TAPS:-taps.txt}" root/taps.txt; else rm -f root/taps.txt; fi     # boot-arg taps=1 (inject26.c); TAPS= another script
-	if [ -f obj/HakiosAudio ]; then
-		mkdir -p root/lib/HakiosAudio.driver
-		cp obj/HakiosAudio root/lib/HakiosAudio.driver/
-		cp ../../components/audio/audio_plugin.plist root/lib/HakiosAudio.driver/Info.plist
+	if [ -f obj/DarwinAudio ]; then
+		mkdir -p root/lib/DarwinAudio.driver
+		cp obj/DarwinAudio root/lib/DarwinAudio.driver/
+		cp ../../components/audio/audio_plugin.plist root/lib/DarwinAudio.driver/Info.plist
 	fi
 	# The Metal plug-in bundle, flat and unsigned -- which is enough here: AMFI in this
 	# kernel is a stand-in that accepts every signature (libkern/amfi/miniamfi.c), and
-	# Apple's own code already loads the unsigned HakiosAudio.driver above. The system image
+	# Apple's own code already loads the unsigned DarwinAudio.driver above. The system image
 	# now links this bundle into /System/Library/Extensions as well (see below), but the two
 	# properties that would make Metal look for it are still nobody's by default: only a boot
 	# with metal=1 lets a process put them on the service (docs/metal.md 10.31), because 10.14
 	# measured what a half-made device does to every process that asks Metal for one.
-	if [ -f obj/HakiosMetal ]; then
-		mkdir -p root/lib/HakiosMetal.bundle
-		cp obj/HakiosMetal root/lib/HakiosMetal.bundle/
-		cp ../../components/metal/src/metal_plugin.plist root/lib/HakiosMetal.bundle/Info.plist
+	if [ -f obj/DarwinMetal ]; then
+		mkdir -p root/lib/DarwinMetal.bundle
+		cp obj/DarwinMetal root/lib/DarwinMetal.bundle/
+		cp ../../components/metal/src/metal_plugin.plist root/lib/DarwinMetal.bundle/Info.plist
 	fi
 	if [ -n "$GL" ]; then
 		cp obj/libOSMesa.8.dylib root/lib/
 		cp obj/gl_test root/bin/
 		if [ -f obj/u2f_test ]; then cp obj/u2f_test root/bin/; fi   # an "if": see the inject.conf loop below
 		[ -f obj/air_run ] && cp obj/air_run root/bin/
-		[ "$GL" = test ] || cp obj/libhakios-gl.dylib root/lib/
+		[ "$GL" = test ] || cp obj/libdarwin-gl.dylib root/lib/
 	fi
 	# a program is not started with a library that is not there: it would not start at all
 	echo "$INJECT" | while read -r library names; do
-		# a /hakios/lib library only if it was actually built; any other path (e.g. a tweak loader
+		# a /darwin/lib library only if it was actually built; any other path (e.g. a tweak loader
 		# in /var/jb) as it is, since it lives on the prefix and is there at run time
 		case "$library" in
 		"") ;;
 		# an "if" and not "&& echo": a last line whose library is absent would make the loop,
 		# and with it the pipeline and the whole build under set -e, fail -- which is what a tree
 		# with only prebuilt/userland in it does, since not every injection library is shipped there
-		/hakios/lib/*) if [ -f "root/lib/${library#/hakios/lib/}" ]; then echo "$library $names"; fi ;;
+		/darwin/lib/*) if [ -f "root/lib/${library#/darwin/lib/}" ]; then echo "$library $names"; fi ;;
 		*) echo "$library $names" ;;
 		esac
 	done > root/etc/inject.conf
@@ -645,7 +645,7 @@ PY
 	# and not by what select-system.py extracted here (--root-volume; seven jobs turn on the difference,
 	# fairplayd among them).
 	# (launchd/JOB.plist, in the image as LaunchDaemons/LABEL.plist: the name launchd's own jobs have)
-	for job in demo wifi thermald; do cp launchd/$job.plist root/LaunchDaemons/com.hakios.$job.plist; done
+	for job in demo wifi thermald; do cp launchd/$job.plist root/LaunchDaemons/com.darwin.$job.plist; done
 	VOLUME=""
 	[ -n "$FLASHBOOT" ] && [ -f $DARWIN_FW/rootfs.slt ] && VOLUME="--root-volume $DARWIN_FW/rootfs.slt"
 	[ -n "$DARWIN_JOBS" ] && OSLOG=${OSLOG-com.apple.backboardd} ./mkjobs.py ${REST:+--rest} $VOLUME $DARWIN_FW/rootfs root/LaunchDaemons $DARWIN_JOBS
@@ -696,7 +696,7 @@ for module in ../fw-camera/com.qti.sensormodule.*.bin; do
 	mkdir -p root/fw
 	../../components/camera/tools/camsensor.py "$module" "root/fw/camera-$sensor.tab" >/dev/null
 done
-# ... and their colour tuning (libhakios-media's processor, ../../components/camera/src/camera_isp.c), made by ../components/camera/tools/camtuning.py out of the
+# ... and their colour tuning (libdarwin-media's processor, ../../components/camera/src/camera_isp.c), made by ../components/camera/tools/camtuning.py out of the
 # cameras' tuning files beside them, com.qti.tuned.<phone>_<maker>_<sensor>_<camera>.bin: camera-<sensor>.isp
 for tuned in ../fw-camera/com.qti.tuned.*.bin; do
 	[ -f "$tuned" ] || continue
@@ -741,7 +741,7 @@ mkdir -p root/empty root/xpc root/hal
 for f in extensions.plist extensions.plist.sig; do
 	[ -f $DARWIN_FW/rootfs/System/Library/xpc/$f ] && cp $DARWIN_FW/rootfs/System/Library/xpc/$f root/xpc/
 done
-[ -d root/lib/HakiosAudio.driver ] && ln -s /hakios/lib/HakiosAudio.driver root/hal/HakiosAudio.driver
+[ -d root/lib/DarwinAudio.driver ] && ln -s /darwin/lib/DarwinAudio.driver root/hal/DarwinAudio.driver
 # Darwin 26's dyld loads no arm64e code without a code signature ("missing code signature"), whatever
 # this kernel's AMFI would make of it: every Mach-O of ours that has none gets an ad-hoc one. One that
 # is signed already (with entitlements, by its own rule above) is left as it is.
@@ -752,7 +752,7 @@ if [ "$ARCH" = arm64e ]; then
 	# Finder attributes on, which codesign refuses in a bundle ("detritus not allowed")
 	find root -type d \( -name '*.bundle' -o -name '*.driver' -o -name '*.app' \) | while read -r b; do
 		/usr/bin/codesign -v "$b" 2>/dev/null && continue
-		t=$(mktemp -d /tmp/hakios-sign.XXXXXX)
+		t=$(mktemp -d /tmp/darwin-sign.XXXXXX)
 		/bin/cp -RX "$b" "$t/"
 		xattr -cr "$t" 2>/dev/null || true     # (com.apple.provenance does not come off, and need not)
 		/usr/bin/codesign -f -s - "$t/${b##*/}" 2>/dev/null &&
@@ -767,16 +767,16 @@ if [ "$ARCH" = arm64e ]; then
 fi
 # the image: zlib where it saves room (a small file whole in its attribute, as Apple keeps them); fw/
 # as it is, which the kernel's drivers use where it lies in memory (bsd/dev/board/image.c)
-python3 ../../tools/apfs/mkapfs.py -z --plain fw -o root.apfs hakios=root | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || { echo "build.sh: mkapfs failed" >&2; exit 1; }
+python3 ../../tools/apfs/mkapfs.py -z --plain fw -o root.apfs darwin=root | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || { echo "build.sh: mkapfs failed" >&2; exit 1; }
 # (readable by its owner alone while it carries a secret)
 [ -z "$secrets" ] || chmod 600 root.apfs
-[ -z "$CHECK" ] || ../../tools/apfs/check-image.sh root.apfs hakios=root
+[ -z "$CHECK" ] || ../../tools/apfs/check-image.sh root.apfs darwin=root
 
 # --- the RAM part of a boot off the flash: FLASHBOOT=1 -> flashboot.apfs --------------------------------
 # With the Darwin volume on the phone's flash as the root, all that has to come from RAM is what is not
 # on it -- the two cryptexes, OS with the dyld shared cache and App -- and what starts the boot: three
 # APFS containers back to back in the one resident image. The first, the boot volume, is the root the
-# kernel starts from (rd=md0): stage0 as /sbin/launchd mounts the small image on /hakios and runs its
+# kernel starts from (rd=md0): stage0 as /sbin/launchd mounts the small image on /darwin and runs its
 # init, which with boot-arg root_apfs=DEV mounts the volume on /flash, makes it the root and moves the
 # boot volume to the volume's /private/preboot, then mounts the second container -- the OS cryptex -- on
 # the boot volume's empty Cryptexes/OS and the third -- Apple's App cryptex as it is -- on Cryptexes/App:
@@ -790,7 +790,7 @@ python3 ../../tools/apfs/mkapfs.py -z --plain fw -o root.apfs hakios=root | tail
 # them from there, the same containers 1 and 2 of the root's own device.
 if [ -n "$FLASHBOOT" ] && [ -f $CACHE/dyld_shared_cache_$ARCH ]; then
 	rm -rf flashboot flashboot.os
-	mkdir -p flashboot/sbin flashboot/hakios flashboot/dev flashboot/flash flashboot/Cryptexes/OS flashboot/Cryptexes/App
+	mkdir -p flashboot/sbin flashboot/darwin flashboot/dev flashboot/flash flashboot/Cryptexes/OS flashboot/Cryptexes/App
 	cp obj/stage0 flashboot/sbin/launchd
 	# the OS cryptex, and the shared cache in it, only where this image will carry it:
 	# with CRYPTEXES=flash the cryptexes are read from the phone's flash and this tree is
@@ -862,7 +862,7 @@ if [ -f $DARWIN_FW/system.manifest ] && [ -f $CACHE/dyld_shared_cache_$ARCH ] &&
 	fi
 	# outside ~/Desktop: iCloud Drive syncs the Desktop, and its file provider stalls a hundred thousand hard links
 	# made there (cp -al hung in linkat twice, 30 October); an APFS clone (cp -c) costs no space either
-	SYSROOT_DIR=${SYSROOT_DIR:-$HOME/hakios-gpu2/sysroot-work}
+	SYSROOT_DIR=${SYSROOT_DIR:-$HOME/darwin-gpu2/sysroot-work}
 	# (a clone finished beforehand, marked .clone-complete, is taken as it is: cloning out of the Desktop is slow)
 	rm -f sysroot
 	if [ -f "$SYSROOT_DIR/.clone-complete" ]; then
@@ -876,15 +876,15 @@ if [ -f $DARWIN_FW/system.manifest ] && [ -f $CACHE/dyld_shared_cache_$ARCH ] &&
 	rm -rf sysroot/System/Library/LaunchDaemons sysroot/System/Library/NanoLaunchDaemons \
 		sysroot/System/Library/LaunchAngels sysroot/System/Library/xpc/launchd.plist
 	# Darwin 26's launchd counts a job as the system's only when its file is on the system volume: one read
-	# through the symlink into /hakios is "non-system" and may claim no host port or event stream. So
+	# through the symlink into /darwin is "non-system" and may claim no host port or event stream. So
 	# there the jobs are copied in (JOBS_IN_SYSTEM=1, the default for ../darwin26), and a change to them
 	# means a new system image.
 	if [ "${JOBS_IN_SYSTEM:-$([ "$DARWIN26" = 1 ] && echo 1)}" = 1 ]; then
 		cp -R root/LaunchDaemons sysroot/System/Library/LaunchDaemons
 	else
-		ln -s /hakios/LaunchDaemons sysroot/System/Library/LaunchDaemons
+		ln -s /darwin/LaunchDaemons sysroot/System/Library/LaunchDaemons
 	fi
-	mkdir -p sysroot/hakios sysroot/sbin
+	mkdir -p sysroot/darwin sysroot/sbin
 	# where the kernel mounts the Darwin root container off the phone's flash (boot-arg apfs_volume=):
 	# Darwin has no /System/Volumes, and nothing can make a directory in this image once it is built
 	mkdir -p sysroot/System/Volumes/Darwin
@@ -935,9 +935,9 @@ if [ -f $DARWIN_FW/system.manifest ] && [ -f $CACHE/dyld_shared_cache_$ARCH ] &&
 	#
 	# This is in the SYSTEM image and not the small one, so a change to it costs a 2.5 GB rebuild
 	# and a re-upload: SYSTEM=1 is what makes this line run again.
-	if [ -d obj/HakiosTriangle.app ]; then
-		cp -a obj/HakiosTriangle.app sysroot/Applications/
-		echo "  HakiosTriangle.app in /Applications (com.hakios.triangle, scheme hakiostriangle:)"
+	if [ -d obj/DarwinTriangle.app ]; then
+		cp -a obj/DarwinTriangle.app sysroot/Applications/
+		echo "  DarwinTriangle.app in /Applications (com.darwin.triangle, scheme darwintriangle:)"
 	fi
 	# Applications from outside this tree: every .app in ../apps, which is kept out of the
 	# repository the way ../fw-* and ../jb are, so that nothing of somebody else's package can
@@ -953,10 +953,10 @@ if [ -f $DARWIN_FW/system.manifest ] && [ -f $CACHE/dyld_shared_cache_$ARCH ] &&
 	done
 	# our audio device, where the audio server looks for such plug-ins (and for no others: Apple's are left out)
 	mkdir -p sysroot/System/Library/Audio/Plug-Ins/HAL
-	ln -s /hakios/lib/HakiosAudio.driver sysroot/System/Library/Audio/Plug-Ins/HAL/HakiosAudio.driver
+	ln -s /darwin/lib/DarwinAudio.driver sysroot/System/Library/Audio/Plug-Ins/HAL/DarwinAudio.driver
 	# ... and our Metal plug-in, at the one path Metal's own discovery can open: step 3 composes
 	# "/System/Library/Extensions/" + MetalPluginName + ".bundle" and opens it with NSBundle
-	# (docs/metal.md 1). Same shape as the audio plug-in above -- a link into /hakios/lib, where
+	# (docs/metal.md 1). Same shape as the audio plug-in above -- a link into /darwin/lib, where
 	# the bundle itself travels in the small image -- because this directory is Darwin's own and
 	# nothing can be added to it after the image is built.
 	#
@@ -966,7 +966,7 @@ if [ -f $DARWIN_FW/system.manifest ] && [ -f $CACHE/dyld_shared_cache_$ARCH ] &&
 	# own -- a switch here would cost a 2.5 GB system.apfs rebuild and a re-upload every time it
 	# was flipped, and buy nothing a missing boot-arg does not already buy.
 	mkdir -p sysroot/System/Library/Extensions
-	ln -s /hakios/lib/HakiosMetal.bundle sysroot/System/Library/Extensions/HakiosMetal.bundle
+	ln -s /darwin/lib/DarwinMetal.bundle sysroot/System/Library/Extensions/DarwinMetal.bundle
 	# the OS cryptex: on a device a separate volume grafted at /System/Cryptexes/OS. It holds the dyld
 	# shared cache (dyld looks there first) and a few libraries and resources outside the cache.
 	mkdir -p sysroot/System/Cryptexes

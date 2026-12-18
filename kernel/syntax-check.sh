@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compile the files HakiOS adds to the kernel -- for syntax, types and what they print, with the machine's own
+# Compile the files Darwin adds to the kernel -- for syntax, types and what they print, with the machine's own
 # clang, against the headers of an assembled tree. No Darwin toolchain, no SDK, nothing is linked: it
 # says in a minute or two whether a driver still compiles, where the kernel build (kernel/build.sh)
 # takes a toolchain and much longer.
@@ -12,7 +12,7 @@
 #   --driverkit DIR the DriverKit headers of the macOS SDK the build uses (.../Kernel.framework/Headers/
 #                   DriverKit; kernel/build.sh fetches it). The C++ files -- the stand-ins for Apple's
 #                   kernel extensions -- include them through IOKit's; without this they are left out.
-#   --analyze       instead: clang's static analyzer on the same files, and what it finds in HakiOS' own
+#   --analyze       instead: clang's static analyzer on the same files, and what it finds in Darwin' own
 #                   lines listed (a use of a value never set, a null pointer followed, a division by zero ...).
 #                   It reports and does not fail: it does not know that uiomove() fills what it is given,
 #                   for one, and says so of every read. What it says is for a person to judge.
@@ -140,7 +140,7 @@ if [ "$analyze" = 1 ]; then
 	fi
 	cat "$work"/out/* 2> /dev/null | grep ': warning: ' | sort -u > "$work/found" || true
 	[ "$why" = 1 ] || cat "$work/found"
-	log "the static analyzer: $(wc -l < "$work/found") findings in HakiOS' files, of ${#files[@]} files (each for a person to judge)"
+	log "the static analyzer: $(wc -l < "$work/found") findings in Darwin' files, of ${#files[@]} files (each for a person to judge)"
 	exit 0
 fi
 compiled=0 left_out=0 without_driverkit=0 failed=0

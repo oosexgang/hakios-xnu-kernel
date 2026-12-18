@@ -2549,7 +2549,7 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
        * that refusal is what the old typing hit on the phone with Apple's
        * MetalFaceMask_Clear, a texture2d<half, write>). With the store typed
        * by its value, arcturus-engine's tex_fill_h.ll landed 2048 of 2048 exact
-       * half bit patterns in an RGBA16Float image on 29 October (hakios
+       * half bit patterns in an RGBA16Float image on 29 October (darwin
        * logs/012127-run.log). Signedness still comes from the name (.u/.s). */
       unsigned value_arg = arg;
       nir_def *value = air_get_ssa(c, in->operands[arg++]);

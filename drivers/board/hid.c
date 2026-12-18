@@ -1,16 +1,16 @@
 /*
- * /dev/hakios-hid: the HID devices programs make through IOHIDUserDevice -- bluetoothd, for a Bluetooth keyboard,
+ * /dev/darwin-hid: the HID devices programs make through IOHIDUserDevice -- bluetoothd, for a Bluetooth keyboard,
  * mouse or game controller once it is connected -- on their way to the window server.
  *
  * On an iPhone such a device is made in IOHIDFamily (IOHIDResource, IOHIDUserDevice), and the window server's event
  * system finds it there and reads its reports through the kernel's HID event drivers. None of that is here: the
  * stand-in for IOHIDResource (iokit/Kernel/MiniIOHIDResource.cpp) hands what it is given to this queue instead -- a
  * device made, with its properties as the program wrote them (IOCFSerialize's XML, its report descriptor among them),
- * each input report it gives, its end -- and code of ours in backboardd (libhakios.dylib, inject.c: hid_thread) reads
+ * each input report it gives, its end -- and code of ours in backboardd (libdarwin.dylib, inject.c: hid_thread) reads
  * them and makes the device a HID service of the event system, its reports events.
  *
- * read(): blocks until there is a record; as many whole records as fit (struct hakios_hid_record, its bytes after it,
- * padded to 8). A reader that opens the queue is told first of the devices there are (HAKIOS_HID_ADD of each), what
+ * read(): blocks until there is a record; as many whole records as fit (struct darwin_hid_record, its bytes after it,
+ * padded to 8). A reader that opens the queue is told first of the devices there are (DARWIN_HID_ADD of each), what
  * was queued before it opened thrown away: backboardd starting again finds its keyboard again.
  */
 #include <kern/clock.h>
@@ -25,7 +25,7 @@
 
 #include "log.h"
 
-static LCK_GRP_DECLARE(hid_lck_grp, "hakios-hid");
+static LCK_GRP_DECLARE(hid_lck_grp, "darwin-hid");
 static LCK_MTX_DECLARE(hid_lock, &hid_lck_grp);
 
 #define QUEUE           256u            /* records waiting for the reader */
@@ -33,7 +33,7 @@ static LCK_MTX_DECLARE(hid_lock, &hid_lck_grp);
 
 struct record {
 	uint32_t size;                  /* of what follows: the record and its bytes, padded */
-	struct hakios_hid_record r;     /* (then its bytes) */
+	struct darwin_hid_record r;     /* (then its bytes) */
 };
 
 static struct record *queue[QUEUE];
@@ -75,7 +75,7 @@ static void
 queue_put_locked(struct record *r)
 {
 	if (tail - head == QUEUE) {
-		if (r->r.type == HAKIOS_HID_REPORT) {
+		if (r->r.type == DARWIN_HID_REPORT) {
 			dropped++;
 			record_free(r);
 			return;
@@ -95,16 +95,16 @@ queue_flush_locked(void)
 }
 
 void
-hakios_hid_post(uint32_t type, uint32_t device, uint64_t time, const void *data, uint32_t length)
+darwin_hid_post(uint32_t type, uint32_t device, uint64_t time, const void *data, uint32_t length)
 {
 	struct record *r = record_make(type, device, time, data, length);
 	uint8_t *kept = NULL;
 
-	if (type == HAKIOS_HID_ADD && length != 0 && (kept = kalloc_data(length, Z_WAITOK)) != NULL) {
+	if (type == DARWIN_HID_ADD && length != 0 && (kept = kalloc_data(length, Z_WAITOK)) != NULL) {
 		memcpy(kept, data, length);
 	}
 	lck_mtx_lock(&hid_lock);
-	if (type == HAKIOS_HID_ADD) {
+	if (type == DARWIN_HID_ADD) {
 		unsigned i = 0;
 
 		while (i < DEVICES && devices[i].id != 0) {
@@ -116,7 +116,7 @@ hakios_hid_post(uint32_t type, uint32_t device, uint64_t time, const void *data,
 			devices[i].properties = kept;
 			kept = NULL;
 		}
-	} else if (type == HAKIOS_HID_REMOVE) {
+	} else if (type == DARWIN_HID_REMOVE) {
 		for (unsigned i = 0; i < DEVICES; i++) {
 			if (devices[i].id == device) {
 				kfree_data(devices[i].properties, devices[i].length);
@@ -151,7 +151,7 @@ hid_open(__unused dev_t dev, __unused int flags, __unused int devtype, __unused 
 			continue;
 		}
 		/* (allocation may wait; the table is ours meanwhile, under the lock) */
-		r = record_make(HAKIOS_HID_ADD, devices[i].id, mach_absolute_time(), devices[i].properties, devices[i].length);
+		r = record_make(DARWIN_HID_ADD, devices[i].id, mach_absolute_time(), devices[i].properties, devices[i].length);
 		if (r != NULL) {
 			queue_put_locked(r);
 		}
@@ -178,7 +178,7 @@ hid_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 
 	lck_mtx_lock(&hid_lock);
 	while (head == tail) {
-		error = msleep(queue, &hid_lock, PZERO | PCATCH, "hakios-hid", NULL);
+		error = msleep(queue, &hid_lock, PZERO | PCATCH, "darwin-hid", NULL);
 		if (error) {
 			lck_mtx_unlock(&hid_lock);
 			return error;
@@ -215,12 +215,12 @@ static const struct cdevsw hid_cdevsw = {
 };
 
 void
-hakios_hid_init(void)
+darwin_hid_init(void)
 {
 	int major = cdevsw_add(-1, &hid_cdevsw);
 
 	/* (mobile's alone: backboardd, which reads it, runs as mobile) */
-	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, 501, 501, 0600, "hakios-hid") == NULL) {
-		printf("hakios-hid: cannot create the device\n");
+	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, 501, 501, 0600, "darwin-hid") == NULL) {
+		printf("darwin-hid: cannot create the device\n");
 	}
 }

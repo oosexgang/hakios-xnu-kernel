@@ -1,4 +1,4 @@
-// The shader compiler inside the driver: AIR (the bitcode of one Metal function) to NIR by hakios's front end, NIR to
+// The shader compiler inside the driver: AIR (the bitcode of one Metal function) to NIR by darwin's front end, NIR to
 // ir3 by Mesa's compiler, for this chip, in this process. It is what turns a function of a .metallib into a Kernel the
 // dispatch can run, on the host for the tests and on the phone for the image's own libraries, so that nothing of
 // Apple's has to leave the phone to be compiled.

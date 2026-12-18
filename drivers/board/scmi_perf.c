@@ -10,7 +10,7 @@
  * Each domain's attributes (PERFORMANCE_DOMAIN_ATTRIBUTES) are logged: whether this agent may set its
  * level and its limits, whether it has fast channels, its sustained frequency.
  *
- * board/thermal.c uses hakios_scmi_perf_domain() and hakios_scmi_perf_set() when the SoC has no EPSS.
+ * board/thermal.c uses darwin_scmi_perf_domain() and darwin_scmi_perf_set() when the SoC has no EPSS.
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
@@ -42,7 +42,7 @@ static unsigned scmi_domains;                   /* domains with their level, lim
 static unsigned scmi_handed;                    /* of those, the ones thermal=2 may set: scmi_perf=2's, once raised */
 static uint32_t scmi_found[SCMI_DOMAINS_MAX], scmi_top[SCMI_DOMAINS_MAX], scmi_now[SCMI_DOMAINS_MAX];
 static uint32_t scmi_floor[SCMI_DOMAINS_MAX];   /* the level found, or the firmware's lowest if that is higher */
-static LCK_GRP_DECLARE(scmi_lock_group, "hakios-scmi-perf");
+static LCK_GRP_DECLARE(scmi_lock_group, "darwin-scmi-perf");
 static LCK_MTX_DECLARE(scmi_lock, &scmi_lock_group);   /* one message on the channel at a time */
 
 static volatile uint32_t *
@@ -54,9 +54,9 @@ scmi_word(unsigned offset)
 static void
 scmi_ring(void)
 {
-	hakios_barrier();
+	darwin_barrier();
 	*(volatile uint32_t *)(scmi_mailbox + scmi_doorbell) = 1;
-	hakios_barrier();
+	darwin_barrier();
 }
 
 /*
@@ -83,7 +83,7 @@ scmi_query(uint32_t message, const uint32_t *in, unsigned nin, uint32_t *out, un
 	for (i = 0; i < nin; i++) {
 		*scmi_word(0x1c + 4 * i) = in[i];
 	}
-	hakios_barrier();
+	darwin_barrier();
 	*scmi_word(0x4) = 0;
 	scmi_ring();
 	for (i = 0; i < 5000 && !(*scmi_word(0x4) & 1); i++) {
@@ -112,42 +112,42 @@ scmi_query(uint32_t message, const uint32_t *in, unsigned nin, uint32_t *out, un
 	return (int)*scmi_word(0x1c);
 }
 
-void hakios_scmi_perf_init(void);
-int hakios_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top);
-int hakios_scmi_perf_set(unsigned domain, uint32_t level);
+void darwin_scmi_perf_init(void);
+int darwin_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top);
+int darwin_scmi_perf_set(unsigned domain, uint32_t level);
 static int scmi_set(unsigned domain, uint32_t level);
 
 void
-hakios_scmi_perf_init(void)
+darwin_scmi_perf_init(void)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 	uint32_t version, attributes, enabled = 0;
 	unsigned words;
 
-	if (!hakios_board_has(HAKIOS_HAS_CPUFREQ_SCMI) ||
+	if (!darwin_board_has(DARWIN_HAS_CPUFREQ_SCMI) ||
 	    !PE_parse_boot_argn("scmi_perf", &enabled, sizeof(enabled)) || enabled < 1 || enabled > 2) {
 		return;
 	}
 	scmi_doorbell = board->scmi_perf.doorbell;
 	if (!board->scmi_perf.shmem || !board->scmi_perf.mailbox ||
 	    scmi_doorbell > SCMI_MAILBOX_SIZE - sizeof(uint32_t) || (scmi_doorbell & 3)) {
-		hakios_say("scmi-perf: invalid channel description\n");
+		darwin_say("scmi-perf: invalid channel description\n");
 		return;
 	}
 	scmi_shmem = ml_io_map(board->scmi_perf.shmem, SCMI_SHMEM_SIZE);
 	scmi_mailbox = ml_io_map(board->scmi_perf.mailbox, SCMI_MAILBOX_SIZE);
 	if (!scmi_shmem || !scmi_mailbox) {
-		hakios_say("scmi-perf: cannot map SCMI channel\n");
+		darwin_say("scmi-perf: cannot map SCMI channel\n");
 		return;
 	}
 	if (scmi_query(SCMI_VERSION, NULL, 0, &version, 1, &words) != 0 || words < 1 ||
 	    scmi_query(SCMI_ATTRIBUTES, NULL, 0, &attributes, 1, &words) != 0 || words < 1) {
-		hakios_say("scmi-perf: SCMI performance protocol unavailable\n");
+		darwin_say("scmi-perf: SCMI performance protocol unavailable\n");
 		return;
 	}
 
 	uint32_t domains = MIN(attributes & 0xffff, SCMI_DOMAINS_MAX);
-	hakios_say("scmi-perf: SCMI performance %u.%u, %u domains\n",
+	darwin_say("scmi-perf: SCMI performance %u.%u, %u domains\n",
 	    version >> 16, version & 0xffff, domains);
 	for (uint32_t domain = 0; domain < domains; domain++) {
 		uint32_t level = 0, limits[2] = { 0, 0 }, attr[4];
@@ -155,7 +155,7 @@ hakios_scmi_perf_init(void)
 
 		/* what this agent may do with the domain, as the firmware says (PERFORMANCE_DOMAIN_ATTRIBUTES) */
 		if (scmi_query(SCMI_PERF_DOMAIN_ATTRIBUTES, &domain, 1, attr, 4, &words) == 0 && words >= 1) {
-			hakios_say("scmi-perf: domain %u attributes %#x: set limits %u, set level %u, fast channels %u, "
+			darwin_say("scmi-perf: domain %u attributes %#x: set limits %u, set level %u, fast channels %u, "
 			    "level indexing %u, sustained %u kHz at level %u\n", domain, attr[0], attr[0] >> 31, (attr[0] >> 30) & 1,
 			    (attr[0] >> 27) & 1, (attr[0] >> 25) & 1, words >= 4 ? attr[2] : 0, words >= 4 ? attr[3] : 0);
 			indexed = (attr[0] >> 25) & 1;
@@ -163,11 +163,11 @@ hakios_scmi_perf_init(void)
 
 		have_level = scmi_query(SCMI_PERF_LEVEL_GET, &domain, 1, &level, 1, &words) == 0 && words >= 1;
 		if (have_level) {
-			hakios_say("scmi-perf: domain %u current level %u\n", domain, level);
+			darwin_say("scmi-perf: domain %u current level %u\n", domain, level);
 		}
 		have_limits = scmi_query(SCMI_PERF_LIMITS_GET, &domain, 1, limits, 2, &words) == 0 && words >= 2;
 		if (have_limits) {
-			hakios_say("scmi-perf: domain %u limits %u..%u\n", domain, limits[1], limits[0]);
+			darwin_say("scmi-perf: domain %u limits %u..%u\n", domain, limits[1], limits[0]);
 		}
 		/* only a prefix of domains that answered both is handed on: a gap would shift the numbering */
 		if (!have_level || !have_limits || domain != scmi_domains || limits[0] < level) {
@@ -179,7 +179,7 @@ hakios_scmi_perf_init(void)
 		 * raised nor handed on, and with it the prefix ends.
 		 */
 		if (!indexed) {
-			hakios_say("scmi-perf: domain %u: its levels are not known to be steps (no level indexing): left as found, "
+			darwin_say("scmi-perf: domain %u: its levels are not known to be steps (no level indexing): left as found, "
 			    "and not held back by thermal\n", domain);
 			continue;
 		}
@@ -198,7 +198,7 @@ hakios_scmi_perf_init(void)
 				level = UINT32_MAX;
 			}
 			lck_mtx_unlock(&scmi_lock);
-			hakios_say("scmi-perf: domain %u asked for level %u: status %d, now %d\n", domain,
+			darwin_say("scmi-perf: domain %u asked for level %u: status %d, now %d\n", domain,
 			    scmi_top[domain], status, (int)level);
 			/*
 			 * Not raised (or not known to be): thermal=2 starts from the top, and its first step down would ask for
@@ -220,7 +220,7 @@ hakios_scmi_perf_init(void)
  * channel's waits are bounded (scmi_query()).
  */
 void
-hakios_scmi_perf_quiesce(void)
+darwin_scmi_perf_quiesce(void)
 {
 	unsigned domain, i;
 
@@ -245,7 +245,7 @@ hakios_scmi_perf_quiesce(void)
 			delay_for_interval(10, NSEC_PER_USEC);
 		}
 		if (held && !(*scmi_word(0x4) & 1)) {
-			hakios_say("scmi-perf: at the run's end: the channel busy with a message never rung for: rung\n");
+			darwin_say("scmi-perf: at the run's end: the channel busy with a message never rung for: rung\n");
 			scmi_ring();
 			for (i = 0; i < 5000 && !(*scmi_word(0x4) & 1); i++) {
 				delay_for_interval(10, NSEC_PER_USEC);
@@ -264,13 +264,13 @@ hakios_scmi_perf_quiesce(void)
 		if (status == 0) {
 			scmi_now[domain] = scmi_found[domain];
 		}
-		hakios_say("scmi-perf: at the run's end: domain %u back at level %u: status %d\n", domain, scmi_found[domain], status);
+		darwin_say("scmi-perf: at the run's end: domain %u back at level %u: status %d\n", domain, scmi_found[domain], status);
 	}
 }
 
 /* A domain's levels for the thermal limiter: 0 when there is no such domain, or none it may set (scmi_perf=1). */
 int
-hakios_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top)
+darwin_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top)
 {
 	if (domain >= scmi_handed) {
 		return 0;
@@ -282,7 +282,7 @@ hakios_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top)
 
 /* Ask for a level of a domain handed on to thermal (clamped to its floor and its top); the SCMI status, 0: done. */
 int
-hakios_scmi_perf_set(unsigned domain, uint32_t level)
+darwin_scmi_perf_set(unsigned domain, uint32_t level)
 {
 	if (domain >= scmi_handed) {
 		return -1;

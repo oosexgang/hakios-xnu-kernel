@@ -1,7 +1,7 @@
-// The GPU as the kernel's driver (HakiosGPU, drivers/gpu/hakios.gpu.cpp in hakios) offers it: Linux's msm DRM requests
+// The GPU as the kernel's driver (DarwinGPU, drivers/gpu/darwin.gpu.cpp in darwin) offers it: Linux's msm DRM requests
 // (include/uapi/drm/msm_drm.h), each one a call of the driver's IOKit user client whose selector is the request's
 // number and whose structure goes in and comes back as it is. freedreno reaches the same driver the same way, through
-// hakios's stand-in for libdrm (tools/mesa/hakios-drm); this is the Metal driver's own way there, without Mesa.
+// darwin's stand-in for libdrm (tools/mesa/darwin-drm); this is the Metal driver's own way there, without Mesa.
 //
 // What it does: buffers (GEM objects) with their GPU address and a CPU mapping, submissions of command streams, and
 // waits on the fences the driver hands back. The Transport under it is the only part that knows IOKit, so that the
@@ -33,7 +33,7 @@ enum Request : uint32_t {
     kWaitFence = 0x47,
     kSubmitQueueNew = 0x4a,
     kSubmitQueueClose = 0x4b,
-    kHakiosSurface = 0x7e,   // hakios's own (hakios.gpu.cpp surfaceBuffer): an IOSurface's memory as a buffer, by the surface's ID
+    kDarwinSurface = 0x7e,   // darwin's own (darwin.gpu.cpp surfaceBuffer): an IOSurface's memory as a buffer, by the surface's ID
 };
 
 struct MsmTimespec { int64_t seconds, nanoseconds; };
@@ -55,17 +55,17 @@ struct MsmGemSubmit {
 struct MsmWaitFence { uint32_t fence, flags; MsmTimespec timeout; uint32_t queueid; };
 struct MsmSubmitQueue { uint32_t flags, prio, id; };
 struct DrmGemClose { uint32_t handle, pad; };
-// struct hakios_surface (hakios.gpu.cpp): SURFACE the IOSurface's ID in; HANDLE kHakiosDescribe for a description alone,
+// struct darwin_surface (darwin.gpu.cpp): SURFACE the IOSurface's ID in; HANDLE kDarwinDescribe for a description alone,
 // else back the buffer (the same handle again while this client holds the surface's buffer); SIZE the buffer's bytes
 // (whole pages), OFFSET where the pixels start in it, ROW_BYTES, and the surface's WIDTH, HEIGHT, PIXEL_FORMAT (a
 // FourCC, 'BGRA' and so on) and PLANES
-struct HakiosSurface { uint32_t surface, handle; uint64_t size; uint32_t offset, rowBytes, width, height, pixelFormat, planes; };
-constexpr uint32_t kHakiosDescribe = 0xffffffffu;
+struct DarwinSurface { uint32_t surface, handle; uint64_t size; uint32_t offset, rowBytes, width, height, pixelFormat, planes; };
+constexpr uint32_t kDarwinDescribe = 0xffffffffu;
 
 static_assert(sizeof(MsmParam) == 24 && sizeof(MsmGemNew) == 16 && sizeof(MsmGemInfo) == 24, "msm_drm.h layout");
 static_assert(sizeof(MsmSubmitCmd) == 32 && sizeof(MsmSubmitBo) == 16 && sizeof(MsmGemSubmit) == 72, "msm_drm.h layout");
 static_assert(sizeof(MsmWaitFence) == 32, "msm_drm.h layout");
-static_assert(sizeof(HakiosSurface) == 40, "hakios.gpu.cpp layout");
+static_assert(sizeof(DarwinSurface) == 40, "darwin.gpu.cpp layout");
 
 // what the kernel says of an IOSurface whose memory became a buffer
 struct SurfaceInfo {
@@ -116,7 +116,7 @@ public:
     virtual int64_t nowNs() = 0;
 };
 
-// HakiosGPU's user client (Darwin only: src/iokit_transport.cpp). nullptr when there is no such service: no gpu=1,
+// DarwinGPU's user client (Darwin only: src/iokit_transport.cpp). nullptr when there is no such service: no gpu=1,
 // no firmware, QEMU, or not the phone.
 std::unique_ptr<Transport> openKernelGpu(std::string* why);
 

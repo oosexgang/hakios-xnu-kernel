@@ -69,7 +69,7 @@ tools/device.py add renoir              # bring one into this checkout: arch/arm
 tools/device.py list                    # what is here, and where each is from
 tools/device.py remove renoir           # take it out again
 tools/device.py add mido --from ../my-packages      # from a directory, or another branch or commit
-tools/device.py export mido ../hakios-devices       # a package made here, to a checkout of the devices branch
+tools/device.py export mido ../darwin-devices       # a package made here, to a checkout of the devices branch
 ```
 
 即：`available` 列出 `devices` 分支上的设备包；`add` 把一个带进当前检出目录；`list` 列出这里有哪些以及各自的来源；
@@ -77,12 +77,12 @@ tools/device.py export mido ../hakios-devices       # a package made here, to a 
 检出目录中。
 
 带进来的设备包位于 `arch/arm64/boot/dts/NAME/`，git 在这里忽略它：设备包在保存它的地方修改，而不是在代码的检出
-目录中。`tools/boards.py --devices DIR` 或环境变量 `HAKIOS_DEVICES`（写法同 `PATH`）指定的任何目录中的设备包也会被
+目录中。`tools/boards.py --devices DIR` 或环境变量 `DARWIN_DEVICES`（写法同 `PATH`）指定的任何目录中的设备包也会被
 找到，所以把 `devices` 分支检出在本目录旁边，不用复制任何东西就能工作：
 
 ```sh
-git worktree add ../hakios-devices devices
-export HAKIOS_DEVICES=$PWD/../hakios-devices
+git worktree add ../darwin-devices devices
+export DARWIN_DEVICES=$PWD/../darwin-devices
 ```
 
 ## 由它们生成什么
@@ -105,8 +105,8 @@ tools/boards.py compare renoir --dts device-tree.dts        # a board and its So
 
 `tools/boards.py gen` 为在场的板子把三张表写入 `build/boards/`：
 
-- `board_table.h`，内核的表。启动时内核查找加载器在 `/chosen/darwin-board` 中传来的名字。驱动通过 `hakios_board()`
-  取得地址，并在启动前询问 `hakios_board_has(HAKIOS_HAS_...)`（`board/board.h` 列出了各个功能）。不在表中的板子
+- `board_table.h`，内核的表。启动时内核查找加载器在 `/chosen/darwin-board` 中传来的名字。驱动通过 `darwin_board()`
+  取得地址，并在启动前询问 `darwin_board_has(DARWIN_HAS_...)`（`board/board.h` 列出了各个功能）。不在表中的板子
   没有任何功能：在没有人描述过的机器上，不会碰任何手机的东西。
 - `platforms.h`，加载器的表，包含有 `loader { }` section 的板子。加载器根据它们的 UEFI 报告的帧缓冲地址区分它们。
 - `user_boards.h`，注入 Darwin 进程的库对板子的了解（`screen { }`）。它们从注册表中的 `/chosen/darwin-board` 读取
@@ -149,7 +149,7 @@ GPIO 引用。没有 UART 关联的厂商电源节点需要手工对应；时钟
 3. 让加载器传递 `darwin-board = "NAME"`。
 4. 关闭所有功能启动，然后一个一个地打开。
 5. 把设备包（`arch/arm64/boot/dts/NAME/`，带一个说明哪些能用的 README）提交到 `devices` 分支：
-   `git worktree add ../hakios-devices devices`，然后 `tools/device.py export NAME ../hakios-devices`，在那里提交，
+   `git worktree add ../darwin-devices devices`，然后 `tools/device.py export NAME ../darwin-devices`，在那里提交，
    连同它的 `soc.dtsi`。
 
 某台设备特有部件的驱动（触摸控制器、功放）是代码，不是数据：它们在 `drivers/board/` 中，为拥有该部件的板子启动。
@@ -159,7 +159,7 @@ GPIO 引用。没有 UART 关联的厂商电源节点需要手工对应；时钟
 当驱动需要设备的某样东西，而还没有任何 section 提供它时（一个地址、一个引脚、一个固件目录），它应当成为一个键，
 而不是驱动中的常量。`spmi { }` 和 `buttons { }` section 是一个可以照抄的小例子；每一步只改一个地方：
 
-1. **内核的结构体。** 在 `struct hakios_board`（`drivers/board/board.h`）中加一个字段，注释说明它来自哪个文件、
+1. **内核的结构体。** 在 `struct darwin_board`（`drivers/board/board.h`）中加一个字段，注释说明它来自哪个文件、
    哪个 section。
 2. **schema。** 在 `tools/boards.py` 的 `SOC_SCHEMA` 或 `BOARD_SCHEMA` 中加入这个键及其类型：芯片有的东西放进 SoC
    文件，某一台手机有的东西放进板级文件。如果某个功能没有这个 section 就不能工作，在 `FEATURE_NEEDS` 或
@@ -170,7 +170,7 @@ GPIO 引用。没有 UART 关联的厂商电源节点需要手工对应；时钟
    中的出处。
 5. **设备树**，如果值在设备树中：写进 `tools/devicetree.py` 的 `from_dts()`，让 `tools/boards.py new --dts` 为下一台
    手机填好它。
-6. **驱动**读取 `hakios_board()->…`，数据缺失时在日志中说明，而不是退回到某一台手机的值。
+6. **驱动**读取 `darwin_board()->…`，数据缺失时在日志中说明，而不是退回到某一台手机的值。
 7. **测试。** `workbench/boards_test.py` 测试工具接受什么、拒绝什么，`workbench/board_test.c` 测试内核看到什么。
    模板没有解释 schema 中的某个键时，`make check` 也会失败。
 

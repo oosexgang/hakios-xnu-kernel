@@ -20,7 +20,7 @@
  *   wait SECONDS
  *   name                  the device's name (ComputerName), "iPhone" or boot-arg devname=, once configd has made
  *                         its configuration; also done beside "wifi"
- *   wifi                  what the job com.hakios.wifi runs in every image: if the kernel was
+ *   wifi                  what the job com.darwin.wifi runs in every image: if the kernel was
  *                         started with wifi=1, wait for the radio's interface (en0) to appear,
  *                         and ask for it to be configured by DHCP ("dhcp en0") only if configd
  *                         has no network service of its own for it; else nothing
@@ -806,7 +806,7 @@ main(int argc, char **argv)
 			} else if (strcmp(step, "name") == 0) {
 				device_name();
 			} else if (strcmp(step, "wifi") == 0) {
-				/* the job com.hakios.wifi is the one of ours every image with configd runs at its start: the
+				/* the job com.darwin.wifi is the one of ours every image with configd runs at its start: the
 				 * name goes with it, beside the wait for the radio and not before it */
 				fflush(stdout);
 				if (fork() == 0) {

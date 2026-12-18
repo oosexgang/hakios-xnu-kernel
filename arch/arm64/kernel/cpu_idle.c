@@ -6,9 +6,9 @@
 #include <kern/recount.h>
 #include <machine/machine_routines.h>
 
-uint64_t hakios_cpu_idle_mach(int cpu);
+uint64_t darwin_cpu_idle_mach(int cpu);
 uint64_t
-hakios_cpu_idle_mach(int cpu)
+darwin_cpu_idle_mach(int cpu)
 {
 	processor_t p = cpu_to_processor(cpu);
 	struct recount_usage usage;
@@ -21,9 +21,9 @@ hakios_cpu_idle_mach(int cpu)
 	return idle;
 }
 
-int hakios_cpu_cluster(int cpu);
+int darwin_cpu_cluster(int cpu);
 int
-hakios_cpu_cluster(int cpu)
+darwin_cpu_cluster(int cpu)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
 

@@ -21,10 +21,10 @@
 #include "xf86drm.h"
 #include "drm-uapi/msm_drm.h"
 
-#define HAKIOS_GPU_SERVICE     "HakiosGPU"
-#define HAKIOS_GPU_USER_MEMORY 0x7b            /* ours too: pages of this process as a buffer */
-#define HAKIOS_GPU_SURFACE     0x7e            /* the request that is not Linux's */
-#define HAKIOS_GPU_DESCRIBE    0xffffffffu     /* ... asked only what the buffer would be like */
+#define DARWIN_GPU_SERVICE     "DarwinGPU"
+#define DARWIN_GPU_USER_MEMORY 0x7b            /* ours too: pages of this process as a buffer */
+#define DARWIN_GPU_SURFACE     0x7e            /* the request that is not Linux's */
+#define DARWIN_GPU_DESCRIBE    0xffffffffu     /* ... asked only what the buffer would be like */
 
 static io_connect_t connection;
 static int connection_fd = -1;
@@ -42,7 +42,7 @@ drmOpenWithType(const char *name, const char *busid, int type)
 	if (connection_fd >= 0) {
 		return dup(connection_fd);
 	}
-	service = IOServiceGetMatchingService(0, IOServiceMatching(HAKIOS_GPU_SERVICE));
+	service = IOServiceGetMatchingService(0, IOServiceMatching(DARWIN_GPU_SERVICE));
 	if (service == 0) {
 		return -1;
 	}
@@ -156,7 +156,7 @@ drmGetCap(int fd, uint64_t capability, uint64_t *value)
 }
 
 void *
-hakios_drm_map(int fd, uint32_t handle, uint64_t size)
+darwin_drm_map(int fd, uint32_t handle, uint64_t size)
 {
 	mach_vm_address_t address = 0;
 	mach_vm_size_t mapped = 0;
@@ -175,20 +175,20 @@ hakios_drm_map(int fd, uint32_t handle, uint64_t size)
 }
 
 void
-hakios_drm_unmap(int fd, uint32_t handle, void *address)
+darwin_drm_unmap(int fd, uint32_t handle, void *address)
 {
 	(void)fd;
 	IOConnectUnmapMemory64(connection, handle, mach_task_self(), (mach_vm_address_t)(uintptr_t)address);
 }
 
 int
-hakios_drm_surface(int fd, struct hakios_drm_surface *surface)
+darwin_drm_surface(int fd, struct darwin_drm_surface *surface)
 {
 	int error;
 
 	(void)fd;
-	surface->handle = HAKIOS_GPU_DESCRIBE;
-	error = call(HAKIOS_GPU_SURFACE, surface, sizeof(*surface));
+	surface->handle = DARWIN_GPU_DESCRIBE;
+	error = call(DARWIN_GPU_SURFACE, surface, sizeof(*surface));
 	if (error != 0) {
 		errno = error;
 		return -1;
@@ -199,8 +199,8 @@ hakios_drm_surface(int fd, struct hakios_drm_surface *surface)
 int
 drmPrimeFDToHandle(int fd, int surface, uint32_t *handle)
 {
-	struct hakios_drm_surface request = { .surface = (uint32_t)surface };
-	int error = call(HAKIOS_GPU_SURFACE, &request, sizeof(request));
+	struct darwin_drm_surface request = { .surface = (uint32_t)surface };
+	int error = call(DARWIN_GPU_SURFACE, &request, sizeof(request));
 
 	(void)fd;
 	if (error != 0) {
@@ -580,7 +580,7 @@ int drmGetDevice2(int fd, uint32_t flags, drmDevicePtr *device) { (void)fd; (voi
 void drmFreeDevice(drmDevicePtr *device) { (void)device; }
 
 /*
- * The IOSurfaces mapped in this process, by address (hakios_drm_host_surface): a host pointer Turnip is asked to import
+ * The IOSurfaces mapped in this process, by address (darwin_drm_host_surface): a host pointer Turnip is asked to import
  * (VK_EXT_external_memory_host) is the memory of one of them, and the kernel makes a buffer of a surface by its ID
  * (drmPrimeFDToHandle). A surface's mapping lasts as long as the surface; a later surface at the same address replaces it.
  */
@@ -591,7 +591,7 @@ static pthread_mutex_t host_surfaces_lock = PTHREAD_MUTEX_INITIALIZER;
 
 __attribute__((visibility("default")))     /* (called by whoever maps the surface, outside Turnip) */
 void
-hakios_drm_host_surface(const void *base, uint64_t size, uint32_t surface)
+darwin_drm_host_surface(const void *base, uint64_t size, uint32_t surface)
 {
 	unsigned i, free_slot = HOST_SURFACES;
 
@@ -614,7 +614,7 @@ hakios_drm_host_surface(const void *base, uint64_t size, uint32_t surface)
 }
 
 uint32_t
-hakios_drm_host_surface_at(const void *base, uint64_t size)
+darwin_drm_host_surface_at(const void *base, uint64_t size)
 {
 	uint32_t surface = 0;
 
@@ -630,10 +630,10 @@ hakios_drm_host_surface_at(const void *base, uint64_t size)
 }
 
 int
-hakios_drm_user_memory(int fd, const void *address, uint64_t size, uint32_t *handle)
+darwin_drm_user_memory(int fd, const void *address, uint64_t size, uint32_t *handle)
 {
 	struct { uint64_t address, size; uint32_t handle, flags; } request = { (uintptr_t)address, size, 0, 0 };
-	int error = call(HAKIOS_GPU_USER_MEMORY, &request, sizeof(request));
+	int error = call(DARWIN_GPU_USER_MEMORY, &request, sizeof(request));
 
 	(void)fd;
 	if (error != 0) {

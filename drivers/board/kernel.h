@@ -3,8 +3,8 @@
  * registers and memory, a physical address, a thread's name and end, the loader's log and its way
  * back, the RAM disk. Declared once here, as XNU defines them.
  */
-#ifndef _HAKIOS_KERNEL_H
-#define _HAKIOS_KERNEL_H
+#ifndef _DARWIN_KERNEL_H
+#define _DARWIN_KERNEL_H
 
 #include <mach/mach_types.h>
 #include <sys/types.h>
@@ -23,4 +23,4 @@ extern void loader_return(void);
 extern dev_t mdevlookup(int devid);
 extern int mdevgetkernelrange(dev_t dev, vm_offset_t *base, uint64_t *size);
 
-#endif /* _HAKIOS_KERNEL_H */
+#endif /* _DARWIN_KERNEL_H */

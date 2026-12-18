@@ -51,7 +51,7 @@ PARTS = [
     ('Touch (FocalTech firmware)', 'focaltech', [], [r'failed', r'is not started']),
     ('Buttons', 'buttons', [r'believed from here on'],
      [r'giving up', r'of the arbiter only: no buttons', r'which has no keys this driver reads', r'has not been read for']),
-    ('Camera', 'camera', [r'/dev/hakios-camera: the'], [r'REFUSED', r'not ready', r'nothing more is written in this run',
+    ('Camera', 'camera', [r'/dev/darwin-camera: the'], [r'REFUSED', r'not ready', r'nothing more is written in this run',
                                                      r'no frames in this run']),
     ('CPU frequency', 'cpufreq', [r'group \d+ .*MHz'], [r'failed', r'not in charge of its clock']),
     ('Memory bandwidth', 'ddr', [r'memory bandwidth vote \d+ on'], [r'no vote']),

@@ -18,7 +18,7 @@ set -e -o pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"         # (focaltech_stub)
-K=$HAKIOS_KERNEL
+K=$DARWIN_KERNEL
 BD=$K/deps
 HOST_OS=$(uname -s)
 JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.logicalcpu)}
@@ -63,10 +63,10 @@ if [ ! -f "$FW" ]; then
 	focaltech_stub > "$FW"
 fi
 # the board table: a row for every device package that is there now (arch/arm64/boot/dts/ of the repository and
-# HAKIOS_DEVICES). Made anew each build and put in the tree only when it differs, so that a build with
+# DARWIN_DEVICES). Made anew each build and put in the tree only when it differs, so that a build with
 # the same boards recompiles nothing for it.
 mkdir -p "$XNUDEPS/boards"
-"$HAKIOS/tools/gen_headers.py" --out "$XNUDEPS/boards" | sed 's/^/build.sh: /'
+"$DARWIN_TREE/tools/gen_headers.py" --out "$XNUDEPS/boards" | sed 's/^/build.sh: /'
 update "$XNU_SRC/bsd/dev/board/board_table.h" < "$XNUDEPS/boards/board_table.h"
 # ... and the kernel's configuration, of KCONFIG_FRAGMENTS (build.config.arm64): which drivers are started
 update "$XNU_SRC/bsd/dev/board/kconfig.h" < "$XNUDEPS/boards/kconfig.h"
@@ -220,7 +220,7 @@ KERNEL_BUILD_DATE=${KERNEL_BUILD_DATE:-$(LC_ALL=C date -u)}
 export KERNEL_BUILD_DATE
 xnumake() {
 	HOST_CC="clang -include $XNUDEPS/hostinc/hostcompat.h -I$XNUDEPS/hostinc -Wno-unused-command-line-argument -Wno-error=implicit-function-declaration"
-	(cd "$XNU_SRC" && XNU_KERNEL_BUILD=1 make DEFAULT_TARGET=build HAKIOS_OBJECTS="$WIFI_OBJECT" SDKROOT=iphoneos ARCH_CONFIGS="$ARCH_CONFIG" MACHINE_CONFIGS="$MACHINE_CONFIG" \
+	(cd "$XNU_SRC" && XNU_KERNEL_BUILD=1 make DEFAULT_TARGET=build DARWIN_OBJECTS="$WIFI_OBJECT" SDKROOT=iphoneos ARCH_CONFIGS="$ARCH_CONFIG" MACHINE_CONFIGS="$MACHINE_CONFIG" \
 		KERNEL_CONFIGS="$KERNEL_CONFIG" ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=$XNU_ARCH RC_DARWIN_KERNEL_VERSION=${UPSTREAM_TAG#xnu-} \
 		BUILD_WERROR="$BUILD_WERROR" BUILD_LTO="$BUILD_LTO" DO_CTFMERGE=0 BUILD_DSYM=0 PLUTIL=plutil \
 		HOST_CC="$HOST_CC" \
@@ -229,11 +229,11 @@ xnumake() {
 
 # objects of arm64 and arm64e builds share BUILD/obj (the old workspace did both): start over on a change
 # (and of the processor flags: kernel/env.sh XNU_CPU_FLAGS)
-if [ -f "$XNU_SRC/BUILD/obj/hakios-arch" ] && [ "$(cat "$XNU_SRC/BUILD/obj/hakios-arch")" != "$XNU_ARCH ${XNU_CPU_FLAGS:-}" ]; then
+if [ -f "$XNU_SRC/BUILD/obj/darwin-arch" ] && [ "$(cat "$XNU_SRC/BUILD/obj/darwin-arch")" != "$XNU_ARCH ${XNU_CPU_FLAGS:-}" ]; then
 	log "architecture or processor flags changed: discarding BUILD/obj"
 	rm -rf "$XNU_SRC/BUILD/obj"
 fi
-mkdir -p "$XNU_SRC/BUILD/obj" && echo "$XNU_ARCH ${XNU_CPU_FLAGS:-}" > "$XNU_SRC/BUILD/obj/hakios-arch"
+mkdir -p "$XNU_SRC/BUILD/obj" && echo "$XNU_ARCH ${XNU_CPU_FLAGS:-}" > "$XNU_SRC/BUILD/obj/darwin-arch"
 
 # --- 3. the kernel's own static libraries, against this tree's headers -------------------------
 LIB=$SL/lib/kernel
@@ -274,15 +274,15 @@ fi
 cd "$XNU_SRC"
 [ $# -gt 0 ] || set -- -j$JOBS
 xnumake "$@" 2>&1 | tee "$XNUDEPS/build.log"
-# XNU_WARNINGS=1: of the compiler's warnings, those in HakiOS' own files (kernel/overlay), which are to have none
+# XNU_WARNINGS=1: of the compiler's warnings, those in Darwin' own files (kernel/overlay), which are to have none
 if [ "${XNU_WARNINGS:-0}" = 1 ]; then
 	ours=$(cd "$K/overlay" && find . -type f -name '*.[ch]*' | sed "s|^\./|$XNU_SRC/|")
 	grep -F -f <(printf '%s:\n' $ours) "$XNUDEPS/build.log" | grep ': warning: ' | sort -u > "$XNUDEPS/warnings-ours.txt" || true
 	if [ -s "$XNUDEPS/warnings-ours.txt" ]; then
-		log "warnings in HakiOS' files ($(wc -l < "$XNUDEPS/warnings-ours.txt")):"
+		log "warnings in Darwin' files ($(wc -l < "$XNUDEPS/warnings-ours.txt")):"
 		sed "s|^$XNU_SRC/|  |" "$XNUDEPS/warnings-ours.txt"
 	else
-		log "no warning in HakiOS' files (of those this build compiled)"
+		log "no warning in Darwin' files (of those this build compiled)"
 	fi
 fi
 KF=$XNU_SRC/BUILD/obj/$OBJECT

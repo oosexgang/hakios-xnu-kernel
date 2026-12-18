@@ -16,7 +16,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-os.environ.pop('HAKIOS_DEVICES', None)  # (the phones of the machine it runs on are not the test's)
+os.environ.pop('DARWIN_DEVICES', None)  # (the phones of the machine it runs on are not the test's)
 spec = importlib.util.spec_from_file_location('image', ROOT / 'tools/image.py')
 image = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(image)
@@ -28,7 +28,7 @@ BOARD = ('/ {\n\tname = "zeta";\n\tdescription = "Phone zeta";\n\tsoc = "sm0001"
          '\tuefi {\n\t\tfd-base = <0x9FD00000>;\n\t\tfd-size = <0x1000>;\n\t};\n'
          '\tboot {\n\t\tfastboot-product = "zeta";\n\t\tcpus = <8>;\n\t\tbootargs = "backlight=1", "wifi=0";\n\t};\n};\n')
 KERNEL = b'\xcf\xfa\xed\xfe' + bytes(range(256)) * 8 + b'\0zeta\0'
-LOADER = b'MZ' + b'\0' * 62 + b'hakios-placeholder\0zeta\0' + b'\x90' * 200
+LOADER = b'MZ' + b'\0' * 62 + b'darwin-placeholder\0zeta\0' + b'\x90' * 200
 APPLE_LOADER = b'MZ' + b'\0' * 62 + b'iPhone12,1\0zeta\0' + b'\x90' * 200
 SHIM = struct.pack('<IIQQQQQQ4sI', 0x14000010, 0, 0x9FD00000, 0x1000, 0, 0, 0, 0, b'ARMd', 0) + b'code'
 UEFI_IMAGE = bytes(range(256)) * 16

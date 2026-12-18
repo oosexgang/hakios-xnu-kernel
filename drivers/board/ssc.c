@@ -44,7 +44,7 @@
 
 extern kern_return_t thread_terminate(thread_t thread);
 /* the panel's automatic brightness (board/backlight.c): the light sensor's every reading goes there */
-extern void hakios_als_report(uint32_t millilux, const char *source);
+extern void darwin_als_report(uint32_t millilux, const char *source);
 
 #define QMI_SSC                 400u
 #define SSC_CONTROL             0x20u
@@ -65,32 +65,32 @@ extern void hakios_als_report(uint32_t millilux, const char *source);
 
 #define RATE_50_HZ              0x42480000u     /* 50.0f */
 
-static LCK_GRP_DECLARE(ssc_lock_group, "hakios-ssc");
+static LCK_GRP_DECLARE(ssc_lock_group, "darwin-ssc");
 static LCK_MTX_DECLARE(ssc_lock, &ssc_lock_group);       /* what the receive side writes and the rest reads */
 
 static const struct {
 	const char *type;               /* the hub's data type */
 	const char *name;               /* ours, for the log */
 	bool on_change;                 /* reports when its value changes (514), not at a rate (513) */
-} kinds[HAKIOS_MOTION_SENSORS] = {
-	[HAKIOS_MOTION_ACCEL] = { "accel", "accelerometer", false },
-	[HAKIOS_MOTION_GYRO] = { "gyro", "gyroscope", false },
-	[HAKIOS_MOTION_MAG] = { "mag", "magnetometer", false },
-	[HAKIOS_MOTION_LIGHT] = { "ambient_light", "light sensor", true },
-	[HAKIOS_MOTION_PROXIMITY] = { "proximity", "proximity sensor", true },
-	[HAKIOS_MOTION_STEPS] = { "pedometer", "step counter", true },
-	[HAKIOS_MOTION_PICKUP] = { "pickup", "pick-up gesture", true },
+} kinds[DARWIN_MOTION_SENSORS] = {
+	[DARWIN_MOTION_ACCEL] = { "accel", "accelerometer", false },
+	[DARWIN_MOTION_GYRO] = { "gyro", "gyroscope", false },
+	[DARWIN_MOTION_MAG] = { "mag", "magnetometer", false },
+	[DARWIN_MOTION_LIGHT] = { "ambient_light", "light sensor", true },
+	[DARWIN_MOTION_PROXIMITY] = { "proximity", "proximity sensor", true },
+	[DARWIN_MOTION_STEPS] = { "pedometer", "step counter", true },
+	[DARWIN_MOTION_PICKUP] = { "pickup", "pick-up gesture", true },
 };
 
-/* what streams: the sensors' users say (kern.hakios.sensors_wanted); the orientation and the brightness at the start */
-static volatile uint32_t wanted = 1u << HAKIOS_MOTION_ACCEL | 1u << HAKIOS_MOTION_LIGHT | 1u << HAKIOS_MOTION_STEPS |
-    1u << HAKIOS_MOTION_PICKUP;
+/* what streams: the sensors' users say (kern.darwin.sensors_wanted); the orientation and the brightness at the start */
+static volatile uint32_t wanted = 1u << DARWIN_MOTION_ACCEL | 1u << DARWIN_MOTION_LIGHT | 1u << DARWIN_MOTION_STEPS |
+    1u << DARWIN_MOTION_PICKUP;
 static uint32_t active;                 /* what streams now (follow_wanted()); a single-shot sensor's bit is cleared when it fires */
 static uint32_t single_shot;            /* the sensors whose stream type (attribute 16) is 2: one event, then off */
 
 static struct {
-	const struct hakios_qrtr_ops *transport;
-	struct hakios_qrtr_port *port;
+	const struct darwin_qrtr_ops *transport;
+	struct darwin_qrtr_port *port;
 	uint32_t node, peer;            /* the hub's node and port; peer 0: not there */
 	uint16_t transaction;
 	volatile bool wanted, runs;
@@ -102,9 +102,9 @@ static struct {
 		bool told;              /* its attributes were said */
 		uint32_t raw_said;      /* its unknown events said in full so far */
 		char name[40], vendor[40];
-	} sensor[HAKIOS_MOTION_SENSORS];
-	struct hakios_motion motion;
-	struct hakios_motion_ring ring;
+	} sensor[DARWIN_MOTION_SENSORS];
+	struct darwin_motion motion;
+	struct darwin_motion_ring ring;
 } ssc;
 
 static void say_raw(unsigned s, uint32_t message, const uint8_t *data, size_t length);
@@ -113,7 +113,7 @@ static void say_raw(unsigned s, uint32_t message, const uint8_t *data, size_t le
 static uint32_t
 keep_sample(unsigned s, uint64_t hub_time, const uint32_t v[3], int32_t accuracy)
 {
-	uint32_t count = ++ssc.motion.sample[s].count, at = (count - 1) % HAKIOS_MOTION_RING;
+	uint32_t count = ++ssc.motion.sample[s].count, at = (count - 1) % DARWIN_MOTION_RING;
 	uint64_t now = mach_absolute_time();
 
 	ssc.motion.sample[s].time = now;
@@ -439,7 +439,7 @@ ask_stream(unsigned s, uint32_t rate_bits)
 static int
 sensor_of(uint64_t low, uint64_t high)
 {
-	for (unsigned s = 0; s < HAKIOS_MOTION_SENSORS; s++) {
+	for (unsigned s = 0; s < DARWIN_MOTION_SENSORS; s++) {
 		if (ssc.sensor[s].found && ssc.sensor[s].low == low && ssc.sensor[s].high == high) {
 			return (int)s;
 		}
@@ -491,7 +491,7 @@ lookup_event(const uint8_t *data, size_t length)
 			tell("ssc: lookup \"%s\": %u sensor(s)%s\n", name, ids, ids ? "" : " (none)");
 		}
 	}
-	for (unsigned s = 0; s < HAKIOS_MOTION_SENSORS && type != NULL; s++) {
+	for (unsigned s = 0; s < DARWIN_MOTION_SENSORS && type != NULL; s++) {
 		if (strlen(kinds[s].type) == type_length && memcmp(kinds[s].type, type, type_length) == 0) {
 			ssc.sensor[s].lookups++;
 			if (ids != 0 && !ssc.sensor[s].found) {
@@ -654,11 +654,11 @@ sample_event(unsigned s, uint64_t hub_time, const uint8_t *data, size_t length)
 			accuracy = (int32_t)value;
 		}
 	}
-	if (s == HAKIOS_MOTION_PROXIMITY && k >= 2) {
+	if (s == DARWIN_MOTION_PROXIMITY && k >= 2) {
 		/* (Xiaomi's: the event's bytes are floats, near as 1.0, then its reading: kept as whole numbers) */
 		v[0] = milli(v[0]) >= 500 ? 1 : 0;
 		v[1] = (uint32_t)(milli(v[1]) / 1000);
-	} else if (k < (s == HAKIOS_MOTION_LIGHT || s == HAKIOS_MOTION_STEPS ? 1u : 3u)) {
+	} else if (k < (s == DARWIN_MOTION_LIGHT || s == DARWIN_MOTION_STEPS ? 1u : 3u)) {
 		say_raw(s, EVENT_SAMPLE, data, length);
 		ssc.bad++;
 		return;
@@ -666,12 +666,12 @@ sample_event(unsigned s, uint64_t hub_time, const uint8_t *data, size_t length)
 	lck_mtx_lock(&ssc_lock);
 	count = keep_sample(s, hub_time, v, accuracy);
 	lck_mtx_unlock(&ssc_lock);
-	if (s == HAKIOS_MOTION_LIGHT) {
+	if (s == DARWIN_MOTION_LIGHT) {
 		long long millilux = milli(v[0]);
 
-		hakios_als_report(millilux < 0 ? 0 : millilux > 0xffffffffll ? 0xffffffffu : (uint32_t)millilux, "stk3a5x");
+		darwin_als_report(millilux < 0 ? 0 : millilux > 0xffffffffll ? 0xffffffffu : (uint32_t)millilux, "stk3a5x");
 	}
-	if (count <= 2 && s == HAKIOS_MOTION_PROXIMITY) {
+	if (count <= 2 && s == DARWIN_MOTION_PROXIMITY) {
 		tell("ssc: proximity %u: %s (reading %u)\n", count, v[0] ? "near" : "far", v[1]);
 	} else if (count <= 2) {
 		tell("ssc: %s sample %u: %s%lld.%03d %s%lld.%03d %s%lld.%03d, accuracy %d (hub time %llu, ours %llu)\n", kinds[s].name, count,
@@ -736,7 +736,7 @@ proximity_event(uint64_t hub_time, const uint8_t *data, size_t length)
 		uint32_t v[3] = { near, raw, 0 };
 
 		lck_mtx_lock(&ssc_lock);
-		count = keep_sample(HAKIOS_MOTION_PROXIMITY, hub_time, v, 3);
+		count = keep_sample(DARWIN_MOTION_PROXIMITY, hub_time, v, 3);
 		lck_mtx_unlock(&ssc_lock);
 	}
 	if (count <= 4) {
@@ -781,9 +781,9 @@ report(const uint8_t *data, size_t length)
 			if (low == SSC_LOOKUP_ID && high == SSC_LOOKUP_ID && message == EVENT_LOOKUP && body != NULL) {
 				lookup_event(body, body_length);
 			} else if ((s = sensor_of(low, high)) >= 0 && body != NULL) {
-				if (s == HAKIOS_MOTION_PICKUP && message != EVENT_CONFIG && message != EVENT_ATTRIBUTES && message != 1022) {
+				if (s == DARWIN_MOTION_PICKUP && message != EVENT_CONFIG && message != EVENT_ATTRIBUTES && message != 1022) {
 					gesture_event((unsigned)s, (uint32_t)message, hub_time, body, body_length);
-				} else if (message == EVENT_PROXIMITY && s == HAKIOS_MOTION_PROXIMITY) {
+				} else if (message == EVENT_PROXIMITY && s == DARWIN_MOTION_PROXIMITY) {
 					proximity_event(hub_time, body, body_length);
 				} else if (message == EVENT_SAMPLE) {
 					sample_event((unsigned)s, hub_time, body, body_length);
@@ -791,7 +791,7 @@ report(const uint8_t *data, size_t length)
 					attributes_event((unsigned)s, body, body_length);
 				} else if (message == EVENT_CONFIG) {
 					config_event((unsigned)s, body, body_length);
-				} else if (s == HAKIOS_MOTION_STEPS || s == HAKIOS_MOTION_PICKUP) {
+				} else if (s == DARWIN_MOTION_STEPS || s == DARWIN_MOTION_PICKUP) {
 					say_raw((unsigned)s, (uint32_t)message, body, body_length);
 				} else if (ssc.events <= 200) {
 					tell("ssc: the %s says event %llu (%zu bytes)\n", kinds[s].name, message, body_length);
@@ -878,7 +878,7 @@ ssc_server(__unused void *context, bool arrived, uint32_t service, __unused uint
 static void
 say_state(const char *when)
 {
-	struct hakios_motion m;
+	struct darwin_motion m;
 
 	lck_mtx_lock(&ssc_lock);
 	m = ssc.motion;
@@ -900,7 +900,7 @@ follow_wanted(uint32_t *now_active)
 
 	uint32_t want = wanted;
 
-	for (unsigned s = 0; s < HAKIOS_MOTION_SENSORS; s++) {
+	for (unsigned s = 0; s < DARWIN_MOTION_SENSORS; s++) {
 		bool on = (*active_bits >> s) & 1, should = ((want >> s) & 1) && ssc.sensor[s].found;
 
 		if (on == should || ssc.peer == 0) {
@@ -947,17 +947,17 @@ ssc_thread(__unused void *parameter, __unused wait_result_t result)
 	 * soon as it is wanted.
 	 */
 	while (ssc.wanted) {
-		if (found < HAKIOS_MOTION_SENSORS && round < 36 && (last_lookup == 0 || now_ns() - last_lookup > 5000000000ull)) {
+		if (found < DARWIN_MOTION_SENSORS && round < 36 && (last_lookup == 0 || now_ns() - last_lookup > 5000000000ull)) {
 			last_lookup = now_ns();
 			round++;
-			for (unsigned s = 0; s < HAKIOS_MOTION_SENSORS; s++) {
+			for (unsigned s = 0; s < DARWIN_MOTION_SENSORS; s++) {
 				if (!ssc.sensor[s].found) {
 					ask_lookup(kinds[s].type, true);
 				}
 			}
 		}
 		found = 0;
-		for (unsigned s = 0; s < HAKIOS_MOTION_SENSORS; s++) {
+		for (unsigned s = 0; s < DARWIN_MOTION_SENSORS; s++) {
 			found += ssc.sensor[s].found;
 			if (ssc.sensor[s].found && !((ssc.motion.found >> s) & 1)) {
 				lck_mtx_lock(&ssc_lock);
@@ -973,7 +973,7 @@ ssc_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 		sleep_ms(100);
 	}
-	for (unsigned s = 0; s < HAKIOS_MOTION_SENSORS && ssc.peer != 0; s++) {
+	for (unsigned s = 0; s < DARWIN_MOTION_SENSORS && ssc.peer != 0; s++) {
 		if ((active >> s) & 1) {
 			ssc_request(ssc.sensor[s].low, ssc.sensor[s].high, MSG_DISABLE, NULL, 0);
 		}
@@ -985,7 +985,7 @@ out:
 }
 
 void
-hakios_ssc_dsp_up(const struct hakios_qrtr_ops *transport)
+darwin_ssc_dsp_up(const struct darwin_qrtr_ops *transport)
 {
 	uint32_t on = 0;
 	thread_t thread;
@@ -1002,7 +1002,7 @@ hakios_ssc_dsp_up(const struct hakios_qrtr_ops *transport)
 		tell("ssc: no port on the audio DSP's router: no sensors\n");
 		return;
 	}
-	ssc.motion.version = HAKIOS_MOTION_VERSION;
+	ssc.motion.version = DARWIN_MOTION_VERSION;
 	ssc.wanted = true;
 	ssc.runs = true;
 	if (kernel_thread_start(ssc_thread, NULL, &thread) != KERN_SUCCESS) {
@@ -1013,7 +1013,7 @@ hakios_ssc_dsp_up(const struct hakios_qrtr_ops *transport)
 }
 
 void
-hakios_ssc_dsp_down(void)
+darwin_ssc_dsp_down(void)
 {
 	if (!ssc.runs && ssc.port == NULL) {
 		return;
@@ -1032,17 +1032,17 @@ hakios_ssc_dsp_down(void)
 static int
 sysctl_motion SYSCTL_HANDLER_ARGS
 {
-	struct hakios_motion m;
+	struct darwin_motion m;
 
 #pragma unused(oidp, arg1, arg2)
 	lck_mtx_lock(&ssc_lock);
 	m = ssc.motion;
 	lck_mtx_unlock(&ssc_lock);
-	m.version = HAKIOS_MOTION_VERSION;
+	m.version = DARWIN_MOTION_VERSION;
 	return SYSCTL_OUT(req, &m, sizeof(m));
 }
 
-/* Which sensors stream: a bit per sensor (HAKIOS_MOTION_*), set by their users (backboardd's services, inject.c). */
+/* Which sensors stream: a bit per sensor (DARWIN_MOTION_*), set by their users (backboardd's services, inject.c). */
 static int
 sysctl_sensors_wanted SYSCTL_HANDLER_ARGS
 {
@@ -1053,7 +1053,7 @@ sysctl_sensors_wanted SYSCTL_HANDLER_ARGS
 	if (error != 0 || req->newptr == USER_ADDR_NULL) {
 		return error;
 	}
-	if (value < 0 || value >= (1 << HAKIOS_MOTION_SENSORS)) {
+	if (value < 0 || value >= (1 << DARWIN_MOTION_SENSORS)) {
 		return EINVAL;
 	}
 	wanted = (uint32_t)value;
@@ -1063,7 +1063,7 @@ sysctl_sensors_wanted SYSCTL_HANDLER_ARGS
 static int
 sysctl_motion_ring SYSCTL_HANDLER_ARGS
 {
-	struct hakios_motion_ring *r = kalloc_data(sizeof(*r), Z_WAITOK);
+	struct darwin_motion_ring *r = kalloc_data(sizeof(*r), Z_WAITOK);
 	int error;
 
 #pragma unused(oidp, arg1, arg2)
@@ -1073,16 +1073,16 @@ sysctl_motion_ring SYSCTL_HANDLER_ARGS
 	lck_mtx_lock(&ssc_lock);
 	*r = ssc.ring;
 	lck_mtx_unlock(&ssc_lock);
-	r->version = HAKIOS_MOTION_VERSION;
+	r->version = DARWIN_MOTION_VERSION;
 	error = SYSCTL_OUT(req, r, sizeof(*r));
 	kfree_data(r, sizeof(*r));
 	return error;
 }
 
-SYSCTL_DECL(_kern_hakios);
-SYSCTL_PROC(_kern_hakios, OID_AUTO, motion_ring, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
-    sysctl_motion_ring, "S,hakios_motion_ring", "every sensor's last samples (struct hakios_motion_ring, sys/board/motion.h)");
-SYSCTL_PROC(_kern_hakios, OID_AUTO, sensors_wanted, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+SYSCTL_DECL(_kern_darwin);
+SYSCTL_PROC(_kern_darwin, OID_AUTO, motion_ring, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_motion_ring, "S,darwin_motion_ring", "every sensor's last samples (struct darwin_motion_ring, sys/board/motion.h)");
+SYSCTL_PROC(_kern_darwin, OID_AUTO, sensors_wanted, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
     sysctl_sensors_wanted, "I", "the sensors that are to stream, a bit each (sys/board/motion.h)");
-SYSCTL_PROC(_kern_hakios, OID_AUTO, motion, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
-    sysctl_motion, "S,hakios_motion", "the motion sensors' latest samples (struct hakios_motion, sys/board/motion.h)");
+SYSCTL_PROC(_kern_darwin, OID_AUTO, motion, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_motion, "S,darwin_motion", "the motion sensors' latest samples (struct darwin_motion, sys/board/motion.h)");

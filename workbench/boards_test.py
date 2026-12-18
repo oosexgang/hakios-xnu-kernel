@@ -14,8 +14,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# The tests describe boards of their own; packages of the machine they run on (HAKIOS_DEVICES) are not theirs.
-os.environ.pop('HAKIOS_DEVICES', None)
+# The tests describe boards of their own; packages of the machine they run on (DARWIN_DEVICES) are not theirs.
+os.environ.pop('DARWIN_DEVICES', None)
 spec = importlib.util.spec_from_file_location('boards', ROOT / 'tools/boards.py')
 boards = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(boards)
@@ -745,8 +745,8 @@ class Generate(Sandbox):
 
     def test_the_table_carries_the_values(self):
         text = boards.table_text(*boards.load())
-        for expected in ('.name = "phone"', '.soc = "sm0001"', '.features = HAKIOS_HAS_CPUFREQ_EPSS,',
-                         '.type = HAKIOS_BACKLIGHT_DCS, .video_mode = 0, .bytes = 2,', '.dsi = 0x0ae94000,',
+        for expected in ('.name = "phone"', '.soc = "sm0001"', '.features = DARWIN_HAS_CPUFREQ_EPSS,',
+                         '.type = DARWIN_BACKLIGHT_DCS, .video_mode = 0, .bytes = 2,', '.dsi = 0x0ae94000,',
                          '.raw_min = 1, .raw_max = 2047, .raw_restore = 0,', '.dispcc_mdss_gdscr = 0x3000,',
                          '.tsens = { 0x0c263000, 0x0c265000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },', '.floor_mhz = { 1000, 1100, 1100 },',
                          '.epss = 0x18591000, .epss_domain_size = 0x1000,', '.domain_cores = { 4, 3, 1 },', '"cpufreq-epss"'):
@@ -759,7 +759,7 @@ class Generate(Sandbox):
                  '\t\tdomains = <0x18591000 0x18593800 0x18595800>;\n')
         text = boards.table_text(*boards.load())
         self.assertIn('.domains = { 0x18591000, 0x18593800, 0x18595800 },', text)
-        self.assertIn('.block = HAKIOS_CPUFREQ_OSM,', text)
+        self.assertIn('.block = DARWIN_CPUFREQ_OSM,', text)
 
     def test_the_table_leaves_the_epss_defaults_unsaid(self):
         text = boards.table_text(*boards.load())
@@ -773,7 +773,7 @@ class Generate(Sandbox):
         path.write_text(path.read_text().replace('"cpufreq-epss"', '"cpufreq-epss", "gpu-a660"') +
                         GPU.replace('\t};\n};', '\t\talt-model = "Adreno 643";\n\t\talt-bins = <0xac>;\n\t\tzap-must-authenticate;\n\t};\n};'))
         text = boards.table_text(*boards.load())
-        for expected in ('HAKIOS_HAS_CPUFREQ_EPSS | HAKIOS_HAS_GPU_A660,', '.model = "Adreno 642", .firmware = "fw-phone",',
+        for expected in ('DARWIN_HAS_CPUFREQ_EPSS | DARWIN_HAS_GPU_A660,', '.model = "Adreno 642", .firmware = "fw-phone",',
                          '.alt_model = "Adreno 643", .alt_bins = { 0xac, 0xac },',       # (not bin 0 in the empty place)
                          '.chip_id = 0x06060010, .gmem_bytes = 1536 * 1024,', '.uche_cmdq_config = 0x0,',
                          '.gcc_debug_gpucc = 0x13c, .zap_must_authenticate = 1,', '.speed_count = 2, .default_speed = 2,',
@@ -986,7 +986,7 @@ class Generate(Sandbox):
 
         self.assertEqual(wired(), '')
         table = boards.table_text(*boards.load())
-        self.assertIn('HAKIOS_HAS_TOUCH_FT5X06', table)
+        self.assertIn('DARWIN_HAS_TOUCH_FT5X06', table)
         for line in ('.sda = 42, .scl = 43, .interrupt = 59, .reset = 58,', '.address = 0x38, .contacts = 10, .analog_enable = -1,',
                      '\t\t\t.analog_mv = 0,', '.max_x = 1080, .max_y = 2340,'):
             self.assertIn(line, table)
@@ -1049,12 +1049,12 @@ class Generate(Sandbox):
         self.assertEqual(wired(mount='"x", "y", "z"'), '')
         # a BMI160 instead: the same section, its own feature (and its bit in the table); never both chips for the one section
         lsm6dso = path.read_text()
-        self.assertIn('HAKIOS_HAS_IMU_LSM6DSO', boards.table_text(*boards.load()))
+        self.assertIn('DARWIN_HAS_IMU_LSM6DSO', boards.table_text(*boards.load()))
         path.write_text(lsm6dso.replace('"imu-lsm6dso"', '"imu-bmi160"').replace('<0x6a>', '<0x68>'))
         self.assertEqual(self.problems(), '')
         table = boards.table_text(*boards.load())
-        self.assertIn('HAKIOS_HAS_IMU_BMI160', table)
-        self.assertNotIn('HAKIOS_HAS_IMU_LSM6DSO', table)
+        self.assertIn('DARWIN_HAS_IMU_BMI160', table)
+        self.assertNotIn('DARWIN_HAS_IMU_LSM6DSO', table)
         self.assertIn('.address = 0x68, .full_scale = 4, .axis = { 0, 1, 2 }, .sign = { 1, 1, 1 } },', table)
         path.write_text(lsm6dso.replace('"imu-lsm6dso"', '"imu-lsm6dso", "imu-bmi160"'))
         self.assertIn('features "imu-lsm6dso" and "imu-bmi160" are two chips for the one imu { }', self.problems())
@@ -2358,7 +2358,7 @@ class Repository(unittest.TestCase):
         out = Path(tempfile.mkdtemp())
         try:
             for arguments, environment in ((['--devices', str(ROOT / 'workbench/devices')], {}),
-                                           ([], {'HAKIOS_DEVICES': str(ROOT / 'workbench/devices')})):
+                                           ([], {'DARWIN_DEVICES': str(ROOT / 'workbench/devices')})):
                 done = subprocess.run([str(ROOT / 'tools/boards.py')] + arguments +
                                       ['gen', '--out', str(out)],
                                       capture_output=True, text=True, env={**os.environ, **environment})

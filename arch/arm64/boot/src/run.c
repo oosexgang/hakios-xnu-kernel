@@ -40,11 +40,11 @@ static int starts_with(const char *s, const char *prefix);
 static int cores_left_on;
 
 /*
- * The payload's boot logo ("bootlogo": HakiOS OpenCore's Kernel > BootLogo, made by its OcBootLogoLib):
+ * The payload's boot logo ("bootlogo": Darwin OpenCore's Kernel > BootLogo, made by its OcBootLogoLib):
  * "HKLOGO2\0", u32 width, u32 height, then the pixels as the framebuffer takes them, rows from the top. The screen made
  * black, the picture in its middle, and the loader's own lines kept off the screen from here on: what the phone shows
  * until the window server's first frame. The row under it where the kernel's progress bar goes (boot-arg
- * hakios_bar_y); 0 when nothing was shown (no logo, a verbose boot, no screen, or a picture that does not fit).
+ * darwin_bar_y); 0 when nothing was shown (no logo, a verbose boot, no screen, or a picture that does not fit).
  */
 static uint32_t
 show_boot_logo(const uint8_t *logo, uint32_t size)
@@ -368,7 +368,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	if (bar_y != 0) {
 		char text[32];
 
-		format_into(text, sizeof(text), "hakios_bar_y=%d ", (uint64_t)bar_y);
+		format_into(text, sizeof(text), "darwin_bar_y=%d ", (uint64_t)bar_y);
 		for (const char *c = text; *c && n < BOOT_LINE_LENGTH - 1; c++) {
 			ba->commandLine[n++] = *c;
 		}
@@ -506,7 +506,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	 * authentication (QEMU's cortex-a76) takes the keys' instructions for undefined ones.
 	 */
 	if (g_probe_keys_pa != 0) {
-		dt_prop_u64(&w, "hakios,secondary-entry", (uint64_t)(uintptr_t)&secondary_cpu_entry);
+		dt_prop_u64(&w, "darwin,secondary-entry", (uint64_t)(uintptr_t)&secondary_cpu_entry);
 	}
 	/* the time now, by the firmware's clock (the kernel has no real-time clock driver) */
 	uint64_t epoch = firmware_epoch();

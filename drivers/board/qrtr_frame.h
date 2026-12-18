@@ -4,8 +4,8 @@
  * (the audio DSP's and the Wi-Fi's); what each does with a datagram is its own. The bytes are the other
  * processor's: nothing here trusts a size or an offset to be inside what arrived.
  */
-#ifndef HAKIOS_QRTR_FRAME_H
-#define HAKIOS_QRTR_FRAME_H
+#ifndef DARWIN_QRTR_FRAME_H
+#define DARWIN_QRTR_FRAME_H
 
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
@@ -59,4 +59,4 @@ qrtr_frame(const uint8_t *data, uint32_t length, struct qrtr_header *header, uin
 	return QRTR_FRAME_OK;
 }
 
-#endif /* HAKIOS_QRTR_FRAME_H */
+#endif /* DARWIN_QRTR_FRAME_H */

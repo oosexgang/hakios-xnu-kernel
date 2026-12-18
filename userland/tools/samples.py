@@ -7,7 +7,7 @@ the same.
   tools/samples.py CONSOLE.log LIBRARY [IMAGE]      IMAGE: the file name in the log (default: LIBRARY's)
   tools/samples.py --profile CONSOLE.log LIBRARY    the functions the samples were in, most first
 
-For libhakios-air, LIBRARY is build/mesa26-linux/build/src/gallium/drivers/freedreno/libhakios-air.dylib
+For libdarwin-air, LIBRARY is build/mesa26-linux/build/src/gallium/drivers/freedreno/libdarwin-air.dylib
 of the build the image was made from."""
 import bisect
 import collections

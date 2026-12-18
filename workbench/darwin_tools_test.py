@@ -55,7 +55,7 @@ class Stage0(unittest.TestCase):
         return str(path)
 
     def test_the_mount_point_is_where_it_runs_init_from(self):
-        self.assertEqual(mkimage26.stage0_root(self.stage0([b'apfs', b'/hakios/sbin/init', b'/dev/md1'])), 'hakios')
+        self.assertEqual(mkimage26.stage0_root(self.stage0([b'apfs', b'/darwin/sbin/init', b'/dev/md1'])), 'darwin')
         # one built from a tree that still says another name: that name, which the system volume then links
         self.assertEqual(mkimage26.stage0_root(self.stage0([b'/older/sbin/init', b'/older'])), 'older')
 

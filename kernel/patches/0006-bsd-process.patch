@@ -7,7 +7,7 @@ diff --git a/bsd/dev/arm/kern_machdep.c b/bsd/dev/arm/kern_machdep.c
  				return 9;
 +#if !__has_feature(ptrauth_calls)
 +			/*
-+			 * hakios: a core without pointer authentication runs arm64e code as arm64. Its PAC
++			 * darwin: a core without pointer authentication runs arm64e code as arm64. Its PAC
 +			 * instructions are identities there: pacstrip rewrote them, osfmk/arm64/a64emu.c
 +			 * does the rest, and nothing is ever signed (exec sets IMGPF_NOJOP, the shared-region and
 +			 * dyld pagers write authenticated pointers unsigned). After any arm64 slice.
@@ -127,31 +127,31 @@ diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
   * Outputs:	none
   */
 +/*
-+ * Boot-arg errtrace=NAME:ERRNO (hakios): every system call of a process named NAME that fails with ERRNO, said with its
++ * Boot-arg errtrace=NAME:ERRNO (darwin): every system call of a process named NAME that fails with ERRNO, said with its
 + * number and first four arguments -- which call it is that a daemon dies of ("Operation not supported by device" and
 + * no word of what was asked), to be made to work rather than the daemon kept from asking. NAME "*" for every process;
 + * ERRNO 0 for every failure. errtrace=NAME:ERRNO:SYSCALL: that system call only, and with the caller's frame chain (the
 + * return addresses, and the shared cache's slide to name them by) -- which code of the process asks, when the call
 + * itself is one many libraries make (__mac_syscall for the Sandbox's container: PosterBoard, 27.11).
 + */
-+extern void hakios_tl(const char *format, ...) __printflike(1, 2);
-+extern uint32_t hakios_task_slide(void);
-+static char hakios_errtrace_name[MAXCOMLEN + 1];
-+static int hakios_errtrace_errno = -1;          /* -1: not looked up yet; -2: off */
-+static int hakios_errtrace_syscall = -1;        /* -1: every call, no frames */
++extern void darwin_tl(const char *format, ...) __printflike(1, 2);
++extern uint32_t darwin_task_slide(void);
++static char darwin_errtrace_name[MAXCOMLEN + 1];
++static int darwin_errtrace_errno = -1;          /* -1: not looked up yet; -2: off */
++static int darwin_errtrace_syscall = -1;        /* -1: every call, no frames */
 +
-+/* (sysctl kern.hakios.errtrace="NAME:ERRNO" the same in a run; "" off) */
++/* (sysctl kern.darwin.errtrace="NAME:ERRNO" the same in a run; "" off) */
 +static void
-+hakios_errtrace_set(const char *spec)
++darwin_errtrace_set(const char *spec)
 +{
 +	const char *colon = strchr(spec, ':');
 +
 +	if (colon == NULL || colon == spec || (size_t)(colon - spec) > MAXCOMLEN) {
-+		hakios_errtrace_errno = -2;
++		darwin_errtrace_errno = -2;
 +		return;
 +	}
-+	memcpy(hakios_errtrace_name, spec, (size_t)(colon - spec));
-+	hakios_errtrace_name[colon - spec] = 0;
++	memcpy(darwin_errtrace_name, spec, (size_t)(colon - spec));
++	darwin_errtrace_name[colon - spec] = 0;
 +	int e = 0, call = -1;
 +	const char *c;
 +	for (c = colon + 1; *c >= '0' && *c <= '9'; c++) {
@@ -163,59 +163,59 @@ diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
 +			call = call * 10 + (*c - '0');
 +		}
 +	}
-+	hakios_errtrace_syscall = call;
-+	hakios_errtrace_errno = e;
++	darwin_errtrace_syscall = call;
++	darwin_errtrace_errno = e;
 +}
 +
 +static int
-+hakios_errtrace_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
++darwin_errtrace_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
 +{
 +	char spec[48];
 +	int error;
 +
-+	if (hakios_errtrace_errno >= 0) {
-+		if (hakios_errtrace_syscall >= 0) {
-+			snprintf(spec, sizeof(spec), "%s:%d:%d", hakios_errtrace_name, hakios_errtrace_errno, hakios_errtrace_syscall);
++	if (darwin_errtrace_errno >= 0) {
++		if (darwin_errtrace_syscall >= 0) {
++			snprintf(spec, sizeof(spec), "%s:%d:%d", darwin_errtrace_name, darwin_errtrace_errno, darwin_errtrace_syscall);
 +		} else {
-+			snprintf(spec, sizeof(spec), "%s:%d", hakios_errtrace_name, hakios_errtrace_errno);
++			snprintf(spec, sizeof(spec), "%s:%d", darwin_errtrace_name, darwin_errtrace_errno);
 +		}
 +	} else {
 +		spec[0] = 0;
 +	}
 +	error = sysctl_io_string(req, spec, sizeof(spec), 0, NULL);
 +	if (error == 0 && req->newptr != USER_ADDR_NULL) {
-+		hakios_errtrace_set(spec);
++		darwin_errtrace_set(spec);
 +	}
 +	return error;
 +}
-+SYSCTL_DECL(_kern_hakios);
-+SYSCTL_PROC(_kern_hakios, OID_AUTO, errtrace, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, hakios_errtrace_sysctl, "A",
++SYSCTL_DECL(_kern_darwin);
++SYSCTL_PROC(_kern_darwin, OID_AUTO, errtrace, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, darwin_errtrace_sysctl, "A",
 +    "NAME:ERRNO: the failing system calls of that process said (errtrace=)");
 +
 +static void
-+hakios_errtrace(struct proc *p, int code, const syscall_arg_t *args, int error)
++darwin_errtrace(struct proc *p, int code, const syscall_arg_t *args, int error)
 +{
-+	if (__improbable(hakios_errtrace_errno == -1)) {
++	if (__improbable(darwin_errtrace_errno == -1)) {
 +		char arg[48] = "";
 +
-+		hakios_errtrace_errno = -2;
++		darwin_errtrace_errno = -2;
 +		if (PE_parse_boot_arg_str("errtrace", arg, sizeof(arg))) {
-+			hakios_errtrace_set(arg);
++			darwin_errtrace_set(arg);
 +		}
 +	}
-+	if (hakios_errtrace_errno < 0 || (hakios_errtrace_errno != 0 && error != hakios_errtrace_errno) || error == EJUSTRETURN ||
++	if (darwin_errtrace_errno < 0 || (darwin_errtrace_errno != 0 && error != darwin_errtrace_errno) || error == EJUSTRETURN ||
 +	    error == ERESTART) {
 +		return;
 +	}
-+	if (strcmp(hakios_errtrace_name, "*") != 0 && strncmp(p->p_comm, hakios_errtrace_name, MAXCOMLEN) != 0) {
++	if (strcmp(darwin_errtrace_name, "*") != 0 && strncmp(p->p_comm, darwin_errtrace_name, MAXCOMLEN) != 0) {
 +		return;
 +	}
-+	if (hakios_errtrace_syscall >= 0 && code != hakios_errtrace_syscall) {
++	if (darwin_errtrace_syscall >= 0 && code != darwin_errtrace_syscall) {
 +		return;
 +	}
-+	hakios_tl("errtrace: %s[%d] syscall %d -> %d (%#llx %#llx %#llx %#llx)\n", p->p_comm, proc_getpid(p), code, error,
++	darwin_tl("errtrace: %s[%d] syscall %d -> %d (%#llx %#llx %#llx %#llx)\n", p->p_comm, proc_getpid(p), code, error,
 +	    (unsigned long long)args[0], (unsigned long long)args[1], (unsigned long long)args[2], (unsigned long long)args[3]);
-+	if (hakios_errtrace_syscall >= 0) {
++	if (darwin_errtrace_syscall >= 0) {
 +		struct arm_saved_state *ss = find_user_regs(current_thread());
 +		uint64_t fp, frame[2];
 +		char frames[200];
@@ -224,7 +224,7 @@ diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
 +		if (ss == NULL || !is_saved_state64(ss)) {
 +			return;
 +		}
-+		n = snprintf(frames, sizeof(frames), "errtrace:   slide %x lr %llx:", hakios_task_slide(),
++		n = snprintf(frames, sizeof(frames), "errtrace:   slide %x lr %llx:", darwin_task_slide(),
 +		    get_saved_state_lr(ss) & 0x0000007fffffffffULL);
 +		fp = get_saved_state_fp(ss);
 +		for (int i = 0; i < 14 && fp != 0 && (fp & 7) == 0 && n < (int)sizeof(frames) - 16; i++) {
@@ -237,7 +237,7 @@ diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
 +			}
 +			fp = frame[0];
 +		}
-+		hakios_tl("%s\n", frames);
++		darwin_tl("%s\n", frames);
 +	}
 +}
 +
@@ -252,7 +252,7 @@ diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
 +		systrace_report(proc, syscode, uthread, error);
 +	}
 +	if (__improbable(error != 0)) {
-+		hakios_errtrace(proc, syscode, &uthread->uu_arg[0], error);
++		darwin_errtrace(proc, syscode, &uthread->uu_arg[0], error);
 +	}
 +
  #if CONFIG_MACF
@@ -265,7 +265,7 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
  #include <net/if_ether.h>               /* for ether_family_init() */
  #include <net/if_gif.h>                 /* for gif_init() */
  #include <miscfs/devfs/devfsdefs.h>     /* for devfs_kernel_mount() */
-+#include <sys/board/input.h>          /* hakios_drivers_init() */
++#include <sys/board/input.h>          /* darwin_drivers_init() */
  #include <vm/vm_kern.h>                 /* for kmem_suballoc() */
  #include <sys/proc_uuid_policy.h>       /* proc_uuid_policy_init() */
  #include <netinet/flow_divert.h>        /* flow_divert_init() */
@@ -282,7 +282,7 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
  
  		bsd_init_kprintf("calling devfs_kernel_mount\n");
  		devfs_kernel_mount(mounthere);
-+		hakios_drivers_init();          /* every driver of ours, in order (bsd/dev/board/drivers.c) */
++		darwin_drivers_init();          /* every driver of ours, in order (bsd/dev/board/drivers.c) */
  	}
  #endif /* DEVFS */
  
@@ -478,7 +478,7 @@ diff --git a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
  
 -	if (total_size > MLEN) {
 +	/*
-+	 * HakiOS: an event may fill a cluster, not only a small mbuf. Apple80211's report of the link's quality
++	 * Darwin: an event may fill a cluster, not only a small mbuf. Apple80211's report of the link's quality
 +	 * (event 39) is 592 bytes, the least IO80211 of iOS 27 takes (__dispatchlqmChangedEvent); Apple's drivers
 +	 * hand it over through their user client, the port's through a kernel event -- which stopped here at MLEN
 +	 * and was dropped, so wifid never heard the signal after a join and the status bar drew no bars.
@@ -597,7 +597,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	/*
 +	 * Boot-arg exec_swap=NAME:PATH: a program of that file name is run from PATH instead -- for a job whose
 +	 * definition is on the system image (BlueTool: Apple's knows no Qualcomm chip, "result 10", run w83o2; ours,
-+	 * /hakios/bin/bluetool, answers for the chip the kernel brought up)
++	 * /darwin/bin/bluetool, answers for the chip the kernel brought up)
 +	 */
 +	{
 +		static char swap[128];
@@ -622,7 +622,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  again:
  	error = namei(ndp);
 +	if (error && error != ENOENT && exec_failure_logged()) {
-+		{ char hk_line[200]; snprintf(hk_line, sizeof(hk_line), "hakios: exec lookup of %s: error %d (uid %d)\n", imgp->ip_strings, error, kauth_getuid()); loader_log_line(hk_line); }
++		{ char hk_line[200]; snprintf(hk_line, sizeof(hk_line), "darwin: exec lookup of %s: error %d (uid %d)\n", imgp->ip_strings, error, kauth_getuid()); loader_log_line(hk_line); }
 +	}
  	if (error) {
  		if (error == ERESTART) {
@@ -708,7 +708,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  #endif
  
  #if CONFIG_PERSONAS
-+/* hakios: a group the credential has already: its real, effective or saved group, or one of its list */
++/* darwin: a group the credential has already: its real, effective or saved group, or one of its list */
 +static bool
 +spawn_persona_gid_held(posix_cred_t pcred, gid_t gid)
 +{
@@ -735,7 +735,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 -	}
 -
 +	/*
-+	 * hakios: do not require PERSONA_MGMT_ENTITLEMENT -- nothing is signed here and AMFI is a
++	 * darwin: do not require PERSONA_MGMT_ENTITLEMENT -- nothing is signed here and AMFI is a
 +	 * stub, so no task carries it, yet ordinary programs (and package managers like Sileo, which
 +	 * becomes root by spawning into persona 99) depend on persona spawns.  The uid/gid-0 check
 +	 * below still keeps a non-root caller from gaining root this way.
@@ -750,10 +750,10 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 -	if (!persona) {
 -		return ESRCH;
 -	}
-+	/* hakios: no personas exist in this port; a missing one is not an error (see spawn_persona_adopt) */
++	/* darwin: no personas exist in this port; a missing one is not an error (see spawn_persona_adopt) */
 +
 +	/*
-+	 * hakios: the checks below are for a caller that is neither root nor entitled to manage personas -- the
++	 * darwin: the checks below are for a caller that is neither root nor entitled to manage personas -- the
 +	 * entitlement Apple's own check (above, taken out) asked of every persona spawn. Sileo
 +	 * (com.apple.private.persona-mgmt) runs mkdir, chown, chmod, mv, apt and dpkg as root this way from its own
 +	 * uid 501; refused (EPERM at the start of posix_spawn), no package was ever moved into apt's archives or
@@ -769,7 +769,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  		error = EPERM;
  	}
 +	/*
-+	 * hakios: nor with group 0 among its groups, or a group membership uid of 0: with the entitlement check gone that
++	 * darwin: nor with group 0 among its groups, or a group membership uid of 0: with the entitlement check gone that
 +	 * was the way left round the check above (wheel's files, root's group list)
 +	 */
 +	if (!may_manage && (px_persona->pspi_flags & POSIX_SPAWN_PERSONA_GROUPS)) {
@@ -783,7 +783,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +		}
 +	}
 +	/*
-+	 * hakios: and no identity it has not got, as setuid(), setgid() and setgroups() keep it: any other uid, gid,
++	 * darwin: and no identity it has not got, as setuid(), setgid() and setgroups() keep it: any other uid, gid,
 +	 * group or group-membership uid is somebody else's (a daemon's files, its processes to signal, operator's disks)
 +	 */
 +	if (!may_manage) {
@@ -822,7 +822,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	if (!persona) {
 -		return ESRCH;
 +		/*
-+		 * hakios: no personas exist in this port, so persona_lookup() fails for everyone.
++		 * darwin: no personas exist in this port, so persona_lookup() fails for everyone.
 +		 * What a caller asking for a persona actually wants is its credential (uid/gid/groups),
 +		 * not the persona object -- so apply that credential directly to the process instead of
 +		 * failing the spawn with ESRCH (which left callers such as a package manager waiting
@@ -858,7 +858,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
  {
  	proc_t p = ap;
-+	int hk_stage = 0;       /* hakios: which step a failed spawn stopped at (see bad:) */
++	int hk_stage = 0;       /* darwin: which step a failed spawn stopped at (see bad:) */
  	user_addr_t pid = uap->pid;
  	int ival[2];            /* dummy retval for setpgid() */
  	char *subsystem_root_path = NULL;
@@ -867,7 +867,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  				goto bad;
  			}
 +			/*
-+			 * hakios: Darwin 27's libsystem_kernel puts 8 bytes of new fields after psa_sec_flags
++			 * darwin: Darwin 27's libsystem_kernel puts 8 bytes of new fields after psa_sec_flags
 +			 * (a uint32_t at 0xac, a byte at 0xb0) and passes attr_size 0x100, not this kernel's
 +			 * 0xf8. The fields after them sit 8 bytes further on: crash count and throttle timeout
 +			 * at 0xb4, kqworkloop soft and hard limits at 0xbc, conclave memory limit at 0xc4
@@ -944,7 +944,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  
  bad:
 +	if ((error == EACCES || error == EPERM) && exec_failure_logged()) {
-+		{ char hk_line[200]; snprintf(hk_line, sizeof(hk_line), "hakios: posix_spawn %s: error %d at stage %d (uid %d)\n",
++		{ char hk_line[200]; snprintf(hk_line, sizeof(hk_line), "darwin: posix_spawn %s: error %d at stage %d (uid %d)\n",
 +		    imgp && imgp->ip_strings ? imgp->ip_strings : "?", error, hk_stage, kauth_getuid()); loader_log_line(hk_line); }
 +	}
  
@@ -1007,7 +1007,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  
  	assert(spawn_no_exec || exec_failure_reason == NULL);
 +	if ((error == EACCES || error == EPERM) && exec_failure_logged()) {
-+		{ char hk_line[200]; snprintf(hk_line, sizeof(hk_line), "hakios: posix_spawn returns %d, last stage %d (uid %d)\n", error, hk_stage, kauth_getuid()); loader_log_line(hk_line); }
++		{ char hk_line[200]; snprintf(hk_line, sizeof(hk_line), "darwin: posix_spawn returns %d, last stage %d (uid %d)\n", error, hk_stage, kauth_getuid()); loader_log_line(hk_line); }
 +	}
  	return error;
  }
@@ -1179,7 +1179,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +		}
 +		colon = rule[0] != 0 ? strchr(rule, ':') : NULL;
 +		/*
-+		 * NAME[,NAME...]:VAR=VALUE[;VAR=VALUE...], '~' for a space (boot-args end at spaces). hakios: several
++		 * NAME[,NAME...]:VAR=VALUE[;VAR=VALUE...], '~' for a space (boot-args end at spaces). darwin: several
 +		 * names, for one variable given to a group of programs (OS_ACTIVITY_DT_MODE=1 to the processes of
 +		 * the wallpaper, within the 608 bytes of boot-args)
 +		 */
@@ -1284,7 +1284,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 -	proc_setpidversion(p, new_pid_version);
 +	{
 +		/*
-+		 * (hakios) Except when xpcproxy becomes the service it was spawned for: then the process keeps
++		 * (darwin) Except when xpcproxy becomes the service it was spawned for: then the process keeps
 +		 * xpcproxy's identity version, as if launchd had spawned the service itself, which is what launchd
 +		 * means by eliding xpcproxy ("service will attempt to elide xpcproxy"; here it spawns xpcproxy all
 +		 * the same).  RunningBoard keeps the audit token of such a process from before the exec and never
@@ -1331,7 +1331,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  	if (abort_should_be_throttled(p, reason_namespace, internal_flags)) {
  		return EQFULL;
  	}
-+	/* hakios: why a process gave up (dyld's halt() among them), in the loader's log ("exec: " is kept) */
++	/* darwin: why a process gave up (dyld's halt() among them), in the loader's log ("exec: " is kept) */
 +	{
 +		extern void loader_log_line(const char *line);
 +		char text[160] = "", line[240];
@@ -1353,7 +1353,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  	int error = 0;
  	bool proc_exiting = false;
  
-+	/* hakios: an exit by a signal with a reason (a guard exception, code signing...) says which */
++	/* darwin: an exit by a signal with a reason (a guard exception, code signing...) says which */
 +	if (WIFSIGNALED(rv) && exit_reason != OS_REASON_NULL && exit_reason->osr_namespace != 0) {
 +		extern void loader_log_line(const char *line);
 +		char line[200];
@@ -1375,7 +1375,7 @@ diff --git a/bsd/kern/kern_memorystatus.c b/bsd/kern/kern_memorystatus.c
  static memorystatus_policy_t memstat_policy_config = kPolicyDefault;
  
 -#define MEMSTAT_PAGE_SHORTAGE_THRESHOLD_MAX ((uint32_t)(atop_64(max_mem) / 2))
-+#define MEMSTAT_PAGE_SHORTAGE_THRESHOLD_MAX ((uint32_t)(atop_64(memstat_memory_size) / 2)) /* hakios: sane_size, not max_mem (the RAM-disk image is not manageable memory) */
++#define MEMSTAT_PAGE_SHORTAGE_THRESHOLD_MAX ((uint32_t)(atop_64(memstat_memory_size) / 2)) /* darwin: sane_size, not max_mem (the RAM-disk image is not manageable memory) */
  
  /*
   * Jetsam Page Shortage Thresholds (PSTs):
@@ -1388,7 +1388,7 @@ diff --git a/bsd/kern/kern_memorystatus_internal.h b/bsd/kern/kern_memorystatus_
  
 -#define MEMSTAT_PERCENT_TOTAL_PAGES(p) ((uint32_t)(p * atop_64(max_mem) / 100))
 +/*
-+ * hakios: the memory there is to manage.  max_mem is the kernel's whole memory window, and here
++ * darwin: the memory there is to manage.  max_mem is the kernel's whole memory window, and here
 + * more than half of it is the system image -- a RAM disk the kernel boots from, which is nobody's
 + * to use or give back.  Thresholds taken as a per-cent of max_mem had idle daemons (and soon the
 + * window server) jetsammed with a quarter of the usable memory still free.  sane_size leaves the
@@ -1407,7 +1407,7 @@ diff --git a/bsd/kern/kern_newsysctl.c b/bsd/kern/kern_newsysctl.c
  }
  
 +/*
-+ * hakios: boot-arg trace_sysctl=1 logs the names a process asks for that this kernel has not got
++ * darwin: boot-arg trace_sysctl=1 logs the names a process asks for that this kernel has not got
 + * ("sysctl: launchd[1] has no security.mac.foo"), the first 300 of them: a newer userland than the
 + * kernel looks up sysctls the kernel never had, and often abort()s on the answer.
 + */
@@ -1456,7 +1456,7 @@ diff --git a/bsd/kern/kern_priv.c b/bsd/kern/kern_priv.c
  	int error;
  
 +	/*
-+	 * hakios: nothing is signed here and no process carries an entitlement (AMFI is a stub), so
++	 * darwin: nothing is signed here and no process carries an entitlement (AMFI is a stub), so
 +	 * every privilege that an entitlement would answer for is refused -- and Darwin leans on one of
 +	 * them for ordinary work. A daemon that goes to the network on behalf of an application
 +	 * (trustd checking the certificate for whoever opened the connection, nsurlsessiond carrying
@@ -1493,7 +1493,7 @@ diff --git a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
  	char                    *launchd_exit_reason_desc = NULL;
  	boolean_t               update_thread_policy = FALSE;
  
-+	/* hakios: who is killed, by whom and why: a SIGKILL otherwise leaves no word ("exec: " is kept) */
++	/* darwin: who is killed, by whom and why: a SIGKILL otherwise leaves no word ("exec: " is kept) */
 +	if (signum == SIGKILL && p != PROC_NULL) {
 +		extern void loader_log_line(const char *line);
 +		char line[200];
@@ -1514,7 +1514,7 @@ diff --git a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
  			proc_unlock(p);
 +			{
 +				/*
-+				 * hakios: see loader_return.c. After the proc lock is let go of: the report reads the process's memory,
++				 * darwin: see loader_return.c. After the proc lock is let go of: the report reads the process's memory,
 +				 * and a page it waits for under memory pressure would hold jetsam's exit of this very process behind it.
 +				 */
 +				extern void hk_crash_report(const char *name, int pid, int sig);
@@ -1531,7 +1531,7 @@ diff --git a/bsd/kern/kern_sysctl.c b/bsd/kern/kern_sysctl.c
  
  	strlcpy(buf, PE_boot_args(), BOOT_LINE_LENGTH);
 +	/*
-+	 * hakios: the root is a RAM disk (rd=mdN), and Darwin 26's launchd takes "rd=md0" in the boot-args
++	 * darwin: the root is a RAM disk (rd=mdN), and Darwin 26's launchd takes "rd=md0" in the boot-args
 +	 * for the restore environment: it then runs only the restore boot tasks (no keybagd --init, no
 +	 * usermanagerd --init, so no persona manifest and no personas) and every daemon that needs them
 +	 * waits. The kernel has found its root already; user space is shown the line without that word.
@@ -1556,7 +1556,7 @@ diff --git a/bsd/kern/lockdown_mode.c b/bsd/kern/lockdown_mode.c
  SYSCTL_INT(_security_mac, OID_AUTO, lockdown_mode_state, CTLFLAG_RD | CTLFLAG_LOCKED, &lockdown_mode_state, 0, "Lockdown Mode state");
  
 +/*
-+ * hakios: Darwin 27's libsystem_darwin os_lockdown_mode_enabled() reads this one, a 64-bit value
++ * darwin: Darwin 27's libsystem_darwin os_lockdown_mode_enabled() reads this one, a 64-bit value
 + * (sysctlbyname into a uint64_t, enabled when it is 1), and abort()s when the name is not there:
 + * launchd died right after "Early boot complete". Same state as lockdown_mode_state.
 + */
@@ -1582,7 +1582,7 @@ diff --git a/bsd/kern/mach_loader.c b/bsd/kern/mach_loader.c
  			/* Check properties of static executables (disallowed except for development) */
  #if !(DEVELOPMENT || DEBUG)
 -			return LOAD_FAILURE;
-+			/* hakios: but for process 1 -- a port's first init, as QEMU's (tools/qemu-init/), is static */
++			/* darwin: but for process 1 -- a port's first init, as QEMU's (tools/qemu-init/), is static */
 +			if (proc_getpid(p) != 1) {
 +				return LOAD_FAILURE;
 +			}
@@ -1607,7 +1607,7 @@ diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
  cs_blob_cleanup(struct cs_blob *blob)
  {
 +	/*
-+	 * hakios: an entitlements object that is no kernel address (seen with the whole Darwin 26 system
++	 * darwin: an entitlements object that is no kernel address (seen with the whole Darwin 26 system
 +	 * read from the phone's storage: 0x0031e7c000000000, 0x0014980000000000 -- the vnode laundry
 +	 * reclaiming a vnode, osobject_release() on it a data abort): this kernel's AMFI stand-in never
 +	 * sets one, so something wrote over the blob. Say so with what else the blob holds, and leave
@@ -1620,7 +1620,7 @@ diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
 +		char line[200];
 +
 +		if (said++ < 8) {
-+			snprintf(line, sizeof(line), "hakios: crash cs_blob %p: entitlements %p (no kernel address), "
++			snprintf(line, sizeof(line), "darwin: crash cs_blob %p: entitlements %p (no kernel address), "
 +			    "mem %p size %lu teamid %p flags %#x cpu %d\n", blob, blob->csb_entitlements,
 +			    blob->csb_mem_kaddr, (unsigned long)blob->csb_mem_size, blob->csb_teamid, blob->csb_flags,
 +			    cpu_number());
@@ -1671,7 +1671,7 @@ diff --git a/bsd/sys/spawn_internal.h b/bsd/sys/spawn_internal.h
  } *_posix_spawnattr_t;
  
 +/*
-+ * hakios: Darwin 27's struct _posix_spawnattr (attr_size 0x100): the same as this one up to psa_sec_flags,
++ * darwin: Darwin 27's struct _posix_spawnattr (attr_size 0x100): the same as this one up to psa_sec_flags,
 + * then 8 bytes of fields this kernel has not got; psa_crash_count, psa_throttle_timeout,
 + * psa_kqworkloop_soft_limit, psa_kqworkloop_hard_limit and psa_conclave_mem_limit follow from 0xb4.
 + * posix_spawn() reads them from there (bsd/kern/kern_exec.c).

@@ -65,7 +65,7 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
  	DTEntry chosen = NULL;
  	unsigned int dt_entry_size = 0;
  
-+	loader_checkpoint(30);   /* hakios: reached arm_init (C) at all (ret from start.s worked) */
++	loader_checkpoint(30);   /* darwin: reached arm_init (C) at all (ret from start.s worked) */
  	arm_slide_rebase_and_sign_image();
 +	loader_checkpoint(31);   /* past slide/rebase/sign */
  
@@ -125,7 +125,7 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
  	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
 +	loader_checkpoint(19);
  	kprintf("kprintf initialized\n");
-+	loader_checkpoint(50);   /* hakios: past the first kprintf */
++	loader_checkpoint(50);   /* darwin: past the first kprintf */
  
  	serialmode = 0;
  	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
@@ -133,7 +133,7 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
  		}
  		serial_set_on_demand(on_demand);
  	}
-+	loader_checkpoint(51);   /* hakios: past the serial boot-arg block */
++	loader_checkpoint(51);   /* darwin: past the serial boot-arg block */
  	if (kern_feature_override(KF_SERIAL_OVRD)) {
  		serialmode = 0;
  	}
@@ -141,7 +141,7 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
  		(void)switch_to_serial_console(); /* Switch into serial mode from video console */
  		disableConsoleOutput = FALSE;     /* Allow printfs to happen */
  	}
-+	loader_checkpoint(52);   /* hakios: about to PE_create_console */
++	loader_checkpoint(52);   /* darwin: about to PE_create_console */
  	PE_create_console();
 +	loader_checkpoint(20);
  
@@ -160,9 +160,9 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
   */
  
 +
-+#if HAS_STD_PAC        /* hakios: pacib and the key registers do not exist on an ARMv8.2 core */
++#if HAS_STD_PAC        /* darwin: pacib and the key registers do not exist on an ARMv8.2 core */
 +/*
-+ * hakios: the IB key a core really uses, before and after rewriting TTBR0 (which the hypervisor may
++ * darwin: the IB key a core really uses, before and after rewriting TTBR0 (which the hypervisor may
 + * trap): pacib of a fixed value is its fingerprint, the register read-back what the core claims. A
 + * leaf function, so that it signs no return address of its own across the write.
 + */
@@ -204,7 +204,7 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 +{
 +	struct hk_ibprobe r;
 +	char line[200], *o = line;
-+	const char *prefix = "hakios: ib ";
++	const char *prefix = "darwin: ib ";
 +
 +	hk_ib_probe(&r);
 +	while (*prefix) {
@@ -236,7 +236,7 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
  
  	machine_set_current_thread(cpu_data_ptr->cpu_active_thread);
 +#if defined(GENERIC_PSCI_SMP)
-+	/* hakios: tell the PSCI SMP bring-up this secondary core reached arm_init_cpu() */
++	/* darwin: tell the PSCI SMP bring-up this secondary core reached arm_init_cpu() */
 +	psci_smp_cpu_reached(PSCI_SMP_CPU_IN_KERNEL);
 +#endif
  
@@ -343,10 +343,10 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  
  extern u_int32_t random(void); /* from <libkern/libkern.h> */
  
-+/* hakios: a physical range of RAM outside the kernel's window that VM_WIMG_WCOMB maps as Normal
++/* darwin: a physical range of RAM outside the kernel's window that VM_WIMG_WCOMB maps as Normal
 + * non-cacheable (see wimg_to_pte); set by a driver before it maps its DMA memory there */
-+extern pmap_paddr_t hakios_normal_nc_lo, hakios_normal_nc_hi;
-+pmap_paddr_t hakios_normal_nc_lo, hakios_normal_nc_hi;
++extern pmap_paddr_t darwin_normal_nc_lo, darwin_normal_nc_hi;
++pmap_paddr_t darwin_normal_nc_lo, darwin_normal_nc_hi;
 +
  static bool alloc_asid(pmap_t pmap);
  static void free_asid(pmap_t pmap);
@@ -367,11 +367,11 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  		break;
  	case VM_WIMG_WCOMB:
 -		if (is_dram_addr(pa)) {
-+		/* hakios: RAM outside the kernel's own window that a driver uses for DMA (such as Wi-Fi heap in
++		/* darwin: RAM outside the kernel's own window that a driver uses for DMA (such as Wi-Fi heap in
 +		 * the loader's lowdma=) is RAM all the same, and must be Normal non-cacheable rather than
 +		 * Device: the driver bzero()s and memcpy()s it, and DC ZVA or an unaligned access to Device
 +		 * memory is an alignment fault (panic "Unaligned kernel data abort" in bzero). */
-+		if (is_dram_addr(pa) || (pa >= hakios_normal_nc_lo && pa < hakios_normal_nc_hi)) {
++		if (is_dram_addr(pa) || (pa >= darwin_normal_nc_lo && pa < darwin_normal_nc_hi)) {
  			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
  		} else {
  #if HAS_FEAT_XS
@@ -380,7 +380,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  	ppnum_t pp)
  {
 -	flush_dcache((vm_offset_t) (pp << PAGE_SHIFT), PAGE_SIZE, TRUE);
-+	/* (hakios: the page number is 32 bits wide and memory goes on above 4 GB: widen before shifting) */
++	/* (darwin: the page number is 32 bits wide and memory goes on above 4 GB: widen before shifting) */
 +	flush_dcache((vm_offset_t) pp << PAGE_SHIFT, PAGE_SIZE, TRUE);
  }
  
@@ -915,7 +915,7 @@ diff --git a/osfmk/arm64/locore.s b/osfmk/arm64/locore.s
  el0_synchronous_vector_64_long:
 +#if !__ARM_KERNEL_PROTECT__
 +	/*
-+	 * hakios: a program's own read of the timer, answered at 24 MHz.  The kernel keeps its absolute
++	 * darwin: a program's own read of the timer, answered at 24 MHz.  The kernel keeps its absolute
 +	 * time in 24 MHz ticks, 5/4 of the 19.2 MHz counter, because iOS is written for an iPhone's 24 MHz
 +	 * (pexpert/arm/pe_identify_machine.c, osfmk/arm64/machine_routines.c); EL0's access to the counter
 +	 * is taken away in CNTKCTL_EL1 then, and every mrs of CNTVCT_EL0, CNTPCT_EL0 or CNTFRQ_EL0 in
@@ -940,93 +940,93 @@ diff --git a/osfmk/arm64/locore.s b/osfmk/arm64/locore.s
 +	movz	w2, #0xf801
 +	movk	w2, #0x6230, lsl #16
 +	cmp		w1, w2
-+	b.ne	Lhakios_tb_pass
++	b.ne	Ldarwin_tb_pass
 +	ubfx	x1, x0, #17, #3						// Op2
 +	cmp		x1, #2
-+	b.hi	Lhakios_tb_pass
++	b.hi	Ldarwin_tb_pass
 +	movz	x2, #0x3600							// CNTFRQ_EL0: 24000000
 +	movk	x2, #0x16e, lsl #16
-+	cbz		x1, Lhakios_tb_have
++	cbz		x1, Ldarwin_tb_have
 +	mrs		x2, CNTVCT_EL0						// the counter (CNTPCT too: the kernel's time is the virtual one)
 +	add		x2, x2, x2, lsr #2					// at 24 MHz
-+Lhakios_tb_have:
++Ldarwin_tb_have:
 +	ubfx	x1, x0, #5, #5						// Rt
 +	cmp		x1, #31
-+	b.eq	Lhakios_tb_done						// xzr
++	b.eq	Ldarwin_tb_done						// xzr
 +	cmp		x1, #3
-+	b.hi	Lhakios_tb_high
++	b.hi	Ldarwin_tb_high
 +	str		x2, [sp, x1, lsl #3]				// x0..x3: into its slot, restored below
-+	b		Lhakios_tb_done
-+Lhakios_tb_high:
-+	adr		x3, Lhakios_tb_moves
++	b		Ldarwin_tb_done
++Ldarwin_tb_high:
++	adr		x3, Ldarwin_tb_moves
 +	add		x3, x3, x1, lsl #3
 +	br		x3
-+Lhakios_tb_moves:								// entry n (8 bytes) moves the answer into xn
++Ldarwin_tb_moves:								// entry n (8 bytes) moves the answer into xn
 +	mov		x0, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x1, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x2, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x3, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x4, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x5, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x6, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x7, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x8, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x9, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x10, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x11, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x12, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x13, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x14, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x15, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x16, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x17, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x18, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x19, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x20, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x21, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x22, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x23, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x24, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x25, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x26, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x27, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x28, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x29, x2
-+	b		Lhakios_tb_done
++	b		Ldarwin_tb_done
 +	mov		x30, x2
-+	b		Lhakios_tb_done
-+Lhakios_tb_done:
-+	adrp	x3, EXT(hakios_tb_emulated)@page
-+	add		x3, x3, EXT(hakios_tb_emulated)@pageoff
++	b		Ldarwin_tb_done
++Ldarwin_tb_done:
++	adrp	x3, EXT(darwin_tb_emulated)@page
++	add		x3, x3, EXT(darwin_tb_emulated)@pageoff
 +	ldr		x1, [x3]
 +	add		x1, x1, #1
 +	str		x1, [x3]
@@ -1036,7 +1036,7 @@ diff --git a/osfmk/arm64/locore.s b/osfmk/arm64/locore.s
 +	ldp		x2, x3, [sp, #16]
 +	ldp		x0, x1, [sp], #32
 +	ERET_NO_STRAIGHT_LINE_SPECULATION
-+Lhakios_tb_pass:
++Ldarwin_tb_pass:
 +	ldp		x2, x3, [sp, #16]
 +	ldp		x0, x1, [sp], #32
 +#endif /* !__ARM_KERNEL_PROTECT__ */
@@ -1056,11 +1056,11 @@ diff --git a/osfmk/arm64/locore.s b/osfmk/arm64/locore.s
  	pacia	x1, sp
  #endif
 +	/*
-+	 * hakios/HAS_STD_PAC: do NOT sign the handler here.  Standard PAC shares one set of key
++	 * darwin/HAS_STD_PAC: do NOT sign the handler here.  Standard PAC shares one set of key
 +	 * registers between EL0 and EL1, so an exception from EL0 arrives with the process's keys
 +	 * still loaded; signing x1 now would use the user IA key, but the braa below (after the
 +	 * kernel keys are restored) authenticates with the kernel IA key -> FPAC.  The pacia is
-+	 * deferred until just after the key reload, exactly as the xnu-8796 hakios tree did.
++	 * deferred until just after the key reload, exactly as the xnu-8796 darwin tree did.
 +	 */
  
  	/* Save arm_saved_state64 */
@@ -1083,7 +1083,7 @@ diff --git a/osfmk/arm64/locore.s b/osfmk/arm64/locore.s
 +	isb	sy
 +9:
 +	/*
-+	 * hakios: the kernel keys are now in place (either reloaded just above for an EL0-origin
++	 * darwin: the kernel keys are now in place (either reloaded just above for an EL0-origin
 +	 * exception, or already live for one from EL1), so sign the FLEH handler pointer with the
 +	 * kernel IA key.  x1 still holds the plain handler (adrp/add in the vector); it is unchanged
 +	 * by SPILL_REGISTERS and the key reload, and sp is the same value the braa below uses.
@@ -1123,7 +1123,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  }
  
 +extern void loader_return(void);
-+extern void hakios_adreno_stop(void);
++extern void darwin_adreno_stop(void);
 +
  __attribute__((noreturn))
  void
@@ -1133,7 +1133,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  		PEHaltRestart(kPEHaltCPU);
  	}
 +	/* No platform driver powers the machine off: hand control (and the log) back to the loader. */
-+	hakios_adreno_stop();
++	darwin_adreno_stop();
 +	loader_return();
  	while (1) {
  		;
@@ -1160,7 +1160,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 +extern void loader_log_line(const char *line);
 +
 +/*
-+ * hakios/xnu-12377: the slow-core ("secondary") pairing is a big.LITTLE optimization that used
++ * darwin/xnu-12377: the slow-core ("secondary") pairing is a big.LITTLE optimization that used
 + * struct processor's processor_primary field and processor_set_primary(), both removed by
 + * xnu-12377's scheduler refactor.  It is irrelevant on the homogeneous cores this port boots on
 + * (QEMU virt; ml_choose_slow_core_partners() would find no pairs anyway), so both are no-ops here.
@@ -1255,19 +1255,19 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  #endif
  
 +/*
-+ * hakios: the timer at 24 MHz for iOS (pexpert/arm/pe_identify_machine.c says why).  The kernel's
++ * darwin: the timer at 24 MHz for iOS (pexpert/arm/pe_identify_machine.c says why).  The kernel's
 + * absolute time is 5/4 of the 19.2 MHz counter -- hw + hw / 4, which is floor(5 * hw / 4) exactly
 + * and is the same one instruction the EL0 vector answers a program's own mrs CNTVCT_EL0 with
 + * (osfmk/arm64/locore.s), so the kernel, the commpage's offsets and every reader in userspace agree
-+ * to the tick.  hakios_tb_emulated counts those answers (approximately: no atomics in the vector).
++ * to the tick.  darwin_tb_emulated counts those answers (approximately: no atomics in the vector).
 + */
-+extern bool hakios_timebase_24;
-+uint64_t hakios_tb_emulated;
++extern bool darwin_timebase_24;
++uint64_t darwin_tb_emulated;
 +
 +static inline uint64_t
-+hakios_timebase(uint64_t hw)
++darwin_timebase(uint64_t hw)
 +{
-+	return __probable(hakios_timebase_24) ? hw + (hw >> 2) : hw;
++	return __probable(darwin_timebase_24) ? hw + (hw >> 2) : hw;
 +}
 +
  /*
@@ -1277,8 +1277,8 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	assert(ml_get_interrupts_enabled() == FALSE);
  	cdp->cpu_decrementer = dec_value;
  
-+	/* hakios: the kernel's ticks are 24 MHz ones, the decrementer counts the 19.2 MHz crystal (rounded up: never early) */
-+	if (hakios_timebase_24) {
++	/* darwin: the kernel's ticks are 24 MHz ones, the decrementer counts the 19.2 MHz crystal (rounded up: never early) */
++	if (darwin_timebase_24) {
 +		dec_value = (uint32_t)(((uint64_t)dec_value * 4 + 4) / 5);
 +	}
 +
@@ -1290,7 +1290,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  speculative_timebase(void)
  {
 -	return __builtin_arm_rsr64(KERNEL_CNTVCT_EL0);
-+	return hakios_timebase(__builtin_arm_rsr64(KERNEL_CNTVCT_EL0));
++	return darwin_timebase(__builtin_arm_rsr64(KERNEL_CNTVCT_EL0));
  }
  
  /**
@@ -1299,7 +1299,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  {
  #if   __ARM_ARCH_8_6__
 -	return __builtin_arm_rsr64(KERNEL_CNTVCTSS_EL0);
-+	return hakios_timebase(__builtin_arm_rsr64(KERNEL_CNTVCTSS_EL0));
++	return darwin_timebase(__builtin_arm_rsr64(KERNEL_CNTVCTSS_EL0));
  #else
  	// ISB required by ARMV7C.b section B8.1.2 & ARMv8 section D6.1.2
  	// "Reads of CNT[PV]CT[_EL0] can occur speculatively and out of order relative
@@ -1307,8 +1307,8 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  		assert(wide_val == (uint64_t)dec);
  	}
  
-+	/* hakios: back to the kernel's 24 MHz ticks (what is left; an expired, negative one as it is) */
-+	if (hakios_timebase_24 && (int32_t)dec > 0) {
++	/* darwin: back to the kernel's 24 MHz ticks (what is left; an expired, negative one as it is) */
++	if (darwin_timebase_24 && (int32_t)dec > 0) {
 +		dec += dec / 4;
 +	}
 +
@@ -1320,7 +1320,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	uint64_t cntkctl = __builtin_arm_rsr64(KERNEL_CNTKCTL_EL1);
  
 +	/*
-+	 * hakios: the register comes from Linux, which left its own event-stream index and EL0's access
++	 * darwin: the register comes from Linux, which left its own event-stream index and EL0's access
 +	 * to the counter in it; OR-ing ours on top of that kept both.  Start from none of either.
 +	 */
 +	cntkctl &= ~(uint64_t)(CNTKCTL_EL1_EVENTI_MASK | CNTKCTL_EL1_PL0PCTEN | CNTKCTL_EL1_PL0VCTEN |
@@ -1333,7 +1333,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	 * EL0 access to the timebase registers.
  	 */
 -	if (user_timebase_type() != USER_TIMEBASE_NONE) {
-+	if (user_timebase_type() != USER_TIMEBASE_NONE && !hakios_timebase_24) {
++	if (user_timebase_type() != USER_TIMEBASE_NONE && !darwin_timebase_24) {
  		cntkctl |= (CNTKCTL_EL1_PL0PCTEN | CNTKCTL_EL1_PL0VCTEN);
  	}
  
@@ -1361,7 +1361,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  		events_per_sec = USEC_PER_SEC;
  	}
  	ticks_per_sec = gPEClockFrequencyInfo.timebase_frequency_hz;
-+	if (hakios_timebase_24) {
++	if (darwin_timebase_24) {
 +		ticks_per_sec = gPEClockFrequencyInfo.dec_clock_rate_hz;   /* the event stream watches the counter's own bits */
 +	}
  	ticks_per_event = ticks_per_sec / events_per_sec;
@@ -1373,7 +1373,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  		_unsafe_kernel_text = (0 == *(const int *)value);
 +	} else {
 +		/*
-+		 * hakios: the non-Apple bring-up board has no iBoot to write
++		 * darwin: the non-Apple bring-up board has no iBoot to write
 +		 * "kernel-ctrr-to-be-enabled", and it performs no CTRR/AMCC kernel-text
 +		 * lockdown (osfmk amcc_rorgn is disabled for this board).  Kernel text is
 +		 * therefore genuinely unprotected, so mark the subsystem initialized and
@@ -1404,7 +1404,7 @@ diff --git a/osfmk/arm64/machine_routines_asm.h b/osfmk/arm64/machine_routines_a
 -#endif /* __has_feature(ptrauth_calls) */
 +#endif /* __has_feature(ptrauth_calls) && !XNU_PTRAUTH_DATA_PTRS_PLAIN */
 +	/*
-+	 * hakios: when data pointers are left plain (XNU_PTRAUTH_DATA_PTRS_PLAIN), the field was
++	 * darwin: when data pointers are left plain (XNU_PTRAUTH_DATA_PTRS_PLAIN), the field was
 +	 * stored unsigned by the C side, so \value already holds the final pointer and no autda is
 +	 * emitted.  \address is still clobbered as documented.
 +	 */
@@ -1515,7 +1515,7 @@ diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
  #endif
  
 +/*
-+ * hakios/HAS_STD_PAC: mirror libkern/os/base.h's XNU_PTRAUTH_DATA_PTRS_PLAIN here so the
++ * darwin/HAS_STD_PAC: mirror libkern/os/base.h's XNU_PTRAUTH_DATA_PTRS_PLAIN here so the
 + * assembler sees it too.  machine_routines_asm.h includes this header but NOT base.h, and the
 + * data-pointer auth macros (AUTDA_DIVERSIFIED etc.) must be gated on the exact same condition
 + * the C field qualifiers (XNU_PTRAUTH_SIGNED_PTR) are, or asm will autda a field the C side
@@ -1581,7 +1581,7 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
  extern kern_return_t arm_fast_fault(pmap_t, vm_map_address_t, vm_prot_t, bool, bool);
  
  static void handle_uncategorized(arm_saved_state_t *);
-+extern bool hakios_a64emu(arm_context_t *context);
++extern bool darwin_a64emu(arm_context_t *context);
  
  static void handle_kernel_breakpoint(arm_saved_state_t *, uint64_t);
  
@@ -1599,16 +1599,16 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
  	bool is_user = PSR64_IS_USER(get_saved_state_cpsr(state));
  
 +	if (is_user && class != ESR_EC_SVC_64) {
-+		/* hakios: the first user-mode faults, on one line each, before they become signals */
++		/* darwin: the first user-mode faults, on one line each, before they become signals */
 +		static uint32_t hk_user_faults;
 +		if (hk_user_faults++ < 16) {
 +			char line[200];
 +			uint64_t ia = 0, ga = 0;
-+#if HAS_STD_PAC        /* hakios: no key registers on an ARMv8.2 core */
++#if HAS_STD_PAC        /* darwin: no key registers on an ARMv8.2 core */
 +			__asm__ volatile ("mrs %0, APIAKeyLo_EL1" : "=r" (ia));
 +			__asm__ volatile ("mrs %0, APGAKeyLo_EL1" : "=r" (ga));
 +#endif
-+			snprintf(line, sizeof(line), "hakios: user exception esr=0x%llx far=0x%lx pc=0x%llx lr=0x%llx sp=0x%llx ia key %s\n",
++			snprintf(line, sizeof(line), "darwin: user exception esr=0x%llx far=0x%lx pc=0x%llx lr=0x%llx sp=0x%llx ia key %s\n",
 +			    esr, far, get_saved_state_pc(state), get_saved_state_lr(state), get_saved_state_sp(state), ia ? "set" : "zero");
 +			loader_log_line(line);
 +			(void)ga;
@@ -1622,8 +1622,8 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
  			break;
  		}
  #endif /* CONFIG_XNUPOST */
-+		/* hakios: arm64e instructions this ARMv8.2 core lacks (osfmk/arm64/a64emu.c) */
-+		if (is_user && hakios_a64emu(context)) {
++		/* darwin: arm64e instructions this ARMv8.2 core lacks (osfmk/arm64/a64emu.c) */
++		if (is_user && darwin_a64emu(context)) {
 +			break;
 +		}
  		handle_uncategorized(&context->ss);
@@ -1654,9 +1654,9 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
  	vm_offset_t kernel_stack_bottom, sp;
  
 +	{
-+		/* hakios: the panic text below gets cut short this early; the syndrome first, on one line */
++		/* darwin: the panic text below gets cut short this early; the syndrome first, on one line */
 +		char line[200];
-+		snprintf(line, sizeof(line), "hakios: early exception esr=0x%llx far=0x%lx pc=0x%llx x20=0x%llx x21=0x%llx\n",
++		snprintf(line, sizeof(line), "darwin: early exception esr=0x%llx far=0x%lx pc=0x%llx x20=0x%llx x21=0x%llx\n",
 +		    esr, far, get_saved_state_pc(&context->ss), get_saved_state_reg(&context->ss, 20),
 +		    get_saved_state_reg(&context->ss, 21));
 +		loader_log_line(line);
@@ -1982,7 +1982,7 @@ diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
 -#endif /* HAS_APPLE_PAC */
 +#endif /* HAS_APPLE_PAC && !HAS_STD_PAC */
  
-+	LOADER_CHECKPOINT 7		// hakios: reached common_start, about to enable the MMU
++	LOADER_CHECKPOINT 7		// darwin: reached common_start, about to enable the MMU
  	// Enable caches, MMU, ROP and JOP
  	MOV64   x0, SCTLR_EL1_DEFAULT
  	MSR_SCTLR_EL1_X0
@@ -1990,7 +1990,7 @@ diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
  	cmp		x0, x1
  	bne		.
  #endif /* !VMAPPLE */
-+	LOADER_CHECKPOINT 8		// hakios: MMU enabled and SCTLR read-back matched
++	LOADER_CHECKPOINT 8		// darwin: MMU enabled and SCTLR read-back matched
  
  #if (!CONFIG_KERNEL_INTEGRITY || (CONFIG_KERNEL_INTEGRITY && !defined(KERNEL_INTEGRITY_WT)))
  	/* Watchtower
@@ -2007,8 +2007,8 @@ diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
 +	 */
 +	PAC_INIT_KEY_STATE tmp=x0, tmp2=x1
 +#endif /* HAS_STD_PAC */
-+#if HAS_STD_PAC        /* hakios: no key registers on an ARMv8.2 core */
-+	// hakios DIAGNOSTIC (checkpoint 9): report the key registers the kernel actually loaded, as an
++#if HAS_STD_PAC        /* darwin: no key registers on an ARMv8.2 core */
++	// darwin DIAGNOSTIC (checkpoint 9): report the key registers the kernel actually loaded, as an
 +	// "early exception" (reason 1): esr=0x9d9d elr=APIAKeyLo far=APIBKeyLo lr=TCR_EL1 sp=mem IB lo.
 +	adrp	x9, EXT(loader_stub_slot)@page
 +	add		x9, x9, EXT(loader_stub_slot)@pageoff
@@ -2039,7 +2039,7 @@ diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
  	mrs x12, MIDR_EL1
  
  	APPLY_TUNABLES x12, x13, x14
-+	LOADER_CHECKPOINT 10		// hakios: past APPLY_TUNABLES
++	LOADER_CHECKPOINT 10		// darwin: past APPLY_TUNABLES
  
  #if HAS_CLUSTER && !NO_CPU_OVRD
  	// Unmask external IRQs if we're restarting from non-retention WFI
@@ -2047,7 +2047,7 @@ diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
  	mov	lr, x21
  #endif
  
-+	LOADER_CHECKPOINT 11		// hakios: about to ret into arm_init()
++	LOADER_CHECKPOINT 11		// darwin: about to ret into arm_init()
  	// Return to arm_init()
  	ret
  
@@ -2060,7 +2060,7 @@ diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
  
 +/*
 + * console_screen=1: what goes to the serial console goes to the video console too (a verbose boot shows
-+ * the whole log on the screen, not only what came before the serial port was taken; hakios)
++ * the whole log on the screen, not only what came before the serial port was taken; darwin)
 + */
 +static TUNABLE(bool, console_on_screen_too, "console_screen", false);
 +
@@ -2071,7 +2071,7 @@ diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
  	}
  
  	cons_ops[idx].putc(c, poll);
-+	/* hakios: the console on the screen as well as on the serial port (QEMU: a log to read, a screen to look at) */
++	/* darwin: the console on the screen as well as on the serial port (QEMU: a log to read, a screen to look at) */
 +	if (idx == SERIAL_CONS_OPS && console_on_screen_too) {
 +		vcputc_options(c, poll);
 +	}
@@ -2086,39 +2086,39 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  }
  
 +/*
-+ * hakios: the boot screen's bar. When the loader shows a boot logo (HakiOS OpenCore's Kernel > BootLogo) it gives the
-+ * row under it, boot-arg hakios_bar_y, and the window server's shaders -- compiled on the first start, read from their
-+ * cache after it -- move a bar there (HakiosGPU's kHakiosBootProgress, from hakios-metal): HakiOS's cream on its dark
++ * darwin: the boot screen's bar. When the loader shows a boot logo (Darwin OpenCore's Kernel > BootLogo) it gives the
++ * row under it, boot-arg darwin_bar_y, and the window server's shaders -- compiled on the first start, read from their
++ * cache after it -- move a bar there (DarwinGPU's kDarwinBootProgress, from darwin-metal): Darwin's cream on its dark
 + * khaki, two fifths of the screen wide. The window server's first frame ends it (kPEReleaseScreen): nothing of it is
 + * drawn after that. (macOS's progress meter, which this is in the place of, is compiled for macOS alone.)
 + */
-+static uint32_t hakios_bar_y;
-+static bool     hakios_bar_gone;
-+static uint32_t hakios_bar_drawn = UINT32_MAX;
++static uint32_t darwin_bar_y;
++static bool     darwin_bar_gone;
++static uint32_t darwin_bar_drawn = UINT32_MAX;
 +
-+void hakios_boot_progress(uint32_t done, uint32_t expected);
++void darwin_boot_progress(uint32_t done, uint32_t expected);
 +
 +void
-+hakios_boot_progress(uint32_t done, uint32_t expected)
++darwin_boot_progress(uint32_t done, uint32_t expected)
 +{
 +	uint32_t width, height, x0, fill;
 +
-+	if (hakios_bar_y == 0 || expected == 0 || hakios_bar_gone || vinfo.v_baseaddr == 0 || vinfo.v_depth != 32) {
++	if (darwin_bar_y == 0 || expected == 0 || darwin_bar_gone || vinfo.v_baseaddr == 0 || vinfo.v_depth != 32) {
 +		return;
 +	}
 +	width = vinfo.v_width * 2 / 5;
 +	height = vinfo.v_width / 135 > 2 ? vinfo.v_width / 135 : 2;
-+	if (hakios_bar_y + height > vinfo.v_height) {
++	if (darwin_bar_y + height > vinfo.v_height) {
 +		return;
 +	}
 +	x0 = (vinfo.v_width - width) / 2;
 +	fill = done >= expected ? width : (uint32_t)((uint64_t)done * width / expected);
-+	if (fill == hakios_bar_drawn) {
++	if (fill == darwin_bar_drawn) {
 +		return;
 +	}
-+	hakios_bar_drawn = fill;
++	darwin_bar_drawn = fill;
 +	for (uint32_t y = 0; y < height; y++) {
-+		uint32_t *row = (uint32_t *)(vinfo.v_baseaddr + (vm_offset_t)(hakios_bar_y + y) * vinfo.v_rowbytes) + x0;
++		uint32_t *row = (uint32_t *)(vinfo.v_baseaddr + (vm_offset_t)(darwin_bar_y + y) * vinfo.v_rowbytes) + x0;
 +
 +		for (uint32_t x = 0; x < width; x++) {
 +			row[x] = x < fill ? 0x00ece8d2 : 0x002e311d;
@@ -2133,8 +2133,8 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	} else if (!vc_uiscale) {
  		vc_uiscale = 1;
  	}
-+	if (!PE_parse_boot_argn("hakios_bar_y", &hakios_bar_y, sizeof(hakios_bar_y)) || hakios_bar_y >= vinfo.v_height) {
-+		hakios_bar_y = 0;
++	if (!PE_parse_boot_argn("darwin_bar_y", &darwin_bar_y, sizeof(darwin_bar_y)) || darwin_bar_y >= vinfo.v_height) {
++		darwin_bar_y = 0;
 +	}
  }
  
@@ -2147,7 +2147,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	boolean_t graphics_now;
  	uint32_t delay;
  
-+	loader_checkpoint(56);   /* hakios: entered initialize_screen */
++	loader_checkpoint(56);   /* darwin: entered initialize_screen */
  	if (boot_vinfo) {
  		struct vc_info new_vinfo = vinfo;
  		boolean_t makeMapping = FALSE;
@@ -2155,7 +2155,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  #ifndef __LP64__
  			new_vinfo.v_physaddr |= (((uint64_t) boot_vinfo->v_baseAddrHigh) << 32);
  #endif
-+			loader_checkpoint(57);   /* hakios: about to kprintf the framebuffer */
++			loader_checkpoint(57);   /* darwin: about to kprintf the framebuffer */
  			kprintf("initialize_screen: b=%08llX, w=%08X, h=%08X, r=%08X, d=%08X\n",                  /* (BRINGUP) */
  			    new_vinfo.v_physaddr, new_vinfo.v_width, new_vinfo.v_height, new_vinfo.v_rowbytes, new_vinfo.v_type);       /* (BRINGUP) */
  		}
@@ -2177,9 +2177,9 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  				} else {
  					newMapSize = (unsigned int) round_page(new_vinfo.v_height * new_vinfo.v_rowbytes);                      /* Remember size */
  				}
-+				loader_checkpoint(53);   /* hakios: about to map the framebuffer */
++				loader_checkpoint(53);   /* darwin: about to map the framebuffer */
  				newVideoVirt = ml_io_map_unmappable((vm_map_offset_t)new_vinfo.v_physaddr, newMapSize, flags);   /* Allocate address space for framebuffer */
-+				loader_checkpoint(54);   /* hakios: framebuffer mapped */
++				loader_checkpoint(54);   /* darwin: framebuffer mapped */
  			}
  			new_vinfo.v_baseaddr = newVideoVirt + boot_vinfo->v_offset;                     /* Set the new framebuffer address */
  		}
@@ -2187,7 +2187,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  			gc_ops.show_cursor  = vc_reverse_cursor;
  			gc_ops.update_color = vc_update_color;
  			gc_initialize(&vinfo);
-+			loader_checkpoint(55);   /* hakios: past gc_initialize */
++			loader_checkpoint(55);   /* darwin: past gc_initialize */
  		}
  	}
  
@@ -2195,7 +2195,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  		break;
  
  	case kPEReleaseScreen:
-+		hakios_bar_gone = TRUE;         /* (the window server's first frame: the boot screen's bar is over) */
++		darwin_bar_gone = TRUE;         /* (the window server's first frame: the boot screen's bar is over) */
  		gc_acquired = FALSE;
  		gc_desire_text = FALSE;
  		gc_enable( FALSE );
@@ -2207,7 +2207,7 @@ diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
  
  	n = PE_get_random_seed(dst, request_size);
 +	/*
-+	 * hakios: our loader hands over SHA512_DIGEST_LENGTH (64) bytes of the firmware's randomness, not
++	 * darwin: our loader hands over SHA512_DIGEST_LENGTH (64) bytes of the firmware's randomness, not
 +	 * the 4 x 64 this kernel asks for on arm64. The rest repeats them, each copy marked with its offset:
 +	 * the kernel's DRBG mixes all of it, and there is no more entropy than the 64 bytes either way --
 +	 * what the kernel of Darwin 16.5 started from.
@@ -2247,8 +2247,8 @@ diff --git a/pexpert/arm/pe_identify_machine.c b/pexpert/arm/pe_identify_machine
  static uint32_t pe_arm_init_timer(void *args);
  
  
-+/* hakios: the kernel's absolute time is 5/4 of the 19.2 MHz counter (see pe_identify_machine) */
-+bool hakios_timebase_24 = false;
++/* darwin: the kernel's absolute time is 5/4 of the 19.2 MHz counter (see pe_identify_machine) */
++bool darwin_timebase_24 = false;
 +
  /*
   * pe_identify_machine:
@@ -2258,7 +2258,7 @@ diff --git a/pexpert/arm/pe_identify_machine.c b/pexpert/arm/pe_identify_machine
  	}
  
 +	/*
-+	 * hakios: the timer at 24 MHz for iOS.  Every iPhone's timebase runs at 24 MHz (mach_timebase_info
++	 * darwin: the timer at 24 MHz for iOS.  Every iPhone's timebase runs at 24 MHz (mach_timebase_info
 +	 * 125/3), and iOS 27 is written for that: AudioToolbox, CoreHaptics, the media stack and hundreds of
 +	 * other places convert host ticks with a constant 24000000.0, 1/24e6 or "* 125 / 3" rather than
 +	 * asking.  This board's generic timer counts the 19.2 MHz crystal (625/12), so all of those were
@@ -2279,7 +2279,7 @@ diff --git a/pexpert/arm/pe_identify_machine.c b/pexpert/arm/pe_identify_machine
 +
 +		(void)PE_parse_boot_argn("tb24", &tb24, sizeof(tb24));
 +		if (tb24 != 0) {
-+			hakios_timebase_24 = true;
++			darwin_timebase_24 = true;
 +			gPEClockFrequencyInfo.timebase_frequency_hz = 24000000;
 +		}
 +	}
@@ -2303,9 +2303,9 @@ diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
  		return;
  	}
  
-+	loader_checkpoint(60);   /* hakios: about to map the panic region */
++	loader_checkpoint(60);   /* darwin: about to map the panic region */
  	gPanicBase = ml_io_map_wcomb(reg_prop[0], panic_region_length[0]);
-+	loader_checkpoint(61);   /* hakios: panic region mapped */
++	loader_checkpoint(61);   /* darwin: panic region mapped */
  
  	/* Deduct the size of the panic header from the panic region size */
  	panic_text_len = panic_region_length[0] - sizeof(struct embedded_panic_header);
@@ -2313,9 +2313,9 @@ diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
  	panic_info = (struct embedded_panic_header *)gPanicBase;
  
  	/* Check if a shared memory console is running in the panic buffer */
-+	uint32_t hakios_magic = panic_info->eph_magic;
-+	loader_checkpoint(62);   /* hakios: read the panic region magic */
-+	(void)hakios_magic;
++	uint32_t darwin_magic = panic_info->eph_magic;
++	loader_checkpoint(62);   /* darwin: read the panic region magic */
++	(void)darwin_magic;
  	if (panic_info->eph_magic == 'SHMC') {
  		panic_console_available = TRUE;
  		return;
@@ -2324,15 +2324,15 @@ diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
  	/* Clear panic region */
  	CleanPoC_DcacheRegion_Force(gPanicBase, gPanicSize);
 -	bzero((void *)gPanicBase, gPanicSize);
-+	loader_checkpoint(63);   /* hakios: panic region cleaned to PoC */
++	loader_checkpoint(63);   /* darwin: panic region cleaned to PoC */
 +	/*
-+	 * hakios: not bzero(): its DC ZVA faults on this mapping on Qualcomm/Gunyah (the hypervisor's stage 2
++	 * darwin: not bzero(): its DC ZVA faults on this mapping on Qualcomm/Gunyah (the hypervisor's stage 2
 +	 * is presumably Device here), and plain stores do not.
 +	 */
 +	for (volatile uint64_t *p = (volatile uint64_t *)gPanicBase; p < (volatile uint64_t *)(gPanicBase + gPanicSize); p++) {
 +		*p = 0;
 +	}
-+	loader_checkpoint(64);   /* hakios: panic region zeroed */
++	loader_checkpoint(64);   /* darwin: panic region zeroed */
  }
  
  int
@@ -2386,7 +2386,7 @@ diff --git a/pexpert/pexpert/arm64/boot.h b/pexpert/pexpert/arm64/boot.h
  #include <pexpert/arm/protos.h>
  
 +/*
-+ * hakios: 1024, xnu-12377's own, as the loader (arch/arm64/boot/src/xnu.h) fills it in: the two must agree, or the
++ * darwin: 1024, xnu-12377's own, as the loader (arch/arm64/boot/src/xnu.h) fills it in: the two must agree, or the
 + * kernel reads bootFlags and memSizeActual where the loader wrote none and sizes everything from garbage (thread_max < 0,
 + * sys_ulock.c assertion). 608 before, the older loader's layout: a run's arguments outgrew it.
 + */

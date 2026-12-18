@@ -15,7 +15,7 @@
  *   speaker_probe=1    reads registers and nothing else: the pins, the power names (below)
  *   speaker_probe=2    ... and asks the amplifiers who they are (I2C, below)
  *
- *   hakios_speaker_prepare() and the rest (sys/board/audio.h), for boot-arg sound=3 of
+ *   darwin_speaker_prepare() and the rest (sys/board/audio.h), for boot-arg sound=3 of
  *   board/sound.c: the amplifiers set up and run exactly as Android's own driver does it
  *   (the vendor's open kernel, techpack/audio/asoc/codecs/aw88263s_m20: aw882xx_device.c,
  *   aw882xx_init.c and aw882xx_pid_2113_reg.h; the phone runs its version 2.0.0), with the
@@ -51,11 +51,11 @@
  * amplifiers powered down at once (amplifier power-down and power-down, bits 1 and 0 of 0x04)
  * and nothing more done but that. An amplifier counts as powered down only once 0x04 reads back
  * with both bits set; until it does, the power-down is tried again whenever the amplifiers are
- * stopped (hakios_speaker_stop()) and on a panic's way out (hakios_speaker_quiesce()), and
+ * stopped (darwin_speaker_stop()) and on a panic's way out (darwin_speaker_quiesce()), and
  * board/sound.c sends the DSP silence in place of Darwin's sound. What is not done, compared
  * with Android: the DSP's Awinic algorithm, which protects the speakers with their calibration
  * (aw882xx_rx_switch); in its place the samples go through board/guard.c on their way here.
- * The driver's monitor is done (hakios_speaker_monitor(), below): once a second the chips'
+ * The driver's monitor is done (darwin_speaker_monitor(), below): once a second the chips'
  * temperature and the battery's voltage, and the reduction that the file's table asks for at
  * either.
  *
@@ -87,17 +87,17 @@ static uint32_t probe_level;
 static bool leaving;                    /* on a panic's way out: nothing sleeps, nothing is said but to the loader */
 
 /* Every line to the loader's log as well: what is written to the amplifiers should be known even if the kernel dies. */
-HAKIOS_DEFINE_SAY(!leaving)
+DARWIN_DEFINE_SAY(!leaving)
 
 #include "mmio.h"
 #include "time.h"
 
-#define wait_ms(ms)             hakios_wait_ms((ms), leaving)   /* (spun on the way out) */
+#define wait_ms(ms)             darwin_wait_ms((ms), leaving)   /* (spun on the way out) */
 
 /* ---- pins ------------------------------------------------------------------------------------------ */
 
-#define TLMM_PHYS               (hakios_board()->pins.tlmm)     /* the SoC file's pins { } */
-#define HAKIOS_TLMM             tlmm
+#define TLMM_PHYS               (darwin_board()->pins.tlmm)     /* the SoC file's pins { } */
+#define DARWIN_TLMM             tlmm
 #include "tlmm.h"                    /* a pin's two registers, and the four things done with them */
 
 #include "i2c_gpio.h"                /* the two lines, a bit, a byte, the bus taken and given back */
@@ -125,13 +125,13 @@ show_pins(void)
 	show_pin(PIN_SDA, "I2C data");
 	show_pin(PIN_SCL, "I2C clock");
 	for (unsigned i = 0; i < 4; i++) {
-		show_pin(hakios_board()->speaker.sound_pin[i], sound[i]);
+		show_pin(darwin_board()->speaker.sound_pin[i], sound[i]);
 	}
 	for (unsigned i = 0; i < 2; i++) {
 		char what[40];
 
-		snprintf(what, sizeof(what), "the amplifier %#x's interrupt", hakios_board()->speaker.address[i]);
-		show_pin(hakios_board()->speaker.interrupt[i], what);
+		snprintf(what, sizeof(what), "the amplifier %#x's interrupt", darwin_board()->speaker.address[i]);
+		show_pin(darwin_board()->speaker.interrupt[i], what);
 	}
 }
 
@@ -321,7 +321,7 @@ static bool broken;                     /* something went wrong: both are powere
 static bool
 wired(void)
 {
-	const struct hakios_board *b = hakios_board();
+	const struct darwin_board *b = darwin_board();
 
 	if (b->speaker.sda == b->speaker.scl) {
 		return false;
@@ -527,7 +527,7 @@ acf_profiles(const uint8_t *acf, uint64_t size)
 /*
  * One amplifier powered down at once: amplifier power-down, power-down and mute set in 0x04. It counts as
  * stopped only once 0x04 reads back with both power-down bits set; until then it is a power-down still to
- * be done, which hakios_speaker_stop() and hakios_speaker_quiesce() try again.
+ * be done, which darwin_speaker_stop() and darwin_speaker_quiesce() try again.
  */
 static bool
 power_down_one(struct amplifier *a)
@@ -687,9 +687,9 @@ faulty(struct amplifier *a, uint16_t *status)
 }
 
 bool
-hakios_speaker_prepare(const uint8_t *acf, uint64_t size)
+darwin_speaker_prepare(const uint8_t *acf, uint64_t size)
 {
-	if (!hakios_board_has(HAKIOS_HAS_SPEAKER_AW88261) || hakios_board()->pins.tlmm == 0) {
+	if (!darwin_board_has(DARWIN_HAS_SPEAKER_AW88261) || darwin_board()->pins.tlmm == 0) {
 		say("speaker: not on this board: its board.dts lists no \"speaker-aw88261\", or its SoC file has no pins { }\n");
 		return false;
 	}
@@ -785,7 +785,7 @@ hakios_speaker_prepare(const uint8_t *acf, uint64_t size)
 }
 
 bool
-hakios_speaker_start(void)
+darwin_speaker_start(void)
 {
 	/*
 	 * Both prepared, before either is started. A preparing that stopped at the second (another chip there, its fuses
@@ -865,7 +865,7 @@ hakios_speaker_start(void)
 }
 
 bool
-hakios_speaker_volume(uint32_t below, uint32_t step_ms)
+darwin_speaker_volume(uint32_t below, uint32_t step_ms)
 {
 	uint16_t status;
 
@@ -916,11 +916,11 @@ hakios_speaker_volume(uint32_t below, uint32_t step_ms)
 			wait_ms(step_ms);
 		}
 	}
-	return hakios_speaker_healthy();
+	return darwin_speaker_healthy();
 }
 
 bool
-hakios_speaker_healthy(void)
+darwin_speaker_healthy(void)
 {
 	for (unsigned i = 0; i < 2; i++) {
 		struct amplifier *a = &amplifiers[i];
@@ -964,7 +964,7 @@ monitor_row(const struct amplifier *a, bool temperature, int value, int before)
  * amplifiers'. With `tell', what was read (also the boosted supply and the current and voltage sense, raw).
  */
 uint32_t
-hakios_speaker_monitor(bool tell)
+darwin_speaker_monitor(bool tell)
 {
 	uint32_t wanted = 0;
 
@@ -1010,7 +1010,7 @@ hakios_speaker_monitor(bool tell)
 }
 
 void
-hakios_speaker_stop(void)
+darwin_speaker_stop(void)
 {
 	if (broken) {
 		power_down_again();     /* (already powered down, but for one that was not read back so) */
@@ -1046,7 +1046,7 @@ hakios_speaker_stop(void)
 }
 
 void
-hakios_speaker_quiesce(void)
+darwin_speaker_quiesce(void)
 {
 	bool any = false, interrupted;
 	struct i2c_gpio as_found;
@@ -1101,9 +1101,9 @@ show_amplifiers(void)
 
 /* ---- power names of the audio subsystem ------------------------------------------------------------- */
 
-#define CMD_DB_PHYS             (hakios_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (hakios_board()->rpmh.cmd_db_size)
-#define GCC_PHYS                (hakios_board()->clocks.gcc)    /* the SoC file's clocks { } */
+#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
+#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
+#define GCC_PHYS                (darwin_board()->clocks.gcc)    /* the SoC file's clocks { } */
 #define GCC_SIZE                0x60000UL
 
 #include "cmd_db.h"
@@ -1114,7 +1114,7 @@ rpmh_address(const char *name)
 {
 	const struct cmd_db_header *db = (const struct cmd_db_header *)cmd_db;
 
-	return hakios_cmd_db_address(db, CMD_DB_SIZE, name);
+	return darwin_cmd_db_address(db, CMD_DB_SIZE, name);
 }
 
 static void
@@ -1158,20 +1158,20 @@ probe_thread(__unused void *parameter, __unused wait_result_t result)
 }
 
 void
-hakios_speaker_init(void)
+darwin_speaker_init(void)
 {
 	thread_t thread;
 
 	if (!PE_parse_boot_argn("speaker_probe", &probe_level, sizeof(probe_level)) || probe_level == 0) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_SPEAKER_AW88261)) {
+	if (!darwin_board_has(DARWIN_HAS_SPEAKER_AW88261)) {
 		/* every address below is one phone's: not on a board that does not say it is wired the same */
 		say("speaker: disabled: this board's board.dts lists no \"speaker-aw88261\"\n");
 		probe_level = 0;
 		return;
 	}
-	if (hakios_board()->pins.tlmm == 0 || hakios_board()->clocks.gcc == 0 || hakios_board()->rpmh.cmd_db == 0) {
+	if (darwin_board()->pins.tlmm == 0 || darwin_board()->clocks.gcc == 0 || darwin_board()->rpmh.cmd_db == 0) {
 		say("speaker: disabled: the SoC file does not say where the pins, the clock controller and RPMh are (pins { }, clocks { }, rpmh { })\n");
 		probe_level = 0;
 		return;

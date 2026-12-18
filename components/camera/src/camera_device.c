@@ -2,7 +2,7 @@
  * The phone's cameras as Darwin's capture stack wants them: a FigCaptureDevice with two FigCaptureStreams,
  * the wide camera as the back camera and the front one as the front camera, made for mediaserverd's
  * BWFigCaptureDeviceVendor in place of the device Apple's H10ISP.mediacapture makes of the iPhone's ISP
- * (part of libhakios-media.dylib; inject_media.c gives the vendor our device's create function when
+ * (part of libdarwin-media.dylib; inject_media.c gives the vendor our device's create function when
  * the kernel has a camera: cam=5).
  *
  * Both are CoreMedia "derived objects" (CMDerivedObjectCreate): a table of functions for the base
@@ -12,7 +12,7 @@
  * A stream's frames go to the capture graph through the blocks it is given in its property
  * "VideoOutputHandlers" ({ output: { PixelBufferHandler: ^(CVPixelBufferRef, CMTime) } }), for the
  * outputs "VideoOutputConfigurations" describes (the graph's own buffer pools) and "VideoOutputsEnabled"
- * switches on. A frame: read from the kernel's /dev/hakios-camera (RAW10), made into a picture by
+ * switches on. A frame: read from the kernel's /dev/darwin-camera (RAW10), made into a picture by
  * camera_isp.c (exposure, white balance kept to the sensor's reference lights, the colour matrix and
  * lens shading of the camera's own tuning, gamma, zoom), one pixel buffer for each output, with the
  * metadata the graph keeps its frame statistics and its zoom by. The kernel gives one sensor's frames
@@ -28,7 +28,7 @@
  * a lens motor (the wide camera's): by contrast, continuous, and on the window a tap gives (af_frame()).
  *
  * Everything asked of the device and the streams that is not answered here is said in mediaserverd's
- * log ("hakios: camera: ..."), once per property.
+ * log ("darwin: camera: ..."), once per property.
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMedia/CoreMedia.h>
@@ -50,14 +50,14 @@
 #include <unistd.h>
 #include "camera_isp.h"
 
-void hakios_camera_say(const char *format, ...) __attribute__((format(printf, 1, 2)));
+void darwin_camera_say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
 void
-hakios_camera_say(const char *format, ...)
+darwin_camera_say(const char *format, ...)
 {
 	char line[400];
 	va_list ap;
-	int n = snprintf(line, sizeof(line), "hakios: camera: ");
+	int n = snprintf(line, sizeof(line), "darwin: camera: ");
 
 	va_start(ap, format);
 	n += vsnprintf(line + n, sizeof(line) - (size_t)n, format, ap);
@@ -68,7 +68,7 @@ hakios_camera_say(const char *format, ...)
 	line[n++] = '\n';
 	write(2, line, (size_t)n);
 }
-#define say hakios_camera_say
+#define say darwin_camera_say
 
 /* ---- CoreMedia's derived objects, as Darwin 16.5 lays them out ---------------------------------------- */
 
@@ -279,7 +279,7 @@ struct prop {
 
 static const struct prop stream_props[] = {
 	{ "PortType", "String", "ReadOnly" }, { "UniqueID", "String", "ReadOnly" }, { "NonLocalizedName", "String", "ReadOnly" },
-#ifdef HAKIOS_IOS27
+#ifdef DARWIN_IOS27
 	{ "ModuleInfo", "Collection", "ReadOnly" },             /* (cameras[].module_sensor_id) */
 #endif
 	{ "SupportedFormatsArray", "Collection", "ReadOnly" }, { "FocalLength", "Number", "ReadOnly" },
@@ -481,7 +481,7 @@ static const struct camera {
 	 */
 	double          base_zoom;
 } cameras[2] = {
-#ifdef HAKIOS_IOS27
+#ifdef DARWIN_IOS27
 	/*
 	 * Darwin 26/27: the identity is an iPhone 11 (iPhone12,1), so the formats are N104's, from
 	 * CMCapture.framework/N104/AVCaptureSession.plist: "Photo", "Video-FullSensor-FES-30" (1080p and 720p at
@@ -503,9 +503,9 @@ static const struct camera {
 
 /* the kernel's sensor whose frames a camera shows: the board's; a phone with no front camera gives the back one's */
 static uint32_t
-sensor_of(const struct camera *camera, const struct hakios_camera_frame *head)
+sensor_of(const struct camera *camera, const struct darwin_camera_frame *head)
 {
-	return camera->front && head->darwin_front != HAKIOS_CAMERA_NONE ? head->darwin_front : head->darwin_back;
+	return camera->front && head->darwin_front != DARWIN_CAMERA_NONE ? head->darwin_front : head->darwin_back;
 }
 
 struct stream {
@@ -911,7 +911,7 @@ stream_set_property(CMBaseObjectRef o, CFStringRef key, CFTypeRef value)
 	return 0;
 }
 
-/* the flashlight: TorchLevel (0 to 1) as thousandths to the kernel's /dev/hakios-torch (torch=3) */
+/* the flashlight: TorchLevel (0 to 1) as thousandths to the kernel's /dev/darwin-torch (torch=3) */
 static void
 torch_set(struct stream *s, CFTypeRef value)
 {
@@ -924,10 +924,10 @@ torch_set(struct stream *s, CFTypeRef value)
 	level = level < 0 ? 0 : level > 1 ? 1 : level;
 	thousandths = (uint32_t)(level * 1000 + 0.5f);
 	if (s->torch < 0) {
-		s->torch = open("/dev/hakios-torch", O_WRONLY);
+		s->torch = open("/dev/darwin-torch", O_WRONLY);
 	}
 	if (s->torch < 0 || write(s->torch, &thousandths, sizeof(thousandths)) != (ssize_t)sizeof(thousandths)) {
-		say("the flashlight at %u of 1000 NOT TAKEN (no /dev/hakios-torch)", thousandths);
+		say("the flashlight at %u of 1000 NOT TAKEN (no /dev/darwin-torch)", thousandths);
 	} else {
 		say("the flashlight at %u of 1000", thousandths);
 	}
@@ -937,7 +937,7 @@ torch_set(struct stream *s, CFTypeRef value)
 
 struct render_job {
 	const struct isp *isp;
-	const struct hakios_camera_frame *f;
+	const struct darwin_camera_frame *f;
 	const uint8_t *raw;
 	CVPixelBufferRef pb;
 	uint32_t format, width, height, pieces;
@@ -1053,7 +1053,7 @@ md_put(CFMutableDictionaryRef m, int key, CFTypeRef value)
 
 /* the frame's metadata, as H10ISP's stream gives them (see md_names) */
 static CFDictionaryRef
-frame_metadata(const struct isp *isp, const struct hakios_camera_frame *f, const struct isp_stats *st, CFStringRef port,
+frame_metadata(const struct isp *isp, const struct darwin_camera_frame *f, const struct isp_stats *st, CFStringRef port,
     const struct stream *st_of)
 {
 	CFMutableDictionaryRef m;
@@ -1113,7 +1113,7 @@ planes_drawable(CVPixelBufferRef pb, uint32_t pf, uint32_t width, uint32_t heigh
 
 /* True: a picture went to the output (no buffer free, or one of a shape this does not draw: false) */
 static bool
-deliver(struct stream *s, struct output *out, const struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw,
+deliver(struct stream *s, struct output *out, const struct isp *isp, const struct darwin_camera_frame *f, const uint8_t *raw,
     CFDictionaryRef metadata, pthread_mutex_t *lock, dispatch_qos_class_t qos)
 {
 	CVPixelBufferRef pb = NULL;
@@ -1259,7 +1259,7 @@ struct still_job {
 	struct stream *s;
 	struct output *out;
 	struct isp isp;
-	struct hakios_camera_frame f;
+	struct darwin_camera_frame f;
 	uint8_t *raw;
 	CFDictionaryRef metadata;
 };
@@ -1281,7 +1281,7 @@ still_work(void *context)
 
 /* (the frame's thread, holding the stream's lock: false if it could not be queued -- then made here, as before) */
 static bool
-still_queue(struct stream *s, struct output *out, const struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw,
+still_queue(struct stream *s, struct output *out, const struct isp *isp, const struct darwin_camera_frame *f, const uint8_t *raw,
     CFDictionaryRef metadata)
 {
 	static dispatch_queue_t q;
@@ -1290,7 +1290,7 @@ still_queue(struct stream *s, struct output *out, const struct isp *isp, const s
 	struct still_job *j = calloc(1, sizeof(*j));
 
 	dispatch_once(&once, ^{
-		q = dispatch_queue_create("hakios-camera-still", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+		q = dispatch_queue_create("darwin-camera-still", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
 	});
 	if (j == NULL || q == NULL || (j->raw = malloc(bytes)) == NULL) {
 		free(j);
@@ -1314,7 +1314,7 @@ still_queue(struct stream *s, struct output *out, const struct isp *isp, const s
  * 15.9-16x, at the longest exposure a frame at 30 a second allows.
  */
 static float
-lux_index(const struct isp *isp, const struct hakios_camera_frame *f)
+lux_index(const struct isp *isp, const struct darwin_camera_frame *f)
 {
 	double exposure = f->exposure_lines * (double)f->line_ns / 1e9 * f->gain / f->gain_unity * isp->digital;
 
@@ -1351,7 +1351,7 @@ colour_temperature(const struct isp *isp)
 }
 
 /*
- * Focus, where the camera has a lens motor (the frames' focus is a position, not HAKIOS_CAMERA_NO_FOCUS:
+ * Focus, where the camera has a lens motor (the frames' focus is a position, not DARWIN_CAMERA_NO_FOCUS:
  * the wide camera's): by contrast, as there is nothing else to go by -- the sensor's phase-detection
  * pixels are not read. A search climbs from where the lens is: a step of AF_STEP one way, on that way
  * while the middle of the picture gets sharper, back the other way if the first step was not, until
@@ -1395,7 +1395,7 @@ struct af {
 static void
 af_go(int device, struct af *af, uint32_t target)
 {
-	struct hakios_camera_command c = { .command = HAKIOS_CAMERA_FOCUS };
+	struct darwin_camera_command c = { .command = DARWIN_CAMERA_FOCUS };
 
 	af->target = target < AF_NEAR ? AF_NEAR : target > AF_FAR ? AF_FAR : target;
 	c.a = af->at < af->target ? (af->target - af->at > AF_STEP ? af->at + AF_STEP : af->target) :
@@ -1414,12 +1414,12 @@ af_go(int device, struct af *af, uint32_t target)
 }
 
 static void
-af_frame(int device, struct af *af, const struct hakios_camera_frame *f, const uint8_t *raw, const float window[4], bool locked)
+af_frame(int device, struct af *af, const struct darwin_camera_frame *f, const uint8_t *raw, const float window[4], bool locked)
 {
 	float level, sharpness;
 	unsigned needed = f->gain >= 16 * f->gain_unity ? 2 : 1;      /* (in the dark, two frames to a measurement) */
 
-	if (f->focus == HAKIOS_CAMERA_NO_FOCUS) {
+	if (f->focus == DARWIN_CAMERA_NO_FOCUS) {
 		return;
 	}
 	if (af->at == 0 && af->target == 0) {
@@ -1566,14 +1566,14 @@ af_frame(int device, struct af *af, const struct hakios_camera_frame *f, const u
 
 /* the sensor's colour tuning, when the image has one (fw/camera-<chip>.isp, components/camera/tools/camtuning.py: the chip in lower case) */
 static void
-load_tuning(struct isp *isp, const struct hakios_camera_frame *f)
+load_tuning(struct isp *isp, const struct darwin_camera_frame *f)
 {
 	char chip[sizeof(f->chip) + 1] = "", path[96];
 
 	for (size_t i = 0; i < sizeof(f->chip) && f->chip[i] != '\0'; i++) {
 		chip[i] = (char)tolower((unsigned char)f->chip[i]);
 	}
-	snprintf(path, sizeof(path), "/hakios/fw/camera-%s.isp", chip);
+	snprintf(path, sizeof(path), "/darwin/fw/camera-%s.isp", chip);
 	if (isp_load_tuning(isp, path)) {
 		say("the %s's colour tuning from %s: %u colour matrices' lights, %u lens shadings'", f->chip, path,
 		    isp->tuning->ccm.lights, isp->tuning->lsc.lights);
@@ -1586,7 +1586,7 @@ load_tuning(struct isp *isp, const struct hakios_camera_frame *f)
 
 /* a frame's header as the one its buffer was sized by: whatever the buffer's size and the ISP's reading follow from */
 static bool
-same_shape(const struct hakios_camera_frame *f, const struct hakios_camera_frame *head)
+same_shape(const struct darwin_camera_frame *f, const struct darwin_camera_frame *head)
 {
 	return f->header_bytes == head->header_bytes && f->sensor == head->sensor && f->format == head->format &&
 	    f->width == head->width && f->height == head->height && f->stride == head->stride;
@@ -1603,7 +1603,7 @@ worker(void *context)
 {
 	CMBaseObjectRef o = context;
 	struct stream *s = stream_of(o);
-	struct hakios_camera_frame head;
+	struct darwin_camera_frame head;
 	struct isp isp;
 	struct isp_stats st;
 	uint8_t *buffer = NULL;
@@ -1612,9 +1612,9 @@ worker(void *context)
 	bool switched = false;
 	float lux = -1, cct = -1;
 	struct af af = { 0 };
-	int device = open(HAKIOS_CAMERA_DEVICE, O_RDWR), failures = 0;
+	int device = open(DARWIN_CAMERA_DEVICE, O_RDWR), failures = 0;
 
-	pthread_setname_np("hakios-camera");
+	pthread_setname_np("darwin-camera");
 	/*
 	 * The frames' pump, at the interface's QoS: as a plain thread (timeshare 31) it was the first to go without a core when
 	 * a photograph's processing and the window server took all there were -- read() held up 190 ms, seven frames of the
@@ -1625,7 +1625,7 @@ worker(void *context)
 		if (errno == EIO) {
 			__atomic_store_n(&kernel_fault, true, __ATOMIC_RELEASE);
 		}
-		say("no %s (%s): no frames", HAKIOS_CAMERA_DEVICE, strerror(errno));
+		say("no %s (%s): no frames", DARWIN_CAMERA_DEVICE, strerror(errno));
 		/* (the next start takes this one back and makes a worker anew: not taken for one still running) */
 		__atomic_store_n(&s->worker_done, true, __ATOMIC_RELEASE);
 		return NULL;
@@ -1655,7 +1655,7 @@ worker(void *context)
 			if (head.sensor != sensor_of(s->camera, &head)) {
 				/* another camera's frames (the kernel's last sensor): changed, and the next ones are this one's */
 				if (!switched) {
-					struct hakios_camera_command c = { .command = HAKIOS_CAMERA_SENSOR, .a = sensor_of(s->camera, &head), .b = ~0u };
+					struct darwin_camera_command c = { .command = DARWIN_CAMERA_SENSOR, .a = sensor_of(s->camera, &head), .b = ~0u };
 
 					switched = true;
 					say("the kernel's frames are camera %u's: to %u, the %s", head.sensor, c.a, s->camera->name);
@@ -1686,11 +1686,11 @@ worker(void *context)
 		n = read(device, buffer, bytes);
 		uint64_t r1 = mach_absolute_time();
 
-		const struct hakios_camera_frame *f = (const void *)buffer;
+		const struct darwin_camera_frame *f = (const void *)buffer;
 
 		/*
 		 * (each frame the shape the buffer was sized for: a sensor or mode changed meanwhile -- another opener's
-		 * HAKIOS_CAMERA_SENSOR -- would have the ISP read past the buffer's end. Back to the header, sized anew.
+		 * DARWIN_CAMERA_SENSOR -- would have the ISP read past the buffer's end. Back to the header, sized anew.
 		 * A smaller frame comes as a short read, its header whole: that is a change of shape too, not a failure --
 		 * five of them in a row ended the frames for good)
 		 */
@@ -1712,7 +1712,7 @@ worker(void *context)
 		failures = 0;
 
 		const uint8_t *raw = buffer + f->header_bytes;
-		struct hakios_camera_command c;
+		struct darwin_camera_command c;
 
 		if (window_start == 0) window_start = r0;
 		t_wait += r0 - mark;
@@ -2079,7 +2079,7 @@ static CFStringRef
 stream_description(CMBaseObjectRef o)
 {
 	(void)o;
-	return CFRetain(CFSTR("<HakiosCaptureStream: the wide camera>"));
+	return CFRetain(CFSTR("<DarwinCaptureStream: the wide camera>"));
 }
 
 static const struct base_class stream_base = {
@@ -2243,7 +2243,7 @@ static CFStringRef
 device_description(CMBaseObjectRef o)
 {
 	(void)o;
-	return CFRetain(CFSTR("<HakiosCaptureDevice: the back camera>"));
+	return CFRetain(CFSTR("<DarwinCaptureDevice: the back camera>"));
 }
 
 static const struct base_class device_base = {
@@ -2254,10 +2254,10 @@ static const struct device_class device_derived = { 3, NULL, device_request_stre
 static const struct vtable device_vtable = { NULL, &device_base, &device_derived };
 
 /* The vendor's device create function (as H10ISPCaptureDeviceCreate is called). */
-OSStatus hakios_camera_device_create(CFAllocatorRef allocator, CFDictionaryRef options, CMBaseObjectRef *out);
+OSStatus darwin_camera_device_create(CFAllocatorRef allocator, CFDictionaryRef options, CMBaseObjectRef *out);
 
 OSStatus
-hakios_camera_device_create(CFAllocatorRef allocator, CFDictionaryRef options, CMBaseObjectRef *out)
+darwin_camera_device_create(CFAllocatorRef allocator, CFDictionaryRef options, CMBaseObjectRef *out)
 {
 	static bool found, usable;
 	CMBaseObjectRef device = NULL, stream[2];

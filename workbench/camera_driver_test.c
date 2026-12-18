@@ -8,7 +8,7 @@
  * needs the frames' pixels.
  *
  * What is tested: the PM8008i's reset GPIO found on the second bus of a version 7 arbiter, let out of reset and put
- * back through that bus's channel, a namesake on the first bus left alone; a frame length any process may ask for through /dev/hakios-camera, up to the longest, is waited
+ * back through that bus's channel, a namesake on the first bus left alone; a frame length any process may ask for through /dev/darwin-camera, up to the longest, is waited
  * for and the frames go on; a match register of the SMMU the driver found free and never wrote is not "put back"
  * over the driver that took it meanwhile; a sensor with two supplies switched by pins gets each pin back as it
  * was found; and a sensor whose tables cannot be used leaves the node saying so (EIO) rather than taking opens
@@ -29,7 +29,7 @@ static unsigned sda_pin = 4, scl_pin = 5;
 #include "spmi_model.h"
 
 #define SENSOR_ADDRESS          0x3c            /* the sensor of the table below, on the same bus (address_b) */
-#define NODE                    "hakios-camera"
+#define NODE                    "darwin-camera"
 
 extern char log_text[];
 
@@ -54,21 +54,21 @@ static const uint8_t *table_file;
 static uint64_t table_size;
 
 const uint8_t *
-hakios_wifi_file(const char *name __unused, uint64_t *size)
+darwin_wifi_file(const char *name __unused, uint64_t *size)
 {
 	*size = table_size;
 	return table_file;
 }
 
-void hakios_rpmh_lock(void) { }
-void hakios_rpmh_unlock(void) { }
-void hakios_spmi_lock(void) { }
-void hakios_spmi_unlock(void) { }
-struct fake_lock hakios_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
+void darwin_rpmh_lock(void) { }
+void darwin_rpmh_unlock(void) { }
+void darwin_spmi_lock(void) { }
+void darwin_spmi_unlock(void) { }
+struct fake_lock darwin_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/camera.c"
 #undef printf
@@ -101,7 +101,7 @@ static bool
 is_rcg_cmd(vm_offset_t address)
 {
 	for (unsigned i = 0; i < rcg_count; i++) {
-		if (address == hakios_board()->camera.camcc + rcg_cmds[i]) {
+		if (address == darwin_board()->camera.camcc + rcg_cmds[i]) {
 			return true;
 		}
 	}
@@ -117,27 +117,27 @@ static uint32_t rsc_memory[0x10000 / 4];
 static bool
 in_rsc(vm_offset_t address)
 {
-	return hakios_board()->rpmh.rsc != 0 && address >= hakios_board()->rpmh.rsc && address < hakios_board()->rpmh.rsc + sizeof(rsc_memory);
+	return darwin_board()->rpmh.rsc != 0 && address >= darwin_board()->rpmh.rsc && address < darwin_board()->rpmh.rsc + sizeof(rsc_memory);
 }
 
 static uint32_t
 rsc_rd(uint32_t at)
 {
-	return at == hakios_board()->rpmh.tcs_offset + 672 + 0x18 ? 1 : rsc_memory[at / 4];
+	return at == darwin_board()->rpmh.tcs_offset + 672 + 0x18 ? 1 : rsc_memory[at / 4];
 }
 
 static void
 rsc_wr(uint32_t at, uint32_t value)
 {
-	uint32_t tcs1 = hakios_board()->rpmh.tcs_offset + 672, was = rsc_memory[at / 4];
+	uint32_t tcs1 = darwin_board()->rpmh.tcs_offset + 672, was = rsc_memory[at / 4];
 
-	if (at == hakios_board()->rpmh.tcs_offset + 0x08) {
-		rsc_memory[(hakios_board()->rpmh.tcs_offset + 0x04) / 4] &= ~value;     /* the interrupts cleared */
+	if (at == darwin_board()->rpmh.tcs_offset + 0x08) {
+		rsc_memory[(darwin_board()->rpmh.tcs_offset + 0x04) / 4] &= ~value;     /* the interrupts cleared */
 		return;
 	}
 	rsc_memory[at / 4] = value;
 	if (at == tcs1 + 0x14 && !(was & 1u << 24) && (value & 1u << 24) && (value & 1u << 16)) {
-		rsc_memory[(hakios_board()->rpmh.tcs_offset + 0x04) / 4] |= 1u << 1;
+		rsc_memory[(darwin_board()->rpmh.tcs_offset + 0x04) / 4] |= 1u << 1;
 	}
 }
 
@@ -213,12 +213,12 @@ chip_written(uint8_t reg, uint8_t value)
 /* the PM8008i: out of reset and enabled, whatever is asked of it */
 static uint8_t pm8008_read(uint8_t reg __unused) { return 0x01; }
 
-#define SMMU_CONTEXTS_AT        (hakios_board()->smmu.apps + 128 * 0x1000)     /* (the layout of the IDR1 below: 128 pages of 4K) */
+#define SMMU_CONTEXTS_AT        (darwin_board()->smmu.apps + 128 * 0x1000)     /* (the layout of the IDR1 below: 128 pages of 4K) */
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
-	const struct hakios_board *b = hakios_board();
+	const struct darwin_board *b = darwin_board();
 	uint32_t value;
 
 	if (address >= model.base && address < model.base + 0x1000 * PINS) {
@@ -251,9 +251,9 @@ hakios_test_rd(vm_offset_t address)
 }
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
-	const struct hakios_board *b = hakios_board();
+	const struct darwin_board *b = darwin_board();
 
 	if (address >= model.base && address < model.base + 0x1000 * PINS) {
 		tlmm_model_wr(address, value);
@@ -284,13 +284,13 @@ static int failures;
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 #define WAIT_FOR(cond, ms) do { for (int waited = 0; !(cond) && waited < (ms); waited += 5) usleep(5000); } while (0)
 
-/* the board, to be changed for a scenario: a copy of its row, which hakios_board() answers with from now on */
-static struct hakios_board *
+/* the board, to be changed for a scenario: a copy of its row, which darwin_board() answers with from now on */
+static struct darwin_board *
 board_to_change(void)
 {
-	static struct hakios_board copy;
+	static struct darwin_board copy;
 
-	copy = *hakios_board();
+	copy = *darwin_board();
 	found = &copy;
 	return &copy;
 }
@@ -301,8 +301,8 @@ board_to_change(void)
 static void
 pins(void)
 {
-	tlmm_model_at(hakios_board()->pins.tlmm);
-	tlmm = hakios_board()->pins.tlmm;
+	tlmm_model_at(darwin_board()->pins.tlmm);
+	tlmm = darwin_board()->pins.tlmm;
 	model.after_write = changed;
 	model.cfg[sda_pin] = model.cfg[scl_pin] = 1u << 2 | 3u;        /* (a serial engine's function, pulled up) */
 	lines();
@@ -371,7 +371,7 @@ rails_there(void)
 	empty();
 	slave(0, CMD_DB_ARC, list, 2);
 	cmd_db = DB;
-	rsc = hakios_board()->rpmh.rsc;
+	rsc = darwin_board()->rpmh.rsc;
 }
 
 /* the arbiter where the SoC file has it, the PM8008i's reset GPIO on this system's channel, out of reset as Android leaves it */
@@ -380,7 +380,7 @@ static struct spmi_peripheral pgpio_model;
 static void
 arbiter_there(void)
 {
-	const struct hakios_board *b = hakios_board();
+	const struct darwin_board *b = darwin_board();
 
 	spmi.core = b->spmi.core;
 	spmi.cnfg = b->spmi.cnfg;
@@ -401,7 +401,7 @@ static void
 arbiter(void)
 {
 	arbiter_there();
-	CHECK(hakios_spmi_map(&arb), "the arbiter mapped");
+	CHECK(darwin_spmi_map(&arb), "the arbiter mapped");
 	pgpio_find();
 }
 
@@ -413,7 +413,7 @@ arbiter(void)
 static void
 macro_for_darwin(void)
 {
-	struct hakios_board *b;
+	struct darwin_board *b;
 
 	board = "phone-video";
 	b = board_to_change();
@@ -467,9 +467,9 @@ serving(void *parameter __unused, wait_result_t result __unused)
 
 /* a frame read as Darwin's capture device reads it: the header and the frame's bytes */
 static int
-read_frame(struct hakios_camera_frame *f)
+read_frame(struct darwin_camera_frame *f)
 {
-	static uint8_t buffer[sizeof(struct hakios_camera_frame) + 80 * 48];
+	static uint8_t buffer[sizeof(struct darwin_camera_frame) + 80 * 48];
 	int error = fake_dev_read(NODE, buffer, sizeof(buffer));
 
 	memcpy(f, buffer, sizeof(*f));
@@ -479,7 +479,7 @@ read_frame(struct hakios_camera_frame *f)
 /* ---- scenarios ------------------------------------------------------------------------------------------------- */
 
 /*
- * A frame length any process may ask for (HAKIOS_CAMERA_EXPOSURE's c), up to the longest the driver gives (0xfff0
+ * A frame length any process may ask for (DARWIN_CAMERA_EXPOSURE's c), up to the longest the driver gives (0xfff0
  * lines: 1.7 s a frame in this mode): the frames are waited for that long and go on, nothing is given up. The
  * sensor makes the frame after the one it was given the length in that long, a frame before the frames' header
  * says so; the driver measured the wait by the length the header had, 33 ms, gave up after 1.5 s, and the camera
@@ -488,8 +488,8 @@ read_frame(struct hakios_camera_frame *f)
 static void
 long_frame_asked(void)
 {
-	struct hakios_camera_command ask = { .command = HAKIOS_CAMERA_EXPOSURE, .a = 60000, .b = 16, .c = 0xfff0 };
-	struct hakios_camera_frame f;
+	struct darwin_camera_command ask = { .command = DARWIN_CAMERA_EXPOSURE, .a = 60000, .b = 16, .c = 0xfff0 };
+	struct darwin_camera_frame f;
 	thread_t thread;
 	unsigned long_ones = 0, frames = 0;
 	uint64_t from;
@@ -500,7 +500,7 @@ long_frame_asked(void)
 	thread_deallocate(thread);
 	CHECK(fake_dev_open(NODE, 0) == 0, "opened");
 	error = read_frame(&f);
-	CHECK(error == 0 && memcmp(f.magic, HAKIOS_CAMERA_MAGIC, 8) == 0 && f.frame_lines == FRAME_LENGTH && f.line_ns == LINE_NS,
+	CHECK(error == 0 && memcmp(f.magic, DARWIN_CAMERA_MAGIC, 8) == 0 && f.frame_lines == FRAME_LENGTH && f.line_ns == LINE_NS,
 	    "a frame of the mode's length: error %d, %u lines of %u ns: %s", error, f.frame_lines, f.line_ns, log_text);
 	CHECK(fake_dev_write(NODE, &ask, sizeof(ask)) == 0, "the longest frame asked for");
 	from = mach_absolute_time();
@@ -532,7 +532,7 @@ smmu_found_not_taken(void)
 	board = "phone-video";
 	CHECK(sensors_from_board(), "the board's sensors");
 	select_sensor(0);
-	smmu = hakios_board()->smmu.apps;
+	smmu = darwin_board()->smmu.apps;
 	*cell(smmu + SMMU_IDR0) = 4;
 	*cell(smmu + SMMU_IDR1) = 6u << 28 | 4;
 	*cell(smmu + SMMU_SMR(0)) = 1u << 31 | 0x1801;  /* (the audio DSP's: context 0) */
@@ -565,11 +565,11 @@ smmu_found_not_taken(void)
 static void
 two_switched_supplies(void)
 {
-	struct hakios_board *b;
+	struct darwin_board *b;
 
 	board = "phone-video";
 	b = board_to_change();
-	b->cameras.sensors[3].vana = (struct hakios_camera_supply){ HAKIOS_SUPPLY_GPIO, 0, 2800, 107, 135 };
+	b->cameras.sensors[3].vana = (struct darwin_camera_supply){ DARWIN_SUPPLY_GPIO, 0, 2800, 107, 135 };
 	CHECK(sensors_from_board(), "the board's sensors");
 	select_sensor(3);               /* (the ultra-wide one: its VDIG is GPIO 108's, its VANA now GPIO 107's) */
 	pins();
@@ -603,14 +603,14 @@ second_bus(void)
 {
 	static struct spmi_peripheral namesake;
 	static const uint8_t held[5] = { 1, 4, 0, 0, 0 };       /* (vin, pull, mode, source, enable: an input, pulled down, off) */
-	struct hakios_board *b;
+	struct darwin_board *b;
 	uint8_t as_it_was[256];
 
 	board = "phone-video";
 	b = board_to_change();
-	for (unsigned i = 0; i < hakios_board_count; i++) {
-		if (strcmp(hakios_boards[i].name, "phone-buses") == 0) {
-			b->spmi = hakios_boards[i].spmi;
+	for (unsigned i = 0; i < darwin_board_count; i++) {
+		if (strcmp(darwin_boards[i].name, "phone-buses") == 0) {
+			b->spmi = darwin_boards[i].spmi;
 		}
 	}
 	CHECK(b->spmi.bus == 1 && b->spmi.channels != 0, "the arbiter of the phone with two buses: bus %u", b->spmi.bus);
@@ -633,7 +633,7 @@ second_bus(void)
 	spmi_channel(9, &namesake, spmi.ee);
 	memcpy(as_it_was, namesake.reg, sizeof(as_it_was));
 
-	CHECK(hakios_spmi_map(&arb) && arb.channels == 40, "the arbiter mapped, the second bus's own channels: %u", arb.channels);
+	CHECK(darwin_spmi_map(&arb) && arb.channels == 40, "the arbiter mapped, the second bus's own channels: %u", arb.channels);
 	pgpio_find();
 	CHECK(logged("camera: channel 9 is the PM8008i's reset GPIO (0x28a00); written by system 1, which is us"),
 	    "its channel on the second bus: %s", log_text);
@@ -667,7 +667,7 @@ second_bus(void)
 static void
 no_tables_no_frames(void)
 {
-	uint8_t buffer[sizeof(struct hakios_camera_frame)];
+	uint8_t buffer[sizeof(struct darwin_camera_frame)];
 	uint64_t from;
 	int error;
 

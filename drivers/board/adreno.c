@@ -5,7 +5,7 @@
  *
  * Boot-arg gpu=1, on the phone and with the GPU's firmware in the small image: the GPU is
  * started while the system starts and kept for the window server to draw with (the service
- * HakiosGPU; "the GPU kept on" below). Should a step fail, one line says which, and the system
+ * DarwinGPU; "the GPU kept on" below). Should a step fail, one line says which, and the system
  * draws in software as it does without the boot-arg.
  *
  * The steps are how this was found out, and they stay for looking: how much of the GPU a kernel
@@ -67,7 +67,7 @@
  *                      that note is all there is.
  *   adreno_fine=1      the newest step waits like that before every single access
  *   adreno_keep=1      with adreno=21: the GPU is not stopped again but kept for the system to draw
- *                      with, through the service HakiosGPU (see "the GPU kept on" below); it is
+ *                      with, through the service DarwinGPU (see "the GPU kept on" below); it is
  *                      given back when the run ends (adreno_dirty=1: left as a panic leaves it)
  *   adreno_speed=N     step 17 asks the GMU for the 3D core's Nth speed: 1 315 MHz, 2 450 MHz,
  *                      3 550 MHz (the default: the most this phone's GPU is rated for)
@@ -131,21 +131,21 @@ static bool quiet;                      /* repeating accesses that have been ann
  * as well, before the next register is touched.
  */
 
-HAKIOS_DEFINE_SAY(true)
+DARWIN_DEFINE_SAY(true)
 #define printf say
 
 /* ---- register access ------------------------------------------------------------------------------- */
 
 /* One access is one plain load or store of a general register: board/mmio.h says why. */
-#define HAKIOS_MMIO_EXACT
+#define DARWIN_MMIO_EXACT
 #include "mmio.h"
 
-#if defined(HAKIOS_MMIO_TEST)
+#if defined(DARWIN_MMIO_TEST)
 /* (a test's model of the registers answers by words: a byte is taken out of the word it lies in) */
 static uint32_t
 rd8(vm_offset_t address)
 {
-	return hakios_test_rd(address & ~(vm_offset_t)3) >> 8 * (address & 3) & 0xff;
+	return darwin_test_rd(address & ~(vm_offset_t)3) >> 8 * (address & 3) & 0xff;
 }
 #else
 static uint32_t __attribute__((noinline))
@@ -232,11 +232,11 @@ watch_tick(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 }
 
 /* an access to PHYS about to begin (NAME saying what), or (PHYS 0) the last one back; for the display driver too
- * (hakios_mmio_watch) */
+ * (darwin_mmio_watch) */
 static void watch(const char *name, uint32_t phys);
-void hakios_mmio_watch(const char *name, uint32_t phys);
+void darwin_mmio_watch(const char *name, uint32_t phys);
 void
-hakios_mmio_watch(const char *name, uint32_t phys)
+darwin_mmio_watch(const char *name, uint32_t phys)
 {
 	watch(name, phys);
 }
@@ -344,8 +344,8 @@ static struct block gcc = { "gcc", 0, 0x80000 };                        /* soc: 
 
 /* dt: the reserved memory "qcom,cmd-db": the boot loader's list of what RPMh can switch (cmd-db.c);
  * where it is and how long, the SoC file's rpmh { } */
-#define CMD_DB_PHYS             (hakios_board()->rpmh.cmd_db)
-#define CMD_DB_SIZE             (hakios_board()->rpmh.cmd_db_size)
+#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)
+#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
 
 #include "cmd_db.h"
 
@@ -361,7 +361,7 @@ rpmh_resource(const char *name, uint16_t *levels, unsigned *level_count)
 	if (cmd_db == NULL) {
 		cmd_db = (const struct cmd_db_header *)ml_io_map_wcomb(CMD_DB_PHYS, CMD_DB_SIZE);       /* memory, not registers */
 	}
-	return hakios_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, levels, 16, level_count);
+	return darwin_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, levels, 16, level_count);
 }
 
 static void
@@ -760,7 +760,7 @@ count_clock(uint32_t ticks)
  * The rate in Hz of one of the GPU clock controller's clocks; 0 if it does not run, MEASURE_FAILED
  * if the counter does not finish. Everything that is changed for it is put back.
  */
-static LCK_GRP_DECLARE(measure_lck_grp, "hakios-adreno-measure");
+static LCK_GRP_DECLARE(measure_lck_grp, "darwin-adreno-measure");
 static LCK_MTX_DECLARE(measure_lock, &measure_lck_grp);   /* one user of the debug muxes at a time: bring-up, recovery, the thermal lines */
 
 static uint32_t measure_locked(uint32_t select);
@@ -1212,8 +1212,8 @@ step_gmu_memory(void)
 static void
 to_memory(vm_offset_t start, vm_size_t size)
 {
-	hakios_cache_flush(start, start + size);
-	hakios_barrier();
+	darwin_cache_flush(start, start + size);
+	darwin_barrier();
 }
 
 #define SPACE_TABLES            1024            /* 2 GB of addresses, were they all in use */
@@ -1520,7 +1520,7 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
 	    second, third);
 	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
 	hold(true);
-	result = hakios_scm_call(function, arguments, first, second, third, answer);
+	result = darwin_scm_call(function, arguments, first, second, third, answer);
 	if (result == SCM_GAVE_UP) {
 		printf("adreno: %u: TrustZone keeps saying the call was interrupted\n", step);
 		return -1;
@@ -1584,12 +1584,12 @@ step_trustzone(void)
  */
 static bool image_asked_quietly;        /* image_file() says nothing: is the file there at all */
 
-extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
+extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
 static const uint8_t *
 image_file(const char *directory, const char *name, uint64_t *size)
 {
 	int disk = -1;
-	const uint8_t *data = hakios_image_file(directory, name, size, &disk);  /* (board/image.c) */
+	const uint8_t *data = darwin_image_file(directory, name, size, &disk);  /* (board/image.c) */
 
 	if (data != NULL) {
 		if (!image_asked_quietly) {
@@ -2213,7 +2213,7 @@ hfi_send(const char *what, uint32_t id, uint32_t *message, uint32_t words)
 		at = (at + 1) % HFI_QUEUE_WORDS;
 	}
 	queue->write = at;
-	hakios_barrier();
+	darwin_barrier();
 	wr(gmu.base + GMU_HOST2GMU_INTR_SET, 1);
 	for (int i = 0; i < 10000 && !answered; i++) {
 		sleep_us(100);
@@ -2294,7 +2294,7 @@ step_core_power(void)
 	unsigned gfx_levels, cx_levels, mx_levels;
 
 	if (gpu_profile == NULL) {
-		return false;           /* (the driver does not start without one: hakios_adreno_init) */
+		return false;           /* (the driver does not start without one: darwin_adreno_init) */
 	}
 	speeds = gpu_profile->speeds;
 
@@ -2707,7 +2707,7 @@ step_zap_load(void)
 	for (uint64_t i = 0; i < 0x1000; i++) {
 		memory[i] = i < size ? segment[i] : 0;
 	}
-	hakios_barrier();
+	darwin_barrier();
 	if (scm("to authenticate the zap shader and run it", SCM_64 | SCM_SIP | SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, PAS_GPU, 0,
 	    0, &answer) != 0 || answer != 0) {
 		printf("adreno: %u: TrustZone does not authenticate the zap shader (%#llx)\n", step, answer);
@@ -2809,7 +2809,7 @@ step_core_start(void)
 	/*
 	 * How textures in the GPU's own tiled and compressed layouts are laid out in memory (Linux's
 	 * a6xx_calc_ubwc_config, a6xx_set_ubwc_config for this GPU: highest bank bit 14, and the
-	 * rest as below); Mesa is told the same (hakios_gpu_parameter()).
+	 * rest as below); Mesa is told the same (darwin_gpu_parameter()).
 	 */
 	put(&gpu, "rb_nc_mode_cntl", GPU_WORD(0x8e08), 1u << 11 | 1u << 4 | 1u << 1);
 	put(&gpu, "tpl1_nc_mode_cntl", GPU_WORD(0xb604), 1u << 1);
@@ -3267,7 +3267,7 @@ gpu_block_stop(void)
  * its to use.
  */
 void
-hakios_adreno_quiesce(void)
+darwin_adreno_quiesce(void)
 {
 	if (cx_off) {
 		return;
@@ -3321,7 +3321,7 @@ hakios_adreno_quiesce(void)
 
 /*
  * With boot-arg adreno_keep=1 the steps are not undone: the GPU block stays as step 21 leaves it,
- * the 3D core powered and taking commands, and the service HakiosGPU (iokit/Kernel/BoardGPU.cpp)
+ * the 3D core powered and taking commands, and the service DarwinGPU (iokit/Kernel/BoardGPU.cpp)
  * hands it to programs through the interface of Linux's msm driver, which is what Mesa's
  * freedreno speaks. That file keeps the buffers and the clients; what is the GPU's is here:
  * addresses in the 3D core's SMMU context, the ring, and the word by which the core says how
@@ -3330,7 +3330,7 @@ hakios_adreno_quiesce(void)
  *
  * Boot-arg gpu_recover=1: a submission the core never finishes does not cost the rest of the
  * run. The core's own half is reset and started again, and what was outstanding is given up
- * (hakios_gpu_recover() below, which says what is done and which source says so). Without it
+ * (darwin_gpu_recover() below, which says what is done and which source says so). Without it
  * such a submission is only reported, and the GPU stays stopped.
  */
 #define GPU_CHIP_ID             (gpu_profile ? (uint64_t)gpu_profile->chip_id : 0x06030500ull)
@@ -3349,7 +3349,7 @@ hakios_adreno_quiesce(void)
 #define CP_INDIRECT_BUFFER      0x3f
 #define EVENT_INVALIDATE_DEPTH  0x18
 #define EVENT_INVALIDATE_COLOR  0x19
-/* and, for a core that has stopped answering (gpu_recover=1: hakios_gpu_recover() below) */
+/* and, for a core that has stopped answering (gpu_recover=1: darwin_gpu_recover() below) */
 #define RBBM_SW_RESET_CMD       GPU_WORD(0x0043)        /* a6xx.xml; 1 holds the 3D core's own half (GX) in reset */
 #define RBBM_INT_CLEAR_CMD      GPU_WORD(0x0037)        /* the bits of rbbm_int_0_status written here are forgotten */
 #define GMU_PWR_COL_KEEPALIVE   GMU_WORD(0x50c3)        /* a6xx_gmu.xml; 1: the GMU keeps the core powered, whatever it makes of it */
@@ -3366,7 +3366,7 @@ static uint32_t gpu_exact = 1;          /* boot-arg gpu_exact=0: the core does n
 static uint32_t gpu_recover;            /* boot-arg gpu_recover=1: a core that has stopped answering is reset and given work again */
 static uint32_t gpu_recoveries;         /* ... and how many times that has been done in this run */
 uint32_t gpu_log;                       /* boot-arg gpu_log=1: a line for every submission and the time the core spent on it */
-extern void hakios_tl(const char *format, ...) __printflike(1, 2);
+extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 static struct {
 	uint64_t start, size;
 } gpu_free[1024];                       /* the addresses not in use, in order */
@@ -3381,7 +3381,7 @@ static unsigned gpu_free_count;
  * ring at 0x01000000, the microcode at 0x01100000, the scratch page at 0x01200000, the test's
  * target at 0x10000000 -- and those are constants and not allocations: there is one of each
  * for the whole run. From GPU_ADDRESSES_START up the addresses are handed out a buffer at a
- * time by hakios_gpu_address() out of gpu_free, which is this driver's whole allocator: a
+ * time by darwin_gpu_address() out of gpu_free, which is this driver's whole allocator: a
  * list of what is not in use, lowest first, first fit, coalesced when given back.
  *
  * That division of labour is Linux's msm, not an invention here. There the kernel picks an
@@ -3442,21 +3442,21 @@ gpu_address_span(uint64_t size)
 	return gpu_va >= 2 ? span + GPU_ADDRESS_GRANULE : span;
 }
 
-extern void HakiosGPUStart(void);
-extern void HakiosGPUStop(void);       /* takes the clients' lock, then calls hakios_gpu_stop() */
+extern void DarwinGPUStart(void);
+extern void DarwinGPUStop(void);       /* takes the clients' lock, then calls darwin_gpu_stop() */
 static void gpu_block_stop(void);
 
 /*
  * A run that ends in order -- its time is up, the host asks for the end, five fingers on the
  * screen, a halt: whoever is about to call loader_return() for one of these calls
- * hakios_adreno_stop() first, from a thread that may wait -- gives the GPU back as the steps'
+ * darwin_adreno_stop() first, from a thread that may wait -- gives the GPU back as the steps'
  * own ending does, and the next kernel finds the GPU block as the phone's start leaves it. A
- * panic cannot: it leaves the GPU block running but quiet (hakios_adreno_quiesce()), and the
+ * panic cannot: it leaves the GPU block running but quiet (darwin_adreno_quiesce()), and the
  * next kernel's step 4 takes it down (stale_stop()). Boot-arg adreno_dirty=1 makes every ending
  * a panic's in this respect, to see that work.
  */
 void
-hakios_gpu_stop(void)
+darwin_gpu_stop(void)
 {
 	if (gpu_kept) {
 		uint32_t waited = 0;
@@ -3468,11 +3468,11 @@ hakios_gpu_stop(void)
 		 * frame, the GMU may not answer. Half a second at the most; then its bus is halted
 		 * for good, and its power switched off from here.
 		 */
-		while (!hakios_gpu_done(gpu_fence) && waited < 5000) {
+		while (!darwin_gpu_done(gpu_fence) && waited < 5000) {
 			sleep_us(100);
 			waited++;
 		}
-		core_stuck = !hakios_gpu_done(gpu_fence);
+		core_stuck = !darwin_gpu_done(gpu_fence);
 		printf("adreno: the run is about to end: the GPU is given back (%s after %u us)\n",
 		    core_stuck ? "STILL AT WORK" : "it had finished what it was given", 100 * waited);
 		gpu_block_stop();
@@ -3480,17 +3480,17 @@ hakios_gpu_stop(void)
 }
 
 void
-hakios_adreno_stop(void)
+darwin_adreno_stop(void)
 {
 	uint32_t dirty = 0;
 
 	if (gpu_kept && !(PE_parse_boot_argn("adreno_dirty", &dirty, sizeof(dirty)) && dirty)) {
-		HakiosGPUStop();
+		DarwinGPUStop();
 	}
 }
 
 bool
-hakios_gpu_ready(void)
+darwin_gpu_ready(void)
 {
 	return gpu_kept;
 }
@@ -3501,7 +3501,7 @@ hakios_gpu_ready(void)
  * slowed by heat is told apart from a slow frame only so.
  */
 uint32_t
-hakios_adreno_core_mhz(void)
+darwin_adreno_core_mhz(void)
 {
 	uint32_t hz;
 
@@ -3514,7 +3514,7 @@ hakios_adreno_core_mhz(void)
 
 /* The answers to msm's GET_PARAM (Linux's adreno_get_param for this GPU; the numbers are msm_drm.h's). */
 bool
-hakios_gpu_parameter(uint32_t which, uint64_t *value)
+darwin_gpu_parameter(uint32_t which, uint64_t *value)
 {
 	if (gpu_profile == NULL) { return false; }
 	switch (which) {
@@ -3569,11 +3569,11 @@ hakios_gpu_parameter(uint32_t which, uint64_t *value)
 
 /*
  * Addresses for a buffer of so many bytes; 0: none left. The address is the buffer's from here
- * until hakios_gpu_address_free(): nothing moves a live buffer, which is what userspace is
+ * until darwin_gpu_address_free(): nothing moves a live buffer, which is what userspace is
  * promised when it asks MSM_INFO_GET_IOVA once and keeps the answer (as freedreno does).
  */
 uint64_t
-hakios_gpu_address(uint64_t size)
+darwin_gpu_address(uint64_t size)
 {
 	/*
 	 * (a size of 0, or one within a granule of 2^64, made a span of 0: an address given and not taken from the free
@@ -3603,7 +3603,7 @@ hakios_gpu_address(uint64_t size)
 }
 
 void
-hakios_gpu_address_free(uint64_t address, uint64_t size)
+darwin_gpu_address_free(uint64_t address, uint64_t size)
 {
 	unsigned at;
 
@@ -3653,7 +3653,7 @@ hakios_gpu_address_free(uint64_t address, uint64_t size)
  * which is the distance to the one way this allocator fails: at 1024 it starts losing them.
  */
 void
-hakios_gpu_space(uint64_t *used, uint32_t *live, uint64_t *largest, unsigned *holes, unsigned *most, uint64_t *lost,
+darwin_gpu_space(uint64_t *used, uint32_t *live, uint64_t *largest, unsigned *holes, unsigned *most, uint64_t *lost,
     uint32_t *refused)
 {
 	*largest = 0;
@@ -3671,7 +3671,7 @@ hakios_gpu_space(uint64_t *used, uint32_t *live, uint64_t *largest, unsigned *ho
 }
 
 /*
- * One 4K page of ours at an address of the 3D core's; after the last of a buffer's, hakios_gpu_mapped(). A page the
+ * One 4K page of ours at an address of the 3D core's; after the last of a buffer's, darwin_gpu_mapped(). A page the
  * kernel does not manage (not memory it hands out: a carve-out, or a device's registers) is said, the first few of a
  * run: a 3D core writing where no memory answers would stop the bus behind it, every core of the SoC with it.
  */
@@ -3679,7 +3679,7 @@ extern boolean_t pmap_valid_page(ppnum_t pn);
 static unsigned gpu_unmanaged_said;
 
 bool
-hakios_gpu_map(uint64_t address, uint64_t phys, bool read_only)
+darwin_gpu_map(uint64_t address, uint64_t phys, bool read_only)
 {
 	if (gpu_unmanaged_said < 8 && !pmap_valid_page((ppnum_t)(phys >> PAGE_SHIFT))) {
 		gpu_unmanaged_said++;
@@ -3690,13 +3690,13 @@ hakios_gpu_map(uint64_t address, uint64_t phys, bool read_only)
 }
 
 void
-hakios_gpu_mapped(void)
+darwin_gpu_mapped(void)
 {
 	space_commit(&core_space);
 }
 
 bool
-hakios_gpu_unmap(uint64_t address, uint64_t size)
+darwin_gpu_unmap(uint64_t address, uint64_t size)
 {
 	uint32_t context = smmu_context(&core_space);
 
@@ -3723,7 +3723,7 @@ hakios_gpu_unmap(uint64_t address, uint64_t size)
 
 /* Memory that the 3D core and a program see without this processor's cache in between: out of that cache. */
 void
-hakios_gpu_to_memory(void *start, uint64_t size)
+darwin_gpu_to_memory(void *start, uint64_t size)
 {
 	to_memory((vm_offset_t)start, size);
 }
@@ -3733,23 +3733,23 @@ hakios_gpu_to_memory(void *start, uint64_t size)
  * or that many milliseconds have gone by. 30 by default: Maps panned, A/B in one boot (26.11, fair2/fair3), 60.5 -> 65.2
  * frames a second at 2x samples and 42 -> 50.5 at 4x, the frames over 34 ms 52-61 -> 1-9 a stretch -- Maps handed the
  * GPU frame after frame, 71 a second where the window server showed 54, each of the window server's waiting ~30 ms behind
- * them. Boot-arg gpu_fair_ms=N sets it (0: off); sysctl kern.hakios.gpu_fair_ms changes it in a run.
+ * them. Boot-arg gpu_fair_ms=N sets it (0: off); sysctl kern.darwin.gpu_fair_ms changes it in a run.
  */
-uint32_t hakios_gpu_fair_ms = 30;
-SYSCTL_DECL(_kern_hakios);
-SYSCTL_UINT(_kern_hakios, OID_AUTO, gpu_fair_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &hakios_gpu_fair_ms, 0,
+uint32_t darwin_gpu_fair_ms = 30;
+SYSCTL_DECL(_kern_darwin);
+SYSCTL_UINT(_kern_darwin, OID_AUTO, gpu_fair_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &darwin_gpu_fair_ms, 0,
     "every program but the window server waits for its last GPU submission, at most this many ms (0: off)");
 
 /*
  * The GPU's programs' buffers given back and kept for the next of the same size (iokit/Kernel/BoardGPU.cpp, struct
  * gpu_kept) are let go once given back longer than this many seconds ago (0: only when their program asks again, as
- * before); sysctl kern.hakios.gpu_kept_seconds. And what every program holds, a line each: sysctl kern.hakios.gpu_memory.
+ * before); sysctl kern.darwin.gpu_kept_seconds. And what every program holds, a line each: sysctl kern.darwin.gpu_memory.
  */
-uint32_t hakios_gpu_kept_seconds = 10;
-SYSCTL_UINT(_kern_hakios, OID_AUTO, gpu_kept_seconds, CTLFLAG_RW | CTLFLAG_LOCKED, &hakios_gpu_kept_seconds, 0,
+uint32_t darwin_gpu_kept_seconds = 10;
+SYSCTL_UINT(_kern_darwin, OID_AUTO, gpu_kept_seconds, CTLFLAG_RW | CTLFLAG_LOCKED, &darwin_gpu_kept_seconds, 0,
     "a GPU buffer kept for its program is let go this many seconds after it was given back (0: never so)");
 
-extern int hakios_gpu_memory_report(char *out, size_t room);
+extern int darwin_gpu_memory_report(char *out, size_t room);
 
 static int
 sysctl_gpu_memory SYSCTL_HANDLER_ARGS
@@ -3762,17 +3762,17 @@ sysctl_gpu_memory SYSCTL_HANDLER_ARGS
 	if (text == NULL) {
 		return ENOMEM;
 	}
-	n = hakios_gpu_memory_report(text, room);
+	n = darwin_gpu_memory_report(text, room);
 	error = SYSCTL_OUT(req, text, (size_t)n + 1);
 	kfree_data(text, room);
 	return error;
 }
-SYSCTL_PROC(_kern_hakios, OID_AUTO, gpu_memory, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_gpu_memory, "A",
+SYSCTL_PROC(_kern_darwin, OID_AUTO, gpu_memory, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_gpu_memory, "A",
     "what each program of the GPU holds: its own buffers, the surfaces it draws into, what it keeps; and the surfaces");
 
 /* How far the 3D core has got. */
 bool
-hakios_gpu_done(uint32_t fence)
+darwin_gpu_done(uint32_t fence)
 {
 	volatile uint32_t *word = (volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT);
 
@@ -3781,7 +3781,7 @@ hakios_gpu_done(uint32_t fence)
 }
 
 uint32_t
-hakios_gpu_last(void)
+darwin_gpu_last(void)
 {
 	return gpu_fence;
 }
@@ -3821,7 +3821,7 @@ gpu_times(void)
 				 * GPU's always-on counter (19.2 MHz, as the processor's; from another origin, some 21525 s from mach
 				 * time on redwood, so against iokit/Kernel/BoardGPU.cpp's tl: Q, when it was given, the gaps
 				 * between submissions are what compare) */
-				hakios_tl("tl: q %u took %llu from %llu\n", gpu_timed, ticks * 10 / 192, times[2 * slot] * 10 / 192);
+				darwin_tl("tl: q %u took %llu from %llu\n", gpu_timed, ticks * 10 / 192, times[2 * slot] * 10 / 192);
 			}
 
 			while (by < 6 && ticks >= under[by]) {
@@ -3839,7 +3839,7 @@ gpu_times(void)
  * many of those took it under 0.1, 0.25, 0.5, 1, 2, 4 milliseconds and longer.
  */
 void
-hakios_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7])
+darwin_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7])
 {
 	gpu_times();
 	*microseconds = gpu_ticks * 10 / 192;
@@ -3901,7 +3901,7 @@ gx_on(const char *when)
  * full and the core is not reading it.
  */
 uint32_t
-hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count)
+darwin_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count)
 {
 	uint32_t wanted, room = 0;
 
@@ -3912,7 +3912,7 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 
 	/*
 	 * (the run is ending, or has given the GPU back: its core has no power, and a register of it would hang the bus. The
-	 * caller holds the lock hakios_gpu_stop() is called under, so what it sees here stays so until it lets go; a
+	 * caller holds the lock darwin_gpu_stop() is called under, so what it sees here stays so until it lets go; a
 	 * submission that looked before taking the lock -- BoardGPU.cpp's externalMethod -- is turned away here.)
 	 */
 	if (!gpu_kept || !gx_on("a submission")) {
@@ -3960,7 +3960,7 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 
 /* where the command processor is in its two levels of command buffers (the GPU's addresses; 0: in none) */
 void
-hakios_gpu_ib(uint64_t ib[2])
+darwin_gpu_ib(uint64_t ib[2])
 {
 	if (!gpu_kept || !gx_on("where the command processor is")) {
 		ib[0] = ib[1] = 0;
@@ -3972,7 +3972,7 @@ hakios_gpu_ib(uint64_t ib[2])
 
 /* A submission does not come back: what the 3D core and its SMMU context say. */
 void
-hakios_gpu_report(const char *why)
+darwin_gpu_report(const char *why)
 {
 	uint32_t context = smmu_context(&core_space);
 
@@ -4052,7 +4052,7 @@ hakios_gpu_report(const char *why)
  * register it writes. Once per hang, that is evidence rather than noise.
  */
 bool
-hakios_gpu_recover(void)
+darwin_gpu_recover(void)
 {
 	uint32_t fence_status;
 
@@ -4161,7 +4161,7 @@ static struct block tsens = { "tsens1", 0, 0x200 };                     /* soc: 
 #define TSENS_VALID             (1u << 21)
 
 void
-hakios_adreno_minute(void)
+darwin_adreno_minute(void)
 {
 	int32_t tenths[2];
 
@@ -4208,7 +4208,7 @@ hakios_adreno_minute(void)
  */
 static struct block dispcc = { "dispcc", 0, 0x4000 };                   /* soc: clocks { } dispcc */
 static struct block disp_intf;                                          /* the interface the panel hangs on */
-#define GCC_DISP_AHB_CBCR       (hakios_board()->clocks.gcc_disp_ahb_cbcr)      /* gcc_disp_ahb_clk */
+#define GCC_DISP_AHB_CBCR       (darwin_board()->clocks.gcc_disp_ahb_cbcr)      /* gcc_disp_ahb_clk */
 /*
  * Where the clocks and the panel's interface are differs between SoCs (on shima the DSI interfaces are
  * intf1 and intf2 at 0x6b800 and 0x6c000 in the display block; yupik has its one elsewhere), so it is
@@ -4225,7 +4225,7 @@ static const struct display_layout *display = &display_of_board;
 static bool
 display_layout_known(void)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 
 	if (board == NULL || board->display.intf == 0 || board->clocks.dispcc == 0) {
 		return false;
@@ -4418,7 +4418,7 @@ out:
 
 /*
  * Where the panel's own refresh is, for the display driver (iokit/Kernel/MiniIOMobileFramebuffer.cpp,
- * boot-arg fb_scan). Renoir's panel is a command-mode one (redwood's a video one: hakios_display_scan_video() below) (display_probe() there, 30 October: intf1's
+ * boot-arg fb_scan). Renoir's panel is a command-mode one (redwood's a video one: darwin_display_scan_video() below) (display_probe() there, 30 October: intf1's
  * timing engine off, its frame counter counting 60.0 a second): at every tearing-effect edge of the
  * panel the display controller reads the framebuffer out to it, about 8.6 ms, its line counter going
  * 1 to 2400, and stands still at line 1 in between. The same chain of checks as display_probe() comes
@@ -4435,20 +4435,20 @@ static bool scan_ready, scan_video;
  * readouts of it -- with the readouts back to back.
  */
 bool
-hakios_display_scan_video(void)
+darwin_display_scan_video(void)
 {
 	return scan_ready && scan_video;
 }
 
 bool
-hakios_display_scan_start(void)
+darwin_display_scan_start(void)
 {
 	uint32_t clock;
 
 	if (scan_ready) {
 		return true;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_DISPLAY_SCAN) || !display_layout_known()) {
+	if (!darwin_board_has(DARWIN_HAS_DISPLAY_SCAN) || !display_layout_known()) {
 		return false;                   /* (the board does not say where) */
 	}
 	need(&gcc);
@@ -4484,7 +4484,7 @@ hakios_display_scan_start(void)
 
 /* The panel interface's frame counter and the line it is reading out now (1 between frames). */
 bool
-hakios_display_scan(uint32_t *frame, uint32_t *line)
+darwin_display_scan(uint32_t *frame, uint32_t *line)
 {
 	if (!scan_ready) {
 		return false;
@@ -4547,7 +4547,7 @@ start_by_itself(void)
 static bool
 blocks_of_board(void)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 
 	if (board == NULL || board->adreno.gpu == 0 || board->adreno.gmu == 0 || board->adreno.gpucc == 0 ||
 	    board->adreno.cx_misc == 0 || board->adreno.rscc == 0 || board->adreno.smmu == 0 || board->adreno.pdc == 0 ||
@@ -4570,7 +4570,7 @@ blocks_of_board(void)
 }
 
 void
-hakios_adreno_init(void)
+darwin_adreno_init(void)
 {
 	static const char *const what[] = {
 		"", "the clocks outside", "the fuses", "the clock controller", "the CX half's power", "the clocks", "the first words",
@@ -4581,7 +4581,7 @@ hakios_adreno_init(void)
 	uint32_t only = 0, done = 0, failed = 0, keep = 0;
 	bool by_itself = false;
 
-	if (!hakios_board_has(HAKIOS_HAS_GPU_A660)) {
+	if (!darwin_board_has(DARWIN_HAS_GPU_A660)) {
 		return;                 /* no Adreno on this board: nothing to say */
 	}
 	gpu_profile = adreno_profile_for_board();
@@ -4602,7 +4602,7 @@ hakios_adreno_init(void)
 	uint32_t display_clock_probe = 0;
 	if (PE_parse_boot_argn("display_clocks", &display_clock_probe, sizeof(display_clock_probe)) && display_clock_probe &&
 	    display_layout_known()) {
-		const struct hakios_board *board = hakios_board();
+		const struct darwin_board *board = darwin_board();
 
 		need(&gcc);
 		if (gcc.base) {
@@ -4681,7 +4681,7 @@ hakios_adreno_init(void)
 			PE_parse_boot_argn("gpu_va", &gpu_va, sizeof(gpu_va));
 			gpu_kept = true;
 			quiet = true;
-			printf("adreno: THE GPU STAYS ON for the system to draw with: the service HakiosGPU\n");
+			printf("adreno: THE GPU STAYS ON for the system to draw with: the service DarwinGPU\n");
 			if (gpu_va != 0) {
 				printf("adreno: the 3D core's addresses: %#llx..%#llx are the kernel's to give, "
 				    "%llu KB a time%s (gpu_va=%u)\n", GPU_ADDRESSES_START,
@@ -4689,7 +4689,7 @@ hakios_adreno_init(void)
 				    gpu_va >= 2 ? ", with that much again left unmapped after every buffer" : "",
 				    gpu_va);
 			}
-			HakiosGPUStart();
+			DarwinGPUStart();
 			return;
 		}
 		if (!by_itself) {

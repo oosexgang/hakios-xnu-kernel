@@ -4,18 +4,18 @@
  * drivers that ask RPMh for a supply or a vote each had this sequence written out; this is it once.
  *
  * Where the sequencer is and where its slot sets begin comes from the SoC file's rpmh { }
- * (hakios_board()->rpmh.rsc and tcs_offset); a resource's address comes from the command database
+ * (darwin_board()->rpmh.rsc and tcs_offset); a resource's address comes from the command database
  * (board/cmd_db.h). The first slot set is taken to be an "active" one, as on every chip so far.
  *
- * The slot set is one for all its users: whoever sends takes hakios_rpmh_lock() around it (not on
+ * The slot set is one for all its users: whoever sends takes darwin_rpmh_lock() around it (not on
  * the way back to the loader, when the other cores are stopped). It is left as it was found, also
  * when RPMh does not answer.
  *
  * Register layout: Linux drivers/soc/qcom/rpmh-rsc.c. The file that includes this one has rd() and
  * wr() (board/mmio.h).
  */
-#ifndef HAKIOS_RPMH_H
-#define HAKIOS_RPMH_H
+#ifndef DARWIN_RPMH_H
+#define DARWIN_RPMH_H
 
 #include "time.h"
 
@@ -45,11 +45,11 @@
  * Where a slot set's registers are. Version 3 of the sequencer and later (Linux rpmh-rsc.c, "v3" register
  * offsets; read in RSC_DRV_ID at the sequencer's beginning, bits 23:16) moved all but the first three.
  */
-struct hakios_rpmh_layout {
+struct darwin_rpmh_layout {
 	uint32_t        wait, control, status, cmd_enable, msgid, stride;
 };
-#define RPMH_LAYOUT_V2          ((struct hakios_rpmh_layout){ 0x10, 0x14, 0x18, 0x1c, 0x30, 20 })
-#define RPMH_LAYOUT_V3          ((struct hakios_rpmh_layout){ 0x20, 0x24, 0x28, 0x2c, 0x34, 24 })
+#define RPMH_LAYOUT_V2          ((struct darwin_rpmh_layout){ 0x10, 0x14, 0x18, 0x1c, 0x30, 20 })
+#define RPMH_LAYOUT_V3          ((struct darwin_rpmh_layout){ 0x20, 0x24, 0x28, 0x2c, 0x34, 24 })
 #define RSC_DRV_ID              0x00
 #define RSC_MAJOR(id)           (((id) >> 16) & 0xff)
 
@@ -59,7 +59,7 @@ struct hakios_rpmh_layout {
  * written to at all.
  */
 static inline const char *
-hakios_rpmh_send_with(vm_offset_t tcs, struct hakios_rpmh_layout l, const uint32_t *address, const uint32_t *data,
+darwin_rpmh_send_with(vm_offset_t tcs, struct darwin_rpmh_layout l, const uint32_t *address, const uint32_t *data,
     unsigned count)
 {
 	uint32_t irq_enable;
@@ -106,43 +106,43 @@ hakios_rpmh_send_with(vm_offset_t tcs, struct hakios_rpmh_layout l, const uint32
 
 /* the same through a sequencer of version 2 (every chip before SM8845): `tcs' is the sequencer plus tcs_offset */
 static inline const char *
-hakios_rpmh_send(vm_offset_t tcs, const uint32_t *address, const uint32_t *data, unsigned count)
+darwin_rpmh_send(vm_offset_t tcs, const uint32_t *address, const uint32_t *data, unsigned count)
 {
-	return hakios_rpmh_send_with(tcs, RPMH_LAYOUT_V2, address, data, count);
+	return darwin_rpmh_send_with(tcs, RPMH_LAYOUT_V2, address, data, count);
 }
 
 /* the same, the layout chosen by the sequencer's own version: `rsc' is the sequencer, mapped */
 static inline const char *
-hakios_rpmh_send_rsc(vm_offset_t rsc, uint32_t tcs_offset, const uint32_t *address, const uint32_t *data,
+darwin_rpmh_send_rsc(vm_offset_t rsc, uint32_t tcs_offset, const uint32_t *address, const uint32_t *data,
     unsigned count)
 {
-	return hakios_rpmh_send_with(rsc + tcs_offset, RSC_MAJOR(rd(rsc + RSC_DRV_ID)) >= 3 ? RPMH_LAYOUT_V3 : RPMH_LAYOUT_V2,
+	return darwin_rpmh_send_with(rsc + tcs_offset, RSC_MAJOR(rd(rsc + RSC_DRV_ID)) >= 3 ? RPMH_LAYOUT_V3 : RPMH_LAYOUT_V2,
 	           address, data, count);
 }
 
 /* the lock around the first slot set (bsd/dev/input.c) */
-void hakios_rpmh_lock(void);
-void hakios_rpmh_unlock(void);
+void darwin_rpmh_lock(void);
+void darwin_rpmh_unlock(void);
 
 /*
- * hakios_rpmh_send_rsc() under hakios_rpmh_lock(), as every driver that asks RPMh for something had it
+ * darwin_rpmh_send_rsc() under darwin_rpmh_lock(), as every driver that asks RPMh for something had it
  * written out: the lock is not taken when `leaving' (on the way back to the loader the other cores are
  * stopped, and whoever held it may never let it go). NULL, or what went wrong.
  */
 static inline const char * __attribute__((unused))
-hakios_rpmh_send_shared(vm_offset_t rsc, uint32_t tcs_offset, const uint32_t *address, const uint32_t *data, unsigned count,
+darwin_rpmh_send_shared(vm_offset_t rsc, uint32_t tcs_offset, const uint32_t *address, const uint32_t *data, unsigned count,
     bool leaving)
 {
 	const char *problem;
 
 	if (!leaving) {
-		hakios_rpmh_lock();
+		darwin_rpmh_lock();
 	}
-	problem = hakios_rpmh_send_rsc(rsc, tcs_offset, address, data, count);
+	problem = darwin_rpmh_send_rsc(rsc, tcs_offset, address, data, count);
 	if (!leaving) {
-		hakios_rpmh_unlock();
+		darwin_rpmh_unlock();
 	}
 	return problem;
 }
 
-#endif /* HAKIOS_RPMH_H */
+#endif /* DARWIN_RPMH_H */

@@ -31,9 +31,9 @@ ARCTURUS_ENGINE_MESA_CXXFLAGS = $(MESA_DEFS) $(MESA_INC) -isystem $(MESA_SRC)/sr
 ARCTURUS_ENGINE_MESA_LIBS = -Wl,--start-group $(MESA_BUILD)/src/compiler/air/libair.a $(MESA_ARCHIVES) -Wl,--end-group -lz -lm -pthread
 
 # --- iOS ----------------------------------------------------------------------
-# The cross build: Mesa built for arm64 iOS by hakios's tools/mk-mesa.sh (meson
+# The cross build: Mesa built for arm64 iOS by darwin's tools/mk-mesa.sh (meson
 # cross file xnu-deps/build/mesa/cross.ini, the same xnu-clang the Makefile
-# uses), with the AIR front end from hakios's tools/mesa/air copied in. Its
+# uses), with the AIR front end from darwin's tools/mesa/air copied in. Its
 # libair.a is not a target of the default build (nothing of libOSMesa links it):
 # `ninja -C <build> src/compiler/air/libair.a` once after mk-mesa.sh. Override
 # IOS_MESA_SRC and IOS_MESA_BUILD for a build elsewhere.
@@ -79,10 +79,10 @@ ARCTURUS_ENGINE_IOS_MESA_LIBS = $(IOS_MESA_BUILD)/src/compiler/air/libair.a $(ad
 
 # The cross compiler as the main Makefile names it; these are no-ops when it is
 # included from there, and let `make -f tools/compiler.mk` work alone.
-HAKIOS    ?= ../workspace
-XNUDEPS   ?= $(abspath $(HAKIOS))/xnu-deps
+DARWIN_TREE    ?= ../workspace
+XNUDEPS   ?= $(abspath $(DARWIN_TREE))/xnu-deps
 IOS_ARCH  ?= arm64
-SDK       ?= $(abspath $(firstword $(wildcard $(DARWIN_SDK) $(THEOS)/sdks/iPhoneOS16.5.sdk $(HAKIOS)/xnu-deps/theos-mac/sdks/iPhoneOS16.5.sdk $(HOME)/theos/sdks/iPhoneOS16.5.sdk)))
+SDK       ?= $(abspath $(firstword $(wildcard $(DARWIN_SDK) $(THEOS)/sdks/iPhoneOS16.5.sdk $(DARWIN_TREE)/xnu-deps/theos-mac/sdks/iPhoneOS16.5.sdk $(HOME)/theos/sdks/iPhoneOS16.5.sdk)))
 IOS_CXX   ?= $(XNUDEPS)/host/bin/xnu-clang++ -arch $(IOS_ARCH) -isysroot $(SDK) -miphoneos-version-min=16.0
 
 # --- the smoke program ----------------------------------------------------------

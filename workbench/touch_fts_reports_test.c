@@ -16,7 +16,7 @@ static struct { uint32_t type, finger, x, y; } posted[64];
 static unsigned posts;
 
 void
-hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
+darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 {
 	if (posts < 64) {
 		posted[posts].type = type;
@@ -27,17 +27,17 @@ hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 	posts++;
 }
 
-uint32_t hakios_test_rd(vm_offset_t address __unused) { return 0; }
-void hakios_test_wr(vm_offset_t address __unused, uint32_t value __unused) { }
+uint32_t darwin_test_rd(vm_offset_t address __unused) { return 0; }
+void darwin_test_wr(vm_offset_t address __unused, uint32_t value __unused) { }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { return phys; }
-void hakios_tl(const char *format __unused, ...) { }
-void hakios_rpmh_lock(void) { }
-void hakios_rpmh_unlock(void) { }
+void darwin_tl(const char *format __unused, ...) { }
+void darwin_rpmh_lock(void) { }
+void darwin_rpmh_unlock(void) { }
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/fts_protocol.h"      /* (by its name here: fts.c's own include of it is then the same file) */
 #include "board/fts.c"
@@ -148,18 +148,18 @@ touches(void)
 	frame.x[4] = FTS_MAX_X / 2;
 	frame.y[4] = FTS_MAX_Y;
 	fts_report(&frame);
-	CHECK(posts == 1 && posted[0].type == HAKIOS_TOUCH_DOWN && posted[0].finger == 4 && posted[0].x == 32767 &&
+	CHECK(posts == 1 && posted[0].type == DARWIN_TOUCH_DOWN && posted[0].finger == 4 && posted[0].x == 32767 &&
 	    posted[0].y == 65535, "down: %u %u", posted[0].x, posted[0].y);
 	fts_report(&frame);
 	CHECK(posts == 1, "held: nothing");
 	frame.y[4] = 0;
 	fts_report(&frame);
-	CHECK(posts == 2 && posted[1].type == HAKIOS_TOUCH_MOVE && posted[1].y == 0, "moved up");
+	CHECK(posts == 2 && posted[1].type == DARWIN_TOUCH_MOVE && posted[1].y == 0, "moved up");
 	frame.x[4] = 0;
 	fts_report(&frame);
-	CHECK(posts == 3 && posted[2].type == HAKIOS_TOUCH_MOVE && posted[2].x == 0, "moved left");
+	CHECK(posts == 3 && posted[2].type == DARWIN_TOUCH_MOVE && posted[2].x == 0, "moved left");
 	fts_release();
-	CHECK(posts == 4 && posted[3].type == HAKIOS_TOUCH_UP && posted[3].finger == 4 && posted[3].x == 0, "lifted where it was");
+	CHECK(posts == 4 && posted[3].type == DARWIN_TOUCH_UP && posted[3].finger == 4 && posted[3].x == 0, "lifted where it was");
 	fts_release();
 	CHECK(posts == 4, "once");
 	flip = 3;
@@ -191,12 +191,12 @@ idle_lifts(void)
 	frame.x[2] = 100;
 	frame.y[2] = 200;
 	fts_report(&frame);
-	CHECK(posts == 1 && posted[0].type == HAKIOS_TOUCH_DOWN, "down");
+	CHECK(posts == 1 && posted[0].type == DARWIN_TOUCH_DOWN, "down");
 	memset(report, 0xff, sizeof(report));
 	frame.active = 0x1234;
 	CHECK(decodes(&frame) && frame.active == 0, "all 0xff is a frame of no finger: %#x", frame.active);
 	fts_report(&frame);
-	CHECK(posts == 2 && posted[1].type == HAKIOS_TOUCH_UP && posted[1].finger == 2, "and the finger lifted");
+	CHECK(posts == 2 && posted[1].type == DARWIN_TOUCH_UP && posted[1].finger == 2, "and the finger lifted");
 	CHECK(!fts_decode(report, sizeof(report) - 1, FTS_MAX_X, FTS_MAX_Y, &frame), "not of the report's length: refused");
 }
 

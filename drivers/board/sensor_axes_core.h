@@ -15,8 +15,8 @@
  * mounting is axis {0,1,2}, sign {1,1,1}. A scale turns the chip's counts into Darwin's unit as
  * num/den, so a chip of 16384 counts per g has accel num=1000, den=16384 (count * 1000 / 16384 = milli-g).
  */
-#ifndef _HAKIOS_SENSOR_AXES_CORE_H
-#define _HAKIOS_SENSOR_AXES_CORE_H
+#ifndef _DARWIN_SENSOR_AXES_CORE_H
+#define _DARWIN_SENSOR_AXES_CORE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -113,4 +113,4 @@ sensor_gyro_scale(int32_t udps_per_count)
 	return (struct sensor_scale){ udps_per_count * 355, 180 * 113 * 1000 };
 }
 
-#endif /* _HAKIOS_SENSOR_AXES_CORE_H */
+#endif /* _DARWIN_SENSOR_AXES_CORE_H */

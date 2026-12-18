@@ -1,5 +1,5 @@
 /*
- * libhakios-tweaks.dylib: the tweak loader of this port.
+ * libdarwin-tweaks.dylib: the tweak loader of this port.
  *
  * A tweak is a dylib that a package manager put in /var/jb/usr/lib/TweakInject, beside a property
  * list of the same name whose Filter says which programs it belongs in. Something has to be inside
@@ -248,7 +248,7 @@ wanted_here(const char *path, const char *name, const char *identifier)
 		if (plist != NULL) {
 			CFRelease(plist);
 		}
-		say("hakios: tweaks: %s is not a property list\n", path);
+		say("darwin: tweaks: %s is not a property list\n", path);
 		return false;
 	}
 	filter_key = CFSTR("Filter");
@@ -278,7 +278,7 @@ wanted_here(const char *path, const char *name, const char *identifier)
 		/* (only a version: every program of it; nothing this knows: no program, rather than every one) */
 		wanted = versions != NULL;
 		if (!wanted) {
-			say("hakios: tweaks: %s: its Filter names no bundle, program, class or version: not loaded\n", path);
+			say("darwin: tweaks: %s: its Filter names no bundle, program, class or version: not loaded\n", path);
 		}
 	} else if (all) {
 		wanted = (bundles == NULL || hits[0]) && (executables == NULL || hits[1]) && (classes == NULL || hits[2]);
@@ -337,10 +337,10 @@ springboard_may_open_tweaks(void)
 	int fd;
 
 	if (earlier) {
-		say("hakios: tweaks: SpringBoard's last start did not run %d s past opening its tweaks (%s is there): "
+		say("darwin: tweaks: SpringBoard's last start did not run %d s past opening its tweaks (%s is there): "
 		    "none opened this time\n", TWEAKS_STARTED_AFTER, TWEAKS_STARTING);
 	} else if ((fd = open(TWEAKS_STARTING, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600)) < 0) {
-		say("hakios: tweaks: %s cannot be made: a start that fails will not be caught\n", TWEAKS_STARTING);
+		say("darwin: tweaks: %s cannot be made: a start that fails will not be caught\n", TWEAKS_STARTING);
 	} else {
 		close(fd);
 	}
@@ -357,7 +357,7 @@ load_the_tweaks(void)
 	int opened = 0, tried = 0;
 
 	if (tweaks_off()) {
-		say("hakios: tweaks: notweaks=1: none opened in %s\n", name != NULL ? name : "?");
+		say("darwin: tweaks: notweaks=1: none opened in %s\n", name != NULL ? name : "?");
 		return;
 	}
 	if (name != NULL && strcmp(name, "SpringBoard") == 0 && !springboard_may_open_tweaks()) {
@@ -392,22 +392,22 @@ load_the_tweaks(void)
 			tried++;
 			if (dlopen(dylib, RTLD_NOW | RTLD_GLOBAL) != NULL) {
 				opened++;
-				say("hakios: tweaks: %s\n", dylib);
+				say("darwin: tweaks: %s\n", dylib);
 			} else {
-				say("hakios: tweaks: %s: %s\n", dylib, dlerror());
+				say("darwin: tweaks: %s: %s\n", dylib, dlerror());
 			}
 		}
 		closedir(dir);
 	}
 	if (tried > 0) {
-		say("hakios: tweaks: %s (%s): %d of %d opened\n", name != NULL ? name : "?",
+		say("darwin: tweaks: %s (%s): %d of %d opened\n", name != NULL ? name : "?",
 		    who != NULL ? who : "no bundle", opened, tried);
 	}
 }
 
 __attribute__((constructor))
 static void
-hakios_tweaks_init(void)
+darwin_tweaks_init(void)
 {
 	static bool done;
 

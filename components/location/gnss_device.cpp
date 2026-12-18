@@ -1,5 +1,5 @@
 /*
- * libhakios-gnss.dylib: a GNSS device for gpsd, in place of the iPhone's own.
+ * libdarwin-gnss.dylib: a GNSS device for gpsd, in place of the iPhone's own.
  *
  * gpsd does not talk to the GNSS receiver itself. It loads a "GNSS device library" by name -- on the
  * iPhone 11 that is /usr/lib/libolaf.dylib (in the shared cache), whose gnss::GnssAdaptDevice is the
@@ -38,10 +38,10 @@
  * 0 <= azimuth < 180) and Velocity::isValid() (speed >= 0, speedUnc > 0, vertical speed finite and its unc
  * > 0, course -1 for "unknown") -- and clockNs is the receiver clock gpsd maps to the system's time.
  *
- * Where the position comes from: the kernel's sysctl kern.hakios.gnss (the modem's own GNSS, QMI LOC:
- * kernel/overlay/board/loc.c), read once a second while a session runs; kern.hakios.gnss_run
+ * Where the position comes from: the kernel's sysctl kern.darwin.gnss (the modem's own GNSS, QMI LOC:
+ * kernel/overlay/board/loc.c), read once a second while a session runs; kern.darwin.gnss_run
  * starts and stops the modem's session with gpsd's. Nothing is invented: with no valid position there, no fix is
- * sent. For testing the path above the device without the modem, a file /var/db/gpsd/hakios_fix
+ * sent. For testing the path above the device without the modem, a file /var/db/gpsd/darwin_fix
  * ("lat lon alt hacc") is read the same way when the sysctl is absent.
  */
 #include <dispatch/dispatch.h>
@@ -274,7 +274,7 @@ void flog(const char *fmt, ...)
 {
 	static FILE *f;
 	static dispatch_once_t once;
-	dispatch_once(&once, ^{ f = fopen("/var/db/gpsd/hakios_gnss.log", "a"); if (f) setvbuf(f, nullptr, _IOLBF, 0); });
+	dispatch_once(&once, ^{ f = fopen("/var/db/gpsd/darwin_gnss.log", "a"); if (f) setvbuf(f, nullptr, _IOLBF, 0); });
 	if (!f || ftell(f) > 256 * 1024) return;
 	struct timeval tv;
 	gettimeofday(&tv, nullptr);
@@ -297,7 +297,7 @@ struct Position {
 bool readKernel(Position *p)
 {
 	/*
-	 * kern.hakios.gnss: struct hakios_gnss_fix version 2 (kernel/overlay/bsd/sys/board/loc.h), the
+	 * kern.darwin.gnss: struct darwin_gnss_fix version 2 (kernel/overlay/bsd/sys/board/loc.h), the
 	 * modem's last QMI LOC position report. The kernel uses no floating point, so the report's numbers
 	 * come as their IEEE bits (doubles for latitude and longitude, floats for the rest) and are converted
 	 * and checked here. ENODEV: the modem's location service is not there (no receiver).
@@ -309,9 +309,9 @@ bool readKernel(Position *p)
 		int64_t utcMs;
 		uint32_t satellites, sessionStatus;
 	} k;
-	static_assert(sizeof(k) == 64, "struct hakios_gnss_fix");
+	static_assert(sizeof(k) == 64, "struct darwin_gnss_fix");
 	size_t n = sizeof(k);
-	if (sysctlbyname("kern.hakios.gnss", &k, &n, nullptr, 0) != 0 || n != sizeof(k) || k.version != 2)
+	if (sysctlbyname("kern.darwin.gnss", &k, &n, nullptr, 0) != 0 || n != sizeof(k) || k.version != 2)
 		return false;
 	auto d = [](uint64_t bits) { double v; memcpy(&v, &bits, sizeof v); return v; };
 	auto f = [](uint32_t bits) { float v; memcpy(&v, &bits, sizeof v); return (double)v; };
@@ -338,13 +338,13 @@ bool readKernel(Position *p)
 /* Tells the kernel's QMI LOC client whether a session is wanted (it starts the modem's receiver). */
 void wantKernelSession(int on)
 {
-	if (sysctlbyname("kern.hakios.gnss_run", nullptr, nullptr, &on, sizeof on) == 0)
+	if (sysctlbyname("kern.darwin.gnss_run", nullptr, nullptr, &on, sizeof on) == 0)
 		LOG("#hkgnss,kernel,session,%d", on);
 }
 
 bool readTestFile(Position *p)
 {
-	FILE *f = fopen("/var/db/gpsd/hakios_fix", "r");
+	FILE *f = fopen("/var/db/gpsd/darwin_fix", "r");
 	if (!f) return false;
 	Position q = {1, 0, 0, 0, 0, 0, -1, -1, 0};
 	int got = fscanf(f, "%lf %lf %lf %lf", &q.lat, &q.lon, &q.alt, &q.hacc);
@@ -356,12 +356,12 @@ bool readTestFile(Position *p)
 }
 
 /*
- * test only: /var/db/gpsd/hakios_svs, one satellite per line:
+ * test only: /var/db/gpsd/darwin_svs, one satellite per line:
  *   system prn d08 b10 d38 d40 d48 d50 f58 f5c tri(0..2, all ten) b88 band state a b c
  */
 void testSatellites(std::vector<SvInfo> *out)
 {
-	FILE *f = fopen("/var/db/gpsd/hakios_svs", "r");
+	FILE *f = fopen("/var/db/gpsd/darwin_svs", "r");
 	if (!f) return;
 	char line[512];
 	while (fgets(line, sizeof line, f)) {
@@ -394,8 +394,8 @@ uint64_t machNs()
 }
 
 /*
- * Help for the modem's receiver, as Android's location HAL gives it before a session: kern.hakios.gnss_inject
- * takes struct hakios_gnss_hint version 1 (kernel/overlay/bsd/sys/board/loc.h: keep the two together), and the
+ * Help for the modem's receiver, as Android's location HAL gives it before a session: kern.darwin.gnss_inject
+ * takes struct darwin_gnss_hint version 1 (kernel/overlay/bsd/sys/board/loc.h: keep the two together), and the
  * kernel's QMI LOC client sends it on (Inject Position, Inject UTC Time). Nothing of it is logged but the
  * uncertainties.
  */
@@ -406,7 +406,7 @@ struct GnssHint {
 	int64_t utcMs;
 	uint32_t source, reserved;
 };
-static_assert(sizeof(GnssHint) == 48, "struct hakios_gnss_hint");
+static_assert(sizeof(GnssHint) == 48, "struct darwin_gnss_hint");
 
 int64_t utcNowMs()
 {
@@ -418,14 +418,14 @@ int64_t utcNowMs()
 bool giveKernelHint(GnssHint &h)
 {
 	h.version = 1;
-	return sysctlbyname("kern.hakios.gnss_inject", nullptr, nullptr, &h, sizeof h) == 0;
+	return sysctlbyname("kern.darwin.gnss_inject", nullptr, nullptr, &h, sizeof h) == 0;
 }
 
-class HakiosDevice final : public Device {
+class DarwinDevice final : public Device {
 public:
-	explicit HakiosDevice(const Done &onEvent) : onEvent_(onEvent)
+	explicit DarwinDevice(const Done &onEvent) : onEvent_(onEvent)
 	{
-		q_ = dispatch_queue_create("com.hakios.gnss", DISPATCH_QUEUE_SERIAL);
+		q_ = dispatch_queue_create("com.darwin.gnss", DISPATCH_QUEUE_SERIAL);
 		LOG("#hkgnss,created");
 		/* The function gpsd hands newGnssDevice() is its "#gdm,newGnssDevice,callback": GnssDeviceManager::
 		 * onNewGnssDevice(Result). libolaf answers it once the receiver has booted; until it is called gpsd's
@@ -436,7 +436,7 @@ public:
 			if (onEvent_) onEvent_(kSuccess);
 		});
 	}
-	~HakiosDevice() override
+	~DarwinDevice() override
 	{
 		stopTimer();
 		LOG("#hkgnss,destroyed");
@@ -749,12 +749,12 @@ __attribute__((used)) const struct { const void *replacement, *replacee; } inter
 
 HK_EXPORT int getGnssDeviceVersion(void) { return 0xa2b; }
 
-HK_EXPORT const char *getVersionString(void) { return "host,hakios-gnss 1,FW,modem QMI LOC"; }
+HK_EXPORT const char *getVersionString(void) { return "host,darwin-gnss 1,FW,modem QMI LOC"; }
 
 HK_EXPORT gnss::Device *newGnssDevice(void *hal, void *supl, const gnss::Done *onEvent)
 {
 	(void)hal; (void)supl; /* gpsd's HAL objects stay with gpsd, which destroys them after this call */
-	return new HakiosDevice(onEvent ? *onEvent : gnss::Done());
+	return new DarwinDevice(onEvent ? *onEvent : gnss::Done());
 }
 
 /* gpsd asks for the test device only with its own test preferences; answer with ours as well. */

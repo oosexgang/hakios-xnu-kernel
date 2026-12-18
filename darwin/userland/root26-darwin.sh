@@ -1,5 +1,5 @@
 #!/bin/bash
-# The small image (/hakios) for an iOS 26/27 boot towards SpringBoard, and the launchd jobs.
+# The small image (/darwin) for an iOS 26/27 boot towards SpringBoard, and the launchd jobs.
 #
 # The image is made here from the first generation's sources (darwin/userland/env.sh: US): its init and stage0,
 # our arm64e libraries (inj26.sh, in $OBJ), the template of /private/var (darwin/tools/unpack.sh's var.skel)
@@ -9,7 +9,7 @@
 # for a system service only when its plist is on the system volume.
 # Writes $IOS/root26-darwin.apfs, $IOS/jobs26, $OBJ/stage0 (the system image's /sbin/launchd) and $IOS/flashboot.apfs
 # (the RAM part of a boot whose system image is on the flash).
-# JOBS="label ..." replaces the named jobs; OSLOG as for mkjobs.py; RC_JOBS=FILE: what com.hakios.demo runs.
+# JOBS="label ..." replaces the named jobs; OSLOG as for mkjobs.py; RC_JOBS=FILE: what com.darwin.demo runs.
 # SHARE=1: an image that is going to somebody else, without the Wi-Fi network and this machine's ssh keys.
 # (pipefail: mkapfs.py's output goes through tail, which would otherwise hide a failed image)
 set -eo pipefail
@@ -36,12 +36,12 @@ JOBS=${JOBS-"
 # (lockdownd: the keeper of the device's name -- Settings > General > About's name is set through it, it writes the
 # system configuration's ComputerName, which bluetoothd follows and names its radio by; it has no Mach service, only
 # its sockets, so it is named here rather than left to mkjobs.py --rest. devname_test sets and reads the name.)
-[ -f "$OBJ/libhakios.dylib" ] || { echo "root26-darwin.sh: no libraries in $OBJ: darwin/userland/inj26.sh first" >&2; exit 1; }
+[ -f "$OBJ/libdarwin.dylib" ] || { echo "root26-darwin.sh: no libraries in $OBJ: darwin/userland/inj26.sh first" >&2; exit 1; }
 [ -s "$IOS/var.skel" ] || { echo "root26-darwin.sh: no $IOS/var.skel: darwin/tools/unpack.sh makes it" >&2; exit 1; }
 
 # --- our programs ------------------------------------------------------------------------------------
 # process 1 and the job runner (init), and the system image's /sbin/launchd (stage0, which mounts this
-# image on /hakios and starts init): static, without libc or dyld (libmini)
+# image on /darwin and starts init): static, without libc or dyld (libmini)
 CC="xnu-clang -arch arm64 -Os -static -nostdlib -ffreestanding -fno-stack-protector -fno-builtin -Wall -Wextra"
 LD="-Wl,-e,_start -Wl,-pagezero_size,0x100000000"
 $CC -I"$RN/../lib/libmini" -c "$RN/../lib/libmini/mini.c" -o "$OBJ/mini.o"
@@ -100,13 +100,13 @@ cp "$OBJ/child" "$T/bin/child"           # (init execs it and collects its exit 
 # /private/var between boots (init/var_store.c): init unpacks the last one with boot-arg var_store=1, and the
 # job list's first line saves it when the run ends (ufs_write=1 lets it write darwin past the system's volumes)
 cp "$OBJ/var_store" "$T/bin/var_store"
-# files for the bench through /dev/hakios-out, boot-arg out_mb=N (init/to_bench.c; "bench out" on the host)
+# files for the bench through /dev/darwin-out, boot-arg out_mb=N (init/to_bench.c; "bench out" on the host)
 cp "$OBJ/to_bench" "$T/bin/to_bench"
 cp "$OBJ/net_test" "$T/bin/net_test"
 cp "$OBJ/devname_test" "$T/bin/devname_test"
 cp "$OBJ/oslog" "$T/bin/oslog"
 cp "$OBJ/blue_test" "$T/bin/blue_test"
-# EXTRA_BIN="FILE ...": more programs of ours for a job list (a probe), into /hakios/bin, through pacstrip as the others
+# EXTRA_BIN="FILE ...": more programs of ours for a job list (a probe), into /darwin/bin, through pacstrip as the others
 for f in ${EXTRA_BIN:-}; do
 	pac_strip "$f" "$T/bin/$(basename "$f")"
 	chmod 755 "$T/bin/$(basename "$f")"
@@ -136,7 +136,7 @@ fi
 # Metal's compiled stages from an earlier boot (darwin/tools/metal-cache-pull.sh takes them off a running phone into
 # $OBJ/metal-cache-seed): /private/var starts empty at every boot here, and without them every pipeline and every
 # specialisation of CoreAnimation's uber shader is compiled again the first time a frame needs it, mid-gesture. The
-# plug-in looks in /hakios/share/hakios-metal-cache after its own cache (HakiosMetalCA.m: HM_CACHE_SEED); a stage of
+# plug-in looks in /darwin/share/darwin-metal-cache after its own cache (DarwinMetalCA.m: HM_CACHE_SEED); a stage of
 # another build of the compiler is never taken (its name has the build in it), only room.
 SEED=${ARCTURUS_CACHE_SEED:-${METAL_CACHE_SEED:-$OBJ/metal-cache-seed}}
 if [ -d "$SEED" ] && { [ -n "$(ls "$SEED"/*.stage 2> /dev/null)" ] || [ -n "$(ls "$SEED"/*.kernel 2> /dev/null)" ]; }; then
@@ -147,7 +147,7 @@ if [ -d "$SEED" ] && { [ -n "$(ls "$SEED"/*.stage 2> /dev/null)" ] || [ -n "$(ls
 fi
 cp "$OBJ"/*.dylib "$T/lib/"
 # (the test tweak's filter beside it: a scenario copies both into /var/jb/usr/lib/TweakInject, components/tweaks/tweak_test.c)
-cp "$RN/../components/tweaks/tweak_test.plist" "$T/lib/hakios-tweaktest.plist"
+cp "$RN/../components/tweaks/tweak_test.plist" "$T/lib/darwin-tweaktest.plist"
 cp "$US/rc.launchd" "$T/etc/rc"
 # /etc/hosts: pin the App Store catalog hosts to their IPv4. amp-api is served ONLY by Fastly (146.75.x);
 # the device, offered the IPv6 h3 edge first, sends a SYN that never comes back and the Today feed stays
@@ -167,7 +167,7 @@ cat > "$T/etc/hosts" <<'HOSTS'
 17.253.39.131	is5-ssl.mzstatic.com
 HOSTS
 # (init reads it back and looks for "Darwin" at its start: one of its checks)
-python3 -c "import plistlib, sys; m = plistlib.load(open(sys.argv[1], 'rb')); print('Darwin with iOS', m['ProductVersion'], m['ProductBuildVersion'], 'user space, HakiOS')" \
+python3 -c "import plistlib, sys; m = plistlib.load(open(sys.argv[1], 'rb')); print('Darwin with iOS', m['ProductVersion'], m['ProductBuildVersion'], 'user space, Darwin')" \
 	"$IOS/BuildManifest.plist" > "$T/etc/motd"
 # 300000 bytes, byte i = (i*31 + (i>>8)) & 0xff; init verifies it through read() and mmap()
 python3 -c "import sys; sys.stdout.buffer.write(bytes((i*31 + (i>>8)) & 0xff for i in range(300000)))" > "$T/share/pattern.bin"
@@ -219,36 +219,36 @@ printf 'd\t755\t0\t0\t/private/var/root/Library/Preferences/ByHost\nd\t755\t501\
 	printf 'f\t644\t%s\t%s\t/private/var/%s\t/var/%s\n' $owner $owner "$f" "$f"
 done >> "$T/etc/var.skel"
 printf 'd\t700\t501\t501\t/private/var/mobile/tmp\n' >> "$T/etc/var.skel"
-# hakios-metal's cache of compiled stages (HakiosMetalCA.m: HM_CACHE_DIR), written by every process that draws with
+# darwin-metal's cache of compiled stages (DarwinMetalCA.m: HM_CACHE_DIR), written by every process that draws with
 # the GPU, kept across boots by var_store. The plug-in's own mkdir fails in the window server, which may not write in
 # /private/var/db: without this line its cache went to /var/tmp, empty at every boot, and backboardd compiled its 200
-# and more stages anew each time -- most of its processor time in ir3 while the interface moved (hakios_prof=backboardd,
+# and more stages anew each time -- most of its processor time in ir3 while the interface moved (darwin_prof=backboardd,
 # 25.11: ir3_legalize, merge_sets_interfere, ir3_spill at the top). Root's, open to all and sticky: each user keeps
 # its stages in a directory of its own inside it, HM_CACHE_DIR/UID, 0700 (hm_shared_cache_parent)
 printf 'd\t1777\t0\t0\t/private/var/db/arcturus-engine-cache\n' >> "$T/etc/var.skel"
-printf 'd\t1777\t0\t0\t/private/var/db/hakios-metal-cache\n' >> "$T/etc/var.skel"
+printf 'd\t1777\t0\t0\t/private/var/db/darwin-metal-cache\n' >> "$T/etc/var.skel"
 # the libraries the kernel inserts (kern.exec_inject, set by init): LIBRARY NAME..., one line each; @apps is
 # every application (below)
-# (libhakios-mad: mobileactivationd answers "Activated" (components/apple-id/src/inject_mad.c), so neither SpringBoard
-# nor Setup asks for Apple's activation server, which this phone cannot pass; libhakios-setup: Setup without its Wi-Fi
+# (libdarwin-mad: mobileactivationd answers "Activated" (components/apple-id/src/inject_mad.c), so neither SpringBoard
+# nor Setup asks for Apple's activation server, which this phone cannot pass; libdarwin-setup: Setup without its Wi-Fi
 # pane while the phone has no Wi-Fi, darwin/userland/inject_setup.c)
 cat > "$T/etc/inject.conf" <<'CONF'
-/hakios/lib/libhakios.dylib backboardd containermanagerd containermanagerd_system
-/hakios/lib/libhakios-sb.dylib SpringBoard
-/hakios/lib/libhakios-statusbar.dylib @apps
-/hakios/lib/libhakios-tweaks.dylib Preferences
-/hakios/lib/libhakios-app.dylib Sileo
-/hakios/lib/libhakios-mad.dylib mobileactivationd
-/hakios/lib/libhakios-setup.dylib Setup
+/darwin/lib/libdarwin.dylib backboardd containermanagerd containermanagerd_system
+/darwin/lib/libdarwin-sb.dylib SpringBoard
+/darwin/lib/libdarwin-statusbar.dylib @apps
+/darwin/lib/libdarwin-tweaks.dylib Preferences
+/darwin/lib/libdarwin-app.dylib Sileo
+/darwin/lib/libdarwin-mad.dylib mobileactivationd
+/darwin/lib/libdarwin-setup.dylib Setup
 CONF
-# (libhakios-tweaks: the package manager's tweaks, in Settings, where a tweak's own pane belongs; SpringBoard's
-# library opens it by itself. libhakios-app: what killed Sileo, the prefix's application. As on 16.5.)
-# INJECT_MORE="LIBRARY NAME ...": one more line of etc/inject.conf, as it is (a library of $OBJ under /hakios/lib, for a probe)
+# (libdarwin-tweaks: the package manager's tweaks, in Settings, where a tweak's own pane belongs; SpringBoard's
+# library opens it by itself. libdarwin-app: what killed Sileo, the prefix's application. As on 16.5.)
+# INJECT_MORE="LIBRARY NAME ...": one more line of etc/inject.conf, as it is (a library of $OBJ under /darwin/lib, for a probe)
 [ -z "${INJECT_MORE:-}" ] || echo "$INJECT_MORE" >> $T/etc/inject.conf
-# LAYERS="NAME ...": these applications write down their layer tree on the notification com.hakios.layers
-[ -z "${LAYERS:-}" ] || echo "/hakios/lib/libhakios-layers.dylib $LAYERS" >> $T/etc/inject.conf
-# WAITSTACK_SB=1: libhakios.dylib in SpringBoard as well, for its thread sampler (boot-arg waitstack=sb, inject.c)
-[ -z "${WAITSTACK_SB:-}" ] || echo "/hakios/lib/libhakios.dylib SpringBoard" >> "$T/etc/inject.conf"
+# LAYERS="NAME ...": these applications write down their layer tree on the notification com.darwin.layers
+[ -z "${LAYERS:-}" ] || echo "/darwin/lib/libdarwin-layers.dylib $LAYERS" >> $T/etc/inject.conf
+# WAITSTACK_SB=1: libdarwin.dylib in SpringBoard as well, for its thread sampler (boot-arg waitstack=sb, inject.c)
+[ -z "${WAITSTACK_SB:-}" ] || echo "/darwin/lib/libdarwin.dylib SpringBoard" >> "$T/etc/inject.conf"
 # the phone's own firmware, where it was taken from that phone (firmware/BOARD/fw/: the GPU's, the Wi-Fi
 # DSP's, the network to join), uncompressed in the image: the drivers read it where it lies in memory
 PLAIN=()
@@ -270,24 +270,24 @@ else
 	echo "root26-darwin.sh: no phone's firmware in the image (board: ${BOARD:-none}; firmware/BOARD/fw/): no GPU, no Wi-Fi" >&2
 fi
 # the audio server's output device (inj26.sh): arm64e, in place of 16.5's arm64 one, which the audio server cannot load;
-# the system image links /System/Library/Audio/Plug-Ins/HAL/HakiosAudio.driver to it (mkimage26.py)
-mkdir -p "$T/lib/HakiosAudio.driver"
-cp "$OBJ/HakiosAudio" "$T/lib/HakiosAudio.driver/HakiosAudio"
-cp "$RN/../components/audio/audio_plugin.plist" "$T/lib/HakiosAudio.driver/Info.plist"
-# Arcturus Engine plug-in (darwin/userland/arcturus.sh): installed as /hakios/lib/ArcturusEngine.bundle, with
-# HakiosMetal.bundle symlinked to it so flashed system images (/System/Library/Extensions/HakiosMetal.bundle)
+# the system image links /System/Library/Audio/Plug-Ins/HAL/DarwinAudio.driver to it (mkimage26.py)
+mkdir -p "$T/lib/DarwinAudio.driver"
+cp "$OBJ/DarwinAudio" "$T/lib/DarwinAudio.driver/DarwinAudio"
+cp "$RN/../components/audio/audio_plugin.plist" "$T/lib/DarwinAudio.driver/Info.plist"
+# Arcturus Engine plug-in (darwin/userland/arcturus.sh): installed as /darwin/lib/ArcturusEngine.bundle, with
+# DarwinMetal.bundle symlinked to it so flashed system images (/System/Library/Extensions/DarwinMetal.bundle)
 # resolve directly to ArcturusEngine.
 if [ -f "$OBJ/ArcturusEngine" ]; then
 	mkdir -p "$T/lib/ArcturusEngine.bundle"
 	cp "$OBJ/ArcturusEngine" "$T/lib/ArcturusEngine.bundle/ArcturusEngine"
 	cp "$IOS_REPO/graphics/arcturus/runtime/ArcturusEngine.plist" "$T/lib/ArcturusEngine.bundle/Info.plist"
-	ln -sfn ArcturusEngine.bundle "$T/lib/HakiosMetal.bundle"
-	echo "  Arcturus Engine: lib/ArcturusEngine.bundle (HakiosMetal.bundle -> ArcturusEngine.bundle)"
-elif [ -f "$OBJ/HakiosMetal" ]; then
-	mkdir -p "$T/lib/HakiosMetal.bundle"
-	cp "$OBJ/HakiosMetal" "$T/lib/HakiosMetal.bundle/HakiosMetal"
-	cp "$IOS_REPO/graphics/arcturus/runtime/ArcturusEngine.plist" "$T/lib/HakiosMetal.bundle/Info.plist"
-	echo "  the Metal plug-in: lib/HakiosMetal.bundle"
+	ln -sfn ArcturusEngine.bundle "$T/lib/DarwinMetal.bundle"
+	echo "  Arcturus Engine: lib/ArcturusEngine.bundle (DarwinMetal.bundle -> ArcturusEngine.bundle)"
+elif [ -f "$OBJ/DarwinMetal" ]; then
+	mkdir -p "$T/lib/DarwinMetal.bundle"
+	cp "$OBJ/DarwinMetal" "$T/lib/DarwinMetal.bundle/DarwinMetal"
+	cp "$IOS_REPO/graphics/arcturus/runtime/ArcturusEngine.plist" "$T/lib/DarwinMetal.bundle/Info.plist"
+	echo "  the Metal plug-in: lib/DarwinMetal.bundle"
 fi
 
 # mkjobs.py looks for the cryptexes beside the root filesystem, as ios165/ has them
@@ -302,7 +302,7 @@ rm -rf "$J"
 mkdir -p "$J"
 cp "$US/launchd/demo.plist" "$J/"
 # iOS 26's launchd, on a normal boot, refuses to start a job whose program is not a platform binary
-# ("unexpected exec of non-platform binary: /hakios/sbin/init"); the kernel's AMFI stand-in takes a
+# ("unexpected exec of non-platform binary: /darwin/sbin/init"); the kernel's AMFI stand-in takes a
 # signature marked ad hoc (CodeDirectory flag CS_ADHOC) for one. Our programs are either unsigned or
 # signed by ldid -S, which leaves the flags 0: every Mach-O here is signed again with -Cadhoc, keeping the
 # entitlements it has.
@@ -335,7 +335,7 @@ rm -f "$ENT"
 for job in "$J"/*audiomxd* "$J"/*bluetoothd*; do
 	if [ -e "$job" ]; then echo "  job $(basename "$job")"; fi
 done
-# backboardd's job keeps com.apple.libEDR.Notification: libhakios.dylib starts libEDR's server inside backboardd
+# backboardd's job keeps com.apple.libEDR.Notification: libdarwin.dylib starts libEDR's server inside backboardd
 # (inject.c edr_server_start), as CoreBrightness does on an iPhone and cannot here (it has no display to run).
 # Taken out of the job before that server existed: launchd kept the port, queued every request, and CoreAnimation
 # waited out libEDR's timeout (about 40 s) holding the lock its display thread needs. Out of the job with no server,
@@ -448,41 +448,41 @@ for f in $T/var/preferences/FeatureFlags/Domain/*.plist; do
 		"${f##*/}" "${f##*/}" >> $T/etc/var.skel
 done
 # PosterBoard: a first wallpaper that draws without Metal, the collections poster (src: components/wallpaper/inject_poster.c)
-echo "/hakios/lib/libhakios-poster.dylib PosterBoard" >> $T/etc/inject.conf
+echo "/darwin/lib/libdarwin-poster.dylib PosterBoard" >> $T/etc/inject.conf
 # CollectionsPoster, the WallpaperKit extension that draws the collections poster (src: components/wallpaper/inject_wallpaper.m)
-echo "/hakios/lib/libhakios-wallpaper.dylib CollectionsPoster" >> $T/etc/inject.conf
+echo "/darwin/lib/libdarwin-wallpaper.dylib CollectionsPoster" >> $T/etc/inject.conf
 # BlueTool: the job bluetoothd asks to boot its controller, which here the kernel boots (bsd/dev/board/bt_wcn6750.c, bt=2):
-# answered by the kernel's kern.hakios.bt_state (src: darwin/userland/inject_bluetool.c)
-echo "/hakios/lib/libhakios-bluetool.dylib BlueTool" >> $T/etc/inject.conf
+# answered by the kernel's kern.darwin.bt_state (src: darwin/userland/inject_bluetool.c)
+echo "/darwin/lib/libdarwin-bluetool.dylib BlueTool" >> $T/etc/inject.conf
 # SpringBoard: the Dynamic Island, round the camera's punch hole (boot-arg island=0: none; src: components/island/inject_island.c)
-echo "/hakios/lib/libhakios-island.dylib SpringBoard" >> $T/etc/inject.conf
+echo "/darwin/lib/libdarwin-island.dylib SpringBoard" >> $T/etc/inject.conf
 # SpringBoard: display mode changes that complete, there being no display driver to say so (src:
 # components/brightness/inject_backlight.c)
-echo "/hakios/lib/libhakios-backlight.dylib SpringBoard" >> $T/etc/inject.conf
+echo "/darwin/lib/libdarwin-backlight.dylib SpringBoard" >> $T/etc/inject.conf
 # The brightness slider (Control Center in SpringBoard, Settings) and Auto-Brightness, to the kernel's
 # hw.backlight; backboardd for CoreBrightness's own side (src: components/brightness/inject_brightness.c). It does
 # nothing where the kernel has no backlight (boot-arg backlight=0).
-echo "/hakios/lib/libhakios-brightness.dylib SpringBoard backboardd Preferences" >> $T/etc/inject.conf
+echo "/darwin/lib/libdarwin-brightness.dylib SpringBoard backboardd Preferences" >> $T/etc/inject.conf
 # cameracaptured, iOS 27's camera daemon: the flashlight's server given the kernel's flashlight (src:
 # components/camera/src/inject_capture.c). It does nothing where the kernel has none (boot-arg torch=3).
-echo "/hakios/lib/libhakios-capture.dylib cameracaptured" >> $T/etc/inject.conf
+echo "/darwin/lib/libdarwin-capture.dylib cameracaptured" >> $T/etc/inject.conf
 # Camera.app: its preview's picture given a size where AVFoundation leaves it none (components/camera/src/inject_camera_app.c)
-echo "/hakios/lib/libhakios-camapp.dylib Camera" >> $T/etc/inject.conf
+echo "/darwin/lib/libdarwin-camapp.dylib Camera" >> $T/etc/inject.conf
 # locationd: its Mescal signer refused before it asks fairplayd, which never answers here and would hold one of
 # locationd's silos, and every client behind it, for good (src: components/location/inject_locationd.c)
-echo "/hakios/lib/liblocationd-silo.dylib locationd" >> $T/etc/inject.conf
+echo "/darwin/lib/liblocationd-silo.dylib locationd" >> $T/etc/inject.conf
 # gpsd, the GNSS daemon locationd's GPS provider talks to: our GNSS device in place of libolaf, whose receiver is
 # on the iPhone 11 baseband's PCIe and is not here (src: components/location/gnss_device.cpp). Without it gpsd's PCIe
 # open fails, its queue watchdog ends it after ~70 s and launchd restarts it, for ever.
-echo "/hakios/lib/libhakios-gnss.dylib gpsd" >> $T/etc/inject.conf
+echo "/darwin/lib/libdarwin-gnss.dylib gpsd" >> $T/etc/inject.conf
 # locationd itself (src: components/location/inject_locationd_gnss.c): without it, it dies on clients that are gone before
 # their registration, talks to gpsd in a protocol gpsd does not serve, and blocks every client behind its
 # harvest controller's send to fairplayd, which exits as soon as it starts here.
-echo "/hakios/lib/libhakios-locationd.dylib locationd" >> $T/etc/inject.conf
+echo "/darwin/lib/libdarwin-locationd.dylib locationd" >> $T/etc/inject.conf
 # Weather and the programs of its bundle that link WeatherCore (and the two others that do): the state Weather
 # saves written in the order it is read, so it reads back at launch (darwin/userland/inject_weather.c; WeatherCore's
 # part in every one of them, Weather's own only in Weather)
-echo "/hakios/lib/libhakios-weather.dylib Weather WeatherWidget WeatherIntents WeatherAppIntents WeatherDiagnosticExtension WeatherPoster Fitness" >> $T/etc/inject.conf
+echo "/darwin/lib/libdarwin-weather.dylib Weather WeatherWidget WeatherIntents WeatherAppIntents WeatherDiagnosticExtension WeatherPoster Fitness" >> $T/etc/inject.conf
 # STOREFRONT=1: the App Store's SAP (Mescal) signature from sapd on the phone, and a storefront answered, so the
 # storefront-token request is signed and amp-api returns the catalog (components/apple-id/src/inject_store.c, inject_mescal.m).
 # STORE_FROM_VAR=1 puts the store library in /var instead, with a copy of it in var.skel so it is always
@@ -491,13 +491,13 @@ echo "/hakios/lib/libhakios-weather.dylib Weather WeatherWidget WeatherIntents W
 # a new image and a new boot (the difference is about eight minutes a question).
 if [ -n "${STOREFRONT:-}" ]; then
 	if [ -n "${STORE_FROM_VAR:-}" ]; then
-		mkdir -p $T/var/hakios
-		cp "$OBJ/libhakios-store.dylib" $T/var/hakios/libhakios-store.dylib
-		printf 'd\t755\t0\t0\t/private/var/hakios\n' >> $T/etc/var.skel
-		printf 'f\t644\t0\t0\t/private/var/hakios/libhakios-store.dylib\t/var/hakios/libhakios-store.dylib\n' >> $T/etc/var.skel
-		echo "/var/hakios/libhakios-store.dylib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd}" >> $T/etc/inject.conf
+		mkdir -p $T/var/darwin
+		cp "$OBJ/libdarwin-store.dylib" $T/var/darwin/libdarwin-store.dylib
+		printf 'd\t755\t0\t0\t/private/var/darwin\n' >> $T/etc/var.skel
+		printf 'f\t644\t0\t0\t/private/var/darwin/libdarwin-store.dylib\t/var/darwin/libdarwin-store.dylib\n' >> $T/etc/var.skel
+		echo "/var/darwin/libdarwin-store.dylib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd}" >> $T/etc/inject.conf
 	else
-		echo "/hakios/lib/libhakios-store.dylib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd}" >> $T/etc/inject.conf
+		echo "/darwin/lib/libdarwin-store.dylib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd}" >> $T/etc/inject.conf
 	fi
 	# ... and every process that signs with AMS Mescal, not only the App Store: Weather and its widget (their
 	# forecast requests are Mescal-signed the same way), WeatherKit's auth service (Maps' weather badge:
@@ -505,7 +505,7 @@ if [ -n "${STOREFRONT:-}" ]; then
 	# for it is Mescal-signed; Maps itself signs nothing), and the media and store clients whose own CoreFP
 	# returns -42184 here -- the signature goes to sapd in all of them. The library activates only where the
 	# AMS Mescal classes are present (components/apple-id/src/inject_mescal.m), so a name here that has no AMS does nothing.
-	# (amsaccountsd/accountsd/jetpackassetd already carry libhakios-store, which covers their signing, so they
+	# (amsaccountsd/accountsd/jetpackassetd already carry libdarwin-store, which covers their signing, so they
 	# are not listed again here.)
 	# EVERY background daemon that links AppleMediaServices, found by scanning the rootfs for the dependency:
 	# of the executables that link it, these are ALL the daemons (not one left out), plus the media apps. The
@@ -514,13 +514,13 @@ if [ -n "${STOREFRONT:-}" ]; then
 	# present (components/apple-id/src/inject_mescal.m), so a daemon that links AMS for other reasons but has no Mescal
 	# class gets the library loaded yet takes no hook. IMPORTANT: loading the library is NOT free -- its
 	# constructor still runs at dlopen during the host's launch. In locationd this DEADLOCKS startup: a
-	# stackshot (24.11) showed libhakios-mescal.dylib loaded in locationd (image 0x103480000, UUID
+	# stackshot (24.11) showed libdarwin-mescal.dylib loaded in locationd (image 0x103480000, UUID
 	# 02345c7a...) with ALL of locationd's service threads blocked on user locks (kThreadWaitUserLock), so
 	# locationd never serviced a single client request (every CLLocationManager query hung) and GPS could not
 	# work. locationd signs gs-loc by a different path (NOT the AMSMescalSession sapd hook), so it never needed
 	# this inject. => locationd is REMOVED from the list below. demod/momentsd are kept (no observed hang); if
 	# a non-signing daemon ever hangs the same way, drop it here too.
-	echo "/hakios/lib/libhakios-mescal.dylib appstored itunesstored itunescloudd storekitd storekitagent gamed musicd videosubscriptionsd bookassetd bookdatastored promotedcontentd sportsd watchlistd attributionkitd appinstallationmetricsd managedappdistributiond askpermissiond mediasetupd appconduitd appmanagedfeaturesd companiond demod momentsd networkserviceproxy AppStore MobileStore Music Books News Podcasts Weather WeatherWidget com.apple.weatherkit.authservice" >> $T/etc/inject.conf
+	echo "/darwin/lib/libdarwin-mescal.dylib appstored itunesstored itunescloudd storekitd storekitagent gamed musicd videosubscriptionsd bookassetd bookdatastored promotedcontentd sportsd watchlistd attributionkitd appinstallationmetricsd managedappdistributiond askpermissiond mediasetupd appconduitd appmanagedfeaturesd companiond demod momentsd networkserviceproxy AppStore MobileStore Music Books News Podcasts Weather WeatherWidget com.apple.weatherkit.authservice" >> $T/etc/inject.conf
 	# sapd ON THE PHONE: the SAP/Mescal signer the inject above POSTs to at 127.0.0.1:8099. It is ipatool's
 	# engine -- Apple's macOS CoreFP run in a Unicorn x86 emulator -- cross-built for ios/arm64 on Linux
 	# (tools/sapd/build-ios.sh). The binary (8.6 MB) and its SAP asset cache (37 MB) are
@@ -536,23 +536,23 @@ if [ -n "${STOREFRONT:-}" ]; then
 	# fairplayd.H2 declines to serve FairPlay here and exits at once, so an AMS thread blocks for ever on a
 	# FairPlay MIG RPC and the whole App Store bootstrap stalls behind it. Inside fairplayd.H2 this takes the
 	# com.apple.fairplayd service over and answers every routine with a MIG error, so each AMS FairPlay call
-	# fails fast and the catalog proceeds (components/apple-id/first-generation/inject_fairplay.c; HAKIOS_FP_WATCH_ONLY=1 reverts to watching).
-	echo "/hakios/lib/libhakios-fairplay.dylib fairplayd.H2" >> $T/etc/inject.conf
+	# fails fast and the catalog proceeds (components/apple-id/first-generation/inject_fairplay.c; DARWIN_FP_WATCH_ONLY=1 reverts to watching).
+	echo "/darwin/lib/libdarwin-fairplay.dylib fairplayd.H2" >> $T/etc/inject.conf
 	# STORE_CONF="KEY=VALUE;KEY=VALUE": the store library's switches, in the file it reads on the phone
-	# (/var/hakios-store.conf). They have to be there before the daemons start, and /var is new every
-	# boot, so the file comes from the image. HAKIOS_MAKE_TYPES=1 is the one that matters: with it
+	# (/var/darwin-store.conf). They have to be there before the daemons start, and /var is new every
+	# boot, so the file comes from the image. DARWIN_MAKE_TYPES=1 is the one that matters: with it
 	# accountsd builds its default content -- 55 account types, the iTunes Store among them -- which this
 	# phone has never had, and without which no client is authorized for a type and AMS has no account.
 	if [ -n "${STORE_CONF:-}" ]; then
 		mkdir -p $T/var
-		printf '%s\n' "$STORE_CONF" | tr ';' '\n' > $T/var/hakios-store.conf
-		printf 'f\t644\t0\t0\t/private/var/hakios-store.conf\t/var/hakios-store.conf\n' >> $T/etc/var.skel
+		printf '%s\n' "$STORE_CONF" | tr ';' '\n' > $T/var/darwin-store.conf
+		printf 'f\t644\t0\t0\t/private/var/darwin-store.conf\t/var/darwin-store.conf\n' >> $T/etc/var.skel
 	fi
 fi
 # SIGNIN=1: and the keychain class that Apple ID sign-in cannot store here (components/apple-id/src/inject_kc.c). Apart
 # from a sign-in it changes nothing, so it is its own knob.
 if [ -n "${SIGNIN:-}" ]; then
-	echo "/hakios/lib/libhakios-kc.dylib akd accountsd" >> $T/etc/inject.conf
+	echo "/darwin/lib/libdarwin-kc.dylib akd accountsd" >> $T/etc/inject.conf
 fi
 # The kernel matches executable names, not the build template's @apps token.
 python3 - "$T/etc/inject.conf" "$IOS/rootfs" <<'PY'
@@ -589,10 +589,10 @@ if [ -n "${SETTINGS_NUDE:-}" ]; then
 fi
 # chronod's CoreDuet store cannot create its missing parent directories in the fresh RAM /var.
 printf 'd\t755\t501\t501\t/private/var/mobile/Library/CoreDuet\nd\t755\t501\t501\t/private/var/mobile/Library/CoreDuet/Knowledge\n' >> $T/etc/var.skel
-# CONSOLE_LOG="NAME ...": these programs get libhakios-console.dylib (standard error on the console; with
+# CONSOLE_LOG="NAME ...": these programs get libdarwin-console.dylib (standard error on the console; with
 # boot-arg exec_env=NAME,...:OS_ACTIVITY_DT_MODE=1 their os_log as well)
 if [ -n "${CONSOLE_LOG:-}" ]; then
-	echo "/hakios/lib/libhakios-console.dylib $CONSOLE_LOG" >> $T/etc/inject.conf
+	echo "/darwin/lib/libdarwin-console.dylib $CONSOLE_LOG" >> $T/etc/inject.conf
 fi
 # PRIVATE_LOG=1: os_log's private arguments shown (com.apple.system.logging's Enable-Private-Data): what "<private>" hides,
 # for a diagnostic image only
@@ -626,10 +626,10 @@ cat > $T/etc/rc.jobs <<'EOF'
 # iOS 26/27: towards SpringBoard
 /bin/ps -A
 # (with wifi=1: en0 configured by configd's own Wi-Fi service, or else DHCP asked for it; without, nothing)
-/hakios/bin/net_test wifi
-/hakios/bin/net_test waitaddr en0 60
+/darwin/bin/net_test wifi
+/darwin/bin/net_test waitaddr en0 60
 /bin/ps -A
-/hakios/bin/net_test waitaddr en0 60
+/darwin/bin/net_test waitaddr en0 60
 /bin/ps -A
 EOF
 fi
@@ -643,7 +643,7 @@ fi
 #  sets its own HOME to /usr/local/sapd-home, since the runner forces HOME=/var/mobile. The system image places
 #  sapd on the flash with SAPD_DIR, so the line is harmless when it is absent: exec fails and the store falls back.
 #  xtra_fetch waits, at a minute's pace, for the modem's GNSS receiver, which is there with modem=1 alone.)
-{ echo "/hakios/bin/var_store watch &"; echo "/var/jb/bin/sh /var/jb/prep.sh &"; [ -n "${SAPD_RC:-}" ] && echo "/usr/local/sapd >> /var/sapd.log &"; echo "/hakios/bin/xtra_fetch >> /var/xtra.log &"; cat $T/etc/rc.jobs; } > $T/etc/rc.jobs.new && mv $T/etc/rc.jobs.new $T/etc/rc.jobs
+{ echo "/darwin/bin/var_store watch &"; echo "/var/jb/bin/sh /var/jb/prep.sh &"; [ -n "${SAPD_RC:-}" ] && echo "/usr/local/sapd >> /var/sapd.log &"; echo "/darwin/bin/xtra_fetch >> /var/xtra.log &"; cat $T/etc/rc.jobs; } > $T/etc/rc.jobs.new && mv $T/etc/rc.jobs.new $T/etc/rc.jobs
 # The image is what somebody would be handed to run this on a second phone, and two of the things put in it
 # are secrets: the Wi-Fi network's name and passphrase, and this machine's ssh keys. One small file each in
 # an image of megabytes: said here, and the image is then readable by its owner alone.
@@ -652,7 +652,7 @@ secrets=
 [ -f "$T/etc/ssh/dropbear_ed25519_host_key" ] && secrets="$secrets /etc/ssh/dropbear_ed25519_host_key (a private key)"
 (
 	if [ -n "$secrets" ]; then umask 077; fi
-	python3 "$IOS_REPO/tools/apfs/mkapfs.py" -z "${PLAIN[@]}" -o "$IOS/root26-darwin.apfs" hakios="$T" | tail -1
+	python3 "$IOS_REPO/tools/apfs/mkapfs.py" -z "${PLAIN[@]}" -o "$IOS/root26-darwin.apfs" darwin="$T" | tail -1
 )
 if [ -n "$secrets" ]; then
 	chmod 600 "$IOS/root26-darwin.apfs"
@@ -662,16 +662,16 @@ fi
 ls -la "$IOS/root26-darwin.apfs"
 
 # The RAM part of a boot whose system image is on the phone's flash (boot-arg root_apfs=DEV): the kernel's first
-# root, the resident RAM disk md0 -- stage0 as /sbin/launchd, which mounts this small image on /hakios, and the
+# root, the resident RAM disk md0 -- stage0 as /sbin/launchd, which mounts this small image on /darwin, and the
 # mount points it and init use. init gives it up for the system image on the flash (init/init.c,
 # flash_root), and it stays under that one's /private/preboot.
 F=$IOS/flashboot-tree
 rm -rf "$F"
-mkdir -p "$F/sbin" "$F/hakios" "$F/dev" "$F/flash"
+mkdir -p "$F/sbin" "$F/darwin" "$F/dev" "$F/flash"
 cp "$OBJ/stage0" "$F/sbin/launchd"
 python3 "$IOS_REPO/tools/apfs/mkapfs.py" -o "$IOS/flashboot.apfs" Boot="$F" | tail -1
 # (said again last: the warning above scrolls by in the middle of the build, and an image without the GPU's firmware
 # boots to the software renderer, a run's worth of measurements of nothing)
 if [ ${#PLAIN[@]} = 0 ]; then
-	echo "root26-darwin.sh: NO FIRMWARE in this image (board: ${BOARD:-none}; export HAKIOS_DEVICES?): no GPU, no Wi-Fi" >&2
+	echo "root26-darwin.sh: NO FIRMWARE in this image (board: ${BOARD:-none}; export DARWIN_DEVICES?): no GPU, no Wi-Fi" >&2
 fi

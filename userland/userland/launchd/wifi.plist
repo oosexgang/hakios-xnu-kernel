@@ -3,12 +3,12 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.hakios.wifi</string>
+	<string>com.darwin.wifi</string>
 	<!-- with wifi=1 among the kernel's arguments: has configd configure the radio's interface (src/net_test.m,
 	     "wifi"); without, it ends at once -->
 	<key>ProgramArguments</key>
 	<array>
-		<string>/hakios/bin/net_test</string>
+		<string>/darwin/bin/net_test</string>
 		<string>wifi</string>
 	</array>
 	<key>RunAtLoad</key>

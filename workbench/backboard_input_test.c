@@ -5,7 +5,7 @@
  * runtime calls and blocks, which have nothing to do with touches and which the host's compiler cannot build).
  * What it is given of CoreFoundation, IOKit's HID event calls, dispatch, notify and the Mach clock is this
  * file's: the events it makes are kept and looked at, and counted, so that one not let go is seen; and so are
- * its open(), read() and close() of /dev/hakios-touch, which play a script of samples and errors. The phone's
+ * its open(), read() and close() of /dev/darwin-touch, which play a script of samples and errors. The phone's
  * orientation (userland/userland/src/hid_orientation.h, included by the part), the accelerometer's samples
  * (hid_motion.h) and the gyroscope's rates (hid_gyro.h) are played the same way: what the kernel's sysctls say is a script, what a client asks of a
  * service is set through the service's own callbacks, and the calls the part looks up by name are this file's, or
@@ -296,7 +296,7 @@ static int opens[8];                    /* the errno of each open in turn, 0: it
 static unsigned open_scripted, open_count, opened, closed;
 static struct {
 	int error;                      /* 0: the sample */
-	struct hakios_touch t;
+	struct darwin_touch t;
 } reads[32];                            /* past the last: EIO */
 static unsigned read_count, reads_done;
 
@@ -304,7 +304,7 @@ static int
 test_open(const char *path, int flags)
 {
 	(void)flags;
-	if (strcmp(path, HAKIOS_TOUCH_DEVICE) != 0 || open_count >= open_scripted) {
+	if (strcmp(path, DARWIN_TOUCH_DEVICE) != 0 || open_count >= open_scripted) {
 		errno = ENOENT;
 		return -1;
 	}
@@ -333,12 +333,12 @@ test_read(int fd, void *buffer, size_t size)
 		errno = reads[reads_done++].error;
 		return -1;
 	}
-	if (size < sizeof(struct hakios_touch)) {
+	if (size < sizeof(struct darwin_touch)) {
 		errno = EINVAL;
 		return -1;
 	}
-	memcpy(buffer, &reads[reads_done++].t, sizeof(struct hakios_touch));
-	return sizeof(struct hakios_touch);
+	memcpy(buffer, &reads[reads_done++].t, sizeof(struct darwin_touch));
+	return sizeof(struct darwin_touch);
 }
 
 static int
@@ -717,7 +717,7 @@ static void
 sample(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 {
 	reads[read_count].error = 0;
-	reads[read_count].t = (struct hakios_touch){ .time = 500 + read_count, .type = type, .finger = finger, .x = x, .y = y };
+	reads[read_count].t = (struct darwin_touch){ .time = 500 + read_count, .type = type, .finger = finger, .x = x, .y = y };
 	read_count++;
 }
 
@@ -799,14 +799,14 @@ static void
 scenario_fingers(void)
 {
 	opening(0);
-	sample(HAKIOS_TOUCH_UP, 3, 100, 100);           /* lifted without having landed */
-	sample(HAKIOS_TOUCH_MOVE, 4, 100, 100);         /* moved without having landed */
-	sample(HAKIOS_TOUCH_DOWN, 12, 100, 100);        /* past the fingers there are */
-	sample(HAKIOS_TOUCH_DOWN, 0, 32768, 32768);
-	sample(HAKIOS_TOUCH_DOWN, 1, 65535, 65535);
-	sample(HAKIOS_TOUCH_MOVE, 1, 65535, 0);
-	sample(HAKIOS_TOUCH_UP, 0, 32768, 32768);
-	sample(HAKIOS_TOUCH_UP, 1, 65535, 0);
+	sample(DARWIN_TOUCH_UP, 3, 100, 100);           /* lifted without having landed */
+	sample(DARWIN_TOUCH_MOVE, 4, 100, 100);         /* moved without having landed */
+	sample(DARWIN_TOUCH_DOWN, 12, 100, 100);        /* past the fingers there are */
+	sample(DARWIN_TOUCH_DOWN, 0, 32768, 32768);
+	sample(DARWIN_TOUCH_DOWN, 1, 65535, 65535);
+	sample(DARWIN_TOUCH_MOVE, 1, 65535, 0);
+	sample(DARWIN_TOUCH_UP, 0, 32768, 32768);
+	sample(DARWIN_TOUCH_UP, 1, 65535, 0);
 	run();
 	CHECK(frames() == 5, "%u frames, not 5", frames());
 	CHECK(finger_in(frame(0), 0) && finger_in(frame(0), 0)->touch && !finger_in(frame(0), 1), "the first finger's landing");
@@ -823,9 +823,9 @@ static void
 scenario_interrupted(void)
 {
 	opening(0);
-	sample(HAKIOS_TOUCH_DOWN, 0, 1000, 30000);
+	sample(DARWIN_TOUCH_DOWN, 0, 1000, 30000);
 	read_error(EINTR);
-	sample(HAKIOS_TOUCH_UP, 0, 1000, 30000);
+	sample(DARWIN_TOUCH_UP, 0, 1000, 30000);
 	run();
 	CHECK(frames() == 2, "%u frames, not 2: the read interrupted ended the touches", frames());
 	CHECK(frame(1) != NULL && !frame(1)->event.touch, "the finger is never lifted");
@@ -837,11 +837,11 @@ scenario_read_fails(void)
 {
 	opening(0);
 	opening(0);
-	sample(HAKIOS_TOUCH_DOWN, 0, 1000, 30000);
-	sample(HAKIOS_BUTTON_DOWN, HAKIOS_BUTTON_LOCK, 0, 0);
+	sample(DARWIN_TOUCH_DOWN, 0, 1000, 30000);
+	sample(DARWIN_BUTTON_DOWN, DARWIN_BUTTON_LOCK, 0, 0);
 	read_error(EIO);
-	sample(HAKIOS_TOUCH_DOWN, 1, 2000, 2000);
-	sample(HAKIOS_TOUCH_UP, 1, 2000, 2000);
+	sample(DARWIN_TOUCH_DOWN, 1, 2000, 2000);
+	sample(DARWIN_TOUCH_UP, 1, 2000, 2000);
 	run();
 	CHECK(opened == 2, "the device opened %u times, not twice", opened);
 	CHECK(frames() == 4, "%u frames, not 4", frames());
@@ -869,8 +869,8 @@ scenario_busy(void)
 	opening(EBUSY);
 	opening(EBUSY);
 	opening(0);
-	sample(HAKIOS_TOUCH_DOWN, 2, 40000, 40000);
-	sample(HAKIOS_TOUCH_UP, 2, 40000, 40000);
+	sample(DARWIN_TOUCH_DOWN, 2, 40000, 40000);
+	sample(DARWIN_TOUCH_UP, 2, 40000, 40000);
 	run();
 	CHECK(opened == 1, "the device never opened");
 	CHECK(frames() == 2, "%u frames, not 2", frames());
@@ -1015,8 +1015,8 @@ static void
 scenario_orientation_not_without_the_kernel(void)
 {
 	opening(0);
-	sample(HAKIOS_TOUCH_DOWN, 0, 1000, 1000);
-	sample(HAKIOS_TOUCH_UP, 0, 1000, 1000);
+	sample(DARWIN_TOUCH_DOWN, 0, 1000, 1000);
+	sample(DARWIN_TOUCH_UP, 0, 1000, 1000);
 	run();
 	CHECK(service_count == 2, "%u services, not the touch screen and the buttons", service_count);
 	CHECK(orientation_event(0) == NULL && frames() == 2, "an orientation said, or the touches lost");

@@ -20,7 +20,7 @@ static int failures;
 #define SIZE            0x10000u
 #define TABLE           (SIZE - 0x1000u)
 static uint8_t bytes[SIZE + 64];                /* (what lies after the area is the canary's) */
-static const struct hakios_smem area = { bytes, SIZE };
+static const struct darwin_smem area = { bytes, SIZE };
 static unsigned partitions;
 
 static void
@@ -122,8 +122,8 @@ past_the_256th(void)
 			at = where;
 		}
 	}
-	CHECK(hakios_smem_item(&area, US, DSP, 1290, &size) == at && size == 4, "the 291st item: at %#x, %u bytes", at, size);
-	CHECK(hakios_smem_item(&area, US, DSP, 1300, &size) == 0, "and one there is not, not found");
+	CHECK(darwin_smem_item(&area, US, DSP, 1290, &size) == at && size == 4, "the 291st item: at %#x, %u bytes", at, size);
+	CHECK(darwin_smem_item(&area, US, DSP, 1300, &size) == 0, "and one there is not, not found");
 }
 
 static bool
@@ -157,12 +157,12 @@ partitions_found(void)
 	uint32_t cacheline = 0, size = 0;
 
 	as_a_boot_loader_lays_it_out();
-	CHECK(hakios_smem_partition(&area, US, DSP, &cacheline, &size) == 0x1000 && cacheline == 64 && size == 0x2000,
+	CHECK(darwin_smem_partition(&area, US, DSP, &cacheline, &size) == 0x1000 && cacheline == 64 && size == 0x2000,
 	    "ours with the DSP: cache line %u, %#x bytes", cacheline, size);
-	CHECK(hakios_smem_partition(&area, DSP, US, &cacheline, &size) == 0x1000, "... named the other way round");
-	CHECK(hakios_smem_partition(&area, SMEM_GLOBAL, SMEM_GLOBAL, &cacheline, &size) == 0x4000 && cacheline == 32, "the global one");
-	CHECK(hakios_smem_partition(&area, US, RADIO, &cacheline, &size) == 0, "none with a processor we share nothing with");
-	CHECK(hakios_smem_partition(&area, US, US, &cacheline, &size) == 0, "nor with ourselves");
+	CHECK(darwin_smem_partition(&area, DSP, US, &cacheline, &size) == 0x1000, "... named the other way round");
+	CHECK(darwin_smem_partition(&area, SMEM_GLOBAL, SMEM_GLOBAL, &cacheline, &size) == 0x4000 && cacheline == 32, "the global one");
+	CHECK(darwin_smem_partition(&area, US, RADIO, &cacheline, &size) == 0, "none with a processor we share nothing with");
+	CHECK(darwin_smem_partition(&area, US, US, &cacheline, &size) == 0, "nor with ourselves");
 }
 
 /* items from both ends of a partition, each where its bytes are and as long as they are */
@@ -174,7 +174,7 @@ items_found(void)
 	unsigned count;
 
 	as_a_boot_loader_lays_it_out();
-	count = hakios_smem_items(&area, dsp_at, 64, found, 16);
+	count = darwin_smem_items(&area, dsp_at, 64, found, 16);
 	CHECK(count == 4, "four items: two from the bottom, two from the top (%u)", count);
 	item = item_of(found, count, 443);
 	CHECK(item != NULL && item->offset == first_at && item->size == 12 && memcmp(bytes + item->offset, "their words", 12) == 0,
@@ -185,7 +185,7 @@ items_found(void)
 	CHECK(item != NULL && item->offset == cached_at && item->size == 17 && memcmp(bytes + item->offset, "a queue, aligned", 17) == 0,
 	    "one from the top: its bytes are in front of its entry");
 	CHECK(item_of(found, count, 479) != NULL && item_of(found, count, 137) == NULL, "the other from the top; not the global partition's");
-	count = hakios_smem_items(&area, global_at, 32, found, 16);
+	count = darwin_smem_items(&area, global_at, 32, found, 16);
 	CHECK(count == 1 && found[0].item == 137 && found[0].size == 18, "the global partition's one item");
 }
 
@@ -196,12 +196,12 @@ an_item_of_two(void)
 	uint32_t size = 0;
 
 	as_a_boot_loader_lays_it_out();
-	CHECK(hakios_smem_item(&area, US, DSP, 429, &size) == second_at && size == 5, "in the partition of the two: %u bytes", size);
-	CHECK(hakios_smem_item(&area, US, DSP, 478, &size) == cached_at && size == 17, "one from its top");
-	CHECK(hakios_smem_item(&area, US, DSP, 137, &size) != 0 && size == 18, "one that is only in the global partition");
-	CHECK(hakios_smem_item(&area, US, RADIO, 137, &size) != 0, "... which a processor without a partition of its own with us finds too");
-	CHECK(hakios_smem_item(&area, US, RADIO, 429, &size) == 0, "but not another pair's item");
-	CHECK(hakios_smem_item(&area, US, DSP, 999, &size) == 0, "an item nobody made");
+	CHECK(darwin_smem_item(&area, US, DSP, 429, &size) == second_at && size == 5, "in the partition of the two: %u bytes", size);
+	CHECK(darwin_smem_item(&area, US, DSP, 478, &size) == cached_at && size == 17, "one from its top");
+	CHECK(darwin_smem_item(&area, US, DSP, 137, &size) != 0 && size == 18, "one that is only in the global partition");
+	CHECK(darwin_smem_item(&area, US, RADIO, 137, &size) != 0, "... which a processor without a partition of its own with us finds too");
+	CHECK(darwin_smem_item(&area, US, RADIO, 429, &size) == 0, "but not another pair's item");
+	CHECK(darwin_smem_item(&area, US, DSP, 999, &size) == 0, "an item nobody made");
 }
 
 /* an SMP2P item's words by name */
@@ -230,9 +230,9 @@ more_than_room(void)
 	struct smem_item found[3] = { { 0 }, { 0 }, { 0xdead, 0xdead, 0xdead } };
 
 	as_a_boot_loader_lays_it_out();
-	CHECK(hakios_smem_items(&area, dsp_at, 64, found, 2) == 4, "all four are counted");
+	CHECK(darwin_smem_items(&area, dsp_at, 64, found, 2) == 4, "all four are counted");
 	CHECK(found[0].item == 443 && found[1].item == 429 && found[2].item == 0xdead, "two are written, the third slot is not");
-	CHECK(hakios_smem_items(&area, 0, 64, found, 2) == 0, "no partition, no items");
+	CHECK(darwin_smem_items(&area, 0, 64, found, 2) == 0, "no partition, no items");
 }
 
 /* a cache line that is no power of two (or none): the items from the top cannot be walked, those from the bottom can */
@@ -242,7 +242,7 @@ odd_cacheline(void)
 	struct smem_item found[16];
 
 	as_a_boot_loader_lays_it_out();
-	CHECK(hakios_smem_items(&area, dsp_at, 0, found, 16) == 2 && hakios_smem_items(&area, dsp_at, 48, found, 16) == 2,
+	CHECK(darwin_smem_items(&area, dsp_at, 0, found, 16) == 2 && darwin_smem_items(&area, dsp_at, 48, found, 16) == 2,
 	    "the two from the bottom");
 }
 
@@ -251,21 +251,21 @@ static void
 not_an_area(void)
 {
 	uint32_t cacheline, size;
-	struct hakios_smem none = { NULL, SIZE }, small = { bytes, 0x800 };
+	struct darwin_smem none = { NULL, SIZE }, small = { bytes, 0x800 };
 	uint8_t byte = 7;
 
 	as_a_boot_loader_lays_it_out();
 	bytes[TABLE] = 'X';
-	CHECK(hakios_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "a table without its magic");
+	CHECK(darwin_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "a table without its magic");
 	as_a_boot_loader_lays_it_out();
 	bytes[TABLE + 4] = 2;
-	CHECK(hakios_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "a table of another version");
+	CHECK(darwin_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "a table of another version");
 	as_a_boot_loader_lays_it_out();
 	bytes[0x1000] = 'X';
-	CHECK(hakios_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "a partition without its magic");
-	CHECK(!hakios_smem_peek(&none, 0, &byte, 1) && byte == 7 && hakios_smem_partition(&none, US, DSP, &cacheline, &size) == 0,
+	CHECK(darwin_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "a partition without its magic");
+	CHECK(!darwin_smem_peek(&none, 0, &byte, 1) && byte == 7 && darwin_smem_partition(&none, US, DSP, &cacheline, &size) == 0,
 	    "nothing mapped");
-	CHECK(hakios_smem_partition(&small, US, DSP, &cacheline, &size) == 0, "an area smaller than its own table");
+	CHECK(darwin_smem_partition(&small, US, DSP, &cacheline, &size) == 0, "an area smaller than its own table");
 }
 
 /* headers that say wrong things of themselves are not followed outside the area */
@@ -283,28 +283,28 @@ lies_about_itself(void)
 	memcpy(&entry, bytes + TABLE + sizeof(struct smem_table), sizeof(entry));
 	entry.offset = SIZE - 0x800;                    /* a partition inside the table of partitions */
 	memcpy(bytes + TABLE + sizeof(struct smem_table), &entry, sizeof(entry));
-	CHECK(hakios_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "a partition that would overlap the table");
+	CHECK(darwin_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "a partition that would overlap the table");
 	as_a_boot_loader_lays_it_out();
 	memcpy(&header, bytes + dsp_at, sizeof(header));
 	header.size = 0x900000;                         /* not what the table says */
 	memcpy(bytes + dsp_at, &header, sizeof(header));
-	CHECK(hakios_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "a header and a table that disagree");
+	CHECK(darwin_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "a header and a table that disagree");
 	as_a_boot_loader_lays_it_out();
 	memcpy(&header, bytes + dsp_at, sizeof(header));
 	header.free_uncached = 0xffffff00;
 	memcpy(bytes + dsp_at, &header, sizeof(header));
-	CHECK(hakios_smem_items(&area, dsp_at, 64, found, 16) == 0, "free space beyond the partition's end");
+	CHECK(darwin_smem_items(&area, dsp_at, 64, found, 16) == 0, "free space beyond the partition's end");
 	as_a_boot_loader_lays_it_out();
 	memcpy(&first, bytes + dsp_at + sizeof(header), sizeof(first));
 	first.size = 0xfffffff0;                        /* the next entry would be far outside */
 	memcpy(bytes + dsp_at + sizeof(header), &first, sizeof(first));
-	CHECK(hakios_smem_items(&area, dsp_at, 64, found, 16) <= 2, "an item longer than its partition ends the walk from the bottom");
+	CHECK(darwin_smem_items(&area, dsp_at, 64, found, 16) <= 2, "an item longer than its partition ends the walk from the bottom");
 	as_a_boot_loader_lays_it_out();
 	bytes[dsp_at + sizeof(header)] = 0;             /* the first entry's canary */
-	CHECK(hakios_smem_items(&area, dsp_at, 64, found, 16) == 2, "an entry without its canary ends that walk: the two from the top remain");
-	CHECK(!hakios_smem_peek(&area, SIZE - 4, out, 8) && out[0] == 1 && out[7] == 8, "a piece that is half outside is not copied at all");
-	CHECK(!hakios_smem_peek(&area, 0xffffffffffull, out, 8), "nor one far outside");
-	CHECK(!hakios_smem_peek(&area, 0xfffffffffffffffcull, out, 8) && out[0] == 1, "nor one whose end wraps around to the area's start");
+	CHECK(darwin_smem_items(&area, dsp_at, 64, found, 16) == 2, "an entry without its canary ends that walk: the two from the top remain");
+	CHECK(!darwin_smem_peek(&area, SIZE - 4, out, 8) && out[0] == 1 && out[7] == 8, "a piece that is half outside is not copied at all");
+	CHECK(!darwin_smem_peek(&area, 0xffffffffffull, out, 8), "nor one far outside");
+	CHECK(!darwin_smem_peek(&area, 0xfffffffffffffffcull, out, 8) && out[0] == 1, "nor one whose end wraps around to the area's start");
 	CHECK(canary_whole(), "nothing behind the area was written");
 }
 
@@ -319,7 +319,7 @@ items_lie_inside(void)
 
 #define FIRST_ENTRY (bytes + dsp_at + sizeof(header))
 #define INSIDE(what) do { \
-	count = hakios_smem_items(&area, dsp_at, 64, found, 16); \
+	count = darwin_smem_items(&area, dsp_at, 64, found, 16); \
 	for (unsigned i = 0; i < count && i < 16; i++) { \
 		CHECK((uint64_t)found[i].offset + found[i].size <= SIZE && found[i].offset >= dsp_at && \
 		    (uint64_t)found[i].offset + found[i].size <= dsp_at + 0x2000, what ": item %u is given out at %#x, %u bytes", \
@@ -376,7 +376,7 @@ items_lie_inside(void)
 	header.size = SIZE;
 	header.free_cached = SIZE - 64;
 	memcpy(bytes + dsp_at, &header, sizeof(header));
-	CHECK(hakios_smem_items(&area, dsp_at, 64, found, 16) == 0, "a partition that says it reaches past the area has no items");
+	CHECK(darwin_smem_items(&area, dsp_at, 64, found, 16) == 0, "a partition that says it reaches past the area has no items");
 	CHECK(canary_whole(), "nothing behind the area was written");
 }
 
@@ -389,8 +389,8 @@ peek_at_the_end(void)
 	uint8_t byte = 0;
 
 	empty();
-	CHECK(hakios_smem_peek(&area, SIZE, &byte, 0), "nothing, at the end");
-	CHECK(hakios_smem_peek(&area, SIZE - 1, &byte, 1) && !hakios_smem_peek(&area, SIZE, &byte, 1), "the last byte, and none after");
+	CHECK(darwin_smem_peek(&area, SIZE, &byte, 0), "nothing, at the end");
+	CHECK(darwin_smem_peek(&area, SIZE - 1, &byte, 1) && !darwin_smem_peek(&area, SIZE, &byte, 1), "the last byte, and none after");
 }
 
 /* a table of as many partitions as there may be, ours the last; one entry after the count is not looked at; an
@@ -407,14 +407,14 @@ table_limits(void)
 		partition(0x100 + 0x10 * i, 0x10, 30, 31, 64);  /* (others', small) */
 	}
 	partition(TABLE - 0x1000, 0x1000, US, DSP, 64);         /* the 64th, ending where the table begins */
-	CHECK(hakios_smem_partition(&area, US, DSP, &cacheline, &size) == TABLE - 0x1000 && size == 0x1000,
+	CHECK(darwin_smem_partition(&area, US, DSP, &cacheline, &size) == TABLE - 0x1000 && size == 0x1000,
 	    "the 64th found, ending at the table: %#x", size);
 	partition(0x2000, 0x1000, US, RADIO, 64);               /* a 65th: the table says too many */
-	CHECK(hakios_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "65: none");
+	CHECK(darwin_smem_partition(&area, US, DSP, &cacheline, &size) == 0, "65: none");
 	empty();
 	partition(0x2000, 0x1000, US, DSP, 64);
 	memcpy(bytes + TABLE + sizeof(struct smem_table) + sizeof(stray), &stray, sizeof(stray));       /* (after the count) */
-	CHECK(hakios_smem_partition(&area, US, RADIO, &cacheline, &size) == 0, "an entry after the count is not looked at");
+	CHECK(darwin_smem_partition(&area, US, RADIO, &cacheline, &size) == 0, "an entry after the count is not looked at");
 	empty();
 	memcpy(bytes + TABLE + sizeof(struct smem_table), &zero, sizeof(zero));
 	{
@@ -426,7 +426,7 @@ table_limits(void)
 		partitions = 1;
 	}
 	partition(0x3000, 0x1000, US, DSP, 64);
-	CHECK(hakios_smem_partition(&area, US, DSP, &cacheline, &size) == 0x3000, "an entry at offset 0 skipped");
+	CHECK(darwin_smem_partition(&area, US, DSP, &cacheline, &size) == 0x3000, "an entry at offset 0 skipped");
 }
 
 /* a partition whose items fill it to the byte, from the bottom and from the top, with entries 16 bytes apart (a
@@ -443,20 +443,20 @@ items_to_the_byte(void)
 	from_the_bottom(0x1000, 10, "bottom", 7, 1);
 	from_the_top(0x1000, 20, "top!", 4, 16);
 	memcpy(&header, bytes + 0x1000, sizeof(header));
-	n = hakios_smem_items(&area, 0x1000, 16, found, 8);
+	n = darwin_smem_items(&area, 0x1000, 16, found, 8);
 	CHECK(n == 2 && item_of(found, n, 10) && item_of(found, n, 20), "two items: %u", n);
 	CHECK(item_of(found, n, 20) && item_of(found, n, 20)->size == 4 && item_of(found, n, 20)->offset == 0x1000 + 0x400 - 16 - 16,
 	    "the top one where its entry, a line below the top, says");
 	/* the bottom's items filling it exactly */
 	header.free_uncached = header.free_cached;
 	memcpy(bytes + 0x1000, &header, sizeof(header));
-	n = hakios_smem_items(&area, 0x1000, 0, found, 8);
+	n = darwin_smem_items(&area, 0x1000, 0, found, 8);
 	CHECK(n == 1 && found[0].item == 10, "the bottom's, its room to the byte, and with no cache line the top's not looked for: %u", n);
 	/* free_uncached at the partition's very end */
 	header.free_uncached = header.size;
 	header.free_cached = header.size;
 	memcpy(bytes + 0x1000, &header, sizeof(header));
-	n = hakios_smem_items(&area, 0x1000, 16, found, 8);
+	n = darwin_smem_items(&area, 0x1000, 16, found, 8);
 	CHECK(n >= 1 && found[0].item == 10, "a partition used to its end is still read: %u", n);
 }
 

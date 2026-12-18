@@ -4,7 +4,7 @@
 
 # Arcturus Engine
 
-High-throughput userspace GPU execution engine, PM4 command stream compiler, and adaptive tile-memory scheduler targeting Qualcomm Adreno A6xx/A7xx GPUs on **hakios**.
+High-throughput userspace GPU execution engine, PM4 command stream compiler, and adaptive tile-memory scheduler targeting Qualcomm Adreno A6xx/A7xx GPUs on **darwin**.
 
 Arcturus Engine translates high-level graphics and compute workloads directly into native Adreno PM4 Indirect Buffer streams, driving hardware submission via the kernel DRM/MSM transport (`iokit_transport.cpp` / `gpu.cpp`) without an intermediate Vulkan or OpenGL driver layer.
 
@@ -46,7 +46,7 @@ Arcturus Engine translates high-level graphics and compute workloads directly in
 - **Zeroed-Free Hot Table Slabs (`piece(..., zero=false)`)**: Allocates 256-byte aligned descriptor/timestamp slices inside 256 KB write-combined slabs and skips redundant whole-table `memset` over uncached WC memory on hot draw paths and `passStart`.
 
 ### 2. In-Process Shader Compiler & Persistent Stage Cache (`compiler.cpp`, `link.cpp`, `ArcturusEngineCA.m`)
-- Compiles Apple IR (`.metallib` / bitcode) through hakios's AIR-to-NIR frontend and Mesa's `ir3` backend (`tools/mesa/`), linking VS/FS varyings and register allocations natively (`render::link`).
+- Compiles Apple IR (`.metallib` / bitcode) through darwin's AIR-to-NIR frontend and Mesa's `ir3` backend (`tools/mesa/`), linking VS/FS varyings and register allocations natively (`render::link`).
 - **Control-Byte Folding & Async Specialization**: Analyses constant-buffer control flow (`arcturus_engine_function_control_bytes`) to fold large uber-shaders (57k+ instruction words) down to compact specialized variants (~64–128 words) on dedicated `QOS_CLASS_USER_INITIATED` specialization queues with lock-free/mutex `_specFast[32]` lookup and `QOS_CLASS_USER_INTERACTIVE` window-server promotion.
 - **Persistent `.stage`, `.kernel` & `-fold-.stage` Seed Cache**: Caches both graphics stages and compute kernels (`compileAir`) in memory and on disk by compiler generation and AIR/constant hash, paired with a native iOS 27 `Arcturus Shader Cache` dialog (`Start`/`Hide`) so UI transitions (Lock Screen, Home paging, Control Center glass blur, folders, app launches) start warm without runtime compilation hitches.
 
@@ -92,7 +92,7 @@ With a host Mesa build (`tools/mk-mesa-host.sh`):
 make test MESA=1 -j4
 ```
 
-### Target Device Build (iOS / arm64e for hakios)
+### Target Device Build (iOS / arm64e for darwin)
 From the parent kernel workspace (`hakios-gpu`):
 ```sh
 bash ./darwin/userland/arcturus.sh

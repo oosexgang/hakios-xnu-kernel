@@ -26,8 +26,8 @@ static int failures;
 
 static unsigned locks, unlocks;
 
-void hakios_rpmh_lock(void) { locks++; }
-void hakios_rpmh_unlock(void) { unlocks++; }
+void darwin_rpmh_lock(void) { locks++; }
+void darwin_rpmh_unlock(void) { unlocks++; }
 
 static void
 sequencer(void)
@@ -54,7 +54,7 @@ three_writes(void)
 	static const uint32_t address[3] = { 0x41100, 0x41104, 0x41108 }, data[3] = { 1800, 1, 7 };
 
 	sequencer();
-	CHECK(hakios_rpmh_send(TCS, address, data, 3) == NULL, "done");
+	CHECK(darwin_rpmh_send(TCS, address, data, 3) == NULL, "done");
 	CHECK(rsc.triggers == 1 && rsc.sends == 3, "one request of three: %u, %u", rsc.triggers, rsc.sends);
 	CHECK(rsc.wait_at_trigger == 0x7, "the answers of all three waited for, and of no other: %#x", rsc.wait_at_trigger);
 	for (unsigned i = 0; i < 3; i++) {
@@ -71,7 +71,7 @@ one_after_another(void)
 	static const uint32_t first[2] = { 0x50000, 0x50004 }, values[2] = { 5, 6 }, second = 0x30000, level = 3;
 
 	sequencer();
-	CHECK(hakios_rpmh_send(TCS, first, values, 2) == NULL && hakios_rpmh_send(TCS, &second, &level, 1) == NULL, "both done");
+	CHECK(darwin_rpmh_send(TCS, first, values, 2) == NULL && darwin_rpmh_send(TCS, &second, &level, 1) == NULL, "both done");
 	CHECK(rsc.triggers == 2 && rsc.sends == 3 && rsc.sent[2].address == 0x30000 && rsc.sent[2].data == 3,
 	    "two and then one: %u commands in %u requests", rsc.sends, rsc.triggers);
 	as_found();
@@ -84,13 +84,13 @@ not_a_request(void)
 	uint32_t address[17] = { 0 }, data[17] = { 0 };
 
 	sequencer();
-	CHECK(SAME(hakios_rpmh_send(TCS, address, data, 0), RPMH_SAYS_NOT_ONE), "nothing");
-	CHECK(SAME(hakios_rpmh_send(TCS, address, data, 17), RPMH_SAYS_NOT_ONE), "more than a slot set holds");
+	CHECK(SAME(darwin_rpmh_send(TCS, address, data, 0), RPMH_SAYS_NOT_ONE), "nothing");
+	CHECK(SAME(darwin_rpmh_send(TCS, address, data, 17), RPMH_SAYS_NOT_ONE), "more than a slot set holds");
 	CHECK(rsc.writes == 0 && rsc.triggers == 0, "nothing written (%u)", rsc.writes);
 	for (unsigned i = 0; i < 16; i++) {
 		address[i] = 0x40000 + 4 * i;
 	}
-	CHECK(hakios_rpmh_send(TCS, address, data, 16) == NULL && rsc.triggers == 1 && rsc.wait == 0 && rsc.enabled == 0, "sixteen is one");
+	CHECK(darwin_rpmh_send(TCS, address, data, 16) == NULL && rsc.triggers == 1 && rsc.wait == 0 && rsc.enabled == 0, "sixteen is one");
 }
 
 /* RPMh never says done: said after a fifth of a second, and the slot set cleaned up */
@@ -104,7 +104,7 @@ no_answer(void)
 	sequencer();
 	fake_delay_divisor = 1;
 	rsc.deaf = true;
-	problem = hakios_rpmh_send(TCS, &address, &data, 1);
+	problem = darwin_rpmh_send(TCS, &address, &data, 1);
 	absolutetime_to_nanoseconds(mach_absolute_time() - start, &taken);
 	CHECK(SAME(problem, RPMH_SAYS_NO_ANSWER), "said: %s", problem ? problem : "done");
 	CHECK(taken >= 150000000ull && taken < 5000000000ull, "after about a fifth of a second: %llu ms", (unsigned long long)(taken / 1000000));
@@ -120,7 +120,7 @@ in_use(void)
 
 	sequencer();
 	rsc.busy = true;
-	CHECK(SAME(hakios_rpmh_send(TCS, &address, &data, 1), RPMH_SAYS_BUSY), "said");
+	CHECK(SAME(darwin_rpmh_send(TCS, &address, &data, 1), RPMH_SAYS_BUSY), "said");
 	CHECK(rsc.writes == 0 && rsc.triggers == 0, "nothing written (%u)", rsc.writes);
 }
 
@@ -132,7 +132,7 @@ trigger_left_set(void)
 
 	sequencer();
 	rsc.control = 1u << 24 | 1u << 16;
-	CHECK(hakios_rpmh_send(TCS, &address, &data, 1) == NULL && rsc.triggers == 1 && rsc.sends == 1, "one request, of ours: %u, %u",
+	CHECK(darwin_rpmh_send(TCS, &address, &data, 1) == NULL && rsc.triggers == 1 && rsc.sends == 1, "one request, of ours: %u, %u",
 	    rsc.triggers, rsc.sends);
 	as_found();
 }
@@ -146,13 +146,13 @@ shared(void)
 
 	sequencer();
 	fake_delay_divisor = 1000;
-	CHECK(hakios_rpmh_send_shared(RSC, TCS_OFFSET, &address, &data, 1, false) == NULL && locks == 1 && unlocks == 1, "locked: %u %u",
+	CHECK(darwin_rpmh_send_shared(RSC, TCS_OFFSET, &address, &data, 1, false) == NULL && locks == 1 && unlocks == 1, "locked: %u %u",
 	    locks, unlocks);
 	rsc.deaf = true;
-	problem = hakios_rpmh_send_shared(RSC, TCS_OFFSET, &address, &data, 1, false);
+	problem = darwin_rpmh_send_shared(RSC, TCS_OFFSET, &address, &data, 1, false);
 	CHECK(SAME(problem, RPMH_SAYS_NO_ANSWER) && locks == 2 && unlocks == 2, "no answer: let go all the same");
 	rsc.deaf = false;
-	CHECK(hakios_rpmh_send_shared(RSC, TCS_OFFSET, &address, &data, 1, true) == NULL && locks == 2 && unlocks == 2 && rsc.triggers == 3,
+	CHECK(darwin_rpmh_send_shared(RSC, TCS_OFFSET, &address, &data, 1, true) == NULL && locks == 2 && unlocks == 2 && rsc.triggers == 3,
 	    "leaving: sent, the lock not taken");
 	as_found();
 }

@@ -1,5 +1,5 @@
 /*
- * Host tests of the cameras' picture processor (components/camera/src/camera_isp.c), as libhakios-media builds it: the
+ * Host tests of the cameras' picture processor (components/camera/src/camera_isp.c), as libdarwin-media builds it: the
  * frames it takes and the photograph's rendering, which the capture device runs in pieces on dispatch's worker
  * threads. Its allocations are counted (malloc, calloc and free are this file's for it), and one of them can be
  * refused.
@@ -83,7 +83,7 @@ static int failures, checks;
 
 /* a frame as the kernel's header describes one, its RAW10 lines a grey ramp, in a buffer of exactly its size */
 struct frame {
-	struct hakios_camera_frame f;
+	struct darwin_camera_frame f;
 	uint8_t *raw;
 };
 
@@ -165,7 +165,7 @@ still(const struct frame *fr, struct picture *p, uint32_t first, uint32_t end)
 static void
 scenario_frames_taken(void)
 {
-	struct hakios_camera_frame f = { .format = 1, .width = 4000, .height = 3000, .stride = 5008 };
+	struct darwin_camera_frame f = { .format = 1, .width = 4000, .height = 3000, .stride = 5008 };
 
 	CHECK(isp_frame_readable(&f), "the kernel's 4000x3000 frame, 16-byte lines");
 	f.format = 0;

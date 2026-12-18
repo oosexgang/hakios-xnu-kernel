@@ -188,7 +188,7 @@ virtio_poll(void)
 
 		q->seen++;
 		if (length > sizeof(struct virtio_net_header) && length <= BUFFER_SIZE) {
-			hakios_net_input(q->buffers + (size_t)id * BUFFER_SIZE + sizeof(struct virtio_net_header),
+			darwin_net_input(q->buffers + (size_t)id * BUFFER_SIZE + sizeof(struct virtio_net_header),
 			    length - sizeof(struct virtio_net_header));
 		}
 		/* give the buffer back */
@@ -254,7 +254,7 @@ virtio_net_start(uint8_t address[ETHER_ADDR_LEN])
 	return true;
 }
 
-static struct hakios_net_link virtio_link = {
+static struct darwin_net_link virtio_link = {
 	.name = "QEMU's virtio network device",
 	.address = { 0x02, 'r', 'e', 'd', 'w', 'd' },   /* if the device has none: one "locally administered" */
 	.up = true,
@@ -263,24 +263,24 @@ static struct hakios_net_link virtio_link = {
 };
 
 void
-hakios_virtio_net_init(void)
+darwin_virtio_net_init(void)
 {
 	uint32_t enabled = 0;
 
 	if (!PE_parse_boot_argn("virtio_net", &enabled, sizeof(enabled)) || !enabled) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_VIRTIO)) {
+	if (!darwin_board_has(DARWIN_HAS_VIRTIO)) {
 		printf("net: disabled: this board's board.dts lists no \"virtio\" (an emulator's MMIO transport)\n");
 		return;
 	}
-	if (!virtio_net_start(virtio_link.address) || !hakios_net_attach(&virtio_link)) {
+	if (!virtio_net_start(virtio_link.address) || !darwin_net_attach(&virtio_link)) {
 		printf("net: no network interface\n");
 	}
 }
 
 void
-hakios_virtio_net_quiesce(void)
+darwin_virtio_net_quiesce(void)
 {
 	if (net_driven) {
 		reg_write(VIRTIO_STATUS, 0);    /* reset: no more frames written into this kernel's buffers */

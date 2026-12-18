@@ -23,11 +23,11 @@ log=logs/$(printf '%03d' "$n")-run.log
 case $BENCH_DEFCONFIG in
 phone_never) printf 'Darwin Kernel Version 1\nbacklight: board zeta\n' > "$log.live"
 	echo "bench: no answer: the kernel hung"; exit 2 ;;
-phone_hung) printf 'Darwin Kernel Version 1\ntorch: THE LIGHT IS DARWIN'"'"'S (/dev/hakios-torch)\n' > "$log"
+phone_hung) printf 'Darwin Kernel Version 1\ntorch: THE LIGHT IS DARWIN'"'"'S (/dev/darwin-torch)\n' > "$log"
 	ln -sf "$(basename "$log")" logs/last.log
 	echo "result: hung 1 0  [$log]"; echo "bench: the kernel did not come back from its core; restarting the phone"; exit 2 ;;
 phone_bad) printf 'Darwin Kernel Version 1\nadreno: THE GPU IS NOT STARTED: step 7 failed\nkernel returned: log at 0x1, 2 bytes\n' > "$log" ;;
-*) printf 'Darwin Kernel Version 1\ntorch: THE LIGHT IS DARWIN'"'"'S (/dev/hakios-torch)\nkernel returned: log at 0x1, 2 bytes\n' > "$log" ;;
+*) printf 'Darwin Kernel Version 1\ntorch: THE LIGHT IS DARWIN'"'"'S (/dev/darwin-torch)\nkernel returned: log at 0x1, 2 bytes\n' > "$log" ;;
 esac
 ln -sf "$(basename "$log")" logs/last.log
 echo "result: done  [$log]"

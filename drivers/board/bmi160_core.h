@@ -21,8 +21,8 @@
  * by a command written to CMD, which the chip takes some time to carry out -- and drops if it comes while the last
  * one is still being carried out -- and says done in PMU_STATUS. CMD itself does not read back what was written.
  */
-#ifndef _HAKIOS_BMI160_CORE_H
-#define _HAKIOS_BMI160_CORE_H
+#ifndef _DARWIN_BMI160_CORE_H
+#define _DARWIN_BMI160_CORE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -196,4 +196,4 @@ bmi160_decode(const uint8_t out[BMI160_OUTPUT_BYTES])
 	return s;
 }
 
-#endif /* _HAKIOS_BMI160_CORE_H */
+#endif /* _DARWIN_BMI160_CORE_H */

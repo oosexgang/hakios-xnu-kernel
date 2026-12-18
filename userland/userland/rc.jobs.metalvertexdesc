@@ -1,4 +1,4 @@
-# Commands run by the launchd job com.hakios.demo (RC_JOBS=rc.jobs.metalvertexdesc).
+# Commands run by the launchd job com.darwin.demo (RC_JOBS=rc.jobs.metalvertexdesc).
 #
 # WHAT THIS BOOT IS FOR. On 21 October the phone's own window server reached our Metal driver
 # and asked it for render pipelines. One specification was refused 80 times -- by us, in our
@@ -36,7 +36,7 @@
 #
 #   the image          CRYPTEXES=flash SYSTEM=1 GL=1 REST=1 QUIET=1 \
 #                        RC_JOBS=rc.jobs.metalvertexdesc ./build.sh
-#                      GL=1 for /hakios/lib/libhakios-air.dylib (the compiler library, which
+#                      GL=1 for /darwin/lib/libdarwin-air.dylib (the compiler library, which
 #                      must be rebuilt from this tree: air_metal.h grew two arrays in the middle
 #                      of rwa_render_shape and the driver's own copy grew with them -- a driver
 #                      built against one shape and a library built against the other read a
@@ -53,12 +53,12 @@
 #
 #   grep -a -c "carries no vertex attribute layout"
 #     must be 0        That string is gone from the library. Anything but 0 means the image
-#                      carries an older libhakios-air.dylib than this driver, and NOTHING else in
+#                      carries an older libdarwin-air.dylib than this driver, and NOTHING else in
 #                      this log is about the new code.
 #
 #   grep -a "vertex descriptor configures"
 #     expected         one line per pipeline whose descriptor configures anything:
-#                      "hakiosmetal: this pipeline's vertex descriptor configures 3 attributes,
+#                      "darwinmetal: this pipeline's vertex descriptor configures 3 attributes,
 #                      the highest from buffer index 0". QuartzCore's stage-in modules declare
 #                      attributes 0, 1 and 3 (position float4, texcoord0 float2, color half4),
 #                      so 2 or 3 attributes a pipeline is the shape to expect.
@@ -136,7 +136,7 @@
 #    element, which is the path 255 pixel-compared draws went through. If it has changed, the
 #    layout work broke the road it was supposed to leave alone, and nothing below is worth
 #    reading.
-/hakios/bin/metal_drv_test --draw /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib
+/darwin/bin/metal_drv_test --draw /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib
 #
 # 2. THE NEW REFUSAL, BY NAME, from a program of ours rather than from the window server:
 #    metal_drv_test builds a pipeline with a supplied vertex function and NO vertexDescriptor
@@ -149,9 +149,9 @@
 #    layout" to "this descriptor has not got one", and the attribute's NAME and Apple's own type
 #    string come out of the module's metadata on the device.
 #
-#    if it still says "carries no vertex attribute layout": the image's libhakios-air.dylib is
+#    if it still says "carries no vertex attribute layout": the image's libdarwin-air.dylib is
 #    older than this driver and the two must be rebuilt together.
-/hakios/bin/metal_drv_test --draw --vertex downsample_blur_vert_lph --fragment upsample_frag_lph /System/Library/Frameworks/QuartzCore.framework/default.metallib
+/darwin/bin/metal_drv_test --draw --vertex downsample_blur_vert_lph --fragment upsample_frag_lph /System/Library/Frameworks/QuartzCore.framework/default.metallib
 #
 # 3. And the same for a module whose attributes are GATED by function constants
 #    (fixed_vert_lph_spc: five attributes, three of them behind vtx_attr_has_texcoords and
@@ -160,16 +160,16 @@
 #    gated one, because a pipeline whose constants make the predicate false may legally configure
 #    nothing at that index. A refusal naming texcoord0, texcoord1 or point_size would mean the
 #    runtime is demanding a binding the API does not owe it.
-/hakios/bin/metal_drv_test --draw --vertex fixed_vert_lph_spc --fragment upsample_frag_lph /System/Library/Frameworks/QuartzCore.framework/default.metallib
+/darwin/bin/metal_drv_test --draw --vertex fixed_vert_lph_spc --fragment upsample_frag_lph /System/Library/Frameworks/QuartzCore.framework/default.metallib
 #
 # 4. The switch, so that Darwin's own daemons take the Metal road and the window server reaches
 #    this driver (10.14, rc.jobs.metalprops): metal_props puts MetalPluginName and
 #    MetalPluginClassName on the IOAcceleratorES service, and from that moment every process
-#    that asks Metal composes HakiosMetal.bundle. Nothing persists -- the properties live in the
+#    that asks Metal composes DarwinMetal.bundle. Nothing persists -- the properties live in the
 #    registry, and a boot without metal=1 is a clean machine.
-/hakios/bin/metal_props on
+/darwin/bin/metal_props on
 #
 # 5. and the class sweep from a process that asks Metal the way the daemons do, which is here
 #    for one reason: it proves the chain is alive in THIS boot before the window server's own
 #    lines are read as evidence about it (10.17, 10.37).
-/hakios/bin/metal_drv_test --sweep
+/darwin/bin/metal_drv_test --sweep

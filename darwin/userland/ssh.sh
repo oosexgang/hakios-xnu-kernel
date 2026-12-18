@@ -1,11 +1,11 @@
 #!/bin/bash
 # A way in over Wi-Fi to a running iOS 26/27: an SSH server and a shell, arm64e, into $OBJ (darwin/userland/env.sh),
-# for root26-darwin.sh to put into the small image as /hakios/bin/dropbear, /hakios/bin/scp and /hakios/bin/sh.
+# for root26-darwin.sh to put into the small image as /darwin/bin/dropbear, /darwin/bin/scp and /darwin/bin/sh.
 # rc.jobs.ssh starts the server once the phone has an address. With it a question to the running system is a
 # command over the network instead of a new image and a boot.
 #
 #   dropbear   the server, with its scp (for `scp -O` from this machine), keys only: no passwords. Patched
-#              (ssh/dropbear-ios.patch): iOS has no /bin/sh and no /etc/shells, so the shell is HAKIOS_SHELL
+#              (ssh/dropbear-ios.patch): iOS has no /bin/sh and no /etc/shells, so the shell is DARWIN_SHELL
 #              whatever /etc/passwd says, and root is iOS's own should the user lookup find nothing.
 #   mksh       the shell (iOS has none): a POSIX shell with line editing and history.
 #
@@ -50,14 +50,14 @@ tar -xjf "$W/$DROPBEAR.tar.bz2" -C "$W/dropbear" --strip-components=1
 patch -s -d "$W/dropbear" -p1 < "$RN/userland/ssh/dropbear-ios.patch"
 cat > "$W/dropbear/localoptions.h" <<'EOF'
 /* (darwin/userland/ssh.sh) keys only; the small image's shell, paths and host key */
-#define HAKIOS_SHELL "/hakios/bin/sh"
+#define DARWIN_SHELL "/darwin/bin/sh"
 #define DROPBEAR_SVR_PASSWORD_AUTH 0
 #define DROPBEAR_X11FWD 0
 #define DROPBEAR_SFTPSERVER 0
-#define DEFAULT_PATH "/hakios/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+#define DEFAULT_PATH "/darwin/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 /* (root's is a PATH of its own; scp -O from this machine runs the phone's scp by name, so it must find it) */
-#define DEFAULT_ROOT_PATH "/hakios/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-#define ED25519_PRIV_FILENAME "/hakios/etc/ssh/dropbear_ed25519_host_key"
+#define DEFAULT_ROOT_PATH "/darwin/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+#define ED25519_PRIV_FILENAME "/darwin/etc/ssh/dropbear_ed25519_host_key"
 /* (Darwin has no setresgid: one user, root, which the server runs as) */
 #define DROPBEAR_SVR_DROP_PRIVS 0
 #define DROPBEAR_SVR_MULTIUSER 0
@@ -79,7 +79,7 @@ for p in dropbear scp; do
 	pac_strip "$W/dropbear/phone/$p" "$OBJ/$p"
 done
 
-# ---- mksh: /hakios/bin/sh -----------------------------------------------------------------------------
+# ---- mksh: /darwin/bin/sh -----------------------------------------------------------------------------
 rm -rf "$W/mksh"
 mkdir -p "$W/mksh"
 tar -xzf "$W/$MKSH.tgz" -C "$W/mksh" --strip-components=1

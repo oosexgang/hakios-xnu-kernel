@@ -1,4 +1,4 @@
-# Commands run by the launchd job com.hakios.demo (RC_JOBS=rc.jobs.metal1).
+# Commands run by the launchd job com.darwin.demo (RC_JOBS=rc.jobs.metal1).
 #
 # Batch 1 of 3. Each kernel is told, PER SLOT, which kind and element type of texture to
 # bind -- read out of its own air.texture entries on the machine. One format for every slot
@@ -7,14 +7,14 @@
 #
 # Batches because the loader keeps the first 256 KB and the last 1 MB of a boot's log and
 # drops the middle; a count read off a cut log is a lower bound pretending to be a number.
-/hakios/bin/metal_drv_test --texslots 0=2d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_Clear
-/hakios/bin/metal_drv_test /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_InitMinMax
-/hakios/bin/metal_drv_test --texslots 0=2d:rgba32float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_MinMax
-/hakios/bin/metal_drv_test /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_CalcCubeInputScaling
-/hakios/bin/metal_drv_test --texslots 0=2d:rgba32float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_PopulateCube
-/hakios/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_DilateCubeLuma
-/hakios/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_DilateCubeChroma1
-/hakios/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_DilateCubeChroma2
-/hakios/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_ErodeCubeLuma
-/hakios/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_ErodeCubeChroma1
-/hakios/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_ErodeCubeChroma2
+/darwin/bin/metal_drv_test --texslots 0=2d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_Clear
+/darwin/bin/metal_drv_test /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_InitMinMax
+/darwin/bin/metal_drv_test --texslots 0=2d:rgba32float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_MinMax
+/darwin/bin/metal_drv_test /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_CalcCubeInputScaling
+/darwin/bin/metal_drv_test --texslots 0=2d:rgba32float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_PopulateCube
+/darwin/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_DilateCubeLuma
+/darwin/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_DilateCubeChroma1
+/darwin/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_DilateCubeChroma2
+/darwin/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_ErodeCubeLuma
+/darwin/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_ErodeCubeChroma1
+/darwin/bin/metal_drv_test --texslots 0=3d:rgba16float,1=3d:rgba16float /System/Library/CoreImage/PortraitFilters.cifilter/default.metallib MetalFaceMask_ErodeCubeChroma2

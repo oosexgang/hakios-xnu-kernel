@@ -19,4 +19,4 @@ bsd/dev/board/bt_host.c
 bsd/kern/kern_minimac.c
 
 # Skywalk's kernel pipe and the mbuf KPI's private headers (the Bluetooth bridge bluetoothd opens)
-bsd/dev/hakios_bt_host.c
+bsd/dev/darwin_bt_host.c

@@ -1,7 +1,7 @@
 /*
  * The registers of the way to the SoC's other processors: the always-on processor's mailbox and the
  * block the processors ring each other through. Where the two are comes from the SoC file's ipc { }
- * (hakios_board()->ipc.aoss and ipcc). The layouts, once, for the drivers that talk to another
+ * (darwin_board()->ipc.aoss and ipcc). The layouts, once, for the drivers that talk to another
  * processor; what is said through them is each driver's.
  *
  * The mailbox (Linux: drivers/soc/qcom/qcom_aoss.c, "QMP"): a few words of message memory with
@@ -13,8 +13,8 @@
  * The doorbells (Linux: drivers/mailbox/qcom-ipcc.c): a doorbell is a processor ("client") and one of
  * its signals. Which client a driver's processor is, the driver says (the device tree's mboxes).
  */
-#ifndef HAKIOS_IPC_H
-#define HAKIOS_IPC_H
+#ifndef DARWIN_IPC_H
+#define DARWIN_IPC_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -63,4 +63,4 @@ qmp_box_usable(uint32_t box, uint32_t size, uint64_t block)
 #define IPCC_GLINK              0u              /* signals: the mailbox, or GLINK */
 #define IPCC_SMP2P              2u              /* ... and SMP2P */
 
-#endif /* HAKIOS_IPC_H */
+#endif /* DARWIN_IPC_H */

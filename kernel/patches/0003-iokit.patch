@@ -7,17 +7,17 @@ diff --git a/iokit/Kernel/IOPMrootDomain.cpp b/iokit/Kernel/IOPMrootDomain.cpp
  static uint32_t         gNoIdleFlag = 0;
 -static uint32_t         gSleepDisabledFlag = 0;
 +/*
-+ * hakios: the system sleeps with boot-arg syssleep=1. Its sleep: the other processors switch
++ * darwin: the system sleeps with boot-arg syssleep=1. Its sleep: the other processors switch
 + * themselves off (PSCI CPU_OFF), and the boot processor waits for the power button, a wake asked
 + * for or the host (osfmk/arm64/psci_smp.c psci_smp_sleep_boot_cpu()), and then goes on as Apple's
 + * do on waking. Without syssleep=1 powerd's requests for system sleep, which come within seconds
 + * of the screen locking, are refused: the system stays awake with its display off, and the side
 + * button or a tap wakes the screen. Nor does it sleep while the scheduler does not know of every
-+ * processor (hakios_cpus_ready).
++ * processor (darwin_cpus_ready).
 + */
 +static uint32_t         gSleepDisabledFlag = 1;
 +/* iokit/Kernel/GenericARMPE.cpp: the scheduler has been told every processor is up, which sleep needs (IOCPUSleepKernel()) */
-+extern "C" bool         hakios_cpus_ready;
++extern "C" bool         darwin_cpus_ready;
  static uint32_t         gSwdPanic = 1;
  static uint32_t         gSwdSleepTimeout = 0;
  static uint32_t         gSwdWakeTimeout = 0;
@@ -40,7 +40,7 @@ diff --git a/iokit/Kernel/IOPMrootDomain.cpp b/iokit/Kernel/IOPMrootDomain.cpp
  
  	do {
 -		if (gSleepDisabledFlag) {
-+		if (gSleepDisabledFlag || !hakios_cpus_ready) {
++		if (gSleepDisabledFlag || !darwin_cpus_ready) {
  			err = kPMConfigPreventSystemSleep;
  			break;
  		}
@@ -81,7 +81,7 @@ diff --git a/iokit/Kernel/IOService.cpp b/iokit/Kernel/IOService.cpp
  	iomediaClass = OSMetaClass::getMetaClassWithName(gIOMediaKey);
 -	assert(iomediaClass);
 +	/*
-+	 * hakios: IOMedia lives in the IOStorageFamily kext, which is not built into the
++	 * darwin: IOMedia lives in the IOStorageFamily kext, which is not built into the
 +	 * non-Apple bring-up kernel, so its metaclass is never registered.  With no IOMedia
 +	 * class there are no (hidden) IOMedia instances to publish -- make this a safe no-op
 +	 * instead of asserting during root-media setup for the md0 RAM disk.

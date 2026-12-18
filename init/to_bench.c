@@ -1,5 +1,5 @@
 /*
- * to_bench: the files of a directory, for the bench, through /dev/hakios-out (bsd/dev/board/audio.c, boot-arg
+ * to_bench: the files of a directory, for the bench, through /dev/darwin-out (bsd/dev/board/audio.c, boot-arg
  * out_mb=N). The loader hands what was written to the host after the run ("bench out"), where
  * darwin/tools/bench-out.py makes files of it again: the way off a phone with no network.
  *
@@ -10,7 +10,7 @@
  */
 #include "mini.h"
 
-#define OUT     "/dev/hakios-out"
+#define OUT     "/dev/darwin-out"
 
 static char buf[1 << 16];
 static char names[1 << 16];

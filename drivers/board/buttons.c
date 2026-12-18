@@ -1,6 +1,6 @@
 /*
  * A phone's buttons -- power, volume up, volume down -- as a source of button records for
- * /dev/hakios-touch (sys/board/input.h). Only with boot-arg buttons=1, on a board that lists
+ * /dev/darwin-touch (sys/board/input.h). Only with boot-arg buttons=1, on a board that lists
  * "buttons-pmic": where the arbiter is comes from the SoC file (spmi { }), which peripherals the keys
  * are on from the board file (buttons { }).
  *
@@ -30,7 +30,7 @@
  * No interrupt is used; what one would take is said at the end of this file.
  *
  * The mapping: the phone has what the iPhone X has, whose user space runs here -- a side button
- * and two volume keys, no home button. Power is the side button (HAKIOS_BUTTON_LOCK).
+ * and two volume keys, no home button. Power is the side button (DARWIN_BUTTON_LOCK).
  *
  * The bring-up is made in steps, each said in the log before it is made. Boot-arg
  * buttons_steps=N stops after the first N:
@@ -68,7 +68,7 @@
  * during a run is to show a press when it happens.
  */
 
-HAKIOS_DEFINE_SAY(true)
+DARWIN_DEFINE_SAY(true)
 #define printf say
 
 #include "mmio.h"
@@ -78,24 +78,24 @@ HAKIOS_DEFINE_SAY(true)
 /* Where its blocks are, its registers and one transfer: board/spmi.h, shared with the other drivers of PMICs. */
 #include "spmi.h"
 
-static struct hakios_spmi arb;
+static struct darwin_spmi arb;
 
 /*
  * One transfer at a time through the arbiter for this system, whoever asks (the flashlight's
  * driver, bsd/dev/board/torch.c, as well): with two at once the arbiter drops one ("the transfer
  * was dropped"), as Linux never lets happen (one lock for the bus).
  */
-static LCK_GRP_DECLARE(spmi_lck_grp, "hakios-spmi");
+static LCK_GRP_DECLARE(spmi_lck_grp, "darwin-spmi");
 static LCK_SPIN_DECLARE(spmi_lock, &spmi_lck_grp);
 
 void
-hakios_spmi_lock(void)
+darwin_spmi_lock(void)
 {
 	lck_spin_lock(&spmi_lock);
 }
 
 void
-hakios_spmi_unlock(void)
+darwin_spmi_unlock(void)
 {
 	lck_spin_unlock(&spmi_lock);
 }
@@ -127,9 +127,9 @@ spmi_read(const struct peripheral *p, uint8_t reg, uint8_t *bytes, uint32_t coun
 	uint64_t start = mach_absolute_time(), taken;
 	const char *problem;
 
-	hakios_spmi_lock();
-	problem = hakios_spmi_read(hakios_spmi_observer(&arb, p->channel), reg, bytes, count);
-	hakios_spmi_unlock();
+	darwin_spmi_lock();
+	problem = darwin_spmi_read(darwin_spmi_observer(&arb, p->channel), reg, bytes, count);
+	darwin_spmi_unlock();
 	absolutetime_to_nanoseconds(mach_absolute_time() - start, &taken);
 	bus.reads++;
 	bus.total_ns += taken;
@@ -151,12 +151,12 @@ static void
 find_channel(struct peripheral *p)
 {
 	for (uint32_t n = 0; n < arb.channels; n++) {
-		uint32_t map = hakios_spmi_channel_map(&arb, n), owner;
+		uint32_t map = darwin_spmi_channel_map(&arb, n), owner;
 
 		if (map == 0 || SPMI_ID_OF(map) != p->id) {
 			continue;
 		}
-		owner = hakios_spmi_channel_owner(&arb, n);
+		owner = darwin_spmi_channel_owner(&arb, n);
 		printf("buttons: channel %u is %s (%#x); written by system %u%s\n", n, p->name, map, owner,
 		    (map & ARB_CHANNEL_INTERRUPTS) ? ", which also gets its interrupts" : "");
 		if (!p->found || owner == arb.system) {
@@ -212,16 +212,16 @@ static uint8_t pon_kpdpwr = PON_GEN3_KPDPWR, pon_resin = PON_GEN3_RESIN;   /* (t
 
 static struct button {
 	const char *    name;
-	uint32_t        record;         /* HAKIOS_BUTTON_* */
+	uint32_t        record;         /* DARWIN_BUTTON_* */
 	bool            usable;         /* its input is what it was taken for */
 	bool            live;           /* it has been seen released */
 	bool            last;           /* the look before this one */
 	bool            down;           /* as reported */
 	uint64_t        since;          /* when it went down */
 	uint32_t        presses;
-} power = { .name = "power", .record = HAKIOS_BUTTON_LOCK },
-    volume_up = { .name = "volume up", .record = HAKIOS_BUTTON_VOLUME_UP },
-    volume_down = { .name = "volume down", .record = HAKIOS_BUTTON_VOLUME_DOWN };
+} power = { .name = "power", .record = DARWIN_BUTTON_LOCK },
+    volume_up = { .name = "volume up", .record = DARWIN_BUTTON_VOLUME_UP },
+    volume_down = { .name = "volume down", .record = DARWIN_BUTTON_VOLUME_DOWN };
 
 /* "12.345 s (08:13:05.918 UTC)": since boot as in the log's own stamps, and as the daemons' lines have it */
 static void
@@ -268,7 +268,7 @@ button_look(struct button *b, bool pressed)
 		absolutetime_to_nanoseconds(now - b->since, &held);
 		printf("buttons: %s released at %s, after %llu ms\n", b->name, when, held / NSEC_PER_MSEC);
 	}
-	hakios_touch_post(pressed ? HAKIOS_BUTTON_DOWN : HAKIOS_BUTTON_UP, b->record, 0, 0);
+	darwin_touch_post(pressed ? DARWIN_BUTTON_DOWN : DARWIN_BUTTON_UP, b->record, 0, 0);
 }
 
 /*
@@ -289,7 +289,7 @@ button_unread(const struct peripheral *p, struct button *b)
 	b->down = false;
 	b->last = false;
 	printf("buttons: %s let go: %s has not been read for %u looks in a row\n", b->name, p->name, p->unread);
-	hakios_touch_post(HAKIOS_BUTTON_UP, b->record, 0, 0);
+	darwin_touch_post(DARWIN_BUTTON_UP, b->record, 0, 0);
 }
 
 /*
@@ -298,11 +298,11 @@ button_unread(const struct peripheral *p, struct button *b)
  * lock, which no processor that has gone can be holding. A press wakes the system; the poll thread then says it, so that
  * the screen comes on (the press may be over by the time the thread runs again).
  */
-bool hakios_buttons_power_down(void);
-volatile bool hakios_buttons_woke;
+bool darwin_buttons_power_down(void);
+volatile bool darwin_buttons_woke;
 
 bool
-hakios_buttons_power_down(void)
+darwin_buttons_power_down(void)
 {
 	uint8_t status;
 
@@ -317,17 +317,17 @@ hakios_buttons_power_down(void)
 static void
 buttons_woken(bool held)
 {
-	if (!hakios_buttons_woke) {
+	if (!darwin_buttons_woke) {
 		return;
 	}
-	hakios_buttons_woke = false;
+	darwin_buttons_woke = false;
 	if (held || power.down || !power.live) {
 		return;
 	}
 	printf("buttons: power PRESSED to wake the system (released before it was awake)\n");
 	power.presses++;
-	hakios_touch_post(HAKIOS_BUTTON_DOWN, power.record, 0, 0);
-	hakios_touch_post(HAKIOS_BUTTON_UP, power.record, 0, 0);
+	darwin_touch_post(DARWIN_BUTTON_DOWN, power.record, 0, 0);
+	darwin_touch_post(DARWIN_BUTTON_UP, power.record, 0, 0);
 }
 
 /* One look at both peripherals. */
@@ -499,13 +499,13 @@ say_summary(void)
 static void
 buttons_thread(void *parameter, __unused wait_result_t result)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 	uint32_t steps = (uint32_t)(uintptr_t)parameter;
 	bool known, pon_known, pin_known;
 
 	printf("buttons: step 1: map the PMIC arbiter (%#x, %#x, %#x) and read its version\n", board->spmi.core, board->spmi.cnfg,
 	    board->spmi.observer);
-	known = hakios_spmi_map(&arb);
+	known = darwin_spmi_map(&arb);
 	printf("buttons: PMIC arbiter version %#x, %u channels\n", arb.version, arb.channels);
 	if (!known) {
 		printf("buttons: this driver knows versions 5, 7 and 8 of the arbiter only: no buttons\n");
@@ -570,7 +570,7 @@ buttons_thread(void *parameter, __unused wait_result_t result)
 				if (keys[k]->down) {
 					keys[k]->down = false;
 					printf("buttons: %s let go: it was held when the reads stopped\n", keys[k]->name);
-					hakios_touch_post(HAKIOS_BUTTON_UP, keys[k]->record, 0, 0);
+					darwin_touch_post(DARWIN_BUTTON_UP, keys[k]->record, 0, 0);
 				}
 			}
 			break;
@@ -585,9 +585,9 @@ out:
 }
 
 void
-hakios_buttons_init(void)
+darwin_buttons_init(void)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 	uint32_t enabled = 0, steps = 5;
 	thread_t thread;
 
@@ -604,7 +604,7 @@ hakios_buttons_init(void)
 	if (!enabled) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_BUTTONS_PMIC)) {
+	if (!darwin_board_has(DARWIN_HAS_BUTTONS_PMIC)) {
 		printf("buttons: disabled: this board's board.dts lists no \"buttons-pmic\"\n");
 		return;
 	}

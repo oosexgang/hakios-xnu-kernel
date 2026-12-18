@@ -1,4 +1,4 @@
-# Commands run by the launchd job com.hakios.demo (see launchd/demo.plist).
+# Commands run by the launchd job com.darwin.demo (see launchd/demo.plist).
 # Does a third-party game -- a 282 MB Mach-O built against the Darwin 18.1 SDK, running on 16.5 --
 # get from exec to its first Metal call? (RC_JOBS=rc.jobs.re4, with ../apps/RE4.app in the image;
 # see the stage 2 notes. XL_SECS=600 and up: the waits below add to about four minutes, and the
@@ -19,21 +19,21 @@
 #
 # What to read afterwards is in the stage 2 notes; the short of it is that the first ps must show
 # the process at all, and the second must show it still there.
-/hakios/bin/vol_ls ls /Applications/RE4.app
-/hakios/bin/metal_props on
+/darwin/bin/vol_ls ls /Applications/RE4.app
+/darwin/bin/metal_props on
 # the lock screen out of the way, as every job list that wants the home screen does
-/hakios/bin/rwtouch wait 20 swipe 0.5 0.985 0.5 0.3 250 wait 4
+/darwin/bin/rwtouch wait 20 swipe 0.5 0.985 0.5 0.3 250 wait 4
 # did LaunchServices take the bundle? If it did not, the open below fails and says so, and the
 # cause is in the bundle rather than in the game
-/hakios/bin/battery_test open re4://
+/darwin/bin/battery_test open re4://
 # 12 864 static initialisers run before main, and 192 MiB of __TEXT is faulted in a page at a time
 # out of a zlib-compressed RAM disk: this is the one step of the boot where minutes are plausible
 # and a short wait would prove nothing
-/hakios/bin/rwtouch wait 25
+/darwin/bin/rwtouch wait 25
 /bin/ps -A
-/hakios/bin/rwtouch wait 45
+/darwin/bin/rwtouch wait 45
 /bin/ps -A
 # whatever it wrote: a game that cannot find its data says so in a file more often than on a console
-/hakios/bin/vol_ls ls /private/var/mobile/Library/Caches
-/hakios/bin/rwtouch wait 30
+/darwin/bin/vol_ls ls /private/var/mobile/Library/Caches
+/darwin/bin/rwtouch wait 30
 /bin/ps -A

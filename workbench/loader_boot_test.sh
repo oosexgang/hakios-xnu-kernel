@@ -13,10 +13,10 @@ set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LOADER=${1:?usage: loader_boot_test.sh LOADER.EFI}
 # the emulator and its firmware as tools/qemu-kernel.sh has them (build.config.qemu)
-HAKIOS=$(cd "$HERE/.." && pwd)
-export HAKIOS
+DARWIN_TREE=$(cd "$HERE/.." && pwd)
+export DARWIN_TREE
 # shellcheck source=../build.config.qemu
-source "$HAKIOS/${QEMU_BUILD_CONFIG:-build.config.qemu}"
+source "$DARWIN_TREE/${QEMU_BUILD_CONFIG:-build.config.qemu}"
 FIRMWARE=
 # shellcheck disable=SC2086  # (a list of places, one a word)
 for code in $QEMU_FIRMWARE $QEMU_FIRMWARE_PLACES; do

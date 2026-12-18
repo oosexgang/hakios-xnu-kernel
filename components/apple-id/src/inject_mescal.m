@@ -1,5 +1,5 @@
 /*
- * libhakios.mescal.dylib: inside appstored / itunesstored / AppStore, this makes the App Store's SAP
+ * libdarwin.mescal.dylib: inside appstored / itunesstored / AppStore, this makes the App Store's SAP
  * (Mescal) signature -- the one thing that stands between the storefront token and a 200.
  *
  * Why. The storefront-token request (sf-api-token-service/apiToken) is refused 401 because it carries
@@ -86,14 +86,14 @@ new_signData(id self, SEL _cmd, id data, id bag, NSError **error)
 	NSData *signature = [data isKindOfClass:[NSData class]] ? sapd_sign(data) : nil;
 
 	if (signature.length > 0) {
-		say("hakios: mescal: signData %lu bytes -> sapd signature %lu bytes (X-Apple-ActionSignature)\n",
+		say("darwin: mescal: signData %lu bytes -> sapd signature %lu bytes (X-Apple-ActionSignature)\n",
 		    (unsigned long)[data length], (unsigned long)signature.length);
 		if (error != NULL) {
 			*error = nil;
 		}
 		return signature;
 	}
-	say("hakios: mescal: signData %lu bytes -> sapd gave nothing, falling back to the device\n",
+	say("darwin: mescal: signData %lu bytes -> sapd gave nothing, falling back to the device\n",
 	    (unsigned long)[data length]);
 	return old_signData(self, _cmd, data, bag, error);
 }
@@ -124,13 +124,13 @@ new_sig_from_data(id self, SEL _cmd, id data, NSInteger type, id bag)
 		id promise = ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls,
 		    sel_registerName("promiseWithResult:"), signature);
 
-		say("hakios: mescal: signaturePromiseFromData %lu bytes -> sapd %lu bytes, finished promise (no FairPlay)\n",
+		say("darwin: mescal: signaturePromiseFromData %lu bytes -> sapd %lu bytes, finished promise (no FairPlay)\n",
 		    (unsigned long)[data length], (unsigned long)signature.length);
 		if (promise != nil) {
 			return promise;
 		}
 	}
-	say("hakios: mescal: signaturePromiseFromData %lu bytes -> sapd gave nothing (or no AMSPromise), falling back\n",
+	say("darwin: mescal: signaturePromiseFromData %lu bytes -> sapd gave nothing (or no AMSPromise), falling back\n",
 	    (unsigned long)[data length]);
 	return old_sig_from_data(self, _cmd, data, type, bag);
 }
@@ -148,14 +148,14 @@ new_sig_sync(id self, SEL _cmd, id data, NSInteger type, id bag, NSError **error
 	NSData *signature = [data isKindOfClass:[NSData class]] ? sapd_sign(data) : nil;
 
 	if (signature.length > 0) {
-		say("hakios: mescal: signatureFromData (type %ld) %lu bytes -> sapd %lu bytes (\"%s\")\n", (long)type,
+		say("darwin: mescal: signatureFromData (type %ld) %lu bytes -> sapd %lu bytes (\"%s\")\n", (long)type,
 		    (unsigned long)[data length], (unsigned long)signature.length, getprogname());
 		if (error != NULL) {
 			*error = nil;
 		}
 		return signature;
 	}
-	say("hakios: mescal: signatureFromData (type %ld) %lu bytes -> sapd gave nothing, falling back (\"%s\")\n", (long)type,
+	say("darwin: mescal: signatureFromData (type %ld) %lu bytes -> sapd gave nothing, falling back (\"%s\")\n", (long)type,
 	    (unsigned long)[data length], getprogname());
 	return old_sig_sync(self, _cmd, data, type, bag, error);
 }
@@ -174,14 +174,14 @@ new_fp_signData(id self, SEL _cmd, id data, NSError **error)
 	NSData *signature = [data isKindOfClass:[NSData class]] ? sapd_sign(data) : nil;
 
 	if (signature.length > 0) {
-		say("hakios: mescal: AMSMescalFairPlay signData %lu bytes -> sapd %lu bytes, no FairPlay (X-Apple-ActionSignature)\n",
+		say("darwin: mescal: AMSMescalFairPlay signData %lu bytes -> sapd %lu bytes, no FairPlay (X-Apple-ActionSignature)\n",
 		    (unsigned long)[data length], (unsigned long)signature.length);
 		if (error != NULL) {
 			*error = nil;
 		}
 		return signature;
 	}
-	say("hakios: mescal: AMSMescalFairPlay signData %lu bytes -> sapd gave nothing, falling back to FairPlay\n",
+	say("darwin: mescal: AMSMescalFairPlay signData %lu bytes -> sapd gave nothing, falling back to FairPlay\n",
 	    (unsigned long)[data length]);
 	return old_fp_signData(self, _cmd, data, error);
 }
@@ -212,7 +212,7 @@ new_fp_initType(id self, SEL _cmd, intptr_t type, id logKey, NSError **error)
 	if (error != NULL) {
 		*error = nil;
 	}
-	say("hakios: mescal: AMSMescalFairPlay initWithMescalType failed (SAPInit); a bare signer stands in for sapd\n");
+	say("darwin: mescal: AMSMescalFairPlay initWithMescalType failed (SAPInit); a bare signer stands in for sapd\n");
 	return class_createInstance(objc_getClass("AMSMescalFairPlay"), 0);
 }
 
@@ -245,13 +245,13 @@ new_session_signData(id self, SEL _cmd, id data, id bag)
 		id promise = ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls,
 		    sel_registerName("promiseWithResult:"), signature);
 
-		say("hakios: mescal: -[AMSMescalSession signData:bag:] %lu bytes -> sapd %lu bytes, finished promise\n",
+		say("darwin: mescal: -[AMSMescalSession signData:bag:] %lu bytes -> sapd %lu bytes, finished promise\n",
 		    (unsigned long)[data length], (unsigned long)signature.length);
 		if (promise != nil) {
 			return promise;
 		}
 	}
-	say("hakios: mescal: -[AMSMescalSession signData:bag:] %lu bytes -> sapd gave nothing, falling back\n",
+	say("darwin: mescal: -[AMSMescalSession signData:bag:] %lu bytes -> sapd gave nothing, falling back\n",
 	    (unsigned long)[data length]);
 	return old_session_signData(self, _cmd, data, bag);
 }
@@ -261,7 +261,7 @@ static id (*old_fp_exchange)(id, SEL, id, NSError **);
 static id
 new_fp_exchange(id self, SEL _cmd, id data, NSError **error)
 {
-	say("hakios: mescal: AMSMescalFairPlay exchangeData called (%lu bytes) -- SAP handshake step\n",
+	say("darwin: mescal: AMSMescalFairPlay exchangeData called (%lu bytes) -- SAP handshake step\n",
 	    (unsigned long)[data length]);
 	return old_fp_exchange(self, _cmd, data, error);
 }
@@ -314,7 +314,7 @@ new_pat_fetch(id self, SEL cmd, dispatch_queue_t queue, id handler)
 	}
 	if (told < 3) {
 		told++;
-		say("hakios: mescal: a Private Access Token is asked for: refused at once (none can be had here)\n");
+		say("darwin: mescal: a Private Access Token is asked for: refused at once (none can be had here)\n");
 	}
 	void (^done)(NSData *, NSError *) = handler;
 	NSError *error = [NSError errorWithDomain:@"NSPErrorDomain" code:1 userInfo:@{
@@ -337,7 +337,7 @@ hook_pat_fetcher(void)
 	pat_hooked = true;
 	old_pat_fetch = (void (*)(id, SEL, dispatch_queue_t, id))method_getImplementation(method);
 	method_setImplementation(method, (IMP)new_pat_fetch);
-	say("hakios: mescal: -[NSPPrivateAccessTokenFetcher fetchTokenWithQueue:completionHandler:] refuses at once\n");
+	say("darwin: mescal: -[NSPPrivateAccessTokenFetcher fetchTokenWithQueue:completionHandler:] refuses at once\n");
 }
 
 /*
@@ -370,7 +370,7 @@ pat_image_added(const struct mach_header *header, __unused intptr_t slide)
 
 __attribute__((constructor))
 static void
-hakios_mescal_init(void)
+darwin_mescal_init(void)
 {
 	const char *name = getprogname();
 	Class cls;
@@ -390,7 +390,7 @@ hakios_mescal_init(void)
 	 */
 	ours = objc_getClass("AMSMescalSession") != Nil || objc_getClass("AMSMescal") != Nil ||
 	    objc_getClass("AMSMescalFairPlay") != Nil;
-	say("hakios: mescal: ours is in, loaded by \"%s\"%s\n", name != NULL ? name : "(null)",
+	say("darwin: mescal: ours is in, loaded by \"%s\"%s\n", name != NULL ? name : "(null)",
 	    ours ? "" : " (no AMS Mescal here, watching nothing)");
 	if (!ours) {
 		return;
@@ -400,9 +400,9 @@ hakios_mescal_init(void)
 	if (method != NULL) {
 		old_signData = (id (*)(id, SEL, id, id, NSError **))method_getImplementation(method);
 		method_setImplementation(method, (IMP)new_signData);
-		say("hakios: mescal: -[AMSMescalSession signData:bag:error:] now delegates to sapd at " SAPD_URL "\n");
+		say("darwin: mescal: -[AMSMescalSession signData:bag:error:] now delegates to sapd at " SAPD_URL "\n");
 	} else {
-		say("hakios: mescal: AMSMescalSession -signData:bag:error: not found (will rely on the promise hook)\n");
+		say("darwin: mescal: AMSMescalSession -signData:bag:error: not found (will rely on the promise hook)\n");
 	}
 	/* the one that matters on iOS 27: the whole-signature class method, hooked to answer sapd's bytes */
 	{
@@ -413,10 +413,10 @@ hakios_mescal_init(void)
 		if (cm != NULL) {
 			old_sig_from_data = (id (*)(id, SEL, id, NSInteger, id))method_getImplementation(cm);
 			method_setImplementation(cm, (IMP)new_sig_from_data);
-			say("hakios: mescal: +[AMSMescal signaturePromiseFromData:type:bag:] now returns sapd's "
+			say("darwin: mescal: +[AMSMescal signaturePromiseFromData:type:bag:] now returns sapd's "
 			    "signature (bypasses the FairPlay SAP session)\n");
 		} else {
-			say("hakios: mescal: +[AMSMescal signaturePromiseFromData:type:bag:] not found\n");
+			say("darwin: mescal: +[AMSMescal signaturePromiseFromData:type:bag:] not found\n");
 		}
 	}
 	/* the synchronous form, which Weather signs with */
@@ -427,9 +427,9 @@ hakios_mescal_init(void)
 		if (cm != NULL) {
 			old_sig_sync = (id (*)(id, SEL, id, NSInteger, id, NSError **))method_getImplementation(cm);
 			method_setImplementation(cm, (IMP)new_sig_sync);
-			say("hakios: mescal: +[AMSMescal signatureFromData:type:bag:error:] now returns sapd's signature\n");
+			say("darwin: mescal: +[AMSMescal signatureFromData:type:bag:error:] now returns sapd's signature\n");
 		} else {
-			say("hakios: mescal: +[AMSMescal signatureFromData:type:bag:error:] not found\n");
+			say("darwin: mescal: +[AMSMescal signatureFromData:type:bag:error:] not found\n");
 		}
 	}
 	/* the primitive that actually runs the FairPlay crypto -- replacing it is what makes amp-api authorise */
@@ -440,9 +440,9 @@ hakios_mescal_init(void)
 		if (fpm != NULL) {
 			old_fp_signData = (id (*)(id, SEL, id, NSError **))method_getImplementation(fpm);
 			method_setImplementation(fpm, (IMP)new_fp_signData);
-			say("hakios: mescal: -[AMSMescalFairPlay signData:error:] now delegates to sapd (bypasses FairPlay crypto)\n");
+			say("darwin: mescal: -[AMSMescalFairPlay signData:error:] now delegates to sapd (bypasses FairPlay crypto)\n");
 		} else {
-			say("hakios: mescal: -[AMSMescalFairPlay signData:error:] not found\n");
+			say("darwin: mescal: -[AMSMescalFairPlay signData:error:] not found\n");
 		}
 		/* let the signer be created and look ready despite the FairPlay SAP init failing */
 		if (fp != Nil) {
@@ -452,12 +452,12 @@ hakios_mescal_init(void)
 			if (im != NULL) {
 				old_fp_initType = (id (*)(id, SEL, intptr_t, id, NSError **))method_getImplementation(im);
 				method_setImplementation(im, (IMP)new_fp_initType);
-				say("hakios: mescal: -[AMSMescalFairPlay initWithMescalType:logKey:error:] survives SAPInit failure\n");
+				say("darwin: mescal: -[AMSMescalFairPlay initWithMescalType:logKey:error:] survives SAPInit failure\n");
 			}
 			if (cm2 != NULL) {
 				old_fp_isComplete = (char (*)(id, SEL))method_getImplementation(cm2);
 				method_setImplementation(cm2, (IMP)new_fp_isComplete);
-				say("hakios: mescal: -[AMSMescalFairPlay isComplete] now answers YES\n");
+				say("darwin: mescal: -[AMSMescalFairPlay isComplete] now answers YES\n");
 			}
 			{
 				Method em = class_getInstanceMethod(fp, sel_registerName("exchangeData:error:"));
@@ -477,9 +477,9 @@ hakios_mescal_init(void)
 		if (sm != NULL) {
 			old_session_signData = (id (*)(id, SEL, id, id))method_getImplementation(sm);
 			method_setImplementation(sm, (IMP)new_session_signData);
-			say("hakios: mescal: -[AMSMescalSession signData:bag:] now delegates to sapd\n");
+			say("darwin: mescal: -[AMSMescalSession signData:bag:] now delegates to sapd\n");
 		} else {
-			say("hakios: mescal: -[AMSMescalSession signData:bag:] not found\n");
+			say("darwin: mescal: -[AMSMescalSession signData:bag:] not found\n");
 		}
 	}
 	_dyld_register_func_for_add_image(pat_image_added);    /* also called for every image already there */

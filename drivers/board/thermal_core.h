@@ -5,8 +5,8 @@
  *
  * Temperatures are in tenths of a degree Celsius throughout.
  */
-#ifndef _HAKIOS_THERMAL_CORE_H
-#define _HAKIOS_THERMAL_CORE_H
+#ifndef _DARWIN_THERMAL_CORE_H
+#define _DARWIN_THERMAL_CORE_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -107,4 +107,4 @@ th_backlight_cap(uint32_t step, uint32_t most, uint32_t lowest)
 	return 1000 - (1000 - lowest) * step / most;
 }
 
-#endif /* _HAKIOS_THERMAL_CORE_H */
+#endif /* _DARWIN_THERMAL_CORE_H */

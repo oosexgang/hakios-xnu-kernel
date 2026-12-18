@@ -24,21 +24,21 @@ static struct {
 volatile uint64_t other_cpu_stage __attribute__((aligned(64)));  /* 1: that core has reached other_cpu_entry */
 volatile uint64_t other_cpu_done __attribute__((aligned(64)));   /* 1: the kernel is back (other_cpu_return_stub) */
 uint64_t psci_by_hvc __attribute__((aligned(64)));
-/* hakios core-200 PAC probe: what the kernel's core reads for the IA key straight from physical
+/* darwin core-200 PAC probe: what the kernel's core reads for the IA key straight from physical
  * pac_std_keys (MMU/caches off), and the result of autia'ing the actual signed startup slot with it */
 volatile uint64_t other_cpu_probe_key0 __attribute__((aligned(64)));
 volatile uint64_t other_cpu_probe_key1 __attribute__((aligned(64)));
 volatile uint64_t other_cpu_probe_autia __attribute__((aligned(64)));
-uint64_t g_probe_keys_pa;   /* hakios: physical pac_std_keys, set while signing, read by the probe */
+uint64_t g_probe_keys_pa;   /* darwin: physical pac_std_keys, set while signing, read by the probe */
 void other_cpu_entry(void);
 void other_cpu_return_stub(void);
 void secondary_cpu_entry(void);
-/* hakios: what the first secondary core saw in secondary_cpu_entry (pacib fingerprints, IB key and
+/* darwin: what the first secondary core saw in secondary_cpu_entry (pacib fingerprints, IB key and
  * CPACR read-backs around a first FP instruction); written with the MMU off, read by the loader */
 volatile uint64_t secondary_probe[8] __attribute__((aligned(64)));
 
 /*
- * Where the kernel has the firmware start its other processors (/chosen/hakios,secondary-entry):
+ * Where the kernel has the firmware start its other processors (/chosen/darwin,secondary-entry):
  * under Qualcomm's hypervisor the kernel's own writes to the pointer-authentication key registers
  * do not take, and a core started straight into the kernel would run with whatever keys it had
  * (and fault at the kernel's first signed pointer). So, as for the kernel's first core

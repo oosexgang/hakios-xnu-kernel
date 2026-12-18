@@ -36,7 +36,7 @@
 #include <sys/systm.h>
 #include <sys/time.h>
 
-static LCK_GRP_DECLARE(qmi_lck_grp, "hakios-qmi");
+static LCK_GRP_DECLARE(qmi_lck_grp, "darwin-qmi");
 static LCK_MTX_DECLARE(qmi_handles_mutex, &qmi_lck_grp);
 
 struct os_lock {
@@ -108,7 +108,7 @@ os_wait(struct os_lock *l, void *what, uint64_t ms)
 {
 	struct timespec ts = { .tv_sec = (time_t)(ms / 1000), .tv_nsec = (long)(ms % 1000) * NSEC_PER_MSEC };
 
-	msleep(what, &l->mutex, PZERO, "hakios-qmi", &ts);
+	msleep(what, &l->mutex, PZERO, "darwin-qmi", &ts);
 }
 
 static void
@@ -413,7 +413,7 @@ encode_structure(struct writer *w, const struct qmi_elem_info *ei, const uint8_t
 }
 
 int
-hakios_qmi_encode(uint8_t type, uint16_t message, uint16_t transaction, const struct qmi_elem_info *ei, const void *structure,
+darwin_qmi_encode(uint8_t type, uint16_t message, uint16_t transaction, const struct qmi_elem_info *ei, const void *structure,
     void *buffer, size_t size)
 {
 	struct writer w = { .at = buffer, .end = (uint8_t *)buffer + size };
@@ -551,7 +551,7 @@ decode_structure(struct reader *r, const struct qmi_elem_info *ei, uint8_t *stru
 }
 
 int
-hakios_qmi_decode(const void *buffer, size_t length, const struct qmi_elem_info *ei, void *structure)
+darwin_qmi_decode(const void *buffer, size_t length, const struct qmi_elem_info *ei, void *structure)
 {
 	const uint8_t *start = buffer;
 	struct reader r;
@@ -619,8 +619,8 @@ const struct qmi_elem_info qmi_response_type_v01_ei[] = {
 /* What stands behind a handle (its `sock` points here). */
 struct qmi_state {
 	struct qmi_handle *handle;
-	const struct hakios_qrtr_ops *transport;
-	struct hakios_qrtr_port *port;
+	const struct darwin_qrtr_ops *transport;
+	struct darwin_qrtr_port *port;
 	struct os_lock lock;                    /* the lists below and the transactions in them */
 	struct qmi_ops ops;
 	const struct qmi_msg_handler *handlers;
@@ -636,10 +636,10 @@ struct qmi_state {
 	bool said_malformed, said_undecoded, said_unknown, said_other_message, said_stranger;
 };
 
-static const struct hakios_qrtr_ops *qmi_transport;
+static const struct darwin_qrtr_ops *qmi_transport;
 
 void
-hakios_qmi_set_transport(const struct hakios_qrtr_ops *ops)
+darwin_qmi_set_transport(const struct darwin_qrtr_ops *ops)
 {
 	qmi_transport = ops;
 }
@@ -727,7 +727,7 @@ to_handler(struct qmi_state *s, uint8_t type, uint16_t id, uint16_t message, uin
 	if (decoded == NULL) {
 		return;
 	}
-	result = hakios_qmi_decode(data, length, h->ei, decoded);
+	result = darwin_qmi_decode(data, length, h->ei, decoded);
 	if (result < 0) {
 		if (!s->said_undecoded) {
 			s->said_undecoded = true;
@@ -799,7 +799,7 @@ qmi_receive(void *context, uint32_t node, uint32_t port, const void *data, size_
 			return;
 		}
 		if (txn != NULL && !txn->done && txn->ei != NULL && txn->dest != NULL) {
-			txn->result = hakios_qmi_decode(data, length, txn->ei, txn->dest);
+			txn->result = darwin_qmi_decode(data, length, txn->ei, txn->dest);
 			txn->done = true;
 			os_wake(&s->lock, txn);
 			os_unlock(&s->lock);
@@ -864,8 +864,8 @@ qmi_server(void *context, bool arrived, uint32_t service, uint32_t version, uint
 }
 
 int
-hakios_qmi_handle_init_transport(struct qmi_handle *qmi, size_t largest, const struct qmi_ops *ops,
-    const struct qmi_msg_handler *handlers, const struct hakios_qrtr_ops *transport)
+darwin_qmi_handle_init_transport(struct qmi_handle *qmi, size_t largest, const struct qmi_ops *ops,
+    const struct qmi_msg_handler *handlers, const struct darwin_qrtr_ops *transport)
 {
 	struct qmi_state *s;
 
@@ -899,7 +899,7 @@ hakios_qmi_handle_init_transport(struct qmi_handle *qmi, size_t largest, const s
 int
 qmi_handle_init(struct qmi_handle *qmi, size_t largest, const struct qmi_ops *ops, const struct qmi_msg_handler *handlers)
 {
-	return hakios_qmi_handle_init_transport(qmi, largest, ops, handlers, qmi_transport);
+	return darwin_qmi_handle_init_transport(qmi, largest, ops, handlers, qmi_transport);
 }
 
 /*
@@ -964,7 +964,7 @@ qmi_add_lookup(struct qmi_handle *qmi, unsigned int service, unsigned int versio
 }
 
 int
-hakios_qmi_connect(struct socket *sock, uint32_t node, uint32_t port)
+darwin_qmi_connect(struct socket *sock, uint32_t node, uint32_t port)
 {
 	struct qmi_state *s = (struct qmi_state *)(void *)sock;
 
@@ -1052,7 +1052,7 @@ qmi_send_request(struct qmi_handle *qmi, struct sockaddr_qrtr *sq, struct qmi_tx
 		leave(s);
 		return -ENOMEM;
 	}
-	length = hakios_qmi_encode(QMI_REQUEST, (uint16_t)msg_id, txn->id, ei, structure, buffer, size);
+	length = darwin_qmi_encode(QMI_REQUEST, (uint16_t)msg_id, txn->id, ei, structure, buffer, size);
 	if (length < 0) {
 		os_free(buffer, size);
 		leave(s);
@@ -1093,7 +1093,7 @@ qmi_txn_cancel(struct qmi_txn *txn)
 }
 
 int
-hakios_qmi_txn_wait_ms(struct qmi_txn *txn, uint64_t milliseconds)
+darwin_qmi_txn_wait_ms(struct qmi_txn *txn, uint64_t milliseconds)
 {
 	struct qmi_state *s = enter(txn->qmi);
 	uint64_t now = os_now_ms(), until = now + milliseconds;

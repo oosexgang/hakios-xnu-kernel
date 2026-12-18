@@ -6,8 +6,8 @@
  *
  * Layout: Linux drivers/soc/qcom/smp2p.c.
  */
-#ifndef HAKIOS_SMP2P_H
-#define HAKIOS_SMP2P_H
+#ifndef DARWIN_SMP2P_H
+#define DARWIN_SMP2P_H
 
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
@@ -48,4 +48,4 @@ smp2p_entry(const struct smp2p *words, const char *name)
 	return -1;
 }
 
-#endif /* HAKIOS_SMP2P_H */
+#endif /* DARWIN_SMP2P_H */

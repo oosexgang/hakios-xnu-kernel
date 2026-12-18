@@ -88,7 +88,7 @@ play(double amplitude, double seconds)
 		for (int i = 2 * PERIOD; i < 2 * (PERIOD + AFTER); i++) {
 			frames[i] = 0x5a5a;
 		}
-		hakios_guard_process(frames, PERIOD);
+		darwin_guard_process(frames, PERIOD);
 		for (int i = 2 * PERIOD; i < 2 * (PERIOD + AFTER) && !overrun; i++) {
 			overrun = frames[i] != 0x5a5a;
 		}
@@ -112,7 +112,7 @@ play(double amplitude, double seconds)
 	CHECK(!overrun, "nothing past the frames given is touched");
 }
 
-static struct hakios_guard_report report;
+static struct darwin_guard_report report;
 
 /* ---- scenarios ---------------------------------------------------------------------------------- */
 
@@ -120,10 +120,10 @@ static struct hakios_guard_report report;
 static void
 ordinary_sound_passes(void)
 {
-	hakios_guard_attenuation(0);
+	darwin_guard_attenuation(0);
 	tone_of(1000);
 	play(3277, 5);
-	hakios_guard_take_report(&report);
+	darwin_guard_take_report(&report);
 	CHECK(report.least_gain == ONE && report.rms_blocks + report.fast_blocks + report.slow_blocks == 0, "no power limit bound");
 	CHECK(report.limited_frames == 0, "the peak limiter touched %u frames", report.limited_frames);
 	CHECK(peak_out >= 3240 && peak_out <= 3290, "the tone comes out as it went in: a peak of %d", peak_out);
@@ -134,13 +134,13 @@ ordinary_sound_passes(void)
 static void
 loud_tone_is_held(void)
 {
-	hakios_guard_attenuation(0);
+	darwin_guard_attenuation(0);
 	tone_of(1000);
 	play(FULL, 0.5);
 	CHECK(peak_ever <= PEAK_CEILING, "a sample of %d is over the peak limit", peak_ever);
 	CHECK(power_out <= MINUS_6_DB * 1.03, "the power is %.4f of a square wave's, over the first limit", power_out);
 	CHECK(power_out >= MINUS_6_DB * 0.80, "... and it is not turned down further than the limit asks: %.4f", power_out);
-	hakios_guard_take_report(&report);
+	darwin_guard_take_report(&report);
 	CHECK(report.rms_blocks > 0 && report.least_gain < ONE, "the report says which limit bound");
 }
 
@@ -148,15 +148,15 @@ loud_tone_is_held(void)
 static void
 sustained_tone_is_turned_down(void)
 {
-	hakios_guard_attenuation(0);
+	darwin_guard_attenuation(0);
 	tone_of(1000);
 	play(FULL, 15);
 	CHECK(power_out <= MINUS_9_DB * 1.03 && power_out >= MINUS_9_DB * 0.80, "after 15 s: %.4f of a square wave's power", power_out);
-	hakios_guard_take_report(&report);
+	darwin_guard_take_report(&report);
 	CHECK(report.fast_blocks > 0, "the 3 s average bound");
 	play(FULL, 285);
 	CHECK(power_out <= MINUS_12_DB * 1.03 && power_out >= MINUS_12_DB * 0.80, "after 5 min: %.4f of a square wave's power", power_out);
-	hakios_guard_take_report(&report);
+	darwin_guard_take_report(&report);
 	CHECK(report.slow_blocks > 0, "the 60 s average bound");
 	CHECK(peak_ever <= PEAK_CEILING, "a sample of %d is over the peak limit", peak_ever);
 }
@@ -165,14 +165,14 @@ sustained_tone_is_turned_down(void)
 static void
 level_comes_back(void)
 {
-	hakios_guard_attenuation(0);
+	darwin_guard_attenuation(0);
 	tone_of(1000);
 	play(FULL, 60);
 	play(3277, 1);
 	CHECK(peak_out < 3200, "right after it the quiet tone is still turned down: %d", peak_out);
 	play(0, 240);
 	play(3277, 1);
-	hakios_guard_take_report(&report);
+	darwin_guard_take_report(&report);
 	CHECK(report.gain == ONE && peak_out >= 3240, "after four quiet minutes it is whole: a peak of %d", peak_out);
 }
 
@@ -182,13 +182,13 @@ amplifiers_off(void)
 {
 	tone_of(1000);
 	play(FULL, 5);                          /* (the guard starts silent: the amplifiers are off) */
-	hakios_guard_take_report(&report);
+	darwin_guard_take_report(&report);
 	CHECK(report.rms == 0 && report.fast == 0 && report.slow == 0 && report.least_gain == ONE, "nothing reached a speaker");
-	hakios_guard_attenuation(0);
+	darwin_guard_attenuation(0);
 	play(FULL, 15);
-	hakios_guard_attenuation(HAKIOS_GUARD_SILENT);
+	darwin_guard_attenuation(DARWIN_GUARD_SILENT);
 	play(FULL, 120);
-	hakios_guard_take_report(&report);
+	darwin_guard_take_report(&report);
 	CHECK(report.fast < (uint64_t)(MINUS_9_DB * ONE / 100), "the 3 s average fell while they were off");
 	CHECK(report.gain == ONE, "... and the level is back");
 }
@@ -199,7 +199,7 @@ low_tones_are_taken_out(void)
 {
 	static int16_t frames[2 * PERIOD];
 
-	hakios_guard_attenuation(0);
+	darwin_guard_attenuation(0);
 	tone_of(50);
 	play(3277, 2);
 	CHECK(peak_out > 150 && peak_out < 260, "50 Hz comes out at %d of 3277", peak_out);
@@ -210,7 +210,7 @@ low_tones_are_taken_out(void)
 		for (int i = 0; i < 2 * PERIOD; i++) {
 			frames[i] = 10000;
 		}
-		hakios_guard_process(frames, PERIOD);
+		darwin_guard_process(frames, PERIOD);
 	}
 	CHECK(frames[0] >= -1 && frames[0] <= 1 && frames[2 * PERIOD - 1] >= -1 && frames[2 * PERIOD - 1] <= 1, "a constant comes out as %d", frames[0]);
 }
@@ -219,8 +219,8 @@ low_tones_are_taken_out(void)
 static void
 filter_off(void)
 {
-	hakios_guard_configure(false, 0);
-	hakios_guard_attenuation(0);
+	darwin_guard_configure(false, 0);
+	darwin_guard_attenuation(0);
 	tone_of(50);
 	play(3277, 2);
 	CHECK(peak_out >= 3240 && peak_out <= 3290, "50 Hz comes out at %d of 3277", peak_out);
@@ -235,8 +235,8 @@ gain_is_limited_not_clipped(void)
 	static int16_t frames[2 * PERIOD];
 	int flat = 0;
 
-	hakios_guard_configure(true, 12 * 8);
-	hakios_guard_attenuation(0);
+	darwin_guard_configure(true, 12 * 8);
+	darwin_guard_attenuation(0);
 	tone_of(1000);
 	play(820, 2);                           /* 32 dB under full scale */
 	CHECK(peak_out >= 3210 && peak_out <= 3300, "12 dB more: %d comes out at %d", 820, peak_out);
@@ -246,12 +246,12 @@ gain_is_limited_not_clipped(void)
 	for (int f = 0; f < PERIOD; f++) {
 		frames[2 * f] = frames[2 * f + 1] = (int16_t)(next() * FULL);
 	}
-	hakios_guard_process(frames, PERIOD);
+	darwin_guard_process(frames, PERIOD);
 	for (int f = 1; f < PERIOD; f++) {
 		flat += frames[2 * f] == frames[2 * f - 2] && frames[2 * f] != 0;
 	}
 	CHECK(flat < PERIOD / 20, "%d of %d samples repeat the one before: clipped", flat, PERIOD);
-	hakios_guard_configure(true, 1000);
+	darwin_guard_configure(true, 1000);
 	play(0, 1);
 	play(820, 2);
 	CHECK(peak_out <= 3300, "more than 12 dB is not given: %d", peak_out);
@@ -263,18 +263,18 @@ one_spike(void)
 {
 	static int16_t frames[2 * PERIOD];
 
-	hakios_guard_configure(false, 0);
-	hakios_guard_attenuation(0);
+	darwin_guard_configure(false, 0);
+	darwin_guard_attenuation(0);
 	for (int f = 0; f < PERIOD; f++) {
 		frames[2 * f] = frames[2 * f + 1] = (int16_t)((f & 1) ? 1000 : -1000);
 	}
 	frames[2 * 500] = 32767;
 	frames[2 * 700 + 1] = -32768;
-	hakios_guard_process(frames, PERIOD);
+	darwin_guard_process(frames, PERIOD);
 	CHECK(frames[2 * 500] <= PEAK_CEILING && frames[2 * 500] > PEAK_CEILING - 300, "the spike comes out at %d", frames[2 * 500]);
 	CHECK(frames[2 * 700 + 1] >= -PEAK_CEILING && frames[2 * 700 + 1] < -PEAK_CEILING + 300, "the negative one at %d", frames[2 * 700 + 1]);
 	CHECK(frames[2 * 499] == 1000 || frames[2 * 499] == 999, "the sample before it is untouched: %d", frames[2 * 499]);
-	hakios_guard_take_report(&report);
+	darwin_guard_take_report(&report);
 	CHECK(report.peak_in == 32768 && report.peak_out <= PEAK_CEILING && report.limited_frames > 0, "the report has it");
 }
 
@@ -282,13 +282,13 @@ one_spike(void)
 static void
 amplifiers_turned_down(void)
 {
-	hakios_guard_attenuation(12 * 8);
+	darwin_guard_attenuation(12 * 8);
 	tone_of(1000);
 	play(28000, 20);                        /* (so that the filter's ringing at the start stays under full scale) */
-	hakios_guard_take_report(&report);
+	darwin_guard_take_report(&report);
 	CHECK(report.least_gain == ONE && report.limited_frames == 0, "a tone near full scale 12 dB down is under every limit");
 	CHECK(peak_out >= 27900 && peak_out <= 28010, "... and comes out whole: %d", peak_out);
-	hakios_guard_attenuation(8);
+	darwin_guard_attenuation(8);
 	play(FULL, 1);
 	/* 1 dB down: the peak limit is 2 dB under full scale for the samples */
 	CHECK(peak_out <= 26030 && peak_out >= 25000, "1 dB down, the peaks are held 2 dB under full scale: %d", peak_out);
@@ -298,12 +298,12 @@ amplifiers_turned_down(void)
 static void
 monitor_is_obeyed(void)
 {
-	hakios_guard_attenuation(0);
-	hakios_guard_monitor(3 * 8);
+	darwin_guard_attenuation(0);
+	darwin_guard_monitor(3 * 8);
 	tone_of(1000);
 	play(3277, 2);
 	CHECK(peak_out >= 2290 && peak_out <= 2350, "3 dB less: %d of 3277", peak_out);
-	hakios_guard_monitor(0);
+	darwin_guard_monitor(0);
 	play(3277, 2);
 	CHECK(peak_out >= 3240, "and whole again without it: %d", peak_out);
 }
@@ -315,10 +315,10 @@ the_gain_arrives_by_the_last_frame(void)
 {
 	int16_t frame[2] = { 10000, 10000 };
 
-	hakios_guard_configure(false, 0);
-	hakios_guard_attenuation(0);
-	hakios_guard_monitor(6 * 8);            /* 6 dB down: a half */
-	hakios_guard_process(frame, 1);
+	darwin_guard_configure(false, 0);
+	darwin_guard_attenuation(0);
+	darwin_guard_monitor(6 * 8);            /* 6 dB down: a half */
+	darwin_guard_process(frame, 1);
 	CHECK(frame[0] >= 4950 && frame[0] <= 5050 && frame[1] == frame[0], "at the half at once: %d %d of 10000", frame[0], frame[1]);
 }
 
@@ -328,12 +328,12 @@ long_call(void)
 {
 	static int16_t frames[2 * 5000];
 
-	hakios_guard_attenuation(0);
+	darwin_guard_attenuation(0);
 	for (int f = 0; f < 5000; f++) {
 		frames[2 * f] = (int16_t)((f & 1) ? 30000 : -30000);
 		frames[2 * f + 1] = 0;
 	}
-	hakios_guard_process(frames, 5000);
+	darwin_guard_process(frames, 5000);
 	for (int f = 0; f < 5000; f++) {
 		if (frames[2 * f] > PEAK_CEILING || frames[2 * f] < -PEAK_CEILING || frames[2 * f + 1] != 0) {
 			CHECK(false, "frame %d came out as %d, %d", f, frames[2 * f], frames[2 * f + 1]);
@@ -341,7 +341,7 @@ long_call(void)
 		}
 	}
 	CHECK(frames[2 * 4999] > 10000, "the last frame was worked on too: %d", frames[2 * 4999]);
-	hakios_guard_take_report(&report);
+	darwin_guard_take_report(&report);
 	CHECK(report.blocks == 5, "5000 frames are five goes of at most 1024: %u", report.blocks);
 }
 
@@ -349,15 +349,15 @@ long_call(void)
 static void
 decibels(void)
 {
-	CHECK(hakios_guard_decibels(ONE) == 0, "1 is 0 dB: %d", hakios_guard_decibels(ONE));
-	CHECK(hakios_guard_decibels(ONE / 2) == -30, "a half is -3.0 dB: %d", hakios_guard_decibels(ONE / 2));
-	CHECK(hakios_guard_decibels(ONE * 2) == 30, "twice is 3.0 dB: %d", hakios_guard_decibels(ONE * 2));
-	CHECK(hakios_guard_decibels(ONE / 10) == -100 || hakios_guard_decibels(ONE / 10) == -99, "a tenth is -10.0 dB: %d",
-	    hakios_guard_decibels(ONE / 10));
-	CHECK(hakios_guard_decibels(ONE / 1000) <= -299 && hakios_guard_decibels(ONE / 1000) >= -301, "a thousandth is -30.0 dB: %d",
-	    hakios_guard_decibels(ONE / 1000));
-	CHECK(hakios_guard_decibels(1) <= -902 && hakios_guard_decibels(1) >= -904, "the smallest is -90.3 dB: %d", hakios_guard_decibels(1));
-	CHECK(hakios_guard_decibels(0) == -999, "nothing is said as -99.9 dB");
+	CHECK(darwin_guard_decibels(ONE) == 0, "1 is 0 dB: %d", darwin_guard_decibels(ONE));
+	CHECK(darwin_guard_decibels(ONE / 2) == -30, "a half is -3.0 dB: %d", darwin_guard_decibels(ONE / 2));
+	CHECK(darwin_guard_decibels(ONE * 2) == 30, "twice is 3.0 dB: %d", darwin_guard_decibels(ONE * 2));
+	CHECK(darwin_guard_decibels(ONE / 10) == -100 || darwin_guard_decibels(ONE / 10) == -99, "a tenth is -10.0 dB: %d",
+	    darwin_guard_decibels(ONE / 10));
+	CHECK(darwin_guard_decibels(ONE / 1000) <= -299 && darwin_guard_decibels(ONE / 1000) >= -301, "a thousandth is -30.0 dB: %d",
+	    darwin_guard_decibels(ONE / 1000));
+	CHECK(darwin_guard_decibels(1) <= -902 && darwin_guard_decibels(1) >= -904, "the smallest is -90.3 dB: %d", darwin_guard_decibels(1));
+	CHECK(darwin_guard_decibels(0) == -999, "nothing is said as -99.9 dB");
 	/* the table of attenuations the limits are computed from: 6 dB is a half, to a part in a thousand */
 	CHECK(amplitude(48) > ONE / 2 && amplitude(48) < ONE / 2 + ONE / 400, "6 dB down is %llu", (unsigned long long)amplitude(48));
 	CHECK(amplitude(0) == ONE && amplitude(160) > ONE / 10 - ONE / 2000 && amplitude(160) < ONE / 10 + ONE / 2000, "20 dB down is a tenth: %llu",

@@ -21,7 +21,7 @@ def started(text, name):
     """The example's text, made the new driver's: its functions, boot argument, log prefix, constants and file."""
     upper = name.upper()
     for old, new in ((r'#include "example_led\.c"', f'#include "board/{name}.c"'),
-                     (r'\bexample_led_(init|quiesce)\b', rf'hakios_{name}_\1'),
+                     (r'\bexample_led_(init|quiesce)\b', rf'darwin_{name}_\1'),
                      (r'\bled_thread\b', f'{name}_thread'),
                      (r'"led: ', f'"{name}: '), (r'"led:"', f'"{name}:"'), (r'"led"', f'"{name}"'),
                      (r'"led=', f'"{name}='), (r'\bled=', f'{name}='),
@@ -88,11 +88,11 @@ def main(arguments=None, root=ROOT):
     print(f'workbench/run.sh runs {name}_driver_test; MAINTAINERS has the part {part}')
     print(f"""next (Documentation/writing-a-driver.md, "Steps"):
   workbench/mutate.sh {name}_driver_test board/{name}.c x x   it passes as it is: make it the part's, scenario by scenario
-  a feature for it: a HAKIOS_HAS_ bit in drivers/board/board.h; FEATURE_BOOTARGS (and what it needs) in tools/boards.py;
+  a feature for it: a DARWIN_HAS_ bit in drivers/board/board.h; FEATURE_BOOTARGS (and what it needs) in tools/boards.py;
              its name in the template's list of features; then tools/boards.py features > Documentation/features.md
   the build: bsd/dev/board/{name}.c in bsd/conf/files of an assembled tree, a config entry in drivers/board/Kconfig,
-             hakios_{name}_init() in drivers.c's list under if (CONFIG_...), then kernel/export.sh;
-             kernel/syntax-check.sh --tree ../xnu-12377-hakios bsd/dev/board/{name}.c
+             darwin_{name}_init() in drivers.c's list under if (CONFIG_...), then kernel/export.sh;
+             kernel/syntax-check.sh --tree ../xnu-12377-darwin bsd/dev/board/{name}.c
   its row in Documentation/drivers.md; its boot argument's words in the file's head ({name}=1, {name}=2): make docs""")
     return 0
 

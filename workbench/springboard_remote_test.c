@@ -1,7 +1,7 @@
 /*
  * Host tests of what SpringBoard's library (userland/userland/src/inject_sb.c) does on two of the notifications of its
- * remote control, which any program can post: com.hakios.layers (layers(), whose layer_line() walks the layer tree)
- * and com.hakios.switcher (switcher()). workbench/run.sh cuts the part of the file from its SEND macros to Control
+ * remote control, which any program can post: com.darwin.layers (layers(), whose layer_line() walks the layer tree)
+ * and com.darwin.switcher (switcher()). workbench/run.sh cuts the part of the file from its SEND macros to Control
  * Center's fades out unchanged but for those two macros: here they look a method up in the test's own Objective-C
  * runtime and call it with the types the call site gives, as objc_msgSend would; a selector a class has not got
  * ends the test as it ends SpringBoard.

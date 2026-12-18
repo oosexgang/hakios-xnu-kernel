@@ -27,12 +27,12 @@ import identity  # noqa: E402  (tools/identity.py: this phone's seed)
 import boards  # noqa: E402  (arch/arm64/boot/dts/NAME/board.dts: what the phone must say it is, its default boot-args)
 
 p = argparse.ArgumentParser(description=__doc__)
-p.add_argument('--board', default=os.environ.get('HAKIOS_BOARD'),
-               help='the phone, by its package\'s name (tools/boards.py list). Without it: $HAKIOS_BOARD, or the '
+p.add_argument('--board', default=os.environ.get('DARWIN_BOARD'),
+               help='the phone, by its package\'s name (tools/boards.py list). Without it: $DARWIN_BOARD, or the '
                     'one package here that has a boot { } section')
 p.add_argument('--wifi-mac', required=True, metavar='MAC', help="this handset's device Wi-Fi MAC")
 p.add_argument('--kernel', type=Path,
-               default=DK / 'xnu-12377-hakios/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837')
+               default=DK / 'xnu-12377-darwin/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837')
 p.add_argument('--system', type=Path, default=DARWIN_FW / 'system27-prune.apfs')
 p.add_argument('--root', type=Path, default=DARWIN_FW / 'root26-darwin.apfs')
 p.add_argument('--boot-arg', action='append', default=[], metavar='NAME[=VALUE]',

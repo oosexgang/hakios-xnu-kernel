@@ -1,4 +1,4 @@
-# Common HakiOS build settings for shared Snapdragon device targets
+# Common Darwin build settings for shared Snapdragon device targets
 TARGET_ARCH := arm64
 TARGET_IS_64_BIT := true
 TARGET_KERNEL_SOURCE := kernel

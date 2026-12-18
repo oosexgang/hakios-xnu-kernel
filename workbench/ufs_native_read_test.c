@@ -35,7 +35,7 @@ said(const char *format, ...)
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wformat"
 #define printf said
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/ufshc.c"
 #undef printf
 
@@ -77,13 +77,13 @@ static struct { uint8_t lun, slot; uint32_t lba, blocks; } asked[64];
 
 /* the registers as the controller has them: a write to the doorbell rings the slots whose bits are set in it, and no others */
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	return __atomic_load_n(&registers[(address - hc) / 4], __ATOMIC_ACQUIRE);
 }
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	switch (address - hc) {
 	case UFSHC_UTRLDBR:

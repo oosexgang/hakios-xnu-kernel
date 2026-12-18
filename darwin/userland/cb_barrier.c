@@ -1,5 +1,5 @@
 /*
- * CoreBluetooth's barrier, bounded (linked into libhakios-statusbar.dylib, which etc/inject.conf gives every
+ * CoreBluetooth's barrier, bounded (linked into libdarwin-statusbar.dylib, which etc/inject.conf gives every
  * application). -[CBXpcConnection _sendBarrier] waits on a semaphore, for ever, until bluetoothd has taken the
  * connection's messages; this phone's bluetoothd says "No bluetooth on this device" and takes none. UIKit calls it from
  * an application's main thread as the application goes to the background (an observer of
@@ -35,7 +35,7 @@ cb_say(const char *what)
 	int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
 
 	if (fd >= 0) {
-		dprintf(fd, "hakios: corebluetooth %s[%d]: %s\n", getprogname(), getpid(), what);
+		dprintf(fd, "darwin: corebluetooth %s[%d]: %s\n", getprogname(), getpid(), what);
 		close(fd);
 	}
 }

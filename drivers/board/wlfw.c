@@ -18,7 +18,7 @@
  * ath11k's: the copy engines' pipes and the map of services to them are its own tables for this
  * chip, taken out with the message tables, but the list of shadow registers, which the driver
  * works out from its rings when it runs, is left out. With that mode the handle stays open
- * until hakios_wlfw_stop(), which sends the mode "off" as ath11k does when it stops.
+ * until darwin_wlfw_stop(), which sends the mode "off" as ath11k does when it stops.
  *
  * What the phone said (13 October, firmware WLAN.MSL.1.0.1-01277): every request is answered
  * with success; the regulatory database goes down in 4 pieces and the board data in 10; "init
@@ -47,23 +47,23 @@
 
 #include "board.h"
 
-#define say hakios_wifi_say
+#define say darwin_wifi_say
 
 #if !__has_include("wlfw_ath11k.h")
 
 bool
-hakios_wlfw_registers(__unused uint64_t *address, __unused uint32_t *size, __unused bool *mission)
+darwin_wlfw_registers(__unused uint64_t *address, __unused uint32_t *size, __unused bool *mission)
 {
 	return false;
 }
 
 void
-hakios_wlfw_stop(__unused uint32_t step)
+darwin_wlfw_stop(__unused uint32_t step)
 {
 }
 
 bool
-hakios_wlfw_exchange(uint32_t step)
+darwin_wlfw_exchange(uint32_t step)
 {
 	say("wifi: %u: THE EXCHANGE IS NOT BUILT IN: ath11k's message descriptions were not there when this kernel was built "
 	    "(tools/mk-wlfw.sh, then build again)\n", step);
@@ -72,7 +72,7 @@ hakios_wlfw_exchange(uint32_t step)
 
 #else
 
-#define HAKIOS_QMI_NO_KERNEL_CONNECT
+#define DARWIN_QMI_NO_KERNEL_CONNECT
 #include "wlfw_ath11k.h"
 
 #define MODE_COLD_BOOT          7               /* core.h: ATH11K_FIRMWARE_MODE_COLD_BOOT */
@@ -80,7 +80,7 @@ hakios_wlfw_exchange(uint32_t step)
 
 /*
  * The exchange runs on the steps' thread, and the stop on the thread that ends a run, which does
- * not wait for step 15 to be over (hakios_wifi_stop() gives a radio on its way up 40 s, and a
+ * not wait for step 15 to be over (darwin_wifi_stop() gives a radio on its way up 40 s, and a
  * calibration alone may take 60): both use the one handle. The lock is held where the handle is
  * opened and given up, over the whole of the stop, and around the mode "mission"; the exchange
  * does not hold it while it waits, so that the stop can cut that short: the release of the handle
@@ -116,7 +116,7 @@ now_ms(void)
 static int
 wlfw_new_server(struct qmi_handle *qmi, struct qmi_service *service)
 {
-	int error = hakios_qmi_connect(qmi->sock, service->node, service->port);
+	int error = darwin_qmi_connect(qmi->sock, service->node, service->port);
 
 	say("wifi: %u: the service is at node %u port %u (service %#x, version %u, instance %u)%s\n", wlfw.step, service->node,
 	    service->port, service->service, service->version, service->instance, error ? ": CANNOT BE CONNECTED TO" : "");
@@ -231,7 +231,7 @@ ask(const char *what, int message, size_t largest, const struct qmi_elem_info *r
 		if (ret < 0) {
 			qmi_txn_cancel(&txn);
 		} else {
-			ret = hakios_qmi_txn_wait_ms(&txn, ATH11K_QMI_WLANFW_TIMEOUT_MS);
+			ret = darwin_qmi_txn_wait_ms(&txn, ATH11K_QMI_WLANFW_TIMEOUT_MS);
 		}
 	}
 	if (ret >= 0 && result->result == QMI_RESULT_SUCCESS_V01) {
@@ -248,7 +248,7 @@ ask(const char *what, int message, size_t largest, const struct qmi_elem_info *r
 		    message, result->result, result->error, result->error, now_ms() - began);
 	}
 	lck_mtx_lock(&refused_lock);
-	ret = hakios_qmi_encode(QMI_REQUEST, (uint16_t)message, 0, request_ei, request, bytes, sizeof(bytes));
+	ret = darwin_qmi_encode(QMI_REQUEST, (uint16_t)message, 0, request_ei, request, bytes, sizeof(bytes));
 	for (int at = 0; at < ret && at < 96; at += 24) {
 		char text[3 * 24 + 1] = "";
 
@@ -271,7 +271,7 @@ send_file(const char *what, const char *name, uint8_t type, uint32_t board_id)
 	static struct qmi_wlanfw_bdf_download_req_msg_v01 request;
 	struct qmi_wlanfw_bdf_download_resp_msg_v01 reply;
 	uint64_t size = 0, began = now_ms();
-	const uint8_t *data = hakios_wifi_file(name, &size);
+	const uint8_t *data = darwin_wifi_file(name, &size);
 	uint32_t left, pieces = 0;
 
 	if (data == NULL || size < 4 || size > 256 * 1024) {      /* (its first four bytes are said below) */
@@ -321,7 +321,7 @@ wait_for(volatile bool *flag, uint32_t ms)
 }
 
 bool
-hakios_wlfw_registers(uint64_t *address, uint32_t *size, bool *mission)
+darwin_wlfw_registers(uint64_t *address, uint32_t *size, bool *mission)
 {
 	*address = registers_at;
 	*size = registers_size;
@@ -337,7 +337,7 @@ static bool ask(const char *what, int message, size_t largest, const struct qmi_
  * Also while the exchange still runs: it is then made to end (see wlfw_lock).
  */
 void
-hakios_wlfw_stop(uint32_t step)
+darwin_wlfw_stop(uint32_t step)
 {
 	struct qmi_wlanfw_wlan_mode_req_msg_v01 mode;
 	struct qmi_wlanfw_wlan_mode_resp_msg_v01 mode_reply;
@@ -424,7 +424,7 @@ mission(void)
 	mode.hw_debug_valid = 1;
 	mode.hw_debug = 0;
 	/*
-	 * (from here the firmware may be in mission mode though no answer says so: hakios_wlfw_stop() sends "off" all the same.
+	 * (from here the firmware may be in mission mode though no answer says so: darwin_wlfw_stop() sends "off" all the same.
 	 * Under the lock, so that a stop comes either before, and the mode is not asked for, or after, and its "off" is the
 	 * last word)
 	 */
@@ -441,7 +441,7 @@ mission(void)
 }
 
 bool
-hakios_wlfw_exchange(uint32_t step)
+darwin_wlfw_exchange(uint32_t step)
 {
 	struct qmi_wlanfw_ind_register_req_msg_v01 indications;
 	struct qmi_wlanfw_ind_register_resp_msg_v01 indications_reply;
@@ -558,7 +558,7 @@ hakios_wlfw_exchange(uint32_t step)
 	if (device.bar_addr_valid && device.bar_size_valid) {
 		uint64_t window = 0, window_size = 0;
 
-		if (hakios_wifi_radio_window(&window, &window_size) && device.bar_addr == window && device.bar_size == window_size) {
+		if (darwin_wifi_radio_window(&window, &window_size) && device.bar_addr == window && device.bar_size == window_size) {
 			registers_at = device.bar_addr;
 			registers_size = device.bar_size;
 		} else if (window_size != 0) {
@@ -574,8 +574,8 @@ hakios_wlfw_exchange(uint32_t step)
 	 * the board's data. ath11k would look in "board-2.bin" for an entry named after the ids above
 	 * and fall back to "board.bin"; here it is the file this phone's Android sends.
 	 */
-	send_file("the regulatory database", hakios_board()->wifi.regdb, ATH11K_QMI_BDF_TYPE_REGDB, board_id);
-	board = send_file("the board's data", hakios_board()->wifi.board_data, ATH11K_QMI_BDF_TYPE_ELF, board_id);
+	send_file("the regulatory database", darwin_board()->wifi.regdb, ATH11K_QMI_BDF_TYPE_REGDB, board_id);
+	board = send_file("the board's data", darwin_board()->wifi.board_data, ATH11K_QMI_BDF_TYPE_ELF, board_id);
 	if (!board) {
 		goto out;
 	}

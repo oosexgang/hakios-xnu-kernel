@@ -17,11 +17,11 @@ the loader takes commands over USB (the fastboot protocol) for the next run.
 | `build.sh` | Makes `platforms.h`, then builds `loader.efi` with clang and lld. No EDK2. The build is reproducible. |
 
 The Redwood board package and its U-Boot/Mu-Silicium port are maintained outside the kernel in the sibling
-`poco-x5-pro-device` and `poco-x5-pro-uefi` repositories. Set `HAKIOS_DEVICES` to the device repository when
+`poco-x5-pro-device` and `poco-x5-pro-uefi` repositories. Set `DARWIN_DEVICES` to the device repository when
 building the shared loader. The UEFI repository boots this same generic `loader.efi` through U-Boot's `bootefi`
 service; it holds the board-specific menu, USB fastboot and UEFI integration.
 
-At EFI entry, the loader clears the text screen and shows the colored HakiOS banner before its hardware and recovery status lines.
+At EFI entry, the loader clears the text screen and shows the colored Darwin banner before its hardware and recovery status lines.
 
 ## The parts
 
@@ -105,7 +105,7 @@ reads the battery through them.
 ## Where it runs
 
 Under a UEFI started with `fastboot boot`: [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium)
-on the phones (the `hakios-uefi` repository has the two changes the UEFI needs, and a phone's device repository its own
+on the phones (the `darwin-uefi` repository has the two changes the UEFI needs, and a phone's device repository its own
 port), stock firmware under QEMU.
 
 ## What it writes to the phone's storage

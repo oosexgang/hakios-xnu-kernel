@@ -45,37 +45,37 @@ extern void gic_v3_irq_cpu_shutdown(void);
 
 void loader_log_putc(char c);
 void loader_return(void);
-extern void hakios_adreno_quiesce(void);
-extern void hakios_adreno_stop(void);
-extern void hakios_adreno_minute(void);
-extern void hakios_wifi_stop(void);
-extern void hakios_wifi_quiesce(void);
-extern void hakios_adsp_stop(void);
-extern void hakios_adsp_quiesce(void);
-extern void hakios_mpss_stop(void);
-extern void hakios_mpss_quiesce(void);
-extern void hakios_ddr_quiesce(void);
-extern void hakios_haptic_quiesce(void);
-extern void hakios_imu_quiesce(void);
-extern void hakios_goodix_quiesce(void);
-extern void hakios_fts_quiesce(void);
-extern void hakios_ft5x06_quiesce(void);
-extern void hakios_torch_quiesce(void);
-extern void hakios_bt_wcn6750_quiesce(void);
-extern void hakios_backlight_quiesce(void);
-extern void hakios_display_quiesce(void);   /* iokit/Kernel/MiniIOMobileFramebuffer.cpp: flipping undone */
-extern void hakios_thermal_quiesce(void);
-extern void hakios_scmi_perf_quiesce(void);
-extern void hakios_camera_quiesce(void);
-extern void hakios_mic_quiesce(void);
-extern void hakios_bt_uart_quiesce(void);
-extern void hakios_ufs_quiesce(void);
-extern void hakios_ufs_close(void);
-extern void hakios_virtio_net_quiesce(void);
-extern void hakios_virtio_input_quiesce(void);
-extern void hakios_virtio_sound_quiesce(void);
-extern void hakios_virtio_blk_quiesce(void);
-extern void hakios_var_save_on_return(void);   /* bsd/dev/board/ufs.c: the data volume into the flash */
+extern void darwin_adreno_quiesce(void);
+extern void darwin_adreno_stop(void);
+extern void darwin_adreno_minute(void);
+extern void darwin_wifi_stop(void);
+extern void darwin_wifi_quiesce(void);
+extern void darwin_adsp_stop(void);
+extern void darwin_adsp_quiesce(void);
+extern void darwin_mpss_stop(void);
+extern void darwin_mpss_quiesce(void);
+extern void darwin_ddr_quiesce(void);
+extern void darwin_haptic_quiesce(void);
+extern void darwin_imu_quiesce(void);
+extern void darwin_goodix_quiesce(void);
+extern void darwin_fts_quiesce(void);
+extern void darwin_ft5x06_quiesce(void);
+extern void darwin_torch_quiesce(void);
+extern void darwin_bt_wcn6750_quiesce(void);
+extern void darwin_backlight_quiesce(void);
+extern void darwin_display_quiesce(void);   /* iokit/Kernel/MiniIOMobileFramebuffer.cpp: flipping undone */
+extern void darwin_thermal_quiesce(void);
+extern void darwin_scmi_perf_quiesce(void);
+extern void darwin_camera_quiesce(void);
+extern void darwin_mic_quiesce(void);
+extern void darwin_bt_uart_quiesce(void);
+extern void darwin_ufs_quiesce(void);
+extern void darwin_ufs_close(void);
+extern void darwin_virtio_net_quiesce(void);
+extern void darwin_virtio_input_quiesce(void);
+extern void darwin_virtio_sound_quiesce(void);
+extern void darwin_virtio_blk_quiesce(void);
+extern void darwin_var_save_on_return(void);   /* bsd/dev/board/ufs.c: the data volume into the flash */
 void loader_checkpoint(uint64_t n);
 
 /*
@@ -144,7 +144,7 @@ loader_log_lock_take(void)
 
 /*
  * Lines worth keeping whatever the ring loses: a driver's or a library's of ours being brought up
- * ("dtouch: ", "dgpu: ", "hakios26: ", "exec: ") are copied here as they pass, and appended to the log on
+ * ("dtouch: ", "dgpu: ", "darwin26: ", "exec: ") are copied here as they pass, and appended to the log on
  * the way out (the stock daemons' chatter can push them out of the ring in a minute).
  */
 #define LOADER_KEEP_SIZE (96 * 1024)
@@ -157,8 +157,8 @@ static volatile bool loader_keep_replaying;
 static bool
 loader_keep_wanted(const char *line)
 {
-	static const char *const prefixes[] = { "dtouch: ", "dgpu: ", "hakios26: ", "exec: ", "hakios: crash ", "hakios:   x0 ",
-		"hakios:   frame " };
+	static const char *const prefixes[] = { "dtouch: ", "dgpu: ", "darwin26: ", "exec: ", "darwin: crash ", "darwin:   x0 ",
+		"darwin:   frame " };
 	static unsigned dyld_lines;
 
 	/* boot-arg keep_words="a,b": any line containing one of them (e.g. the wallpaper's: keep_words=oster,allpaper) */
@@ -414,7 +414,7 @@ struct loader_live {
  * loader to hand to the host once the kernel is back. { physical address, bytes, kernel address }.
  */
 uint64_t loader_recording[3];
-/* ... and of the sound (/dev/hakios-audio makes one with boot-arg rec_sound). */
+/* ... and of the sound (/dev/darwin-audio makes one with boot-arg rec_sound). */
 uint64_t loader_sound[3];
 
 struct loader_live loader_live = {
@@ -592,7 +592,7 @@ loader_return(void)
 {
 	static bool quiescing;
 
-	hakios_ufs_close();             /* no read of the storage in flight from here on */
+	darwin_ufs_close();             /* no read of the storage in flight from here on */
 #if defined(GENERIC_PSCI_SMP)
 	/*
 	 * With more than one processor: the others switch themselves off first, and the rest of
@@ -614,30 +614,30 @@ loader_return(void)
 		return;
 	}
 	quiescing = true;
-	hakios_bt_uart_quiesce();     /* Bluetooth enable low and its power/clock votes dropped */
-	hakios_ufs_quiesce();          /* this kernel's requests to the storage done, UEFI's list as it was, for the log */
-	hakios_adreno_quiesce();       /* the GPU block, if it was started, has tables in memory that is about to be reused */
-	hakios_wifi_quiesce();         /* the Wi-Fi DSP, if it still runs (a panic), is not left to itself */
-	hakios_bt_wcn6750_quiesce();   /* the WCN6750 (board/bt_wcn6750.c) held in reset, its UART stopped */
-	hakios_adsp_quiesce();         /* nor the audio DSP */
-	hakios_mpss_quiesce();         /* nor the modem */
-	hakios_ddr_quiesce();          /* and the vote for the memory's bandwidth taken away */
-	hakios_haptic_quiesce();       /* the vibration motor's chip back into reset, if it was let out */
-	hakios_imu_quiesce();          /* the motion sensor's chip powered down, if it was switched on */
-	hakios_goodix_quiesce();       /* the Goodix touch controller's polling stopped, the chip powered down, if it was powered up */
-	hakios_fts_quiesce();          /* the FocalTech touch controller's polling stopped and the chip powered off, likewise */
-	hakios_ft5x06_quiesce();       /* ... and the one on I2C, its bus's pins given back as they were found */
-	hakios_torch_quiesce();        /* the flashlight off, if it was lit */
-	hakios_backlight_quiesce();     /* the panel's light back where the loader expects it */
-	hakios_display_quiesce();       /* the panel back on the firmware's framebuffer, the frame on it copied there (flipping) */
-	hakios_thermal_quiesce();       /* the processors' groups back at the rows they were found at */
-	hakios_scmi_perf_quiesce();     /* ... and, where the firmware sets them (SCMI), at the levels they were found at */
-	hakios_camera_quiesce();       /* the camera powered down, if it was powered up */
-	hakios_mic_quiesce();          /* (what the microphones' path did, said again: it happens in the log's middle) */
-	hakios_virtio_net_quiesce();   /* (the emulator's devices reset: they write no more into memory about to be reused) */
-	hakios_virtio_input_quiesce();
-	hakios_virtio_sound_quiesce();
-	hakios_virtio_blk_quiesce();
+	darwin_bt_uart_quiesce();     /* Bluetooth enable low and its power/clock votes dropped */
+	darwin_ufs_quiesce();          /* this kernel's requests to the storage done, UEFI's list as it was, for the log */
+	darwin_adreno_quiesce();       /* the GPU block, if it was started, has tables in memory that is about to be reused */
+	darwin_wifi_quiesce();         /* the Wi-Fi DSP, if it still runs (a panic), is not left to itself */
+	darwin_bt_wcn6750_quiesce();   /* the WCN6750 (board/bt_wcn6750.c) held in reset, its UART stopped */
+	darwin_adsp_quiesce();         /* nor the audio DSP */
+	darwin_mpss_quiesce();         /* nor the modem */
+	darwin_ddr_quiesce();          /* and the vote for the memory's bandwidth taken away */
+	darwin_haptic_quiesce();       /* the vibration motor's chip back into reset, if it was let out */
+	darwin_imu_quiesce();          /* the motion sensor's chip powered down, if it was switched on */
+	darwin_goodix_quiesce();       /* the Goodix touch controller's polling stopped, the chip powered down, if it was powered up */
+	darwin_fts_quiesce();          /* the FocalTech touch controller's polling stopped and the chip powered off, likewise */
+	darwin_ft5x06_quiesce();       /* ... and the one on I2C, its bus's pins given back as they were found */
+	darwin_torch_quiesce();        /* the flashlight off, if it was lit */
+	darwin_backlight_quiesce();     /* the panel's light back where the loader expects it */
+	darwin_display_quiesce();       /* the panel back on the firmware's framebuffer, the frame on it copied there (flipping) */
+	darwin_thermal_quiesce();       /* the processors' groups back at the rows they were found at */
+	darwin_scmi_perf_quiesce();     /* ... and, where the firmware sets them (SCMI), at the levels they were found at */
+	darwin_camera_quiesce();       /* the camera powered down, if it was powered up */
+	darwin_mic_quiesce();          /* (what the microphones' path did, said again: it happens in the log's middle) */
+	darwin_virtio_net_quiesce();   /* (the emulator's devices reset: they write no more into memory about to be reused) */
+	darwin_virtio_input_quiesce();
+	darwin_virtio_sound_quiesce();
+	darwin_virtio_blk_quiesce();
 	/*
 	 * A panic's text is first collected in the panic buffer and only later
 	 * flushed to the console; if the console itself is what failed, that
@@ -645,7 +645,7 @@ loader_return(void)
 	 */
 	loader_log_linearize();
 	if (!loader_return_entered && loader_keep_len != 0) {
-		loader_log_puts("\n--- kept lines (dtouch, hakios26, exec) ---\n");
+		loader_log_puts("\n--- kept lines (dtouch, darwin26, exec) ---\n");
 		for (uint32_t i = 0; i < loader_keep_len; i++) {
 			loader_log_putc(loader_keep[i]);
 		}
@@ -706,7 +706,7 @@ loader_keep_replay(void)
 	uint32_t at = 0, end = loader_keep_len;
 
 	loader_keep_replaying = true;
-	loader_log_line("\n--- kept lines (dtouch, hakios26, exec), again ---\n");
+	loader_log_line("\n--- kept lines (dtouch, darwin26, exec), again ---\n");
 	while (at < end) {
 		uint32_t n = 0;
 
@@ -746,11 +746,11 @@ loader_return_timer(__unused thread_call_param_t p0, __unused thread_call_param_
 		hk_stack_snapshot();
 	}
 	if (!as_panic) {
-		hakios_var_save_on_return();   /* the data volume kept, while the system is still whole */
-		hakios_adreno_stop();          /* a GPU kept for the system is given back while there is a thread to wait in */
-		hakios_wifi_stop();            /* and the Wi-Fi DSP, if it runs, shut down */
-		hakios_adsp_stop();            /* and the audio DSP */
-		hakios_mpss_stop();            /* and the modem */
+		darwin_var_save_on_return();   /* the data volume kept, while the system is still whole */
+		darwin_adreno_stop();          /* a GPU kept for the system is given back while there is a thread to wait in */
+		darwin_wifi_stop();            /* and the Wi-Fi DSP, if it runs, shut down */
+		darwin_adsp_stop();            /* and the audio DSP */
+		darwin_mpss_stop();            /* and the modem */
 	}
 	/*
 	 * The return is the boot processor's to make (it is the core the loader gave the kernel; the others
@@ -816,11 +816,11 @@ loader_stop_poll(__unused thread_call_param_t p0, __unused thread_call_param_t p
 		for (const char *c = banner; *c; c++) {
 			loader_log_putc(*c);
 		}
-		hakios_var_save_on_return();
-		hakios_adreno_stop();
-		hakios_wifi_stop();
-		hakios_adsp_stop();
-		hakios_mpss_stop();
+		darwin_var_save_on_return();
+		darwin_adreno_stop();
+		darwin_wifi_stop();
+		darwin_adsp_stop();
+		darwin_mpss_stop();
 		loader_return();
 	}
 	clock_interval_to_deadline(1, NSEC_PER_SEC, &deadline);
@@ -866,11 +866,11 @@ extern void MiniIOSurfaceVolatile(uint32_t *idle, uint64_t *idle_bytes, uint32_t
  * daemons, and once none is left and it is below the second, whatever is next in line -- the
  * window server included.
  */
-void hakios_memory_line(char *buf, size_t len);
+void darwin_memory_line(char *buf, size_t len);
 
 /* The line itself, as the heartbeat prints it */
 void
-hakios_memory_line(char *buf, size_t len)
+darwin_memory_line(char *buf, size_t len)
 {
 #define MB(pages)       ((unsigned int)(((uint64_t)(pages) * PAGE_SIZE) >> 20))
 	uint32_t surfaces = 0;
@@ -912,10 +912,10 @@ memory_report(void)
 {
 	char line[256];
 
-	hakios_memory_line(line, sizeof(line));
+	darwin_memory_line(line, sizeof(line));
 	printf("%s", line);
 	memory_volatile_surfaces("");
-	hakios_adreno_minute();                /* (and how warm the GPU is, if it is in use) */
+	darwin_adreno_minute();                /* (and how warm the GPU is, if it is in use) */
 }
 
 /*
@@ -935,7 +935,7 @@ memory_short(void)
 		return;
 	}
 	said_at = loader_live.heartbeat;
-	hakios_memory_line(line, sizeof(line));
+	darwin_memory_line(line, sizeof(line));
 	printf("memory short: %s", line);
 	memory_volatile_surfaces(" (memory short)");
 }
@@ -959,10 +959,10 @@ hv_wdt_feed(void)
  * and the heartbeat raised (FEED), as hv_wdt_pet() does, so that neither the hypervisor nor a watching loader takes a
  * sleeping kernel for a hung one. Says whether the host has asked for the run to end: the system wakes for that.
  */
-bool hakios_sleep_alive(bool feed);
+bool darwin_sleep_alive(bool feed);
 
 bool
-hakios_sleep_alive(bool feed)
+darwin_sleep_alive(bool feed)
 {
 	if (feed) {
 		hv_wdt_feed();
@@ -1005,7 +1005,7 @@ hv_wdt_pet_init(void)
 STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, hv_wdt_pet_init);
 
 /*
- * hakios: a crash report in the loader's log. A process that dies of a signal that would dump core
+ * darwin: a crash report in the loader's log. A process that dies of a signal that would dump core
  * (SIGABRT, SIGSEGV, SIGBUS, SIGTRAP, SIGILL) leaves its registers and the return addresses of its
  * frame chain here, with the shared cache's slide, so they can be named offline (ipsw dyld a2s); Darwin's
  * own crash reports need daemons that are not running yet. Called on the dying thread, from postsig.
@@ -1030,12 +1030,12 @@ hk_crash_report(const char *name, int pid, int sig)
 	if (ss == NULL || !is_saved_state64(ss)) {
 		return;
 	}
-	snprintf(line, sizeof(line), "hakios: crash %s[%d] signal %d pc %llx lr %llx sp %llx far %llx esr %llx slide %llx\n",
+	snprintf(line, sizeof(line), "darwin: crash %s[%d] signal %d pc %llx lr %llx sp %llx far %llx esr %llx slide %llx\n",
 	    name, pid, sig, HK_USER_ADDR(get_saved_state_pc(ss)), HK_USER_ADDR(get_saved_state_lr(ss)),
 	    get_saved_state_sp(ss), get_saved_state_far(ss), (unsigned long long)get_saved_state_esr(ss),
 	    (unsigned long long)task->task_shared_region_slide);
 	loader_log_line(line);
-	snprintf(line, sizeof(line), "hakios:   x0 %llx x1 %llx x2 %llx x3 %llx x8 %llx x16 %llx\n",
+	snprintf(line, sizeof(line), "darwin:   x0 %llx x1 %llx x2 %llx x3 %llx x8 %llx x16 %llx\n",
 	    get_saved_state_reg(ss, 0), get_saved_state_reg(ss, 1), get_saved_state_reg(ss, 2),
 	    get_saved_state_reg(ss, 3), get_saved_state_reg(ss, 8), get_saved_state_reg(ss, 16));
 	loader_log_line(line);
@@ -1044,7 +1044,7 @@ hk_crash_report(const char *name, int pid, int sig)
 		if (copyin((user_addr_t)fp, frame, sizeof(frame)) != 0) {
 			break;
 		}
-		snprintf(line, sizeof(line), "hakios:   frame %d: %llx\n", i, HK_USER_ADDR(frame[1]));
+		snprintf(line, sizeof(line), "darwin:   frame %d: %llx\n", i, HK_USER_ADDR(frame[1]));
 		loader_log_line(line);
 		if (frame[0] <= fp) {
 			break;
@@ -1053,7 +1053,7 @@ hk_crash_report(const char *name, int pid, int sig)
 	}
 	/* and where this project's own libraries were loaded in it, for the frames that are in them
 	 * (dyld's all_image_infos: version, count, then the array of { load address, path, date });
-	 * ours are those of the small image, which stage0 mounts at /hakios */
+	 * ours are those of the small image, which stage0 mounts at /darwin */
 	if (task->all_image_info_addr != 0) {
 		uint32_t head[2];
 		uint64_t array = 0;
@@ -1074,10 +1074,10 @@ hk_crash_report(const char *name, int pid, int sig)
 
 				(void)copyinstr((user_addr_t)info[1], path, sizeof(path) - 1, &got);
 				path[sizeof(path) - 1] = '\0';
-				if (strnstr(path, "/hakios/", sizeof(path)) == NULL) {
+				if (strnstr(path, "/darwin/", sizeof(path)) == NULL) {
 					continue;
 				}
-				snprintf(line, sizeof(line), "hakios:   frame image %llx %s\n", info[0], path);
+				snprintf(line, sizeof(line), "darwin:   frame image %llx %s\n", info[0], path);
 				loader_log_line(line);
 			}
 		}
@@ -1085,7 +1085,7 @@ hk_crash_report(const char *name, int pid, int sig)
 }
 
 /*
- * hakios: where the threads of a few processes are when the run ends: each thread's user pc and lr
+ * darwin: where the threads of a few processes are when the run ends: each thread's user pc and lr
  * and the return addresses of its frame chain (read from its own memory), with the shared cache's
  * slide, for naming offline. Boot-arg stacks="name name ..." (p_comm, at most 16 characters each);
  * by default the window server and the system shell.
@@ -1155,7 +1155,7 @@ hk_stack_snapshot(void)
 
 		task = found[t];
 		p = get_bsdtask_info(task);
-		snprintf(line, sizeof(line), "hakios: stacks of %s (slide %x)\n", p ? proc_name_address(p) : "?",
+		snprintf(line, sizeof(line), "darwin: stacks of %s (slide %x)\n", p ? proc_name_address(p) : "?",
 		    task->task_shared_region_slide);
 		loader_log_line(line);
 		task_lock(task);
@@ -1192,7 +1192,7 @@ hk_stack_snapshot(void)
 					}
 					(void)vm_map_read_user(task->map, info[1], path, sizeof(path) - 1);
 					path[sizeof(path) - 1] = '\0';
-					snprintf(line, sizeof(line), "hakios:   image %llx %s\n", info[0], path);
+					snprintf(line, sizeof(line), "darwin:   image %llx %s\n", info[0], path);
 					loader_log_line(line);
 				}
 			}
@@ -1213,7 +1213,7 @@ hk_stack_snapshot(void)
 				}
 				fp = frame[0];
 			}
-			snprintf(line, sizeof(line), "hakios:   thread %llx pc %llx lr %llx:%s\n", regs[r].id,
+			snprintf(line, sizeof(line), "darwin:   thread %llx pc %llx lr %llx:%s\n", regs[r].id,
 			    HK_USER_ADDR(regs[r].pc), HK_USER_ADDR(regs[r].lr), chain);
 			loader_log_line(line);
 		}

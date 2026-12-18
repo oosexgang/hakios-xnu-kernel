@@ -54,7 +54,7 @@
  *              the audio services are up, and which there are (see step_apr())
  *
  * Once everything is up with adsp=1, the sound's path takes over (board/sound.c, boot-arg sound=N):
- * hakios_adsp_apr() is how it speaks to the audio services (any service, port and token; what
+ * darwin_adsp_apr() is how it speaks to the audio services (any service, port and token; what
  * nobody waits for goes to its handler of events), and it is stopped before the DSP is.
  *
  * What is started is stopped: when the steps are over (unless adsp_keep=1, and then when the run
@@ -107,10 +107,10 @@
 #include "time.h"
 
 /* What the Wi-Fi's DSP and this one both use (board/wifi.c). */
-extern lck_mtx_t hakios_aop_mailbox_lock;
-extern lck_mtx_t hakios_smem_alloc_lock;
+extern lck_mtx_t darwin_aop_mailbox_lock;
+extern lck_mtx_t darwin_smem_alloc_lock;
 
-static LCK_GRP_DECLARE(adsp_lock_group, "hakios-adsp");
+static LCK_GRP_DECLARE(adsp_lock_group, "darwin-adsp");
 
 #define STEPS                   11
 
@@ -212,7 +212,7 @@ option(const char *name)
 
 /* ---- register access (as in board/wifi.c) ------------------------------------------------------- */
 
-#define HAKIOS_MMIO_EXACT
+#define DARWIN_MMIO_EXACT
 #include "mmio.h"
 
 struct block {
@@ -267,8 +267,8 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
 
 /* ---- the shared memory (board/wifi.c, step 1) --------------------------------------------------- */
 
-#define SMEM_PHYS               ((unsigned long)hakios_board()->ipc.smem)       /* the SoC file's ipc { } */
-#define SMEM_SIZE               (hakios_board()->ipc.smem_size)
+#define SMEM_PHYS               ((unsigned long)darwin_board()->ipc.smem)       /* the SoC file's ipc { } */
+#define SMEM_SIZE               (darwin_board()->ipc.smem_size)
 #define SMEM_US                 0
 #define SMEM_ADSP               2               /* dt: qcom,remote-pid of qcom,smp2p-adsp and qcom,glink/adsp */
 
@@ -291,17 +291,17 @@ smem_peek(uint64_t offset, void *to, uint32_t size)
 	if (smem == NULL) {
 		smem = (const volatile uint8_t *)ml_io_map_unmappable(SMEM_PHYS, SMEM_SIZE, VM_WIMG_WCOMB);
 	}
-	return hakios_smem_peek(&(struct hakios_smem){ smem, SMEM_SIZE }, offset, to, size);
+	return darwin_smem_peek(&(struct darwin_smem){ smem, SMEM_SIZE }, offset, to, size);
 }
 
 /* The area for board/smem.h, mapped if it was not yet. */
-static struct hakios_smem
+static struct darwin_smem
 smem_area(void)
 {
 	uint8_t first;
 
 	(void)smem_peek(0, &first, sizeof(first));
-	return (struct hakios_smem){ smem, SMEM_SIZE };
+	return (struct darwin_smem){ smem, SMEM_SIZE };
 }
 
 static void
@@ -319,25 +319,25 @@ smem_word(uint32_t offset)
 static uint32_t
 smem_partition(uint16_t one, uint16_t other, uint32_t *cacheline, uint32_t *size)
 {
-	struct hakios_smem area = smem_area();
+	struct darwin_smem area = smem_area();
 
-	return hakios_smem_partition(&area, one, other, cacheline, size);
+	return darwin_smem_partition(&area, one, other, cacheline, size);
 }
 
 static unsigned
 smem_items(uint32_t partition, uint32_t cacheline, struct smem_item *found, unsigned max)
 {
-	struct hakios_smem area = smem_area();
+	struct darwin_smem area = smem_area();
 
-	return hakios_smem_items(&area, partition, cacheline, found, max);
+	return darwin_smem_items(&area, partition, cacheline, found, max);
 }
 
 static uint32_t
 smem_item(uint32_t item, uint32_t *size)
 {
-	struct hakios_smem area = smem_area();
+	struct darwin_smem area = smem_area();
 
-	return hakios_smem_item(&area, SMEM_US, SMEM_ADSP, item, size);
+	return darwin_smem_item(&area, SMEM_US, SMEM_ADSP, item, size);
 }
 
 static void
@@ -569,7 +569,7 @@ mailbox_send(const char *text)
 	bool sent = false;
 
 	if (!leaving) {
-		lck_mtx_lock(&hakios_aop_mailbox_lock);
+		lck_mtx_lock(&darwin_aop_mailbox_lock);
 	}
 	if (our_box == 0 && (leaving || !mailbox_open())) {
 		goto out;
@@ -596,7 +596,7 @@ mailbox_send(const char *text)
 	sent = true;
 out:
 	if (!leaving) {
-		lck_mtx_unlock(&hakios_aop_mailbox_lock);
+		lck_mtx_unlock(&darwin_aop_mailbox_lock);
 	}
 	return sent;
 }
@@ -618,15 +618,15 @@ out:
  * the list of its levels that the boot loader's command database keeps (cmd-db.c), the first
  * position at or above the level wanted.
  */
-#define CMD_DB_PHYS             (hakios_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (hakios_board()->rpmh.cmd_db_size)
+#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
+#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
 
 #include "cmd_db.h"
 
 static const struct cmd_db_header *cmd_db;
 
 static struct block rsc = { "rsc", 0, 0x10000 };        /* where: the SoC file's rpmh { }, at the start */
-#define RSC_TCS_BASE            (hakios_board()->rpmh.tcs_offset)
+#define RSC_TCS_BASE            (darwin_board()->rpmh.tcs_offset)
 #define RSC_IRQ_STATUS          (RSC_TCS_BASE + 0x04)   /* a bit per TCS: done */
 #define RSC_IRQ_CLEAR           (RSC_TCS_BASE + 0x08)
 #define RSC_TCS(n)              (RSC_TCS_BASE + 672 * (n))
@@ -653,11 +653,11 @@ rail_position(const char *name, uint32_t level, uint32_t *address)
 	if (cmd_db == NULL) {
 		cmd_db = (const struct cmd_db_header *)ml_io_map_unmappable(CMD_DB_PHYS, CMD_DB_SIZE, VM_WIMG_WCOMB);
 	}
-	if (!hakios_cmd_db_valid(cmd_db)) {
+	if (!darwin_cmd_db_valid(cmd_db)) {
 		printf("adsp: %u: the boot loader's command database is not there\n", step);
 		return -1;
 	}
-	at_rpmh = hakios_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, levels, 16, &count);
+	at_rpmh = darwin_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, levels, 16, &count);
 	if (at_rpmh == 0) {
 		printf("adsp: %u: RPMh has no \"%s\"\n", step, name);
 		return -1;
@@ -683,9 +683,9 @@ static bool
 rails(uint32_t level)
 {
 	bool done;
-	if (!leaving) hakios_rpmh_lock();
+	if (!leaving) darwin_rpmh_lock();
 	done = rails_locked(level);
-	if (!leaving) hakios_rpmh_unlock();
+	if (!leaving) darwin_rpmh_unlock();
 	return done;
 }
 
@@ -727,7 +727,7 @@ rails_locked(uint32_t level)
 	}
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_WAIT_FOR_DONE, 3);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_ENABLED, 3);
-	hakios_barrier();
+	darwin_barrier();
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) & ~TCS_TRIGGER);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_ACTIVE_MODE);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_TRIGGER);
@@ -831,18 +831,18 @@ root_file(const char *name, uint64_t *size)
 static bool from_root;                  /* a file of the image came from the root (for the log) */
 
 /* For the sound (board/sound.c): a file of /fw on the root, read whole into memory of ours, and given back. */
-extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);   /* board/image.c */
+extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);   /* board/image.c */
 
 const uint8_t *
-hakios_adsp_fw_file(const char *name, uint64_t *size)
+darwin_adsp_fw_file(const char *name, uint64_t *size)
 {
 	/*
 	 * fw/ of the small image first, where Darwin 26/27's boots have the phone's firmware (firmware/BOARD/fw/;
 	 * their system image has no /fw): a copy, so that the caller gives back what it was given either way
-	 * (hakios_adsp_fw_free()). Then the root's, as on 16.5.
+	 * (darwin_adsp_fw_free()). Then the root's, as on 16.5.
 	 */
 	uint64_t found = 0;
-	const uint8_t *in_image = hakios_image_file("fw", name, &found, NULL);
+	const uint8_t *in_image = darwin_image_file("fw", name, &found, NULL);
 	uint8_t *copy;
 
 	if (in_image != NULL && found != 0 && (copy = kalloc_data(found, Z_WAITOK)) != NULL) {
@@ -854,7 +854,7 @@ hakios_adsp_fw_file(const char *name, uint64_t *size)
 }
 
 void
-hakios_adsp_fw_free(const uint8_t *data, uint64_t size)
+darwin_adsp_fw_free(const uint8_t *data, uint64_t size)
 {
 	uint8_t *ours = __DECONST(uint8_t *, data);
 
@@ -872,7 +872,7 @@ image_file(const char *name, uint64_t *size, bool *owned)
 {
 	*owned = false;
 	{
-		const uint8_t *data = hakios_image_file("fw", name, size, NULL);  /* (board/image.c) */
+		const uint8_t *data = darwin_image_file("fw", name, size, NULL);  /* (board/image.c) */
 
 		if (data != NULL) {
 			return data;
@@ -1022,9 +1022,9 @@ step_mailbox(void)
 	bool open;
 
 	announce("open the mailbox to the always-on processor, unless it is open: words of its message memory, and its doorbell");
-	lck_mtx_lock(&hakios_aop_mailbox_lock);
+	lck_mtx_lock(&darwin_aop_mailbox_lock);
 	open = mailbox_open();
-	lck_mtx_unlock(&hakios_aop_mailbox_lock);
+	lck_mtx_unlock(&darwin_aop_mailbox_lock);
 	return open;
 }
 
@@ -1046,7 +1046,7 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
 	printf("adsp: %u: about to ask TrustZone %s: smc %#llx, arguments %#llx, %#llx, %#llx\n", step, what, function, first,
 	    second, third);
 	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
-	result = hakios_scm_call(function, arguments, first, second, third, answer);
+	result = darwin_scm_call(function, arguments, first, second, third, answer);
 	if (result == SCM_GAVE_UP) {
 		printf("adsp: %u: TrustZone keeps saying the call was interrupted\n", step);
 		return -1;
@@ -1090,7 +1090,7 @@ dsp_listen(const struct smp2p *theirs)
 		printf("adsp: %u: the DSP's flags say it has restarted (%#x): answered in our flags (bit 1 = %u), and its SMP2P doorbell\n",
 		    step, theirs->flags, smp2p_restart_acked);
 		smem_poke(our_item + SMP2P_AT_FLAGS, (ours.flags & ~SMP2P_RESTART_ACK) | (smp2p_restart_acked ? SMP2P_RESTART_ACK : 0));
-		hakios_barrier();
+		darwin_barrier();
 		wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
 	}
 }
@@ -1128,7 +1128,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
 	    OUR_ENTRY_STOP, SMEM_PHYS + value_at);
 	snprintf(last_write, sizeof(last_write), "step %u asked the audio DSP to stop", step);
 	smem_poke(value_at, ours.entry[entry].value | DSP_STOP);
-	hakios_barrier();
+	darwin_barrier();
 	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
 	asked = now = now_us();
 	while (now - asked < bound_ms * 1000ull) {
@@ -1143,7 +1143,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
 	    "THE AUDIO DSP ACKNOWLEDGES THE STOP" : "THE AUDIO DSP DOES NOT ACKNOWLEDGE THE STOP", (now - asked) / 1000,
 	    (now - asked) % 1000, state);
 	smem_poke(value_at, ours.entry[entry].value & ~DSP_STOP);
-	hakios_barrier();
+	darwin_barrier();
 	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
 	return (state & DSP_STOP_ACK) != 0;
 }
@@ -1216,8 +1216,8 @@ step_header(void)
 		return false;
 	}
 	memcpy((void *)page, image.header, image.header_size);
-	hakios_cache_flush(page, page + PAGE_SIZE);
-	hakios_barrier();
+	darwin_cache_flush(page, page + PAGE_SIZE);
+	darwin_barrier();
 	result = scm("to take the audio DSP's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, PAS_ADSP, kvtophys(page), 0, &answer);
 	/* (TrustZone has taken its copy by the time the call returns: Linux's qcom_scm_pas_init_image() frees it then too) */
 	kmem_free(kernel_map, page, PAGE_SIZE);
@@ -1279,7 +1279,7 @@ step_image(void)
 		written += image.segment[s].file_size;
 		cleared += image.segment[s].memory_size - image.segment[s].file_size;
 	}
-	hakios_barrier();
+	darwin_barrier();
 	for (unsigned s = 0; s < image.segments; s++) {
 		volatile uint64_t *from = dsp_memory + image.segment[s].at / 8;
 
@@ -1289,7 +1289,7 @@ step_image(void)
 	}
 	printf("adsp: %u: %u segments, %llu bytes written and %llu cleared; read back, %llu words of eight bytes differ\n", step,
 	    image.segments, written, cleared, wrong);
-	hakios_barrier();
+	darwin_barrier();
 	ml_io_unmap((vm_offset_t)dsp_memory, ADSP_MEMORY_SIZE);
 	image_written = wrong == 0;
 	image_forget();                         /* (it is in the DSP's memory now: what was read of the root, given back) */
@@ -1312,7 +1312,7 @@ our_item_make(uint32_t partition)
 	uint32_t owner = ~0u, at;
 	bool made = false;
 
-	lck_mtx_lock(&hakios_smem_alloc_lock);         /* (the Wi-Fi's start allocates under the same hardware lock) */
+	lck_mtx_lock(&darwin_smem_alloc_lock);         /* (the Wi-Fi's start allocates under the same hardware lock) */
 	need(&smem_lock);
 	printf("adsp: %u: about to take the lock (%#x), write an entry for item %u with %u bytes behind it at the partition's mark, "
 	    "move the mark by %u, and release the lock\n", step, smem_lock.phys + LOCK_OWNER, ITEM_SMP2P_OURS, item_size, need_bytes);
@@ -1327,7 +1327,7 @@ our_item_make(uint32_t partition)
 	}
 	if (owner != LOCK_US) {
 		printf("adsp: %u: THE LOCK IS HELD BY PROCESSOR %u AND STAYS SO FOR A SECOND: nothing is written\n", step, owner);
-		lck_mtx_unlock(&hakios_smem_alloc_lock);
+		lck_mtx_unlock(&darwin_smem_alloc_lock);
 		return false;
 	}
 	if (!smem_peek(partition, &header, sizeof(header)) || header.free_uncached > header.free_cached ||
@@ -1355,14 +1355,14 @@ our_item_make(uint32_t partition)
 	smem_poke(partition + at + 4, item_size);
 	smem_poke(partition + at + 8, item_size - (uint32_t)sizeof(struct smp2p));
 	smem_poke(partition + at + 12, 0);
-	hakios_barrier();
+	darwin_barrier();
 	smem_poke(partition + __offsetof(struct smem_partition, free_uncached), at + need_bytes);
-	hakios_barrier();
+	darwin_barrier();
 	made = true;
 out:
 	wr(smem_lock.base + LOCK_OWNER, 0);
 	printf("adsp: %u: the lock is released (it reads %u)\n", step, rd(smem_lock.base + LOCK_OWNER));
-	lck_mtx_unlock(&hakios_smem_alloc_lock);
+	lck_mtx_unlock(&darwin_smem_alloc_lock);
 	return made;
 }
 
@@ -1401,7 +1401,7 @@ step_our_item(void)
 	for (uint32_t at = 0; at < sizeof(ours); at += 4) {
 		smem_poke(our_item + at, 0);
 	}
-	hakios_barrier();
+	darwin_barrier();
 	smem_poke(our_item, SMP2P_MAGIC);
 	smem_poke(our_item + SMP2P_AT_PROCESSORS, SMEM_US | SMEM_ADSP << 16);
 	strlcpy((char *)name, OUR_ENTRY_STOP, sizeof(name));
@@ -1410,9 +1410,9 @@ step_our_item(void)
 	}
 	smem_poke(our_item + SMP2P_AT_COUNTS, 16 | 1u << 16);
 	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8);
-	hakios_barrier();
+	darwin_barrier();
 	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8 | SMP2P_VERSION);
-	hakios_barrier();
+	darwin_barrier();
 	smp2p_agreed = smp2p_restart_acks = smp2p_restart_acked = false;
 	need(&ipcc);
 	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
@@ -1680,7 +1680,7 @@ glink_reset(void)
 		printf("adsp: %u: about to write our two marks there (+4, +8): 0\n", step);
 		smem_poke(descriptor + GLINK_OUR_HEAD, 0);
 		smem_poke(descriptor + GLINK_THEIR_TAIL, 0);
-		hakios_barrier();
+		darwin_barrier();
 	}
 }
 
@@ -1691,7 +1691,7 @@ glink_waiting(void)
 	    smem_word(glink.descriptor + GLINK_THEIR_TAIL), glink.theirs_size);
 
 	/* (the head read before the bytes it says are there: the DSP wrote them before it moved the head) */
-	hakios_barrier();
+	darwin_barrier();
 	return unread;
 }
 
@@ -1705,7 +1705,7 @@ static void
 glink_advance(uint32_t count)
 {
 	/* (every byte of them read before the tail gives their room back to the DSP) */
-	hakios_barrier();
+	darwin_barrier();
 	smem_poke(glink.descriptor + GLINK_THEIR_TAIL,
 	    glink_queue_after(smem_word(glink.descriptor + GLINK_THEIR_TAIL), count, glink.theirs_size));
 }
@@ -1728,9 +1728,9 @@ glink_put(const void *first, uint32_t first_length, const void *second, uint32_t
 		return false;
 	}
 	(void)glink_queue_put(queue, glink.ours_size, head, first, first_length, second, second_length);
-	hakios_barrier();
+	darwin_barrier();
 	smem_poke(glink.descriptor + GLINK_OUR_HEAD, glink_queue_after(head, padded, glink.ours_size));
-	hakios_barrier();
+	darwin_barrier();
 	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_GLINK);
 	glink.said++;
 	return true;
@@ -2120,13 +2120,13 @@ glink_send(struct glink_channel *channel, const void *data, uint32_t length)
  * channel.
  */
 #include "qrtr_frame.h"             /* the header in either version, its constants, and where the datagram is */
-#define HAKIOS_QRTR_MAX         8192            /* the most a datagram holds, either way */
+#define DARWIN_QRTR_MAX         8192            /* the most a datagram holds, either way */
 #define QRTR_FIRST_PORT         0x4000u         /* where Linux begins numbering ports that ask for no number */
 
-struct hakios_qrtr_port {
+struct darwin_qrtr_port {
 	uint32_t number;                        /* 0: free */
-	hakios_qrtr_receive_t receive;
-	hakios_qrtr_server_t server;
+	darwin_qrtr_receive_t receive;
+	darwin_qrtr_server_t server;
 	void *context;
 	struct {
 		uint32_t service, instance;     /* the instance as on the wire: version | instance << 8; 0: any */
@@ -2137,7 +2137,7 @@ struct hakios_qrtr_port {
 
 static LCK_MTX_DECLARE(qrtr_lock, &adsp_lock_group);    /* the tables below */
 static LCK_MTX_DECLARE(qrtr_calling, &adsp_lock_group); /* held by the link's thread around a callback */
-static struct hakios_qrtr_port qrtr_ports[8];
+static struct darwin_qrtr_port qrtr_ports[8];
 static struct {
 	uint32_t service, instance, node, port;
 	bool there;
@@ -2154,7 +2154,7 @@ qrtr_out_packet(uint32_t type, uint32_t from_port, uint32_t to_node, uint32_t to
 	struct qrtr_header *packet;
 	int error;
 
-	if (length == 0 || length > HAKIOS_QRTR_MAX) {
+	if (length == 0 || length > DARWIN_QRTR_MAX) {
 		return EMSGSIZE;
 	}
 	packet = kalloc_data(sizeof(*packet) + padded, Z_WAITOK | Z_ZERO);
@@ -2188,7 +2188,7 @@ qrtr_tell(uint32_t service, uint32_t instance, uint32_t node, uint32_t port, boo
 {
 	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
 		for (unsigned l = 0; l < 4; l++) {
-			hakios_qrtr_server_t server = NULL;
+			darwin_qrtr_server_t server = NULL;
 			void *context;
 
 			lck_mtx_lock(&qrtr_lock);
@@ -2291,7 +2291,7 @@ static void
 qrtr_input(const uint8_t *data, uint32_t length)
 {
 	struct qrtr_header header;
-	hakios_qrtr_receive_t receive = NULL;
+	darwin_qrtr_receive_t receive = NULL;
 	void *context = NULL;
 	uint32_t at;
 
@@ -2347,7 +2347,7 @@ qrtr_fresh(void)
 {
 	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
 		for (unsigned l = 0; l < 4; l++) {
-			hakios_qrtr_server_t server;
+			darwin_qrtr_server_t server;
 			uint32_t service, instance;
 			void *context;
 
@@ -2372,10 +2372,10 @@ qrtr_fresh(void)
 	}
 }
 
-static struct hakios_qrtr_port *
-qrtr_open(hakios_qrtr_receive_t receive, hakios_qrtr_server_t server, void *context)
+static struct darwin_qrtr_port *
+qrtr_open(darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
 {
-	struct hakios_qrtr_port *port = NULL;
+	struct darwin_qrtr_port *port = NULL;
 
 	lck_mtx_lock(&qrtr_lock);
 	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]) && port == NULL; p++) {
@@ -2393,16 +2393,16 @@ qrtr_open(hakios_qrtr_receive_t receive, hakios_qrtr_server_t server, void *cont
 }
 
 static int
-qrtr_send(struct hakios_qrtr_port *port, uint32_t node, uint32_t to, const void *data, size_t length)
+qrtr_send(struct darwin_qrtr_port *port, uint32_t node, uint32_t to, const void *data, size_t length)
 {
-	if (port == NULL || port->number == 0 || length > HAKIOS_QRTR_MAX) {
+	if (port == NULL || port->number == 0 || length > DARWIN_QRTR_MAX) {
 		return EINVAL;
 	}
 	return qrtr_out_packet(QRTR_DATA, port->number, node, to, data, (uint32_t)length);
 }
 
 static int
-qrtr_lookup(struct hakios_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
+qrtr_lookup(struct darwin_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
 {
 	int error = ENOSPC;
 
@@ -2421,7 +2421,7 @@ qrtr_lookup(struct hakios_qrtr_port *port, uint32_t service, uint32_t version, u
 }
 
 static void
-qrtr_close(struct hakios_qrtr_port *port)
+qrtr_close(struct darwin_qrtr_port *port)
 {
 	struct qrtr_control gone = { .command = QRTR_DEL_CLIENT, .words = { QRTR_US, port ? port->number : 0 } };
 	bool outside = current_thread() != link_thread_is;
@@ -2443,26 +2443,26 @@ qrtr_close(struct hakios_qrtr_port *port)
 	}
 }
 
-static const struct hakios_qrtr_ops qrtr_ops = { .open = qrtr_open, .send = qrtr_send, .lookup = qrtr_lookup, .close = qrtr_close };
+static const struct darwin_qrtr_ops qrtr_ops = { .open = qrtr_open, .send = qrtr_send, .lookup = qrtr_lookup, .close = qrtr_close };
 
 /* The audio DSP's QRTR for the rest of the kernel: NULL until the link is up (sys/board/qrtr.h). */
-const struct hakios_qrtr_ops *
-hakios_adsp_qrtr(void)
+const struct darwin_qrtr_ops *
+darwin_adsp_qrtr(void)
 {
 	return glink.channel[CHANNEL_QRTR].open ? &qrtr_ops : NULL;
 }
 
 /* FastRPC's channel, for board/fastrpc.c: whether it is open both ways, and one message on it (may sleep). */
 bool
-hakios_adsp_fastrpc_open(void)
+darwin_adsp_fastrpc_open(void)
 {
 	return glink.up && glink.channel[CHANNEL_FASTRPC].open;
 }
 
 int
-hakios_adsp_fastrpc_send(const void *message, uint32_t length)
+darwin_adsp_fastrpc_send(const void *message, uint32_t length)
 {
-	if (!hakios_adsp_fastrpc_open()) {
+	if (!darwin_adsp_fastrpc_open()) {
 		return ENXIO;
 	}
 	return glink_send(&glink.channel[CHANNEL_FASTRPC], message, length);
@@ -2507,8 +2507,8 @@ static struct {
 static uint32_t apr_in, apr_out, apr_next_token = 1;
 static bool audio_up;                   /* the core service has said that the audio services are up (step 11) */
 static uint32_t apr_waited_for;         /* the token a question waits for the answer to; 0: none */
-static hakios_apr_events_t apr_events; /* the sound's (board/sound.c): what nobody waits for */
-static hakios_apr_events_t apr_events_second;  /* the microphones' (board/mic.c) */
+static darwin_apr_events_t apr_events; /* the sound's (board/sound.c): what nobody waits for */
+static darwin_apr_events_t apr_events_second;  /* the microphones' (board/mic.c) */
 static LCK_MTX_DECLARE(apr_lock, &adsp_lock_group);     /* one question at a time */
 
 /* A packet from the DSP's audio services. From the link's thread. */
@@ -2532,7 +2532,7 @@ apr_input(const uint8_t *data, uint32_t length)
 	payload = (header.size < length ? header.size : length) - header_length;
 	apr_in++;
 	if (header.token != apr_waited_for || apr_waited_for == 0) {
-		hakios_apr_events_t events = apr_events;
+		darwin_apr_events_t events = apr_events;
 		uint32_t words[64];
 
 		bzero(words, sizeof(words));
@@ -2582,8 +2582,8 @@ apr_input(const uint8_t *data, uint32_t length)
  * The port is the service's own numbering of what the command is for (ASM: session << 8 | stream).
  */
 bool
-hakios_adsp_apr(uint8_t service, uint16_t port, uint32_t token, uint32_t opcode, const void *payload, uint32_t length,
-    uint32_t ms, struct hakios_apr_answer *answer)
+darwin_adsp_apr(uint8_t service, uint16_t port, uint32_t token, uint32_t opcode, const void *payload, uint32_t length,
+    uint32_t ms, struct darwin_apr_answer *answer)
 {
 	uint8_t packet[sizeof(struct apr_header) + 256];
 	struct apr_header *header = (struct apr_header *)packet;
@@ -2648,13 +2648,13 @@ hakios_adsp_apr(uint8_t service, uint16_t port, uint32_t token, uint32_t opcode,
 }
 
 void
-hakios_adsp_apr_events(hakios_apr_events_t handler)
+darwin_adsp_apr_events(darwin_apr_events_t handler)
 {
 	apr_events = handler;
 }
 
 void
-hakios_adsp_apr_events_second(hakios_apr_events_t handler)
+darwin_adsp_apr_events_second(darwin_apr_events_t handler)
 {
 	apr_events_second = handler;
 }
@@ -2663,7 +2663,7 @@ hakios_adsp_apr_events_second(hakios_apr_events_t handler)
 static bool
 apr_ask(uint8_t service, uint32_t opcode, const void *payload, uint32_t length, uint32_t ms)
 {
-	return hakios_adsp_apr(service, 0, 0, opcode, payload, length, ms, NULL);
+	return darwin_adsp_apr(service, 0, 0, opcode, payload, length, ms, NULL);
 }
 
 /* ---- the battery manager, on the channel PMIC_RTR_ADSP_APPS ------------------------------------------ */
@@ -2678,7 +2678,7 @@ apr_ask(uint8_t service, uint32_t opcode, const void *payload, uint32_t length, 
  * that a get does not use, and is answered with the property's number, its value and a result (0:
  * good). Only gets are sent from here: nothing is set, no limit, no current, no notice asked for.
  * With adsp=1 (battmgr=0: not) it is asked every BATTMGR_SECONDS while the DSP runs, and what it says
- * goes to bsd/dev/board/battery.c (hakios_battery_report()), and from there to the power source
+ * goes to bsd/dev/board/battery.c (darwin_battery_report()), and from there to the power source
  * that Darwin reads (iokit/Kernel/BoardBattery.cpp). battmgr=2: every property once, for the log.
  * Between two rounds the USB port alone is asked about every half second, and a charger plugged in or
  * pulled out has a round made at once and two more after it (board/plug_watch_core.h): Darwin hears of it
@@ -2828,7 +2828,7 @@ battmgr_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 	}
 	for (unsigned round = 0; battmgr.wanted && glink.up && glink.channel[CHANNEL_PMIC].open; round++) {
-		struct hakios_battery_state b = { .size = sizeof(b) };
+		struct darwin_battery_state b = { .size = sizeof(b) };
 		uint32_t capacity = 0, status = 0, present = 0, volt = 0, curr = 0, temp = 0, usb = 0;
 		uint32_t usb_type = 0, usb_volt = 0, usb_curr = 0, charge = 0;
 		static uint32_t full, design, cycles;
@@ -2868,7 +2868,7 @@ battmgr_thread(__unused void *parameter, __unused wait_result_t result)
 			b.usb_type = (int32_t)usb_type;
 			b.usb_voltage_uv = (int32_t)usb_volt;
 			b.usb_current_ua = (int32_t)usb_curr;
-			hakios_battery_report(&b);
+			darwin_battery_report(&b);
 		}
 		if (round < 3 || round % 6 == 0 || !good) {
 			tell("adsp: battmgr: %s capacity %u (hundredths of a percent), status %u, present %u, %d uV, %d uA, temperature %d "
@@ -3001,7 +3001,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			} else if (from == CHANNEL_PMIC) {
 				battmgr_input(packet->data, packet->length);
 			} else if (from == CHANNEL_FASTRPC) {
-				hakios_fastrpc_input(packet->data, packet->length);
+				darwin_fastrpc_input(packet->data, packet->length);
 			} else {
 				apr_input(packet->data, packet->length);
 			}
@@ -3240,13 +3240,13 @@ steps_over(uint32_t done)
 
 /* When the run ends in order: a DSP that runs is shut down, for the next kernel to start again. */
 void
-hakios_adsp_stop(void)
+darwin_adsp_stop(void)
 {
 	battmgr_stop();
-	hakios_ssc_dsp_down();                 /* (the sensors' streams stopped and their port given back first) */
-	hakios_fastrpc_dsp_down();             /* (and the sensors' domain no longer served) */
-	hakios_sound_dsp_down();               /* the amplifiers, the stream and the port first, while the DSP still listens */
-	hakios_mic_dsp_down();                 /* ... and the microphones' path: its stream, its votes and clocks, the codec */
+	darwin_ssc_dsp_down();                 /* (the sensors' streams stopped and their port given back first) */
+	darwin_fastrpc_dsp_down();             /* (and the sensors' domain no longer served) */
+	darwin_sound_dsp_down();               /* the amplifiers, the stream and the port first, while the DSP still listens */
+	darwin_mic_dsp_down();                 /* ... and the microphones' path: its stream, its votes and clocks, the codec */
 	lck_mtx_lock(&dsp_lock);
 	if (dsp_started) {
 		unsigned services = 0;
@@ -3267,9 +3267,9 @@ hakios_adsp_stop(void)
 
 /* The same on a panic's way back to the loader: one processor, interrupts off, no lock, no sleep. */
 void
-hakios_adsp_quiesce(void)
+darwin_adsp_quiesce(void)
 {
-	hakios_sound_quiesce();                /* the amplifiers off, whatever the DSP's state */
+	darwin_sound_quiesce();                /* the amplifiers off, whatever the DSP's state */
 	if (!dsp_started) {
 		return;
 	}
@@ -3314,11 +3314,11 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	if (step == STEPS && dsp_started) {
 		tell("adsp: THE AUDIO DSP IS UP AND LINKED, its audio services up (APR), %llu ms after the kernel began on it (the "
 		    "root's waited for included): node %u, %u services; it stays on\n", (now_us() - began) / 1000, qrtr_peer, services);
-		hakios_sound_dsp_up();         /* (boot-arg sound=N: the speakers' path, board/sound.c) */
-		hakios_mic_dsp_up();           /* (boot-arg mic=N: the microphones' path, board/mic.c) */
+		darwin_sound_dsp_up();         /* (boot-arg sound=N: the speakers' path, board/sound.c) */
+		darwin_mic_dsp_up();           /* (boot-arg mic=N: the microphones' path, board/mic.c) */
 		battmgr_start();                /* (how the battery is, from the DSP; battmgr=0: not asked) */
-		hakios_fastrpc_dsp_up();        /* (boot-arg sensors=1: its sensors' domain served its files: board/fastrpc.c) */
-		hakios_ssc_dsp_up(&qrtr_ops);   /* (boot-arg sensors=1: the motion sensors, from its sensor hub: board/ssc.c) */
+		darwin_fastrpc_dsp_up();        /* (boot-arg sensors=1: its sensors' domain served its files: board/fastrpc.c) */
+		darwin_ssc_dsp_up(&qrtr_ops);   /* (boot-arg sensors=1: the motion sensors, from its sensor hub: board/ssc.c) */
 	} else {
 		tell("adsp: THE AUDIO DSP DID NOT COME UP: step %u failed (%s); see the kernel's own log for the steps\n", step + 1,
 		    last_write);
@@ -3328,9 +3328,9 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 
 /* Called while the system starts (bsd/dev/board/drivers.c), after the Wi-Fi's start has been set going. */
 void
-hakios_adsp_init(void)
+darwin_adsp_init(void)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 	uint32_t on = 0;
 	thread_t thread;
 
@@ -3338,7 +3338,7 @@ hakios_adsp_init(void)
 	if (last_step == 0 && (!PE_parse_boot_argn("adsp", &on, sizeof(on)) || on != 1)) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_ADSP) || board->adsp.firmware == NULL || board->adsp.memory == 0 ||
+	if (!darwin_board_has(DARWIN_HAS_ADSP) || board->adsp.firmware == NULL || board->adsp.memory == 0 ||
 	    board->adsp.memory_size == 0) {
 		printf("adsp: adsp=1 and adsp_step=N are for a phone's audio DSP: this board's board.dts lists no \"adsp\" with "
 		    "an adsp { } section\n");

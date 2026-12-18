@@ -6,9 +6,9 @@
  * tools/boards.py turns them into the table of board_table.h. A driver asks here instead of
  * carrying its own list of phones:
  *
- *	const struct hakios_board *board = hakios_board();
+ *	const struct darwin_board *board = darwin_board();
  *
- *	if (!hakios_board_has(HAKIOS_HAS_CPUFREQ_EPSS)) {
+ *	if (!darwin_board_has(DARWIN_HAS_CPUFREQ_EPSS)) {
  *		return;                 // this board has no such thing (or is not known at all)
  *	}
  *	base = ml_io_map(board->cpufreq.epss, board->cpufreq.epss_domain_size);
@@ -19,8 +19,8 @@
  *
  * Compiled by the host tests as well (workbench/), so nothing of the kernel's is included here.
  */
-#ifndef _HAKIOS_BOARD_H
-#define _HAKIOS_BOARD_H
+#ifndef _DARWIN_BOARD_H
+#define _DARWIN_BOARD_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -31,74 +31,74 @@
  * here and nowhere else.
  */
 enum {
-	HAKIOS_HAS_CPUFREQ_EPSS = 1u << 0,      /* CPU frequency through Qualcomm's EPSS (bsd/dev/board/cpufreq.c) */
-	HAKIOS_HAS_DDR_RPMH     = 1u << 1,      /* memory bandwidth votes through RPMh (board/ddr.c) */
-	HAKIOS_HAS_BATTERY_UEFI = 1u << 2,      /* the battery as the firmware reports it to the loader (board/battery.c) */
-	HAKIOS_HAS_BUTTONS_PMIC = 1u << 3,      /* power and volume keys on the PMIC, through the SPMI arbiter (board/buttons.c) */
-	HAKIOS_HAS_ADSP         = 1u << 4,      /* the audio DSP: sound, and the battery manager behind it (board/adsp.c) */
-	HAKIOS_HAS_DISPLAY_SCAN = 1u << 13,     /* a command-mode panel whose readout is followed on the DSI interface's
+	DARWIN_HAS_CPUFREQ_EPSS = 1u << 0,      /* CPU frequency through Qualcomm's EPSS (bsd/dev/board/cpufreq.c) */
+	DARWIN_HAS_DDR_RPMH     = 1u << 1,      /* memory bandwidth votes through RPMh (board/ddr.c) */
+	DARWIN_HAS_BATTERY_UEFI = 1u << 2,      /* the battery as the firmware reports it to the loader (board/battery.c) */
+	DARWIN_HAS_BUTTONS_PMIC = 1u << 3,      /* power and volume keys on the PMIC, through the SPMI arbiter (board/buttons.c) */
+	DARWIN_HAS_ADSP         = 1u << 4,      /* the audio DSP: sound, and the battery manager behind it (board/adsp.c) */
+	DARWIN_HAS_DISPLAY_SCAN = 1u << 13,     /* a command-mode panel whose readout is followed on the DSI interface's
 	                                         * counters, for frames without tearing (board/adreno.c, fb_scan) */
-	HAKIOS_HAS_VIRTIO       = 1u << 15,     /* an emulator's virtio devices on its MMIO transport: network, tablet
+	DARWIN_HAS_VIRTIO       = 1u << 15,     /* an emulator's virtio devices on its MMIO transport: network, tablet
 	                                         * and keyboard (board/virtio_net.c, board/virtio_input.c) */
-	HAKIOS_HAS_GPU_A660     = 1u << 14,     /* an Adreno of the A660 family behind a GMU; what differs from one to
+	DARWIN_HAS_GPU_A660     = 1u << 14,     /* an Adreno of the A660 family behind a GMU; what differs from one to
 	                                         * the next is the board's gpu { } (board/adreno.c, gpu=1) */
 	/*
 	 * Drivers of one part, wired the way one phone has it (the pins, the bus, the chip): a board lists
 	 * one only if it has that part wired that way. Asked for on any other board, the driver says so and
 	 * does nothing, rather than write to another phone's pins.
 	 */
-	HAKIOS_HAS_TOUCH_GOODIX    = 1u << 5,   /* Goodix GT9916 or FocalTech FT3680 on SPI, wired as touch { } says (board/goodix.c) */
-	HAKIOS_HAS_TOUCH_FT3658U   = 1u << 6,   /* FocalTech FT3658U on SPI, wired as touch { } says (board/fts.c) */
-	HAKIOS_HAS_SPEAKER_AW88261 = 1u << 7,   /* two Awinic AW88261 amplifiers on I2C (board/speaker.c, board/sound.c) */
-	HAKIOS_HAS_HAPTIC_AW86927  = 1u << 8,   /* an Awinic AW86927 vibration motor driver (board/haptic.c) */
-	HAKIOS_HAS_TORCH_PM8350C   = 1u << 9,   /* the flash LED module of a PM8350C (board/torch.c) */
-	HAKIOS_HAS_CAMERA_SM7325   = 1u << 10,  /* cameras on an SM7325's camera blocks, powered by a PM8008, wired as
+	DARWIN_HAS_TOUCH_GOODIX    = 1u << 5,   /* Goodix GT9916 or FocalTech FT3680 on SPI, wired as touch { } says (board/goodix.c) */
+	DARWIN_HAS_TOUCH_FT3658U   = 1u << 6,   /* FocalTech FT3658U on SPI, wired as touch { } says (board/fts.c) */
+	DARWIN_HAS_SPEAKER_AW88261 = 1u << 7,   /* two Awinic AW88261 amplifiers on I2C (board/speaker.c, board/sound.c) */
+	DARWIN_HAS_HAPTIC_AW86927  = 1u << 8,   /* an Awinic AW86927 vibration motor driver (board/haptic.c) */
+	DARWIN_HAS_TORCH_PM8350C   = 1u << 9,   /* the flash LED module of a PM8350C (board/torch.c) */
+	DARWIN_HAS_CAMERA_SM7325   = 1u << 10,  /* cameras on an SM7325's camera blocks, powered by a PM8008, wired as
 	                                         * the board's camera { } says (board/camera.c) */
-	HAKIOS_HAS_WIFI_WCN6750    = 1u << 11,  /* a WCN6750 radio on the SoC's own Wi-Fi DSP (board/wifi.c) */
-	HAKIOS_HAS_MIC_WCD938X     = 1u << 12,  /* the microphones on a WCD938x codec, through the audio DSP (board/mic.c) */
-	HAKIOS_HAS_BLUETOOTH_WCN_UART = 1u << 17, /* Qualcomm Bluetooth over a GENI UART (board/bt_uart.c) */
-	HAKIOS_HAS_MODEM_SM7325    = 1u << 18,  /* an SM7325's modem, its packet engine and the SIM as this phone has them
+	DARWIN_HAS_WIFI_WCN6750    = 1u << 11,  /* a WCN6750 radio on the SoC's own Wi-Fi DSP (board/wifi.c) */
+	DARWIN_HAS_MIC_WCD938X     = 1u << 12,  /* the microphones on a WCD938x codec, through the audio DSP (board/mic.c) */
+	DARWIN_HAS_BLUETOOTH_WCN_UART = 1u << 17, /* Qualcomm Bluetooth over a GENI UART (board/bt_uart.c) */
+	DARWIN_HAS_MODEM_SM7325    = 1u << 18,  /* an SM7325's modem, its packet engine and the SIM as this phone has them
 	                                         * (board/mpss.c, board/ipa.c, board/nas.c, board/cell.c) */
-	HAKIOS_HAS_IMU_LSM6DSO     = 1u << 19,  /* an ST LSM6DSO accelerometer on I2C, wired and mounted as the board's
+	DARWIN_HAS_IMU_LSM6DSO     = 1u << 19,  /* an ST LSM6DSO accelerometer on I2C, wired and mounted as the board's
 	                                         * imu { } says: the phone's orientation (board/imu.c) */
-	HAKIOS_HAS_IMU_BMI160      = 1u << 20,  /* ... or a Bosch BMI160 there instead: the same imu { }, the same driver; a
+	DARWIN_HAS_IMU_BMI160      = 1u << 20,  /* ... or a Bosch BMI160 there instead: the same imu { }, the same driver; a
 	                                         * board lists one of the two */
-	HAKIOS_HAS_TOUCH_FT5X06    = 1u << 21,  /* a FocalTech controller of the FT5x06 register family (FT5x06, FT5x46,
+	DARWIN_HAS_TOUCH_FT5X06    = 1u << 21,  /* a FocalTech controller of the FT5x06 register family (FT5x06, FT5x46,
 	                                         * FT6x36 ...) on I2C, wired as touch-i2c { } says (board/ft5x06.c) */
-	HAKIOS_HAS_BLUETOOTH_WCN6750 = 1u << 22, /* a WCN6750's Bluetooth on serial engine 7 of the first QUP, BT_EN on pin 85,
+	DARWIN_HAS_BLUETOOTH_WCN6750 = 1u << 22, /* a WCN6750's Bluetooth on serial engine 7 of the first QUP, BT_EN on pin 85,
 	                                         * as redwood has it (board/bt_wcn6750.c, board/bt_host.c) */
-	HAKIOS_HAS_CPUFREQ_SCMI = 1u << 16,     /* CPU performance queries via SCMI */
+	DARWIN_HAS_CPUFREQ_SCMI = 1u << 16,     /* CPU performance queries via SCMI */
 };
 
 /* how the panel's light is set (bsd/dev/board/backlight.c) */
 enum {
-	HAKIOS_BACKLIGHT_NONE = 0,
-	HAKIOS_BACKLIGHT_DCS  = 1,              /* MIPI DCS 0x51 through the SoC's DSI controller */
-	HAKIOS_BACKLIGHT_SOFT = 2,              /* the display driver darkens the picture */
+	DARWIN_BACKLIGHT_NONE = 0,
+	DARWIN_BACKLIGHT_DCS  = 1,              /* MIPI DCS 0x51 through the SoC's DSI controller */
+	DARWIN_BACKLIGHT_SOFT = 2,              /* the display driver darkens the picture */
 };
 
 /* how a camera sensor's supply is switched (board: sensor@N { } vana, vdig, vio) */
 enum {
-	HAKIOS_SUPPLY_NONE = 0,                 /* not switched: always on, or not there */
-	HAKIOS_SUPPLY_LDO  = 1,                 /* "ldoN MVmV": a regulator of the sensors' PMIC (a PM8008's LDO1 to LDO7), at a set point */
-	HAKIOS_SUPPLY_GPIO = 2,                 /* "gpioN MVmV USus": a fixed regulator that a pin of the SoC switches */
+	DARWIN_SUPPLY_NONE = 0,                 /* not switched: always on, or not there */
+	DARWIN_SUPPLY_LDO  = 1,                 /* "ldoN MVmV": a regulator of the sensors' PMIC (a PM8008's LDO1 to LDO7), at a set point */
+	DARWIN_SUPPLY_GPIO = 2,                 /* "gpioN MVmV USus": a fixed regulator that a pin of the SoC switches */
 };
 
-#define HAKIOS_CPU_GROUPS       4               /* groups of cores with a clock of their own, at most */
-#define HAKIOS_TSENS_MAX        8               /* TSENS controllers of a SoC, at most (SM8845 has seven) */
-#define HAKIOS_CAMERA_CLOCKS    8               /* MCLKs, and CSI receivers, of a SoC's camera, at most */
+#define DARWIN_CPU_GROUPS       4               /* groups of cores with a clock of their own, at most */
+#define DARWIN_TSENS_MAX        8               /* TSENS controllers of a SoC, at most (SM8845 has seven) */
+#define DARWIN_CAMERA_CLOCKS    8               /* MCLKs, and CSI receivers, of a SoC's camera, at most */
 
 /* the layouts of the cores' frequency hardware (soc: cpufreq { block }; board/cpufreq_hw.h) */
 enum {
-	HAKIOS_CPUFREQ_EPSS = 0,                /* "epss" (the default): SM8350, SM7325, SC7280 and every chip after */
-	HAKIOS_CPUFREQ_OSM  = 1,                /* "osm": the OSM's firmware of the SDM845 to the SM8250 */
+	DARWIN_CPUFREQ_EPSS = 0,                /* "epss" (the default): SM8350, SM7325, SC7280 and every chip after */
+	DARWIN_CPUFREQ_OSM  = 1,                /* "osm": the OSM's firmware of the SDM845 to the SM8250 */
 };
 
-struct hakios_board {
+struct darwin_board {
 	const char *name;                       /* /chosen/darwin-board */
 	const char *description;
 	const char *soc;
-	uint32_t features;                      /* HAKIOS_HAS_* */
+	uint32_t features;                      /* DARWIN_HAS_* */
 
 	/* the clocks the display block's registers need (soc: clocks { }) */
 	struct {
@@ -121,7 +121,7 @@ struct hakios_board {
 
 	/* the panel's light (board: backlight { }; soc: display { }) */
 	struct {
-		uint8_t type;                   /* HAKIOS_BACKLIGHT_* */
+		uint8_t type;                   /* DARWIN_BACKLIGHT_* */
 		uint8_t video_mode;             /* a video-mode panel: commands go between frames */
 		uint8_t bytes;                  /* DCS 0x51 takes 1 or 2 bytes */
 		uint8_t lsb_first;              /* (2 bytes) least significant first */
@@ -188,9 +188,9 @@ struct hakios_board {
 		uint32_t pll0_config[9], pll2_config[5];
 		uint8_t pll0_even_source, pll0_odd_source, pll2_source;
 		uint8_t mclk_count, csiphy_count;
-		uint32_t mclk_rcg[HAKIOS_CAMERA_CLOCKS], mclk_branch[HAKIOS_CAMERA_CLOCKS];
-		uint32_t csiphy_branch[HAKIOS_CAMERA_CLOCKS], csiphy_timer_rcg[HAKIOS_CAMERA_CLOCKS],
-		    csiphy_timer_branch[HAKIOS_CAMERA_CLOCKS];
+		uint32_t mclk_rcg[DARWIN_CAMERA_CLOCKS], mclk_branch[DARWIN_CAMERA_CLOCKS];
+		uint32_t csiphy_branch[DARWIN_CAMERA_CLOCKS], csiphy_timer_rcg[DARWIN_CAMERA_CLOCKS],
+		    csiphy_timer_branch[DARWIN_CAMERA_CLOCKS];
 		uint32_t slow_ahb_rcg, camnoc_axi_rcg, cphy_rx_rcg, ife_csid_rcg, ife_rcg;
 		uint32_t cpas_ahb_branch, camnoc_axi_branch, ife_csid_branch, ife_cphy_rx_branch, ife_branch;
 		/* ... and in the global clock controller (clocks { } gcc): the camera's bus and crystal clocks */
@@ -369,7 +369,7 @@ struct hakios_board {
 		uint8_t sensor_count;           /* 0: the board says nothing of its cameras */
 		uint8_t test_sensor;            /* which the driver works on by itself (cam=1..4) */
 		uint8_t darwin_sensor, darwin_front;  /* Darwin's back camera (cam=5) and its front one (0xff: none) */
-		struct hakios_camera_sensor {
+		struct darwin_camera_sensor {
 			const char *name;               /* "macro", "wide", ...: what cam_sensor= picks it by */
 			const char *chip;               /* one of the camera driver's chips */
 			uint8_t cci, cci_master;        /* the CCI the sensor is on and which of its two masters ... */
@@ -381,8 +381,8 @@ struct hakios_board {
 			uint8_t upside_down;            /* 1: its pictures are turned half round from the way Darwin has that camera's */
 			char focus_supply[8];           /* the motor's supply, by its RPMh name, when it has to be switched on; "": none */
 			uint16_t focus_mv;              /* ... and its voltage */
-			struct hakios_camera_supply {
-				uint8_t kind;           /* HAKIOS_SUPPLY_NONE, _LDO (one of the PMIC's), _GPIO (a pin switches it) */
+			struct darwin_camera_supply {
+				uint8_t kind;           /* DARWIN_SUPPLY_NONE, _LDO (one of the PMIC's), _GPIO (a pin switches it) */
 				uint8_t ldo;            /* _LDO: which */
 				uint16_t mv;            /* the set point (for _GPIO: what the switched regulator gives) */
 				uint16_t gpio, ramp_us; /* _GPIO: the pin, active high, and how long the regulator takes */
@@ -394,9 +394,9 @@ struct hakios_board {
 	struct {
 		uint32_t epss, epss_domain_size;        /* the first group's block of registers, and its size: the step to the
 		                                         * next group's as well, unless domains says otherwise */
-		uint32_t domains[HAKIOS_CPU_GROUPS];    /* each group's block, where they are not one step apart; 0: by the step */
-		uint8_t domain_cores[HAKIOS_CPU_GROUPS]; /* how many cores each group has, in the cores' order; 0: no more */
-		uint8_t block;                          /* the registers' layout: HAKIOS_CPUFREQ_* (board/cpufreq_hw.h) */
+		uint32_t domains[DARWIN_CPU_GROUPS];    /* each group's block, where they are not one step apart; 0: by the step */
+		uint8_t domain_cores[DARWIN_CPU_GROUPS]; /* how many cores each group has, in the cores' order; 0: no more */
+		uint8_t block;                          /* the registers' layout: DARWIN_CPUFREQ_* (board/cpufreq_hw.h) */
 	} cpufreq;
 
 	/* an emulator's virtio devices on its MMIO transports (soc: virtio { }) */
@@ -412,31 +412,31 @@ struct hakios_board {
 
 	/* temperature (soc: thermal { }; board: thermal { }) */
 	struct {
-		uint32_t tsens[HAKIOS_TSENS_MAX];       /* the TSENS controllers' readings, 0: none */
-		uint32_t floor_mhz[HAKIOS_CPU_GROUPS];  /* the slowest each group of cores is held back to */
+		uint32_t tsens[DARWIN_TSENS_MAX];       /* the TSENS controllers' readings, 0: none */
+		uint32_t floor_mhz[DARWIN_CPU_GROUPS];  /* the slowest each group of cores is held back to */
 	} thermal;
 };
 
 /* The board this kernel runs on; NULL when the loader named none, or one the table has not got. */
-const struct hakios_board *hakios_board(void);
+const struct darwin_board *darwin_board(void);
 
-/* Has this board the feature (one HAKIOS_HAS_*)? Never, on a board that is not known. */
-bool hakios_board_has(uint32_t feature);
+/* Has this board the feature (one DARWIN_HAS_*)? Never, on a board that is not known. */
+bool darwin_board_has(uint32_t feature);
 
 /*
  * The groups of cores with a clock of their own (soc: cpufreq { } domain_cores): how many there are, and
  * which one a core is in, by its number among the cores (0 up; -1 when the board does not say).
  */
-unsigned hakios_board_cpu_groups(void);
-int hakios_board_cpu_group_of(unsigned core);
+unsigned darwin_board_cpu_groups(void);
+int darwin_board_cpu_group_of(unsigned core);
 
 /* The table itself (board_table.h), for who wants to list it. */
-extern const struct hakios_board hakios_boards[];
-extern const unsigned hakios_board_count;
-extern const char *const hakios_feature_names[];        /* by bit: "cpufreq-epss", ... */
-extern const unsigned hakios_feature_count;
+extern const struct darwin_board darwin_boards[];
+extern const unsigned darwin_board_count;
+extern const char *const darwin_feature_names[];        /* by bit: "cpufreq-epss", ... */
+extern const unsigned darwin_feature_count;
 
 /* Says in the log which board this is and what it has; called once while the system starts. */
-void hakios_board_init(void);
+void darwin_board_init(void);
 
-#endif /* _HAKIOS_BOARD_H */
+#endif /* _DARWIN_BOARD_H */

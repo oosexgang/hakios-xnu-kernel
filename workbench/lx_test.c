@@ -35,10 +35,10 @@ mbuf_copydata(mbuf_t packet, size_t offset, size_t length, void *to)
 /* ---- the network stack: refuses the link as often as a scenario says, then takes it -------------------------- */
 
 static unsigned attaches, refusals;
-static const struct hakios_net_link *attached;
+static const struct darwin_net_link *attached;
 
 bool
-hakios_net_attach(const struct hakios_net_link *link)
+darwin_net_attach(const struct darwin_net_link *link)
 {
 	attaches++;
 	if (refusals != 0) {
@@ -49,8 +49,8 @@ hakios_net_attach(const struct hakios_net_link *link)
 	return true;
 }
 
-void hakios_net_input(const uint8_t *frame __unused, size_t length __unused) { }
-void hakios_net_link_state(bool up __unused) { }
+void darwin_net_input(const uint8_t *frame __unused, size_t length __unused) { }
+void darwin_net_link_state(bool up __unused) { }
 
 /* ---- the threads named by the file (the fake kernel's own call names nothing): the queue's taker is counted ---- */
 
@@ -67,19 +67,19 @@ named(thread_t thread __unused, const char *name)
 
 /* ---- what else lx.c calls: the radio's side of board/wifi.c, the station, the GIC; none of it answers here ---- */
 
-int hakios_wifi_say(const char *format __unused, ...) { return 0; }
-int hakios_wifi_tell(const char *format __unused, ...) { return 0; }
-uint32_t hakios_wifi_option(const char *name __unused) { return 0; }
-bool hakios_wifi_radio_map(uint64_t physical __unused, uint64_t size __unused, unsigned long long *address __unused) { return false; }
-bool hakios_wifi_radio_window(uint64_t *window __unused, uint64_t *size __unused) { return false; }
-const uint8_t *hakios_wifi_driver_file(const char *name __unused, uint64_t *size __unused) { return NULL; }
-bool hakios_wifi_dsp_is_up(void) { return false; }
-bool hakios_wifi_radio_address(uint8_t *address __unused) { return false; }
-bool hakios_wifi_network(uint8_t *n __unused, unsigned *nl __unused, uint8_t *p __unused, unsigned *pl __unused) { return false; }
-bool hakios_wifi_radio_msi(unsigned long long *address __unused, uint32_t *data __unused, uint32_t *first __unused) { return false; }
-const struct hakios_board *hakios_board(void) { return NULL; }
-void hakios_sta_attach(const struct hakios_sta_ops *ops __unused) { }
-void hakios_sta_lost(int error __unused) { }
+int darwin_wifi_say(const char *format __unused, ...) { return 0; }
+int darwin_wifi_tell(const char *format __unused, ...) { return 0; }
+uint32_t darwin_wifi_option(const char *name __unused) { return 0; }
+bool darwin_wifi_radio_map(uint64_t physical __unused, uint64_t size __unused, unsigned long long *address __unused) { return false; }
+bool darwin_wifi_radio_window(uint64_t *window __unused, uint64_t *size __unused) { return false; }
+const uint8_t *darwin_wifi_driver_file(const char *name __unused, uint64_t *size __unused) { return NULL; }
+bool darwin_wifi_dsp_is_up(void) { return false; }
+bool darwin_wifi_radio_address(uint8_t *address __unused) { return false; }
+bool darwin_wifi_network(uint8_t *n __unused, unsigned *nl __unused, uint8_t *p __unused, unsigned *pl __unused) { return false; }
+bool darwin_wifi_radio_msi(unsigned long long *address __unused, uint32_t *data __unused, uint32_t *first __unused) { return false; }
+const struct darwin_board *darwin_board(void) { return NULL; }
+void darwin_sta_attach(const struct darwin_sta_ops *ops __unused) { }
+void darwin_sta_lost(int error __unused) { }
 vm_offset_t ml_io_map_unmappable(vm_offset_t phys __unused, vm_size_t size __unused, unsigned int flags __unused) { return 0; }
 void ml_io_unmap(vm_offset_t address __unused, vm_size_t size __unused) { }
 uint64_t kvtophys(vm_offset_t va) { return va; }

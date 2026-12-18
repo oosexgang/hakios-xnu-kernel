@@ -183,7 +183,7 @@ ramfs_node_alloc(struct ramfs_mount *rm, enum vtype type, struct vnode_attr *vap
 	node->rn_type = type;
 	node->rn_mode = type == VLNK ? 0755 : (type == VDIR ? 0755 : 0644);
 	/*
-	 * hakios: a protection class for every file. Darwin 26 checks the class of what it stores (PosterBoard's data
+	 * darwin: a protection class for every file. Darwin 26 checks the class of what it stores (PosterBoard's data
 	 * store must be NSFileProtectionNone throughout, and migrates it there when it is not); without one the check
 	 * fails, setting it fails, and the wallpaper store is never made. The class is kept and told, nothing is
 	 * encrypted. One not asked for is its directory's, as APFS gives it (ramfs_make), and the root's is C, the data
@@ -246,8 +246,8 @@ ramfs_node_alloc(struct ramfs_mount *rm, enum vtype type, struct vnode_attr *vap
  * map caches, IconServices', the window server's shaders, locationd's and the rest, cold nearly all of it), wired:
  * the VM could neither compress any of it nor give its room to anything else, and what it took back instead was the
  * pages of the system's libraries -- code. Opening an application read 2 to 46 MB of them from the flash again each
- * time (kern.hakios.ufs_bytes), SpringBoard waiting on the reads, the hashing of the pages and their inflating
- * (hakios_prof: ufs_request, ccsha256, libdeflate the most of its kernel samples), the opening animation standing
+ * time (kern.darwin.ufs_bytes), SpringBoard waiting on the reads, the hashing of the pages and their inflating
+ * (darwin_prof: ufs_request, ccsha256, libdeflate the most of its kernel samples), the opening animation standing
  * still for 210-320 ms (26.11). So the pages are pageable kernel memory now, as imageboot's RAM disks are: slabs of
  * RAMFS_SLAB_PAGES pages (kmem_alloc KMA_PAGEABLE), each page of a slab given out on its own, a slab given back to
  * the VM whole once none of its pages is in use. Cold pages go to the compressor like any process's. (A page given
@@ -256,7 +256,7 @@ ramfs_node_alloc(struct ramfs_mount *rm, enum vtype type, struct vnode_attr *vap
  *
  * A page of a slab can be compressed, so touching it can fault, and the fault can wait for memory: the mount lock
  * may be held across that (it is not a spin lock), but the pageout daemon must never wait for the mount lock in
- * turn -- ramfs_pageout only tries it (hakios_vm_privileged), and the page stays dirty for another round.
+ * turn -- ramfs_pageout only tries it (darwin_vm_privileged), and the page stays dirty for another round.
  *
  * wait=false: never wait for memory (the page-out path): a page never used of a slab (zero, untouched) or a slab
  * made without waiting.
@@ -273,7 +273,7 @@ static struct ramfs_slab **ramfs_slabs;         /* by base, ascending */
 static uint32_t ramfs_nslabs, ramfs_slabs_room;
 _Atomic uint64_t ramfs_slab_bytes;              /* pageable memory held for pages (the kernel's memory report) */
 
-extern bool hakios_vm_privileged(void);
+extern bool darwin_vm_privileged(void);
 
 /* the slab holding ADDR, by its base (ramfs_slab_lock held) */
 static struct ramfs_slab *
@@ -2329,7 +2329,7 @@ ramfs_readlink(struct vnop_readlink_args *ap)
 }
 
 /*
- * hakios: APFS's "mark purgeable" (APFSIOC_MARK_PURGEABLE, _IOWR('J', 68, uint64_t)), which Darwin 26's
+ * darwin: APFS's "mark purgeable" (APFSIOC_MARK_PURGEABLE, _IOWR('J', 68, uint64_t)), which Darwin 26's
  * PosterBoard asks of every directory and file of its wallpaper store and fails the store without
  * (errno -1, no poster is ever made). Purgeable files are what APFS may delete when space runs short;
  * this RAM disk deletes nothing on its own, so the mark is taken and nothing more is done.
@@ -2555,7 +2555,7 @@ ramfs_pageout(struct vnop_pageout_args *ap)
 
 	/* the pageout daemon does not wait for the mount lock: its holder may be waiting for memory (ramfs_page_alloc) */
 	if (!lck_mtx_try_lock(&rm->rm_lock)) {
-		if (hakios_vm_privileged()) {
+		if (darwin_vm_privileged()) {
 			ubc_upl_unmap(upl);
 			if (commit) {
 				ubc_upl_abort_range(upl, ap->a_pl_offset, size, UPL_ABORT_FREE_ON_EMPTY);

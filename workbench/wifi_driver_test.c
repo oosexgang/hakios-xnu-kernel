@@ -58,7 +58,7 @@ in_smem(vm_offset_t address)
 }
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	uint32_t value;
 
@@ -82,7 +82,7 @@ hakios_test_rd(vm_offset_t address)
 }
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	if (in_smem(address)) {
 		memcpy((void *)address, &value, 4);
@@ -160,30 +160,30 @@ ml_io_map_unmappable(vm_offset_t phys __unused, vm_size_t size, unsigned int fla
 uint64_t kvtophys(vm_offset_t va) { return va; }
 
 /* (what wifi.c calls elsewhere: these scenarios reach none of it, or nothing of it that answers) */
-struct fake_lock hakios_aop_mailbox_lock = { PTHREAD_MUTEX_INITIALIZER }, hakios_smem_alloc_lock = { PTHREAD_MUTEX_INITIALIZER },
-		 hakios_smmu_lock = { PTHREAD_MUTEX_INITIALIZER }, hakios_rsc_lock = { PTHREAD_MUTEX_INITIALIZER };
-void hakios_spmi_lock(void) { }
-void hakios_spmi_unlock(void) { }
-void hakios_apple80211_summary(void) { }
-const uint8_t *hakios_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused)
+struct fake_lock darwin_aop_mailbox_lock = { PTHREAD_MUTEX_INITIALIZER }, darwin_smem_alloc_lock = { PTHREAD_MUTEX_INITIALIZER },
+		 darwin_smmu_lock = { PTHREAD_MUTEX_INITIALIZER }, darwin_rsc_lock = { PTHREAD_MUTEX_INITIALIZER };
+void darwin_spmi_lock(void) { }
+void darwin_spmi_unlock(void) { }
+void darwin_apple80211_summary(void) { }
+const uint8_t *darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused)
 {
 	return NULL;
 }
-void hakios_lx_net_early(void) { }
-int hakios_lx_prepare(void) { return 0; }
-int hakios_lx_start(void) { return ENXIO; }
-void hakios_lx_stop(void) { }
-struct hakios_qrtr_ops;
-void hakios_qmi_set_transport(const struct hakios_qrtr_ops *ops __unused) { }
-struct hakios_sta_join;
-struct hakios_sta_state;
-int hakios_sta_ask_join_standing(const struct hakios_sta_join *what __unused) { return ENXIO; }
-bool hakios_sta_busy(void) { return false; }
-int hakios_sta_ask_leave(void) { return 0; }
-void hakios_sta_state(struct hakios_sta_state *state __unused) { }
-bool hakios_wlfw_exchange(uint32_t s __unused) { return false; }
-bool hakios_wlfw_registers(uint64_t *address __unused, uint32_t *size __unused, bool *mission __unused) { return false; }
-void hakios_wlfw_stop(uint32_t s __unused) { }
+void darwin_lx_net_early(void) { }
+int darwin_lx_prepare(void) { return 0; }
+int darwin_lx_start(void) { return ENXIO; }
+void darwin_lx_stop(void) { }
+struct darwin_qrtr_ops;
+void darwin_qmi_set_transport(const struct darwin_qrtr_ops *ops __unused) { }
+struct darwin_sta_join;
+struct darwin_sta_state;
+int darwin_sta_ask_join_standing(const struct darwin_sta_join *what __unused) { return ENXIO; }
+bool darwin_sta_busy(void) { return false; }
+int darwin_sta_ask_leave(void) { return 0; }
+void darwin_sta_state(struct darwin_sta_state *state __unused) { }
+bool darwin_wlfw_exchange(uint32_t s __unused) { return false; }
+bool darwin_wlfw_registers(uint64_t *address __unused, uint32_t *size __unused, bool *mission __unused) { return false; }
+void darwin_wlfw_stop(uint32_t s __unused) { }
 void loader_return(void) { }
 
 #pragma GCC diagnostic ignored "-Wformat"
@@ -191,7 +191,7 @@ void loader_return(void) { }
 #define __offsetof offsetof
 #define VM_WIMG_IO 2
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #define get wifi_get
 #include "board/wifi.c"
@@ -203,16 +203,16 @@ static int failures;
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 #define WAIT_FOR(cond, ms) do { for (int waited = 0; !(cond) && waited < (ms); waited += 5) usleep(5000); } while (0)
 
-/* the phone, with the driver's blocks where hakios_wifi_init() and the first steps put them, and no pauses */
+/* the phone, with the driver's blocks where darwin_wifi_init() and the first steps put them, and no pauses */
 static void
 phone(void)
 {
 	board = "phone-video";
 	boot_args = "";
 	fake_delay_divisor = 5;
-	apps_smmu.phys = hakios_board()->smmu.apps;
-	aoss.phys = hakios_board()->ipc.aoss;
-	ipcc.phys = hakios_board()->ipc.ipcc;
+	apps_smmu.phys = darwin_board()->smmu.apps;
+	aoss.phys = darwin_board()->ipc.aoss;
+	ipcc.phys = darwin_board()->ipc.ipcc;
 	need(&aoss);                            /* (as steps 2 and 7 leave them) */
 	need(&ipcc);
 	pause_ms = 0;
@@ -666,13 +666,13 @@ static void
 second_bus(void)
 {
 	static struct spmi_peripheral s1, pin, s8, other[3];
-	static struct hakios_board copy;
+	static struct darwin_board copy;
 
 	phone();
-	copy = *hakios_board();
-	for (unsigned i = 0; i < hakios_board_count; i++) {
-		if (strcmp(hakios_boards[i].name, "phone-buses") == 0) {
-			copy.spmi = hakios_boards[i].spmi;
+	copy = *darwin_board();
+	for (unsigned i = 0; i < darwin_board_count; i++) {
+		if (strcmp(darwin_boards[i].name, "phone-buses") == 0) {
+			copy.spmi = darwin_boards[i].spmi;
 		}
 	}
 	found = &copy;

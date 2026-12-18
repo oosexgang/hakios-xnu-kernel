@@ -1,16 +1,16 @@
 /*
- * libhakios26.dylib: the touch screen and the buttons for Darwin 26's backboardd.
+ * libdarwin26.dylib: the touch screen and the buttons for Darwin 26's backboardd.
  *
  * backboardd is the HID event server, and without Apple's multitouch driver it has no touch
  * screen. This library (inserted by the kernel, see kern.exec_inject and build.sh's INJECT) gives
- * it one: a "virtual" HID service that turns the samples of /dev/hakios-touch -- from the phone's
+ * it one: a "virtual" HID service that turns the samples of /dev/darwin-touch -- from the phone's
  * own touch controller, or from rwtouch -- into the events Apple's
  * driver would have sent, and a consumer-control service for the buttons.
  *
  * Only public-ish IOKit HID calls are used (IOHIDVirtualServiceClient*, IOHIDEvent*), no address
  * inside the shared cache: nothing here depends on a build of Darwin. (src/inject.c is the Darwin 16.5
  * library, whose window server patches are 16.5's addresses; the input code is the same.)
- * Lines go to stderr and to the console, "hakios26: ...".
+ * Lines go to stderr and to the console, "darwin26: ...".
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -37,8 +37,8 @@
 
 #include "board/input.h"
 
-#define PREFIX          "hakios: "
-#define PREFIX26        "hakios26: "
+#define PREFIX          "darwin: "
+#define PREFIX26        "darwin26: "
 _Static_assert(sizeof(PREFIX26) - sizeof(PREFIX) == 2, "two bytes are kept free for the longer prefix");
 
 static void
@@ -48,7 +48,7 @@ say(const char *format, ...)
 	va_list ap;
 	int n, console;
 
-	/* (two bytes kept free for the "hakios26: " below: a line that filled the buffer was moved two bytes past
+	/* (two bytes kept free for the "darwin26: " below: a line that filled the buffer was moved two bytes past
 	 * its end, and the fortified memmove trapped -- PosterBoard died of it on every launch, run glass6) */
 	va_start(ap, format);
 	n = vsnprintf(line, sizeof(line) - 2, format, ap);
@@ -56,7 +56,7 @@ say(const char *format, ...)
 	if (n > (int)sizeof(line) - 3) {
 		n = sizeof(line) - 3;
 	}
-	/* (the two prefixes' lengths from the strings themselves: "hakios: " becomes "hakios26: ", two bytes more) */
+	/* (the two prefixes' lengths from the strings themselves: "darwin: " becomes "darwin26: ", two bytes more) */
 	if (n > (int)sizeof(PREFIX) - 1 && strncmp(line, PREFIX, sizeof(PREFIX) - 1) == 0) {
 		memmove(line + sizeof(PREFIX26) - 1, line + sizeof(PREFIX) - 1, (size_t)n - (sizeof(PREFIX) - 1) + 1);
 		memcpy(line, PREFIX26, sizeof(PREFIX26) - 1);
@@ -173,7 +173,7 @@ service_copy_property(__unused void *target, void *refcon, __unused IOHIDService
 
 		CFSetAddValue(asked, key);
 		CFStringGetCString(key, name, sizeof(name), kCFStringEncodingUTF8);
-		say("hakios: input: the event server asks for property \"%s\", which we do not have\n", name);
+		say("darwin: input: the event server asks for property \"%s\", which we do not have\n", name);
 	}
 	return value ? CFRetain(value) : NULL;
 }
@@ -208,7 +208,7 @@ service_set_property(__unused void *target, void *refcon, __unused IOHIDServiceC
 
 		CFNumberGetValue(value, kCFNumberIntType, &mode);
 		if (mode != touch_mode) {
-			say("hakios: input: touch detection mode %#x\n", mode);
+			say("darwin: input: touch detection mode %#x\n", mode);
 		}
 		touch_mode = mode;
 	}
@@ -230,7 +230,7 @@ service_set_property(__unused void *target, void *refcon, __unused IOHIDServiceC
 			CFStringGetCString(description, text, sizeof(text), kCFStringEncodingUTF8);
 			CFRelease(description);
 		}
-		say("hakios: input: the event server sets \"%s\" = %s\n", name, text);
+		say("darwin: input: the event server sets \"%s\" = %s\n", name, text);
 	}
 	return true;
 }
@@ -283,7 +283,7 @@ make_service_kept(IOHIDEventSystemClientRef client, const char *product, int pag
 	CFDictionarySetValue(properties, CFSTR("DeviceUsagePairs"), pairs);
 	CFDictionarySetValue(properties, CFSTR("Built-In"), kCFBooleanTrue);
 	CFDictionarySetValue(properties, CFSTR("Transport"), CFSTR("SPI"));
-	CFDictionarySetValue(properties, CFSTR("Manufacturer"), CFSTR("HakiOS"));
+	CFDictionarySetValue(properties, CFSTR("Manufacturer"), CFSTR("Darwin"));
 	CFDictionarySetValue(properties, CFSTR("Product"), name);
 	CFDictionarySetValue(properties, CFSTR("VendorID"), zero);
 	CFDictionarySetValue(properties, CFSTR("ProductID"), zero);
@@ -315,7 +315,7 @@ make_service_kept(IOHIDEventSystemClientRef client, const char *product, int pag
 		if (made->opened) {
 			break;
 		}
-		say("hakios: input: the event server has not opened \"%s\" (attempt %d): making it again\n", product, attempt);
+		say("darwin: input: the event server has not opened \"%s\" (attempt %d): making it again\n", product, attempt);
 		IOHIDVirtualServiceClientRemove(service);
 		CFRelease(service);
 		service = NULL;
@@ -333,10 +333,10 @@ static pthread_mutex_t touch_lock = PTHREAD_MUTEX_INITIALIZER;   /* the screen's
 
 /* One frame of the touch screen: the hand, and under it every finger that is down or has just lifted. */
 static void
-send_touch_locked(IOHIDServiceClientRef screen, const struct hakios_touch *t);
+send_touch_locked(IOHIDServiceClientRef screen, const struct darwin_touch *t);
 
 static void
-send_touch(IOHIDServiceClientRef screen, const struct hakios_touch *t)
+send_touch(IOHIDServiceClientRef screen, const struct darwin_touch *t)
 {
 	pthread_mutex_lock(&touch_lock);
 	send_touch_locked(screen, t);
@@ -344,20 +344,20 @@ send_touch(IOHIDServiceClientRef screen, const struct hakios_touch *t)
 }
 
 static void
-send_touch_locked(IOHIDServiceClientRef screen, const struct hakios_touch *t)
+send_touch_locked(IOHIDServiceClientRef screen, const struct darwin_touch *t)
 {
-	uint32_t change = t->type == HAKIOS_TOUCH_MOVE ? DIGITIZER_POSITION : DIGITIZER_RANGE | DIGITIZER_TOUCH;
+	uint32_t change = t->type == DARWIN_TOUCH_MOVE ? DIGITIZER_POSITION : DIGITIZER_RANGE | DIGITIZER_TOUCH;
 	IOHIDEventRef hand, finger;
 	bool any = false;
 	unsigned f = t->finger;
 
-	if (f >= MAX_FINGERS || (t->type != HAKIOS_TOUCH_DOWN && !fingers[f].touching)) {
+	if (f >= MAX_FINGERS || (t->type != DARWIN_TOUCH_DOWN && !fingers[f].touching)) {
 		return;
 	}
-	fingers[f].touching = t->type != HAKIOS_TOUCH_UP;
+	fingers[f].touching = t->type != DARWIN_TOUCH_UP;
 	fingers[f].x = t->x / 65535.0;
 	fingers[f].y = t->y / 65535.0;
-	if (t->type == HAKIOS_TOUCH_DOWN) {
+	if (t->type == DARWIN_TOUCH_DOWN) {
 		fingers[f].edge = fingers[f].x < EDGE_SIDE || fingers[f].x > 1 - EDGE_SIDE || fingers[f].y < EDGE_TOP ||
 		    fingers[f].y > 1 - EDGE_BOTTOM;
 	}
@@ -394,35 +394,35 @@ publish_lock_button(bool down)
 {
 	static int token = NOTIFY_TOKEN_INVALID;
 
-	if (token == NOTIFY_TOKEN_INVALID && notify_register_check("com.hakios.button.lock", &token) != NOTIFY_STATUS_OK) {
+	if (token == NOTIFY_TOKEN_INVALID && notify_register_check("com.darwin.button.lock", &token) != NOTIFY_STATUS_OK) {
 		token = NOTIFY_TOKEN_INVALID;
 		return;
 	}
 	notify_set_state(token, down ? 2 : 1);
 }
 
-static uint32_t buttons_held;           /* one bit for each button (HAKIOS_BUTTON_*) whose press was sent and not its release */
+static uint32_t buttons_held;           /* one bit for each button (DARWIN_BUTTON_*) whose press was sent and not its release */
 
 static void
-send_button(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
+send_button(IOHIDServiceClientRef buttons, const struct darwin_touch *t)
 {
-	uint32_t usage = t->finger == HAKIOS_BUTTON_LOCK ? HID_USAGE_POWER : t->finger == HAKIOS_BUTTON_HOME ? HID_USAGE_MENU :
-	    t->finger == HAKIOS_BUTTON_VOLUME_UP ? HID_USAGE_VOLUME_UP : t->finger == HAKIOS_BUTTON_VOLUME_DOWN ?
+	uint32_t usage = t->finger == DARWIN_BUTTON_LOCK ? HID_USAGE_POWER : t->finger == DARWIN_BUTTON_HOME ? HID_USAGE_MENU :
+	    t->finger == DARWIN_BUTTON_VOLUME_UP ? HID_USAGE_VOLUME_UP : t->finger == DARWIN_BUTTON_VOLUME_DOWN ?
 	    HID_USAGE_VOLUME_DOWN : 0;
 	IOHIDEventRef event;
 
 	if (usage == 0) {
 		return;
 	}
-	if (t->finger == HAKIOS_BUTTON_LOCK) {
-		publish_lock_button(t->type == HAKIOS_BUTTON_DOWN);
+	if (t->finger == DARWIN_BUTTON_LOCK) {
+		publish_lock_button(t->type == DARWIN_BUTTON_DOWN);
 	}
-	if (t->type == HAKIOS_BUTTON_DOWN) {
+	if (t->type == DARWIN_BUTTON_DOWN) {
 		__atomic_or_fetch(&buttons_held, 1u << t->finger, __ATOMIC_RELAXED);
 	} else {
 		__atomic_and_fetch(&buttons_held, ~(1u << t->finger), __ATOMIC_RELAXED);
 	}
-	event = IOHIDEventCreateKeyboardEvent(NULL, t->time, HID_PAGE_CONSUMER, usage, t->type == HAKIOS_BUTTON_DOWN, 0);
+	event = IOHIDEventCreateKeyboardEvent(NULL, t->time, HID_PAGE_CONSUMER, usage, t->type == DARWIN_BUTTON_DOWN, 0);
 	IOHIDEventSetIntegerValue(event, FIELD_IS_BUILT_IN, 1);
 	IOHIDVirtualServiceClientDispatchEvent(buttons, event);
 	CFRelease(event);
@@ -436,13 +436,13 @@ send_button(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
 static void
 release_all(IOHIDServiceClientRef screen, IOHIDServiceClientRef buttons)
 {
-	struct hakios_touch t = { .time = mach_absolute_time() };
+	struct darwin_touch t = { .time = mach_absolute_time() };
 	uint32_t held = __atomic_load_n(&buttons_held, __ATOMIC_RELAXED);
 
 	pthread_mutex_lock(&touch_lock);
 	for (unsigned i = 0; i < MAX_FINGERS; i++) {
 		if (fingers[i].touching) {
-			t.type = HAKIOS_TOUCH_UP;
+			t.type = DARWIN_TOUCH_UP;
 			t.finger = i;
 			t.x = (uint32_t)(fingers[i].x * 65535 + 0.5);
 			t.y = (uint32_t)(fingers[i].y * 65535 + 0.5);
@@ -450,7 +450,7 @@ release_all(IOHIDServiceClientRef screen, IOHIDServiceClientRef buttons)
 		}
 	}
 	pthread_mutex_unlock(&touch_lock);
-	t.type = HAKIOS_BUTTON_UP;
+	t.type = DARWIN_BUTTON_UP;
 	t.x = t.y = 0;
 	for (uint32_t b = 0; buttons != NULL && b < 32; b++) {
 		if (held & (1u << b)) {
@@ -484,7 +484,7 @@ static void script_start(IOHIDServiceClientRef screen, IOHIDServiceClientRef but
 #include "hid_gyro.h"
 
 /*
- * /dev/hakios-touch, opened for reading. One program may read it (board/input.c): while another does -- a
+ * /dev/darwin-touch, opened for reading. One program may read it (board/input.c): while another does -- a
  * backboardd of before that is still going away -- the open is EBUSY, and is tried again each second
  * rather than leaving this one without touches for good. -1: it cannot be read at all (said why).
  */
@@ -494,17 +494,17 @@ open_touch_device(void)
 	int device;
 	bool said = false;
 
-	while ((device = open(HAKIOS_TOUCH_DEVICE, O_RDONLY)) < 0 && (errno == EBUSY || errno == EINTR)) {
+	while ((device = open(DARWIN_TOUCH_DEVICE, O_RDONLY)) < 0 && (errno == EBUSY || errno == EINTR)) {
 		if (errno == EBUSY && !said) {
-			say("hakios: input: %s: %s: waiting for the other reader to let it go\n", HAKIOS_TOUCH_DEVICE, strerror(errno));
+			say("darwin: input: %s: %s: waiting for the other reader to let it go\n", DARWIN_TOUCH_DEVICE, strerror(errno));
 			said = true;
 		}
 		sleep(1);
 	}
 	if (device < 0) {
-		say("hakios: input: %s: %s\n", HAKIOS_TOUCH_DEVICE, strerror(errno));
+		say("darwin: input: %s: %s\n", DARWIN_TOUCH_DEVICE, strerror(errno));
 	} else if (said) {
-		say("hakios: input: %s: ours now\n", HAKIOS_TOUCH_DEVICE);
+		say("darwin: input: %s: ours now\n", DARWIN_TOUCH_DEVICE);
 	}
 	return device;
 }
@@ -515,11 +515,11 @@ input_thread(__unused void *arg)
 	static const int types[] = { HID_CLIENT_SIMPLE, HID_CLIENT_RATE_CONTROLLED };
 	IOHIDEventSystemClientRef client = NULL;
 	IOHIDServiceClientRef screen = NULL, buttons = NULL;
-	struct hakios_touch t;
+	struct darwin_touch t;
 	unsigned count = 0, waking = 0;         /* waking: the fingers whose touch went into waking the display */
 	int device;
 
-	pthread_setname_np("hakios input");
+	pthread_setname_np("darwin input");
 	{
 		char arguments[1024] = "";
 		size_t size = sizeof(arguments) - 1;
@@ -538,22 +538,22 @@ input_thread(__unused void *arg)
 		/* this waits until the server (this very program) answers */
 		client = IOHIDEventSystemClientCreateWithType(NULL, types[i], NULL);
 		if (client == NULL) {
-			say("hakios: input: no HID client of type %d\n", types[i]);
+			say("darwin: input: no HID client of type %d\n", types[i]);
 			continue;
 		}
-		IOHIDEventSystemClientScheduleWithDispatchQueue(client, dispatch_queue_create("hakios.input", NULL));
-		screen = make_service(client, "HakiOS touch screen", HID_PAGE_DIGITIZER, HID_USAGE_TOUCH_SCREEN, true);
+		IOHIDEventSystemClientScheduleWithDispatchQueue(client, dispatch_queue_create("darwin.input", NULL));
+		screen = make_service(client, "Darwin touch screen", HID_PAGE_DIGITIZER, HID_USAGE_TOUCH_SCREEN, true);
 		if (screen == NULL) {
-			say("hakios: input: a HID client of type %d may not create services\n", types[i]);
+			say("darwin: input: a HID client of type %d may not create services\n", types[i]);
 		}
 	}
 	if (screen != NULL) {
-		buttons = make_service(client, "HakiOS buttons", HID_PAGE_CONSUMER, HID_USAGE_CONSUMER_CONTROL, false);
+		buttons = make_service(client, "Darwin buttons", HID_PAGE_CONSUMER, HID_USAGE_CONSUMER_CONTROL, false);
 		orientation_start(client);      /* (the phone's orientation, when the kernel follows it: hid_orientation.h) */
 		motion_start(client);           /* (the accelerometer's samples, when the kernel gives them: hid_motion.h) */
 		gyro_start(client);             /* (the gyroscope's rates, when the kernel gives them: hid_gyro.h) */
 	}
-	say("hakios: input: touch screen service %p, buttons %p\n", (void *)screen, (void *)buttons);
+	say("darwin: input: touch screen service %p, buttons %p\n", (void *)screen, (void *)buttons);
 	dispatch_semaphore_signal(input_services_made); /* see wait_for_als_arrival() */
 	if (screen == NULL) {
 		return NULL;
@@ -573,7 +573,7 @@ input_thread(__unused void *arg)
 			if (got < 0 && errno == EINTR) {
 				continue;
 			}
-			say("hakios: input: %s: %s: opening it again\n", HAKIOS_TOUCH_DEVICE, got < 0 ? strerror(errno) :
+			say("darwin: input: %s: %s: opening it again\n", DARWIN_TOUCH_DEVICE, got < 0 ? strerror(errno) :
 			    "not a whole sample");
 			release_all(screen, buttons);
 			waking = 0;
@@ -585,28 +585,28 @@ input_thread(__unused void *arg)
 			continue;
 		}
 
-		if (t.type == HAKIOS_TOUCH_DOWN || t.type == HAKIOS_TOUCH_UP || count++ < 4) {
-			say("hakios: input: %s finger %u at %u %u (%.0f%% %.0f%%)\n",
-			    t.type == HAKIOS_TOUCH_DOWN ? "DOWN" : t.type == HAKIOS_TOUCH_UP ? "UP  " : "move",
+		if (t.type == DARWIN_TOUCH_DOWN || t.type == DARWIN_TOUCH_UP || count++ < 4) {
+			say("darwin: input: %s finger %u at %u %u (%.0f%% %.0f%%)\n",
+			    t.type == DARWIN_TOUCH_DOWN ? "DOWN" : t.type == DARWIN_TOUCH_UP ? "UP  " : "move",
 			    t.finger, t.x, t.y, t.x * 100.0 / 65535, t.y * 100.0 / 65535);
 		}
-		if (t.type > HAKIOS_TOUCH_UP) {
+		if (t.type > DARWIN_TOUCH_UP) {
 			if (buttons != NULL) {
 				send_button(buttons, &t);
 			}
-		} else if (t.type == HAKIOS_TOUCH_DOWN && (touch_mode & 0xff) == TOUCH_MODE_WAKE && buttons != NULL) {
+		} else if (t.type == DARWIN_TOUCH_DOWN && (touch_mode & 0xff) == TOUCH_MODE_WAKE && buttons != NULL) {
 			/*
 			 * The display is off and a tap is to wake it. The lock button is what wakes it here:
 			 * press it for the finger, and keep the rest of this touch to ourselves.
 			 */
-			struct hakios_touch press = { .time = t.time, .type = HAKIOS_BUTTON_DOWN, .finger = HAKIOS_BUTTON_LOCK };
+			struct darwin_touch press = { .time = t.time, .type = DARWIN_BUTTON_DOWN, .finger = DARWIN_BUTTON_LOCK };
 
 			send_button(buttons, &press);
-			press.type = HAKIOS_BUTTON_UP;
+			press.type = DARWIN_BUTTON_UP;
 			send_button(buttons, &press);
 			waking |= 1u << (t.finger & 31);
 		} else if (waking & (1u << (t.finger & 31))) {
-			if (t.type == HAKIOS_TOUCH_UP) {
+			if (t.type == DARWIN_TOUCH_UP) {
 				waking &= ~(1u << (t.finger & 31));
 			}
 		} else {
@@ -620,7 +620,7 @@ input_thread(__unused void *arg)
 }
 
 /*
- * Boot-arg taps=1: a script of touches, /hakios/taps.txt (userland/taps.txt), played on the touch screen as if a
+ * Boot-arg taps=1: a script of touches, /darwin/taps.txt (userland/taps.txt), played on the touch screen as if a
  * finger did them -- to walk through the system's screens in a run nobody is holding the phone for, and record them.
  * One command a line, positions in percent of the screen:
  *   wait SECONDS          tap X Y          swipe X1 Y1 X2 Y2 MS          home          say TEXT
@@ -633,7 +633,7 @@ static IOHIDServiceClientRef script_screen, script_buttons;
 static void
 script_touch(uint32_t type, double x, double y)
 {
-	struct hakios_touch t = { .time = mach_absolute_time(), .type = type, .finger = SCRIPT_FINGER,
+	struct darwin_touch t = { .time = mach_absolute_time(), .type = type, .finger = SCRIPT_FINGER,
 		                   .x = (uint32_t)(x * 65535 / 100), .y = (uint32_t)(y * 65535 / 100) };
 
 	send_touch(script_screen, &t);
@@ -642,13 +642,13 @@ script_touch(uint32_t type, double x, double y)
 static void *
 script_thread(__unused void *arg)
 {
-	FILE *f = fopen("/hakios/taps.txt", "r");
+	FILE *f = fopen("/darwin/taps.txt", "r");
 	char line[256];
 	unsigned lineno = 0;
 
-	pthread_setname_np("hakios taps");
+	pthread_setname_np("darwin taps");
 	if (f == NULL) {
-		say("hakios: taps: no /hakios/taps.txt\n");
+		say("darwin: taps: no /darwin/taps.txt\n");
 		return NULL;
 	}
 	while (fgets(line, sizeof(line), f) != NULL) {
@@ -662,38 +662,38 @@ script_thread(__unused void *arg)
 		if (sscanf(line, "wait %lf", &a) == 1) {
 			usleep((useconds_t)(a * 1000000));
 		} else if (sscanf(line, "tap %lf %lf", &a, &b) == 2) {
-			say("hakios: taps: %u: tap %.0f%% %.0f%%\n", lineno, a, b);
-			script_touch(HAKIOS_TOUCH_DOWN, a, b);
+			say("darwin: taps: %u: tap %.0f%% %.0f%%\n", lineno, a, b);
+			script_touch(DARWIN_TOUCH_DOWN, a, b);
 			usleep(80000);
-			script_touch(HAKIOS_TOUCH_UP, a, b);
+			script_touch(DARWIN_TOUCH_UP, a, b);
 		} else if (sscanf(line, "swipe %lf %lf %lf %lf %lf", &a, &b, &c, &d, &ms) == 5) {
 			unsigned steps = (unsigned)(ms / 8) + 1;
 
-			say("hakios: taps: %u: swipe %.0f,%.0f -> %.0f,%.0f in %.0f ms\n", lineno, a, b, c, d, ms);
-			script_touch(HAKIOS_TOUCH_DOWN, a, b);
+			say("darwin: taps: %u: swipe %.0f,%.0f -> %.0f,%.0f in %.0f ms\n", lineno, a, b, c, d, ms);
+			script_touch(DARWIN_TOUCH_DOWN, a, b);
 			for (unsigned i = 1; i <= steps; i++) {
 				usleep(8000);
-				script_touch(HAKIOS_TOUCH_MOVE, a + (c - a) * i / steps, b + (d - b) * i / steps);
+				script_touch(DARWIN_TOUCH_MOVE, a + (c - a) * i / steps, b + (d - b) * i / steps);
 			}
-			script_touch(HAKIOS_TOUCH_UP, c, d);
+			script_touch(DARWIN_TOUCH_UP, c, d);
 		} else if (strcmp(line, "home") == 0 && script_buttons != NULL) {
-			struct hakios_touch press = { .time = mach_absolute_time(), .type = HAKIOS_BUTTON_DOWN,
-				                       .finger = HAKIOS_BUTTON_HOME };
+			struct darwin_touch press = { .time = mach_absolute_time(), .type = DARWIN_BUTTON_DOWN,
+				                       .finger = DARWIN_BUTTON_HOME };
 
-			say("hakios: taps: %u: home\n", lineno);
+			say("darwin: taps: %u: home\n", lineno);
 			send_button(script_buttons, &press);
 			usleep(60000);
-			press.type = HAKIOS_BUTTON_UP;
+			press.type = DARWIN_BUTTON_UP;
 			press.time = mach_absolute_time();
 			send_button(script_buttons, &press);
 		} else if (strncmp(line, "say ", 4) == 0) {
-			say("hakios: taps: %u: %s\n", lineno, line + 4);
+			say("darwin: taps: %u: %s\n", lineno, line + 4);
 		} else {
-			say("hakios: taps: %u: not understood: %s\n", lineno, line);
+			say("darwin: taps: %u: not understood: %s\n", lineno, line);
 		}
 	}
 	fclose(f);
-	say("hakios: taps: the script is done\n");
+	say("darwin: taps: the script is done\n");
 	return NULL;
 }
 
@@ -828,7 +828,7 @@ rw_swap_begin(IOMobileFramebufferRef fb, int *token)
 	int r = IOMobileFramebufferSwapBegin(fb, token);
 
 	if (swaplog_on()) {
-		swaplog("hakios26: swaplog %u: begin -> %#x token %d\n", swaplog_count, r, token ? *token : -1);
+		swaplog("darwin26: swaplog %u: begin -> %#x token %d\n", swaplog_count, r, token ? *token : -1);
 	}
 	return r;
 }
@@ -839,7 +839,7 @@ rw_swap_end(IOMobileFramebufferRef fb)
 	int r = IOMobileFramebufferSwapEnd(fb);
 
 	if (swaplog_on()) {
-		swaplog("hakios26: swaplog %u: end -> %#x\n", swaplog_count, r);
+		swaplog("darwin26: swaplog %u: end -> %#x\n", swaplog_count, r);
 	}
 	swaplog_count++;
 	return r;
@@ -851,7 +851,7 @@ rw_swap_set_layer(IOMobileFramebufferRef fb, int layer, void *surface, rw_rect b
 	int r = IOMobileFramebufferSwapSetLayer(fb, layer, surface, bounds, frame, flags);
 
 	if (swaplog_on()) {
-		swaplog("hakios26: swaplog %u: layer %d surface %u (%p) bounds %.0f,%.0f %.0fx%.0f frame %.0f,%.0f %.0fx%.0f "
+		swaplog("darwin26: swaplog %u: layer %d surface %u (%p) bounds %.0f,%.0f %.0fx%.0f frame %.0f,%.0f %.0fx%.0f "
 		    "flags %#x -> %#x\n", swaplog_count, layer, surface ? IOSurfaceGetID(surface) : 0, surface, bounds.x,
 		    bounds.y, bounds.w, bounds.h, frame.x, frame.y, frame.w, frame.h, flags, r);
 	}
@@ -864,7 +864,7 @@ rw_swap_event_wait(IOMobileFramebufferRef fb, uint64_t a1, uint64_t a2, uint64_t
 	int r = IOMobileFramebufferSwapSetEventWait(fb, a1, a2, a3, a4, a5);
 
 	if (swaplog_on()) {
-		swaplog("hakios26: swaplog %u: event wait %#llx %#llx %#llx %#llx -> %#x\n", swaplog_count,
+		swaplog("darwin26: swaplog %u: event wait %#llx %#llx %#llx %#llx -> %#x\n", swaplog_count,
 		    (unsigned long long)a1, (unsigned long long)a2, (unsigned long long)a3, (unsigned long long)a4, r);
 	}
 	return r;
@@ -876,7 +876,7 @@ rw_swap_event_signal(IOMobileFramebufferRef fb, uint64_t a1, uint64_t a2, uint64
 	int r = IOMobileFramebufferSwapSetEventSignal(fb, a1, a2, a3, a4, a5);
 
 	if (swaplog_on()) {
-		swaplog("hakios26: swaplog %u: event signal %#llx %#llx %#llx %#llx -> %#x\n", swaplog_count,
+		swaplog("darwin26: swaplog %u: event signal %#llx %#llx %#llx %#llx -> %#x\n", swaplog_count,
 		    (unsigned long long)a1, (unsigned long long)a2, (unsigned long long)a3, (unsigned long long)a4, r);
 	}
 	return r;
@@ -918,7 +918,7 @@ caenv_from_bootargs(void)
 		if ((eq = strchr(setting, '=')) != NULL) {
 			*eq = 0;
 			setenv(setting, eq + 1, 1);
-			say("hakios: caenv: %s=%s\n", setting, eq + 1);
+			say("darwin: caenv: %s=%s\n", setting, eq + 1);
 		}
 	}
 }
@@ -949,7 +949,7 @@ static void
 sb_set_setup_required_reason(id self, SEL sel, long reason)
 {
 	if (reason != 0) {
-		say("hakios: SpringBoard wants the setup assistant (reason %ld); refused\n", reason);
+		say("darwin: SpringBoard wants the setup assistant (reason %ld); refused\n", reason);
 	}
 	if (orig_set_setup_required_reason != NULL) {
 		orig_set_setup_required_reason(self, sel, 0);
@@ -963,7 +963,7 @@ swizzle(const char *class_name, const char *selector, IMP replacement, IMP *orig
 	Method m = cls != NULL ? class_getInstanceMethod(cls, sel_registerName(selector)) : NULL;
 
 	if (m == NULL) {
-		say("hakios: -[%s %s]: not found\n", class_name, selector);
+		say("darwin: -[%s %s]: not found\n", class_name, selector);
 		return 0;
 	}
 	/* the original first: another thread can call the replacement the moment it is set */
@@ -988,12 +988,12 @@ sb_restore_wallpaper(void *context)
 	SEL restore = sel_registerName("restoreDefaultWallpaper");
 
 	(void)context;
-	say("hakios: SpringBoard: the default wallpaper: asking (%s)\n", service != Nil ? "SBSUIWallpaperService" : "no service class");
+	say("darwin: SpringBoard: the default wallpaper: asking (%s)\n", service != Nil ? "SBSUIWallpaperService" : "no service class");
 	if (service != Nil && class_getClassMethod(service, restore) != NULL) {
 		((void (*)(Class, SEL))objc_msgSend)(service, restore);
-		say("hakios: SpringBoard: the default wallpaper asked for (SBSUIWallpaperService)\n");
+		say("darwin: SpringBoard: the default wallpaper asked for (SBSUIWallpaperService)\n");
 	} else {
-		say("hakios: SpringBoard: no +[SBSUIWallpaperService restoreDefaultWallpaper]\n");
+		say("darwin: SpringBoard: no +[SBSUIWallpaperService restoreDefaultWallpaper]\n");
 	}
 }
 
@@ -1008,7 +1008,7 @@ static void
 sb_prewarm_done(void *context)
 {
 	(void)context;
-	say("hakios: SpringBoard: PosterBoard: prewarm answered\n");
+	say("darwin: SpringBoard: PosterBoard: prewarm answered\n");
 }
 
 static void
@@ -1020,17 +1020,17 @@ sb_wake_posterboard(void *context)
 
 	(void)context;
 	if (service_class == Nil) {
-		say("hakios: SpringBoard: no PRSService\n");
+		say("darwin: SpringBoard: no PRSService\n");
 		return;
 	}
 	/* (a private method: on a build without it the message raises on a global queue, which ends SpringBoard) */
 	if (!class_respondsToSelector(service_class, prewarm)) {
-		say("hakios: SpringBoard: no -[PRSService prewarmWithCompletion:]; PosterBoard is not woken\n");
+		say("darwin: SpringBoard: no -[PRSService prewarmWithCompletion:]; PosterBoard is not woken\n");
 		return;
 	}
 	service = ((id (*)(id, SEL))objc_msgSend)(((id (*)(Class, SEL))objc_msgSend)(service_class, sel_registerName("alloc")),
 	    sel_registerName("init"));
-	say("hakios: SpringBoard: PosterBoard: prewarm asked\n");
+	say("darwin: SpringBoard: PosterBoard: prewarm asked\n");
 	((void (*)(id, SEL, void (^)(void)))objc_msgSend)(service, prewarm, ^{
 		dispatch_async_f(dispatch_get_main_queue(), NULL, sb_prewarm_done);
 	});
@@ -1055,7 +1055,7 @@ springboard_fixes(void)
 	int setup = swizzle("SBSetupManager", "_setSetupRequiredReason:", (IMP)sb_set_setup_required_reason,
 	    (IMP *)&orig_set_setup_required_reason);
 
-	say("hakios: SpringBoard: activation %s, setup assistant %s\n",
+	say("darwin: SpringBoard: activation %s, setup assistant %s\n",
 	    activation ? "forced on" : "NOT replaced", setup ? "refused" : "NOT replaced");
 }
 
@@ -1112,7 +1112,7 @@ pb_answers(id object, const char *name)
 	if (told_count < sizeof(told) / sizeof(told[0])) {
 		told[told_count++] = selector;
 	}
-	say("hakios: PosterBoard: %s does not answer %s; not asked\n", object != nil ? object_getClassName(object) : "nil", name);
+	say("darwin: PosterBoard: %s does not answer %s; not asked\n", object != nil ? object_getClassName(object) : "nil", name);
 	return false;
 }
 
@@ -1127,7 +1127,7 @@ pb_initial_posters(id self, SEL sel, id provider, id role)
 	char a[160], b[400];
 	id result = orig_initial_posters(self, sel, provider, role);
 
-	say("hakios: PosterBoard: initial posters for %s: %lu (%s)\n", pb_desc(role, a, sizeof(a)), pb_count(result),
+	say("darwin: PosterBoard: initial posters for %s: %lu (%s)\n", pb_desc(role, a, sizeof(a)), pb_count(result),
 	    pb_desc(result, b, sizeof(b)));
 	return result;
 }
@@ -1138,7 +1138,7 @@ pb_setup_role(id self, SEL sel, id storage)
 	char a[160];
 	id role = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("role"));
 
-	say("hakios: PosterBoard: setting up role %s\n", pb_desc(role, a, sizeof(a)));
+	say("darwin: PosterBoard: setting up role %s\n", pb_desc(role, a, sizeof(a)));
 	orig_setup_role(self, sel, storage);
 }
 
@@ -1152,7 +1152,7 @@ pb_setup_coordinators(id self, SEL sel)
 	if (pb_store != self) {
 		pb_store = objc_retain(self);
 	}
-	say("hakios: PosterBoard: the data store sets up its role coordinators\n");
+	say("darwin: PosterBoard: the data store sets up its role coordinators\n");
 	orig_setup_coordinators(self, sel);
 }
 
@@ -1194,7 +1194,7 @@ pb_store_for_provider(id self, SEL sel, id identifier, id *error)
 	id e = error != NULL ? *error : local;
 
 	if (pb_tracing || (result == nil && failures++ < 20)) {
-		say("hakios: PosterBoard: the store of extension %s: %s%s%s\n", pb_desc(identifier, a, sizeof(a)),
+		say("darwin: PosterBoard: the store of extension %s: %s%s%s\n", pb_desc(identifier, a, sizeof(a)),
 		    result != nil ? "found" : "NONE", e != nil ? ", error " : "", e != nil ? pb_desc(e, b, sizeof(b)) : "");
 	}
 	return result;
@@ -1208,7 +1208,7 @@ pb_static_descriptors(id self, SEL sel, id identifier)
 
 	if (pb_tracing) {
 		BOOL known = result != nil && ((BOOL (*)(id, SEL))objc_msgSend)(result, sel_registerName("hasKnownVersions"));
-		say("hakios: PosterBoard: static descriptor %s: %s\n", pb_desc(identifier, a, sizeof(a)),
+		say("darwin: PosterBoard: static descriptor %s: %s\n", pb_desc(identifier, a, sizeof(a)),
 		    result == nil ? "none" : known ? "with versions" : "no versions");
 	}
 	return result;
@@ -1222,7 +1222,7 @@ pb_create_dynamic(id self, SEL sel, id identifier, id role, id *error)
 	id result = orig_create_dynamic(self, sel, identifier, role, error != NULL ? error : &local);
 	id e = error != NULL ? *error : local;
 
-	say("hakios: PosterBoard: dynamic descriptor %s made: %s%s%s\n", pb_desc(identifier, a, sizeof(a)),
+	say("darwin: PosterBoard: dynamic descriptor %s made: %s%s%s\n", pb_desc(identifier, a, sizeof(a)),
 	    result != nil ? "yes" : "NO", e != nil ? ", error " : "", e != nil ? pb_desc(e, b, sizeof(b)) : "");
 	return result;
 }
@@ -1232,7 +1232,7 @@ pb_hero(id self, SEL sel)
 {
 	BOOL hero = orig_hero(self, sel);
 
-	say("hakios: PosterBoard: the hero poster as the default lock screen: %s\n", hero ? "yes" : "no");
+	say("darwin: PosterBoard: the hero poster as the default lock screen: %s\n", hero ? "yes" : "no");
 	return hero;
 }
 
@@ -1242,7 +1242,7 @@ pb_incoming(id self, SEL sel, id role, id path, id info)
 	char a[300], b[300];
 	id result = orig_incoming(self, sel, role, path, info);
 
-	say("hakios: PosterBoard: incoming configuration from %s: %s\n", pb_desc(path, a, sizeof(a)),
+	say("darwin: PosterBoard: incoming configuration from %s: %s\n", pb_desc(path, a, sizeof(a)),
 	    pb_desc(result, b, sizeof(b)));
 	return result;
 }
@@ -1261,7 +1261,7 @@ pb_state_lock(id store)
 		const char *type = ivar_getTypeEncoding(ivars[i]);
 
 		if (ivar_getOffset(ivars[i]) == 0xc4 && type != NULL && strncmp(type, "{os_unfair_lock", 15) == 0) {
-			say("hakios: PosterBoard: the data store's state lock is %s\n", ivar_getName(ivars[i]));
+			say("darwin: PosterBoard: the data store's state lock is %s\n", ivar_getName(ivars[i]));
 			lock = (os_unfair_lock *)((char *)store + 0xc4);
 		}
 	}
@@ -1291,7 +1291,7 @@ pb_make_initial_posters(id role)
 		for (unsigned long i = 0; i < pb_count(known); i++) {
 			id extension = ((id (*)(id, SEL, unsigned long))objc_msgSend)(known, sel_registerName("objectAtIndex:"), i);
 			id identifier = ((id (*)(id, SEL))objc_msgSend)(extension, sel_registerName("posterExtensionBundleIdentifier"));
-			say("hakios: PosterBoard: known extension %lu: %s\n", i, pb_desc(identifier, a, sizeof(a)));
+			say("darwin: PosterBoard: known extension %lu: %s\n", i, pb_desc(identifier, a, sizeof(a)));
 		}
 	}
 	pb_tracing = 1;
@@ -1300,18 +1300,18 @@ pb_make_initial_posters(id role)
 	if (lock != NULL) {
 		os_unfair_lock_unlock(lock);
 	}
-	say("hakios: PosterBoard: initial posters for %s, asked again: %lu\n", pb_desc(role, a, sizeof(a)),
+	say("darwin: PosterBoard: initial posters for %s, asked again: %lu\n", pb_desc(role, a, sizeof(a)),
 	    pb_count(configurations));
 	for (unsigned long i = 0; i < pb_count(configurations); i++) {
 		id configuration = ((id (*)(id, SEL, unsigned long))objc_msgSend)(configurations, sel_registerName("objectAtIndex:"), i);
 
-		say("hakios: PosterBoard: handing in %s\n", pb_desc(configuration, b, sizeof(b)));
+		say("darwin: PosterBoard: handing in %s\n", pb_desc(configuration, b, sizeof(b)));
 		/* answered (nil, NSError) on failure: only the second argument is looked at */
 		((void (*)(id, SEL, id, void (^)(id, id)))objc_msgSend)(pb_store, ingest, configuration, ^(id result, id error) {
 			char e[600];
 
 			(void)result;
-			say("hakios: PosterBoard: the incoming poster: %s%s\n", error != nil ? "error " : "added",
+			say("darwin: PosterBoard: the incoming poster: %s%s\n", error != nil ? "error " : "added",
 			    error != nil ? pb_desc(error, e, sizeof(e)) : "");
 		});
 	}
@@ -1337,7 +1337,7 @@ pb_report(void *context)
 		id store = shared != nil && pb_answers(shared, "_dataStoreWithError:") ?
 		    ((id (*)(id, SEL, id *))objc_msgSend)(shared, sel_registerName("_dataStoreWithError:"), &error) : nil;
 
-		say("hakios: PosterBoard: no data store after 30 s: made one: %s%s%s\n", pb_desc(store, a, sizeof(a)),
+		say("darwin: PosterBoard: no data store after 30 s: made one: %s%s%s\n", pb_desc(store, a, sizeof(a)),
 		    error != nil ? ", error " : "", error != nil ? pb_desc(error, b, sizeof(b)) : "");
 		if (pb_store == nil && store != nil) {
 			pb_store = objc_retain(store);
@@ -1348,7 +1348,7 @@ pb_report(void *context)
 	}
 	extensions = pb_answers(pb_store, "knownExtensions") ?
 	    ((id (*)(id, SEL))objc_msgSend)(pb_store, sel_registerName("knownExtensions")) : nil;
-	say("hakios: PosterBoard: %lu poster extensions known: %s\n", pb_count(extensions), pb_desc(extensions, b, sizeof(b)));
+	say("darwin: PosterBoard: %lu poster extensions known: %s\n", pb_count(extensions), pb_desc(extensions, b, sizeof(b)));
 	if (!pb_answers(pb_store, "posterConfigurationsForRole:error:") ||
 	    !pb_answers((id)objc_getClass("PBFPosterExtensionDataStore"), "supportedRoles")) {
 		return;
@@ -1361,7 +1361,7 @@ pb_report(void *context)
 		id posters = ((id (*)(id, SEL, id, id *))objc_msgSend)(pb_store, sel_registerName("posterConfigurationsForRole:error:"),
 		    role, &error);
 
-		say("hakios: PosterBoard: role %s: %lu posters%s%s\n", pb_desc(role, a, sizeof(a)), pb_count(posters),
+		say("darwin: PosterBoard: role %s: %lu posters%s%s\n", pb_desc(role, a, sizeof(a)), pb_count(posters),
 		    error != nil ? ", error " : "", error != nil ? pb_desc(error, b, sizeof(b)) : "");
 		if (error == nil && pb_count(posters) == 0 && pb_count(extensions) != 0 && strcmp(a, "PRPosterRoleLockScreen") == 0) {
 			pb_make_initial_posters(role);
@@ -1385,7 +1385,7 @@ pb_migrate(Class self, SEL sel, id url, unsigned long from, unsigned long to, BO
 	BOOL ok = orig_migrate(self, sel, url, from, to, cleanup, error != NULL ? error : &local);
 	id e = error != NULL ? *error : local;
 
-	say("hakios: PosterBoard: migrate %s from %lu to %lu: %s%s%s\n", pb_desc(url, a, sizeof(a)), from, to,
+	say("darwin: PosterBoard: migrate %s from %lu to %lu: %s%s%s\n", pb_desc(url, a, sizeof(a)), from, to,
 	    ok ? "done" : "FAILED", e != nil ? ", error " : "", e != nil ? pb_desc(e, b, sizeof(b)) : "");
 	return ok;
 }
@@ -1400,7 +1400,7 @@ pb_build(id self, SEL sel, id url, id assertions, id monitor, id observer, BOOL 
 	id store = orig_build(self, sel, url, assertions, monitor, observer, migrated, error != NULL ? error : &local);
 	id e = error != NULL ? *error : local;
 
-	say("hakios: PosterBoard: build data store at %s (migrated %d): %s%s%s\n", pb_desc(url, a, sizeof(a)),
+	say("darwin: PosterBoard: build data store at %s (migrated %d): %s%s%s\n", pb_desc(url, a, sizeof(a)),
 	    (int)migrated, store != nil ? "made" : "NONE", e != nil ? ", error " : "", e != nil ? pb_desc(e, b, sizeof(b)) : "");
 	return store;
 }
@@ -1453,7 +1453,7 @@ pb_url_conform(id self, SEL sel, id values, id *error)
 		}
 		static unsigned said;
 		if (said++ < 12) {
-			say("hakios: PosterBoard: %s does not conform to %s; without the protection class: %s\n",
+			say("darwin: PosterBoard: %s does not conform to %s; without the protection class: %s\n",
 			    pb_desc(self, a, sizeof(a)), pb_desc(values, b, sizeof(b)), ok ? "conforms" : "STILL NOT");
 		}
 		if (ok && error != NULL) {
@@ -1472,14 +1472,14 @@ pb_fm_create(id self, SEL sel, id url, BOOL intermediate, id attributes, id *err
 	id e = error != NULL ? *error : local;
 
 	if (!ok) {
-		say("hakios: PosterBoard: mkdir %s (attributes %s) FAILED: %s\n", pb_desc(url, a, sizeof(a)),
+		say("darwin: PosterBoard: mkdir %s (attributes %s) FAILED: %s\n", pb_desc(url, a, sizeof(a)),
 		    pb_desc(attributes, b, sizeof(b)), pb_desc(e, c, sizeof(c)));
 		/* this port's /var has no data protection classes (no keybag): once more without the class */
 		id plain = pb_without(attributes, "NSFileProtectionKey");
 		if (plain != nil) {
 			local = nil;
 			ok = orig_fm_create(self, sel, url, intermediate, plain, error != NULL ? error : &local);
-			say("hakios: PosterBoard: mkdir %s without NSFileProtectionKey: %s\n", pb_desc(url, a, sizeof(a)),
+			say("darwin: PosterBoard: mkdir %s without NSFileProtectionKey: %s\n", pb_desc(url, a, sizeof(a)),
 			    ok ? "made" : "FAILED again");
 		}
 	}
@@ -1506,17 +1506,17 @@ pb_data_write(id self, SEL sel, id url, unsigned long options, id *error)
 	id e = error != NULL ? *error : local;
 
 	if (!ok) {
-		say("hakios: PosterBoard: write %s (options %#lx) FAILED, errno %d: %s\n", pb_desc(url, a, sizeof(a)), options,
+		say("darwin: PosterBoard: write %s (options %#lx) FAILED, errno %d: %s\n", pb_desc(url, a, sizeof(a)), options,
 		    saved, pb_desc(e, c, sizeof(c)));
 		if (options & 0xf0000000ul) {
 			local = nil;
 			ok = orig_data_write(self, sel, url, options & ~0xf0000000ul, error != NULL ? error : &local);
-			say("hakios: PosterBoard: ... without the protection class: %s\n", ok ? "written" : "FAILED again");
+			say("darwin: PosterBoard: ... without the protection class: %s\n", ok ? "written" : "FAILED again");
 		}
 		if (!ok && (options & 1ul)) {
 			local = nil;
 			ok = orig_data_write(self, sel, url, options & ~0xf0000001ul, error != NULL ? error : &local);
-			say("hakios: PosterBoard: ... and not atomically: %s\n", ok ? "written" : "FAILED again");
+			say("darwin: PosterBoard: ... and not atomically: %s\n", ok ? "written" : "FAILED again");
 		}
 	}
 	return ok;
@@ -1538,7 +1538,7 @@ pb_general_error(id self, SEL sel, long code, id info)
 	if (said++ < 6) {
 		uintptr_t fp = (uintptr_t)__builtin_frame_address(0);
 
-		say("hakios: PosterBoard: general error %ld %s, made by:\n", code, pb_desc(info, b, sizeof(b)));
+		say("darwin: PosterBoard: general error %ld %s, made by:\n", code, pb_desc(info, b, sizeof(b)));
 		for (int i = 0; i < 10 && fp != 0 && (fp & 7) == 0; i++) {
 			uintptr_t *frame = (uintptr_t *)fp;
 			uintptr_t ret = frame[1] & 0x0000007fffffffffUL;
@@ -1548,7 +1548,7 @@ pb_general_error(id self, SEL sel, long code, id info)
 				break;
 			}
 			if (dladdr((void *)ret, &dl) && dl.dli_fname != NULL) {
-				say("hakios: PosterBoard:   %s+%#lx (%s)\n", strrchr(dl.dli_fname, '/') ? strrchr(dl.dli_fname, '/') + 1 :
+				say("darwin: PosterBoard:   %s+%#lx (%s)\n", strrchr(dl.dli_fname, '/') ? strrchr(dl.dli_fname, '/') + 1 :
 				    dl.dli_fname, (unsigned long)(ret - (uintptr_t)dl.dli_fbase), dl.dli_sname != NULL ? dl.dli_sname : "?");
 			}
 			fp = frame[0];
@@ -1571,7 +1571,7 @@ pb_error_with_domain(id self, SEL sel, id domain, long code, id info)
 		char b[600];
 
 		said++;
-		say("hakios: PosterBoard: error %s %ld %s, made by:\n", d, code, pb_desc(info, b, sizeof(b)));
+		say("darwin: PosterBoard: error %s %ld %s, made by:\n", d, code, pb_desc(info, b, sizeof(b)));
 		for (int i = 0; i < 10 && fp != 0 && (fp & 7) == 0; i++) {
 			uintptr_t *frame = (uintptr_t *)fp;
 			uintptr_t ret = frame[1] & 0x0000007fffffffffUL;
@@ -1581,7 +1581,7 @@ pb_error_with_domain(id self, SEL sel, id domain, long code, id info)
 				break;
 			}
 			if (dladdr((void *)ret, &dl) && dl.dli_fname != NULL) {
-				say("hakios: PosterBoard:   %s+%#lx (%s)\n", strrchr(dl.dli_fname, '/') ? strrchr(dl.dli_fname, '/') + 1 :
+				say("darwin: PosterBoard:   %s+%#lx (%s)\n", strrchr(dl.dli_fname, '/') ? strrchr(dl.dli_fname, '/') + 1 :
 				    dl.dli_fname, (unsigned long)(ret - (uintptr_t)dl.dli_fbase), dl.dli_sname != NULL ? dl.dli_sname : "?");
 			}
 			fp = frame[0];
@@ -1612,7 +1612,7 @@ pb_set_purgable(id self, SEL sel, BOOL purgable, id *error)
 
 	if (!ok) {
 		if (said++ < 3) {
-			say("hakios: PosterBoard: %s cannot be marked purgeable here (no APFS): taken as done\n", pb_desc(self, a, sizeof(a)));
+			say("darwin: PosterBoard: %s cannot be marked purgeable here (no APFS): taken as done\n", pb_desc(self, a, sizeof(a)));
 		}
 		if (error != NULL) {
 			*error = nil;
@@ -1631,7 +1631,7 @@ pb_fm_copy(id self, SEL sel, id from, id to, id *error)
 	id e = error != NULL ? *error : local;
 
 	if (!ok) {
-		say("hakios: PosterBoard: copy %s -> %s FAILED: %s\n", pb_desc(from, a, sizeof(a)), pb_desc(to, b, sizeof(b)),
+		say("darwin: PosterBoard: copy %s -> %s FAILED: %s\n", pb_desc(from, a, sizeof(a)), pb_desc(to, b, sizeof(b)),
 		    pb_desc(e, c, sizeof(c)));
 	}
 	return ok;
@@ -1646,13 +1646,13 @@ pb_url_update(id self, SEL sel, id values, id *error)
 	id e = error != NULL ? *error : local;
 
 	if (!ok) {
-		say("hakios: PosterBoard: resource values %s on %s FAILED: %s\n", pb_desc(values, b, sizeof(b)),
+		say("darwin: PosterBoard: resource values %s on %s FAILED: %s\n", pb_desc(values, b, sizeof(b)),
 		    pb_desc(self, a, sizeof(a)), pb_desc(e, c, sizeof(c)));
 		id plain = pb_without(values, "NSURLFileProtectionKey");
 		if (plain != nil) {
 			local = nil;
 			ok = orig_url_update(self, sel, plain, error != NULL ? error : &local);
-			say("hakios: PosterBoard: resource values on %s without NSURLFileProtectionKey: %s\n",
+			say("darwin: PosterBoard: resource values on %s without NSURLFileProtectionKey: %s\n",
 			    pb_desc(self, a, sizeof(a)), ok ? "set" : "FAILED again");
 		}
 	}
@@ -1671,11 +1671,11 @@ pb_say_frame(const char *what, uintptr_t pc)
 
 	if (pc != 0 && dladdr((void *)pc, &info) && info.dli_fname != NULL) {
 		const char *image = strrchr(info.dli_fname, '/') ? strrchr(info.dli_fname, '/') + 1 : info.dli_fname;
-		say("hakios: PosterBoard: trap %s %#lx %s`%s+%#lx\n", what, (unsigned long)pc, image,
+		say("darwin: PosterBoard: trap %s %#lx %s`%s+%#lx\n", what, (unsigned long)pc, image,
 		    info.dli_sname != NULL ? info.dli_sname : "?",
 		    (unsigned long)(pc - (uintptr_t)(info.dli_saddr != NULL ? info.dli_saddr : info.dli_fbase)));
 	} else {
-		say("hakios: PosterBoard: trap %s %#lx\n", what, (unsigned long)pc);
+		say("darwin: PosterBoard: trap %s %#lx\n", what, (unsigned long)pc);
 	}
 }
 
@@ -1688,7 +1688,7 @@ pb_trap(int sig, siginfo_t *si, void *context)
 	uintptr_t fp = (uintptr_t)__darwin_arm_thread_state64_get_fp(uc->uc_mcontext->__ss);
 
 	(void)si;
-	say("hakios: PosterBoard: signal %d\n", sig);
+	say("darwin: PosterBoard: signal %d\n", sig);
 	pb_say_frame("pc", pc & 0x0000007fffffffffUL);
 	pb_say_frame("lr", lr & 0x0000007fffffffffUL);
 	for (int i = 0; i < 24 && fp != 0 && (fp & 7) == 0; i++) {
@@ -1740,7 +1740,7 @@ posterboard_fixes(void)
 			orig_general_error = (id (*)(id, SEL, long, id))method_getImplementation(me);
 			method_setImplementation(me, (IMP)pb_general_error);
 		} else {
-			say("hakios: +[NSError pbf_generalErrorWithCode:userInfo:]: not found\n");
+			say("darwin: +[NSError pbf_generalErrorWithCode:userInfo:]: not found\n");
 		}
 		me = class_getClassMethod(objc_getClass("NSError"), sel_registerName("errorWithDomain:code:userInfo:"));
 		if (me != NULL) {
@@ -1768,7 +1768,7 @@ posterboard_fixes(void)
 			method_setImplementation(mi, (IMP)pb_incoming);
 		}
 	}
-	say("hakios: PosterBoard: watching its poster setup (%s)\n", m != NULL ? "all three steps" : "no initial poster helper");
+	say("darwin: PosterBoard: watching its poster setup (%s)\n", m != NULL ? "all three steps" : "no initial poster helper");
 	{
 		struct sigaction sa;
 		memset(&sa, 0, sizeof(sa));
@@ -1801,10 +1801,10 @@ rw_say_pc(const char *tag, unsigned t, const char *what, uintptr_t pc)
 	pc &= 0x0000007fffffffffUL;
 	if (pc != 0 && dladdr((void *)pc, &dl) && dl.dli_fname != NULL) {
 		const char *image = strrchr(dl.dli_fname, '/') ? strrchr(dl.dli_fname, '/') + 1 : dl.dli_fname;
-		say("hakios: sample %s t%u %s %s+%#lx %s\n", tag, t, what, image, (unsigned long)(pc - (uintptr_t)dl.dli_fbase),
+		say("darwin: sample %s t%u %s %s+%#lx %s\n", tag, t, what, image, (unsigned long)(pc - (uintptr_t)dl.dli_fbase),
 		    dl.dli_sname != NULL ? dl.dli_sname : "?");
 	} else {
-		say("hakios: sample %s t%u %s %#lx\n", tag, t, what, (unsigned long)pc);
+		say("darwin: sample %s t%u %s %#lx\n", tag, t, what, (unsigned long)pc);
 	}
 }
 
@@ -1840,7 +1840,7 @@ rw_sample(void *context)
 	if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) {
 		return;
 	}
-	say("hakios: sample %s: %u threads\n", tag, count);
+	say("darwin: sample %s: %u threads\n", tag, count);
 	for (unsigned t = 0; t < count; t++) {
 		arm_thread_state64_t st;
 		mach_msg_type_number_t n = ARM_THREAD_STATE64_COUNT;
@@ -1876,10 +1876,10 @@ rw_sample(void *context)
 		}
 		thread_resume(threads[t]);
 		/* in a repeated sample (sample_every=), only the threads inside the Metal library */
-		if (rw_sample_period != 0 && !rw_in_image(pcs, got, "libhakios-air")) {
+		if (rw_sample_period != 0 && !rw_in_image(pcs, got, "libdarwin-air")) {
 			continue;
 		}
-		say("hakios: sample %s t%u '%s'\n", tag, t, tname);
+		say("darwin: sample %s t%u '%s'\n", tag, t, tname);
 		for (unsigned i = 0; i < got; i++) {
 			rw_say_pc(tag, t, i == 0 ? "pc" : i == 1 ? "lr" : "fr", pcs[i]);
 		}
@@ -1922,11 +1922,11 @@ rw_schedule_samples(const char *tag)
 
 __attribute__((constructor))
 static void
-hakios26_init(void)
+darwin26_init(void)
 {
 	const char *name = getprogname();
 
-	say("hakios: loaded into %s (pid %d)\n", name ? name : "?", getpid());
+	say("darwin: loaded into %s (pid %d)\n", name ? name : "?", getpid());
 	caenv_from_bootargs();
 	if (name != NULL && strcmp(name, "backboardd") == 0) {
 		input_start();

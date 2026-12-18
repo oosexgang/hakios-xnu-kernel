@@ -1,16 +1,16 @@
 /*
- * libhakios-setup.dylib: inside Setup (the setup assistant, "Hello"), the panes that cannot finish here left out.
+ * libdarwin-setup.dylib: inside Setup (the setup assistant, "Hello"), the panes that cannot finish here left out.
  *
  * - Wi-Fi (BuddyWiFiController): the phone has no Wi-Fi of its own yet, and the pane waits for a network that never
  *   comes. Left out, as for a device that needs no network to go on; activation is answered on the phone itself
- *   (libhakios-mad in mobileactivationd), and the panes that want the network after it see none and offer to skip.
+ *   (libdarwin-mad in mobileactivationd), and the panes that want the network after it see none and offer to skip.
  *   Boot-arg setup_wifi=1 keeps it (for when Wi-Fi works).
  * - Appearance (Setup.BuddyAppearanceController, text and icons Default, Medium or Large): Continue did nothing, the
  *   assistant stopped there (run 000637, 3.12). Left out: the size stays Default, Settings > Display changes it.
  *   Boot-arg setup_appearance=1 keeps it.
  * - Activation (BuddyActivationFlow, ActivationController): "It may take a few minutes to activate your iPhone",
  *   for good, with no network to Apple's server (run 001054, 3.12). The phone is activated here already
- *   (mobileactivationd answers "Activated", libhakios-mad), so the flow is not needed. Boot-arg setup_activation=1
+ *   (mobileactivationd answers "Activated", libdarwin-mad), so the flow is not needed. Boot-arg setup_activation=1
  *   keeps it.
  *
  * - "iPhone Partially Set Up" (Setup.BuddyPostActivationAppStateController): after a run that ended inside the
@@ -63,7 +63,7 @@ wifi_not_needed(id self, SEL cmd)
 {
 	(void)self;
 	(void)cmd;
-	say("hakios: Setup: the Wi-Fi pane is not needed (no Wi-Fi here yet)\n");
+	say("darwin: Setup: the Wi-Fi pane is not needed (no Wi-Fi here yet)\n");
 	return false;
 }
 
@@ -72,7 +72,7 @@ appearance_not_needed(id self, SEL cmd)
 {
 	(void)self;
 	(void)cmd;
-	say("hakios: Setup: the Appearance pane is not needed (Default)\n");
+	say("darwin: Setup: the Appearance pane is not needed (Default)\n");
 	return false;
 }
 
@@ -81,7 +81,7 @@ activation_not_needed(id self, SEL cmd)
 {
 	(void)self;
 	(void)cmd;
-	say("hakios: Setup: activation is not needed (activated here)\n");
+	say("darwin: Setup: activation is not needed (activated here)\n");
 	return false;
 }
 
@@ -90,7 +90,7 @@ partial_not_needed(id self, SEL cmd)
 {
 	(void)self;
 	(void)cmd;
-	say("hakios: Setup: the partial setup pane is not needed (continued)\n");
+	say("darwin: Setup: the partial setup pane is not needed (continued)\n");
 	return false;
 }
 
@@ -104,13 +104,13 @@ leave_out(const char *class_name, bool class_method, const char *what, const cha
 	char line[256];
 
 	if (boot_arg_given(keep)) {
-		snprintf(line, sizeof(line), "hakios: Setup: the %s pane kept (%s)\n", what, keep);
+		snprintf(line, sizeof(line), "darwin: Setup: the %s pane kept (%s)\n", what, keep);
 	} else if (needs == NULL || types == NULL || types[0] != 'B') {
-		snprintf(line, sizeof(line), "hakios: Setup: no -[%s controllerNeedsToRun] returning a BOOL: the %s pane left alone\n",
+		snprintf(line, sizeof(line), "darwin: Setup: no -[%s controllerNeedsToRun] returning a BOOL: the %s pane left alone\n",
 		    class_name, what);
 	} else {
 		method_setImplementation(needs, answer);
-		snprintf(line, sizeof(line), "hakios: Setup: the %s pane left out (%s keeps it)\n", what, keep);
+		snprintf(line, sizeof(line), "darwin: Setup: the %s pane left out (%s keeps it)\n", what, keep);
 	}
 	say(line);
 }

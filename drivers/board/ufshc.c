@@ -7,7 +7,7 @@
  * where slots 8.. would be). The controller takes 32 at once. So for the length of a run this
  * kernel puts a list of its own into the controller: with nothing in flight, the list is stopped
  * (UTRLRSR 0), UTRLBA/UTRLBAU are pointed at the new one, the list is started again; at the end
- * (hakios_ufs_quiesce, from loader_return), what is in flight is waited for, the list stopped,
+ * (darwin_ufs_quiesce, from loader_return), what is in flight is waited for, the list stopped,
  * UEFI's address written back, the list started. The list and its command descriptors are in
  * memory the loader owns (it offers it in its page, with UEFI's address); the loader checks the
  * address on every way back from a run and puts UEFI's back itself if the kernel did not
@@ -174,27 +174,27 @@ static uint32_t hc_in_flight;
 /* where the time goes: doorbell reads while waiting, waits for a free slot, taking hc_lock, how many in flight */
 static uint64_t hc_polls, hc_slot_waits, hc_slot_wait_ticks, hc_lock_ticks, hc_flight_hist[6];
 
-static LCK_GRP_DECLARE(hc_lck_grp, "hakios-ufshc");
+static LCK_GRP_DECLARE(hc_lck_grp, "darwin-ufshc");
 static LCK_MTX_DECLARE(hc_lock, &hc_lck_grp);
 
-SYSCTL_DECL(_kern_hakios);
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_requests, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_requests,
+SYSCTL_DECL(_kern_darwin);
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_requests, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_requests,
     "reads this kernel's own UFS driver has had answered");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_errors, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_errors,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_errors, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_errors,
     "reads of this kernel's own UFS driver that failed");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_bytes,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_bytes,
     "bytes this kernel's own UFS driver has read");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_wait_us, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_wait_us,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_wait_us, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_wait_us,
     "microseconds spent waiting for the controller, summed over the reads");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_refused, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_refused,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_refused, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_refused,
     "commands the whitelist refused (there should never be one)");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_most_in_flight, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_most_in_flight,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_most_in_flight, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_most_in_flight,
     "the most reads this kernel's own UFS driver has had in flight at once");
 
 /*
  * What this file says goes to the kernel's log, and the last lines are kept: the start of a long
  * run's log does not come back to the loader (the buffer wraps), so they are said again at the
- * end, into the loader's log directly (hakios_ufs_quiesce; printf is not for that moment).
+ * end, into the loader's log directly (darwin_ufs_quiesce; printf is not for that moment).
  */
 #define KEPT_LINES          64
 #define LINE_BYTES          320                 /* (the longest line, the list put back, is some 260) */
@@ -225,7 +225,7 @@ hc_say_late(const char *format, ...)
 	va_list list;
 
 	va_start(list, format);
-	hakios_vsay(false, format, list);
+	darwin_vsay(false, format, list);
 	va_end(list);
 }
 
@@ -239,9 +239,9 @@ hc_read(uint32_t reg)
 static inline void
 hc_write(uint32_t reg, uint32_t value)
 {
-	hakios_barrier();
+	darwin_barrier();
 	wr(hc + reg, value);
-	hakios_barrier();
+	darwin_barrier();
 }
 
 static uint64_t
@@ -621,7 +621,7 @@ hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes)
 	s->utrd[5] = (uint32_t)(s->ucd_pa >> 32);
 	s->utrd[6] = ((UCD_RESPONSE / 4) << 16) | (UCD_RESPONSE / 4);   /* response: offset, length in dwords */
 	s->utrd[7] = ((UCD_PRDT / 4) << 16) | n;                        /* PRD table: offset in dwords, entries */
-	hakios_barrier();
+	darwin_barrier();
 	for (int i = 0; i < 8; i++) {
 		back[i] = s->ucd[i];
 	}
@@ -787,7 +787,7 @@ hc_complete_spin(struct hc_slot *s, const char *what, bool tur, uint32_t spin_us
 		hc_done &= ~bit;
 		lck_mtx_unlock(&hc_lock);
 	}
-	hakios_barrier();
+	darwin_barrier();
 	os_atomic_add(&hc_polls, polls, relaxed);
 	if (!tur) {
 		os_atomic_add(&hc_wait_us, hc_us_since(started), relaxed);
@@ -1543,13 +1543,13 @@ ufshc_report(const char *when)
 	}
 }
 
-SYSCTL_DECL(_kern_hakios);
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_writes,
+SYSCTL_DECL(_kern_darwin);
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_writes, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_writes,
     "writes this kernel's own UFS driver has made (into the data volume's window only)");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_write_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_write_bytes, "bytes of them");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_flushes, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_flushes,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_write_bytes, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_write_bytes, "bytes of them");
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_flushes, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_flushes,
     "SYNCHRONIZE CACHE commands sent");
-SYSCTL_QUAD(_kern_hakios, OID_AUTO, ufs_native_write_errors, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_write_errors,
+SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_write_errors, CTLFLAG_RD | CTLFLAG_LOCKED, &hc_write_errors,
     "writes that failed");
 
 /* ---- the probe ---- */
@@ -1732,7 +1732,7 @@ ufshc_probe(const struct ufshc_loader *loader, bool only)
  * No locks (a stopped processor may hold one).
  */
 void
-hakios_ufs_quiesce(void)
+darwin_ufs_quiesce(void)
 {
 	struct hc_put_back_result r;
 
@@ -1748,7 +1748,7 @@ hakios_ufs_quiesce(void)
 		return;
 	}
 	hc_closed = true;
-	hakios_barrier();
+	darwin_barrier();
 	hc_say_late("ufs: native: at the end: entered with doorbell %08x, %u reads of this kernel's in flight, its list %s\n",
 	    hc_read(UFSHC_UTRLDBR), hc_in_flight, hc_in ? "in" : "out");
 	if (!hc_in && hc_read(UFSHC_UTRLBA) == hc_loader.uefi_lo && hc_read(UFSHC_UTRLBAU) == hc_loader.uefi_hi &&

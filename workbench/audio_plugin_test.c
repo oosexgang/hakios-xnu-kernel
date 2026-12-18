@@ -178,7 +178,7 @@ mach_absolute_time(void)
 
 /* ---- the devices it opens: none; what it gives the kernel's audio device by ioctl, kept ------------ */
 
-#define FAKE_SINK       1000    /* the file descriptor /dev/hakios-audio is given as */
+#define FAKE_SINK       1000    /* the file descriptor /dev/darwin-audio is given as */
 static int ioctls;
 static uint32_t ioctl_below, ioctl_muted;
 static char said_text[16384];
@@ -187,7 +187,7 @@ static int
 test_open(const char *path, int flags, ...)
 {
 	(void)flags;
-	if (strcmp(path, "/dev/hakios-audio") == 0) {
+	if (strcmp(path, "/dev/darwin-audio") == 0) {
 		return FAKE_SINK;
 	}
 	errno = ENOENT;
@@ -270,7 +270,7 @@ static const AudioServerPlugInHostInterface host_interface = { .PropertiesChange
 static AudioServerPlugInDriverRef
 plugin(void)
 {
-	AudioServerPlugInDriverRef d = HakiosAudio_Create(NULL, kAudioServerPlugInTypeUUID);
+	AudioServerPlugInDriverRef d = DarwinAudio_Create(NULL, kAudioServerPlugInTypeUUID);
 
 	if (d == NULL || (*d)->Initialize(d, &host_interface) != 0) {
 		printf("FAIL: the plug-in does not start\n");
@@ -385,7 +385,7 @@ scenario_speaker_and_actuator(void)
 	    (unsigned long long)refused);
 	CHECK((*d)->StopIO(d, OBJECT_SPEAKER, 1) == 0, "the speaker stops");
 	CHECK(strstr(said_text, "stopped after 2.00 s (0 frames") != NULL, "the speaker's line at its stop");
-	CHECK(times_said("hakios: audio: playing\n") == 1, "said to play %u times", times_said("hakios: audio: playing\n"));
+	CHECK(times_said("darwin: audio: playing\n") == 1, "said to play %u times", times_said("darwin: audio: playing\n"));
 }
 
 int

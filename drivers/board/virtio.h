@@ -3,13 +3,13 @@
  * "Virtio Over MMIO"): where the transports are -- the SoC file's virtio { } -- and the registers each
  * has. What a device of a kind does with its queues is its driver's.
  */
-#ifndef _HAKIOS_VIRTIO_H
-#define _HAKIOS_VIRTIO_H
+#ifndef _DARWIN_VIRTIO_H
+#define _DARWIN_VIRTIO_H
 
 #include "board.h"
 
-#define VIRTIO_BUS              ((vm_offset_t)hakios_board()->virtio.mmio)      /* the first transport */
-#define VIRTIO_SLOTS            ((int)hakios_board()->virtio.transports)
+#define VIRTIO_BUS              ((vm_offset_t)darwin_board()->virtio.mmio)      /* the first transport */
+#define VIRTIO_SLOTS            ((int)darwin_board()->virtio.transports)
 #define VIRTIO_SLOT_SIZE        0x200
 
 /* a transport's registers */
@@ -59,9 +59,9 @@
  * On the way back to the loader (osfmk/arm64/loader_return.c): each device this kernel set going reset, so that it
  * writes no more into rings and buffers whose memory is UEFI's or the next kernel's from then on.
  */
-void hakios_virtio_net_quiesce(void);
-void hakios_virtio_input_quiesce(void);
-void hakios_virtio_sound_quiesce(void);
-void hakios_virtio_blk_quiesce(void);
+void darwin_virtio_net_quiesce(void);
+void darwin_virtio_input_quiesce(void);
+void darwin_virtio_sound_quiesce(void);
+void darwin_virtio_blk_quiesce(void);
 
-#endif /* _HAKIOS_VIRTIO_H */
+#endif /* _DARWIN_VIRTIO_H */

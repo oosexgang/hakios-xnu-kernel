@@ -1,5 +1,5 @@
 /*
- * libhakios-app.dylib: code of ours inside an application, to find out why it dies (see inject.c
+ * libdarwin-app.dylib: code of ours inside an application, to find out why it dies (see inject.c
  * for how it gets there; build.sh's INJECT names the programs).
  *
  * An application that is launched and gone again in a third of a second leaves nothing behind here:
@@ -48,7 +48,7 @@ killed(int number, siginfo_t *info, void *context)
 	int n = backtrace(frames, 32), k;
 
 	(void)context;
-	k = snprintf(line, sizeof(line), "hakios: %s: SIGNAL %d at %p (the cache's slide %#lx), the stack:", who, number,
+	k = snprintf(line, sizeof(line), "darwin: %s: SIGNAL %d at %p (the cache's slide %#lx), the stack:", who, number,
 	    info != NULL ? info->si_addr : NULL, (unsigned long)slide);
 	for (int i = 0; i < n && k < (int)sizeof(line) - 24; i++) {
 		k += snprintf(line + k, sizeof(line) - (size_t)k, " %#lx", (unsigned long)((uintptr_t)frames[i] - slide));
@@ -75,10 +75,10 @@ watched_begin_task(id self, SEL cmd, id handler)
 	char line[160];
 	int n;
 
-	n = snprintf(line, sizeof(line), "hakios: %s: asking UIKit for a background task\n", who);
+	n = snprintf(line, sizeof(line), "darwin: %s: asking UIKit for a background task\n", who);
 	say(line, (size_t)(n > 0 ? n : 0));
 	task = begin_task(self, cmd, handler);
-	n = snprintf(line, sizeof(line), "hakios: %s: the background task is %lu\n", who, task);
+	n = snprintf(line, sizeof(line), "darwin: %s: the background task is %lu\n", who, task);
 	say(line, (size_t)(n > 0 ? n : 0));
 	return task;
 }
@@ -99,7 +99,7 @@ watched_resume_task(id self, SEL cmd)
 	if (text != NULL) {
 		url = string(text, sel_registerName("UTF8String"));
 	}
-	n = snprintf(line, sizeof(line), "hakios: %s: starting a session task for %s\n", who,
+	n = snprintf(line, sizeof(line), "darwin: %s: starting a session task for %s\n", who,
 	    url != NULL ? url : "?");
 	say(line, (size_t)(n > 0 ? n : 0));
 	resume_task(self, cmd);
@@ -130,7 +130,7 @@ keep_to_the_repositories(void)
 	defaults = get(defaults, sel_registerName("standardUserDefaults"));
 	if (defaults != NULL) {
 		set_bool(defaults, sel_registerName("setBool:forKey:"), 0, key);
-		static const char said[] = "hakios: Sileo: its Canister search is turned off (it is not reachable here)\n";
+		static const char said[] = "darwin: Sileo: its Canister search is turned off (it is not reachable here)\n";
 
 		say(said, sizeof(said) - 1);
 	}
@@ -170,20 +170,20 @@ spawn_apt_said(pid_t *pid, const posix_spawn_file_actions_t *actions, const posi
 {
 	static char script[] =
 	    "exec 7>/dev/console; J=/var/jb\n"
-	    "echo \"hakios: apt-get runs as $($J/usr/bin/id), in $(pwd)\" >&7\n"
+	    "echo \"darwin: apt-get runs as $($J/usr/bin/id), in $(pwd)\" >&7\n"
 	    "$J/bin/ls -ln $J/var/cache/apt/archives $J/var/lib/apt/sileolists >&7 2>&1\n"
 	    "for a in \"$@\"; do case $a in -*|install) ;; *) p=${a%%=*}\n"
-	    "  echo \"hakios: $p in sileolists:\" >&7\n"
+	    "  echo \"darwin: $p in sileolists:\" >&7\n"
 	    "  $J/usr/bin/grep -h -A30 \"^Package: $p\\$\" $J/var/lib/apt/sileolists/*Packages 2>&1 | $J/usr/bin/head -40 >&7 ;; esac; done\n"
 	    "$J/usr/bin/apt-get \"$@\"\n"
-	    "s=$?; echo \"hakios: apt-get exits $s; its archives after:\" >&7\n"
+	    "s=$?; echo \"darwin: apt-get exits $s; its archives after:\" >&7\n"
 	    "$J/bin/ls -ln $J/var/cache/apt/archives >&7 2>&1; exit $s\n";
 	char *wrapped[96];
 	int k = 0;
 
 	for (int i = 0; envp != NULL && envp[i] != NULL; i++) {
 		char line[600];
-		int n = snprintf(line, sizeof(line), "hakios: %s: apt-get's environment: %s\n", who, envp[i]);
+		int n = snprintf(line, sizeof(line), "darwin: %s: apt-get's environment: %s\n", who, envp[i]);
 
 		say(line, (size_t)(n < (int)sizeof(line) ? n : (int)sizeof(line) - 1));
 	}
@@ -208,7 +208,7 @@ watched_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *ac
     const posix_spawnattr_t *attr, char *const argv[], char *const envp[])
 {
 	char line[1200];
-	int n = snprintf(line, sizeof(line), "hakios: %s: (uid %d) spawns %s", who, (int)getuid(),
+	int n = snprintf(line, sizeof(line), "darwin: %s: (uid %d) spawns %s", who, (int)getuid(),
 	    path != NULL ? path : "?");
 	/* (snprintf says how long the whole would have been: held to the line, or the next size left would wrap round) */
 #define LINE_HELD(n) ((n) = (n) < 0 ? 0 : (n) >= (int)sizeof(line) - 2 ? (int)sizeof(line) - 2 : (n))
@@ -246,7 +246,7 @@ watched_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *ac
 	n = posix_spawn(pid, path, actions, attr, argv, envp);
 	if (n != 0) {
 		char said[300];
-		int k = snprintf(said, sizeof(said), "hakios: %s: ... and that spawn failed: %s\n", who, strerror(n));
+		int k = snprintf(said, sizeof(said), "darwin: %s: ... and that spawn failed: %s\n", who, strerror(n));
 
 		say(said, (size_t)(k < (int)sizeof(said) ? k : (int)sizeof(said) - 1));
 	}
@@ -281,7 +281,7 @@ file_said(const char *what, signed char ok, id from, id to, id error)
 {
 	if (!ok) {
 		char line[1400];
-		int n = snprintf(line, sizeof(line), "hakios: %s: %s %s -> %s failed: %s\n", who, what, text_of(from),
+		int n = snprintf(line, sizeof(line), "darwin: %s: %s %s -> %s failed: %s\n", who, what, text_of(from),
 		    text_of(to), error != NULL ? text_of(error) : "(no error given)");
 
 		say(line, (size_t)(n < (int)sizeof(line) ? n : (int)sizeof(line) - 1));
@@ -347,7 +347,7 @@ watch(const char *name, const char *selector, IMP ours, void *theirs)
 
 __attribute__((constructor))
 static void
-hakios_app_init(void)
+darwin_app_init(void)
 {
 	static const int signals[] = { SIGTRAP, SIGABRT, SIGILL, SIGSEGV, SIGBUS, SIGSYS };
 	struct sigaction action = { 0 };
@@ -388,7 +388,7 @@ hakios_app_init(void)
 	watch("NSFileManager", "copyItemAtURL:toURL:error:", (IMP)watched_copy_url, &copy_url);
 	watch("NSFileManager", "moveItemAtPath:toPath:error:", (IMP)watched_move_path, &move_path);
 	watch("NSFileManager", "copyItemAtPath:toPath:error:", (IMP)watched_copy_path, &copy_path);
-	n = snprintf(line, sizeof(line), "hakios: %s: started as uid %d (effective %d), watching for what kills it\n",
+	n = snprintf(line, sizeof(line), "darwin: %s: started as uid %d (effective %d), watching for what kills it\n",
 	    name, (int)getuid(), (int)geteuid());
 	say(line, (size_t)(n > 0 ? n : 0));
 }

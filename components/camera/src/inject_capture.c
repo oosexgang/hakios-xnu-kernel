@@ -1,5 +1,5 @@
 /*
- * libhakios-capture.dylib: inside cameracaptured, iOS 27's camera daemon, the flashlight.
+ * libdarwin-capture.dylib: inside cameracaptured, iOS 27's camera daemon, the flashlight.
  *
  * iOS 27 has no mediaserverd: the capture stack (CMCapture) runs in cameracaptured, and so does the
  * flashlight's server (com.apple.coremedia.flashlight). Control Center's button and AVFlashlight reach
@@ -8,7 +8,7 @@
  * back camera's device and stream and sets the stream's "TorchLevel" (0 to 1). There is no camera of
  * Apple's here: no vendor, no device, and the flashlight is never available.
  *
- * Where the kernel has a flashlight (boot-arg torch=3, bsd/dev/board/torch.c: /dev/hakios-torch takes a
+ * Where the kernel has a flashlight (boot-arg torch=3, bsd/dev/board/torch.c: /dev/darwin-torch takes a
  * level of 0 to 1000), each FigFlashlightLocal is given a device and a stream of ours
  * (-_createDeviceAndStream), whose "TorchLevel" goes to the kernel; it says it is available
  * (-isAvailable, and in the "FlashlightAvailable" notification a client is sent as it connects),
@@ -19,12 +19,12 @@
  * Apple's: the levels, the notifications its clients get, the power-off.
  *
  * Methods are found by name and checked by their type encoding; a build where they differ is left
- * alone and says so. Where there is no /dev/hakios-torch nothing is changed. Messages the capture stack
+ * alone and says so. Where there is no /dev/darwin-torch nothing is changed. Messages the capture stack
  * sends our device or stream that they do not have are answered with 0 and named once in the log.
  *
- * The camera (only where the kernel has one: cam=5, /dev/hakios-camera): the capture stack's device vendor
+ * The camera (only where the kernel has one: cam=5, /dev/darwin-camera): the capture stack's device vendor
  * is made with the create function of our capture device (components/camera/src/camera_device.c, its formats N104's
- * with HAKIOS_IOS27) in place of the one iOS looks for among the iPhones' ISP drivers in IOKit
+ * with DARWIN_IOS27) in place of the one iOS looks for among the iPhones' ISP drivers in IOKit
  * (FigCaptureGetCaptureDeviceCreateFunction, which finds none here and fails after 8 s): the factory
  * +[BWFigCaptureDeviceVendor sharedCaptureDeviceVendorWithDefaultDeviceCreateFunction:] is given it when it
  * is given none. What the capture graph asks of hardware this phone has none of is refused or passed by,
@@ -51,7 +51,7 @@
 #include <string.h>
 #include <unistd.h>
 
-static int torch = -1;                  /* /dev/hakios-torch */
+static int torch = -1;                  /* /dev/darwin-torch */
 static Class device_class, stream_class;
 static Ivar device_ivar, stream_ivar;
 static unsigned level_said;
@@ -114,8 +114,8 @@ torch_set(uint32_t level)
 
 	if (written != (ssize_t)sizeof(level) || level_said < 40) {
 		level_said++;
-		say("hakios: cameracaptured: the flashlight at %u of 1000%s\n", level,
-		    written == (ssize_t)sizeof(level) ? "" : " (NOT TAKEN by /dev/hakios-torch)");
+		say("darwin: cameracaptured: the flashlight at %u of 1000%s\n", level,
+		    written == (ssize_t)sizeof(level) ? "" : " (NOT TAKEN by /dev/darwin-torch)");
 	}
 }
 
@@ -165,7 +165,7 @@ answer_zero(id self, SEL selector)
 	}
 	if (!known && count < 16) {
 		strlcpy(said[count++], name, sizeof(said[0]));
-		say("hakios: cameracaptured: the flashlight's %s was asked -%s: answered 0\n", class_getName(object_getClass(self)), name);
+		say("darwin: cameracaptured: the flashlight's %s was asked -%s: answered 0\n", class_getName(object_getClass(self)), name);
 	}
 	pthread_mutex_unlock(&lock);
 	return 0;
@@ -221,7 +221,7 @@ create_device_and_stream(id self, SEL selector)
 	object_setIvarWithStrongDefault(self, stream_ivar, stream);
 	((void (*)(id, SEL))objc_msgSend)(device, sel_registerName("release"));
 	((void (*)(id, SEL))objc_msgSend)(stream, sel_registerName("release"));
-	say("hakios: cameracaptured: a flashlight client gets the kernel's flashlight\n");
+	say("darwin: cameracaptured: a flashlight client gets the kernel's flashlight\n");
 	return 0;
 }
 
@@ -271,7 +271,7 @@ replace(const char *class_name, const char *selector, const char *types, IMP wit
 	Method m = cls ? class_getInstanceMethod(cls, sel_registerName(selector)) : NULL;
 
 	if (!types_are(m, types)) {
-		say("hakios: cameracaptured: no -[%s %s] of type %s: left alone\n", class_name, selector, types);
+		say("darwin: cameracaptured: no -[%s %s] of type %s: left alone\n", class_name, selector, types);
 		return false;
 	}
 	if (original != NULL) {
@@ -290,11 +290,11 @@ flashlight_init(void)
 	device_ivar = local ? class_getInstanceVariable(local, "_device") : NULL;
 	stream_ivar = local ? class_getInstanceVariable(local, "_stream") : NULL;
 	if (device_ivar == NULL || stream_ivar == NULL) {
-		say("hakios: cameracaptured: FigFlashlightLocal has no _device and _stream: the flashlight is left alone\n");
+		say("darwin: cameracaptured: FigFlashlightLocal has no _device and _stream: the flashlight is left alone\n");
 		return;
 	}
-	device_class = make_class("HakiosFlashlightDevice", false);
-	stream_class = make_class("HakiosFlashlightStream", true);
+	device_class = make_class("DarwinFlashlightDevice", false);
+	stream_class = make_class("DarwinFlashlightStream", true);
 	if (!replace("FigFlashlightLocal", "_createDeviceAndStream", "i@:", (IMP)create_device_and_stream, &was)) {
 		return;
 	}
@@ -309,13 +309,13 @@ flashlight_init(void)
 	}
 	replace("FigFlashlightLocal", "isOverheated", "B@:", (IMP)is_overheated, NULL);
 	replace("FigCaptureThermalMonitor", "maxTorchLevel", "f@:", (IMP)max_torch_level, NULL);
-	say("hakios: cameracaptured: the flashlight is the kernel's (/dev/hakios-torch)\n");
+	say("darwin: cameracaptured: the flashlight is the kernel's (/dev/darwin-torch)\n");
 }
 
 /* ---- the camera ----------------------------------------------------------------------------------- */
 
-static bool camera;                     /* /dev/hakios-camera is there */
-extern OSStatus hakios_camera_device_create(CFAllocatorRef allocator, CFDictionaryRef options, void **out);
+static bool camera;                     /* /dev/darwin-camera is there */
+extern OSStatus darwin_camera_device_create(CFAllocatorRef allocator, CFDictionaryRef options, void **out);
 
 typedef id (*factory_fn)(Class, SEL, void *);
 static factory_fn original_factory;
@@ -327,10 +327,10 @@ vendor_factory(Class self, SEL selector, void *create)
 	static bool said;
 
 	if (create == NULL && camera) {
-		create = (void *)hakios_camera_device_create;
+		create = (void *)darwin_camera_device_create;
 		if (!said) {
 			said = true;
-			say("hakios: cameracaptured: the camera's device vendor is made with our capture device (camera_device.c)\n");
+			say("darwin: cameracaptured: the camera's device vendor is made with our capture device (camera_device.c)\n");
 		}
 	}
 	return original_factory(self, selector, create);
@@ -370,7 +370,7 @@ audio_source_start(id self, SEL selector, id *error)
 	*error = NULL;
 	if (!said) {
 		said = true;
-		say("hakios: cameracaptured: no capture audio on this phone: the session's audio source gives nothing\n");
+		say("darwin: cameracaptured: no capture audio on this phone: the session's audio source gives nothing\n");
 	}
 	return YES;
 }
@@ -406,7 +406,7 @@ fusion_scheme(id self, SEL selector)
 
 	if (asked > 2 && !said) {
 		said = true;
-		say("hakios: cameracaptured: a photograph's noise reduction and fusion scheme %d taken as 2 (GNR, as on 16.5)\n",
+		say("darwin: cameracaptured: a photograph's noise reduction and fusion scheme %d taken as 2 (GNR, as on 16.5)\n",
 		    asked);
 	}
 	return asked > 2 ? 2 : asked;
@@ -424,7 +424,7 @@ no_packed_stills(__unused id self, __unused SEL selector)
 
 	if (!said) {
 		said = true;
-		say("hakios: cameracaptured: a photograph's buffers are 8-bit, not packed 10-bit\n");
+		say("darwin: cameracaptured: a photograph's buffers are 8-bit, not packed 10-bit\n");
 	}
 	return NO;
 }
@@ -444,7 +444,7 @@ no_hdr(__unused id self, __unused SEL selector)
 
 	if (!said) {
 		said = true;
-		say("hakios: cameracaptured: no HDR photographs (no HDR processor here)\n");
+		say("darwin: cameracaptured: no HDR photographs (no HDR processor here)\n");
 	}
 	return NO;
 }
@@ -495,7 +495,7 @@ register_hevc_encoder(void)
 	CFStringRef *hardware_key = vt != NULL ? dlsym(vt, "kVTVideoEncoderList_IsHardwareAccelerated") : NULL;
 
 	if (create == NULL || register_encoder == NULL || id_key == NULL || name_key == NULL || hardware_key == NULL) {
-		say("hakios: cameracaptured: no software HEVC encoder to register\n");
+		say("darwin: cameracaptured: no software HEVC encoder to register\n");
 		return;
 	}
 	const void *keys[] = { *id_key, *name_key, *hardware_key };
@@ -506,7 +506,7 @@ register_hevc_encoder(void)
 	int status = register_encoder('hvc1', info, create);
 
 	CFRelease(info);
-	say("hakios: cameracaptured: the software HEVC encoder registered for 'hvc1' (%d)\n", status);
+	say("darwin: cameracaptured: the software HEVC encoder registered for 'hvc1' (%d)\n", status);
 }
 
 static bool
@@ -516,7 +516,7 @@ replace_class_method(const char *class_name, const char *selector, const char *t
 	Method m = cls ? class_getClassMethod(cls, sel_registerName(selector)) : NULL;
 
 	if (!types_are(m, types)) {
-		say("hakios: cameracaptured: no +[%s %s] of type %s: left alone\n", class_name, selector, types);
+		say("darwin: cameracaptured: no +[%s %s] of type %s: left alone\n", class_name, selector, types);
 		return false;
 	}
 	if (original != NULL) {
@@ -533,7 +533,7 @@ camera_init(void)
 
 	if (!replace_class_method("BWFigCaptureDeviceVendor", "sharedCaptureDeviceVendorWithDefaultDeviceCreateFunction:",
 	    "@@:^?", (IMP)vendor_factory, &was)) {
-		say("hakios: cameracaptured: the camera is left alone\n");
+		say("darwin: cameracaptured: the camera is left alone\n");
 		return;
 	}
 	original_factory = (factory_fn)was;
@@ -567,7 +567,7 @@ camera_init(void)
 	    (IMP)no_prewarm, NULL);
 	preview_path();
 	register_hevc_encoder();
-	say("hakios: cameracaptured: the camera is the kernel's (/dev/hakios-camera)\n");
+	say("darwin: cameracaptured: the camera is the kernel's (/dev/darwin-camera)\n");
 }
 
 /*
@@ -604,7 +604,7 @@ set_crop_mode(id self, SEL sel, int mode)
 
 	if (mode == 1 && !told) {
 		told = 1;
-		say("hakios: cameracaptured: a pixel transfer's crop mode 1 (the buffer's FinalCropRect) taken as 0\n");
+		say("darwin: cameracaptured: a pixel transfer's crop mode 1 (the buffer's FinalCropRect) taken as 0\n");
 	}
 	original_set_crop_mode(self, sel, mode == 1 ? 0 : mode);
 	if (mode == 1) {
@@ -613,10 +613,10 @@ set_crop_mode(id self, SEL sel, int mode)
 
 		if (class_respondsToSelector(object_getClass(self), rotate)) {
 			((void (*)(id, SEL, int))objc_msgSend)(self, rotate, degrees);
-			say("hakios: cameracaptured: the Preview Scaler turns the camera's buffer by %d degrees (the stitcher's, which is "
+			say("darwin: cameracaptured: the Preview Scaler turns the camera's buffer by %d degrees (the stitcher's, which is "
 			    "passed by%s)\n", degrees, stitcher_rotation >= 0 ? "" : "; none given yet: 90");
 		} else {
-			say("hakios: cameracaptured: the Preview Scaler has no setRotationDegrees: the preview stays unturned\n");
+			say("darwin: cameracaptured: the Preview Scaler has no setRotationDegrees: the preview stays unturned\n");
 		}
 	}
 }
@@ -656,8 +656,8 @@ image_added(__unused const struct mach_header *header, __unused intptr_t slide)
 __attribute__((constructor)) static void
 capture_init(void)
 {
-	torch = open("/dev/hakios-torch", O_WRONLY);
-	camera = access("/dev/hakios-camera", F_OK) == 0;
+	torch = open("/dev/darwin-torch", O_WRONLY);
+	camera = access("/dev/darwin-camera", F_OK) == 0;
 	if (torch < 0 && !camera) {
 		return;                 /* neither a flashlight (torch=3) nor a camera (cam=5) in the kernel: Apple's code */
 	}

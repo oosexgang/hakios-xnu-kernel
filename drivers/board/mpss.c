@@ -13,7 +13,7 @@
  * speak QMI (bsd/dev/board/qmi.c knows the protocol; here only two of its messages are made by
  * hand): the device management service is asked to put the modem online, and the network access
  * service what network it is on and how strong the signal is (board/nas.c). What this
- * learns goes to sysctl kern.hakios.cellular_* for the rest of the system; calls, SMS and data
+ * learns goes to sysctl kern.darwin.cellular_* for the rest of the system; calls, SMS and data
  * are for the steps after this one.
  *
  * The way is the modem's, which is the Wi-Fi DSP's: board/adsp.c's comments say why each
@@ -97,11 +97,11 @@ extern int mdevgetkernelrange(dev_t dev, vm_offset_t *base, uint64_t *size);
 extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);   /* osfmk/arm64/caches_asm.s */
 
 /* What the Wi-Fi's DSP and this one both use (board/wifi.c). */
-extern lck_mtx_t hakios_aop_mailbox_lock;
-extern lck_mtx_t hakios_smem_alloc_lock;
-extern lck_mtx_t hakios_rsc_lock;            /* RPMh's sequencer, shared with the other DSP's driver */
+extern lck_mtx_t darwin_aop_mailbox_lock;
+extern lck_mtx_t darwin_smem_alloc_lock;
+extern lck_mtx_t darwin_rsc_lock;            /* RPMh's sequencer, shared with the other DSP's driver */
 
-static LCK_GRP_DECLARE(mpss_lock_group, "hakios-mpss");
+static LCK_GRP_DECLARE(mpss_lock_group, "darwin-mpss");
 
 /* the modem's file systems, served from here (rmtfs, below) */
 static bool rmtfs_buffer_make(void);
@@ -206,7 +206,7 @@ now_us(void)
 static void
 settle(void)
 {
-	hakios_barrier();
+	darwin_barrier();
 }
 
 static bool
@@ -242,7 +242,7 @@ printable(char *to, size_t to_size, const void *from, size_t size)
 /* ---- register access (as in board/wifi.c) ------------------------------------------------------- */
 
 /* One access is one plain "ldr" or "str" in a function of its own (board/mmio.h; a host test puts its model behind them) */
-#define HAKIOS_MMIO_EXACT
+#define DARWIN_MMIO_EXACT
 #include "mmio.h"
 
 struct block {
@@ -430,7 +430,7 @@ smem_items(uint32_t partition, uint32_t cacheline, struct smem_item *found, unsi
 	uint32_t at, step_back;
 	unsigned count = 0;
 
-	/* (as board/smem.h's hakios_smem_items(): every entry's padding and size inside the partition, the partition inside the area) */
+	/* (as board/smem.h's darwin_smem_items(): every entry's padding and size inside the partition, the partition inside the area) */
 	if (partition == 0 || !smem_peek(partition, &header, sizeof(header)) || header.free_uncached > header.size ||
 	    header.free_cached > header.size || (uint64_t)partition + header.size > SMEM_SIZE) {
 		return 0;
@@ -779,7 +779,7 @@ mailbox_send(const char *text)
 	bool sent = false;
 
 	if (!leaving) {
-		lck_mtx_lock(&hakios_aop_mailbox_lock);
+		lck_mtx_lock(&darwin_aop_mailbox_lock);
 	}
 	if (our_box == 0 && (leaving || !mailbox_open())) {
 		goto out;
@@ -806,7 +806,7 @@ mailbox_send(const char *text)
 	sent = true;
 out:
 	if (!leaving) {
-		lck_mtx_unlock(&hakios_aop_mailbox_lock);
+		lck_mtx_unlock(&darwin_aop_mailbox_lock);
 	}
 	return sent;
 }
@@ -945,18 +945,18 @@ rails(uint32_t level)
 	need(&rsc);
 	if (leaving) {
 		/* (on the way back to the loader, interrupts off: whoever holds the sequencer's lock will not let it go) */
-		if (!lck_mtx_try_lock(&hakios_rsc_lock)) {
+		if (!lck_mtx_try_lock(&darwin_rsc_lock)) {
 			printf("mpss: %u: the sequencer's lock is held: the rails at level %u are not asked\n", step, level);
 			return false;
 		}
 	} else {
-		lck_mtx_lock(&hakios_rsc_lock);
+		lck_mtx_lock(&darwin_rsc_lock);
 	}
 	/* (the boot loader leaves the trigger set after its last request, done: idle is what the status says) */
 	if (rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_STATUS) == 0) {
 		printf("mpss: %u: TCS %u of the sequencer is busy (status %#x, control %#x): the rails are not asked\n", step, RPMH_TCS,
 		    rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_STATUS), rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL));
-		lck_mtx_unlock(&hakios_rsc_lock);
+		lck_mtx_unlock(&darwin_rsc_lock);
 		return false;
 	}
 	printf("mpss: %u: about to ask RPMh, through TCS %u, for cx.lvl (%#x) = %u and mss.lvl (%#x) = %u (level %u%s)\n", step,
@@ -989,7 +989,7 @@ rails(uint32_t level)
 	wr(rsc.base + RSC_IRQ_CLEAR, 1u << RPMH_TCS);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) & ~(TCS_TRIGGER | TCS_ACTIVE_MODE));
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_ENABLED, 0);
-	lck_mtx_unlock(&hakios_rsc_lock);
+	lck_mtx_unlock(&darwin_rsc_lock);
 	return done != 0;
 }
 
@@ -1011,10 +1011,10 @@ rpmh_command(const char *name, uint32_t value)
 		return false;
 	}
 	need(&rsc);
-	lck_mtx_lock(&hakios_rsc_lock);
+	lck_mtx_lock(&darwin_rsc_lock);
 	if (rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_STATUS) == 0) {
 		printf("mpss: %u: TCS %u of the sequencer is busy: \"%s\" is not asked\n", step, RPMH_TCS, name);
-		lck_mtx_unlock(&hakios_rsc_lock);
+		lck_mtx_unlock(&darwin_rsc_lock);
 		return false;
 	}
 	printf("mpss: %u: about to ask RPMh, through TCS %u, for %s (%#x) = %#x\n", step, RPMH_TCS, name, address, value);
@@ -1043,7 +1043,7 @@ rpmh_command(const char *name, uint32_t value)
 	wr(rsc.base + RSC_IRQ_CLEAR, 1u << RPMH_TCS);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) & ~(TCS_TRIGGER | TCS_ACTIVE_MODE));
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_ENABLED, 0);
-	lck_mtx_unlock(&hakios_rsc_lock);
+	lck_mtx_unlock(&darwin_rsc_lock);
 	return done != 0;
 }
 
@@ -1158,13 +1158,13 @@ root_file(const char *name, uint64_t *size)
  * *ours: the size of the memory to give back once the file is written, the file's own (root_file()); 0 for one of the
  * small image, which is image.c's to keep. Each file says it of itself: the files of one image may come from both.
  */
-extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
+extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
 static const uint8_t *
 image_file(const char *name, uint64_t *size, uint64_t *ours)
 {
 	*ours = 0;
 	{
-		const uint8_t *data = hakios_image_file("fw", name, size, NULL);  /* (board/image.c) */
+		const uint8_t *data = darwin_image_file("fw", name, size, NULL);  /* (board/image.c) */
 
 		if (data != NULL) {
 			return data;
@@ -1328,9 +1328,9 @@ step_mailbox(void)
 	bool open;
 
 	announce("open the mailbox to the always-on processor, unless it is open: words of its message memory, and its doorbell");
-	lck_mtx_lock(&hakios_aop_mailbox_lock);
+	lck_mtx_lock(&darwin_aop_mailbox_lock);
 	open = mailbox_open();
-	lck_mtx_unlock(&hakios_aop_mailbox_lock);
+	lck_mtx_unlock(&darwin_aop_mailbox_lock);
 	return open;
 }
 
@@ -1559,7 +1559,7 @@ step_header(void)
 		return false;
 	}
 	memcpy((void *)page, image.header, image.header_size);
-	hakios_cache_flush(page, page + PAGE_SIZE);
+	darwin_cache_flush(page, page + PAGE_SIZE);
 	settle();
 	result = scm("to take the modem's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, pas_mpss, kvtophys(page), 0, 0, &answer);
 	if (result != 0 || answer != 0) {
@@ -1684,7 +1684,7 @@ our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
 	uint32_t owner = ~0u, at;
 	bool made = false;
 
-	lck_mtx_lock(&hakios_smem_alloc_lock);         /* (the Wi-Fi's start allocates under the same hardware lock) */
+	lck_mtx_lock(&darwin_smem_alloc_lock);         /* (the Wi-Fi's start allocates under the same hardware lock) */
 	need(&smem_lock);
 	printf("mpss: %u: about to take the lock (%#x), write an entry for item %u with %u bytes behind it at the partition's mark, "
 	    "move the mark by %u, and release the lock\n", step, smem_lock.phys + LOCK_OWNER, item, item_size, need_bytes);
@@ -1699,7 +1699,7 @@ our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
 	}
 	if (owner != LOCK_US) {
 		printf("mpss: %u: THE LOCK IS HELD BY PROCESSOR %u AND STAYS SO FOR A SECOND: nothing is written\n", step, owner);
-		lck_mtx_unlock(&hakios_smem_alloc_lock);
+		lck_mtx_unlock(&darwin_smem_alloc_lock);
 		return false;
 	}
 	if (!smem_peek(partition, &header, sizeof(header)) || header.free_uncached > header.free_cached ||
@@ -1737,7 +1737,7 @@ our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
 out:
 	wr(smem_lock.base + LOCK_OWNER, 0);
 	printf("mpss: %u: the lock is released (it reads %u)\n", step, rd(smem_lock.base + LOCK_OWNER));
-	lck_mtx_unlock(&hakios_smem_alloc_lock);
+	lck_mtx_unlock(&darwin_smem_alloc_lock);
 	return made;
 }
 
@@ -2077,7 +2077,7 @@ static struct block apps_smmu_context = { "apps smmu, the IPA's context", 0, 0x1
 #define IPA_BLOCK               (1ull | 0ull << 2 | 1ull << 6 | 2ull << 8 | 1ull << 10 | 1ull << 11)  /* a 2 MB block, uncached, RW, shared */
 #define IPA_BLOCK_DEVICE        (1ull | 2ull << 2 | 1ull << 6 | 2ull << 8 | 1ull << 10 | 1ull << 11)
 #define IPA_TABLE               3ull            /* a table entry of the root */
-extern lck_mtx_t hakios_smmu_lock;
+extern lck_mtx_t darwin_smmu_lock;
 static struct {
 	bool on;
 	uint32_t page, pages, match, match_uc, context, old_smr, old_s2cr, old_smr_uc, old_s2cr_uc, old_sctlr;
@@ -2115,7 +2115,7 @@ ipa_space_on(void)
 	if (ipa_space.on) {
 		return true;
 	}
-	lck_mtx_lock(&hakios_smmu_lock);
+	lck_mtx_lock(&darwin_smmu_lock);
 	need(&apps_smmu);
 	scr0 = rd(apps_smmu.base + SMMU_SCR0);
 	idr0 = rd(apps_smmu.base + SMMU_IDR0);
@@ -2125,7 +2125,7 @@ ipa_space_on(void)
 	ipa_space.page = idr1 >> 31 ? 0x10000 : 0x1000;
 	ipa_space.pages = 2u << (idr1 >> 28 & 7);
 	if ((scr0 & 1u << 3) || 2 * ipa_space.pages * ipa_space.page != 0x100000) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		printf("mpss: ipa: the SMMU is not of the shape this knows (scr0 %#x, idr1 %#x)\n", scr0, idr1);
 		return false;
 	}
@@ -2148,7 +2148,7 @@ ipa_space_on(void)
 	for (ipa_space.context = 0; ipa_space.context < contexts && used[ipa_space.context]; ipa_space.context++) {
 	}
 	if (ipa_space.match == ~0u || ipa_space.match_uc == ~0u || ipa_space.context >= contexts) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		printf("mpss: ipa: the SMMU has not two match registers or no context left\n");
 		return false;
 	}
@@ -2158,13 +2158,13 @@ ipa_space_on(void)
 	need(&apps_smmu_context);
 	ipa_space.old_sctlr = rd(apps_smmu_context.base + SMMU_CB_SCTLR);
 	if (ipa_space.old_sctlr & 1) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		printf("mpss: ipa: context %u of the SMMU is switched on although no stream goes through it: left alone\n", ipa_space.context);
 		return false;
 	}
 	if (ipa_space.tables == 0 &&
 	    kmem_alloc(kernel_map, &ipa_space.tables, 3 * 4096, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		return false;
 	}
 	root = (uint64_t *)ipa_space.tables;
@@ -2206,7 +2206,7 @@ ipa_space_on(void)
 	wr(apps_smmu_context.base + SMMU_CB_TLBSYNC, 1);
 	for (unsigned ms = 0; rd(apps_smmu_context.base + SMMU_CB_TLBSTATUS) & 1; ms++) {
 		if (ms == 100) {
-			lck_mtx_unlock(&hakios_smmu_lock);
+			lck_mtx_unlock(&darwin_smmu_lock);
 			printf("mpss: ipa: the SMMU does not finish forgetting old translations\n");
 			return false;
 		}
@@ -2223,7 +2223,7 @@ ipa_space_on(void)
 	    rd(apps_smmu.base + SMMU_SMR(ipa_space.match_uc)) != sees_uc ||
 	    (rd(apps_smmu.base + SMMU_S2CR(ipa_space.match_uc)) & 0x300ff) != ipa_space.context ||
 	    !(rd(apps_smmu_context.base + SMMU_CB_SCTLR) & 1) || rd(apps_smmu_context.base + SMMU_CB_TTBR0) != (uint32_t)ttbr) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		printf("mpss: ipa: THE SMMU DID NOT TAKE WHAT WAS WRITTEN: streams %#x and %#x are not both going through context %u (smr %#x "
 		    "s2cr %#x, smr %#x s2cr %#x, sctlr %#x)\n", ipa_stream, ipa_stream_uc, ipa_space.context,
 		    rd(apps_smmu.base + SMMU_SMR(ipa_space.match)), rd(apps_smmu.base + SMMU_S2CR(ipa_space.match)),
@@ -2231,7 +2231,7 @@ ipa_space_on(void)
 		    rd(apps_smmu_context.base + SMMU_CB_SCTLR));
 		return false;
 	}
-	lck_mtx_unlock(&hakios_smmu_lock);
+	lck_mtx_unlock(&darwin_smmu_lock);
 	tell("mpss: ipa: THE IPA'S STREAMS GO THROUGH CONTEXT %u OF THE SMMU, with our tables (match registers %u and %u)\n", ipa_space.context,
 	    ipa_space.match, ipa_space.match_uc);
 	return true;
@@ -2244,13 +2244,13 @@ ipa_space_off(void)
 		return;
 	}
 	ipa_space_faults("at the end");
-	lck_mtx_lock(&hakios_smmu_lock);
+	lck_mtx_lock(&darwin_smmu_lock);
 	wr(apps_smmu.base + SMMU_SMR(ipa_space.match), ipa_space.old_smr);
 	wr(apps_smmu.base + SMMU_S2CR(ipa_space.match), ipa_space.old_s2cr);
 	wr(apps_smmu.base + SMMU_SMR(ipa_space.match_uc), ipa_space.old_smr_uc);
 	wr(apps_smmu.base + SMMU_S2CR(ipa_space.match_uc), ipa_space.old_s2cr_uc);
 	wr(apps_smmu_context.base + SMMU_CB_SCTLR, ipa_space.old_sctlr);
-	lck_mtx_unlock(&hakios_smmu_lock);
+	lck_mtx_unlock(&darwin_smmu_lock);
 	ipa_space.on = false;
 	printf("mpss: ipa: the IPA's streams and context %u of the SMMU are put back as they were found\n", ipa_space.context);
 }
@@ -2348,7 +2348,7 @@ ipa_firmware_load(void)
 		goto out;
 	}
 	memcpy((void *)page, header, header_size < PAGE_SIZE ? header_size : PAGE_SIZE);
-	hakios_cache_flush(page, page + PAGE_SIZE);
+	darwin_cache_flush(page, page + PAGE_SIZE);
 	settle();
 	result = scm("to take the IPA's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, pas_ipa, kvtophys(page), 0, 0, &answer);
 	if (result != 0 || answer != 0) {
@@ -2440,8 +2440,8 @@ ipa_firmware_load(void)
 		ipa_memory_init();
 		ipa_hardware_init();
 		/* this processor's own channels and endpoints, and the IPA's tables, before the modem (board/ipa.c); then en1 on them */
-		if (hakios_ipa_data_setup()) {
-			hakios_cell_attach();
+		if (darwin_ipa_data_setup()) {
+			darwin_cell_attach();
 		}
 	}
 	ok = true;
@@ -2482,7 +2482,7 @@ ipa_firmware_stop(void)
 	uint64_t answer = ~0ull;
 
 	/* (this processor's data path first: en1's poll is not to read the GSI once its clock is off) */
-	hakios_ipa_data_stop(leaving);
+	darwin_ipa_data_stop(leaving);
 	(void)scm("to shut the IPA's firmware down", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, pas_ipa, 0, 0, 0, &answer);
 	if (!leaving) {
 		ipa_space_off();
@@ -2716,7 +2716,7 @@ static LCK_MTX_DECLARE(glink_lock, &mpss_lock_group);
 static struct {
 	uint32_t descriptor, ours, ours_size, theirs, theirs_size;
 	bool up, broken;
-	bool stopping;                          /* the run ends (hakios_mpss_stop()): nothing more is sent, nor waited for */
+	bool stopping;                          /* the run ends (darwin_mpss_stop()): nothing more is sent, nor waited for */
 	uint32_t features;
 	bool agreed;
 	struct glink_channel channel[CHANNELS];
@@ -3281,7 +3281,7 @@ glink_send(struct glink_channel *channel, const void *data, uint32_t length)
  * the four calls at the end of this section, which the NAS client (board/nas.c) and the QMI
  * helpers (board/qmi.c) take.
  */
-#define HAKIOS_QRTR_MAX        8192            /* the most a datagram holds, either way */
+#define DARWIN_QRTR_MAX        8192            /* the most a datagram holds, either way */
 #define QRTR_US                 1u
 #define QRTR_CONTROL            0xfffffffeu     /* the control port */
 #define QRTR_FIRST_PORT         0x4000u         /* where Linux begins numbering ports that ask for no number */
@@ -3296,10 +3296,10 @@ struct qrtr_control {
 	uint32_t words[4];                      /* a server: service, instance, node, port; a client: node, port */
 };
 
-struct hakios_qrtr_port {
+struct darwin_qrtr_port {
 	uint32_t number;                        /* 0: free */
-	hakios_qrtr_receive_t receive;
-	hakios_qrtr_server_t server;
+	darwin_qrtr_receive_t receive;
+	darwin_qrtr_server_t server;
 	void *context;
 	struct {
 		uint32_t service, instance;     /* the instance as on the wire: version | instance << 8; 0: any */
@@ -3310,7 +3310,7 @@ struct hakios_qrtr_port {
 
 static LCK_MTX_DECLARE(qrtr_lock, &mpss_lock_group);    /* the tables below */
 static LCK_MTX_DECLARE(qrtr_calling, &mpss_lock_group); /* held by the link's thread around a callback */
-static struct hakios_qrtr_port qrtr_ports[16];
+static struct darwin_qrtr_port qrtr_ports[16];
 static struct {
 	uint32_t service, instance, node, port;
 	bool there;
@@ -3335,7 +3335,7 @@ qrtr_out_packet(uint32_t type, uint32_t from_port, uint32_t to_node, uint32_t to
 	struct qrtr_header *packet;
 	int error;
 
-	if (length == 0 || length > HAKIOS_QRTR_MAX) {
+	if (length == 0 || length > DARWIN_QRTR_MAX) {
 		return EMSGSIZE;
 	}
 	packet = kalloc_data(sizeof(*packet) + padded, Z_WAITOK | Z_ZERO);
@@ -3369,7 +3369,7 @@ qrtr_tell(uint32_t service, uint32_t instance, uint32_t node, uint32_t port, boo
 {
 	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
 		for (unsigned l = 0; l < 4; l++) {
-			hakios_qrtr_server_t server = NULL;
+			darwin_qrtr_server_t server = NULL;
 			void *context;
 
 			lck_mtx_lock(&qrtr_lock);
@@ -3486,7 +3486,7 @@ static void
 qrtr_input(const uint8_t *data, uint32_t length)
 {
 	struct qrtr_header header;
-	hakios_qrtr_receive_t receive = NULL;
+	darwin_qrtr_receive_t receive = NULL;
 	void *context = NULL;
 	uint32_t at;
 
@@ -3558,7 +3558,7 @@ qrtr_fresh(void)
 {
 	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
 		for (unsigned l = 0; l < 4; l++) {
-			hakios_qrtr_server_t server;
+			darwin_qrtr_server_t server;
 			uint32_t service, instance;
 			void *context;
 
@@ -3583,10 +3583,10 @@ qrtr_fresh(void)
 	}
 }
 
-static struct hakios_qrtr_port *
-qrtr_open(hakios_qrtr_receive_t receive, hakios_qrtr_server_t server, void *context)
+static struct darwin_qrtr_port *
+qrtr_open(darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
 {
-	struct hakios_qrtr_port *port = NULL;
+	struct darwin_qrtr_port *port = NULL;
 
 	lck_mtx_lock(&qrtr_lock);
 	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]) && port == NULL; p++) {
@@ -3604,16 +3604,16 @@ qrtr_open(hakios_qrtr_receive_t receive, hakios_qrtr_server_t server, void *cont
 }
 
 static int
-qrtr_send(struct hakios_qrtr_port *port, uint32_t node, uint32_t to, const void *data, size_t length)
+qrtr_send(struct darwin_qrtr_port *port, uint32_t node, uint32_t to, const void *data, size_t length)
 {
-	if (port == NULL || port->number == 0 || length > HAKIOS_QRTR_MAX) {
+	if (port == NULL || port->number == 0 || length > DARWIN_QRTR_MAX) {
 		return EINVAL;
 	}
 	return qrtr_out_packet(QRTR_DATA, port->number, node, to, data, (uint32_t)length);
 }
 
 static int
-qrtr_lookup(struct hakios_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
+qrtr_lookup(struct darwin_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
 {
 	int error = ENOSPC;
 
@@ -3632,7 +3632,7 @@ qrtr_lookup(struct hakios_qrtr_port *port, uint32_t service, uint32_t version, u
 }
 
 static void
-qrtr_close(struct hakios_qrtr_port *port)
+qrtr_close(struct darwin_qrtr_port *port)
 {
 	struct qrtr_control gone = { .command = QRTR_DEL_CLIENT, .words = { QRTR_US, port ? port->number : 0 } };
 	bool outside = current_thread() != link_thread_is;
@@ -3654,11 +3654,11 @@ qrtr_close(struct hakios_qrtr_port *port)
 	}
 }
 
-static const struct hakios_qrtr_ops qrtr_ops = { .open = qrtr_open, .send = qrtr_send, .lookup = qrtr_lookup, .close = qrtr_close };
+static const struct darwin_qrtr_ops qrtr_ops = { .open = qrtr_open, .send = qrtr_send, .lookup = qrtr_lookup, .close = qrtr_close };
 
 /* The modem's QRTR for the rest of the kernel: NULL until the link is up (sys/board/qrtr.h). */
-const struct hakios_qrtr_ops *
-hakios_mpss_qrtr(void)
+const struct darwin_qrtr_ops *
+darwin_mpss_qrtr(void)
 {
 	return glink.channel[CHANNEL_QRTR].open ? &qrtr_ops : NULL;
 }
@@ -3812,7 +3812,7 @@ static struct {
 	{ "/boot/modem_fs1", "modemst1" }, { "/boot/modem_fs2", "modemst2" }, { "/boot/modem_fsc", "fsc" },
 	{ "/boot/modem_fsg", "fsg" },
 };
-static struct hakios_qrtr_port *rmtfs_port;
+static struct darwin_qrtr_port *rmtfs_port;
 static vm_offset_t rmtfs_buffer;                /* the buffer, as this kernel sees it; 0: none yet */
 static volatile uint8_t *rmtfs_window;          /* ... and the uncached one it is used through */
 static uint64_t rmtfs_buffer_pa;
@@ -3825,7 +3825,7 @@ rmtfs_load(void)
 
 	for (unsigned f = 0; f < 4; f++) {
 		uint64_t size = 0;
-		int error = hakios_ufs_read_partition(rmtfs_files[f].partition, 0, NULL, 0, &size);
+		int error = darwin_ufs_read_partition(rmtfs_files[f].partition, 0, NULL, 0, &size);
 
 		if (error != 0 || size == 0 || size > (64u << 20)) {
 			printf("mpss: %u: the partition %s: %s (%d)\n", step, rmtfs_files[f].partition, error == ENXIO ?
@@ -3843,7 +3843,7 @@ rmtfs_load(void)
 			printf("mpss: %u: no memory for %s (%llu bytes)\n", step, rmtfs_files[f].partition, size);
 			continue;
 		}
-		error = hakios_ufs_read_partition(rmtfs_files[f].partition, 0, rmtfs_files[f].data, size, NULL);
+		error = darwin_ufs_read_partition(rmtfs_files[f].partition, 0, rmtfs_files[f].data, size, NULL);
 		if (error != 0) {
 			printf("mpss: %u: the partition %s: read error %d\n", step, rmtfs_files[f].partition, error);
 			continue;
@@ -3945,7 +3945,7 @@ rmtfs_share(bool in)
 	page->more[1] = pa + 128;                                       /* 4: the destinations */
 	page->more[2] = destinations * sizeof(page->destinations[0]);   /* 5: their size */
 	page->more[3] = 0;                                              /* 6: spare */
-	hakios_cache_flush(memory, memory + PAGE_SIZE);
+	darwin_cache_flush(memory, memory + PAGE_SIZE);
 	settle();
 	announce(in ? "ask TrustZone to let the modem into our buffer for its files (the memory assigned to HLOS and MSS, both "
 	    "read and write)" : "ask TrustZone to take the buffer back from the modem (assigned to HLOS alone)");
@@ -4214,10 +4214,10 @@ qrtr_announce_all(uint32_t node)
 
 static void tftp_receive(void *context, uint32_t node, uint32_t port, const void *data, size_t length);
 static void servreg_receive(void *context, uint32_t node, uint32_t port, const void *data, size_t length);
-static struct hakios_qrtr_port *tftp_port, *servreg_port;
+static struct darwin_qrtr_port *tftp_port, *servreg_port;
 static bool ipa_qmi_start(void);
 static void ipa_qmi_stop(void);
-static struct hakios_qrtr_port *ipa_host_port;
+static struct darwin_qrtr_port *ipa_host_port;
 
 /* The port, and the service on it; the partitions are read in step 2, the buffer shared in step 7. */
 static bool
@@ -4316,7 +4316,7 @@ rmtfs_stop(void)
 #define TFTP_MAX_WINDOW         4
 
 struct tftp_transfer {
-	struct hakios_qrtr_port *port;
+	struct darwin_qrtr_port *port;
 	uint32_t node, peer;
 	const uint8_t *data;                    /* a read: the file, whole, in memory of ours (root_file(), or tftp_files) */
 	uint64_t size;
@@ -4341,7 +4341,7 @@ static struct {
 } tftp_files[8];
 
 static void
-tftp_error(struct hakios_qrtr_port *from, uint32_t node, uint32_t port, uint16_t code, const char *text)
+tftp_error(struct darwin_qrtr_port *from, uint32_t node, uint32_t port, uint16_t code, const char *text)
 {
 	uint8_t packet[64];
 	size_t n = strlen(text) + 1;
@@ -5029,7 +5029,7 @@ servreg_receive(__unused void *context, uint32_t node, uint32_t port, const void
 #define IPA_QMI_DRIVER_INIT_COMPLETE 0x35
 #define QMI_INDICATION          4
 
-static struct hakios_qrtr_port *ipa_client_port;
+static struct darwin_qrtr_port *ipa_client_port;
 static uint32_t ipa_modem_node, ipa_modem_port;         /* the modem's IPA service; 0: not seen */
 static uint32_t ipa_register_node, ipa_register_port;   /* who asked for the indication */
 static bool ipa_indication_wanted, ipa_indication_sent, ipa_driver_ready, ipa_uc_ready;
@@ -5062,7 +5062,7 @@ qmi_put_pair(uint8_t *at, uint8_t type, uint32_t first, uint32_t second)
 
 /* A QMI message with only the result TLV: an answer (flags 2, the transaction echoed) or an indication (flags 4). */
 static void
-ipa_qmi_result(struct hakios_qrtr_port *from, uint32_t node, uint32_t port, uint8_t flags, uint16_t transaction, uint16_t message)
+ipa_qmi_result(struct darwin_qrtr_port *from, uint32_t node, uint32_t port, uint8_t flags, uint16_t transaction, uint16_t message)
 {
 	uint8_t packet[14] = { flags, (uint8_t)transaction, (uint8_t)(transaction >> 8), (uint8_t)message, (uint8_t)(message >> 8), 7, 0,
 			       2, 4, 0, 0, 0, 0, 0 };
@@ -5452,7 +5452,7 @@ step_qrtr(void)
  * asked, by board/nas.c, for the serving system (0x24: registered or not) and the signal (0x4f:
  * dBm, per radio); both are answers to questions, asked every second here and every two seconds
  * afterwards (modem=1), since no indication is asked for. What comes back is the kernel's to show:
- * sysctl kern.hakios.cellular_up, _registered, _bars, _dbm, _radio.
+ * sysctl kern.darwin.cellular_up, _registered, _bars, _dbm, _radio.
  */
 #define QMI_DMS                 2
 #define QMI_NAS                 3
@@ -5460,12 +5460,12 @@ step_qrtr(void)
 #define DMS_GET_OPERATING_MODE  0x002d
 #define DMS_ONLINE              0
 
-static struct hakios_nas_client nas;
+static struct darwin_nas_client nas;
 static bool nas_opened;
-static struct hakios_loc_client loc;      /* the modem's GNSS (QMI LOC), opened beside NAS; see gnss_advance() */
+static struct darwin_loc_client loc;      /* the modem's GNSS (QMI LOC), opened beside NAS; see gnss_advance() */
 static bool loc_opened;
-static void loc_changed(void *context, const struct hakios_loc_state *state);
-static struct hakios_qrtr_port *dms_port;
+static void loc_changed(void *context, const struct darwin_loc_state *state);
+static struct darwin_qrtr_port *dms_port;
 static uint32_t dms_node, dms_port_number;      /* where DMS is; 0: not seen */
 static volatile uint32_t dms_answers;
 static volatile uint32_t dms_result, dms_error;
@@ -5477,21 +5477,21 @@ static char cellular_ip[20], cellular_gateway[20], cellular_dns[44];  /* the dat
 static int cellular_data, cellular_mtu;         /* 1 once the data session is up */
 static uint32_t nas_polls, nas_changes;
 
-SYSCTL_DECL(_kern_hakios);
-SYSCTL_INT(_kern_hakios, OID_AUTO, cellular_up, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_up, 0,
+SYSCTL_DECL(_kern_darwin);
+SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_up, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_up, 0,
     "the modem runs and its network access service answers");
-SYSCTL_INT(_kern_hakios, OID_AUTO, cellular_registered, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_registered, 0,
+SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_registered, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_registered, 0,
     "registered with a network");
-SYSCTL_INT(_kern_hakios, OID_AUTO, cellular_bars, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_bars, 0, "signal, 0 to 4 bars");
-SYSCTL_STRING(_kern_hakios, OID_AUTO, cellular_operator, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_operator, 0,
+SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_bars, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_bars, 0, "signal, 0 to 4 bars");
+SYSCTL_STRING(_kern_darwin, OID_AUTO, cellular_operator, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_operator, 0,
     "the serving network: its name as the modem gives it; empty when none");
-SYSCTL_INT(_kern_hakios, OID_AUTO, cellular_data, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_data, 0, "1: the data session is up");
-SYSCTL_INT(_kern_hakios, OID_AUTO, cellular_mtu, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_mtu, 0, "the data session's MTU");
-SYSCTL_STRING(_kern_hakios, OID_AUTO, cellular_ip, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_ip, 0, "the data session's IPv4 address");
-SYSCTL_STRING(_kern_hakios, OID_AUTO, cellular_gateway, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_gateway, 0, "its gateway");
-SYSCTL_STRING(_kern_hakios, OID_AUTO, cellular_dns, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_dns, 0, "its DNS servers, space-separated");
-SYSCTL_INT(_kern_hakios, OID_AUTO, cellular_dbm, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_dbm, 0, "signal, dBm; 0: none read");
-SYSCTL_INT(_kern_hakios, OID_AUTO, cellular_radio, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_radio, 0,
+SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_data, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_data, 0, "1: the data session is up");
+SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_mtu, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_mtu, 0, "the data session's MTU");
+SYSCTL_STRING(_kern_darwin, OID_AUTO, cellular_ip, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_ip, 0, "the data session's IPv4 address");
+SYSCTL_STRING(_kern_darwin, OID_AUTO, cellular_gateway, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_gateway, 0, "its gateway");
+SYSCTL_STRING(_kern_darwin, OID_AUTO, cellular_dns, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_dns, 0, "its DNS servers, space-separated");
+SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_dbm, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_dbm, 0, "signal, dBm; 0: none read");
+SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_radio, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_radio, 0,
     "the radio (QMI NAS): 4 GSM, 5 UMTS, 8 LTE, 12 NR");
 
 static const char *
@@ -5506,7 +5506,7 @@ static void probe_dump(const char *who, const uint8_t *m, size_t length);
 
 /* From the link's thread, when what NAS says has changed. */
 static void
-nas_changed(__unused void *context, const struct hakios_nas_state *state)
+nas_changed(__unused void *context, const struct darwin_nas_state *state)
 {
 	nas_changes++;
 	cellular_registered = state->registered;
@@ -5669,7 +5669,7 @@ dms_online(void)
  * Once NAS says the modem is registered, a packet data session is started (Start Network
  * Interface 0x20: IPv4, the SIM's default profile -- what Android does for the default APN) and
  * its settings asked for (Get Current Settings 0x2d: the address, gateway, netmask, DNS, MTU),
- * which go to the log and to sysctl kern.hakios.cellular_ip, _gateway, _dns, _mtu, _data. The
+ * which go to the log and to sysctl kern.darwin.cellular_ip, _gateway, _dns, _mtu, _data. The
  * packets themselves need the IPA's endpoints for the application processor, which is the next
  * step (the modem's side of the session is independent of them). modem_data=0: not started;
  * modem_apn=NAME: a session to that APN instead of the default profile.
@@ -5687,7 +5687,7 @@ static bool keep;                       /* (defined below: the DSP and the link 
 #define DATA_ENDPOINT_EMBEDDED  4               /* the IPA, "interface" 1: where the packets of this session go (as ModemManager binds it) */
 #define DATA_ENDPOINT_INTERFACE 1
 #define DATA_MUX                1               /* the QMAP mux id (board/cell.c carries mux 1) */
-static struct hakios_qrtr_port *wds_port, *wda_port, *dpm_port;
+static struct darwin_qrtr_port *wds_port, *wda_port, *dpm_port;
 static uint32_t wds_node, wds_port_number, wda_node, wda_port_number, dpm_node, dpm_port_number;
 static volatile bool wds_started, wds_up, wds_bound, wda_set;
 static volatile bool dpm_done, dpm_open, wda_sent, wda_done;  /* the port mapped, the data format asked and answered */
@@ -5818,7 +5818,7 @@ dpm_server(__unused void *context, bool arrived, uint32_t service, __unused uint
 		uint8_t request[7 + 3 + 1 + 16] = { 0, 0x45, 0, DPM_OPEN_PORT & 0xff, DPM_OPEN_PORT >> 8, 20, 0, 0x11, 17, 0, 1 };
 		unsigned at = 11;
 
-		hakios_ipa_modem_endpoints(&to_modem, &from_modem);
+		darwin_ipa_modem_endpoints(&to_modem, &from_modem);
 		dpm_node = node;
 		dpm_port_number = port;
 #define PUT32(x) do { request[at++] = (uint8_t)(x); request[at++] = (uint8_t)((x) >> 8); request[at++] = (uint8_t)((x) >> 16); request[at++] = (uint8_t)((x) >> 24); } while (0)
@@ -5927,7 +5927,7 @@ wds_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 		}
 		tell("mpss: wds: THE DATA SESSION'S SETTINGS: address %s, gateway %s, netmask %s, DNS %s %s, MTU %u\n", a, g, mk, d1, d2, mtu);
 		if (ip != 0) {
-			hakios_cell_session(true, ip, mask, gw, dns1, dns2, mtu);   /* en1 (board/cell.c) */
+			darwin_cell_session(true, ip, mask, gw, dns1, dns2, mtu);   /* en1 (board/cell.c) */
 		}
 	}
 }
@@ -6069,7 +6069,7 @@ wds_close(void)
 	wds_bind_sent = wds_start_pending = wds_registered = false;
 	wds_last_try = 0;
 	if (cellular_data) {
-		hakios_cell_session(false, 0, 0, 0, 0, 0, 0);
+		darwin_cell_session(false, 0, 0, 0, 0, 0, 0);
 	}
 	cellular_data = 0;
 	cellular_ip[0] = cellular_gateway[0] = cellular_dns[0] = 0;
@@ -6094,7 +6094,7 @@ static volatile bool sim_slot_switched, sim_provisioned, sim_register_again;
 #define NAS_INITIATE_NETWORK_REGISTER 0x0022
 #define NAS_GET_SYSTEM_SELECTION_PREFERENCE 0x0034
 #define NAS_GET_SYSTEM_INFO     0x004d
-static struct hakios_qrtr_port *uim_port, *nas2_port;
+static struct darwin_qrtr_port *uim_port, *nas2_port;
 static uint32_t uim_node, uim_port_number, nas2_node, nas2_port_number;
 
 static void
@@ -6390,12 +6390,12 @@ step_nas(void)
 		printf("mpss: %u: no port for DMS\n", step);
 		return false;
 	}
-	if (hakios_nas_client_open(&nas, &qrtr_ops, nas_changed, NULL) != 0) {
+	if (darwin_nas_client_open(&nas, &qrtr_ops, nas_changed, NULL) != 0) {
 		printf("mpss: %u: no port for NAS\n", step);
 		return false;
 	}
 	nas_opened = true;
-	if (hakios_loc_client_open(&loc, &qrtr_ops, loc_changed, NULL) == 0) {
+	if (darwin_loc_client_open(&loc, &qrtr_ops, loc_changed, NULL) == 0) {
 		loc_opened = true;
 	} else {
 		printf("mpss: %u: no port for LOC (GNSS)\n", step);
@@ -6439,7 +6439,7 @@ step_nas(void)
 			qrtr_send(nas2_port, nas2_node, nas2_port_number, info, sizeof(info));
 		}
 		if (nas.connected) {
-			nas_polls += hakios_nas_client_poll(&nas) == 0;
+			nas_polls += darwin_nas_client_poll(&nas) == 0;
 		}
 		wds_advance();          /* bind / start / retry the data session on its own clock */
 		sleep_ms(1000);
@@ -6482,9 +6482,9 @@ step_nas(void)
 
 /*
  * The modem's GNSS receiver (QMI LOC, board/loc.c) for the GPS daemon: darwin/userland/gnss_device.cpp
- * writes kern.hakios.gnss_run 1 when gpsd starts a session and 0 when it stops it, and reads
- * kern.hakios.gnss once a second while it runs. The session itself is started and stopped from the NAS
- * thread (the link's sends are made there), at once (gnss_poke), and kept on a minute past gpsd's stop. kern.hakios.gnss answers
+ * writes kern.darwin.gnss_run 1 when gpsd starts a session and 0 when it stops it, and reads
+ * kern.darwin.gnss once a second while it runs. The session itself is started and stopped from the NAS
+ * thread (the link's sends are made there), at once (gnss_poke), and kept on a minute past gpsd's stop. kern.darwin.gnss answers
  * ENODEV while the modem's location service is not there, so that gpsd's device knows there is no
  * receiver rather than no fix.
  */
@@ -6499,15 +6499,15 @@ static volatile int gnss_wanted;
 #define GNSS_LINGER_US          (60ull * 1000 * 1000)
 static volatile uint64_t gnss_linger_until;     /* now_us(): the receiver is kept on until then */
 static volatile bool gnss_poke;                 /* gnss_advance() is wanted now, not at the NAS thread's next round */
-static struct hakios_gnss_fix gnss_fix;          /* the last report, as kern.hakios.gnss gives it */
-static struct hakios_loc_state gnss_seen;        /* for kern.hakios.gnss_state */
-/* help for the receiver from kern.hakios.gnss_inject, sent from the NAS thread: the latest of each kind */
-static struct hakios_gnss_hint gnss_hint_position, gnss_hint_time;
+static struct darwin_gnss_fix gnss_fix;          /* the last report, as kern.darwin.gnss gives it */
+static struct darwin_loc_state gnss_seen;        /* for kern.darwin.gnss_state */
+/* help for the receiver from kern.darwin.gnss_inject, sent from the NAS thread: the latest of each kind */
+static struct darwin_gnss_hint gnss_hint_position, gnss_hint_time;
 static bool gnss_hint_position_pending, gnss_hint_time_pending;
 /*
- * XTRA, the predicted orbits (board/loc.h): darwin/userland/xtra_fetch.m writes the file into kern.hakios.gnss_xtra, and the
+ * XTRA, the predicted orbits (board/loc.h): darwin/userland/xtra_fetch.m writes the file into kern.darwin.gnss_xtra, and the
  * NAS thread gives it to the receiver a part at a time, each after the receiver has said it took the one before. Once the
- * location service is there the receiver is asked what it has and where more is (kern.hakios.gnss_xtra_info).
+ * location service is there the receiver is asked what it has and where more is (kern.darwin.gnss_xtra_info).
  */
 #define GNSS_XTRA_MAX           (256 * 1024)
 #define GNSS_XTRA_WAIT_US       (5ull * 1000 * 1000)    /* for the receiver's word on a part */
@@ -6518,7 +6518,7 @@ static uint32_t gnss_xtra_taken_before;          /* the receiver's count of part
 static uint32_t gnss_xtra_refused_before;        /* and of requests refused */
 static uint64_t gnss_xtra_sent_us;               /* when it went */
 static bool gnss_xtra_asked;                     /* the receiver was asked what it has, since its service came */
-static LCK_GRP_DECLARE(gnss_lck_grp, "hakios-gnss");
+static LCK_GRP_DECLARE(gnss_lck_grp, "darwin-gnss");
 static LCK_MTX_DECLARE(gnss_lock, &gnss_lck_grp);
 
 /* The whole part of a non-negative float given as its bits (the kernel uses no floating point). */
@@ -6535,7 +6535,7 @@ float_bits_whole(uint32_t bits)
 
 /* From the link's thread, when what LOC says has changed. */
 static void
-loc_changed(__unused void *context, const struct hakios_loc_state *state)
+loc_changed(__unused void *context, const struct darwin_loc_state *state)
 {
 	static uint32_t told_reports;
 	static int32_t told_engine = -1, told_error;
@@ -6570,7 +6570,7 @@ loc_changed(__unused void *context, const struct hakios_loc_state *state)
 		}
 		if (state->sky_reports != told_sky && (state->sky_reports <= 3 || state->sky_reports % 30 == 0 ||
 		    (state->sky.tracked != 0) != (told_tracked != 0))) {
-			const struct hakios_loc_sky *k = &state->sky;
+			const struct darwin_loc_sky *k = &state->sky;
 			told_sky = state->sky_reports;
 			told_tracked = k->tracked;
 			printf("loc: satellites %u: %u listed, %u heard, %u tracked, the strongest %u dB-Hz; heard by system: GPS %u, "
@@ -6583,7 +6583,7 @@ loc_changed(__unused void *context, const struct hakios_loc_state *state)
 		static uint32_t told_taken, told_part, told_servers, told_requests, told_hours;
 		static int32_t told_part_status = -1, told_validity = -1;
 		static uint64_t told_from;
-		const struct hakios_loc_xtra *x = &state->xtra;
+		const struct darwin_loc_xtra *x = &state->xtra;
 
 		if (x->parts_taken != told_taken || x->part_number != told_part || x->part_status != told_part_status) {
 			told_taken = x->parts_taken;
@@ -6619,7 +6619,7 @@ loc_changed(__unused void *context, const struct hakios_loc_state *state)
 static void
 gnss_xtra_advance(void)
 {
-	struct hakios_loc_xtra x;
+	struct darwin_loc_xtra x;
 	const char *end = NULL;
 	bool have;
 
@@ -6630,7 +6630,7 @@ gnss_xtra_advance(void)
 	lck_mtx_unlock(&gnss_lock);
 	if (!gnss_xtra_asked) {
 		gnss_xtra_asked = true;
-		(void)hakios_loc_client_xtra_query(&loc);
+		(void)darwin_loc_client_xtra_query(&loc);
 	}
 	if (!have) {
 		return;
@@ -6664,7 +6664,7 @@ gnss_xtra_advance(void)
 		gnss_xtra_taken_before = x.parts_taken;
 		gnss_xtra_refused_before = x.refused;
 		gnss_xtra_sent_us = now_us();
-		if (hakios_loc_client_xtra_part(&loc, gnss_xtra_size, (uint16_t)gnss_xtra_parts, (uint16_t)gnss_xtra_next,
+		if (darwin_loc_client_xtra_part(&loc, gnss_xtra_size, (uint16_t)gnss_xtra_parts, (uint16_t)gnss_xtra_next,
 		    gnss_xtra + at, (uint16_t)size) != 0) {
 			end = "a part could not be sent";
 		} else {
@@ -6679,7 +6679,7 @@ gnss_xtra_advance(void)
 	gnss_xtra = NULL;
 	gnss_xtra_size = gnss_xtra_next = 0;
 	lck_mtx_unlock(&gnss_lock);
-	(void)hakios_loc_client_xtra_query(&loc);       /* what the receiver has now */
+	(void)darwin_loc_client_xtra_query(&loc);       /* what the receiver has now */
 }
 
 static void
@@ -6691,7 +6691,7 @@ gnss_advance(void)
 	}
 	gnss_xtra_advance();
 	{
-		struct hakios_gnss_hint position, time;
+		struct darwin_gnss_hint position, time;
 		bool give_position, give_time;
 
 		lck_mtx_lock(&gnss_lock);
@@ -6703,22 +6703,22 @@ gnss_advance(void)
 		lck_mtx_unlock(&gnss_lock);
 		/* (no coordinates in the log) */
 		if (give_time) {
-			int error = hakios_loc_client_hint(&loc, &time);
+			int error = darwin_loc_client_hint(&loc, &time);
 			printf("loc: the time is given to the receiver (to %u ms): %s\n", time.unc_ms, error == 0 ? "sent" : "NOT SENT");
 		}
 		if (give_position) {
-			int error = hakios_loc_client_hint(&loc, &position);
+			int error = darwin_loc_client_hint(&loc, &position);
 			printf("loc: a rough position is given to the receiver (from %s, to %u m): %s\n",
-			    position.source == HAKIOS_GNSS_HINT_FROM_WIFI ? "Wi-Fi" : "elsewhere", float_bits_whole(position.hacc),
+			    position.source == DARWIN_GNSS_HINT_FROM_WIFI ? "Wi-Fi" : "elsewhere", float_bits_whole(position.hacc),
 			    error == 0 ? "sent" : "NOT SENT");
 		}
 	}
 	bool wanted = gnss_wanted || now_us() < gnss_linger_until;
 	if (wanted && !loc.running) {
-		int error = hakios_loc_client_start(&loc);
+		int error = darwin_loc_client_start(&loc);
 		printf("loc: a session is asked for: %s\n", error == 0 ? "started" : "the request could not be sent");
 	} else if (!wanted && loc.running) {
-		(void)hakios_loc_client_stop(&loc);
+		(void)darwin_loc_client_stop(&loc);
 		printf("loc: the session is stopped\n");
 	}
 }
@@ -6726,7 +6726,7 @@ gnss_advance(void)
 static int
 sysctl_gnss SYSCTL_HANDLER_ARGS
 {
-	struct hakios_gnss_fix fix;
+	struct darwin_gnss_fix fix;
 
 #pragma unused(oidp, arg1, arg2)
 	if (!loc_opened || !loc.connected) {
@@ -6757,11 +6757,11 @@ sysctl_gnss_run SYSCTL_HANDLER_ARGS
 	return 0;
 }
 
-/* gpsd's device gives the receiver help: struct hakios_gnss_hint, version 1 */
+/* gpsd's device gives the receiver help: struct darwin_gnss_hint, version 1 */
 static int
 sysctl_gnss_inject SYSCTL_HANDLER_ARGS
 {
-	struct hakios_gnss_hint hint;
+	struct darwin_gnss_hint hint;
 	int error;
 
 #pragma unused(oidp, arg1, arg2)
@@ -6779,10 +6779,10 @@ sysctl_gnss_inject SYSCTL_HANDLER_ARGS
 		return EINVAL;
 	}
 	lck_mtx_lock(&gnss_lock);
-	if (hint.kind == HAKIOS_GNSS_HINT_POSITION) {
+	if (hint.kind == DARWIN_GNSS_HINT_POSITION) {
 		gnss_hint_position = hint;
 		gnss_hint_position_pending = true;
-	} else if (hint.kind == HAKIOS_GNSS_HINT_TIME) {
+	} else if (hint.kind == DARWIN_GNSS_HINT_TIME) {
 		gnss_hint_time = hint;
 		gnss_hint_time_pending = true;
 	} else {
@@ -6797,7 +6797,7 @@ static int
 sysctl_gnss_state SYSCTL_HANDLER_ARGS
 {
 	char line[480];
-	struct hakios_loc_state s;
+	struct darwin_loc_state s;
 	int n;
 
 #pragma unused(oidp, arg1, arg2)
@@ -6858,11 +6858,11 @@ sysctl_gnss_xtra SYSCTL_HANDLER_ARGS
 	return error;
 }
 
-/* what the receiver says of XTRA: struct hakios_loc_xtra, version 1 */
+/* what the receiver says of XTRA: struct darwin_loc_xtra, version 1 */
 static int
 sysctl_gnss_xtra_info SYSCTL_HANDLER_ARGS
 {
-	struct hakios_loc_xtra x;
+	struct darwin_loc_xtra x;
 
 #pragma unused(oidp, arg1, arg2)
 	if (!loc_opened || !loc.connected) {
@@ -6874,18 +6874,18 @@ sysctl_gnss_xtra_info SYSCTL_HANDLER_ARGS
 	return SYSCTL_OUT(req, &x, sizeof(x));
 }
 
-SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_xtra, CTLTYPE_OPAQUE | CTLFLAG_WR | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_kern_darwin, OID_AUTO, gnss_xtra, CTLTYPE_OPAQUE | CTLFLAG_WR | CTLFLAG_LOCKED, NULL, 0,
     sysctl_gnss_xtra, "S", "an XTRA file (Qualcomm's predicted orbits) for the receiver");
-SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_xtra_info, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
-    sysctl_gnss_xtra_info, "S,hakios_loc_xtra", "what the receiver says of XTRA (struct hakios_loc_xtra, version 1)");
-SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
-    sysctl_gnss, "S,hakios_gnss_fix", "the modem's last GNSS position report (struct hakios_gnss_fix, version 2)");
-SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_run, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+SYSCTL_PROC(_kern_darwin, OID_AUTO, gnss_xtra_info, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_gnss_xtra_info, "S,darwin_loc_xtra", "what the receiver says of XTRA (struct darwin_loc_xtra, version 1)");
+SYSCTL_PROC(_kern_darwin, OID_AUTO, gnss, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_gnss, "S,darwin_gnss_fix", "the modem's last GNSS position report (struct darwin_gnss_fix, version 2)");
+SYSCTL_PROC(_kern_darwin, OID_AUTO, gnss_run, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
     sysctl_gnss_run, "I", "1: a GNSS session is wanted (gpsd's device writes it)");
-SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_kern_darwin, OID_AUTO, gnss_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_gnss_state, "A", "the modem's location service, its session and its reports");
-SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_inject, CTLTYPE_OPAQUE | CTLFLAG_WR | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
-    sysctl_gnss_inject, "S,hakios_gnss_hint", "help for the receiver: a rough position or the time (struct hakios_gnss_hint, version 1)");
+SYSCTL_PROC(_kern_darwin, OID_AUTO, gnss_inject, CTLTYPE_OPAQUE | CTLFLAG_WR | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_gnss_inject, "S,darwin_gnss_hint", "help for the receiver: a rough position or the time (struct darwin_gnss_hint, version 1)");
 
 /* With modem=1: NAS asked every two seconds while the modem runs, on a thread of its own. */
 static volatile bool nas_wanted, nas_runs;
@@ -6895,7 +6895,7 @@ nas_thread(__unused void *parameter, __unused wait_result_t result)
 {
 	while (nas_wanted) {
 		if (nas_opened && nas.connected) {
-			nas_polls += hakios_nas_client_poll(&nas) == 0;
+			nas_polls += darwin_nas_client_poll(&nas) == 0;
 		}
 		gnss_advance();
 		for (unsigned ms = 0; ms < 2000 && nas_wanted; ms += 100) {
@@ -6935,14 +6935,14 @@ nas_stop(void)
 		}
 	}
 	if (nas_opened) {
-		hakios_nas_client_close(&nas);
+		darwin_nas_client_close(&nas);
 		nas_opened = false;
 	}
 	if (loc_opened) {
 		if (loc.running) {
-			(void)hakios_loc_client_stop(&loc);
+			(void)darwin_loc_client_stop(&loc);
 		}
-		hakios_loc_client_close(&loc);
+		darwin_loc_client_close(&loc);
 		loc_opened = false;
 	}
 	if (dms_port != NULL) {
@@ -6976,7 +6976,7 @@ steps_over(uint32_t done)
 
 /* When the run ends in order: a DSP that runs is shut down, for the next kernel to start again. */
 void
-hakios_mpss_stop(void)
+darwin_mpss_stop(void)
 {
 	/* (nothing sent from here on waits for the modem, which may have died: the run's end is not held up by it) */
 	lck_mtx_lock(&glink_lock);
@@ -7004,7 +7004,7 @@ hakios_mpss_stop(void)
 
 /* The same on a panic's way back to the loader: one processor, interrupts off, no lock, no sleep. */
 void
-hakios_mpss_quiesce(void)
+darwin_mpss_quiesce(void)
 {
 	if (!dsp_started) {
 		return;
@@ -7048,7 +7048,7 @@ wait_for_image(void)
 	for (unsigned waited = 0; waited < 600; waited++) {
 		vnode_t vnode = NULLVP;
 
-		if (hakios_image_file("fw", "modem.mdt", &size, NULL) != NULL) {
+		if (darwin_image_file("fw", "modem.mdt", &size, NULL) != NULL) {
 			return;
 		}
 		if (rootvnode != NULLVP && vnode_lookup("/fw/modem.mdt", 0, &vnode, context) == 0) {
@@ -7150,7 +7150,7 @@ soc_override(void)
 
 /* Called while the system starts (bsd/dev/board/input.c), after the Wi-Fi's start has been set going. */
 void
-hakios_mpss_init(void)
+darwin_mpss_init(void)
 {
 	uint32_t on = 0;
 	thread_t thread;
@@ -7159,7 +7159,7 @@ hakios_mpss_init(void)
 	if (last_step == 0 && (!PE_parse_boot_argn("modem", &on, sizeof(on)) || on != 1)) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_MODEM_SM7325)) {
+	if (!darwin_board_has(DARWIN_HAS_MODEM_SM7325)) {
 		printf("mpss: modem=1 and modem_step=N are for a phone whose board.dts lists \"modem-sm7325\", and this is not one\n");
 		return;
 	}

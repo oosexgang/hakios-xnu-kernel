@@ -3,7 +3,7 @@
 # fellows, through kernel/host/llvm) and not theos' cctools: what builds on a machine with no theos at all, and what
 # `make kernel-check` builds with. BUILD_CONFIG=build.config.arm64.llvm kernel/build.sh.
 # shellcheck source=build.config.arm64
-. "$HAKIOS/build.config.arm64"
+. "$DARWIN_TREE/build.config.arm64"
 
 export TOOLCHAIN=${TOOLCHAIN:-llvm}
 # the newest LLVM with ld64.lld (Homebrew's on macOS, /usr/lib/llvm-N/bin on Debian/Ubuntu), unless XNU_CLANG_DIR

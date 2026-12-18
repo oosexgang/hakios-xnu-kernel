@@ -16,18 +16,18 @@ extern char log_text[];
 
 static struct spmi_peripheral clock_model, other_model;
 
-uint32_t hakios_test_rd(vm_offset_t address) { return spmi_model_rd(address); }
-void hakios_test_wr(vm_offset_t address, uint32_t value) { spmi_model_wr(address, value); }
+uint32_t darwin_test_rd(vm_offset_t address) { return spmi_model_rd(address); }
+void darwin_test_wr(vm_offset_t address, uint32_t value) { spmi_model_wr(address, value); }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 
 /* the one lock of the bus is the buttons' driver's (bsd/dev/board/buttons.c): here, that it is taken and given back */
 static int bus_held;
-void hakios_spmi_lock(void) { bus_held++; }
-void hakios_spmi_unlock(void) { bus_held--; }
+void darwin_spmi_lock(void) { bus_held++; }
+void darwin_spmi_unlock(void) { bus_held--; }
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/rtc.c"
 
@@ -58,10 +58,10 @@ set_count(uint32_t seconds)
 static void
 phone(const char *name)
 {
-	const struct hakios_board *b;
+	const struct darwin_board *b;
 
 	board = name;
-	b = hakios_board();
+	b = darwin_board();
 	if (b == NULL) {
 		return;
 	}
@@ -110,7 +110,7 @@ reads_the_count(void)
 	uint64_t seconds;
 
 	phone("phone-cmd");
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(rtc_seconds(&seconds) == 0 && seconds - 1234567890 <= 1, "hw.rtc_seconds is the count: %llu", (unsigned long long)seconds);
 	CHECK(logged("rtc: the PMK8350's RTC (slave 0, registers 0x6100, channel 6, type 0xb) reads 1234567890 s"), "said: %s", log_text);
 	CHECK(!logged("carried"), "no carry, no second read");
@@ -124,7 +124,7 @@ counts_on(void)
 	uint64_t seconds;
 
 	phone("phone-cmd");
-	hakios_rtc_init();
+	darwin_rtc_init();
 	usleep(1200 * 1000);
 	CHECK(rtc_seconds(&seconds) == 0 && seconds >= 1234567891 && seconds <= 1234567892, "a second later: %llu",
 	    (unsigned long long)seconds);
@@ -158,7 +158,7 @@ a_carry(void)
 
 	phone("phone-cmd");
 	clock_model.looked_at = ticking;
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(rtc_seconds(&seconds) == 0 && seconds - 0x00010100 <= 1, "the count after the carry, not 256 s ahead: %#llx",
 	    (unsigned long long)seconds);
 	CHECK(count_reads == 3 && logged("read again: the low byte carried"), "read again, and said (%u reads)", count_reads);
@@ -181,7 +181,7 @@ no_carry(void)
 	phone("phone-cmd");
 	set_count(0x5a5a5aff);
 	clock_model.looked_at = steady;
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(rtc_seconds(&seconds) == 0 && seconds - 0x5a5a5aff <= 1, "the count: %#llx", (unsigned long long)seconds);
 	CHECK(count_reads == 2, "the four and the low byte once more (%u reads)", count_reads);
 	no_write();
@@ -195,7 +195,7 @@ another_wiring(void)
 
 	phone("phone-keys");
 	set_count(7);
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(rtc_seconds(&seconds) == 0 && seconds <= 8, "read: %llu", (unsigned long long)seconds);
 	CHECK(logged("rtc: the PMX200's RTC (slave 2, registers 0x6000, channel 6"), "where the board says: %s", log_text);
 	no_write();
@@ -211,13 +211,13 @@ second_bus(void)
 	uint64_t seconds;
 
 	phone("phone-buses");
-	spmi_version_7(hakios_board()->spmi.observer, 1, 24, 40);
+	spmi_version_7(darwin_board()->spmi.observer, 1, 24, 40);
 	namesake = clock_model;                 /* (at 1234567890) */
 	namesake.bus = 0;
 	spmi_channel(4, &namesake, 3);
 	spmi_channel(6, &namesake, spmi.ee);
 	set_count(7);
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(rtc_seconds(&seconds) == 0 && seconds <= 8, "read: %llu", (unsigned long long)seconds);
 	CHECK(logged("rtc: the PMY300's RTC (slave 1, registers 0x6100, channel 6"), "where the board says: %s", log_text);
 	CHECK(spmi.past_the_table == 0, "%u reads of the first bus's part of the tables", spmi.past_the_table);
@@ -229,7 +229,7 @@ static void
 board_without_a_clock(void)
 {
 	phone("qemu-virt");
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(logged("names no clock of a PMIC (rtc { })"), "said: %s", log_text);
 	nothing_read();
 }
@@ -238,7 +238,7 @@ static void
 unknown_board(void)
 {
 	board = "a-phone-nobody-described";
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(logged("names no clock of a PMIC"), "said: %s", log_text);
 	nothing_read();
 }
@@ -249,7 +249,7 @@ off_when_told(void)
 {
 	phone("phone-cmd");
 	boot_args = "rtc=0";
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(log_text[0] == 0, "nothing said: %s", log_text);
 	nothing_read();
 }
@@ -262,7 +262,7 @@ stopped(void)
 
 	phone("phone-cmd");
 	clock_model.reg[0x46] = 0x00;
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(logged("the PMK8350's RTC is stopped (control 0)"), "said: %s", log_text);
 	CHECK(rtc_seconds(&seconds) == ENOENT, "no count given");
 	no_write();
@@ -277,7 +277,7 @@ not_the_clock(void)
 	phone("phone-cmd");
 	clock_model.reg[0x04] = 0x10;
 	clock_model.reg[0x05] = 0x10;
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(logged("is of type 0x10, subtype 0x10: not the RTC's block"), "said: %s", log_text);
 	CHECK(rtc_seconds(&seconds) == ENOENT, "no count given");
 	no_write();
@@ -291,7 +291,7 @@ nobody_there(void)
 
 	phone("phone-cmd");
 	clock_model.silent = true;
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(logged("the transfer failed"), "said: %s", log_text);
 	CHECK(rtc_seconds(&seconds) == ENOENT, "no count given");
 	no_write();
@@ -303,7 +303,7 @@ no_channel(void)
 {
 	phone("phone-cmd");
 	spmi.map[4] = spmi.map[6] = 0;
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(logged("no channel of the arbiter is the PMK8350's RTC (slave 0, registers 0x6100)"), "said: %s", log_text);
 	nothing_read();
 }
@@ -316,7 +316,7 @@ dropped(void)
 
 	phone("phone-cmd");
 	spmi.drop_reads = 3;
-	hakios_rtc_init();
+	darwin_rtc_init();
 	CHECK(logged("the transfer was dropped"), "said: %s", log_text);
 	CHECK(rtc_seconds(&seconds) == ENOENT, "no count given");
 	no_write();

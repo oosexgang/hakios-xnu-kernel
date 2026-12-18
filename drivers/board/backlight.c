@@ -20,7 +20,7 @@
  *   offset     the user's move of the automatic curve
  *   backend    "dcs", "soft" or "none"; als: where the light readings come from
  *
- * A driver of a real light sensor reports with hakios_als_report(millilux, name).
+ * A driver of a real light sensor reports with darwin_als_report(millilux, name).
  *
  * The backends:
  *
@@ -74,7 +74,7 @@
 #include "board.h"
 #include "log.h"
 
-#define say hakios_say
+#define say darwin_say
 
 /* ---- what differs between devices ----------------------------------------------------------------- */
 
@@ -111,7 +111,7 @@ static LCK_MTX_DECLARE(bl_choose_lock, &bl_lock_group);
 static void
 bl_choose(void)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 	char backend[8];
 	uint32_t value;
 
@@ -126,8 +126,8 @@ bl_choose(void)
 		profile.board = "unknown";
 	} else {
 		profile.board = board->name;
-		profile.backend = board->backlight.type == HAKIOS_BACKLIGHT_DCS ? BL_DCS :
-		    board->backlight.type == HAKIOS_BACKLIGHT_SOFT ? BL_SOFT : BL_NONE;
+		profile.backend = board->backlight.type == DARWIN_BACKLIGHT_DCS ? BL_DCS :
+		    board->backlight.type == DARWIN_BACKLIGHT_SOFT ? BL_SOFT : BL_NONE;
 		profile.dsi = board->backlight.dsi;
 		profile.raw_min = board->backlight.raw_min;
 		profile.raw_max = board->backlight.raw_max;
@@ -244,7 +244,7 @@ bl_poke(void)
 static vm_offset_t dsi, gcc, dispcc;
 
 /* (each write has reached the controller before the next line runs: a command follows its payload) */
-#define HAKIOS_MMIO_SYNC
+#define DARWIN_MMIO_SYNC
 #include "mmio.h"
 #include "time.h"
 
@@ -609,7 +609,7 @@ bl_thread(__unused void *argument, __unused wait_result_t result)
 
 /* the display driver: is the light made in software (then it keeps a copy of the frame to darken) */
 bool
-hakios_backlight_soft(void)
+darwin_backlight_soft(void)
 {
 	bl_choose();
 	return profile.backend == BL_SOFT;
@@ -617,20 +617,20 @@ hakios_backlight_soft(void)
 
 /* ... how much of a pixel to keep (256: all), and whom to tell when that changes */
 uint32_t
-hakios_backlight_dim(void)
+darwin_backlight_dim(void)
 {
 	return soft_dim;
 }
 
 void
-hakios_backlight_set_redraw(void (*redraw)(void))
+darwin_backlight_set_redraw(void (*redraw)(void))
 {
 	soft_redraw = redraw;
 }
 
 /* the thermal limiter (bsd/dev/board/thermal.c): the most the panel may show, 0 to 1000 */
 void
-hakios_backlight_set_cap(uint32_t level)
+darwin_backlight_set_cap(uint32_t level)
 {
 	level = level > BL_LEVEL_MAX ? BL_LEVEL_MAX : level;
 	if (level != thermal_cap) {
@@ -641,7 +641,7 @@ hakios_backlight_set_cap(uint32_t level)
 
 /* a light sensor's reading */
 void
-hakios_als_report(uint32_t millilux, const char *source)
+darwin_als_report(uint32_t millilux, const char *source)
 {
 	ambient_mlx = millilux;
 	ambient_source = source;
@@ -722,7 +722,7 @@ SYSCTL_PROC(_hw_backlight, OID_AUTO, als, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_
 /* ---- start and end ------------------------------------------------------------------------------- */
 
 void
-hakios_backlight_init(void)
+darwin_backlight_init(void)
 {
 	thread_t thread;
 	uint32_t value;
@@ -763,7 +763,7 @@ hakios_backlight_init(void)
  * send, and a send has its own limits of time.
  */
 void
-hakios_backlight_quiesce(void)
+darwin_backlight_quiesce(void)
 {
 	if (profile.backend != BL_DCS || profile.raw_restore == 0) {
 		return;

@@ -106,8 +106,8 @@ def pack(shim, image, dtb, payload, uefi):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--board', default=os.environ.get('HAKIOS_BOARD'),
-                        help='the phone, by its package\'s name (default: $HAKIOS_BOARD, or the only package '
+    parser.add_argument('--board', default=os.environ.get('DARWIN_BOARD'),
+                        help='the phone, by its package\'s name (default: $DARWIN_BOARD, or the only package '
                              'with a uefi { } node)')
     parser.add_argument('--uefi', type=Path, metavar='DIR', help='its UEFI build (default firmware/NAME/uefi)')
     parser.add_argument('-p', '--payload', type=Path, help='an XNUP container for the loader')

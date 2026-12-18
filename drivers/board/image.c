@@ -22,7 +22,7 @@
 
 #include "kernel.h"
 
-const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
+const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
 
 /* ---- APFS ---- */
 
@@ -43,7 +43,7 @@ mem_read(void *ctx, uint64_t off, void *buf, size_t len)
 	return 0;
 }
 
-static LCK_GRP_DECLARE(image_lck_grp, "hakios_image");
+static LCK_GRP_DECLARE(image_lck_grp, "darwin_image");
 static LCK_MTX_DECLARE(image_lock, &image_lck_grp);    /* kept[]: the drivers start beside each other */
 static struct {
 	int       disk;
@@ -72,7 +72,7 @@ apfs_file(int disk, const uint8_t *base, uint64_t length, const char *dir, const
 	}
 	/* a path that does not fit is no file: cut short it could be another one's */
 	if ((size_t)snprintf(path, sizeof(path), "/%s/%s", dir, name) >= sizeof(path)) {
-		printf("hakios_image: /%s/%s: a path longer than %lu bytes is not looked up\n", dir, name,
+		printf("darwin_image: /%s/%s: a path longer than %lu bytes is not looked up\n", dir, name,
 		    (unsigned long)sizeof(path) - 1);
 		return NULL;
 	}
@@ -124,7 +124,7 @@ apfs_file(int disk, const uint8_t *base, uint64_t length, const char *dir, const
 			goto out;
 		}
 		if (i == sizeof(kept) / sizeof(kept[0])) {
-			printf("hakios_image: %s of /dev/md%d: kept %lu files already, no room for a copy of another\n", path, disk,
+			printf("darwin_image: %s of /dev/md%d: kept %lu files already, no room for a copy of another\n", path, disk,
 			    (unsigned long)i);
 			error = ENOSPC;
 		}
@@ -168,7 +168,7 @@ out:
 }
 
 const uint8_t *
-hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out)
+darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out)
 {
 	for (int disk = 1; disk >= 0; disk--) {
 		vm_offset_t base = 0;

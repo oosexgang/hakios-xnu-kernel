@@ -21,7 +21,7 @@
 #include "board.h"
 #include "board_table.h"
 
-static const struct hakios_board *found;
+static const struct darwin_board *found;
 static bool looked;
 
 /*
@@ -43,14 +43,14 @@ loader_named(const char *name)
 	       size == length && memcmp(value, name, length) == 0;
 }
 
-const struct hakios_board *
-hakios_board(void)
+const struct darwin_board *
+darwin_board(void)
 {
 	if (!looked) {
 		/* (twice at once finds the same row twice: nothing to guard) */
-		for (unsigned i = 0; i < hakios_board_count; i++) {
-			if (loader_named(hakios_boards[i].name)) {
-				found = &hakios_boards[i];
+		for (unsigned i = 0; i < darwin_board_count; i++) {
+			if (loader_named(darwin_boards[i].name)) {
+				found = &darwin_boards[i];
 				break;
 			}
 		}
@@ -60,32 +60,32 @@ hakios_board(void)
 }
 
 bool
-hakios_board_has(uint32_t feature)
+darwin_board_has(uint32_t feature)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 
 	return board != NULL && (board->features & feature) != 0;
 }
 
 unsigned
-hakios_board_cpu_groups(void)
+darwin_board_cpu_groups(void)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 	unsigned groups = 0;
 
-	while (board != NULL && groups < HAKIOS_CPU_GROUPS && board->cpufreq.domain_cores[groups] != 0) {
+	while (board != NULL && groups < DARWIN_CPU_GROUPS && board->cpufreq.domain_cores[groups] != 0) {
 		groups++;
 	}
 	return groups;
 }
 
 int
-hakios_board_cpu_group_of(unsigned core)
+darwin_board_cpu_group_of(unsigned core)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 	unsigned first = 0;
 
-	for (unsigned group = 0; board != NULL && group < HAKIOS_CPU_GROUPS && board->cpufreq.domain_cores[group] != 0; group++) {
+	for (unsigned group = 0; board != NULL && group < DARWIN_CPU_GROUPS && board->cpufreq.domain_cores[group] != 0; group++) {
 		if (core < first + board->cpufreq.domain_cores[group]) {
 			return (int)group;
 		}
@@ -96,14 +96,14 @@ hakios_board_cpu_group_of(unsigned core)
 
 /* "cpufreq-epss ddr-rpmh", or "" */
 static void
-features_text(const struct hakios_board *board, char *text, size_t size)
+features_text(const struct darwin_board *board, char *text, size_t size)
 {
 	size_t at = 0;
 
 	text[0] = 0;
-	for (unsigned bit = 0; board != NULL && bit < hakios_feature_count; bit++) {
+	for (unsigned bit = 0; board != NULL && bit < darwin_feature_count; bit++) {
 		if (board->features & (1u << bit)) {
-			at += (size_t)snprintf(text + at, size - at, "%s%s", at ? " " : "", hakios_feature_names[bit]);
+			at += (size_t)snprintf(text + at, size - at, "%s%s", at ? " " : "", darwin_feature_names[bit]);
 			if (at >= size) {
 				break;
 			}
@@ -112,10 +112,10 @@ features_text(const struct hakios_board *board, char *text, size_t size)
 }
 
 void
-hakios_board_init(void)
+darwin_board_init(void)
 {
-	const struct hakios_board *board = hakios_board();
-	char features[HAKIOS_FEATURES_TEXT], line[160 + HAKIOS_FEATURES_TEXT];   /* (a board with every feature fits) */
+	const struct darwin_board *board = darwin_board();
+	char features[DARWIN_FEATURES_TEXT], line[160 + DARWIN_FEATURES_TEXT];   /* (a board with every feature fits) */
 
 	features_text(board, features, sizeof(features));
 	if (board != NULL) {
@@ -126,7 +126,7 @@ hakios_board_init(void)
 		    soc_of_its_own ? ", " : "", soc_of_its_own ? board->soc : "", features[0] ? features : "no features listed");
 	} else {
 		snprintf(line, sizeof(line), "board: not one of the %u this kernel knows (/chosen/darwin-board): no device "
-		    "of a phone is touched\n", hakios_board_count);
+		    "of a phone is touched\n", darwin_board_count);
 	}
 	for (const char *c = line; *c != 0; c++) {
 		loader_log_putc(*c);
@@ -142,8 +142,8 @@ static int
 sysctl_board SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1)
-	const struct hakios_board *board = hakios_board();
-	char features[HAKIOS_FEATURES_TEXT];
+	const struct darwin_board *board = darwin_board();
+	char features[DARWIN_FEATURES_TEXT];
 	const char *text;
 
 	switch (arg2) {

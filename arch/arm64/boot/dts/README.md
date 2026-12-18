@@ -71,17 +71,17 @@ tools/device.py add renoir              # bring one into this checkout: arch/arm
 tools/device.py list                    # what is here, and where each is from
 tools/device.py remove renoir           # take it out again
 tools/device.py add mido --from ../my-packages      # from a directory, or another branch or commit
-tools/device.py export mido ../hakios-devices       # a package made here, to a checkout of the devices branch
+tools/device.py export mido ../darwin-devices       # a package made here, to a checkout of the devices branch
 ```
 
 A package that was brought in lies in `arch/arm64/boot/dts/NAME/`, which git ignores here: it is changed where it
 is kept, not in a checkout of the code. Packages are also found in any directory named by
-`tools/boards.py --devices DIR` or the environment variable `HAKIOS_DEVICES` (written as `PATH` is),
+`tools/boards.py --devices DIR` or the environment variable `DARWIN_DEVICES` (written as `PATH` is),
 so a checkout of the `devices` branch beside this one works without copying anything:
 
 ```sh
-git worktree add ../hakios-devices devices
-export HAKIOS_DEVICES=$PWD/../hakios-devices
+git worktree add ../darwin-devices devices
+export DARWIN_DEVICES=$PWD/../darwin-devices
 ```
 
 ## What is made of them
@@ -101,8 +101,8 @@ tools/boards.py compare renoir --dts device-tree.dts        # a board and its So
 `tools/boards.py gen` writes three tables into `build/boards/`, for the boards that are there:
 
 - `board_table.h`, the kernel's. At boot the kernel looks up the name the loader passed in
-  `/chosen/darwin-board`. Drivers ask `hakios_board()` for addresses and
-  `hakios_board_has(HAKIOS_HAS_...)` before they start (`board/board.h` lists the features). A board
+  `/chosen/darwin-board`. Drivers ask `darwin_board()` for addresses and
+  `darwin_board_has(DARWIN_HAS_...)` before they start (`board/board.h` lists the features). A board
   that is not in the table gets no feature: nothing of a phone is touched on a machine nobody described.
 - `platforms.h`, the loader's, for the boards with a `loader { }` section. The loader tells them apart by
   the framebuffer address their UEFI reports.
@@ -152,7 +152,7 @@ The whole procedure, with what to take from the device tree and in which order t
 3. Make the loader pass `darwin-board = "NAME"`.
 4. Boot with features off, then enable them one at a time.
 5. Send the package (`arch/arm64/boot/dts/NAME/`, with a README that says what works) to the `devices` branch:
-   `git worktree add ../hakios-devices devices`, then `tools/device.py export NAME ../hakios-devices`
+   `git worktree add ../darwin-devices devices`, then `tools/device.py export NAME ../darwin-devices`
    and commit it there, its `soc.dtsi` with it.
 
 Drivers that are specific to one device's parts (a touch controller, a speaker amplifier) are code,
@@ -164,7 +164,7 @@ When a driver needs something of a device that no section has yet (an address, a
 directory), it becomes a key, not a constant in the driver. The `spmi { }` and `buttons { }` sections are a
 small example to copy; each step is one place:
 
-1. **The kernel's struct.** A field in `struct hakios_board` (`drivers/board/board.h`),
+1. **The kernel's struct.** A field in `struct darwin_board` (`drivers/board/board.h`),
    with a comment that says which file and section it comes from.
 2. **The schema.** The key and its type in `SOC_SCHEMA` or `BOARD_SCHEMA` of `tools/boards.py`: what
    the chip has goes in the SoC file, what one phone has goes in the board file.
@@ -176,7 +176,7 @@ small example to copy; each step is one place:
    branch, each with a comment naming where in the device tree or in Linux it is from.
 5. **The device tree**, if the value is in one: `from_dts()` in `tools/devicetree.py`, so that
    `tools/boards.py new --dts` fills it in for the next phone.
-6. **The driver** reads `hakios_board()->…` and says so in its log when the data is missing, rather
+6. **The driver** reads `darwin_board()->…` and says so in its log when the data is missing, rather
    than falling back to one phone's value.
 7. **Tests.** `workbench/boards_test.py` for what the tool takes and refuses, `workbench/board_test.c` for what
    the kernel sees. `make check` also fails while the template does not explain a key the schema has.

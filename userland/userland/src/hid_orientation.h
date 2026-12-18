@@ -40,8 +40,8 @@
  * declarations it uses, and is compiled with that part by workbench/backboard_input_test.c and
  * backboard_input16_test.c; its first half -- what is sent when -- is plain arithmetic.
  */
-#ifndef HAKIOS_HID_ORIENTATION_H
-#define HAKIOS_HID_ORIENTATION_H
+#ifndef DARWIN_HID_ORIENTATION_H
+#define DARWIN_HID_ORIENTATION_H
 
 /* ---- what is sent when ------------------------------------------------------------------------------ */
 
@@ -173,9 +173,9 @@ orientation_look(IOHIDServiceClientRef service, struct orientation_feed *f, uint
 		return;
 	}
 	if (!orientation_send(service, now, orientation_feed_stamp(f, mach_absolute_time()))) {
-		say("hakios: orientation: no event could be made for %s\n", names[now]);
+		say("darwin: orientation: no event could be made for %s\n", names[now]);
 	} else if (now != before) {
-		say("hakios: orientation: %s (usage %#x)\n", names[now], orientation_usage(now));
+		say("darwin: orientation: %s (usage %#x)\n", names[now], orientation_usage(now));
 	}
 }
 
@@ -191,12 +191,12 @@ orientation_service_make(IOHIDEventSystemClientRef client)
 	orientation_event_create = (orientation_event_fn)dlsym(RTLD_DEFAULT, "IOHIDEventCreate");
 	orientation_vendor_create = (orientation_vendor_fn)dlsym(RTLD_DEFAULT, "IOHIDEventCreateVendorDefinedEvent");
 	if (orientation_event_create == NULL || orientation_vendor_create == NULL) {
-		say("hakios: orientation: this Darwin's IOKit has no %s: no orientation service\n",
+		say("darwin: orientation: this Darwin's IOKit has no %s: no orientation service\n",
 		    orientation_event_create == NULL ? "IOHIDEventCreate" : "IOHIDEventCreateVendorDefinedEvent");
 		return NULL;
 	}
-	service = make_service(client, "HakiOS orientation", HID_PAGE_SENSOR, HID_USAGE_DEVICE_ORIENTATION, false);
-	say("hakios: orientation: service %p (page %#x, usage %#x)\n", (void *)service, HID_PAGE_SENSOR, HID_USAGE_DEVICE_ORIENTATION);
+	service = make_service(client, "Darwin orientation", HID_PAGE_SENSOR, HID_USAGE_DEVICE_ORIENTATION, false);
+	say("darwin: orientation: service %p (page %#x, usage %#x)\n", (void *)service, HID_PAGE_SENSOR, HID_USAGE_DEVICE_ORIENTATION);
 	return service;
 }
 
@@ -211,10 +211,10 @@ orientation_thread(void *client)
 	IOHIDServiceClientRef service;
 	int waited = 0;
 
-	pthread_setname_np("hakios orientation");
+	pthread_setname_np("darwin orientation");
 	while (orientation_kernel_number("hw.sensors.hid") != 1) {
 		if (++waited > ORIENTATION_WAIT_S) {
-			say("hakios: orientation: the kernel does not follow the orientation for Darwin (hw.sensors.hid; sensors=2): "
+			say("darwin: orientation: the kernel does not follow the orientation for Darwin (hw.sensors.hid; sensors=2): "
 			    "no orientation service\n");
 			return NULL;
 		}
@@ -227,7 +227,7 @@ orientation_thread(void *client)
 		orientation_look(service, &feed, orientation_now_ms());
 		usleep(ORIENTATION_LOOK_MS * 1000);
 	}
-	say("hakios: orientation: the kernel no longer follows the orientation: what was said last stands\n");
+	say("darwin: orientation: the kernel no longer follows the orientation: what was said last stands\n");
 	return NULL;
 }
 
@@ -245,4 +245,4 @@ orientation_start(IOHIDEventSystemClientRef client)
 	}
 }
 
-#endif /* HAKIOS_HID_ORIENTATION_H */
+#endif /* DARWIN_HID_ORIENTATION_H */

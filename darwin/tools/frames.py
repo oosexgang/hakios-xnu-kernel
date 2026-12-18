@@ -14,7 +14,7 @@ home screen's pages, Settings' list). For each phase, over the AFTER_S seconds a
   app                with LAYERS=NAME in the image (tl: o, inject_sb.c): that application's main-loop turns of 4 ms or
                      more over the phase, those over 16 ms (a frame at 60 Hz) and the longest -- a gap with no GPU work
                      in it and a long turn here is the application's own main thread
-  SpringBoard        with libhakios-sb (tl: a): SpringBoard's main-loop turns over 16 ms in the phase and the longest --
+  SpringBoard        with libdarwin-sb (tl: a): SpringBoard's main-loop turns over 16 ms in the phase and the longest --
                      an application opened or closed is SpringBoard's turn first, the window server's frames after it
   battery            with battery=1 (tl: b): the charge shown, the current into the battery, whether on a charger
   heat               with the kernel's thermal lines (tl: h, thermal=1, the default): the hottest sensor, and the

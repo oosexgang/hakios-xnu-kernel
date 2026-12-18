@@ -29,7 +29,7 @@ def fnv(data, h=0xcbf29ce484222325):
 def main():
     out = sys.argv[1]
     blocks = int(sys.argv[2]) if len(sys.argv) > 2 else 2097147
-    mkapfs = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser('~/hakios/apfsprogs/mkapfs/mkapfs')
+    mkapfs = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser('~/darwin/apfsprogs/mkapfs/mkapfs')
     with tempfile.TemporaryDirectory() as tmp:
         img = os.path.join(tmp, 'data.img')
         with open(img, 'wb') as f:

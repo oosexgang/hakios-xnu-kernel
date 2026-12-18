@@ -305,18 +305,18 @@ stubFactory(__unused id self, SEL _cmd)
  *
  *   buffers     -newBufferWithLength:options:, ...WithBytes:..., ...WithBytesNoCopy:...: memory a program writes and reads back
  *               through -contents. The Adreno shares the system's memory, so a buffer in shared storage is the same bytes
- *               for the CPU and, later, the GPU; until the GPU is used (hakios.gpu.cpp's buffers, mapped into its address
+ *               for the CPU and, later, the GPU; until the GPU is used (darwin.gpu.cpp's buffers, mapped into its address
  *               space) it is ordinary memory of this process, zeroed, and -gpuAddress is 0.
  *   libraries   -newLibraryWithData:error:, -newLibraryWithURL:error:, -newLibraryWithFile:error:, -newDefaultLibrary...:
- *               the .metallib read (hakios_metallib.c, every offset checked), its functions listed by name and type, and
+ *               the .metallib read (darwin_metallib.c, every offset checked), its functions listed by name and type, and
  *               -newFunctionWithName: giving a function that knows its name, its type and its module (the AIR bitcode the
  *               shader compiler of components/metal/docs/air.md takes). Nothing is compiled yet: a pipeline made of such a function is still
  *               the empty stub above, and the log says so.
  *
  * Each is a class of ours made at load time, as the others are (a subclass of Metal's private _MTLResource, _MTLLibrary and
- * _MTLFunction where this system has them), with one instance variable, _hakios, pointing at its state in C.
+ * _MTLFunction where this system has them), with one instance variable, _darwin, pointing at its state in C.
  */
-#include "hakios_metallib.h"
+#include "darwin_metallib.h"
 #include <dispatch/dispatch.h>
 #include <sys/mman.h>
 
@@ -334,15 +334,15 @@ struct buffer {
 
 struct library {
 	NSData *data;                           /* the file's bytes, kept for as long as a function of it may want its module */
-	struct hakios_metallib info;
-	struct hakios_metallib_function *functions;
+	struct darwin_metallib info;
+	struct darwin_metallib_function *functions;
 	id label;
 	id names;                               /* NSArray of the functions' names, made once */
 };
 
 struct function {
 	id library;                             /* retained: the module is in its bytes */
-	struct hakios_metallib_function f;
+	struct darwin_metallib_function f;
 	id name;
 	id label;
 };
@@ -353,7 +353,7 @@ static struct library *libraryOf(id self);
 static void **
 stateOf(id self)
 {
-	Ivar ivar = class_getInstanceVariable(object_getClass(self), "_hakios");
+	Ivar ivar = class_getInstanceVariable(object_getClass(self), "_darwin");
 
 	return ivar != NULL ? (void **)((char *)(__bridge void *)self + ivar_getOffset(ivar)) : NULL;
 }
@@ -551,7 +551,7 @@ bufferDidModify(__unused id self, __unused SEL _cmd, __unused NSRange range)
 {
 }
 
-/* no GPU address until the GPU's own buffers are used (hakios.gpu.cpp) */
+/* no GPU address until the GPU's own buffers are used (darwin.gpu.cpp) */
 static uint64_t
 bufferGPUAddress(__unused id self, __unused SEL _cmd)
 {
@@ -703,14 +703,14 @@ functionType(id self, __unused SEL _cmd)
 {
 	struct function *f = functionOf(self);
 
-	switch (f != NULL ? f->f.type : HAKIOS_METALLIB_NO_TYPE) {
-	case HAKIOS_METALLIB_VERTEX:
+	switch (f != NULL ? f->f.type : DARWIN_METALLIB_NO_TYPE) {
+	case DARWIN_METALLIB_VERTEX:
 		return MTLFunctionTypeVertex;
-	case HAKIOS_METALLIB_FRAGMENT:
+	case DARWIN_METALLIB_FRAGMENT:
 		return MTLFunctionTypeFragment;
-	case HAKIOS_METALLIB_KERNEL:
+	case DARWIN_METALLIB_KERNEL:
 		return MTLFunctionTypeKernel;
-	case HAKIOS_METALLIB_INTERSECTION:
+	case DARWIN_METALLIB_INTERSECTION:
 		return MTLFunctionTypeIntersection;
 	default:
 		return MTLFunctionTypeVisible;
@@ -739,7 +739,7 @@ functionBitcode(id self, __unused SEL _cmd)
 	uint64_t length;
 
 	if (f == NULL || (l = libraryOf(f->library)) == NULL ||
-	    hakios_metallib_bitcode([l->data bytes], [l->data length], &f->f, &bitcode, &length) != 0) {
+	    darwin_metallib_bitcode([l->data bytes], [l->data length], &f->f, &bitcode, &length) != 0) {
 		return nil;
 	}
 	return [NSData dataWithBytesNoCopy:(void *)bitcode length:(NSUInteger)length freeWhenDone:NO];
@@ -793,7 +793,7 @@ libraryNewFunction(id self, __unused SEL _cmd, id name)
 		return nil;
 	}
 	for (uint32_t i = 0; i < l->info.count; i++) {
-		struct hakios_metallib_function *f = &l->functions[i];
+		struct darwin_metallib_function *f = &l->functions[i];
 
 		if (f->name_length == length && memcmp(f->name, wanted, length) == 0) {
 			struct function *state = calloc(1, sizeof(*state));
@@ -864,7 +864,7 @@ libraryMake(NSData *data, NSString *where, NSError **error)
 	/* a universal file (AIR64 beside code for Apple's GPUs): its AIR64 slice is the library, as Metal itself takes it */
 	const uint8_t *thin;
 	size_t thin_size;
-	if (hakios_metallib_thin([data bytes], [data length], &thin, &thin_size, &why) != 0) {
+	if (darwin_metallib_thin([data bytes], [data length], &thin, &thin_size, &why) != 0) {
 		return libraryError(MTLLibraryErrorInternal, [NSString stringWithFormat:@"a library from %@: %s", where, why], error);
 	}
 	if (thin != [data bytes]) {
@@ -875,9 +875,9 @@ libraryMake(NSData *data, NSString *where, NSError **error)
 	if (l == NULL) {
 		return libraryError(MTLLibraryErrorInternal, @"a library: no memory", error);
 	}
-	if (hakios_metallib_parse([data bytes], [data length], &l->info, NULL, 0, &why) != 0 ||
+	if (darwin_metallib_parse([data bytes], [data length], &l->info, NULL, 0, &why) != 0 ||
 	    (l->functions = calloc(l->info.count ? l->info.count : 1, sizeof(*l->functions))) == NULL ||
-	    hakios_metallib_parse([data bytes], [data length], &l->info, l->functions, l->info.count, &why) != 0) {
+	    darwin_metallib_parse([data bytes], [data length], &l->info, l->functions, l->info.count, &why) != 0) {
 		free(l->functions);
 		free(l);
 		return libraryError(MTLLibraryErrorInternal, [NSString stringWithFormat:@"a library from %@: %s", where,
@@ -1025,7 +1025,7 @@ declareProtocols(Class cls, const char *const *names)
 	}
 }
 
-/* a class of ours with the _hakios slot, on Metal's private BASE where there is one */
+/* a class of ours with the _darwin slot, on Metal's private BASE where there is one */
 static Class
 objectClass(const char *name, const char *base, const char *const *protocols, IMP dealloc)
 {
@@ -1036,7 +1036,7 @@ objectClass(const char *name, const char *base, const char *const *protocols, IM
 		say([NSString stringWithFormat:@"could not make the class %s", name]);
 		return Nil;
 	}
-	class_addIvar(cls, "_hakios", sizeof(void *), sizeof(void *) == 8 ? 3 : 2, "^v");
+	class_addIvar(cls, "_darwin", sizeof(void *), sizeof(void *) == 8 ? 3 : 2, "^v");
 	declareProtocols(cls, protocols);
 	class_addMethod(cls, sel_registerName("dealloc"), dealloc, "v@:");
 	class_addMethod(cls, sel_registerName("device"), (IMP)objectDevice, "@@:");
@@ -1077,7 +1077,7 @@ registerObjectClasses(Class device)
 		class_addMethod(gFunctionClass, sel_registerName("vertexAttributes"), (IMP)functionNoAttributes, "@@:");
 		class_addMethod(gFunctionClass, sel_registerName("stageInputAttributes"), (IMP)functionNoAttributes, "@@:");
 		class_addMethod(gFunctionClass, sel_registerName("functionConstantsDictionary"), (IMP)functionNoConstants, "@@:");
-		class_addMethod(gFunctionClass, sel_registerName("hakiosBitcode"), (IMP)functionBitcode, "@@:");
+		class_addMethod(gFunctionClass, sel_registerName("darwinBitcode"), (IMP)functionBitcode, "@@:");
 		objc_registerClassPair(gFunctionClass);
 	}
 	if ((gLibraryClass = objectClass("ArcturusLibrary", "_MTLLibrary", library, (IMP)libraryDealloc)) != Nil) {
@@ -1506,7 +1506,7 @@ registerQueueClass(void)
 	class_addMethod(gQueueClass, sel_registerName("forwardInvocation:"), (IMP)deviceForward, "v@:@");
 	class_addMethod(gQueueClass, sel_registerName("dealloc"), (IMP)queueDealloc, "v@:");
 #ifdef ARCTURUS_ENGINE_GPU
-	class_addIvar(gQueueClass, "_hakios", sizeof(void *), sizeof(void *) == 8 ? 3 : 2, "^v");
+	class_addIvar(gQueueClass, "_darwin", sizeof(void *), sizeof(void *) == 8 ? 3 : 2, "^v");
 	class_addMethod(gQueueClass, sel_registerName("commandBuffer"), (IMP)queueCommandBuffer, "@@:");
 	class_addMethod(gQueueClass, sel_registerName("commandBufferWithUnretainedReferences"), (IMP)queueCommandBuffer, "@@:");
 #endif

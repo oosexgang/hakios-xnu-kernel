@@ -21,7 +21,7 @@ SRC=$B/mesa-$VERSION
 mkdir -p "$B"
 cd "$B"
 PATCHES=$(cd "$HERE/mesa" && cat air-*.patch ir3-round-default.patch ir3-shift-split.patch ir3-ssbo-subdword.patch | sha256sum | cut -d' ' -f1)
-if [ ! -d "$SRC" ] || [ "$(cat "$SRC/.hakios-patches" 2>/dev/null)" != "$PATCHES" ]; then
+if [ ! -d "$SRC" ] || [ "$(cat "$SRC/.darwin-patches" 2>/dev/null)" != "$PATCHES" ]; then
 	if [ ! -f mesa-$VERSION.tar.xz ]; then
 		# (the cross build may have it already)
 		if [ -f "$XNUDEPS/build/mesa/mesa-$VERSION.tar.xz" ]; then
@@ -64,7 +64,7 @@ if [ ! -d "$SRC" ] || [ "$(cat "$SRC/.hakios-patches" 2>/dev/null)" != "$PATCHES
 	PY
 	rm -rf "$SRC/src/compiler/air"
 	ln -s "$HERE/mesa/air" "$SRC/src/compiler/air"
-	echo "$PATCHES" > "$SRC/.hakios-patches"
+	echo "$PATCHES" > "$SRC/.darwin-patches"
 fi
 if [ ! -x venv/bin/python3 ]; then
 	python3 -m venv venv

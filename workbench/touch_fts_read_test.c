@@ -23,7 +23,7 @@ static uint32_t se_clock_offset;        /* (the board's se_clock, for the comman
 static uint32_t vote_offset = ~0u;      /* (the board's vote register) */
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	if (address >= GCC_BASE && address < GCC_BASE + 4 * GCC_WORDS) {
 		return gcc_reg[(address - GCC_BASE) / 4];
@@ -32,7 +32,7 @@ hakios_test_rd(vm_offset_t address)
 }
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	if (address >= GCC_BASE && address < GCC_BASE + 4 * GCC_WORDS) {
 		uint32_t offset = (uint32_t)(address - GCC_BASE);
@@ -48,14 +48,14 @@ hakios_test_wr(vm_offset_t address, uint32_t value)
 }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { return phys; }
-void hakios_touch_post(uint32_t type __unused, uint32_t finger __unused, uint32_t x __unused, uint32_t y __unused) { }
-void hakios_tl(const char *format __unused, ...) { }
-void hakios_rpmh_lock(void) { }
-void hakios_rpmh_unlock(void) { }
+void darwin_touch_post(uint32_t type __unused, uint32_t finger __unused, uint32_t x __unused, uint32_t y __unused) { }
+void darwin_tl(const char *format __unused, ...) { }
+void darwin_rpmh_lock(void) { }
+void darwin_rpmh_unlock(void) { }
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/fts.c"
 #undef printf
@@ -208,8 +208,8 @@ clock_controller(bool presets)
 {
 	board = "phone-cmd";
 	gcc = GCC_BASE;
-	se_clock_offset = hakios_board()->touch.se_clock;
-	vote_offset = hakios_board()->touch.vote_register;
+	se_clock_offset = darwin_board()->touch.se_clock;
+	vote_offset = darwin_board()->touch.vote_register;
 	gcc_reg[(se_clock_offset + 0x18) / 4] = presets;
 	/* 100, 19.2, 50, 7.68, 300 (the 300 MHz source undivided), 19.2 again, 0 (a source the engine has not), and
 	 * 12.8 MHz last */
@@ -290,7 +290,7 @@ static void
 votes_refused(void)
 {
 	clock_controller(true);
-	refused_votes = 1u << hakios_board()->touch.vote[4];
+	refused_votes = 1u << darwin_board()->touch.vote[4];
 	CHECK(!clocks_on(12000000), "the engine's own vote not taken: refused");
 }
 
@@ -298,7 +298,7 @@ static void
 clocks_stay_off(void)
 {
 	clock_controller(true);
-	gcc_reg[hakios_board()->touch.se_clock / 4] = CLOCK_OFF;
+	gcc_reg[darwin_board()->touch.se_clock / 4] = CLOCK_OFF;
 	CHECK(!clocks_on(12000000), "the engine's clock off: refused");
 }
 

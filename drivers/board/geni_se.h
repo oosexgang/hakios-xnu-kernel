@@ -6,16 +6,16 @@
  * bytes are packed into FIFO words (geni_se_config_packing()); the clock divider for a rate; a command
  * cancelled, or aborted when it does not take the cancel.
  *
- * What it writes in setting the engine up is read first and kept (hakios_geni_se_save()), and
- * hakios_geni_se_restore() puts it back: a driver leaves the engine as it found it.
+ * What it writes in setting the engine up is read first and kept (darwin_geni_se_save()), and
+ * darwin_geni_se_restore() puts it back: a driver leaves the engine as it found it.
  *
  * Where the engine is comes from the board; its clock (the GCC's branch and RCG, board/qcom_cc.h) is the
  * driver's to switch on before any of this: a read of an engine without its clock can hang the bus. The
  * file that includes this one has rd() and wr() (board/mmio.h). Register layout: Linux
  * include/linux/soc/qcom/geni-se.h.
  */
-#ifndef HAKIOS_GENI_SE_H
-#define HAKIOS_GENI_SE_H
+#ifndef DARWIN_GENI_SE_H
+#define DARWIN_GENI_SE_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -96,57 +96,57 @@
 #define GENI_SE_SAYS_NOT_MAPPED "the serial engine is not mapped"
 
 /* the registers setting an engine up writes, kept to be put back */
-static const uint16_t hakios_geni_se_kept[] = {
+static const uint16_t darwin_geni_se_kept[] = {
 	GENI_SE_FORCE_DEFAULT, GENI_SE_OUTPUT_CTRL, GENI_SE_CGC_CTRL, GENI_SE_M_CLK_CFG, GENI_SE_S_CLK_CFG, GENI_SE_CLK_SEL,
 	GENI_SE_BYTE_GRAN, GENI_SE_DMA_MODE_EN, GENI_SE_TX_PACKING_CFG0, GENI_SE_TX_PACKING_CFG1, GENI_SE_RX_PACKING_CFG0,
 	GENI_SE_RX_PACKING_CFG1, GENI_SE_M_IRQ_EN, GENI_SE_S_IRQ_EN, GENI_SE_TX_WATERMARK, GENI_SE_RX_WATERMARK,
 	GENI_SE_RX_RFR_WATERMARK, GENI_SE_GSI_EVENT_EN, GENI_SE_IRQ_EN, GENI_SE_DMA_GENERAL_CFG,
 };
-#define GENI_SE_KEPT            (sizeof(hakios_geni_se_kept) / sizeof(hakios_geni_se_kept[0]))
+#define GENI_SE_KEPT            (sizeof(darwin_geni_se_kept) / sizeof(darwin_geni_se_kept[0]))
 
 /* one engine, as a driver keeps it */
-struct hakios_geni_se {
+struct darwin_geni_se {
 	const char *    name;           /* in what is said: "se7", "touch's engine" */
 	vm_offset_t     base;           /* mapped (GENI_SE_SIZE); 0: nothing is touched */
 	uint32_t        qup_version;    /* the wrapper's QUP_HW_VER (major [31:28], minor [27:16]); 0: not known, taken as older than 3.10 */
-	uint32_t        tx_depth, rx_depth, tx_width;   /* (hakios_geni_se_check() reads them) */
+	uint32_t        tx_depth, rx_depth, tx_width;   /* (darwin_geni_se_check() reads them) */
 	bool            saved;
 	uint32_t        kept[GENI_SE_KEPT];
 };
 
 static inline uint32_t
-hakios_geni_se_rd(const struct hakios_geni_se *se, uint32_t reg)
+darwin_geni_se_rd(const struct darwin_geni_se *se, uint32_t reg)
 {
 	return rd(se->base + reg);
 }
 
 static inline void
-hakios_geni_se_wr(const struct hakios_geni_se *se, uint32_t reg, uint32_t value)
+darwin_geni_se_wr(const struct darwin_geni_se *se, uint32_t reg, uint32_t value)
 {
 	wr(se->base + reg, value);
 }
 
 /* the protocol the engine's firmware speaks (geni_se_read_proto()) */
 static inline uint32_t __attribute__((unused))
-hakios_geni_se_protocol(const struct hakios_geni_se *se)
+darwin_geni_se_protocol(const struct darwin_geni_se *se)
 {
-	return hakios_geni_se_rd(se, GENI_SE_FW_REVISION_RO) >> 8 & 0xff;
+	return darwin_geni_se_rd(se, GENI_SE_FW_REVISION_RO) >> 8 & 0xff;
 }
 
 /* a FIFO's depth in words, from HW_PARAM_0 (TX) or _1 (RX): [21:16], or [23:16] from QUP 3.10 on */
 static inline uint32_t
-hakios_geni_se_fifo_depth(const struct hakios_geni_se *se, bool rx)
+darwin_geni_se_fifo_depth(const struct darwin_geni_se *se, bool rx)
 {
 	uint32_t mask = se->qup_version >> 28 > 3 || (se->qup_version >> 28 == 3 && (se->qup_version >> 16 & 0xfff) >= 10) ? 0xff : 0x3f;
 
-	return hakios_geni_se_rd(se, rx ? GENI_SE_HW_PARAM_1 : GENI_SE_HW_PARAM_0) >> 16 & mask;
+	return darwin_geni_se_rd(se, rx ? GENI_SE_HW_PARAM_1 : GENI_SE_HW_PARAM_0) >> 16 & mask;
 }
 
 /* the TX FIFO's width in bits ([29:24]) */
 static inline uint32_t
-hakios_geni_se_fifo_width(const struct hakios_geni_se *se)
+darwin_geni_se_fifo_width(const struct darwin_geni_se *se)
 {
-	return hakios_geni_se_rd(se, GENI_SE_HW_PARAM_0) >> 24 & 0x3f;
+	return darwin_geni_se_rd(se, GENI_SE_HW_PARAM_0) >> 24 & 0x3f;
 }
 
 /*
@@ -155,28 +155,28 @@ hakios_geni_se_fifo_width(const struct hakios_geni_se *se)
  * nothing is written either way.
  */
 static inline const char * __attribute__((unused))
-hakios_geni_se_check(struct hakios_geni_se *se, uint32_t protocol)
+darwin_geni_se_check(struct darwin_geni_se *se, uint32_t protocol)
 {
 	uint32_t revision;
 
 	if (se->base == 0) {
 		return GENI_SE_SAYS_NOT_MAPPED;
 	}
-	revision = hakios_geni_se_rd(se, GENI_SE_FW_REVISION_RO);
+	revision = darwin_geni_se_rd(se, GENI_SE_FW_REVISION_RO);
 	if ((revision >> 8 & 0xff) != protocol) {
-		hakios_say("geni: %s: its firmware (revision %#x) speaks protocol %u, not %u\n", se->name, revision, revision >> 8 & 0xff,
+		darwin_say("geni: %s: its firmware (revision %#x) speaks protocol %u, not %u\n", se->name, revision, revision >> 8 & 0xff,
 		    protocol);
 		return GENI_SE_SAYS_PROTOCOL;
 	}
-	if (hakios_geni_se_rd(se, GENI_SE_IF_DISABLE_RO) & 1) {
-		hakios_say("geni: %s: no FIFO interface\n", se->name);
+	if (darwin_geni_se_rd(se, GENI_SE_IF_DISABLE_RO) & 1) {
+		darwin_say("geni: %s: no FIFO interface\n", se->name);
 		return GENI_SE_SAYS_NO_FIFO;
 	}
-	se->tx_depth = hakios_geni_se_fifo_depth(se, false);
-	se->rx_depth = hakios_geni_se_fifo_depth(se, true);
-	se->tx_width = hakios_geni_se_fifo_width(se);
+	se->tx_depth = darwin_geni_se_fifo_depth(se, false);
+	se->rx_depth = darwin_geni_se_fifo_depth(se, true);
+	se->tx_width = darwin_geni_se_fifo_width(se);
 	if (se->tx_depth < 4 || se->rx_depth < 4 || se->tx_width != 32) {
-		hakios_say("geni: %s: FIFOs of %u and %u words of %u bits\n", se->name, se->tx_depth, se->rx_depth, se->tx_width);
+		darwin_say("geni: %s: FIFOs of %u and %u words of %u bits\n", se->name, se->tx_depth, se->rx_depth, se->tx_width);
 		return GENI_SE_SAYS_FIFO;
 	}
 	return NULL;
@@ -184,29 +184,29 @@ hakios_geni_se_check(struct hakios_geni_se *se, uint32_t protocol)
 
 /* What setting the engine up writes, read and kept (once: a second call keeps what was kept) */
 static inline void __attribute__((unused))
-hakios_geni_se_save(struct hakios_geni_se *se)
+darwin_geni_se_save(struct darwin_geni_se *se)
 {
 	if (se->base == 0 || se->saved) {
 		return;
 	}
 	for (unsigned i = 0; i < GENI_SE_KEPT; i++) {
-		se->kept[i] = hakios_geni_se_rd(se, hakios_geni_se_kept[i]);
+		se->kept[i] = darwin_geni_se_rd(se, darwin_geni_se_kept[i]);
 	}
 	se->saved = true;
 }
 
 /* ... and put back, the clock's last; its status cleared. Nothing sleeps or says anything here. */
 static inline void __attribute__((unused))
-hakios_geni_se_restore(struct hakios_geni_se *se)
+darwin_geni_se_restore(struct darwin_geni_se *se)
 {
 	if (se->base == 0 || !se->saved) {
 		return;
 	}
 	for (unsigned i = 0; i < GENI_SE_KEPT; i++) {
-		hakios_geni_se_wr(se, hakios_geni_se_kept[i], se->kept[i]);
+		darwin_geni_se_wr(se, darwin_geni_se_kept[i], se->kept[i]);
 	}
-	hakios_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, 0xffffffff);
-	hakios_geni_se_wr(se, GENI_SE_S_IRQ_CLEAR, 0xffffffff);
+	darwin_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, 0xffffffff);
+	darwin_geni_se_wr(se, GENI_SE_S_IRQ_CLEAR, 0xffffffff);
 	se->saved = false;
 }
 
@@ -215,34 +215,34 @@ hakios_geni_se_restore(struct hakios_geni_se *se)
  * interrupt cleared, its clocks' gating and its outputs at their defaults, DMA off, the RX watermarks,
  * and the main and secondary sequencers' status bits enabled as `m_irq', `s_irq' say (the status a
  * polled driver reads follows these enables; the interrupt itself stays masked at the GIC). What it
- * writes is kept first (hakios_geni_se_save()).
+ * writes is kept first (darwin_geni_se_save()).
  */
 static inline void __attribute__((unused))
-hakios_geni_se_init(struct hakios_geni_se *se, uint32_t rx_wm, uint32_t rx_rfr, uint32_t m_irq, uint32_t s_irq)
+darwin_geni_se_init(struct darwin_geni_se *se, uint32_t rx_wm, uint32_t rx_rfr, uint32_t m_irq, uint32_t s_irq)
 {
 	if (se->base == 0) {
 		return;
 	}
-	hakios_geni_se_save(se);
+	darwin_geni_se_save(se);
 	/* geni_se_irq_clear() */
-	hakios_geni_se_wr(se, GENI_SE_GSI_EVENT_EN, 0);
-	hakios_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, 0xffffffff);
-	hakios_geni_se_wr(se, GENI_SE_S_IRQ_CLEAR, 0xffffffff);
-	hakios_geni_se_wr(se, GENI_SE_DMA_TX_IRQ_CLR, 0xffffffff);
-	hakios_geni_se_wr(se, GENI_SE_DMA_RX_IRQ_CLR, 0xffffffff);
+	darwin_geni_se_wr(se, GENI_SE_GSI_EVENT_EN, 0);
+	darwin_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, 0xffffffff);
+	darwin_geni_se_wr(se, GENI_SE_S_IRQ_CLEAR, 0xffffffff);
+	darwin_geni_se_wr(se, GENI_SE_DMA_TX_IRQ_CLR, 0xffffffff);
+	darwin_geni_se_wr(se, GENI_SE_DMA_RX_IRQ_CLR, 0xffffffff);
 	/* geni_se_io_init() */
-	hakios_geni_se_wr(se, GENI_SE_CGC_CTRL, hakios_geni_se_rd(se, GENI_SE_CGC_CTRL) | 0x7f);
-	hakios_geni_se_wr(se, GENI_SE_DMA_GENERAL_CFG, hakios_geni_se_rd(se, GENI_SE_DMA_GENERAL_CFG) | 0xf);
-	hakios_geni_se_wr(se, GENI_SE_OUTPUT_CTRL, 0x7f);
-	hakios_geni_se_wr(se, GENI_SE_FORCE_DEFAULT, 1);
+	darwin_geni_se_wr(se, GENI_SE_CGC_CTRL, darwin_geni_se_rd(se, GENI_SE_CGC_CTRL) | 0x7f);
+	darwin_geni_se_wr(se, GENI_SE_DMA_GENERAL_CFG, darwin_geni_se_rd(se, GENI_SE_DMA_GENERAL_CFG) | 0xf);
+	darwin_geni_se_wr(se, GENI_SE_OUTPUT_CTRL, 0x7f);
+	darwin_geni_se_wr(se, GENI_SE_FORCE_DEFAULT, 1);
 	/* the FIFO mode: the sequencers' status on, DMA off */
-	hakios_geni_se_wr(se, GENI_SE_IRQ_EN, hakios_geni_se_rd(se, GENI_SE_IRQ_EN) | 0xc);
-	hakios_geni_se_wr(se, GENI_SE_DMA_MODE_EN, hakios_geni_se_rd(se, GENI_SE_DMA_MODE_EN) & ~1u);
-	hakios_geni_se_wr(se, GENI_SE_RX_WATERMARK, rx_wm);
-	hakios_geni_se_wr(se, GENI_SE_RX_RFR_WATERMARK, rx_rfr);
-	hakios_geni_se_wr(se, GENI_SE_TX_WATERMARK, 0);
-	hakios_geni_se_wr(se, GENI_SE_M_IRQ_EN, hakios_geni_se_rd(se, GENI_SE_M_IRQ_EN) | m_irq);
-	hakios_geni_se_wr(se, GENI_SE_S_IRQ_EN, hakios_geni_se_rd(se, GENI_SE_S_IRQ_EN) | s_irq);
+	darwin_geni_se_wr(se, GENI_SE_IRQ_EN, darwin_geni_se_rd(se, GENI_SE_IRQ_EN) | 0xc);
+	darwin_geni_se_wr(se, GENI_SE_DMA_MODE_EN, darwin_geni_se_rd(se, GENI_SE_DMA_MODE_EN) & ~1u);
+	darwin_geni_se_wr(se, GENI_SE_RX_WATERMARK, rx_wm);
+	darwin_geni_se_wr(se, GENI_SE_RX_RFR_WATERMARK, rx_rfr);
+	darwin_geni_se_wr(se, GENI_SE_TX_WATERMARK, 0);
+	darwin_geni_se_wr(se, GENI_SE_M_IRQ_EN, darwin_geni_se_rd(se, GENI_SE_M_IRQ_EN) | m_irq);
+	darwin_geni_se_wr(se, GENI_SE_S_IRQ_EN, darwin_geni_se_rd(se, GENI_SE_S_IRQ_EN) | s_irq);
 }
 
 /*
@@ -251,7 +251,7 @@ hakios_geni_se_init(struct hakios_geni_se *se, uint32_t rx_wm, uint32_t rx_rfr, 
  * cannot say.
  */
 static inline bool __attribute__((unused))
-hakios_geni_se_packing(struct hakios_geni_se *se, unsigned bpw, unsigned pack_words, bool msb_first, bool tx, bool rx)
+darwin_geni_se_packing(struct darwin_geni_se *se, unsigned bpw, unsigned pack_words, bool msb_first, bool tx, bool rx)
 {
 	uint32_t cfg[4] = { 0 }, cfg0, cfg1;
 	int idx_start = msb_first ? (int)bpw - 1 : 0, idx = idx_start, idx_delta = msb_first ? -8 : 8, temp_bpw = (int)bpw;
@@ -260,7 +260,7 @@ hakios_geni_se_packing(struct hakios_geni_se *se, unsigned bpw, unsigned pack_wo
 	if (se->base == 0 || bpw == 0 || bpw > 32 || iter == 0 || iter > 4) {
 		return false;
 	}
-	hakios_geni_se_save(se);
+	darwin_geni_se_save(se);
 	for (unsigned i = 0; i < iter; i++) {
 		uint32_t len = (uint32_t)(temp_bpw < 8 ? temp_bpw : 8) - 1;
 
@@ -277,15 +277,15 @@ hakios_geni_se_packing(struct hakios_geni_se *se, unsigned bpw, unsigned pack_wo
 	cfg0 = cfg[0] | cfg[1] << 10;
 	cfg1 = cfg[2] | cfg[3] << 10;
 	if (tx) {
-		hakios_geni_se_wr(se, GENI_SE_TX_PACKING_CFG0, cfg0);
-		hakios_geni_se_wr(se, GENI_SE_TX_PACKING_CFG1, cfg1);
+		darwin_geni_se_wr(se, GENI_SE_TX_PACKING_CFG0, cfg0);
+		darwin_geni_se_wr(se, GENI_SE_TX_PACKING_CFG1, cfg1);
 	}
 	if (rx) {
-		hakios_geni_se_wr(se, GENI_SE_RX_PACKING_CFG0, cfg0);
-		hakios_geni_se_wr(se, GENI_SE_RX_PACKING_CFG1, cfg1);
+		darwin_geni_se_wr(se, GENI_SE_RX_PACKING_CFG0, cfg0);
+		darwin_geni_se_wr(se, GENI_SE_RX_PACKING_CFG1, cfg1);
 	}
 	if (pack_words != 0 || bpw == 32) {
-		hakios_geni_se_wr(se, GENI_SE_BYTE_GRAN, bpw / 16);
+		darwin_geni_se_wr(se, GENI_SE_BYTE_GRAN, bpw / 16);
 	}
 	return true;
 }
@@ -298,7 +298,7 @@ hakios_geni_se_packing(struct hakios_geni_se *se, unsigned bpw, unsigned pack_wo
  * none does.
  */
 static inline bool __attribute__((unused))
-hakios_geni_se_clock_plan(const uint32_t *rates, unsigned count, uint32_t want_hz, bool exact, unsigned *index, uint32_t *divider)
+darwin_geni_se_clock_plan(const uint32_t *rates, unsigned count, uint32_t want_hz, bool exact, unsigned *index, uint32_t *divider)
 {
 	uint32_t best = UINT32_MAX;
 	bool found = false;
@@ -331,26 +331,26 @@ hakios_geni_se_clock_plan(const uint32_t *rates, unsigned count, uint32_t want_h
 
 /* The engine's clock: preset `select', divided by `divider', for the main and (`secondary') the secondary sequencer */
 static inline bool __attribute__((unused))
-hakios_geni_se_clock(struct hakios_geni_se *se, unsigned select, uint32_t divider, bool secondary)
+darwin_geni_se_clock(struct darwin_geni_se *se, unsigned select, uint32_t divider, bool secondary)
 {
 	if (se->base == 0 || select > 7 || divider == 0 || divider > 0xfff) {
 		return false;
 	}
-	hakios_geni_se_save(se);
-	hakios_geni_se_wr(se, GENI_SE_CLK_SEL, select);
-	hakios_geni_se_wr(se, GENI_SE_M_CLK_CFG, divider << 4 | 1);
+	darwin_geni_se_save(se);
+	darwin_geni_se_wr(se, GENI_SE_CLK_SEL, select);
+	darwin_geni_se_wr(se, GENI_SE_M_CLK_CFG, divider << 4 | 1);
 	if (secondary) {
-		hakios_geni_se_wr(se, GENI_SE_S_CLK_CFG, divider << 4 | 1);
+		darwin_geni_se_wr(se, GENI_SE_S_CLK_CFG, divider << 4 | 1);
 	}
 	return true;
 }
 
 /* wait for a status bit of the main sequencer, `us' at most */
 static inline bool
-hakios_geni_se_wait(const struct hakios_geni_se *se, uint32_t bit, uint32_t us)
+darwin_geni_se_wait(const struct darwin_geni_se *se, uint32_t bit, uint32_t us)
 {
 	for (uint32_t waited = 0;; waited += 10) {
-		if (hakios_geni_se_rd(se, GENI_SE_M_IRQ_STATUS) & bit) {
+		if (darwin_geni_se_rd(se, GENI_SE_M_IRQ_STATUS) & bit) {
 			return true;
 		}
 		if (waited >= us) {
@@ -366,28 +366,28 @@ hakios_geni_se_wait(const struct hakios_geni_se *se, uint32_t bit, uint32_t us)
  * cleared. False, and said, when it took neither.
  */
 static inline bool __attribute__((unused))
-hakios_geni_se_cancel(const struct hakios_geni_se *se)
+darwin_geni_se_cancel(const struct darwin_geni_se *se)
 {
 	bool done;
 
 	if (se->base == 0) {
 		return false;
 	}
-	hakios_geni_se_wr(se, GENI_SE_M_CMD_CTRL, 1u << 2);
-	done = hakios_geni_se_wait(se, GENI_SE_M_CMD_CANCEL, GENI_SE_CANCEL_US);
+	darwin_geni_se_wr(se, GENI_SE_M_CMD_CTRL, 1u << 2);
+	done = darwin_geni_se_wait(se, GENI_SE_M_CMD_CANCEL, GENI_SE_CANCEL_US);
 	if (!done) {
-		hakios_geni_se_wr(se, GENI_SE_M_CMD_CTRL, 1u << 1);
-		done = hakios_geni_se_wait(se, GENI_SE_M_CMD_ABORT, GENI_SE_CANCEL_US);
+		darwin_geni_se_wr(se, GENI_SE_M_CMD_CTRL, 1u << 1);
+		done = darwin_geni_se_wait(se, GENI_SE_M_CMD_ABORT, GENI_SE_CANCEL_US);
 	}
-	for (unsigned i = 0; i < 256 && (hakios_geni_se_rd(se, GENI_SE_RX_FIFO_STATUS) & 0x01ffffff); i++) {
-		(void)hakios_geni_se_rd(se, GENI_SE_RX_FIFO);
+	for (unsigned i = 0; i < 256 && (darwin_geni_se_rd(se, GENI_SE_RX_FIFO_STATUS) & 0x01ffffff); i++) {
+		(void)darwin_geni_se_rd(se, GENI_SE_RX_FIFO);
 	}
-	hakios_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, 0xffffffff);
+	darwin_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, 0xffffffff);
 	if (!done) {
-		hakios_say("geni: %s takes neither a cancel nor an abort (status %#x)\n", se->name,
-		    hakios_geni_se_rd(se, GENI_SE_STATUS));
+		darwin_say("geni: %s takes neither a cancel nor an abort (status %#x)\n", se->name,
+		    darwin_geni_se_rd(se, GENI_SE_STATUS));
 	}
 	return done;
 }
 
-#endif /* HAKIOS_GENI_SE_H */
+#endif /* DARWIN_GENI_SE_H */

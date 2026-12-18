@@ -34,14 +34,14 @@
 #include <sys/sockio.h>
 #include <sys/systm.h>
 
-extern void HakiosWLANStart(const char *interface, const uint8_t *address);  /* iokit/Kernel/BoardWLAN.cpp */
+extern void DarwinWLANStart(const char *interface, const uint8_t *address);  /* iokit/Kernel/BoardWLAN.cpp */
 
-static LCK_GRP_DECLARE(net_lck_grp, "hakios-net");
+static LCK_GRP_DECLARE(net_lck_grp, "darwin-net");
 
 /* One interface: enN on its link. */
 struct net_if {
 	unsigned        unit;
-	const struct hakios_net_link *link;
+	const struct darwin_net_link *link;
 	bool            up;             /* the link says frames can pass */
 	ifnet_t         ifp;
 	lck_mtx_t       tx_lock;        /* one frame at a time to the link */
@@ -50,7 +50,7 @@ struct net_if {
 		uint64_t sent, received, sent_bytes, received_bytes, dropped_out, dropped_in;
 	} count;
 };
-static struct net_if net_ifs[HAKIOS_NET_UNITS];
+static struct net_if net_ifs[DARWIN_NET_UNITS];
 
 static inline struct net_if *
 net_if_of(ifnet_t ifp)
@@ -62,7 +62,7 @@ net_if_of(ifnet_t ifp)
 static struct net_if *
 net_if_unit(unsigned unit)
 {
-	return unit < HAKIOS_NET_UNITS && net_ifs[unit].ifp != NULL ? &net_ifs[unit] : NULL;
+	return unit < DARWIN_NET_UNITS && net_ifs[unit].ifp != NULL ? &net_ifs[unit] : NULL;
 }
 
 /*
@@ -146,7 +146,7 @@ net_output(ifnet_t ifp, mbuf_t packet)
 	size_t length = mbuf_pkthdr_len(packet);
 	bool sent = false;
 
-	if (length <= HAKIOS_NET_FRAME_MAX && n->up) {
+	if (length <= DARWIN_NET_FRAME_MAX && n->up) {
 		bpf_tap_out(ifp, DLT_EN10MB, packet, NULL, 0);
 		trace_packet(packet, length);
 		lck_mtx_lock(&n->tx_lock);
@@ -167,7 +167,7 @@ net_output(ifnet_t ifp, mbuf_t packet)
 
 /* A frame has arrived on unit `unit`. */
 void
-hakios_net_input_unit(unsigned unit, const uint8_t *frame, size_t length)
+darwin_net_input_unit(unsigned unit, const uint8_t *frame, size_t length)
 {
 	struct net_if *n = net_if_unit(unit);
 	struct ifnet_stat_increment_param stats = { .packets_in = 1, .bytes_in = (uint32_t)length };
@@ -179,7 +179,7 @@ hakios_net_input_unit(unsigned unit, const uint8_t *frame, size_t length)
 		return;
 	}
 	trace_frame("in ", frame, length, length);
-	if (length < ETHER_HDR_LEN || length > HAKIOS_NET_FRAME_MAX || mbuf_allocpacket(MBUF_DONTWAIT, length, &chunks, &packet) != 0) {
+	if (length < ETHER_HDR_LEN || length > DARWIN_NET_FRAME_MAX || mbuf_allocpacket(MBUF_DONTWAIT, length, &chunks, &packet) != 0) {
 		n->count.dropped_in++;
 		return;
 	}
@@ -201,9 +201,9 @@ hakios_net_input_unit(unsigned unit, const uint8_t *frame, size_t length)
 }
 
 void
-hakios_net_input(const uint8_t *frame, size_t length)
+darwin_net_input(const uint8_t *frame, size_t length)
 {
-	hakios_net_input_unit(0, frame, length);
+	darwin_net_input_unit(0, frame, length);
 }
 
 static unsigned net_ioctls_said;
@@ -263,7 +263,7 @@ net_ioctl(ifnet_t ifp, u_long command, void *data)
 		break;                          /* the link hands us everything anyway */
 	default:
 		/* what Darwin's Wi-Fi side asks of a radio's interface: bsd/dev/board/apple80211.c */
-		error = n->link->wireless ? hakios_apple80211_ioctl(command, data) : EOPNOTSUPP;
+		error = n->link->wireless ? darwin_apple80211_ioctl(command, data) : EOPNOTSUPP;
 		break;
 	}
 	return error;
@@ -289,7 +289,7 @@ net_link_event(ifnet_t ifp, uint32_t code)
 }
 
 void
-hakios_net_link_state_unit(unsigned unit, bool up)
+darwin_net_link_state_unit(unsigned unit, bool up)
 {
 	struct net_if *n = net_if_unit(unit);
 
@@ -302,9 +302,9 @@ hakios_net_link_state_unit(unsigned unit, bool up)
 }
 
 void
-hakios_net_link_state(bool up)
+darwin_net_link_state(bool up)
 {
-	hakios_net_link_state_unit(0, up);
+	darwin_net_link_state_unit(0, up);
 }
 
 /* The interface's own thread: for a link that wants to be asked, and for the minute's line in the log. */
@@ -335,10 +335,10 @@ net_thread(void *parameter, __unused wait_result_t result)
 }
 
 bool
-hakios_net_attach(const struct hakios_net_link *link)
+darwin_net_attach(const struct darwin_net_link *link)
 {
 	unsigned unit = link->unit;
-	struct net_if *n = unit < HAKIOS_NET_UNITS ? &net_ifs[unit] : NULL;
+	struct net_if *n = unit < DARWIN_NET_UNITS ? &net_ifs[unit] : NULL;
 	char uniqueid[16];
 	struct ifnet_init_eparams init = {
 		.ver = IFNET_INIT_CURRENT_VERSION,
@@ -379,7 +379,7 @@ hakios_net_attach(const struct hakios_net_link *link)
 		printf("net: en%u is on %s already; %s is not attached\n", unit, n->link->name, link->name);
 		return false;
 	}
-	snprintf(uniqueid, sizeof(uniqueid), "hakios-en%u", unit);
+	snprintf(uniqueid, sizeof(uniqueid), "darwin-en%u", unit);
 	n->unit = unit;
 	n->link = link;
 	n->up = link->up;
@@ -415,7 +415,7 @@ hakios_net_attach(const struct hakios_net_link *link)
 	if (link->wireless) {
 		/* (a radio's address is the phone's own: not for the log; and Darwin's Wi-Fi side finds the interface by a service) */
 		printf("net: en%u attached on %s (a radio), link %s\n", unit, link->name, n->up ? "up" : "down");
-		HakiosWLANStart(uniqueid + 7, address);
+		DarwinWLANStart(uniqueid + 7, address);
 	} else {
 		printf("net: en%u attached on %s, address %02x:%02x:%02x:%02x:%02x:%02x, link %s\n", unit, link->name, address[0],
 		    address[1], address[2], address[3], address[4], address[5], n->up ? "up" : "down");
@@ -425,15 +425,15 @@ hakios_net_attach(const struct hakios_net_link *link)
 	} else {
 		/* (the interface stays, as Darwin has it; but nothing will ever be received on it: said, and its link down) */
 		printf("net: en%u's thread cannot be started: NOTHING WILL BE RECEIVED ON IT; its link is taken down\n", unit);
-		hakios_net_link_state_unit(unit, false);
+		darwin_net_link_state_unit(unit, false);
 	}
 	return true;
 }
 
 void
-hakios_net_init(void)
+darwin_net_init(void)
 {
 	PE_parse_boot_argn("net_trace", &net_trace, sizeof(net_trace));
 	PE_parse_boot_argn("net_names", &net_names, sizeof(net_names));
-	hakios_virtio_net_init();
+	darwin_virtio_net_init();
 }

@@ -13,7 +13,7 @@ goes into its part there, and `make check` says so when one does not). CI runs t
 a change to a driver, `kernel/syntax-check.sh --tree DIR` says in seconds whether it still compiles,
 without the kernel toolchain; before you send a change to the kernel, `make kernel-check` compiles
 every file and links the whole kernel with LLVM's tools in a few minutes, and lists any warning in
-HakiOS' files. There are none now: keep it so.
+Darwin' files. There are none now: keep it so.
 
 ## Where a change goes
 
@@ -21,7 +21,7 @@ HakiOS' files. There are none now: keep it so.
 | --- | --- | --- |
 | A new phone, or a value of an existing one | Its device package on the `devices` branch: `NAME/board.dts`, with its README and notes. Not `arch/arm64/boot/dts/NAME` on the main branch, which git ignores there. | `tools/boards.py check`, with the package in `arch/arm64/boot/dts/` of a checkout of the main branch (`tools/device.py add NAME --from DIR` copies it there from a directory and checks it) |
 | A new SoC, or a value of an existing one | `NAME/soc.dtsi` of each package with that chip | `tools/boards.py check` |
-| A driver, or anything else HakiOS adds to the kernel | `kernel/overlay/` | — |
+| A driver, or anything else Darwin adds to the kernel | `kernel/overlay/` | — |
 | A change to one of Apple's files | An assembled tree, then `kernel/export.sh` | Never edit `kernel/patches/*.patch` by hand: `kernel/verify.sh` rejects it. |
 | A boot argument | A comment naming it as `name=…` beside its read | `make docs` |
 | The loader | `arch/arm64/boot/loader.c`, `arch/arm64/boot/src/` | `arch/arm64/boot/build.sh`; boards come from the board files, not from code. |
@@ -34,9 +34,9 @@ restructuring: [Documentation/migrating.md](Documentation/migrating.md).
 ## Rules that keep the project portable
 
 - **No device knowledge in device-independent code.** An address, a pin or a range that differs
-  between phones belongs in the board or SoC file, and reaches the code through `hakios_board()`.
+  between phones belongs in the board or SoC file, and reaches the code through `darwin_board()`.
 - **A driver for one part checks its feature.** After its boot argument, before it touches anything:
-  `if (!hakios_board_has(HAKIOS_HAS_…))`, with a message that names the missing line.
+  `if (!darwin_board_has(DARWIN_HAS_…))`, with a message that names the missing line.
 - **Off by default, read before write.** A new driver does nothing without its boot argument, and its
   first level only reads and logs.
 - **Check what you replace.** A library that swaps a method of Darwin checks the method's type encoding

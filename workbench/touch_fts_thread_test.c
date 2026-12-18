@@ -6,7 +6,7 @@
  * a failure, an idle one included, and four troubles in a row still end the polling; when bring-up fails, when the
  * analog supply is refused and when the polling gives up, the controller is powered off -- in reset, the analog then
  * the I/O supply's vote withdrawn, only the clock votes the driver added dropped, the pins as found; the same at the
- * run's end (hakios_fts_quiesce()), with no more polling, also when the thread was stopped in the middle of a transfer
+ * run's end (darwin_fts_quiesce()), with no more polling, also when the thread was stopped in the middle of a transfer
  * through the serial engine or by hand; the panel's size is the board's coordinates, the first phone's without; and
  * the transfer by hand never drives the chip's data output.
  *
@@ -26,7 +26,7 @@ static volatile uint64_t skew;
 static struct { uint32_t type, finger, x, y; uint64_t t; } posted[256];
 static volatile unsigned posts;
 void
-hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
+darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 {
 	if (posts < 256) {
 		posted[posts].type = type;
@@ -116,7 +116,7 @@ which_pin(vm_offset_t a, unsigned *reg)
 }
 
 uint32_t
-hakios_test_rd(vm_offset_t a)
+darwin_test_rd(vm_offset_t a)
 {
 	pthread_mutex_lock(&mm);
 	uint32_t v = *slot(a);
@@ -125,7 +125,7 @@ hakios_test_rd(vm_offset_t a)
 }
 
 void
-hakios_test_wr(vm_offset_t a, uint32_t v)
+darwin_test_wr(vm_offset_t a, uint32_t v)
 {
 	unsigned reg = 0;
 	int p = which_pin(a, &reg);
@@ -161,17 +161,17 @@ hakios_test_wr(vm_offset_t a, uint32_t v)
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { return phys; }
-void hakios_tl(const char *format __unused, ...) { }
+void darwin_tl(const char *format __unused, ...) { }
 static volatile bool in_quiesce;
 static volatile unsigned locks, locks_in_quiesce;
-void hakios_rpmh_lock(void) { locks++; locks_in_quiesce += in_quiesce; }
-void hakios_rpmh_unlock(void) { }
+void darwin_rpmh_lock(void) { locks++; locks_in_quiesce += in_quiesce; }
+void darwin_rpmh_unlock(void) { }
 
 /* ---- RPMh and its command database, in place of board/cmd_db.h and board/rpmh.h ---------------------------------- */
 
-#define HAKIOS_CMD_DB_H
+#define DARWIN_CMD_DB_H
 struct cmd_db_header { uint8_t magic[4]; };
-static bool hakios_cmd_db_valid(const struct cmd_db_header *db __unused) { return true; }
+static bool darwin_cmd_db_valid(const struct cmd_db_header *db __unused) { return true; }
 /* a regulator's address by its name (the two phones' four); RPMh's regulators are at 0x4xxxx */
 static uint32_t
 supply_base(const char *name)
@@ -185,13 +185,13 @@ supply_base(const char *name)
 	}
 	return 0x40f00;
 }
-static uint32_t hakios_cmd_db_address(const struct cmd_db_header *db __unused, uint32_t s __unused, const char *n) { return supply_base(n); }
+static uint32_t darwin_cmd_db_address(const struct cmd_db_header *db __unused, uint32_t s __unused, const char *n) { return supply_base(n); }
 
-#define HAKIOS_RPMH_H
+#define DARWIN_RPMH_H
 #include "board/time.h"
 static uint32_t refused_supply;                 /* a supply whose switching on RPMh does not answer */
 static const char *
-hakios_rpmh_send_rsc(vm_offset_t r __unused, uint32_t o __unused, const uint32_t *a, const uint32_t *d, unsigned c)
+darwin_rpmh_send_rsc(vm_offset_t r __unused, uint32_t o __unused, const uint32_t *a, const uint32_t *d, unsigned c)
 {
 	for (unsigned i = 0; i < c; i++) {
 		note(EV_RPMH, a[i], d[i]);
@@ -204,7 +204,7 @@ hakios_rpmh_send_rsc(vm_offset_t r __unused, uint32_t o __unused, const uint32_t
 
 /* ---- the serial engine, in place of board/geni_spi.h: its transfer is the controller's model ------------------------- */
 
-#define HAKIOS_GENI_SPI_H
+#define DARWIN_GENI_SPI_H
 #define GENI_SER_M_CLK_CFG      (se + 0x048)
 #define GENI_IF_DISABLE_RO      (se + 0x064)
 #define GENI_FW_REVISION_RO     (se + 0x068)
@@ -218,11 +218,11 @@ static volatile unsigned recovered;
 static void __attribute__((unused)) geni_recover(void) { recovered++; note(EV_RECOVER, 0, 0); }
 
 /* the run's end, weak: a driver without one is shown left running rather than failing to build */
-void hakios_fts_quiesce(void) __attribute__((weak));
+void darwin_fts_quiesce(void) __attribute__((weak));
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/fts.c"
 #undef printf
@@ -334,11 +334,11 @@ static uint32_t cfg_found[PIN_COUNT], io_found[PIN_COUNT], votes_found;
 static void
 phone(const char *name)
 {
-	const struct hakios_board *b;
+	const struct darwin_board *b;
 
 	board = name;
 	boot_args = "touchscreen=1";
-	b = hakios_board();
+	b = darwin_board();
 	tlmm_base = b->pins.tlmm;
 	vote_address = b->clocks.gcc + b->touch.vote_register;
 	cmd_address = b->clocks.gcc + b->touch.se_clock + 4;
@@ -368,7 +368,7 @@ phone(const char *name)
 static void
 start(void)
 {
-	hakios_fts_init();
+	darwin_fts_init();
 	WAIT_FOR(logged("touchscreen ready") || logged("touchscreen unavailable"), 10000);
 }
 
@@ -386,7 +386,7 @@ started(void)
 static void
 powered_off(const char *when)
 {
-	const struct hakios_board *b = hakios_board();
+	const struct darwin_board *b = darwin_board();
 	uint32_t io = supply_base(b->touch.io_supply) + VRM_ENABLE, analog = supply_base(b->touch.analog_supply) + VRM_ENABLE;
 	int io_off = last_event(EV_RPMH, io, 0, 0), io_on = last_event(EV_RPMH, io, 1, 0);
 	int analog_off = last_event(EV_RPMH, analog, 0, 0), analog_on = last_event(EV_RPMH, analog, 1, 0);
@@ -394,11 +394,11 @@ powered_off(const char *when)
 	CHECK(io_off > io_on && analog_off > analog_on, "%s: both supplies' votes withdrawn (I/O on %d off %d, analog on %d off %d)",
 	    when, io_on, io_off, analog_on, analog_off);
 	CHECK(analog_off < io_off, "%s: the analog supply's first (%d, %d)", when, analog_off, io_off);
-	CHECK(!(hakios_test_rd(tlmm_base + 0x1000ul * pin[P_RESET] + 4) & 2), "%s: the controller held in reset", when);
-	CHECK(hakios_test_rd(vote_address) == votes_found, "%s: only the votes the driver added dropped: %#x, found %#x", when,
-	    hakios_test_rd(vote_address), votes_found);
+	CHECK(!(darwin_test_rd(tlmm_base + 0x1000ul * pin[P_RESET] + 4) & 2), "%s: the controller held in reset", when);
+	CHECK(darwin_test_rd(vote_address) == votes_found, "%s: only the votes the driver added dropped: %#x, found %#x", when,
+	    darwin_test_rd(vote_address), votes_found);
 	for (int i = 0; i < PIN_COUNT; i++) {
-		uint32_t cfg = hakios_test_rd(tlmm_base + 0x1000ul * pin[i]), level = hakios_test_rd(tlmm_base + 0x1000ul * pin[i] + 4);
+		uint32_t cfg = darwin_test_rd(tlmm_base + 0x1000ul * pin[i]), level = darwin_test_rd(tlmm_base + 0x1000ul * pin[i] + 4);
 
 		CHECK(cfg == cfg_found[i], "%s: gpio%u configured as found: %#x, found %#x", when, pin[i], cfg, cfg_found[i]);
 		CHECK(i == P_RESET || level == io_found[i], "%s: gpio%u's level as found: %#x, found %#x", when, pin[i], level,
@@ -421,15 +421,15 @@ static bool
 run_end(uint64_t *took_ms)
 {
 	uint64_t t0 = real_ns();
-	void (*volatile quiesce)(void) = hakios_fts_quiesce;
+	void (*volatile quiesce)(void) = darwin_fts_quiesce;
 
 	if (quiesce == NULL) {
 		unsigned before = transfers;
 
 		usleep(300 * 1000);
-		CHECK(quiesce != NULL, "the driver has no hakios_fts_quiesce(): nothing stops it at the run's end -- "
+		CHECK(quiesce != NULL, "the driver has no darwin_fts_quiesce(): nothing stops it at the run's end -- "
 		    "%u transfers in the next 300 ms, reset %s, %s", transfers - before,
-		    hakios_test_rd(tlmm_base + 0x1000ul * pin[P_RESET] + 4) & 2 ? "high" : "low",
+		    darwin_test_rd(tlmm_base + 0x1000ul * pin[P_RESET] + 4) & 2 ? "high" : "low",
 		    last_event(EV_RPMH, ~0u, 0, 0) < 0 ? "no supply's vote withdrawn" : "a supply's vote withdrawn");
 		return false;
 	}
@@ -493,7 +493,7 @@ run_end_in_a_transfer_by_hand(void)
 	phone("phone-cmd");
 	geni_problem = "the serial engine's FIFO interface is disabled";
 	stall_on_select = true;
-	hakios_fts_init();
+	darwin_fts_init();
 	WAIT_FOR(stalled, 5000);
 	CHECK(stalled, "the thread stopped with the chip selected: %s", log_text);
 	if (!run_end(&took)) {
@@ -516,7 +516,7 @@ run_end_untouched(void)
 
 	phone("phone-cmd");
 	boot_args = "";
-	hakios_fts_init();
+	darwin_fts_init();
 	if (!run_end(&took)) {
 		return;
 	}
@@ -541,7 +541,7 @@ static void
 analog_supply_refused(void)
 {
 	phone("phone-cmd");
-	refused_supply = supply_base(hakios_board()->touch.analog_supply);
+	refused_supply = supply_base(darwin_board()->touch.analog_supply);
 	start();
 	CHECK(logged("touchscreen unavailable"), "given up: %s", log_text);
 	WAIT_FOR(logged("fts: powered off"), 5000);  /* (said after "unavailable") */
@@ -597,12 +597,12 @@ lifted_when_reads_fail_slowly(void)
 	phone("phone-cmd");
 	finger(500, 1000);
 	started();
-	WAIT_FOR(posted_of(HAKIOS_TOUCH_DOWN) >= 0, 2000);
-	CHECK(posted_of(HAKIOS_TOUCH_DOWN) >= 0, "the finger down");
+	WAIT_FOR(posted_of(DARWIN_TOUCH_DOWN) >= 0, 2000);
+	CHECK(posted_of(DARWIN_TOUCH_DOWN) >= 0, "the finger down");
 	t0 = real_ns();
 	chip = REPORTS_FAIL_SLOWLY;
-	WAIT_FOR(posted_of(HAKIOS_TOUCH_UP) >= 0, 3000);
-	up = posted_of(HAKIOS_TOUCH_UP);
+	WAIT_FOR(posted_of(DARWIN_TOUCH_UP) >= 0, 3000);
+	up = posted_of(DARWIN_TOUCH_UP);
 	CHECK(up >= 0 && posted[up].t - t0 >= 200 * 1000000ull && posted[up].t - t0 < 1000 * 1000000ull,
 	    "lifted after %.2f s (wanted a quarter of a second)", up >= 0 ? (posted[up].t - t0) / 1e9 : (real_ns() - t0) / 1e9);
 	CHECK(!logged("consecutive invalid reports"), "and the controller not reset for it: %s", log_text);
@@ -618,11 +618,11 @@ lifted_when_reads_fail(void)
 	phone("phone-cmd");
 	finger(500, 1000);
 	started();
-	WAIT_FOR(posted_of(HAKIOS_TOUCH_DOWN) >= 0, 2000);
+	WAIT_FOR(posted_of(DARWIN_TOUCH_DOWN) >= 0, 2000);
 	t0 = real_ns();
 	chip = REPORTS_FAIL;
-	WAIT_FOR(posted_of(HAKIOS_TOUCH_UP) >= 0, 3000);
-	up = posted_of(HAKIOS_TOUCH_UP);
+	WAIT_FOR(posted_of(DARWIN_TOUCH_UP) >= 0, 3000);
+	up = posted_of(DARWIN_TOUCH_UP);
 	CHECK(up >= 0 && posted[up].t - t0 >= 200 * 1000000ull && posted[up].t - t0 < 600 * 1000000ull,
 	    "lifted after %.2f s (wanted a quarter of a second)", up >= 0 ? (posted[up].t - t0) / 1e9 : (real_ns() - t0) / 1e9);
 }
@@ -634,10 +634,10 @@ kept_through_a_bad_read(void)
 	phone("phone-cmd");
 	finger(500, 1000);
 	started();
-	WAIT_FOR(posted_of(HAKIOS_TOUCH_DOWN) >= 0, 2000);
+	WAIT_FOR(posted_of(DARWIN_TOUCH_DOWN) >= 0, 2000);
 	failing_reads = 3;                      /* (a read is three tries) */
 	usleep(400 * 1000);
-	CHECK(failing_reads == 0 && posted_of(HAKIOS_TOUCH_UP) < 0, "the finger still down (%u tries left)", failing_reads);
+	CHECK(failing_reads == 0 && posted_of(DARWIN_TOUCH_UP) < 0, "the finger still down (%u tries left)", failing_reads);
 }
 
 /* a panel larger than the first phone's, by the board's coordinates: its reports taken, scaled to its size */
@@ -648,13 +648,13 @@ the_boards_panel(void)
 	finger(1300, 3000);
 	started();
 	CHECK(logged("touchscreen ready, 1440x3200"), "said: %s", log_text);
-	WAIT_FOR(posted_of(HAKIOS_TOUCH_DOWN) >= 0, 2000);
-	int down = posted_of(HAKIOS_TOUCH_DOWN);
+	WAIT_FOR(posted_of(DARWIN_TOUCH_DOWN) >= 0, 2000);
+	int down = posted_of(DARWIN_TOUCH_DOWN);
 	CHECK(down >= 0 && posted[down].x == 1300u * 65535 / 1440 && posted[down].y == 3000u * 65535 / 3200,
 	    "down where it is on that panel: %u, %u", down >= 0 ? posted[down].x : 0, down >= 0 ? posted[down].y : 0);
 	finger(1440, 3200);
 	WAIT_FOR(posts >= 2, 1000);
-	CHECK(posts >= 2 && posted[1].type == HAKIOS_TOUCH_MOVE && posted[1].x == 65535 && posted[1].y == 65535,
+	CHECK(posts >= 2 && posted[1].type == DARWIN_TOUCH_MOVE && posted[1].x == 65535 && posted[1].y == 65535,
 	    "its corner is the corner");
 	finger(1441, 10);
 	WAIT_FOR(logged("rejected report"), 1000);
@@ -668,8 +668,8 @@ the_first_phones_panel(void)
 	phone("phone-cmd");
 	finger(1080, 2400);
 	started();
-	WAIT_FOR(posted_of(HAKIOS_TOUCH_DOWN) >= 0, 2000);
-	int down = posted_of(HAKIOS_TOUCH_DOWN);
+	WAIT_FOR(posted_of(DARWIN_TOUCH_DOWN) >= 0, 2000);
+	int down = posted_of(DARWIN_TOUCH_DOWN);
 	CHECK(down >= 0 && posted[down].x == 65535 && posted[down].y == 65535, "its corner is the corner");
 	finger(1081, 10);
 	WAIT_FOR(logged("rejected report"), 1000);

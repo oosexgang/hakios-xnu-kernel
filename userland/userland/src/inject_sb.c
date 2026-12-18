@@ -1,5 +1,5 @@
 /*
- * libhakios-sb.dylib: code of ours inside SpringBoard (see inject.c for how it gets there).
+ * libdarwin-sb.dylib: code of ours inside SpringBoard (see inject.c for how it gets there).
  *
  *   - The phone is "activated". SpringBoard asks mobileactivationd, which is not running (and
  *     could not talk to Apple anyway); without an answer it treats the device as bricked and
@@ -25,9 +25,9 @@
  *   - A long press on the lock screen's wallpaper does not open the poster switcher, which the
  *     window server here shows as a black screen (16.5; iOS 27 opens it): see poster_switcher_allowed().
  *   - Darwin notifications as a remote control, for scripts (rwtouch notify NAME):
- *       com.hakios.unlock      what the lock screen does after "swipe up to open"
- *       com.hakios.layers      write down the layers SpringBoard has on the screen: see layers()
- *       com.hakios.switcher    open the switcher of running applications: see switcher()
+ *       com.darwin.unlock      what the lock screen does after "swipe up to open"
+ *       com.darwin.layers      write down the layers SpringBoard has on the screen: see layers()
+ *       com.darwin.switcher    open the switcher of running applications: see switcher()
  *     In any other program given this library (INJECT in build.sh) only the last of them is
  *     answered, with that program's layers.
  */
@@ -140,9 +140,9 @@ watch_main_loop(void)
  * "rwtouch open BUNDLE": the application with that bundle identifier opened, by name and not by where its icon is
  * (rc.jobs.fps tapped "the third row's second icon", which on this phone's home screen is Games, not Settings: the
  * runs that were to measure Settings' list measured Games crashing and the home screen under the swipes). rwtouch
- * writes the identifier to OPEN_REQUEST and posts com.hakios.open; LSApplicationWorkspace opens it, as a tap would.
+ * writes the identifier to OPEN_REQUEST and posts com.darwin.open; LSApplicationWorkspace opens it, as a tap would.
  */
-#define OPEN_REQUEST "/private/var/tmp/hakios-open"
+#define OPEN_REQUEST "/private/var/tmp/darwin-open"
 
 static void
 open_requested(void)
@@ -161,7 +161,7 @@ open_requested(void)
 		n--;
 	}
 	if (n <= 0 || workspace == Nil) {
-		say("hakios: open: nothing to open (%s: %s)\n", OPEN_REQUEST, workspace == Nil ? "no LSApplicationWorkspace" : "empty");
+		say("darwin: open: nothing to open (%s: %s)\n", OPEN_REQUEST, workspace == Nil ? "no LSApplicationWorkspace" : "empty");
 		return;
 	}
 	bundle[n] = 0;
@@ -194,7 +194,7 @@ open_requested(void)
 		opened = ((BOOL (*)(id, SEL, id))objc_msgSend)(w, sel_registerName("openApplicationWithBundleID:"), (id)name);
 		how = "LSApplicationWorkspace";
 	}
-	say("hakios: open: %s %s (%s)\n", bundle, opened ? "opened" : "NOT opened", how);
+	say("darwin: open: %s %s (%s)\n", bundle, opened ? "opened" : "NOT opened", how);
 	CFRelease(name);
 }
 
@@ -225,7 +225,7 @@ replace_method_of_kind(char kind, const char *class_name, const char *selector, 
 	IMP original = method ? method_getImplementation(method) : NULL;
 
 	if (original == NULL || (uintptr_t)original != expected + slide) {
-		say("hakios: %c[%s %s]: found %#lx, expected %#lx; left alone\n", kind, class_name, selector,
+		say("darwin: %c[%s %s]: found %#lx, expected %#lx; left alone\n", kind, class_name, selector,
 		    original ? (uintptr_t)original - slide : 0, expected);
 		return false;
 	}
@@ -243,7 +243,7 @@ replace_method(const char *class_name, const char *selector, uintptr_t expected,
 }
 
 /* UIKitCore 24B119 (iOS 27.2); the values below are unslid IMPs from its dyld shared cache. */
-#if defined(HAKIOS_IOS27)
+#if defined(DARWIN_IOS27)
 #define UIDeviceBatteryLevelIMP             0x1855c6becUL
 #define UIDeviceBatteryStateIMP             0x184c6c448UL
 #define UIBatteryViewShowsPercentageIMP     0x184dd3838UL
@@ -282,7 +282,7 @@ static void
 set_setup_required_reason(id self, SEL selector, long reason)
 {
 	if (reason != 0) {
-		say("hakios: SpringBoard wants the setup assistant (reason %ld); not here\n", reason);
+		say("darwin: SpringBoard wants the setup assistant (reason %ld); not here\n", reason);
 	}
 	original_set_setup_required_reason(self, selector, 0);
 }
@@ -324,7 +324,7 @@ snapshot_output_format(__unused id self, __unused SEL selector, id snapshot)
  * When the sysctl is missing (battery=1 not in boot-args, or the driver never started) we hand
  * back the value the real implementation computed; the status bar then shows whatever Darwin last
  * knew, which is better than crashing.
- * With adsp=1 the battery is a power source (the service HakiosBattery, an IOPMPowerSource:
+ * With adsp=1 the battery is a power source (the service DarwinBattery, an IOPMPowerSource:
  * iokit/Kernel/BoardBattery.cpp), which powerd reads like an iPhone's own, and from it Darwin knows
  * everything by itself; once that service is there, the hooks hand everything to Darwin's own code.
  */
@@ -354,7 +354,7 @@ battery_power_source(void)
 	static bool found;
 	io_service_t service;
 
-	if (!found && (service = IOServiceGetMatchingService(0, IOServiceMatching("HakiosBattery"))) != 0) {
+	if (!found && (service = IOServiceGetMatchingService(0, IOServiceMatching("DarwinBattery"))) != 0) {
 		IOObjectRelease(service);
 		found = true;
 	}
@@ -481,7 +481,7 @@ battery_post_notifications(void)
 
 /* ---- the lock screen's clock without a GPU ------------------------------------------------------- */
 
-#define HAKIOS_GL "/hakios/lib/libhakios-gl.dylib"
+#define DARWIN_GL "/darwin/lib/libdarwin-gl.dylib"
 
 /* Does the window server draw with OpenGL ES? The same question, asked the same way, as opengl_es() in inject.c. */
 static bool
@@ -492,7 +492,7 @@ gpu_draws(void)
 	const char *argument;
 	io_service_t gpu;
 
-	if (access(HAKIOS_GL, R_OK) != 0) {
+	if (access(DARWIN_GL, R_OK) != 0) {
 		return false;
 	}
 	if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0) {
@@ -502,7 +502,7 @@ gpu_draws(void)
 			}
 		}
 	}
-	gpu = IOServiceGetMatchingService(0, IOServiceMatching("HakiosGPU"));
+	gpu = IOServiceGetMatchingService(0, IOServiceMatching("DarwinGPU"));
 	if (gpu != 0) {
 		IOObjectRelease(gpu);
 	}
@@ -528,7 +528,7 @@ plain_vibrancy(void)
 		return;
 	}
 	CFPreferencesSetAppValue(CFSTR("BSUIVibrancyEffectViewDisabled"), kCFBooleanTrue, kCFPreferencesCurrentApplication);
-	say("hakios: SpringBoard: no GPU draws, vibrant views are plain (the lock screen's clock is white)\n");
+	say("darwin: SpringBoard: no GPU draws, vibrant views are plain (the lock screen's clock is white)\n");
 }
 
 /* ---- the side button's long press ---------------------------------------------------------------- */
@@ -557,7 +557,7 @@ lock_button_held(void)
 	static int token = NOTIFY_TOKEN_INVALID;
 	uint64_t state = 0;
 
-	if (token == NOTIFY_TOKEN_INVALID && notify_register_check("com.hakios.button.lock", &token) != NOTIFY_STATUS_OK) {
+	if (token == NOTIFY_TOKEN_INVALID && notify_register_check("com.darwin.button.lock", &token) != NOTIFY_STATUS_OK) {
 		token = NOTIFY_TOKEN_INVALID;
 		return true;
 	}
@@ -576,7 +576,7 @@ lock_long_press(id self, SEL selector, id recognizer)
 	if (state == GESTURE_BEGAN) {
 		dropping = !lock_button_held();
 		if (dropping) {
-			say("hakios: SpringBoard: a long press of the side button, which was released long ago: dropped\n");
+			say("darwin: SpringBoard: a long press of the side button, which was released long ago: dropped\n");
 		}
 	}
 	if (dropping) {
@@ -602,18 +602,18 @@ unlock(void)
 
 	if (cls == NULL || class_getClassMethod(cls, shared) == NULL || class_getInstanceMethod(cls, locked) == NULL ||
 	    class_getInstanceMethod(cls, unlock_ui) == NULL) {
-		say("hakios: unlock: SBLockScreenManager is not what it was\n");
+		say("darwin: unlock: SBLockScreenManager is not what it was\n");
 		return;
 	}
 	manager = ((id (*)(Class, SEL))objc_msgSend)(cls, shared);
 	if (manager == NULL) {
-		say("hakios: unlock: no lock screen manager yet\n");
+		say("darwin: unlock: no lock screen manager yet\n");
 	} else if (!((BOOL (*)(id, SEL))objc_msgSend)(manager, locked)) {
-		say("hakios: unlock: not locked\n");
+		say("darwin: unlock: not locked\n");
 	} else {
 		BOOL done = ((BOOL (*)(id, SEL, long, id))objc_msgSend)(manager, unlock_ui, UNLOCK_SOURCE_COVER_SHEET, NULL);
 
-		say("hakios: unlock: asked, answer %d\n", done);
+		say("darwin: unlock: asked, answer %d\n", done);
 	}
 }
 
@@ -631,29 +631,29 @@ unlock(void)
  * none (an iPad, Guided Access): its policy says the capability is not there, and the long press
  * does nothing.
  *
- * iOS 27 (HAKIOS_POSTER_SWITCHER=1, darwin/userland/inj26.sh): offered as iOS offers it. There the long
+ * iOS 27 (DARWIN_POSTER_SWITCHER=1, darwin/userland/inj26.sh): offered as iOS offers it. There the long
  * press restarted SpringBoard ("process was nil" in -[SBApplicationSceneUpdateTransaction
  * _notifyObserversOfClientConnection:]) as long as PosterBoard ran as a system daemon, a process
  * FrontBoard did not know; it is a launch angel again (darwin/tools/mkimage26.py), started in the user's
  * domain as on an iPhone, and the switcher opens: the row of posters with "Customize" and "+", and a
  * swipe up takes it away. Boot-arg poster_switcher=0 withholds it, poster_switcher=1 offers it.
  */
-#ifndef HAKIOS_POSTER_SWITCHER
-#define HAKIOS_POSTER_SWITCHER  0
+#ifndef DARWIN_POSTER_SWITCHER
+#define DARWIN_POSTER_SWITCHER  0
 #endif
 static BOOL (*original_poster_switcher_allowed)(id self, SEL selector, id *explanation);
 
 static BOOL
 poster_switcher_allowed(id self, SEL selector, id *explanation)
 {
-	static int wanted = -1;         /* offered as iOS offers it: HAKIOS_POSTER_SWITCHER, or boot-arg poster_switcher=0/1 */
+	static int wanted = -1;         /* offered as iOS offers it: DARWIN_POSTER_SWITCHER, or boot-arg poster_switcher=0/1 */
 
 	if (wanted < 0) {
 		char args[1024] = "";
 		size_t size = sizeof(args) - 1;
 		const char *at = NULL;
 
-		wanted = HAKIOS_POSTER_SWITCHER;
+		wanted = DARWIN_POSTER_SWITCHER;
 		if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0) {
 			for (at = strstr(args, "poster_switcher="); at != NULL && at != args && at[-1] != ' ';
 			    at = strstr(at + 1, "poster_switcher=")) {
@@ -732,7 +732,7 @@ switcher_wallpaper_overlay(id self, SEL selector)
 		    (at = strstr(args, "switcher_wallpaper=1")) != NULL && (at == args || at[-1] == ' ');
 	}
 	if (told++ == 0) {
-		say("hakios: the switcher's wash of wallpaper is %s\n", wanted ?
+		say("darwin: the switcher's wash of wallpaper is %s\n", wanted ?
 		    "drawn as Darwin asks (switcher_wallpaper=1)" : "left out: there is no picture of the wallpaper for it");
 	}
 	if (wanted) {
@@ -783,17 +783,17 @@ prewarm_orb_view_shaders(id self, SEL selector)
 		skip = boot_arg_is_set("siri_orb=0");
 	}
 	if (create == NULL) {
-		say("hakios: Siri's orb: MTLCreateSystemDefaultDevice is not even a symbol here\n");
+		say("darwin: Siri's orb: MTLCreateSystemDefaultDevice is not even a symbol here\n");
 	} else {
-		say("hakios: Siri's orb prewarms its shaders; MTLCreateSystemDefaultDevice() = %s\n",
+		say("darwin: Siri's orb prewarms its shaders; MTLCreateSystemDefaultDevice() = %s\n",
 		    device ? object_getClassName(device) : "nil");
 	}
 	if (skip) {
-		say("hakios: Siri's orb: the prewarm is skipped (siri_orb=0), so what follows is the next wall\n");
+		say("darwin: Siri's orb: the prewarm is skipped (siri_orb=0), so what follows is the next wall\n");
 		return;
 	}
 	original_prewarm_orb_view_shaders(self, selector);
-	say("hakios: Siri's orb: the prewarm RETURNED -- it did not abort this time\n");
+	say("darwin: Siri's orb: the prewarm RETURNED -- it did not abort this time\n");
 }
 
 /*
@@ -813,7 +813,7 @@ image_added(__unused const struct mach_header *header, __unused intptr_t image_s
 	tried = true;
 	replace_method("SiriPresentationViewController", "prewarmOrbViewShaders", 0x1f0144c30UL, (IMP)prewarm_orb_view_shaders,
 	    (IMP *)&original_prewarm_orb_view_shaders);
-	say("hakios: Siri's orb: the prewarm is %s\n",
+	say("darwin: Siri's orb: the prewarm is %s\n",
 	    original_prewarm_orb_view_shaders ? "watched" : "NOT watched (the address moved)");
 }
 
@@ -826,7 +826,7 @@ layer_filter(id filter, const char *what, int depth)
 	size_t n;
 
 	if (!class_respondsToSelector(object_getClass(filter), sel_registerName("type"))) {
-		say("hakios: layers%s: %*s  %s %s\n", layers_of, 2 * depth, "", what, text_of(filter));     /* a name alone */
+		say("darwin: layers%s: %*s  %s %s\n", layers_of, 2 * depth, "", what, text_of(filter));     /* a name alone */
 		return;
 	}
 	n = (size_t)snprintf(line, sizeof(line), "%s %s \"%s\"%s", what, text_of(SEND(id, filter, "type")),
@@ -848,7 +848,7 @@ layer_filter(id filter, const char *what, int depth)
 			n += (size_t)snprintf(line + n, sizeof(line) - n, " %s %s", inputs[i], text_of(value));
 		}
 	}
-	say("hakios: layers%s: %*s  %s\n", layers_of, 2 * depth, "", line);
+	say("darwin: layers%s: %*s  %s\n", layers_of, 2 * depth, "", line);
 }
 
 /* (what snprintf says it would have written, held to the buffer: else the next size left wraps round) */
@@ -972,7 +972,7 @@ layer_line(id layer, const char *role, int depth)
 			    text_of(SEND1(id, keys, "objectAtIndex:", long, i))); HELD_MORE(n);
 		}
 	}
-	say("hakios: layers%s: %*s%s%s %p \"%s\" %g,%g %gx%g opacity %g%s\n", layers_of, 2 * depth, "", role, class_name, (void *)layer,
+	say("darwin: layers%s: %*s%s%s %p \"%s\" %g,%g %gx%g opacity %g%s\n", layers_of, 2 * depth, "", role, class_name, (void *)layer,
 	    text_of(SEND(id, layer, "name")), frame.x, frame.y, frame.w, frame.h, (double)SEND(float, layer, "opacity"), more);
 	for (long i = 0; filters != NULL && i < SEND(long, filters, "count"); i++) {
 		layer_filter(SEND1(id, filters, "objectAtIndex:", long, i), "filter", depth);
@@ -984,7 +984,7 @@ layer_line(id layer, const char *role, int depth)
 		layer_filter(compositing, "compositing filter", depth);
 	}
 	if (depth >= LAYERS_DEPTH_MAX && (mask != NULL || (sublayers != NULL && SEND(long, sublayers, "count") > 0))) {
-		say("hakios: layers%s: %*s  (its mask and sublayers left out: deeper than %d)\n", layers_of, 2 * depth, "",
+		say("darwin: layers%s: %*s  (its mask and sublayers left out: deeper than %d)\n", layers_of, 2 * depth, "",
 		    LAYERS_DEPTH_MAX);
 		return;
 	}
@@ -1015,7 +1015,7 @@ web_views(id view, int depth)
 		SEL background = sel_registerName("_isBackground"), pid = sel_registerName("_webProcessIdentifier");
 		SEL responsive = sel_registerName("_webProcessIsResponsive");
 
-		say("hakios: layers%s: a WKWebView %p: in the background %s, web process %d, responsive %s, in a window %s, hidden %s\n",
+		say("darwin: layers%s: a WKWebView %p: in the background %s, web process %d, responsive %s, in a window %s, hidden %s\n",
 		    layers_of, (void *)view, class_respondsToSelector(object_getClass(view), background) ?
 		    (SEND(BOOL, view, "_isBackground") ? "YES" : "no") : "?", class_respondsToSelector(object_getClass(view), pid) ?
 		    SEND(int, view, "_webProcessIdentifier") : -1, class_respondsToSelector(object_getClass(view), responsive) ?
@@ -1038,10 +1038,10 @@ layers(void)
 	id authentication = application && class_respondsToSelector(object_getClass(application),
 	    sel_registerName("authenticationController")) ? SEND(id, application, "authenticationController") : NULL;
 
-	say("hakios: layers%s: %ld windows\n", layers_of, windows ? SEND(long, windows, "count") : 0L);
+	say("darwin: layers%s: %ld windows\n", layers_of, windows ? SEND(long, windows, "count") : 0L);
 	if (authentication != NULL) {
 		/* (each asked only where the controller has it: Darwin 27's has no inSecureDisplayMode, and asking it ended
-		 * SpringBoard, an unrecognized selector, at every com.hakios.layers) */
+		 * SpringBoard, an unrecognized selector, at every com.darwin.layers) */
 		Class controller = object_getClass(authentication);
 		int authenticated = class_respondsToSelector(controller, sel_registerName("isAuthenticated")) ?
 		    SEND(BOOL, authentication, "isAuthenticated") : -1;
@@ -1050,7 +1050,7 @@ layers(void)
 		int secure = class_respondsToSelector(controller, sel_registerName("inSecureDisplayMode")) ?
 		    SEND(BOOL, authentication, "inSecureDisplayMode") : -1;
 
-		say("hakios: layers: the user is %s, %s passcode, the display %s\n",
+		say("darwin: layers: the user is %s, %s passcode, the display %s\n",
 		    authenticated < 0 ? "?" : authenticated ? "authenticated" : "NOT authenticated",
 		    passcode < 0 ? "? a" : passcode ? "a" : "no", secure < 0 ? "? in secure mode" : secure ? "in secure mode" : "not in secure mode");
 	}
@@ -1059,24 +1059,24 @@ layers(void)
 		id scene = class_respondsToSelector(object_getClass(w), sel_registerName("windowScene")) ? SEND(id, w, "windowScene") : NULL;
 		id context = class_respondsToSelector(object_getClass(w), sel_registerName("_boundContext")) ? SEND(id, w, "_boundContext") : NULL;
 
-		say("hakios: layers%s: window %s level %g, context %#x (%ssecure, %u commits), scene %s (activation state %ld)\n",
+		say("darwin: layers%s: window %s level %g, context %#x (%ssecure, %u commits), scene %s (activation state %ld)\n",
 		    layers_of, object_getClassName(w), SEND(double, w, "windowLevel"), context ? SEND(unsigned, context, "contextId") : 0,
 		    context && SEND(BOOL, context, "isSecure") ? "" : "not ", context ? (unsigned)SEND(unsigned long long, context, "commitId") : 0,
 		    scene ? text_of(SEND(id, scene, "_persistenceIdentifier")) : "none", scene ? SEND(long, scene, "activationState") : -1L);
 		layer_line(SEND(id, w, "layer"), "", 1);
 	}
 	if (application != NULL) {
-		say("hakios: layers%s: the application's state %ld (0 active, 1 inactive, 2 in the background)\n", layers_of,
+		say("darwin: layers%s: the application's state %ld (0 active, 1 inactive, 2 in the background)\n", layers_of,
 		    SEND(long, application, "applicationState"));
 	}
 	for (long i = 0; windows != NULL && i < SEND(long, windows, "count"); i++) {
 		web_views(SEND1(id, windows, "objectAtIndex:", long, i), 0);
 	}
-	say("hakios: layers%s: end\n", layers_of);
+	say("darwin: layers%s: end\n", layers_of);
 }
 
 /*
- * The switcher of running applications, on the notification com.hakios.switcher (rwtouch notify).
+ * The switcher of running applications, on the notification com.darwin.switcher (rwtouch notify).
  * A drag up from the bottom edge is the way to it on a phone, but the touches a script puts in do
  * not reach Darwin's system gestures -- nothing comes of such a drag, not even going home -- and two
  * presses of the home button only go home (there is no home button on a phone of this shape, and
@@ -1104,7 +1104,7 @@ switcher(void)
 	char source_type[2] = "", animated_type[2] = "";
 
 	if (method == NULL) {
-		say("hakios: the switcher: %s has no %s\n",
+		say("darwin: the switcher: %s has no %s\n",
 		    coordinator != NULL ? "SBMainSwitcherControllerCoordinator" : "nothing", sel_getName(activate));
 		return;
 	}
@@ -1113,11 +1113,11 @@ switcher(void)
 	method_getArgumentType(method, 3, animated_type, sizeof(animated_type));
 	if (method_getNumberOfArguments(method) != 4 || source_type[0] == 0 || strchr("qQlLiI", source_type[0]) == NULL ||
 	    (animated_type[0] != 'B' && animated_type[0] != 'c')) {
-		say("hakios: the switcher: %s takes %s here; left alone\n", sel_getName(activate),
+		say("darwin: the switcher: %s takes %s here; left alone\n", sel_getName(activate),
 		    method_getTypeEncoding(method) != NULL ? method_getTypeEncoding(method) : "?");
 		return;
 	}
-	say("hakios: the switcher: opening it (%s, %s)\n", object_getClassName(shared),
+	say("darwin: the switcher: opening it (%s, %s)\n", object_getClassName(shared),
 	    method_getTypeEncoding(method) != NULL ? method_getTypeEncoding(method) : "?");
 	/*
 	 * It answers whether it took the request. The source is an analytics label and not every one
@@ -1130,7 +1130,7 @@ switcher(void)
 	for (long source = 0; source < 10; source++) {
 		BOOL taken = ((BOOL (*)(id, SEL, long, BOOL))objc_msgSend)(shared, activate, source, NO);
 
-		say("hakios: the switcher: from source %ld: %s\n", source, taken ? "taken" : "refused");
+		say("darwin: the switcher: from source %ld: %s\n", source, taken ? "taken" : "refused");
 		if (taken) {
 			return;
 		}
@@ -1192,7 +1192,7 @@ add_animation_cc(id self, SEL selector, id animation, id key)
 		SEND1(void, fade, "setDuration:", double, cc_fade_s);
 		SEND1(void, fade, "setTimingFunction:", id, ease);
 		if (cc_fades++ < 3) {
-			say("hakios: Control Center: an opacity animation of %.3f s (%s) made a fade of %.3f s\n",
+			say("darwin: Control Center: an opacity animation of %.3f s (%s) made a fade of %.3f s\n",
 			    SEND(double, animation, "duration"), object_getClassName(animation), cc_fade_s);
 		}
 		animation = fade;
@@ -1222,7 +1222,7 @@ control_center_fades(const char *arguments)
  * Whether its tweaks are opened is the loader's to say: not with the boot-arg notweaks=1, nor in a
  * SpringBoard started after one that did not get far past opening them (components/tweaks/inject_tweaks.c).
  */
-#define HAKIOS_TWEAK_LOADER    "/hakios/lib/libhakios-tweaks.dylib"
+#define DARWIN_TWEAK_LOADER    "/darwin/lib/libdarwin-tweaks.dylib"
 
 static void
 load_tweaks(void)
@@ -1232,10 +1232,10 @@ load_tweaks(void)
 	if (stat("/var/jb/usr/lib/TweakInject", &st) != 0) {
 		return;                 /* no package manager's prefix here, so no tweaks */
 	}
-	if (dlopen(HAKIOS_TWEAK_LOADER, RTLD_NOW | RTLD_GLOBAL) == NULL) {
-		say("hakios: the tweak loader %s: %s\n", HAKIOS_TWEAK_LOADER, dlerror());
+	if (dlopen(DARWIN_TWEAK_LOADER, RTLD_NOW | RTLD_GLOBAL) == NULL) {
+		say("darwin: the tweak loader %s: %s\n", DARWIN_TWEAK_LOADER, dlerror());
 	} else {
-		say("hakios: tweaks: %s opened\n", HAKIOS_TWEAK_LOADER);
+		say("darwin: tweaks: %s opened\n", DARWIN_TWEAK_LOADER);
 	}
 }
 
@@ -1247,7 +1247,7 @@ load_tweaks(void)
  * asked of that one are dropped and it runs at the panel's rate; on an iPhone with ProMotion the lower rate saves
  * power, here the panel refreshes at 120 whatever is drawn. The other display links keep what they ask (the clock's
  * 10 and 60, the motion effects' 32): run at 120 they woke SpringBoard six times as often for nothing.
- * With touch_lat=1 every display link made and every rate asked of one is said ("hakios: display link ...").
+ * With touch_lat=1 every display link made and every rate asked of one is said ("darwin: display link ...").
  */
 typedef struct {
 	float minimum, maximum, preferred;
@@ -1294,7 +1294,7 @@ display_link_with(id self, SEL selector, id target, SEL action)
 		objc_setAssociatedObject(link, &dl_full, (id)kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);
 	}
 	if (dl_say && dl_said++ < DL_SAY_MAX) {
-		say("hakios: display link %p made for -[%s %s] by %s\n", (void *)link, target ? object_getClassName(target) : "nil",
+		say("darwin: display link %p made for -[%s %s] by %s\n", (void *)link, target ? object_getClassName(target) : "nil",
 		    action ? sel_getName(action) : "", caller(__builtin_return_address(0), who, sizeof(who)));
 	}
 	return link;
@@ -1328,7 +1328,7 @@ set_fps(id self, SEL selector, long fps)
 	mark_animationkit_link(self, __builtin_return_address(0));
 
 	if (dl_say && dl_said++ < DL_SAY_MAX) {
-		say("hakios: display link %p asked for %ld a second%s by %s\n", (void *)self, fps, full_rate(self) ? " (dropped)" : "",
+		say("darwin: display link %p asked for %ld a second%s by %s\n", (void *)self, fps, full_rate(self) ? " (dropped)" : "",
 		    caller(__builtin_return_address(0), who, sizeof(who)));
 	}
 	original_set_fps(self, selector, full_rate(self) ? 0 : fps);
@@ -1342,7 +1342,7 @@ set_range(id self, SEL selector, frame_rate_range range)
 	mark_animationkit_link(self, __builtin_return_address(0));
 
 	if (dl_say && dl_said++ < DL_SAY_MAX) {
-		say("hakios: display link %p asked for %.0f..%.0f, %.0f a second%s by %s\n", (void *)self, range.minimum,
+		say("darwin: display link %p asked for %.0f..%.0f, %.0f a second%s by %s\n", (void *)self, range.minimum,
 		    range.maximum, range.preferred, full_rate(self) ? " (dropped)" : "", caller(__builtin_return_address(0), who, sizeof(who)));
 	}
 	if (full_rate(self)) {
@@ -1379,7 +1379,7 @@ add_animation_full_rate(id self, SEL selector, id animation, id key)
 		frame_rate_range asked = ((frame_rate_range (*)(id, SEL))objc_msgSend)(animation, range_of);
 
 		if (dl_say && anim_said++ < 40) {
-			say("hakios: animation %s (%s) asked for %.0f..%.0f, %.0f a second\n", object_getClassName(animation),
+			say("darwin: animation %s (%s) asked for %.0f..%.0f, %.0f a second\n", object_getClassName(animation),
 			    key != NULL ? text_of(key) : "", asked.minimum, asked.maximum, asked.preferred);
 		}
 		if (asked.maximum == 0 || asked.maximum < 120 || asked.minimum < 80) {
@@ -1404,7 +1404,7 @@ animation_rates(const char *arguments)
 	}
 	original_add_animation = (void (*)(id, SEL, id, id))method_getImplementation(add);
 	method_setImplementation(add, (IMP)add_animation_full_rate);
-	say("hakios: SpringBoard's animations ask for 80..120 a second (anim_max=1)\n");
+	say("darwin: SpringBoard's animations ask for 80..120 a second (anim_max=1)\n");
 }
 
 /* two type encodings alike but for the offsets and sizes in them, which are the compiler's to choose */
@@ -1456,7 +1456,7 @@ display_link_rates(void)
 	/* set_range takes the range as three floats by value: with any other argument it would pass on garbage */
 	if ((range = class_getInstanceMethod(link, sel_registerName("setPreferredFrameRateRange:"))) != NULL &&
 	    !same_types(method_getTypeEncoding(range), "v28@0:8{CAFrameRateRange=fff}16")) {
-		say("hakios: display links: -setPreferredFrameRateRange: takes %s here, not a CAFrameRateRange; left alone\n",
+		say("darwin: display links: -setPreferredFrameRateRange: takes %s here, not a CAFrameRateRange; left alone\n",
 		    method_getTypeEncoding(range) != NULL ? method_getTypeEncoding(range) : "?");
 		range = NULL;
 	}
@@ -1464,7 +1464,7 @@ display_link_rates(void)
 		original_set_range = (void (*)(id, SEL, frame_rate_range))method_getImplementation(range);
 		method_setImplementation(range, (IMP)set_range);
 	}
-	say("hakios: display links: made %s, fps %s, range %s%s\n", made ? "ok" : "NO", fps ? "ok" : "NO", range ? "ok" : "NO",
+	say("darwin: display links: made %s, fps %s, range %s%s\n", made ? "ok" : "NO", fps ? "ok" : "NO", range ? "ok" : "NO",
 	    dl_max ? "; " DL_FULL_FOR "'s at the panel's rate (dl_max=1)" : "");
 }
 
@@ -1503,7 +1503,7 @@ focus_updates_off(void)
 			done++;
 		}
 	}
-	say("hakios: SpringBoard's focus system updates nothing (%u of 2 methods; sb_focus=1: as it was)\n", done);
+	say("darwin: SpringBoard's focus system updates nothing (%u of 2 methods; sb_focus=1: as it was)\n", done);
 }
 
 /*
@@ -1568,7 +1568,7 @@ set_cell_visibility(id self, SEL selector, long cells, id visible, id prefetched
 		}
 		if (told < 32 && log_cells) {
 			told++;
-			say("hakios: sb_cells: list %p cells %ld, visible %lu, prefetched %lu\n", (void *)self, cells,
+			say("darwin: sb_cells: list %p cells %ld, visible %lu, prefetched %lu\n", (void *)self, cells,
 			    visible ? ((unsigned long (*)(id, SEL))objc_msgSend)(visible, sel_registerName("count")) : 0ul,
 			    prefetched ? ((unsigned long (*)(id, SEL))objc_msgSend)(prefetched, sel_registerName("count")) : 0ul);
 		}
@@ -1692,12 +1692,12 @@ home_screen_pages(void)
 	icon_location = sel_registerName("iconLocation");
 	icon_visibility = icon_view_class ? class_getInstanceMethod(icon_view_class, sel_registerName("setContentVisibility:")) : NULL;
 	if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0 && boot_arg(arguments, "sb_pages=0")) {
-		say("hakios: the home screen's pages: as they were (sb_pages=0)\n");
+		say("darwin: the home screen's pages: as they were (sb_pages=0)\n");
 		return;
 	}
 	if (cells == NULL || idle == NULL || update == NULL || list_visibility == NULL || icon_visibility == NULL || index_set == NULL ||
 	    root_folder_view == NULL || !class_respondsToSelector(list, icon_location)) {
-		say("hakios: the home screen's pages: as they were (methods not found)\n");
+		say("darwin: the home screen's pages: as they were (methods not found)\n");
 		return;
 	}
 	every_cell = ((id (*)(Class, SEL, index_range))objc_msgSend)(index_set, sel_registerName("indexSetWithIndexesInRange:"),
@@ -1731,7 +1731,7 @@ home_screen_pages(void)
 			original_effective_visibility = (long (*)(id, SEL))method_setImplementation(effective, (IMP)effective_visibility);
 		}
 	}
-	say("hakios: the home screen keeps its pages' icons and their visibility through swipes (sb_pages=0: as it was)\n");
+	say("darwin: the home screen keeps its pages' icons and their visibility through swipes (sb_pages=0: as it was)\n");
 }
 
 /*
@@ -1747,7 +1747,7 @@ home_screen_pages(void)
  * Bluetooth, 2-4 frames (01.12: 2 of 18 such closes, the commits logged in SpringBoard, the frames recorded). So a
  * clip that jumps with no modifiers and no animation of its own keeps its old bounds and position on screen (an
  * animation from the old value to the old value) until its first modifier comes, 0.6 s at most.
- * /private/var/tmp/hakios-no-clip-hold turns it off.
+ * /private/var/tmp/darwin-no-clip-hold turns it off.
  */
 #define SB_HOLD_SECONDS 0.6
 static void (*sb_uiview_set_bounds)(id, SEL, CGRect);
@@ -1758,7 +1758,7 @@ static bool
 sb_hold_off(void)
 {
 	static int off = -1;
-	if (off < 0) off = access("/private/var/tmp/hakios-no-clip-hold", F_OK) == 0;
+	if (off < 0) off = access("/private/var/tmp/darwin-no-clip-hold", F_OK) == 0;
 	return off;
 }
 
@@ -1779,12 +1779,12 @@ sb_hold(id layer, const char *keyPath, const void *value, const char *type, size
 	 * are the new ones -- replacing it held the clip at its final 414 points, the very "half") */
 	{
 		char k[48];
-		snprintf(k, sizeof(k), "hakios.hold.%s", keyPath);
+		snprintf(k, sizeof(k), "darwin.hold.%s", keyPath);
 		if (sb_animated(layer, k)) return;
 	}
 	id key = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), keyPath);
 	char holdKey[48];
-	snprintf(holdKey, sizeof(holdKey), "hakios.hold.%s", keyPath);
+	snprintf(holdKey, sizeof(holdKey), "darwin.hold.%s", keyPath);
 	id hk = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), holdKey);
 	id v = ((id (*)(id, SEL, const void *, const char *))objc_msgSend)((id)objc_getClass("NSValue"), sel_registerName("valueWithBytes:objCType:"), value, type);
 	id a = ((id (*)(id, SEL, id))objc_msgSend)((id)objc_getClass("CABasicAnimation"), sel_registerName("animationWithKeyPath:"), key);
@@ -1823,7 +1823,7 @@ sb_clip_set_center(id self, SEL cmd, CGPoint c)
 	CGPoint old = ((CGPoint (*)(id, SEL))objc_msgSend)(layer, sel_registerName("position"));
 	long nm = sb_modifier_count(layer);
 	bool holding = ((id (*)(id, SEL, id))objc_msgSend)(layer, sel_registerName("animationForKey:"),
-	    ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "hakios.hold.bounds")) != nil;
+	    ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "darwin.hold.bounds")) != nil;
 
 	sb_uiview_set_center(self, cmd, c);
 	/* (with its bounds: the position that went with them) */
@@ -1858,7 +1858,7 @@ sb_add_modifier(id self, SEL cmd, id modifier)
 	sb_old_add_modifier(self, cmd, modifier);
 	for (int k = 0; k < 2; k++) {
 		id hk = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"),
-		    k == 0 ? "hakios.hold.bounds" : "hakios.hold.position");
+		    k == 0 ? "darwin.hold.bounds" : "darwin.hold.position");
 		if (((id (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("animationForKey:"), hk) != nil) {
 			((void (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("removeAnimationForKey:"), hk);
 		}
@@ -1874,7 +1874,7 @@ sb_clip_hold_install(void)
 	Method m = class_getInstanceMethod(layer, sel_registerName("addPresentationModifier:"));
 
 	if (clip == Nil || b == NULL || c == NULL || m == NULL) {
-		say("hakios: SpringBoard: the card's clip hold: %s\n", clip == Nil ? "no _SBFActualClippingView" : "a method is missing");
+		say("darwin: SpringBoard: the card's clip hold: %s\n", clip == Nil ? "no _SBFActualClippingView" : "a method is missing");
 		return;
 	}
 	sb_uiview_set_bounds = (void (*)(id, SEL, CGRect))method_getImplementation(b);
@@ -1892,7 +1892,7 @@ sb_clip_hold_install(void)
 
 __attribute__((constructor))
 static void
-hakios_springboard_init(void)
+darwin_springboard_init(void)
 {
 	const char *name = getprogname();
 	size_t length = 0;
@@ -1911,8 +1911,8 @@ hakios_springboard_init(void)
 		if ((say_fd = open("/dev/console", O_WRONLY | O_NOCTTY)) < 0) {
 			say_fd = 2;
 		}
-		say("hakios: in %s[%d]: its layers are said on the notification com.hakios.layers\n", name, getpid());
-		notify_register_dispatch("com.hakios.layers", &token, dispatch_get_main_queue(), ^(__unused int t) {
+		say("darwin: in %s[%d]: its layers are said on the notification com.darwin.layers\n", name, getpid());
+		notify_register_dispatch("com.darwin.layers", &token, dispatch_get_main_queue(), ^(__unused int t) {
 			layers();
 		});
 		main_other = true;
@@ -1935,13 +1935,13 @@ hakios_springboard_init(void)
 	 * Everything the Metal driver says, it says with printf, and SpringBoard's standard output
 	 * goes nowhere -- so inside this process every refusal our driver prints has been invisible.
 	 * That is not a small blindness: the boot of 22 October showed SpringBoard dying in Siri's
-	 * orb with MTLCreateSystemDefaultDevice() answering HakiosMetalDevice, which means our
+	 * orb with MTLCreateSystemDefaultDevice() answering DarwinMetalDevice, which means our
 	 * device was there and refused something, and the sentence naming what was written to a
 	 * file descriptor that is closed. Pointing stdout at stderr, which IS the console here, is
 	 * the whole fix and it costs nothing: the driver keeps its printf, and we get to read it.
 	 */
 	if (dup2(say_fd, 1) < 0) {
-		say("hakios: stdout could not be pointed at the console; the driver's own lines stay lost\n");
+		say("darwin: stdout could not be pointed at the console; the driver's own lines stay lost\n");
 	}
 	/*
 	 * And unbuffered, which is the half of this that is easy to leave out and would waste the
@@ -1957,7 +1957,7 @@ hakios_springboard_init(void)
 	_dyld_register_func_for_add_image(image_added);         /* Siri's orb, whose framework comes late */
 	/* boot-arg setup=1: the setup assistant ("Hello") as on an iPhone, when the purplebuddy state says it is not done
 	 * (a new data volume: the small image carries no such state, root26-darwin.sh SETUP=1). Metal draws it, and
-	 * activation is answered above and by mobileactivationd (libhakios-mad). Without it: refused, as before. */
+	 * activation is answered above and by mobileactivationd (libdarwin-mad). Without it: refused, as before. */
 	{
 		char args[1024] = { 0 };
 		size_t size = sizeof(args) - 1;
@@ -1999,14 +1999,14 @@ hakios_springboard_init(void)
 	battery_lvl = (IMP)original_battery_level;
 	battery_st  = (IMP)original_battery_state;
 	sb_clip_hold_install();
-	say("hakios: SpringBoard: activation %s, setup assistant %s, application snapshots %s, the side button's long press %s, "
+	say("darwin: SpringBoard: activation %s, setup assistant %s, application snapshots %s, the side button's long press %s, "
 	    "battery level %s, battery state %s, poster switcher %s\n",
 	    activation ? "answered here" : "NOT replaced",
 	    setup_wanted ? "as on an iPhone (setup=1)" : original_set_setup_required_reason ? "refused" : "NOT replaced",
 	    snapshot_format ? "as JPEG" : "NOT changed", original_lock_long_press ? "checked" : "NOT checked",
 	    battery_lvl ? "from QG" : "NOT replaced", battery_st ? "from QG" : "NOT replaced",
 	    poster_switcher ? "not offered" : "NOT withheld");
-	say("hakios: battery UI: shows%% %s, set-shows%% %s, bolt %s, chargePercent %s, setChargePercent %s, lockscreen ring %s\n",
+	say("darwin: battery UI: shows%% %s, set-shows%% %s, bolt %s, chargePercent %s, setChargePercent %s, lockscreen ring %s\n",
 	    original_battery_view_shows_percentage ? "ok" : "NO",
 	    original_battery_view_set_shows_percentage ? "ok" : "NO",
 	    original_battery_view_should_show_bolt ? "ok" : "NO",
@@ -2046,21 +2046,21 @@ hakios_springboard_init(void)
 				control_center_fades(arguments);
 			}
 		}
-		say("hakios: battery: SOC=%d%% battery=%d charger=%d charging=%d\n",
+		say("darwin: battery: SOC=%d%% battery=%d charger=%d charging=%d\n",
 	    sysctl_int("kern.redwood.battery_soc"), sysctl_int("kern.redwood.battery_present"),
 	    sysctl_int("kern.redwood.battery_charger_present"), sysctl_int("kern.redwood.battery_charging"));
 		battery_post_notifications();
 	});
-	notify_register_dispatch("com.hakios.unlock", &token, dispatch_get_main_queue(), ^(__unused int t) {
+	notify_register_dispatch("com.darwin.unlock", &token, dispatch_get_main_queue(), ^(__unused int t) {
 		unlock();
 	});
-	notify_register_dispatch("com.hakios.layers", &token, dispatch_get_main_queue(), ^(__unused int t) {
+	notify_register_dispatch("com.darwin.layers", &token, dispatch_get_main_queue(), ^(__unused int t) {
 		layers();
 	});
-	notify_register_dispatch("com.hakios.switcher", &token, dispatch_get_main_queue(), ^(__unused int t) {
+	notify_register_dispatch("com.darwin.switcher", &token, dispatch_get_main_queue(), ^(__unused int t) {
 		switcher();
 	});
-	notify_register_dispatch("com.hakios.open", &token, dispatch_get_main_queue(), ^(__unused int t) {
+	notify_register_dispatch("com.darwin.open", &token, dispatch_get_main_queue(), ^(__unused int t) {
 		open_requested();
 	});
 	/*
@@ -2081,7 +2081,7 @@ hakios_springboard_init(void)
 
 		if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && (arg = strstr(args, "autounlock=0")) != NULL &&
 		    (arg == args || arg[-1] == ' ')) {
-			say("hakios: the lock screen stays until it is swiped away (autounlock=0)\n");
+			say("darwin: the lock screen stays until it is swiped away (autounlock=0)\n");
 			return;
 		}
 	}
