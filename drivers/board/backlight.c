@@ -56,7 +56,9 @@
  * qcom,mdss-dsi-bl-min-level / -max-level, qcom,mdss-dsi-bl-inverted-dbv (MSB first), the panel's mode --
  * and in its SoC's file the DSI controller (mdss_dsi0 "dsi_ctrl") and the display clock controller's
  * offsets (Linux dispcc-*.c). `tools/boards.py new --dts` reads most of it from the device tree. Until
- * then the boot-args above do the same, and a board not described at all gets backend soft.
+ * then the boot-args above do the same (the loader adds them from the phone's own device tree: the panel in use's
+ * qcom,mdss-dsi-bl-* and the first DSI controller), and a board not described at all, or one whose SoC's display
+ * clocks are not, gets backend soft.
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
@@ -173,9 +175,14 @@ bl_choose(void)
 	if (profile.backend == BL_DCS && (profile.dsi == 0 || profile.dispcc == 0 || profile.gcc == 0 ||
 	    profile.raw_min == 0 || profile.raw_max <= profile.raw_min || (profile.bytes != 1 && profile.bytes != 2) ||
 	    (profile.bytes == 1 && profile.raw_max > 0xff))) {
-		say("backlight: %s: no complete DCS profile (DSI %#x, %u to %u, %u bytes): nothing done\n", profile.board,
-		    profile.dsi, profile.raw_min, profile.raw_max, profile.bytes);
-		profile.backend = BL_NONE;
+		/*
+		 * Not the panel itself, then, but the picture: darkened on its way to the panel (backend soft), which any
+		 * phone can do. Where this SoC's display clocks are not described, or the panel's numbers are not known.
+		 */
+		say("backlight: %s: no complete DCS profile (DSI %#x, display clocks %#x, %u to %u, %u bytes): the picture is "
+		    "darkened instead (backend soft)\n", profile.board, profile.dsi, profile.dispcc, profile.raw_min, profile.raw_max,
+		    profile.bytes);
+		profile.backend = mode == 2 ? BL_SOFT : BL_NONE;
 	}
 	chosen = true;                  /* (last: whoever finds it set finds the profile filled) */
 	lck_mtx_unlock(&bl_choose_lock);
