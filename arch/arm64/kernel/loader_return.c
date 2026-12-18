@@ -916,6 +916,15 @@ memory_report(void)
 	printf("%s", line);
 	memory_volatile_surfaces("");
 	darwin_adreno_minute();                /* (and how warm the GPU is, if it is in use) */
+	{
+		/* (the addresses drivers' buffers come from: with them gone no memory helps, vm_kern.c) */
+		extern void darwin_tl(const char *format, ...) __printflike(1, 2);
+		extern void darwin_kmem_use(uint32_t *private_mb, uint32_t *shared_mb, uint32_t *of_mb);
+		uint32_t own = 0, shared = 0, of = 0;
+
+		darwin_kmem_use(&own, &shared, &of);
+		darwin_tl("memory: addresses for buffers: %u and %u of %u MB each\n", own, shared, of);
+	}
 }
 
 /*

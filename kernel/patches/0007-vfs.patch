@@ -20,7 +20,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  	int                     mdFlags;        /* flags */
  	int                     mdSecsize;      /* sector size */
  	int                     mdBDev;         /* Block device number */
-@@ -168,6 +171,75 @@ struct mdev {
+@@ -168,6 +171,86 @@ struct mdev {
  	void *          mdcdevb;
  } mdev[NB_MAX_MDEVICES];
  
@@ -36,7 +36,14 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
 +} mdTail[MD_TAIL_PIECES];
 +static unsigned mdTailPieces;
 +
-+extern vm_offset_t io_map(vm_map_offset_t phys_addr, vm_size_t size, unsigned int flags, vm_prot_t prot, bool unmappable);
++/*
++ * Where: below the kernel, in the addresses from VM_MIN_KERNEL_ADDRESS on that kernel_map holds one entry over and nothing
++ * uses (64 GB of them). Not in kernel_map's own ranges: what devices are mapped in is 1 GB, and what is taken from there the
++ * drivers' buffers lack.
++ */
++#define MD_TAIL_VA      (VM_MIN_KERNEL_ADDRESS + (4ULL << 30))
++#define MD_TAIL_MOST    (32ULL << 30)
++extern vm_offset_t pmap_map(vm_map_address_t virt, vm_offset_t start, vm_offset_t end, vm_prot_t prot, unsigned int flags);
 +
 +static uint64_t
 +md_tail_map(uint64_t from)
@@ -44,6 +51,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
 +	static char text[256];
 +	const char *c = text;
 +	char *end;
++	uint64_t all = 0;
 +
 +	if (!PE_parse_boot_argn("rdtail", text, sizeof(text))) {
 +		return 0;
@@ -56,12 +64,15 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
 +		}
 +		c = end + 1;
 +		size = strtouq(c, &end, 16);
-+		if (end == c || pa == 0 || size == 0 || ((pa | size) & PAGE_MASK) != 0) {
++		if (end == c || pa == 0 || size == 0 || ((pa | size) & PAGE_MASK) != 0 ||
++		    size > MD_TAIL_MOST - all) {
 +			break;
 +		}
 +		mdTail[mdTailPieces].from = from;
 +		mdTail[mdTailPieces].size = size;
-+		mdTail[mdTailPieces].at = io_map(pa, size, VM_WIMG_COPYBACK, VM_PROT_READ | VM_PROT_WRITE, false);
++		mdTail[mdTailPieces].at = MD_TAIL_VA + all;
++		pmap_map(mdTail[mdTailPieces].at, pa, pa + size, VM_PROT_READ | VM_PROT_WRITE, VM_WIMG_COPYBACK);
++		all += size;
 +		mdTailPieces++;
 +		from += size;
 +		if (*end != ',') {
@@ -96,7 +107,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  /* mdFlags */
  #define mdInited        0x01    /* This device defined */
  #define mdRO            0x02    /* This device is read-only */
-@@ -179,6 +251,7 @@ int mdevCMajor = -1;
+@@ -179,6 +262,7 @@ int mdevCMajor = -1;
  static int      mdevioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p, int is_char);
  dev_t           mdevadd(int devid, uint64_t base, unsigned int size, int phys);
  dev_t           mdevlookup(int devid);
@@ -104,7 +115,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  void            mdevremoveall(void);
  int             mdevgetrange(int devid, uint64_t *base, uint64_t *size);
  
-@@ -242,10 +315,24 @@ mdevrw(dev_t dev, struct uio *uio, __unused int ioflag)
+@@ -242,10 +326,24 @@ mdevrw(dev_t dev, struct uio *uio, __unused int ioflag)
  		}
  	}
  
@@ -130,7 +141,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  	}
  
  	status = uiomove64(mdata, count, uio);     /* Move the data */
-@@ -303,8 +390,13 @@ mdevstrategy(struct buf *bp)
+@@ -303,8 +401,13 @@ mdevstrategy(struct buf *bp)
  
  	if (buf_flags(bp) & B_READ) {                                   /* Is this a read? */
  		if (!(mdev[devid].mdFlags & mdPhys)) {                   /* Physical mapped disk? */
@@ -146,7 +157,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  		} else {
  			left = buf_count(bp);                                           /* Init the amount left to copy */
  			while (left) {                                                           /* Go until it is all copied */
-@@ -326,8 +418,13 @@ mdevstrategy(struct buf *bp)
+@@ -326,8 +429,13 @@ mdevstrategy(struct buf *bp)
  		}
  	} else {                                                                                        /* This is a write */
  		if (!(mdev[devid].mdFlags & mdPhys)) {                   /* Physical mapped disk? */
@@ -162,7 +173,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  		} else {
  			left = buf_count(bp);                                           /* Init the amount left to copy */
  			while (left) {                                                           /* Go until it is all copied */
-@@ -450,8 +547,8 @@ mdevioctl(dev_t dev, u_long cmd, caddr_t data, __unused int flag,
+@@ -450,8 +558,8 @@ mdevioctl(dev_t dev, u_long cmd, caddr_t data, __unused int flag,
  		}
  		memdev_info->mi_mdev = TRUE;
  		memdev_info->mi_phys = (mdev[devid].mdFlags & mdPhys) ? TRUE : FALSE;
@@ -173,7 +184,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  		break;
  
  	default:
-@@ -537,7 +634,7 @@ mdevinit(__unused int the_cnt)
+@@ -537,7 +645,7 @@ mdevinit(__unused int the_cnt)
  			}
  		}
  
@@ -182,7 +193,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  	}
  
  #endif /* CONFIG_MEMDEV_INSECURE */
-@@ -700,6 +797,14 @@ mdevadd(int devid, uint64_t base, unsigned int size, int phys)
+@@ -700,6 +808,14 @@ mdevadd(int devid, uint64_t base, unsigned int size, int phys)
  	mdev[devid].mdSecsize = DEV_BSIZE;                                      /* Set starting block size */
  	if (phys) {
  		mdev[devid].mdFlags |= mdPhys;                          /* Show that we are in physical memory */
@@ -197,7 +208,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  	}
  	mdev[devid].mdFlags |= mdInited;                                        /* Show we are all set up */
  	printf("Added memory device md%x/rmd%x (%08X/%08X) at %016llX for %016llX\n",
-@@ -720,6 +825,26 @@ mdevlookup(int devid)
+@@ -720,6 +836,26 @@ mdevlookup(int devid)
  	return mdev[devid].mdBDev;                                                      /* Return the device number */
  }
  
