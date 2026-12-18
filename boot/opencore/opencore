@@ -1,5 +1,5 @@
 #!/bin/sh
-# HakiOS OpenCore on macOS and Linux: ./opencore [command] (./opencore --help). Needs Python 3.9 or newer and nothing else.
+# HackiOS OpenCore on macOS and Linux: ./opencore [command] (./opencore --help). Needs Python 3.9 or newer and nothing else.
 # (paths given stay where they were typed: the repository goes on Python's path, the working folder is not changed)
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"

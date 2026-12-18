@@ -46,7 +46,7 @@
  * then to make files. A store that was torn or is half a different archive therefore leaves
  * /private/var as init made it rather than half filled.
  *
- * The boot guard (xnuloader/flashboot.c in hakios-xnu-kernel): the loader counts every start of a boot
+ * The boot guard (xnuloader/flashboot.c in hackios-xnu-kernel): the loader counts every start of a boot
  * bundle in a block of darwin's boot area and gives up on a generation that was started three times
  * without coming up. `bootok` is the "came up": the watcher says it once the run has lasted
  * BOOTOK_AFTER seconds, so a kernel or a userland that dies early is rolled back by itself.

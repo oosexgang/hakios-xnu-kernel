@@ -297,7 +297,7 @@ class Dump:
         if not firmware:
             self.files.update({name: digest for name, digest in self.earlier_digests().items()
                                if name.startswith('firmware/') and (self.out / name).is_file()})
-        manifest = {'tool': f'HakiOS OpenCore {__version__}', 'date': datetime.datetime.now().isoformat(timespec='seconds'),
+        manifest = {'tool': f'HackiOS OpenCore {__version__}', 'date': datetime.datetime.now().isoformat(timespec='seconds'),
                     'root': root, 'device': props.get('ro.product.device', ''), 'notes': self.notes,
                     'files': dict(sorted(self.files.items()))}
         (self.out / 'manifest.json').write_text(json.dumps(manifest, indent=1))

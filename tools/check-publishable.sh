@@ -43,9 +43,11 @@ me=$(git config user.email)
 scan -HIoE "[A-Za-z0-9._%+-]+@(gmail|qq|163|outlook|hotmail|icloud|me)\\.com" | grep -v ":$me\$" | while read -r f; do echo "e-mail: $f"; done | grep . && bad=1
 # names of the tools used to write this (the repository is the author's own)
 scan -lIi "cl[a]ude\\|anthrop[i]c" | while read -r f; do echo "tool name: $f"; done | grep . && bad=1
-# the project's old name (it is Darwin now)
-scan -lIi --exclude=export.local "hac[k]ios" | while read -r f; do echo "old name: $f"; done | grep . && bad=1
-tr '\0' '\n' < "$list" | grep -i "hac[k]ios" | while read -r f; do echo "old name in path: $f"; done | grep . && bad=1
+# the project's name misspelt: it is HackiOS (the code's own names are darwin's). Licences and copyright lines, the
+# changelog of the time it was called otherwise and OpenCore's old copy here keep what they say
+scan -HI "Hak[i]OS" | grep -vE "^\./(LICENSES/|CHANGELOG\.md|boot/opencore/)|Copyright|HakiOS authors|SPDX" | cut -d: -f1 | sort -u |
+	while read -r f; do echo "old name: $f"; done | grep . && bad=1
+tr '\0' '\n' < "$list" | grep -i "hak[i]os" | grep -v "^./boot/opencore/" | while read -r f; do echo "old name in path: $f"; done | grep . && bad=1
 # embedded byte arrays (a firmware turned into a header) above 64 rows; the Arcturus library's test fixtures are
 # the bitcode of its own kernels (graphics/arcturus/tools/kernels/*.ll, made by graphics/arcturus/Makefile), not someone else's
 for f in $(scan -lIE "0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x"); do

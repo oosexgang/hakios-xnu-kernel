@@ -10,31 +10,31 @@ Apple 的内核和 Darwin 的词。每个条目说明该术语的一般含义，
 
 | 术语 | 含义 |
 | --- | --- |
-| **Assembled tree**（组装好的目录树） | 被编译的 XNU 源码树：Apple 固定版本的发布，复制进 `kernel/overlay/` 并应用 `kernel/patches/`。`kernel/assemble.sh` 在仓库旁边生成它（`../xnu-12377-hakios`，或 `XNU_SRC` 所指的位置）；常常简称 "the tree"（目录树）。 |
+| **Assembled tree**（组装好的目录树） | 被编译的 XNU 源码树：Apple 固定版本的发布，复制进 `kernel/overlay/` 并应用 `kernel/patches/`。`kernel/assemble.sh` 在仓库旁边生成它（`../xnu-12377-darwin`，或 `XNU_SRC` 所指的位置）；常常简称 "the tree"（目录树）。 |
 | **Board**（板子） | 内核可以运行的一台机器：一部手机，或者模拟器。它由板级文件和 SoC 文件描述，构建时成为内核表中的一行，启动时按名称找到。 |
 | **Board file**（板级文件） | 设备包的 `board.dts`：一台设备有什么。它的 SoC、它的 `features`，以及 `backlight { }`、`buttons { }`、`gpu { }`、`loader { }` 和 `boot { }` 等节。每个键都在 `arch/arm64/boot/dts/_template/board.dts` 中有说明。 |
 | **`build/boards` tables**（板子表） | `tools/boards.py gen` 根据现有的设备包和 SoC 文件写出的三个头文件：`board_table.h`（内核的）、`platforms.h`（加载器的）、`user_boards.h`（插入库的）。从不提交；每次构建自己生成。 |
-| **`darwin-board`** | 加载器交给内核的设备树中的属性 `/chosen/darwin-board`：板子的名称。内核据此查找自己的那一行（`drivers/board/board.c` 中的 `hakios_board()`）。 |
+| **`darwin-board`** | 加载器交给内核的设备树中的属性 `/chosen/darwin-board`：板子的名称。内核据此查找自己的那一行（`drivers/board/board.c` 中的 `darwin_board()`）。 |
 | **`darwin-renoir`** | 团队的工作目录树，没有公开。`darwin/` 中的脚本在仓库旁边寻找它；见 [architecture.md](architecture.zh.md) 中的 "What is not in this repository"。 |
 | **Device package**（设备包） | 一个目录 `NAME/`，含有一部手机的 `board.dts`、README 和说明。设备包保存在 `devices` 分支上；`tools/device.py add NAME` 把一个设备包复制到检出的 `arch/arm64/boot/dts/NAME/` 中。见 [arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.zh.md)。 |
 | **Device repository**（设备仓库） | 一部手机自己的、独立于本仓库的 git 仓库：顶层是它的设备包，还有 `BUILDING.md`、`.gitignore` 和每次推送时的检查（`tools/device.py init` 根据 `samples/device-repo/` 生成），以及发布在 `images/` 中的镜像。`tools/device.py add --from URL` 和 `make phone FROM=URL` 从它构建。 |
 | **`devices` branch**（`devices` 分支） | 保存设备包的 git 分支，每部手机一个目录，不含任何代码。主分支不描述任何手机。 |
 | **Export**（导出） | 两个互不相关的命令。`kernel/export.sh` 把在组装好的目录树中所做的工作取回到 `kernel/overlay/` 和 `kernel/patches/`。`tools/device.py export` 把在检出中制作的设备包复制到 `devices` 分支的检出中。 |
 | **Fake kernel**（假内核） | `workbench/fakekernel/`：XNU 接口中刚好够用的一部分，使驱动自己的源文件能够作为主机程序编译和运行，面对的是它寄存器的模型。见 [workbench/README.md](../workbench/README.md)。 |
-| **Feature**（功能） | 板级文件 `features` 列表中的一个名称，允许某个驱动在这块板子上启动（`cpufreq-epss`、`gpu-a660`、`touch-goodix`）。在内核中，它是 `drivers/board/board.h` 中的一个 `HAKIOS_HAS_...` 位，用 `hakios_board_has()` 查询。 |
+| **Feature**（功能） | 板级文件 `features` 列表中的一个名称，允许某个驱动在这块板子上启动（`cpufreq-epss`、`gpu-a660`、`touch-goodix`）。在内核中，它是 `drivers/board/board.h` 中的一个 `DARWIN_HAS_...` 位，用 `darwin_board_has()` 查询。 |
 | **I/O window**（I/O 窗口） | 覆盖 SoC 外设的一段物理地址范围，由加载器告诉内核。SoC 文件 `platform { }` 中的 `io-base` 和 `io-size`；设备树中没有它。 |
 | **Identity**（身份信息） | Darwin 被告知自己运行在哪一款 iPhone 上：型号、屏幕、振动和相机闪光灯，复制自某个 iPhone IPSW 中的设备树（`arch/arm64/boot/mkidentity.py`）。这是 Apple 的数据：构建进加载器，供构建者自己的手机使用（`identity.h`），或者放在 payload 中（`identity` 条目，`tools/image.py personalize`），从不出现在发布的内容中。不要与单台设备的序列号和 ECID 混淆（启动参数中的 `identity=`，`tools/identity.py`）。 |
 | **Image**（镜像） | 一部手机的加载器、内核和启动参数组成的一个文件（`tools/image.py build`，[images.md](images.md)）：`NAME.payload`，以及包含手机 UEFI 的 `boot.img`，另有一个记录了内容的 `manifest.json`。 |
 | **Inserted library**（插入库） | 本项目的一个小型库，内核在某个指定的 Darwin 进程启动时把它放进去（`kern.exec_inject`）；也叫 injected（注入）。源码在 `darwin/userland/inject_*.c`；小镜像的 `etc/inject.conf` 说明哪个进程得到哪个库。 |
 | **Loader**（加载器） | `arch/arm64/boot/`：一个扮演 iBoot 角色的 UEFI 应用程序。它在 RAM 中找到 payload，构建 Apple 格式的设备树和 `boot_args`，指明板子并跳转到内核；之后接收内核的日志。 |
 | **Look-only level**（只读级别） | 驱动启动参数的一个取值，此时它读取并记录日志，但什么也不写，通常为 1（`backlight=1`、`ddr=1`、`thermal=1`）。文档中写作 "look only"、"reads only" 或 "only looks"。 |
-| **Overlay** | `kernel/overlay/`：HakiOS 加到 XNU 中的文件，作为普通源码保存在它们在 XNU 树中的位置上。不是设备树 overlay；[porting.zh.md](porting.zh.md) 提到过一次后者。 |
+| **Overlay** | `kernel/overlay/`：HackiOS 加到 XNU 中的文件，作为普通源码保存在它们在 XNU 树中的位置上。不是设备树 overlay；[porting.zh.md](porting.zh.md) 提到过一次后者。 |
 | **`pacstrip`** | `arch/arm64/tools/pacstrip.c`：把 Mach-O 或 dyld 共享缓存中的每条 PAC 指令改写为对应的普通指令，并重新计算代码签名的页哈希，使 arm64e 代码能在没有指针认证的核心上运行。 |
 | **Part driver**（部件驱动） | 为某个部件按某部手机的接线方式编写的驱动，例如触摸控制器或功放。它只在列入了其功能的板子上运行；[drivers.md](drivers.md) 的 Portability 一栏中写作 "part"。 |
 | **Payload** | 加载器启动的东西：内核、镜像和启动参数放在 RAM 的一个块中，格式在文档中称为 "XNUP"。由 `arch/arm64/boot/mkpayload.py` 打包。 |
-| **`hakios_*`** | 本项目符号（函数、类型、`/dev` 节点）的前缀。本项目的文件则放在 `board/` 目录中（`bsd/dev/board/`）。它与代码是为哪部手机写的无关：那由板子决定。 |
+| **`darwin_*`** | 本项目符号（函数、类型、`/dev` 节点）的前缀。本项目的文件则放在 `board/` 目录中（`bsd/dev/board/`）。它与代码是为哪部手机写的无关：那由板子决定。 |
 | **Resident loader**（常驻加载器） | 在内核运行期间留在内存中的加载器，内核返回时取得日志，并通过 USB 接收下一次运行。`arch/arm64/boot/` 就是这样工作的；文档也用这个名称指 `darwin-renoir` 中一个单独的 USB 加载器。 |
-| **Small image**（小镜像） | 小型 APFS 根镜像（`/hakios`）：本项目自己的根目录树，含插入库、固件目录和 `etc/inject.conf`。由 `darwin/userland/root26-darwin.sh` 构建；也叫 root image（根镜像，`darwin/tools/boot26.py` 的 `--root`）。 |
+| **Small image**（小镜像） | 小型 APFS 根镜像（`/darwin`）：本项目自己的根目录树，含插入库、固件目录和 `etc/inject.conf`。由 `darwin/userland/root26-darwin.sh` 构建；也叫 root image（根镜像，`darwin/tools/boot26.py` 的 `--root`）。 |
 | **SoC file**（SoC 文件） | 设备包的 `soc.dtsi`：其芯片的各个模块在哪里（中断控制器、核心、时钟控制器、DSI 控制器、传感器）。使用该芯片的每个设备包都有一份副本。每个键都在 `arch/arm64/boot/dts/_template/soc.dtsi` 中有说明。 |
 | **Stand-in**（替代品） | 代替某个闭源或缺失之物的代码。主要是 `drivers/iokit/` 中 Apple 闭源内核扩展的替代品（名为 `Mini...` 的文件）；也包括测试中虚构的手机，以及 Apple `iig` 的替代品。 |
 | **System image**（系统镜像） | 含有 Darwin 本身的大型 APFS 镜像：从 IPSW 中挑选的文件，其中每个 arm64e Mach-O 和共享缓存都经过 `pacstrip` 处理，还有 launchd 的任务。由 `darwin/tools/mkimage26.py` 构建；[ram-budget.md](ram-budget.md) 讨论它的大小。 |

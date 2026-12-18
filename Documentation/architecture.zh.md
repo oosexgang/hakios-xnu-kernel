@@ -25,7 +25,7 @@ stock fastboot ──"fastboot boot"──► UEFI
                                       │
                                       ▼
                          kernel (kernel/: Apple's XNU + overlay + patches)
-                           - looks its board up in the generated table (hakios_board())
+                           - looks its board up in the generated table (darwin_board())
                            - starts only the drivers the board lists and the boot-args ask for
                            - the root file system and /var live in RAM
                                       │
@@ -41,7 +41,7 @@ stock fastboot ──"fastboot boot"──► UEFI
   USB shell；只在内存中）。
 - 加载器（`arch/arm64/boot/`，一个 UEFI 应用）：根据 UEFI 报告的帧缓冲找到自己的板子；构建 Apple 格式的设备树和
   boot_args；在 `/chosen/darwin-board` 中传递板子的名字；常驻：接收内核的日志，通过 USB 接收下一次运行。
-- 内核（`kernel/`：Apple 的 XNU 加上 overlay 和补丁）：在生成的表中查找自己的板子（`hakios_board()`）；只启动板子
+- 内核（`kernel/`：Apple 的 XNU 加上 overlay 和补丁）：在生成的表中查找自己的板子（`darwin_board()`）；只启动板子
   列出的、并且启动参数要求的驱动；根文件系统和 `/var` 都在内存中。
 - Darwin 用户空间，除指针认证之外未经修改：launchd → backboardd → SpringBoard → 应用；我们的一些小库被注入到
   少数几个进程中（`darwin/userland/`）。
@@ -84,7 +84,7 @@ device packages                     tools/boards.py gen        build/boards/boar
   `tools/device.py add renoir`（或 `make device DEVICE=renoir`）把一个设备包复制到检出目录的
   `arch/arm64/boot/dts/NAME/`，git 在那里忽略它：设备包在保存它的地方修改。`tools/device.py available` 列出分支上
   有哪些，`list` 列出这里有哪些，`remove` 移除一个，`--from SOURCE` 从某个目录、另一个分支或提交中取设备包。
-- `tools/boards.py` 在 `arch/arm64/boot/dts/`、`--devices DIR` 以及环境变量 `HAKIOS_DEVICES`（写法同 `PATH`）的
+- `tools/boards.py` 在 `arch/arm64/boot/dts/`、`--devices DIR` 以及环境变量 `DARWIN_DEVICES`（写法同 `PATH`）的
   各个目录中查找设备包。
 - **板级文件**说明设备有什么：它的 SoC、可以启动的驱动（`features`）、面板亮度如何设置、温度下限、加载器如何
   识别它、它的默认启动参数。
@@ -105,8 +105,8 @@ device packages                     tools/boards.py gen        build/boards/boar
   `phone-scmi`（一颗虚构的芯片，核心的频率由固件通过 SCMI 管理）、`phone-buses`（一颗虚构的芯片，PMIC 仲裁器为
   第 7 版，手机的 PMIC 在它的第二条总线上）以及 `phone-i2c`（一颗只有引脚和 RPMh 的虚构芯片，手机的触摸控制器接在
   I2C 上）。
-- 启动时内核按 `/chosen/darwin-board` 找到自己那一行。驱动在启动前询问 `hakios_board_has(HAKIOS_HAS_…)`，并从
-  `hakios_board()` 读取地址。不在表中的板子没有任何功能：在没有人描述过的机器上，不会碰任何手机的东西。
+- 启动时内核按 `/chosen/darwin-board` 找到自己那一行。驱动在启动前询问 `darwin_board_has(DARWIN_HAS_…)`，并从
+  `darwin_board()` 读取地址。不在表中的板子没有任何功能：在没有人描述过的机器上，不会碰任何手机的东西。
 
 细节和每一个键：[arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/README.zh.md)、
 `arch/arm64/boot/dts/_template/board.dts` 和 `arch/arm64/boot/dts/_template/soc.dtsi`。
@@ -116,10 +116,10 @@ device packages                     tools/boards.py gen        build/boards/boar
 | 路径 | 内容 |
 | --- | --- |
 | `kernel/UPSTREAM` | Apple 的发布版本，按提交固定。 |
-| `kernel/overlay/` | HakiOS 添加的文件，作为普通源文件放在 XNU 源码树中各自的位置。 |
+| `kernel/overlay/` | HackiOS 添加的文件，作为普通源文件放在 XNU 源码树中各自的位置。 |
 | `kernel/patches/` | 对 Apple 自己文件的改动，按主题分为 7 个补丁（`kernel/verify.sh` 打印每一侧有多少文件）。 |
 | `kernel/assemble.sh`、`export.sh`、`verify.sh` | 生成要编译的源码树；把改动取回来；检查往返一致。 |
-| `kernel/syntax-check.sh` | 用任意 clang 编译 HakiOS 添加的代码，检查语法、类型以及打印内容的格式。 |
+| `kernel/syntax-check.sh` | 用任意 clang 编译 HackiOS 添加的代码，检查语法、类型以及打印内容的格式。 |
 | `kernel/build.sh`、`deps/`、`host/`、`iig-impl/` | 在 Linux 上的构建。 |
 
 overlay 提供的内容，按启动时遇到的顺序：
@@ -139,8 +139,8 @@ overlay 提供的内容，按启动时遇到的顺序：
    只写一次，有逻辑的部分在主机上测试；[writing-a-driver.zh.md](writing-a-driver.zh.md) 列出了它们。
 
 命名：移植添加到内核的东西放在 `board/` 目录中（`bsd/dev/board/`、`bsd/sys/board/`），或者以自己的名字放在 Apple
-文件旁边（`iokit/Kernel/BoardGPU.cpp`、`osfmk/arm64/psci_smp.c`）；符号名为 `hakios_*`（`/dev/hakios-touch`、
-`HakiosGPU` 服务）。文件按其功能命名；某个部件的驱动以该部件命名。代码中没有任何名字说明它是为哪台手机写的：
+文件旁边（`iokit/Kernel/BoardGPU.cpp`、`osfmk/arm64/psci_smp.c`）；符号名为 `darwin_*`（`/dev/darwin-touch`、
+`DarwinGPU` 服务）。文件按其功能命名；某个部件的驱动以该部件命名。代码中没有任何名字说明它是为哪台手机写的：
 那是板子要说的。
 
 更多：[kernel/README.md](../kernel/README.md)、[kernel/patches/README.md](../kernel/patches/README.md)。

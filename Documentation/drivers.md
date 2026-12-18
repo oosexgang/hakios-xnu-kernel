@@ -24,7 +24,7 @@ needs its feature in the board's `features`.
 | `osfmk/arm64/psci_smp.c` | The other cores, started through PSCI. `cpus=N`. The system's sleep (`syssleep=1`): the other cores switched off, the boot processor waiting in WFI for the power button or a wake; seen on a phone, seven sleeps in a row. | any |
 | `osfmk/arm64/loader_return.c` | Return to the loader with the log, on exit and on panic. | any |
 | `osfmk/arm64/a64emu.c` | The few arm64e instructions an ARMv8.2 core lacks, emulated when they trap. | any |
-| `osfmk/arm64/prof.c`, `user_exception_trace.c` | A sampling profiler (`hakios_prof=NAME`) and crash descriptions (`systrace=`). | any |
+| `osfmk/arm64/prof.c`, `user_exception_trace.c` | A sampling profiler (`darwin_prof=NAME`) and crash descriptions (`systrace=`). | any |
 | `iokit/Kernel/GenericARMPE.cpp` | The platform expert: CPUs, the time of day, the wakes powerd asks for. | any |
 | `bsd/dev/board/board.c` | Which board this is; `hw.board.*`. | data |
 | `bsd/dev/board/drivers.c` | The list every driver below is started from, in order. | any |
@@ -56,7 +56,7 @@ global surfaces.
 | --- | --- | --- | --- |
 | `bsd/dev/board/backlight.c` | Panel brightness: MIPI DCS through a Qualcomm DSI controller, or software. Automatic brightness. | `backlight { }` / `backlight=` | data |
 | `bsd/dev/board/adreno.c` | Adreno 642/642L bring-up, step by step: clocks, GMU, zap shader, first frame. | `gpu-a660`, `gpu { }` / `gpu=1`, `adreno=` | data for a 642 or 642L (`gpu { }`, and `adreno { }` of the SoC file for where its blocks are); another Adreno generation: the driver |
-| `bsd/dev/board/input.c` | `/dev/hakios-touch`: the queue of touches and button presses every source feeds. | — | any |
+| `bsd/dev/board/input.c` | `/dev/darwin-touch`: the queue of touches and button presses every source feeds. | — | any |
 | `bsd/dev/board/goodix.c` | Goodix GT9916 or FocalTech FT3680 touch controller on an SPI serial engine. | `touch-goodix` / `touchscreen=1`; `touchscreen=-1` only looks | part; which engine, its clocks, the pins and the supply are data (`touch { }`) |
 | `bsd/dev/board/fts.c` | FocalTech FT3658U touch controller on an SPI serial engine. | `touch-ft3658u` / `touchscreen=1`; `touchscreen=-1` only looks | part; which engine, its clocks, the pins and the supplies are data (`touch { }`) |
 | `bsd/dev/board/ft5x06.c` | FocalTech touch controller of the FT5x06 register family (FT5x06, FT5x46, FT6x36 ...) on I2C, the bus driven by hand on two of the SoC's pins. Reads only: nothing is written into the chip, no firmware is uploaded (a chip without its own flash, an FT8719, is not this driver's). Not run on a phone. | `touch-ft5x06`, `touch-i2c { }` / `touchscreen=1`; `touchscreen=-1` only looks (the pins, the chip's identity); `ft5x06_steps=N` | part; its pins, address, supplies, fingers and coordinates are data (`touch-i2c { }`) |
@@ -101,7 +101,7 @@ or not known). `board/battery.c` works the minutes out of every reading it hands
 | the charge | the gauge's count in uAh; without one, the full charge it has learnt at the percentage shown |
 | nothing said | for the first half minute of an average; under 20 mA either way; on a port and not charging; with no battery; when no charge in uAh is known -- the loader's cache alone (`battery-uefi` without `adsp=1`) has a percentage and no charge, so a phone with only that is never told a time; beyond 65534 minutes |
 
-`kern.hakios.battery_minutes` (-1 not known, -2 switched off) and `kern.hakios.battery_average_ma` (more than 0 into
+`kern.darwin.battery_minutes` (-1 not known, -2 switched off) and `kern.darwin.battery_average_ma` (more than 0 into
 the battery) have what was worked out, and the log says it once each time the charge turns (`battery: at -412 mA on
 average, 371 min until it is empty`). `battery_time=0` works nothing out and leaves the three keys off the power
 source, as it was before. After the idea of the OnePlus Nord 2 port's piece 0701. **Not run on a phone**: that powerd
@@ -115,7 +115,7 @@ side to see it by.
 | --- | --- | --- | --- |
 | `bsd/dev/board/adsp.c` | The audio DSP: started, and spoken to. Also carries the battery manager. | `adsp`, `adsp { }` / `adsp=1` | phone: the firmware directory, memory size and the gauge's units are data (`adsp { }`); the DSP's own addresses are the 7-series' |
 | `bsd/dev/board/ssc.c`, `board/fastrpc.c` | Qualcomm's sensor hub (SSC) on the audio DSP, its registry served over FastRPC: the accelerometer, gyroscope, magnetometer, light and proximity sensor, steps and the pick-up gesture, for backboardd (`sys/board/motion.h`). | `adsp=1 sensors=1` | phone |
-| `bsd/dev/board/audio.c` | `/dev/hakios-audio`: what Darwin plays, to whichever sink is there. | — | any |
+| `bsd/dev/board/audio.c` | `/dev/darwin-audio`: what Darwin plays, to whichever sink is there. | — | any |
 | `bsd/dev/board/sound.c`, `board/guard.c` | What the DSP is told so the AW88261 speakers play; speaker protection. | `speaker-aw88261` / `sound=N` with `adsp=1` | part; the sound's pins, its TDM interface and the DSP's stream are data (`speaker { }`, `smmu { }`) |
 | `bsd/dev/board/mic.c` | The microphones on a WCD938x codec, through the DSP. | `mic-wcd938x` / `mic=N` with `adsp=1` | part; the codec's reset pin is data (`mic { }`), and so are the LPASS blocks and the SoundWire pins (`lpass { }`) |
 | `bsd/dev/board/speaker.c` | Two Awinic AW88261 amplifiers on I2C. | `speaker-aw88261` / `speaker_probe=` | part; the bus's pins, each amplifier's address and interrupt and the sound's four pins are data (`speaker { }`) |
@@ -143,7 +143,7 @@ empties; a stray byte or a packet cut short throws away what follows until the l
 step again; a packet that goes out in part has its command cancelled, and the controller is sent nothing more).
 Broadcom's and Apple's vendor commands, Default Erroneous Data Reporting and the LE periodic advertiser list size are
 answered in the kernel; the controller's own vendor events are not handed on; Read Local Supported Commands has the
-LE commands bluetoothd counts on said (`board/bt_hci.h`, `bt_quirks=`; after HakiOS's MediaTek port and the OnePlus
+LE commands bluetoothd counts on said (`board/bt_hci.h`, `bt_quirks=`; after HackiOS's MediaTek port and the OnePlus
 Nord 2 port of iOS built on it, APSL 2.0). Before it is handed over, the controller is given the firmware
 `bluetooth { }` names -- `rampatch` (the patch to its ROM, a TLV `.tlv` or an ELF `.mbn`) and `nvm` (its
 configuration), taken from the phone's own `vendor/firmware` into the small image's `firmware` directory -- in segments
@@ -159,7 +159,7 @@ PMIC transfer. The v7 and v8 layouts have not been run on a phone. UART/PMIC/HCI
 comments; hardware behavior and the controller's actual version-event variant remain unverified.
 
 Wi-Fi (`wifi=1`) shows the radio its memory through the SMMU before the DSP is started, and takes it away at every
-ending: the DSP shut down, a run that ended before the DSP was started (the next kernel's `hakios_wifi_quiesce`), a
+ending: the DSP shut down, a run that ended before the DSP was started (the next kernel's `darwin_wifi_quiesce`), a
 bring-up whose memory ran out. When TrustZone refuses to shut the DSP down, the radio's stream is sent to fault rather
 than left translating into memory that is the next owner's. When the driver's start gives up (60 s) or the run ends
 before it is up, its rings' thread is stopped and the registers closed before the DSP goes. A
@@ -174,7 +174,7 @@ driver's work (`cancel_work_sync`) as before.
 | `bsd/dev/board/bt_uart.c` | Qualcomm Bluetooth power, H4 identification, and the controller's packets through the UART. | `bluetooth-wcn-uart` / `bt=-1`, `bt=1`, `bt=2` | data (`bluetooth { }`, `pins { }`, `clocks { }`, `rpmh { }`, `spmi { }`); shared SPMI v5/v6 |
 | `bsd/dev/board/bt_host.c`, `bt_hci.h`, `iokit/Kernel/BoardBluetooth.cpp` | Darwin's side of Bluetooth: bluetoothd's service, nodes, Skywalk channel and kernel control; what is answered or changed between it and the controller. | `bt=2`, `bt_quirks=` | any controller a driver hands over (`include/board/bt.h`) |
 | `bsd/dev/board/bt_wcn6750.c`, `board/bt_wcn6750_qca.h` | A WCN6750's Bluetooth wired as redwood has it (serial engine 7 of the first QUP, BT_EN on pin 85): power through RPMh, the UART at 3.2 Mbit/s, the phone's patch and NVM, Qualcomm's in-band sleep answered; the controller handed to Darwin. What ran on the phone; `bt_uart.c` takes the wiring from the board instead. | `bluetooth-wcn6750` / `bt=2` | parts |
-| `bsd/dev/board/hid.c`, `iokit/Kernel/MiniIOHIDResource.cpp` | The HID devices programs make through IOHIDUserDevice (bluetoothd's, for a keyboard or a game controller), to `/dev/hakios-hid` for backboardd. | — | any |
+| `bsd/dev/board/hid.c`, `iokit/Kernel/MiniIOHIDResource.cpp` | The HID devices programs make through IOHIDUserDevice (bluetoothd's, for a keyboard or a game controller), to `/dev/darwin-hid` for backboardd. | — | any |
 | `bsd/dev/board/wifi.c`, `board/wlfw.c` | A WCN6750 on the SoC's Wi-Fi DSP: firmware load, bring-up. | `wifi-wcn6750` / `wifi=1` | part; the DSP's memory, the radio's pins and its supplies' names are data (`wifi { }`) |
 | `bsd/dev/board/lx.c`, `board/qmi.c`, `board/sta.c` | The kernel's side of the Linux Wi-Fi driver's object; QMI; the station boundary. | — | any |
 | `bsd/dev/board/apple80211.c` | Apple80211 requests of Darwin's Wi-Fi daemon, answered in the kernel; the link's quality (event 39, the 592-byte LQM of IO80211 27.2) every 2 s, from which wifid draws the status bar's bars. | — | any |
@@ -228,7 +228,7 @@ says what each test covers and what it leaves out.
 | `board/sound.c` (its pins, the SMMU, the stream's events) | `sound_driver_test.c` | the pin controller's registers, with pins that toggle; the apps SMMU's, with what the boot chain set up |
 | `board/wifi.c` (the radio's SMMU match, the doorbells, GLINK's channel, the DSP's text, its giving up) | `wifi_driver_test.c` | the apps SMMU's registers, as the boot chain or a kernel before left them; IPCC's doorbells; the shared memory with GLINK's queues and the DSP's items, the DSP's side played by the test |
 | `board/mic.c` (its blocks, pins, DSP, SoundWire, codec) | `mic_driver_test.c` | registers that keep what is written; the DSP as a script of answers; the TX SoundWire master's link and command FIFO, with the codec's registers behind it |
-| `board/input.c` | `input_queue_test.c` | (none: the drivers' posts in, a program's reads and writes of `/dev/hakios-touch` out) |
+| `board/input.c` | `input_queue_test.c` | (none: the drivers' posts in, a program's reads and writes of `/dev/darwin-touch` out) |
 | `board/sparse.c` | `sparse_driver_test.c` | the RAM disk's memory, with the image at its end as the build writes it and as it must not be believed |
 | `board/goodix.c`, `board/fts.c` (their wiring) | `touch_goodix_wiring_test.c`, `touch_fts_wiring_test.c` | (none: only where each takes its wiring from) |
 | `board/goodix.c`, `board/fts.c` (their reports), `board/fts_protocol.h` | `touch_reports_test.c`, `touch_fts_reports_test.c` | (none: a controller's reports in, touches out) |

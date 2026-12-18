@@ -19,7 +19,7 @@
 #include <sys/systm.h>
 
 #include "board/board.h"       /* which board this is and what it has */
-#include "board/log.h"         /* hakios_say(): a line in the loader's log, and the kernel's */
+#include "board/log.h"         /* darwin_say(): a line in the loader's log, and the kernel's */
 #include "board/mmio.h"        /* rd(), wr(): registers, with the seam for the host test */
 #include "board/time.h"        /* sleep_ms(), spin_us(), now_us() */
 
@@ -36,7 +36,7 @@ extern kern_return_t thread_terminate(thread_t thread);
 #define BLINK_MS                200
 
 static vm_offset_t tlmm;
-#define HAKIOS_TLMM             tlmm
+#define DARWIN_TLMM             tlmm
 #include "board/tlmm.h"        /* gpio_configure(), gpio_output(), gpio_set(), gpio_get() */
 
 static uint32_t level;
@@ -51,7 +51,7 @@ static void
 look(void)
 {
 	found_cfg = rd(GPIO_CFG(LED_PIN));
-	hakios_say("led: pin %u: configuration %#x (%s, function %u), reads %s\n", LED_PIN, found_cfg,
+	darwin_say("led: pin %u: configuration %#x (%s, function %u), reads %s\n", LED_PIN, found_cfg,
 	    (found_cfg & 1u << 9) ? "an output" : "an input", (found_cfg >> 2) & 0xf, gpio_get(LED_PIN) ? "high" : "low");
 }
 
@@ -62,7 +62,7 @@ led_thread(__unused void *parameter, __unused wait_result_t result)
 	if (level >= 2) {
 		if (((found_cfg >> 2) & 0xf) != 0) {
 			/* the pin is some block's, not a plain GPIO: this board is not wired as the driver takes it to be */
-			hakios_say("led: pin %u is in use as function %u: left alone\n", LED_PIN, (found_cfg >> 2) & 0xf);
+			darwin_say("led: pin %u is in use as function %u: left alone\n", LED_PIN, (found_cfg >> 2) & 0xf);
 		} else {
 			gpio_output(LED_PIN, false, PULL_NONE, 2);
 			taken = true;
@@ -72,10 +72,10 @@ led_thread(__unused void *parameter, __unused wait_result_t result)
 				gpio_set(LED_PIN, false);
 				sleep_ms(BLINK_MS);
 			}
-			hakios_say("led: blinked %u times\n", BLINKS);
+			darwin_say("led: blinked %u times\n", BLINKS);
 		}
 	}
-	hakios_say("led: done\n");
+	darwin_say("led: done\n");
 	thread_terminate(current_thread());
 }
 
@@ -91,16 +91,16 @@ example_led_init(void)
 	}
 	/*
 	 * 2. Only on a board that has it. A driver of a part asks for its feature here --
-	 *        if (!hakios_board_has(HAKIOS_HAS_...)) { say which line of board.dts is missing; return; }
-	 *    -- and one that needs addresses asks whether the board has them. hakios_board() is NULL on a
+	 *        if (!darwin_board_has(DARWIN_HAS_...)) { say which line of board.dts is missing; return; }
+	 *    -- and one that needs addresses asks whether the board has them. darwin_board() is NULL on a
 	 *    machine nobody described.
 	 */
-	if (hakios_board() == NULL || hakios_board()->pins.tlmm == 0) {
-		hakios_say("led: disabled: the SoC file does not say where the pins are (pins { })\n");
+	if (darwin_board() == NULL || darwin_board()->pins.tlmm == 0) {
+		darwin_say("led: disabled: the SoC file does not say where the pins are (pins { })\n");
 		level = 0;
 		return;
 	}
-	tlmm = ml_io_map(hakios_board()->pins.tlmm, TLMM_SIZE);
+	tlmm = ml_io_map(darwin_board()->pins.tlmm, TLMM_SIZE);
 	/* 3. In a thread of its own: the boot does not wait for a driver. */
 	if (kernel_thread_start(led_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
@@ -109,7 +109,7 @@ example_led_init(void)
 
 /*
  * On the way back to the loader (osfmk/arm64/loader_return.c calls each driver's): the other cores
- * are stopped and interrupts are off, so nothing here sleeps or takes a lock, and hakios_say()
+ * are stopped and interrupts are off, so nothing here sleeps or takes a lock, and darwin_say()
  * writes to the loader's log only. The pin goes back to what the boot loader left.
  */
 void
@@ -119,6 +119,6 @@ example_led_quiesce(void)
 		taken = false;
 		gpio_set(LED_PIN, false);
 		wr(GPIO_CFG(LED_PIN), found_cfg);
-		hakios_say("led: the pin is as it was found\n");
+		darwin_say("led: the pin is as it was found\n");
 	}
 }

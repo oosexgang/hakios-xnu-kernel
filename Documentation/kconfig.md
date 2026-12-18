@@ -36,7 +36,7 @@ GPU generation, a radio, a codec, a camera block.
 
 | Fragment | What it is for |
 | --- | --- |
-| `hakios` | Every driver: the kernel as it has always been built, and the default (`KCONFIG_FRAGMENTS` in `build.config.arm64`). |
+| `darwin` | Every driver: the kernel as it has always been built, and the default (`KCONFIG_FRAGMENTS` in `build.config.arm64`). |
 | `phone` | Every driver of a phone's, none of the emulator's. |
 | `qemu` | The emulator's drivers only: a kernel for `tools/qemu-kernel.sh`. |
 | `bringup` | Only the drivers common to every Snapdragon: the first kernel of a chip or a phone this tree has not run on ([porting.md](porting.md)). |

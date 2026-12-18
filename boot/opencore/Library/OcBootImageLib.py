@@ -1,6 +1,6 @@
 """What the phone's bootloader is given, and what is read from its own boot image.
 
-  payload    = "XNUP" container: loader.efi, kernel, ramdisk, boot arguments (HakiOS's mkpayload.py format)
+  payload    = "XNUP" container: loader.efi, kernel, ramdisk, boot arguments (HackiOS's mkpayload.py format)
   boot image = Android boot image v0-v2 whose "kernel" is gzip(OpenDuet + payload) + the phone's device trees
                (OcDuetLib.boot_image)
   stock_dtbs = the device trees of the phone's own boot image, which ABL picks from and lays its overlays on

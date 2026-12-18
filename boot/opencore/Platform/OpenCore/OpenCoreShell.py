@@ -55,7 +55,7 @@ def remote(device: Device, efi: Path, commands: list[str], via: str, secs: int, 
     config = C.load(efi)
     logs = logs_of(efi)
     if OcRamDiskLib.make(efi, hakios, '\n'.join(commands) + '\n', say=say) is None:
-        raise Stop('The RAM disk could not be made with the commands (a HakiOS checkout is needed)')
+        raise Stop('The RAM disk could not be made with the commands (a HackiOS checkout is needed)')
     try:
         if via == 'usb':
             log = logs / time.strftime('shell-%Y%m%d-%H%M%S.log')
@@ -78,7 +78,7 @@ def remote(device: Device, efi: Path, commands: list[str], via: str, secs: int, 
 def shell(device: Device, efi: Path, ask, via: str, secs: int, given: list[str] | None = None,
           hakios: Path | None = None) -> int:
     name = C.load(efi)['PlatformInfo']['Phone']['Codename']
-    if not yes(ask, f'Each batch of commands restarts the {name} into HakiOS from RAM and brings it back to Android'
+    if not yes(ask, f'Each batch of commands restarts the {name} into HackiOS from RAM and brings it back to Android'
                     + (' (the log read with root)' if via == 'logdump' else '') + '. Go on?'):
         say('Nothing was started.')
         return 0
@@ -119,12 +119,12 @@ def shell(device: Device, efi: Path, ask, via: str, secs: int, given: list[str] 
 
 def qemu(efi: Path, screenshot: Path | None = None, typed: str | None = None, until: str | None = None,
          picker: bool = True, hakios: Path | None = None) -> int:
-    """The EFI's kernel and RAM disk in QEMU's virt machine with HakiOS's tools/qemu-kernel.sh: the shell on this
+    """The EFI's kernel and RAM disk in QEMU's virt machine with HackiOS's tools/qemu-kernel.sh: the shell on this
     terminal (or, with --type, the commands typed and the screen kept as a picture; with --until, the screen once
     that text is seen). PICKER false: straight past the picker."""
     hakios = find(hakios)
     if hakios is None or not (hakios / 'tools/qemu-kernel.sh').is_file():
-        raise Stop('No HakiOS checkout found with tools/qemu-kernel.sh (--hakios DIR)')
+        raise Stop('No HackiOS checkout found with tools/qemu-kernel.sh (--hakios DIR)')
     config = C.load(efi)
     logs = logs_of(efi)
     logs.mkdir(parents=True, exist_ok=True)
@@ -133,7 +133,7 @@ def qemu(efi: Path, screenshot: Path | None = None, typed: str | None = None, un
     try:
         if not launchd.is_file():
             OcRamDiskLib.make(efi, hakios, say=say)
-        # QEMU's screen (HakiOS's ramfb): 1125 x 2048 pixels, 140 x 128 characters (70 x 64 at console_scale=2)
+        # QEMU's screen (HackiOS's ramfb): 1125 x 2048 pixels, 140 x 128 characters (70 x 64 at console_scale=2)
         scale = C.console_scale(C.boot_args(config))
         OcRamDiskLib.build_image(hakios, launchd, image, (140 // scale, 128 // scale),
                                  OcRamDiskLib.startup_of(efi, config) or OcRamDiskLib.STARTUP,
@@ -151,7 +151,7 @@ def qemu(efi: Path, screenshot: Path | None = None, typed: str | None = None, un
     # (bash 4 or newer: macOS's own is 3.2, with which the script's empty arrays fail)
     bash = newer_bash()
     if bash is None:
-        raise Stop('opencore qemu runs HakiOS\'s QEMU script, which needs bash 4 or newer (brew install bash)')
+        raise Stop('opencore qemu runs HackiOS\'s QEMU script, which needs bash 4 or newer (brew install bash)')
     args = [bash, str(hakios / 'tools/qemu-kernel.sh'), '--ramdisk', str(image),
             '--boot-args', 'rd=md0 console_screen=1 thermal=0' + (' console_scale=2' if scale == 2 else ''),
             '--log', str(logs / 'qemu.log')]

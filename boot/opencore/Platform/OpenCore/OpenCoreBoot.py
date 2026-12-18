@@ -167,7 +167,7 @@ def pack(efi: Path, out: Path, extra_args: list[str] | None = None) -> Path:
 
 def pack_resident(efi: Path, out: Path) -> Path:
     """The loader alone, told to stay and take commands over USB (fastboot protocol): kernels are then sent to it and
-    their logs fetched back, as HakiOS's ./bench does."""
+    their logs fetched back, as HackiOS's ./bench does."""
     payload_of(efi)                                     # (the folder validated first, as for a boot)
     loader = (efi / C.load(efi)['Booter']['Loader']['Path']).read_bytes()
     return image_of(efi, OcBootImageLib.payload([('loader.efi', loader)], usb=True), out)

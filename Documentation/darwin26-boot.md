@@ -29,12 +29,12 @@ All in WSL. `darwin26/` holds the extracted IPSW (`rootfs/`, `cryptex/{os,app}/`
 
 ```
 tools/device.py add renoir             # Renoir's package, from the devices branch
-kernel/build.sh                        # kernel: xnu-12377 + HakiOS base + Renoir patch series
+kernel/build.sh                        # kernel: xnu-12377 + HackiOS base + Renoir patch series
 cc -O2 -o arch/arm64/tools/pacstrip arch/arm64/tools/pacstrip.c -lcrypto
 arch/arm64/tools/pacstrip cache darwin26/dyld-strip darwin26/dyld/dyld_shared_cache_arm64e{,.[0-9]*}   # not .symbols/.atlas
 python3 darwin/tools/fips26.py darwin26/dyld-strip
 darwin/userland/inj26.sh                      # our libraries, arm64e
-darwin/userland/root26-darwin.sh                 # /hakios image darwin26/root26-darwin.apfs, and the jobs darwin26/jobs26
+darwin/userland/root26-darwin.sh                 # /darwin image darwin26/root26-darwin.apfs, and the jobs darwin26/jobs26
 LAUNCHDAEMONS=darwin26/jobs26 WORK=darwin26/image-tree-prune \
     python3 darwin/tools/mkimage26.py --prune darwin26/system26-prune.apfs
 ```
@@ -69,7 +69,7 @@ look up, in the loader's log), `stacks=name,...` (up to four processes' threads 
    (`pacstrip resign FILE...` does it again after a later edit).
 2. **"Non-system service tried to claim event stream".** Darwin 26's launchd treats a job as a system
    service only when its plist was loaded from the system volume. Behind the 16.5 port's link to
-   `/hakios` no job was, and notifyd killed itself on `BUG IN LIBNOTIFY: Event publisher error`. The
+   `/darwin` no job was, and notifyd killed itself on `BUG IN LIBNOTIFY: Event publisher error`. The
    jobs are now part of the system image.
 3. **The restore environment.** launchd reads `rd=md0` in the boot-args as a restore ramdisk. It then runs
    only the restore boot tasks: no `keybagd --init`, no `usermanagerd --init`. Patch 0009 hides that word
@@ -80,7 +80,7 @@ look up, in the loader's log), `stacks=name,...` (up to four processes' threads 
    `System/Library/xpc/launchd.plist`. mkimage26 writes one with our jobs, and `launchd_unsecure_cache=1`
    (a number: the loader parses it with strtoul) has it taken without the `.sig` and AMFI.
 6. **Platform binaries.** On a normal boot launchd panics at "unexpected exec of non-platform binary"
-   for our `/hakios/sbin/init`. The kernel's AMFI stand-in counts as platform a signature whose
+   for our `/darwin/sbin/init`. The kernel's AMFI stand-in counts as platform a signature whose
    CodeDirectory carries `CS_ADHOC`; `ldid -S` leaves the flags 0. root26-darwin.sh signs everything with
    `ldid -Cadhoc` and keeps the entitlements.
 7. **Personas.** usermanagerd aborts without `/private/var/keybags/persona.kb` ("Daemon failed to load
@@ -88,7 +88,7 @@ look up, in the loader's log), `stacks=name,...` (up to four processes' threads 
    of version 1 is enough: usermanagerd creates the default personas itself.
 8. **Data migration.** The 16.5 skeleton's `com.apple.migration.plist` names 20F66. Darwin 26 then takes
    itself for just updated and shows the migration progress bar. root26-darwin.sh writes this build's number.
-9. **Activation and setup.** libhakios-sb answers SpringBoard's activation state and refuses the setup
+9. **Activation and setup.** libdarwin-sb answers SpringBoard's activation state and refuses the setup
    assistant, as on 16.5. inj26.sh moves those two hooks to their 23G90 addresses after the methods were
    read and found unchanged. The other SpringBoard hooks still carry 16.5 addresses and are left alone.
 
@@ -121,7 +121,7 @@ Host verification of the cleaned build:
   This boot check does not establish long-run stability, stable 60 FPS or lower temperature.
 
 ```
-cd "$HOME/darwin_kernel/hakios-arm64e-renoir"
+cd "$HOME/darwin_kernel/darwin-arm64e-renoir"
 export DARWIN_FW="$HOME/darwin_kernel/darwin27"
 export OBJ="$PWD/darwin/userland/obj27"
 bash kernel/build.sh
@@ -156,11 +156,11 @@ What stood between Darwin 27 and its home screen, in order:
    bundle had a canonical path, LaunchServices registered no application and SpringBoard died of "Got nil
    for _systemAppInfo". `trace_attr=name` (0017, 0018) logs getattrlist/fsgetpath of those processes.
 6. **linkd** needs `AppIntentSchemas.sqlite` (4.6 MB, over 16.5's size rule): mkimage26 KEPT_FILES.
-7. **The backlight** (libhakios-backlight, in SpringBoard). BacklightServices waits for the display driver
+7. **The backlight** (libdarwin-backlight, in SpringBoard). BacklightServices waits for the display driver
    to confirm a display mode change and aborts SpringBoard after a watchdog; the library confirms it after
    the ramp. The idle timer's timeouts are a day longer: the lock screen used to go dark seconds after the
    interface first came up.
-8. **The wallpaper** (libhakios-poster, in PosterBoard). The first poster of a new device is Mercury,
+8. **The wallpaper** (libdarwin-poster, in PosterBoard). The first poster of a new device is Mercury,
    drawn with Metal (black) on all but two product types; during the initial setup the library makes it
    the WallpaperKit collections poster with the default wallpaper (Stripe), as on those two.
 9. **Speed.** Measured with `touch_lat=1 cpuload=1000`, `ustacks=top` and gestures by `rwtouch`
@@ -240,9 +240,9 @@ jobs and three of our libraries; the system image `mkimage26.py --prune`'s. What
 4. **Our libraries without cctools.** `clang -target arm64e` with `ld64.lld` writes an arm64 Mach-O with
    classic binding opcodes, and dyld refused it in an arm64e process ("bad bind opcode 0x00"). Built for
    arm64 with `-Wl,-fixup_chains` (chained fixups, `DYLD_CHAINED_PTR_64`) and the header's CPU subtype
-   set to arm64e (0x80000002) before `ldid -S`, all three load: `libhakios26.dylib` (from
+   set to arm64e (0x80000002) before `ldid -S`, all three load: `libdarwin26.dylib` (from
    `userland/userland/src/inject26.c`: touch, buttons, framebuffer swaps) into backboardd, SpringBoard and
-   PosterBoard, `libhakios-backlight.dylib` and the SpringBoard library with 24B119's activation hook.
+   PosterBoard, `libdarwin-backlight.dylib` and the SpringBoard library with 24B119's activation hook.
    `darwin/userland/env.sh` does this by itself when there is no ld64 (`DARWIN_LD`).
 5. **lsd.** On the first boot LaunchServices registers every application; under TCG this held SpringBoard's
    main thread for about ten minutes (its stacks, named from the cache's symbol tables, wait in

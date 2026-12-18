@@ -35,7 +35,7 @@ QEMU». Само ядро в QEMU загружается и до своей об
   `tools/boards.py gen` при каждой сборке.
 - **Ядро.** Релиз Apple `xnu-12377.121.6` + файлы порта (`kernel/overlay/`) + тематические патчи
   (`kernel/patches/`). Драйверы лежат в `bsd/dev/board/`, интерфейсы устройств в `bsd/sys/board/`,
-  без префикса `hakios_` в именах файлов. Драйвер запускается, только если плата перечисляет его
+  без префикса `darwin_` в именах файлов. Драйвер запускается, только если плата перечисляет его
   `feature`.
 - **Darwin, а не iOS.** Везде, где речь о системе: `darwin/`, `DARWIN_FW`, `DARWIN_SDK`,
   `/System/Volumes/Darwin`.
@@ -69,10 +69,10 @@ Ubuntu ломает генератор таблицы системных выз�
 
 ```sh
 mkdir -p ~/darwin_kernel && cd ~/darwin_kernel          # это $DK
-git clone https://github.com/oosexgang/xnu-kernel-qcom.git hakios
-cd hakios
-git worktree add ../hakios-devices devices             # пакеты телефонов
-export HAKIOS_DEVICES=$PWD/../hakios-devices           # (или: tools/device.py add renoir)
+git clone https://github.com/oosexgang/xnu-kernel-qcom.git darwin
+cd darwin
+git worktree add ../darwin-devices devices             # пакеты телефонов
+export DARWIN_DEVICES=$PWD/../darwin-devices           # (или: tools/device.py add renoir)
 
 make check                                             # всё, что не требует телефона
 tools/boards.py status renoir                          # что у телефона включено и чего не хватает
@@ -90,8 +90,8 @@ export THEOS=~/theos XNU_CLANG_DIR=/usr/lib/llvm-20/bin
 kernel/build.sh
 ```
 
-Скрипт сам скачает релиз Apple в `$DK/xnu-12377-hakios`, наложит файлы порта и патчи, сгенерирует
-таблицу плат из пакетов, которые нашёл, и соберёт `$DK/xnu-12377-hakios/BUILD/obj/mach.development.bcm2837`.
+Скрипт сам скачает релиз Apple в `$DK/xnu-12377-darwin`, наложит файлы порта и патчи, сгенерирует
+таблицу плат из пакетов, которые нашёл, и соберёт `$DK/xnu-12377-darwin/BUILD/obj/mach.development.bcm2837`.
 
 Без theos, только инструментами LLVM, ядро тоже собирается и компонуется, и это ядро загружается в QEMU.
 На телефоне проверено ядро, собранное с theos.
@@ -101,7 +101,7 @@ make kernel-check                                      # ядро инструм
 make qemu                                              # загрузка в QEMU: проверки из оболочки, тесты XNU (kernPOST=1), четыре процессора
 tools/qemu-root.sh root.img                            # корень из программ этого репозитория
 tools/qemu-kernel.sh --cpus 2 --ramdisk root.img --boot-args rd=md0 --until 'a shell on the console' \
-    --type 'help\nioreg 3\nthreads\nas 501:20 id\n' --screen screen.png ../xnu-12377-hakios/BUILD/obj/mach.development.bcm2837
+    --type 'help\nioreg 3\nthreads\nas 501:20 id\n' --screen screen.png ../xnu-12377-darwin/BUILD/obj/mach.development.bcm2837
 ```
 
 Самому поработать в оболочке ядра: `tools/qemu-kernel.sh --interactive --cpus 2 --ramdisk root.img

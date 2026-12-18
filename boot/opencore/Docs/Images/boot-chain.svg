@@ -20,11 +20,11 @@
 
     <rect x="494" y="40" width="130" height="56" rx="9" fill="#161b22" stroke="#30363d"/>
     <text x="559" y="64" fill="#e6edf3" font-weight="600">loader.efi</text>
-    <text x="559" y="84" fill="#8b949e" font-size="12">HakiOS's loader</text>
+    <text x="559" y="84" fill="#8b949e" font-size="12">HackiOS's loader</text>
 
     <rect x="652" y="40" width="130" height="56" rx="9" fill="#161b22" stroke="#30363d"/>
     <text x="717" y="64" fill="#e6edf3" font-weight="600">XNU</text>
-    <text x="717" y="84" fill="#8b949e" font-size="12">the HakiOS kernel</text>
+    <text x="717" y="84" fill="#8b949e" font-size="12">the HackiOS kernel</text>
 
     <rect x="810" y="40" width="130" height="56" rx="9" fill="#161b22" stroke="#30363d"/>
     <text x="875" y="64" fill="#e6edf3" font-weight="600">Boot Menu</text>

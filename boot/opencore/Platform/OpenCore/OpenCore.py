@@ -1,9 +1,9 @@
-"""opencore: the phone's EFI folder for HakiOS, from the phone itself.
+"""opencore: the phone's EFI folder for HackiOS, from the phone itself.
 
   opencore                          the whole of it, asking at each step: find the phone, dump it, read the dump,
                                     build the EFI folder, check it, boot it
   opencore doctor                   what this computer has (Python, adb, fastboot, dtc) and how to get what it lacks
-  opencore devices                  the phones HakiOS has a port for
+  opencore devices                  the phones HackiOS has a port for
   opencore dump [--root]            read the phone over adb into out/NAME/dump (read-only on the phone)
   opencore info DUMP                what the dump says: chip, memory, screen, boot, and what is missing
   opencore info EFI                 the EFI folder in a few lines: the phone, the boot, the payload's parts
@@ -24,10 +24,10 @@
   opencore qemu EFI                 the EFI's kernel and RAM disk in QEMU, its shell live on this terminal
   opencore qemu EFI --duet          the phone's own boot in QEMU: OpenDuet as ABL starts it, the loader, the kernel
 
-Options of build: --hakios DIR (a HakiOS kernel checkout: its built kernel and loader, its board tool), --kernel FILE,
+Options of build: --hakios DIR (a HackiOS kernel checkout: its built kernel and loader, its board tool), --kernel FILE,
 --loader FILE, --dtb FILE (the device trees for ABL), --root-image FILE, --identity FILE,
---arg ARG (a boot argument, again for more), --add-board (a phone HakiOS does not know: its package into the
-HakiOS checkout, the kernel and loader built with it). Docs/Install.md walks through it.
+--arg ARG (a boot argument, again for more), --add-board (a phone HackiOS does not know: its package into the
+HackiOS checkout, the kernel and loader built with it). Docs/Install.md walks through it.
 """
 from __future__ import annotations
 
@@ -51,13 +51,13 @@ HERE = Path(__file__).resolve().parents[2]
 
 
 def doctor() -> int:
-    step(f'HakiOS OpenCore {__version__}')
+    step(f'HackiOS OpenCore {__version__}')
     bad = 0
     say(f'  ok      Python {sys.version.split()[0]}')
     hints = {'adb': 'platform-tools: brew install --cask android-platform-tools / sudo apt install adb fastboot / '
                     'winget install Google.PlatformTools',
              'fastboot': 'the same platform-tools',
-             'dtc': 'only for a readable phone.dts with a HakiOS checkout: brew install dtc / sudo apt install '
+             'dtc': 'only for a readable phone.dts with a HackiOS checkout: brew install dtc / sudo apt install '
                     'device-tree-compiler'}
     for tool in ('adb', 'fastboot', 'dtc'):
         found = find_tool(tool)
@@ -71,14 +71,14 @@ def doctor() -> int:
         bad += 1
         say(f'  MISSING LLVM      {error}')
     python = python312()
-    say(f'  {"ok     " if python else "-      "} {"python3":9} {python or "for the RAM disk and HakiOS tools: brew install python@3.12 / sudo apt install python3"}')
+    say(f'  {"ok     " if python else "-      "} {"python3":9} {python or "for the RAM disk and HackiOS tools: brew install python@3.12 / sudo apt install python3"}')
     qemu = find_tool('qemu-system-aarch64') or shutil.which('qemu-system-aarch64')
     say(f'  {"ok     " if qemu else "-      "} {"qemu":9} {qemu or "only for opencore qemu: brew install qemu / sudo apt install qemu-system-arm"}')
     bash = newer_bash()
-    hint = 'only for opencore qemu (the HakiOS script it runs): brew install bash'
+    hint = 'only for opencore qemu (the HackiOS script it runs): brew install bash'
     say(f'  {"ok     " if bash else "-      "} {"bash 4+":9} {bash or hint}')
     hakios = find(None)
-    say(f'  {"ok     " if hakios else "-      "} HakiOS    {hakios or "no kernel checkout found (--hakios DIR)"}')
+    say(f'  {"ok     " if hakios else "-      "} HackiOS    {hakios or "no kernel checkout found (--hakios DIR)"}')
     if hakios:
         built = OcHakiosLib.parts(hakios, '')
         for part, how in (('loader', 'arch/arm64/boot/build.sh'), ('kernel', 'kernel/build.sh')):
@@ -88,7 +88,7 @@ def doctor() -> int:
 
 
 def devices() -> int:
-    step('Phones with a HakiOS port')
+    step('Phones with a HackiOS port')
     for name, entry in OcProfileLib.DEVICES.items():
         if name.startswith('_'):
             continue
@@ -96,7 +96,7 @@ def devices() -> int:
         system = entry.get('apple', {}).get('system', 'iOS')
         say(f'  {name:9} {entry["soc"]:8} {entry["title"]:22} {system} {seen + " seen" if seen else "not seen yet"}')
     say('  Any other Snapdragon phone: plug it in and run opencore; OpenDuet boots it, nothing per phone is needed.')
-    say('  A MediaTek phone: it is dumped and its port drafted; HakiOS does not boot MediaTek chips yet.')
+    say('  A MediaTek phone: it is dumped and its port drafted; HackiOS does not boot MediaTek chips yet.')
     return 0
 
 
@@ -233,7 +233,7 @@ def wizard(a, device: Device, ask) -> int:
     p = OcProfileLib.profile(out / 'dump')
     if p.get('vendor') not in OcProfileLib.socs.RECOGNISED:
         show(p)
-        raise Stop(f'This phone has a {p.get("vendor") or "unknown"} chip: HakiOS runs on Qualcomm Snapdragon phones, '
+        raise Stop(f'This phone has a {p.get("vendor") or "unknown"} chip: HackiOS runs on Qualcomm Snapdragon phones, '
                    'and OpenCore drafts MediaTek ones; this one it cannot.')
     step('EFI folder')
     efi = build(out / 'dump', out, a.hakios, a.kernel, a.loader, a.dtb, a.root_image, a.identity, a.arg, say,
@@ -248,17 +248,17 @@ def wizard(a, device: Device, ask) -> int:
 
 
 def offer_board(efi: Path, a, name: str, ask, asked: bool = False) -> bool:
-    """When the built kernel or loader does not know this phone: its package into the HakiOS checkout, both built
+    """When the built kernel or loader does not know this phone: its package into the HackiOS checkout, both built
     again (asked first, or --add-board)."""
     hakios = find(a.hakios)
     unknown = any('does not name the board' in w for w in C.validate(efi)[1])
     if not unknown or hakios is None:
         return False
-    if not (asked or a.add_board or yes(ask, f'HakiOS\'s kernel and loader do not know the {name} yet. Add its package to '
+    if not (asked or a.add_board or yes(ask, f'HackiOS\'s kernel and loader do not know the {name} yet. Add its package to '
                                             f'{hakios} and build them with it (a few minutes)?')):
         say('  the kernel and loader were left as they are: the phone would not be known')
         return False
-    step(f'The {name} brought into HakiOS')
+    step(f'The {name} brought into HackiOS')
     return teach_hakios(efi, hakios, say)
 
 
@@ -268,7 +268,7 @@ COMMANDS = ('all', 'doctor', 'devices', 'dump', 'info', 'build', 'configure', 's
 
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog='opencore', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--version', action='version', version=f'HakiOS OpenCore {__version__}')
+    ap.add_argument('--version', action='version', version=f'HackiOS OpenCore {__version__}')
     ap.add_argument('-s', '--serial', help='the phone, when more than one is plugged in')
     ap.add_argument('command', nargs='?', default='all', choices=COMMANDS)
     ap.add_argument('path', nargs='?', type=Path, help='DUMP or EFI, as the command says')
@@ -294,8 +294,8 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument('--defconfig', help='build: merge kernel boot-args from arch/arm64/configs/NAME_defconfig')
     ap.add_argument('--device', help='build: synthesize EFI from device/*/<NAME>/product.json when no ADB dump exists')
     ap.add_argument('--arg', action='append')
-    ap.add_argument('--add-board', action='store_true', help='build: a phone HakiOS does not know yet: its package '
-                    'into the HakiOS checkout, the kernel and loader built again with it')
+    ap.add_argument('--add-board', action='store_true', help='build: a phone HackiOS does not know yet: its package '
+                    'into the HackiOS checkout, the kernel and loader built again with it')
     ap.add_argument('--json', action='store_true', help='info: the profile as JSON; validate: the errors and warnings '
                     'as JSON')
     ap.add_argument('--secs', type=int, help='run, boot: seconds the kernel runs before it comes back to the loader (run: 60); '
@@ -324,7 +324,7 @@ def parser() -> argparse.ArgumentParser:
 
 def located(path: Path | None) -> Path | None:
     """PATH as given, from where opencore was run; a relative one not there but in OpenCore's own folder (out/NAME/...,
-    as HakiOS's tools/opencore.sh gives it) is taken from there."""
+    as HackiOS's tools/opencore.sh gives it) is taken from there."""
     if path is None or path.is_absolute() or path.exists() or not (HERE / path).exists():
         return path
     return HERE / path

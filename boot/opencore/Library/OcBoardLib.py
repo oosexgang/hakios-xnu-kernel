@@ -1,5 +1,5 @@
-"""The phone's device package for the HakiOS kernel (EFI/OC/DeviceTree: board.dts, soc.dtsi, README.md), the place
-OpenCore gives ACPI tables on a Mac. Made by HakiOS's own board tool from the phone's tree when it can read the chip
+"""The phone's device package for the HackiOS kernel (EFI/OC/DeviceTree: board.dts, soc.dtsi, README.md), the place
+OpenCore gives ACPI tables on a Mac. Made by HackiOS's own board tool from the phone's tree when it can read the chip
 (Qualcomm), else drafted here from the tree; then the nodes that say how this phone is started are added."""
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 from . import __version__
 from .OcHakiosLib import python312
 
-IO_WINDOW = (0x00400000, 0x3FC00000)    # the peripherals' window every Snapdragon port of HakiOS uses (porting.md)
+IO_WINDOW = (0x00400000, 0x3FC00000)    # the peripherals' window every Snapdragon port of HackiOS uses (porting.md)
 DCS_CLOCKS = ('gcc-disp-ahb-cbcr', 'dispcc-mdss-gdscr', 'dispcc-mdss-ahb-cbcr')
 
 
@@ -38,8 +38,8 @@ def insert_nodes(board: str, nodes: str) -> str:
 
 def board_minimal(p: dict) -> str:
     title = f'{p["maker"]} {p["marketname"] or p["model"]}'.strip()
-    return (f'/dts-v1/;\n\n// {title}. Made by HakiOS OpenCore {__version__} from the phone itself: check every value '
-            'before\n// relying on it (HakiOS: Documentation/porting.md). Drivers are listed in features once seen '
+    return (f'/dts-v1/;\n\n// {title}. Made by HackiOS OpenCore {__version__} from the phone itself: check every value '
+            'before\n// relying on it (HackiOS: Documentation/porting.md). Drivers are listed in features once seen '
             f'working.\n/ {{\n\tname = "{p["codename"]}";\n\tdescription = "{title}";\n\tsoc = "{p["soc"] or "unknown"}";'
             '\n\n\tfeatures = <>;\n\n\tbacklight {\n\t\ttype = "soft";\n\t};\n\n};\n')
 
@@ -55,7 +55,7 @@ def io_window(p: dict) -> tuple[int, int, str]:
 def soc_minimal(p: dict) -> str:
     """soc.dtsi's platform { }: what the loader needs of the chip, all of it read from the phone's tree."""
     base, size, said = io_window(p)
-    lines = [f'\t\tio-base = <0x{base:08X}>;      // HakiOS OpenCore: {said}', f'\t\tio-size = <0x{size:08X}>;']
+    lines = [f'\t\tio-base = <0x{base:08X}>;      // HackiOS OpenCore: {said}', f'\t\tio-size = <0x{size:08X}>;']
     gic = p['blocks'].get('gic', [])
     if len(gic) >= 2:
         lines += [f'\t\tgic-dist = <0x{gic[0]:08X}>;', f'\t\tgic-redist = <0x{gic[1]:08X}>;']
@@ -68,17 +68,17 @@ def soc_minimal(p: dict) -> str:
         lines.append(f'\t\tsmall-cores = <{c["small_cores"]:#x}>;')
     if c.get('psci'):
         lines.append(f'\t\tpsci = "{c["psci"]}";')
-    return (f'/dts-v1/;\n\n// {p["soc_name"] or p["soc"] or "The chip"}. Made by HakiOS OpenCore from the phone\'s device '
+    return (f'/dts-v1/;\n\n// {p["soc_name"] or p["soc"] or "The chip"}. Made by HackiOS OpenCore from the phone\'s device '
             f'tree.\n/ {{\n\tname = "{p["soc"] or "unknown"}";\n\tdescription = "{(p.get("vendor") or "").capitalize()} '
             f'{p["soc_name"] or p["soc"] or ""}";\n\n\tplatform {{\n' + '\n'.join(lines) + '\n\t};\n};\n')
 
 
 def fill_io_window(soc: str) -> str:
-    """HakiOS's board tool leaves io-base and io-size for the porter: the Snapdragon ports' window, said to be so."""
+    """HackiOS's board tool leaves io-base and io-size for the porter: the Snapdragon ports' window, said to be so."""
     if re.search(r'^\s*io-base\s*=', soc, re.M):
         return soc
     soc = re.sub(r'^(\s*)// io-base = <0x[0-9a-fA-F]+>;.*$',
-                 rf'\1io-base = <0x{IO_WINDOW[0]:08X}>;      // HakiOS OpenCore: the window of the Snapdragon ports; '
+                 rf'\1io-base = <0x{IO_WINDOW[0]:08X}>;      // HackiOS OpenCore: the window of the Snapdragon ports; '
                  'check it', soc, count=1, flags=re.M)
     return re.sub(r'^(\s*)// io-size = <0x[0-9a-fA-F]+>;.*$', rf'\1io-size = <0x{IO_WINDOW[1]:08X}>;', soc, count=1,
                   flags=re.M)
@@ -86,20 +86,20 @@ def fill_io_window(soc: str) -> str:
 
 def soft_backlight(board: str, soc: str) -> str:
     """A "dcs" backlight needs the display clocks' register offsets in soc.dtsi, which no device tree has
-    (HakiOS: Documentation/porting.md): until they are there, "soft", with what the panel said kept beside it."""
+    (HackiOS: Documentation/porting.md): until they are there, "soft", with what the panel said kept beside it."""
     if 'type = "dcs"' not in board or all(re.search(rf'^\s*{c}\s*=', soc, re.M) for c in DCS_CLOCKS):
         return board
     match = re.search(r'\n(\tbacklight \{\n)(.*?)(\n\t\};)', board, re.S)
     if not match:
         return board
     kept = '\n'.join('\t\t// ' + line.strip() for line in match.group(2).splitlines() if line.strip())
-    body = ('\t\ttype = "soft";                 // HakiOS OpenCore: "dcs" once soc.dtsi has ' + ', '.join(DCS_CLOCKS) +
+    body = ('\t\ttype = "soft";                 // HackiOS OpenCore: "dcs" once soc.dtsi has ' + ', '.join(DCS_CLOCKS) +
             '\n\t\t// what the panel\'s node says, for then:\n' + kept)
     return board[:match.start(2)] + body + board[match.end(2):]
 
 
 def from_hakios(p: dict, hakios: Path, dts: Path, out: Path) -> bool:
-    """HakiOS's own board tool writes board.dts and soc.dtsi from the phone's tree (all it can read of the phone's
+    """HackiOS's own board tool writes board.dts and soc.dtsi from the phone's tree (all it can read of the phone's
     parts); nothing is left in the checkout. False when it cannot run here."""
     python = python312()
     tool = hakios / 'tools/device.py'
@@ -138,7 +138,7 @@ def from_hakios(p: dict, hakios: Path, dts: Path, out: Path) -> bool:
 
 
 def make(p: dict, hakios: Path | None, dts: Path | None, out: Path, args: list[str]):
-    """The package in OUT: HakiOS's board tool's (Qualcomm), existing DTS package, or a draft, with the start nodes."""
+    """The package in OUT: HackiOS's board tool's (Qualcomm), existing DTS package, or a draft, with the start nodes."""
     pkg = (hakios / 'arch/arm64/boot/dts' / p['codename']) if hakios and p.get('codename') else None
     if hakios and p['qualcomm'] and dts is not None and dts.is_file() and from_hakios(p, hakios, dts, out):
         if (out / 'soc.dtsi').is_file():

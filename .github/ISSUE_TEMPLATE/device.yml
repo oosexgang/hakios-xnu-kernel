@@ -1,5 +1,5 @@
 name: A new phone
-description: You are porting HakiOS to a phone, or want to know whether it can be done.
+description: You are porting HackiOS to a phone, or want to know whether it can be done.
 labels: ["device"]
 body:
   - type: markdown

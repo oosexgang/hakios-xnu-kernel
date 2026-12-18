@@ -78,7 +78,7 @@ HCI_Reset, and the controller runs what it was given.
 ## What is answered or changed (`bt_quirks=`)
 
 bluetoothd was written for Broadcom's and Apple's controllers. What a Qualcomm one does not answer as it wants is
-answered in the kernel, each a bit of `bt_quirks` (`board/bt_hci.h`, after HakiOS's MediaTek port and the OnePlus Nord 2
+answered in the kernel, each a bit of `bt_quirks` (`board/bt_hci.h`, after HackiOS's MediaTek port and the OnePlus Nord 2
 port of iOS built on it, APSL 2.0):
 
 | Bit | What |
@@ -151,7 +151,7 @@ Settings, apps ──CoreBluetooth/XPC── bluetoothd (Darwin 27, MobileBlueto
    │  IOServiceNameMatching("bluetooth")     → BoardBluetooth.cpp: local-mac-address (/chosen mac-address-bluetooth0),
    │                                            transport-encoding 3 ("H4BC")
    │  com.apple.BlueTool {"boot", "init"}     → inject_bluetool.c in BlueTool's process: answered by
-   │                                            kern.hakios.bt_state (2: the kernel has booted the controller)
+   │                                            kern.darwin.bt_state (2: the kernel has booted the controller)
    │  PF_SYSTEM com.apple.uart.sk.bluetooth  → board/bt_host.c: the Skywalk channel's UUID, the UART's termios
    │  os_channel_create(UUID)                 → a Skywalk kernel pipe, one whole H4 packet a slot
    ▼
@@ -162,7 +162,7 @@ board/bt_host.c: one thread, asleep until the UART's interrupt or bluetoothd's w
 board/bt_wcn6750.c: the WCN6750 on serial engine 7 of the first QUP (0x99c000), pins 28-31, SPI 608
    supplies by RPMh → clocks → UART (own loopback) → BT_EN (pin 85) low/high → EDL_PATCH_GETVER →
    0xfc48, the UART at 3.2 Mbit/s → patch configuration → msbtfw11.mbn → msnv11.bin (made fit)
-   → logging off → HCI_Reset → hakios_bt_start()
+   → logging off → HCI_Reset → darwin_bt_start()
 ```
 
 `bluetoothd` decides its chip by the device type (`MGIsDeviceOfType`: an iPhone 11's Broadcom) and scans the way that
@@ -204,7 +204,7 @@ between boots.
 | `bt_quirks=BITS` | What is answered or changed between `bluetoothd` and the controller (`board/bt_hci.h`). |
 | `bt_trace=N` | The first N packets each way in the log: `>` to the controller, `<` from it, `=` answered here. |
 
-`sysctl kern.hakios.bt_state`: 0 none, 1 coming up, 2 `bluetoothd`'s, 3 identified only, -1 failed.
+`sysctl kern.darwin.bt_state`: 0 none, 1 coming up, 2 `bluetoothd`'s, 3 identified only, -1 failed.
 
 ### The firmware
 

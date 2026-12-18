@@ -1,7 +1,7 @@
 """Which chip a phone has, and whose, from what Android and its device tree say.
 
-HakiOS boots on Qualcomm's chips (its kernel has their platform, its loader runs under their UEFI). MediaTek's are
-recognised and dumped so that their port can start: their phones boot LK, not UEFI, and the HakiOS kernel has no
+HackiOS boots on Qualcomm's chips (its kernel has their platform, its loader runs under their UEFI). MediaTek's are
+recognised and dumped so that their port can start: their phones boot LK, not UEFI, and the HackiOS kernel has no
 MediaTek platform yet (analyze.checklist says what is missing). Other makers' chips are named and turned away.
 """
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 
 QUALCOMM, MEDIATEK = 'qualcomm', 'mediatek'
-SUPPORTED = (QUALCOMM,)                  # what HakiOS boots today
+SUPPORTED = (QUALCOMM,)                  # what HackiOS boots today
 RECOGNISED = (QUALCOMM, MEDIATEK)       # what OpenCore dumps and drafts a port for
 
 # ro.board.platform / the tree's compatible -> SoC (Qualcomm's platform codenames, as Android's and Linux's trees name them)
@@ -78,7 +78,7 @@ def identify(props: dict[str, str], compatible: list[str], msm_id: int | None) -
     maker = vendor(props, compatible)
     if maker not in RECOGNISED:
         name = props.get('ro.soc.model') or props.get('ro.hardware') or 'unknown'
-        return None, f'a {maker or "unknown"} chip ({name}): not one HakiOS knows'
+        return None, f'a {maker or "unknown"} chip ({name}): not one HackiOS knows'
     for key in ('ro.soc.model', 'ro.vendor.soc.model', 'ro.hardware.chipname'):
         soc = from_text(props.get(key, ''), maker)
         if soc:

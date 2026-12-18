@@ -1,7 +1,7 @@
 /*
- * HakiOS OpenCore's /sbin/launchd: what the kernel starts when the EFI carries no Darwin.
+ * HackiOS OpenCore's /sbin/launchd: what the kernel starts when the EFI carries no Darwin.
  *
- * It is HakiOS's own small shell (tools/qemu-init of the HakiOS kernel: ls, cd, cat, ps, mount, dmesg, ... `help`
+ * It is HackiOS's own small shell (tools/qemu-init of the HackiOS kernel: ls, cd, cat, ps, mount, dmesg, ... `help`
  * lists them) with OpenCore's start in front of it, drawn as OpenCore's builtin text picker:
  *
  *   - OpenCore's builtin menu: "OpenCore Boot Menu", the entries numbered, the default marked *, "Choose the OS"
@@ -20,7 +20,7 @@
  *   /etc/opencore/screen    "COLUMNS ROWS": the console in characters (XNU draws 8 x 16 pixel characters)
  *
  * The console understands VT100: colours 30-37 and 40-47, cursor position, save and restore, a scrolling region
- * (osfmk/console/video_console.c). Built by OpenCore with the HakiOS checkout's tools/qemu-init sources: this file
+ * (osfmk/console/video_console.c). Built by OpenCore with the HackiOS checkout's tools/qemu-init sources: this file
  * takes their main.c in whole and gives the program its own start.
  */
 #define start_with_stack qemu_start_with_stack
@@ -198,7 +198,7 @@ static void oc_date(void)
 /* --- the picker ------------------------------------------------------------------------ */
 enum { BOOT_HAKIOS, BOOT_SHELL, BOOT_RESTART, BOOT_SHUTDOWN };
 static const char *entry_names[] = {         /* (as the log says them) */
-	"HakiOS (RAM disk)", "HakiOS Shell (no startup commands)", "Restart", "Shut Down",
+	"HackiOS (RAM disk)", "HackiOS Shell (no startup commands)", "Restart", "Shut Down",
 };
 static unsigned show_picker = 1, timeout = 5, auxiliary = 1;
 static char version[32] = "0.0.0";
@@ -241,7 +241,7 @@ static void menu_lines(unsigned count, int left, void (*line)(unsigned, const ch
 	char text[128];
 	size_t n;
 
-	n = append(text, 0, sizeof(text), "OpenCore Boot Menu (HakiOS OpenCore ");
+	n = append(text, 0, sizeof(text), "OpenCore Boot Menu (HackiOS OpenCore ");
 	n = append(text, n, sizeof(text), version);
 	n = append(text, n, sizeof(text), ")");
 	text[n] = '\0';
@@ -404,7 +404,7 @@ void start_with_stack(long *stack)
 	if (fd >= 0) {
 		console = (int)fd;
 	}
-	/* run as a command (not the first process): HakiOS's own behaviour */
+	/* run as a command (not the first process): HackiOS's own behaviour */
 	if (syscall6(SYS_getpid, 0, 0, 0, 0, 0, 0) != 1 && (int)stack[0] > 1) {
 		qemu_start_with_stack(stack);
 		return;
@@ -456,7 +456,7 @@ void start_with_stack(long *stack)
 		bar_row = 0;
 	}
 	progress();
-	oc_log("OpenCore HakiOS ", version);
+	oc_log("OpenCore HackiOS ", version);
 	oc_log("Booting ", entry_names[chosen]);
 	if (board_name[0]) {
 		oc_log("Board ", board_name);

@@ -1,5 +1,5 @@
 {
- "_comment": "Phones whose HakiOS ports exist. framebuffer: the screen the phone's bootloader leaves lit. status: what was seen, and where it is recorded. Values are added only when they are known.",
+ "_comment": "Phones whose HackiOS ports exist. framebuffer: the screen the phone's bootloader leaves lit. status: what was seen, and where it is recorded. Values are added only when they are known.",
  "redwood": {
   "title": "POCO X5 Pro 5G",
   "vendor": "xiaomi",

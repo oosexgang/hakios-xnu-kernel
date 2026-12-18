@@ -1,10 +1,14 @@
 # Changelog
 
-What changed in HakiOS, for people who use it, build it or port it to a phone. Changes are grouped by
+What changed in HackiOS, for people who use it, build it or port it to a phone. Changes are grouped by
 what a reader does with the project, not by commit: `git log` has the detail. There are no release
 tags yet, so the current work is one section.
 
 ## Unreleased: one image for a phone, a phone's own repository, Bluetooth, the kernel's own UFS driver
+
+- **The name is HackiOS.** The documents say so, and link the repository as `hackios-xnu-kernel`; what the code calls itself
+  stays `darwin` (`darwin_board()`, `/dev/darwin-touch`), and the documents now use those names too. Licences, copyright
+  lines and other people's repositories keep theirs.
 
 ### For whoever brings up a phone
 
@@ -92,7 +96,7 @@ tags yet, so the current work is one section.
   Darwin 27's bluetoothd opens -- the IORegistry service `bluetooth` with the loader's address, `/dev/btwake` and its
   fellows, a Skywalk channel and the kernel control `com.apple.uart.sk.bluetooth` -- and carries whole H4 packets
   between it and the UART. What bluetoothd expects of Broadcom's and Apple's controllers is answered in the kernel
-  (`bt_quirks=`). After HakiOS's MediaTek port and the OnePlus Nord 2 port of iOS (APSL 2.0). Before that the
+  (`bt_quirks=`). After HackiOS's MediaTek port and the OnePlus Nord 2 port of iOS (APSL 2.0). Before that the
   controller is given the firmware `bluetooth { }` names (`rampatch`, `nvm`, from the phone's own vendor/firmware;
   `bt_fw=0` leaves it on its ROM). Not yet seen on a phone.
 - **The kernel reads the phone's storage itself** (`ufs_native=1`, in `phone_perf`): its own transfer list in the
@@ -631,7 +635,7 @@ tags yet, so the current work is one section.
 ## Unreleased: the port's names, and iOS 27 on redwood
 
 - **No phone gives its name to code.** What the first generation called after its first phone is
-  `hakios` now, as in hakios-xnu-kernel: files and symbols `redwood_*` → `hakios_*`, `REDWOOD_*` →
+  `hakios` now, as in hackios-xnu-kernel: files and symbols `redwood_*` → `hakios_*`, `REDWOOD_*` →
   `HAKIOS_*`, classes `Redwood*` → `Hakios*` (`HakiosGPU`), sysctls `kern.redwood*` → `kern.hakios*`,
   devices `/dev/redwood-*` → `/dev/hakios-*`, libraries `libredwood*` → `libhakios*`, launchd jobs
   `com.redwood.*` → `com.hakios.*`; Renoir's touch driver `renoir_fts.c` → `hakios_fts.c`. Left as they
@@ -717,7 +721,7 @@ Renoir ("What you will notice" below). What has not been verified since is at th
 
 - **The sources are ordinary files.** The kernel was one 75,000-line patch against Apple's release with
   25 patches stacked on it. It is three things now: `kernel/UPSTREAM` pins the Apple release by commit;
-  `kernel/overlay/` holds the files HakiOS adds, at their place in the XNU tree; `kernel/patches/`
+  `kernel/overlay/` holds the files HackiOS adds, at their place in the XNU tree; `kernel/patches/`
   holds the changes to Apple's own 89 files as 7 patches by topic (`kernel/patches/series` says which
   file belongs to which).
 - **Tools for the round trip.** `kernel/assemble.sh` makes the tree that is compiled.
@@ -734,7 +738,7 @@ Renoir ("What you will notice" below). What has not been verified since is at th
 - **`kernel/build.sh` is the one command**, with theos installed or LLVM's tools. It assembles or updates the tree,
   fetches and builds its host tools (`kernel/deps/stage1.sh`), makes the board table and builds. A
   separate darwin-renoir checkout is no longer needed; it is still used if it is there.
-- **A syntax check without the Darwin toolchain.** `kernel/syntax-check.sh` compiles what HakiOS adds
+- **A syntax check without the Darwin toolchain.** `kernel/syntax-check.sh` compiles what HackiOS adds
   for syntax and types with the machine's own clang, in seconds against a tree that is there, and for
   the formats of what it prints, which the real build treats as errors. It does not build or link
   the kernel.
@@ -956,7 +960,7 @@ Not yet verified ([docs/building.md](Documentation/building.md) has the table):
 - **The loader** compiles on every push. Its last run on a phone was before its board table was
   generated and before `uefi-charger` replaced a board's name in its code.
 - **`kernel/deps/stage1.sh` and the whole kernel build** have been run end to end once since, on Ubuntu
-  24.04 with LLVM 20's Mach-O tools instead of theos': every file compiled, HakiOS' without a warning,
+  24.04 with LLVM 20's Mach-O tools instead of theos': every file compiled, HackiOS' without a warning,
   and the kernel linked with nothing undefined. With theos' cctools, as the team builds, it has not been
   repeated; a kernel linked by LLVM's linker is not laid out for a phone and has not been booted.
 - **The syntax check is not a build.** Ten files and linking still need the real build.

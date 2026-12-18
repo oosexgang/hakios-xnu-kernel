@@ -1,6 +1,6 @@
 # ocvalidate
 
-Checks a HakiOS OpenCore `config.plist`, as OpenCorePkg's ocvalidate checks OpenCore's.
+Checks a HackiOS OpenCore `config.plist`, as OpenCorePkg's ocvalidate checks OpenCore's.
 
 ```bash
 python3 Utilities/ocvalidate/ocvalidate.py out/NAME/EFI/OC/config.plist    # the config, and the files it names

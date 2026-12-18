@@ -1,5 +1,5 @@
-"""The RAM disk HakiOS boots into when the EFI carries no Darwin (EFI/OC/RamDisk/root.img): OpenCore's own
-/sbin/launchd (Platform/OpenLaunchd/OpenLaunchd.c, on top of the HakiOS checkout's tools/qemu-init shell) and what it
+"""The RAM disk HackiOS boots into when the EFI carries no Darwin (EFI/OC/RamDisk/root.img): OpenCore's own
+/sbin/launchd (Platform/OpenLaunchd/OpenLaunchd.c, on top of the HackiOS checkout's tools/qemu-init shell) and what it
 reads at the start:
 
   /etc/opencore/picker    "SHOW TIMEOUT AUXILIARY": Misc > Boot > ShowPicker, Timeout, HideAuxiliary turned over
@@ -9,7 +9,7 @@ reads at the start:
   /etc/opencore/startup   the commands run at the start (Misc > Tools, or what opencore shell sends)
 
 The launchd is built once (clang and ld64.lld) into EFI/OC/RamDisk/launchd; the image is made again from it at every
-change, with Python alone (the HakiOS checkout's tools/apfs/mkapfs.py).
+change, with Python alone (the HackiOS checkout's tools/apfs/mkapfs.py).
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def build_launchd(hakios: Path, out: Path) -> Path:
     lld = first('ld64.lld', '/opt/homebrew/opt/lld/bin/ld64.lld', '/opt/homebrew/opt/llvm/bin/ld64.lld', '/opt/homebrew/bin/ld64.lld')
     python = python312()
     if not (sources / 'main.c').is_file():
-        raise RootError(f'{hakios}: no tools/qemu-init (a HakiOS kernel checkout is needed: --hakios DIR)')
+        raise RootError(f'{hakios}: no tools/qemu-init (a HackiOS kernel checkout is needed: --hakios DIR)')
     if not clang or not lld or not python:
         raise RootError('building launchd needs clang, ld64.lld and Python 3.12 (brew install llvm lld python@3.12; '
                         'sudo apt install clang lld python3)')
@@ -79,14 +79,14 @@ def build_image(hakios: Path, launchd: Path, out: Path, screen: tuple[int, int] 
     python = python312()
     mkapfs = hakios / 'tools/apfs/mkapfs.py'
     if not python or not mkapfs.is_file():
-        raise RootError('making the RAM disk needs Python 3.12 and a HakiOS checkout (tools/apfs/mkapfs.py)')
+        raise RootError('making the RAM disk needs Python 3.12 and a HackiOS checkout (tools/apfs/mkapfs.py)')
     with tempfile.TemporaryDirectory() as work:
         root = Path(work) / 'root'
         for directory in ('sbin', 'dev', 'etc/opencore', 'mnt', 'tmp'):
             (root / directory).mkdir(parents=True)
         shutil.copy2(launchd, root / 'sbin/launchd')
         (root / 'sbin/launchd').chmod(0o755)
-        (root / 'etc/motd').write_text('HakiOS OpenCore: the small root. help lists the commands.\n')
+        (root / 'etc/motd').write_text('HackiOS OpenCore: the small root. help lists the commands.\n')
         show, timeout, hide = picker
         (root / 'etc/opencore/picker').write_text(f'{int(bool(show))} {max(0, int(timeout))} {int(not hide)}\n')
         (root / 'etc/opencore/version').write_text(__version__ + '\n')
@@ -109,7 +109,7 @@ def screen_of(width: int | None, height: int | None, scale: int = 1) -> tuple[in
     return width // (8 * scale), height // (16 * scale)
 
 
-STARTUP = """# HakiOS OpenCore: commands the phone runs at every start, one a line, before its shell (Misc > Tools).
+STARTUP = """# HackiOS OpenCore: commands the phone runs at every start, one a line, before its shell (Misc > Tools).
 # The shell's commands: help lists them (ls, cd, cat, ps, df, mount, dmesg, sysctl, ioreg, ...).
 # After a change: opencore root EFI (the RAM disk made again), then opencore boot EFI.
 ls /
@@ -128,10 +128,10 @@ def make(efi: Path, hakios: Path | None, startup: str | None = None, say=print, 
     launchd = efi / config_lib.LAUNCHD
     image = efi / config['Kernel']['RamDisk']
     if hakios is None:
-        say('  note: no HakiOS checkout: the RAM disk is not made (--hakios DIR)')
+        say('  note: no HackiOS checkout: the RAM disk is not made (--hakios DIR)')
         return None
     try:
-        # (HakiOS's shell, which launchd takes in whole, counts too: a newer one there makes launchd again)
+        # (HackiOS's shell, which launchd takes in whole, counts too: a newer one there makes launchd again)
         sources = [f for f in INIT.parent.iterdir() if f.is_file()]
         if (hakios / 'tools/qemu-init').is_dir():
             sources += [f for f in (hakios / 'tools/qemu-init').iterdir() if f.is_file()]

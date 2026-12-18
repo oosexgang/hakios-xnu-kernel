@@ -12,7 +12,7 @@
  *      where the loader looks for it;
  *   4. builds the UEFI the loader needs -- the memory map, page and pool allocation, the screen (GOP, the framebuffer
  *      the phone's own bootloader left lit), a timer, text out, reset through PSCI -- and nothing else;
- *   5. loads the loader (a PE32+ program: HakiOS's loader.efi) and starts it, as any UEFI would.
+ *   5. loads the loader (a PE32+ program: HackiOS's loader.efi) and starts it, as any UEFI would.
  *
  * Where it stands is painted as stripes across the top of the screen (white, blue, green, yellow), and a fault as a
  * red screen, so that a phone with no serial port shows how far it came.
@@ -24,7 +24,7 @@ struct duet_config {
 	char magic[4];                  /* "ODCF" */
 	uint32_t version;
 	uint64_t payload_offset;        /* where the payload starts in the image as ABL put it; 0: none */
-	uint64_t payload_base;          /* where the loader looks for it (HakiOS: PAYLOAD_BASE) */
+	uint64_t payload_base;          /* where the loader looks for it (HackiOS: PAYLOAD_BASE) */
 	uint64_t payload_max;           /* the room kept for it there */
 	uint64_t fb_base;               /* the framebuffer the phone's bootloader left lit; 0: no screen */
 	uint32_t fb_width, fb_height, fb_stride, fb_bpp;        /* pixels, pixels, pixels a line, bits a pixel */
@@ -1187,7 +1187,7 @@ static efi_status bs_install_configuration_table(const efi_guid *guid, void *tab
 }
 
 /* as the spec has it: a key from a memory map older than the last change is refused, and the caller reads the map
- * again (HakiOS's loader never calls it; another UEFI program, Linux's stub, GRUB, does) */
+ * again (HackiOS's loader never calls it; another UEFI program, Linux's stub, GRUB, does) */
 static efi_status bs_exit_boot_services(efi_handle image, uint64_t key)
 {
 	(void)image;
@@ -1975,7 +1975,7 @@ NOT_HERE(rt_query_variable_info, uint32_t a, uint64_t *m, uint64_t *r, uint64_t 
 
 /* --- the clock: the time OpenCore packed the image, and the counter since OpenDuet started ---------------------
  * A phone gives OpenDuet no clock it can read; `opencore boot` packs the image right before it sends it, so this
- * is the time to within the seconds the sending took. HakiOS's loader hands it to the kernel (boot-epoch). */
+ * is the time to within the seconds the sending took. HackiOS's loader hands it to the kernel (boot-epoch). */
 static uint64_t started_count;
 
 typedef struct {
@@ -2173,7 +2173,7 @@ static efi_system_table st;
 static efi_simple_text_output con_out;
 static efi_simple_text_input con_in;
 static efi_configuration_table config_tables[1];
-static const char16 vendor[] = u"OpenDuet (HakiOS OpenCore)";
+static const char16 vendor[] = u"OpenDuet (HackiOS OpenCore)";
 
 static void tables_build(const uint8_t *dtb)
 {
@@ -2550,7 +2550,7 @@ void duet_main(const uint8_t *dtb, uint8_t *base)
 	uint64_t entry = load_pe(loader, loader_size);
 	loaded_image.parent_handle = NULL;
 	/* the payload's command line as the program's LoadOptions, UTF-16, as a UEFI shell gives a program its
-	 * arguments (Linux's stub reads them; HakiOS's loader reads the payload's own) */
+	 * arguments (Linux's stub reads them; HackiOS's loader reads the payload's own) */
 	if (payload) {
 		static char16 options[1024];
 		uint32_t size = 0, n = 0;

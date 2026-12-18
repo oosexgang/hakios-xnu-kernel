@@ -1,6 +1,6 @@
-# HakiOS OpenCore Reference Manual (0.7.1)
+# HackiOS OpenCore Reference Manual (0.7.1)
 
-The configuration of HakiOS OpenCore, laid out as OpenCore's own reference manual is: what each section of
+The configuration of HackiOS OpenCore, laid out as OpenCore's own reference manual is: what each section of
 `config.plist` is for, then each key with its type, its failsafe and what it does. [Sample.plist](Sample.plist) has
 every key; [Install.md](Install.md) is the way from a phone to its shell.
 
@@ -23,7 +23,7 @@ every key; [Install.md](Install.md) is the way from a phone to its shell.
 
 ## 1. Introduction
 
-HakiOS OpenCore makes the folder a phone boots HakiOS from, the way OpenCore makes the one a Mac boots macOS from.
+HackiOS OpenCore makes the folder a phone boots HackiOS from, the way OpenCore makes the one a Mac boots macOS from.
 It reads the phone over ADB (read only), works out what it is, writes the folder and its `config.plist`, checks them,
 and boots them with `fastboot boot`: from RAM, with nothing written to the phone.
 
@@ -38,7 +38,7 @@ validation), not its code: a phone has no ACPI, no SMBIOS, no NVRAM, and boots t
   UEFI and `config.plist`.
 - **Dump**: what `opencore dump` reads off the phone: properties, device tree, partitions, firmware; with root the live
   tree and the stock boot image's device trees. Kept in `out/NAME/dump`, never published.
-- **Loader**: HakiOS's `loader.efi`, `EFI/BOOT/BOOTAA64.EFI`. Started by the UEFI, it starts the kernel.
+- **Loader**: HackiOS's `loader.efi`, `EFI/BOOT/BOOTAA64.EFI`. Started by the UEFI, it starts the kernel.
 - **ABL**: the Android bootloader of a Snapdragon phone: what `fastboot boot` talks to. It starts a boot image's
   kernel as Linux: the image in RAM, the phone's device tree in x0.
 - **OpenDuet**: OpenCore's own UEFI (`OC/UEFI/OpenDuet.bin`, built from `Platform/OpenDuet`). ABL starts it as it
@@ -81,7 +81,7 @@ What validation checks:
 | `HeaderVersion` not 0 to 4 | no `Misc > Tools` entry enabled, or its script missing |
 | `UEFI > PayloadBase` in a reserved region of the phone | `Misc > Boot > Timeout` 0 with the menu shown |
 | `ufs_write` in `boot-args` without `AllowFlashWrite`; `AllowFlashWrite` without `var_apfs=1` and `root_apfs=` | the loader or kernel does not name the board |
-| `PlatformInfo > Phone > Vendor` not one HakiOS boots | a file changed since `opencore build` |
+| `PlatformInfo > Phone > Vendor` not one HackiOS boots | a file changed since `opencore build` |
 | `PickerMode` not `Builtin`; `Timeout` below 0 | no RAM disk: the kernel will wait for a root |
 | a file the config names is missing, or not what it should be (the loader a PE, the kernel a Mach-O, the RAM disk APFS) | |
 | `UEFI > Driver` not OpenDuet; `Output > Stride` below `Width` | `UEFI > DeviceTree` the live tree; no `Output` size |
@@ -111,11 +111,11 @@ config.plist
 ```
 EFI/
   BOOT/
-    BOOTAA64.EFI          HakiOS's loader (OpenCore: BOOTx64.efi)
+    BOOTAA64.EFI          HackiOS's loader (OpenCore: BOOTx64.efi)
   OC/
     config.plist          this manual's subject
     DeviceTree/           board.dts, soc.dtsi, README.md (OpenCore: ACPI/)
-    Kernel/kernel         the HakiOS kernel
+    Kernel/kernel         the HackiOS kernel
     RamDisk/              root.img and the launchd it is made with
     Tools/startup.sh      commands run at every start (OpenCore: Tools/)
     Firmware/fw-*/        the phone's own firmware, by part
@@ -161,7 +161,7 @@ How the phone gets to the loader: which phone, which boot image, which loader.
 
 2. **`Loader`**\
    **Type**: `plist dict`\
-   **Description**: HakiOS's loader. See 4.4.
+   **Description**: HackiOS's loader. See 4.4.
 
 ### 4.3 Fastboot Properties
 
@@ -220,7 +220,7 @@ How the phone gets to the loader: which phone, which boot image, which loader.
 1. **`Path`**\
    **Type**: `plist string`\
    **Failsafe**: `BOOT/BOOTAA64.EFI`\
-   **Description**: HakiOS's `loader.efi`.
+   **Description**: HackiOS's `loader.efi`.
 
 2. **`FramebufferBase`**\
    **Type**: `plist integer`\
@@ -232,9 +232,9 @@ How the phone gets to the loader: which phone, which boot image, which loader.
 
 ### 5.1 Introduction
 
-The phone's hardware, as the HakiOS kernel reads it: where OpenCore has ACPI. `OC/DeviceTree` is a HakiOS device
-package: HakiOS's `tools/device.py add EFI/OC/DeviceTree` takes it as it is, and the kernel and loader built after
-know the phone. For a Qualcomm phone it is written by HakiOS's own board tool from the phone's tree; for another chip
+The phone's hardware, as the HackiOS kernel reads it: where OpenCore has ACPI. `OC/DeviceTree` is a HackiOS device
+package: HackiOS's `tools/device.py add EFI/OC/DeviceTree` takes it as it is, and the kernel and loader built after
+know the phone. For a Qualcomm phone it is written by HackiOS's own board tool from the phone's tree; for another chip
 it is a draft.
 
 ### 5.2 Properties
@@ -262,7 +262,7 @@ What the loader starts, and what with.
 1. **`Path`**\
    **Type**: `plist string`\
    **Failsafe**: `OC/Kernel/kernel`\
-   **Description**: the HakiOS kernel, built by HakiOS's `kernel/build.sh` with the phone's package in it.
+   **Description**: the HackiOS kernel, built by HackiOS's `kernel/build.sh` with the phone's package in it.
 
 2. **`RamDisk`**\
    **Type**: `plist string`\
@@ -286,16 +286,16 @@ What the loader starts, and what with.
    **Description**: an image the loader copies to its resident place, where a resident loader keeps one sent over
    USB: it is the root (md0), and the RAM disk (`RootImage` or `RamDisk`) is md1. For a Darwin boot whose system
    is on the phone's own `darwin` partition: the RAM part, `flashboot.apfs`, here, and `root26-darwin.apfs` as
-   `RootImage`. OpenDuet gives the loader no USB, so this is how such a boot goes through OpenCore. A HakiOS loader
+   `RootImage`. OpenDuet gives the loader no USB, so this is how such a boot goes through OpenCore. A HackiOS loader
    from the `resident` payload entry on is needed (an older one ignores it). `opencore build --resident FILE`.
 
 6. **`BootLogo`**\
    **Type**: `plist string`\
    **Failsafe**: Empty string (none: the loader and the kernel write their logs on the screen)\
    **Description**: a picture for the screen while the phone starts: a PNG (8 bits a channel, RGB or RGBA, not
-   interlaced), HakiOS's own mark for instance. `opencore pack` makes it 288 pixels wide over black and puts it into the
+   interlaced), HackiOS's own mark for instance. `opencore pack` makes it 288 pixels wide over black and puts it into the
    payload entry `bootlogo`; the loader then shows it centred on black instead of its log, and the kernel's progress
-   bar goes under it (the window server's shaders, compiled on the first start, then read from their cache). A HakiOS
+   bar goes under it (the window server's shaders, compiled on the first start, then read from their cache). A HackiOS
    loader from the `bootlogo` payload entry on is needed (an older one ignores it).
 
 7. **`Firmware`**\
@@ -314,7 +314,7 @@ What the loader starts, and what with.
 2. **`Path`**\
    **Type**: `plist string`\
    **Failsafe**: Empty string\
-   **Description**: its folder: `OC/Firmware/fw-gpu` and so on, as HakiOS names them.
+   **Description**: its folder: `OC/Firmware/fw-gpu` and so on, as HackiOS names them.
 
 3. **`Files`**\
    **Type**: `plist integer`\
@@ -422,10 +422,10 @@ The boot menu, logs, security and the commands run at the start.
 As OpenCore's builtin picker:
 
 ```
-OpenCore Boot Menu (HakiOS OpenCore 0.4.0)
+OpenCore Boot Menu (HackiOS OpenCore 0.4.0)
 
-* 1. HakiOS (RAM disk)
-  2. HakiOS Shell (no startup commands)
+* 1. HackiOS (RAM disk)
+  2. HackiOS Shell (no startup commands)
   3. Restart
   4. Shut Down
 
@@ -436,7 +436,7 @@ A number and Enter picks an entry (where there is a keyboard: QEMU's console); E
 The menu is drawn whole every second, so that the kernel's lines do not stay in it.
 
 Its size is the console's. XNU's console font is 8 × 16 pixels, small on a phone; `console_scale=2` in `boot-args`
-(there by default) has the HakiOS kernel draw it at 16 × 32, as OpenCore's `UIScale` 2 does on a Mac: the menu, the
+(there by default) has the HackiOS kernel draw it at 16 × 32, as OpenCore's `UIScale` 2 does on a Mac: the menu, the
 log and the shell alike. A kernel from before that change ignores the argument and draws at 8 × 16.
 
 After the choice the screen is emptied, and the log goes on as OpenCore's debug log: `SS:mmm SS:mmm OC: ...`, the
@@ -447,7 +447,7 @@ at the bottom, and the shell's `#`. `opencore shell` batches skip the menu.
 
 ### 8.1 Introduction
 
-A phone has no NVRAM for HakiOS. The section keeps OpenCore's form so that `boot-args` is where it is on a Mac.
+A phone has no NVRAM for HackiOS. The section keeps OpenCore's form so that `boot-args` is where it is on a Mac.
 They go to the kernel in the payload, and OpenDuet also serves them as the UEFI variable `boot-args` under Apple's
 GUID, kept in RAM for that boot, as OpenCore's `NVRAM > Add` puts it on a Mac; a UEFI program may set variables of
 its own there, and a restart forgets them.
@@ -473,7 +473,7 @@ its own there, and a restart forgets them.
 | `console_screen=1` | the console on the display |
 | `console_scale=2` | the console's font at 16 × 32: the menu, the log and the shell twice as large (7.7) |
 | `launchd_unsecure_cache=1` | launchd from the RAM disk without a signed cache |
-| `thermal=0` | HakiOS's thermal limiter writes a line a second, which scrolls the screen away |
+| `thermal=0` | HackiOS's thermal limiter writes a line a second, which scrolls the screen away |
 
 ## 9. PlatformInfo
 
@@ -576,13 +576,13 @@ QEMU, its log on the serial port.
 3. **`DeviceTreeFrom`**\
    **Type**: `plist string`\
    **Failsafe**: Empty string\
-   **Description**: where they came from: `the stock boot image` (`opencore dump --root`), `the HakiOS port`,
+   **Description**: where they came from: `the stock boot image` (`opencore dump --root`), `the HackiOS port`,
    `given` (`--dtb`), or `live`: the running tree, overlays already on it, which ABL may refuse (a warning).
 
 4. **`PayloadBase`**\
    **Type**: `plist integer`\
    **Failsafe**: `0xF0000000`\
-   **Description**: where OpenDuet puts the payload, and where HakiOS's loader looks for it (its `PAYLOAD_BASE`). 64
+   **Description**: where OpenDuet puts the payload, and where HackiOS's loader looks for it (its `PAYLOAD_BASE`). 64
    MiB from there must be free RAM on the phone; a reserved region there is an error.
 
 5. **`Output`**\
@@ -599,7 +599,7 @@ QEMU, its log on the serial port.
 | the phone does not show in fastboot | it can take over a minute on a Mac; `fastboot devices` |
 | `The bootloader is locked` | unlock it with the maker's tool (it erases the phone) |
 | only the kernel's text, no boot menu | `opencore boot EFI --secs 60`, then `opencore log out/NAME`: the whole log |
-| `does not name the board` | `tools/device.py add EFI/OC/DeviceTree` in HakiOS, build the kernel and loader again |
+| `does not name the board` | `tools/device.py add EFI/OC/DeviceTree` in HackiOS, build the kernel and loader again |
 | `made by OpenCore 0.1` | `opencore build out/NAME/dump` |
 | a red screen after `fastboot boot` | OpenDuet stopped: the reason is written under the stripes; `opencore qemu EFI --duet` |
 | ABL refuses the image | `opencore dump --root`, then build again: the stock boot image's device trees |

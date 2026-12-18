@@ -1,6 +1,6 @@
-# HakiOS OpenCore and OpenDuet (`boot/opencore/`)
+# HackiOS OpenCore and OpenDuet (`boot/opencore/`)
 
-[HakiOS OpenCore](../boot/opencore/README.md) lives inside the main repository under `boot/opencore/`.
+[HackiOS OpenCore](../boot/opencore/README.md) lives inside the main repository under `boot/opencore/`.
 It boots the kernel and loader on Qualcomm Snapdragon devices from RAM using **OpenDuet**, OpenCore's freestanding
 AArch64 UEFI shim started directly by Android's ABL as a compressed `boot.img`, without requiring a per-phone
 EDK2 UEFI port.

@@ -13,15 +13,15 @@
 
 extern char log_text[];
 
-/* 1. The seam: with HAKIOS_MMIO_TEST the driver's rd() and wr() are hakios_test_rd() and hakios_test_wr() (after
+/* 1. The seam: with DARWIN_MMIO_TEST the driver's rd() and wr() are darwin_test_rd() and darwin_test_wr() (after
  * the driver, below: it counts what it sees), and they are the model. */
-uint32_t hakios_test_rd(vm_offset_t address) { return tlmm_model_rd(address); }
+uint32_t darwin_test_rd(vm_offset_t address) { return tlmm_model_rd(address); }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 
 /* 2. The driver itself, unchanged, and the kernel's board code it asks. */
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "example_led.c"
 
@@ -36,7 +36,7 @@ lit(void)
  * thread not run for a while on a busy computer) */
 static unsigned ons;
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	bool was = lit();
 
@@ -55,7 +55,7 @@ phone(const char *name)
 {
 	board = name;
 	fake_delay_divisor = 20;
-	tlmm_model_at(hakios_board() != NULL ? hakios_board()->pins.tlmm : 0);
+	tlmm_model_at(darwin_board() != NULL ? darwin_board()->pins.tlmm : 0);
 	model.cfg[LED_PIN] = 1;                 /* a plain input, pulled down */
 }
 
