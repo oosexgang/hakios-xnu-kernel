@@ -46,7 +46,8 @@ endif
 # the SDK: DARWIN_SDK (as kernel/build.sh takes it), or as darwin lays it out: theos, or on macOS xnu-deps/theos-mac
 SDK       ?= $(abspath $(firstword $(wildcard $(DARWIN_SDK) $(THEOS)/sdks/iPhoneOS16.5.sdk $(DARWIN_TREE)/xnu-deps/theos-mac/sdks/iPhoneOS16.5.sdk $(HOME)/theos/sdks/iPhoneOS16.5.sdk)))
 ifeq ($(shell uname),Darwin)
-IOS_CXX   ?= xcrun clang++ -arch arm64 -isysroot $(SDK) -miphoneos-version-min=16.0
+# (IOS_ARCH as on Linux: arm64e for iOS 26 and 27, whose processes load nothing else)
+IOS_CXX   ?= xcrun clang++ -arch $(IOS_ARCH) -isysroot $(SDK) -miphoneos-version-min=16.0
 IOS_AR    ?= ar rcs
 # (render_test's darwin_bench_mark is a weak import a sampler may give: Apple's linker wants it named as left undefined,
 # where Linux's takes a weak symbol that is not there as it is)
