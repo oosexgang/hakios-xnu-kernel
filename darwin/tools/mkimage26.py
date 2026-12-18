@@ -118,9 +118,18 @@ LOCTABLE_KEEP = ('en', 'Base', 'English', 'en_US', 'en_GB')
 # com.apple.MetalPerformanceShaders.MPSImage", Darwin 27 under QEMU). 56 MB before compression, with RenderBox's.
 # RenderBox (SwiftUI's renderer, in SpringBoard and iconservicesagent among others) draws with Metal as well and
 # aborts without its own shaders (Darwin 27 under QEMU, once MPS had its libraries).
+# CoreImage draws the icons (iconservicesagent: "Failed to load 'ci_stdlib' Metal library", then signal 11) and
+# NanoUniverse the astronomy poster (AegirPoster: a pipeline with no vertex function, then signal 6). On a POCO X5 Pro
+# both ended and were started again for as long as the phone ran, 32 and 49 times in 12 minutes. 21 MB; the *_bin ones
+# are an Apple GPU's machine code and stay out.
 MPS = 'System/Library/Frameworks/MetalPerformanceShaders.framework/Frameworks/'
 METAL_FILES = tuple(MPS + f'{name}.framework/default.metallib' for name in ('MPSCore', 'MPSImage', 'MPSFunctions')) + \
-    tuple(f'System/Library/PrivateFrameworks/RenderBox.framework/{name}.metallib' for name in ('default', 'archive'))
+    tuple(f'System/Library/PrivateFrameworks/RenderBox.framework/{name}.metallib' for name in ('default', 'archive')) + \
+    tuple(f'System/Library/Frameworks/CoreImage.framework/{name}.metallib' for name in (
+        'default', 'ci_stdlib', 'ci_stdlib_h', 'ci_stdlib_stitchable', 'ci_stdlib_stitchable_h', 'ci_filters',
+        'ci_filters_stitchable', 'ci_raw', 'ci_raw_stitchable', 'ci_ubershader', 'ci_uberwrapper')) + \
+    tuple(f'System/Library/PrivateFrameworks/NanoUniverse.framework/{name}.metallib' for name in (
+        'default', 'NUNICalliopeShadersCompanion'))
 # --metal: the Metal libraries that stay out all the same, 0.26 GB of machine learning's and the GPU tools' that
 # nothing on the screen draws with (GESS's MLX, Espresso, MPS's graph and neural network kernels, the GPU trace
 # replayer)
