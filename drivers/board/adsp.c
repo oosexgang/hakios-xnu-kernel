@@ -2725,6 +2725,9 @@ static struct {
 	uint32_t opcode, property, value, result, length;
 	bool wanted;
 	volatile bool runs;
+	int last_send;                          /* the last request's: glink_send()'s error, 0 when it went */
+	uint32_t last_result, others;           /* its answer's result; answers of another question in its wait */
+	char last_why;                          /* s: not sent; t: no answer in its second; r: answered with an error */
 } battmgr;
 
 static void
@@ -2761,16 +2764,22 @@ battmgr_get(uint32_t opcode, uint32_t property, uint32_t *value)
 	struct battmgr_message q = { BATTMGR_OWNER, BATTMGR_REQUEST, opcode, { 0, property, 0 } };
 	uint32_t before = os_atomic_load(&battmgr.answers, acquire);
 
-	if (glink_send(&glink.channel[CHANNEL_PMIC], &q, sizeof(q)) != 0) {
+	battmgr.last_send = glink_send(&glink.channel[CHANNEL_PMIC], &q, sizeof(q));
+	if (battmgr.last_send != 0) {
+		battmgr.last_why = 's';
 		return false;
 	}
+	battmgr.last_why = 't';
 	for (unsigned ms = 0; ms < 1000; ms++) {
 		if (os_atomic_load(&battmgr.answers, acquire) != before) {
 			if (battmgr.opcode != opcode || battmgr.property != property || battmgr.length < sizeof(struct battmgr_message)) {
 				before = battmgr.answers;       /* (somebody else's answer: wait on) */
+				battmgr.others++;
 				continue;
 			}
 			if (battmgr.result != 0) {
+				battmgr.last_why = 'r';
+				battmgr.last_result = battmgr.result;
 				return false;
 			}
 			*value = battmgr.value;
@@ -2875,6 +2884,26 @@ battmgr_thread(__unused void *parameter, __unused wait_result_t result)
 			    "(hundredths of a degree), charge %u uAh, USB online %u (type %u, %u uV, %u uA)\n",
 			    good ? "the DSP says:" : "NO ANSWER to all of", capacity, status, present, (int)volt, (int)curr, (int)temp,
 			    charge, usb, usb_type, usb_volt, usb_curr);
+			if (!good) {
+				/* (why: what the link was like at the last question, for the log) */
+				struct glink_channel *pmic = &glink.channel[CHANNEL_PMIC];
+				unsigned there = 0, in_use = 0;
+				uint32_t room;
+
+				lck_mtx_lock(&glink_lock);
+				for (unsigned n = 0; n < sizeof(pmic->their_intents) / sizeof(pmic->their_intents[0]); n++) {
+					there += pmic->their_intents[n].there;
+					in_use += pmic->their_intents[n].there && pmic->their_intents[n].in_use;
+				}
+				room = glink.up ? glink_room() : 0;
+				lck_mtx_unlock(&glink_lock);
+				tell("adsp: battmgr: why: %s (send %d, result %u); answers %u, notices %u, others %u; link up %d broken %d "
+				    "given up %d, channel open %d, its intents %u (%u in use), request answered %d granted %d, room %u\n",
+				    battmgr.last_why == 's' ? "not sent" : battmgr.last_why == 'r' ? "answered with an error" :
+				    "no answer in a second", battmgr.last_send, battmgr.last_result, battmgr.answers, battmgr.notices,
+				    battmgr.others, glink.up, glink.broken, glink.given_up, pmic->open, there, in_use,
+				    pmic->request_answered, pmic->request_granted, room);
+			}
 			if (round % 30 == 0 && good) {
 				tell("adsp: battmgr: full charge %u uAh, as designed %u uAh, %u cycles\n", full, design, cycles);
 			}
