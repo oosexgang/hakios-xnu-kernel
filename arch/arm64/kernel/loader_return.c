@@ -1096,6 +1096,72 @@ hk_crash_report(const char *name, int pid, int sig)
 extern char *proc_name_address(void *p);
 extern void *get_bsdtask_info(task_t);
 
+/*
+ * darwin: where every thread of an application stands as a watchdog ends it (runningboardd's kill with the code
+ * 0x8badf00d: the application did not answer within its ten seconds). On the screen that is an application that
+ * closes by itself, and nothing else said where it had stopped. The main thread first, its whole stack; then the
+ * others, up to HK_LATE_THREADS of them, the innermost frames of each. Called by the killer before the signal, with a
+ * reference on the process held and no lock.
+ */
+void hk_late_report(task_t task, const char *name, int pid);
+
+void
+hk_late_report(task_t task, const char *name, int pid)
+{
+	enum { HK_LATE_THREADS = 40, HK_LATE_MAIN = 64, HK_LATE_OTHERS = 14, HK_LATE_LINE = 12 };
+	static struct { uint64_t id, pc, lr, fp; } regs[HK_LATE_THREADS];
+	static uint32_t busy;
+	unsigned nregs = 0;
+	thread_t thread;
+	char line[200];
+
+	if (task == TASK_NULL || !os_atomic_cmpxchg(&busy, 0, 1, acquire)) {
+		return;
+	}
+	task_lock(task);
+	queue_iterate(&task->threads, thread, thread_t, task_threads) {
+		struct arm_saved_state *ss = find_user_regs(thread);
+
+		if (ss == NULL || !is_saved_state64(ss) || nregs == HK_LATE_THREADS) {
+			continue;
+		}
+		regs[nregs].id = thread->thread_id;
+		regs[nregs].pc = get_saved_state_pc(ss);
+		regs[nregs].lr = get_saved_state_lr(ss);
+		regs[nregs].fp = get_saved_state_fp(ss);
+		nregs++;
+	}
+	task_unlock(task);
+	snprintf(line, sizeof(line), "darwin: late %s[%d]: ended by a watchdog, %u threads, slide %x\n", name, pid, nregs,
+	    task->task_shared_region_slide);
+	loader_log_line(line);
+	for (unsigned r = 0; r < nregs; r++) {
+		uint64_t fp = regs[r].fp, frame[2];
+		const int most = r == 0 ? HK_LATE_MAIN : HK_LATE_OTHERS;
+		size_t used = (size_t)snprintf(line, sizeof(line), "darwin:   late thread %llx pc %llx lr %llx:", regs[r].id,
+		    HK_USER_ADDR(regs[r].pc), HK_USER_ADDR(regs[r].lr));
+
+		for (int i = 0; i < most && fp != 0 && (fp & 7) == 0; i++) {
+			if (vm_map_read_user(task->map, (vm_map_address_t)fp, frame, sizeof(frame)) != KERN_SUCCESS) {
+				break;
+			}
+			if (i != 0 && i % HK_LATE_LINE == 0) {
+				snprintf(line + used, sizeof(line) - used, "\n");
+				loader_log_line(line);
+				used = (size_t)snprintf(line, sizeof(line), "darwin:    ");
+			}
+			used += (size_t)snprintf(line + used, sizeof(line) - used, " %llx", HK_USER_ADDR(frame[1]));
+			if (frame[0] <= fp) {
+				break;
+			}
+			fp = frame[0];
+		}
+		snprintf(line + used, sizeof(line) - used, "\n");
+		loader_log_line(line);
+	}
+	os_atomic_store(&busy, 0, release);
+}
+
 static void
 hk_stack_snapshot(void)
 {

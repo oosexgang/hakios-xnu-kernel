@@ -420,6 +420,50 @@ governor_goes_up_at_once(void)
 	CHECK(epss.wanted[1] == 8, "90%%: the top: %u", epss.wanted[1]);
 }
 
+/* a touch holds the top; frames one after another less of it; a frame now and then nothing at all */
+static void
+governor_and_the_screen(void)
+{
+	const uint64_t second = 1000000000ull;  /* (the fake kernel's absolute time is in nanoseconds) */
+
+	governed();
+	for (int i = 0; i < 4; i++) {
+		look(0);
+	}
+	CHECK(epss.wanted[1] == 0, "idle: %u", epss.wanted[1]);
+	darwin_cpufreq_frame();
+	gov_frame_at -= second / 10;            /* (the frame before came 100 ms ago: ten a second) */
+	darwin_cpufreq_frame();
+	look(0);
+	CHECK(epss.wanted[1] == 0, "ten frames a second and nothing to do: still row 0: %u", epss.wanted[1]);
+	darwin_cpufreq_frame();
+	look(0);
+	CHECK(gov[1].khz[epss.wanted[1]] >= 2400000 / 100 * 60 && epss.wanted[1] < 8, "frame after frame, no finger: 60%%: row %u", epss.wanted[1]);
+	look(95);
+	CHECK(epss.wanted[1] == 8, "... and the top when they need it: %u", epss.wanted[1]);
+	for (int i = 0; i < 4; i++) {
+		look(0);
+	}
+	darwin_cpufreq_hint();
+	look(0);
+	CHECK(epss.wanted[1] == 8, "a finger: the top: %u", epss.wanted[1]);
+	gov_hint_at -= second;                  /* a second after the finger has gone */
+	darwin_cpufreq_frame();
+	darwin_cpufreq_frame();
+	look(0);
+	CHECK(epss.wanted[1] == 8, "what the finger set going still moves: %u", epss.wanted[1]);
+	gov_hint_at -= 2 * second;
+	for (int i = 0; i < 4; i++) {
+		look(0);
+	}
+	CHECK(epss.wanted[1] > 0 && epss.wanted[1] < 8, "three seconds after it: the frames' floor: %u", epss.wanted[1]);
+	gov_frames_at -= second;
+	for (int i = 0; i < 4; i++) {
+		look(0);
+	}
+	CHECK(epss.wanted[1] == 0, "and nothing more drawn: %u", epss.wanted[1]);
+}
+
 /* at the run's end the governed groups at their top rows, and no other written */
 static void
 governor_quiesced(void)
@@ -449,16 +493,44 @@ governor_leaves_a_shared_group(void)
 	look(0);
 }
 
-/* thermal=2 holds the rows back itself, and cpu_gov=0 asks for none: no governor */
+/* thermal=2: the governor runs, and stays under the row the limiter says; cpu_gov=0: no governor, and none to limit */
 static void
-governor_not_with_thermal(void)
+governor_under_the_thermal_limit(void)
 {
+	uint32_t top = 0;
+
 	phone("phone-cmd", 8);
-	boot_args = "cpufreq=1 cpu_gov=0";
+	boot_args = "cpufreq=1 cpu_gov=0 park_small=0";
 	darwin_cpufreq_init();
+	CHECK(!darwin_cpufreq_governed(1, &top), "cpu_gov=0: governed");
 	boot_args = "thermal=2";
 	gov_start();
-	CHECK(!gov_on && gov[1].base == 0, "a group governed");
+	CHECK(gov_on && darwin_cpufreq_governed(1, &top) && top == 8, "governed, its top row %u", top);
+	CHECK(!darwin_cpufreq_governed(3, &top) && !darwin_cpufreq_governed(99, &top), "no such group governed");
+	look(95);
+	CHECK(epss.wanted[1] == 8, "busy and cool: the top: %u", epss.wanted[1]);
+	darwin_cpufreq_cap(1, 5);
+	look(95);
+	CHECK(epss.wanted[1] == 5, "hot: at once down to the limit, busy or not: %u", epss.wanted[1]);
+	look(0);
+	look(0);
+	look(0);
+	look(0);
+	CHECK(epss.wanted[1] == 0, "idle under a limit: as low as without one: %u", epss.wanted[1]);
+	look(95);
+	CHECK(epss.wanted[1] == 5, "busy again: the limit, not the top: %u", epss.wanted[1]);
+	darwin_cpufreq_hint();
+	gov_hint_span = UINT64_MAX;
+	look(0);
+	CHECK(epss.wanted[1] == 5, "the interface moves: still under it: %u", epss.wanted[1]);
+	darwin_cpufreq_cap(1, 77);
+	look(95);
+	CHECK(epss.wanted[1] == 8, "cool: the top, whatever was said: %u", epss.wanted[1]);
+	darwin_cpufreq_cap(1, 3);
+	look(95);
+	darwin_cpufreq_quiesce();
+	CHECK(epss.wanted[1] == 8, "at the end the top: %u", epss.wanted[1]);
+	CHECK(epss.elsewhere == 0, "%u accesses elsewhere", epss.elsewhere);
 }
 
 /*
@@ -551,7 +623,7 @@ main(int argc, char **argv)
 		{ "unknown_board", unknown_board }, { "governor_starts", governor_starts }, { "governor_row_past_the_table", governor_row_past_the_table },
 		{ "governor_goes_down_slowly", governor_goes_down_slowly }, { "governor_goes_up_at_once", governor_goes_up_at_once },
 		{ "governor_quiesced", governor_quiesced }, { "governor_leaves_a_shared_group", governor_leaves_a_shared_group },
-		{ "governor_not_with_thermal", governor_not_with_thermal }, { "small_cores_parked", small_cores_parked },
+		{ "governor_and_the_screen", governor_and_the_screen }, { "governor_under_the_thermal_limit", governor_under_the_thermal_limit }, { "small_cores_parked", small_cores_parked },
 		{ "small_cores_kept_parked", small_cores_kept_parked }, { "small_cores_not_parked", small_cores_not_parked },
 		{ "nothing_to_park", nothing_to_park },
 	};

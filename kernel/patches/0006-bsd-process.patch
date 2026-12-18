@@ -1489,7 +1489,20 @@ diff --git a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
  	struct uthread *uth;
  
  	target_act = (thread_t)port_name_to_thread(uap->thread_port,
-@@ -2064,6 +2072,18 @@ psignal_internal(proc_t p, task_t task, thread_t thread, int flavor, int signum,
+@@ -1610,6 +1618,12 @@ terminate_with_payload_internal(struct proc *cur_proc, int target_pid, uint32_t
+ 		 */
+ 		psignal_thread_with_reason(target_proc, current_thread(), SIGKILL, signal_reason);
+ 	} else {
++		/* darwin: an application that did not answer in time: where it stands, before it is gone (loader_return.c) */
++		if (reason_code == 0x8badf00dULL) {
++			extern void hk_late_report(task_t task, const char *name, int pid);
++
++			hk_late_report(proc_task(target_proc), proc_best_name(target_proc), target_pid);
++		}
+ 		psignal_with_reason(target_proc, SIGKILL, signal_reason);
+ 	}
+ 
+@@ -2064,6 +2078,18 @@ psignal_internal(proc_t p, task_t task, thread_t thread, int flavor, int signum,
  	char                    *launchd_exit_reason_desc = NULL;
  	boolean_t               update_thread_policy = FALSE;
  
@@ -1508,7 +1521,7 @@ diff --git a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
  	if ((u_int)signum >= NSIG || signum == 0) {
  		panic("psignal: bad signal number %d", signum);
  	}
-@@ -3111,6 +3131,14 @@ postsig_locked(int signum)
+@@ -3111,6 +3137,14 @@ postsig_locked(int signum)
  			p->p_sigacts.ps_sig = signum;
  			proc_signalend(p, 1);
  			proc_unlock(p);
