@@ -22,7 +22,8 @@
  *   read                         print the samples that arrive, forever (to watch the queue)
  *   notify NAME                  post a Darwin notification (com.darwin.unlock: see inject_sb.c)
  *   open BUNDLE                  open the application with that bundle identifier (com.apple.Preferences), whatever
- *                                page its icon is on and wherever (SpringBoard's inject_sb.c: com.darwin.open)
+ *                                page its icon is on and wherever (SpringBoard's inject_sb.c: com.darwin.open);
+ *                                with a colon in it, the address BUNDLE (prefs:root=General)
  *   clock                        how long short sleeps really take (a check of the kernel's timers)
  * Positions are fractions of the screen: 0 0 is the top left corner, 1 1 the bottom right.
  * Example, "swipe up from the bottom edge two minutes after boot":
