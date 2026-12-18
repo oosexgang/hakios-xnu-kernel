@@ -155,6 +155,7 @@
  * drivers/firmware/qcom_scm{,-smc}.c, drivers/spmi/spmi-pmic-arb.c,
  * drivers/regulator/qcom_spmi-regulator.c, drivers/pinctrl/qcom/pinctrl-msm.c.
  */
+#include <pexpert/device_tree.h>     /* /chosen: the unit's Wi-Fi address, from the loader */
 #include <kern/clock.h>
 #include <kern/kalloc.h>
 #include <kern/locks.h>
@@ -3806,7 +3807,26 @@ darwin_wifi_radio_address(uint8_t *address)
 	bool good;
 
 	if (!PE_parse_boot_arg_str("wifi_mac", text, sizeof(text)) || text[0] == 0) {
-		printf("wifi: %u: the driver asks for the radio's address: none was given (wifi_mac)\n", step);
+		/*
+		 * (none given: this unit's own, which the loader puts into /chosen as iBoot does -- mac-address-wifi0,
+		 * unicast and locally administered, from the seed of identity= or a new one each start -- the address
+		 * MobileGestalt already reads, so the radio and Darwin's Wi-Fi side say the same)
+		 */
+		DTEntry chosen;
+		const void *value;
+		unsigned int value_size = 0;
+
+		if (SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
+		    SecureDTGetProperty(chosen, "mac-address-wifi0", &value, &value_size) == kSuccess && value_size == 6) {
+			memcpy(bytes, value, 6);
+			if (!(bytes[0] & 1) && (bytes[0] | bytes[1] | bytes[2] | bytes[3] | bytes[4] | bytes[5]) != 0) {
+				memcpy(address, bytes, sizeof(bytes));
+				printf("wifi: %u: the driver asks for the radio's address: this unit's, from the loader (mac-address-wifi0)\n",
+				    step);
+				return true;
+			}
+		}
+		printf("wifi: %u: the driver asks for the radio's address: none was given (wifi_mac), none in /chosen\n", step);
 		return false;
 	}
 	good = true;

@@ -429,16 +429,16 @@ show_crash_reason(void)
 	uint32_t size = 0, at = smem_item(ITEM_CRASH_REASON, &size);
 
 	if (at == 0 || size == 0) {
-		printf("adsp: %u: item %u, the DSP's last words: not there\n", step, ITEM_CRASH_REASON);
+		tell("adsp: %u: item %u, the DSP's last words: not there\n", step, ITEM_CRASH_REASON);
 		return;
 	}
 	bzero(text, sizeof(text));
 	smem_peek(at, text, size < sizeof(text) - 1 ? size : sizeof(text) - 1);
 	printable(text, sizeof(text), text, sizeof(text));
 	if (text[0] == 0) {
-		printf("adsp: %u: item %u, the DSP's last words (%u bytes): none\n", step, ITEM_CRASH_REASON, size);
+		tell("adsp: %u: item %u, the DSP's last words (%u bytes): none\n", step, ITEM_CRASH_REASON, size);
 	} else {
-		printf("adsp: %u: THE AUDIO DSP'S LAST WORDS (item %u, %u bytes): \"%s\"\n", step, ITEM_CRASH_REASON, size, text);
+		tell("adsp: %u: THE AUDIO DSP'S LAST WORDS (item %u, %u bytes): \"%s\"\n", step, ITEM_CRASH_REASON, size, text);
 	}
 }
 
@@ -3000,8 +3000,9 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 				lck_mtx_lock(&glink_lock);
 				glink.given_up = true;
 				lck_mtx_unlock(&glink_lock);
-				printf("adsp: link: THE AUDIO DSP SAYS IT HAS GIVEN UP (\"slave-kernel\" = %#x)\n", dsp_state(&words));
+				tell("adsp: link: THE AUDIO DSP SAYS IT HAS GIVEN UP (\"slave-kernel\" = %#x)\n", dsp_state(&words));
 				show_crash_reason();
+				darwin_battery_source_lost("the audio DSP has given up");
 			}
 		}
 		for (;;) {

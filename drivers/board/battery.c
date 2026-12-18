@@ -443,6 +443,45 @@ darwin_battery_report(const struct darwin_battery_state *b)
 	(void)battery_quiet();          /* (that it speaks again, if it had gone quiet) */
 }
 
+/*
+ * The audio DSP's battery manager is gone for good in this run (the DSP has said it gave up: adsp.c). Its last report
+ * said what the port and the battery were then -- a charger on, charging -- and with no other source (the loader's
+ * cache is not valid where the firmware has no charger protocols) iOS went on showing that: the bolt with the cable
+ * out. From here the charge stays at its last figure, and nothing is said to be on the port or going into the battery:
+ * not known is shown as not there, not as the last thing heard.
+ */
+void
+darwin_battery_source_lost(const char *why)
+{
+	struct darwin_battery_state told;
+
+	lck_mtx_lock(&battery_report_lock);
+	if (!battery_source_dsp) {
+		lck_mtx_unlock(&battery_report_lock);
+		return;
+	}
+	memset(&told, 0, sizeof(told));
+	told.size = sizeof(told);
+	told.percent_hundredths = battery_soc_percent * 100;
+	told.voltage_uv = battery_voltage_mv * 1000;
+	told.temperature_hundredths = battery_temperature_c > -273 ? battery_temperature_c * 100 : 2500;
+	told.present = battery_present;
+	told.external = 0;
+	told.status = 3;                        /* POWER_SUPPLY_STATUS_NOT_CHARGING */
+	told.full_uah = battery_full_uah;
+	told.design_uah = battery_design_uah;
+	told.cycles = battery_cycles;
+	battery_charger_present = 0;
+	battery_charging = 0;
+	battery_current_ma = 0;
+	battery_charger_action = 3;
+	battery_time_tell(&told);
+	DarwinBatteryReport(&told, sizeof(told));
+	lck_mtx_unlock(&battery_report_lock);
+	printf("battery: %s: its last charge (%d%%) is kept, the port and the charging are no longer said to be as it last said\n",
+	    why, battery_soc_percent);
+}
+
 static void
 battery_thread(__unused void *parameter, __unused wait_result_t result)
 {

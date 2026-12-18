@@ -107,6 +107,7 @@ struct darwin_battery_state {
 	int32_t minutes_to_empty, minutes_to_full;
 };
 void darwin_battery_report(const struct darwin_battery_state *state);
+void darwin_battery_source_lost(const char *why); /* the DSP that reported has stopped: its last word is not shown as now */
 void darwin_net_init(void);            /* en0, if there is something to carry its frames: sys/board/net.h */
 void darwin_cpufreq_init(void);        /* boot-arg cpufreq=1: the phone's processor at full speed */
 void darwin_ddr_init(bool with_cpufreq); /* boot-arg ddr=: the memory's bandwidth, asked of RPMh (bsd/dev/board/ddr.c) */
