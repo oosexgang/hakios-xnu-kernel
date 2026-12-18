@@ -108,6 +108,9 @@ struct minisurf_aux {
 
 #define MINISURF_AUX_OFFSET     0x400           /* of the aux structure inside the shared page */
 
+/* memory below 4 GB in one piece, of what the loader kept there (CACHE: kIOMapCopybackCache or kIOMapWriteCombineCache) */
+IOMemoryDescriptor * MiniIOLowMemory(vm_size_t bytes, IOOptionBits cache, uint64_t * phys, void ** kernel);
+
 class MiniIOSurface : public OSObject
 {
 	OSDeclareDefaultStructors(MiniIOSurface);
@@ -115,7 +118,8 @@ class MiniIOSurface : public OSObject
 public:
 	uint32_t                        sid;
 	uint32_t                        holders;        /* clients, send rights, kernel users */
-	IOBufferMemoryDescriptor *      memory;         /* one page of shared state, then the pixels */
+	IOMemoryDescriptor *            memory;         /* one page of shared state, then the pixels (an
+							 * IOBufferMemoryDescriptor, but for a scanout piece: see MiniIOLowMemory) */
 	uint8_t *                       kbase;          /* the same, in the kernel */
 	/*
 	 * ... unless the surface was made around memory its maker has already (IOSurfaceAddress):
@@ -161,6 +165,7 @@ public:
 	/* the physical address of `memory` when it is one piece below 4 GB, for the display controller to fetch the pixels
 	 * from itself (MiniIOSurfaceSetScanout); 0 otherwise */
 	uint64_t                        scanoutPhys;
+	IOOptionBits                    memoryCache;    /* what a mapping of `memory` says of the cache; 0: nothing */
 	uint32_t                        purgeable;
 	/*
 	 * Of `holders`, those of other parts of the kernel (MiniIOSurfaceCopy(): a swap the display has yet to show, a GPU

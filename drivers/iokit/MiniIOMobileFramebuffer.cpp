@@ -164,6 +164,16 @@ static TUNABLE(uint32_t, gDiff, "fb_diff", 0);
  */
 static TUNABLE(uint32_t, gFilter, "fb_filter", 1);
 static TUNABLE(uint32_t, gRefreshHz, "fb_hz", kFBRefreshHz);
+/*
+ * Boot-arg fb_calm_hz=N (60; 0: no limit): frames a second at most while no finger has been on the screen for CALM_AFTER_MS,
+ * when the display refreshes faster. Whatever moves by itself -- a wallpaper, a lock screen -- was drawn 120 times a second
+ * for nobody: half a core of the window server's and the GPU with it, all day (redwood). The panel refreshes as it did; a
+ * frame is held for every second refresh of it, or third, and the window server with it, whose clock starts again from the
+ * frame it waited for (fb_queue).
+ */
+static TUNABLE(uint32_t, gCalmHz, "fb_calm_hz", 60);
+#define CALM_AFTER_MS   3000                            /* (a list let go of runs on for two seconds) */
+extern "C" uint64_t darwin_touched_at(void);            /* board/cpufreq.c */
 static TUNABLE(uint32_t, gOnTheBeat, "fb_beat", 0);
 /*
  * Boot-arg fb_double=1: the frame is scaled into a copy in ordinary memory first and copied to the
@@ -282,7 +292,7 @@ static TUNABLE(uint32_t, gScanout, "fb_scanout", 1);
 extern "C" void loader_screen_shown(uint64_t phys);
 extern "C" void loader_screen_shown_frame(uint64_t phys, uint32_t width, uint32_t height, uint32_t stride);
 extern "C" void darwin_mmio_watch(const char * name, uint32_t phys);
-extern "C" void darwin_cpufreq_hint(void);   /* board/adreno.c: "THE BUS HUNG" */
+extern "C" void darwin_cpufreq_frame(void);   /* board/adreno.c: "THE BUS HUNG" */
 #define CTL_INTF_FLUSH          0x110
 #define CTL_FLUSH_INTF          (1u << 31)              /* (dpu_hw_ctl.c: INTF_IDX, with CTL_INTF_FLUSH's bit for the interface) */
 class IOMobileFramebuffer;
@@ -545,6 +555,7 @@ public:
 	 */
 	uint64_t        fBeat;                  /* the beat the last frame was shown on */
 	uint64_t        fReady;                 /* when the last frame was ready to be shown */
+	uint64_t        fCalmShown;             /* when the last frame was let through with no finger on the screen (fb_calm_hz) */
 	uint32_t        fStatOnBeat;            /* frames that waited for a refresh, and for how long together */
 	uint64_t        fStatBeatWait;
 	uint32_t        fStatSurfaces[8];       /* the first different surfaces the bottom layer was given */
@@ -585,7 +596,7 @@ public:
 	volatile uint32_t * fCtlRegs;
 	volatile uint32_t * fIntfRegs;
 	uint32_t        fPipePhys, fCtlPhys, fIntfPhys, fIntfIndex;
-	IOBufferMemoryDescriptor * fFlipMemory[FLIP_BUFFERS];
+	IOMemoryDescriptor * fFlipMemory[FLIP_BUFFERS];
 	uint32_t        fFlipBit;
 	uint32_t        fStatFlips, fStatFlipsOver, fStatUnderruns, fFlipChecks, fStatFlushPending;
 	/* scanout (gScanout): the window server's surface on the panel, or flushed and not yet taken (each held, and its
@@ -1112,10 +1123,20 @@ IOMobileFramebuffer::flipStart(void)
 	 * first flips: an underrun at the interface, and flipping is undone, the firmware's buffer shown again.)
 	 */
 	for (unsigned i = 1; i < count; i++) {
-		fFlipMemory[i] = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
-		    kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMapWriteCombineCache, frame, 0x00000000fffff000ULL);
-		fFlipPhys[i] = fFlipMemory[i] != NULL ? fFlipMemory[i]->getPhysicalSegment(0, NULL, kIOMemoryMapperNone) : 0;
-		fFlipVirt[i] = fFlipMemory[i] != NULL ? (uint8_t *) fFlipMemory[i]->getBytesNoCopy() : NULL;
+		/* (what the loader kept below 4 GB first: a window all above it has no other) */
+		void * kernel = NULL;
+
+		fFlipPhys[i] = 0;
+		fFlipMemory[i] = MiniIOLowMemory(frame, kIOMapWriteCombineCache, &fFlipPhys[i], &kernel);
+		if (fFlipMemory[i] == NULL) {
+			IOBufferMemoryDescriptor * own = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
+			    kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMapWriteCombineCache, frame, 0x00000000fffff000ULL);
+
+			fFlipMemory[i] = own;
+			fFlipPhys[i] = own != NULL ? own->getPhysicalSegment(0, NULL, kIOMemoryMapperNone) : 0;
+			kernel = own != NULL ? own->getBytesNoCopy() : NULL;
+		}
+		fFlipVirt[i] = (uint8_t *) kernel;
 		if (fFlipVirt[i] == NULL || fFlipPhys[i] == 0 || fFlipPhys[i] + frame > 0x100000000ULL) {
 			IOLog("MiniIOMobileFramebuffer: flipping: no %zu KB in one piece below 4 GB for buffer %u (%#llx)%s\n", frame >> 10, i,
 			    (unsigned long long) fFlipPhys[i], scanSlots != 0 ? ": the window server's frames shown as they are, and the firmware's "
@@ -2365,7 +2386,7 @@ IOMobileFramebuffer::presenter(void)
 void
 IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 {
-	darwin_cpufreq_hint();                  /* (a frame: the interface moves -- board/cpufreq.c GOV_HINT_MS) */
+	darwin_cpufreq_frame();                 /* (a frame shown -- board/cpufreq.c GOV_FRAME_MS) */
 	uint32_t set = swapWord(swap, SWAP_LAYERS_SET);
 	uint64_t began = mach_absolute_time(), nanos, ready, shown, composed, drawn;
 	uint32_t layers = 0;
@@ -2456,6 +2477,24 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			fStatOnBeat++;
 			fStatBeatWait += mach_absolute_time() - began;
 			began = mach_absolute_time();
+		}
+	}
+	if (gCalmHz != 0 && fGraphics) {
+		/* (nobody's finger on the screen: see fb_calm_hz) */
+		const uint64_t touched = darwin_touched_at();
+		const uint64_t period = gPanel.ok && gPanel.period != 0 ? gPanel.period : usToAbs(1000000 / refreshHz());
+		const uint32_t every = (uint32_t) ((usToAbs(1000000 / gCalmHz) + period / 4) / period);
+
+		if (every > 1 && (touched == 0 || began - touched > usToAbs(CALM_AFTER_MS * 1000ull))) {
+			const uint64_t due = fCalmShown + every * period;
+
+			if (began < due && due - began <= every * period) {
+				clock_delay_until(due);
+				fCalmShown = due;
+				began = mach_absolute_time();
+			} else {
+				fCalmShown = began;
+			}
 		}
 	}
 	shown = began;
