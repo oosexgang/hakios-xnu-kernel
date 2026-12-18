@@ -111,6 +111,8 @@ EMOJI = 'System/Library/Fonts/CoreAddition/AppleColorEmoji-160px.ttc'
 # QuartzCore's shader resource stays beside its bundle, even with hardware graphics disabled.
 KEPT_FILES = ('System/Library/PrivateFrameworks/AppIntentSchemas.framework/AppIntentSchemas.sqlite',
               'System/Library/Frameworks/QuartzCore.framework/default.metallib')
+# safetyalertsd makes its settings from this bundle's strings and, without it, aborts at every start (below, "... and of")
+KEPT_BUNDLES = ('System/Library/UserNotifications/Bundles/com.apple.safetyalerts.gen.bundle/',)
 LOCTABLE_KEEP = ('en', 'Base', 'English', 'en_US', 'en_GB')
 # METAL=1: what the Metal driver (components/metal/src/metal_driver.m) needs that the rules above leave out. SpringBoard
 # makes an MPSImageGaussianBlur (Siri's orb) as soon as Metal has a device, and MetalPerformanceShaders asserts
@@ -129,7 +131,13 @@ METAL_FILES = tuple(MPS + f'{name}.framework/default.metallib' for name in ('MPS
         'default', 'ci_stdlib', 'ci_stdlib_h', 'ci_stdlib_stitchable', 'ci_stdlib_stitchable_h', 'ci_filters',
         'ci_filters_stitchable', 'ci_raw', 'ci_raw_stitchable', 'ci_ubershader', 'ci_uberwrapper')) + \
     tuple(f'System/Library/PrivateFrameworks/NanoUniverse.framework/{name}.metallib' for name in (
-        'default', 'NUNICalliopeShadersCompanion'))
+        'default', 'NUNICalliopeShadersCompanion')) + \
+    ('System/Library/Frameworks/ImageIO.framework/default.metallib',
+     'System/Library/PrivateFrameworks/VectorKit.framework/default.metallib')
+# ... and every other framework's of up to this size, 27 MB before compression: which of them a process draws with shows
+# only when it ends for want of one. (The astronomy poster, given NanoUniverse's, came as far as ClockKitUI's, 17 KB:
+# -[MTLComputePipelineDescriptorInternal setComputeFunction:] with nil, in CLKUIComputeTextureAPL.)
+METAL_SMALL = 1 << 20
 # --metal: the Metal libraries that stay out all the same, 0.26 GB of machine learning's and the GPU tools' that
 # nothing on the screen draws with (GESS's MLX, Espresso, MPS's graph and neural network kernels, the GPU trace
 # replayer)
@@ -137,6 +145,15 @@ METAL_LEFT_OUT = ('System/Library/PrivateFrameworks/GESS.framework/', 'System/Li
                   'System/Library/Frameworks/MetalPerformanceShaders.framework/Frameworks/MPSNDArray.framework/',
                   'System/Library/Frameworks/MetalPerformanceShaders.framework/Frameworks/MPSNeuralNetwork.framework/',
                   'System/Library/PrivateFrameworks/GPUToolsReplay.framework/')
+
+
+def metal_small(rel, size):
+    """METAL=1: a small shader library something on the screen may draw with (not an Apple GPU's machine code, nor the
+    watch's faces, which Darwin has for the Watch application)."""
+    return rel.endswith('.metallib') and size <= METAL_SMALL and not rel.startswith(METAL_LEFT_OUT) and \
+        '_bin' not in rel.rsplit('/', 1)[1] and 'binaryarchive' not in rel and 'FaceBundle' not in rel
+
+
 METAL = False
 # --metal is the image for the flash, with 8.4 GB of room (SYSTEM_END) rather than a RAM disk's: there the frameworks'
 # resources go in whole -- the machine-learning models, the .bin and .dat tables and whatever is bigger than SMALL,
@@ -285,6 +302,7 @@ def selection(minimal):
             elif rel.startswith('private/var/'):
                 continue
             if sel.wanted_file(rel, os.path.getsize(full)) or rel in kept_files or \
+                    rel.startswith(KEPT_BUNDLES) or (os.environ.get('METAL') and metal_small(rel, os.path.getsize(full))) or \
                     (METAL and rel.endswith('.metallib') and not rel.startswith(METAL_LEFT_OUT)) or \
                     (METAL and flash_resource(sel, rel)):
                 chosen.append((rel, full))
