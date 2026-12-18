@@ -3989,7 +3989,9 @@ constexpr uint32_t regVfdDestCntlInstr(uint32_t i) { return REG_A6XX_VFD_DEST_CN
 // by 2^23 (exact: a float has 24 significant bits). A finite value round-trips exactly (tests/a6xx_test.cpp holds it
 // to memcpy); NaN gives the quiet NaN, an infinity 0x7f800000 with its sign.
 constexpr uint32_t fui(float f) {
-    uint32_t sign = __builtin_signbit(f) ? 0x80000000u : 0u;
+    // (the sign through __builtin_bit_cast, which clang evaluates in a constant expression; Apple's clang does not take
+    // __builtin_signbit there)
+    uint32_t sign = __builtin_bit_cast(uint32_t, f) & 0x80000000u;
     if (f != f) {
         return 0x7fc00000u;
     }

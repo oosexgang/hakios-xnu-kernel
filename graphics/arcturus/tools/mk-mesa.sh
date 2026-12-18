@@ -16,7 +16,7 @@
 # archive.mesa3d.org; either way it is checked against the hash below. The sources are unpacked and patched
 # again whenever a patch changes; the front end is copied in at every run, so an edit of tools/mesa/air is
 # always in the next build. Needs meson, ninja, bison, flex, python3 with venv (Mako and PyYAML go into a
-# private environment), llvm-ar.
+# private environment), llvm-ar (on a Mac, Apple's ar when there is no llvm-ar).
 set -euo pipefail
 VERSION=25.0.7
 SHA256=592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
@@ -65,14 +65,20 @@ if [ ! -x venv/bin/python3 ]; then
 	venv/bin/pip -q install mako pyyaml packaging
 fi
 export PATH=$B/venv/bin:$PATH
+# the archiver: LLVM's; on a Mac Apple's own (the Command Line Tools have no llvm-ar), whose archives Apple's ld reads
+if [ "$(uname -s)" = Darwin ] && ! command -v llvm-ar > /dev/null; then
+	AR=$(xcrun --find ar) RANLIB=$(xcrun --find ranlib) STRIP=$(xcrun --find strip)
+else
+	AR=llvm-ar RANLIB=llvm-ranlib STRIP=llvm-strip
+fi
 cat > cross-$IOS_ARCH.ini <<INI
 [binaries]
 c = ['$CC', '-arch', '$IOS_ARCH', '-isysroot', '$SDK', '-D_DARWIN_C_SOURCE']
 cpp = ['$CC++', '-arch', '$IOS_ARCH', '-isysroot', '$SDK', '-D_DARWIN_C_SOURCE', '-fuse-cxa-atexit']
 objc = ['$CC', '-arch', '$IOS_ARCH', '-isysroot', '$SDK', '-D_DARWIN_C_SOURCE']
-ar = 'llvm-ar'
-ranlib = 'llvm-ranlib'
-strip = 'llvm-strip'
+ar = '$AR'
+ranlib = '$RANLIB'
+strip = '$STRIP'
 pkg-config = 'false'
 
 [host_machine]
