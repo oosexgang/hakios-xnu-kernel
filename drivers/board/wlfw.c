@@ -266,19 +266,23 @@ ask(const char *what, int message, size_t largest, const struct qmi_elem_info *r
  * (down to "what is left" as the total, and one structure reused for every piece).
  */
 static bool
-send_file(const char *what, const char *name, uint8_t type, uint32_t board_id)
+send_file(const char *what, bool regulatory, uint32_t board_id)
 {
 	static struct qmi_wlanfw_bdf_download_req_msg_v01 request;
 	struct qmi_wlanfw_bdf_download_resp_msg_v01 reply;
 	uint64_t size = 0, began = now_ms();
-	const uint8_t *data = darwin_wifi_file(name, &size);
+	const char *name = "(none)";
+	const uint8_t *data = darwin_wifi_calibration(regulatory, &name, &size);
+	uint8_t type;
 	uint32_t left, pieces = 0;
 
 	if (data == NULL || size < 4 || size > 256 * 1024) {      /* (its first four bytes are said below) */
-		say("wifi: %u: %s: fw/%s is not in the small image (or is no such file: %llu bytes): not sent\n", wlfw.step, what, name,
-		    size);
+		say("wifi: %u: %s: fw/%s is neither in the small image nor in the phone's partitions (or is no such file: %llu "
+		    "bytes): not sent\n", wlfw.step, what, name, size);
 		return false;
 	}
+	type = regulatory ? ATH11K_QMI_BDF_TYPE_REGDB : memcmp(data, "\177ELF", 4) == 0 ? ATH11K_QMI_BDF_TYPE_ELF :
+	    ATH11K_QMI_BDF_TYPE_BIN;
 	say("wifi: %u: %s: fw/%s, %llu bytes, beginning %02x %02x %02x %02x; as type %u for board id %#x\n", wlfw.step, what, name,
 	    size, data[0], data[1], data[2], data[3], type, board_id);
 	bzero(&request, sizeof(request));
@@ -571,11 +575,11 @@ darwin_wlfw_exchange(uint32_t step)
 
 	/*
 	 * ath11k_qmi_event_load_bdf(): the regulatory database, whose fate qmi.c does not look at, then
-	 * the board's data. ath11k would look in "board-2.bin" for an entry named after the ids above
-	 * and fall back to "board.bin"; here it is the file this phone's Android sends.
+	 * the board's data: this phone's own files (darwin_wifi_calibration(), board/wifi.c).
 	 */
-	send_file("the regulatory database", darwin_board()->wifi.regdb, ATH11K_QMI_BDF_TYPE_REGDB, board_id);
-	board = send_file("the board's data", darwin_board()->wifi.board_data, ATH11K_QMI_BDF_TYPE_ELF, board_id);
+	darwin_wifi_board_id(board_id);
+	send_file("the regulatory database", true, board_id);
+	board = send_file("the board's data", false, board_id);
 	if (!board) {
 		goto out;
 	}
