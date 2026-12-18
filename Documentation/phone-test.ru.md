@@ -88,9 +88,9 @@ Bluetooth на Snapdragon здесь новый и на телефоне ещё 
 Эти места исправлены по коду и тестам на хосте, на телефоне их ещё никто не видел. `tools/logcheck.py` помечает
 `STOPPED` каждую из строк ниже, которая говорит о сбое.
 
-- **Тач.** Теперь `/dev/hakios-touch` читает одна программа (оконный сервер), а пишет только root. Если тач не
-  реагирует, ищите `hakios-touch: pid N may not read the touches: pid M does` (устройство занято другим процессом) и
-  `hakios: input: ... waiting for the other reader` от backboardd. `rwtouch` запускайте от root.
+- **Тач.** Теперь `/dev/darwin-touch` читает одна программа (оконный сервер), а пишет только root. Если тач не
+  реагирует, ищите `darwin-touch: pid N may not read the touches: pid M does` (устройство занято другим процессом) и
+  `darwin: input: ... waiting for the other reader` от backboardd. `rwtouch` запускайте от root.
 - **Wi-Fi.** После подключения в строке станции (`lx: the network is joined ...`) есть счётчик
   `N dropped for coming unciphered`. Если интернета нет, а это число растёт, значит, драйвер не помечает
   расшифрованные кадры: пришлите эту строку. При отказе подключения ищите `THE HANDSHAKE DID NOT COME THROUGH` и
@@ -98,7 +98,7 @@ Bluetooth на Snapdragon здесь новый и на телефоне ещё 
 - **Звук.** `sound=4`: музыка не должна пропадать насовсем после долгой игры. Если пропала, пришлите строки `sound:` и
   `adsp:`; при крахе DSP будет `THE AUDIO DSP SAYS IT HAS GIVEN UP`.
 - **Батарея.** Процент должен совпадать с Android ± пара процентов. Ток больше 20 А и температура вне −40…100 °C
-  теперь считаются неизвестными; если процент скачет к 0, пришлите `sysctl kern.hakios | grep battery`.
+  теперь считаются неизвестными; если процент скачет к 0, пришлите `sysctl kern.darwin | grep battery`.
 - **Перегрев.** `thermal: 1 sensor that answered before is silent` означает, что датчик замолчал и разгон не
   вернётся до его ответа. Пришлите этот журнал: значит, какой-то датчик TSENS перестаёт отвечать.
 - **Кнопки.** `buttons: ... let go: ... has not been read for N looks` означает, что контроллер кнопок перестал

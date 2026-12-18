@@ -27,9 +27,9 @@ With the governor on (`cpu_gov=1`, the default: `drivers/board/cpufreq.c`) the l
 governor the highest one a group may have, and the governor goes on choosing by load under that. Before, `thermal=2` turned
 the governor off and every core stood at its top row all day.
 
-The panel's cap goes to `hakios_backlight_set_cap()` (`Documentation/backlight.md`, `hw.backlight.cap`): an AMOLED
+The panel's cap goes to `darwin_backlight_set_cap()` (`Documentation/backlight.md`, `hw.backlight.cap`): an AMOLED
 at full white is heat as well, and an iPhone dims when hot. The GPU's speed is not changed here, because it
-belongs to its GMU (`adreno_speed`). `hakios_thermal_step()` exposes how far things are held back, for when the
+belongs to its GMU (`adreno_speed`). `darwin_thermal_step()` exposes how far things are held back, for when the
 GPU driver wants to follow.
 
 ## Boot arguments and sysctl
@@ -45,7 +45,7 @@ change while running, for tuning without a new kernel.
 
 ## Device data
 
-The driver reads the board's row (`hakios_board()`): `thermal { }` and `cpufreq { }` of the SoC's file, and
+The driver reads the board's row (`darwin_board()`): `thermal { }` and `cpufreq { }` of the SoC's file, and
 `thermal { }` of the board's. For the SM7350 and SM7325 phones so far, whose board files are their
 packages on the `devices` branch:
 - TSENS `tsens_tm_physical` at 0x0c263000 and 0x0c265000;

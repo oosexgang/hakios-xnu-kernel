@@ -9,23 +9,23 @@ behaviour on the first phone changed, and one thing changed on Renoir (below).
 
 | Before | Now |
 | --- | --- |
-| `kernel/xnu-12377.121.6-hakios.patch`, `kernel/apply.sh` | `kernel/overlay/` (files HakiOS adds), `kernel/patches/` (changes to Apple's files), `kernel/assemble.sh` |
+| `kernel/xnu-12377.121.6-darwin.patch`, `kernel/apply.sh` | `kernel/overlay/` (files HackiOS adds), `kernel/patches/` (changes to Apple's files), `kernel/assemble.sh` |
 | `renoir/kernel/patches/00NN-*.patch` | Folded into the same two places. No patch series any more. |
 | `renoir/kernel/build.sh`, `xnu-env.sh` | `kernel/build.sh`, `kernel/env.sh` |
-| `../xnu-12377-renoir` (the tree) | `../xnu-12377-hakios`, made by `kernel/assemble.sh`. A tree of the old kind is refused: move it away. |
+| `../xnu-12377-renoir` (the tree) | `../xnu-12377-darwin`, made by `kernel/assemble.sh`. A tree of the old kind is refused: move it away. |
 | `renoir/userland/`, `renoir/tools/` | `darwin/userland/`, `darwin/tools/` |
 | `renoir/docs/` | `docs/` |
 | `renoir/workbench/` | `workbench/` |
 | `base/xnuloader/` | `loader/` (a link stays in `base/`) |
 | `base/xnu-deps/` | `kernel/deps/` (a link stays in `base/`) |
-| Everything named after the first phone: the kernel's files, functions, types and `/dev` nodes, its board checks, the feature of its cameras, the small image's libraries, mount point and paths, and that phone's own files in `base/` | `hakios_*` (and `hakios_board_has()`), `camera-sm7325`, `libhakios*.dylib`, `/hakios`, and the phone's package on the `devices` branch. That package's README, "Its former names", has every old name beside the new one, the `sed` line that carries a patch over, and what to do with a working tree that still has the old names. |
-| `base/tools/mk-mesa26.sh` and its patch under `base/tools/mesa26/` (Mesa 26 for the Darwin 26 user space) | `userland/tools/mk-mesa26.sh`, `userland/tools/mesa26/darwin.patch`, making `libhakios-air.dylib` in `userland/xnu-deps/build/mesa26/out`, where `userland/build.sh` and the AIR tools look for it. |
+| Everything named after the first phone: the kernel's files, functions, types and `/dev` nodes, its board checks, the feature of its cameras, the small image's libraries, mount point and paths, and that phone's own files in `base/` | `darwin_*` (and `darwin_board_has()`), `camera-sm7325`, `libdarwin*.dylib`, `/darwin`, and the phone's package on the `devices` branch. That package's README, "Its former names", has every old name beside the new one, the `sed` line that carries a patch over, and what to do with a working tree that still has the old names. |
+| `base/tools/mk-mesa26.sh` and its patch under `base/tools/mesa26/` (Mesa 26 for the Darwin 26 user space) | `userland/tools/mk-mesa26.sh`, `userland/tools/mesa26/darwin.patch`, making `libdarwin-air.dylib` in `userland/xnu-deps/build/mesa26/out`, where `userland/build.sh` and the AIR tools look for it. |
 | `base/wifi/`, `base/tools/mk-ath11k.sh`, `base/tools/mk-wlfw.sh` against the kernel's headers under their former names | The same against the kernel's `bsd/sys/board/*.h` (`board/lx.h`, `board/qmi.h`, `board/sta.h`), and `mk-wlfw.sh` writes `wlfw_ath11k.h`, which `board/wlfw.c` includes. |
 | `base/uefi/apply.sh`, `export.sh` with the first phone's port in `files/` | `apply.sh PHONE_FILES` puts the common changes and a phone's platform (its package's UEFI `files/`) into a clone; `export.sh [MAKER/PHONE PHONE_FILES]` saves them apart again. |
 | The earlier names of the system's user space: its directory of tools and libraries, their scripts and images, the boot notes, the tools' test, the rc files, the QEMU script, the camera's board keys, the system volume's mount point, the variables of the firmware and the SDK, launchd's place in the system image | `darwin/` (`darwin/tools/boot26.py`, `darwin/userland/root26-darwin.sh` making `root26-darwin.apfs`, ...), `docs/darwin26-boot.md`, `workbench/darwin_tools_test.py`, `rc.darwin`, `rc.darwin.metal`, `rc.jobs.darwin`, `base/qemu/run-darwin.sh`; `darwin-sensor`, `darwin-front`; `/System/Volumes/Darwin`. The system is called Darwin throughout, and so are the variables `DARWIN_FW` (the extracted firmware) and `DARWIN_SDK` (Apple's SDK), the firmware's default directories `../darwin26` and `../darwin27` (give the directories you have these names), `darwin-renoir`'s `darwin165/`, Apple's launchd in the system image (`/sbin/launchd.darwin`) and the share images (`NAME-darwin-share.bin`); the first phone's package has the script that carries all of it into `darwin-renoir`, with each earlier name beside the new one. Only what Apple's compiler and SDK read stay as Apple spells them: the compiler's target triples, the SDK's own name, IOSurface. |
 | `soc/SOC.dtsi`, shared by the boards with that chip, `tools/boards.py --soc DIR` | `devices/NAME/soc.dtsi`, in each package: copy the SoC file into every package whose board names it (`cp soc/sm7350.dtsi devices/renoir/soc.dtsi`). A board's `soc` names its own `soc.dtsi`; `--soc` is gone. |
-| The kernel's files with the `hakios_` prefix: `bsd/dev/hakios_NAME.c`, `bsd/sys/hakios_NAME.h`, `osfmk/arm64/hakios_NAME.c`, `iokit/Kernel/HakiosNAME.cpp`, and the generated `hakios_board_table.h`, `hakios_boards.h`, `hakios_focaltech_fw.h`, `hakios_wlfw_ath11k.h` | `bsd/dev/board/NAME.c`, `bsd/sys/board/NAME.h` (included as `<sys/board/NAME.h>`), `osfmk/arm64/NAME.c`, `iokit/Kernel/BoardNAME.cpp`; `board_table.h`, `user_boards.h`, `focaltech_fw.h`, `wlfw_ath11k.h`. The symbols keep their names. A patch carries over with `sed -E 's#bsd/dev/hakios_#bsd/dev/board/#g; s#sys/hakios_#sys/board/#g'`. |
-| `userland/userland/src/hakiosmetal.m`, `hakiosdrawable.m`, `userland/tools/mesa/hakios-drm/hakios_drm.c` (copied into Mesa as `src/hakios-drm/`), `userland/tools/mesa26/hakios.patch` | `userland/userland/src/metal_driver.m`, `drawable.m`, `userland/tools/mesa/darwin-drm/darwin_drm.c` (`src/darwin-drm/`), `userland/tools/mesa26/darwin.patch`. What they print (`hakiosmetal:`, `hakiosdrawable:`), the launchd jobs' labels (`com.hakios.*`) and the libraries they make (`libhakios-*.dylib`) keep their names. |
+| The kernel's files with the `darwin_` prefix: `bsd/dev/darwin_NAME.c`, `bsd/sys/darwin_NAME.h`, `osfmk/arm64/darwin_NAME.c`, `iokit/Kernel/DarwinNAME.cpp`, and the generated `darwin_board_table.h`, `darwin_boards.h`, `darwin_focaltech_fw.h`, `darwin_wlfw_ath11k.h` | `bsd/dev/board/NAME.c`, `bsd/sys/board/NAME.h` (included as `<sys/board/NAME.h>`), `osfmk/arm64/NAME.c`, `iokit/Kernel/BoardNAME.cpp`; `board_table.h`, `user_boards.h`, `focaltech_fw.h`, `wlfw_ath11k.h`. The symbols keep their names. A patch carries over with `sed -E 's#bsd/dev/darwin_#bsd/dev/board/#g; s#sys/darwin_#sys/board/#g'`. |
+| `userland/userland/src/darwinmetal.m`, `darwindrawable.m`, `userland/tools/mesa/darwin-drm/darwin_drm.c` (copied into Mesa as `src/darwin-drm/`), `userland/tools/mesa26/darwin.patch` | `userland/userland/src/metal_driver.m`, `drawable.m`, `userland/tools/mesa/darwin-drm/darwin_drm.c` (`src/darwin-drm/`), `userland/tools/mesa26/darwin.patch`. What they print (`darwinmetal:`, `darwindrawable:`), the launchd jobs' labels (`com.darwin.*`) and the libraries they make (`libdarwin-*.dylib`) keep their names. |
 | `components.toml` | `components/upstream.dts` (for a while `components` at the top), in the syntax of the board files: one node a component (`xnu { pins = "..."; pinned-in = "..."; ... };`). `tools/components.py` reads and checks it as before. |
 | `docs/` | `Documentation/`, as in Linux's tree. |
 | `base/` (the first generation's workspace) | Gone. What was still used of it: `base/uefi/` is `arch/arm64/boot/uefi/`, `base/tools/mk-libdeflate.sh` and `recording.py` are in `tools/`, `base/qemu/touch.py` and `screendump.sh` in `tools/qemu/`. |
@@ -77,7 +77,7 @@ Git follows the renames for files that moved whole. What it cannot follow:
 ## Working on the kernel now
 
 Edit a driver in `kernel/overlay/` and run `kernel/build.sh`, or edit in the tree and run
-`kernel/export.sh ../xnu-12377-hakios`. The second is the only way for Apple's own files.
+`kernel/export.sh ../xnu-12377-darwin`. The second is the only way for Apple's own files.
 [kernel/README.md](../kernel/README.md) has both.
 
 ## What behaves differently
@@ -101,7 +101,7 @@ Edit a driver in `kernel/overlay/` and run `kernel/build.sh`, or edit in the tre
 - **`kernel/build.sh` no longer needs a darwin-renoir checkout** for the host tools. It still uses one
   if it is there.
 - **The loader's boards and the kernel's boards come from the same files.** Their tables
-  (`platforms.h`, `hakios_board_table.h`) are generated: change the board file or the SoC file, never
+  (`platforms.h`, `darwin_board_table.h`) are generated: change the board file or the SoC file, never
   the table. Since the phones moved out (next section) the builds generate them, and no table is in the
   repository.
 - **`make check` runs in CI on every push.** A stale `Documentation/boot-args.md` or a hand-edited patch fails it.
@@ -116,7 +116,7 @@ no phone. What works on which phone did not change.
 | Before | Now |
 | --- | --- |
 | The phones' `devices/NAME/` on the main branch | Device packages on the `devices` branch, one directory per phone at its top. `tools/device.py add renoir` (or `make device DEVICE=renoir`) copies one into `arch/arm64/boot/dts/` of a checkout, where git ignores it. |
-| `kernel/overlay/bsd/dev/hakios_board_table.h`, `loader/platforms.h`, `darwin/userland/hakios_boards.h`, committed | Not in the repository. `tools/boards.py gen` makes them into `build/boards/` (ignored by git), and the builds run it themselves: `kernel/build.sh`, `loader/build.sh`, `darwin/userland/inj26.sh`, `kernel/syntax-check.sh`, `workbench/run.sh`. |
+| `kernel/overlay/bsd/dev/darwin_board_table.h`, `loader/platforms.h`, `darwin/userland/darwin_boards.h`, committed | Not in the repository. `tools/boards.py gen` makes them into `build/boards/` (ignored by git), and the builds run it themselves: `kernel/build.sh`, `loader/build.sh`, `darwin/userland/inj26.sh`, `kernel/syntax-check.sh`, `workbench/run.sh`. |
 | `tools/boards.py gen` before committing, `tools/boards.py gen --check` in `make check` | Gone: there is no committed table to compare. `make boards` validates and writes the tables if you want to look at them. |
 | Host tests against the phones' own boards | Against stand-ins in `workbench/devices/`: `phone-cmd` and `phone-video`, with the same values under other names, `phone-keys`, with its parts wired otherwise, `phone-scmi`, its speeds over SCMI, `phone-buses`, its PMICs on the second bus of a version 7 arbiter, and `phone-i2c`, its touch controller on I2C. |
 | The loader asking whether it runs on the first phone before it reads the battery | `uefi_charger = true` in the board file's `[loader]` section. |
@@ -128,10 +128,10 @@ What to do:
 - **To build for a phone**, bring its package in first: `tools/device.py add renoir`. A kernel or a
   loader built with no package knows only the emulator's board. `tools/device.py list` says which
   packages are here and where each is from. Packages kept elsewhere are found through `--from SOURCE`
-  (a directory, a branch or a commit) or the environment variable `HAKIOS_DEVICES`.
+  (a directory, a branch or a commit) or the environment variable `DARWIN_DEVICES`.
 - **An assembled tree made before the change** is updated as usual by `kernel/build.sh` or
   `kernel/assemble.sh --update`. The board table stops being one of the tree's sources and becomes a
-  file the build makes there: `kernel/build.sh` puts it at `bsd/dev/hakios_board_table.h`, only when it
+  file the build makes there: `kernel/build.sh` puts it at `bsd/dev/darwin_board_table.h`, only when it
   changed.
 - **A branch that changes a phone's board file** carries that change to the `devices` branch. A change
   to a SoC file, to a driver or to a key of the board file stays on the main branch.

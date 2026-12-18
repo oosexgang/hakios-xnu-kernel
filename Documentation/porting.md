@@ -235,7 +235,7 @@ feature named after the part and the wiring it expects (`touch-goodix`, `haptic-
   and its test to start from, and the headers a driver has at hand: the SoC's pins, I2C by hand on
   two of them, the PMICs, RPMh. On a chip nobody has run, [chipsets.md](chipsets.md#the-shared-helpers-on-a-new-chip)
   says what each of those headers takes for granted of it (one block of pins, the PMIC arbiter's version, ...). `board/fts.c` and `board/ft5x06.c` beside `board/goodix.c` show parts of a kind:
-  three touch controllers, one interface to Darwin (`/dev/hakios-touch`, `bsd/sys/board/input.h`).
+  three touch controllers, one interface to Darwin (`/dev/darwin-touch`, `bsd/sys/board/input.h`).
 
 [drivers.md](drivers.md) lists every driver with the part it is for and how tied to one phone it is.
 Touch first: without it the phone is a picture.
@@ -273,8 +273,8 @@ A port goes to two places:
 No generated table is sent: none is in the repository. For the package:
 
 ```sh
-git worktree add ../hakios-devices devices          # a checkout of the devices branch, beside this one
-tools/device.py export NAME ../hakios-devices       # validates the package, then copies it there
+git worktree add ../darwin-devices devices          # a checkout of the devices branch, beside this one
+tools/device.py export NAME ../darwin-devices       # validates the package, then copies it there
 ```
 
 Write its `README.md` there (what works, what was verified on the phone and when, where the values come

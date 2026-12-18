@@ -21,8 +21,8 @@ This repository is half of the project:
 
 | Repository | What |
 |---|---|
-| **hakios-xnu-kernel** (this one) | XNU patches, the EFI loader, the UEFI port, Wi-Fi, QEMU scripts, `xl`, prebuilt kernel/loader/UEFI, `common/` scripts |
-| [darwin-xnu-userland](https://github.com/oosexgang/hakios-xnu-kernel) | our init, injected libraries, launchd jobs, the APFS image builder, the scripts that take Darwin out of Apple's IPSW, Metal/Mesa work |
+| **hackios-xnu-kernel** (this one) | XNU patches, the EFI loader, the UEFI port, Wi-Fi, QEMU scripts, `xl`, prebuilt kernel/loader/UEFI, `common/` scripts |
+| [darwin-xnu-userland](https://github.com/oosexgang/hackios-xnu-kernel) | our init, injected libraries, launchd jobs, the APFS image builder, the scripts that take Darwin out of Apple's IPSW, Metal/Mesa work |
 
 > **No Apple files are in either repository.** `darwin165/fetch.sh` downloads the Darwin 16.5 IPSW from Apple's own CDN
 > to *your* machine and extracts what is needed there. Darwin is an independent research project by OOSEX GANG and
@@ -70,7 +70,7 @@ sudo pacman -S --needed git python 7zip lz4 gcc qemu-system-aarch64 qemu-ui-gtk 
 reads APFS.)
 
 ```sh
-git clone https://github.com/oosexgang/hakios-xnu-kernel.git darwin
+git clone https://github.com/oosexgang/hackios-xnu-kernel.git darwin
 cd darwin
 common/setup.sh               # brings darwin-xnu-userland into the same tree, checks the host
 darwin165/fetch.sh               # downloads 7.4 GB from Apple's CDN and extracts what is needed (5-15 min)

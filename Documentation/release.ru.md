@@ -28,7 +28,7 @@ scripts/release.sh 1.0 --tag                     # и аннотированны
 
 | Файл | Что это |
 | --- | --- |
-| `hakios-kernel-1.0.tar.gz` | Исходники коммита в папке `hakios-kernel-1.0/` и список его файлов `.tracked-files` |
+| `darwin-kernel-1.0.tar.gz` | Исходники коммита в папке `darwin-kernel-1.0/` и список его файлов `.tracked-files` |
 | `SHA256SUMS` | Контрольная сумма архива |
 | `NOTES.md` | Заметки к выпуску: разделы CHANGELOG, ещё не выпущенные |
 

@@ -14,11 +14,11 @@
 | 驱动 | 原因 | 在示例中 |
 | --- | --- | --- |
 | 只在有它的启动参数时才启动 | 没人要求的驱动不得接触硬件。`led=0` 和不给参数是一样的：什么都不读，什么都不说。 | `example_led_init()`，1 |
-| 只在有该部件的板子上启动 | 内核对所有板子是同一个。部件的驱动会询问 `hakios_board_has(HAKIOS_HAS_…)`，被拒绝时说明 `board.dts` 缺少哪一行。 | `example_led_init()`，2 |
-| 从板子获取地址 | 芯片某个模块的位置来自 `hakios_board()`，绝不来自常量。没人描述过的机器没有板子（`hakios_board()` 为 NULL）。 | `ml_io_map(hakios_board()->pins.tlmm, …)` |
+| 只在有该部件的板子上启动 | 内核对所有板子是同一个。部件的驱动会询问 `darwin_board_has(DARWIN_HAS_…)`，被拒绝时说明 `board.dts` 缺少哪一行。 | `example_led_init()`，2 |
+| 从板子获取地址 | 芯片某个模块的位置来自 `darwin_board()`，绝不来自常量。没人描述过的机器没有板子（`darwin_board()` 为 NULL）。 | `ml_io_map(darwin_board()->pins.tlmm, …)` |
 | 有一个只读级别 | 在新手机上的第一次运行不应写入。级别 1 只读取并记录日志；它记录的内容说明级别 2 是否安全。 | `look()` |
 | 写之前先检查 | 那里的东西可能不是驱动所预期的：另一个部件，一个正在使用的引脚。说出来，然后不要动它。 | "is in use as function" |
-| 说出它在做什么 | `hakios_say()` 立即在加载器的日志中写一行（手机运行时就能读到），也写入内核的日志。这些行也是测试所检查的内容。 | 每一处 `hakios_say()` |
+| 说出它在做什么 | `darwin_say()` 立即在加载器的日志中写一行（手机运行时就能读到），也写入内核的日志。这些行也是测试所检查的内容。 | 每一处 `darwin_say()` |
 | 不拖住启动 | 需要等待的工作放进驱动自己的线程。 | `kernel_thread_start()` |
 | 先声明等待，再看一次 | 一个睡到被唤醒为止的线程，会先读取自己的状态，然后睡眠。在这两者之间到来的唤醒不会唤醒任何人。所以：`assert_wait()`，再看一次唤醒可能改变的东西，如果确实变了就 `clear_wait()` 并重新来过，然后才 `thread_block()`。带超时的等待（`assert_wait_timeout()`）最坏只是迟到；不带超时的则会一直睡下去。 | 示例中没有；见 `board/backlight.c`（`pokes`）、`board/lx.c` |
 | 让硬件恢复原状 | 返回加载器时，每个驱动都要撤销它做过的事。这一过程中不能睡眠，也不能获取锁。 | `example_led_quiesce()` |
@@ -30,25 +30,25 @@
 
 | 头文件 | 提供什么 | 数据在哪里 |
 | --- | --- | --- |
-| `board/board.h` | `hakios_board()`：板子的那一行，带有每个地址。`hakios_board_has()`：板子是否列入了某个功能。 | 设备包和 SoC 文件 |
-| `board/log.h` | `hakios_say()`：向两个日志各写一行；在内核日志不能写的地方，只写加载器的日志。 | — |
-| `board/mmio.h` | `rd()`、`wr()`：32 位寄存器。写操作必须在下一行之前到达时用 `HAKIOS_MMIO_SYNC`，对 hypervisor 模拟的部分用 `HAKIOS_MMIO_EXACT`。定义了 `HAKIOS_MMIO_TEST` 时，它们由测试提供。 | — |
+| `board/board.h` | `darwin_board()`：板子的那一行，带有每个地址。`darwin_board_has()`：板子是否列入了某个功能。 | 设备包和 SoC 文件 |
+| `board/log.h` | `darwin_say()`：向两个日志各写一行；在内核日志不能写的地方，只写加载器的日志。 | — |
+| `board/mmio.h` | `rd()`、`wr()`：32 位寄存器。写操作必须在下一行之前到达时用 `DARWIN_MMIO_SYNC`，对 hypervisor 模拟的部分用 `DARWIN_MMIO_EXACT`。定义了 `DARWIN_MMIO_TEST` 时，它们由测试提供。 | — |
 | `board/time.h` | `sleep_ms()`、`sleep_us()`、`spin_us()`（用于不能睡眠的地方）、`now_us()`。 | — |
 | `board/kernel.h` | 内核的头文件没有向 `bsd/dev` 提供的内核功能：`ml_io_map()`、`kvtophys()`、`thread_terminate()`、加载器的日志、内存盘。 | — |
-| `board/cache.h` | 另一个总线主设备绕过缓存读写的内存：`hakios_cache_clean()`、`hakios_cache_flush()`、`hakios_cache_invalidate()`；`hakios_barrier()`。在主机上只约束编译器。 | — |
+| `board/cache.h` | 另一个总线主设备绕过缓存读写的内存：`darwin_cache_clean()`、`darwin_cache_flush()`、`darwin_cache_invalidate()`；`darwin_barrier()`。在主机上只约束编译器。 | — |
 | `board/tlmm.h` | SoC 的引脚：`gpio_configure()`、`gpio_output()`、`gpio_set()`、`gpio_get()`。 | SoC 文件的 `pins { }` |
-| `board/qcom_cc.h` | 时钟控制器的 branch、投票、RCG、电源域和复位，按 Linux 中高通的时钟驱动（drivers/clk/qcom）的方式切换，每次修改都记入日志：`hakios_cc_undo()` 把原来的状态恢复回去。 | SoC 文件（控制器在哪里）；驱动（哪个寄存器是哪个时钟） |
+| `board/qcom_cc.h` | 时钟控制器的 branch、投票、RCG、电源域和复位，按 Linux 中高通的时钟驱动（drivers/clk/qcom）的方式切换，每次修改都记入日志：`darwin_cc_undo()` 把原来的状态恢复回去。 | SoC 文件（控制器在哪里）；驱动（哪个寄存器是哪个时钟） |
 | `board/i2c_gpio.h` | 在其中两个引脚上手工实现的 I2C，用于这里没有人驱动的总线上的部件：获取和释放总线、起始条件、发送一个字节、接收一个字节。 | — |
-| `board/spmi.h` | 通过仲裁器访问 PMIC：查找通道、一次读、一次写、状态的含义。在 `hakios_spmi_lock()` 之下进行。 | `spmi { }` |
+| `board/spmi.h` | 通过仲裁器访问 PMIC：查找通道、一次读、一次写、状态的含义。在 `darwin_spmi_lock()` 之下进行。 | `spmi { }` |
 | `board/cmd_db.h` | 按名称查找 RPMh 的资源：供电轨及其电平、稳压器、总线时钟管理器。 | `rpmh { }` |
-| `board/rpmh.h` | `hakios_rpmh_send()`：向 RPMh 发送请求并等待完成。在 `hakios_rpmh_lock()` 之下进行。 | `rpmh { }` |
+| `board/rpmh.h` | `darwin_rpmh_send()`：向 RPMh 发送请求并等待完成。在 `darwin_rpmh_lock()` 之下进行。 | `rpmh { }` |
 | `board/smem.h` | SoC 各处理器共享的内存：两个处理器之间的分区，以及按编号查找其中的条目。 | `ipc { }` |
 | `board/ipc.h` | 常开处理器的 mailbox 寄存器，以及处理器之间的 doorbell 寄存器；它所给出的 mailbox 能否放下一条消息。 | `ipc { }` |
 | `board/smp2p.h` | SMP2P 条目的结构，以及按名称取其中的一个字：两个处理器如何互相告知状态。 | — |
 | `board/glink_queue.h` | GLINK 在这块内存中所用的两个队列：标记的算术、消息的命令以及每条消息的长度。 | — |
 | `board/mdt.h` | 高通拆分处理器固件镜像的方式：检查头文件、它的各个段、哪些要加载，以及每个段是否位于该处理器的内存中。 | 板子的 `adsp { }`、`wifi { }`（内存） |
 | `board/smmu.h` | SMMU（MMU-500）的寄存器：流匹配、上下文 bank、转换设置。 | `smmu { }`（它在哪里，以及各部件的流） |
-| `board/scm.h` | `hakios_scm_call()`：对 TrustZone 的调用，被抢占时重新发起；外设认证服务的调用。 | — |
+| `board/scm.h` | `darwin_scm_call()`：对 TrustZone 的调用，被抢占时重新发起；外设认证服务的调用。 | — |
 | `board/qrtr_frame.h` | 经由 GLINK 到达的 QRTR 数据报：两种版本的头部，以及数据报的字节在哪里。 | — |
 
 还没有的东西先写在驱动里，等到第二个驱动也需要它时，再移到头文件中。对于一颗没人运行过的芯片，每个头文件对芯片默认了什么，见 [chipsets.zh.md](chipsets.zh.md)。
@@ -58,7 +58,7 @@
 1. **复制示例**到 `drivers/board/NAME.c`。驱动根据数据可以在任何板子上工作；针对单一部件的驱动以该部件命名。
    `scripts/new-driver.py NAME` 完成这一步以及第 4 步中机械性的那一半——复制测试、加入 `workbench/run.sh` 的
    列表、在 `MAINTAINERS` 中加入这一部分——并打印其余要做的事。
-2. **数据。** 一个部件对应一个功能：`board/board.h` 中的一个 `HAKIOS_HAS_…` 位；`tools/boards.py` 中启动它的
+2. **数据。** 一个部件对应一个功能：`board/board.h` 中的一个 `DARWIN_HAS_…` 位；`tools/boards.py` 中启动它的
    启动参数（`FEATURE_BOOTARGS`）、它需要的节（`FEATURE_NEEDS`、`FEATURE_NEEDS_OF_BOARD`），如果是针对单一部件
    的驱动，还有它在 `PART_DRIVERS` 中的前缀；它在 `arch/arm64/boot/dts/_template/board.dts` 顶部功能列表中的
    名称，以及它在 [drivers.md](drivers.md) 中的那一行；然后运行
@@ -68,7 +68,7 @@
 3. **编译它**：针对组装好的目录树，一秒钟即可完成，不需要内核工具链：
 
    ```sh
-   kernel/syntax-check.sh --tree ../xnu-12377-hakios bsd/dev/NAME.c
+   kernel/syntax-check.sh --tree ../xnu-12377-darwin bsd/dev/NAME.c
    ```
 
 4. **在主机上测试它。** 把示例的测试复制为 `workbench/NAME_driver_test.c`，并把它的名字加入
@@ -86,8 +86,8 @@
    驱动自己决定是否有事要做）。然后运行 `kernel/export.sh`（[kernel/README.md](../kernel/README.md)）。它能否在
    整个内核中编译和链接，只需一次构建即可知道，在任何 Linux 机器上都可以，不需要 theos：用 LLVM 的工具
    （[building.zh.md](building.zh.md)）从头构建只需几分钟，`XNU_WARNINGS=1` 会显示编译器对这个文件的意见
-   （HakiOS 自己的文件没有警告；请保持这样）。`make analyze-kernel` 对它们运行 clang 的静态分析器，并列出在
-   HakiOS 代码行中发现的问题：赋值之前就使用的值、可能为空的指针、可能除以零的除法。它不知道 `uiomove()` 会填满
+   （HackiOS 自己的文件没有警告；请保持这样）。`make analyze-kernel` 对它们运行 clang 的静态分析器，并列出在
+   HackiOS 代码行中发现的问题：赋值之前就使用的值、可能为空的指针、可能除以零的除法。它不知道 `uiomove()` 会填满
    给它的缓冲区，因此对每次读取都会报告；其余的都值得看一看。
 6. **为它写文档**：在文件中用注释写出每个启动参数，形式为 `name=…`（`make docs` 把它们放进
    [boot-args.md](boot-args.md)），并在 [drivers.md](drivers.md) 中加一行。设备节点在 `bsd/sys/board/*.h` 中的

@@ -1,4 +1,4 @@
-"""The HakiOS kernel checkout OpenCore takes its parts from: the built loader and kernel, a known port's UEFI, the
+"""The HackiOS kernel checkout OpenCore takes its parts from: the built loader and kernel, a known port's UEFI, the
 board tool, the RAM disk's tools. Nothing is ever written into it."""
 from __future__ import annotations
 
@@ -8,14 +8,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PLACES = ('hakios-gpu', 'hakios-xnu-kernel', 'xnu-kernel-sm7325', 'xnu-kernel-qcom', 'hakios')    # beside OpenCore's folder, or
+PLACES = ('hakios-gpu', 'hackios-xnu-kernel', 'hakios-xnu-kernel', 'xnu-kernel-sm7325', 'xnu-kernel-qcom', 'hakios')    # beside OpenCore's folder, or
                                                                                  # in the home folder
 BESIDE = Path(__file__).resolve().parents[2]
 EMBEDDED_ROOT = Path(__file__).resolve().parents[4] if len(Path(__file__).resolve().parents) > 4 else None
 
 
 def find(given: Path | None) -> Path | None:
-    """A HakiOS kernel checkout: the one given (and only it), else the enclosing checkout or one in the usual places."""
+    """A HackiOS kernel checkout: the one given (and only it), else the enclosing checkout or one in the usual places."""
     if given:
         candidates = [given]
     else:
@@ -84,7 +84,7 @@ def first(*candidates: str) -> str | None:
 
 
 def python312() -> str | None:
-    """HakiOS's tools need Python 3.12 or newer (OpenCore itself runs on 3.9)."""
+    """HackiOS's tools need Python 3.12 or newer (OpenCore itself runs on 3.9)."""
     for name in ('python3.14', 'python3.13', 'python3.12', '/opt/homebrew/bin/python3.12', 'python3'):
         found = first(name)
         if found and subprocess.run([found, '-c', 'import sys; sys.exit(sys.version_info < (3, 12))']).returncode == 0:
@@ -93,7 +93,7 @@ def python312() -> str | None:
 
 
 def newer_bash() -> str | None:
-    """A bash of version 4 or newer (macOS's own is 3.2, with which HakiOS's QEMU script fails), or None."""
+    """A bash of version 4 or newer (macOS's own is 3.2, with which HackiOS's QEMU script fails), or None."""
     for candidate in ('/opt/homebrew/bin/bash', '/usr/local/bin/bash', shutil.which('bash')):
         if candidate and Path(candidate).is_file():
             try:

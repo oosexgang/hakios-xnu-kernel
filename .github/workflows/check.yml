@@ -5,7 +5,7 @@
 #   kernel/verify.sh  Apple's pinned release + kernel/overlay + kernel/patches assemble, and exporting
 #                     the assembled tree gives back exactly what is committed
 #   kernel/syntax-check.sh
-#                     the C files HakiOS adds to the kernel compile, for syntax, types and formats, with the
+#                     the C files HackiOS adds to the kernel compile, for syntax, types and formats, with the
 #                     runner's clang against the assembled tree's headers
 # The kernel itself is not built or linked here: that needs the Darwin toolchain (Documentation/building.md).
 name: check
@@ -42,5 +42,5 @@ jobs:
         run: make check
       - name: The kernel sources assemble and export back unchanged
         run: kernel/verify.sh
-      - name: The kernel files HakiOS adds compile (syntax, types and formats only)
+      - name: The kernel files HackiOS adds compile (syntax, types and formats only)
         run: kernel/syntax-check.sh

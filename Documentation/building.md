@@ -51,7 +51,7 @@ version), read by each target's own:
 | `build.config.loader` | `arch/arm64/boot/build.sh` (`make loader`) | `LOADER_CC=clang`, `LOADER_TARGET`, `LOADER_LINK=lld-link`, `LOADER_BASE=0xA1000000`, `LOADER_CFLAGS` (a payload reserved elsewhere: `-DPAYLOAD_BASE=`, `-DPAYLOAD_MAX_SIZE=`) |
 | `build.config.qemu` | `tools/qemu-kernel.sh`, `workbench/loader_boot_test.sh` | `QEMU`, `QEMU_CPU=cortex-a76`, `QEMU_MEMORY=6G`, `QEMU_ACCEL`, `QEMU_GIC=3`, `QEMU_FIRMWARE` (else the first of `QEMU_FIRMWARE_PLACES`) |
 | `build.config.bench` | `./bench` | `BENCH_BOARD`, `BENCH_SECS=180`, `BENCH_FOLLOW=10` |
-| `build.config.release` | `scripts/release.sh` | `RELEASE_NAME=hakios-kernel`, `RELEASE_DIR=build/release`, `RELEASE_GZIP_LEVEL=9` |
+| `build.config.release` | `scripts/release.sh` | `RELEASE_NAME=darwin-kernel`, `RELEASE_DIR=build/release`, `RELEASE_GZIP_LEVEL=9` |
 
 A value given in the environment is kept (`KERNEL_CONFIG=RELEASE kernel/build.sh`, `WALLPAPER=blue
 darwin/userland/root26-darwin.sh`, `QEMU_MEMORY=8G tools/qemu-kernel.sh ...`), and `BUILD_CONFIG=FILE`,
@@ -138,7 +138,7 @@ tools/device.py add renoir  # copies it into arch/arm64/boot/dts/renoir/; or: ma
 tools/device.py add --from https://git.example/you/my-phone.git   # a phone kept in a repository of its own
 ```
 
-Packages elsewhere are found through the environment variable `HAKIOS_DEVICES` (directories, written
+Packages elsewhere are found through the environment variable `DARWIN_DEVICES` (directories, written
 like `PATH`). A kernel built with no package knows only the emulator's board (`qemu-virt`): on a phone
 it finds no row for itself and starts no driver of a phone.
 
@@ -148,13 +148,13 @@ kernel/build.sh             # or: kernel/build.sh -j12
 
 The first run does everything, each step skipped when its result is there:
 
-1. **The tree.** `kernel/assemble.sh` fetches Apple's pinned release and makes `../xnu-12377-hakios`
+1. **The tree.** `kernel/assemble.sh` fetches Apple's pinned release and makes `../xnu-12377-darwin`
    (next to the repository) from it, `kernel/overlay/` and `kernel/patches/`.
-2. **Dependencies**, in `../xnu-12377-hakios-deps`: Apple's open sources at pinned commits and three
+2. **Dependencies**, in `../xnu-12377-darwin-deps`: Apple's open sources at pinned commits and three
    host tools (`mig`, `tcsh`, `unifdef`), fetched and built by `kernel/deps/stage1.sh`; the DriverKit
    headers of the macOS SDK that matches the release; an SDK made of links to theos's.
 3. **Two static libraries** of the kernel (firehose, pthread), built against the tree's exported headers.
-4. **The kernel**: `../xnu-12377-hakios/BUILD/obj/mach.development.bcm2837`.
+4. **The kernel**: `../xnu-12377-darwin/BUILD/obj/mach.development.bcm2837`.
 
 Every run makes the board table anew (`tools/boards.py gen`) and puts it in the tree as
 `bsd/dev/board/board_table.h`, only when it differs, so a build with the same boards recompiles
@@ -165,12 +165,12 @@ what depends on them. Work done in the tree is never overwritten ([kernel/README
 
 | Variable | Default | |
 | --- | --- | --- |
-| `XNU_SRC` | `../xnu-12377-hakios` | The assembled tree. |
+| `XNU_SRC` | `../xnu-12377-darwin` | The assembled tree. |
 | `XNUDEPS` | `$XNU_SRC-deps` | Fetched sources, host tools, the SDK copy. |
 | `THEOS` | `~/theos` | theos. |
 | `TOOLCHAIN` | theos' if there, else LLVM's | `cctools` (theos) or `llvm` (`ld64.lld` and the rest beside clang in `XNU_CLANG_DIR`). |
 | `DARWIN_SDK` | `$THEOS/sdks/iPhoneOS16.5.sdk` | The SDK whose headers the build uses. |
-| `XNU_WARNINGS` | `0` | `1`: the compiler's warnings are shown, and at the end those in HakiOS' own files are listed (`$XNUDEPS/warnings-ours.txt`), of the files that build compiled. |
+| `XNU_WARNINGS` | `0` | `1`: the compiler's warnings are shown, and at the end those in HackiOS' own files are listed (`$XNUDEPS/warnings-ours.txt`), of the files that build compiled. |
 | `XNU_CLANG_DIR` | `/usr/bin` | The directory of the clang the kernel is compiled with (`kernel/host/xnu-clang`): 19 or newer. |
 | `DARWIN_RENOIR` | `../darwin-renoir` | Optional. If this checkout exists and has its `xnu-deps` built, its host tools are used and step 2 fetches less. |
 
@@ -231,7 +231,7 @@ passphrase): neither is ever published.
 | The loader build | Compiles without a warning with the boards of the repository and the tests' stand-in phones, on every push; the parts that are plain C (the payload, the device tree, NVRAM, the memory window, a download's bounds, the system image's place, the partition a write may reach) also run on the host. Its last on-phone run was before its board table was generated and before `uefi-charger` replaced a board's name in its code. |
 | The porting procedure | Its tool and data steps run on a made-up phone in `workbench/porting_test.sh`, on every push. Not on a third real phone. |
 | Drivers whose constants became board data | The GPU's profile and blocks, the audio DSP's firmware and memory, the keys, the PMIC arbiter, RPMh and the Wi-Fi radio now come from a device package and `soc/`. The values are the ones the code had and the drivers compile. The keys' driver and the flashlight's also run on the host and under `qemu-aarch64` against a model of the arbiter, on two chips (`workbench/buttons_driver_test.c`, `workbench/torch_driver_test.c`), the CPU frequency driver against a model of the EPSS block (`workbench/cpufreq_driver_test.c`), and the memory vote against a model of the RPMh sequencer (`workbench/ddr_driver_test.c`). None has run on a phone since the change. |
-| The full kernel build | Run to the end on Ubuntu 24.04 (2026-11-12, and again on 2026-11-16 from the layout of `arch/`, `fs/` and `components/`) with LLVM 20's tools and no theos, from a tree `kernel/assemble.sh` made: every file compiled, the ten `syntax-check.sh` cannot check among them, and the kernel linked with nothing undefined (18 MB, the 212 functions of HakiOS' drivers in it), with the two device packages. With `XNU_WARNINGS=1` the files of HakiOS give no warning. LLVM's linker does not lay the kernel out as cctools' does, so this is a check, not a kernel for a phone: with theos' cctools, as the team builds, the build was last run before this restructuring. |
+| The full kernel build | Run to the end on Ubuntu 24.04 (2026-11-12, and again on 2026-11-16 from the layout of `arch/`, `fs/` and `components/`) with LLVM 20's tools and no theos, from a tree `kernel/assemble.sh` made: every file compiled, the ten `syntax-check.sh` cannot check among them, and the kernel linked with nothing undefined (18 MB, the 212 functions of HackiOS' drivers in it), with the two device packages. With `XNU_WARNINGS=1` the files of HackiOS give no warning. LLVM's linker does not lay the kernel out as cctools' does, so this is a check, not a kernel for a phone: with theos' cctools, as the team builds, the build was last run before this restructuring. |
 | A boot | In QEMU, the kernel linked by LLVM's linker from the new layout: `make qemu` (2026-11-16) boots it to its first process, its 34 tests pass (1477 checks), and on one processor and on several. On a phone: not since the restructuring. |
 | Darwin's libraries and small image | `darwin/userland/inj26.sh` (all 19, for 24B119) both with cctools' ld64 and with LLVM's alone, and `root26-darwin.sh` over 27.2's root file system and cryptexes, on 2026-11-16: arm64e, nothing left for `pacstrip` to rewrite. Not loaded on a phone since. |
 | `kernel/deps/stage1.sh` | Run end to end on Ubuntu 24.04 (2026-11-12): every pinned source fetched at its commit, the macOS 13.3 SDK's checksum matched, `mig`, `migcom`, `tcsh`, `unifdef` and `unzbm` built and run. Not in CI: it fetches several hundred megabytes. |

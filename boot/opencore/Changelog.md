@@ -11,12 +11,12 @@
 - `REPORT.md` lists the firmware put in no group, by folder.
 - `opencore qemu`, `shell` and `exec` take `--hakios`; `opencore qemu` and `doctor` check for bash 4 or newer.
 - `opencore shell`, `exec`: the kernel's memory, clock and network lines left out of the output.
-- Logs kept in the same second no longer overwrite each other; the HakiOS checkout found is the most recently built.
+- Logs kept in the same second no longer overwrite each other; the HackiOS checkout found is the most recently built.
 
 ## 0.7.4
 
 - OpenDuet: what stopped it written on the screen under the red stripes (a phone has no serial port); GetTime from
-  the time the image was packed (HakiOS starts with the date); UEFI variables in RAM, boot-args under Apple's GUID;
+  the time the image was packed (HackiOS starts with the date); UEFI variables in RAM, boot-args under Apple's GUID;
   FreePages and FreePool give memory back; ExitBootServices checks the map key.
 - `Booter > Fastboot > PageSize`, the phone's own taken by `opencore build`.
 - `opencore build` again keeps `board.dts` and `soc.dtsi` changed by hand (the new ones go beside them as `.made`).
@@ -42,7 +42,7 @@
 - validate: a near key name for a misspelt one; paths outside the EFI folder; `PayloadBase` alignment; startup
   commands longer than launchd reads.
 - A config.plist, props.json or device tree that cannot be read is said in one line, never a traceback.
-- `opencore doctor`: Python 3.12, QEMU, and whether HakiOS's loader and kernel are built.
+- `opencore doctor`: Python 3.12, QEMU, and whether HackiOS's loader and kernel are built.
 - OpenDuet: a pool allocator (small allocations no longer take a page and a map entry each), merged map entries,
   GOP Blt, GetMemoryMap's statuses as the spec has them, map_take guarded.
 - launchd: the prompt said once per command (no keyboard flooded the screen with it); 16 KiB of startup commands;
@@ -63,7 +63,7 @@
 
 ## 0.7.0
 
-- `--add-board` (and the question in `./opencore`): a phone HakiOS has never seen gets its package into the HakiOS
+- `--add-board` (and the question in `./opencore`): a phone HackiOS has never seen gets its package into the HackiOS
   checkout (`tools/device.py add`) and the kernel and loader built again with it, so that they know it.
 - Pictures in the README: the boot menu on a phone's screen, and the boot chain.
 - Published as `oosexgang/xnu-opencore`.
@@ -82,7 +82,7 @@
 - **OpenDuet**: OpenCore's own UEFI, written from scratch (`Platform/OpenDuet`), in place of Mu-Silicium. ABL starts
   it as Linux; it reads the memory and reserved regions from the device tree ABL gives every kernel, maps them,
   puts the payload in place, gives the loader the UEFI it needs (memory map, pages, pool, GOP, timer, text, reset)
-  and starts HakiOS's loader.efi unchanged. Nothing per phone: one image for every Snapdragon.
+  and starts HackiOS's loader.efi unchanged. Nothing per phone: one image for every Snapdragon.
 - Mu-Silicium is gone: `opencore uefi`, the stock UEFI's dump, `--uefi DIR`, BootShim and the FD's numbers.
   `config.plist`'s `UEFI` is now `Driver`, `DeviceTree`, `DeviceTreeFrom`, `PayloadBase`, `Output`.
 - `opencore dump --root` reads the stock boot image's device trees (boot, or vendor_boot for v3 and v4), which ABL
@@ -93,7 +93,7 @@
 ## 0.4.0
 
 - The boot menu is OpenCore's builtin text menu again, at twice the console font's size: `console_scale=2` in the
-  default `boot-args` has the HakiOS kernel draw its 8 x 16 font at 16 x 32 (the kernel's console-scale change), so
+  default `boot-args` has the HackiOS kernel draw its 8 x 16 font at 16 x 32 (the kernel's console-scale change), so
   the menu, the `OC:` log and the shell are all larger. The block letters are gone.
 - `Misc > Boot > Screen` is reckoned at the font's scaled size (67 x 75 on a 1080 x 2400 screen).
 

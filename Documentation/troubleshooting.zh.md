@@ -32,15 +32,15 @@ tools/boards.py doctor NAME      # 正在起步的设备包：按步骤说明第
 | `name = 'X': the directory is arch/arm64/boot/dts/NAME` | 板级文件中的 `name` 与其目录名不同。 | 让两者相同。名称由小写字母、数字和短横线组成。 |
 | `name = 'NAME': the template, copied as it is` | 为新手机复制了 `arch/arm64/boot/dts/_template/`。模板是参考，每个键都被注释掉了。 | `tools/boards.py new NAME --soc SOC --dts phone.dts` 会写出带有手机自己的值的板级文件（[porting.zh.md](porting.zh.md)，第 1 步）。 |
 | `there is no soc.dtsi beside it`、`soc = 'SOC': its soc.dtsi is 'OTHER'` | 设备包没有 SoC 文件，或者板子指定的 SoC 与其 `soc.dtsi` 的不同。 | 复制一个使用该 SoC 的设备包的 `soc.dtsi`，或者根据 `arch/arm64/boot/dts/_template/soc.dtsi` 写一个（[porting.zh.md](porting.zh.md)，第 1 步）；改正错误的那个名称。 |
-| `feature "X" is not one the kernel knows (...)`，可能带有 `, perhaps "Y"` | `X` 不是 `drivers/board/board.h` 中的某个 `HAKIOS_HAS_*`：拼写错误，或者设备包需要较新的代码。 | 使用消息列表中的名称。 |
+| `feature "X" is not one the kernel knows (...)`，可能带有 `, perhaps "Y"` | `X` 不是 `drivers/board/board.h` 中的某个 `DARWIN_HAS_*`：拼写错误，或者设备包需要较新的代码。 | 使用消息列表中的名称。 |
 | `feature "X" needs SECTION { } in soc.dtsi`、`feature "X" needs SECTION { } in the board file`、`feature "wifi-wcn6750" needs dsp-memory and dsp-memory-size in wifi { } of the board file` | 板子不能列入其文件中没有地址的功能。`needs channels in spmi { } of ...`、`needs intf1 in display { } and clocks { } in ...` 和 `needs a command-mode panel (backlight { } says video)` 也是如此。 | 填写该节，或者把该功能从 `features` 中去掉。`tools/boards.py status NAME` 对每个功能都会给出同样的说明（`needs ...`，或 `on: STILL NEEDS ...`）。 |
 | `type "dcs" needs "KEY"`、`backlight type "dcs" needs SECTION { } in soc.dtsi`、`backlight type "dcs" needs gcc-disp-ahb-cbcr, ... in clocks { } of soc.dtsi` | DCS 亮度需要面板的范围和模式、DSI 控制器的地址，以及三个设备树中都没有的时钟偏移。面板节点表明使用 DCS 时，`tools/boards.py new` 刚生成的板子就会这样。 | 在拿到它们之前，设置 `type = "soft"`，它在任何手机上都能工作（[porting.zh.md](porting.zh.md)，第 1 步）。 |
 | `loader { } needs platform { } in soc.dtsi`、`loader { } needs io-base and io-size in platform { } of soc.dtsi`、`io-base must not be 0 (XNU then takes the machine for one without a SoC)` | 加载器对机器的描述来自 SoC 文件的 `platform { }`。 | 填写它。`io-base` 和 `io-size` 是覆盖 SoC 外设、不从 0 开始的一个窗口（[porting.zh.md](porting.zh.md)，第 1 步）。 |
 | `more than one board with loader { } and no fb-base (...): the loader tells boards apart by it, and only the emulator goes without` | 某部手机的板级文件有 `loader { }` 节，但没有 `fb-base`。 | 在拿到地址之前，不要写 `loader { }`：构建并启动加载器，读它的 `display W x H at ADDRESS` 行，然后加上带 `fb-base` 的 `loader { }`（[porting.zh.md](porting.zh.md)，第 3 步）。 |
 | `fb-base 0x... is also that of NAME` | 现有的两块板子给出了相同的帧缓冲地址，而加载器只靠它区分板子。 | 用你手机上的 `display W x H at ADDRESS` 核对这个值。 |
 | `domain_cores adds up to N cores, platform { } has N`、`floor_mhz: one value for each of the N groups of cores (...)` | `cpufreq { }` 中的核心分组、`platform { }` 中的核心数以及板子的温度下限必须一致。 | 改正 `domain-cores`（每个调频分组的核心数）或 `floor-mhz`（每个分组一个下限）。 |
-| `no board "NAME" (tools/boards.py list)`，可能带有 `, perhaps "OTHER"`，或说明那里实际有什么（`has a board.toml of before`、`is one directory too deep`、`is there, without a board.dts`） | 对一块设备包不在、或者不在查找位置的板子运行了 `status`、`doctor`、`show` 或 `compare`。 | `tools/device.py add NAME`，或者用 `--devices DIR` 或 `HAKIOS_DEVICES` 指明它所在的目录。设备包是 `DIR/NAME/board.dts`。 |
-| `--devices DIR: no such directory`、`note: DIR is one package, board.dts at its top` | `--devices` 和 `HAKIOS_DEVICES` 指定的是存放设备包的目录，每个设备包一个子目录。手机自己的仓库（`tools/device.py init`）则把设备包放在顶层。 | 把这个仓库取进来：`tools/device.py add --from DIR`。 |
+| `no board "NAME" (tools/boards.py list)`，可能带有 `, perhaps "OTHER"`，或说明那里实际有什么（`has a board.toml of before`、`is one directory too deep`、`is there, without a board.dts`） | 对一块设备包不在、或者不在查找位置的板子运行了 `status`、`doctor`、`show` 或 `compare`。 | `tools/device.py add NAME`，或者用 `--devices DIR` 或 `DARWIN_DEVICES` 指明它所在的目录。设备包是 `DIR/NAME/board.dts`。 |
+| `--devices DIR: no such directory`、`note: DIR is one package, board.dts at its top` | `--devices` 和 `DARWIN_DEVICES` 指定的是存放设备包的目录，每个设备包一个子目录。手机自己的仓库（`tools/device.py init`）则把设备包放在顶层。 | 把这个仓库取进来：`tools/device.py add --from DIR`。 |
 | `TOOL: note: NAME is left out, its files are not right yet (N problems, tools/boards.py check): ...` | 一个针对某部手机工作的工具（`./bench`、`tools/image.py`、`mkboot.py`、`scripts/phone-ready.py`、`boot26.py`）发现另一个设备包没有通过检查，于是不带它继续。行尾是它的第一个问题。 | 对这部手机来说什么也不用做。修正那个设备包，或者把它拿掉（`tools/device.py remove NAME`）：构建仍然会在它那里停止。 |
 | `TOOL: NAME: its files are not right yet (tools/boards.py check):`，后面是它的问题 | 工具被要求处理的那部手机没有通过检查。 | 修正列出的问题（第一节）。 |
 | `note: ...: its files are not right yet (tools/boards.py check); taken as they are` | 对一个没有通过检查的设备包运行了 `compare` 或 `show`：照样比较和显示，先打印它的问题。 | 修正上面打印出的问题。 |
@@ -58,7 +58,7 @@ tools/boards.py doctor NAME      # 正在起步的设备包：按步骤说明第
 | `arch/arm64/boot/dts/NAME is there and was not brought in by this tool: it may be work of yours. Move it away first (or tools/device.py remove NAME)` | 这个目录是由 `tools/boards.py new` 或手工创建的，`add` 从不替换这样的工作。 | 保留这些工作（`tools/device.py export NAME DIR`，或移走该目录），然后再次 add。 |
 | `the package does not fit this checkout: ...` | 板子检查在设备包中发现了问题，打印在这一行上面：它有这个检出没有的键或功能，或者缺少这个检出需要的。设备包照样复制过来了。 | 更新检出，或者取另一个提交中的设备包（`--from COMMIT`）。在它适配之前，`tools/device.py remove NAME`：任何构建遇到没有通过检查的板子都会停止。 |
 | `arch/arm64/boot/dts/NAME is not right yet: not exported` | 板子检查在设备包中发现了问题，打印在这一行上面。发送出去的必须是校验过的内容。 | 修正它们（第一节），然后再次 export。 |
-| `DIR is not a directory (a checkout of the devices branch: git worktree add DIR devices)` | `export` 复制到一个已经存在的 `devices` 分支检出中。 | `git worktree add ../hakios-devices devices`，然后 `tools/device.py export NAME ../hakios-devices`（[porting.zh.md](porting.zh.md)，第 8 步）。 |
+| `DIR is not a directory (a checkout of the devices branch: git worktree add DIR devices)` | `export` 复制到一个已经存在的 `devices` 分支检出中。 | `git worktree add ../darwin-devices devices`，然后 `tools/device.py export NAME ../darwin-devices`（[porting.zh.md](porting.zh.md)，第 8 步）。 |
 | `URL: the repository cannot be cloned: ...` | `--from` 指定的仓库地址 git 无法克隆：地址、网络，或者是私有仓库而 git 没有可用的凭据。 | 手工运行 `git clone URL` 可以看到原因；用这台机器上的一个检出也可以（`--from DIR`）。 |
 | `DIR is there and not empty: a repository is made in a new directory` | `tools/device.py init` 只在空的地方创建手机的仓库。 | 换一个目录，或者移走那里的东西。 |
 | `git status` 中看不到 `arch/arm64/boot/dts/NAME/` 的任何内容 | 在主分支的检出中，git 忽略设备包：它们保存在 `devices` 分支上。 | 如上所述，用 `export` 发送设备包。新的 SoC 文件是主分支中的普通文件（[CONTRIBUTING.md](../CONTRIBUTING.md)）。 |
@@ -94,7 +94,7 @@ Darwin 27 的库和小镜像，都是根据这个布局（arch/、fs/、componen
 | 看到的内容 | 含义 | 怎么办 |
 | --- | --- | --- |
 | 构建在类似 `arch/arm64/boot/dts/NAME/board.dts: ...` 的行之后停止 | 每次构建都用 `tools/boards.py gen` 生成板子的表，而它不接受任何没有通过检查的板子。 | 见第一节。或者把设备包拿掉：`tools/device.py remove NAME`。 |
-| `build.sh: boards: ...: 1 boards (qemu-virt); ...` | 构建内核时没有任何手机的设备包。它只会认识模拟器的板子：在手机上找不到自己的那一行，不会启动任何手机驱动。 | `tools/device.py add NAME`，或者设置 `HAKIOS_DEVICES`，然后重新构建。`arch/arm64/boot/build.sh` 也是如此。 |
+| `build.sh: boards: ...: 1 boards (qemu-virt); ...` | 构建内核时没有任何手机的设备包。它只会认识模拟器的板子：在手机上找不到自己的那一行，不会启动任何手机驱动。 | `tools/device.py add NAME`，或者设置 `DARWIN_DEVICES`，然后重新构建。`arch/arm64/boot/build.sh` 也是如此。 |
 | `build.sh: no iPhoneOS16.5.sdk at DIR (theos' sdks/, or DARWIN_SDK=DIR)` | 内核构建使用该 SDK 的头文件，但在它查找的位置没有。 | 在 `~/theos` 中安装带该 SDK 的 theos（或设置 `THEOS`），或者让 `DARWIN_SDK` 指向该 SDK 目录的一份副本（[building.zh.md](building.zh.md)）。 |
 | `build.sh: no Mach-O linker: theos' toolchain in DIR, or LLVM's (ld64.lld) in XNU_CLANG_DIR` | 既没有找到 theos 的 cctools，也没有找到 LLVM 的 Mach-O 链接器。 | 二者有其一即可：带 Linux 工具链的 theos，或者带 `ld64.lld` 的 LLVM 19 或更新版本，并让 `XNU_CLANG_DIR` 指向它的 `bin`（[building.zh.md](building.zh.md)）。两者都有时，用 `TOOLCHAIN=cctools` 或 `TOOLCHAIN=llvm` 选择。 |
 | `kern/bits.h: ... use of undeclared identifier '__builtin_clzg'`（或 `__builtin_ctzg`） | 编译内核所用的 clang 比 19 旧。 | 在系统的 clang 旁边装一个较新的，并让 `XNU_CLANG_DIR` 指向它（Ubuntu 24.04：`clang-20`，`/usr/lib/llvm-20/bin`）。 |
@@ -208,7 +208,7 @@ Darwin 27 的库和小镜像，都是根据这个布局（arch/、fs/、componen
 | `ufs: the loader's page at ADDR is not used: REASON` | 内核通过这一页向加载器请求存储的块，而页中的内容无法构成任何请求：缓冲区不是整块，块大小不是 2 的幂，分区大小溢出。不会创建设备。 | 加载器和内核不是同一次构建的，或者加载器的页被覆盖了：从同一个检出构建两者。 |
 | `ufs: native: the whitelist is WRONG, ...` | 内核自己的 UFS 驱动在发出第一条命令之前，先用虚构的命令测试它的命令检查，结果检查放过了一条不该放过的命令，或者拒绝了一条应当放过的命令。不使用该驱动；读取经由加载器进行。 | 内核是用修改过的 `board/ufshc.c` 构建的：`workbench/ufs_whitelist_test.c`（`make check` 的一部分）会显示问题所在。 |
 | `sparse: N of those have an entry that points past the image's blocks: the image is damaged` | 稀疏镜像的表中引用了镜像中没有的块；读出来是零。 | 用 `mksparse.py` 重新生成镜像。 |
-| `hakios_image: /DIR/NAME: a path longer than 95 bytes is not looked up` | 某个驱动请求固件文件时用的路径太长，无法查找。 | 在板级文件中用更短的名称或目录（`adsp { } firmware`、`gpu { } firmware`）。 |
+| `darwin_image: /DIR/NAME: a path longer than 95 bytes is not looked up` | 某个驱动请求固件文件时用的路径太长，无法查找。 | 在板级文件中用更短的名称或目录（`adsp { } firmware`、`gpu { } firmware`）。 |
 
 ### 触摸
 

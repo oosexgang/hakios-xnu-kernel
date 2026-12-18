@@ -213,7 +213,7 @@ phone_perf 还不适合这部手机），`phone_ufs_bench` 给出闪存在 1 到
   [writing-a-driver.zh.md](writing-a-driver.zh.md) 是指南，附有一个可以作为起点的示例驱动及其测试，以及驱动可以使用的
   头文件：SoC 的引脚、在其中两个引脚上手工实现的 I2C、PMIC、RPMh。对于一颗没人运行过的芯片，
   [chipsets.zh.md](chipsets.zh.md) 说明这些头文件各自对它默认了什么（引脚在一个块中、PMIC 仲裁器的版本等）。`board/goodix.c` 旁边的 `board/fts.c` 和
-  `board/ft5x06.c` 展示了同类部件的做法：三种触摸控制器，一个面向 Darwin 的接口（`/dev/hakios-touch`，
+  `board/ft5x06.c` 展示了同类部件的做法：三种触摸控制器，一个面向 Darwin 的接口（`/dev/darwin-touch`，
   `bsd/sys/board/input.h`）。
 
 [drivers.md](drivers.md) 列出了每个驱动、它所针对的部件，以及它与某一部手机绑定的程度。先做触摸：没有触摸，
@@ -252,8 +252,8 @@ make check
 不提交任何生成的表：仓库里一张也没有。设备包这样提交：
 
 ```sh
-git worktree add ../hakios-devices devices          # devices 分支的一个检出，与本检出并列
-tools/device.py export NAME ../hakios-devices       # 校验设备包，然后复制过去
+git worktree add ../darwin-devices devices          # devices 分支的一个检出，与本检出并列
+tools/device.py export NAME ../darwin-devices       # 校验设备包，然后复制过去
 ```
 
 在那里写它的 `README.md`（哪些能用，哪些在手机上验证过、何时验证，各个值从哪里来；已有的设备包展示了格式），

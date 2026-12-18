@@ -54,12 +54,12 @@ week before these were 20 frames a second everywhere and 31–36 ms for the home
 ## What stands between that and glass on Darwin 27, in order
 
 1. **Kernel, `gpu=1` on the 12377 kernel.** Boot with `--boot-arg gpu=1` and the phone's GPU firmware in the small image, and check
-   that `HakiosGPU` publishes and that a submit retires.
+   that `DarwinGPU` publishes and that a submit retires.
    Heat: at 490 MHz the GPU sensor read 69.1 °C (`darwin26-boot.md`, item 14). hxff's thermal work has to cap the
    GPU's OPP (the profile's 285/365/443/490 table) before long runs. Until then, `adreno_speed=N` (an index into
    that table, 1 and up) is the safe start.
 2. **Mesa for arm64e Darwin 27.** `darwin/userland/mesa26e.sh` builds OSMesa+freedreno for the GL shim. Extend it
-   to build `libhakios-air.dylib` (Mesa with `air-frontend.patch`, `air-ir3.patch` and `air-metal.patch`,
+   to build `libdarwin-air.dylib` (Mesa with `air-frontend.patch`, `air-ir3.patch` and `air-metal.patch`,
    `air_metal.h` contract), then run it through pacstrip and `ldid -Cadhoc` like the other libraries
    (root26-darwin.sh).
 3. **Metal device on Darwin 27.**
@@ -70,7 +70,7 @@ week before these were 20 frames a second everywhere and 31–36 ms for the home
    - Publish the plug-in name on the accelerator service. On Darwin 16.5 that was the only thing keeping Metal from
      finding a driver of ours. The 12377 cleanup had removed it; `IOAcceleratorES::setProperties` in `drivers/iokit/MiniIOMobileFramebuffer.cpp`
      restores it. With boot-arg `metal=1`, a user process may set `MetalPluginName`/`MetalPluginClassName` on
-     `IOAcceleratorES` to this port's own `HakiosMetal`/`HakiosMetalDevice` (Metal makes a bundle path of the name, so
+     `IOAcceleratorES` to this port's own `DarwinMetal`/`DarwinMetalDevice` (Metal makes a bundle path of the name, so
      no other value is taken); nothing else is accepted, and an empty string removes them. Without it (the default),
      CoreAnimation keeps its software renderer, as in the release.
    - Keep the system image's QuartzCore `default.metallib` (mkimage26 `KEPT_FILES` already keeps it) and its
@@ -120,13 +120,13 @@ run time (Gallium chooses the level where the image is bound, not in the instruc
 (`air.patch_control_point_input`); one RawCamera kernel. The libraries' `air.visible` functions (3714, mostly
 ShaderGraph's MaterialX and CoreImage) are not entry points: Metal stitches or links them into a pipeline.
 
-`air_metal_test` on softpipe ran one of them end to end through `libhakios-air` (the library the Metal
+`air_metal_test` on softpipe ran one of them end to end through `libdarwin-air` (the library the Metal
 driver links): `dynamic_system_ootf_decimate`, a compute kernel reading one texture and writing another,
 dispatched and its output read back.
 
 ### The library built on Linux, run on Darwin 27
 
-`components/metal/tools/mk-mesa26-linux.sh` builds `libhakios-air.dylib` and `air_run` for Darwin without a Mac (LLVM's
+`components/metal/tools/mk-mesa26-linux.sh` builds `libdarwin-air.dylib` and `air_run` for Darwin without a Mac (LLVM's
 clang and ld64.lld, theos's SDK). Its `air_run`, put into the small image of a Darwin 27.2 boot under QEMU on
 this kernel (no GPU: softpipe), drew QuartzCore's own `upsample_frag_lpf` from the system image's
 `default.metallib`. The pixel it read back, against the same program built for the build machine:
@@ -145,7 +145,7 @@ GPU instead of softpipe.
 
 ### The Metal driver in Darwin 27's backboardd, under QEMU
 
-With `components/metal/tools/mk-metal-linux.sh`'s `HakiosMetal.bundle` and `libhakios-air.dylib` in the small image,
+With `components/metal/tools/mk-metal-linux.sh`'s `DarwinMetal.bundle` and `libdarwin-air.dylib` in the small image,
 `metal_props on` run by init before launchd and the kernel booted with `metal=1` (and `RWA_SOFTWARE=1` for
 backboardd through `exec_env`: there is no GPU, so the library draws with softpipe), **Metal's own discovery
 finds the driver in backboardd**: `IOAcceleratorES` names the bundle, Metal opens it, and CoreAnimation asks
@@ -154,7 +154,7 @@ the device for its render pipelines -- its blits, its clears, `home_affordance_b
 softpipe under TCG). `metal_drv_test` in the same boot compiles eight compute pipelines of the system's own
 library through it.
 
-What it took on softpipe, each an abort of backboardd before it (`libhakios-air` on the softpipe screen only,
+What it took on softpipe, each an abort of backboardd before it (`libdarwin-air` on the softpipe screen only,
 `air_metal.c`): 8- and 16-bit values widened to 32 bits, ffma split, demote as terminate, the packed
 normalised conversions as arithmetic. The freedreno screen is not touched by any of it.
 
@@ -265,8 +265,8 @@ each a line the driver or the kernel prints:
 
 With both, the boot after drew the lock screen's wallpaper through Metal: swap 3, surface 27, Stripe Yellow
 whole -- the yellow ground (251, 205, 103) and its six stripes, every one at its own place -- composited by
-backboardd's render server out of the collections poster's layer, every pixel of it through `HakiosMetal`,
-`libhakios-air` and softpipe. The first Metal frame on the screen, two hours into a boot under TCG.
+backboardd's render server out of the collections poster's layer, every pixel of it through `DarwinMetal`,
+`libdarwin-air` and softpipe. The first Metal frame on the screen, two hours into a boot under TCG.
 
 ### The black ground that was a short run (16 November, afternoon)
 
@@ -511,15 +511,15 @@ Everything that runs on the phone is built on Linux now, and every step below ha
 one under QEMU, on softpipe, which is the phone's path with the CPU in place of the Adreno):
 
 1. The compiler library and the driver, for Darwin:
-   `THEOS=… SDK=…/iPhoneOS16.5.sdk components/metal/tools/mk-mesa26-linux.sh` (out: `build/mesa26-linux/out/libhakios-air.dylib`,
+   `THEOS=… SDK=…/iPhoneOS16.5.sdk components/metal/tools/mk-mesa26-linux.sh` (out: `build/mesa26-linux/out/libdarwin-air.dylib`,
    with the ir3 sampler fix of `components/metal/tools/mesa26/darwin.patch`) and `components/metal/tools/mk-metal-linux.sh`
-   (out: `build/metal-linux/HakiosMetal.bundle`, `metal_props`, `metal_drv_test`).
+   (out: `build/metal-linux/DarwinMetal.bundle`, `metal_props`, `metal_drv_test`).
 2. The system image with what Metal needs: `METAL=1 python3 darwin/tools/mkimage26.py OUT.apfs` (the MPS and
-   RenderBox metallibs, and the bundle's link to `/redwood/lib/HakiosMetal.bundle`), and the small image with the
+   RenderBox metallibs, and the bundle's link to `/redwood/lib/DarwinMetal.bundle`), and the small image with the
    two built files in its `lib/` and `metal_props on` before launchd.
 3. Boot with `--boot-arg gpu=1 --boot-arg metal=1 --boot-arg metal_profile=1`, the GPU firmware in place and the
    phone's package brought in before the kernel was built (`tools/device.py add NAME`). Confirm the GPU block
-   starts on 12377 and read the temperature lines; `hakiosmetal[...]` lines say what the driver met, and
+   starts on 12377 and read the temperature lines; `darwinmetal[...]` lines say what the driver met, and
    `sample_every=10` with `userland/tools/samples.py --profile` says where a process spends its time in it.
 4. Before that, on the build machine, what the phone's compiler makes of a library: `components/metal/tools/air/ir3sweep.sh`
    (and `-p` for a vertex and fragment pair), and `components/metal/tools/air/memcheck.sh` for the same under memcheck.

@@ -42,13 +42,13 @@ RESIDENT = 'OC/Darwin/resident.apfs'
 UEFI_DIR = 'OC/UEFI'
 DUET = 'OC/UEFI/OpenDuet.bin'
 BOOT_DTB = 'OC/UEFI/device-tree.dtb'
-PAYLOAD_BASE = 0xF0000000           # where HakiOS's loader looks for its payload (its conventions.h)
+PAYLOAD_BASE = 0xF0000000           # where HackiOS's loader looks for its payload (its conventions.h)
 PAYLOAD_ROOM = 0x04000000 - 0x1000  # what OpenDuet keeps for it there (OcDuetLib.PAYLOAD_MAX, less its headers)
 LOGS = 'OC/Logs'
 
-# A first boot: the kernel's log and launchd's picker on the screen. thermal=0: HakiOS's thermal limiter is on by
+# A first boot: the kernel's log and launchd's picker on the screen. thermal=0: HackiOS's thermal limiter is on by
 # default and writes a line a second, which scrolls launchd's screen away (seen on a POCO X5 Pro)
-# console_scale=2: the console's 8 x 16 font drawn at 16 x 32, as OpenCore's UIScale 2 (a HakiOS kernel from the
+# console_scale=2: the console's 8 x 16 font drawn at 16 x 32, as OpenCore's UIScale 2 (a HackiOS kernel from the
 # console-scale change on; an older one ignores it)
 DEFAULT_ARGS = ['-v', 'cpus=1', 'console_screen=1', 'console_scale=2', 'launchd_unsecure_cache=1', 'thermal=0']
 NEVER = ('ufs_write',)           # the one argument that writes to the phone's storage: only with AllowFlashWrite
@@ -323,7 +323,7 @@ def check_config(config: dict) -> tuple[list[str], list[str]]:
                       'var_apfs=1 and root_apfs=, the kernel then writes nowhere else)')
     vendor = config['PlatformInfo']['Phone']['Vendor']
     if vendor not in socs.SUPPORTED:
-        errors.append(f'PlatformInfo > Phone > Vendor: HakiOS does not boot {vendor or "unknown"} chips yet (the folder '
+        errors.append(f'PlatformInfo > Phone > Vendor: HackiOS does not boot {vendor or "unknown"} chips yet (the folder '
                       'is a draft for a port)')
     boot = config['Misc']['Boot']
     if boot['PickerMode'] != 'Builtin':
@@ -361,10 +361,10 @@ def check_config(config: dict) -> tuple[list[str], list[str]]:
             errors.append(f'{where}: {path} is outside the EFI folder; paths are from it (OC/...)')
     base = config['UEFI']['PayloadBase']
     if base <= 0 or base % 0x200000 or base + 0x04000000 > 1 << 39:
-        errors.append(f'UEFI > PayloadBase: {base:#x}; a 2 MiB-aligned address under 512 GiB is needed (HakiOS\'s '
+        errors.append(f'UEFI > PayloadBase: {base:#x}; a 2 MiB-aligned address under 512 GiB is needed (HackiOS\'s '
                       f'loader looks at {PAYLOAD_BASE:#x})')
     elif base != PAYLOAD_BASE:
-        warnings.append(f'UEFI > PayloadBase: {base:#x}; HakiOS\'s loader looks for its payload at {PAYLOAD_BASE:#x} '
+        warnings.append(f'UEFI > PayloadBase: {base:#x}; HackiOS\'s loader looks for its payload at {PAYLOAD_BASE:#x} '
                         'unless it was built otherwise')
     output = config['UEFI']['Output']
     if config['Booter']['Loader']['FramebufferBase'] and not (output['Width'] and output['Height']):
@@ -451,7 +451,7 @@ def check_files(efi: Path, config: dict) -> tuple[list[str], list[str]]:
         path = efi / paths[key]
         if path.is_file() and b'\0' + name.encode() + b'\0' not in path.read_bytes():
             warnings.append(f'{paths[key]} does not name the board "{name}": built before its package was there, it '
-                            'will not know the phone (HakiOS: tools/device.py add EFI/OC/DeviceTree, then build again)')
+                            'will not know the phone (HackiOS: tools/device.py add EFI/OC/DeviceTree, then build again)')
     for path, digest in config.get('#Generated', {}).get('Files', {}).items():
         if (efi / path).is_file() and sha256(efi / path) != digest:
             warnings.append(f'{path}: changed since opencore build')

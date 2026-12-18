@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ocvalidate: a config.plist, or a whole EFI folder, checked as HakiOS OpenCore reads it.
+"""ocvalidate: a config.plist, or a whole EFI folder, checked as HackiOS OpenCore reads it.
 
   python3 Utilities/ocvalidate/ocvalidate.py EFI/OC/config.plist     the config alone: every key, its type, its value
   python3 Utilities/ocvalidate/ocvalidate.py EFI                     the config and the files it names
@@ -22,7 +22,7 @@ def main(argv: list[str]) -> int:
         print(__doc__.strip())
         return 0 if argv else 1
     target = Path(argv[0])
-    print(f'ocvalidate (HakiOS OpenCore {__version__})')
+    print(f'ocvalidate (HackiOS OpenCore {__version__})')
     if target.is_dir():
         errors, warnings = C.validate(target)
     else:

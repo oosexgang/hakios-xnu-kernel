@@ -5,7 +5,7 @@
     OC/
       config.plist                how the phone boots (Docs/Configuration.md)
       DeviceTree/                 the phone's device package: board.dts, soc.dtsi, README.md (OpenCore: ACPI/)
-      Kernel/kernel               the HakiOS kernel
+      Kernel/kernel               the HackiOS kernel
       RamDisk/                    root.img, the RAM disk with OpenCore's launchd (picker, shell), and that launchd
       Tools/startup.sh            commands the phone runs at every start (OpenCore: Tools/)
       Firmware/fw-*/              the phone's own firmware, by part
@@ -28,7 +28,7 @@ from Library import OcBootImageLib as OcBootImage
 from Library import OcConfigurationLib as C
 from Library.OcHakiosLib import find, first, parts, python312
 
-# OC/Firmware's folders, by what the files are called (HakiOS's own names for them)
+# OC/Firmware's folders, by what the files are called (HackiOS's own names for them)
 FIRMWARE_GROUPS = (
     ('fw-gpu', 'GPU', r'^(a[5-8]\d\d|gen7|gmu)_.*|.*zap\.(mdt|b\d\d)$'),
     ('fw-wifi', 'Wi-Fi', r'^(wpss|wlan|qca6390|wcn|amss|m3)[._].*|^bdwlan.*|^regdb\.bin$|^board.*\.bin$'
@@ -168,11 +168,11 @@ def build(dump: Path | None, out: Path, hakios: Path | None = None, kernel: Path
     have = parts(hakios, p['codename'])
     have.update({k: v for k, v in (('kernel', kernel), ('loader', loader)) if v})
     # the device trees in the boot image, which ABL picks the phone's from: the stock boot image's (dump --root), or
-    # the ones a HakiOS port keeps, or else the live tree (overlays already on it: ABL may refuse it)
+    # the ones a HackiOS port keeps, or else the live tree (overlays already on it: ABL may refuse it)
     stock_dtb = dump / 'dtb/stock.dtb' if dump else None
     live_dtb = dump / 'dtb/android.dtb' if dump else None
     for source, path in (('given', dtb), ('the stock boot image', stock_dtb),
-                         ('the HakiOS port', have.pop('device-tree.dtb', None)), ('live', live_dtb)):
+                         ('the HackiOS port', have.pop('device-tree.dtb', None)), ('live', live_dtb)):
         if path and Path(path).is_file():
             dtb_from = source
             place(Path(path), efi / C.BOOT_DTB)
@@ -240,13 +240,13 @@ def build(dump: Path | None, out: Path, hakios: Path | None = None, kernel: Path
               '| State | What | How |', '| --- | --- | --- |']
     report += [f'| {s} | {w} | {h} |' for s, w, h in OcProfileLib.checklist(p, efi)]
     if unsorted:
-        # (what HakiOS has no name for yet stays in the dump: a port that needs one of them adds a group)
+        # (what HackiOS has no name for yet stays in the dump: a port that needs one of them adds a group)
         folders: dict[str, int] = {}
         for name in unsorted:
             folder = name.rsplit('/', 1)[0] if '/' in name else '.'
             folders[folder] = folders.get(folder, 0) + 1
         report += ['', f'## Firmware not in OC/Firmware ({len(unsorted)} files)', '',
-                   'In no group HakiOS uses yet; they stay in the dump (`dump/firmware/`).', '',
+                   'In no group HackiOS uses yet; they stay in the dump (`dump/firmware/`).', '',
                    '| Folder | Files |', '| --- | --- |']
         report += [f'| `{f}` | {n} |' for f, n in sorted(folders.items(), key=lambda kv: -kv[1])[:20]]
     (out / 'REPORT.md').write_text('\n'.join(report) + '\n')
@@ -254,14 +254,14 @@ def build(dump: Path | None, out: Path, hakios: Path | None = None, kernel: Path
 
 
 def teach_hakios(efi: Path, hakios: Path, say=print) -> bool:
-    """A phone HakiOS has never seen: its package (EFI/OC/DeviceTree) brought into the HakiOS checkout with its own
+    """A phone HackiOS has never seen: its package (EFI/OC/DeviceTree) brought into the HackiOS checkout with its own
     tools/device.py, the kernel and the loader built again with it (so that they know the board), and both put into
     the EFI folder. Writes into the checkout only what device.py adds (arch/arm64/boot/dts/NAME, not tracked there)."""
     python = python312()
     bash = first('/opt/homebrew/bin/bash', '/usr/local/bin/bash', 'bash')
     package = efi / C.DEVICE_TREE
     if not python or not bash or not (hakios / 'tools/device.py').is_file() or not (package / 'board.dts').is_file():
-        say('  note: the board was not added: Python 3.12, bash, a HakiOS checkout and EFI/OC/DeviceTree are needed')
+        say('  note: the board was not added: Python 3.12, bash, a HackiOS checkout and EFI/OC/DeviceTree are needed')
         return False
     steps = ((f'adding the package to {hakios}', [python, 'tools/device.py', 'add', '--from', str(package)]),
              ('building the kernel', [bash, 'kernel/build.sh']),

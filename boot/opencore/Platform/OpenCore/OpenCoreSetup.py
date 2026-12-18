@@ -178,7 +178,7 @@ def init_device(
     """Create starter device/<vendor>/<codename>/ files (product.json, board.mk, hakios_<codename>.mk)."""
     root = OcHakiosLib.find(hakios)
     if root is None:
-        raise Stop('no HakiOS repository checkout found (pass --hakios DIR)')
+        raise Stop('no HackiOS repository checkout found (pass --hakios DIR)')
     slug = OcProfileLib.slug(codename)
     if not slug:
         raise Stop('device codename is required')
@@ -209,7 +209,7 @@ def init_device(
     (dev_dir / 'product.json').write_text(json.dumps(manifest, indent=2) + '\n')
     (dev_dir / 'board.mk').write_text(
         f'# Board hardware config for {human} ({slug})\n'
-        'include device/common/HakiOSConfig.mk\n\n'
+        'include device/common/DarwinConfig.mk\n\n'
         f'TARGET_BOOTLOADER_BOARD_NAME := {slug}\n'
         f'TARGET_SOC := {soc_id}\n'
         f'TARGET_DEVICE_DIR := device/{v_slug}/{slug}\n'

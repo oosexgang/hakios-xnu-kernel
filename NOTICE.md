@@ -4,12 +4,12 @@
 
 - `kernel/overlay/`, `kernel/patches/` and the parts of the kernel's tree kept at the top (`arch/arm64/kernel/`, `arch/arm64/include/`, `arch/arm64/configs/xnu/`, `crypto/`, `fs/`, `security/`; `kernel/lib.sh` lists them) modify and extend Apple's xnu, published under the Apple Public Source
   License 2.0, and are distributed under the same licence (`LICENSES/other/APSL-2.0`).
-- `userland/` is HakiOS (hakios-xnu-kernel; the user space has since moved into it) with our changes; it keeps HakiOS's
-  licence (`LICENSES/other/APSL-2.0`). So do `arch/arm64/boot/` and `kernel/deps/`, which were HakiOS's `xnuloader/` and
+- `userland/` is HackiOS (hackios-xnu-kernel; the user space has since moved into it) with our changes; it keeps HackiOS's
+  licence (`LICENSES/other/APSL-2.0`). So do `arch/arm64/boot/` and `kernel/deps/`, which were HackiOS's `xnuloader/` and
   `xnu-deps/`.
 - `components/`: each file keeps the licence of where it came from. What came from `userland/` and `darwin/`
   (the Metal device and its compiler's tests, the camera's capture device, the audio plug-in, the libraries put
-  into Darwin's programs) keeps HakiOS's, as above; `components/metal/plugin/` (hakios-metal) and the files with an
+  into Darwin's programs) keeps HackiOS's, as above; `components/metal/plugin/` (hakios-metal) and the files with an
   `SPDX-License-Identifier` say their own.
 - `tools/`, `workbench/`, `arch/arm64/boot/dts/`, `bench`, `build.config.*` of this repository and the documentation written
   for it: MIT (`LICENSES/preferred/MIT`).
@@ -37,7 +37,7 @@ from what that driver does, not from its code.
 What other ports found about Darwin's own side -- what its daemons ask a driver and what they do with the answer --
 is credited where it is used, in the comment beside the code and in the commit: the OnePlus Nord 2 (MediaTek) port of
 iOS, `frxncyyy/ios-denniz`, branch `nord2-port-20261116` (its kernel pieces under APSL-2.0, its own credits in its
-LICENSES-AND-CREDITS.md), and through it HakiOS's MediaTek port: what bluetoothd opens and asks of a controller
+LICENSES-AND-CREDITS.md), and through it HackiOS's MediaTek port: what bluetoothd opens and asks of a controller
 (`board/bt_hci.h`, `board/bt_host.c`, `iokit/Kernel/BoardBluetooth.cpp`), Wi-Fi's RSSI bounds, the sandbox's
 extensions, the application log's name alone. From its own findings, not its code: what holds locationd here (its FairPlay
 signer waiting on fairplayd, `components/location/inject_locationd.c`) and the motor's tap as one short tick at a low

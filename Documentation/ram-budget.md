@@ -77,7 +77,7 @@ and `system.manifest` (mode/uid/gid/symlinks, used by `tools/apfs/mkapfs.py`). R
 cache separately without `.symbols`. `userland/userland/build.sh` (system image section) does the rest:
 
 - hard-links the selection into `sysroot`;
-- replaces LaunchDaemons with a link to `/hakios/LaunchDaemons`;
+- replaces LaunchDaemons with a link to `/darwin/LaunchDaemons`;
 - puts stage0 at `/sbin/launchd`;
 - adds the ADSP firmware (`fw-audio-renoir`), Sileo's `/jb`, and the cryptex with the cache at
   `System/Cryptexes/OS/System/Library/Caches/com.apple.dyld`;

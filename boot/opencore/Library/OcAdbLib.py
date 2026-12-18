@@ -116,7 +116,7 @@ class Device:
         return ''
 
     def state(self) -> str:
-        """android, recovery, unauthorized, fastboot, fastbootd, loader (HakiOS's own), noperm, many (more than one
+        """android, recovery, unauthorized, fastboot, fastbootd, loader (HackiOS's own), noperm, many (more than one
         phone and no serial given) or absent."""
         listed = self.run('adb', ['devices'])[1] if self.has('adb') else ''
         if 'no permissions' in listed:
@@ -148,7 +148,7 @@ HELP = {
               '("sudo apt install android-sdk-platform-tools-common" on Debian and Ubuntu) and plug it in again.',
     'fastbootd': 'The phone is in Android\'s fastbootd, which cannot boot an image: "fastboot reboot bootloader".',
     'recovery': 'The phone is in recovery: reboot it to Android.',
-    'loader': 'The phone is in HakiOS\'s resident loader: "fastboot reboot" brings Android back.',
+    'loader': 'The phone is in HackiOS\'s resident loader: "fastboot reboot" brings Android back.',
     'many': 'More than one phone is plugged in: say which with -s SERIAL ("adb devices" and "fastboot devices" list '
             'them).',
 }

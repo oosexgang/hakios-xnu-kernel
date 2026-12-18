@@ -1,17 +1,17 @@
 # Differences
 
-What HakiOS OpenCore is beside OpenCore, how it boots, and what it does not do.
+What HackiOS OpenCore is beside OpenCore, how it boots, and what it does not do.
 
-## OpenCore and HakiOS OpenCore
+## OpenCore and HackiOS OpenCore
 
-| | OpenCore (a Mac) | HakiOS OpenCore (a phone) |
+| | OpenCore (a Mac) | HackiOS OpenCore (a phone) |
 | --- | --- | --- |
 | What starts it | the firmware, from the ESP | `fastboot boot`, from RAM: nothing is written to the phone |
-| First file | `EFI/BOOT/BOOTx64.efi` | `EFI/BOOT/BOOTAA64.EFI`, HakiOS's loader |
+| First file | `EFI/BOOT/BOOTx64.efi` | `EFI/BOOT/BOOTAA64.EFI`, HackiOS's loader |
 | Config | `EFI/OC/config.plist` | `EFI/OC/config.plist` |
 | Hardware description | `OC/ACPI/*.aml` | `OC/DeviceTree/` (board.dts, soc.dtsi) |
 | The firmware it runs under | the Mac's UEFI | `OC/UEFI/OpenDuet.bin`: OpenCore's own UEFI, started by the phone's ABL as Linux; nothing per phone |
-| Kernel | macOS's, from the disk | `OC/Kernel/kernel`, HakiOS's XNU |
+| Kernel | macOS's, from the disk | `OC/Kernel/kernel`, HackiOS's XNU |
 | Kexts | `OC/Kexts/` | built into the kernel; the phone's firmware in `OC/Firmware/` |
 | Tools | `OC/Tools/` | `OC/Tools/startup.sh`: commands run at every start |
 | boot-args | `NVRAM > Add > 7C436110-... > boot-args` | the same key; OpenDuet serves it as a UEFI variable, kept in RAM |
@@ -59,11 +59,11 @@ phone: ABL > OpenDuet > loader (its frame) > XNU (its log) > OpenCore's launchd:
 
 ```
 EFI/
-  BOOT/BOOTAA64.EFI          HakiOS's loader
+  BOOT/BOOTAA64.EFI          HackiOS's loader
   OC/
     config.plist             how the phone boots
     DeviceTree/              the phone's device package: board.dts, soc.dtsi, README.md
-    Kernel/kernel            the HakiOS kernel
+    Kernel/kernel            the HackiOS kernel
     RamDisk/                 root.img, the RAM disk with OpenCore's launchd; launchd itself
     Tools/startup.sh         commands run at every start
     Firmware/fw-*/           the phone's own firmware: GPU, Wi-Fi, audio, modem, camera, touch, ...
@@ -85,7 +85,7 @@ Laid out as OpenCorePkg is.
 | `Platform/OpenCore/` | the commands: `OpenCore.py` (the list, the guided run), `OpenCoreBuild.py`, `OpenCoreBoot.py`, `OpenCoreShell.py` |
 | `Platform/OpenDuet/` | OpenCore's own UEFI for Snapdragon phones: ABL starts it as Linux, it starts the loader |
 | `Platform/OpenLaunchd/` | the program the phone runs from the RAM disk: OpenCore's text boot menu, the `OC:` log, startup commands, shell |
-| `Library/` | one library per job: `OcAdbLib` (adb, fastboot), `OcDumpLib`, `OcProfileLib`, `OcSocLib` (chips), `OcDeviceTreeLib`, `OcDuetLib` (OpenDuet built and packed), `OcBoardLib` (the device package), `OcRamDiskLib`, `OcBootImageLib`, `OcConfigurationLib` (config.plist), `OcHakiosLib` (the HakiOS checkout) |
+| `Library/` | one library per job: `OcAdbLib` (adb, fastboot), `OcDumpLib`, `OcProfileLib`, `OcSocLib` (chips), `OcDeviceTreeLib`, `OcDuetLib` (OpenDuet built and packed), `OcBoardLib` (the device package), `OcRamDiskLib`, `OcBootImageLib`, `OcConfigurationLib` (config.plist), `OcHakiosLib` (the HackiOS checkout) |
 | `Include/Devices.json` | the phones with a known port |
 | `Utilities/ocvalidate/` | the validator, on its own |
 | `Docs/` | install guide, configuration reference, sample config |
@@ -106,7 +106,7 @@ partition and carries Android's kernel and ramdisk, while this one carries OpenD
 ## Safety
 
 - **Nothing is written to the phone.** Only reads: `getprop`, `cat`, `ls`, `tar`, `adb pull`. The boot is
-  `fastboot boot`, from RAM; a restart brings Android back. `ufs_write`, the one HakiOS argument that writes to
+  `fastboot boot`, from RAM; a restart brings Android back. `ufs_write`, the one HackiOS argument that writes to
   storage, fails validation, as does `Misc > Security > AllowFlashWrite`.
 - **Root is asked for, never assumed**, and only used to read.
 - **What identifies the phone is left out of the dump**: serial number, IMEI, MEID, radio addresses, the Wi-Fi,
@@ -115,12 +115,12 @@ partition and carries Android's kernel and ramdisk, while this one carries OpenD
 
 ## What it cannot do
 
-- Make parts work that HakiOS has no drivers for: the device package starts with none turned on.
+- Make parts work that HackiOS has no drivers for: the device package starts with none turned on.
 - Boot a MediaTek phone. It is dumped, its chip named, its package and EFI drafted, and validation says why it stops:
-  the HakiOS kernel has no MediaTek platform yet.
+  the HackiOS kernel has no MediaTek platform yet.
 - Anything for Exynos, Tensor or Unisoc: named and turned away. Samsung phones have no fastboot to boot from RAM.
-- Provide Darwin: it is made from your own IPSW, with HakiOS's tools.
+- Provide Darwin: it is made from your own IPSW, with HackiOS's tools.
 
 Tested on a POCO X5 Pro 5G (`redwood`) over USB: dumped (117 partitions, 1269 firmware files), its EFI built,
-validated and booted from RAM; its `soc.dtsi` has the same 43 values as HakiOS's own redwood package. The RAM disk and
+validated and booted from RAM; its `soc.dtsi` has the same 43 values as HackiOS's own redwood package. The RAM disk and
 its boot menu are checked in QEMU.

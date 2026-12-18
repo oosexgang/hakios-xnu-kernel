@@ -1,7 +1,7 @@
 """The boot logo: a picture the loader shows, centred on black, from the moment it starts the kernel until the window
 server's first frame, with the kernel's progress bar under it.
 
-It is a PNG of the builder's (HakiOS's own mark: Kernel > BootLogo), 8 bits a channel, RGB or RGBA, not interlaced,
+It is a PNG of the builder's (HackiOS's own mark: Kernel > BootLogo), 8 bits a channel, RGB or RGBA, not interlaced,
 made SIZE pixels wide here (by averaging: it only ever gets smaller) and put over black.
 
 What goes into the payload (the entry "bootlogo"): "HKLOGO2\\0", u32 width, u32 height, then 4 bytes a pixel in the

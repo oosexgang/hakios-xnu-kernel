@@ -35,7 +35,7 @@ SoC 文件或模块本身来区分（[chipsets.zh.md](chipsets.zh.md)）。其�
 
 | 片段 | 用途 |
 | --- | --- |
-| `hakios` | 所有驱动：内核一直以来的构建方式，也是默认值（`build.config.arm64` 中的 `KCONFIG_FRAGMENTS`）。 |
+| `darwin` | 所有驱动：内核一直以来的构建方式，也是默认值（`build.config.arm64` 中的 `KCONFIG_FRAGMENTS`）。 |
 | `phone` | 手机的所有驱动，不含模拟器的。 |
 | `qemu` | 只有模拟器的驱动：用于 `tools/qemu-kernel.sh` 的内核。 |
 | `bringup` | 只有所有 Snapdragon 通用的驱动：用于本树还没有运行过的芯片或手机的第一个内核（[porting.zh.md](porting.zh.md)）。 |

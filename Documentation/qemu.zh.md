@@ -14,7 +14,7 @@ sudo apt-get install qemu-system-arm qemu-efi-aarch64 clang-20 lld-20 llvm-20
 make kernel-check                                   # the kernel, linked by LLVM's tools
 tools/qemu-root.sh root.img                         # a root: /sbin/launchd and /dev, nothing of Apple's
 tools/qemu-kernel.sh --ramdisk root.img --boot-args rd=md0 --until 'a shell on the console' \
-    --type 'help\nps\n' --screen screen.png ../xnu-12377-hakios/BUILD/obj/mach.development.bcm2837
+    --type 'help\nps\n' --screen screen.png ../xnu-12377-darwin/BUILD/obj/mach.development.bcm2837
 make qemu                                           # all of that, checked (workbench/qemu_boot_test.sh)
 tools/qemu-kernel.sh --interactive --cpus 2 --ramdisk root.img --boot-args rd=md0 KERNEL   # its shell, by hand
 ```
@@ -38,7 +38,7 @@ Darwin 应当认为自己是哪一款 iPhone，与 `./bench` 在手机上的做�
 | 控制台 | PL011 串口；需要画面时还有屏幕（ramfb，`console_screen=1`）。 |
 | 网络 | 一块 virtio 网卡（`en0`），接在 QEMU 自己的网络后面：10.0.2.15，网关 10.0.2.2。 |
 | 键盘、触控板 | virtio 输入设备，由内核的输入路径接收。 |
-| 声音 | 一个 virtio 声音设备（`--audio`）：`/dev/hakios-audio`，48 kHz，两个 16 位声道。 |
+| 声音 | 一个 virtio 声音设备（`--audio`）：`/dev/darwin-audio`，48 kHz，两个 16 位声道。 |
 | 磁盘 | 根文件系统来自 payload 的内存盘（`/dev/md0`）；virtio 块设备上的第二个镜像（`/dev/rvblk0`）。 |
 
 ## 根文件系统和它的 shell
@@ -130,7 +130,7 @@ Darwin 应当认为自己是哪一款 iPhone，与 `./bench` 在手机上的做�
 | `ioprop PATH KEY` | 注册表某个条目的属性（io_registry_entry_from_path、get_property_bytes）：`ioprop IOService:/ IOPlatformSerialNumber` 是加载器生成的序列号。 |
 | `draw` | 像窗口服务器那样在屏幕上画一幅图：打开 IOCoreSurfaceRoot 和帧缓冲的 user client（io_service_open_extended），创建一个 surface 并映射它的内存（io_connect_method），在上面绘制，然后交换到屏幕上（SwapBegin、SwapEnd）。 |
 | **设备**（`devices.c`） | |
-| `input [COUNT]` | 触摸屏和按键报告的内容（`/dev/hakios-touch`），即内核的输入路径传出的内容。 |
+| `input [COUNT]` | 触摸屏和按键报告的内容（`/dev/darwin-touch`），即内核的输入路径传出的内容。 |
 | `tone HZ [SECONDS]` | 向声音设备写入一个正弦波，经由 virtio 声音驱动。 |
 
 ## 测量内核

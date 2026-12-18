@@ -23,7 +23,7 @@ stock fastboot ──"fastboot boot"──► UEFI
                                       │
                                       ▼
                          kernel (kernel/: Apple's XNU + overlay + patches)
-                           - looks its board up in the generated table (hakios_board())
+                           - looks its board up in the generated table (darwin_board())
                            - starts only the drivers the board lists and the boot-args ask for
                            - the root file system and /var live in RAM
                                       │
@@ -69,7 +69,7 @@ device packages                     tools/boards.py gen        build/boards/boar
   lists what the branch has, `list` what is here, `remove` takes one out, and `--from SOURCE` takes
   packages from a directory or another branch or commit.
 - `tools/boards.py` looks for packages in `arch/arm64/boot/dts/`, in `--devices DIR` and in the directories of the
-  environment variable `HAKIOS_DEVICES` (written like `PATH`).
+  environment variable `DARWIN_DEVICES` (written like `PATH`).
 - A **board file** says what the device has: its SoC, the drivers it may start (`features`), how its
   panel's brightness is set, thermal floors, how the loader recognises it, its default boot arguments.
 - A **SoC file** says where the blocks of the chip are: interrupt controller, cores, clock
@@ -95,7 +95,7 @@ device packages                     tools/boards.py gen        build/boards/boar
   (a made-up chip whose PMIC arbiter is of version 7, the phone's PMICs on its second bus) and `phone-i2c`
   (a made-up chip with pins and RPMh only, the phone's touch controller on I2C).
 - At boot the kernel finds its row by `/chosen/darwin-board`. A driver asks
-  `hakios_board_has(HAKIOS_HAS_…)` before it starts and reads addresses from `hakios_board()`.
+  `darwin_board_has(DARWIN_HAS_…)` before it starts and reads addresses from `darwin_board()`.
   A board that is not in the table has no feature: nothing of a phone is touched on a machine nobody
   described.
 
@@ -107,10 +107,10 @@ Details and every key: [arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/RE
 | Path | Contents |
 | --- | --- |
 | `kernel/UPSTREAM` | The Apple release, pinned by commit. |
-| `kernel/overlay/` | The files HakiOS adds, as ordinary sources at their place in the XNU tree. |
+| `kernel/overlay/` | The files HackiOS adds, as ordinary sources at their place in the XNU tree. |
 | `kernel/patches/` | The changes to Apple's own files, as 7 patches by topic (`kernel/verify.sh` prints how many files each side has). |
 | `kernel/assemble.sh`, `export.sh`, `verify.sh` | Make the tree that is compiled; take work back; check the round trip. |
-| `kernel/syntax-check.sh` | Compile what HakiOS adds for syntax, types and the formats of what it prints, with any clang. |
+| `kernel/syntax-check.sh` | Compile what HackiOS adds for syntax, types and the formats of what it prints, with any clang. |
 | `kernel/build.sh`, `deps/`, `host/`, `iig-impl/` | The build on Linux. |
 
 What the overlay provides, in the order a boot meets it:
@@ -136,7 +136,7 @@ What the overlay provides, in the order a boot meets it:
 
 Naming: what the port adds to the kernel lives in `board/` directories (`bsd/dev/board/`,
 `bsd/sys/board/`) or beside Apple's files under its own name (`iokit/Kernel/BoardGPU.cpp`,
-`osfmk/arm64/psci_smp.c`); the symbols are `hakios_*` (`/dev/hakios-touch`, the `HakiosGPU` service).
+`osfmk/arm64/psci_smp.c`); the symbols are `darwin_*` (`/dev/darwin-touch`, the `DarwinGPU` service).
 Files are named for what they do; a driver of one part is named after the part. No name in the code
 says which phone it is for: that is the board's to say.
 

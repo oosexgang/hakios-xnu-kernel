@@ -50,7 +50,7 @@ arch/arm64/boot/build.sh             # arch/arm64/boot/loader.efi
 | `build.config.loader` | `arch/arm64/boot/build.sh`（`make loader`） | `LOADER_CC=clang`、`LOADER_TARGET`、`LOADER_LINK=lld-link`、`LOADER_BASE=0xA1000000`、`LOADER_CFLAGS`（payload 保留在别处时：`-DPAYLOAD_BASE=`、`-DPAYLOAD_MAX_SIZE=`） |
 | `build.config.qemu` | `tools/qemu-kernel.sh`、`workbench/loader_boot_test.sh` | `QEMU`、`QEMU_CPU=cortex-a76`、`QEMU_MEMORY=6G`、`QEMU_ACCEL`、`QEMU_GIC=3`、`QEMU_FIRMWARE`（否则取 `QEMU_FIRMWARE_PLACES` 中的第一个） |
 | `build.config.bench` | `./bench` | `BENCH_BOARD`、`BENCH_SECS=180`、`BENCH_FOLLOW=10` |
-| `build.config.release` | `scripts/release.sh` | `RELEASE_NAME=hakios-kernel`、`RELEASE_DIR=build/release`、`RELEASE_GZIP_LEVEL=9` |
+| `build.config.release` | `scripts/release.sh` | `RELEASE_NAME=darwin-kernel`、`RELEASE_DIR=build/release`、`RELEASE_GZIP_LEVEL=9` |
 
 环境变量中给出的值会被保留（`KERNEL_CONFIG=RELEASE kernel/build.sh`、`WALLPAPER=blue
 darwin/userland/root26-darwin.sh`、`QEMU_MEMORY=8G tools/qemu-kernel.sh ...`）；`BUILD_CONFIG=FILE`、
@@ -130,7 +130,7 @@ tools/device.py add renoir  # 复制到 arch/arm64/boot/dts/renoir/；或者：m
 tools/device.py add --from https://git.example/you/my-phone.git   # 放在自己仓库里的手机
 ```
 
-其他位置的设备包通过环境变量 `HAKIOS_DEVICES` 找到（若干目录，写法与 `PATH` 相同）。没有任何设备包时构建出的
+其他位置的设备包通过环境变量 `DARWIN_DEVICES` 找到（若干目录，写法与 `PATH` 相同）。没有任何设备包时构建出的
 内核只认识模拟器的板子（`qemu-virt`）：在手机上它找不到自己的那一行，也不会启动任何手机驱动。
 
 ```sh
@@ -140,12 +140,12 @@ kernel/build.sh             # 或：kernel/build.sh -j12
 第一次运行会完成所有步骤，某一步的结果已经存在时就跳过：
 
 1. **目录树。** `kernel/assemble.sh` 获取 Apple 固定版本的发布，并据此以及 `kernel/overlay/` 和
-   `kernel/patches/` 生成 `../xnu-12377-hakios`（在仓库旁边）。
-2. **依赖**，在 `../xnu-12377-hakios-deps` 中：固定提交的 Apple 开源代码，以及三个主机工具（`mig`、`tcsh`、
+   `kernel/patches/` 生成 `../xnu-12377-darwin`（在仓库旁边）。
+2. **依赖**，在 `../xnu-12377-darwin-deps` 中：固定提交的 Apple 开源代码，以及三个主机工具（`mig`、`tcsh`、
    `unifdef`），由 `kernel/deps/stage1.sh` 获取并构建；与该发布版本相匹配的 macOS SDK 中的 DriverKit 头文件；
    一个由指向 theos 中文件的链接组成的 SDK。
 3. 内核的**两个静态库**（firehose、pthread），根据目录树导出的头文件构建。
-4. **内核**：`../xnu-12377-hakios/BUILD/obj/mach.development.bcm2837`。
+4. **内核**：`../xnu-12377-darwin/BUILD/obj/mach.development.bcm2837`。
 
 每次运行都会重新生成板子的表（`tools/boards.py gen`），并且只在内容不同时，才把它作为
 `bsd/dev/board/board_table.h` 放进目录树，所以板子不变的构建不会因此重新编译任何东西。
@@ -155,12 +155,12 @@ kernel/build.sh             # 或：kernel/build.sh -j12
 
 | 变量 | 默认值 | |
 | --- | --- | --- |
-| `XNU_SRC` | `../xnu-12377-hakios` | 组装好的目录树。 |
+| `XNU_SRC` | `../xnu-12377-darwin` | 组装好的目录树。 |
 | `XNUDEPS` | `$XNU_SRC-deps` | 获取的源码、主机工具、SDK 副本。 |
 | `THEOS` | `~/theos` | theos。 |
 | `TOOLCHAIN` | 有 theos 时用它的，否则用 LLVM 的 | `cctools`（theos）或 `llvm`（`XNU_CLANG_DIR` 中 clang 旁边的 `ld64.lld` 等）。 |
 | `DARWIN_SDK` | `$THEOS/sdks/iPhoneOS16.5.sdk` | 构建所用头文件的 SDK。 |
-| `XNU_WARNINGS` | `0` | `1`：显示编译器的警告，并在最后列出 HakiOS 自己文件中的警告（`$XNUDEPS/warnings-ours.txt`），仅限这次构建编译过的文件。 |
+| `XNU_WARNINGS` | `0` | `1`：显示编译器的警告，并在最后列出 HackiOS 自己文件中的警告（`$XNUDEPS/warnings-ours.txt`），仅限这次构建编译过的文件。 |
 | `XNU_CLANG_DIR` | `/usr/bin` | 编译内核所用 clang 的目录（`kernel/host/xnu-clang`）：19 或更新。 |
 | `DARWIN_RENOIR` | `../darwin-renoir` | 可选。如果这个检出存在并且已经构建了其中的 `xnu-deps`，就使用它的主机工具，第 2 步需要获取的内容会少一些。 |
 
@@ -218,7 +218,7 @@ kernel/build.sh             # 这次带上 Wi-Fi 驱动："... bytes), with the 
 | 加载器的构建 | 每次 push 时，用仓库中的板子以及测试的替身手机编译，没有警告；其中纯 C 的部分（payload、设备树、NVRAM、内存窗口、下载的边界、系统镜像的位置、允许写入的分区）也在主机上运行。它最后一次在手机上运行，是在它的板子表改为生成之前，以及 `uefi-charger` 取代代码中板子名称之前。 |
 | 移植流程 | 它的工具和数据步骤每次 push 时在 `workbench/porting_test.sh` 中对一部虚构的手机运行。没有在第三部真实手机上运行过。 |
 | 常量改为板级数据的驱动 | GPU 的配置和模块、音频 DSP 的固件和内存、按键、PMIC 仲裁器、RPMh 以及 Wi-Fi 射频，现在都来自设备包和 `soc/`。这些值就是代码原来的值，驱动能够编译。按键驱动和闪光灯驱动还在主机上以及 `qemu-aarch64` 下针对仲裁器的模型在两颗芯片上运行（`workbench/buttons_driver_test.c`、`workbench/torch_driver_test.c`），CPU 调频驱动针对 EPSS 模块的模型运行（`workbench/cpufreq_driver_test.c`），内存投票针对 RPMh sequencer 的模型运行（`workbench/ddr_driver_test.c`）。修改之后，它们都没有在手机上运行过。 |
-| 完整的内核构建 | 在 Ubuntu 24.04 上完整运行过（2026-11-12，以及 2026-11-16 根据 `arch/`、`fs/` 和 `components/` 的新布局再次运行），使用 LLVM 20 的工具、不用 theos，目录树由 `kernel/assemble.sh` 生成：每个文件都编译了，包括 `syntax-check.sh` 无法检查的那十个，内核链接后没有未定义的符号（18 MB，其中有 HakiOS 驱动的 212 个函数），带两个设备包。设置 `XNU_WARNINGS=1` 时，HakiOS 的文件没有警告。LLVM 的链接器安排内核布局的方式与 cctools 不同，所以这只是检查，不是用于手机的内核：用 theos 的 cctools（团队的构建方式）进行的构建，最后一次是在这次重组之前。 |
+| 完整的内核构建 | 在 Ubuntu 24.04 上完整运行过（2026-11-12，以及 2026-11-16 根据 `arch/`、`fs/` 和 `components/` 的新布局再次运行），使用 LLVM 20 的工具、不用 theos，目录树由 `kernel/assemble.sh` 生成：每个文件都编译了，包括 `syntax-check.sh` 无法检查的那十个，内核链接后没有未定义的符号（18 MB，其中有 HackiOS 驱动的 212 个函数），带两个设备包。设置 `XNU_WARNINGS=1` 时，HackiOS 的文件没有警告。LLVM 的链接器安排内核布局的方式与 cctools 不同，所以这只是检查，不是用于手机的内核：用 theos 的 cctools（团队的构建方式）进行的构建，最后一次是在这次重组之前。 |
 | 启动 | 在 QEMU 中，由 LLVM 链接器根据新布局链接的内核：`make qemu`（2026-11-16）把它启动到第一个进程，34 项测试通过（1477 项检查），单处理器和多处理器均可。在手机上：重组之后还没有。 |
 | Darwin 的库和小镜像 | 2026-11-16，`darwin/userland/inj26.sh`（全部 19 个，针对 24B119）分别用 cctools 的 ld64 和只用 LLVM 构建，以及基于 27.2 的根文件系统和 cryptex 的 `root26-darwin.sh`：arm64e，没有剩下需要 `pacstrip` 改写的内容。此后没有在手机上加载过。 |
 | `kernel/deps/stage1.sh` | 在 Ubuntu 24.04 上端到端运行过（2026-11-12）：每个固定的源码都按其提交获取，macOS 13.3 SDK 的校验和一致，`mig`、`migcom`、`tcsh`、`unifdef` 和 `unzbm` 构建并运行。不在 CI 中：它要获取几百兆字节的数据。 |

@@ -13,11 +13,11 @@ Each is one place in the example, but the one about waiting.
 | A driver | Why | In the example |
 | --- | --- | --- |
 | starts only with its boot argument | A driver nobody asked for must not touch hardware. `led=0` and no argument are the same: nothing read, nothing said. | `example_led_init()`, 1 |
-| starts only on a board that has the part | The kernel is one for every board. A part's driver asks `hakios_board_has(HAKIOS_HAS_…)`, and says which line of `board.dts` is missing when it is refused. | `example_led_init()`, 2 |
-| takes addresses from the board | Where a block of the chip is comes from `hakios_board()`, never from a constant. A machine nobody described has no board (`hakios_board()` is NULL). | `ml_io_map(hakios_board()->pins.tlmm, …)` |
+| starts only on a board that has the part | The kernel is one for every board. A part's driver asks `darwin_board_has(DARWIN_HAS_…)`, and says which line of `board.dts` is missing when it is refused. | `example_led_init()`, 2 |
+| takes addresses from the board | Where a block of the chip is comes from `darwin_board()`, never from a constant. A machine nobody described has no board (`darwin_board()` is NULL). | `ml_io_map(darwin_board()->pins.tlmm, …)` |
 | has a level that only reads | The first run on a new phone should not write. Level 1 reads and logs; what it logs tells whether level 2 is safe. | `look()` |
 | checks before it writes | What is there may not be what the driver expects: another part, a pin in use. Say so and leave it alone. | "is in use as function" |
-| says what it does | `hakios_say()` puts a line in the loader's log at once, where it can be read while the phone runs, and in the kernel's. The lines are also what the test checks. | every `hakios_say()` |
+| says what it does | `darwin_say()` puts a line in the loader's log at once, where it can be read while the phone runs, and in the kernel's. The lines are also what the test checks. | every `darwin_say()` |
 | does not hold up the boot | Work that waits goes into a thread of the driver's own. | `kernel_thread_start()` |
 | declares its wait, then looks again | A thread that sleeps until it is poked reads its state, then sleeps. A poke between the two wakes nobody. So: `assert_wait()`, look once more at what the poke would have changed, `clear_wait()` and go round if it did, and only then `thread_block()`. A wait with a time (`assert_wait_timeout()`) is late at worst; one without sleeps on. | not in the example; `board/backlight.c` (`pokes`), `board/lx.c` |
 | leaves the hardware as it found it | On the way back to the loader each driver undoes what it did. Nothing there sleeps or takes a lock. | `example_led_quiesce()` |
@@ -29,22 +29,22 @@ hardware has a test of its own in `workbench/`.
 
 | Header | What it gives | Where the data is |
 | --- | --- | --- |
-| `board/board.h` | `hakios_board()`: the board's row, with every address. `hakios_board_has()`: whether the board lists a feature. | The device package and the SoC file |
-| `board/log.h` | `hakios_say()`: a line to both logs; to the loader's only where the kernel's may not be written. | — |
-| `board/mmio.h` | `rd()`, `wr()`: 32-bit registers. `HAKIOS_MMIO_SYNC` when a write must have arrived before the next line, `HAKIOS_MMIO_EXACT` for what the hypervisor imitates. With `HAKIOS_MMIO_TEST` they are the test's. | — |
+| `board/board.h` | `darwin_board()`: the board's row, with every address. `darwin_board_has()`: whether the board lists a feature. | The device package and the SoC file |
+| `board/log.h` | `darwin_say()`: a line to both logs; to the loader's only where the kernel's may not be written. | — |
+| `board/mmio.h` | `rd()`, `wr()`: 32-bit registers. `DARWIN_MMIO_SYNC` when a write must have arrived before the next line, `DARWIN_MMIO_EXACT` for what the hypervisor imitates. With `DARWIN_MMIO_TEST` they are the test's. | — |
 | `board/time.h` | `sleep_ms()`, `sleep_us()`, `spin_us()` (where nothing may sleep), `now_us()`. | — |
 | `board/kernel.h` | What of the kernel its headers do not offer to `bsd/dev`: `ml_io_map()`, `kvtophys()`, `thread_terminate()`, the loader's log, the RAM disk. | — |
-| `board/cache.h` | Memory another master reads or writes past the caches: `hakios_cache_clean()`, `hakios_cache_flush()`, `hakios_cache_invalidate()`; `hakios_barrier()`. On a host, only the compiler is held. | — |
+| `board/cache.h` | Memory another master reads or writes past the caches: `darwin_cache_clean()`, `darwin_cache_flush()`, `darwin_cache_invalidate()`; `darwin_barrier()`. On a host, only the compiler is held. | — |
 | `board/tlmm.h` | The SoC's pins: `gpio_configure()`, `gpio_output()`, `gpio_set()`, `gpio_get()`. | `pins { }` of the SoC file |
-| `board/qcom_cc.h` | A clock controller's branches, votes, RCGs, power domains and resets, switched as Linux's clock drivers for Qualcomm do (drivers/clk/qcom), each change journaled: `hakios_cc_undo()` puts back what was there. | The SoC file (where the controller is); the driver (which register is which clock) |
+| `board/qcom_cc.h` | A clock controller's branches, votes, RCGs, power domains and resets, switched as Linux's clock drivers for Qualcomm do (drivers/clk/qcom), each change journaled: `darwin_cc_undo()` puts back what was there. | The SoC file (where the controller is); the driver (which register is which clock) |
 | `board/qcom_pll.h` | A clock controller's alpha PLLs of every kind (default, Fabia, Trion, Lucid, Lucid EVO and OLE, Zonda): configured, started and waited for until locked, stopped, their rate read back, as Linux's `clk-alpha-pll.c` does; journaled with `qcom_cc.h`. | The SoC file or the driver (where each PLL is, its kind and configuration) |
 | `board/geni_se.h` | What every serial engine of the QUP has, whatever its protocol, as Linux's `qcom-geni-se.c`: its firmware's protocol and FIFOs checked, FIFO mode set up, the packing of words, the clock's preset rate and divider for a rate, a command cancelled or aborted; what it wrote put back. | The board (where the engine is, its clock's rates) |
 | `board/geni_i2c.h` | I2C through a serial engine whose firmware speaks it, polled, as Linux's `i2c-qcom-geni.c` drives it: the bus at 100 kHz, 400 kHz or 1 MHz, messages written and read with the bus held between them, a register written or read; no device, a NACK of data, an error of the bus or a bus held each said apart; what it wrote put back on release. | The board (the engine, its clock's rate and preset) |
 | `board/geni_uart.h` | A UART through a serial engine whose firmware speaks it, polled, as Linux's `qcom_geni_serial.c` sets it up: 8N1 with or without CTS/RFR, a read always running, bytes sent and read, the read started over; what it wrote put back on release. | The board (the engine, its clock's preset and the divider for the baud rate) |
 | `board/i2c_gpio.h` | I2C by hand on two of those pins, for a part on a bus nobody here drives: the bus taken and given back, a start, a byte out, a byte in; registers read or written from one on in one call. | — |
-| `board/spmi.h` | The PMICs, through the arbiter: a channel's lookup, one read, one write, what a status means. Under `hakios_spmi_lock()`. | `spmi { }` |
+| `board/spmi.h` | The PMICs, through the arbiter: a channel's lookup, one read, one write, what a status means. Under `darwin_spmi_lock()`. | `spmi { }` |
 | `board/cmd_db.h` | RPMh's resources by name: a supply rail and its levels, a regulator, a bus clock manager. | `rpmh { }` |
-| `board/rpmh.h` | `hakios_rpmh_send()`: a request to RPMh and the wait for it. Under `hakios_rpmh_lock()`; `hakios_rpmh_send_shared()` takes it, except on the way out. | `rpmh { }` |
+| `board/rpmh.h` | `darwin_rpmh_send()`: a request to RPMh and the wait for it. Under `darwin_rpmh_lock()`; `darwin_rpmh_send_shared()` takes it, except on the way out. | `rpmh { }` |
 | `board/qcom_icc.h` | A bandwidth vote on the buses' clock managers (BCMs) through RPMh: a manager's unit and width from the command database, what a part needs in kB/s counted into its units as Linux's interconnect drivers count it, the commands of one request with each domain's commit, given back. | `rpmh { }`; the driver (which manager, how much) |
 | `board/qcom_vreg.h` | A supply through RPMh: a PMIC's regulator on at a voltage in a mode, a rail (CX, MX) at a level, given back; a value the regulator cannot have refused before anything is sent; whether a vote of ours is still in force. A PMIC's regulator over SPMI: read, set, on and ready, put back as found. | `rpmh { }`, `spmi { }`; the board (which supply, how many mV) |
 | `board/smem.h` | The memory the SoC's processors share: the partition of two processors, and its items by number. | `ipc { }` |
@@ -53,7 +53,7 @@ hardware has a test of its own in `workbench/`.
 | `board/glink_queue.h` | The two queues GLINK runs over in that memory: the arithmetic of their marks, the messages' commands and how long each message is. | — |
 | `board/mdt.h` | A processor's firmware image as Qualcomm splits it: the header file checked, its segments, which are loaded and whether each lies in the processor's memory. | The board's `adsp { }`, `wifi { }` (the memory) |
 | `board/smmu.h` | The SMMU's registers (an MMU-500): stream matching, context banks, the translation settings. | `smmu { }` (where it is, and the parts' streams) |
-| `board/scm.h` | `hakios_scm_call()`: a call to TrustZone, made again while it is preempted; the peripheral authentication service's calls. | — |
+| `board/scm.h` | `darwin_scm_call()`: a call to TrustZone, made again while it is preempted; the peripheral authentication service's calls. | — |
 | `board/qrtr_frame.h` | QRTR's datagrams as they arrive over GLINK: the header in either version, and where the datagram's bytes are. | — |
 
 What is not there yet is written in the driver first, and moves to a header when a second driver
@@ -66,7 +66,7 @@ needs it. What each header takes for granted of a chip, for a chip nobody has ru
    data; one of a single part is named after the part. `scripts/new-driver.py NAME` does this step and the
    mechanical half of step 4 -- the test copied, in `workbench/run.sh`'s list, the part in `MAINTAINERS` -- and
    prints the rest.
-2. **Data.** A part gets a feature: a `HAKIOS_HAS_…` bit in `board/board.h`; in `tools/boards.py` the boot argument
+2. **Data.** A part gets a feature: a `DARWIN_HAS_…` bit in `board/board.h`; in `tools/boards.py` the boot argument
    that starts it (`FEATURE_BOOTARGS`), the sections it needs (`FEATURE_NEEDS`, `FEATURE_NEEDS_OF_BOARD`) and, for
    one part's driver, its prefix in `PART_DRIVERS`; its name in the list of features at the top of
    `arch/arm64/boot/dts/_template/board.dts` and its row in [drivers.md](drivers.md); then
@@ -76,7 +76,7 @@ needs it. What each header takes for granted of a chip, for a chip nobody has ru
 3. **Compile it** against an assembled tree, in a second, without the kernel toolchain:
 
    ```sh
-   kernel/syntax-check.sh --tree ../xnu-12377-hakios bsd/dev/NAME.c
+   kernel/syntax-check.sh --tree ../xnu-12377-darwin bsd/dev/NAME.c
    ```
 
 4. **Test it on the host.** Copy the example's test to `workbench/NAME_driver_test.c` and add its name to
@@ -97,8 +97,8 @@ needs it. What each header takes for granted of a chip, for a chip nobody has ru
    to do). Then `kernel/export.sh` ([kernel/README.md](../kernel/README.md)). That it compiles and
    links in the whole kernel is a build away, on any Linux machine, without theos: with LLVM's tools
    ([building.md](building.md)) a build from scratch takes minutes, and `XNU_WARNINGS=1` shows what the
-   compiler says of the file (HakiOS' own files give no warning; keep it so). `make analyze-kernel`
-   runs clang's static analyzer over them and lists what it finds in HakiOS' lines: a value used
+   compiler says of the file (HackiOS' own files give no warning; keep it so). `make analyze-kernel`
+   runs clang's static analyzer over them and lists what it finds in HackiOS' lines: a value used
    before it is set, a pointer that may be null, a division that may be by zero. It does not know
    that `uiomove()` fills what it is given, and says so of every read; the rest is worth a look.
 6. **Document it**: a comment in the file that names each boot argument as `name=…` (`make docs` puts

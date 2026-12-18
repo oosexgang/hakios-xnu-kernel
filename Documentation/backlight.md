@@ -2,7 +2,7 @@
 
 The panel's brightness and automatic brightness, for any device. Kernel: `drivers/board/backlight.c`
 (`bsd/dev/board/backlight.c`, the arithmetic in `bsd/dev/board/backlight_core.h`). Darwin side:
-`components/brightness/inject_brightness.c` (`libhakios-brightness.dylib`).
+`components/brightness/inject_brightness.c` (`libdarwin-brightness.dylib`).
 
 ## How it fits together
 
@@ -10,18 +10,18 @@ The panel's brightness and automatic brightness, for any device. Kernel: `driver
 Control Center / Settings slider ──┐  BrightnessSystemClient -setProperty:forKey:
 Auto-Brightness switch ────────────┤  ("DisplayBrightness", "DisplayBrightnessAuto")
                                    ▼
-        libhakios-brightness.dylib (SpringBoard, Preferences, backboardd)
+        libdarwin-brightness.dylib (SpringBoard, Preferences, backboardd)
                                    │  sysctl hw.backlight.level / hw.backlight.auto
                                    ▼
-        kernel: hakios_backlight ── thread "backlight", 20 steps a second while it moves
+        kernel: darwin_backlight ── thread "backlight", 20 steps a second while it moves
               │          ▲
-              │          └── light readings: hw.backlight.lux (virtual) or hakios_als_report() (a sensor driver)
+              │          └── light readings: hw.backlight.lux (virtual) or darwin_als_report() (a sensor driver)
               ▼
      backend dcs:  MIPI DCS 0x51 through the Qualcomm DSI controller's command FIFO
      backend soft: the display driver darkens each pixel on its way to the panel (QEMU, unknown panels)
 ```
 
-The display mode follows Darwin too. `libhakios-backlight.dylib` already completes SpringBoard's display-mode
+The display mode follows Darwin too. `libdarwin-backlight.dylib` already completes SpringBoard's display-mode
 transitions; it now also looks up Darwin's own name for each mode, using the function behind the watchdog's
 "ActiveOn":
 - a mode with "Off" in its name makes the panel dark once the ramp is over;
@@ -70,13 +70,13 @@ of a stop) are ignored. The light brightens within about a second and darkens wi
 moves the slider while brightness is automatic, the curve keeps that offset, as on an iPhone. Turning automatic
 brightness off resets it.
 
-Light readings: until a sensor driver reports through `hakios_als_report(millilux, "name")`, the light comes from
+Light readings: until a sensor driver reports through `darwin_als_report(millilux, "name")`, the light comes from
 `hw.backlight.lux` (default 300 lux). On the phones so far the ambient light sensor sits behind the sensor DSP
 (SSC, QMI), so it needs a QMI sensor client. That driver feeds this path when it lands, and nothing else changes.
 
 ## Device data
 
-The driver has no table of its own. It reads the board's row (`hakios_board()`), which comes from
+The driver has no table of its own. It reads the board's row (`darwin_board()`), which comes from
 `backlight { }` in the board file of the phone's device package (`arch/arm64/boot/dts/NAME/board.dts` once
 `tools/device.py add NAME` has brought it in) and `clocks { }` and `display { }` in the SoC's file:
 

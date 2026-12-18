@@ -1,5 +1,5 @@
 """What a dump says about the phone, as one profile: who it is, its chip, its memory and screen, how it boots, and
-what a HakiOS EFI for it still lacks. Every value says where it came from."""
+what a HackiOS EFI for it still lacks. Every value says where it came from."""
 from __future__ import annotations
 
 import json
@@ -230,7 +230,7 @@ def profile(dump: Path) -> dict:
     firmware = dump / 'firmware'
     p['files']['firmware'] = sum(1 for f in firmware.rglob('*') if f.is_file()) if firmware.is_dir() else 0
     p['files']['stock_dtb'] = (dump / 'dtb/stock.dtb').is_file()
-    # where HakiOS's loader looks for its payload: free RAM on the phone? (the tree's reserved regions)
+    # where HackiOS's loader looks for its payload: free RAM on the phone? (the tree's reserved regions)
     p['payload_free'] = None
     if root:
         rsv = reserved(root, regs)
@@ -246,10 +246,10 @@ def checklist(p: dict, efi: Path | None = None) -> list[tuple[str, str, str]]:
     def add(ok, what, how, hard=True):
         rows.append(('ok' if ok else 'MISSING' if hard else 'NOTE', what, '' if ok else how))
     vendor = p.get('vendor')
-    add(vendor in socs.SUPPORTED, f'a chip HakiOS boots ({vendor or "unknown"})',
-        'HakiOS\'s kernel has no MediaTek platform yet: its loader, drivers and boot path are Qualcomm\'s. This dump, the '
+    add(vendor in socs.SUPPORTED, f'a chip HackiOS boots ({vendor or "unknown"})',
+        'HackiOS\'s kernel has no MediaTek platform yet: its loader, drivers and boot path are Qualcomm\'s. This dump, the '
         'board draft and the firmware are the start of one' if vendor == socs.MEDIATEK else
-        'HakiOS boots Qualcomm Snapdragon phones; MediaTek is dumped and drafted, other chips are not')
+        'HackiOS boots Qualcomm Snapdragon phones; MediaTek is dumped and drafted, other chips are not')
     add(bool(p['soc']), f'the chip is known ({p["soc"] or "?"})', p['soc_from'])
     if p['maker'].lower() == 'samsung':
         add(False, 'fastboot boot', 'Samsung\'s bootloader has no fastboot (Download mode, Odin): a boot image there is '
@@ -269,11 +269,11 @@ def checklist(p: dict, efi: Path | None = None) -> list[tuple[str, str, str]]:
         add(bool(p['boot'].get('avb')), 'the stock boot image\'s AVB footer (a Pixel\'s bootloader reads the OS '
             'version from it)', 'dump with root, or copy the stock boot.img to DUMP/boot/boot.img', hard=False)
     add(p.get('payload_free') is not False, 'free RAM at 0xF0000000 for the payload (where the loader looks)',
-        'the phone reserves it: HakiOS\'s loader must be built with another PAYLOAD_BASE')
+        'the phone reserves it: HackiOS\'s loader must be built with another PAYLOAD_BASE')
     add(p['files']['firmware'] > 0, 'the phone\'s firmware (GPU, Wi-Fi, sound)', 'the dump has none', hard=False)
     if efi is not None:
-        for path, what, how in (('BOOT/BOOTAA64.EFI', 'the loader', 'HakiOS: arch/arm64/boot/build.sh, or --loader FILE'),
-                                ('OC/Kernel/kernel', 'the kernel', 'HakiOS: kernel/build.sh, or --kernel FILE'),
+        for path, what, how in (('BOOT/BOOTAA64.EFI', 'the loader', 'HackiOS: arch/arm64/boot/build.sh, or --loader FILE'),
+                                ('OC/Kernel/kernel', 'the kernel', 'HackiOS: kernel/build.sh, or --kernel FILE'),
                                 ('OC/UEFI/OpenDuet.bin', 'OpenDuet, the UEFI OpenCore boots it with',
                                  'opencore build makes it: brew install llvm lld / sudo apt install clang lld llvm'),
                                 ('OC/UEFI/device-tree.dtb', 'the device tree for the boot image', 'opencore build writes it')):

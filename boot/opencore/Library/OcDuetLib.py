@@ -1,7 +1,7 @@
 """OpenDuet: OpenCore's own UEFI for Snapdragon phones (Platform/OpenDuet), built and packed.
 
 ABL boots it as it boots Linux; it reads the phone's memory from the device tree ABL gives every kernel, builds the
-little UEFI HakiOS's loader needs and starts the loader. Nothing in it is per phone: what is (the screen, where the
+little UEFI HackiOS's loader needs and starts the loader. Nothing in it is per phone: what is (the screen, where the
 loader looks for its payload) is written into the image's config block at 0x40 when it is packed.
 
   build(out)                       the image, from source, with LLVM's clang, ld.lld and llvm-objcopy
@@ -23,7 +23,7 @@ from .OcHakiosLib import first
 SOURCE = Path(__file__).resolve().parents[1] / 'Platform/OpenDuet'
 CONFIG_AT = 0x40
 CONFIG = struct.Struct('<4sIQQQQIIIIQI4xQ')       # OpenDuet.c, struct duet_config
-PAYLOAD_BASE = 0xF0000000                         # HakiOS's loader looks for its payload there (conventions.h)
+PAYLOAD_BASE = 0xF0000000                         # HackiOS's loader looks for its payload there (conventions.h)
 PAYLOAD_MAX = 0x04000000
 FLAGS = ['--target=aarch64-none-elf', '-ffreestanding', '-fno-builtin', '-nostdlib', '-fpie', '-mstrict-align',
          '-mgeneral-regs-only', '-O2', '-fno-stack-protector', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',

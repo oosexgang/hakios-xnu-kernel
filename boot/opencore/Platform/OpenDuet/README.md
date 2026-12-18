@@ -20,12 +20,12 @@ fastboot boot boot.img
     1. the tree read: RAM (/memory), reserved regions (/reserved-memory, /memreserve/), PSCI's call, a PL011 (QEMU)
     2. page tables, 1:1, 39 bits: the free RAM cached, the screen not cached, the reserved RAM not mapped at all (a
        cached mapping of a protected region faults the moment the CPU reads ahead into it); MMIO below 4 GiB as device
-    3. the payload copied to its base (0xF0000000: where HakiOS's loader looks)
+    3. the payload copied to its base (0xF0000000: where HackiOS's loader looks)
     4. the UEFI: memory map, pages and pool (given back when freed), GOP with Blt (the framebuffer ABL left lit),
        stall, events (signalled, or by a timer: SetTimer, WaitForEvent), text out, reset (PSCI), LoadOptions (the
        payload's command line, UTF-16), variables kept in RAM (boot-args under Apple's GUID from the start,
        as OpenCore's NVRAM > Add puts it; 16 of them, 1 KiB each; a restart forgets them), and GetTime: the time
-       OpenCore packed the image, counted on by the timer (HakiOS's loader gives it to the kernel as boot-epoch)
+       OpenCore packed the image, counted on by the timer (HackiOS's loader gives it to the kernel as boot-epoch)
     5. loader.efi from the payload, laid out and relocated as a PE32+ program, and started
 ```
 

@@ -13,7 +13,7 @@ sudo apt-get install qemu-system-arm qemu-efi-aarch64 clang-20 lld-20 llvm-20
 make kernel-check                                   # the kernel, linked by LLVM's tools
 tools/qemu-root.sh root.img                         # a root: /sbin/launchd and /dev, nothing of Apple's
 tools/qemu-kernel.sh --ramdisk root.img --boot-args rd=md0 --until 'a shell on the console' \
-    --type 'help\nps\n' --screen screen.png ../xnu-12377-hakios/BUILD/obj/mach.development.bcm2837
+    --type 'help\nps\n' --screen screen.png ../xnu-12377-darwin/BUILD/obj/mach.development.bcm2837
 make qemu                                           # all of that, checked (workbench/qemu_boot_test.sh)
 tools/qemu-kernel.sh --interactive --cpus 2 --ramdisk root.img --boot-args rd=md0 KERNEL   # its shell, by hand
 ```
@@ -38,7 +38,7 @@ is, as `./bench` does on a phone (`BENCH_IDENTITY`), for a loader built without 
 | Console | The PL011 serial port, and the screen (ramfb) when a picture is asked for (`console_screen=1`). |
 | Network | A virtio network card (`en0`) behind QEMU's own network: 10.0.2.15, the gateway 10.0.2.2. |
 | Keyboard, tablet | virtio input devices, which the kernel's input path takes. |
-| Sound | A virtio sound device (`--audio`): `/dev/hakios-audio`, 48 kHz, two channels of 16 bits. |
+| Sound | A virtio sound device (`--audio`): `/dev/darwin-audio`, 48 kHz, two channels of 16 bits. |
 | Disks | The root from the payload's RAM disk (`/dev/md0`); a second image on the virtio block device (`/dev/rvblk0`). |
 
 ## The root and its shell
@@ -130,7 +130,7 @@ The commands, by what of the kernel they try (one file of `tools/qemu-init/` eac
 | `ioprop PATH KEY` | A property of a registry entry (io_registry_entry_from_path, get_property_bytes): `ioprop IOService:/ IOPlatformSerialNumber` is the serial number the loader made. |
 | `draw` | A picture on the screen as the window server puts one there: IOCoreSurfaceRoot's and the framebuffer's user clients opened (io_service_open_extended), a surface made and its memory mapped (io_connect_method), drawn in, and swapped onto the screen (SwapBegin, SwapEnd). |
 | **Devices** (`devices.c`) | |
-| `input [COUNT]` | What the touch screen and the buttons say (`/dev/hakios-touch`), as the kernel's input path hands it on. |
+| `input [COUNT]` | What the touch screen and the buttons say (`/dev/darwin-touch`), as the kernel's input path hands it on. |
 | `tone HZ [SECONDS]` | A sine wave written to the sound device, through the virtio sound driver. |
 
 ## Measuring a kernel

@@ -4,7 +4,7 @@
 #                        fake GPU (include/arcturus-engine/fake_gpu.hpp), which runs the command streams it is given
 #   make tsan            the same under ThreadSanitizer (out/host-thread/)
 #   make asan            the same under AddressSanitizer (out/host-address/)
-#   make check           the tests, then the Metal plug-in (plugin/) on this Mac twice: as hakios-xnu-kernel builds it without
+#   make check           the tests, then the Metal plug-in (plugin/) on this Mac twice: as hackios-xnu-kernel builds it without
 #                        arcturus-engine, and with it (plugin/tests/arcturus-plugin-test.sh; macOS only)
 #   make ios             the library and the probe for iOS 16.5 on the phone (needs the iPhoneOS 16.5 SDK; THEOS
 #                        or SDK= says where), into out/ios/ (make darwin: the same)
