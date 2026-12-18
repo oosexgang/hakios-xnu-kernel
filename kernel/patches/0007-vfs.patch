@@ -1,7 +1,16 @@
 diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
 --- a/bsd/dev/memdev.c
 +++ b/bsd/dev/memdev.c
-@@ -159,7 +159,8 @@ static const struct cdevsw mdevcdevsw = {
+@@ -96,6 +96,8 @@
+ #include <mach/memory_object_types.h>
+ #include <kern/debug.h>
+ 
++#include <pexpert/pexpert.h>
++
+ #include <miscfs/devfs/devfs.h>
+ 
+ 
+@@ -159,7 +161,8 @@ static const struct cdevsw mdevcdevsw = {
  
  struct mdev {
  	uint64_t        mdBase;         /* base page number (pages are assumed to be 4K). Multiply by 4096 to find actual address */
@@ -11,7 +20,83 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  	int                     mdFlags;        /* flags */
  	int                     mdSecsize;      /* sector size */
  	int                     mdBDev;         /* Block device number */
-@@ -179,6 +180,7 @@ int mdevCMajor = -1;
+@@ -168,6 +171,75 @@ struct mdev {
+ 	void *          mdcdevb;
+ } mdev[NB_MAX_MDEVICES];
+ 
++/*
++ * darwin: the end of disk 0 may lie outside the kernel's RAM, in pieces the loader found for it (spill.c there; boot-arg
++ * rdtail=ADDRESS:BYTES,... in hex, in the disk's order): RAM the kernel's one window does not take in. On redwood they are
++ * 911 MB of the system's 4 GB image, which the system has for itself instead. Mapped for good, cached.
++ */
++#define MD_TAIL_PIECES  8
++static struct {
++	uint64_t        from, size;     /* bytes of the disk */
++	vm_offset_t     at;
++} mdTail[MD_TAIL_PIECES];
++static unsigned mdTailPieces;
++
++extern vm_offset_t io_map(vm_map_offset_t phys_addr, vm_size_t size, unsigned int flags, vm_prot_t prot, bool unmappable);
++
++static uint64_t
++md_tail_map(uint64_t from)
++{
++	static char text[256];
++	const char *c = text;
++	char *end;
++
++	if (!PE_parse_boot_argn("rdtail", text, sizeof(text))) {
++		return 0;
++	}
++	while (mdTailPieces < MD_TAIL_PIECES) {
++		uint64_t pa = strtouq(c, &end, 16), size;
++
++		if (end == c || *end != ':') {
++			break;
++		}
++		c = end + 1;
++		size = strtouq(c, &end, 16);
++		if (end == c || pa == 0 || size == 0 || ((pa | size) & PAGE_MASK) != 0) {
++			break;
++		}
++		mdTail[mdTailPieces].from = from;
++		mdTail[mdTailPieces].size = size;
++		mdTail[mdTailPieces].at = io_map(pa, size, VM_WIMG_COPYBACK, VM_PROT_READ | VM_PROT_WRITE, false);
++		mdTailPieces++;
++		from += size;
++		if (*end != ',') {
++			return from;
++		}
++		c = end + 1;
++	}
++	panic("rdtail=%s: not a list of the RAM disk's pieces", text);
++}
++
++/* where byte OFF of disk DEVID is in the kernel's memory, and how many more follow it there (a disk that is not mdPhys) */
++static vm_offset_t
++md_at(int devid, uint64_t off, uint64_t *more)
++{
++	uint64_t size = mdev[devid].mdSize << 12;
++
++	if (devid == 0) {
++		for (unsigned i = 0; i < mdTailPieces; i++) {
++			if (off >= mdTail[i].from && off - mdTail[i].from < mdTail[i].size) {
++				*more = mdTail[i].size - (off - mdTail[i].from);
++				return mdTail[i].at + (off - mdTail[i].from);
++			}
++		}
++		if (mdTailPieces != 0) {
++			size = mdTail[0].from;
++		}
++	}
++	*more = size - off;
++	return (vm_offset_t)((mdev[devid].mdBase << 12) + off);
++}
++
+ /* mdFlags */
+ #define mdInited        0x01    /* This device defined */
+ #define mdRO            0x02    /* This device is read-only */
+@@ -179,6 +251,7 @@ int mdevCMajor = -1;
  static int      mdevioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p, int is_char);
  dev_t           mdevadd(int devid, uint64_t base, unsigned int size, int phys);
  dev_t           mdevlookup(int devid);
@@ -19,7 +104,22 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  void            mdevremoveall(void);
  int             mdevgetrange(int devid, uint64_t *base, uint64_t *size);
  
-@@ -245,7 +247,9 @@ mdevrw(dev_t dev, struct uio *uio, __unused int ioflag)
+@@ -242,10 +315,24 @@ mdevrw(dev_t dev, struct uio *uio, __unused int ioflag)
+ 		}
+ 	}
+ 
++	if (!(mdev[devid].mdFlags & mdPhys) && devid == 0 && mdTailPieces != 0) {
++		/* (piece by piece) */
++		status = 0;
++		while (status == 0 && uio_resid(uio) > 0 && uio->uio_offset < (mdev[devid].mdSize << 12)) {
++			uint64_t more;
++
++			mdata = md_at(devid, uio->uio_offset, &more);
++			more = more > (1u << 30) ? (1u << 30) : more;
++			status = uiomove64(mdata, (uint64_t)uio_resid(uio) < more ? (int)uio_resid(uio) : (int)more, uio);
++		}
++		return status;
++	}
  	if (uio->uio_offset > (mdev[devid].mdSize << 12)) {
  		count = 0;
  	} else {
@@ -30,7 +130,39 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  	}
  
  	status = uiomove64(mdata, count, uio);     /* Move the data */
-@@ -450,8 +454,8 @@ mdevioctl(dev_t dev, u_long cmd, caddr_t data, __unused int flag,
+@@ -303,8 +390,13 @@ mdevstrategy(struct buf *bp)
+ 
+ 	if (buf_flags(bp) & B_READ) {                                   /* Is this a read? */
+ 		if (!(mdev[devid].mdFlags & mdPhys)) {                   /* Physical mapped disk? */
+-			bcopy((void *)((uintptr_t)fvaddr),
+-			    (void *)vaddr, (size_t)buf_count(bp));      /* This is virtual, just get the data */
++			/* This is virtual, just get the data (darwin: of disk 0 in as many pieces as it lies in) */
++			for (uint64_t done = 0, whole = buf_count(bp), more; done < whole; done += more) {
++				vm_offset_t at = md_at(devid, blkoff + done, &more);
++
++				more = more < whole - done ? more : whole - done;
++				bcopy((void *)at, (void *)(vaddr + done), (size_t)more);
++			}
+ 		} else {
+ 			left = buf_count(bp);                                           /* Init the amount left to copy */
+ 			while (left) {                                                           /* Go until it is all copied */
+@@ -326,8 +418,13 @@ mdevstrategy(struct buf *bp)
+ 		}
+ 	} else {                                                                                        /* This is a write */
+ 		if (!(mdev[devid].mdFlags & mdPhys)) {                   /* Physical mapped disk? */
+-			bcopy((void *)vaddr, (void *)((uintptr_t)fvaddr),
+-			    (size_t)buf_count(bp));             /* This is virtual, just put the data */
++			/* This is virtual, just put the data */
++			for (uint64_t done = 0, whole = buf_count(bp), more; done < whole; done += more) {
++				vm_offset_t at = md_at(devid, blkoff + done, &more);
++
++				more = more < whole - done ? more : whole - done;
++				bcopy((void *)(vaddr + done), (void *)at, (size_t)more);
++			}
+ 		} else {
+ 			left = buf_count(bp);                                           /* Init the amount left to copy */
+ 			while (left) {                                                           /* Go until it is all copied */
+@@ -450,8 +547,8 @@ mdevioctl(dev_t dev, u_long cmd, caddr_t data, __unused int flag,
  		}
  		memdev_info->mi_mdev = TRUE;
  		memdev_info->mi_phys = (mdev[devid].mdFlags & mdPhys) ? TRUE : FALSE;
@@ -41,7 +173,7 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  		break;
  
  	default:
-@@ -537,7 +541,7 @@ mdevinit(__unused int the_cnt)
+@@ -537,7 +634,7 @@ mdevinit(__unused int the_cnt)
  			}
  		}
  
@@ -50,7 +182,22 @@ diff --git a/bsd/dev/memdev.c b/bsd/dev/memdev.c
  	}
  
  #endif /* CONFIG_MEMDEV_INSECURE */
-@@ -720,6 +724,26 @@ mdevlookup(int devid)
+@@ -700,6 +797,14 @@ mdevadd(int devid, uint64_t base, unsigned int size, int phys)
+ 	mdev[devid].mdSecsize = DEV_BSIZE;                                      /* Set starting block size */
+ 	if (phys) {
+ 		mdev[devid].mdFlags |= mdPhys;                          /* Show that we are in physical memory */
++	} else if (devid == 0 && mdTailPieces == 0) {
++		uint64_t whole = md_tail_map((uint64_t)size << 12);
++
++		if (whole != 0) {
++			mdev[devid].mdSize = whole >> 12;
++			printf("md0: its last %llu MB in %u pieces outside the kernel's memory\n", (whole - ((uint64_t)size << 12)) >> 20,
++			    mdTailPieces);
++		}
+ 	}
+ 	mdev[devid].mdFlags |= mdInited;                                        /* Show we are all set up */
+ 	printf("Added memory device md%x/rmd%x (%08X/%08X) at %016llX for %016llX\n",
+@@ -720,6 +825,26 @@ mdevlookup(int devid)
  	return mdev[devid].mdBDev;                                                      /* Return the device number */
  }
  
