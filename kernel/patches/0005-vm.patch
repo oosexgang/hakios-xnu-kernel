@@ -140,6 +140,37 @@ diff --git a/osfmk/vm/vm_dyld_pager.c b/osfmk/vm/vm_dyld_pager.c
  	case DYLD_CHAINED_PTR_64:
  		fixupPage64(userVA, contents, link_info, segInfo, pageIndex, false);
  		break;
+diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
+--- a/osfmk/vm/vm_kern.c
++++ b/osfmk/vm/vm_kern.c
+@@ -4005,3 +4005,27 @@ SYSCTL_TEST_REGISTER(kmem_basic, kmem_basic_test);
+ 
+ 
+ #endif /* MACH_ASSERT */
++
++/*
++ * darwin: how much of the addresses drivers' buffers come from is taken, in MB, for the "memory:" line of the kernel's log
++ * (arch/arm64/kernel/loader_return.c): they can run out with memory free, and then nothing says why.
++ */
++void darwin_kmem_use(uint32_t *private_mb, uint32_t *shared_mb, uint32_t *of_mb);
++void
++darwin_kmem_use(uint32_t *private_mb, uint32_t *shared_mb, uint32_t *of_mb)
++{
++	uint64_t used[2] = { 0, 0 };
++
++	vm_map_ilk_lock(kernel_map);
++	for (vm_map_entry_t e = vm_map_first_entry(kernel_map); e != vm_map_to_entry(kernel_map); e = e->vme_next) {
++		if (kmem_range_id_contains(KMEM_RANGE_ID_DATA_PRIVATE, e->vme_start, e->vme_end - e->vme_start)) {
++			used[0] += e->vme_end - e->vme_start;
++		} else if (kmem_range_id_contains(KMEM_RANGE_ID_DATA_SHARED, e->vme_start, e->vme_end - e->vme_start)) {
++			used[1] += e->vme_end - e->vme_start;
++		}
++	}
++	vm_map_ilk_unlock(kernel_map);
++	*private_mb = (uint32_t)(used[0] >> 20);
++	*shared_mb = (uint32_t)(used[1] >> 20);
++	*of_mb = (uint32_t)(kmem_range_id_size(KMEM_RANGE_ID_DATA_PRIVATE) >> 20);
++}
 diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
 --- a/osfmk/vm/vm_resident.c
 +++ b/osfmk/vm/vm_resident.c

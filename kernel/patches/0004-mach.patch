@@ -606,3 +606,20 @@ diff --git a/osfmk/kern/work_interval.h b/osfmk/kern/work_interval.h
  extern kern_return_t
  kern_work_interval_set_workload_id(mach_port_name_t port_name,
      struct kern_work_interval_workload_id_args *workload_id_args);
+diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -172,7 +172,12 @@ ZONE_DEFINE_TYPE(percpu_u64_zone, "percpu.64", uint64_t,
+ #define ZONE_MAP_VA_SIZE        (128ULL << 30)
+ #else
+ #define ZONE_MAP_MAX            (8ULL << 30)
+-#define ZONE_MAP_VA_SIZE        (24ULL << 30)
++/*
++ * darwin: 16 GB, not 24 (twice ZONE_MAP_MAX still). The addresses left over are the drivers' (kmem_data_*, kmem_ptr_*): they
++ * had 1.8 GB each, and with one 300 MB smaller the GPU's and the buffers' ran out with 1 GB of memory free: no page of a file
++ * could be read in any more, and every process ended by SIGBUS (redwood).
++ */
++#define ZONE_MAP_VA_SIZE        (16ULL << 30)
+ #endif
+ 
+ __enum_closed_decl(zm_len_t, uint16_t, {
