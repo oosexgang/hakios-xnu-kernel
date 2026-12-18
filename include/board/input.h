@@ -126,6 +126,8 @@ int darwin_wifi_say(const char *format, ...) __printflike(1, 2);      /* a line 
 int darwin_wifi_tell(const char *format, ...) __printflike(1, 2);     /* ... one that is said even with wifi=1 */
 uint32_t darwin_wifi_option(const char *name);                         /* a boot-arg's number, or what wifi=1 stands for */
 const uint8_t *darwin_wifi_file(const char *name, uint64_t *size);     /* a file of fw/ in the small image, in place */
+void darwin_wifi_board_id(uint32_t id);                                /* which board the radio says it is on */
+const uint8_t *darwin_wifi_calibration(bool regulatory, const char **name, uint64_t *size); /* this phone's data for it */
 bool darwin_wlfw_exchange(uint32_t step);                              /* step 15 of wifi_step=N: board/wlfw.c */
 bool darwin_wlfw_registers(uint64_t *address, uint32_t *size, bool *mission); /* ... and what it learnt for step 16 */
 void darwin_wlfw_stop(uint32_t step);                                  /* ... and its end, before the DSP is stopped */

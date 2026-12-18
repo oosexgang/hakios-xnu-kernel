@@ -220,6 +220,58 @@ firmware_pack_file(const char *name, uint64_t *size)
 	return NULL;
 }
 
+/*
+ * The only file of the loader's pack whose name begins and ends so, or NULL: where there are none, and where there are
+ * several with different contents, since which of them is this phone's is then not for a name to say. `count` is how many.
+ */
+const uint8_t *
+darwin_firmware_pack_only(const char *begins, const char *ends, const char **name, uint64_t *size, unsigned *count)
+{
+	DTEntry map;
+	const void *value;
+	unsigned int length;
+	const uint64_t *where;
+	const uint8_t *pack, *found = NULL;
+	const uint32_t *head;
+	uint64_t found_size = 0;
+
+	*count = 0;
+	if (SecureDTLookupEntry(NULL, "/chosen/memory-map", &map) != kSuccess ||
+	    SecureDTGetProperty(map, "FirmwarePack", &value, &length) != kSuccess || length < 2 * sizeof(uint64_t)) {
+		return NULL;
+	}
+	where = value;
+	if (where[0] == 0 || where[1] < 4096) {
+		return NULL;
+	}
+	pack = (const uint8_t *)ml_static_ptovirt((vm_offset_t)where[0]);
+	head = (const uint32_t *)pack;
+	if (head[0] != FIRMWARE_PACK_MAGIC || 16 + (uint64_t)head[1] * sizeof(struct firmware_pack_entry) > where[1]) {
+		return NULL;
+	}
+	for (uint32_t i = 0; i < head[1]; i++) {
+		const struct firmware_pack_entry *e = (const struct firmware_pack_entry *)(pack + 16) + i;
+		size_t n = strnlen(e->name, sizeof(e->name)), b = strlen(begins), t = strlen(ends);
+
+		if (n == sizeof(e->name) || n < b + t || strncasecmp(e->name, begins, b) != 0 ||
+		    strncasecmp(e->name + n - t, ends, t) != 0 || e->offset > where[1] || e->size > where[1] - e->offset) {
+			continue;
+		}
+		if (found != NULL && e->size == found_size && memcmp(found, pack + e->offset, (size_t)e->size) == 0) {
+			continue;                       /* (the same file under a second name) */
+		}
+		(*count)++;
+		found = pack + e->offset;
+		found_size = e->size;
+		*name = e->name;
+	}
+	if (*count != 1) {
+		return NULL;
+	}
+	*size = found_size;
+	return found;
+}
+
 const uint8_t *
 darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out)
 {

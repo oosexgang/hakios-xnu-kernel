@@ -3771,22 +3771,75 @@ darwin_wifi_dsp_is_up(void)
 }
 
 /*
- * ath11k asks for files by the names Linux's firmware tree has ("ath11k/WCN6750/hw1.0/board.bin");
- * fw-wifi/ has what the phone's Android loads, under the names the board's wifi { } gives
- * (board-data, regdb). The others it asks for first and can do without (a container of several
- * boards' data, a table of the firmware's features) are not there.
+ * The radio's calibration and its regulatory database, for any phone. The names board.dts gives come first. Without them,
+ * or where no such file is: the board's data under the names Qualcomm's own driver looks for, made from the board id the
+ * radio itself reports (0xff: it has none); then the only bd_*.elf (Xiaomi's way of naming them) the loader found in the
+ * phone's partitions. Of several none is taken: calibration that is another board's is worse than no Wi-Fi.
+ */
+extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
+extern const uint8_t *darwin_firmware_pack_only(const char *begins, const char *ends, const char **name, uint64_t *size,
+    unsigned *count);
+
+static uint32_t radio_board_id = 0xff;
+
+void
+darwin_wifi_board_id(uint32_t id)
+{
+	radio_board_id = id;
+}
+
+const uint8_t *
+darwin_wifi_calibration(bool regulatory, const char **name, uint64_t *size)
+{
+	static char made[2][4][24];
+	char (*names)[24] = made[regulatory];
+	const char *given = regulatory ? darwin_board()->wifi.regdb : darwin_board()->wifi.board_data;
+	const uint8_t *data;
+	unsigned count = 0, several = 0;
+
+	if (given != NULL && given[0] != 0 && (data = darwin_image_file("fw", given, size, NULL)) != NULL) {
+		*name = given;
+		return data;
+	}
+	if (regulatory) {
+		strlcpy(names[0], "regdb.bin", sizeof(names[0]));
+		count = 1;
+	} else {
+		if (radio_board_id != 0xff) {
+			snprintf(names[0], sizeof(names[0]), radio_board_id < 0xff ? "bdwlan.e%02x" : "bdwlan.e%04x", radio_board_id);
+			snprintf(names[1], sizeof(names[1]), radio_board_id < 0xff ? "bdwlan.b%02x" : "bdwlan.b%04x", radio_board_id);
+			count = 2;
+		}
+		strlcpy(names[count++], "bdwlan.elf", sizeof(names[0]));
+		strlcpy(names[count++], "bdwlan.bin", sizeof(names[0]));
+	}
+	for (unsigned i = 0; i < count; i++) {
+		if ((data = darwin_image_file("fw", names[i], size, NULL)) != NULL) {
+			*name = names[i];
+			return data;
+		}
+	}
+	data = darwin_firmware_pack_only(regulatory ? "regdb" : "bd_", regulatory ? ".bin" : ".elf", name, size, &several);
+	if (data == NULL) {
+		darwin_wifi_tell("wifi: %u: NO %s FOR THIS PHONE: board.dts names \"%s\", the radio's board id is %#x, and the phone's "
+		    "partitions have %u files it could be: name the right one in board.dts\n", step, regulatory ? "REGULATORY DATABASE" :
+		    "BOARD DATA", given != NULL ? given : "", radio_board_id, several);
+	}
+	return data;
+}
+
+/*
+ * ath11k asks for files by the names Linux's firmware tree has ("ath11k/WCN6750/hw1.0/board.bin"). The others it asks
+ * for first and can do without (a container of several boards' data, a table of the firmware's features) are not there.
  */
 const uint8_t *
 darwin_wifi_driver_file(const char *name, uint64_t *size)
 {
-	const char *const files[][2] = { { "board.bin", darwin_board()->wifi.board_data }, { "regdb.bin", darwin_board()->wifi.regdb } };
-	const char *last = strrchr(name, '/');
+	const char *last = strrchr(name, '/'), *found;
 
 	last = last == NULL ? name : last + 1;
-	for (unsigned i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
-		if (strcmp(last, files[i][0]) == 0) {
-			return image_file(files[i][1], size);
-		}
+	if (strcmp(last, "board.bin") == 0 || strcmp(last, "regdb.bin") == 0) {
+		return darwin_wifi_calibration(last[0] == 'r', &found, size);
 	}
 	return NULL;
 }
