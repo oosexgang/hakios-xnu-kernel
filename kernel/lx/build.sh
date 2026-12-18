@@ -162,7 +162,10 @@ OBJECTS=$(for f in $DRIVER; do echo obj/ath11k_$f.o; done; for f in "$W"/src/*.c
 KERNEL="memcmp memcpy memmove memset strcmp strncmp strlen strchr strrchr strlcpy strlcat bzero
 	snprintf vsnprintf __stack_chk_fail __stack_chk_guard"
 $LD -r -arch arm64 $OBJECTS -o out/all.o 2> out/ld.err || { cat out/ld.err; exit 1; }
-llvm-nm -u --format=just-symbols out/all.o | sed 's/^_//' | sort > out/undefined.txt
+# (llvm's tools by their own names; on a Mac without them in PATH, the Command Line Tools' through xcrun)
+NM=$(command -v llvm-nm || xcrun -f llvm-nm 2> /dev/null) || { echo "lx/build.sh: no llvm-nm" >&2; exit 1; }
+SIZE=$(command -v llvm-size || xcrun -f llvm-size 2> /dev/null) || { echo "lx/build.sh: no llvm-size" >&2; exit 1; }
+"$NM" -u --format=just-symbols out/all.o | sed 's/^_//' | sort > out/undefined.txt
 : > out/stubs.txt
 : > out/stubs.s
 missing=
@@ -184,6 +187,6 @@ printf '_lx_prepare\n_lx_start\n_lx_stop\n_lx_transmit\n' > out/exported.txt
 $LD -r -arch arm64 -exported_symbols_list out/exported.txt out/all.o out/stubs.o -o out/ath11k.o 2> out/ld.err ||
 	{ cat out/ld.err; exit 1; }
 rm -f out/all.o
-echo "lx/build.sh: out/ath11k.o: $(llvm-size out/ath11k.o | awk 'NR == 2 { print $1 + $2 }') bytes of code and data from" \
+echo "lx/build.sh: out/ath11k.o: $("$SIZE" out/ath11k.o | awk 'NR == 2 { print $1 + $2 }') bytes of code and data from" \
 	"$(echo $DRIVER | wc -w) of the driver's files; $(wc -l < out/stubs.txt) functions of the others are stubs (out/stubs.txt);" \
-	"asks the kernel for $(llvm-nm -u --format=just-symbols out/ath11k.o | grep -vc 'section\$') names"
+	"asks the kernel for $("$NM" -u --format=just-symbols out/ath11k.o | grep -vc 'section\$') names"
