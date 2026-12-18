@@ -1,27 +1,27 @@
 /*
  * The SoC's own pins (Qualcomm's "TLMM"): a configuration register and a level register for each.
  * What the part drivers that drive pins each had a copy of. Where the pins are comes from the SoC
- * file's pins { } (hakios_board()->pins.tlmm); which pin a part is on is the part driver's.
+ * file's pins { } (darwin_board()->pins.tlmm); which pin a part is on is the part driver's.
  *
  * The file that includes this one has rd() and wr() (board/mmio.h), and says where it has the pins
  * mapped before it includes this:
  *
- *   static vm_offset_t tlmm;                   (= ml_io_map(hakios_board()->pins.tlmm, TLMM_SIZE) at its start)
- *   #define HAKIOS_TLMM tlmm
+ *   static vm_offset_t tlmm;                   (= ml_io_map(darwin_board()->pins.tlmm, TLMM_SIZE) at its start)
+ *   #define DARWIN_TLMM tlmm
  *   #include "tlmm.h"
  *
  * Register layout: Linux drivers/pinctrl/qcom/pinctrl-msm.c.
  */
-#ifndef HAKIOS_TLMM_H
-#define HAKIOS_TLMM_H
+#ifndef DARWIN_TLMM_H
+#define DARWIN_TLMM_H
 
-#ifndef HAKIOS_TLMM
-#error "say where the pins are mapped: #define HAKIOS_TLMM before including board/tlmm.h"
+#ifndef DARWIN_TLMM
+#error "say where the pins are mapped: #define DARWIN_TLMM before including board/tlmm.h"
 #endif
 
 #define TLMM_SIZE               0x100000UL      /* 256 pins of 0x1000 each */
-#define GPIO_CFG(n)             ((HAKIOS_TLMM) + 0x1000UL * (n))        /* [1:0] pull, [5:2] function, [8:6] drive, [9] output */
-#define GPIO_IO(n)              ((HAKIOS_TLMM) + 0x1000UL * (n) + 4)    /* bit 0 in, bit 1 out */
+#define GPIO_CFG(n)             ((DARWIN_TLMM) + 0x1000UL * (n))        /* [1:0] pull, [5:2] function, [8:6] drive, [9] output */
+#define GPIO_IO(n)              ((DARWIN_TLMM) + 0x1000UL * (n) + 4)    /* bit 0 in, bit 1 out */
 #define PULL_NONE               0
 #define PULL_DOWN               1
 #define PULL_KEEPER             2
@@ -59,4 +59,4 @@ gpio_output(unsigned pin, bool high, unsigned pull, unsigned ma)
 	gpio_configure(pin, 0, pull, ma, true);
 }
 
-#endif /* HAKIOS_TLMM_H */
+#endif /* DARWIN_TLMM_H */

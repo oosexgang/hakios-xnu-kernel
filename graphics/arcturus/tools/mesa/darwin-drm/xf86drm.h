@@ -1,12 +1,12 @@
 /*
  * What Mesa's freedreno takes from libdrm's xf86drm.h, for a system without Linux's DRM: the
- * declarations here, the functions in hakios_drm.c, which carry the requests to the kernel's
- * GPU driver (the service HakiosGPU; drivers/gpu/hakios.gpu.cpp) as calls of its user client.
+ * declarations here, the functions in darwin_drm.c, which carry the requests to the kernel's
+ * GPU driver (the service DarwinGPU; drivers/gpu/darwin.gpu.cpp) as calls of its user client.
  * tools/mk-mesa.sh puts both into Mesa's tree, where they are the "libdrm" freedreno is built
  * against. The request numbers and their structures are Linux's (Mesa's include/drm-uapi).
  */
-#ifndef HAKIOS_XF86DRM_H
-#define HAKIOS_XF86DRM_H
+#ifndef DARWIN_XF86DRM_H
+#define DARWIN_XF86DRM_H
 
 #include <fcntl.h>
 #include <stddef.h>
@@ -45,14 +45,14 @@ int drmGetCap(int fd, uint64_t capability, uint64_t *value);
 /*
  * Buffers and fences as file descriptors: there are none here. But memory that somebody else
  * has made does come in, as Linux's comes in by file descriptor: an IOSurface, by its ID, where
- * freedreno expects the descriptor (see hakios_drm_surface() below).
+ * freedreno expects the descriptor (see darwin_drm_surface() below).
  */
 int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *prime_fd);
 int drmPrimeFDToHandle(int fd, int surface, uint32_t *handle);
 int drmSyncobjCreate(int fd, uint32_t flags, uint32_t *handle);
 int drmSyncobjDestroy(int fd, uint32_t handle);
 int drmSyncobjReset(int fd, const uint32_t *handles, uint32_t count);
-/* (syncobjs kept in this process, over the kernel's fences: hakios_drm.c) */
+/* (syncobjs kept in this process, over the kernel's fences: darwin_drm.c) */
 int drmSyncobjSignal(int fd, const uint32_t *handles, uint32_t count);
 int drmSyncobjTimelineSignal(int fd, const uint32_t *handles, uint64_t *points, uint32_t count);
 int drmSyncobjWait(int fd, uint32_t *handles, unsigned count, int64_t timeout_nsec, unsigned flags, uint32_t *first_signaled);
@@ -86,30 +86,30 @@ int drmSyncobjImportSyncFile(int fd, uint32_t handle, int sync_file_fd);
 int drmSyncobjExportSyncFile(int fd, uint32_t handle, int *sync_file_fd);
 
 /* Not libdrm's: a buffer's memory in this process, in place of mmap() on the device (freedreno_bo.c is patched to call these). */
-void *hakios_drm_map(int fd, uint32_t handle, uint64_t size);
-void hakios_drm_unmap(int fd, uint32_t handle, void *address);
+void *darwin_drm_map(int fd, uint32_t handle, uint64_t size);
+void darwin_drm_unmap(int fd, uint32_t handle, void *address);
 
 /*
  * Not libdrm's either: what the memory of an IOSurface would be like as a buffer (the kernel's
- * request and its answer: struct hakios_surface in drivers/gpu/hakios.gpu.cpp); 0, or -1 with
+ * request and its answer: struct darwin_surface in drivers/gpu/darwin.gpu.cpp); 0, or -1 with
  * errno. The buffer itself is made by drmPrimeFDToHandle(), which freedreno calls with its
  * table of buffers locked, so that a buffer on its way out and the same surface on its way in
  * cannot pass each other.
  */
-struct hakios_drm_surface {
+struct darwin_drm_surface {
 	uint32_t surface;                       /* the IOSurface's ID */
 	uint32_t handle;                        /* (the kernel's: which of the two is asked) */
 	uint64_t size;                          /* back: how big the buffer is, */
 	uint32_t offset, row_bytes;             /* where the pixels start in it and how long a row of them is, */
 	uint32_t width, height, pixel_format, planes;   /* and what they are */
 };
-int hakios_drm_surface(int fd, struct hakios_drm_surface *surface);
+int darwin_drm_surface(int fd, struct darwin_drm_surface *surface);
 /* Not libdrm's: which IOSurface's memory is mapped at BASE in this process, told by whoever maps it, for Turnip's
  * VK_EXT_external_memory_host, which is given only the address: its ID, 0 if nobody said. */
-void hakios_drm_host_surface(const void *base, uint64_t size, uint32_t surface);
-uint32_t hakios_drm_host_surface_at(const void *base, uint64_t size);
+void darwin_drm_host_surface(const void *base, uint64_t size, uint32_t surface);
+uint32_t darwin_drm_host_surface_at(const void *base, uint64_t size);
 /* Not libdrm's: pages of this process (whole ones) as a buffer, Linux's userptr (the kernel's request 0x7b) */
-int hakios_drm_user_memory(int fd, const void *address, uint64_t size, uint32_t *handle);
+int darwin_drm_user_memory(int fd, const void *address, uint64_t size, uint32_t *handle);
 
 #ifdef __cplusplus
 }

@@ -8,7 +8,7 @@ what a run asks for beyond them (the Bluetooth controller's firmware at bt=2, th
   scripts/phone-ready.py [--board NAME] [RUN...]
 
 RUN: defconfigs of arch/arm64/configs, those scripts/phone-day.sh runs when none is named. The phone is BENCH_BOARD
-(or HAKIOS_BOARD, or --board), else the only package here with a uefi { } node, as for ./bench; BENCH_KERNEL, XNU_SRC,
+(or DARWIN_BOARD, or --board), else the only package here with a uefi { } node, as for ./bench; BENCH_KERNEL, XNU_SRC,
 BENCH_IDENTITY, BENCH_RAMDISK and IOS count as they do for ./bench.
 
 Each line is one thing: ok, OLD (there, but older than what it is made from: build it again), NOTE (a run will go
@@ -32,7 +32,7 @@ RUNS = ('phone_first', 'phone_look', 'phone_ufs_check', 'phone_perf', 'phone_met
 # what the kernel is built from (tools/kernel-view.sh puts them into the tree), and the loader
 KERNEL_SOURCES = ('drivers', 'include', 'kernel', 'security', 'fs', 'crypto', 'lib', 'init', 'arch/arm64/kernel')
 LOADER_SOURCES = ('arch/arm64/boot/src', 'arch/arm64/boot/build.sh')
-PLACEHOLDER = b'hakios-placeholder'     # what a loader built without an iPhone's identity carries (tools/image.py)
+PLACEHOLDER = b'darwin-placeholder'     # what a loader built without an iPhone's identity carries (tools/image.py)
 
 
 class Report:
@@ -111,7 +111,7 @@ def board_named(name):
 
 def check(name, board, runs, env):
     report = Report()
-    xnu_src = Path(env.get('XNU_SRC') or ROOT.parent / 'xnu-12377-hakios')
+    xnu_src = Path(env.get('XNU_SRC') or ROOT.parent / 'xnu-12377-darwin')
     ios = Path(env.get('IOS') or ROOT.parent / 'ios27')
 
     # adb and fastboot: ./bench speaks to the phone through them
@@ -164,7 +164,7 @@ def check(name, board, runs, env):
     # the small image every run sends with the kernel, and the system image ./bench ramdisk sends once
     ramdisk = env.get('BENCH_RAMDISK')
     if ramdisk == 'none':
-        report.add('NOTE', 'small image', 'none (BENCH_RAMDISK=none): the runs have no /hakios')
+        report.add('NOTE', 'small image', 'none (BENCH_RAMDISK=none): the runs have no /darwin')
     else:
         small = Path(ramdisk) if ramdisk else next((p for p in (ios / 'root26-darwin.apfs', ios / 'root.apfs')
                                                      if p.is_file()), ios / 'root26-darwin.apfs')
@@ -208,7 +208,7 @@ def main(argv=None):
             print(stop.code if isinstance(stop.code, str) else f'phone-ready.py: no run {run}', file=sys.stderr)
             return 2
     try:
-        name, board = board_named(options.board or env.get('BENCH_BOARD') or env.get('HAKIOS_BOARD') or None)
+        name, board = board_named(options.board or env.get('BENCH_BOARD') or env.get('DARWIN_BOARD') or None)
     except SystemExit as stop:
         print(stop.code, file=sys.stderr)
         return 2

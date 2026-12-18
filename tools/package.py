@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Package HakiOS OpenCore + XNU kernel + Arcturus Engine into out/target/product/<codename>/.
+"""Package Darwin OpenCore + XNU kernel + Arcturus Engine into out/target/product/<codename>/.
 
   tools/package.py [--device redwood] [--profile arcturus|smp|bringup|save] [--mode auto|open|full]
   tools/package.py --list-devices
 
 Builds and collects into out/target/product/<codename>/:
   boot.img              OpenDuet + XNUP payload bootable via `fastboot boot boot.img`
-  EFI/                  Validated HakiOS OpenCore EFI folder (BOOTAA64.EFI, OC/config.plist, OpenDuet.bin, ...)
+  EFI/                  Validated Darwin OpenCore EFI folder (BOOTAA64.EFI, OC/config.plist, OpenDuet.bin, ...)
   kernel                Built XNU kernel binary (when available)
-  loader.efi            Built HakiOS AArch64 UEFI loader (when available)
+  loader.efi            Built Darwin AArch64 UEFI loader (when available)
   ramdisk.img           OpenLaunchd root.img (when available)
   system/               Built Arcturus artifacts (`arcturus-helper`, and `ArcturusEngine.bundle` in full mode)
   flashboot.apfs        Optional resident flashboot volume (full mode, from $IOS)
@@ -16,7 +16,7 @@ Builds and collects into out/target/product/<codename>/:
   boot-ram.sh           One-command RAM boot script
   manifest.json         Reproducible build metadata and SHA-256 hashes
   SHA256SUMS            Standard checksums file
-  hakios-*.zip          Distributable product archive
+  darwin-*.zip          Distributable product archive
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ OPENCORE_DIR = ROOT / 'boot/opencore'
 sys.path.insert(0, str(OPENCORE_DIR))
 
 from Library import OcConfigurationLib as C  # noqa: E402
-from Library import OcHakiosLib, OcProfileLib  # noqa: E402
+from Library import OcDarwinLib, OcProfileLib  # noqa: E402
 from Platform.OpenCore import OpenCoreBoot, OpenCoreBuild, OpenCoreSetup  # noqa: E402
 
 VERSION = '27.2'
@@ -70,7 +70,7 @@ def discover_devices() -> list[dict]:
         found[code] = {
             'codename': code,
             'vendor': data.get('vendor') or p.parent.parent.name,
-            'product': data.get('product') or f'hakios_{code}',
+            'product': data.get('product') or f'darwin_{code}',
             'title': data.get('title') or code,
             'soc': data.get('soc') or 'qcom',
             'default_defconfig': data.get('default_defconfig') or 'qcom_generic',
@@ -82,7 +82,7 @@ def discover_devices() -> list[dict]:
         found[code] = {
             'codename': code,
             'vendor': entry.get('vendor', 'qcom'),
-            'product': f'hakios_{code}',
+            'product': f'darwin_{code}',
             'title': entry.get('title', code),
             'soc': entry.get('soc', 'qcom'),
             'default_defconfig': 'qcom_generic',
@@ -143,7 +143,7 @@ def main(argv=None) -> int:
     product_dir = (args.out or ROOT / 'out/target/product' / codename).resolve()
     product_dir.mkdir(parents=True, exist_ok=True)
 
-    dev_manifest = OcHakiosLib.device_manifest(ROOT, codename)
+    dev_manifest = OcDarwinLib.device_manifest(ROOT, codename)
     defconfig = args.defconfig or dev_manifest.get('default_defconfig') or 'qcom_generic'
     dump = find_dump(codename, args.dump)
     profile = OcProfileLib.profile(dump) if dump else OcProfileLib.profile_from_product(
@@ -153,7 +153,7 @@ def main(argv=None) -> int:
     print(f'package.py: target {codename} ({profile.get("soc") or "qcom"}, variant={args.variant}, defconfig={defconfig})')
     print(f'package.py: output {product_dir}')
 
-    found_parts = OcHakiosLib.parts(ROOT, codename)
+    found_parts = OcDarwinLib.parts(ROOT, codename)
     kernel = args.kernel or found_parts.get('kernel')
     loader = args.loader or found_parts.get('loader')
     dtb = args.dtb or found_parts.get('device-tree.dtb')
@@ -175,7 +175,7 @@ def main(argv=None) -> int:
     efi = OpenCoreBuild.build(
         dump=dump,
         out=product_dir,
-        hakios=ROOT,
+        darwin=ROOT,
         kernel=kernel,
         loader=loader,
         dtb=dtb,
@@ -188,7 +188,7 @@ def main(argv=None) -> int:
         say=print,
     )
     if args.profile:
-        OpenCoreSetup.configure_efi(efi, profile=args.profile, hakios=ROOT)
+        OpenCoreSetup.configure_efi(efi, profile=args.profile, darwin=ROOT)
 
     errors, warnings = C.validate(efi)
     for w in warnings:
@@ -239,10 +239,10 @@ def main(argv=None) -> int:
     staged_files.append(boot_script)
 
     today = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d')
-    zip_name = f'hakios-{VERSION}-{today}-{codename}.zip'
+    zip_name = f'darwin-{VERSION}-{today}-{codename}.zip'
     mode_label = 'full' if include_darwin else 'open'
     build_info = (
-        f'PRODUCT={dev_manifest.get("product") or f"hakios_{codename}"}\n'
+        f'PRODUCT={dev_manifest.get("product") or f"darwin_{codename}"}\n'
         f'DEVICE={codename}\n'
         f'SOC={profile.get("soc") or "qcom"}\n'
         f'VARIANT={args.variant}\n'
@@ -266,7 +266,7 @@ def main(argv=None) -> int:
             checksum_lines.append(f'{digest}  {rel}')
 
     manifest = {
-        'name': 'hakios',
+        'name': 'darwin',
         'version': VERSION,
         'date': today,
         'codename': codename,

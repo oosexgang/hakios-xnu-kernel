@@ -14,18 +14,18 @@
 extern char log_text[];
 
 static unsigned mappings, accesses, writes;
-uint32_t hakios_test_rd(vm_offset_t address __unused) { accesses++; return 0; }
-void hakios_test_wr(vm_offset_t address __unused, uint32_t value __unused) { accesses++; writes++; }
+uint32_t darwin_test_rd(vm_offset_t address __unused) { accesses++; return 0; }
+void darwin_test_wr(vm_offset_t address __unused, uint32_t value __unused) { accesses++; writes++; }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { mappings++; return phys; }
 vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { mappings++; return phys; }
-void hakios_touch_post(uint32_t type __unused, uint32_t finger __unused, uint32_t x __unused, uint32_t y __unused) { }
-void hakios_tl(const char *format __unused, ...) { }
-void hakios_rpmh_lock(void) { }
-void hakios_rpmh_unlock(void) { }
+void darwin_touch_post(uint32_t type __unused, uint32_t finger __unused, uint32_t x __unused, uint32_t y __unused) { }
+void darwin_tl(const char *format __unused, ...) { }
+void darwin_rpmh_lock(void) { }
+void darwin_rpmh_unlock(void) { }
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/fts.c"
 #undef printf
@@ -111,7 +111,7 @@ not_wired(void)
 {
 	board = "qemu-virt";
 	boot_args = "touchscreen=1";
-	hakios_fts_init();
+	darwin_fts_init();
 	usleep(100 * 1000);
 	CHECK(logged("disabled:"), "said: %s", log_text);
 	CHECK(mappings == 0 && accesses == 0, "nothing mapped (%u), nothing touched (%u)", mappings, accesses);
@@ -123,7 +123,7 @@ off_by_default(void)
 {
 	board = "phone-cmd";
 	boot_args = "";
-	hakios_fts_init();
+	darwin_fts_init();
 	usleep(100 * 1000);
 	CHECK(mappings == 0 && accesses == 0 && log_text[0] == 0, "nothing mapped, touched or said: %s", log_text);
 }
@@ -134,7 +134,7 @@ look_only(void)
 {
 	board = "phone-cmd";
 	boot_args = "touchscreen=-1";
-	hakios_fts_init();
+	darwin_fts_init();
 	usleep(200 * 1000);
 	CHECK(logged("as found (touchscreen=-1: looking only)") && logged("nothing powered, configured or sent"), "said: %s", log_text);
 	CHECK(accesses > 0 && writes == 0, "read (%u), and nothing written (%u)", accesses, writes);

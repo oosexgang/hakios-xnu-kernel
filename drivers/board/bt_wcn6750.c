@@ -46,7 +46,7 @@
 #include <sys/sysctl.h>
 #include <sys/board/bt.h>
 
-#define HAKIOS_MMIO_SYNC        /* (each write reaches the device before the next line runs, as before) */
+#define DARWIN_MMIO_SYNC        /* (each write reaches the device before the next line runs, as before) */
 #include "board.h"
 #include "log.h"
 #include "mmio.h"
@@ -55,18 +55,18 @@
 #include "bt_hci.h"
 #include "bt_wcn6750_qca.h"
 
-HAKIOS_DEFINE_SAY(ml_get_interrupts_enabled())
+DARWIN_DEFINE_SAY(ml_get_interrupts_enabled())
 
 extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
 extern void gic_v3_spi_detach(uint32_t intid);
 extern void gic_v3_spi_mask(uint32_t intid);
 extern void gic_v3_spi_unmask(uint32_t intid);
-extern void hakios_rpmh_lock(void);
-extern void hakios_rpmh_unlock(void);
+extern void darwin_rpmh_lock(void);
+extern void darwin_rpmh_unlock(void);
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
 extern kern_return_t thread_terminate(thread_t thread);
-extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);   /* board/image.c */
+extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);   /* board/image.c */
 
 /* ---- where things are ---------------------------------------------------------------------------------------- */
 
@@ -217,20 +217,20 @@ static vm_offset_t se, qup, gcc, tlmm, cmd_db, rsc;
 static int level;                       /* bt= */
 
 /*
- * sysctl kern.hakios.bt_state, what this driver has done with the controller: 0 nothing (bt=0, or another board), 1 its
+ * sysctl kern.darwin.bt_state, what this driver has done with the controller: 0 nothing (bt=0, or another board), 1 its
  * bring-up under way, 2 it is Darwin's (bluetoothd may open it), 3 identified only (bt=1), -1 its bring-up failed and
  * it is powered down. Read by BlueTool's stand-in (darwin/userland/inject_bluetool.c), which answers bluetoothd's
  * "boot" and "init" by it: the controller is booted here, not by BlueTool.
  */
 static int bt_state;
-SYSCTL_DECL(_kern_hakios);
-SYSCTL_INT(_kern_hakios, OID_AUTO, bt_state, CTLFLAG_RD | CTLFLAG_LOCKED, &bt_state, 0,
+SYSCTL_DECL(_kern_darwin);
+SYSCTL_INT(_kern_darwin, OID_AUTO, bt_state, CTLFLAG_RD | CTLFLAG_LOCKED, &bt_state, 0,
     "the Bluetooth controller: 0 none, 1 coming up, 2 Darwin's, 3 identified only, -1 failed");
 static bool leaving;                    /* on the way back to the loader: no sleeping, no locks */
 static bool en_changed, pins_changed, uart_changed, rcg_changed;
 static uint32_t saved_pins[6], saved_rcg[5], saved_clk_sel;
-static struct hakios_cc gcc_cc = { .name = "gcc" };
-static struct hakios_cc_journal gcc_votes;      /* the votes clocks_on() added: dropped at cleanup */
+static struct darwin_cc gcc_cc = { .name = "gcc" };
+static struct darwin_cc_journal gcc_votes;      /* the votes clocks_on() added: dropped at cleanup */
 static uint32_t source_hz, clock_select, sampling;
 static uint32_t baud = BAUD_START;      /* the UART's speed now */
 static bool dfs;
@@ -347,11 +347,11 @@ rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
 	uint32_t irq_enable;
 	bool done;
 
-	hakios_rpmh_lock();
+	darwin_rpmh_lock();
 	irq_enable = rd(TCS(TCS_IRQ_ENABLE));
 	for (int i = 0; rd(TCS(TCS_STATUS)) == 0; i++) {
 		if (i > 2000) {
-			hakios_rpmh_unlock();
+			darwin_rpmh_unlock();
 			say("bt: RPMh: the command slots stay busy\n");
 			return false;
 		}
@@ -377,7 +377,7 @@ rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
 	wr(TCS(TCS_WAIT_FOR_COMPLETION), 0);
 	wr(TCS(TCS_IRQ_CLEAR), 1);
 	wr(TCS(TCS_IRQ_ENABLE), irq_enable);
-	hakios_rpmh_unlock();
+	darwin_rpmh_unlock();
 	return done;
 }
 
@@ -558,7 +558,7 @@ clocks_on(void)
 	uint32_t want = baud * sampling;
 
 	gcc_cc.base = gcc;
-	(void)hakios_cc_votes_on(&gcc_votes, &gcc_cc, GCC_VOTE, VOTES, "qup0");
+	(void)darwin_cc_votes_on(&gcc_votes, &gcc_cc, GCC_VOTE, VOTES, "qup0");
 	if (!branch_on(GCC(CBCR_M_AHB), 1000) || !branch_on(GCC(CBCR_S_AHB), 1000)) {
 		say("bt: the wrapper's AHB clocks stay off\n");
 		clocks_say(false);
@@ -1174,9 +1174,9 @@ firmware(const struct bt_qca_version *v)
 			say("bt: bt_nvm_file: fw/%s in place of the NVM\n", nvm_name);
 		}
 	}
-	if ((data = hakios_image_file("fw", patch_name, &size, NULL)) == NULL) {
+	if ((data = darwin_image_file("fw", patch_name, &size, NULL)) == NULL) {
 		snprintf(patch_name, sizeof(patch_name), "msbtfw%02x.tlv", digits);
-		data = hakios_image_file("fw", patch_name, &size, NULL);
+		data = darwin_image_file("fw", patch_name, &size, NULL);
 	}
 	if (data == NULL) {
 		say("bt: no fw/msbtfw%02x.mbn or .tlv in the small image: the phone's /vendor/bt_firmware/image/ into "
@@ -1196,7 +1196,7 @@ firmware(const struct bt_qca_version *v)
 		say("bt: bt_nvm=0: no NVM sent\n");
 		goto logging;
 	}
-	if ((data = hakios_image_file("fw", nvm_name, &size, NULL)) == NULL || size > sizeof(nvm)) {
+	if ((data = darwin_image_file("fw", nvm_name, &size, NULL)) == NULL || size > sizeof(nvm)) {
 		say("bt: no fw/%s in the small image (or more than %u bytes)\n", nvm_name, (unsigned)sizeof(nvm));
 		return false;
 	}
@@ -1368,7 +1368,7 @@ power_down(void)
 		}
 		pins_changed = false;
 	}
-	(void)hakios_cc_undo(&gcc_votes);
+	(void)darwin_cc_undo(&gcc_votes);
 }
 
 /* What is there, nothing written */
@@ -1405,7 +1405,7 @@ bt_thread(__unused void *argument, __unused wait_result_t result)
 	PE_parse_boot_argn("bt_fw", &fw, sizeof(fw));
 	PE_parse_boot_argn("bt_nvm", &nvm_mode, sizeof(nvm_mode));
 	{
-		const struct hakios_board *board = hakios_board();
+		const struct darwin_board *board = darwin_board();
 
 		se = ml_io_map(board->bt_wcn6750.serial_engine, SE_SIZE);
 		qup = ml_io_map(board->bt_wcn6750.wrapper, QUP_SIZE);
@@ -1521,7 +1521,7 @@ done:
 }
 
 void
-hakios_bt_wcn6750_init(void)
+darwin_bt_wcn6750_init(void)
 {
 	thread_t thread;
 
@@ -1529,7 +1529,7 @@ hakios_bt_wcn6750_init(void)
 		level = 0;
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_BLUETOOTH_WCN6750)) {
+	if (!darwin_board_has(DARWIN_HAS_BLUETOOTH_WCN6750)) {
 		say("bt: bt=N is for a phone whose board.dts lists \"bluetooth-wcn6750\", and this is not one\n");
 		level = 0;
 		return;
@@ -1544,7 +1544,7 @@ hakios_bt_wcn6750_init(void)
 
 /* On the way back to the loader (the other processors stopped, interrupts off): the controller powered down */
 void
-hakios_bt_wcn6750_quiesce(void)
+darwin_bt_wcn6750_quiesce(void)
 {
 	if (level == 0 || se == 0) {
 		return;

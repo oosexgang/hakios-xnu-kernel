@@ -9,8 +9,8 @@
  * It may not be written with interrupts off: the console panics there ("Console I/O from
  * interrupt-disabled context"), which is where a driver is on the way back to the loader.
  */
-#ifndef _HAKIOS_LOG_H
-#define _HAKIOS_LOG_H
+#ifndef _DARWIN_LOG_H
+#define _DARWIN_LOG_H
 
 #include <stdarg.h>
 #include <libkern/libkern.h>
@@ -21,7 +21,7 @@ extern void loader_log_line(const char *line);
 
 /* The line to the loader's log, and to the kernel's if `kernel_log_too`. Returns its length. */
 static inline int __printflike(2, 0)
-hakios_vsay(bool kernel_log_too, const char *format, va_list list)
+darwin_vsay(bool kernel_log_too, const char *format, va_list list)
 {
 	char line[400];
 	int length = vsnprintf(line, sizeof(line), format, list);
@@ -38,13 +38,13 @@ hakios_vsay(bool kernel_log_too, const char *format, va_list list)
 
 /* To both logs; with interrupts off, to the loader's only. What a driver wants unless it knows better. */
 static inline int __printflike(1, 2)
-hakios_say(const char *format, ...)
+darwin_say(const char *format, ...)
 {
 	va_list list;
 	int length;
 
 	va_start(list, format);
-	length = hakios_vsay(ml_get_interrupts_enabled(), format, list);
+	length = darwin_vsay(ml_get_interrupts_enabled(), format, list);
 	va_end(list);
 	return length;
 }
@@ -53,7 +53,7 @@ hakios_say(const char *format, ...)
  * A driver's own say(): to the loader's log, and to the kernel's while `kernel_log_too` holds -- its
  * own rule, as "not on the way back to the loader" (where interrupts are off).
  */
-#define HAKIOS_DEFINE_SAY(kernel_log_too)                                       \
+#define DARWIN_DEFINE_SAY(kernel_log_too)                                       \
 	static int __printflike(1, 2)                                           \
 	say(const char *format, ...)                                            \
 	{                                                                       \
@@ -61,9 +61,9 @@ hakios_say(const char *format, ...)
 		int length;                                                     \
                                                                                 \
 		va_start(list, format);                                         \
-		length = hakios_vsay((kernel_log_too), format, list);           \
+		length = darwin_vsay((kernel_log_too), format, list);           \
 		va_end(list);                                                   \
 		return length;                                                  \
 	}
 
-#endif /* _HAKIOS_LOG_H */
+#endif /* _DARWIN_LOG_H */

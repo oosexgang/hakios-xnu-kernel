@@ -11,8 +11,8 @@
  *
  * The file that includes this one has rd() and wr() (board/mmio.h) and the pins (board/tlmm.h).
  */
-#ifndef HAKIOS_I2C_GPIO_H
-#define HAKIOS_I2C_GPIO_H
+#ifndef DARWIN_I2C_GPIO_H
+#define DARWIN_I2C_GPIO_H
 
 #include "time.h"
 
@@ -212,4 +212,4 @@ i2c_gpio_write_regs(const struct i2c_gpio *bus, uint8_t addr, uint8_t reg, const
 	return answered;
 }
 
-#endif /* HAKIOS_I2C_GPIO_H */
+#endif /* DARWIN_I2C_GPIO_H */

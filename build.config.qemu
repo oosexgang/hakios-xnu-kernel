@@ -4,7 +4,7 @@
 # reads this unless QEMU_BUILD_CONFIG names another file of the repository's top; each value can be given in the
 # environment instead, and what is given there is kept.
 # shellcheck source=build.config.common
-. "$HAKIOS/build.config.common"
+. "$DARWIN_TREE/build.config.common"
 
 # the emulator, and the processor it plays: an ARMv8.2 core of the phones' generation, as the kernel is built for
 export QEMU=${QEMU:-qemu-system-aarch64}

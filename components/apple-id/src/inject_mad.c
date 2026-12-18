@@ -1,5 +1,5 @@
 /*
- * libhakios.mad.dylib: code of ours inside mobileactivationd.
+ * libdarwin.mad.dylib: code of ours inside mobileactivationd.
  *
  * mobileactivationd's DeviceType::init reads four MobileGestalt fusing answers --
  * CertificateProductionStatus, EffectiveProductionStatusAp, CertificateSecurityMode and
@@ -40,7 +40,7 @@ say(const char *format, ...)
 	}
 	write(2, line, (size_t)n);
 	{
-		int fd = open("/private/var/mobile/hakios_mad.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+		int fd = open("/private/var/mobile/darwin_mad.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
 
 		if (fd >= 0) {
 			write(fd, line, (size_t)n);
@@ -84,7 +84,7 @@ watched_MGCopyAnswer(CFStringRef key)
 		char name[64] = "";
 
 		CFStringGetCString(key, name, sizeof(name), kCFStringEncodingUTF8);
-		say("hakios: mad: MGCopyAnswer(%s) -> forced %d (dev-fused)\n", name, forced);
+		say("darwin: mad: MGCopyAnswer(%s) -> forced %d (dev-fused)\n", name, forced);
 		return CFNumberCreate(NULL, kCFNumberIntType, &forced);
 	}
 	return MGCopyAnswer(key);
@@ -110,7 +110,7 @@ new_should_hactivate(id self, SEL _cmd)
 {
 	(void)self;
 	(void)_cmd;
-	say("hakios: mad: -[DeviceType should_hactivate] -> forced YES\n");
+	say("darwin: mad: -[DeviceType should_hactivate] -> forced YES\n");
 	return 1;
 }
 
@@ -134,7 +134,7 @@ new_get_state(id self, SEL _cmd, void (^block)(id, id))
 		if (state != NULL) {
 			CFStringGetCString((CFStringRef)state, s, sizeof(s), kCFStringEncodingUTF8);
 		}
-		say("hakios: mad: getActivationState -> \"%s\" (err %p); forcing \"Activated\"\n", s, (void *)err);
+		say("darwin: mad: getActivationState -> \"%s\" (err %p); forcing \"Activated\"\n", s, (void *)err);
 		block((id)CFSTR("Activated"), NULL);
 	};
 	old_get_state(self, _cmd, wrapped);
@@ -142,12 +142,12 @@ new_get_state(id self, SEL _cmd, void (^block)(id, id))
 
 __attribute__((constructor))
 static void
-hakios_mad_init(void)
+darwin_mad_init(void)
 {
 	const char *name = getprogname();
 
 	ours = name != NULL && strcmp(name, "mobileactivationd") == 0;
-	say("hakios: mad: ours is in, loaded by \"%s\"%s\n", name != NULL ? name : "(null)", ours ? "" : " (watching nothing)");
+	say("darwin: mad: ours is in, loaded by \"%s\"%s\n", name != NULL ? name : "(null)", ours ? "" : " (watching nothing)");
 	if (ours) {
 		Class device_type = objc_getClass("DeviceType");
 		Method m = device_type != Nil ? class_getInstanceMethod(device_type,
@@ -156,9 +156,9 @@ hakios_mad_init(void)
 		if (m != NULL) {
 			old_should_hactivate = (char (*)(id, SEL))method_getImplementation(m);
 			method_setImplementation(m, (IMP)new_should_hactivate);
-			say("hakios: mad: -[DeviceType should_hactivate] hooked to answer YES\n");
+			say("darwin: mad: -[DeviceType should_hactivate] hooked to answer YES\n");
 		} else {
-			say("hakios: mad: DeviceType/should_hactivate NOT found (class %s)\n",
+			say("darwin: mad: DeviceType/should_hactivate NOT found (class %s)\n",
 			    device_type != Nil ? "there" : "MISSING");
 		}
 		{
@@ -169,9 +169,9 @@ hakios_mad_init(void)
 			if (g != NULL) {
 				old_get_state = (void (*)(id, SEL, void (^)(id, id)))method_getImplementation(g);
 				method_setImplementation(g, (IMP)new_get_state);
-				say("hakios: mad: -[MobileActivationDaemon getActivationStateWithCompletionBlock:] hooked\n");
+				say("darwin: mad: -[MobileActivationDaemon getActivationStateWithCompletionBlock:] hooked\n");
 			} else {
-				say("hakios: mad: getActivationStateWithCompletionBlock: NOT found (daemon %s)\n",
+				say("darwin: mad: getActivationStateWithCompletionBlock: NOT found (daemon %s)\n",
 				    daemon != Nil ? "there" : "MISSING");
 			}
 		}

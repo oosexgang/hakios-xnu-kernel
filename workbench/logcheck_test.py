@@ -19,8 +19,8 @@ bt-uart: identification complete; the firmware taken
 bt-uart: the controller is Darwin's from here on
 bt: service "bluetooth" registered (address 02:00:00:00:00:01, transport H4BC)
 bt: com.apple.uart.sk.bluetooth connected by bluetoothd (pid 81, unit 1)
-torch: THE LIGHT IS DARWIN'S (/dev/hakios-torch) from here on, until the run ends: at most Android's 125 mA, at most 120 s at a time
-[ 12.5] haptic: THE MOTOR PLAYS WHAT DARWIN PLAYS ON ITS ACTUATOR (/dev/hakios-haptic) from here on, until the run ends
+torch: THE LIGHT IS DARWIN'S (/dev/darwin-torch) from here on, until the run ends: at most Android's 125 mA, at most 120 s at a time
+[ 12.5] haptic: THE MOTOR PLAYS WHAT DARWIN PLAYS ON ITS ACTUATOR (/dev/darwin-haptic) from here on, until the run ends
 cam: something of another part
 camera: disabled: this board's board.dts lists no "camera-sm7325"
 buttons: next: read the type of pon through channel 3 (2 registers, 0x0804)
@@ -116,7 +116,7 @@ class LogCheck(unittest.TestCase):
             old.write_text(GOOD)
             new.write_text(GOOD.replace("bt-uart: the controller is Darwin's from here on\n", 'bt-uart: bring-up stopped; powering down\n')
                            .replace('bt-uart: identification complete; the firmware taken\n', '')
-                           .replace('camera: disabled', 'camera: /dev/hakios-camera: the back camera\'s frames\ncamera: was disabled')
+                           .replace('camera: disabled', 'camera: /dev/darwin-camera: the back camera\'s frames\ncamera: was disabled')
                            .replace('kernel returned: log at', 'returned nothing at'))
             said = io.StringIO()
             with contextlib.redirect_stdout(said):
@@ -188,7 +188,7 @@ thermal: trip 72.0 C, clear 60.0 C, critical 90.0 C
 thermal: 1 sensor that answered before is silent: held back 3 of 5, nothing given back until every one answers again
 buttons: buttons and keys believed from here on
 buttons: power let go: the power-on block has not been read for 62 looks in a row
-camera: /dev/hakios-camera: the back camera
+camera: /dev/darwin-camera: the back camera
 camera: no frame in its time: nothing more is written in this run
 adsp: 9: versions agreed; the channel is open
 adsp: link: THE AUDIO DSP SAYS IT HAS GIVEN UP ("slave-kernel" = 0x1)

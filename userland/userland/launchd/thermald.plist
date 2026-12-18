@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.hakios.thermald</string>
-	<!-- passes the kernel's thermal pressure level (kern.hakios.thermal_pressure) to Darwin as the state of
+	<string>com.darwin.thermald</string>
+	<!-- passes the kernel's thermal pressure level (kern.darwin.thermal_pressure) to Darwin as the state of
 	     com.apple.system.thermalpressurelevel, so apps see ProcessInfo.thermalState change
 	     (src/thermald.c); without the kernel's thermal service it ends at once -->
 	<key>ProgramArguments</key>
 	<array>
-		<string>/hakios/bin/thermald</string>
+		<string>/darwin/bin/thermald</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

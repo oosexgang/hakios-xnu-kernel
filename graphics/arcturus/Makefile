@@ -24,16 +24,16 @@ HOSTOUT   = out/host$(if $(SAN),-$(SAN))
 
 # The host tools that make shader kernels into fixtures (tools/kernels.mk), and the link of Mesa's compiler libraries
 # (tools/compiler.mk). `make test MESA=1` puts the compiler into the test binary (against MESA_SRC/MESA_BUILD, a Mesa
-# host build with hakios's AIR front end in it) and compiler_test compares it with the fixture; without MESA=1 the
+# host build with darwin's AIR front end in it) and compiler_test compares it with the fixture; without MESA=1 the
 # tests build on any C++17 and compileAir() is a refusal by name. Included here, before the rules, so that HOSTOUT and
 # the flags are settled when the rules are read.
-# the hakios tree (HAKIOS=) and what its builds put beside it (XNUDEPS=: the cross compiler, the Mesa builds), named
+# the darwin tree (DARWIN_TREE=) and what its builds put beside it (XNUDEPS=: the cross compiler, the Mesa builds), named
 # before the fragments: compiler.mk reads the iOS Mesa build's -D set from $(XNUDEPS)/build/mesa at parse time, which
 # an unset one would turn into a silent empty set. As components/metal/plugin/ of a tree with kernel/env.sh, that tree, and XNUDEPS as
 # that file sets it (export it, or source kernel/env.sh first); as arcturus-engine/ of the older tree, that tree and its
-# xnu-deps/; beside it, HAKIOS= or the workspace of old
-HAKIOS    ?= $(if $(wildcard ../../kernel/env.sh),../..,$(if $(wildcard ../kernel/env.sh),..,$(if $(wildcard ../../../kernel/env.sh),../../..,$(if $(wildcard ../xnu/apply.sh),..,../workspace))))
-XNUDEPS   ?= $(abspath $(HAKIOS))/xnu-deps
+# xnu-deps/; beside it, DARWIN_TREE= or the workspace of old
+DARWIN_TREE    ?= $(if $(wildcard ../../kernel/env.sh),../..,$(if $(wildcard ../kernel/env.sh),..,$(if $(wildcard ../../../kernel/env.sh),../../..,$(if $(wildcard ../xnu/apply.sh),..,../workspace))))
+XNUDEPS   ?= $(abspath $(DARWIN_TREE))/xnu-deps
 # arm64 for iOS 16.5; arm64e for iOS 26 and 27, whose processes load no other (darwin/userland/arcturus.sh)
 IOS_ARCH  ?= arm64
 -include tools/kernels.mk
@@ -43,16 +43,16 @@ override CXXFLAGS += -DARCTURUS_ENGINE_MESA $(ARCTURUS_ENGINE_MESA_CXXFLAGS)
 HOSTLIBS  += $(ARCTURUS_ENGINE_MESA_LIBS)
 HOSTOUT   = out/host-mesa$(if $(SAN),-$(SAN))
 endif
-# the SDK: DARWIN_SDK (as kernel/build.sh takes it), or as hakios lays it out: theos, or on macOS xnu-deps/theos-mac
-SDK       ?= $(abspath $(firstword $(wildcard $(DARWIN_SDK) $(THEOS)/sdks/iPhoneOS16.5.sdk $(HAKIOS)/xnu-deps/theos-mac/sdks/iPhoneOS16.5.sdk $(HOME)/theos/sdks/iPhoneOS16.5.sdk)))
+# the SDK: DARWIN_SDK (as kernel/build.sh takes it), or as darwin lays it out: theos, or on macOS xnu-deps/theos-mac
+SDK       ?= $(abspath $(firstword $(wildcard $(DARWIN_SDK) $(THEOS)/sdks/iPhoneOS16.5.sdk $(DARWIN_TREE)/xnu-deps/theos-mac/sdks/iPhoneOS16.5.sdk $(HOME)/theos/sdks/iPhoneOS16.5.sdk)))
 ifeq ($(shell uname),Darwin)
 IOS_CXX   ?= xcrun clang++ -arch arm64 -isysroot $(SDK) -miphoneos-version-min=16.0
 IOS_AR    ?= ar rcs
-# (render_test's hakios_bench_mark is a weak import a sampler may give: Apple's linker wants it named as left undefined,
+# (render_test's darwin_bench_mark is a weak import a sampler may give: Apple's linker wants it named as left undefined,
 # where Linux's takes a weak symbol that is not there as it is)
-HOSTLIBS  += -Wl,-U,_hakios_bench_mark
+HOSTLIBS  += -Wl,-U,_darwin_bench_mark
 else
-# On Linux the cross compiler is hakios's wrapper around clang and the cctools linker (xnu-deps/host/bin, laid out by
+# On Linux the cross compiler is darwin's wrapper around clang and the cctools linker (xnu-deps/host/bin, laid out by
 # xnu-deps/setup.sh), and the archive must be in the form Apple's ld reads: with GNU ar's symbol table the probe failed
 # to link against every symbol of the library.
 IOS_CXX   ?= $(XNUDEPS)/host/bin/xnu-clang++ -arch $(IOS_ARCH) -isysroot $(SDK) -miphoneos-version-min=16.0
@@ -133,11 +133,11 @@ out/ios/arcturus-engine-probe: tools/probe.cpp out/ios/libarcturus-engine.a $(wi
 		-framework IOKit -framework CoreFoundation -framework IOSurface
 
 # render_test on the phone, the fake GPU as on the host: the same encoding timed on both processors
-# (ARCTURUS_ENGINE_BENCH=N out/ios/arcturus-engine-tests the_cost_of_a_draw; hakios_bench_mark, the bracket a sampler may give
+# (ARCTURUS_ENGINE_BENCH=N out/ios/arcturus-engine-tests the_cost_of_a_draw; darwin_bench_mark, the bracket a sampler may give
 # the timed loop, left undefined: a weak import)
 out/ios/arcturus-engine-tests: validation/main.cpp validation/render_test.cpp validation/test.hpp out/ios/libarcturus-engine.a $(wildcard validation/fixtures/*.hpp)
 	$(IOS_CXX) $(IOS_CXXFLAGS) -Iinclude -Ivalidation -o $@ validation/main.cpp validation/render_test.cpp out/ios/libarcturus-engine.a $(IOS_LIBS) \
-		-framework IOKit -framework CoreFoundation -framework IOSurface -Wl,-U,_hakios_bench_mark
+		-framework IOKit -framework CoreFoundation -framework IOSurface -Wl,-U,_darwin_bench_mark
 
 # a kernel's bitcode as a header, for a probe that compiles it on the phone (our own kernels only: tools/kernels/*.ll)
 validation/fixtures/%_bc.hpp: out/host/kernels/%.bc tools/bc-header.py

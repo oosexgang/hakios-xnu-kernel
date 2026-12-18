@@ -4,10 +4,10 @@
 # another file of the repository's top; each value can be given in the environment instead, and what is given there
 # is kept.
 # shellcheck source=build.config.common
-. "$HAKIOS/build.config.common"
+. "$DARWIN_TREE/build.config.common"
 
 # the tarball is RELEASE_NAME-VERSION.tar.gz, everything in it under RELEASE_NAME-VERSION/
-export RELEASE_NAME=${RELEASE_NAME:-hakios-kernel}
+export RELEASE_NAME=${RELEASE_NAME:-darwin-kernel}
 # where it is written, with SHA256SUMS and NOTES.md beside it (relative to the repository's top)
 export RELEASE_DIR=${RELEASE_DIR:-build/release}
 # gzip's level: 9, as small as it gets (the same commit gives the same bytes at any level: gzip -n)

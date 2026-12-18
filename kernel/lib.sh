@@ -3,7 +3,7 @@
 #
 # The kernel is kept as three things:
 #   UPSTREAM          which Apple release it is made from
-#   overlay/          the files HakiOS adds, at their place in the XNU tree
+#   overlay/          the files Darwin adds, at their place in the XNU tree
 #   OVERLAY_PLACES    ... and the directories of the repository's top that hold one directory of the tree each, as
 #                     Linux's tree keeps its architecture, crypto and file systems (arch/arm64/kernel, crypto, fs/)
 #   patches/          the changes to Apple's own files, one patch a topic (patches/series)
@@ -11,7 +11,7 @@
 # applied: what is compiled, and where the kernel is worked on. It is a git repository of its own:
 #   tag upstream      Apple's release
 #   tag assembled     what the last assemble.sh put there (a commit on top of upstream)
-#   branch hakios     the working branch
+#   branch darwin     the working branch
 KERNEL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 OVERLAY=$KERNEL_DIR/overlay
 REPO_DIR=$(cd "$KERNEL_DIR/.." && pwd)
@@ -94,7 +94,7 @@ tree_excludes() {
 # the header from a phone's own file): this empty one keeps board/goodix.c compiling where there is none.
 focaltech_stub() {
 	printf '%s\n' '/* A stub: no FocalTech firmware (see tools/mk-focaltech-fw.py) */' \
-		'#ifndef _HAKIOS_FOCALTECH_FW_H' '#define _HAKIOS_FOCALTECH_FW_H' '#define FOCALTECH_FW_LENGTH 0' \
+		'#ifndef _DARWIN_FOCALTECH_FW_H' '#define _DARWIN_FOCALTECH_FW_H' '#define FOCALTECH_FW_LENGTH 0' \
 		'static const unsigned char focaltech_fw[1] = { 0 };' '#endif'
 }
 
@@ -125,18 +125,18 @@ tree_git() {
 	local tree=$1
 	shift
 	git -C "$tree" -c core.quotepath=false -c diff.noprefix=false -c diff.mnemonicPrefix=false \
-		-c diff.algorithm=myers -c core.autocrlf=false -c user.name=hakios -c user.email=hakios@localhost "$@"
+		-c diff.algorithm=myers -c core.autocrlf=false -c user.name=darwin -c user.email=darwin@localhost "$@"
 }
 
 # The tree object of upstream + overlay + patches as the repository has them now, made in the tree DIR's
 # git, in an index of its own: nothing in its working tree is touched by this.
 assembled_tree() {
 	local D=$1 patch
-	export GIT_INDEX_FILE=$D/.git/hakios-assemble-index
+	export GIT_INDEX_FILE=$D/.git/darwin-assemble-index
 	rm -f "$GIT_INDEX_FILE"
 	tree_git "$D" read-tree upstream
 	# (every file of the overlay at its place in the tree: hashed into the tree's objects, then put in the index)
-	local list=$D/.git/hakios-overlay-list
+	local list=$D/.git/darwin-overlay-list
 	overlay_files > "$list"
 	cut -f1 "$list" | sed "s|^|$REPO_DIR/|" | git --git-dir="$D/.git" hash-object -w --stdin-paths > "$list.hashes"
 	cut -f1 "$list" | while IFS= read -r file; do

@@ -1,4 +1,4 @@
-# The changes to Apple's own files, one patch a topic. (The files HakiOS adds are not here: they are
+# The changes to Apple's own files, one patch a topic. (The files Darwin adds are not here: they are
 # kernel/overlay/, as they are.)
 #
 # Every changed file of the tree belongs to exactly one patch: the first line below with a pattern

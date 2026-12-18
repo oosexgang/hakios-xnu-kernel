@@ -1,7 +1,7 @@
 /*
  * blue_test: Bluetooth Low Energy as an application reaches it, through CoreBluetooth -- for bt=2 (the kernel's WCN6750,
- * bsd/dev/hakios_bt*.c, and its bridge to bluetoothd):
- *   blue_test adv [SECONDS]               advertise (CBPeripheralManager) the name "HakiOS" and a service 0xFFF0 for
+ * bsd/dev/darwin_bt*.c, and its bridge to bluetoothd):
+ *   blue_test adv [SECONDS]               advertise (CBPeripheralManager) the name "Darwin" and a service 0xFFF0 for
  *                                         SECONDS (20); a phone's scanner (nRF Connect and the like) should see it
  *   blue_test scan [SECONDS]              the LE devices heard (CBCentralManager) in SECONDS (10): identifier, name, the
  *                                         strongest signal, how many advertisements
@@ -36,7 +36,7 @@ state_name(NSInteger state)
 {
 	printf("blue_test: Bluetooth %s\n", state_name(manager.state));
 	if (manager.state == CBManagerStatePoweredOn && !manager.isAdvertising) {
-		[manager startAdvertising:@{ CBAdvertisementDataLocalNameKey: @"HakiOS",
+		[manager startAdvertising:@{ CBAdvertisementDataLocalNameKey: @"Darwin",
 		    CBAdvertisementDataServiceUUIDsKey: @[ [CBUUID UUIDWithString:@"FFF0"] ] }];
 	}
 }
@@ -47,7 +47,7 @@ state_name(NSInteger state)
 		printf("blue_test: advertising refused: %s\n", error.description.UTF8String);
 		exit(1);
 	}
-	printf("blue_test: advertising as \"HakiOS\" (service FFF0)\n");
+	printf("blue_test: advertising as \"Darwin\" (service FFF0)\n");
 	fflush(stdout);
 	status = 0;
 }

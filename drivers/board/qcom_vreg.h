@@ -14,7 +14,7 @@
  *              have is asked for as the next above it
  *
  * Several supplies go in one request (up to sixteen writes), sent through board/rpmh.h's first slot
- * set: whoever sends holds hakios_rpmh_lock() (not on the way back to the loader, when the other cores
+ * set: whoever sends holds darwin_rpmh_lock() (not on the way back to the loader, when the other cores
  * are stopped). A request with one refused write in it is not sent at all.
  *
  * A vote counts as cast once it was sent, whether or not RPMh answered (a request without an answer
@@ -30,8 +30,8 @@
  *   0x04 type, 0x05 subtype; 0x08 status, [7] ready; 0x40, 0x41 the set point in mV, low byte first;
  *   0x45 the mode (PMIC5_LDO_MODE_..., PMIC5_SMPS_MODE_...); 0x46 enable, [7]
  *
- * What was there before this driver first changed it is kept, and put back by hakios_pmic_vreg_restore().
- * A transfer at a time, whoever asks: the caller holds hakios_spmi_lock(). The PMIC4 generation's
+ * What was there before this driver first changed it is kept, and put back by darwin_pmic_vreg_restore().
+ * A transfer at a time, whoever asks: the caller holds darwin_spmi_lock(). The PMIC4 generation's
  * regulators set their voltage otherwise (a range and a step); they are not covered.
  *
  * Which supply a part has, at what voltage, is the board's (board.dts) and never this file's; the
@@ -40,8 +40,8 @@
  * The file that includes this one has rd() and wr() (board/mmio.h), for board/rpmh.h and board/spmi.h,
  * and maps the command database itself (it is memory: see board/cmd_db.h).
  */
-#ifndef HAKIOS_QCOM_VREG_H
-#define HAKIOS_QCOM_VREG_H
+#ifndef DARWIN_QCOM_VREG_H
+#define DARWIN_QCOM_VREG_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -90,20 +90,20 @@
 #define VREG_SAYS_REFUSED       "a write of the request was refused; nothing sent"
 
 /* What a kind of PMIC regulator can be set to: from min_mv to max_mv in steps of step_mv */
-struct hakios_vreg_range {
+struct darwin_vreg_range {
 	uint16_t        min_mv, max_mv, step_mv;
 };
 
 /* the kinds of PMIC5 regulator (qcom-rpmh-regulator.c's pmic5_* tables: their REGULATOR_LINEAR_RANGE) */
-#define VREG_PMIC5_PLDO         ((struct hakios_vreg_range){ 1504, 3544, 8 })   /* 1504000 + 255 * 8000 */
-#define VREG_PMIC5_NLDO         ((struct hakios_vreg_range){ 320, 1304, 8 })    /* 320000 + 123 * 8000 */
-#define VREG_PMIC5_HFSMPS510    ((struct hakios_vreg_range){ 320, 2040, 8 })    /* 320000 + 215 * 8000 */
-#define VREG_PMIC5_FTSMPS510    ((struct hakios_vreg_range){ 300, 1352, 4 })    /* 300000 + 263 * 4000 */
-#define VREG_PMIC5_HFSMPS515    ((struct hakios_vreg_range){ 320, 4080, 16 })   /* 320000 + 235 * 16000 */
-#define VREG_PMIC5_BOB          ((struct hakios_vreg_range){ 3000, 3992, 32 })  /* 3000000 + 31 * 32000 */
+#define VREG_PMIC5_PLDO         ((struct darwin_vreg_range){ 1504, 3544, 8 })   /* 1504000 + 255 * 8000 */
+#define VREG_PMIC5_NLDO         ((struct darwin_vreg_range){ 320, 1304, 8 })    /* 320000 + 123 * 8000 */
+#define VREG_PMIC5_HFSMPS510    ((struct darwin_vreg_range){ 320, 2040, 8 })    /* 320000 + 215 * 8000 */
+#define VREG_PMIC5_FTSMPS510    ((struct darwin_vreg_range){ 300, 1352, 4 })    /* 300000 + 263 * 4000 */
+#define VREG_PMIC5_HFSMPS515    ((struct darwin_vreg_range){ 320, 4080, 16 })   /* 320000 + 235 * 16000 */
+#define VREG_PMIC5_BOB          ((struct darwin_vreg_range){ 3000, 3992, 32 })  /* 3000000 + 31 * 32000 */
 
 /* one supply, as a driver keeps it */
-struct hakios_vreg {
+struct darwin_vreg {
 	const char *    name;           /* in the command database: "ldoc2", "smpa4", "cx.lvl" */
 	uint32_t        address;        /* RPMh's for it; 0: not looked up, or not there */
 	uint8_t         kind;           /* CMD_DB_VRM or CMD_DB_ARC */
@@ -113,11 +113,11 @@ struct hakios_vreg {
 };
 
 /* A request being built: its writes, and whose each is */
-struct hakios_vreg_request {
+struct darwin_vreg_request {
 	unsigned                count;
 	bool                    refused;        /* a write was refused: the request is not sent */
 	uint32_t                address[RPMH_MOST_COMMANDS], data[RPMH_MOST_COMMANDS];
-	struct hakios_vreg *    of[RPMH_MOST_COMMANDS];
+	struct darwin_vreg *    of[RPMH_MOST_COMMANDS];
 	bool                    on[RPMH_MOST_COMMANDS];        /* a vote cast, or withdrawn */
 };
 
@@ -130,7 +130,7 @@ struct hakios_vreg_request {
  * has none, or one of another kind, or a rail without levels.
  */
 static inline bool __attribute__((unused))
-hakios_vreg_find(struct hakios_vreg *v, const struct cmd_db_header *db, uint32_t size, const char *name, unsigned kind)
+darwin_vreg_find(struct darwin_vreg *v, const struct cmd_db_header *db, uint32_t size, const char *name, unsigned kind)
 {
 	uint32_t address;
 
@@ -138,21 +138,21 @@ hakios_vreg_find(struct hakios_vreg *v, const struct cmd_db_header *db, uint32_t
 	v->address = 0;
 	v->kind = (uint8_t)kind;
 	v->level_count = 0;
-	if (!hakios_cmd_db_valid(db)) {
-		hakios_say("vreg: %s: no command database\n", name);
+	if (!darwin_cmd_db_valid(db)) {
+		darwin_say("vreg: %s: no command database\n", name);
 		return false;
 	}
-	address = hakios_cmd_db_levels(db, size, name, kind == CMD_DB_ARC ? v->levels : NULL, VREG_MOST_LEVELS, &v->level_count);
+	address = darwin_cmd_db_levels(db, size, name, kind == CMD_DB_ARC ? v->levels : NULL, VREG_MOST_LEVELS, &v->level_count);
 	if (address == 0) {
-		hakios_say("vreg: RPMh has no %s\n", name);
+		darwin_say("vreg: RPMh has no %s\n", name);
 		return false;
 	}
 	if (VREG_KIND_OF(address) != kind) {
-		hakios_say("vreg: %s (%#x) is a resource of kind %u, not %u\n", name, address, VREG_KIND_OF(address), kind);
+		darwin_say("vreg: %s (%#x) is a resource of kind %u, not %u\n", name, address, VREG_KIND_OF(address), kind);
 		return false;
 	}
 	if (kind == CMD_DB_ARC && v->level_count == 0) {
-		hakios_say("vreg: %s (%#x) lists no levels\n", name, address);
+		darwin_say("vreg: %s (%#x) lists no levels\n", name, address);
 		return false;
 	}
 	v->address = address;
@@ -161,10 +161,10 @@ hakios_vreg_find(struct hakios_vreg *v, const struct cmd_db_header *db, uint32_t
 
 /* one write into the request; false (and the request refused) when sixteen are there already */
 static inline bool
-hakios_vreg_add(struct hakios_vreg_request *r, struct hakios_vreg *v, uint32_t offset, uint32_t data, bool on)
+darwin_vreg_add(struct darwin_vreg_request *r, struct darwin_vreg *v, uint32_t offset, uint32_t data, bool on)
 {
 	if (r->count >= RPMH_MOST_COMMANDS) {
-		hakios_say("vreg: %s: a request holds sixteen writes\n", v->name);
+		darwin_say("vreg: %s: a request holds sixteen writes\n", v->name);
 		r->refused = true;
 		return false;
 	}
@@ -176,7 +176,7 @@ hakios_vreg_add(struct hakios_vreg_request *r, struct hakios_vreg *v, uint32_t o
 }
 
 static inline bool
-hakios_vreg_refuse(struct hakios_vreg_request *r)
+darwin_vreg_refuse(struct darwin_vreg_request *r)
 {
 	r->refused = true;
 	return false;
@@ -187,7 +187,7 @@ hakios_vreg_refuse(struct hakios_vreg_request *r)
  * regulator framework picks the lowest selector at or above what is asked. 0: out of its range.
  */
 static inline uint32_t __attribute__((unused))
-hakios_vreg_set_point(const struct hakios_vreg_range *range, uint32_t mv)
+darwin_vreg_set_point(const struct darwin_vreg_range *range, uint32_t mv)
 {
 	uint32_t steps;
 
@@ -205,26 +205,26 @@ hakios_vreg_set_point(const struct hakios_vreg_range *range, uint32_t mv)
  * refuses the whole request.
  */
 static inline bool __attribute__((unused))
-hakios_vreg_on(struct hakios_vreg_request *r, struct hakios_vreg *v, uint32_t mv, uint32_t mode,
-    const struct hakios_vreg_range *range)
+darwin_vreg_on(struct darwin_vreg_request *r, struct darwin_vreg *v, uint32_t mv, uint32_t mode,
+    const struct darwin_vreg_range *range)
 {
 	uint32_t at = mv;
 
 	if (v->address == 0 || v->kind != CMD_DB_VRM) {
-		hakios_say("vreg: %s is no regulator RPMh was found to have\n", v->name);
-		return hakios_vreg_refuse(r);
+		darwin_say("vreg: %s is no regulator RPMh was found to have\n", v->name);
+		return darwin_vreg_refuse(r);
 	}
-	if (mv == 0 || (range != NULL && (at = hakios_vreg_set_point(range, mv)) == 0)) {
-		hakios_say("vreg: %s cannot be set to %u mV (%u to %u)\n", v->name, mv, range != NULL ? range->min_mv : 0,
+	if (mv == 0 || (range != NULL && (at = darwin_vreg_set_point(range, mv)) == 0)) {
+		darwin_say("vreg: %s cannot be set to %u mV (%u to %u)\n", v->name, mv, range != NULL ? range->min_mv : 0,
 		    range != NULL ? range->max_mv : 0);
-		return hakios_vreg_refuse(r);
+		return darwin_vreg_refuse(r);
 	}
 	if (mode > 7) {
-		hakios_say("vreg: %s: no mode %u\n", v->name, mode);
-		return hakios_vreg_refuse(r);
+		darwin_say("vreg: %s: no mode %u\n", v->name, mode);
+		return darwin_vreg_refuse(r);
 	}
-	return hakios_vreg_add(r, v, VRM_VOLTAGE, at, true) && hakios_vreg_add(r, v, VRM_MODE, mode, true) &&
-	       hakios_vreg_add(r, v, VRM_ENABLE, 1, true);
+	return darwin_vreg_add(r, v, VRM_VOLTAGE, at, true) && darwin_vreg_add(r, v, VRM_MODE, mode, true) &&
+	       darwin_vreg_add(r, v, VRM_ENABLE, 1, true);
 }
 
 /*
@@ -232,7 +232,7 @@ hakios_vreg_on(struct hakios_vreg_request *r, struct hakios_vreg *v, uint32_t mv
  * -1, or the top with `clamp' (what Linux does, and what the GPU's management unit is told of MX).
  */
 static inline int __attribute__((unused))
-hakios_vreg_level_index(const struct hakios_vreg *v, uint32_t level, bool clamp)
+darwin_vreg_level_index(const struct darwin_vreg *v, uint32_t level, bool clamp)
 {
 	for (unsigned i = 0; i < v->level_count; i++) {
 		if (level <= v->levels[i]) {
@@ -244,20 +244,20 @@ hakios_vreg_level_index(const struct hakios_vreg *v, uint32_t level, bool clamp)
 
 /* A rail at `level' (RPMH_REGULATOR_LEVEL_...): its place in the list. One above the rail's top refuses the request. */
 static inline bool __attribute__((unused))
-hakios_vreg_level(struct hakios_vreg_request *r, struct hakios_vreg *v, uint32_t level)
+darwin_vreg_level(struct darwin_vreg_request *r, struct darwin_vreg *v, uint32_t level)
 {
 	int at;
 
 	if (v->address == 0 || v->kind != CMD_DB_ARC || v->level_count == 0) {
-		hakios_say("vreg: %s is no rail RPMh was found to have\n", v->name);
-		return hakios_vreg_refuse(r);
+		darwin_say("vreg: %s is no rail RPMh was found to have\n", v->name);
+		return darwin_vreg_refuse(r);
 	}
-	at = hakios_vreg_level_index(v, level, false);
+	at = darwin_vreg_level_index(v, level, false);
 	if (at < 0) {
-		hakios_say("vreg: %s has no level %u (its top is %u)\n", v->name, level, v->levels[v->level_count - 1]);
-		return hakios_vreg_refuse(r);
+		darwin_say("vreg: %s has no level %u (its top is %u)\n", v->name, level, v->levels[v->level_count - 1]);
+		return darwin_vreg_refuse(r);
 	}
-	return hakios_vreg_add(r, v, ARC_LEVEL, (uint32_t)at, true);
+	return darwin_vreg_add(r, v, ARC_LEVEL, (uint32_t)at, true);
 }
 
 /*
@@ -267,25 +267,25 @@ hakios_vreg_level(struct hakios_vreg_request *r, struct hakios_vreg *v, uint32_t
  * says is ours; nothing is added for a supply never voted for.
  */
 static inline bool __attribute__((unused))
-hakios_vreg_off(struct hakios_vreg_request *r, struct hakios_vreg *v)
+darwin_vreg_off(struct darwin_vreg_request *r, struct darwin_vreg *v)
 {
 	if (!v->voted || v->address == 0) {
 		return true;
 	}
 	if (v->kind == CMD_DB_ARC) {
-		return hakios_vreg_add(r, v, ARC_LEVEL, 0, false);
+		return darwin_vreg_add(r, v, ARC_LEVEL, 0, false);
 	}
-	return hakios_vreg_add(r, v, VRM_ENABLE, 0, false);
+	return darwin_vreg_add(r, v, VRM_ENABLE, 0, false);
 }
 
 /*
  * The request sent through the sequencer at `rsc' (mapped; its slot sets at `tcs_offset': the SoC file's
- * rpmh { }), the caller holding hakios_rpmh_lock(). NULL when RPMh has said done, else what went wrong
+ * rpmh { }), the caller holding darwin_rpmh_lock(). NULL when RPMh has said done, else what went wrong
  * (board/rpmh.h's RPMH_SAYS_..., or VREG_SAYS_REFUSED: nothing was sent). Each supply's `voted' follows:
  * cast once sent, withdrawn once done. The request is emptied, to be built again.
  */
 static inline const char * __attribute__((unused))
-hakios_vreg_send(vm_offset_t rsc, uint32_t tcs_offset, struct hakios_vreg_request *r)
+darwin_vreg_send(vm_offset_t rsc, uint32_t tcs_offset, struct darwin_vreg_request *r)
 {
 	const char *problem;
 	bool sent, done;
@@ -296,7 +296,7 @@ hakios_vreg_send(vm_offset_t rsc, uint32_t tcs_offset, struct hakios_vreg_reques
 		r->refused = false;
 		return problem;
 	}
-	problem = hakios_rpmh_send_rsc(rsc, tcs_offset, r->address, r->data, r->count);
+	problem = darwin_rpmh_send_rsc(rsc, tcs_offset, r->address, r->data, r->count);
 	done = problem == NULL;
 	sent = done || strcmp(problem, RPMH_SAYS_NO_ANSWER) == 0;      /* (the words, not where they are) */
 	for (unsigned i = 0; i < r->count; i++) {
@@ -307,7 +307,7 @@ hakios_vreg_send(vm_offset_t rsc, uint32_t tcs_offset, struct hakios_vreg_reques
 		}
 	}
 	if (problem != NULL) {
-		hakios_say("vreg: a request of %u writes, the first to %s: %s\n", r->count, r->of[0]->name, problem);
+		darwin_say("vreg: a request of %u writes, the first to %s: %s\n", r->count, r->of[0]->name, problem);
 	}
 	r->count = 0;
 	return problem;
@@ -339,24 +339,24 @@ hakios_vreg_send(vm_offset_t rsc, uint32_t tcs_offset, struct hakios_vreg_reques
 #define PMIC_VREG_SAYS_NOT_READY "the regulator does not become ready"
 
 /* one regulator of a PMIC, as a driver keeps it */
-struct hakios_pmic_vreg {
+struct darwin_pmic_vreg {
 	const char *            name;           /* in what is said: the board's name for it, "ldo4" */
-	vm_offset_t             read;           /* its channel in the observer (hakios_spmi_observer()) */
-	vm_offset_t             write;          /* its channel mapped for writing (hakios_spmi_map_write()); 0: read only */
-	struct hakios_vreg_range range;         /* what its kind can be set to */
+	vm_offset_t             read;           /* its channel in the observer (darwin_spmi_observer()) */
+	vm_offset_t             write;          /* its channel mapped for writing (darwin_spmi_map_write()); 0: read only */
+	struct darwin_vreg_range range;         /* what its kind can be set to */
 	bool                    changed;        /* `was' holds what was there before this driver changed it */
 	uint8_t                 was[4];         /* VSET_LB, VSET_UB, MODE, ENABLE as found */
 };
 
 /* what a regulator says of itself */
-struct hakios_pmic_vreg_state {
+struct darwin_pmic_vreg_state {
 	uint8_t         type, subtype, mode;
 	uint32_t        mv;                     /* its set point */
 	bool            enabled, ready;
 };
 
 static inline bool
-hakios_pmic_vreg_type(uint8_t type)
+darwin_pmic_vreg_type(uint8_t type)
 {
 	return type == PMIC_TYPE_BUCK || type == PMIC_TYPE_LDO || type == PMIC_TYPE_FTS || type == PMIC_TYPE_ULT_LDO ||
 	       type == PMIC_TYPE_ULT_BUCK;
@@ -364,13 +364,13 @@ hakios_pmic_vreg_type(uint8_t type)
 
 /* What the regulator says of itself: two reads, its type and status, its set point to its enable. NULL, or what went wrong. */
 static inline const char * __attribute__((unused))
-hakios_pmic_vreg_read(const struct hakios_pmic_vreg *p, struct hakios_pmic_vreg_state *s)
+darwin_pmic_vreg_read(const struct darwin_pmic_vreg *p, struct darwin_pmic_vreg_state *s)
 {
 	uint8_t head[5], set[7];
 	const char *problem;
 
-	if ((problem = hakios_spmi_read(p->read, PMIC_VREG_TYPE, head, 5)) != NULL ||
-	    (problem = hakios_spmi_read(p->read, PMIC_VREG_VSET_LB, set, 7)) != NULL) {
+	if ((problem = darwin_spmi_read(p->read, PMIC_VREG_TYPE, head, 5)) != NULL ||
+	    (problem = darwin_spmi_read(p->read, PMIC_VREG_VSET_LB, set, 7)) != NULL) {
 		return problem;
 	}
 	s->type = head[0];
@@ -379,20 +379,20 @@ hakios_pmic_vreg_read(const struct hakios_pmic_vreg *p, struct hakios_pmic_vreg_
 	s->mv = (uint32_t)set[0] | (uint32_t)set[1] << 8;
 	s->mode = set[PMIC_VREG_MODE - PMIC_VREG_VSET_LB];
 	s->enabled = (set[PMIC_VREG_ENABLE - PMIC_VREG_VSET_LB] & PMIC_VREG_ON) != 0;
-	return hakios_pmic_vreg_type(s->type) ? NULL : PMIC_VREG_SAYS_NOT_ONE;
+	return darwin_pmic_vreg_type(s->type) ? NULL : PMIC_VREG_SAYS_NOT_ONE;
 }
 
 /* the regulator read and checked before a write: one that is not a regulator, or not ours to write, is refused */
 static inline const char *
-hakios_pmic_vreg_before(struct hakios_pmic_vreg *p, struct hakios_pmic_vreg_state *s)
+darwin_pmic_vreg_before(struct darwin_pmic_vreg *p, struct darwin_pmic_vreg_state *s)
 {
 	const char *problem;
 
 	if (p->write == 0) {
 		return PMIC_VREG_SAYS_READ_ONLY;
 	}
-	if ((problem = hakios_pmic_vreg_read(p, s)) != NULL) {
-		hakios_say("vreg: PMIC regulator %s: %s (type %#x)\n", p->name, problem, s->type);
+	if ((problem = darwin_pmic_vreg_read(p, s)) != NULL) {
+		darwin_say("vreg: PMIC regulator %s: %s (type %#x)\n", p->name, problem, s->type);
 		return problem;
 	}
 	if (!p->changed) {
@@ -410,31 +410,31 @@ hakios_pmic_vreg_before(struct hakios_pmic_vreg *p, struct hakios_pmic_vreg_stat
  * refused, nothing written. NULL, or what went wrong.
  */
 static inline const char * __attribute__((unused))
-hakios_pmic_vreg_set(struct hakios_pmic_vreg *p, uint32_t mv, int mode)
+darwin_pmic_vreg_set(struct darwin_pmic_vreg *p, uint32_t mv, int mode)
 {
-	struct hakios_pmic_vreg_state s = { 0 };
-	uint32_t at = hakios_vreg_set_point(&p->range, mv);
+	struct darwin_pmic_vreg_state s = { 0 };
+	uint32_t at = darwin_vreg_set_point(&p->range, mv);
 	const char *problem;
 
 	if (at == 0 || mode > 7) {
-		hakios_say("vreg: PMIC regulator %s cannot be set to %u mV (%u to %u), mode %d\n", p->name, mv, p->range.min_mv,
+		darwin_say("vreg: PMIC regulator %s cannot be set to %u mV (%u to %u), mode %d\n", p->name, mv, p->range.min_mv,
 		    p->range.max_mv, mode);
 		return PMIC_VREG_SAYS_RANGE;
 	}
-	if ((problem = hakios_pmic_vreg_before(p, &s)) != NULL) {
+	if ((problem = darwin_pmic_vreg_before(p, &s)) != NULL) {
 		return problem;
 	}
 	if (s.mv != at) {
 		const uint8_t set[2] = { (uint8_t)at, (uint8_t)(at >> 8) };
 
 		p->changed = true;
-		if ((problem = hakios_spmi_write_bytes(p->write, PMIC_VREG_VSET_LB, set, 2)) != NULL) {
+		if ((problem = darwin_spmi_write_bytes(p->write, PMIC_VREG_VSET_LB, set, 2)) != NULL) {
 			return problem;
 		}
 	}
 	if (mode >= 0 && s.mode != (uint8_t)mode) {
 		p->changed = true;
-		problem = hakios_spmi_write(p->write, PMIC_VREG_MODE, (uint8_t)mode);
+		problem = darwin_spmi_write(p->write, PMIC_VREG_MODE, (uint8_t)mode);
 	}
 	return problem;
 }
@@ -444,36 +444,36 @@ hakios_pmic_vreg_set(struct hakios_pmic_vreg *p, uint32_t mv, int mode)
  * enable register's other bits are kept. NULL, or what went wrong.
  */
 static inline const char * __attribute__((unused))
-hakios_pmic_vreg_enable(struct hakios_pmic_vreg *p, bool on)
+darwin_pmic_vreg_enable(struct darwin_pmic_vreg *p, bool on)
 {
-	struct hakios_pmic_vreg_state s = { 0 };
+	struct darwin_pmic_vreg_state s = { 0 };
 	const char *problem;
 	uint8_t enable;
 
-	if ((problem = hakios_pmic_vreg_before(p, &s)) != NULL) {
+	if ((problem = darwin_pmic_vreg_before(p, &s)) != NULL) {
 		return problem;
 	}
 	if (s.enabled != on) {
-		if ((problem = hakios_spmi_read(p->read, PMIC_VREG_ENABLE, &enable, 1)) != NULL) {
+		if ((problem = darwin_spmi_read(p->read, PMIC_VREG_ENABLE, &enable, 1)) != NULL) {
 			return problem;
 		}
 		p->changed = true;
 		enable = on ? enable | PMIC_VREG_ON : enable & (uint8_t)~PMIC_VREG_ON;
-		if ((problem = hakios_spmi_write(p->write, PMIC_VREG_ENABLE, enable)) != NULL) {
+		if ((problem = darwin_spmi_write(p->write, PMIC_VREG_ENABLE, enable)) != NULL) {
 			return problem;
 		}
 	}
 	for (uint32_t waited = 0; on; waited += 50) {
 		uint8_t status = 0;
 
-		if ((problem = hakios_spmi_read(p->read, PMIC_VREG_STATUS1, &status, 1)) != NULL) {
+		if ((problem = darwin_spmi_read(p->read, PMIC_VREG_STATUS1, &status, 1)) != NULL) {
 			return problem;
 		}
 		if (status & PMIC_VREG_READY) {
 			break;
 		}
 		if (waited >= PMIC_VREG_READY_US) {
-			hakios_say("vreg: PMIC regulator %s is not ready %u us after its enable (status %#x)\n", p->name, waited, status);
+			darwin_say("vreg: PMIC regulator %s is not ready %u us after its enable (status %#x)\n", p->name, waited, status);
 			return PMIC_VREG_SAYS_NOT_READY;
 		}
 		spin_us(50);
@@ -483,7 +483,7 @@ hakios_pmic_vreg_enable(struct hakios_pmic_vreg *p, bool on)
 
 /* What this driver changed of the regulator put back: its enable first, then its mode and its set point. */
 static inline const char * __attribute__((unused))
-hakios_pmic_vreg_restore(struct hakios_pmic_vreg *p)
+darwin_pmic_vreg_restore(struct darwin_pmic_vreg *p)
 {
 	const char *problem;
 	uint8_t enable;
@@ -491,14 +491,14 @@ hakios_pmic_vreg_restore(struct hakios_pmic_vreg *p)
 	if (!p->changed) {
 		return NULL;
 	}
-	if ((problem = hakios_spmi_read(p->read, PMIC_VREG_ENABLE, &enable, 1)) != NULL ||
-	    (problem = hakios_spmi_write(p->write, PMIC_VREG_ENABLE, (uint8_t)((enable & ~PMIC_VREG_ON) | p->was[3]))) != NULL ||
-	    (problem = hakios_spmi_write(p->write, PMIC_VREG_MODE, p->was[2])) != NULL ||
-	    (problem = hakios_spmi_write_bytes(p->write, PMIC_VREG_VSET_LB, p->was, 2)) != NULL) {
+	if ((problem = darwin_spmi_read(p->read, PMIC_VREG_ENABLE, &enable, 1)) != NULL ||
+	    (problem = darwin_spmi_write(p->write, PMIC_VREG_ENABLE, (uint8_t)((enable & ~PMIC_VREG_ON) | p->was[3]))) != NULL ||
+	    (problem = darwin_spmi_write(p->write, PMIC_VREG_MODE, p->was[2])) != NULL ||
+	    (problem = darwin_spmi_write_bytes(p->write, PMIC_VREG_VSET_LB, p->was, 2)) != NULL) {
 		return problem;
 	}
 	p->changed = false;
 	return NULL;
 }
 
-#endif /* HAKIOS_QCOM_VREG_H */
+#endif /* DARWIN_QCOM_VREG_H */

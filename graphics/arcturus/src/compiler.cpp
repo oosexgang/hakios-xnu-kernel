@@ -499,7 +499,7 @@ bool scratchToLocal(nir_shader* nir) {
     }
     if (!ok || uses.empty()) return false;
     const unsigned words = (nir->scratch_size + 3) / 4;
-    nir_variable* var = nir_local_variable_create(entry, glsl_array_type(glsl_uint_type(), words, 0), "hakios_scratch");
+    nir_variable* var = nir_local_variable_create(entry, glsl_array_type(glsl_uint_type(), words, 0), "darwin_scratch");
     nir_builder b = nir_builder_create(entry);
     for (nir_intrinsic_instr* in : uses) {
         b.cursor = nir_before_instr(&in->instr);

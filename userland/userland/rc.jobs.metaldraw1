@@ -1,4 +1,4 @@
-# Commands run by the launchd job com.hakios.demo (RC_JOBS=rc.jobs.metaldraw1).
+# Commands run by the launchd job com.darwin.demo (RC_JOBS=rc.jobs.metaldraw1).
 #
 # Slice 1 of the fragment-shader sweep: shaders 60..119 of
 # AppleMetalGLRenderer's library, drawn through the Metal driver, one line each.
@@ -7,4 +7,4 @@
 # the middle, and the boot's own noise fills most of that first 256 KB -- so about seventy
 # lines of sweep survive per boot. Two single-boot runs stopped at exactly 64 shaders and the
 # limit looked like the driver's until the line number gave it away (2572 of 11480).
-/hakios/bin/metal_drv_test --draw-all 60 60 /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib
+/darwin/bin/metal_drv_test --draw-all 60 60 /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib

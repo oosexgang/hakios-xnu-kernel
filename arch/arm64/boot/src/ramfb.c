@@ -10,7 +10,7 @@
  */
 #define PHONE_WIDTH     1125            /* the screen of the iPhone X, whose identity we carry */
 #define PHONE_HEIGHT    2436
-/* HAKIOS_RAMFB_HEIGHT: QEMU's ramfb refuses a mode taller than 2048 (bochs-vbe's
+/* DARWIN_RAMFB_HEIGHT: QEMU's ramfb refuses a mode taller than 2048 (bochs-vbe's
  * VBE_DISPI_MAX_YRES), so the panel is asked for 2048 rows and the kernel scales the
  * 1125x2436 display into it -- the same thing it does on a real phone. */
 #define RAMFB_HEIGHT    2048
@@ -76,7 +76,7 @@ ramfb_phone_screen(void)
 	dma.address = __builtin_bswap64((uint64_t)(uintptr_t)&cfg);
 	*(volatile uint64_t *)(FW_CFG_BASE + 16) = __builtin_bswap64((uint64_t)(uintptr_t)&dma);
 	if (dma.control != 0) {
-		/* HAKIOS: this is the value we wrote ourselves; nothing writes back into it, so it
+		/* DARWIN_TREE: this is the value we wrote ourselves; nothing writes back into it, so it
 		 * says nothing about whether the request worked. QEMU's ramfb refuses a mode taller
 		 * than 2048 (VBE_DISPI_MAX_YRES), and the mode it takes is the one in the panel. */
 		print("ramfb: control %x after the request (the mode is taken as it stands)\n",

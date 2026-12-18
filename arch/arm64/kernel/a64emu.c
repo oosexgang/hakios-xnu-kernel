@@ -36,7 +36,7 @@
 #include <arm64/proc_reg.h>
 #include <machine/atomic.h>
 
-bool hakios_a64emu(arm_context_t *context);
+bool darwin_a64emu(arm_context_t *context);
 
 enum {
 	EMU_RET, EMU_BR, EMU_BLR, EMU_PAC, EMU_PACGA, EMU_LDRA, EMU_RCPC2, EMU_FJCVTZS, EMU_SB, EMU_KINDS
@@ -250,7 +250,7 @@ emulate(arm_context_t *context, uint32_t instr, unsigned *kind)
 }
 
 bool
-hakios_a64emu(arm_context_t *context)
+darwin_a64emu(arm_context_t *context)
 {
 	arm_saved_state_t *ss = &context->ss;
 	uint64_t pc;

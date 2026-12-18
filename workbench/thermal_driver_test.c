@@ -47,7 +47,7 @@ temperature(unsigned controller, unsigned which, int tenths)
 }
 
 uint32_t
-hakios_test_rd(vm_offset_t a)
+darwin_test_rd(vm_offset_t a)
 {
 	for (unsigned c = 0; c < 2; c++) {
 		uint32_t base = osm ? (c ? 0 : OSM_TSENS) : c ? TSENS1 : TSENS0;
@@ -108,7 +108,7 @@ hakios_test_rd(vm_offset_t a)
 }
 
 void
-hakios_test_wr(vm_offset_t a, uint32_t v)
+darwin_test_wr(vm_offset_t a, uint32_t v)
 {
 	if (osm && (a == OSM0 + 0x920 || a == OSM1 + 0x920)) {
 		same_again += perf[a == OSM1 + 0x920] == v;
@@ -126,11 +126,11 @@ hakios_test_wr(vm_offset_t a, uint32_t v)
 }
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
-void hakios_backlight_set_cap(uint32_t level) { cap = level; }
-uint32_t hakios_adreno_core_mhz(void) { return 550; }
+void darwin_backlight_set_cap(uint32_t level) { cap = level; }
+uint32_t darwin_adreno_core_mhz(void) { return 550; }
 
 void
-hakios_tl(const char *format, ...)
+darwin_tl(const char *format, ...)
 {
 	va_list list;
 	size_t at = strlen(tl_lines);
@@ -150,7 +150,7 @@ static unsigned scmi_asked, scmi_domains, scmi_refusals;
 static uint32_t scmi_found[3], scmi_top[3];
 static volatile uint32_t scmi_level[3];
 int
-hakios_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top)
+darwin_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top)
 {
 	if (domain >= scmi_domains) {
 		return 0;
@@ -160,7 +160,7 @@ hakios_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top)
 	return 1;
 }
 int
-hakios_scmi_perf_set(unsigned domain, uint32_t level)
+darwin_scmi_perf_set(unsigned domain, uint32_t level)
 {
 	scmi_asked++;
 	if (domain >= scmi_domains || scmi_refusals > 0) {
@@ -172,7 +172,7 @@ hakios_scmi_perf_set(unsigned domain, uint32_t level)
 }
 
 #include "board/board.c"
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/thermal.c"
 
 /* ---- the scenarios ------------------------------------------------------------------------------ */
@@ -204,7 +204,7 @@ looks_by_default(void)
 {
 	phone(900);
 	boot_args = "th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	WAIT_FOR(get("hottest") == 900, 1000);
 	CHECK((int32_t)get("hottest") == 900, "%d", (int32_t)get("hottest"));
 	usleep(300000);
@@ -219,7 +219,7 @@ off_when_asked(void)
 {
 	phone(900);
 	boot_args = "thermal=0";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	usleep(100000);
 	CHECK(writes == 0 && foreign == 0 && perf[0] == ROWS - 1 && tl_lines[0] == 0, "nothing touched");
 }
@@ -233,7 +233,7 @@ throttled_by_the_hardware(void)
 	temperature(1, 5, 820);
 	lmh[1] = 63;                            /* 1209.6 MHz */
 	boot_args = "thermal=1 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	WAIT_FOR(strstr(tl_lines, "limit") != NULL, 1000);
 	CHECK(strstr(tl_lines, " hottest 820 sensor 21 limit 1920,1209,1920 asked 1920,1920,1920 ") != NULL, "the line: %.200s", tl_lines);
 	CHECK(writes == 0, "looking only: nothing written");
@@ -244,7 +244,7 @@ look_only(void)
 {
 	phone(900);
 	boot_args = "thermal=1 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	WAIT_FOR(get("hottest") == 900, 1000);
 	CHECK((int32_t)get("hottest") == 900, "%d", (int32_t)get("hottest"));
 	usleep(400000);
@@ -258,7 +258,7 @@ heat_and_cool(void)
 {
 	phone(500);
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	CHECK(get("most") == 5, "the small group from row 8 to its floor row 3: %u", get("most"));
 	usleep(300000);
 	CHECK(get("step") == 0 && writes == 0 && cap == 1000, "cool: nothing");
@@ -294,7 +294,7 @@ osm_chip(void)
 	osm = true;
 	lmh[1] = 600;                           /* 11520 MHz: [9:0] counts, not [7:0] */
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	WAIT_FOR(strstr(tl_lines, "limit") != NULL, 1000);
 	CHECK(strstr(tl_lines, " hottest 600 sensor 3 limit 1920,11520 asked 1920,1920 ") != NULL, "the line: %.200s", tl_lines);
 	CHECK(get("most") == 5, "the small group from row 8 to its floor row 3: %u", get("most"));
@@ -314,7 +314,7 @@ group_not_in_charge(void)
 	phone(500);
 	enabled[1] = 0;
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	CHECK(logged("thermal: group 1: the hardware is not in charge of its clock: looked at, never held back"), "said: %s", log_text);
 	phone(720);
 	enabled[1] = 0;
@@ -348,7 +348,7 @@ scmi_heat_and_cool(void)
 {
 	scmi_phone(500);
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	CHECK(get("most") == 9, "the second domain from its top 12 to 3: %u", get("most"));
 	usleep(300000);
 	CHECK(get("step") == 0 && scmi_asked == 0 && writes == 0, "cool: nothing asked");
@@ -367,7 +367,7 @@ scmi_refused(void)
 {
 	scmi_phone(500);
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	scmi_refusals = 3;
 	scmi_phone(720);
 	scmi_refusals = 3;
@@ -382,7 +382,7 @@ scmi_refused_at_critical(void)
 {
 	scmi_phone(500);
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	usleep(200000);
 	scmi_phone(960);
 	scmi_refusals = 2;
@@ -396,12 +396,12 @@ critical(void)
 {
 	phone(500);
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	usleep(200000);
 	phone(960);
 	WAIT_FOR(get("step") == 5 && perf[0] == 3 && perf[1] == 4, 500);
 	CHECK(get("step") == 5 && perf[0] == 3 && perf[1] == 4, "all the way at once: step %u", get("step"));
-	hakios_thermal_quiesce();
+	darwin_thermal_quiesce();
 	CHECK(perf[0] == ROWS - 1 && perf[1] == ROWS - 1, "the loader gets them back: %u %u", perf[0], perf[1]);
 }
 
@@ -411,7 +411,7 @@ never_raises(void)
 	phone(500);
 	perf[0] = perf[1] = perf[2] = 0;        /* cpufreq=0: 300 MHz */
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	phone(800);
 	perf[0] = perf[1] = perf[2] = 0;
 	usleep(500000);
@@ -427,7 +427,7 @@ row_past_the_table(void)
 	phone(500);
 	perf[0] = 0x80000037;
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	CHECK(get("most") == 5, "held back from the table's last row, 8, to the floor, 3: %u", get("most"));
 	phone(800);
 	perf[0] = 0x80000037;
@@ -443,7 +443,7 @@ sensor_between_readings(void)
 	phone(900);                             /* the hottest is 90.0 C, the other 85.0 C */
 	between[0][3] = 3;                      /* the hottest answers every fourth time it is asked */
 	boot_args = "thermal=1 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	usleep(500000);
 	CHECK((int32_t)get("hottest") == 900, "the hottest is still seen: %d", (int32_t)get("hottest"));
 	between[0][3] = 5;                      /* ... and one that does not answer in four tries is left out that time */
@@ -464,7 +464,7 @@ silent_sensors(void)
 
 	phone(720);
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	WAIT_FOR(get("step") >= 3, 2000);
 	for (unsigned c = 0; c < 2; c++) {
 		for (unsigned s = 0; s < 16; s++) {
@@ -497,7 +497,7 @@ hottest_sensor_silent(void)
 
 	phone(720);                             /* 72.0 C, the other sensor 67.0 C */
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	WAIT_FOR(get("step") >= 3, 2000);
 	sensor[0][3] = 0;                       /* the hot one: no reading */
 	temperature(1, 1, 550);                 /* the other: 55.0 C, under the clear */
@@ -541,7 +541,7 @@ silence_said_once_each_time(void)
 
 	phone(720);
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	WAIT_FOR(get("step") >= 3, 2000);
 	sensor[0][3] = 0;                       /* the hot one: no reading */
 	temperature(1, 1, 550);                 /* the other: under the clear */
@@ -571,7 +571,7 @@ tuned_while_running(void)
 {
 	phone(650);
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	usleep(300000);
 	CHECK(get("step") == 0, "65 C under the default trip");
 	set_as_root("trip", 600);
@@ -587,7 +587,7 @@ thresholds_held_to_sense(void)
 {
 	phone(685);
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	CHECK(try_as_root("critical", 1500) == EINVAL && get("critical") == 950, "critical 150 C refused: %u", get("critical"));
 	CHECK(try_as_root("trip", -5) == EINVAL && get("trip") == 700, "a negative trip refused: %u", get("trip"));
 	CHECK(try_as_root("critical", 900) == 0 && get("critical") == 900, "a lower critical taken: %u", get("critical"));
@@ -608,7 +608,7 @@ unknown_board(void)
 	phone(900);
 	board = "some-new-phone";
 	boot_args = "thermal=2";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	usleep(100000);
 	CHECK(writes == 0 && foreign == 0, "nothing touched");
 	CHECK(logged("no thermal { }"), "said so");
@@ -621,7 +621,7 @@ board_without_thermal(void)
 	phone(900);
 	board = "qemu-virt";
 	boot_args = "thermal=2";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	usleep(100000);
 	CHECK(writes == 0 && foreign == 0, "nothing touched");
 	CHECK(logged("no thermal { }"), "said so");
@@ -632,7 +632,7 @@ bad_policy(void)
 {
 	phone(500);
 	boot_args = "thermal=2 th_trip=900 th_clear=950 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	CHECK(logged("the defaults"), "a clear above the trip is refused");
 	CHECK((int32_t)get("trip") == 700 && (int32_t)get("clear") == 620, "%d %d", (int32_t)get("trip"), (int32_t)get("clear"));
 }
@@ -643,7 +643,7 @@ clear_at_the_trip(void)
 {
 	phone(500);
 	boot_args = "thermal=2 th_trip=800 th_clear=800 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	CHECK(logged("the defaults") && (int32_t)get("trip") == 700, "a clear at the trip is refused: %s", log_text);
 }
 
@@ -653,7 +653,7 @@ said_off(void)
 {
 	phone(900);
 	boot_args = "thermal=0";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	usleep(100000);
 	CHECK(writes == 0 && foreign == 0 && !logged("thermal:"), "nothing touched or said: %s", log_text);
 }
@@ -664,7 +664,7 @@ read_again_within(const char *boot, unsigned ms)
 {
 	phone(900);
 	boot_args = boot;
-	hakios_thermal_init();
+	darwin_thermal_init();
 	WAIT_FOR(get("hottest") == 900, 1000);
 	temperature(0, 3, 950);
 	usleep(ms * 1000);
@@ -693,7 +693,7 @@ said_every_tenth_look(void)
 {
 	phone(900);
 	boot_args = "thermal=1 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	WAIT_FOR(logged("thermal: hottest sensor 90.0 C (thermal=1: looking only)"), 1000);
 	CHECK(logged("thermal: hottest sensor 90.0 C (thermal=1: looking only)"), "the first look said: %s", log_text);
 	temperature(0, 3, 910);
@@ -709,7 +709,7 @@ below_freezing_said(void)
 {
 	phone(-5);                              /* the other sensor at -5.5 C */
 	boot_args = "thermal=1 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	WAIT_FOR(logged("thermal: hottest sensor"), 1000);
 	CHECK((int32_t)get("hottest") == -5, "%d", (int32_t)get("hottest"));
 	CHECK(logged("thermal: hottest sensor -0.5 C (thermal=1: looking only)"), "said: %s", log_text);
@@ -724,12 +724,12 @@ step_for_the_gpu(void)
 
 	phone(500);
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
-	CHECK(hakios_thermal_step(&of) == 0 && of == 5, "cool: 0 of 5, not %u of %u", hakios_thermal_step(NULL), of);
+	darwin_thermal_init();
+	CHECK(darwin_thermal_step(&of) == 0 && of == 5, "cool: 0 of 5, not %u of %u", darwin_thermal_step(NULL), of);
 	CHECK(!logged("looking only"), "thermal=2 does not say it only looks: %s", log_text);
 	phone(960);
-	WAIT_FOR(hakios_thermal_step(NULL) == 5, 1000);
-	CHECK(hakios_thermal_step(&of) == 5 && of == 5, "hot: 5 of 5, not %u of %u", hakios_thermal_step(NULL), of);
+	WAIT_FOR(darwin_thermal_step(NULL) == 5, 1000);
+	CHECK(darwin_thermal_step(&of) == 5 && of == 5, "hot: 5 of 5, not %u of %u", darwin_thermal_step(NULL), of);
 }
 
 /* thermal=2 on a chip without EPSS whose firmware gives no SCMI levels: looking only, and said */
@@ -739,7 +739,7 @@ scmi_without_levels(void)
 	scmi_phone(900);
 	scmi_domains = 0;
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	CHECK(logged("SCMI gave no levels") && logged("(thermal=1: looking only)"), "said: %s", log_text);
 	usleep(300000);
 	CHECK(get("step") == 0 && scmi_asked == 0 && writes == 0, "90 C, and nothing held back or asked: step %u, %u asked",
@@ -752,9 +752,9 @@ quiesce_when_cool(void)
 {
 	phone(500);
 	boot_args = "thermal=2 th_period_ms=100";
-	hakios_thermal_init();
+	darwin_thermal_init();
 	usleep(300000);
-	hakios_thermal_quiesce();
+	darwin_thermal_quiesce();
 	CHECK(writes == 0 && !logged("at the run's end"), "%u writes: %s", writes, log_text);
 }
 

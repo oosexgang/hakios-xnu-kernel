@@ -37,7 +37,7 @@
 
 #include "kernel.h"
 
-#define SPARSE_MAGIC   "HAKIOSSPARSE1\0\0\0"     /* (tools/apfs/mksparse.py writes it) */
+#define SPARSE_MAGIC   "DARWINSPARSE1\0\0\0"     /* (tools/apfs/mksparse.py writes it) */
 #define SPARSE_SECTOR  512
 
 struct sparse_header {
@@ -213,7 +213,7 @@ static const struct cdevsw sparse_cdevsw = {
 };
 
 void
-hakios_sparse_report(void)
+darwin_sparse_report(void)
 {
 	if (!sparse_ready) {
 		return;
@@ -234,7 +234,7 @@ sparse_inside(uint64_t off, uint64_t start, uint64_t count, uint64_t each, uint6
 }
 
 void
-hakios_sparse_init(void)
+darwin_sparse_init(void)
 {
 	uint64_t off = 0;
 	vm_offset_t base = 0;

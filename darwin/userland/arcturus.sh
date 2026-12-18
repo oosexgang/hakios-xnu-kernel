@@ -1,7 +1,7 @@
 #!/bin/bash
 # Arcturus Engine (arcturus-engine) for iOS 26/27, arm64e, into $OBJ (darwin/userland/env.sh): $OBJ/ArcturusEngine,
-# the executable of ArcturusEngine.bundle, which root26-darwin.sh puts into /hakios/lib/ArcturusEngine.bundle
-# (and symlinks HakiosMetal.bundle -> ArcturusEngine.bundle for flashed system volume compatibility).
+# the executable of ArcturusEngine.bundle, which root26-darwin.sh puts into /darwin/lib/ArcturusEngine.bundle
+# (and symlinks DarwinMetal.bundle -> ArcturusEngine.bundle for flashed system volume compatibility).
 #
 # Built from graphics/arcturus/runtime/ArcturusEngineCA.m + runtime/ca_paths.c over out/ios/libarcturus-engine.a
 # (make ios MESA=1) and Mesa's compiler archives (graphics/arcturus/tools/mk-mesa.sh).

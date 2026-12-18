@@ -1,5 +1,5 @@
 /*
- * The MTLB container (userland/src/hakios_metallib.h): what components/metal/tools/metallib.py reads, with every offset checked.
+ * The MTLB container (userland/src/darwin_metallib.h): what components/metal/tools/metallib.py reads, with every offset checked.
  *
  *   0x00  "MTLB"
  *   0x04  u16 u16      the container's version
@@ -16,7 +16,7 @@
  * byte, VERS four u16, OFFT three u64 (the last is the module's offset from the start of the modules), MDSZ the
  * module's size.
  */
-#include "hakios_metallib.h"
+#include "darwin_metallib.h"
 
 #include <string.h>
 
@@ -48,8 +48,8 @@ inside(uint64_t offset, uint64_t length, uint64_t size)
 }
 
 int
-hakios_metallib_parse(const uint8_t *data, size_t size, struct hakios_metallib *info,
-    struct hakios_metallib_function *out, uint32_t max, const char **why)
+darwin_metallib_parse(const uint8_t *data, size_t size, struct darwin_metallib *info,
+    struct darwin_metallib_function *out, uint32_t max, const char **why)
 {
 	uint64_t list, list_length, list_end, modules, modules_length, p;
 	uint32_t count;
@@ -78,7 +78,7 @@ hakios_metallib_parse(const uint8_t *data, size_t size, struct hakios_metallib *
 	info->count = count;
 	p = list + 4;
 	for (uint32_t i = 0; i < count; i++) {
-		struct hakios_metallib_function f = { .type = HAKIOS_METALLIB_NO_TYPE };
+		struct darwin_metallib_function f = { .type = DARWIN_METALLIB_NO_TYPE };
 		uint64_t entry, end, q;
 		int have_offset = 0, have_size = 0;
 
@@ -154,7 +154,7 @@ be32(const uint8_t *p)
 }
 
 int
-hakios_metallib_thin(const uint8_t *data, size_t size, const uint8_t **thin, size_t *thin_size, const char **why)
+darwin_metallib_thin(const uint8_t *data, size_t size, const uint8_t **thin, size_t *thin_size, const char **why)
 {
 	uint32_t count;
 
@@ -187,7 +187,7 @@ hakios_metallib_thin(const uint8_t *data, size_t size, const uint8_t **thin, siz
 }
 
 const char *
-hakios_metallib_type_name(uint8_t type)
+darwin_metallib_type_name(uint8_t type)
 {
 	static const char *const names[] = { "vertex", "fragment", "kernel", "unqualified", "visible", "extern", "intersection" };
 
@@ -195,7 +195,7 @@ hakios_metallib_type_name(uint8_t type)
 }
 
 int
-hakios_metallib_bitcode(const uint8_t *data, size_t size, const struct hakios_metallib_function *function,
+darwin_metallib_bitcode(const uint8_t *data, size_t size, const struct darwin_metallib_function *function,
     const uint8_t **bitcode, uint64_t *length)
 {
 	const uint8_t *module = data + function->module_offset;

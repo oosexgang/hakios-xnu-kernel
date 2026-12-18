@@ -12,7 +12,7 @@
 #   bench screenshot [F]   the phone's screen as a PNG (default logs/screen.png); during a run too
 #   bench recording [F]    the screen recording the last run made (rec_secs=N), as a video
 #   bench sound [F]        the sound the last run recorded (rec_sound=N), as a WAV file
-#   bench out [F]          what the last run wrote into /dev/hakios-out (out_mb=N, init/to_bench.c), raw
+#   bench out [F]          what the last run wrote into /dev/darwin-out (out_mb=N, init/to_bench.c), raw
 #                       (default logs/out.raw; darwin/tools/bench-out.py makes files of it)
 #   bench stop             end the run in progress (the kernel returns as when its time is up)
 #   bench selftest         only the kernel-to-loader return path
@@ -23,8 +23,8 @@
 #   bench fresh            the loader started anew if a kernel has run in this session of it, and the resident image
 #                       sent again (scripts/phone-day.sh, before each run but the first: one kernel a session)
 #
-# Which phone: BENCH_BOARD (or HAKIOS_BOARD), else the only device package here with a uefi { } node
-# (tools/device.py add NAME; HAKIOS_DEVICES as for the builds). Its board file gives the boot arguments
+# Which phone: BENCH_BOARD (or DARWIN_BOARD), else the only device package here with a uefi { } node
+# (tools/device.py add NAME; DARWIN_DEVICES as for the builds). Its board file gives the boot arguments
 # of a plain run (boot { }: bootargs, cpus) and what its own fastboot calls it (boot { }: fastboot-product):
 # bench starts nothing on a phone that answers another name. Its UEFI build is in firmware/NAME/uefi/.
 #
@@ -41,7 +41,7 @@
 #   BENCH_IDENTITY  which iPhone Darwin is told it is, carried in the payload (arch/arm64/boot/src/identity_given.c): an
 #                iPhone's DeviceTree.bin or a blob mkidentity.py --blob made (default firmware/NAME/identity.bin when it is
 #                there); for a loader built without one, as an image's is (Documentation/images.md)
-#   BENCH_RAMDISK   the small image sent with the kernel, mounted on /hakios (default $IOS/root26-darwin.apfs, the one
+#   BENCH_RAMDISK   the small image sent with the kernel, mounted on /darwin (default $IOS/root26-darwin.apfs, the one
 #                darwin/userland/root26-darwin.sh writes, else $IOS/root.apfs; none: none)
 #   IOS          the extracted IPSW and the images made from it (default: ios27 beside the repository)
 #   BENCH_HOME=fastboot   after a hang, keep the phone in its bootloader instead of Android: the next run
@@ -59,12 +59,12 @@ done
 TOP=$PWD
 source kernel/env.sh
 # shellcheck source=build.config.bench
-source "$HAKIOS/build.config.bench"
+source "$DARWIN_TREE/build.config.bench"
 IOS=${IOS:-$(cd .. && pwd)/ios27}
 K=${BENCH_KERNEL:-$XNU_SRC/BUILD/obj/mach.development.bcm2837}
 L=arch/arm64/boot/loader.efi
 mkdir -p logs
-PHONE=${XDG_RUNTIME_DIR:-/tmp}/hakios-phone
+PHONE=${XDG_RUNTIME_DIR:-/tmp}/darwin-phone
 # adb's server inherits every open descriptor: started during a run it would keep the run's lock (8)
 adb() { command adb "$@" 8>&-; }
 # one fastboot at a time (a run in one terminal, a screenshot in another)
@@ -75,7 +75,7 @@ die() { echo "bench: $*" >&2; exit 1; }
 # --- the board ---------------------------------------------------------------------------------
 # NAME, then KEY=VALUE lines: what bench needs of the board file
 board_info() {
-	python3 - "${BENCH_BOARD:-${HAKIOS_BOARD:-}}" <<'PY'
+	python3 - "${BENCH_BOARD:-${DARWIN_BOARD:-}}" <<'PY'
 import sys
 sys.path.insert(0, 'tools')
 import boards

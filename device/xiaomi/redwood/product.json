@@ -2,7 +2,7 @@
   "codename": "redwood",
   "vendor": "xiaomi",
   "title": "POCO X5 Pro 5G",
-  "product": "hakios_redwood",
+  "product": "darwin_redwood",
   "soc": "sm7325",
   "soc_family": "sm7xxx",
   "gpu": "Adreno 642L",

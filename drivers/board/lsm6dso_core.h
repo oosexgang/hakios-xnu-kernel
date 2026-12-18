@@ -12,8 +12,8 @@
  * orientation (orientation_core.h, sensors_core.h); the gyro's rates go to Darwin's motion stack beside the
  * accelerometer's samples (board/imu.c), at the full scale and sensitivity below.
  */
-#ifndef _HAKIOS_LSM6DSO_CORE_H
-#define _HAKIOS_LSM6DSO_CORE_H
+#ifndef _DARWIN_LSM6DSO_CORE_H
+#define _DARWIN_LSM6DSO_CORE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -120,4 +120,4 @@ lsm6dso_ctrl2_g(uint8_t odr, int full_scale)
 	return (uint8_t)(odr << 4 | ((unsigned)full_scale & 3) << 2);
 }
 
-#endif /* _HAKIOS_LSM6DSO_CORE_H */
+#endif /* _DARWIN_LSM6DSO_CORE_H */

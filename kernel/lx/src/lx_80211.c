@@ -41,7 +41,7 @@
 int linuxkpi_debug_80211;			/* (which of the headers' own remarks are printed: none) */
 
 #define HEARD_MOST	128
-#define ELEMENTS_MOST	HAKIOS_STA_ELEMENTS_MOST
+#define ELEMENTS_MOST	DARWIN_STA_ELEMENTS_MOST
 
 /* A network, as its beacons describe it. */
 struct lx_heard {
@@ -1216,7 +1216,7 @@ station_down(struct lx_radio *radio)
  * is to be `quiet`, only listens. 0 when the driver has said the scan is over.
  */
 static int
-station_scan(struct lx_radio *radio, const uint8_t *name, unsigned name_length, bool quiet, const struct hakios_sta_scan *what)
+station_scan(struct lx_radio *radio, const uint8_t *name, unsigned name_length, bool quiet, const struct darwin_sta_scan *what)
 {
 	struct ieee80211_hw *hw = &radio->hw;
 	struct ieee80211_scan_request *request;
@@ -1825,7 +1825,7 @@ station_width(struct lx_radio *radio, struct linuxkpi_ieee80211_channel *primary
  * the last scan, if that heard the network, or one made now.
  */
 static int
-station_join(struct lx_radio *radio, const struct hakios_sta_join *what)
+station_join(struct lx_radio *radio, const struct darwin_sta_join *what)
 {
 	const uint8_t *name = what->ssid;
 	unsigned name_length = what->ssid_length;
@@ -1844,7 +1844,7 @@ station_join(struct lx_radio *radio, const struct hakios_sta_join *what)
 	if (name_length == 0 || name_length > sizeof(radio->want)) {
 		return (EINVAL);
 	}
-	if (what->security != HAKIOS_STA_WPA2_PSK) {
+	if (what->security != DARWIN_STA_WPA2_PSK) {
 		lx_tell("lx: a network without WPA2 and a passphrase is asked for: that is not built\n");
 		return (ENOTSUP);
 	}
@@ -2133,7 +2133,7 @@ out:
 int
 lx_station_join(void)
 {
-	static struct hakios_sta_join what;
+	static struct darwin_sta_join what;
 	struct lx_radio *radio = the_radio;
 	unsigned name_length = sizeof(what.ssid), passphrase_length = sizeof(what.passphrase);
 	int error;
@@ -2148,7 +2148,7 @@ lx_station_join(void)
 	}
 	what.ssid_length = (uint8_t)name_length;
 	what.passphrase_length = (uint8_t)passphrase_length;
-	what.security = HAKIOS_STA_WPA2_PSK;
+	what.security = DARWIN_STA_WPA2_PSK;
 	lx_os_net_attach(radio->wiphy->perm_addr);
 	error = station_join(radio, &what);
 	explicit_bzero(&what, sizeof(what));
@@ -2238,7 +2238,7 @@ boundary_power(bool on)
 }
 
 static int
-boundary_scan(const struct hakios_sta_scan *what)
+boundary_scan(const struct darwin_sta_scan *what)
 {
 	static unsigned said;
 	struct lx_radio *radio = the_radio;
@@ -2263,9 +2263,9 @@ boundary_scan(const struct hakios_sta_scan *what)
 }
 
 static void
-boundary_heard(void (*each)(const struct hakios_sta_bss *, void *), void *context)
+boundary_heard(void (*each)(const struct darwin_sta_bss *, void *), void *context)
 {
-	static struct hakios_sta_bss bss;	/* (one thread calls this) */
+	static struct darwin_sta_bss bss;	/* (one thread calls this) */
 	struct lx_radio *radio = the_radio;
 
 	for (unsigned i = 0; radio != NULL && i < radio->heard_count; i++) {
@@ -2291,7 +2291,7 @@ boundary_heard(void (*each)(const struct hakios_sta_bss *, void *), void *contex
 }
 
 static int
-boundary_join(const struct hakios_sta_join *what)
+boundary_join(const struct darwin_sta_join *what)
 {
 	struct lx_radio *radio = the_radio;
 	int error;
@@ -2322,7 +2322,7 @@ boundary_leave(void)
 
 /* (on any thread: nothing here but reading) */
 static void
-boundary_state(struct hakios_sta_state *state)
+boundary_state(struct darwin_sta_state *state)
 {
 	struct lx_radio *radio = the_radio;
 
@@ -2335,8 +2335,8 @@ boundary_state(struct hakios_sta_state *state)
 		return;
 	}
 	lx_os_lock();
-	state->phase = radio->joined ? HAKIOS_STA_JOINED : radio->joining ? HAKIOS_STA_JOINING : radio->scan == 1 ?
-	    HAKIOS_STA_SCANNING : HAKIOS_STA_IDLE;
+	state->phase = radio->joined ? DARWIN_STA_JOINED : radio->joining ? DARWIN_STA_JOINING : radio->scan == 1 ?
+	    DARWIN_STA_SCANNING : DARWIN_STA_IDLE;
 	state->last_error = radio->last_error;
 	if ((radio->joined || radio->joining) && radio->target.found) {
 		memcpy(state->bss.bssid, radio->target.address, ETH_ALEN);
@@ -2384,12 +2384,12 @@ rate_kbps(const struct rate_info *rate, uint8_t *kind, uint16_t *mhz)
 	default: *mhz = 20; factor100 = 100; break;
 	}
 	if (rate->flags & RATE_INFO_FLAGS_HE_MCS) {
-		*kind = HAKIOS_STA_RATE_HE;
+		*kind = DARWIN_STA_RATE_HE;
 		base = rate->mcs < 12 ? he[rate->mcs] : he[11];
 	} else if (rate->flags & (RATE_INFO_FLAGS_VHT_MCS | RATE_INFO_FLAGS_MCS)) {
 		unsigned mcs = rate->flags & RATE_INFO_FLAGS_MCS ? rate->mcs % 8 : rate->mcs;
 
-		*kind = rate->flags & RATE_INFO_FLAGS_MCS ? HAKIOS_STA_RATE_HT : HAKIOS_STA_RATE_VHT;
+		*kind = rate->flags & RATE_INFO_FLAGS_MCS ? DARWIN_STA_RATE_HT : DARWIN_STA_RATE_VHT;
 		if (rate->flags & RATE_INFO_FLAGS_MCS) {
 			nss = rate->mcs / 8 + 1;
 		}
@@ -2398,7 +2398,7 @@ rate_kbps(const struct rate_info *rate, uint8_t *kind, uint16_t *mhz)
 			base = base * 10 / 9;
 		}
 	} else {
-		*kind = HAKIOS_STA_RATE_LEGACY;
+		*kind = DARWIN_STA_RATE_LEGACY;
 		*mhz = 20;
 		return (uint32_t)rate->legacy * 100;    /* (units of 100 kbit/s) */
 	}
@@ -2433,22 +2433,22 @@ boundary_quality(void)
 		radio->tx_kbps = kbps;
 		radio->tx_kind = kind;
 		radio->tx_mhz = mhz;
-		radio->tx_mcs = kind == HAKIOS_STA_RATE_LEGACY ? 0 : info->txrate.mcs;
-		radio->tx_nss = kind == HAKIOS_STA_RATE_LEGACY ? 0 : info->txrate.nss;
+		radio->tx_mcs = kind == DARWIN_STA_RATE_LEGACY ? 0 : info->txrate.mcs;
+		radio->tx_nss = kind == DARWIN_STA_RATE_LEGACY ? 0 : info->txrate.nss;
 	}
 	lx_os_unlock();
 	if (radio->quality_asked <= 3 || (radio->quality_asked % 150) == 0) {
 		lx_tell("lx: the network joined, asked of the driver (%u times, a signal %u of them): %d dBm, sent at %u kbit/s "
 		    "(%s MCS %u, %u streams, %u MHz)\n", radio->quality_asked, radio->quality_signals, radio->signal, radio->tx_kbps,
-		    radio->tx_kind == HAKIOS_STA_RATE_HE ? "HE" : radio->tx_kind == HAKIOS_STA_RATE_VHT ? "VHT" :
-		    radio->tx_kind == HAKIOS_STA_RATE_HT ? "HT" : "legacy", radio->tx_mcs, radio->tx_nss, radio->tx_mhz);
+		    radio->tx_kind == DARWIN_STA_RATE_HE ? "HE" : radio->tx_kind == DARWIN_STA_RATE_VHT ? "VHT" :
+		    radio->tx_kind == DARWIN_STA_RATE_HT ? "HT" : "legacy", radio->tx_mcs, radio->tx_nss, radio->tx_mhz);
 	}
 	kfree(info);
 	return (changed);
 }
 
 static unsigned
-boundary_channels(struct hakios_sta_channel *channels, unsigned most)
+boundary_channels(struct darwin_sta_channel *channels, unsigned most)
 {
 	struct lx_radio *radio = the_radio;
 	unsigned count = 0;
@@ -2459,15 +2459,15 @@ boundary_channels(struct hakios_sta_channel *channels, unsigned most)
 		for (int i = 0; has != NULL && i < has->n_channels && count < most; i++) {
 			if (!(has->channels[i].flags & IEEE80211_CHAN_DISABLED)) {
 				channels[count].frequency = (uint16_t)has->channels[i].center_freq;
-				channels[count++].flags = (uint16_t)((has->channels[i].flags & IEEE80211_CHAN_NO_IR ? HAKIOS_STA_CHANNEL_PASSIVE :
-				    0) | (has->channels[i].flags & IEEE80211_CHAN_RADAR ? HAKIOS_STA_CHANNEL_RADAR : 0));
+				channels[count++].flags = (uint16_t)((has->channels[i].flags & IEEE80211_CHAN_NO_IR ? DARWIN_STA_CHANNEL_PASSIVE :
+				    0) | (has->channels[i].flags & IEEE80211_CHAN_RADAR ? DARWIN_STA_CHANNEL_RADAR : 0));
 			}
 		}
 	}
 	return (count);
 }
 
-static struct hakios_sta_ops boundary = {
+static struct darwin_sta_ops boundary = {
 	.power = boundary_power,
 	.scan = boundary_scan,
 	.heard = boundary_heard,

@@ -13,8 +13,8 @@
  *   millilux   the ambient light, in thousandths of a lux (0 to 100,000 lux and some)
  *   dim        0 to 256: how much of every pixel is kept when the light is made in software
  */
-#ifndef _HAKIOS_BACKLIGHT_CORE_H
-#define _HAKIOS_BACKLIGHT_CORE_H
+#ifndef _DARWIN_BACKLIGHT_CORE_H
+#define _DARWIN_BACKLIGHT_CORE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -253,4 +253,4 @@ bl_dcs_brightness_words(uint32_t raw, unsigned bytes, bool little_endian, unsign
 	return n;
 }
 
-#endif /* _HAKIOS_BACKLIGHT_CORE_H */
+#endif /* _DARWIN_BACKLIGHT_CORE_H */

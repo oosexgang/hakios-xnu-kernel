@@ -10,7 +10,7 @@
 #   --discard       (--update) throw away what was changed in the tree and not exported
 #
 # The tree is a git repository: tag `upstream` is Apple's release, tag `assembled` what this script put
-# there, branch `hakios` where work goes on. An update touches only the files whose contents change, so
+# there, branch `darwin` where work goes on. An update touches only the files whose contents change, so
 # the next build compiles only those. Work done in the tree goes back to the repository with
 # kernel/export.sh. --update never runs over such work: it leaves the tree as it is while the
 # repository has nothing new, and stops when both have changed.
@@ -35,7 +35,7 @@ D=$1
 
 # The tree object of what lies in the working tree now, new files included.
 working_tree() {
-	export GIT_INDEX_FILE=$D/.git/hakios-assemble-index
+	export GIT_INDEX_FILE=$D/.git/darwin-assemble-index
 	rm -f "$GIT_INDEX_FILE"
 	tree_git "$D" read-tree HEAD
 	tree_git "$D" add -A .
@@ -91,16 +91,16 @@ with assemble.sh --update --discard $D"
 	fi
 fi
 commit=$(tree_git "$D" commit-tree "$tree" -p upstream \
-	-m "$UPSTREAM_TAG + HakiOS (kernel/overlay, kernel/patches)")
+	-m "$UPSTREAM_TAG + Darwin (kernel/overlay, kernel/patches)")
 changed=$(git -C "$D" diff --name-only "$(git -C "$D" rev-parse -q --verify 'assembled^{commit}' || echo upstream)" "$commit" | wc -l)
 if [ $update = 1 ] && [ "$work" = "$tree" ]; then
 	# the files are right already: only the tree's own history is brought in line, nothing is touched
-	git -C "$D" symbolic-ref HEAD refs/heads/hakios
-	git -C "$D" update-ref refs/heads/hakios "$commit"
+	git -C "$D" symbolic-ref HEAD refs/heads/darwin
+	git -C "$D" update-ref refs/heads/darwin "$commit"
 	git -C "$D" read-tree "$commit"
 else
-	git -C "$D" checkout -q -B hakios "$commit"
+	git -C "$D" checkout -q -B darwin "$commit"
 fi
 git -C "$D" tag -f assembled "$commit" > /dev/null
 trap - ERR EXIT
-log "$D: $UPSTREAM_TAG + HakiOS, $changed files $([ $update = 1 ] && echo updated || echo "added or changed")"
+log "$D: $UPSTREAM_TAG + Darwin, $changed files $([ $update = 1 ] && echo updated || echo "added or changed")"

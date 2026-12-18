@@ -40,7 +40,7 @@ static struct { uint8_t mux; uint8_t packet[64]; size_t length; } from_modem[8];
 static unsigned from_modem_n;
 
 bool
-hakios_ipa_transmit(uint8_t mux, const void *packet, size_t length)
+darwin_ipa_transmit(uint8_t mux, const void *packet, size_t length)
 {
 	to_modem++;
 	last_to_modem_length = length < sizeof(last_to_modem) ? length : sizeof(last_to_modem);
@@ -49,7 +49,7 @@ hakios_ipa_transmit(uint8_t mux, const void *packet, size_t length)
 }
 
 unsigned
-hakios_ipa_poll(void (*receive)(uint8_t mux, const uint8_t *packet, size_t length))
+darwin_ipa_poll(void (*receive)(uint8_t mux, const uint8_t *packet, size_t length))
 {
 	unsigned n = from_modem_n;
 
@@ -63,8 +63,8 @@ hakios_ipa_poll(void (*receive)(uint8_t mux, const uint8_t *packet, size_t lengt
 	return n;
 }
 
-void hakios_ipa_status(char *to, size_t size) { snprintf(to, size, "(the test's)"); }
-bool hakios_ipa_data_ready(void) { return data_ready; }
+void darwin_ipa_status(char *to, size_t size) { snprintf(to, size, "(the test's)"); }
+bool darwin_ipa_data_ready(void) { return data_ready; }
 
 /* ---- the interface: the frames handed to the stack, the link's changes ---------------------------------- */
 
@@ -76,17 +76,17 @@ static unsigned link_changes_n;
 static bool link_up;
 
 void
-hakios_net_input_unit(unsigned unit, const uint8_t *frame, size_t length)
+darwin_net_input_unit(unsigned unit, const uint8_t *frame, size_t length)
 {
 	inputs++;
 	last_input_length = length < sizeof(last_input) ? length : sizeof(last_input);
 	memcpy(last_input, frame, last_input_length);
 }
 
-bool hakios_net_attach(const struct hakios_net_link *link) { return link->unit == 1; }
+bool darwin_net_attach(const struct darwin_net_link *link) { return link->unit == 1; }
 
 void
-hakios_net_link_state_unit(unsigned unit, bool up)
+darwin_net_link_state_unit(unsigned unit, bool up)
 {
 	/* (as net.c: the state it has already is no change) */
 	if (unit == 1 && up != link_up && link_changes_n + 1 < sizeof(link_changes)) {
@@ -178,8 +178,8 @@ answered_with(void)
 static void
 start_session(uint32_t address, uint32_t dns1, uint32_t dns2, uint32_t mtu)
 {
-	hakios_cell_attach();
-	hakios_cell_session(true, address, IP(255, 255, 255, 252), address + 1, dns1, dns2, mtu);
+	darwin_cell_attach();
+	darwin_cell_session(true, address, IP(255, 255, 255, 252), address + 1, dns1, dns2, mtu);
 	CHECK(cell_attached && session.up, "en1 attached, its session up");
 }
 
@@ -279,7 +279,7 @@ port_67_elsewhere_forwarded(void)
 static void
 dhcp_not_answered_counted(void)
 {
-	hakios_cell_attach();
+	darwin_cell_attach();
 	CHECK(!send_frame(dhcp_frame(everyone, 0, IP(255, 255, 255, 255), DHCP_DISCOVER, 0)), "no session: not answered");
 	CHECK(cell_count.dropped_out == 1, "counted: %llu", (unsigned long long)cell_count.dropped_out);
 	start_session(IP(10, 20, 30, 40), IP(8, 8, 8, 8), 0, 1500);
@@ -309,7 +309,7 @@ data_path_stopped(void)
 	CHECK(strcmp(link_changes, "UD") == 0, "said once: %s", link_changes);
 	/* the data path again, and a session on it: up again */
 	data_ready = true;
-	hakios_cell_session(true, IP(10, 20, 30, 40), 0, 0, IP(8, 8, 8, 8), 0, 1500);
+	darwin_cell_session(true, IP(10, 20, 30, 40), 0, 0, IP(8, 8, 8, 8), 0, 1500);
 	cell_poll();
 	CHECK(strcmp(link_changes, "UDU") == 0, "up again: %s", link_changes);
 }
@@ -342,9 +342,9 @@ new_session(uint32_t dns1, uint32_t dns2, uint32_t mtu, const char *wanted)
 {
 	start_session(IP(10, 20, 30, 40), IP(8, 8, 8, 8), IP(8, 8, 4, 4), 1500);
 	/* the same again: nothing */
-	hakios_cell_session(true, IP(10, 20, 30, 40), 0, 0, IP(8, 8, 8, 8), IP(8, 8, 4, 4), 1500);
+	darwin_cell_session(true, IP(10, 20, 30, 40), 0, 0, IP(8, 8, 8, 8), IP(8, 8, 4, 4), 1500);
 	CHECK(strcmp(link_changes, "U") == 0, "the same session: no bounce: %s", link_changes);
-	hakios_cell_session(true, IP(10, 20, 30, 40), 0, 0, dns1, dns2, mtu);
+	darwin_cell_session(true, IP(10, 20, 30, 40), 0, 0, dns1, dns2, mtu);
 	CHECK(strcmp(link_changes, wanted) == 0, "%s, wanted %s", link_changes, wanted);
 	/* and DHCP gives out the new settings */
 	send_frame(dhcp_frame(everyone, 0, IP(255, 255, 255, 255), DHCP_DISCOVER, 0));

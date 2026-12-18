@@ -7,7 +7,7 @@ diff --git a/bsd/vm/vm_unix.c b/bsd/vm/vm_unix.c
  			error = vnode_lookup(PREBOOT_CRYPTEX_PATH, 0, &preboot_vp, vfs_context_current());
 -			if (error || srfmp->vp->v_mount != preboot_vp->v_mount) {
 +			/*
-+			 * (hakios) Or a volume of its own mounted on a directory right inside it: Darwin
++			 * (darwin) Or a volume of its own mounted on a directory right inside it: Darwin
 +			 * grafts each cryptex image into the Preboot volume (graftdmg), so its files are
 +			 * that volume's; this port mounts the image there as it is (bsd/miscfs/apfs), a
 +			 * mount of its own whose covered directory is Preboot's Cryptexes/<name>.
@@ -31,7 +31,7 @@ diff --git a/osfmk/mach/shared_region.h b/osfmk/mach/shared_region.h
  #define SHARED_REGION_BASE_ARM64                0x180000000ULL
 -#define SHARED_REGION_SIZE_ARM64                0x180000000ULL
 +/*
-+ * hakios: 7 GiB and not 6. Darwin 27's dyld shared cache ends at 0x30794C000 and slides by up to 0x20000000
++ * darwin: 7 GiB and not 6. Darwin 27's dyld shared cache ends at 0x30794C000 and slides by up to 0x20000000
 + * (cache header: max slide 512 MiB): at most 0x32794C000, beyond 6 GiB from the base, and dyld's
 + * "syscall to map cache into shared region failed" (KERN_INVALID_ADDRESS) left nothing to run.
 + * A multiple of the 32 MiB a twig table nests on 16 KiB pages.
@@ -83,7 +83,7 @@ diff --git a/osfmk/vm/vm_dyld_pager.c b/osfmk/vm/vm_dyld_pager.c
 +	if (key > ptrauth_key_asdb) {
 +		return KERN_FAILURE;
 +	}
-+	*signedAddr = unsignedAddr;     /* hakios: no pointer authentication, nothing is signed */
++	*signedAddr = unsignedAddr;     /* darwin: no pointer authentication, nothing is signed */
 +	return KERN_SUCCESS;
 +#else /* !defined(HAS_APPLE_PAC) */
  
@@ -147,8 +147,8 @@ diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
  
  #endif /* CONFIG_SPTM */
  
-+/* hakios: freed pages in front of the free queue (see vm_page_free_queue_enter) */
-+static TUNABLE(bool, hakios_free_hot, "hakios_free_hot", true);
++/* darwin: freed pages in front of the free queue (see vm_page_free_queue_enter) */
++static TUNABLE(bool, darwin_free_hot, "darwin_free_hot", true);
 +
  __attribute__((always_inline))
  void
@@ -158,12 +158,12 @@ diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
  		mem->vmp_lopage      = false;
  		mem->vmp_canonical   = true;
 -		enter_first          = false;
-+		/* hakios: a page freed once the system runs goes in front, to be the next one taken -- its lines are
++		/* darwin: a page freed once the system runs goes in front, to be the next one taken -- its lines are
 +		 * still in the caches, and the zeroing of a fresh page or the copy into it writes over them instead of
 +		 * evicting another's, as Linux's per-CPU lists of hot pages do. Apple's way, at the back, takes each
 +		 * time the page longest free: cold, and on a virtual machine perhaps compressed by its host.
-+		 * Boot-arg hakios_free_hot=0: a freed page at the back of the free queue, as Apple has it (cold pages taken). */
-+		enter_first          = hakios_free_hot && startup_phase >= STARTUP_SUB_KMEM;
++		 * Boot-arg darwin_free_hot=0: a freed page at the back of the free queue, as Apple has it (cold pages taken). */
++		enter_first          = darwin_free_hot && startup_phase >= STARTUP_SUB_KMEM;
  		break;
  	}
  
@@ -184,7 +184,7 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
  				memcpy(rebaseLocation, &value, sizeof(value));
  			}
 +#else /* __has_feature(ptrauth_calls) */
-+			/* hakios: no pointer authentication, the pointer stays unsigned (see bsd/dev/arm/kern_machdep.c) */
++			/* darwin: no pointer authentication, the pointer stays unsigned (see bsd/dev/arm/kern_machdep.c) */
 +			memcpy(rebaseLocation, &value, sizeof(value));
  #endif /* __has_feature(ptrauth_calls) */
  		} else {
@@ -203,7 +203,7 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
  				memcpy(rebaseLocation, &value, sizeof(value));
  			}
 +#else /* __has_feature(ptrauth_calls) */
-+			/* hakios: no pointer authentication, the pointer stays unsigned (see bsd/dev/arm/kern_machdep.c) */
++			/* darwin: no pointer authentication, the pointer stays unsigned (see bsd/dev/arm/kern_machdep.c) */
 +			memcpy(rebaseLocation, &value, sizeof(value));
  #endif /* __has_feature(ptrauth_calls) */
  		} else {

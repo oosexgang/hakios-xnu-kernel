@@ -6,10 +6,10 @@ diff -ru a/src/common-session.c b/src/common-session.c
  	update_channel_prio();
  
 -#if !DROPBEAR_SVR_MULTIUSER
-+#if !DROPBEAR_SVR_MULTIUSER && !defined(HAKIOS_SHELL)
++#if !DROPBEAR_SVR_MULTIUSER && !defined(DARWIN_SHELL)
  	/* A sanity check to prevent an accidental configuration option
  	   leaving multiuser systems exposed */
-+	/* (hakios: not built. iOS has groups, so the check always fails there, but the one account
++	/* (darwin: not built. iOS has groups, so the check always fails there, but the one account
 +	 * that can log in is root, whose keys only this machine has: one user by design) */
  	{
  		int ret;
@@ -18,8 +18,8 @@ diff -ru a/src/common-session.c b/src/common-session.c
  		m_free(ses.authstate.pw_passwd);
  
  	pw = getpwnam(username);
-+#ifdef HAKIOS_SHELL
-+	/* hakios: root as iOS's /etc/passwd has it, should the lookup find nothing (it goes through the
++#ifdef DARWIN_SHELL
++	/* darwin: root as iOS's /etc/passwd has it, should the lookup find nothing (it goes through the
 +	 * directory service, which a port may not run) */
 +	if (!pw && strcmp(username, "root") == 0) {
 +		static struct passwd root;
@@ -29,7 +29,7 @@ diff -ru a/src/common-session.c b/src/common-session.c
 +		root.pw_uid = 0;
 +		root.pw_gid = 0;
 +		root.pw_dir = "/var/root";
-+		root.pw_shell = HAKIOS_SHELL;
++		root.pw_shell = DARWIN_SHELL;
 +		pw = &root;
 +	}
 +#endif
@@ -40,9 +40,9 @@ diff -ru a/src/common-session.c b/src/common-session.c
  	ses.authstate.pw_gid = pw->pw_gid;
  	ses.authstate.pw_name = m_strdup(pw->pw_name);
  	ses.authstate.pw_dir = m_strdup(pw->pw_dir);
-+#ifdef HAKIOS_SHELL
-+	/* hakios: iOS has no /bin/sh; the shell is the small image's, whatever /etc/passwd says */
-+	ses.authstate.pw_shell = m_strdup(HAKIOS_SHELL);
++#ifdef DARWIN_SHELL
++	/* darwin: iOS has no /bin/sh; the shell is the small image's, whatever /etc/passwd says */
++	ses.authstate.pw_shell = m_strdup(DARWIN_SHELL);
 +#else
  	ses.authstate.pw_shell = m_strdup(pw->pw_shell);
 +#endif
@@ -56,9 +56,9 @@ diff -ru a/src/svr-auth.c b/src/svr-auth.c
  		usershell = "/bin/sh";
  	}
  
-+#ifdef HAKIOS_SHELL
-+	/* hakios: the shell is ours (fill_passwd), and iOS has no /etc/shells to find it in */
-+	if (strcmp(usershell, HAKIOS_SHELL) == 0) {
++#ifdef DARWIN_SHELL
++	/* darwin: the shell is ours (fill_passwd), and iOS has no /etc/shells to find it in */
++	if (strcmp(usershell, DARWIN_SHELL) == 0) {
 +		return DROPBEAR_SUCCESS;
 +	}
 +#endif

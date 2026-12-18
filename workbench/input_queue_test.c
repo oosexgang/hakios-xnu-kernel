@@ -1,5 +1,5 @@
 /*
- * The queue between the touch and key drivers and Darwin (drivers/board/input.c, /dev/hakios-touch),
+ * The queue between the touch and key drivers and Darwin (drivers/board/input.c, /dev/darwin-touch),
  * run as a host program: what a driver posts reaches a reader whole and in order, a queue nobody reads
  * keeps the newest, and the way out of a run with five fingers held is a driver's fingers' alone -- a
  * program that writes samples to the device (rwtouch does) cannot end the run with them; only root
@@ -19,14 +19,14 @@ extern char log_text[];
 /* what the driver calls on the way out */
 static volatile unsigned returned, gpu_stopped;
 void loader_return(void) { returned++; }
-void hakios_adreno_stop(void) { gpu_stopped++; }
-/* (what the queue calls of other drivers: the governor's hint as the interface moves, and kern.hakios.restart_phone's
+void darwin_adreno_stop(void) { gpu_stopped++; }
+/* (what the queue calls of other drivers: the governor's hint as the interface moves, and kern.darwin.restart_phone's
  * modem stop and PSCI reset -- none of which is under test here) */
-void hakios_cpufreq_hint(void) { }
-void hakios_mpss_stop(void) { }
+void darwin_cpufreq_hint(void) { }
+void darwin_mpss_stop(void) { }
 void psci_system_reset(void) { }
-void hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y);
-void hakios_input_init(void);
+void darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y);
+void darwin_input_init(void);
 
 /* (the loader's log, where the latency lines go, is the fake kernel's loader_log_line: kept where
  * logged() looks) */
@@ -49,7 +49,7 @@ said(const char *format, ...)
 /* (the kernel's printf takes %llu for a uint64_t, which on this host is an unsigned long of the same size) */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat"
-LCK_MTX_DECLARE(hakios_rsc_lock, 0);       /* (board/soc.c's, which this test does not take in: the RPMh slots' lock) */
+LCK_MTX_DECLARE(darwin_rsc_lock, 0);       /* (board/soc.c's, which this test does not take in: the RPMh slots' lock) */
 #define printf said
 #include "board/input.c"
 #undef printf
@@ -60,12 +60,12 @@ static int failures;
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 
 #define WAIT_FOR(cond, ms) do { for (int waited = 0; !(cond) && waited < (ms); waited += 5) usleep(5000); } while (0)
-#define RECORD          sizeof(struct hakios_touch)
-#define NODE            "hakios-touch"
+#define RECORD          sizeof(struct darwin_touch)
+#define NODE            "darwin-touch"
 
 /* n records read by a program, and how many came */
 static unsigned
-take(struct hakios_touch *out, unsigned n)
+take(struct darwin_touch *out, unsigned n)
 {
 	size_t done = 0;
 
@@ -76,7 +76,7 @@ take(struct hakios_touch *out, unsigned n)
 static int
 inject(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 {
-	struct hakios_touch t = { .type = type, .finger = finger, .x = x, .y = y };
+	struct darwin_touch t = { .type = type, .finger = finger, .x = x, .y = y };
 
 	return fake_dev_write(NODE, &t, sizeof(t));
 }
@@ -87,25 +87,25 @@ inject(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 static void
 in_order(void)
 {
-	struct hakios_touch got[8];
+	struct darwin_touch got[8];
 	uint64_t before;
 
-	hakios_input_init();
+	darwin_input_init();
 	CHECK(!logged("cannot create the device"), "the device is made, and nothing said of it: %s", log_text);
 	before = mach_absolute_time();
-	hakios_touch_post(HAKIOS_TOUCH_DOWN, 0, 100, 200);
-	hakios_touch_post(HAKIOS_TOUCH_MOVE, 0, 110, 210);
-	hakios_touch_post(HAKIOS_TOUCH_UP, 0, 120, 220);
+	darwin_touch_post(DARWIN_TOUCH_DOWN, 0, 100, 200);
+	darwin_touch_post(DARWIN_TOUCH_MOVE, 0, 110, 210);
+	darwin_touch_post(DARWIN_TOUCH_UP, 0, 120, 220);
 	CHECK(take(got, 2) == 2, "two records into room for two");
-	CHECK(got[0].type == HAKIOS_TOUCH_DOWN && got[0].x == 100 && got[0].y == 200 && got[1].type == HAKIOS_TOUCH_MOVE && got[1].x == 110,
+	CHECK(got[0].type == DARWIN_TOUCH_DOWN && got[0].x == 100 && got[0].y == 200 && got[1].type == DARWIN_TOUCH_MOVE && got[1].x == 110,
 	    "the first two, in order");
-	CHECK(got[0].time >= before && got[1].time >= got[0].time && hakios_touch_last >= got[0].time, "with their times");
-	CHECK(take(got, 8) == 1 && got[0].type == HAKIOS_TOUCH_UP && got[0].y == 220, "then the third");
+	CHECK(got[0].time >= before && got[1].time >= got[0].time && darwin_touch_last >= got[0].time, "with their times");
+	CHECK(take(got, 8) == 1 && got[0].type == DARWIN_TOUCH_UP && got[0].y == 220, "then the third");
 	/* a key, as the keys' driver posts one */
-	hakios_touch_post(HAKIOS_BUTTON_DOWN, HAKIOS_BUTTON_VOLUME_UP, 0, 0);
-	CHECK(take(got, 1) == 1 && got[0].type == HAKIOS_BUTTON_DOWN && got[0].finger == HAKIOS_BUTTON_VOLUME_UP, "a key");
+	darwin_touch_post(DARWIN_BUTTON_DOWN, DARWIN_BUTTON_VOLUME_UP, 0, 0);
+	CHECK(take(got, 1) == 1 && got[0].type == DARWIN_BUTTON_DOWN && got[0].finger == DARWIN_BUTTON_VOLUME_UP, "a key");
 	/* a position past the panel is held at its edge */
-	hakios_touch_post(HAKIOS_TOUCH_DOWN, 1, 70000, 1u << 31);
+	darwin_touch_post(DARWIN_TOUCH_DOWN, 1, 70000, 1u << 31);
 	CHECK(take(got, 1) == 1 && got[0].x == 65535 && got[0].y == 65535, "past the edge: %u, %u", got[0].x, got[0].y);
 }
 
@@ -113,12 +113,12 @@ in_order(void)
 static void
 nobody_reads(void)
 {
-	static struct hakios_touch got[600];
+	static struct darwin_touch got[600];
 	unsigned n;
 
-	hakios_input_init();
+	darwin_input_init();
 	for (unsigned i = 0; i < 600; i++) {
-		hakios_touch_post(HAKIOS_TOUCH_MOVE, 0, i, i);
+		darwin_touch_post(DARWIN_TOUCH_MOVE, 0, i, i);
 	}
 	n = take(got, 600);
 	CHECK(n == 512, "%u records kept", n);
@@ -129,14 +129,14 @@ nobody_reads(void)
 static void
 written_samples(void)
 {
-	struct hakios_touch got[4], two[2] = { { .type = HAKIOS_TOUCH_DOWN, .x = 5 }, { .type = HAKIOS_TOUCH_UP, .x = 6 } };
+	struct darwin_touch got[4], two[2] = { { .type = DARWIN_TOUCH_DOWN, .x = 5 }, { .type = DARWIN_TOUCH_UP, .x = 6 } };
 
-	hakios_input_init();
+	darwin_input_init();
 	CHECK(fake_dev_write(NODE, two, sizeof(two)) == 0, "two samples written");
 	CHECK(take(got, 4) == 2 && got[0].x == 5 && got[1].x == 6, "and read");
-	CHECK(inject(0, 0, 0, 0) == EINVAL && inject(HAKIOS_BUTTON_UP + 1, 0, 0, 0) == EINVAL, "a type there is not: refused");
-	CHECK(inject(HAKIOS_BUTTON_DOWN, HAKIOS_BUTTON_LOCK, 0, 0) == 0 && take(got, 4) == 1, "a key, written");
-	CHECK(inject(HAKIOS_BUTTON_UP, HAKIOS_BUTTON_LOCK, 0, 0) == 0 && take(got, 4) == 1 && got[0].type == HAKIOS_BUTTON_UP,
+	CHECK(inject(0, 0, 0, 0) == EINVAL && inject(DARWIN_BUTTON_UP + 1, 0, 0, 0) == EINVAL, "a type there is not: refused");
+	CHECK(inject(DARWIN_BUTTON_DOWN, DARWIN_BUTTON_LOCK, 0, 0) == 0 && take(got, 4) == 1, "a key, written");
+	CHECK(inject(DARWIN_BUTTON_UP, DARWIN_BUTTON_LOCK, 0, 0) == 0 && take(got, 4) == 1 && got[0].type == DARWIN_BUTTON_UP,
 	    "and let go: the last of the types, written");
 }
 
@@ -144,10 +144,10 @@ written_samples(void)
 static void
 five_fingers_end_the_run(void)
 {
-	hakios_input_init();
+	darwin_input_init();
 	fake_delay_divisor = 2;                 /* 1.5 s: 750 ms here (wide: a busy machine's sleeps overrun) */
 	for (unsigned f = 0; f < 5; f++) {
-		hakios_touch_post(HAKIOS_TOUCH_DOWN, f, 100 * f, 100);
+		darwin_touch_post(DARWIN_TOUCH_DOWN, f, 100 * f, 100);
 	}
 	EVENTUALLY(returned == 1, 3000, "the run ends: %u", returned);
 	CHECK(gpu_stopped == 1, "with the GPU given back first");
@@ -157,17 +157,17 @@ five_fingers_end_the_run(void)
 static void
 lifted_in_time(void)
 {
-	hakios_input_init();
+	darwin_input_init();
 	fake_delay_divisor = 2;                 /* the hold: 750 ms here */
 	for (unsigned f = 0; f < 5; f++) {
-		hakios_touch_post(HAKIOS_TOUCH_DOWN, f, 0, 0);
+		darwin_touch_post(DARWIN_TOUCH_DOWN, f, 0, 0);
 	}
 	usleep(100 * 1000);
-	hakios_touch_post(HAKIOS_TOUCH_UP, 3, 0, 0);
+	darwin_touch_post(DARWIN_TOUCH_UP, 3, 0, 0);
 	usleep(1200 * 1000);
 	CHECK(returned == 0, "one lifted well before the time: nothing ends, long after");
 	/* four stay down, a fifth lands again: the time starts over */
-	hakios_touch_post(HAKIOS_TOUCH_DOWN, 3, 0, 0);
+	darwin_touch_post(DARWIN_TOUCH_DOWN, 3, 0, 0);
 	usleep(100 * 1000);
 	CHECK(returned == 0, "a little after it landed again: not yet");
 	EVENTUALLY(returned == 1, 3000, "then the run ends");
@@ -177,12 +177,12 @@ lifted_in_time(void)
 static void
 a_sixth_finger_changes_nothing(void)
 {
-	hakios_input_init();                    /* (the hold: 1.5 s) */
+	darwin_input_init();                    /* (the hold: 1.5 s) */
 	for (unsigned f = 0; f < 5; f++) {
-		hakios_touch_post(HAKIOS_TOUCH_DOWN, f, 0, 0);
+		darwin_touch_post(DARWIN_TOUCH_DOWN, f, 0, 0);
 	}
 	usleep(1000 * 1000);
-	hakios_touch_post(HAKIOS_TOUCH_DOWN, 5, 0, 0);
+	darwin_touch_post(DARWIN_TOUCH_DOWN, 5, 0, 0);
 	usleep(900 * 1000);                     /* 1.9 s from the fifth; 0.9 s from the sixth */
 	CHECK(returned == 1, "the run ended 1.5 s after the fifth finger, not the sixth: %u", returned);
 }
@@ -191,12 +191,12 @@ a_sixth_finger_changes_nothing(void)
 static void
 six_and_one_lifted(void)
 {
-	hakios_input_init();
+	darwin_input_init();
 	fake_delay_divisor = 2;                 /* the hold: 750 ms here */
 	for (unsigned f = 0; f < 6; f++) {
-		hakios_touch_post(HAKIOS_TOUCH_DOWN, f, 0, 0);
+		darwin_touch_post(DARWIN_TOUCH_DOWN, f, 0, 0);
 	}
-	hakios_touch_post(HAKIOS_TOUCH_UP, 5, 0, 0);
+	darwin_touch_post(DARWIN_TOUCH_UP, 5, 0, 0);
 	EVENTUALLY(returned == 1, 3000, "five still held: the run ends: %u", returned);
 }
 
@@ -204,13 +204,13 @@ six_and_one_lifted(void)
 static void
 finger_32_is_none(void)
 {
-	hakios_input_init();
+	darwin_input_init();
 	fake_delay_divisor = 2;
 	for (unsigned f = 1; f < 5; f++) {
-		hakios_touch_post(HAKIOS_TOUCH_DOWN, f, 0, 0);
+		darwin_touch_post(DARWIN_TOUCH_DOWN, f, 0, 0);
 	}
-	hakios_touch_post(HAKIOS_TOUCH_DOWN, 32, 0, 0);
-	hakios_touch_post(HAKIOS_TOUCH_DOWN, 33, 0, 0);
+	darwin_touch_post(DARWIN_TOUCH_DOWN, 32, 0, 0);
+	darwin_touch_post(DARWIN_TOUCH_DOWN, 33, 0, 0);
 	usleep(1500 * 1000);
 	CHECK(returned == 0, "four fingers and two that are none: nothing ends");
 }
@@ -220,9 +220,9 @@ static void
 fingers_before_the_start(void)
 {
 	for (unsigned f = 0; f < 5; f++) {
-		hakios_touch_post(HAKIOS_TOUCH_DOWN, f, 0, 0);
+		darwin_touch_post(DARWIN_TOUCH_DOWN, f, 0, 0);
 	}
-	hakios_input_init();
+	darwin_input_init();
 	fake_delay_divisor = 2;
 	usleep(1500 * 1000);
 	CHECK(returned == 0, "nothing ends of what came before the start");
@@ -232,18 +232,18 @@ fingers_before_the_start(void)
 static void
 written_fingers_do_not_count(void)
 {
-	hakios_input_init();
+	darwin_input_init();
 	fake_delay_divisor = 10;                /* the hold: 150 ms here; waited for many times over */
 	for (unsigned f = 0; f < 5; f++) {
-		CHECK(inject(HAKIOS_TOUCH_DOWN, f, 0, 0) == 0, "finger %u written", f);
+		CHECK(inject(DARWIN_TOUCH_DOWN, f, 0, 0) == 0, "finger %u written", f);
 	}
 	usleep(500 * 1000);
 	CHECK(returned == 0 && gpu_stopped == 0, "three times the hold, and the run goes on");
 	/* nor do they add to a driver's: four from a driver and one written */
 	for (unsigned f = 0; f < 4; f++) {
-		hakios_touch_post(HAKIOS_TOUCH_DOWN, f, 0, 0);
+		darwin_touch_post(DARWIN_TOUCH_DOWN, f, 0, 0);
 	}
-	CHECK(inject(HAKIOS_TOUCH_DOWN, 4, 0, 0) == 0, "a fifth written");
+	CHECK(inject(DARWIN_TOUCH_DOWN, 4, 0, 0) == 0, "a fifth written");
 	usleep(500 * 1000);
 	CHECK(returned == 0, "four of a driver's and one written: the run goes on");
 }
@@ -252,11 +252,11 @@ written_fingers_do_not_count(void)
 static void
 a_fault_halfway(void)
 {
-	struct hakios_touch got[3];
+	struct darwin_touch got[3];
 
-	hakios_input_init();
+	darwin_input_init();
 	for (unsigned i = 0; i < 3; i++) {
-		hakios_touch_post(HAKIOS_TOUCH_MOVE, 0, i, i);
+		darwin_touch_post(DARWIN_TOUCH_MOVE, 0, i, i);
 	}
 	fake_uiomove_fault_at = fake_uiomove_calls + 2;
 	CHECK(take(got, 3) == 1 && got[0].x == 0, "the first record, and the read does not fail");
@@ -267,8 +267,8 @@ static void
 latency_lines_off(const char *arguments)
 {
 	boot_args = arguments;
-	hakios_input_init();
-	hakios_touch_post(HAKIOS_TOUCH_MOVE, 2, 300, 400);
+	darwin_input_init();
+	darwin_touch_post(DARWIN_TOUCH_MOVE, 2, 300, 400);
 	CHECK(!logged("tl: "), "\"%s\": no line: %s", boot_args, log_text);
 }
 
@@ -280,8 +280,8 @@ static void
 latency_lines_on(void)
 {
 	boot_args = "touch_lat=1";
-	hakios_input_init();
-	hakios_touch_post(HAKIOS_TOUCH_MOVE, 2, 300, 400);
+	darwin_input_init();
+	darwin_touch_post(DARWIN_TOUCH_MOVE, 2, 300, 400);
 	CHECK(logged("tl: p 2 2 300 400 at "), "the line: %s", log_text);
 }
 
@@ -289,16 +289,16 @@ latency_lines_on(void)
 static void
 only_root_writes(void)
 {
-	struct hakios_touch got;
+	struct darwin_touch got;
 
-	hakios_input_init();
+	darwin_input_init();
 	fake_uid = 501;
-	CHECK(inject(HAKIOS_TOUCH_DOWN, 0, 100, 200) == EPERM, "a write by user 501");
+	CHECK(inject(DARWIN_TOUCH_DOWN, 0, 100, 200) == EPERM, "a write by user 501");
 	CHECK(fake_dev_open(NODE, FWRITE) == EPERM, "an open for writing by user 501");
 	CHECK(fake_dev_open(NODE, FREAD) == 0, "an open for reading by user 501 (the window server's)");
 	fake_uid = 0;
 	CHECK(fake_dev_open(NODE, FREAD | FWRITE) == 0, "an open for writing by root");
-	CHECK(inject(HAKIOS_TOUCH_DOWN, 0, 100, 200) == 0, "a write by root");
+	CHECK(inject(DARWIN_TOUCH_DOWN, 0, 100, 200) == 0, "a write by root");
 	CHECK(take(&got, 1) == 1 && got.x == 100 && got.y == 200, "root's sample, and only it, in the queue");
 }
 
@@ -306,7 +306,7 @@ only_root_writes(void)
 static void
 one_reader(void)
 {
-	hakios_input_init();
+	darwin_input_init();
 	fake_uid = 501;
 	fake_pid = 200;
 	CHECK(fake_dev_open(NODE, FREAD) == 0, "the window server opens it");

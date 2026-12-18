@@ -1,7 +1,7 @@
 /*
  * A touch screen on I2C: a FocalTech controller of the FT5x06 register family (FT5x06, FT5x16, FT5x46, FT6x06,
  * FT6x36 and their relatives; what they say and how sure this file is of it: board/ft5x06_report.h), as a source of
- * touches for /dev/hakios-touch (sys/board/input.h). Where the chip is, its address, its interrupt and reset, its
+ * touches for /dev/darwin-touch (sys/board/input.h). Where the chip is, its address, its interrupt and reset, its
  * supplies, how many fingers it reports and the largest coordinates are the board's touch-i2c { } (board/board.h),
  * on a board that lists "touch-ft5x06".
  *
@@ -52,7 +52,7 @@
  * ends, and the chip is powered off.
  *
  * When bring-up fails, when the polling gives up, when ft5x06_steps stops it, and at the run's end (and on a panic's
- * way out, hakios_ft5x06_quiesce()) the chip is powered off as far as this driver powered it: held in reset, the
+ * way out, darwin_ft5x06_quiesce()) the chip is powered off as far as this driver powered it: held in reset, the
  * votes for its analog and then its I/O supply withdrawn, the analog supply's pin and the interrupt's as they were
  * found. The bus's pins are as they were found after every transaction; a transaction the run's end cut off is ended
  * there, and a data line the chip then still holds is clocked free. The fingers still down are lifted when the thread
@@ -81,7 +81,7 @@
 static vm_offset_t tlmm, rsc, cmd_db;
 
 /*
- * The thread and the run's end (hakios_ft5x06_quiesce()): the thread holds `busy' around everything it does with the
+ * The thread and the run's end (darwin_ft5x06_quiesce()): the thread holds `busy' around everything it does with the
  * chip and begins nothing once `leaving' is set; `on_bus' is set from just before it takes the bus's pins until it has
  * given them back, so that the run's end knows a transaction was cut off in its middle.
  */
@@ -89,12 +89,12 @@ static bool leaving, busy, on_bus;
 static bool started;                    /* a thread was started: there may be something to put away */
 
 /* every line to the loader's log as well (and to the console when that may be written) */
-HAKIOS_DEFINE_SAY(!__atomic_load_n(&leaving, __ATOMIC_SEQ_CST) && ml_get_interrupts_enabled())
+DARWIN_DEFINE_SAY(!__atomic_load_n(&leaving, __ATOMIC_SEQ_CST) && ml_get_interrupts_enabled())
 
 #include "mmio.h"
 #include "time.h"
 
-#define wait_ms(ms)             hakios_wait_ms((ms), __atomic_load_n(&leaving, __ATOMIC_SEQ_CST))   /* (spun on the way out) */
+#define wait_ms(ms)             darwin_wait_ms((ms), __atomic_load_n(&leaving, __ATOMIC_SEQ_CST))   /* (spun on the way out) */
 
 /* On the way out every wait spins: interrupts are off and the other cores stopped (as in board/fts.c). */
 static void __attribute__((unused))    /* (not where a test stands in for board/rpmh.h) */
@@ -122,12 +122,12 @@ ft5x06_wait_us(uint32_t us)
 
 /* ---- pins (TLMM) ------------------------------------------------------------------------------------- */
 
-#define TLMM_PHYS               (hakios_board()->pins.tlmm)     /* the SoC file's pins { } */
-#define HAKIOS_TLMM             tlmm
+#define TLMM_PHYS               (darwin_board()->pins.tlmm)     /* the SoC file's pins { } */
+#define DARWIN_TLMM             tlmm
 #include "tlmm.h"                    /* a pin's two registers, and the four things done with them */
 
 /* which pins, and where on the bus: the board's touch-i2c { } */
-#define WIRED                   (&hakios_board()->touch_i2c)
+#define WIRED                   (&darwin_board()->touch_i2c)
 #define PIN_SDA                 ((unsigned)WIRED->sda)
 #define PIN_SCL                 ((unsigned)WIRED->scl)
 #define PIN_INT                 ((unsigned)WIRED->interrupt)    /* low = the chip has a report */
@@ -162,9 +162,9 @@ show_pins(void)
 
 /* ---- the supplies (RPMh) ---------------------------------------------------------------------------------- */
 
-#define CMD_DB_PHYS             (hakios_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (hakios_board()->rpmh.cmd_db_size)
-#define RSC_PHYS                (hakios_board()->rpmh.rsc)      /* the application processor's "DRV 2" */
+#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
+#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
+#define RSC_PHYS                (darwin_board()->rpmh.rsc)      /* the application processor's "DRV 2" */
 #define RSC_SIZE                0x10000UL
 #define sleep_us ft5x06_wait_us
 #include "rpmh.h"                    /* a slot set's registers, and one request through it */
@@ -187,12 +187,12 @@ rpmh_address(const char *name)
 		say("ft5x06: RPMh or its command database is not mapped\n");
 		return 0;
 	}
-	if (!hakios_cmd_db_valid(db)) {
+	if (!darwin_cmd_db_valid(db)) {
 		say("ft5x06: no command database (magic %02x %02x %02x %02x)\n", db->magic[0], db->magic[1], db->magic[2],
 		    db->magic[3]);
 		return 0;
 	}
-	return hakios_cmd_db_address(db, CMD_DB_SIZE, name);
+	return darwin_cmd_db_address(db, CMD_DB_SIZE, name);
 }
 
 /* (without the lock on the way out: the other cores are stopped, one of them perhaps holding it -- as board/fts.c) */
@@ -203,11 +203,11 @@ rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
 	const char *problem;
 
 	if (locking) {
-		hakios_rpmh_lock();
+		darwin_rpmh_lock();
 	}
-	problem = hakios_rpmh_send_rsc(rsc, hakios_board()->rpmh.tcs_offset, address, data, count);
+	problem = darwin_rpmh_send_rsc(rsc, darwin_board()->rpmh.tcs_offset, address, data, count);
 	if (locking) {
-		hakios_rpmh_unlock();
+		darwin_rpmh_unlock();
 	}
 	if (problem != NULL) {
 		say("ft5x06: RPMh: %s\n", problem);
@@ -405,7 +405,7 @@ report(const struct ft5x06_frame *frame)
 
 		if (!(frame->active & (1u << id))) {
 			if (contact[id].down) {
-				hakios_touch_post(HAKIOS_TOUCH_UP, id, contact[id].x, contact[id].y);
+				darwin_touch_post(DARWIN_TOUCH_UP, id, contact[id].x, contact[id].y);
 				contact[id].down = false;
 			}
 			continue;
@@ -422,9 +422,9 @@ report(const struct ft5x06_frame *frame)
 			if (trace && seen.positions < 40) {
 				say("ft5x06: finger %u down at %u, %u (of %u x %u)\n", id, frame->x[id], frame->y[id], panel_x, panel_y);
 			}
-			hakios_touch_post(HAKIOS_TOUCH_DOWN, id, x, y);
+			darwin_touch_post(DARWIN_TOUCH_DOWN, id, x, y);
 		} else if (contact[id].x != x || contact[id].y != y) {
-			hakios_touch_post(HAKIOS_TOUCH_MOVE, id, x, y);
+			darwin_touch_post(DARWIN_TOUCH_MOVE, id, x, y);
 		}
 		contact[id].down = true;
 		contact[id].x = x;
@@ -793,18 +793,18 @@ ft5x06_thread(__unused void *parameter, __unused wait_result_t result)
 		done();
 		wait_ms(POLL_MS);
 	}
-	/* (or the run's end has the chip: hakios_ft5x06_quiesce() powers it off) */
+	/* (or the run's end has the chip: darwin_ft5x06_quiesce() powers it off) */
 	thread_terminate(current_thread());
 }
 
 void
-hakios_ft5x06_init(void)
+darwin_ft5x06_init(void)
 {
-	const struct hakios_board *b = hakios_board();
+	const struct darwin_board *b = darwin_board();
 	int32_t enabled = 0;
 	thread_t thread;
 
-	/* boot-arg touchscreen=1: the chip started, its touches posted to /dev/hakios-touch; touchscreen=-1: only looked at */
+	/* boot-arg touchscreen=1: the chip started, its touches posted to /dev/darwin-touch; touchscreen=-1: only looked at */
 	if (!PE_parse_boot_argn("touchscreen", &enabled, sizeof(enabled)) || !enabled) {
 		return;
 	}
@@ -865,7 +865,7 @@ hakios_ft5x06_init(void)
  * off, a bounded time.
  */
 void
-hakios_ft5x06_quiesce(void)
+darwin_ft5x06_quiesce(void)
 {
 	unsigned clocks = 0;
 

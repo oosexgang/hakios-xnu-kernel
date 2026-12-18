@@ -19,8 +19,8 @@ static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 
-static struct hakios_cc gcc = { .name = "gcc", .base = CC_MODEL_BASE };
-static struct hakios_cc_journal journal;
+static struct darwin_cc gcc = { .name = "gcc", .base = CC_MODEL_BASE };
+static struct darwin_cc_journal journal;
 
 static void
 fresh(void)
@@ -36,13 +36,13 @@ branches(void)
 	fresh();
 	cc_model_add(0x71004, CCM_BRANCH, 0x80000000u | 0x4ff0);
 	cc_model_add(0x7100c, CCM_BRANCH, 1);
-	CHECK(hakios_cc_branch_on(&journal, &gcc, 0x71004, "gpu_cfg_ahb"), "comes on");
-	CHECK(hakios_cc_branch_running(&gcc, 0x71004), "and runs");
+	CHECK(darwin_cc_branch_on(&journal, &gcc, 0x71004, "gpu_cfg_ahb"), "comes on");
+	CHECK(darwin_cc_branch_running(&gcc, 0x71004), "and runs");
 	CHECK((cc_model_value(0x71004) & 0x4ff1) == 0x4ff1, "only bit 0 added: %#x", cc_model_value(0x71004));
-	CHECK(hakios_cc_branch_on(&journal, &gcc, 0x7100c, "gpu_memnoc_gfx"), "one on already");
+	CHECK(darwin_cc_branch_on(&journal, &gcc, 0x7100c, "gpu_memnoc_gfx"), "one on already");
 	CHECK(cc_model.reg[cc_model_find(0x7100c)].writes == 0, "is not written");
 	CHECK(journal.count == 1, "one entry: %u", journal.count);
-	CHECK(hakios_cc_undo(&journal) == 0, "undone");
+	CHECK(darwin_cc_undo(&journal) == 0, "undone");
 	CHECK(cc_model_value(0x71004) == 0x4ff0, "the first as it was: %#x", cc_model_value(0x71004));
 	CHECK((cc_model_value(0x7100c) & 1) == 1, "the other still on");
 	CHECK(cc_model.elsewhere == 0, "nothing else touched (%u)", cc_model.elsewhere);
@@ -52,8 +52,8 @@ branches(void)
 static void
 ready_branches(void)
 {
-	CHECK(hakios_cc_cbcr_ready(0x1) && hakios_cc_cbcr_ready(0x8000000a) && hakios_cc_cbcr_ready(0x2), "running, or gated");
-	CHECK(!hakios_cc_cbcr_ready(0x80000001) && !hakios_cc_cbcr_ready(0x80000000), "off, and not gated");
+	CHECK(darwin_cc_cbcr_ready(0x1) && darwin_cc_cbcr_ready(0x8000000a) && darwin_cc_cbcr_ready(0x2), "running, or gated");
+	CHECK(!darwin_cc_cbcr_ready(0x80000001) && !darwin_cc_cbcr_ready(0x80000000), "off, and not gated");
 }
 
 /* a branch that never runs is said and given up on, after a bounded wait; with no check it is not waited for */
@@ -65,15 +65,15 @@ a_dead_branch(void)
 	cc_model_stick(0x1004);
 	unsigned before = cc_model.reads;
 
-	CHECK(!hakios_cc_branch_on(&journal, &gcc, 0x1004, "dead"), "is refused");
+	CHECK(!darwin_cc_branch_on(&journal, &gcc, 0x1004, "dead"), "is refused");
 	CHECK(cc_model.reads - before <= CC_BRANCH_US + 3, "waited a bounded time (%u reads)", cc_model.reads - before);
 	CHECK(journal.count == 1, "but its enable is journaled, to be put back");
-	hakios_cc_undo(&journal);
+	darwin_cc_undo(&journal);
 	CHECK(cc_model_value(0x1004) == 0, "and is put back");
 	fresh();
 	cc_model_add(0x1004, CCM_BRANCH, 0);
 	cc_model_stick(0x1004);
-	CHECK(hakios_cc_branch_on_checked(&journal, &gcc, 0x1004, "halt skip", false), "not checked: taken as on");
+	CHECK(darwin_cc_branch_on_checked(&journal, &gcc, 0x1004, "halt skip", false), "not checked: taken as on");
 }
 
 /* a vote cast and waited for on its branch; withdrawn by the undo, the other voters' bits untouched */
@@ -84,13 +84,13 @@ votes(void)
 	cc_model_add(0x52000, CCM_VOTE, 1u << 3);
 	cc_model_add(0x17004, CCM_BRANCH, 0);
 	cc_model_vote_for(0x17004, 0x52000, 10);
-	CHECK(hakios_cc_vote_on(&journal, &gcc, 0x52000, 10, 0x17004, "qupv3_wrap0_s0"), "voted on");
+	CHECK(darwin_cc_vote_on(&journal, &gcc, 0x52000, 10, 0x17004, "qupv3_wrap0_s0"), "voted on");
 	CHECK(cc_model_value(0x52000) == (1u << 3 | 1u << 10), "the bit added to the others': %#x", cc_model_value(0x52000));
-	CHECK(hakios_cc_vote_on(&journal, &gcc, 0x52000, 10, 0x17004, "again"), "again");
+	CHECK(darwin_cc_vote_on(&journal, &gcc, 0x52000, 10, 0x17004, "again"), "again");
 	CHECK(journal.count == 1, "journaled once: %u", journal.count);
-	hakios_cc_undo(&journal);
+	darwin_cc_undo(&journal);
 	CHECK(cc_model_value(0x52000) == 1u << 3, "withdrawn, the other vote kept: %#x", cc_model_value(0x52000));
-	CHECK(!hakios_cc_vote_on(&journal, &gcc, 0x52000, 32, 0, "no bit"), "bit 32 refused");
+	CHECK(!darwin_cc_vote_on(&journal, &gcc, 0x52000, 32, 0, "no bit"), "bit 32 refused");
 }
 
 /*
@@ -100,24 +100,24 @@ votes(void)
 static void
 votes_in_one_write(void)
 {
-	struct hakios_cc_rcg c = { .source = 0, .halves = 2 };
+	struct darwin_cc_rcg c = { .source = 0, .halves = 2 };
 
 	fresh();
 	cc_model_add(0x52000, CCM_VOTE, 1u << 3 | 1u << 20);
 	cc_model_add(0x52004, CCM_VOTE, 0);
 	cc_model_add(0x2000, CCM_RCG, 0);
-	CHECK(hakios_cc_votes_on(&journal, &gcc, 0x52000, 0xf << 18, "qup wrapper"), "cast");
+	CHECK(darwin_cc_votes_on(&journal, &gcc, 0x52000, 0xf << 18, "qup wrapper"), "cast");
 	CHECK(cc_model_value(0x52000) == (1u << 3 | 0xfu << 18), "added to the others': %#x", cc_model_value(0x52000));
 	CHECK(cc_model.reg[0].writes == 1 && journal.count == 1 && journal.entry[0].bit == 0xbu << 18, "one write, one entry for "
 	    "three: %u, %u, %#x", cc_model.reg[0].writes, journal.count, journal.entry[0].bit);
-	CHECK(hakios_cc_rcg_set(NULL, &gcc, 0x2000, &c, 8, "se") && hakios_cc_votes_on(&journal, &gcc, 0x52000, 1u << 27, "se"), "the "
+	CHECK(darwin_cc_rcg_set(NULL, &gcc, 0x2000, &c, 8, "se") && darwin_cc_votes_on(&journal, &gcc, 0x52000, 1u << 27, "se"), "the "
 	    "engine's, after an RCG not journaled");
 	CHECK(journal.count == 1 && journal.entry[0].bit == (0xbu << 18 | 1u << 27), "in the same entry: %u, %#x", journal.count,
 	    journal.entry[0].bit);
-	CHECK(hakios_cc_votes_on(&journal, &gcc, 0x52000, 1u << 27, "again") && cc_model.reg[0].writes == 3 && journal.count == 1,
+	CHECK(darwin_cc_votes_on(&journal, &gcc, 0x52000, 1u << 27, "again") && cc_model.reg[0].writes == 3 && journal.count == 1,
 	    "cast again: written, nothing journaled");
-	CHECK(hakios_cc_votes_on(&journal, &gcc, 0x52004, 1u, "other") && journal.count == 2, "another register: its own entry");
-	hakios_cc_undo(&journal);
+	CHECK(darwin_cc_votes_on(&journal, &gcc, 0x52004, 1u, "other") && journal.count == 2, "another register: its own entry");
+	darwin_cc_undo(&journal);
 	CHECK(cc_model_value(0x52000) == (1u << 3 | 1u << 20) && cc_model.reg[0].writes == 4, "withdrawn in one write, the others' "
 	    "kept: %#x, %u writes", cc_model_value(0x52000), cc_model.reg[0].writes);
 	CHECK(cc_model_value(0x52004) == 0, "and the other register's");
@@ -127,40 +127,40 @@ votes_in_one_write(void)
 static void
 rcgs(void)
 {
-	struct hakios_cc_rcg c, got;
+	struct darwin_cc_rcg c, got;
 
 	fresh();
 	cc_model_add(0x2000, CCM_RCG, 0);
 	cc_model.reg[cc_model_find(0x2004)].value = 0x00100000 | 3;   /* HW_CTL set by someone, divider 2 */
-	CHECK(hakios_cc_rcg_plan(600000, 80000, 1, &c), "80 MHz of 600 is a divider (7.5)");
+	CHECK(darwin_cc_rcg_plan(600000, 80000, 1, &c), "80 MHz of 600 is a divider (7.5)");
 	CHECK(c.halves == 15, "15 halves: %u", c.halves);
-	CHECK(hakios_cc_rcg_set(&journal, &gcc, 0x2000, &c, 8, "slow_ahb"), "set");
+	CHECK(darwin_cc_rcg_set(&journal, &gcc, 0x2000, &c, 8, "slow_ahb"), "set");
 	CHECK(cc_model_value(0x2004) == (0x00100000 | 14 | 1u << 8), "cfg: %#x", cc_model_value(0x2004));
 	CHECK(cc_model.updates == 1, "updated once");
-	CHECK(hakios_cc_rcg_get(&gcc, 0x2000, 8, 600000, &got) == 80000, "reads back as 80 MHz");
-	CHECK(!hakios_cc_rcg_plan(600000, 70000, 1, &c), "70 MHz of 600 is no divider");
+	CHECK(darwin_cc_rcg_get(&gcc, 0x2000, 8, 600000, &got) == 80000, "reads back as 80 MHz");
+	CHECK(!darwin_cc_rcg_plan(600000, 70000, 1, &c), "70 MHz of 600 is no divider");
 
-	struct hakios_cc_rcg mn = { .source = 3, .halves = 20, .m = 1, .n = 4 };      /* 600 / 10 / 4 */
+	struct darwin_cc_rcg mn = { .source = 3, .halves = 20, .m = 1, .n = 4 };      /* 600 / 10 / 4 */
 
-	CHECK(hakios_cc_rcg_khz(600000, &mn) == 15000, "M/N arithmetic: %u", hakios_cc_rcg_khz(600000, &mn));
-	CHECK(hakios_cc_rcg_set(&journal, &gcc, 0x2000, &mn, 8, "mclk"), "M/N set");
+	CHECK(darwin_cc_rcg_khz(600000, &mn) == 15000, "M/N arithmetic: %u", darwin_cc_rcg_khz(600000, &mn));
+	CHECK(darwin_cc_rcg_set(&journal, &gcc, 0x2000, &mn, 8, "mclk"), "M/N set");
 	CHECK((cc_model_value(0x2008) & 0xff) == 1 && (cc_model_value(0x200c) & 0xff) == (~3u & 0xff) &&
 	    (cc_model_value(0x2010) & 0xff) == (~4u & 0xff), "M %#x N %#x D %#x", cc_model_value(0x2008), cc_model_value(0x200c),
 	    cc_model_value(0x2010));
 	CHECK((cc_model_value(0x2004) & CC_RCG_CFG_MODE_MASK) == CC_RCG_CFG_MODE_DUAL, "dual edge");
-	CHECK(hakios_cc_rcg_get(&gcc, 0x2000, 8, 600000, &got) == 15000 && got.m == 1 && got.n == 4, "reads back: m %u n %u", got.m,
+	CHECK(darwin_cc_rcg_get(&gcc, 0x2000, 8, 600000, &got) == 15000 && got.m == 1 && got.n == 4, "reads back: m %u n %u", got.m,
 	    got.n);
-	hakios_cc_undo(&journal);
+	darwin_cc_undo(&journal);
 	CHECK(cc_model_value(0x2004) == (0x00100000 | 3), "put back: %#x", cc_model_value(0x2004));
 	CHECK(cc_model.updates == 4, "and updated each time it changed: %u", cc_model.updates);
 
-	struct hakios_cc_rcg bad = { .source = 8, .halves = 2 };
+	struct darwin_cc_rcg bad = { .source = 8, .halves = 2 };
 
-	CHECK(!hakios_cc_rcg_set(&journal, &gcc, 0x2000, &bad, 8, "bad"), "source 8 refused");
-	bad = (struct hakios_cc_rcg){ .source = 1, .halves = 2, .m = 5, .n = 4 };
-	CHECK(!hakios_cc_rcg_set(&journal, &gcc, 0x2000, &bad, 8, "bad"), "m > n refused");
-	bad = (struct hakios_cc_rcg){ .source = 1, .halves = 2, .m = 1, .n = 300 };
-	CHECK(!hakios_cc_rcg_set(&journal, &gcc, 0x2000, &bad, 8, "bad"), "n past 8 bits refused");
+	CHECK(!darwin_cc_rcg_set(&journal, &gcc, 0x2000, &bad, 8, "bad"), "source 8 refused");
+	bad = (struct darwin_cc_rcg){ .source = 1, .halves = 2, .m = 5, .n = 4 };
+	CHECK(!darwin_cc_rcg_set(&journal, &gcc, 0x2000, &bad, 8, "bad"), "m > n refused");
+	bad = (struct darwin_cc_rcg){ .source = 1, .halves = 2, .m = 1, .n = 300 };
+	CHECK(!darwin_cc_rcg_set(&journal, &gcc, 0x2000, &bad, 8, "bad"), "n past 8 bits refused");
 	CHECK(cc_model.reg[cc_model_find(0x2004)].writes == 4, "none of them written");
 }
 
@@ -168,12 +168,12 @@ rcgs(void)
 static void
 a_stuck_rcg(void)
 {
-	struct hakios_cc_rcg c = { .source = 0, .halves = 2 };
+	struct darwin_cc_rcg c = { .source = 0, .halves = 2 };
 
 	fresh();
 	cc_model_add(0x3000, CCM_RCG, 0);
 	cc_model_stick(0x3000);
-	CHECK(!hakios_cc_rcg_set(&journal, &gcc, 0x3000, &c, 8, "stuck"), "refused");
+	CHECK(!darwin_cc_rcg_set(&journal, &gcc, 0x3000, &c, 8, "stuck"), "refused");
 }
 
 /* a power domain on, waited for; one under the hardware's control left alone; collapsed again by the undo */
@@ -182,40 +182,40 @@ power_domains(void)
 {
 	fresh();
 	cc_model_add(0x100c, CCM_GDSC, 0x00222001);
-	CHECK(hakios_cc_gdsc_on(&journal, &gcc, 0x100c, "titan_top"), "on");
+	CHECK(darwin_cc_gdsc_on(&journal, &gcc, 0x100c, "titan_top"), "on");
 	CHECK(cc_model_value(0x100c) == 0x00222000, "only the collapse bit cleared: %#x", cc_model_value(0x100c));
-	CHECK(hakios_cc_gdsc_on(&journal, &gcc, 0x100c, "titan_top"), "on again");
+	CHECK(darwin_cc_gdsc_on(&journal, &gcc, 0x100c, "titan_top"), "on again");
 	CHECK(journal.count == 1, "journaled once");
-	CHECK(hakios_cc_undo(&journal) == 0, "collapsed again");
+	CHECK(darwin_cc_undo(&journal) == 0, "collapsed again");
 	CHECK(cc_model_value(0x100c) == 0x00222001, "as found: %#x", cc_model_value(0x100c));
 
 	fresh();
 	cc_model_add(0x100c, CCM_GDSC, CC_GDSC_HW_CTL | CC_GDSC_SW_COLLAPSE);
-	CHECK(!hakios_cc_gdsc_on(&journal, &gcc, 0x100c, "hw"), "the hardware's: refused");
+	CHECK(!darwin_cc_gdsc_on(&journal, &gcc, 0x100c, "hw"), "the hardware's: refused");
 	CHECK(cc_model.reg[0].writes == 0, "and not written");
 
 	fresh();
 	cc_model_add(0x100c, CCM_GDSC, 1);
 	cc_model_stick(0x100c);
-	CHECK(!hakios_cc_gdsc_on(&journal, &gcc, 0x100c, "dead"), "no power: refused");
+	CHECK(!darwin_cc_gdsc_on(&journal, &gcc, 0x100c, "dead"), "no power: refused");
 }
 
 /* the undo goes last first: a branch off before its RCG goes back, before the domain collapses */
 static void
 undo_order(void)
 {
-	struct hakios_cc_rcg c = { .source = 1, .halves = 4 };
+	struct darwin_cc_rcg c = { .source = 1, .halves = 4 };
 	unsigned branch_write, rcg_write, gdsc_write;
 
 	fresh();
 	cc_model_add(0x100c, CCM_GDSC, 1);
 	cc_model_add(0x2000, CCM_RCG, 0);
 	cc_model_add(0x2020, CCM_BRANCH, 0);
-	CHECK(hakios_cc_gdsc_on(&journal, &gcc, 0x100c, "gdsc") && hakios_cc_rcg_set(&journal, &gcc, 0x2000, &c, 8, "rcg") &&
-	    hakios_cc_branch_on(&journal, &gcc, 0x2020, "branch"), "all three on");
+	CHECK(darwin_cc_gdsc_on(&journal, &gcc, 0x100c, "gdsc") && darwin_cc_rcg_set(&journal, &gcc, 0x2000, &c, 8, "rcg") &&
+	    darwin_cc_branch_on(&journal, &gcc, 0x2020, "branch"), "all three on");
 	cc_model.writes = 0;
 	/* record the order of the undo's writes by the global count at each register's last write */
-	hakios_cc_undo(&journal);
+	darwin_cc_undo(&journal);
 	branch_write = cc_model.reg[cc_model_find(0x2020)].writes;
 	rcg_write = cc_model.reg[cc_model_find(0x2004)].writes;
 	gdsc_write = cc_model.reg[cc_model_find(0x100c)].writes;
@@ -232,14 +232,14 @@ undo_order(void)
 static void
 undo_only_what_changed(void)
 {
-	struct hakios_cc_rcg c = { .source = 1, .halves = 4 };
+	struct darwin_cc_rcg c = { .source = 1, .halves = 4 };
 
 	fresh();
 	cc_model_add(0x2000, CCM_RCG, 0);
 	cc_model_add(0x2020, CCM_BRANCH, 0x80000000u | 0xff0);
-	CHECK(hakios_cc_rcg_set(&journal, &gcc, 0x2000, &c, 8, "rcg") && hakios_cc_branch_on(&journal, &gcc, 0x2020, "branch"), "on");
+	CHECK(darwin_cc_rcg_set(&journal, &gcc, 0x2000, &c, 8, "rcg") && darwin_cc_branch_on(&journal, &gcc, 0x2020, "branch"), "on");
 	cc_model_wr(CC_MODEL_BASE + 0x2020, cc_model_value(0x2020) | CC_CBCR_FORCE_MEM_CORE);
-	CHECK(hakios_cc_undo(&journal) == 0, "undone");
+	CHECK(darwin_cc_undo(&journal) == 0, "undone");
 	CHECK(cc_model_value(0x2020) == (0xff0 | CC_CBCR_FORCE_MEM_CORE), "the enable cleared, the rest kept: %#x", cc_model_value(0x2020));
 	CHECK(cc_model.reg[cc_model_find(0x2008)].writes == 0 && cc_model.reg[cc_model_find(0x200c)].writes == 0 &&
 	    cc_model.reg[cc_model_find(0x2010)].writes == 0, "M, N, D not written");
@@ -253,7 +253,7 @@ static unsigned puts_count;
 static uint32_t put_refused = ~0u;
 
 static bool
-own_put(const struct hakios_cc *cc, uint32_t offset, uint32_t value, uint32_t check, const char *name __unused)
+own_put(const struct darwin_cc *cc, uint32_t offset, uint32_t value, uint32_t check, const char *name __unused)
 {
 	if (puts_count < 16) {
 		puts_seen[puts_count].offset = offset;
@@ -273,8 +273,8 @@ own_put(const struct hakios_cc *cc, uint32_t offset, uint32_t value, uint32_t ch
 static void
 a_drivers_own_write(void)
 {
-	static const struct hakios_cc own = { .name = "camcc", .base = CC_MODEL_BASE, .put = own_put };
-	struct hakios_cc_rcg mn = { .source = 3, .halves = 20, .m = 1, .n = 4 };
+	static const struct darwin_cc own = { .name = "camcc", .base = CC_MODEL_BASE, .put = own_put };
+	struct darwin_cc_rcg mn = { .source = 3, .halves = 20, .m = 1, .n = 4 };
 	static const uint32_t order[][2] = { { 0x2008, 0xff }, { 0x200c, 0xff }, { 0x2010, 0xff }, { 0x2004, CC_RCG_CFG_MASK },
 		{ 0x2000, 0 }, { 0x2020, CC_CBCR_ENABLE }, { 0x100c, CC_GDSC_SW_COLLAPSE }, { 0x52000, 1u << 4 } };
 
@@ -285,14 +285,14 @@ a_drivers_own_write(void)
 	cc_model_add(0x2020, CCM_BRANCH, 0);
 	cc_model_add(0x100c, CCM_GDSC, 1);
 	cc_model_add(0x52000, CCM_VOTE, 0);
-	CHECK(hakios_cc_rcg_set(&journal, &own, 0x2000, &mn, 8, "mclk") && hakios_cc_branch_on(&journal, &own, 0x2020, "branch") &&
-	    hakios_cc_gdsc_on(&journal, &own, 0x100c, "gdsc") && hakios_cc_vote_on(&journal, &own, 0x52000, 4, 0, "vote"), "all on");
+	CHECK(darwin_cc_rcg_set(&journal, &own, 0x2000, &mn, 8, "mclk") && darwin_cc_branch_on(&journal, &own, 0x2020, "branch") &&
+	    darwin_cc_gdsc_on(&journal, &own, 0x100c, "gdsc") && darwin_cc_vote_on(&journal, &own, 0x52000, 4, 0, "vote"), "all on");
 	CHECK(puts_count == sizeof(order) / sizeof(order[0]), "a write each: %u", puts_count);
 	for (unsigned i = 0; i < puts_count && i < sizeof(order) / sizeof(order[0]); i++) {
 		CHECK(puts_seen[i].offset == order[i][0] && puts_seen[i].check == order[i][1], "write %u: %#x, checking %#x", i,
 		    puts_seen[i].offset, puts_seen[i].check);
 	}
-	hakios_cc_undo(&journal);
+	darwin_cc_undo(&journal);
 	CHECK(puts_count == sizeof(order) / sizeof(order[0]), "the undo does not use it: %u", puts_count);
 	CHECK(cc_model_value(0x2004) == 0 && cc_model_value(0x2020) == 0 && cc_model_value(0x100c) == 1, "but undoes");
 
@@ -300,7 +300,7 @@ a_drivers_own_write(void)
 	fresh();
 	put_refused = 0x2004;
 	cc_model_add(0x2000, CCM_RCG, 0);
-	CHECK(!hakios_cc_rcg_set(&journal, &own, 0x2000, &mn, 8, "mclk"), "refused");
+	CHECK(!darwin_cc_rcg_set(&journal, &own, 0x2000, &mn, 8, "mclk"), "refused");
 	CHECK(cc_model.reg[cc_model_find(0x2000)].writes == 0 && cc_model.updates == 0, "and the RCG not updated");
 	put_refused = ~0u;
 }
@@ -310,15 +310,15 @@ static void
 a_full_journal(void)
 {
 	fresh();
-	for (uint32_t i = 0; i < HAKIOS_CC_JOURNAL_SIZE + 4; i++) {
+	for (uint32_t i = 0; i < DARWIN_CC_JOURNAL_SIZE + 4; i++) {
 		cc_model_add(0x8000 + 4 * i, CCM_BRANCH, 0);
 	}
-	for (uint32_t i = 0; i < HAKIOS_CC_JOURNAL_SIZE + 4; i++) {
-		CHECK(hakios_cc_branch_on(&journal, &gcc, 0x8000 + 4 * i, "many"), "branch %u on", i);
+	for (uint32_t i = 0; i < DARWIN_CC_JOURNAL_SIZE + 4; i++) {
+		CHECK(darwin_cc_branch_on(&journal, &gcc, 0x8000 + 4 * i, "many"), "branch %u on", i);
 	}
-	CHECK(journal.full && journal.count == HAKIOS_CC_JOURNAL_SIZE, "full at %u", journal.count);
-	hakios_cc_undo(&journal);
-	CHECK(cc_model_value(0x8000) == 0 && (cc_model_value(0x8000 + 4 * HAKIOS_CC_JOURNAL_SIZE) & 1) == 1,
+	CHECK(journal.full && journal.count == DARWIN_CC_JOURNAL_SIZE, "full at %u", journal.count);
+	darwin_cc_undo(&journal);
+	CHECK(cc_model_value(0x8000) == 0 && (cc_model_value(0x8000 + 4 * DARWIN_CC_JOURNAL_SIZE) & 1) == 1,
 	    "the journaled ones put back, the rest left on");
 }
 
@@ -326,14 +326,14 @@ a_full_journal(void)
 static void
 unmapped_and_reset(void)
 {
-	struct hakios_cc none = { .name = "dispcc" };
+	struct darwin_cc none = { .name = "dispcc" };
 
 	fresh();
-	CHECK(!hakios_cc_branch_on(&journal, &none, 0x1000, "x") && !hakios_cc_gdsc_on(&journal, &none, 0x1000, "x") &&
-	    !hakios_cc_bcr_pulse(&none, 0x1000, 1, "x"), "refused");
+	CHECK(!darwin_cc_branch_on(&journal, &none, 0x1000, "x") && !darwin_cc_gdsc_on(&journal, &none, 0x1000, "x") &&
+	    !darwin_cc_bcr_pulse(&none, 0x1000, 1, "x"), "refused");
 	CHECK(cc_model.writes == 0 && cc_model.reads == 0, "nothing read or written");
 	cc_model_add(0x71000, CCM_PLAIN, 0x10);
-	CHECK(hakios_cc_bcr_pulse(&gcc, 0x71000, 1, "gpu_bcr"), "a reset");
+	CHECK(darwin_cc_bcr_pulse(&gcc, 0x71000, 1, "gpu_bcr"), "a reset");
 	CHECK(cc_model.reg[0].writes == 2 && cc_model_value(0x71000) == 0x10, "held and let go: %#x", cc_model_value(0x71000));
 }
 

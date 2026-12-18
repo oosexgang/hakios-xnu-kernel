@@ -10,8 +10,8 @@
  * Threads: the driver's code runs on threads made by lx_os_thread() and on the kernel's own
  * threads that call into it; never in an interrupt.
  */
-#ifndef _SYS_HAKIOS_LX_H_
-#define _SYS_HAKIOS_LX_H_
+#ifndef _SYS_DARWIN_LX_H_
+#define _SYS_DARWIN_LX_H_
 
 #include "sta.h"
 
@@ -86,7 +86,7 @@ void	 lx_os_irq_detach_all(void);				/* returns when no function is running */
 unsigned long long lx_os_irq_count(unsigned vector);		/* how many have arrived */
 
 /* ---- the station: scanning and joining, for whoever asks the kernel (board/sta.h) ---- */
-void	 lx_os_station(const struct hakios_sta_ops *ops);	/* here it is, to be asked; NULL: no longer (returns when no call is under way) */
+void	 lx_os_station(const struct darwin_sta_ops *ops);	/* here it is, to be asked; NULL: no longer (returns when no call is under way) */
 void	 lx_os_station_lost(int error);				/* the network joined is gone by itself */
 
 /*

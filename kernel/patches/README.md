@@ -1,6 +1,6 @@
 # What the patches change in Apple's files
 
-Everything HakiOS *adds* is in `kernel/overlay/`. These seven patches are the changes to files Apple
+Everything Darwin *adds* is in `kernel/overlay/`. These seven patches are the changes to files Apple
 ships, grouped by subsystem. `series` assigns every file to one patch; `kernel/export.sh` regenerates
 the patches from an assembled tree, so they are never edited by hand. The reason for each change is in
 a comment beside it in the code. This page is the map.
@@ -14,12 +14,12 @@ a comment beside it in the code. This page is the map.
 - Signed data pointers are left plain (`libkern/os/base.h`, `XNU_PTRAUTH_DATA_PTRS_PLAIN`): signing them
   at load time needs the keys, which only dyld or Apple's kernelcache generator has.
 - The firehose and pthread kernel libraries are linked from the build's own SDK; objects made outside
-  the tree can be linked in (`HAKIOS_OBJECTS`).
+  the tree can be linked in (`DARWIN_OBJECTS`).
 - An xnu-internal DriverKit test with no published `iig` output is left out.
 
 ## 0002-platform-arm64: a generic arm64 machine
 
-- The boot protocol of the HakiOS loader: boot-args layout (`boot.h`, 608 bytes), a 64-byte entropy seed
+- The boot protocol of the Darwin loader: boot-args layout (`boot.h`, 608 bytes), a 64-byte entropy seed
   (`prng_random.c`), bring-up checkpoints and the return to the loader instead of powering off.
 - CPUs without pointer authentication (ARMv8.2: Cortex-A78/A55 and older): PAC register accesses are
   guarded by `HAS_STD_PAC`; arm64e code runs as arm64 (see `bsd/dev/arm/kern_machdep.c` in 0006 and

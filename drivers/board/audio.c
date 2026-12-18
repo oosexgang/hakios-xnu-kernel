@@ -1,5 +1,5 @@
 /*
- * /dev/hakios-audio: the sound that Darwin plays (see sys/board/audio.h).
+ * /dev/darwin-audio: the sound that Darwin plays (see sys/board/audio.h).
  *
  * What is written goes two ways:
  *
@@ -26,7 +26,7 @@
  * of it was not silence and how loud: the only way to "hear" a machine one cannot listen to.
  * (The audio server writes for as long as its device runs, a second or two beyond the sound.)
  *
- * /dev/hakios-out: files for the bench, in the same slot, with boot-arg out_mb=N and no rec_sound. A run's
+ * /dev/darwin-out: files for the bench, in the same slot, with boot-arg out_mb=N and no rec_sound. A run's
  * program writes into N MB of one piece (init/to_bench.c packs a directory so) and the loader hands what was
  * written to the host as it hands a recording of the sound ("bench out"): the shader stages the window
  * server compiled, off a phone with no network, for the next image.
@@ -59,7 +59,7 @@
 
 struct rec_header {
 	char     magic[8];              /* "RWSND001" */
-	uint32_t rate, channels;        /* HAKIOS_AUDIO_RATE, HAKIOS_AUDIO_CHANNELS; the samples are 16-bit */
+	uint32_t rate, channels;        /* DARWIN_AUDIO_RATE, DARWIN_AUDIO_CHANNELS; the samples are 16-bit */
 	uint32_t blocks;
 	uint32_t reserved;
 };
@@ -72,10 +72,10 @@ struct rec_block {
 /* { physical address, bytes, kernel address } of the recording, for the loader: osfmk/arm64/loader_return.c */
 extern uint64_t loader_sound[3];
 
-static LCK_GRP_DECLARE(audio_lck_grp, "hakios-audio");
+static LCK_GRP_DECLARE(audio_lck_grp, "darwin-audio");
 static LCK_MTX_DECLARE(audio_lock, &audio_lck_grp);
 
-static hakios_audio_sink_t audio_sink;
+static darwin_audio_sink_t audio_sink;
 
 static uint8_t *rec_base;
 static bool rec_fed;                    /* boot-arg rec_sound_fed=1: what the guard let through is recorded, not what was written */
@@ -117,16 +117,16 @@ audio_report(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	report_armed = false;
 	lck_mtx_unlock(&audio_lock);
 
-	printf("hakios-audio: %llu.%02llu s written", frames / HAKIOS_AUDIO_RATE,
-	    frames % HAKIOS_AUDIO_RATE * 100 / HAKIOS_AUDIO_RATE);
+	printf("darwin-audio: %llu.%02llu s written", frames / DARWIN_AUDIO_RATE,
+	    frames % DARWIN_AUDIO_RATE * 100 / DARWIN_AUDIO_RATE);
 	if (lasted >= NSEC_PER_SEC) {
 		/* what was written before the latest write took the time between the first and the latest */
 		printf(" at %llu frames a second", (frames - latest) * NSEC_PER_SEC / lasted);
 	}
-	printf(", %llu.%02llu s of it sound, peak %u%% of full scale", sound / HAKIOS_AUDIO_RATE,
-	    sound % HAKIOS_AUDIO_RATE * 100 / HAKIOS_AUDIO_RATE, loudest * 100 / 32768);
+	printf(", %llu.%02llu s of it sound, peak %u%% of full scale", sound / DARWIN_AUDIO_RATE,
+	    sound % DARWIN_AUDIO_RATE * 100 / DARWIN_AUDIO_RATE, loudest * 100 / 32768);
 	if (lost) {
-		printf(", %llu ms lost (the sink was full)", lost * 1000 / HAKIOS_AUDIO_RATE);
+		printf(", %llu ms lost (the sink was full)", lost * 1000 / DARWIN_AUDIO_RATE);
 	}
 	printf("\n");
 }
@@ -137,7 +137,7 @@ audio_record(const int16_t *frames, uint32_t count)
 {
 	struct rec_header *header = (struct rec_header *)rec_base;
 	struct rec_block block = { .frames = count };
-	uint64_t bytes = (uint64_t)count * HAKIOS_AUDIO_FRAME;
+	uint64_t bytes = (uint64_t)count * DARWIN_AUDIO_FRAME;
 
 	if (rec_base == NULL || rec_frames >= rec_frames_max || rec_used + sizeof(block) + bytes > rec_size) {
 		return;
@@ -151,25 +151,25 @@ audio_record(const int16_t *frames, uint32_t count)
 	header->blocks++;
 	loader_sound[1] = rec_used;
 	if (rec_frames >= rec_frames_max) {
-		printf("hakios-audio: recording finished: %llu s in %u writes\n", rec_frames / HAKIOS_AUDIO_RATE, header->blocks);
+		printf("darwin-audio: recording finished: %llu s in %u writes\n", rec_frames / DARWIN_AUDIO_RATE, header->blocks);
 	}
 }
 
 bool
-hakios_audio_recording_fed(void)
+darwin_audio_recording_fed(void)
 {
 	return rec_fed && rec_base != NULL && rec_frames < rec_frames_max;
 }
 
 bool
-hakios_audio_recording_mic(void)
+darwin_audio_recording_mic(void)
 {
 	return rec_mic && rec_base != NULL && rec_frames < rec_frames_max;
 }
 
 /* From the speakers' feeder: what the guard let through, into the recording (rec_sound_fed=1). */
 void
-hakios_audio_record_fed(const int16_t *frames, uint32_t count)
+darwin_audio_record_fed(const int16_t *frames, uint32_t count)
 {
 	lck_mtx_lock(&audio_lock);
 	audio_record(frames, count);
@@ -182,7 +182,7 @@ audio_play(const int16_t *frames, uint32_t count)
 	uint32_t loudest = 0, taken = 0;
 	uint64_t deadline;
 
-	for (uint32_t i = 0; i < count * HAKIOS_AUDIO_CHANNELS; i++) {
+	for (uint32_t i = 0; i < count * DARWIN_AUDIO_CHANNELS; i++) {
 		uint32_t level = frames[i] < 0 ? -(int32_t)frames[i] : frames[i];
 
 		if (level > loudest) {
@@ -218,12 +218,12 @@ audio_play(const int16_t *frames, uint32_t count)
 }
 
 void
-hakios_audio_set_sink(const char *name, hakios_audio_sink_t sink)
+darwin_audio_set_sink(const char *name, darwin_audio_sink_t sink)
 {
 	lck_mtx_lock(&audio_lock);
 	audio_sink = sink;
 	lck_mtx_unlock(&audio_lock);
-	printf("hakios-audio: sound goes to %s\n", name);
+	printf("darwin-audio: sound goes to %s\n", name);
 }
 
 static int
@@ -241,21 +241,21 @@ audio_close(__unused dev_t dev, __unused int flags, __unused int devtype, __unus
 static int
 audio_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 {
-	int16_t frames[CHUNK_FRAMES * HAKIOS_AUDIO_CHANNELS];
+	int16_t frames[CHUNK_FRAMES * DARWIN_AUDIO_CHANNELS];
 	int error = 0;
 
-	while (uio_resid(uio) >= HAKIOS_AUDIO_FRAME) {
+	while (uio_resid(uio) >= DARWIN_AUDIO_FRAME) {
 		user_ssize_t bytes = uio_resid(uio);
 
 		if (bytes > (user_ssize_t)sizeof(frames)) {
 			bytes = sizeof(frames);
 		}
-		bytes -= bytes % HAKIOS_AUDIO_FRAME;
+		bytes -= bytes % DARWIN_AUDIO_FRAME;
 		error = uiomove((caddr_t)frames, (int)bytes, uio);
 		if (error) {
 			break;
 		}
-		audio_play(frames, (uint32_t)(bytes / HAKIOS_AUDIO_FRAME));
+		audio_play(frames, (uint32_t)(bytes / DARWIN_AUDIO_FRAME));
 	}
 	return error;
 }
@@ -267,13 +267,13 @@ static bool volume_muted;
 static int
 audio_ioctl(__unused dev_t dev, u_long command, caddr_t data, __unused int flags, __unused struct proc *p)
 {
-	const struct hakios_audio_volume *volume = (const struct hakios_audio_volume *)data;
+	const struct darwin_audio_volume *volume = (const struct darwin_audio_volume *)data;
 	bool same;
 
-	if (command != HAKIOS_AUDIO_SET_VOLUME) {
+	if (command != DARWIN_AUDIO_SET_VOLUME) {
 		return ENOTTY;
 	}
-	if (volume->below > HAKIOS_AUDIO_BELOW_MOST) {
+	if (volume->below > DARWIN_AUDIO_BELOW_MOST) {
 		/* (any process may open the node: a value that wraps the driver's sum would undo the ceiling under it) */
 		return EINVAL;
 	}
@@ -285,14 +285,14 @@ audio_ioctl(__unused dev_t dev, u_long command, caddr_t data, __unused int flags
 	volume_generation++;
 	lck_mtx_unlock(&audio_lock);
 	if (!same) {
-		printf("hakios-audio: the volume: %s%u.%03u dB under the loudest\n", volume->muted ? "muted; " : "", volume->below / 8,
+		printf("darwin-audio: the volume: %s%u.%03u dB under the loudest\n", volume->muted ? "muted; " : "", volume->below / 8,
 		    volume->below % 8 * 125);
 	}
 	return 0;
 }
 
 bool
-hakios_audio_volume(uint32_t *below, bool *muted, uint32_t *generation)
+darwin_audio_volume(uint32_t *below, bool *muted, uint32_t *generation)
 {
 	lck_mtx_lock(&audio_lock);
 	*below = volume_below;
@@ -308,7 +308,7 @@ static const struct cdevsw audio_cdevsw = {
 	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
 };
 
-/* /dev/hakios-out (out_mb=N): what has been written into it, after its magic */
+/* /dev/darwin-out (out_mb=N): what has been written into it, after its magic */
 static LCK_MTX_DECLARE(out_lock, &audio_lck_grp);
 static uint8_t *out_base;
 static uint64_t out_size, out_used;
@@ -360,7 +360,7 @@ out_init(void)
 		return;
 	}
 	if (rec_base != NULL) {
-		printf("hakios-out: not with rec_sound: the recording has the loader's slot\n");
+		printf("darwin-out: not with rec_sound: the recording has the loader's slot\n");
 		return;
 	}
 	if (megabytes > 256) {
@@ -370,12 +370,12 @@ out_init(void)
 	/* one piece of physical memory: the loader sends it over USB as it lies */
 	if (kmem_alloc_contig(kernel_map, &memory, out_size, PAGE_MASK, 0, 0, KMA_KOBJECT | KMA_ZERO | KMA_DATA,
 	    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		printf("hakios-out: no memory for %u MB\n", megabytes);
+		printf("darwin-out: no memory for %u MB\n", megabytes);
 		return;
 	}
 	major = cdevsw_add(-1, &out_cdevsw);
-	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0600, "hakios-out") == NULL) {
-		printf("hakios-out: cannot create the device\n");
+	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0600, "darwin-out") == NULL) {
+		printf("darwin-out: cannot create the device\n");
 		kmem_free(kernel_map, memory, out_size);
 		return;
 	}
@@ -385,7 +385,7 @@ out_init(void)
 	loader_sound[0] = kvtophys(memory);
 	loader_sound[1] = out_used;
 	loader_sound[2] = (uint64_t)memory;
-	printf("hakios-out: /dev/hakios-out takes %u MB for the bench (\"bench out\") at %#llx\n", megabytes, loader_sound[0]);
+	printf("darwin-out: /dev/darwin-out takes %u MB for the bench (\"bench out\") at %#llx\n", megabytes, loader_sound[0]);
 }
 
 static void
@@ -403,21 +403,21 @@ audio_recording_init(void)
 		seconds = REC_MAX_SECONDS;
 	}
 	/* the samples, and a block header for every write of ten milliseconds or more */
-	size = sizeof(*header) + (uint64_t)seconds * (HAKIOS_AUDIO_RATE * HAKIOS_AUDIO_FRAME + 100 * sizeof(struct rec_block));
+	size = sizeof(*header) + (uint64_t)seconds * (DARWIN_AUDIO_RATE * DARWIN_AUDIO_FRAME + 100 * sizeof(struct rec_block));
 	size = round_page(size);
 	/* one piece of physical memory: the loader will send it over USB as it lies */
 	if (kmem_alloc_contig(kernel_map, &memory, size, PAGE_MASK, 0, 0, KMA_KOBJECT | KMA_ZERO | KMA_DATA,
 	    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		printf("hakios-audio: no memory for a recording of %u s (%llu MB)\n", seconds, size >> 20);
+		printf("darwin-audio: no memory for a recording of %u s (%llu MB)\n", seconds, size >> 20);
 		return;
 	}
 	header = (struct rec_header *)memory;
 	memcpy(header->magic, "RWSND001", 8);
-	header->rate = HAKIOS_AUDIO_RATE;
-	header->channels = HAKIOS_AUDIO_CHANNELS;
+	header->rate = DARWIN_AUDIO_RATE;
+	header->channels = DARWIN_AUDIO_CHANNELS;
 	rec_size = size;
 	rec_used = sizeof(*header);
-	rec_frames_max = (uint64_t)seconds * HAKIOS_AUDIO_RATE;
+	rec_frames_max = (uint64_t)seconds * DARWIN_AUDIO_RATE;
 	rec_base = (uint8_t *)memory;
 	loader_sound[0] = kvtophys(memory);
 	loader_sound[1] = rec_used;
@@ -428,18 +428,18 @@ audio_recording_init(void)
 	PE_parse_boot_argn("rec_sound_mic", &fed, sizeof(fed));
 	/* (the guard and the microphone each give their sound as it comes: both in one recording would interleave them) */
 	rec_mic = fed != 0 && !rec_fed;
-	printf("hakios-audio: recording the first %u s of sound%s%s, into %llu MB at %#llx\n", seconds,
+	printf("darwin-audio: recording the first %u s of sound%s%s, into %llu MB at %#llx\n", seconds,
 	    rec_fed ? " as the speakers' guard lets it through" : rec_mic ? " the microphone hears (in both channels)" : "",
 	    rec_fed && fed != 0 ? " (not the microphone's: rec_sound_fed=1 comes first)" : "", size >> 20, loader_sound[0]);
 }
 
 void
-hakios_audio_init(void)
+darwin_audio_init(void)
 {
 	int major = cdevsw_add(-1, &audio_cdevsw);
 
-	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "hakios-audio") == NULL) {
-		printf("hakios-audio: cannot create the device\n");
+	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "darwin-audio") == NULL) {
+		printf("darwin-audio: cannot create the device\n");
 		return;
 	}
 	report_call = thread_call_allocate(audio_report, NULL);

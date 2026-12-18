@@ -1,5 +1,5 @@
 /*
- * libhakios-brightness.dylib: Darwin's brightness slider and its automatic brightness switch, to the kernel's
+ * libdarwin-brightness.dylib: Darwin's brightness slider and its automatic brightness switch, to the kernel's
  * backlight (hw.backlight.*: drivers/board/backlight.c).
  *
  * On an iPhone the slider of Control Center and of Settings, and the switch of Auto-Brightness, are
@@ -101,9 +101,9 @@ trace_key(const char *what, int which, CFTypeRef key, CFTypeRef value)
 		CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
 	}
 	if (number_of(value, &number)) {
-		snprintf(line, sizeof(line), "hakios-brightness: %s: %s %s %s = %g\n", process, class_names[which], what, k, number);
+		snprintf(line, sizeof(line), "darwin-brightness: %s: %s %s %s = %g\n", process, class_names[which], what, k, number);
 	} else {
-		snprintf(line, sizeof(line), "hakios-brightness: %s: %s %s %s%s\n", process, class_names[which], what, k,
+		snprintf(line, sizeof(line), "darwin-brightness: %s: %s %s %s%s\n", process, class_names[which], what, k,
 		    value != NULL ? " (not a number)" : "");
 	}
 	say(line);
@@ -232,7 +232,7 @@ hook(int which)
 		original_copy[which] = (copy_fn)method_getImplementation(copy);
 		method_setImplementation(copy, copy_imps[which]);
 	}
-	snprintf(line, sizeof(line), "hakios-brightness: %s: %s: setProperty:forKey: %s (%s), copyPropertyForKey: %s (%s)\n",
+	snprintf(line, sizeof(line), "darwin-brightness: %s: %s: setProperty:forKey: %s (%s), copyPropertyForKey: %s (%s)\n",
 	    process, class_names[which], original_set[which] ? "ours" : "LEFT ALONE", set_types,
 	    original_copy[which] ? "ours" : "LEFT ALONE", copy_types);
 	say(line);
@@ -291,7 +291,7 @@ brightness_init(void)
 	if (!backend_ok || strcmp(backend, "none") == 0) {
 		char line[160];
 
-		snprintf(line, sizeof(line), "hakios-brightness: %s: the kernel has no backlight (%s): CoreBrightness left alone\n",
+		snprintf(line, sizeof(line), "darwin-brightness: %s: the kernel has no backlight (%s): CoreBrightness left alone\n",
 		    process, backend_ok ? backend : "no hw.backlight");
 		say(line);
 		return;

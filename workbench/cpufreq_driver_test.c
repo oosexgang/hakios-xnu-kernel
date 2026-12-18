@@ -52,7 +52,7 @@ table(unsigned group, unsigned count, const uint8_t *multiples)
 }
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	uint32_t offset = 0;
 	unsigned group = group_at(address, &offset);
@@ -74,7 +74,7 @@ hakios_test_rd(vm_offset_t address)
 }
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	uint32_t offset = 0;
 	unsigned group = group_at(address, &offset);
@@ -93,17 +93,17 @@ vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; 
 /* the driver's neighbours, which its start calls (bsd/dev/board/ddr.c, board/bench.c) */
 static unsigned load_meters, memory_votes, benchmarks;
 static bool vote_with_cpufreq;
-void hakios_cpuload_start(void) { load_meters++; }
-void hakios_ddr_init(bool with_cpufreq) { memory_votes++; vote_with_cpufreq = with_cpufreq; }
-void hakios_membench(void) { benchmarks++; }
-void hakios_cpufreq_init(void);
+void darwin_cpuload_start(void) { load_meters++; }
+void darwin_ddr_init(bool with_cpufreq) { memory_votes++; vote_with_cpufreq = with_cpufreq; }
+void darwin_membench(void) { benchmarks++; }
+void darwin_cpufreq_init(void);
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 /* the kernel's log beside the console (board/input.c): what the parking of the small cores says there is not looked at */
-void hakios_tl(const char *format, ...) __printflike(1, 2);
-void hakios_tl(const char *format __unused, ...) {}
+void darwin_tl(const char *format, ...) __printflike(1, 2);
+void darwin_tl(const char *format __unused, ...) {}
 
 /*
  * (cpu_gov=0 in every scenario that raises the clocks: the governor board/cpufreq.c starts after them looks at the
@@ -130,15 +130,15 @@ phone(const char *name, unsigned cores)
 	static const uint8_t small[] = { 30, 40, 53, 65, 78, 89, 94 };         /* ... 1804 MHz */
 	static const uint8_t big[] = { 37, 49, 63, 80, 94, 104, 114, 125 };    /* ... 2400 MHz */
 	static const uint8_t prime[] = { 44, 62, 85, 109, 125, 141 };          /* ... 2707 MHz */
-	const struct hakios_board *b;
+	const struct darwin_board *b;
 
 	board = name;
 	fake_cores = cores;
 	fake_delay_divisor = 20;
-	b = hakios_board();
+	b = darwin_board();
 	/* (the model's layout and places from the board, but written out here: not the driver's own arithmetic) */
 	epss.table_at = 0x100, epss.row_size = 4, epss.perf_at = 0x320;
-	if (b != NULL && b->cpufreq.block == HAKIOS_CPUFREQ_OSM) {
+	if (b != NULL && b->cpufreq.block == DARWIN_CPUFREQ_OSM) {
 		epss.table_at = 0x110, epss.row_size = 32, epss.perf_at = 0x920;
 	}
 	if (b != NULL) {
@@ -168,7 +168,7 @@ every_group(void)
 {
 	phone("phone-cmd", 8);
 	boot_args = "cpufreq=1 cpu_gov=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	CHECK(epss.wanted[0] == 7 && epss.wanted[1] == 8 && epss.wanted[2] == 6, "rows %u %u %u", epss.wanted[0], epss.wanted[1],
 	    epss.wanted[2]);
 	CHECK(epss.writes[0] == 1 && epss.writes[1] == 1 && epss.writes[2] == 1 && epss.writes[3] == 0, "one write a group");
@@ -187,7 +187,7 @@ one_core(void)
 {
 	phone("phone-cmd", 1);
 	boot_args = "cpufreq=1 cpu_gov=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	CHECK(epss.wanted[0] == 7 && epss.writes[0] == 1, "the first group: row %u", epss.wanted[0]);
 	CHECK(epss.wanted[1] == 1 && epss.wanted[2] == 1 && epss.writes[1] + epss.writes[2] == 0, "the groups without a core of ours "
 	    "are as the boot loader left them (%u %u)", epss.wanted[1], epss.wanted[2]);
@@ -201,7 +201,7 @@ some_cores(void)
 {
 	phone("phone-cmd", 5);
 	boot_args = "cpufreq=1 cpu_gov=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	CHECK(epss.wanted[0] == 7 && epss.wanted[1] == 8 && epss.wanted[2] == 1, "rows %u %u %u", epss.wanted[0], epss.wanted[1],
 	    epss.wanted[2]);
 	CHECK(logged("group 1 (1 of our cores)"), "the big group with the one core the kernel has of it");
@@ -213,7 +213,7 @@ another_soc(void)
 {
 	phone("phone-keys", 8);
 	boot_args = "cpufreq=1 cpu_gov=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	CHECK(epss.base[0] == 0x05591000 && epss.base[1] == 0x05593800 && epss.size == 0x1400 && epss.perf_at == 0x920,
 	    "the blocks are where that SoC file has them: %#x %#x, %#x", epss.base[0], epss.base[1], epss.size);
 	CHECK(epss.wanted[0] == 7 && epss.wanted[1] == 8, "rows %u %u", epss.wanted[0], epss.wanted[1]);
@@ -232,7 +232,7 @@ core_counts_said(void)
 		epss.table[0][row] |= 4u << 16;
 	}
 	boot_args = "cpufreq=1 cpu_gov=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	CHECK(logged("cpufreq: group 0: the rows' core counts 44444444\n"), "the small group: %s", log_text);
 	CHECK(logged("cpufreq: group 1: the rows' core counts 333333111 (1: a row Linux leaves out as turbo)"), "the big one");
 	CHECK(epss.wanted[0] == 7 && epss.wanted[1] == 8, "still the top rows: %u %u", epss.wanted[0], epss.wanted[1]);
@@ -245,7 +245,7 @@ not_in_charge(void)
 	phone("phone-cmd", 8);
 	epss.enable[1] = 0;
 	boot_args = "cpufreq=1 cpu_gov=0 park_small=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	CHECK(epss.wanted[1] == 1 && epss.writes[1] == 0, "the big group untouched: row %u, %u writes", epss.wanted[1], epss.writes[1]);
 	CHECK(logged("cpufreq: group 1 (3 of our cores): the hardware is not in charge of its clock: left alone"), "said: %s", log_text);
 	CHECK(epss.wanted[0] == 7 && epss.wanted[2] == 6, "the others raised: %u %u", epss.wanted[0], epss.wanted[2]);
@@ -272,7 +272,7 @@ odd_tables(void)
 		epss.table[2][row] = 0;         /* the third group has the fixed 300 MHz and nothing above it */
 	}
 	boot_args = "cpufreq=1 cpu_gov=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	CHECK(epss.wanted[0] == 1, "a table of one row: row %u", epss.wanted[0]);
 	CHECK(logged("row 2 -> 1 of the frequency table, 960 MHz"), "... which is 50 x 19.2 MHz");
 	CHECK(epss.wanted[1] == ROWS - 1, "a table that fills every row: row %u", epss.wanted[1]);
@@ -287,11 +287,11 @@ off_by_default(void)
 {
 	phone("phone-cmd", 8);
 	boot_args = "";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	CHECK(all_writes() == 0 && !logged("cpufreq:"), "nothing written, nothing said: %s", log_text);
 	CHECK(memory_votes == 1 && !vote_with_cpufreq && benchmarks == 0, "the memory is not asked for more either");
 	boot_args = "cpufreq=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	CHECK(all_writes() == 0, "cpufreq=0 is off");
 }
 
@@ -305,7 +305,7 @@ not_listed(void)
 	}
 	epss.size = 0x1000;
 	boot_args = "cpufreq=1 cpu_gov=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	CHECK(logged("cpufreq: disabled: this board's board.dts lists no \"cpufreq-epss\""), "said: %s", log_text);
 	CHECK(all_writes() == 0 && epss.elsewhere == 0, "nothing read or written");
 }
@@ -316,7 +316,7 @@ unknown_board(void)
 {
 	phone("nobody-described-this", 8);
 	boot_args = "cpufreq=1 cpu_gov=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	CHECK(logged("cpufreq: disabled"), "said: %s", log_text);
 	CHECK(all_writes() == 0 && epss.elsewhere == 0, "nothing read or written");
 }
@@ -335,7 +335,7 @@ governed(void)
 	/* (park_small=0 as well: no thread that parks and looks, which would look too, between this test's looks, once
 	 * gov_start() has put the governor on) */
 	boot_args = "cpufreq=1 cpu_gov=0 park_small=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	boot_args = "";
 	gov_start();
 }
@@ -367,7 +367,7 @@ governor_row_past_the_table(void)
 {
 	phone("phone-cmd", 8);
 	boot_args = "cpufreq=1 cpu_gov=0 park_small=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	boot_args = "";
 	epss.wanted[1] = 0x80000037;            /* (what the register says, whatever the kernel wrote) */
 	gov_start();
@@ -430,7 +430,7 @@ governor_quiesced(void)
 	}
 	CHECK(epss.wanted[0] == 0 && epss.wanted[1] == 0 && epss.wanted[2] == 0, "low: %u %u %u", epss.wanted[0], epss.wanted[1],
 	    epss.wanted[2]);
-	hakios_cpufreq_quiesce();
+	darwin_cpufreq_quiesce();
 	CHECK(epss.wanted[0] == 7 && epss.wanted[1] == 8 && epss.wanted[2] == 6 && !gov_on, "at the tops again: %u %u %u",
 	    epss.wanted[0], epss.wanted[1], epss.wanted[2]);
 	CHECK(epss.writes[3] == 0 && epss.elsewhere == 0, "the fourth group and nothing else: %u, %u", epss.writes[3], epss.elsewhere);
@@ -442,7 +442,7 @@ governor_leaves_a_shared_group(void)
 {
 	phone("phone-cmd", 5);
 	boot_args = "cpufreq=1 cpu_gov=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	boot_args = "";
 	gov_start();
 	CHECK(gov[0].base != 0 && gov[1].base == 0 && gov[2].base == 0, "only the small group, all of whose cores are ours");
@@ -455,7 +455,7 @@ governor_not_with_thermal(void)
 {
 	phone("phone-cmd", 8);
 	boot_args = "cpufreq=1 cpu_gov=0";
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 	boot_args = "thermal=2";
 	gov_start();
 	CHECK(!gov_on && gov[1].base == 0, "a group governed");
@@ -490,7 +490,7 @@ parking_phone(const char *arguments, unsigned small)
 	fake_idle_kept = true;
 	big_cores_busy(10);
 	boot_args = arguments;
-	hakios_cpufreq_init();
+	darwin_cpufreq_init();
 }
 
 /* parked from the start, given back when the least busy big core is busy, parked again once all are calm */

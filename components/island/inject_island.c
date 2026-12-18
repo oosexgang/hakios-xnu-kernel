@@ -1,5 +1,5 @@
 /*
- * libhakios-island.dylib: the Dynamic Island, in SpringBoard.
+ * libdarwin-island.dylib: the Dynamic Island, in SpringBoard.
  *
  * SpringBoard shows the island (its "system aperture") where SpringBoardServices' SBSIsSystemApertureAvailable() says
  * so, and that asks one thing of MobileGestalt: MGGetBoolAnswer("DeviceSupportsDynamicIsland") (24B119: the block of
@@ -57,7 +57,7 @@ tell(const char *how)
 		char line[128];
 
 		told = true;
-		snprintf(line, sizeof(line), "hakios: island: %s(DeviceSupportsDynamicIsland) -> yes\n", how);
+		snprintf(line, sizeof(line), "darwin: island: %s(DeviceSupportsDynamicIsland) -> yes\n", how);
 		say(line);
 	}
 }
@@ -102,7 +102,7 @@ branch(const char *name, const void *to)
 	char line[160];
 
 	if (at == NULL) {
-		snprintf(line, sizeof(line), "hakios: island: no %s: left alone\n", name);
+		snprintf(line, sizeof(line), "darwin: island: no %s: left alone\n", name);
 		say(line);
 		return false;
 	}
@@ -110,7 +110,7 @@ branch(const char *name, const void *to)
 	page = (vm_address_t)(where & ~(uint64_t)(vm_page_size - 1));
 	len = (vm_size_t)(((where + sizeof(words) + vm_page_size - 1) & ~(uint64_t)(vm_page_size - 1)) - page);
 	if (vm_protect(mach_task_self(), page, len, 0, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
-		snprintf(line, sizeof(line), "hakios: island: %s not writable: left alone\n", name);
+		snprintf(line, sizeof(line), "darwin: island: %s not writable: left alone\n", name);
 		say(line);
 		return false;
 	}
@@ -198,10 +198,10 @@ draw_black(void)
 
 	if (view == Nil || layer == Nil || !typed(super_hidden, "v@:B") || !typed_mask(super_mask) ||
 	    class_getInstanceMethod(view, hidden) != super_hidden) {
-		say("hakios: island: SBGainMapSubstituteView or CALayer not as on 27.2: the island left to its gain maps\n");
+		say("darwin: island: SBGainMapSubstituteView or CALayer not as on 27.2: the island left to its gain maps\n");
 		return;
 	}
-	substitute_layer = objc_allocateClassPair(layer, "HakiosIslandSubstituteLayer", 0);
+	substitute_layer = objc_allocateClassPair(layer, "DarwinIslandSubstituteLayer", 0);
 	if (substitute_layer == Nil) {
 		return;
 	}
@@ -211,7 +211,7 @@ draw_black(void)
 	super_set_hidden = method_getImplementation(super_hidden);
 	class_addMethod(view, hidden, (IMP)substitute_set_hidden, method_getTypeEncoding(super_hidden));
 	class_addMethod(object_getClass((id)view), layer_class, (IMP)substitute_layer_class, "#16@0:8");
-	say("hakios: island: drawn black by SpringBoard's substitute views, not by gain maps\n");
+	say("darwin: island: drawn black by SpringBoard's substitute views, not by gain maps\n");
 }
 
 /*
@@ -261,12 +261,12 @@ place(const char *args)
 		}
 	}
 	if (!typed(size, "{CGSize=dd}@:") || !typed(inset, "d@:")) {
-		say("hakios: island: SBUISystemApertureLayoutMetrics not as on 27.2: the island where SpringBoard puts it\n");
+		say("darwin: island: SBUISystemApertureLayoutMetrics not as on 27.2: the island where SpringBoard puts it\n");
 		return;
 	}
 	method_setImplementation(size, (IMP)our_sensor_region_size);
 	method_setImplementation(inset, (IMP)our_minimum_screen_edge_inset);
-	snprintf(line, sizeof(line), "hakios: island: %.0f x %.0f pixels, %.0f below the top (%.2f x %.2f points, %.2f)\n",
+	snprintf(line, sizeof(line), "darwin: island: %.0f x %.0f pixels, %.0f below the top (%.2f x %.2f points, %.2f)\n",
 	         island_width, island_height, island_top, island_width * points_x, island_height * points_y, island_top * points_y);
 	say(line);
 }
@@ -312,7 +312,7 @@ sayf_lines(const char *head, const char *text, size_t most)
 		const char *end = strchr(text, '\n');
 		size_t len = end != NULL ? (size_t)(end - text) : strlen(text);
 
-		snprintf(line, sizeof(line), "hakios: island: %s %.*s\n", head, (int)(len > 300 ? 300 : len), text);
+		snprintf(line, sizeof(line), "darwin: island: %s %.*s\n", head, (int)(len > 300 ? 300 : len), text);
 		say(line);
 		n += len + 1;
 		text += len;
@@ -332,7 +332,7 @@ dump(void)
 	char line[400];
 	long count;
 
-	snprintf(line, sizeof(line), "hakios: island: dump: available %d subtype %lld metrics %s\n",
+	snprintf(line, sizeof(line), "darwin: island: dump: available %d subtype %lld metrics %s\n",
 	         available != NULL ? available() : -1, subtype != NULL ? subtype() : -1LL, m != nil ? "yes" : "no");
 	say(line);
 	if (m != nil) {
@@ -342,7 +342,7 @@ dump(void)
 		CGSize mn = ((CGSize (*)(id, SEL))objc_msgSend)(m, sel("minimumMinimalSize"));
 		long long v = ((long long (*)(id, SEL))objc_msgSend)(m, sel("sensorVariant"));
 
-		snprintf(line, sizeof(line), "hakios: island: dump: sensor %.2fx%.2f intersensor %.2f,%.2f %.2fx%.2f variant %lld "
+		snprintf(line, sizeof(line), "darwin: island: dump: sensor %.2fx%.2f intersensor %.2f,%.2f %.2fx%.2f variant %lld "
 		         "compact %.2fx%.2f minimal %.2fx%.2f\n", s.width, s.height, r.origin.x, r.origin.y, r.size.width,
 		         r.size.height, v, c.width, c.height, mn.width, mn.height);
 		say(line);
@@ -361,7 +361,7 @@ dump(void)
 		double alpha = ((double (*)(id, SEL))objc_msgSend)(w, sel("alpha"));
 		BOOL hidden = ((BOOL (*)(id, SEL))objc_msgSend)(w, sel("isHidden"));
 
-		snprintf(line, sizeof(line), "hakios: island: dump: window %s %.1f,%.1f %.1fx%.1f level %.0f alpha %.2f%s root %s\n",
+		snprintf(line, sizeof(line), "darwin: island: dump: window %s %.1f,%.1f %.1fx%.1f level %.0f alpha %.2f%s root %s\n",
 		         name, f.origin.x, f.origin.y, f.size.width, f.size.height, level, alpha, hidden ? " hidden" : "",
 		         class_getName(object_getClass(call(w, "rootViewController"))));
 		say(line);
@@ -378,7 +378,7 @@ dump(void)
 			if (has(sa, "defaultIslandFrameInCoordinateSpace:")) {
 				CGRect r = ((CGRect (*)(id, SEL, id))objc_msgSend)(sa, sel("defaultIslandFrameInCoordinateSpace:"), w);
 
-				snprintf(line, sizeof(line), "hakios: island: dump: default island %.2f,%.2f %.2fx%.2f in %s\n",
+				snprintf(line, sizeof(line), "darwin: island: dump: default island %.2f,%.2f %.2fx%.2f in %s\n",
 				         r.origin.x, r.origin.y, r.size.width, r.size.height, class_getName(object_getClass(w)));
 				say(line);
 			}
@@ -397,12 +397,12 @@ island_start(void)
 		return;
 	}
 	if (dlsym(RTLD_DEFAULT, "MGCopyAnswerWithError") == NULL) {
-		say("hakios: island: no MGCopyAnswerWithError: MobileGestalt left alone\n");
+		say("darwin: island: no MGCopyAnswerWithError: MobileGestalt left alone\n");
 		return;
 	}
 	/* (MGCopyAnswer first: our MGGetBoolAnswer goes past both, to MGCopyAnswerWithError) */
 	if (branch("MGCopyAnswer", (const void *)our_MGCopyAnswer) && branch("MGGetBoolAnswer", (const void *)our_MGGetBoolAnswer)) {
-		say("hakios: island: MobileGestalt says DeviceSupportsDynamicIsland\n");
+		say("darwin: island: MobileGestalt says DeviceSupportsDynamicIsland\n");
 	}
 	draw_black();
 	place(args);

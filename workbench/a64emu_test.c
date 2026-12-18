@@ -173,7 +173,7 @@ thread_at(uint32_t instr)
 static bool
 trap(void)
 {
-	return hakios_a64emu(&context);
+	return darwin_a64emu(&context);
 }
 
 #define X(n)    (context.ss.x[n])

@@ -2,14 +2,14 @@
  * en1: the modem's packets as a network interface Darwin will use.
  *
  * Darwin's own cellular interface (pdp_ip0) is made by its baseband stack, which is not here. What
- * is here is the kernel's Ethernet-looking interface (hakios_net.c) and configd, which treats an
+ * is here is the kernel's Ethernet-looking interface (darwin_net.c) and configd, which treats an
  * Ethernet interface whose link comes up the way it treats a USB Ethernet adapter: it runs DHCP
  * on it, takes the address, the router and the DNS servers it is given, and routes through it.
- * So the modem's IP packets (hakios_ipa.c, QMAP mux 1) are shown as Ethernet frames between two
+ * So the modem's IP packets (darwin_ipa.c, QMAP mux 1) are shown as Ethernet frames between two
  * made-up stations, the interface's and "the router's", and this file answers, in the kernel,
  * what the stack asks of the router: ARP for any address (everything is behind the router) and
  * DHCP with the data session's settings (the address and DNS servers the modem got from the
- * network, hakios_mpss.c, QMI WDS). Packets to the router go to the modem; packets from the modem
+ * network, darwin_mpss.c, QMI WDS). Packets to the router go to the modem; packets from the modem
  * come from the router. IPv6 is not carried (the session is IPv4).
  *
  * The mask and the router given to DHCP are not the modem's: a cellular session is a point-to-point
@@ -33,7 +33,7 @@
 static const uint8_t cell_mac[6] = { 0x02, 0x68, 0x61, 0x6b, 0x69, 0x01 };      /* locally administered: "haki", 1 */
 static const uint8_t router_mac[6] = { 0x02, 0x68, 0x61, 0x6b, 0x69, 0xfe };
 
-static LCK_GRP_DECLARE(cell_lock_group, "hakios-cell");
+static LCK_GRP_DECLARE(cell_lock_group, "darwin-cell");
 static LCK_MTX_DECLARE(cell_lock, &cell_lock_group);
 static struct {
 	bool            up;
@@ -126,7 +126,7 @@ arp_answer(const uint8_t *frame, size_t length)
 	if (cell_trace) {
 		printf("cell: ARP: %u.%u.%u.%u is the router\n", arp[24], arp[25], arp[26], arp[27]);
 	}
-	hakios_net_input_unit(CELL_UNIT, reply, sizeof(reply));
+	darwin_net_input_unit(CELL_UNIT, reply, sizeof(reply));
 	return true;
 }
 
@@ -247,7 +247,7 @@ dhcp_answer(const uint8_t *frame, size_t length, const uint8_t *udp)
 	    session.router >> 24, (session.router >> 16) & 0xff, (session.router >> 8) & 0xff, session.router & 0xff,
 	    session.dns1 >> 24, (session.dns1 >> 16) & 0xff, (session.dns1 >> 8) & 0xff, session.dns1 & 0xff,
 	    session.dns2 >> 24, (session.dns2 >> 16) & 0xff, (session.dns2 >> 8) & 0xff, session.dns2 & 0xff, session.mtu);
-	hakios_net_input_unit(CELL_UNIT, reply, 14 + 20 + 8 + size);
+	darwin_net_input_unit(CELL_UNIT, reply, 14 + 20 + 8 + size);
 	return true;
 }
 
@@ -274,7 +274,7 @@ cell_routed(const uint8_t *frame, size_t length)
 static bool
 cell_transmit(mbuf_t packet, size_t length)
 {
-	uint8_t frame[HAKIOS_NET_FRAME_MAX];
+	uint8_t frame[DARWIN_NET_FRAME_MAX];
 	const uint8_t *udp;
 	uint32_t type;
 	bool ok;
@@ -292,7 +292,7 @@ cell_transmit(mbuf_t packet, size_t length)
 			cell_count.dropped_out++;       /* (a release, say, or no session yet: not the modem's either) */
 		}
 	} else if (type == 0x0800) {
-		ok = session.up && cell_routed(frame, length) && hakios_ipa_transmit(CELL_MUX, frame + 14, length - 14);
+		ok = session.up && cell_routed(frame, length) && darwin_ipa_transmit(CELL_MUX, frame + 14, length - 14);
 		if (ok) {
 			cell_count.to_modem++;
 		} else {
@@ -310,7 +310,7 @@ cell_transmit(mbuf_t packet, size_t length)
 static void
 cell_receive(uint8_t mux, const uint8_t *packet, size_t length)
 {
-	uint8_t frame[HAKIOS_NET_FRAME_MAX];
+	uint8_t frame[DARWIN_NET_FRAME_MAX];
 	uint32_t version = length > 0 ? packet[0] >> 4 : 0;
 
 	/* (another mux is another session's, one this interface does not stand for) */
@@ -326,14 +326,14 @@ cell_receive(uint8_t mux, const uint8_t *packet, size_t length)
 	put16(frame + 12, version == 4 ? 0x0800 : 0x86dd);
 	memcpy(frame + 14, packet, length);
 	cell_count.from_modem++;
-	hakios_net_input_unit(CELL_UNIT, frame, 14 + length);
+	darwin_net_input_unit(CELL_UNIT, frame, 14 + length);
 }
 
 static unsigned
 cell_poll(void)
 {
 	static unsigned ticks;
-	unsigned got = hakios_ipa_poll(cell_receive);
+	unsigned got = darwin_ipa_poll(cell_receive);
 	bool stopped = false;
 
 	/*
@@ -341,9 +341,9 @@ cell_poll(void)
 	 * is not said to be over): nothing more can pass, so the link goes down as if the session had ended, and the stack
 	 * stops sending on it (nor are its ARP and DHCP answered). A session told afterwards brings it up again.
 	 */
-	if (session.up && !hakios_ipa_data_ready()) {
+	if (session.up && !darwin_ipa_data_ready()) {
 		lck_mtx_lock(&cell_lock);
-		stopped = session.up && !hakios_ipa_data_ready();
+		stopped = session.up && !darwin_ipa_data_ready();
 		if (stopped) {
 			session.up = false;
 		}
@@ -351,13 +351,13 @@ cell_poll(void)
 	}
 	if (stopped) {
 		printf("cell: the IPA's data path is stopped: en1's link is taken down\n");
-		hakios_net_link_state_unit(CELL_UNIT, false);
+		darwin_net_link_state_unit(CELL_UNIT, false);
 	}
 
 	if (++ticks % 30000 == 0 && (cell_count.to_modem != 0 || cell_count.from_modem != 0 || cell_count.dropped_out != 0)) {
 		char line[256];
 
-		hakios_ipa_status(line, sizeof(line));
+		darwin_ipa_status(line, sizeof(line));
 		printf("cell: so far %llu packets to the modem, %llu from it; dropped %llu out, %llu in; %llu not IPv4; ARP %llu, DHCP %llu; "
 		    "IPA: %s\n", cell_count.to_modem, cell_count.from_modem, cell_count.dropped_out, cell_count.dropped_in, cell_count.not_ip4,
 		    cell_count.arp, cell_count.dhcp, line);
@@ -365,7 +365,7 @@ cell_poll(void)
 	return got;
 }
 
-static struct hakios_net_link cell_link = {
+static struct darwin_net_link cell_link = {
 	.name = "the modem through the IPA",
 	.unit = CELL_UNIT,
 	.address = { 0x02, 0x68, 0x61, 0x6b, 0x69, 0x01 },
@@ -376,7 +376,7 @@ static struct hakios_net_link cell_link = {
 };
 
 void
-hakios_cell_session(bool up, uint32_t address, uint32_t mask, uint32_t gateway, uint32_t dns1, uint32_t dns2, uint32_t mtu)
+darwin_cell_session(bool up, uint32_t address, uint32_t mask, uint32_t gateway, uint32_t dns1, uint32_t dns2, uint32_t mtu)
 {
 	bool was_up, changed;
 	uint32_t router;
@@ -413,24 +413,24 @@ hakios_cell_session(bool up, uint32_t address, uint32_t mask, uint32_t gateway, 
 			 * (another address, other DNS servers or another MTU while the link stays up: down and up again, so that DHCP
 			 * is asked anew, not the old lease kept until it is renewed)
 			 */
-			hakios_net_link_state_unit(CELL_UNIT, false);
+			darwin_net_link_state_unit(CELL_UNIT, false);
 		}
-		hakios_net_link_state_unit(CELL_UNIT, session.up);
+		darwin_net_link_state_unit(CELL_UNIT, session.up);
 	}
 }
 
 void
-hakios_cell_attach(void)
+darwin_cell_attach(void)
 {
 	uint32_t t = 0;
 
-	if (cell_attached || !hakios_ipa_data_ready()) {
+	if (cell_attached || !darwin_ipa_data_ready()) {
 		return;
 	}
 	PE_parse_boot_argn("modem_ipa_data_trace", &t, sizeof(t));
 	cell_trace = t != 0;
-	cell_attached = hakios_net_attach(&cell_link);
+	cell_attached = darwin_net_attach(&cell_link);
 	if (cell_attached && session.up) {
-		hakios_net_link_state_unit(CELL_UNIT, true);
+		darwin_net_link_state_unit(CELL_UNIT, true);
 	}
 }

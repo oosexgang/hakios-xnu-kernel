@@ -1,5 +1,5 @@
-# Product makefile for hakios_redwood
-PRODUCT_NAME := hakios_redwood
+# Product makefile for darwin_redwood
+PRODUCT_NAME := darwin_redwood
 PRODUCT_DEVICE := redwood
 PRODUCT_BRAND := Xiaomi
 PRODUCT_MODEL := POCO X5 Pro 5G

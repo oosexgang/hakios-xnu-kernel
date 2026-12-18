@@ -239,7 +239,7 @@ bool ufshc_can_write(void) { return false; }
 int ufshc_write(uint8_t lun __unused, uint64_t offset __unused, const uint8_t *src __unused, uint64_t len __unused) { return EROFS; }
 int ufshc_flush(uint8_t lun __unused) { return 0; }
 /* Settings' disk0 (BoardMedia.cpp) and the data volume's last commit (fs/apfs/apfs_rw.c): neither is here */
-int hakios_media_publish(const char *bsd_name __unused, uint64_t bytes __unused, uint32_t block_size __unused, int major __unused, int minor __unused) { return 0; }
+int darwin_media_publish(const char *bsd_name __unused, uint64_t bytes __unused, uint32_t block_size __unused, int major __unused, int minor __unused) { return 0; }
 void apfs_rw_sync_all(void) {}
 
 static void
@@ -309,7 +309,7 @@ one_past_the_last(void)
 	uint8_t data[512];
 
 	loader("");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	past = ufs_parts;                       /* (the partitions and the unit the loader lists: the unit is no device) */
 
 	CHECK(ufs_parts >= 3, "the loader's list: %u", ufs_parts);
@@ -330,7 +330,7 @@ partitions_listed(void)
 	uint64_t count = 0;
 
 	loader("");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(logged("ufs: 3 partitions of the phone's storage as /dev/ufs_NAME and /dev/rufs_NAME, read only"), "said: %s", log_text);
 	CHECK(fake_disk_open("ufs_boot", FREAD) == 0 && fake_disk_open("ufs_darwin", FREAD) == 0 && fake_disk_open("ufs_super", FREAD) == 0,
 	    "the three partitions are block devices");
@@ -368,7 +368,7 @@ reads_any_alignment(void)
 	uint64_t end = 32 * 4096;
 
 	loader("");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(fake_dev_pread("rufs_darwin", data, 5000, AT(7) + 100, &done) == 0 && done == 5000 && is_disk(DARWIN, 7 * 4096 + 100, data, 5000),
 	    "5000 bytes from the middle of block 7");
 	CHECK(asked_n == 1 && asked[0].lba == 7 && asked[0].count == 2, "the two blocks that hold them: %llu, %llu",
@@ -401,7 +401,7 @@ read_only_by_default(void)
 	size_t done = 9, resid = 0;
 
 	loader("");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(try_as_root("var_busy", 1) == 0, "(the writer has said it is the one)");
 	CHECK(fake_dev_pwrite("rufs_darwin", data, 4096, AT(WRITE_FIRST), &done) == EROFS && done == 0, "darwin, where a write would go: refused");
 	CHECK(fake_dev_pwrite("rufs_boot", data, 512, 0, &done) == EROFS, "boot: refused");
@@ -419,7 +419,7 @@ writes_only_past_the_build(void)
 	size_t done = 9, resid = 0;
 
 	loader("ufs_write=1");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(logged("ufs: /dev/rufs_darwin takes writes, whole blocks from 2042368 on"), "said: %s", log_text);
 	for (unsigned i = 0; i < sizeof(data); i++) {
 		data[i] = (uint8_t)(i * 13 + 5);
@@ -468,7 +468,7 @@ long_write(void)
 	bool same = true;
 
 	loader("ufs_write=1");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	for (unsigned i = 0; i < sizeof(data); i++) {
 		data[i] = (uint8_t)(i ^ (i >> 11));
 	}
@@ -491,7 +491,7 @@ writer_claims_first(void)
 	size_t done = 0;
 
 	loader("ufs_write=1");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(fake_dev_pwrite("rufs_darwin", data, 4096, AT(WRITE_FIRST), &done) == EPERM && writes_asked == 0, "without the claim: refused");
 	CHECK(try_as_root("var_busy", 7) == EINVAL, "the claim is 1 or 0");
 	fake_pid = 200;
@@ -547,7 +547,7 @@ partition_must_be_the_ports(void)
 	case 8: page->write_part_plus_one = PARTS + 1; break;
 	default: board = "phone-cmd"; break;            /* (a board with no storage { }) */
 	}
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(logged(cases[i]), "case %u: said why: %s", i, log_text);
 	CHECK(!logged("takes writes, whole blocks"), "case %u: and not that anything takes writes: %s", i, log_text);
 	CHECK(try_as_root("var_busy", 1) == 0, "(the writer has said it is the one)");
@@ -565,7 +565,7 @@ loader_fails(void)
 	size_t done = 9;
 
 	loader("ufs_write=1");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(try_as_root("var_busy", 1) == 0, "(the writer has said it is the one)");
 	answer_status = (int64_t)0x8000000000000007ull;         /* (EFI_DEVICE_ERROR) */
 	CHECK(fake_dev_pread("rufs_super", data, 4096, 0, &done) == EIO && done == 0, "a read the loader fails: an error, no bytes");
@@ -587,7 +587,7 @@ loader_goes_silent(void)
 	unsigned before;
 
 	loader("ufs_write=1");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(fake_dev_pread("rufs_super", data, 4096, 0, &done) == 0, "(a read while it answers)");
 	silent = true;
 	CHECK(fake_dev_pread("rufs_super", data, 4096, AT(1), &done) == EIO && done == 0, "no answer: an error in the end");
@@ -607,7 +607,7 @@ not_while_the_list_is_in(void)
 	size_t done = 9;
 
 	loader("ufs_write=1");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(try_as_root("var_busy", 1) == 0, "(the writer has said it is the one)");
 	list_in = true;
 	CHECK(fake_dev_pread("rufs_super", data, 4096, 0, &done) == EIO && done == 0, "a read: an error");
@@ -646,7 +646,7 @@ page_not_usable(void)
 	case 10: page->part[SUPER].blocks = 1ull << 60; break;
 	default: memset(page->part[BOOT].name, 'b', sizeof(page->part[BOOT].name)); break;
 	}
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(logged(cases[i]), "case %u: said: %s", i, log_text);
 	CHECK(fake_dev_open("rufs_darwin", FREAD) == -1 && fake_disk_open("ufs_super", FREAD) == -1 && fake_disk_open("ufs_boot", FREAD) == -1,
 	    "case %u: no devices", i);
@@ -663,7 +663,7 @@ a_buffer_of_one_block(void)
 	loader("");
 	page->buffer_size = 4096;
 	page->part[BOOT].block_size = 4096;     /* (no partition's blocks may be larger than the buffer) */
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(fake_dev_pread("rufs_darwin", data, sizeof(data), AT(10), &done) == 0 && done == sizeof(data) &&
 	    is_disk(DARWIN, 10 * 4096, data, sizeof(data)), "read: %s", log_text);
 	CHECK(asked_n == 3 && asked[0].count == 1 && asked[1].lba == 11 && asked[2].lba == 12 && asked[2].count == 1,
@@ -680,7 +680,7 @@ the_largest_partition(void)
 
 	loader("");
 	page->part[SUPER].blocks = UINT64_MAX / 4096;
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(!logged("more than 64 bits hold"), "used: %s", log_text);
 	CHECK(fake_dev_pread("rufs_super", data, 4096, AT(1), &done) == 0 && done == 4096, "and read");
 }
@@ -693,10 +693,10 @@ closing(void)
 	size_t done = 9;
 
 	loader("ufs_write=1");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(try_as_root("var_busy", 1) == 0, "(the writer has said it is the one)");
 	CHECK(fake_dev_pread("rufs_super", data, 4096, 0, &done) == 0, "(a read before)");
-	hakios_ufs_close();
+	darwin_ufs_close();
 	CHECK(fake_dev_pread("rufs_super", data, 4096, AT(1), &done) == EIO && fake_dev_pwrite("rufs_darwin", data, 4096, AT(WRITE_FIRST), &done) == EIO,
 	    "after the close: errors");
 	CHECK(asked_n == 1, "and the loader saw the one request from before: %u", asked_n);
@@ -712,7 +712,7 @@ static volatile uint32_t request_at_close;
 static void *
 closer(void *unused __unused)
 {
-	hakios_ufs_close();
+	darwin_ufs_close();
 	request_at_close = page->ask.request;
 	return NULL;
 }
@@ -733,7 +733,7 @@ closing_while_a_write_is_on_its_way(void)
 	size_t done = 9;
 
 	loader("ufs_write=1");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(try_as_root("var_busy", 1) == 0, "(the writer has said it is the one)");
 	while_flushing = the_run_ends_meanwhile;
 	CHECK(fake_dev_pwrite("rufs_darwin", data, sizeof(data), AT(WRITE_FIRST), &done) == EIO && done == 0, "the write: an error, nothing written");
@@ -760,23 +760,23 @@ saver_is_asked(void)
 	pthread_t thread;
 
 	loader("ufs_write=1 var_save_ms=400");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	/* the saver's 400 ms in real time: divided by loader()'s 1000 they were 8 ms, and a thread of the
 	 * test scheduled later than that on a loaded machine (qemu-aarch64) read as one that does not
 	 * answer. The wait ends when the saver answers, so only the part where it does not takes 400 ms. */
 	fake_delay_divisor = 1;
-	hakios_var_save_on_return();
+	darwin_var_save_on_return();
 	CHECK(!logged("var_store:"), "no saver registered: nothing is asked, nothing waited for: %s", log_text);
 	CHECK(try_as_root("var_save", VAR_SAVE_DONE) == EINVAL, "done is an answer, not a thing to say unasked");
 	CHECK(try_as_root("var_save", VAR_SAVE_IDLE) == 0 && get("var_save") == VAR_SAVE_IDLE, "a saver registers");
 	pthread_create(&thread, NULL, saver, NULL);
-	hakios_var_save_on_return();
+	darwin_var_save_on_return();
 	pthread_join(thread, NULL);
 	CHECK(logged("var_store: the run is ending: the data volume is asked for") && logged("var_store: the saver has finished after"),
 	    "asked, and its answer taken: %s", log_text);
 	/* one that registered and then does not answer */
 	CHECK(try_as_root("var_save", VAR_SAVE_NONE) == 0 && try_as_root("var_save", VAR_SAVE_IDLE) == 0, "(registered again)");
-	hakios_var_save_on_return();
+	darwin_var_save_on_return();
 	CHECK(logged("var_store: the saver did not answer in 400 ms: the store keeps what it had"), "not waited for longer than said: %s", log_text);
 }
 
@@ -787,7 +787,7 @@ the_writes_own_checks(void)
 	static uint8_t data[8192];
 
 	loader("ufs_write=1");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(ufs_write(DARWIN, AT(WRITE_FIRST) + 512, data, 4096) == EINVAL, "from the middle of a block: refused");
 	CHECK(ufs_write(DARWIN, AT(WRITE_FIRST), data, 0) == EINVAL, "nothing at all: refused");
 	CHECK(ufs_write(DARWIN, AT(WRITE_FIRST), data, 1000) == EINVAL, "part of a block: refused");
@@ -804,7 +804,7 @@ reads_short_of_a_block(void)
 	uint8_t *data = malloc(5000);           /* (the sanitizers see a byte written past it) */
 
 	loader("");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(data != NULL && ufs_read(DARWIN, AT(7), data, 5000) == 0 && is_disk(DARWIN, 7 * 4096, data, 5000), "read");
 	free(data);
 }
@@ -816,7 +816,7 @@ reads_that_follow(void)
 	static uint8_t data[4096];
 
 	loader("");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(ufs_read(DARWIN, AT(10), data, 4096) == 0 && ufs_read(DARWIN, AT(11), data, 4096) == 0 && ufs_sequential == 1,
 	    "the second follows the first: %llu", (unsigned long long)ufs_sequential);
 	CHECK(ufs_read(SUPER, AT(12), data, 4096) == 0 && ufs_sequential == 1, "where it ended, in another partition: not");
@@ -828,11 +828,11 @@ static void
 its_devices(void)
 {
 	loader("");
-	CHECK(!hakios_ufs_dev(makedev(0, 2)), "none before it is up");
-	hakios_ufs_init();
+	CHECK(!darwin_ufs_dev(makedev(0, 2)), "none before it is up");
+	darwin_ufs_init();
 	CHECK(ufs_bmajor >= 0 && ufs_cmajor >= 0 && ufs_bmajor != ufs_cmajor, "both made: %d, %d", ufs_bmajor, ufs_cmajor);
-	CHECK(hakios_ufs_dev(makedev(ufs_bmajor, 2)) && hakios_ufs_dev(makedev(ufs_cmajor, 2)), "the block and the character device");
-	CHECK(!hakios_ufs_dev(makedev(ufs_bmajor + ufs_cmajor + 7, 2)), "not another driver's");
+	CHECK(darwin_ufs_dev(makedev(ufs_bmajor, 2)) && darwin_ufs_dev(makedev(ufs_cmajor, 2)), "the block and the character device");
+	CHECK(!darwin_ufs_dev(makedev(ufs_bmajor + ufs_cmajor + 7, 2)), "not another driver's");
 }
 
 /* the report: the writing line when the store takes writes, none when it does not */
@@ -840,8 +840,8 @@ static void
 the_report(void)
 {
 	loader("ufs_write=1");
-	hakios_ufs_init();
-	hakios_ufs_report("now");
+	darwin_ufs_init();
+	darwin_ufs_report("now");
 	CHECK(logged("ufs: now: 0 requests") && logged("ufs: now: 0 writes into darwin, 0 bytes"), "said: %s", log_text);
 }
 
@@ -849,8 +849,8 @@ static void
 the_report_read_only(void)
 {
 	loader("");
-	hakios_ufs_init();
-	hakios_ufs_report("now");
+	darwin_ufs_init();
+	darwin_ufs_report("now");
 	CHECK(logged("ufs: now: 0 requests") && !logged("writes into darwin"), "said: %s", log_text);
 }
 
@@ -860,10 +860,10 @@ off_without_the_loader(void)
 {
 	loader("");
 	boot_args = "ufs_write=1";
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(log_text[0] == 0 && fake_dev_open("rufs_darwin", FREAD) == -1, "no devices, nothing said: %s", log_text);
-	hakios_ufs_close();
-	hakios_var_save_on_return();
+	darwin_ufs_close();
+	darwin_var_save_on_return();
 	CHECK(log_text[0] == 0 && asked_n == 0, "nor on the way out: %s", log_text);
 }
 
@@ -878,7 +878,7 @@ through_its_own_driver(void)
 	size_t done = 0;
 
 	loader("");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	ufs_lun[DARWIN] = 0;
 	ufs_lun_offset[DARWIN] = DARWIN_ON_ITS_UNIT;
 	ufs_native_on = true;
@@ -906,7 +906,7 @@ a_unit_not_known(void)
 	size_t done = 0;
 
 	loader("");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	ufs_native_on = true;
 	native_error = 0;
 	CHECK(fake_dev_pread("rufs_super", data, sizeof(data), AT(1), &done) == 0 && is_disk(SUPER, 4096, data, sizeof(data)),
@@ -922,7 +922,7 @@ writing_has_its_list_out(void)
 	size_t done = 0;
 
 	loader("ufs_write=1");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	ufs_lun[DARWIN] = 0;
 	ufs_lun_offset[DARWIN] = DARWIN_ON_ITS_UNIT;
 	ufs_native_on = true;
@@ -983,7 +983,7 @@ a_read_while_the_list_goes_back(void)
 	size_t done = 0;
 
 	loader("ufs_write=1");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	ufs_lun[DARWIN] = 0;
 	ufs_lun_offset[DARWIN] = DARWIN_ON_ITS_UNIT;
 	ufs_native_on = true;
@@ -1025,7 +1025,7 @@ read_ahead_by_its_threads(void)
 	bool all = false;
 
 	loader("");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(logged("ufs: 4 threads serve the requests that do not wait"), "said: %s", log_text);
 	for (unsigned i = 0; i < 8; i++) {
 		CHECK(fake_disk_read_async("ufs_darwin", 20 + 7 * i, data[i], sizeof(data[i]), &requests[i]) == 0, "asked %u", i);
@@ -1043,7 +1043,7 @@ read_ahead_by_its_threads(void)
 		    "request %u: its bytes (error %d, resid %u)", i, requests[i].error, requests[i].resid);
 	}
 	CHECK(ufs_async == 8 && ufs_async_inline == 0 && ufs_queue_most >= 1, "eight through the queue: %llu", (unsigned long long)ufs_async);
-	hakios_ufs_report("now");
+	darwin_ufs_report("now");
 	CHECK(logged("ufs: now: 8 requests that do not wait served by this driver's threads"), "reported: %s", log_text);
 }
 
@@ -1055,7 +1055,7 @@ no_threads(void)
 	static struct buf request;
 
 	loader("ufs_workers=0");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(!logged("threads serve the requests"), "none started: %s", log_text);
 	CHECK(fake_disk_read_async("ufs_darwin", 30, data, sizeof(data), &request) == 0 && request.done && request.error == 0 &&
 	    is_disk(DARWIN, 30 * 4096, data, sizeof(data)), "done in the asker's thread");
@@ -1070,7 +1070,7 @@ a_request_that_waits(void)
 	size_t resid = 0;
 
 	loader("");
-	hakios_ufs_init();
+	darwin_ufs_init();
 	CHECK(fake_disk_read("ufs_darwin", 31, data, sizeof(data), &resid) == 0 && resid == 0 && is_disk(DARWIN, 31 * 4096, data,
 	    sizeof(data)) && ufs_async == 0, "served at once, not queued");
 }

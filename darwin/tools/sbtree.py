@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """sbtree.py RUN.log [MIN_PERCENT] [TURN... | FROM-]: SpringBoard's long turns as a call tree, from a run with boot-arg
-waitstack=sbfull (userland/src/inject.c: "hakios: sbstack TURN SAMPLE PART:" lines, each sample's whole stack of the
+waitstack=sbfull (userland/src/inject.c: "darwin: sbstack TURN SAMPLE PART:" lines, each sample's whole stack of the
 main thread, innermost first).
 
 The samples of every turn (or of the TURNs named) are put together; each function is named through the dyld shared
@@ -71,7 +71,7 @@ def main():
             only.discard(a)
     parts = collections.defaultdict(dict)
     for line in lines_of(sys.argv[1]):
-        m = re.search(r'hakios: sbstack (\d+) (\d+) (\d+):(.*)', line)
+        m = re.search(r'darwin: sbstack (\d+) (\d+) (\d+):(.*)', line)
         if m and (not only or m.group(1) in only) and (lo is None or int(m.group(1)) >= lo):
             parts[(int(m.group(1)), int(m.group(2)))][int(m.group(3))] = m.group(4).split()
     if not parts:

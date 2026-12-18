@@ -1,5 +1,5 @@
 /*
- * libhakios.store.dylib: code of ours inside appstored (see inject.c for how it gets there).
+ * libdarwin.store.dylib: code of ours inside appstored (see inject.c for how it gets there).
  *
  * What it is for. The App Store opens and shows LOADING for ever. The front page is a "bag" --
  * AppleMediaServices' configuration -- and AMS will not load one until it knows the storefront, the
@@ -179,7 +179,7 @@ static struct replacement replacements[];
 static size_t replacement_count(void);
 static void image_added(const struct mach_header *header, intptr_t image_slide);
 static void make_account_types(void);
-static const char *knob(const char *name);     /* a switch from /var/hakios-store.conf; see knob() */
+static const char *knob(const char *name);     /* a switch from /var/darwin-store.conf; see knob() */
 static bool noisy(const char *name);            /* a report asked for by name (the log is small); see noisy() */
 static const char *who_i_am(void);              /* this process name; defined below */
 static void dump_tracked_promises(void);        /* defined with the bootstrap hooks */
@@ -256,21 +256,21 @@ static const char *who = "store";
 
 /*
  * The computer the store's debugging helpers live on: the line sink (:8100), itsproxy (:8101), snipipe
- * (:8443). It moves with the network the phone is on, so it is a switch (HAKIOS_HOST in
- * /var/hakios-store.conf, STORE_CONF) and not a constant: with the old address compiled in, every one of
+ * (:8443). It moves with the network the phone is on, so it is a switch (DARWIN_HOST in
+ * /var/darwin-store.conf, STORE_CONF) and not a constant: with the old address compiled in, every one of
  * those was aimed at a machine that was no longer there. Unset, there is none: the sink, the proxy and the
  * SNI pipe stay off and everything goes out directly -- the signer itself runs on the phone (tools/sapd).
  */
 static const char *
 host_ip(void)
 {
-	const char *h = knob("HAKIOS_HOST");
+	const char *h = knob("DARWIN_HOST");
 
 	return h != NULL && *h != '\0' ? h : NULL;
 }
 
 /*
- * Best-effort copy of a log line to the host line sink (HAKIOS_HOST:8100), eviction-proof. NEVER BLOCKS:
+ * Best-effort copy of a log line to the host line sink (DARWIN_HOST:8100), eviction-proof. NEVER BLOCKS:
  * say() calls this from whatever thread logs -- the store's main thread during its bootstrap among them --
  * and the old blocking connect() waited out the kernel's connect timeout (tens of seconds) for every line
  * whenever the sink was unreachable; one run left 155 of them stuck in SYN_SENT. Now the connect is
@@ -280,7 +280,7 @@ static void
 sink_send(const char *buf, int n)
 {
 	static time_t dead_until;
-	const char *off = knob("HAKIOS_SINK");
+	const char *off = knob("DARWIN_SINK");
 	struct sockaddr_in addr;
 	struct pollfd p;
 	int s, err = 0;
@@ -340,7 +340,7 @@ say(const char *format, ...)
 	 * report read by position belongs to whichever process happened to be writing -- the lines are
 	 * interleaved, not grouped. Every line names its own program instead.
 	 */
-	if (strncmp(line, "hakios: store: ", 15) == 0) {
+	if (strncmp(line, "darwin: store: ", 15) == 0) {
 		char named[sizeof(line) + 32];
 
 		/*
@@ -349,7 +349,7 @@ say(const char *format, ...)
 		 * every line said "store" and the two processes' reports read as one. That is what made the
 		 * daemon look as if none of its hooks ran.
 		 */
-		n = snprintf(named, sizeof(named), "hakios: %s: %s", who, line + 15);
+		n = snprintf(named, sizeof(named), "darwin: %s: %s", who, line + 15);
 		if (n > (int)sizeof(named) - 1) {
 			n = sizeof(named) - 1;
 		}
@@ -388,8 +388,8 @@ step_in(int which)
 	unsigned n = __sync_add_and_fetch(&serial, 1);
 
 	entered[which]++;
-	if (noisy("HAKIOS_TRACE_STEPS")) {
-		say("hakios: store: -> #%u %s\n", n, counted[which]);
+	if (noisy("DARWIN_TRACE_STEPS")) {
+		say("darwin: store: -> #%u %s\n", n, counted[which]);
 	}
 	return n;
 }
@@ -398,8 +398,8 @@ static void
 step_out(int which, unsigned n, bool got_something)
 {
 	returned[which]++;
-	if (noisy("HAKIOS_TRACE_STEPS")) {
-		say("hakios: store: <- #%u %s%s\n", n, counted[which], got_something ? "" : " (nil)");
+	if (noisy("DARWIN_TRACE_STEPS")) {
+		say("darwin: store: <- #%u %s%s\n", n, counted[which], got_something ? "" : " (nil)");
 	}
 }
 
@@ -570,14 +570,14 @@ dump_token_headers(id task, const char *which)
 	 * "apiToken" for both made the bag's headers read as the token's: the token request looked as
 	 * though it went out bare, when on iOS 27 it is never made at all.
 	 */
-	say("hakios: store: %.90s carries %ld header(s):\n", which, n);
+	say("darwin: store: %.90s carries %ld header(s):\n", which, n);
 	for (long i = 0; i < n; i++) {
 		id key = ((id (*)(id, SEL, long))objc_msgSend)(keys, sel_registerName("objectAtIndex:"), i);
 		id val = ((id (*)(id, SEL, id))objc_msgSend)(headers, sel_registerName("objectForKey:"), key);
 		long len = val != NULL ? ((long (*)(id, SEL))objc_msgSend)(val, sel_registerName("length")) : -1;
 		char kb[128];
 
-		say("hakios: store:   %s = (%ld chars)\n", text_of(key, kb, sizeof(kb)), len);
+		say("darwin: store:   %s = (%ld chars)\n", text_of(key, kb, sizeof(kb)), len);
 	}
 }
 
@@ -586,7 +586,7 @@ dump_tasks(void)
 {
 	static const char *const states[] = { "running", "suspended", "cancelling", "COMPLETED" };
 
-	say("hakios: store: %u tasks resumed\n", task_count);
+	say("darwin: store: %u tasks resumed\n", task_count);
 	for (unsigned i = 0; i < task_count; i++) {
 		id task = tasks[i];
 		long state = ((long (*)(id, SEL))objc_msgSend)(task, sel_registerName("state"));
@@ -599,7 +599,7 @@ dump_tasks(void)
 		id type = response != NULL ? ((id (*)(id, SEL))objc_msgSend)(response, sel_registerName("MIMEType")) : NULL;
 		char one[96], two[64], three[200];
 
-		say("hakios: store: task %u %s status %ld, %lld bytes, %s%s%s, %s\n", i,
+		say("darwin: store: task %u %s status %ld, %lld bytes, %s%s%s, %s\n", i,
 		    state >= 0 && state < 4 ? states[state] : "?", status, got,
 		    type != NULL ? text_of(type, one, sizeof(one)) : "(no type)",
 		    error != NULL ? ", error " : "", error != NULL ? text_of(error, two, sizeof(two)) : "",
@@ -630,10 +630,10 @@ dump_tasks(void)
  * engine is alive and posting.
  * AND THE READER IS PLAINLY HAPPY. With the counters printed on their own line, early, instead of as
  * one line of a sixty-line report:
- *   hakios: AppStore: JETPACK processStream: in
- *   hakios: AppStore: JETPACK processStream: out, a result, error (none)
- *   hakios: AppStore: KEY brotli entered 0 returned 0, processStream entered 2 returned 2
- *   hakios: appstored: KEY brotli entered 0 returned 0, processStream entered 0 returned 0
+ *   darwin: AppStore: JETPACK processStream: in
+ *   darwin: AppStore: JETPACK processStream: out, a result, error (none)
+ *   darwin: AppStore: KEY brotli entered 0 returned 0, processStream entered 2 returned 2
+ *   darwin: appstored: KEY brotli entered 0 returned 0, processStream entered 0 returned 0
  * -[JPReader processStream:signatureVerifier:options:error:] is entered twice -- once per fetch --
  * and both times it RETURNS A RESULT WITH NO ERROR. So the page is fetched whole and parsed without
  * complaint: it is not the signature, not the package format, and not Brotli (which never runs at
@@ -724,7 +724,7 @@ new_brotli(id self, SEL cmd, void *a, void *b, void *c, void *d)
 	result = old_brotli(self, cmd, a, b, c, d);
 	returned[COUNT_brotli]++;
 	if (returned[COUNT_brotli] <= 4 || result != 1) {
-		say("hakios: store: BROTLI decompressStream -> %ld (call %lu)\n", result, returned[COUNT_brotli]);
+		say("darwin: store: BROTLI decompressStream -> %ld (call %lu)\n", result, returned[COUNT_brotli]);
 	}
 	return result;
 }
@@ -756,14 +756,14 @@ new_brotli(id self, SEL cmd, void *a, void *b, void *c, void *d)
  * for the content that is never asked for, and it costs a run rather than a read.
  */
 /*
- * Hosts routed through the host proxy (itsproxy.py on HAKIOS_HOST:8101): the device talks plain HTTP to
+ * Hosts routed through the host proxy (itsproxy.py on DARWIN_HOST:8101): the device talks plain HTTP to
  * the host and the host does the real HTTPS to Apple. Two reasons a host goes here:
  *   - auth.itunes.apple.com: media-account auth, so the host can read/pace the GrandSlam calls.
  *   - amp-api* and is*-ssl.mzstatic.com: the Today-feed catalog API and its image CDN.
  *
  * OFF BY DEFAULT SINCE 18.11, AND WHY. The reason written here for proxying amp-api -- "Fastly edges
  * the DEVICE cannot reach, SYN goes out and nothing comes back" -- was not true. It was measured on a
- * phone that had NO NETWORK AT ALL: the kernel had been rebuilt without HAKIOS_DEVICES (1 board
+ * phone that had NO NETWORK AT ALL: the kernel had been rebuilt without DARWIN_DEVICES (1 board
  * instead of 3), so the board carried no Wi-Fi driver, en0 never existed, and every connection failed
  * the same way whatever its destination. With the board back, this phone fetched
  * https://amp-api.apps.apple.com/v1/catalog/us/genres itself: status 401 in 5.1 s, x-cdn: fsly,
@@ -771,14 +771,14 @@ new_brotli(id self, SEL cmd, void *a, void *b, void *c, void *d)
  * kernel (which never fired once: Network.framework does not go through in_pcbconnect).
  *
  * So the rewrite now does the damage it was written to undo: it sends the Today feed to
- * HAKIOS_HOST:8101, and when itsproxy.py is not running there the store's own tasks come back
+ * DARWIN_HOST:8101, and when itsproxy.py is not running there the store's own tasks come back
  * "COMPLETED status 0, 0 bytes" and Today is empty -- the very symptom the proxy was meant to cure.
- * HAKIOS_PROXY_HOSTS=1 puts it back, for a network where these hosts really are out of reach.
+ * DARWIN_PROXY_HOSTS=1 puts it back, for a network where these hosts really are out of reach.
  */
 static int
 host_should_be_proxied(const char *u)
 {
-	const char *on = knob("HAKIOS_PROXY_HOSTS");
+	const char *on = knob("DARWIN_PROXY_HOSTS");
 
 	if (on == NULL || *on == '0' || host_ip() == NULL) {
 		return 0;
@@ -814,7 +814,7 @@ host_is_catalog(const char *u)
  * Today stays empty. The same request forced to HTTP/1.1/2 reaches amp-api over TCP: net_test proved
  * the DEVICE itself gets a real answer (401 without a token, so 200 with one) straight from Fastly.
  * -[NSMutableURLRequest setAssumesHTTP3Capable:NO] drops the h3 hint; the request then uses TCP, which
- * works direct (no proxy) or through itsproxy (HAKIOS_PROXY_HOSTS=1) for a network that cannot reach
+ * works direct (no proxy) or through itsproxy (DARWIN_PROXY_HOSTS=1) for a network that cannot reach
  * Fastly at all. This is why the proxy is not needed for the feed on a normal network: h3 was the wall.
  */
 static void
@@ -835,7 +835,7 @@ disable_http3(id mutable_request)
  * (-[AMSURLSession _prepareRequest:...] NEVER ENTERED, zero tasks), so the jetpack packs that draw the
  * Today feed are never fetched and the page stays empty. CFNetwork exposes the opt-out as
  * -[NSMutableURLRequest set_preventsAppSSO:]; setting it makes the request skip the SSO pass entirely.
- * HAKIOS_NO_APPSSO=1 applies it to every request in the hooked processes.
+ * DARWIN_NO_APPSSO=1 applies it to every request in the hooked processes.
  */
 static void
 prevent_appsso(id mutable_request)
@@ -849,7 +849,7 @@ prevent_appsso(id mutable_request)
 		((void (*)(id, SEL, bool))objc_msgSend)(mutable_request, sel, true);
 		if (!said) {
 			said = true;
-			say("hakios: store: AppSSO prevented on requests (set_preventsAppSSO:YES)\n");
+			say("darwin: store: AppSSO prevented on requests (set_preventsAppSSO:YES)\n");
 		}
 	}
 }
@@ -879,7 +879,7 @@ rewrite_to_proxy(void *request_)
 		if (mreq != NULL && newurl != NULL) {
 			((void (*)(id, SEL, id))objc_msgSend)(mreq, sel_registerName("setURL:"), newurl);
 			((void (*)(id, SEL))objc_msgSend)(mreq, sel_registerName("autorelease"));
-			say("hakios: store: proxied -> %s\n", nu);
+			say("darwin: store: proxied -> %s\n", nu);
 			return (void *)mreq;
 		}
 	}
@@ -896,7 +896,7 @@ new_dataTaskLocal(id self, SEL cmd, void *request, void *handler)
 	entered[COUNT_dataTaskCreated]++;
 	task = ((id (*)(id, SEL, void *, void *))old_dataTaskLocal)(self, cmd, rewrite_to_proxy(request), handler);
 	returned[COUNT_dataTaskCreated]++;
-	say("hakios: store: TASK CREATED %s\n", text_of((id)request, buffer, sizeof(buffer)));
+	say("darwin: store: TASK CREATED %s\n", text_of((id)request, buffer, sizeof(buffer)));
 	return task;
 }
 
@@ -916,7 +916,7 @@ new_dataTaskAMS(id self, SEL cmd, void *request, void *handler)
 	entered[COUNT_dataTaskCreated]++;
 	task = ((id (*)(id, SEL, void *, void *))old_dataTaskAMS)(self, cmd, rewrite_to_proxy(request), handler);
 	returned[COUNT_dataTaskCreated]++;
-	say("hakios: store: TASK CREATED (ams session) %s\n", text_of((id)request, buffer, sizeof(buffer)));
+	say("darwin: store: TASK CREATED (ams session) %s\n", text_of((id)request, buffer, sizeof(buffer)));
 	return task;
 }
 
@@ -930,7 +930,7 @@ new_dataTaskURL(id self, SEL cmd, void *url, void *handler)
 	entered[COUNT_dataTaskCreated]++;
 	task = ((id (*)(id, SEL, void *, void *))old_dataTaskURL)(self, cmd, url, handler);
 	returned[COUNT_dataTaskCreated]++;
-	say("hakios: store: TASK CREATED (url) %s\n", text_of((id)url, buffer, sizeof(buffer)));
+	say("darwin: store: TASK CREATED (url) %s\n", text_of((id)url, buffer, sizeof(buffer)));
 	return task;
 }
 
@@ -945,7 +945,7 @@ new_dataTaskSignpost(id self, SEL cmd, void *request, void *signpost, void *hand
 	entered[COUNT_dataTaskCreated]++;
 	task = ((id (*)(id, SEL, void *, void *, void *))old_dataTaskSignpost)(self, cmd, rewrite_to_proxy(request), signpost, handler);
 	returned[COUNT_dataTaskCreated]++;
-	say("hakios: store: TASK CREATED (ams) %s\n", text_of((id)request, buffer, sizeof(buffer)));
+	say("darwin: store: TASK CREATED (ams) %s\n", text_of((id)request, buffer, sizeof(buffer)));
 	return task;
 }
 
@@ -959,7 +959,7 @@ new_dataTaskPlain(id self, SEL cmd, void *request)
 	entered[COUNT_dataTaskCreated]++;
 	task = ((id (*)(id, SEL, void *))old_dataTaskPlain)(self, cmd, rewrite_to_proxy(request));
 	returned[COUNT_dataTaskCreated]++;
-	say("hakios: store: TASK CREATED (no handler) %s\n", text_of((id)request, buffer, sizeof(buffer)));
+	say("darwin: store: TASK CREATED (no handler) %s\n", text_of((id)request, buffer, sizeof(buffer)));
 	return task;
 }
 
@@ -972,7 +972,7 @@ new_uploadData(id self, SEL cmd, void *request, void *data, void *handler)
 	id task = ((id (*)(id, SEL, void *, void *, void *))old_uploadData)(self, cmd, rewrite_to_proxy(request), data, handler);
 	char buffer[260];
 
-	say("hakios: store: UPLOAD TASK %s\n", text_of((id)request, buffer, sizeof(buffer)));
+	say("darwin: store: UPLOAD TASK %s\n", text_of((id)request, buffer, sizeof(buffer)));
 	return task;
 }
 
@@ -983,7 +983,7 @@ new_uploadData2(id self, SEL cmd, void *request, void *data)
 	id task = ((id (*)(id, SEL, void *, void *))old_uploadData2)(self, cmd, rewrite_to_proxy(request), data);
 	char buffer[260];
 
-	say("hakios: store: UPLOAD TASK (nh) %s\n", text_of((id)request, buffer, sizeof(buffer)));
+	say("darwin: store: UPLOAD TASK (nh) %s\n", text_of((id)request, buffer, sizeof(buffer)));
 	return task;
 }
 
@@ -1003,11 +1003,11 @@ dump_classes(const char *needle)
 
 		if (name != NULL && strstr(name, needle) != NULL) {
 			shown++;
-			say("hakios: store: class %s\n", name);
+			say("darwin: store: class %s\n", name);
 		}
 	}
 	free(classes);
-	say("hakios: store: %u classes in all, %u named like \"%s\"\n", count, shown, needle);
+	say("darwin: store: %u classes in all, %u named like \"%s\"\n", count, shown, needle);
 }
 
 /*
@@ -1041,7 +1041,7 @@ new_updateStorefront(id self, SEL cmd, void *account)
 	 * safe to message whatever the real return type is, which is this file's own rule for the answers beside it.
 	 */
 	/*
-	 * ... unless the phone asks for the account instead (HAKIOS_UPDATE_RETURNS_ACCOUNT=1). With the
+	 * ... unless the phone asks for the account instead (DARWIN_UPDATE_RETURNS_ACCOUNT=1). With the
 	 * FairPlay call cut, AMS gets past the device type and reaches a step it never reached before:
 	 * "Failed to save account with updated storefront -- No account was provided", twelve times in a
 	 * run that had none of it before. nil is what caused that, so the other answer is worth a run: a
@@ -1050,24 +1050,24 @@ new_updateStorefront(id self, SEL cmd, void *account)
 	 */
 	{
 		/*
-		 * ... or let AMS do it (HAKIOS_REAL_UPDATE_STOREFRONT=1). The nil here was put in to stop an
+		 * ... or let AMS do it (DARWIN_REAL_UPDATE_STOREFRONT=1). The nil here was put in to stop an
 		 * unrecognized selector at launch; with FairPlay cut the path has changed under it, so what
 		 * the original does now is a question the phone can answer in a minute.
 		 */
-		const char *real = knob("HAKIOS_REAL_UPDATE_STOREFRONT");
+		const char *real = knob("DARWIN_REAL_UPDATE_STOREFRONT");
 
 		if (real != NULL && *real != '0' && old_updateStorefront != NULL) {
 			static bool said;
 
 			if (!said) {
 				said = true;
-				say("hakios: store: _updateStorefrontInLocalAccount: left to AMS itself\n");
+				say("darwin: store: _updateStorefrontInLocalAccount: left to AMS itself\n");
 			}
 			return old_updateStorefront(self, cmd, account);
 		}
 	}
 	{
-		const char *account_back = knob("HAKIOS_UPDATE_RETURNS_ACCOUNT");
+		const char *account_back = knob("DARWIN_UPDATE_RETURNS_ACCOUNT");
 
 		if (account_back != NULL && *account_back != '0') {
 			Class promise_class = objc_getClass("AMSPromise");
@@ -1078,13 +1078,13 @@ new_updateStorefront(id self, SEL cmd, void *account)
 
 			if (!said) {
 				said = true;
-				say("hakios: store: INJECTED _updateStorefrontInLocalAccount: answered a finished "
+				say("darwin: store: INJECTED _updateStorefrontInLocalAccount: answered a finished "
 				    "promise holding %s\n", local != NULL ? "the local account" : "nothing");
 			}
 			return promise;
 		}
 	}
-	say("hakios: store: INJECTED _updateStorefrontInLocalAccount: answered nil at once, no update\n");
+	say("darwin: store: INJECTED _updateStorefrontInLocalAccount: answered nil at once, no update\n");
 	return NULL;
 }
 
@@ -1100,7 +1100,7 @@ new_addCookiesBlocking(id self, SEL cmd, void *account, void *client, void *bag,
 	(void)cleanup;
 	entered[COUNT_addCookiesBlocking]++;
 	returned[COUNT_addCookiesBlocking]++;
-	say("hakios: store: INJECTED ams_addCookiesForAccount:...:cleanupGlobalCookies: answered with "
+	say("darwin: store: INJECTED ams_addCookiesForAccount:...:cleanupGlobalCookies: answered with "
 	    "NO COOKIES (not measured; the real one waits for ever on amsaccountsd)\n");
 	return NULL;
 }
@@ -1120,7 +1120,7 @@ new_addCookiesBlocking(id self, SEL cmd, void *account, void *client, void *bag,
  * in the process says what it was.
  */
 /*
- * A WINDOW INTO app.js (HAKIOS_JS_PROBE=1). The jetpack is a JS app and the Today feed is fetched by
+ * A WINDOW INTO app.js (DARWIN_JS_PROBE=1). The jetpack is a JS app and the Today feed is fetched by
  * the JS, which never happens. The JS/Swift layer cannot be hooked here (MSHookFunction crash-loops the
  * shared cache on arm64e), but JSContext is JavaScriptCore -- an ObjC class -- so method_setImplementation
  * on -[JSContext initWithVirtualMachine:] is safe, and once we hold the context we can run OUR OWN
@@ -1172,13 +1172,13 @@ probe_js(const char *label, const char *script)
 	}
 	val = ((id (*)(id, SEL, id))objc_msgSend)(ctx, sel_registerName("evaluateScript:"), s);
 	str = val != NULL ? ((id (*)(id, SEL))objc_msgSend)(val, sel_registerName("toString")) : NULL;
-	say("hakios: store: JS[%s] = %s\n", label, str != NULL ? text_of(str, buf, sizeof(buf)) : "(nil)");
+	say("darwin: store: JS[%s] = %s\n", label, str != NULL ? text_of(str, buf, sizeof(buf)) : "(nil)");
 }
 
 static void
 probe_js_app(void)
 {
-	const char *on = knob("HAKIOS_JS_PROBE");
+	const char *on = knob("DARWIN_JS_PROBE");
 
 	if (on == NULL || *on == '0' || g_jsctx == NULL) {
 		return;
@@ -1194,7 +1194,7 @@ probe_js_app(void)
  * segments and file entries. -[JPFileEntry pathname] is a plain ObjC getter -- hooking it to say each
  * pathname is passive and cannot crash the parse. If the pack carries files that are the Today feed
  * (a page document, editorial JSON), their pathnames show it is side-packed; if only templates/assets,
- * the content is separate. One line per distinct pathname, capped. HAKIOS always on (cheap).
+ * the content is separate. One line per distinct pathname, capped. DARWIN_TREE always on (cheap).
  */
 static id (*old_fileentry_pathname)(id, SEL);
 static id
@@ -1206,7 +1206,7 @@ new_fileentry_pathname(id self, SEL cmd)
 
 	if (p != NULL && shown < 80) {
 		shown++;
-		say("hakios: store: JETPACK file: %s\n", text_of(p, buf, sizeof(buf)));
+		say("darwin: store: JETPACK file: %s\n", text_of(p, buf, sizeof(buf)));
 	}
 	return p;
 }
@@ -1216,7 +1216,7 @@ new_fileentry_pathname(id self, SEL cmd)
  * ios-appstore.jetpack (apps.mzstatic.com, 725 KB; its payload is encrypted, entropy 7.95 bits/byte, so it
  * cannot be read on the host). The clear text exists once: when JetEngine hands it to JavaScriptCore. These
  * passive hooks on JSC's ObjC entry points write every source of 1 KB or more to the store's own tmp
- * directory as hakios_js_N.js and say its length and URL (HAKIOS_JS_DUMP=1, AppStore only), so the Today
+ * directory as darwin_js_N.js and say its length and URL (DARWIN_JS_DUMP=1, AppStore only), so the Today
  * page's own conditions for fetching its feed can be read off the code. The memory-mapped variant only
  * says the file it maps: that file is the clear text already. If none of them fires, JetEngine is on the
  * C API (JSEvaluateScript) instead.
@@ -1227,7 +1227,7 @@ static void
 dump_js(id source, id url, const char *via)
 {
 	static int n;
-	const char *on = knob("HAKIOS_JS_DUMP");
+	const char *on = knob("DARWIN_JS_DUMP");
 	const char *me = who_i_am();
 	char ubuf[400], dbuf[400], path[600];
 	long len;
@@ -1245,18 +1245,18 @@ dump_js(id source, id url, const char *via)
 	len = ((long (*)(id, SEL))objc_msgSend)(source, sel_registerName("length"));
 	text_of(url, ubuf, sizeof(ubuf));
 	if (len < 1024) {
-		say("hakios: store: JS SOURCE #%d via %s: %ld chars (small, not saved) url=%s\n", n, via, len,
+		say("darwin: store: JS SOURCE #%d via %s: %ld chars (small, not saved) url=%s\n", n, via, len,
 		    url != NULL ? ubuf : "(none)");
 		return;
 	}
 	dir = (id)NSTemporaryDirectory();
 	text_of(dir, dbuf, sizeof(dbuf));
-	snprintf(path, sizeof(path), "%s/hakios_js_%d.js", dbuf, n);
+	snprintf(path, sizeof(path), "%s/darwin_js_%d.js", dbuf, n);
 	pathns = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
 	    sel_registerName("stringWithUTF8String:"), path);
 	wrote = pathns != NULL && ((bool (*)(id, SEL, id, bool, unsigned long, id *))objc_msgSend)(source,
 	    sel_registerName("writeToFile:atomically:encoding:error:"), pathns, false, 4 /* UTF-8 */, NULL);
-	say("hakios: store: JS SOURCE #%d via %s: %ld chars url=%s -> %s%s\n", n, via, len,
+	say("darwin: store: JS SOURCE #%d via %s: %ld chars url=%s -> %s%s\n", n, via, len,
 	    url != NULL ? ubuf : "(none)", path, wrote ? "" : " (NOT WRITTEN)");
 }
 
@@ -1290,24 +1290,24 @@ new_jsscript_mapped(id cls, SEL cmd, long type, id file, id url, id cache, id vm
 {
 	char fbuf[400], ubuf[400], swap[600];
 	static int shown;
-	const char *on = knob("HAKIOS_JS_SWAP");
+	const char *on = knob("DARWIN_JS_SWAP");
 	const char *fp, *cut;
 
 	text_of(file, fbuf, sizeof(fbuf));
 	if (shown < 40) {
 		shown++;
-		say("hakios: store: JS FILE mapped (type %ld): %s url=%s\n", type, fbuf, text_of(url, ubuf, sizeof(ubuf)));
+		say("darwin: store: JS FILE mapped (type %ld): %s url=%s\n", type, fbuf, text_of(url, ubuf, sizeof(ubuf)));
 	}
 	/*
 	 * JetEngine unpacks the jetpack afresh on every launch into Library/Caches/JetPackResourceBundles/<new
 	 * uuids>/app.js, so a file changed there is gone by the next launch. An instrumented copy left at
-	 * <the store's container>/Library/Caches/hakios-app.js is mapped instead (HAKIOS_JS_SWAP=1), with no
+	 * <the store's container>/Library/Caches/darwin-app.js is mapped instead (DARWIN_JS_SWAP=1), with no
 	 * bytecode cache, which was made from the original source and would not match.
 	 */
 	fp = strncmp(fbuf, "file://", 7) == 0 ? fbuf + 7 : fbuf;
 	cut = strstr(fp, "/Library/Caches/");
 	if (on != NULL && *on != '0' && cut != NULL) {
-		snprintf(swap, sizeof(swap), "%.*s/Library/Caches/hakios-app.js", (int)(cut - fp), fp);
+		snprintf(swap, sizeof(swap), "%.*s/Library/Caches/darwin-app.js", (int)(cut - fp), fp);
 		if (access(swap, R_OK) == 0) {
 			id ps = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
 			    sel_registerName("stringWithUTF8String:"), swap);
@@ -1315,7 +1315,7 @@ new_jsscript_mapped(id cls, SEL cmd, long type, id file, id url, id cache, id vm
 			    sel_registerName("fileURLWithPath:"), ps) : NULL;
 
 			if (nu != NULL) {
-				say("hakios: store: JS SWAP app.js -> %s\n", swap);
+				say("darwin: store: JS SWAP app.js -> %s\n", swap);
 				return old_jsscript_mapped(cls, cmd, type, nu, url, NULL, vm, error);
 			}
 		}
@@ -1341,7 +1341,7 @@ new_jsctx_exception(id self, SEL cmd)
 
 	if (exc != NULL && shown < 40) {
 		shown++;
-		say("hakios: store: JS EXCEPTION: %s\n", text_of(exc, buf, sizeof(buf)));
+		say("darwin: store: JS EXCEPTION: %s\n", text_of(exc, buf, sizeof(buf)));
 	}
 	return exc;
 }
@@ -1364,7 +1364,7 @@ a_media_token(void)
 		return nil;
 	}
 	str = ((id (*)(id, SEL, const char *))objc_msgSend)((id)strCls, sel_registerName("stringWithUTF8String:"),
-	    api_token[0] != 0 ? api_token : "hakios-media-token");
+	    api_token[0] != 0 ? api_token : "darwin-media-token");
 	date = ((id (*)(id, SEL, double))objc_msgSend)((id)dateCls, sel_registerName("dateWithTimeIntervalSinceNow:"),
 	    36000.0);
 	alloc = ((id (*)(id, SEL))objc_msgSend)((id)tokCls, sel_registerName("alloc"));
@@ -1373,7 +1373,7 @@ a_media_token(void)
 }
 
 /*
- * THE TODAY FEED GATE: the media token (HAKIOS_FAKE_MEDIA_TOKEN=1). The Today editorial feed is built by
+ * THE TODAY FEED GATE: the media token (DARWIN_FAKE_MEDIA_TOKEN=1). The Today editorial feed is built by
  * AppStoreKit.HttpAction.start, which resolves a media token FIRST (via -[AMSMediaTokenService
  * fetchMediaToken], the ObjC seam PersonalizedMediaTokenService bridges to) and only chains the
  * AMSURLSession task creation after it succeeds. On this port there is no signed-in Apple ID (account
@@ -1388,7 +1388,7 @@ static id (*old_fetchMediaToken)(id, SEL);
 static id
 new_fetchMediaToken(id self, SEL cmd)
 {
-	const char *on = knob("HAKIOS_FAKE_MEDIA_TOKEN");
+	const char *on = knob("DARWIN_FAKE_MEDIA_TOKEN");
 	const char *me = who_i_am();
 	Class tokCls = objc_getClass("AMSMediaToken");
 	Class dateCls = objc_getClass("NSDate");
@@ -1458,13 +1458,13 @@ new_fetchMediaToken(id self, SEL cmd)
 				return;
 			}
 			if (result != NULL) {
-				say("hakios: store: fetchMediaToken -> the token Apple issued\n");
+				say("darwin: store: fetchMediaToken -> the token Apple issued\n");
 				((void (*)(id, SEL, id))objc_msgSend)(ours, sel_registerName("finishWithResult:"),
 				    result);
 			} else {
 				id made = a_media_token();
 
-				say("hakios: store: the real media token was refused; the %s instead\n",
+				say("darwin: store: the real media token was refused; the %s instead\n",
 				    api_token[0] != 0 ? "storefront apiToken" : "placeholder");
 				if (made != nil) {
 					((void (*)(id, SEL, id))objc_msgSend)(ours,
@@ -1484,7 +1484,7 @@ new_fetchMediaToken(id self, SEL cmd)
 					return;
 				}
 				made = a_media_token();
-				say("hakios: store: fetchMediaToken -> the %s, after %u s\n",
+				say("darwin: store: fetchMediaToken -> the %s, after %u s\n",
 				    api_token[0] != 0 ? "storefront apiToken" : "placeholder", second);
 				if (made != nil) {
 					((void (*)(id, SEL, id))objc_msgSend)(ours,
@@ -1494,7 +1494,7 @@ new_fetchMediaToken(id self, SEL cmd)
 		}
 		if (!said) {
 			said = true;
-			say("hakios: store: fetchMediaToken: the real token first, then the storefront apiToken\n");
+			say("darwin: store: fetchMediaToken: the real token first, then the storefront apiToken\n");
 		}
 		return ours;
 	}
@@ -1504,7 +1504,7 @@ new_fetchMediaToken(id self, SEL cmd)
  * THE TODAY TAB URL. The Today page issues no amp-api GET because its tab carries no editorial pageUrl:
  * the tabs come from -[AMSBag arrayForKey:<tabs-key>] / -[AMSBag objectForKey:] (real AMSBag, not the
  * ISAMSBagShim my other hook watches), and if that returns nil the store uses fallbackTabs whose
- * editorialPageUrls are empty -> pageUrl nil -> no request. HAKIOS_BAG_LOG=1 logs every AMSBag key read
+ * editorialPageUrls are empty -> pageUrl nil -> no request. DARWIN_BAG_LOG=1 logs every AMSBag key read
  * and whether it was nil, in AppStore, to find the exact tabs key and confirm the nil. ObjC, safe.
  */
 static id (*old_amsbag_arrayForKey)(id, SEL, id);
@@ -1512,7 +1512,7 @@ static id
 new_amsbag_arrayForKey(id self, SEL cmd, id key)
 {
 	id r = old_amsbag_arrayForKey(self, cmd, key);
-	const char *on = knob("HAKIOS_BAG_LOG");
+	const char *on = knob("DARWIN_BAG_LOG");
 	char k[120] = "";
 	static int shown_a;
 
@@ -1520,7 +1520,7 @@ new_amsbag_arrayForKey(id self, SEL cmd, id key)
 		CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
 		if (shown_a < 120) {
 			shown_a++;
-			say("hakios: store: AMSBag arrayForKey \"%s\" -> %s\n", k, r != NULL ? "array" : "NIL");
+			say("darwin: store: AMSBag arrayForKey \"%s\" -> %s\n", k, r != NULL ? "array" : "NIL");
 		}
 	}
 	return r;
@@ -1531,7 +1531,7 @@ static id
 new_amsbag_objectForKey(id self, SEL cmd, id key)
 {
 	id r = old_amsbag_objectForKey(self, cmd, key);
-	const char *on = knob("HAKIOS_BAG_LOG");
+	const char *on = knob("DARWIN_BAG_LOG");
 	char k[120] = "";
 	static int shown_o;
 
@@ -1540,7 +1540,7 @@ new_amsbag_objectForKey(id self, SEL cmd, id key)
 		if (shown_o < 120 && (strstr(k, "tab") || strstr(k, "page") || strstr(k, "oday") ||
 		    strstr(k, "editorial") || strstr(k, "nav"))) {
 			shown_o++;
-			say("hakios: store: AMSBag objectForKey \"%s\" -> %s\n", k, r != NULL ? "value" : "NIL");
+			say("darwin: store: AMSBag objectForKey \"%s\" -> %s\n", k, r != NULL ? "value" : "NIL");
 		}
 	}
 	return r;
@@ -1576,7 +1576,7 @@ editorial_dict_(const char *slug)
  * preconnect, never the /v1/editorial GET. The whole bag is snapshotted then tree-decoded, which is why
  * arrayForKey/objectForKey never fire for tabs; the tabs value is read via -[AMSBag dictionaryForKey:@"tabs"].
  * Here we patch that dict in flight: add editorial-page-names/ids = {all keys: slug} to the today entry.
- * Slug defaults to "today" (HAKIOS_TODAY_SLUG overrides). ObjC containers only, safe.
+ * Slug defaults to "today" (DARWIN_TODAY_SLUG overrides). ObjC containers only, safe.
  */
 static id (*old_amsbag_dictForKey)(id, SEL, id);
 static id
@@ -1584,7 +1584,7 @@ new_amsbag_dictForKey(id self, SEL cmd, id key)
 {
 	id r = old_amsbag_dictForKey(self, cmd, key);
 	const char *me = who_i_am();
-	const char *on = knob("HAKIOS_TODAY_URL");
+	const char *on = knob("DARWIN_TODAY_URL");
 	const char *slug;
 	char k[120] = "";
 	id md, std, mstd;
@@ -1594,13 +1594,13 @@ new_amsbag_dictForKey(id self, SEL cmd, id key)
 	if (key == NULL || me == NULL || strcmp(me, "AppStore") != 0)
 		return r;
 	CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
-	if (knob("HAKIOS_BAG_LOG") != NULL && *knob("HAKIOS_BAG_LOG") != '0' &&
+	if (knob("DARWIN_BAG_LOG") != NULL && *knob("DARWIN_BAG_LOG") != '0' &&
 	    (strstr(k, "tab") || strstr(k, "page")))
-		say("hakios: store: AMSBag dictionaryForKey \"%s\" -> %s\n", k, r != NULL ? "dict" : "NIL");
+		say("darwin: store: AMSBag dictionaryForKey \"%s\" -> %s\n", k, r != NULL ? "dict" : "NIL");
 	if (on == NULL || *on == '0' || r == NULL || strcmp(k, "tabs") != 0)
 		return r;
 
-	slug = knob("HAKIOS_TODAY_SLUG");
+	slug = knob("DARWIN_TODAY_SLUG");
 	if (slug == NULL || *slug == '\0')
 		slug = "today";
 
@@ -1633,7 +1633,7 @@ new_amsbag_dictForKey(id self, SEL cmd, id key)
 		    sel_registerName("replaceObjectAtIndex:withObject:"), i, ment);
 		if (!said) {
 			said = true;
-			say("hakios: store: PATCHED Today tab editorial-page-names/ids slug=%s\n", slug);
+			say("darwin: store: PATCHED Today tab editorial-page-names/ids slug=%s\n", slug);
 		}
 	}
 	((void (*)(id, SEL, id, id))objc_msgSend)(md, sel_registerName("setObject:forKey:"), mstd, nsstr_("standard"));
@@ -1746,7 +1746,7 @@ patch_today_tabs_array(id arr, const char *slug)
 /*
  * iOS 27 AppStoreKit reads the typed "tabs" value through this ObjC bridging shim (AMSContractBagShim),
  * not through AMSBag's own getters -- which is why the dictionaryForKey:/arrayForKey: hooks never saw it.
- * Here, when AppStore asks for "tabs" and HAKIOS_TODAY_URL is set, splice editorial-page-names/ids into
+ * Here, when AppStore asks for "tabs" and DARWIN_TODAY_URL is set, splice editorial-page-names/ids into
  * the today entry so the Today page actually issues its editorial GET.
  */
 static id (*old_contract_bagvalue)(id, SEL, id, long);
@@ -1755,7 +1755,7 @@ new_contract_bagvalue(id self, SEL cmd, id key, long valueType)
 {
 	id r = old_contract_bagvalue(self, cmd, key, valueType);
 	const char *me = who_i_am();
-	const char *on = knob("HAKIOS_TODAY_URL");
+	const char *on = knob("DARWIN_TODAY_URL");
 	const char *slug;
 	char k[120] = "";
 	static bool said;
@@ -1764,21 +1764,21 @@ new_contract_bagvalue(id self, SEL cmd, id key, long valueType)
 	if (key == NULL || me == NULL || (strcmp(me, "AppStore") != 0 && strcmp(me, "appstored") != 0))
 		return r;
 	CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
-	if (knob("HAKIOS_BAG_LOG") != NULL && *knob("HAKIOS_BAG_LOG") != '0') {
+	if (knob("DARWIN_BAG_LOG") != NULL && *knob("DARWIN_BAG_LOG") != '0') {
 		static int shown;
 		if (shown < 150) { shown++;
-			say("hakios: store: %s ContractBag _bagValueForBagKey \"%s\" type=%ld -> %s\n", me, k,
+			say("darwin: store: %s ContractBag _bagValueForBagKey \"%s\" type=%ld -> %s\n", me, k,
 			    valueType, r != NULL ? "value" : "NIL");
 		}
 	}
 	if (on == NULL || *on == '0' || r == NULL || strcmp(k, "tabs") != 0)
 		return r;
-	slug = knob("HAKIOS_TODAY_SLUG");
+	slug = knob("DARWIN_TODAY_SLUG");
 	if (slug == NULL || *slug == '\0')
 		slug = "today";
 	if (!said) {
 		said = true;
-		say("hakios: store: PATCHED Today tab via ContractBag _bagValueForBagKey(tabs) slug=%s\n", slug);
+		say("darwin: store: PATCHED Today tab via ContractBag _bagValueForBagKey(tabs) slug=%s\n", slug);
 	}
 	return patch_today_tabs(r, slug);
 }
@@ -1791,7 +1791,7 @@ new_processStream(id self, SEL cmd, void *stream, void *verifier, void *options,
 	char one[200];
 
 	entered[COUNT_processStream]++;
-	say("hakios: store: JETPACK processStream: in\n");
+	say("darwin: store: JETPACK processStream: in\n");
 	result = old_processStream(self, cmd, stream, verifier, options, error);
 	returned[COUNT_processStream]++;
 	{
@@ -1802,7 +1802,7 @@ new_processStream(id self, SEL cmd, void *stream, void *verifier, void *options,
 		char frames[10 * 20 + 1] = "";
 
 		frames_from((uintptr_t)__builtin_frame_address(0), frames, sizeof(frames));
-		say("hakios: store: JETPACK processStream: out, %s, error %s, to%s\n",
+		say("darwin: store: JETPACK processStream: out, %s, error %s, to%s\n",
 		    result != NULL ? "a result" : "(nil)",
 		    error != NULL && *error != NULL ? text_of(*error, one, sizeof(one)) : "(none)", frames);
 	}
@@ -1814,7 +1814,7 @@ new_processStream(id self, SEL cmd, void *stream, void *verifier, void *options,
  * MEASURES. There was an interpose on __cxa_throw here, to see every C++ exception by name. It
  * answered its question -- std::future_error is AMSPromise being deallocated, see above -- and then,
  * when it was trimmed to print only the first few and count the rest, both daemons began to die:
- *   hakios: appstored: signal 6 ... called from _abort, demangling_terminate_handler,
+ *   darwin: appstored: signal 6 ... called from _abort, demangling_terminate_handler,
  *   _objc_terminate, std::__terminate
  * which is an exception reaching std::terminate instead of its handler. appstored went from one
  * start a session to eight, each ending in SIGABRT, and the App Store with it. The runs before that
@@ -1850,7 +1850,7 @@ new_postName(id self, SEL cmd, id name, id object, id info)
 
 	notifications++;
 	if (interesting_name(text)) {
-		say("hakios: store: NOTIFICATION %s\n", text);
+		say("darwin: store: NOTIFICATION %s\n", text);
 	}
 	return old_postName(self, cmd, name, object, info);
 }
@@ -1865,7 +1865,7 @@ new_postNotification(id self, SEL cmd, id note)
 
 	notifications++;
 	if (interesting_name(text)) {
-		say("hakios: store: NOTIFICATION (object) %s\n", text);
+		say("darwin: store: NOTIFICATION (object) %s\n", text);
 	}
 	return old_postNotification(self, cmd, note);
 }
@@ -1918,9 +1918,9 @@ note_error(id domain, long code)
 static void
 dump_errors(void)
 {
-	say("hakios: store: %u kinds of error made\n", error_count);
+	say("darwin: store: %u kinds of error made\n", error_count);
 	for (unsigned i = 0; i < error_count; i++) {
-		say("hakios: store: error %-40s code %ld, %u time(s)\n", errors[i].domain, errors[i].code,
+		say("darwin: store: error %-40s code %ld, %u time(s)\n", errors[i].domain, errors[i].code,
 		    errors[i].count);
 	}
 }
@@ -1932,7 +1932,7 @@ log_live_error(id domain, long code, id info)
 {
 	char dt[64] = "";
 
-	if (domain == NULL || !noisy("HAKIOS_TRACE_ERRORS")) {
+	if (domain == NULL || !noisy("DARWIN_TRACE_ERRORS")) {
 		return;
 	}
 	text_of(domain, dt, sizeof(dt));
@@ -1944,7 +1944,7 @@ log_live_error(id domain, long code, id info)
 		if (info != NULL) {
 			text_of(info, it, sizeof(it));
 		}
-		say("hakios: store: live-error %s code %ld info %s\n", dt, code, it);
+		say("darwin: store: live-error %s code %ld info %s\n", dt, code, it);
 	}
 }
 
@@ -1975,8 +1975,8 @@ new_errorWith(id self, SEL cmd, void *domain, long code, void *info)
 			used += (size_t)w;
 			frame = frame_ok((uintptr_t)next, (uintptr_t)frame) ? next : NULL;
 		}
-		if (noisy("HAKIOS_TRACE_ERRORS")) {
-			say("hakios: store: an error is made from%s\n", used != 0 ? line : " (nowhere)");
+		if (noisy("DARWIN_TRACE_ERRORS")) {
+			say("darwin: store: an error is made from%s\n", used != 0 ? line : " (nowhere)");
 		}
 	}
 	log_live_error((id)domain, code, (id)info);
@@ -2008,8 +2008,8 @@ new_errorInit(id self, SEL cmd, void *domain, long code, void *info)
 			used += (size_t)w;
 			frame = frame_ok((uintptr_t)next, (uintptr_t)frame) ? next : NULL;
 		}
-		if (noisy("HAKIOS_TRACE_ERRORS")) {
-			say("hakios: store: an error is begun from%s\n", used != 0 ? line : " (nowhere)");
+		if (noisy("DARWIN_TRACE_ERRORS")) {
+			say("darwin: store: an error is begun from%s\n", used != 0 ? line : " (nowhere)");
 		}
 	}
 	log_live_error((id)domain, code, (id)info);
@@ -2060,9 +2060,9 @@ note_bagkey(const char *key, bool answered)
 static void
 dump_bagkeys(void)
 {
-	say("hakios: store: %u bag keys asked for\n", bagkey_count);
+	say("darwin: store: %u bag keys asked for\n", bagkey_count);
 	for (unsigned i = 0; i < bagkey_count; i++) {
-		say("hakios: store: bag key %-44s asked %u, answered %u%s\n", bagkeys[i].key, bagkeys[i].asked,
+		say("darwin: store: bag key %-44s asked %u, answered %u%s\n", bagkeys[i].key, bagkeys[i].asked,
 		    bagkeys[i].answered, bagkeys[i].answered == 0 ? "   <-- THE BAG HAS NOT GOT IT" : "");
 	}
 }
@@ -2158,11 +2158,11 @@ note_label(void *promise, const char *label, const char *frames)
 static void
 dump_promises(void)
 {
-	say("hakios: store: %u promises seen\n", promise_count);
+	say("darwin: store: %u promises seen\n", promise_count);
 	for (unsigned i = 0; i < promise_count; i++) {
 		struct promise_note *note = &promises[i];
 
-		say("hakios: store: promise %p %-16s waiters %2u sync %u finished %u%s tid %llu seen from%s\n",
+		say("darwin: store: promise %p %-16s waiters %2u sync %u finished %u%s tid %llu seen from%s\n",
 		    note->promise, note->label != NULL ? note->label : "", note->waiters, note->sync_waiters,
 		    note->finished,
 		    note->finished == 0 && note->sync_waiters > 0 ? "  <-- NOBODY FULFILS IT" : "",
@@ -2188,7 +2188,7 @@ dump_threads(void)
 	mach_port_t me = mach_task_self();
 
 	if (task_threads(me, &threads, &count) != KERN_SUCCESS) {
-		say("hakios: store: task_threads() refused\n");
+		say("darwin: store: task_threads() refused\n");
 		return;
 	}
 	/*
@@ -2202,7 +2202,7 @@ dump_threads(void)
 	 * neither in the shared cache nor in appstored itself; whether they are in a library of ours decides
 	 * whether that deadlock is the daemon's or our own.
 	 */
-	say("hakios: store: %u threads (this program at %p)\n", count, _dyld_get_image_header(0));
+	say("darwin: store: %u threads (this program at %p)\n", count, _dyld_get_image_header(0));
 	{
 		static bool said;
 
@@ -2226,7 +2226,7 @@ dump_threads(void)
 				 * cache is printed now.
 				 */
 				if (name != NULL && strstr(name, "dyld_shared_cache") == NULL) {
-					say("hakios: store: image %p %s\n", header,
+					say("darwin: store: image %p %s\n", header,
 					    last != NULL ? last + 1 : name);
 				}
 			}
@@ -2245,11 +2245,11 @@ dump_threads(void)
 			suspend = basic.suspend_count;
 		}
 		if (thread_get_state(threads[i], ARM_THREAD_STATE64, (thread_state_t)&state, &state_count) != KERN_SUCCESS) {
-			say("hakios: store: thread %u: no state (run %d)\n", i, run_state);
+			say("darwin: store: thread %u: no state (run %d)\n", i, run_state);
 			continue;
 		}
 		frames_from((uintptr_t)arm_thread_state64_get_fp(state), text, sizeof(text));
-		say("hakios: store: thread %u: run %d suspend %d pc %#lx lr %#lx from%s\n", i, run_state, suspend,
+		say("darwin: store: thread %u: run %d suspend %d pc %#lx lr %#lx from%s\n", i, run_state, suspend,
 		    (uintptr_t)arm_thread_state64_get_pc(state) - slide,
 		    (uintptr_t)arm_thread_state64_get_lr(state) - slide, text);
 	}
@@ -2288,7 +2288,7 @@ say_the_fault(int signal_number, siginfo_t *info, void *context_in)
 			snprintf(ilr, sizeof(ilr), "%#lx(unslid)", lr - slide);
 		}
 		frames_annotated(fp, frames, sizeof(frames));
-		say("hakios: store: signal %d at %p, pc %s, lr %s, called from%s\n", signal_number,
+		say("darwin: store: signal %d at %p, pc %s, lr %s, called from%s\n", signal_number,
 		    info != NULL ? info->si_addr : NULL, ipc, ilr, frames);
 	}
 	signal(signal_number, SIG_DFL);
@@ -2344,7 +2344,7 @@ new_ams_storefront(id self, SEL _cmd)
 		char buffer[128];
 
 		said = true;
-		say("hakios: store: ams_storefront was %s, now " STOREFRONT "\n", text_of(was, buffer, sizeof(buffer)));
+		say("darwin: store: ams_storefront was %s, now " STOREFRONT "\n", text_of(was, buffer, sizeof(buffer)));
 	}
 	returned[COUNT_ams_storefront]++;
 	return was != NULL ? was : (id)storefront;
@@ -2370,7 +2370,7 @@ new_ams_storefront_media(id self, SEL _cmd, id media_type)
 		char one[64], two[128];
 
 		said = true;
-		say("hakios: store: ams_storefrontForMediaType:%s was %s, now " STOREFRONT "\n",
+		say("darwin: store: ams_storefrontForMediaType:%s was %s, now " STOREFRONT "\n",
 		    text_of(media_type, one, sizeof(one)), text_of(was, two, sizeof(two)));
 	}
 	returned[COUNT_storefrontMedia]++;
@@ -2383,7 +2383,7 @@ new_cached_storefront(id self, SEL _cmd)
 	entered[COUNT_cachedStorefront]++;
 	id was = old_cached_storefront != NULL ? old_cached_storefront(self, _cmd) : NULL;
 
-	say("hakios: store: cachedStorefront was %s\n", was != NULL ? "set" : "(nil), now " STOREFRONT);
+	say("darwin: store: cachedStorefront was %s\n", was != NULL ? "set" : "(nil), now " STOREFRONT);
 	returned[COUNT_cachedStorefront]++;
 	return was != NULL ? was : (id)storefront;
 }
@@ -2395,7 +2395,7 @@ new_bag_storefront(id self, SEL _cmd, id media_type)
 	id was = old_bag_storefront != NULL ? old_bag_storefront(self, _cmd, media_type) : NULL;
 	char buffer[128];
 
-	say("hakios: store: bagStorefrontForAccountMediaType:%s was %s\n", text_of(media_type, buffer, sizeof(buffer)),
+	say("darwin: store: bagStorefrontForAccountMediaType:%s was %s\n", text_of(media_type, buffer, sizeof(buffer)),
 	    was != NULL ? "set" : "(nil), now " STOREFRONT);
 	returned[COUNT_bagStorefront_fixed]++;
 	return was != NULL ? was : (id)storefront;
@@ -2408,7 +2408,7 @@ new_bag_storefront_active(id self, SEL _cmd, id media_type)
 	id was = old_bag_storefront_active != NULL ? old_bag_storefront_active(self, _cmd, media_type) : NULL;
 	char buffer[128];
 
-	say("hakios: store: active bagStorefrontForAccountMediaType:%s was %s\n",
+	say("darwin: store: active bagStorefrontForAccountMediaType:%s was %s\n",
 	    text_of(media_type, buffer, sizeof(buffer)), was != NULL ? "set" : "(nil), now " STOREFRONT);
 	returned[COUNT_bagStorefront_active]++;
 	return was != NULL ? was : (id)storefront;
@@ -2420,7 +2420,7 @@ new_copy_storefront(id self, SEL _cmd, id account)
 	entered[COUNT_copyStorefront]++;
 	id was = old_copy_storefront != NULL ? old_copy_storefront(self, _cmd, account) : NULL;
 
-	say("hakios: store: ams_copyStorefrontFromAccount: was %s\n",
+	say("darwin: store: ams_copyStorefrontFromAccount: was %s\n",
 	    was != NULL ? "set" : "(nil), now " STOREFRONT);
 	returned[COUNT_copyStorefront]++;
 	return was != NULL ? was : (id)storefront;
@@ -2435,7 +2435,7 @@ new_bag_account(id self, SEL _cmd, id media_type, bool must_contain_storefront)
 	returned[COUNT_bagAccount]++;
 	char one[128], two[192];
 
-	say("hakios: store: _bagAccountForAccountMediaType:%s mustContainStorefront:%d -> %s\n",
+	say("darwin: store: _bagAccountForAccountMediaType:%s mustContainStorefront:%d -> %s\n",
 	    text_of(media_type, one, sizeof(one)), must_contain_storefront ? 1 : 0, text_of(account, two, sizeof(two)));
 	return account;
 }
@@ -2450,18 +2450,18 @@ new_perform_fetch(id self, SEL _cmd, long attempt, id account, id front)
 
 	id promise;
 
-	say("hakios: store: BAG FETCH attempt %ld, storefront %s, account %s\n", attempt,
+	say("darwin: store: BAG FETCH attempt %ld, storefront %s, account %s\n", attempt,
 	    text_of(front, two, sizeof(two)), text_of(account, one, sizeof(one)));
 	for (size_t i = 0; i < replacement_count(); i++) {
 		if (!replacements[i].done) {
-			say("hakios: store: NOT TAKEN %c[%s %s]\n", replacements[i].class_method ? '+' : '-',
+			say("darwin: store: NOT TAKEN %c[%s %s]\n", replacements[i].class_method ? '+' : '-',
 			    replacements[i].class_name, replacements[i].selector);
 		}
 	}
 	promise = old_perform_fetch(self, _cmd, attempt, account, front);
 	returned[COUNT_performFetch]++;
 	note_label(promise, "THE BAG FETCH", NULL);
-	say("hakios: store: BAG FETCH returned %s\n", promise != NULL ? "a promise" : "(nil)");
+	say("darwin: store: BAG FETCH returned %s\n", promise != NULL ? "a promise" : "(nil)");
 	return promise;
 }
 
@@ -2472,7 +2472,7 @@ new_query_items(id self, SEL _cmd, id client, id profile, id version, id cookies
 	id items = old_query_items(self, _cmd, client, profile, version, cookies, account, front);
 	char one[64], two[160];
 
-	say("hakios: store: BAG QUERY profile %s, storefront %s -> %s\n", text_of(profile, one, sizeof(one)),
+	say("darwin: store: BAG QUERY profile %s, storefront %s -> %s\n", text_of(profile, one, sizeof(one)),
 	    text_of(front, two, sizeof(two)), items != NULL ? "items" : "(nil)");
 	return items;
 }
@@ -2484,7 +2484,7 @@ new_perform_request(id self, SEL _cmd, id request, id completion)
 	entered[COUNT_performRequest]++;
 	char buffer[320];
 
-	say("hakios: store: AMSURLSession performRequest:completion: %s\n", text_of(request, buffer, sizeof(buffer)));
+	say("darwin: store: AMSURLSession performRequest:completion: %s\n", text_of(request, buffer, sizeof(buffer)));
 	return old_perform_request(self, _cmd, (id)rewrite_to_proxy((void *)request), completion);
 }
 
@@ -2494,7 +2494,7 @@ new_perform_request_block(id self, SEL _cmd, id request, id completion)
 	entered[COUNT_performRequestBlock]++;
 	char buffer[320];
 
-	say("hakios: store: AMSURLSession performRequest:completionBlock: %s\n", text_of(request, buffer, sizeof(buffer)));
+	say("darwin: store: AMSURLSession performRequest:completionBlock: %s\n", text_of(request, buffer, sizeof(buffer)));
 	return old_perform_request_block(self, _cmd, (id)rewrite_to_proxy((void *)request), completion);
 }
 
@@ -2509,7 +2509,7 @@ say_resume(id task, const char *where)
 	char buffer[320];
 	id request = ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("originalRequest"));
 
-	say("hakios: store: TASK RESUME (%s) %s\n", where, text_of(request, buffer, sizeof(buffer)));
+	say("darwin: store: TASK RESUME (%s) %s\n", where, text_of(request, buffer, sizeof(buffer)));
 }
 
 /*
@@ -2545,14 +2545,14 @@ sign_token_request(id task)
 	 * off unless asked for; the anonymous catalog does not need the apiToken signed.
 	 */
 	{
-		const char *on = knob("HAKIOS_SIGN_TOKEN");
+		const char *on = knob("DARWIN_SIGN_TOKEN");
 
 		if (on == NULL || *on == '0') {
 			static bool said;
 
 			if (!said) {
 				said = true;
-				say("hakios: store: token anisette attach is OFF (FairPlay stubbed; HAKIOS_SIGN_TOKEN=1 to force)\n");
+				say("darwin: store: token anisette attach is OFF (FairPlay stubbed; DARWIN_SIGN_TOKEN=1 to force)\n");
 			}
 			return;
 		}
@@ -2567,7 +2567,7 @@ sign_token_request(id task)
 
 		if (shown < 20) {
 			shown++;
-			say("hakios: store: RESUME URL [%s]\n", url != NULL ? text_of(url, urltext, sizeof(urltext)) : "(none)");
+			say("darwin: store: RESUME URL [%s]\n", url != NULL ? text_of(url, urltext, sizeof(urltext)) : "(none)");
 		}
 	}
 	if (url == NULL || strstr(text_of(url, urltext, sizeof(urltext)), "apiToken") == NULL) {
@@ -2579,7 +2579,7 @@ sign_token_request(id task)
 		return;		/* already signed on an earlier resume of the same task */
 	}
 	if (!((bool (*)(id, SEL, SEL))objc_msgSend)(task, sel_registerName("respondsToSelector:"), setter)) {
-		say("hakios: store: token resume: task will not answer _setCurrentRequest:, cannot sign here\n");
+		say("darwin: store: token resume: task will not answer _setCurrentRequest:, cannot sign here\n");
 		return;
 	}
 	mut = ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("mutableCopy"));
@@ -2590,7 +2590,7 @@ sign_token_request(id task)
 	((void (*)(id, SEL, id))objc_msgSend)(task, setter, mut);		/* _setCurrentRequest: retains it */
 	existing = ((id (*)(id, SEL, CFStringRef))objc_msgSend)(mut,
 	    sel_registerName("valueForHTTPHeaderField:"), CFSTR("X-Apple-I-MD"));
-	say("hakios: store: token resume: anisette %s on the apiToken request, ssv error %p\n",
+	say("darwin: store: token resume: anisette %s on the apiToken request, ssv error %p\n",
 	    existing != NULL ? "ATTACHED" : "STILL MISSING", (void *)error);
 }
 
@@ -2629,7 +2629,7 @@ proxy_rewrite_at_resume(id task)
 
 		if (((bool (*)(id, SEL, SEL))objc_msgSend)(task, sel_registerName("respondsToSelector:"), th3)) {
 			((void (*)(id, SEL, bool))objc_msgSend)(task, th3, false);
-			say("hakios: store: catalog task HTTP/3 off (%s)\n", u);
+			say("darwin: store: catalog task HTTP/3 off (%s)\n", u);
 		}
 	}
 	if (!host_should_be_proxied(u)) {
@@ -2655,7 +2655,7 @@ proxy_rewrite_at_resume(id task)
 	if (((bool (*)(id, SEL, SEL))objc_msgSend)(task, sel_registerName("respondsToSelector:"), setter)) {
 		((void (*)(id, SEL, id))objc_msgSend)(task, setter, mut);
 		((void (*)(id, SEL))objc_msgSend)(mut, sel_registerName("autorelease"));
-		say("hakios: store: COMPLETED proxy-at-resume(setter) -> %s\n", nu);
+		say("darwin: store: COMPLETED proxy-at-resume(setter) -> %s\n", nu);
 	} else {
 		Class c = object_getClass(task);
 		Ivar ivc = class_getInstanceVariable(c, "_currentRequest");
@@ -2681,7 +2681,7 @@ proxy_rewrite_at_resume(id task)
 			}
 		}
 		((void (*)(id, SEL))objc_msgSend)(mut, release_s);	/* drop the mutableCopy +1 */
-		say("hakios: store: COMPLETED proxy-at-resume(ivar c=%p o=%p) -> %s\n",
+		say("darwin: store: COMPLETED proxy-at-resume(ivar c=%p o=%p) -> %s\n",
 		    (void *)ivc, (void *)ivo, nu);
 	}
 }
@@ -2711,9 +2711,9 @@ request_rewritten_to_proxy(void *request_)
 		    s, sel_registerName("getCString:maxLength:encoding:"), u, (long)sizeof(u), 4);
 	}
 	/* amp-api / mzstatic: always a mutable copy with HTTP/3 turned off (the feed's real wall); the
-	 * proxy URL is swapped in only when HAKIOS_PROXY_HOSTS is set, for a network that can't reach Fastly. */
+	 * proxy URL is swapped in only when DARWIN_PROXY_HOSTS is set, for a network that can't reach Fastly. */
 	{
-		const char *nosso = knob("HAKIOS_NO_APPSSO");
+		const char *nosso = knob("DARWIN_NO_APPSSO");
 		bool want_sso_off = nosso != NULL && *nosso != '0';
 
 		if (!host_is_catalog(u) && !want_sso_off) {
@@ -2740,13 +2740,13 @@ request_rewritten_to_proxy(void *request_)
 		    sel_registerName("URLWithString:"), ns);
 		if (newurl != NULL) {
 			((void (*)(id, SEL, id))objc_msgSend)(mut, sel_registerName("setURL:"), newurl);
-			say("hakios: store: catalog no-h3 + proxy -> %s\n", nu);
+			say("darwin: store: catalog no-h3 + proxy -> %s\n", nu);
 		} else {
-			say("hakios: store: catalog no-h3 (proxy url failed) %s\n", u);
+			say("darwin: store: catalog no-h3 (proxy url failed) %s\n", u);
 		}
 	} else {
 		(void)ns; (void)newurl; (void)nu;
-		say("hakios: store: catalog no-h3 direct %s\n", u);
+		say("darwin: store: catalog no-h3 direct %s\n", u);
 	}
 	((void (*)(id, SEL))objc_msgSend)(mut, sel_registerName("autorelease"));
 	return (void *)mut;
@@ -2767,10 +2767,10 @@ new_task_init(id self, SEL _cmd, void *request, void *ident, void *group)
  * by JetEngine's amp-api client afterward and rides along regardless of the URL host.
  */
 /*
- * A MARKER FROM THE STORE'S JS APP. The instrumented app.js (HAKIOS_JS_SWAP) reports each step by fetching
+ * A MARKER FROM THE STORE'S JS APP. The instrumented app.js (DARWIN_JS_SWAP) reports each step by fetching
  * https://hk.invalid/<n>/<message>. Reading those back from the task reports lost most of them (the loader
  * log drops its middle, and the reports name only some tasks), so the request is caught here, as it is
- * built, and its URL appended at once to <the store's tmp>/hakios-marks.txt, which is read over SSH.
+ * built, and its URL appended at once to <the store's tmp>/darwin-marks.txt, which is read over SSH.
  */
 static void
 marks_line(const char *line)
@@ -2782,7 +2782,7 @@ marks_line(const char *line)
 		char d[500];
 
 		text_of((id)NSTemporaryDirectory(), d, sizeof(d));
-		snprintf(path, sizeof(path), "%s/hakios-marks.txt", d);
+		snprintf(path, sizeof(path), "%s/darwin-marks.txt", d);
 	}
 	fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
 	if (fd >= 0) {
@@ -2818,7 +2818,7 @@ js_mark(id url)
 }
 
 /*
- * WAYPOINTS OF AN AMS REQUEST, in the store (HAKIOS_JS_SWAP runs). The JS app's Media API fetch (amp-api
+ * WAYPOINTS OF AN AMS REQUEST, in the store (DARWIN_JS_SWAP runs). The JS app's Media API fetch (amp-api
  * /v1/editorial/...) is handed to net.fetch and never becomes a URLSession task, while its generic fetches
  * do. Each step AMS takes a request through writes "net <step> <url>" to the marks file, and the two
  * asynchronous protocol-handler steps also write "<step>.done" when they call their completion handler:
@@ -2827,7 +2827,7 @@ js_mark(id url)
 static void
 net_way(const char *step, id request)
 {
-	const char *on = knob("HAKIOS_JS_SWAP");
+	const char *on = knob("DARWIN_JS_SWAP");
 	const char *me = who_i_am();
 	char ub[2048] = "-", line[2300];
 
@@ -2874,7 +2874,7 @@ net_done_wrap(const char *step, id request, id handler)
 	{
 		char *saved = strdup(tag);
 		void (^w)(id, id) = ^(id a, id b) {
-			const char *on = knob("HAKIOS_JS_SWAP");
+			const char *on = knob("DARWIN_JS_SWAP");
 
 			if (on != NULL && *on != '0') {
 				marks_line(saved);
@@ -2932,7 +2932,7 @@ keep_api_token(id data)
 	}
 	if (best_len > 40 && best_len != strlen(api_token)) {
 		memcpy(api_token, best, best_len + 1);
-		say("hakios: store: the storefront apiToken is in hand (%zu characters)\n", best_len);
+		say("darwin: store: the storefront apiToken is in hand (%zu characters)\n", best_len);
 	}
 }
 
@@ -3077,7 +3077,7 @@ fix_icons_in_result(id result)
 
 		if (out != NULL) {
 			((void (*)(id, SEL, id))objc_msgSend)(result, sel_registerName("setData:"), out);
-			if (knob("HAKIOS_JS_SWAP") != NULL) {
+			if (knob("DARWIN_JS_SWAP") != NULL) {
 				char line[80];
 
 				snprintf(line, sizeof(line), "net icons mended: %d\n", changed);
@@ -3102,7 +3102,7 @@ new_result_data(id self, SEL cmd)
 	static const void *key = &key;
 	id cached;
 
-	if (knob("HAKIOS_FIX_ICONS") == NULL || data == NULL) {
+	if (knob("DARWIN_FIX_ICONS") == NULL || data == NULL) {
 		return data;
 	}
 	cached = objc_getAssociatedObject(self, key);
@@ -3136,7 +3136,7 @@ new_result_data(id self, SEL cmd)
 			objc_setAssociatedObject(self, key, out, 1 /* RETAIN_NONATOMIC */);
 			total += changed;
 			if (total <= 200) {
-				say("hakios: store: icons mended on read: %d (total %d)\n", changed, total);
+				say("darwin: store: icons mended on read: %d (total %d)\n", changed, total);
 			}
 			return out;
 		}
@@ -3148,7 +3148,7 @@ new_result_data(id self, SEL cmd)
 static void (*old_sess_create)(id, SEL, id, unsigned long long, id, id, id);
 static void new_sess_create(id self, SEL cmd, id r, unsigned long long sp, id a, id h1, id h2)
 {
-	const char *on = knob("HAKIOS_JS_SWAP");
+	const char *on = knob("DARWIN_JS_SWAP");
 	char ub[2048] = "";
 	id u = r != NULL ? ((id (*)(id, SEL))objc_msgSend)(r, sel_registerName("URL")) : NULL;
 	id us = u != NULL ? ((id (*)(id, SEL))objc_msgSend)(u, sel_registerName("absoluteString")) : NULL;
@@ -3164,9 +3164,9 @@ static void new_sess_create(id self, SEL cmd, id r, unsigned long long sp, id a,
 	 * request. Its answer passes through this very block, so it is read here and kept for
 	 * -fetchMediaToken to hand out. Only the length is written down, never the token itself.
 	 */
-	/* HAKIOS_DUMP_CATALOG=1: the first catalog/apps answer's raw body to /var/hakios-catalog.bin, to see
+	/* DARWIN_DUMP_CATALOG=1: the first catalog/apps answer's raw body to /var/darwin-catalog.bin, to see
 	 * with our own eyes whether it carries app artwork (the Apps page renders only placeholder icons). */
-	if (knob("HAKIOS_DUMP_CATALOG") != NULL && ((strstr(ub, "/v1/catalog/") != NULL &&
+	if (knob("DARWIN_DUMP_CATALOG") != NULL && ((strstr(ub, "/v1/catalog/") != NULL &&
 	    strstr(ub, "/apps") != NULL) || strstr(ub, "/groupings/") != NULL) && h2 != NULL) {
 		int grp = strstr(ub, "/groupings/") != NULL;
 		void *orig = _Block_copy((const void *)h2);
@@ -3182,12 +3182,12 @@ static void new_sess_create(id self, SEL cmd, id r, unsigned long long sp, id a,
 				id ps;
 
 				text_of((id)NSTemporaryDirectory(), d, sizeof(d));
-				snprintf(fp, sizeof(fp), "%s/hakios-%s.bin", d, grp ? "groupings" : "catalog");
+				snprintf(fp, sizeof(fp), "%s/darwin-%s.bin", d, grp ? "groupings" : "catalog");
 				ps = ((id (*)(Class, SEL, const char *))objc_msgSend)((Class)objc_getClass("NSString"),
 				    sel_registerName("stringWithUTF8String:"), fp);
 				ok = ((bool (*)(id, SEL, id, unsigned long long))objc_msgSend)(data,
 				    sel_registerName("writeToFile:atomically:"), ps, 1);
-				say("hakios: store: catalog/apps body -> %s (%s)\n", fp, ok ? "ok" : "FAILED");
+				say("darwin: store: catalog/apps body -> %s (%s)\n", fp, ok ? "ok" : "FAILED");
 			}
 			((void (^)(id, id))orig)(result, error);
 		};
@@ -3281,7 +3281,7 @@ static void (*old_got_response)(id, SEL, id, id, id, id);
 static void
 new_got_response(id self, SEL cmd, id session, id task, id response, id handler)
 {
-	const char *on = knob("HAKIOS_JS_SWAP");
+	const char *on = knob("DARWIN_JS_SWAP");
 	id req = task != NULL ? ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("originalRequest")) : NULL;
 	id u = req != NULL ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
 	char ub[300] = "-";
@@ -3345,7 +3345,7 @@ static void (*old_url_finish)(id, SEL);
 static void
 invalidate_note(const char *what, id self)
 {
-	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	const char *on = knob("DARWIN_JS_SWAP"), *me = who_i_am();
 	char frames[700], line[1000];
 
 	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0) {
@@ -3386,7 +3386,7 @@ new_url_finish(id self, SEL cmd)
 static void
 resume_note(id task)
 {
-	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	const char *on = knob("DARWIN_JS_SWAP"), *me = who_i_am();
 	id req = task != NULL ? ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("originalRequest")) : NULL;
 	id u = req != NULL ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
 	char ub[300] = "-", line[500];
@@ -3417,7 +3417,7 @@ static void (*old_ams_complete)(id, SEL, id, id, id);
 static void
 new_ams_complete(id self, SEL cmd, id session, id task, id error)
 {
-	const char *on = knob("HAKIOS_JS_SWAP");
+	const char *on = knob("DARWIN_JS_SWAP");
 	char ub[300] = "-", eb[700] = "nil", line[1300];
 	id req = task != NULL ? ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("originalRequest")) : NULL;
 	id u = req != NULL ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
@@ -3461,7 +3461,7 @@ static void (*old_will_redirect)(id, SEL, id, id, id, id, id);
 static void
 new_will_redirect(id self, SEL cmd, id session, id task, id response, id request, id handler)
 {
-	const char *on = knob("HAKIOS_JS_SWAP");
+	const char *on = knob("DARWIN_JS_SWAP");
 	char ub[300] = "-", line[800];
 	id u = request != NULL ? ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("URL")) : NULL;
 	id old = task != NULL ? ((id (*)(id, SEL))objc_msgSend)(task, sel_registerName("originalRequest")) : NULL;
@@ -3494,7 +3494,7 @@ new_will_redirect(id self, SEL cmd, id session, id task, id response, id request
 static void
 resp_note(const char *step, id request, id response)
 {
-	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	const char *on = knob("DARWIN_JS_SWAP"), *me = who_i_am();
 	char ub[300] = "-", line[900], loc[300] = "";
 	long long status = -1;
 	id u = NULL;
@@ -3540,7 +3540,7 @@ resp_note(const char *step, id request, id response)
 static void
 reconf_note(const char *step, id newreq, id task, bool redirect)
 {
-	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	const char *on = knob("DARWIN_JS_SWAP"), *me = who_i_am();
 	char ub[300] = "-", line[900], eb[200] = "nil";
 	long long status = -1;
 	id u, req = newreq;
@@ -3600,7 +3600,7 @@ new_enc_req(id self, SEL cmd, id r, id params)
 	net_way(step, r);
 	{
 		id p = old_enc_req(self, cmd, r, params);
-		const char *on = knob("HAKIOS_JS_SWAP");
+		const char *on = knob("DARWIN_JS_SWAP");
 		id u = r != NULL ? ((id (*)(id, SEL))objc_msgSend)(r, sel_registerName("URL")) : NULL;
 		id us = u != NULL ? ((id (*)(id, SEL))objc_msgSend)(u, sel_registerName("absoluteString")) : NULL;
 		char ub[2048] = "";
@@ -3636,28 +3636,28 @@ new_enc_req(id self, SEL cmd, id r, id params)
 static long long (*old_enc_anisette)(id, SEL);
 static long long new_enc_anisette(id self, SEL cmd)
 {
-	const char *k = knob("HAKIOS_NO_ANISETTE"), *me = who_i_am();
+	const char *k = knob("DARWIN_NO_ANISETTE"), *me = who_i_am();
 
 	return k != NULL && *k != '0' && me != NULL && strcmp(me, "AppStore") == 0 ? 0 : old_enc_anisette(self, cmd);
 }
 static long long (*old_enc_mescal)(id, SEL);
 static long long new_enc_mescal(id self, SEL cmd)
 {
-	const char *k = knob("HAKIOS_NO_MESCAL"), *me = who_i_am();
+	const char *k = knob("DARWIN_NO_MESCAL"), *me = who_i_am();
 
 	return k != NULL && *k != '0' && me != NULL && strcmp(me, "AppStore") == 0 ? 0 : old_enc_mescal(self, cmd);
 }
 static bool (*old_enc_rss)(id, SEL);
 static bool new_enc_rss(id self, SEL cmd)
 {
-	const char *k = knob("HAKIOS_NO_RSS"), *me = who_i_am();
+	const char *k = knob("DARWIN_NO_RSS"), *me = who_i_am();
 
 	return k != NULL && *k != '0' && me != NULL && strcmp(me, "AppStore") == 0 ? false : old_enc_rss(self, cmd);
 }
 static bool (*old_enc_authkit)(id, SEL);
 static bool new_enc_authkit(id self, SEL cmd)
 {
-	const char *k = knob("HAKIOS_NO_AUTHKIT"), *me = who_i_am();
+	const char *k = knob("DARWIN_NO_AUTHKIT"), *me = who_i_am();
 
 	return k != NULL && *k != '0' && me != NULL && strcmp(me, "AppStore") == 0 ? false : old_enc_authkit(self, cmd);
 }
@@ -3689,7 +3689,7 @@ static void
 akbag_note(const char *what, id key)
 {
 	char kb[160] = "-", line[260];
-	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	const char *on = knob("DARWIN_JS_SWAP"), *me = who_i_am();
 
 	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0) {
 		return;
@@ -3711,7 +3711,7 @@ AKBAG_GETTER(string, "stringForKey:")
 /*
  * THE FETCH TIMEOUT. JetEngine asks its own bag for "fetch-timeout" at the moment it starts a Media API
  * request, and the request dies cancelled (NSURLErrorDomain -999) rather than refused, so the value
- * behind that key is a suspect; HAKIOS_FETCH_TIMEOUT=N answers N seconds instead.
+ * behind that key is a suspect; DARWIN_FETCH_TIMEOUT=N answers N seconds instead.
  *
  * -doubleForKey: RETURNS AN OBJECT, not a double -- "- (id)doubleForKey:(id)key" in the class. Reading
  * it as a double printed "nan" for every key AND left x0 holding whatever had been there, which the
@@ -3731,8 +3731,8 @@ new_akbag_double(id self, SEL cmd, id key)
 		text_of(key, kb, sizeof(kb));
 	}
 	if (me != NULL && strcmp(me, "AppStore") == 0) {
-		const char *on = knob("HAKIOS_JS_SWAP");
-		const char *over = knob("HAKIOS_FETCH_TIMEOUT");
+		const char *on = knob("DARWIN_JS_SWAP");
+		const char *over = knob("DARWIN_FETCH_TIMEOUT");
 
 		if (value != NULL) {
 			text_of(value, vb, sizeof(vb));
@@ -3790,7 +3790,7 @@ new_akbag_snapshot(id self, SEL cmd, id completion)
 static void
 error_note(const char *what, id error, id task)
 {
-	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	const char *on = knob("DARWIN_JS_SWAP"), *me = who_i_am();
 	char line[1200], eb[400] = "nil", tb[400] = "nil", ub[300] = "-";
 
 	if (on == NULL || *on == '0' || me == NULL || strcmp(me, "AppStore") != 0) {
@@ -3838,7 +3838,7 @@ static void (*old_task_cancel)(id, SEL);
 static void
 cancel_note(id self)
 {
-	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	const char *on = knob("DARWIN_JS_SWAP"), *me = who_i_am();
 	id req = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("originalRequest"));
 	id url = req != NULL ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
 	char ub[300] = "-";
@@ -3860,7 +3860,7 @@ cancel_note(id self)
 static void
 new_task_cancel(id self, SEL cmd)
 {
-	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	const char *on = knob("DARWIN_JS_SWAP"), *me = who_i_am();
 	id req = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("originalRequest"));
 	id url = req != NULL ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("URL")) : NULL;
 	char ub[300] = "-";
@@ -3922,7 +3922,7 @@ static void (*old_proto_didcreate)(id, SEL, id, id, id);
 static void
 new_proto_didcreate(id self, SEL cmd, id t, id r, id h)
 {
-	const char *on = knob("HAKIOS_JS_SWAP");
+	const char *on = knob("DARWIN_JS_SWAP");
 	char ub[2048] = "";
 	id u = r != NULL ? ((id (*)(id, SEL))objc_msgSend)(r, sel_registerName("URL")) : NULL;
 
@@ -3996,7 +3996,7 @@ url_rewritten_to_proxy(id url)
 	if (newurl == NULL) {
 		return url;
 	}
-	say("hakios: store: COMPLETED proxy-at-url -> %s\n", nu);
+	say("darwin: store: COMPLETED proxy-at-url -> %s\n", nu);
 	return newurl;
 }
 
@@ -4006,7 +4006,7 @@ static id
 new_req_initURL(id self, SEL _cmd, id url, long policy, double timeout)
 {
 	id r = old_req_initURL(self, _cmd, url_rewritten_to_proxy(url), policy, timeout);
-	const char *nosso = knob("HAKIOS_NO_APPSSO");
+	const char *nosso = knob("DARWIN_NO_APPSSO");
 
 	js_mark(url);
 
@@ -4039,10 +4039,10 @@ new_mreq_setURL(id self, SEL _cmd, id url)
 	 * the proxy rewrote the URL. */
 	if (catalog) {
 		disable_http3(self);
-		say("hakios: store: catalog request HTTP/3 off (%s)\n", u);
+		say("darwin: store: catalog request HTTP/3 off (%s)\n", u);
 	}
 	{
-		const char *nosso = knob("HAKIOS_NO_APPSSO");
+		const char *nosso = knob("DARWIN_NO_APPSSO");
 
 		if (nosso != NULL && *nosso != '0') {
 			prevent_appsso(self);
@@ -4055,8 +4055,8 @@ new_resume_base(id self, SEL _cmd)
 {
 	entered[COUNT_resume]++;
 	{
-		/* ... and is it ever RESUMED as a network task (HAKIOS_JS_SWAP runs only) */
-		const char *on = knob("HAKIOS_JS_SWAP");
+		/* ... and is it ever RESUMED as a network task (DARWIN_JS_SWAP runs only) */
+		const char *on = knob("DARWIN_JS_SWAP");
 		id rq = on != NULL && *on != '0' ? ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("currentRequest")) : NULL;
 		id ru = rq != NULL ? ((id (*)(id, SEL))objc_msgSend)(rq, sel_registerName("URL")) : NULL;
 		id rs = ru != NULL ? ((id (*)(id, SEL))objc_msgSend)(ru, sel_registerName("absoluteString")) : NULL;
@@ -4102,14 +4102,14 @@ dump_selectors(const char *class_name, const char *needle)
 	Method *methods = cls != NULL ? class_copyMethodList(cls, &count) : NULL;
 
 	if (methods == NULL) {
-		say("hakios: store: %s: no such class\n", class_name);
+		say("darwin: store: %s: no such class\n", class_name);
 		return;
 	}
 	for (unsigned i = 0; i < count; i++) {
 		const char *name = sel_getName(method_getName(methods[i]));
 
 		if (needle == NULL || strstr(name, needle) != NULL) {
-			say("hakios: store: %s has -%s\n", class_name, name);
+			say("darwin: store: %s has -%s\n", class_name, name);
 		}
 	}
 	free(methods);
@@ -4122,18 +4122,18 @@ one_report(unsigned seconds)
 {
 	bool first = seconds <= 15;
 
-	say("hakios: store(%s): report at %u s\n", who, seconds);
+	say("darwin: store(%s): report at %u s\n", who, seconds);
 	image_added(NULL, 0);           /* and try again for anything whose class has turned up since */
 	/*
 	 * These two on their own, before the long report: last time the brotli counter was one line of
 	 * sixty and it went missing, and a missing line is what this branch has been wrong about five
 	 * times. A number that matters does not travel in a crowd.
 	 */
-	say("hakios: store: KEY brotli entered %lu returned %lu, processStream entered %lu returned %lu\n",
+	say("darwin: store: KEY brotli entered %lu returned %lu, processStream entered %lu returned %lu\n",
 	    entered[COUNT_brotli], returned[COUNT_brotli], entered[COUNT_processStream], returned[COUNT_processStream]);
 	(void)probe_js_app;             /* JS probe retired; the media-token gate is the live lead */
 	/* ... and the one answer jetpackassetd waits on before it does anything at all */
-	say("hakios: store(%s): KEY the device has been unlocked since boot: %d\n", who,
+	say("darwin: store(%s): KEY the device has been unlocked since boot: %d\n", who,
 	    unlocked_since_boot_now());
 	/*
 	 * ... and the three ways a process can be asked what bundle it is. The App Store's own log says
@@ -4162,7 +4162,7 @@ one_report(unsigned seconds)
 		    ? ((id (*)(Class, SEL))objc_msgSend)(proxy, prx_sel) : NULL;
 		char a[120] = "(nil)", b[160] = "(nil)", c[160] = "(nil)";
 
-		say("hakios: store(%s): KEY what bundle am I: NSBundle %s, LSBundleRecord %s, LSBundleProxy %s\n",
+		say("darwin: store(%s): KEY what bundle am I: NSBundle %s, LSBundleRecord %s, LSBundleProxy %s\n",
 		    who, from_bundle != NULL ? text_of(from_bundle, a, sizeof(a)) : a,
 		    from_record != NULL ? text_of(from_record, b, sizeof(b)) : b,
 		    from_proxy != NULL ? text_of(from_proxy, c, sizeof(c)) : c);
@@ -4191,14 +4191,14 @@ one_report(unsigned seconds)
 				ident = copy(task, NULL);
 			}
 		}
-		say("hakios: store(%s): KEY Security says this process is signed as %s\n", who,
+		say("darwin: store(%s): KEY Security says this process is signed as %s\n", who,
 		    ident != NULL ? text_of((id)ident, d, sizeof(d)) : (task_self == NULL ? "(no SecTask here)"
 		    : task == NULL ? "(no task object)" : "NOTHING"));
 	}
 
 	for (size_t i = 0; i < replacement_count(); i++) {
 		if (!replacements[i].done) {
-			say("hakios: store: NOT TAKEN %c[%s %s]\n", replacements[i].class_method ? '+' : '-',
+			say("darwin: store: NOT TAKEN %c[%s %s]\n", replacements[i].class_method ? '+' : '-',
 			    replacements[i].class_name, replacements[i].selector);
 		}
 	}
@@ -4210,7 +4210,7 @@ one_report(unsigned seconds)
 		 * ams_addCookiesForAccount:clientInfo:bag:cleanupGlobalCookies: instead. Hooked and never
 		 * entered can mean the hook is wrong, not the code.
 		 */
-		say("hakios: store: entered %4lu returned %4lu %s%s\n", entered[i], returned[i], counted[i],
+		say("darwin: store: entered %4lu returned %4lu %s%s\n", entered[i], returned[i], counted[i],
 		    entered[i] > returned[i] ? "   <-- STILL IN IT" :
 		    entered[i] == 0 ? "   <-- NEVER ENTERED: suspect the hook, not the code" : "");
 	}
@@ -4232,7 +4232,7 @@ one_report(unsigned seconds)
 		dump_classes("Jet");
 		dump_classes("JE");
 	}
-	say("hakios: store: %lu notifications posted\n", notifications);
+	say("darwin: store: %lu notifications posted\n", notifications);
 }
 
 /*
@@ -4253,7 +4253,7 @@ one_report(unsigned seconds)
  * called __NSRequestConcreteObject to complain, which formats its complaint with stringWithFormat, which
  * met the same abstract class... appstored overflowed its stack in that loop and launchd restarted it into
  * the same crash, 43 times in one run (logs/172213-run.log), so nothing served the App Store's requests.
- * The App Store itself hid this: every application also gets libhakios-statusbar.dylib, which does link
+ * The App Store itself hid this: every application also gets libdarwin-statusbar.dylib, which does link
  * Foundation and therefore initializes it first. Said from the reporting thread instead, long after
  * everything is up. (The library now links Foundation as well, which fixes the order; this stays, because
  * a constructor is the wrong place to ask a framework anything.)
@@ -4266,7 +4266,7 @@ tell_who_i_am(void)
 	id path = bundle != NULL ? ((id (*)(id, SEL))objc_msgSend)(bundle, sel_registerName("bundlePath")) : NULL;
 	char one[120], two[200];
 
-	say("hakios: store: this process calls itself %s at %s\n",
+	say("darwin: store: this process calls itself %s at %s\n",
 	    ident != NULL ? text_of(ident, one, sizeof(one)) : "(nil)",
 	    path != NULL ? text_of(path, two, sizeof(two)) : "(nil)");
 }
@@ -4318,7 +4318,7 @@ new_create_request(id self, SEL _cmd, id items)
 	entered[COUNT_createRequest]++;
 	request = old_create_request(self, _cmd, items);
 	returned[COUNT_createRequest]++;
-	say("hakios: store: STEP _createRequestWithQueryItems: -> %s\n", text_of(request, buffer, sizeof(buffer)));
+	say("darwin: store: STEP _createRequestWithQueryItems: -> %s\n", text_of(request, buffer, sizeof(buffer)));
 	note_label(request, "THE BAG REQUEST", NULL);
 	return request;
 }
@@ -4332,7 +4332,7 @@ new_session_promise(id self, SEL _cmd)
 	entered[COUNT_sessionPromise]++;
 	promise = old_session_promise(self, _cmd);
 	returned[COUNT_sessionPromise]++;
-	say("hakios: store: STEP URLSessionPromise -> %s\n", text_of(promise, buffer, sizeof(buffer)));
+	say("darwin: store: STEP URLSessionPromise -> %s\n", text_of(promise, buffer, sizeof(buffer)));
 	return promise;
 }
 
@@ -4374,7 +4374,7 @@ keep_bag(id bag, const char *where)
 	seen_bag = (id)CFRetain((CFTypeRef)bag);
 	if (!told) {
 		told = 1;
-		say("hakios: store: a bag is kept from %s, to hand to the absinthe step\n", where);
+		say("darwin: store: a bag is kept from %s, to hand to the absinthe step\n", where);
 	}
 }
 
@@ -4406,7 +4406,7 @@ new_should_mescal(id self, SEL cmd)
 		text_of(self, text, sizeof(text));
 	}
 	is_token = strstr(text, "apiToken") != NULL;
-	say("hakios: store: shouldMescalSign %d for %.150s%s\n", was ? 1 : 0, text,
+	say("darwin: store: shouldMescalSign %d for %.150s%s\n", was ? 1 : 0, text,
 	    is_token && !was ? "  -> answered YES (the token request)" : "");
 	return (is_token && !was) ? YES : was;
 }
@@ -4442,7 +4442,7 @@ static IMP old_restricted_region;
 /*
  * A SWITCH THE PHONE CAN BE GIVEN WITHOUT BUILDING AN IMAGE. Every switch here used to come from the boot
  * line (exec_env=NAME:VAR=1), which means a new image and a new boot for each one: eight minutes a question,
- * nearly all of it waiting. /var/hakios-store.conf is read instead, once per process, as lines NAME=VALUE
+ * nearly all of it waiting. /var/darwin-store.conf is read instead, once per process, as lines NAME=VALUE
  * (# starts a comment); a switch that is not in the file falls back to the environment, so the boot line
  * still works. /var is kept across runs (var_store=1) and is writable over SSH, so a question now costs
  * writing a line, killing the application and opening it again -- seconds, inside one boot.
@@ -4456,7 +4456,7 @@ knob(const char *name)
 	size_t want = strlen(name);
 
 	if (!read_already) {
-		int fd = open("/var/hakios-store.conf", O_RDONLY);
+		int fd = open("/var/darwin-store.conf", O_RDONLY);
 		ssize_t got = fd >= 0 ? read(fd, text, sizeof(text) - 1) : -1;
 
 		read_already = true;
@@ -4487,7 +4487,7 @@ knob(const char *name)
  * THE LOG IS 1.3 MB. The kernel keeps that much of what is said, and xl reads it from there; past it, nothing more
  * is kept. Each AMS error named by its maker's frames (four lines, some 1500 of them a run), and each promise
  * finished in and out, filled it within the first minutes after boot, and the lines a test was looking for were
- * gone before it ran. Those reports are now asked for by name: HAKIOS_TRACE_ERRORS=1, HAKIOS_TRACE_STEPS=1.
+ * gone before it ran. Those reports are now asked for by name: DARWIN_TRACE_ERRORS=1, DARWIN_TRACE_STEPS=1.
  */
 static bool
 noisy(const char *name)
@@ -4501,7 +4501,7 @@ static long long
 no_restricted_region(id self, SEL cmd, void *bag)
 {
 	static int told;
-	const char *keep = knob("HAKIOS_KEEP_REGION_WAIT");
+	const char *keep = knob("DARWIN_KEEP_REGION_WAIT");
 
 	if (keep != NULL && *keep != '0') {
 		return ((long long (*)(id, SEL, void *))old_restricted_region)(self, cmd, bag);
@@ -4509,7 +4509,7 @@ no_restricted_region(id self, SEL cmd, void *bag)
 
 	if (!told) {
 		told = 1;
-		say("hakios: store: the restricted-region sync is answered at once: no region, no interval\n");
+		say("darwin: store: the restricted-region sync is answered at once: no region, no interval\n");
 	}
 	return 0;
 }
@@ -4546,7 +4546,7 @@ new_xpc_mach_service(const char *name, void *queue, unsigned long flags)
 {
 	void *connection = old_xpc_mach_service(name, queue, flags);
 
-	say("hakios: store: mach service opened: %s\n", name != NULL ? name : "(no name)");
+	say("darwin: store: mach service opened: %s\n", name != NULL ? name : "(no name)");
 	if (connection != NULL && name != NULL && services_known < SERVICES) {
 		service_of[services_known].connection = connection;
 		snprintf(service_of[services_known].name, sizeof(service_of[0].name), "%s", name);
@@ -4621,7 +4621,7 @@ say_rich(const char *what, const char *name, void *error)
 {
 	char *why = error != NULL && rich_desc != NULL ? rich_desc(error) : NULL;
 
-	say("hakios: store: xpc session %s%s%s: %s\n", what, name != NULL ? " " : "", name != NULL ? name : "",
+	say("darwin: store: xpc session %s%s%s: %s\n", what, name != NULL ? " " : "", name != NULL ? name : "",
 	    why != NULL ? why : (error != NULL ? "an error with no description" : "ok"));
 	free(why);
 }
@@ -4656,7 +4656,7 @@ say_xpc(const char *what, void *object)
 {
 	char *text = object != NULL && xpc_desc != NULL ? xpc_desc(object) : NULL;
 
-	say("hakios: store: xpc %s %.700s\n", what, text != NULL ? text : "(nothing)");
+	say("darwin: store: xpc %s %.700s\n", what, text != NULL ? text : "(nothing)");
 	free(text);
 }
 
@@ -4665,7 +4665,7 @@ new_session_send_sync(void *session, void *message, void **error)
 {
 	void *reply;
 
-	say("hakios: store: a sync message to %s\n", name_of_session(session));
+	say("darwin: store: a sync message to %s\n", name_of_session(session));
 	say_xpc("asks:", message);
 	reply = old_session_send_sync(session, message, error);
 	say_rich(reply != NULL ? "answered a sync message" : "gave NO answer to a sync message",
@@ -4682,7 +4682,7 @@ new_session_send(void *session, void *message)
 {
 	void *error;
 
-	say("hakios: store: a one-way message to %s\n", name_of_session(session));
+	say("darwin: store: a one-way message to %s\n", name_of_session(session));
 	say_xpc("sends one way:", message);
 	error = old_session_send(session, message);
 	say_rich(error == NULL ? "sent one way" : "FAILED to send one way", name_of_session(session), error);
@@ -4690,7 +4690,7 @@ new_session_send(void *session, void *message)
 }
 
 /*
- * EVERY os_log MESSAGE, WHATEVER ITS LEVEL (exec_env=NAME:OS_ACTIVITY_DT_MODE=1;HAKIOS_ALL_LOGS=1).
+ * EVERY os_log MESSAGE, WHATEVER ITS LEVEL (exec_env=NAME:OS_ACTIVITY_DT_MODE=1;DARWIN_ALL_LOGS=1).
  * Apple's own lines are the best account of what the store is waiting for, but most of them are debug or
  * info, which os_log drops before formatting. The documented switch for that is a plist under
  * /Library/Preferences/Logging/Subsystems (root26-darwin.sh LOGGING_DEBUG=...), and on this port it changes
@@ -4698,7 +4698,7 @@ new_session_send(void *session, void *message)
  * and four more set to Debug as without them, so whatever reads those files here does not reach the process.
  * This asks the question in the process instead: os_log_type_enabled is what every os_log(_impl) call asks
  * before it formats anything, so answering yes turns all of them on. Nothing else is changed -- where the
- * line goes is still OS_ACTIVITY_DT_MODE's business (standard error, which libhakios-console.dylib puts on
+ * line goes is still OS_ACTIVITY_DT_MODE's business (standard error, which libdarwin-console.dylib puts on
  * the console). Off unless asked for: the answer is a flood.
  */
 static bool
@@ -4739,7 +4739,7 @@ new_log_impl(void *dso, void *log, unsigned char type, const char *format, unsig
 		for (unsigned i = 0; i < sizeof(log_words) / sizeof(log_words[0]); i++) {
 			if (strstr(format, log_words[i]) != NULL) {
 				said++;
-				say("hakios: oslog %u: %.200s\n", (unsigned)type, format);
+				say("darwin: oslog %u: %.200s\n", (unsigned)type, format);
 				break;
 			}
 		}
@@ -4750,7 +4750,7 @@ new_log_impl(void *dso, void *log, unsigned char type, const char *format, unsig
 static void
 hook_all_logs(MSHookFunction_t hook)
 {
-	const char *wanted = knob("HAKIOS_ALL_LOGS");
+	const char *wanted = knob("DARWIN_ALL_LOGS");
 	static bool (*old_type_enabled)(void *, unsigned char);
 	void *target = dlsym(RTLD_DEFAULT, "os_log_type_enabled");
 	void *impl = dlsym(RTLD_DEFAULT, "_os_log_impl");
@@ -4760,7 +4760,7 @@ hook_all_logs(MSHookFunction_t hook)
 	}
 	(void)impl, (void)new_log_impl, (void)old_log_impl, (void)log_words;
 	hook(target, (void *)all_logs_enabled, (void **)&old_type_enabled);
-	say("hakios: store: every os_log level is answered enabled\n");
+	say("darwin: store: every os_log level is answered enabled\n");
 }
 
 /*
@@ -4778,7 +4778,7 @@ new_session_send_async(void *session, void *message, void *handler)
 	 * it leaves in x0 for one and asking it to describe itself killed the App Store at the first
 	 * message (run 201010, a fault in xpc_rich_error_copy_description).
 	 */
-	say("hakios: store: a message with a reply handler to %s\n", name_of_session(session));
+	say("darwin: store: a message with a reply handler to %s\n", name_of_session(session));
 	say_xpc("asks with a reply handler:", message);
 	old_session_send_async(session, message, handler);
 }
@@ -4814,7 +4814,7 @@ new_session_from_connection(void *connection, void *a, void *b, void *c)
 	const char *name = connection != NULL && connection_name != NULL ? connection_name(connection) : NULL;
 
 	remember_session(session, name != NULL ? name : "(a connection with no name)");
-	say("hakios: store: xpc session made from a connection to %s\n", name != NULL ? name : "(no name)");
+	say("darwin: store: xpc session made from a connection to %s\n", name != NULL ? name : "(no name)");
 	return session;
 }
 
@@ -4833,8 +4833,8 @@ new_session_from_connection(void *connection, void *a, void *b, void *c)
  *
  * So the C function is replaced as well, from the constructor, before a line is said or a method is
  * looked at. It answers "no" the way the real one does when FairPlay has nothing for it -- a non-zero
- * status, with its out-parameters untouched -- and never asks the daemon. HAKIOS_NO_FAIRPLAY_HOOK=1 in
- * /var/hakios-store.conf puts it back, to see the stall again without building anything.
+ * status, with its out-parameters untouched -- and never asks the daemon. DARWIN_NO_FAIRPLAY_HOOK=1 in
+ * /var/darwin-store.conf puts it back, to see the stall again without building anything.
  */
 static int (*old_fp_get_device_type)(void *);
 
@@ -4846,7 +4846,7 @@ new_fp_get_device_type(void *out)
 	(void)out;
 	if (!said) {
 		said = true;
-		say("hakios: store: AMSFairPlayGetDeviceType answered an error, without asking FairPlay\n");
+		say("darwin: store: AMSFairPlayGetDeviceType answered an error, without asking FairPlay\n");
 	}
 	return 1;
 }
@@ -4859,7 +4859,7 @@ new_fp_get_device_type(void *out)
  * signData:bag:error:] -> sapd hook (inject_mescal.m) is never reached and the storefront apiToken never
  * gets its X-Apple-ActionSignature, which is why amp-api (the Today feed) returns status 0. We answer a fake
  * success so the session inits and reaches signData; the actual signature is still made by sapd (host CoreFP),
- * so these bytes only have to pass the range check. HAKIOS_NO_FP_HWINFO=1 puts the real one back.
+ * so these bytes only have to pass the range check. DARWIN_NO_FP_HWINFO=1 puts the real one back.
  */
 static int (*old_fp_get_hardware_info)(void *);
 
@@ -4867,7 +4867,7 @@ static int
 new_fp_get_hardware_info(void *out)
 {
 	static bool said;
-	const char *off = knob("HAKIOS_NO_FP_HWINFO");
+	const char *off = knob("DARWIN_NO_FP_HWINFO");
 
 	if (off != NULL && *off != '0') {
 		return old_fp_get_hardware_info != NULL ? old_fp_get_hardware_info(out) : 0;
@@ -4880,7 +4880,7 @@ new_fp_get_hardware_info(void *out)
 	}
 	if (!said) {
 		said = true;
-		say("hakios: store: AMSFairPlayGetHardwareInfo answered fake success (24 bytes, type 1); sapd signs\n");
+		say("darwin: store: AMSFairPlayGetHardwareInfo answered fake success (24 bytes, type 1); sapd signs\n");
 	}
 	return 1;
 }
@@ -4914,7 +4914,7 @@ uncaught_here(id exception)
 
 	name = n != NULL ? text_of(n, one, sizeof(one)) : "?";
 	reason = r != NULL ? text_of(r, two, sizeof(two)) : "?";
-	say("hakios: store: UNCAUGHT %s: %.280s\n", name, reason);
+	say("darwin: store: UNCAUGHT %s: %.280s\n", name, reason);
 	if (previous_uncaught != NULL) {
 		previous_uncaught(exception);
 	}
@@ -4932,7 +4932,7 @@ name_uncaught_exceptions(void)
 }
 
 /*
- * THE ACCOUNT TYPES, BUILT BY ACCOUNTSD'S OWN CODE (HAKIOS_ACCOUNT_TYPES=1, accountsd only).
+ * THE ACCOUNT TYPES, BUILT BY ACCOUNTSD'S OWN CODE (DARWIN_ACCOUNT_TYPES=1, accountsd only).
  *
  * accountsd knows how to make every account type this phone is missing -- ACDDatabaseInitializer has an
  * -_addiTunesStoreAccountType, and ninety more beside it -- and it never runs them here: ZACCOUNTTYPE is
@@ -4960,14 +4960,14 @@ new_update_default_content(id self, SEL cmd, void *argument)
 {
 	char text[120] = "?";
 
-	say("hakios: store: updateDefaultContentIfNecessary: %p (%.80s)\n", argument,
+	say("darwin: store: updateDefaultContentIfNecessary: %p (%.80s)\n", argument,
 	    argument != NULL ? text_of((id)argument, text, sizeof(text)) : "nil");
 	old_update_default_content(self, cmd, argument);
-	say("hakios: store: updateDefaultContentIfNecessary: came back\n");
+	say("darwin: store: updateDefaultContentIfNecessary: came back\n");
 }
 
 /*
- * ... and then made, by that same code (HAKIOS_MAKE_TYPES=1, accountsd only).
+ * ... and then made, by that same code (DARWIN_MAKE_TYPES=1, accountsd only).
  *
  * Nothing calls updateDefaultContentIfNecessary: in this framework at all, so the types are never made
  * here and the whole store is refused for want of one. They are Apple's rows, not ours, so Apple's code
@@ -4990,7 +4990,7 @@ new_database_connection(id self, SEL cmd)
 
 	if (connection != NULL && remembered_connection == NULL) {
 		remembered_connection = connection;
-		say("hakios: store: accountsd's own database connection is %p\n", (void *)connection);
+		say("darwin: store: accountsd's own database connection is %p\n", (void *)connection);
 	}
 	return connection;
 }
@@ -5010,7 +5010,7 @@ new_all_accounts_sync(id self, SEL cmd)
 {
 	if (remembered_store == NULL) {
 		remembered_store = self;
-		say("hakios: store: accountsd's own account store is %p\n", (void *)self);
+		say("darwin: store: accountsd's own account store is %p\n", (void *)self);
 	}
 	return old_all_accounts_sync != NULL ? old_all_accounts_sync(self, cmd) : NULL;
 }
@@ -5041,10 +5041,10 @@ new_managed_object_context(id self, SEL cmd)
 
 	if (remembered_connection == NULL) {
 		remembered_connection = self;
-		say("hakios: store: accountsd's database connection, caught at work: %p\n", (void *)self);
+		say("darwin: store: accountsd's database connection, caught at work: %p\n", (void *)self);
 	}
 	context = old_managed_object_context != NULL ? old_managed_object_context(self, cmd) : NULL;
-	if (!making && knob("HAKIOS_MAKE_TYPES") != NULL && *knob("HAKIOS_MAKE_TYPES") != '0') {
+	if (!making && knob("DARWIN_MAKE_TYPES") != NULL && *knob("DARWIN_MAKE_TYPES") != '0') {
 		Class init_class = objc_getClass("ACDDatabaseInitializer");
 		id initializer, error = NULL;
 		BOOL ok;
@@ -5055,16 +5055,16 @@ new_managed_object_context(id self, SEL cmd)
 		initializer = initializer != NULL ? ((id (*)(id, SEL, id))objc_msgSend)(initializer,
 		    sel_registerName("initWithDatabaseConnection:"), self) : NULL;
 		if (initializer == NULL) {
-			say("hakios: store: no initializer on the daemon's own queue\n");
+			say("darwin: store: no initializer on the daemon's own queue\n");
 			return context;
 		}
-		say("hakios: store: on accountsd's own queue now; asking for the iTunes Store type\n");
+		say("darwin: store: on accountsd's own queue now; asking for the iTunes Store type\n");
 		((void (*)(id, SEL))objc_msgSend)(initializer, sel_registerName("_addiTunesStoreAccountType"));
 		ok = ((BOOL (*)(id, SEL, id *))objc_msgSend)(self, sel_registerName("saveWithError:"), &error);
 		{
 			char text[200] = "none";
 
-			say("hakios: store: the iTunes Store account type was made by accountsd's own code; "
+			say("darwin: store: the iTunes Store account type was made by accountsd's own code; "
 			    "saved %s (%.150s)\n", ok ? "yes" : "NO",
 			    error != NULL ? text_of(error, text, sizeof(text)) : text);
 		}
@@ -5096,7 +5096,7 @@ remember_database_connection(void)
 		old_managed_object_context = (id (*)(id, SEL))method_getImplementation(context);
 		method_setImplementation(context, (IMP)new_managed_object_context);
 	}
-	say("hakios: store: watching for accountsd's database connection (accessor %s, store %s, context %s)\n",
+	say("darwin: store: watching for accountsd's database connection (accessor %s, store %s, context %s)\n",
 	    m != NULL ? "hooked" : "MISSING", all != NULL ? "hooked" : "MISSING",
 	    context != NULL ? "hooked" : "MISSING");
 }
@@ -5104,7 +5104,7 @@ remember_database_connection(void)
 static void
 make_account_types(void)
 {
-	const char *wanted = knob("HAKIOS_MAKE_TYPES");
+	const char *wanted = knob("DARWIN_MAKE_TYPES");
 	Class conn_class = objc_getClass("ACDDatabaseConnection");
 	Class init_class = objc_getClass("ACDDatabaseInitializer");
 	id connection, initializer, error = NULL;
@@ -5112,7 +5112,7 @@ make_account_types(void)
 
 	/* said whatever happens: a switch that was never seen and a switch that was seen and declined read
 	 * the same in a log that says nothing, and this one has cost two runs already. */
-	say("hakios: store: make the account types? %s (connection class %s, initializer %s)\n",
+	say("darwin: store: make the account types? %s (connection class %s, initializer %s)\n",
 	    wanted != NULL ? wanted : "(the switch is not set)", conn_class != Nil ? "there" : "MISSING",
 	    init_class != Nil ? "there" : "MISSING");
 	if (wanted == NULL || *wanted == '0' || conn_class == Nil || init_class == Nil) {
@@ -5142,23 +5142,23 @@ make_account_types(void)
 	if (connection == NULL && remembered_store != NULL) {
 		connection = ((id (*)(id, SEL))objc_msgSend)(remembered_store,
 		    sel_registerName("databaseConnection"));
-		say("hakios: store: asked accountsd's own store for its connection: %p\n", (void *)connection);
+		say("darwin: store: asked accountsd's own store for its connection: %p\n", (void *)connection);
 	}
 	if (connection == NULL) {
-		say("hakios: store: accountsd never handed out a database connection: no account types made\n");
+		say("darwin: store: accountsd never handed out a database connection: no account types made\n");
 		return;
 	}
-	say("hakios: store: using accountsd's own connection (%p); now the initializer\n", (void *)connection);
+	say("darwin: store: using accountsd's own connection (%p); now the initializer\n", (void *)connection);
 	initializer = ((id (*)(id, SEL))objc_msgSend)((id)init_class, sel_registerName("alloc"));
 	initializer = initializer != NULL ? ((id (*)(id, SEL, id))objc_msgSend)(initializer,
 	    sel_registerName("initWithDatabaseConnection:"), connection) : NULL;
 	if (initializer == NULL) {
-		say("hakios: store: no initializer: no account types made\n");
+		say("darwin: store: no initializer: no account types made\n");
 		return;
 	}
 	/* a line between every step: with one line before the three of them and one after, a stop anywhere
 	 * in the middle reads the same */
-	say("hakios: store: the initializer is made (%p); asking it for the iTunes Store type\n",
+	say("darwin: store: the initializer is made (%p); asking it for the iTunes Store type\n",
 	    (void *)initializer);
 	/*
 	 * ON THE CONTEXT'S OWN QUEUE. -_addiTunesStoreAccountType never came back when it was called from
@@ -5171,7 +5171,7 @@ make_account_types(void)
 		    sel_registerName("managedObjectContext"));
 
 		if (context == NULL) {
-			say("hakios: store: the connection has no managed object context: no account types made\n");
+			say("darwin: store: the connection has no managed object context: no account types made\n");
 			return;
 		}
 		/*
@@ -5193,19 +5193,19 @@ make_account_types(void)
 			{
 				char text[200] = "none";
 
-				say("hakios: store: the iTunes Store account type was made by accountsd's own "
+				say("darwin: store: the iTunes Store account type was made by accountsd's own "
 				    "code; saved %s (%.150s)\n", ok ? "yes" : "NO",
 				    save_error != NULL ? text_of(save_error, text, sizeof(text)) : text);
 			}
 		});
 	}
-	say("hakios: store: the work is on the context's queue; the block will say how it went\n");
+	say("darwin: store: the work is on the context's queue; the block will say how it went\n");
 	return;
 	saved = ((BOOL (*)(id, SEL, id *))objc_msgSend)(connection, sel_registerName("saveWithError:"), &error);
 	{
 		char text[200] = "none";
 
-		say("hakios: store: the iTunes Store account type was made by accountsd's own code; saved %s (%.150s)\n",
+		say("darwin: store: the iTunes Store account type was made by accountsd's own code; saved %s (%.150s)\n",
 		    saved ? "yes" : "NO", error != NULL ? text_of(error, text, sizeof(text)) : text);
 	}
 }
@@ -5214,7 +5214,7 @@ make_account_types(void)
  * accountsd's answer to appstored is "Failed to create/fetch the local account. error = { Error
  * domain=com.apple.accounts, code=9 }" -- code 9 is the refusal, not the absence. The daemon decides it
  * through ACDAccessPluginManager, and what the decision comes down to is one BOOL:
- * -[ACDClientAuthorization isGranted]. With HAKIOS_GRANT_ACCOUNT_ACCESS=1 that answer is YES here.
+ * -[ACDClientAuthorization isGranted]. With DARWIN_GRANT_ACCOUNT_ACCESS=1 that answer is YES here.
  *
  * This process is a watcher by default (see the constructor), so the hook is put in by hand rather than
  * through the table, the same way the database connection is.
@@ -5229,7 +5229,7 @@ new_is_granted(id self, SEL cmd)
 
 	if (told < 3) {
 		told++;
-		say("hakios: store: a client's authorization said %s; YES is answered\n",
+		say("darwin: store: a client's authorization said %s; YES is answered\n",
 		    real ? "YES" : "NO");
 	}
 	return YES;
@@ -5253,7 +5253,7 @@ new_permitted_type(id self, SEL cmd, void *identifier)
 	(void)self, (void)cmd, (void)identifier;
 	if (told < 3) {
 		told++;
-		say("hakios: store: a client asked to reach an account type; YES is answered\n");
+		say("darwin: store: a client asked to reach an account type; YES is answered\n");
 	}
 	return YES;
 }
@@ -5303,7 +5303,7 @@ an_authorization_for(id client, id answer)
 	    client) : NULL;
 	if (made != NULL && told < 3) {
 		told++;
-		say("hakios: store: this client had no authorization row; one is made for it\n");
+		say("darwin: store: this client had no authorization row; one is made for it\n");
 	}
 	return made;
 }
@@ -5342,7 +5342,7 @@ new_entitled_type(id self, SEL cmd, void *identifier)
 	(void)self, (void)cmd, (void)identifier;
 	if (told < 3) {
 		told++;
-		say("hakios: store: a client was asked for its entitlement to an account type; YES\n");
+		say("darwin: store: a client was asked for its entitlement to an account type; YES\n");
 	}
 	return YES;
 }
@@ -5355,7 +5355,7 @@ new_has_entitlement(id self, SEL cmd, void *entitlement)
 
 	if (!real && told < 4) {
 		told++;
-		say("hakios: store: a client lacked an entitlement; YES is answered\n");
+		say("darwin: store: a client lacked an entitlement; YES is answered\n");
 	}
 	return YES;
 }
@@ -5366,7 +5366,7 @@ one_grant(Class cls, const char *selector, IMP replacement, void *original)
 	Method m = cls != Nil ? class_getInstanceMethod(cls, sel_registerName(selector)) : NULL;
 
 	if (m == NULL) {
-		say("hakios: store: %s is not there to replace\n", selector);
+		say("darwin: store: %s is not there to replace\n", selector);
 		return;
 	}
 	*(IMP *)original = method_getImplementation(m);
@@ -5379,7 +5379,7 @@ static void (*old_filter_accounts)(id, SEL, void *, void *, void *);
 static void
 grant_account_access(void)
 {
-	const char *on = knob("HAKIOS_GRANT_ACCOUNT_ACCESS");
+	const char *on = knob("DARWIN_GRANT_ACCOUNT_ACCESS");
 	Class authorization = objc_getClass("ACDClientAuthorization");
 	Class filter = objc_getClass("ACDAccountStoreFilter");
 	Method m = authorization != Nil ? class_getInstanceMethod(authorization,
@@ -5407,25 +5407,25 @@ grant_account_access(void)
 	{
 		Class manager = objc_getClass("ACDClientAuthorizationManager");
 
-		if (knob("HAKIOS_BYPASS_ACCOUNT_FILTER") != NULL
-		    && *knob("HAKIOS_BYPASS_ACCOUNT_FILTER") != '0') {
+		if (knob("DARWIN_BYPASS_ACCOUNT_FILTER") != NULL
+		    && *knob("DARWIN_BYPASS_ACCOUNT_FILTER") != '0') {
 			one_grant(objc_getClass("ACDAccountStoreFilter"),
 			    "accountsWithAccountType:options:completion:", (IMP)new_filter_accounts,
 			    &old_filter_accounts);
-			say("hakios: store: the account filter forwards to its backing store\n");
+			say("darwin: store: the account filter forwards to its backing store\n");
 		}
 		one_grant(manager, "authorizationForClient:accountType:", (IMP)new_auth_for_client,
 		    &old_auth_for_client);
 		one_grant(manager, "authorizationForClient:accountTypeWithIdentifier:",
 		    (IMP)new_auth_for_client_id, &old_auth_for_client_id);
 	}
-	say("hakios: store: every client's authorization to reach an account is answered YES\n");
+	say("darwin: store: every client's authorization to reach an account is answered YES\n");
 }
 
 static void
 watch_account_types(void)
 {
-	const char *wanted = knob("HAKIOS_ACCOUNT_TYPES");
+	const char *wanted = knob("DARWIN_ACCOUNT_TYPES");
 	Class initializer = objc_getClass("ACDDatabaseInitializer");
 	Method m = initializer != Nil ? class_getInstanceMethod(initializer,
 	    sel_registerName("updateDefaultContentIfNecessary:")) : NULL;
@@ -5435,7 +5435,7 @@ watch_account_types(void)
 	}
 	old_update_default_content = (void (*)(id, SEL, void *))method_getImplementation(m);
 	method_setImplementation(m, (IMP)new_update_default_content);
-	say("hakios: store: watching what accountsd is told about its default content\n");
+	say("darwin: store: watching what accountsd is told about its default content\n");
 }
 
 /*
@@ -5460,7 +5460,7 @@ new_ams_log(void *a, void *b, void *c, void *d, void *e, void *f)
 	(void)a, (void)b, (void)c, (void)d, (void)e, (void)f;
 	if (!said) {
 		said = true;
-		say("hakios: store: AMS's own logging call is answered 0, the way it answers itself when "
+		say("darwin: store: AMS's own logging call is answered 0, the way it answers itself when "
 		    "there is nothing to log\n");
 	}
 	return 0;
@@ -5470,7 +5470,7 @@ static void
 hook_ams_log(void)
 {
 	static bool done, said;
-	const char *on = knob("HAKIOS_MUTE_AMS_LOG");
+	const char *on = knob("DARWIN_MUTE_AMS_LOG");
 	MSHookFunction_t hook = substrate_hook();
 	/*
 	 * Only once AppleMediaServicesKitInternal is in the process: its Swift symbols are exported, so
@@ -5491,7 +5491,7 @@ hook_ams_log(void)
 	if (target[0] != 0xd503237fu || target[1] != 0xd10203ffu || target[2] != 0xa9064ff4u) {
 		if (!said) {
 			said = true;
-			say("hakios: store: AMS's logging call is NOT where this build expects it "
+			say("darwin: store: AMS's logging call is NOT where this build expects it "
 			    "(%p holds %08x %08x %08x); nothing replaced\n", (void *)target,
 			    target[0], target[1], target[2]);
 		}
@@ -5500,7 +5500,7 @@ hook_ams_log(void)
 	}
 	done = true;
 	hook((void *)target, (void *)new_ams_log, (void **)&old_ams_log);
-	say("hakios: store: AMS's logging call (%p) is replaced; appstored no longer dies writing down "
+	say("darwin: store: AMS's logging call (%p) is replaced; appstored no longer dies writing down "
 	    "why an account was refused\n", (void *)target);
 }
 
@@ -5509,10 +5509,10 @@ hook_ams_log(void)
  * never answered, task status 0); the HOST reaches it. The ObjC/Swift request path could not be redirected
  * (JetEngine builds its requests through Swift URLRequest, bypassing every NSURLRequest/task hook). So we
  * drop below it: hook connect() itself. Every :443 the App Store opens is sent instead to the host's
- * snipipe (HAKIOS_HOST:8443), a transparent SNI-routing byte pipe that reads the TLS ClientHello's SNI,
+ * snipipe (DARWIN_HOST:8443), a transparent SNI-routing byte pipe that reads the TLS ClientHello's SNI,
  * dials the real server, and forwards raw bytes -- so the TLS stays end-to-end between the device and the
  * REAL Apple/Fastly server (real cert, no pinning). IPv6 :443 is refused so the stack falls back to IPv4,
- * which we redirect. Gated to the AppStore app so the account daemons' working auth is left untouched, and to a HAKIOS_HOST set.
+ * which we redirect. Gated to the AppStore app so the account daemons' working auth is left untouched, and to a DARWIN_HOST set.
  */
 /*
  * Done as a dyld __interpose, not MSHookFunction: inline-patching the shared-cache connect() on arm64e
@@ -5555,7 +5555,7 @@ my_connect(int fd, const struct sockaddr *addr, socklen_t len)
 
 				inet_ntop(AF_INET, &((const struct sockaddr_in *)addr)->sin_addr, ip, sizeof(ip));
 				shown++;
-				say("hakios: store: COMPLETED connect %s:443 -> %s:8443 (snipipe)\n", ip, host_ip());
+				say("darwin: store: COMPLETED connect %s:443 -> %s:8443 (snipipe)\n", ip, host_ip());
 			}
 			return real_connect_call(fd, (const struct sockaddr *)&red, (socklen_t)sizeof(red));
 		}
@@ -5565,7 +5565,7 @@ my_connect(int fd, const struct sockaddr *addr, socklen_t len)
 
 			if (shown6 < 20) {
 				shown6++;
-				say("hakios: store: COMPLETED connect IPv6 :443 refused (force IPv4 via snipipe)\n");
+				say("darwin: store: COMPLETED connect IPv6 :443 refused (force IPv4 via snipipe)\n");
 			}
 			errno = EHOSTUNREACH;
 			return -1;
@@ -5589,7 +5589,7 @@ __attribute__((used)) static const struct {
  * machinery is ever entered in a run of ours -- not _bagAccountForAccountMediaType:, not one bag key --
  * and the App Store's content is a JetPack that only this daemon fetches (URLJetPackAssetFetcher takes
  * its downloadsBaseURL from the bag). So the store's "Loading..." and this question may be the same
- * thing. What the phone answers is printed in every report; HAKIOS_UNLOCKED=1 answers 1 instead.
+ * thing. What the phone answers is printed in every report; DARWIN_UNLOCKED=1 answers 1 instead.
  * (It was not the same thing: MobileKeyBag answers 1 by itself, and the jetpackassetd that never answered
  * was deadlocked in this library's own first pass over its images -- see swift_module_in().)
  */
@@ -5603,7 +5603,7 @@ new_unlocked_since_boot(void)
 
 	if (!said) {
 		said = true;
-		say("hakios: store: MKBDeviceUnlockedSinceBoot answers %d by itself; 1 is answered instead\n",
+		say("darwin: store: MKBDeviceUnlockedSinceBoot answers %d by itself; 1 is answered instead\n",
 		    real);
 	}
 	return 1;
@@ -5622,7 +5622,7 @@ static void
 hook_first_unlock(void)
 {
 	static bool done;
-	const char *on = knob("HAKIOS_UNLOCKED");
+	const char *on = knob("DARWIN_UNLOCKED");
 	MSHookFunction_t hook = substrate_hook();
 	void *target = dlsym(RTLD_DEFAULT, "MKBDeviceUnlockedSinceBoot");
 
@@ -5631,7 +5631,7 @@ hook_first_unlock(void)
 	}
 	done = true;
 	hook(target, (void *)new_unlocked_since_boot, (void **)&old_unlocked_since_boot);
-	say("hakios: store: MKBDeviceUnlockedSinceBoot (%p) is replaced: this process is told the device "
+	say("darwin: store: MKBDeviceUnlockedSinceBoot (%p) is replaced: this process is told the device "
 	    "has been unlocked since boot\n", target);
 }
 
@@ -5643,7 +5643,7 @@ hook_first_unlock(void)
  * The store is stuck on Loading and never asks for its own bag or amp-api, so one prerequisite never
  * finishes. didComplete is a class method (self in x20, callee-saved), so logging each completed phase and
  * calling through is safe; the sequence stops right after the last phase that completes, which names the
- * stall. HAKIOS_TRACE_BOOTSTRAP=1, AppStore only. Addresses are unslid cache vaddrs + slide.
+ * stall. DARWIN_TRACE_BOOTSTRAP=1, AppStore only. Addresses are unslid cache vaddrs + slide.
  */
 /*
  * THE DECISIVE TEST. ASKBootstrapV2.prerequisites getter (@0x20b9555c0) returns [JSStack.Prerequisite],
@@ -5651,7 +5651,7 @@ hook_first_unlock(void)
  * thread, not an AMS promise, no network). This replaces that array with the EMPTY array singleton
  * (__swiftEmptyArrayStorage @0x1ef0d1df0, the value a Swift [] literal is), so the bootstrap awaits
  * nothing and proceeds straight to loading the AppStore bag + object graph. If the catalog then advances,
- * the prerequisites were the wall; off by default (HAKIOS_EMPTY_PREREQS=1). Regular getter, not async.
+ * the prerequisites were the wall; off by default (DARWIN_EMPTY_PREREQS=1). Regular getter, not async.
  */
 static void *(*old_prereqs)(void);
 
@@ -5662,7 +5662,7 @@ new_prereqs(void)
 
 	if (told < 2) {
 		told++;
-		say("hakios: store: bootstrap prerequisites replaced with the empty array\n");
+		say("darwin: store: bootstrap prerequisites replaced with the empty array\n");
 	}
 	return (void *)(0x1ef0d1df0UL + slide);
 }
@@ -5673,7 +5673,7 @@ new_prereqs(void)
  * (_$s9JetEngine7PromiseCACyxGycfC @0x1a6e999a8) and records the CALLER of the FIRST promises created
  * once the bootstrap is running (new_askboot_start sets the flag). The prerequisite that creates the stuck
  * promise appears among those creation sites -- the earliest ones, created right after start(). Report
- * prints them (symbolize with scratchpad/names.sh). HAKIOS_TRACK_PROMISES=1, AppStore only.
+ * prints them (symbolize with scratchpad/names.sh). DARWIN_TRACK_PROMISES=1, AppStore only.
  */
 static struct { void *p; void *caller; bool resolved; } tracked_promises[24];
 static int tracked_promise_n;
@@ -5695,11 +5695,11 @@ static volatile int in_recorder;        /* re-entrancy guard: Promise.init() nes
  */
 void *old_promise_init_g, *old_promise_resolve_g;
 
-void hakios_record_promise(void *promise, void *caller);        /* called from the trampolines */
-void hakios_record_resolved(void *promise);
+void darwin_record_promise(void *promise, void *caller);        /* called from the trampolines */
+void darwin_record_resolved(void *promise);
 
 void
-hakios_record_promise(void *promise, void *caller)
+darwin_record_promise(void *promise, void *caller)
 {
 	if (!bootstrap_running || in_recorder) {
 		return;
@@ -5720,7 +5720,7 @@ hakios_record_promise(void *promise, void *caller)
  * handful of compares. The one tracked promise still unresolved at the report is the stuck prerequisite.
  */
 void
-hakios_record_resolved(void *promise)
+darwin_record_resolved(void *promise)
 {
 	if (promise == NULL) {
 		return;
@@ -5734,11 +5734,11 @@ hakios_record_resolved(void *promise)
 }
 
 /* one trampoline: save fp/lr (lr = the caller's creation site); call the original with every caller
- * register intact; save its x0 return; call hakios_record_promise(x0, saved_lr); restore x0; return. */
+ * register intact; save its x0 return; call darwin_record_promise(x0, saved_lr); restore x0; return. */
 __asm__(
 "	.text\n"
 "	.p2align 2\n"
-"_hakios_tramp_init:\n"
+"_darwin_tramp_init:\n"
 "	pacibsp\n"
 "	stp x29, x30, [sp, #-16]!\n"
 "	mov x29, sp\n"
@@ -5747,12 +5747,12 @@ __asm__(
 "	blr  x17\n"
 "	stp x0, x1, [sp, #-16]!\n"
 "	ldr  x1, [x29, #8]\n"           /* the saved lr = where init() was called from */
-"	bl  _hakios_record_promise\n"
+"	bl  _darwin_record_promise\n"
 "	ldp x0, x1, [sp], #16\n"
 "	ldp x29, x30, [sp], #16\n"
 "	retab\n"
 "	.p2align 2\n"
-"_hakios_tramp_resolve:\n"                      /* Promise.resolve(_:): self (the promise) is in x20 */
+"_darwin_tramp_resolve:\n"                      /* Promise.resolve(_:): self (the promise) is in x20 */
 "	pacibsp\n"
 "	stp x29, x30, [sp, #-16]!\n"
 "	mov x29, sp\n"
@@ -5761,14 +5761,14 @@ __asm__(
 "	ldr  x17, [x17, _old_promise_resolve_g@PAGEOFF]\n"
 "	blr  x17\n"                             /* original resolve: x20,x0-x7,x8 untouched; returns void */
 "	ldr  x0, [sp], #16\n"                   /* x0 = the resolved promise */
-"	bl  _hakios_record_resolved\n"
+"	bl  _darwin_record_resolved\n"
 "	ldp x29, x30, [sp], #16\n"
 "	retab\n"
-/* hakios_call_resolve(promise, arg, fn): call a Swift Promise method whose self is in x20 (swiftself)
+/* darwin_call_resolve(promise, arg, fn): call a Swift Promise method whose self is in x20 (swiftself)
  * with the one argument (the error, or a pointer to the value) in x0. Used to force-resolve a stuck
  * bootstrap promise from our own thread. */
 "	.p2align 2\n"
-"_hakios_call_resolve:\n"                        /* x0=promise, x1=arg, x2=fn */
+"_darwin_call_resolve:\n"                        /* x0=promise, x1=arg, x2=fn */
 "	pacibsp\n"
 "	stp x29, x30, [sp, #-16]!\n"
 "	mov x29, sp\n"
@@ -5781,12 +5781,12 @@ __asm__(
 "	ldp x29, x30, [sp], #16\n"
 "	retab\n"
 );
-extern void hakios_tramp_init(void);
-extern void hakios_tramp_resolve(void);
-extern void hakios_call_resolve(void *promise, void *arg, void *fn);
+extern void darwin_tramp_init(void);
+extern void darwin_tramp_resolve(void);
+extern void darwin_call_resolve(void *promise, void *arg, void *fn);
 
 /*
- * WATCH (do not force) the offline verdict (HAKIOS_WATCH_OFFLINE=1). JSFreshnessWatchdog.BagContract
+ * WATCH (do not force) the offline verdict (DARWIN_WATCH_OFFLINE=1). JSFreshnessWatchdog.BagContract
  * .isOfflineBag getter @0x20b7d1d6c is a plain Bool getter (self in x20, reads one byte, returns w0).
  * Forcing the resident session invalid made the store worse (white screen), so instead READ what the
  * watchdog decides: if the JS app is told offline, it will not fetch the Today feed. Register-preserving
@@ -5794,21 +5794,21 @@ extern void hakios_call_resolve(void *promise, void *arg, void *fn);
  * shape (which crashes): call old with x20 untouched, log the Bool, return it. Capped.
  */
 void *old_isoffline_g;
-void hakios_record_isoffline(long v);
+void darwin_record_isoffline(long v);
 void
-hakios_record_isoffline(long v)
+darwin_record_isoffline(long v)
 {
 	static int shown;
 
 	if (shown < 20) {
 		shown++;
-		say("hakios: store: JSFreshnessWatchdog isOfflineBag -> %s\n", (v & 1) ? "OFFLINE(true)" : "online(false)");
+		say("darwin: store: JSFreshnessWatchdog isOfflineBag -> %s\n", (v & 1) ? "OFFLINE(true)" : "online(false)");
 	}
 }
 
 __asm__(
 "	.text\n	.p2align 2\n"
-"_hakios_tramp_isoffline:\n"
+"_darwin_tramp_isoffline:\n"
 "	pacibsp\n"
 "	stp x29, x30, [sp, #-16]!\n"
 "	mov x29, sp\n"
@@ -5816,16 +5816,16 @@ __asm__(
 "	ldr  x17, [x17, _old_isoffline_g@PAGEOFF]\n"
 "	blr  x17\n"                     /* x20 (self) untouched -> getter reads self, returns w0 */
 "	stp x0, x1, [sp, #-16]!\n"      /* save the Bool result */
-"	bl  _hakios_record_isoffline\n" /* x0 already = the Bool */
+"	bl  _darwin_record_isoffline\n" /* x0 already = the Bool */
 "	ldp x0, x1, [sp], #16\n"
 "	ldp x29, x30, [sp], #16\n"
 "	retab\n"
 );
-extern void hakios_tramp_isoffline(void);
+extern void darwin_tramp_isoffline(void);
 
 /*
  * SAFE bootstrap/offline observation on LARGE functions (normal pacibsp/stp prologue, unlike the tiny
- * adrp-first isOfflineBag getter that MSHookFunction cannot relocate). Two reads, both HAKIOS_WATCH_
+ * adrp-first isOfflineBag getter that MSHookFunction cannot relocate). Two reads, both DARWIN_WATCH_
  * BOOTSTRAP=1, AppStore only:
  *   - JSFreshnessWatchdog.didFinishBootstrap() @0x20b7d37cc (yyF, self in x20, void): says when the
  *     bootstrap finishes. If it never fires in a stuck "Loading..." run, the bootstrap hangs; if it
@@ -5837,43 +5837,43 @@ extern void hakios_tramp_isoffline(void);
  * registers around the recorder, logs x1, restores, then calls old with every register as the caller set it.
  */
 void *old_didfinish_g, *old_wdinit_g;
-void hakios_record_didfinish(void);
-void hakios_record_wdoffline(long isoffline);
+void darwin_record_didfinish(void);
+void darwin_record_wdoffline(long isoffline);
 void
-hakios_record_didfinish(void)
+darwin_record_didfinish(void)
 {
 	static int shown;
 
 	if (shown < 10) {
 		shown++;
-		say("hakios: store: JSFreshnessWatchdog.didFinishBootstrap() -- bootstrap finished\n");
+		say("darwin: store: JSFreshnessWatchdog.didFinishBootstrap() -- bootstrap finished\n");
 	}
 }
 void
-hakios_record_wdoffline(long isoffline)
+darwin_record_wdoffline(long isoffline)
 {
 	static int shown;
 
 	if (shown < 10) {
 		shown++;
-		say("hakios: store: JSFreshnessWatchdog init isOffline=%s\n", (isoffline & 1) ? "TRUE" : "false");
+		say("darwin: store: JSFreshnessWatchdog init isOffline=%s\n", (isoffline & 1) ? "TRUE" : "false");
 	}
 }
 
 __asm__(
 "	.text\n	.p2align 2\n"
-"_hakios_tramp_didfinish:\n"            /* didFinishBootstrap(): self in x20, void -> call old, then log */
+"_darwin_tramp_didfinish:\n"            /* didFinishBootstrap(): self in x20, void -> call old, then log */
 "	pacibsp\n"
 "	stp x29, x30, [sp, #-16]!\n"
 "	mov x29, sp\n"
 "	adrp x17, _old_didfinish_g@PAGE\n"
 "	ldr  x17, [x17, _old_didfinish_g@PAGEOFF]\n"
 "	blr  x17\n"                     /* x20 (self) untouched */
-"	bl  _hakios_record_didfinish\n"
+"	bl  _darwin_record_didfinish\n"
 "	ldp x29, x30, [sp], #16\n"
 "	retab\n"
 "	.p2align 2\n"
-"_hakios_tramp_wdinit:\n"               /* init(...isOffline x1...): read x1, preserve all args, call old */
+"_darwin_tramp_wdinit:\n"               /* init(...isOffline x1...): read x1, preserve all args, call old */
 "	pacibsp\n"
 "	stp x29, x30, [sp, #-16]!\n"
 "	mov x29, sp\n"
@@ -5883,7 +5883,7 @@ __asm__(
 "	stp x6, x7, [sp, #-16]!\n"
 "	stp x8, x20, [sp, #-16]!\n"
 "	mov x0, x1\n"                   /* x1 = isOffline -> recorder arg */
-"	bl  _hakios_record_wdoffline\n"
+"	bl  _darwin_record_wdoffline\n"
 "	ldp x8, x20, [sp], #16\n"       /* restore every register the real init set */
 "	ldp x6, x7, [sp], #16\n"
 "	ldp x4, x5, [sp], #16\n"
@@ -5895,8 +5895,8 @@ __asm__(
 "	ldp x29, x30, [sp], #16\n"
 "	retab\n"
 );
-extern void hakios_tramp_didfinish(void);
-extern void hakios_tramp_wdinit(void);
+extern void darwin_tramp_didfinish(void);
+extern void darwin_tramp_wdinit(void);
 
 static void
 dump_tracked_promises(void)
@@ -5904,16 +5904,16 @@ dump_tracked_promises(void)
 	if (tracked_promise_n == 0) {
 		return;
 	}
-	say("hakios: store: %d JetEngine promises created early in the bootstrap:\n", tracked_promise_n);
+	say("darwin: store: %d JetEngine promises created early in the bootstrap:\n", tracked_promise_n);
 	for (int i = 0; i < tracked_promise_n; i++) {
-		say("hakios: store: promise #%d %p made from %#lx (unslid) %s\n", i, tracked_promises[i].p,
+		say("darwin: store: promise #%d %p made from %#lx (unslid) %s\n", i, tracked_promises[i].p,
 		    (uintptr_t)tracked_promises[i].caller - slide,
 		    tracked_promises[i].resolved ? "resolved" : "<-- PENDING (never resolved)");
 	}
 }
 
 /*
- * FORCE the stuck bootstrap prerequisites to fail (HAKIOS_FORCE_RESOLVE=1). On 16.5 the catalog loaded
+ * FORCE the stuck bootstrap prerequisites to fail (DARWIN_FORCE_RESOLVE=1). On 16.5 the catalog loaded
  * even though prerequisites failed (AMSErrorDomain code 2); the iOS 27 bootstrap instead hangs on one
  * whose promise never resolves at all. This fails the first two tracked promises (the AppStoreKit roots,
  * #0 from func_20b45d7dc / #1 from func_20b45ec50) with an NSError, to see whether the bootstrap then
@@ -5929,7 +5929,7 @@ static void
 force_resolve_prereqs(void)
 {
 	static bool done;
-	const char *on = knob("HAKIOS_FORCE_RESOLVE");
+	const char *on = knob("DARWIN_FORCE_RESOLVE");
 	void *resolve = (void *)(0x1a6e99624UL + slide);        /* Promise.resolve(_:) = the SUCCESS path */
 	void *p;
 
@@ -5947,9 +5947,9 @@ force_resolve_prereqs(void)
 	empty_array_value = (void *)(0x1ef0d1df0UL + slide);
 	p = tracked_promises[0].p;
 	if (p != NULL && !tracked_promises[0].resolved) {
-		say("hakios: store: FORCING promise #0 %p to SUCCEED with an empty array (main queue)\n", p);
+		say("darwin: store: FORCING promise #0 %p to SUCCEED with an empty array (main queue)\n", p);
 		dispatch_async(dispatch_get_main_queue(), ^{
-			hakios_call_resolve(p, &empty_array_value, resolve);
+			darwin_call_resolve(p, &empty_array_value, resolve);
 		});
 	}
 }
@@ -5959,7 +5959,7 @@ static void (*old_did_complete)(unsigned long);
 static void
 new_did_complete(unsigned long phase)
 {
-	say("hakios: store(%s): bootstrap phase completed: %lu\n", who_i_am(), phase);
+	say("darwin: store(%s): bootstrap phase completed: %lu\n", who_i_am(), phase);
 	if (old_did_complete != NULL) {
 		old_did_complete(phase);        /* x20 (self) is callee-saved, untouched here */
 	}
@@ -5979,21 +5979,21 @@ static void
 new_prereq_a(void)
 {
 	static int told;
-	if (told < 2) { told++; say("hakios: store: prerequisite A (20b45c018) entered\n"); }
+	if (told < 2) { told++; say("darwin: store: prerequisite A (20b45c018) entered\n"); }
 	if (old_prereq_a != NULL) old_prereq_a();
 }
 static void
 new_prereq_b(void)
 {
 	static int told;
-	if (told < 2) { told++; say("hakios: store: prerequisite B (20b45de50) entered\n"); }
+	if (told < 2) { told++; say("darwin: store: prerequisite B (20b45de50) entered\n"); }
 	if (old_prereq_b != NULL) old_prereq_b();
 }
 static void
 new_prereq_c(void)
 {
 	static int told;
-	if (told < 2) { told++; say("hakios: store: prerequisite C (20b960ce4) entered\n"); }
+	if (told < 2) { told++; say("darwin: store: prerequisite C (20b960ce4) entered\n"); }
 	if (old_prereq_c != NULL) old_prereq_c();
 }
 
@@ -6007,7 +6007,7 @@ new_askboot_start(void)
 	bootstrap_running = true;
 	if (told < 3) {
 		told++;
-		say("hakios: store(%s): ASKBootstrapV2.start() entered\n", who_i_am());
+		say("darwin: store(%s): ASKBootstrapV2.start() entered\n", who_i_am());
 		install_cont_spy();     /* only now, so the app's own launch is not hooked (that hung it) */
 	}
 	if (old_askboot_start != NULL) {
@@ -6016,15 +6016,15 @@ new_askboot_start(void)
 }
 
 /*
- * TYPE SPY (HAKIOS_TYPE_SPY=1). The stuck prerequisite builds an Array<T> and the whole chain is dynamic
+ * TYPE SPY (DARWIN_TYPE_SPY=1). The stuck prerequisite builds an Array<T> and the whole chain is dynamic
  * dispatch, so static tools cannot read T. But every Swift generic type is realised at runtime through
  * swift_getTypeByMangledNameInContext, and swift_getTypeName hands back its demangled name. Hooking the
  * first (a plain C function -- safe) and naming each result while the bootstrap runs prints "Array<...>"
  * and the prerequisite types in clear, which names the device state T stands for.
  */
-typedef struct { const char *data; unsigned long length; } hakios_type_name;
+typedef struct { const char *data; unsigned long length; } darwin_type_name;
 static const void *(*old_get_type_by_name)(const char *, unsigned long, const void *, const void *const *);
-static hakios_type_name (*swift_type_name_fn)(const void *, int);
+static darwin_type_name (*swift_type_name_fn)(const void *, int);
 
 static const void *
 new_get_type_by_name(const char *name, unsigned long len, const void *ctx, const void *const *args)
@@ -6033,11 +6033,11 @@ new_get_type_by_name(const char *name, unsigned long len, const void *ctx, const
 	static int said;
 
 	if (bootstrap_running && md != NULL && swift_type_name_fn != NULL && said < 500) {
-		hakios_type_name tn = swift_type_name_fn(md, 1);
+		darwin_type_name tn = swift_type_name_fn(md, 1);
 
 		if (tn.data != NULL && tn.length > 0 && tn.length < 300) {
 			said++;
-			say("hakios: type #%d: %.*s\n", said, (int)tn.length, tn.data);
+			say("darwin: type #%d: %.*s\n", said, (int)tn.length, tn.data);
 		}
 	}
 	return md;
@@ -6054,7 +6054,7 @@ static void
 dump_prereq_types(void)
 {
 	static bool done;
-	const char *on = knob("HAKIOS_TYPE_SPY");
+	const char *on = knob("DARWIN_TYPE_SPY");
 	unsigned long addrs[] = { 0x2763ecbf0UL, 0x2763ec610UL, 0x2763ec500UL };
 
 	if (done || on == NULL || *on == '0' || slide == 0 || swift_type_name_fn == NULL) {
@@ -6067,21 +6067,21 @@ dump_prereq_types(void)
 		void *clean = (void *)((unsigned long)md & ~3UL);
 
 		if (clean != NULL) {
-			hakios_type_name tn = swift_type_name_fn(clean, 1);
+			darwin_type_name tn = swift_type_name_fn(clean, 1);
 
 			if (tn.data != NULL && tn.length > 0 && tn.length < 400) {
-				say("hakios: store: PREREQ TYPE [%#lx] = %.*s\n", addrs[i], (int)tn.length, tn.data);
+				say("darwin: store: PREREQ TYPE [%#lx] = %.*s\n", addrs[i], (int)tn.length, tn.data);
 			} else {
-				say("hakios: store: PREREQ TYPE [%#lx] = (no name, md %p)\n", addrs[i], clean);
+				say("darwin: store: PREREQ TYPE [%#lx] = (no name, md %p)\n", addrs[i], clean);
 			}
 		} else {
-			say("hakios: store: PREREQ TYPE [%#lx] = (cache empty)\n", addrs[i]);
+			say("darwin: store: PREREQ TYPE [%#lx] = (cache empty)\n", addrs[i]);
 		}
 	}
 }
 
 /*
- * CONTINUATION SPY (HAKIOS_CONT_SPY=1). The real gate is a SUSPENDED async task. A task suspends by
+ * CONTINUATION SPY (DARWIN_CONT_SPY=1). The real gate is a SUSPENDED async task. A task suspends by
  * awaiting an UnsafeContinuation (swift_continuation_await) that some callback resumes later
  * (swift_continuation_resume / throwingResume / throwingResumeWithError). The one that is awaited but
  * never resumed IS the stuck await; the caller of swift_continuation_await names the function doing it.
@@ -6093,11 +6093,11 @@ static int tracked_cont_n;
 static volatile int in_cont_rec;
 void *old_cont_await_g, *old_cont_resume_g, *old_cont_tres_g, *old_cont_treserr_g;
 
-void hakios_record_cont_await(void *cont, void *caller);
-void hakios_record_cont_resumed(void *cont);
+void darwin_record_cont_await(void *cont, void *caller);
+void darwin_record_cont_resumed(void *cont);
 
 void
-hakios_record_cont_await(void *cont, void *caller)
+darwin_record_cont_await(void *cont, void *caller)
 {
 	if (!bootstrap_running || in_cont_rec || cont == NULL) {
 		return;
@@ -6113,7 +6113,7 @@ hakios_record_cont_await(void *cont, void *caller)
 }
 
 void
-hakios_record_cont_resumed(void *cont)
+darwin_record_cont_resumed(void *cont)
 {
 	if (cont == NULL) {
 		return;
@@ -6128,29 +6128,29 @@ hakios_record_cont_resumed(void *cont)
 
 __asm__(
 "	.text\n	.p2align 2\n"
-"_hakios_tramp_cont_init:\n"                            /* swift_continuation_init(ctx,flags)->task; lr=site */
+"_darwin_tramp_cont_init:\n"                            /* swift_continuation_init(ctx,flags)->task; lr=site */
 "	pacibsp\n	stp x29, x30, [sp, #-16]!\n	mov x29, sp\n"
 "	adrp x17, _old_cont_await_g@PAGE\n	ldr x17, [x17, _old_cont_await_g@PAGEOFF]\n	blr x17\n"
 "	stp x0, x1, [sp, #-16]!\n"                      /* x0 = the returned task (what resume later takes) */
-"	ldr x1, [x29, #8]\n	bl _hakios_record_cont_await\n"  /* record(task, caller); x0 already = task */
+"	ldr x1, [x29, #8]\n	bl _darwin_record_cont_await\n"  /* record(task, caller); x0 already = task */
 "	ldp x0, x1, [sp], #16\n	ldp x29, x30, [sp], #16\n	retab\n"
-"	.p2align 2\n_hakios_tramp_cont_resume:\n"
+"	.p2align 2\n_darwin_tramp_cont_resume:\n"
 "	pacibsp\n	stp x29, x30, [sp, #-16]!\n	mov x29, sp\n	str x0, [sp, #-16]!\n"
 "	adrp x17, _old_cont_resume_g@PAGE\n	ldr x17, [x17, _old_cont_resume_g@PAGEOFF]\n	blr x17\n"
-"	ldr x0, [sp], #16\n	bl _hakios_record_cont_resumed\n	ldp x29, x30, [sp], #16\n	retab\n"
-"	.p2align 2\n_hakios_tramp_cont_tres:\n"
+"	ldr x0, [sp], #16\n	bl _darwin_record_cont_resumed\n	ldp x29, x30, [sp], #16\n	retab\n"
+"	.p2align 2\n_darwin_tramp_cont_tres:\n"
 "	pacibsp\n	stp x29, x30, [sp, #-16]!\n	mov x29, sp\n	str x0, [sp, #-16]!\n"
 "	adrp x17, _old_cont_tres_g@PAGE\n	ldr x17, [x17, _old_cont_tres_g@PAGEOFF]\n	blr x17\n"
-"	ldr x0, [sp], #16\n	bl _hakios_record_cont_resumed\n	ldp x29, x30, [sp], #16\n	retab\n"
-"	.p2align 2\n_hakios_tramp_cont_treserr:\n"
+"	ldr x0, [sp], #16\n	bl _darwin_record_cont_resumed\n	ldp x29, x30, [sp], #16\n	retab\n"
+"	.p2align 2\n_darwin_tramp_cont_treserr:\n"
 "	pacibsp\n	stp x29, x30, [sp, #-16]!\n	mov x29, sp\n	str x0, [sp, #-16]!\n"
 "	adrp x17, _old_cont_treserr_g@PAGE\n	ldr x17, [x17, _old_cont_treserr_g@PAGEOFF]\n	blr x17\n"
-"	ldr x0, [sp], #16\n	bl _hakios_record_cont_resumed\n	ldp x29, x30, [sp], #16\n	retab\n"
+"	ldr x0, [sp], #16\n	bl _darwin_record_cont_resumed\n	ldp x29, x30, [sp], #16\n	retab\n"
 );
-extern void hakios_tramp_cont_init(void);
-extern void hakios_tramp_cont_resume(void);
-extern void hakios_tramp_cont_tres(void);
-extern void hakios_tramp_cont_treserr(void);
+extern void darwin_tramp_cont_init(void);
+extern void darwin_tramp_cont_resume(void);
+extern void darwin_tramp_cont_tres(void);
+extern void darwin_tramp_cont_treserr(void);
 
 static void
 dump_tracked_conts(void)
@@ -6162,10 +6162,10 @@ dump_tracked_conts(void)
 			pend++;
 		}
 	}
-	say("hakios: store: %d continuations awaited in the bootstrap, %d still PENDING\n", tracked_cont_n, pend);
+	say("darwin: store: %d continuations awaited in the bootstrap, %d still PENDING\n", tracked_cont_n, pend);
 	for (int i = 0; i < tracked_cont_n; i++) {
 		if (!tracked_conts[i].resumed) {
-			say("hakios: store: CONT PENDING #%d %p awaited from %#lx (unslid)\n", i,
+			say("darwin: store: CONT PENDING #%d %p awaited from %#lx (unslid)\n", i,
 			    tracked_conts[i].cont, (uintptr_t)tracked_conts[i].caller - slide);
 		}
 	}
@@ -6175,7 +6175,7 @@ static void
 install_cont_spy(void)
 {
 	static bool done;
-	const char *cspy = knob("HAKIOS_CONT_SPY");
+	const char *cspy = knob("DARWIN_CONT_SPY");
 	MSHookFunction_t hook = substrate_hook();
 	void *init, *re, *tr, *te;
 
@@ -6188,28 +6188,28 @@ install_cont_spy(void)
 	tr = dlsym(RTLD_DEFAULT, "swift_continuation_throwingResume");
 	te = dlsym(RTLD_DEFAULT, "swift_continuation_throwingResumeWithError");
 	if (init != NULL) {
-		hook(init, (void *)hakios_tramp_cont_init, (void **)&old_cont_await_g);
+		hook(init, (void *)darwin_tramp_cont_init, (void **)&old_cont_await_g);
 	}
 	if (re != NULL) {
-		hook(re, (void *)hakios_tramp_cont_resume, (void **)&old_cont_resume_g);
+		hook(re, (void *)darwin_tramp_cont_resume, (void **)&old_cont_resume_g);
 	}
 	if (tr != NULL) {
-		hook(tr, (void *)hakios_tramp_cont_tres, (void **)&old_cont_tres_g);
+		hook(tr, (void *)darwin_tramp_cont_tres, (void **)&old_cont_tres_g);
 	}
 	if (te != NULL) {
-		hook(te, (void *)hakios_tramp_cont_treserr, (void **)&old_cont_treserr_g);
+		hook(te, (void *)darwin_tramp_cont_treserr, (void **)&old_cont_treserr_g);
 	}
-	say("hakios: store: continuation hooks installed at start() (init@%p); un-resumed = the stuck await\n", init);
+	say("darwin: store: continuation hooks installed at start() (init@%p); un-resumed = the stuck await\n", init);
 }
 
 static void
 hook_bootstrap(void)
 {
 	static bool done;
-	const char *on = knob("HAKIOS_TRACE_BOOTSTRAP");
-	const char *track = knob("HAKIOS_TRACK_PROMISES");
-	const char *tspy = knob("HAKIOS_TYPE_SPY");
-	const char *cspy = knob("HAKIOS_CONT_SPY");
+	const char *on = knob("DARWIN_TRACE_BOOTSTRAP");
+	const char *track = knob("DARWIN_TRACK_PROMISES");
+	const char *tspy = knob("DARWIN_TYPE_SPY");
+	const char *cspy = knob("DARWIN_CONT_SPY");
 	bool want = (on != NULL && *on != '0') || (track != NULL && *track != '0')
 	    || (tspy != NULL && *tspy != '0') || (cspy != NULL && *cspy != '0');
 	MSHookFunction_t hook = substrate_hook();
@@ -6231,9 +6231,9 @@ hook_bootstrap(void)
 	hook((void *)(0x20b5d6b80UL + slide), (void *)new_did_complete, (void **)&old_did_complete);
 	hook((void *)(0x20b45c080UL + slide), (void *)new_askboot_start, (void **)&old_askboot_start);
 	if (track != NULL && *track != '0') {
-		hook((void *)(0x1a6e999a8UL + slide), (void *)hakios_tramp_init, &old_promise_init_g);
-		hook((void *)(0x1a6e99624UL + slide), (void *)hakios_tramp_resolve, &old_promise_resolve_g);
-		say("hakios: store: JetEngine.Promise init+resolve tracked (recording starts at start())\n");
+		hook((void *)(0x1a6e999a8UL + slide), (void *)darwin_tramp_init, &old_promise_init_g);
+		hook((void *)(0x1a6e99624UL + slide), (void *)darwin_tramp_resolve, &old_promise_resolve_g);
+		say("darwin: store: JetEngine.Promise init+resolve tracked (recording starts at start())\n");
 	}
 	/* CONT_SPY is installed later, from new_askboot_start (start()), not here: hooking the continuation
 	 * runtime at launch hung the app. hook_bootstrap still runs (the gate includes cspy) to put the start()
@@ -6241,37 +6241,37 @@ hook_bootstrap(void)
 	if (tspy != NULL && *tspy != '0') {
 		void *gt = dlsym(RTLD_DEFAULT, "swift_getTypeByMangledNameInContext");
 
-		swift_type_name_fn = (hakios_type_name (*)(const void *, int))dlsym(RTLD_DEFAULT, "swift_getTypeName");
+		swift_type_name_fn = (darwin_type_name (*)(const void *, int))dlsym(RTLD_DEFAULT, "swift_getTypeName");
 		if (gt != NULL && swift_type_name_fn != NULL) {
 			hook(gt, (void *)new_get_type_by_name, (void **)&old_get_type_by_name);
-			say("hakios: store: Swift type instantiation is spied (names printed during bootstrap)\n");
+			say("darwin: store: Swift type instantiation is spied (names printed during bootstrap)\n");
 		} else {
-			say("hakios: store: TYPE_SPY: getTypeByMangledNameInContext %s, getTypeName %s\n",
+			say("darwin: store: TYPE_SPY: getTypeByMangledNameInContext %s, getTypeName %s\n",
 			    gt ? "found" : "MISSING", swift_type_name_fn ? "found" : "MISSING");
 		}
 	}
-	if (knob("HAKIOS_EMPTY_PREREQS") != NULL && *knob("HAKIOS_EMPTY_PREREQS") != '0') {
+	if (knob("DARWIN_EMPTY_PREREQS") != NULL && *knob("DARWIN_EMPTY_PREREQS") != '0') {
 		hook((void *)(0x20b9555c0UL + slide), (void *)new_prereqs, (void **)&old_prereqs);
-		say("hakios: store: ASKBootstrapV2.prerequisites will return empty\n");
+		say("darwin: store: ASKBootstrapV2.prerequisites will return empty\n");
 	}
 	/*
 	 * These three are by-address hooks on partial-apply THUNKS (func_20b45c018 etc.), and they SIGBUS the
 	 * app: the thunk does a Swift value-witness copy (swift_cvw_initWithCopyImpl -> memmove) off a context
 	 * register the C hook clobbers. Confirmed dead (run 205505). Off by default, behind their own knob.
 	 */
-	if (knob("HAKIOS_TRACE_THUNKS") != NULL && *knob("HAKIOS_TRACE_THUNKS") != '0') {
+	if (knob("DARWIN_TRACE_THUNKS") != NULL && *knob("DARWIN_TRACE_THUNKS") != '0') {
 		hook((void *)(0x20b45c018UL + slide), (void *)new_prereq_a, (void **)&old_prereq_a);
 		hook((void *)(0x20b45de50UL + slide), (void *)new_prereq_b, (void **)&old_prereq_b);
 		hook((void *)(0x20b960ce4UL + slide), (void *)new_prereq_c, (void **)&old_prereq_c);
 	}
-	say("hakios: store(%s): bootstrap is traced (didComplete @%p, start @%p)\n", me,
+	say("darwin: store(%s): bootstrap is traced (didComplete @%p, start @%p)\n", me,
 	    (void *)(0x20b5d6b80UL + slide), (void *)(0x20b45c080UL + slide));
 }
 
 static void
 hook_fairplay(void)
 {
-	const char *off = knob("HAKIOS_NO_FAIRPLAY_HOOK");
+	const char *off = knob("DARWIN_NO_FAIRPLAY_HOOK");
 	MSHookFunction_t hook = substrate_hook();
 	/*
 	 * dlsym never finds it: _AMSFairPlayGetDeviceType is in AppleMediaServices' local symbols, not its
@@ -6298,7 +6298,7 @@ hook_fairplay(void)
 		 */
 		if (!said) {
 			said = true;
-			say("hakios: store: FairPlay's own function is NOT replaced yet (%s)\n",
+			say("darwin: store: FairPlay's own function is NOT replaced yet (%s)\n",
 			    off != NULL && *off != '0' ? "asked not to" : hook == NULL ? "no substrate"
 			    : "AppleMediaServices is not loaded yet; will try again as images arrive");
 		}
@@ -6309,7 +6309,7 @@ hook_fairplay(void)
 	}
 	done = true;
 	hook(target, (void *)new_fp_get_device_type, (void **)&old_fp_get_device_type);
-	say("hakios: store: AMSFairPlayGetDeviceType (%p) is replaced before anything can block in it\n",
+	say("darwin: store: AMSFairPlayGetDeviceType (%p) is replaced before anything can block in it\n",
 	    target);
 	/* ... and the hardware-info fetch the Mescal session needs before signData (0x18ccd460c on 24B119):
 	 * without it signData->sapd is never reached and the storefront apiToken goes unsigned (amp-api = status 0). */
@@ -6317,7 +6317,7 @@ hook_fairplay(void)
 		void *hw = (void *)(0x18ccd460cUL + slide);
 
 		hook(hw, (void *)new_fp_get_hardware_info, (void **)&old_fp_get_hardware_info);
-		say("hakios: store: AMSFairPlayGetHardwareInfo (%p) is replaced so Mescal reaches signData -> sapd\n", hw);
+		say("darwin: store: AMSFairPlayGetHardwareInfo (%p) is replaced so Mescal reaches signData -> sapd\n", hw);
 	}
 	(void)0;
 }
@@ -6325,7 +6325,7 @@ hook_fairplay(void)
 static void
 hook_xpc_sessions(void)
 {
-	const char *wanted = knob("HAKIOS_XPC_SESSIONS");
+	const char *wanted = knob("DARWIN_XPC_SESSIONS");
 	void *substrate;
 	MSHookFunction_t hook;
 	void *create, *activate, *send;
@@ -6367,7 +6367,7 @@ hook_xpc_sessions(void)
 		}
 	}
 	if (hook == NULL || create == NULL || activate == NULL || send == NULL) {
-		say("hakios: store: xpc sessions are not named (substrate %s, create %s, activate %s, send %s)\n",
+		say("darwin: store: xpc sessions are not named (substrate %s, create %s, activate %s, send %s)\n",
 		    hook != NULL ? "yes" : "no", create != NULL ? "yes" : "no", activate != NULL ? "yes" : "no",
 		    send != NULL ? "yes" : "no");
 		return;
@@ -6376,11 +6376,11 @@ hook_xpc_sessions(void)
 	hook(create, (void *)new_session_create, (void **)&old_session_create);
 	hook(activate, (void *)new_session_activate, (void **)&old_session_activate);
 	hook(send, (void *)new_session_send_sync, (void **)&old_session_send_sync);
-	say("hakios: store: xpc sessions will be named\n");
+	say("darwin: store: xpc sessions will be named\n");
 }
 
 /*
- * Off unless asked for (exec_env=NAME:HAKIOS_NAME_SERVICES=1). Naming services means saying a line from
+ * Off unless asked for (exec_env=NAME:DARWIN_NAME_SERVICES=1). Naming services means saying a line from
  * inside the function that opens a connection, and where a process's os_log goes to logd over XPC rather
  * than to standard error, logging opens connections: the line about a connection opens a connection,
  * which is logged. appstored died of that recursion -- stack overflows that appeared only in the runs
@@ -6390,7 +6390,7 @@ hook_xpc_sessions(void)
 static void
 hook_mach_services(void)
 {
-	const char *wanted = knob("HAKIOS_NAME_SERVICES");
+	const char *wanted = knob("DARWIN_NAME_SERVICES");
 
 	if (wanted == NULL || *wanted == '0') {
 		return;
@@ -6403,17 +6403,17 @@ hook_mach_services(void)
 		substrate = dlopen("/var/jb/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate", RTLD_NOW);
 	}
 	if (substrate == NULL) {
-		say("hakios: store: no substrate: mach services are not named\n");
+		say("darwin: store: no substrate: mach services are not named\n");
 		return;
 	}
 	hook = (MSHookFunction_t)dlsym(substrate, "MSHookFunction");
 	target = dlsym(RTLD_DEFAULT, "xpc_connection_create_mach_service");
 	if (hook == NULL || target == NULL) {
-		say("hakios: store: no MSHookFunction or no xpc_connection_create_mach_service\n");
+		say("darwin: store: no MSHookFunction or no xpc_connection_create_mach_service\n");
 		return;
 	}
 	hook(target, (void *)new_xpc_mach_service, (void **)&old_xpc_mach_service);
-	say("hakios: store: mach services will be named (xpc_connection_create_mach_service at %p)\n", target);
+	say("darwin: store: mach services will be named (xpc_connection_create_mach_service at %p)\n", target);
 }
 
 /*
@@ -6433,7 +6433,7 @@ no_remote_signing(__unused id self, __unused SEL cmd)
 
 	if (!told) {
 		told = 1;
-		say("hakios: store: remote security signing answered NO: the signature is made here, by sapd\n");
+		say("darwin: store: remote security signing answered NO: the signature is made here, by sapd\n");
 	}
 	return NO;
 }
@@ -6451,7 +6451,7 @@ new_xpc_init(id self, SEL cmd, id name, unsigned long options)
 {
 	char text[160];
 
-	say("hakios: store: XPC connection to %s\n", name != NULL ? text_of(name, text, sizeof(text)) : "(no name)");
+	say("darwin: store: XPC connection to %s\n", name != NULL ? text_of(name, text, sizeof(text)) : "(no name)");
 	return old_xpc_init(self, cmd, name, options);
 }
 
@@ -6464,7 +6464,7 @@ who_i_am(void)
 }
 
 /*
- * AN ACCOUNT WHERE THE PHONE HAS NONE (HAKIOS_FAKE_ACCOUNT=1).
+ * AN ACCOUNT WHERE THE PHONE HAS NONE (DARWIN_FAKE_ACCOUNT=1).
  *
  * -[ACAccountStore ams_localiTunesAccount] answers nil here, and AMS says so sixteen times a run --
  * "Local account not found", through XPC, which is accountsd's answer and not ours. iOS makes that
@@ -6502,7 +6502,7 @@ fabricated_account(id store)
 		long n = all != NULL ? ((long (*)(id, SEL))objc_msgSend)(all, sel_registerName("count")) : -1;
 		char text[200] = "?";
 
-		say("hakios: store: this store has %ld account(s); the iTunes type is %s; they are %.150s\n",
+		say("darwin: store: this store has %ld account(s); the iTunes type is %s; they are %.150s\n",
 		    n, type != NULL ? "there" : "MISSING", all != NULL ? text_of(all, text, sizeof(text)) : "(nil)");
 	}
 	if (type == NULL) {
@@ -6524,7 +6524,7 @@ fabricated_account(id store)
 			((void (*)(id, SEL, id, id))objc_msgSend)(type, sel_registerName("setValue:forKey:"),
 			    (id)CFSTR("iTunes Store"), (id)CFSTR("accountTypeDescription"));
 		}
-		say("hakios: store: the database has no iTunes account type; one was %s here\n",
+		say("darwin: store: the database has no iTunes account type; one was %s here\n",
 		    type != NULL ? "made" : "NOT made");
 		if (type == NULL) {
 			return NULL;
@@ -6540,14 +6540,14 @@ fabricated_account(id store)
 	 * own synchronous save; if the daemon takes it, the account is in the database from then on and
 	 * nothing of ours is needed to find it.
 	 */
-	if (knob("HAKIOS_SAVE_ACCOUNT") != NULL) {
+	if (knob("DARWIN_SAVE_ACCOUNT") != NULL) {
 		id saved = ((id (*)(id, SEL, id))objc_msgSend)(store, sel_registerName("ams_saveAccount:"), made);
 		char text[160] = "?";
 
-		say("hakios: store: offered the account to accountsd: %s\n",
+		say("darwin: store: offered the account to accountsd: %s\n",
 		    saved != NULL ? text_of(saved, text, sizeof(text)) : "nothing back");
 	}
-	say("hakios: store: INJECTED a local iTunes account (%p), which this phone has none of\n", (void *)made);
+	say("darwin: store: INJECTED a local iTunes account (%p), which this phone has none of\n", (void *)made);
 	{
 		/*
 		 * What AMS means by "local", read off the two constants -[ACAccount ams_isLocalAccount]
@@ -6561,7 +6561,7 @@ fabricated_account(id store)
 		id ident = *(id *)(uintptr_t)(0x1e2eb6610UL + slide);
 		char one[80] = "?", two[80] = "?";
 
-		say("hakios: store: a local account is one with the property \"%s\" or the identifier \"%s\"\n",
+		say("darwin: store: a local account is one with the property \"%s\" or the identifier \"%s\"\n",
 		    text_of(key, one, sizeof(one)), text_of(ident, two, sizeof(two)));
 	}
 	return made;
@@ -6602,7 +6602,7 @@ account_continue_with_block(id self, SEL cmd, void *block)
 	(void)cmd;
 	if (!said) {
 		said = true;
-		say("hakios: store: the account was sent a promise's message; the block is called with the "
+		say("darwin: store: the account was sent a promise's message; the block is called with the "
 		    "account itself\n");
 	}
 	if (b != NULL && b->invoke != NULL) {
@@ -6631,7 +6631,7 @@ teach_account_to_be_a_promise(void)
 		class_addMethod(account_class, sel_registerName("thenWithBlock:"),
 		    (IMP)account_continue_with_block, "@@:@?");
 	}
-	say("hakios: store: ACAccount now answers -continueWithBlock: and -thenWithBlock:\n");
+	say("darwin: store: ACAccount now answers -continueWithBlock: and -thenWithBlock:\n");
 }
 
 /*
@@ -6670,7 +6670,7 @@ new_type_with_identifier(id self, SEL cmd, id identifier)
 		snprintf(said[count], sizeof(said[0]), "%s", text);
 		count++;
 	}
-	say("hakios: store: the account type \"%.70s\" was asked for: %s\n", text,
+	say("darwin: store: the account type \"%.70s\" was asked for: %s\n", text,
 	    type != NULL ? "there" : "NOT THERE");
 	return type;
 }
@@ -6686,7 +6686,7 @@ new_local_itunes_account(id self, SEL cmd)
 	if (account != NULL) {
 		return account;
 	}
-	fake = knob("HAKIOS_FAKE_ACCOUNT");
+	fake = knob("DARWIN_FAKE_ACCOUNT");
 	if (fake == NULL || *fake == '0') {
 		return NULL;           /* nothing of ours by default: the account is a switch, not a policy */
 	}
@@ -6698,7 +6698,7 @@ new_local_itunes_account(id self, SEL cmd)
 	 */
 	teach_account_to_be_a_promise();
 	/*
-	 * ... as a finished promise where the caller wants one (HAKIOS_LOCAL_ACCOUNT_IS_PROMISE=1). In
+	 * ... as a finished promise where the caller wants one (DARWIN_LOCAL_ACCOUNT_IS_PROMISE=1). In
 	 * amsaccountsd the answer is sent -continueWithBlock:, which an ACAccount does not know: the daemon
 	 * died of that selector the first time it was given an account (UNCAUGHT NSInvalidArgumentException,
 	 * run 020257). It is the same shape as its sibling, _ams_localiTunesAccountForAccountMediaType:,
@@ -6711,7 +6711,7 @@ new_local_itunes_account(id self, SEL cmd)
 		 * Store sends it -ams_storefrontForMediaType: (and died of it with a promise). Measured both
 		 * ways round, one run each.
 		 */
-		const char *as_promise = knob("HAKIOS_LOCAL_ACCOUNT_IS_PROMISE");
+		const char *as_promise = knob("DARWIN_LOCAL_ACCOUNT_IS_PROMISE");
 		Class promise_class = as_promise != NULL && *as_promise != '0'
 		    ? objc_getClass("AMSPromise") : Nil;
 
@@ -6722,7 +6722,7 @@ new_local_itunes_account(id self, SEL cmd)
 
 			if (!said) {
 				said = true;
-				say("hakios: store: ams_localiTunesAccount answers a finished promise, not the "
+				say("darwin: store: ams_localiTunesAccount answers a finished promise, not the "
 				    "account itself\n");
 			}
 			return promise;
@@ -6741,7 +6741,7 @@ new_is_local_account(id self, SEL cmd)
 
 		if (!said) {
 			said = true;
-			say("hakios: store: the account we made says it is the local one\n");
+			say("darwin: store: the account we made says it is the local one\n");
 		}
 		return YES;
 	}
@@ -6749,7 +6749,7 @@ new_is_local_account(id self, SEL cmd)
 }
 
 /*
- * THE STOREFRONT PUT ON THE ACCOUNT ITSELF (HAKIOS_SET_STOREFRONT=1).
+ * THE STOREFRONT PUT ON THE ACCOUNT ITSELF (DARWIN_SET_STOREFRONT=1).
  *
  * With the account types made, AMS makes its own local account -- and then says "The local account
  * doesn't have a storefront", because a storefront is a property of the record and this one has none.
@@ -6761,7 +6761,7 @@ new_is_local_account(id self, SEL cmd)
 static void
 put_storefront_on(id store, id account)
 {
-	const char *wanted = knob("HAKIOS_SET_STOREFRONT");
+	const char *wanted = knob("DARWIN_SET_STOREFRONT");
 	static bool done;
 	id saved;
 
@@ -6775,7 +6775,7 @@ put_storefront_on(id store, id account)
 	{
 		char text[160] = "nothing back";
 
-		say("hakios: store: the storefront was put on the account itself; the save said %.120s\n",
+		say("darwin: store: the storefront was put on the account itself; the save said %.120s\n",
 		    saved != NULL ? text_of(saved, text, sizeof(text)) : text);
 	}
 }
@@ -6808,14 +6808,14 @@ local_account_of(id store, const char *who)
 			    sel_registerName("count")) : -1;
 			char two[260] = "?";
 
-			say("hakios: store: the accounts database gives this process %ld account(s), the iTunes "
+			say("darwin: store: the accounts database gives this process %ld account(s), the iTunes "
 			    "type %s and %ld of that type: %.200s\n", n, type != NULL ? "is there" : "is MISSING",
 			    m, of_type != NULL ? text_of(of_type, two, sizeof(two)) : "(nil)");
 			(void)text;
 		}
 	}
 	if (account == NULL) {
-		const char *fake = knob("HAKIOS_FAKE_ACCOUNT");
+		const char *fake = knob("DARWIN_FAKE_ACCOUNT");
 
 		if (fake != NULL && *fake != '0') {
 			account = fabricated_account(store);
@@ -6834,7 +6834,7 @@ local_account_of(id store, const char *who)
 		told++;
 		char text[260];
 
-		say("hakios: store(%s): %s answered at once (call %d), %s\n", who_i_am(), who, told,
+		say("darwin: store(%s): %s answered at once (call %d), %s\n", who_i_am(), who, told,
 		    account != NULL ? text_of(account, text, sizeof(text)) : "nothing");
 	}
 	return account;
@@ -6862,9 +6862,9 @@ new_active_account_type(id self, SEL cmd, void *media_type)
 	 * teach_account_to_be_a_promise's stand-in run and crash in the continuation block (objc_retain on a
 	 * bad block pointer, +[ASKClient getStorefrontIdentifierPromise:]_block_invoke, logs/034254-run.log).
 	 * A finished AMSPromise holding the local account lets Apple's own -continueWithBlock: copy and invoke
-	 * the block correctly. HAKIOS_ACTIVE_TYPE_ACCOUNT=1 returns the bare account (16.5 behaviour).
+	 * the block correctly. DARWIN_ACTIVE_TYPE_ACCOUNT=1 returns the bare account (16.5 behaviour).
 	 */
-	bare = knob("HAKIOS_ACTIVE_TYPE_ACCOUNT");
+	bare = knob("DARWIN_ACTIVE_TYPE_ACCOUNT");
 	if (bare != NULL && *bare != '0') {
 		return account;
 	}
@@ -6889,7 +6889,7 @@ new_active_account_type(id self, SEL cmd, void *media_type)
  * the connection it makes next never returns").
  *
  * So these four are the asynchronous doors. Unasked, they only count themselves and pass through --
- * which already says WHICH one a daemon uses. With HAKIOS_ANSWER_ACCOUNT_QUERIES=1 the completion is
+ * which already says WHICH one a daemon uses. With DARWIN_ANSWER_ACCOUNT_QUERIES=1 the completion is
  * called here, with the local account, and accountsd is not waited for at all.
  */
 static void (*old_accounts_ids_props)(id, SEL, void *, void *, void *);
@@ -6915,7 +6915,7 @@ hand_the_accounts_to(void *completion, id store, const char *who)
 	}
 	if (told < 4) {
 		told++;
-		say("hakios: store(%s): %s answered here, with %s, instead of waiting for accountsd\n",
+		say("darwin: store(%s): %s answered here, with %s, instead of waiting for accountsd\n",
 		    who_i_am(), who, account != NULL ? "the local account" : "an empty list");
 	}
 	if (b != NULL && b->invoke != NULL) {
@@ -6926,7 +6926,7 @@ hand_the_accounts_to(void *completion, id store, const char *who)
 static bool
 answer_account_queries(void)
 {
-	const char *on = knob("HAKIOS_ANSWER_ACCOUNT_QUERIES");
+	const char *on = knob("DARWIN_ANSWER_ACCOUNT_QUERIES");
 
 	return on != NULL && *on != '0';
 }
@@ -6985,7 +6985,7 @@ static id (*old_accounts_with_type_id)(id, SEL, void *);
 
 /*
  * A list's description begins with a newline, so printing it says nothing: the count is the measurement.
- * And with HAKIOS_LIST_ACCOUNT=1 an empty list is replaced by the one account this phone does have --
+ * And with DARWIN_LIST_ACCOUNT=1 an empty list is replaced by the one account this phone does have --
  * appstored asks ams_activeiTunesAccount exactly once (it answers, with the account) and then asks this
  * door, whose answer is what its ActiveAccountObserver keeps as "(null)".
  */
@@ -7011,7 +7011,7 @@ static id
 new_accounts_with_type(id self, SEL cmd, void *type)
 {
 	id answer = old_accounts_with_type != NULL ? old_accounts_with_type(self, cmd, type) : NULL;
-	const char *fill = knob("HAKIOS_LIST_ACCOUNT");
+	const char *fill = knob("DARWIN_LIST_ACCOUNT");
 	long n = how_many(answer);
 	static int told;
 
@@ -7021,7 +7021,7 @@ new_accounts_with_type(id self, SEL cmd, void *type)
 		if (ours != NULL) {
 			if (told < 3) {
 				told++;
-				say("hakios: store(%s): accountsWithAccountType: answered %ld; the local account "
+				say("darwin: store(%s): accountsWithAccountType: answered %ld; the local account "
 				    "is handed back instead\n", who_i_am(), n);
 			}
 			return ours;
@@ -7029,7 +7029,7 @@ new_accounts_with_type(id self, SEL cmd, void *type)
 	}
 	if (told < 3) {
 		told++;
-		say("hakios: store(%s): accountsWithAccountType: answered %ld account(s)\n", who_i_am(), n);
+		say("darwin: store(%s): accountsWithAccountType: answered %ld account(s)\n", who_i_am(), n);
 	}
 	return answer;
 }
@@ -7041,7 +7041,7 @@ new_accounts_with_type_id(id self, SEL cmd, void *identifier)
 	    : NULL;
 	static int told;
 
-	const char *fill = knob("HAKIOS_LIST_ACCOUNT");
+	const char *fill = knob("DARWIN_LIST_ACCOUNT");
 	long n = how_many(answer);
 
 	if (fill != NULL && *fill != '0' && n <= 0) {
@@ -7050,7 +7050,7 @@ new_accounts_with_type_id(id self, SEL cmd, void *identifier)
 		if (ours != NULL) {
 			if (told < 3) {
 				told++;
-				say("hakios: store(%s): accountsWithAccountTypeIdentifier: answered %ld; the "
+				say("darwin: store(%s): accountsWithAccountTypeIdentifier: answered %ld; the "
 				    "local account is handed back instead\n", who_i_am(), n);
 			}
 			return ours;
@@ -7058,7 +7058,7 @@ new_accounts_with_type_id(id self, SEL cmd, void *identifier)
 	}
 	if (told < 3) {
 		told++;
-		say("hakios: store(%s): accountsWithAccountTypeIdentifier: answered %ld account(s)\n",
+		say("darwin: store(%s): accountsWithAccountTypeIdentifier: answered %ld account(s)\n",
 		    who_i_am(), n);
 	}
 	return answer;
@@ -7073,7 +7073,7 @@ new_accounts_with_type_id(id self, SEL cmd, void *identifier)
  * after it is ever reached -- _queryItemsForClientInfo:, the anisette headers, the cookies themselves are
  * all "NEVER ENTERED" -- so this one call is what the whole catalog waits on.
  *
- * With HAKIOS_NO_COOKIE_SERVICE=1 it is answered here, at once, with nothing: a proxy that could not be
+ * With DARWIN_NO_COOKIE_SERVICE=1 it is answered here, at once, with nothing: a proxy that could not be
  * had is a case the caller must already handle, and this library answers the cookie question itself
  * anyway (ams_addCookiesForAccount:... answers empty).
  */
@@ -7088,7 +7088,7 @@ static id (*old_cookie_props)(id, SEL, void *, BOOL, void *);
 static id
 new_cookie_props(id self, SEL cmd, void *account, BOOL db_only, void *error)
 {
-	const char *local = knob("HAKIOS_LOCAL_COOKIE_SERVICE");
+	const char *local = knob("DARWIN_LOCAL_COOKIE_SERVICE");
 	static int told;
 
 	(void)self, (void)cmd, (void)account, (void)db_only;
@@ -7098,7 +7098,7 @@ new_cookie_props(id self, SEL cmd, void *account, BOOL db_only, void *error)
 		}
 		if (told < 3) {
 			told++;
-			say("hakios: store(%s): cookie properties answered empty, without the daemon\n",
+			say("darwin: store(%s): cookie properties answered empty, without the daemon\n",
 			    who_i_am());
 		}
 		return ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("NSArray"), sel_registerName("array"));
@@ -7122,13 +7122,13 @@ static id (*old_abc_proxy_sync)(id, SEL, void *);
 static id
 no_broker_service(id self, SEL cmd, void *error, const char *which, id (*original)(id, SEL, void *))
 {
-	const char *off = knob("HAKIOS_NO_COOKIE_SERVICE");
+	const char *off = knob("DARWIN_NO_COOKIE_SERVICE");
 	static int told;
 
 	if (off != NULL && *off != '0') {
 		if (told < 6) {
 			told++;
-			say("hakios: store(%s): the %s service proxy is answered here, with nothing, "
+			say("darwin: store(%s): the %s service proxy is answered here, with nothing, "
 			    "instead of waiting on the broker\n", who_i_am(), which);
 		}
 		return NULL;
@@ -7139,11 +7139,11 @@ no_broker_service(id self, SEL cmd, void *error, const char *which, id (*origina
 static id
 new_cookie_proxy_sync(id self, SEL cmd, void *error)
 {
-	const char *local = knob("HAKIOS_LOCAL_COOKIE_SERVICE");
+	const char *local = knob("DARWIN_LOCAL_COOKIE_SERVICE");
 	static int told;
 
 	/*
-	 * Returning nil (HAKIOS_NO_COOKIE_SERVICE) unblocks the hang but breaks cookies, and letting the
+	 * Returning nil (DARWIN_NO_COOKIE_SERVICE) unblocks the hang but breaks cookies, and letting the
 	 * call through hangs on the broker. The third way: hand back a LOCAL AMSCookieService -- a real
 	 * object that answers getCookiePropertiesForAccount:... from the on-device cookie store (empty here)
 	 * without any XPC, so cookies "work" empty and nothing waits on amsaccountsd. 16.5 loaded the
@@ -7158,7 +7158,7 @@ new_cookie_proxy_sync(id self, SEL cmd, void *error)
 		if (made != NULL) {
 			if (told < 3) {
 				told++;
-				say("hakios: store(%s): the cookie proxy is a local AMSCookieService; no XPC, no "
+				say("darwin: store(%s): the cookie proxy is a local AMSCookieService; no XPC, no "
 				    "wait\n", who_i_am());
 			}
 			return made;
@@ -7209,12 +7209,12 @@ new_client_info(id self, SEL cmd)
 
 	if (in < 3) {
 		in++;
-		say("hakios: store(%s): -> clientInfo (call %d)\n", who_i_am(), in);
+		say("darwin: store(%s): -> clientInfo (call %d)\n", who_i_am(), in);
 	}
 	answer = old_client_info != NULL ? old_client_info(self, cmd) : NULL;
 	if (out < 3) {
 		out++;
-		say("hakios: store(%s): <- clientInfo (call %d)\n", who_i_am(), out);
+		say("darwin: store(%s): <- clientInfo (call %d)\n", who_i_am(), out);
 	}
 	return answer;
 }
@@ -7227,12 +7227,12 @@ new_cookie_names(id self, SEL cmd, void *profile)
 
 	if (in < 3) {
 		in++;
-		say("hakios: store(%s): -> _URLCookieNamesForProfile: (call %d)\n", who_i_am(), in);
+		say("darwin: store(%s): -> _URLCookieNamesForProfile: (call %d)\n", who_i_am(), in);
 	}
 	answer = old_cookie_names != NULL ? old_cookie_names(self, cmd, profile) : NULL;
 	if (out < 3) {
 		out++;
-		say("hakios: store(%s): <- _URLCookieNamesForProfile: (call %d)\n", who_i_am(), out);
+		say("darwin: store(%s): <- _URLCookieNamesForProfile: (call %d)\n", who_i_am(), out);
 	}
 	return answer;
 }
@@ -7242,7 +7242,7 @@ new_cookie_names(id self, SEL cmd, void *profile)
  * for types client is not authorized to access" in its own log, and all four of the daemon's gates are
  * replaced and never called. What the client looks at is the account type's access keys
  * (-[ACAccountType accessKeys], -[ACAccountStore accessKeysForAccountType:]). An empty set is a client
- * that may not look. With HAKIOS_GRANT_ACCOUNT_ACCESS=1 the type answers with a set holding its own
+ * that may not look. With DARWIN_GRANT_ACCOUNT_ACCESS=1 the type answers with a set holding its own
  * identifier, which is the shape of a key.
  */
 static id (*old_access_keys)(id, SEL);
@@ -7265,7 +7265,7 @@ keys_or_ours(id answer, id type)
 	}
 	if (told < 3) {
 		told++;
-		say("hakios: store: the account type had no access keys; its own identifier is answered\n");
+		say("darwin: store: the account type had no access keys; its own identifier is answered\n");
 	}
 	return ((id (*)(Class, SEL, id))objc_msgSend)(objc_getClass("NSSet"),
 	    sel_registerName("setWithObject:"), identifier);
@@ -7275,7 +7275,7 @@ static id
 new_access_keys(id self, SEL cmd)
 {
 	id answer = old_access_keys != NULL ? old_access_keys(self, cmd) : NULL;
-	const char *on = knob("HAKIOS_GRANT_ACCOUNT_ACCESS");
+	const char *on = knob("DARWIN_GRANT_ACCOUNT_ACCESS");
 
 	if (on == NULL || *on == '0') {
 		return answer;
@@ -7287,7 +7287,7 @@ static id
 new_access_keys_for(id self, SEL cmd, void *type)
 {
 	id answer = old_access_keys_for != NULL ? old_access_keys_for(self, cmd, type) : NULL;
-	const char *on = knob("HAKIOS_GRANT_ACCOUNT_ACCESS");
+	const char *on = knob("DARWIN_GRANT_ACCOUNT_ACCESS");
 
 	if (on == NULL || *on == '0') {
 		return answer;
@@ -7305,7 +7305,7 @@ new_access_keys_for(id self, SEL cmd, void *type)
  *      completion:]_block_invoke
  * So AMS asks the account store for the local account, is refused, and wraps the refusal. This hands it
  * the account instead: when it was given none and an error, the error is dropped and the account this
- * phone does have is put in its place. HAKIOS_FEED_LOCAL_ACCOUNT=1.
+ * phone does have is put in its place. DARWIN_FEED_LOCAL_ACCOUNT=1.
  */
 static id (*old_handle_fetched)(id, SEL, void *, void *, BOOL, void *, void *);
 
@@ -7313,7 +7313,7 @@ static id
 new_handle_fetched(id self, SEL cmd, void *account, void *fetch_error, BOOL must_have_storefront,
     void *media_type, void *error)
 {
-	const char *on = knob("HAKIOS_FEED_LOCAL_ACCOUNT");
+	const char *on = knob("DARWIN_FEED_LOCAL_ACCOUNT");
 	static int told;
 
 	if (on != NULL && *on != '0' && account == NULL) {
@@ -7328,7 +7328,7 @@ new_handle_fetched(id self, SEL cmd, void *account, void *fetch_error, BOOL must
 				char text[200];
 
 				told++;
-				say("hakios: store(%s): the local account was refused; %s is handed over "
+				say("darwin: store(%s): the local account was refused; %s is handed over "
 				    "instead\n", who_i_am(), text_of(ours, text, sizeof(text)));
 			}
 			return old_handle_fetched != NULL ? old_handle_fetched(self, cmd, ours, NULL,
@@ -7345,7 +7345,7 @@ new_handle_fetched(id self, SEL cmd, void *account, void *fetch_error, BOOL must
 				char text[200];
 
 				told++;
-				say("hakios: store(%s): the local account was refused and none could be "
+				say("darwin: store(%s): the local account was refused and none could be "
 				    "fetched here; a made one is handed over: %s\n", who_i_am(),
 				    text_of(ours, text, sizeof(text)));
 			}
@@ -7354,7 +7354,7 @@ new_handle_fetched(id self, SEL cmd, void *account, void *fetch_error, BOOL must
 		}
 		if (told < 3) {
 			told++;
-			say("hakios: store(%s): the local account was refused and this process has none to "
+			say("darwin: store(%s): the local account was refused and this process has none to "
 			    "hand over\n", who_i_am());
 		}
 	}
@@ -7368,7 +7368,7 @@ new_handle_fetched(id self, SEL cmd, void *account, void *fetch_error, BOOL must
  * (cbz w25, ...), falls into a block that does `mov w3, #0x9` and builds the error. Forcing the permit
  * method to YES fires but does not clear the error (still made at the same site), which means a second
  * accountsd instance or calls that reach it another way. So this is taken at the method: with
- * HAKIOS_BYPASS_ACCOUNT_FILTER=1 the filter forwards straight to its backingAccountStore, which does the
+ * DARWIN_BYPASS_ACCOUNT_FILTER=1 the filter forwards straight to its backingAccountStore, which does the
  * fetch without the client-permission gate.
  */
 static void (*old_filter_accounts)(id, SEL, void *, void *, void *);
@@ -7376,7 +7376,7 @@ static void (*old_filter_accounts)(id, SEL, void *, void *, void *);
 static void
 new_filter_accounts(id self, SEL cmd, void *type, void *options, void *completion)
 {
-	const char *on = knob("HAKIOS_BYPASS_ACCOUNT_FILTER");
+	const char *on = knob("DARWIN_BYPASS_ACCOUNT_FILTER");
 	static int told;
 
 	if (on != NULL && *on != '0') {
@@ -7387,7 +7387,7 @@ new_filter_accounts(id self, SEL cmd, void *type, void *options, void *completio
 		    sel_registerName("respondsToSelector:"), sel)) {
 			if (told < 3) {
 				told++;
-				say("hakios: store(%s): the account filter is bypassed; the backing store "
+				say("darwin: store(%s): the account filter is bypassed; the backing store "
 				    "answers directly\n", who_i_am());
 			}
 			((void (*)(id, SEL, void *, void *, void *))objc_msgSend)(backing, sel, type, options,
@@ -7406,7 +7406,7 @@ new_filter_accounts(id self, SEL cmd, void *type, void *options, void *completio
  * flags and region are synced from Apple's server for a fabricated account the server does not know, so
  * they fail, and AppStoreKit's bootstrap does not leave onboarding for presentingContent. These answer
  * performSync with an already-finished promise, so the bootstrap treats the sync as done and goes on --
- * where it then makes the Mescal-signed amp-api request that sapd can sign. HAKIOS_FAKE_FLAG_SYNC=1.
+ * where it then makes the Mescal-signed amp-api request that sapd can sign. DARWIN_FAKE_FLAG_SYNC=1.
  */
 static id (*old_flags_sync)(id, SEL);
 static id (*old_region_perform)(id, SEL);
@@ -7425,7 +7425,7 @@ a_finished_promise(void)
 static id
 new_flags_sync(id self, SEL cmd)
 {
-	const char *on = knob("HAKIOS_FAKE_FLAG_SYNC");
+	const char *on = knob("DARWIN_FAKE_FLAG_SYNC");
 	static int told;
 
 	if (on == NULL || *on == '0') {
@@ -7433,7 +7433,7 @@ new_flags_sync(id self, SEL cmd)
 	}
 	if (told < 3) {
 		told++;
-		say("hakios: store(%s): AMSSyncAccountFlagsTask answered finished, without the server\n",
+		say("darwin: store(%s): AMSSyncAccountFlagsTask answered finished, without the server\n",
 		    who_i_am());
 	}
 	return a_finished_promise();
@@ -7442,7 +7442,7 @@ new_flags_sync(id self, SEL cmd)
 static id
 new_region_perform(id self, SEL cmd)
 {
-	const char *on = knob("HAKIOS_FAKE_FLAG_SYNC");
+	const char *on = knob("DARWIN_FAKE_FLAG_SYNC");
 	static int told;
 
 	if (on == NULL || *on == '0') {
@@ -7450,7 +7450,7 @@ new_region_perform(id self, SEL cmd)
 	}
 	if (told < 3) {
 		told++;
-		say("hakios: store(%s): AMSSyncRestrictedRegionTask answered finished, without the server\n",
+		say("darwin: store(%s): AMSSyncRestrictedRegionTask answered finished, without the server\n",
 		    who_i_am());
 	}
 	return a_finished_promise();
@@ -7464,7 +7464,7 @@ new_region_perform(id self, SEL cmd)
 static void
 watch_decoration(const char *step, void *request, id promise)
 {
-	const char *on = knob("HAKIOS_JS_SWAP"), *me = who_i_am();
+	const char *on = knob("DARWIN_JS_SWAP"), *me = who_i_am();
 	id url = request != NULL ? ((id (*)(id, SEL))objc_msgSend)((id)request, sel_registerName("URL")) : NULL;
 	char ub[300] = "-";
 
@@ -7517,11 +7517,11 @@ new_add_storefront_header(id self, SEL cmd, void *request, void *account, void *
 	if (url != NULL) {
 		text_of(url, text, sizeof(text));
 	}
-	say("hakios: store: STOREFRONT header step for %.140s, bag %s\n", text, bag != NULL ? "given" : "(nil)");
+	say("darwin: store: STOREFRONT header step for %.140s, bag %s\n", text, bag != NULL ? "given" : "(nil)");
 	if (strstr(text, "apiToken") != NULL && old_add_absinthe != NULL) {
 		void *use = bag != NULL ? bag : (void *)seen_bag;
 
-		say("hakios: store: the token request: asking the absinthe step for a signature (bag %s)\n",
+		say("darwin: store: the token request: asking the absinthe step for a signature (bag %s)\n",
 		    use != NULL ? "in hand" : "STILL NONE");
 		(void)old_add_absinthe((id)objc_getClass("AMSURLRequestDecoration"),
 		    sel_registerName("addAbsintheHeadersToRequest:buyParams:bag:shouldUseRemoteSigningIfAvailable:"),
@@ -7548,7 +7548,7 @@ new_add_guid_promise(id self, SEL cmd, void *request, void *promise, BOOL preser
 	if (url != NULL) {
 		text_of(url, text, sizeof(text));
 	}
-	say("hakios: store: a request is being built: %.200s (bag promise %s)\n", text,
+	say("darwin: store: a request is being built: %.200s (bag promise %s)\n", text,
 	    promise != NULL ? "given" : "NOT given");
 	id ret = old_add_guid_promise(self, cmd, request, promise, preserve);
 	watch_decoration("guid.promise", request, ret);
@@ -7569,7 +7569,7 @@ new_add_guid(id self, SEL cmd, void *request, void *bag, BOOL preserve)
 	if (url != NULL) {
 		text_of(url, text, sizeof(text));
 	}
-	say("hakios: store: a request is being built: %.200s (bag %s)\n", text, bag != NULL ? "given" : "NOT given");
+	say("darwin: store: a request is being built: %.200s (bag %s)\n", text, bag != NULL ? "given" : "NOT given");
 	keep_bag((id)bag, "the GUID step");
 	id ret = old_add_guid(self, cmd, request, bag, preserve);
 	watch_decoration("guid.parameter", request, ret);
@@ -7598,7 +7598,7 @@ say_request(const char *what, void *request, void *url_matched, void *bag)
 	if (url_matched != NULL) {
 		text_of((id)url_matched, matched, sizeof(matched));
 	}
-	say("hakios: store: %s %.200s (matching %.120s, bag %s)\n", what, text, matched,
+	say("darwin: store: %s %.200s (matching %.120s, bag %s)\n", what, text, matched,
 	    bag != NULL ? "given" : "NOT given");
 	keep_bag((id)bag, what);
 }
@@ -7642,7 +7642,7 @@ new_bag_for_profile(id self, SEL cmd, void *profile, long version, void *process
 		text_of((id)profile, text, sizeof(text));
 	}
 	bag = old_bag_for_profile(self, cmd, profile, version, process, provider, overlay);
-	say("hakios: store: a bag is asked for: profile %.60s version %ld -> %s\n", text, version,
+	say("darwin: store: a bag is asked for: profile %.60s version %ld -> %s\n", text, version,
 	    bag != NULL ? "a bag" : "nothing");
 	return bag;
 }
@@ -7657,10 +7657,10 @@ new_add_absinthe(id self, SEL cmd, void *request, void *buy_params, void *bag, B
 		text_of(url, urltext, sizeof(urltext));
 	}
 	if (bag == NULL && seen_bag != NULL) {
-		say("hakios: store: ABSINTHE step for %.120s had NO bag: handed the kept one\n", urltext);
+		say("darwin: store: ABSINTHE step for %.120s had NO bag: handed the kept one\n", urltext);
 		bag = (void *)seen_bag;
 	} else {
-		say("hakios: store: ABSINTHE step for %.120s, bag %s, remote signing %d\n", urltext,
+		say("darwin: store: ABSINTHE step for %.120s, bag %s, remote signing %d\n", urltext,
 		    bag != NULL ? "given" : "(nil) and none kept", remote_signing ? 1 : 0);
 	}
 	id ret = old_add_absinthe(self, cmd, request, buy_params, bag, remote_signing);
@@ -7682,16 +7682,16 @@ new_data_task_promise(id self, SEL _cmd, id request)
 
 			if (mut != NULL) {
 				old_addAnisette(mut, anisette_cmd, anisette_account, anisette_type, anisette_bag);
-				say("hakios: store: INJECTED device anisette into the apiToken request (the store's own account/type/bag)\n");
+				say("darwin: store: INJECTED device anisette into the apiToken request (the store's own account/type/bag)\n");
 				request = mut;
 			}
 		} else {
-			say("hakios: store: apiToken request seen but no anisette args captured yet; sent as is\n");
+			say("darwin: store: apiToken request seen but no anisette args captured yet; sent as is\n");
 		}
 	}
 	promise = old_data_task_promise(self, _cmd, request);
 	returned[COUNT_dataTaskPromise]++;
-	say("hakios: store: STEP dataTaskPromiseWithRequest: -> %s\n", text_of(promise, buffer, sizeof(buffer)));
+	say("darwin: store: STEP dataTaskPromiseWithRequest: -> %s\n", text_of(promise, buffer, sizeof(buffer)));
 	return promise;
 }
 
@@ -7704,7 +7704,7 @@ new_data_task(id self, SEL _cmd, id request)
 	entered[COUNT_dataTask]++;
 	task = old_data_task(self, _cmd, request);
 	returned[COUNT_dataTask]++;
-	say("hakios: store: STEP dataTaskWithRequest: -> %s\n", text_of(task, buffer, sizeof(buffer)));
+	say("darwin: store: STEP dataTaskWithRequest: -> %s\n", text_of(task, buffer, sizeof(buffer)));
 	return task;
 }
 
@@ -7747,7 +7747,7 @@ new_##name(id self, SEL cmd, void *a) \
 { \
 	unsigned n = step_in(COUNT_##name); \
 	void *result = old_##name(self, cmd, a); \
-	say("hakios: store: #%u is for promise %p\n", n, (void *)self); \
+	say("darwin: store: #%u is for promise %p\n", n, (void *)self); \
 	step_out(COUNT_##name, n, result != NULL); \
 	return result; \
 }
@@ -7814,7 +7814,7 @@ new_fpDeviceType(id self, SEL _cmd)
 	(void)_cmd;
 	entered[COUNT_fpDeviceType]++;
 	returned[COUNT_fpDeviceType]++;
-	say("hakios: store: FairPlay device type answered INJECTED \"" FAIRPLAY_DEVICE_TYPE "\" "
+	say("darwin: store: FairPlay device type answered INJECTED \"" FAIRPLAY_DEVICE_TYPE "\" "
 	    "(not measured; the real one blocks for ever, see src/inject_fairplay.c)\n");
 	return (id)fairplay_device_type;
 }
@@ -7845,7 +7845,7 @@ new_afterUpdating(id self, SEL cmd, void *storefront)
 	entered[COUNT_afterUpdating]++;
 	account = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("ams_localiTunesAccount"));
 	returned[COUNT_afterUpdating]++;
-	say("hakios: store: _ams_localiTunesAccountAfterUpdatingStorefront: answered at once, %s\n",
+	say("darwin: store: _ams_localiTunesAccountAfterUpdatingStorefront: answered at once, %s\n",
 	    account != NULL ? "with the local account" : "with nothing");
 	return account;
 }
@@ -7879,7 +7879,7 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 	 */
 	teach_account_to_be_a_promise();
 	/*
-	 * AMS FIRST, NOW THAT THERE IS AN ACCOUNT TO FIND (HAKIOS_ACCOUNT_PASSTHROUGH=0 puts it back).
+	 * AMS FIRST, NOW THAT THERE IS AN ACCOUNT TO FIND (DARWIN_ACCOUNT_PASSTHROUGH=0 puts it back).
 	 *
 	 * This answer was written for a phone with no account at all, where the original waited for one that
 	 * was never coming. With the account types made, that is no longer the shape: with every hook of ours
@@ -7889,7 +7889,7 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 	 * for when it has none.
 	 */
 	{
-		const char *through = knob("HAKIOS_ACCOUNT_PASSTHROUGH");
+		const char *through = knob("DARWIN_ACCOUNT_PASSTHROUGH");
 
 		/* off unless asked for: with it on, amsaccountsd took two uncaught exceptions in the first run
 		 * (-[ACAccount continueWithBlock:], the two-shapes problem again, now on THEIR account), and a
@@ -7908,7 +7908,7 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 				teach_account_to_be_a_promise();
 				if (!said) {
 					said = true;
-					say("hakios: store: _ams_localiTunesAccountForAccountMediaType: answered by "
+					say("darwin: store: _ams_localiTunesAccountForAccountMediaType: answered by "
 					    "AMS itself, not by us\n");
 				}
 				returned[COUNT_afterUpdating]++;
@@ -7916,13 +7916,13 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 			}
 			if (!said) {
 				said = true;
-				say("hakios: store: AMS itself answered nothing for the account; ours stands in\n");
+				say("darwin: store: AMS itself answered nothing for the account; ours stands in\n");
 			}
 		}
 	}
 	account = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("ams_localiTunesAccount"));
 	if (account == NULL) {
-		const char *fake = knob("HAKIOS_FAKE_ACCOUNT");
+		const char *fake = knob("DARWIN_FAKE_ACCOUNT");
 
 		if (fake != NULL && *fake != '0') {
 			account = fabricated_account(self);
@@ -7935,7 +7935,7 @@ new_accountForMediaType(id self, SEL cmd, void *media_type, BOOL update_storefro
 	promise = promise_class != Nil ? ((id (*)(id, SEL, id))objc_msgSend)((id)promise_class,
 	    sel_registerName("promiseWithResult:"), account) : NULL;
 	returned[COUNT_afterUpdating]++;
-	say("hakios: store: _ams_localiTunesAccountForAccountMediaType:updateStorefront: answered at once with a "
+	say("darwin: store: _ams_localiTunesAccountForAccountMediaType:updateStorefront: answered at once with a "
 	    "finished promise, %s (promise %s)\n", account != NULL ? "the local account" : "nothing",
 	    promise != NULL ? "made" : "NOT MADE: no AMSPromise");
 	return promise;
@@ -7967,13 +7967,13 @@ new_bagValue(id self, SEL cmd, void *error)
 	entered[COUNT_bagValue]++;
 	frames_from((uintptr_t)__builtin_frame_address(0), frames, sizeof(frames));
 	/*
-	 * WHICH KEY NEVER COMES BACK (HAKIOS_BAG_TRACE=1, AppStore). A JS call into the native `bag` blocks
+	 * WHICH KEY NEVER COMES BACK (DARWIN_BAG_TRACE=1, AppStore). A JS call into the native `bag` blocks
 	 * for ever in -[AMSPromise resultWithError:] under this method (a sync wait nobody fulfils), and the
 	 * key of a read that never returns is never noted below. So each read is written to the marks file
 	 * before and after: the "bag>" with no "bag<" is the key the store's JS thread is stuck on.
 	 */
 	{
-		const char *trace = knob("HAKIOS_BAG_TRACE");
+		const char *trace = knob("DARWIN_BAG_TRACE");
 		const char *me = who_i_am();
 		bool tr = trace != NULL && *trace != '0' && me != NULL && strcmp(me, "AppStore") == 0;
 		char tkey[120] = "(no key)", tline[240];
@@ -8016,20 +8016,20 @@ new_bagValue(id self, SEL cmd, void *error)
 		 * THE TODAY TAB URL. "tabs/standard" comes back as the array of tab entries; the today entry
 		 * carries no editorial-page-names/ids, so Tab.editorialPageUrls is nil, pageUrl is nil, and the
 		 * Today page never issues its /v1/editorial GET. Splice the keys in so the GET is built (it then
-		 * leaves h3-off and sapd-signed; amp-api answers 200). HAKIOS_TODAY_URL gates it.
+		 * leaves h3-off and sapd-signed; amp-api answers 200). DARWIN_TODAY_URL gates it.
 		 */
 		if (result != NULL && (strcmp(kstr, "tabs/standard") == 0 || strcmp(kstr, "tabs") == 0)) {
-			const char *on = knob("HAKIOS_TODAY_URL");
+			const char *on = knob("DARWIN_TODAY_URL");
 			static bool told_class;
 
 			/* the patch below acts only on an NSArray: say what came back, once, when it is not that */
 			if (!told_class) {
 				told_class = true;
-				say("hakios: store: bag value %s is a %s\n", kstr, object_getClassName((id)result));
+				say("darwin: store: bag value %s is a %s\n", kstr, object_getClassName((id)result));
 			}
 
 			if (on != NULL && *on != '0') {
-				const char *slug = knob("HAKIOS_TODAY_SLUG");
+				const char *slug = knob("DARWIN_TODAY_SLUG");
 				static bool said;
 				id patched;
 
@@ -8039,7 +8039,7 @@ new_bagValue(id self, SEL cmd, void *error)
 				if (patched != (id)result) {
 					if (!said) {
 						said = true;
-						say("hakios: store: PATCHED Today tab via AMSBagValue(%s) slug=%s\n", kstr, slug);
+						say("darwin: store: PATCHED Today tab via AMSBagValue(%s) slug=%s\n", kstr, slug);
 					}
 					return (void *)patched;
 				}
@@ -8098,7 +8098,7 @@ log_small_body(id data)
 				body[i] = ' ';
 			}
 		}
-		say("hakios: store: small-body len=%ld %s\n", len, body);
+		say("darwin: store: small-body len=%ld %s\n", len, body);
 	}
 }
 
@@ -8243,7 +8243,7 @@ new_copyURLRequest(id self, SEL _cmd)
 			id error = NULL;
 
 			ssv_anisette(mut, &error);
-			say("hakios: store: ran SSVAnisetteAddHeadersToURLRequest on the apiToken request (error %p)\n",
+			say("darwin: store: ran SSVAnisetteAddHeadersToURLRequest on the apiToken request (error %p)\n",
 			    (void *)error);
 			CFRelease((CFTypeRef)request);	/* copyURLRequest returned +1; hand the caller mut's +1 instead */
 			return mut;
@@ -8284,7 +8284,7 @@ absinthe_requests_store(void)
 		if (arr != NULL) {
 			g_absinthe_requests_store = (id)CFRetain((CFTypeRef)arr);
 		} else {
-			say("hakios: store: absinthe-requests JSON parse FAILED\n");
+			say("darwin: store: absinthe-requests JSON parse FAILED\n");
 		}
 	}
 	return g_absinthe_requests_store;
@@ -8304,13 +8304,13 @@ new_arrayForKey_store(id self, SEL cmd, id key)
 	}
 	if (key != NULL && g_store_bagseen < 40) {
 		g_store_bagseen++;
-		say("hakios: store: bag arrayForKey key=\"%s\" -> %s\n", k, result != NULL ? "array" : "NIL");
+		say("darwin: store: bag arrayForKey key=\"%s\" -> %s\n", k, result != NULL ? "array" : "NIL");
 	}
 	if (result == NULL && strcmp(k, "absinthe-requests") == 0) {
 		id a = absinthe_requests_store();
 
 		if (a != NULL) {
-			say("hakios: store: INJECTED bag absinthe-requests via arrayForKey\n");
+			say("darwin: store: INJECTED bag absinthe-requests via arrayForKey\n");
 			return a;
 		}
 	}
@@ -8329,14 +8329,14 @@ new_bagValue_store(id self, SEL cmd, id key, long valueType)
 	}
 	if (key != NULL && g_store_bagseen < 40) {
 		g_store_bagseen++;
-		say("hakios: store: bag _bagValueForKey key=\"%s\" type=%ld -> %s\n", k, valueType,
+		say("darwin: store: bag _bagValueForKey key=\"%s\" type=%ld -> %s\n", k, valueType,
 		    result != NULL ? "value" : "NIL");
 	}
 	if (result == NULL && strcmp(k, "absinthe-requests") == 0) {
 		id a = absinthe_requests_store();
 
 		if (a != NULL) {
-			say("hakios: store: INJECTED bag absinthe-requests via _bagValueForKey\n");
+			say("darwin: store: INJECTED bag absinthe-requests via _bagValueForKey\n");
 			return a;
 		}
 	}
@@ -8363,7 +8363,7 @@ new_bagValue_store(id self, SEL cmd, id key, long valueType)
  * patch that crash-looped connect().
  *
  * The real status is said ONCE in every run whether the switch is on or not: that is the
- * measurement, and it costs nothing. HAKIOS_FORCE_REACHABLE=1 then answers Satisfied(1) for every
+ * measurement, and it costs nothing. DARWIN_FORCE_REACHABLE=1 then answers Satisfied(1) for every
  * NWPath in this process. It is a QUESTION, not a cure: if the bootstrap advances with it, the
  * stuck await was the path, and the work after that is why the path is Invalid at all (net_test
  * nwpath says the status; a missing State:/Network/Global/IPv4 in configd is the usual reason).
@@ -8375,12 +8375,12 @@ new_nwpath_status(id self, SEL sel)
 {
 	static bool said_real;
 	static bool said_forced;
-	const char *on = knob("HAKIOS_FORCE_REACHABLE");
+	const char *on = knob("DARWIN_FORCE_REACHABLE");
 	long real = old_nwpath_status != NULL ? old_nwpath_status(self, sel) : 0;
 
 	if (!said_real) {
 		said_real = true;
-		say("hakios: store: NWPath status %ld (1 satisfied, 3 satisfiable: reachable; 0 invalid, 2 unsatisfied: not)\n",
+		say("darwin: store: NWPath status %ld (1 satisfied, 3 satisfiable: reachable; 0 invalid, 2 unsatisfied: not)\n",
 		    real);
 	}
 	if (on == NULL || *on == '0') {
@@ -8388,7 +8388,7 @@ new_nwpath_status(id self, SEL sel)
 	}
 	if (!said_forced) {
 		said_forced = true;
-		say("hakios: store: NWPath status answered as 1 (satisfied) instead of %ld\n", real);
+		say("darwin: store: NWPath status answered as 1 (satisfied) instead of %ld\n", real);
 	}
 	return 1;
 }
@@ -8471,7 +8471,7 @@ static struct replacement replacements[] = {
 	  (IMP *)&old_should_mescal, false },
 	{ "AMSURLRequestDecoration", "addStoreFrontHeaderToRequest:forAccount:mediaType:bag:", true,
 	  (IMP)new_add_storefront_header, (IMP *)&old_add_storefront_header, false },
-	/* HAKIOS_KEEP_REGION_WAIT=1 leaves these alone, to compare the screen with and without the answer */
+	/* DARWIN_KEEP_REGION_WAIT=1 leaves these alone, to compare the screen with and without the answer */
 	{ "AMSSyncRestrictedRegionTask", "storefrontContainsRestrictedRegionsValueFromBag:", true,
 	  (IMP)no_restricted_region, &old_restricted_region, false },
 	{ "AMSSyncRestrictedRegionTask", "durationOfSyncRestrictedRegionValueFromBag:", true,
@@ -8565,7 +8565,7 @@ static struct replacement replacements[] = {
 	{ "_TtC9JetEngine12AMSKitAMSBag", "doubleForKey:", false, (IMP)new_akbag_double, (IMP *)&old_akbag_double, false },
 	{ "_TtC9JetEngine12AMSKitAMSBag", "integerForKey:", false, (IMP)new_akbag_integer, (IMP *)&old_akbag_integer, false },
 	{ "_TtC9JetEngine12AMSKitAMSBag", "createSnapshotWithCompletion:", false, (IMP)new_akbag_snapshot, (IMP *)&old_akbag_snapshot, false },
-	/* the store's JS app in clear text, as JetEngine hands it to JavaScriptCore (HAKIOS_JS_DUMP=1) */
+	/* the store's JS app in clear text, as JetEngine hands it to JavaScriptCore (DARWIN_JS_DUMP=1) */
 	{ "JSContext", "evaluateScript:", false, (IMP)new_js_eval, (IMP *)&old_js_eval, false },
 	{ "JSContext", "evaluateScript:withSourceURL:", false, (IMP)new_js_eval_url, (IMP *)&old_js_eval_url, false },
 	{ "JSScript", "scriptOfType:withSource:andSourceURL:andBytecodeCache:inVirtualMachine:error:", true,
@@ -8625,7 +8625,7 @@ replacement_count(void)
 }
 
 /*
- * FORCE A FRESH SESSION (HAKIOS_RESIDENT_INVALID=1). The jetpack is a JS app; the Today feed is fetched
+ * FORCE A FRESH SESSION (DARWIN_RESIDENT_INVALID=1). The jetpack is a JS app; the Today feed is fetched
  * BY the JS and that fetch never happens, so the store may be serving a cached/offline "resident
  * session" (JSFreshnessWatchdog) that persists across boots under var_store=1. AppStoreKit reads
  * `AppStoreKit_debugAlwaysTreatResidentSessionAsInvalid` (a JetEngine.PreferenceKey<Bool> from
@@ -8637,7 +8637,7 @@ static void
 set_resident_invalid(void)
 {
 	static bool done;
-	const char *on = knob("HAKIOS_RESIDENT_INVALID");
+	const char *on = knob("DARWIN_RESIDENT_INVALID");
 	const char *me = who_i_am();
 	id ud, std, key;
 
@@ -8654,7 +8654,7 @@ set_resident_invalid(void)
 	if (std != NULL && key != NULL) {
 		((void (*)(id, SEL, bool, id))objc_msgSend)(std, sel_registerName("setBool:forKey:"), true, key);
 		done = true;
-		say("hakios: store: AppStoreKit_debugAlwaysTreatResidentSessionAsInvalid=YES (force fresh session)\n");
+		say("darwin: store: AppStoreKit_debugAlwaysTreatResidentSessionAsInvalid=YES (force fresh session)\n");
 	}
 }
 
@@ -8662,7 +8662,7 @@ static void
 install_offline_watch(void)
 {
 	static bool done;
-	const char *on = knob("HAKIOS_WATCH_OFFLINE");
+	const char *on = knob("DARWIN_WATCH_OFFLINE");
 	const char *me = who_i_am();
 	MSHookFunction_t hook;
 
@@ -8677,15 +8677,15 @@ install_offline_watch(void)
 		return;
 	}
 	done = true;
-	hook((void *)(0x20b7d1d6cUL + slide), (void *)hakios_tramp_isoffline, &old_isoffline_g);
-	say("hakios: store: watching JSFreshnessWatchdog.isOfflineBag (read-only)\n");
+	hook((void *)(0x20b7d1d6cUL + slide), (void *)darwin_tramp_isoffline, &old_isoffline_g);
+	say("darwin: store: watching JSFreshnessWatchdog.isOfflineBag (read-only)\n");
 }
 
 static void
 install_bootstrap_watch(void)
 {
 	static bool done;
-	const char *on = knob("HAKIOS_WATCH_BOOTSTRAP");
+	const char *on = knob("DARWIN_WATCH_BOOTSTRAP");
 	const char *me = who_i_am();
 	MSHookFunction_t hook;
 
@@ -8700,9 +8700,9 @@ install_bootstrap_watch(void)
 		return;
 	}
 	done = true;
-	hook((void *)(0x20b7d37ccUL + slide), (void *)hakios_tramp_didfinish, &old_didfinish_g);
-	hook((void *)(0x20b7d29c8UL + slide), (void *)hakios_tramp_wdinit, &old_wdinit_g);
-	say("hakios: store: watching didFinishBootstrap + watchdog init isOffline (large funcs, safe)\n");
+	hook((void *)(0x20b7d37ccUL + slide), (void *)darwin_tramp_didfinish, &old_didfinish_g);
+	hook((void *)(0x20b7d29c8UL + slide), (void *)darwin_tramp_wdinit, &old_wdinit_g);
+	say("darwin: store: watching didFinishBootstrap + watchdog init isOffline (large funcs, safe)\n");
 }
 
 /*
@@ -8791,7 +8791,7 @@ note_swift_module(const struct mach_header *header)
 		if (!swift_module_in(module) && swift_module_count < sizeof(swift_modules) / sizeof(swift_modules[0])) {
 			strlcpy(swift_modules[swift_module_count], module, sizeof(swift_modules[0]));
 			__atomic_store_n(&swift_module_count, swift_module_count + 1, __ATOMIC_RELEASE);
-			say("hakios: store: %s is in: its Swift classes are looked for from now on\n", module);
+			say("darwin: store: %s is in: its Swift classes are looked for from now on\n", module);
 		}
 		return;
 	}
@@ -8848,7 +8848,7 @@ image_added(__unused const struct mach_header *header, __unused intptr_t image_s
 		if (super != NULL && method == (r->class_method ? class_getClassMethod(super, selector) :
 		    class_getInstanceMethod(super, selector))) {
 			r->done = true;
-			say("hakios: store: %c[%s %s] is inherited, not this class's: left alone\n",
+			say("darwin: store: %c[%s %s] is inherited, not this class's: left alone\n",
 			    r->class_method ? '+' : '-', r->class_name, r->selector);
 			continue;
 		}
@@ -8858,14 +8858,14 @@ image_added(__unused const struct mach_header *header, __unused intptr_t image_s
 			*r->original = original;
 		}
 		method_setImplementation(method, r->replacement);
-		say("hakios: store: %c[%s %s] taken (was %#lx unslid)\n", r->class_method ? '+' : '-', r->class_name,
+		say("darwin: store: %c[%s %s] taken (was %#lx unslid)\n", r->class_method ? '+' : '-', r->class_name,
 		    r->selector, (uintptr_t)original - slide);
 	}
 }
 
 __attribute__((constructor))
 static void
-hakios_store_init(void)
+darwin_store_init(void)
 {
 	const char *name = getprogname();
 	size_t length = 0;
@@ -8875,7 +8875,7 @@ hakios_store_init(void)
 	 * the report thread, it waited for dyld's loader lock while the first pass over the images held that
 	 * lock and waited for it (see swift_module_in())
 	 */
-	(void)os_log_create("com.hakios.store", "init");
+	(void)os_log_create("com.darwin.store", "init");
 
 	/*
 	 * Both of them: appstored holds the bag, but AppStore.app has an AppleMediaServices of its own
@@ -8900,7 +8900,7 @@ hakios_store_init(void)
 
 		slide = (uintptr_t)_dyld_get_shared_cache_range(&length) - CACHE_BASE;
 		who = name;
-		say("hakios: store(%s): ours is in, to watch only: no method of this process is replaced\n", name);
+		say("darwin: store(%s): ours is in, to watch only: no method of this process is replaced\n", name);
 		watch_account_types();
 		grant_account_access();
 		/*
@@ -8908,7 +8908,7 @@ hakios_store_init(void)
 		 * reports ("Error returned from daemon: com.apple.accounts Code=9") is named by its maker's
 		 * frames. This process replaces nothing else, so these go in by hand.
 		 */
-		if (knob("HAKIOS_NAME_THE_REFUSAL") != NULL && *knob("HAKIOS_NAME_THE_REFUSAL") != '0') {
+		if (knob("DARWIN_NAME_THE_REFUSAL") != NULL && *knob("DARWIN_NAME_THE_REFUSAL") != '0') {
 			Class error = objc_getClass("NSError");
 			Method w = error != Nil ? class_getClassMethod(error,
 			    sel_registerName("errorWithDomain:code:userInfo:")) : NULL;
@@ -8923,20 +8923,20 @@ hakios_store_init(void)
 				old_errorInit = (id (*)(id, SEL, void *, long, void *))method_getImplementation(i);
 				method_setImplementation(i, (IMP)new_errorInit);
 			}
-			say("hakios: store: every error this daemon makes will name its maker\n");
+			say("darwin: store: every error this daemon makes will name its maker\n");
 		}
 		/*
 		 * ... and the refusal is made HERE, inside this daemon, by AMS's own code -- the frames say
 		 * so. The table that would have replaced it is not installed in this process, so the one
 		 * method that matters goes in by hand.
 		 */
-		if (knob("HAKIOS_FEED_LOCAL_ACCOUNT") != NULL && *knob("HAKIOS_FEED_LOCAL_ACCOUNT") != '0') {
+		if (knob("DARWIN_FEED_LOCAL_ACCOUNT") != NULL && *knob("DARWIN_FEED_LOCAL_ACCOUNT") != '0') {
 			one_grant(objc_getClass("AMSBagActiveAccountProvider"),
 			    "_handleFetchedLocalAccount:fetchError:mustContainStorefront:mediaType:error:",
 			    (IMP)new_handle_fetched, &old_handle_fetched);
-			say("hakios: store: a refused local account will be answered with the one that exists\n");
+			say("darwin: store: a refused local account will be answered with the one that exists\n");
 		}
-		if (knob("HAKIOS_MAKE_TYPES") != NULL) {
+		if (knob("DARWIN_MAKE_TYPES") != NULL) {
 			/* the accessor has to be hooked before the daemon first hands a connection out, which is
 			 * long before the thread below wakes up to want one */
 			remember_database_connection();
@@ -8951,7 +8951,7 @@ hakios_store_init(void)
 	 * akd (AuthKit), to WATCH ONLY. The App Store bootstrap blocks in a synchronous AMS->AuthKit
 	 * authorization (thread 2 in mach_msg forever, com.apple.ak.auth.xpc, with AppSSO -1000 beside it).
 	 * Carry the library here to see whether akd is itself blocked -- and on what -- or idle while the
-	 * app waits: it names the services akd talks to (HAKIOS_NAME_SERVICES) and dumps akd's threads every
+	 * app waits: it names the services akd talks to (DARWIN_NAME_SERVICES) and dumps akd's threads every
 	 * minute. Nothing of ours is replaced in akd; this is a probe, not an answer.
 	 */
 	if (name != NULL && strcmp(name, "akd") == 0) {
@@ -8960,7 +8960,7 @@ hakios_store_init(void)
 		watch_only = true;
 		slide = (uintptr_t)_dyld_get_shared_cache_range(&length) - CACHE_BASE;
 		who = name;
-		say("hakios: store(%s): ours is in, to watch only: no method of this process is replaced\n", name);
+		say("darwin: store(%s): ours is in, to watch only: no method of this process is replaced\n", name);
 		hook_mach_services();
 		if (pthread_create(&watcher, NULL, late_report, NULL) == 0) {
 			pthread_detach(watcher);
@@ -8994,12 +8994,12 @@ hakios_store_init(void)
 	{
 		/*
 		 * The storefront, and whether anything is replaced at all, from the phone (see knob()).
-		 * HAKIOS_NO_HOOKS=1 makes this process a watcher: the same library, the same lines on the
+		 * DARWIN_NO_HOOKS=1 makes this process a watcher: the same library, the same lines on the
 		 * console, and not one method of the process changed -- the control for every answer this
 		 * library gives, without building an image for it.
 		 */
-		const char *wanted = knob("HAKIOS_STOREFRONT");
-		const char *nothing = knob("HAKIOS_NO_HOOKS");
+		const char *wanted = knob("DARWIN_STOREFRONT");
+		const char *nothing = knob("DARWIN_NO_HOOKS");
 
 		storefront = CFStringCreateWithCString(NULL, wanted != NULL ? wanted : STOREFRONT,
 		    kCFStringEncodingUTF8);
@@ -9010,9 +9010,9 @@ hakios_store_init(void)
 		    kCFStringEncodingUTF8);
 		who = name;
 		ssv_anisette = (ssv_anisette_fn)dlsym(RTLD_DEFAULT, "SSVAnisetteAddHeadersToURLRequest");
-		say("hakios: store(%s): ours is in, storefront to answer with is %s, anisette primitive %s%s\n",
+		say("darwin: store(%s): ours is in, storefront to answer with is %s, anisette primitive %s%s\n",
 		    name, wanted != NULL ? wanted : STOREFRONT, ssv_anisette != NULL ? "found" : "NOT found",
-		    watch_only ? ", AND NOTHING IS REPLACED (HAKIOS_NO_HOOKS)" : "");
+		    watch_only ? ", AND NOTHING IS REPLACED (DARWIN_NO_HOOKS)" : "");
 	}
 	hook_xpc_sessions();
 	{

@@ -1,4 +1,4 @@
-# Commands run by the launchd job com.hakios.demo (RC_JOBS=rc.jobs.metalcaps).
+# Commands run by the launchd job com.darwin.demo (RC_JOBS=rc.jobs.metalcaps).
 #
 # WHAT THIS BOOT IS FOR. An application decides its whole render path at startup from what the
 # device says it supports, and this port answers almost none of those questions itself:
@@ -20,12 +20,12 @@
 #   the image          CRYPTEXES=flash SYSTEM=1 GL=1 REST=1 QUIET=1 \
 #                        RC_JOBS=rc.jobs.metalcaps ./build.sh
 #                      GL=1 only so the device is the same object a drawing boot has; nothing
-#                      below compiles a shader, so a missing libhakios-air.dylib changes no
+#                      below compiles a shader, so a missing libdarwin-air.dylib changes no
 #                      answer here. REST is not needed by this measurement and is listed only
 #                      because a boot without it has fewer processes competing for the log.
 #   XL_CMDLINE         "bootcpu=7 cpus=8 cpufreq=1 touchscreen=1 gpu=1 metal=1"
 #                      metal=1 for the two registry properties metal_props sets below; gpu=1 so
-#                      -initWithAcceleratorPort: finds HakiosGPU and the device is the real one
+#                      -initWithAcceleratorPort: finds DarwinGPU and the device is the real one
 #                      rather than the compiler-less fallback.
 #   XL_SECS=180        nothing here waits for the window server.
 #
@@ -157,7 +157,7 @@
 #         wrong feature profile turns a refusal into a promise.
 #
 # AND THE ONE OUTCOME THAT IS NOT A LINE: the log stopping, or an "unrecognized selector" naming
-# HakiosMetalDevice. Each question is sent inside @try and prints
+# DarwinMetalDevice. Each question is sent inside @try and prints
 # "NOT ANSWERED by anything in the chain" when respondsToSelector: says no, so a missing method
 # should be a line and not a death. A crash here would mean an inherited answer read an ivar
 # nothing filled -- the targetDeviceInfo shape -- and the selector printed last in the log is
@@ -166,16 +166,16 @@
 # 1. The switch: the two registry properties, so MTLCreateSystemDefaultDevice() reaches this
 #    driver through all five steps of discovery the way an application does (10.14). Nothing
 #    persists -- the properties live in the registry and a boot without metal=1 is clean.
-/hakios/bin/metal_props on
+/darwin/bin/metal_props on
 #
 # 2. The sweep itself. It asks nothing that compiles or draws, so it is the one measurement in
 #    this tree that is about the ANSWERS and not about the work behind them.
-/hakios/bin/metal_caps
+/darwin/bin/metal_caps
 #
 # 3. And the class sweep afterwards, for one reason: it says in this boot's own log that the
 #    chain was alive and the device was ours, so the answers above are answers of this driver's
 #    and not of a device that failed to be created (10.17, 10.37).
-/hakios/bin/metal_drv_test --sweep
+/darwin/bin/metal_drv_test --sweep
 #
 # HOW TO READ THE LOG (the log has NUL bytes in it, so every grep needs -a):
 #

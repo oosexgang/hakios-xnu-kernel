@@ -158,10 +158,10 @@ cat > "$W/ask.c" <<'EOF'
 int
 main(int argc, char **argv)
 {
-	const struct hakios_board *b;
+	const struct darwin_board *b;
 
 	board = argv[1];
-	b = hakios_board();
+	b = darwin_board();
 	if (b == NULL) {
 		printf("unknown\n");
 		return 0;
@@ -172,17 +172,17 @@ main(int argc, char **argv)
 	printf("clocks gcc=%#x+%#x dispcc=%#x gdsc=%#x ahb=%#x\n", b->clocks.gcc, b->clocks.gcc_disp_ahb_cbcr, b->clocks.dispcc,
 	    b->clocks.dispcc_mdss_gdscr, b->clocks.dispcc_mdss_ahb_cbcr);
 	printf("cpufreq epss=%#x size=%#x groups=%u group_of(3)=%d group_of(4)=%d group_of(6)=%d\n", b->cpufreq.epss,
-	    b->cpufreq.epss_domain_size, hakios_board_cpu_groups(), hakios_board_cpu_group_of(3), hakios_board_cpu_group_of(4),
-	    hakios_board_cpu_group_of(6));
+	    b->cpufreq.epss_domain_size, darwin_board_cpu_groups(), darwin_board_cpu_group_of(3), darwin_board_cpu_group_of(4),
+	    darwin_board_cpu_group_of(6));
 	printf("thermal tsens=%#x,%#x floors=%u,%u\n", b->thermal.tsens[0], b->thermal.tsens[1], b->thermal.floor_mhz[0],
 	    b->thermal.floor_mhz[1]);
 	printf("spmi core=%#x cnfg=%#x observer=%#x channels=%#x ee=%u\n", b->spmi.core, b->spmi.cnfg, b->spmi.observer,
 	    b->spmi.channels, b->spmi.ee);
-	printf("buttons=%d pon=%#x (%s) volume_up=%#x (%s)\n", hakios_board_has(HAKIOS_HAS_BUTTONS_PMIC), b->buttons.pon,
+	printf("buttons=%d pon=%#x (%s) volume_up=%#x (%s)\n", darwin_board_has(DARWIN_HAS_BUTTONS_PMIC), b->buttons.pon,
 	    b->buttons.pon_name ? b->buttons.pon_name : "-", b->buttons.volume_up,
 	    b->buttons.volume_up_name ? b->buttons.volume_up_name : "-");
-	printf("epss=%d touch=%d torch=%d\n", hakios_board_has(HAKIOS_HAS_CPUFREQ_EPSS), hakios_board_has(HAKIOS_HAS_TOUCH_GOODIX) ||
-	    hakios_board_has(HAKIOS_HAS_TOUCH_FT3658U) || hakios_board_has(HAKIOS_HAS_TOUCH_FT5X06), hakios_board_has(HAKIOS_HAS_TORCH_PM8350C));
+	printf("epss=%d touch=%d torch=%d\n", darwin_board_has(DARWIN_HAS_CPUFREQ_EPSS), darwin_board_has(DARWIN_HAS_TOUCH_GOODIX) ||
+	    darwin_board_has(DARWIN_HAS_TOUCH_FT3658U) || darwin_board_has(DARWIN_HAS_TOUCH_FT5X06), darwin_board_has(DARWIN_HAS_TORCH_PM8350C));
 	return 0;
 }
 EOF

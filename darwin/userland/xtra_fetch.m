@@ -4,9 +4,9 @@
  * Without them the receiver has to hear each satellite's orbit from the satellite itself, which takes half a minute and
  * more at every cold start (and indoors near a window, often longer than locationd's short sessions). Android's
  * xtra-daemon on this phone downloads a file of some 50-64 KB from Qualcomm's servers about once a day and gives it to the
- * receiver; here the kernel gives it (kern.hakios.gnss_xtra, drivers/board/mpss.c and loc.c), and this program gets it.
+ * receiver; here the kernel gives it (kern.darwin.gnss_xtra, drivers/board/mpss.c and loc.c), and this program gets it.
  *
- * Started from the boot job list. It waits for the receiver (kern.hakios.gnss_xtra_info answers ENODEV until the modem's
+ * Started from the boot job list. It waits for the receiver (kern.darwin.gnss_xtra_info answers ENODEV until the modem's
  * location service is there), asks how long the data the receiver has is good for, and when that is less than a day
  * fetches a file -- from the receiver's own list of servers first, then from those Android's xtra-daemon names -- and
  * gives it to the kernel. A file the receiver refuses (another format than it reads) makes it try the next one.
@@ -20,10 +20,10 @@
 #include <time.h>
 #include <unistd.h>
 
-/* sys/board/loc.h's struct hakios_loc_xtra, version 1: keep the two together */
+/* sys/board/loc.h's struct darwin_loc_xtra, version 1: keep the two together */
 #define XTRA_SERVERS    3
 #define XTRA_URL        128
-struct hakios_loc_xtra {
+struct darwin_loc_xtra {
 	uint32_t version;
 	int32_t validity_status;
 	uint64_t valid_from;
@@ -67,11 +67,11 @@ say(const char *format, ...)
 }
 
 static int
-info(struct hakios_loc_xtra *x)
+info(struct darwin_loc_xtra *x)
 {
 	size_t size = sizeof(*x);
 
-	if (sysctlbyname("kern.hakios.gnss_xtra_info", x, &size, NULL, 0) != 0) {
+	if (sysctlbyname("kern.darwin.gnss_xtra_info", x, &size, NULL, 0) != 0) {
 		return errno;
 	}
 	return size == sizeof(*x) && x->version == 1 ? 0 : EINVAL;
@@ -79,7 +79,7 @@ info(struct hakios_loc_xtra *x)
 
 /* how long the receiver's data is good for from now, seconds (0 or less: none, or no longer) */
 static long long
-left(const struct hakios_loc_xtra *x)
+left(const struct darwin_loc_xtra *x)
 {
 	if (x->validity_status != 0 || x->valid_from == 0 || x->valid_hours == 0) {
 		return 0;
@@ -123,13 +123,13 @@ fetch(NSString *url)
  * came.
  */
 static int
-give(NSData *data, const struct hakios_loc_xtra *before)
+give(NSData *data, const struct darwin_loc_xtra *before)
 {
 	uint32_t part = before->max_part != 0 && before->max_part < 1024 ? before->max_part : 1024;
 	uint32_t parts = (uint32_t)((data.length + part - 1) / part);
-	struct hakios_loc_xtra x;
+	struct darwin_loc_xtra x;
 
-	if (sysctlbyname("kern.hakios.gnss_xtra", NULL, NULL, (void *)data.bytes, data.length) != 0) {
+	if (sysctlbyname("kern.darwin.gnss_xtra", NULL, NULL, (void *)data.bytes, data.length) != 0) {
 		say("the kernel did not take the file: %s", strerror(errno));
 		return -1;
 	}
@@ -157,11 +157,11 @@ main(void)
 	@autoreleasepool {
 		setvbuf(stdout, NULL, _IOLBF, 0);
 		for (unsigned asked = 0;;) {
-			struct hakios_loc_xtra x;
+			struct darwin_loc_xtra x;
 			int error = info(&x);
 
 			if (error == ENOENT) {
-				say("this kernel has no kern.hakios.gnss_xtra_info: nothing to do");
+				say("this kernel has no kern.darwin.gnss_xtra_info: nothing to do");
 				return 1;
 			}
 			if (error != 0) {
@@ -209,7 +209,7 @@ main(void)
 				int status = give(data, &x);
 
 				if (status == 0) {
-					struct hakios_loc_xtra now;
+					struct darwin_loc_xtra now;
 
 					sleep(3);
 					if (info(&now) == 0) {

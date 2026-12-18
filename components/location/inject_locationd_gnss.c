@@ -1,5 +1,5 @@
 /*
- * libhakios-locationd.dylib: corrections inside locationd, through dyld's interposing (1, 2, 4) and
+ * libdarwin-locationd.dylib: corrections inside locationd, through dyld's interposing (1, 2, 4) and
  * patches of a few words of its own code, each checked against this build first (3, 5). With
  * /private/var/root/locd.debug present, its stderr goes to /private/var/root/locd.err -- run it under
  * OS_ACTIVITY_DT_MODE=1 (launchctl setenv) to read its os_log.
@@ -49,7 +49,7 @@ static void
 note(const char *fmt, int a, int b)
 {
 	static FILE *f;
-	if (!f && !(f = fopen("/private/var/root/hakios_locationd.log", "a"))) return;
+	if (!f && !(f = fopen("/private/var/root/darwin_locationd.log", "a"))) return;
 	if (ftell(f) > 64 * 1024) return;
 	struct timeval tv;
 	gettimeofday(&tv, NULL);
@@ -62,7 +62,7 @@ note(const char *fmt, int a, int b)
 static int
 hk_proc_pidpath_audittoken(audit_token_t *token, void *buffer, uint32_t buffersize)
 {
-	static const char stand_in[] = "/usr/libexec/hakios-client-gone";
+	static const char stand_in[] = "/usr/libexec/darwin-client-gone";
 	int r = proc_pidpath_audittoken(token, buffer, buffersize);
 
 	if (r > 0 || buffer == NULL || buffersize <= sizeof(stand_in))
@@ -249,13 +249,13 @@ hk_bootstrap_look_up(mach_port_t bp, const char *service_name, mach_port_t *sp)
  *    CMStepArbitrator, the StepCountHistory table, CMPedometer's live updates and queries, the steps written to Health.
  *    iOS 27 has no step counter of its own on the application processor for a phone (PedNet's models are the AirPods'
  *    and the Watch's), so the phone's are given there, the way the processor's would be: the sensor hub's step counter
- *    (the kernel's, sysctl kern.hakios.motion: cumulative since the kernel started it), once a second when it has
+ *    (the kernel's, sysctl kern.darwin.motion: cumulative since the kernel started it), once a second when it has
  *    grown, on locationd's motion thread (its run loop, 0x10259e938), as the processor's packets are. A record says the
  *    cumulative count (the estimator takes the difference; after locationd starts, its first record counts nothing),
  *    the time of the last step and the start of the walk, the stride in metres and the cadence (steps a second), and
  *    the time walked; floors 0 (no barometer); workout type 0x1a, as the processor's.
  */
-struct hakios_motion_sample {
+struct darwin_motion_sample {
 	uint64_t time, hub_time;
 	uint32_t v[3];
 	int32_t accuracy;
@@ -263,9 +263,9 @@ struct hakios_motion_sample {
 };
 #define MOTION_SENSORS 7
 #define MOTION_STEPS 5
-struct hakios_motion {
+struct darwin_motion {
 	uint32_t version, streaming, found, rate[MOTION_SENSORS];
-	struct hakios_motion_sample sample[MOTION_SENSORS];
+	struct darwin_motion_sample sample[MOTION_SENSORS];
 };
 
 #define STEP_ENTRY_SIZE         0xc8
@@ -337,13 +337,13 @@ steps_give(uint32_t count, double now, double first, double cadence, double stri
 static void
 steps_tick(void)
 {
-	struct hakios_motion m;
+	struct darwin_motion m;
 	size_t size = sizeof(m);
-	struct hakios_motion_sample *s;
+	struct darwin_motion_sample *s;
 	uint32_t count;
 	double now, dt, cadence, stride;
 
-	if (sysctlbyname("kern.hakios.motion", &m, &size, NULL, 0) != 0 || size != sizeof(m) || m.version != 3) {
+	if (sysctlbyname("kern.darwin.motion", &m, &size, NULL, 0) != 0 || size != sizeof(m) || m.version != 3) {
 		return;
 	}
 	s = &m.sample[MOTION_STEPS];

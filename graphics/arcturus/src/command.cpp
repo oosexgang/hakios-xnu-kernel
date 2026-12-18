@@ -918,7 +918,7 @@ void CommandQueue::waiter(const std::shared_ptr<bool>& orphaned) {
         cb->completedAt_ = gpu_.transport().nowNs();
         // A fence that passed is not yet a submission that ran. When the kernel resets a hung GPU (gpu_recover=1) it
         // gives up everything the GPU had been given, the hung submission and those behind it in the ring, by setting
-        // the fence word to the last submission's number -- so their waits end as if they had run (hakios_gpu_recover:
+        // the fence word to the last submission's number -- so their waits end as if they had run (darwin_gpu_recover:
         // "submissions up to N are given up as done"). FAULTS counts the resets; one more since the commit says so.
         uint64_t faults = gpu_.faults();
         bool givenUp = faults > cb->faultsAtCommit_;

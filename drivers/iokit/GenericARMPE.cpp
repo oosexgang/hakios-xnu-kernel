@@ -38,7 +38,7 @@ void psci_smp_cpu_sleep(void) __dead2;
 void psci_smp_sleep_boot_cpu(void) __dead2;
 void ml_cpu_init_completed(void);
 /* the scheduler knows every processor (ml_cpu_init_completed()): the system may sleep (iokit/Kernel/IOPMrootDomain.cpp) */
-bool hakios_cpus_ready;
+bool darwin_cpus_ready;
 extern uint64_t psci_sleep_wake_at;
 void gic_v3_irq_signal(uint32_t phys_id);
 uint64_t ml_get_hwclock(void);
@@ -182,7 +182,7 @@ GenericARMCPU::haltCPU(void)
 	char line[100];
 
 	/* (IOCPUSleepKernel(), for each processor before processor_sleep(): the loader's log has where a sleep got to) */
-	snprintf(line, sizeof(line), "hakios: sleep: cpu %u to go%s\n", (unsigned)getCPUNumber(),
+	snprintf(line, sizeof(line), "darwin: sleep: cpu %u to go%s\n", (unsigned)getCPUNumber(),
 	    getCPUNumber() == (UInt32)boot_cpu_id ? ", the boot processor, last" : "");
 	loader_log_line(line);
 	if (getCPUNumber() != (UInt32)boot_cpu_id) {
@@ -243,7 +243,7 @@ GenericARMPE::probe(IOService * provider, SInt32 * score)
  * which it refuses the system's sleep (panic "Attempting to sleep before all CPUS are registered" in
  * IOCPUSleepKernel()). It waits for every processor of the topology to finish starting and panics for one that does
  * not: so it is told only once each of them says it runs (initCPU()), looked at again every second for a minute, and
- * until then the system does not sleep (hakios_cpus_ready, iokit/Kernel/IOPMrootDomain.cpp).
+ * until then the system does not sleep (darwin_cpus_ready, iokit/Kernel/IOPMrootDomain.cpp).
  */
 static GenericARMCPU * gCPUs[MAX_CPUS];
 
@@ -266,7 +266,7 @@ cpusReady(thread_call_param_t, thread_call_param_t)
 	looks++;
 	if (running == topology) {
 		ml_cpu_init_completed();
-		hakios_cpus_ready = true;
+		darwin_cpus_ready = true;
 		snprintf(line, sizeof(line), "GenericARMPE: all %u processors are running (%s): the scheduler is told\n", topology,
 		    states);
 		loader_log_line(line);

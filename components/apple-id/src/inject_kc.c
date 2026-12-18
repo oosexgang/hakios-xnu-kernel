@@ -1,5 +1,5 @@
 /*
- * libhakios.kc.dylib -- injected into akd.
+ * libdarwin.kc.dylib -- injected into akd.
  *
  * Why: Apple ID sign-in persists ~20 GrandSlam tokens into the keychain. One of them,
  * com.apple.gs.icloud.storage.buy, is stored in the protection class
@@ -44,7 +44,7 @@
 #define KC_SINK_PORT 8100
 
 /*
- * That computer: HAKIOS_HOST in /var/hakios-store.conf (NAME=value lines, as inject_store.c reads them) or in the
+ * That computer: DARWIN_HOST in /var/darwin-store.conf (NAME=value lines, as inject_store.c reads them) or in the
  * environment. Unset, there is none: no line sink and no sign-in proxy, every request goes out directly.
  */
 static char kc_host_text[64];
@@ -53,9 +53,9 @@ static void
 kc_host_read(void)
 {
 	char text[2048];
-	int fd = open("/var/hakios-store.conf", O_RDONLY);
+	int fd = open("/var/darwin-store.conf", O_RDONLY);
 	ssize_t got = fd >= 0 ? read(fd, text, sizeof(text) - 1) : -1;
-	const char *env = getenv("HAKIOS_HOST");
+	const char *env = getenv("DARWIN_HOST");
 	int found = 0;
 
 	if (fd >= 0) {
@@ -68,7 +68,7 @@ kc_host_read(void)
 		if (end != NULL) {
 			*end = 0;
 		}
-		if (strncmp(line, "HAKIOS_HOST=", 12) == 0) {
+		if (strncmp(line, "DARWIN_HOST=", 12) == 0) {
 			strlcpy(kc_host_text, line + 12, sizeof(kc_host_text));
 			found = 1;
 		}
@@ -133,7 +133,7 @@ say(const char *format, ...)
 
 		write(2, line, (size_t)n);
 		/* Also to a file the kernel log flood cannot evict. */
-		fd = open("/private/var/root/hakios_kc.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+		fd = open("/private/var/root/darwin_kc.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
 		if (fd >= 0) {
 			write(fd, line, (size_t)n);
 			close(fd);
@@ -189,7 +189,7 @@ downgrade(CFDictionaryRef dict)
 		}
 		CFDictionaryRemoveValue(copy, kSecAttrAccessControl);
 		CFDictionarySetValue(copy, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly);
-		say("hakios: kc: stripped SecAccessControl -> AfterFirstUnlockThisDeviceOnly\n");
+		say("darwin: kc: stripped SecAccessControl -> AfterFirstUnlockThisDeviceOnly\n");
 		return copy;
 	}
 
@@ -201,7 +201,7 @@ downgrade(CFDictionaryRef dict)
 			return NULL;
 		}
 		CFDictionarySetValue(copy, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly);
-		say("hakios: kc: downgraded WhenPasscodeSetThisDeviceOnly -> AfterFirstUnlockThisDeviceOnly\n");
+		say("darwin: kc: downgraded WhenPasscodeSetThisDeviceOnly -> AfterFirstUnlockThisDeviceOnly\n");
 		return copy;
 	}
 	return NULL;
@@ -222,7 +222,7 @@ trace_call(const char *fn, CFDictionaryRef d)
 	if (service != NULL && CFGetTypeID(service) == CFStringGetTypeID()) {
 		CFStringGetCString(service, svc, sizeof(svc), kCFStringEncodingUTF8);
 	}
-	say("hakios: kc: %s service=\"%s\" accessControl=%s\n", fn, svc, ac != NULL ? "YES" : "no");
+	say("darwin: kc: %s service=\"%s\" accessControl=%s\n", fn, svc, ac != NULL ? "YES" : "no");
 }
 
 /*
@@ -298,7 +298,7 @@ log_raw(const unsigned char *b, long len)
 				body[i] = ' ';
 			}
 		}
-		say("hakios: kc: raw-json len=%ld %s\n", len, body);
+		say("darwin: kc: raw-json len=%ld %s\n", len, body);
 	}
 }
 
@@ -348,9 +348,9 @@ log_body(const char *tag, id data)
 				buf[i] = ' ';
 			}
 		}
-		say("hakios: kc: %s(%ld) %s\n", tag, len, buf);
+		say("darwin: kc: %s(%ld) %s\n", tag, len, buf);
 	} else if (len > 0) {
-		say("hakios: kc: %s(%ld) (too big to print)\n", tag, len);
+		say("darwin: kc: %s(%ld) (too big to print)\n", tag, len);
 	}
 }
 
@@ -369,7 +369,7 @@ say_long(const char *s)
 		return;
 	}
 	write(2, s, (size_t)n);
-	fd = open("/private/var/root/hakios_kc.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+	fd = open("/private/var/root/darwin_kc.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
 	if (fd >= 0) {
 		write(fd, s, (size_t)n);
 		close(fd);
@@ -420,7 +420,7 @@ report_auth_error(id domain, long code, id info)
 	{
 		char head[160];
 
-		snprintf(head, sizeof(head), "hakios: kc: auth-error %s code %ld info: ", dt, code);
+		snprintf(head, sizeof(head), "darwin: kc: auth-error %s code %ld info: ", dt, code);
 		say_long(head);
 	}
 	if (info != NULL) {
@@ -494,7 +494,7 @@ absinthe_requests_array(void)
 		if (arr != NULL) {
 			g_absinthe_requests = (id)CFRetain((CFTypeRef)arr);
 		} else {
-			say("hakios: kc: absinthe-requests JSON parse FAILED\n");
+			say("darwin: kc: absinthe-requests JSON parse FAILED\n");
 		}
 	}
 	return g_absinthe_requests;
@@ -522,7 +522,7 @@ my_bagValue(id self, SEL cmd, id key, long valueType)
 
 		CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
 		g_bagseen++;
-		say("hakios: kc: bag _bagValueForKey key=\"%s\" type=%ld -> %s\n", k, valueType,
+		say("darwin: kc: bag _bagValueForKey key=\"%s\" type=%ld -> %s\n", k, valueType,
 		    result != NULL ? "value" : "NIL");
 	}
 	if (result == NULL && wants_absinthe_requests(key)) {
@@ -531,7 +531,7 @@ my_bagValue(id self, SEL cmd, id key, long valueType)
 		if (a != NULL) {
 			long n = ((long (*)(id, SEL))objc_msgSend)(a, sel_registerName("count"));
 
-			say("hakios: kc: INJECTED bag absinthe-requests via _bagValueForKey (%ld rules, type %ld)\n", n, valueType);
+			say("darwin: kc: INJECTED bag absinthe-requests via _bagValueForKey (%ld rules, type %ld)\n", n, valueType);
 			return a;
 		}
 	}
@@ -557,7 +557,7 @@ my_arrayForKey(id self, SEL cmd, id key)
 
 		CFStringGetCString((CFStringRef)key, k, sizeof(k), kCFStringEncodingUTF8);
 		g_arrseen++;
-		say("hakios: kc: bag arrayForKey key=\"%s\" -> %s\n", k, result != NULL ? "array" : "NIL");
+		say("darwin: kc: bag arrayForKey key=\"%s\" -> %s\n", k, result != NULL ? "array" : "NIL");
 	}
 	if (result == NULL && wants_absinthe_requests(key)) {
 		id a = absinthe_requests_array();
@@ -565,7 +565,7 @@ my_arrayForKey(id self, SEL cmd, id key)
 		if (a != NULL) {
 			long n = ((long (*)(id, SEL))objc_msgSend)(a, sel_registerName("count"));
 
-			say("hakios: kc: INJECTED bag absinthe-requests via arrayForKey (%ld rules)\n", n);
+			say("darwin: kc: INJECTED bag absinthe-requests via arrayForKey (%ld rules)\n", n);
 			return a;
 		}
 	}
@@ -610,7 +610,7 @@ rewrite_request(id request)
 		mreq = ((id (*)(id, SEL))objc_msgSend)(request, sel_registerName("mutableCopy"));
 		if (mreq != NULL && newurl != NULL) {
 			((void (*)(id, SEL, id))objc_msgSend)(mreq, sel_registerName("setURL:"), newurl);
-			say("hakios: kc: proxied %s -> %s\n", u, nu);
+			say("darwin: kc: proxied %s -> %s\n", u, nu);
 			return mreq; /* autoreleased mutableCopy; fine for the brief call below */
 		}
 	}
@@ -642,7 +642,7 @@ hooked_urlWithString(id self, SEL _cmd, id str)
 			snprintf(nu, sizeof(nu), "http://%s:8101/_/%s", kc_host(), u + 8);
 			ns = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
 			    sel_registerName("stringWithUTF8String:"), nu);
-			say("hakios: kc: url-rewrite %s -> %s\n", u, nu);
+			say("darwin: kc: url-rewrite %s -> %s\n", u, nu);
 			return orig_urlWithString(self, _cmd, ns);
 		}
 	}
@@ -673,7 +673,7 @@ hooked_dataTask(id self, SEL _cmd, id request, id completion)
 			if (response != NULL) {
 				code = ((long (*)(id, SEL))objc_msgSend)(response, sel_registerName("statusCode"));
 			}
-			say("hakios: kc: otp-resp status %ld url=%s\n", code, uheap != NULL ? uheap : "?");
+			say("darwin: kc: otp-resp status %ld url=%s\n", code, uheap != NULL ? uheap : "?");
 			log_body("otp-body", data);
 			((void (^)(id, id, id))orig)(data, response, error);
 			free(uheap);
@@ -701,7 +701,7 @@ hooked_json(id self, SEL _cmd, id data, unsigned long opt, id *err)
 					buf[i] = ' ';
 				}
 			}
-			say("hakios: kc: JSON(%ld) %s\n", len, buf);
+			say("darwin: kc: JSON(%ld) %s\n", len, buf);
 		}
 	}
 	return orig_json(self, _cmd, data, opt, err);
@@ -717,17 +717,17 @@ install_hooks(void)
 		h = dlopen("/var/jb/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate", RTLD_NOW);
 	}
 	if (h == NULL) {
-		say("hakios: kc: dlopen(libsubstrate) failed: %s\n", dlerror());
+		say("darwin: kc: dlopen(libsubstrate) failed: %s\n", dlerror());
 		return;
 	}
 	MSHookFunction = (MSHookFunction_t)dlsym(h, "MSHookFunction");
 	if (MSHookFunction == NULL) {
-		say("hakios: kc: MSHookFunction not found\n");
+		say("darwin: kc: MSHookFunction not found\n");
 		return;
 	}
 	MSHookFunction((void *)SecItemAdd, (void *)hooked_SecItemAdd, (void **)&orig_SecItemAdd);
 	MSHookFunction((void *)SecItemUpdate, (void *)hooked_SecItemUpdate, (void **)&orig_SecItemUpdate);
-	say("hakios: kc: inline hooks installed (SecItemAdd=%p SecItemUpdate=%p)\n",
+	say("darwin: kc: inline hooks installed (SecItemAdd=%p SecItemUpdate=%p)\n",
 	    (void *)orig_SecItemAdd, (void *)orig_SecItemUpdate);
 
 	/*
@@ -738,14 +738,14 @@ install_hooks(void)
 	 */
 	{
 		const void *k[2] = { kSecClass, kSecAttrService };
-		const void *v[2] = { kSecClassGenericPassword, CFSTR("hakios.kc.hooktest") };
+		const void *v[2] = { kSecClassGenericPassword, CFSTR("darwin.kc.hooktest") };
 		CFDictionaryRef q = CFDictionaryCreate(NULL, k, v, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 		int before = hook_fired;
 
 		SecItemAdd(q, NULL);
 		SecItemDelete(q);
 		CFRelease(q);
-		say("hakios: kc: hook self-test: hooked_SecItemAdd fired=%s\n", hook_fired > before ? "YES" : "NO");
+		say("darwin: kc: hook self-test: hooked_SecItemAdd fired=%s\n", hook_fired > before ? "YES" : "NO");
 	}
 
 	/* Store daemons: also log small JSON response bodies, to see the media-account auth failure. */
@@ -762,9 +762,9 @@ install_hooks(void)
 			if (MSHookMessageEx != NULL && meta != NULL) {
 				MSHookMessageEx(meta, sel_registerName("JSONObjectWithData:options:error:"),
 				    (IMP)hooked_json, (IMP *)&orig_json);
-				say("hakios: kc: JSON response logging installed\n");
+				say("darwin: kc: JSON response logging installed\n");
 			} else {
-				say("hakios: kc: MSHookMessageEx=%p NSJSONSerialization=%p (JSON log not installed)\n",
+				say("darwin: kc: MSHookMessageEx=%p NSJSONSerialization=%p (JSON log not installed)\n",
 				    (void *)MSHookMessageEx, (void *)meta);
 			}
 			if (MSHookMessageEx != NULL && urlsession != NULL) {
@@ -772,7 +772,7 @@ install_hooks(void)
 				    (IMP)hooked_dataTask, (IMP *)&orig_dataTask);
 				MSHookMessageEx(urlsession, sel_registerName("dataTaskWithRequest:"),
 				    (IMP)hooked_dataTask1, (IMP *)&orig_dataTask1);
-				say("hakios: kc: NSURLSession proxy+logging installed\n");
+				say("darwin: kc: NSURLSession proxy+logging installed\n");
 			}
 			if (MSHookMessageEx != NULL) {
 				Class nsurl = object_getClass((id)objc_getClass("NSURL"));
@@ -780,7 +780,7 @@ install_hooks(void)
 				if (nsurl != NULL) {
 					MSHookMessageEx(nsurl, sel_registerName("URLWithString:"),
 					    (IMP)hooked_urlWithString, (IMP *)&orig_urlWithString);
-					say("hakios: kc: NSURL URLWithString rewrite installed\n");
+					say("darwin: kc: NSURL URLWithString rewrite installed\n");
 				}
 			}
 			if (MSHookMessageEx != NULL) {
@@ -791,7 +791,7 @@ install_hooks(void)
 					    (IMP)hooked_appendData, (IMP *)&orig_appendData);
 					MSHookMessageEx(md, sel_registerName("appendBytes:length:"),
 					    (IMP)hooked_appendBytes, (IMP *)&orig_appendBytes);
-					say("hakios: kc: NSMutableData body logging installed\n");
+					say("darwin: kc: NSMutableData body logging installed\n");
 				}
 			}
 			if (MSHookMessageEx != NULL) {
@@ -803,7 +803,7 @@ install_hooks(void)
 					    (IMP)my_nserr_with, (IMP *)&orig_nserr_with);
 					MSHookMessageEx(nserr, sel_registerName("initWithDomain:code:userInfo:"),
 					    (IMP)my_nserr_init, (IMP *)&orig_nserr_init);
-					say("hakios: kc: NSError auth capture installed\n");
+					say("darwin: kc: NSError auth capture installed\n");
 				}
 			}
 			if (MSHookMessageEx != NULL) {
@@ -814,9 +814,9 @@ install_hooks(void)
 					    (IMP)my_bagValue, (IMP *)&orig_bagValue);
 					MSHookMessageEx(bagshim, sel_registerName("arrayForKey:"),
 					    (IMP)my_arrayForKey, (IMP *)&orig_arrayForKey);
-					say("hakios: kc: ISAMSBagShim absinthe-requests injection installed (arrayForKey+_bagValueForKey)\n");
+					say("darwin: kc: ISAMSBagShim absinthe-requests injection installed (arrayForKey+_bagValueForKey)\n");
 				} else {
-					say("hakios: kc: ISAMSBagShim class not found (injection not installed)\n");
+					say("darwin: kc: ISAMSBagShim class not found (injection not installed)\n");
 				}
 			}
 		}
@@ -843,7 +843,7 @@ probe_class(const char *label, CFStringRef accessible)
 
 	data = CFDataCreate(NULL, &one, 1);
 	keys[0] = kSecClass;          vals[0] = kSecClassGenericPassword;
-	keys[1] = kSecAttrService;    vals[1] = CFSTR("hakios.kc.probe");
+	keys[1] = kSecAttrService;    vals[1] = CFSTR("darwin.kc.probe");
 	keys[2] = kSecAttrAccount;    vals[2] = account;
 	keys[3] = kSecAttrAccessible; vals[3] = accessible;
 	query = CFDictionaryCreate(NULL, keys, vals, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -856,7 +856,7 @@ probe_class(const char *label, CFStringRef accessible)
 		CFRelease(add_q);
 	}
 	del = SecItemDelete(query);
-	say("hakios: kc: probe %s (%s): SecItemAdd=%d SecItemDelete=%d\n", label,
+	say("darwin: kc: probe %s (%s): SecItemAdd=%d SecItemDelete=%d\n", label,
 	    accessible == kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly ? "akpu" : "cku", (int)add, (int)del);
 	CFRelease(query);
 	CFRelease(data);
@@ -884,14 +884,14 @@ probe_acl(const char *label, CFTypeRef protection, SecAccessControlCreateFlags f
 	CFDataRef data = CFDataCreate(NULL, &one, 1);
 
 	if (ac == NULL) {
-		say("hakios: kc: probe %s: SecAccessControlCreateWithFlags FAILED (err set=%d)\n", label, err != NULL);
+		say("darwin: kc: probe %s: SecAccessControlCreateWithFlags FAILED (err set=%d)\n", label, err != NULL);
 		if (err) { CFRelease(err); }
 		CFRelease(account);
 		CFRelease(data);
 		return;
 	}
 	keys[0] = kSecClass;             vals[0] = kSecClassGenericPassword;
-	keys[1] = kSecAttrService;       vals[1] = CFSTR("hakios.kc.probe");
+	keys[1] = kSecAttrService;       vals[1] = CFSTR("darwin.kc.probe");
 	keys[2] = kSecAttrAccount;       vals[2] = account;
 	keys[3] = kSecAttrAccessControl; vals[3] = ac;
 	add_q = CFDictionaryCreateMutable(NULL, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -903,7 +903,7 @@ probe_acl(const char *label, CFTypeRef protection, SecAccessControlCreateFlags f
 	CFDictionaryRemoveValue(add_q, kSecValueData);
 	CFDictionaryRemoveValue(add_q, kSecAttrAccessControl);
 	del = SecItemDelete(add_q);
-	say("hakios: kc: probe %s (ACL flags %#x): SecItemAdd=%d SecItemDelete=%d\n", label, flags, (int)add, (int)del);
+	say("darwin: kc: probe %s (ACL flags %#x): SecItemAdd=%d SecItemDelete=%d\n", label, flags, (int)add, (int)del);
 	CFRelease(add_q);
 	CFRelease(ac);
 	CFRelease(account);
@@ -912,7 +912,7 @@ probe_acl(const char *label, CFTypeRef protection, SecAccessControlCreateFlags f
 
 __attribute__((constructor))
 static void
-hakios_kc_init(void)
+darwin_kc_init(void)
 {
 	const char *name = getprogname();
 
@@ -924,7 +924,7 @@ hakios_kc_init(void)
 	ours = name != NULL && (strcmp(name, "akd") == 0 || strcmp(name, "accountsd") == 0
 	    || strcmp(name, "itunesstored") == 0 || strcmp(name, "appstored") == 0
 	    || strcmp(name, "AppStore") == 0);
-	say("hakios: kc: loaded by \"%s\"%s\n", name != NULL ? name : "(null)", ours ? "" : " (watching nothing)");
+	say("darwin: kc: loaded by \"%s\"%s\n", name != NULL ? name : "(null)", ours ? "" : " (watching nothing)");
 	if (ours) {
 		install_hooks();
 	}

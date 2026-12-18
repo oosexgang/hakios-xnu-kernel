@@ -42,9 +42,9 @@ extern struct vc_info vinfo;            /* the boot framebuffer, as the text con
 
 #include "MiniIOSurface.h"
 
-extern "C" void hakios_tl(const char * format, ...) __printflike(1, 2);
-/* hakios: once user space owns the console the kernel's IOLog reaches no log we can read: say it in the loader's */
-#define IOLog(...) hakios_tl(__VA_ARGS__)
+extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
+/* darwin: once user space owns the console the kernel's IOLog reaches no log we can read: say it in the loader's */
+#define IOLog(...) darwin_tl(__VA_ARGS__)
 
 
 /* IOConnectCallMethod selectors of the framebuffer user client (Darwin 16.5) */
@@ -202,18 +202,18 @@ static TUNABLE(uint32_t, gYUV, "fb_yuv", 1);
  * (the display driver's fps lines, 25 November). So 0 by default now; fb_small=1 binds them to the A55s again.
  */
 static TUNABLE(uint32_t, gSmallCores, "fb_small", 0);
-extern "C" unsigned hakios_slow_cores(void);           /* osfmk/arm64/psci_smp.c */
-extern "C" int hakios_bind_slow_core(unsigned n);
+extern "C" unsigned darwin_slow_cores(void);           /* osfmk/arm64/psci_smp.c */
+extern "C" int darwin_bind_slow_core(unsigned n);
 
 static void
 bindDrawer(unsigned index, const char * who)
 {
 	int cpu;
 
-	if (!gSmallCores || hakios_slow_cores() < 2) {
+	if (!gSmallCores || darwin_slow_cores() < 2) {
 		return;
 	}
-	cpu = hakios_bind_slow_core(index);
+	cpu = darwin_bind_slow_core(index);
 	if (cpu >= 0) {
 		IOLog("MiniIOMobileFramebuffer: %s on cpu %d, a slower core\n", who, cpu);
 	} else {
@@ -281,12 +281,12 @@ static TUNABLE(uint32_t, gScanout, "fb_scanout", 1);
 #define INTF_INTR_CLEAR         0x1c8
 extern "C" void loader_screen_shown(uint64_t phys);
 extern "C" void loader_screen_shown_frame(uint64_t phys, uint32_t width, uint32_t height, uint32_t stride);
-extern "C" void hakios_mmio_watch(const char * name, uint32_t phys);
-extern "C" void hakios_cpufreq_hint(void);   /* board/adreno.c: "THE BUS HUNG" */
+extern "C" void darwin_mmio_watch(const char * name, uint32_t phys);
+extern "C" void darwin_cpufreq_hint(void);   /* board/adreno.c: "THE BUS HUNG" */
 #define CTL_INTF_FLUSH          0x110
 #define CTL_FLUSH_INTF          (1u << 31)              /* (dpu_hw_ctl.c: INTF_IDX, with CTL_INTF_FLUSH's bit for the interface) */
 class IOMobileFramebuffer;
-static IOMobileFramebuffer * gFlipping;         /* the one that flips, for hakios_display_quiesce() */
+static IOMobileFramebuffer * gFlipping;         /* the one that flips, for darwin_display_quiesce() */
 
 static inline uint64_t
 micros(uint64_t absolute)
@@ -326,9 +326,9 @@ recStep(void)
  * The model: a readout began at `start` (the counter said `frame`), they come every `period`, and a
  * line takes `line_ticks` to read out. It is kept up to date from the counters (scanObserve()).
  */
-extern "C" bool hakios_display_scan_start(void);
-extern "C" bool hakios_display_scan(uint32_t * frame, uint32_t * line);
-extern "C" bool hakios_display_scan_video(void);
+extern "C" bool darwin_display_scan_start(void);
+extern "C" bool darwin_display_scan(uint32_t * frame, uint32_t * line);
+extern "C" bool darwin_display_scan_video(void);
 static TUNABLE(uint32_t, gScan, "fb_scan", 1);
 /* fb_scan_lead=US: the first lead from a frame's start to its target, 1000 to 8000 microseconds (default 2000) */
 static TUNABLE(uint32_t, gScanLeadUs, "fb_scan_lead", 2000);
@@ -362,7 +362,7 @@ scanObserve(void)
 	uint32_t frame, line;
 	uint64_t now;
 
-	if (!gPanel.ok || !hakios_display_scan(&frame, &line)) {
+	if (!gPanel.ok || !darwin_display_scan(&frame, &line)) {
 		gPanel.ok = false;
 		return;
 	}
@@ -436,9 +436,9 @@ extern "C" uint64_t loader_recording[3];        /* { physical address, bytes, ke
  * and darkened on its way to the panel, so that a new level can be shown at once from that copy, also
  * when no new frame comes.
  */
-extern "C" bool hakios_backlight_soft(void);
-extern "C" uint32_t hakios_backlight_dim(void);
-extern "C" void hakios_backlight_set_redraw(void (*redraw)(void));
+extern "C" bool darwin_backlight_soft(void);
+extern "C" uint32_t darwin_backlight_dim(void);
+extern "C" void darwin_backlight_set_redraw(void (*redraw)(void));
 
 static inline uint32_t
 dimPixel(uint32_t pixel, uint32_t dim)
@@ -453,7 +453,7 @@ dimPixel(uint32_t pixel, uint32_t dim)
 static void
 toPanel(uint8_t * to, const uint8_t * from, size_t bytes)
 {
-	uint32_t dim = hakios_backlight_dim();
+	uint32_t dim = darwin_backlight_dim();
 
 	if (dim >= 256) {
 		memcpy(to, from, bytes);
@@ -893,8 +893,8 @@ IOMobileFramebuffer::start(IOService * provider)
 	thread_set_thread_name(thread, "frames to the panel");
 	thread_deallocate(thread);
 	fThreads = gThreads >= 1 && gThreads <= 8 ? gThreads : 1;
-	if (gSmallCores && hakios_slow_cores() >= 2 && fThreads > hakios_slow_cores()) {
-		fThreads = hakios_slow_cores();
+	if (gSmallCores && darwin_slow_cores() >= 2 && fThreads > darwin_slow_cores()) {
+		fThreads = darwin_slow_cores();
 	}
 	fHelperLock = IOLockAlloc();
 	for (unsigned i = 0; i + 1 < fThreads; i++) {
@@ -964,7 +964,7 @@ IOMobileFramebuffer::start(IOService * provider)
 	if (gScan) {
 		scanCalibrate();
 	}
-	if (gDoubleBuffer || hakios_backlight_soft()) {
+	if (gDoubleBuffer || darwin_backlight_soft()) {
 		vm_size_t backBufferSize = (vm_size_t) fPanelHeight * fRowBytes;
 		IOBufferMemoryDescriptor * memory = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
 		    kIODirectionInOut, backBufferSize, 64);
@@ -983,10 +983,10 @@ IOMobileFramebuffer::start(IOService * provider)
 		fBackBuffer = NULL;
 		fBackBufferDescriptor = NULL;
 	}
-	if (fBackBuffer != NULL && hakios_backlight_soft()) {
+	if (fBackBuffer != NULL && darwin_backlight_soft()) {
 		fLightCall = thread_call_allocate(&IOMobileFramebuffer::lightCall, this);
 		gLightFramebuffer = this;
-		hakios_backlight_set_redraw(&IOMobileFramebuffer::lightChanged);
+		darwin_backlight_set_redraw(&IOMobileFramebuffer::lightChanged);
 		IOLog("MiniIOMobileFramebuffer: the panel's light is made here (hw.backlight, backend soft)\n");
 	}
 
@@ -1019,7 +1019,7 @@ IOMobileFramebuffer::start(IOService * provider)
 
 	setProperty(kIOUserClientClassKey, "IOMobileFramebufferUserClient");
 	/* for who draws with the GPU (userland/src/eagl.c): a frame need not be waited for before it is handed over */
-	setProperty("HakiosWaitsForGPU", kOSBooleanTrue);
+	setProperty("DarwinWaitsForGPU", kOSBooleanTrue);
 	publishModes();
 	setName("disp0");
 	startReporting();
@@ -1048,7 +1048,7 @@ mapPhysical(uint64_t phys, uint64_t length, IOOptionBits cache)
 void
 IOMobileFramebuffer::flipStart(void)
 {
-	const struct hakios_board * board = hakios_board();
+	const struct darwin_board * board = darwin_board();
 	size_t frame;
 	unsigned count;
 
@@ -1060,7 +1060,7 @@ IOMobileFramebuffer::flipStart(void)
 	}
 	/* the display block's registers have a clock only once it is turned on (the firmware takes it away: a read of the
 	 * pipe without it was an SError, 205615-run.log): the panel scan's own start turns it on, as display_probe does */
-	if (!hakios_display_scan_start()) {
+	if (!darwin_display_scan_start()) {
 		IOLog("MiniIOMobileFramebuffer: flipping: the display block's registers have no clock: off\n");
 		return;
 	}
@@ -1084,9 +1084,9 @@ IOMobileFramebuffer::flipStart(void)
 		return;
 	}
 	{
-		hakios_mmio_watch("the scanout pipe's SRC0_ADDR", fPipePhys + SSPP_SRC0_ADDR);
+		darwin_mmio_watch("the scanout pipe's SRC0_ADDR", fPipePhys + SSPP_SRC0_ADDR);
 		const uint32_t fetched = fPipeRegs[SSPP_SRC0_ADDR / 4];
-		hakios_mmio_watch(NULL, 0);
+		darwin_mmio_watch(NULL, 0);
 
 		if (fetched != (uint32_t) vinfo.v_physaddr) {
 			IOLog("MiniIOMobileFramebuffer: flipping: the pipe at %#x fetches %#x, not the framebuffer at %#llx: off\n",
@@ -1152,9 +1152,9 @@ IOMobileFramebuffer::flipStart(void)
 						 0x120, 0x124, 0x128, QSEED_OP_MODE };
 
 		for (unsigned i = 0; i < 13; i++) {
-			hakios_mmio_watch("the scanout pipe (saved)", fPipePhys + at[i]);
+			darwin_mmio_watch("the scanout pipe (saved)", fPipePhys + at[i]);
 			fPipeSaved[i] = fPipeRegs[at[i] / 4];
-			hakios_mmio_watch(NULL, 0);
+			darwin_mmio_watch(NULL, 0);
 		}
 		IOLog("MiniIOMobileFramebuffer: flipping: the pipe as the firmware left it: size %#x xy %#x stride %u, pixel extension %#x %#x "
 		    "%#x, scaler %#x\n", fPipeSaved[0], fPipeSaved[1], fPipeSaved[2], fPipeSaved[3], fPipeSaved[4], fPipeSaved[5], fPipeSaved[12]);
@@ -1173,9 +1173,9 @@ IOMobileFramebuffer::flipStart(void)
 void
 IOMobileFramebuffer::pipeWrite(uint32_t offset, uint32_t value, const char * name)
 {
-	hakios_mmio_watch(name, fPipePhys + offset);
+	darwin_mmio_watch(name, fPipePhys + offset);
 	fPipeRegs[offset / 4] = value;
-	hakios_mmio_watch(NULL, 0);
+	darwin_mmio_watch(NULL, 0);
 }
 
 /*
@@ -1259,9 +1259,9 @@ IOMobileFramebuffer::pollFlipSettle(void)
 	}
 	IOLockLock(fFlipLock);
 	if (fPending != FLIP_NONE || fPendingSurface != NULL) {
-		hakios_mmio_watch("ctl0 CTL_FLUSH (pollFlipSettle)", fCtlPhys + CTL_FLUSH);
+		darwin_mmio_watch("ctl0 CTL_FLUSH (pollFlipSettle)", fCtlPhys + CTL_FLUSH);
 		const bool taken = (fCtlRegs[CTL_FLUSH / 4] & (1u << fFlipBit)) == 0;
-		hakios_mmio_watch(NULL, 0);
+		darwin_mmio_watch(NULL, 0);
 		if (taken) {
 			if (fFrontSurface != NULL) {
 				OSDecrementAtomic((volatile SInt32 *) &fFrontSurface->shownReading);
@@ -1297,9 +1297,9 @@ IOMobileFramebuffer::flipSettle(void)
 		bool taken = false;
 
 		for (uint32_t waited = 0; waited < 250 && !taken; waited++) {          /* (25 ms: three refreshes) */
-			hakios_mmio_watch("ctl0 CTL_FLUSH (flipSettle)", fCtlPhys + CTL_FLUSH);
+			darwin_mmio_watch("ctl0 CTL_FLUSH (flipSettle)", fCtlPhys + CTL_FLUSH);
 			taken = (fCtlRegs[CTL_FLUSH / 4] & (1u << fFlipBit)) == 0;
-			hakios_mmio_watch(NULL, 0);
+			darwin_mmio_watch(NULL, 0);
 			if (!taken) {
 				delay_for_interval(100, NSEC_PER_USEC);
 			}
@@ -1328,9 +1328,9 @@ IOMobileFramebuffer::flipSettle(void)
 	}
 	/* the interface starved since the last look (its underrun): counted, and in the first frames after the first flips the
 	 * sign that the controller cannot fetch this kernel's memory -- flipping undone */
-	hakios_mmio_watch("intf INTR_STATUS (flipSettle)", fIntfPhys + INTF_INTR_STATUS);
+	darwin_mmio_watch("intf INTR_STATUS (flipSettle)", fIntfPhys + INTF_INTR_STATUS);
 	const uint32_t intr = fIntfRegs != NULL ? fIntfRegs[INTF_INTR_STATUS / 4] : 0;
-	hakios_mmio_watch(NULL, 0);
+	darwin_mmio_watch(NULL, 0);
 	if (fIntfRegs != NULL && (intr & 1) != 0) {
 		fIntfRegs[INTF_INTR_CLEAR / 4] = 1;
 		fStatUnderruns++;
@@ -1371,14 +1371,14 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * ctl, uint32_t pipePhy
     uint32_t intf)
 {
 	__builtin_arm_dsb(0xf); /* (the frame in memory before the pipe is told to fetch it) */
-	hakios_mmio_watch("the scanout pipe's SRC0_ADDR", pipePhys + SSPP_SRC0_ADDR);
+	darwin_mmio_watch("the scanout pipe's SRC0_ADDR", pipePhys + SSPP_SRC0_ADDR);
 	pipe[SSPP_SRC0_ADDR / 4] = (uint32_t) address;
-	hakios_mmio_watch("ctl0 CTL_INTF_FLUSH", ctlPhys + CTL_INTF_FLUSH);
+	darwin_mmio_watch("ctl0 CTL_INTF_FLUSH", ctlPhys + CTL_INTF_FLUSH);
 	ctl[CTL_INTF_FLUSH / 4] = 1u << intf;
-	hakios_mmio_watch("ctl0 CTL_FLUSH", ctlPhys + CTL_FLUSH);
+	darwin_mmio_watch("ctl0 CTL_FLUSH", ctlPhys + CTL_FLUSH);
 	ctl[CTL_FLUSH / 4] = (1u << bit) | CTL_FLUSH_INTF;
 	__builtin_arm_dsb(0xf);
-	hakios_mmio_watch(NULL, 0);
+	darwin_mmio_watch(NULL, 0);
 }
 
 /* BUFFER, drawn, to the panel at the next refresh */
@@ -1501,7 +1501,7 @@ IOMobileFramebuffer::flipQuiesce(void)
 }
 
 extern "C" void
-hakios_display_poll_settle(void)
+darwin_display_poll_settle(void)
 {
 	if (gFlipping != NULL) {
 		gFlipping->pollFlipSettle();
@@ -1509,7 +1509,7 @@ hakios_display_poll_settle(void)
 }
 
 extern "C" void
-hakios_display_quiesce(void)
+darwin_display_quiesce(void)
 {
 	if (gFlipping != NULL) {
 		gFlipping->flipQuiesce();
@@ -1842,13 +1842,13 @@ IOMobileFramebuffer::scanCalibrate(void)
 	uint32_t frame, line, frames[2] = { 0, 0 }, lines[2] = { 0, 0 }, firstFrame = 0;
 	bool counting = false;
 
-	if (!hakios_display_scan_start()) {
+	if (!darwin_display_scan_start()) {
 		printf("MiniIOMobileFramebuffer: panel scan: no readout counters on this board: frames written at once\n");
 		return;
 	}
 	gPanel.lines = fPanelHeight;
 	while ((now = mach_absolute_time()) < deadline) {
-		if (!hakios_display_scan(&frame, &line)) {
+		if (!darwin_display_scan(&frame, &line)) {
 			return;
 		}
 		now = mach_absolute_time();
@@ -1871,7 +1871,7 @@ IOMobileFramebuffer::scanCalibrate(void)
 	}
 	/* the beginning of a later readout, for the period */
 	while ((now = mach_absolute_time()) < deadline) {
-		if (!hakios_display_scan(&frame, &line)) {
+		if (!darwin_display_scan(&frame, &line)) {
 			return;
 		}
 		now = mach_absolute_time();
@@ -1882,7 +1882,7 @@ IOMobileFramebuffer::scanCalibrate(void)
 			absolutetime_to_nanoseconds(period, &ns);
 			/* (a command-mode panel's readout takes half a refresh or so; a video panel's is the refresh but its blanking) */
 			if (ns < NSEC_PER_SEC / 130 || ns > NSEC_PER_SEC / 45 ||
-			    gPanel.line_ticks * fPanelHeight >= (hakios_display_scan_video() ? period : period * 9 / 10)) {
+			    gPanel.line_ticks * fPanelHeight >= (darwin_display_scan_video() ? period : period * 9 / 10)) {
 				printf("MiniIOMobileFramebuffer: panel scan: implausible (%llu us a refresh, %llu us a readout): "
 				    "frames written at once\n", ns / 1000, micros(gPanel.line_ticks * fPanelHeight));
 				return;
@@ -2266,7 +2266,7 @@ IOMobileFramebuffer::present(const uint8_t * swap)
 	nanoseconds_to_absolutetime(FRAME_PAUSE * NSEC_PER_MSEC, &pause);
 	clock_interval_to_deadline(SWAP_HELD_MS, kMillisecondScale, &deadline);
 	if (gTouchLat) {
-		hakios_tl("tl: s %u at %llu\n", swapWord(swap, SWAP_ID), micros(now));
+		darwin_tl("tl: s %u at %llu\n", swapWord(swap, SWAP_ID), micros(now));
 	}
 	IOLockLock(fSwapLock);
 	fStatSwapsLate += fSwapTime != 0 && now - fSwapTime > period && now - fSwapTime < pause;
@@ -2365,7 +2365,7 @@ IOMobileFramebuffer::presenter(void)
 void
 IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 {
-	hakios_cpufreq_hint();                  /* (a frame: the interface moves -- board/cpufreq.c GOV_HINT_MS) */
+	darwin_cpufreq_hint();                  /* (a frame: the interface moves -- board/cpufreq.c GOV_HINT_MS) */
 	uint32_t set = swapWord(swap, SWAP_LAYERS_SET);
 	uint64_t began = mach_absolute_time(), nanos, ready, shown, composed, drawn;
 	uint32_t layers = 0;
@@ -2721,7 +2721,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			fStatScanLate++;
 			fScanCleanFrames = 0;
 			fScanLead = fScanLead + up < ceiling ? fScanLead + up : ceiling;
-		} else if (++fScanCleanFrames >= (hakios_display_scan_video() ? 10u : 60u)) {
+		} else if (++fScanCleanFrames >= (darwin_display_scan_video() ? 10u : 60u)) {
 			fScanCleanFrames = 0;
 			fScanLead = fScanLead > floor + down ? fScanLead - down : floor;
 		}
@@ -2742,7 +2742,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	}
 	fSwapsShown++;
 	if (gTouchLat) {
-		hakios_tl("tl: v %u ready %llu shown %llu done %llu composed %llu target %llu late %u lead %llu\n",
+		darwin_tl("tl: v %u ready %llu shown %llu done %llu composed %llu target %llu late %u lead %llu\n",
 		    swapWord(swap, SWAP_ID), micros(ready), micros(shown), micros(drawn), micros(composed),
 		    fScanTarget != 0 ? micros(fScanTarget) : 0, fScanLate, micros(fScanLead));
 	}
@@ -3054,10 +3054,10 @@ IOMobileFramebufferUserClient::vsync(void)
 		absolutetime_to_nanoseconds(mach_absolute_time() - now, &late);
 		if (gTouchLat && late > NSEC_PER_MSEC) {
 			/* tl: y COUNT due DUE late US: a refresh told to the window server over a millisecond late */
-			hakios_tl("tl: y %llu due %llu late %llu\n", fVSyncCount, micros(now), late / NSEC_PER_USEC);
+			darwin_tl("tl: y %llu due %llu late %llu\n", fVSyncCount, micros(now), late / NSEC_PER_USEC);
 		}
 	} else if (gTouchLat) {
-		hakios_tl("tl: Y off at %llu\n", micros(mach_absolute_time()));
+		darwin_tl("tl: Y off at %llu\n", micros(mach_absolute_time()));
 	}
 }
 
@@ -3183,7 +3183,7 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
 
 	case kFBMethodSwapWait:                         /* a swap is on the screen as soon as it is made */
 		if (gTouchLat) {
-			hakios_tl("tl: w %llu %#llx %#llx at %llu\n", args->scalarInputCount > 0 ? in[0] : 0,
+			darwin_tl("tl: w %llu %#llx %#llx at %llu\n", args->scalarInputCount > 0 ? in[0] : 0,
 			    args->scalarInputCount > 1 ? in[1] : 0, args->scalarInputCount > 2 ? in[2] : 0, micros(mach_absolute_time()));
 		}
 		return kIOReturnSuccess;
@@ -3202,7 +3202,7 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
 		fCallbacks[in[2]] = in[0];
 		fRefcons[in[2]] = in[1];
 		if (in[2] == kFBNotifyVSync && gTouchLat) {
-			hakios_tl("tl: Y %s at %llu\n", in[0] != 0 ? (fVSyncRunning ? "on-running" : "on") : "asked-off",
+			darwin_tl("tl: Y %s at %llu\n", in[0] != 0 ? (fVSyncRunning ? "on-running" : "on") : "asked-off",
 			    micros(mach_absolute_time()));
 		}
 		if (in[2] == kFBNotifyVSync && in[0] != 0 && !fVSyncRunning && !fClosed) {
@@ -3288,7 +3288,7 @@ publishDisplayNode(void)
 		data = OSData::withBytes("display-subsystem", sizeof("display-subsystem"));
 		props->setObject("device_type", data);
 		OSSafeReleaseNULL(data);
-		data = OSData::withBytes("hakios,framebuffer", sizeof("hakios,framebuffer"));
+		data = OSData::withBytes("darwin,framebuffer", sizeof("darwin,framebuffer"));
 		props->setObject("compatible", data);
 		OSSafeReleaseNULL(data);
 		data = OSData::withBytes("disp0", sizeof("disp0"));
@@ -3311,8 +3311,8 @@ publishDisplayNode(void)
  * over by both, which leaves CoreAnimation with its software renderer, as before.
  *
  * With boot-arg metal=1 the service names our Metal plug-in from the start: MetalPluginName
- * "HakiosMetal", MetalPluginClassName "HakiosMetalDevice" (components/metal/plugin/plugin/HakiosMetalCA.m, installed as
- * /System/Library/Extensions/HakiosMetal.bundle), and a program that asks Metal for a device gets
+ * "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (components/metal/plugin/plugin/DarwinMetalCA.m, installed as
+ * /System/Library/Extensions/DarwinMetal.bundle), and a program that asks Metal for a device gets
  * ours -- CoreAnimation in backboardd among them, which then draws the screen with the GPU. A user
  * process may also remove the two, or put them back as they were (setProperties below): removing
  * them is the way back to the software renderer without a reboot. Without metal=1 (the default)
@@ -3324,9 +3324,9 @@ publishDisplayNode(void)
 #define kAcceleratorPluginNameKey      "MetalPluginName"
 #define kAcceleratorPluginClassNameKey "MetalPluginClassName"
 /* ... and the only values they take here: Arcturus Engine's plug-in (components/metal/plugin).
- * Keep kAcceleratorPluginName as "HakiosMetal" so existing flashed system volumes (/System/Library/Extensions/HakiosMetal.bundle)
- * resolve via /hakios/lib/HakiosMetal.bundle -> ArcturusEngine.bundle and instantiate ArcturusDevice. */
-#define kAcceleratorPluginName         "HakiosMetal"
+ * Keep kAcceleratorPluginName as "DarwinMetal" so existing flashed system volumes (/System/Library/Extensions/DarwinMetal.bundle)
+ * resolve via /darwin/lib/DarwinMetal.bundle -> ArcturusEngine.bundle and instantiate ArcturusDevice. */
+#define kAcceleratorPluginName         "DarwinMetal"
 #define kAcceleratorPluginClassName    "ArcturusDevice"
 
 static bool gAcceleratorTakesProperties;        /* boot-arg metal=1 */

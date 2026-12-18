@@ -31,7 +31,7 @@ void board_bt_unpublish(void);
 
 /* boot-arg bt=N: a WCN6750 wired as the board's feature "bluetooth-wcn6750" says (board/bt_wcn6750.c); and at the run's
  * end, the controller powered down */
-void hakios_bt_wcn6750_init(void);
-void hakios_bt_wcn6750_quiesce(void);
+void darwin_bt_wcn6750_init(void);
+void darwin_bt_wcn6750_quiesce(void);
 
 #endif /* _SYS_BOARD_BT_H */

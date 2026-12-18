@@ -36,7 +36,7 @@ in_smem(vm_offset_t address)
 }
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	uint32_t value;
 
@@ -54,7 +54,7 @@ hakios_test_rd(vm_offset_t address)
 }
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	if (in_smem(address)) {
 		memcpy((void *)address, &value, 4);
@@ -84,27 +84,27 @@ ml_io_map_unmappable(vm_offset_t phys __unused, vm_size_t size, unsigned int fla
 uint64_t kvtophys(vm_offset_t va) { return va; }
 
 /* (what adsp.c calls elsewhere: these scenarios reach none of it, or nothing of it that answers) */
-struct fake_lock hakios_aop_mailbox_lock = { PTHREAD_MUTEX_INITIALIZER }, hakios_smem_alloc_lock = { PTHREAD_MUTEX_INITIALIZER };
-void hakios_rpmh_lock(void) { }
-void hakios_rpmh_unlock(void) { }
-const uint8_t *hakios_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused)
+struct fake_lock darwin_aop_mailbox_lock = { PTHREAD_MUTEX_INITIALIZER }, darwin_smem_alloc_lock = { PTHREAD_MUTEX_INITIALIZER };
+void darwin_rpmh_lock(void) { }
+void darwin_rpmh_unlock(void) { }
+const uint8_t *darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused)
 {
 	return NULL;
 }
-struct hakios_battery_state;
-void hakios_battery_report(const struct hakios_battery_state *state __unused) { }
-void hakios_sound_dsp_up(void) { }
-void hakios_sound_dsp_down(void) { }
-void hakios_sound_quiesce(void) { }
-void hakios_mic_dsp_up(void) { }
-void hakios_mic_dsp_down(void) { }
+struct darwin_battery_state;
+void darwin_battery_report(const struct darwin_battery_state *state __unused) { }
+void darwin_sound_dsp_up(void) { }
+void darwin_sound_dsp_down(void) { }
+void darwin_sound_quiesce(void) { }
+void darwin_mic_dsp_up(void) { }
+void darwin_mic_dsp_down(void) { }
 /* the sensor hub's two drivers (board/ssc.c, board/fastrpc.c), with sensors=1: not under test here */
-struct hakios_qrtr_ops;
-void hakios_ssc_dsp_up(const struct hakios_qrtr_ops *transport __unused) { }
-void hakios_ssc_dsp_down(void) { }
-void hakios_fastrpc_dsp_up(void) { }
-void hakios_fastrpc_dsp_down(void) { }
-void hakios_fastrpc_input(const uint8_t *data __unused, uint32_t length __unused) { }
+struct darwin_qrtr_ops;
+void darwin_ssc_dsp_up(const struct darwin_qrtr_ops *transport __unused) { }
+void darwin_ssc_dsp_down(void) { }
+void darwin_fastrpc_dsp_up(void) { }
+void darwin_fastrpc_dsp_down(void) { }
+void darwin_fastrpc_input(const uint8_t *data __unused, uint32_t length __unused) { }
 void loader_return(void) { }
 
 #pragma GCC diagnostic ignored "-Wformat"
@@ -113,7 +113,7 @@ void loader_return(void) { }
 #define os_atomic_load(pointer, order)          __atomic_load_n((pointer), __ATOMIC_SEQ_CST)
 #define VM_WIMG_IO 2
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #define get adsp_get
 #include "board/adsp.c"
@@ -125,15 +125,15 @@ static int failures;
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 #define WAIT_FOR(cond, ms) do { for (int waited = 0; !(cond) && waited < (ms); waited += 5) usleep(5000); } while (0)
 
-/* the phone, with the driver's blocks where hakios_adsp_init() and the first steps put them, and no pauses */
+/* the phone, with the driver's blocks where darwin_adsp_init() and the first steps put them, and no pauses */
 static void
 phone(void)
 {
 	board = "phone-video";
 	boot_args = "";
 	fake_delay_divisor = 5;
-	aoss.phys = hakios_board()->ipc.aoss;
-	ipcc.phys = hakios_board()->ipc.ipcc;
+	aoss.phys = darwin_board()->ipc.aoss;
+	ipcc.phys = darwin_board()->ipc.ipcc;
 	need(&aoss);                            /* (as steps 3 and 7 leave them) */
 	need(&ipcc);
 	pause_ms = 0;
@@ -441,7 +441,7 @@ dsp_gives_up(void)
 	CHECK(sending.took_ms < 300, "and not waited for: %llu ms", (unsigned long long)sending.took_ms);
 
 	began = mach_absolute_time();
-	answered = hakios_adsp_apr(APR_SVC_ADSP_CORE, 0, 0, AVCS_CMD_ADSP_EVENT_GET_STATE, NULL, 0, 5000, NULL);
+	answered = darwin_adsp_apr(APR_SVC_ADSP_CORE, 0, 0, AVCS_CMD_ADSP_EVENT_GET_STATE, NULL, 0, 5000, NULL);
 	CHECK(!answered && mach_absolute_time() - began < 300000000ull, "a question over APR is not waited on: %llu ms",
 	    (unsigned long long)(mach_absolute_time() - began) / 1000000);
 	link_stop();

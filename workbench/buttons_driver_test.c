@@ -24,8 +24,8 @@ extern char log_text[];
 
 static struct spmi_peripheral pon_model, pin_model, other_model;
 
-uint32_t hakios_test_rd(vm_offset_t address) { return spmi_model_rd(address); }
-void hakios_test_wr(vm_offset_t address, uint32_t value) { spmi_model_wr(address, value); }
+uint32_t darwin_test_rd(vm_offset_t address) { return spmi_model_rd(address); }
+void darwin_test_wr(vm_offset_t address, uint32_t value) { spmi_model_wr(address, value); }
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 
@@ -34,7 +34,7 @@ vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; 
  * not everywhere, and what is tested here is not the spelling of a format.) */
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/buttons.c"
 
@@ -45,7 +45,7 @@ static unsigned posted_n;
 static pthread_mutex_t posted_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void
-hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x __unused, uint32_t y __unused)
+darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x __unused, uint32_t y __unused)
 {
 	pthread_mutex_lock(&posted_lock);
 	if (posted_n < 64) {
@@ -90,10 +90,10 @@ set_volume_up(bool held)
 static void
 phone(const char *name)
 {
-	const struct hakios_board *b;
+	const struct darwin_board *b;
 
 	board = name;
-	b = hakios_board();
+	b = darwin_board();
 	if (b == NULL) {
 		return;
 	}
@@ -128,12 +128,12 @@ press_and_release(void (*press)(void), void (*release)(void), uint32_t button, c
 
 	press();
 	WAIT_FOR(posts() == before + 1, 2000);
-	CHECK(posts() == before + 1 && posted[before].type == HAKIOS_BUTTON_DOWN && posted[before].button == button,
+	CHECK(posts() == before + 1 && posted[before].type == DARWIN_BUTTON_DOWN && posted[before].button == button,
 	    "%s pressed: %u records, the last of type %u for button %u", name, posts() - before, posted[before].type,
 	    posted[before].button);
 	release();
 	WAIT_FOR(posts() == before + 2, 2000);
-	CHECK(posts() == before + 2 && posted[before + 1].type == HAKIOS_BUTTON_UP && posted[before + 1].button == button,
+	CHECK(posts() == before + 2 && posted[before + 1].type == DARWIN_BUTTON_UP && posted[before + 1].button == button,
 	    "%s released", name);
 }
 
@@ -158,7 +158,7 @@ three_keys(void)
 {
 	phone("phone-cmd");
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
 	CHECK(logged("step 5: watching power volume-up volume-down"), "the driver watches all three: %s", log_text);
 	CHECK(logged("channel 3 is the PMK8350's power-on block"), "the power-on block's channel, by the board's name for it");
@@ -167,9 +167,9 @@ three_keys(void)
 	CHECK(logged("read the type of GPIO6 of the PM8350 through channel 9"), "which is the one read through");
 	usleep(100 * 1000);
 	CHECK(posts() == 0, "nothing is reported while nothing is pressed (%u)", posts());
-	press_and_release(power_down, pon_up, HAKIOS_BUTTON_LOCK, "power");
-	press_and_release(volume_down_down, pon_up, HAKIOS_BUTTON_VOLUME_DOWN, "volume down");
-	press_and_release(volume_up_down, volume_up_up, HAKIOS_BUTTON_VOLUME_UP, "volume up");
+	press_and_release(power_down, pon_up, DARWIN_BUTTON_LOCK, "power");
+	press_and_release(volume_down_down, pon_up, DARWIN_BUTTON_VOLUME_DOWN, "volume down");
+	press_and_release(volume_up_down, volume_up_up, DARWIN_BUTTON_VOLUME_UP, "volume up");
 	CHECK(spmi.past_the_table == 0, "no channel looked at past the %u the arbiter has (%u)", SPMI_CHANNELS, spmi.past_the_table);
 	no_write();
 }
@@ -182,11 +182,11 @@ only_another_systems_channel(void)
 	phone("phone-cmd");
 	spmi.map[9] = 0;
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
 	CHECK(logged("step 5: watching power volume-up volume-down"), "all three watched: %s", log_text);
 	CHECK(logged("read the type of GPIO6 of the PM8350 through channel 5"), "the pin read through the other system's channel");
-	press_and_release(volume_up_down, volume_up_up, HAKIOS_BUTTON_VOLUME_UP, "volume up");
+	press_and_release(volume_up_down, volume_up_up, DARWIN_BUTTON_VOLUME_UP, "volume up");
 	CHECK(spmi.denied == 0, "nothing tried through a channel that is not this system's (%u)", spmi.denied);
 	no_write();
 }
@@ -198,16 +198,16 @@ another_wiring(void)
 {
 	phone("phone-keys");
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
 	CHECK(logged("map the PMIC arbiter (0x4440000, 0x440a000, 0x6600000)"), "the arbiter where the SoC file has it: %s", log_text);
 	CHECK(logged("channel 3 is the PMX200's power-on block (0x20800); written by system 2"), "its power-on block");
 	CHECK(logged("channel 9 is GPIO9 of the PMX200 (0x2c800); written by system 2"), "its pin, through this system's channel");
 	CHECK(logged("registers 0xc840 to 0xc847, 0xc810"), "the registers said are the peripheral's own");
 	CHECK(logged("step 5: watching power volume-up volume-down"), "all three are watched");
-	press_and_release(power_down, pon_up, HAKIOS_BUTTON_LOCK, "power");
-	press_and_release(volume_down_down, pon_up, HAKIOS_BUTTON_VOLUME_DOWN, "volume down");
-	press_and_release(volume_up_down, volume_up_up, HAKIOS_BUTTON_VOLUME_UP, "volume up");
+	press_and_release(power_down, pon_up, DARWIN_BUTTON_LOCK, "power");
+	press_and_release(volume_down_down, pon_up, DARWIN_BUTTON_VOLUME_DOWN, "volume down");
+	press_and_release(volume_up_down, volume_up_up, DARWIN_BUTTON_VOLUME_UP, "volume up");
 	no_write();
 }
 
@@ -221,23 +221,23 @@ second_bus(void)
 	static struct spmi_peripheral pon_namesake, pin_namesake;
 
 	phone("phone-buses");
-	spmi_version_7(hakios_board()->spmi.observer, 1, 24, 40);
+	spmi_version_7(darwin_board()->spmi.observer, 1, 24, 40);
 	pon_namesake = pon_model;
 	pin_namesake = pin_model;
 	pon_namesake.bus = pin_namesake.bus = 0;
 	spmi_channel(3, &pon_namesake, spmi.ee);
 	spmi_channel(9, &pin_namesake, spmi.ee);
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
 	CHECK(logged("PMIC arbiter version 0x70000000, 40 channels"), "the second bus's own channels: %s", log_text);
 	CHECK(logged("map the PMIC arbiter (0xa400000, 0xa42d000, 0xa480000)"), "the arbiter where the SoC file has it");
 	CHECK(logged("channel 3 is the PMY300's power-on block (0x11300); written by system 1"), "its power-on block");
 	CHECK(logged("channel 9 is GPIO4 of the PMY300 (0x18b00); written by system 1"), "its pin, through this system's channel");
 	CHECK(logged("step 5: watching power volume-up volume-down"), "all three are watched");
-	press_and_release(power_down, pon_up, HAKIOS_BUTTON_LOCK, "power");
-	press_and_release(volume_down_down, pon_up, HAKIOS_BUTTON_VOLUME_DOWN, "volume down");
-	press_and_release(volume_up_down, volume_up_up, HAKIOS_BUTTON_VOLUME_UP, "volume up");
+	press_and_release(power_down, pon_up, DARWIN_BUTTON_LOCK, "power");
+	press_and_release(volume_down_down, pon_up, DARWIN_BUTTON_VOLUME_DOWN, "volume down");
+	press_and_release(volume_up_down, volume_up_up, DARWIN_BUTTON_VOLUME_UP, "volume up");
 	CHECK(spmi.past_the_table == 0, "%u reads of the first bus's part of the tables", spmi.past_the_table);
 	no_write();
 }
@@ -248,7 +248,7 @@ with_the_touch_screen(void)
 {
 	phone("phone-cmd");
 	boot_args = "touchscreen=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching"), 3000);
 	CHECK(logged("step 5: watching"), "the keys come with the touch screen");
 }
@@ -259,7 +259,7 @@ not_with_the_touch_screen_off(void)
 {
 	phone("phone-cmd");
 	boot_args = "touchscreen=0";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	usleep(200 * 1000);
 	CHECK(spmi.transfers == 0 && log_text[0] == 0, "not a read, not a word: %s", log_text);
 }
@@ -271,7 +271,7 @@ two_held_at_start(void)
 	phone("phone-cmd");
 	set_pon(PON_KPDPWR | PON_RESIN);
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching"), 3000);
 	CHECK(logged("a key reads as held before anything was watched: power volume-down"), "said: %s", log_text);
 	usleep(200 * 1000);
@@ -285,7 +285,7 @@ power_held_at_start(void)
 	phone("phone-cmd");
 	set_pon(PON_KPDPWR);
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching"), 3000);
 	CHECK(logged("a key reads as held before anything was watched: power."), "said: %s", log_text);
 }
@@ -295,7 +295,7 @@ off_when_told(void)
 {
 	phone("phone-cmd");
 	boot_args = "touchscreen=1 buttons=0";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	usleep(200 * 1000);
 	CHECK(spmi.transfers == 0 && log_text[0] == 0, "buttons=0: not a read, not a word (%u transfers)", spmi.transfers);
 }
@@ -307,7 +307,7 @@ held_at_start(void)
 	phone("phone-cmd");
 	set_volume_up(true);
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching"), 3000);
 	CHECK(logged("a key reads as held before anything was watched: volume-up"), "said in the log");
 	usleep(200 * 1000);
@@ -315,7 +315,7 @@ held_at_start(void)
 	set_volume_up(false);
 	WAIT_FOR(logged("volume up is released now"), 2000);
 	CHECK(logged("volume up is released now: believed from here on"), "believed once released");
-	press_and_release(volume_up_down, volume_up_up, HAKIOS_BUTTON_VOLUME_UP, "volume up");
+	press_and_release(volume_up_down, volume_up_up, DARWIN_BUTTON_VOLUME_UP, "volume up");
 	no_write();
 }
 
@@ -359,7 +359,7 @@ one_look_is_not_a_press(void)
 
 	phone("phone-cmd");
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
 	usleep(100 * 1000);
 	CHECK(posts() == 0, "nothing before (%u)", posts());
@@ -369,8 +369,8 @@ one_look_is_not_a_press(void)
 	WAIT_FOR(plan_at == sizeof(looks), 3000);
 	usleep(100 * 1000);
 	CHECK(plan_at == sizeof(looks), "every look of the plan was taken: %u", plan_at);
-	CHECK(posts() == 2 && posted[0].type == HAKIOS_BUTTON_DOWN && posted[0].button == HAKIOS_BUTTON_LOCK &&
-	    posted[1].type == HAKIOS_BUTTON_UP && posted[1].button == HAKIOS_BUTTON_LOCK, "one press and one release of power, and nothing else: %u records",
+	CHECK(posts() == 2 && posted[0].type == DARWIN_BUTTON_DOWN && posted[0].button == DARWIN_BUTTON_LOCK &&
+	    posted[1].type == DARWIN_BUTTON_UP && posted[1].button == DARWIN_BUTTON_LOCK, "one press and one release of power, and nothing else: %u records",
 	    posts());
 	no_write();
 }
@@ -384,11 +384,11 @@ presses_are_counted(void)
 	                                         * three presses to be made before it on a busy machine as well (two
 	                                         * seconds were too few with other tests running beside it) */
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
-	press_and_release(power_down, pon_up, HAKIOS_BUTTON_LOCK, "power");
-	press_and_release(power_down, pon_up, HAKIOS_BUTTON_LOCK, "power");
-	press_and_release(volume_up_down, volume_up_up, HAKIOS_BUTTON_VOLUME_UP, "volume up");
+	press_and_release(power_down, pon_up, DARWIN_BUTTON_LOCK, "power");
+	press_and_release(power_down, pon_up, DARWIN_BUTTON_LOCK, "power");
+	press_and_release(volume_up_down, volume_up_up, DARWIN_BUTTON_VOLUME_UP, "volume up");
 	WAIT_FOR(logged("buttons: so far"), 30000);       /* (as many looks as 10 s hold: long on a busy machine) */
 	CHECK(logged("buttons: so far 2 presses of power, 1 of volume up, 0 of volume down; now none held"), "the summary: %s", log_text);
 	no_write();
@@ -403,17 +403,17 @@ held_when_the_bus_stops(void)
 	phone("phone-cmd");
 	fake_delay_divisor = 40;
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
 	before = posts();
 	power_down();
 	WAIT_FOR(posts() == before + 1, 2000);
-	CHECK(posts() == before + 1 && posted[before].type == HAKIOS_BUTTON_DOWN, "power pressed");
+	CHECK(posts() == before + 1 && posted[before].type == DARWIN_BUTTON_DOWN, "power pressed");
 	pon_model.silent = true;
 	pin_model.silent = true;
 	WAIT_FOR(logged("giving up"), 20000);
 	WAIT_FOR(posts() == before + 2, 2000);
-	CHECK(posts() == before + 2 && posted[before + 1].type == HAKIOS_BUTTON_UP && posted[before + 1].button == HAKIOS_BUTTON_LOCK,
+	CHECK(posts() == before + 2 && posted[before + 1].type == DARWIN_BUTTON_UP && posted[before + 1].button == DARWIN_BUTTON_LOCK,
 	    "power let go when the driver gives up: %u records", posts() - before);
 	CHECK(logged("power let go:"), "said");
 }
@@ -431,27 +431,27 @@ held_when_its_peripheral_stops(void)
 	phone("phone-cmd");
 	fake_delay_divisor = 40;
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
 	before = posts();
 	volume_up_down();
 	WAIT_FOR(posts() == before + 1, 2000);
-	CHECK(posts() == before + 1 && posted[before].type == HAKIOS_BUTTON_DOWN && posted[before].button == HAKIOS_BUTTON_VOLUME_UP,
+	CHECK(posts() == before + 1 && posted[before].type == DARWIN_BUTTON_DOWN && posted[before].button == DARWIN_BUTTON_VOLUME_UP,
 	    "volume up pressed");
 	pin_model.silent = true;
 	WAIT_FOR(posts() == before + 2, 3000);
-	CHECK(posts() == before + 2 && posted[before + 1].type == HAKIOS_BUTTON_UP && posted[before + 1].button == HAKIOS_BUTTON_VOLUME_UP,
+	CHECK(posts() == before + 2 && posted[before + 1].type == DARWIN_BUTTON_UP && posted[before + 1].button == DARWIN_BUTTON_VOLUME_UP,
 	    "volume up let go while its pin does not answer: %u records", posts() - before);
 	CHECK(logged("volume up let go: GPIO6 of the PM8350 has not been read for"), "said: %s", log_text);
 	CHECK(!logged("giving up"), "the power-on block still answers: not given up");
 	pin_model.silent = false;
 	WAIT_FOR(posts() == before + 3, 2000);
-	CHECK(posts() == before + 3 && posted[before + 2].type == HAKIOS_BUTTON_DOWN && posted[before + 2].button == HAKIOS_BUTTON_VOLUME_UP,
+	CHECK(posts() == before + 3 && posted[before + 2].type == DARWIN_BUTTON_DOWN && posted[before + 2].button == DARWIN_BUTTON_VOLUME_UP,
 	    "held when the pin answers again: pressed anew (%u records)", posts() - before);
 	volume_up_up();
 	WAIT_FOR(posts() == before + 4, 2000);
-	CHECK(posts() == before + 4 && posted[before + 3].type == HAKIOS_BUTTON_UP, "and released");
-	press_and_release(power_down, pon_up, HAKIOS_BUTTON_LOCK, "power, all along");
+	CHECK(posts() == before + 4 && posted[before + 3].type == DARWIN_BUTTON_UP, "and released");
+	press_and_release(power_down, pon_up, DARWIN_BUTTON_LOCK, "power, all along");
 	no_write();
 }
 
@@ -464,7 +464,7 @@ bus_stops_answering(void)
 	phone("phone-cmd");
 	fake_delay_divisor = 40;
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
 	pon_model.silent = true;
 	pin_model.silent = true;
@@ -485,11 +485,11 @@ another_part_at_the_pin(void)
 	phone("phone-cmd");
 	pin_model.reg[0x04] = 0x21;                 /* not a GPIO */
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-down,"), 3000);
 	CHECK(logged("which is not what this driver knows"), "said in the log");
 	CHECK(logged("step 5: watching power volume-down,"), "power and volume down are watched, volume up is not");
-	press_and_release(power_down, pon_up, HAKIOS_BUTTON_LOCK, "power");
+	press_and_release(power_down, pon_up, DARWIN_BUTTON_LOCK, "power");
 	set_volume_up(true);
 	usleep(200 * 1000);
 	CHECK(posts() == 2, "nothing is believed of a pin that is something else (%u records)", posts());
@@ -506,12 +506,12 @@ pon_before_generation_3(uint8_t subtype)
 	phone("phone-cmd");
 	pon_model.reg[0x05] = subtype;
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
 	CHECK(logged("a power-on block of before generation 3: power in bit 0 of its status, volume down in bit 1"),
 	    "said: %s", log_text);
-	press_and_release(gen2_power_down, pon_up, HAKIOS_BUTTON_LOCK, "power");
-	press_and_release(gen2_volume_down_down, pon_up, HAKIOS_BUTTON_VOLUME_DOWN, "volume down");
+	press_and_release(gen2_power_down, pon_up, DARWIN_BUTTON_LOCK, "power");
+	press_and_release(gen2_volume_down_down, pon_up, DARWIN_BUTTON_VOLUME_DOWN, "volume down");
 	set_pon(PON_KPDPWR | PON_RESIN);        /* (generation 3's bits: nothing, on this kind) */
 	usleep(200 * 1000);
 	CHECK(posts() == 4, "the bits of generation 3 are not this block's keys (%u records)", posts());
@@ -527,10 +527,10 @@ pon_without_keys(void)
 	phone("phone-cmd");
 	pon_model.reg[0x05] = 0x05;
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching volume-up,"), 3000);
 	CHECK(logged("a power-on block of subtype 0x5, which has no keys this driver reads: left alone"), "said: %s", log_text);
-	press_and_release(volume_up_down, volume_up_up, HAKIOS_BUTTON_VOLUME_UP, "volume up");
+	press_and_release(volume_up_down, volume_up_up, DARWIN_BUTTON_VOLUME_UP, "volume up");
 	set_pon(0x03);
 	usleep(200 * 1000);
 	CHECK(posts() == 2, "nothing believed of that block (%u records)", posts());
@@ -544,7 +544,7 @@ pin_not_set_up(void)
 	phone("phone-cmd");
 	pin_model.reg[0x42] = 0x05;                 /* no pull */
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching"), 3000);
 	CHECK(logged("volume up is left alone"), "said in the log");
 	CHECK(logged("volume up's pin: mode 0 (input), supply 0, pull 5 (none), enabled;"), "and how it is set up: %s", log_text);
@@ -558,7 +558,7 @@ pin_set_up_otherwise(unsigned reg, uint8_t value, const char *said)
 	phone("phone-cmd");
 	pin_model.reg[reg] = value;
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching"), 3000);
 	CHECK(logged("volume up is left alone") && !logged("watching power volume-up"), "not taken: %s", log_text);
 	CHECK(logged(said), "said as it is (%s): %s", said, log_text);
@@ -590,7 +590,7 @@ another_arbiter(void)
 	phone("phone-cmd");
 	spmi.version = 0x30000000;
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("no buttons"), 3000);
 	CHECK(logged("this driver knows versions 5, 7 and 8 of the arbiter only"), "said in the log: %s", log_text);
 	usleep(100 * 1000);
@@ -605,7 +605,7 @@ nobody_there(void)
 	phone("phone-cmd");
 	pon_model.silent = true;
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching volume-up,"), 3000);
 	CHECK(logged("the transfer failed"), "said in the log");
 	CHECK(logged("step 5: watching volume-up,"), "volume up alone is watched");
@@ -618,7 +618,7 @@ first_steps_only(void)
 {
 	phone("phone-cmd");
 	boot_args = "buttons=1 buttons_steps=2";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("stopping here (buttons_steps=2)"), 3000);
 	CHECK(logged("stopping here (buttons_steps=2)"), "stops where told");
 	CHECK(logged("buttons: step 2:") && !logged("buttons: step 3:"), "after step 2, not before it or after 3: %s", log_text);
@@ -636,7 +636,7 @@ stops_after(unsigned n)
 	snprintf(made, sizeof(made), "buttons: step %u:", n);
 	snprintf(not_made, sizeof(not_made), "buttons: step %u:", n + 1);
 	boot_args = args;
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("stopping here"), 3000);
 	CHECK(logged(made) && !logged(not_made), "after step %u: %s", n, log_text);
 }
@@ -650,7 +650,7 @@ board_without_keys(void)
 {
 	phone("qemu-virt");
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	usleep(100 * 1000);
 	CHECK(logged("lists no \"buttons-pmic\""), "said in the log: %s", log_text);
 	CHECK(spmi.transfers == 0 && spmi.elsewhere == 0 && spmi.writes == 0, "nothing read or written");
@@ -661,7 +661,7 @@ unknown_board(void)
 {
 	board = "a-phone-nobody-described";
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	usleep(100 * 1000);
 	CHECK(logged("lists no \"buttons-pmic\""), "said in the log: %s", log_text);
 	CHECK(spmi.elsewhere == 0 && spmi.writes == 0, "nothing read or written");
@@ -674,7 +674,7 @@ held_in_the_summary(void)
 	phone("phone-cmd");
 	fake_delay_divisor = 4;                 /* (the summary after 10 s of looks: 2.5 s here) */
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
 	power_down();
 	WAIT_FOR(logged("buttons: so far"), 30000);
@@ -691,7 +691,7 @@ a_short_silence(void)
 	phone("phone-cmd");
 	fake_delay_divisor = 40;
 	boot_args = "buttons=1";
-	hakios_buttons_init();
+	darwin_buttons_init();
 	WAIT_FOR(logged("step 5: watching power volume-up volume-down"), 3000);
 	pon_model.silent = true;
 	pin_model.silent = true;
@@ -701,7 +701,7 @@ a_short_silence(void)
 	pin_model.silent = false;
 	usleep(100 * 1000);
 	CHECK(!logged("giving up"), "not given up: %s", log_text);
-	press_and_release(power_down, pon_up, HAKIOS_BUTTON_LOCK, "power after the silence");
+	press_and_release(power_down, pon_up, DARWIN_BUTTON_LOCK, "power after the silence");
 	no_write();
 }
 

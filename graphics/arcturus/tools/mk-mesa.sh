@@ -44,7 +44,7 @@ check_hash256() {
 PATCHES=(air-frontend.patch air-ir3.patch freedreno-darwin.patch darwin-sdk.patch ir3-round-default.patch
 	ir3-shift-split.patch ir3-ssbo-subdword.patch)
 STAMP=$(cd "$HERE/mesa" && cat "${PATCHES[@]}" | hash256 | cut -d' ' -f1)
-if [ ! -d mesa-$VERSION ] || [ "$(cat mesa-$VERSION/.hakios-patches 2>/dev/null)" != "$STAMP" ]; then
+if [ ! -d mesa-$VERSION ] || [ "$(cat mesa-$VERSION/.darwin-patches 2>/dev/null)" != "$STAMP" ]; then
 	[ -f mesa-$VERSION.tar.xz ] || curl -sL --fail -o mesa-$VERSION.tar.xz https://archive.mesa3d.org/mesa-$VERSION.tar.xz
 	echo "$SHA256  mesa-$VERSION.tar.xz" | check_hash256
 	rm -rf mesa-$VERSION build-*
@@ -52,13 +52,13 @@ if [ ! -d mesa-$VERSION ] || [ "$(cat mesa-$VERSION/.hakios-patches 2>/dev/null)
 	for p in "${PATCHES[@]}"; do
 		patch -s --no-backup-if-mismatch -d mesa-$VERSION -p1 < "$HERE/mesa/$p"
 	done
-	echo "$STAMP" > mesa-$VERSION/.hakios-patches
+	echo "$STAMP" > mesa-$VERSION/.darwin-patches
 fi
-# ours: copied in at every run (freedreno-darwin.patch's meson names src/hakios-drm, so it has to be there
+# ours: copied in at every run (freedreno-darwin.patch's meson names src/darwin-drm, so it has to be there
 # for the build to be set up, though nothing of it is compiled here)
-rm -rf mesa-$VERSION/src/compiler/air mesa-$VERSION/src/hakios-drm
+rm -rf mesa-$VERSION/src/compiler/air mesa-$VERSION/src/darwin-drm
 cp -r "$HERE/mesa/air" mesa-$VERSION/src/compiler/air
-cp -r "$HERE/mesa/hakios-drm" mesa-$VERSION/src/hakios-drm
+cp -r "$HERE/mesa/darwin-drm" mesa-$VERSION/src/darwin-drm
 
 if [ ! -x venv/bin/python3 ]; then
 	python3 -m venv venv
@@ -89,7 +89,7 @@ INI
 # configuration known to set up on this target; only the compiler's archives are built from it
 BUILD=build-$IOS_ARCH
 [ -f $BUILD/build.ninja ] || meson setup $BUILD mesa-$VERSION --cross-file cross-$IOS_ARCH.ini --wrap-mode=nofallback \
-	--prefix=/hakios --libdir=lib --buildtype=release -Db_ndebug=true \
+	--prefix=/darwin --libdir=lib --buildtype=release -Db_ndebug=true \
 	-Dplatforms= -Dgallium-drivers=softpipe,freedreno -Dfreedreno-kmds=msm -Dvulkan-drivers= -Dglx=disabled \
 	-Degl=disabled -Dgbm=disabled -Dosmesa=true -Dllvm=disabled -Dshared-glapi=enabled -Dgles1=disabled \
 	-Dgles2=enabled -Dopengl=true -Dzstd=disabled -Dxmlconfig=disabled -Dexpat=disabled -Dshader-cache=disabled \

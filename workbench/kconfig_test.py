@@ -246,18 +246,18 @@ class Tree(unittest.TestCase):
         used = set(re.findall(r'if \(CONFIG_([A-Z0-9_]+)\)', drivers))
         self.assertGreater(len(used), 20)
         self.assertTrue(used <= set(k.symbols), used - set(k.symbols))
-        calls = set(re.findall(r'^\t(hakios_[a-z0-9_]+)\(\);', drivers, re.M))
-        self.assertEqual(calls, {'hakios_input_init', 'hakios_board_init', 'hakios_net_init', 'hakios_audio_init'},
+        calls = set(re.findall(r'^\t(darwin_[a-z0-9_]+)\(\);', drivers, re.M))
+        self.assertEqual(calls, {'darwin_input_init', 'darwin_board_init', 'darwin_net_init', 'darwin_audio_init'},
                          'started unasked: only what is not a choice')
 
     def test_each_fragment(self):
         k = kconfig.Kconfig()
         on = {}
-        for name in ('hakios', 'phone', 'qemu', 'bringup'):
+        for name in ('darwin', 'phone', 'qemu', 'bringup'):
             values, warnings, _ = kconfig.configuration(k, [name])
             self.assertEqual(warnings, [], name)
             on[name] = {n for n, v in values.items() if v}
-        self.assertEqual(on['hakios'], set(k.symbols), 'hakios: every symbol')
+        self.assertEqual(on['darwin'], set(k.symbols), 'darwin: every symbol')
         self.assertNotIn('VIRTIO_BLK', on['phone'])
         self.assertNotIn('ADRENO_A6XX', on['qemu'])
         self.assertIn('VIRTIO_INPUT', on['qemu'])
@@ -302,7 +302,7 @@ class UserHeaders(unittest.TestCase):
         exported = sorted(p.name for p in (out / 'sys/board').glob('*.h'))
         self.assertEqual(exported, sorted(p.name for p in (ROOT / 'include/board').glob('*.h')))
         text = (out / 'sys/board/input.h').read_text()
-        self.assertNotIn('hakios_drivers_init', text, "the kernel's declarations left out")
+        self.assertNotIn('darwin_drivers_init', text, "the kernel's declarations left out")
         self.assertIn('as user space sees it', text)
 
 

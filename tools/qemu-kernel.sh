@@ -26,7 +26,7 @@
 #                       made; for a loader built without one (arch/arm64/boot/src/identity_given.c). Not for --image:
 #                       tools/image.py personalize gives an image one
 #     --audio FILE      a virtio sound device, whose output QEMU writes into FILE (a WAV file); the kernel
-#                       plays /dev/hakios-audio through it
+#                       plays /dev/darwin-audio through it
 #     --disk FILE       a disk image on a virtio disk, read only, which the kernel gets as the block device /dev/rvblk0
 #     --cpus N          processors (default 1)
 #     --qemu ARGS       more for QEMU: devices, e.g. --qemu "-device virtio-keyboard-device" (the kernel's virtio
@@ -63,8 +63,8 @@ absolute() {
 	printf '%s/%s\n' "$(cd "$dir" && pwd -P)" "$(basename "$path")"
 }
 # the emulator, its processor, memory and firmware: build.config.qemu (QEMU_BUILD_CONFIG: another file of the top)
-HAKIOS=$HERE
-export HAKIOS
+DARWIN_TREE=$HERE
+export DARWIN_TREE
 # shellcheck source=../build.config.qemu
 source "$HERE/${QEMU_BUILD_CONFIG:-build.config.qemu}"
 until_text='Waiting on <dict|panic\(' seconds=300 screen='' log=$PWD/qemu-kernel.log args='' defconfig='' ramdisk='' cpus=1 verbose=-v extra=() typed='' after=5 forward='' then='' monitor='' qmp='' disk='' audio='' interactive='' display=none

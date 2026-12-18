@@ -6,6 +6,6 @@
 #ifndef _LX_OS_H_
 #define _LX_OS_H_
 
-#include LX_HAKIOS_LX_H
+#include LX_DARWIN_LX_H
 
 #endif

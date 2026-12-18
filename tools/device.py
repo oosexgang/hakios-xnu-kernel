@@ -37,8 +37,8 @@ repository needs nothing else, and may be called anything.
 
 arch/arm64/boot/dts/NAME is not tracked here (.gitignore): a package is changed where it is kept, not in a checkout
 of the code. A new phone is made here (tools/boards.py new), and sent with `export`:
-  git worktree add ../hakios-devices devices
-  tools/device.py export NAME ../hakios-devices
+  git worktree add ../darwin-devices devices
+  tools/device.py export NAME ../darwin-devices
 """
 import argparse
 import fnmatch

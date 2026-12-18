@@ -4,7 +4,7 @@
 #   IOS     the unpacked IPSW (darwin/tools/unpack.sh) and the images made from it; default: ios27 beside the
 #           repository
 #   OBJ     our arm64e programs and libraries for that IPSW (inj26.sh, root26-darwin.sh); default: $IOS/obj
-#   BOARD   the phone the small image is for: its firmware/BOARD/fw/ goes in. Default: HAKIOS_BOARD, or the
+#   BOARD   the phone the small image is for: its firmware/BOARD/fw/ goes in. Default: DARWIN_BOARD, or the
 #           only device package here with a uefi { } node; none: an image without a phone's firmware
 #   LDID    ldid (procursus' or theos'), for the signatures of what we build
 #   DARWIN_SDK, DARWIN_LD  the iPhoneOS 16.5 SDK and ld64, when they are not theos' (sdks/, toolchain/)
@@ -19,7 +19,7 @@ source "$IOS_REPO/kernel/env.sh"
 US=$IOS_REPO/userland/userland
 # the image's configuration: build.config.darwin27 at the repository's top (with build.config.common), or the file
 # there that DARWIN_BUILD_CONFIG names; what the environment sets already is kept
-HAKIOS=${HAKIOS:-$IOS_REPO}
+DARWIN_TREE=${DARWIN_TREE:-$IOS_REPO}
 # shellcheck source=../../build.config.darwin27
 source "$IOS_REPO/${DARWIN_BUILD_CONFIG:-build.config.darwin27}"
 OBJ=${OBJ:-$IOS/obj}
@@ -29,7 +29,7 @@ if [ -z "${BOARD+set}" ]; then
 import os, sys
 sys.path.insert(0, "tools")
 import boards
-named = os.environ.get("HAKIOS_BOARD")
+named = os.environ.get("DARWIN_BOARD")
 found = [n for n, b in boards.usable(None, "env.sh")[1].items() if "uefi" in b]
 print(named or (found[0] if len(found) == 1 else ""))')
 fi

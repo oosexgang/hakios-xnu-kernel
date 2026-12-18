@@ -1,4 +1,4 @@
-# Commands run by the launchd job com.hakios.demo (see launchd/demo.plist).
+# Commands run by the launchd job com.darwin.demo (see launchd/demo.plist).
 #
 # The six texture shaders that return the exact texel on softpipe, run on the real Adreno
 # (RC_JOBS=rc.jobs.airtex). This is the question softpipe cannot answer: it takes a
@@ -18,9 +18,9 @@
 # arithmetic, so a mismatch here can only be binding or descriptors -- the narrowest
 # failure this test will ever have. Read each "on ..." line before its numbers.
 # (the full path on every line: nothing here promises these go through a shell)
-/hakios/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment2DFloat
-/hakios/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment3DFloat
-/hakios/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment2DInt
-/hakios/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment3DInt
-/hakios/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment2DUInt
-/hakios/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment3DUInt
+/darwin/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment2DFloat
+/darwin/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment3DFloat
+/darwin/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment2DInt
+/darwin/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment3DInt
+/darwin/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment2DUInt
+/darwin/bin/air_run /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib texturedFragment3DUInt

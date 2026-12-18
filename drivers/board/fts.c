@@ -29,13 +29,13 @@
 static vm_offset_t tlmm, gcc, se, rsc, cmd_db;
 
 /*
- * The thread and the run's end (hakios_fts_quiesce()): the thread holds `busy' around each transaction with the
+ * The thread and the run's end (darwin_fts_quiesce()): the thread holds `busy' around each transaction with the
  * controller and starts none once `leaving' is set; `in_transfer' is set while the chip is selected, so that the run's
  * end knows a transfer was cut off in its middle.
  */
 static bool leaving, busy, in_transfer;
 
-#define HAKIOS_MMIO_SYNC
+#define DARWIN_MMIO_SYNC
 #include "kernel.h"
 #include "board.h"
 #include "mmio.h"
@@ -59,7 +59,7 @@ fts_wait_us(uint32_t us)
  * while the phone runs.
  */
 #include "log.h"
-#define printf hakios_say
+#define printf darwin_say
 
 static char sleep_event;
 static void
@@ -72,12 +72,12 @@ fts_sleep_ms(uint32_t ms)
 
 /* ---- pins (TLMM) ------------------------------------------------------------------------------- */
 
-#define TLMM_PHYS               (hakios_board()->pins.tlmm)     /* the SoC file's pins { } */
-#define HAKIOS_TLMM             tlmm
+#define TLMM_PHYS               (darwin_board()->pins.tlmm)     /* the SoC file's pins { } */
+#define DARWIN_TLMM             tlmm
 #include "tlmm.h"                    /* a pin's two registers, and the four things done with them */
 
 /* Which pins, which serial engine and which of its clocks: the board file's touch { } (board/board.h). */
-#define WIRED                   (&hakios_board()->touch)
+#define WIRED                   (&darwin_board()->touch)
 #define PIN_DATA0               ((unsigned)WIRED->data_in)
 #define PIN_DATA1               ((unsigned)WIRED->data_out)
 #define PIN_CLK                 ((unsigned)WIRED->clock)
@@ -88,11 +88,11 @@ fts_sleep_ms(uint32_t ms)
 
 /* ---- the I/O supply (RPMh) ----------------------------------------------------------------------- */
 
-#define CMD_DB_PHYS             (hakios_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (hakios_board()->rpmh.cmd_db_size)
-#define RSC_PHYS                (hakios_board()->rpmh.rsc)      /* the application processor's "DRV 2" */
+#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
+#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
+#define RSC_PHYS                (darwin_board()->rpmh.rsc)      /* the application processor's "DRV 2" */
 #define RSC_SIZE                0x10000UL
-#define TCS(reg)                (rsc + hakios_board()->rpmh.tcs_offset + (reg))           /* command slot set 0, an "active" one */
+#define TCS(reg)                (rsc + darwin_board()->rpmh.tcs_offset + (reg))           /* command slot set 0, an "active" one */
 #include "rpmh.h"                    /* a slot set's registers, and one request through it */
 
 #define VRM_VOLTAGE             0               /* a regulator's registers, from its address: millivolts */
@@ -112,19 +112,19 @@ rpmh_address(const char *name)
 		printf("fts: the command database is not mapped\n");
 		return 0;
 	}
-	if (!hakios_cmd_db_valid(db)) {
+	if (!darwin_cmd_db_valid(db)) {
 		printf("fts: no command database (magic %02x %02x %02x %02x)\n", db->magic[0], db->magic[1], db->magic[2],
 		    db->magic[3]);
 		return 0;
 	}
-	return hakios_cmd_db_address(db, CMD_DB_SIZE, name);
+	return darwin_cmd_db_address(db, CMD_DB_SIZE, name);
 }
 
 /* Send up to three register writes to RPMh and wait until they are done (board/rpmh.h); what went wrong is said. */
 static bool
 rpmh_write_locked(const uint32_t *address, const uint32_t *data, unsigned count)
 {
-	const char *problem = hakios_rpmh_send_rsc(rsc, hakios_board()->rpmh.tcs_offset, address, data, count);
+	const char *problem = darwin_rpmh_send_rsc(rsc, darwin_board()->rpmh.tcs_offset, address, data, count);
 
 	if (problem != NULL) {
 		printf("fts: RPMh: %s\n", problem);
@@ -139,11 +139,11 @@ rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
 	bool locking = !__atomic_load_n(&leaving, __ATOMIC_SEQ_CST), ok;
 
 	if (locking) {
-		hakios_rpmh_lock();
+		darwin_rpmh_lock();
 	}
 	ok = rpmh_write_locked(address, data, count);
 	if (locking) {
-		hakios_rpmh_unlock();
+		darwin_rpmh_unlock();
 	}
 	return ok;
 }
@@ -151,7 +151,7 @@ rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
 /* each supply's RPMh address once it has been asked for, whether the request went through or not; 0: not asked */
 static uint32_t io_supply_at, analog_supply_at;
 
-/* The board's two regulators (hakios: L2C = I/O at 1.8 V, L7C = analog at 3.3 V). */
+/* The board's two regulators (darwin: L2C = I/O at 1.8 V, L7C = analog at 3.3 V). */
 static bool
 supply_on(const char *name, uint32_t millivolts, uint32_t *asked)
 {
@@ -184,7 +184,7 @@ supply_off(const char *name, uint32_t *asked)
 
 /* ---- clocks (GCC) -------------------------------------------------------------------------------- */
 
-#define GCC_PHYS                (hakios_board()->clocks.gcc)    /* the SoC file's clocks { } */
+#define GCC_PHYS                (darwin_board()->clocks.gcc)    /* the SoC file's clocks { } */
 #define GCC_SIZE                0x100000UL     /* (as far as tools/boards.py lets touch { } reach) */
 #define GCC_VOTE                (gcc + WIRED->vote_register)    /* the application processor's votes */
 /* the clocks of the touch controller's serial engine (SE) and of its group (QUP): which bits and offsets is the board's */
@@ -209,8 +209,8 @@ supply_off(const char *name, uint32_t *asked)
 #include "qcom_cc.h"
 
 static uint32_t se_source_hz, se_clock_select;
-static struct hakios_cc gcc_cc = { .name = "gcc" };
-static struct hakios_cc_journal gcc_journal;    /* the votes bring-up found off and set (the only ones powering off drops),
+static struct darwin_cc gcc_cc = { .name = "gcc" };
+static struct darwin_cc_journal gcc_journal;    /* the votes bring-up found off and set (the only ones powering off drops),
                                                  * and the engine's RCG it set */
 
 /* clk-branch.c skips the halt bit for an AHB branch in hardware gated mode:
@@ -219,7 +219,7 @@ static struct hakios_cc_journal gcc_journal;    /* the votes bring-up found off 
 static bool
 fts_ahb_clock_ready(uint32_t status)
 {
-	return hakios_cc_cbcr_ready(status);
+	return darwin_cc_cbcr_ready(status);
 }
 
 #define GENI_SPI_NAME           "fts"
@@ -229,12 +229,12 @@ fts_ahb_clock_ready(uint32_t status)
 static bool
 clocks_on(uint32_t target_hz)
 {
-	static const struct hakios_cc_rcg xo = { .source = 0, .halves = 2 };     /* the crystal, undivided */
+	static const struct darwin_cc_rcg xo = { .source = 0, .halves = 2 };     /* the crystal, undivided */
 	const uint32_t wrapper_votes = VOTE_QUP_CORE_2X | VOTE_QUP_CORE | VOTE_QUP_M_AHB | VOTE_QUP_S_AHB;
 
 	/* (the wrapper's votes may be another engine's of the same wrapper already: those are left when this driver is done) */
 	gcc_cc.base = gcc;
-	(void)hakios_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, wrapper_votes, "qup wrapper");
+	(void)darwin_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, wrapper_votes, "qup wrapper");
 	if (rd(GCC_SE_DFSR) & 1) {
 		/* Pick a source no lower than the requested SPI frequency. */
 		for (uint32_t level = 0; level < 8; level++) {
@@ -252,14 +252,14 @@ clocks_on(uint32_t target_hz)
 		}
 	} else {
 		/* the crystal, undivided: nothing else has to be running */
-		if (!hakios_cc_rcg_set(&gcc_journal, &gcc_cc, WIRED->se_clock + 0x04, &xo, 8, "se")) {
+		if (!darwin_cc_rcg_set(&gcc_journal, &gcc_cc, WIRED->se_clock + 0x04, &xo, 8, "se")) {
 			printf("fts: the serial engine's clock does not take its configuration (%#x)\n", rd(GCC_SE_CMD));
 			return false;
 		}
 		se_source_hz = XO_HZ;
 		se_clock_select = 0;
 	}
-	(void)hakios_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, VOTE_SE, "se");
+	(void)darwin_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, VOTE_SE, "se");
 	const uint32_t votes = wrapper_votes | VOTE_SE;
 	if ((rd(GCC_VOTE) & votes) != votes) {
 		printf("fts: GCC clock votes not accepted (%#x)\n", rd(GCC_VOTE));
@@ -371,7 +371,7 @@ fts_report(const struct fts_frame *frame)
     for (uint32_t id = 0; id < FTS_CONTACTS; id++) {
         if (!(frame->active & (1u << id))) {
             if (contact[id].down) {
-                hakios_touch_post(HAKIOS_TOUCH_UP, id, contact[id].x, contact[id].y);
+                darwin_touch_post(DARWIN_TOUCH_UP, id, contact[id].x, contact[id].y);
                 contact[id].down = false;
             }
             continue;
@@ -384,9 +384,9 @@ fts_report(const struct fts_frame *frame)
             if (trace && seen.positions < 40) {
                 printf("fts: finger %u DOWN at %u,%u\n", id, frame->x[id], frame->y[id]);
             }
-            hakios_touch_post(HAKIOS_TOUCH_DOWN, id, x, y);
+            darwin_touch_post(DARWIN_TOUCH_DOWN, id, x, y);
         } else if (contact[id].x != x || contact[id].y != y) {
-            hakios_touch_post(HAKIOS_TOUCH_MOVE, id, x, y);
+            darwin_touch_post(DARWIN_TOUCH_MOVE, id, x, y);
         }
         contact[id].down = true;
         contact[id].x = x;
@@ -476,7 +476,7 @@ fts_power_off(void)
     gpio_output(PIN_RESET, false, PULL_UP, 8);
     supply_off(WIRED->analog_supply, &analog_supply_at);
     supply_off(WIRED->io_supply, &io_supply_at);
-    (void)hakios_cc_undo(&gcc_journal);
+    (void)darwin_cc_undo(&gcc_journal);
     for (unsigned i = 0; i < PINS; i++) {
         if (pin_number[i] != PIN_RESET) {
             wr(GPIO_IO(pin_number[i]), pin_found_io[i] & 2);    /* (the level first, as gpio_output()) */
@@ -686,20 +686,20 @@ fts_thread(__unused void *parameter, __unused wait_result_t result)
         fts_done();
         fts_sleep_ms(8);
     }
-    /* (or the run's end has the controller: hakios_fts_quiesce() powers it off) */
+    /* (or the run's end has the controller: darwin_fts_quiesce() powers it off) */
     thread_terminate(current_thread());
 }
 
 void
-hakios_fts_init(void)
+darwin_fts_init(void)
 {
     int32_t enabled = 0;
     thread_t thread;
-    /* boot-arg touchscreen=1: the controller started, its touches posted to /dev/hakios-touch; -1: only looked at */
+    /* boot-arg touchscreen=1: the controller started, its touches posted to /dev/darwin-touch; -1: only looked at */
     if (!PE_parse_boot_argn("touchscreen", &enabled, sizeof(enabled)) || !enabled) { return; }
     looking_only = enabled == -1;
     /* (called only on a board that lists "touch-ft3658u": bsd/dev/board/drivers.c) */
-    if (hakios_board()->pins.tlmm == 0 || hakios_board()->clocks.gcc == 0 || hakios_board()->rpmh.cmd_db == 0) {
+    if (darwin_board()->pins.tlmm == 0 || darwin_board()->clocks.gcc == 0 || darwin_board()->rpmh.cmd_db == 0) {
         printf("fts: disabled: the SoC file does not say where the pins, the clock controller and RPMh are (pins { }, clocks { }, rpmh { })\n");
         return;
     }
@@ -739,7 +739,7 @@ hakios_fts_init(void)
  * middle ended, and the controller powered off (this file's head). Spins, with interrupts off, a bounded time.
  */
 void
-hakios_fts_quiesce(void)
+darwin_fts_quiesce(void)
 {
     __atomic_store_n(&leaving, true, __ATOMIC_SEQ_CST);
     for (unsigned i = 0; i < 100 && __atomic_load_n(&busy, __ATOMIC_SEQ_CST); i++) {

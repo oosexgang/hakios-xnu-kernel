@@ -1,5 +1,5 @@
 /*
- * libhakios.dylib: code of ours inside stock Darwin programs.
+ * libdarwin.dylib: code of ours inside stock Darwin programs.
  *
  * launchd starts the jobs named in INJECT (see build.sh / mkjobs.py) with
  * DYLD_INSERT_LIBRARIES pointing here; dyld honours that because the kernel's AMFI stand-in
@@ -11,7 +11,7 @@
  *                entries of their virtual tables.
  *                It is also where input enters the system: backboardd is the HID event server,
  *                and without Apple's multitouch driver it has no touch screen. We give it one:
- *                a "virtual" HID service that turns the samples of /dev/hakios-touch into the
+ *                a "virtual" HID service that turns the samples of /dev/darwin-touch into the
  *                events that driver would have sent.
  *
  *                And it does not wait five seconds for an ambient light sensor.
@@ -57,7 +57,7 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 
 #include "coremotion_fix.h"
 #define CACHE_BASE 0x180000000UL                /* where the cache was built to be, before the slide */
-#define HAKIOS_GL "/hakios/lib/libhakios-gl.dylib"
+#define DARWIN_GL "/darwin/lib/libdarwin-gl.dylib"
 
 static uintptr_t slide;
 
@@ -111,13 +111,13 @@ replace_virtual(const char *what, uintptr_t slot, uintptr_t expected, void *repl
 	void *original;
 
 	if (*entry != expected + slide) {
-		say("hakios: %s: found %#lx, expected %#lx; left alone\n", what, *entry - slide, expected);
+		say("darwin: %s: found %#lx, expected %#lx; left alone\n", what, *entry - slide, expected);
 		return NULL;
 	}
 	/* the tables are in read-only memory shared by every process: get a private writable copy of the page */
 	kr = vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
 	if (kr != KERN_SUCCESS) {
-		say("hakios: %s: cannot make the table writable (%d)\n", what, kr);
+		say("darwin: %s: cannot make the table writable (%d)\n", what, kr);
 		return NULL;
 	}
 	original = (void *)*entry;
@@ -151,7 +151,7 @@ my_is_ready(void *display)
 	int ready = orig_is_ready(display);
 
 	if (ready != last_ready || calls_ready < 3) {
-		say("hakios: is_ready -> %d (call %u, flags %#llx, b233 %#x)\n", ready, calls_ready,
+		say("darwin: is_ready -> %d (call %u, flags %#llx, b233 %#x)\n", ready, calls_ready,
 		    (unsigned long long)DISPLAY_FLAGS(display), DISPLAY_B233(display));
 		last_ready = ready;
 	}
@@ -167,9 +167,9 @@ my_ignore_update_p(void *display, void *update)
 	if (ignore != last_ignore || calls_ignore < 3) {
 		uint64_t *q = (uint64_t *)((char *)display + 0x220);
 
-		say("hakios: ignore_update_p -> %d (call %u, flags %#llx, update flags %#x)\n", ignore, calls_ignore,
+		say("darwin: ignore_update_p -> %d (call %u, flags %#llx, update flags %#x)\n", ignore, calls_ignore,
 		    (unsigned long long)DISPLAY_FLAGS(display), *(uint32_t *)((char *)update + 0xf0));
-		say("hakios:   display +0x220: %#llx %#llx %#llx %#llx %#llx %#llx\n", (unsigned long long)q[0],
+		say("darwin:   display +0x220: %#llx %#llx %#llx %#llx %#llx %#llx\n", (unsigned long long)q[0],
 		    (unsigned long long)q[1], (unsigned long long)q[2], (unsigned long long)q[3], (unsigned long long)q[4],
 		    (unsigned long long)q[5]);
 		last_ignore = ignore;
@@ -184,7 +184,7 @@ my_begin_update(void *display, void *update)
 	uintptr_t r = orig_begin_update(display, update);
 
 	if (calls_begin++ < 6) {
-		say("hakios: begin_update -> %#lx (flags %#llx)\n", r, (unsigned long long)DISPLAY_FLAGS(display));
+		say("darwin: begin_update -> %#lx (flags %#llx)\n", r, (unsigned long long)DISPLAY_FLAGS(display));
 	}
 	return r;
 }
@@ -195,7 +195,7 @@ my_finish_update(void *display, void *update, unsigned flags)
 	uintptr_t r = orig_finish_update(display, update, flags);
 
 	if (calls_finish++ < 6) {
-		say("hakios: finish_update(%#x) -> %#lx\n", flags, r);
+		say("darwin: finish_update(%#x) -> %#lx\n", flags, r);
 	}
 	return r;
 }
@@ -217,10 +217,10 @@ my_renderer(void *server)
 	renderer = orig_renderer(server);
 	if (renderer == NULL) {
 		failed = 1;
-		say("hakios: no accelerated renderer; the software one will draw\n");
+		say("darwin: no accelerated renderer; the software one will draw\n");
 	} else if (!said) {
 		said = 1;
-		say("hakios: the server has an accelerated renderer (%p)\n", renderer);
+		say("darwin: the server has an accelerated renderer (%p)\n", renderer);
 	}
 	return renderer;
 }
@@ -231,7 +231,7 @@ my_render_update(void *server, void *update, unsigned *flags)
 	uintptr_t r = orig_render_update(server, update, flags);
 
 	if (calls_render++ < 6) {
-		say("hakios: render_update -> %#lx (flags %#x)\n", r, flags ? *flags : 0);
+		say("darwin: render_update -> %#lx (flags %#x)\n", r, flags ? *flags : 0);
 	}
 	return r;
 }
@@ -303,7 +303,7 @@ say_the_fault(int signal_number, siginfo_t *info, void *context_in)
 		used += (size_t)snprintf(frames + used, sizeof(frames) - used, " %#lx", ret - slide);
 		fp = next > fp ? next : 0;      /* the chain only ever goes up the stack */
 	}
-	say("hakios: signal %d at %p, pc %#lx, lr %#lx, called from%s (unslid)\n", signal_number,
+	say("darwin: signal %d at %p, pc %#lx, lr %#lx, called from%s (unslid)\n", signal_number,
 	    info != NULL ? info->si_addr : NULL, pc - slide, lr - slide, frames);
 	signal(signal_number, SIG_DFL);
 	raise(signal_number);
@@ -381,18 +381,18 @@ give_the_renderer_a_shader(unsigned function, const char *source)
 	vm_address_t page = (vm_address_t)entry & ~(vm_address_t)(vm_page_size - 1);
 
 	if (*entry != 0) {
-		say("hakios: CoreAnimation's function %u has a shader of its own; left alone\n", function);
+		say("darwin: CoreAnimation's function %u has a shader of its own; left alone\n", function);
 		return;
 	}
 	/* the table is read-only memory shared by every process: a private writable copy of the page */
 	if (vm_protect(mach_task_self(), page, vm_page_size, FALSE,
 	    VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
-		say("hakios: CoreAnimation's function %u: cannot make the table of shaders writable\n", function);
+		say("darwin: CoreAnimation's function %u: cannot make the table of shaders writable\n", function);
 		return;
 	}
 	*entry = (uintptr_t)source;
 	vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ);
-	say("hakios: CoreAnimation's function %u (\"sb3\") is given a shader of ours\n", function);
+	say("darwin: CoreAnimation's function %u (\"sb3\") is given a shader of ours\n", function);
 }
 
 static uint8_t say_yes[90];
@@ -401,7 +401,7 @@ static int compile_shaders_said;                /* boot-arg glcompile=1: write d
 static void
 functions_said_yes(const char *arguments)
 {
-	static const char names[] = HAKIOS_CA_FUNCTIONS;
+	static const char names[] = DARWIN_CA_FUNCTIONS;
 	const char *argument = strstr(arguments, "glno=");
 
 	/* glno=N[,N...]: and the other way about, for seeing what a function of ours stands in for */
@@ -410,7 +410,7 @@ functions_said_yes(const char *arguments)
 
 		if (function < 90) {
 			say_yes[function] = 0;
-			say("hakios: the renderer will not answer that it has CoreAnimation's function %u (\"%.3s\")\n",
+			say("darwin: the renderer will not answer that it has CoreAnimation's function %u (\"%.3s\")\n",
 			    function, names + 4 * function);
 		}
 		argument = *argument == ',' ? argument + 1 : NULL;
@@ -421,7 +421,7 @@ functions_said_yes(const char *arguments)
 
 		if (function < 90) {
 			say_yes[function] = 1;
-			say("hakios: the renderer will answer that it has CoreAnimation's function %u (\"%.3s\")\n",
+			say("darwin: the renderer will answer that it has CoreAnimation's function %u (\"%.3s\")\n",
 			    function, names + 4 * function);
 		}
 		argument = *argument == ',' ? argument + 1 : NULL;
@@ -448,14 +448,14 @@ my_compile_shader(void *context, const char *source)
 	/* that it is called at all is worth one line, because a renderer that compiles nothing here
 	   would mean the text is assembled and compiled somewhere this table does not reach */
 	if (seen++ == 0) {
-		say("hakios: CoreAnimation compiles its shaders through the table (the first of them, %zu characters)\n",
+		say("darwin: CoreAnimation compiles its shaders through the table (the first of them, %zu characters)\n",
 		    source != NULL ? strlen(source) : 0);
 	}
 	if (compile_shaders_said && told < 24) {
 		told++;
-		say("hakios: CoreAnimation compiles a shader, %zu characters:\n", source != NULL ? strlen(source) : 0);
+		say("darwin: CoreAnimation compiles a shader, %zu characters:\n", source != NULL ? strlen(source) : 0);
 		for (size_t at = 0, length = source != NULL ? strlen(source) : 0; at < length; at += 700) {
-			say("hakios:  %.700s\n", source + at);
+			say("darwin:  %.700s\n", source + at);
 		}
 	}
 	return orig_compile_shader(context, source);
@@ -464,7 +464,7 @@ my_compile_shader(void *context, const char *source)
 static int
 my_function_supported(void *context)
 {
-	static const char names[] = HAKIOS_CA_FUNCTIONS;
+	static const char names[] = DARWIN_CA_FUNCTIONS;
 	static uint8_t said[256];
 	int supported = orig_function_supported(context);
 	uint8_t function = *(*(uint8_t **)((char *)context + 0x10) + 0x10);
@@ -472,7 +472,7 @@ my_function_supported(void *context)
 	if (!supported && function < 90 && say_yes[function] && gl_loaded) {
 		if (!said[function]) {
 			said[function] = 1;
-			say("hakios: CoreAnimation's function %u (\"%.3s\"): the renderer is made to say it has it\n",
+			say("darwin: CoreAnimation's function %u (\"%.3s\"): the renderer is made to say it has it\n",
 			    function, names + 4 * function);
 		}
 		return 1;
@@ -482,7 +482,7 @@ my_function_supported(void *context)
 	}
 	if (!supported && !said[function]) {
 		said[function] = 1;
-		say("hakios: CoreAnimation's OpenGL ES renderer has no function %u (\"%.3s\"): what needs it is not drawn\n",
+		say("darwin: CoreAnimation's OpenGL ES renderer has no function %u (\"%.3s\"): what needs it is not drawn\n",
 		    function, function < 90 ? names + 4 * function : "?");
 	}
 	return supported;
@@ -518,7 +518,7 @@ my_function_uniform(void *context, unsigned index, size_t components, size_t cou
 
 		if (function < 90 && !told[function]) {
 			told[function] = 1;
-			say("hakios: function %u takes its numbers from %#lx %#lx %#lx\n", function,
+			say("darwin: function %u takes its numbers from %#lx %#lx %#lx\n", function,
 			    (uintptr_t)__builtin_return_address(0) - slide,
 			    (uintptr_t)__builtin_return_address(1) - slide,
 			    (uintptr_t)__builtin_return_address(2) - slide);
@@ -585,28 +585,28 @@ keep_metal_from_core_animation(void)
 	unsigned long held;
 
 	if (create == NULL) {
-		say("hakios: metal: this process has no MTLCreateSystemDefaultDevice; nothing to keep\n");
+		say("darwin: metal: this process has no MTLCreateSystemDefaultDevice; nothing to keep\n");
 		return;
 	}
 	if ((device = create()) == NULL) {
-		say("hakios: metal: no device in this process; CoreAnimation keeps OpenGL ES by itself\n");
+		say("darwin: metal: no device in this process; CoreAnimation keeps OpenGL ES by itself\n");
 		return;
 	}
 	if ((array = *slot) == NULL) {
-		say("hakios: metal: a device, but nothing at %#lx; the device list is NOT emptied\n",
+		say("darwin: metal: a device, but nothing at %#lx; the device list is NOT emptied\n",
 		    MTL_DEVICE_ARRAY);
 		return;
 	}
 	if (!((BOOL (*)(id, SEL, Class))objc_msgSend)(array, sel_registerName("isKindOfClass:"),
 	    objc_getClass("NSMutableArray"))) {
-		say("hakios: metal: %#lx holds a %s, not Metal's device array; left alone\n", MTL_DEVICE_ARRAY,
+		say("darwin: metal: %#lx holds a %s, not Metal's device array; left alone\n", MTL_DEVICE_ARRAY,
 		    object_getClassName(array));
 		return;
 	}
 	held = ask(array, sel_registerName("count"));
 	objc_retain(device);
 	tell(array, sel_registerName("removeAllObjects"));
-	say("hakios: metal: %s taken out of the window server (%lu in the list, %lu now); "
+	say("darwin: metal: %s taken out of the window server (%lu in the list, %lu now); "
 	    "MTLCreateSystemDefaultDevice() = %s\n", object_getClassName(device), held,
 	    ask(array, sel_registerName("count")), create() != NULL ? "A DEVICE STILL" : "nil");
 }
@@ -636,7 +636,7 @@ window_server_keeps_opengl_es(Method method)
 	size_t size = sizeof(arguments) - 1;
 
 	if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0 && strstr(arguments, "camtl=1") != NULL) {
-		say("hakios: camtl=1: CoreAnimation may have the Metal device (it needs "
+		say("darwin: camtl=1: CoreAnimation may have the Metal device (it needs "
 		    "QuartzCore.framework/default.metallib in the image)\n");
 		return;
 	}
@@ -666,12 +666,12 @@ edr_server_start(void)
 	void (*add_main)(uint32_t) = edr != NULL ? (void (*)(uint32_t))dlsym(edr, "EDRServerAddMainDisplay") : NULL;
 
 	if (start == NULL || add_main == NULL) {
-		say("hakios: no libEDR server to start (%s)\n", edr == NULL ? dlerror() : "its functions are missing");
+		say("darwin: no libEDR server to start (%s)\n", edr == NULL ? dlerror() : "its functions are missing");
 		return;
 	}
 	start();
 	add_main(1);            /* (CoreAnimation's client asks for display 1: "EDRCreateClientForDisplayWithTimeout: cid=0 did=1") */
-	say("hakios: libEDR's server started for display 1\n");
+	say("darwin: libEDR's server started for display 1\n");
 }
 
 static void
@@ -689,7 +689,7 @@ window_server_fixes(void)
 	 * unless that method is where 16.5 has it.
 	 */
 	if (detect == NULL || (uintptr_t)detect != CA_DETECT_DISPLAYS + slide) {
-		say("hakios: -[CAWindowServer _detectDisplays]: found %#lx, not 16.5's; the window server is left alone, "
+		say("darwin: -[CAWindowServer _detectDisplays]: found %#lx, not 16.5's; the window server is left alone, "
 		    "and CoreAnimation may take the Metal road\n", detect ? (uintptr_t)detect - slide : 0);
 		return;
 	}
@@ -715,7 +715,7 @@ window_server_fixes(void)
 		   two is not ours to rely on; the hook writes nothing unless glcompile=1 */
 		orig_compile_shader = (uintptr_t (*)(void *, const char *))replace_virtual("compile_shader",
 		    VSLOT(VT_GLES_CONTEXT, 0x060), 0x1883fc808UL, my_compile_shader);
-		say("hakios: the shader compiler of CoreAnimation is %s\n", orig_compile_shader ? "watched" : "NOT watched");
+		say("darwin: the shader compiler of CoreAnimation is %s\n", orig_compile_shader ? "watched" : "NOT watched");
 		watch_for_faults();
 		{
 			char arguments[1024] = "";
@@ -728,7 +728,7 @@ window_server_fixes(void)
 			}
 		}
 	}
-	say("hakios: window server hooks %s\n", orig_is_ready && orig_ignore_update_p && orig_begin_update &&
+	say("darwin: window server hooks %s\n", orig_is_ready && orig_ignore_update_p && orig_begin_update &&
 	    orig_finish_update && orig_renderer && orig_render_update ? "installed" : "INCOMPLETE");
 }
 
@@ -751,7 +751,7 @@ wait_for_als_arrival(__unused id self, __unused SEL selector)
 {
 	if (input_services_made != NULL &&
 	    dispatch_semaphore_wait(input_services_made, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0) {
-		say("hakios: input: no touch screen service after five seconds; going on without\n");
+		say("darwin: input: no touch screen service after five seconds; going on without\n");
 	}
 }
 
@@ -763,7 +763,7 @@ brightness_fixes(void)
 	IMP original = method ? method_getImplementation(method) : NULL;
 
 	if (original == NULL || (uintptr_t)original != 0x1af043734UL + slide) {
-		say("hakios: -[BLControl waitForALSArrival]: found %#lx, not what was expected; left alone\n",
+		say("darwin: -[BLControl waitForALSArrival]: found %#lx, not what was expected; left alone\n",
 		    original ? (uintptr_t)original - slide : 0);
 		return;
 	}
@@ -873,7 +873,7 @@ service_copy_property(__unused void *target, void *refcon, __unused IOHIDService
 
 		CFSetAddValue(asked, key);
 		CFStringGetCString(key, name, sizeof(name), kCFStringEncodingUTF8);
-		say("hakios: input: the event server asks for property \"%s\", which we do not have\n", name);
+		say("darwin: input: the event server asks for property \"%s\", which we do not have\n", name);
 	}
 	return value ? CFRetain(value) : NULL;
 }
@@ -922,7 +922,7 @@ service_set_property(__unused void *target, void *refcon, __unused IOHIDServiceC
 
 		CFNumberGetValue(value, kCFNumberIntType, &mode);
 		if (mode != touch_mode) {
-			say("hakios: input: touch detection mode %#x\n", mode);
+			say("darwin: input: touch detection mode %#x\n", mode);
 		}
 		touch_mode = mode;
 	}
@@ -944,7 +944,7 @@ service_set_property(__unused void *target, void *refcon, __unused IOHIDServiceC
 			CFStringGetCString(description, text, sizeof(text), kCFStringEncodingUTF8);
 			CFRelease(description);
 		}
-		say("hakios: input: the event server sets \"%s\" = %s\n", name, text);
+		say("darwin: input: the event server sets \"%s\" = %s\n", name, text);
 	}
 	return true;
 }
@@ -1007,7 +1007,7 @@ make_service_ours(IOHIDEventSystemClientRef client, const char *product, int pag
 	CFDictionarySetValue(properties, CFSTR("DeviceUsagePairs"), pairs);
 	CFDictionarySetValue(properties, CFSTR("Built-In"), kCFBooleanTrue);
 	CFDictionarySetValue(properties, CFSTR("Transport"), CFSTR("SPI"));
-	CFDictionarySetValue(properties, CFSTR("Manufacturer"), CFSTR("HakiOS"));
+	CFDictionarySetValue(properties, CFSTR("Manufacturer"), CFSTR("Darwin"));
 	CFDictionarySetValue(properties, CFSTR("Product"), name);
 	CFDictionarySetValue(properties, CFSTR("VendorID"), zero);
 	CFDictionarySetValue(properties, CFSTR("ProductID"), zero);
@@ -1051,7 +1051,7 @@ make_service_ours(IOHIDEventSystemClientRef client, const char *product, int pag
 		if (made->opened) {
 			break;
 		}
-		say("hakios: input: the event server has not opened \"%s\" (attempt %d): making it again\n", product, attempt);
+		say("darwin: input: the event server has not opened \"%s\" (attempt %d): making it again\n", product, attempt);
 		IOHIDVirtualServiceClientRemove(service);
 		CFRelease(service);
 		service = NULL;
@@ -1079,9 +1079,9 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 /* ---- backboardd: the motion sensors, and the device's orientation from them ------------------------- */
 
 /*
- * The kernel has the phone's accelerometer, gyroscope and magnetometer from its sensor hub (bsd/dev/hakios_ssc.c,
- * boot-arg sensors=1): their latest samples in sysctl kern.hakios.motion, in Android's frame and units, as float
- * bits (sys/hakios_motion.h). They become HID services of ours here, where an iPhone's sensor processor has them:
+ * The kernel has the phone's accelerometer, gyroscope and magnetometer from its sensor hub (bsd/dev/darwin_ssc.c,
+ * boot-arg sensors=1): their latest samples in sysctl kern.darwin.motion, in Android's frame and units, as float
+ * bits (sys/darwin_motion.h). They become HID services of ours here, where an iPhone's sensor processor has them:
  *   - the device's orientation, {0x20, 0x8a} built in, which locationd's CLOrientationNotifier opens (an iPhone 11's
  *     comes from its sensor processor) and from which CoreMotion gives backboardd the orientation the interface
  *     turns with: event 10 (device orientation) with usage 0x64 + n (1 portrait, 2 upside down, 3 landscape left,
@@ -1092,20 +1092,20 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
  * Apple's frame is Android's (x right, y up the screen, z out of it); its acceleration is the opposite of
  * Android's and in g: flat on its back an iPhone reads z = -1 where Android reads +9.8.
  */
-struct hakios_motion_sample {
+struct darwin_motion_sample {
 	uint64_t time, hub_time;
 	uint32_t v[3];
 	int32_t accuracy;
 	uint32_t count;
 };
 #define MOTION_SENSORS                  7       /* accelerometer, gyroscope, magnetometer, light, proximity, steps, pick-up */
-struct hakios_motion {
+struct darwin_motion {
 	uint32_t version, streaming, found, rate[MOTION_SENSORS];
-	struct hakios_motion_sample sample[MOTION_SENSORS];
+	struct darwin_motion_sample sample[MOTION_SENSORS];
 };
-/* every sample of the last MOTION_RING of each (kern.hakios.motion_ring): each is sent, at its own time */
+/* every sample of the last MOTION_RING of each (kern.darwin.motion_ring): each is sent, at its own time */
 #define MOTION_RING                     32
-struct hakios_motion_ring {
+struct darwin_motion_ring {
 	uint32_t version, count[MOTION_SENSORS];
 	struct {
 		uint64_t time;
@@ -1158,7 +1158,7 @@ static struct {
 	int forced;                     /* boot-arg motion_force=N (1..6): that orientation, whatever the sensors say (a test) */
 	int intervals[4];               /* the services' ReportInterval when last said (orientation, then the sensors) */
 	uint32_t changes, sent[3], ticks;
-	int wanted;                     /* what kern.hakios.sensors_wanted was last set to (-1: not yet) */
+	int wanted;                     /* what kern.darwin.sensors_wanted was last set to (-1: not yet) */
 } motion = { .wanted = -1, .near = -1 };
 
 static float
@@ -1224,7 +1224,7 @@ keep_last(struct service *ours, IOHIDEventRef event)
 
 /* The light: each new reading, and again once a second while a client asks for reports. */
 static void
-motion_light(const struct hakios_motion_ring *r)
+motion_light(const struct darwin_motion_ring *r)
 {
 	uint32_t count = r->count[3];
 	IOHIDEventRef event;
@@ -1238,7 +1238,7 @@ motion_light(const struct hakios_motion_ring *r)
 		motion.light_seen = count;
 		motion.lux = lux < 0 ? 0 : (uint32_t)(lux + 0.5f);
 		if (count <= 3) {
-			say("hakios: motion: light %u lux\n", motion.lux);
+			say("darwin: motion: light %u lux\n", motion.lux);
 		}
 	}
 	if (count == 0) {
@@ -1253,7 +1253,7 @@ motion_light(const struct hakios_motion_ring *r)
 
 /* The proximity: near or far when it changes, and when a client switches detection (it wants the state at once). */
 static void
-motion_proximity(const struct hakios_motion_ring *r)
+motion_proximity(const struct darwin_motion_ring *r)
 {
 	uint32_t count = r->count[4];
 	int near = motion.near, modes = motion.proximity_ours != NULL ? motion.proximity_ours->modes : 0;
@@ -1264,7 +1264,7 @@ motion_proximity(const struct hakios_motion_ring *r)
 	}
 	if (modes != motion.modes_seen) {
 		motion.modes_seen = modes;
-		say("hakios: motion: a client sets the proximity's detection mode to %d\n", motion.proximity_ours->detection_mode);
+		say("darwin: motion: a client sets the proximity's detection mode to %d\n", motion.proximity_ours->detection_mode);
 		if (motion.proximity_ours->detection_mode <= 0) {
 			return;
 		}
@@ -1279,7 +1279,7 @@ motion_proximity(const struct hakios_motion_ring *r)
 		return;
 	}
 	if (motion.changes++ < 80) {
-		say("hakios: motion: the proximity sensor: %s\n", near ? "near" : "far");
+		say("darwin: motion: the proximity sensor: %s\n", near ? "near" : "far");
 	}
 	motion.near = near;
 	event = IOHIDEventCreateProximtyEvent(NULL, mach_absolute_time(), near ? PROXIMITY_NEAR : 0, 0);
@@ -1323,12 +1323,12 @@ send_wake(int notification)
 		CFRelease(event);
 	}
 	if (motion.changes++ < 80) {
-		say("hakios: motion: raise to wake: %s\n", notification == 1 ? "detected" : "dismissed");
+		say("darwin: motion: raise to wake: %s\n", notification == 1 ? "detected" : "dismissed");
 	}
 }
 
 static void
-motion_wake(const struct hakios_motion_ring *r)
+motion_wake(const struct darwin_motion_ring *r)
 {
 	uint32_t count = r->count[6];
 
@@ -1358,13 +1358,13 @@ static void
 motion_tick(void)
 {
 	static const char *const names[] = { "portrait", "upside down", "landscape left", "landscape right", "face up", "face down" };
-	static struct hakios_motion_ring r;
+	static struct darwin_motion_ring r;
 	size_t size = sizeof(r);
 	double a[3] = { 0, 0, 0 };
 	bool have_accel = false;
 	int now;
 
-	if (sysctlbyname("kern.hakios.motion_ring", &r, &size, NULL, 0) != 0 || size != sizeof(r) || r.version != 3) {
+	if (sysctlbyname("kern.darwin.motion_ring", &r, &size, NULL, 0) != 0 || size != sizeof(r) || r.version != 3) {
 		return;
 	}
 	for (int i = 0; i < 4; i++) {
@@ -1372,7 +1372,7 @@ motion_tick(void)
 
 		if (ours != NULL && ours->report_interval != motion.intervals[i]) {
 			motion.intervals[i] = ours->report_interval;
-			say("hakios: motion: a client sets the %s's report interval to %d\n", i == 0 ? "orientation" : i == 1 ? "accelerometer" :
+			say("darwin: motion: a client sets the %s's report interval to %d\n", i == 0 ? "orientation" : i == 1 ? "accelerometer" :
 			    i == 2 ? "gyroscope" : "compass", ours->report_interval);
 		}
 	}
@@ -1392,7 +1392,7 @@ motion_tick(void)
 		if (motion.proximity_ours != NULL && motion.proximity_ours->detection_mode > 0) {
 			want |= 1 << 4;         /* (the proximity sensor's light is on only while somebody detects) */
 		}
-		if (want != motion.wanted && sysctlbyname("kern.hakios.sensors_wanted", NULL, NULL, &want, sizeof(want)) == 0) {
+		if (want != motion.wanted && sysctlbyname("kern.darwin.sensors_wanted", NULL, NULL, &want, sizeof(want)) == 0) {
 			motion.wanted = want;
 		}
 	}
@@ -1427,7 +1427,7 @@ motion_tick(void)
 				IOHIDVirtualServiceClientDispatchEvent(motion.sensor[s], event);
 				CFRelease(event);
 				if (motion.sent[s]++ == 0) {
-					say("hakios: motion: the first %s event to a client (every %d us)\n", s == 0 ? "accelerometer" : s == 1 ?
+					say("darwin: motion: the first %s event to a client (every %d us)\n", s == 0 ? "accelerometer" : s == 1 ?
 					    "gyroscope" : "compass", motion.sensor_ours[s]->report_interval);
 				}
 			}
@@ -1449,7 +1449,7 @@ motion_tick(void)
 	 */
 	if (now != 0 && (now != motion.current || motion.orientation_ours->asked != motion.asked_seen || motion.ticks % 50 == 0)) {
 		if (now != motion.current && motion.changes++ < 40) {
-			say("hakios: motion: the device is %s (acceleration %.2f %.2f %.2f g)\n", names[now - 1], a[0], a[1], a[2]);
+			say("darwin: motion: the device is %s (acceleration %.2f %.2f %.2f g)\n", names[now - 1], a[0], a[1], a[2]);
 		}
 		motion.current = now;
 		motion.asked_seen = motion.orientation_ours->asked;
@@ -1468,7 +1468,7 @@ motion_tick_f(__unused void *context)
 static void
 ssc_motion_start(IOHIDEventSystemClientRef client)
 {
-	static const char *const products[] = { "HakiOS accelerometer", "HakiOS gyroscope", "HakiOS compass" };
+	static const char *const products[] = { "Darwin accelerometer", "Darwin gyroscope", "Darwin compass" };
 	static const int usages[] = { HID_USAGE_ACCELEROMETER, HID_USAGE_GYROSCOPE, HID_USAGE_COMPASS };
 	char arguments[1024] = "";
 	size_t size = sizeof(arguments) - 1;
@@ -1493,12 +1493,12 @@ ssc_motion_start(IOHIDEventSystemClientRef client)
 	 * NULL called (CLOrientationNotifier::sendConfiguration), the three processes dead at once, in about one boot of two
 	 * (27.11: hometl1, hometl2 with the orientation first; fixA1 with it last). An iPhone's all come at once.
 	 */
-	motion.orientation = make_service_ours(client, "HakiOS device orientation", HID_PAGE_SENSOR, HID_USAGE_DEVICE_ORIENTATION, false,
+	motion.orientation = make_service_ours(client, "Darwin device orientation", HID_PAGE_SENSOR, HID_USAGE_DEVICE_ORIENTATION, false,
 	    NULL, &motion.orientation_ours);
 	{
 		/*
 		 * The light sensor, {0xff00, 4}: CoreBrightness's ALS manager and locationd read it (the panel's automatic
-		 * brightness itself is the kernel's, which has every reading: hakios_backlight.c); a sensor of no colour
+		 * brightness itself is the kernel's, which has every reading: darwin_backlight.c); a sensor of no colour
 		 * channels (ALSSensorType 0). The proximity sensor, {0xff00, 8}: backboardd takes the one at the top of the
 		 * display (Placement 1) and switches it with "DetectionMode", 0 off.
 		 */
@@ -1509,31 +1509,31 @@ ssc_motion_start(IOHIDEventSystemClientRef client)
 		CFDictionaryRef prox_extra = CFDictionaryCreate(NULL, prox_keys, prox_values, 1, &kCFTypeDictionaryKeyCallBacks,
 		    &kCFTypeDictionaryValueCallBacks);
 
-		motion.light = make_service_ours(client, "HakiOS ambient light sensor", HID_PAGE_APPLE_MOTION, HID_USAGE_ALS, false,
+		motion.light = make_service_ours(client, "Darwin ambient light sensor", HID_PAGE_APPLE_MOTION, HID_USAGE_ALS, false,
 		    als_extra, &motion.light_ours);
-		motion.proximity = make_service_ours(client, "HakiOS proximity sensor", HID_PAGE_APPLE_MOTION, HID_USAGE_PROXIMITY, false,
+		motion.proximity = make_service_ours(client, "Darwin proximity sensor", HID_PAGE_APPLE_MOTION, HID_USAGE_PROXIMITY, false,
 		    prox_extra, &motion.proximity_ours);
-		say("hakios: motion: light sensor service %p, proximity %p\n", (void *)motion.light, (void *)motion.proximity);
+		say("darwin: motion: light sensor service %p, proximity %p\n", (void *)motion.light, (void *)motion.proximity);
 	}
-	motion.wake = make_service_ours(client, "HakiOS wake gesture", HID_PAGE_APPLE_SPU, HID_USAGE_WAKE_GESTURE, false, NULL,
+	motion.wake = make_service_ours(client, "Darwin wake gesture", HID_PAGE_APPLE_SPU, HID_USAGE_WAKE_GESTURE, false, NULL,
 	    &motion.wake_ours);
 #if __BLOCKS__   /* (always, built for Darwin; a host's compiler that has no blocks leaves the diagnostics out) */
 	{
-		/* diagnostics: the Darwin notification com.hakios.wake.test says a raise, and three seconds later its end */
+		/* diagnostics: the Darwin notification com.darwin.wake.test says a raise, and three seconds later its end */
 		int token;
 
-		notify_register_dispatch("com.hakios.wake.test", &token, dispatch_get_main_queue(), ^(__unused int t) {
+		notify_register_dispatch("com.darwin.wake.test", &token, dispatch_get_main_queue(), ^(__unused int t) {
 			send_wake(1);
 			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ send_wake(2); });
 		});
 	}
 #endif
-	say("hakios: motion: orientation service %p, accelerometer %p, gyroscope %p, compass %p\n", (void *)motion.orientation,
+	say("darwin: motion: orientation service %p, accelerometer %p, gyroscope %p, compass %p\n", (void *)motion.orientation,
 	    (void *)motion.sensor[0], (void *)motion.sensor[1], (void *)motion.sensor[2]);
 	if (motion.orientation == NULL) {
 		return;
 	}
-	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_queue_create("hakios.motion", NULL));
+	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_queue_create("darwin.motion", NULL));
 	dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), NSEC_PER_SEC / 50, NSEC_PER_MSEC);
 	dispatch_source_set_event_handler_f(timer, motion_tick_f);
 	dispatch_resume(timer);
@@ -1548,20 +1548,20 @@ ssc_motion_start_f(void *client)
 
 /* One frame of the touch screen: the hand, and under it every finger that is down or has just lifted. */
 static void
-send_touch(IOHIDServiceClientRef screen, const struct hakios_touch *t)
+send_touch(IOHIDServiceClientRef screen, const struct darwin_touch *t)
 {
-	uint32_t change = t->type == HAKIOS_TOUCH_MOVE ? DIGITIZER_POSITION : DIGITIZER_RANGE | DIGITIZER_TOUCH;
+	uint32_t change = t->type == DARWIN_TOUCH_MOVE ? DIGITIZER_POSITION : DIGITIZER_RANGE | DIGITIZER_TOUCH;
 	IOHIDEventRef hand, finger;
 	bool any = false;
 	unsigned f = t->finger;
 
-	if (f >= MAX_FINGERS || (t->type != HAKIOS_TOUCH_DOWN && !fingers[f].touching)) {
+	if (f >= MAX_FINGERS || (t->type != DARWIN_TOUCH_DOWN && !fingers[f].touching)) {
 		return;
 	}
-	fingers[f].touching = t->type != HAKIOS_TOUCH_UP;
+	fingers[f].touching = t->type != DARWIN_TOUCH_UP;
 	fingers[f].x = t->x / 65535.0;
 	fingers[f].y = t->y / 65535.0;
-	if (t->type == HAKIOS_TOUCH_DOWN) {
+	if (t->type == DARWIN_TOUCH_DOWN) {
 		fingers[f].edge = fingers[f].x < EDGE_SIDE || fingers[f].x > 1 - EDGE_SIDE || fingers[f].y < EDGE_TOP ||
 		    fingers[f].y > 1 - EDGE_BOTTOM;
 	}
@@ -1598,35 +1598,35 @@ publish_lock_button(bool down)
 {
 	static int token = NOTIFY_TOKEN_INVALID;
 
-	if (token == NOTIFY_TOKEN_INVALID && notify_register_check("com.hakios.button.lock", &token) != NOTIFY_STATUS_OK) {
+	if (token == NOTIFY_TOKEN_INVALID && notify_register_check("com.darwin.button.lock", &token) != NOTIFY_STATUS_OK) {
 		token = NOTIFY_TOKEN_INVALID;
 		return;
 	}
 	notify_set_state(token, down ? 2 : 1);
 }
 
-static uint32_t buttons_held;           /* one bit for each button (HAKIOS_BUTTON_*) whose press was sent and not its release */
+static uint32_t buttons_held;           /* one bit for each button (DARWIN_BUTTON_*) whose press was sent and not its release */
 
 static void
-send_button(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
+send_button(IOHIDServiceClientRef buttons, const struct darwin_touch *t)
 {
-	uint32_t usage = t->finger == HAKIOS_BUTTON_LOCK ? HID_USAGE_POWER : t->finger == HAKIOS_BUTTON_HOME ? HID_USAGE_MENU :
-	    t->finger == HAKIOS_BUTTON_VOLUME_UP ? HID_USAGE_VOLUME_UP : t->finger == HAKIOS_BUTTON_VOLUME_DOWN ?
+	uint32_t usage = t->finger == DARWIN_BUTTON_LOCK ? HID_USAGE_POWER : t->finger == DARWIN_BUTTON_HOME ? HID_USAGE_MENU :
+	    t->finger == DARWIN_BUTTON_VOLUME_UP ? HID_USAGE_VOLUME_UP : t->finger == DARWIN_BUTTON_VOLUME_DOWN ?
 	    HID_USAGE_VOLUME_DOWN : 0;
 	IOHIDEventRef event;
 
 	if (usage == 0) {
 		return;
 	}
-	if (t->finger == HAKIOS_BUTTON_LOCK) {
-		publish_lock_button(t->type == HAKIOS_BUTTON_DOWN);
+	if (t->finger == DARWIN_BUTTON_LOCK) {
+		publish_lock_button(t->type == DARWIN_BUTTON_DOWN);
 	}
-	if (t->type == HAKIOS_BUTTON_DOWN) {
+	if (t->type == DARWIN_BUTTON_DOWN) {
 		buttons_held |= 1u << t->finger;
 	} else {
 		buttons_held &= ~(1u << t->finger);
 	}
-	event = IOHIDEventCreateKeyboardEvent(NULL, t->time, HID_PAGE_CONSUMER, usage, t->type == HAKIOS_BUTTON_DOWN, 0);
+	event = IOHIDEventCreateKeyboardEvent(NULL, t->time, HID_PAGE_CONSUMER, usage, t->type == DARWIN_BUTTON_DOWN, 0);
 	IOHIDEventSetIntegerValue(event, FIELD_IS_BUILT_IN, 1);
 	IOHIDVirtualServiceClientDispatchEvent(buttons, event);
 	CFRelease(event);
@@ -1641,19 +1641,19 @@ send_button(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
 static void
 release_all(IOHIDServiceClientRef screen, IOHIDServiceClientRef buttons)
 {
-	struct hakios_touch t = { .time = mach_absolute_time() };
+	struct darwin_touch t = { .time = mach_absolute_time() };
 	uint32_t held = buttons_held;
 
 	for (unsigned i = 0; i < MAX_FINGERS; i++) {
 		if (fingers[i].touching) {
-			t.type = HAKIOS_TOUCH_UP;
+			t.type = DARWIN_TOUCH_UP;
 			t.finger = i;
 			t.x = (uint32_t)(fingers[i].x * 65535 + 0.5);
 			t.y = (uint32_t)(fingers[i].y * 65535 + 0.5);
 			send_touch(screen, &t);
 		}
 	}
-	t.type = HAKIOS_BUTTON_UP;
+	t.type = DARWIN_BUTTON_UP;
 	t.x = t.y = 0;
 	for (uint32_t b = 0; buttons != NULL && b < 32; b++) {
 		if (held & (1u << b)) {
@@ -1685,7 +1685,7 @@ micros(uint64_t absolute)
 #include "hid_gyro.h"
 
 /*
- * /dev/hakios-touch, opened for reading. One program may read it (board/input.c): while another does -- a
+ * /dev/darwin-touch, opened for reading. One program may read it (board/input.c): while another does -- a
  * backboardd of before that is still going away -- the open is EBUSY, and is tried again each second
  * rather than leaving this one without touches for good. -1: it cannot be read at all (said why).
  */
@@ -1695,17 +1695,17 @@ open_touch_device(void)
 	int device;
 	bool said = false;
 
-	while ((device = open(HAKIOS_TOUCH_DEVICE, O_RDONLY)) < 0 && (errno == EBUSY || errno == EINTR)) {
+	while ((device = open(DARWIN_TOUCH_DEVICE, O_RDONLY)) < 0 && (errno == EBUSY || errno == EINTR)) {
 		if (errno == EBUSY && !said) {
-			say("hakios: input: %s: %s: waiting for the other reader to let it go\n", HAKIOS_TOUCH_DEVICE, strerror(errno));
+			say("darwin: input: %s: %s: waiting for the other reader to let it go\n", DARWIN_TOUCH_DEVICE, strerror(errno));
 			said = true;
 		}
 		sleep(1);
 	}
 	if (device < 0) {
-		say("hakios: input: %s: %s\n", HAKIOS_TOUCH_DEVICE, strerror(errno));
+		say("darwin: input: %s: %s\n", DARWIN_TOUCH_DEVICE, strerror(errno));
 	} else if (said) {
-		say("hakios: input: %s: ours now\n", HAKIOS_TOUCH_DEVICE);
+		say("darwin: input: %s: ours now\n", DARWIN_TOUCH_DEVICE);
 	}
 	return device;
 }
@@ -1714,8 +1714,8 @@ open_touch_device(void)
 
 /*
  * bluetoothd makes a device for a Bluetooth keyboard, mouse or game controller through IOHIDUserDevice, which the
- * kernel's stand-in for IOHIDResource hands on to /dev/hakios-hid (iokit/Kernel/MiniIOHIDResource.cpp,
- * bsd/dev/hakios_hid.c): the device's properties (its report descriptor among them) and its input reports. Each
+ * kernel's stand-in for IOHIDResource hands on to /dev/darwin-hid (iokit/Kernel/MiniIOHIDResource.cpp,
+ * bsd/dev/darwin_hid.c): the device's properties (its report descriptor among them) and its input reports. Each
  * device becomes a HID service of ours here, with the usage of its first application collection, and each report
  * keyboard events: the keys of the keyboard page (7), the consumer page (0xc: volume, play) and the button page (9),
  * a key down when a usage appears in a report and up when it leaves -- what IOHIDFamily's event driver does for a
@@ -1766,7 +1766,7 @@ hid_add(IOHIDEventSystemClientRef client, uint32_t id, const char *xml)
 	unsigned slot = 0;
 
 	if (properties == NULL) {
-		say("hakios: hid: device %u: its properties do not read\n", id);
+		say("darwin: hid: device %u: its properties do not read\n", id);
 		if (parsed != NULL) {
 			CFRelease(parsed);
 		}
@@ -1788,7 +1788,7 @@ hid_add(IOHIDEventSystemClientRef client, uint32_t id, const char *xml)
 	descriptor = CFDictionaryGetValue(properties, CFSTR("ReportDescriptor"));
 	if (descriptor == NULL || CFGetTypeID(descriptor) != CFDataGetTypeID() ||
 	    !hid_parse(CFDataGetBytePtr(descriptor), (unsigned)CFDataGetLength(descriptor), &d->layout)) {
-		say("hakios: hid: device %u \"%s\": its report descriptor does not read (%ld bytes): what was read is used\n", id,
+		say("darwin: hid: device %u \"%s\": its report descriptor does not read (%ld bytes): what was read is used\n", id,
 		    d->product, descriptor != NULL && CFGetTypeID(descriptor) == CFDataGetTypeID() ? (long)CFDataGetLength(descriptor) : -1L);
 	}
 	/* what the device is: a keyboard if it has a keyboard's collection, else its first */
@@ -1801,13 +1801,13 @@ hid_add(IOHIDEventSystemClientRef client, uint32_t id, const char *xml)
 			break;
 		}
 	}
-	say("hakios: hid: device %u \"%s\" (vendor %#x product %#x): %u input fields in %u collections, the service {%#x, %#x}\n",
+	say("darwin: hid: device %u \"%s\" (vendor %#x product %#x): %u input fields in %u collections, the service {%#x, %#x}\n",
 	    id, d->product, hid_number(properties, CFSTR("VendorID")), hid_number(properties, CFSTR("ProductID")),
 	    d->layout.nfields, d->layout.napplications, page, usage);
 	for (unsigned i = 0; i < d->layout.nfields && i < 24; i++) {
 		const struct hid_field *f = &d->layout.field[i];
 
-		say("hakios: hid:   report %u bit %u: %u x %u bits, page %#x, usages %#x-%#x (%u listed), %s%s, %d to %d\n", f->report,
+		say("darwin: hid:   report %u bit %u: %u x %u bits, page %#x, usages %#x-%#x (%u listed), %s%s, %d to %d\n", f->report,
 		    f->bit, f->count, f->size, f->page, f->usage_min, f->usage_max, f->nusages, f->constant ? "padding" :
 		    f->array ? "array" : "variables", f->relative ? " relative" : "", f->logical_min, f->logical_max);
 	}
@@ -1832,7 +1832,7 @@ hid_add(IOHIDEventSystemClientRef client, uint32_t id, const char *xml)
 	CFRelease(extra);
 	CFRelease(parsed);
 	if (d->service == NULL) {
-		say("hakios: hid: device %u \"%s\": the event server did not take its service\n", id, d->product);
+		say("darwin: hid: device %u \"%s\": the event server did not take its service\n", id, d->product);
 	}
 	hid_devices[slot] = d;
 }
@@ -1857,7 +1857,7 @@ hid_key(struct hid_device *d, uint64_t time, uint32_t usage, bool down)
 	IOHIDEventRef event;
 
 	if (d->reports <= 40) {
-		say("hakios: hid: device %u: %#x/%#x %s\n", d->id, usage >> 16, usage & 0xffff, down ? "down" : "up");
+		say("darwin: hid: device %u: %#x/%#x %s\n", d->id, usage >> 16, usage & 0xffff, down ? "down" : "up");
 	}
 	if (d->service == NULL) {
 		return;
@@ -1883,7 +1883,7 @@ hid_report(struct hid_device *d, uint64_t time, const uint8_t *report, unsigned 
 		for (unsigned i = 0; i < length && i < 16; i++) {
 			snprintf(hex + 3 * i, sizeof(hex) - 3 * i, "%02x ", report[i]);
 		}
-		say("hakios: hid: device %u: report of %u bytes: %s(%d keys)\n", d->id, length, hex, n);
+		say("darwin: hid: device %u: report of %u bytes: %s(%d keys)\n", d->id, length, hex, n);
 	}
 	if (n < 0) {
 		return;
@@ -1928,7 +1928,7 @@ hid_remove(uint32_t id)
 			hid_key(d, mach_absolute_time(), d->held[r][i], false);
 		}
 	}
-	say("hakios: hid: device %u \"%s\" gone after %u reports\n", id, d->product, d->reports);
+	say("darwin: hid: device %u \"%s\" gone after %u reports\n", id, d->product, d->reports);
 	if (d->service != NULL) {
 		IOHIDVirtualServiceClientRemove(d->service);
 		CFRelease(d->service);
@@ -1945,15 +1945,15 @@ hid_thread(void *arg)
 	int device;
 	ssize_t n;
 
-	pthread_setname_np("hakios hid");
-	device = open(HAKIOS_HID_DEVICE, O_RDONLY);
+	pthread_setname_np("darwin hid");
+	device = open(DARWIN_HID_DEVICE, O_RDONLY);
 	if (device < 0) {
-		say("hakios: hid: %s: %s\n", HAKIOS_HID_DEVICE, strerror(errno));
+		say("darwin: hid: %s: %s\n", DARWIN_HID_DEVICE, strerror(errno));
 		return NULL;
 	}
 	while ((n = read(device, buffer, sizeof(buffer))) > 0) {
-		for (size_t at = 0; at + sizeof(struct hakios_hid_record) <= (size_t)n;) {
-			const struct hakios_hid_record *r = (const void *)(buffer + at);
+		for (size_t at = 0; at + sizeof(struct darwin_hid_record) <= (size_t)n;) {
+			const struct darwin_hid_record *r = (const void *)(buffer + at);
 			const uint8_t *bytes = buffer + at + sizeof(*r);
 			struct hid_device *d;
 
@@ -1961,17 +1961,17 @@ hid_thread(void *arg)
 				break;
 			}
 			switch (r->type) {
-			case HAKIOS_HID_ADD:
+			case DARWIN_HID_ADD:
 				if (r->length != 0 && bytes[r->length - 1] == 0) {
 					hid_add(client, r->device, (const char *)bytes);
 				}
 				break;
-			case HAKIOS_HID_REPORT:
+			case DARWIN_HID_REPORT:
 				if ((d = hid_find(r->device, NULL)) != NULL) {
 					hid_report(d, r->time, bytes, r->length);
 				}
 				break;
-			case HAKIOS_HID_REMOVE:
+			case DARWIN_HID_REMOVE:
 				hid_remove(r->device);
 				break;
 			default:
@@ -1980,7 +1980,7 @@ hid_thread(void *arg)
 			at += sizeof(*r) + ((r->length + 7u) & ~7u);
 		}
 	}
-	say("hakios: hid: %s: %s\n", HAKIOS_HID_DEVICE, n < 0 ? strerror(errno) : "closed");
+	say("darwin: hid: %s: %s\n", DARWIN_HID_DEVICE, n < 0 ? strerror(errno) : "closed");
 	close(device);
 	return NULL;
 }
@@ -2003,11 +2003,11 @@ input_thread(__unused void *arg)
 	static const int types[] = { HID_CLIENT_SIMPLE, HID_CLIENT_RATE_CONTROLLED };
 	IOHIDEventSystemClientRef client = NULL;
 	IOHIDServiceClientRef screen = NULL, buttons = NULL;
-	struct hakios_touch t;
+	struct darwin_touch t;
 	unsigned count = 0, waking = 0;         /* waking: the fingers whose touch went into waking the display */
 	int device;
 
-	pthread_setname_np("hakios input");
+	pthread_setname_np("darwin input");
 	/*
 	 * Above the window server's own work: a touch that waits behind its drawing is a finger the screen follows late.
 	 * At the default priority, starting to pull an app up from the bottom, this thread's dispatch to the event server
@@ -2032,18 +2032,18 @@ input_thread(__unused void *arg)
 		/* this waits until the server (this very program) answers */
 		client = IOHIDEventSystemClientCreateWithType(NULL, types[i], NULL);
 		if (client == NULL) {
-			say("hakios: input: no HID client of type %d\n", types[i]);
+			say("darwin: input: no HID client of type %d\n", types[i]);
 			continue;
 		}
-		IOHIDEventSystemClientScheduleWithDispatchQueue(client, dispatch_queue_create("hakios.input",
+		IOHIDEventSystemClientScheduleWithDispatchQueue(client, dispatch_queue_create("darwin.input",
 		    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0)));
-		screen = make_service(client, "HakiOS touch screen", HID_PAGE_DIGITIZER, HID_USAGE_TOUCH_SCREEN, true);
+		screen = make_service(client, "Darwin touch screen", HID_PAGE_DIGITIZER, HID_USAGE_TOUCH_SCREEN, true);
 		if (screen == NULL) {
-			say("hakios: input: a HID client of type %d may not create services\n", types[i]);
+			say("darwin: input: a HID client of type %d may not create services\n", types[i]);
 		}
 	}
 	if (screen != NULL) {
-		buttons = make_service(client, "HakiOS buttons", HID_PAGE_CONSUMER, HID_USAGE_CONSUMER_CONTROL, false);
+		buttons = make_service(client, "Darwin buttons", HID_PAGE_CONSUMER, HID_USAGE_CONSUMER_CONTROL, false);
 		orientation_start(client);      /* (the phone's orientation, when the kernel follows it: hid_orientation.h) */
 		motion_start(client);           /* (the accelerometer's samples, when the kernel gives them: hid_motion.h) */
 		gyro_start(client);             /* (the gyroscope's rates, when the kernel gives them: hid_gyro.h) */
@@ -2052,7 +2052,7 @@ input_thread(__unused void *arg)
 		dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), client, ssc_motion_start_f);
 		hid_start(client);              /* (a Bluetooth keyboard's or game controller's HID devices, from bluetoothd) */
 	}
-	say("hakios: input: touch screen service %p, buttons %p\n", (void *)screen, (void *)buttons);
+	say("darwin: input: touch screen service %p, buttons %p\n", (void *)screen, (void *)buttons);
 	dispatch_semaphore_signal(input_services_made); /* see wait_for_als_arrival() */
 	if (screen == NULL) {
 		return NULL;
@@ -2064,7 +2064,7 @@ input_thread(__unused void *arg)
 	 * wait of 187 ms left some 35 samples queued, sent one by one at 1 to 8 ms each while new ones kept coming, and the
 	 * screen trailed the finger for 0.3 s after it (28.11). Touches, lifts and buttons are all sent, in order.
 	 */
-	static struct hakios_touch batch[64];
+	static struct darwin_touch batch[64];
 
 	for (;;) {
 		ssize_t got = read(device, batch, sizeof(batch));
@@ -2079,7 +2079,7 @@ input_thread(__unused void *arg)
 			if (got < 0 && errno == EINTR) {
 				continue;
 			}
-			say("hakios: input: %s: %s: opening it again\n", HAKIOS_TOUCH_DEVICE, got < 0 ? strerror(errno) :
+			say("darwin: input: %s: %s: opening it again\n", DARWIN_TOUCH_DEVICE, got < 0 ? strerror(errno) :
 			    "not whole samples");
 			release_all(screen, buttons);
 			waking = 0;
@@ -2097,11 +2097,11 @@ input_thread(__unused void *arg)
 			bool later = false;
 
 			t = batch[k];
-			if (t.type == HAKIOS_TOUCH_MOVE) {
+			if (t.type == DARWIN_TOUCH_MOVE) {
 				/* the finger's next sample in the batch: another move makes this one stale */
 				for (unsigned j = k + 1; j < n && !later; j++) {
-					if (batch[j].type <= HAKIOS_TOUCH_UP && batch[j].finger == t.finger) {
-						later = batch[j].type == HAKIOS_TOUCH_MOVE;
+					if (batch[j].type <= DARWIN_TOUCH_UP && batch[j].finger == t.finger) {
+						later = batch[j].type == DARWIN_TOUCH_MOVE;
 						break;
 					}
 				}
@@ -2111,25 +2111,25 @@ input_thread(__unused void *arg)
 				}
 			}
 			if (count++ < 4) {
-				say("hakios: input: sample type %u finger %u at %u %u\n", t.type, t.finger, t.x, t.y);
+				say("darwin: input: sample type %u finger %u at %u %u\n", t.type, t.finger, t.x, t.y);
 			}
-			if (t.type > HAKIOS_TOUCH_UP) {
+			if (t.type > DARWIN_TOUCH_UP) {
 				if (buttons != NULL) {
 					send_button(buttons, &t);
 				}
-			} else if (t.type == HAKIOS_TOUCH_DOWN && (touch_mode & 0xff) == TOUCH_MODE_WAKE && buttons != NULL) {
+			} else if (t.type == DARWIN_TOUCH_DOWN && (touch_mode & 0xff) == TOUCH_MODE_WAKE && buttons != NULL) {
 				/*
 				 * The display is off and a tap is to wake it. The lock button is what wakes it here:
 				 * press it for the finger, and keep the rest of this touch to ourselves.
 				 */
-				struct hakios_touch press = { .time = t.time, .type = HAKIOS_BUTTON_DOWN, .finger = HAKIOS_BUTTON_LOCK };
+				struct darwin_touch press = { .time = t.time, .type = DARWIN_BUTTON_DOWN, .finger = DARWIN_BUTTON_LOCK };
 
 				send_button(buttons, &press);
-				press.type = HAKIOS_BUTTON_UP;
+				press.type = DARWIN_BUTTON_UP;
 				send_button(buttons, &press);
 				waking |= 1u << (t.finger & 31);
 			} else if (waking & (1u << (t.finger & 31))) {
-				if (t.type == HAKIOS_TOUCH_UP) {
+				if (t.type == DARWIN_TOUCH_UP) {
 					waking &= ~(1u << (t.finger & 31));
 				}
 			} else {
@@ -2170,12 +2170,12 @@ container_manager_fixes(void)
 	IMP original = method ? method_getImplementation(method) : NULL;
 
 	if (original == NULL || (uintptr_t)original != 0x1c3ea6298UL + slide) {
-		say("hakios: +[MCMUserIdentityCache personasAreSupported]: found %#lx, not what was expected; left alone\n",
+		say("darwin: +[MCMUserIdentityCache personasAreSupported]: found %#lx, not what was expected; left alone\n",
 		    original ? (uintptr_t)original - slide : 0);
 		return;
 	}
 	method_setImplementation(method, (IMP)personas_are_supported);
-	say("hakios: container manager: no personas\n");
+	say("darwin: container manager: no personas\n");
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -2184,7 +2184,7 @@ container_manager_fixes(void)
  * An OpenGL ES implementation for CoreAnimation (src/eagl.c, Mesa behind it): loaded, it puts
  * itself behind EAGLContext, and the renderer the server then gets is the OpenGL ES one. That
  * is worth it where a GPU does the drawing, and only there: on the phone, when the kernel has
- * started the GPU and keeps it (boot-arg gpu=1), which the service HakiosGPU says (it is there
+ * started the GPU and keeps it (boot-arg gpu=1), which the service DarwinGPU says (it is there
  * before the first program runs, or not at all). Everywhere else -- QEMU, a run without the
  * boot-arg, a phone without the GPU's firmware in the image, a GPU that did not start --
  * nothing is loaded, and CoreAnimation draws with its own software renderer as in an image
@@ -2202,7 +2202,7 @@ opengl_es(void)
 	void *library;
 	int wanted = -1, told = 0;
 
-	if (access(HAKIOS_GL, R_OK) != 0) {
+	if (access(DARWIN_GL, R_OK) != 0) {
 		return;                                 /* (an image built without it) */
 	}
 	if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0) {
@@ -2216,31 +2216,31 @@ opengl_es(void)
 		}
 	}
 	if (wanted < 0) {
-		gpu = IOServiceGetMatchingService(0, IOServiceMatching("HakiosGPU"));
+		gpu = IOServiceGetMatchingService(0, IOServiceMatching("DarwinGPU"));
 		wanted = gpu != 0;
 		if (gpu != 0) {
 			IOObjectRelease(gpu);
 		}
 	}
 	if (!wanted) {
-		say("hakios: %s: CoreAnimation keeps its software renderer\n", told ? "gl=0" : "no GPU to draw with");
+		say("darwin: %s: CoreAnimation keeps its software renderer\n", told ? "gl=0" : "no GPU to draw with");
 		return;
 	}
-	if ((library = dlopen(HAKIOS_GL, RTLD_NOW)) == NULL) {
-		say("hakios: %s: %s\n", HAKIOS_GL, dlerror());
+	if ((library = dlopen(DARWIN_GL, RTLD_NOW)) == NULL) {
+		say("darwin: %s: %s\n", DARWIN_GL, dlerror());
 		return;
 	}
 	gl_loaded = 1;
 	gl_function_values = (void (*)(void *, unsigned, unsigned, size_t, size_t, const float *))dlsym(library,
-	    "hakios_gl_function_values");
-	gl_function_refused = (void (*)(unsigned))dlsym(library, "hakios_gl_function_refused");
+	    "darwin_gl_function_values");
+	gl_function_refused = (void (*)(unsigned))dlsym(library, "darwin_gl_function_refused");
 }
 
 /* ---- boot-arg dyldcount=1: who asks dyld which image an address is in -------------------------------------------
  *
  * The window server spent about half of its processor time in dyld's search for the image that holds an address
  * (APIs::findImageMappedAt: forEachImageTextSegment, forEachRegion and strncmp, a walk over the shared cache's images
- * for every question; hakios_prof=backboardd, logs/203533-run.log), and none of it inside the Metal plug-in's draw
+ * for every question; darwin_prof=backboardd, logs/203533-run.log), and none of it inside the Metal plug-in's draw
  * calls (metal_fps=sample, logs/204443-run.log). These four are the ways in; each call is counted by the address it
  * returns to, and every five seconds the call sites that asked most are said, unslid for `ipsw dyld a2s` when they are
  * in the shared cache. Interposed for the life of the process (dyld applies an inserted library's __interpose to every
@@ -2370,7 +2370,7 @@ dc_report(void *unused)
 			counts[i] = atomic_exchange(&dc_seen[i].count, 0);
 			total += counts[i];
 		}
-		say("hakios: dyldcount: %u questions in 5 s (%u from call sites past the %u counted)\n", total + lost, lost,
+		say("darwin: dyldcount: %u questions in 5 s (%u from call sites past the %u counted)\n", total + lost, lost,
 		    DC_SLOTS);
 		for (unsigned k = 0; k < 8 && total != 0; k++) {
 			unsigned best = DC_SLOTS;
@@ -2388,7 +2388,7 @@ dc_report(void *unused)
 			const char *image = dladdr((const void *)caller, &info) && info.dli_fname != NULL ? info.dli_fname : "?";
 			const char *base = strrchr(image, '/');
 
-			say("hakios: dyldcount: %u %s from %#lx (%s %#lx)\n", counts[best], dc_api[dc_seen[best].api % 6],
+			say("darwin: dyldcount: %u %s from %#lx (%s %#lx)\n", counts[best], dc_api[dc_seen[best].api % 6],
 			    (unsigned long)caller, base != NULL ? base + 1 : image,
 			    (unsigned long)(caller >= cache && caller < cache + cache_length ? caller - slide
 			    : caller - (uintptr_t)info.dli_fbase));
@@ -2460,7 +2460,7 @@ ds_sampler(void *unused)
 	if (dladdr((const void *)(uintptr_t)ptrauth_strip((void *)&vsyslog, ptrauth_key_function_pointer), &asl) && asl.dli_fbase != NULL) {
 		text_range((const struct mach_header_64 *)asl.dli_fbase, &alo, &ahi);
 	}
-	say("hakios: dyldcount: dyld's text %#lx-%#lx, libdyld's %#lx-%#lx, %s's %#lx-%#lx, %s's %#lx-%#lx\n", (unsigned long)dlo,
+	say("darwin: dyldcount: dyld's text %#lx-%#lx, libdyld's %#lx-%#lx, %s's %#lx-%#lx, %s's %#lx-%#lx\n", (unsigned long)dlo,
 	    (unsigned long)dhi, (unsigned long)llo, (unsigned long)lhi, trace.dli_fname ? trace.dli_fname : "?", (unsigned long)tlo,
 	    (unsigned long)thi, asl.dli_fname ? asl.dli_fname : "?", (unsigned long)alo, (unsigned long)ahi);
 	if (dlo == 0) {
@@ -2539,7 +2539,7 @@ ds_sampler(void *unused)
 			continue;
 		}
 		/* every five thousand looks (some five seconds and more): the callers dyld was found working for */
-		say("hakios: dyldcount: %u threads seen running or waiting, %u of them inside dyld (%u callers past %u)\n",
+		say("darwin: dyldcount: %u threads seen running or waiting, %u of them inside dyld (%u callers past %u)\n",
 		    ds_samples, ds_in_dyld, ds_lost, DS_SLOTS);
 		for (unsigned k = 0; k < 10; k++) {
 			unsigned best = DS_SLOTS;
@@ -2558,7 +2558,7 @@ ds_sampler(void *unused)
 			const char *i1 = n1 && a.dli_fname != NULL && strrchr(a.dli_fname, '/') ? strrchr(a.dli_fname, '/') + 1 : "?";
 			const char *i2 = n2 && b.dli_fname != NULL && strrchr(b.dli_fname, '/') ? strrchr(b.dli_fname, '/') + 1 : "?";
 
-			say("hakios: dyldcount: %u from %s %#lx (%s) <- %s %#lx (%s)\n", ds_seen[best].count, i1,
+			say("darwin: dyldcount: %u from %s %#lx (%s) <- %s %#lx (%s)\n", ds_seen[best].count, i1,
 			    (unsigned long)(c1 - slide), n1 && a.dli_sname ? a.dli_sname : "?", i2, (unsigned long)(c2 - slide),
 			    n2 && b.dli_sname ? b.dli_sname : "?");
 			ds_seen[best].count = 0;
@@ -2584,7 +2584,7 @@ dyld_count_start(const char *arguments)
 	if (pthread_create(&thread, NULL, ds_sampler, NULL) == 0) {
 		pthread_detach(thread);
 	}
-	say("hakios: dyldcount=1: dyld's address-to-image questions counted by call site, and dyld's callers sampled\n");
+	say("darwin: dyldcount=1: dyld's address-to-image questions counted by call site, and dyld's callers sampled\n");
 }
 
 /*
@@ -2635,7 +2635,7 @@ static mach_port_t ws_main;            /* the process's main thread: its outer f
 /*
  * waitstack=sb: SpringBoard's main thread through each turn of its run loop that lasts over WS_TURN_MS -- what a tap
  * on an icon is followed by before the animation's first frame (some 200 ms on the phone). Every sample's whole stack
- * is counted, each return address once a sample; when the turn ends, "hakios: sbturn:" lines say how many samples it
+ * is counted, each return address once a sample; when the turn ends, "darwin: sbturn:" lines say how many samples it
  * had, the path the samples share (every address in half of them or more, from the outermost in: DEPTH:ADDRESS:COUNT)
  * and the addresses most often below it and the innermost frames -- where the time goes, as a call tree's hot path.
  */
@@ -2651,7 +2651,7 @@ static struct {
 	uint32_t count, depth;
 } ws_turn_pc[WS_TURN_SLOTS], ws_turn_leaf[WS_TURN_SLOTS], ws_turn_other[WS_TURN_SLOTS];
 /* (the other threads busy while a long turn lasts, their six innermost frames: a main thread that waits -- for an
- * image RenderBox renders, a reply -- waits on one of these; "hakios: sbturn others:") */
+ * image RenderBox renders, a reply -- waits on one of these; "darwin: sbturn others:") */
 static uint32_t ws_turn_other_samples;
 static uint32_t ws_turn_samples, ws_turn_of;    /* samples of the turn being profiled; ws_turns + 1 at its start */
 static uint64_t ws_turn_from;
@@ -2659,7 +2659,7 @@ static uint64_t ws_turn_from;
  * for a core, or for something else */
 static uint64_t ws_turn_cpu[2], ws_turn_at[2];
 /* waitstack=sbfull: every sample's whole stack of a long turn kept as well, and said after the aggregates
- * ("hakios: sbstack TURN SAMPLE PART: innermost first ..."), for a call tree to be made of it on the host */
+ * ("darwin: sbstack TURN SAMPLE PART: innermost first ..."), for a call tree to be made of it on the host */
 #define WS_FULL_SAMPLES 96
 #define WS_FULL_DEPTH 160
 static bool ws_full_on;
@@ -2718,20 +2718,20 @@ ws_turn_say(uintptr_t cache, size_t cache_length)
 	unsigned said = 0;
 
 	if (tb.denom == 0) mach_timebase_info(&tb);
-	say("hakios: sbturn: %u samples of the main thread, the turn %llu ms or more; from its first sample to its last %llu ms, "
+	say("darwin: sbturn: %u samples of the main thread, the turn %llu ms or more; from its first sample to its last %llu ms, "
 	    "the thread on a core %llu ms of them\n", ws_turn_samples,
 	    (unsigned long long)((mach_absolute_time() - ws_turn_from) * tb.numer / tb.denom / 1000000),
 	    (unsigned long long)((ws_turn_at[1] - ws_turn_at[0]) * tb.numer / tb.denom / 1000000),
 	    (unsigned long long)((ws_turn_cpu[1] - ws_turn_cpu[0]) / 1000));
 	/* the shared path, from the outermost in */
-	used = (size_t)snprintf(line, sizeof(line), "hakios: sbturn path:");
+	used = (size_t)snprintf(line, sizeof(line), "darwin: sbturn path:");
 	for (uint32_t d = 0; d < 64; d++) {
 		for (unsigned i = 0; i < WS_TURN_SLOTS; i++) {
 			if (ws_turn_pc[i].count == 0 || ws_turn_pc[i].depth != d || ws_turn_pc[i].count * 2 < ws_turn_samples) continue;
 			if (used > sizeof(line) - 48) {
 				snprintf(line + used, sizeof(line) - used, "\n");
 				write(say_out(), line, strlen(line));
-				used = (size_t)snprintf(line, sizeof(line), "hakios: sbturn path:");
+				used = (size_t)snprintf(line, sizeof(line), "darwin: sbturn path:");
 			}
 			used = ws_clamp(used + (size_t)snprintf(line + used, sizeof(line) - used, " %u:", d), sizeof(line));
 			ws_frame(line + used, sizeof(line) - used, ws_turn_pc[i].pc, cache, cache_length);
@@ -2751,9 +2751,9 @@ ws_turn_say(uintptr_t cache, size_t cache_length)
 
 		if (leaf == 2 && of == 0) break;
 		if (leaf == 2) {
-			used = (size_t)snprintf(line, sizeof(line), "hakios: sbturn others (%u samples):", of);
+			used = (size_t)snprintf(line, sizeof(line), "darwin: sbturn others (%u samples):", of);
 		} else {
-			used = (size_t)snprintf(line, sizeof(line), "hakios: sbturn %s:", leaf ? "innermost" : "below");
+			used = (size_t)snprintf(line, sizeof(line), "darwin: sbturn %s:", leaf ? "innermost" : "below");
 		}
 		for (said = 0; said < 24; said++) {
 			unsigned best = WS_TURN_SLOTS;
@@ -2777,7 +2777,7 @@ ws_turn_say(uintptr_t cache, size_t cache_length)
 	ws_full_turn++;
 	for (unsigned k = 0; k < ws_full_count; k++) {
 		for (unsigned from = 0, part = 0; from < ws_full_n[k]; from += 60, part++) {
-			used = (size_t)snprintf(line, sizeof(line), "hakios: sbstack %u %u %u:", ws_full_turn, k, part);
+			used = (size_t)snprintf(line, sizeof(line), "darwin: sbstack %u %u %u:", ws_full_turn, k, part);
 			for (unsigned i = from; i < ws_full_n[k] && i < from + 60 && used < sizeof(line) - 40; i++) {
 				ws_frame(line + used, sizeof(line) - used, ws_full[k][i], cache, cache_length);
 				used += strlen(line + used);
@@ -2803,7 +2803,7 @@ ws_sampler(void *unused)
 	bool say_turn_after = false;
 
 	(void)unused;
-	pthread_setname_np("hakios.waitstack");
+	pthread_setname_np("darwin.waitstack");
 	for (;;) {
 		thread_act_array_t threads;
 		mach_msg_type_number_t count = 0;
@@ -3012,13 +3012,13 @@ ws_sampler(void *unused)
 		} else if (ws_turn_samples >= 500) {
 			/* (a turn that goes on: what it has been doing said every 500 samples, a second or so, and counted again --
 			 * a turn that never ends was never said. The main thread is running again here, as for the end's) */
-			say("hakios: sbturn: (still in the same turn)\n");
+			say("darwin: sbturn: (still in the same turn)\n");
 			ws_turn_say(cache, cache_length);
 		}
 		if (ticks % 2500 != 0) {
 			continue;
 		}
-		say("hakios: waitstack: %u samples of busy threads in 5 s (%u stacks past %u)\n", samples, lost, WS_SLOTS);
+		say("darwin: waitstack: %u samples of busy threads in 5 s (%u stacks past %u)\n", samples, lost, WS_SLOTS);
 		for (unsigned k = 0; k < 24; k++) {
 			unsigned best = WS_SLOTS;
 			char line[900];
@@ -3032,7 +3032,7 @@ ws_sampler(void *unused)
 			if (best == WS_SLOTS || ws_seen[best].count < 5) {
 				break;
 			}
-			used = (size_t)snprintf(line, sizeof(line), "hakios: waitstack: %u [%s]", ws_seen[best].count,
+			used = (size_t)snprintf(line, sizeof(line), "darwin: waitstack: %u [%s]", ws_seen[best].count,
 			    ws_seen[best].name[0] != 0 ? ws_seen[best].name : "-");
 			for (unsigned i = 0; i < WS_DEPTH && ws_seen[best].frames[i] != 0 && used < sizeof(line) - 40; i++) {
 				if (ws_seen[best].frames[i] == 1 || ws_seen[best].frames[i] == 2) {
@@ -3064,7 +3064,7 @@ wait_stack_start(const char *arguments)
 	if (pthread_create(&thread, NULL, ws_sampler, NULL) == 0) {
 		pthread_detach(thread);
 	}
-	say("hakios: waitstack=1: the stacks of the busy threads sampled every 2 ms, said every 5 s\n");
+	say("darwin: waitstack=1: the stacks of the busy threads sampled every 2 ms, said every 5 s\n");
 }
 
 /*
@@ -3094,15 +3094,15 @@ warmup_in_the_background(void *context, bool flag)
 	static dispatch_once_t once;
 
 	dispatch_once(&once, ^{
-		queue = dispatch_queue_create("hakios.ca-warmup",
+		queue = dispatch_queue_create("darwin.ca-warmup",
 		    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
 	});
-	say("hakios: CoreAnimation's shader warm-up goes on off the window server's main thread\n");
+	say("darwin: CoreAnimation's shader warm-up goes on off the window server's main thread\n");
 	dispatch_async(queue, ^{
 		const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 
 		warmup_original(context, flag);
-		say("hakios: CoreAnimation's shader warm-up done in %.2f s\n",
+		say("darwin: CoreAnimation's shader warm-up done in %.2f s\n",
 		    (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e9);
 	});
 }
@@ -3115,16 +3115,16 @@ warmup_off_the_main_thread(uintptr_t cache, size_t cache_length)
 	uintptr_t found;
 
 	if ((uintptr_t)entry < cache || (uintptr_t)entry + sizeof(*entry) > cache + cache_length) {
-		say("hakios: CoreAnimation's warm-up: the table is not in this cache; left alone\n");
+		say("darwin: CoreAnimation's warm-up: the table is not in this cache; left alone\n");
 		return;
 	}
 	found = (uintptr_t)ptrauth_strip((void *)*entry, ptrauth_key_asia);
 	if (found != CA27_WARMUP_SHADERS + slide) {
-		say("hakios: CoreAnimation's warm-up: found %#lx, expected %#lx; left alone\n", found - slide, CA27_WARMUP_SHADERS);
+		say("darwin: CoreAnimation's warm-up: found %#lx, expected %#lx; left alone\n", found - slide, CA27_WARMUP_SHADERS);
 		return;
 	}
 	if (vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
-		say("hakios: CoreAnimation's warm-up: the table cannot be made writable; left alone\n");
+		say("darwin: CoreAnimation's warm-up: the table cannot be made writable; left alone\n");
 		return;
 	}
 	warmup_original = (void (*)(void *, bool))ptrauth_sign_unauthenticated((void *)found, ptrauth_key_function_pointer, 0);
@@ -3135,7 +3135,7 @@ warmup_off_the_main_thread(uintptr_t cache, size_t cache_length)
 
 __attribute__((constructor))
 static void
-hakios_init(void)
+darwin_init(void)
 {
 	const char *name = getprogname();
 	size_t length = 0;
@@ -3148,7 +3148,7 @@ hakios_init(void)
 	char ws_arguments[1024] = "";
 	size_t ws_size = sizeof(ws_arguments) - 1;
 	/* boot-arg waitstack_app=NAME: the same for the program of that name, an application (its image made with
-	 * INJECT_MORE="/hakios/lib/libhakios.dylib NAME"): Settings stopped answering after it opened, its main thread
+	 * INJECT_MORE="/darwin/lib/libdarwin.dylib NAME"): Settings stopped answering after it opened, its main thread
 	 * in one turn of its run loop that did not end */
 	bool ws_app = false;
 	if (sysctlbyname("kern.bootargs", ws_arguments, &ws_size, NULL, 0) == 0 && strstr(ws_arguments, "waitstack_app=") != NULL) {
@@ -3196,7 +3196,7 @@ hakios_init(void)
 		 */
 		if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0 && strstr(arguments, "ca_vbl=1") != NULL) {
 			setenv("CA_FORCE_TIMER", "1", 1);
-			say("hakios: ca_vbl=1: CoreAnimation is to take the display driver's refresh notifications\n");
+			say("darwin: ca_vbl=1: CoreAnimation is to take the display driver's refresh notifications\n");
 		}
 		dyld_count_start(arguments);
 		wait_stack_start(arguments);
@@ -3226,7 +3226,7 @@ hakios_init(void)
 			if ((equals = strchr(setting, '=')) != NULL) {
 				*equals = 0;
 				setenv(setting, equals + 1, 1);
-				say("hakios: caenv: %s=%s for the window server\n", setting, equals + 1);
+				say("darwin: caenv: %s=%s for the window server\n", setting, equals + 1);
 			}
 		}
 		opengl_es();

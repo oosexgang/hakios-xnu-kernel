@@ -5,7 +5,7 @@
 // then the first draw (stage 9): one triangle, the pair, per-vertex colours, into a 64x64 target, each pixel against
 // the rule the probe computes from the shaders' text.
 // One line per check, "probe: ok ..." or "probe: FAIL ...", and a last line with the count; the exit status is the
-// number of failures. Run it from a job list (hakios: RC_JOBS, EXTRA=).
+// number of failures. Run it from a job list (darwin: RC_JOBS, EXTRA=).
 #include <algorithm>
 #include <cmath>
 #include <chrono>
@@ -6615,7 +6615,7 @@ int main(int argc, char** argv) {
     // over the buffers, textures and samplers its metadata names, each buffer and texture prefilled with a canary. What
     // is known afterwards: whether the front end and ir3 took it, whether the GPU finished it, and which buffers and
     // textures it wrote and how much. What is NOT known: whether the values are right -- there is no reference here
-    // (hakios's kernelref.py has no texture path); that is the next instrument, not this one.
+    // (darwin's kernelref.py has no texture path); that is the next instrument, not this one.
     for (const auto& [path, function] : metallibs) {
         std::string what = function + " of " + path;
         if (!hasCompiler()) {
@@ -6775,7 +6775,7 @@ int main(int argc, char** argv) {
                     changed++;
                 }
             }
-            // FNV-1a over the whole buffer, so that a host reference (tools/air/kernelref.py in hakios) running the same
+            // FNV-1a over the whole buffer, so that a host reference (tools/air/kernelref.py in darwin) running the same
             // kernel through LLVM over the same canary-filled buffers can print the same line and the two be compared
             uint64_t hash = fnv1a(back.data(), back.size() * 4);
             char text[240];

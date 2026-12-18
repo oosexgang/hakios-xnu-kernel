@@ -438,7 +438,7 @@ struct Options {
                                  // WFI, kStaticState, CP_SET_DRAW_STATE disable-all, kStaticStateAfterDrawState, the 32 VFD_FETCH sizes,
                                  // the border colour bases, kStaticStateTail, WFI (fd6_emit_restore / tu6_init_hw)
     bool ccuCntl = true;         // WFI then RB_CCU_CNTL = sysmem (both witnesses: 0x10000000)
-    bool ccuConcurrentResolve = false;   // ...with bit 2 set (0x10000004): what hakios's kernel wrote at boot; unverified either way
+    bool ccuConcurrentResolve = false;   // ...with bit 2 set (0x10000004): what darwin's kernel wrote at boot; unverified either way
     bool passBegin = true;       // window scissor + GRAS_2D_RESOLVE_CNTL, the four window offsets, GRAS/RB_BIN_CONTROL sysmem, RB_BIN_CONTROL2,
                                  // CP_SKIP_IB2_ENABLE_GLOBAL 0, CP_SET_VISIBILITY_OVERRIDE 1, CP_SET_MODE 0
     bool binControlLrzFeedback = false;  // GRAS/RB_BIN_CONTROL with turnip's LRZ_FEEDBACK_ZMODE_MASK 3 (0x03c00000) instead of fd6's 0x00c00000

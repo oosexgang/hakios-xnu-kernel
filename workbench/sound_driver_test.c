@@ -44,7 +44,7 @@ smmu(uint32_t address)
 }
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	uint32_t offset = (uint32_t)(address - tlmm_at);
 
@@ -64,7 +64,7 @@ hakios_test_rd(vm_offset_t address)
 }
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	uint32_t offset = (uint32_t)(address - tlmm_at);
 
@@ -108,12 +108,12 @@ kmem_alloc(void *map __unused, vm_offset_t *address, vm_size_t size, int flags _
 }
 
 void kmem_free(void *map __unused, vm_offset_t address __unused, vm_size_t size __unused) { }
-struct fake_lock hakios_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
+struct fake_lock darwin_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
 
 #pragma GCC diagnostic ignored "-Wformat"
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #define get sound_get
 #include "board/sound.c"
@@ -140,8 +140,8 @@ static volatile bool writes_refused;
 static volatile unsigned writes_tried, writes_sent;
 
 bool
-hakios_adsp_apr(uint8_t service, uint16_t port, uint32_t token __unused, uint32_t opcode, const void *payload __unused,
-    uint32_t length __unused, uint32_t wait_ms __unused, struct hakios_apr_answer *answer)
+darwin_adsp_apr(uint8_t service, uint16_t port, uint32_t token __unused, uint32_t opcode, const void *payload __unused,
+    uint32_t length __unused, uint32_t wait_ms __unused, struct darwin_apr_answer *answer)
 {
 	unsigned n;
 
@@ -173,9 +173,9 @@ hakios_adsp_apr(uint8_t service, uint16_t port, uint32_t token __unused, uint32_
 	}
 	return false;
 }
-void hakios_adsp_apr_events(hakios_apr_events_t handler __unused) { }
-const uint8_t *hakios_adsp_fw_file(const char *name __unused, uint64_t *size __unused) { return NULL; }
-void hakios_adsp_fw_free(const uint8_t *data __unused, uint64_t size __unused) { }
+void darwin_adsp_apr_events(darwin_apr_events_t handler __unused) { }
+const uint8_t *darwin_adsp_fw_file(const char *name __unused, uint64_t *size __unused) { return NULL; }
+void darwin_adsp_fw_free(const uint8_t *data __unused, uint64_t size __unused) { }
 /*
  * the amplifiers never start, unless a scenario says they play (then they start, take any volume and stay healthy); a
  * start can be held until a scenario lets it go on, the stops are counted, and the least level under Android's asked for kept
@@ -183,9 +183,9 @@ void hakios_adsp_fw_free(const uint8_t *data __unused, uint64_t size __unused) {
 static volatile bool start_held, in_guard, speakers_play;
 static volatile unsigned speaker_stops;
 static volatile uint32_t least_asked = UINT32_MAX;
-bool hakios_speaker_prepare(const uint8_t *acf __unused, uint64_t size __unused) { return false; }
+bool darwin_speaker_prepare(const uint8_t *acf __unused, uint64_t size __unused) { return false; }
 bool
-hakios_speaker_start(void)
+darwin_speaker_start(void)
 {
 	for (int ms = 0; start_held && !in_guard && ms < 5000; ms++) {
 		usleep(1000);
@@ -193,40 +193,40 @@ hakios_speaker_start(void)
 	return speakers_play;
 }
 bool
-hakios_speaker_volume(uint32_t level_below, uint32_t step_ms __unused)
+darwin_speaker_volume(uint32_t level_below, uint32_t step_ms __unused)
 {
 	if (level_below < least_asked) {
 		least_asked = level_below;
 	}
 	return speakers_play;
 }
-bool hakios_speaker_healthy(void) { return speakers_play; }
-void hakios_speaker_stop(void) { speaker_stops++; }
-void hakios_speaker_quiesce(void) { }
-uint32_t hakios_speaker_monitor(bool tell __unused) { return 0; }
-void hakios_guard_configure(bool hpf __unused, uint32_t gain __unused) { }
+bool darwin_speaker_healthy(void) { return speakers_play; }
+void darwin_speaker_stop(void) { speaker_stops++; }
+void darwin_speaker_quiesce(void) { }
+uint32_t darwin_speaker_monitor(bool tell __unused) { return 0; }
+void darwin_guard_configure(bool hpf __unused, uint32_t gain __unused) { }
 /* the level the guard was last told; a period in the guard can be held there until the guard is told it is silent */
 static volatile uint32_t guard_attenuation;
 static bool guard_holds;
-void hakios_guard_attenuation(uint32_t below) { guard_attenuation = below; }
-void hakios_guard_monitor(uint32_t below __unused) { }
+void darwin_guard_attenuation(uint32_t below) { guard_attenuation = below; }
+void darwin_guard_monitor(uint32_t below __unused) { }
 void
-hakios_guard_process(int16_t *frames __unused, uint32_t count __unused)
+darwin_guard_process(int16_t *frames __unused, uint32_t count __unused)
 {
 	in_guard = true;
-	for (int ms = 0; guard_holds && guard_attenuation != HAKIOS_GUARD_SILENT && ms < 5000; ms++) {
+	for (int ms = 0; guard_holds && guard_attenuation != DARWIN_GUARD_SILENT && ms < 5000; ms++) {
 		usleep(1000);
 	}
 }
 /* the guard's report: as many blocks as a scenario says it has worked on since it was last taken */
 static uint32_t guard_blocks;
-void hakios_guard_take_report(struct hakios_guard_report *report) { memset(report, 0, sizeof(*report)); report->blocks = guard_blocks; guard_blocks = 0; }
-int hakios_guard_decibels(uint64_t ratio __unused) { return 0; }
-void hakios_audio_set_sink(const char *name __unused, hakios_audio_sink_t sink __unused) { }
-/* the volume Darwin has set (HAKIOS_AUDIO_SET_VOLUME): none, unless a scenario sets one */
+void darwin_guard_take_report(struct darwin_guard_report *report) { memset(report, 0, sizeof(*report)); report->blocks = guard_blocks; guard_blocks = 0; }
+int darwin_guard_decibels(uint64_t ratio __unused) { return 0; }
+void darwin_audio_set_sink(const char *name __unused, darwin_audio_sink_t sink __unused) { }
+/* the volume Darwin has set (DARWIN_AUDIO_SET_VOLUME): none, unless a scenario sets one */
 static volatile uint32_t darwin_below, darwin_generation;
 bool
-hakios_audio_volume(uint32_t *level_below, bool *muted, uint32_t *generation)
+darwin_audio_volume(uint32_t *level_below, bool *muted, uint32_t *generation)
 {
 	*level_below = darwin_below;
 	*muted = false;
@@ -236,8 +236,8 @@ hakios_audio_volume(uint32_t *level_below, bool *muted, uint32_t *generation)
 /* what is played, fed to a recording (board/audio.c) while a scenario says one is fed */
 static bool recording;
 static unsigned recorded_calls, recorded_frames;
-bool hakios_audio_recording_fed(void) { return recording; }
-void hakios_audio_record_fed(const int16_t *frames __unused, uint32_t count) { recorded_calls++; recorded_frames += count; }
+bool darwin_audio_recording_fed(void) { return recording; }
+void darwin_audio_record_fed(const int16_t *frames __unused, uint32_t count) { recorded_calls++; recorded_frames += count; }
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
@@ -247,7 +247,7 @@ static int failures;
 static void
 start(void)
 {
-	tlmm.phys = hakios_board()->pins.tlmm;
+	tlmm.phys = darwin_board()->pins.tlmm;
 	tlmm_at = tlmm.phys;
 }
 
@@ -315,7 +315,7 @@ static void
 an_smmu(void)
 {
 	start();
-	apps_smmu.phys = hakios_board()->smmu.apps;
+	apps_smmu.phys = darwin_board()->smmu.apps;
 	*smmu(SMMU_AT + SMMU_IDR0) = 16;
 	*smmu(SMMU_AT + SMMU_IDR1) = 6u << 28 | 8;
 	*smmu(SMMU_AT + SMMU_SMR(0)) = 1u << 31 | 0x0100;
@@ -329,7 +329,7 @@ an_smmu(void)
 static bool
 memory(uintptr_t *at, uint64_t *dsp, uint32_t *bytes)
 {
-	return hakios_audio_dsp_memory(at, dsp, bytes);
+	return darwin_audio_dsp_memory(at, dsp, bytes);
 }
 
 /* nothing set up for the stream: the first free match register and the first unused context are ours, with
@@ -359,7 +359,7 @@ smmu_set_up(void)
 	CHECK(third[SHARED_BYTES / 4096] == 0, "and no page past the buffers");
 	CHECK(buffer != 0 && at == buffer + BUFFER_BYTES && dsp == (AUDIO_ADDRESSES | 1ull << 32) + BUFFER_BYTES && bytes == MIC_BYTES,
 	    "the microphones' part, as the DSP sees it: %#llx", (unsigned long long)dsp);
-	hakios_audio_dsp_memory_put();
+	darwin_audio_dsp_memory_put();
 	CHECK(*smmu(SMMU_AT + SMMU_SMR(2)) == 0x0333 && *smmu(SMMU_AT + SMMU_S2CR(2)) == 0x0444 &&
 	    *smmu(CONTEXT_AT(2) + SMMU_CB_SCTLR) == 0, "put back as found");
 	CHECK(logged("the SMMU has refused the DSP nothing"), "and nothing was refused: %s", log_text);
@@ -367,7 +367,7 @@ smmu_set_up(void)
 	CHECK(memory(&at, &dsp, &bytes), "given again");
 	CHECK(((uint64_t)*smmu(CONTEXT_AT(2) + SMMU_CB_TTBR0 + 4) << 32 | *smmu(CONTEXT_AT(2) + SMMU_CB_TTBR0)) == ttbr,
 	    "the same tables: %#x", *smmu(CONTEXT_AT(2) + SMMU_CB_TTBR0));
-	hakios_audio_dsp_memory_put();
+	darwin_audio_dsp_memory_put();
 }
 
 /* the boot chain lets the stream through untranslated already (a match register whose mask covers it): used as it is */
@@ -436,7 +436,7 @@ smmu_faults_said(void)
 	CHECK(memory(&at, &dsp, &bytes), "given");
 	*smmu(CONTEXT_AT(2) + SMMU_CB_FSR) = 1u << 1;
 	*smmu(CONTEXT_AT(2) + SMMU_CB_FAR) = 0x10008000;
-	hakios_audio_dsp_memory_put();
+	darwin_audio_dsp_memory_put();
 	CHECK(logged("THE SMMU HAS REFUSED A REQUEST: context 2: status 0x2, address 0x10008000"), "said: %s", log_text);
 }
 
@@ -499,7 +499,7 @@ static void
 said_off(void)
 {
 	boot_args = getenv("SOUND_CASE")[0] == '0' ? "sound=0" : "";
-	hakios_sound_dsp_up();
+	darwin_sound_dsp_up();
 	CHECK(!logged("sound:") && level == 0, "nothing said or kept: %s", log_text);
 	CHECK(tlmm.phys == 0 && apps_smmu.phys == 0, "nothing looked for: the pins at %#llx, the SMMU at %#llx",
 	    (unsigned long long)tlmm.phys, (unsigned long long)apps_smmu.phys);
@@ -511,7 +511,7 @@ no_amplifiers(void)
 {
 	board = "phone-cmd";
 	boot_args = "sound=1";
-	hakios_sound_dsp_up();
+	darwin_sound_dsp_up();
 	CHECK(logged("sound: disabled: this board's board.dts lists no \"speaker-aw88261\"") && level == 0, "said: %s", log_text);
 }
 
@@ -670,8 +670,8 @@ given_up_darwin_not_fed(void)
 	buffer = (vm_offset_t)periods;
 	CHECK(darwin_sink(frames, 3) == 3 && last_sound_us != 0, "Darwin plays");
 	pthread_create(&thread, NULL, watcher, NULL);
-	WAIT_FOR(logged("THE AMPLIFIERS DID NOT START") && guard_attenuation == HAKIOS_GUARD_SILENT, 5000);
-	CHECK(logged("THE AMPLIFIERS DID NOT START") && guard_attenuation == HAKIOS_GUARD_SILENT, "given up on: %s", log_text);
+	WAIT_FOR(logged("THE AMPLIFIERS DID NOT START") && guard_attenuation == DARWIN_GUARD_SILENT, 5000);
+	CHECK(logged("THE AMPLIFIERS DID NOT START") && guard_attenuation == DARWIN_GUARD_SILENT, "given up on: %s", log_text);
 	CHECK(darwin_sink(frames, 3) == 3, "Darwin goes on playing");
 	memset(periods, 0x55, sizeof(periods));
 	period_fill_darwin(0);
@@ -702,7 +702,7 @@ given_up_while_a_period_is_guarded(void)
 	pthread_create(&thread, NULL, watcher, NULL);
 	memset(periods, 0x55, sizeof(periods));
 	period_fill_darwin(0);
-	CHECK(guard_attenuation == HAKIOS_GUARD_SILENT, "(the guard was told the amplifiers were given up on while it had the period)");
+	CHECK(guard_attenuation == DARWIN_GUARD_SILENT, "(the guard was told the amplifiers were given up on while it had the period)");
 	CHECK(all_silence(periods), "that period is silence: %d %d %d", periods[0], periods[1], periods[2]);
 	CHECK(fed_frames == 0, "none fed: %llu", (unsigned long long)fed_frames);
 	stopping = true;
@@ -723,7 +723,7 @@ smmu_taken_meanwhile(void)
 
 	an_smmu();
 	CHECK(memory(&at, &dsp, &bytes) && *smmu(SMMU_AT + SMMU_SMR(2)) == (1u << 31 | AUDIO), "given, through match register 2");
-	hakios_audio_dsp_memory_put();
+	darwin_audio_dsp_memory_put();
 	CHECK(*smmu(SMMU_AT + SMMU_SMR(2)) == 0x0333 && *smmu(CONTEXT_AT(2) + SMMU_CB_SCTLR) == 0, "put back as found");
 	/* the Wi-Fi's start: its stream through match register 2 and context 2, on, with its own tables */
 	*smmu(SMMU_AT + SMMU_SMR(2)) = 1u << 31 | 0x0c80;
@@ -738,7 +738,7 @@ smmu_taken_meanwhile(void)
 	CHECK(*smmu(SMMU_AT + SMMU_SMR(3)) == (1u << 31 | AUDIO) && *smmu(SMMU_AT + SMMU_S2CR(3)) == 3 &&
 	    (*smmu(CONTEXT_AT(3) + SMMU_CB_SCTLR) & 1), "the next free ones taken: match register 3, context 3: %#x %#x %#x",
 	    *smmu(SMMU_AT + SMMU_SMR(3)), *smmu(SMMU_AT + SMMU_S2CR(3)), *smmu(CONTEXT_AT(3) + SMMU_CB_SCTLR));
-	hakios_audio_dsp_memory_put();
+	darwin_audio_dsp_memory_put();
 	CHECK(*smmu(SMMU_AT + SMMU_SMR(3)) == 0 && *smmu(CONTEXT_AT(3) + SMMU_CB_SCTLR) == 0 &&
 	    *smmu(SMMU_AT + SMMU_SMR(2)) == (1u << 31 | 0x0c80) && *smmu(CONTEXT_AT(2) + SMMU_CB_SCTLR) == SMMU_SCTLR_ON,
 	    "and those put back as found, the Wi-Fi's still as it has them");
@@ -817,7 +817,7 @@ far_under_and_darwin_under_that(void)
 	pthread_t thread;
 
 	boot_args = "sound=4 sound_below=-8";
-	hakios_sound_dsp_up();
+	darwin_sound_dsp_up();
 	/* (no configuration file for the amplifiers here: the level ends there, and is taken down) */
 	WAIT_FOR(logged("STOPPED SHORT"), 5000);
 	CHECK(logged("STOPPED SHORT"), "the level ended: %s", log_text);

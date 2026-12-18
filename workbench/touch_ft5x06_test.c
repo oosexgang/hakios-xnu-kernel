@@ -12,7 +12,7 @@
  * identity, or whose supply RPMh refuses; one finger and several with their exact positions, numbers and the events
  * down, move and up, mirrored where touch_flip says; a second phone with the part wired otherwise; reports that cannot
  * be ones; a finger that falls silent lifted after a quarter of a second and not by one bad read; a chip that stops
- * answering, and one that a reset brings back; a bus that is not at rest; and the run's end (hakios_ft5x06_quiesce())
+ * answering, and one that a reset brings back; a bus that is not at rest; and the run's end (darwin_ft5x06_quiesce())
  * -- no more reads, nothing posted, the chip powered off and the pins as found, also when the thread was stopped in
  * the middle of a transfer.
  *
@@ -44,7 +44,7 @@ static volatile bool in_quiesce;
 static volatile unsigned posts_in_quiesce;
 
 void
-hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
+darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 {
 	pthread_mutex_lock(&post_lock);
 	if (posts < 512) {
@@ -58,19 +58,19 @@ hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 /* ---- RPMh and its command database, in place of board/cmd_db.h and board/rpmh.h ------------------------------------- */
 
 static volatile unsigned locks, locks_in_quiesce;
-void hakios_rpmh_lock(void) { locks++; locks_in_quiesce += in_quiesce; }
-void hakios_rpmh_unlock(void) { }
+void darwin_rpmh_lock(void) { locks++; locks_in_quiesce += in_quiesce; }
+void darwin_rpmh_unlock(void) { }
 
-#define HAKIOS_CMD_DB_H
+#define DARWIN_CMD_DB_H
 struct cmd_db_header { uint8_t magic[4]; };
-static bool hakios_cmd_db_valid(const struct cmd_db_header *db __unused) { return true; }
+static bool darwin_cmd_db_valid(const struct cmd_db_header *db __unused) { return true; }
 /* a regulator's address by its name (the test phone's two); RPMh's regulators are at 0x4xxxx */
 static uint32_t
 supply_base(const char *name)
 {
 	return strcmp(name, "ldoa8") == 0 ? 0x40800 : strcmp(name, "ldoa17") == 0 ? 0x41100 : 0x30f00;
 }
-static uint32_t hakios_cmd_db_address(const struct cmd_db_header *db __unused, uint32_t s __unused, const char *n) { return supply_base(n); }
+static uint32_t darwin_cmd_db_address(const struct cmd_db_header *db __unused, uint32_t s __unused, const char *n) { return supply_base(n); }
 
 #define IO_SUPPLY       0x40800
 #define ANALOG_SUPPLY   0x41100
@@ -80,9 +80,9 @@ static uint32_t refused_supply;                 /* a supply whose switching on R
 static bool io_on, analog_on;                   /* the two supplies, as RPMh has them */
 static void chip_state(void);
 
-#define HAKIOS_RPMH_H
+#define DARWIN_RPMH_H
 static const char *
-hakios_rpmh_send_rsc(vm_offset_t r __unused, uint32_t o __unused, const uint32_t *a, const uint32_t *d, unsigned c)
+darwin_rpmh_send_rsc(vm_offset_t r __unused, uint32_t o __unused, const uint32_t *a, const uint32_t *d, unsigned c)
 {
 	for (unsigned i = 0; i < c; i++) {
 		if (asks < 64) {
@@ -254,7 +254,7 @@ one_finger(unsigned id, unsigned event, unsigned x, unsigned y)
 static unsigned pin_writes[PINS];
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	i2c_device_looked_at(address);
 	return tlmm_model_rd(address);
@@ -269,7 +269,7 @@ static bool (*volatile stop_after)(vm_offset_t address);
 static volatile bool stopped;
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	uint32_t pin = (uint32_t)(address - model.base) / 0x1000;
 
@@ -289,12 +289,12 @@ static unsigned mappings;
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { mappings++; return phys; }
 vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { mappings++; return phys; }
 
-void hakios_ft5x06_init(void);
-void hakios_ft5x06_quiesce(void) __attribute__((weak));        /* (a driver without one is shown, not a build that fails) */
+void darwin_ft5x06_init(void);
+void darwin_ft5x06_quiesce(void) __attribute__((weak));        /* (a driver without one is shown, not a build that fails) */
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/ft5x06.c"
 
@@ -316,11 +316,11 @@ static uint32_t cfg_found[PINS], io_found[PINS];
 static void
 phone(const char *name, bool left_running)
 {
-	const struct hakios_board *b;
+	const struct darwin_board *b;
 
 	board = name;
 	fake_delay_divisor = 5;
-	b = hakios_board();
+	b = darwin_board();
 	tlmm_model_at(b->pins.tlmm);
 	if (b->touch_i2c.sda != b->touch_i2c.scl) {
 		sda_pin = b->touch_i2c.sda;
@@ -394,7 +394,7 @@ powered_off(const char *when)
 	int io_off = ask_of(IO_SUPPLY + 4, 0, true), io_was_on = ask_of(IO_SUPPLY + 4, 1, true);
 	int analog_off = ask_of(ANALOG_SUPPLY + 4, 0, true), analog_was_on = ask_of(ANALOG_SUPPLY + 4, 1, true);
 
-	if (hakios_board()->touch_i2c.io_supply != NULL) {
+	if (darwin_board()->touch_i2c.io_supply != NULL) {
 		CHECK(io_off > io_was_on && (analog_was_on < 0 || analog_off > analog_was_on), "%s: the supplies' votes withdrawn "
 		    "(I/O on %d off %d, analog on %d off %d)", when, io_was_on, io_off, analog_was_on, analog_off);
 		CHECK(analog_was_on < 0 || analog_off < io_off, "%s: the analog supply's first (%d, %d)", when, analog_off, io_off);
@@ -411,7 +411,7 @@ static void
 start(const char *arguments)
 {
 	boot_args = arguments;
-	hakios_ft5x06_init();
+	darwin_ft5x06_init();
 }
 
 /* touchscreen=1 on the phone with the chip on I2C, until its reports are read */
@@ -486,9 +486,9 @@ post_of(uint32_t type, uint32_t finger, unsigned from)
 static void
 quiesce(void)
 {
-	void (*volatile put_away)(void) = hakios_ft5x06_quiesce;
+	void (*volatile put_away)(void) = darwin_ft5x06_quiesce;
 
-	CHECK(put_away != NULL, "the driver has nothing for the run's end (no hakios_ft5x06_quiesce())");
+	CHECK(put_away != NULL, "the driver has nothing for the run's end (no darwin_ft5x06_quiesce())");
 	if (put_away != NULL) {
 		in_quiesce = true;
 		put_away();
@@ -717,7 +717,7 @@ unnamed_identity(void)
 	CHECK(logged("touch screen ready"), "and read: %s", log_text);
 	one_finger(1, LANDED, 540, 1170);
 	WAIT_FOR(posts >= 1, 3000);
-	post_is(0, HAKIOS_TOUCH_DOWN, 1, scaled(540, 1080), scaled(1170, 2340));
+	post_is(0, DARWIN_TOUCH_DOWN, 1, scaled(540, 1080), scaled(1170, 2340));
 	CHECK(device.writes == 0, "nothing written into it");
 }
 
@@ -798,17 +798,17 @@ one_finger_down_moves_up(void)
 	one_finger(4, LANDED, 0, 0);
 	taken();
 	CHECK(posts == 1, "one post for a finger that landed: %u", posts);
-	post_is(0, HAKIOS_TOUCH_DOWN, 4, 0, 0);
+	post_is(0, DARWIN_TOUCH_DOWN, 4, 0, 0);
 	one_finger(4, STAYS, 0, 0);
 	taken();
 	CHECK(posts == 1, "a finger that stays where it is is not said again: %u", posts);
 	one_finger(4, STAYS, 1080, 2340);
 	taken();
 	CHECK(posts == 2, "one post for a move: %u", posts);
-	post_is(1, HAKIOS_TOUCH_MOVE, 4, 65535, 65535);
+	post_is(1, DARWIN_TOUCH_MOVE, 4, 65535, 65535);
 	one_finger(4, STAYS, 271, 1999);
 	taken();
-	post_is(2, HAKIOS_TOUCH_MOVE, 4, 271 * 65535 / 1080, 1999 * 65535 / 2340);
+	post_is(2, DARWIN_TOUCH_MOVE, 4, 271 * 65535 / 1080, 1999 * 65535 / 2340);
 	/* lifted as the chip says it: no finger counted, its slot saying so (and no position worth having) */
 	{
 		const struct slot lifted = { 4, LIFTED, 0, 0 };
@@ -817,14 +817,14 @@ one_finger_down_moves_up(void)
 	}
 	taken();
 	CHECK(posts == 4, "one post for the lift: %u", posts);
-	post_is(3, HAKIOS_TOUCH_UP, 4, 271 * 65535 / 1080, 1999 * 65535 / 2340);
+	post_is(3, DARWIN_TOUCH_UP, 4, 271 * 65535 / 1080, 1999 * 65535 / 2340);
 	/* again, landing as "stays" (its first report missed), and lifted by a report that simply has nobody */
 	one_finger(0, STAYS, 1, 2339);
 	taken();
-	post_is(4, HAKIOS_TOUCH_DOWN, 0, 1 * 65535 / 1080, 2339 * 65535 / 2340);
+	post_is(4, DARWIN_TOUCH_DOWN, 0, 1 * 65535 / 1080, 2339 * 65535 / 2340);
 	no_finger();
 	taken();
-	post_is(5, HAKIOS_TOUCH_UP, 0, 1 * 65535 / 1080, 2339 * 65535 / 2340);
+	post_is(5, DARWIN_TOUCH_UP, 0, 1 * 65535 / 1080, 2339 * 65535 / 2340);
 	taken();
 	CHECK(posts == 6, "and nothing more: %u posts", posts);
 	CHECK(device.writes == 0 && device.driven_high == 0, "nothing written into the chip, the bus used as one");
@@ -845,27 +845,27 @@ several_fingers(void)
 	chip_says(3, three, 3);
 	taken();
 	CHECK(posts == 3, "three fingers landed: %u posts", posts);
-	CHECK(post_of(HAKIOS_TOUCH_DOWN, 7, 0) >= 0 && post_of(HAKIOS_TOUCH_DOWN, 0, 0) >= 0 && post_of(HAKIOS_TOUCH_DOWN, 2, 0) >= 0,
+	CHECK(post_of(DARWIN_TOUCH_DOWN, 7, 0) >= 0 && post_of(DARWIN_TOUCH_DOWN, 0, 0) >= 0 && post_of(DARWIN_TOUCH_DOWN, 2, 0) >= 0,
 	    "each by its own number");
-	post_is((unsigned)post_of(HAKIOS_TOUCH_DOWN, 7, 0), HAKIOS_TOUCH_DOWN, 7, scaled(100, 1080), scaled(200, 2340));
-	post_is((unsigned)post_of(HAKIOS_TOUCH_DOWN, 0, 0), HAKIOS_TOUCH_DOWN, 0, scaled(1000, 1080), scaled(2000, 2340));
-	post_is((unsigned)post_of(HAKIOS_TOUCH_DOWN, 2, 0), HAKIOS_TOUCH_DOWN, 2, scaled(540, 1080), scaled(1170, 2340));
+	post_is((unsigned)post_of(DARWIN_TOUCH_DOWN, 7, 0), DARWIN_TOUCH_DOWN, 7, scaled(100, 1080), scaled(200, 2340));
+	post_is((unsigned)post_of(DARWIN_TOUCH_DOWN, 0, 0), DARWIN_TOUCH_DOWN, 0, scaled(1000, 1080), scaled(2000, 2340));
+	post_is((unsigned)post_of(DARWIN_TOUCH_DOWN, 2, 0), DARWIN_TOUCH_DOWN, 2, scaled(540, 1080), scaled(1170, 2340));
 	/* the middle one lifts, said in its slot between the two that stay; one of those moves */
 	chip_says(2, one_lifts, 3);
 	taken();
 	CHECK(posts == 5, "a lift and a move: %u posts", posts);
-	CHECK(post_of(HAKIOS_TOUCH_UP, 0, 3) >= 0 && post_of(HAKIOS_TOUCH_MOVE, 7, 3) >= 0, "finger 0 up, finger 7 moved");
-	post_is((unsigned)post_of(HAKIOS_TOUCH_UP, 0, 3), HAKIOS_TOUCH_UP, 0, scaled(1000, 1080), scaled(2000, 2340));
-	post_is((unsigned)post_of(HAKIOS_TOUCH_MOVE, 7, 3), HAKIOS_TOUCH_MOVE, 7, scaled(101, 1080), scaled(200, 2340));
+	CHECK(post_of(DARWIN_TOUCH_UP, 0, 3) >= 0 && post_of(DARWIN_TOUCH_MOVE, 7, 3) >= 0, "finger 0 up, finger 7 moved");
+	post_is((unsigned)post_of(DARWIN_TOUCH_UP, 0, 3), DARWIN_TOUCH_UP, 0, scaled(1000, 1080), scaled(2000, 2340));
+	post_is((unsigned)post_of(DARWIN_TOUCH_MOVE, 7, 3), DARWIN_TOUCH_MOVE, 7, scaled(101, 1080), scaled(200, 2340));
 	/* another is simply not in the report any more */
 	chip_says(1, one_gone, 1);
 	taken();
 	CHECK(posts == 7, "a finger gone and a move: %u posts", posts);
-	post_is((unsigned)post_of(HAKIOS_TOUCH_UP, 7, 5), HAKIOS_TOUCH_UP, 7, scaled(101, 1080), scaled(200, 2340));
-	post_is((unsigned)post_of(HAKIOS_TOUCH_MOVE, 2, 5), HAKIOS_TOUCH_MOVE, 2, scaled(540, 1080), scaled(1171, 2340));
+	post_is((unsigned)post_of(DARWIN_TOUCH_UP, 7, 5), DARWIN_TOUCH_UP, 7, scaled(101, 1080), scaled(200, 2340));
+	post_is((unsigned)post_of(DARWIN_TOUCH_MOVE, 2, 5), DARWIN_TOUCH_MOVE, 2, scaled(540, 1080), scaled(1171, 2340));
 	no_finger();
 	taken();
-	CHECK(posts == 8 && post_of(HAKIOS_TOUCH_UP, 2, 7) == 7, "the last lifted: %u posts", posts);
+	CHECK(posts == 8 && post_of(DARWIN_TOUCH_UP, 2, 7) == 7, "the last lifted: %u posts", posts);
 	/* all ten, in slots that are not in their numbers' order */
 	for (unsigned i = 0; i < 10; i++) {
 		ten[i] = (struct slot){ 9 - i, LANDED, 100 * i + 7, 200 * i + 11 };
@@ -874,14 +874,14 @@ several_fingers(void)
 	taken();
 	CHECK(posts == 18, "ten fingers landed: %u posts", posts);
 	for (unsigned i = 0; i < 10; i++) {
-		at = (unsigned)post_of(HAKIOS_TOUCH_DOWN, 9 - i, 8);
-		post_is(at, HAKIOS_TOUCH_DOWN, 9 - i, scaled(100 * i + 7, 1080), scaled(200 * i + 11, 2340));
+		at = (unsigned)post_of(DARWIN_TOUCH_DOWN, 9 - i, 8);
+		post_is(at, DARWIN_TOUCH_DOWN, 9 - i, scaled(100 * i + 7, 1080), scaled(200 * i + 11, 2340));
 	}
 	no_finger();
 	taken();
 	CHECK(posts == 28, "and all ten lifted: %u posts", posts);
 	for (unsigned i = 0; i < 10; i++) {
-		CHECK(post_of(HAKIOS_TOUCH_UP, i, 18) >= 18, "finger %u lifted", i);
+		CHECK(post_of(DARWIN_TOUCH_UP, i, 18) >= 18, "finger %u lifted", i);
 	}
 	CHECK(seen.bad == 0, "%u reports not believed", seen.bad);
 }
@@ -895,10 +895,10 @@ mirrored(const char *arguments, bool x_mirrored, bool y_mirrored)
 	ready_on("phone-i2c", arguments);
 	one_finger(0, LANDED, 270, 2000);
 	taken();
-	post_is(0, HAKIOS_TOUCH_DOWN, 0, x_mirrored ? 65535 - x : x, y_mirrored ? 65535 - y : y);
+	post_is(0, DARWIN_TOUCH_DOWN, 0, x_mirrored ? 65535 - x : x, y_mirrored ? 65535 - y : y);
 	no_finger();
 	taken();
-	post_is(1, HAKIOS_TOUCH_UP, 0, x_mirrored ? 65535 - x : x, y_mirrored ? 65535 - y : y);
+	post_is(1, DARWIN_TOUCH_UP, 0, x_mirrored ? 65535 - x : x, y_mirrored ? 65535 - y : y);
 }
 
 static void mirrored_left_to_right(void) { mirrored("touchscreen=1 touch_flip=1", true, false); }
@@ -933,8 +933,8 @@ wired_otherwise(void)
 	chip_says(5, five, 5);
 	taken();
 	CHECK(posts == 5, "five fingers landed: %u posts", posts);
-	post_is((unsigned)post_of(HAKIOS_TOUCH_DOWN, 0, 0), HAKIOS_TOUCH_DOWN, 0, 65535, 65535);
-	post_is((unsigned)post_of(HAKIOS_TOUCH_DOWN, 4, 0), HAKIOS_TOUCH_DOWN, 4, scaled(360, 720), scaled(800, 1600));
+	post_is((unsigned)post_of(DARWIN_TOUCH_DOWN, 0, 0), DARWIN_TOUCH_DOWN, 0, 65535, 65535);
+	post_is((unsigned)post_of(DARWIN_TOUCH_DOWN, 4, 0), DARWIN_TOUCH_DOWN, 4, scaled(360, 720), scaled(800, 1600));
 	reports = reports_read;
 	bytes = device.bytes_out;
 	taken();
@@ -945,7 +945,7 @@ wired_otherwise(void)
 	chip_says(2, two, 2);
 	taken();
 	CHECK(posts == 8, "three lifted, and nobody landed out of the registers after the slots: %u posts", posts);
-	CHECK(post_of(HAKIOS_TOUCH_DOWN, 0, 5) < 0, "finger 0 did not land again");
+	CHECK(post_of(DARWIN_TOUCH_DOWN, 0, 5) < 0, "finger 0 did not land again");
 	/* a report of six fingers is not this chip's */
 	chip_says(6, five, 5);
 	WAIT_FOR(logged("a report that cannot be one"), 2000);
@@ -976,7 +976,7 @@ not_believed(const char *what, unsigned count, const struct slot *slots, unsigne
 	taken();
 	moves++;
 	CHECK(posts == 1 + moves, "%s: posted nothing, nor lifted the finger, which then moves: %u posts", what, posts);
-	post_is(moves, HAKIOS_TOUCH_MOVE, 3, scaled(500 + moves, 1080), scaled(500, 2340));
+	post_is(moves, DARWIN_TOUCH_MOVE, 3, scaled(500 + moves, 1080), scaled(500, 2340));
 }
 
 static void
@@ -995,7 +995,7 @@ reports_not_believed(void)
 	not_believed("a finger twice", 2, twice, 2);
 	not_believed("a position right of the panel", 2, off, 2);
 	not_believed("a position below the panel", 2, low, 2);
-	CHECK(post_of(HAKIOS_TOUCH_DOWN, 5, 0) < 0, "the finger off the panel never landed");
+	CHECK(post_of(DARWIN_TOUCH_DOWN, 5, 0) < 0, "the finger off the panel never landed");
 	CHECK(!logged("lifted") && boots == 1, "nothing was lifted, nothing reset: %s", log_text);
 }
 
@@ -1024,9 +1024,9 @@ silent_finger_lifted(void)
 	fell_silent = real_ns();
 	silent = true;
 	WAIT_FOR(posts >= 2, 3000);
-	up = post_of(HAKIOS_TOUCH_UP, 6, 1);
+	up = post_of(DARWIN_TOUCH_UP, 6, 1);
 	CHECK(up == 1, "the finger lifted: %u posts: %s", posts, log_text);
-	post_is(1, HAKIOS_TOUCH_UP, 6, scaled(300, 1080), scaled(400, 2340));
+	post_is(1, DARWIN_TOUCH_UP, 6, scaled(300, 1080), scaled(400, 2340));
 	lifted_ms = up >= 0 ? (posted[up].t - fell_silent) / 1000000 : 0;
 	CHECK(lifted_ms >= 230 && lifted_ms <= 600, "lifted %u ms after the chip fell silent, not about 250", (unsigned)lifted_ms);
 	CHECK(logged("with a finger down: lifted"), "said: %s", log_text);
@@ -1035,7 +1035,7 @@ silent_finger_lifted(void)
 	/* it answers again before the driver gives it up: the finger lands again, nothing was reset */
 	silent = false;
 	WAIT_FOR(posts >= 3, 3000);
-	post_is(2, HAKIOS_TOUCH_DOWN, 6, scaled(300, 1080), scaled(400, 2340));
+	post_is(2, DARWIN_TOUCH_DOWN, 6, scaled(300, 1080), scaled(400, 2340));
 	CHECK(boots == 1, "the chip was not reset for it");
 }
 
@@ -1057,7 +1057,7 @@ bad_reads_lift_nothing(void)
 	one_finger(6, STAYS, 301, 400);
 	taken();
 	CHECK(posts == 2 && !logged("lifted"), "the finger stayed down through them: %u posts: %s", posts, log_text);
-	post_is(1, HAKIOS_TOUCH_MOVE, 6, scaled(301, 1080), scaled(400, 2340));
+	post_is(1, DARWIN_TOUCH_MOVE, 6, scaled(301, 1080), scaled(400, 2340));
 	CHECK(logged("ft5x06: a report not read: nobody acknowledged"), "the failed read said: %s", log_text);
 }
 
@@ -1073,7 +1073,7 @@ stops_answering(void)
 	silent = true;
 	WAIT_FOR(logged("powered off"), 20000);
 	CHECK(posts == 2, "the finger lifted, once: %u posts", posts);
-	post_is(1, HAKIOS_TOUCH_UP, 2, scaled(10, 1080), scaled(20, 2340));
+	post_is(1, DARWIN_TOUCH_UP, 2, scaled(10, 1080), scaled(20, 2340));
 	CHECK(logged("ft5x06: 125 looks in a row without a report") && logged("ft5x06: nobody answers at 0x38") &&
 	    logged("ft5x06: stopped: the chip does not come back"), "said: %s", log_text);
 	CHECK(boots == 2, "a reset was tried, once: %u starts", boots);
@@ -1099,8 +1099,8 @@ reset_brings_it_back(void)
 	    (unsigned)(shortest_reset_ns / 1000));
 	WAIT_FOR(posts >= 3, 5000);
 	CHECK(early_starts == 0, "%u transfers begun before the chip had its time after the reset", early_starts);
-	post_is(1, HAKIOS_TOUCH_UP, 2, scaled(10, 1080), scaled(20, 2340));
-	post_is(2, HAKIOS_TOUCH_DOWN, 2, scaled(10, 1080), scaled(20, 2340));
+	post_is(1, DARWIN_TOUCH_UP, 2, scaled(10, 1080), scaled(20, 2340));
+	post_is(2, DARWIN_TOUCH_DOWN, 2, scaled(10, 1080), scaled(20, 2340));
 	CHECK(!logged("stopped") && !logged("powered off"), "and goes on: %s", log_text);
 	CHECK(device.writes == 0, "nothing written into it");
 }
@@ -1155,10 +1155,10 @@ interrupt_line_stuck_high(void)
 	    "times in %u ms", seen.looks - looks, elapsed_ms);
 	one_finger(1, LANDED, 5, 5);
 	WAIT_FOR(posts >= 1, 3000);
-	post_is(0, HAKIOS_TOUCH_DOWN, 1, scaled(5, 1080), scaled(5, 2340));
+	post_is(0, DARWIN_TOUCH_DOWN, 1, scaled(5, 1080), scaled(5, 2340));
 	no_finger();
 	WAIT_FOR(posts >= 2, 3000);
-	post_is(1, HAKIOS_TOUCH_UP, 1, scaled(5, 1080), scaled(5, 2340));
+	post_is(1, DARWIN_TOUCH_UP, 1, scaled(5, 1080), scaled(5, 2340));
 }
 
 /* ... and with the line low the chip is asked at every look */

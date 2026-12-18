@@ -1,5 +1,5 @@
 /*
- * libhakios-weather.dylib: the state Weather saves written in the order it is read (iOS 27.2, 24B119;
+ * libdarwin-weather.dylib: the state Weather saves written in the order it is read (iOS 27.2, 24B119;
  * etc/inject.conf names Weather and the processes of its bundle that link WeatherCore).
  *
  * Weather saves its state when it leaves the screen (/var/mobile/Library/Weather/com.apple.weather/
@@ -185,11 +185,11 @@ patch(void)
 	for (unsigned i = 0; i < n; i++) {
 		uint32_t have = *(const uint32_t *)(uintptr_t)(w[i].at + slide);
 		if (have == w[i].now && w[i].now != w[i].was) {
-			say("hakios: weather: AppConfiguration.write already in the read's order\n");
+			say("darwin: weather: AppConfiguration.write already in the read's order\n");
 			return;
 		}
 		if (have != w[i].was) {
-			say("hakios: weather: AppConfiguration.write is not 24B119's (%#llx holds %#x, not %#x): left alone\n",
+			say("darwin: weather: AppConfiguration.write is not 24B119's (%#llx holds %#x, not %#x): left alone\n",
 			    (unsigned long long)w[i].at, have, w[i].was);
 			return;
 		}
@@ -197,12 +197,12 @@ patch(void)
 	/* one 16K page holds them all (0x1cb82c000..0x1cb830000) */
 	page = (vm_address_t)((0x1cb82c934ULL + slide) & ~(uint64_t)(vm_page_size - 1));
 	if (((0x1cb82ca3cULL + slide) & ~(uint64_t)(vm_page_size - 1)) != page) {
-		say("hakios: weather: the words span two pages here: left alone\n");
+		say("darwin: weather: the words span two pages here: left alone\n");
 		return;
 	}
 	kr = vm_protect(mach_task_self(), page, vm_page_size, 0, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
 	if (kr != KERN_SUCCESS) {
-		say("hakios: weather: the page of AppConfiguration.write cannot be written (%d)\n", kr);
+		say("darwin: weather: the page of AppConfiguration.write cannot be written (%d)\n", kr);
 		return;
 	}
 	for (unsigned i = 0; i < n; i++) {
@@ -213,7 +213,7 @@ patch(void)
 	}
 	vm_protect(mach_task_self(), page, vm_page_size, 0, VM_PROT_READ | VM_PROT_EXECUTE);
 	sys_icache_invalidate((void *)(uintptr_t)(0x1cb82c934ULL + slide), 0x1cb82ca40 - 0x1cb82c934);
-	say("hakios: weather: AppConfiguration.write put in the read's order (%u words)\n", changed);
+	say("darwin: weather: AppConfiguration.write put in the read's order (%u words)\n", changed);
 }
 
 /*
@@ -493,7 +493,7 @@ patch_preprocessed(const struct mach_header_64 *mh, uint64_t slide)
 
 	weather_done = 1;
 	if (array_read == NULL || optional_read == NULL) {
-		say("hakios: weather: TeaFoundation's Array.read or Optional.read not found: the forecasts left alone\n");
+		say("darwin: weather: TeaFoundation's Array.read or Optional.read not found: the forecasts left alone\n");
 		return;
 	}
 	tea = (uint64_t)ptrauth_strip(optional_read, ptrauth_key_function_pointer) - TEA_OPTIONAL_READ_AT;
@@ -504,19 +504,19 @@ patch_preprocessed(const struct mach_header_64 *mh, uint64_t slide)
 	    *(const uint32_t *)(uintptr_t)(0x10075a890ULL + slide) != 0x94002fcfu ||
 	    *(const uint32_t *)(uintptr_t)(0x10075a8e0ULL + slide) != 0x94002fbbu ||
 	    *(const uint32_t *)(uintptr_t)(0x1007667ecULL + slide) != 0x14115aa4u) {	/* ... which go on to Array.read */
-		say("hakios: weather: not 24B119's Weather or TeaFoundation: the forecasts left alone\n");
+		say("darwin: weather: not 24B119's Weather or TeaFoundation: the forecasts left alone\n");
 		return;
 	}
 	for (unsigned i = 0; i < 3; i++) {
 		if (*(const uint32_t *)(uintptr_t)(model_sites[i].call + slide) != model_sites[i].was ||
 		    model_sites[i].was != bl_to(model_sites[i].call, model_sites[i].read)) {
-			say("hakios: weather: %#llx is not 24B119's call: the forecasts left alone\n", (unsigned long long)model_sites[i].call);
+			say("darwin: weather: %#llx is not 24B119's call: the forecasts left alone\n", (unsigned long long)model_sites[i].call);
 			return;
 		}
 	}
 	for (unsigned i = 0; i < 4; i++) {
 		if (*(const uint32_t *)(uintptr_t)(cave + 4 * i) != 0) {
-			say("hakios: weather: no zeros at %#llx: the forecasts left alone\n", (unsigned long long)WEATHER_CAVE);
+			say("darwin: weather: no zeros at %#llx: the forecasts left alone\n", (unsigned long long)WEATHER_CAVE);
 			return;
 		}
 	}
@@ -543,7 +543,7 @@ patch_preprocessed(const struct mach_header_64 *mh, uint64_t slide)
 
 			ok = write_text(model_sites[i].call + slide, &call, 1);
 		}
-		say("hakios: weather: PreprocessedWeatherData's five forecasts read as the Optionals they are written as (%s)\n",
+		say("darwin: weather: PreprocessedWeatherData's five forecasts read as the Optionals they are written as (%s)\n",
 		    ok ? "the arrays through Weather's GOT, the three models through 0x100e33f00" : "NOT ALL: the words could not be written");
 	}
 	{
@@ -557,7 +557,7 @@ patch_preprocessed(const struct mach_header_64 *mh, uint64_t slide)
 			hk_weather_dictionary_read = (uint64_t)ptrauth_strip(dictionary_read, ptrauth_key_function_pointer);
 			n = rebind(mh, slide, hk_weather_dictionary_read, hk_weather_dictionary_read_tramp);
 		}
-		say("hakios: weather: parasolHourly's dictionary, never written, read as the empty one (%u GOT slot%s)\n", n, n == 1 ? "" : "s");
+		say("darwin: weather: parasolHourly's dictionary, never written, read as the empty one (%u GOT slot%s)\n", n, n == 1 ? "" : "s");
 	}
 	{
 		void *string_read = dlsym(RTLD_DEFAULT, STRING_READ_SYMBOL), *fixed_read = dlsym(RTLD_DEFAULT, FIXED_READ_SYMBOL);
@@ -578,7 +578,7 @@ patch_preprocessed(const struct mach_header_64 *mh, uint64_t slide)
 			n = rebind(mh, slide, hk_weather_string_read, hk_weather_string_read_tramp);
 			m = rebind(mh, slide, hk_weather_fixed_read, hk_weather_fixed_read_tramp);
 		}
-		say("hakios: weather: the wind forecast's byte read where it was written (%u + %u GOT slots)\n", n, m);
+		say("darwin: weather: the wind forecast's byte read where it was written (%u + %u GOT slots)\n", n, m);
 	}
 	{
 		const uint64_t cave2 = WEATHER_CAVE_2 + slide;
@@ -599,7 +599,7 @@ patch_preprocessed(const struct mach_header_64 *mh, uint64_t slide)
 			hk_weather_hour_chart_write = HOUR_CHART_WRITE + slide;
 			ok = write_text(cave2, cave_words, 4) && write_text(WIND_WRITE_LAST + slide, &call, 1);
 		}
-		say("hakios: weather: the wind forecast's hour chart written where it is read (%s)\n", ok ? "0x100e33f10" : "NOT: the words are not 24B119's");
+		say("darwin: weather: the wind forecast's hour chart written where it is read (%s)\n", ok ? "0x100e33f10" : "NOT: the words are not 24B119's");
 	}
 	{
 		/*
@@ -644,7 +644,7 @@ patch_preprocessed(const struct mach_header_64 *mh, uint64_t slide)
 
 			ok = write_text(c3 + slide, code, n) && write_text(0x100760db0ULL + slide, &to_c3, 1);
 		}
-		say("hakios: weather: the precipitation forecast's Double written where it is read (%s)\n",
+		say("darwin: weather: the precipitation forecast's Double written where it is read (%s)\n",
 		    ok ? "0x100e33f20" : "NOT: the words are not 24B119's");
 	}
 

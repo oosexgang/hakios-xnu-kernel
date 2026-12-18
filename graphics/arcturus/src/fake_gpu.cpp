@@ -2742,7 +2742,7 @@ bool FakeGpu::execute(uint64_t address, uint32_t words, int depth) {
 }
 
 // A submission the GPU never finishes, as the kernel treats it. With recovery, the GPU is reset and everything it
-// had been given is given up as done: the fence word is set to the last submission's number (hakios_gpu_recover),
+// had been given is given up as done: the fence word is set to the last submission's number (darwin_gpu_recover),
 // so every wait ends, the hung submission's own with the timeout it was found by, and FAULTS says it happened.
 // Without recovery nothing is waited for again in this run.
 void FakeGpu::hung() {
@@ -2782,7 +2782,7 @@ void FakeGpu::run(const Job& job) {
     }
     if (ok && drawsInSubmission_ != 0) {
         // the colour a draw wrote sits in the CCU until PC_CCU_FLUSH_COLOR_TS (the kernel's own end-of-submit fence
-        // flushes the UCHE, not the CCU: hakios.adreno.c:3496-3516), and what the CCU flushed sits in the UCHE until
+        // flushes the UCHE, not the CCU: darwin.adreno.c:3496-3516), and what the CCU flushed sits in the UCHE until
         // CACHE_FLUSH_TS: a stream that draws and ends without both would complete with the target unchanged
         if (drawsWithoutCcuFlush_ != 0) {
             fault("the colour stays in the CCU: no PC_CCU_FLUSH_COLOR_TS (4-word) after the draw");
@@ -2833,7 +2833,7 @@ int FakeGpu::call(uint32_t request, void* data, size_t size) {
     case kGetParam: {
         if (size != sizeof(MsmParam)) return EINVAL;
         auto* p = static_cast<MsmParam*>(data);
-        // the kernel's table (bsd/dev/hakios.adreno.c, hakios_gpu_parameter), number for number
+        // the kernel's table (bsd/dev/darwin.adreno.c, darwin_gpu_parameter), number for number
         switch (p->param) {
         case kParamGpuId: p->value = 0; return 0;                   // "none, the chip ID says it"
         case kParamGmemSize: p->value = kGmemBytes; return 0;
@@ -2891,9 +2891,9 @@ int FakeGpu::call(uint32_t request, void* data, size_t size) {
         }
         return buffers_.erase(handle) ? 0 : ENOENT;
     }
-    case kHakiosSurface: {
-        if (size != sizeof(HakiosSurface)) return EINVAL;
-        auto* r = static_cast<HakiosSurface*>(data);
+    case kDarwinSurface: {
+        if (size != sizeof(DarwinSurface)) return EINVAL;
+        auto* r = static_cast<DarwinSurface*>(data);
         auto it = surfaces_.find(r->surface);
         if (it == surfaces_.end()) return ENOENT;          // kIOReturnNotFound
         Surface& s = it->second;
@@ -2906,7 +2906,7 @@ int FakeGpu::call(uint32_t request, void* data, size_t size) {
         r->height = s.height;
         r->pixelFormat = s.pixelFormat;
         r->planes = s.planes;
-        if (r->handle == kHakiosDescribe) {
+        if (r->handle == kDarwinDescribe) {
             r->handle = 0;
             return 0;
         }

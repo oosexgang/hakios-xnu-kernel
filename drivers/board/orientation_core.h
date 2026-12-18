@@ -23,8 +23,8 @@
  * of the samples, and the orientation only changes when one axis clearly dominates -- a dead zone around
  * the diagonals, so a phone held at an angle does not flap between two orientations.
  */
-#ifndef _HAKIOS_ORIENTATION_CORE_H
-#define _HAKIOS_ORIENTATION_CORE_H
+#ifndef _DARWIN_ORIENTATION_CORE_H
+#define _DARWIN_ORIENTATION_CORE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -147,4 +147,4 @@ orient_update(struct orient_detector *d, int32_t ax, int32_t ay, int32_t az)
 	return d->current;
 }
 
-#endif /* _HAKIOS_ORIENTATION_CORE_H */
+#endif /* _DARWIN_ORIENTATION_CORE_H */

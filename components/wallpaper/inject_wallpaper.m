@@ -1,5 +1,5 @@
 /*
- * libhakios-wallpaper.dylib: inside CollectionsPoster, the WallpaperKit extension that draws the collections poster.
+ * libdarwin-wallpaper.dylib: inside CollectionsPoster, the WallpaperKit extension that draws the collections poster.
  *
  * The default wallpaper here (darwin/tools/mkimage26.py default_wallpaper(): Stripe Yellow, or the colour WALLPAPER= names) is SwiftUI's: a layer of six
  * CAShapeLayers (SwiftUI's ColorShapeLayer), a stripe each. The window server draws a shape layer by CoreAnimation's
@@ -52,7 +52,7 @@ rasterize(CALayer *layer, unsigned depth)
 		[layer setShouldRasterize:YES];
 		made++;
 		CGRect b = [layer bounds];
-		say([NSString stringWithFormat:@"hakios: wallpaper: %u shape layers of a %.0fx%.0f layer rasterized at scale %.1f", shapes, b.size.width,
+		say([NSString stringWithFormat:@"darwin: wallpaper: %u shape layers of a %.0fx%.0f layer rasterized at scale %.1f", shapes, b.size.width,
 			 b.size.height, [layer rasterizationScale]]);
 	}
 	for (CALayer *s in [layer sublayers]) made += rasterize(s, depth + 1);
@@ -179,7 +179,7 @@ picture(CALayer *layer, unsigned depth)
 			CGContextRelease(cx);
 			[drawn setObject:shapesOf(layer) forKey:layer];
 			made++;
-			say([NSString stringWithFormat:@"hakios: wallpaper: %u shape layers of a %.0fx%.0f layer drawn into a %zux%zu picture", shapes,
+			say([NSString stringWithFormat:@"darwin: wallpaper: %u shape layers of a %.0fx%.0f layer drawn into a %zux%zu picture", shapes,
 				 b.size.width, b.size.height, w, h]);
 		}
 	}
@@ -189,11 +189,11 @@ picture(CALayer *layer, unsigned depth)
 
 /*
  * A picture of one's own over the poster: a PNG built into this library (inj26.sh with WALLPAPER_PNG=FILE: section
- * __DATA,__hakios_wall -- the extension's sandbox need not let it read a file), else /hakios/share/wallpaper.png; shown by a layer of its own on top of every layer tree this process hands the window server, filling it (the picture
+ * __DATA,__darwin_wall -- the extension's sandbox need not let it read a file), else /darwin/share/wallpaper.png; shown by a layer of its own on top of every layer tree this process hands the window server, filling it (the picture
  * cut to the tree's shape, not stretched). Without the file, or with boot-arg wallpaper_picture=0, the poster as it is.
  */
-#define PICTURE_PATH "/hakios/share/wallpaper.png"
-#define PICTURE_NAME @"hakios-picture"
+#define PICTURE_PATH "/darwin/share/wallpaper.png"
+#define PICTURE_NAME @"darwin-picture"
 
 static CGImageRef
 own_picture(void)
@@ -210,14 +210,14 @@ own_picture(void)
 	unsigned long length = 0;
 	const uint8_t *built = NULL;
 	if (dladdr((const void *)own_picture, &me) != 0 && me.dli_fbase != NULL) {
-		built = getsectiondata((const struct mach_header_64 *)me.dli_fbase, "__DATA", "__hakios_wall", &length);
+		built = getsectiondata((const struct mach_header_64 *)me.dli_fbase, "__DATA", "__darwin_wall", &length);
 	}
 	CGDataProviderRef data = built != NULL && length > 8 ? CGDataProviderCreateWithData(NULL, built, length, NULL)
 							     : CGDataProviderCreateWithFilename(PICTURE_PATH);
 	if (data == NULL) return NULL;
 	image = CGImageCreateWithPNGDataProvider(data, NULL, true, kCGRenderingIntentDefault);
 	CGDataProviderRelease(data);
-	say([NSString stringWithFormat:@"hakios: wallpaper: %s: %zux%zu", PICTURE_PATH, image != NULL ? CGImageGetWidth(image) : 0,
+	say([NSString stringWithFormat:@"darwin: wallpaper: %s: %zux%zu", PICTURE_PATH, image != NULL ? CGImageGetWidth(image) : 0,
 		 image != NULL ? CGImageGetHeight(image) : 0]);
 	return image;
 }
@@ -241,7 +241,7 @@ show_picture(CALayer *root, CGImageRef image)
 		[mine setMasksToBounds:YES];
 		[mine setZPosition:1e6];
 		[root addSublayer:mine];
-		say([NSString stringWithFormat:@"hakios: wallpaper: the picture over a %.0fx%.0f %s", [root bounds].size.width,
+		say([NSString stringWithFormat:@"darwin: wallpaper: the picture over a %.0fx%.0f %s", [root bounds].size.width,
 			 [root bounds].size.height, class_getName([root class])]);
 	} else if ([[root sublayers] lastObject] != mine) {
 		[mine removeFromSuperlayer];
@@ -292,7 +292,7 @@ look(void)
 		if (![now isEqualToString:said]) {
 			[said release];
 			said = [now copy];
-			say([NSString stringWithFormat:@"hakios: wallpaper: %s[%d]: %@", getprogname(), getpid(), now]);
+			say([NSString stringWithFormat:@"darwin: wallpaper: %s[%d]: %@", getprogname(), getpid(), now]);
 		}
 	}
 	CGImageRef own = own_picture();
@@ -319,7 +319,7 @@ __attribute__((constructor)) static void
 start(void)
 {
 	if (off()) {
-		say(@"hakios: wallpaper: left as it is (wallpaper_raster=0)");
+		say(@"darwin: wallpaper: left as it is (wallpaper_raster=0)");
 		return;
 	}
 	static dispatch_source_t timer;

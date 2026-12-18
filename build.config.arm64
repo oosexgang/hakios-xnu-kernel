@@ -2,7 +2,7 @@
 # build.config.arm64 -- the kernel, as kernel/build.sh builds it: one kernel for every board, which learns at boot
 # which one it is on (/chosen/darwin-board). kernel/env.sh reads this unless BUILD_CONFIG names another.
 # shellcheck source=build.config.common
-. "$HAKIOS/build.config.common"
+. "$DARWIN_TREE/build.config.common"
 
 # Apple's architecture and machine configurations. BCM2837 (the Raspberry Pi 3's) is the plainest arm64 machine of
 # Apple's tree, and the one this port builds on: everything of a phone comes from its board file, not from a
@@ -14,6 +14,6 @@ export MACHINE_CONFIG=${MACHINE_CONFIG:-BCM2837}
 export XNU_ARCH=${XNU_ARCH:-arm64}
 
 # The kernel's configuration (Kconfig, tools/kconfig.py): the fragments of arch/arm64/configs/kconfig/ it is made of, in
-# order, the later winning -- hakios (every driver), phone (none of the emulator's), qemu (only the emulator's), bringup
+# order, the later winning -- darwin (every driver), phone (none of the emulator's), qemu (only the emulator's), bringup
 # (only those common to every Snapdragon) -- or files of your own. tools/gen_headers.py makes kconfig.h of them.
-export KCONFIG_FRAGMENTS=${KCONFIG_FRAGMENTS:-hakios}
+export KCONFIG_FRAGMENTS=${KCONFIG_FRAGMENTS:-darwin}

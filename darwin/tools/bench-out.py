@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Files a run handed the bench through /dev/hakios-out (init/to_bench.c), made into files again.
+"""Files a run handed the bench through /dev/darwin-out (init/to_bench.c), made into files again.
 
     bench-out.py RAW DIR [--stages]
 
@@ -22,7 +22,7 @@ def main():
     raw, out = args
     data = open(raw, "rb").read()
     if data[:8] != b"RWOUT001":
-        sys.exit(f"bench-out.py: {raw}: not what /dev/hakios-out holds (magic {data[:8]!r})")
+        sys.exit(f"bench-out.py: {raw}: not what /dev/darwin-out holds (magic {data[:8]!r})")
     files, at = {}, 8
     while at + 16 <= len(data) and data[at:at + 4] == b"RWF1":
         nl, size = struct.unpack_from("<IQ", data, at + 4)

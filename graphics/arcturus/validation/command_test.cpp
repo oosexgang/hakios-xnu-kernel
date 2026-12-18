@@ -37,7 +37,7 @@ std::shared_ptr<Buffer> buffer(Rig& r, uint64_t n) {
 }  // namespace
 
 TEST(gpu_params) {
-    // what the kernel answers (hakios: bsd/dev/hakios.adreno.c, hakios_gpu_parameter), written here from that source by
+    // what the kernel answers (darwin: bsd/dev/darwin.adreno.c, darwin_gpu_parameter), written here from that source by
     // hand, so that the fake and this test are two readings of it and not one
     Rig r;
     uint64_t v = 0;

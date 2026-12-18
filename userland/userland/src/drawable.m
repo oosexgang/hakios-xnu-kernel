@@ -3,7 +3,7 @@
  *
  * WHY THIS EXISTS, in one measurement. Showing a frame on this port costs 15.46 ms
  * (docs/metal.md 10.43): -getBytes: pulls a finished attachment into the process (11.96 ms,
- * 867 MB/s) and kHakiosShow pushes it into the kernel (3.50 ms, 2962 MB/s). That is a
+ * 867 MB/s) and kDarwinShow pushes it into the kernel (3.50 ms, 2962 MB/s). That is a
  * ceiling of 64.7 frames a second with nothing drawn, and about twelve of those
  * milliseconds exist for one reason only: there is nowhere else to put the picture. A
  * drawable is that somewhere else -- memory the display controller already scans out -- and
@@ -39,7 +39,7 @@
  *
  * HOW THE MEMORY GETS HERE. Four layers, and all four now exist:
  *
- *   the kernel     kHakiosSurface (0x7e) turns an IOSurface into a GPU buffer and reports
+ *   the kernel     kDarwinSurface (0x7e) turns an IOSurface into a GPU buffer and reports
  *                  its size, offset, row length and geometry (BoardGPU.cpp:821)
  *   the DRM shim   drmPrimeFDToHandle(fd, surface_id, &handle) -- the ID goes where Linux
  *                  puts a dmabuf descriptor (../components/metal/tools/mesa/darwin-drm/darwin_drm.c:189)
@@ -75,7 +75,7 @@
 
 /*
  * The two requests this file needs, by the numbers the kernel answers them on
- * (xnu/files/iokit/Kernel/BoardGPU.cpp:78-95): kHakiosSurface is this port's own and
+ * (xnu/files/iokit/Kernel/BoardGPU.cpp:78-95): kDarwinSurface is this port's own and
  * kDrmGemClose is Linux's. Repeated here rather than shared for the reason the structs are
  * repeated, and it is two lines.
  */
@@ -99,7 +99,7 @@ rwd_say(char *why, size_t why_size, const char *format, ...)
 int
 rwd_gpu_open(io_connect_t *connection, char *why, size_t why_size)
 {
-	io_service_t service = IOServiceGetMatchingService(0, IOServiceMatching("HakiosGPU"));
+	io_service_t service = IOServiceGetMatchingService(0, IOServiceMatching("DarwinGPU"));
 	kern_return_t result;
 
 	if (connection == NULL) {
@@ -108,7 +108,7 @@ rwd_gpu_open(io_connect_t *connection, char *why, size_t why_size)
 	}
 	*connection = 0;
 	if (service == IO_OBJECT_NULL) {
-		rwd_say(why, why_size, "no HakiosGPU service: this kernel was booted without "
+		rwd_say(why, why_size, "no DarwinGPU service: this kernel was booted without "
 		    "gpu=1, so there is no GPU to give a surface to");
 		return -1;
 	}
@@ -116,7 +116,7 @@ rwd_gpu_open(io_connect_t *connection, char *why, size_t why_size)
 	IOObjectRelease(service);
 	if (result != KERN_SUCCESS) {
 		*connection = 0;
-		rwd_say(why, why_size, "HakiosGPU refused a user client: %#x", result);
+		rwd_say(why, why_size, "DarwinGPU refused a user client: %#x", result);
 		return -1;
 	}
 	return 0;
@@ -133,9 +133,9 @@ rwd_gpu_close(io_connect_t connection)
 /*
  * The connection a drawable's buffer lives on, opened once and never closed.
  *
- * This is not a convenience, it is the buffer's lifetime. A buffer made by kHakiosSurface
+ * This is not a convenience, it is the buffer's lifetime. A buffer made by kDarwinSurface
  * belongs to the user client that asked for it, and IOSurfaceRootUserClient's and
- * HakiosGPUUserClient's clientClose free what their client held -- so a connection closed
+ * DarwinGPUUserClient's clientClose free what their client held -- so a connection closed
  * while a texture still refers to its buffer takes the texture's memory with it. One
  * connection for the process, kept for as long as the process has textures, is the only
  * lifetime that is right, and it costs one Mach port.
@@ -155,14 +155,14 @@ rwd_shared_connection(void)
 
 		if (rwd_gpu_open(&connection, why, sizeof(why)) != 0) {
 			connection = 0;
-			printf("hakiosdrawable: %s\n", why);
+			printf("darwindrawable: %s\n", why);
 		}
 	});
 	return connection;
 }
 
 /*
- * One kHakiosSurface call. The kernel takes the struct in and hands the same struct back
+ * One kDarwinSurface call. The kernel takes the struct in and hands the same struct back
  * filled (BoardGPU.cpp:1283 and the common copy at the end of externalMethod), so in and
  * out are one buffer of one size, and asking for fewer bytes back than were sent loses the
  * tail of the answer -- which is the one way to misuse this request.
@@ -176,7 +176,7 @@ rwd_surface_call(io_connect_t connection, struct rwd_surface *surface, const cha
 	kern_return_t result;
 
 	if (connection == 0) {
-		rwd_say(why, why_size, "no connection to HakiosGPU to %s a surface with", what);
+		rwd_say(why, why_size, "no connection to DarwinGPU to %s a surface with", what);
 		return -1;
 	}
 	result = IOConnectCallStructMethod(connection, RWD_REQUEST_SURFACE, surface,
@@ -287,7 +287,7 @@ rwd_surface_id(void *iosurface)
 		*(void **)&get_id = dlsym(RTLD_DEFAULT, "IOSurfaceGetID");
 		looked = 1;
 		if (get_id == NULL) {
-			printf("hakiosdrawable: this process has no IOSurfaceGetID, so a "
+			printf("darwindrawable: this process has no IOSurfaceGetID, so a "
 			       "surface cannot be named to the kernel\n");
 		}
 	}
@@ -451,7 +451,7 @@ rwd_format_of_metal(unsigned metal_pixel_format, uint32_t *fourcc, unsigned *byt
 		 * exists to avoid. The three things it needs are in docs/metal.md 10.46. */
 		rwd_say(why, why_size, "pixel format %u is %s: YCbCr in TWO PLANES, and this "
 		    "import serves one. Missing: per-plane offset and row length from the kernel "
-		    "(kHakiosSurface reports only the count, BoardGPU.cpp:849), a Gallium "
+		    "(kDarwinSurface reports only the count, BoardGPU.cpp:849), a Gallium "
 		    "format for a biplanar Metal texture, and a YCbCr-to-RGB conversion. Refused "
 		    "whole rather than served as its luma plane, which would composite grey and "
 		    "look like a bug elsewhere", metal_pixel_format,
@@ -519,12 +519,12 @@ rwd_import(void)
 	static dispatch_once_t looked;
 
 	dispatch_once(&looked, ^{
-		void *library = dlopen("/hakios/lib/libhakios-air.dylib", RTLD_NOW | RTLD_NOLOAD);
+		void *library = dlopen("/darwin/lib/libdarwin-air.dylib", RTLD_NOW | RTLD_NOLOAD);
 
 		if (library != NULL) {
 			*(void **)&import = dlsym(library, "rwa_texture_from_surface");
 		}
-		printf("hakiosdrawable: the compiler library %s, and %s "
+		printf("darwindrawable: the compiler library %s, and %s "
 		       "rwa_texture_from_surface\n",
 		    library != NULL ? "is loaded in this process" : "is not loaded here",
 		    import != NULL ? "has" : "has NOT");
@@ -582,7 +582,7 @@ rwd_texture_for_surface(struct rwa_device *mesa_device, void *iosurface, unsigne
 	}
 	connection = rwd_shared_connection();
 	if (connection == 0) {
-		rwd_say(why, why_size, "no connection to HakiosGPU: this kernel was booted "
+		rwd_say(why, why_size, "no connection to DarwinGPU: this kernel was booted "
 		    "without gpu=1, so a surface's memory cannot be given to the GPU");
 		return NULL;
 	}

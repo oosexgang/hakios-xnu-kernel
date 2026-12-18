@@ -18,9 +18,9 @@ command_tone(int argc, char **argv)
 		say("tone HZ [SECONDS]: 20 to 20000 Hz, 1 to 30 s\n");
 		return;
 	}
-	long fd = syscall6(SYS_open, (long)"/dev/hakios-audio", O_WRONLY, 0, 0, 0, 0);
+	long fd = syscall6(SYS_open, (long)"/dev/darwin-audio", O_WRONLY, 0, 0, 0, 0);
 	if (fd < 0) {
-		say("tone: no sound device (/dev/hakios-audio)\n");
+		say("tone: no sound device (/dev/darwin-audio)\n");
 		return;
 	}
 	double w = 2 * 3.14159265358979 * hz / AUDIO_RATE, w2 = w * w;
@@ -60,7 +60,7 @@ struct touch_record {
 	uint32_t type, finger, x, y;
 };
 
-/* [COUNT]: the next COUNT records of /dev/hakios-touch, as they come */
+/* [COUNT]: the next COUNT records of /dev/darwin-touch, as they come */
 void
 command_input(int argc, char **argv)
 {
@@ -73,9 +73,9 @@ command_input(int argc, char **argv)
 		say("input [COUNT]: 1 to 1000 records\n");
 		return;
 	}
-	long fd = syscall6(SYS_open, (long)"/dev/hakios-touch", 0, 0, 0, 0, 0);
+	long fd = syscall6(SYS_open, (long)"/dev/darwin-touch", 0, 0, 0, 0, 0);
 	if (fd < 0) {
-		say("input: no input device (/dev/hakios-touch)\n");
+		say("input: no input device (/dev/darwin-touch)\n");
 		return;
 	}
 	say("input: waiting for ");

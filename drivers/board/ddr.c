@@ -29,20 +29,20 @@
 
 /*
  * The loader's log as well: this runs early, and the kernel's own log of a run keeps only its end. With
- * interrupts off -- on the way back to the loader (hakios_ddr_quiesce()) -- the loader's log only: the
+ * interrupts off -- on the way back to the loader (darwin_ddr_quiesce()) -- the loader's log only: the
  * kernel's console may not be written there, and printf was a panic ("Console I/O from interrupt-disabled
  * context") at the end of every run once the memory vote was taken away on the way back.
  */
-#define tell hakios_say
+#define tell darwin_say
 
-extern void hakios_cpufreq_quiesce(void);      /* board/cpufreq.c */
+extern void darwin_cpufreq_quiesce(void);      /* board/cpufreq.c */
 
 /*
  * Boot-arg ddr=1: the memory's bus clock managers ("BCM") in the command database the boot loader
  * left, with what is needed to vote for bandwidth on them -- only read. (membench=2 says the cores
  * together get no more from memory than one alone: 12 GB/s; nobody here votes for more.)
  */
-#define CMD_DB_SIZE             (hakios_board()->rpmh.cmd_db_size)      /* where it is: the SoC file's rpmh { } */
+#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)      /* where it is: the SoC file's rpmh { } */
 struct cmd_db_bcm {                             /* a BCM's auxiliary data (Linux: struct bcm_db) */
 	uint32_t unit;
 	uint16_t width;
@@ -53,9 +53,9 @@ static void
 ddr_look(void)
 {
 	/* (memory, not registers: mapped so that reads of any size and alignment are allowed) */
-	const struct cmd_db_header *db = (const struct cmd_db_header *)ml_io_map_wcomb(hakios_board()->rpmh.cmd_db, CMD_DB_SIZE);
+	const struct cmd_db_header *db = (const struct cmd_db_header *)ml_io_map_wcomb(darwin_board()->rpmh.cmd_db, CMD_DB_SIZE);
 
-	if (!hakios_cmd_db_valid(db)) {
+	if (!darwin_cmd_db_valid(db)) {
 		tell("ddr: no command database\n");
 		return;
 	}
@@ -65,11 +65,11 @@ ddr_look(void)
 		if (db->slave[s].id != CMD_DB_BCM) {
 			continue;
 		}
-		for (unsigned i = 0; (entry = hakios_cmd_db_entry(db, CMD_DB_SIZE, s, i)) != NULL; i++) {
+		for (unsigned i = 0; (entry = darwin_cmd_db_entry(db, CMD_DB_SIZE, s, i)) != NULL; i++) {
 			struct cmd_db_bcm aux = { 0 };
 			char name[9] = { 0 };
 			unsigned length;
-			const uint8_t *data = hakios_cmd_db_data(db, CMD_DB_SIZE, s, entry, &length);
+			const uint8_t *data = darwin_cmd_db_data(db, CMD_DB_SIZE, s, entry, &length);
 
 			memcpy(name, entry->id, 8);
 			if (data != NULL && length >= sizeof(aux)) {
@@ -88,14 +88,14 @@ ddr_look(void)
  * above -- the bandwidth it asked for, and that is in force whenever the processors are awake.
  */
 #define RSC_SIZE                0x10000UL       /* where it is: the SoC file's rpmh { } */
-#define RSC_TCS(n, reg)         (hakios_board()->rpmh.tcs_offset + 0x2a0 * (n) + (reg))
+#define RSC_TCS(n, reg)         (darwin_board()->rpmh.tcs_offset + 0x2a0 * (n) + (reg))
 #define RSC_TCS_COUNT           9
 #define RSC_CMDS                16
 
 static void
 ddr_slots(void)
 {
-	vm_offset_t rsc = ml_io_map(hakios_board()->rpmh.rsc, RSC_SIZE);
+	vm_offset_t rsc = ml_io_map(darwin_board()->rpmh.rsc, RSC_SIZE);
 
 	for (unsigned t = 0; t < RSC_TCS_COUNT; t++) {
 		uint32_t enabled = rd(rsc + RSC_TCS(t, 0x1c));
@@ -124,7 +124,7 @@ ddr_slots(void)
  * on for this processor (ACV, bit 3, which the boot loader's firmware had set already, the same).
  * All cores together got 12.4 GB/s writing without it (membench=2: what one core gets alone), 14.8
  * with it; frames over 16.7 ms 28% instead of 34-36%. ddr_vote=N: N instead of the most (16383).
- * When the kernel goes back to the loader (hakios_ddr_quiesce(), on every way back, a panic's too)
+ * When the kernel goes back to the loader (darwin_ddr_quiesce(), on every way back, a panic's too)
  * the vote goes down to ddr_rest=N (default 1024). What the firmware had voted cannot be read back,
  * but what the cores get from memory can be measured (membench=2, writing): with any vote from 4
  * to 4096 12.0 to 12.4 GB/s, as before the first vote (12.4); with the most, 15.4; with none at all
@@ -136,22 +136,22 @@ ddr_slots(void)
 #define BCM_VALID               (1u << 29)
 #define BCM_VOTE(x, y)          (BCM_COMMIT | BCM_VALID | ((uint32_t)(x) & 0x3fff) << 14 | ((uint32_t)(y) & 0x3fff))
 #define BCM_ACV_APPS            8
-#define DDR_REST                1024            /* the vote left for the loader (ddr_rest=N); see hakios_ddr_quiesce() */
+#define DDR_REST                1024            /* the vote left for the loader (ddr_rest=N); see darwin_ddr_quiesce() */
 
 static vm_offset_t ddr_rsc;
 static uint32_t ddr_mc0, ddr_sh0, ddr_acv;
 static bool ddr_voted;
 
 /* (bsd/dev/board/input.c: the RPMh command slots are the touch driver's and the Wi-Fi's too) */
-extern void hakios_rpmh_lock(void);
-extern void hakios_rpmh_unlock(void);
+extern void darwin_rpmh_lock(void);
+extern void darwin_rpmh_unlock(void);
 
 /* What RPMh is told for the bus clock manager of that name; 0: the command database has none. */
 static uint32_t
 cmd_db_address(const char *name)
 {
-	const struct cmd_db_header *db = (const struct cmd_db_header *)ml_io_map_wcomb(hakios_board()->rpmh.cmd_db, CMD_DB_SIZE);
-	const struct cmd_db_entry *entry = hakios_cmd_db_find(db, CMD_DB_SIZE, name, CMD_DB_BCM, NULL);
+	const struct cmd_db_header *db = (const struct cmd_db_header *)ml_io_map_wcomb(darwin_board()->rpmh.cmd_db, CMD_DB_SIZE);
+	const struct cmd_db_entry *entry = darwin_cmd_db_find(db, CMD_DB_SIZE, name, CMD_DB_BCM, NULL);
 
 	return entry != NULL ? entry->address : 0;
 }
@@ -160,7 +160,7 @@ cmd_db_address(const char *name)
 static const char *
 ddr_rpmh_send(const uint32_t *address, const uint32_t *data, unsigned count)
 {
-	const char *problem = hakios_rpmh_send_rsc(ddr_rsc, hakios_board()->rpmh.tcs_offset, address, data, count);
+	const char *problem = darwin_rpmh_send_rsc(ddr_rsc, darwin_board()->rpmh.tcs_offset, address, data, count);
 
 	if (problem != NULL) {
 		tell("ddr: RPMh: %s\n", problem);
@@ -197,10 +197,10 @@ ddr_raise(void)
 		tell("ddr: no vote (MC0 %#x, SH0 %#x, ACV %#x, vote %u)\n", ddr_mc0, ddr_sh0, ddr_acv, vote);
 		return;
 	}
-	ddr_rsc = ml_io_map(hakios_board()->rpmh.rsc, RSC_SIZE);
-	hakios_rpmh_lock();
+	ddr_rsc = ml_io_map(darwin_board()->rpmh.rsc, RSC_SIZE);
+	darwin_rpmh_lock();
 	problem = ddr_vote(vote);
-	hakios_rpmh_unlock();
+	darwin_rpmh_unlock();
 	/*
 	 * A request without an answer was triggered all the same, and may well be in force: it is given back at the run's end
 	 * like one that was answered (else the loader and the next kernel run with the memory at its top)
@@ -212,13 +212,13 @@ ddr_raise(void)
 
 /* On the way back to the loader (osfmk/arm64/loader_return.c: loader_return(), whatever the reason; the other processors are stopped) */
 void
-hakios_ddr_quiesce(void)
+darwin_ddr_quiesce(void)
 {
 	uint32_t address[2] = { ddr_mc0, ddr_sh0 };
 	uint32_t rest = DDR_REST, data[2];
 	bool done;
 
-	hakios_cpufreq_quiesce();       /* the cores' groups at their top rows, the cache slices as they were (cpufreq.c) */
+	darwin_cpufreq_quiesce();       /* the cores' groups at their top rows, the cache slices as they were (cpufreq.c) */
 	if (!ddr_voted) {
 		return;
 	}
@@ -232,7 +232,7 @@ hakios_ddr_quiesce(void)
 
 /* `with_cpufreq': the cores' clocks are raised as well (boot-arg cpufreq=1), which is when more memory is wanted. */
 void
-hakios_ddr_init(bool with_cpufreq)
+darwin_ddr_init(bool with_cpufreq)
 {
 	uint32_t level = 2;
 
@@ -240,9 +240,9 @@ hakios_ddr_init(bool with_cpufreq)
 	if (level == 0 || (level == 2 && !with_cpufreq)) {
 		return;                 /* not asked for: nothing read, nothing said */
 	}
-	if (!hakios_board_has(HAKIOS_HAS_DDR_RPMH)) {
+	if (!darwin_board_has(DARWIN_HAS_DDR_RPMH)) {
 		tell("ddr: no RPMh vote on this board (its board.dts lists no \"ddr-rpmh\")\n");
-	} else if (hakios_board()->rpmh.cmd_db == 0 || hakios_board()->rpmh.rsc == 0) {
+	} else if (darwin_board()->rpmh.cmd_db == 0 || darwin_board()->rpmh.rsc == 0) {
 		tell("ddr: no RPMh vote: the SoC file has no rpmh { }\n");
 	} else if (level == 1) {
 		ddr_look();

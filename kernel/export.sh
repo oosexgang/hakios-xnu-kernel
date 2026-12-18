@@ -41,11 +41,11 @@ if [ "$out" = "$KERNEL_DIR" ] && [ "$(assembled_tree "$D")" != "$(git -C "$D" re
 fi
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"; rm -f "$D/.git/hakios-export-index"' EXIT
+trap 'rm -rf "$work"; rm -f "$D/.git/darwin-export-index"' EXIT
 
 tree_excludes "$D"
 # The tree as it lies there (committed or not, new files included) in an index of its own.
-export GIT_INDEX_FILE=$D/.git/hakios-export-index
+export GIT_INDEX_FILE=$D/.git/darwin-export-index
 rm -f "$GIT_INDEX_FILE"
 tree_git "$D" read-tree upstream
 tree_git "$D" add -A .
@@ -113,9 +113,9 @@ done
 if [ "$out" = "$KERNEL_DIR" ]; then
 	# The tree is now what the repository says: noted in the tree, so that the next update knows the work
 	# was taken over (and touches nothing for it).
-	commit=$(tree_git "$D" commit-tree "$exported" -p upstream -m "$UPSTREAM_TAG + HakiOS (exported to the repository)")
-	git -C "$D" symbolic-ref HEAD refs/heads/hakios
-	git -C "$D" update-ref refs/heads/hakios "$commit"
+	commit=$(tree_git "$D" commit-tree "$exported" -p upstream -m "$UPSTREAM_TAG + Darwin (exported to the repository)")
+	git -C "$D" symbolic-ref HEAD refs/heads/darwin
+	git -C "$D" update-ref refs/heads/darwin "$commit"
 	git -C "$D" read-tree "$commit"
 	git -C "$D" tag -f assembled "$commit" > /dev/null
 else

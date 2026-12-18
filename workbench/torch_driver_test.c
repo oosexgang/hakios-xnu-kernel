@@ -90,8 +90,8 @@ lit_now(void)
 	return lit;
 }
 
-uint32_t hakios_test_rd(vm_offset_t address) { return spmi_model_rd(address); }
-void hakios_test_wr(vm_offset_t address, uint32_t value) { spmi_model_wr(address, value); }
+uint32_t darwin_test_rd(vm_offset_t address) { return spmi_model_rd(address); }
+void darwin_test_wr(vm_offset_t address, uint32_t value) { spmi_model_wr(address, value); }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 
 /*
@@ -100,20 +100,20 @@ vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; 
  */
 static int battery_c = 30;
 static bool battery_quiet;
-int hakios_battery_temperature(void) { return battery_c; }
-bool hakios_battery_went_quiet(void) { return battery_quiet; }
+int darwin_battery_temperature(void) { return battery_c; }
+bool darwin_battery_went_quiet(void) { return battery_quiet; }
 
 /* the one lock of the bus is the buttons' driver's (bsd/dev/board/buttons.c) */
 static pthread_mutex_t bus = PTHREAD_MUTEX_INITIALIZER;
-void hakios_spmi_lock(void) { pthread_mutex_lock(&bus); }
-void hakios_spmi_unlock(void) { pthread_mutex_unlock(&bus); }
+void darwin_spmi_lock(void) { pthread_mutex_lock(&bus); }
+void darwin_spmi_unlock(void) { pthread_mutex_unlock(&bus); }
 
 /* The driver's includes are the kernel's: the fake kernel answers for them. (Its uint64_t is an unsigned
  * long long, which is what it prints it as; and two of its own names are taken on a host: get() by the
  * fake kernel, alarm() by the C library.) */
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #define get torch_get
 #define alarm torch_alarm
 #include "board/board.c"
@@ -132,10 +132,10 @@ static int failures;
 static void
 phone(const char *name)
 {
-	const struct hakios_board *b;
+	const struct darwin_board *b;
 
 	board = name;
-	b = hakios_board();
+	b = darwin_board();
 	if (b == NULL) {
 		return;
 	}
@@ -172,7 +172,7 @@ never(void)
 static void
 dark_at_the_end(void)
 {
-	hakios_torch_quiesce();
+	darwin_torch_quiesce();
 	CHECK(!lit_now(), "the light is on at the run's end");
 	CHECK(spmi_get(&flash_model, REG_MODULE_EN) == 0 && (spmi_get(&flash_model, REG_EN_LED) & 0x01) == 0 &&
 	    (spmi_get(&flash_model, REG_ITARGET0) & 0x7f) == 0, "the module is not as it was found: enable %#x, channels %#x, target %#x",
@@ -182,14 +182,14 @@ dark_at_the_end(void)
 static void
 ask_for(uint32_t permille)
 {
-	CHECK(fake_dev_write("hakios-torch", &permille, sizeof(permille)) == 0, "/dev/hakios-torch takes a level");
+	CHECK(fake_dev_write("darwin-torch", &permille, sizeof(permille)) == 0, "/dev/darwin-torch takes a level");
 }
 
 /* given up on: a level is refused (ENXIO), so that Darwin does not show a light that nothing lights */
 static void
 refused(uint32_t permille)
 {
-	CHECK(fake_dev_write("hakios-torch", &permille, sizeof(permille)) == ENXIO, "/dev/hakios-torch refuses a level once given up");
+	CHECK(fake_dev_write("darwin-torch", &permille, sizeof(permille)) == ENXIO, "/dev/darwin-torch refuses a level once given up");
 }
 
 static uint32_t
@@ -197,7 +197,7 @@ shown_level(void)
 {
 	uint32_t value = 0xffffffff;
 
-	CHECK(fake_dev_read("hakios-torch", &value, sizeof(value)) == 0, "/dev/hakios-torch is read");
+	CHECK(fake_dev_read("darwin-torch", &value, sizeof(value)) == 0, "/dev/darwin-torch is read");
 	return value;
 }
 
@@ -234,7 +234,7 @@ look_only(void)
 {
 	phone("phone-video");
 	boot_args = "torch=1";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("torch: done"), 5000);
 	CHECK(logged("channel 20 is the PM8350C's flash LED module (0x2ee00); written by system 0, which is us"),
 	    "the module's channel that is this system's: %s", log_text);
@@ -255,7 +255,7 @@ light_once(void)
 	double on;
 
 	boot_args = "torch=2 torch_secs=1";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(lit_now(), 5000);
 	on = seconds();
 	CHECK(lit_now(), "the light comes on: %s", log_text);
@@ -281,7 +281,7 @@ another_chip(void)
 {
 	phone("phone-keys");
 	boot_args = "torch=2 torch_secs=1";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(lit_now(), 5000);
 	CHECK(logged("channel 20 is the PM8350C's flash LED module (0x3ee00); written by system 2, which is us"),
 	    "the channel of this system, which is the arbiter's third: %s", log_text);
@@ -301,14 +301,14 @@ second_bus(void)
 	static struct spmi_peripheral namesake;
 
 	phone("phone-buses");
-	spmi_version_7(hakios_board()->spmi.observer, 1, 24, 40);
+	spmi_version_7(darwin_board()->spmi.observer, 1, 24, 40);
 	namesake = flash_model;
 	namesake.written = NULL;
 	namesake.bus = 0;
 	spmi_channel(11, &namesake, 3);
 	spmi_channel(20, &namesake, spmi.ee);
 	boot_args = "torch=2 torch_secs=1";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(lit_now(), 5000);
 	CHECK(logged("channel 20 is the PM8350C's flash LED module (0x4ee00); written by system 1, which is us"),
 	    "the channel of this system on the second bus: %s", log_text);
@@ -328,7 +328,7 @@ for_darwin(void)
 {
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	CHECK(logged("THE LIGHT IS DARWIN'S"), "the device is made: %s", log_text);
 	CHECK(!lit_now() && spmi.writes == 0, "no light, and nothing written, until Darwin asks");
@@ -358,7 +358,7 @@ dropped_and_asked_again(void)
 {
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	pthread_mutex_lock(&spmi.lock);
 	spmi.drop_writes = 1;
@@ -381,7 +381,7 @@ only_the_six(void)
 
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	before = spmi.writes;
 	CHECK(!put(REG_STATUS1, 0x01), "a write to the module's status register is refused");
@@ -396,7 +396,7 @@ fault_while_lit(void)
 {
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	ask_for(1000);
 	WAIT_FOR(lit_now(), 3000);
@@ -424,7 +424,7 @@ lit_then(void (*goes_wrong)(void), const char *said, const char *what)
 {
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	ask_for(1000);
 	WAIT_FOR(lit_now(), 3000);
@@ -466,7 +466,7 @@ channel_changes_hands(void)
 
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	spmi_channel(20, &somebody_else, spmi.ee);
 	ask_for(1000);
@@ -482,7 +482,7 @@ pmic_hot(void)
 {
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	ask_for(1000);
 	WAIT_FOR(lit_now(), 3000);
@@ -500,7 +500,7 @@ first_generation_alarm(void)
 	alarm_model.reg[0x05] = 0x08;
 	alarm_model.reg[0x08] = 0x10;
 	boot_args = "torch=2 torch_secs=1";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("torch: done"), 5000);
 	CHECK(logged("(subtype 0x8) says 0x10: stage 0 (all is well)") && times_lit == 1, "stage 0, lit: %s", log_text);
 	never();
@@ -515,7 +515,7 @@ first_generation_alarm_at_a_stage(void)
 	alarm_model.reg[0x05] = 0x08;
 	alarm_model.reg[0x08] = 0x01;
 	boot_args = "torch=2 torch_secs=1";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("torch: done"), 5000);
 	CHECK(logged("(subtype 0x8) says 0x1: stage 1") && logged("the PMIC's temperature stage 1") && times_lit == 0, "not lit: %s",
 	    log_text);
@@ -528,7 +528,7 @@ hot_while_dark(void)
 {
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	battery_c = 50;
 	usleep(400 * 1000);
@@ -548,7 +548,7 @@ battery_hot(void)
 	phone("phone-video");
 	battery_c = 48;
 	boot_args = "torch=2 torch_secs=1";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("torch: done"), 5000);
 	CHECK(logged("not lit: the battery is at 48 C"), "said in the log: %s", log_text);
 	CHECK(times_lit == 0 && spmi.writes == 0, "not lit, nothing written (%u writes)", spmi.writes);
@@ -561,7 +561,7 @@ battery_goes_quiet_while_lit(void)
 {
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	ask_for(1000);
 	/* (the light is on before its line is said: both waited for) */
@@ -586,7 +586,7 @@ battery_quiet_before_the_light(void)
 	battery_c = -273;
 	battery_quiet = true;
 	boot_args = "torch=2 torch_secs=1";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("torch: done"), 5000);
 	CHECK(logged("not lit: the battery's temperature, known earlier, is no longer reported"), "said in the log: %s", log_text);
 	CHECK(times_lit == 0 && spmi.writes == 0, "not lit, nothing written (%u writes)", spmi.writes);
@@ -600,7 +600,7 @@ no_battery_at_all(void)
 	phone("phone-video");
 	battery_c = -273;
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	ask_for(1000);
 	WAIT_FOR(lit_now(), 3000);
@@ -620,7 +620,7 @@ battery_cooling(void)
 {
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS IOS'S"), 5000);
 	ask_for(1000);
 	WAIT_FOR(lit_now(), 3000);
@@ -650,7 +650,7 @@ time_limit(void)
 {
 	phone("phone-video");
 	boot_args = "torch=3 torch_max_s=1";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	ask_for(1000);
 	WAIT_FOR(lit_now(), 3000);
@@ -675,7 +675,7 @@ write_does_not_stick(void)
 	phone("phone-video");
 	stuck = true;
 	boot_args = "torch=2 torch_secs=1";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("torch: done"), 5000);
 	CHECK(logged("a register that did not read back as written"), "said in the log: %s", log_text);
 	CHECK(spmi.writes == 1 && times_lit == 0, "one write, no more (%u), and no light", spmi.writes);
@@ -692,13 +692,13 @@ lit_and_then_given_up(void)
 	phone("phone-video");
 	led_reads_otherwise = true;
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 5000);
 	ask_for(500);
 	WAIT_FOR(logged("the light is given up on"), 5000);
 	CHECK(logged("a register that did not read back as written"), "said: %s", log_text);
 	CHECK(!is_lit(), "the light is off: enable %#x, channels %#x", flash_model.reg[REG_MODULE_EN], flash_model.reg[REG_EN_LED]);
-	CHECK(fake_dev_write("hakios-torch", &level, sizeof(level)) == ENXIO, "a level after it: refused");
+	CHECK(fake_dev_write("darwin-torch", &level, sizeof(level)) == ENXIO, "a level after it: refused");
 	never();
 }
 
@@ -712,7 +712,7 @@ light_once_read_back_fails(void)
 	phone("phone-video");
 	led_read_back_fails = true;
 	boot_args = "torch=2 torch_secs=1";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("torch: done"), 5000);
 	CHECK(logged("torch: done") && logged("a write that failed"), "the read-back failed, and that is said: %s", log_text);
 	CHECK(!led_read_back_fails && times_lit == 1, "lit by the write whose read-back failed (%u)", times_lit);
@@ -733,7 +733,7 @@ flags_read_fails_while_lit(void)
 {
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
 	ask_for(1000);
 	WAIT_FOR(lit_now(), 3000);
@@ -765,12 +765,12 @@ short_writes_and_reads(void)
 
 	phone("phone-video");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 5000);
-	CHECK(fake_dev_write("hakios-torch", got, 2) == EINVAL, "two bytes: refused");
-	CHECK(fake_dev_pread("hakios-torch", got, sizeof(got), 0, &done) == 0 && done == 4 && got[0] == 0 && got[1] == 7,
+	CHECK(fake_dev_write("darwin-torch", got, 2) == EINVAL, "two bytes: refused");
+	CHECK(fake_dev_pread("darwin-torch", got, sizeof(got), 0, &done) == 0 && done == 4 && got[0] == 0 && got[1] == 7,
 	    "a read: the level, 4 bytes (%zu)", done);
-	CHECK(fake_dev_pread("hakios-torch", got, sizeof(got), 4, &done) == 0 && done == 0, "then the end (%zu)", done);
+	CHECK(fake_dev_pread("darwin-torch", got, sizeof(got), 4, &done) == 0 && done == 0, "then the end (%zu)", done);
 	dark_at_the_end();
 	never();
 }
@@ -782,7 +782,7 @@ not_ours_to_write(void)
 	phone("phone-video");
 	spmi.owner[20] = 3;
 	boot_args = "torch=2";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("torch: done"), 5000);
 	CHECK(logged("the channel is not ours to write through: nothing written"), "said in the log: %s", log_text);
 	CHECK(spmi.writes == 0 && spmi.denied == 0, "not even tried (%u refused)", spmi.denied);
@@ -796,10 +796,10 @@ another_part(void)
 	phone("phone-video");
 	flash_model.reg[0x05] = 0x03;
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("torch: done"), 5000);
 	CHECK(logged("NOT WHAT WAS EXPECTED"), "said in the log");
-	CHECK(spmi.writes == 0 && fake_dev_write("hakios-torch", "\0\0\0\0", 4) == -1, "nothing written, no device made");
+	CHECK(spmi.writes == 0 && fake_dev_write("darwin-torch", "\0\0\0\0", 4) == -1, "nothing written, no device made");
 	never();
 }
 
@@ -809,7 +809,7 @@ another_arbiter(void)
 	phone("phone-video");
 	spmi.version = 0x30000000;
 	boot_args = "torch=2";
-	hakios_torch_init();
+	darwin_torch_init();
 	WAIT_FOR(logged("torch: done"), 5000);
 	CHECK(logged("PMIC arbiter version 0x30000000, not 5, 7 or 8: nothing done"), "said in the log: %s", log_text);
 	CHECK(spmi.transfers == 0, "not a transfer on the bus (%u)", spmi.transfers);
@@ -822,7 +822,7 @@ board_without_the_part(void)
 {
 	phone("phone-cmd");
 	boot_args = "torch=3";
-	hakios_torch_init();
+	darwin_torch_init();
 	usleep(200 * 1000);
 	CHECK(logged("lists no \"torch-pm8350c\""), "said in the log: %s", log_text);
 	CHECK(spmi.transfers == 0 && spmi.elsewhere == 0, "nothing read or written");
@@ -833,10 +833,10 @@ off_by_default(void)
 {
 	phone("phone-video");
 	boot_args = "";
-	hakios_torch_init();
+	darwin_torch_init();
 	usleep(200 * 1000);
 	CHECK(spmi.transfers == 0 && log_text[0] == 0, "without torch=N: not a read, not a word");
-	hakios_torch_quiesce();
+	darwin_torch_quiesce();
 	CHECK(spmi.transfers == 0, "... at the run's end either");
 }
 

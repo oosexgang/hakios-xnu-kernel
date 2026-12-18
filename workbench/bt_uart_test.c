@@ -8,7 +8,7 @@
 #include "tlmm_model.h"
 #include "cmd_db_image.h"
 
-static const struct hakios_board *b;
+static const struct darwin_board *b;
 static struct spmi_peripheral en;
 /* "second_bus": the enable GPIO on the second bus of a version 7 arbiter, and a GPIO at its address on the first */
 static bool on_second_bus;
@@ -28,7 +28,7 @@ static bool shortest_version, short_complete, other_first, last_word_four;
 static vm_offset_t unmapped;    /* a block ml_io_map() gives nothing for */
 
 /*
- * The controller's firmware, as the RAM disks have it (hakios_image_file below) and as the model takes it: the files
+ * The controller's firmware, as the RAM disks have it (darwin_image_file below) and as the model takes it: the files
  * in the order they are to come, each a TLV file of its type and download mode; what came of each; the segment the
  * model refuses (-1: none).
  */
@@ -67,10 +67,10 @@ extern char log_text[];
 #define CHECK(c, ...) do { if (!(c)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #c); \
 	fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 
-void hakios_rpmh_lock(void) { rpmh_locks++; lock_at_return += in_return; }
-void hakios_rpmh_unlock(void) { CHECK(rpmh_locks > 0, "RPMh lock balanced"); rpmh_locks--; }
-void hakios_spmi_lock(void) { spmi_locks++; lock_at_return += in_return; }
-void hakios_spmi_unlock(void) { CHECK(spmi_locks > 0, "SPMI lock balanced"); spmi_locks--; }
+void darwin_rpmh_lock(void) { rpmh_locks++; lock_at_return += in_return; }
+void darwin_rpmh_unlock(void) { CHECK(rpmh_locks > 0, "RPMh lock balanced"); rpmh_locks--; }
+void darwin_spmi_lock(void) { spmi_locks++; lock_at_return += in_return; }
+void darwin_spmi_unlock(void) { CHECK(spmi_locks > 0, "SPMI lock balanced"); spmi_locks--; }
 
 static void
 pmic_looked(struct spmi_peripheral *p __unused, uint8_t reg)
@@ -249,7 +249,7 @@ voted(void)
 }
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	touches++;
 	if (clocks_off_until_voted && !voted() && ((address >= b->bluetooth.serial_engine &&
@@ -319,7 +319,7 @@ hakios_test_rd(vm_offset_t address)
 }
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	touches++;
 	if (address >= b->bluetooth.serial_engine && address < b->bluetooth.serial_engine + 0x4000) {
@@ -422,14 +422,14 @@ vm_offset_t ml_io_map_wcomb(vm_offset_t phys __unused, vm_size_t size __unused) 
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 /* Avoid collisions with the model headers' rsc/model variables. */
 #include "board/bt_uart.c"
 
 /* the RAM disks' files (board/image.c in the kernel): the model's firmware, in the directory the board names */
 const uint8_t *
-hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out)
+darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out)
 {
 	(void)disk_out;
 	for (unsigned i = 0; i < 2; i++) {
@@ -461,16 +461,16 @@ static void
 setup(void)
 {
 	board = "phone-video";
-	b = hakios_board();
+	b = darwin_board();
 	if (on_second_bus) {
 		/* the same phone on a chip with the arbiter of workbench/devices/phone-buses: version 7, the second
 		 * bus, this system the arbiter's second */
-		static struct hakios_board copy;
+		static struct darwin_board copy;
 
 		copy = *b;
-		for (unsigned i = 0; i < hakios_board_count; i++) {
-			if (!strcmp(hakios_boards[i].name, "phone-buses")) {
-				copy.spmi = hakios_boards[i].spmi;
+		for (unsigned i = 0; i < darwin_board_count; i++) {
+			if (!strcmp(darwin_boards[i].name, "phone-buses")) {
+				copy.spmi = darwin_boards[i].spmi;
 			}
 		}
 		CHECK(copy.spmi.bus == 1 && copy.spmi.channels, "the arbiter of the phone with two buses");
@@ -523,7 +523,7 @@ setup(void)
 static void
 run(void)
 {
-	hakios_bt_uart_init();
+	darwin_bt_uart_init();
 	for (unsigned i = 0; i < 3000 && !logged("bt-uart: done"); i++) {
 		usleep(1000);
 	}
@@ -534,7 +534,7 @@ static void
 quiesce(void)
 {
 	in_return = true;
-	hakios_bt_uart_quiesce();
+	darwin_bt_uart_quiesce();
 	in_return = false;
 	CHECK(en.reg[0x44] == 0, "enable GPIO low");
 	CHECK(clocks[b->bluetooth.vote_register / 4] == ((1u << b->bluetooth.votes[0]) | (1u << 30)), "preserved preexisting GCC votes");
@@ -549,7 +549,7 @@ quiesce(void)
 		}
 	}
 	unsigned count = touches;
-	hakios_bt_uart_quiesce();
+	darwin_bt_uart_quiesce();
 	CHECK(count == touches, "quiesce is idempotent");
 }
 
@@ -699,8 +699,8 @@ main(int argc, char **argv)
 	if (!strcmp(scenario, "no_feature")) {
 		board = "phone-cmd";
 		boot_args = "bt=1";
-		hakios_bt_uart_init();
-		hakios_bt_uart_quiesce();
+		darwin_bt_uart_init();
+		darwin_bt_uart_quiesce();
 		CHECK(!touches && !mappings && logged("lists no \"bluetooth-wcn-uart\""), "feature gate precedes all hardware");
 		fprintf(stderr, "%-20s %s\n", scenario, failures ? "FAILED" : "ok");
 		return failures ? 1 : 0;
@@ -737,12 +737,12 @@ main(int argc, char **argv)
 	}
 	if (!strcmp(scenario, "off") || !strcmp(scenario, "zero")) {
 		boot_args = !strcmp(scenario, "off") ? "" : "bt=0";
-		hakios_bt_uart_init();
-		hakios_bt_uart_quiesce();
+		darwin_bt_uart_init();
+		darwin_bt_uart_quiesce();
 		CHECK(!touches && !mappings && !log_text[0], "off touches/maps/logs nothing");
 	} else if (!strcmp(scenario, "invalid_mode")) {
 		boot_args = "bt=3";
-		hakios_bt_uart_init();
+		darwin_bt_uart_init();
 		for (unsigned i = 0; i < 300 && !logged("bt-uart: done"); i++) {
 			usleep(1000);           /* (time for a thread started after all to have done something) */
 		}

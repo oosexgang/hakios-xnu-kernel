@@ -15,7 +15,7 @@
  *   reads when told through its notification port -- here always empty: nothing is ever asked of the device;
  *   method 2, handle report: one scalar (its time), the input report's bytes;
  *   methods 3 and 5, answers to requests there never are; method 1, the device's end, as closing the connection is.
- * What the device is and gives goes to /dev/hakios-hid (board/hid.c), where backboardd takes it up.
+ * What the device is and gives goes to /dev/darwin-hid (board/hid.c), where backboardd takes it up.
  */
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOLib.h>
@@ -27,12 +27,12 @@
 
 #include "MiniDrivers.h"
 
-extern "C" void hakios_tl(const char * format, ...) __printflike(1, 2);
+extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
 /* (bsd/sys/board/input.h is not seen from iokit/: its constants and the function, again) */
-extern "C" void hakios_hid_post(uint32_t type, uint32_t device, uint64_t time, const void * data, uint32_t length);
-#define HAKIOS_HID_ADD          1
-#define HAKIOS_HID_REPORT       2
-#define HAKIOS_HID_REMOVE       3
+extern "C" void darwin_hid_post(uint32_t type, uint32_t device, uint64_t time, const void * data, uint32_t length);
+#define DARWIN_HID_ADD          1
+#define DARWIN_HID_REPORT       2
+#define DARWIN_HID_REMOVE       3
 
 enum {
 	kMethodCreate = 0,
@@ -68,7 +68,7 @@ class IOHIDResourceDeviceUserClient : public IOUserClient
 {
 	OSDeclareDefaultStructors(IOHIDResourceDeviceUserClient);
 
-	uint32_t fID;                           /* the device's number in /dev/hakios-hid, 0 before it is made */
+	uint32_t fID;                           /* the device's number in /dev/darwin-hid, 0 before it is made */
 	uint32_t fReports;
 	IOHIDUserDevice * fDevice;
 	IOBufferMemoryDescriptor * fQueue;
@@ -118,8 +118,8 @@ void
 IOHIDResourceDeviceUserClient::end(void)
 {
 	if (fID != 0) {
-		hakios_hid_post(HAKIOS_HID_REMOVE, fID, mach_absolute_time(), NULL, 0);
-		hakios_tl("hid: %s's device %u gone (%u reports)\n", fProcess, fID, fReports);
+		darwin_hid_post(DARWIN_HID_REMOVE, fID, mach_absolute_time(), NULL, 0);
+		darwin_tl("hid: %s's device %u gone (%u reports)\n", fProcess, fID, fReports);
 		fID = 0;
 	}
 	if (fDevice != NULL) {
@@ -226,7 +226,7 @@ IOHIDResourceDeviceUserClient::create(IOExternalMethodArguments * args)
 	parsed = OSUnserializeXML((const char *) xml, length, &error);
 	properties = OSDynamicCast(OSDictionary, parsed);
 	if (properties == NULL) {
-		hakios_tl("hid: %s's device: its properties do not read (%s)\n", fProcess,
+		darwin_tl("hid: %s's device: its properties do not read (%s)\n", fProcess,
 		    error != NULL ? error->getCStringNoCopy() : "not a dictionary");
 		OSSafeReleaseNULL(error);
 		OSSafeReleaseNULL(parsed);
@@ -246,8 +246,8 @@ IOHIDResourceDeviceUserClient::create(IOExternalMethodArguments * args)
 			OSSafeReleaseNULL(fDevice);
 		}
 		fID = (uint32_t) OSIncrementAtomic((volatile SInt32 *) &gHIDNextID);
-		hakios_hid_post(HAKIOS_HID_ADD, fID, mach_absolute_time(), xml, length);
-		hakios_tl("hid: %s made device %u, \"%s\": a report descriptor of %u bytes, properties %u bytes\n", fProcess, fID,
+		darwin_hid_post(DARWIN_HID_ADD, fID, mach_absolute_time(), xml, length);
+		darwin_tl("hid: %s made device %u, \"%s\": a report descriptor of %u bytes, properties %u bytes\n", fProcess, fID,
 		    product, descriptor != NULL ? descriptor->getLength() : 0, length);
 	}
 	parsed->release();
@@ -271,9 +271,9 @@ IOHIDResourceDeviceUserClient::handleReport(IOExternalMethodArguments * args)
 	if ((report = structureInput(args, &length, false)) == NULL) {
 		return kIOReturnBadArgument;
 	}
-	hakios_hid_post(HAKIOS_HID_REPORT, fID, time, report, length);
+	darwin_hid_post(DARWIN_HID_REPORT, fID, time, report, length);
 	if (fReports++ < 3) {
-		hakios_tl("hid: device %u: a report of %u bytes (%02x %02x %02x ...)\n", fID, length, report[0],
+		darwin_tl("hid: device %u: a report of %u bytes (%02x %02x %02x ...)\n", fID, length, report[0],
 		    length > 1 ? report[1] : 0, length > 2 ? report[2] : 0);
 	}
 	IOFreeData(report, size + 1);
@@ -299,7 +299,7 @@ IOHIDResourceDeviceUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		return kIOReturnSuccess;
 	default:
 		if (unknown++ < 8) {
-			hakios_tl("hid: %s asks method %u of its device, which there is not here\n", fProcess, selector);
+			darwin_tl("hid: %s asks method %u of its device, which there is not here\n", fProcess, selector);
 		}
 		return kIOReturnUnsupported;
 	}
@@ -313,7 +313,7 @@ MiniIOHIDResourceStart(void)
 
 	if (resources == NULL || service == NULL || !service->init() || !service->attach(resources)) {
 		OSSafeReleaseNULL(service);
-		hakios_tl("hid: cannot create IOHIDResource\n");
+		darwin_tl("hid: cannot create IOHIDResource\n");
 		return;
 	}
 	if (!service->start(resources)) {

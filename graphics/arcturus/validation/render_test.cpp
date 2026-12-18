@@ -3318,7 +3318,7 @@ TEST(static_groups_leave_each_draw_the_registers_it_has_without_them) {
 }
 
 // (a profiler preloaded into the test samples only between these: the encoding, not the fake GPU's run of it)
-extern "C" void hakios_bench_mark(int encoding) __attribute__((weak));
+extern "C" void darwin_bench_mark(int encoding) __attribute__((weak));
 TEST(the_cost_of_a_draw_on_this_machine) {
     Rig r;
     auto t = target(r, 828, 1792);
@@ -3342,12 +3342,12 @@ TEST(the_cost_of_a_draw_on_this_machine) {
         for (int round = 0; round < rounds; round++) {
             auto cb = r.queue->commandBuffer();
             const auto t0 = std::chrono::steady_clock::now();
-            if (hakios_bench_mark != nullptr) hakios_bench_mark(1);
+            if (darwin_bench_mark != nullptr) darwin_bench_mark(1);
             for (int i = 0; i < draws; i++) {
                 const bool textured = shape % 3 == 1 || (shape % 3 == 2 && (i & 1));
                 CHECK(cb->draw(textured ? tp : fp, a, wholeDraw(6, 828, 1792), Bindings{}, textured ? fsb : Bindings{}, o));
             }
-            if (hakios_bench_mark != nullptr) hakios_bench_mark(0);
+            if (darwin_bench_mark != nullptr) darwin_bench_mark(0);
             const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / draws;
             best = std::min(best, us);
             cb->commit();

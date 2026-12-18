@@ -14,14 +14,14 @@
  * whoever asks, and what it can and cannot lay over one is what its refusals are about.
  *
  * What this does NOT contain: a texture class. The object Metal gets back has to be the
- * driver's own HakiosMetalTexture, because that is what the render encoder binds, so
+ * driver's own DarwinMetalTexture, because that is what the render encoder binds, so
  * this side stops at `struct rwa_texture *` and ../../components/metal/src/metal_driver.m wraps it. The split is
  * deliberate: the surface, its geometry and every refusal are here, and the Objective-C
  * object stays where its class is.
  */
 
-#ifndef HAKIOS_DRAWABLE_H
-#define HAKIOS_DRAWABLE_H
+#ifndef DARWIN_DRAWABLE_H
+#define DARWIN_DRAWABLE_H
 
 #include <IOKit/IOKitLib.h>
 #include <stddef.h>
@@ -35,8 +35,8 @@ struct rwa_device;
 struct rwa_texture;
 
 /*
- * What the kernel answers about an IOSurface, and the request it answers in: kHakiosSurface
- * (0x7e) on HakiosGPUUserClient, `struct hakios_surface` in
+ * What the kernel answers about an IOSurface, and the request it answers in: kDarwinSurface
+ * (0x7e) on DarwinGPUUserClient, `struct darwin_surface` in
  * xnu/files/iokit/Kernel/BoardGPU.cpp. Field for field the same, and declared here rather
  * than included for the reason ../../components/metal/src/metal_driver.m gives for the Mesa contract: userland/build.sh
  * knows nothing of the kernel tree.
@@ -53,7 +53,7 @@ struct rwd_surface {
 	uint32_t pixelFormat, planes;     /* because MiniIOSurface substitutes some formats */
 };
 
-#define RWD_DESCRIBE 0xffffffffu          /* kHakiosDescribe: answer, allocate nothing */
+#define RWD_DESCRIBE 0xffffffffu          /* kDarwinDescribe: answer, allocate nothing */
 
 /*
  * The shape, in the same fields and the same order as `struct rwa_texture_shape`
@@ -159,7 +159,7 @@ int rwd_format_of_metal(unsigned metal_pixel_format, uint32_t *fourcc,
  * Objective-C object.
  *
  * `want` is the shape the caller read out of the MTLTextureDescriptor; `mesa_device` is the
- * value of -[HakiosMetalDevice mesaDevice]. On success the surface's buffer is taken, a
+ * value of -[DarwinMetalDevice mesaDevice]. On success the surface's buffer is taken, a
  * texture over it is returned, and `took` carries the kernel's answer so the caller can give
  * the buffer back when the texture dies. On failure NULL and a sentence, and nothing is left
  * taken.
@@ -198,4 +198,4 @@ int rwd_import_available(void);
 }
 #endif
 
-#endif /* HAKIOS_DRAWABLE_H */
+#endif /* DARWIN_DRAWABLE_H */

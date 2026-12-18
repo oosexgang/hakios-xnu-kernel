@@ -1,5 +1,5 @@
 /*
- * (hakios) This is vcvkk's plug-in (github.com/vcvkk/darwin-redwood, branch hakios-workspace, userland/src/ArcturusEngine.m
+ * (darwin) This is vcvkk's plug-in (github.com/vcvkk/darwin-redwood, branch darwin-workspace, userland/src/ArcturusEngine.m
  * at eb9fdf5), the one that serves CoreAnimation's window server, with what this tree adds for it: CoreAnimation's
  * shaders chosen by pipeline (hm_bitcode_for()), QuartzCore's pipeline library given a default.metallib, stand-ins for
  * functions the library lacks (hm_stand_ins), and the device shown to the window server alone (metal_all=1: all).
@@ -7,7 +7,7 @@
  * tools/ca-metallib.py.
  */
 /*
- * ArcturusEngine: the Metal plug-in of hakios, over the C interface of arcturus-engine.
+ * ArcturusEngine: the Metal plug-in of darwin, over the C interface of arcturus-engine.
  *
  * Metal.framework finds a GPU by reading MetalPluginName and MetalPluginClassName off the IOAcceleratorES service
  * (docs: the kernel's IOAcceleratorES::setProperties, behind boot-arg metal=1), opens
@@ -142,7 +142,7 @@ hm_print(const char *fmt, ...)
 	}
 	va_end(ap);
 	/* An application's stderr is /dev/null (a launchd job's is the log); there the line goes to the console instead, as
-	 * libhakios.sb.dylib's does in the programs it is given to, so that what this plug-in says inside Maps is read too */
+	 * libdarwin.sb.dylib's does in the programs it is given to, so that what this plug-in says inside Maps is read too */
 	{
 		int fd = hm_print_fd;
 
@@ -577,13 +577,13 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 
 @interface ArcturusDevice : _MTLDevice {
 	io_service_t _acceleratorService;        /* the IOAcceleratorES service Metal handed us */
-	arcturus_engine_device *_gpu;               /* arcturus-engine's device: the kernel's HakiosGPU client */
+	arcturus_engine_device *_gpu;               /* arcturus-engine's device: the kernel's DarwinGPU client */
 	struct MTLTargetDeviceArch _target;      /* answered by pointer: see -targetDeviceInfo */
 	char _targetName[96];                    /* the bytes _target.name points at, inside the object */
 	id _architecture;                        /* iOS 26 and later: -targetDeviceArchitecture's object, made once */
 	NSString *_name;
 }
-- (arcturus_engine_device *)hakiosDevice;
+- (arcturus_engine_device *)darwinDevice;
 @end
 
 @interface ArcturusBuffer : _MTLResource {
@@ -595,10 +595,10 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 	void *_callerBytes;
 	NSUInteger _callerLength;
 }
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device length:(NSUInteger)length;
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device length:(NSUInteger)length zero:(BOOL)zero;
-- (void)hakiosSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length;
-- (arcturus_engine_buffer *)hakiosBuffer;
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device length:(NSUInteger)length;
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device length:(NSUInteger)length zero:(BOOL)zero;
+- (void)darwinSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length;
+- (arcturus_engine_buffer *)darwinBuffer;
 - (void *)contents;
 @end
 
@@ -644,16 +644,16 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 	NSUInteger _askedSamples;           /* a multisample texture given fewer samples than asked (hm_target_samples): what it answers */
 	MTLPixelFormat _askedFormat;        /* a Depth16Unorm texture, kept as Depth32Float (hm_depth16): the format it answers */
 }
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device texture:(arcturus_engine_texture *)texture
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device texture:(arcturus_engine_texture *)texture
 			  descriptor:(MTLTextureDescriptor *)descriptor usage:(MTLTextureUsage)usage;
-- (arcturus_engine_texture *)hakiosTexture;
-- (void)hakiosSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane;
-- (void)hakiosShadow:(IOSurfaceRef)surface;
-- (BOOL)hakiosIsShadow;
-- (BOOL)hakiosIsTurned;
-- (void)hakiosTurnInto:(arcturus_engine_cb *)cb;
-- (void)hakiosSetTurned:(arcturus_engine_texture *)surface rotation:(unsigned)rotation;
-- (void)hakiosWriteBackShadow;
+- (arcturus_engine_texture *)darwinTexture;
+- (void)darwinSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane;
+- (void)darwinShadow:(IOSurfaceRef)surface;
+- (BOOL)darwinIsShadow;
+- (BOOL)darwinIsTurned;
+- (void)darwinTurnInto:(arcturus_engine_cb *)cb;
+- (void)darwinSetTurned:(arcturus_engine_texture *)surface rotation:(unsigned)rotation;
+- (void)darwinWriteBackShadow;
 static void hm_fps_shadow(BOOL in, double seconds);   /* metal_fps's count of the copies below */
 static void hm_fps_encoded(double seconds, BOOL held);   /* metal_fps: a buffer's making to its commit */
 static BOOL hm_timeline_on(void);   /* metal_fps=timeline */
@@ -663,25 +663,25 @@ static void hm_fps_core(double seconds);   /* metal_fps: the core's time in a dr
 static BOOL hm_fps_on(void);                          /* metal_fps: command buffers timed pass by pass */
 static NSUInteger hm_target_samples(NSUInteger asked);       /* metal_max_samples: the samples a multisample target is given */
 #define HM_CACHE_DIR  "/private/var/db/arcturus-engine-cache"     /* compiled stages, kept across boots by var_store */
-/* where the small image is mounted, every path of it below: /hakios as common's mkimage26.py mounts it; a tree that mounts
+/* where the small image is mounted, every path of it below: /darwin as common's mkimage26.py mounts it; a tree that mounts
  * it elsewhere says so when it builds the plug-in (-DHM_IMAGE_ROOT=...) -- with the path written out, the seed of the
  * stage cache, QuartzCore-default.metallib and the Vulkan driver were looked for where that tree had nothing */
 #ifndef HM_IMAGE_ROOT
-#define HM_IMAGE_ROOT "/hakios"
+#define HM_IMAGE_ROOT "/darwin"
 #endif
 #define HM_CACHE_SEED HM_IMAGE_ROOT "/share/arcturus-engine-cache"     /* the same, baked into the image (read-only) */
 static BOOL hm_gmem_on(void);                         /* metal_gmem=1: tiled rendering where a pass allows it */
 static BOOL hm_binning_on(void);                      /* metal_gmem_binning=1: the hardware's binning in GMEM passes */
 static unsigned hm_gmem_off(void);                    /* metal_gmem_off=N: GMEM's refinements off, by bit */
 static unsigned hm_gmem_max_tiles(void);              /* metal_gmem_max_tiles=N: tile cap for single-sample GMEM */
-- (void)hakiosShadowYCbCr:(IOSurfaceRef)surface format:(MTLPixelFormat)format;
-- (void)hakiosRefreshShadow;
-- (void)hakiosSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length;
-- (unsigned)hakiosStorageKind;   /* metal_fps=timeline: 0 a surface's, else 1 + its storage mode */
-- (BOOL)hakiosMemoryless;         /* asked for with MTLStorageModeMemoryless */
-- (void)hakiosKeepMemoryAs:(const unsigned *)shape;   /* its memory to hm_memoryless_give at dealloc, as a texture of SHAPE */
-- (void)hakiosAskedSamples:(NSUInteger)count;   /* a multisample texture given fewer samples (hm_target_samples): the count it answers */
-- (void)hakiosAskedFormat:(MTLPixelFormat)format;   /* a Depth16Unorm texture kept as Depth32Float: the format it answers */
+- (void)darwinShadowYCbCr:(IOSurfaceRef)surface format:(MTLPixelFormat)format;
+- (void)darwinRefreshShadow;
+- (void)darwinSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length;
+- (unsigned)darwinStorageKind;   /* metal_fps=timeline: 0 a surface's, else 1 + its storage mode */
+- (BOOL)darwinMemoryless;         /* asked for with MTLStorageModeMemoryless */
+- (void)darwinKeepMemoryAs:(const unsigned *)shape;   /* its memory to hm_memoryless_give at dealloc, as a texture of SHAPE */
+- (void)darwinAskedSamples:(NSUInteger)count;   /* a multisample texture given fewer samples (hm_target_samples): the count it answers */
+- (void)darwinAskedFormat:(MTLPixelFormat)format;   /* a Depth16Unorm texture kept as Depth32Float: the format it answers */
 @end
 
 /* A sampler state: arcturus-engine's four TEX_SAMP words, computed once from the descriptor, under Metal's own base class
@@ -740,9 +740,9 @@ static unsigned hm_gmem_max_tiles(void);              /* metal_gmem_max_tiles=N:
 	NSMutableArray *_listeners;          /* { value, listener, block }, under _lock */
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
-- (void)hakiosSignal:(uint64_t)value;
-- (BOOL)hakiosReached:(uint64_t)value;
-- (void)hakiosWaitFor:(uint64_t)value;
+- (void)darwinSignal:(uint64_t)value;
+- (BOOL)darwinReached:(uint64_t)value;
+- (void)darwinWaitFor:(uint64_t)value;
 @end
 
 @implementation ArcturusEvent
@@ -781,11 +781,11 @@ static unsigned hm_gmem_max_tiles(void);              /* metal_gmem_max_tiles=N:
 	[_lock unlock];
 	return v;
 }
-- (void)setSignaledValue:(uint64_t)value { [self hakiosSignal:value]; }
+- (void)setSignaledValue:(uint64_t)value { [self darwinSignal:value]; }
 
 /* the value set (a completing command buffer's signal, or the processor's), the waiters woken, and every listener whose
  * value it reaches called on its own dispatch queue, once */
-- (void)hakiosSignal:(uint64_t)value
+- (void)darwinSignal:(uint64_t)value
 {
 	NSMutableArray *due = [NSMutableArray array];
 
@@ -811,11 +811,11 @@ static unsigned hm_gmem_max_tiles(void);              /* metal_gmem_max_tiles=N:
 		});
 	}
 }
-- (BOOL)hakiosReached:(uint64_t)value
+- (BOOL)darwinReached:(uint64_t)value
 {
 	return [self signaledValue] >= value;
 }
-- (void)hakiosWaitFor:(uint64_t)value
+- (void)darwinWaitFor:(uint64_t)value
 {
 	[_lock lock];
 	while (_value < value) {
@@ -935,7 +935,7 @@ hm_tight_level(NSUInteger width, NSUInteger height, NSUInteger levels, unsigned 
  * file's bytes against before it hands them over untouched. Zero, the name of no layout at all: what a process without
  * a Metal device writes, a plain ATX. This layout IS plain -- blocks in rows, levels one after another -- so the two
  * are the same bytes, and a file staged here must read as one by every process. With a name of its own
- * ("hakios-tight-v1" until 30.11) a poster's snapshot, written by its extension (shown the device), was a twiddled
+ * ("darwin-tight-v1" until 30.11) a poster's snapshot, written by its extension (shown the device), was a twiddled
  * ATX of an unknown GPU to PosterBoard and Settings (not shown it), which drew nothing: Astronomy's previews in the
  * wallpaper gallery, black. */
 struct hm_watermark { uint64_t a, b; };
@@ -1034,7 +1034,7 @@ hm_layout_rows(ArcturusTextureLayout *l, unsigned bw, unsigned bh, unsigned byte
 	char _source[96];                         /* where the layout came from, for a refusal to say */
 }
 - (instancetype)initWithDevice:(id)device arguments:(NSArray *)arguments;
-- (void)hakiosSetSource:(const char *)source;
+- (void)darwinSetSource:(const char *)source;
 - (instancetype)initWithDevice:(id)device ids:(const unsigned *)ids offsets:(const unsigned *)offsets count:(NSUInteger)count;
 - (instancetype)initWithDevice:(id)device ids:(const NSUInteger *)ids offsets:(const NSUInteger *)offsets strides:(const NSUInteger *)strides
 			lengths:(const NSUInteger *)lengths data:(const BOOL *)data count:(NSUInteger)count length:(NSUInteger)length
@@ -1158,7 +1158,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 	return self;
 }
 
-/* a set as a pipeline's reflection lays it out (HakiosReflBufferBinding): every member's own offset, element size,
+/* a set as a pipeline's reflection lays it out (DarwinReflBufferBinding): every member's own offset, element size,
  * array length and whether it is a number, and the set's size and alignment as the shader has them */
 - (instancetype)initWithDevice:(id)device ids:(const NSUInteger *)ids offsets:(const NSUInteger *)offsets strides:(const NSUInteger *)strides
 			lengths:(const NSUInteger *)lengths data:(const BOOL *)data count:(NSUInteger)count length:(NSUInteger)length
@@ -1204,7 +1204,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 - (id<MTLDevice>)device { return _device; }
 - (NSString *)label { return _label; }
 - (void)setLabel:(NSString *)label { [label retain]; [_label release]; _label = label; }
-- (void)hakiosSetSource:(const char *)source { snprintf(_source, sizeof(_source), "%s", source); }
+- (void)darwinSetSource:(const char *)source { snprintf(_source, sizeof(_source), "%s", source); }
 - (NSUInteger)encodedLength { return _length; }
 - (NSUInteger)alignment { return _alignment != 0 ? _alignment : 8; }
 
@@ -1222,7 +1222,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 }
 
 /* the eight bytes of member ID's element ELEMENT in the buffer set above, or NULL (said once) */
-- (uint64_t *)hakiosSlot:(NSUInteger)index element:(NSUInteger)element
+- (uint64_t *)darwinSlot:(NSUInteger)index element:(NSUInteger)element
 {
 	if (_buffer == nil) {
 		HM_ONCE("an argument encoder was given a member before an argument buffer; nothing is written\n");
@@ -1252,7 +1252,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 
 - (void)setBuffer:(id)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index
 {
-	uint64_t *w = [self hakiosSlot:index element:0];
+	uint64_t *w = [self darwinSlot:index element:0];
 	if (w != NULL) *w = buffer != nil ? [(id<MTLBuffer>)buffer gpuAddress] + offset : 0;
 }
 
@@ -1263,7 +1263,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 
 - (void)setTexture:(id)texture atIndex:(NSUInteger)index
 {
-	uint64_t *w = [self hakiosSlot:index element:0];
+	uint64_t *w = [self darwinSlot:index element:0];
 	if (w != NULL) *w = texture != nil ? [(id<MTLTexture>)texture gpuResourceID]._impl : 0;
 }
 
@@ -1274,7 +1274,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 
 - (void)setSamplerState:(id)sampler atIndex:(NSUInteger)index
 {
-	uint64_t *w = [self hakiosSlot:index element:0];
+	uint64_t *w = [self darwinSlot:index element:0];
 	if (w != NULL) *w = sampler != nil ? [(id<MTLSamplerState>)sampler gpuResourceID]._impl : 0;
 }
 
@@ -1293,7 +1293,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 			return NULL;
 		}
 	}
-	return [self hakiosSlot:index element:0];
+	return [self darwinSlot:index element:0];
 }
 
 - (id)newArgumentEncoderForBufferAtIndex:(NSUInteger)index
@@ -1314,7 +1314,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
  * the text's lines. An argument buffer's binding carries the set's layout as well, so that the device's
  * -newArgumentEncoderWithBufferBinding: makes an encoder of it.
  */
-@interface HakiosReflTexture : MTLTextureReferenceType {
+@interface DarwinReflTexture : MTLTextureReferenceType {
 @public
 	MTLDataType _textureDataType;
 	MTLTextureType _textureType;
@@ -1323,7 +1323,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 }
 @end
 
-@implementation HakiosReflTexture
+@implementation DarwinReflTexture
 - (MTLDataType)dataType { return MTLDataTypeTexture; }
 - (MTLDataType)textureDataType { return _textureDataType; }
 - (MTLTextureType)textureType { return _textureType; }
@@ -1331,13 +1331,13 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 - (BOOL)isDepthTexture { return _depth; }
 @end
 
-@interface HakiosReflStruct : MTLStructType {
+@interface DarwinReflStruct : MTLStructType {
 @public
 	NSArray *_members;
 }
 @end
 
-@implementation HakiosReflStruct
+@implementation DarwinReflStruct
 - (void)dealloc { [_members release]; [super dealloc]; }
 - (MTLDataType)dataType { return MTLDataTypeStruct; }
 - (NSArray *)members { return _members; }
@@ -1350,7 +1350,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 }
 @end
 
-@interface HakiosReflPointer : MTLPointerType {
+@interface DarwinReflPointer : MTLPointerType {
 @public
 	MTLDataType _elementType;
 	MTLArgumentAccess _access;
@@ -1360,7 +1360,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 }
 @end
 
-@implementation HakiosReflPointer
+@implementation DarwinReflPointer
 - (void)dealloc { [_struct release]; [super dealloc]; }
 - (MTLDataType)dataType { return MTLDataTypePointer; }
 - (MTLDataType)elementType { return _elementType; }
@@ -1372,7 +1372,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 - (MTLArrayType *)elementArrayType { return nil; }
 @end
 
-@interface HakiosReflArray : MTLArrayType {
+@interface DarwinReflArray : MTLArrayType {
 @public
 	MTLDataType _elementType;
 	NSUInteger _length, _stride, _indexStride;
@@ -1382,7 +1382,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 }
 @end
 
-@implementation HakiosReflArray
+@implementation DarwinReflArray
 - (void)dealloc { [_struct release]; [_texture release]; [_pointer release]; [super dealloc]; }
 - (MTLDataType)dataType { return MTLDataTypeArray; }
 - (MTLDataType)elementType { return _elementType; }
@@ -1395,7 +1395,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 - (MTLPointerType *)elementPointerType { return _pointer; }
 @end
 
-@interface HakiosReflMember : MTLStructMember {
+@interface DarwinReflMember : MTLStructMember {
 @public
 	NSString *_name;
 	NSUInteger _offset, _argumentIndex, _size;   /* _size: an element's bytes (the reflection's own, not Metal's) */
@@ -1407,7 +1407,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 }
 @end
 
-@implementation HakiosReflMember
+@implementation DarwinReflMember
 - (void)dealloc { [_name release]; [_struct release]; [_array release]; [_texture release]; [_pointer release]; [super dealloc]; }
 - (NSString *)name { return _name; }
 - (NSUInteger)offset { return _offset; }
@@ -1424,7 +1424,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 }
 @end
 
-@interface HakiosReflBinding : NSObject <MTLBinding> {
+@interface DarwinReflBinding : NSObject <MTLBinding> {
 @public
 	NSString *_name;
 	MTLBindingType _type;
@@ -1434,7 +1434,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 }
 @end
 
-@implementation HakiosReflBinding
+@implementation DarwinReflBinding
 - (void)dealloc { [_name release]; [super dealloc]; }
 - (NSString *)name { return _name; }
 - (MTLBindingType)type { return _type; }
@@ -1449,7 +1449,7 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 }
 @end
 
-@interface HakiosReflBufferBinding : HakiosReflBinding <MTLBufferBinding> {
+@interface DarwinReflBufferBinding : DarwinReflBinding <MTLBufferBinding> {
 @public
 	NSUInteger _alignment, _dataSize;
 	MTLDataType _dataType;
@@ -1461,11 +1461,11 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 	NSUInteger *_ids, *_offsets, *_strides, *_lengths;
 	BOOL *_data;
 }
-- (void)hakiosLayOut:(NSArray *)members;
-- (id)hakiosEncoderWithDevice:(id)device;
+- (void)darwinLayOut:(NSArray *)members;
+- (id)darwinEncoderWithDevice:(id)device;
 @end
 
-@implementation HakiosReflBufferBinding
+@implementation DarwinReflBufferBinding
 - (void)dealloc
 {
 	free(_ids);
@@ -1492,11 +1492,11 @@ hm_refl_descriptor(MTLDataType type)
 /* the set's members as an encoder lays them out: a member a row; a struct member that holds descriptors -- VFX's
  * texture2d_wrapper -- its members, each a row at the struct's offset plus its own (their ids are already absolute),
  * as the front end flattens it (argbuf_members) */
-- (void)hakiosLayOut:(NSArray *)members
+- (void)darwinLayOut:(NSArray *)members
 {
 	NSUInteger cap = 0;
 
-	for (HakiosReflMember *m in members) {
+	for (DarwinReflMember *m in members) {
 		cap += 1 + (m->_struct != nil ? [[m->_struct members] count] : 0);
 	}
 	_isSet = YES;
@@ -1506,16 +1506,16 @@ hm_refl_descriptor(MTLDataType type)
 	_lengths = calloc(cap + 1, sizeof(NSUInteger));
 	_data = calloc(cap + 1, sizeof(BOOL));
 	_setCount = 0;
-	for (HakiosReflMember *m in members) {
+	for (DarwinReflMember *m in members) {
 		const MTLDataType element = m->_array != nil ? [m->_array elementType] : m->_dataType;
 		const NSUInteger length = m->_array != nil ? [m->_array arrayLength] : 1;
 		BOOL inner = NO;
 
 		if (m->_struct != nil) {
-			for (HakiosReflMember *i in [m->_struct members]) inner |= hm_refl_descriptor(i->_dataType);
+			for (DarwinReflMember *i in [m->_struct members]) inner |= hm_refl_descriptor(i->_dataType);
 		}
 		if (inner) {
-			for (HakiosReflMember *i in [m->_struct members]) {
+			for (DarwinReflMember *i in [m->_struct members]) {
 				const BOOL descriptor = hm_refl_descriptor(i->_dataType);
 
 				_ids[_setCount] = i->_argumentIndex;
@@ -1536,14 +1536,14 @@ hm_refl_descriptor(MTLDataType type)
 	}
 }
 
-- (id)hakiosEncoderWithDevice:(id)device
+- (id)darwinEncoderWithDevice:(id)device
 {
 	return [[ArcturusArgumentEncoder alloc] initWithDevice:device ids:_ids offsets:_offsets strides:_strides lengths:_lengths
 							       data:_data count:_setCount length:_dataSize alignment:_alignment];
 }
 @end
 
-@interface HakiosReflTextureBinding : HakiosReflBinding <MTLTextureBinding> {
+@interface DarwinReflTextureBinding : DarwinReflBinding <MTLTextureBinding> {
 @public
 	MTLTextureType _textureType;
 	MTLDataType _textureDataType;
@@ -1552,31 +1552,31 @@ hm_refl_descriptor(MTLDataType type)
 }
 @end
 
-@implementation HakiosReflTextureBinding
+@implementation DarwinReflTextureBinding
 - (MTLTextureType)textureType { return _textureType; }
 - (MTLDataType)textureDataType { return _textureDataType; }
 - (BOOL)isDepthTexture { return _depth; }
 - (NSUInteger)arrayLength { return _arrayLength; }
 @end
 
-@interface HakiosReflThreadgroupBinding : HakiosReflBinding <MTLThreadgroupBinding> {
+@interface DarwinReflThreadgroupBinding : DarwinReflBinding <MTLThreadgroupBinding> {
 @public
 	NSUInteger _alignment, _dataSize;
 }
 @end
 
-@implementation HakiosReflThreadgroupBinding
+@implementation DarwinReflThreadgroupBinding
 - (NSUInteger)threadgroupMemoryAlignment { return _alignment; }
 - (NSUInteger)threadgroupMemoryDataSize { return _dataSize; }
 @end
 
-@interface HakiosReflRender : MTLRenderPipelineReflection {
+@interface DarwinReflRender : MTLRenderPipelineReflection {
 @public
 	NSArray *_vertex, *_fragment;
 }
 @end
 
-@implementation HakiosReflRender
+@implementation DarwinReflRender
 - (void)dealloc { [_vertex release]; [_fragment release]; [super dealloc]; }
 - (NSArray *)vertexBindings { return _vertex; }
 - (NSArray *)fragmentBindings { return _fragment; }
@@ -1588,13 +1588,13 @@ hm_refl_descriptor(MTLDataType type)
 - (NSArray *)tileArguments { return @[]; }
 @end
 
-@interface HakiosReflCompute : MTLComputePipelineReflection {
+@interface DarwinReflCompute : MTLComputePipelineReflection {
 @public
 	NSArray *_bindings;
 }
 @end
 
-@implementation HakiosReflCompute
+@implementation DarwinReflCompute
 - (void)dealloc { [_bindings release]; [super dealloc]; }
 - (NSArray *)bindings { return _bindings; }
 - (NSArray *)arguments { return @[]; }
@@ -1633,7 +1633,7 @@ hm_refl_number(const char *name)
 }
 
 /* a texture's type, its elements' type, access and depth from its MSL name ("texture2d_array<half, sample>") */
-static HakiosReflTexture *
+static DarwinReflTexture *
 hm_refl_texture(const char *name)
 {
 	static const struct { const char *name; MTLTextureType type; BOOL depth; } kinds[] = {
@@ -1646,7 +1646,7 @@ hm_refl_texture(const char *name)
 		{ "depth2d_ms", MTLTextureType2DMultisample, YES }, { "depth2d_ms_array", MTLTextureType2DMultisampleArray, YES },
 		{ "depthcube", MTLTextureTypeCube, YES }, { "depthcube_array", MTLTextureTypeCubeArray, YES },
 	};
-	HakiosReflTexture *t = [[[HakiosReflTexture alloc] init] autorelease];
+	DarwinReflTexture *t = [[[DarwinReflTexture alloc] init] autorelease];
 	const char *lt = name != NULL ? strchr(name, '<') : NULL;
 	const size_t head = lt != NULL ? (size_t)(lt - name) : (name != NULL ? strlen(name) : 0);
 
@@ -1678,10 +1678,10 @@ hm_refl_texture(const char *name)
 	return t;
 }
 
-static HakiosReflStruct *
+static DarwinReflStruct *
 hm_refl_struct(NSArray *members)
 {
-	HakiosReflStruct *st = [[[HakiosReflStruct alloc] init] autorelease];
+	DarwinReflStruct *st = [[[DarwinReflStruct alloc] init] autorelease];
 
 	st->_members = [members copy];
 	return st;
@@ -1712,7 +1712,7 @@ hm_refl_members(NSArray *lines, NSUInteger *at, NSUInteger depth)
 			const long long ident = strtoll([f[5] UTF8String], NULL, 10);
 			const char kind = [f[6] length] ? [f[6] characterAtIndex:0] : 'o', *type = [f[8] UTF8String];
 			NSArray *inner = kind == 'x' || kind == 'b' ? hm_refl_members(lines, at, depth + 1) : nil;
-			HakiosReflMember *m = [[HakiosReflMember alloc] init];
+			DarwinReflMember *m = [[DarwinReflMember alloc] init];
 			MTLDataType element;
 			id st = nil, tex = nil, ptr = nil;
 
@@ -1733,7 +1733,7 @@ hm_refl_members(NSArray *lines, NSUInteger *at, NSUInteger depth)
 				element = MTLDataTypeSampler;
 				break;
 			case 'b': {
-				HakiosReflPointer *p = [[[HakiosReflPointer alloc] init] autorelease];
+				DarwinReflPointer *p = [[[DarwinReflPointer alloc] init] autorelease];
 
 				element = MTLDataTypePointer;
 				p->_struct = [inner count] ? [hm_refl_struct(inner) retain] : nil;
@@ -1750,7 +1750,7 @@ hm_refl_members(NSArray *lines, NSUInteger *at, NSUInteger depth)
 				break;
 			}
 			if (count > 0) {
-				HakiosReflArray *a = [[HakiosReflArray alloc] init];
+				DarwinReflArray *a = [[DarwinReflArray alloc] init];
 
 				a->_elementType = element;
 				a->_length = count;
@@ -1801,8 +1801,8 @@ hm_refl_bindings(NSData *air, NSString *function)
 
 		if ((tag == 'A' || tag == 'B') && [f count] >= 10) {
 			NSArray *members = hm_refl_members(lines, &at, 0);
-			HakiosReflBufferBinding *b = [[HakiosReflBufferBinding alloc] init];
-			HakiosReflPointer *p = [[HakiosReflPointer alloc] init];
+			DarwinReflBufferBinding *b = [[DarwinReflBufferBinding alloc] init];
+			DarwinReflPointer *p = [[DarwinReflPointer alloc] init];
 
 			b->_name = [f[8] copy];
 			b->_type = MTLBindingTypeBuffer;
@@ -1820,12 +1820,12 @@ hm_refl_bindings(NSData *air, NSString *function)
 			p->_argumentBuffer = tag == 'A';
 			p->_struct = [b->_struct retain];
 			b->_pointer = p;
-			if (tag == 'A') [b hakiosLayOut:members];
+			if (tag == 'A') [b darwinLayOut:members];
 			[bindings addObject:b];
 			[b release];
 		} else if (tag == 'T' && [f count] >= 7) {
-			HakiosReflTextureBinding *t = [[HakiosReflTextureBinding alloc] init];
-			HakiosReflTexture *tt = hm_refl_texture([f[6] UTF8String]);
+			DarwinReflTextureBinding *t = [[DarwinReflTextureBinding alloc] init];
+			DarwinReflTexture *tt = hm_refl_texture([f[6] UTF8String]);
 
 			t->_name = [f[5] copy];
 			t->_type = MTLBindingTypeTexture;
@@ -1839,7 +1839,7 @@ hm_refl_bindings(NSData *air, NSString *function)
 			[bindings addObject:t];
 			[t release];
 		} else if (tag == 'S' && [f count] >= 5) {
-			HakiosReflBinding *b = [[HakiosReflBinding alloc] init];
+			DarwinReflBinding *b = [[DarwinReflBinding alloc] init];
 
 			b->_name = [f[4] copy];
 			b->_type = MTLBindingTypeSampler;
@@ -1848,7 +1848,7 @@ hm_refl_bindings(NSData *air, NSString *function)
 			[bindings addObject:b];
 			[b release];
 		} else if (tag == 'G' && [f count] >= 5) {
-			HakiosReflThreadgroupBinding *g = [[HakiosReflThreadgroupBinding alloc] init];
+			DarwinReflThreadgroupBinding *g = [[DarwinReflThreadgroupBinding alloc] init];
 
 			g->_name = [f[4] copy];
 			g->_type = MTLBindingTypeThreadgroupMemory;
@@ -1883,10 +1883,10 @@ static MTLRenderPipelineReflection *
 hm_refl_render(MTLRenderPipelineDescriptor *descriptor)
 {
 	NSArray *vertex = hm_refl_function([descriptor vertexFunction]), *fragment = hm_refl_function([descriptor fragmentFunction]);
-	HakiosReflRender *r;
+	DarwinReflRender *r;
 
 	if (vertex == nil || fragment == nil) return nil;
-	r = [[[HakiosReflRender alloc] init] autorelease];
+	r = [[[DarwinReflRender alloc] init] autorelease];
 	r->_vertex = [vertex retain];
 	r->_fragment = [fragment retain];
 	return r;
@@ -1896,10 +1896,10 @@ static MTLComputePipelineReflection *
 hm_refl_compute(id function)
 {
 	NSArray *bindings = hm_refl_function(function);
-	HakiosReflCompute *r;
+	DarwinReflCompute *r;
 
 	if (bindings == nil) return nil;
-	r = [[[HakiosReflCompute alloc] init] autorelease];
+	r = [[[DarwinReflCompute alloc] init] autorelease];
 	r->_bindings = [bindings retain];
 	return r;
 }
@@ -1956,7 +1956,7 @@ HM_REFUSES_OUT_LOUD
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { (void)state; return MTLPurgeableStateNonVolatile; }
 
 /* a resource from the budget: the device's own allocation, refused (nil) when it would overrun the heap, as Metal's is */
-- (id)hakiosCounted:(id)resource
+- (id)darwinCounted:(id)resource
 {
 	NSUInteger size = resource != nil ? [(id<MTLResource>)resource allocatedSize] : 0;
 
@@ -1971,14 +1971,14 @@ HM_REFUSES_OUT_LOUD
 - (id)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options
 {
 	HM_MAIN_TIMED("newBufferWithLength");
-	return [self hakiosCounted:[_device newBufferWithLength:length options:options]];
+	return [self darwinCounted:[_device newBufferWithLength:length options:options]];
 }
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
 {
-	return [self hakiosCounted:[_device newTextureWithDescriptor:descriptor]];
+	return [self darwinCounted:[_device newTextureWithDescriptor:descriptor]];
 }
 /* a resource at an offset of a placement heap: its own allocation, refused (nil) only where it would not fit the heap there */
-- (id)hakiosPlaced:(id)resource offset:(NSUInteger)offset
+- (id)darwinPlaced:(id)resource offset:(NSUInteger)offset
 {
 	NSUInteger size = resource != nil ? [(id<MTLResource>)resource allocatedSize] : 0;
 
@@ -1996,22 +1996,22 @@ HM_REFUSES_OUT_LOUD
 - (id)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options offset:(NSUInteger)offset
 {
 	HM_MAIN_TIMED("newBufferWithLength");
-	return [self hakiosPlaced:[_device newBufferWithLength:length options:options] offset:offset];
+	return [self darwinPlaced:[_device newBufferWithLength:length options:options] offset:offset];
 }
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset
 {
-	return [self hakiosPlaced:[_device newTextureWithDescriptor:descriptor] offset:offset];
+	return [self darwinPlaced:[_device newTextureWithDescriptor:descriptor] offset:offset];
 }
 /* acceleration structures belong to ray tracing, which this GPU's path does not have (the device has none either) */
-- (id)newAccelerationStructureWithSize:(NSUInteger)size { (void)size; return [self hakiosNoRayTracing]; }
-- (id)newAccelerationStructureWithDescriptor:(MTLAccelerationStructureDescriptor *)d { (void)d; return [self hakiosNoRayTracing]; }
-- (id)newAccelerationStructureWithSize:(NSUInteger)size offset:(NSUInteger)offset { (void)size; (void)offset; return [self hakiosNoRayTracing]; }
+- (id)newAccelerationStructureWithSize:(NSUInteger)size { (void)size; return [self darwinNoRayTracing]; }
+- (id)newAccelerationStructureWithDescriptor:(MTLAccelerationStructureDescriptor *)d { (void)d; return [self darwinNoRayTracing]; }
+- (id)newAccelerationStructureWithSize:(NSUInteger)size offset:(NSUInteger)offset { (void)size; (void)offset; return [self darwinNoRayTracing]; }
 - (id)newAccelerationStructureWithDescriptor:(MTLAccelerationStructureDescriptor *)d offset:(NSUInteger)offset
 {
 	(void)d; (void)offset;
-	return [self hakiosNoRayTracing];
+	return [self darwinNoRayTracing];
 }
-- (id)hakiosNoRayTracing
+- (id)darwinNoRayTracing
 {
 	hm_print("refused: an acceleration structure from a heap: no ray tracing on this GPU's path; it returns nil\n");
 	return nil;
@@ -2027,20 +2027,20 @@ HM_REFUSES_OUT_LOUD
 	struct arcturus_engine_stencil_face _front, _back;
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLDepthStencilDescriptor *)descriptor;
-- (unsigned)hakiosDepthCompare;
-- (BOOL)hakiosDepthWrite;
-- (BOOL)hakiosStencil;
-- (const struct arcturus_engine_stencil_face *)hakiosStencilFront;
-- (const struct arcturus_engine_stencil_face *)hakiosStencilBack;
+- (unsigned)darwinDepthCompare;
+- (BOOL)darwinDepthWrite;
+- (BOOL)darwinStencil;
+- (const struct arcturus_engine_stencil_face *)darwinStencilFront;
+- (const struct arcturus_engine_stencil_face *)darwinStencilBack;
 @end
 
 @interface ArcturusSamplerState : _MTLSamplerState {
-	arcturus_engine_sampler *_hakiosSampler;
-	uint64_t _hakiosUniqueIdentifier;   /* -[_MTLSamplerState uniqueIdentifier] is a nil-stub, and gpuResourceID is built on it */
+	arcturus_engine_sampler *_darwinSampler;
+	uint64_t _darwinUniqueIdentifier;   /* -[_MTLSamplerState uniqueIdentifier] is a nil-stub, and gpuResourceID is built on it */
 }
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device sampler:(arcturus_engine_sampler *)sampler
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device sampler:(arcturus_engine_sampler *)sampler
 			  descriptor:(MTLSamplerDescriptor *)descriptor;
-- (arcturus_engine_sampler *)hakiosSampler;
+- (arcturus_engine_sampler *)darwinSampler;
 @end
 
 @interface ArcturusComputePipelineState : _MTLComputePipelineState {
@@ -2048,18 +2048,18 @@ HM_REFUSES_OUT_LOUD
 	arcturus_engine_kernel *_kernel;
 	NSString *_label;
 }
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device kernel:(arcturus_engine_kernel *)kernel descriptor:(id)descriptor;
-- (arcturus_engine_kernel *)hakiosKernel;
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device kernel:(arcturus_engine_kernel *)kernel descriptor:(id)descriptor;
+- (arcturus_engine_kernel *)darwinKernel;
 @end
 
 /* A render pipeline state: a vertex and a fragment function compiled and linked by arcturus-engine for one colour
  * attachment (arcturus_engine_program), under Metal's own base class. The ivar names are prefixed so that none shadows the
  * base's _device and _label, which its designated initialiser fills from the descriptor. */
 @interface ArcturusRenderPipelineState : _MTLRenderPipelineState {
-	ArcturusDevice *_hakiosDevice;
+	ArcturusDevice *_darwinDevice;
 	arcturus_engine_program *_program;
-	uint64_t _hakiosUniqueIdentifier;   /* the base's uniqueIdentifier is a nil-stub; see the sampler */
-	/* an uber shader's specialisations (hakiosProgramFor:): its fragment bitcode and constants, the constant buffer
+	uint64_t _darwinUniqueIdentifier;   /* the base's uniqueIdentifier is a nil-stub; see the sampler */
+	/* an uber shader's specialisations (darwinProgramFor:): its fragment bitcode and constants, the constant buffer
 	 * whose bytes choose its path, and the programs compiled for each content seen (NSNull while one compiles) */
 	NSData *_fsAir;
 	arcturus_engine_constant _fsConstants[64];
@@ -2080,7 +2080,7 @@ HM_REFUSES_OUT_LOUD
 	 * the uber shader, and a specialisation is one for each content of the bytes that choose */
 	uint8_t _specFold[256];
 	BOOL _specFoldKnown, _specFoldAsked;
-	/* the specialisations compiled so far, and the time they took together (hakiosProgramFor:: cheap ones are compiled in
+	/* the specialisations compiled so far, and the time they took together (darwinProgramFor:: cheap ones are compiled in
 	 * the draw that first needs them) */
 	unsigned _specCompiled;
 	uint64_t _specCompileNs;
@@ -2094,17 +2094,17 @@ HM_REFUSES_OUT_LOUD
 	BOOL _pathZeroes;        /* path_blit, path_clear: it writes the mask, unblended: 0 wherever it draws */
 	unsigned _colorWrites;   /* the colour attachments it writes (arcturus_engine_program_color_writes) */
 }
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device program:(arcturus_engine_program *)program
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device program:(arcturus_engine_program *)program
 			  descriptor:(MTLRenderPipelineDescriptor *)descriptor;
-- (arcturus_engine_program *)hakiosProgram;
-- (unsigned)hakiosPathRole;
-- (unsigned)hakiosPathShift;
-- (BOOL)hakiosPathKeepsOnZero;
-- (BOOL)hakiosPathZeroes;
-- (unsigned)hakiosColorWrites;
-- (void)hakiosKeepFragment:(NSData *)air constants:(const arcturus_engine_constant *)constants count:(unsigned)count;
-- (arcturus_engine_program *)hakiosProgramFor:(arcturus_engine_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count;
-- (void)hakiosSpecSaid:(unsigned)why;
+- (arcturus_engine_program *)darwinProgram;
+- (unsigned)darwinPathRole;
+- (unsigned)darwinPathShift;
+- (BOOL)darwinPathKeepsOnZero;
+- (BOOL)darwinPathZeroes;
+- (unsigned)darwinColorWrites;
+- (void)darwinKeepFragment:(NSData *)air constants:(const arcturus_engine_constant *)constants count:(unsigned)count;
+- (arcturus_engine_program *)darwinProgramFor:(arcturus_engine_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count;
+- (void)darwinSpecSaid:(unsigned)why;
 @end
 
 @interface ArcturusCommandQueue : _MTLCommandQueue {
@@ -2115,11 +2115,11 @@ HM_REFUSES_OUT_LOUD
 	dispatch_queue_t _deferred;              /* commits held for an event, in commit order; made on the first one */
 	long _deferring;                         /* commits on _deferred not yet made (atomic) */
 }
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device descriptor:(id)descriptor;
-- (arcturus_engine_queue *)hakiosQueue;
-- (dispatch_queue_t)hakiosCompletionQueue;
-- (BOOL)hakiosDeferring;
-- (void)hakiosDefer:(dispatch_block_t)commit;
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device descriptor:(id)descriptor;
+- (arcturus_engine_queue *)darwinQueue;
+- (dispatch_queue_t)darwinCompletionQueue;
+- (BOOL)darwinDeferring;
+- (void)darwinDefer:(dispatch_block_t)commit;
 @end
 
 @interface ArcturusCommandBuffer : _MTLCommandBuffer {
@@ -2128,7 +2128,7 @@ HM_REFUSES_OUT_LOUD
 	NSMutableArray *_scheduled, *_completed; /* handler blocks, copied to the heap */
 	NSError *_error;
 	BOOL _committed;
-	BOOL _completedTaken;                    /* (under @synchronized) hakiosCompletedNow has taken _completed: a handler now is run at once */
+	BOOL _completedTaken;                    /* (under @synchronized) darwinCompletedNow has taken _completed: a handler now is run at once */
 	BOOL _owesSlot;                          /* holds one of the queue's maxCommandBufferCount slots */
 	double _committedAt;                     /* host seconds, for the GPU times Metal reports */
 	double _createdAt;                       /* ...and when it was made: metal_fps's encoding time */
@@ -2143,12 +2143,12 @@ HM_REFUSES_OUT_LOUD
 	uint64_t _commitSeq;                     /* (metal_canary) this process's commits, in order */
 	BOOL _wasHeld;                           /* (metal_canary) its commit was held for an event */
 }
-- (instancetype)initWithHakiosQueue:(ArcturusCommandQueue *)queue;
-- (void)hakiosCanaryNote:(id)buffer offset:(uint64_t)offset stage:(unsigned)stage index:(unsigned)index;
-- (ArcturusBuffer *)hakiosArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset;
-- (void)hakiosTurnAtCommit:(id)texture;
-- (arcturus_engine_cb *)hakiosCommandBuffer;
-- (double)hakiosCreatedAt;
+- (instancetype)initWithDarwinQueue:(ArcturusCommandQueue *)queue;
+- (void)darwinCanaryNote:(id)buffer offset:(uint64_t)offset stage:(unsigned)stage index:(unsigned)index;
+- (ArcturusBuffer *)darwinArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset;
+- (void)darwinTurnAtCommit:(id)texture;
+- (arcturus_engine_cb *)darwinCommandBuffer;
+- (double)darwinCreatedAt;
 @end
 
 /* A parallel render encoder: one pass whose draws come from several sub-encoders, filled on any thread in any order and
@@ -2163,14 +2163,14 @@ HM_REFUSES_OUT_LOUD
 	NSMutableArray *_subs;                      /* NSValue (pointer) of each sub-encoder's arcturus_engine_cb, in creation order */
 	NSLock *_lock;
 }
-- (instancetype)initWithHakiosCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
 			       colorTexture:(ArcturusTexture *)texture descriptor:(MTLRenderPassDescriptor *)descriptor;
 @end
 
 @interface ArcturusBlitCommandEncoder : _MTLCommandEncoder {
 	ArcturusCommandBuffer *_commandBuffer;   /* not retained: the base class retains it until -endEncoding */
 }
-- (instancetype)initWithHakiosCommandBuffer:(ArcturusCommandBuffer *)commandBuffer;
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer;
 @end
 
 @interface ArcturusComputeCommandEncoder : _MTLCommandEncoder {
@@ -2188,7 +2188,7 @@ HM_REFUSES_OUT_LOUD
 	NSUInteger _threadgroupLengths[8];          /* ... and at every index (0 the same as above) */
 	char _refused[160];                         /* a binding this encoder could not take: the dispatch is failed by it */
 }
-- (instancetype)initWithHakiosCommandBuffer:(ArcturusCommandBuffer *)commandBuffer;
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer;
 @end
 
 /*
@@ -2205,7 +2205,7 @@ HM_REFUSES_OUT_LOUD
 	ArcturusTexture *_resolveFrom[8], *_resolveTo[8];   /* each colour attachment's samples and its resolveTexture, retained */
 	unsigned _resolveLevel[8];
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
-	struct arcturus_engine_render_pass _pass;      /* its hakios texture, load and store actions, clear colour */
+	struct arcturus_engine_render_pass _pass;      /* its darwin texture, load and store actions, clear colour */
 	ArcturusRenderPipelineState *_pipeline;
 	struct arcturus_engine_viewport _viewport;
 	struct arcturus_engine_scissor _scissor;
@@ -2233,14 +2233,14 @@ HM_REFUSES_OUT_LOUD
 	char _refused[160];                         /* a binding or state this encoder could not take: the next draw is failed by it */
 	NSMutableIndexSet *_visibilityCounted;      /* the result words (offset / 8) a draw of this encoder has counted into */
 	struct ca_paths_map _mask;                  /* CoreAnimation's path mask: each band's columns where it may not be 0 */
-	BOOL _inPathDraw;                           /* -hakiosPathDraw: is drawing (its draw is not judged again) */
+	BOOL _inPathDraw;                           /* -darwinPathDraw: is drawing (its draw is not judged again) */
 	BOOL _vsTexDirty;                           /* vertex textures/samplers need syncing to core before draw */
 }
-- (instancetype)initWithHakiosCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
 			       colorTexture:(ArcturusTexture *)texture;
-- (instancetype)initWithHakiosCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
 			       colorTexture:(ArcturusTexture *)texture sub:(arcturus_engine_cb *)sub;
-- (void)hakiosTakeResolves:(MTLRenderPassDescriptor *)descriptor;
+- (void)darwinTakeResolves:(MTLRenderPassDescriptor *)descriptor;
 @end
 
 /* ============================================================================================================
@@ -2279,7 +2279,7 @@ hm_strict(void)
 }
 
 /*
- * CoreAnimation's shaders, chosen (hakios): this image is the iPhone X's, whose QuartzCore carries no default.metallib
+ * CoreAnimation's shaders, chosen (darwin): this image is the iPhone X's, whose QuartzCore carries no default.metallib
  * of its functions -- only default.pipelinelib, a library of pipelines precompiled for Apple's GPU. Its "functions"
  * file holds every pipeline's functions all the same, as AIR: 451 single-function metallibs, the four uber shaders
  * (fixed_vert_lph_gen, fixed_vert_lph_spc, fixed_frag_lph_cpf, fixed_frag_lph_cph) each already specialised for one
@@ -2723,7 +2723,7 @@ hm_function_argument_encoder(id function, NSUInteger index)
 	char source[96];
 
 	snprintf(source, sizeof(source), "buffer %lu of %s", (unsigned long)index, name != nil ? [name UTF8String] : "a function");
-	[encoder hakiosSetSource:source];
+	[encoder darwinSetSource:source];
 	free(ids);
 	free(offsets);
 	return encoder;
@@ -2777,7 +2777,7 @@ hm_functions_encode_from_metadata(void)
  * with the nearest one it has: luma_boost (a picture's luminance raised) by inplace_copy, the picture as it is -- both
  * read only the source at texture 3 beside std_vert1 (Metal's reflection on a Mac); edr_scale, tried first, reads
  * buffers 5 and 7 that CoreAnimation binds for neither, and its draws were refused. A function asked for that the
- * library has is never touched. (hakios)
+ * library has is never touched. (darwin)
  */
 static const char *const hm_stand_ins[][3] = {
 	/* asked for, given instead, "always" when the library's own is the wrong one (not just missing) */
@@ -2852,7 +2852,7 @@ hm_library_stand_ins(void)
 }
 
 /*
- * (hakios) boot-arg ca_prof=US, the window server: every US microseconds every thread of the process is looked at
+ * (darwin) boot-arg ca_prof=US, the window server: every US microseconds every thread of the process is looked at
  * -- running or waiting -- and its stack taken (the program counter, the link register, the frame chain); every
  * CA_PROF_DUMP looks the most frequent stacks of each named thread go to the log as "ca-prof: THREAD N%: ...", with
  * the image and offset of each address. Where CoreAnimation's render loop waits on the Metal road is what this is for.
@@ -2947,7 +2947,7 @@ ca_prof_main(__unused void *argument)
 			if (ca_prof_table[i].count == 0 || (i > 0 && strcmp(ca_prof_table[i].name, ca_prof_table[i - 1].name) == 0 && ++shown > 4)) continue;
 			if (i == 0 || strcmp(ca_prof_table[i].name, ca_prof_table[i - 1].name) != 0) shown = 0;
 			if (strstr(ca_prof_table[i].name, "render") == NULL && strstr(ca_prof_table[i].name, "coreanimation") == NULL &&
-			    strstr(ca_prof_table[i].name, "hakios") == NULL && strcmp(ca_prof_table[i].name, "(unnamed)") != 0) continue;
+			    strstr(ca_prof_table[i].name, "darwin") == NULL && strcmp(ca_prof_table[i].name, "(unnamed)") != 0) continue;
 			at = snprintf(line, sizeof(line), "ca-prof: %s %.0f%%:", ca_prof_table[i].name, 100.0 * ca_prof_table[i].count / looks);
 			for (unsigned d = 0; d < CA_PROF_DEPTH && ca_prof_table[i].stack[d] != 0 && at < (int)sizeof(line) - 80; d++) {
 				Dl_info where = { 0 };
@@ -3009,7 +3009,7 @@ ca_prof_start(void)
  * And WidgetRenderer (WidgetRenderer_Default), which draws the home screen's widgets: while an application is open its
  * widgets' pictures are let go of, and as the application closes they are drawn again -- on the processor that took
  * the whole of the close animation, the widgets' text missing until the home screen stood still (30.11, every close).
- * With the device the text is there from the first frames (with the static groups off: -[ArcturusCommandBuffer initWithHakiosQueue:]).
+ * With the device the text is there from the first frames (with the static groups off: -[ArcturusCommandBuffer initWithDarwinQueue:]).
  */
 #define HM_POSTERS      "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,PhotosPosterProvider,ClockPosterExtension"
 #define HM_SHOWN        "iconservicesagent,Weather,Maps," HM_POSTERS ",WidgetRenderer_Default,SpringBoard,Spotlight,Preferences,faceunlockd,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator"
@@ -3323,7 +3323,7 @@ hm_shared_cache_parent(const char *dir)
 
 - (instancetype)initWithAcceleratorPort:(io_service_t)port
 {
-	/* (hakios) the window server is shown the device, and the processes of hm_shown(): every other client of this
+	/* (darwin) the window server is shown the device, and the processes of hm_shown(): every other client of this
 	 * image's Metal (SpringBoard through SiriUICore, mediaserverd, ...) finds pipeline libraries made for Apple's GPUs
 	 * with no default.metallib beside them and aborts, while without a device it takes the road it takes today.
 	 * Boot-arg metal_all=1: all. */
@@ -3338,7 +3338,7 @@ hm_shared_cache_parent(const char *dir)
 	}
 	hm_library_stand_ins();
 	ca_prof_start();
-	/* (hakios) the window server's compiled stages kept on disk (arcturus-engine: compileStage's cache), so that a
+	/* (darwin) the window server's compiled stages kept on disk (arcturus-engine: compileStage's cache), so that a
 	 * CoreAnimation shader compiled once is not compiled again by the next window server; and no listings.
 	 * In /var/db, not /var/tmp: var_store (var_store=1 ufs_write=1) keeps /private/var across boots but leaves tmp
 	 * out by design, so a cache in /var/tmp started empty at every boot and the first minute of every boot paid the
@@ -3402,7 +3402,7 @@ hm_shared_cache_parent(const char *dir)
 		IOObjectRetain(port);
 	}
 	/*
-	 * No GPU, no device. arcturus-engine opens the kernel's HakiosGPU client, which exists only when the kernel has
+	 * No GPU, no device. arcturus-engine opens the kernel's DarwinGPU client, which exists only when the kernel has
 	 * started the Adreno (boot-arg gpu=1, firmware in fw/). Returning nil here makes Metal skip the service -- its
 	 * MTLRegisterDevices does so silently, which is why the reason is printed first -- and every process then takes
 	 * the software road it takes today. The alternative, a device that exists and refuses every buffer, was measured
@@ -3447,7 +3447,7 @@ hm_shared_cache_parent(const char *dir)
 	[super dealloc];
 }
 
-- (arcturus_engine_device *)hakiosDevice { return _gpu; }
+- (arcturus_engine_device *)darwinDevice { return _gpu; }
 
 /* The profile is what -[_MTLDevice initLimits] switches on: measured on the phone, 0, 1 and 4 to 9 fill the limits
  * table and 2, 3 and 10 to 12 abort inside Apple on _limits.maxColorAttachments > 0. 0 claims only Apple1 and Common1
@@ -3643,7 +3643,7 @@ hm_print_callers(const char *what)
 	}
 	missing = [[message substringFromIndex:NSMaxRange(at)] lastPathComponent];
 	parent = [path stringByDeletingLastPathComponent];
-	mirror = [[NSTemporaryDirectory() stringByAppendingPathComponent:@"hakios-pipelinelib"]
+	mirror = [[NSTemporaryDirectory() stringByAppendingPathComponent:@"darwin-pipelinelib"]
 		  stringByAppendingPathComponent:[NSString stringWithFormat:@"%lx", (unsigned long)[path hash]]];
 	NSString *frame = [mirror stringByAppendingPathComponent:[parent lastPathComponent]];
 	NSString *copy = [frame stringByAppendingPathComponent:[path lastPathComponent]];
@@ -3662,7 +3662,7 @@ hm_print_callers(const char *what)
 		}
 	}
 	/* QuartzCore's of this image (the iPhone X's) has no default.metallib beside it; the one made of its own functions
-	 * file (hakios: merge_metallib.py, the four uber shaders, one variant each -- hm_bitcode_for() picks the variant a
+	 * file (darwin: merge_metallib.py, the four uber shaders, one variant each -- hm_bitcode_for() picks the variant a
 	 * pipeline needs) stands in for it, from where the image puts it */
 	NSString *ours = @HM_IMAGE_ROOT "/share/ca-share/QuartzCore-default.metallib";
 	NSString *beside = [frame stringByAppendingPathComponent:@"default.metallib"];
@@ -3760,7 +3760,7 @@ hm_print_callers(const char *what)
 			return nil;
 		}
 	}
-	return [[ArcturusCommandQueue alloc] initWithHakiosDevice:self descriptor:use];
+	return [[ArcturusCommandQueue alloc] initWithDarwinDevice:self descriptor:use];
 }
 
 - (id)newCommandQueue { return [self newCommandQueueWithDescriptor:nil]; }
@@ -3787,7 +3787,7 @@ hm_print_callers(const char *what)
 		HM_ONCE("a buffer was asked for with private storage; every buffer here is shared memory, and that is what "
 			"is given (the GPU reads the same pages the processor maps)\n");
 	}
-	return [[ArcturusBuffer alloc] initWithHakiosDevice:self length:length];
+	return [[ArcturusBuffer alloc] initWithDarwinDevice:self length:length];
 }
 
 - (id)newBufferWithBytes:(const void *)bytes length:(NSUInteger)length options:(MTLResourceOptions)options
@@ -3797,7 +3797,7 @@ hm_print_callers(const char *what)
 		HM_ONCE("a buffer was asked for with private storage; every buffer here is shared memory, and that is what "
 			"is given (the GPU reads the same pages the processor maps)\n");
 	}
-	ArcturusBuffer *buffer = [[ArcturusBuffer alloc] initWithHakiosDevice:self length:length zero:NO];
+	ArcturusBuffer *buffer = [[ArcturusBuffer alloc] initWithDarwinDevice:self length:length zero:NO];
 
 	if (buffer != nil && bytes != NULL && [buffer contents] != NULL) {
 		memcpy([buffer contents], bytes, length);
@@ -3819,7 +3819,7 @@ hm_print_callers(const char *what)
 	HM_ONCE("a no-copy buffer was asked for; its bytes are copied into GPU memory, so neither side sees the other's later "
 		"writes\n");
 	if (buffer != nil && deallocator != nil) {
-		[buffer hakiosSetDeallocator:deallocator bytes:bytes length:length];
+		[buffer darwinSetDeallocator:deallocator bytes:bytes length:length];
 	}
 	return buffer;
 }
@@ -3873,11 +3873,11 @@ hm_print_callers(const char *what)
 						   mipmapLevel:l withBytes:(const uint8_t *)bytes + offset bytesPerRow:row];
 		}
 		if (deallocator != nil) {
-			[texture hakiosSetDeallocator:deallocator bytes:bytes length:length];
+			[texture darwinSetDeallocator:deallocator bytes:bytes length:length];
 		}
 		return texture;
 	}
-	if (bytes == NULL || pitch < width * arcturus_engine_texture_bytes_per_pixel([texture hakiosTexture])) {
+	if (bytes == NULL || pitch < width * arcturus_engine_texture_bytes_per_pixel([texture darwinTexture])) {
 		hm_print("refused: a no-copy texture of %lux%lu over %lu bytes: rows of %lu bytes do not hold the width\n",
 			 (unsigned long)width, (unsigned long)height, (unsigned long)length, (unsigned long)pitch);
 		[texture release];
@@ -3886,7 +3886,7 @@ hm_print_callers(const char *what)
 	HM_ONCE("a no-copy texture was asked for; its bytes are copied into GPU memory, so neither side sees the other's later writes\n");
 	[(id<MTLTexture>)texture replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:bytes bytesPerRow:pitch];
 	if (deallocator != nil) {
-		[texture hakiosSetDeallocator:deallocator bytes:bytes length:length];
+		[texture darwinSetDeallocator:deallocator bytes:bytes length:length];
 	}
 	return texture;
 }
@@ -4066,7 +4066,7 @@ hm_function_constants_declared(id function, arcturus_engine_constant *out, unsig
 	return n;
 }
 
-- (id)hakiosRefuse:(NSError **)error what:(const char *)what why:(NSString *)why
+- (id)darwinRefuse:(NSError **)error what:(const char *)what why:(NSString *)why
 {
 	hm_print("refused: %s: %s\n", what, [why UTF8String]);
 	if (error != NULL) {
@@ -4075,7 +4075,7 @@ hm_function_constants_declared(id function, arcturus_engine_constant *out, unsig
 	return nil;
 }
 
-- (id)hakiosPipelineForFunction:(id)function descriptor:(id)descriptor error:(NSError **)error
+- (id)darwinPipelineForFunction:(id)function descriptor:(id)descriptor error:(NSError **)error
 {
 	HM_MAIN_TIMED("newComputePipelineState");
 	SEL bitcode = sel_getUid("bitcodeData");
@@ -4083,19 +4083,19 @@ hm_function_constants_declared(id function, arcturus_engine_constant *out, unsig
 	arcturus_engine_kernel *kernel;
 
 	if (function == nil) {
-		return [self hakiosRefuse:error what:"a compute pipeline" why:@"the descriptor names no compute function"];
+		return [self darwinRefuse:error what:"a compute pipeline" why:@"the descriptor names no compute function"];
 	}
 	if (!arcturus_engine_has_compiler()) {
-		return [self hakiosRefuse:error what:"a compute pipeline"
+		return [self darwinRefuse:error what:"a compute pipeline"
 				      why:@"libarcturus-engine was built without the compiler (make ios MESA=1)"];
 	}
 	if (![function respondsToSelector:bitcode]) {
-		return [self hakiosRefuse:error what:"a compute pipeline"
+		return [self darwinRefuse:error what:"a compute pipeline"
 				      why:@"the function does not answer bitcodeData, so its AIR cannot be read"];
 	}
 	air = hm_bitcode_for(function, nil, NO);
 	if (air == nil || [air length] == 0) {
-		return [self hakiosRefuse:error what:"a compute pipeline" why:@"the function has no bitcode"];
+		return [self darwinRefuse:error what:"a compute pipeline" why:@"the function has no bitcode"];
 	}
 	{
 		arcturus_engine_constant constants[64];
@@ -4143,7 +4143,7 @@ hm_function_constants_declared(id function, arcturus_engine_constant *out, unsig
 	if (kernel == NULL) {
 		/* the compiler's own sentence, passed through: it names the construct it refused */
 		hm_dump_refused("cs", function);
-		return [self hakiosRefuse:error what:"a compute pipeline"
+		return [self darwinRefuse:error what:"a compute pipeline"
 				      why:[NSString stringWithFormat:@"%@: %s", [function name], arcturus_engine_error()]];
 	}
 	if (hm_fps_on() || hm_tracing() || hm_boot_arg_set("metal_skip=")) {
@@ -4151,7 +4151,7 @@ hm_function_constants_declared(id function, arcturus_engine_constant *out, unsig
 			 arcturus_engine_kernel_name(kernel), arcturus_engine_kernel_resource_count(kernel), arcturus_engine_kernel_max_threads(kernel),
 			 arcturus_engine_kernel_execution_width(kernel), arcturus_engine_kernel_threadgroup_memory(kernel));
 	}
-	return [[ArcturusComputePipelineState alloc] initWithHakiosDevice:self kernel:kernel descriptor:descriptor];
+	return [[ArcturusComputePipelineState alloc] initWithDarwinDevice:self kernel:kernel descriptor:descriptor];
 }
 
 /* The base class demands a descriptor; Apple's own -newComputePipelineStateWithFunction: builds a
@@ -4163,10 +4163,10 @@ hm_function_constants_declared(id function, arcturus_engine_constant *out, unsig
 	id state;
 
 	if (descriptor == nil) {
-		return [self hakiosRefuse:error what:"a compute pipeline" why:@"no pipeline descriptor class to build one from"];
+		return [self darwinRefuse:error what:"a compute pipeline" why:@"no pipeline descriptor class to build one from"];
 	}
 	[descriptor setComputeFunction:function];
-	state = [self hakiosPipelineForFunction:function descriptor:descriptor error:error];
+	state = [self darwinPipelineForFunction:function descriptor:descriptor error:error];
 	[descriptor release];
 	return state;
 }
@@ -4210,7 +4210,7 @@ hm_function_constants_declared(id function, arcturus_engine_constant *out, unsig
 - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor options:(MTLPipelineOption)options
 				 reflection:(MTLComputePipelineReflection **)reflection error:(NSError **)error
 {
-	id state = [self hakiosPipelineForFunction:[descriptor computeFunction] descriptor:descriptor error:error];
+	id state = [self darwinPipelineForFunction:[descriptor computeFunction] descriptor:descriptor error:error];
 
 	(void)options;
 	if (reflection != NULL) {
@@ -4221,7 +4221,7 @@ hm_function_constants_declared(id function, arcturus_engine_constant *out, unsig
 
 - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor error:(NSError **)error
 {
-	return [self hakiosPipelineForFunction:[descriptor computeFunction] descriptor:descriptor error:error];
+	return [self darwinPipelineForFunction:[descriptor computeFunction] descriptor:descriptor error:error];
 }
 
 - (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor options:(MTLPipelineOption)options
@@ -4295,7 +4295,7 @@ hm_set_vertex_descriptor(arcturus_engine_program *program, MTLVertexDescriptor *
  * for, rather than a pipeline that silently draws without it. Each check is one a client can trip on purpose (the test
  * program's blendingEnabled line is one of them).
  */
-- (NSString *)hakiosRenderPipelineWhy:(MTLRenderPipelineDescriptor *)d
+- (NSString *)darwinRenderPipelineWhy:(MTLRenderPipelineDescriptor *)d
 {
 
 	if (d == nil || ![d isKindOfClass:[MTLRenderPipelineDescriptor class]]) {
@@ -4467,7 +4467,7 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
 	HM_MAIN_TIMED("newRenderPipelineState");
 	const double linkBegan = hm_now();   /* (the "linked" line says how long making the pipeline took: a frame waits for it) */
 	SEL bitcode = sel_getUid("bitcodeData");
-	NSString *why = [self hakiosRenderPipelineWhy:descriptor];
+	NSString *why = [self darwinRenderPipelineWhy:descriptor];
 	id vs, fs;
 	NSData *vsAir, *fsAir;
 	arcturus_engine_program *program;
@@ -4475,21 +4475,21 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
 
 	hm_describe_function([descriptor fragmentFunction]);
 	if (why != nil) {
-		return [self hakiosRefuse:error what:"a render pipeline" why:why];
+		return [self darwinRefuse:error what:"a render pipeline" why:why];
 	}
 	if (!arcturus_engine_has_compiler()) {
-		return [self hakiosRefuse:error what:"a render pipeline" why:@"libarcturus-engine was built without the compiler (make ios MESA=1)"];
+		return [self darwinRefuse:error what:"a render pipeline" why:@"libarcturus-engine was built without the compiler (make ios MESA=1)"];
 	}
 	vs = [descriptor vertexFunction];
 	fs = [descriptor fragmentFunction];
 	if (![vs respondsToSelector:bitcode] || (fs != nil && ![fs respondsToSelector:bitcode])) {
-		return [self hakiosRefuse:error what:"a render pipeline"
+		return [self darwinRefuse:error what:"a render pipeline"
 				      why:@"a function does not answer bitcodeData, so its AIR cannot be read (not an _MTLFunction of this Metal?)"];
 	}
 	vsAir = hm_bitcode_for(vs, [descriptor label], YES);
 	fsAir = fs != nil ? hm_bitcode_for(fs, [descriptor label], NO) : nil;   /* nil: the built-in fragment function */
 	if (vsAir == nil || [vsAir length] == 0 || (fs != nil && (fsAir == nil || [fsAir length] == 0))) {
-		return [self hakiosRefuse:error what:"a render pipeline"
+		return [self darwinRefuse:error what:"a render pipeline"
 				      why:[NSString stringWithFormat:@"%@ or %@ has no bitcode", [vs name], [fs name]]];
 	}
 	format = (unsigned)[[[descriptor colorAttachments] objectAtIndexedSubscript:0] pixelFormat];
@@ -4546,7 +4546,7 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
 				hm_print("airdump of the fragment function %s follows\n", [[fs name] UTF8String]);
 				hm_air_dump_bytes([fsAir bytes], [fsAir length]);
 			}
-			return [self hakiosRefuse:error what:"a render pipeline"
+			return [self darwinRefuse:error what:"a render pipeline"
 					      why:[NSString stringWithFormat:@"%@ + %@ for pixel format %u (fragment constants not 0:%@): %s", [vs name], [fs name],
 							       format, fc, arcturus_engine_error()]];
 		}
@@ -4555,7 +4555,7 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
 	if (!hm_set_vertex_descriptor(program, [descriptor vertexDescriptor])) {
 		NSString *why2 = [NSString stringWithFormat:@"the vertex descriptor: %s", arcturus_engine_error()];
 		arcturus_engine_program_free(program);
-		return [self hakiosRefuse:error what:"a render pipeline" why:why2];
+		return [self darwinRefuse:error what:"a render pipeline" why:why2];
 	}
 	{
 		MTLRenderPipelineColorAttachmentDescriptor *c0 = [[descriptor colorAttachments] objectAtIndexedSubscript:0];
@@ -4630,11 +4630,11 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
 		}
 	}
 	{
-		ArcturusRenderPipelineState *state = [[ArcturusRenderPipelineState alloc] initWithHakiosDevice:self program:program descriptor:descriptor];
+		ArcturusRenderPipelineState *state = [[ArcturusRenderPipelineState alloc] initWithDarwinDevice:self program:program descriptor:descriptor];
 		arcturus_engine_constant fc[64];
 		unsigned count = fs != nil ? hm_function_constants(fs, fc, 64) : 0;
 
-		if (state != nil && fsAir != nil) [state hakiosKeepFragment:fsAir constants:fc count:count];
+		if (state != nil && fsAir != nil) [state darwinKeepFragment:fsAir constants:fc count:count];
 		return state;
 	}
 }
@@ -4692,7 +4692,7 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
 	if (reflection != NULL) {
 		*reflection = nil;
 	}
-	return [self hakiosRefuse:error what:"a mesh render pipeline" why:@"mesh and object stages are not served; vertex + fragment pipelines are"];
+	return [self darwinRefuse:error what:"a mesh render pipeline" why:@"mesh and object stages are not served; vertex + fragment pipelines are"];
 }
 
 - (id)newRenderPipelineStateWithMeshDescriptor:(MTLMeshRenderPipelineDescriptor *)descriptor error:(NSError **)error
@@ -4729,7 +4729,7 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
 	if (reflection != NULL) {
 		*reflection = nil;
 	}
-	return [self hakiosRefuse:error what:"a tile render pipeline"
+	return [self darwinRefuse:error what:"a tile render pipeline"
 			      why:@"tile shaders and imageblocks are Apple-GPU tile memory; this GPU draws straight to memory (sysmem) and has none"];
 }
 
@@ -4855,7 +4855,7 @@ hm_refuse_texture(NSString *why)
  */
 /*
  * The samples a multisample render target and a pipeline drawing into it are given: 2 where 4 are asked, unless boot-arg
- * metal_max_samples=4 -- or while /private/var/tmp/hakios-max-samples holds "4" ("2" the other way), read at each such
+ * metal_max_samples=4 -- or while /private/var/tmp/darwin-max-samples holds "4" ("2" the other way), read at each such
  * texture and pipeline, so that an application started again after it changes takes it. Maps alone asks for 4 (its
  * map, 828 x 1792 with a Depth32Float_Stencil8 of as many samples, whatever -supportsSampleCount: answers): its pass
  * was more than half the GPU's time in a frame while it panned (11.3 ms against the window server's 8.2), at 2 it is
@@ -4884,7 +4884,7 @@ hm_target_samples(NSUInteger asked)
 	}
 	int most = boot;
 	char word[8] = {0};
-	const int fd = open("/private/var/tmp/hakios-max-samples", O_RDONLY);
+	const int fd = open("/private/var/tmp/darwin-max-samples", O_RDONLY);
 	if (fd >= 0) {
 		if (read(fd, word, sizeof(word) - 1) > 0) most = atoi(word);
 		close(fd);
@@ -5080,7 +5080,7 @@ hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, u
 			"and answers Depth16Unorm\n");
 		made = [self newTextureWithDescriptor:wide];
 		if (made != nil) {
-			[made hakiosAskedFormat:MTLPixelFormatDepth16Unorm];
+			[made darwinAskedFormat:MTLPixelFormatDepth16Unorm];
 		}
 		return made;
 	}
@@ -5260,10 +5260,10 @@ hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, u
 	}
 	/* (private and memoryless memory is the GPU's alone: what a pass in tiles leaves undefined there is not loaded again) */
 	arcturus_engine_texture_set_gpu_only(texture, [descriptor storageMode] == MTLStorageModePrivate || memoryless);
-	ArcturusTexture *made = [[ArcturusTexture alloc] initWithHakiosDevice:self texture:texture descriptor:descriptor usage:usage];
-	if (memoryless && made != nil) [made hakiosKeepMemoryAs:shape];
+	ArcturusTexture *made = [[ArcturusTexture alloc] initWithDarwinDevice:self texture:texture descriptor:descriptor usage:usage];
+	if (memoryless && made != nil) [made darwinKeepMemoryAs:shape];
 	if (made != nil && [descriptor textureType] == MTLTextureType2DMultisample && hm_target_samples([descriptor sampleCount]) != [descriptor sampleCount]) {
-		[made hakiosAskedSamples:[descriptor sampleCount]];
+		[made darwinAskedSamples:[descriptor sampleCount]];
 	}
 	return made;
 }
@@ -5316,7 +5316,7 @@ hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, u
 	 * one when an application turns the screen, a 2436 x 1125 texture over the 1125 x 2436 display surface, and draws
 	 * it landscape whatever the device answers for render target rotation. The RB writes rows as they lie, so it draws
 	 * into a texture of its own of the descriptor's size, kept with the surface's texture so that a pass loading the
-	 * last frame finds it there, and the 2D engine lays it into the surface turned (-hakiosTurnInto:, at the command
+	 * last frame finds it there, and the 2D engine lays it into the surface turned (-darwinTurnInto:, at the command
 	 * buffer's commit).
 	 */
 	{
@@ -5340,12 +5340,12 @@ hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, u
 					HM_ONCE("a framebuffer turned by rotation %lu over IOSurface %u (%zux%zu) is drawn %lux%lu and turned into the "
 						"surface by the 2D engine at each commit\n", (unsigned long)rotation, IOSurfaceGetID(surface), sw, sh,
 						(unsigned long)[descriptor width], (unsigned long)[descriptor height]);
-					t = [[ArcturusTexture alloc] initWithHakiosDevice:self texture:drawn descriptor:descriptor
+					t = [[ArcturusTexture alloc] initWithDarwinDevice:self texture:drawn descriptor:descriptor
 										       usage:MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget];
-					[t hakiosSetIOSurface:surface plane:0];
+					[t darwinSetIOSurface:surface plane:0];
 					/* Metal's rotation n is the 2D engine's a6xx_rotation n (a guess the display settles: see the
 					 * screenshots of a turned screen) */
-					[t hakiosSetTurned:upright rotation:(unsigned)rotation];
+					[t darwinSetTurned:upright rotation:(unsigned)rotation];
 					return t;
 				}
 				if (upright != NULL) {
@@ -5383,16 +5383,16 @@ hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, u
 			(unsigned long)plane, IOSurfaceGetPlaneCount(surface), (char)(IOSurfaceGetPixelFormat(surface) >> 24),
 			(char)(IOSurfaceGetPixelFormat(surface) >> 16), (char)(IOSurfaceGetPixelFormat(surface) >> 8),
 			(char)IOSurfaceGetPixelFormat(surface), (unsigned long)[descriptor pixelFormat]);
-		t = [[ArcturusTexture alloc] initWithHakiosDevice:self texture:one descriptor:descriptor usage:usage];
-		[t hakiosSetIOSurface:surface plane:plane];
+		t = [[ArcturusTexture alloc] initWithDarwinDevice:self texture:one descriptor:descriptor usage:usage];
+		[t darwinSetIOSurface:surface plane:plane];
 		return t;
 	}
 	if (([descriptor pixelFormat] == 500 || [descriptor pixelFormat] == 540) && IOSurfaceGetPlaneCount(surface) == 2 && plane == 0) {
 		/* the private two-plane formats a decoded picture is sampled through, read and never drawn into: 500,
 		 * CoreAnimation's for a photo, sampled as RGB; and 540 (MTLPixelFormatRGB8_420_2P by the descriptor's own
 		 * description), VideoToolbox's for the live wallpaper's 512x512 '420f' frames, sampled as the planes'
-		 * own values (-hakiosConvertYCbCr) */
-		/* as an RGBA8 copy converted from the planes (-hakiosShadowYCbCr:): the texture unit here does not convert
+		 * own values (-darwinConvertYCbCr) */
+		/* as an RGBA8 copy converted from the planes (-darwinShadowYCbCr:): the texture unit here does not convert
 		 * as Apple's does */
 		/* (compressed where it is large enough, as hm_compress decides for a texture of its own: the copy is sampled
 		 * and only ever written through replace, and SpringBoard's heavy frames read a 1105x1160 one most after the
@@ -5412,8 +5412,8 @@ hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, u
 		}
 		HM_ONCE("a two-plane YCbCr surface sampled as format %lu is read through an RGBA8 copy converted from it, made again "
 			"when the surface changes\n", (unsigned long)[descriptor pixelFormat]);
-		t = [[ArcturusTexture alloc] initWithHakiosDevice:self texture:copy descriptor:descriptor usage:MTLTextureUsageShaderRead];
-		[t hakiosShadowYCbCr:surface format:[descriptor pixelFormat]];
+		t = [[ArcturusTexture alloc] initWithDarwinDevice:self texture:copy descriptor:descriptor usage:MTLTextureUsageShaderRead];
+		[t darwinShadowYCbCr:surface format:[descriptor pixelFormat]];
 		return t;
 	} else {
 		/* A surface is drawn into whatever usage its texture was asked with: CoreAnimation renders a material's
@@ -5439,10 +5439,10 @@ hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, u
 	     ([descriptor usage] & ~MTLTextureUsagePixelFormatView & ~MTLTextureUsageShaderRead & ~MTLTextureUsageRenderTarget &
 	      ~MTLTextureUsageShaderWrite) == 0) &&
 	    plane == 0) {
-		/* rows the GPU cannot take where they lie: a copy of them (-hakiosShadow:), made again when the surface
+		/* rows the GPU cannot take where they lie: a copy of them (-darwinShadow:), made again when the surface
 		 * changes. Whatever writes the copy -- a kernel, or a pass drawing into it, which backboardd does with the
 		 * App Library's snapshot (4512-byte rows) whatever usage it asked for -- goes back into the surface when its
-		 * command buffer completes (-hakiosWriteBackShadow); a render target is given wherever the format takes one,
+		 * command buffer completes (-darwinWriteBackShadow); a render target is given wherever the format takes one,
 		 * as over an aligned surface above */
 		const MTLTextureUsage writes = [descriptor usage] & MTLTextureUsageShaderWrite;
 		MTLTextureUsage copyUsage = MTLTextureUsageShaderRead | writes | MTLTextureUsageRenderTarget;
@@ -5457,8 +5457,8 @@ hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, u
 		if (copy != NULL) {
 			HM_ONCE("a texture over an IOSurface of rows the GPU cannot take (%zu bytes) is a copy of them, made again when the "
 				"surface changes\n", IOSurfaceGetBytesPerRow(surface));
-			t = [[ArcturusTexture alloc] initWithHakiosDevice:self texture:copy descriptor:descriptor usage:copyUsage];
-			[t hakiosShadow:surface];
+			t = [[ArcturusTexture alloc] initWithDarwinDevice:self texture:copy descriptor:descriptor usage:copyUsage];
+			[t darwinShadow:surface];
 			return t;
 		}
 	}
@@ -5495,13 +5495,13 @@ hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, u
 	}
 	/*
 	 * A ten-bit view (RGB10A2Unorm, BGR10A2Unorm) of a surface asked for as 'w30r', which the kernel made BGRA and marked
-	 * (MiniIOSurface.cpp, HakiosAskedPixelFormat): the pixels are what the surface's maker wrote, ten bits a colour and
+	 * (MiniIOSurface.cpp, DarwinAskedPixelFormat): the pixels are what the surface's maker wrote, ten bits a colour and
 	 * two bits of padding, and VideoToolbox reads them so -- the padding as alpha, zero, and its pictures came out
 	 * transparent. On Apple's GPU the surface keeps its FourCC and its driver reads no alpha in it; here the view reads
 	 * alpha as one (a swizzle, which reads alone see: what is drawn into the surface is drawn as it is).
 	 */
 	if (([descriptor pixelFormat] == MTLPixelFormatRGB10A2Unorm || [descriptor pixelFormat] == MTLPixelFormatBGR10A2Unorm) && plane == 0) {
-		CFTypeRef asked = IOSurfaceCopyValue(surface, CFSTR("HakiosAskedPixelFormat"));
+		CFTypeRef asked = IOSurfaceCopyValue(surface, CFSTR("DarwinAskedPixelFormat"));
 		uint32_t four = 0;
 
 		if (asked != NULL && CFGetTypeID(asked) == CFNumberGetTypeID()) {
@@ -5522,8 +5522,8 @@ hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, u
 			}
 		}
 	}
-	t = [[ArcturusTexture alloc] initWithHakiosDevice:self texture:texture descriptor:descriptor usage:usage];
-	[t hakiosSetIOSurface:surface plane:plane];
+	t = [[ArcturusTexture alloc] initWithDarwinDevice:self texture:texture descriptor:descriptor usage:usage];
+	[t darwinSetIOSurface:surface plane:plane];
 	return t;
 }
 
@@ -5598,7 +5598,7 @@ hm_refuse_sampler(NSString *why)
 							    desc.t_address, desc.r_address, desc.border_color, desc.compare_function,
 							    desc.max_anisotropy, arcturus_engine_error()]);
 	}
-	return [[ArcturusSamplerState alloc] initWithHakiosDevice:self sampler:sampler descriptor:descriptor];
+	return [[ArcturusSamplerState alloc] initWithDarwinDevice:self sampler:sampler descriptor:descriptor];
 }
 
 /* Both halves of a depth/stencil state are served (arcturus-engine's DepthState and StencilState): the faces are read into
@@ -5634,12 +5634,12 @@ hm_refuse_sampler(NSString *why)
 /* a set as a pipeline's reflection lays it out (hm_refl_bindings): VFX encodes its materials' sets so */
 - (id)newArgumentEncoderWithBufferBinding:(id)binding
 {
-	if (![binding isKindOfClass:[HakiosReflBufferBinding class]] || !((HakiosReflBufferBinding *)binding)->_isSet) {
+	if (![binding isKindOfClass:[DarwinReflBufferBinding class]] || !((DarwinReflBufferBinding *)binding)->_isSet) {
 		hm_print("refused: -newArgumentEncoderWithBufferBinding: %s, which is not an argument buffer of this device's reflection; "
 			 "it returns nil\n", [[binding description] UTF8String]);
 		return nil;
 	}
-	return [(HakiosReflBufferBinding *)binding hakiosEncoderWithDevice:self];
+	return [(DarwinReflBufferBinding *)binding darwinEncoderWithDevice:self];
 }
 
 /* What a heap has to hold a texture or a buffer made from it: the core's plan of the texture, the same one creation
@@ -5737,18 +5737,18 @@ hm_refuse_sampler(NSString *why)
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device length:(NSUInteger)length
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device length:(NSUInteger)length
 {
-	return [self initWithHakiosDevice:device length:length zero:YES];
+	return [self initWithDarwinDevice:device length:length zero:YES];
 }
 
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device length:(NSUInteger)length zero:(BOOL)zero
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device length:(NSUInteger)length zero:(BOOL)zero
 {
 	self = [super init];
 	if (self == nil) {
 		return nil;
 	}
-	_buffer = zero ? arcturus_engine_buffer_new([device hakiosDevice], length) : arcturus_engine_buffer_new_unzeroed([device hakiosDevice], length);
+	_buffer = zero ? arcturus_engine_buffer_new([device darwinDevice], length) : arcturus_engine_buffer_new_unzeroed([device darwinDevice], length);
 	if (_buffer == NULL) {
 		hm_print("refused: a buffer of %lu bytes: %s\n", (unsigned long)length, arcturus_engine_error());
 		[self release];
@@ -5771,14 +5771,14 @@ HM_REFUSES_OUT_LOUD
 	[super dealloc];
 }
 
-- (void)hakiosSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length
+- (void)darwinSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length
 {
 	_deallocator = [deallocator copy];
 	_callerBytes = bytes;
 	_callerLength = length;
 }
 
-- (arcturus_engine_buffer *)hakiosBuffer { return _buffer; }
+- (arcturus_engine_buffer *)darwinBuffer { return _buffer; }
 
 - (void *)contents          { return arcturus_engine_buffer_contents(_buffer); }
 - (NSUInteger)length        { return (NSUInteger)arcturus_engine_buffer_length(_buffer); }
@@ -5838,7 +5838,7 @@ HM_REFUSES_OUT_LOUD
 
 		HM_ONCE("a texture over a buffer's rows of %lu bytes from %lu, which the GPU cannot take as they lie, is a copy of them, "
 			"made now\n", (unsigned long)bytesPerRow, (unsigned long)offset);
-		texture = arcturus_engine_texture_new_levels([_device hakiosDevice], (unsigned)[descriptor textureType], (unsigned)[descriptor pixelFormat],
+		texture = arcturus_engine_texture_new_levels([_device darwinDevice], (unsigned)[descriptor textureType], (unsigned)[descriptor pixelFormat],
 							  (unsigned)[descriptor width], (unsigned)[descriptor height], 1, (unsigned)usage);
 		/* (the rows the copy reads, from the caller's offset at the caller's stride, inside the buffer first) */
 		if (texture != NULL && (arcturus_engine_buffer_holds_region(_buffer, (uint64_t)offset, texture, (unsigned)[descriptor width],
@@ -5855,7 +5855,7 @@ HM_REFUSES_OUT_LOUD
 			 (unsigned long)bytesPerRow, (unsigned long)offset, arcturus_engine_error());
 		return nil;
 	}
-	return [[ArcturusTexture alloc] initWithHakiosDevice:_device texture:texture descriptor:descriptor usage:usage];
+	return [[ArcturusTexture alloc] initWithDarwinDevice:_device texture:texture descriptor:descriptor usage:usage];
 }
 
 /* the SPI form QuartzCore sends: the image size beside the rows, which a single 2D level does not need */
@@ -5880,15 +5880,15 @@ HM_REFUSES_OUT_LOUD
 
 @implementation ArcturusTexture
 
-- (BOOL)hakiosMemoryless { return _memoryless; }
+- (BOOL)darwinMemoryless { return _memoryless; }
 
-- (void)hakiosKeepMemoryAs:(const unsigned *)shape
+- (void)darwinKeepMemoryAs:(const unsigned *)shape
 {
 	_poolable = YES;
 	memcpy(_shape, shape, sizeof(_shape));
 }
 
-- (unsigned)hakiosStorageKind
+- (unsigned)darwinStorageKind
 {
 	return _iosurface != NULL ? 0 : 1 + (unsigned)((_askedOptions >> MTLResourceStorageModeShift) & 0xf);
 }
@@ -5907,7 +5907,7 @@ HM_REFUSES_OUT_LOUD
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device texture:(arcturus_engine_texture *)texture
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device texture:(arcturus_engine_texture *)texture
 			  descriptor:(MTLTextureDescriptor *)descriptor usage:(MTLTextureUsage)usage
 {
 	/* -[_MTLObjectWithLabel init] is the designated initialiser of a resource: _MTLResource adds no ivars and no
@@ -5950,9 +5950,9 @@ HM_REFUSES_OUT_LOUD
 	[super dealloc];
 }
 
-- (arcturus_engine_texture *)hakiosTexture { return _texture; }
+- (arcturus_engine_texture *)darwinTexture { return _texture; }
 
-- (void)hakiosSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length
+- (void)darwinSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length
 {
 	_deallocator = Block_copy(deallocator);
 	_deallocBytes = bytes;
@@ -6012,7 +6012,7 @@ HM_REFUSES_OUT_LOUD
 - (NSUInteger)height                { return arcturus_engine_texture_height(_texture); }
 - (NSUInteger)depth                 { return arcturus_engine_texture_type(_texture) == MTLTextureType3D ? arcturus_engine_texture_depth(_texture) : 1; }
 - (MTLPixelFormat)pixelFormat       { return _ycbcr != 0 ? _ycbcrFormat : _askedFormat != 0 ? _askedFormat : (MTLPixelFormat)arcturus_engine_texture_format(_texture); }
-- (void)hakiosAskedFormat:(MTLPixelFormat)format { _askedFormat = format; }
+- (void)darwinAskedFormat:(MTLPixelFormat)format { _askedFormat = format; }
 - (MTLTextureType)textureType       { return (MTLTextureType)arcturus_engine_texture_type(_texture); }
 - (MTLTextureUsage)usage            { return _usage; }
 - (NSUInteger)mipmapLevelCount      { return arcturus_engine_texture_levels(_texture); }
@@ -6024,7 +6024,7 @@ HM_REFUSES_OUT_LOUD
 	       type == MTLTextureTypeCubeArray ? arcturus_engine_texture_depth(_texture) / 6 : 1;
 }
 - (NSUInteger)sampleCount           { return _askedSamples != 0 ? _askedSamples : arcturus_engine_texture_samples(_texture); }
-- (void)hakiosAskedSamples:(NSUInteger)count { _askedSamples = count; }
+- (void)darwinAskedSamples:(NSUInteger)count { _askedSamples = count; }
 - (BOOL)isFramebufferOnly           { return NO; }    /* every texture here can be read back and written by the processor */
 - (BOOL)allowGPUOptimizedContents   { return _allowGPUOptimizedContents; }
 - (id)parentTexture                 { return _parent; }
@@ -6041,17 +6041,17 @@ HM_REFUSES_OUT_LOUD
  * layout. The copy is made again whenever the surface's seed has moved, which IOSurface does on every unlock after a
  * write, at the moment the texture is bound for a draw -- so a draw sees the surface as it was when the draw was encoded,
  * which is what a sample of a surface another program is still writing could show anyway. */
-- (BOOL)hakiosIsShadow { return _shadow; }
-- (BOOL)hakiosIsTurned { return _turnedSurface != NULL; }
+- (BOOL)darwinIsShadow { return _shadow; }
+- (BOOL)darwinIsTurned { return _turnedSurface != NULL; }
 
-- (void)hakiosSetTurned:(arcturus_engine_texture *)surface rotation:(unsigned)rotation
+- (void)darwinSetTurned:(arcturus_engine_texture *)surface rotation:(unsigned)rotation
 {
 	_turnedSurface = surface;
 	_turn = rotation;
 }
 
 /* the framebuffer as drawn, turned into the surface the display scans out */
-- (void)hakiosTurnInto:(arcturus_engine_cb *)cb
+- (void)darwinTurnInto:(arcturus_engine_cb *)cb
 {
 	if (_turnedSurface != NULL && arcturus_engine_cb_blit_rotated(cb, _texture, _turnedSurface, _turn) != 0) {
 		HM_ONCE("refused: a turned framebuffer's copy into its surface: %s\n", arcturus_engine_error());
@@ -6060,10 +6060,10 @@ HM_REFUSES_OUT_LOUD
 
 /* A copy a kernel or a pass may have written: its rows back into the surface, the surface's seed moving as for any
  * write, and the copy then current with it (the next refresh does not read back what was just written). */
-- (void)hakiosWriteBackShadow
+- (void)darwinWriteBackShadow
 {
 	if (_parent != nil) {
-		[_parent hakiosWriteBackShadow];
+		[_parent darwinWriteBackShadow];
 		return;
 	}
 	if (!_shadow || _iosurface == NULL || (_usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)) == 0) {
@@ -6103,12 +6103,12 @@ HM_REFUSES_OUT_LOUD
 	hm_fps_shadow(NO, hm_now() - began);
 }
 
-- (void)hakiosShadow:(IOSurfaceRef)surface
+- (void)darwinShadow:(IOSurfaceRef)surface
 {
-	[self hakiosSetIOSurface:surface plane:0];
+	[self darwinSetIOSurface:surface plane:0];
 	_shadow = YES;
 	_shadowSeed = IOSurfaceGetSeed(surface) + 1;   /* (not the surface's seed: the first refresh copies) */
-	[self hakiosRefreshShadow];
+	[self darwinRefreshShadow];
 }
 
 /* A '420f' or '420v' surface sampled as Metal's private format 500. Apple's texture unit converts YCbCr to RGB as it
@@ -6118,7 +6118,7 @@ HM_REFUSES_OUT_LOUD
  * here, from the surface's matrix (its IOSurfaceYCbCrMatrix attachment: BT.709 when it says so, BT.601 otherwise,
  * which is what the wallpaper's own HEIC declares) and range, made again when the surface's seed moves as the other
  * copies are. Each 2x2 block of luma takes its one chroma sample (the 4:2:0 siting). */
-- (void)hakiosShadowYCbCr:(IOSurfaceRef)surface format:(MTLPixelFormat)format
+- (void)darwinShadowYCbCr:(IOSurfaceRef)surface format:(MTLPixelFormat)format
 {
 	CFTypeRef matrix = IOSurfaceCopyValue(surface, CFSTR("IOSurfaceYCbCrMatrix"));
 
@@ -6131,12 +6131,12 @@ HM_REFUSES_OUT_LOUD
 		CFRelease(matrix);
 	}
 	_ycbcrFull = IOSurfaceGetPixelFormat(surface) != 0x34323076;   /* not '420v' */
-	[self hakiosShadow:surface];
+	[self darwinShadow:surface];
 }
 
 static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_t)(v + 0.5f); }
 
-- (void)hakiosConvertYCbCr
+- (void)darwinConvertYCbCr
 {
 	const size_t w = arcturus_engine_texture_width(_texture), h = arcturus_engine_texture_height(_texture);
 	const uint8_t *luma = IOSurfaceGetBaseAddressOfPlane(_iosurface, 0), *chroma = IOSurfaceGetBaseAddressOfPlane(_iosurface, 1);
@@ -6182,10 +6182,10 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
 	free(rows);
 }
 
-- (void)hakiosRefreshShadow
+- (void)darwinRefreshShadow
 {
 	if (_parent != nil) {
-		[_parent hakiosRefreshShadow];   /* the rows a view reads are its parent's, copy included */
+		[_parent darwinRefreshShadow];   /* the rows a view reads are its parent's, copy included */
 		return;
 	}
 	uint32_t seed;
@@ -6198,11 +6198,11 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
 	}
 	const double began = hm_now();
 	if (_ycbcr != 0) {
-		[self hakiosConvertYCbCr];
+		[self darwinConvertYCbCr];
 	} else {
 		(void)arcturus_engine_texture_replace(_texture, 0, 0, arcturus_engine_texture_width(_texture), arcturus_engine_texture_height(_texture),
 						   IOSurfaceGetBaseAddress(_iosurface), (uint64_t)IOSurfaceGetBytesPerRow(_iosurface));
-		/* a copy something writes keeps what it took, for -hakiosWriteBackShadow to tell its own drawing from */
+		/* a copy something writes keeps what it took, for -darwinWriteBackShadow to tell its own drawing from */
 		if ((_usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)) != 0) {
 			const size_t bytes = IOSurfaceGetBytesPerRow(_iosurface) * IOSurfaceGetHeight(_iosurface);
 
@@ -6219,7 +6219,7 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
 	hm_fps_shadow(YES, hm_now() - began);
 }
 
-- (void)hakiosSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane
+- (void)darwinSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane
 {
 	if (surface != NULL) {
 		CFRetain(surface);
@@ -6257,11 +6257,11 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
 
 /* A view is a second descriptor over the same memory. The one this plug-in makes is the view that changes nothing --
  * same format, type, every level, every slice -- which is what sokol-gfx asks for every image it samples (it binds
- * views, never images): such a view IS the texture under a second object, so it shares the parent's hakios texture and
+ * views, never images): such a view IS the texture under a second object, so it shares the parent's darwin texture and
  * keeps the parent alive. A view that reinterprets the format or picks out levels needs a descriptor of its own, which
  * arcturus-engine does not make yet; LOUD because of what a quiet nil did in the earlier plug-in: CoreAnimation's
  * update_image stored it, unchecked, over a texture it already had, and images composited as nothing. */
-- (id)hakiosViewWithPixelFormat:(MTLPixelFormat)pixelFormat textureType:(MTLTextureType)type levels:(NSRange)levels
+- (id)darwinViewWithPixelFormat:(MTLPixelFormat)pixelFormat textureType:(MTLTextureType)type levels:(NSRange)levels
 			 slices:(NSRange)slices asked:(SEL)cmd
 {
 	ArcturusTexture *view;
@@ -6311,19 +6311,19 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
 
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat
 {
-	return [self hakiosViewWithPixelFormat:pixelFormat textureType:[self textureType]
+	return [self darwinViewWithPixelFormat:pixelFormat textureType:[self textureType]
 					levels:NSMakeRange(0, [self mipmapLevelCount]) slices:NSMakeRange(0, 1) asked:_cmd];
 }
 
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat textureType:(MTLTextureType)type levels:(NSRange)levels slices:(NSRange)slices
 {
-	return [self hakiosViewWithPixelFormat:pixelFormat textureType:type levels:levels slices:slices asked:_cmd];
+	return [self darwinViewWithPixelFormat:pixelFormat textureType:type levels:levels slices:slices asked:_cmd];
 }
 
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat textureType:(MTLTextureType)type levels:(NSRange)levels slices:(NSRange)slices
 			    swizzle:(MTLTextureSwizzleChannels)swizzle
 {
-	ArcturusTexture *view = [self hakiosViewWithPixelFormat:pixelFormat textureType:type levels:levels slices:slices asked:_cmd];
+	ArcturusTexture *view = [self darwinViewWithPixelFormat:pixelFormat textureType:type levels:levels slices:slices asked:_cmd];
 	arcturus_engine_texture *swizzled;
 
 	if (view == nil || (swizzle.red == MTLTextureSwizzleRed && swizzle.green == MTLTextureSwizzleGreen &&
@@ -6350,7 +6350,7 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
 
 /* a level or slice this texture has not got, a region with depth, or no bytes at all: refused by name and nothing is
  * copied, because a copy into level 0 instead would read as a result */
-- (BOOL)hakiosRegion:(MTLRegion)region level:(NSUInteger)level slice:(NSUInteger)slice bytes:(const void *)bytes isFor:(const char *)what
+- (BOOL)darwinRegion:(MTLRegion)region level:(NSUInteger)level slice:(NSUInteger)slice bytes:(const void *)bytes isFor:(const char *)what
 {
 	const BOOL layered = hm_layered(arcturus_engine_texture_type(_texture));
 	if (level >= arcturus_engine_texture_levels(_texture) || (slice != 0 && !(layered && slice < arcturus_engine_texture_depth(_texture)))) {
@@ -6382,7 +6382,7 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
 	  bytesPerRow:(NSUInteger)bytesPerRow bytesPerImage:(NSUInteger)bytesPerImage
 {
 	HM_MAIN_TIMED("replaceRegion");
-	if (![self hakiosRegion:region level:level slice:slice bytes:bytes isFor:"replaceRegion"]) {
+	if (![self darwinRegion:region level:level slice:slice bytes:bytes isFor:"replaceRegion"]) {
 		return;
 	}
 	/* a 2D array's layer SLICE, or a cube's face: the core's slice copy, one slice at the layer */
@@ -6424,7 +6424,7 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
      mipmapLevel:(NSUInteger)level slice:(NSUInteger)slice
 {
 	HM_MAIN_TIMED("getBytes");
-	if (![self hakiosRegion:region level:level slice:slice bytes:bytes isFor:"getBytes"]) {
+	if (![self darwinRegion:region level:level slice:slice bytes:bytes isFor:"getBytes"]) {
 		return;
 	}
 	if (hm_layered(arcturus_engine_texture_type(_texture))) {
@@ -6540,11 +6540,11 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
 - (NSString *)label { return _label; }
 - (id<MTLDevice>)device { return _device; }
 - (MTLResourceID)gpuResourceID { MTLResourceID r = { 0 }; return r; }   /* argument buffers are not served */
-- (unsigned)hakiosDepthCompare { return _compare; }
-- (BOOL)hakiosDepthWrite { return _write; }
-- (BOOL)hakiosStencil { return _stencil; }
-- (const struct arcturus_engine_stencil_face *)hakiosStencilFront { return &_front; }
-- (const struct arcturus_engine_stencil_face *)hakiosStencilBack { return &_back; }
+- (unsigned)darwinDepthCompare { return _compare; }
+- (BOOL)darwinDepthWrite { return _write; }
+- (BOOL)darwinStencil { return _stencil; }
+- (const struct arcturus_engine_stencil_face *)darwinStencilFront { return &_front; }
+- (const struct arcturus_engine_stencil_face *)darwinStencilBack { return &_back; }
 
 @end
 
@@ -6559,7 +6559,7 @@ static uint8_t hm_clamp8(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device sampler:(arcturus_engine_sampler *)sampler descriptor:(MTLSamplerDescriptor *)descriptor
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device sampler:(arcturus_engine_sampler *)sampler descriptor:(MTLSamplerDescriptor *)descriptor
 {
 	/* the designated initialiser, given only what -newSamplerStateWithDescriptor: has already checked it accepts: it
 	 * keeps the device (retained), the label (copied) and the pixel format, and answers <MTLSamplerState> from them */
@@ -6568,29 +6568,29 @@ HM_REFUSES_OUT_LOUD
 		arcturus_engine_sampler_free(sampler);
 		return nil;
 	}
-	_hakiosSampler = sampler;
-	_hakiosUniqueIdentifier = hm_next_resource_id();
+	_darwinSampler = sampler;
+	_darwinUniqueIdentifier = hm_next_resource_id();
 	return self;
 }
 
 - (void)dealloc
 {
-	if (_hakiosSampler != NULL) {
-		arcturus_engine_sampler_free(_hakiosSampler);   /* a dispatch copied its four words; nothing in flight points at it */
+	if (_darwinSampler != NULL) {
+		arcturus_engine_sampler_free(_darwinSampler);   /* a dispatch copied its four words; nothing in flight points at it */
 	}
 	[super dealloc];
 }
 
-- (arcturus_engine_sampler *)hakiosSampler { return _hakiosSampler; }
+- (arcturus_engine_sampler *)darwinSampler { return _darwinSampler; }
 
 /* The base's -gpuResourceID is -gpuHandle is -uniqueIdentifier, and the last is a nil-stub: a sampler would have
  * gpuResourceID 0, which an argument-buffer encoder would write as a handle. uniqueIdentifier is answered from the
  * textures' counter (never 0, never an address); gpuResourceID is the core's id, what an argument buffer holds for the
  * sampler and a draw or dispatch reading it finds the sampler by. */
-- (uint64_t)uniqueIdentifier { return _hakiosUniqueIdentifier; }
+- (uint64_t)uniqueIdentifier { return _darwinUniqueIdentifier; }
 - (MTLResourceID)gpuResourceID
 {
-	MTLResourceID rid = { arcturus_engine_sampler_resource_id(_hakiosSampler) };
+	MTLResourceID rid = { arcturus_engine_sampler_resource_id(_darwinSampler) };
 
 	return rid;
 }
@@ -6610,7 +6610,7 @@ HM_REFUSES_OUT_LOUD
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device kernel:(arcturus_engine_kernel *)kernel descriptor:(id)descriptor
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device kernel:(arcturus_engine_kernel *)kernel descriptor:(id)descriptor
 {
 	self = [super initWithDevice:device pipelineStateDescriptor:descriptor];
 	if (self == nil) {
@@ -6633,7 +6633,7 @@ HM_REFUSES_OUT_LOUD
 	[super dealloc];
 }
 
-- (arcturus_engine_kernel *)hakiosKernel { return _kernel; }
+- (arcturus_engine_kernel *)darwinKernel { return _kernel; }
 
 /* the three numbers the base class answers with nothing: they come from whoever compiled the kernel */
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return arcturus_engine_kernel_max_threads(_kernel); }
@@ -6695,14 +6695,14 @@ hm_completion_ivar(void)
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device descriptor:(id)descriptor
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device descriptor:(id)descriptor
 {
 	/* the initialiser IOGPUMetalCommandQueue sends to super; the descriptor must not be nil (the base asserts) */
 	self = [super initWithDevice:device descriptor:descriptor];
 	if (self == nil) {
 		return nil;
 	}
-	_queue = arcturus_engine_queue_new([device hakiosDevice]);
+	_queue = arcturus_engine_queue_new([device darwinDevice]);
 	if (_queue == NULL) {
 		hm_print("refused: a command queue: %s\n", arcturus_engine_error());
 		[self release];
@@ -6737,12 +6737,12 @@ HM_REFUSES_OUT_LOUD
 	[super dealloc];
 }
 
-- (arcturus_engine_queue *)hakiosQueue { return _queue; }
+- (arcturus_engine_queue *)darwinQueue { return _queue; }
 - (id)device { return _device; }
 
 - (id)commandBuffer
 {
-	return [[[ArcturusCommandBuffer alloc] initWithHakiosQueue:self] autorelease];
+	return [[[ArcturusCommandBuffer alloc] initWithDarwinQueue:self] autorelease];
 }
 
 /* retained and unretained references are the same here: arcturus-engine keeps every buffer and kernel a command buffer
@@ -6824,7 +6824,7 @@ HM_REFUSES_OUT_LOUD
 	}
 }
 
-- (dispatch_queue_t)hakiosCompletionQueue
+- (dispatch_queue_t)darwinCompletionQueue
 {
 	Ivar ivar = hm_completion_ivar();
 
@@ -6834,12 +6834,12 @@ HM_REFUSES_OUT_LOUD
 /* A command buffer that waits for an event is committed to the GPU on _deferred once the value has come; every buffer
  * committed after it, while one is held, goes the same way, so that the queue's order is the order they reach the GPU
  * in (Metal's: a queue's buffers run in commit order). */
-- (BOOL)hakiosDeferring
+- (BOOL)darwinDeferring
 {
 	return __atomic_load_n(&_deferring, __ATOMIC_ACQUIRE) != 0;
 }
 
-- (void)hakiosDefer:(dispatch_block_t)commit
+- (void)darwinDefer:(dispatch_block_t)commit
 {
 	@synchronized (self) {
 		if (_deferred == NULL) {
@@ -6935,7 +6935,7 @@ hm_statics_exclude(void)
 	return (unsigned)__atomic_load_n(&v, __ATOMIC_RELAXED);
 }
 
-/* /private/var/tmp/arcturus-engine-statics: the static groups on (off by default: -[ArcturusCommandBuffer initWithHakiosQueue:]) */
+/* /private/var/tmp/arcturus-engine-statics: the static groups on (off by default: -[ArcturusCommandBuffer initWithDarwinQueue:]) */
 static BOOL
 hm_statics_on(void)
 {
@@ -7019,7 +7019,7 @@ static unsigned hm_depth_at;
 static unsigned hm_depth_waits;
 static double hm_depth_waited;
 
-/* (an A/B on the phone: /private/var/tmp/hakios-sched-old present -- -waitUntilScheduled and the scheduled handlers as
+/* (an A/B on the phone: /private/var/tmp/darwin-sched-old present -- -waitUntilScheduled and the scheduled handlers as
  * before 30.11, at once after the commit call, whether the commit has reached the kernel or not) */
 static BOOL
 hm_sched_old(void)
@@ -7028,7 +7028,7 @@ hm_sched_old(void)
 	static BOOL file;
 
 	if ((__atomic_fetch_add(&polls, 1, __ATOMIC_RELAXED) & 127u) == 0) {
-		__atomic_store_n(&file, access("/private/var/tmp/hakios-sched-old", F_OK) == 0, __ATOMIC_RELAXED);
+		__atomic_store_n(&file, access("/private/var/tmp/darwin-sched-old", F_OK) == 0, __ATOMIC_RELAXED);
 	}
 	return __atomic_load_n(&file, __ATOMIC_RELAXED);
 }
@@ -7037,7 +7037,7 @@ static unsigned hm_completed_out_of_order;              /* completions that came
 
 @implementation ArcturusCommandBuffer
 
-- (void)hakiosCanaryNote:(id)buffer offset:(uint64_t)offset stage:(unsigned)stage index:(unsigned)index
+- (void)darwinCanaryNote:(id)buffer offset:(uint64_t)offset stage:(unsigned)stage index:(unsigned)index
 {
 	const uint8_t *base = buffer != nil ? (const uint8_t *)[(id<MTLBuffer>)buffer contents] : NULL;
 	const NSUInteger length = buffer != nil ? [(id<MTLBuffer>)buffer length] : 0;
@@ -7059,7 +7059,7 @@ static unsigned hm_completed_out_of_order;              /* completions that came
 }
 
 /* at commit: the fingerprints */
-- (void)hakiosCanaryCommit
+- (void)darwinCanaryCommit
 {
 	for (unsigned k = 0; k < _canaryCount; k++) {
 		struct hm_canary *c = &_canary[k];
@@ -7068,7 +7068,7 @@ static unsigned hm_completed_out_of_order;              /* completions that came
 }
 
 /* at completion, before the handlers: the same bytes again */
-- (void)hakiosCanaryCheck
+- (void)darwinCanaryCheck
 {
 	for (unsigned k = 0; k < _canaryCount; k++) {
 		struct hm_canary *c = &_canary[k];
@@ -7107,7 +7107,7 @@ static unsigned hm_completed_out_of_order;              /* completions that came
 
 /* LENGTH bytes copied into this buffer's arena: the arena, and where in it at *OFFSET; nil for more than an arena holds
  * (the caller makes a buffer of its own then) */
-- (ArcturusBuffer *)hakiosArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset
+- (ArcturusBuffer *)darwinArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset
 {
 	const NSUInteger room = (length + HM_ARENA_ALIGN - 1) & ~(NSUInteger)(HM_ARENA_ALIGN - 1);
 	ArcturusBuffer *arena;
@@ -7150,7 +7150,7 @@ hm_touch_lat_on(void)
 	return on != 0;
 }
 
-- (instancetype)initWithHakiosQueue:(ArcturusCommandQueue *)queue
+- (instancetype)initWithDarwinQueue:(ArcturusCommandQueue *)queue
 {
 	if (hm_window_server()) {
 		static __thread BOOL qosSet;
@@ -7160,13 +7160,13 @@ hm_touch_lat_on(void)
 		}
 	}
 	/* what IOGPUMetalCommandBuffer sends to super. THIS CALL BLOCKS when the queue's semaphore is empty, so by the
-	 * time it returns a slot is held and owed (see -hakiosPaySlot) */
+	 * time it returns a slot is held and owed (see -darwinPaySlot) */
 	self = [super initWithQueue:queue retainedReferences:YES synchronousDebugMode:NO];
 	if (self == nil) {
 		return nil;
 	}
 	_queue = [queue retain];
-	_cb = arcturus_engine_cb_new([queue hakiosQueue]);
+	_cb = arcturus_engine_cb_new([queue darwinQueue]);
 	if (hm_fps_on() || hm_timeline_on() || hm_touch_lat_on()) {
 		_createdAt = hm_now();
 	}
@@ -7206,7 +7206,7 @@ hm_touch_lat_on(void)
  * -dealloc for a buffer that was never committed. Apple's own "this buffer still owes a signal" flag is cleared at the
  * same time, so that its bookkeeping and this one cannot disagree about a debt that has been settled.
  */
-- (void)hakiosPaySlot
+- (void)darwinPaySlot
 {
 	static Ivar flag;
 	static BOOL looked;
@@ -7231,7 +7231,7 @@ hm_touch_lat_on(void)
 
 - (void)dealloc
 {
-	[self hakiosPaySlot];
+	[self darwinPaySlot];
 	if (_cb != NULL) {
 		arcturus_engine_cb_free(_cb);   /* one in flight is waited for inside; one completed is not */
 	}
@@ -7253,7 +7253,7 @@ hm_touch_lat_on(void)
 	[super dealloc];
 }
 
-- (arcturus_engine_cb *)hakiosCommandBuffer { return _cb; }
+- (arcturus_engine_cb *)darwinCommandBuffer { return _cb; }
 
 - (id)device               { return [_queue device]; }
 - (id)commandQueue         { return _queue; }
@@ -7266,7 +7266,7 @@ hm_touch_lat_on(void)
 
 /* The status and the sentence are read before the lock is taken: with deferred recording they wait for the commit
  * still queued on the recording thread, and a commit that fails there completes the buffer on that thread, where
- * hakiosCompletedNow asks for this error -- under the lock, which this thread would be holding while it waited. */
+ * darwinCompletedNow asks for this error -- under the lock, which this thread would be holding while it waited. */
 - (NSError *)error
 {
 	NSString *why = nil;
@@ -7295,7 +7295,7 @@ hm_touch_lat_on(void)
  * says it took (arcturus_engine_cb_gpu_nanoseconds: commit to fence). The kernel's times are the same two numbers --
  * there is no separate kernel scheduler clock to read on this port. */
 - (CFTimeInterval)GPUStartTime    { return _committedAt; }
-- (double)hakiosCreatedAt         { return _createdAt; }
+- (double)darwinCreatedAt         { return _createdAt; }
 - (CFTimeInterval)GPUEndTime      { return _committedAt + (double)arcturus_engine_cb_gpu_nanoseconds(_cb) / 1e9; }
 - (CFTimeInterval)kernelStartTime { return [self GPUStartTime]; }
 - (CFTimeInterval)kernelEndTime   { return [self GPUEndTime]; }
@@ -7304,7 +7304,7 @@ hm_touch_lat_on(void)
 
 - (id)computeCommandEncoder
 {
-	return [[[ArcturusComputeCommandEncoder alloc] initWithHakiosCommandBuffer:self] autorelease];
+	return [[[ArcturusComputeCommandEncoder alloc] initWithDarwinCommandBuffer:self] autorelease];
 }
 
 /* serial and concurrent dispatch are the same thing on one ring that runs a buffer's commands in order */
@@ -7322,7 +7322,7 @@ hm_touch_lat_on(void)
 
 - (id)blitCommandEncoder
 {
-	return [[[ArcturusBlitCommandEncoder alloc] initWithHakiosCommandBuffer:self] autorelease];
+	return [[[ArcturusBlitCommandEncoder alloc] initWithDarwinCommandBuffer:self] autorelease];
 }
 
 - (id)blitCommandEncoderWithDescriptor:(MTLBlitPassDescriptor *)descriptor
@@ -7363,7 +7363,7 @@ hm_store_of(MTLRenderPassColorAttachmentDescriptor *c, NSUInteger i, unsigned *s
 	*store = a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore
 		 : a == MTLStoreActionMultisampleResolve ? (unsigned)MTLStoreActionDontCare : (unsigned)a;
 	if (resolves && (hm_gmem_off() & 0x20000) == 0) {   /* (metal_gmem_off's 0x20000: resolved by the plug-in's copy, as before) */
-		pass->resolve[i] = [(ArcturusTexture *)r hakiosTexture];
+		pass->resolve[i] = [(ArcturusTexture *)r darwinTexture];
 		pass->resolve_level[i] = (unsigned)[c resolveLevel];
 	} else if (resolves) {
 		*store = (unsigned)MTLStoreActionStore;
@@ -7413,11 +7413,11 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 			/* A memoryless texture is not kept past its pass, whatever the store action says: in GMEM it is not
 			 * stored. CoreAnimation's main pass has two (RGBA16Float and its path mask, R32Float) and stores both,
 			 * 12 bytes a pixel, 18 MB a frame out of the tiles for nothing */
-			if ([(ArcturusTexture *)t hakiosMemoryless] && store != 0 && (hm_gmem_off() & 4096) == 0) {   /* (4096: stored) */
+			if ([(ArcturusTexture *)t darwinMemoryless] && store != 0 && (hm_gmem_off() & 4096) == 0) {   /* (4096: stored) */
 				HM_ONCE("a memoryless colour attachment asked to be stored: not stored, as ArcturusEngine keeps nothing of one past its pass\n");
 				store = 0;
 			}
-			m->texture = [(ArcturusTexture *)t hakiosTexture];
+			m->texture = [(ArcturusTexture *)t darwinTexture];
 			m->level = (unsigned)[c level];
 			m->slice = (unsigned)([t textureType] == MTLTextureType3D ? [c depthPlane] : [c slice]);
 			m->load_action = (unsigned)[c loadAction];
@@ -7467,7 +7467,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 				 class_getName(object_getClass([d visibilityResultBuffer])));
 			return NO;
 		}
-		pass->visibility = [(ArcturusBuffer *)[d visibilityResultBuffer] hakiosBuffer];
+		pass->visibility = [(ArcturusBuffer *)[d visibilityResultBuffer] darwinBuffer];
 	}
 	if ([d renderTargetArrayLength] > 1) {
 		snprintf(why, size, "renderTargetArrayLength %lu (layered rendering); one layer is served", (unsigned long)[d renderTargetArrayLength]);
@@ -7493,7 +7493,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 		snprintf(why, size, "the pass has no attachment at all (no colour texture, no depth); nothing to draw into");
 		return NO;
 	}
-	pass->color0 = t0 != nil ? [(ArcturusTexture *)t0 hakiosTexture] : NULL;
+	pass->color0 = t0 != nil ? [(ArcturusTexture *)t0 darwinTexture] : NULL;
 	pass->color0_level = (unsigned)[c0 level];   /* the core refuses a level past the texture's, with the numbers */
 	pass->color0_slice = t0 != nil ? (unsigned)([t0 textureType] == MTLTextureType3D ? [c0 depthPlane] : [c0 slice]) : 0;
 	/* (with no texture at 0 its actions say nothing; a Load spends no Clear on an attachment that is not there) */
@@ -7535,22 +7535,22 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 		 * otherwise, as for colour), the clear depth read only for a Clear; arcturus-engine judges the format and size */
 		MTLRenderPassDepthAttachmentDescriptor *da = [d depthAttachment];
 
-		pass->depth = [(ArcturusTexture *)depth hakiosTexture];
+		pass->depth = [(ArcturusTexture *)depth darwinTexture];
 		pass->depth_level = (unsigned)[da level];   /* the core refuses one past the texture's */
 		pass->depth_slice = (unsigned)[da slice];   /* a depth 2D array's layer (a shadow cascade); the core refuses one past them */
 		pass->depth_load_action = (unsigned)[da loadAction];
 		pass->depth_store_action = [da storeAction] == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)[da storeAction];
 		/* (a memoryless depth is not kept past its pass, whatever its store action: in tiles it lives in its bin alone) */
-		if ([(ArcturusTexture *)depth hakiosMemoryless] && (hm_gmem_off() & 4096) == 0) pass->depth_store_action = (unsigned)MTLStoreActionDontCare;
+		if ([(ArcturusTexture *)depth darwinMemoryless] && (hm_gmem_off() & 4096) == 0) pass->depth_store_action = (unsigned)MTLStoreActionDontCare;
 		pass->clear_depth = [da clearDepth];
 	}
 	if (stencil != nil) {
 		MTLRenderPassStencilAttachmentDescriptor *sa = [d stencilAttachment];
 
-		pass->stencil = [(ArcturusTexture *)stencil hakiosTexture];
+		pass->stencil = [(ArcturusTexture *)stencil darwinTexture];
 		pass->stencil_load_action = (unsigned)[sa loadAction];
 		pass->stencil_store_action = [sa storeAction] == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)[sa storeAction];
-		if ([(ArcturusTexture *)stencil hakiosMemoryless] && (hm_gmem_off() & 4096) == 0) pass->stencil_store_action = (unsigned)MTLStoreActionDontCare;
+		if ([(ArcturusTexture *)stencil darwinMemoryless] && (hm_gmem_off() & 4096) == 0) pass->stencil_store_action = (unsigned)MTLStoreActionDontCare;
 		pass->clear_stencil = [sa clearStencil] & 0xff;
 	}
 	/* (metal_fps: each new shape of a multisample or depth pass said once, 16 of them -- what a pass in tiles would load,
@@ -7568,10 +7568,10 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 		if (extra) snprintf(more, sizeof(more), " +%u colour", extra);
 		snprintf(line, sizeof(line), "c0 %lux%lu f%lu x%lu L%lu S%lu ml%d r%lu/x%lu ml%d | d f%lu x%lu L%lu S%lu ml%d | s L%lu S%lu%s",
 			 (unsigned long)[t0 width], (unsigned long)[t0 height], (unsigned long)[t0 pixelFormat], (unsigned long)[t0 sampleCount],
-			 (unsigned long)[c0 loadAction], (unsigned long)[c0 storeAction], t0 != nil && [(ArcturusTexture *)t0 hakiosMemoryless],
-			 (unsigned long)[r0 pixelFormat], (unsigned long)[r0 sampleCount], r0 != nil && [(ArcturusTexture *)r0 hakiosMemoryless],
+			 (unsigned long)[c0 loadAction], (unsigned long)[c0 storeAction], t0 != nil && [(ArcturusTexture *)t0 darwinMemoryless],
+			 (unsigned long)[r0 pixelFormat], (unsigned long)[r0 sampleCount], r0 != nil && [(ArcturusTexture *)r0 darwinMemoryless],
 			 (unsigned long)[depth pixelFormat], (unsigned long)[depth sampleCount], (unsigned long)[[d depthAttachment] loadAction],
-			 (unsigned long)[[d depthAttachment] storeAction], depth != nil && [(ArcturusTexture *)depth hakiosMemoryless],
+			 (unsigned long)[[d depthAttachment] storeAction], depth != nil && [(ArcturusTexture *)depth darwinMemoryless],
 			 (unsigned long)[[d stencilAttachment] loadAction], (unsigned long)[[d stencilAttachment] storeAction], more);
 		pthread_mutex_lock(&lock);
 		for (unsigned i = 0; i < told && i < 16; i++) fresh = fresh && strcmp(seen[i], line) != 0;
@@ -7599,7 +7599,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 			if (t == nil) continue;
 			n += (size_t)snprintf(line + n, sizeof(line) - n, "%sc%lu %lux%lu f%lu o%u ml%d L%lu S%lu", n != 0 ? " | " : "", (unsigned long)i,
 					      (unsigned long)[t width], (unsigned long)[t height], (unsigned long)[t pixelFormat],
-					      arcturus_engine_texture_origin([(ArcturusTexture *)t hakiosTexture]), [(ArcturusTexture *)t hakiosMemoryless],
+					      arcturus_engine_texture_origin([(ArcturusTexture *)t darwinTexture]), [(ArcturusTexture *)t darwinMemoryless],
 					      (unsigned long)[a loadAction], (unsigned long)[a storeAction]);
 		}
 		pthread_mutex_lock(&lock);
@@ -7640,25 +7640,25 @@ hm_spend_clears(struct arcturus_engine_render_pass *pass)
 	}
 }
 
-/* A surface drawn into through a copy of its rows (-hakiosShadow:): the copy as the surface is now, for a Load, and
+/* A surface drawn into through a copy of its rows (-darwinShadow:): the copy as the surface is now, for a Load, and
  * what the pass drew back into the surface once the command buffer is done -- as for a kernel's writes */
 static void
 hm_shadow_target(id t, id<MTLCommandBuffer> cb)
 {
-	if (t != nil && [t isKindOfClass:[ArcturusTexture class]] && [(ArcturusTexture *)t hakiosIsTurned]) {
-		[(ArcturusCommandBuffer *)cb hakiosTurnAtCommit:t];
+	if (t != nil && [t isKindOfClass:[ArcturusTexture class]] && [(ArcturusTexture *)t darwinIsTurned]) {
+		[(ArcturusCommandBuffer *)cb darwinTurnAtCommit:t];
 		return;
 	}
-	if (t == nil || ![t isKindOfClass:[ArcturusTexture class]] || ![(ArcturusTexture *)t hakiosIsShadow]) {
+	if (t == nil || ![t isKindOfClass:[ArcturusTexture class]] || ![(ArcturusTexture *)t darwinIsShadow]) {
 		return;
 	}
-	[(ArcturusTexture *)t hakiosRefreshShadow];
+	[(ArcturusTexture *)t darwinRefreshShadow];
 	{
 		ArcturusTexture *drawn = [(ArcturusTexture *)t retain];
 
 		[cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
 			(void)done;
-			[drawn hakiosWriteBackShadow];
+			[drawn darwinWriteBackShadow];
 			[drawn release];
 		}];
 	}
@@ -7699,12 +7699,12 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 		return nil;
 	}
 	{
-		ArcturusRenderCommandEncoder *encoder = [[[ArcturusRenderCommandEncoder alloc] initWithHakiosCommandBuffer:self pass:&pass
+		ArcturusRenderCommandEncoder *encoder = [[[ArcturusRenderCommandEncoder alloc] initWithDarwinCommandBuffer:self pass:&pass
 													     colorTexture:texture] autorelease];
 
 		hm_shadow_targets(descriptor, (id<MTLCommandBuffer>)self);
 
-		[encoder hakiosTakeResolves:descriptor];   /* hm_read_render_pass judged them */
+		[encoder darwinTakeResolves:descriptor];   /* hm_read_render_pass judged them */
 		return encoder;
 	}
 }
@@ -7722,7 +7722,7 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 		return nil;
 	}
 	hm_shadow_targets(descriptor, (id<MTLCommandBuffer>)self);
-	return [[[ArcturusParallelRenderCommandEncoder alloc] initWithHakiosCommandBuffer:self pass:&pass colorTexture:texture
+	return [[[ArcturusParallelRenderCommandEncoder alloc] initWithDarwinCommandBuffer:self pass:&pass colorTexture:texture
 											descriptor:descriptor] autorelease];
 }
 
@@ -7789,7 +7789,7 @@ static struct {
 	unsigned drawsOn[8];   /* the draw calls on each processor (TPIDR_EL0's number), and their time there */
 	double drawUsOn[8];
 	uint64_t lastTpidr;
-	double sampledBytes[6];   /* metal_fps=timeline: the bound fragment textures' sizes, by hakiosStorageKind */
+	double sampledBytes[6];   /* metal_fps=timeline: the bound fragment textures' sizes, by darwinStorageKind */
 	struct { unsigned w, h, origin; double bytes; } bySize[16];
 	unsigned binnedPasses;   /* of the GMEM passes, those binned (arcturus_engine_cb_binned_passes) */
 } hm_fps = { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {{0, 0, 0, 0, 0, 0}}, 0, "", {{"", 0, 0}}, NO, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0}, {0}, 0, {0}, {{0, 0, 0, 0}} };
@@ -7891,13 +7891,13 @@ hm_gmem_off(void)
 			cycleFrom = hm_now();
 		}
 	}
-	/* (and /private/var/tmp/hakios-gmem-off, when it is there, a number: in its place from then on, looked at periodically
+	/* (and /private/var/tmp/darwin-gmem-off, when it is there, a number: in its place from then on, looked at periodically
 	 * without trapping the timer on every command buffer) */
 	{
 		static uint32_t polls;
 		static int fromFile = -1;
 		if ((__atomic_fetch_add(&polls, 1, __ATOMIC_RELAXED) & 127u) == 0) {
-			FILE *f = fopen("/private/var/tmp/hakios-gmem-off", "r");
+			FILE *f = fopen("/private/var/tmp/darwin-gmem-off", "r");
 			int v = -1;
 			if (f != NULL) {
 				if (fscanf(f, "%d", &v) != 1) v = -1;
@@ -7905,7 +7905,7 @@ hm_gmem_off(void)
 			}
 			const int prev = __atomic_exchange_n(&fromFile, v, __ATOMIC_RELAXED);
 			if (v != prev && v >= 0) {
-				hm_print("metal_gmem_off=%d from /private/var/tmp/hakios-gmem-off\n", v);
+				hm_print("metal_gmem_off=%d from /private/var/tmp/darwin-gmem-off\n", v);
 			}
 		}
 		const int cur = __atomic_load_n(&fromFile, __ATOMIC_RELAXED);
@@ -8147,7 +8147,7 @@ hm_fps_note(BOOL present, double gpu, double latency, arcturus_engine_cb *cb)
 
 				listFrom = hm_now();
 				if (hm_boot_arg_value("metal_timeline_from=", val, sizeof(val))) {
-					/* (metal_timeline_from=file: while /private/var/tmp/hakios-timeline is there, looked for every
+					/* (metal_timeline_from=file: while /private/var/tmp/darwin-timeline is there, looked for every
 					 * quarter second -- a tour's script says when, whatever the boot took) */
 					byFile = strncmp(val, "file", 4) == 0;
 					listFrom += byFile ? 0 : atoi(val);
@@ -8159,7 +8159,7 @@ hm_fps_note(BOOL present, double gpu, double latency, arcturus_engine_cb *cb)
 			}
 			if (byFile && hm_now() - lastLook >= 0.25) {
 				lastLook = hm_now();
-				fileThere = access("/private/var/tmp/hakios-timeline", F_OK) == 0;
+				fileThere = access("/private/var/tmp/darwin-timeline", F_OK) == 0;
 			}
 			const BOOL listAll = gpu > listOver && heavyListed < listMost && hm_timeline_on() && (byFile ? fileThere : hm_now() >= listFrom);
 			NSMutableString *all = listAll ? [NSMutableString string] : nil;
@@ -8384,7 +8384,7 @@ hm_fps_shadow(BOOL in, double seconds)
 static volatile mach_port_t hm_sample_thread;   /* the thread inside a draw call, or 0 */
 static uint64_t hm_samples[16384], hm_samplesBy[16384], hm_samplesBy2[16384];   /* the PC, and the first caller outside the system's libraries */
 /* (and each sample's whole chain of return addresses, 15 at most, written out with the report for a profile on the host:
- * /var/tmp/hakios-samples-PID.bin, records of 16 addresses -- the PC first, 0 after the last --, preceded once by the
+ * /var/tmp/darwin-samples-PID.bin, records of 16 addresses -- the PC first, 0 after the last --, preceded once by the
  * plug-in's load address) */
 static uint64_t hm_stacks[16384][16];
 static volatile unsigned hm_sampled;
@@ -8524,7 +8524,7 @@ hm_sample_report(void)
 	}
 	{
 		char path[64];
-		snprintf(path, sizeof(path), "/var/tmp/hakios-samples-%d.bin", getpid());
+		snprintf(path, sizeof(path), "/var/tmp/darwin-samples-%d.bin", getpid());
 		FILE *f = fopen(path, "ab");
 		if (f != NULL) {
 			fseek(f, 0, SEEK_END);
@@ -8692,10 +8692,10 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 	const double now = needTime ? hm_now() : 0.0;
 
 	if (hm_timeline_on()) {
-		hm_timeline([self hakiosCreatedAt], [self GPUStartTime], now, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e9);
+		hm_timeline([self darwinCreatedAt], [self GPUStartTime], now, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e9);
 	}
 	if (hm_touch_lat_on()) {
-		fprintf(stderr, "tl: M made %.0f committed %.0f done %.0f gpu %.0f\n", [self hakiosCreatedAt] * 1e6,
+		fprintf(stderr, "tl: M made %.0f committed %.0f done %.0f gpu %.0f\n", [self darwinCreatedAt] * 1e6,
 			[self GPUStartTime] * 1e6, now * 1e6, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e3);
 	}
 	if (hm_fps_on()) {
@@ -8704,12 +8704,12 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 	/* arcturus-engine's queue thread has no autorelease pool of its own, and the NSError built here and whatever a
 	 * handler autoreleases would otherwise leak, silently, once per command buffer */
 	@autoreleasepool {
-		[self hakiosCompletedNow];
+		[self darwinCompletedNow];
 	}
 	[self release];
 }
 
-- (void)hakiosTurnAtCommit:(id)texture
+- (void)darwinTurnAtCommit:(id)texture
 {
 	if (_turned == nil) _turned = [[NSMutableArray alloc] init];
 	if (![_turned containsObject:texture]) [_turned addObject:texture];
@@ -8751,19 +8751,19 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 		}
 	}
 	_commitSeq = __atomic_add_fetch(&hm_commit_seq, 1, __ATOMIC_RELAXED);
-	if (_canaryCount != 0) [self hakiosCanaryCommit];
+	if (_canaryCount != 0) [self darwinCanaryCommit];
 	/* each turned framebuffer drawn into, laid into its surface by the 2D engine after everything that drew it */
 	for (ArcturusTexture *t in _turned) {
-		[t hakiosTurnInto:_cb];
+		[t darwinTurnInto:_cb];
 	}
 	[self retain];
 	for (NSArray *w in _waits) {
-		met = met && [[w objectAtIndex:0] hakiosReached:[[w objectAtIndex:1] unsignedLongLongValue]];
+		met = met && [[w objectAtIndex:0] darwinReached:[[w objectAtIndex:1] unsignedLongLongValue]];
 	}
 	if (hm_fps_on()) {
-		hm_fps_encoded(_committedAt - _createdAt, !met || [_queue hakiosDeferring]);
+		hm_fps_encoded(_committedAt - _createdAt, !met || [_queue darwinDeferring]);
 	}
-	if (!met || [_queue hakiosDeferring]) {
+	if (!met || [_queue darwinDeferring]) {
 		/* held: committed to the GPU from the queue's own serial queue once every value it waits for has come */
 		NSArray *waits = [_waits copy];
 
@@ -8772,9 +8772,9 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 		[self retain];
 		const double heldAt = hm_now();
 		const BOOL ownWait = !met;
-		[_queue hakiosDefer:^{
+		[_queue darwinDefer:^{
 			for (NSArray *w in waits) {
-				[[w objectAtIndex:0] hakiosWaitFor:[[w objectAtIndex:1] unsignedLongLongValue]];
+				[[w objectAtIndex:0] darwinWaitFor:[[w objectAtIndex:1] unsignedLongLongValue]];
 			}
 			{
 				/* (how often and how long the GPU gets a command buffer later than its commit: whatever was shown meanwhile
@@ -8792,7 +8792,7 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 			[waits release];
 			arcturus_engine_cb_commit(_cb, hm_completed, self);
 			dispatch_semaphore_signal(_sent);
-			[self hakiosDeliverScheduled];
+			[self darwinDeliverScheduled];
 			[self release];
 		}];
 		return;
@@ -8805,7 +8805,7 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 	}
 	if (_canaryCount != 0) {
 		const uint32_t fence = arcturus_engine_cb_fence(_cb);
-		arcturus_engine_queue *q = [_queue hakiosQueue];
+		arcturus_engine_queue *q = [_queue darwinQueue];
 		const double now = hm_now();
 
 		pthread_mutex_lock(&hm_reuse_lock);
@@ -8864,7 +8864,7 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 			[older release];
 		}
 	}
-	[self hakiosDeliverScheduled];
+	[self darwinDeliverScheduled];
 }
 
 /* abstract in _MTLCommandBuffer (its body is doesNotRecognizeSelector:), so inheriting it aborts. The deadline is
@@ -8926,9 +8926,9 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 /* --- handlers --- */
 
 /* where a handler runs: on the completion queue the daemon named, if it named one, else right here */
-- (void)hakiosDeliver:(MTLCommandBufferHandler)handler
+- (void)darwinDeliver:(MTLCommandBufferHandler)handler
 {
-	dispatch_queue_t queue = [_queue hakiosCompletionQueue];
+	dispatch_queue_t queue = [_queue darwinCompletionQueue];
 
 	if (queue != nil) {
 		dispatch_async(queue, ^{ handler((id<MTLCommandBuffer>)self); });   /* the block retains the buffer and the handler */
@@ -8937,7 +8937,7 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 	handler((id<MTLCommandBuffer>)self);
 }
 
-- (void)hakiosDeliverScheduled
+- (void)darwinDeliverScheduled
 {
 	NSArray *scheduled;
 
@@ -8951,7 +8951,7 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 	}
 	if (hm_sched_old()) {
 		for (id handler in scheduled) {
-			[self hakiosDeliver:(MTLCommandBufferHandler)handler];
+			[self darwinDeliver:(MTLCommandBufferHandler)handler];
 		}
 		[scheduled release];
 		return;
@@ -8962,14 +8962,14 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
 		arcturus_engine_cb_wait_scheduled(_cb);
 		for (id handler in scheduled) {
-			[self hakiosDeliver:(MTLCommandBufferHandler)handler];
+			[self darwinDeliver:(MTLCommandBufferHandler)handler];
 		}
 		[scheduled release];
 		[self release];
 	});
 }
 
-- (void)hakiosCompletedNow
+- (void)darwinCompletedNow
 {
 	NSArray *completed;
 
@@ -8988,12 +8988,12 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 									 __ATOMIC_RELAXED)) {
 		}
 	}
-	if (_canaryCount != 0) [self hakiosCanaryCheck];
+	if (_canaryCount != 0) [self darwinCanaryCheck];
 
 	[self error];   /* built now, on the completing thread, so that a handler reading -error gets the sentence */
 	/* the events this buffer signals, now that its work is done: before its handlers, which may read them */
 	for (NSArray *sg in _signals) {
-		[[sg objectAtIndex:0] hakiosSignal:[[sg objectAtIndex:1] unsignedLongLongValue]];
+		[[sg objectAtIndex:0] darwinSignal:[[sg objectAtIndex:1] unsignedLongLongValue]];
 	}
 	@synchronized (self) {
 		completed = _completed;
@@ -9001,10 +9001,10 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 		_completedTaken = YES;
 	}
 	for (id handler in completed) {
-		[self hakiosDeliver:(MTLCommandBufferHandler)handler];
+		[self darwinDeliver:(MTLCommandBufferHandler)handler];
 	}
 	[completed release];
-	[self hakiosPaySlot];
+	[self darwinPaySlot];
 }
 
 /*
@@ -9095,7 +9095,7 @@ hm_note_handler(const char *kind, id handler)
 			return;
 		}
 	}
-	[self hakiosDeliver:handler];
+	[self darwinDeliver:handler];
 }
 
 - (void)addCompletedHandler:(MTLCommandBufferHandler)handler
@@ -9115,7 +9115,7 @@ hm_note_handler(const char *kind, id handler)
 			return;
 		}
 	}
-	[self hakiosDeliver:handler];
+	[self darwinDeliver:handler];
 }
 
 /* --- presenting --- */
@@ -9221,7 +9221,7 @@ hm_note_handler(const char *kind, id handler)
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosCommandBuffer:(ArcturusCommandBuffer *)commandBuffer
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer
 {
 	self = [super initWithCommandBuffer:commandBuffer];   /* retains the buffer; -endEncoding gives it back */
 	if (self == nil) {
@@ -9245,7 +9245,7 @@ hm_buffer_of(id self, id object, const char *what)
 		hm_print("refused: the %s buffer is a %s, not a buffer of this device\n", what, class_getName(object_getClass(object)));
 		return NULL;
 	}
-	return [(ArcturusBuffer *)object hakiosBuffer];
+	return [(ArcturusBuffer *)object darwinBuffer];
 }
 
 - (void)copyFromBuffer:(id)source sourceOffset:(NSUInteger)sourceOffset toBuffer:(id)destination
@@ -9253,7 +9253,7 @@ hm_buffer_of(id self, id object, const char *what)
 {
 	arcturus_engine_buffer *from = hm_buffer_of(self, source, "source");
 	arcturus_engine_buffer *to = hm_buffer_of(self, destination, "destination");
-	arcturus_engine_cb *cb = [_commandBuffer hakiosCommandBuffer];
+	arcturus_engine_cb *cb = [_commandBuffer darwinCommandBuffer];
 
 	if (from == NULL || to == NULL) {
 		arcturus_engine_cb_refuse(cb, "a buffer copy named a buffer that is not this device's");
@@ -9267,7 +9267,7 @@ hm_buffer_of(id self, id object, const char *what)
 - (void)fillBuffer:(id)buffer range:(NSRange)range value:(uint8_t)value
 {
 	arcturus_engine_buffer *target = hm_buffer_of(self, buffer, "fill");
-	arcturus_engine_cb *cb = [_commandBuffer hakiosCommandBuffer];
+	arcturus_engine_cb *cb = [_commandBuffer darwinCommandBuffer];
 
 	if (target == NULL) {
 		arcturus_engine_cb_refuse(cb, "a fill named a buffer that is not this device's");
@@ -9297,7 +9297,7 @@ hm_blit_texture(arcturus_engine_cb *cb, id object, const char *what)
 		arcturus_engine_cb_refuse(cb, why);
 		return NULL;
 	}
-	return [(ArcturusTexture *)object hakiosTexture];
+	return [(ArcturusTexture *)object darwinTexture];
 }
 
 /* Texture copies are arcturus-engine's 2D engine (arcturus_engine_cb_blit: turnip's r2d copy, one pixel format, texel for
@@ -9307,7 +9307,7 @@ hm_blit_texture(arcturus_engine_cb *cb, id object, const char *what)
        destinationSlice:(NSUInteger)destinationSlice destinationLevel:(NSUInteger)destinationLevel
       destinationOrigin:(MTLOrigin)destinationOrigin
 {
-	arcturus_engine_cb *cb = [_commandBuffer hakiosCommandBuffer];
+	arcturus_engine_cb *cb = [_commandBuffer darwinCommandBuffer];
 	arcturus_engine_texture *from = hm_blit_texture(cb, sourceTexture, "source");
 	arcturus_engine_texture *to = from != NULL ? hm_blit_texture(cb, destinationTexture, "destination") : NULL;
 
@@ -9342,7 +9342,7 @@ hm_blit_texture(arcturus_engine_cb *cb, id object, const char *what)
        destinationLevel:(NSUInteger)destinationLevel sliceCount:(NSUInteger)sliceCount levelCount:(NSUInteger)levelCount
 {
 	if (sliceCount != 1) {
-		arcturus_engine_cb_refuse([_commandBuffer hakiosCommandBuffer], "a texture copy of several slices: one slice is served");
+		arcturus_engine_cb_refuse([_commandBuffer darwinCommandBuffer], "a texture copy of several slices: one slice is served");
 		hm_print("refused: a texture copy of %lu slices: one slice is served\n", (unsigned long)sliceCount);
 		return;
 	}
@@ -9367,7 +9367,7 @@ hm_blit_texture(arcturus_engine_cb *cb, id object, const char *what)
 /* each level from the one above, halved with linear filtering (arcturus_engine_cb_generate_mipmaps) */
 - (void)generateMipmapsForTexture:(id)texture
 {
-	arcturus_engine_cb *cb = [_commandBuffer hakiosCommandBuffer];
+	arcturus_engine_cb *cb = [_commandBuffer darwinCommandBuffer];
 	arcturus_engine_texture *t = hm_blit_texture(cb, texture, "texture");
 
 	if (t != NULL && arcturus_engine_cb_generate_mipmaps(cb, t) != 0) {
@@ -9391,7 +9391,7 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
 	*stagedPitch = bytesPerRow;
 	if (offset % 64 != 0 || bytesPerRow % 64 != 0) {
 		*stagedPitch = (bytesPerRow + 63) & ~(uint64_t)63;
-		*staging = arcturus_engine_buffer_new([(ArcturusDevice *)[self device] hakiosDevice], *stagedPitch * size.height);
+		*staging = arcturus_engine_buffer_new([(ArcturusDevice *)[self device] darwinDevice], *stagedPitch * size.height);
 		if (*staging == NULL) {
 			return NULL;
 		}
@@ -9415,7 +9415,7 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
 
 		snprintf(why, sizeof(why), "a buffer-to-texture copy with blit options %#lx: only MTLBlitOptionNone is served", (unsigned long)options);
 		hm_print("refused: %s\n", why);
-		arcturus_engine_cb_refuse([_commandBuffer hakiosCommandBuffer], why);
+		arcturus_engine_cb_refuse([_commandBuffer darwinCommandBuffer], why);
 		return;
 	}
 	[self copyFromBuffer:sourceBuffer sourceOffset:sourceOffset sourceBytesPerRow:sourceBytesPerRow sourceBytesPerImage:sourceBytesPerImage
@@ -9428,7 +9428,7 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
       destinationSlice:(NSUInteger)destinationSlice destinationLevel:(NSUInteger)destinationLevel
      destinationOrigin:(MTLOrigin)destinationOrigin
 {
-	arcturus_engine_cb *cb = [_commandBuffer hakiosCommandBuffer];
+	arcturus_engine_cb *cb = [_commandBuffer darwinCommandBuffer];
 	arcturus_engine_buffer *from = hm_buffer_of(self, sourceBuffer, "source");
 	arcturus_engine_texture *to = from != NULL ? hm_blit_texture(cb, destinationTexture, "destination") : NULL;
 	arcturus_engine_buffer *staging;
@@ -9546,7 +9546,7 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
       destinationOffset:(NSUInteger)destinationOffset destinationBytesPerRow:(NSUInteger)destinationBytesPerRow
     destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
 {
-	arcturus_engine_cb *cb = [_commandBuffer hakiosCommandBuffer];
+	arcturus_engine_cb *cb = [_commandBuffer darwinCommandBuffer];
 	arcturus_engine_texture *from = hm_blit_texture(cb, sourceTexture, "source");
 	arcturus_engine_buffer *to = from != NULL ? hm_buffer_of(self, destinationBuffer, "destination") : NULL;
 	arcturus_engine_buffer *staging;
@@ -9655,7 +9655,7 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
 	[super doesNotRecognizeSelector:sel];
 }
 
-- (instancetype)initWithHakiosCommandBuffer:(ArcturusCommandBuffer *)commandBuffer
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer
 {
 	self = [super initWithCommandBuffer:commandBuffer];
 	if (self == nil) {
@@ -9739,7 +9739,7 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
 - (void)setBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index
 {
 	NSUInteger at = 0;
-	ArcturusBuffer *arena = [_commandBuffer hakiosArenaBytes:bytes length:length offset:&at];
+	ArcturusBuffer *arena = [_commandBuffer darwinArenaBytes:bytes length:length offset:&at];
 
 	if (arena != nil) {
 		[self setBuffer:arena offset:at atIndex:index];
@@ -9785,12 +9785,12 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
 	_textures[index] = texture;
 	/* a surface read through a copy: the copy as the surface is now, and what a kernel writes back into the surface
 	 * once the command buffer is done */
-	[(ArcturusTexture *)texture hakiosRefreshShadow];
-	if ([(ArcturusTexture *)texture hakiosIsShadow] && ([(ArcturusTexture *)texture usage] & MTLTextureUsageShaderWrite) != 0) {
+	[(ArcturusTexture *)texture darwinRefreshShadow];
+	if ([(ArcturusTexture *)texture darwinIsShadow] && ([(ArcturusTexture *)texture usage] & MTLTextureUsageShaderWrite) != 0) {
 		ArcturusTexture *written = [(ArcturusTexture *)texture retain];
 		[_commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> cb) {
 			(void)cb;
-			[written hakiosWriteBackShadow];
+			[written darwinWriteBackShadow];
 			[written release];
 		}];
 	}
@@ -9884,13 +9884,13 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
 
 - (void)dispatchThreadgroups:(MTLSize)groups threadsPerThreadgroup:(MTLSize)threads
 {
-	[self hakiosDispatch:groups indirect:nil offset:0 threads:threads];
+	[self darwinDispatch:groups indirect:nil offset:0 threads:threads];
 }
 
 /* both dispatches: GROUPS, or (ARGS not nil) the counts three words at OFFSET of ARGS, read by the GPU as it runs */
-- (void)hakiosDispatch:(MTLSize)groups indirect:(id)args offset:(NSUInteger)offset threads:(MTLSize)threads
+- (void)darwinDispatch:(MTLSize)groups indirect:(id)args offset:(NSUInteger)offset threads:(MTLSize)threads
 {
-	arcturus_engine_cb *cb = [_commandBuffer hakiosCommandBuffer];
+	arcturus_engine_cb *cb = [_commandBuffer darwinCommandBuffer];
 	arcturus_engine_buffer *buffers[HM_MAX_BUFFERS];
 	uint64_t offsets[HM_MAX_BUFFERS];
 	arcturus_engine_texture *textures[HM_MAX_TEXTURES];
@@ -9909,14 +9909,14 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
 		return;
 	}
 	for (unsigned i = 0; i < _highest; i++) {
-		buffers[i] = _buffers[i] != nil ? [_buffers[i] hakiosBuffer] : NULL;
+		buffers[i] = _buffers[i] != nil ? [_buffers[i] darwinBuffer] : NULL;
 		offsets[i] = _offsets[i];
 	}
 	for (unsigned i = 0; i < _highestTexture; i++) {
-		textures[i] = _textures[i] != nil ? [_textures[i] hakiosTexture] : NULL;
+		textures[i] = _textures[i] != nil ? [_textures[i] darwinTexture] : NULL;
 	}
 	for (unsigned i = 0; i < _highestSampler; i++) {
-		samplers[i] = _samplers[i] != nil ? [_samplers[i] hakiosSampler] : NULL;
+		samplers[i] = _samplers[i] != nil ? [_samplers[i] darwinSampler] : NULL;
 	}
 	/* arcturus-engine judges the bindings against the kernel's own declaration (a missing buffer, texture or sampler, an
 	 * offset that is not a multiple of 4, a size the metadata contradicts, a texture whose format is not the kernel's
@@ -9927,17 +9927,17 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
 	for (unsigned i = 1; i < 8; i++) {
 		arcturus_engine_cb_set_threadgroup_length_at(cb, i, (unsigned)_threadgroupLengths[i]);
 	}
-	if (args != nil && ![args respondsToSelector:@selector(hakiosBuffer)]) {
+	if (args != nil && ![args respondsToSelector:@selector(darwinBuffer)]) {
 		hm_print("refused: an indirect dispatch whose argument buffer is not this device's; the command buffer is failed\n");
 		arcturus_engine_cb_refuse(cb, "an indirect dispatch's argument buffer from another device");
 		return;
 	}
-	if (args != nil ? arcturus_engine_cb_dispatch_indirect(cb, [_pipeline hakiosKernel], [(ArcturusBuffer *)args hakiosBuffer], (uint64_t)offset, t,
+	if (args != nil ? arcturus_engine_cb_dispatch_indirect(cb, [_pipeline darwinKernel], [(ArcturusBuffer *)args darwinBuffer], (uint64_t)offset, t,
 							    buffers, offsets, _highest, textures, _highestTexture, samplers, _highestSampler) != 0
-			: arcturus_engine_cb_dispatch2(cb, [_pipeline hakiosKernel], g, t, buffers, offsets, _highest, textures, _highestTexture,
+			: arcturus_engine_cb_dispatch2(cb, [_pipeline darwinKernel], g, t, buffers, offsets, _highest, textures, _highestTexture,
 						    samplers, _highestSampler) != 0) {
 		hm_print("refused: a dispatch of %s over %ux%ux%u groups of %ux%ux%u with %u buffer, %u texture and %u sampler slots: %s\n",
-			 arcturus_engine_kernel_name([_pipeline hakiosKernel]), g[0], g[1], g[2], t[0], t[1], t[2], _highest, _highestTexture,
+			 arcturus_engine_kernel_name([_pipeline darwinKernel]), g[0], g[1], g[2], t[0], t[1], t[2], _highest, _highestTexture,
 			 _highestSampler, arcturus_engine_error());
 		arcturus_engine_cb_refuse(cb, arcturus_engine_error());
 	}
@@ -9954,7 +9954,7 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
 		hm_print("refused: %lux%lux%lu threads do not divide into groups of %lux%lux%lu; the command buffer is failed\n",
 			 (unsigned long)threads.width, (unsigned long)threads.height, (unsigned long)threads.depth,
 			 (unsigned long)size.width, (unsigned long)size.height, (unsigned long)size.depth);
-		arcturus_engine_cb_refuse([_commandBuffer hakiosCommandBuffer], "a thread grid that does not divide into its threadgroups");
+		arcturus_engine_cb_refuse([_commandBuffer darwinCommandBuffer], "a thread grid that does not divide into its threadgroups");
 		return;
 	}
 	groups = MTLSizeMake(threads.width / size.width, threads.height / size.height, threads.depth / size.depth);
@@ -9965,7 +9965,7 @@ hm_rows_texture(ArcturusBlitCommandEncoder *self, arcturus_engine_cb *cb, arctur
  * write it, so nothing here reads it; the core copies it where the kernel's own grid constants load from */
 - (void)dispatchThreadgroupsWithIndirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset threadsPerThreadgroup:(MTLSize)size
 {
-	[self hakiosDispatch:MTLSizeMake(0, 0, 0) indirect:buffer offset:offset threads:size];
+	[self darwinDispatch:MTLSizeMake(0, 0, 0) indirect:buffer offset:offset threads:size];
 }
 
 /*
@@ -10163,7 +10163,7 @@ hm_vs_bytes(arcturus_engine_buffer *const *vs, const uint64_t *offsets, unsigned
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosDevice:(ArcturusDevice *)device program:(arcturus_engine_program *)program
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device program:(arcturus_engine_program *)program
 			  descriptor:(MTLRenderPipelineDescriptor *)descriptor
 {
 	/* the designated initialiser, given a descriptor -newRenderPipelineStateWithDescriptor:error: has already checked
@@ -10174,20 +10174,20 @@ HM_REFUSES_OUT_LOUD
 		arcturus_engine_program_free(program);
 		return nil;
 	}
-	_hakiosDevice = [device retain];
+	_darwinDevice = [device retain];
 	_program = program;
-	_hakiosUniqueIdentifier = hm_next_resource_id();
+	_darwinUniqueIdentifier = hm_next_resource_id();
 	_colorWrites = arcturus_engine_program_color_writes(program);
 	pthread_mutex_init(&_specLock, NULL);
 	hm_path_judge(descriptor, _colorWrites, &_pathRole, &_pathShift, &_pathKeepsOnZero, &_pathZeroes);
 	return self;
 }
 
-- (unsigned)hakiosPathRole { return _pathRole; }
-- (unsigned)hakiosPathShift { return _pathShift; }
-- (BOOL)hakiosPathKeepsOnZero { return _pathKeepsOnZero; }
-- (BOOL)hakiosPathZeroes { return _pathZeroes; }
-- (unsigned)hakiosColorWrites { return _colorWrites; }
+- (unsigned)darwinPathRole { return _pathRole; }
+- (unsigned)darwinPathShift { return _pathShift; }
+- (BOOL)darwinPathKeepsOnZero { return _pathKeepsOnZero; }
+- (BOOL)darwinPathZeroes { return _pathZeroes; }
+- (unsigned)darwinColorWrites { return _colorWrites; }
 
 - (void)dealloc
 {
@@ -10199,12 +10199,12 @@ HM_REFUSES_OUT_LOUD
 	if (_program != NULL) {
 		arcturus_engine_program_free(_program);   /* a draw in flight keeps its own reference */
 	}
-	[_hakiosDevice release];
+	[_darwinDevice release];
 	pthread_mutex_destroy(&_specLock);
 	[super dealloc];
 }
 
-- (arcturus_engine_program *)hakiosProgram { return _program; }
+- (arcturus_engine_program *)darwinProgram { return _program; }
 
 /* boot-arg metal_nospec: every draw with the pipeline's own program, no uber shader specialised */
 static BOOL
@@ -10256,7 +10256,7 @@ hm_spec_words(void)
  * one of its draws took 9.6 ms over 1.2 million pixels with its textures' reads gone or not, when the path its
  * configuration takes is 16 to 48 instructions. Such a pipeline keeps its fragment function so that a program can be
  * compiled for each content of the buffer (arcturus_engine_program_specialize). */
-- (void)hakiosKeepFragment:(NSData *)air constants:(const arcturus_engine_constant *)constants count:(unsigned)count
+- (void)darwinKeepFragment:(NSData *)air constants:(const arcturus_engine_constant *)constants count:(unsigned)count
 {
 	_specBinding = -1;
 	/* (Exclude iconservicesagent explicitly and non-window-server buffers above index 1 so RenderBox's uber_fragment buffer 6
@@ -10557,17 +10557,17 @@ hm_prewarm_start(void)
 	[paths release];
 }
 
-- (arcturus_engine_program *)hakiosProgramFor:(arcturus_engine_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count
+- (arcturus_engine_program *)darwinProgramFor:(arcturus_engine_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count
 {
 	static dispatch_queue_t compiling[HM_SPEC_QUEUES];
 	static unsigned turn;
 	static dispatch_once_t once;
 
 	if (_specBinding < 0) return _program;
-	if ((unsigned)_specBinding >= count || buffers[_specBinding] == NULL) return [self hakiosSpecSaid:1], _program;
+	if ((unsigned)_specBinding >= count || buffers[_specBinding] == NULL) return [self darwinSpecSaid:1], _program;
 	const uint8_t *bytes = (const uint8_t *)arcturus_engine_buffer_contents(buffers[_specBinding]);
 	const uint64_t length = arcturus_engine_buffer_length(buffers[_specBinding]), at = offsets[_specBinding];
-	if (bytes == NULL || at > length || length - at < _specLength) return [self hakiosSpecSaid:1], _program;
+	if (bytes == NULL || at > length || length - at < _specLength) return [self darwinSpecSaid:1], _program;
 	dispatch_once(&once, ^{
 		/* Run background shader specialization at USER_INITIATED so missing glass variants finish rapidly on A78 cores
 		 * instead of starving on utility queues while frames fall back to unspecialized uber shaders. */
@@ -10619,7 +10619,7 @@ hm_prewarm_start(void)
 			[self release];
 		});
 	}
-	if (!__atomic_load_n(&_specFoldKnown, __ATOMIC_ACQUIRE)) return [self hakiosSpecSaid:2], _program;
+	if (!__atomic_load_n(&_specFoldKnown, __ATOMIC_ACQUIRE)) return [self darwinSpecSaid:2], _program;
 	uint8_t chosen[256];
 	uint64_t fastHash = 0xcbf29ce484222325ull;
 	for (unsigned i = 0; i < _specLength; i++) {
@@ -10670,7 +10670,7 @@ hm_prewarm_start(void)
 	}
 	pthread_mutex_unlock(&_specLock);
 	if (found != _program) {
-		[self hakiosSpecSaid:0];
+		[self darwinSpecSaid:0];
 		return found;
 	}
 	NSData *key = start ? [NSData dataWithBytes:chosen length:_specLength] : nil;
@@ -10704,7 +10704,7 @@ hm_prewarm_start(void)
 			hm_print("specialise: %s for its buffer %d: %s; its own program goes on for that content\n", arcturus_engine_program_name(_program),
 				 _specBinding, arcturus_engine_error());
 		} else {
-			[self hakiosSpecSaid:0];
+			[self darwinSpecSaid:0];
 			return p;
 		}
 		start = NO;
@@ -10726,7 +10726,7 @@ hm_prewarm_start(void)
 				memcpy(_specFast[slot].bytes, chosen, _specLength);
 			}
 			pthread_mutex_unlock(&_specLock);
-			[self hakiosSpecSaid:0];
+			[self darwinSpecSaid:0];
 			return p;
 		}
 	}
@@ -10803,12 +10803,12 @@ hm_prewarm_start(void)
 			[self release];
 		});
 	}
-	[self hakiosSpecSaid:found != _program ? 0 : capped ? 4 : 3];
+	[self darwinSpecSaid:found != _program ? 0 : capped ? 4 : 3];
 	return found;
 }
 
 /* (metal_fps) a draw counted by how its program was chosen (see _specDraws), and every 600 of them a line */
-- (void)hakiosSpecSaid:(unsigned)why
+- (void)darwinSpecSaid:(unsigned)why
 {
 	if (!hm_fps_on()) return;
 	unsigned all = 0;
@@ -10830,11 +10830,11 @@ hm_prewarm_start(void)
 /* The base's uniqueIdentifier is a nil-stub and its gpuResourceID is the resourceIndex ivar (0): a pipeline would be
  * told apart from every other by nothing. Answered from the textures' counter, for the same reason (never 0, never an
  * address). Matters only to argument buffers and indirect command buffers, neither of which is here. */
-- (uint64_t)uniqueIdentifier { return _hakiosUniqueIdentifier; }
+- (uint64_t)uniqueIdentifier { return _darwinUniqueIdentifier; }
 
 - (MTLResourceID)gpuResourceID
 {
-	MTLResourceID rid = { _hakiosUniqueIdentifier };
+	MTLResourceID rid = { _darwinUniqueIdentifier };
 
 	return rid;
 }
@@ -10884,19 +10884,19 @@ hm_prewarm_start(void)
 	[super doesNotRecognizeSelector:sel];
 }
 
-- (instancetype)initWithHakiosCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
 			       colorTexture:(ArcturusTexture *)texture
 {
-	return [self initWithHakiosCommandBuffer:commandBuffer pass:pass colorTexture:texture sub:NULL];
+	return [self initWithDarwinCommandBuffer:commandBuffer pass:pass colorTexture:texture sub:NULL];
 }
 
 /* where this encoder's work is recorded: the command buffer's, or a sub-encoder's own */
-- (arcturus_engine_cb *)hakiosCb
+- (arcturus_engine_cb *)darwinCb
 {
-	return _sub != NULL ? _sub : [_commandBuffer hakiosCommandBuffer];
+	return _sub != NULL ? _sub : [_commandBuffer darwinCommandBuffer];
 }
 
-- (instancetype)initWithHakiosCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
 			       colorTexture:(ArcturusTexture *)texture sub:(arcturus_engine_cb *)sub
 {
 	self = [super initWithCommandBuffer:commandBuffer];   /* retains the buffer; -endEncoding gives it back */
@@ -10913,7 +10913,7 @@ hm_prewarm_start(void)
 	return self;
 }
 
-- (void)hakiosTakeResolves:(MTLRenderPassDescriptor *)descriptor
+- (void)darwinTakeResolves:(MTLRenderPassDescriptor *)descriptor
 {
 	for (NSUInteger i = 0; i < 8; i++) {
 		MTLRenderPassColorAttachmentDescriptor *c = [[descriptor colorAttachments] objectAtIndexedSubscript:i];
@@ -11024,7 +11024,7 @@ hm_prewarm_start(void)
 /* --- the buffer tables, one per stage, stored by index as the compute encoder stores its own --- */
 
 /* a buffer of this device at INDEX of TABLE, or the reason it cannot be; nil unbinds */
-- (void)hakiosBind:(id)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index stage:(const char *)stage
+- (void)darwinBind:(id)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index stage:(const char *)stage
 	     table:(ArcturusBuffer **)table ptrs:(arcturus_engine_buffer **)ptrs offsets:(uint64_t *)offsets highest:(unsigned *)highest
 {
 	if (index >= HM_MAX_BUFFERS) {
@@ -11042,7 +11042,7 @@ hm_prewarm_start(void)
 		[buffer retain];
 		[table[index] release];
 		table[index] = buffer;
-		ptrs[index] = buffer != nil ? [(ArcturusBuffer *)buffer hakiosBuffer] : NULL;
+		ptrs[index] = buffer != nil ? [(ArcturusBuffer *)buffer darwinBuffer] : NULL;
 	}
 	offsets[index] = offset;
 	if (buffer != nil && index + 1 > *highest) {
@@ -11052,12 +11052,12 @@ hm_prewarm_start(void)
 
 - (void)setVertexBuffer:(id)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index
 {
-	[self hakiosBind:buffer offset:offset atIndex:index stage:"vertex" table:_vsBuffers ptrs:_vsBufPtr offsets:_vsOffsets highest:&_vsHighest];
+	[self darwinBind:buffer offset:offset atIndex:index stage:"vertex" table:_vsBuffers ptrs:_vsBufPtr offsets:_vsOffsets highest:&_vsHighest];
 }
 
 - (void)setFragmentBuffer:(id)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index
 {
-	[self hakiosBind:buffer offset:offset atIndex:index stage:"fragment" table:_fsBuffers ptrs:_fsBufPtr offsets:_fsOffsets highest:&_fsHighest];
+	[self darwinBind:buffer offset:offset atIndex:index stage:"fragment" table:_fsBuffers ptrs:_fsBufPtr offsets:_fsOffsets highest:&_fsHighest];
 }
 
 /* Metal's rule: this moves a buffer already bound at the index, so with nothing bound there is nothing to move */
@@ -11092,10 +11092,10 @@ hm_prewarm_start(void)
 /* Metal's shorthand for small constant data: a buffer here, because that is what a stage's binding is: a piece of the
  * command buffer's arena (hm_arena_*), or for more than an arena holds a buffer of its own, the encoder's until
  * -endEncoding; arcturus-engine keeps either alive past that until the GPU is done with it. */
-- (ArcturusBuffer *)hakiosScratch:(const void *)bytes length:(NSUInteger)length stage:(const char *)stage index:(NSUInteger)index
+- (ArcturusBuffer *)darwinScratch:(const void *)bytes length:(NSUInteger)length stage:(const char *)stage index:(NSUInteger)index
 			      offset:(NSUInteger *)offset
 {
-	ArcturusBuffer *arena = [_commandBuffer hakiosArenaBytes:bytes length:length offset:offset];
+	ArcturusBuffer *arena = [_commandBuffer darwinArenaBytes:bytes length:length offset:offset];
 
 	if (arena != nil) {
 		return arena;
@@ -11118,7 +11118,7 @@ hm_prewarm_start(void)
 - (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index
 {
 	NSUInteger offset = 0;
-	ArcturusBuffer *buffer = [self hakiosScratch:bytes length:length stage:"vertex" index:index offset:&offset];
+	ArcturusBuffer *buffer = [self darwinScratch:bytes length:length stage:"vertex" index:index offset:&offset];
 
 	if (buffer != nil) {
 		[self setVertexBuffer:buffer offset:offset atIndex:index];
@@ -11128,7 +11128,7 @@ hm_prewarm_start(void)
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index
 {
 	NSUInteger offset = 0;
-	ArcturusBuffer *buffer = [self hakiosScratch:bytes length:length stage:"fragment" index:index offset:&offset];
+	ArcturusBuffer *buffer = [self darwinScratch:bytes length:length stage:"fragment" index:index offset:&offset];
 
 	if (buffer != nil) {
 		[self setFragmentBuffer:buffer offset:offset atIndex:index];
@@ -11137,7 +11137,7 @@ hm_prewarm_start(void)
 
 /* --- textures and samplers in a render stage: the fragment stage's go to the draw calls (SB6_FS_TEX, the prefetch), the
  * vertex stage's to arcturus_engine_cb_set_vertex_textures before each draw (SB6_VS_TEX); one path for both --- */
-- (void)hakiosSetTexture:(id)texture atIndex:(NSUInteger)index vertex:(BOOL)vertex
+- (void)darwinSetTexture:(id)texture atIndex:(NSUInteger)index vertex:(BOOL)vertex
 {
 	const char *stage = vertex ? "vertex" : "fragment";
 	if (index >= HM_MAX_TEXTURES) {
@@ -11158,17 +11158,17 @@ hm_prewarm_start(void)
 		[texture retain];
 		[table[index] release];
 		table[index] = texture;
-		ptrs[index] = texture != nil ? [(ArcturusTexture *)texture hakiosTexture] : NULL;
+		ptrs[index] = texture != nil ? [(ArcturusTexture *)texture darwinTexture] : NULL;
 	}
 	if (vertex) {
 		_vsTexDirty = YES;
 	}
-	[(ArcturusTexture *)texture hakiosRefreshShadow];
+	[(ArcturusTexture *)texture darwinRefreshShadow];
 	if (texture != nil && index + 1 > *highest) {
 		*highest = (unsigned)index + 1;
 	}
 }
-- (void)hakiosSetSampler:(id)sampler atIndex:(NSUInteger)index vertex:(BOOL)vertex
+- (void)darwinSetSampler:(id)sampler atIndex:(NSUInteger)index vertex:(BOOL)vertex
 {
 	const char *stage = vertex ? "vertex" : "fragment";
 	if (index >= HM_MAX_SAMPLERS) {
@@ -11189,7 +11189,7 @@ hm_prewarm_start(void)
 		[sampler retain];
 		[table[index] release];
 		table[index] = sampler;
-		ptrs[index] = sampler != nil ? [(ArcturusSamplerState *)sampler hakiosSampler] : NULL;
+		ptrs[index] = sampler != nil ? [(ArcturusSamplerState *)sampler darwinSampler] : NULL;
 	}
 	if (sampler != nil && index + 1 > *highest) {
 		*highest = (unsigned)index + 1;
@@ -11198,10 +11198,10 @@ hm_prewarm_start(void)
 		_vsTexDirty = YES;
 	}
 }
-- (void)setVertexTexture:(id)texture atIndex:(NSUInteger)index           { [self hakiosSetTexture:texture atIndex:index vertex:YES]; }
-- (void)setFragmentTexture:(id)texture atIndex:(NSUInteger)index         { [self hakiosSetTexture:texture atIndex:index vertex:NO]; }
-- (void)setVertexSamplerState:(id)sampler atIndex:(NSUInteger)index      { [self hakiosSetSampler:sampler atIndex:index vertex:YES]; }
-- (void)setFragmentSamplerState:(id)sampler atIndex:(NSUInteger)index    { [self hakiosSetSampler:sampler atIndex:index vertex:NO]; }
+- (void)setVertexTexture:(id)texture atIndex:(NSUInteger)index           { [self darwinSetTexture:texture atIndex:index vertex:YES]; }
+- (void)setFragmentTexture:(id)texture atIndex:(NSUInteger)index         { [self darwinSetTexture:texture atIndex:index vertex:NO]; }
+- (void)setVertexSamplerState:(id)sampler atIndex:(NSUInteger)index      { [self darwinSetSampler:sampler atIndex:index vertex:YES]; }
+- (void)setFragmentSamplerState:(id)sampler atIndex:(NSUInteger)index    { [self darwinSetSampler:sampler atIndex:index vertex:NO]; }
 
 - (void)setVertexSamplerState:(id)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index
 {
@@ -11317,12 +11317,12 @@ hm_prewarm_start(void)
 		return;
 	}
 	_pass.depth_state_set = 1;
-	_pass.depth_compare = [(ArcturusDepthStencilState *)state hakiosDepthCompare];
-	_pass.depth_write = [(ArcturusDepthStencilState *)state hakiosDepthWrite] ? 1 : 0;
+	_pass.depth_compare = [(ArcturusDepthStencilState *)state darwinDepthCompare];
+	_pass.depth_write = [(ArcturusDepthStencilState *)state darwinDepthWrite] ? 1 : 0;
 	/* Metal ignores the stencil half on a pass with no stencil attachment; so does this, rather than fail the draw */
-	_pass.stencil_state_set = [(ArcturusDepthStencilState *)state hakiosStencil] && _pass.stencil != NULL;
-	_pass.stencil_front = *[(ArcturusDepthStencilState *)state hakiosStencilFront];
-	_pass.stencil_back = *[(ArcturusDepthStencilState *)state hakiosStencilBack];
+	_pass.stencil_state_set = [(ArcturusDepthStencilState *)state darwinStencil] && _pass.stencil != NULL;
+	_pass.stencil_front = *[(ArcturusDepthStencilState *)state darwinStencilFront];
+	_pass.stencil_back = *[(ArcturusDepthStencilState *)state darwinStencilBack];
 }
 
 /* the blend colour is the encoder's state each later draw reads (the BlendColor / BlendAlpha factors) */
@@ -11470,9 +11470,9 @@ hm_prewarm_start(void)
  * a zero vertex count, an instance count other than 1, a viewport or scissor outside the target, the buffer tables (step
  * one: empty) -- and refuses by name; the command buffer then ends in error with that sentence, printed here as well.
  */
-- (void)hakiosDraw:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances
+- (void)darwinDraw:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances
 {
-	[self hakiosDraw:primitive vertexStart:start vertexCount:count instanceCount:instances indexBuffer:nil indexType:MTLIndexTypeUInt16
+	[self darwinDraw:primitive vertexStart:start vertexCount:count instanceCount:instances indexBuffer:nil indexType:MTLIndexTypeUInt16
 	     indexOffset:0 baseVertex:0 baseInstance:0];
 }
 
@@ -11721,7 +11721,7 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 }
 
 /* the draws in one: INDEX_BUFFER non-nil is an indexed draw (COUNT its indices, START unread); timed for metal_fps */
-- (void)hakiosDraw:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances
+- (void)darwinDraw:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances
        indexBuffer:(id)indexBuffer indexType:(MTLIndexType)indexType indexOffset:(NSUInteger)indexOffset baseVertex:(NSInteger)baseVertex
       baseInstance:(NSUInteger)baseInstance
 {
@@ -11742,7 +11742,7 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 	task_events_info_data_t ev0 = {0}, ev1 = {0};
 	mach_msg_type_number_t evn = TASK_EVENTS_INFO_COUNT;
 	if (began != 0 && hm_sampling()) task_info(mach_task_self(), TASK_EVENTS_INFO, (task_info_t)&ev0, &evn);
-	[self hakiosDrawOnce:primitive vertexStart:start vertexCount:count instanceCount:instances indexBuffer:indexBuffer indexType:indexType
+	[self darwinDrawOnce:primitive vertexStart:start vertexCount:count instanceCount:instances indexBuffer:indexBuffer indexType:indexType
 		 indexOffset:indexOffset baseVertex:baseVertex baseInstance:baseInstance];
 	if (began != 0 && hm_sampling()) {
 		evn = TASK_EVENTS_INFO_COUNT;
@@ -11761,22 +11761,22 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 /* A draw of CoreAnimation's path renderer, or one that writes its mask, against the map (ca_paths.h): YES when it has
  * been drawn here (path_blit and path_clear, cut to the map, or not at all), NO when it is to be drawn as it is (the map
  * brought up to date with it first) */
-- (BOOL)hakiosPathDraw:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count
+- (BOOL)darwinPathDraw:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count
 	 instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)baseInstance
 {
-	const unsigned role = [_pipeline hakiosPathRole];
+	const unsigned role = [_pipeline darwinPathRole];
 	const struct ca_paths_viewport vp = _hasViewport ? (struct ca_paths_viewport){_viewport.x, _viewport.y, _viewport.width, _viewport.height}
 						      : (struct ca_paths_viewport){0, 0, _mask.width, _mask.height};
 	arcturus_engine_buffer *vs[HM_MAX_BUFFERS];
 
 	for (unsigned i = 0; i < _vsHighest; i++) {
-		vs[i] = _vsBuffers[i] != nil ? [_vsBuffers[i] hakiosBuffer] : NULL;
+		vs[i] = _vsBuffers[i] != nil ? [_vsBuffers[i] darwinBuffer] : NULL;
 	}
 	if (role == CA_PATH_NONE) {
-		if ([_pipeline hakiosColorWrites] >> CA_PATHS_MASK & 1) {
+		if ([_pipeline darwinColorWrites] >> CA_PATHS_MASK & 1) {
 			ca_paths_fill(&_mask);
 			hm_paths_stat.fills++;
-			strlcpy(hm_paths_stat.fillBy, arcturus_engine_program_name([_pipeline hakiosProgram]), sizeof(hm_paths_stat.fillBy));
+			strlcpy(hm_paths_stat.fillBy, arcturus_engine_program_name([_pipeline darwinProgram]), sizeof(hm_paths_stat.fillBy));
 		}
 		return NO;
 	}
@@ -11789,7 +11789,7 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 		const uint8_t *edges = hm_vs_bytes(vs, _vsOffsets, _vsHighest, 1, 1);
 		const uint64_t room = edges != NULL ? arcturus_engine_buffer_length(vs[1]) - _vsOffsets[1] : 0;
 
-		if (!ca_paths_cover(&_mask, (enum ca_path_role)role, [_pipeline hakiosPathShift], &vp, m, hm_vs_bytes(vs, _vsOffsets, _vsHighest, 5, 16),
+		if (!ca_paths_cover(&_mask, (enum ca_path_role)role, [_pipeline darwinPathShift], &vp, m, hm_vs_bytes(vs, _vsOffsets, _vsHighest, 5, 16),
 				    edges, room, (unsigned)instances, (unsigned)baseInstance)) {
 			ca_paths_fill(&_mask);
 			hm_paths_stat.fills++;
@@ -11804,7 +11804,7 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 	}
 	rects += (size_t)baseInstance * 24;
 	uint8_t cut[HM_MASK_CUT_MAX * 24];
-	const int n = [_pipeline hakiosPathKeepsOnZero] ? ca_paths_cut(&_mask, &vp, m, rects, (unsigned)instances, cut, HM_MASK_CUT_MAX) : -1;
+	const int n = [_pipeline darwinPathKeepsOnZero] ? ca_paths_cut(&_mask, &vp, m, rects, (unsigned)instances, cut, HM_MASK_CUT_MAX) : -1;
 	_inPathDraw = YES;
 	hm_paths_stat.cut += n > 0, hm_paths_stat.rects += n > 0 ? (unsigned)n : 0, hm_paths_stat.left += n == 0, hm_paths_stat.asIs += n < 0;
 	if (n > 0) {
@@ -11812,17 +11812,17 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 		const uint64_t oldOffset = _vsOffsets[1];
 
 		[self setVertexBytes:cut length:(NSUInteger)n * 24 atIndex:1];
-		[self hakiosDrawOnce:primitive vertexStart:start vertexCount:count instanceCount:(NSUInteger)n indexBuffer:nil indexType:MTLIndexTypeUInt16
+		[self darwinDrawOnce:primitive vertexStart:start vertexCount:count instanceCount:(NSUInteger)n indexBuffer:nil indexType:MTLIndexTypeUInt16
 			 indexOffset:0 baseVertex:0 baseInstance:0];
 		[self setVertexBuffer:old offset:oldOffset atIndex:1];
 		[old release];
 	} else if (n < 0) {
-		[self hakiosDrawOnce:primitive vertexStart:start vertexCount:count instanceCount:instances indexBuffer:nil indexType:MTLIndexTypeUInt16
+		[self darwinDrawOnce:primitive vertexStart:start vertexCount:count instanceCount:instances indexBuffer:nil indexType:MTLIndexTypeUInt16
 			 indexOffset:0 baseVertex:0 baseInstance:baseInstance];
 	}
 	/* (n 0: the mask is 0 under every rectangle, so the draw would change nothing) */
 	_inPathDraw = NO;
-	if ([_pipeline hakiosPathZeroes]) {
+	if ([_pipeline darwinPathZeroes]) {
 		const unsigned scissor[4] = {_scissor.x, _scissor.y, _scissor.width, _scissor.height};
 		static unsigned told;
 		unsigned before = 0, after = 0;
@@ -11850,15 +11850,15 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 	return YES;
 }
 
-- (void)hakiosDrawOnce:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances
+- (void)darwinDrawOnce:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances
 	   indexBuffer:(id)indexBuffer indexType:(MTLIndexType)indexType indexOffset:(NSUInteger)indexOffset baseVertex:(NSInteger)baseVertex
 	  baseInstance:(NSUInteger)baseInstance
 {
 	if (_mask.bands != 0 && !_inPathDraw && _pipeline != nil && indexBuffer == nil && _indirectArgs == nil && _refused[0] == '\0' &&
-	    [self hakiosPathDraw:primitive vertexStart:start vertexCount:count instanceCount:instances baseInstance:baseInstance]) {
+	    [self darwinPathDraw:primitive vertexStart:start vertexCount:count instanceCount:instances baseInstance:baseInstance]) {
 		return;
 	}
-	arcturus_engine_cb *cb = [self hakiosCb];
+	arcturus_engine_cb *cb = [self darwinCb];
 	int drawn;
 	/* an indirect draw's buffer, taken here so that no return below leaves it for the next draw */
 	id indirectArgs = _indirectArgs;
@@ -11877,16 +11877,16 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 	}
 	if (hm_canary_on()) {
 		for (unsigned i = 0; i < _vsHighest; i++) {
-			if (_vsBuffers[i] != nil) [_commandBuffer hakiosCanaryNote:_vsBuffers[i] offset:_vsOffsets[i] stage:0 index:i];
+			if (_vsBuffers[i] != nil) [_commandBuffer darwinCanaryNote:_vsBuffers[i] offset:_vsOffsets[i] stage:0 index:i];
 		}
 		for (unsigned i = 0; i < _fsHighest; i++) {
-			if (_fsBuffers[i] != nil) [_commandBuffer hakiosCanaryNote:_fsBuffers[i] offset:_fsOffsets[i] stage:1 index:i];
+			if (_fsBuffers[i] != nil) [_commandBuffer darwinCanaryNote:_fsBuffers[i] offset:_fsOffsets[i] stage:1 index:i];
 		}
 	}
 	if (hm_timeline_on()) {
 		for (unsigned i = 0; i < _fsHighestTexture; i++) {
 			if (_fsTextures[i] != nil) {
-				unsigned kind = [_fsTextures[i] hakiosStorageKind];
+				unsigned kind = [_fsTextures[i] darwinStorageKind];
 				const unsigned origin = arcturus_engine_texture_origin(_fsTexPtr[i]);
 				if (origin == 2) kind = 2;   /* (over a buffer's rows: counted where managed was, which iOS has not) */
 				if (origin == 3) kind = 5;   /* (compressed) */
@@ -11911,14 +11911,14 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 		arcturus_engine_cb_set_vertex_textures(cb, _vsTexPtr, _vsHighestTexture, _vsSampPtr, _vsHighestSampler);
 		_vsTexDirty = NO;
 	}
-	arcturus_engine_program *program = [_pipeline hakiosProgramFor:_fsBufPtr offsets:_fsOffsets count:_fsHighest];
+	arcturus_engine_program *program = [_pipeline darwinProgramFor:_fsBufPtr offsets:_fsOffsets count:_fsHighest];
 
 	hm_dump_config(arcturus_engine_program_name(program), _fsBufPtr, _fsOffsets, _fsHighest);
 	hm_geom(arcturus_engine_program_name(program), _vsBufPtr, _vsOffsets, _vsHighest, (unsigned)count, (unsigned)instances, (unsigned)baseInstance, &_pass);
-	if (hm_trace_draw([_pipeline hakiosProgram], arcturus_engine_program_name([_pipeline hakiosProgram]), &_pass, _fsTexPtr, _fsHighestTexture, (unsigned)primitive, 0)) {
+	if (hm_trace_draw([_pipeline darwinProgram], arcturus_engine_program_name([_pipeline darwinProgram]), &_pass, _fsTexPtr, _fsHighestTexture, (unsigned)primitive, 0)) {
 		return;
 	}
-	if (hm_luma_boost_left_out(arcturus_engine_program_name([_pipeline hakiosProgram]))) {
+	if (hm_luma_boost_left_out(arcturus_engine_program_name([_pipeline darwinProgram]))) {
 		return;
 	}
 	if (indexBuffer != nil && ![indexBuffer isKindOfClass:[ArcturusBuffer class]]) {
@@ -11938,12 +11938,12 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 			arcturus_engine_cb_refuse(cb, "an indirect draw's arguments in a buffer that is not this device's");
 			return;
 		}
-		arcturus_engine_cb_set_indirect(cb, [(ArcturusBuffer *)indirectArgs hakiosBuffer], (uint64_t)indirectOffset);
+		arcturus_engine_cb_set_indirect(cb, [(ArcturusBuffer *)indirectArgs darwinBuffer], (uint64_t)indirectOffset);
 	}
 	const double coreBegan = hm_fps_on() ? hm_now() : 0;
 	if (indexBuffer != nil) {
 		drawn = arcturus_engine_cb_draw_indexed(cb, program, &_pass, _hasViewport ? &_viewport : NULL, _hasScissor ? &_scissor : NULL,
-						     (unsigned)primitive, (unsigned)count, (unsigned)indexType, [(ArcturusBuffer *)indexBuffer hakiosBuffer],
+						     (unsigned)primitive, (unsigned)count, (unsigned)indexType, [(ArcturusBuffer *)indexBuffer darwinBuffer],
 						     (uint64_t)indexOffset, (unsigned)instances, (int)baseVertex, (unsigned)baseInstance, _vsBufPtr, _vsOffsets, _vsHighest, _fsBufPtr,
 						     _fsOffsets, _fsHighest, _fsTexPtr, _fsHighestTexture, _fsSampPtr, _fsHighestSampler);
 	} else {
@@ -11957,7 +11957,7 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 	}
 	if (drawn != 0) {
 		hm_print("refused: a draw of %s, primitive %lu, %lu vertices from %lu, %lu instance(s), load %u store %u, %u vertex and %u fragment "
-			 "buffer slots: %s\n", arcturus_engine_program_name([_pipeline hakiosProgram]), (unsigned long)primitive, (unsigned long)count,
+			 "buffer slots: %s\n", arcturus_engine_program_name([_pipeline darwinProgram]), (unsigned long)primitive, (unsigned long)count,
 			 (unsigned long)start, (unsigned long)instances, _pass.load_action, _pass.store_action, _vsHighest, _fsHighest, arcturus_engine_error());
 		arcturus_engine_cb_refuse(cb, arcturus_engine_error());
 		return;
@@ -11967,28 +11967,28 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 
 - (void)drawPrimitives:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count
 {
-	[self hakiosDraw:primitive vertexStart:start vertexCount:count instanceCount:1];
+	[self darwinDraw:primitive vertexStart:start vertexCount:count instanceCount:1];
 }
 
 - (void)drawPrimitives:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances
 {
-	[self hakiosDraw:primitive vertexStart:start vertexCount:count instanceCount:instances];
+	[self darwinDraw:primitive vertexStart:start vertexCount:count instanceCount:instances];
 }
 
 - (void)drawPrimitives:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances
 	  baseInstance:(NSUInteger)baseInstance
 {
-	[self hakiosDraw:primitive vertexStart:start vertexCount:count instanceCount:instances indexBuffer:nil indexType:MTLIndexTypeUInt16
+	[self darwinDraw:primitive vertexStart:start vertexCount:count instanceCount:instances indexBuffer:nil indexType:MTLIndexTypeUInt16
 	     indexOffset:0 baseVertex:0 baseInstance:baseInstance];
 }
 
 /* Indirect, patch and mesh draws: each is refused by name AND fails the command buffer at once, because a draw that
  * vanishes without a word is the worst outcome available (the compute encoder's indirect dispatch rule). Indirect ones
  * need a grid read by the GPU, patches the tessellation stages (HS/DS off here), mesh draws the object/mesh stages. */
-- (void)hakiosRefuseDraw:(SEL)sel what:(const char *)what
+- (void)darwinRefuseDraw:(SEL)sel what:(const char *)what
 {
 	hm_refusal(self, sel, what);
-	arcturus_engine_cb_refuse([self hakiosCb], "a draw of a kind that is not served (indexed, indirect, patches or mesh)");
+	arcturus_engine_cb_refuse([self darwinCb], "a draw of a kind that is not served (indexed, indirect, patches or mesh)");
 }
 
 /* Indexed draws: arcturus-engine's 7-word CP_DRAW_INDX_OFFSET with Metal's primitive restart; it refuses by name what it
@@ -11998,10 +11998,10 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 {
 	if (indexBuffer == nil) {
 		hm_print("refused: an indexed draw with no index buffer; the command buffer is failed\n");
-		arcturus_engine_cb_refuse([self hakiosCb], "an indexed draw with no index buffer");
+		arcturus_engine_cb_refuse([self darwinCb], "an indexed draw with no index buffer");
 		return;
 	}
-	[self hakiosDraw:primitive vertexStart:0 vertexCount:indexCount instanceCount:1 indexBuffer:indexBuffer indexType:indexType
+	[self darwinDraw:primitive vertexStart:0 vertexCount:indexCount instanceCount:1 indexBuffer:indexBuffer indexType:indexType
 	     indexOffset:indexBufferOffset baseVertex:0 baseInstance:0];
 }
 
@@ -12010,10 +12010,10 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 {
 	if (indexBuffer == nil) {
 		hm_print("refused: an indexed draw with no index buffer; the command buffer is failed\n");
-		arcturus_engine_cb_refuse([self hakiosCb], "an indexed draw with no index buffer");
+		arcturus_engine_cb_refuse([self darwinCb], "an indexed draw with no index buffer");
 		return;
 	}
-	[self hakiosDraw:primitive vertexStart:0 vertexCount:indexCount instanceCount:instances indexBuffer:indexBuffer indexType:indexType
+	[self darwinDraw:primitive vertexStart:0 vertexCount:indexCount instanceCount:instances indexBuffer:indexBuffer indexType:indexType
 	     indexOffset:indexBufferOffset baseVertex:0 baseInstance:0];
 }
 
@@ -12023,10 +12023,10 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 {
 	if (indexBuffer == nil) {
 		hm_print("refused: an indexed draw with no index buffer; the command buffer is failed\n");
-		arcturus_engine_cb_refuse([self hakiosCb], "an indexed draw with no index buffer");
+		arcturus_engine_cb_refuse([self darwinCb], "an indexed draw with no index buffer");
 		return;
 	}
-	[self hakiosDraw:primitive vertexStart:0 vertexCount:indexCount instanceCount:instances indexBuffer:indexBuffer indexType:indexType
+	[self darwinDraw:primitive vertexStart:0 vertexCount:indexCount instanceCount:instances indexBuffer:indexBuffer indexType:indexType
 	     indexOffset:indexBufferOffset baseVertex:baseVertex baseInstance:baseInstance];
 }
 
@@ -12037,12 +12037,12 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 {
 	if (indexBuffer == nil || indirectBuffer == nil) {
 		hm_print("refused: an indirect indexed draw with no %s; the command buffer is failed\n", indexBuffer == nil ? "index buffer" : "argument buffer");
-		arcturus_engine_cb_refuse([self hakiosCb], "an indirect indexed draw with a buffer missing");
+		arcturus_engine_cb_refuse([self darwinCb], "an indirect indexed draw with a buffer missing");
 		return;
 	}
 	_indirectArgs = indirectBuffer;
 	_indirectOffset = indirectBufferOffset;
-	[self hakiosDraw:primitive vertexStart:0 vertexCount:1 instanceCount:1 indexBuffer:indexBuffer indexType:indexType
+	[self darwinDraw:primitive vertexStart:0 vertexCount:1 instanceCount:1 indexBuffer:indexBuffer indexType:indexType
 	     indexOffset:indexBufferOffset baseVertex:0 baseInstance:0];
 }
 
@@ -12050,12 +12050,12 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 {
 	if (indirectBuffer == nil) {
 		hm_print("refused: an indirect draw with no argument buffer; the command buffer is failed\n");
-		arcturus_engine_cb_refuse([self hakiosCb], "an indirect draw with no argument buffer");
+		arcturus_engine_cb_refuse([self darwinCb], "an indirect draw with no argument buffer");
 		return;
 	}
 	_indirectArgs = indirectBuffer;
 	_indirectOffset = indirectBufferOffset;
-	[self hakiosDraw:primitive vertexStart:0 vertexCount:1 instanceCount:1 indexBuffer:nil indexType:MTLIndexTypeUInt16
+	[self darwinDraw:primitive vertexStart:0 vertexCount:1 instanceCount:1 indexBuffer:nil indexType:MTLIndexTypeUInt16
 	     indexOffset:0 baseVertex:0 baseInstance:0];
 }
 
@@ -12063,14 +12063,14 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
      patchIndexBufferOffset:(NSUInteger)patchIndexBufferOffset instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)baseInstance
 {
 	(void)patches; (void)patchStart; (void)patchCount; (void)patchIndexBuffer; (void)patchIndexBufferOffset; (void)instances; (void)baseInstance;
-	[self hakiosRefuseDraw:_cmd what:"has no tessellation stages (HS and DS are off); the command buffer is failed"];
+	[self darwinRefuseDraw:_cmd what:"has no tessellation stages (HS and DS are off); the command buffer is failed"];
 }
 
 - (void)drawPatches:(NSUInteger)patches patchIndexBuffer:(id)patchIndexBuffer patchIndexBufferOffset:(NSUInteger)patchIndexBufferOffset
      indirectBuffer:(id)indirectBuffer indirectBufferOffset:(NSUInteger)indirectBufferOffset
 {
 	(void)patches; (void)patchIndexBuffer; (void)patchIndexBufferOffset; (void)indirectBuffer; (void)indirectBufferOffset;
-	[self hakiosRefuseDraw:_cmd what:"has no tessellation stages (HS and DS are off); the command buffer is failed"];
+	[self darwinRefuseDraw:_cmd what:"has no tessellation stages (HS and DS are off); the command buffer is failed"];
 }
 
 - (void)drawIndexedPatches:(NSUInteger)patches patchStart:(NSUInteger)patchStart patchCount:(NSUInteger)patchCount patchIndexBuffer:(id)patchIndexBuffer
@@ -12079,7 +12079,7 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 {
 	(void)patches; (void)patchStart; (void)patchCount; (void)patchIndexBuffer; (void)patchIndexBufferOffset; (void)controlPointIndexBuffer;
 	(void)controlPointIndexBufferOffset; (void)instances; (void)baseInstance;
-	[self hakiosRefuseDraw:_cmd what:"has no tessellation stages (HS and DS are off); the command buffer is failed"];
+	[self darwinRefuseDraw:_cmd what:"has no tessellation stages (HS and DS are off); the command buffer is failed"];
 }
 
 - (void)drawIndexedPatches:(NSUInteger)patches patchIndexBuffer:(id)patchIndexBuffer patchIndexBufferOffset:(NSUInteger)patchIndexBufferOffset
@@ -12088,7 +12088,7 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 {
 	(void)patches; (void)patchIndexBuffer; (void)patchIndexBufferOffset; (void)controlPointIndexBuffer; (void)controlPointIndexBufferOffset;
 	(void)indirectBuffer; (void)indirectBufferOffset;
-	[self hakiosRefuseDraw:_cmd what:"has no tessellation stages (HS and DS are off); the command buffer is failed"];
+	[self darwinRefuseDraw:_cmd what:"has no tessellation stages (HS and DS are off); the command buffer is failed"];
 }
 
 /* the mesh draws are REAL in _MTLCommandEncoder (they re-send themselves), so they are overridden rather than left to
@@ -12096,32 +12096,32 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 - (void)drawMeshThreadgroups:(MTLSize)groups threadsPerObjectThreadgroup:(MTLSize)objectThreads threadsPerMeshThreadgroup:(MTLSize)meshThreads
 {
 	(void)groups; (void)objectThreads; (void)meshThreads;
-	[self hakiosRefuseDraw:_cmd what:"has no mesh or object stages; the command buffer is failed"];
+	[self darwinRefuseDraw:_cmd what:"has no mesh or object stages; the command buffer is failed"];
 }
 
 - (void)drawMeshThreads:(MTLSize)threads threadsPerObjectThreadgroup:(MTLSize)objectThreads threadsPerMeshThreadgroup:(MTLSize)meshThreads
 {
 	(void)threads; (void)objectThreads; (void)meshThreads;
-	[self hakiosRefuseDraw:_cmd what:"has no mesh or object stages; the command buffer is failed"];
+	[self darwinRefuseDraw:_cmd what:"has no mesh or object stages; the command buffer is failed"];
 }
 
 - (void)drawMeshThreadgroupsWithIndirectBuffer:(id)indirectBuffer indirectBufferOffset:(NSUInteger)indirectBufferOffset
 		   threadsPerObjectThreadgroup:(MTLSize)objectThreads threadsPerMeshThreadgroup:(MTLSize)meshThreads
 {
 	(void)indirectBuffer; (void)indirectBufferOffset; (void)objectThreads; (void)meshThreads;
-	[self hakiosRefuseDraw:_cmd what:"has no mesh or object stages; the command buffer is failed"];
+	[self darwinRefuseDraw:_cmd what:"has no mesh or object stages; the command buffer is failed"];
 }
 
 - (void)executeCommandsInBuffer:(id)icb withRange:(NSRange)range
 {
 	(void)icb; (void)range;
-	[self hakiosRefuseDraw:_cmd what:"has no indirect command buffers (the GPU reads no draw arguments here); the command buffer is failed"];
+	[self darwinRefuseDraw:_cmd what:"has no indirect command buffers (the GPU reads no draw arguments here); the command buffer is failed"];
 }
 
 - (void)executeCommandsInBuffer:(id)icb indirectBuffer:(id)indirectBuffer indirectBufferOffset:(NSUInteger)indirectBufferOffset
 {
 	(void)icb; (void)indirectBuffer; (void)indirectBufferOffset;
-	[self hakiosRefuseDraw:_cmd what:"has no indirect command buffers (the GPU reads no draw arguments here); the command buffer is failed"];
+	[self darwinRefuseDraw:_cmd what:"has no indirect command buffers (the GPU reads no draw arguments here); the command buffer is failed"];
 }
 
 /*
@@ -12178,23 +12178,23 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 {
 	/* a Clear no draw spent: the pass still owes it (a pass that only clears is how many clients wipe a drawable) */
 	/* (not on a command buffer a refused draw already failed -- it holds an error before commit: its first sentence is the one that matters) */
-	if (hm_owes_clear(&_pass) && arcturus_engine_cb_error([self hakiosCb])[0] == '\0' &&
-	    arcturus_engine_cb_clear([self hakiosCb], &_pass) != 0) {
+	if (hm_owes_clear(&_pass) && arcturus_engine_cb_error([self darwinCb])[0] == '\0' &&
+	    arcturus_engine_cb_clear([self darwinCb], &_pass) != 0) {
 		hm_print("refused: a pass that only clears: %s\n", arcturus_engine_error());
-		arcturus_engine_cb_refuse([self hakiosCb], arcturus_engine_error());
+		arcturus_engine_cb_refuse([self darwinCb], arcturus_engine_error());
 	}
 	hm_spend_clears(&_pass);
 	/* the resolves, after the pass: each multisample attachment's samples into its resolveTexture, pixel for pixel (the
 	 * blit closes the pass first, so it reads what the draws wrote) */
 	for (unsigned i = 0; i < 8; i++) {
-		if (!_resolving[i] || arcturus_engine_cb_error([self hakiosCb])[0] != '\0') {
+		if (!_resolving[i] || arcturus_engine_cb_error([self darwinCb])[0] != '\0') {
 			continue;
 		}
-		if (arcturus_engine_cb_blit([self hakiosCb], [_resolveFrom[i] hakiosTexture], 0, 0, 0, (unsigned)[_resolveFrom[i] width],
-					 (unsigned)[_resolveFrom[i] height], [_resolveTo[i] hakiosTexture], _resolveLevel[i], 0, 0,
+		if (arcturus_engine_cb_blit([self darwinCb], [_resolveFrom[i] darwinTexture], 0, 0, 0, (unsigned)[_resolveFrom[i] width],
+					 (unsigned)[_resolveFrom[i] height], [_resolveTo[i] darwinTexture], _resolveLevel[i], 0, 0,
 					 (unsigned)[_resolveFrom[i] width], (unsigned)[_resolveFrom[i] height], 0) != 0) {
 			hm_print("refused: the resolve of colour attachment %u: %s\n", i, arcturus_engine_error());
-			arcturus_engine_cb_refuse([self hakiosCb], arcturus_engine_error());
+			arcturus_engine_cb_refuse([self darwinCb], arcturus_engine_error());
 		}
 	}
 	/* the bindings were handed to arcturus-engine at each draw, which holds them until the GPU is done */
@@ -12214,7 +12214,7 @@ hm_trace_draw(const void *which, const char *program, const struct arcturus_engi
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
 			       colorTexture:(ArcturusTexture *)texture descriptor:(MTLRenderPassDescriptor *)descriptor
 {
 	self = [super initWithCommandBuffer:commandBuffer];   /* retains the buffer; -endEncoding gives it back */
@@ -12247,7 +12247,7 @@ HM_REFUSES_OUT_LOUD
 - (id)renderCommandEncoder
 {
 	struct arcturus_engine_render_pass pass = _pass;
-	arcturus_engine_cb *sub = arcturus_engine_cb_new([(ArcturusCommandQueue *)[_commandBuffer commandQueue] hakiosQueue]);
+	arcturus_engine_cb *sub = arcturus_engine_cb_new([(ArcturusCommandQueue *)[_commandBuffer commandQueue] darwinQueue]);
 	if (sub != NULL) {
 		arcturus_engine_cb_skip_refused(sub, !hm_strict());
 	}
@@ -12266,7 +12266,7 @@ HM_REFUSES_OUT_LOUD
 	pass.depth_store_action = MTLStoreActionStore;
 	pass.stencil_store_action = MTLStoreActionStore;
 	for (unsigned i = 0; i < 7; i++) pass.more[i].store_action = MTLStoreActionStore;
-	return [[[ArcturusRenderCommandEncoder alloc] initWithHakiosCommandBuffer:_commandBuffer pass:&pass colorTexture:_colorTexture
+	return [[[ArcturusRenderCommandEncoder alloc] initWithDarwinCommandBuffer:_commandBuffer pass:&pass colorTexture:_colorTexture
 										  sub:sub] autorelease];
 }
 
@@ -12283,7 +12283,7 @@ HM_REFUSES_OUT_LOUD
 
 - (void)endEncoding
 {
-	arcturus_engine_cb *cb = [_commandBuffer hakiosCommandBuffer];
+	arcturus_engine_cb *cb = [_commandBuffer darwinCommandBuffer];
 
 	[_lock lock];
 	for (NSValue *v in _subs) {
@@ -12312,7 +12312,7 @@ HM_REFUSES_OUT_LOUD
 		    !(a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
 			continue;
 		}
-		if (arcturus_engine_cb_blit(cb, [from hakiosTexture], 0, 0, 0, (unsigned)[from width], (unsigned)[from height], [to hakiosTexture],
+		if (arcturus_engine_cb_blit(cb, [from darwinTexture], 0, 0, 0, (unsigned)[from width], (unsigned)[from height], [to darwinTexture],
 					 (unsigned)[c resolveLevel], 0, 0, (unsigned)[from width], (unsigned)[from height], 0) != 0) {
 			hm_print("refused: the resolve of colour attachment %lu: %s\n", (unsigned long)i, arcturus_engine_error());
 			arcturus_engine_cb_refuse(cb, arcturus_engine_error());

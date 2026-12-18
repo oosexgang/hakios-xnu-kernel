@@ -57,7 +57,7 @@ class Release(unittest.TestCase):
                               text=True, env=GIT)
 
     def test_named_and_placed_as_build_config_release_says(self):
-        (self.repo / 'build.config.mine').write_text('. "$HAKIOS/build.config.release"\nRELEASE_NAME=mine\nRELEASE_DIR=out\n')
+        (self.repo / 'build.config.mine').write_text('. "$DARWIN_TREE/build.config.release"\nRELEASE_NAME=mine\nRELEASE_DIR=out\n')
         self.git('add', 'build.config.mine')
         self.git('commit', '-qm', 'a release of my own')
         done = subprocess.run([str(self.repo / 'scripts/release.sh'), '2.0', '--no-check'], cwd=self.repo, capture_output=True,
@@ -74,16 +74,16 @@ class Release(unittest.TestCase):
         done = self.release('1.0', '--no-check')
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         out = self.repo / 'build/release'
-        tarball = out / 'hakios-kernel-1.0.tar.gz'
+        tarball = out / 'darwin-kernel-1.0.tar.gz'
         with tarfile.open(tarball) as archive:
             names = sorted(m.name for m in archive.getmembers() if m.isfile())
-            listed = archive.extractfile('hakios-kernel-1.0/.tracked-files').read().decode().split('\n')
+            listed = archive.extractfile('darwin-kernel-1.0/.tracked-files').read().decode().split('\n')
             archive.extractall(self.dir / 'unpacked', filter='data')
         tracked = sorted(self.git('ls-files').split())
-        self.assertEqual(names, sorted(f'hakios-kernel-1.0/{n}' for n in tracked + ['.tracked-files']))
+        self.assertEqual(names, sorted(f'darwin-kernel-1.0/{n}' for n in tracked + ['.tracked-files']))
         self.assertEqual([n for n in listed if n], sorted(tracked + ['.tracked-files']), 'every file of the commit, and itself')
         # unpacked where there is no git: the checks go over what the release had
-        tree = self.dir / 'unpacked/hakios-kernel-1.0'
+        tree = self.dir / 'unpacked/darwin-kernel-1.0'
         (tree / 'build').mkdir()
         (tree / 'build/made.h').write_text('a build output\n')
         files = subprocess.run(['python3', str(tree / 'tools/files.py')], capture_output=True, text=True, check=True).stdout.split()
@@ -101,19 +101,19 @@ class Release(unittest.TestCase):
         self.assertEqual(own, '[]', 'which files are the repository\'s own: not known from the disk')
         # the sums and the notes
         self.assertEqual((out / 'SHA256SUMS').read_text().split(),
-                         [hashlib.sha256(tarball.read_bytes()).hexdigest(), 'hakios-kernel-1.0.tar.gz'])
+                         [hashlib.sha256(tarball.read_bytes()).hexdigest(), 'darwin-kernel-1.0.tar.gz'])
         notes = (out / 'NOTES.md').read_text()
-        self.assertIn('# HakiOS kernel 1.0', notes)
+        self.assertIn('# Darwin kernel 1.0', notes)
         self.assertIn('## The newest', notes)
         self.assertIn('## The one before', notes)
         self.assertNotIn('released', notes.split('## The one before')[1], 'nothing of a released section')
 
     def test_the_same_commit_the_same_tarball(self):
         self.assertEqual(self.release('1.0', '--no-check').returncode, 0)
-        first = (self.repo / 'build/release/hakios-kernel-1.0.tar.gz').read_bytes()
+        first = (self.repo / 'build/release/darwin-kernel-1.0.tar.gz').read_bytes()
         os.utime(self.repo / 'README.md')       # (a file touched, nothing changed)
         self.assertEqual(self.release('1.0', '--no-check').returncode, 0)
-        self.assertEqual((self.repo / 'build/release/hakios-kernel-1.0.tar.gz').read_bytes(), first)
+        self.assertEqual((self.repo / 'build/release/darwin-kernel-1.0.tar.gz').read_bytes(), first)
 
     def test_what_is_refused(self):
         (self.repo / 'README.md').write_text('# changed\n')
@@ -137,7 +137,7 @@ class Release(unittest.TestCase):
         done = self.release('1.0', '--no-check')
         self.assertEqual(done.returncode, 1)
         self.assertIn('something that must not be published', done.stderr)
-        self.assertFalse((self.repo / 'build/release/hakios-kernel-1.0.tar.gz').exists())
+        self.assertFalse((self.repo / 'build/release/darwin-kernel-1.0.tar.gz').exists())
 
     def test_an_image_or_an_identity_committed_by_mistake_is_found(self):
         # (an image published into this repository instead of a phone's, an identity under a name of no kind, a device

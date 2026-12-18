@@ -60,7 +60,7 @@
 // RB_RENDER_CNTL.FLAG_MRTS (or a linear one with it), a UBWC texture sampled before anything wrote it, and a UBWC image
 // through an IBO. A load or a copy out of an image nothing wrote reads zeros.
 //
-// What it answers is what hakios's kernel driver answers (bsd/dev/hakios.adreno.c, hakios_gpu_parameter): GPU_ID 0,
+// What it answers is what darwin's kernel driver answers (bsd/dev/darwin.adreno.c, darwin_gpu_parameter): GPU_ID 0,
 // the chip id 0x06030500 with a speed bin above it, 512 KiB of GMEM, 550 MHz. And it fails as that kernel fails. A
 // submission the GPU never finishes is a hang there, found by the wait's timeout alone (the GPU raises no fault for
 // it, and none of the measured hangs set a fault register); then either the kernel resets the GPU and gives up what it
@@ -193,7 +193,7 @@ public:
     Stats stats();
     uint32_t liveBuffers();
     // An IOSurface the kernel would know by ID: its pixels at OFFSET, ROW_BYTES apart, in a buffer of whole pages, which
-    // kHakiosSurface hands out (the same handle while it is open, as the kernel does) and which outlives the buffer
+    // kDarwinSurface hands out (the same handle while it is open, as the kernel does) and which outlives the buffer
     // (the surface owns the memory). CLIENT: a surface around a program's own memory, which the kernel refuses.
     void addSurface(uint32_t id, uint32_t width, uint32_t height, uint32_t rowBytes, uint32_t pixelFormat, uint32_t offset = 0, uint32_t planes = 1,
                     bool client = false);

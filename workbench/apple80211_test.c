@@ -15,26 +15,26 @@ extern char log_text[];
 
 /* ---- the station layer ------------------------------------------------------------------------------- */
 
-static struct hakios_sta_bss heard[4];
+static struct darwin_sta_bss heard[4];
 static unsigned heard_n;
-static struct hakios_sta_state state = { .phase = HAKIOS_STA_IDLE };
-static struct hakios_sta_join asked_join;
-static struct hakios_sta_scan asked_scan;
+static struct darwin_sta_state state = { .phase = DARWIN_STA_IDLE };
+static struct darwin_sta_join asked_join;
+static struct darwin_sta_scan asked_scan;
 static unsigned joins, scans, leaves;
 
-bool hakios_sta_present(void) { return true; }
+bool darwin_sta_present(void) { return true; }
 static bool powered = true;
-bool hakios_sta_powered(void) { return powered; }
+bool darwin_sta_powered(void) { return powered; }
 static int power_asked = -1;              /* (what the last power request asked for: 1 on, 0 off) */
-int hakios_sta_ask_power(bool on) { power_asked = on; return 0; }
-int hakios_sta_ask_leave(void) { leaves++; return 0; }
-bool hakios_sta_country(char code[3]) { code[0] = 'U'; code[1] = 'S'; code[2] = 0; return true; }
+int darwin_sta_ask_power(bool on) { power_asked = on; return 0; }
+int darwin_sta_ask_leave(void) { leaves++; return 0; }
+bool darwin_sta_country(char code[3]) { code[0] = 'U'; code[1] = 'S'; code[2] = 0; return true; }
 static bool join_by_darwin = true;         /* (whether the join told over is one Darwin asked for) */
-bool hakios_sta_join_by_darwin(void) { return join_by_darwin; }
-void hakios_sta_state(struct hakios_sta_state *out) { *out = state; }
+bool darwin_sta_join_by_darwin(void) { return join_by_darwin; }
+void darwin_sta_state(struct darwin_sta_state *out) { *out = state; }
 
 bool
-hakios_sta_heard(unsigned index, struct hakios_sta_bss *bss)
+darwin_sta_heard(unsigned index, struct darwin_sta_bss *bss)
 {
 	if (index >= heard_n) {
 		return false;
@@ -44,20 +44,20 @@ hakios_sta_heard(unsigned index, struct hakios_sta_bss *bss)
 }
 
 unsigned
-hakios_sta_channels(struct hakios_sta_channel *channels, unsigned most)
+darwin_sta_channels(struct darwin_sta_channel *channels, unsigned most)
 {
 	static const uint16_t frequencies[] = { 2412, 2437, 5180, 5500 };
 	unsigned n = 0;
 
 	for (; n < 4 && n < most; n++) {
 		channels[n].frequency = frequencies[n];
-		channels[n].flags = frequencies[n] == 5500 ? HAKIOS_STA_CHANNEL_RADAR : frequencies[n] == 5180 ? HAKIOS_STA_CHANNEL_PASSIVE : 0;
+		channels[n].flags = frequencies[n] == 5500 ? DARWIN_STA_CHANNEL_RADAR : frequencies[n] == 5180 ? DARWIN_STA_CHANNEL_PASSIVE : 0;
 	}
 	return n;
 }
 
 int
-hakios_sta_ask_join(const struct hakios_sta_join *what)
+darwin_sta_ask_join(const struct darwin_sta_join *what)
 {
 	asked_join = *what;
 	joins++;
@@ -65,7 +65,7 @@ hakios_sta_ask_join(const struct hakios_sta_join *what)
 }
 
 int
-hakios_sta_ask_scan(const struct hakios_sta_scan *what)
+darwin_sta_ask_scan(const struct darwin_sta_scan *what)
 {
 	asked_scan = *what;
 	scans++;
@@ -117,7 +117,7 @@ request(bool is_set, int32_t type, void *buffer, uint32_t length, struct apple80
 {
 	struct apple80211req request = { .req_if_name = "en0", .req_type = type, .req_len = length,
 		                         .req_data = (user_addr_t)(uintptr_t)buffer };
-	int error = hakios_apple80211_ioctl(is_set ? SIOCSA80211 : SIOCGA80211, &request);
+	int error = darwin_apple80211_ioctl(is_set ? SIOCSA80211 : SIOCGA80211, &request);
 
 	if (out != NULL) {
 		*out = request;
@@ -138,10 +138,10 @@ untouched(const void *buffer, size_t from, size_t size)
 }
 
 /* a network the radio heard, saying more than there is room for when `wild` */
-static struct hakios_sta_bss
+static struct darwin_sta_bss
 network(const char *name, bool wild)
 {
-	struct hakios_sta_bss bss = { .bssid = { 2, 4, 6, 8, 10, 12 }, .frequency = 5180, .rssi = -55, .beacon_interval = 100 };
+	struct darwin_sta_bss bss = { .bssid = { 2, 4, 6, 8, 10, 12 }, .frequency = 5180, .rssi = -55, .beacon_interval = 100 };
 
 	bss.ssid_length = (uint8_t)strlen(name);
 	memcpy(bss.ssid, name, bss.ssid_length);
@@ -184,7 +184,7 @@ scan_results(void)
 	}
 	CHECK(request(false, 11, &result, sizeof(result), NULL) == EIO, "that was all");
 	/* a scan that is over starts the list again, and Darwin is told */
-	hakios_apple80211_event(HAKIOS_STA_SCAN_DONE, 0);
+	darwin_apple80211_event(DARWIN_STA_SCAN_DONE, 0);
 	CHECK(fake_events == 1 && fake_last_event.kev_class == KEV_IEEE80211_CLASS && fake_last_event.kev_subclass == 1 &&
 	    fake_last_event.event_code == EVENT_SCAN_DONE && fake_last_event.dv[0].data_length == 16,
 	    "a scan's end said as Apple80211's event 10: %u events, code %u", fake_events, fake_last_event.event_code);
@@ -209,7 +209,7 @@ radio_says_too_much(void)
 	uint8_t name[64];
 	struct apple80211req answered;
 
-	state.phase = HAKIOS_STA_JOINED;
+	state.phase = DARWIN_STA_JOINED;
 	state.bss = heard[0];
 	memset(name, FILL, sizeof(name));
 	CHECK(request(false, 1, name, sizeof(name), &answered) == 0, "the name given");
@@ -268,7 +268,7 @@ join(void)
 	assoc.key_length = 10;
 	memcpy(assoc.key, "secretpass", 10);
 	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == 0, "asked");
-	CHECK(joins == 1 && asked_join.security == HAKIOS_STA_WPA2_PSK && asked_join.passphrase_length == 10 &&
+	CHECK(joins == 1 && asked_join.security == DARWIN_STA_WPA2_PSK && asked_join.passphrase_length == 10 &&
 	    memcmp(asked_join.passphrase, "secretpass", 10) == 0 && asked_join.ssid_length == 4, "WPA2 with the passphrase");
 	CHECK(!printed_has("secretpass") && !printed_has("home"), "neither the name nor the key in the log: %s", printed);
 	CHECK(printed_has("a name of 4 bytes, any access point"), "lengths only: %s", printed);
@@ -300,13 +300,13 @@ join(void)
 	assoc.key_cipher = CIPHER_PMK;
 	assoc.key_length = 32;
 	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == 0 && asked_join.passphrase_length == 0 &&
-	    asked_join.security == HAKIOS_STA_WPA2_PSK, "the key itself");
+	    asked_join.security == DARWIN_STA_WPA2_PSK, "the key itself");
 	CHECK(joins == 4, "nothing refused reached the station (four taken): %u", joins);
 
 	/* how it went, in Apple80211's numbers */
 	static const struct { int status; int32_t result; } outcomes[] = { { 0, 1 }, { EAUTH, 21 }, { ETIMEDOUT, 9 }, { EIO, 2 } };
 	for (unsigned i = 0; i < 4; i++) {
-		hakios_apple80211_event(HAKIOS_STA_JOIN_DONE, outcomes[i].status);
+		darwin_apple80211_event(DARWIN_STA_JOIN_DONE, outcomes[i].status);
 		CHECK(request(false, 21, NULL, 0, &answered) == 0 && answered.req_val == outcomes[i].result, "%d: %d, not %d",
 		    outcomes[i].status, answered.req_val, outcomes[i].result);
 		CHECK(fake_last_event.event_code == EVENT_ASSOC_DONE, "event 9 posted");
@@ -327,7 +327,7 @@ link_changes(void)
 		struct apple80211_link_changed link;
 		unsigned before = fake_events;
 
-		hakios_apple80211_event(HAKIOS_STA_LINK, cases[i].status);
+		darwin_apple80211_event(DARWIN_STA_LINK, cases[i].status);
 		CHECK(fake_events == before + 3 && fake_event_codes[before % 16] == EVENT_SSID_CHANGED &&
 		    fake_event_codes[(before + 1) % 16] == EVENT_BSSID_CHANGED && fake_event_codes[(before + 2) % 16] == EVENT_LINK_CHANGED,
 		    "%d: the name, the access point, then the link (%u events)", cases[i].status, fake_events - before);
@@ -339,7 +339,7 @@ link_changes(void)
 		    link.rssi == cases[i].rssi, "%d: down %u involuntary %u reason %u rssi %d", cases[i].status, link.down, link.involuntary,
 		    link.reason, link.rssi);
 	}
-	hakios_apple80211_event(HAKIOS_STA_SCAN_DONE, 0);
+	darwin_apple80211_event(DARWIN_STA_SCAN_DONE, 0);
 	CHECK(fake_last_event.event_code == EVENT_SCAN_DONE && fake_last_event_length == 16, "an event without data: the name alone");
 }
 
@@ -419,7 +419,7 @@ static void
 rates_in_two_elements(void)
 {
 	static const uint8_t elements[] = { 0, 4, 'h', 'o', 'm', 'e', 1, 2, 0x82, 0x84, 3, 1, 6, 50, 2, 0x8c, 0x98 };
-	struct hakios_sta_bss bss = network("home", false);
+	struct darwin_sta_bss bss = network("home", false);
 	struct apple80211_scan_result result;
 
 	memcpy(bss.elements, elements, sizeof(elements));
@@ -437,7 +437,7 @@ static void
 the_most_rates(void)
 {
 	uint8_t elements[2 + 8 + 2 + 10] = { 1, 8, 0x6c, 0xee, 0x02, 0x04, 0x0b, 0x16, 0x0c, 0x12, 50, 10 };
-	struct hakios_sta_bss bss = network("home", false);
+	struct darwin_sta_bss bss = network("home", false);
 	struct apple80211_scan_result result;
 
 	/* (54 Mbit/s -- 108 halves -- counts; 0xee, a basic rate of 55, is none of Wi-Fi's: not taken) */
@@ -458,7 +458,7 @@ the_most_rates(void)
 static void
 a_cut_off_element(void)
 {
-	struct hakios_sta_bss bss = network("home", false);
+	struct darwin_sta_bss bss = network("home", false);
 	struct apple80211_scan_result result;
 
 	bss.elements[0] = 1;
@@ -480,8 +480,8 @@ static void
 power_and_state(void)
 {
 	struct { uint32_t version, radios, state[4]; } power = { 1, 1, { 1 } };
-	static const struct { enum hakios_sta_phase phase; int32_t state; } states[] = {
-		{ HAKIOS_STA_IDLE, 0 }, { HAKIOS_STA_SCANNING, 1 }, { HAKIOS_STA_JOINING, 2 }, { HAKIOS_STA_JOINED, 4 },
+	static const struct { enum darwin_sta_phase phase; int32_t state; } states[] = {
+		{ DARWIN_STA_IDLE, 0 }, { DARWIN_STA_SCANNING, 1 }, { DARWIN_STA_JOINING, 2 }, { DARWIN_STA_JOINED, 4 },
 	};
 	struct apple80211req answered;
 	uint8_t address[6];
@@ -505,7 +505,7 @@ power_and_state(void)
 	}
 	memcpy(state.bss.bssid, "\x02\x11\x22\x33\x44\x55", 6);
 	CHECK(request(false, 9, address, sizeof(address), NULL) == 0 && memcmp(address, state.bss.bssid, 6) == 0, "the address");
-	state.phase = HAKIOS_STA_JOINING;
+	state.phase = DARWIN_STA_JOINING;
 	CHECK(request(false, 9, address, sizeof(address), NULL) == ENXIO, "none before it is joined");
 }
 
@@ -549,14 +549,14 @@ refusals(void)
 {
 	uint8_t buffer[64];
 
-	CHECK(hakios_apple80211_ioctl(0xc0206911, buffer) == EOPNOTSUPP, "another ioctl");
+	CHECK(darwin_apple80211_ioctl(0xc0206911, buffer) == EOPNOTSUPP, "another ioctl");
 	CHECK(request(false, 999, buffer, sizeof(buffer), NULL) == EOPNOTSUPP, "a get not built");
 	CHECK(request(true, 999, buffer, sizeof(buffer), NULL) == EOPNOTSUPP, "a set not built");
 	CHECK(request(false, 1, buffer, sizeof(buffer), NULL) == ENXIO, "the name of no network");
 	CHECK(request(false, 103, buffer, sizeof(buffer), NULL) == ENXIO, "the network, none");
 	char line[96];
 
-	hakios_apple80211_summary();
+	darwin_apple80211_summary();
 	snprintf(line, sizeof(line), "get 999 (?) 1 times, answered 0 times; the last refusal: %d (not built)", EOPNOTSUPP);
 	/* (on the way back to the loader, interrupts off: to the loader's log, not the console, whose printf would panic there) */
 	CHECK(strstr(log_text, line) != NULL && !printed_has(line), "said at the end, to the loader's log: %s", log_text);
@@ -577,7 +577,7 @@ sets_by_root_alone(void)
 	memcpy(assoc.ssid, "cafe", 4);
 	memset(&scan, 0, sizeof(scan));
 	heard[heard_n++] = network("home", false);
-	hakios_apple80211_event(HAKIOS_STA_JOIN_DONE, 0);
+	darwin_apple80211_event(DARWIN_STA_JOIN_DONE, 0);
 	fake_uid = 501;
 	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == EPERM, "a join");
 	CHECK(request(true, 19, &power, sizeof(power), NULL) == EPERM, "the power off");
@@ -618,7 +618,7 @@ scan_asked_while_read(void)
 	CHECK(request(false, 11, &result, sizeof(result), NULL) == 0 && memcmp(result.ssid, "cafe", 4) == 0,
 	    "then the second, not the first again: %.4s", (const char *)result.ssid);
 	CHECK(request(false, 11, &result, sizeof(result), NULL) == EIO, "and that was all");
-	hakios_apple80211_event(HAKIOS_STA_SCAN_DONE, 0);
+	darwin_apple80211_event(DARWIN_STA_SCAN_DONE, 0);
 	result.elements_length = sizeof(result.elements);
 	CHECK(request(false, 11, &result, sizeof(result), NULL) == 0 && memcmp(result.ssid, "home", 4) == 0, "over: the first again");
 }
@@ -640,11 +640,11 @@ join_not_darwins(void)
 	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == 0, "asked");
 	CHECK(request(false, 21, NULL, 0, &answered) == 0 && answered.req_val == 0, "not over yet: %d", answered.req_val);
 	join_by_darwin = true;
-	hakios_apple80211_event(HAKIOS_STA_JOIN_DONE, EAUTH);
+	darwin_apple80211_event(DARWIN_STA_JOIN_DONE, EAUTH);
 	CHECK(fake_events == 1 && fake_last_event.event_code == EVENT_ASSOC_DONE, "event 9: %u events", fake_events);
 	events = fake_events;
 	join_by_darwin = false;
-	hakios_apple80211_event(HAKIOS_STA_JOIN_DONE, 0);       /* (the station's own network, joined again) */
+	darwin_apple80211_event(DARWIN_STA_JOIN_DONE, 0);       /* (the station's own network, joined again) */
 	CHECK(request(false, 21, NULL, 0, &answered) == 0 && answered.req_val == 21, "failed, a wrong passphrase: %d",
 	    answered.req_val);
 	CHECK(fake_events == events, "and no event 9 for a join Darwin did not ask for: %u events", fake_events - events);
@@ -676,7 +676,7 @@ join_kinds_not_built(void)
 	memcpy(assoc.key, "secretpass12", 12);
 	assoc.auth_upper = 8;
 	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == 0 && joins == 1, "WPA2 with a passphrase, as before");
-	hakios_apple80211_event(HAKIOS_STA_JOIN_DONE, 0);
+	darwin_apple80211_event(DARWIN_STA_JOIN_DONE, 0);
 	for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
 		assoc.auth_upper = refused[i].upper;
 		/* (802.1X brings no key of its own: as such a request came, it was taken for an open network) */
@@ -693,7 +693,7 @@ join_kinds_not_built(void)
 	/* a network that takes both: Darwin may ask for either, and the station joins it with the passphrase */
 	assoc.key_length = 12;
 	assoc.auth_upper = 0x1000 | 0x8;
-	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == 0 && joins == 2 && asked_join.security == HAKIOS_STA_WPA2_PSK &&
+	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == 0 && joins == 2 && asked_join.security == DARWIN_STA_WPA2_PSK &&
 	    asked_join.passphrase_length == 12, "SAE or WPA2: WPA2");
 	assoc.auth_upper = 0x0400 | 0x8;
 	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == 0 && joins == 3, "PSK-SHA256 or WPA2: WPA2");

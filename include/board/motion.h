@@ -12,33 +12,33 @@
  * started (float bits); the pick-up gesture's sample is one gesture (v[0]: the event's message number), its count how
  * many there have been.
  *
- * Which of them stream is up to their users: sysctl kern.hakios.sensors_wanted, a bit per sensor (HAKIOS_MOTION_*);
+ * Which of them stream is up to their users: sysctl kern.darwin.sensors_wanted, a bit per sensor (DARWIN_MOTION_*);
  * the accelerometer (the device's orientation), the light sensor (the display's brightness), the step counter and the
  * pick-up gesture (both counted all the time, as an iPhone's sensor processor counts them) at the start.
  *
  * The kernel computes nothing in floating point (it is built without it): each value is the hub's float as its
  * IEEE 754 bits, which a program reads back as a float (memcpy).
  *
- * sysctl kern.hakios.motion: the latest sample of each, as struct hakios_motion.
+ * sysctl kern.darwin.motion: the latest sample of each, as struct darwin_motion.
  */
-#ifndef _SYS_HAKIOS_MOTION_H_
-#define _SYS_HAKIOS_MOTION_H_
+#ifndef _SYS_DARWIN_MOTION_H_
+#define _SYS_DARWIN_MOTION_H_
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#define HAKIOS_MOTION_VERSION   3
+#define DARWIN_MOTION_VERSION   3
 
-#define HAKIOS_MOTION_ACCEL     0
-#define HAKIOS_MOTION_GYRO      1
-#define HAKIOS_MOTION_MAG       2
-#define HAKIOS_MOTION_LIGHT     3
-#define HAKIOS_MOTION_PROXIMITY 4
-#define HAKIOS_MOTION_STEPS     5
-#define HAKIOS_MOTION_PICKUP    6
-#define HAKIOS_MOTION_SENSORS   7
+#define DARWIN_MOTION_ACCEL     0
+#define DARWIN_MOTION_GYRO      1
+#define DARWIN_MOTION_MAG       2
+#define DARWIN_MOTION_LIGHT     3
+#define DARWIN_MOTION_PROXIMITY 4
+#define DARWIN_MOTION_STEPS     5
+#define DARWIN_MOTION_PICKUP    6
+#define DARWIN_MOTION_SENSORS   7
 
-struct hakios_motion_sample {
+struct darwin_motion_sample {
 	uint64_t time;                  /* mach_absolute_time() when the kernel had it */
 	uint64_t hub_time;              /* the hub's own stamp (its timer: 19.2 MHz) */
 	uint32_t v[3];                  /* x, y, z: float bits */
@@ -46,43 +46,43 @@ struct hakios_motion_sample {
 	uint32_t count;                 /* samples of this sensor so far */
 };
 
-struct hakios_motion {
-	uint32_t version;               /* HAKIOS_MOTION_VERSION */
-	uint32_t streaming;             /* bit n: sensor n (HAKIOS_MOTION_*) is streaming */
+struct darwin_motion {
+	uint32_t version;               /* DARWIN_MOTION_VERSION */
+	uint32_t streaming;             /* bit n: sensor n (DARWIN_MOTION_*) is streaming */
 	uint32_t found;                 /* bit n: the hub has sensor n */
-	uint32_t rate[HAKIOS_MOTION_SENSORS];     /* the rate each runs at, as the hub said (Hz): float bits */
-	struct hakios_motion_sample sample[HAKIOS_MOTION_SENSORS];
+	uint32_t rate[DARWIN_MOTION_SENSORS];     /* the rate each runs at, as the hub said (Hz): float bits */
+	struct darwin_motion_sample sample[DARWIN_MOTION_SENSORS];
 };
 
 /*
- * sysctl kern.hakios.motion_ring: the last HAKIOS_MOTION_RING samples of each sensor, every one (the latest alone loses
+ * sysctl kern.darwin.motion_ring: the last DARWIN_MOTION_RING samples of each sensor, every one (the latest alone loses
  * those that come between two reads: a fusion of the gyroscope's and the accelerometer's wants them all, each at its
- * own time). Sample number c of sensor s is in sample[s][c % HAKIOS_MOTION_RING] while count[s] - c < HAKIOS_MOTION_RING.
+ * own time). Sample number c of sensor s is in sample[s][c % DARWIN_MOTION_RING] while count[s] - c < DARWIN_MOTION_RING.
  */
-#define HAKIOS_MOTION_RING      32
-struct hakios_motion_ring {
-	uint32_t version;               /* HAKIOS_MOTION_VERSION */
-	uint32_t count[HAKIOS_MOTION_SENSORS];
+#define DARWIN_MOTION_RING      32
+struct darwin_motion_ring {
+	uint32_t version;               /* DARWIN_MOTION_VERSION */
+	uint32_t count[DARWIN_MOTION_SENSORS];
 	struct {
 		uint64_t time;          /* mach_absolute_time() when the kernel had it */
 		uint32_t v[3];
 		int32_t accuracy;
-	} sample[HAKIOS_MOTION_SENSORS][HAKIOS_MOTION_RING];
+	} sample[DARWIN_MOTION_SENSORS][DARWIN_MOTION_RING];
 };
 
 #ifdef KERNEL
-struct hakios_qrtr_ops;
+struct darwin_qrtr_ops;
 /* The audio DSP is up and linked: with boot-arg sensors=1, the sensors are asked for over its router. */
-void hakios_ssc_dsp_up(const struct hakios_qrtr_ops *transport);
+void darwin_ssc_dsp_up(const struct darwin_qrtr_ops *transport);
 /* Before the DSP goes: the streams stopped and the port given back. */
-void hakios_ssc_dsp_down(void);
+void darwin_ssc_dsp_down(void);
 /* The sensors' domain on the audio DSP served its files over FastRPC (board/fastrpc.c, boot-arg sensors=1). */
-void hakios_fastrpc_dsp_up(void);
-void hakios_fastrpc_dsp_down(void);
-void hakios_fastrpc_input(const uint8_t *data, uint32_t length);        /* a message on its channel (the link's thread) */
+void darwin_fastrpc_dsp_up(void);
+void darwin_fastrpc_dsp_down(void);
+void darwin_fastrpc_input(const uint8_t *data, uint32_t length);        /* a message on its channel (the link's thread) */
 /* Its channel, "fastrpcglink-apps-dsp" (board/adsp.c). */
-bool hakios_adsp_fastrpc_open(void);
-int hakios_adsp_fastrpc_send(const void *message, uint32_t length);
+bool darwin_adsp_fastrpc_open(void);
+int darwin_adsp_fastrpc_send(const void *message, uint32_t length);
 #endif
 
-#endif /* _SYS_HAKIOS_MOTION_H_ */
+#endif /* _SYS_DARWIN_MOTION_H_ */

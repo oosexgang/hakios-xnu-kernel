@@ -23,10 +23,10 @@ bars_for(int16_t dbm)
 }
 
 int
-hakios_nas_apply(struct hakios_nas_state *state, const void *frame, size_t length)
+darwin_nas_apply(struct darwin_nas_state *state, const void *frame, size_t length)
 {
 	const uint8_t *data = frame;
-	struct hakios_nas_state next;
+	struct darwin_nas_state next;
 	uint16_t message, payload_size;
 	size_t at;
 	bool serving = false, signal = false, success = false, result_seen = false;
@@ -117,11 +117,11 @@ hakios_nas_apply(struct hakios_nas_state *state, const void *frame, size_t lengt
 static void
 nas_receive(void *context, uint32_t node, uint32_t port, const void *data, size_t length)
 {
-	struct hakios_nas_client *client = context;
+	struct darwin_nas_client *client = context;
 
 	if (!client->connected || node != client->peer_node || port != client->peer_port) return;
 	client->answers++;
-	if (hakios_nas_apply(&client->state, data, length) == 1 && client->changed != NULL)
+	if (darwin_nas_apply(&client->state, data, length) == 1 && client->changed != NULL)
 		client->changed(client->context, &client->state);
 }
 
@@ -129,7 +129,7 @@ static void
 nas_server(void *context, bool arrived, uint32_t service, uint32_t version, uint32_t instance,
     uint32_t node, uint32_t port)
 {
-	struct hakios_nas_client *client = context;
+	struct darwin_nas_client *client = context;
 	(void)version;
 	(void)instance;
 	if (service != 3) return; /* QMI NAS */
@@ -137,22 +137,22 @@ nas_server(void *context, bool arrived, uint32_t service, uint32_t version, uint
 		client->connected = true;
 		client->peer_node = node;
 		client->peer_port = port;
-		if (client->port != NULL) (void)hakios_nas_client_poll(client);
+		if (client->port != NULL) (void)darwin_nas_client_poll(client);
 	} else if (!arrived && client->connected && node == client->peer_node && port == client->peer_port) {
 		client->connected = false;
-		client->state = (struct hakios_nas_state){0};
+		client->state = (struct darwin_nas_state){0};
 		if (client->changed != NULL) client->changed(client->context, &client->state);
 	}
 }
 
 int
-hakios_nas_client_open(struct hakios_nas_client *client, const struct hakios_qrtr_ops *transport,
-    void (*changed)(void *, const struct hakios_nas_state *), void *context)
+darwin_nas_client_open(struct darwin_nas_client *client, const struct darwin_qrtr_ops *transport,
+    void (*changed)(void *, const struct darwin_nas_state *), void *context)
 {
 	int error;
 	if (client == NULL || transport == NULL || transport->open == NULL || transport->lookup == NULL ||
 	    transport->send == NULL || transport->close == NULL) return -1;
-	*client = (struct hakios_nas_client){0};
+	*client = (struct darwin_nas_client){0};
 	client->transport = transport;
 	client->changed = changed;
 	client->context = context;
@@ -160,14 +160,14 @@ hakios_nas_client_open(struct hakios_nas_client *client, const struct hakios_qrt
 	if (client->port == NULL) return -1;
 	error = transport->lookup(client->port, 3, 0, 0);
 	if (error != 0) {
-		hakios_nas_client_close(client);
+		darwin_nas_client_close(client);
 		return error;
 	}
 	return 0;
 }
 
 int
-hakios_nas_client_poll(struct hakios_nas_client *client)
+darwin_nas_client_poll(struct darwin_nas_client *client)
 {
 	uint8_t request[7] = {0};
 	const uint16_t messages[2] = {0x24, 0x4f};
@@ -187,7 +187,7 @@ hakios_nas_client_poll(struct hakios_nas_client *client)
 }
 
 void
-hakios_nas_client_close(struct hakios_nas_client *client)
+darwin_nas_client_close(struct darwin_nas_client *client)
 {
 	if (client != NULL && client->port != NULL) {
 		client->transport->close(client->port);

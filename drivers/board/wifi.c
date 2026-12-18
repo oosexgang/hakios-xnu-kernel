@@ -117,14 +117,14 @@
  *   wifi_smmu=2        ... and give that stream a context of the SMMU with page tables of ours,
  *                      so that the radio can be shown memory (radio_space_on() below: THE
  *                      SMMU IS WRITTEN); taken back when the DSP is stopped
- *   wifi_mac=A         the radio's own address for the driver (hakios_wifi_radio_address()
+ *   wifi_mac=A         the radio's own address for the driver (darwin_wifi_radio_address()
  *                      below; bench takes it from a file that is not in the repository)
  *   wifi_scan=1        with wifi_lx=2: once the driver is up, an interface in station mode is
  *                      made and the radio scans, listening only; what it heard goes to the log
  *                      (other people's networks by name and address: the log is not for
  *                      passing on)
  *   wifi_join=1        with wifi_lx=2: the station joins the network named in fw/network of
- *                      the small image (hakios_wifi_network() below) and the driver stays
+ *                      the small image (darwin_wifi_network() below) and the driver stays
  *                      up as the link behind en0; with wifi_keep=1 while the system runs,
  *                      else until the steps are over (wifi_hold=S: S seconds longer)
  *   wifi_station=1     with wifi_lx=2: the driver stays up and its station is the kernel's to
@@ -180,7 +180,7 @@
 #include "board.h"
 #include "time.h"
 
-static LCK_GRP_DECLARE(wifi_lock_group, "hakios-wifi");
+static LCK_GRP_DECLARE(wifi_lock_group, "darwin-wifi");
 
 /*
  * The SoC's locks this shares with the other drivers (board/soc.c has them): the mailbox to the always-on
@@ -188,7 +188,7 @@ static LCK_GRP_DECLARE(wifi_lock_group, "hakios-wifi");
  * a free match register and context of the SMMU (with the sound, board/sound.c), and RPMh's sequencer
  * (with the modem, board/mpss.c).
  */
-extern lck_mtx_t hakios_aop_mailbox_lock, hakios_smem_alloc_lock, hakios_rsc_lock, hakios_smmu_lock;
+extern lck_mtx_t darwin_aop_mailbox_lock, darwin_smem_alloc_lock, darwin_rsc_lock, darwin_smmu_lock;
 
 static uint32_t last_step, pause_ms = 2200, fine, watch_seconds = 3;
 static uint32_t step;                   /* the one being performed */
@@ -205,7 +205,7 @@ static bool leaving;                    /* on the way back to the loader after a
 /*
  * With wifi=1 what the steps and the driver say is not for the log of an ordinary session: it is
  * kept here, the last of it, and shown only if the radio does not come up. What that log is for
- * is said with hakios_wifi_tell().
+ * is said with darwin_wifi_tell().
  */
 static bool quiet;
 static char kept[64 * 1024];
@@ -255,7 +255,7 @@ say(const char *format, ...)
 
 /* (for board/wlfw.c and the driver's side, which say their lines the same way) */
 int
-hakios_wifi_say(const char *format, ...)
+darwin_wifi_say(const char *format, ...)
 {
 	char line[400];
 	va_list list;
@@ -269,7 +269,7 @@ hakios_wifi_say(const char *format, ...)
 
 /* A line for whoever runs the phone, not only for whoever looks for a fault: said also when the rest is kept. */
 int
-hakios_wifi_tell(const char *format, ...)
+darwin_wifi_tell(const char *format, ...)
 {
 	char line[400];
 	va_list list;
@@ -280,7 +280,7 @@ hakios_wifi_tell(const char *format, ...)
 	say_line(line, true);
 	return 0;
 }
-#define tell hakios_wifi_tell
+#define tell darwin_wifi_tell
 
 /* The last of what was kept, into the log after all: the radio has not come up. */
 static void
@@ -328,14 +328,14 @@ printable(char *to, size_t to_size, const void *from, size_t size)
 
 static bool whole;                      /* wifi=1: all of it, by itself (see the top of this file) */
 static volatile bool whole_runs;        /* ... and the thread that does it is at work */
-static volatile bool ending;            /* the run ends (hakios_wifi_stop()): no step more is taken, nor the driver kept */
+static volatile bool ending;            /* the run ends (darwin_wifi_stop()): no step more is taken, nor the driver kept */
 
 /*
  * A number given to the kernel when it was started; with wifi=1 the ones that stands for are as if
  * given, unless given otherwise (wifi_irq=0: the rings looked at as before).
  */
 uint32_t
-hakios_wifi_option(const char *name)
+darwin_wifi_option(const char *name)
 {
 	static const struct {
 		const char *name;
@@ -348,7 +348,7 @@ hakios_wifi_option(const char *name)
 		return quiet;
 	}
 	if (strcmp(name, "wifi_ending") == 0) {
-		return ending;                  /* (for the driver's start: it is cut short, see hakios_wifi_stop()) */
+		return ending;                  /* (for the driver's start: it is cut short, see darwin_wifi_stop()) */
 	}
 	if (PE_parse_boot_argn(name, &value, sizeof(value))) {
 		return value;
@@ -364,7 +364,7 @@ hakios_wifi_option(const char *name)
 /* ---- register access ------------------------------------------------------------------------------- */
 
 /* One access is one plain load or store (see board/adreno.c: the hypervisor carries some of them out). */
-#define HAKIOS_MMIO_EXACT
+#define DARWIN_MMIO_EXACT
 #include "mmio.h"
 
 /* A stretch of registers; mapped when a step first needs it. */
@@ -434,8 +434,8 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
  * how long. Who is who: we are processor 0; the Wi-Fi DSP is 13 (dt: qcom,remote-pid of
  * qcom,smp2p-wpss). Nothing here writes to this memory.
  */
-#define SMEM_PHYS               ((unsigned long)hakios_board()->ipc.smem)       /* the SoC file's ipc { } */
-#define SMEM_SIZE               (hakios_board()->ipc.smem_size)
+#define SMEM_PHYS               ((unsigned long)darwin_board()->ipc.smem)       /* the SoC file's ipc { } */
+#define SMEM_SIZE               (darwin_board()->ipc.smem_size)
 #define SMEM_US                 0
 #define SMEM_WPSS               13
 #define SMEM_VERSION            (0x40 + 4 * 7)  /* of the old header at the start: the boot loader's word, [31:16] */
@@ -458,17 +458,17 @@ smem_peek(uint64_t offset, void *to, uint32_t size)
 		/* memory, not registers; and from the kernel's own map: where ml_io_map() puts things there are 8 MB in all */
 		smem = (const volatile uint8_t *)ml_io_map_unmappable(SMEM_PHYS, SMEM_SIZE, VM_WIMG_WCOMB);
 	}
-	return hakios_smem_peek(&(struct hakios_smem){ smem, SMEM_SIZE }, offset, to, size);
+	return darwin_smem_peek(&(struct darwin_smem){ smem, SMEM_SIZE }, offset, to, size);
 }
 
 /* The area for board/smem.h, mapped if it was not yet. */
-static struct hakios_smem
+static struct darwin_smem
 smem_area(void)
 {
 	uint8_t first;
 
 	(void)smem_peek(0, &first, sizeof(first));
-	return (struct hakios_smem){ smem, SMEM_SIZE };
+	return (struct darwin_smem){ smem, SMEM_SIZE };
 }
 
 /* A word of the area, written in one store: other processors read there while we write. */
@@ -485,25 +485,25 @@ smem_poke(uint32_t offset, uint32_t value)
 static uint32_t
 smem_partition(uint16_t one, uint16_t other, uint32_t *cacheline, uint32_t *size)
 {
-	struct hakios_smem area = smem_area();
+	struct darwin_smem area = smem_area();
 
-	return hakios_smem_partition(&area, one, other, cacheline, size);
+	return darwin_smem_partition(&area, one, other, cacheline, size);
 }
 
 static unsigned
 smem_items(uint32_t partition, uint32_t cacheline, struct smem_item *found, unsigned max)
 {
-	struct hakios_smem area = smem_area();
+	struct darwin_smem area = smem_area();
 
-	return hakios_smem_items(&area, partition, cacheline, found, max);
+	return darwin_smem_items(&area, partition, cacheline, found, max);
 }
 
 static uint32_t
 smem_item(uint32_t item, uint32_t *size)
 {
-	struct hakios_smem area = smem_area();
+	struct darwin_smem area = smem_area();
 
-	return hakios_smem_item(&area, SMEM_US, SMEM_WPSS, item, size);
+	return darwin_smem_item(&area, SMEM_US, SMEM_WPSS, item, size);
 }
 
 #include "smp2p.h"                   /* an SMP2P item's shape, and a word of it by name */
@@ -708,8 +708,8 @@ step_mailbox(void)
 /* ---- step 3: RPMh -------------------------------------------------------------------------------------- */
 
 /* dt: reserved-memory cmd_db@80860000: the boot loader's list of what RPMh can switch (cmd-db.c; as in board/adreno.c) */
-#define CMD_DB_PHYS             (hakios_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (hakios_board()->rpmh.cmd_db_size)
+#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
+#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
 
 #include "cmd_db.h"
 
@@ -721,7 +721,7 @@ cmd_db_there(void)
 	if (cmd_db == NULL) {
 		cmd_db = (const struct cmd_db_header *)ml_io_map_wcomb(CMD_DB_PHYS, CMD_DB_SIZE);       /* memory, not registers */
 	}
-	return hakios_cmd_db_valid(cmd_db);
+	return darwin_cmd_db_valid(cmd_db);
 }
 
 /* The resource of that name, or (name NULL) the one an address belongs to: the nearest at or below it. */
@@ -734,10 +734,10 @@ rpmh_resource(const char *name, uint32_t address)
 		return NULL;
 	}
 	if (name != NULL) {
-		return hakios_cmd_db_find(cmd_db, CMD_DB_SIZE, name, CMD_DB_ANY, NULL);
+		return darwin_cmd_db_find(cmd_db, CMD_DB_SIZE, name, CMD_DB_ANY, NULL);
 	}
 	for (unsigned s = 0; s < CMD_DB_SLAVES; s++) {
-		for (unsigned i = 0; (entry = hakios_cmd_db_entry(cmd_db, CMD_DB_SIZE, s, i)) != NULL; i++) {
+		for (unsigned i = 0; (entry = darwin_cmd_db_entry(cmd_db, CMD_DB_SIZE, s, i)) != NULL; i++) {
 			if (entry->address <= address && address - entry->address < 0x10 && (best == NULL || entry->address > best->address)) {
 				best = entry;
 			}
@@ -763,7 +763,7 @@ show_rpmh_resource(const char *name, const char *what)
 		uint16_t level[16];
 		unsigned count = 0;
 
-		hakios_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, level, 16, &count);
+		darwin_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, level, 16, &count);
 		at = snprintf(levels, sizeof(levels), "; levels:");
 		for (unsigned l = 0; l < count && at < (int)sizeof(levels) - 8; l++) {
 			at += snprintf(levels + at, sizeof(levels) - (size_t)at, " %u", level[l]);
@@ -783,7 +783,7 @@ show_rpmh_resource(const char *name, const char *what)
 static struct block rsc = { "rsc", 0, 0x10000 };        /* where: the SoC file's rpmh { }, at the start */
 #define RSC_ID                  0x000           /* [23:16] the major version: the layout below is that of versions before 3 */
 #define RSC_CONFIG              0x00c           /* per DRV six bits, the number of its TCSs; [31:27] commands in a TCS */
-#define RSC_TCS(n)              (hakios_board()->rpmh.tcs_offset + 672 * (n))   /* dt: qcom,tcs-offset */
+#define RSC_TCS(n)              (darwin_board()->rpmh.tcs_offset + 672 * (n))   /* dt: qcom,tcs-offset */
 #define TCS_CONTROL             0x14
 #define TCS_STATUS              0x18
 #define TCS_ENABLED             0x1c            /* a bit per command */
@@ -807,8 +807,8 @@ step_rpmh(void)
 	for (unsigned i = 0; i < 3; i++) {
 		static const char *const rails[3] = { "the radio's vdd-cx-mx", "the radio's vdd-1.8-xo", "the radio's vdd-1.3-rfa" };
 
-		if (hakios_board()->wifi.supply[i][0] != 0) {
-			show_rpmh_resource(hakios_board()->wifi.supply[i], rails[i]);
+		if (darwin_board()->wifi.supply[i][0] != 0) {
+			show_rpmh_resource(darwin_board()->wifi.supply[i], rails[i]);
 		} else {
 			printf("wifi: %u: %s: the board file does not name it (wifi { } supplies)\n", step, rails[i]);
 		}
@@ -856,7 +856,7 @@ step_rpmh(void)
 /* The arbiter's registers and one transfer: board/spmi.h, as in the keys' and the flashlight's drivers. */
 #include "spmi.h"
 
-static struct hakios_spmi arb;
+static struct darwin_spmi arb;
 
 /* The channel of a peripheral (slave << 8 | peripheral), as Linux chooses: the first, unless a later one is ours. -1: none. */
 static int
@@ -865,12 +865,12 @@ spmi_channel(uint16_t id)
 	int found = -1;
 
 	for (uint32_t n = 0; n < arb.channels; n++) {
-		uint32_t map = hakios_spmi_channel_map(&arb, n);
+		uint32_t map = darwin_spmi_channel_map(&arb, n);
 
 		if (map == 0 || SPMI_ID_OF(map) != id) {
 			continue;
 		}
-		if (found < 0 || hakios_spmi_channel_owner(&arb, n) == arb.system) {
+		if (found < 0 || darwin_spmi_channel_owner(&arb, n) == arb.system) {
 			found = (int)n;
 		}
 	}
@@ -886,9 +886,9 @@ spmi_read(int channel, uint8_t reg, uint8_t *bytes, uint32_t count)
 {
 	const char *problem;
 
-	hakios_spmi_lock();
-	problem = hakios_spmi_read(hakios_spmi_observer(&arb, (uint32_t)channel), reg, bytes, count);
-	hakios_spmi_unlock();
+	darwin_spmi_lock();
+	problem = darwin_spmi_read(darwin_spmi_observer(&arb, (uint32_t)channel), reg, bytes, count);
+	darwin_spmi_unlock();
 	return problem;
 }
 
@@ -914,7 +914,7 @@ step_rails(void)
 
 	announce("map the PMIC arbiter (where the SoC file's spmi { } has it; the buttons' driver reads through it too) and "
 	    "read its version");
-	known = hakios_spmi_map(&arb);
+	known = darwin_spmi_map(&arb);
 	printf("wifi: %u: arbiter version %#x, %u channels\n", step, arb.version, arb.channels);
 	if (!known) {
 		printf("wifi: %u: this knows versions 5, 7 and 8 of the arbiter only: the supplies are not read\n", step);
@@ -932,7 +932,7 @@ step_rails(void)
 
 		bzero(there, sizeof(there));
 		for (uint32_t n = 0; n < arb.channels; n++) {
-			uint32_t map = hakios_spmi_channel_map(&arb, n), peripheral = (map >> 8) & 0xff;
+			uint32_t map = darwin_spmi_channel_map(&arb, n), peripheral = (map >> 8) & 0xff;
 
 			if (map == 0 || ((map >> 16) & 0xf) != slave || there[peripheral]) {
 				continue;
@@ -1004,14 +1004,14 @@ step_pins(void)
 
 	announce("read how the firmware left the radio's pins (registers the touch screen's driver uses too)");
 	for (unsigned i = 0; i < 3; i++) {
-		int pin = hakios_board()->wifi.pin[i];
+		int pin = darwin_board()->wifi.pin[i];
 		uint32_t cfg, io;
 
 		if (pin < 0) {
 			printf("wifi: %u: %s: the board file does not say which pin it is (wifi { } pins)\n", step, what[i]);
 			continue;
 		}
-		tlmm[i].phys = hakios_board()->pins.tlmm + 0x1000 * (uint64_t)pin;
+		tlmm[i].phys = darwin_board()->pins.tlmm + 0x1000 * (uint64_t)pin;
 		need(&tlmm[i]);
 		cfg = rd(tlmm[i].base + GPIO_CFG);
 		io = rd(tlmm[i].base + GPIO_IO);
@@ -1025,18 +1025,18 @@ step_pins(void)
 /* ---- step 6: the firmware ------------------------------------------------------------------------------ */
 
 #define PAS_WPSS                6               /* dt: qcom,pas-id of qcom,wpss@8a00000 */
-#define WPSS_MEMORY             (hakios_board()->wifi.dsp_memory)       /* dt: the reserved memory the DSP's node points at; */
-#define WPSS_MEMORY_SIZE        (hakios_board()->wifi.dsp_memory_size)  /* the board's wifi { } */
+#define WPSS_MEMORY             (darwin_board()->wifi.dsp_memory)       /* dt: the reserved memory the DSP's node points at; */
+#define WPSS_MEMORY_SIZE        (darwin_board()->wifi.dsp_memory_size)  /* the board's wifi { } */
 
 /*
  * A file of fw/ in the small image that travels with the kernel -- userland/build.sh puts what
  * is in fw-wifi/ there --, found in the memory of the RAM disk itself (see board/adreno.c).
  */
-extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
+extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
 static const uint8_t *
 image_file(const char *name, uint64_t *size)
 {
-	const uint8_t *data = hakios_image_file("fw", name, size, NULL);  /* (board/image.c) */
+	const uint8_t *data = darwin_image_file("fw", name, size, NULL);  /* (board/image.c) */
 
 	if (data != NULL) {
 		return data;
@@ -1214,9 +1214,9 @@ step_mailbox_open(void)
 {
 	bool open;
 
-	lck_mtx_lock(&hakios_aop_mailbox_lock);
+	lck_mtx_lock(&darwin_aop_mailbox_lock);
 	open = step_mailbox_open_locked();
-	lck_mtx_unlock(&hakios_aop_mailbox_lock);
+	lck_mtx_unlock(&darwin_aop_mailbox_lock);
 	return open;
 }
 
@@ -1288,11 +1288,11 @@ mailbox_send(const char *text)
 	bool sent;
 
 	if (leaving) {
-		return mailbox_send_locked(text);       /* (one processor left, and no lock taken: see hakios_wifi_quiesce()) */
+		return mailbox_send_locked(text);       /* (one processor left, and no lock taken: see darwin_wifi_quiesce()) */
 	}
-	lck_mtx_lock(&hakios_aop_mailbox_lock);
+	lck_mtx_lock(&darwin_aop_mailbox_lock);
 	sent = mailbox_send_locked(text);
-	lck_mtx_unlock(&hakios_aop_mailbox_lock);
+	lck_mtx_unlock(&darwin_aop_mailbox_lock);
 	return sent;
 }
 
@@ -1390,7 +1390,7 @@ dsp_listen(const struct smp2p *theirs)
 		printf("wifi: %u: the DSP's flags say it has restarted (%#x): about to answer in our flags at %#lx (bit 1 = %u) and ring "
 		    "its SMP2P doorbell\n", step, theirs->flags, SMEM_PHYS + our_item + SMP2P_AT_FLAGS, smp2p_restart_acked);
 		smem_poke(our_item + SMP2P_AT_FLAGS, (ours.flags & ~SMP2P_RESTART_ACK) | (smp2p_restart_acked ? SMP2P_RESTART_ACK : 0));
-		hakios_barrier();
+		darwin_barrier();
 		wr(ipcc.base + IPCC_SEND, IPCC_WPSS << 16 | IPCC_SMP2P);
 	}
 }
@@ -1434,7 +1434,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
 	snprintf(last_write, sizeof(last_write), "step %u asked the DSP to stop", step);
 	hold(true);
 	smem_poke(value_at, ours.entry[entry].value | DSP_STOP);
-	hakios_barrier();
+	darwin_barrier();
 	wr(ipcc.base + IPCC_SEND, IPCC_WPSS << 16 | IPCC_SMP2P);
 	asked = now = now_us();
 	while (now - asked < bound_ms * 1000ull) {
@@ -1450,7 +1450,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
 	    theirs.flags);
 	/* (taken back, as Linux does, before TrustZone is asked) */
 	smem_poke(value_at, ours.entry[entry].value & ~DSP_STOP);
-	hakios_barrier();
+	darwin_barrier();
 	wr(ipcc.base + IPCC_SEND, IPCC_WPSS << 16 | IPCC_SMP2P);
 	return (state & DSP_STOP_ACK) != 0;
 }
@@ -1475,7 +1475,7 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
 	    second, third);
 	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
 	hold(true);
-	result = hakios_scm_call(function, arguments, first, second, third, answer);
+	result = darwin_scm_call(function, arguments, first, second, third, answer);
 	if (result == SCM_GAVE_UP) {
 		printf("wifi: %u: TrustZone keeps saying the call was interrupted\n", step);
 		return -1;
@@ -1507,9 +1507,9 @@ dsp_shutdown(const char *why)
 			 * kernel is shut down -- this one's driver is not started yet, and stopping it would close its registers for
 			 * the start to come)
 			 */
-			hakios_lx_stop();
+			darwin_lx_stop();
 		}
-		hakios_wlfw_stop(step);                /* (what the stand-in of step 15 has to say first, while there is a link) */
+		darwin_wlfw_stop(step);                /* (what the stand-in of step 15 has to say first, while there is a link) */
 		link_stop();
 	}
 	stopped_by_its_word = dsp_ask_to_stop(leaving ? 2000 : 5000);
@@ -1578,8 +1578,8 @@ step_header(void)
 	}
 	memcpy((void *)page, image.header, image.header_size);
 	/* TrustZone reads memory, not this processor's cache */
-	hakios_cache_flush(page, page + PAGE_SIZE);
-	hakios_barrier();
+	darwin_cache_flush(page, page + PAGE_SIZE);
+	darwin_barrier();
 	result = scm("to take the Wi-Fi DSP's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, PAS_WPSS, kvtophys(page), 0, &answer);
 	if (result != 0 || answer != 0) {
 		printf("wifi: %u: TRUSTZONE DOES NOT TAKE THE HEADER: the call returns %d, its answer is %#llx\n", step, result, answer);
@@ -1655,7 +1655,7 @@ step_image(void)
 		written += image.segment[s].file_size;
 		cleared += image.segment[s].memory_size - image.segment[s].file_size;
 	}
-	hakios_barrier();
+	darwin_barrier();
 	for (unsigned s = 0; s < image.segments; s++) {
 		volatile uint64_t *from = dsp_memory + image.segment[s].at / 8;
 
@@ -1665,7 +1665,7 @@ step_image(void)
 	}
 	printf("wifi: %u: %llu bytes written and %llu cleared; read back, %llu words of eight bytes differ\n", step, written, cleared,
 	    wrong);
-	hakios_barrier();
+	darwin_barrier();
 	ml_io_unmap((vm_offset_t)dsp_memory, WPSS_MEMORY_SIZE);
 	image_written = wrong == 0;
 	return image_written;
@@ -1693,9 +1693,9 @@ our_item_make(uint32_t partition)
 {
 	bool made;
 
-	lck_mtx_lock(&hakios_smem_alloc_lock);
+	lck_mtx_lock(&darwin_smem_alloc_lock);
 	made = our_item_make_locked(partition);
-	lck_mtx_unlock(&hakios_smem_alloc_lock);
+	lck_mtx_unlock(&darwin_smem_alloc_lock);
 	return made;
 }
 
@@ -1754,9 +1754,9 @@ our_item_make_locked(uint32_t partition)
 	smem_poke(partition + at + 4, item_size);
 	smem_poke(partition + at + 8, item_size - (uint32_t)sizeof(struct smp2p));     /* padding behind the item; none in front */
 	smem_poke(partition + at + 12, 0);
-	hakios_barrier();
+	darwin_barrier();
 	smem_poke(partition + __offsetof(struct smem_partition, free_uncached), at + need);
-	hakios_barrier();
+	darwin_barrier();
 	made = true;
 out:
 	wr(smem_lock.base + LOCK_OWNER, 0);
@@ -1807,7 +1807,7 @@ step_our_item(void)
 	for (uint32_t at = 0; at < sizeof(ours); at += 4) {
 		smem_poke(our_item + at, 0);
 	}
-	hakios_barrier();
+	darwin_barrier();
 	smem_poke(our_item, SMP2P_MAGIC);
 	smem_poke(our_item + SMP2P_AT_PROCESSORS, SMEM_US | SMEM_WPSS << 16);
 	for (uint32_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
@@ -1820,9 +1820,9 @@ step_our_item(void)
 	}
 	smem_poke(our_item + SMP2P_AT_COUNTS, 16 | (uint32_t)(sizeof(names) / sizeof(names[0])) << 16);
 	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8);
-	hakios_barrier();
+	darwin_barrier();
 	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8 | SMP2P_VERSION);
-	hakios_barrier();
+	darwin_barrier();
 	smp2p_agreed = smp2p_restart_acks = smp2p_restart_acked = false;
 	ring(IPCC_WPSS, IPCC_SMP2P, "the DSP's SMP2P doorbell");
 	if (!smem_peek(our_item, &ours, sizeof(ours)) || ours.magic != SMP2P_MAGIC || smp2p_entry(&ours, OUR_ENTRY_STOP) < 0) {
@@ -2078,7 +2078,7 @@ glink_reset(void)
 		hold(true);
 		smem_poke(descriptor + GLINK_OUR_HEAD, 0);
 		smem_poke(descriptor + GLINK_THEIR_TAIL, 0);
-		hakios_barrier();
+		darwin_barrier();
 	}
 }
 
@@ -2123,9 +2123,9 @@ glink_put(const void *first, uint32_t first_length, const void *second, uint32_t
 		return false;
 	}
 	(void)glink_queue_put(queue, glink.ours_size, head, first, first_length, second, second_length);
-	hakios_barrier();
+	darwin_barrier();
 	smem_poke(glink.descriptor + GLINK_OUR_HEAD, glink_queue_after(head, padded, glink.ours_size));
-	hakios_barrier();
+	darwin_barrier();
 	wr(ipcc.base + IPCC_SEND, IPCC_WPSS << 16 | IPCC_GLINK);
 	glink.said++;
 	return true;
@@ -2471,14 +2471,14 @@ glink_send(const void *data, uint32_t length)
  * this section, handed to the QMI helpers (drivers/modem/board/qmi.c), which is what speaks to the
  * services.
  */
-#define HAKIOS_QRTR_MAX        8192            /* the most a datagram holds, either way */
+#define DARWIN_QRTR_MAX        8192            /* the most a datagram holds, either way */
 #include "qrtr_frame.h"             /* the header in either version, its constants, and where the datagram is */
 #define QRTR_FIRST_PORT         0x4000u         /* where Linux begins numbering ports that ask for no number */
 
-struct hakios_qrtr_port {
+struct darwin_qrtr_port {
 	uint32_t number;                        /* 0: free */
-	hakios_qrtr_receive_t receive;
-	hakios_qrtr_server_t server;
+	darwin_qrtr_receive_t receive;
+	darwin_qrtr_server_t server;
 	void *context;
 	struct {
 		uint32_t service, instance;     /* the instance as on the wire: version | instance << 8; 0: any */
@@ -2489,7 +2489,7 @@ struct hakios_qrtr_port {
 
 static LCK_MTX_DECLARE(qrtr_lock, &wifi_lock_group);    /* the tables below */
 static LCK_MTX_DECLARE(qrtr_calling, &wifi_lock_group); /* held by the link's thread around a callback */
-static struct hakios_qrtr_port qrtr_ports[16];
+static struct darwin_qrtr_port qrtr_ports[16];
 static struct {
 	uint32_t service, instance, node, port;
 	bool there;
@@ -2506,7 +2506,7 @@ qrtr_out_packet(uint32_t type, uint32_t from_port, uint32_t to_node, uint32_t to
 	struct qrtr_header *packet;
 	int error;
 
-	if (length == 0 || length > HAKIOS_QRTR_MAX) {
+	if (length == 0 || length > DARWIN_QRTR_MAX) {
 		return EMSGSIZE;
 	}
 	packet = kalloc_data(sizeof(*packet) + padded, Z_WAITOK | Z_ZERO);
@@ -2540,7 +2540,7 @@ qrtr_tell(uint32_t service, uint32_t instance, uint32_t node, uint32_t port, boo
 {
 	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
 		for (unsigned l = 0; l < 4; l++) {
-			hakios_qrtr_server_t server = NULL;
+			darwin_qrtr_server_t server = NULL;
 			void *context;
 
 			lck_mtx_lock(&qrtr_lock);
@@ -2623,7 +2623,7 @@ static void
 qrtr_input(const uint8_t *data, uint32_t length)
 {
 	struct qrtr_header header;
-	hakios_qrtr_receive_t receive = NULL;
+	darwin_qrtr_receive_t receive = NULL;
 	void *context = NULL;
 	uint32_t at;
 
@@ -2676,7 +2676,7 @@ qrtr_fresh(void)
 {
 	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
 		for (unsigned l = 0; l < 4; l++) {
-			hakios_qrtr_server_t server;
+			darwin_qrtr_server_t server;
 			uint32_t service, instance;
 			void *context;
 
@@ -2701,10 +2701,10 @@ qrtr_fresh(void)
 	}
 }
 
-static struct hakios_qrtr_port *
-qrtr_open(hakios_qrtr_receive_t receive, hakios_qrtr_server_t server, void *context)
+static struct darwin_qrtr_port *
+qrtr_open(darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
 {
-	struct hakios_qrtr_port *port = NULL;
+	struct darwin_qrtr_port *port = NULL;
 
 	lck_mtx_lock(&qrtr_lock);
 	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]) && port == NULL; p++) {
@@ -2722,16 +2722,16 @@ qrtr_open(hakios_qrtr_receive_t receive, hakios_qrtr_server_t server, void *cont
 }
 
 static int
-qrtr_send(struct hakios_qrtr_port *port, uint32_t node, uint32_t to, const void *data, size_t length)
+qrtr_send(struct darwin_qrtr_port *port, uint32_t node, uint32_t to, const void *data, size_t length)
 {
-	if (port == NULL || port->number == 0 || length > HAKIOS_QRTR_MAX) {
+	if (port == NULL || port->number == 0 || length > DARWIN_QRTR_MAX) {
 		return EINVAL;
 	}
 	return qrtr_out_packet(QRTR_DATA, port->number, node, to, data, (uint32_t)length);
 }
 
 static int
-qrtr_lookup(struct hakios_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
+qrtr_lookup(struct darwin_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
 {
 	int error = ENOSPC;
 
@@ -2750,7 +2750,7 @@ qrtr_lookup(struct hakios_qrtr_port *port, uint32_t service, uint32_t version, u
 }
 
 static void
-qrtr_close(struct hakios_qrtr_port *port)
+qrtr_close(struct darwin_qrtr_port *port)
 {
 	struct qrtr_control gone = { .command = QRTR_DEL_CLIENT, .words = { QRTR_US, port ? port->number : 0 } };
 	bool outside = current_thread() != link_thread_is;
@@ -2772,7 +2772,7 @@ qrtr_close(struct hakios_qrtr_port *port)
 	}
 }
 
-static const struct hakios_qrtr_ops qrtr_ops = { .open = qrtr_open, .send = qrtr_send, .lookup = qrtr_lookup, .close = qrtr_close };
+static const struct darwin_qrtr_ops qrtr_ops = { .open = qrtr_open, .send = qrtr_send, .lookup = qrtr_lookup, .close = qrtr_close };
 
 /* ---- the link's thread -------------------------------------------------------------------------------- */
 
@@ -2992,7 +2992,7 @@ wlfw_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 static const uint8_t *image_file(const char *name, uint64_t *size);
 
 const uint8_t *
-hakios_wifi_file(const char *name, uint64_t *size)
+darwin_wifi_file(const char *name, uint64_t *size)
 {
 	return image_file(name, size);
 }
@@ -3082,7 +3082,7 @@ step_driver(uint32_t how)
 	    "REGISTERS ARE WRITTEN, by ce.c and hal.c: the copy engines' rings (every write is said as it is made)" :
 	    "hand the firmware to ath11k itself: its own exchange up to mission mode; the radio's registers are neither read "
 	    "nor written (wifi_lx=1), and nothing is written but datagrams");
-	error = hakios_lx_start();
+	error = darwin_lx_start();
 	radio_space_faults();
 	printf("wifi: %u: the driver's start returns %d\n", step, error);
 	return error == 0;
@@ -3096,13 +3096,13 @@ step_exchange(void)
 	if (!glink.open) {
 		return false;
 	}
-	if ((driver = hakios_wifi_option("wifi_lx")) != 0) {
+	if ((driver = darwin_wifi_option("wifi_lx")) != 0) {
 		return step_driver(driver);
 	}
 	announce("have the exchange a WCN6750's driver has with the Wi-Fi firmware's service before it touches the radio, by "
 	    "hand in ath11k's order (board/wlfw.c): indications, capabilities both ways, the regulatory database and the "
 	    "board's data; nothing is written but datagrams");
-	return hakios_wlfw_exchange(step);
+	return darwin_wlfw_exchange(step);
 }
 
 /* ---- step 16: the radio's registers, looked at ------------------------------------------------------- */
@@ -3152,9 +3152,9 @@ step_exchange(void)
 #define RADIO_REGISTERS         0x61e00000u
 
 bool
-hakios_wifi_radio_window(uint64_t *physical, uint64_t *size)
+darwin_wifi_radio_window(uint64_t *physical, uint64_t *size)
 {
-	if (!hakios_board_has(HAKIOS_HAS_WIFI_WCN6750)) {
+	if (!darwin_board_has(DARWIN_HAS_WIFI_WCN6750)) {
 		return false;
 	}
 	*physical = RADIO_REGISTERS;
@@ -3190,12 +3190,12 @@ step_registers(void)
 	uint32_t size = 0, asked = 0;
 	bool mission = false;
 
-	if (!hakios_wlfw_registers(&address, &size, &mission)) {
+	if (!darwin_wlfw_registers(&address, &size, &mission)) {
 		printf("wifi: %u: the firmware has not said where the radio's registers are (step 15)\n", step);
 		return false;
 	}
 	/* (board/wlfw.c keeps only the window above; the map below would cover whatever lies at another) */
-	if (!hakios_wifi_radio_window(&window, &window_size) || address != window || size != window_size) {
+	if (!darwin_wifi_radio_window(&window, &window_size) || address != window || size != window_size) {
 		printf("wifi: %u: THE RADIO'S REGISTERS ARE NOT WHERE THEY CAN BE (%#x bytes at %#llx): not mapped\n", step, size, address);
 		return false;
 	}
@@ -3236,7 +3236,7 @@ step_registers(void)
 static bool
 step_qrtr(void)
 {
-	struct hakios_qrtr_port *port;
+	struct darwin_qrtr_port *port;
 	uint32_t ask = 0, seconds = 3, services = 0;
 
 	if (!glink.open) {
@@ -3302,8 +3302,8 @@ step_qrtr(void)
  * its stream match registers cover that stream. Nothing is written.
  */
 static struct block apps_smmu = { "apps smmu", 0, 0x2000 };     /* where: the SoC file's smmu { }, at the start */
-#define RADIO_STREAM            (hakios_board()->smmu.wifi_stream[0])      /* the SoC file's smmu { } */
-#define RADIO_STREAM_MASK       (hakios_board()->smmu.wifi_stream[1])
+#define RADIO_STREAM            (darwin_board()->smmu.wifi_stream[0])      /* the SoC file's smmu { } */
+#define RADIO_STREAM_MASK       (darwin_board()->smmu.wifi_stream[1])
 
 static void
 smmu_look(void)
@@ -3454,8 +3454,8 @@ radio_enter(uint64_t address, uint64_t physical, uint64_t size, uint64_t attribu
 		}
 		level3[at >> 12 & 0x1ff] = (physical + offset) | attributes;
 	}
-	hakios_cache_flush(radio_space.tables, radio_space.tables + 4096 * RADIO_TABLES);
-	hakios_barrier();
+	darwin_cache_flush(radio_space.tables, radio_space.tables + 4096 * RADIO_TABLES);
+	darwin_barrier();
 	return true;
 }
 
@@ -3687,9 +3687,9 @@ radio_map(uint64_t physical, uint64_t size, uint64_t attributes, unsigned long l
 		    "a context of the SMMU (wifi_smmu=2)\n", step, size >> 10, physical, *address);
 		return true;
 	}
-	lck_mtx_lock(&hakios_smmu_lock);       /* (the sound may be looking for a free context at the same time) */
+	lck_mtx_lock(&darwin_smmu_lock);       /* (the sound may be looking for a free context at the same time) */
 	if ((!radio_space.found && !radio_space_find()) || !radio_enter(*address, physical, size, attributes)) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		if (radio_space.next == *address - RADIO_ADDRESSES + size) {
 			radio_space.next -= size;       /* (the addresses given back, for a try that comes after) */
 		}
@@ -3699,17 +3699,17 @@ radio_map(uint64_t physical, uint64_t size, uint64_t attributes, unsigned long l
 	if (!radio_space.on) {
 		bool on = radio_space_on();
 
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		return on;
 	}
-	lck_mtx_unlock(&hakios_smmu_lock);
+	lck_mtx_unlock(&darwin_smmu_lock);
 	put(&apps_smmu_context, "tlbiasid", SMMU_CB_TLBIASID, radio_space.context);
 	put(&apps_smmu_context, "tlbsync", SMMU_CB_TLBSYNC, 1);
 	return true;
 }
 
 bool
-hakios_wifi_radio_map(uint64_t physical, uint64_t size, unsigned long long *address)
+darwin_wifi_radio_map(uint64_t physical, uint64_t size, unsigned long long *address)
 {
 	return radio_map(physical, size, RADIO_PTE, address);
 }
@@ -3720,7 +3720,7 @@ hakios_wifi_radio_map(uint64_t physical, uint64_t size, unsigned long long *addr
  * Once; the GIC's number of the SPI of vector 0 goes to *first_spi.
  */
 bool
-hakios_wifi_radio_msi(unsigned long long *address, uint32_t *data, uint32_t *first_spi)
+darwin_wifi_radio_msi(unsigned long long *address, uint32_t *data, uint32_t *first_spi)
 {
 	static unsigned long long page;
 
@@ -3762,7 +3762,7 @@ radio_space_try(void)
 /* ---- for the driver (board/lx.c): the firmware's processor, and files ------------------------------- */
 
 bool
-hakios_wifi_dsp_is_up(void)
+darwin_wifi_dsp_is_up(void)
 {
 	printf("wifi: %u: the driver asks for the firmware's processor: it %s\n", step, dsp_started && glink.open ? "has been up "
 	    "since step 11, with the link of step 13" : "IS NOT UP");
@@ -3776,9 +3776,9 @@ hakios_wifi_dsp_is_up(void)
  * boards' data, a table of the firmware's features) are not there.
  */
 const uint8_t *
-hakios_wifi_driver_file(const char *name, uint64_t *size)
+darwin_wifi_driver_file(const char *name, uint64_t *size)
 {
-	const char *const files[][2] = { { "board.bin", hakios_board()->wifi.board_data }, { "regdb.bin", hakios_board()->wifi.regdb } };
+	const char *const files[][2] = { { "board.bin", darwin_board()->wifi.board_data }, { "regdb.bin", darwin_board()->wifi.regdb } };
 	const char *last = strrchr(name, '/');
 
 	last = last == NULL ? name : last + 1;
@@ -3798,7 +3798,7 @@ hakios_wifi_driver_file(const char *name, uint64_t *size)
  * was, not which.
  */
 bool
-hakios_wifi_radio_address(uint8_t *address)
+darwin_wifi_radio_address(uint8_t *address)
 {
 	char text[32] = "";
 	uint8_t bytes[6];
@@ -3844,7 +3844,7 @@ hakios_wifi_radio_address(uint8_t *address)
  * loader and printed with a panic. The log says how long the two are, and nothing else of them.
  */
 bool
-hakios_wifi_network(uint8_t *name, unsigned *name_length, uint8_t *passphrase, unsigned *passphrase_length)
+darwin_wifi_network(uint8_t *name, unsigned *name_length, uint8_t *passphrase, unsigned *passphrase_length)
 {
 	uint64_t size = 0;
 	const uint8_t *file = image_file("network", &size), *end = file + size, *line = file;
@@ -3893,7 +3893,7 @@ static bool(*const steps[])(void) = {
  * end), and when the steps are over: the DSP is stopped (dsp_shutdown()).
  */
 void
-hakios_wifi_stop(void)
+darwin_wifi_stop(void)
 {
 	/*
 	 * (a radio that is still on its way up is told to go no further, and the step it is in is let end first: within
@@ -3909,13 +3909,13 @@ hakios_wifi_stop(void)
 	 * the phone restarts. Left joined, the access point keeps our station until it times it out, and the next run's join
 	 * found it so: authenticated, then three association requests unanswered (29.11). A second at the most.
 	 */
-	if (hakios_sta_ask_leave() == 0) {
-		for (unsigned ms = 0; hakios_sta_busy() && ms < 1000; ms += 10) {
+	if (darwin_sta_ask_leave() == 0) {
+		for (unsigned ms = 0; darwin_sta_busy() && ms < 1000; ms += 10) {
 			sleep_ms(10);
 		}
 		tell("wifi: the network is left before the radio goes off\n");
 	}
-	hakios_apple80211_summary();
+	darwin_apple80211_summary();
 	lck_mtx_lock(&dsp_lock);
 	if (dsp_started && !dirty) {
 		bool down = dsp_shutdown("the run is about to end");
@@ -3937,9 +3937,9 @@ hakios_wifi_stop(void)
  * TrustZone is asked to shut it down.
  */
 void
-hakios_wifi_quiesce(void)
+darwin_wifi_quiesce(void)
 {
-	hakios_apple80211_summary();           /* (also when the run is ended from the phone: five fingers) */
+	darwin_apple80211_summary();           /* (also when the run is ended from the phone: five fingers) */
 	if (!dsp_started && !dirty) {
 		/* (with wifi=1 the radio is shown its memory before the DSP is started: a run that ends before that, or whose
 		 * bring-up gave up before it, leaves the mapping -- and the next kernel would find a match for the radio's stream
@@ -3963,7 +3963,7 @@ steps_over(uint32_t done)
 	lck_mtx_lock(&dsp_lock);
 	if (dsp_started && dirty) {
 		printf("wifi: THE DSP IS LEFT RUNNING (wifi_dirty), as a kernel that died would leave it\n");
-	} else if (dsp_started && done == last_step && hakios_wifi_option("wifi_keep")) {
+	} else if (dsp_started && done == last_step && darwin_wifi_option("wifi_keep")) {
 		printf("wifi: THE DSP STAYS ON while the system runs (wifi_keep)%s\n", link_runs ? ", and the link with it" : "");
 	} else if (dsp_started) {
 		dsp_shutdown("the steps are over");
@@ -3981,8 +3981,8 @@ steps_over(uint32_t done)
 static void
 join_given(uint64_t began)
 {
-	static struct hakios_sta_join what;
-	struct hakios_sta_state *state;
+	static struct darwin_sta_join what;
+	struct darwin_sta_state *state;
 	unsigned name_length = sizeof(what.ssid), passphrase_length = sizeof(what.passphrase);
 	uint64_t size = 0;
 	uint32_t given = 1;
@@ -3997,23 +3997,23 @@ join_given(uint64_t began)
 		return;
 	}
 	bzero(&what, sizeof(what));
-	if (!hakios_wifi_network(what.ssid, &name_length, what.passphrase, &passphrase_length)) {
+	if (!darwin_wifi_network(what.ssid, &name_length, what.passphrase, &passphrase_length)) {
 		tell("wifi: the network given in fw/network is not a name and a passphrase: nothing is joined\n");
 		return;
 	}
 	what.ssid_length = (uint8_t)name_length;
 	what.passphrase_length = (uint8_t)passphrase_length;
-	what.security = HAKIOS_STA_WPA2_PSK;
-	error = hakios_sta_ask_join_standing(&what);
+	what.security = DARWIN_STA_WPA2_PSK;
+	error = darwin_sta_ask_join_standing(&what);
 	bzero(&what, sizeof(what));
-	for (unsigned waited = 0; error == 0 && hakios_sta_busy() && waited < 300 && !ending; waited++) {
+	for (unsigned waited = 0; error == 0 && darwin_sta_busy() && waited < 300 && !ending; waited++) {
 		sleep_ms(100);
 	}
 	if ((state = kalloc_data(sizeof(*state), Z_WAITOK)) == NULL) {
 		return;
 	}
-	hakios_sta_state(state);
-	if (state->phase == HAKIOS_STA_JOINED) {
+	darwin_sta_state(state);
+	if (state->phase == DARWIN_STA_JOINED) {
 		tell("wifi: THE NETWORK OF THE FILE IS JOINED, %llu.%llu s after the kernel began on the radio\n", (now_us() - began) /
 		    1000000, (now_us() - began) / 100000 % 10);
 	} else {
@@ -4036,7 +4036,7 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	uint32_t done = 0, failed = 0;
 
 	/* the memory the radio is shown is one piece: taken now, while that is easy to find */
-	if (hakios_lx_prepare() != 0) {
+	if (darwin_lx_prepare() != 0) {
 		radio_space_off();              /* (whatever of the mapping was made before the memory ran out) */
 		tell("wifi: NO MEMORY FOR THE RADIO in one piece: it is not brought up\n");
 		whole_runs = false;
@@ -4078,10 +4078,10 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 
 /*
  * Called while the system starts, before there is a root file system. With wifi_step=N the start
- * waits until the steps are over (see hakios_adreno_init()); with wifi=1 it does not.
+ * waits until the steps are over (see darwin_adreno_init()); with wifi=1 it does not.
  */
 void
-hakios_wifi_init(void)
+darwin_wifi_init(void)
 {
 	uint32_t on = 0, back = 0, done = 0;
 	uint64_t size = 0;
@@ -4095,33 +4095,33 @@ hakios_wifi_init(void)
 		printf("wifi: wifi=%u is not understood: wifi=1 turns the radio on, wifi_step=N goes the first N steps of that\n", on);
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_WIFI_WCN6750)) {
+	if (!darwin_board_has(DARWIN_HAS_WIFI_WCN6750)) {
 		if (last_step != 0 && PE_parse_boot_argn("wifi_lx", &back, sizeof(back)) && back) {
 			/* a check of what is under the driver: it gets as far as finding no firmware to talk to */
 			printf("wifi: this is not the phone; with wifi_lx the driver is started all the same, for what it does before "
 			    "it needs a radio\n");
-			printf("wifi: the driver's start returns %d\n", hakios_lx_start());
+			printf("wifi: the driver's start returns %d\n", darwin_lx_start());
 		} else {
 			printf("wifi: wifi=1 and wifi_step=N are for a phone whose board.dts lists \"wifi-wcn6750\", and this is not one\n");
 		}
 		return;
 	}
-	if (hakios_board()->rpmh.cmd_db == 0 || hakios_board()->rpmh.rsc == 0 || hakios_board()->pins.tlmm == 0 ||
-	    hakios_board()->spmi.core == 0 || hakios_board()->ipc.aoss == 0 || hakios_board()->ipc.ipcc == 0 ||
-	    hakios_board()->ipc.smem == 0 || hakios_board()->ipc.smem_lock == 0 || hakios_board()->smmu.apps == 0 ||
-	    hakios_board()->wifi.dsp_memory == 0 || hakios_board()->wifi.dsp_memory_size == 0) {
+	if (darwin_board()->rpmh.cmd_db == 0 || darwin_board()->rpmh.rsc == 0 || darwin_board()->pins.tlmm == 0 ||
+	    darwin_board()->spmi.core == 0 || darwin_board()->ipc.aoss == 0 || darwin_board()->ipc.ipcc == 0 ||
+	    darwin_board()->ipc.smem == 0 || darwin_board()->ipc.smem_lock == 0 || darwin_board()->smmu.apps == 0 ||
+	    darwin_board()->wifi.dsp_memory == 0 || darwin_board()->wifi.dsp_memory_size == 0) {
 		printf("wifi: disabled: the SoC file does not say where RPMh, the pins, the PMIC arbiter, the way to the other "
 		    "processors and the SMMU are (rpmh { }, pins { }, spmi { }, ipc { }, smmu { }), or the board file where the Wi-Fi DSP's "
 		    "memory is (wifi { } dsp_memory): the radio's supplies, its enable pins, its processor and its addresses are "
 		    "reached there\n");
 		return;
 	}
-	apps_smmu.phys = hakios_board()->smmu.apps;
-	aoss.phys = hakios_board()->ipc.aoss;
-	ipcc.phys = hakios_board()->ipc.ipcc;
-	smem_lock.phys = hakios_board()->ipc.smem_lock;
-	rsc.phys = hakios_board()->rpmh.rsc;
-	hakios_qmi_set_transport(&qrtr_ops);
+	apps_smmu.phys = darwin_board()->smmu.apps;
+	aoss.phys = darwin_board()->ipc.aoss;
+	ipcc.phys = darwin_board()->ipc.ipcc;
+	smem_lock.phys = darwin_board()->ipc.smem_lock;
+	rsc.phys = darwin_board()->rpmh.rsc;
+	darwin_qmi_set_transport(&qrtr_ops);
 	if (last_step == 0) {
 		if (image_file("wpss.mdt", &size) == NULL) {
 			printf("wifi: wifi=1, but the radio's firmware is not in the small image (fw-wifi/, see the README): no Wi-Fi\n");
@@ -4129,7 +4129,7 @@ hakios_wifi_init(void)
 		}
 		whole = whole_runs = true;
 		quiet = !(PE_parse_boot_argn("wifi_loud", &back, sizeof(back)) && back);
-		hakios_lx_net_early();
+		darwin_lx_net_early();
 		pause_ms = watch_seconds = 0;
 		new_from = STEPS + 1;
 		if (kernel_thread_start(whole_thread, NULL, &thread) != KERN_SUCCESS) {
@@ -4153,7 +4153,7 @@ hakios_wifi_init(void)
 
 	printf("wifi: steps up to %u; those from %u on are new and wait %u ms %s\n", last_step, new_from, pause_ms,
 	    fine ? "before every write and call" : "after each announcement");
-	if ((radio_space.wanted = hakios_wifi_option("wifi_smmu")) != 0) {
+	if ((radio_space.wanted = darwin_wifi_option("wifi_smmu")) != 0) {
 		smmu_look();
 		if (radio_space.wanted == 2 && last_step < 15) {
 			uint32_t known_from = new_from;

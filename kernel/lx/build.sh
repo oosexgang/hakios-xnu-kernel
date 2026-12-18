@@ -133,7 +133,7 @@ DFLAGS="-Isrc/ath11k -Isrc -include $W/include/lx_prelude.h -DCONFIG_ATH11K_AHB 
 for h in lx qmi; do
 	[ -f "$XNU_SRC/bsd/sys/board/$h.h" ] || { echo "lx/build.sh: the kernel tree has no bsd/sys/board/$h.h (kernel/build.sh first)" >&2; exit 1; }
 done
-DFLAGS="$DFLAGS -DLX_HAKIOS_LX_H=\"$XNU_SRC/bsd/sys/board/lx.h\" -DLX_HAKIOS_QMI_H=\"$XNU_SRC/bsd/sys/board/qmi.h\""
+DFLAGS="$DFLAGS -DLX_DARWIN_LX_H=\"$XNU_SRC/bsd/sys/board/lx.h\" -DLX_DARWIN_QMI_H=\"$XNU_SRC/bsd/sys/board/qmi.h\""
 mkdir -p obj out
 rm -f obj/*.err
 compile() {		# compile SOURCE OBJECT [FLAGS]: only when the object is older than anything it was made of
@@ -169,7 +169,7 @@ missing=
 for s in $(cat out/undefined.txt); do
 	case " $(echo $KERNEL) " in *" $s "*) continue ;; esac
 	case $s in
-	lx_os_*|qmi_*|hakios_qmi_*|section\$*) continue ;;
+	lx_os_*|qmi_*|darwin_qmi_*|section\$*) continue ;;
 	ath11k_*|__ath11k_*) ;;
 	*) echo "lx/build.sh: nothing defines $s" >&2; missing=1; continue ;;
 	esac

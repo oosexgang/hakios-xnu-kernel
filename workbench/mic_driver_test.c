@@ -117,7 +117,7 @@ swr_model_wr(uint64_t address, uint32_t value)
 }
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	uint32_t value;
 
@@ -126,7 +126,7 @@ hakios_test_rd(vm_offset_t address)
 }
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	swr_model_wr(address, value);
 	*cell(address) = value;
@@ -151,7 +151,7 @@ vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; 
 #pragma GCC diagnostic ignored "-Wformat"
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #define get mic_get
 #include "board/mic.c"
@@ -179,8 +179,8 @@ dsp_will(enum dsp_answer how, uint32_t status, uint32_t word)
 }
 
 bool
-hakios_adsp_apr(uint8_t service __unused, uint16_t port __unused, uint32_t token __unused, uint32_t opcode,
-    const void *payload, uint32_t length, uint32_t wait_ms __unused, struct hakios_apr_answer *answer)
+darwin_adsp_apr(uint8_t service __unused, uint16_t port __unused, uint32_t token __unused, uint32_t opcode,
+    const void *payload, uint32_t length, uint32_t wait_ms __unused, struct darwin_apr_answer *answer)
 {
 	unsigned n = dsp_asked++ % 16;
 
@@ -212,14 +212,14 @@ hakios_adsp_apr(uint8_t service __unused, uint16_t port __unused, uint32_t token
 	}
 	return false;
 }
-void hakios_adsp_apr_events_second(hakios_apr_events_t handler __unused) { }
+void darwin_adsp_apr_events_second(darwin_apr_events_t handler __unused) { }
 
 /* the memory the DSP sees, where a scenario gives it (none otherwise) */
 static uint8_t dsp_memory[MIC_PERIODS * 4096];
 static bool dsp_memory_there;
 
 bool
-hakios_audio_dsp_memory(uintptr_t *memory, uint64_t *dsp_address, uint32_t *bytes)
+darwin_audio_dsp_memory(uintptr_t *memory, uint64_t *dsp_address, uint32_t *bytes)
 {
 	if (!dsp_memory_there) {
 		return false;
@@ -229,10 +229,10 @@ hakios_audio_dsp_memory(uintptr_t *memory, uint64_t *dsp_address, uint32_t *byte
 	*bytes = sizeof(dsp_memory);
 	return true;
 }
-void hakios_audio_dsp_memory_put(void) { }
-bool hakios_audio_recording_mic(void) { return false; }
-void hakios_audio_record_fed(const int16_t *frames __unused, uint32_t count __unused) { }
-void hakios_haptic_pretend(uint32_t peak __unused) { }
+void darwin_audio_dsp_memory_put(void) { }
+bool darwin_audio_recording_mic(void) { return false; }
+void darwin_audio_record_fed(const int16_t *frames __unused, uint32_t count __unused) { }
+void darwin_haptic_pretend(uint32_t peak __unused) { }
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
@@ -327,7 +327,7 @@ the_dsps_answers(void)
 static void
 an_answer_of_its_own(void)
 {
-	struct hakios_apr_answer answer;
+	struct darwin_apr_answer answer;
 
 	dsp_will(DSP_OWN_ANSWER, 0, 7);
 	CHECK(command("asked", APR_SVC_AFE, 0x200, NULL, 0, 0x201, &answer) && answer.words[0] == 7, "its answer");
@@ -519,7 +519,7 @@ the_codec_not_there(void)
 	    strstr(log_text, "device 4: ID 0xd01170223") != NULL && strstr(log_text, "device 2:") == NULL, "said: %s", log_text);
 }
 
-/* the run ended (hakios_mic_dsp_down()) before the driver's thread took its lock: nothing is brought up after it */
+/* the run ended (darwin_mic_dsp_down()) before the driver's thread took its lock: nothing is brought up after it */
 static void
 nothing_after_the_run_ends(void)
 {
@@ -528,7 +528,7 @@ nothing_after_the_run_ends(void)
 	blocks_from_board();
 	level = 2;
 	running = true;
-	hakios_mic_dsp_down();
+	darwin_mic_dsp_down();
 	CHECK(kernel_thread_start(mic_thread, NULL, &thread) == KERN_SUCCESS, "started");
 	for (int waited = 0; running && waited < 2000; waited += 5) {
 		usleep(5000);
@@ -640,7 +640,7 @@ the_codec_does_not_take_it(void)
 	CHECK(!codec_put(0x3474, 1, 0) && !codec_bits(0x3474, 1, 1), "nothing more, once stopped");
 }
 
-/* ---- the run's lines, said again at its end (hakios_mic_quiesce()) ------------------------------------- */
+/* ---- the run's lines, said again at its end (darwin_mic_quiesce()) ------------------------------------- */
 
 static unsigned
 occurrences(const char *text)
@@ -657,7 +657,7 @@ occurrences(const char *text)
 static void
 nothing_to_say_again(void)
 {
-	hakios_mic_quiesce();
+	darwin_mic_quiesce();
 	CHECK(log_text[0] == 0, "the log: \"%s\"", log_text);
 }
 
@@ -669,7 +669,7 @@ the_run_said_again(void)
 	say("mic: no newline");
 	say("%s", "");
 	say("mic: last\n");
-	hakios_mic_quiesce();
+	darwin_mic_quiesce();
 	CHECK(strstr(log_text, "mic: what happened in this run, again:\n> mic: first\n> mic: no newline\n> \n> mic: last\n") != NULL &&
 	    strcmp(log_text + strlen(log_text) - strlen("> mic: last\n"), "> mic: last\n") == 0, "the log: \"%s\"", log_text);
 }
@@ -683,14 +683,14 @@ the_latest_lines_said_again(void)
 	for (unsigned i = 0; i < KEPT_LINES + 50; i++) {
 		say("mic: line %u\n", i);
 	}
-	hakios_mic_quiesce();
+	darwin_mic_quiesce();
 	snprintf(last, sizeof(last), "> mic: line %u\n", KEPT_LINES + 49);
 	CHECK(occurrences("> mic: line ") == KEPT_LINES, "%u lines said again", occurrences("> mic: line "));
 	CHECK(occurrences("> mic: line 49\n") == 0 && occurrences("again:\n> mic: line 50\n") == 1, "from the 51st on");
 	CHECK(strcmp(log_text + strlen(log_text) - strlen(last), last) == 0, "to the last: %s", log_text + strlen(log_text) - 40);
 }
 
-/* ---- the ring Darwin's audio server reads (/dev/hakios-mic) ---- */
+/* ---- the ring Darwin's audio server reads (/dev/darwin-mic) ---- */
 
 static int16_t heard[RING_FRAMES], got[RING_FRAMES];
 static uint64_t put_so_far;
@@ -1009,7 +1009,7 @@ darwin_records(void)
 static void
 the_run_ends(void)
 {
-	hakios_mic_dsp_down();
+	darwin_mic_dsp_down();
 	EVENTUALLY(!running, 3000, "the thread is done");
 }
 

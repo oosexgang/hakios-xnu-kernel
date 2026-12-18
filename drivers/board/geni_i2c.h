@@ -11,12 +11,12 @@
  * end in time are each said, and the command is cancelled, or aborted, unless it ended at the address. A
  * read the engine says is done before all its bytes came is said too, not taken as whole.
  *
- * The engine is set up (board/geni_se.h) when the bus is, and hakios_geni_i2c_release() puts back what
+ * The engine is set up (board/geni_se.h) when the bus is, and darwin_geni_i2c_release() puts back what
  * was there. Its clock is the driver's to switch on first, at `source_hz', the engine's preset rate
  * `clock_select': 19.2 or 32 MHz, the rates Linux has the SCL's counts for.
  */
-#ifndef HAKIOS_GENI_I2C_H
-#define HAKIOS_GENI_I2C_H
+#ifndef DARWIN_GENI_I2C_H
+#define DARWIN_GENI_I2C_H
 
 #include "geni_se.h"
 
@@ -49,26 +49,26 @@
 #define GENI_I2C_SAYS_SHORT     "the serial engine ended a read short"
 
 /* The SCL's counts for a bus rate from a source rate: Linux's geni_i2c_clk_map_19p2mhz and _32mhz */
-struct hakios_geni_i2c_timing {
+struct darwin_geni_i2c_timing {
 	uint32_t source_hz, bus_hz;
 	uint16_t divider, high, low, cycle;
 };
 
-static const struct hakios_geni_i2c_timing hakios_geni_i2c_timings[] = {
+static const struct darwin_geni_i2c_timing darwin_geni_i2c_timings[] = {
 	{ 19200000, 100000, 7, 10, 12, 26 }, { 19200000, 400000, 2, 5, 11, 22 }, { 19200000, 1000000, 1, 2, 8, 18 },
 	{ 32000000, 100000, 12, 9, 10, 26 }, { 32000000, 400000, 4, 3, 9, 19 }, { 32000000, 1000000, 2, 3, 5, 15 },
 };
 
-struct hakios_geni_i2c {
-	struct hakios_geni_se se;
+struct darwin_geni_i2c {
+	struct darwin_geni_se se;
 	uint32_t        source_hz;      /* the engine's clock, at its preset rate ... */
 	unsigned        clock_select;   /* ... number so many */
-	const struct hakios_geni_i2c_timing *timing;    /* (hakios_geni_i2c_setup()) */
+	const struct darwin_geni_i2c_timing *timing;    /* (darwin_geni_i2c_setup()) */
 	uint32_t        found_scl;      /* SCL_COUNTERS as it was */
 };
 
 /* one message: `length' bytes to or from the device at `addr' (7 bits) */
-struct hakios_geni_i2c_msg {
+struct darwin_geni_i2c_msg {
 	uint8_t         addr;
 	bool            read;
 	uint8_t *       buf;
@@ -81,46 +81,46 @@ struct hakios_geni_i2c_msg {
  * counts as qcom_geni_i2c_conf() writes them. NULL, or what is wrong; nothing is written unless it is NULL.
  */
 static inline const char * __attribute__((unused))
-hakios_geni_i2c_setup(struct hakios_geni_i2c *i2c, uint32_t bus_hz)
+darwin_geni_i2c_setup(struct darwin_geni_i2c *i2c, uint32_t bus_hz)
 {
-	const struct hakios_geni_i2c_timing *t = NULL;
+	const struct darwin_geni_i2c_timing *t = NULL;
 	const char *wrong;
 
 	i2c->timing = NULL;
-	for (unsigned i = 0; i < sizeof(hakios_geni_i2c_timings) / sizeof(hakios_geni_i2c_timings[0]); i++) {
-		if (hakios_geni_i2c_timings[i].source_hz == i2c->source_hz && hakios_geni_i2c_timings[i].bus_hz == bus_hz) {
-			t = &hakios_geni_i2c_timings[i];
+	for (unsigned i = 0; i < sizeof(darwin_geni_i2c_timings) / sizeof(darwin_geni_i2c_timings[0]); i++) {
+		if (darwin_geni_i2c_timings[i].source_hz == i2c->source_hz && darwin_geni_i2c_timings[i].bus_hz == bus_hz) {
+			t = &darwin_geni_i2c_timings[i];
 		}
 	}
 	if (i2c->se.base == 0) {
 		return GENI_SE_SAYS_NOT_MAPPED;
 	}
 	if (t == NULL || i2c->clock_select > 7) {
-		hakios_say("geni-i2c: %s: no counts for %u Hz from %u Hz (preset %u)\n", i2c->se.name, bus_hz, i2c->source_hz,
+		darwin_say("geni-i2c: %s: no counts for %u Hz from %u Hz (preset %u)\n", i2c->se.name, bus_hz, i2c->source_hz,
 		    i2c->clock_select);
 		return GENI_I2C_SAYS_RATE;
 	}
-	wrong = hakios_geni_se_check(&i2c->se, GENI_SE_I2C);
+	wrong = darwin_geni_se_check(&i2c->se, GENI_SE_I2C);
 	if (wrong != NULL) {
 		return wrong;
 	}
 	if (!i2c->se.saved) {
-		i2c->found_scl = hakios_geni_se_rd(&i2c->se, GENI_I2C_SCL_COUNTERS);
+		i2c->found_scl = darwin_geni_se_rd(&i2c->se, GENI_I2C_SCL_COUNTERS);
 	}
-	hakios_geni_se_init(&i2c->se, i2c->se.tx_depth - 1, i2c->se.tx_depth, GENI_SE_M_POLLED, 0);
-	(void)hakios_geni_se_packing(&i2c->se, 8, 4, true, true, true);
-	(void)hakios_geni_se_clock(&i2c->se, i2c->clock_select, t->divider, false);
-	hakios_geni_se_wr(&i2c->se, GENI_I2C_SCL_COUNTERS, (uint32_t)t->high << 20 | (uint32_t)t->low << 10 | t->cycle);
+	darwin_geni_se_init(&i2c->se, i2c->se.tx_depth - 1, i2c->se.tx_depth, GENI_SE_M_POLLED, 0);
+	(void)darwin_geni_se_packing(&i2c->se, 8, 4, true, true, true);
+	(void)darwin_geni_se_clock(&i2c->se, i2c->clock_select, t->divider, false);
+	darwin_geni_se_wr(&i2c->se, GENI_I2C_SCL_COUNTERS, (uint32_t)t->high << 20 | (uint32_t)t->low << 10 | t->cycle);
 	i2c->timing = t;
 	return NULL;
 }
 
 /* what the engine says went wrong with the command, from its status: NULL when nothing did */
 static inline const char *
-hakios_geni_i2c_error(const struct hakios_geni_i2c *i2c, uint32_t status)
+darwin_geni_i2c_error(const struct darwin_geni_i2c *i2c, uint32_t status)
 {
 	if (status & GENI_I2C_NACK) {
-		return hakios_geni_se_rd(&i2c->se, GENI_I2C_M_GP_LENGTH) == 0 ? GENI_I2C_SAYS_ADDR_NACK : GENI_I2C_SAYS_DATA_NACK;
+		return darwin_geni_se_rd(&i2c->se, GENI_I2C_M_GP_LENGTH) == 0 ? GENI_I2C_SAYS_ADDR_NACK : GENI_I2C_SAYS_DATA_NACK;
 	}
 	if (status & GENI_I2C_BUS_PROTO) {
 		return GENI_I2C_SAYS_BUS_PROTO;
@@ -136,9 +136,9 @@ hakios_geni_i2c_error(const struct hakios_geni_i2c *i2c, uint32_t status)
 
 /* one message, one command: its bytes in and out of the FIFOs until it ends, fails, or the time is up */
 static inline const char *
-hakios_geni_i2c_one(struct hakios_geni_i2c *i2c, const struct hakios_geni_i2c_msg *m, bool last)
+darwin_geni_i2c_one(struct darwin_geni_i2c *i2c, const struct darwin_geni_i2c_msg *m, bool last)
 {
-	const struct hakios_geni_se *se = &i2c->se;
+	const struct darwin_geni_se *se = &i2c->se;
 	uint32_t param = (uint32_t)(m->addr & 0x7f) << 9 | (last ? 0 : GENI_I2C_STOP_STRETCH);
 	/* nine clocks a byte, twice over, and a millisecond besides */
 	uint32_t us = (uint32_t)(((uint64_t)m->length + 1) * 9 * 2000000 / i2c->timing->bus_hz) + 1000;
@@ -146,33 +146,33 @@ hakios_geni_i2c_one(struct hakios_geni_i2c *i2c, const struct hakios_geni_i2c_ms
 	const char *wrong;
 	bool over = false;              /* the command ended: nothing to cancel */
 
-	hakios_geni_se_wr(se, m->read ? GENI_I2C_RX_TRANS_LEN : GENI_I2C_TX_TRANS_LEN, m->length);
-	hakios_geni_se_wr(se, GENI_SE_M_CMD0, (m->read ? GENI_I2C_READ : GENI_I2C_WRITE) << 27 | param);
+	darwin_geni_se_wr(se, m->read ? GENI_I2C_RX_TRANS_LEN : GENI_I2C_TX_TRANS_LEN, m->length);
+	darwin_geni_se_wr(se, GENI_SE_M_CMD0, (m->read ? GENI_I2C_READ : GENI_I2C_WRITE) << 27 | param);
 	for (;;) {
-		uint32_t status = hakios_geni_se_rd(se, GENI_SE_M_IRQ_STATUS);
+		uint32_t status = darwin_geni_se_rd(se, GENI_SE_M_IRQ_STATUS);
 
 		if (status & GENI_I2C_ERRORS) {
-			wrong = hakios_geni_i2c_error(i2c, status);
-			over = (status & GENI_I2C_NACK) && hakios_geni_se_rd(se, GENI_I2C_M_GP_LENGTH) == 0;
+			wrong = darwin_geni_i2c_error(i2c, status);
+			over = (status & GENI_I2C_NACK) && darwin_geni_se_rd(se, GENI_I2C_M_GP_LENGTH) == 0;
 			break;
 		}
 		if (m->read) {
-			for (uint32_t words = hakios_geni_se_rd(se, GENI_SE_RX_FIFO_STATUS) & 0x01ffffff; words > 0; words--) {
-				uint32_t word = hakios_geni_se_rd(se, GENI_SE_RX_FIFO);
+			for (uint32_t words = darwin_geni_se_rd(se, GENI_SE_RX_FIFO_STATUS) & 0x01ffffff; words > 0; words--) {
+				uint32_t word = darwin_geni_se_rd(se, GENI_SE_RX_FIFO);
 
 				for (unsigned j = 0; j < 4 && got < m->length; j++) {
 					m->buf[got++] = (uint8_t)(word >> (8 * j));
 				}
 			}
 		} else {
-			for (uint32_t room = se->tx_depth - (hakios_geni_se_rd(se, GENI_SE_TX_FIFO_STATUS) & 0x0fffffff);
+			for (uint32_t room = se->tx_depth - (darwin_geni_se_rd(se, GENI_SE_TX_FIFO_STATUS) & 0x0fffffff);
 			    room > 0 && room <= se->tx_depth && put < m->length; room--) {
 				uint32_t word = 0;
 
 				for (unsigned j = 0; j < 4 && put < m->length; j++) {
 					word |= (uint32_t)m->buf[put++] << (8 * j);
 				}
-				hakios_geni_se_wr(se, GENI_SE_TX_FIFO, word);
+				darwin_geni_se_wr(se, GENI_SE_TX_FIFO, word);
 			}
 		}
 		if ((status & GENI_SE_M_CMD_DONE) && m->read && got < m->length) {
@@ -181,7 +181,7 @@ hakios_geni_i2c_one(struct hakios_geni_i2c *i2c, const struct hakios_geni_i2c_ms
 			break;
 		}
 		if (status & GENI_SE_M_CMD_DONE) {
-			hakios_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, status);
+			darwin_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, status);
 			return NULL;
 		}
 		if (waited >= us) {
@@ -191,12 +191,12 @@ hakios_geni_i2c_one(struct hakios_geni_i2c *i2c, const struct hakios_geni_i2c_ms
 		spin_us(10);
 		waited += 10;
 	}
-	hakios_say("geni-i2c: %s: %s 0x%02x, %u of %u bytes: %s\n", se->name, m->read ? "reading from" : "writing to", m->addr,
+	darwin_say("geni-i2c: %s: %s 0x%02x, %u of %u bytes: %s\n", se->name, m->read ? "reading from" : "writing to", m->addr,
 	    m->read ? got : put, m->length, wrong);
 	if (over) {
-		hakios_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, 0xffffffff);         /* (at the address, or a read short) */
+		darwin_geni_se_wr(se, GENI_SE_M_IRQ_CLEAR, 0xffffffff);         /* (at the address, or a read short) */
 	} else {
-		(void)hakios_geni_se_cancel(se);
+		(void)darwin_geni_se_cancel(se);
 	}
 	return wrong;
 }
@@ -207,7 +207,7 @@ hakios_geni_i2c_one(struct hakios_geni_i2c *i2c, const struct hakios_geni_i2c_ms
  * message of no bytes, or an engine that runs a command already.
  */
 static inline const char * __attribute__((unused))
-hakios_geni_i2c_transfer(struct hakios_geni_i2c *i2c, const struct hakios_geni_i2c_msg *msgs, unsigned count)
+darwin_geni_i2c_transfer(struct darwin_geni_i2c *i2c, const struct darwin_geni_i2c_msg *msgs, unsigned count)
 {
 	if (i2c->timing == NULL || i2c->se.base == 0) {
 		return GENI_I2C_SAYS_NOT_SET_UP;
@@ -217,12 +217,12 @@ hakios_geni_i2c_transfer(struct hakios_geni_i2c *i2c, const struct hakios_geni_i
 			return GENI_I2C_SAYS_LENGTH;
 		}
 	}
-	if (hakios_geni_se_rd(&i2c->se, GENI_SE_STATUS) & 1) {
-		hakios_say("geni-i2c: %s runs a command already (status %#x)\n", i2c->se.name, hakios_geni_se_rd(&i2c->se, GENI_SE_STATUS));
+	if (darwin_geni_se_rd(&i2c->se, GENI_SE_STATUS) & 1) {
+		darwin_say("geni-i2c: %s runs a command already (status %#x)\n", i2c->se.name, darwin_geni_se_rd(&i2c->se, GENI_SE_STATUS));
 		return GENI_I2C_SAYS_BUSY;
 	}
 	for (unsigned i = 0; i < count; i++) {
-		const char *wrong = hakios_geni_i2c_one(i2c, &msgs[i], i + 1 == count);
+		const char *wrong = darwin_geni_i2c_one(i2c, &msgs[i], i + 1 == count);
 
 		if (wrong != NULL) {
 			return wrong;
@@ -233,19 +233,19 @@ hakios_geni_i2c_transfer(struct hakios_geni_i2c *i2c, const struct hakios_geni_i
 
 /* `length' bytes from the device's registers from `reg' on: the register written, then read, one transfer */
 static inline const char * __attribute__((unused))
-hakios_geni_i2c_read_reg(struct hakios_geni_i2c *i2c, uint8_t addr, uint8_t reg, uint8_t *buf, uint32_t length)
+darwin_geni_i2c_read_reg(struct darwin_geni_i2c *i2c, uint8_t addr, uint8_t reg, uint8_t *buf, uint32_t length)
 {
-	struct hakios_geni_i2c_msg msgs[2] = { { addr, false, &reg, 1 }, { addr, true, buf, length } };
+	struct darwin_geni_i2c_msg msgs[2] = { { addr, false, &reg, 1 }, { addr, true, buf, length } };
 
-	return hakios_geni_i2c_transfer(i2c, msgs, 2);
+	return darwin_geni_i2c_transfer(i2c, msgs, 2);
 }
 
 /* `length' bytes (at most 31) into the device's registers from `reg' on */
 static inline const char * __attribute__((unused))
-hakios_geni_i2c_write_reg(struct hakios_geni_i2c *i2c, uint8_t addr, uint8_t reg, const uint8_t *buf, uint32_t length)
+darwin_geni_i2c_write_reg(struct darwin_geni_i2c *i2c, uint8_t addr, uint8_t reg, const uint8_t *buf, uint32_t length)
 {
 	uint8_t bytes[32];
-	struct hakios_geni_i2c_msg msg = { addr, false, bytes, length + 1 };
+	struct darwin_geni_i2c_msg msg = { addr, false, bytes, length + 1 };
 
 	if (length == 0 || length >= sizeof(bytes)) {
 		return GENI_I2C_SAYS_LENGTH;
@@ -254,18 +254,18 @@ hakios_geni_i2c_write_reg(struct hakios_geni_i2c *i2c, uint8_t addr, uint8_t reg
 	for (uint32_t i = 0; i < length; i++) {
 		bytes[i + 1] = buf[i];
 	}
-	return hakios_geni_i2c_transfer(i2c, &msg, 1);
+	return darwin_geni_i2c_transfer(i2c, &msg, 1);
 }
 
 /* the engine as it was found, the SCL's counts too */
 static inline void __attribute__((unused))
-hakios_geni_i2c_release(struct hakios_geni_i2c *i2c)
+darwin_geni_i2c_release(struct darwin_geni_i2c *i2c)
 {
 	if (i2c->se.base != 0 && i2c->se.saved) {
-		hakios_geni_se_wr(&i2c->se, GENI_I2C_SCL_COUNTERS, i2c->found_scl);
+		darwin_geni_se_wr(&i2c->se, GENI_I2C_SCL_COUNTERS, i2c->found_scl);
 	}
-	hakios_geni_se_restore(&i2c->se);
+	darwin_geni_se_restore(&i2c->se);
 	i2c->timing = NULL;
 }
 
-#endif /* HAKIOS_GENI_I2C_H */
+#endif /* DARWIN_GENI_I2C_H */

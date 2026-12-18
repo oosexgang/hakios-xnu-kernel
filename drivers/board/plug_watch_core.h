@@ -18,8 +18,8 @@
  * found its phone's plug reaching iOS some eight seconds late and looks at its charger's power-good bit between
  * samples; nothing of its code is here.
  */
-#ifndef HAKIOS_PLUG_WATCH_CORE_H
-#define HAKIOS_PLUG_WATCH_CORE_H
+#ifndef DARWIN_PLUG_WATCH_CORE_H
+#define DARWIN_PLUG_WATCH_CORE_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -95,4 +95,4 @@ plug_watch_due(struct plug_watch *w, uint64_t now_ms)
 	return due;
 }
 
-#endif /* HAKIOS_PLUG_WATCH_CORE_H */
+#endif /* DARWIN_PLUG_WATCH_CORE_H */

@@ -27,13 +27,13 @@ extern char log_text[];
 #define AS_FOUND        (1u << 2 | 3u)          /* the bus's pins: the serial engine's function, pulled up */
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	i2c_device_looked_at(address);
 	return tlmm_model_rd(address);
 }
 
-void hakios_test_wr(vm_offset_t address, uint32_t value) { tlmm_model_wr(address, value); }
+void darwin_test_wr(vm_offset_t address, uint32_t value) { tlmm_model_wr(address, value); }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 /* the command database is memory the boot loader left: the image */
 vm_offset_t ml_io_map_wcomb(vm_offset_t phys __unused, vm_size_t size __unused) { return (vm_offset_t)&image; }
@@ -93,12 +93,12 @@ amplifier_written(uint8_t index, uint8_t value)
 	amplifier_on[which] += reg == 0x04 && (index & 1) && !(value & 3);
 }
 
-void hakios_speaker_init(void);
-void hakios_speaker_quiesce(void);
+void darwin_speaker_init(void);
+void darwin_speaker_quiesce(void);
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #define get speaker_get
 #define put speaker_put
 #include "board/board.c"
@@ -129,13 +129,13 @@ phone(const char *name)
 
 	board = name;
 	fake_delay_divisor = 5;
-	tlmm_model_at(hakios_board() != NULL ? hakios_board()->pins.tlmm : 0);
+	tlmm_model_at(darwin_board() != NULL ? darwin_board()->pins.tlmm : 0);
 	device.address_b = 0x34;
-	if (hakios_board() != NULL && hakios_board()->speaker.sda != hakios_board()->speaker.scl) {
-		sda_pin = hakios_board()->speaker.sda;
-		scl_pin = hakios_board()->speaker.scl;
-		first_address = hakios_board()->speaker.address[0];
-		device.address_b = hakios_board()->speaker.address[1];
+	if (darwin_board() != NULL && darwin_board()->speaker.sda != darwin_board()->speaker.scl) {
+		sda_pin = darwin_board()->speaker.sda;
+		scl_pin = darwin_board()->speaker.scl;
+		first_address = darwin_board()->speaker.address[0];
+		device.address_b = darwin_board()->speaker.address[1];
 	}
 	model.after_write = changed;
 	model.cfg[I2C_DEVICE_SDA] = model.cfg[I2C_DEVICE_SCL] = AS_FOUND;
@@ -180,7 +180,7 @@ static void
 look(const char *args)
 {
 	boot_args = args;
-	hakios_speaker_init();
+	darwin_speaker_init();
 	WAIT_FOR(logged("speaker: done"), 20000);
 	CHECK(logged("speaker: done"), "the look ended: %s", log_text);
 }
@@ -352,11 +352,11 @@ off_by_default(void)
 {
 	phone("phone-video");
 	boot_args = "";
-	hakios_speaker_init();
+	darwin_speaker_init();
 	usleep(50000);
 	CHECK(model.writes == 0 && model.reads == 0 && !logged("speaker:"), "nothing read, nothing written, nothing said: %s", log_text);
 	boot_args = "speaker_probe=0";
-	hakios_speaker_init();
+	darwin_speaker_init();
 	usleep(50000);
 	CHECK(model.writes == 0 && model.reads == 0 && !logged("speaker:"), "nor with speaker_probe=0: %s", log_text);
 }
@@ -482,7 +482,7 @@ prepared(void)
 	static const uint8_t expected[] = { 0x00, 0x03, 0x04, 0x05, 0x06, 0x08, 0x14, 0x50, 0x52 };
 
 	phone_with_file("phone-video");
-	CHECK(hakios_speaker_prepare(acf, acf_size), "prepared: %s", log_text);
+	CHECK(darwin_speaker_prepare(acf, acf_size), "prepared: %s", log_text);
 	CHECK(logged("BOTH AMPLIFIERS ARE CONFIGURED"), "said: %s", log_text);
 	for (unsigned which = 0; which < 2; which++) {
 		const uint8_t *bank = which ? device.reg_b : device.reg;
@@ -514,7 +514,7 @@ not_this_chip(void)
 {
 	phone_with_file("phone-video");
 	wide(device.reg, 0x00, 0x2032);
-	CHECK(!hakios_speaker_prepare(acf, acf_size), "refused: %s", log_text);
+	CHECK(!darwin_speaker_prepare(acf, acf_size), "refused: %s", log_text);
 	CHECK(logged("chip ID 0x2032, AW88266"), "named: %s", log_text);
 	CHECK(writes_into[0] == 0 && writes_into[1] == 0, "nothing was written: %u, %u bytes", writes_into[0], writes_into[1]);
 	never();
@@ -527,7 +527,7 @@ second_is_missing(void)
 	phone_with_file("phone-video");
 	device.address_b = 0;
 	wide(device.reg, 0x04, 0x4000);         /* (as if it had been left running) */
-	CHECK(!hakios_speaker_prepare(acf, acf_size), "refused: %s", log_text);
+	CHECK(!darwin_speaker_prepare(acf, acf_size), "refused: %s", log_text);
 	CHECK(logged("nobody at I2C address 0x34") && logged("BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE"), "said: %s", log_text);
 	CHECK((reads(device.reg, 0x04) & 0x103) == 0x103, "the first is powered down and muted: %#x", reads(device.reg, 0x04));
 	{
@@ -549,13 +549,13 @@ write_does_not_stick(void)
 	phone_with_file("phone-video");
 	deaf_register = 0x06;
 	wide(device.reg, 0x04, 0x4000);
-	CHECK(!hakios_speaker_prepare(acf, acf_size), "refused: %s", log_text);
+	CHECK(!darwin_speaker_prepare(acf, acf_size), "refused: %s", log_text);
 	CHECK(logged("0x06 <- 0x34e8, reads 0x14e8: NOT AS WRITTEN") && logged("BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE"), "said: %s", log_text);
 	CHECK((reads(device.reg, 0x04) & 0x103) == 0x103, "the first is powered down and muted: %#x", reads(device.reg, 0x04));
 	CHECK(!register_written[0][0x08] && !register_written[0][0x50], "nothing after the register that failed");
 	CHECK(writes_into[1] == 0, "nothing went into the second");
 	before = writes_into[0];
-	CHECK(!hakios_speaker_start(), "nor is it started after that");
+	CHECK(!darwin_speaker_start(), "nor is it started after that");
 	CHECK(writes_into[0] == before && writes_into[1] == 0, "and nothing more is written");
 	never();
 }
@@ -568,12 +568,12 @@ file_not_trusted(void)
 
 	phone_with_file("phone-video");
 	acf[registers_end - 2] ^= 1;            /* a value of the second amplifier's profile */
-	CHECK(!hakios_speaker_prepare(acf, acf_size), "a sum that is off: %s", log_text);
+	CHECK(!darwin_speaker_prepare(acf, acf_size), "a sum that is off: %s", log_text);
 	CHECK(logged("device 1's Music profile does not add up"), "said: %s", log_text);
 	file();
-	CHECK(!hakios_speaker_prepare(acf, registers_end - 8), "a file cut short: %s", log_text);
+	CHECK(!darwin_speaker_prepare(acf, registers_end - 8), "a file cut short: %s", log_text);
 	CHECK(logged("does not fit"), "said: %s", log_text);
-	CHECK(!hakios_speaker_prepare(acf, 0x20), "a file of 32 bytes: %s", log_text);
+	CHECK(!darwin_speaker_prepare(acf, 0x20), "a file of 32 bytes: %s", log_text);
 	CHECK(logged("not one of Awinic's"), "said: %s", log_text);
 	memset(acf, 0, sizeof(acf));
 	acf_entries = 0;
@@ -581,7 +581,7 @@ file_not_trusted(void)
 	put32(acf + 0x3c, 0x50);
 	acf_registers(0, 0, fuse, 4);
 	acf_registers(1, 0, music_b, 8);
-	CHECK(!hakios_speaker_prepare(acf, acf_size), "a profile that writes a fuse: %s", log_text);
+	CHECK(!darwin_speaker_prepare(acf, acf_size), "a profile that writes a fuse: %s", log_text);
 	CHECK(logged("writes register 0x78, which is not one of the configuration's"), "said: %s", log_text);
 	CHECK(device.starts == 0 && writes_into[0] == 0 && writes_into[1] == 0, "the bus was not used");
 	never();
@@ -603,14 +603,14 @@ profiles_not_usable(void)
 	put32(acf + 0x3c, 0x50);
 	acf_registers(0, 0, no_sysctrl, 3);
 	acf_registers(1, 0, music_b, 8);
-	CHECK(!hakios_speaker_prepare(acf, acf_size) && logged("no usable Music profile for device 0"), "no 0x04: %s", log_text);
+	CHECK(!darwin_speaker_prepare(acf, acf_size) && logged("no usable Music profile for device 0"), "no 0x04: %s", log_text);
 	memset(acf, 0, sizeof(acf));
 	acf_entries = 0;
 	acf_size = 0x50 + 4 * 0x30;
 	put32(acf + 0x3c, 0x50);
 	acf_registers(0, 0, at_0x70, 4);
 	acf_registers(1, 0, music_b, 8);
-	CHECK(!hakios_speaker_prepare(acf, acf_size) && logged("writes register 0x70, which is not one of the configuration's"),
+	CHECK(!darwin_speaker_prepare(acf, acf_size) && logged("writes register 0x70, which is not one of the configuration's"),
 	    "0x70: %s", log_text);
 	CHECK(device.starts == 0 && writes_into[0] == 0 && writes_into[1] == 0, "the bus was not used");
 	never();
@@ -634,7 +634,7 @@ monitor_tables_at_the_edge(void)
 	acf_registers(1, 0, music_b, 8);
 	acf_monitor_table(0, eight, 8, vbats, 3);
 	acf_monitor_table(1, temps, 4, vbats, 0);
-	CHECK(hakios_speaker_prepare(acf, acf_size), "prepared: %s", log_text);
+	CHECK(darwin_speaker_prepare(acf, acf_size), "prepared: %s", log_text);
 	CHECK(logged("the amplifier 0x34, slot 1's monitor: at 2 to 5 degrees, 3.000 dB less") &&
 	    !logged("the amplifier 0x34, slot 1's monitor: at 3650"), "no battery rows: the temperature rows taken: %s", log_text);
 	CHECK(!logged("not of the shape known") && logged("the amplifier 0x35, slot 0's monitor: at 2 to 5 degrees, 3.000 dB less"),
@@ -649,7 +649,7 @@ static void
 started_unprepared(void)
 {
 	phone_with_file("phone-video");
-	CHECK(!hakios_speaker_start(), "not started");
+	CHECK(!darwin_speaker_start(), "not started");
 	CHECK(!logged("power-down off") && !logged("status"), "nothing tried: %s", log_text);
 	CHECK(device.starts == 0 && writes_into[0] == 0 && writes_into[1] == 0, "the bus was not used");
 }
@@ -663,9 +663,9 @@ started_with_the_second_unprepared(void)
 {
 	phone_with_file("phone-video");
 	wide(device.reg_b, 0x00, 0x2032);
-	CHECK(!hakios_speaker_prepare(acf, acf_size), "refused: %s", log_text);
+	CHECK(!darwin_speaker_prepare(acf, acf_size), "refused: %s", log_text);
 	CHECK(soft_resets[0] == 1 && writes_into[1] == 0, "(the first configured, nothing into the second)");
-	CHECK(!hakios_speaker_start(), "not started");
+	CHECK(!darwin_speaker_start(), "not started");
 	CHECK(amplifier_on[0] == 0 && !logged("THE AMPLIFIER 0x35, slot 0 RUNS"), "the first was powered up: %s", log_text);
 	CHECK(down(device.reg) && (reads(device.reg, 0x04) & 0x4100), "the first powered down and muted as prepared: %#x",
 	    reads(device.reg, 0x04));
@@ -677,7 +677,7 @@ static void
 board_without_the_part(void)
 {
 	phone("phone-cmd");
-	CHECK(!hakios_speaker_prepare(acf, acf_size) && logged("speaker: not on this board"), "said: %s", log_text);
+	CHECK(!darwin_speaker_prepare(acf, acf_size) && logged("speaker: not on this board"), "said: %s", log_text);
 	CHECK(device.starts == 0, "the bus was not used");
 }
 
@@ -687,8 +687,8 @@ status_never_ready(void)
 {
 	phone_with_file("phone-video");
 	wide(device.reg_b, 0x01, 0x0211);
-	CHECK(hakios_speaker_prepare(acf, acf_size), "prepared: %s", log_text);
-	CHECK(!hakios_speaker_start(), "not started: %s", log_text);
+	CHECK(darwin_speaker_prepare(acf, acf_size), "prepared: %s", log_text);
+	CHECK(!darwin_speaker_start(), "not started: %s", log_text);
 	CHECK(logged("an amplifier's status is not as the driver wants it: BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE") &&
 	    !logged("THE AMPLIFIER 0x34, slot 1 RUNS"), "said: %s", log_text);
 	CHECK(down(device.reg) && down(device.reg_b), "both down: %#x, %#x", reads(device.reg, 0x04), reads(device.reg_b, 0x04));
@@ -701,11 +701,11 @@ running(void)
 {
 	phone_with_file("phone-video");
 	wide(device.reg_b, 0x01, 0x0311);
-	CHECK(hakios_speaker_prepare(acf, acf_size), "prepared: %s", log_text);
+	CHECK(darwin_speaker_prepare(acf, acf_size), "prepared: %s", log_text);
 	/* (the volume is watched from here on: while they are powered down the profile's own goes through) */
 	loudest[0] = loudest[1] = -1;
 	biggest_step = 0;
-	CHECK(hakios_speaker_start(), "started: %s", log_text);
+	CHECK(darwin_speaker_start(), "started: %s", log_text);
 }
 
 static bool
@@ -736,17 +736,17 @@ static void
 volume_and_stop(void)
 {
 	running();
-	CHECK(hakios_speaker_volume(100, 0), "to 12.5 dB below Android's level: %s", log_text);
+	CHECK(darwin_speaker_volume(100, 0), "to 12.5 dB below Android's level: %s", log_text);
 	CHECK(reads(device.reg, 0x05) == 0x1487 && reads(device.reg_b, 0x05) == 0x1487, "3 + 100 eighths of a dB: %#x", reads(device.reg, 0x05));
-	CHECK(hakios_speaker_volume(0xfffffffe, 0), "a level past the lowest: %s", log_text);
+	CHECK(darwin_speaker_volume(0xfffffffe, 0), "a level past the lowest: %s", log_text);
 	CHECK(reads(device.reg, 0x05) == 0x17c0 && reads(device.reg_b, 0x05) == 0x17c0, "the lowest, not a sum that wrapped: %#x",
 	    reads(device.reg, 0x05));
-	CHECK(hakios_speaker_volume(0, 0), "to Android's level: %s", log_text);
+	CHECK(darwin_speaker_volume(0, 0), "to Android's level: %s", log_text);
 	CHECK(reads(device.reg, 0x05) == 0x1403 && reads(device.reg_b, 0x05) == 0x1403, "the profile's own: %#x", reads(device.reg, 0x05));
 	CHECK(loudest[0] == 3 && loudest[1] == 3, "never louder than Android's level: %d, %d", loudest[0], loudest[1]);
 	CHECK(biggest_step == 48, "6 dB a step at most: %d eighths", biggest_step);
-	CHECK(hakios_speaker_healthy(), "healthy: %s", log_text);
-	hakios_speaker_stop();
+	CHECK(darwin_speaker_healthy(), "healthy: %s", log_text);
+	darwin_speaker_stop();
 	CHECK(logged("THE AMPLIFIER 0x35, slot 0 IS POWERED DOWN") && logged("THE AMPLIFIER 0x34, slot 1 IS POWERED DOWN"), "said: %s", log_text);
 	for (unsigned which = 0; which < 2; which++) {
 		const uint8_t *bank = which ? device.reg_b : device.reg;
@@ -756,7 +756,7 @@ volume_and_stop(void)
 		CHECK(reads(bank, 0x05) == 0x17c0, "amplifier %u: at the lowest volume: %#x", which, reads(bank, 0x05));
 	}
 	CHECK(biggest_step == 48, "the fade out in steps of 6 dB too: %d eighths", biggest_step);
-	CHECK(!hakios_speaker_volume(0, 0), "no volume for amplifiers that are stopped");
+	CHECK(!darwin_speaker_volume(0, 0), "no volume for amplifiers that are stopped");
 	never();
 }
 
@@ -769,13 +769,13 @@ stop_without_an_answer(void)
 {
 	running();
 	device.absent = true;
-	hakios_speaker_stop();
+	darwin_speaker_stop();
 	CHECK(logged("0x04 could not be read: BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE") &&
 	    logged("NOT KNOWN TO BE POWERED DOWN"), "said: %s", log_text);
-	CHECK(!hakios_speaker_volume(0, 0) && !hakios_speaker_healthy(), "and nothing more asked of them");
+	CHECK(!darwin_speaker_volume(0, 0) && !darwin_speaker_healthy(), "and nothing more asked of them");
 	CHECK(!down(device.reg) && !down(device.reg_b), "(the model: neither heard the power-down)");
 	device.absent = false;
-	hakios_speaker_stop();
+	darwin_speaker_stop();
 	CHECK(down(device.reg) && down(device.reg_b), "powered down once they answer: %#x, %#x", reads(device.reg, 0x04),
 	    reads(device.reg_b, 0x04));
 	CHECK(logged("THE AMPLIFIER 0x35, slot 0 IS POWERED DOWN, at try 2"), "said: %s", log_text);
@@ -788,11 +788,11 @@ static void
 slow_fade(void)
 {
 	running();
-	CHECK(hakios_speaker_volume(100, 10) && hakios_speaker_healthy(), "a slow fade, healthy all through: %s", log_text);
+	CHECK(darwin_speaker_volume(100, 10) && darwin_speaker_healthy(), "a slow fade, healthy all through: %s", log_text);
 	CHECK(reads(device.reg, 0x05) == 0x1487 && reads(device.reg_b, 0x05) == 0x1487, "there: %#x", reads(device.reg, 0x05));
 	CHECK(biggest_step == 48 && !logged("reports a fault"), "in steps of 6 dB: %d", biggest_step);
 	fault_at_volume = volumes_into_second + 2;      /* the second step of the next one */
-	CHECK(!hakios_speaker_volume(0, 10), "the fault ends it: %s", log_text);
+	CHECK(!darwin_speaker_volume(0, 10), "the fault ends it: %s", log_text);
 	CHECK(logged("the amplifier 0x34, slot 1: status 0x0319") && logged("an amplifier reports a fault: BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE"),
 	    "said: %s", log_text);
 	CHECK(down(device.reg) && down(device.reg_b), "both are down");
@@ -806,8 +806,8 @@ no_clock(void)
 {
 	phone_with_file("phone-video");
 	wide(device.reg_b, 0x01, 0x0300);
-	CHECK(hakios_speaker_prepare(acf, acf_size), "prepared: %s", log_text);
-	CHECK(!hakios_speaker_start(), "not started: %s", log_text);
+	CHECK(darwin_speaker_prepare(acf, acf_size), "prepared: %s", log_text);
+	CHECK(!darwin_speaker_start(), "not started: %s", log_text);
 	CHECK(logged("THE AMPLIFIER 0x35, slot 0 RUNS") && logged("the amplifier 0x34, slot 1: status 0x0300: its PLL DOES NOT LOCK") &&
 	    logged("BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE"), "said: %s", log_text);
 	CHECK((reads(device.reg, 0x04) & 0x103) == 0x103 && (reads(device.reg_b, 0x04) & 0x103) == 0x103, "both are down and muted: %#x, %#x",
@@ -824,9 +824,9 @@ fault_while_playing(void)
 	unsigned before[2];
 
 	running();
-	CHECK(hakios_speaker_volume(0, 0) && hakios_speaker_healthy(), "playing: %s", log_text);
+	CHECK(darwin_speaker_volume(0, 0) && darwin_speaker_healthy(), "playing: %s", log_text);
 	wide(device.reg_b, 0x01, 0x0311 | 1u << 3);      /* over-current */
-	CHECK(!hakios_speaker_healthy(), "the fault is seen: %s", log_text);
+	CHECK(!darwin_speaker_healthy(), "the fault is seen: %s", log_text);
 	CHECK(logged("the amplifier 0x34, slot 1: status 0x0319") && logged("an amplifier reports a fault: BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE"),
 	    "said: %s", log_text);
 	CHECK(down(device.reg) && down(device.reg_b) && (reads(device.reg, 0x04) & reads(device.reg_b, 0x04) & 0x100), "both are down and muted: %#x, %#x",
@@ -834,8 +834,8 @@ fault_while_playing(void)
 	before[0] = writes_into[0];
 	before[1] = writes_into[1];
 	wide(device.reg_b, 0x01, 0x0311);
-	CHECK(!hakios_speaker_volume(0, 0) && !hakios_speaker_healthy() && !hakios_speaker_start(), "nothing is done after that");
-	hakios_speaker_stop();
+	CHECK(!darwin_speaker_volume(0, 0) && !darwin_speaker_healthy() && !darwin_speaker_start(), "nothing is done after that");
+	darwin_speaker_stop();
 	CHECK(writes_into[0] == before[0] && writes_into[1] == before[1], "and nothing more is written");
 	never();
 }
@@ -845,9 +845,9 @@ static void
 silent_while_playing(void)
 {
 	running();
-	CHECK(hakios_speaker_volume(0, 0) && hakios_speaker_healthy(), "playing: %s", log_text);
+	CHECK(darwin_speaker_volume(0, 0) && darwin_speaker_healthy(), "playing: %s", log_text);
 	device.absent = true;
-	CHECK(!hakios_speaker_healthy(), "an amplifier that does not answer is not healthy: %s", log_text);
+	CHECK(!darwin_speaker_healthy(), "an amplifier that does not answer is not healthy: %s", log_text);
 	CHECK(logged("status 0xffff") && logged("an amplifier reports a fault"), "said, with the status it could not read: %s", log_text);
 	never();
 }
@@ -877,32 +877,32 @@ monitor(void)
 	before[1] = writes_into[1];
 	measures(device.reg, 25, 4000);
 	measures(device.reg_b, 25, 4000);
-	CHECK(hakios_speaker_monitor(false) == 0, "warm, a full battery: nothing less");
+	CHECK(darwin_speaker_monitor(false) == 0, "warm, a full battery: nothing less");
 	measures(device.reg, 3, 4000);
-	CHECK(hakios_speaker_monitor(false) == 0, "one cool look of two (14 degrees on average): nothing yet");
-	CHECK(hakios_speaker_monitor(false) == 0, "two of three (10 degrees)");
-	CHECK(hakios_speaker_monitor(false) == 24, "three cool looks: 3 dB less");
+	CHECK(darwin_speaker_monitor(false) == 0, "one cool look of two (14 degrees on average): nothing yet");
+	CHECK(darwin_speaker_monitor(false) == 0, "two of three (10 degrees)");
+	CHECK(darwin_speaker_monitor(false) == 24, "three cool looks: 3 dB less");
 	measures(device.reg, 6, 4000);
 	for (int look = 0; look < 3; look++) {
-		CHECK(hakios_speaker_monitor(false) == 24, "6 degrees is between two rows: the last one holds");
+		CHECK(darwin_speaker_monitor(false) == 24, "6 degrees is between two rows: the last one holds");
 	}
 	measures(device.reg, -5, 4000);
-	hakios_speaker_monitor(false);
-	hakios_speaker_monitor(false);
-	CHECK(hakios_speaker_monitor(false) == 64, "cold (a negative reading): 8 dB less");
+	darwin_speaker_monitor(false);
+	darwin_speaker_monitor(false);
+	CHECK(darwin_speaker_monitor(false) == 64, "cold (a negative reading): 8 dB less");
 	measures(device.reg, 25, 4000);
 	measures(device.reg_b, 25, 3700);
-	hakios_speaker_monitor(false);
-	hakios_speaker_monitor(false);
-	CHECK(hakios_speaker_monitor(true) == 13, "the first warm again, the second sees a low battery: 1.625 dB less");
+	darwin_speaker_monitor(false);
+	darwin_speaker_monitor(false);
+	CHECK(darwin_speaker_monitor(true) == 13, "the first warm again, the second sees a low battery: 1.625 dB less");
 	CHECK(logged("the amplifier 0x34, slot 1: 25 degrees, the battery 3704 mV"), "told when asked (629 x 6025 / 1023): %s", log_text);
 	measures(device.reg, 3, 4000);
-	hakios_speaker_monitor(false);
-	hakios_speaker_monitor(false);
-	CHECK(hakios_speaker_monitor(false) == 24, "the larger of the two amplifiers' reductions");
+	darwin_speaker_monitor(false);
+	darwin_speaker_monitor(false);
+	CHECK(darwin_speaker_monitor(false) == 24, "the larger of the two amplifiers' reductions");
 	CHECK(writes_into[0] == before[0] && writes_into[1] == before[1], "the monitor wrote into an amplifier");
-	hakios_speaker_stop();
-	CHECK(hakios_speaker_monitor(false) == 0, "amplifiers that are stopped are not asked");
+	darwin_speaker_stop();
+	CHECK(darwin_speaker_monitor(false) == 0, "amplifiers that are stopped are not asked");
 	never();
 }
 
@@ -919,9 +919,9 @@ monitor_row_edges(void)
 	measures(device.reg_b, 25, 4000);
 	for (unsigned i = 0; i < sizeof(looks) / sizeof(looks[0]); i++) {
 		measures(device.reg, looks[i].degrees, 4000);
-		hakios_speaker_monitor(false);
-		hakios_speaker_monitor(false);
-		CHECK(hakios_speaker_monitor(false) == looks[i].less, "%s", looks[i].what);
+		darwin_speaker_monitor(false);
+		darwin_speaker_monitor(false);
+		CHECK(darwin_speaker_monitor(false) == looks[i].less, "%s", looks[i].what);
 	}
 	never();
 }
@@ -933,12 +933,12 @@ monitor_table_not_trusted(void)
 	phone_with_file("phone-video");
 	wide(device.reg_b, 0x01, 0x0311);
 	acf[acf_size - 1] ^= 0x40;              /* in the second amplifier's table */
-	CHECK(hakios_speaker_prepare(acf, acf_size) && hakios_speaker_start(), "prepared and started all the same: %s", log_text);
+	CHECK(darwin_speaker_prepare(acf, acf_size) && darwin_speaker_start(), "prepared and started all the same: %s", log_text);
 	CHECK(logged("device 1's monitor table is not of the shape known: not used"), "said: %s", log_text);
 	measures(device.reg, 25, 4000);
 	measures(device.reg_b, -20, 3000);
 	for (int look = 0; look < 4; look++) {
-		CHECK(hakios_speaker_monitor(false) == 0, "no table, no reduction");
+		CHECK(darwin_speaker_monitor(false) == 0, "no table, no reduction");
 	}
 	never();
 }
@@ -950,7 +950,7 @@ a_table_for_no_amplifier(void)
 	phone_with_file("phone-video");
 	acf_monitor_table(7, temps, 4, vbats, 3);
 	wide(device.reg_b, 0x01, 0x0311);
-	CHECK(hakios_speaker_prepare(acf, acf_size) && hakios_speaker_start(), "prepared and started: %s", log_text);
+	CHECK(darwin_speaker_prepare(acf, acf_size) && darwin_speaker_start(), "prepared and started: %s", log_text);
 	CHECK(logged("the amplifier 0x35, slot 0's monitor: at 2 to 5 degrees, 3.000 dB less"), "the amplifiers' own tables: %s", log_text);
 	CHECK(!logged("device 7"), "and nothing of device 7's: %s", log_text);
 }
@@ -970,7 +970,7 @@ monitor_rows_past_the_end(void)
 	}
 	put32(block, sum);
 	wide(device.reg_b, 0x01, 0x0311);
-	CHECK(hakios_speaker_prepare(acf, acf_size) && hakios_speaker_start(), "prepared and started all the same: %s", log_text);
+	CHECK(darwin_speaker_prepare(acf, acf_size) && darwin_speaker_start(), "prepared and started all the same: %s", log_text);
 	CHECK(logged("device 1's monitor table is not of the shape known: not used"), "said: %s", log_text);
 }
 
@@ -990,7 +990,7 @@ monitor_size_that_wraps(void)
 	}
 	put32(block, sum);
 	wide(device.reg_b, 0x01, 0x0311);
-	CHECK(hakios_speaker_prepare(acf, acf_size) && hakios_speaker_start(), "prepared and started all the same: %s", log_text);
+	CHECK(darwin_speaker_prepare(acf, acf_size) && darwin_speaker_start(), "prepared and started all the same: %s", log_text);
 	CHECK(logged("device 1's monitor table is not of the shape known: not used"), "said: %s", log_text);
 }
 
@@ -999,7 +999,7 @@ static void
 run_ends(void)
 {
 	running();
-	hakios_speaker_quiesce();
+	darwin_speaker_quiesce();
 	CHECK(logged("the kernel is on its way out: BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE"), "said: %s", log_text);
 	CHECK(down(device.reg) && down(device.reg_b), "both are down: %#x, %#x", reads(device.reg, 0x04), reads(device.reg_b, 0x04));
 	never();
@@ -1025,22 +1025,22 @@ static void
 power_down_tried_again_by_stop(void)
 {
 	running();
-	CHECK(hakios_speaker_volume(0, 0), "playing: %s", log_text);
+	CHECK(darwin_speaker_volume(0, 0), "playing: %s", log_text);
 	device.absent = true;
-	CHECK(!hakios_speaker_healthy(), "a status that cannot be read is a fault: %s", log_text);
+	CHECK(!darwin_speaker_healthy(), "a status that cannot be read is a fault: %s", log_text);
 	CHECK(logged("NOT ACKNOWLEDGED: NOT KNOWN TO BE POWERED DOWN"), "said: %s", log_text);
-	hakios_speaker_stop();
+	darwin_speaker_stop();
 	CHECK(!down(device.reg) && !down(device.reg_b), "(the model: still nobody there)");
 	device.absent = false;
-	hakios_speaker_stop();
+	darwin_speaker_stop();
 	CHECK(down(device.reg) && down(device.reg_b) && (reads(device.reg, 0x04) & reads(device.reg_b, 0x04) & 0x100),
 	    "both powered down and muted at last: %#x, %#x", reads(device.reg, 0x04), reads(device.reg_b, 0x04));
 	CHECK(logged("THE AMPLIFIER 0x34, slot 1 IS POWERED DOWN, at try 3"), "said: %s", log_text);
 	{
 		unsigned before = writes_into[0] + writes_into[1];
 
-		hakios_speaker_stop();
-		hakios_speaker_quiesce();
+		darwin_speaker_stop();
+		darwin_speaker_quiesce();
 		CHECK(writes_into[0] + writes_into[1] == before, "nothing more written once they read back powered down");
 	}
 	never();
@@ -1053,10 +1053,10 @@ power_down_that_does_not_read_back(void)
 	running();
 	deaf_register = 0x04;                   /* (the first amplifier's 0x04 keeps what it had: running) */
 	wide(device.reg_b, 0x01, 0x0311 | 1u << 3);
-	CHECK(!hakios_speaker_healthy(), "the fault is seen: %s", log_text);
+	CHECK(!darwin_speaker_healthy(), "the fault is seen: %s", log_text);
 	CHECK(logged("NOT POWERED DOWN, to be tried again") && down(device.reg_b) && !down(device.reg), "said: %s", log_text);
 	deaf_register = -1;
-	hakios_speaker_stop();
+	darwin_speaker_stop();
 	CHECK(down(device.reg), "the first powered down when it is tried again: %#x", reads(device.reg, 0x04));
 	never();
 }
@@ -1067,9 +1067,9 @@ power_down_tried_again_on_the_way_out(void)
 {
 	running();
 	device.absent = true;
-	CHECK(!hakios_speaker_healthy(), "a status that cannot be read is a fault: %s", log_text);
+	CHECK(!darwin_speaker_healthy(), "a status that cannot be read is a fault: %s", log_text);
 	device.absent = false;
-	hakios_speaker_quiesce();
+	darwin_speaker_quiesce();
 	CHECK(logged("the kernel is on its way out: BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE"), "said: %s", log_text);
 	CHECK(down(device.reg) && down(device.reg_b), "both are down: %#x, %#x", reads(device.reg, 0x04), reads(device.reg_b, 0x04));
 	never();
@@ -1080,11 +1080,11 @@ static void
 bus_held_in_the_middle_of_a_byte(void)
 {
 	running();
-	CHECK(hakios_speaker_volume(0, 0), "playing: %s", log_text);
+	CHECK(darwin_speaker_volume(0, 0), "playing: %s", log_text);
 	device.midbyte = 5;
 	lines();
 	device.was_sda = false;
-	hakios_speaker_stop();
+	darwin_speaker_stop();
 	CHECK(logged("the I2C bus is not at rest (gpio12 reads 0, gpio13 reads 1): not touched") &&
 	    logged("0x04 could not be read: BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE"), "said: %s", log_text);
 	CHECK(logged("the I2C bus was held low: an amplifier let go of the data line after 5 clocks"), "clocked free: %s", log_text);
@@ -1104,14 +1104,14 @@ bus_held_for_good(void)
 	lines();
 	device.was_sda = false;
 	for (int stop = 0; stop < 20; stop++) {
-		hakios_speaker_stop();
+		darwin_speaker_stop();
 	}
 	CHECK(logged("nine clocks did not free it"), "said: %s", log_text);
 	CHECK(times_logged("nine clocks did not free it") <= 12, "not said at every try: %u times", times_logged("nine clocks did not free it"));
 	CHECK(!down(device.reg) && !down(device.reg_b), "(the model: nothing reached them)");
 	device.stuck = false;
 	lines();
-	hakios_speaker_stop();
+	darwin_speaker_stop();
 	CHECK(down(device.reg) && down(device.reg_b), "both are down once it is let go: %#x, %#x", reads(device.reg, 0x04),
 	    reads(device.reg_b, 0x04));
 	never();
@@ -1131,7 +1131,7 @@ panic_in_the_middle_of_a_transaction(void)
 	device.midbyte = 3;
 	lines();
 	device.was_sda = false;
-	hakios_speaker_quiesce();
+	darwin_speaker_quiesce();
 	CHECK(logged("the kernel is on its way out: BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE"), "said: %s", log_text);
 	CHECK(logged("the I2C bus was held low"), "clocked free: %s", log_text);
 	CHECK(down(device.reg) && down(device.reg_b), "both are down: %#x, %#x", reads(device.reg, 0x04), reads(device.reg_b, 0x04));
@@ -1145,13 +1145,13 @@ monitor_without_an_answer(void)
 	running();
 	measures(device.reg, 25, 4000);
 	measures(device.reg_b, 25, 4000);
-	CHECK(hakios_speaker_monitor(false) == 0, "a look: %s", log_text);
+	CHECK(darwin_speaker_monitor(false) == 0, "a look: %s", log_text);
 	device.absent = true;
-	hakios_speaker_monitor(false);
+	darwin_speaker_monitor(false);
 	CHECK(logged("could not be read: BOTH AMPLIFIERS ARE POWERED DOWN AT ONCE"), "said: %s", log_text);
 	device.absent = false;
-	CHECK(!hakios_speaker_healthy() && !hakios_speaker_volume(0, 0), "and nothing more asked of them");
-	hakios_speaker_stop();
+	CHECK(!darwin_speaker_healthy() && !darwin_speaker_volume(0, 0), "and nothing more asked of them");
+	darwin_speaker_stop();
 	CHECK(down(device.reg) && down(device.reg_b), "both are down: %#x, %#x", reads(device.reg, 0x04), reads(device.reg_b, 0x04));
 	never();
 }
@@ -1162,13 +1162,13 @@ not_listed(void)
 {
 	phone("qemu-virt");
 	boot_args = "speaker_probe=2";
-	hakios_speaker_init();
+	darwin_speaker_init();
 	usleep(50000);
 	CHECK(logged("speaker: disabled: this board's board.dts lists no \"speaker-aw88261\""), "said: %s", log_text);
 	CHECK(model.reads == 0 && model.writes == 0, "nothing was read or written");
-	CHECK(!hakios_speaker_prepare(NULL, 0), "nor is it prepared for sound");
+	CHECK(!darwin_speaker_prepare(NULL, 0), "nor is it prepared for sound");
 	CHECK(model.reads == 0 && model.writes == 0, "nothing was read or written then either");
-	hakios_speaker_quiesce();
+	darwin_speaker_quiesce();
 	CHECK(model.reads == 0 && model.writes == 0, "nor at the run's end");
 }
 

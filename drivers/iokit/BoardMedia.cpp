@@ -22,7 +22,7 @@
 #include <sys/errno.h>
 
 /* (declared for C in board/ufs.c, which the IOKit side's include paths do not reach) */
-extern "C" int hakios_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, int major, int minor);
+extern "C" int darwin_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, int major, int minor);
 
 class IOMedia : public IOService
 {
@@ -32,7 +32,7 @@ class IOMedia : public IOService
 OSDefineMetaClassAndStructors(IOMedia, IOService);
 
 int
-hakios_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, int major, int minor)
+darwin_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, int major, int minor)
 {
 	IOMedia * made = OSTypeAlloc(IOMedia);
 	IOService * platform = IOService::getPlatform();
@@ -41,7 +41,7 @@ hakios_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, 
 		OSSafeReleaseNULL(made);
 		return ENOMEM;
 	}
-	made->setName("HakiOS Media");
+	made->setName("Darwin Media");
 	made->setProperty(kIOBSDNameKey, bsd_name);
 	made->setProperty(kIOBSDMajorKey, (unsigned long long)major, 32);
 	made->setProperty(kIOBSDMinorKey, (unsigned long long)minor, 32);

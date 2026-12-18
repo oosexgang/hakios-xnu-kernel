@@ -1,6 +1,6 @@
 /* Synaptics TCM custom report configured by the Ace 6T reference driver. */
-#ifndef _HAKIOS_SYNAPTICS_REPORT_H
-#define _HAKIOS_SYNAPTICS_REPORT_H
+#ifndef _DARWIN_SYNAPTICS_REPORT_H
+#define _DARWIN_SYNAPTICS_REPORT_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -54,4 +54,4 @@ synaptics_parse_contacts(const uint8_t *report, unsigned length, unsigned max_x,
 	return true;
 }
 
-#endif /* _HAKIOS_SYNAPTICS_REPORT_H */
+#endif /* _DARWIN_SYNAPTICS_REPORT_H */

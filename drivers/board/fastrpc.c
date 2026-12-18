@@ -50,10 +50,10 @@
 extern kern_return_t thread_terminate(thread_t thread);
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern uint64_t kvtophys(vm_offset_t va);
-extern lck_mtx_t hakios_smmu_lock;
+extern lck_mtx_t darwin_smmu_lock;
 extern void loader_log_putc(char c);
 
-static LCK_GRP_DECLARE(frpc_lock_group, "hakios-fastrpc");
+static LCK_GRP_DECLARE(frpc_lock_group, "darwin-fastrpc");
 static LCK_MTX_DECLARE(tell_lock, &frpc_lock_group);
 
 static int tell(const char *format, ...) __printflike(1, 2);
@@ -372,7 +372,7 @@ static struct {
 
 /* An answer from the DSP {context, value}. From the DSP link's thread. */
 void
-hakios_fastrpc_input(const uint8_t *data, uint32_t length)
+darwin_fastrpc_input(const uint8_t *data, uint32_t length)
 {
 	uint64_t context;
 	int32_t value;
@@ -448,12 +448,12 @@ frpc_call(uint32_t handle, uint32_t scalars, struct frpc_arg *args, bool kernel,
 		.scalars = scalars, .address = dsp_address(pool), .size = (at + 4095) & ~(size_t)4095,
 	};
 	frpc.calls++;
-	error = hakios_adsp_fastrpc_send(&message, sizeof(message));
+	error = darwin_adsp_fastrpc_send(&message, sizeof(message));
 	if (error != 0) {
 		return error;
 	}
 	while (!frpc.answered) {
-		if (!frpc.wanted || !hakios_adsp_fastrpc_open()) {
+		if (!frpc.wanted || !darwin_adsp_fastrpc_open()) {
 			return ECANCELED;
 		}
 		sleep_ms(1);
@@ -519,7 +519,7 @@ file_bytes(const char *path, uint64_t *size)
 	char name[200];
 
 	snprintf(name, sizeof(name), "sensors/%s", path);
-	return hakios_adsp_fw_file(name, size);
+	return darwin_adsp_fw_file(name, size);
 }
 
 /* Whether a directory of that name (with its slash) has anything in the manifest. */
@@ -545,7 +545,7 @@ file_close(uint32_t fd)
 		return;
 	}
 	if (files[fd].data != NULL) {
-		hakios_adsp_fw_free(files[fd].data, files[fd].size);
+		darwin_adsp_fw_free(files[fd].data, files[fd].size);
 	}
 	bzero(&files[fd], sizeof(files[fd]));
 }
@@ -802,7 +802,7 @@ apps_std(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 		}
 		bzero(out[0], 96);
 		if ((data = file_bytes(ours, &size)) != NULL) {
-			hakios_adsp_fw_free(data, size);
+			darwin_adsp_fw_free(data, size);
 			mode_bits = 0100444;
 		} else {
 			strlcat(ours, "/", sizeof(ours));
@@ -989,23 +989,23 @@ frpc_thread(__unused void *parameter, __unused wait_result_t result)
 	int error;
 	unsigned waited;
 
-	for (waited = 0; waited < 15000 && frpc.wanted && !hakios_adsp_fastrpc_open(); waited += 10) {
+	for (waited = 0; waited < 15000 && frpc.wanted && !darwin_adsp_fastrpc_open(); waited += 10) {
 		sleep_ms(10);
 	}
-	if (!hakios_adsp_fastrpc_open()) {
+	if (!darwin_adsp_fastrpc_open()) {
 		tell("fastrpc: the DSP's channel \"fastrpcglink-apps-dsp\" is not open: the sensors' domain is not served\n");
 		goto out;
 	}
-	manifest = (char *)(uintptr_t)hakios_adsp_fw_file("sensors/manifest", &manifest_size);
+	manifest = (char *)(uintptr_t)darwin_adsp_fw_file("sensors/manifest", &manifest_size);
 	if (manifest == NULL) {
 		tell("fastrpc: no /fw/sensors/manifest in the image: the sensors' domain has no files to read\n");
 	}
-	lck_mtx_lock(&hakios_smmu_lock);
+	lck_mtx_lock(&darwin_smmu_lock);
 	if (kmem_alloc(kernel_map, &pool, POOL_PAGES * 4096, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 		pool = 0;
 	}
 	error = pool != 0 && space_find() && space_on() ? 0 : ENOMEM;
-	lck_mtx_unlock(&hakios_smmu_lock);
+	lck_mtx_unlock(&darwin_smmu_lock);
 	if (error != 0) {
 		tell("fastrpc: no memory the DSP can see: the sensors' domain is not served\n");
 		goto out;
@@ -1136,7 +1136,7 @@ out:
 }
 
 void
-hakios_fastrpc_dsp_up(void)
+darwin_fastrpc_dsp_up(void)
 {
 	uint32_t on = 0;
 	thread_t thread;
@@ -1154,13 +1154,13 @@ hakios_fastrpc_dsp_up(void)
 }
 
 void
-hakios_fastrpc_dsp_down(void)
+darwin_fastrpc_dsp_down(void)
 {
 	frpc.wanted = false;
 	for (unsigned ms = 0; ms < 2000 && frpc.runs; ms += 10) {
 		sleep_ms(10);
 	}
-	lck_mtx_lock(&hakios_smmu_lock);
+	lck_mtx_lock(&darwin_smmu_lock);
 	space_off();
-	lck_mtx_unlock(&hakios_smmu_lock);
+	lck_mtx_unlock(&darwin_smmu_lock);
 }

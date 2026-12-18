@@ -4,15 +4,15 @@
  * its own (a rail's levels, a bus clock manager's unit). Every driver that asks RPMh for something
  * looks its resource up here by name; this is that lookup once.
  *
- * Where the database is comes from the SoC file's rpmh { } (hakios_board()->rpmh.cmd_db and
+ * Where the database is comes from the SoC file's rpmh { } (darwin_board()->rpmh.cmd_db and
  * cmd_db_size). The driver maps it -- it is memory, not registers: mapped so that reads of any size
  * and alignment are allowed -- and hands the mapping and its size to the functions here, which
  * never read outside it whatever the database says of itself.
  *
  * Layout: Linux drivers/soc/qcom/cmd-db.c.
  */
-#ifndef HAKIOS_CMD_DB_H
-#define HAKIOS_CMD_DB_H
+#ifndef DARWIN_CMD_DB_H
+#define DARWIN_CMD_DB_H
 
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
@@ -46,7 +46,7 @@ struct cmd_db_entry {
 
 /* Is that a command database at all? */
 static inline bool
-hakios_cmd_db_valid(const struct cmd_db_header *db)
+darwin_cmd_db_valid(const struct cmd_db_header *db)
 {
 	return db != NULL && db->magic[0] == 0xdb && db->magic[1] == 0x30 && db->magic[2] == 0x03 && db->magic[3] == 0x0c;
 }
@@ -56,11 +56,11 @@ hakios_cmd_db_valid(const struct cmd_db_header *db)
  * one whose entries would lie outside the `size' bytes that are mapped.
  */
 static inline const struct cmd_db_entry *
-hakios_cmd_db_entry(const struct cmd_db_header *db, uint32_t size, unsigned slave, unsigned index)
+darwin_cmd_db_entry(const struct cmd_db_header *db, uint32_t size, unsigned slave, unsigned index)
 {
 	const struct cmd_db_slave *s;
 
-	if (!hakios_cmd_db_valid(db) || slave >= CMD_DB_SLAVES || size < sizeof(*db)) {
+	if (!darwin_cmd_db_valid(db) || slave >= CMD_DB_SLAVES || size < sizeof(*db)) {
 		return NULL;
 	}
 	s = &db->slave[slave];
@@ -73,7 +73,7 @@ hakios_cmd_db_entry(const struct cmd_db_header *db, uint32_t size, unsigned slav
 
 /* An entry's own data and how long it is; NULL and 0 if there is none or it would lie outside the mapping. */
 static inline const uint8_t *
-hakios_cmd_db_data(const struct cmd_db_header *db, uint32_t size, unsigned slave, const struct cmd_db_entry *entry,
+darwin_cmd_db_data(const struct cmd_db_header *db, uint32_t size, unsigned slave, const struct cmd_db_entry *entry,
     unsigned *length)
 {
 	uint64_t at = (uint64_t)db->slave[slave].data_offset + entry->offset;
@@ -88,14 +88,14 @@ hakios_cmd_db_data(const struct cmd_db_header *db, uint32_t size, unsigned slave
 
 /*
  * The resource of that name among those of `kind' (CMD_DB_ANY: of any kind), or NULL. `slave', if
- * not NULL, is told which slave it is in, for hakios_cmd_db_data().
+ * not NULL, is told which slave it is in, for darwin_cmd_db_data().
  */
 static inline const struct cmd_db_entry *
-hakios_cmd_db_find(const struct cmd_db_header *db, uint32_t size, const char *name, unsigned kind, unsigned *slave)
+darwin_cmd_db_find(const struct cmd_db_header *db, uint32_t size, const char *name, unsigned kind, unsigned *slave)
 {
 	char id[8] = { 0 };
 
-	if (!hakios_cmd_db_valid(db)) {
+	if (!darwin_cmd_db_valid(db)) {
 		return NULL;
 	}
 	/* (the database holds a name of eight letters with no zero after it) */
@@ -108,7 +108,7 @@ hakios_cmd_db_find(const struct cmd_db_header *db, uint32_t size, const char *na
 		if (kind != CMD_DB_ANY && db->slave[s].id != kind) {
 			continue;
 		}
-		for (unsigned i = 0; (entry = hakios_cmd_db_entry(db, size, s, i)) != NULL; i++) {
+		for (unsigned i = 0; (entry = darwin_cmd_db_entry(db, size, s, i)) != NULL; i++) {
 			if (memcmp(entry->id, id, sizeof(id)) == 0) {
 				if (slave != NULL) {
 					*slave = s;
@@ -122,9 +122,9 @@ hakios_cmd_db_find(const struct cmd_db_header *db, uint32_t size, const char *na
 
 /* What RPMh is told for the resource of that name; 0: the database has none. */
 static inline uint32_t
-hakios_cmd_db_address(const struct cmd_db_header *db, uint32_t size, const char *name)
+darwin_cmd_db_address(const struct cmd_db_header *db, uint32_t size, const char *name)
 {
-	const struct cmd_db_entry *entry = hakios_cmd_db_find(db, size, name, CMD_DB_ANY, NULL);
+	const struct cmd_db_entry *entry = darwin_cmd_db_find(db, size, name, CMD_DB_ANY, NULL);
 
 	return entry != NULL ? entry->address : 0;
 }
@@ -136,11 +136,11 @@ hakios_cmd_db_address(const struct cmd_db_header *db, uint32_t size, const char 
  * may be NULL for who wants the address alone.
  */
 static inline uint32_t
-hakios_cmd_db_levels(const struct cmd_db_header *db, uint32_t size, const char *name, uint16_t *levels, unsigned max,
+darwin_cmd_db_levels(const struct cmd_db_header *db, uint32_t size, const char *name, uint16_t *levels, unsigned max,
     unsigned *count)
 {
 	unsigned slave = 0, length = 0;
-	const struct cmd_db_entry *entry = hakios_cmd_db_find(db, size, name, CMD_DB_ANY, &slave);
+	const struct cmd_db_entry *entry = darwin_cmd_db_find(db, size, name, CMD_DB_ANY, &slave);
 	const uint8_t *data;
 
 	if (count != NULL) {
@@ -149,7 +149,7 @@ hakios_cmd_db_levels(const struct cmd_db_header *db, uint32_t size, const char *
 	if (entry == NULL) {
 		return 0;
 	}
-	data = hakios_cmd_db_data(db, size, slave, entry, &length);
+	data = darwin_cmd_db_data(db, size, slave, entry, &length);
 	for (unsigned l = 0; data != NULL && levels != NULL && count != NULL && l < length / 2u && l < max; l++) {
 		levels[l] = (uint16_t)(data[2 * l] | data[2 * l + 1] << 8);
 		if (l > 0 && levels[l] == 0) {
@@ -160,4 +160,4 @@ hakios_cmd_db_levels(const struct cmd_db_header *db, uint32_t size, const char *
 	return entry->address;
 }
 
-#endif /* HAKIOS_CMD_DB_H */
+#endif /* DARWIN_CMD_DB_H */

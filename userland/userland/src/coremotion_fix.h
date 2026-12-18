@@ -36,19 +36,19 @@ coremotion_orientation_fix(uintptr_t cache_slide, void (*tell)(const char *forma
 	vm_size_t len = (vm_size_t)((((uintptr_t)at + sizeof(was) + vm_page_size - 1) & ~(uintptr_t)(vm_page_size - 1)) - page);
 
 	if (memcmp(at, now, sizeof(now)) == 0) {
-		tell("hakios: CoreMotion in %s: CLOrientationNotifier::sendConfiguration was made to look already\n", getprogname());
+		tell("darwin: CoreMotion in %s: CLOrientationNotifier::sendConfiguration was made to look already\n", getprogname());
 		return;
 	}
 	if (memcmp(at, was, sizeof(was)) != 0) {
-		tell("hakios: CoreMotion in %s: CLOrientationNotifier::sendConfiguration is not this build's (%#x): left alone\n", getprogname(), at[0]);
+		tell("darwin: CoreMotion in %s: CLOrientationNotifier::sendConfiguration is not this build's (%#x): left alone\n", getprogname(), at[0]);
 		return;
 	}
 	if (vm_protect(mach_task_self(), page, len, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
-		tell("hakios: CoreMotion in %s: CLOrientationNotifier::sendConfiguration cannot be made writable\n", getprogname());
+		tell("darwin: CoreMotion in %s: CLOrientationNotifier::sendConfiguration cannot be made writable\n", getprogname());
 		return;
 	}
 	memcpy(at, now, sizeof(now));
 	vm_protect(mach_task_self(), page, len, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
 	sys_icache_invalidate(at, sizeof(now));
-	tell("hakios: CoreMotion in %s: CLOrientationNotifier::sendConfiguration sends nothing without a driver interface\n", getprogname());
+	tell("darwin: CoreMotion in %s: CLOrientationNotifier::sendConfiguration sends nothing without a driver interface\n", getprogname());
 }

@@ -24,8 +24,8 @@
  *
  * Coordinates are twelve bits, in the panel's own points: a board says the largest (touch-i2c { } coordinates).
  */
-#ifndef HAKIOS_FT5X06_REPORT_H
-#define HAKIOS_FT5X06_REPORT_H
+#ifndef DARWIN_FT5X06_REPORT_H
+#define DARWIN_FT5X06_REPORT_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -113,4 +113,4 @@ ft5x06_decode(uint8_t status, const uint8_t *points, unsigned slots, unsigned co
 	return true;
 }
 
-#endif /* HAKIOS_FT5X06_REPORT_H */
+#endif /* DARWIN_FT5X06_REPORT_H */

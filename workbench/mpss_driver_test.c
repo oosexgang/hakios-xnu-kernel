@@ -34,7 +34,7 @@ in_smem(vm_offset_t address)
 }
 
 uint32_t
-hakios_test_rd(vm_offset_t address)
+darwin_test_rd(vm_offset_t address)
 {
 	uint32_t value;
 
@@ -49,7 +49,7 @@ hakios_test_rd(vm_offset_t address)
 }
 
 void
-hakios_test_wr(vm_offset_t address, uint32_t value)
+darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	if (in_smem(address)) {
 		memcpy((void *)address, &value, 4);
@@ -79,20 +79,20 @@ uint64_t kvtophys(vm_offset_t va) { return va; }
 void FlushPoC_DcacheRegion(vm_offset_t va __unused, size_t length __unused) { }
 
 /* (what mpss.c calls elsewhere: these scenarios reach none of it, or nothing of it that answers) */
-struct fake_lock hakios_aop_mailbox_lock = { PTHREAD_MUTEX_INITIALIZER }, hakios_smem_alloc_lock = { PTHREAD_MUTEX_INITIALIZER };
-struct fake_lock hakios_rsc_lock = { PTHREAD_MUTEX_INITIALIZER }, hakios_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
-const uint8_t *hakios_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused)
+struct fake_lock darwin_aop_mailbox_lock = { PTHREAD_MUTEX_INITIALIZER }, darwin_smem_alloc_lock = { PTHREAD_MUTEX_INITIALIZER };
+struct fake_lock darwin_rsc_lock = { PTHREAD_MUTEX_INITIALIZER }, darwin_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
+const uint8_t *darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused)
 {
 	return NULL;
 }
-int hakios_ufs_read_partition(const char *name __unused, uint64_t offset __unused, uint8_t *to __unused, uint64_t size __unused,
+int darwin_ufs_read_partition(const char *name __unused, uint64_t offset __unused, uint8_t *to __unused, uint64_t size __unused,
     uint64_t *whole __unused) { return ENXIO; }
-void hakios_ipa_modem_endpoints(uint32_t *to_modem __unused, uint32_t *from_modem __unused) { }
-void hakios_cell_session(bool up __unused, uint32_t ip __unused, uint32_t mask __unused, uint32_t gateway __unused,
+void darwin_ipa_modem_endpoints(uint32_t *to_modem __unused, uint32_t *from_modem __unused) { }
+void darwin_cell_session(bool up __unused, uint32_t ip __unused, uint32_t mask __unused, uint32_t gateway __unused,
     uint32_t dns1 __unused, uint32_t dns2 __unused, uint32_t mtu __unused) { }
-bool hakios_ipa_data_setup(void) { return false; }
-void hakios_ipa_data_stop(bool leaving __unused) { }
-bool hakios_board_has(uint32_t feature __unused) { return true; }
+bool darwin_ipa_data_setup(void) { return false; }
+void darwin_ipa_data_stop(bool leaving __unused) { }
+bool darwin_board_has(uint32_t feature __unused) { return true; }
 void loader_return(void) { }
 
 static char *
@@ -118,19 +118,19 @@ host_strnstr(const char *s, const char *find, size_t slen)
 #define SYSCTL_STRING(parent, nbr, name, access, ptr, len, descr) extern int fake_unused_string_##name
 #define VM_WIMG_IO 2
 #define KERNEL 1
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/nas.c"
 #define get mpss_get
 #include "board/mpss.c"
 
 /* the modem's GNSS client (board/loc.c): not opened here, so no session is started or stopped */
-int hakios_loc_client_open(struct hakios_loc_client *c __unused, const struct hakios_qrtr_ops *t __unused, void (*changed)(void *, const struct hakios_loc_state *) __unused, void *context __unused) { return ENODEV; }
-int hakios_loc_client_start(struct hakios_loc_client *c __unused) { return ENODEV; }
-int hakios_loc_client_hint(struct hakios_loc_client *c __unused, const struct hakios_gnss_hint *h __unused) { return ENODEV; }
-int hakios_loc_client_stop(struct hakios_loc_client *c __unused) { return ENODEV; }
-void hakios_loc_client_close(struct hakios_loc_client *c __unused) { }
-int hakios_loc_client_xtra_query(struct hakios_loc_client *c __unused) { return ENODEV; }
-int hakios_loc_client_xtra_part(struct hakios_loc_client *c __unused, uint32_t total __unused, uint16_t parts __unused,
+int darwin_loc_client_open(struct darwin_loc_client *c __unused, const struct darwin_qrtr_ops *t __unused, void (*changed)(void *, const struct darwin_loc_state *) __unused, void *context __unused) { return ENODEV; }
+int darwin_loc_client_start(struct darwin_loc_client *c __unused) { return ENODEV; }
+int darwin_loc_client_hint(struct darwin_loc_client *c __unused, const struct darwin_gnss_hint *h __unused) { return ENODEV; }
+int darwin_loc_client_stop(struct darwin_loc_client *c __unused) { return ENODEV; }
+void darwin_loc_client_close(struct darwin_loc_client *c __unused) { }
+int darwin_loc_client_xtra_query(struct darwin_loc_client *c __unused) { return ENODEV; }
+int darwin_loc_client_xtra_part(struct darwin_loc_client *c __unused, uint32_t total __unused, uint16_t parts __unused,
     uint16_t part __unused, const uint8_t *data __unused, uint16_t size __unused) { return ENODEV; }
 #undef get
 #undef printf

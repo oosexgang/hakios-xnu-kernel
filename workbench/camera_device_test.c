@@ -1,7 +1,7 @@
 /*
  * Host tests of Darwin's capture device (components/camera/src/camera_device.c), the file itself included here with the
  * picture processor it is built with (camera_isp.c): what it is given of CoreFoundation, CoreMedia, CoreVideo, libdispatch
- * and the vendor's dlsym() is this file's (just enough of each, every CF object counted), and /dev/hakios-camera is a
+ * and the vendor's dlsym() is this file's (just enough of each, every CF object counted), and /dev/darwin-camera is a
  * kernel of the test's, read and written through the file's own open(), read(), write() and close(). The device is made
  * with its create function, as the capture stack's vendor makes it; the scenarios set its streams' properties, start and
  * stop them as the capture graph does, and look at what the kernel saw and what was left allocated. Darwin's headers are
@@ -636,7 +636,7 @@ clock_gettime_nsec_np(clockid_t clock)
 	return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
 }
 
-/* ---- the kernel's /dev/hakios-camera, the test's ----------------------------------------------------------------- */
+/* ---- the kernel's /dev/darwin-camera, the test's ----------------------------------------------------------------- */
 
 #include "../userland/userland/src/board/camera.h"
 
@@ -653,12 +653,12 @@ static struct {
 	uint64_t        fault_after;    /* frames given before the camera has a fault (0: never) */
 	bool            broken;         /* EIO, for the rest of the run, as the kernel's give_up() */
 } kernel = { .lock = PTHREAD_MUTEX_INITIALIZER };
-static const char *tuning_path;         /* what /hakios/fw/camera-<chip>.isp is here (NULL: none) */
+static const char *tuning_path;         /* what /darwin/fw/camera-<chip>.isp is here (NULL: none) */
 
 static int
 test_open(const char *path, int flags, ...)
 {
-	if (strcmp(path, HAKIOS_CAMERA_DEVICE) == 0) {
+	if (strcmp(path, DARWIN_CAMERA_DEVICE) == 0) {
 		int fd = CAMERA_FD;
 
 		pthread_mutex_lock(&kernel.lock);
@@ -672,7 +672,7 @@ test_open(const char *path, int flags, ...)
 		pthread_mutex_unlock(&kernel.lock);
 		return fd;
 	}
-	if (strncmp(path, "/hakios/fw/camera-", 18) == 0 && tuning_path != NULL) {
+	if (strncmp(path, "/darwin/fw/camera-", 18) == 0 && tuning_path != NULL) {
 		return open(tuning_path, flags);
 	}
 	errno = ENOENT;
@@ -682,9 +682,9 @@ test_open(const char *path, int flags, ...)
 static ssize_t
 test_read(int fd, void *buffer, size_t bytes)
 {
-	struct hakios_camera_frame f = { .header_bytes = sizeof(f), .width = WIDTH, .height = HEIGHT, .stride = STRIDE, .format = 1,
+	struct darwin_camera_frame f = { .header_bytes = sizeof(f), .width = WIDTH, .height = HEIGHT, .stride = STRIDE, .format = 1,
 		.black = 64, .exposure_lines = 1000, .line_ns = 10000, .gain = 32, .gain_unity = 32, .gain_max = 512, .frame_lines = 3300,
-		.frame_lines_min = 3300, .frame_lines_max = 60000, .margin = 8, .focus = HAKIOS_CAMERA_NO_FOCUS, .chip = "S5KHM2SD",
+		.frame_lines_min = 3300, .frame_lines_max = 60000, .margin = 8, .focus = DARWIN_CAMERA_NO_FOCUS, .chip = "S5KHM2SD",
 		.darwin_back = 0, .darwin_front = 1 };
 	size_t n;
 
@@ -702,7 +702,7 @@ test_read(int fd, void *buffer, size_t bytes)
 		errno = EIO;
 		return -1;
 	}
-	memcpy(f.magic, HAKIOS_CAMERA_MAGIC, 8);
+	memcpy(f.magic, DARWIN_CAMERA_MAGIC, 8);
 	f.sequence = ++kernel.sequence;
 	f.time = f.sequence * 33000000;
 	f.sensor = kernel.sensor;
@@ -721,12 +721,12 @@ test_read(int fd, void *buffer, size_t bytes)
 static ssize_t
 test_write(int fd, const void *buffer, size_t bytes)
 {
-	const struct hakios_camera_command *c = buffer;
+	const struct darwin_camera_command *c = buffer;
 
 	if (fd != CAMERA_FD) {
 		return write(fd, buffer, bytes);
 	}
-	if (bytes >= sizeof(*c) && c->command == HAKIOS_CAMERA_SENSOR) {
+	if (bytes >= sizeof(*c) && c->command == DARWIN_CAMERA_SENSOR) {
 		pthread_mutex_lock(&kernel.lock);
 		kernel.sensor_commands++;
 		kernel.sensor = c->a;
@@ -762,7 +762,7 @@ static void *test_dlsym(void *handle, const char *name);
 #define pthread_setname_np(name)        pthread_setname_np(pthread_self(), name)
 /* (as cameracaptured's library builds it, with iOS 27's formats; Darwin's uint64_t is an unsigned long long, and the
  * file's initializers leave the fields at the end to be zero) */
-#define HAKIOS_IOS27
+#define DARWIN_IOS27
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wformat"
 #pragma clang diagnostic ignored "-Wmissing-field-initializers"
@@ -877,7 +877,7 @@ device_make(void)
 	CMBaseObjectRef d = NULL;
 	CFArrayRef streams = NULL;
 
-	CHECK(hakios_camera_device_create(NULL, NULL, &d) == 0 && d != NULL, "the device is made");
+	CHECK(darwin_camera_device_create(NULL, NULL, &d) == 0 && d != NULL, "the device is made");
 	CHECK(device_copy_property(d, CFSTR("StreamArray"), NULL, &streams) == 0 && CFArrayGetCount(streams) == 2, "two streams");
 	device_made = d;
 	stream_back = (CMBaseObjectRef)CFArrayGetValueAtIndex(streams, 0);

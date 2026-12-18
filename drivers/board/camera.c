@@ -97,12 +97,12 @@
 static uint32_t level;
 static bool broken, leaving;
 
-HAKIOS_DEFINE_SAY(!leaving && ml_get_interrupts_enabled())
+DARWIN_DEFINE_SAY(!leaving && ml_get_interrupts_enabled())
 
 #include "mmio.h"
 #include "time.h"
 
-#define wait_ms(ms)             hakios_wait_ms((ms), leaving)   /* (spun on the way out) */
+#define wait_ms(ms)             darwin_wait_ms((ms), leaving)   /* (spun on the way out) */
 
 static void
 give_up(const char *why)
@@ -115,9 +115,9 @@ give_up(const char *why)
 
 /* ---- pins ------------------------------------------------------------------------------------------ */
 
-#define TLMM_PHYS               (hakios_board()->pins.tlmm)     /* the SoC file's pins { } */
+#define TLMM_PHYS               (darwin_board()->pins.tlmm)     /* the SoC file's pins { } */
 static vm_offset_t tlmm;
-#define HAKIOS_TLMM             tlmm
+#define DARWIN_TLMM             tlmm
 #include "tlmm.h"                    /* a pin's two registers, and the four things done with them */
 
 /*
@@ -157,7 +157,7 @@ struct sensor_hw {
 	unsigned        sda, scl, reset;
 	uint32_t        mclk_cmd, mclk_cbcr;
 	unsigned        mclk_pin;
-	struct hakios_camera_supply vana, vdig, vio;
+	struct darwin_camera_supply vana, vdig, vio;
 	unsigned        csiphy;
 	uint32_t        phy_cbcr, timer_cmd, timer_cbcr;
 	uint8_t         regs, bayer, pattern_bayer;
@@ -173,10 +173,10 @@ static const struct sensor_hw *hw = &sensors[0];
 static bool
 sensors_from_board(void)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 
 	for (unsigned i = 0; i < board->cameras.sensor_count && i < sizeof(sensors) / sizeof(sensors[0]); i++) {
-		const struct hakios_camera_sensor *wired = &board->cameras.sensors[i];
+		const struct darwin_camera_sensor *wired = &board->cameras.sensors[i];
 		const struct chip *chip = NULL;
 		struct sensor_hw *to = &sensors[i];
 
@@ -351,7 +351,7 @@ i2c_transfer(struct bus *b, uint8_t address, const uint8_t *out, unsigned out_co
 /* Where its blocks are: the SoC file's spmi { } (board/board.h). */
 #include "spmi.h"
 
-#define PGPIO_ID                (hakios_board()->cameras.pmic_reset)    /* the board's camera { } pmic-reset */
+#define PGPIO_ID                (darwin_board()->cameras.pmic_reset)    /* the board's camera { } pmic-reset */
 #define PGPIO_TYPE              0x04    /* 0x10: a GPIO */
 #define PGPIO_SUBTYPE           0x05
 #define PGPIO_RT_STS            0x10    /* [0] what the pin is at */
@@ -361,7 +361,7 @@ i2c_transfer(struct bus *b, uint8_t address, const uint8_t *out, unsigned out_co
 #define PGPIO_OUT_SOURCE_CTL    0x44    /* LV/MV: [7] the level (inverted "normal"), [3:0] the function: 0 normal */
 #define PGPIO_EN_CTL            0x46    /* [7] enabled */
 
-static struct hakios_spmi arb;
+static struct darwin_spmi arb;
 static vm_offset_t pgpio_write;
 static uint16_t pgpio_channel;
 static bool pgpio_found, pgpio_writable;
@@ -370,7 +370,7 @@ static void
 lock(void)
 {
 	if (!leaving) {
-		hakios_spmi_lock();
+		darwin_spmi_lock();
 	}
 }
 
@@ -378,7 +378,7 @@ static void
 unlock(void)
 {
 	if (!leaving) {
-		hakios_spmi_unlock();
+		darwin_spmi_unlock();
 	}
 }
 
@@ -389,7 +389,7 @@ pgpio_read(uint8_t reg, uint8_t *value)
 
 	for (int tries = 0; pgpio_found && tries < 3; tries++) {
 		lock();
-		problem = hakios_spmi_read(hakios_spmi_observer(&arb, pgpio_channel), reg, value, 1);
+		problem = darwin_spmi_read(darwin_spmi_observer(&arb, pgpio_channel), reg, value, 1);
 		unlock();
 		if (problem == NULL || strcmp(problem, SPMI_SAYS_DROPPED) != 0) {
 			break;
@@ -410,13 +410,13 @@ pgpio_put(uint8_t reg, uint8_t value, bool force)
 		give_up("a write to the PMIC that may not be made");
 		return false;
 	}
-	if (SPMI_ID_OF(hakios_spmi_channel_map(&arb, pgpio_channel)) != PGPIO_ID) {
+	if (SPMI_ID_OF(darwin_spmi_channel_map(&arb, pgpio_channel)) != PGPIO_ID) {
 		give_up("the arbiter's channel is no longer the PM8008i's reset GPIO");
 		return false;
 	}
 	for (int tries = 0; tries < 3; tries++) {
 		lock();
-		problem = hakios_spmi_write(pgpio_write, reg, value);
+		problem = darwin_spmi_write(pgpio_write, reg, value);
 		unlock();
 		if (problem == NULL || strcmp(problem, SPMI_SAYS_DROPPED) != 0) {
 			break;
@@ -434,12 +434,12 @@ static void
 pgpio_find(void)
 {
 	for (uint32_t n = 0; n < arb.channels; n++) {
-		uint32_t map = hakios_spmi_channel_map(&arb, n), owner;
+		uint32_t map = darwin_spmi_channel_map(&arb, n), owner;
 
 		if (map == 0 || SPMI_ID_OF(map) != PGPIO_ID) {
 			continue;
 		}
-		owner = hakios_spmi_channel_owner(&arb, n);
+		owner = darwin_spmi_channel_owner(&arb, n);
 		say("camera: channel %u is the PM8008i's reset GPIO (%#x); written by system %u%s\n", n, map, owner,
 		    owner == arb.system ? ", which is us" : "");
 		if (!pgpio_found || owner == arb.system) {
@@ -449,7 +449,7 @@ pgpio_find(void)
 		}
 	}
 	if (pgpio_found && pgpio_writable) {
-		pgpio_write = hakios_spmi_map_write(&arb, pgpio_channel);
+		pgpio_write = darwin_spmi_map_write(&arb, pgpio_channel);
 	}
 }
 
@@ -493,10 +493,10 @@ pgpio_read_all(uint8_t *regs)
 static bool
 sensor_ldo(unsigned n, unsigned mv)
 {
-	const struct hakios_camera_supply *all[3] = { &hw->vana, &hw->vdig, &hw->vio };
+	const struct darwin_camera_supply *all[3] = { &hw->vana, &hw->vdig, &hw->vio };
 
 	for (int i = 0; i < 3; i++) {
-		if (all[i]->kind == HAKIOS_SUPPLY_LDO && all[i]->ldo == n && (mv == 0 || all[i]->mv == mv)) {
+		if (all[i]->kind == DARWIN_SUPPLY_LDO && all[i]->ldo == n && (mv == 0 || all[i]->mv == mv)) {
 			return true;
 		}
 	}
@@ -699,8 +699,8 @@ ldo_off(unsigned n)
 
 /* ---- the camera's clocks: camcc --------------------------------------------------------------------- */
 
-#define GCC_PHYS                (hakios_board()->clocks.gcc)    /* the SoC file's clocks { } */
-#define CAMERA                  (hakios_board()->camera)        /* the SoC file's camera { } */
+#define GCC_PHYS                (darwin_board()->clocks.gcc)    /* the SoC file's clocks { } */
+#define CAMERA                  (darwin_board()->camera)        /* the SoC file's camera { } */
 #define GCC_CAMERA_AHB_CBCR     (CAMERA.gcc_ahb_branch)         /* always on (Linux keeps it so) */
 #define GCC_CAMERA_XO_CBCR      (CAMERA.gcc_xo_branch)
 #define CAMCC_PHYS              (CAMERA.camcc)
@@ -801,15 +801,15 @@ wait_bits(uint32_t offset, uint32_t mask, uint32_t want, uint32_t us)
 
 /* camcc as qcom_cc.h switches it for the sensor: written only through camcc_put() (its list, each write read back) */
 static bool
-sensor_put(const struct hakios_cc *cc __unused, uint32_t offset, uint32_t value, uint32_t check, const char *name __unused)
+sensor_put(const struct darwin_cc *cc __unused, uint32_t offset, uint32_t value, uint32_t check, const char *name __unused)
 {
 	return camcc_put(offset, value, check);
 }
 
-static struct hakios_cc camcc_sensor = { .name = "camcc", .put = sensor_put };
-static struct hakios_cc_journal mclk_rcg;      /* the MCLK RCG as mclk_on() found it */
+static struct darwin_cc camcc_sensor = { .name = "camcc", .put = sensor_put };
+static struct darwin_cc_journal mclk_rcg;      /* the MCLK RCG as mclk_on() found it */
 
-static const struct hakios_cc *
+static const struct darwin_cc *
 sensor_cc(void)
 {
 	camcc_sensor.base = camcc;      /* (as mapped now) */
@@ -826,7 +826,7 @@ gdsc_on(void)
 		say("camera: the titan top power domain was on already\n");
 		return true;
 	}
-	on = hakios_cc_gdsc_on(NULL, sensor_cc(), TITAN_TOP_GDSCR, "titan top GDSC");
+	on = darwin_cc_gdsc_on(NULL, sensor_cc(), TITAN_TOP_GDSCR, "titan top GDSC");
 	/* (switched once the collapse bit is cleared, whether or not the power came) */
 	gdsc_switched = !(rd(camcc + TITAN_TOP_GDSCR) & GDSC_COLLAPSE);
 	if (!on) {
@@ -847,7 +847,7 @@ gdsc_off(void)
 	if (!gdsc_switched) {
 		return;
 	}
-	off = hakios_cc_gdsc_off(sensor_cc(), TITAN_TOP_GDSCR, "titan top GDSC");
+	off = darwin_cc_gdsc_off(sensor_cc(), TITAN_TOP_GDSCR, "titan top GDSC");
 	gdsc_switched = false;
 	say("camera: the titan top power domain %s (%#x)\n", off ? "off" : "NOT OFF", rd(camcc + TITAN_TOP_GDSCR));
 }
@@ -930,24 +930,24 @@ mclk_on(uint32_t khz)
 		return false;
 	}
 	/*
-	 * __clk_rcg2_configure() (hakios_cc_rcg_set()): from PLL2, M 1, N as ~(n - m), D as ~2d (2d = n), PLL2's source,
+	 * __clk_rcg2_configure() (darwin_cc_rcg_set()): from PLL2, M 1, N as ~(n - m), D as ~2d (2d = n), PLL2's source,
 	 * divider 10, dual-edge M/N; or from the crystal, divider 1, journaled: mclk_off() puts the RCG back as found,
 	 * M, N and D with its configuration, all taken by one update. Then the branch, which mclk_off() switches off
 	 * first and waits for.
 	 */
-	const struct hakios_cc_rcg rcg = pll ? (struct hakios_cc_rcg){ .source = CAMERA.pll2_source, .halves = 20, .m = 1, .n = n } :
-	    (struct hakios_cc_rcg){ .source = 0, .halves = 2 };
+	const struct darwin_cc_rcg rcg = pll ? (struct darwin_cc_rcg){ .source = CAMERA.pll2_source, .halves = 20, .m = 1, .n = n } :
+	    (struct darwin_cc_rcg){ .source = 0, .halves = 2 };
 
 	if (pll && !pll2_up()) {
 		mclk_switched = true;
 		return false;
 	}
 	mclk_switched = true;
-	if (!hakios_cc_rcg_set(&mclk_rcg, sensor_cc(), MCLK_CMD_RCGR, &rcg, 8, "MCLK's RCG")) {
+	if (!darwin_cc_rcg_set(&mclk_rcg, sensor_cc(), MCLK_CMD_RCGR, &rcg, 8, "MCLK's RCG")) {
 		give_up("an RCG that does not update");         /* (or a register that did not read back, said already) */
 		return false;
 	}
-	if (!hakios_cc_branch_on(NULL, sensor_cc(), MCLK_CBCR, "MCLK's branch")) {
+	if (!darwin_cc_branch_on(NULL, sensor_cc(), MCLK_CBCR, "MCLK's branch")) {
 		give_up("a clock that does not come on");
 		return false;
 	}
@@ -966,8 +966,8 @@ mclk_off(void)
 	if (pins_found) {
 		wr(GPIO_CFG(hw->mclk_pin), found_mclk_cfg);
 	}
-	(void)hakios_cc_branch_off(sensor_cc(), MCLK_CBCR, "MCLK's branch");
-	(void)hakios_cc_undo(&mclk_rcg);
+	(void)darwin_cc_branch_off(sensor_cc(), MCLK_CBCR, "MCLK's branch");
+	(void)darwin_cc_undo(&mclk_rcg);
 	pll2_down();
 	mclk_switched = false;
 	say("camera: MCLK off (branch %#x, RCG cfg %#x as found)\n", rd(camcc + MCLK_CBCR), rd(camcc + MCLK_CFG_RCGR));
@@ -1017,7 +1017,7 @@ ctab_load(void)
 {
 	const uint8_t *at, *end;
 
-	ctab = (const struct ctab_head *)hakios_wifi_file(hw->tab, &ctab_size);
+	ctab = (const struct ctab_head *)darwin_wifi_file(hw->tab, &ctab_size);
 	if (ctab == NULL || ctab_size < sizeof(*ctab) || memcmp(ctab->magic, "RWCTAB02", 8) != 0 || ctab->modes == 0 ||
 	    ctab->modes > 16) {
 		say("camera: no %s (RWCTAB02) in fw/ of the small image (made from fw-camera/ when it is built)\n", hw->tab);
@@ -1094,19 +1094,19 @@ static uint32_t found_supply_cfg[3], found_supply_io[3];
 static bool supply_gpio_switched[3];
 
 static unsigned
-supply_gpio(const struct hakios_camera_supply *s)
+supply_gpio(const struct darwin_camera_supply *s)
 {
 	return s == &hw->vana ? 0 : s == &hw->vdig ? 1 : 2;
 }
 
 /* A GPIO-switched supply (the wide sensor's VANA, the ultra-wide's VDIG): the pin a high output (GPIO, no pull, 2 mA: cam_sensor_active_*). */
 static bool
-supply_on(const struct hakios_camera_supply *s)
+supply_on(const struct darwin_camera_supply *s)
 {
-	if (s->kind == HAKIOS_SUPPLY_LDO) {
+	if (s->kind == DARWIN_SUPPLY_LDO) {
 		return ldo_on(s->ldo, s->mv);
 	}
-	if (s->kind == HAKIOS_SUPPLY_GPIO) {
+	if (s->kind == DARWIN_SUPPLY_GPIO) {
 		unsigned which = supply_gpio(s);
 
 		if (s->gpio >= TLMM_SIZE / 0x1000) {
@@ -1131,11 +1131,11 @@ supply_on(const struct hakios_camera_supply *s)
 }
 
 static void
-supply_off(const struct hakios_camera_supply *s)
+supply_off(const struct darwin_camera_supply *s)
 {
-	if (s->kind == HAKIOS_SUPPLY_LDO) {
+	if (s->kind == DARWIN_SUPPLY_LDO) {
 		ldo_off(s->ldo);
-	} else if (s->kind == HAKIOS_SUPPLY_GPIO && supply_gpio_switched[supply_gpio(s)]) {
+	} else if (s->kind == DARWIN_SUPPLY_GPIO && supply_gpio_switched[supply_gpio(s)]) {
 		unsigned which = supply_gpio(s);
 
 		wr(GPIO_IO(s->gpio), 0);
@@ -1161,7 +1161,7 @@ sensor_delay(uint32_t us)
 static bool
 power_step(const struct ctab_entry *e, bool up)
 {
-	const struct hakios_camera_supply *s = e->address == 1 ? &hw->vana : e->address == 2 ? &hw->vdig : e->address == 3 ? &hw->vio : NULL;
+	const struct darwin_camera_supply *s = e->address == 1 ? &hw->vana : e->address == 2 ? &hw->vdig : e->address == 3 ? &hw->vio : NULL;
 
 	switch (e->address) {
 	case 8:
@@ -1182,7 +1182,7 @@ power_step(const struct ctab_entry *e, bool up)
 		}
 		break;
 	case 1: case 2: case 3:
-		if (s->kind == HAKIOS_SUPPLY_NONE) {
+		if (s->kind == DARWIN_SUPPLY_NONE) {
 			give_up("a supply the device tree does not give this sensor");
 			return false;
 		}
@@ -1236,7 +1236,7 @@ power_down(void)
 	 * enabled, with its LDOs off (they are switched above). Put back into reset it does come out
 	 * again -- it answers for its revision at 0x08 -- but its regulators are deaf from then on (a
 	 * write to 0x09 reads back 0xff), and the camera is gone for the rest of the run. It is put back
-	 * as it was found when the kernel leaves (hakios_camera_quiesce), which is where Android gets
+	 * as it was found when the kernel leaves (darwin_camera_quiesce), which is where Android gets
 	 * the phone back.
 	 */
 	if (leaving && chip_enable_switched) {
@@ -1450,10 +1450,10 @@ healthy(void)
  * regulators (PM8350C S2 and S10); what the SMMU has for the IFEs' streams (dt: 0x800 and 0xc00 with
  * the mask 0x4e0); camcc's PLL0 and PLL6.
  */
-#define CMD_DB_PHYS             (hakios_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (hakios_board()->rpmh.cmd_db_size)
-#define RSC_PHYS                (hakios_board()->rpmh.rsc)      /* DRV 2's (dt: rsc@18200000, drv-id 2) */
-#define RSC_TCS_BASE            (hakios_board()->rpmh.tcs_offset)
+#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
+#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
+#define RSC_PHYS                (darwin_board()->rpmh.rsc)      /* DRV 2's (dt: rsc@18200000, drv-id 2) */
+#define RSC_TCS_BASE            (darwin_board()->rpmh.tcs_offset)
 #define RSC_TCS(n)              (RSC_TCS_BASE + 672 * (n))
 #define TCS_CONTROL             0x14
 #define TCS_STATUS              0x18
@@ -1473,7 +1473,7 @@ rpmh_resource(const char *name, uint16_t *levels, unsigned max, unsigned *count)
 	if (cmd_db == NULL) {
 		cmd_db = (const struct cmd_db_header *)ml_io_map_unmappable(CMD_DB_PHYS, CMD_DB_SIZE, VM_WIMG_WCOMB);
 	}
-	return hakios_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, levels, max, count);
+	return darwin_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, levels, max, count);
 }
 
 static void
@@ -1506,9 +1506,9 @@ show_rail(const char *name, uint32_t *address)
 	}
 }
 
-#define SMMU_PHYS               ((unsigned long)hakios_board()->smmu.apps)      /* the SoC file's smmu { } */
-#define IFE_STREAM              (hakios_board()->smmu.camera_stream[0])     /* the SoC file's smmu { } */
-#define IFE_STREAM_MASK         (hakios_board()->smmu.camera_stream[1])
+#define SMMU_PHYS               ((unsigned long)darwin_board()->smmu.apps)      /* the SoC file's smmu { } */
+#define IFE_STREAM              (darwin_board()->smmu.camera_stream[0])     /* the SoC file's smmu { } */
+#define IFE_STREAM_MASK         (darwin_board()->smmu.camera_stream[1])
 
 static vm_offset_t smmu;
 
@@ -1875,7 +1875,7 @@ static struct branch branches[] = {            /* (the same) */
  * a branch's enable), a fault when it is not kept; an RCG's update as it is. Journaled: clocks_down() is the undo.
  */
 static bool
-titan_put(const struct hakios_cc *cc, uint32_t offset, uint32_t value, uint32_t check, const char *name)
+titan_put(const struct darwin_cc *cc, uint32_t offset, uint32_t value, uint32_t check, const char *name)
 {
 	wr(cc->base + offset, value);
 	if (check == 0 || (rd(cc->base + offset) & check) == (value & check)) {
@@ -1891,8 +1891,8 @@ titan_put(const struct hakios_cc *cc, uint32_t offset, uint32_t value, uint32_t 
 	return false;
 }
 
-static struct hakios_cc titan_camcc = { .name = "camcc", .put = titan_put }, titan_gcc = { .name = "gcc", .put = titan_put };
-static struct hakios_cc_journal titan_clocks;
+static struct darwin_cc titan_camcc = { .name = "camcc", .put = titan_put }, titan_gcc = { .name = "gcc", .put = titan_put };
+static struct darwin_cc_journal titan_clocks;
 
 static bool
 clocks_up(void)
@@ -1918,16 +1918,16 @@ clocks_up(void)
 	titan_camcc.base = camcc;       /* (as mapped now) */
 	titan_gcc.base = gcc;
 	for (unsigned i = 0; i < sizeof(rcgs) / sizeof(rcgs[0]); i++) {
-		const struct hakios_cc_rcg c = { .source = rcgs[i].source, .halves = rcgs[i].divider + 1 };
+		const struct darwin_cc_rcg c = { .source = rcgs[i].source, .halves = rcgs[i].divider + 1 };
 
-		if (!hakios_cc_rcg_set(&titan_clocks, &titan_camcc, rcgs[i].cmd, &c, 8, rcgs[i].name)) {
+		if (!darwin_cc_rcg_set(&titan_clocks, &titan_camcc, rcgs[i].cmd, &c, 8, rcgs[i].name)) {
 			give_up("an RCG that does not update");         /* (or one that did not read back, said already) */
 			return false;
 		}
 	}
 	/* (a branch on already is left on at the end too) */
 	for (unsigned i = 0; i < sizeof(branches) / sizeof(branches[0]); i++) {
-		if (!hakios_cc_branch_on(&titan_clocks, branches[i].gcc ? &titan_gcc : &titan_camcc, branches[i].cbcr, branches[i].name)) {
+		if (!darwin_cc_branch_on(&titan_clocks, branches[i].gcc ? &titan_gcc : &titan_camcc, branches[i].cbcr, branches[i].name)) {
 			give_up("a clock that does not come on");
 			return false;
 		}
@@ -1941,7 +1941,7 @@ clocks_up(void)
 static void
 clocks_down(void)
 {
-	(void)hakios_cc_undo(&titan_clocks);
+	(void)darwin_cc_undo(&titan_clocks);
 	say("camera: the camera's clocks off\n");
 }
 
@@ -1968,10 +1968,10 @@ struct cam_header {
 };
 
 extern uint64_t loader_recording[3];
-extern lck_mtx_t hakios_smmu_lock;
+extern lck_mtx_t darwin_smmu_lock;
 
 static vm_offset_t frames, smmu_second, smmu_context, page_tables;
-static vm_offset_t keep;                /* memory in one piece, taken at boot (hakios_camera_init()) */
+static vm_offset_t keep;                /* memory in one piece, taken at boot (darwin_camera_init()) */
 static uint64_t keep_bytes;
 static uint64_t frames_bytes;
 static uint32_t smmu_match = ~0u, smmu_context_n, smmu_old_smr, smmu_old_s2cr, smmu_pages_size, smmu_pages;
@@ -1992,7 +1992,7 @@ frames_alloc(uint32_t width, uint32_t height, uint32_t stride, uint32_t source)
 
 	frames_bytes = round_page(CAM_HEADER_BYTES + (uint64_t)CAM_FRAMES * frame_bytes);
 	if (keep != 0 && keep_bytes >= frames_bytes) {
-		frames = keep;                  /* (the piece taken at boot: hakios_camera_init()) */
+		frames = keep;                  /* (the piece taken at boot: darwin_camera_init()) */
 		bzero((void *)frames, CAM_HEADER_BYTES);
 	} else if (kmem_alloc_contig(kernel_map, &frames, frames_bytes, PAGE_MASK, 0, 0, KMA_KOBJECT | KMA_ZERO | KMA_DATA,
 	    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
@@ -2010,7 +2010,7 @@ frames_alloc(uint32_t width, uint32_t height, uint32_t stride, uint32_t source)
 	h->source = source;
 	strlcpy(h->sensor, !source ? "CSID TPG" : hw->chip, sizeof(h->sensor));
 	/* (what the processor wrote out of its caches; the IFE writes past them) */
-	hakios_cache_flush(frames, frames + frames_bytes);
+	darwin_cache_flush(frames, frames + frames_bytes);
 	loader_recording[0] = kvtophys(frames);
 	loader_recording[1] = frames_bytes;
 	loader_recording[2] = (uint64_t)frames;
@@ -2093,15 +2093,15 @@ smmu_up(void)
 	uint64_t *root, *second, table_root;
 	uint32_t thirds = (uint32_t)((frames_bytes + 0x1fffff) >> 21), pages = (uint32_t)(frames_bytes >> 12);
 
-	lck_mtx_lock(&hakios_smmu_lock);
+	lck_mtx_lock(&darwin_smmu_lock);
 	if (!smmu_find()) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		give_up("no place in the SMMU");
 		return false;
 	}
 	if (kmem_alloc(kernel_map, &page_tables, (2 + thirds) * 4096, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) !=
 	    KERN_SUCCESS) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		give_up("no memory for page tables");
 		return false;
 	}
@@ -2116,7 +2116,7 @@ smmu_up(void)
 			third[p] = kvtophys(frames + 4096ull * (t * 512 + p)) | CAM_PTE;
 		}
 	}
-	hakios_cache_flush(page_tables, page_tables + (2 + thirds) * 4096);
+	darwin_cache_flush(page_tables, page_tables + (2 + thirds) * 4096);
 	table_root = kvtophys(page_tables) | (uint64_t)smmu_context_n << 48;
 	say("camera: SMMU: context %u gets our tables for %llu KB at %#llx; match register %u sends streams %#x/%#x through it\n",
 	    smmu_context_n, frames_bytes >> 10, FRAME_ADDRESSES, smmu_match, IFE_STREAM, IFE_STREAM_MASK);
@@ -2127,7 +2127,7 @@ smmu_up(void)
 	    !smmu_put(smmu_context, SMMU_CB_TTBR0 + 4, (uint32_t)(table_root >> 32), ~0u) ||
 	    !smmu_put(smmu_context, SMMU_CB_TTBR1, 0, ~0u) || !smmu_put(smmu_context, SMMU_CB_TTBR1 + 4, 0, ~0u) ||
 	    !smmu_put(smmu_context, SMMU_CB_MAIR0, SMMU_MAIR0, ~0u) || !smmu_put(smmu_context, SMMU_CB_MAIR1, 0, ~0u)) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		return false;
 	}
 	wr(smmu_context + SMMU_CB_FSR, SMMU_FSR_ALL);
@@ -2135,24 +2135,24 @@ smmu_up(void)
 	wr(smmu_context + SMMU_CB_TLBSYNC, 1);
 	for (unsigned waited = 0; rd(smmu_context + SMMU_CB_TLBSTATUS) & 1; waited++) {
 		if (waited > 1000) {
-			lck_mtx_unlock(&hakios_smmu_lock);
+			lck_mtx_unlock(&darwin_smmu_lock);
 			give_up("the SMMU does not finish forgetting");
 			return false;
 		}
 		spin_us(10);
 	}
 	if (!smmu_put(smmu_context, SMMU_CB_SCTLR, SMMU_SCTLR_ON, 1)) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		return false;
 	}
 	smmu_on = true;
 	smmu_match_taken = true;
 	if (!smmu_put(smmu, SMMU_S2CR(smmu_match), smmu_context_n, 0x300ff) ||
 	    !smmu_put(smmu, SMMU_SMR(smmu_match), 1u << 31 | (uint32_t)IFE_STREAM_MASK << 16 | IFE_STREAM, ~0u)) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 		return false;
 	}
-	lck_mtx_unlock(&hakios_smmu_lock);
+	lck_mtx_unlock(&darwin_smmu_lock);
 	return true;
 }
 
@@ -2184,7 +2184,7 @@ smmu_down(void)
 	}
 	smmu_faults();
 	if (!leaving) {
-		lck_mtx_lock(&hakios_smmu_lock);
+		lck_mtx_lock(&darwin_smmu_lock);
 	}
 	if (smmu_match_taken) {
 		wr(smmu + SMMU_SMR(smmu_match), smmu_old_smr);
@@ -2196,7 +2196,7 @@ smmu_down(void)
 		wr(smmu_context + SMMU_CB_TLBSYNC, 1);
 	}
 	if (!leaving) {
-		lck_mtx_unlock(&hakios_smmu_lock);
+		lck_mtx_unlock(&darwin_smmu_lock);
 	}
 	smmu_on = false;
 	smmu_match_taken = false;
@@ -2206,9 +2206,9 @@ smmu_down(void)
 
 /* ---- CSID-lite 0 and IFE-lite 0 ----------------------------------------------------------------------- */
 
-#define CSID_PHYS               (hakios_board()->camera.csid)   /* the SoC file's camera { } */
-#define IFE_PHYS                (hakios_board()->camera.ife)
-#define CSIPHY_PHYS(n)          (hakios_board()->camera.csiphy + 0x2000UL * (n))
+#define CSID_PHYS               (darwin_board()->camera.csid)   /* the SoC file's camera { } */
+#define IFE_PHYS                (darwin_board()->camera.ife)
+#define CSIPHY_PHYS(n)          (darwin_board()->camera.csiphy + 0x2000UL * (n))
 
 #define CSID_HW_VERSION         0x000
 #define CSID_RST_STROBES        0x010
@@ -2307,7 +2307,7 @@ static bool
 blk_put(vm_offset_t base, const char *what, uint32_t offset, uint32_t value, bool check)
 {
 	wr(base + offset, value);
-	hakios_barrier();
+	darwin_barrier();
 	if (check && rd(base + offset) != value) {
 		say("camera: %s %#x <- %#x, but it reads %#x\n", what, offset, value, rd(base + offset));
 		give_up("a camera register that did not read back");
@@ -2492,7 +2492,7 @@ static bool
 titan_up(void)
 {
 	/* (a mapping each: as many CSIPHYs as camera { } may list, and sensors_from_board() takes none past its count) */
-	static vm_offset_t csiphys[HAKIOS_CAMERA_CLOCKS];
+	static vm_offset_t csiphys[DARWIN_CAMERA_CLOCKS];
 
 	if (csid == 0) {
 		csid = ml_io_map(CSID_PHYS, 0x1000);
@@ -2554,11 +2554,11 @@ capture_tpg(void)
 	smmu_faults();
 	titan_down();
 	/* (what the IFE wrote, a look: the first bytes of the frame, past the processor's caches) */
-	hakios_cache_flush(frames, frames + CAM_HEADER_BYTES + 256);
+	darwin_cache_flush(frames, frames + CAM_HEADER_BYTES + 256);
 	const uint8_t *p = (const uint8_t *)(frames + CAM_HEADER_BYTES);
 	say("camera: the frame's first bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x ... (frames done: %u)\n", p[0], p[1], p[2],
 	    p[3], p[4], p[5], p[6], p[7], p[8], p[9], h->frames);
-	hakios_cache_clean(frames, frames + CAM_HEADER_BYTES);
+	darwin_cache_clean(frames, frames + CAM_HEADER_BYTES);
 }
 
 /* ---- cam=4: the sensor's own frames ------------------------------------------------------------------ */
@@ -2849,7 +2849,7 @@ sensor_write(uint16_t address, uint16_t value, bool sixteen)
 static bool vaf_voted;                  /* a vote of ours on the lens motor's supply was sent: to be given back */
 static uint32_t vaf_at;                 /* ... to that resource (the sensor's then: another may be chosen before it is given back) */
 static const char *vaf_name;
-static uint32_t af_position = HAKIOS_CAMERA_NO_FOCUS;
+static uint32_t af_position = DARWIN_CAMERA_NO_FOCUS;
 
 /* (a look, for now: what the LDOs say after the motor does something; said only when not all is well) */
 static void
@@ -2889,7 +2889,7 @@ af_write(uint8_t reg, uint16_t value)
 static bool
 vaf(bool on)
 {
-	const struct hakios_camera_sensor *wired = &hakios_board()->cameras.sensors[hw_index];
+	const struct darwin_camera_sensor *wired = &darwin_board()->cameras.sensors[hw_index];
 	uint16_t levels[1];
 	unsigned count;
 	uint32_t base, addresses[3], values[3];
@@ -2941,7 +2941,7 @@ vaf(bool on)
 static void
 af_up(bool sensor_frames)
 {
-	af_position = HAKIOS_CAMERA_NO_FOCUS;
+	af_position = DARWIN_CAMERA_NO_FOCUS;
 	if (!hw->focus_motor || !sensor_frames) {
 		return;
 	}
@@ -2981,7 +2981,7 @@ failed:
 static void
 af_move(uint32_t position)
 {
-	if (af_position == HAKIOS_CAMERA_NO_FOCUS) {
+	if (af_position == DARWIN_CAMERA_NO_FOCUS) {
 		return;
 	}
 	position = position > 1023 ? 1023 : position;
@@ -2997,7 +2997,7 @@ af_move(uint32_t position)
 static void
 af_down(void)
 {
-	if (af_position != HAKIOS_CAMERA_NO_FOCUS) {
+	if (af_position != DARWIN_CAMERA_NO_FOCUS) {
 		/* down in steps, not to knock the lens against its stop */
 		while (af_position > 0) {
 			uint32_t was = af_position;
@@ -3009,7 +3009,7 @@ af_down(void)
 			wait_ms(10);
 		}
 		(void)af_write(AF_CONTROL, 0x01);
-		af_position = HAKIOS_CAMERA_NO_FOCUS;
+		af_position = DARWIN_CAMERA_NO_FOCUS;
 	}
 	if (vaf_voted) {
 		(void)vaf(false);
@@ -3167,18 +3167,18 @@ capture_sensor(void)
 	smmu_faults();
 	csiphy_down();
 	titan_down();
-	hakios_cache_flush(frames, frames + CAM_HEADER_BYTES + 256);
+	darwin_cache_flush(frames, frames + CAM_HEADER_BYTES + 256);
 	const uint8_t *p = (const uint8_t *)(frames + CAM_HEADER_BYTES);
 	say("camera: the frame's first bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x ... (frames done: %u)\n", p[0], p[1], p[2],
 	    p[3], p[4], p[5], p[6], p[7], p[8], p[9], h->frames);
-	hakios_cache_clean(frames, frames + CAM_HEADER_BYTES);
+	darwin_cache_clean(frames, frames + CAM_HEADER_BYTES);
 }
 
-/* ---- cam=5: the wide camera for Darwin (/dev/hakios-camera) ------------------------------------------- */
+/* ---- cam=5: the wide camera for Darwin (/dev/darwin-camera) ------------------------------------------- */
 
 /*
- * The sensor's frames for a program (Darwin's camera stack in mediaserverd, libhakios-media.dylib), for
- * as long as it holds /dev/hakios-camera open (sys/board/camera.h): the sensor powered up and
+ * The sensor's frames for a program (Darwin's camera stack in mediaserverd, libdarwin-media.dylib), for
+ * as long as it holds /dev/darwin-camera open (sys/board/camera.h): the sensor powered up and
  * streaming at the first read after the open, everything down again at the last close, after
  * IDLE_MS without a read, and on any fault (and then for the rest of the run). The sequence is
  * cam=4's. The frames go into three places in turn (kernel memory, mapped page by page through the
@@ -3194,7 +3194,7 @@ capture_sensor(void)
  * program asks for is written between two frames, after the address, in the sensor's group hold; it
  * counts from the second frame after.
  *
- * A picture for the host (HAKIOS_CAMERA_KEEP: what the program made of a frame) goes into one
+ * A picture for the host (DARWIN_CAMERA_KEEP: what the program made of a frame) goes into one
  * piece of memory the loader hands over after the run, as cam=3 and cam=4's frames do (the first generation's xl camera).
  */
 #define RING                    3
@@ -3211,7 +3211,7 @@ capture_sensor(void)
 /* QUEUED: the address given for the next frame, which the IFE takes at the next SOF -- not a reader's to take meanwhile */
 enum { PLACE_FREE, PLACE_WRITING, PLACE_READY, PLACE_READING, PLACE_QUEUED };
 
-static LCK_GRP_DECLARE(darwin_lck_grp, "hakios-camera");
+static LCK_GRP_DECLARE(darwin_lck_grp, "darwin-camera");
 static LCK_MTX_DECLARE(darwin_lock, &darwin_lck_grp);
 static struct {
 	uint8_t         state;
@@ -3251,7 +3251,7 @@ static uint32_t darwin_longest_lines;
  */
 enum { SOURCE_SENSOR, SOURCE_SENSOR_PATTERN, SOURCE_CSID_TPG };
 static int darwin_source = SOURCE_SENSOR;
-/* HAKIOS_CAMERA_SENSOR: the sensor (and mode) to change to, taken between sessions */
+/* DARWIN_CAMERA_SENSOR: the sensor (and mode) to change to, taken between sessions */
 static volatile unsigned darwin_switch_to;         /* 1 + the sensor's index; 0: none asked for */
 static uint32_t darwin_switch_mode;
 
@@ -3356,7 +3356,7 @@ ring_free(void)
 {
 	lck_mtx_lock(&darwin_lock);
 	while (darwin_readers > 0) {
-		(void)msleep(&darwin_readers, &darwin_lock, PZERO, "hakios-camera-readers", NULL);
+		(void)msleep(&darwin_readers, &darwin_lock, PZERO, "darwin-camera-readers", NULL);
 	}
 	lck_mtx_unlock(&darwin_lock);
 	if (page_tables != 0) {
@@ -3382,7 +3382,7 @@ ring_alloc(uint32_t frame_bytes)
 		ring = 0;
 		return false;
 	}
-	hakios_cache_flush(ring, ring + ring_bytes);
+	darwin_cache_flush(ring, ring + ring_bytes);
 	frames = ring;                  /* (what smmu_up() maps) */
 	frames_bytes = ring_bytes;
 	ring_tables_bytes = (2 + ((ring_bytes + 0x1fffff) >> 21)) * 4096;
@@ -3686,7 +3686,7 @@ darwin_session(void)
 }
 
 /*
- * cam_fake=1 (with cam=5; for QEMU): /dev/hakios-camera without the phone's camera. The sessions,
+ * cam_fake=1 (with cam=5; for QEMU): /dev/darwin-camera without the phone's camera. The sessions,
  * sensors, modes and frame headers are cam=5's, from the same tables in fw/, but nothing of the phone
  * is touched: the frames are a colour chart made here -- eight bars (white, beige, red, yellow, green,
  * cyan, blue, 18 % grey) over a grey ramp -- in RAW10 in the sensor's own Bayer order, as bright as the
@@ -3869,7 +3869,7 @@ camdev_close(__unused dev_t dev, __unused int flags, __unused int type, __unused
 static int
 camdev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 {
-	struct hakios_camera_frame f;
+	struct darwin_camera_frame f;
 	uint64_t since = darwin_ms();
 	int b = -1, error = 0;
 	vm_offset_t at;
@@ -3904,7 +3904,7 @@ camdev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 			wakeup(DARWIN_OPEN_CHANNEL);
 		}
 		struct timespec ts = { 0, 100 * NSEC_PER_MSEC };
-		error = msleep(&darwin_frames_done, &darwin_lock, PZERO | PCATCH, "hakios-camera", &ts);
+		error = msleep(&darwin_frames_done, &darwin_lock, PZERO | PCATCH, "darwin-camera", &ts);
 		if (error != 0 && error != EWOULDBLOCK) {
 			lck_mtx_unlock(&darwin_lock);
 			return error;
@@ -3917,7 +3917,7 @@ camdev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	at = ring + (uint64_t)b * ring_place_bytes;    /* (taken while the ring cannot change) */
 	frame_bytes = ring_frame_bytes;
 	bzero(&f, sizeof(f));
-	memcpy(f.magic, HAKIOS_CAMERA_MAGIC, 8);
+	memcpy(f.magic, DARWIN_CAMERA_MAGIC, 8);
 	f.header_bytes = sizeof(f);
 	f.width = darwin_mode->width;
 	f.height = darwin_mode->height;
@@ -3939,9 +3939,9 @@ camdev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	f.sensor = hw_index;
 	f.focus = af_position;
 	strlcpy(f.chip, hw->chip, sizeof(f.chip));
-	f.upside_down = hakios_board()->cameras.sensors[hw_index].upside_down;
-	f.darwin_back = hakios_board()->cameras.darwin_sensor;
-	f.darwin_front = hakios_board()->cameras.darwin_front;
+	f.upside_down = darwin_board()->cameras.sensors[hw_index].upside_down;
+	f.darwin_back = darwin_board()->cameras.darwin_sensor;
+	f.darwin_front = darwin_board()->cameras.darwin_front;
 	lck_mtx_unlock(&darwin_lock);
 
 	error = uiomove((caddr_t)&f, (int)MIN(sizeof(f), (size_t)uio_resid(uio)), uio);
@@ -3951,7 +3951,7 @@ camdev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		uint64_t t0 = mach_absolute_time(), t1, t2;
 
 		/* (what the IFE wrote went past the processor's caches) */
-		hakios_cache_flush(at, at + n);
+		darwin_cache_flush(at, at + n);
 		t1 = mach_absolute_time();
 		error = uiomove((caddr_t)at, (int)n, uio);
 		t2 = mach_absolute_time();
@@ -3979,9 +3979,9 @@ camdev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 /* one picture kept at a time: two writers at once would leave one's header over the other's pixels */
 static LCK_MTX_DECLARE(keep_lock, &darwin_lck_grp);
 
-/* HAKIOS_CAMERA_KEEP: a picture for the host, in one piece of memory the loader hands over. */
+/* DARWIN_CAMERA_KEEP: a picture for the host, in one piece of memory the loader hands over. */
 static int
-keep_picture(const struct hakios_camera_command *c, struct uio *uio)
+keep_picture(const struct darwin_camera_command *c, struct uio *uio)
 {
 	struct cam_header *h;
 	uint64_t want = round_page(CAM_HEADER_BYTES + (uint64_t)c->bytes);
@@ -4007,7 +4007,7 @@ keep_picture(const struct hakios_camera_command *c, struct uio *uio)
 	strlcpy(h->sensor, "Darwin", sizeof(h->sensor));
 	error = uiomove((caddr_t)(keep + CAM_HEADER_BYTES), (int)MIN((uint64_t)c->bytes, (uint64_t)uio_resid(uio)), uio);
 	h->frames = error == 0 ? 1 : 0;
-	hakios_cache_clean(keep, keep + want);
+	darwin_cache_clean(keep, keep + want);
 	loader_recording[0] = kvtophys(keep);
 	loader_recording[1] = want;
 	loader_recording[2] = (uint64_t)keep;
@@ -4019,7 +4019,7 @@ keep_picture(const struct hakios_camera_command *c, struct uio *uio)
 static int
 camdev_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 {
-	struct hakios_camera_command c;
+	struct darwin_camera_command c;
 	int error;
 
 	if (uio_resid(uio) < (user_ssize_t)sizeof(c)) {
@@ -4028,7 +4028,7 @@ camdev_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	if ((error = uiomove((caddr_t)&c, sizeof(c), uio)) != 0) {
 		return error;           /* (the writer's memory could not be read: its own error, not "invalid") */
 	}
-	if (c.command == HAKIOS_CAMERA_EXPOSURE) {
+	if (c.command == DARWIN_CAMERA_EXPOSURE) {
 		lck_mtx_lock(&darwin_lock);
 		darwin_ask.lines = c.a;
 		darwin_ask.gain = c.b;
@@ -4037,17 +4037,17 @@ camdev_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		lck_mtx_unlock(&darwin_lock);
 		return 0;
 	}
-	if (c.command == HAKIOS_CAMERA_KEEP) {
+	if (c.command == DARWIN_CAMERA_KEEP) {
 		return keep_picture(&c, uio);
 	}
-	if (c.command == HAKIOS_CAMERA_FOCUS) {
+	if (c.command == DARWIN_CAMERA_FOCUS) {
 		lck_mtx_lock(&darwin_lock);
 		darwin_ask.focus = c.a;
 		darwin_ask.focus_pending = true;
 		lck_mtx_unlock(&darwin_lock);
 		return 0;
 	}
-	if (c.command == HAKIOS_CAMERA_SENSOR) {
+	if (c.command == DARWIN_CAMERA_SENSOR) {
 		if (c.a >= sensor_count) {
 			return EINVAL;
 		}
@@ -4078,7 +4078,7 @@ camdev_make(void)
 {
 	int major = cdevsw_add(-1, &camdev_cdevsw);
 
-	camdev_made = major >= 0 && devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "hakios-camera") != NULL;
+	camdev_made = major >= 0 && devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "darwin-camera") != NULL;
 }
 
 /*
@@ -4156,7 +4156,7 @@ darwin_select(unsigned index, uint32_t mode_n)
 	darwin_ask.frame_lines = 0;
 	(void)PE_parse_boot_argn("cam_shutter", &darwin_ask.lines, sizeof(darwin_ask.lines));
 	(void)PE_parse_boot_argn("cam_gain", &darwin_ask.gain, sizeof(darwin_ask.gain));
-	say("camera: /dev/hakios-camera: the %s camera's frames (mode %u: %ux%u, %u.%03u frames/s at the most), whenever it is "
+	say("camera: /dev/darwin-camera: the %s camera's frames (mode %u: %ux%u, %u.%03u frames/s at the most), whenever it is "
 	    "read\n", hw->name, mode_n, darwin_mode->width, darwin_mode->height, darwin_mode->fps_milli / 1000, darwin_mode->fps_milli % 1000);
 	return true;
 }
@@ -4168,7 +4168,7 @@ serve_darwin(void)
 	uint32_t mode_n = ~0u;
 
 	if (!camdev_made) {
-		say("camera: /dev/hakios-camera cannot be made\n");
+		say("camera: /dev/darwin-camera cannot be made\n");
 		return;
 	}
 	(void)PE_parse_boot_argn("cam_mode", &mode_n, sizeof(mode_n));
@@ -4176,16 +4176,16 @@ serve_darwin(void)
 		/*
 		 * (a cam_mode that cannot be used: the usual mode instead.) Neither: no frames in this run, and said so
 		 * to whoever opens the node -- it stays there, and was opened and read as if the camera were coming, each
-		 * read waiting its 15 s for frames nothing would make, and each HAKIOS_CAMERA_SENSOR taken and never done.
+		 * read waiting its 15 s for frames nothing would make, and each DARWIN_CAMERA_SENSOR taken and never done.
 		 */
 		give_up("the sensor's tables or modes cannot be used");
-		say("camera: /dev/hakios-camera: no frames in this run\n");
+		say("camera: /dev/darwin-camera: no frames in this run\n");
 		return;
 	}
 	while (!broken) {
 		lck_mtx_lock(&darwin_lock);
 		while (!broken && !(darwin_open && darwin_wanted) && darwin_switch_to == 0) {
-			(void)msleep(DARWIN_OPEN_CHANNEL, &darwin_lock, PZERO, "hakios-camera-idle", NULL);
+			(void)msleep(DARWIN_OPEN_CHANNEL, &darwin_lock, PZERO, "darwin-camera-idle", NULL);
 		}
 		unsigned to = darwin_switch_to;
 
@@ -4237,7 +4237,7 @@ serve_darwin(void)
 			break;
 		}
 	}
-	say("camera: /dev/hakios-camera: no more frames in this run\n");
+	say("camera: /dev/darwin-camera: no more frames in this run\n");
 }
 
 /* ---- the look, and the thread ----------------------------------------------------------------------- */
@@ -4245,10 +4245,10 @@ serve_darwin(void)
 static void
 show_ldos(void)
 {
-	const struct hakios_camera_supply *all[3] = { &hw->vana, &hw->vdig, &hw->vio };
+	const struct darwin_camera_supply *all[3] = { &hw->vana, &hw->vdig, &hw->vio };
 
 	for (int i = 0; i < 3; i++) {
-		if (all[i]->kind == HAKIOS_SUPPLY_LDO) {
+		if (all[i]->kind == DARWIN_SUPPLY_LDO) {
 			show_ldo(all[i]->ldo);
 		}
 	}
@@ -4266,7 +4266,7 @@ look(void)
 	show_pin(hw->sda, "the sensor's CCI data");
 	show_pin(hw->scl, "the sensor's CCI clock");
 	show_pin(hw->reset, "the sensor's reset");
-	if (hw->vana.kind == HAKIOS_SUPPLY_GPIO) {
+	if (hw->vana.kind == DARWIN_SUPPLY_GPIO) {
 		show_pin(hw->vana.gpio, "the sensor's VANA switch");
 	}
 	if (!pgpio_found || pgpio_read(PGPIO_TYPE, &type) != NULL || pgpio_read(PGPIO_SUBTYPE, &subtype) != NULL ||
@@ -4297,7 +4297,7 @@ camera_thread(__unused void *parameter, __unused wait_result_t result)
 	if (level == 5) {
 		camdev_make();
 	}
-	select_sensor(level == 5 ? hakios_board()->cameras.darwin_sensor : hakios_board()->cameras.test_sensor);
+	select_sensor(level == 5 ? darwin_board()->cameras.darwin_sensor : darwin_board()->cameras.test_sensor);
 	if (PE_parse_boot_arg_str("cam_sensor", which, sizeof(which))) {
 		for (unsigned i = 0; i < sensor_count; i++) {
 			if (strncmp(which, sensors[i].name, strlen(which)) == 0 && (sensors[i].name[strlen(which)] == ' ' ||
@@ -4317,7 +4317,7 @@ camera_thread(__unused void *parameter, __unused wait_result_t result)
 	tlmm = ml_io_map(TLMM_PHYS, TLMM_SIZE);
 	gcc = ml_io_map(GCC_PHYS, 0x30000);
 	camcc = ml_io_map(CAMCC_PHYS, CAMCC_SIZE);
-	if (!hakios_spmi_map(&arb)) {
+	if (!darwin_spmi_map(&arb)) {
 		say("camera: PMIC arbiter version %#x, not 5, 7 or 8: the PM8008i's reset GPIO is left alone\n", arb.version);
 		arb.channels = 0;       /* (no channel is looked for, so nothing of a PMIC is read or written) */
 	}
@@ -4352,14 +4352,14 @@ camera_thread(__unused void *parameter, __unused wait_result_t result)
 }
 
 void
-hakios_camera_init(void)
+darwin_camera_init(void)
 {
 	thread_t thread;
 
 	if (!PE_parse_boot_argn("cam", &level, sizeof(level)) || level == 0) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_CAMERA_SM7325)) {
+	if (!darwin_board_has(DARWIN_HAS_CAMERA_SM7325)) {
 		/* the camera blocks are an SM7325's, the sensors' supplies a PM8008's: not on a board that does not say so */
 		say("camera: disabled: this board's board.dts lists no \"camera-sm7325\"\n");
 		level = 0;
@@ -4369,16 +4369,16 @@ hakios_camera_init(void)
 		level = 0;
 		return;
 	}
-	pmic_bus.pins.sda = hakios_board()->cameras.pmic_sda;
-	pmic_bus.pins.scl = hakios_board()->cameras.pmic_scl;
-	if (hakios_board()->spmi.core == 0 || hakios_board()->spmi.channels == 0) {
+	pmic_bus.pins.sda = darwin_board()->cameras.pmic_sda;
+	pmic_bus.pins.scl = darwin_board()->cameras.pmic_scl;
+	if (darwin_board()->spmi.core == 0 || darwin_board()->spmi.channels == 0) {
 		say("camera: disabled: the SoC file's spmi { } does not say where the arbiter and its channels are\n");
 		level = 0;
 		return;
 	}
-	if (hakios_board()->pins.tlmm == 0 || hakios_board()->clocks.gcc == 0 || hakios_board()->rpmh.cmd_db == 0 ||
-	    hakios_board()->smmu.apps == 0 || hakios_board()->camera.camcc == 0 || hakios_board()->camera.ife == 0 ||
-	    hakios_board()->camera.csid == 0 || hakios_board()->camera.csiphy == 0) {
+	if (darwin_board()->pins.tlmm == 0 || darwin_board()->clocks.gcc == 0 || darwin_board()->rpmh.cmd_db == 0 ||
+	    darwin_board()->smmu.apps == 0 || darwin_board()->camera.camcc == 0 || darwin_board()->camera.ife == 0 ||
+	    darwin_board()->camera.csid == 0 || darwin_board()->camera.csiphy == 0) {
 		say("camera: disabled: the SoC file does not say where the pins, the clock controller, RPMh, the SMMU and the "
 		    "camera subsystem's blocks are (pins { }, clocks { }, rpmh { }, smmu { }, camera { })\n");
 		level = 0;
@@ -4412,7 +4412,7 @@ hakios_camera_init(void)
 
 /* At the run's end and on a panic's way out: whatever was switched on, off. */
 void
-hakios_camera_quiesce(void)
+darwin_camera_quiesce(void)
 {
 	if (level < 2 || tlmm == 0) {
 		return;

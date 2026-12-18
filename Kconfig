@@ -7,7 +7,7 @@
 # what a kernel built for a phone can and cannot do. The default is every driver: a phone's own needs choose among
 # them at boot, by its board file and its boot arguments.
 
-mainmenu "HakiOS kernel configuration"
+mainmenu "Darwin kernel configuration"
 
 source "arch/arm64/Kconfig"
 source "drivers/Kconfig"

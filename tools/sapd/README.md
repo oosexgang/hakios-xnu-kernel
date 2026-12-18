@@ -16,7 +16,7 @@ Apple accepts. Signing does not sign anybody in: the catalog is browsed without 
 
 ```
 App Store, Weather, store daemons (AMS)
-  |  libhakios-mescal.dylib (components/apple-id/src/inject_mescal.m) replaces AMS's Mescal signing
+  |  libdarwin-mescal.dylib (components/apple-id/src/inject_mescal.m) replaces AMS's Mescal signing
   v
 POST http://127.0.0.1:8099/sign      body: the bytes AMS wants signed
   v
@@ -66,7 +66,7 @@ From the repository root:
 ```sh
 export SDK="$THEOS/sdks/iPhoneOS16.5.sdk"
 export LD64="$THEOS/toolchain/linux/iphone/bin/ld"
-export SAPD_DIR="$HOME/hakios-build/sapd"     # a directory that does not exist yet
+export SAPD_DIR="$HOME/darwin-build/sapd"     # a directory that does not exist yet
 tools/sapd/build-ios.sh "$SAPD_DIR"
 file "$SAPD_DIR/sapd-ios"                     # Mach-O 64-bit arm64 executable
 ```
@@ -131,7 +131,7 @@ settings you already use:
 ```sh
 STOREFRONT=1 \
 STORE_PROCS="amsaccountsd AppStore accountsd jetpackassetd" \
-STORE_CONF='HAKIOS_MAKE_TYPES=1;HAKIOS_FAKE_MEDIA_TOKEN=1;HAKIOS_NO_APPSSO=1;HAKIOS_FIX_ICONS=1' \
+STORE_CONF='DARWIN_MAKE_TYPES=1;DARWIN_FAKE_MEDIA_TOKEN=1;DARWIN_NO_APPSSO=1;DARWIN_FIX_ICONS=1' \
 bash darwin/userland/root26-darwin.sh
 ```
 
@@ -139,21 +139,21 @@ bash darwin/userland/root26-darwin.sh
 | --- | --- |
 | `STOREFRONT=1` | The signing library in the processes that sign, the store library (`components/apple-id/src/inject_store.c`) in `STORE_PROCS`, a stand-in for `fairplayd.H2` so that FairPlay calls fail fast instead of hanging, and sapd's boot job. |
 | `STORE_PROCS="…"` | The processes that get the store library. The default is `appstored amsaccountsd AppStore accountsd`. The Today feed also needs `jetpackassetd`, because that process fetches the packs that draw it. |
-| `STORE_CONF="K=V;…"` | The store library's switches. The script splits them at the semicolons and writes them one per line to `/var/hakios-store.conf`. |
-| `STORE_FROM_VAR=1` | The store library goes in `/var/hakios` instead of `/hakios/lib`, so you can replace it over SSH between two launches of the App Store. The code is the same either way. |
+| `STORE_CONF="K=V;…"` | The store library's switches. The script splits them at the semicolons and writes them one per line to `/var/darwin-store.conf`. |
+| `STORE_FROM_VAR=1` | The store library goes in `/var/darwin` instead of `/darwin/lib`, so you can replace it over SSH between two launches of the App Store. The code is the same either way. |
 | `SIGNIN=1` | The keychain library for Apple ID sign-in (`akd`, `accountsd`). The catalog does not need it. |
 
 The switches the catalog uses:
 
 | Switch | Why it is needed |
 | --- | --- |
-| `HAKIOS_MAKE_TYPES=1` | accountsd builds its default content: 55 account types, the iTunes Store among them. This phone has never had them, and without them AMS has no account and no client is allowed one. |
-| `HAKIOS_FAKE_MEDIA_TOKEN=1` | Today asks for a media token before it builds any request. With no Apple ID and no Secure Enclave that request fails, and the page is never asked for. The library answers with a token it makes up, and the request goes out. |
-| `HAKIOS_NO_APPSSO=1` | CFNetwork's AppSSO check fails here (`-1000`), and jetpackassetd then never fetches the Today packs. The library tells every request in the processes it is loaded into to skip that check. |
-| `HAKIOS_FIX_ICONS=1` | amp-api sometimes answers with a placeholder `iconArtwork` next to a real `artwork`. The library points the placeholder at the real picture, so the lists show icons. |
-| `HAKIOS_HOST=ADDRESS` | Not needed. It names a computer running debugging helpers, which are not in this repository: a log sink on port 8100, a proxy on 8101 (with `HAKIOS_PROXY_HOSTS=1`) and an SNI pipe on 8443. If it is not set, all three are off and every request goes straight out. sapd never uses it. |
+| `DARWIN_MAKE_TYPES=1` | accountsd builds its default content: 55 account types, the iTunes Store among them. This phone has never had them, and without them AMS has no account and no client is allowed one. |
+| `DARWIN_FAKE_MEDIA_TOKEN=1` | Today asks for a media token before it builds any request. With no Apple ID and no Secure Enclave that request fails, and the page is never asked for. The library answers with a token it makes up, and the request goes out. |
+| `DARWIN_NO_APPSSO=1` | CFNetwork's AppSSO check fails here (`-1000`), and jetpackassetd then never fetches the Today packs. The library tells every request in the processes it is loaded into to skip that check. |
+| `DARWIN_FIX_ICONS=1` | amp-api sometimes answers with a placeholder `iconArtwork` next to a real `artwork`. The library points the placeholder at the real picture, so the lists show icons. |
+| `DARWIN_HOST=ADDRESS` | Not needed. It names a computer running debugging helpers, which are not in this repository: a log sink on port 8100, a proxy on 8101 (with `DARWIN_PROXY_HOSTS=1`) and an SNI pipe on 8443. If it is not set, all three are off and every request goes straight out. sapd never uses it. |
 
-Each process reads `/var/hakios-store.conf` only once. After you change the file, kill the processes
+Each process reads `/var/darwin-store.conf` only once. After you change the file, kill the processes
 that use it. launchd starts the daemons again with the new settings, and the App Store reads them the
 next time you open it.
 
@@ -169,7 +169,7 @@ sign(47 bytes) -> signature 485 bytes    one line per signature asked for
 
 Before Wi-Fi connects, sapd may log `warning: initial signer setup failed (will retry on first
 request)`. This is normal: the first `/sign` request sets the signer up again. In the boot log, the
-signing library adds lines like `hakios: mescal: … -> sapd … bytes`. The App Store then opens on Today
+signing library adds lines like `darwin: mescal: … -> sapd … bytes`. The App Store then opens on Today
 with its stories, and Weather shows the forecast.
 
 ## When it does not work
@@ -178,6 +178,6 @@ with its stories, and Weather shows the forecast.
 | --- | --- |
 | There is no `/var/sapd.log` | The RAM disk was built without `STOREFRONT=1`, so there is no boot job. Or the system image was built without `SAPD_DIR`: then there is no `/usr/local/sapd`, the boot job fails without a message, and the store falls back to the phone's own path. |
 | `listening`, but no `signer ready`, and `sign(…) failed` lines | Whether the phone can reach `s.mzstatic.com` and `fpinit.itunes.apple.com`, and whether the four files are in `/usr/local/sapd-home/Library/Caches/ipatool/sap/apple-assets-v2/`. |
-| `hakios: mescal: … sapd gave nothing, falling back` | sapd is not running or does not answer on `127.0.0.1:8099`. |
-| Signatures are made, but the App Store stays on Loading or Today is empty | `STORE_PROCS` and the switches above, and the contents of `/var/hakios-store.conf` on the phone. |
+| `darwin: mescal: … sapd gave nothing, falling back` | sapd is not running or does not answer on `127.0.0.1:8099`. |
+| Signatures are made, but the App Store stays on Loading or Today is empty | `STORE_PROCS` and the switches above, and the contents of `/var/darwin-store.conf` on the phone. |
 | Apple answers 429 after many App Store restarts in a row | Apple's rate limit. Wait about 15 minutes. |

@@ -5,8 +5,8 @@
  * busy for is made again a little later. The calls the drivers make are the peripheral authentication
  * service's (PAS: an image of a DSP or the GPU's zap shader, authenticated and started by TrustZone).
  */
-#ifndef _HAKIOS_SCM_H
-#define _HAKIOS_SCM_H
+#ifndef _DARWIN_SCM_H
+#define _DARWIN_SCM_H
 
 #include <stdint.h>
 #include <kern/clock.h>
@@ -25,7 +25,7 @@
 #define SCM_THREE_VALUES        3
 #define SCM_VALUE_AND_BUFFER    (2 | 2 << 6)            /* two: a number, and the address of memory it may read and write */
 #define SCM_INTERRUPTED         1                       /* a call that was preempted says so, and is made again so */
-#define SCM_GAVE_UP             (-1000)                 /* hakios_scm_call(): never answered (see below) */
+#define SCM_GAVE_UP             (-1000)                 /* darwin_scm_call(): never answered (see below) */
 #define SCM_BUSY                (-12)                   /* TrustZone busy with another caller's call: asked again later */
 #define SCM_RESUMES_MOST        (1u << 20)              /* resumes of one call: a long hash is preempted by every interrupt */
 #define SCM_BUSY_TRIES          20                      /* as Linux's qcom_scm: 20 tries ... */
@@ -33,7 +33,7 @@
 
 /* One SMC, made again with the session TrustZone gave back for as long as it says it was preempted. */
 static inline int
-hakios_scm_once(uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t *answer)
+darwin_scm_once(uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t *answer)
 {
 #if defined(__arm64__) || defined(__aarch64__)
 	uint64_t session = 0;
@@ -71,7 +71,7 @@ hakios_scm_once(uint64_t function, uint64_t arguments, uint64_t first, uint64_t 
  * says it is too busy for is made again, as Linux makes it, SCM_BUSY_TRIES times SCM_BUSY_WAIT_MS apart.
  */
 static inline int
-hakios_scm_call(uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t *answer)
+darwin_scm_call(uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t *answer)
 {
 	int status = SCM_BUSY;
 
@@ -79,9 +79,9 @@ hakios_scm_call(uint64_t function, uint64_t arguments, uint64_t first, uint64_t 
 		if (tries != 0) {
 			delay_for_interval(SCM_BUSY_WAIT_MS, NSEC_PER_MSEC);
 		}
-		status = hakios_scm_once(function, arguments, first, second, third, answer);
+		status = darwin_scm_once(function, arguments, first, second, third, answer);
 	}
 	return status;
 }
 
-#endif /* _HAKIOS_SCM_H */
+#endif /* _DARWIN_SCM_H */

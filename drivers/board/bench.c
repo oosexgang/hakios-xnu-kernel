@@ -16,11 +16,11 @@
 
 #include "log.h"
 
-extern void hakios_tl(const char *format, ...) __printflike(1, 2);
+extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
 
 /* (the loader's log as well: the kernel's own log of a run keeps only its end) */
-#define tell hakios_say
+#define tell darwin_say
 
 /*
  * Boot-arg membench=1: how fast this processor reads, writes and copies memory, in MB a second
@@ -202,12 +202,12 @@ load_thread(void *arg __unused, wait_result_t wr __unused)
 			}
 		}
 		then = now;
-		hakios_tl("%s\n", line);
+		darwin_tl("%s\n", line);
 	}
 }
 
 void
-hakios_cpuload_start(void)
+darwin_cpuload_start(void)
 {
 	thread_t thread;
 
@@ -221,7 +221,7 @@ hakios_cpuload_start(void)
 
 /* (which of the two above, if any) */
 void
-hakios_membench(void)
+darwin_membench(void)
 {
 	uint32_t mode = 0;
 

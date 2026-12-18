@@ -15,8 +15,8 @@
  * +557 mA with the cell sagging to 4.27 V while the system started, -340 to -400 mA at 4.39-4.41 V once it rested on
  * a computer's port).
  */
-#ifndef HAKIOS_BATTERY_CORE_H
-#define HAKIOS_BATTERY_CORE_H
+#ifndef DARWIN_BATTERY_CORE_H
+#define DARWIN_BATTERY_CORE_H
 
 #define BAT_R_MOHM              80      /* the cell's and its path's resistance: redwood's readings above, 4347 mV at +557 mA and 4410 at -397 */
 #define BAT_AGREE_TENTHS        150     /* the firmware's figure is believed within 15 points of the voltage's */
@@ -133,7 +133,7 @@ bat_shown_tenths(int shown, int estimate, int gaining)
  *                  lets the current fall as the cell fills, so the last part takes longer than this says and the
  *                  figure is corrected as the average follows the current down
  *
- * Currents here are Darwin's way round (struct hakios_battery_state): more than 0 while the battery takes charge.
+ * Currents here are Darwin's way round (struct darwin_battery_state): more than 0 while the battery takes charge.
  */
 #define BAT_TIME_UNKNOWN        (-1)    /* not known (yet): Darwin's own word for it in TimeRemaining */
 #define BAT_TIME_OFF            (-2)    /* nothing is to be said of it at all (boot-arg battery_time=0) */
@@ -225,4 +225,4 @@ bat_time_minutes(const struct bat_time *t, int charge_uah, int full_uah)
 	return minutes > BAT_TIME_MOST_MINUTES ? BAT_TIME_UNKNOWN : (int)minutes;
 }
 
-#endif /* HAKIOS_BATTERY_CORE_H */
+#endif /* DARWIN_BATTERY_CORE_H */

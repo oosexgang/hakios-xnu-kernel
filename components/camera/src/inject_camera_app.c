@@ -1,11 +1,11 @@
 /*
- * libhakios-camapp.dylib: Camera.app's preview given a size (iOS 26/27; etc/inject.conf names Camera).
+ * libdarwin-camapp.dylib: Camera.app's preview given a size (iOS 26/27; etc/inject.conf names Camera).
  *
  * The preview is an AVSpatialOverCaptureVideoPreviewLayer whose one sublayer shows the session's image queue
  * (contents a CASlotProxy). AVFoundation sizes that sublayer from the over-capture geometry: the wide camera's
  * frame within the ultra wide's, from their base zoom factors -- and there is one camera here, whose camera
  * information has no base zoom factor (cameracaptured's preview stitcher reads it as 0 too). The size came out
- * 0x0 at the layer's centre (a layer dump on com.hakios.layers, logs/041316-run.log in hakios-sm7325): the frames
+ * 0x0 at the layer's centre (a layer dump on com.darwin.layers, logs/041316-run.log in hakios-sm7325): the frames
  * reached the image queue about 8 a second, cameracaptured and the window server did their work, and the preview
  * was black. A sublayer of the preview layer given an empty or NaN size takes the preview layer's bounds instead:
  * the picture fills the preview, as AVLayerVideoGravityResizeAspectFill would with one camera.
@@ -83,7 +83,7 @@ fix(id self, rect *r, const char *what)
 	}
 	if (!told) {
 		told = 1;
-		say("hakios: Camera: the preview's picture layer was given %s %g,%g %gx%g: the preview layer's %gx%g instead\n", what,
+		say("darwin: Camera: the preview's picture layer was given %s %g,%g %gx%g: the preview layer's %gx%g instead\n", what,
 		    r->x, r->y, r->w, r->h, bounds.w, bounds.h);
 	}
 	*r = bounds;
@@ -133,7 +133,7 @@ fix_sublayers(id self)
 		}
 		if (told < 3) {
 			told++;
-			say("hakios: Camera: the preview's sublayer %s had bounds %g,%g %gx%g at layout: the preview's %gx%g instead\n",
+			say("darwin: Camera: the preview's sublayer %s had bounds %g,%g %gx%g at layout: the preview's %gx%g instead\n",
 			    object_getClassName(sub), b.x, b.y, b.w, b.h, bounds.w, bounds.h);
 		}
 		original_set_bounds(sub, sel_registerName("setBounds:"), (rect){ 0, 0, bounds.w, bounds.h });
@@ -231,11 +231,11 @@ camera_app_init(void)
 	bounds = class_getInstanceMethod(layer, sel_registerName("setBounds:"));
 	frame = class_getInstanceMethod(layer, sel_registerName("setFrame:"));
 	if (preview_class == Nil || bounds == NULL || frame == NULL) {
-		say("hakios: Camera: no AVCaptureVideoPreviewLayer or CALayer setters here: the preview is left alone\n");
+		say("darwin: Camera: no AVCaptureVideoPreviewLayer or CALayer setters here: the preview is left alone\n");
 		return;
 	}
 	original_set_bounds = (void (*)(id, SEL, rect))method_setImplementation(bounds, (IMP)set_bounds);
 	original_set_frame = (void (*)(id, SEL, rect))method_setImplementation(frame, (IMP)set_frame);
 	hook_layout();
-	say("hakios: Camera: a sublayer of the preview layer without a size takes the preview's\n");
+	say("darwin: Camera: a sublayer of the preview layer without a size takes the preview's\n");
 }

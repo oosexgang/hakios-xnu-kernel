@@ -22,12 +22,12 @@
  * module's enable and then the channel's are written 0 whatever went before, with nothing read
  * first (off never waits on a read that may fail), then both read back, and written again, a few
  * times, until they read back off. Transfers through the arbiter are made one at a time with the
- * buttons' driver (hakios_spmi_lock()): two at once, and it drops one.
+ * buttons' driver (darwin_spmi_lock()): two at once, and it drops one.
  *
  * What Darwin's flashlight is on this machine: the loader says the camera has a flash (with torch=N,
  * /product/camera "flash": MobileGestalt's camera-flash, Control Center's flashlight button), and
- * libhakios-media.dylib in mediaserverd hands FigFlashlight, which finds no camera here, a device
- * of ours whose torch level is written to /dev/hakios-torch (userland/src/inject_media.c).
+ * libdarwin-media.dylib in mediaserverd hands FigFlashlight, which finds no camera here, a device
+ * of ours whose torch level is written to /dev/darwin-torch (userland/src/inject_media.c).
  *
  * Nothing here is done unless a boot-arg asks for it:
  *
@@ -35,7 +35,7 @@
  *              through it, the module's type, its registers, the PMIC's temperature alarm
  *   torch=2    ... and the light on once at Android's torch current for torch_secs (default 2),
  *              then off, every write read back
- *   torch=3    ... no light at the start; the light for Darwin until the run ends: /dev/hakios-torch
+ *   torch=3    ... no light at the start; the light for Darwin until the run ends: /dev/darwin-torch
  *              takes a level of 0 to 1000 (a 32-bit number; thousandths of Android's current, 0
  *              off) and the module is set to it -- never above Android's 125 mA; a read gives
  *              what is lit now
@@ -90,7 +90,7 @@ static bool broken, leaving;
  */
 static bool writing;
 
-HAKIOS_DEFINE_SAY(!leaving && ml_get_interrupts_enabled())
+DARWIN_DEFINE_SAY(!leaving && ml_get_interrupts_enabled())
 
 /*
  * The events that matter (lit, off, cut, trouble) are also kept, and said again at the run's end:
@@ -123,7 +123,7 @@ note(const char *format, ...)
 #include "mmio.h"
 #include "time.h"
 
-#define wait_ms(ms)             hakios_wait_ms((ms), leaving)   /* (spun on the way out) */
+#define wait_ms(ms)             darwin_wait_ms((ms), leaving)   /* (spun on the way out) */
 
 /* ---- the PMIC arbiter (versions 5 to 8: board/spmi.h) -------------------------------------------- */
 
@@ -141,7 +141,7 @@ struct peripheral {
 static struct peripheral flash = { .name = "the PM8350C's flash LED module" };
 static struct peripheral alarm = { .name = "the PM8350C's temperature alarm" };
 
-static struct hakios_spmi arb;
+static struct darwin_spmi arb;
 static uint8_t alarm_subtype;
 
 /* (the arbiter one transfer at a time with the buttons' driver; at the run's end the others are stopped, perhaps holding it) */
@@ -149,7 +149,7 @@ static void
 lock(void)
 {
 	if (!leaving) {
-		hakios_spmi_lock();
+		darwin_spmi_lock();
 	}
 }
 
@@ -157,7 +157,7 @@ static void
 unlock(void)
 {
 	if (!leaving) {
-		hakios_spmi_unlock();
+		darwin_spmi_unlock();
 	}
 }
 
@@ -190,7 +190,7 @@ spmi_read_once(const struct peripheral *p, uint8_t reg, uint8_t *bytes, uint32_t
 		return "no channel";
 	}
 	lock();
-	problem = hakios_spmi_read(hakios_spmi_observer(&arb, p->channel), reg, bytes, count);
+	problem = darwin_spmi_read(darwin_spmi_observer(&arb, p->channel), reg, bytes, count);
 	unlock();
 	return problem;
 }
@@ -246,7 +246,7 @@ send(uint8_t reg, uint8_t value)
 
 	for (int tries = 0; tries < 3; tries++) {
 		lock();
-		problem = hakios_spmi_write(flash.write, reg, value);
+		problem = darwin_spmi_write(flash.write, reg, value);
 		unlock();
 		if (problem == NULL || strcmp(problem, SPMI_SAYS_DROPPED) != 0) {
 			break;
@@ -274,7 +274,7 @@ put(uint8_t reg, uint8_t value)
 		return false;
 	}
 	/* (the channel is still the module's: its entry in the arbiter's table is looked at again) */
-	if (SPMI_ID_OF(hakios_spmi_channel_map(&arb, flash.channel)) != flash.id) {
+	if (SPMI_ID_OF(darwin_spmi_channel_map(&arb, flash.channel)) != flash.id) {
 		give_up("the arbiter's channel is no longer the flash module's");
 		return false;
 	}
@@ -305,7 +305,7 @@ put_off(uint8_t reg)
 		give_up("a write that may not be made");
 		return false;
 	}
-	if (SPMI_ID_OF(hakios_spmi_channel_map(&arb, flash.channel)) != flash.id) {
+	if (SPMI_ID_OF(darwin_spmi_channel_map(&arb, flash.channel)) != flash.id) {
 		give_up("the arbiter's channel is no longer the flash module's");
 		return false;
 	}
@@ -346,12 +346,12 @@ static void
 find_channel(struct peripheral *p)
 {
 	for (uint32_t n = 0; n < arb.channels; n++) {
-		uint32_t map = hakios_spmi_channel_map(&arb, n), owner;
+		uint32_t map = darwin_spmi_channel_map(&arb, n), owner;
 
 		if (map == 0 || SPMI_ID_OF(map) != p->id) {
 			continue;
 		}
-		owner = hakios_spmi_channel_owner(&arb, n);
+		owner = darwin_spmi_channel_owner(&arb, n);
 		say("torch: channel %u is %s (%#x); written by system %u%s\n", n, p->name, map, owner,
 		    owner == arb.system ? ", which is us" : "");
 		if (!p->found || owner == arb.system) {
@@ -410,7 +410,7 @@ trouble(void)
 		return why;
 	}
 	/* (a battery never heard of guards nothing, as before; one heard of and gone quiet is not known to be cool) */
-	if (hakios_battery_went_quiet()) {
+	if (darwin_battery_went_quiet()) {
 		return "the battery's temperature, known earlier, is no longer reported (its source went quiet)";
 	}
 	return NULL;
@@ -422,7 +422,7 @@ too_warm(void)
 {
 	static char why[60];
 	static bool warm;
-	int c = hakios_battery_temperature();
+	int c = darwin_battery_temperature();
 
 	if (c >= WARM_BATTERY_C) {
 		warm = true;
@@ -597,11 +597,11 @@ serve(void)
 	bool waiting_for_off = false;           /* cut at the limit: dark until Darwin asks for 0 */
 	int major = cdevsw_add(-1, &torch_cdevsw);
 
-	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "hakios-torch") == NULL) {
-		say("torch: /dev/hakios-torch cannot be made\n");
+	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "darwin-torch") == NULL) {
+		say("torch: /dev/darwin-torch cannot be made\n");
 		return;
 	}
-	say("torch: THE LIGHT IS DARWIN'S (/dev/hakios-torch) from here on, until the run ends: at most Android's %u mA, %u s at a "
+	say("torch: THE LIGHT IS DARWIN'S (/dev/darwin-torch) from here on, until the run ends: at most Android's %u mA, %u s at a "
 	    "time (0: no limit)\n", ANDROID_TORCH_MA, max_secs);
 	while (!broken) {
 		uint32_t want = wanted;
@@ -609,7 +609,7 @@ serve(void)
 
 		__atomic_store_n(&writing, true, __ATOMIC_SEQ_CST);
 		if (__atomic_load_n(&leaving, __ATOMIC_SEQ_CST)) {
-			break;                  /* (the run's end has the light now: hakios_torch_quiesce()) */
+			break;                  /* (the run's end has the light now: darwin_torch_quiesce()) */
 		}
 
 		if (want == 0) {
@@ -638,7 +638,7 @@ serve(void)
 				if (want == 0) {
 					note("off (Darwin asked for 0)");
 				} else {
-					note("ON (Darwin asked for %u of 1000; the battery %d C)", wanted, hakios_battery_temperature());
+					note("ON (Darwin asked for %u of 1000; the battery %d C)", wanted, darwin_battery_temperature());
 				}
 				applied = want;
 				shown = want;
@@ -701,7 +701,7 @@ torch_thread(__unused void *parameter, __unused wait_result_t result)
 
 	say("torch: level %u: %s\n", level, level == 1 ? "a look, reading only" : level == 2 ? "the light on once" :
 	    "the light for Darwin");
-	if (!hakios_spmi_map(&arb)) {
+	if (!darwin_spmi_map(&arb)) {
 		say("torch: PMIC arbiter version %#x, not 5, 7 or 8: nothing done\n", arb.version);
 		goto out;
 	}
@@ -729,7 +729,7 @@ torch_thread(__unused void *parameter, __unused wait_result_t result)
 		say("torch: the channel is not ours to write through: nothing written\n");
 		goto out;
 	}
-	flash.write = hakios_spmi_map_write(&arb, flash.channel);
+	flash.write = darwin_spmi_map_write(&arb, flash.channel);
 	PE_parse_boot_argn("torch_max_s", &max_secs, sizeof(max_secs));
 	max_secs = max_secs > 3600 ? 3600 : max_secs;
 	if (level == 2) {
@@ -776,31 +776,31 @@ out:
 }
 
 void
-hakios_torch_init(void)
+darwin_torch_init(void)
 {
 	thread_t thread;
 
 	if (!PE_parse_boot_argn("torch", &level, sizeof(level)) || level == 0) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_TORCH_PM8350C)) {
+	if (!darwin_board_has(DARWIN_HAS_TORCH_PM8350C)) {
 		/* every address below is one phone's: not on a board that does not say it is wired the same */
 		say("torch: disabled: this board's board.dts lists no \"torch-pm8350c\"\n");
 		level = 0;
 		return;
 	}
-	if (hakios_board()->spmi.core == 0 || hakios_board()->spmi.channels == 0) {
+	if (darwin_board()->spmi.core == 0 || darwin_board()->spmi.channels == 0) {
 		say("torch: disabled: the SoC file's spmi { } does not say where the arbiter and its channels are\n");
 		level = 0;
 		return;
 	}
-	if (hakios_board()->torch.flash == 0 || hakios_board()->torch.temp_alarm == 0) {
+	if (darwin_board()->torch.flash == 0 || darwin_board()->torch.temp_alarm == 0) {
 		say("torch: disabled: the board file does not say which peripherals of the PMIC the light is (torch { })\n");
 		level = 0;
 		return;
 	}
-	flash.id = hakios_board()->torch.flash;
-	alarm.id = hakios_board()->torch.temp_alarm;
+	flash.id = darwin_board()->torch.flash;
+	alarm.id = darwin_board()->torch.temp_alarm;
 	level = level > 3 ? 3 : level;
 	if (kernel_thread_start(torch_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
@@ -809,7 +809,7 @@ hakios_torch_init(void)
 
 /* At the run's end and on a panic's way out: the light off, if it was ever lit. */
 void
-hakios_torch_quiesce(void)
+darwin_torch_quiesce(void)
 {
 	uint8_t module = 0xff, channels = 0xff, target = 0xff;
 

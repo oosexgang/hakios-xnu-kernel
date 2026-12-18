@@ -1,5 +1,5 @@
 # Board hardware config for Xiaomi POCO X5 Pro 5G (redwood)
-include device/common/HakiOSConfig.mk
+include device/common/DarwinConfig.mk
 
 TARGET_BOARD_PLATFORM := yupik
 TARGET_BOOTLOADER_BOARD_NAME := redwood

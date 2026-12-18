@@ -2,7 +2,7 @@
 # build.config.bench -- a run on the phone (./bench reads it after kernel/env.sh's build.config): which board,
 # how long a run lasts, how often its log is fetched while it runs.
 # shellcheck source=build.config.arm64
-. "$HAKIOS/build.config.arm64"
+. "$DARWIN_TREE/build.config.arm64"
 
 # the board: unset, the only device package here with a uefi { } node (tools/device.py add NAME)
 export BENCH_BOARD=${BENCH_BOARD:-}

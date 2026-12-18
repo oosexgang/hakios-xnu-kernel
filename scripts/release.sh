@@ -7,7 +7,7 @@
 #   1. the checkout has nothing uncommitted (what is released is a commit, not a working copy)
 #   2. tools/check-publishable.sh finds nothing (no binaries, firmware, Apple's files, home paths, keys)
 #   3. make check passes (--no-check leaves it out, when it has just been run)
-#   4. build/release/hakios-kernel-VERSION.tar.gz: `git archive` of HEAD, everything under hakios-kernel-VERSION/,
+#   4. build/release/darwin-kernel-VERSION.tar.gz: `git archive` of HEAD, everything under darwin-kernel-VERSION/,
 #      with .tracked-files beside it: the list of its files, which the checks of a tree that has no git go over
 #      (tools/files.py), so that make check runs in the unpacked tarball as it does in a checkout
 #   5. build/release/SHA256SUMS, and build/release/NOTES.md: the CHANGELOG's sections that are not released yet
@@ -20,8 +20,8 @@ TOP=$(cd "$(dirname "$0")/.." && pwd)
 cd "$TOP"
 die() { echo "release.sh: $*" >&2; exit 1; }
 # the tarball's name, its folder, its compression: build.config.release (RELEASE_BUILD_CONFIG: another file of the top)
-HAKIOS=$TOP
-export HAKIOS
+DARWIN_TREE=$TOP
+export DARWIN_TREE
 # shellcheck source=../build.config.release
 . "$TOP/${RELEASE_BUILD_CONFIG:-build.config.release}"
 [[ $RELEASE_GZIP_LEVEL =~ ^[1-9]$ ]] || die "RELEASE_GZIP_LEVEL is 1 to 9: $RELEASE_GZIP_LEVEL"
@@ -60,7 +60,7 @@ touch -d "@$(git log -1 --format=%ct)" "$listing/.tracked-files"
 git archive --format=tar --prefix="$name/" --add-file="$listing/.tracked-files" HEAD | gzip -n "-$RELEASE_GZIP_LEVEL" > "$out/$name.tar.gz"
 (cd "$out" && sha256sum "$name.tar.gz" > SHA256SUMS)
 {
-	echo "# HakiOS kernel $version"
+	echo "# Darwin kernel $version"
 	echo
 	echo "The sources at commit $commit ($(git log -1 --format=%cs))."
 	echo
@@ -69,6 +69,6 @@ git archive --format=tar --prefix="$name/" --add-file="$listing/.tracked-files" 
 } > "$out/NOTES.md"
 echo "release.sh: $out/$name.tar.gz ($(du -h "$out/$name.tar.gz" | cut -f1)), SHA256SUMS, NOTES.md"
 if [ -n "$tag" ]; then
-	git tag -a "v$version" -m "HakiOS kernel $version" "$commit"
+	git tag -a "v$version" -m "Darwin kernel $version" "$commit"
 	echo "release.sh: the tag v$version is made here; git push origin v$version publishes it"
 fi

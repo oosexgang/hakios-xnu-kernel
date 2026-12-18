@@ -295,7 +295,7 @@ pub fn analyze_log_str(contents: &str) -> LogMetrics {
             {
                 m.peak_trapped_timers_per_sec = m.peak_trapped_timers_per_sec.max(rate);
             }
-        } else if line.contains("hakios: crash mobileactivation") {
+        } else if line.contains("darwin: crash mobileactivation") {
             m.mad_crashes += 1;
         } else if line.contains("ArcturusEngine[") && line.contains(": compiled ") {
             m.kernel_compiles += 1;
@@ -393,15 +393,15 @@ mod tests {
         assert!(status.percent() > 50.0);
 
         let sample_log = "\
-hakios: arcturus-hud: attached iOS 27 dialog to SBCoverSheetWindow (lvl=1050)\n\
-hakios: arcturus-hud: Start tapped by user\n\
+darwin: arcturus-hud: attached iOS 27 dialog to SBCoverSheetWindow (lvl=1050)\n\
+darwin: arcturus-hud: Start tapped by user\n\
 ArcturusEngine[backboardd 36]: cache warmup: preloaded 637 stages (7 folds) into memory\n\
 ArcturusEngine[iconservicesagent 80]: compiled ci_clampRect: 4 resources\n\
 fps: 556.495: 119 frames, 118.2 a second while moving (119 in 1006 ms), longest 15 ms, 0 over 20 ms, 0 over 34\n\
 fps: 545.713: 48 frames, 72.0 a second while moving (43 in 597 ms), longest 66 ms, 5 over 20 ms, 4 over 34\n\
 thermal: 80.2 C: held back 4 of 7 (rows 4 5 5)\n\
 tl: k 1114 looks (0 while the interface moved), 9 times the small cores taken, 10 times parked again, parked now;; timer reads trapped: 25982/s\n\
-hakios: crash mobileactivation[397] signal 6\n";
+darwin: crash mobileactivation[397] signal 6\n";
 
         let metrics = analyze_log_str(sample_log);
         assert!(metrics.hud_attached);

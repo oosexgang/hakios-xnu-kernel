@@ -40,7 +40,7 @@
 
 #include "MiniDrivers.h"
 
-extern "C" void hakios_tl(const char * format, ...) __printflike(1, 2);
+extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
 
 enum {
 	kMiniReportOpen = 0,
@@ -298,7 +298,7 @@ IOReportUserClient::configure(const void * bytes, size_t size, uint64_t * token)
 		IOReturn ret = driver->service->configureReport(driver->list, kIOReportGetDimensions, &elements, NULL);
 
 		if (ret != kIOReturnSuccess || elements < 0 || total + (uint32_t) elements > REPORT_MAX_ELEMENTS) {
-			hakios_tl("MiniIOReport: %s gives %d elements for %u channels (%#x): left out\n",
+			darwin_tl("MiniIOReport: %s gives %d elements for %u channels (%#x): left out\n",
 			    driver->service->getName(), elements, driver->list->nchannels, ret);
 			driver->service->release();
 			driver->service = NULL;
@@ -524,7 +524,7 @@ MiniIOReportStart(void)
 
 	if (resources == NULL || hub == NULL || !hub->init() || !hub->attach(resources)) {
 		OSSafeReleaseNULL(hub);
-		hakios_tl("MiniIOReport: cannot create the service\n");
+		darwin_tl("MiniIOReport: cannot create the service\n");
 		return;
 	}
 	if (!hub->start(resources)) {

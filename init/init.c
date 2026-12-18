@@ -1,7 +1,7 @@
 /*
  * Process 1 of the Darwin bring-up, until it hands over to the real launchd.
  *
- * It lives in the small image mounted on /hakios (see stage0.c) and
+ * It lives in the small image mounted on /darwin (see stage0.c) and
  *   - mounts a memory filesystem on /private/var and creates the directories
  *     a system expects there;
  *   - checks what the kernel can do for user space, one line per check;
@@ -10,7 +10,7 @@
  *   - halts the machine if it is still process 1 after that.
  *
  * Started with a file name by anything else, it is a command runner: that is
- * how a launchd job (LaunchDaemons/com.hakios.demo.plist) runs a list of
+ * how a launchd job (LaunchDaemons/com.darwin.demo.plist) runs a list of
  * commands.
  */
 #include "mini.h"
@@ -122,7 +122,7 @@ synthetic_dir(const char *path)
  * root_apfs=DEV: the root is to be the Darwin root volume on /dev/DEV -- the phone's flash, read
  * only.  The kernel has started off the boot volume of flashboot.apfs (the resident image, md0,
  * its first container: stage0, firmware, mount points; the OS cryptex with the dyld shared cache
- * is its second container) and stage0 has mounted this image on /hakios.  What the big system image changes in Darwin (userland/userland/build.sh) is put in place on
+ * is its second container) and stage0 has mounted this image on /darwin.  What the big system image changes in Darwin (userland/userland/build.sh) is put in place on
  * the volume instead, without writing to it:
  *   - our choice of launchd jobs instead of Darwin's 500 (this image's LaunchDaemons, and
  *     nothing for NanoLaunchDaemons, LaunchAngels, nor xpc's launchd.plist, which launchd
@@ -133,11 +133,11 @@ synthetic_dir(const char *path)
  *     entry of the volume -- not a mount, which whatever registers the system's
  *     applications passed over), made before /private/var is covered by a memory
  *     filesystem.
- * Then the volume becomes the root (sysctl kern.hakios_switch_root) and the boot volume
+ * Then the volume becomes the root (sysctl kern.darwin_switch_root) and the boot volume
  * goes to its /private/preboot, the cryptexes onto that volume's Cryptexes/OS and App: the Darwin
  * volume's /System/Cryptexes/OS and App point to /private/preboot/Cryptexes/OS and App, and the
  * kernel takes a shared cache from the first.  This
- * image goes along with it, to /private/preboot/hakios, and is bound back on /hakios, a
+ * image goes along with it, to /private/preboot/darwin, and is bound back on /darwin, a
  * synthetic directory of the volume.  The boot-args stay those of a RAM disk (rd=md0),
  * which is what launchd reads to leave out the boot tasks of a real device.
  */
@@ -208,7 +208,7 @@ flash_root(const char *dev)
 	 * A system image of ours (darwin/tools/mkimage26.py: /sbin/launchd is stage0, Apple's is launchd.darwin) has in
 	 * it what is put in place below on Apple's own volume: our launchd jobs, which Darwin 26 and 27 take for
 	 * system services only from the system volume itself, the audio device, the applications in
-	 * /Applications, the dyld shared cache, a /hakios. It only becomes the root.
+	 * /Applications, the dyld shared cache, a /darwin. It only becomes the root.
 	 */
 	if (stat("/flash/sbin/launchd.darwin", &fw_st) == 0) {
 		printf("  a system image of ours: its jobs, applications and shared cache are in it\n");
@@ -216,20 +216,20 @@ flash_root(const char *dev)
 			/* which one (mkimage26 writes a new UUID into each): what is on the flash, seen from here */
 			char id[64];
 
-			printf("  its image id: %s\n", first_line("/flash/System/Library/CoreServices/HakiosImageID", id, sizeof(id)) ? id : "none (older than image ids)");
+			printf("  its image id: %s\n", first_line("/flash/System/Library/CoreServices/DarwinImageID", id, sizeof(id)) ? id : "none (older than image ids)");
 		}
-		ok = sysctlbyname("kern.hakios_switch_root", NULL, NULL, "/flash private/preboot", 22) == 0;
+		ok = sysctlbyname("kern.darwin_switch_root", NULL, NULL, "/flash private/preboot", 22) == 0;
 		if (!ok) {
 			printf("  switching the root: %s\n", strerror(errno));
 		}
 		check(ok, "the system image is the root, the RAM part of the boot on /private/preboot");
 		if (ok) {
 			chdir("/");
-			check(bind_dir("/private/preboot/hakios", "/hakios"), "this image back on /hakios");
+			check(bind_dir("/private/preboot/darwin", "/darwin"), "this image back on /darwin");
 		}
 		return;
 	}
-	check(synthetic_dir("/flash/hakios"), "a synthetic /hakios on it, for this image");
+	check(synthetic_dir("/flash/darwin"), "a synthetic /darwin on it, for this image");
 	check(bind_dir(in_image("/LaunchDaemons"), "/flash/System/Library/LaunchDaemons") &&
 	    bind_dir(in_image("/empty"), "/flash/System/Library/NanoLaunchDaemons") &&
 	    bind_dir(in_image("/empty"), "/flash/System/Library/LaunchAngels") &&
@@ -284,7 +284,7 @@ flash_root(const char *dev)
 	printf("  %d applications waiting to be installed, %d of them in /Applications\n", apps, bound);
 	check(apps > 0 && bound == apps, "the first boot's applications in /Applications");
 
-	ok = sysctlbyname("kern.hakios_switch_root", NULL, NULL, "/flash private/preboot", 22) == 0;
+	ok = sysctlbyname("kern.darwin_switch_root", NULL, NULL, "/flash private/preboot", 22) == 0;
 	if (!ok) {
 		printf("  switching the root: %s\n", strerror(errno));
 	}
@@ -303,7 +303,7 @@ flash_root(const char *dev)
 	 */
 	mount_cryptex("OS", ",c=1", devpath);
 	mount_cryptex("App", ",c=2", devpath);
-	check(bind_dir("/private/preboot/hakios", "/hakios"), "this image back on /hakios");
+	check(bind_dir("/private/preboot/darwin", "/darwin"), "this image back on /darwin");
 	flash_root_mode = 1;
 }
 
@@ -1056,12 +1056,12 @@ static int host_rtc_offset_known;
  */
 #define VAR_APFS_DEV    "/dev/ufs_darwin_var"
 #define VAR_APFS_RAW    "/dev/rufs_darwin_var"
-#define VAR_APFS_MOVED  "/private/var/.hakios-var-moved"
+#define VAR_APFS_MOVED  "/private/var/.darwin-var-moved"
 #define MG_CACHE        "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/" \
                         "com.apple.MobileGestalt.plist"
 /* which system image this is (mkimage26 writes a new UUID into each), and which one LaunchServices' database was made under */
-#define IMAGE_ID        "/System/Library/CoreServices/HakiosImageID"
-#define IMAGE_ID_KEPT   "/private/var/db/hakios-image-id"
+#define IMAGE_ID        "/System/Library/CoreServices/DarwinImageID"
+#define IMAGE_ID_KEPT   "/private/var/db/darwin-image-id"
 #define LS_DAEMONS      "/private/var/mobile/Containers/Data/InternalDaemon"
 static int var_is_apfs;
 
@@ -2371,7 +2371,7 @@ test_time(void)
 
 /*
  * etc/inject.conf is one line, "LIBRARY NAME NAME ...": the kernel starts the programs with
- * these file names with the library inserted (sysctl kern.exec_inject, see libhakios).
+ * these file names with the library inserted (sysctl kern.exec_inject, see libdarwin).
  */
 static void
 configure_inject(void)
@@ -2449,8 +2449,8 @@ main(int argc, char **argv, char **envp)
 	}
 
 	(void)envp;
-	if (argc > 0 && strncmp(argv[0], "/hakios/", sizeof("/hakios/") - 1) == 0) {
-		base = "/hakios";
+	if (argc > 0 && strncmp(argv[0], "/darwin/", sizeof("/darwin/") - 1) == 0) {
+		base = "/darwin";
 	}
 	/* Not process 1: a command runner, "init FILE" (this is how a launchd job runs a list of commands). */
 	if (getpid() != 1) {

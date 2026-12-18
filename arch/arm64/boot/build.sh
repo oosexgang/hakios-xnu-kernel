@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the XNU loader as a freestanding AArch64 UEFI application: clang and lld, no EDK2.
 # platforms.h (the boards it knows) is made here, by tools/gen_headers.py, from the device packages that
-# are there (arch/arm64/boot/dts/, HAKIOS_DEVICES): the loader knows the boards it was built with.
+# are there (arch/arm64/boot/dts/, DARWIN_DEVICES): the loader knows the boards it was built with.
 #
 # LOADER_IDENTITY=FILE: the identity Darwin is told (a header mkidentity.py made from another iPhone's device tree) in
 # place of identity.h -- the one of the iPhone whose files the system image holds. Darwin 27.2's 24B119 for iPhone12,1
@@ -20,8 +20,8 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)     # (the repository: this is arch/arm64/boot)
 # the compiler, the linker, the load address, more flags: build.config.loader (LOADER_BUILD_CONFIG: another file of the top)
-HAKIOS=$TOP
-export HAKIOS
+DARWIN_TREE=$TOP
+export DARWIN_TREE
 # shellcheck source=../../../build.config.loader
 . "$TOP/${LOADER_BUILD_CONFIG:-build.config.loader}"
 DT=${IDENTITY:-${IOS:-$TOP/../ios27}/DeviceTree.bin}

@@ -8,7 +8,7 @@
  * flags; 16 bytes) that this processor fills and the hardware consumes, and an event ring the
  * hardware fills with one event per finished TRE. Writing a doorbell register tells the hardware
  * how far the ring is filled; the event ring's write pointer, read from a register, tells us how
- * far the hardware got. No interrupt is used: the interface's thread polls (hakios_cell.c).
+ * far the hardware got. No interrupt is used: the interface's thread polls (darwin_cell.c).
  *
  * What this processor needs, as Linux's driver sets them up for IPA 4.11 (drivers/net/ipa,
  * ipa_data-v4.11.c, gsi.c, ipa_endpoint.c, ipa_cmd.c, ipa_table.c; the register layout from
@@ -22,7 +22,7 @@
  *   - the modem receive endpoint (16, channel 7): IP packets from the modem, QMAP-framed, several
  *     per buffer (the IPA aggregates them until 12 KB or 500 us).
  * No checksum offload, no status packets: the network stack computes its checksums itself and
- * the modem is told QMAP without checksum (hakios_mpss.c, WDA Set Data Format).
+ * the modem is told QMAP without checksum (darwin_mpss.c, WDA Set Data Format).
  *
  * All of this is done before the modem starts (Linux does the same): the tables the commands
  * write hold pointers to one "zero rule", and the modem then writes its own rules into its part
@@ -49,7 +49,7 @@ extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern uint64_t kvtophys(vm_offset_t va);
 extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);
 
-static LCK_GRP_DECLARE(ipa_lock_group, "hakios-ipa");
+static LCK_GRP_DECLARE(ipa_lock_group, "darwin-ipa");
 static LCK_MTX_DECLARE(ipa_lock, &ipa_lock_group);
 
 /* ---- the registers ---------------------------------------------------------------------------- */
@@ -711,7 +711,7 @@ transmit_event(struct channel *ch, const struct event *e, __unused void *context
 }
 
 bool
-hakios_ipa_transmit(uint8_t mux, const void *packet, size_t length)
+darwin_ipa_transmit(uint8_t mux, const void *packet, size_t length)
 {
 	struct channel *ch = &modem_tx;
 	uint32_t slot;
@@ -752,7 +752,7 @@ hakios_ipa_transmit(uint8_t mux, const void *packet, size_t length)
 }
 
 unsigned
-hakios_ipa_poll(void (*receive)(uint8_t mux, const uint8_t *packet, size_t length))
+darwin_ipa_poll(void (*receive)(uint8_t mux, const uint8_t *packet, size_t length))
 {
 	struct receive_context rc = { receive, 0 };
 
@@ -772,20 +772,20 @@ hakios_ipa_poll(void (*receive)(uint8_t mux, const uint8_t *packet, size_t lengt
 }
 
 void
-hakios_ipa_modem_endpoints(uint32_t *to_modem, uint32_t *from_modem)
+darwin_ipa_modem_endpoints(uint32_t *to_modem, uint32_t *from_modem)
 {
 	*to_modem = modem_tx.endpoint;          /* 2: what Linux exports as modem/tx_endpoint_id */
 	*from_modem = modem_rx.endpoint;        /* 16: modem/rx_endpoint_id */
 }
 
 bool
-hakios_ipa_data_ready(void)
+darwin_ipa_data_ready(void)
 {
 	return ready;
 }
 
 void
-hakios_ipa_data_stop(bool leaving)
+darwin_ipa_data_stop(bool leaving)
 {
 	if (!ready) {
 		return;
@@ -802,10 +802,10 @@ hakios_ipa_data_stop(bool leaving)
 
 /*
  * The channels' states are the GSI's registers: looked at only while the data path is up, under the lock
- * hakios_ipa_data_stop() takes, since en1's poll goes on asking for this line after the IPA's clock is off.
+ * darwin_ipa_data_stop() takes, since en1's poll goes on asking for this line after the IPA's clock is off.
  */
 void
-hakios_ipa_status(char *to, size_t size)
+darwin_ipa_status(char *to, size_t size)
 {
 	bool locked = ready;            /* (stopped: no lock, as on the way out, where none may be taken) */
 	int length;
@@ -832,7 +832,7 @@ hakios_ipa_status(char *to, size_t size)
 /* ---- setting up ---------------------------------------------------------------------------------- */
 
 bool
-hakios_ipa_data_setup(void)
+darwin_ipa_data_setup(void)
 {
 	uint32_t status, shared;
 	char line[256];
@@ -915,7 +915,7 @@ hakios_ipa_data_setup(void)
 		return false;
 	}
 	ready = true;
-	hakios_ipa_status(line, sizeof(line));
+	darwin_ipa_status(line, sizeof(line));
 	printf("ipa: THE DATA PATH IS UP: endpoints %u (commands), %u (LAN in), %u (to the modem), %u (from the modem); the tables set; %s\n",
 	    command.endpoint, lan_rx.endpoint, modem_tx.endpoint, modem_rx.endpoint, line);
 	return true;

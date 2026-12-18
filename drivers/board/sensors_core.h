@@ -10,8 +10,8 @@
  * auto-rotate reads. The gyroscope and magnetometer, when a later piece feeds Darwin device motion, scale
  * through sensor_to_darwin() the same way; only the accelerometer drives orientation, so only it is here.
  */
-#ifndef _HAKIOS_SENSORS_CORE_H
-#define _HAKIOS_SENSORS_CORE_H
+#ifndef _DARWIN_SENSORS_CORE_H
+#define _DARWIN_SENSORS_CORE_H
 
 #include "sensor_axes_core.h"
 #include "orientation_core.h"
@@ -42,4 +42,4 @@ sensors_accel_raw(struct sensors_accel *s, int32_t rx, int32_t ry, int32_t rz)
 	return orient_update(&s->orient, milli_g.v[0], milli_g.v[1], milli_g.v[2]);
 }
 
-#endif /* _HAKIOS_SENSORS_CORE_H */
+#endif /* _DARWIN_SENSORS_CORE_H */

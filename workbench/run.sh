@@ -51,7 +51,7 @@ python3 "$HERE/image_test.py" 2>&1 | tail -3 || failed=1
 # packages are not part of this repository.
 BOARDS=$WORK/boards
 "$HERE/../tools/boards.py" --devices "$HERE/devices" check || failed=1
-"$HERE/../tools/gen_headers.py" --devices "$HERE/devices" --out "$BOARDS" hakios || failed=1
+"$HERE/../tools/gen_headers.py" --devices "$HERE/devices" --out "$BOARDS" darwin || failed=1
 # (one touch driver includes a controller's firmware, which is not ours to publish: the stub the kernel's build has without it)
 (source "$HERE/../kernel/lib.sh" && focaltech_stub > "$BOARDS/focaltech_fw.h") || failed=1
 
@@ -167,7 +167,7 @@ done
 
 # plain C without the fake kernel, a scenario a process, on the host under the sanitizers and under qemu-aarch64 as the
 # drivers' tests are, with the maths library: the cameras' picture processor of Darwin's capture device
-# (components/camera/src/camera_isp.c) as libhakios-media builds it, and the WPA2 handshake of the Wi-Fi driver's object
+# (components/camera/src/camera_isp.c) as libdarwin-media builds it, and the WPA2 handshake of the Wi-Fi driver's object
 # (kernel/lx/src/lx_wpa.c), which needs nothing of the kernel's outside it
 for test in camera_isp_test lx_wpa_test; do
 	echo "== $test (host${SANITIZE[0]:+, sanitizers})"
@@ -229,7 +229,7 @@ done
 
 # Darwin's capture device in cameracaptured (components/camera/src/camera_device.c, with the picture processor it is built
 # with), the file itself included in a test that has what it needs of CoreFoundation, CoreMedia, CoreVideo and dlsym(), and a
-# /dev/hakios-camera of its own: with clang (CLANG), for the file's one block type, under the sanitizers where that clang
+# /dev/darwin-camera of its own: with clang (CLANG), for the file's one block type, under the sanitizers where that clang
 # has them; left out where there is no clang
 CLANG=${CLANG:-clang}
 if command -v "$CLANG" > /dev/null; then
@@ -267,7 +267,7 @@ else
 	failed=1
 fi
 
-# the same on the main Darwin 26/27 image, where backboardd's library is libhakios.dylib from userland/userland/src/inject.c
+# the same on the main Darwin 26/27 image, where backboardd's library is libdarwin.dylib from userland/userland/src/inject.c
 # (darwin/userland/inj26.sh), not inject26.c: its part between "---- backboardd: the touch screen and the buttons" and
 # "---- containermanagerd", cut out unchanged, in backboard_input_test.c's scenarios (backboard_input16_test.c)
 mkdir -p "$WORK/inject"
@@ -284,8 +284,8 @@ else
 	failed=1
 fi
 
-# SpringBoard's remote control (userland/userland/src/inject_sb.c), what any program's com.hakios.layers and
-# com.hakios.switcher make it do: the part of the file from its SEND macros to Control Center's fades, cut out unchanged
+# SpringBoard's remote control (userland/userland/src/inject_sb.c), what any program's com.darwin.layers and
+# com.darwin.switcher make it do: the part of the file from its SEND macros to Control Center's fades, cut out unchanged
 # but for those two macros (the test's own call a method of its runtime with the types given), on the host under the sanitizers
 mkdir -p "$WORK/inject_sb"
 sed -n '/^#define SEND(type/,/^#define CC_FADE_MS/p' "$HERE/../userland/userland/src/inject_sb.c" |

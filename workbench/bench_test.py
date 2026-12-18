@@ -23,9 +23,9 @@ BOARD = ('/ {\n\tname = "zeta";\n\tdescription = "Phone zeta";\n\tsoc = "sm0001"
          '\tuefi {\n\t\tfd-base = <0x9FD00000>;\n\t\tfd-size = <0x1000>;\n\t};\n'
          '\tboot {\n\t\tfastboot-product = "zeta";\n\t\tcpus = <8>;\n\t\tbootargs = "backlight=1", "wifi=0";\n\t};\n};\n')
 KERNEL = b'\xcf\xfa\xed\xfe' + bytes(range(64)) + b'\0zeta\0'
-LOADER = b'MZ' + b'\0' * 62 + b'hakios-placeholder\0zeta\0' + b'\x90' * 64
+LOADER = b'MZ' + b'\0' * 62 + b'darwin-placeholder\0zeta\0' + b'\x90' * 64
 SHIM = struct.pack('<IIQQQQQQ4sI', 0x14000010, 0, 0x9FD00000, 0x1000, 0, 0, 0, 0, b'ARMd', 0) + b'code'
-KERNEL_LOG = 'Darwin Kernel Version 1\ntorch: THE LIGHT IS DARWIN\'S (/dev/hakios-torch)\nkernel returned: log at 0x1, 2 bytes\n'
+KERNEL_LOG = 'Darwin Kernel Version 1\ntorch: THE LIGHT IS DARWIN\'S (/dev/darwin-torch)\nkernel returned: log at 0x1, 2 bytes\n'
 
 # fastboot and adb, as one: the phone is in one of android, fastboot (its own bootloader), loader (ours) or absent
 PHONE = r'''#!/usr/bin/env python3
@@ -298,7 +298,7 @@ class Bench(unittest.TestCase):
 
     def test_one_command_at_a_time_while_a_run_holds_the_phone(self):
         self.at('loader')
-        with open(self.runtime / 'hakios-phone.run', 'w') as held:
+        with open(self.runtime / 'darwin-phone.run', 'w') as held:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
             done = self.bench('ramdisk', 'none')
             self.assertEqual(done.returncode, 1)

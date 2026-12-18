@@ -1,6 +1,6 @@
-// The kernel's GPU driver (HakiosGPU) through its IOKit user client: the requests as struct-method calls whose
+// The kernel's GPU driver (DarwinGPU) through its IOKit user client: the requests as struct-method calls whose
 // selector is the request's number, and a buffer's memory as the client memory of the type that is its handle. The
-// same as hakios's tools/mesa/hakios-drm/hakios.drm.c does for freedreno.
+// same as darwin's tools/mesa/darwin-drm/darwin.drm.c does for freedreno.
 #include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
@@ -53,7 +53,7 @@ public:
     }
 
     int64_t nowNs() override {
-        // the driver's deadlines are of mach_continuous_time (drivers/gpu/hakios.gpu.cpp, millisecondsUntil)
+        // the driver's deadlines are of mach_continuous_time (drivers/gpu/darwin.gpu.cpp, millisecondsUntil)
         return int64_t(mach_continuous_time() * timebase_.numer / timebase_.denom);
     }
 
@@ -65,16 +65,16 @@ private:
 }  // namespace
 
 std::unique_ptr<Transport> openKernelGpu(std::string* why) {
-    io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("HakiosGPU"));
+    io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("DarwinGPU"));
     if (s == 0) {
-        *why = "no HakiosGPU service: the kernel has not started the GPU (gpu=1, the firmware in fw-gpu/, the phone)";
+        *why = "no DarwinGPU service: the kernel has not started the GPU (gpu=1, the firmware in fw-gpu/, the phone)";
         return nullptr;
     }
     io_connect_t c = 0;
     kern_return_t r = IOServiceOpen(s, mach_task_self(), 0, &c);
     IOObjectRelease(s);
     if (r != KERN_SUCCESS) {
-        *why = "HakiosGPU would not open: error " + std::to_string(r);
+        *why = "DarwinGPU would not open: error " + std::to_string(r);
         return nullptr;
     }
     return std::unique_ptr<Transport>(new KernelGpu(c));

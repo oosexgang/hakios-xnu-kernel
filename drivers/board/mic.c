@@ -4,7 +4,7 @@
  * from Android's own live device tree, its mixer paths (fw-audio/android/) and the vendor's open kernel (techpack/audio: asoc/codecs/bolero/, asoc/codecs/wcd938x/,
  * soc/swr-mstr-ctrl.c, soc/pinctrl-lpi.c, dsp/q6afe.c, asoc/codecs/audio-ext-clk-up.c). Nothing
  * here happens unless boot-arg mic=N asks for it, with adsp=1 (board/adsp.c), which calls
- * hakios_mic_dsp_up() once the DSP's audio services are up.
+ * darwin_mic_dsp_up() once the DSP's audio services are up.
  *
  * The main microphone under Android (mixer paths "handset-mic" = "amic1", "audio-record"): the
  * analog microphone at ADC1 of the WCD938x codec, whose samples go over SoundWire (the TX master
@@ -54,7 +54,7 @@
  *            mic_tap=1 with haptic=5 (the vibration motor from 2 s to 3 s of listening, once in a run:
  *            the motor's 175.5 Hz in the samples)
  *
- * What is asked for is given back at the end, and before the DSP is shut down (hakios_mic_dsp_down()).
+ * What is asked for is given back at the end, and before the DSP is shut down (darwin_mic_dsp_down()).
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
@@ -76,7 +76,7 @@
 #include "board.h"
 #include "time.h"
 
-static LCK_GRP_DECLARE(mic_lock_group, "hakios-mic");
+static LCK_GRP_DECLARE(mic_lock_group, "darwin-mic");
 static LCK_MTX_DECLARE(mic_lock, &mic_lock_group);      /* what is asked for, and given back */
 
 static uint32_t level;
@@ -85,7 +85,7 @@ static bool running;
 static int say(const char *format, ...) __printflike(1, 2);
 
 /*
- * Every line is kept as well, and all of them said again at the run's end (hakios_mic_quiesce()):
+ * Every line is kept as well, and all of them said again at the run's end (darwin_mic_quiesce()):
  * the log of a run keeps its beginning and its end, and this happens in between.
  */
 #define KEPT_LINES              400
@@ -115,7 +115,7 @@ static bool quiet;
 #define note(...)       do { if (!quiet) { say(__VA_ARGS__); } } while (0)
 
 void
-hakios_mic_quiesce(void)
+darwin_mic_quiesce(void)
 {
 	if (kept_count == 0) {
 		return;
@@ -138,7 +138,7 @@ hakios_mic_quiesce(void)
 	}
 }
 
-#define HAKIOS_MMIO_EXACT
+#define DARWIN_MMIO_EXACT
 #include "mmio.h"
 
 static bool broken;                     /* a write that did not read back: nothing more is written, all is undone */
@@ -241,14 +241,14 @@ held(const char *what)
 
 static bool
 command(const char *what, uint8_t service, uint32_t opcode, const void *payload, uint32_t length, uint32_t wanted,
-    struct hakios_apr_answer *answer)
+    struct darwin_apr_answer *answer)
 {
-	struct hakios_apr_answer local;
+	struct darwin_apr_answer local;
 
 	if (answer == NULL) {
 		answer = &local;
 	}
-	unanswered = !hakios_adsp_apr(service, 0, 0, opcode, payload, length, APR_WAIT_MS, answer);
+	unanswered = !darwin_adsp_apr(service, 0, 0, opcode, payload, length, APR_WAIT_MS, answer);
 	if (unanswered) {
 		say("mic: %s (opcode %#x): NO ANSWER\n", what, opcode);
 		return false;
@@ -257,7 +257,7 @@ command(const char *what, uint8_t service, uint32_t opcode, const void *payload,
 		if (answer->words[1] == 0) {
 			note("mic: %s: done\n", what);
 		} else {
-			say("mic: %s: REFUSED: %s\n", what, hakios_apr_status_name(answer->words[1]));
+			say("mic: %s: REFUSED: %s\n", what, darwin_apr_status_name(answer->words[1]));
 		}
 		return answer->words[1] == 0 && wanted == 0;
 	}
@@ -314,7 +314,7 @@ vote(uint32_t block, const char *client)
 		uint32_t block;
 		char client[8];
 	} __attribute__((packed)) request = { block, { 0 } };
-	struct hakios_apr_answer answer;
+	struct darwin_apr_answer answer;
 	char what[80];
 
 	strlcpy(request.client, client, sizeof(request.client));
@@ -386,17 +386,17 @@ static struct block tx_macro = { "the TX macro", 0, 0x1000 };
 static struct block va_macro = { "the VA macro", 0, 0x1000 };
 static struct block tx_swr = { "the TX SoundWire master", 0, 0x2000 };
 static struct block tx_hctl = { "the TX SoundWire master's HCTL", 0, 0x1000 };        /* the page of its register ... */
-#define HCTL                    (hakios_board()->lpass.tx_swr_hctl & 0xfffu)            /* ... and where in it that is */
+#define HCTL                    (darwin_board()->lpass.tx_swr_hctl & 0xfffu)            /* ... and where in it that is */
 static struct block lpi = { "the LPASS pins", 0, 0x10000 };
 static struct block tlmm = { "the pin controller", 0, 0x100000 };       /* where: the SoC file's pins { }, at the start */
 /* the TX SoundWire's pins (the SoC file's lpass { } swr-tx-pins): the clock without a pull, the data lines pulled down */
-#define SWR_PINS                (hakios_board()->lpass.swr_tx_pin_count)
-#define SWR_PIN(i)              ((unsigned)hakios_board()->lpass.swr_tx_pins[i])
-#define SWR_SLEW_BIT(i)         ((unsigned)hakios_board()->lpass.swr_tx_slew[i])
+#define SWR_PINS                (darwin_board()->lpass.swr_tx_pin_count)
+#define SWR_PIN(i)              ((unsigned)darwin_board()->lpass.swr_tx_pins[i])
+#define SWR_SLEW_BIT(i)         ((unsigned)darwin_board()->lpass.swr_tx_slew[i])
 #define SWR_PULL(i)             ((i) == 0 ? 0u : 2u)
 
 /* The codec's reset: which of the SoC's pins it is on is the board's mic { } (the codec node's reset-gpios). */
-#define RESET_PIN               ((uint32_t)hakios_board()->mic.codec_reset)
+#define RESET_PIN               ((uint32_t)darwin_board()->mic.codec_reset)
 #define TLMM_CFG_RESET          (0x1000 * RESET_PIN)
 #define TLMM_IO_RESET           (0x1000 * RESET_PIN + 4)
 
@@ -495,13 +495,13 @@ static bool pins_taken;
 static void
 blocks_from_board(void)
 {
-	tlmm.phys = hakios_board()->pins.tlmm;
-	tx_macro.phys = hakios_board()->lpass.tx_macro;
-	va_macro.phys = hakios_board()->lpass.va_macro;
-	tx_swr.phys = hakios_board()->lpass.tx_swr;
-	tx_hctl.phys = hakios_board()->lpass.tx_swr_hctl & ~0xfffu;
-	lpi.phys = hakios_board()->lpass.lpi;
-	lpi_slew.phys = hakios_board()->lpass.lpi_slew;
+	tlmm.phys = darwin_board()->pins.tlmm;
+	tx_macro.phys = darwin_board()->lpass.tx_macro;
+	va_macro.phys = darwin_board()->lpass.va_macro;
+	tx_swr.phys = darwin_board()->lpass.tx_swr;
+	tx_hctl.phys = darwin_board()->lpass.tx_swr_hctl & ~0xfffu;
+	lpi.phys = darwin_board()->lpass.lpi;
+	lpi_slew.phys = darwin_board()->lpass.lpi_slew;
 }
 
 static bool
@@ -1319,7 +1319,7 @@ mic_read(unsigned period)
 	uint32_t read[5] = { (uint32_t)(mic_address + 4096 * period), (uint32_t)((mic_address + 4096 * period) >> 32),
 		             mic_map_handle, MIC_PERIOD_BYTES, period };
 
-	return hakios_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, READ_TOKEN | period, ASM_DATA_CMD_READ_V2, read, sizeof(read), 0, NULL);
+	return darwin_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, READ_TOKEN | period, ASM_DATA_CMD_READ_V2, read, sizeof(read), 0, NULL);
 }
 
 static bool
@@ -1340,7 +1340,7 @@ afe_port_param(uint32_t module, uint32_t param, const void *data, uint16_t size,
 
 /* a command of the stream's or the path's not done: refused (with what came back), or not answered at all */
 static void
-not_done(const char *what, bool answered, const struct hakios_apr_answer *answer, uint32_t status)
+not_done(const char *what, bool answered, const struct darwin_apr_answer *answer, uint32_t status)
 {
 	if (answered) {
 		say("mic: %s: REFUSED (%#x %#x)\n", what, answer->opcode, status);
@@ -1381,11 +1381,11 @@ dsp_path_on(void)
 		uint16_t session, copps;
 		uint16_t copp[2];
 	} __attribute__((packed)) route = { ADM_MATRIX_AUDIO_TX, 1, MIC_SESSION, 1, { 0, 0 } };
-	struct hakios_apr_answer answer;
+	struct darwin_apr_answer answer;
 	uint32_t bytes = 0;
 	bool answered;
 
-	if (!hakios_audio_dsp_memory(&mic_memory, &mic_address, &bytes) || bytes < MIC_PERIODS * 4096) {
+	if (!darwin_audio_dsp_memory(&mic_memory, &mic_address, &bytes) || bytes < MIC_PERIODS * 4096) {
 		say("mic: no memory the DSP can see\n");
 		return false;
 	}
@@ -1393,7 +1393,7 @@ dsp_path_on(void)
 	map.low = (uint32_t)mic_address;
 	map.high = (uint32_t)(mic_address >> 32);
 	map.size = MIC_PERIODS * 4096;
-	hakios_adsp_apr_events_second(mic_events);
+	darwin_adsp_apr_events_second(mic_events);
 	if (!command("our periods for the microphone, mapped for the DSP", APR_SVC_ASM, ASM_CMD_SHARED_MEM_MAP_REGIONS, &map,
 	    sizeof(map), ASM_CMDRSP_SHARED_MEM_MAP_REGIONS, &answer)) {
 		if (unanswered) {
@@ -1406,21 +1406,21 @@ dsp_path_on(void)
 	say("mic: our %u KB at %#llx are the DSP's handle %#x\n", MIC_PERIODS * 4, mic_address, mic_map_handle);
 	/* (open before it is asked for: a stream the DSP did not answer for may be open all the same, and is closed) */
 	mic_stream_open = true;
-	answered = hakios_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, 0, ASM_STREAM_CMD_OPEN_READ_V3, &reading, sizeof(reading),
+	answered = darwin_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, 0, ASM_STREAM_CMD_OPEN_READ_V3, &reading, sizeof(reading),
 	    APR_WAIT_MS, &answer);
 	if (!answered || answer.opcode != APR_BASIC_RSP_RESULT || answer.words[1] != 0) {
 		not_done("the stream, opened for reading", answered, &answer, answer.words[1]);
 		return false;
 	}
 	say("mic: the stream (session 2), opened for reading 16-bit linear PCM, no processing: done\n");
-	answered = hakios_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, 0, ASM_STREAM_CMD_SET_ENCDEC_PARAM, &encoder, sizeof(encoder),
+	answered = darwin_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, 0, ASM_STREAM_CMD_SET_ENCDEC_PARAM, &encoder, sizeof(encoder),
 	    APR_WAIT_MS, &answer);
 	if (!answered || answer.opcode != APR_BASIC_RSP_RESULT || answer.words[1] != 0) {
 		not_done("the stream's format", answered, &answer, answer.words[1]);
 		return false;
 	}
 	say("mic: the stream's format: 1 channel of 16 bits at 48 kHz: done\n");
-	answered = hakios_adsp_apr(APR_SVC_ADM, MIC_PORT, 0, ADM_CMD_DEVICE_OPEN_V5, &open, sizeof(open), APR_WAIT_MS, &answer);
+	answered = darwin_adsp_apr(APR_SVC_ADM, MIC_PORT, 0, ADM_CMD_DEVICE_OPEN_V5, &open, sizeof(open), APR_WAIT_MS, &answer);
 	if (!answered) {
 		held("a device path from the port");
 		return false;
@@ -1463,12 +1463,12 @@ dsp_off(void)
 	uint16_t stop[2] = { MIC_PORT, 0 };
 
 	if (mic_stream_open) {
-		(void)hakios_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, 0, ASM_STREAM_CMD_CLOSE, NULL, 0, APR_WAIT_MS, NULL);
+		(void)darwin_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, 0, ASM_STREAM_CMD_CLOSE, NULL, 0, APR_WAIT_MS, NULL);
 		say("mic: the stream, closed\n");
 		mic_stream_open = false;
 	}
 	if (mic_copp_open) {
-		(void)hakios_adsp_apr(APR_SVC_ADM, (uint16_t)mic_copp, 0, ADM_CMD_DEVICE_CLOSE_V5, NULL, 0, APR_WAIT_MS, NULL);
+		(void)darwin_adsp_apr(APR_SVC_ADM, (uint16_t)mic_copp, 0, ADM_CMD_DEVICE_CLOSE_V5, NULL, 0, APR_WAIT_MS, NULL);
 		say("mic: the device path, closed\n");
 		mic_copp_open = false;
 	}
@@ -1481,9 +1481,9 @@ dsp_off(void)
 		    sizeof(mic_map_handle), 0, NULL);
 		mic_mapped = false;
 	}
-	hakios_adsp_apr_events_second(NULL);
+	darwin_adsp_apr_events_second(NULL);
 	if (memory_taken) {
-		hakios_audio_dsp_memory_put();
+		darwin_audio_dsp_memory_put();
 		memory_taken = false;
 	}
 }
@@ -1491,8 +1491,8 @@ dsp_off(void)
 /* ---- mic=4: the microphone for Darwin ------------------------------------------------------------------- */
 
 /*
- * What the microphone hears goes into a ring, and /dev/hakios-mic gives it to Darwin's audio server
- * (HakiosAudio.driver's device "Codec", components/audio/audio_plugin.c): 16-bit samples, one channel,
+ * What the microphone hears goes into a ring, and /dev/darwin-mic gives it to Darwin's audio server
+ * (DarwinAudio.driver's device "Codec", components/audio/audio_plugin.c): 16-bit samples, one channel,
  * 48 kHz. The path is up only while the device is open (the audio server opens it when its input
  * starts and closes it when it stops), and a read never waits: it gives what has come, keeping the
  * reader about 40 ms behind the DSP (it comes in 20 ms periods), and nothing until that much is
@@ -1508,7 +1508,7 @@ static uint64_t ring_read;                      /* frames taken from it (one rea
 static bool ring_primed;                        /* the reader is RING_KEEP behind; false after it ran dry */
 static uint64_t ring_skipped, ring_dry;         /* frames skipped, reads that found too little: said when Darwin stops */
 static volatile uint32_t darwin_wants;             /* the device is open */
-static volatile bool stopping;                  /* the run ends (hakios_mic_dsp_down()) */
+static volatile bool stopping;                  /* the run ends (darwin_mic_dsp_down()) */
 
 static void
 ring_put(const int16_t *samples, uint32_t count)
@@ -1600,12 +1600,12 @@ listen(bool for_darwin)
 	unsigned next = 0;
 	bool unmuted = false, settled = false, tapping = false, heard_nothing = false;
 	uint64_t began = mach_absolute_time(), now, elapsed_ms, heard_ms = 0;   /* (heard_ms: the last period with samples) */
-	struct hakios_apr_answer answer = { 0 };
+	struct darwin_apr_answer answer = { 0 };
 	bool answered;
 
 	read_ready = 0;
 	reads_done = read_errors = 0;
-	answered = hakios_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, 0, ASM_SESSION_CMD_RUN_V2, run, sizeof(run), APR_WAIT_MS, &answer);
+	answered = darwin_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, 0, ASM_SESSION_CMD_RUN_V2, run, sizeof(run), APR_WAIT_MS, &answer);
 	if (!answered || answer.opcode != APR_BASIC_RSP_RESULT || answer.words[1] != 0) {
 		not_done("the session, run", answered, &answer, answer.words[1]);
 		return false;
@@ -1633,14 +1633,14 @@ listen(bool for_darwin)
 		}
 		/* (once in a run: Darwin's later recordings, mic=4, are not shaken again) */
 		if (tap == 1 && elapsed_ms >= 2000 && elapsed_ms < 3000) {
-			hakios_haptic_pretend(20000);
+			darwin_haptic_pretend(20000);
 			tapping = true;
 		} else if (tap == 1 && elapsed_ms >= 3000) {
-			hakios_haptic_pretend(0);
+			darwin_haptic_pretend(0);
 			tapping = false;
 			tap = 2;
 		}
-		/* (and the run's end, at every level: hakios_mic_dsp_down() waits for this under mic_lock) */
+		/* (and the run's end, at every level: darwin_mic_dsp_down() waits for this under mic_lock) */
 		if ((for_darwin ? !darwin_wants : elapsed_ms >= mic_secs * 1000ull) || stopping || broken) {
 			break;
 		}
@@ -1667,7 +1667,7 @@ listen(bool for_darwin)
 			uint32_t got = read_sizes[next] / 2;
 			int16_t stereo[2 * 240];
 
-			hakios_cache_invalidate((uintptr_t)samples, (uintptr_t)samples + MIC_PERIOD_BYTES);
+			darwin_cache_invalidate((uintptr_t)samples, (uintptr_t)samples + MIC_PERIOD_BYTES);
 			got = got > MIC_PERIOD_FRAMES ? MIC_PERIOD_FRAMES : got;
 			empty += got == 0;
 			if (got > 0) {
@@ -1685,14 +1685,14 @@ listen(bool for_darwin)
 			if (for_darwin) {
 				ring_put(samples, got);
 			}
-			if (hakios_audio_recording_mic()) {
+			if (darwin_audio_recording_mic()) {
 				for (uint32_t i = 0; i < got; i += 240) {
 					uint32_t n = got - i < 240 ? got - i : 240;
 
 					for (uint32_t j = 0; j < n; j++) {
 						stereo[2 * j] = stereo[2 * j + 1] = samples[i + j];
 					}
-					hakios_audio_record_fed(stereo, n);
+					darwin_audio_record_fed(stereo, n);
 				}
 			}
 		}
@@ -1737,7 +1737,7 @@ listen(bool for_darwin)
 	}
 	if (tapping) {
 		/* (a recording that ended while the motor ran: it is not run again in the next) */
-		hakios_haptic_pretend(0);
+		darwin_haptic_pretend(0);
 		tap = 2;
 	}
 	return !heard_nothing && !broken;
@@ -1788,7 +1788,7 @@ path_up(void)
 }
 
 /*
- * mic=4: the path up whenever Darwin opens /dev/hakios-mic, down when it closes it; after three
+ * mic=4: the path up whenever Darwin opens /dev/darwin-mic, down when it closes it; after three
  * recordings that broke off, no more until the run ends. After one that broke off, the next waits
  * until Darwin has closed the device and opened it again, and RETRY_MS at least: its audio server
  * may well open it again at once.
@@ -1803,11 +1803,11 @@ for_darwin(void)
 
 	ring = kalloc_data(RING_FRAMES * sizeof(int16_t), Z_WAITOK | Z_ZERO);
 	if (ring == NULL || major < 0 ||
-	    devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "hakios-mic") == NULL) {
-		say("mic: /dev/hakios-mic cannot be made\n");
+	    devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "darwin-mic") == NULL) {
+		say("mic: /dev/darwin-mic cannot be made\n");
 		return;
 	}
-	say("mic: THE MICROPHONE IS DARWIN'S (/dev/hakios-mic) from here on, until the run ends: it listens only while Darwin records\n");
+	say("mic: THE MICROPHONE IS DARWIN'S (/dev/darwin-mic) from here on, until the run ends: it listens only while Darwin records\n");
 	while (!stopping) {
 		uint64_t began, ns;
 		bool failed, closed;
@@ -1860,13 +1860,13 @@ mic_thread(__unused void *parameter, __unused wait_result_t result)
 	say("mic: level %u: %s\n", level, level == 1 ? "a look, after the LPASS's votes and clocks; nothing written to the codec" :
 	    level == 2 ? "the codec brought up to answer on SoundWire, nothing of it set; then all undone" :
 	    level == 3 ? "the main microphone, as Android records from it, listened to; then all undone" :
-	    "the main microphone for Darwin (/dev/hakios-mic), up while Darwin records");
+	    "the main microphone for Darwin (/dev/darwin-mic), up while Darwin records");
 	if (level == 4) {
 		for_darwin();
 	} else {
 		lck_mtx_lock(&mic_lock);
 		if (stopping) {
-			/* (the run ended before this began: nothing is brought up after hakios_mic_dsp_down() has undone it) */
+			/* (the run ended before this began: nothing is brought up after darwin_mic_dsp_down() has undone it) */
 			say("mic: the run has ended: nothing brought up\n");
 		} else if (level == 1) {
 			if (clocks_on()) {
@@ -1889,25 +1889,25 @@ mic_thread(__unused void *parameter, __unused wait_result_t result)
 }
 
 void
-hakios_mic_dsp_up(void)
+darwin_mic_dsp_up(void)
 {
 	thread_t thread;
 
 	if (!PE_parse_boot_argn("mic", &level, sizeof(level)) || level == 0) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_MIC_WCD938X)) {
+	if (!darwin_board_has(DARWIN_HAS_MIC_WCD938X)) {
 		/* the codec, its pins and its SoundWire wiring below are one phone's */
 		say("mic: disabled: this board's board.dts lists no \"mic-wcd938x\"\n");
 		level = 0;
 		return;
 	}
-	if (hakios_board()->pins.tlmm == 0 || hakios_board()->lpass.tx_macro == 0) {
+	if (darwin_board()->pins.tlmm == 0 || darwin_board()->lpass.tx_macro == 0) {
 		say("mic: disabled: the SoC file does not say where the pins and the audio subsystem's blocks are (pins { }, lpass { })\n");
 		level = 0;
 		return;
 	}
-	if (!hakios_board()->mic.wired) {
+	if (!darwin_board()->mic.wired) {
 		say("mic: disabled: the board file does not say which pin the codec's reset is on (mic { })\n");
 		level = 0;
 		return;
@@ -1930,7 +1930,7 @@ hakios_mic_dsp_up(void)
 }
 
 void
-hakios_mic_dsp_down(void)
+darwin_mic_dsp_down(void)
 {
 	stopping = true;
 	if (running) {

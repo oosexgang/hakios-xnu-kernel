@@ -17,7 +17,7 @@
 // regid(63, 0) (default_regid with pack_vs_out) and the FS then reads zeros through it -- a quiet black. Here that is
 // refused by slot, so that a vertex function and a fragment function whose varyings do not match are told apart from
 // a draw that happened. The COL/BFC fallback of ir3_find_output (ir3_shader.h:1197-1215, GL's two-sided colour) is
-// not ported: hakios's front end assigns VARYING_SLOT_VAR0 + n to every Metal varying and never COL0/BFC0
+// not ported: darwin's front end assigns VARYING_SLOT_VAR0 + n to every Metal varying and never COL0/BFC0
 // (air_to_nir.c translate_output / translate_input), so the fallback could never fire on a Stage from it.
 #include "arcturus-engine/render.hpp"
 

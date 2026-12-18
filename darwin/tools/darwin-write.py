@@ -11,7 +11,7 @@ usage:
 
 darwin is the port's own partition, made on the phone when the port was set up. Which one it is -- its
 logical unit, its number and LBAs, its type and unique GUIDs -- is that phone's and is kept beside its
-other files, never in the repository: firmware/BOARD/darwin.json (BOARD: HAKIOS_BOARD, or the only device
+other files, never in the repository: firmware/BOARD/darwin.json (BOARD: DARWIN_BOARD, or the only device
 package here with a uefi { } node). Blocks are darwin's own, 4096 bytes, counted from its start.
 
 darwin has two parts with one writer each. The system part, blocks 0 to SYSTEM_END - 1, is this tool's:
@@ -55,12 +55,12 @@ LOG = os.path.join(ROOT, 'logs', 'darwin-write.log')
 
 
 def the_board():
-    named = os.environ.get('HAKIOS_BOARD')
+    named = os.environ.get('DARWIN_BOARD')
     if named:
         return named
     found = [n for n, b in boards.usable(None, 'darwin-write')[1].items() if 'uefi' in b]
     if len(found) != 1:
-        sys.exit('darwin-write: which phone? HAKIOS_BOARD=NAME')
+        sys.exit('darwin-write: which phone? DARWIN_BOARD=NAME')
     return found[0]
 
 

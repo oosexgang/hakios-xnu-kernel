@@ -18,8 +18,8 @@
 extern char log_text[];
 
 static uint32_t sequencer_at;           /* the sequencer's own address: its version is read there (RSC_DRV_ID) */
-uint32_t hakios_test_rd(vm_offset_t address) { return sequencer_at != 0 && address == sequencer_at ? 0x00020000 : rsc_model_rd(address); }
-void hakios_test_wr(vm_offset_t address, uint32_t value) { rsc_model_wr(address, value); }
+uint32_t darwin_test_rd(vm_offset_t address) { return sequencer_at != 0 && address == sequencer_at ? 0x00020000 : rsc_model_rd(address); }
+void darwin_test_wr(vm_offset_t address, uint32_t value) { rsc_model_wr(address, value); }
 
 /* ---- the kernel around the driver ---------------------------------------------------------------- */
 
@@ -38,17 +38,17 @@ ml_io_map_wcomb(vm_offset_t phys, vm_size_t size)
 }
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
-void hakios_rpmh_lock(void) { locks++; }
-void hakios_rpmh_unlock(void) { unlocks++; }
+void darwin_rpmh_lock(void) { locks++; }
+void darwin_rpmh_unlock(void) { unlocks++; }
 /* the CPU frequency driver's own quiet (board/cpufreq.c), asked for before DDR's */
 static unsigned cpufreq_quiesced;
-void hakios_cpufreq_quiesce(void);
-void hakios_cpufreq_quiesce(void) { cpufreq_quiesced++; }
-void hakios_ddr_init(bool with_cpufreq);
-void hakios_ddr_quiesce(void);
+void darwin_cpufreq_quiesce(void);
+void darwin_cpufreq_quiesce(void) { cpufreq_quiesced++; }
+void darwin_ddr_init(bool with_cpufreq);
+void darwin_ddr_quiesce(void);
 
 #pragma GCC diagnostic ignored "-Wformat"
-#define HAKIOS_MMIO_TEST 1
+#define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/ddr.c"
 
@@ -76,7 +76,7 @@ phone(const char *name, bool with_sh0)
 	};
 	static struct resource without[3];
 	unsigned kept = 0;
-	const struct hakios_board *b;
+	const struct darwin_board *b;
 
 	board = name;
 	fake_delay_divisor = 20;
@@ -92,7 +92,7 @@ phone(const char *name, bool with_sh0)
 		}
 		slave(1, CMD_DB_BCM, without, kept);
 	}
-	b = hakios_board();
+	b = darwin_board();
 	if (b != NULL) {
 		rsc.base = b->rpmh.rsc + b->rpmh.tcs_offset;
 		sequencer_at = b->rpmh.rsc;     /* (a version 2 sequencer, as the model's slot set is laid out) */
@@ -122,7 +122,7 @@ the_most(void)
 {
 	phone("phone-cmd", true);
 	boot_args = "";
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(rsc.triggers == 1 && rsc.sends == 3, "one request of three commands: %u, %u", rsc.triggers, rsc.sends);
 	CHECK(rsc.sent[0].address == 0x50000 && rsc.sent[0].data == VOTE(0x3fff), "MC0: %#x <- %#x", rsc.sent[0].address, rsc.sent[0].data);
 	CHECK(rsc.sent[1].address == 0x50004 && rsc.sent[1].data == VOTE(0x3fff), "SH0: %#x <- %#x", rsc.sent[1].address, rsc.sent[1].data);
@@ -139,15 +139,15 @@ given_back(void)
 {
 	phone("phone-cmd", true);
 	boot_args = "";
-	hakios_ddr_init(true);
-	hakios_ddr_quiesce();
+	darwin_ddr_init(true);
+	darwin_ddr_quiesce();
 	CHECK(rsc.triggers == 2 && rsc.sends == 5, "a second request, of two commands: %u, %u", rsc.triggers, rsc.sends);
 	CHECK(rsc.sent[3].address == 0x50000 && rsc.sent[3].data == VOTE(1024) && rsc.sent[4].address == 0x50004 &&
 	    rsc.sent[4].data == VOTE(1024), "1024 on MC0 and SH0: %#x <- %#x, %#x <- %#x", rsc.sent[3].address, rsc.sent[3].data,
 	    rsc.sent[4].address, rsc.sent[4].data);
 	CHECK(logged("ddr: memory bandwidth vote 1024 for the loader: done"), "said: %s", log_text);
 	CHECK(locks == 1, "nothing is waited for on the way out: the others are stopped (%u)", locks);
-	hakios_ddr_quiesce();
+	darwin_ddr_quiesce();
 	CHECK(rsc.triggers == 2, "once: a second way out sends nothing");
 	as_found();
 }
@@ -158,9 +158,9 @@ other_votes(void)
 {
 	phone("phone-cmd", true);
 	boot_args = "ddr_vote=5000 ddr_rest=0";
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(rsc.sent[0].data == VOTE(5000) && rsc.sent[1].data == VOTE(5000) && rsc.sent[2].data == KEEP_ON, "5000: %#x", rsc.sent[0].data);
-	hakios_ddr_quiesce();
+	darwin_ddr_quiesce();
 	CHECK(rsc.sent[3].data == 1u << 30 && rsc.sent[4].data == 1u << 30, "no request: commit alone (%#x)", rsc.sent[3].data);
 	as_found();
 }
@@ -171,8 +171,8 @@ rest_too_much(void)
 {
 	phone("phone-cmd", true);
 	boot_args = "ddr_rest=99999";
-	hakios_ddr_init(true);
-	hakios_ddr_quiesce();
+	darwin_ddr_init(true);
+	darwin_ddr_quiesce();
 	CHECK(rsc.sent[3].data == VOTE(0x3fff) && rsc.sent[4].data == VOTE(0x3fff), "the most there is: %#x", rsc.sent[3].data);
 	as_found();
 }
@@ -183,12 +183,12 @@ too_much(void)
 {
 	phone("phone-cmd", true);
 	boot_args = "ddr_vote=16384";
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(rsc.writes == 0 && logged("ddr: no vote"), "refused: %s", log_text);
 	boot_args = "ddr_vote=0";
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(rsc.writes == 0, "a vote of nothing is not sent either");
-	hakios_ddr_quiesce();
+	darwin_ddr_quiesce();
 	CHECK(rsc.writes == 0, "... and nothing is given back that was not taken");
 }
 
@@ -198,10 +198,10 @@ not_asked(void)
 {
 	phone("phone-cmd", true);
 	boot_args = "";
-	hakios_ddr_init(false);
+	darwin_ddr_init(false);
 	CHECK(rsc.writes == 0 && database_maps == 0 && !logged("ddr:"), "nothing: %s", log_text);
 	boot_args = "ddr=0";
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(rsc.writes == 0 && !logged("ddr:"), "ddr=0: nothing");
 	as_found();
 }
@@ -217,7 +217,7 @@ look_only(void)
 	rsc.address[3] = 0x50004;               /* (and one whose vote is 0: a command all the same) */
 	rsc.data[3] = 0;
 	rsc.enabled = 0x4;
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(logged("ddr: BCM MC0      at 0x50000: unit 1000, width 14, vcd 0 (aux 8 bytes)"), "the memory's bus clock manager: %s", log_text);
 	CHECK(logged("ddr: BCM CN0      at 0x5000c: unit 0, width 0, vcd 0 (aux 4 bytes)"), "every bus clock manager is shown, one whose aux "
 	    "is too short for what it says as nothing: %s", log_text);
@@ -236,11 +236,11 @@ no_answer(void)
 	phone("phone-cmd", true);
 	boot_args = "";
 	rsc.deaf = true;
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(logged("ddr: RPMh: no answer to the request") && logged("SH0 (0x50004): FAILED, or perhaps not"), "said: %s", log_text);
 	CHECK(locks == 1 && unlocks == 1, "the slot set is given back all the same");
 	as_found();
-	hakios_ddr_quiesce();
+	darwin_ddr_quiesce();
 	/* (the request was triggered: it may be in force, and is given back like one that was answered) */
 	CHECK(rsc.triggers == 2, "the vote for the loader is sent on the way out all the same: %u triggers", rsc.triggers);
 }
@@ -252,7 +252,7 @@ slots_busy(void)
 	phone("phone-cmd", true);
 	boot_args = "";
 	rsc.busy = true;
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(logged("ddr: RPMh: the command slots stay busy"), "said: %s", log_text);
 	CHECK(rsc.writes == 0 && rsc.triggers == 0, "not one write into a slot set that is in use (%u)", rsc.writes);
 	CHECK(unlocks == 1, "the lock is given back");
@@ -264,19 +264,19 @@ one_missing(void)
 {
 	phone("phone-cmd", false);
 	boot_args = "";
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(logged("ddr: no vote (MC0 0x50000, SH0 0, ACV 0x50008, vote 16383)"), "said, with which: %s", log_text);
 	CHECK(rsc.writes == 0, "nothing sent");
 	/* ... and so for each of the other two */
 	left_out = "MC0";
 	phone("phone-cmd", false);
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(logged("ddr: no vote (MC0 0, SH0 0x50004, ACV 0x50008, vote 16383)") && rsc.writes == 0, "without MC0: %s", log_text);
 	left_out = "ACV";
 	phone("phone-cmd", false);
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(logged("ddr: no vote (MC0 0x50000, SH0 0x50004, ACV 0, vote 16383)") && rsc.writes == 0, "without ACV: %s", log_text);
-	hakios_ddr_quiesce();
+	darwin_ddr_quiesce();
 	CHECK(rsc.writes == 0, "and nothing is given back where nothing was asked for");
 }
 
@@ -287,10 +287,10 @@ no_database(void)
 	phone("phone-cmd", true);
 	DB->magic[0] = 0;
 	boot_args = "";
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(logged("ddr: no vote (MC0 0, SH0 0, ACV 0,") && rsc.writes == 0, "no vote: %s", log_text);
 	boot_args = "ddr=1";
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(logged("ddr: no command database"), "a look says so");
 }
 
@@ -300,7 +300,7 @@ another_soc(void)
 {
 	phone("phone-keys", true);
 	boot_args = "";
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(rsc.base == 0x07220000 + 0x1c00 && database_at == 0x90860000 && database_size == 0x2000, "that SoC file's: %#x, %#x, %#x",
 	    rsc.base, database_at, database_size);
 	CHECK(rsc.triggers == 1 && rsc.sends == 3 && rsc.sent[0].address == 0x50000, "voted there: %u commands", rsc.sends);
@@ -314,7 +314,7 @@ not_listed(void)
 	phone("qemu-virt", true);
 	rsc.base = 0;
 	boot_args = "";
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(logged("ddr: no RPMh vote on this board (its board.dts lists no \"ddr-rpmh\")"), "said: %s", log_text);
 	CHECK(rsc.writes == 0 && rsc.elsewhere == 0 && database_maps == 0, "nothing mapped, read or written");
 }
@@ -326,12 +326,12 @@ not_listed_not_asked(void)
 	phone("qemu-virt", true);
 	rsc.base = 0;
 	boot_args = "";
-	hakios_ddr_init(false);
+	darwin_ddr_init(false);
 	boot_args = "ddr=0";
-	hakios_ddr_init(true);
+	darwin_ddr_init(true);
 	CHECK(!logged("ddr:"), "nothing is said: %s", log_text);
 	boot_args = "ddr=1";
-	hakios_ddr_init(false);
+	darwin_ddr_init(false);
 	CHECK(logged("ddr: no RPMh vote on this board"), "a look that was asked for is answered: %s", log_text);
 	CHECK(rsc.writes == 0 && rsc.elsewhere == 0 && database_maps == 0, "nothing mapped, read or written");
 }

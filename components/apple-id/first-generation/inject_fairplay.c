@@ -1,5 +1,5 @@
 /*
- * libhakios-fairplay.dylib: code of ours inside fairplayd.H2 (see inject.c for how it gets there).
+ * libdarwin-fairplay.dylib: code of ours inside fairplayd.H2 (see inject.c for how it gets there).
  *
  * Why. The App Store's front page never loads, and the root of that is not in the store: an
  * AppleMediaServices thread inside appstored sits in a Mach call in _AMSFairPlayGetDeviceType
@@ -146,7 +146,7 @@ extern CFTypeRef MGCopyAnswer(CFStringRef key);
 extern CFTypeRef SecTaskCopyValueForEntitlement(void *task, CFStringRef entitlement, CFErrorRef *error);
 
 /*
- * SERVE MODE (on when injected, unless HAKIOS_FP_WATCH_ONLY is set). The real fairplayd.H2 reads a
+ * SERVE MODE (on when injected, unless DARWIN_FP_WATCH_ONLY is set). The real fairplayd.H2 reads a
  * few feature flags and returns from main at once -- it declines to work on this SEP-less device --
  * so an AppleMediaServices thread doing a FairPlay MIG RPC into com.apple.fairplayd waits for a reply
  * that never comes, and the App Store's whole bootstrap (seventeen promises) queues behind that one
@@ -169,7 +169,7 @@ typedef struct {
 	mach_msg_header_t Head;
 	NDR_record_t NDR;
 	kern_return_t RetCode;
-} hakios_mig_reply_error_t;
+} darwin_mig_reply_error_t;
 
 #define CACHE_BASE 0x180000000UL
 
@@ -222,7 +222,7 @@ say_the_fault(int signal_number, siginfo_t *info, void *context_in)
 		fp = (uintptr_t)__darwin_arm_thread_state64_get_fp(context->uc_mcontext->__ss);
 	}
 	frames_from(fp, frames, sizeof(frames));
-	say("hakios: fairplayd: signal %d at %p, pc %#lx, called from%s (unslid)\n", signal_number,
+	say("darwin: fairplayd: signal %d at %p, pc %#lx, called from%s (unslid)\n", signal_number,
 	    info != NULL ? info->si_addr : NULL, pc - slide, frames);
 	signal(signal_number, SIG_DFL);
 	raise(signal_number);
@@ -236,7 +236,7 @@ watched_IOServiceMatching(const char *name)
 	CFMutableDictionaryRef matching = IOServiceMatching(name);
 
 	if (ours) {
-		say("hakios: fairplayd: IOServiceMatching(\"%s\") -> %s\n", name != NULL ? name : "(null)",
+		say("darwin: fairplayd: IOServiceMatching(\"%s\") -> %s\n", name != NULL ? name : "(null)",
 		    matching != NULL ? "a dictionary" : "nothing");
 	}
 	return matching;
@@ -250,7 +250,7 @@ watched_IOServiceGetMatchingServices(mach_port_t port, CFDictionaryRef matching,
 	if (ours) {
 		io_object_t one = existing != NULL ? IOIteratorNext(*existing) : 0;
 
-		say("hakios: fairplayd: IOServiceGetMatchingServices -> %#x, %s\n", result,
+		say("darwin: fairplayd: IOServiceGetMatchingServices -> %#x, %s\n", result,
 		    one != 0 ? "something matched" : "NOTHING MATCHED");
 		if (one != 0) {
 			IOObjectRelease(one);
@@ -266,7 +266,7 @@ watched_IOServiceGetMatchingService(mach_port_t port, CFDictionaryRef matching)
 	io_service_t service = IOServiceGetMatchingService(port, matching);
 
 	if (ours) {
-		say("hakios: fairplayd: IOServiceGetMatchingService -> %s\n", service != 0 ? "a service" : "NOTHING");
+		say("darwin: fairplayd: IOServiceGetMatchingService -> %s\n", service != 0 ? "a service" : "NOTHING");
 	}
 	return service;
 }
@@ -277,7 +277,7 @@ watched_IOServiceOpen(io_service_t service, task_port_t task, uint32_t type, io_
 	kern_return_t result = IOServiceOpen(service, task, type, connect);
 
 	if (ours) {
-		say("hakios: fairplayd: IOServiceOpen(type %u) -> %#x\n", type, result);
+		say("darwin: fairplayd: IOServiceOpen(type %u) -> %#x\n", type, result);
 	}
 	return result;
 }
@@ -291,7 +291,7 @@ watched_IOConnectCallMethod(mach_port_t connection, uint32_t selector, const uin
 	    input_struct_count, output, output_count, output_struct, output_struct_count);
 
 	if (ours) {
-		say("hakios: fairplayd: IOConnectCallMethod selector %u -> %#x\n", selector, result);
+		say("darwin: fairplayd: IOConnectCallMethod selector %u -> %#x\n", selector, result);
 	}
 	return result;
 }
@@ -321,7 +321,7 @@ watched_open(const char *path, int flags, ...)
 	 * came back.
 	 */
 	if (ours) {
-		say("hakios: fairplayd: open(\"%s\") -> %d%s\n", path != NULL ? path : "(null)", fd,
+		say("darwin: fairplayd: open(\"%s\") -> %d%s\n", path != NULL ? path : "(null)", fd,
 		    fd < 0 ? (errno == ENOENT ? " (no such file)" : " (refused)") : "");
 	}
 	return fd;
@@ -339,7 +339,7 @@ watched_sysctl(int *mib, unsigned count, void *out, size_t *out_size, void *in, 
 	int result = sysctl(mib, count, out, out_size, in, in_size);
 
 	if (ours && mib != NULL && count >= 1) {
-		say("hakios: fairplayd: sysctl [%d %d %d %d] (%u deep) -> %d\n", mib[0], count > 1 ? mib[1] : -1,
+		say("darwin: fairplayd: sysctl [%d %d %d %d] (%u deep) -> %d\n", mib[0], count > 1 ? mib[1] : -1,
 		    count > 2 ? mib[2] : -1, count > 3 ? mib[3] : -1, count, result);
 	}
 	return result;
@@ -360,7 +360,7 @@ watched___sysctl(int *mib, unsigned count, void *out, size_t *out_size, void *in
 	int result = __sysctl(mib, count, out, out_size, in, in_size);
 
 	if (ours && mib != NULL && count >= 1) {
-		say("hakios: fairplayd: sysctl [%d %d %d %d] (%u deep) -> %d\n", mib[0], count > 1 ? mib[1] : -1,
+		say("darwin: fairplayd: sysctl [%d %d %d %d] (%u deep) -> %d\n", mib[0], count > 1 ? mib[1] : -1,
 		    count > 2 ? mib[2] : -1, count > 3 ? mib[3] : -1, count, result);
 	}
 	return result;
@@ -375,7 +375,7 @@ watched___mac_syscall(const char *policy, int call, void *arg)
 	int result = __mac_syscall(policy, call, arg);
 
 	if (ours) {
-		say("hakios: fairplayd: __mac_syscall(\"%s\", %d) -> %d\n", policy != NULL ? policy : "(null)",
+		say("darwin: fairplayd: __mac_syscall(\"%s\", %d) -> %d\n", policy != NULL ? policy : "(null)",
 		    call, result);
 	}
 	return result;
@@ -387,7 +387,7 @@ watched_sysctlbyname(const char *name, void *out, size_t *out_size, void *in, si
 	int result = sysctlbyname(name, out, out_size, in, in_size);
 
 	if (ours) {
-		say("hakios: fairplayd: sysctlbyname(\"%s\") -> %d\n", name != NULL ? name : "(null)", result);
+		say("darwin: fairplayd: sysctlbyname(\"%s\") -> %d\n", name != NULL ? name : "(null)", result);
 	}
 	return result;
 }
@@ -398,7 +398,7 @@ watched_dlopen(const char *path, int mode)
 	void *library = dlopen(path, mode);
 
 	if (ours) {
-		say("hakios: fairplayd: dlopen(\"%s\") -> %s\n", path != NULL ? path : "(null)",
+		say("darwin: fairplayd: dlopen(\"%s\") -> %s\n", path != NULL ? path : "(null)",
 		    library != NULL ? "loaded" : dlerror());
 	}
 	return library;
@@ -417,7 +417,7 @@ watched_xpc_connection_create_mach_service(const char *name, dispatch_queue_t qu
 	xpc_connection_t connection = xpc_connection_create_mach_service(name, queue, flags);
 
 	if (ours) {
-		say("hakios: fairplayd: xpc_connection_create_mach_service(\"%s\") -> %s\n",
+		say("darwin: fairplayd: xpc_connection_create_mach_service(\"%s\") -> %s\n",
 		    name != NULL ? name : "(null)", connection != NULL ? "a connection" : "nothing");
 	}
 	return connection;
@@ -429,7 +429,7 @@ watched_stat(const char *path, struct stat *out)
 	int result = stat(path, out);
 
 	if (ours) {
-		say("hakios: fairplayd: stat(\"%s\") -> %d\n", path != NULL ? path : "(null)", result);
+		say("darwin: fairplayd: stat(\"%s\") -> %d\n", path != NULL ? path : "(null)", result);
 	}
 	return result;
 }
@@ -440,7 +440,7 @@ watched_access(const char *path, int mode)
 	int result = access(path, mode);
 
 	if (ours) {
-		say("hakios: fairplayd: access(\"%s\") -> %d\n", path != NULL ? path : "(null)", result);
+		say("darwin: fairplayd: access(\"%s\") -> %d\n", path != NULL ? path : "(null)", result);
 	}
 	return result;
 }
@@ -451,7 +451,7 @@ watched_mkdir(const char *path, mode_t mode)
 	int result = mkdir(path, mode);
 
 	if (ours) {
-		say("hakios: fairplayd: mkdir(\"%s\") -> %d\n", path != NULL ? path : "(null)", result);
+		say("darwin: fairplayd: mkdir(\"%s\") -> %d\n", path != NULL ? path : "(null)", result);
 	}
 	return result;
 }
@@ -492,7 +492,7 @@ watched_MGCopyAnswer(CFStringRef key)
 		if (key == NULL || !CFStringGetCString(key, text, sizeof(text), kCFStringEncodingUTF8)) {
 			strlcpy(text, "(unreadable)", sizeof(text));
 		}
-		say("hakios: fairplayd: MGCopyAnswer(\"%s\") -> %s\n", text, answer != NULL ? "an answer" : "NOTHING");
+		say("darwin: fairplayd: MGCopyAnswer(\"%s\") -> %s\n", text, answer != NULL ? "an answer" : "NOTHING");
 	}
 	return answer;
 }
@@ -508,7 +508,7 @@ watched_SecTaskCopyValueForEntitlement(void *task, CFStringRef entitlement, CFEr
 		if (entitlement == NULL || !CFStringGetCString(entitlement, text, sizeof(text), kCFStringEncodingUTF8)) {
 			strlcpy(text, "(unreadable)", sizeof(text));
 		}
-		say("hakios: fairplayd: entitlement \"%s\" -> %s\n", text, value != NULL ? "held" : "NOT HELD");
+		say("darwin: fairplayd: entitlement \"%s\" -> %s\n", text, value != NULL ? "held" : "NOT HELD");
 	}
 	return value;
 }
@@ -520,7 +520,7 @@ watched__exit(int status)
 
 	if (ours) {
 		frames_from((uintptr_t)__builtin_frame_address(0), frames, sizeof(frames));
-		say("hakios: fairplayd: LEAVING, _exit(%d), called from%s (unslid)\n", status, frames);
+		say("darwin: fairplayd: LEAVING, _exit(%d), called from%s (unslid)\n", status, frames);
 	}
 	_exit(status);
 }
@@ -532,7 +532,7 @@ watched_abort(void)
 
 	if (ours) {
 		frames_from((uintptr_t)__builtin_frame_address(0), frames, sizeof(frames));
-		say("hakios: fairplayd: LEAVING, abort(), called from%s (unslid)\n", frames);
+		say("darwin: fairplayd: LEAVING, abort(), called from%s (unslid)\n", frames);
 	}
 	abort();
 }
@@ -577,7 +577,7 @@ at_the_end(void)
 	if (!ours) {
 		return;
 	}
-	say("hakios: fairplayd: at the end (an exit handler ran: it left of its own accord), %u samples\n",
+	say("darwin: fairplayd: at the end (an exit handler ran: it left of its own accord), %u samples\n",
 	    sample_count);
 	/* every distinct pc, newest first: a fifth of a second of a daemon is a short story */
 	for (unsigned i = sample_count; i > 0 && shown < 40; i--) {
@@ -591,7 +591,7 @@ at_the_end(void)
 			continue;
 		}
 		shown++;
-		say("hakios: fairplayd: was at %#lx (cache %#lx, own %#lx)\n", pc, pc - slide, pc - own_slide);
+		say("darwin: fairplayd: was at %#lx (cache %#lx, own %#lx)\n", pc, pc - slide, pc - own_slide);
 	}
 }
 
@@ -602,7 +602,7 @@ watched_exit(int status)
 
 	if (ours) {
 		frames_from((uintptr_t)__builtin_frame_address(0), frames, sizeof(frames));
-		say("hakios: fairplayd: LEAVING, exit(%d), called from%s (unslid)\n", status, frames);
+		say("darwin: fairplayd: LEAVING, exit(%d), called from%s (unslid)\n", status, frames);
 	}
 	exit(status);
 }
@@ -647,7 +647,7 @@ fairplay_serve(void)
 	int checked = 0;
 
 	if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_PORT_SET, &set) != KERN_SUCCESS) {
-		say("hakios: fairplayd: could not make a port set; not serving\n");
+		say("darwin: fairplayd: could not make a port set; not serving\n");
 		return;
 	}
 	for (unsigned i = 0; i < sizeof(services) / sizeof(services[0]); i++) {
@@ -657,16 +657,16 @@ fairplay_serve(void)
 		if (kr == KERN_SUCCESS && MACH_PORT_VALID(sp)) {
 			mach_port_move_member(mach_task_self(), sp, set);
 			checked++;
-			say("hakios: fairplayd: SERVING %s\n", services[i]);
+			say("darwin: fairplayd: SERVING %s\n", services[i]);
 		} else {
-			say("hakios: fairplayd: check-in %s failed %#x\n", services[i], kr);
+			say("darwin: fairplayd: check-in %s failed %#x\n", services[i], kr);
 		}
 	}
 	if (checked == 0) {
-		say("hakios: fairplayd: checked in to nothing; letting the daemon run as before\n");
+		say("darwin: fairplayd: checked in to nothing; letting the daemon run as before\n");
 		return;
 	}
-	say("hakios: fairplayd: serving %d FairPlay service(s), erroring every routine\n", checked);
+	say("darwin: fairplayd: serving %d FairPlay service(s), erroring every routine\n", checked);
 	for (;;) {
 		union {
 			mach_msg_header_t Head;
@@ -678,13 +678,13 @@ fairplay_serve(void)
 		mach_port_t reply;
 
 		if (kr != KERN_SUCCESS) {
-			say("hakios: fairplayd: recv %#x\n", kr);
+			say("darwin: fairplayd: recv %#x\n", kr);
 			continue;
 		}
 		id = req.Head.msgh_id;
 		reply = req.Head.msgh_remote_port;      /* the client's send-once reply right */
 		if (MACH_PORT_VALID(reply)) {
-			hakios_mig_reply_error_t rep;
+			darwin_mig_reply_error_t rep;
 
 			memset(&rep, 0, sizeof(rep));
 			rep.Head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
@@ -697,16 +697,16 @@ fairplay_serve(void)
 			rep.RetCode = KERN_FAILURE;
 			kr = mach_msg(&rep.Head, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
 			    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
-			say("hakios: fairplayd: MIG id %d -> error reply (send %#x)\n", id, kr);
+			say("darwin: fairplayd: MIG id %d -> error reply (send %#x)\n", id, kr);
 		} else {
-			say("hakios: fairplayd: MIG id %d, no reply port (dropped)\n", id);
+			say("darwin: fairplayd: MIG id %d, no reply port (dropped)\n", id);
 		}
 	}
 }
 
 __attribute__((constructor))
 static void
-hakios_fairplay_init(void)
+darwin_fairplay_init(void)
 {
 	const char *name = getprogname();
 	size_t length = 0;
@@ -739,14 +739,14 @@ hakios_fairplay_init(void)
 		char ***argv = _NSGetArgv();
 		int *argc = _NSGetArgc();
 
-		say("hakios: fairplayd: ours is in, %d argument(s)\n", argc != NULL ? *argc : -1);
+		say("darwin: fairplayd: ours is in, %d argument(s)\n", argc != NULL ? *argc : -1);
 		for (int i = 0; argv != NULL && argc != NULL && i < *argc && i < 6; i++) {
-			say("hakios: fairplayd: argv[%d] = %s\n", i, (*argv)[i] != NULL ? (*argv)[i] : "(null)");
+			say("darwin: fairplayd: argv[%d] = %s\n", i, (*argv)[i] != NULL ? (*argv)[i] : "(null)");
 		}
 	}
-	if (getenv("HAKIOS_FP_WATCH_ONLY") == NULL) {
-		say("hakios: fairplayd: taking over the FairPlay service (serve mode)\n");
+	if (getenv("DARWIN_FP_WATCH_ONLY") == NULL) {
+		say("darwin: fairplayd: taking over the FairPlay service (serve mode)\n");
 		fairplay_serve();       /* does not return once it has checked in: the process stays up */
-		say("hakios: fairplayd: serve mode could not start; the daemon's own main will run\n");
+		say("darwin: fairplayd: serve mode could not start; the daemon's own main will run\n");
 	}
 }

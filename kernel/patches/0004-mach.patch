@@ -9,7 +9,7 @@ diff --git a/bsd/kern/sys_work_interval.c b/bsd/kern/sys_work_interval.c
 +	case 7:
 +	case 8:
 +		/*
-+		 * (hakios) Not in the open source: what os_workgroup_interval_start(), _update() and
++		 * (darwin) Not in the open source: what os_workgroup_interval_start(), _update() and
 +		 * _finish() of Darwin send, for the performance controller, which is not here either.
 +		 * CoreAudio does it in every I/O cycle and logs an error each time it is refused: fifty
 +		 * lines a second from the audio server's real-time thread. For its threads, and only
@@ -33,7 +33,7 @@ diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
  {
 +#if defined(ARM64_BOARD_CONFIG_BCM2837)
 +	/*
-+	 * hakios: no kext and no dext is ever loaded here, and iOS 27 has no kernelmanagerd: nothing would ever say
++	 * darwin: no kext and no dext is ever loaded here, and iOS 27 has no kernelmanagerd: nothing would ever say
 +	 * the IOKit daemon has launched (iokitDaemonLaunched), and the busy count IOKit's start adds for it
 +	 * would keep the registry busy for good. iOS's configd waits for the registry to be quiet before it makes
 +	 * the network's default configuration, and Wi-Fi had no service: no address from it, no internet for
@@ -50,7 +50,7 @@ diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
  
 -	for (uint32_t i = 0; i < gLoadedKextSummaries->numSummaries; ++i) {
 +	/*
-+	 * hakios: no kext is ever loaded here, so there are no summaries at all, and trap telemetry's backtraces
++	 * darwin: no kext is ever loaded here, so there are no summaries at all, and trap telemetry's backtraces
 +	 * (telemetry_backtrace_add_kexts, after a daemon's brk) found a NULL here: a kernel data abort.
 +	 */
 +	for (uint32_t i = 0; gLoadedKextSummaries != NULL && i < gLoadedKextSummaries->numSummaries; ++i) {
@@ -64,7 +64,7 @@ diff --git a/osfmk/ipc/ipc_kmsg.c b/osfmk/ipc/ipc_kmsg.c
  
  #pragma mark ipc_kmsg signing
  
-+/* hakios: what each kmsg looked like when it was signed, to compare against on a mismatch */
++/* darwin: what each kmsg looked like when it was signed, to compare against on a mismatch */
 +struct hk_sign_rec {
 +	ipc_kmsg_t      kmsg;
 +	void           *trailer;
@@ -99,7 +99,7 @@ diff --git a/osfmk/ipc/ipc_kmsg.c b/osfmk/ipc/ipc_kmsg.c
 +	uint32_t again1 = __ipc_kmsg_sign(kmsg, trailer, NULL);
 +	uint32_t again2 = __ipc_kmsg_sign(kmsg, trailer, NULL);
 +
-+	snprintf(line, sizeof(line), "hakios kmsg: kmsg=%p sig now=0x%08x again=0x%08x/0x%08x stored=0x%08x trailer=%p\n",
++	snprintf(line, sizeof(line), "darwin kmsg: kmsg=%p sig now=0x%08x again=0x%08x/0x%08x stored=0x%08x trailer=%p\n",
 +	    kmsg, sig, again1, again2, kmsg->ikm_signature, trailer);
 +	loader_log_line(line);
 +	for (int i = HK_SIGN_RING - 1; i >= 0; i--) {
@@ -107,23 +107,23 @@ diff --git a/osfmk/ipc/ipc_kmsg.c b/osfmk/ipc/ipc_kmsg.c
 +		if (r->kmsg != kmsg) {
 +			continue;
 +		}
-+		snprintf(line, sizeof(line), "hakios kmsg: signed with sig=0x%08x trailer=%p\n", r->sig, r->trailer);
++		snprintf(line, sizeof(line), "darwin kmsg: signed with sig=0x%08x trailer=%p\n", r->sig, r->trailer);
 +		loader_log_line(line);
 +		for (size_t j = 0; j < sizeof(r->base); j++) {
 +			if (r->base[j] != now_base[j]) {
-+				snprintf(line, sizeof(line), "hakios kmsg: base[%zu] 0x%02x -> 0x%02x\n", j, r->base[j], now_base[j]);
++				snprintf(line, sizeof(line), "darwin kmsg: base[%zu] 0x%02x -> 0x%02x\n", j, r->base[j], now_base[j]);
 +				loader_log_line(line);
 +			}
 +		}
 +		for (size_t j = 0; j < sizeof(r->tr); j++) {
 +			if (r->tr[j] != now_tr[j]) {
-+				snprintf(line, sizeof(line), "hakios kmsg: trailer[%zu] 0x%02x -> 0x%02x\n", j, r->tr[j], now_tr[j]);
++				snprintf(line, sizeof(line), "darwin kmsg: trailer[%zu] 0x%02x -> 0x%02x\n", j, r->tr[j], now_tr[j]);
 +				loader_log_line(line);
 +			}
 +		}
 +		return;
 +	}
-+	loader_log_line("hakios kmsg: no signing record for this kmsg\n");
++	loader_log_line("darwin kmsg: no signing record for this kmsg\n");
 +}
 +
  __abortlike
@@ -160,13 +160,13 @@ diff --git a/osfmk/ipc/ipc_policy.c b/osfmk/ipc/ipc_policy.c
  #endif /* DEVELOPMENT || DEBUG */
  
 +/*
-+ * hakios: boot-arg ipc_legacy=1 switches the enforced IPC security policies off, so that an older
++ * darwin: boot-arg ipc_legacy=1 switches the enforced IPC security policies off, so that an older
 + * Darwin user space (one that predates them, e.g. Darwin 16's launchd and its OOL port arrays) can be run
 + * on this kernel to test the platform. Off by default; the Darwin 26 user space does not need it.
 + */
 +__startup_func
 +static void
-+hakios_ipc_legacy(void)
++darwin_ipc_legacy(void)
 +{
 +	uint32_t legacy = 0;
 +
@@ -179,7 +179,7 @@ diff --git a/osfmk/ipc/ipc_policy.c b/osfmk/ipc/ipc_policy.c
 +		}
 +	}
 +}
-+STARTUP(TUNABLES, STARTUP_RANK_FIRST, hakios_ipc_legacy);
++STARTUP(TUNABLES, STARTUP_RANK_FIRST, darwin_ipc_legacy);
 +
  ipc_sec_policy_config_t*
  ipc_sec_policy_config_get(ipc_sec_policy_t p)
@@ -203,7 +203,7 @@ diff --git a/osfmk/ipc/mach_port.c b/osfmk/ipc/mach_port.c
  	}
  
 +	/*
-+	 * hakios: the message filter (its callbacks) is the Sandbox kext's, and there is none here. Without
++	 * darwin: the message filter (its callbacks) is the Sandbox kext's, and there is none here. Without
 +	 * it no service port carries a sandbox label, which is the "nothing to check" answer below -- give
 +	 * that, not KERN_NOT_SUPPORTED: Darwin 26's libxpc asks this of every peer that checks in with a
 +	 * listener, and on KERN_NOT_SUPPORTED every service dropped every client as a "bogus check-in"
@@ -225,7 +225,7 @@ diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
  		char buf[EARLY_PANIC_BUFLEN];
  		vsnprintf(buf, EARLY_PANIC_BUFLEN, panic_format_str, *panic_args);
  		paniclog_append_noflush("panic: %s\n", buf);
-+		/* hakios: PE_kputc is not hooked yet, so send the reason to the always-available loader log. */
++		/* darwin: PE_kputc is not hooked yet, so send the reason to the always-available loader log. */
 +		{
 +			extern void loader_log_line(const char *);
 +			loader_log_line("\n== EARLY PANIC: ");
@@ -237,7 +237,7 @@ diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
  	}
  
 +	/*
-+	 * hakios: capture every panic's reason into the always-available loader log (QEMU bring-up). Only the first: a panic
++	 * darwin: capture every panic's reason into the always-available loader log (QEMU bring-up). Only the first: a panic
 +	 * whose own arguments fault would fault here again, and be told as that fault instead of what it was.
 +	 */
 +	if (CPUDEBUGGERCOUNT == 0) {
@@ -265,7 +265,7 @@ diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
  void __attribute__((noinline, optnone))
  panic_spin_forever(void)
  {
-+	/* hakios: hand the panic text to the loader log, so a QEMU bring-up boot shows why it stopped. */
++	/* darwin: hand the panic text to the loader log, so a QEMU bring-up boot shows why it stopped. */
 +	{
 +		extern char *debug_buf_base, *debug_buf_ptr;
 +		extern void loader_log_putc(char);
@@ -322,7 +322,7 @@ diff --git a/osfmk/kern/exception.c b/osfmk/kern/exception.c
  	char *proc_name = proc_name_address(proc);
  	os_log_error(OS_LOG_DEFAULT, "%s: process %s[%d] hit an unrecoverable exception\n", __func__, proc_name, pid);
 +	{
-+		/* hakios: the trap that ends it (esr holds the BRK comment) and where, in the loader's log;
++		/* darwin: the trap that ends it (esr holds the BRK comment) and where, in the loader's log;
 +		 * it never reaches postsig, where a crash is otherwise reported */
 +		extern void hk_crash_report(const char *name, int pid, int sig);
 +
@@ -340,7 +340,7 @@ diff --git a/osfmk/kern/recount.c b/osfmk/kern/recount.c
  	}
 -	_recount_cpu_kind_count = __builtin_popcount(cpu_kind_bits);
 +	/*
-+	 * HakiOS: the tracks are indexed by the kind's number (RCT_CPU_EFFICIENCY is 1 whatever is running), so as
++	 * Darwin: the tracks are indexed by the kind's number (RCT_CPU_EFFICIENCY is 1 whatever is running), so as
 +	 * many as the highest kind's number and one. Counting the kinds present gave 1 when only efficiency cores
 +	 * run (cpus=1 on a phone whose first core is a small one), and the first thread's time was written past
 +	 * its one-track element, into the next: "element modified after free" in the tracks' zone.
@@ -490,11 +490,11 @@ diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
  
 +#ifndef BCM2837
 +	/*
-+	 * hakios: the non-Apple bring-up board registers no Image4 (img4if) or AMFI (amfi)
++	 * darwin: the non-Apple bring-up board registers no Image4 (img4if) or AMFI (amfi)
 +	 * interface -- those come from closed AppleImage4 / AMFI kexts -- so trust_cache_runtime_init()
 +	 * would panic ("image4 interface not available", kern_trustcache.c), and there is no static
 +	 * trust cache to load.  Skip the whole trust-cache bring-up for this board, exactly as the
-+	 * xnu-8796 hakios tree does.  hello is self-signed and code-signing enforcement is off here.
++	 * xnu-8796 darwin tree does.  hello is self-signed and code-signing enforcement is off here.
 +	 */
  	kernel_bootstrap_log("trust_cache_init");
  
@@ -580,7 +580,7 @@ diff --git a/osfmk/kern/work_interval.c b/osfmk/kern/work_interval.c
  }
  
 +/*
-+ * (hakios) What kind of work the thread's work interval is for: one of WORK_INTERVAL_TYPE_*,
++ * (darwin) What kind of work the thread's work interval is for: one of WORK_INTERVAL_TYPE_*,
 + * or WORK_INTERVAL_TYPE_LAST for a thread that has joined none.
 + */
 +uint32_t

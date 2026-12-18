@@ -45,8 +45,8 @@
  * the input part by workbench/backboard_input_test.c and backboard_input16_test.c; its first half -- what is sent
  * when -- is plain arithmetic.
  */
-#ifndef HAKIOS_HID_MOTION_H
-#define HAKIOS_HID_MOTION_H
+#ifndef DARWIN_HID_MOTION_H
+#define DARWIN_HID_MOTION_H
 
 /* ---- what is sent when ------------------------------------------------------------------------------ */
 
@@ -173,29 +173,29 @@ motion_thread(void *client)
 	bool failed = false;
 	int waited = 0;
 
-	pthread_setname_np("hakios motion");
+	pthread_setname_np("darwin motion");
 	mach_timebase_info(&base);
 	while (orientation_kernel_number("hw.sensors.hid") != 1) {
 		if (++waited > ORIENTATION_WAIT_S) {
-			say("hakios: motion: the kernel does not follow the accelerometer for Darwin (hw.sensors.hid; sensors=2): "
+			say("darwin: motion: the kernel does not follow the accelerometer for Darwin (hw.sensors.hid; sensors=2): "
 			    "no accelerometer service\n");
 			return NULL;
 		}
 		sleep(1);
 	}
 	if (orientation_kernel_number("hw.sensors.motion") != 1) {
-		say("hakios: motion: the samples are not for Darwin's motion stack (hw.sensors.motion; motion_hid=0): "
+		say("darwin: motion: the samples are not for Darwin's motion stack (hw.sensors.motion; motion_hid=0): "
 		    "no accelerometer service\n");
 		return NULL;
 	}
 	motion_event_create = (motion_event_fn)dlsym(RTLD_DEFAULT, "IOHIDEventCreateAccelerometerEvent");
 	if (motion_event_create == NULL) {
-		say("hakios: motion: this Darwin's IOKit has no IOHIDEventCreateAccelerometerEvent: no accelerometer service\n");
+		say("darwin: motion: this Darwin's IOKit has no IOHIDEventCreateAccelerometerEvent: no accelerometer service\n");
 		return NULL;
 	}
-	service = make_service_kept((IOHIDEventSystemClientRef)client, "HakiOS accelerometer", HID_PAGE_APPLE_VENDOR,
+	service = make_service_kept((IOHIDEventSystemClientRef)client, "Darwin accelerometer", HID_PAGE_APPLE_VENDOR,
 	    HID_USAGE_ACCELEROMETER, false, &kept);
-	say("hakios: motion: service %p (page %#x, usage %#x), at most every %d ms\n", (void *)service, HID_PAGE_APPLE_VENDOR,
+	say("darwin: motion: service %p (page %#x, usage %#x), at most every %d ms\n", (void *)service, HID_PAGE_APPLE_VENDOR,
 	    HID_USAGE_ACCELEROMETER, MOTION_KERNEL_MS);
 	if (service == NULL) {
 		return NULL;
@@ -204,7 +204,7 @@ motion_thread(void *client)
 		long long asked = kept->report_interval;
 
 		if (asked != said) {
-			say("hakios: motion: asked for a sample every %lld us (%s)\n", asked, motion_interval(asked) == 0 ? "none" :
+			say("darwin: motion: asked for a sample every %lld us (%s)\n", asked, motion_interval(asked) == 0 ? "none" :
 			    motion_interval(asked) < 0 ? "not configured: every one read" :
 			    motion_interval(asked) <= MOTION_KERNEL_MS * 1000 ? "every one read: the kernel reads no more often" :
 			    "one at least that long after the last");
@@ -214,17 +214,17 @@ motion_thread(void *client)
 		    motion_feed_take(&feed, sample.number, sample.time * base.numer / base.denom / 1000, asked)) {
 			if (motion_send(service, &sample)) {
 				if (sent++ == 0) {
-					say("hakios: motion: the first sample sent: %d %d %d milli-g\n", sample.mg[0], sample.mg[1],
+					say("darwin: motion: the first sample sent: %d %d %d milli-g\n", sample.mg[0], sample.mg[1],
 					    sample.mg[2]);
 				}
 			} else if (!failed) {
-				say("hakios: motion: no event could be made for a sample\n");
+				say("darwin: motion: no event could be made for a sample\n");
 				failed = true;
 			}
 		}
 		usleep(MOTION_LOOK_MS * 1000);
 	}
-	say("hakios: motion: the kernel no longer gives the samples (%u sent): the service falls silent\n", sent);
+	say("darwin: motion: the kernel no longer gives the samples (%u sent): the service falls silent\n", sent);
 	return NULL;
 }
 
@@ -242,4 +242,4 @@ motion_start(IOHIDEventSystemClientRef client)
 	}
 }
 
-#endif /* HAKIOS_HID_MOTION_H */
+#endif /* DARWIN_HID_MOTION_H */

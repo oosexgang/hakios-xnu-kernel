@@ -44,15 +44,15 @@ static void
 found_by_name(void)
 {
 	as_a_boot_loader_leaves_it();
-	CHECK(hakios_cmd_db_valid(DB), "a database");
-	CHECK(hakios_cmd_db_address(DB, SIZE, "cx.lvl") == 0x30000, "a rail: %#x", hakios_cmd_db_address(DB, SIZE, "cx.lvl"));
-	CHECK(hakios_cmd_db_address(DB, SIZE, "ldoc2") == 0x41100, "a regulator");
-	CHECK(hakios_cmd_db_address(DB, SIZE, "ACV") == 0x50008, "a bus clock manager, behind an unused slave");
-	CHECK(hakios_cmd_db_address(DB, SIZE, "ldoc9") == 0, "what is not there is 0");
-	CHECK(hakios_cmd_db_address(DB, SIZE, "ldoc") == 0 && hakios_cmd_db_address(DB, SIZE, "ldoc22") == 0, "a name is the whole name");
-	CHECK(hakios_cmd_db_address(DB, SIZE, "") == 0, "no name is no resource");
-	CHECK(hakios_cmd_db_address(DB, SIZE, "eightlet") == 0x41200, "a name of eight letters, which has no zero after it");
-	CHECK(hakios_cmd_db_address(DB, SIZE, "eightletters") == 0x41200, "... as the database holds it: by its first eight");
+	CHECK(darwin_cmd_db_valid(DB), "a database");
+	CHECK(darwin_cmd_db_address(DB, SIZE, "cx.lvl") == 0x30000, "a rail: %#x", darwin_cmd_db_address(DB, SIZE, "cx.lvl"));
+	CHECK(darwin_cmd_db_address(DB, SIZE, "ldoc2") == 0x41100, "a regulator");
+	CHECK(darwin_cmd_db_address(DB, SIZE, "ACV") == 0x50008, "a bus clock manager, behind an unused slave");
+	CHECK(darwin_cmd_db_address(DB, SIZE, "ldoc9") == 0, "what is not there is 0");
+	CHECK(darwin_cmd_db_address(DB, SIZE, "ldoc") == 0 && darwin_cmd_db_address(DB, SIZE, "ldoc22") == 0, "a name is the whole name");
+	CHECK(darwin_cmd_db_address(DB, SIZE, "") == 0, "no name is no resource");
+	CHECK(darwin_cmd_db_address(DB, SIZE, "eightlet") == 0x41200, "a name of eight letters, which has no zero after it");
+	CHECK(darwin_cmd_db_address(DB, SIZE, "eightletters") == 0x41200, "... as the database holds it: by its first eight");
 }
 
 static void
@@ -61,11 +61,11 @@ found_by_kind(void)
 	unsigned where = 99;
 
 	as_a_boot_loader_leaves_it();
-	CHECK(hakios_cmd_db_find(DB, SIZE, "cx.lvl", CMD_DB_ANY, &where) != NULL && where == 0, "of any kind: the first, in slave %u", where);
-	CHECK(hakios_cmd_db_find(DB, SIZE, "cx.lvl", CMD_DB_BCM, &where) != NULL && where == 3 &&
-	    hakios_cmd_db_find(DB, SIZE, "cx.lvl", CMD_DB_BCM, NULL)->address == 0x5ffff, "among the bus clock managers: slave %u", where);
-	CHECK(hakios_cmd_db_find(DB, SIZE, "MC0", CMD_DB_ARC, NULL) == NULL, "a bus clock manager is not a rail");
-	CHECK(hakios_cmd_db_find(DB, SIZE, "smpb1", CMD_DB_VRM, NULL) != NULL, "a regulator among the regulators");
+	CHECK(darwin_cmd_db_find(DB, SIZE, "cx.lvl", CMD_DB_ANY, &where) != NULL && where == 0, "of any kind: the first, in slave %u", where);
+	CHECK(darwin_cmd_db_find(DB, SIZE, "cx.lvl", CMD_DB_BCM, &where) != NULL && where == 3 &&
+	    darwin_cmd_db_find(DB, SIZE, "cx.lvl", CMD_DB_BCM, NULL)->address == 0x5ffff, "among the bus clock managers: slave %u", where);
+	CHECK(darwin_cmd_db_find(DB, SIZE, "MC0", CMD_DB_ARC, NULL) == NULL, "a bus clock manager is not a rail");
+	CHECK(darwin_cmd_db_find(DB, SIZE, "smpb1", CMD_DB_VRM, NULL) != NULL, "a regulator among the regulators");
 }
 
 static void
@@ -76,14 +76,14 @@ own_data(void)
 	unsigned where = 0, length = 99;
 
 	as_a_boot_loader_leaves_it();
-	entry = hakios_cmd_db_find(DB, SIZE, "cx.lvl", CMD_DB_ARC, &where);
-	data = entry ? hakios_cmd_db_data(DB, SIZE, where, entry, &length) : NULL;
+	entry = darwin_cmd_db_find(DB, SIZE, "cx.lvl", CMD_DB_ARC, &where);
+	data = entry ? darwin_cmd_db_data(DB, SIZE, where, entry, &length) : NULL;
 	CHECK(data != NULL && length == sizeof(cx_levels) && memcmp(data, cx_levels, sizeof(cx_levels)) == 0, "a rail's levels: %u bytes", length);
-	entry = hakios_cmd_db_find(DB, SIZE, "MC0", CMD_DB_BCM, &where);
-	data = entry ? hakios_cmd_db_data(DB, SIZE, where, entry, &length) : NULL;
+	entry = darwin_cmd_db_find(DB, SIZE, "MC0", CMD_DB_BCM, &where);
+	data = entry ? darwin_cmd_db_data(DB, SIZE, where, entry, &length) : NULL;
 	CHECK(data != NULL && length == sizeof(mc0) && memcmp(data, &mc0, sizeof(mc0)) == 0, "a bus clock manager's unit and width");
-	entry = hakios_cmd_db_find(DB, SIZE, "SH0", CMD_DB_BCM, &where);
-	CHECK(entry != NULL && hakios_cmd_db_data(DB, SIZE, where, entry, &length) == NULL && length == 0, "one without data has none");
+	entry = darwin_cmd_db_find(DB, SIZE, "SH0", CMD_DB_BCM, &where);
+	CHECK(entry != NULL && darwin_cmd_db_data(DB, SIZE, where, entry, &length) == NULL && length == 0, "one without data has none");
 }
 
 /* a rail's levels: what a request names a level by */
@@ -94,15 +94,15 @@ levels_of_a_rail(void)
 	unsigned count = 99;
 
 	as_a_boot_loader_leaves_it();
-	CHECK(hakios_cmd_db_levels(DB, SIZE, "cx.lvl", levels, 16, &count) == 0x30000 && count == 7, "its address and seven levels: %u", count);
+	CHECK(darwin_cmd_db_levels(DB, SIZE, "cx.lvl", levels, 16, &count) == 0x30000 && count == 7, "its address and seven levels: %u", count);
 	CHECK(levels[0] == 0 && levels[1] == 48 && levels[6] == 416, "the first may be zero; the list ends at the next zero, not at its sixteen places: %u %u %u",
 	    levels[0], levels[1], levels[6]);
-	CHECK(hakios_cmd_db_levels(DB, SIZE, "cx.lvl", levels, 3, &count) == 0x30000 && count == 3, "no more than asked for: %u", count);
-	CHECK(hakios_cmd_db_levels(DB, SIZE, "mx.lvl", levels, 16, &count) == 0x30010 && count == 0, "a rail without a list: its address, no level");
-	CHECK(hakios_cmd_db_levels(DB, SIZE, "none", levels, 16, &count) == 0 && count == 0, "what is not there");
-	CHECK(hakios_cmd_db_levels(DB, SIZE, "cx.lvl", NULL, 0, NULL) == 0x30000, "the address alone");
+	CHECK(darwin_cmd_db_levels(DB, SIZE, "cx.lvl", levels, 3, &count) == 0x30000 && count == 3, "no more than asked for: %u", count);
+	CHECK(darwin_cmd_db_levels(DB, SIZE, "mx.lvl", levels, 16, &count) == 0x30010 && count == 0, "a rail without a list: its address, no level");
+	CHECK(darwin_cmd_db_levels(DB, SIZE, "none", levels, 16, &count) == 0 && count == 0, "what is not there");
+	CHECK(darwin_cmd_db_levels(DB, SIZE, "cx.lvl", NULL, 0, NULL) == 0x30000, "the address alone");
 	DB->slave[0].data_offset = (uint16_t)(SIZE - sizeof(*DB) - 4);
-	CHECK(hakios_cmd_db_levels(DB, SIZE, "cx.lvl", levels, 16, &count) == 0x30000 && count == 0 && canary_whole(),
+	CHECK(darwin_cmd_db_levels(DB, SIZE, "cx.lvl", levels, 16, &count) == 0x30000 && count == 0 && canary_whole(),
 	    "levels that would lie outside the mapping are not read");
 }
 
@@ -113,14 +113,14 @@ every_entry(void)
 
 	as_a_boot_loader_leaves_it();
 	for (unsigned s = 0; s < CMD_DB_SLAVES; s++) {
-		for (unsigned i = 0; hakios_cmd_db_entry(DB, SIZE, s, i) != NULL; i++) {
+		for (unsigned i = 0; darwin_cmd_db_entry(DB, SIZE, s, i) != NULL; i++) {
 			count++;
 		}
 	}
 	CHECK(count == 10, "ten resources in all: %u", count);
-	CHECK(hakios_cmd_db_entry(DB, SIZE, 2, 0) == NULL, "an unused slave has no entry");
-	CHECK(hakios_cmd_db_entry(DB, SIZE, 0, 3) == NULL && hakios_cmd_db_entry(DB, SIZE, 0, 2) != NULL, "a slave ends at its count");
-	CHECK(hakios_cmd_db_entry(DB, SIZE, CMD_DB_SLAVES, 0) == NULL, "there are eight slaves");
+	CHECK(darwin_cmd_db_entry(DB, SIZE, 2, 0) == NULL, "an unused slave has no entry");
+	CHECK(darwin_cmd_db_entry(DB, SIZE, 0, 3) == NULL && darwin_cmd_db_entry(DB, SIZE, 0, 2) != NULL, "a slave ends at its count");
+	CHECK(darwin_cmd_db_entry(DB, SIZE, CMD_DB_SLAVES, 0) == NULL, "there are eight slaves");
 }
 
 /* what is in memory is not a database: nothing is found, nothing is followed */
@@ -129,11 +129,11 @@ not_a_database(void)
 {
 	as_a_boot_loader_leaves_it();
 	DB->magic[2] = 0;
-	CHECK(!hakios_cmd_db_valid(DB) && hakios_cmd_db_address(DB, SIZE, "cx.lvl") == 0 && hakios_cmd_db_entry(DB, SIZE, 0, 0) == NULL,
+	CHECK(!darwin_cmd_db_valid(DB) && darwin_cmd_db_address(DB, SIZE, "cx.lvl") == 0 && darwin_cmd_db_entry(DB, SIZE, 0, 0) == NULL,
 	    "a wrong magic");
-	CHECK(!hakios_cmd_db_valid(NULL) && hakios_cmd_db_address(NULL, SIZE, "cx.lvl") == 0, "no mapping at all");
+	CHECK(!darwin_cmd_db_valid(NULL) && darwin_cmd_db_address(NULL, SIZE, "cx.lvl") == 0, "no mapping at all");
 	memset(&image, 0xff, sizeof(image));
-	CHECK(hakios_cmd_db_address(DB, SIZE, "cx.lvl") == 0, "memory of ones");
+	CHECK(darwin_cmd_db_address(DB, SIZE, "cx.lvl") == 0, "memory of ones");
 }
 
 /* a database that says wrong things of itself is not followed outside what was mapped */
@@ -145,20 +145,20 @@ lies_about_itself(void)
 
 	as_a_boot_loader_leaves_it();
 	DB->slave[1].header_offset = 0xfff0;            /* its entries far behind the mapping */
-	CHECK(hakios_cmd_db_address(DB, SIZE, "ldoc2") == 0, "entries outside the mapping are not read");
-	CHECK(hakios_cmd_db_address(DB, SIZE, "ACV") == 0x50008, "... and the slaves after it still are");
+	CHECK(darwin_cmd_db_address(DB, SIZE, "ldoc2") == 0, "entries outside the mapping are not read");
+	CHECK(darwin_cmd_db_address(DB, SIZE, "ACV") == 0x50008, "... and the slaves after it still are");
 	as_a_boot_loader_leaves_it();
 	DB->slave[0].count = 60000;
-	CHECK(hakios_cmd_db_address(DB, SIZE, "mx.lvl") == 0 && hakios_cmd_db_address(DB, SIZE, "smpb1") == 0x40000, "a count nobody believes");
+	CHECK(darwin_cmd_db_address(DB, SIZE, "mx.lvl") == 0 && darwin_cmd_db_address(DB, SIZE, "smpb1") == 0x40000, "a count nobody believes");
 	as_a_boot_loader_leaves_it();
 	DB->slave[0].count = 400;                       /* believable, but 400 entries do not fit behind its offset */
 	DB->slave[0].header_offset = (uint16_t)(SIZE - sizeof(*DB) - 100 * sizeof(struct cmd_db_entry));
-	CHECK(hakios_cmd_db_entry(DB, SIZE, 0, 0) == NULL, "entries that would run past the end");
+	CHECK(darwin_cmd_db_entry(DB, SIZE, 0, 0) == NULL, "entries that would run past the end");
 	as_a_boot_loader_leaves_it();
-	entry = hakios_cmd_db_find(DB, SIZE, "cx.lvl", CMD_DB_ARC, &where);
+	entry = darwin_cmd_db_find(DB, SIZE, "cx.lvl", CMD_DB_ARC, &where);
 	DB->slave[0].data_offset = (uint16_t)(SIZE - sizeof(*DB) - 4);
-	CHECK(entry != NULL && hakios_cmd_db_data(DB, SIZE, where, entry, &length) == NULL && length == 0, "data that would run past the end");
-	CHECK(hakios_cmd_db_entry(DB, (uint32_t)sizeof(*DB) - 1, 0, 0) == NULL, "a mapping too small for a header");
+	CHECK(entry != NULL && darwin_cmd_db_data(DB, SIZE, where, entry, &length) == NULL && length == 0, "data that would run past the end");
+	CHECK(darwin_cmd_db_entry(DB, (uint32_t)sizeof(*DB) - 1, 0, 0) == NULL, "a mapping too small for a header");
 	CHECK(canary_whole(), "nothing behind the mapping was written");
 }
 

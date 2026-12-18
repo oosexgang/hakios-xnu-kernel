@@ -183,9 +183,9 @@ static uint64_t firmware(uint64_t function, uint64_t arg1, uint64_t arg2, uint64
 
 /* what the system's sleep on the boot processor calls (no scenario here sleeps it) */
 uint64_t wake_abstime;
-volatile bool hakios_buttons_woke;
-bool hakios_buttons_power_down(void) { return false; }
-bool hakios_sleep_alive(bool feed) { (void)feed; return true; }
+volatile bool darwin_buttons_woke;
+bool darwin_buttons_power_down(void) { return false; }
+bool darwin_sleep_alive(bool feed) { (void)feed; return true; }
 void gic_v3_irq_sleep_enter(void) {}
 void gic_v3_irq_sleep_exit(void) {}
 void arm_init_cpu(cpu_data_t *cpu_data_ptr, uint64_t hib_header_phys) { (void)cpu_data_ptr; (void)hib_header_phys; abort(); }

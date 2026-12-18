@@ -9,25 +9,25 @@
  * 0x36 and Validity 0x37, and the receiver's request for them 0x29).
  * Transport-independent like board/nas.h.
  */
-#ifndef _SYS_HAKIOS_LOC_H_
-#define _SYS_HAKIOS_LOC_H_
+#ifndef _SYS_DARWIN_LOC_H_
+#define _SYS_DARWIN_LOC_H_
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 /*
- * What sysctl kern.hakios.gnss gives (version 2). The kernel uses no floating point: the report's
+ * What sysctl kern.darwin.gnss gives (version 2). The kernel uses no floating point: the report's
  * numbers travel as their IEEE bits, as the modem sent them, and the reader converts them --
  * darwin/userland/gnss_device.cpp, which declares the same layout: keep the two together.
  */
-#define HAKIOS_GNSS_HAS_ALT     (1u << 0)
-#define HAKIOS_GNSS_HAS_VACC    (1u << 1)
-#define HAKIOS_GNSS_HAS_SPEED   (1u << 2)
-#define HAKIOS_GNSS_HAS_COURSE  (1u << 3)
-#define HAKIOS_GNSS_HAS_UTC     (1u << 4)
+#define DARWIN_GNSS_HAS_ALT     (1u << 0)
+#define DARWIN_GNSS_HAS_VACC    (1u << 1)
+#define DARWIN_GNSS_HAS_SPEED   (1u << 2)
+#define DARWIN_GNSS_HAS_COURSE  (1u << 3)
+#define DARWIN_GNSS_HAS_UTC     (1u << 4)
 
-struct hakios_gnss_fix {
+struct darwin_gnss_fix {
 	uint32_t version;       /* 2 */
 	uint32_t valid;         /* 1: a position report with latitude, longitude and its uncertainty */
 	uint64_t lat;           /* double, degrees (WGS 84) */
@@ -37,34 +37,34 @@ struct hakios_gnss_fix {
 	uint32_t vacc;          /* float, vertical uncertainty, metres */
 	uint32_t speed;         /* float, horizontal speed, m/s */
 	uint32_t course;        /* float, heading, degrees from north */
-	uint32_t has;           /* HAKIOS_GNSS_HAS_*: which of alt..course and utc_ms the report had */
+	uint32_t has;           /* DARWIN_GNSS_HAS_*: which of alt..course and utc_ms the report had */
 	int64_t utc_ms;         /* the fix's time, ms since 1970 */
 	uint32_t satellites;    /* used in the fix */
 	uint32_t session_status; /* 0 success, 1 in progress (intermediate), 2 failure, 3 timeout, 7 engine locked... */
 };
 
 /*
- * Help for the receiver, which sysctl kern.hakios.gnss_inject takes (version 1) from gpsd's device: a position
+ * Help for the receiver, which sysctl kern.darwin.gnss_inject takes (version 1) from gpsd's device: a position
  * known some other way (locationd's, from Wi-Fi) or the time. Numbers as IEEE bits, as above.
  */
-#define HAKIOS_GNSS_HINT_POSITION       1
-#define HAKIOS_GNSS_HINT_TIME           2
-#define HAKIOS_GNSS_HINT_FROM_WIFI      3       /* QMI LOC position source: eQMI_LOC_POSITION_SRC_WIFI */
-#define HAKIOS_GNSS_HINT_FROM_OTHER     6       /* eQMI_LOC_POSITION_SRC_OTHER */
+#define DARWIN_GNSS_HINT_POSITION       1
+#define DARWIN_GNSS_HINT_TIME           2
+#define DARWIN_GNSS_HINT_FROM_WIFI      3       /* QMI LOC position source: eQMI_LOC_POSITION_SRC_WIFI */
+#define DARWIN_GNSS_HINT_FROM_OTHER     6       /* eQMI_LOC_POSITION_SRC_OTHER */
 
-struct hakios_gnss_hint {
+struct darwin_gnss_hint {
 	uint32_t version;       /* 1 */
-	uint32_t kind;          /* HAKIOS_GNSS_HINT_* */
+	uint32_t kind;          /* DARWIN_GNSS_HINT_* */
 	uint64_t lat, lon;      /* position: double, degrees */
 	uint32_t hacc;          /* position: float, metres (circular) */
 	uint32_t unc_ms;        /* time: its uncertainty, ms */
 	int64_t utc_ms;         /* time: now; position: when it was so */
-	uint32_t source;        /* position: HAKIOS_GNSS_HINT_FROM_* */
+	uint32_t source;        /* position: DARWIN_GNSS_HINT_FROM_* */
 	uint32_t reserved;
 };
 
 /* What the last GNSS SV Info indication said. */
-struct hakios_loc_sky {
+struct darwin_loc_sky {
 	uint32_t listed;        /* satellites in it */
 	uint32_t heard;         /* with a signal */
 	uint32_t tracked;       /* being tracked */
@@ -75,12 +75,12 @@ struct hakios_loc_sky {
 /*
  * XTRA, Qualcomm's predicted orbits: a file of some 50-64 KB from Qualcomm's servers that saves the receiver
  * downloading the satellites' orbits from the sky (half a minute and more at each cold start). What the receiver
- * says of them, and of the last injection. sysctl kern.hakios.gnss_xtra_info gives it as it is here (version 1):
+ * says of them, and of the last injection. sysctl kern.darwin.gnss_xtra_info gives it as it is here (version 1):
  * keep it and its reader (darwin/userland/xtra_fetch.m) together.
  */
-#define HAKIOS_LOC_XTRA_SERVERS 3
-#define HAKIOS_LOC_XTRA_URL     128
-struct hakios_loc_xtra {
+#define DARWIN_LOC_XTRA_SERVERS 3
+#define DARWIN_LOC_XTRA_URL     128
+struct darwin_loc_xtra {
 	uint32_t version;          /* 1 */
 	int32_t validity_status;   /* of Get Predicted Orbits Data Validity: 0 success; -1 not answered yet */
 	uint64_t valid_from;       /* the data the receiver has: from, seconds since 1970 (0: none) */
@@ -88,7 +88,7 @@ struct hakios_loc_xtra {
 	uint32_t max_file;         /* the largest file the receiver takes, bytes (0: not told) */
 	uint32_t max_part;         /* the largest part of one request */
 	uint32_t servers;          /* the receiver's own list of where to get them, best first */
-	char server[HAKIOS_LOC_XTRA_SERVERS][HAKIOS_LOC_XTRA_URL];
+	char server[DARWIN_LOC_XTRA_SERVERS][DARWIN_LOC_XTRA_URL];
 	uint32_t requests;         /* the receiver asked for them (event 0x29) so many times */
 	int32_t part_status;       /* the last Inject XTRA Data indication: status (-1: none) */
 	uint32_t part_number;      /* and the part it was for */
@@ -96,34 +96,34 @@ struct hakios_loc_xtra {
 	uint32_t refused;          /* Inject XTRA Data requests the receiver's response refused */
 	int32_t refused_error;     /* the last one's QMI error (94: not supported) */
 };
-struct hakios_loc_state {
-	struct hakios_gnss_fix fix;
+struct darwin_loc_state {
+	struct darwin_gnss_fix fix;
 	int32_t engine;            /* Engine State: 1 on, 2 off; 0: none told */
 	uint32_t reports;          /* position reports received */
 	uint32_t fixes;            /* of them, with a position */
 	uint32_t technology;       /* of the last report: bit 0 satellite, 1 cell, 2 Wi-Fi, 3 sensors... */
 	int32_t last_error;        /* the last failed response's QMI error; 0: none */
-	struct hakios_loc_sky sky;
+	struct darwin_loc_sky sky;
 	uint32_t sky_reports;      /* GNSS SV Info indications received */
 	uint32_t sky_tlv_size;     /* the last one's list, bytes: 1 + 28 a satellite when it was read */
 	int32_t mode_status;       /* the last indication's status (0 success) for Set Operation Mode, */
 	int32_t position_status;   /* Inject Position, */
 	int32_t time_status;       /* and Inject UTC Time; -1: none yet */
 	uint32_t positions_given, times_given;
-	struct hakios_loc_xtra xtra;
+	struct darwin_loc_xtra xtra;
 };
 
 /* Apply one complete QMI LOC frame. 1: state changed; 0: ignored; -1: malformed. */
-int hakios_loc_apply(struct hakios_loc_state *state, const void *frame, size_t length);
+int darwin_loc_apply(struct darwin_loc_state *state, const void *frame, size_t length);
 
-struct hakios_qrtr_ops;
-struct hakios_qrtr_port;
+struct darwin_qrtr_ops;
+struct darwin_qrtr_port;
 
-struct hakios_loc_client {
-	const struct hakios_qrtr_ops *transport;
-	struct hakios_qrtr_port *port;
-	struct hakios_loc_state state;
-	void (*changed)(void *context, const struct hakios_loc_state *state);
+struct darwin_loc_client {
+	const struct darwin_qrtr_ops *transport;
+	struct darwin_qrtr_port *port;
+	struct darwin_loc_state state;
+	void (*changed)(void *context, const struct darwin_loc_state *state);
 	void *context;
 	uint32_t peer_node, peer_port;
 	uint16_t transaction;
@@ -132,21 +132,21 @@ struct hakios_loc_client {
 	bool running;              /* a session was started and not stopped */
 };
 
-int hakios_loc_client_open(struct hakios_loc_client *client, const struct hakios_qrtr_ops *transport,
-    void (*changed)(void *, const struct hakios_loc_state *), void *context);
+int darwin_loc_client_open(struct darwin_loc_client *client, const struct darwin_qrtr_ops *transport,
+    void (*changed)(void *, const struct darwin_loc_state *), void *context);
 /*
  * Register for position reports, satellites, engine and session state; standalone operation (no network
  * assistance server here); a periodic session (1 s, high accuracy).
  */
-int hakios_loc_client_start(struct hakios_loc_client *client);
-/* Give the receiver a rough position or the time (struct hakios_gnss_hint). */
-int hakios_loc_client_hint(struct hakios_loc_client *client, const struct hakios_gnss_hint *hint);
-int hakios_loc_client_stop(struct hakios_loc_client *client);
+int darwin_loc_client_start(struct darwin_loc_client *client);
+/* Give the receiver a rough position or the time (struct darwin_gnss_hint). */
+int darwin_loc_client_hint(struct darwin_loc_client *client, const struct darwin_gnss_hint *hint);
+int darwin_loc_client_stop(struct darwin_loc_client *client);
 /* Ask what XTRA data the receiver has and where it would get more (indications 0x37 and 0x36 into state.xtra). */
-int hakios_loc_client_xtra_query(struct hakios_loc_client *client);
+int darwin_loc_client_xtra_query(struct darwin_loc_client *client);
 /* One part (1..parts, at most 1024 bytes) of an XTRA file of TOTAL bytes; its indication comes into state.xtra. */
-int hakios_loc_client_xtra_part(struct hakios_loc_client *client, uint32_t total, uint16_t parts, uint16_t part,
+int darwin_loc_client_xtra_part(struct darwin_loc_client *client, uint32_t total, uint16_t parts, uint16_t part,
     const uint8_t *data, uint16_t size);
-void hakios_loc_client_close(struct hakios_loc_client *client);
+void darwin_loc_client_close(struct darwin_loc_client *client);
 
 #endif

@@ -37,7 +37,7 @@ done
 
 temporary=''
 if [ -z "$tree" ]; then
-	default=$(cd "$KERNEL_DIR/../.." && pwd)/${UPSTREAM_TAG%%.*}-hakios
+	default=$(cd "$KERNEL_DIR/../.." && pwd)/${UPSTREAM_TAG%%.*}-darwin
 	if is_assembled_tree "${XNU_SRC:-$default}"; then
 		tree=${XNU_SRC:-$default}
 	else

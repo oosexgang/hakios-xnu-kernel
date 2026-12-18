@@ -5,9 +5,9 @@
 # and a series (darwin/tools/series.sh) is several bench commands in a row, between which bench's own lock (held a
 # command at a time) lets another copy in. So the whole of it -- the plug-in and image built, the image copied to a
 # name of its own, the runs -- is one COMMAND here, under one lock outside every copy (flock, as bench has it). The
-# wait is said once; HAKIOS_LOCK names another lock file.
+# wait is said once; DARWIN_LOCK names another lock file.
 #   darwin/tools/phone-lock.sh bash -c 'bash darwin/userland/metal.sh && ... && bash darwin/tools/series.sh TAG "ARGS"'
-LOCK=${HAKIOS_LOCK:-$HOME/ios27/.hakios-phone.lock}
+LOCK=${DARWIN_LOCK:-$HOME/ios27/.darwin-phone.lock}
 [ $# -ge 1 ] || { sed -n 2,9p "$0"; exit 2; }
 exec 9> "$LOCK"
 if ! flock -n 9; then

@@ -11,7 +11,7 @@ has trees of each kind.
 """
 import re
 
-TSENS_MAX = 8   # a SoC's TSENS controllers, at most (HAKIOS_TSENS_MAX in drivers/board/board.h; tools/boards.py)
+TSENS_MAX = 8   # a SoC's TSENS controllers, at most (DARWIN_TSENS_MAX in drivers/board/board.h; tools/boards.py)
 
 KEY_VOLUMEUP = 0x73     # Linux's input-event-codes.h: what gpio-keys calls the key in linux,code
 

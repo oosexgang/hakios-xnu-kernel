@@ -1,5 +1,5 @@
 /*
- * HakiosBattery: the phone's battery as Darwin looks for it, an IOPMPowerSource.
+ * DarwinBattery: the phone's battery as Darwin looks for it, an IOPMPowerSource.
  *
  * powerd finds every service of the class IOPMPowerSource (it calls the first "InternalBattery-0"),
  * listens for its kIOPMMessageBatteryStatusHasChanged and then reads its properties: whether a
@@ -11,7 +11,7 @@
  *
  * What the values are comes from the audio DSP's battery manager (bsd/dev/board/adsp.c,
  * with adsp=1, unless battmgr=0), by way of bsd/dev/board/battery.c, which calls
- * HakiosBatteryReport() with every reading; the first one makes the service. Nothing here asks
+ * DarwinBatteryReport() with every reading; the first one makes the service. Nothing here asks
  * the charger anything or tells it anything.
  *
  * As on Apple's newer batteries, CurrentCapacity is the percentage that the fuel gauge shows (and
@@ -34,8 +34,8 @@
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSSymbol.h>
 
-/* The same as struct hakios_battery_state in bsd/sys/board/input.h, which is not seen from here. */
-struct hakios_battery_state {
+/* The same as struct darwin_battery_state in bsd/sys/board/input.h, which is not seen from here. */
+struct darwin_battery_state {
 	uint32_t size;
 	int32_t percent_hundredths;
 	int32_t voltage_uv;
@@ -48,14 +48,14 @@ struct hakios_battery_state {
 	int32_t minutes_to_empty, minutes_to_full;      /* -1 not known or not what is happening, -2 not to be said */
 };
 
-extern "C" void HakiosBatteryReport(const void * state, unsigned size);
+extern "C" void DarwinBatteryReport(const void * state, unsigned size);
 
-class HakiosBattery : public IOPMPowerSource
+class DarwinBattery : public IOPMPowerSource
 {
-	OSDeclareDefaultStructors(HakiosBattery);
+	OSDeclareDefaultStructors(DarwinBattery);
 
 public:
-	void report(const struct hakios_battery_state * b);
+	void report(const struct darwin_battery_state * b);
 
 private:
 	void number(const char * key, long long value);
@@ -63,12 +63,12 @@ private:
 	void object(const char * key, OSObject * value);
 };
 
-OSDefineMetaClassAndStructors(HakiosBattery, IOPMPowerSource);
+OSDefineMetaClassAndStructors(DarwinBattery, IOPMPowerSource);
 
-static HakiosBattery * battery;
+static DarwinBattery * battery;
 
 void
-HakiosBattery::number(const char * key, long long value)
+DarwinBattery::number(const char * key, long long value)
 {
 	const OSSymbol * symbol = OSSymbol::withCString(key);
 	OSNumber * n = OSNumber::withNumber((unsigned long long) value, 32);
@@ -81,7 +81,7 @@ HakiosBattery::number(const char * key, long long value)
 }
 
 void
-HakiosBattery::flag(const char * key, bool value)
+DarwinBattery::flag(const char * key, bool value)
 {
 	const OSSymbol * symbol = OSSymbol::withCString(key);
 
@@ -92,7 +92,7 @@ HakiosBattery::flag(const char * key, bool value)
 }
 
 void
-HakiosBattery::object(const char * key, OSObject * value)
+DarwinBattery::object(const char * key, OSObject * value)
 {
 	const OSSymbol * symbol = OSSymbol::withCString(key);
 
@@ -120,7 +120,7 @@ family_code(int usb_type)
 }
 
 void
-HakiosBattery::report(const struct hakios_battery_state * b)
+DarwinBattery::report(const struct darwin_battery_state * b)
 {
 	int percent = (b->percent_hundredths + 50) / 100;
 	bool charging = b->external && b->status == 1;          /* POWER_SUPPLY_STATUS_CHARGING */
@@ -204,23 +204,23 @@ HakiosBattery::report(const struct hakios_battery_state * b)
 
 /* With every reading of the battery (bsd/dev/board/battery.c); the first one makes the service. One caller at a time. */
 void
-HakiosBatteryReport(const void * state, unsigned size)
+DarwinBatteryReport(const void * state, unsigned size)
 {
-	const struct hakios_battery_state * b = (const struct hakios_battery_state *) state;
+	const struct darwin_battery_state * b = (const struct darwin_battery_state *) state;
 	IOService * platform;
 
-	if (size != sizeof(struct hakios_battery_state) || b->size != sizeof(struct hakios_battery_state)) {
+	if (size != sizeof(struct darwin_battery_state) || b->size != sizeof(struct darwin_battery_state)) {
 		static bool said;
 
 		if (!said) {
 			said = true;
-			IOLog("HakiosBattery: the battery's state is %u bytes, not %lu: bsd/sys/board/input.h and this file disagree\n",
-			    size, sizeof(struct hakios_battery_state));
+			IOLog("DarwinBattery: the battery's state is %u bytes, not %lu: bsd/sys/board/input.h and this file disagree\n",
+			    size, sizeof(struct darwin_battery_state));
 		}
 		return;
 	}
 	if (battery == NULL) {
-		HakiosBattery * made = OSTypeAlloc(HakiosBattery);
+		DarwinBattery * made = OSTypeAlloc(DarwinBattery);
 
 		if ((platform = IOService::getPlatform()) == NULL || made == NULL || !made->init()) {
 			OSSafeReleaseNULL(made);
@@ -231,7 +231,7 @@ HakiosBatteryReport(const void * state, unsigned size)
 			made->release();
 			return;
 		}
-		made->setName("HakiosBattery");
+		made->setName("DarwinBattery");
 		if (!made->start(platform)) {
 			made->detach(platform);
 			made->release();
@@ -239,7 +239,7 @@ HakiosBatteryReport(const void * state, unsigned size)
 		}
 		made->registerService();
 		battery = made;
-		IOLog("HakiosBattery: the battery's power source is up: %d%%, %s\n", (b->percent_hundredths + 50) / 100,
+		IOLog("DarwinBattery: the battery's power source is up: %d%%, %s\n", (b->percent_hundredths + 50) / 100,
 		    b->external ? (b->status == 1 ? "charging" : "on a charger, not charging") : "not on a charger");
 		return;
 	}

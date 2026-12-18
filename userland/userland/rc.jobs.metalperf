@@ -1,4 +1,4 @@
-# Commands run by the launchd job com.hakios.demo (RC_JOBS=rc.jobs.metalperf).
+# Commands run by the launchd job com.darwin.demo (RC_JOBS=rc.jobs.metalperf).
 #
 # WHAT THIS BOOT IS FOR. Every other metal job list in this directory asks whether the driver
 # is RIGHT. Not one of them has ever asked what it COSTS: 263 of Apple's 271 fragment shaders
@@ -17,7 +17,7 @@
 # them to a frame rate, is docs/metal.md 10.43.
 #
 # WHERE THE TIME GOES HERE, BECAUSE IT IS NOT WHERE AN APPLICATION EXPECTS IT.
-# -[HakiosMetalCommandBuffer commit] does the work (docs/metal.md 10.13): the encoder only
+# -[DarwinMetalCommandBuffer commit] does the work (docs/metal.md 10.13): the encoder only
 # records, and -commit walks the recorded list calling rwa_render_draw, each of which flushes
 # the Gallium context and WAITS ON ITS OWN FENCE before returning (air_metal.c,
 # finish_or_say_why with required = true). So -commit is the whole frame and
@@ -37,7 +37,7 @@
 #
 #   gpu=1              in XL_CMDLINE, or there is no Adreno and the driver refuses every
 #                      pipeline with a readable reason instead of timing one.
-#   an image with GL=1 for /hakios/lib/libhakios-air.dylib, which is the compiler.
+#   an image with GL=1 for /darwin/lib/libdarwin-air.dylib, which is the compiler.
 #   JOBS=""            so that no daemon of Apple's shares the GPU, the panel or the one core
 #                      this runs on. With the window server alive these numbers are of a
 #                      machine doing something else as well, and nothing says how much.
@@ -68,8 +68,8 @@
 # numbers every submission on the machine, this test is not the only thing submitting, and the
 # 1694 "tl: q" lines of logs/225409-run.log could be sorted into three populations by eye (7 us
 # while the 4x4 case ran, 246 while 1080x648 ran, 305 while the panel ran) and no finer. So the
-# kernel now hands the numbers over on request: kHakiosGPUWorked (0x7d) on HakiosGPU answers
-# hakios_gpu_worked()'s microseconds, submissions and histogram, reading RESETS them, and --time
+# kernel now hands the numbers over on request: kDarwinGPUWorked (0x7d) on DarwinGPU answers
+# darwin_gpu_worked()'s microseconds, submissions and histogram, reading RESETS them, and --time
 # brackets each case's batched loop with two reads. That needs the kernel parked as
 # mach.development.bcm2837.gputime to be armed (docs/metal.md 10.43 has the cp); an older kernel
 # answers kIOReturnUnsupported and the mode prints "this kernel does not report GPU time" instead
@@ -203,7 +203,7 @@
 #                         changed under the driver. Over 50 ms for the upload -> texture
 #                         streaming would be impossible.
 #
-#   the panel copy in the kernel (kHakiosShow): 3.50 ms, 2962 MB/s; the whole present 15.46 ms
+#   the panel copy in the kernel (kDarwinShow): 3.50 ms, 2962 MB/s; the whole present 15.46 ms
 #     the same again      3-4 ms for the copy, 14-17 ms for the present
 #     what it settles     THE PRESENT IS THE BIGGEST SINGLE COST IN THE WHOLE BOOT. 15.46 ms caps
 #                         this port at 64.7 frames a second with nothing drawn at all, and 12 of
@@ -250,7 +250,7 @@
 #    not print them is a boot whose timings are of something else, and that must be found out
 #    before 1300 draws are timed rather than after. It printed them in logs/225409-run.log, and
 #    every pixel check inside line 2 passed there as well.
-/hakios/bin/metal_drv_test --draw /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib
+/darwin/bin/metal_drv_test --draw /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib
 #
 # 2. THE MEASUREMENT: everything above, over Apple's own AppleMetalGLRenderer library, which is
 #    where clearFragment01 and the textured blit live -- so the shaders being timed are the
@@ -272,7 +272,7 @@
 #    that did something else", and a case that could not make its attachments prints "NOT
 #    MEASURED" with the megabytes it asked for. A fast number from a draw that did nothing is
 #    the one reading this boot must never produce.
-/hakios/bin/metal_drv_test --time 32 /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib
+/darwin/bin/metal_drv_test --time 32 /System/Library/Extensions/AppleMetalGLRenderer.bundle/default.metallib
 #
 # 3. THE COMPUTE SIDE, which needs a different library: AV1SW.metallib is eleven kernels and no
 #    fragment function at all, and it is the library 10.12 and 10.15 used. Here the mode prints
@@ -293,4 +293,4 @@
 #    produce a dispatch number. If it still says none finished, THAT is a regression against
 #    10.16 (nine compiled, eight finished) and a reason to read this log before reading any
 #    number in line 2.
-/hakios/bin/metal_drv_test --time 16 /System/Library/VideoDecoders/AV1SW.metallib
+/darwin/bin/metal_drv_test --time 16 /System/Library/VideoDecoders/AV1SW.metallib

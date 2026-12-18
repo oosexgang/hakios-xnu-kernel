@@ -19,7 +19,7 @@
 #define CPUTOP_SHOWN            12
 #define CPUTOP_MAX_SECONDS      3600
 
-extern void hakios_tl(const char *format, ...) __printflike(1, 2);
+extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 extern task_t proc_task(proc_t);
 
 struct cputop_entry {
@@ -112,16 +112,16 @@ cputop_thread(void *arg __unused, wait_result_t w __unused)
 			}
 		}
 		absolutetime_to_nanoseconds(all, &ns);
-		hakios_tl("cputop: %u s: %llu ms of CPU in %u processes (%u new, %u gone); most, ms:%s\n", cputop_seconds,
+		darwin_tl("cputop: %u s: %llu ms of CPU in %u processes (%u new, %u gone); most, ms:%s\n", cputop_seconds,
 		    ns / NSEC_PER_MSEC, cputop_now_count, cputop_new, gone, line);
 		bcopy(cputop_now, cputop_was, sizeof(cputop_now[0]) * cputop_now_count);
 		cputop_was_count = cputop_now_count;
 	}
 }
 
-void hakios_cputop_start(void);
+void darwin_cputop_start(void);
 void
-hakios_cputop_start(void)
+darwin_cputop_start(void)
 {
 	thread_t thread;
 

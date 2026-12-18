@@ -192,7 +192,7 @@ reads_and_says(void)
 {
 	channel();
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(logged("scmi-perf: SCMI performance 4.0, 3 domains"), "said: %s", log_text);
 	CHECK(logged("scmi-perf: domain 0 current level 1000") && logged("scmi-perf: domain 2 current level 1002"), "each level: %s", log_text);
 	CHECK(logged("scmi-perf: domain 1 limits 301..3001"), "and limits, lowest first: %s", log_text);
@@ -210,7 +210,7 @@ four_domains_at_most(void)
 	channel();
 	domains = 0xffff;
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(logged("4 domains") && asked_n == 2 + 4 * 3, "four: %u questions: %s", asked_n, log_text);
 	only_reads();
 }
@@ -227,7 +227,7 @@ does_not_answer(void)
 	channel();
 	behaviour = ways[i];
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(logged("scmi-perf: SCMI performance protocol unavailable"), "case %u: said: %s", i, log_text);
 	CHECK(!logged("current level") && !logged("domains"), "case %u: and nothing it answered taken: %s", i, log_text);
 	CHECK(asked_n == 1, "case %u: and nothing more asked: %u", i, asked_n);
@@ -241,7 +241,7 @@ answers_fill_the_memory(void)
 	channel();
 	behaviour = THE_WHOLE_MEMORY;
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(logged("scmi-perf: SCMI performance 4.0, 3 domains") && logged("domain 2 limits 302..3002"), "taken: %s", log_text);
 }
 
@@ -250,12 +250,12 @@ answers_fill_the_memory(void)
 static void
 channel_described_wrong(void)
 {
-	static struct hakios_board copy;
+	static struct darwin_board copy;
 	const char *which = getenv("SCMI_CASE");
 	unsigned i = which ? (unsigned)atoi(which) : 0;
 
 	channel();
-	copy = *hakios_board();
+	copy = *darwin_board();
 	switch (i) {
 	case 0: copy.scmi_perf.shmem = 0; break;
 	case 1: copy.scmi_perf.mailbox = 0; break;
@@ -264,7 +264,7 @@ channel_described_wrong(void)
 	}
 	found = &copy;
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(logged("scmi-perf: invalid channel description") && asked_n == 0 && rings == 0 && mapped_elsewhere == 0,
 	    "case %u: said, nothing asked: %s", i, log_text);
 }
@@ -273,15 +273,15 @@ channel_described_wrong(void)
 static void
 doorbell_in_the_last_word(void)
 {
-	static struct hakios_board copy;
+	static struct darwin_board copy;
 
 	channel();
-	copy = *hakios_board();
+	copy = *darwin_board();
 	copy.scmi_perf.doorbell = 0x1000 - 4;
 	doorbell_at = 0x1000 - 4;
 	found = &copy;
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(logged("scmi-perf: SCMI performance 4.0, 3 domains") && rings == asked_n && asked_n > 0, "rung there: %s", log_text);
 }
 
@@ -291,11 +291,11 @@ only_when_asked(void)
 {
 	channel();
 	boot_args = "";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	boot_args = "scmi_perf=3";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	boot_args = "scmi_perf=0";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(asked_n == 0 && log_text[0] == 0, "not without scmi_perf=1 or 2 (none, 3, 0): %s", log_text);
 }
 
@@ -305,12 +305,12 @@ raises_when_asked(void)
 {
 	channel();
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(sets == 3, "one set per domain: %u", sets);
 	for (unsigned d = 0; d < 3; d++) {
 		uint32_t found = 0, top = 0;
 
-		CHECK(hakios_scmi_perf_domain(d, &found, &top) && found == 1000 + d && top == 3000 + d,
+		CHECK(darwin_scmi_perf_domain(d, &found, &top) && found == 1000 + d && top == 3000 + d,
 		    "domain %u keeps its found level and top", d);
 		CHECK(levels[d] == top, "domain %u raised: %u", d, levels[d]);
 	}
@@ -318,11 +318,11 @@ raises_when_asked(void)
 	    logged("scmi-perf: domain 2 asked for level 3002: status 0, now 3002"), "each set said, with the level read back: %s", log_text);
 	CHECK(!logged("domain 3 asked") && !logged("status -1"), "and no more than the domains there are: %s", log_text);
 	/* the run's end: each back where it was found, for the loader and the next kernel (which takes the level it finds) */
-	hakios_scmi_perf_quiesce();
+	darwin_scmi_perf_quiesce();
 	CHECK(sets == 6 && levels[0] == 1000 && levels[1] == 1001 && levels[2] == 1002, "at the end: %u sets, levels %u %u %u", sets,
 	    levels[0], levels[1], levels[2]);
 	CHECK(logged("scmi-perf: at the run's end: domain 2 back at level 1002: status 0"), "said: %s", log_text);
-	hakios_scmi_perf_quiesce();
+	darwin_scmi_perf_quiesce();
 	CHECK(sets == 6, "and once only: %u sets", sets);
 }
 
@@ -332,8 +332,8 @@ nothing_back_when_only_looked(void)
 {
 	channel();
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
-	hakios_scmi_perf_quiesce();
+	darwin_scmi_perf_init();
+	darwin_scmi_perf_quiesce();
 	CHECK(sets == 0, "no set: %u", sets);
 }
 
@@ -344,7 +344,7 @@ read_back_fails(void)
 	channel();
 	level_fails_after_a_set = true;
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(sets == 3 && logged("scmi-perf: domain 0 asked for level 3000: status 0, now -1"), "said: %s", log_text);
 }
 
@@ -355,7 +355,7 @@ channel_never_free(void)
 	channel();
 	shmem[0x04 / 4] = 0;
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(logged("scmi-perf: SCMI performance protocol unavailable") && rings == 0 && asked_n == 0, "%u rings: %s", rings, log_text);
 }
 
@@ -366,7 +366,7 @@ mailbox_not_mapped(void)
 	channel();
 	mailbox_unmapped = true;
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(logged("scmi-perf: cannot map SCMI channel") && asked_n == 0, "said: %s", log_text);
 }
 
@@ -379,8 +379,8 @@ longer_answers(void)
 	channel();
 	extra_words = 3;
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
-	CHECK(logged("SCMI performance 4.0, 3 domains") && hakios_scmi_perf_domain(2, &found, &top) && found == 1002 && top == 3002,
+	darwin_scmi_perf_init();
+	CHECK(logged("SCMI performance 4.0, 3 domains") && darwin_scmi_perf_domain(2, &found, &top) && found == 1002 && top == 3002,
 	    "taken as they are: %s", log_text);
 	CHECK(logged("domain 1 asked for level 3001: status 0, now 3001"), "%s", log_text);
 }
@@ -392,7 +392,7 @@ one_attribute_word(void)
 	channel();
 	attribute_words = 1;
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(logged("domain 0 attributes 0xea000000: set limits 1, set level 1, fast channels 1, level indexing 1, sustained 0 kHz at "
 	    "level 0"), "said: %s", log_text);
 }
@@ -403,18 +403,18 @@ sets_are_clamped_and_errors_preserve_state(void)
 {
 	channel();
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(sets == 3, "each raised: %u", sets);
-	CHECK(hakios_scmi_perf_set(0, UINT32_MAX) == 0 && levels[0] == 3000, "clamped to the top");
-	CHECK(hakios_scmi_perf_set(0, 1200) == 0 && levels[0] == 1200, "a lower thermal level accepted");
+	CHECK(darwin_scmi_perf_set(0, UINT32_MAX) == 0 && levels[0] == 3000, "clamped to the top");
+	CHECK(darwin_scmi_perf_set(0, 1200) == 0 && levels[0] == 1200, "a lower thermal level accepted");
 	behaviour = REFUSES;
-	CHECK(hakios_scmi_perf_set(0, 1300) == -1 && scmi_now[0] == 1200 && levels[0] == 1200,
+	CHECK(darwin_scmi_perf_set(0, 1300) == -1 && scmi_now[0] == 1200 && levels[0] == 1200,
 	    "a refusal leaves the level as it was");
 	unsigned before = asked_n;
 	uint32_t found, top;
 
-	CHECK(hakios_scmi_perf_set(3, 1000) == -1 && asked_n == before, "no message for an unknown domain");
-	CHECK(!hakios_scmi_perf_domain(3, &found, &top), "an unknown domain has no levels");
+	CHECK(darwin_scmi_perf_set(3, 1000) == -1 && asked_n == before, "no message for an unknown domain");
+	CHECK(!darwin_scmi_perf_domain(3, &found, &top), "an unknown domain has no levels");
 }
 
 /* a level the firmware took but whose answer could not be read: put back at the run's end all the same */
@@ -423,11 +423,11 @@ taken_without_an_answer(void)
 {
 	channel();
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	behaviour = OTHER_TOKEN;                /* (the firmware sets the level; its answer carries another token) */
-	CHECK(hakios_scmi_perf_set(0, 2500) == -103 && levels[0] == 2500, "the level taken, the answer not ours");
+	CHECK(darwin_scmi_perf_set(0, 2500) == -103 && levels[0] == 2500, "the level taken, the answer not ours");
 	behaviour = ANSWERS;
-	hakios_scmi_perf_quiesce();
+	darwin_scmi_perf_quiesce();
 	CHECK(levels[0] == 1000, "back at the level found at the run's end: %u", levels[0]);
 	CHECK(levels[1] == 1001 && levels[2] == 1002, "and the others, raised, back too: %u %u", levels[1], levels[2]);
 }
@@ -439,11 +439,11 @@ incomplete_domains_are_not_exposed(void)
 	channel();
 	missing_level = true;
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	uint32_t found, top;
 
-	CHECK(hakios_scmi_perf_domain(0, &found, &top), "the complete prefix is usable");
-	CHECK(!hakios_scmi_perf_domain(1, &found, &top) && !hakios_scmi_perf_domain(2, &found, &top),
+	CHECK(darwin_scmi_perf_domain(0, &found, &top), "the complete prefix is usable");
+	CHECK(!darwin_scmi_perf_domain(1, &found, &top) && !darwin_scmi_perf_domain(2, &found, &top),
 	    "no gap, and no domain shifted over it");
 	CHECK(sets == 1 && levels[1] == 1001 && levels[2] == 1002, "only the complete prefix raised");
 }
@@ -461,14 +461,14 @@ short_answers(void)
 	channel();
 	short_of = messages[i];
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	if (i < 2) {
-		CHECK(logged("SCMI performance protocol unavailable") && !hakios_scmi_perf_domain(0, &found, &top), "case %u: none: %s", i,
+		CHECK(logged("SCMI performance protocol unavailable") && !darwin_scmi_perf_domain(0, &found, &top), "case %u: none: %s", i,
 		    log_text);
 	} else if (i < 4) {
-		CHECK(!hakios_scmi_perf_domain(0, &found, &top), "case %u: the first domain not handed on: %s", i, log_text);
+		CHECK(!darwin_scmi_perf_domain(0, &found, &top), "case %u: the first domain not handed on: %s", i, log_text);
 	} else {
-		CHECK(!hakios_scmi_perf_domain(0, &found, &top) && !logged("domain 0 attributes") && sets == 0 &&
+		CHECK(!darwin_scmi_perf_domain(0, &found, &top) && !logged("domain 0 attributes") && sets == 0 &&
 		    logged("domain 0: its levels are not known to be steps"), "case %u: no attributes said, the domain left: %s", i, log_text);
 	}
 }
@@ -483,9 +483,9 @@ top_at_the_level(void)
 	top_at_level = 0;
 	top_below_level = 1;
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
-	CHECK(hakios_scmi_perf_domain(0, &found, &top) && found == 1000 && top == 1000, "the top at the level: %u, %u", found, top);
-	CHECK(!hakios_scmi_perf_domain(1, &found, &top), "a top under the level: not handed on");
+	darwin_scmi_perf_init();
+	CHECK(darwin_scmi_perf_domain(0, &found, &top) && found == 1000 && top == 1000, "the top at the level: %u, %u", found, top);
+	CHECK(!darwin_scmi_perf_domain(1, &found, &top), "a top under the level: not handed on");
 }
 
 /* scmi_perf=1 only looks: thermal=2 is given no domain, and a level it asked for all the same is not set */
@@ -496,13 +496,13 @@ only_looked_none_handed_on(void)
 
 	channel();
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	for (unsigned d = 0; d < 3; d++) {
-		CHECK(!hakios_scmi_perf_domain(d, &found, &top), "domain %u not handed on: %u..%u", d, found, top);
+		CHECK(!darwin_scmi_perf_domain(d, &found, &top), "domain %u not handed on: %u..%u", d, found, top);
 	}
 	unsigned before = asked_n;
 
-	CHECK(hakios_scmi_perf_set(0, 2999) == -1 && asked_n == before && sets == 0 && levels[0] == 1000,
+	CHECK(darwin_scmi_perf_set(0, 2999) == -1 && asked_n == before && sets == 0 && levels[0] == 1000,
 	    "a set refused, nothing asked: %u sets, level %u", sets, levels[0]);
 	only_reads();
 }
@@ -517,16 +517,16 @@ failed_raise_not_raised_by_thermal(void)
 	channel();
 	refuse_first_set_of = 1;
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(levels[0] == 3000 && levels[1] == 1001 && levels[2] == 3002, "the others raised: %u %u %u", levels[0], levels[1], levels[2]);
-	CHECK(hakios_scmi_perf_domain(0, &found, &top) && top == 3000, "a raised one handed on with its top: %u", top);
-	if (hakios_scmi_perf_domain(1, &found, &top)) {
+	CHECK(darwin_scmi_perf_domain(0, &found, &top) && top == 3000, "a raised one handed on with its top: %u", top);
+	if (darwin_scmi_perf_domain(1, &found, &top)) {
 		CHECK(top == found && found == 1001, "the one not raised: its top the level found: %u..%u", found, top);
 		/* (thermal's first step, as board/thermal.c asks it) */
-		hakios_scmi_perf_set(1, th_row(top, found, 1));
+		darwin_scmi_perf_set(1, th_row(top, found, 1));
 	}
 	CHECK(levels[1] == 1001, "thermal's first step leaves it where it was found: %u", levels[1]);
-	CHECK(hakios_scmi_perf_domain(2, &found, &top) && top == 3002, "and the one after it handed on all the same: %u", top);
+	CHECK(darwin_scmi_perf_domain(2, &found, &top) && top == 3002, "and the one after it handed on all the same: %u", top);
 }
 
 /* thermal asks for levels down to its floor: below the level found is clamped to it */
@@ -535,10 +535,10 @@ set_below_the_floor_clamped(void)
 {
 	channel();
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
-	CHECK(hakios_scmi_perf_set(0, 0) == 0 && levels[0] == 1000, "clamped to the level found: %u", levels[0]);
-	CHECK(hakios_scmi_perf_set(2, 999) == 0 && levels[2] == 1002, "and just under it: %u", levels[2]);
-	CHECK(hakios_scmi_perf_set(1, 1500) == 0 && levels[1] == 1500, "between the two, as asked: %u", levels[1]);
+	darwin_scmi_perf_init();
+	CHECK(darwin_scmi_perf_set(0, 0) == 0 && levels[0] == 1000, "clamped to the level found: %u", levels[0]);
+	CHECK(darwin_scmi_perf_set(2, 999) == 0 && levels[2] == 1002, "and just under it: %u", levels[2]);
+	CHECK(darwin_scmi_perf_set(1, 1500) == 0 && levels[1] == 1500, "between the two, as asked: %u", levels[1]);
 }
 
 /* a domain without level indexing: its levels are not steps thermal can count down; not raised, not handed on, and
@@ -551,9 +551,9 @@ not_indexed_not_handed_on(void)
 	channel();
 	not_indexed = 1;
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
-	CHECK(hakios_scmi_perf_domain(0, &found, &top) && levels[0] == 3000, "the indexed one before it as before");
-	CHECK(!hakios_scmi_perf_domain(1, &found, &top) && !hakios_scmi_perf_domain(2, &found, &top), "it and the next not handed on");
+	darwin_scmi_perf_init();
+	CHECK(darwin_scmi_perf_domain(0, &found, &top) && levels[0] == 3000, "the indexed one before it as before");
+	CHECK(!darwin_scmi_perf_domain(1, &found, &top) && !darwin_scmi_perf_domain(2, &found, &top), "it and the next not handed on");
 	CHECK(sets == 1 && levels[1] == 1001 && levels[2] == 1002, "nor raised: %u sets", sets);
 	CHECK(logged("scmi-perf: domain 1: its levels are not known to be steps (no level indexing)"), "said why: %s", log_text);
 }
@@ -565,7 +565,7 @@ quiesce_with_the_channel_left_busy(void)
 {
 	channel();
 	boot_args = "scmi_perf=2";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(levels[0] == 3000 && levels[2] == 3002, "raised");
 	unsigned rung = rings;
 
@@ -577,7 +577,7 @@ quiesce_with_the_channel_left_busy(void)
 	shmem[0x1c / 4] = 0;
 	shmem[0x20 / 4] = 2000;
 	shmem[0x04 / 4] = 0;
-	hakios_scmi_perf_quiesce();
+	darwin_scmi_perf_quiesce();
 	lck_mtx_unlock(&scmi_lock);
 	CHECK(levels[0] == 1000 && levels[1] == 1001 && levels[2] == 1002, "each back where it was found: %u %u %u", levels[0], levels[1],
 	    levels[2]);
@@ -592,7 +592,7 @@ board_without_it(void)
 	channel();
 	board = "phone-video";
 	boot_args = "scmi_perf=1";
-	hakios_scmi_perf_init();
+	darwin_scmi_perf_init();
 	CHECK(asked_n == 0 && log_text[0] == 0 && mapped_elsewhere == 0, "nothing on a board that does not list it: %s", log_text);
 }
 

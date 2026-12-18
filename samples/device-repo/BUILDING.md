@@ -1,6 +1,6 @@
 # Building this phone
 
-This repository describes one phone for the HakiOS kernel: `board.dts` (what the phone has and where), `soc.dtsi`
+This repository describes one phone for the Darwin kernel: `board.dts` (what the phone has and where), `soc.dtsi`
 (where its chip's blocks are), and `README.md` (what works on it, and how that was seen). The kernel, the loader and
 every driver are in the kernel's repository; nothing of them is copied here. Every file and directory of a
 repository like this one, who writes it and whether it is committed: the kernel's Documentation/porting.md, "Or keep

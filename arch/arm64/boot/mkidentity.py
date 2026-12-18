@@ -118,7 +118,7 @@ def emit_empty(label):
     # One property whose name no device tree uses and whose length is zero: dt_identity copies it as an
     # empty, harmless property, dt_identity_one never matches it, and no array is of length zero.
     print('/* placeholder: no properties (made without an IPSW) */')
-    print(f'static const struct identity_prop {label}[] = {{ {{ "hakios-placeholder", 0, 0 }} }};')
+    print(f'static const struct identity_prop {label}[] = {{ {{ "darwin-placeholder", 0, 0 }} }};')
     print(f'static const unsigned char {label}_data[] = {{ 0 }};\n')
 
 
@@ -188,7 +188,7 @@ def identity(raw):
 
 BLOB_MAGIC = b'IDNT'
 # a section with no property in it: one whose name no device tree uses and whose length is zero, as emit_empty()
-EMPTY = [('hakios-placeholder', b'')]
+EMPTY = [('darwin-placeholder', b'')]
 
 
 def blob(platform, size, sections):

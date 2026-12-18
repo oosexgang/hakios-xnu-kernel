@@ -9,7 +9,7 @@ data = open(sys.argv[1], 'rb').read()
 rows = [', '.join('0x%02x' % b for b in data[i:i + 16]) + ',' for i in range(0, len(data), 16)]
 with open(sys.argv[2], 'w') as out:
     out.write('/* Generated from %s by tools/mk-focaltech-fw.py. Do not edit. */\n' % sys.argv[1].rsplit('/', 1)[-1])
-    out.write('#ifndef _HAKIOS_FOCALTECH_FW_H\n#define _HAKIOS_FOCALTECH_FW_H\n\n')
+    out.write('#ifndef _DARWIN_FOCALTECH_FW_H\n#define _DARWIN_FOCALTECH_FW_H\n\n')
     out.write('#define FOCALTECH_FW_LENGTH %d\n\n' % len(data))
     out.write('static const unsigned char focaltech_fw[FOCALTECH_FW_LENGTH] = {\n')
     out.write(''.join('\t' + r + '\n' for r in rows))

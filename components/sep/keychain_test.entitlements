@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
 	<key>application-identifier</key>
-	<string>hakios.keychain-test</string>
+	<string>darwin.keychain-test</string>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>hakios.keychain-test</string>
+		<string>darwin.keychain-test</string>
 	</array>
 </dict>
 </plist>

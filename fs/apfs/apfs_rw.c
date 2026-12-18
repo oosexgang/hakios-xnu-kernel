@@ -166,7 +166,7 @@ int(**apfs_rw_vnodeop_p)(void *);
 static LCK_MTX_DECLARE(apfs_rw_list_lock, &apfs_rw_grp);
 static struct apfs_rwmount *apfs_rw_mounts;
 
-extern bool hakios_vm_privileged(void);
+extern bool darwin_vm_privileged(void);
 
 static uint64_t
 rw_us(uint64_t t0)
@@ -1761,7 +1761,7 @@ apfs_rw_pageout(struct vnop_pageout_args *ap)
 	 * them), and lets it go before the I/O; if the lock is held the pages stay dirty for another round. Anybody
 	 * else just goes on: VNOP_BLOCKMAP takes the lock as it needs it -- never across the I/O.
 	 */
-	if (hakios_vm_privileged()) {
+	if (darwin_vm_privileged()) {
 		const uint64_t bs = 4096;
 		uint64_t first = (uint64_t)ap->a_f_offset / bs, end;
 		int error = 0;

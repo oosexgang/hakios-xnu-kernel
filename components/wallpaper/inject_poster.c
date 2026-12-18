@@ -1,5 +1,5 @@
 /*
- * libhakios-poster.dylib: inside PosterBoard, a first wallpaper that can be drawn here.
+ * libdarwin-poster.dylib: inside PosterBoard, a first wallpaper that can be drawn here.
  *
  * A new device gets the "hero" poster as its first lock screen and home screen wallpaper. PosterBoard
  * picks it in _defaultLockScreenWallpaperExtensionIdentifier(): on two product types the WallpaperKit
@@ -105,9 +105,9 @@ coordinator_for(id self, SEL selector, id extension, id *error)
 			}
 			replacing = true;
 			extension = (id)COLLECTIONS;
-			say("hakios: PosterBoard: the collections poster with the default wallpaper, not Mercury (Metal)\n");
+			say("darwin: PosterBoard: the collections poster with the default wallpaper, not Mercury (Metal)\n");
 		} else {
-			say("hakios: PosterBoard: no default wallpaper identifier; Mercury left as it was\n");
+			say("darwin: PosterBoard: no default wallpaper identifier; Mercury left as it was\n");
 		}
 	}
 	return original_coordinator(self, selector, extension, error);
@@ -195,7 +195,7 @@ method_of(const char *class_name, bool class_method, const char *selector, const
 	char found[48] = "?", line[300];
 
 	if (!types_of(m, found, sizeof(found)) || strcmp(found, types) != 0) {
-		snprintf(line, sizeof(line), "hakios: PosterBoard: %c[%s %s] is %s, not %s\n", class_method ? '+' : '-',
+		snprintf(line, sizeof(line), "darwin: PosterBoard: %c[%s %s] is %s, not %s\n", class_method ? '+' : '-',
 		    class_name, selector, found, types);
 		say(line);
 		return NULL;
@@ -221,7 +221,7 @@ spare_from_watchdog(id self, SEL selector, id watchdog, id process, id reason)
 
 	(void)self, (void)selector, (void)watchdog, (void)reason;
 	if (watchdog_spared++ < 20) {
-		snprintf(line, sizeof(line), "hakios: PosterBoard: a watchdog asked for %s to be ended; under the "
+		snprintf(line, sizeof(line), "darwin: PosterBoard: a watchdog asked for %s to be ended; under the "
 		    "emulator it is left running\n", process != nil ? object_getClassName(process) : "a process");
 		say(line);
 	}
@@ -279,13 +279,13 @@ spare_in(Class *classes, unsigned count, SEL sel)
 				continue;
 			}
 			if (!types_of(methods[k], types, sizeof(types)) || strcmp(types, "v@:@@@") != 0) {
-				snprintf(line, sizeof(line), "hakios: PosterBoard: -[%s %s] is %s, left alone\n",
+				snprintf(line, sizeof(line), "darwin: PosterBoard: -[%s %s] is %s, left alone\n",
 				    class_getName(classes[i]), sel_getName(sel), types);
 				say(line);
 				continue;
 			}
 			method_setImplementation(methods[k], (IMP)spare_from_watchdog);
-			snprintf(line, sizeof(line), "hakios: PosterBoard: -[%s watchdog:requestsTerminationOf:forReason:] "
+			snprintf(line, sizeof(line), "darwin: PosterBoard: -[%s watchdog:requestsTerminationOf:forReason:] "
 			    "says and does not end (rwa_software=1)\n", class_getName(classes[i]));
 			say(line);
 			spared++;
@@ -302,7 +302,7 @@ no_watchdog_policy(id self, SEL selector, id process, id context)
 {
 	(void)self, (void)selector, (void)process, (void)context;
 	if (watchdog_spared++ < 20) {
-		say("hakios: PosterBoard: no watchdog policy for a process (rwa_software=1)\n");
+		say("darwin: PosterBoard: no watchdog policy for a process (rwa_software=1)\n");
 	}
 	return nil;
 }
@@ -322,13 +322,13 @@ policies_off(void)
 		}
 		Method m = class_getInstanceMethod(classes[i], sel);
 		if (m == NULL || !types_of(m, types, sizeof(types)) || strcmp(types, "@@:@@") != 0) {
-			snprintf(line, sizeof(line), "hakios: PosterBoard: %s provides watchdogs, its policy method %s\n",
+			snprintf(line, sizeof(line), "darwin: PosterBoard: %s provides watchdogs, its policy method %s\n",
 			    class_getName(classes[i]), m == NULL ? "not found" : types);
 			say(line);
 			continue;
 		}
 		method_setImplementation(m, (IMP)no_watchdog_policy);
-		snprintf(line, sizeof(line), "hakios: PosterBoard: -[%s watchdogPolicyForProcess:eventContext:] answers "
+		snprintf(line, sizeof(line), "darwin: PosterBoard: -[%s watchdogPolicyForProcess:eventContext:] answers "
 		    "none (rwa_software=1)\n", class_getName(classes[i]));
 		say(line);
 		spared++;
@@ -357,7 +357,7 @@ watchdogs_off(void)
 	}
 	spared += policies_off();
 	if (spared == 0) {
-		say("hakios: PosterBoard: no watchdog delegate or policy found to leave the poster extension running\n");
+		say("darwin: PosterBoard: no watchdog delegate or policy found to leave the poster extension running\n");
 	}
 }
 
@@ -380,7 +380,7 @@ snapshotters_init_longer(id self, SEL selector, unsigned long most, double captu
 {
 	char line[200];
 
-	snprintf(line, sizeof(line), "hakios: PosterBoard: snapshotters (%lu at a time) given %.0f s to capture "
+	snprintf(line, sizeof(line), "darwin: PosterBoard: snapshotters (%lu at a time) given %.0f s to capture "
 	    "and %.0f s a request instead of %.1f and %.1f (rwa_software=1)\n", most, capture * SNAPSHOT_STRETCH,
 	    request * SNAPSHOT_STRETCH, capture, request);
 	say(line);
@@ -410,13 +410,13 @@ snapshot_timeouts_longer(void)
 			}
 			if (!types_of(methods[k], types, sizeof(types)) ||
 			    (strcmp(types, "@@:Qdd") != 0 && strcmp(types, "@@:qdd") != 0)) {
-				snprintf(line, sizeof(line), "hakios: PosterBoard: -[%s %s] is %s, left alone\n",
+				snprintf(line, sizeof(line), "darwin: PosterBoard: -[%s %s] is %s, left alone\n",
 				    class_getName(classes[i]), sel_getName(sel), types);
 				say(line);
 				continue;
 			}
 			if (original_snapshotters_init != NULL) {
-				snprintf(line, sizeof(line), "hakios: PosterBoard: a second class with snapshot timeouts, %s, "
+				snprintf(line, sizeof(line), "darwin: PosterBoard: a second class with snapshot timeouts, %s, "
 				    "left alone (%s has them longer)\n", class_getName(classes[i]), class_getName(snapshotters_class));
 				say(line);
 				continue;
@@ -429,7 +429,7 @@ snapshot_timeouts_longer(void)
 			snapshotters_class = classes[i];
 			__atomic_store_n(&original_snapshotters_init, (snapshotters_init_fn)was, __ATOMIC_RELEASE);
 			method_setImplementation(methods[k], (IMP)snapshotters_init_longer);
-			snprintf(line, sizeof(line), "hakios: PosterBoard: -[%s %s] stretches its timeouts (rwa_software=1)\n",
+			snprintf(line, sizeof(line), "darwin: PosterBoard: -[%s %s] stretches its timeouts (rwa_software=1)\n",
 			    class_getName(classes[i]), sel_getName(sel));
 			say(line);
 		}
@@ -437,7 +437,7 @@ snapshot_timeouts_longer(void)
 	}
 	free(classes);
 	if (original_snapshotters_init == NULL) {
-		say("hakios: PosterBoard: no class takes snapshot timeouts yet\n");
+		say("darwin: PosterBoard: no class takes snapshot timeouts yet\n");
 	}
 }
 
@@ -515,7 +515,7 @@ stretch_in(Class cls, bool meta)
 		stretched[stretched_count].getter = timeout_longer(sel, (double (*)(id, SEL))was);
 		method_setImplementation(methods[k], stretched[stretched_count].getter);
 		stretched_count++;
-		snprintf(line, sizeof(line), "hakios: PosterBoard: %c[%s %s] answers %.0f times longer (rwa_software=1)\n",
+		snprintf(line, sizeof(line), "darwin: PosterBoard: %c[%s %s] answers %.0f times longer (rwa_software=1)\n",
 		    meta ? '+' : '-', name, sel_getName(sel), SNAPSHOT_STRETCH);
 		say(line);
 	}
@@ -563,7 +563,7 @@ stretch_arguments(void)
 		    types_of(m, types, sizeof(types)) && strcmp(types, "@@:@@?q@Qd") == 0) {
 			__atomic_store_n(&original_request_init, (request_init_fn)method_getImplementation(m), __ATOMIC_RELEASE);
 			method_setImplementation(m, (IMP)request_init_longer);
-			say("hakios: PosterBoard: a snapshot request's timeout argument is stretched (rwa_software=1)\n");
+			say("darwin: PosterBoard: a snapshot request's timeout argument is stretched (rwa_software=1)\n");
 		}
 	}
 	if (original_copy_with_time == NULL) {
@@ -573,7 +573,7 @@ stretch_arguments(void)
 		    types_of(m, types, sizeof(types)) && strcmp(types, "@@:d") == 0) {
 			__atomic_store_n(&original_copy_with_time, (copy_with_time_fn)method_getImplementation(m), __ATOMIC_RELEASE);
 			method_setImplementation(m, (IMP)copy_with_time_longer);
-			say("hakios: PosterBoard: a capture timeout handed to a copy is stretched (rwa_software=1)\n");
+			say("darwin: PosterBoard: a capture timeout handed to a copy is stretched (rwa_software=1)\n");
 		}
 	}
 }
@@ -607,7 +607,7 @@ say_snapshot_times(Class *classes, unsigned count)
 					continue;
 				}
 				types_of(methods[k], types, sizeof(types));
-				snprintf(line, sizeof(line), "hakios: PosterBoard: %c[%s %s] %s\n", meta ? '+' : '-', name, sel, types);
+				snprintf(line, sizeof(line), "darwin: PosterBoard: %c[%s %s] %s\n", meta ? '+' : '-', name, sel, types);
 				say(line);
 			}
 			free(methods);
@@ -662,7 +662,7 @@ poster_init(void)
 	 * first wallpaper. poster_collections=1 keeps the collections poster with the default wallpaper instead.
 	 */
 	if (boot_arg_given("metal=1") && !boot_arg_given("poster_collections=1")) {
-		say("hakios: PosterBoard: Metal is here: the hero poster left as iOS 27 has it (poster_collections=1: not)\n");
+		say("darwin: PosterBoard: Metal is here: the hero poster left as iOS 27 has it (poster_collections=1: not)\n");
 		return;
 	}
 
@@ -674,7 +674,7 @@ poster_init(void)
 	Method create_d = method_of("PBFPosterExtensionStoreCoordinator", false, "createDynamicDescriptorStoreCoordinatorForIdentifier:role:error:", "@@:@@^@");
 
 	if (!initial || !incoming || !coordinator || !static_d || !dynamic_d || !create_d) {
-		say("hakios: PosterBoard: initial poster left alone\n");
+		say("darwin: PosterBoard: initial poster left alone\n");
 		return;
 	}
 	original_initial = (passthrough_fn)method_setImplementation(initial, (IMP)initial_posters);
@@ -683,5 +683,5 @@ poster_init(void)
 	original_static_descriptor = (descriptor_fn)method_setImplementation(static_d, (IMP)static_descriptor);
 	original_dynamic_descriptor = (descriptor_fn)method_setImplementation(dynamic_d, (IMP)dynamic_descriptor);
 	original_create_descriptor = (create_descriptor_fn)method_setImplementation(create_d, (IMP)create_descriptor);
-	say("hakios: PosterBoard: a hero poster asked of Mercury becomes the collections poster\n");
+	say("darwin: PosterBoard: a hero poster asked of Mercury becomes the collections poster\n");
 }

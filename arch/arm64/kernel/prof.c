@@ -1,7 +1,7 @@
 /*
- * A sampling profiler for one process (boot-arg hakios_prof=NAME, e.g. backboardd): about 1000 times a second each other
+ * A sampling profiler for one process (boot-arg darwin_prof=NAME, e.g. backboardd): about 1000 times a second each other
  * CPU running a thread of that process is interrupted (cpu_xcall) and the PC it was at is counted -- the user PC, or
- * the kernel PC when the thread was in the kernel. Every hakios_prof_secs (default 10) the log gets the 60 commonest PCs
+ * the kernel PC when the thread was in the kernel. Every darwin_prof_secs (default 10) the log gets the 60 commonest PCs
  * ("dprof: PC count": a user PC marked u, the return address beside it l, a kernel PC k, its caller's c) and the
  * process's images outside the shared cache with their load addresses and the cache's slide, so the PCs can be named
  * on the host (ipsw dyld a2s for the cache, nm for our own libraries). A cross-call waits while the CPU has interrupts
@@ -27,7 +27,7 @@
 
 extern char *proc_name_address(void *p);
 extern lck_mtx_t tasks_threads_lock;
-extern void hakios_tl(const char *format, ...) __printflike(1, 2);
+extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 extern kern_return_t cpu_xcall(int cpu_number, broadcastFunc func, void *param);
 
 #define PROF_CPUS       8
@@ -39,13 +39,13 @@ static struct {
 } *prof_pcs;
 static uint64_t prof_samples, prof_user, prof_lost;
 static task_t prof_task;
-/* boot-arg hakios_prof_main=1: the process's main thread alone (its first: the task's oldest thread) -- SpringBoard's
+/* boot-arg darwin_prof_main=1: the process's main thread alone (its first: the task's oldest thread) -- SpringBoard's
  * turn of 200 ms when an application opens, without its other threads' samples beside it */
 static uint32_t prof_main_only;
 static thread_t prof_main;
 static char prof_name[17];
 static int prof_param = 1;
-static LCK_GRP_DECLARE(prof_grp, "hakios_prof");
+static LCK_GRP_DECLARE(prof_grp, "darwin_prof");
 static LCK_SPIN_DECLARE(prof_lock, &prof_grp);
 
 static void
@@ -69,7 +69,7 @@ prof_count(uint64_t pc)
 }
 
 /*
- * Boot-arg hakios_pmu=1 (or 2) beside hakios_prof=NAME: the core's own counters (the ARMv8 PMU, as Linux's perf reads
+ * Boot-arg darwin_pmu=1 (or 2) beside darwin_prof=NAME: the core's own counters (the ARMv8 PMU, as Linux's perf reads
  * them) read at each sample as well, and what they counted since the last sample of the same CPU added to the thread
  * found there both times -- when it has not been switched out between them (its c_switch the same) and the samples are
  * at most 3 ms apart: what that thread did in that time. Each report then has a line a thread: its cycles (on the big
@@ -186,7 +186,7 @@ pmu_report(void)
 			continue;
 		}
 		/* per thousand instructions, and the stalls in tenths of a per cent of the cycles (set 1) */
-		hakios_tl("dpmu: tid %llu: %llu Mcycles (%llu on small cores), %llu Minst, IPC %llu.%02llu; per 1000 inst %s %llu, %s %llu, %s %llu; "
+		darwin_tl("dpmu: tid %llu: %llu Mcycles (%llu on small cores), %llu Minst, IPC %llu.%02llu; per 1000 inst %s %llu, %s %llu, %s %llu; "
 		    "%s %llu, %s %llu%s (%llu samples)\n", pmu_threads[i].tid, cyc / 1000000, pmu_threads[i].cycSmall / 1000000,
 		    pmu_threads[i].ev[0] / 1000000, inst * 100 / (cyc ? cyc : 1) / 100, inst * 100 / (cyc ? cyc : 1) % 100,
 		    names[set][1], pmu_threads[i].ev[1] * 1000 / inst, names[set][2], pmu_threads[i].ev[2] * 1000 / inst,
@@ -238,7 +238,7 @@ prof_images(task_t task)
 	}
 	if (task->all_image_info_addr != 0 &&
 	    vm_map_read_user(map, task->all_image_info_addr, &infos, sizeof(infos)) == KERN_SUCCESS && infos.infoArray != 0) {
-		hakios_tl("dprof: images %u, shared cache at %#llx slide %#llx, kernel slide %#lx\n", infos.infoArrayCount,
+		darwin_tl("dprof: images %u, shared cache at %#llx slide %#llx, kernel slide %#lx\n", infos.infoArrayCount,
 		    infos.sharedCacheBaseAddress, infos.sharedCacheSlide, (unsigned long)vm_kernel_slide);
 		for (uint32_t i = 0; i < infos.infoArrayCount && i < 1024; i++) {
 			struct user64_dyld_image_info img;
@@ -253,7 +253,7 @@ prof_images(task_t task)
 			}
 			bzero(path, sizeof(path));
 			(void)vm_map_read_user(map, img.imageFilePath, path, sizeof(path) - 1);
-			hakios_tl("dprof: image %#llx %s\n", img.imageLoadAddress, path);
+			darwin_tl("dprof: image %#llx %s\n", img.imageLoadAddress, path);
 		}
 	}
 	vm_map_deallocate(map);
@@ -298,9 +298,9 @@ prof_report(void)
 	prof_samples = prof_user = 0;
 	lck_spin_unlock(&prof_lock);
 	ml_set_interrupts_enabled(istate);
-	hakios_tl("dprof: %s: %llu samples (%llu in user code), %llu lost\n", prof_name, samples, user, prof_lost);
+	darwin_tl("dprof: %s: %llu samples (%llu in user code), %llu lost\n", prof_name, samples, user, prof_lost);
 	for (unsigned t = 0; t < 100 && top[t].count; t++) {
-		hakios_tl("dprof: %c %#llx %u\n", "ulkc"[((top[t].pc & 1) << 1) | ((top[t].pc & 2) >> 1)], top[t].pc & ~3ull,
+		darwin_tl("dprof: %c %#llx %u\n", "ulkc"[((top[t].pc & 1) << 1) | ((top[t].pc & 2) >> 1)], top[t].pc & ~3ull,
 		    top[t].count);
 	}
 }
@@ -332,10 +332,10 @@ prof_thread(__unused void *arg, __unused wait_result_t wr)
 {
 	uint32_t secs = 10;
 
-	PE_parse_boot_argn("hakios_prof_secs", &secs, sizeof(secs));
+	PE_parse_boot_argn("darwin_prof_secs", &secs, sizeof(secs));
 	secs = MAX(secs, 1);    /* (0 would be a division by zero below, as a product that wrapped to 0 in 32 bits) */
-	PE_parse_boot_argn("hakios_pmu", &pmu_set, sizeof(pmu_set));
-	PE_parse_boot_argn("hakios_prof_main", &prof_main_only, sizeof(prof_main_only));
+	PE_parse_boot_argn("darwin_pmu", &pmu_set, sizeof(pmu_set));
+	PE_parse_boot_argn("darwin_prof_main", &prof_main_only, sizeof(prof_main_only));
 	for (uint64_t tick = 1;; tick++) {
 		delay(1000);
 		if (prof_task == TASK_NULL || !prof_task->active) {
@@ -367,8 +367,8 @@ prof_thread(__unused void *arg, __unused wait_result_t wr)
 }
 
 /*
- * hakios_prof=all: no PCs, only who is on each CPU, a thousand times a second -- the process each CPU's active thread
- * belongs to (the idle thread counted as "idle") -- and every hakios_prof_secs the processes that had the most of them:
+ * darwin_prof=all: no PCs, only who is on each CPU, a thousand times a second -- the process each CPU's active thread
+ * belongs to (the idle thread counted as "idle") -- and every darwin_prof_secs the processes that had the most of them:
  * which process keeps the cores busy, before asking what in it does.
  */
 #define ALL_SLOTS       64
@@ -382,7 +382,7 @@ prof_all_thread(__unused void *arg, __unused wait_result_t wr)
 	} seen[ALL_SLOTS];
 	uint32_t secs = 10, total = 0;
 
-	PE_parse_boot_argn("hakios_prof_secs", &secs, sizeof(secs));
+	PE_parse_boot_argn("darwin_prof_secs", &secs, sizeof(secs));
 	secs = MAX(secs, 1);    /* (0 would be a division by zero below, as a product that wrapped to 0 in 32 bits) */
 	for (uint64_t tick = 1;; tick++) {
 		delay(1000);
@@ -438,21 +438,21 @@ prof_all_thread(__unused void *arg, __unused wait_result_t wr)
 				    seen[best].count * 100 / total);
 				seen[best].count = 0;
 			}
-			hakios_tl("dprof: who is on the CPUs (%u samples):%s\n", total, line);
+			darwin_tl("dprof: who is on the CPUs (%u samples):%s\n", total, line);
 			bzero(seen, sizeof(seen));
 			total = 0;
 		}
 	}
 }
 
-void hakios_prof_start(void);
+void darwin_prof_start(void);
 
 void
-hakios_prof_start(void)
+darwin_prof_start(void)
 {
 	thread_t thread;
 
-	if (!PE_parse_boot_arg_str("hakios_prof", prof_name, sizeof(prof_name)) || prof_name[0] == 0) {
+	if (!PE_parse_boot_arg_str("darwin_prof", prof_name, sizeof(prof_name)) || prof_name[0] == 0) {
 		return;
 	}
 	if (strcmp(prof_name, "all") == 0) {

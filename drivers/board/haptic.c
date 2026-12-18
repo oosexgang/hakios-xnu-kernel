@@ -32,7 +32,7 @@
  *   haptic=5   ... configured and loaded as for 3, and instead of the effect the motor for Darwin until
  *              the run ends: what Darwin plays on its "Actuator" device (the HAL plug-in's,
  *              components/audio/audio_plugin.c: the system's feedbacks and vibrations, CoreHaptics'
- *              patterns, UIKit's feedbacks) is written to /dev/hakios-haptic as samples of one
+ *              patterns, UIKit's feedbacks) is written to /dev/darwin-haptic as samples of one
  *              channel, and the motor plays Android's waveforms by it: each waveform of Darwin's (a
  *              stretch of samples after a pause) a short tap (waveform 1), and one that goes on for
  *              longer than a tap the waveform Android loops for vibrations (11), until it ends -- or
@@ -83,8 +83,8 @@
 #include "board.h"
 #include "log.h"
 
-extern void HakiosHapticsReady(void);             /* iokit/Kernel/BoardHaptics.cpp */
-extern void HakiosHapticsGone(void);
+extern void DarwinHapticsReady(void);             /* iokit/Kernel/BoardHaptics.cpp */
+extern void DarwinHapticsGone(void);
 
 static vm_offset_t tlmm;
 static uint32_t level;
@@ -93,24 +93,24 @@ static uint32_t tap_gain;                       /* haptic_tap_gain=: every tap's
 static unsigned tap_waveform = 1;               /* the waveform a tap plays: 1, or with tap_gain the shortest */
 
 /* every line to the loader's log as well (and to the console when that may be written) */
-HAKIOS_DEFINE_SAY(!leaving && ml_get_interrupts_enabled())
+DARWIN_DEFINE_SAY(!leaving && ml_get_interrupts_enabled())
 
 #include "mmio.h"
 #include "time.h"
 
-#define wait_ms(ms)             hakios_wait_ms((ms), leaving)   /* (spun on the way out) */
+#define wait_ms(ms)             darwin_wait_ms((ms), leaving)   /* (spun on the way out) */
 
 /* ---- pins ------------------------------------------------------------------------------------------ */
 
-#define TLMM_PHYS               (hakios_board()->pins.tlmm)     /* the SoC file's pins { } */
-#define HAKIOS_TLMM             tlmm
+#define TLMM_PHYS               (darwin_board()->pins.tlmm)     /* the SoC file's pins { } */
+#define DARWIN_TLMM             tlmm
 #include "tlmm.h"                    /* a pin's two registers, and the four things done with them */
 
 /* which pins: the board's haptic { } (on the phone this was written for: 36 data, 37 clock, 35 reset, 18 interrupt) */
-#define PIN_SDA                 (hakios_board()->haptic.sda)
-#define PIN_SCL                 (hakios_board()->haptic.scl)
-#define PIN_RESET               (hakios_board()->haptic.reset)
-#define PIN_INT                 (hakios_board()->haptic.interrupt)
+#define PIN_SDA                 (darwin_board()->haptic.sda)
+#define PIN_SCL                 (darwin_board()->haptic.scl)
+#define PIN_RESET               (darwin_board()->haptic.reset)
+#define PIN_INT                 (darwin_board()->haptic.interrupt)
 
 static void
 show_pins(void)
@@ -412,7 +412,7 @@ configure(void)
 			return false;
 		}
 	}
-	if (!put(AW_TRIM_LRA, hakios_board()->haptic.f0_calibration)) {
+	if (!put(AW_TRIM_LRA, darwin_board()->haptic.f0_calibration)) {
 		(void)unlock(false);
 		return false;
 	}
@@ -487,7 +487,7 @@ static bool
 load_waveforms(void)
 {
 	uint64_t size = 0;
-	const uint8_t *file = hakios_wifi_file("aw8697_haptic.bin", &size);
+	const uint8_t *file = darwin_wifi_file("aw8697_haptic.bin", &size);
 	uint32_t sum = 0, base, length;
 	uint8_t address[2], back[64];
 
@@ -676,7 +676,7 @@ haptic_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
  * own limits, as it plays Darwin's.
  */
 void
-hakios_haptic_pretend(uint32_t peak)
+darwin_haptic_pretend(uint32_t peak)
 {
 	uint64_t now = now_us();
 
@@ -808,12 +808,12 @@ serve(void)
 	unsigned follows = 0;                   /* how often the vibration playing now has changed strength */
 	int major = cdevsw_add(-1, &haptic_cdevsw);
 
-	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "hakios-haptic") == NULL) {
-		say("haptic: /dev/hakios-haptic cannot be made\n");
+	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "darwin-haptic") == NULL) {
+		say("haptic: /dev/darwin-haptic cannot be made\n");
 		return;
 	}
-	say("haptic: THE MOTOR PLAYS WHAT DARWIN PLAYS ON ITS ACTUATOR (/dev/hakios-haptic) from here on, until the run ends\n");
-	HakiosHapticsReady();           /* the service Darwin's haptic server waits for (iokit/Kernel/BoardHaptics.cpp) */
+	say("haptic: THE MOTOR PLAYS WHAT DARWIN PLAYS ON ITS ACTUATOR (/dev/darwin-haptic) from here on, until the run ends\n");
+	DarwinHapticsReady();           /* the service Darwin's haptic server waits for (iokit/Kernel/BoardHaptics.cpp) */
 	while (!broken) {
 		uint64_t now = now_us();
 		bool active = heard_us != 0 && now - heard_us < ACTIVE_US;
@@ -935,7 +935,7 @@ serve(void)
 	/* the service taken away: audiomxd is not to go on being told that the firmware is ready (not on the way out, where
 	 * the chip was put into reset by the run's end, not by a fault, and IOKit is not to be asked to do anything) */
 	if (!leaving) {
-		HakiosHapticsGone();
+		DarwinHapticsGone();
 	}
 }
 
@@ -994,25 +994,25 @@ haptic_thread(__unused void *parameter, __unused wait_result_t result)
 }
 
 void
-hakios_haptic_init(void)
+darwin_haptic_init(void)
 {
 	thread_t thread;
 
 	if (!PE_parse_boot_argn("haptic", &level, sizeof(level)) || level == 0) {
 		return;
 	}
-	if (!hakios_board_has(HAKIOS_HAS_HAPTIC_AW86927)) {
+	if (!darwin_board_has(DARWIN_HAS_HAPTIC_AW86927)) {
 		/* every address below is one phone's: not on a board that does not say it is wired the same */
 		say("haptic: disabled: this board's board.dts lists no \"haptic-aw86927\"\n");
 		level = 0;
 		return;
 	}
-	if (hakios_board()->pins.tlmm == 0) {
+	if (darwin_board()->pins.tlmm == 0) {
 		say("haptic: disabled: the SoC file does not say where the pins are (pins { })\n");
 		level = 0;
 		return;
 	}
-	if (hakios_board()->haptic.sda == hakios_board()->haptic.scl) {
+	if (darwin_board()->haptic.sda == darwin_board()->haptic.scl) {
 		say("haptic: disabled: the board file does not say which pins the chip is on (haptic { })\n");
 		level = 0;
 		return;
@@ -1041,7 +1041,7 @@ hakios_haptic_init(void)
 
 /* At the run's end and on a panic's way out: the chip back into reset, if it was let out. */
 void
-hakios_haptic_quiesce(void)
+darwin_haptic_quiesce(void)
 {
 	if (released && tlmm != 0) {
 		leaving = true;

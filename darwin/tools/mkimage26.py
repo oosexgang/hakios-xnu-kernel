@@ -18,13 +18,13 @@ usage: [IOS=DIR] [WALLPAPER=COLOUR] [METAL=1] mkimage26.py [--min | --prune] [--
           flash (darwin/tools/darwin-write.py), past what one fastboot download takes into RAM; and so with
           the frameworks' resources whole as well (flash_resource: models, tables; 2.6 GB more)
 
-/System/Library/Extensions/HakiosMetal.bundle leads to /hakios/lib/HakiosMetal.bundle, the plug-in Metal opens
+/System/Library/Extensions/DarwinMetal.bundle leads to /darwin/lib/DarwinMetal.bundle, the plug-in Metal opens
 when the kernel names it (boot-arg metal=1; components/metal/plugin/plugin, built by darwin/userland/metal.sh into the small image).
 
 /sbin/launchd is our stage0 ($OBJ/stage0, which darwin/userland/root26-darwin.sh builds: it mounts the small image
-on /hakios and runs its init), the real one /sbin/launchd.darwin. With LAUNCHDAEMONS=DIR (darwin/userland/root26-darwin.sh writes $IOS/jobs26)
+on /darwin and runs its init), the real one /sbin/launchd.darwin. With LAUNCHDAEMONS=DIR (darwin/userland/root26-darwin.sh writes $IOS/jobs26)
 the jobs are in /System/Library/LaunchDaemons itself and in the launchd job cache
-System/Library/xpc/launchd.plist; without it /System/Library/LaunchDaemons leads to /hakios/LaunchDaemons,
+System/Library/xpc/launchd.plist; without it /System/Library/LaunchDaemons leads to /darwin/LaunchDaemons,
 as on 16.5 (enough for the restore-mode boot of the first probes, not for a normal one).
 
 PACSTRIP=FILE: the pacstrip the arm64e files go through, by default arch/arm64/tools/pacstrip (darwin/userland/env.sh builds it).
@@ -53,7 +53,7 @@ CACHE_DIR = 'System/Cryptexes/OS/System/Library/Caches/com.apple.dyld'
 # ipsw's address-to-symbol caches (ipsw macho a2s, ipsw dyld a2s), which it leaves beside the binary it was asked
 # about: not Darwin's, and never for the phone
 A2S = '.a2s'
-IMAGE_ROOT = 'hakios'                            # where stage0 mounts the small image
+IMAGE_ROOT = 'darwin'                            # where stage0 mounts the small image
 STAGE0 = os.environ.get('STAGE0') or OBJ + '/stage0'
 
 
@@ -585,7 +585,7 @@ def main():
     # an identity of this image, new at every build: var_store keeps LaunchServices' database across boots only while the
     # image on the flash is the one it was made under, as Darwin makes it again after an update and not otherwise
     # (init/var_store.c, launchservices_settle; init/init.c for a data volume on the flash)
-    with open(os.path.join(WORK, 'System/Library/CoreServices/HakiosImageID'), 'w') as f:
+    with open(os.path.join(WORK, 'System/Library/CoreServices/DarwinImageID'), 'w') as f:
         f.write(str(uuid.uuid4()).upper() + '\n')
     # launchd: ours first (stage0), Apple's as launchd.darwin
     os.replace(os.path.join(WORK, 'sbin/launchd'), os.path.join(WORK, 'sbin/launchd.darwin'))
@@ -600,20 +600,20 @@ def main():
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         os.symlink(target, dst)
     # the audio server's output device (root26-darwin.sh): the HAL loads plug-ins from this directory only
-    hal = os.path.join(WORK, 'System/Library/Audio/Plug-Ins/HAL/HakiosAudio.driver')
+    hal = os.path.join(WORK, 'System/Library/Audio/Plug-Ins/HAL/DarwinAudio.driver')
     if not os.path.lexists(hal):
         os.makedirs(os.path.dirname(hal), exist_ok=True)
-        os.symlink('/hakios/lib/HakiosAudio.driver', hal)
-    # Arcturus Engine plug-in: /System/Library/Extensions/HakiosMetal.bundle -> /hakios/lib/HakiosMetal.bundle (-> ArcturusEngine.bundle)
-    plugin = os.path.join(WORK, 'System/Library/Extensions/HakiosMetal.bundle')
+        os.symlink('/darwin/lib/DarwinAudio.driver', hal)
+    # Arcturus Engine plug-in: /System/Library/Extensions/DarwinMetal.bundle -> /darwin/lib/DarwinMetal.bundle (-> ArcturusEngine.bundle)
+    plugin = os.path.join(WORK, 'System/Library/Extensions/DarwinMetal.bundle')
     if not os.path.lexists(plugin):
         os.makedirs(os.path.dirname(plugin), exist_ok=True)
-        os.symlink('/hakios/lib/HakiosMetal.bundle', plugin)
+        os.symlink('/darwin/lib/DarwinMetal.bundle', plugin)
     arcturus_plugin = os.path.join(WORK, 'System/Library/Extensions/ArcturusEngine.bundle')
     if not os.path.lexists(arcturus_plugin):
         os.makedirs(os.path.dirname(arcturus_plugin), exist_ok=True)
-        os.symlink('/hakios/lib/ArcturusEngine.bundle', arcturus_plugin)
-    # the jobs are ours (/hakios/LaunchDaemons, from mkjobs.py), as on 16.5: Apple's own lists go
+        os.symlink('/darwin/lib/ArcturusEngine.bundle', arcturus_plugin)
+    # the jobs are ours (/darwin/LaunchDaemons, from mkjobs.py), as on 16.5: Apple's own lists go
     for rel in ('System/Library/NanoLaunchDaemons', 'System/Library/LaunchAngels', 'System/Library/xpc/launchd.plist'):
         path = os.path.join(WORK, rel)
         if os.path.isdir(path) and not os.path.islink(path):
@@ -622,7 +622,7 @@ def main():
             os.remove(path)
     # LAUNCHDAEMONS=DIR: the jobs go into the system volume itself. Darwin 26's launchd counts a job as a
     # system service (one that may claim an event stream: notifyd's com.apple.notifyd.matching) only when
-    # its plist was loaded from there; through the link to /hakios (another volume) none of them is.
+    # its plist was loaded from there; through the link to /darwin (another volume) none of them is.
     ld = os.path.join(WORK, 'System/Library/LaunchDaemons')
     if os.path.isdir(ld) and not os.path.islink(ld):
         shutil.rmtree(ld)
@@ -641,7 +641,7 @@ def main():
             print(f'mkimage26: {moved} launch angels in System/Library/LaunchAngels')
         write_job_cache(jobs)
     elif not os.path.lexists(ld):
-        os.symlink('/hakios/LaunchDaemons', ld)
+        os.symlink('/darwin/LaunchDaemons', ld)
     if not minimal:
         stock_wallpapers()
         if os.environ.get('WALLPAPER', 'stock') != 'stock':

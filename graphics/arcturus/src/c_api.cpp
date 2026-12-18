@@ -283,7 +283,7 @@ static arcturus_engine_device* deviceOn(std::unique_ptr<Transport> t) {
 
 #ifdef __APPLE__
 #if TARGET_OS_IPHONE || defined(ARCTURUS_ENGINE_IOKIT)
-// The boot screen's bar (the kernel's hakios_boot_progress, HakiosGPU's request 0x7a): the window server's stages, found
+// The boot screen's bar (the kernel's darwin_boot_progress, DarwinGPU's request 0x7a): the window server's stages, found
 // in the cache or compiled, of as many as its cache holds -- what the last boots asked for -- or of 200 when it is empty
 // (the first start: CoreAnimation's warm-up is 200 and more). The kernel draws it only while the boot logo is up.
 namespace {
@@ -354,7 +354,7 @@ arcturus_engine_device* arcturus_engine_open(void) {
     return d;
 #endif
 #endif
-    failed("no kernel GPU on this system (the driver talks to hakios's HakiosGPU, on the phone)");
+    failed("no kernel GPU on this system (the driver talks to darwin's DarwinGPU, on the phone)");
     return nullptr;
 }
 

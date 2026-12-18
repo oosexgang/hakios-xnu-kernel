@@ -87,7 +87,7 @@ image(void)
 	memset(memory, 0x11, ROOT);
 	memset(memory + ROOT, 0, IMAGE);
 	memset(memory + ROOT + IMAGE, 0xee, AFTER);
-	memcpy(memory + ROOT, "HAKIOSSPARSE1\0\0\0", 16);
+	memcpy(memory + ROOT, "DARWINSPARSE1\0\0\0", 16);
 	put32(AT_BLOCK_SIZE, BLOCK);
 	put64(AT_BLOCK_COUNT, BLOCKS);
 	put64(AT_PRESENT, HERE);
@@ -140,7 +140,7 @@ served(void)
 	uint64_t count = 0;
 
 	image();
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(there(), "the disk is there: %s", log_text);
 	CHECK(logged("/dev/rsp0 stands in for 8 blocks of 4096, 3 of them here"), "said: %s", log_text);
 	CHECK(fake_disk_read("rsp0", 0, data, BLOCK, &resid) == 0 && resid == 0 && all(data, BLOCK, 0xa0), "block 0: %#x", data[0]);
@@ -148,7 +148,7 @@ served(void)
 	CHECK(fake_disk_read("rsp0", 7 * 8, data, BLOCK, &resid) == 0 && all(data, BLOCK, 0xa2), "block 7: %#x", data[0]);
 	memset(data, 0x55, sizeof(data));
 	CHECK(fake_disk_read("rsp0", 1 * 8, data, BLOCK, &resid) == 0 && resid == 0 && all(data, BLOCK, 0), "block 1, which is not here: zeros");
-	hakios_sparse_report();
+	darwin_sparse_report();
 	CHECK(logged("sparse: 3 blocks served, 1 asked for that are not in the image"), "counted: %s", log_text);
 	CHECK(!logged("damaged"), "and nothing is said of damage: %s", log_text);
 	/* what a program asks a disk */
@@ -169,7 +169,7 @@ across_blocks(void)
 
 	image();
 	put32(TABLE_AT + 4 * BLOCKS, 1);        /* (what follows the table looks like an entry: it is none, and is never read) */
-	hakios_sparse_init();
+	darwin_sparse_init();
 	memset(data, 0x55, sizeof(data));
 	/* from sector 3 of block 4 (not here) over all of block 5 into block 6 (not here) */
 	CHECK(fake_disk_read("rsp0", 4 * 8 + 3, data, 5 * 512 + BLOCK + 512, &resid) == 0 && resid == 0, "read");
@@ -199,13 +199,13 @@ every_block_here(void)
 		put32(TABLE_AT + 4 * i, i + 1);
 		memset(memory + ROOT + DATA_AT + i * 512, 0xb0 + (int)i, 512);
 	}
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(there() && logged("/dev/rsp0 stands in for 8 blocks of 512, 8 of them here"), "the disk is there: %s", log_text);
 	CHECK(fake_disk_read("rsp0", 0, data, sizeof(data), &resid) == 0 && resid == 0, "read whole");
 	for (unsigned i = 0; i < BLOCKS; i++) {
 		CHECK(all(data + i * 512, 512, (uint8_t)(0xb0 + i)), "sector %u: %#x", i, data[i * 512]);
 	}
-	hakios_sparse_report();
+	darwin_sparse_report();
 	CHECK(logged("sparse: 8 blocks served, 0 asked for that are not in the image"), "counted: %s", log_text);
 }
 
@@ -217,7 +217,7 @@ read_only(void)
 	size_t resid = 0;
 
 	image();
-	hakios_sparse_init();
+	darwin_sparse_init();
 	memset(data, 0x77, sizeof(data));
 	CHECK(fake_disk_open("rsp0", FREAD | FWRITE) == EROFS, "not opened for writing");
 	CHECK(fake_disk_write("rsp0", 0, data, BLOCK, &resid) == EROFS, "a write is refused");
@@ -232,7 +232,7 @@ sector_that_wraps(void)
 	size_t resid = 0;
 
 	image();
-	hakios_sparse_init();
+	darwin_sparse_init();
 	memset(data, 0x55, sizeof(data));
 	CHECK(fake_disk_read("rsp0", 1ull << 55, data, BLOCK, &resid) == EINVAL && resid == BLOCK, "refused: resid %zu", resid);
 	CHECK(all(data, BLOCK, 0x55), "and block 0's 0xa0 not given for it: %#x", data[0]);
@@ -248,14 +248,14 @@ table_points_outside(void)
 	image();
 	put32(TABLE_AT + 4 * 2, HERE + 1);      /* block 2: the first block after the image, which is the memory after the RAM disk */
 	put32(TABLE_AT + 4 * 3, 0xffffffffu);   /* block 3: gigabytes away */
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(there(), "the disk is there: %s", log_text);
 	memset(data, 0x55, sizeof(data));
 	CHECK(fake_disk_read("rsp0", 2 * 8, data, BLOCK, &resid) == 0 && all(data, BLOCK, 0), "block 2 reads as zeros, not as what follows the disk: %#x", data[0]);
 	memset(data, 0x55, sizeof(data));
 	CHECK(fake_disk_read("rsp0", 3 * 8, data, BLOCK, &resid) == 0 && all(data, BLOCK, 0), "block 3 too: %#x", data[0]);
 	CHECK(fake_disk_read("rsp0", 7 * 8, data, BLOCK, &resid) == 0 && all(data, BLOCK, 0xa2), "the last one that is here is still served");
-	hakios_sparse_report();
+	darwin_sparse_report();
 	CHECK(logged("2 of those have an entry that points past the image's blocks: the image is damaged"), "and it is said: %s", log_text);
 }
 
@@ -280,7 +280,7 @@ does_not_fit(void)
 	if (wrong[i].at == AT_BLOCK_COUNT && wrong[i].value > BLOCKS) {
 		put64(AT_PRESENT, HERE);
 	}
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(!there(), "%s: no disk: %s", wrong[i].what, log_text);
 	CHECK(logged("sparse: the image does not fit in md0") || logged("sparse: the header makes no sense"), "%s: said: %s", wrong[i].what, log_text);
 }
@@ -302,7 +302,7 @@ header_makes_no_sense(void)
 	} else {
 		put64(wrong[i].at, wrong[i].value);
 	}
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(!there() && logged("sparse: the header makes no sense"), "case %u: no disk: %s", i, log_text);
 }
 
@@ -312,7 +312,7 @@ no_image_there(void)
 {
 	image();
 	memory[ROOT + 13] = '2';
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(!there() && logged("sparse: no sparse image at offset 8192 in md0"), "no disk: %s", log_text);
 }
 
@@ -326,7 +326,7 @@ offset_past_the_disk(void)
 
 	image();
 	boot_args = offsets[i];
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(!there() && logged("is past the end of md0"), "%s: no disk: %s", offsets[i], log_text);
 }
 
@@ -336,7 +336,7 @@ no_ram_disk(void)
 {
 	image();
 	no_disk = true;
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(!there() && logged("sparse: md0 is not a memory disk this can be read from"), "no disk: %s", log_text);
 }
 
@@ -376,7 +376,7 @@ no_char_major(void)
 		}
 	}
 	bmajor = next_bmajor();
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(!there() && logged("sparse: cdevsw_add failed"), "no disk: %s", log_text);
 	CHECK(next_bmajor() == bmajor, "the block major %d is given back: the next is %d", bmajor, next_bmajor());
 }
@@ -392,7 +392,7 @@ name_taken(void)
 	    "the name taken");
 	bmajor = next_bmajor();
 	cmajor = next_cmajor();
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(!there() && logged("sparse: devfs_make_node failed"), "no disk: %s", log_text);
 	CHECK(next_bmajor() == bmajor, "the block major %d is given back: the next is %d", bmajor, next_bmajor());
 	CHECK(next_cmajor() == cmajor, "the character major %d is given back: the next is %d", cmajor, next_cmajor());
@@ -404,12 +404,12 @@ off_by_default(void)
 {
 	image();
 	boot_args = "";
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(!there() && log_text[0] == 0, "without the boot argument: nothing, and nothing said: %s", log_text);
 	boot_args = "apfs_sparse=0";
-	hakios_sparse_init();
+	darwin_sparse_init();
 	CHECK(!there() && log_text[0] == 0, "nor with 0: %s", log_text);
-	hakios_sparse_report();
+	darwin_sparse_report();
 	CHECK(log_text[0] == 0, "and nothing to report: %s", log_text);
 }
 

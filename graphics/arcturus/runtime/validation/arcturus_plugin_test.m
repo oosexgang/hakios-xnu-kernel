@@ -105,7 +105,7 @@ main(int argc, char **argv)
 			unsigned typed = 0, bitcode = 0;
 			for (NSString *name in names) {
 				id<MTLFunction> f = [library newFunctionWithName:name];
-				NSData *module = [(id)f performSelector:sel_registerName("hakiosBitcode")];
+				NSData *module = [(id)f performSelector:sel_registerName("darwinBitcode")];
 
 				typed += f != nil && [[f name] isEqualToString:name] && [f functionType] >= MTLFunctionTypeVertex && [f device] == device;
 				/* LLVM bitcode starts with "BC" 0xC0DE */

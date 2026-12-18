@@ -60,7 +60,7 @@ import defconfig  # noqa: E402  (arch/arm64/configs)
 
 PAYLOAD_MAGIC = 0x50554E58      # "XNUP" (arch/arm64/boot/mkpayload.py)
 IDENTITY_MAGIC = b'IDNT'        # an identity blob (mkidentity.py --blob)
-PLACEHOLDER = b'hakios-placeholder'     # what the placeholder identity puts in a loader, and a real one never does
+PLACEHOLDER = b'darwin-placeholder'     # what the placeholder identity puts in a loader, and a real one never does
 DEFAULT_DEFCONFIG = 'phone_first'
 UEFI_FILES = ('SILICIUM_UEFI.fd', 'BootShim.bin', 'device-tree.dtb')
 
@@ -270,7 +270,7 @@ def build(options):
         return 0
     name, board = board_of(options.board)
     kernel_path = Path(options.kernel or os.environ.get('BENCH_KERNEL') or
-                       Path(os.environ.get('XNU_SRC') or ROOT.parent / 'xnu-12377-hakios') / 'BUILD/obj/mach.development.bcm2837')
+                       Path(os.environ.get('XNU_SRC') or ROOT.parent / 'xnu-12377-darwin') / 'BUILD/obj/mach.development.bcm2837')
     loader_path = Path(options.loader or ROOT / 'arch/arm64/boot/loader.efi')
     for what, path, how in (('kernel', kernel_path, 'kernel/build.sh (or make kernel)'),
                             ('loader', loader_path, 'arch/arm64/boot/build.sh')):
@@ -629,7 +629,7 @@ def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
     command = commands.add_parser('build', help='the image of a phone, into build/images/NAME/')
-    command.add_argument('--board', default=os.environ.get('BENCH_BOARD') or os.environ.get('HAKIOS_BOARD'))
+    command.add_argument('--board', default=os.environ.get('BENCH_BOARD') or os.environ.get('DARWIN_BOARD'))
     command.add_argument('--defconfig', help=f'the boot arguments of arch/arm64/configs/NAME_defconfig ({DEFAULT_DEFCONFIG})')
     command.add_argument('--kernel', help='the kernel (kernel/build.sh\'s)')
     command.add_argument('--loader', help='the loader (arch/arm64/boot/loader.efi)')

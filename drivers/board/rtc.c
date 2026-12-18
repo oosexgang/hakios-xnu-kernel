@@ -37,7 +37,7 @@
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>
-#include <sys/board/input.h>        /* hakios_spmi_lock(): one transfer at a time with the other drivers of PMICs */
+#include <sys/board/input.h>        /* darwin_spmi_lock(): one transfer at a time with the other drivers of PMICs */
 #include <sys/errno.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
@@ -46,7 +46,7 @@
 #include "board.h"
 #include "log.h"
 
-HAKIOS_DEFINE_SAY(true)
+DARWIN_DEFINE_SAY(true)
 
 #include "mmio.h"
 #include "spmi.h"
@@ -58,7 +58,7 @@ HAKIOS_DEFINE_SAY(true)
 #define RTC_CTRL_ENABLE         0x80
 #define RTC_REG_READ            0x48
 
-static struct hakios_spmi arb;
+static struct darwin_spmi arb;
 static uint32_t channel;
 static const char *name = "the PMIC's RTC";
 
@@ -72,9 +72,9 @@ rtc_read(uint8_t reg, uint8_t *bytes, uint32_t n)
 {
 	const char *problem;
 
-	hakios_spmi_lock();
-	problem = hakios_spmi_read(hakios_spmi_observer(&arb, channel), reg, bytes, n);
-	hakios_spmi_unlock();
+	darwin_spmi_lock();
+	problem = darwin_spmi_read(darwin_spmi_observer(&arb, channel), reg, bytes, n);
+	darwin_spmi_unlock();
 	return problem;
 }
 
@@ -85,10 +85,10 @@ find_channel(uint16_t id)
 	bool found = false;
 
 	for (uint32_t n = 0; n < arb.channels; n++) {
-		if (SPMI_ID_OF(hakios_spmi_channel_map(&arb, n)) != id) {
+		if (SPMI_ID_OF(darwin_spmi_channel_map(&arb, n)) != id) {
 			continue;
 		}
-		if (!found || hakios_spmi_channel_owner(&arb, n) == arb.system) {
+		if (!found || darwin_spmi_channel_owner(&arb, n) == arb.system) {
 			found = true;
 			channel = n;
 		}
@@ -134,9 +134,9 @@ SYSCTL_PROC(_hw, OID_AUTO, rtc_seconds, CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCK
     "the PMIC's real-time clock: seconds it has counted (not the time of day)");
 
 void
-hakios_rtc_init(void)
+darwin_rtc_init(void)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 	uint32_t enabled = 1, seconds = 0;
 	uint8_t kind[2], control;
 	const char *problem;
@@ -158,7 +158,7 @@ hakios_rtc_init(void)
 	if (board->rtc.name != NULL) {
 		name = board->rtc.name;
 	}
-	if (!hakios_spmi_map(&arb)) {
+	if (!darwin_spmi_map(&arb)) {
 		say("rtc: no PMIC arbiter this driver knows (spmi { } of the SoC file; version %#x): %s not read\n", arb.version, name);
 		return;
 	}

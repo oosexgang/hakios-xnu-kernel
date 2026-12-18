@@ -25,14 +25,14 @@ class AHSFirmwareReadyNotifier : public IOService
 
 OSDefineMetaClassAndStructors(AHSFirmwareReadyNotifier, IOService);
 
-extern "C" void HakiosHapticsReady(void);
-extern "C" void HakiosHapticsGone(void);
+extern "C" void DarwinHapticsReady(void);
+extern "C" void DarwinHapticsGone(void);
 
 static AHSFirmwareReadyNotifier * notifier;
 
 /* Once the motor plays for iOS: the service registered under the platform, until the motor is given up on. */
 void
-HakiosHapticsReady(void)
+DarwinHapticsReady(void)
 {
 	AHSFirmwareReadyNotifier * made;
 	IOService * platform;
@@ -43,7 +43,7 @@ HakiosHapticsReady(void)
 	made = OSTypeAlloc(AHSFirmwareReadyNotifier);
 	if ((platform = IOService::getPlatform()) == NULL || made == NULL || !made->init()) {
 		OSSafeReleaseNULL(made);
-		IOLog("HakiosHaptics: AHSFirmwareReadyNotifier cannot be made: iOS's haptic server will not start\n");
+		IOLog("DarwinHaptics: AHSFirmwareReadyNotifier cannot be made: iOS's haptic server will not start\n");
 		return;
 	}
 	if (!made->attach(platform)) {
@@ -58,17 +58,17 @@ HakiosHapticsReady(void)
 	}
 	made->registerService();
 	notifier = made;
-	IOLog("HakiosHaptics: AHSFirmwareReadyNotifier registered: iOS's haptic server (com.apple.audio.hapticd) may start\n");
+	IOLog("DarwinHaptics: AHSFirmwareReadyNotifier registered: iOS's haptic server (com.apple.audio.hapticd) may start\n");
 }
 
 /* The motor given up on (a fault of the chip's): the service taken away, so that iOS's haptic server is not told of
  * firmware that is ready while nothing plays. */
 void
-HakiosHapticsGone(void)
+DarwinHapticsGone(void)
 {
 	if (notifier != NULL) {
 		notifier->terminate(kIOServiceSynchronous);
 		OSSafeReleaseNULL(notifier);
-		IOLog("HakiosHaptics: AHSFirmwareReadyNotifier taken away: the motor is given up on\n");
+		IOLog("DarwinHaptics: AHSFirmwareReadyNotifier taken away: the motor is given up on\n");
 	}
 }

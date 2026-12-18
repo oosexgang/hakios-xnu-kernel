@@ -26,7 +26,7 @@
 #include "MiniDrivers.h"
 
 /* the log this project reads back from the phone; IOLog goes to the console alone and is not in it */
-extern "C" void hakios_tl(const char * format, ...) __printflike(1, 2);
+extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
 
 /* Selectors are not small numbers here, so they are not a bit per selector: the ones already
  * reported are kept as a short list, and the list is what bounds the log. */
@@ -73,7 +73,7 @@ com_apple_driver_FairPlayIOKit::start(IOService * provider)
 	setProperty(kIOUserClientClassKey, "com_apple_driver_FairPlayIOKitUserClient");
 	setName("com_apple_driver_FairPlayIOKit");
 	registerService();
-	hakios_tl("MiniFairPlay: the service is up\n");
+	darwin_tl("MiniFairPlay: the service is up\n");
 	return true;
 }
 
@@ -87,7 +87,7 @@ com_apple_driver_FairPlayIOKit::newUserClient(task_t owningTask, void * security
 	IOReturn ret = IOService::newUserClient(owningTask, securityID, type, properties, handler);
 
 	proc_selfname(procname, sizeof(procname));
-	hakios_tl("MiniFairPlay: %s[%d] opens a user client of type %u = %#x\n", procname, proc_selfpid(),
+	darwin_tl("MiniFairPlay: %s[%d] opens a user client of type %u = %#x\n", procname, proc_selfpid(),
 	    (unsigned) type, ret);
 	return ret;
 }
@@ -100,7 +100,7 @@ com_apple_driver_FairPlayIOKit::newUserClient(task_t owningTask, void * security
 	IOReturn ret = IOService::newUserClient(owningTask, securityID, type, handler);
 
 	proc_selfname(procname, sizeof(procname));
-	hakios_tl("MiniFairPlay: %s[%d] opens a user client of type %u (no properties) = %#x\n", procname,
+	darwin_tl("MiniFairPlay: %s[%d] opens a user client of type %u (no properties) = %#x\n", procname,
 	    proc_selfpid(), (unsigned) type, ret);
 	return ret;
 }
@@ -144,7 +144,7 @@ com_apple_driver_FairPlayIOKitUserClient::externalMethod(uint32_t selector, IOEx
 	}
 	proc_selfname(procname, sizeof(procname));
 	if (fairplayFirstTime(selector)) {
-		hakios_tl("MiniFairPlay: %s[%d] selector %u (scalars %u in, %u out; structure %u in [%s], %u out)\n",
+		darwin_tl("MiniFairPlay: %s[%d] selector %u (scalars %u in, %u out; structure %u in [%s], %u out)\n",
 		    procname, proc_selfpid(), selector, args->scalarInputCount, args->scalarOutputCount,
 		    args->structureInputSize, head, args->structureOutputSize);
 	}
@@ -186,7 +186,7 @@ MiniFairPlayStart(void)
 
 	if (resources == NULL || fairplay == NULL || !fairplay->init() || !fairplay->attach(resources)) {
 		OSSafeReleaseNULL(fairplay);
-		hakios_tl("MiniFairPlay: cannot create the service\n");
+		darwin_tl("MiniFairPlay: cannot create the service\n");
 		return;
 	}
 	if (!fairplay->start(resources)) {

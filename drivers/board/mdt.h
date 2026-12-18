@@ -6,8 +6,8 @@
  * once, for the drivers that hand an image to TrustZone (the audio DSP's, the Wi-Fi DSP's). The files come
  * from a RAM disk: nothing here trusts a count, an address or a size in them.
  */
-#ifndef HAKIOS_MDT_H
-#define HAKIOS_MDT_H
+#ifndef DARWIN_MDT_H
+#define DARWIN_MDT_H
 
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
@@ -99,4 +99,4 @@ mdt_header_whole(const uint8_t *header, uint32_t count, uint64_t size, uint32_t 
 	       MDT_ELF_HEADER + (uint64_t)MDT_SEGMENT * count + found.file_size == size;
 }
 
-#endif /* HAKIOS_MDT_H */
+#endif /* DARWIN_MDT_H */

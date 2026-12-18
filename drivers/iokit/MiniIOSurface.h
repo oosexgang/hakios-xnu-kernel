@@ -225,7 +225,7 @@ void            MiniIOSurfaceCost(uint32_t * made, uint64_t * making, uint32_t *
  * Only counted: nothing is taken from them (see the comment above it in MiniIOSurface.cpp).
  */
 extern "C" void MiniIOSurfaceVolatile(uint32_t * idle, uint64_t * idleBytes, uint32_t * marked, uint64_t * markedBytes);
-/* the surfaces there are, the bytes in them, and the memory kept for the next (BoardGPU.cpp: sysctl kern.hakios.gpu_memory) */
+/* the surfaces there are, the bytes in them, and the memory kept for the next (BoardGPU.cpp: sysctl kern.darwin.gpu_memory) */
 void            MiniIOSurfaceReport(uint64_t * count, uint64_t * bytes, uint64_t * kept);
 /* locks that waited for the GPU's drawing (IOSurfaceLock without kIOSurfaceLockAvoidSync): taken out of the cache, waited, us */
 void            MiniIOSurfaceLockReport(uint64_t * syncs, uint64_t * waits, uint64_t * waitedUs);

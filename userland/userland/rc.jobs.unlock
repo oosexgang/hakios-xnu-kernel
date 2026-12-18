@@ -1,7 +1,7 @@
-# Commands run by the launchd job com.hakios.demo (see launchd/demo.plist).
-/hakios/bin/hello_dyn started by launchd
-/hakios/bin/svc_test
-/hakios/bin/surf_test
+# Commands run by the launchd job com.darwin.demo (see launchd/demo.plist).
+/darwin/bin/hello_dyn started by launchd
+/darwin/bin/svc_test
+/darwin/bin/surf_test
 /bin/ps -A
 # "swipe up to open": until somebody can do it with a finger
-/hakios/bin/rwtouch wait 32 swipe 0.5 0.985 0.5 0.3 250 &
+/darwin/bin/rwtouch wait 32 swipe 0.5 0.985 0.5 0.3 250 &

@@ -3,11 +3,11 @@
  * that reaches a PMIC shares: where the arbiter's registers are, how a channel is found, how one
  * transfer is started and what its status says.
  *
- * What a driver keeps to itself: when it takes the bus (hakios_spmi_lock(), one transfer at a time
+ * What a driver keeps to itself: when it takes the bus (darwin_spmi_lock(), one transfer at a time
  * for all of them), whether it asks again after a dropped transfer, what it counts and what it says
  * in its log.
  *
- * Where the blocks are comes from the SoC file's spmi { } (hakios_board()->spmi); nothing here is one
+ * Where the blocks are comes from the SoC file's spmi { } (darwin_board()->spmi); nothing here is one
  * phone's. Register layout: Linux drivers/spmi/spmi-pmic-arb.c.
  *
  *   core        0x000 the version, 0x004 the number of channels, 0x900 + 4n which peripheral channel n is
@@ -40,8 +40,8 @@
  * The file that includes this one defines rd(address) and wr(address, value) first, as functions or
  * as macros: a driver's test puts a model of the arbiter behind them (workbench/spmi_model.h).
  */
-#ifndef HAKIOS_SPMI_H
-#define HAKIOS_SPMI_H
+#ifndef DARWIN_SPMI_H
+#define DARWIN_SPMI_H
 
 #include "board.h"
 
@@ -86,14 +86,14 @@
 #define COMMAND_READ            (1u << 27)      /* "extended register read long", the same fields */
 #define ARB_TRANSFER_TIMEOUT_US 2000            /* a transfer takes some tens of microseconds */
 
-/* what hakios_spmi_problem() says; a driver that asks again after a dropped transfer compares with the last */
+/* what darwin_spmi_problem() says; a driver that asks again after a dropped transfer compares with the last */
 #define SPMI_SAYS_NO_ANSWER     "no answer from the arbiter"
 #define SPMI_SAYS_DENIED        "the arbiter refuses"
 #define SPMI_SAYS_FAILED        "the transfer failed (nobody at that address?)"
 #define SPMI_SAYS_DROPPED       "the transfer was dropped"
 #define SPMI_SAYS_NOT_ONE       "a transfer is one to eight registers"
 
-struct hakios_spmi {
+struct darwin_spmi {
 	vm_offset_t     core, cnfg;
 	vm_offset_t     map;            /* version 8: the table of channels; 0 for versions 5 and 7 */
 	vm_offset_t     observer;       /* this system's part of the block */
@@ -105,7 +105,7 @@ struct hakios_spmi {
 
 /* an arbiter mapped as version 7's (no table of channels apart, and the version says so) */
 static inline bool
-hakios_spmi_is_v7(const struct hakios_spmi *arb)
+darwin_spmi_is_v7(const struct darwin_spmi *arb)
 {
 	return arb->map == 0 && arb->version >= ARB_VERSION_7 && arb->version < ARB_VERSION_8;
 }
@@ -116,7 +116,7 @@ hakios_spmi_is_v7(const struct hakios_spmi *arb)
  * owners is), or more channels than a version 7 arbiter has.
  */
 static inline bool
-hakios_spmi_map_v7(struct hakios_spmi *arb, const struct hakios_board *board)
+darwin_spmi_map_v7(struct darwin_spmi *arb, const struct darwin_board *board)
 {
 	uint32_t before = 0;
 
@@ -142,9 +142,9 @@ hakios_spmi_map_v7(struct hakios_spmi *arb, const struct hakios_board *board)
  * version 7: only that one is known here to have two.
  */
 static inline bool
-hakios_spmi_map(struct hakios_spmi *arb)
+darwin_spmi_map(struct darwin_spmi *arb)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 
 	arb->version = 0;
 	arb->channels = 0;
@@ -168,8 +168,8 @@ hakios_spmi_map(struct hakios_spmi *arb)
 		return arb->map != 0 && arb->cnfg != 0 && arb->observer != 0;
 	}
 	arb->version = rd(arb->core + ARB_VERSION);
-	if (hakios_spmi_is_v7(arb)) {
-		return hakios_spmi_map_v7(arb, board);
+	if (darwin_spmi_is_v7(arb)) {
+		return darwin_spmi_map_v7(arb, board);
 	}
 	arb->cnfg = ml_io_map(board->spmi.cnfg, ARB_CNFG_SIZE);
 	arb->observer = ml_io_map(board->spmi.observer + ARB_OBSERVER_SIZE * arb->system, ARB_OBSERVER_SIZE);
@@ -182,12 +182,12 @@ hakios_spmi_map(struct hakios_spmi *arb)
 
 /* which peripheral the bus's channel n is (slave << 8 | peripheral), or 0 for a channel that is nobody's */
 static inline uint32_t
-hakios_spmi_channel_map(const struct hakios_spmi *arb, uint32_t n)
+darwin_spmi_channel_map(const struct darwin_spmi *arb, uint32_t n)
 {
 	if (arb->map != 0) {
 		return (rd(arb->map + 4 * n) & 0x1fff) << 8;   /* (in version 5's place, for SPMI_ID_OF) */
 	}
-	if (hakios_spmi_is_v7(arb)) {
+	if (darwin_spmi_is_v7(arb)) {
 		return rd(arb->core + ARB_V7_CHANNEL(arb->first + n));
 	}
 	return rd(arb->core + ARB_CHANNEL(n));
@@ -197,9 +197,9 @@ hakios_spmi_channel_map(const struct hakios_spmi *arb, uint32_t n)
 
 /* the system that may write through channel n */
 static inline uint32_t
-hakios_spmi_channel_owner(const struct hakios_spmi *arb, uint32_t n)
+darwin_spmi_channel_owner(const struct darwin_spmi *arb, uint32_t n)
 {
-	return rd(arb->cnfg + (arb->map != 0 || hakios_spmi_is_v7(arb) ? 4 * n : ARB_OWNER(n))) & 7;
+	return rd(arb->cnfg + (arb->map != 0 || darwin_spmi_is_v7(arb) ? 4 * n : ARB_OWNER(n))) & 7;
 }
 
 /*
@@ -209,19 +209,19 @@ hakios_spmi_channel_owner(const struct hakios_spmi *arb, uint32_t n)
  * through (else only read). What each driver of a PMIC's peripheral had its own loop for.
  */
 static inline int
-hakios_spmi_find(const struct hakios_spmi *arb, uint16_t id, bool *ours)
+darwin_spmi_find(const struct darwin_spmi *arb, uint16_t id, bool *ours)
 {
 	int found = -1;
 	bool writable = false;
 
 	for (uint32_t n = 0; n < arb->channels; n++) {
-		uint32_t map = hakios_spmi_channel_map(arb, n);
+		uint32_t map = darwin_spmi_channel_map(arb, n);
 		bool mine;
 
 		if (map == 0 || SPMI_ID_OF(map) != id) {
 			continue;
 		}
-		mine = hakios_spmi_channel_owner(arb, n) == arb->system;
+		mine = darwin_spmi_channel_owner(arb, n) == arb->system;
 		if (found < 0 || mine) {
 			found = (int)n;
 			writable = mine;
@@ -235,20 +235,20 @@ hakios_spmi_find(const struct hakios_spmi *arb, uint16_t id, bool *ours)
 
 /* where channel n's registers for reading are (mapped with the arbiter) */
 static inline vm_offset_t
-hakios_spmi_observer(const struct hakios_spmi *arb, uint32_t n)
+darwin_spmi_observer(const struct darwin_spmi *arb, uint32_t n)
 {
-	if (hakios_spmi_is_v7(arb)) {
+	if (darwin_spmi_is_v7(arb)) {
 		return arb->observer + ARB_V7_OBSERVER_CHANNEL * (arb->first + n);
 	}
 	return arb->observer + (arb->map != 0 ? ARB_V8_OBSERVER_CHANNEL : ARB_OBSERVER_CHANNEL) * n;
 }
 
-/* map channel n's registers for writing (of the arbiter hakios_spmi_map() took); 0 for a board whose SoC
+/* map channel n's registers for writing (of the arbiter darwin_spmi_map() took); 0 for a board whose SoC
  * file does not say where they are */
 static inline vm_offset_t
-hakios_spmi_map_write(const struct hakios_spmi *arb, uint32_t n)
+darwin_spmi_map_write(const struct darwin_spmi *arb, uint32_t n)
 {
-	const struct hakios_board *board = hakios_board();
+	const struct darwin_board *board = darwin_board();
 
 	if (board == NULL || board->spmi.channels == 0) {
 		return 0;
@@ -256,7 +256,7 @@ hakios_spmi_map_write(const struct hakios_spmi *arb, uint32_t n)
 	if (board->spmi.channel_map != 0) {
 		return ml_io_map(board->spmi.channels + ARB_V8_WRITE_CHANNEL * n, ARB_V8_WRITE_CHANNEL);
 	}
-	if (hakios_spmi_is_v7(arb)) {
+	if (darwin_spmi_is_v7(arb)) {
 		return ml_io_map(board->spmi.channels + ARB_V7_WRITE_CHANNEL * (arb->first + n), ARB_V7_WRITE_CHANNEL);
 	}
 	return ml_io_map(board->spmi.channels + ARB_WRITE_CHANNEL * n, ARB_WRITE_SIZE);
@@ -264,7 +264,7 @@ hakios_spmi_map_write(const struct hakios_spmi *arb, uint32_t n)
 
 /* what a transfer's status says went wrong, or NULL */
 static inline const char *
-hakios_spmi_problem(uint32_t status)
+darwin_spmi_problem(uint32_t status)
 {
 	return !(status & STATUS_DONE) ? SPMI_SAYS_NO_ANSWER : (status & STATUS_DENIED) ? SPMI_SAYS_DENIED :
 	       (status & STATUS_FAILURE) ? SPMI_SAYS_FAILED : (status & STATUS_DROPPED) ? SPMI_SAYS_DROPPED : NULL;
@@ -272,7 +272,7 @@ hakios_spmi_problem(uint32_t status)
 
 /* wait for the transfer started on that channel; its status, without STATUS_DONE if it never ended */
 static inline uint32_t
-hakios_spmi_wait(vm_offset_t channel)
+darwin_spmi_wait(vm_offset_t channel)
 {
 	uint64_t start = mach_absolute_time(), interval;
 	uint32_t status;
@@ -289,13 +289,13 @@ hakios_spmi_wait(vm_offset_t channel)
  * the bus. NULL, or what went wrong, and then `bytes' is as it was.
  */
 static inline const char *
-hakios_spmi_read(vm_offset_t channel, uint8_t reg, uint8_t *bytes, uint32_t count)
+darwin_spmi_read(vm_offset_t channel, uint8_t reg, uint8_t *bytes, uint32_t count)
 {
 	const char *problem;
 	uint32_t data[2];
 
 	wr(channel + CHANNEL_COMMAND, COMMAND_READ | (uint32_t)reg << 4 | (count - 1));
-	problem = hakios_spmi_problem(hakios_spmi_wait(channel));
+	problem = darwin_spmi_problem(darwin_spmi_wait(channel));
 	data[0] = rd(channel + OBSERVER_DATA0);
 	data[1] = count > 4 ? rd(channel + OBSERVER_DATA1) : 0;
 	if (problem == NULL) {
@@ -308,11 +308,11 @@ hakios_spmi_read(vm_offset_t channel, uint8_t reg, uint8_t *bytes, uint32_t coun
 
 /* One write of one register, through a channel mapped for writing. The caller holds the bus. */
 static inline const char *
-hakios_spmi_write(vm_offset_t channel, uint8_t reg, uint8_t value)
+darwin_spmi_write(vm_offset_t channel, uint8_t reg, uint8_t value)
 {
 	wr(channel + CHANNEL_WDATA0, value);
 	wr(channel + CHANNEL_COMMAND, COMMAND_WRITE | (uint32_t)reg << 4);
-	return hakios_spmi_problem(hakios_spmi_wait(channel));
+	return darwin_spmi_problem(darwin_spmi_wait(channel));
 }
 
 /*
@@ -322,7 +322,7 @@ hakios_spmi_write(vm_offset_t channel, uint8_t reg, uint8_t value)
  * The caller holds the bus.
  */
 static inline const char *
-hakios_spmi_write_bytes(vm_offset_t channel, uint8_t reg, const uint8_t *bytes, uint32_t count)
+darwin_spmi_write_bytes(vm_offset_t channel, uint8_t reg, const uint8_t *bytes, uint32_t count)
 {
 	uint32_t data[2] = { 0, 0 };
 
@@ -337,7 +337,7 @@ hakios_spmi_write_bytes(vm_offset_t channel, uint8_t reg, const uint8_t *bytes, 
 		wr(channel + CHANNEL_WDATA1, data[1]);
 	}
 	wr(channel + CHANNEL_COMMAND, COMMAND_WRITE | (uint32_t)reg << 4 | (count - 1));
-	return hakios_spmi_problem(hakios_spmi_wait(channel));
+	return darwin_spmi_problem(darwin_spmi_wait(channel));
 }
 
-#endif /* HAKIOS_SPMI_H */
+#endif /* DARWIN_SPMI_H */
