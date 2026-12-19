@@ -270,11 +270,16 @@ def shown(path):
         return Path(path)
 
 
+def environment_devices():
+    """Read the package search path for imported users of load() as well as the CLI."""
+    return [Path(d) for d in os.environ.get('HAKIOS_DEVICES', '').split(os.pathsep) if d]
+
+
 def board_files():
     """Every device package's board file, arch/arm64/boot/dts/'s first (the template is not a board)."""
     seen = {}
     old = ROOT / OLD_DEVICES
-    for directory in [DEVICES] + ([old] if old.is_dir() and old != DEVICES else []) + MORE_DEVICES:
+    for directory in [DEVICES] + ([old] if old.is_dir() and old != DEVICES else []) + MORE_DEVICES + environment_devices():
         for path in sorted(Path(directory).glob('*/board.dts')):
             if not path.parent.name.startswith(('_', '.')):
                 seen.setdefault(path.parent.name, path)
@@ -1758,7 +1763,7 @@ TO_FILL_IN = re.compile(r'^\s*//\s*([\w-]+) = .*?//\s*TO FILL IN( for [\w ]+\{ \
 
 def misplaced(name):
     """What lies where NAME's package was looked for when it is no package there, in words; '' when nothing does."""
-    for directory in [DEVICES] + MORE_DEVICES:
+    for directory in [DEVICES] + MORE_DEVICES + environment_devices():
         place = Path(directory) / name
         if not place.is_dir():
             continue
@@ -1999,14 +2004,13 @@ def main(arguments=None):
     for directory in options.devices:
         if not directory.is_dir():
             raise SystemExit(f'--devices {directory}: no such directory (it names a directory of packages, DIR/NAME/board.dts)')
-    for directory in options.devices + [Path(d) for d in os.environ.get('HAKIOS_DEVICES', '').split(os.pathsep) if d]:
+    for directory in options.devices + environment_devices():
         if (directory / 'board.dts').exists():
             # (a phone's own repository has its package at its top: tools/device.py takes it so, boards.py does not)
             print(f'note: {directory} is one package, board.dts at its top; --devices and HAKIOS_DEVICES name the directory '
                   f'that holds packages (DIR/NAME/board.dts). tools/device.py add --from {directory} brings it in',
                   file=sys.stderr)
     MORE_DEVICES.extend(options.devices)
-    MORE_DEVICES.extend(Path(d) for d in os.environ.get('HAKIOS_DEVICES', '').split(os.pathsep) if d)
 
     if options.command == 'new':
         new_board(options.name, options.soc, options.dts, options.panel, options.description)

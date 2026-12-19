@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import io
+import os
 import contextlib
 import shutil
 import tempfile
@@ -10,6 +11,7 @@ import struct
 import unittest
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('mkboot', ROOT / 'arch/arm64/boot/mkboot.py')
@@ -30,6 +32,21 @@ def fields(image):
 
 
 class Image(unittest.TestCase):
+    def test_uefi_from_an_external_device_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / 'test-external'
+            package.mkdir()
+            (package / 'soc.dtsi').write_text('/ { name = "chip"; description = "Test chip"; };\n')
+            (package / 'board.dts').write_text(
+                '/ { name = "test-external"; description = "Test phone"; soc = "chip"; features = <>;\n'
+                '    backlight { type = "none"; };\n'
+                '    uefi { fd-base = <0x9fd00000>; fd-size = <0x1000>; };\n};\n')
+            with patch.dict(os.environ, HAKIOS_DEVICES=directory):
+                self.assertEqual(mkboot.uefi_board('test-external'), ('test-external', UEFI))
+            with patch.dict(os.environ, HAKIOS_DEVICES=''):
+                with self.assertRaisesRegex(SystemExit, 'no board "test-external"'):
+                    mkboot.uefi_board('test-external')
+
     def test_the_kernel_is_the_shim_the_uefi_and_the_payload_then_the_tree(self):
         image = mkboot.pack(SHIM, IMAGE, DTB, PAYLOAD, UEFI)
         magic, kernel_size, ramdisk_size, second_size, page, version = fields(image)
@@ -59,6 +76,7 @@ class Image(unittest.TestCase):
     def test_the_same_inputs_give_the_same_file(self):
         self.assertEqual(mkboot.pack(SHIM, IMAGE, DTB, PAYLOAD, UEFI), mkboot.pack(SHIM, IMAGE, DTB, PAYLOAD, UEFI))
 
+    @patch.dict(os.environ, HAKIOS_DEVICES='')
     def test_the_phone_is_the_one_package_with_a_uefi_node_that_is_right(self):
         boards = mkboot.boards
         directory = Path(tempfile.mkdtemp())

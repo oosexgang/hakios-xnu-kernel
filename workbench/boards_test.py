@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 # The tests describe boards of their own; packages of the machine they run on (HAKIOS_DEVICES) are not theirs.
@@ -2244,6 +2245,29 @@ class Packages(Sandbox):
         self.assertEqual(self.problems(), '')
         self.assertEqual(sorted(boards.load()[1]), ['other', 'phone'])
         self.assertIn('.name = "other"', boards.table_text(*boards.load()))
+
+    def test_imported_load_reads_device_search_path_at_each_call(self):
+        first, second = self.dir / 'first', self.dir / 'second'
+        self.package(first, 'phone')  # the copy in the checkout still wins
+        self.package(first, 'external', 'first-chip')
+        self.package(second, 'external', 'second-chip')
+        self.package(second, 'other')
+        with patch.dict(os.environ, HAKIOS_DEVICES=os.pathsep.join([str(first), '', str(second)])):
+            found = boards.load()[1]
+            self.assertEqual(sorted(found), ['external', 'other', 'phone'])
+            self.assertEqual(found['phone']['description'], 'A phone')
+            self.assertEqual(found['external']['soc'], 'first-chip')
+            boards.MORE_DEVICES.append(second)
+            self.assertEqual(boards.load()[1]['external']['soc'], 'second-chip')
+            boards.MORE_DEVICES.clear()
+        self.assertEqual(sorted(boards.load()[1]), ['phone'])
+
+    def test_misplaced_external_package_names_the_extra_directory(self):
+        external = self.dir / 'elsewhere'
+        self.package(external / 'too-deep', 'other')
+        with patch.dict(os.environ, HAKIOS_DEVICES=str(external)):
+            self.assertIn('one directory too deep', boards.misplaced('too-deep'))
+        self.assertEqual(boards.misplaced('too-deep'), '')
 
     def test_a_package_of_the_repository_comes_before_one_of_the_same_name_elsewhere(self):
         elsewhere = self.dir / 'elsewhere'
