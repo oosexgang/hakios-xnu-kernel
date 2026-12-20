@@ -28,7 +28,9 @@ fake_kernel_init(void)
 	pthread_condattr_t attributes;
 
 	pthread_condattr_init(&attributes);
+#ifndef __APPLE__               /* (which waits for a time from now instead: wait_until()) */
 	pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
+#endif
 	pthread_cond_init(&woken, &attributes);
 }
 
@@ -88,18 +90,36 @@ assert_wait_timeout(void *event, int interruptible __unused, uint32_t interval, 
 	pthread_mutex_unlock(&big);
 }
 
+/* for `woken', with `big' held, until the monotonic clock says `deadline' */
+static void
+wait_until(uint64_t deadline)
+{
+	uint64_t now = mach_absolute_time(), when = deadline;
+
+	if (now >= deadline) {
+		return;
+	}
+#ifdef __APPLE__
+	when -= now;
+#endif
+	struct timespec t = { (time_t)(when / NSEC_PER_SEC), (long)(when % NSEC_PER_SEC) };
+#ifdef __APPLE__
+	pthread_cond_timedwait_relative_np(&woken, &big, &t);
+#else
+	pthread_cond_timedwait(&woken, &big, &t);
+#endif
+}
+
 wait_result_t
 thread_block(thread_continue_t continuation __unused)
 {
 	pthread_mutex_lock(&big);
 	while (wake_generation == wait_generation) {
 		if (wait_until_ns != 0) {
-			struct timespec t = { (time_t)(wait_until_ns / NSEC_PER_SEC), (long)(wait_until_ns % NSEC_PER_SEC) };
-
 			if (mach_absolute_time() >= wait_until_ns) {
 				break;
 			}
-			pthread_cond_timedwait(&woken, &big, &t);
+			wait_until(wait_until_ns);
 		} else {
 			pthread_cond_wait(&woken, &big);
 		}

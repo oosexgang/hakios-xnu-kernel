@@ -15,6 +15,9 @@ struct termios {
 #define CREAD                   0x00000800
 #define HUPCL                   0x00004000
 #define CLOCAL                  0x00008000
+#ifdef __APPLE__
+#include_next <sys/ttycom.h>    /* this machine's are Darwin's */
+#else
 #define TIOCGETA                0x40487413ul
 #define TIOCSETA                0x80487414ul
 #define TIOCSETAW               0x80487415ul
@@ -23,4 +26,5 @@ struct termios {
 #define TIOCDRAIN               0x2000745eul
 #define TIOCSDTR                0x20007479ul
 #define TIOCCDTR                0x20007478ul
+#endif
 #endif

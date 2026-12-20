@@ -28,7 +28,7 @@ print(const char *format, ...)
 }
 
 /* what the parts before these two give them in the loader: a buffer to read into, the partitions by name */
-static uint8_t ufs_buffer[256 * 1024];
+static uint8_t ufs_buffer[256 * 1024] __attribute__((aligned(4096)));    /* (as ufs_survey.c has it) */
 static efi_block_io *metadata_partition, *userdata_partition;
 
 static efi_block_io *
