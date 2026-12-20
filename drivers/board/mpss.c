@@ -81,6 +81,7 @@
 #include "kernel.h"
 #include "board.h"
 #include "log.h"
+#include "mpss.h"
 #include "time.h"
 #include "text.h"
 #include "cache.h"
@@ -117,6 +118,19 @@ static bool quiet;
 DARWIN_DEFINE_LOG(say, leaving ? DARWIN_LOG_LOADER : quiet ? DARWIN_LOG_KERNEL : DARWIN_LOG_BOTH)
 DARWIN_DEFINE_LOG(tell, leaving ? DARWIN_LOG_LOADER : DARWIN_LOG_BOTH)
 #define printf say
+
+/* (what the parts of the driver that are files of their own say: board/mpss.h) */
+int
+darwin_mpss_say(const char *format, ...)
+{
+	va_list list;
+	int length;
+
+	va_start(list, format);
+	length = darwin_vlog(leaving ? DARWIN_LOG_LOADER : quiet ? DARWIN_LOG_KERNEL : DARWIN_LOG_BOTH, format, list);
+	va_end(list);
+	return length;
+}
 
 static bool
 option(const char *name)
@@ -454,8 +468,8 @@ step_survey(void)
  * system undoes and the reading of the small image's memory below does not; and it is there only
  * once the root is mounted, so only modem=1, which waits for that on its own thread, finds it so.
  */
-static const uint8_t *
-root_file(const char *name, uint64_t *size)
+uint8_t *
+darwin_mpss_file(const char *name, uint64_t *size)
 {
 	char path[256];
 	vfs_context_t context = vfs_context_kernel();
@@ -497,7 +511,7 @@ root_file(const char *name, uint64_t *size)
 
 /*
  * A file of fw/ in the small image (MODEM=1 userland/build.sh puts fw-modem/ there), else of /fw on the root (above).
- * *ours: the size of the memory to give back once the file is written, the file's own (root_file()); 0 for one of the
+ * *ours: the size of the memory to give back once the file is written, the file's own (darwin_mpss_file()); 0 for one of the
  * small image, which is image.c's to keep. Each file says it of itself: the files of one image may come from both.
  */
 extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
@@ -513,7 +527,7 @@ image_file(const char *name, uint64_t *size, uint64_t *ours)
 		}
 	}
 	{
-		const uint8_t *data = root_file(name, size);
+		const uint8_t *data = darwin_mpss_file(name, size);
 
 		if (data != NULL) {
 			*ours = *size;
@@ -533,7 +547,7 @@ static struct {
 	uint64_t header_size, header_ours;      /* ours: what image_file() said of it */
 	struct {
 		struct mdt_piece piece;
-		uint64_t ours;                  /* the bytes of root_file()'s to give back, which a file of the wrong size has too */
+		uint64_t ours;                  /* the bytes of darwin_mpss_file()'s to give back, which a file of the wrong size has too */
 	} segment[MAX_SEGMENTS];
 	unsigned segments;
 	uint32_t size;
@@ -1221,7 +1235,7 @@ ipa_firmware_load(void)
 		ipa_space_on();
 	}
 	snprintf(path, sizeof(path), "image/%s.mdt", fw);
-	header = root_file(path, &header_size);
+	header = darwin_mpss_file(path, &header_size);
 	if (header == NULL) {
 		printf("mpss: %u: no fw/%s: the IPA's firmware is not loaded\n", step, path);
 		goto out;
@@ -1262,7 +1276,7 @@ ipa_firmware_load(void)
 		}
 		if (segments[i].file_size != 0) {
 			snprintf(path, sizeof(path), "image/%s.b%02u", fw, i);
-			segment_file[i] = root_file(path, &segment_size[i]);
+			segment_file[i] = darwin_mpss_file(path, &segment_size[i]);
 			if (segment_file[i] == NULL || segment_size[i] != segments[i].file_size) {
 				printf("mpss: %u: fw/%s: %s\n", step, path, segment_file[i] == NULL ? "not there" : "not the size the header says");
 				goto out;
@@ -1611,6 +1625,7 @@ glink_reset(void)
  * the modem is below: its file systems, its files over TFTP, the service registry, the IPA's host side.
  */
 #include "qrtr_router.h"
+#include "tqftp.h"
 
 static LCK_MTX_DECLARE(qrtr_lock, &mpss_lock_group);    /* the router's tables */
 static LCK_MTX_DECLARE(qrtr_calling, &mpss_lock_group); /* held by the link's thread around a callback */
@@ -1620,7 +1635,7 @@ static struct darwin_qrtr_router qrtr = {
 
 /* what the services of ours below have done, for the log */
 static uint32_t rmtfs_requests, rmtfs_reads, rmtfs_writes, rmtfs_sectors_read, rmtfs_sectors_written, rmtfs_refused;
-static uint32_t tftp_requests, tftp_served, tftp_refused, servreg_requests;
+static uint32_t servreg_requests;
 
 /* The modem's QRTR for the rest of the kernel: NULL until the link is up (sys/board/qrtr.h). */
 const struct darwin_qrtr_ops *
@@ -1674,6 +1689,8 @@ link_stop(void)
 {
 	if (link_runs) {
 		link_wanted = false;
+		const struct darwin_tqftp_counts tftp = darwin_tqftp_counts();
+
 		/*
 		 * (longer than darwin_glink_send() waits for an intent: a callback that is sending when the link is taken down
 		 * returns before the link's memory and the modem's buffer go. At the run's end nothing waits for an
@@ -1686,8 +1703,8 @@ link_stop(void)
 		    "GLINK %u, SMP2P %u; rmtfs: %u requests, %u reads (%u sectors), %u writes (%u sectors), %u refused\n", link_runs ?
 		    "THE THREAD DOES NOT END" : "down", glink.said, glink.heard, qrtr.out, qrtr.in, doorbell.glink, doorbell.smp2p,
 		    rmtfs_requests, rmtfs_reads, rmtfs_sectors_read, rmtfs_writes, rmtfs_sectors_written, rmtfs_refused);
-		printf("mpss: link: tftp: %u requests, %u served whole, %u refused; the registry: %u questions\n", tftp_requests, tftp_served,
-		    tftp_refused, servreg_requests);
+		printf("mpss: link: tftp: %u requests, %u served whole, %u refused; the registry: %u questions\n", tftp.requests,
+		    tftp.served, tftp.refused, servreg_requests);
 	}
 	darwin_glink_down(&glink);
 	darwin_qrtr_down(&qrtr);
@@ -2120,9 +2137,8 @@ rmtfs_receive(__unused void *context, uint32_t node, uint32_t port, const void *
 	}
 }
 
-static void tftp_receive(void *context, uint32_t node, uint32_t port, const void *data, size_t length);
 static void servreg_receive(void *context, uint32_t node, uint32_t port, const void *data, size_t length);
-static struct darwin_qrtr_port *tftp_port, *servreg_port;
+static struct darwin_qrtr_port *servreg_port;
 static bool ipa_qmi_start(void);
 static void ipa_qmi_stop(void);
 static struct darwin_qrtr_port *ipa_host_port;
@@ -2140,12 +2156,7 @@ rmtfs_start(void)
 	darwin_qrtr_withdraw_all(&qrtr);                /* (the link may be taken up a second time) */
 	darwin_qrtr_offer(rmtfs_port, RMTFS_SERVICE, RMTFS_VERSION | RMTFS_INSTANCE << 8);
 	if (!option("modem_no_tftp")) {
-		if (tftp_port == NULL) {
-			tftp_port = darwin_qrtr_open(&qrtr.ops, tftp_receive, NULL, NULL);
-		}
-		if (tftp_port != NULL) {
-			darwin_qrtr_offer(tftp_port, 4096, 1);             /* TQFTP (below) */
-		}
+		(void)darwin_tqftp_start(&qrtr);                /* (board/tqftp.c) */
 		if (servreg_port == NULL) {
 			servreg_port = darwin_qrtr_open(&qrtr.ops, servreg_receive, NULL, NULL);
 		}
@@ -2159,8 +2170,6 @@ rmtfs_start(void)
 	return true;
 }
 
-static void tftp_stop_all(void);
-
 static void
 rmtfs_stop(void)
 {
@@ -2169,545 +2178,15 @@ rmtfs_stop(void)
 		darwin_qrtr_close(rmtfs_port);
 		rmtfs_port = NULL;
 	}
-	if (tftp_port != NULL) {
-		darwin_qrtr_close(tftp_port);
-		tftp_port = NULL;
-	}
+	darwin_tqftp_stop();
 	if (servreg_port != NULL) {
 		darwin_qrtr_close(servreg_port);
 		servreg_port = NULL;
 	}
 	ipa_qmi_stop();
-	tftp_stop_all();
 	for (unsigned f = 0; f < 4; f++) {
 		rmtfs_files[f].open = false;
 	}
-}
-
-/* ---- TFTP over QRTR: the modem's files of configuration (tqftpserv) --------------------------------- */
-
-/*
- * Besides its file systems, the modem reads files of its firmware partition -- the carrier
- * configurations (mcfg), shared objects -- through TFTP carried in QRTR datagrams, from a
- * service numbered 4096 that Linux's tqftpserv and Android's provide; until it has them it
- * stays offline ("device not ready" to every request to go online). Here the partition's
- * directory image/ is in the system image under /fw/image (userland/build.sh: fw-modem/image,
- * pulled from the phone's /vendor/firmware_mnt/image), and served read-only: a read request
- * names a file as /readonly/firmware/image/..., its options (RFC 2347: blksize, tsize, timeoutms;
- * Qualcomm's wsize, a window of blocks sent without waiting, rsize, how much of the file, and
- * seek, from where) are answered in an OACK, and the blocks go from a port of ours opened for the
- * transfer, as TFTP wants. Writes (/readwrite/...) are refused: nothing of the modem's is kept
- * here between runs.
- */
-#define TQFTP_SERVICE           4096
-#define TQFTP_INSTANCE          1               /* version 1, instance 0 */
-#define TFTP_RRQ                1
-#define TFTP_WRQ                2
-#define TFTP_DATA               3
-#define TFTP_ACK                4
-#define TFTP_ERROR              5
-#define TFTP_OACK               6
-#define TFTP_ENOENT             1
-#define TFTP_EACCESS            2
-#define TFTP_EBADOP             4
-#define TFTP_END_OF_TRANSFER    9
-#define TFTP_MAX_BLOCK          8000            /* a datagram of ours holds 8192; the modem's intents 0x4400 */
-#define TFTP_MAX_WINDOW         4
-
-struct tftp_transfer {
-	struct darwin_qrtr_port *port;
-	uint32_t node, peer;
-	const uint8_t *data;                    /* a read: the file, whole, in memory of ours (root_file(), or tftp_files) */
-	uint64_t size;
-	uint32_t blksize, wsize, rsize, seek;
-	uint32_t sent;                          /* blocks sent so far */
-	uint32_t last;                          /* the block shorter than the others (perhaps empty) that ends a read; 0: not sent */
-	uint64_t active_us;                     /* when the modem was last heard on it (a transfer it gave up on is taken back) */
-	bool done, writing, borrowed;           /* borrowed: data is a tftp_files entry's, not to be freed */
-	uint8_t *written;                       /* a write: what has come, up to TFTP_WRITE_MAX */
-	uint32_t written_size, expected;
-	char name[96];
-};
-static struct tftp_transfer tftp_transfers[4];
-#define TFTP_IDLE_US            (10ull * 1000000)      /* a transfer the modem has said nothing on for this long is over */
-
-/* What the modem writes, kept for the run (it reads some of it back); not on the storage. */
-#define TFTP_WRITE_MAX          (1u << 20)
-static struct {
-	char name[96];
-	uint8_t *data;
-	uint32_t size;
-} tftp_files[8];
-
-static void
-tftp_error(struct darwin_qrtr_port *from, uint32_t node, uint32_t port, uint16_t code, const char *text)
-{
-	uint8_t packet[64];
-	size_t n = strlen(text) + 1;
-
-	if (n > sizeof(packet) - 4) {
-		n = sizeof(packet) - 4;
-	}
-	packet[0] = 0;
-	packet[1] = TFTP_ERROR;
-	packet[2] = (uint8_t)(code >> 8);
-	packet[3] = (uint8_t)code;
-	memcpy(packet + 4, text, n);
-	packet[4 + n - 1] = 0;
-	darwin_qrtr_send(from, node, port, packet, 4 + n);
-}
-
-/*
- * A transfer ended, by the link's thread (its last block, an error, a slot taken back) or by the run's end
- * (tftp_stop_all()), once: whichever marks it done first ends it, under tftp_lock. Its port is closed before
- * its memory goes: from outside the link's thread darwin_qrtr_close() waits for a callback that is running, and that
- * callback may still be sending from the file or taking a block into what has been written.
- */
-static LCK_MTX_DECLARE(tftp_lock, &mpss_lock_group);
-
-static void
-tftp_transfer_end(struct tftp_transfer *t)
-{
-	lck_mtx_lock(&tftp_lock);
-	if (t->done) {
-		lck_mtx_unlock(&tftp_lock);
-		return;
-	}
-	t->done = true;
-	lck_mtx_unlock(&tftp_lock);
-	if (t->port != NULL) {
-		darwin_qrtr_close(t->port);
-	}
-	if (t->data != NULL && !t->borrowed) {
-		uint8_t *data = __DECONST(uint8_t *, t->data);
-
-		kfree_data(data, t->size);
-	}
-	t->data = NULL;
-	if (t->written != NULL) {
-		kfree_data(t->written, TFTP_WRITE_MAX);
-		t->written = NULL;
-	}
-	t->port = NULL;
-}
-
-/* Every transfer still open ended: the link is going (rmtfs_stop()), and nothing of theirs is left for the next */
-static void
-tftp_stop_all(void)
-{
-	for (unsigned i = 0; i < sizeof(tftp_transfers) / sizeof(tftp_transfers[0]); i++) {
-		if (tftp_transfers[i].port != NULL || tftp_transfers[i].data != NULL || tftp_transfers[i].written != NULL) {
-			tftp_transfer_end(&tftp_transfers[i]);
-		}
-	}
-}
-
-/* Blocks `from` + 1 onward, a window of them: TFTP's blocks are numbered from 1. */
-static void
-tftp_send_window(struct tftp_transfer *t, uint32_t from)
-{
-	uint8_t *packet = kalloc_data(t->blksize + 4, Z_WAITOK);
-
-	if (packet == NULL) {
-		return;
-	}
-	for (uint32_t w = 0; w < t->wsize; w++) {
-		uint32_t block = from + 1 + w;
-		uint64_t offset = (uint64_t)t->seek + (uint64_t)(block - 1) * t->blksize;
-		uint32_t n = offset >= t->size ? 0 : (uint32_t)(t->size - offset < t->blksize ? t->size - offset : t->blksize);
-
-		if (t->rsize != 0 && (uint64_t)(block - 1) * t->blksize >= t->rsize) {
-			break;                          /* (as much as was asked for has gone) */
-		}
-		if (t->rsize != 0 && (uint64_t)block * t->blksize > t->rsize) {
-			uint32_t left = (uint32_t)(t->rsize - (uint64_t)(block - 1) * t->blksize);
-
-			n = left < n ? left : n;        /* (as much as was asked for, and no more than the file has) */
-		}
-		packet[0] = 0;
-		packet[1] = TFTP_DATA;
-		packet[2] = (uint8_t)(block >> 8);
-		packet[3] = (uint8_t)block;
-		if (n != 0) {
-			memcpy(packet + 4, t->data + offset, n);
-		}
-		if (darwin_qrtr_send(t->port, t->node, t->peer, packet, 4 + n) != 0) {
-			break;
-		}
-		t->sent = block;
-		if (n < t->blksize) {
-			t->last = block;                /* the last block: shorter, or empty after a file of whole blocks */
-			break;
-		}
-	}
-	kfree_data(packet, t->blksize + 4);
-}
-
-/* What the modem says to a transfer's port: acknowledgements, or an error that ends it. From the link's thread. */
-static void
-tftp_transfer_receive(void *context, uint32_t node, uint32_t port, const void *data, size_t length)
-{
-	struct tftp_transfer *t = context;
-	const uint8_t *m = data;
-	uint16_t opcode, block;
-	char shown[sizeof(t->name)];
-
-	if (t->done || node != t->node || port != t->peer || length < 4) {
-		return;
-	}
-	opcode = (uint16_t)(m[0] << 8 | m[1]);
-	block = (uint16_t)(m[2] << 8 | m[3]);
-	if (t->writing && opcode == TFTP_DATA) {
-		uint32_t n = (uint32_t)(length - 4);
-		uint8_t ack[4] = { 0, TFTP_ACK, (uint8_t)(block >> 8), (uint8_t)block };
-
-		if (block != t->expected) {
-			tftp_error(t->port, node, port, TFTP_EBADOP, "block out of sequence");
-			tftp_transfer_end(t);
-			return;
-		}
-		if (t->written_size + n > TFTP_WRITE_MAX) {
-			tftp_error(t->port, node, port, 3, "too much");
-			tftp_transfer_end(t);
-			return;
-		}
-		memcpy(t->written + t->written_size, m + 4, n);
-		t->written_size += n;
-		t->active_us = now_us();
-		t->expected++;
-		if (block % t->wsize == 0 || n < t->blksize) {
-			darwin_qrtr_send(t->port, node, port, ack, sizeof(ack));
-		}
-		if (n < t->blksize) {
-			/* the last block: the file is kept, under its name, for the run */
-			unsigned f, free_slot = 8;
-
-			for (f = 0; f < 8; f++) {
-				if (tftp_files[f].data != NULL && strcmp(tftp_files[f].name, t->name) == 0) {
-					break;
-				}
-				if (tftp_files[f].data == NULL && free_slot == 8) {
-					free_slot = f;
-				}
-			}
-			if (f == 8) {
-				f = free_slot;
-			}
-			if (f < 8) {
-				if (tftp_files[f].data != NULL) {
-					/* (with the size it was taken with: an empty file is kept in a byte) */
-					kfree_data(tftp_files[f].data, tftp_files[f].size ? tftp_files[f].size : 1);
-				}
-				tftp_files[f].data = kalloc_data(t->written_size ? t->written_size : 1, Z_WAITOK);
-				if (tftp_files[f].data != NULL) {
-					memcpy(tftp_files[f].data, t->written, t->written_size);
-					tftp_files[f].size = t->written_size;
-					strlcpy(tftp_files[f].name, t->name, sizeof(tftp_files[f].name));
-				}
-			}
-			printf("mpss: tftp: the modem has written \"%s\": %u bytes, kept%s\n", darwin_printable(shown, sizeof(shown), t->name,
-			    sizeof(t->name)), t->written_size, f < 8 ? "" : " NOWHERE (no room)");
-			tftp_served++;
-			tftp_transfer_end(t);
-		}
-		return;
-	}
-	if (opcode == TFTP_ERROR) {
-		if (block != TFTP_END_OF_TRANSFER) {
-			char text[64];
-
-			printf("mpss: tftp: %s: the modem ends the transfer with error %u \"%s\"\n", darwin_printable(shown, sizeof(shown), t->name,
-			    sizeof(t->name)), block, darwin_printable(text, sizeof(text), m + 4, length - 4));
-		}
-		tftp_transfer_end(t);
-		return;
-	}
-	if (opcode != TFTP_ACK) {
-		tftp_error(t->port, node, port, TFTP_EBADOP, "expected ACK");
-		tftp_transfer_end(t);
-		return;
-	}
-	t->active_us = now_us();
-	/*
-	 * Over when the block acknowledged was the short one that ends a read (TFTP: a file of whole blocks ends with an empty
-	 * one, so the modem does not wait for more), or as much as it asked for has gone
-	 */
-	if ((t->last != 0 && block >= t->last) || (t->rsize != 0 && (uint64_t)block * t->blksize >= t->rsize)) {
-		tftp_served++;
-		tftp_transfer_end(t);
-		return;
-	}
-	tftp_send_window(t, block);
-}
-
-static const char *
-tftp_file_of(const char *path)
-{
-	static const char *const prefixes[] = { "/readonly/firmware/image/", "/readonly/vendor/firmware_mnt/image/",
-		"/readonly/vendor/firmware/", "/readonly/firmware/" };
-
-	for (unsigned i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
-		size_t n = strlen(prefixes[i]);
-
-		if (strncmp(path, prefixes[i], n) == 0 && strnstr(path + n, "..", strlen(path + n)) == NULL) {
-			return path + n;
-		}
-	}
-	return NULL;
-}
-
-/* A request to our TFTP port: a read starts a transfer on a port of its own; anything else is refused. From the link's thread. */
-static void
-tftp_receive(__unused void *context, uint32_t node, uint32_t port, const void *data, size_t length)
-{
-	const uint8_t *m = data, *end = m + length;
-	const char *name, *mode, *p;
-	struct tftp_transfer *t = NULL;
-	uint32_t blksize = 512, wsize = 1, rsize = 0, seek = 0;
-	bool tsize = false, options = false;
-	char fwname[160], shown[sizeof(tftp_transfers[0].name)], given_up[sizeof(tftp_transfers[0].name)];
-	uint64_t size = 0;
-	const uint8_t *file;
-	uint8_t oack[160];
-	unsigned at;
-
-	bool writing, read_write;
-
-	if (length < 4) {
-		return;
-	}
-	tftp_requests++;
-	writing = (m[0] << 8 | m[1]) == TFTP_WRQ;
-	if ((m[0] << 8 | m[1]) != TFTP_RRQ && !writing) {
-		printf("mpss: tftp: the modem's request %u: not a read nor a write, refused\n", m[0] << 8 | m[1]);
-		tftp_error(tftp_port, node, port, TFTP_EBADOP, "not a read nor a write");
-		tftp_refused++;
-		return;
-	}
-	name = (const char *)m + 2;
-	p = name;
-	while (p < (const char *)end && *p != 0) {
-		p++;
-	}
-	if (p >= (const char *)end) {
-		return;
-	}
-	mode = p + 1;
-	p = mode;
-	while (p < (const char *)end && *p != 0) {
-		p++;
-	}
-	if (p >= (const char *)end) {
-		return;
-	}
-	p++;
-	/* the options: name, value, name, value..., each ended by a zero */
-	while (p < (const char *)end) {
-		const char *option = p, *value;
-
-		while (p < (const char *)end && *p != 0) {
-			p++;
-		}
-		if (p >= (const char *)end) {
-			break;
-		}
-		value = ++p;
-		while (p < (const char *)end && *p != 0) {
-			p++;
-		}
-		if (p >= (const char *)end) {
-			break;
-		}
-		p++;
-		options = true;
-		if (strcmp(option, "blksize") == 0) {
-			blksize = (uint32_t)strtoul(value, NULL, 10);
-		} else if (strcmp(option, "wsize") == 0) {
-			wsize = (uint32_t)strtoul(value, NULL, 10);
-		} else if (strcmp(option, "rsize") == 0) {
-			rsize = (uint32_t)strtoul(value, NULL, 10);
-		} else if (strcmp(option, "seek") == 0) {
-			seek = (uint32_t)strtoul(value, NULL, 10);
-		} else if (strcmp(option, "tsize") == 0) {
-			tsize = true;
-		}
-	}
-	if (blksize < 8) {
-		blksize = 8;
-	}
-	if (blksize > TFTP_MAX_BLOCK) {
-		blksize = TFTP_MAX_BLOCK;
-	}
-	if (wsize < 1) {
-		wsize = 1;
-	}
-	if (wsize > TFTP_MAX_WINDOW) {
-		wsize = TFTP_MAX_WINDOW;
-	}
-	if (strlen(name) >= sizeof(tftp_transfers[0].name)) {
-		/* (kept cut, it would be another name's: a shorter one that is its beginning) */
-		printf("mpss: tftp: the modem asks for a name of %zu characters: longer than is kept\n", strlen(name));
-		tftp_error(tftp_port, node, port, TFTP_ENOENT, "name too long");
-		tftp_refused++;
-		return;
-	}
-	darwin_printable(shown, sizeof(shown), name, strlen(name));   /* (the name as it is said; looked for as it is) */
-	read_write = strncmp(name, "/readwrite/", 11) == 0;
-	if (writing && !read_write) {
-		/* (a write anywhere else would stand, for the rest of the run, in front of the firmware of that name) */
-		printf("mpss: tftp: the modem writes \"%s\": not under /readwrite/: refused\n", shown);
-		tftp_error(tftp_port, node, port, TFTP_EACCESS, "read-only");
-		tftp_refused++;
-		return;
-	}
-	for (unsigned i = 0; i < sizeof(tftp_transfers) / sizeof(tftp_transfers[0]) && t == NULL; i++) {
-		if (tftp_transfers[i].port == NULL) {
-			t = &tftp_transfers[i];
-		}
-	}
-	for (unsigned i = 0; i < sizeof(tftp_transfers) / sizeof(tftp_transfers[0]) && t == NULL; i++) {
-		if (now_us() - tftp_transfers[i].active_us > TFTP_IDLE_US) {
-			/* (a transfer the modem has not spoken on for that long it gave up on: its slot, file and port taken back) */
-			printf("mpss: tftp: \"%s\" given up after %u s without a word from the modem\n", darwin_printable(given_up, sizeof(given_up),
-			    tftp_transfers[i].name, sizeof(tftp_transfers[i].name)), (unsigned)(TFTP_IDLE_US / 1000000));
-			tftp_transfer_end(&tftp_transfers[i]);
-			t = &tftp_transfers[i];
-		}
-	}
-	if (t == NULL) {
-		printf("mpss: tftp: the modem %s \"%s\": NO FREE TRANSFER\n", writing ? "writes" : "reads", shown);
-		tftp_error(tftp_port, node, port, TFTP_ENOENT, "busy");
-		tftp_refused++;
-		return;
-	}
-	if (writing) {
-		bzero(t, sizeof(*t));
-		t->written = kalloc_data(TFTP_WRITE_MAX, Z_WAITOK);
-		t->port = t->written == NULL ? NULL : darwin_qrtr_open(&qrtr.ops, tftp_transfer_receive, NULL, t);
-		if (t->port == NULL) {
-			tftp_transfer_end(t);
-			tftp_error(tftp_port, node, port, TFTP_ENOENT, "no port");
-			return;
-		}
-		t->node = node;
-		t->peer = port;
-		t->active_us = now_us();
-		t->writing = true;
-		t->expected = 1;
-		t->blksize = blksize;
-		t->wsize = wsize;
-		strlcpy(t->name, name, sizeof(t->name));
-		printf("mpss: tftp: the modem writes \"%s\": blocks of %u, window %u; taken into memory\n", shown, blksize, wsize);
-		if (!options) {
-			uint8_t ack[4] = { 0, TFTP_ACK, 0, 0 };
-
-			darwin_qrtr_send(t->port, node, port, ack, sizeof(ack));
-			return;
-		}
-		size = 0;
-		goto oack;
-	}
-	/*
-	 * a read: what the modem wrote earlier under that name, else the firmware partition's file. What it wrote is read from
-	 * a copy of the transfer's own: a write of the same name finishing meanwhile frees the kept one (and a slot used again
-	 * is not to carry `borrowed' over from its last transfer).
-	 */
-	file = NULL;
-	t->borrowed = false;
-	for (unsigned f = 0; f < 8 && file == NULL && read_write; f++) {
-		if (tftp_files[f].data != NULL && strcmp(tftp_files[f].name, name) == 0) {
-			static const uint8_t nothing[1];
-
-			size = tftp_files[f].size;
-			if (size == 0) {
-				file = nothing;
-				t->borrowed = true;     /* (static: nothing to give back) */
-			} else if ((file = kalloc_data(size, Z_WAITOK)) != NULL) {
-				memcpy(__DECONST(uint8_t *, file), tftp_files[f].data, size);
-			} else {
-				printf("mpss: tftp: the modem reads \"%s\": no memory for a copy\n", shown);
-				tftp_error(tftp_port, node, port, TFTP_ENOENT, "no memory");
-				tftp_refused++;
-				return;
-			}
-		}
-	}
-	if (file == NULL && tftp_file_of(name) == NULL) {
-		printf("mpss: tftp: the modem reads \"%s\": NOT A PATH SERVED HERE\n", shown);
-		tftp_error(tftp_port, node, port, TFTP_ENOENT, "file not found");
-		tftp_refused++;
-		return;
-	}
-	if (file == NULL) {
-		snprintf(fwname, sizeof(fwname), "image/%s", tftp_file_of(name));
-		file = root_file(fwname, &size);
-	} else {
-		strlcpy(fwname, "(written by the modem)", sizeof(fwname));
-	}
-	if (file == NULL) {
-		printf("mpss: tftp: the modem reads \"%s\" (fw/%s): NOT HERE\n", shown, darwin_printable(fwname, sizeof(fwname), fwname, sizeof(fwname)));
-		tftp_error(tftp_port, node, port, TFTP_ENOENT, "file not found");
-		tftp_refused++;
-		return;
-	}
-	{
-		bool borrowed = t->borrowed;
-
-		bzero(t, sizeof(*t));
-		t->borrowed = borrowed;
-	}
-	t->port = darwin_qrtr_open(&qrtr.ops, tftp_transfer_receive, NULL, t);
-	if (t->port == NULL) {
-		if (!t->borrowed) {
-			uint8_t *gone = __DECONST(uint8_t *, file);
-
-			kfree_data(gone, size);
-		}
-		tftp_error(tftp_port, node, port, TFTP_ENOENT, "no port");
-		return;
-	}
-	t->node = node;
-	t->peer = port;
-	t->active_us = now_us();
-	t->data = file;
-	t->size = size;
-	t->blksize = blksize;
-	t->wsize = wsize;
-	t->rsize = rsize;
-	t->seek = seek;
-	strlcpy(t->name, name, sizeof(t->name));
-	if (tftp_requests <= 40) {
-		printf("mpss: tftp: the modem reads \"%s\": %llu bytes; blocks of %u, window %u, %u asked for, from %u%s\n", shown, size, blksize,
-		    wsize, rsize, seek, options ? "" : " (no options)");
-	}
-	if (!options) {
-		tftp_send_window(t, 0);
-		return;
-	}
-oack:
-	/* OACK: the options as taken, as tqftpserv answers them */
-	oack[0] = 0;
-	oack[1] = TFTP_OACK;
-	at = 2;
-	at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "blksize") + 1;
-	at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "%u", blksize) + 1;
-	at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "timeoutms") + 1;
-	at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "1000") + 1;
-	if (tsize && !t->writing) {
-		at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "tsize") + 1;
-		at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "%llu", size) + 1;
-	}
-	at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "wsize") + 1;
-	at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "%u", wsize) + 1;
-	if (rsize != 0) {
-		at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "rsize") + 1;
-		at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "%u", rsize) + 1;
-	}
-	if (seek != 0) {
-		at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "seek") + 1;
-		at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "%u", seek) + 1;
-	}
-	darwin_qrtr_send(t->port, node, port, oack, at);
 }
 
 /* ---- the service registry's locator (pd-mapper) ---------------------------------------------------- */
@@ -2787,7 +2266,7 @@ servreg_load(void)
 		const char *text, *end, *at;
 
 		snprintf(name, sizeof(name), "image/%s", files[f]);
-		data = root_file(name, &size);
+		data = darwin_mpss_file(name, &size);
 		if (data == NULL) {
 			continue;
 		}
