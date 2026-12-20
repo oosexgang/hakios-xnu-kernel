@@ -165,6 +165,7 @@ void darwin_spmi_unlock(void) { }
 #include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
+#include "board/camera_sensor.c"
 #include "board/camera_capture.c"
 #include "board/camera_clock.c"
 #include "board/camera_power.c"
@@ -262,7 +263,7 @@ as_before(void)
 	    darwin_board()->cameras.sensors[1].focus_mv == 2800,
 	    "the wide one's lens motor supply");
 	CHECK(accesses == 0, "no register touched: %u", accesses);
-	select_sensor(2);
+	camera_select_sensor(2);
 	CHECK(camera_hw == &camera_sensors[2] && camera_cci_bus.pins.sda == 69 && camera_cci_bus.pins.scl == 70 &&
 	    strcmp(camera_cci_bus.name, "CCI 0 master 0") == 0,
 	    "a sensor chosen is the bus the driver talks on");
@@ -520,7 +521,7 @@ static void
 camcc_whitelist(void)
 {
 	CHECK(camera_sensors_from_board(), "the board's sensors");
-	select_sensor(1);
+	camera_select_sensor(1);
 	camera_camcc = CAMCC_AT;
 	const uint32_t allowed[] = { TITAN_TOP_GDSCR, MCLK_CMD_RCGR, MCLK_CFG_RCGR, MCLK_M, MCLK_N, MCLK_D, MCLK_CBCR, PLL2_BASE,
 		PLL2_BASE + PLL2_STATUS };
@@ -557,7 +558,7 @@ static void
 titan_top_power_domain(void)
 {
 	CHECK(camera_sensors_from_board(), "the board's sensors");
-	select_sensor(1);
+	camera_select_sensor(1);
 	camera_camcc = CAMCC_AT;
 	camcc_memory[TITAN_TOP_GDSCR / 4] = GDSC_ON;
 	CHECK(camera_gdsc_on() && logged("the titan top power domain was on already") && camcc_writes == 0 && !camera_gdsc_switched,
@@ -578,7 +579,7 @@ mclk_put_back(void)
 	static const uint32_t found[4] = { 0x2613u, 0xab01u, 0xffb5u, 0xffb4u };   /* cfg (dual edge, source 6, /10), m, n, d */
 
 	CHECK(camera_sensors_from_board(), "the board's sensors");
-	select_sensor(1);
+	camera_select_sensor(1);
 	camera_camcc = CAMCC_AT;
 	mclk_cmd_at = MCLK_CMD_RCGR;
 	mclk_cbcr_at = MCLK_CBCR;
@@ -610,7 +611,7 @@ titan_rcg_put_back(void)
 	uint32_t cfg;
 
 	CHECK(camera_sensors_from_board(), "the board's sensors");
-	select_sensor(1);
+	camera_select_sensor(1);
 	camera_camcc = CAMCC_AT;
 	cfg = CAMERA.slow_ahb_rcg + 4;
 	camcc_garbled = cfg;
@@ -627,9 +628,9 @@ static uint8_t table[4096];
 static uint64_t
 make_table(uint32_t modes, uint32_t power, uint32_t tables)
 {
-	struct ctab_head head = { .slave = 0x20, .address_bytes = 2, .data_bytes = 1, .id_address = 0x300b, .id = 0x16, .id_mask = 0xff,
+	struct camera_tab_head head = { .slave = 0x20, .address_bytes = 2, .data_bytes = 1, .id_address = 0x300b, .id = 0x16, .id_mask = 0xff,
 		                  .modes = modes };
-	uint8_t *at = table + sizeof(head) + modes * sizeof(struct ctab_mode);
+	uint8_t *at = table + sizeof(head) + modes * sizeof(struct camera_tab_mode);
 
 	memset(table, 0, sizeof(table));
 	memcpy(head.magic, "RWCTAB02", 8);
@@ -637,7 +638,7 @@ make_table(uint32_t modes, uint32_t power, uint32_t tables)
 	for (int p = 0; p < 2; p++) {
 		memcpy(at, p ? "power-of" : "power-on", 8);
 		memcpy(at + 8, &power, 4);
-		at += 12 + power * sizeof(struct ctab_entry);
+		at += 12 + power * sizeof(struct camera_tab_entry);
 	}
 	memcpy(at, &tables, 4);
 	return (uint64_t)(at + 4 - table);
@@ -649,7 +650,7 @@ takes(uint64_t size)
 {
 	table_file = table;
 	table_size = size;
-	return ctab_load();
+	return camera_tab_load();
 }
 
 /*
@@ -666,17 +667,17 @@ camera_table(void)
 	camera_hw = &camera_sensors[2];
 	whole = make_table(2, 3, 0);
 	CHECK(takes(whole), "a table as it should be: %s", log_text);
-	CHECK(ctab->modes == 2 && ctab_power == table + sizeof(struct ctab_head) + 2 * sizeof(struct ctab_mode) &&
+	CHECK(camera_tab->modes == 2 && ctab_power == table + sizeof(struct camera_tab_head) + 2 * sizeof(struct camera_tab_mode) &&
 	    ctab_tables == table + whole - 4, "its parts where they are");
-	CHECK(!takes(whole - 1) && !takes(whole - 4 - 12) && !takes(sizeof(struct ctab_head) - 1) && !takes(0), "cut short: refused");
-	CHECK(!takes(whole - 4 - 12 - 3 * sizeof(struct ctab_entry) - 1), "cut in the second power sequence: refused");
+	CHECK(!takes(whole - 1) && !takes(whole - 4 - 12) && !takes(sizeof(struct camera_tab_head) - 1) && !takes(0), "cut short: refused");
+	CHECK(!takes(whole - 4 - 12 - 3 * sizeof(struct camera_tab_entry) - 1), "cut in the second power sequence: refused");
 	CHECK(takes(make_table(16, 0, 0)), "16 modes");
 	CHECK(!takes(make_table(17, 0, 0)) && !takes(make_table(0, 0, 0)), "17 modes, or none: refused");
 	whole = make_table(1, 0, 0);
 	table[7] = '3';
 	CHECK(!takes(whole), "another magic: refused");
 	whole = make_table(1, 0, 0);
-	memcpy(table + sizeof(struct ctab_head) + sizeof(struct ctab_mode) + 8, &(uint32_t){ 0x40000000 }, 4);
+	memcpy(table + sizeof(struct camera_tab_head) + sizeof(struct camera_tab_mode) + 8, &(uint32_t){ 0x40000000 }, 4);
 	CHECK(!takes(whole), "a power sequence that says it is longer than the file: refused");
 }
 
@@ -693,7 +694,7 @@ ldo_past_seventh(void)
 	board->cameras.sensors[2].vana = (struct darwin_camera_supply){ DARWIN_SUPPLY_LDO, 8, 2800, 0, 0 };
 	board->cameras.sensors[2].vdig = (struct darwin_camera_supply){ DARWIN_SUPPLY_LDO, 9, 1200, 0, 0 };
 	CHECK(camera_sensors_from_board(), "the board's sensors");
-	select_sensor(2);
+	camera_select_sensor(2);
 	before = accesses;
 	CHECK(!camera_ldo_on(8, 2800) && camera_broken && accesses == before, "LDO8: refused, the bus untouched (%u accesses)",
 	    accesses - before);
@@ -717,7 +718,7 @@ csiphy_past_fourth(void)
 	board->camera.csiphy_count = DARWIN_CAMERA_CLOCKS;
 	board->cameras.sensors[1].csiphy = DARWIN_CAMERA_CLOCKS - 1;
 	CHECK(camera_sensors_from_board() && camera_sensors[1].csiphy == DARWIN_CAMERA_CLOCKS - 1, "taken: %s", log_text);
-	select_sensor(1);
+	camera_select_sensor(1);
 	camera_camcc = CAMCC_AT;
 	camcc_memory[TITAN_TOP_GDSCR / 4] = GDSC_ON;
 	/* (RPMh's database has no rails here: titan_up() stops at them, after the CSIPHY is mapped) */
@@ -726,7 +727,7 @@ csiphy_past_fourth(void)
 	CHECK(!camera_titan_up(), "stopped at the rails");
 	CHECK(camera_csiphy == CSIPHY_PHYS(DARWIN_CAMERA_CLOCKS - 1), "CSIPHY %u at %#lx: %#lx", DARWIN_CAMERA_CLOCKS - 1,
 	    (unsigned long)CSIPHY_PHYS(DARWIN_CAMERA_CLOCKS - 1), (unsigned long)camera_csiphy);
-	select_sensor(2);
+	camera_select_sensor(2);
 	camera_broken = false;
 	(void)camera_titan_up();
 	CHECK(camera_csiphy == CSIPHY_PHYS(0), "the front one's, CSIPHY 0, after it");
@@ -752,7 +753,7 @@ rpmh_there(void)
 	board->rpmh.cmd_db_size = SIZE;
 	rsc_tcs_at = board->rpmh.tcs_offset;
 	CHECK(camera_sensors_from_board(), "the board's sensors");
-	select_sensor(1);               /* (the wide one: its lens motor's supply is ldoc9 at 2800 mV) */
+	camera_select_sensor(1);               /* (the wide one: its lens motor's supply is ldoc9 at 2800 mV) */
 	camera_camcc = CAMCC_AT;
 }
 
@@ -784,26 +785,26 @@ vaf_given_back(void)
 	CHECK(last_sent(0, VAF_AT, 2800) && last_sent(0, VAF_AT + 8, 7) && last_sent(0, VAF_AT + 4, 1),
 	    "2800 mV, high power, on");
 	from = rpmh_sends;
-	af_down();
+	camera_af_down();
 	CHECK(rpmh_triggers == 2, "given back at the end all the same: %u requests", rpmh_triggers);
 	CHECK(last_sent(from, VAF_AT + 4, 0) && rpmh_sends == from + 1, "off: its enable alone");
 	/* the withdrawal not answered either: asked again at the next end (the run's: darwin_camera_quiesce()) */
 	rpmh_deaf = false;
 	from = rpmh_sends;
-	af_down();
+	camera_af_down();
 	CHECK(rpmh_triggers == 3 && last_sent(from, VAF_AT + 4, 0), "asked again: %u requests", rpmh_triggers);
-	af_down();
+	camera_af_down();
 	CHECK(rpmh_triggers == 3, "taken: not again");
 	/* the TCS busy: nothing sent, nothing to give back */
 	rpmh_busy = true;
 	CHECK(!vaf(true) && rpmh_triggers == 3, "busy: not sent");
 	rpmh_busy = false;
-	af_down();
+	camera_af_down();
 	CHECK(rpmh_triggers == 3, "nothing given back that was not sent: %u requests", rpmh_triggers);
 	/* answered at once: given back once */
 	CHECK(vaf(true) && rpmh_triggers == 4, "taken");
-	af_down();
-	af_down();
+	camera_af_down();
+	camera_af_down();
 	CHECK(rpmh_triggers == 5, "given back once: %u requests", rpmh_triggers);
 }
 
@@ -841,11 +842,11 @@ modes_table(const uint32_t (*modes)[3], uint32_t count)
 	uint64_t whole = make_table(count, 0, 0);
 
 	for (uint32_t m = 0; m < count; m++) {
-		struct ctab_mode mode = { .width = modes[m][0], .height = modes[m][1], .lanes = 1, .pixel_clock = 100000000,
+		struct camera_tab_mode mode = { .width = modes[m][0], .height = modes[m][1], .lanes = 1, .pixel_clock = 100000000,
 			                  .line_length = 2000, .frame_length = 1300, .fps_milli = modes[m][2] * 1000,
 			                  .data_type = RAW10_DT };
 
-		memcpy(table + sizeof(struct ctab_head) + m * sizeof(struct ctab_mode), &mode, sizeof(mode));
+		memcpy(table + sizeof(struct camera_tab_head) + m * sizeof(struct camera_tab_mode), &mode, sizeof(mode));
 	}
 	table_file = table;
 	table_size = whole;
