@@ -431,6 +431,7 @@ F:	tools/mk-libdeflate.sh
 F:	scripts/
 F:	workbench/run.sh
 F:	workbench/mutate.sh
+F:	workbench/sanitizers.sh
 F:	workbench/mutants.py
 F:	workbench/fakekernel/
 F:	.github/

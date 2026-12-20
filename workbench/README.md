@@ -8,8 +8,9 @@ workbench/run.sh        # the tests alone
 ```
 
 They need a C compiler, Python 3.12 or newer and git. On the host the driver tests run under the
-address and undefined-behaviour sanitizers where the compiler has them (a read or write past a buffer,
-or an unaligned load, fails the scenario). With `gcc-aarch64-linux-gnu` and `qemu-user` they are also
+address and undefined-behaviour sanitizers (a read or write past a buffer, or an unaligned load, fails
+the scenario), or under what of them runs on the machine: `workbench/sanitizers.sh` tries them, since on
+some versions of macOS every program with the address sanitizer hangs. With `gcc-aarch64-linux-gnu` and `qemu-user` they are also
 built for arm64 and run under `qemu-aarch64`; with `clang` and `lld` the loader is built. What is not
 installed is left out, and said.
 
