@@ -790,9 +790,13 @@ void hm_dump_function(const char *label, id function, const char *key, const arc
 void hm_air_dump_bytes(const uint8_t *bytes, size_t length);
 void hm_dump_refused(const char *label, id function);
 
-/* ArcturusEngineCA.m */
+/* library.m */
+void hm_functions_encode_from_metadata(void);
 extern id (*hm_orig_fn_name)(id, SEL, NSString *);
 extern id (*hm_orig_fn_constants)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **);
+void hm_library_stand_ins(void);
+
+/* ArcturusEngineCA.m */
 BOOL hm_fps_on(void);
 
 #pragma GCC visibility pop
