@@ -92,7 +92,7 @@ def main(arguments=None, root=ROOT):
              its name in the template's list of features; then tools/boards.py features > Documentation/features.md
   the build: bsd/dev/board/{name}.c in bsd/conf/files of an assembled tree, a config entry in drivers/board/Kconfig,
              darwin_{name}_init() in drivers.c's list under if (CONFIG_...), then kernel/export.sh;
-             kernel/syntax-check.sh --tree ../xnu-12377-darwin bsd/dev/board/{name}.c
+             kernel/syntax-check.sh --tree ../xnu-12377-darwin drivers/board/{name}.c
   its row in Documentation/drivers.md; its boot argument's words in the file's head ({name}=1, {name}=2): make docs""")
     return 0
 

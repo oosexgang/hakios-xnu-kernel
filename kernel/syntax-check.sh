@@ -18,8 +18,8 @@
 #                   for one, and says so of every read. What it says is for a person to judge.
 #   --why           with --analyze: each finding with the path the analyzer took to it (its notes: which
 #                   branch it assumed, where the value came from), file by file, to judge it by
-#   FILE...         files of kernel/overlay, as paths in the tree (bsd/dev/board/thermal.c); all of them
-#                   if none is given
+#   FILE...         the files to check, by their paths in the repository (drivers/board/thermal.c) or in the
+#                   tree (bsd/dev/board/thermal.c, kern/...); all of the repository's if none is given
 #
 # What it cannot do: the files of kernel/syntax-check.skip need what only the real build has (headers
 # it generates, builtins of Apple's clang) and are left out, by name. A file on that list that
@@ -111,7 +111,8 @@ skipped() {
 }
 
 if [ $# -gt 0 ]; then
-	files=("$@")
+	files=()
+	for file in "$@"; do files+=("$(in_tree "$file")"); done
 else
 	mapfile -t files < <(overlay_files | cut -f2 | grep -E '\.(c|cpp)$' | sort)
 fi
@@ -124,7 +125,7 @@ mkdir "$work/out"
 jobs=$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 2)
 running=0
 for i in "${!files[@]}"; do
-	[ -f "$X/${files[$i]}" ] || die "${files[$i]} is not a file of the tree (a path as in kernel/overlay)"
+	[ -f "$X/${files[$i]}" ] || die "${files[$i]} is a file neither of the repository nor of the tree"
 	(compile "${files[$i]}" > "$work/out/$i" || echo failed >> "$work/out/$i") &
 	running=$((running + 1))
 	if [ "$running" -ge "$jobs" ]; then

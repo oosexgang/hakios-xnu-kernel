@@ -94,7 +94,7 @@ needs it. What each header takes for granted of a chip, for a chip nobody has ru
 3. **Compile it** against an assembled tree, in a second, without the kernel toolchain:
 
    ```sh
-   kernel/syntax-check.sh --tree ../xnu-12377-darwin bsd/dev/NAME.c
+   kernel/syntax-check.sh --tree ../xnu-12377-darwin drivers/board/NAME.c
    ```
 
 4. **Test it on the host.** Copy the example's test to `workbench/NAME_driver_test.c` and add its name to
