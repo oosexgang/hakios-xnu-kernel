@@ -806,7 +806,10 @@ void hm_print_power(void);
 unsigned hm_function_constants(id function, arcturus_engine_constant *out, unsigned max);
 
 /* ArcturusEngineCA.m */
+NSUInteger hm_target_samples(NSUInteger asked); /* metal_max_samples: the samples a multisample target is given */
 BOOL hm_fps_on(void);
 void hm_prewarm_start(void);
+void hm_note_constants(const void *program, NSString *constants);
+BOOL hm_tracing(void);
 
 #pragma GCC visibility pop
