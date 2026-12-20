@@ -41,6 +41,7 @@ extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 static vm_offset_t tlmm, gcc, se;
 
 #include "kernel.h"
+#include "firmware.h"
 #include "board.h"
 #include "mmio.h"
 #include "time.h"
@@ -766,7 +767,6 @@ focaltech_write(uint8_t address, const uint8_t *data, uint32_t length)
 #define FTS_FLASH_PACKET_LENGTH         32		/* bytes per PRAM write */
 
 #include "focaltech_fw.h"
-extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);   /* board/image.c */
 
 /*
  * Vendor fts_read_bootid(): send { 0x55, 0xAA } as a 2-byte framed write (treated as a write of
