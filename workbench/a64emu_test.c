@@ -13,7 +13,6 @@
 #include "fakekernel.h"
 #include "mach/arm/thread_status.h"
 
-typedef struct fake_task *task_t;
 static task_t current_task(void) { return NULL; }
 static int task_pid(task_t task) { (void)task; return 42; }
 #define os_atomic_inc_orig(pointer, order)      __atomic_fetch_add((pointer), 1, __ATOMIC_RELAXED)
