@@ -279,7 +279,7 @@ get8(struct block *b, const char *name, uint32_t offset)
 	uint32_t value;
 
 	need(b);
-	if (step >= new_from) {
+	if (bringup.step >= bringup.new_from) {
 		step_say("about to read %s %s at %#x (a byte)\n", b->name, name, b->phys + offset);
 		hold(true);
 	}
@@ -1372,7 +1372,7 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
 	int result;
 
 	step_say("about to ask TrustZone %s: smc %#llx, arguments %#llx, %#llx, %#llx\n", what, function, first, second, third);
-	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
+	step_did("asked TrustZone %#llx(%#llx, %#llx)", function, first, second);
 	hold(true);
 	result = darwin_scm_call(function, arguments, first, second, third, answer);
 	if (result == SCM_GAVE_UP) {
@@ -1679,7 +1679,7 @@ step_gmu_firmware(void)
 			}
 		}
 	}
-	snprintf(last_write, sizeof(last_write), "step %u wrote the GMU's firmware into its code and data memory", step);
+	step_did("wrote the GMU's firmware into its code and data memory");
 	if (wrong) {
 		step_say("%u words of the GMU's own memory do not read back as written\n", wrong);
 		return false;
@@ -2051,7 +2051,7 @@ hfi_send(const char *what, uint32_t id, uint32_t *message, uint32_t words)
 
 	message[0] = id | words << 8 | number << 20;
 	step_say("about to send the GMU %s: message %u, %u words, number %u\n", what, id, words, number);
-	snprintf(last_write, sizeof(last_write), "step %u sent the GMU message %u (%s)", step, id, what);
+	step_did("sent the GMU message %u (%s)", id, what);
 	hold(true);
 	for (uint32_t i = 0; i < (words + 3) / 4 * 4; i++) {
 		data[at] = i < words ? message[i] : 0xfafafafa;
@@ -2378,7 +2378,7 @@ ring_run(const char *what)
 	uint32_t taken = ~0u, status = ~0u;
 
 	step_say("about to have the 3D core %s: the ring up to word %u\n", what, ring_at);
-	snprintf(last_write, sizeof(last_write), "step %u had the 3D core %s", step, what);
+	step_did("had the 3D core %s", what);
 	hold(true);
 	ring_send();
 	for (int i = 0; i < 20000 && (taken != ring_at || (status & ~1u)); i++) {
@@ -2547,7 +2547,7 @@ step_zap_load(void)
 	    memory[2], memory[3], size > 0 ? segment[0] : 0, size > 1 ? segment[1] : 0, size > 2 ? segment[2] : 0,
 	    size > 3 ? segment[3] : 0);     /* (a file of fewer than four bytes: not read past) */
 	step_say("about to write %llu bytes at %#llx\n", size, ZAP_MEMORY);
-	snprintf(last_write, sizeof(last_write), "step %u wrote the zap shader into memory at %#llx", step, ZAP_MEMORY);
+	step_did("wrote the zap shader into memory at %#llx", ZAP_MEMORY);
 	hold(true);
 	for (uint64_t i = 0; i < 0x1000; i++) {
 		memory[i] = i < size ? segment[i] : 0;
@@ -3002,8 +3002,8 @@ gpu_block_stop(void)
 	uint32_t slumber[3] = { 0, 0, 0 };
 	bool power_off = cx_ours;               /* (also where a step failed before the GMU had its memory: steps 5 to 12) */
 
-	step = 0;
-	new_from = ~0u;
+	bringup.step = 0;
+	bringup.new_from = ~0u;
 	if (core_runs && core_is_on && !gpu_gx_lost) {
 		/* (what the core looks like when it is given back: a GMU that then does not answer may have its reasons here) */
 		step_say("the 3D core before it is stopped: status %#x, interrupts %#x, ring read up to %u of %u; the GMU "
@@ -3829,7 +3829,7 @@ darwin_gpu_report(const char *why)
 	printf("adreno: gpu:   in the first command buffer at %#llx, %u words to go; in the second at %#llx, %u to go\n",
 	    (uint64_t)rd(gpu.base + CP_IB1_BASE + 4) << 32 | rd(gpu.base + CP_IB1_BASE), rd(gpu.base + CP_IB1_REM_SIZE),
 	    (uint64_t)rd(gpu.base + CP_IB2_BASE + 4) << 32 | rd(gpu.base + CP_IB2_BASE), rd(gpu.base + CP_IB2_REM_SIZE));
-	step = 0;
+	bringup.step = 0;
 	if (space_faulted(&core_space)) {
 		wr(smmu.base + context + SMMU_CB_FSR, SMMU_FSR_ALL);    /* so that the next one shows */
 	}
@@ -3901,8 +3901,8 @@ darwin_gpu_recover(void)
 		return false;
 	}
 	gpu_recoveries++;
-	step = 0;                               /* (the steps are over: no line of theirs waits for the loader any more) */
-	new_from = ~0u;
+	bringup.step = 0;                               /* (the steps are over: no line of theirs waits for the loader any more) */
+	bringup.new_from = ~0u;
 
 	wr(gpu.base + CP_SQE_CNTL, 3);
 	wr(gmu.base + GMU_PWR_COL_KEEPALIVE, 1);
@@ -4127,7 +4127,7 @@ darwin_adreno_init(void)
 		by_itself = true;
 		last_step = 21;
 		skip_steps = 1u << 10 | 1u << 11 | 1u << 12;
-		pause_ms = 0;
+		bringup.pause_ms = 0;
 		watch_seconds = 0;
 		keep = 1;
 	}
@@ -4136,8 +4136,8 @@ darwin_adreno_init(void)
 		last_step = only;
 		skip_steps = ~(1u << only);
 	}
-	PE_parse_boot_argn("adreno_pause", &pause_ms, sizeof(pause_ms));
-	PE_parse_boot_argn("adreno_fine", &fine, sizeof(fine));
+	PE_parse_boot_argn("adreno_pause", &bringup.pause_ms, sizeof(bringup.pause_ms));
+	PE_parse_boot_argn("adreno_fine", &bringup.fine, sizeof(bringup.fine));
 	if (last_step == 0) {
 		return;                                 /* (adreno=0: the GPU is left alone) */
 	}
@@ -4145,11 +4145,11 @@ darwin_adreno_init(void)
 		last_step = STEPS;
 	}
 	PE_parse_boot_argn("adreno_watch", &watch_seconds, sizeof(watch_seconds));
-	for (new_from = last_step; new_from > 0 && (skip_steps & 1u << new_from); new_from--) {
+	for (bringup.new_from = last_step; bringup.new_from > 0 && (skip_steps & 1u << bringup.new_from); bringup.new_from--) {
 	}
 
 	printf("adreno: steps up to %u, without those in mask %#x; step %u is the new one and waits %u ms %s\n", last_step,
-	    skip_steps, new_from, pause_ms, fine ? "before every access" : "after each announcement");
+	    skip_steps, bringup.new_from, bringup.pause_ms, bringup.fine ? "before every access" : "after each announcement");
 	done = bringup_run(steps, last_step, skip_steps, &failed);
 	PE_parse_boot_argn("adreno_keep", &keep, sizeof(keep));
 	if (keep) {
@@ -4192,7 +4192,7 @@ darwin_adreno_init(void)
 	 */
 	for (uint32_t second = 1; second <= watch_seconds; second++) {
 		sleep_ms(1000);
-		printf("adreno: alive %u s after step %u; %s\n", second, done, last_write);
+		printf("adreno: alive %u s after step %u; %s\n", second, done, bringup.last_write);
 	}
 	/*
 	 * (a run that stopped where adreno=N asked, no step failed, leaves CX and its clocks as they are for the next kernel's

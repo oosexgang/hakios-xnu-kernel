@@ -227,7 +227,7 @@ phone(void)
 	CHECK(gpu_profile != NULL && blocks_of_board(), "the test's phone has a GPU and says where its blocks are");
 	CHECK(gcc.phys == GCC && gpucc.phys == GPUCC && gmu.phys == GMU && smmu.phys == SMMU,
 	    "the model is where the phone's SoC file puts the blocks");
-	pause_ms = 0;
+	bringup.pause_ms = 0;
 	*reg(GCC + GCC_GPU_CFG_AHB_CBCR) = CBCR_ENABLE;         /* (step 3: the clock controller's registers answer) */
 	*reg(SMMU + SMMU_IDR0) = 16;                            /* 16 stream match registers */
 	*reg(SMMU + SMMU_IDR1) = 3u << 28 | 7;                  /* 16 pages of 4K before the contexts, 7 contexts */
@@ -345,7 +345,7 @@ static void
 stale_stop_measures_ahb(void)
 {
 	phone();
-	step = new_from = 4;
+	bringup.step = bringup.new_from = 4;
 	*reg(GPUCC + GPUCC_CX_GDSCR) = GDSC_POWER_ON;
 	*reg(GPUCC + GPUCC_CX_GMU_CBCR) = CBCR_ENABLE;
 	*reg(GPUCC + GPUCC_HUB_AON_CBCR) = CBCR_ENABLE;
@@ -369,7 +369,7 @@ static void
 stale_stop_without_ahb(void)
 {
 	phone();
-	step = new_from = 4;
+	bringup.step = bringup.new_from = 4;
 	*reg(GPUCC + GPUCC_CX_GDSCR) = GDSC_POWER_ON;
 	*reg(GPUCC + GPUCC_CX_GMU_CBCR) = CBCR_ENABLE;
 	*reg(GPUCC + GPUCC_HUB_AON_CBCR) = CBCR_ENABLE;
@@ -418,7 +418,7 @@ static void
 stop_with_cx_not_ours(void)
 {
 	phone();
-	step = new_from = 4;
+	bringup.step = bringup.new_from = 4;
 	*reg(GPUCC + GPUCC_CX_GDSCR) = 0;
 	*reg(GPUCC + GPUCC_CX_HW_CTRL) = GDSC_POWER_ON;         /* (on by the other register, which a collapse does not change here) */
 	CHECK(step_cx_power(), "step 4 goes on with CX as it is");
@@ -432,7 +432,7 @@ static void
 queues(void)
 {
 	phone();
-	step = new_from = 17;
+	bringup.step = bringup.new_from = 17;
 	hfi = calloc(1, HFI_QUEUE_AT(HFI_QUEUES));
 	for (unsigned i = 0; i < HFI_QUEUES; i++) {
 		hfi->queue[i].words = HFI_QUEUE_WORDS;

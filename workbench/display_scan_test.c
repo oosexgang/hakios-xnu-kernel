@@ -142,7 +142,7 @@ probes(void)
 	CHECK(strstr(log_text, "2432 lines a frame, of which 2400 shown, 476 clocks a line") != NULL, "%s", log_text);
 	CHECK(strstr(log_text, "lm0 stage_bg_alpha") != NULL, "to the end");
 	CHECK(pipe_clock == 0, "the pipe's clock as it was: %#x", pipe_clock);
-	CHECK(!quiet && fine == 0, "and the next one speaks as loud as before");
+	CHECK(!quiet && bringup.fine == 0, "and the next one speaks as loud as before");
 }
 
 /* on an interface whose frame counter never holds still between two reads: it gives up, and does not hang */
@@ -180,7 +180,7 @@ main(int argc, char **argv)
 	board = "phone-cmd";
 	boot_args = "";
 	fake_delay_divisor = 100;
-	pause_ms = 0;
+	bringup.pause_ms = 0;
 	for (unsigned i = 0; argc == 2 && i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {
 		if (strcmp(argv[1], scenarios[i].name) == 0) {
 			scenarios[i].run();

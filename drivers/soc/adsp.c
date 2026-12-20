@@ -290,7 +290,7 @@ step_image(void)
 	}
 	announce("put the image's segments into the audio DSP's memory (memory of nobody's until TrustZone starts the DSP), "
 	    "with zeroes where a segment is longer than its file, and read them back");
-	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#x", step, ADSP_MEMORY);
+	step_did("wrote the image at %#x", ADSP_MEMORY);
 	placed = darwin_mdt_place(&image);
 	darwin_mdt_release_files(&image);       /* (it is in the DSP's memory now: what was read of the root, given back) */
 	return placed;
@@ -1074,7 +1074,7 @@ darwin_adsp_quiesce(void)
 		return;
 	}
 	leaving = true;
-	new_from = ~0u;
+	bringup.new_from = ~0u;
 	dsp_shutdown("the kernel is on its way back to the loader");
 }
 
@@ -1085,7 +1085,7 @@ run_steps(void)
 	const uint32_t done = bringup_run(steps, last_step, 0, &failed);
 
 	steps_over(done);
-	printf("adsp: over after step %u; %s\n", done, last_write);
+	printf("adsp: over after step %u; %s\n", done, bringup.last_write);
 }
 
 static void
@@ -1100,7 +1100,7 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	run_steps();
 	services = darwin_qrtr_services(&qrtr);
-	if (step == STEPS && dsp_started) {
+	if (bringup.step == STEPS && dsp_started) {
 		tell("adsp: THE AUDIO DSP IS UP AND LINKED, its audio services up (APR), %llu ms after the kernel began on it (the "
 		    "root's waited for included): node %u, %u services; it stays on\n", (now_us() - began) / 1000, qrtr.peer, services);
 		darwin_sound_dsp_up();         /* (boot-arg sound=N: the speakers' path, board/sound.c) */
@@ -1109,8 +1109,8 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 		darwin_fastrpc_dsp_up();        /* (boot-arg sensors=1: its sensors' domain served its files: board/fastrpc.c) */
 		darwin_ssc_dsp_up(&qrtr.ops);   /* (boot-arg sensors=1: the motion sensors, from its sensor hub: board/ssc.c) */
 	} else {
-		tell("adsp: THE AUDIO DSP DID NOT COME UP: step %u failed (%s); see the kernel's own log for the steps\n", step + 1,
-		    last_write);
+		tell("adsp: THE AUDIO DSP DID NOT COME UP: step %u failed (%s); see the kernel's own log for the steps\n", bringup.step + 1,
+		    bringup.last_write);
 	}
 	thread_terminate(current_thread());
 }
@@ -1151,9 +1151,9 @@ darwin_adsp_init(void)
 		last_step = STEPS;
 		keep = true;
 		quiet = true;
-		pause_ms = 0;
+		bringup.pause_ms = 0;
 		listen_seconds = 1;
-		new_from = STEPS + 1;
+		bringup.new_from = STEPS + 1;
 		if (kernel_thread_start(whole_thread, NULL, &thread) != KERN_SUCCESS) {
 			printf("adsp: no thread: the audio DSP is not brought up\n");
 			return;
@@ -1166,11 +1166,11 @@ darwin_adsp_init(void)
 		last_step = STEPS;
 	}
 	keep = darwin_boot_option("adsp_keep");
-	new_from = last_step;
-	PE_parse_boot_argn("adsp_new", &new_from, sizeof(new_from));
-	PE_parse_boot_argn("adsp_pause", &pause_ms, sizeof(pause_ms));
-	printf("adsp: steps up to %u; those from %u on are new and wait %u ms after each announcement\n", last_step, new_from,
-	    pause_ms);
+	bringup.new_from = last_step;
+	PE_parse_boot_argn("adsp_new", &bringup.new_from, sizeof(bringup.new_from));
+	PE_parse_boot_argn("adsp_pause", &bringup.pause_ms, sizeof(bringup.pause_ms));
+	printf("adsp: steps up to %u; those from %u on are new and wait %u ms after each announcement\n", last_step, bringup.new_from,
+	    bringup.pause_ms);
 	run_steps();
 	if (darwin_boot_option("adsp_return")) {
 		printf("adsp: back to the loader (adsp_return)\n");
