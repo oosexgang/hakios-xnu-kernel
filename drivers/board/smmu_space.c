@@ -26,6 +26,8 @@
 #define SMMU_STREAM_BITS        0x7fffu
 #define SMMU_FORGET_MS          100u            /* the longest the SMMU is waited for to drop old translations */
 
+#define LOUD(space, ...)        ((space)->loud != NULL ? (space)->loud : (space)->say)(__VA_ARGS__)
+
 /* on; faults recorded, no interrupt, and a fault does not hold up the requests after it */
 #define SMMU_SCTLR_ON           (1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 8 | 1u << 12)
 
@@ -96,10 +98,10 @@ smmu_table_behind(struct darwin_smmu_space *space, uint64_t *entry)
 
 /*
  * `size' bytes from `physical' at the device's `address', all whole pages of 4 KB. False: they are not, an address is in use
- * already for something else, or there is no table left; what was entered until then stays (darwin_smmu_unmap_all()).
+ * already for something else, or there is no table left; what was entered until then stays.
  */
-bool
-darwin_smmu_map(struct darwin_smmu_space *space, uint64_t address, uint64_t physical, uint64_t size, uint64_t attributes)
+static bool
+smmu_enter(struct darwin_smmu_space *space, uint64_t address, uint64_t physical, uint64_t size, uint64_t attributes)
 {
 	if (((address | physical | size) & (TABLE_BYTES - 1)) != 0 || size > 1ull << ADDRESS_BITS ||
 	    address > (1ull << ADDRESS_BITS) - size || (physical & ~ENTRY_ADDRESS) != 0) {
@@ -136,15 +138,40 @@ darwin_smmu_map(struct darwin_smmu_space *space, uint64_t address, uint64_t phys
 	return true;
 }
 
+/* What the SMMU remembers of the context's translations is dropped. False: it does not say that it has. */
+static bool
+smmu_forget(struct darwin_smmu_space *space)
+{
+	wr(space->bank + SMMU_CB_TLBIASID, space->context);
+	wr(space->bank + SMMU_CB_TLBSYNC, 1);
+	for (unsigned waited = 0; rd(space->bank + SMMU_CB_TLBSTATUS) & 1; waited++) {
+		if (waited == SMMU_FORGET_MS * 20) {
+			return false;
+		}
+		spin_us(50);                            /* (not slept: also on the way back to the loader) */
+	}
+	return true;
+}
+
+
+/* (What is entered while the space is on is seen at once; the SMMU is told to look again all the same, as Linux tells it.) */
+bool
+darwin_smmu_map(struct darwin_smmu_space *space, uint64_t address, uint64_t physical, uint64_t size, uint64_t attributes)
+{
+	const bool entered = smmu_enter(space, address, physical, size, attributes);
+
+	return entered && (!space->on || smmu_forget(space));
+}
+
 bool
 darwin_smmu_map_kernel(struct darwin_smmu_space *space, uint64_t address, vm_offset_t memory, uint64_t size, uint64_t attributes)
 {
 	for (uint64_t at = 0; at < size; at += TABLE_BYTES) {
-		if (!darwin_smmu_map(space, address + at, kvtophys(memory + at), TABLE_BYTES, attributes)) {
+		if (!smmu_enter(space, address + at, kvtophys(memory + at), TABLE_BYTES, attributes)) {
 			return false;
 		}
 	}
-	return true;
+	return !space->on || smmu_forget(space);
 }
 
 void
@@ -197,7 +224,7 @@ smmu_covered(struct darwin_smmu_space *space, unsigned stream, uint32_t match, u
 		return true;
 	}
 	if (!space->take_over || smr != smmu_stream_match(space, stream)) {
-		space->say("%s: MATCH REGISTER %u COVERS STREAM %#x already (smr %#x, s2cr %#x): it is somebody's, and is left alone\n",
+		LOUD(space, "%s: MATCH REGISTER %u COVERS STREAM %#x already (smr %#x, s2cr %#x): it is somebody's, and is left alone\n",
 		    space->who, match, space->stream[stream].id, smr, s2cr);
 		return false;
 	}
@@ -236,7 +263,7 @@ darwin_smmu_find(struct darwin_smmu_space *space)
 		matches = (SMMU_S2CR(0) - SMMU_SMR(0)) / 4;
 	}
 	if ((scr0 & 1u << 3) || 2 * pages * page_bytes != SMMU_WHOLE) {
-		space->say("%s: this SMMU numbers its streams with 16 bits or is not a megabyte, which nothing here is written for (scr0 %#x, "
+		LOUD(space, "%s: this SMMU numbers its streams with 16 bits or is not a megabyte, which nothing here is written for (scr0 %#x, "
 		    "idr1 %#x)\n", space->who, scr0, idr1);
 		return false;
 	}
@@ -288,7 +315,7 @@ darwin_smmu_find(struct darwin_smmu_space *space)
 	}
 	for (unsigned s = 0; s < space->streams; s++) {
 		if (space->taken[s].match == ~0u || space->context >= contexts) {
-			space->say("%s: the SMMU has no match register or no context left\n", space->who);
+			LOUD(space, "%s: the SMMU has no match register or no context left\n", space->who);
 			return false;                   /* (a register taken over stays as it is now: faulting) */
 		}
 	}
@@ -296,7 +323,7 @@ darwin_smmu_find(struct darwin_smmu_space *space)
 	space->bank = smmu_registers(&context_page[space->context], (pages + space->context) * page_bytes);
 	space->old_sctlr = rd(space->bank + SMMU_CB_SCTLR);
 	if ((space->old_sctlr & 1) && left == ~0u) {
-		space->say("%s: CONTEXT %u OF THE SMMU IS SWITCHED ON although no stream is sent through it: it is somebody's, and is left "
+		LOUD(space, "%s: CONTEXT %u OF THE SMMU IS SWITCHED ON although no stream is sent through it: it is somebody's, and is left "
 		    "alone\n", space->who, space->context);
 		return false;
 	}
@@ -313,21 +340,6 @@ darwin_smmu_find(struct darwin_smmu_space *space)
 }
 
 /* ---- on and off ------------------------------------------------------------------------------------------- */
-
-/* What the SMMU remembers of the context's translations is dropped. False: it does not say that it has. */
-static bool
-smmu_forget(struct darwin_smmu_space *space)
-{
-	wr(space->bank + SMMU_CB_TLBIASID, space->context);
-	wr(space->bank + SMMU_CB_TLBSYNC, 1);
-	for (unsigned waited = 0; rd(space->bank + SMMU_CB_TLBSTATUS) & 1; waited++) {
-		if (waited == SMMU_FORGET_MS * 20) {
-			return false;
-		}
-		spin_us(50);                            /* (not slept: also on the way back to the loader) */
-	}
-	return true;
-}
 
 static void
 smmu_put_back(struct darwin_smmu_space *space, bool streams)
@@ -367,7 +379,7 @@ darwin_smmu_on(struct darwin_smmu_space *space)
 	wr(space->bank + SMMU_CB_MAIR1, 0);
 	wr(space->bank + SMMU_CB_FSR, SMMU_FSR_ALL);
 	if (!smmu_forget(space)) {
-		space->say("%s: the SMMU does not finish forgetting old translations\n", space->who);
+		LOUD(space, "%s: the SMMU does not finish forgetting old translations\n", space->who);
 		smmu_put_back(space, false);
 		return false;
 	}
@@ -386,7 +398,7 @@ darwin_smmu_on(struct darwin_smmu_space *space)
 		const uint32_t s2cr = rd(space->global + SMMU_S2CR(space->taken[s].match));
 
 		if (!taken || smr != smmu_stream_match(space, s) || (s2cr & 0x300ff) != space->context) {
-			space->say("%s: THE SMMU DID NOT TAKE WHAT WAS WRITTEN: stream %#x is not going through context %u (smr %#x, s2cr %#x, "
+			LOUD(space, "%s: THE SMMU DID NOT TAKE WHAT WAS WRITTEN: stream %#x is not going through context %u (smr %#x, s2cr %#x, "
 			    "cbar %#x, sctlr %#x, ttbr0 %#x%08x)\n", space->who, space->stream[s].id, space->context, smr, s2cr,
 			    rd(space->second + SMMU_CBAR(space->context)), rd(space->bank + SMMU_CB_SCTLR),
 			    rd(space->bank + SMMU_CB_TTBR0 + 4), rd(space->bank + SMMU_CB_TTBR0));
@@ -414,7 +426,7 @@ darwin_smmu_faults(struct darwin_smmu_space *space, const char *when)
 	if ((status & SMMU_FSR_ALL) == 0 && whole == 0) {
 		return false;
 	}
-	space->say("%s: %s: THE SMMU HAS REFUSED A REQUEST: context %u: status %#x, address %#llx, syndrome %#x; the SMMU as a whole: status "
+	LOUD(space, "%s: %s: THE SMMU HAS REFUSED A REQUEST: context %u: status %#x, address %#llx, syndrome %#x; the SMMU as a whole: status "
 	    "%#x, syndromes %#x %#x (the second names the stream)\n", space->who, when, space->context, status,
 	    (uint64_t)rd(space->bank + SMMU_CB_FAR + 4) << 32 | rd(space->bank + SMMU_CB_FAR), rd(space->bank + SMMU_CB_FSYNR0), whole,
 	    rd(space->global + SMMU_SGFSYNR0), rd(space->global + SMMU_SGFSYNR1));
@@ -437,13 +449,16 @@ darwin_smmu_refuse(struct darwin_smmu_space *space)
 void
 darwin_smmu_off(struct darwin_smmu_space *space)
 {
+	bool refused;
+
 	if (!space->on) {
 		if (space->left_over) {                 /* (taken over and never switched on: not left pointing at old tables) */
 			smmu_put_back(space, true);
 		}
 		return;
 	}
-	(void)darwin_smmu_faults(space, "at the end");
+	refused = darwin_smmu_faults(space, "at the end");
 	smmu_put_back(space, true);
-	space->say("%s: the stream's match register and context %u of the SMMU are put back as they were found\n", space->who, space->context);
+	space->say("%s: the stream's match register and context %u of the SMMU are put back as they were found%s\n", space->who,
+	    space->context, refused ? "" : "; it has refused nothing");
 }
