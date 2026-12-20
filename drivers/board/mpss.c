@@ -78,23 +78,15 @@
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 #include <sys/board/input.h>
+#include "kernel.h"
 #include "board.h"
+#include "time.h"
 #include "cache.h"
 #include <sys/board/ipa.h>
 #include <sys/board/nas.h>
 #include <sys/board/loc.h>
 #include <sys/board/qrtr.h>
 #include <sys/sysctl.h>
-
-extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
-extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, unsigned int flags);
-extern void ml_io_unmap(vm_offset_t addr, vm_size_t sz);
-extern uint64_t kvtophys(vm_offset_t va);
-extern void loader_return(void);
-extern kern_return_t thread_terminate(thread_t thread);
-extern dev_t mdevlookup(int devid);
-extern int mdevgetkernelrange(dev_t dev, vm_offset_t *base, uint64_t *size);
-extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);   /* osfmk/arm64/caches_asm.s */
 
 /* What the Wi-Fi's DSP and this one both use (board/wifi.c). */
 extern lck_mtx_t darwin_aop_mailbox_lock;
@@ -125,8 +117,6 @@ static bool leaving;                    /* on the way back to the loader after a
  * Every line goes to the log the loader reads from another core as well (as in board/wifi.c);
  * with modem=1 only the few that say how it went (tell()), the rest to the kernel's own log.
  */
-extern void loader_log_putc(char c);
-
 static LCK_MTX_DECLARE(say_lock, &mpss_lock_group);
 static bool quiet;
 
@@ -180,34 +170,6 @@ tell(const char *format, ...)
 	return length;
 }
 #define printf say
-
-static void
-sleep_us(uint32_t us)
-{
-	delay_for_interval(us, NSEC_PER_USEC);
-}
-
-static void
-sleep_ms(uint32_t ms)
-{
-	delay_for_interval(ms, NSEC_PER_MSEC);
-}
-
-static uint64_t
-now_us(void)
-{
-	uint64_t nanoseconds;
-
-	absolutetime_to_nanoseconds(mach_absolute_time(), &nanoseconds);
-	return nanoseconds / 1000;
-}
-
-/* Until every write to memory so far has been carried out ("dsb sy": board/cache.h). */
-static void
-settle(void)
-{
-	darwin_barrier();
-}
 
 static bool
 option(const char *name)
@@ -783,7 +745,7 @@ rails(uint32_t level)
 	}
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_WAIT_FOR_DONE, 3);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_ENABLED, 3);
-	settle();
+	darwin_barrier();
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) & ~TCS_TRIGGER);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_ACTIVE_MODE);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_TRIGGER);
@@ -837,7 +799,7 @@ rpmh_command(const char *name, uint32_t value)
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(0) + 8, value);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_WAIT_FOR_DONE, 1);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_ENABLED, 1);
-	settle();
+	darwin_barrier();
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) & ~TCS_TRIGGER);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_ACTIVE_MODE);
 	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_TRIGGER);
@@ -1236,7 +1198,7 @@ dsp_listen(const struct smp2p *theirs)
 		printf("mpss: %u: the DSP's flags say it has restarted (%#x): answered in our flags (bit 1 = %u), and its SMP2P doorbell\n",
 		    step, theirs->flags, smp2p_restart_acked);
 		smem_poke(our_item + SMP2P_AT_FLAGS, (ours.flags & ~SMP2P_RESTART_ACK) | (smp2p_restart_acked ? SMP2P_RESTART_ACK : 0));
-		settle();
+		darwin_barrier();
 		wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_SMP2P);
 	}
 }
@@ -1274,7 +1236,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
 	    OUR_ENTRY_STOP, smem_phys + value_at);
 	snprintf(last_write, sizeof(last_write), "step %u asked the modem to stop", step);
 	smem_poke(value_at, ours.entry[entry].value | DSP_STOP);
-	settle();
+	darwin_barrier();
 	wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_SMP2P);
 	asked = now = now_us();
 	while (now - asked < bound_ms * 1000ull) {
@@ -1289,7 +1251,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
 	    "THE MODEM ACKNOWLEDGES THE STOP" : "THE MODEM DOES NOT ACKNOWLEDGE THE STOP", (now - asked) / 1000,
 	    (now - asked) % 1000, state);
 	smem_poke(value_at, ours.entry[entry].value & ~DSP_STOP);
-	settle();
+	darwin_barrier();
 	wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_SMP2P);
 	return (state & DSP_STOP_ACK) != 0;
 }
@@ -1369,7 +1331,7 @@ step_header(void)
 	}
 	memcpy((void *)page, image.header, image.header_size);
 	darwin_cache_flush(page, page + PAGE_SIZE);
-	settle();
+	darwin_barrier();
 	result = scm("to take the modem's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, pas_mpss, kvtophys(page), 0, 0, &answer);
 	if (result != 0 || answer != 0) {
 		printf("mpss: %u: TRUSTZONE DOES NOT TAKE THE HEADER: the call returns %d, its answer is %#llx\n", step, result, answer);
@@ -1464,13 +1426,13 @@ step_image(void)
 		written += image.segment[s].file_size;
 		cleared += image.segment[s].memory_size - image.segment[s].file_size;
 	}
-	settle();
+	darwin_barrier();
 	for (unsigned s = 0; s < image.segments; s++) {
 		wrong += segment_check(dsp_memory, s);
 	}
 	printf("mpss: %u: %u segments, %llu bytes written and %llu cleared in %llu ms; read back, %llu words or bytes differ\n", step,
 	    image.segments, written, cleared, (now_us() - began) / 1000, wrong);
-	settle();
+	darwin_barrier();
 	ml_io_unmap((vm_offset_t)dsp_memory, image.size);
 	image_written = wrong == 0;
 	image_forget();                         /* (it is in the modem's memory now: what was read of the root, given back) */
@@ -1539,9 +1501,9 @@ our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
 		smem_poke(partition + at + (uint32_t)sizeof(entry) + z, 0);
 	}
 	smem_poke(partition + at + 12, 0);
-	settle();
+	darwin_barrier();
 	smem_poke(partition + __offsetof(struct smem_partition, free_uncached), at + need_bytes);
-	settle();
+	darwin_barrier();
 	made = true;
 out:
 	wr(smem_lock.base + LOCK_OWNER, 0);
@@ -1585,7 +1547,7 @@ step_our_item(void)
 	for (uint32_t at = 0; at < sizeof(ours); at += 4) {
 		smem_poke(our_item + at, 0);
 	}
-	settle();
+	darwin_barrier();
 	smem_poke(our_item, SMP2P_MAGIC);
 	smem_poke(our_item + SMP2P_AT_PROCESSORS, SMEM_US | SMEM_MPSS << 16);
 	strlcpy((char *)name, OUR_ENTRY_STOP, sizeof(name));
@@ -1614,9 +1576,9 @@ step_our_item(void)
 		smem_poke(our_item + SMP2P_AT_COUNTS, 16 | (ipa != 0 ? 2u : 1u) << 16);
 	}
 	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8);
-	settle();
+	darwin_barrier();
 	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8 | SMP2P_VERSION);
-	settle();
+	darwin_barrier();
 	smp2p_agreed = smp2p_restart_acks = smp2p_restart_acked = false;
 	need(&ipcc);
 	wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_SMP2P);
@@ -1749,7 +1711,7 @@ ipa_memory_init(void)
 		}
 	}
 	wr(ipa_regs.base + 0x1e8, ipa_mem_offset + 0x0ad0);    /* LOCAL_PKT_PROC_CNTXT: the modem's processing contexts */
-	settle();
+	darwin_barrier();
 	printf("mpss: ipa: its local memory zeroed (0x288..%#x at offset %#x), the canaries written, the processing contexts' base set\n",
 	    size, ipa_mem_offset);
 }
@@ -1812,7 +1774,7 @@ ipa_hardware_init(void)
 	wr(ipa_regs.base + IPA_DST_RSRC_GRP_23(1), 0);
 	/* the default route as Android's: not disabled, default pipe 9, header table 1, fragments to pipe 9, header retained */
 	wr(ipa_regs.base + IPA_ROUTE, 0x1120052);
-	settle();
+	darwin_barrier();
 	printf("mpss: ipa: the hardware set up as Android's driver does before the modem: QSB %#x %#x, COMP_CFG %#x, idle %#x, route %#x, "
 	    "source group 0 %u/%u/%u/%u/%u, destination sectors %#x %#x\n", rd(ipa_regs.base + IPA_QSB_MAX_WRITES),
 	    rd(ipa_regs.base + IPA_QSB_MAX_READS), rd(ipa_regs.base + IPA_COMP_CFG), rd(ipa_regs.base + IPA_IDLE_INDICATION_CFG),
@@ -1987,7 +1949,7 @@ ipa_space_on(void)
 	}
 	root[ipa_imem >> 30] = kvtophys((vm_offset_t)soc) | IPA_TABLE;
 	FlushPoC_DcacheRegion(ipa_space.tables, 3 * 4096);
-	settle();
+	darwin_barrier();
 	ttbr = kvtophys(ipa_space.tables) | (uint64_t)ipa_space.context << 48;
 	printf("mpss: ipa: THE SMMU IS ABOUT TO BE WRITTEN: context %u gets our tables (root %#llx: DDR from %#llx as it is, 1 GB, and "
 	    "the SoC's memory at %#llx) and match registers %u and %u send streams %#x and %#x through it (before: smr %#x s2cr %#x, "
@@ -2153,7 +2115,7 @@ ipa_firmware_load(void)
 	}
 	memcpy((void *)page, header, header_size < PAGE_SIZE ? header_size : PAGE_SIZE);
 	darwin_cache_flush(page, page + PAGE_SIZE);
-	settle();
+	darwin_barrier();
 	result = scm("to take the IPA's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, pas_ipa, kvtophys(page), 0, 0, &answer);
 	if (result != 0 || answer != 0) {
 		printf("mpss: %u: TRUSTZONE DOES NOT TAKE THE IPA'S HEADER (%d, %#llx)\n", step, result, answer);
@@ -2179,7 +2141,7 @@ ipa_firmware_load(void)
 			memory[at + b] = b < segments[i].file_size ? segment_file[i][b] : 0;
 		}
 	}
-	settle();
+	darwin_barrier();
 	ml_io_unmap((vm_offset_t)memory, size);
 	result = scm("to authenticate the IPA's image and start it", SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, pas_ipa, 0, 0, 0, &answer);
 	if (result != 0 || answer != 0) {
@@ -2229,7 +2191,7 @@ ipa_firmware_load(void)
 			 */
 			wr(gsi.base + 0xb000, 1);
 			wr(gsi.base + 0, 1u | 1u << 2 | 2u << 8);
-			settle();
+			darwin_barrier();
 			need(&gsi_ee0);
 			tell("mpss: %u: GSI enabled by hand: GSI_CFG %#x, MCS_CFG %#x, status %#x\n", step, rd(gsi.base + 0), rd(gsi.base + 0xb000),
 			    rd(gsi_ee0.base + 0));
@@ -2585,7 +2547,7 @@ glink_reset(void)
 		printf("mpss: %u: about to write our two marks there (+4, +8): 0\n", step);
 		smem_poke(descriptor + GLINK_OUR_HEAD, 0);
 		smem_poke(descriptor + GLINK_THEIR_TAIL, 0);
-		settle();
+		darwin_barrier();
 	}
 }
 
@@ -2642,9 +2604,9 @@ glink_put(const void *first, uint32_t first_length, const void *second, uint32_t
 		queue[(head + i) % glink.ours_size] = i < first_length ? ((const uint8_t *)first)[i] :
 		    i < length ? ((const uint8_t *)second)[i - first_length] : 0;
 	}
-	settle();
+	darwin_barrier();
 	smem_poke(glink.descriptor + GLINK_OUR_HEAD, (head + padded) % glink.ours_size);
-	settle();
+	darwin_barrier();
 	wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_GLINK);
 	glink.said++;
 	return true;
@@ -3685,7 +3647,7 @@ rmtfs_buffer_make(void)
 	for (uint32_t i = 0; i < RMTFS_BUFFER_SIZE; i += 8) {
 		*(volatile uint64_t *)(rmtfs_window + i) = 0;
 	}
-	settle();
+	darwin_barrier();
 	printf("mpss: %u: the modem's buffer: %u bytes at %#llx (the compute DSP's memory, unused here)\n", step, RMTFS_BUFFER_SIZE,
 	    rmtfs_buffer_pa);
 	return true;
@@ -3750,7 +3712,7 @@ rmtfs_share(bool in)
 	page->more[2] = destinations * sizeof(page->destinations[0]);   /* 5: their size */
 	page->more[3] = 0;                                              /* 6: spare */
 	darwin_cache_flush(memory, memory + PAGE_SIZE);
-	settle();
+	darwin_barrier();
 	announce(in ? "ask TrustZone to let the modem into our buffer for its files (the memory assigned to HLOS and MSS, both "
 	    "read and write)" : "ask TrustZone to take the buffer back from the modem (assigned to HLOS alone)");
 	result = scm(in ? "to share the buffer with the modem" : "to take the buffer back", SCM_MP_ASSIGN, SCM_ASSIGN_ARGUMENTS, pa, 16,
@@ -3767,7 +3729,7 @@ rmtfs_share(bool in)
 		/* (an experiment: is the buffer still ours to write, now that it is shared? said aloud before and after) */
 		tell("mpss: %u: about to write a word into the shared buffer at %#llx, and read it back\n", step, rmtfs_buffer_pa + 0x200);
 		*(volatile uint32_t *)(rmtfs_window + 0x200) = 0x52545346;
-		settle();
+		darwin_barrier();
 		tell("mpss: %u: the shared buffer takes our write: it reads %#x\n", step, *(volatile uint32_t *)(rmtfs_window + 0x200));
 	}
 	return true;
@@ -3943,7 +3905,7 @@ rmtfs_receive(__unused void *context, uint32_t node, uint32_t port, const void *
 				rmtfs_sectors_read += sectors;
 			}
 		}
-		settle();
+		darwin_barrier();
 		if (option("modem_rmtfs_rw_fake")) {
 			/* (an experiment: the buffer is filled as asked, but the modem is told no: does the filling alone end the run?) */
 			tell("mpss: rmtfs: the buffer is filled for the modem's %s of %s, and it is told NO (modem_rmtfs_rw_fake)\n",
