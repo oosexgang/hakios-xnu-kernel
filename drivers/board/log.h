@@ -19,9 +19,11 @@
 extern void loader_log_putc(char c);
 extern void loader_log_line(const char *line);
 
-/* The line to the loader's log, and to the kernel's if `kernel_log_too`. Returns its length. */
+enum { DARWIN_LOG_LOADER = 1, DARWIN_LOG_KERNEL = 2, DARWIN_LOG_BOTH = DARWIN_LOG_LOADER | DARWIN_LOG_KERNEL };
+
+/* The line to the logs `where' names. Returns its length. */
 static inline int __printflike(2, 0)
-darwin_vsay(bool kernel_log_too, const char *format, va_list list)
+darwin_vlog(unsigned where, const char *format, va_list list)
 {
 	char line[400];
 	int length = vsnprintf(line, sizeof(line), format, list);
@@ -29,8 +31,10 @@ darwin_vsay(bool kernel_log_too, const char *format, va_list list)
 	/* the whole line under the log's lock (loader_return.c): a driver's own thread and a caller of it
 	 * that both say something were written a character each, interleaved -- the workbench's torch
 	 * test read "THE LIGHT IS DARWIN'S (/dev/hakiotorch: 43813.389 s: a s-torch) fregister thrat" */
-	loader_log_line(line);
-	if (kernel_log_too) {
+	if (where & DARWIN_LOG_LOADER) {
+		loader_log_line(line);
+	}
+	if (where & DARWIN_LOG_KERNEL) {
 		printf("%s", line);
 	}
 	return length;
@@ -44,26 +48,28 @@ darwin_say(const char *format, ...)
 	int length;
 
 	va_start(list, format);
-	length = darwin_vsay(ml_get_interrupts_enabled(), format, list);
+	length = darwin_vlog(ml_get_interrupts_enabled() ? DARWIN_LOG_BOTH : DARWIN_LOG_LOADER, format, list);
 	va_end(list);
 	return length;
 }
 
 /*
- * A driver's own say(): to the loader's log, and to the kernel's while `kernel_log_too` holds -- its
- * own rule, as "not on the way back to the loader" (where interrupts are off).
+ * A driver's own say(), or another name for a second kind of line (tell(): the few that say how it went): to the logs that
+ * `where' names at the time of the call -- the driver's own rule, as "not to the kernel's on the way back to the loader"
+ * (where interrupts are off), or "not to the loader's while all goes as it should".
  */
-#define DARWIN_DEFINE_SAY(kernel_log_too)                                       \
+#define DARWIN_DEFINE_LOG(name, where)                                          \
 	static int __printflike(1, 2)                                           \
-	say(const char *format, ...)                                            \
+	name(const char *format, ...)                                           \
 	{                                                                       \
 		va_list list;                                                   \
 		int length;                                                     \
                                                                                 \
 		va_start(list, format);                                         \
-		length = darwin_vsay((kernel_log_too), format, list);           \
+		length = darwin_vlog((where), format, list);                    \
 		va_end(list);                                                   \
 		return length;                                                  \
 	}
+#define DARWIN_DEFINE_SAY(kernel_log_too)       DARWIN_DEFINE_LOG(say, (kernel_log_too) ? DARWIN_LOG_BOTH : DARWIN_LOG_LOADER)
 
 #endif /* _DARWIN_LOG_H */
