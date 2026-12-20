@@ -593,8 +593,8 @@ measure_clocks(void)
  * What every later step stands on: CX powered, the GMU's clock running by its control register,
  * and the register bus's clock running by measurement (see above).
  */
-static bool
-cx_ready(void)
+bool
+adreno_cx_ready(void)
 {
 	uint32_t gmu_clock, ahb_hz;
 
@@ -642,7 +642,7 @@ step_first_words(void)
 	uint64_t start, nanos;
 	uint32_t before, hz;
 
-	if (!cx_ready()) {
+	if (!adreno_cx_ready()) {
 		return false;
 	}
 	announce("read registers of the GMU: the first words from the GPU block itself");
@@ -717,7 +717,7 @@ rscc_show(void)
 static bool
 step_rscc(void)
 {
-	if (!cx_ready()) {
+	if (!adreno_cx_ready()) {
 		return false;
 	}
 	announce("read the GMU's RPMh channel");
@@ -727,91 +727,6 @@ step_rscc(void)
 	get(&rscc, "seq_mem_0_drv0", RSCC_SEQ_MEM_0_DRV0);
 	get(&rscc, "tcs0_drv0_status", RSCC_TCS0_DRV0_STATUS);
 	get(&gmu, "rscc_control_ack", GMU_RSCC_CONTROL_ACK);
-	return true;
-}
-
-/* ---- steps 8 and 9: the SMMU --------------------------------------------------------------------------- */
-
-/*
- * dt: kgsl-smmu@3da0000 (qcom,qsmmu-v500: an Arm MMU-500), 0x20000 long, with "qcom,skip-init":
- * the vendor's driver leaves its stream table as it finds it. Its streams (dt: qcom,kgsl-iommu
- * and qcom,gmu, "iommus"): 0 the GPU, 1 its low-priority twin, 2 secure content, 5 the GMU.
- * The global registers here are the ones the hypervisor imitates; offsets: arm-smmu.h.
- */
-static struct block smmu = { "smmu", 0, 0x20000 };                      /* soc: adreno { } smmu */
-#define SMMU_IDR2               0x028
-#define SMMU_IDR7               0x03c
-
-static uint32_t smmu_page, smmu_pages, smmu_contexts, smmu_matches;
-
-/* The layout of the SMMU's register space from its ID registers; false if it is not what the device tree says. */
-static bool
-smmu_layout(void)
-{
-	uint32_t idr0 = get(&smmu, "idr0", SMMU_IDR0), idr1 = get(&smmu, "idr1", SMMU_IDR1);
-
-	smmu_page = idr1 >> 31 ? 0x10000 : 0x1000;
-	smmu_pages = 2u << (idr1 >> 28 & 7);
-	smmu_contexts = idr1 & 0xff;
-	smmu_matches = idr0 & 0xff;
-	step_say("SMMU: %u stream match registers, %u contexts, %u pages of %#x before the contexts' own\n", smmu_matches,
-	    smmu_contexts, smmu_pages, smmu_page);
-	if (2 * smmu_pages * smmu_page != smmu.size) {
-		step_say("that makes %#x of registers, the device tree says %#x: not reading further\n",
-		    2 * smmu_pages * smmu_page, smmu.size);
-		return false;
-	}
-	return true;
-}
-
-static bool
-step_smmu(void)
-{
-	if (!cx_ready()) {
-		return false;
-	}
-	announce("read the ID registers of the GPU's SMMU: global registers, which the hypervisor answers for");
-	if (!smmu_layout()) {
-		return false;
-	}
-	get(&smmu, "idr2", SMMU_IDR2);
-	get(&smmu, "idr7", SMMU_IDR7);
-	get(&smmu, "scr0", SMMU_SCR0);
-	get(&smmu, "sgfsr", SMMU_SGFSR);
-
-	announce("read the SMMU's stream table and the kinds of its contexts, as the boot loader and hypervisor left them");
-	for (uint32_t i = 0; i < smmu_matches && i < 16; i++) {
-		get(&smmu, "smr", SMMU_SMR(i));
-		get(&smmu, "s2cr", SMMU_S2CR(i));
-	}
-	for (uint32_t i = 0; i < smmu_contexts && i < 16; i++) {
-		get(&smmu, "cbar", smmu_page + SMMU_CBAR(i));
-	}
-	return true;
-}
-
-/*
- * Only context 0, the one both the vendor's driver and Linux give the GPU itself: of the others
- * at least one belongs to TrustZone (secure content), and not all can be expected to answer.
- */
-static bool
-step_smmu_context(void)
-{
-	uint32_t context;
-
-	if (!cx_ready()) {
-		return false;
-	}
-	announce("read translation context 0 of the SMMU: registers of the hardware itself, not the hypervisor's");
-	if (!smmu_layout()) {
-		return false;
-	}
-	context = smmu_pages * smmu_page;
-	get(&smmu, "cb0 sctlr", context + SMMU_CB_SCTLR);
-	get(&smmu, "cb0 ttbr0, low", context + SMMU_CB_TTBR0);
-	get(&smmu, "cb0 ttbr0, high", context + SMMU_CB_TTBR0 + 4);
-	get(&smmu, "cb0 tcr", context + SMMU_CB_TCR);
-	get(&smmu, "cb0 fsr", context + SMMU_CB_FSR);
 	return true;
 }
 
@@ -828,7 +743,7 @@ step_gmu_memory(void)
 	static const uint32_t pattern[2] = { 0x600d0001, 0x0a110002 };
 	uint32_t was[2], back[2];
 
-	if (!cx_ready()) {
+	if (!adreno_cx_ready()) {
 		return false;
 	}
 	announce("hold the GMU's processor in reset, write two words into its data memory (the GMU's block + 0x7000), read them back");
@@ -853,317 +768,6 @@ step_gmu_memory(void)
 	step_say("the GMU's memory %s\n", back[0] == pattern[0] && back[1] == pattern[1] ?
 	    "TAKES WHAT IS WRITTEN: its firmware can be loaded" : "does not hold what was written");
 	return back[0] == pattern[0] && back[1] == pattern[1];
-}
-
-/* ---- memory the GPU block reaches ------------------------------------------------------------------- */
-
-/*
- * Whatever in the GPU block reads or writes memory -- the GMU's processor, later the 3D core --
- * does it through the SMMU, which makes of the address it uses ("the GPU's address" below) a
- * physical one by walking page tables of ours, as a processor's MMU does: here always three
- * levels of 4K pages, 39 bits of address (dt: qcom,use-3-lvl-tables). The SMMU has seven such
- * translations ("contexts") and a table of which stream of requests -- 0 is the 3D core, 5 the
- * GMU (dt: iommus) -- goes through which. Formats and the order of programming: Linux
- * drivers/iommu/io-pgtable-arm.c and arm-smmu.c.
- */
-#define PTE_TABLE               3ull
-#define PTE_PAGE                3ull
-#define PTE_CACHED              (1ull << 2)     /* memory attribute 1 of SMMU_MAIR0; without it 0, uncached */
-#define PTE_UNPRIVILEGED        (1ull << 6)     /* the 3D core's accesses are; the GMU's are not */
-#define PTE_SHARED              (2ull << 8)
-#define PTE_ACCESSED            (1ull << 10)
-#define PTE_NOT_GLOBAL          (1ull << 11)
-#define PTE_ADDRESS             0x0000fffffffff000ull
-#define PTE_GMU                 (PTE_SHARED | PTE_ACCESSED | PTE_NOT_GLOBAL)
-
-#define SMMU_S2CR_FAULT         (2u << 16)
-#define SMMU_SMR_VALID          (1u << 31)
-#define SMMU_STREAM_MASK        0x400           /* dt: the second cell of every "iommus" of this SMMU */
-#define SMMU_SCTLR_ON           (1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 12) /* on; faults recorded, no interrupt */
-
-/* Push what this processor has written to a stretch of memory out of its cache, and forget it: the GPU block reads memory. */
-static void
-to_memory(vm_offset_t start, vm_size_t size)
-{
-	darwin_cache_flush(start, start + size);
-	darwin_barrier();
-}
-
-#define SPACE_TABLES            1024            /* 2 GB of addresses, were they all in use */
-
-struct gpu_space {
-	const char *name;
-	uint32_t context;               /* which of the SMMU's */
-	uint32_t control;               /* bits of its control register besides the usual */
-	uint32_t table_count;
-	uint64_t *root;
-	struct {
-		uint64_t phys;
-		uint64_t *table;
-		bool changed;           /* since it was last written out of this processor's cache (space_commit()) */
-	} tables[SPACE_TABLES];
-	uint64_t *last_entry, *last_table;      /* the level 2 entry looked up last, and its table */
-	uint32_t last_changed;                  /* the table an entry was written in last */
-};
-
-static uint64_t *
-space_new_table(struct gpu_space *space)
-{
-	static vm_offset_t spare;
-	static unsigned spare_left;
-	uint64_t *table;
-
-	if (space->table_count == SPACE_TABLES) {
-		return NULL;
-	}
-	if (spare_left == 0) {
-		if (kmem_alloc(kernel_map, &spare, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) !=
-		    KERN_SUCCESS) {
-			return NULL;
-		}
-		spare_left = PAGE_SIZE / 4096;
-	}
-	table = (uint64_t *)(spare + PAGE_SIZE - 4096 * spare_left--);
-	space->tables[space->table_count].phys = kvtophys((vm_offset_t)table);
-	/*
-	 * (zeroed in this processor's cache: memory under it holds whatever was there before. Once an entry leads here
-	 * the SMMU reads that, so it goes out with the next commit even if nothing is ever written into it -- a mapping
-	 * that fails at the level below leaves it so)
-	 */
-	space->tables[space->table_count].changed = true;
-	space->tables[space->table_count++].table = table;
-	return table;
-}
-
-/* The table an entry of a higher table leads to; made if the entry is empty. */
-/* An entry of one of the tables has been written: that table is to go out to memory. */
-static void
-space_changed(struct gpu_space *space, const uint64_t *entry)
-{
-	if ((uintptr_t)entry - (uintptr_t)space->tables[space->last_changed].table < 4096) {
-		space->tables[space->last_changed].changed = true;      /* page after page of one buffer */
-		return;
-	}
-	for (uint32_t i = space->table_count; i-- > 0;) {
-		if ((uintptr_t)entry - (uintptr_t)space->tables[i].table < 4096) {
-			space->tables[i].changed = true;
-			space->last_changed = i;
-			return;
-		}
-	}
-}
-
-/* The SMMU reads the tables from memory, not from this processor's cache. */
-static void
-space_commit(struct gpu_space *space)
-{
-	for (uint32_t i = 0; i < space->table_count; i++) {
-		if (space->tables[i].changed) {
-			to_memory((vm_offset_t)space->tables[i].table, 4096);
-			space->tables[i].changed = false;
-		}
-	}
-}
-
-static uint64_t *
-space_next(struct gpu_space *space, uint64_t *entry, bool make)
-{
-	uint64_t *table;
-
-	if (*entry & 1) {
-		for (uint32_t i = 0; i < space->table_count; i++) {
-			if (space->tables[i].phys == (*entry & PTE_ADDRESS)) {
-				return space->tables[i].table;
-			}
-		}
-		return NULL;
-	}
-	if (!make) {
-		return NULL;
-	}
-	table = space_new_table(space);
-	if (table != NULL) {
-		*entry = kvtophys((vm_offset_t)table) | PTE_TABLE;
-		space_changed(space, entry);
-	}
-	return table;
-}
-
-/* One 4K page; with phys and attributes 0, none there any more (an address without tables had none: none are made for it). */
-static bool
-space_map(struct gpu_space *space, uint64_t address, uint64_t phys, uint64_t attributes)
-{
-	bool unmap = phys == 0 && attributes == 0;
-	uint64_t *level2, *level3;
-
-	if (address >> 39) {
-		return false;
-	}
-	if (space->root == NULL && (unmap || (space->root = space_new_table(space)) == NULL)) {
-		return unmap;
-	}
-	level2 = space_next(space, &space->root[address >> 30 & 0x1ff], !unmap);
-	if (level2 == NULL) {
-		return unmap;
-	}
-	if (space->last_entry == &level2[address >> 21 & 0x1ff]) {
-		level3 = space->last_table;             /* page after page of one buffer: the same table */
-	} else {
-		level3 = space_next(space, &level2[address >> 21 & 0x1ff], !unmap);
-		space->last_entry = &level2[address >> 21 & 0x1ff];
-		space->last_table = level3;
-	}
-	if (level3 == NULL) {
-		space->last_entry = NULL;
-		return unmap;
-	}
-	level3[address >> 12 & 0x1ff] = unmap ? 0 : phys | attributes | PTE_PAGE;
-	space_changed(space, level3);
-	return true;
-}
-
-/* Memory of ours that the GPU block sees at an address of its own. */
-struct gpu_block {
-	uint64_t address;               /* the GPU's */
-	uint32_t size;
-	vm_offset_t memory;             /* ours */
-};
-
-static bool
-block_new(struct gpu_space *space, struct gpu_block *block, uint64_t address, uint32_t size, uint64_t attributes)
-{
-	block->address = address;
-	block->size = (size + 4095) & ~4095u;
-	if (kmem_alloc(kernel_map, &block->memory, round_page(block->size), KMA_KOBJECT | KMA_ZERO | KMA_DATA,
-	    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		return false;
-	}
-	for (uint32_t offset = 0; offset < block->size; offset += 4096) {
-		if (!space_map(space, address + offset, kvtophys(block->memory + offset), attributes)) {
-			return false;
-		}
-	}
-	to_memory(block->memory, block->size);
-	step_say("%s sees %#llx..%#llx in memory of ours (%#llx)\n", space->name, address, address + block->size - 1,
-	    kvtophys(block->memory));
-	return true;
-}
-
-/*
- * A second view of a block without this processor's cache in between, for memory that both
- * sides write a word at a time. Only blocks of one page of ours: those are in one piece.
- */
-static vm_offset_t
-block_uncached(const struct gpu_block *block)
-{
-	uint64_t phys = kvtophys(block->memory);
-
-	for (uint32_t offset = 0; offset < block->size; offset += 4096) {
-		if (kvtophys(block->memory + offset) != phys + offset) {
-			return 0;
-		}
-	}
-	return ml_io_map_wcomb(phys, block->size);
-}
-
-static uint32_t
-smmu_context(const struct gpu_space *space)
-{
-	return (smmu_pages + space->context) * smmu_page;
-}
-
-/* What a context has recorded of a request it could not serve. */
-static bool
-space_faulted(const struct gpu_space *space)
-{
-	uint32_t context = smmu_context(space), status = rd(smmu.base + context + SMMU_CB_FSR);
-
-	if ((status & SMMU_FSR_ALL) == 0) {             /* bits 10:9 only tell the format of the syndrome */
-		return false;
-	}
-	step_say("THE SMMU REFUSED %s: status %#x, address %#llx, syndrome %#x\n", space->name, status,
-	    (uint64_t)rd(smmu.base + context + SMMU_CB_FAR + 4) << 32 | rd(smmu.base + context + SMMU_CB_FAR),
-	    rd(smmu.base + context + SMMU_CB_FSYNR0));
-	return true;
-}
-
-/*
- * One more stream through a context that is on. A match is taken only as the device tree has
- * it, a stream and the mask 0x400: one entry for streams 0 and 1 (mask 0x401) reads back 0.
- */
-static bool
-space_stream(struct gpu_space *space, uint32_t match, uint32_t stream)
-{
-	put(&smmu, "s2cr", SMMU_S2CR(match), space->context);
-	put(&smmu, "smr", SMMU_SMR(match), SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | stream);
-	if (get(&smmu, "smr", SMMU_SMR(match)) != (SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | stream) ||
-	    (get(&smmu, "s2cr", SMMU_S2CR(match)) & 0x300ff) != space->context) {
-		step_say("the SMMU did not take what was written: stream %u is not going through context %u\n", stream,
-		    space->context);
-		return false;
-	}
-	return true;
-}
-
-/* Give a context our tables and send a stream through it; `match` is the entry of the stream table to use. */
-static bool
-space_on(struct gpu_space *space, uint32_t match, uint32_t stream)
-{
-	uint32_t context = smmu_context(space);
-	uint64_t root = space->tables[0].phys | (uint64_t)space->context << 48;        /* tagged with the context's number */
-
-	for (uint32_t i = 0; i < space->table_count; i++) {
-		to_memory((vm_offset_t)space->tables[i].table, 4096);
-	}
-	put(&smmu, "cb sctlr", context + SMMU_CB_SCTLR, 0);
-	put(&smmu, "cba2r", smmu_page + SMMU_CBA2R(space->context), SMMU_CBA2R_64_BIT);
-	put(&smmu, "cbar", smmu_page + SMMU_CBAR(space->context), SMMU_CBAR_STAGE_1);
-	put(&smmu, "cb tcr2", context + SMMU_CB_TCR2, SMMU_TCR2);
-	put(&smmu, "cb tcr", context + SMMU_CB_TCR, SMMU_TCR_39_BITS);
-	put(&smmu, "cb ttbr0, low", context + SMMU_CB_TTBR0, (uint32_t)root);
-	put(&smmu, "cb ttbr0, high", context + SMMU_CB_TTBR0 + 4, (uint32_t)(root >> 32));
-	put(&smmu, "cb ttbr1, low", context + SMMU_CB_TTBR1, 0);
-	put(&smmu, "cb ttbr1, high", context + SMMU_CB_TTBR1 + 4, 0);
-	put(&smmu, "cb mair0", context + SMMU_CB_MAIR0, SMMU_MAIR0);
-	put(&smmu, "cb mair1", context + SMMU_CB_MAIR1, 0);
-	put(&smmu, "cb fsr", context + SMMU_CB_FSR, SMMU_FSR_ALL);
-	put(&smmu, "cb tlbiasid", context + SMMU_CB_TLBIASID, space->context);
-	put(&smmu, "cb tlbsync", context + SMMU_CB_TLBSYNC, 1);
-	if (!wait_for(&smmu, context + SMMU_CB_TLBSTATUS, 1, 0, 100)) {
-		step_say("the SMMU does not finish forgetting old translations (%#x)\n",
-		    rd(smmu.base + context + SMMU_CB_TLBSTATUS));
-		return false;
-	}
-	put(&smmu, "cb sctlr", context + SMMU_CB_SCTLR, SMMU_SCTLR_ON | space->control);
-	put(&smmu, "s2cr", SMMU_S2CR(match), space->context);
-	put(&smmu, "smr", SMMU_SMR(match), SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | stream);
-
-	/* the global ones are the hypervisor's to grant: see what it made of them */
-	if (get(&smmu, "smr", SMMU_SMR(match)) != (SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | stream) ||
-	    (get(&smmu, "s2cr", SMMU_S2CR(match)) & 0x300ff) != space->context ||
-	    (get(&smmu, "cbar", smmu_page + SMMU_CBAR(space->context)) & 0x30000) != (SMMU_CBAR_STAGE_1 & 0x30000) ||
-	    !(get(&smmu, "cb sctlr", context + SMMU_CB_SCTLR) & 1) ||
-	    get(&smmu, "cb ttbr0, low", context + SMMU_CB_TTBR0) != (uint32_t)root ||
-	    get(&smmu, "cb ttbr0, high", context + SMMU_CB_TTBR0 + 4) != (uint32_t)(root >> 32)) {
-		step_say("the SMMU did not take what was written: stream %u is not going through context %u\n", stream,
-		    space->context);
-		return false;
-	}
-	get(&smmu, "cb tcr", context + SMMU_CB_TCR);
-	get(&smmu, "cba2r", smmu_page + SMMU_CBA2R(space->context));
-	get(&smmu, "cb tcr2", context + SMMU_CB_TCR2);
-	get(&smmu, "cb fsr", context + SMMU_CB_FSR);
-	get(&smmu, "sgfsr", SMMU_SGFSR);
-	return true;
-}
-
-/* A stream goes nowhere again, and its context translates nothing. */
-static void
-space_off(struct gpu_space *space, uint32_t match)
-{
-	put(&smmu, "smr", SMMU_SMR(match), 0);
-	put(&smmu, "s2cr", SMMU_S2CR(match), SMMU_S2CR_FAULT);
-	put(&smmu, "cb sctlr", smmu_context(space) + SMMU_CB_SCTLR, 0);
 }
 
 /* ---- step 11: TrustZone -------------------------------------------------------------------------------- */
@@ -1323,7 +927,7 @@ zap_header(uint64_t *phys)
 		return false;
 	}
 	memcpy((void *)page, header, size);
-	to_memory(page, PAGE_SIZE);             /* TrustZone reads memory, not this processor's cache */
+	adreno_to_memory(page, PAGE_SIZE);             /* TrustZone reads memory, not this processor's cache */
 	*phys = kvtophys(page);
 	return true;
 }
@@ -1392,7 +996,7 @@ in_tcm(uint32_t address)
 static bool
 step_gmu_space(void)
 {
-	if (!cx_ready()) {
+	if (!adreno_cx_ready()) {
 		return false;
 	}
 	announce("find the GMU's firmware, fw/a660_gmu.bin, in the small image, and make the memory it asks for");
@@ -1414,24 +1018,24 @@ step_gmu_space(void)
 			continue;
 		}
 		if (gmu_block_count == sizeof(gmu_blocks) / sizeof(gmu_blocks[0]) || (block.address & 4095) ||
-		    block.value > 0x100000 || !block_new(&gmu_space, &gmu_blocks[gmu_block_count++], block.address, block.value,
+		    block.value > 0x100000 || !adreno_block_new(&gmu_space, &gmu_blocks[gmu_block_count++], block.address, block.value,
 		    PTE_GMU)) {
 			step_say("cannot make %#x bytes at %#x for the firmware\n", block.value, block.address);
 			return false;
 		}
 	}
-	if (!block_new(&gmu_space, &gmu_log, GMU_LOG_ADDRESS, GMU_LOG_SIZE, PTE_GMU) ||
-	    !block_new(&gmu_space, &gmu_hfi, GMU_HFI_ADDRESS, PAGE_SIZE, PTE_GMU)) {
+	if (!adreno_block_new(&gmu_space, &gmu_log, GMU_LOG_ADDRESS, GMU_LOG_SIZE, PTE_GMU) ||
+	    !adreno_block_new(&gmu_space, &gmu_hfi, GMU_HFI_ADDRESS, PAGE_SIZE, PTE_GMU)) {
 		return false;
 	}
 
 	announce("give the SMMU's context 1 these tables and send the GMU's requests (stream 5) through it: the first "
 	    "writes to the SMMU, the global ones (cbar, cba2r, s2cr, smr) through the hypervisor");
-	if (!smmu_layout()) {
+	if (!adreno_smmu_layout()) {
 		return false;
 	}
 	gmu_space_is_on = true;         /* whatever of it has been written by the time something fails is taken back */
-	return space_on(&gmu_space, GMU_MATCH, GMU_STREAM);
+	return adreno_space_on(&gmu_space, GMU_MATCH, GMU_STREAM);
 }
 
 /* ---- step 14: the GMU's firmware ----------------------------------------------------------------------- */
@@ -1441,7 +1045,7 @@ step_gmu_firmware(void)
 {
 	uint32_t wrong = 0;
 
-	if (!cx_ready() || gmu_firmware == NULL) {
+	if (!adreno_cx_ready() || gmu_firmware == NULL) {
 		return false;
 	}
 	announce("load the GMU's firmware: its first 16K of code and of data through the GMU's registers (its block "
@@ -1488,7 +1092,7 @@ step_gmu_firmware(void)
 				if (block.address >= gmu_blocks[i].address &&
 				    (uint64_t)block.address + block.size <= gmu_blocks[i].address + gmu_blocks[i].size) {
 					memcpy((void *)(gmu_blocks[i].memory + (block.address - gmu_blocks[i].address)), data, block.size);
-					to_memory(gmu_blocks[i].memory, gmu_blocks[i].size);
+					adreno_to_memory(gmu_blocks[i].memory, gmu_blocks[i].size);
 					step_say("%#x bytes at the GMU's %#x, in memory\n", block.size, block.address);
 					break;
 				}
@@ -1531,10 +1135,10 @@ step_gmu_start(void)
 	static const uint8_t priority[HFI_QUEUES] = { 10, 10, 40 };
 	uint32_t result = 0;
 
-	if (!cx_ready() || !gmu_space_is_on) {
+	if (!adreno_cx_ready() || !gmu_space_is_on) {
 		return false;
 	}
-	hfi = (volatile struct hfi_table *)block_uncached(&gmu_hfi);
+	hfi = (volatile struct hfi_table *)adreno_block_uncached(&gmu_hfi);
 	if (hfi == NULL) {
 		step_say("the page for the messages is not in one piece\n");
 		return false;
@@ -1603,7 +1207,7 @@ step_gmu_start(void)
 	get(&gmu, "gmu2host_intr_info", GMU_GMU2HOST_INTR_INFO);
 	get(&gmu, "ao_host_interrupt_status", GMU_AO_HOST_INTERRUPT_STATUS);
 	get(&gmu, "hfi_ctrl_status", GMU_HFI_CTRL_STATUS);
-	if (space_faulted(&gmu_space) || (result & GMU_STARTED_MASK) != GMU_STARTED) {
+	if (adreno_space_faulted(&gmu_space) || (result & GMU_STARTED_MASK) != GMU_STARTED) {
 		step_say("the GMU's firmware does not come up\n");
 		gmu_post_mortem();
 		return false;
@@ -1628,7 +1232,7 @@ step_gmu_queues(void)
 {
 	static const uint32_t program[5] = { 0xeaaae5a0, 0xe1a1ebab, 0xa2e0a581, 0xecac82e2, 0x0020edad };
 
-	if (!cx_ready() || !gmu_runs) {
+	if (!adreno_cx_ready() || !gmu_runs) {
 		return false;
 	}
 	announce("enable the GPU's part of the always-on sequencer (pdc: a part of the SoC not "
@@ -1667,7 +1271,7 @@ programmed:
 	if (!wait_for(&gmu, GMU_HFI_CTRL_STATUS, 1, 1, 500)) {
 		get(&gmu, "hfi_ctrl_status", GMU_HFI_CTRL_STATUS);
 		get(&gmu, "cm3_fw_init_result", GMU_CM3_FW_INIT_RESULT);
-		space_faulted(&gmu_space);
+		adreno_space_faulted(&gmu_space);
 		step_say("the GMU does not start its message queues\n");
 		return false;
 	}
@@ -1675,7 +1279,7 @@ programmed:
 	get(&gmu, "hfi_version_info", GMU_HFI_VERSION_INFO);
 	gmu_talks = true;
 	step_say("THE GMU'S MESSAGE QUEUES ARE UP\n");
-	return !space_faulted(&gmu_space);
+	return !adreno_space_faulted(&gmu_space);
 }
 
 /* ---- step 17: talk to the GMU; the 3D core powered ---------------------------------------------------------- */
@@ -1772,7 +1376,7 @@ gmu_data(uint32_t address)
 		if (address - (uint32_t)gmu_blocks[i].address < gmu_blocks[i].size - 3) {
 			vm_offset_t at = gmu_blocks[i].memory + (address - (uint32_t)gmu_blocks[i].address);
 
-			to_memory(at, 4);               /* what the GMU wrote, not what our cache remembers */
+			adreno_to_memory(at, 4);               /* what the GMU wrote, not what our cache remembers */
 			return *(volatile uint32_t *)at;
 		}
 	}
@@ -1794,7 +1398,7 @@ gmu_post_mortem(void)
 	uint32_t next = rd(gmu.base + GMU_PWR_COL_CP_RESP) & 0xffff, entries = GMU_LOG_SIZE / 16;
 	const volatile uint32_t *log = (const volatile uint32_t *)gmu_log.memory;
 
-	to_memory(gmu_log.memory, GMU_LOG_SIZE);
+	adreno_to_memory(gmu_log.memory, GMU_LOG_SIZE);
 	step_say("the GMU's log (event, time, two values), %u events in, the last 40:\n", next);
 	for (uint32_t i = next > 40 ? next - 40 : 0; i < next && i + 4 <= entries; i += 4) {
 		step_say("  %x %x %x %x | %x %x %x %x | %x %x %x %x | %x %x %x %x\n", log[4 * i], log[4 * i + 1], log[4 * i + 2],
@@ -1859,7 +1463,7 @@ hfi_send(const char *what, uint32_t id, uint32_t *message, uint32_t words)
 		step_say("the GMU %s (%#x) to %s; fw_init_result %#x, gmu2host_intr_info %#x\n",
 		    answered ? "says no" : "does not answer", verdict, what, rd(gmu.base + GMU_CM3_FW_INIT_RESULT),
 		    rd(gmu.base + GMU_GMU2HOST_INTR_INFO));
-		space_faulted(&gmu_space);
+		adreno_space_faulted(&gmu_space);
 		if (!post_mortem_done) {
 			post_mortem_done = true;
 			gmu_post_mortem();
@@ -1919,7 +1523,7 @@ step_core_power(void)
 	}
 	speeds = adreno_profile->speeds;
 
-	if (!cx_ready() || !gmu_talks) {
+	if (!adreno_cx_ready() || !gmu_talks) {
 		return false;
 	}
 	if (!rpmh_resource("gfx.lvl", gfx, &gfx_levels) || !rpmh_resource("cx.lvl", cx, &cx_levels) ||
@@ -1994,7 +1598,7 @@ step_core_power(void)
 	if (!(granted & GMU_CORE_GRANTED) || (rd(gmu.base + GMU_SPTPRAC_PWR_CLK_STATUS) & 0xc0) != 0) {
 		step_say("the GMU does not power the 3D core (gmu2host_intr_info %#x, fw_init_result %#x)\n", granted,
 		    rd(gmu.base + GMU_CM3_FW_INIT_RESULT));
-		space_faulted(&gmu_space);
+		adreno_space_faulted(&gmu_space);
 		return false;
 	}
 	if (!hfi_send("\"start\"", HFI_START, start, 1)) {
@@ -2009,7 +1613,7 @@ step_core_power(void)
 	get(&gpu, "rbbm_clock_cntl", RBBM_CLOCK_CNTL);
 	get(&gpu, "cp_rb_base", CP_RB_BASE);
 	step_say("THE 3D CORE HAS POWER AND ANSWERS\n");
-	return !space_faulted(&gmu_space);
+	return !adreno_space_faulted(&gmu_space);
 }
 
 /* ---- step 18: the 3D core's memory and its microcode -------------------------------------------------------- */
@@ -2091,10 +1695,10 @@ static void
 ring_send(void)
 {
 	if (ring_at >= ring_sent) {
-		to_memory(core_ring.memory + 4 * ring_sent, 4 * (ring_at - ring_sent));
+		adreno_to_memory(core_ring.memory + 4 * ring_sent, 4 * (ring_at - ring_sent));
 	} else {
-		to_memory(core_ring.memory + 4 * ring_sent, 4 * (RING_WORDS - ring_sent));
-		to_memory(core_ring.memory, 4 * ring_at);
+		adreno_to_memory(core_ring.memory + 4 * ring_sent, 4 * (RING_WORDS - ring_sent));
+		adreno_to_memory(core_ring.memory, 4 * ring_at);
 	}
 	ring_sent = ring_at;
 	wr(gpu.base + CP_RB_WPTR, ring_at);
@@ -2115,7 +1719,7 @@ ring_run(const char *what)
 		taken = rd(gpu.base + CP_RB_RPTR);
 		status = rd(gpu.base + RBBM_STATUS);
 	}
-	if (taken == ring_at && !(status & ~1u) && rd(gpu.base + CP_HW_FAULT) == 0 && !space_faulted(&core_space)) {
+	if (taken == ring_at && !(status & ~1u) && rd(gpu.base + CP_HW_FAULT) == 0 && !adreno_space_faulted(&core_space)) {
 		step_say("the 3D core has done it (ring read up to %u, status %#x)\n", taken, status);
 		return true;
 	}
@@ -2123,7 +1727,7 @@ ring_run(const char *what)
 	    "command processor: fault %#x, interrupts %#x, protection %#x\n", taken, ring_at, status,
 	    rd(gpu.base + RBBM_INT_0_STATUS), rd(gpu.base + CP_HW_FAULT), rd(gpu.base + CP_INTERRUPT_STATUS),
 	    rd(gpu.base + CP_PROTECT_STATUS));
-	space_faulted(&core_space);
+	adreno_space_faulted(&core_space);
 	return false;
 }
 
@@ -2142,7 +1746,7 @@ step_core_space(void)
 	uint32_t stream1 = 1, private = 0;
 	uint64_t kernels;
 
-	if (!cx_ready() || !core_is_on) {
+	if (!adreno_cx_ready() || !core_is_on) {
 		return false;
 	}
 	PE_parse_boot_argn("adreno_stream1", &stream1, sizeof(stream1));
@@ -2159,35 +1763,35 @@ step_core_space(void)
 	announce("make the 3D core's memory: its ring, its microcode (fw/a660_sqe.fw), a page to try writing to");
 	microcode = image_file(adreno_profile ? adreno_profile->firmware_directory : "fw", "a660_sqe.fw", &size);
 	if (microcode == NULL || size < 8 || size > 0x40000 ||
-	    !block_new(&core_space, &core_ring, CORE_RING_ADDRESS, CORE_RING_SIZE, kernels) ||
-	    !block_new(&core_space, &core_sqe, CORE_SQE_ADDRESS, (uint32_t)size - 4, PTE_CORE | PTE_READ_ONLY) ||
-	    !block_new(&core_space, &core_scratch, CORE_SCRATCH_ADDRESS, 4096, kernels)) {
+	    !adreno_block_new(&core_space, &core_ring, CORE_RING_ADDRESS, CORE_RING_SIZE, kernels) ||
+	    !adreno_block_new(&core_space, &core_sqe, CORE_SQE_ADDRESS, (uint32_t)size - 4, PTE_CORE | PTE_READ_ONLY) ||
+	    !adreno_block_new(&core_space, &core_scratch, CORE_SCRATCH_ADDRESS, 4096, kernels)) {
 		return false;
 	}
 	memcpy((void *)core_sqe.memory, microcode + 4, size - 4);       /* the file's first word is not microcode */
-	to_memory(core_sqe.memory, core_sqe.size);
+	adreno_to_memory(core_sqe.memory, core_sqe.size);
 
 	announce("give the SMMU's context 0 these tables and send the 3D core's requests (stream 0) through it");
 	core_space_is_on = true;
-	if (!space_on(&core_space, CORE_MATCH, CORE_STREAM)) {
+	if (!adreno_space_on(&core_space, CORE_MATCH, CORE_STREAM)) {
 		return false;
 	}
 	if (stream1 == 2) {
-		if ((second_space.root = space_new_table(&second_space)) == NULL) {
+		if ((second_space.root = adreno_space_new_table(&second_space)) == NULL) {
 			return false;
 		}
 		second_space_is_on = true;
-		if (!space_on(&second_space, SECOND_MATCH, 1)) {
+		if (!adreno_space_on(&second_space, SECOND_MATCH, 1)) {
 			return false;
 		}
 	} else if (stream1 == 1) {
 		second_stream_is_on = true;
-		if (!space_stream(&core_space, SECOND_MATCH, 1)) {
+		if (!adreno_space_stream(&core_space, SECOND_MATCH, 1)) {
 			return false;
 		}
 	}
 	get(&gpu, "rbbm_status", RBBM_STATUS);
-	return !space_faulted(&core_space);
+	return !adreno_space_faulted(&core_space);
 }
 
 /* ---- step 19: the zap shader, loaded -------------------------------------------------------------------- */
@@ -2233,7 +1837,7 @@ step_zap_load(void)
 	volatile uint8_t *memory;
 	uint64_t size = 0, header = 0, answer = ~0ull;
 
-	if (!cx_ready() || !core_is_on) {
+	if (!adreno_cx_ready() || !core_is_on) {
 		return false;
 	}
 	announce("ask TrustZone to give up a zap shader that a kernel before this one may have left");
@@ -2346,7 +1950,7 @@ step_core_start(void)
 		                                  0xb601, 0xf810 };
 	uint32_t blind = 0;
 
-	if (!cx_ready() || !core_is_on || !core_space_is_on) {
+	if (!adreno_cx_ready() || !core_is_on || !core_space_is_on) {
 		return false;
 	}
 	announce("write the 3D core's registers as Linux does before it starts the command processor: the first writes "
@@ -2421,17 +2025,17 @@ step_core_start(void)
 	    "protection %#x, ring read up to %u\n", rd(gpu.base + RBBM_STATUS), rd(gpu.base + RBBM_INT_0_STATUS),
 	    rd(gpu.base + CP_HW_FAULT), rd(gpu.base + CP_INTERRUPT_STATUS), rd(gpu.base + CP_PROTECT_STATUS),
 	    rd(gpu.base + CP_RB_RPTR));
-	get(&smmu, "sgfsr", SMMU_SGFSR);
-	get(&smmu, "sgfsynr0", SMMU_SGFSR + 8);
-	get(&smmu, "sgfsynr1", SMMU_SGFSR + 12);
+	get(&adreno_smmu, "sgfsr", SMMU_SGFSR);
+	get(&adreno_smmu, "sgfsynr0", SMMU_SGFSR + 8);
+	get(&adreno_smmu, "sgfsynr1", SMMU_SGFSR + 12);
 	if (blind) {
-		return space_faulted(&core_space);
+		return adreno_space_faulted(&core_space);
 	}
 	if (second_space_is_on) {
 		sleep_ms(200);
-		return space_faulted(&second_space) | !space_faulted(&core_space);
+		return adreno_space_faulted(&second_space) | !adreno_space_faulted(&core_space);
 	}
-	if (space_faulted(&core_space)) {
+	if (adreno_space_faulted(&core_space)) {
 		return false;
 	}
 
@@ -2459,7 +2063,7 @@ step_core_commands(void)
 {
 	volatile uint32_t *scratch = (volatile uint32_t *)core_scratch.memory;
 
-	if (!cx_ready() || !core_runs) {
+	if (!adreno_cx_ready() || !core_runs) {
 		return false;
 	}
 	announce("command the 3D core out of secure mode (it asks the zap shader), then to write a word into a page of ours");
@@ -2475,7 +2079,7 @@ step_core_commands(void)
 	if (!ring_run("write a word to memory")) {
 		return false;
 	}
-	to_memory(core_scratch.memory, 64);
+	adreno_to_memory(core_scratch.memory, 64);
 	step_say("the page reads %#x: %s\n", scratch[0], scratch[0] == 0x600dc0de ?
 	    "THE 3D CORE WRITES OUR MEMORY ON COMMAND" : "not what it was told to write");
 	return scratch[0] == 0x600dc0de;
@@ -2517,16 +2121,16 @@ step_frame(void)
 {
 	const volatile uint8_t *pixel;
 
-	if (!cx_ready() || !core_runs) {
+	if (!adreno_cx_ready() || !core_runs) {
 		return false;
 	}
 	announce("make a picture's worth of memory for the 3D core (10 MB) and have it fill three bands of colour");
-	if (!block_new(&core_space, &core_target, CORE_TARGET_ADDRESS, TARGET_ROW * TARGET_HEIGHT, PTE_CORE)) {
+	if (!adreno_block_new(&core_space, &core_target, CORE_TARGET_ADDRESS, TARGET_ROW * TARGET_HEIGHT, PTE_CORE)) {
 		return false;
 	}
 	/* tables that the SMMU has in use have grown: it has not seen these addresses, so nothing stale to forget */
 	for (uint32_t i = 0; i < core_space.table_count; i++) {
-		to_memory((vm_offset_t)core_space.tables[i].table, 4096);
+		adreno_to_memory((vm_offset_t)core_space.tables[i].table, 4096);
 	}
 	ring_command(CP_SET_MARKER, 1);
 	ring(12);                               /* "2D blits follow" */
@@ -2554,10 +2158,10 @@ step_frame(void)
 	if (!ring_run("fill a picture")) {
 		return false;
 	}
-	to_memory(core_scratch.memory, 64);
+	adreno_to_memory(core_scratch.memory, 64);
 	step_say("the words it writes when its caches are in memory: %#x, %#x (told: 0xc0c0c0c, 0xd0e0d0e)\n",
 	    ((volatile uint32_t *)core_scratch.memory)[8], ((volatile uint32_t *)core_scratch.memory)[4]);
-	to_memory(core_target.memory, core_target.size);
+	adreno_to_memory(core_target.memory, core_target.size);
 	pixel = (const volatile uint8_t *)core_target.memory;
 	step_say("the picture's first pixel is %02x %02x %02x %02x (blue green red alpha; told: 00 80 ff ff), one in "
 	    "the middle %02x %02x %02x %02x, one in the last row %02x %02x %02x %02x\n", pixel[0], pixel[1], pixel[2], pixel[3],
@@ -2644,12 +2248,8 @@ stale_stop(void)
 		get(&rscc, "rsc_status0_drv0", RSCC_RSC_STATUS0_DRV0);
 		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 0);
 	}
-	if (smmu_layout()) {
-		for (uint32_t match = 0; match < 3; match++) {
-			put(&smmu, "smr", SMMU_SMR(match), 0);
-			put(&smmu, "s2cr", SMMU_S2CR(match), SMMU_S2CR_FAULT);
-			put(&smmu, "cb sctlr", (smmu_pages + match) * smmu_page + SMMU_CB_SCTLR, 0);
-		}
+	if (adreno_smmu_layout()) {
+		adreno_smmu_off(3);
 	}
 	put(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR, rd(gpucc.base + GPUCC_CX_GDSCR) | GDSC_SW_COLLAPSE);
 	for (int i = 0; i < 1000 && cx_is_on(); i++) {
@@ -2755,24 +2355,24 @@ gpu_block_stop(void)
 	}
 	rsc_awake = false;
 	if (gmu_space_is_on) {
-		space_faulted(&gmu_space);
-		space_off(&gmu_space, GMU_MATCH);
+		adreno_space_faulted(&gmu_space);
+		adreno_space_off(&gmu_space, GMU_MATCH);
 		gmu_space_is_on = false;
 		power_off = true;
 	}
 	if (second_space_is_on) {
-		space_faulted(&second_space);
-		space_off(&second_space, SECOND_MATCH);
+		adreno_space_faulted(&second_space);
+		adreno_space_off(&second_space, SECOND_MATCH);
 		second_space_is_on = false;
 	}
 	if (second_stream_is_on) {
-		put(&smmu, "smr", SMMU_SMR(SECOND_MATCH), 0);
-		put(&smmu, "s2cr", SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
+		put(&adreno_smmu, "smr", SMMU_SMR(SECOND_MATCH), 0);
+		put(&adreno_smmu, "s2cr", SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
 		second_stream_is_on = false;
 	}
 	if (core_space_is_on) {
-		space_faulted(&core_space);
-		space_off(&core_space, CORE_MATCH);
+		adreno_space_faulted(&core_space);
+		adreno_space_off(&core_space, CORE_MATCH);
 		core_space_is_on = core_runs = false;
 	}
 	/*
@@ -2839,27 +2439,27 @@ darwin_adreno_quiesce(void)
 	 * memory its addresses name -- somebody else's after the run)
 	 */
 	if (gmu_space_is_on) {
-		wr(smmu.base + SMMU_SMR(GMU_MATCH), 0);
-		wr(smmu.base + SMMU_S2CR(GMU_MATCH), SMMU_S2CR_FAULT);
-		wr(smmu.base + smmu_context(&gmu_space) + SMMU_CB_SCTLR, 0);
+		wr(adreno_smmu.base + SMMU_SMR(GMU_MATCH), 0);
+		wr(adreno_smmu.base + SMMU_S2CR(GMU_MATCH), SMMU_S2CR_FAULT);
+		wr(adreno_smmu.base + adreno_smmu_context(&gmu_space) + SMMU_CB_SCTLR, 0);
 		gmu_space_is_on = false;
 	}
 	/* (the core's second stream goes through context 0 too: sent to fault before that context stops translating) */
 	if (second_stream_is_on) {
-		wr(smmu.base + SMMU_SMR(SECOND_MATCH), 0);
-		wr(smmu.base + SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
+		wr(adreno_smmu.base + SMMU_SMR(SECOND_MATCH), 0);
+		wr(adreno_smmu.base + SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
 		second_stream_is_on = false;
 	}
 	if (core_space_is_on) {
-		wr(smmu.base + SMMU_SMR(CORE_MATCH), 0);
-		wr(smmu.base + SMMU_S2CR(CORE_MATCH), SMMU_S2CR_FAULT);
-		wr(smmu.base + smmu_context(&core_space) + SMMU_CB_SCTLR, 0);
+		wr(adreno_smmu.base + SMMU_SMR(CORE_MATCH), 0);
+		wr(adreno_smmu.base + SMMU_S2CR(CORE_MATCH), SMMU_S2CR_FAULT);
+		wr(adreno_smmu.base + adreno_smmu_context(&core_space) + SMMU_CB_SCTLR, 0);
 		core_space_is_on = false;
 	}
 	if (second_space_is_on) {
-		wr(smmu.base + SMMU_SMR(SECOND_MATCH), 0);
-		wr(smmu.base + SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
-		wr(smmu.base + smmu_context(&second_space) + SMMU_CB_SCTLR, 0);
+		wr(adreno_smmu.base + SMMU_SMR(SECOND_MATCH), 0);
+		wr(adreno_smmu.base + SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
+		wr(adreno_smmu.base + adreno_smmu_context(&second_space) + SMMU_CB_SCTLR, 0);
 		second_space_is_on = false;
 	}
 }
@@ -3224,34 +2824,34 @@ darwin_gpu_map(uint64_t address, uint64_t phys, bool read_only)
 		printf("adreno: gpu: %#llx mapped to %#llx%s, a page the kernel does not manage\n", address, phys,
 		    read_only ? " (read only)" : "");
 	}
-	return space_map(&core_space, address, phys, PTE_CORE | (read_only ? PTE_READ_ONLY : 0));
+	return adreno_space_map(&core_space, address, phys, PTE_CORE | (read_only ? PTE_READ_ONLY : 0));
 }
 
 void
 darwin_gpu_mapped(void)
 {
-	space_commit(&core_space);
+	adreno_space_commit(&core_space);
 }
 
 bool
 darwin_gpu_unmap(uint64_t address, uint64_t size)
 {
-	uint32_t context = smmu_context(&core_space);
+	uint32_t context = adreno_smmu_context(&core_space);
 
 	for (uint64_t offset = 0; offset < size; offset += 4096) {
-		space_map(&core_space, address + offset, 0, 0);
+		adreno_space_map(&core_space, address + offset, 0, 0);
 	}
-	space_commit(&core_space);
+	adreno_space_commit(&core_space);
 	if (!gpu_kept) {
 		return true;            /* (the GPU given back: its SMMU context is off, and its registers not to be touched) */
 	}
-	wr(smmu.base + context + SMMU_CB_TLBIASID, core_space.context);
-	wr(smmu.base + context + SMMU_CB_TLBSYNC, 1);
+	wr(adreno_smmu.base + context + SMMU_CB_TLBIASID, core_space.context);
+	wr(adreno_smmu.base + context + SMMU_CB_TLBSYNC, 1);
 	/* (the pages go back to the system once this returns: what the TLB held of them is gone first, 10 ms at most) */
-	for (int i = 0; i < 1000 && (rd(smmu.base + context + SMMU_CB_TLBSTATUS) & 1); i++) {
+	for (int i = 0; i < 1000 && (rd(adreno_smmu.base + context + SMMU_CB_TLBSTATUS) & 1); i++) {
 		spin_us(10);
 	}
-	if (rd(smmu.base + context + SMMU_CB_TLBSTATUS) & 1) {
+	if (rd(adreno_smmu.base + context + SMMU_CB_TLBSTATUS) & 1) {
 		printf("adreno: gpu: the SMMU's TLB did not say it had forgotten %#llx..%#llx: the 3D core may yet reach them, and they "
 		    "stay its own\n", address, address + size);
 		return false;
@@ -3263,7 +2863,7 @@ darwin_gpu_unmap(uint64_t address, uint64_t size)
 void
 darwin_gpu_to_memory(void *start, uint64_t size)
 {
-	to_memory((vm_offset_t)start, size);
+	adreno_to_memory((vm_offset_t)start, size);
 }
 
 /*
@@ -3312,7 +2912,7 @@ darwin_gpu_done(uint32_t fence)
 {
 	volatile uint32_t *word = (volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT);
 
-	to_memory((vm_offset_t)word, 4);
+	adreno_to_memory((vm_offset_t)word, 4);
 	return (int32_t)(*word - fence) >= 0;
 }
 
@@ -3339,7 +2939,7 @@ gpu_times(void)
 	volatile uint64_t *times = (volatile uint64_t *)(core_scratch.memory + GPU_TIMES_AT);
 	uint32_t done;
 
-	to_memory(core_scratch.memory, 4096);
+	adreno_to_memory(core_scratch.memory, 4096);
 	done = *(volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT);
 	if (done - gpu_timed > GPU_TIMES) {
 		gpu_timed = done - GPU_TIMES;           /* (the older ones have been written over) */
@@ -3510,7 +3110,7 @@ darwin_gpu_ib(uint64_t ib[2])
 void
 darwin_gpu_report(const char *why)
 {
-	uint32_t context = smmu_context(&core_space);
+	uint32_t context = adreno_smmu_context(&core_space);
 
 	if (!gpu_kept) {
 		printf("adreno: gpu: %s: the GPU has been given back: nothing of it is read\n", why);
@@ -3529,8 +3129,8 @@ darwin_gpu_report(const char *why)
 	    (uint64_t)rd(gpu.base + CP_IB1_BASE + 4) << 32 | rd(gpu.base + CP_IB1_BASE), rd(gpu.base + CP_IB1_REM_SIZE),
 	    (uint64_t)rd(gpu.base + CP_IB2_BASE + 4) << 32 | rd(gpu.base + CP_IB2_BASE), rd(gpu.base + CP_IB2_REM_SIZE));
 	bringup.step = 0;
-	if (space_faulted(&core_space)) {
-		wr(smmu.base + context + SMMU_CB_FSR, SMMU_FSR_ALL);    /* so that the next one shows */
+	if (adreno_space_faulted(&core_space)) {
+		wr(adreno_smmu.base + context + SMMU_CB_FSR, SMMU_FSR_ALL);    /* so that the next one shows */
 	}
 }
 
@@ -3664,7 +3264,7 @@ darwin_gpu_recover(void)
 	 */
 	bzero((void *)core_scratch.memory, 4096);
 	*(volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT) = gpu_fence;
-	to_memory(core_scratch.memory, 4096);
+	adreno_to_memory(core_scratch.memory, 4096);
 	gpu_timed = gpu_fence;
 	printf("adreno: gpu: THE 3D CORE IS RECOVERED (%u time%s in this run); submissions up to %u are given up as done\n",
 	    gpu_recoveries, gpu_recoveries == 1 ? "" : "s", gpu_fence);
@@ -3674,8 +3274,8 @@ darwin_gpu_recover(void)
 /* ---- all of it together ---------------------------------------------------------------------------- */
 
 static bool(*const steps[])(void) = {
-	step_outside, step_fuses, step_gpucc, step_cx_power, step_clocks, step_first_words, step_rscc, step_smmu,
-	step_smmu_context, step_gmu_memory, step_trustzone, step_zap_signature, step_gmu_space, step_gmu_firmware,
+	step_outside, step_fuses, step_gpucc, step_cx_power, step_clocks, step_first_words, step_rscc, adreno_step_smmu,
+	adreno_step_smmu_context, step_gmu_memory, step_trustzone, step_zap_signature, step_gmu_space, step_gmu_firmware,
 	step_gmu_start, step_gmu_queues, step_core_power, step_core_space, step_zap_load, step_core_start, step_core_commands,
 	step_frame,
 };
@@ -3784,7 +3384,7 @@ blocks_of_board(void)
 	gbif.phys = board->adreno.gpu + 4 * 0x3c00;
 	cx_misc.phys = board->adreno.cx_misc;
 	rscc.phys = board->adreno.rscc;
-	smmu.phys = board->adreno.smmu;
+	adreno_smmu.phys = board->adreno.smmu;
 	pdc.phys = board->adreno.pdc;
 	tsens.phys = board->adreno.tsens;
 	return true;
@@ -3857,7 +3457,7 @@ darwin_adreno_init(void)
 			gpu_free[0].size = GPU_ADDRESSES_SIZE;
 			gpu_free_count = 1;
 			bzero((void *)core_scratch.memory, 4096);
-			to_memory(core_scratch.memory, 4096);
+			adreno_to_memory(core_scratch.memory, 4096);
 			PE_parse_boot_argn("gpu_exact", &gpu_exact, sizeof(gpu_exact));
 			PE_parse_boot_argn("gpu_log", &gpu_log, sizeof(gpu_log));
 			PE_parse_boot_argn("gpu_recover", &gpu_recover, sizeof(gpu_recover));

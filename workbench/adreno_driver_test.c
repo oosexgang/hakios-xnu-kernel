@@ -210,6 +210,7 @@ in_memory(const void *table)
 #include "board/soc.h"
 const struct cmd_db_header *darwin_soc_cmd_db(void) { return NULL; }    /* (no list of RPMh's: these scenarios ask for no rail) */
 #include "board/adreno.c"
+#include "board/adreno_memory.c"
 #undef get
 #undef set
 
@@ -225,7 +226,7 @@ phone(void)
 	fake_delay_divisor = 100;
 	adreno_profile = adreno_profile_for_board();
 	CHECK(adreno_profile != NULL && blocks_of_board(), "the test's phone has a GPU and says where its blocks are");
-	CHECK(gcc.phys == GCC && gpucc.phys == GPUCC && gmu.phys == GMU && smmu.phys == SMMU,
+	CHECK(gcc.phys == GCC && gpucc.phys == GPUCC && gmu.phys == GMU && adreno_smmu.phys == SMMU,
 	    "the model is where the phone's SoC file puts the blocks");
 	bringup.pause_ms = 0;
 	*reg(GCC + GCC_GPU_CFG_AHB_CBCR) = CBCR_ENABLE;         /* (step 3: the clock controller's registers answer) */
@@ -243,18 +244,18 @@ static void
 quiesce_second_stream(void)
 {
 	phone();
-	need(&smmu);
+	need(&adreno_smmu);
 	smmu_page = 0x1000;
 	smmu_pages = 16;
 	core_space_is_on = second_stream_is_on = true;
 	*reg(SMMU + SMMU_SMR(CORE_MATCH)) = SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | CORE_STREAM;
 	*reg(SMMU + SMMU_SMR(SECOND_MATCH)) = SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | 1;
 	*reg(SMMU + SMMU_S2CR(SECOND_MATCH)) = core_space.context;
-	*reg(SMMU + smmu_context(&core_space) + SMMU_CB_SCTLR) = SMMU_SCTLR_ON | core_space.control;
+	*reg(SMMU + adreno_smmu_context(&core_space) + SMMU_CB_SCTLR) = SMMU_SCTLR_ON | core_space.control;
 	darwin_adreno_quiesce();
 
 	int smr = written(SMMU + SMMU_SMR(SECOND_MATCH), 0, 0), s2cr = written(SMMU + SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT, 0);
-	int sctlr = written(SMMU + smmu_context(&core_space) + SMMU_CB_SCTLR, 0, 0);
+	int sctlr = written(SMMU + adreno_smmu_context(&core_space) + SMMU_CB_SCTLR, 0, 0);
 
 	CHECK(*reg(SMMU + SMMU_SMR(SECOND_MATCH)) == 0 && *reg(SMMU + SMMU_S2CR(SECOND_MATCH)) == SMMU_S2CR_FAULT,
 	    "the second stream matches nothing and faults: smr %#x, s2cr %#x", *reg(SMMU + SMMU_SMR(SECOND_MATCH)),
@@ -303,15 +304,15 @@ map_fails_between_levels(void)
 
 	phone();
 	/* a page of the kernel's holds four tables: the root and two below it for the first page mapped, one more for the next */
-	CHECK(space_map(&space, 0x01000000, 0x80000000, PTE_CORE), "the first page is mapped");
+	CHECK(adreno_space_map(&space, 0x01000000, 0x80000000, PTE_CORE), "the first page is mapped");
 	CHECK(space.table_count == 3 && allocations == 1, "with three tables of one page (%u, %u)", space.table_count, allocations);
-	space_commit(&space);
+	adreno_space_commit(&space);
 	CHECK(tables_not_in_memory(&space) == 0, "all three in memory");
 	fail_allocation = 2;
-	CHECK(!space_map(&space, 0x40000000, 0x80001000, PTE_CORE), "a page a gigabyte on is not, there being no memory");
+	CHECK(!adreno_space_map(&space, 0x40000000, 0x80001000, PTE_CORE), "a page a gigabyte on is not, there being no memory");
 	CHECK(space.table_count == 4, "a table below the root was made before (%u)", space.table_count);
 	CHECK(tables_not_in_memory(&space) == 0, "what the SMMU can reach is in memory or goes there with the next commit");
-	space_commit(&space);
+	adreno_space_commit(&space);
 	CHECK(tables_not_in_memory(&space) == 0 && in_memory(space.tables[3].table), "and after that commit, in memory");
 }
 
