@@ -69,7 +69,7 @@ config QCOM_GLINK
 	bool
 	select QCOM_SMEM
 	help
-	  The message rings to the DSPs over shared memory (board/glink_queue.h, board/ipc.h).
+	  Channels of packets to the DSPs and the modem over shared memory (board/glink.c, board/smp2p_side.h).
 
 config QCOM_QRTR
 	bool

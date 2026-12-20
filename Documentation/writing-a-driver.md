@@ -54,6 +54,7 @@ hardware has a test of its own in `workbench/`.
 | `board/smp2p.h` | An SMP2P item's shape, and a word of it by name: how two processors tell each other their state. | — |
 | `board/smp2p_side.h` | `smp2p_fill()`, `smp2p_listen()`, `smp2p_ask_to_stop()`: our half of the conversation with a processor that runs its own firmware. Our words written so that they are never seen half done, a restart of theirs answered, and the processor asked to stop before TrustZone takes it down. | `ipc { }` |
 | `board/glink_queue.h` | The two queues GLINK runs over in that memory: the arithmetic of their marks, the messages' commands and how long each message is. | — |
+| `board/glink.h` | Named channels of packets to a processor that runs its own firmware: one engine, `board/glink.c`, for the drivers of the audio DSP, the modem and the Wi-Fi DSP. A driver describes its link and its channels, and calls `darwin_glink_start()`, `_receive()`, `_send()`. | `ipc { }` |
 | `board/mdt.h` | A processor's firmware image as Qualcomm splits it: the header file checked, its segments, which are loaded and whether each lies in the processor's memory. | The board's `adsp { }`, `wifi { }` (the memory) |
 | `board/text.h` | `darwin_printable()`: text another processor or the network wrote, made fit for the log and a sysctl: what is not printable is a `?`. | — |
 | `board/smmu.h` | The SMMU's registers (an MMU-500): stream matching, context banks, the translation settings. | `smmu { }` (where it is, and the parts' streams) |
