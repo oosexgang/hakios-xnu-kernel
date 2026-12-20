@@ -59,7 +59,11 @@ darwin_say(const char *format, ...)
  * (where interrupts are off), or "not to the loader's while all goes as it should".
  */
 #define DARWIN_DEFINE_LOG(name, where)                                          \
-	static int __printflike(1, 2)                                           \
+	static int name(const char *format, ...) __printflike(1, 2);            \
+	static DARWIN_DEFINE_SHARED_LOG(name, where)
+/* ... for a driver of several files: the others find it declared in the header they share */
+#define DARWIN_DEFINE_SHARED_LOG(name, where)                                   \
+	int                                                                     \
 	name(const char *format, ...)                                           \
 	{                                                                       \
 		va_list list;                                                   \

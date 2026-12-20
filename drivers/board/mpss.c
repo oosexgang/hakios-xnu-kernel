@@ -66,8 +66,6 @@
  *   modem_rmtfs_rw_off=1       every read and write of a file refused
  *   modem_rmtfs_rw_fake=1      ... done, and refused all the same
  *   modem_no_tftp=1            none of the services beside its file systems: no TFTP, no registry, no IPA handshake
- *   modem_no_ipa_qmi=1         no IPA handshake
- *   modem_ipa_no_probe=1       the IPA handshake without the probe that follows it
  *   modem_ipa_bus_off=1        no vote for the buses between the IPA and the memory
  *   modem_ipa_smmu_off=1       no translation of ours set up for the IPA
  *   modem_ipa_gsi_enable=1     the IPA's DMA engine switched on from here, as Android does, not by TrustZone alone
@@ -109,6 +107,7 @@
 #include "time.h"
 #include "text.h"
 #include "cache.h"
+#include "ipa_memory.h"
 #include <sys/board/ipa.h>
 #include <sys/board/nas.h>
 #include <sys/board/loc.h>
@@ -139,22 +138,10 @@ static bool leaving;                    /* on the way back to the loader after a
  * ordinary session is read from, are then the few lines that say how it went (tell()).
  */
 static bool quiet;
-DARWIN_DEFINE_LOG(say, leaving ? DARWIN_LOG_LOADER : quiet ? DARWIN_LOG_KERNEL : DARWIN_LOG_BOTH)
-DARWIN_DEFINE_LOG(tell, leaving ? DARWIN_LOG_LOADER : DARWIN_LOG_BOTH)
-#define printf say
-
-/* (what the parts of the driver that are files of their own say: board/mpss.h) */
-int
-darwin_mpss_say(const char *format, ...)
-{
-	va_list list;
-	int length;
-
-	va_start(list, format);
-	length = darwin_vlog(leaving ? DARWIN_LOG_LOADER : quiet ? DARWIN_LOG_KERNEL : DARWIN_LOG_BOTH, format, list);
-	va_end(list);
-	return length;
-}
+DARWIN_DEFINE_SHARED_LOG(darwin_mpss_say, leaving ? DARWIN_LOG_LOADER : quiet ? DARWIN_LOG_KERNEL : DARWIN_LOG_BOTH)
+DARWIN_DEFINE_SHARED_LOG(darwin_mpss_tell, leaving ? DARWIN_LOG_LOADER : DARWIN_LOG_BOTH)
+#define tell(...)       darwin_mpss_tell(__VA_ARGS__)
+#define printf          darwin_mpss_say
 
 /* ---- register access (as in board/wifi.c) ------------------------------------------------------- */
 
@@ -1066,10 +1053,12 @@ ipa_memory_init(void)
 		/* Android's _ipa_init_sram_v3() for IPA 4.11 (its ipa_4_11_mem_part): two before each table and the modem's
 		 * headers and processing contexts, one 16 bytes before the NAT table (0x17a0) and the modem's quota statistics
 		 * (0x1d00), two before the modem's region (0x27d8), one at the end */
-		{ 0x0288, 2 }, { 0x0308, 2 }, { 0x0388, 2 }, { 0x0408, 2 }, { 0x0488, 2 }, { 0x0508, 2 }, { 0x0588, 2 }, { 0x0608, 2 },
-		{ 0x0688, 2 }, { 0x0ad0, 2 }, { 0x1794, 1 }, { 0x1cf4, 1 }, { 0x27d8, 2 }, { 0x3000, 1 },
+		{ IPA_MEM_V4_FILTER_HASHED, 2 }, { IPA_MEM_V4_FILTER, 2 }, { IPA_MEM_V6_FILTER_HASHED, 2 }, { IPA_MEM_V6_FILTER, 2 },
+		{ IPA_MEM_V4_ROUTE_HASHED, 2 }, { IPA_MEM_V4_ROUTE, 2 }, { IPA_MEM_V6_ROUTE_HASHED, 2 }, { IPA_MEM_V6_ROUTE, 2 },
+		{ IPA_MEM_MODEM_HEADER, 2 }, { IPA_MEM_MODEM_PROC_CONTEXT, 2 }, { IPA_MEM_NAT - 12, 1 },
+		{ IPA_MEM_MODEM_QUOTA_STATS - 12, 1 }, { IPA_MEM_MODEM, 2 }, { IPA_MEM_END, 1 },
 	};
-	const uint32_t size = 0x3000;
+	const uint32_t size = IPA_MEM_END;
 
 	/*
 	 * (the offset is the IPA's register's, up to half a megabyte, and the local memory is mapped as 0x4000 bytes: its
@@ -1083,15 +1072,15 @@ ipa_memory_init(void)
 	need(&ipa_sram);
 	need(&ipa_regs);
 	/* from 0x288: the microcontroller's own area (its shared words at 0, its info at 0x80) is left alone, as Linux leaves it */
-	for (uint32_t at = 0x288; at < size; at += 4) {
+	for (uint32_t at = IPA_MEM_FIRST; at < size; at += 4) {
 		wr(ipa_sram.base + ipa_mem_offset + at, 0);
 	}
 	for (unsigned r = 0; r < sizeof(regions) / sizeof(regions[0]); r++) {
 		for (unsigned c = 1; c <= regions[r].canaries; c++) {
-			wr(ipa_sram.base + ipa_mem_offset + regions[r].offset - 4 * c, 0xdeadbeef);
+			wr(ipa_sram.base + ipa_mem_offset + regions[r].offset - 4 * c, IPA_MEM_CANARY);
 		}
 	}
-	wr(ipa_regs.base + 0x1e8, ipa_mem_offset + 0x0ad0);    /* LOCAL_PKT_PROC_CNTXT: the modem's processing contexts */
+	wr(ipa_regs.base + 0x1e8, ipa_mem_offset + IPA_MEM_MODEM_PROC_CONTEXT);    /* LOCAL_PKT_PROC_CNTXT: the modem's processing contexts */
 	darwin_barrier();
 	printf("mpss: ipa: its local memory zeroed (0x288..%#x at offset %#x), the canaries written, the processing contexts' base set\n",
 	    size, ipa_mem_offset);
@@ -1186,7 +1175,7 @@ static uint64_t ipa_space_ddr = 0x80000000ull;  /* where DDR starts in the SoC's
 extern lck_mtx_t darwin_smmu_lock;
 #define IPA_DDR_GIGABYTES       8               /* (the phone has 6 or 8 from 0x80000000: the data path's buffers, board/ipa.c, are anywhere) */
 
-static struct darwin_smmu_space ipa_space = { .who = "mpss: ipa", .say = say, .loud = tell, .streams = 2 };
+static struct darwin_smmu_space ipa_space = { .who = "mpss: ipa", .say = darwin_mpss_say, .loud = darwin_mpss_tell, .streams = 2 };
 
 static void
 ipa_space_on(void)
@@ -1618,7 +1607,7 @@ static struct glink_channel glink_channels[CHANNELS] = {
 
 static LCK_MTX_DECLARE(glink_lock, &mpss_lock_group);
 static struct glink_link glink = {
-	.who = "mpss", .say = say, .us = SMEM_US, .them = SMEM_MPSS, .client = IPCC_MPSS,
+	.who = "mpss", .say = darwin_mpss_say, .us = SMEM_US, .them = SMEM_MPSS, .client = IPCC_MPSS,
 	.lock = &glink_lock, .channel = glink_channels, .channels = CHANNELS,
 };
 
@@ -2150,10 +2139,6 @@ rmtfs_receive(__unused void *context, uint32_t node, uint32_t port, const void *
 	}
 }
 
-static bool ipa_qmi_start(void);
-static void ipa_qmi_stop(void);
-static struct darwin_qrtr_port *ipa_host_port;
-
 /* The port, and the service on it; the partitions are read in step 2, the buffer shared in step 7. */
 static bool
 rmtfs_start(void)
@@ -2169,9 +2154,7 @@ rmtfs_start(void)
 	if (!darwin_boot_option("modem_no_tftp")) {
 		(void)darwin_tqftp_start(&qrtr);
 		(void)darwin_servreg_start(&qrtr);
-		if (ipa_qmi_start()) {
-			darwin_qrtr_offer(ipa_host_port, 0x31, 0x101);     /* the IPA's host service (below) */
-		}
+		(void)darwin_ipa_qmi_start(&qrtr, ipa_mem_offset);
 	}
 	return true;
 }
@@ -2186,329 +2169,10 @@ rmtfs_stop(void)
 	}
 	darwin_tqftp_stop();
 	darwin_servreg_stop();
-	ipa_qmi_stop();
+	darwin_ipa_qmi_stop();
 	for (unsigned f = 0; f < 4; f++) {
 		rmtfs_files[f].open = false;
 	}
-}
-
-/* ---- the IPA's QMI handshake with the modem (Linux's ipa_qmi.c) ------------------------------------- */
-
-/*
- * The modem's IPA driver and the application processor's agree on the IPA's shared memory over
- * QMI before the modem uses the IPA: the application processor hosts service 0x31 instance 1 (the
- * modem registers for an indication there, 0x20, and says when its driver is up, 0x35), and asks
- * the modem's service 0x31 instance 2 to initialize its driver (0x21) with where the tables are in
- * the IPA's local memory -- the layout of IPA v4.11 (Linux: ipa_data-v4.11.c) --, then tells it
- * that all is complete (indication 0x22). Without this the modem's LTE downlink task dies on a
- * null pointer the moment the modem goes online (23 October: enl2_dl, three of three).
- */
-#define IPA_QMI_SERVICE         0x31
-#define IPA_HOST_INSTANCE       0x101           /* version 1, instance 1: ours */
-#define IPA_MODEM_INSTANCE      0x201           /* version 1, instance 2: the modem's */
-#define IPA_QMI_INDICATION_REGISTER 0x20
-#define IPA_QMI_INIT_DRIVER     0x21
-#define IPA_QMI_INIT_COMPLETE   0x22
-#define IPA_QMI_INSTALL_FILTER_RULE 0x23
-#define IPA_QMI_FILTER_INSTALLED_NOTIF 0x24
-#define IPA_QMI_CONFIG          0x27
-#define IPA_QMI_DRIVER_INIT_COMPLETE 0x35
-#define QMI_INDICATION          4
-
-static struct darwin_qrtr_port *ipa_client_port;
-static uint32_t ipa_modem_node, ipa_modem_port;         /* the modem's IPA service; 0: not seen */
-static uint32_t ipa_register_node, ipa_register_port;   /* who asked for the indication */
-static bool ipa_indication_wanted, ipa_indication_sent, ipa_driver_ready, ipa_uc_ready;
-static uint16_t ipa_transaction;
-
-static unsigned
-qmi_put_u32(uint8_t *at, uint8_t type, uint32_t value)
-{
-	at[0] = type;
-	at[1] = 4;
-	at[2] = 0;
-	for (unsigned b = 0; b < 4; b++) {
-		at[3 + b] = (uint8_t)(value >> (8 * b));
-	}
-	return 7;
-}
-
-static unsigned
-qmi_put_pair(uint8_t *at, uint8_t type, uint32_t first, uint32_t second)
-{
-	at[0] = type;
-	at[1] = 8;
-	at[2] = 0;
-	for (unsigned b = 0; b < 4; b++) {
-		at[3 + b] = (uint8_t)(first >> (8 * b));
-		at[7 + b] = (uint8_t)(second >> (8 * b));
-	}
-	return 11;
-}
-
-/* A QMI message with only the result TLV: an answer (flags 2, the transaction echoed) or an indication (flags 4). */
-static void
-ipa_qmi_result(struct darwin_qrtr_port *from, uint32_t node, uint32_t port, uint8_t flags, uint16_t transaction, uint16_t message)
-{
-	uint8_t packet[14] = { flags, (uint8_t)transaction, (uint8_t)(transaction >> 8), (uint8_t)message, (uint8_t)(message >> 8), 7, 0,
-			       2, 4, 0, 0, 0, 0, 0 };
-
-	darwin_qrtr_send(from, node, port, packet, sizeof(packet));
-}
-
-static void
-ipa_init_complete(void)
-{
-	if (ipa_indication_wanted && !ipa_indication_sent && ipa_driver_ready) {
-		ipa_qmi_result(ipa_host_port, ipa_register_node, ipa_register_port, QMI_INDICATION, 0, IPA_QMI_INIT_COMPLETE);
-		ipa_indication_sent = true;
-		tell("mpss: ipa: the modem is told that the IPA is all set up (indication %#x)\n", IPA_QMI_INIT_COMPLETE);
-	}
-}
-
-/* The modem's requests to our IPA service. From the link's thread. */
-static void
-ipa_host_receive(__unused void *context, uint32_t node, uint32_t port, const void *data, size_t length)
-{
-	const uint8_t *m = data;
-	uint16_t message, transaction;
-
-	if (length < 7 || m[0] != QMI_REQUEST) {
-		return;
-	}
-	transaction = (uint16_t)(m[1] | m[2] << 8);
-	message = (uint16_t)(m[3] | m[4] << 8);
-	switch (message) {
-	case IPA_QMI_INDICATION_REGISTER:
-		ipa_qmi_result(ipa_host_port, node, port, QMI_RESPONSE, transaction, message);
-		ipa_register_node = node;
-		ipa_register_port = port;
-		ipa_indication_wanted = true;
-		printf("mpss: ipa: the modem registers for the IPA's indication (node %u port %u)\n", node, port);
-		ipa_init_complete();
-		break;
-	case IPA_QMI_DRIVER_INIT_COMPLETE:
-		ipa_qmi_result(ipa_host_port, node, port, QMI_RESPONSE, transaction, message);
-		ipa_uc_ready = true;
-		printf("mpss: ipa: the modem says its IPA driver is up\n");
-		ipa_init_complete();
-		break;
-	case IPA_QMI_INSTALL_FILTER_RULE: {
-		/*
-		 * The modem's uplink filter rules, to be installed in the IPA by the application processor. Android
-		 * answers with the rules' ids echoed (TLV 0x11: a count and the ids), which is what is done here; the
-		 * rules themselves go nowhere yet. The rules come in TLV 0x15 as a count and that many structures of
-		 * 173 bytes each on the wire (ipa_filter_spec_ex_type_v01 as ipa_qmi_service_v01.c encodes it: the
-		 * arrays inside are of fixed length), the id at byte 168 of each (byte 163 in cycle 28 made the modem assert on the ids).
-		 */
-		uint16_t size = 0;
-		const uint8_t *list = qmi_tlv(m, length, 0x15, &size);
-		uint8_t answer[7 + 7 + 3 + 1 + 4 * 64];
-		unsigned at = 7, count = list != NULL && size >= 1 ? list[0] : 0;
-
-		if (list == NULL || size != 1 + count * 173 || count > 64) {
-			ipa_qmi_result(ipa_host_port, node, port, QMI_RESPONSE, transaction, message);
-			printf("mpss: ipa: the modem's filter rules (%u, %u bytes) are not of the shape this knows: answered with success alone\n",
-			    count, size);
-			break;
-		}
-		answer[0] = QMI_RESPONSE;
-		answer[1] = (uint8_t)transaction;
-		answer[2] = (uint8_t)(transaction >> 8);
-		answer[3] = (uint8_t)message;
-		answer[4] = (uint8_t)(message >> 8);
-		answer[at++] = 2;                       /* the result: success */
-		answer[at++] = 4;
-		answer[at++] = 0;
-		answer[at++] = 0;
-		answer[at++] = 0;
-		answer[at++] = 0;
-		answer[at++] = 0;
-		answer[at++] = 0x11;                    /* the ids */
-		answer[at++] = (uint8_t)(1 + 4 * count);
-		answer[at++] = (uint8_t)((1 + 4 * count) >> 8);
-		answer[at++] = (uint8_t)count;
-		for (unsigned r = 0; r < count; r++) {
-			memcpy(answer + at, list + 1 + r * 173 + 168, 4);   /* ip_type 4, filter_rule 150, action 4, valid 1, route index 4, valid 1, mux id 4 */
-			at += 4;
-		}
-		answer[5] = (uint8_t)(at - 7);
-		answer[6] = (uint8_t)((at - 7) >> 8);
-		darwin_qrtr_send(ipa_host_port, node, port, answer, at);
-		printf("mpss: ipa: the modem's %u filter rules taken (not installed), their ids answered\n", count);
-		break;
-	}
-	case IPA_QMI_CONFIG:
-	case IPA_QMI_FILTER_INSTALLED_NOTIF:
-	default:
-		/*
-		 * After the handshake the modem asks for the IPA's configuration (0x27), has its uplink filter rules
-		 * installed (0x23) and tells that they are (0x24) -- Android's driver answers each with success and
-		 * little else. Everything it asks is answered so here (the filter rules are not programmed: there is
-		 * no data path yet).
-		 */
-		ipa_qmi_result(ipa_host_port, node, port, QMI_RESPONSE, transaction, message);
-		printf("mpss: ipa: the modem's request %#x (%s) answered with success\n", message,
-		    message == IPA_QMI_CONFIG ? "configuration" : message == IPA_QMI_INSTALL_FILTER_RULE ? "install filter rules" :
-		    message == IPA_QMI_FILTER_INSTALLED_NOTIF ? "filters installed" : "not known here");
-		break;
-	}
-}
-
-/* The modem's answer to our INIT_DRIVER. From the link's thread. */
-static void
-ipa_client_receive(__unused void *context, uint32_t node, uint32_t port, const void *data, size_t length)
-{
-	const uint8_t *m = data;
-	uint16_t size = 0;
-	const uint8_t *value;
-
-	/* every datagram on this port is shown: on 24 October the modem's answer was waited for in vain, if it came at all */
-	printf("mpss: ipa: from node %u port %u, %u bytes:", node, port, (unsigned)length);
-	for (size_t i = 0; i < length && i < 24; i++) {
-		printf(" %02x", m[i]);
-	}
-	printf("%s\n", length > 24 ? " ..." : "");
-	if (length < 7 || m[0] != QMI_RESPONSE || node != ipa_modem_node || port != ipa_modem_port) {
-		return;
-	}
-	/*
-	 * (the answer to the INIT_DRIVER sent last, by its transaction -- as dms_receive() counts its own: a late answer to
-	 * one sent before, to a service of the modem's that has gone and come back since, is not this one's)
-	 */
-	value = qmi_tlv(m, length, 2, &size);
-	if ((m[3] | m[4] << 8) == IPA_QMI_INIT_DRIVER && (uint16_t)(m[1] | m[2] << 8) == ipa_transaction && value != NULL && size == 4) {
-		uint16_t result = (uint16_t)(value[0] | value[1] << 8), error = (uint16_t)(value[2] | value[3] << 8);
-
-		tell("mpss: ipa: the modem %s our INIT_DRIVER (result %u, error %u)\n", result == 0 ? "ACCEPTS" : "REFUSES", result, error);
-		ipa_driver_ready = result == 0;
-		ipa_init_complete();
-	}
-}
-
-/* The IPA's local memory as IPA v4.11 lays it out (Linux: ipa_data-v4.11.c), told to the modem. */
-static void
-ipa_init_driver(void)
-{
-	uint8_t packet[200];
-	unsigned at = 7;
-	uint32_t routes = 8;                    /* the route tables' entries the modem may use: indices 0..7 of 15 (Android's driver:
-	                                         * v4_modem_rt_index_hi 7; its log "num_indices 7"); modem_ipa_routes=N */
-	const uint32_t o = ipa_mem_offset;
-
-	PE_parse_boot_argn("modem_ipa_routes", &routes, sizeof(routes));
-
-	ipa_transaction = (uint16_t)(ipa_transaction + 1 == 0 ? 1 : ipa_transaction + 1);
-	packet[0] = QMI_REQUEST;
-	packet[1] = (uint8_t)ipa_transaction;
-	packet[2] = (uint8_t)(ipa_transaction >> 8);
-	packet[3] = IPA_QMI_INIT_DRIVER;
-	packet[4] = 0;
-	at += qmi_put_u32(packet + at, 0x10, 3);                                /* platform: 3 = MSM Android (Android's log: "platform_type 3"; 1 is a data card) */
-	at += qmi_put_pair(packet + at, 0x11, o + 0x0688, o + 0x0688 + 0x0240 - 1); /* the modem's headers */
-	at += qmi_put_pair(packet + at, 0x12, o + 0x0508, routes - 1);          /* IPv4 routes */
-	at += qmi_put_pair(packet + at, 0x13, o + 0x0608, routes - 1);          /* IPv6 routes */
-	at += qmi_put_u32(packet + at, 0x14, o + 0x0308);                       /* IPv4 filters */
-	at += qmi_put_u32(packet + at, 0x15, o + 0x0408);                       /* IPv6 filters */
-	at += qmi_put_pair(packet + at, 0x16, o + 0x27d8, 0x800);               /* the modem's own region (Android: modem_ofst 0x27d8, 0x800) */
-	at += qmi_put_u32(packet + at, 0x17, 16);                               /* our endpoint for its control messages (AP_MODEM_RX) */
-	{
-		/*
-		 * TLV 0x18 is "is_ssr_bootup" to Android's driver (skip_uc_load to Linux's): whether the modem is
-		 * being restarted with the IPA's microcontroller already loaded. Android leaves it out on the first
-		 * boot (its log: "is_ssr_bootup 0", not sent), and the modem then loads the microcontroller itself
-		 * (its "booted" events follow the answer). Sent as 1 with modem_ipa_skip_uc=1 only.
-		 */
-		uint32_t skip = 0;
-
-		PE_parse_boot_argn("modem_ipa_skip_uc", &skip, sizeof(skip));
-		if (skip != 0) {
-			packet[at++] = 0x18;
-			packet[at++] = 1;
-			packet[at++] = 0;
-			packet[at++] = 1;
-		}
-	}
-	at += qmi_put_pair(packet + at, 0x19, o + 0x0ad0, o + 0x0ad0 + 0x0ac0 - 1); /* the modem's processing contexts (Android: 0xad0, 0xac0) */
-	at += qmi_put_pair(packet + at, 0x1b, o + 0x0488, routes - 1);          /* hashed IPv4 routes */
-	at += qmi_put_pair(packet + at, 0x1c, o + 0x0588, routes - 1);          /* hashed IPv6 routes */
-	at += qmi_put_u32(packet + at, 0x1d, o + 0x0288);                       /* hashed IPv4 filters */
-	at += qmi_put_u32(packet + at, 0x1e, o + 0x0388);                       /* hashed IPv6 filters */
-	at += qmi_put_u32(packet + at, 0x1f, o + 0x1d00);                       /* the modem's quota statistics (Android: stats_quota_q6 0x1d00, 0x30) */
-	at += qmi_put_u32(packet + at, 0x20, 0x30);
-	at += qmi_put_u32(packet + at, 0x21, o + 0x27b0);                       /* drop statistics (Android: stats_drop 0x27b0, 0x20) */
-	at += qmi_put_u32(packet + at, 0x22, 0x20);
-	packet[5] = (uint8_t)(at - 7);
-	packet[6] = (uint8_t)((at - 7) >> 8);
-	printf("mpss: ipa: about to ask the modem's IPA driver (node %u port %u) to initialize with the IPA's memory layout (%u bytes, "
-	    "offset %#x)\n", ipa_modem_node, ipa_modem_port, at, o);
-	if (darwin_qrtr_send(ipa_client_port, ipa_modem_node, ipa_modem_port, packet, at) != 0) {
-		printf("mpss: ipa: INIT_DRIVER not sent\n");
-	}
-	if (!darwin_boot_option("modem_ipa_no_probe")) {
-		/*
-		 * A probe: a request of a message the service has no handler for. A QMI service answers it with an
-		 * error (invalid message id) at once -- or, if the modem's IPA driver is stuck before its service's
-		 * loop, not at all. Whether anything comes back tells which (24 October: INIT_DRIVER got no answer).
-		 */
-		uint8_t probe[7] = { QMI_REQUEST, 0x7e, 0x00, 0xff, 0x7f, 0, 0 };
-
-		if (darwin_qrtr_send(ipa_client_port, ipa_modem_node, ipa_modem_port, probe, sizeof(probe)) == 0) {
-			printf("mpss: ipa: a probe sent to the modem's IPA service too (message 0x7fff, transaction 0x7e): an error back means it listens\n");
-		}
-	}
-}
-
-static void
-ipa_client_server(__unused void *context, bool arrived, uint32_t service, __unused uint32_t version, uint32_t instance, uint32_t node,
-    uint32_t port)
-{
-	if (service != IPA_QMI_SERVICE || instance != 2) {
-		return;
-	}
-	if (arrived) {
-		ipa_modem_node = node;
-		ipa_modem_port = port;
-		/* (a new INIT_DRIVER, and its answer and the indication after it, this service's: none of the last one's kept) */
-		ipa_driver_ready = ipa_indication_sent = false;
-		ipa_init_driver();
-	} else {
-		ipa_modem_node = ipa_modem_port = 0;
-		ipa_driver_ready = ipa_indication_sent = ipa_indication_wanted = false;
-	}
-}
-
-static bool
-ipa_qmi_start(void)
-{
-	if (darwin_boot_option("modem_no_ipa_qmi")) {
-		return false;
-	}
-	if (ipa_host_port == NULL) {
-		ipa_host_port = darwin_qrtr_open(&qrtr.ops, ipa_host_receive, NULL, NULL);
-	}
-	if (ipa_client_port == NULL) {
-		ipa_client_port = darwin_qrtr_open(&qrtr.ops, ipa_client_receive, ipa_client_server, NULL);
-		if (ipa_client_port != NULL) {
-			darwin_qrtr_lookup(ipa_client_port, IPA_QMI_SERVICE, 1, 2);
-		}
-	}
-	ipa_driver_ready = ipa_indication_sent = ipa_indication_wanted = ipa_uc_ready = false;
-	return ipa_host_port != NULL && ipa_client_port != NULL;
-}
-
-static void
-ipa_qmi_stop(void)
-{
-	if (ipa_host_port != NULL) {
-		darwin_qrtr_close(ipa_host_port);
-		ipa_host_port = NULL;
-	}
-	if (ipa_client_port != NULL) {
-		darwin_qrtr_close(ipa_client_port);
-		ipa_client_port = NULL;
-	}
-	ipa_modem_node = ipa_modem_port = 0;
 }
 
 /* ---- step 8: GLINK's queues, looked at -------------------------------------------------------------- */

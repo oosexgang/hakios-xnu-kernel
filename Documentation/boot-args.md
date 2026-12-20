@@ -433,17 +433,13 @@ beside the code, so the file named in each heading has the full explanation.
 | `modem_ipa_fw` | modem_ipa_fw=0 leaves it out. |
 | `modem_ipa_gsi_enable` | modem_ipa_gsi_enable=1 the IPA's DMA engine switched on from here, as Android does, not by TrustZone alone |
 | `modem_ipa_item` | (modem_ipa_item=0: not; our SMMU context maps all of DDR, so the item needs no mapping of its own). |
-| `modem_ipa_no_probe` | modem_ipa_no_probe=1 the IPA handshake without the probe that follows it |
 | `modem_ipa_quiet` | modem_ipa_quiet=1 the IPA's state not read for the log |
 | `modem_ipa_raw` | modem_ipa_raw=1 the IPA's memory and registers left as its firmware has them: no data path |
-| `modem_ipa_routes` | v4_modem_rt_index_hi 7; its log "num_indices 7"); modem_ipa_routes=N |
-| `modem_ipa_skip_uc` | Sent as 1 with modem_ipa_skip_uc=1 only. |
 | `modem_ipa_smmu_off` | modem_ipa_smmu_off=1 no translation of ours set up for the IPA |
 | `modem_keep` | What is started is stopped: when the steps are over (unless modem_keep=1, and then when the run ends), and on a panic's way back to the loader. |
 | `modem_listen` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
 | `modem_nas_wait` | "signal info" every second for modem_nas_wait seconds (default 30), or until the modem says it is registered and how strong the signal is |
 | `modem_new` | More boot-args: modem_new=K, modem_pause=MS, |
-| `modem_no_ipa_qmi` | modem_no_ipa_qmi=1 no IPA handshake |
 | `modem_no_nav` | modem_no_nav=1 ... and given to the modem alone, without its navigation side |
 | `modem_no_tftp` | modem_no_tftp=1 none of the services beside its file systems: no TFTP, no registry, no IPA handshake |
 | `modem_online` | 11 talks QMI: DMS "operating mode online" (modem_online=0: not), then NAS "serving system" and "signal info" every second for modem_nas_wait seconds (default 30), or until the modem says it is registered and how strong the signal is |
@@ -628,6 +624,15 @@ beside the code, so the file named in each heading has the full explanation.
 | --- | --- |
 | `modem_ipa_data_off` | modem_ipa_data_off=1: none of this. modem_ipa_data_trace=1: a line per packet. |
 | `modem_ipa_data_trace` | modem_ipa_data_trace=1: a line per packet. |
+
+### `bsd/dev/board/ipa_qmi.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_ipa_no_probe` | modem_ipa_no_probe=1 the IPA handshake without the probe that follows it |
+| `modem_ipa_routes` | modem_ipa_routes=N how many entries of each route table are the modem's (default 8) |
+| `modem_ipa_skip_uc` | modem_ipa_skip_uc=1 the modem told that the IPA's microcontroller is loaded already |
+| `modem_no_ipa_qmi` | modem_no_ipa_qmi=1 no IPA handshake |
 
 ### `bsd/dev/board/synaptics.c`
 
