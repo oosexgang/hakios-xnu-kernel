@@ -1314,13 +1314,11 @@ ipa_hardware_init(void)
 /*
  * The IPA reaches memory through the application processors' SMMU (dt of Linux: iommus 0x480 and
  * 0x482 of apps_smmu), where a stream nobody matches faults, and the hypervisor grants no bypass
- * (tried on 24 October: the S2CR stayed "fault"). So, as the Wi-Fi's radio has (board/wifi.c,
- * radio_space_on(), where the formats and the order of programming are explained): a translation
- * context of our own, with the first free match register and the lowest free context, and page
- * tables of ours. The IPA, though, is shown memory as it is: one table of 2 MB blocks maps the
- * gigabyte of DDR from 0x80000000 (the shared memory, the modem's memory, our buffers) onto
- * itself, uncached, and one block the SoC's internal memory at 0x146a8000 (Linux's ipa_mem_data:
- * imem), as a device. Put back when the IPA is stopped (modem_ipa_smmu_off=1: not done at all).
+ * (tried on 24 October: the S2CR stayed "fault"). So, as the Wi-Fi's radio has, a space of its own
+ * (board/smmu_space.h). The IPA, though, is shown memory as it is: the DDR from 0x80000000 (the
+ * shared memory, the modem's memory, our buffers) onto itself, uncached, and 2 MB with the SoC's
+ * internal memory at 0x146a8000 (Linux's ipa_mem_data: imem), as a device. Put back when the IPA
+ * is stopped (modem_ipa_smmu_off=1: not done at all).
  *
  * The hypervisor checks what is written to a match register against the masters it knows (the
  * device tree's "iommus" entries, stream and mask): on 24 October one register with stream 0x480
@@ -1335,191 +1333,38 @@ static uint32_t ipa_stream = IPA_STREAM_DEFAULT, ipa_stream_uc = IPA_STREAM_UC_D
 static uint64_t ipa_space_ddr = 0x80000000ull;  /* where DDR starts in the SoC's map (dt: memory): a gigabyte from here, as it is */
 #define IPA_IMEM_DEFAULT        0x14600000u   /* the 2 MB block that holds the SoC internal memory (dt: qcom,msm-imem) */
 static uint32_t ipa_imem = IPA_IMEM_DEFAULT;
-static struct block apps_smmu = { "apps smmu", 0x15000000, 0x2000 };
-static struct block apps_smmu_second = { "apps smmu", 0, 0x1000 };
-static struct block apps_smmu_context = { "apps smmu, the IPA's context", 0, 0x1000 };
-#include "smmu.h"                    /* its registers, by their names in Linux's arm-smmu */
-#define SMMU_SGFSYNR0           0x050
-#define SMMU_SCTLR_ON           (1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 8 | 1u << 12)
-#define IPA_BLOCK               (1ull | 0ull << 2 | 1ull << 6 | 2ull << 8 | 1ull << 10 | 1ull << 11)  /* a 2 MB block, uncached, RW, shared */
-#define IPA_BLOCK_DEVICE        (1ull | 2ull << 2 | 1ull << 6 | 2ull << 8 | 1ull << 10 | 1ull << 11)
-#define IPA_TABLE               3ull            /* a table entry of the root */
+#include "smmu_space.h"
 extern lck_mtx_t darwin_smmu_lock;
-static struct {
-	bool on;
-	uint32_t page, pages, match, match_uc, context, old_smr, old_s2cr, old_smr_uc, old_s2cr_uc, old_sctlr;
-	vm_offset_t tables;                     /* three pages: the root, the DDR gigabyte's blocks, the SoC's */
-} ipa_space;
+#define IPA_DDR_GIGABYTES       8               /* (the phone has 6 or 8 from 0x80000000: the data path's buffers, board/ipa.c, are anywhere) */
+
+static struct darwin_smmu_space ipa_space = { .who = "mpss: ipa", .say = say, .loud = tell, .streams = 2 };
 
 static void
-ipa_space_faults(const char *when)
-{
-	uint32_t status, global;
-
-	if (!ipa_space.on) {
-		return;
-	}
-	status = rd(apps_smmu_context.base + SMMU_CB_FSR);
-	global = rd(apps_smmu.base + SMMU_SGFSR);
-	if ((status & SMMU_FSR_ALL) == 0 && global == 0) {
-		printf("mpss: ipa: %s: the SMMU has refused the IPA nothing (context %u)\n", when, ipa_space.context);
-		return;
-	}
-	tell("mpss: ipa: %s: THE SMMU HAS REFUSED A REQUEST OF THE IPA'S: context %u: status %#x, address %#llx, syndrome %#x; the SMMU "
-	    "as a whole: status %#x, syndromes %#x %#x\n", when, ipa_space.context, status,
-	    (uint64_t)rd(apps_smmu_context.base + SMMU_CB_FAR + 4) << 32 | rd(apps_smmu_context.base + SMMU_CB_FAR),
-	    rd(apps_smmu_context.base + SMMU_CB_FSYNR0), global, rd(apps_smmu.base + SMMU_SGFSYNR0), rd(apps_smmu.base + SMMU_SGFSYNR1));
-	wr(apps_smmu_context.base + SMMU_CB_FSR, SMMU_FSR_ALL);
-}
-
-static bool
 ipa_space_on(void)
 {
-	bool used[256] = { false };
-	uint32_t scr0, idr0, idr1, matches, contexts, sees = 1u << 31 | ipa_stream, sees_uc = 1u << 31 | ipa_stream_uc;
-	uint64_t *root, *ddr, *soc, ttbr;
-
-	if (ipa_space.on) {
-		return true;
-	}
 	lck_mtx_lock(&darwin_smmu_lock);
-	need(&apps_smmu);
-	scr0 = rd(apps_smmu.base + SMMU_SCR0);
-	idr0 = rd(apps_smmu.base + SMMU_IDR0);
-	idr1 = rd(apps_smmu.base + SMMU_IDR1);
-	matches = idr0 & 0xff;
-	contexts = idr1 & 0xff;
-	ipa_space.page = idr1 >> 31 ? 0x10000 : 0x1000;
-	ipa_space.pages = 2u << (idr1 >> 28 & 7);
-	if ((scr0 & 1u << 3) || 2 * ipa_space.pages * ipa_space.page != 0x100000) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-		printf("mpss: ipa: the SMMU is not of the shape this knows (scr0 %#x, idr1 %#x)\n", scr0, idr1);
-		return false;
-	}
-	ipa_space.match = ipa_space.match_uc = ~0u;
-	for (uint32_t n = 0; n < matches && SMMU_SMR(n) < 0xc00; n++) {
-		uint32_t smr = rd(apps_smmu.base + SMMU_SMR(n)), s2cr = rd(apps_smmu.base + SMMU_S2CR(n));
-
-		if (smr >> 31) {
-			used[s2cr & 0xff] = true;
-		} else if (ipa_space.match == ~0u) {
-			ipa_space.match = n;
-			ipa_space.old_smr = smr;
-			ipa_space.old_s2cr = s2cr;
-		} else if (ipa_space.match_uc == ~0u) {
-			ipa_space.match_uc = n;
-			ipa_space.old_smr_uc = smr;
-			ipa_space.old_s2cr_uc = s2cr;
-		}
-	}
-	for (ipa_space.context = 0; ipa_space.context < contexts && used[ipa_space.context]; ipa_space.context++) {
-	}
-	if (ipa_space.match == ~0u || ipa_space.match_uc == ~0u || ipa_space.context >= contexts) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-		printf("mpss: ipa: the SMMU has not two match registers or no context left\n");
-		return false;
-	}
-	apps_smmu_second.phys = apps_smmu.phys + ipa_space.page;
-	apps_smmu_context.phys = apps_smmu.phys + (ipa_space.pages + ipa_space.context) * ipa_space.page;
-	need(&apps_smmu_second);
-	need(&apps_smmu_context);
-	ipa_space.old_sctlr = rd(apps_smmu_context.base + SMMU_CB_SCTLR);
-	if (ipa_space.old_sctlr & 1) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-		printf("mpss: ipa: context %u of the SMMU is switched on although no stream goes through it: left alone\n", ipa_space.context);
-		return false;
-	}
-	if (ipa_space.tables == 0 &&
-	    kmem_alloc(kernel_map, &ipa_space.tables, 3 * 4096, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-		return false;
-	}
-	root = (uint64_t *)ipa_space.tables;
-	ddr = (uint64_t *)(ipa_space.tables + 4096);
-	soc = (uint64_t *)(ipa_space.tables + 8192);
-	bzero(root, 3 * 4096);
-	for (unsigned i = 0; i < 512; i++) {
-		ddr[i] = (ipa_space_ddr + (uint64_t)i * 0x200000) | IPA_BLOCK;
-	}
-	soc[(ipa_imem >> 21) & 0x1ff] = ipa_imem | IPA_BLOCK_DEVICE;
-	root[ipa_space_ddr >> 30] = kvtophys((vm_offset_t)ddr) | IPA_TABLE;
-	/* the rest of DDR (the phone has 6 or 8 GB from 0x80000000), as 1 GB blocks of the root: the data path's rings and
-	 * buffers (board/ipa.c) are wherever the kernel's memory is */
-	for (unsigned g = (ipa_space_ddr >> 30) + 1; g < (ipa_space_ddr >> 30) + 8; g++) {
-		root[g] = ((uint64_t)g << 30) | IPA_BLOCK;
-	}
-	root[ipa_imem >> 30] = kvtophys((vm_offset_t)soc) | IPA_TABLE;
-	FlushPoC_DcacheRegion(ipa_space.tables, 3 * 4096);
-	darwin_barrier();
-	ttbr = kvtophys(ipa_space.tables) | (uint64_t)ipa_space.context << 48;
-	printf("mpss: ipa: THE SMMU IS ABOUT TO BE WRITTEN: context %u gets our tables (root %#llx: DDR from %#llx as it is, 1 GB, and "
-	    "the SoC's memory at %#llx) and match registers %u and %u send streams %#x and %#x through it (before: smr %#x s2cr %#x, "
-	    "smr %#x s2cr %#x, sctlr %#x)\n", ipa_space.context, ttbr & 0x0000fffffffff000ull, ipa_space_ddr, (uint64_t)ipa_imem, ipa_space.match,
-	    ipa_space.match_uc, ipa_stream, ipa_stream_uc, ipa_space.old_smr, ipa_space.old_s2cr, ipa_space.old_smr_uc, ipa_space.old_s2cr_uc,
-	    ipa_space.old_sctlr);
-	wr(apps_smmu_context.base + SMMU_CB_SCTLR, 0);
-	wr(apps_smmu_second.base + SMMU_CBA2R(ipa_space.context), SMMU_CBA2R_64_BIT);
-	wr(apps_smmu_second.base + SMMU_CBAR(ipa_space.context), SMMU_CBAR_STAGE_1);
-	wr(apps_smmu_context.base + SMMU_CB_TCR2, SMMU_TCR2);
-	wr(apps_smmu_context.base + SMMU_CB_TCR, SMMU_TCR_39_BITS);
-	wr(apps_smmu_context.base + SMMU_CB_TTBR0, (uint32_t)ttbr);
-	wr(apps_smmu_context.base + SMMU_CB_TTBR0 + 4, (uint32_t)(ttbr >> 32));
-	wr(apps_smmu_context.base + SMMU_CB_TTBR1, 0);
-	wr(apps_smmu_context.base + SMMU_CB_TTBR1 + 4, 0);
-	wr(apps_smmu_context.base + SMMU_CB_MAIR0, SMMU_MAIR0);
-	wr(apps_smmu_context.base + SMMU_CB_MAIR1, 0);
-	wr(apps_smmu_context.base + SMMU_CB_FSR, SMMU_FSR_ALL);
-	wr(apps_smmu_context.base + SMMU_CB_TLBIASID, ipa_space.context);
-	wr(apps_smmu_context.base + SMMU_CB_TLBSYNC, 1);
-	for (unsigned ms = 0; rd(apps_smmu_context.base + SMMU_CB_TLBSTATUS) & 1; ms++) {
-		if (ms == 100) {
-			lck_mtx_unlock(&darwin_smmu_lock);
-			printf("mpss: ipa: the SMMU does not finish forgetting old translations\n");
-			return false;
-		}
-		sleep_ms(1);
-	}
-	wr(apps_smmu_context.base + SMMU_CB_SCTLR, SMMU_SCTLR_ON);
-	ipa_space.on = true;
-	wr(apps_smmu.base + SMMU_S2CR(ipa_space.match), ipa_space.context);
-	wr(apps_smmu.base + SMMU_SMR(ipa_space.match), sees);
-	wr(apps_smmu.base + SMMU_S2CR(ipa_space.match_uc), ipa_space.context);
-	wr(apps_smmu.base + SMMU_SMR(ipa_space.match_uc), sees_uc);
-	if (rd(apps_smmu.base + SMMU_SMR(ipa_space.match)) != sees ||
-	    (rd(apps_smmu.base + SMMU_S2CR(ipa_space.match)) & 0x300ff) != ipa_space.context ||
-	    rd(apps_smmu.base + SMMU_SMR(ipa_space.match_uc)) != sees_uc ||
-	    (rd(apps_smmu.base + SMMU_S2CR(ipa_space.match_uc)) & 0x300ff) != ipa_space.context ||
-	    !(rd(apps_smmu_context.base + SMMU_CB_SCTLR) & 1) || rd(apps_smmu_context.base + SMMU_CB_TTBR0) != (uint32_t)ttbr) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-		printf("mpss: ipa: THE SMMU DID NOT TAKE WHAT WAS WRITTEN: streams %#x and %#x are not both going through context %u (smr %#x "
-		    "s2cr %#x, smr %#x s2cr %#x, sctlr %#x)\n", ipa_stream, ipa_stream_uc, ipa_space.context,
-		    rd(apps_smmu.base + SMMU_SMR(ipa_space.match)), rd(apps_smmu.base + SMMU_S2CR(ipa_space.match)),
-		    rd(apps_smmu.base + SMMU_SMR(ipa_space.match_uc)), rd(apps_smmu.base + SMMU_S2CR(ipa_space.match_uc)),
-		    rd(apps_smmu_context.base + SMMU_CB_SCTLR));
-		return false;
+	ipa_space.stream[0].id = ipa_stream;
+	ipa_space.stream[1].id = ipa_stream_uc;
+	if (!ipa_space.on && darwin_smmu_find(&ipa_space) &&
+	    darwin_smmu_map(&ipa_space, ipa_space_ddr, ipa_space_ddr, (uint64_t)IPA_DDR_GIGABYTES << 30, SMMU_MEMORY) &&
+	    darwin_smmu_map(&ipa_space, ipa_imem, ipa_imem, 0x200000, SMMU_REGISTERS)) {
+		(void)darwin_smmu_on(&ipa_space);
 	}
 	lck_mtx_unlock(&darwin_smmu_lock);
-	tell("mpss: ipa: THE IPA'S STREAMS GO THROUGH CONTEXT %u OF THE SMMU, with our tables (match registers %u and %u)\n", ipa_space.context,
-	    ipa_space.match, ipa_space.match_uc);
-	return true;
 }
 
+/* (on the way back to the loader no lock is taken: the streams and the context are put back all the same, else the IPA's go on
+ * through tables in memory that the loader or the next kernel reuses) */
 static void
 ipa_space_off(void)
 {
-	if (!ipa_space.on) {
-		return;
+	if (!leaving) {
+		lck_mtx_lock(&darwin_smmu_lock);
 	}
-	ipa_space_faults("at the end");
-	lck_mtx_lock(&darwin_smmu_lock);
-	wr(apps_smmu.base + SMMU_SMR(ipa_space.match), ipa_space.old_smr);
-	wr(apps_smmu.base + SMMU_S2CR(ipa_space.match), ipa_space.old_s2cr);
-	wr(apps_smmu.base + SMMU_SMR(ipa_space.match_uc), ipa_space.old_smr_uc);
-	wr(apps_smmu.base + SMMU_S2CR(ipa_space.match_uc), ipa_space.old_s2cr_uc);
-	wr(apps_smmu_context.base + SMMU_CB_SCTLR, ipa_space.old_sctlr);
-	lck_mtx_unlock(&darwin_smmu_lock);
-	ipa_space.on = false;
-	printf("mpss: ipa: the IPA's streams and context %u of the SMMU are put back as they were found\n", ipa_space.context);
+	darwin_smmu_off(&ipa_space);
+	if (!leaving) {
+		lck_mtx_unlock(&darwin_smmu_lock);
+	}
 }
 
 static bool
@@ -1745,21 +1590,9 @@ ipa_firmware_stop(void)
 	/* (this processor's data path first: en1's poll is not to read the GSI once its clock is off) */
 	darwin_ipa_data_stop(leaving);
 	(void)scm("to shut the IPA's firmware down", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, pas_ipa, 0, 0, 0, &answer);
+	ipa_space_off();
 	if (!leaving) {
-		ipa_space_off();
 		ipa_clock(false);
-	} else if (ipa_space.on) {
-		/*
-		 * (on the way back to the loader no lock is taken and nothing is said on the console: the streams and the context
-		 * put back all the same, as the camera's are -- else the IPA's streams go on through tables in memory that the
-		 * loader or the next kernel reuses)
-		 */
-		wr(apps_smmu.base + SMMU_SMR(ipa_space.match), ipa_space.old_smr);
-		wr(apps_smmu.base + SMMU_S2CR(ipa_space.match), ipa_space.old_s2cr);
-		wr(apps_smmu.base + SMMU_SMR(ipa_space.match_uc), ipa_space.old_smr_uc);
-		wr(apps_smmu.base + SMMU_S2CR(ipa_space.match_uc), ipa_space.old_s2cr_uc);
-		wr(apps_smmu_context.base + SMMU_CB_SCTLR, ipa_space.old_sctlr);
-		ipa_space.on = false;
 	}
 }
 
@@ -4663,7 +4496,7 @@ step_nas(void)
 	}
 	if (ipa_loaded && !option("modem_ipa_quiet")) {
 		ipa_status("at the end of step 11");
-		ipa_space_faults("at the end of step 11");
+		(void)darwin_smmu_faults(&ipa_space, "at the end of step 11");
 	}
 	{
 		struct smp2p words;
@@ -5318,7 +5151,7 @@ soc_override(void)
 {
 	static const struct { const char *arg; struct block *block; } blocks[] = {
 		{ "soc_aoss", &aoss }, { "soc_ipcc", &ipcc }, { "soc_rsc", &rsc }, { "soc_smem_lock", &smem_lock },
-		{ "soc_ipa_regs", &ipa_regs }, { "soc_ipa_sram", &ipa_sram }, { "soc_gsi_ee0", &gsi_ee0 }, { "soc_apps_smmu", &apps_smmu },
+		{ "soc_ipa_regs", &ipa_regs }, { "soc_ipa_sram", &ipa_sram }, { "soc_gsi_ee0", &gsi_ee0 },
 	};
 	unsigned said = 0;
 

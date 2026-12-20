@@ -25,6 +25,9 @@ extern char log_text[];
 static uint32_t pending[16];
 static unsigned pending_count;
 
+#define APPS_SMMU_AT    0x15000000u             /* the SMMU: a megabyte of registers that keep what is written */
+static uint32_t smmu_words[0x100000 / 4];
+
 static uint8_t *smem_bytes;                     /* the shared memory: the driver reads it as memory and through rd() */
 
 static bool
@@ -42,6 +45,9 @@ darwin_test_rd(vm_offset_t address)
 		memcpy(&value, (const void *)address, 4);
 		return value;
 	}
+	if (address >= APPS_SMMU_AT && address < APPS_SMMU_AT + sizeof(smmu_words)) {
+		return smmu_words[(address - APPS_SMMU_AT) / 4];
+	}
 	if (address == IPCC_AT + 0x10) {                                /* (IPCC_RECEIVED) */
 		return pending_count ? pending[0] : 0xffffffffu;
 	}
@@ -53,6 +59,10 @@ darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	if (in_smem(address)) {
 		memcpy((void *)address, &value, 4);
+		return;
+	}
+	if (address >= APPS_SMMU_AT && address < APPS_SMMU_AT + sizeof(smmu_words)) {
+		smmu_words[(address - APPS_SMMU_AT) / 4] = (address & 0xfff) == 0x7f4 || (address & 0xfff) == 0x58 ? 0 : value;
 		return;
 	}
 	if (address == IPCC_AT + 0x1c) {                                /* (IPCC_CLEAR): that one heard, the next named */
@@ -119,9 +129,13 @@ host_strnstr(const char *s, const char *find, size_t slen)
 #define VM_WIMG_IO 2
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
+#include "board/board.h"
+static struct darwin_board the_board = { .smmu = { .apps = APPS_SMMU_AT } };
+const struct darwin_board *darwin_board(void) { return &the_board; }
 #include "board/nas.c"
 #include "board/glink.c"                  /* (the engine, for the link of mpss.c) */
 #include "board/qrtr_router.c"
+#include "board/smmu_space.c"
 #define get mpss_get
 #include "board/mpss.c"
 
@@ -568,11 +582,44 @@ rmtfs_no_pieces(void)
 	free(datagram);
 }
 
+/*
+ * The IPA's two streams through one context of the SMMU, each with a match register of its own; memory is where it is; on the
+ * way back to the loader all is put back without a lock, which may be held for good there.
+ */
+static void
+ipa_streams(void)
+{
+	uint32_t *const global = smmu_words, *const bank = &smmu_words[(128 + 3) * 0x1000 / 4];
+	const uint64_t *root;
+
+	global[SMMU_IDR0 / 4] = 8;
+	global[SMMU_IDR1 / 4] = 6u << 28 | 8;
+	for (unsigned n = 0; n < 3; n++) {
+		global[SMMU_SMR(n) / 4] = 1u << 31 | n;
+		global[SMMU_S2CR(n) / 4] = n;
+	}
+	global[SMMU_S2CR(3) / 4] = global[SMMU_S2CR(4) / 4] = 2u << 16;
+	ipa_space_on();
+	CHECK(ipa_space.on && ipa_space.context == 3, "on: %s", log_text);
+	CHECK(global[SMMU_SMR(3) / 4] == (1u << 31 | 0x480) && global[SMMU_SMR(4) / 4] == (1u << 31 | 0x482) && global[SMMU_S2CR(3) / 4] == 3 &&
+	    global[SMMU_S2CR(4) / 4] == 3, "each stream its register, with the mask 0, to the one context");
+	root = (const uint64_t *)(uintptr_t)(bank[SMMU_CB_TTBR0 / 4] | (uint64_t)(bank[SMMU_CB_TTBR0 / 4 + 1] & 0xffff) << 32);
+	for (unsigned gigabyte = 2; gigabyte < 10; gigabyte++) {
+		CHECK(root[gigabyte] == ((uint64_t)gigabyte << 30 | SMMU_MEMORY | 1), "gigabyte %u as it is: %#llx", gigabyte, root[gigabyte]);
+	}
+	CHECK(root[1] == 0 && root[10] == 0 && (root[0] & 3) == 3, "nothing beside DDR and the SoC's own memory");
+	lck_mtx_lock(&darwin_smmu_lock);                /* (held by whoever the panic stopped) */
+	leaving = true;
+	ipa_space_off();
+	CHECK(global[SMMU_SMR(3) / 4] == 0 && global[SMMU_S2CR(3) / 4] == 2u << 16 && global[SMMU_SMR(4) / 4] == 0 && !(bank[0] & 1), "put back");
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
 } scenarios[] = {
 	{ "qrtr_hello_again", qrtr_hello_again },
+	{ "ipa_streams", ipa_streams },
 	{ "intent_told_again", intent_told_again },
 	{ "data_too_long", data_too_long },
 	{ "ipa_late_answer", ipa_late_answer },
