@@ -620,6 +620,62 @@ adreno_cx_ready(void)
 	return true;
 }
 
+/* The CX half off again: the GMU with all it remembers and the SMMU lose their power. The switch takes votes; ours is all this withdraws. */
+static bool
+cx_power_off(void)
+{
+	put(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR, rd(gpucc.base + GPUCC_CX_GDSCR) | GDSC_SW_COLLAPSE);
+	for (int i = 0; i < 1000 && cx_is_on(); i++) {
+		sleep_us(100);
+	}
+	get(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
+	get(&gpucc, "cx_hw_ctrl", GPUCC_CX_HW_CTRL);
+	cx_ours = false;
+	return !cx_is_on();
+}
+
+/* What step 5 turned on in the global controller, once nothing of the GPU's runs: as the phone's start leaves it. */
+static void
+gcc_clocks_back(void)
+{
+	if (gcc_ours.ddrss) {
+		put(&gcc, "ddrss_gpu_axi", GCC_DDRSS_GPU_AXI_CBCR, rd(gcc.base + GCC_DDRSS_GPU_AXI_CBCR) & ~CBCR_ENABLE);
+	}
+	if (gcc_ours.snoc) {
+		put(&gcc, "gpu_snoc_dvm_gfx", GCC_GPU_SNOC_DVM_GFX_CBCR, rd(gcc.base + GCC_GPU_SNOC_DVM_GFX_CBCR) & ~CBCR_ENABLE);
+	}
+	if (gcc_ours.memnoc) {
+		put(&gcc, "gpu_memnoc_gfx", GCC_GPU_MEMNOC_GFX_CBCR, rd(gcc.base + GCC_GPU_MEMNOC_GFX_CBCR) & ~CBCR_ENABLE);
+	}
+	if (gcc_ours.pll_vote) {
+		put(&gcc, "pll votes", GCC_PLL_VOTE, rd(gcc.base + GCC_PLL_VOTE) & ~GCC_PLL_VOTE_GPU_DIV);
+	}
+	bzero(&gcc_ours, sizeof(gcc_ours));
+}
+
+/* A clock of the GPU block running: its control register says on, and the clock is not said to be off */
+static bool
+gpucc_running(uint32_t cbcr)
+{
+	return (rd(gpucc.base + cbcr) & (CBCR_ENABLE | CBCR_OFF)) == CBCR_ENABLE;
+}
+
+/* The register bus's clock, whose control register says nothing on this phone: measured, as cx_ready() does */
+static bool
+ahb_running(void)
+{
+	uint32_t hz = measure_quietly(GPUCC_DEBUG_AHB);
+
+	return hz != MEASURE_FAILED && hz >= 1000000;
+}
+
+/* Whether the GMU, the RSCC and the SMMU have the clocks their registers need. */
+static bool
+gmu_clocks_run(void)
+{
+	return gpucc_running(GPUCC_CX_GMU_CBCR) && gpucc_running(GPUCC_HUB_AON_CBCR) && ahb_running();
+}
+
 /* ---- step 6: the first words from the GPU block ------------------------------------------------------- */
 
 /*
@@ -2205,22 +2261,6 @@ gx_off(void)
 }
 
 /* What step 4 does when it finds the GPU block running: see there. Nothing here has been set up by this kernel. */
-/* A clock of the GPU block running: its control register says on, and the clock is not said to be off */
-static bool
-gpucc_running(uint32_t cbcr)
-{
-	return (rd(gpucc.base + cbcr) & (CBCR_ENABLE | CBCR_OFF)) == CBCR_ENABLE;
-}
-
-/* The register bus's clock, whose control register says nothing on this phone: measured, as cx_ready() does */
-static bool
-ahb_running(void)
-{
-	uint32_t hz = measure_quietly(GPUCC_DEBUG_AHB);
-
-	return hz != MEASURE_FAILED && hz >= 1000000;
-}
-
 static void
 stale_stop(void)
 {
@@ -2229,13 +2269,9 @@ stale_stop(void)
 	 * or failed in it, leaves CX on with them off -- and a register of a block whose clock is off hangs the bus. Then CX
 	 * alone is switched off: a GMU without its clock does not run anyway.)
 	 */
-	if (!gpucc_running(GPUCC_CX_GMU_CBCR) || !gpucc_running(GPUCC_HUB_AON_CBCR) || !ahb_running()) {
+	if (!gmu_clocks_run()) {
 		step_say("the GMU's clocks are off: the GMU, the RSCC and the SMMU are not touched, CX alone switched off\n");
-		put(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR, rd(gpucc.base + GPUCC_CX_GDSCR) | GDSC_SW_COLLAPSE);
-		for (int i = 0; i < 1000 && cx_is_on(); i++) {
-			sleep_us(100);
-		}
-		get(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
+		cx_power_off();
 		return;
 	}
 	need(&gmu);
@@ -2251,12 +2287,7 @@ stale_stop(void)
 	if (adreno_smmu_layout()) {
 		adreno_smmu_off(3);
 	}
-	put(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR, rd(gpucc.base + GPUCC_CX_GDSCR) | GDSC_SW_COLLAPSE);
-	for (int i = 0; i < 1000 && cx_is_on(); i++) {
-		sleep_us(100);
-	}
-	get(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
-	get(&gpucc, "cx_hw_ctrl", GPUCC_CX_HW_CTRL);
+	cx_power_off();
 }
 
 /*
@@ -2381,30 +2412,10 @@ gpu_block_stop(void)
 	 * a6xx_gmu_suspend). The switch takes votes; ours is all this withdraws.
 	 */
 	if (power_off && gpucc_answers()) {
-		put(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR, rd(gpucc.base + GPUCC_CX_GDSCR) | GDSC_SW_COLLAPSE);
-		for (int i = 0; i < 1000 && cx_is_on(); i++) {
-			sleep_us(100);
-		}
-		get(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
-		get(&gpucc, "cx_hw_ctrl", GPUCC_CX_HW_CTRL);
-		cx_off = !cx_is_on();
-		cx_ours = false;
+		cx_off = cx_power_off();
 	}
-	/* (and what step 5 turned on in the global controller, once nothing of the GPU's runs: as the phone's start leaves it) */
 	if (cx_off) {
-		if (gcc_ours.ddrss) {
-			put(&gcc, "ddrss_gpu_axi", GCC_DDRSS_GPU_AXI_CBCR, rd(gcc.base + GCC_DDRSS_GPU_AXI_CBCR) & ~CBCR_ENABLE);
-		}
-		if (gcc_ours.snoc) {
-			put(&gcc, "gpu_snoc_dvm_gfx", GCC_GPU_SNOC_DVM_GFX_CBCR, rd(gcc.base + GCC_GPU_SNOC_DVM_GFX_CBCR) & ~CBCR_ENABLE);
-		}
-		if (gcc_ours.memnoc) {
-			put(&gcc, "gpu_memnoc_gfx", GCC_GPU_MEMNOC_GFX_CBCR, rd(gcc.base + GCC_GPU_MEMNOC_GFX_CBCR) & ~CBCR_ENABLE);
-		}
-		if (gcc_ours.pll_vote) {
-			put(&gcc, "pll votes", GCC_PLL_VOTE, rd(gcc.base + GCC_PLL_VOTE) & ~GCC_PLL_VOTE_GPU_DIV);
-		}
-		bzero(&gcc_ours, sizeof(gcc_ours));
+		gcc_clocks_back();
 	}
 }
 
