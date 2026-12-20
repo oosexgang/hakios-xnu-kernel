@@ -36,6 +36,9 @@ static uint32_t pause_ms = 2200;        /* ... so long, after each announcement 
 static uint32_t fine;                   /* ... and before every single access as well */
 static char last_write[96] = "nothing written";         /* what the run says at its end that it did last */
 
+/* A line about the step being performed, with its number. */
+#define step_say(format, ...)           printf(BRINGUP_OF ": %u: " format, step, ##__VA_ARGS__)
+
 /* A stretch of registers; mapped when a step first needs it. */
 struct block {
 	const char *    name;
@@ -76,14 +79,14 @@ get(struct block *b, const char *name, uint32_t offset)
 
 	need(b);
 	if (step >= new_from && fine && !BRINGUP_SILENT) {
-		printf(BRINGUP_OF ": %u: about to read %s %s at %#x\n", step, b->name, name, b->phys + offset);
+		step_say("about to read %s %s at %#x\n", b->name, name, b->phys + offset);
 		hold(true);
 	}
 	BRINGUP_WATCH(b->name, b->phys + offset);
 	value = rd(b->base + offset);
 	BRINGUP_WATCHED();
 	if (!BRINGUP_SILENT) {
-		printf(BRINGUP_OF ": %u: %s %s (%#x) = %#x\n", step, b->name, name, b->phys + offset, value);
+		step_say("%s %s (%#x) = %#x\n", b->name, name, b->phys + offset, value);
 	}
 	return value;
 }
@@ -94,7 +97,7 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
 {
 	need(b);
 	if (!BRINGUP_SILENT) {
-		printf(BRINGUP_OF ": %u: about to write %s %s at %#x: %#x\n", step, b->name, name, b->phys + offset, value);
+		step_say("about to write %s %s at %#x: %#x\n", b->name, name, b->phys + offset, value);
 		snprintf(last_write, sizeof(last_write), "step %u wrote %#x to %s %s at %#x", step, value, b->name, name, b->phys + offset);
 		hold(true);
 	}
