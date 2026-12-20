@@ -270,6 +270,10 @@
 		// board-data = "bdwlan.elf";   // optional: the file of the radio's board data that the phone's Android loads
 		//                              // (vendor/firmware or the modem partition: bdwlan*, bd_*.elf); board.bin if not said
 		// regdb = "regdb_oem.bin";    // optional: its regulatory database, likewise; regdb.bin if not said
+		// radio-addresses = <0xa0000000>; // optional: where the radio's own addresses begin behind its IOMMU
+		//                              // (the Wi-Fi node's qcom,iommu-dma-addr-pool); 0xa0000000 if not said
+		// msi-register = <0x17a10040>; // optional: the interrupt controller's register the radio writes its
+		//                              // interrupts to (the intc node's reg plus 0x40); 0x17a10040 if not said
 	// };
 
 	// What Darwin's interface is told of the screen (components/statusbar/inject_statusbar.c). Only for a phone whose
