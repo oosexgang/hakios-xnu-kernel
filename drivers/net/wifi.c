@@ -273,15 +273,15 @@ step_smem(void)
 	if (!darwin_soc_smem_peek(SMEM_VERSION, &version, sizeof(version)) || !darwin_soc_smem_peek(SMEM_SIZE - 0x1000, &table, sizeof(table))) {
 		return false;
 	}
-	printf("wifi: %u: the boot loader's version word is %#x; the table of partitions begins %02x %02x %02x %02x, version %u, "
-	    "%u entries\n", step, version, table.magic[0], table.magic[1], table.magic[2], table.magic[3], table.version, table.count);
+	step_say("the boot loader's version word is %#x; the table of partitions begins %02x %02x %02x %02x, version %u, "
+	    "%u entries\n", version, table.magic[0], table.magic[1], table.magic[2], table.magic[3], table.version, table.count);
 	if (version >> 16 != SMEM_VERSION_PARTITIONS || memcmp(table.magic, "$TOC", 4) != 0 || table.version != 1 || table.count > 64) {
-		printf("wifi: %u: that is not the layout this knows (version 12, everything in partitions)\n", step);
+		step_say("that is not the layout this knows (version 12, everything in partitions)\n");
 		return false;
 	}
 	for (uint32_t i = 0; i < table.count; i++) {
 		if (darwin_soc_smem_peek(SMEM_SIZE - 0x1000 + sizeof(table) + i * sizeof(entry), &entry, sizeof(entry))) {
-			printf("wifi: %u: partition %u: processors %#x and %#x, at %#x, %#x bytes, flags %#x, alignment %u\n", step, i,
+			step_say("partition %u: processors %#x and %#x, at %#x, %#x bytes, flags %#x, alignment %u\n", i,
 			    entry.host0, entry.host1, SMEM_PHYS + entry.offset, entry.size, entry.flags, entry.cacheline);
 		}
 	}
@@ -289,12 +289,12 @@ step_smem(void)
 	show_partition_of("everybody", SMEM_GLOBAL, SMEM_GLOBAL);
 
 	at = smem_item(ITEM_SMP2P_OURS, &size);
-	printf("wifi: %u: item %u, SMP2P from us to the DSP: %s\n", step, ITEM_SMP2P_OURS, at ? "there" : "not there");
+	step_say("item %u, SMP2P from us to the DSP: %s\n", ITEM_SMP2P_OURS, at ? "there" : "not there");
 	show_crash_reason();
 	if (dsp_words(&words)) {
 		show_words("item 617, SMP2P from the DSP to us, IS THERE (the DSP has run since the phone was started)", &words);
 	} else {
-		printf("wifi: %u: item %u, SMP2P from the DSP to us: not there (the DSP has not run since the phone was started)\n", step,
+		step_say("item %u, SMP2P from the DSP to us: not there (the DSP has not run since the phone was started)\n",
 		    ITEM_SMP2P_THEIRS);
 	}
 	return true;
@@ -340,7 +340,7 @@ step_mailbox(void)
 	size = get(&aoss, "our mailbox's size", QMP_OUR_BOX_SIZE);
 	box = get(&aoss, "our mailbox", QMP_OUR_BOX);
 	if (magic != QMP_MAGIC_VALUE) {
-		printf("wifi: %u: that is not the mailbox's description\n", step);
+		step_say("that is not the mailbox's description\n");
 		return false;
 	}
 	if (qmp_box_usable(box, size, aoss.size)) {
@@ -387,7 +387,7 @@ show_rpmh_resource(const char *name, const char *what)
 	int at = 0;
 
 	if (entry == NULL) {
-		printf("wifi: %u: RPMh has no \"%s\" (%s)\n", step, name, what);
+		step_say("RPMh has no \"%s\" (%s)\n", name, what);
 		return;
 	}
 	levels[0] = 0;
@@ -402,7 +402,7 @@ show_rpmh_resource(const char *name, const char *what)
 			at += snprintf(levels + at, sizeof(levels) - (size_t)at, " %u", level[l]);
 		}
 	}
-	printf("wifi: %u: RPMh has \"%s\" at %#x (%s)%s\n", step, name, entry->address, what, levels);
+	step_say("RPMh has \"%s\" at %#x (%s)%s\n", name, entry->address, what, levels);
 }
 
 /*
@@ -430,7 +430,7 @@ step_rpmh(void)
 
 	announce("look up the supplies involved in the boot loader's list of RPMh resources (the command database)");
 	if (darwin_soc_cmd_db() == NULL) {
-		printf("wifi: %u: the list is not there\n", step);
+		step_say("the list is not there\n");
 		return false;
 	}
 	show_rpmh_resource("cx.lvl", "the DSP's logic; dt: vdd_cx of qcom,wpss@8a00000, asked 384 while it boots");
@@ -443,7 +443,7 @@ step_rpmh(void)
 		if (darwin_board()->wifi.supply[i][0] != 0) {
 			show_rpmh_resource(darwin_board()->wifi.supply[i], rails[i]);
 		} else {
-			printf("wifi: %u: %s: the board file does not name it (wifi { } supplies)\n", step, rails[i]);
+			step_say("%s: the board file does not name it (wifi { } supplies)\n", rails[i]);
 		}
 	}
 
@@ -452,16 +452,16 @@ step_rpmh(void)
 	id = get(&rsc, "id", RSC_ID);
 	config = get(&rsc, "configuration", RSC_CONFIG);
 	if (((id >> 16) & 0xff) >= 3) {
-		printf("wifi: %u: version %u of the sequencer has its registers elsewhere: not read\n", step, (id >> 16) & 0xff);
+		step_say("version %u of the sequencer has its registers elsewhere: not read\n", (id >> 16) & 0xff);
 		return true;
 	}
 	count = (config >> 12) & 0x3f;
 	commands = (config >> 27) & 0x1f;
-	printf("wifi: %u: the operating system's part has %u TCSs of %u commands\n", step, count, commands);
+	step_say("the operating system's part has %u TCSs of %u commands\n", count, commands);
 	for (uint32_t t = 0; t < count && t < 8; t++) {
 		uint32_t enabled = rd(rsc.base + RSC_TCS(t) + TCS_ENABLED);
 
-		printf("wifi: %u: TCS %u (%s): commands enabled %#x, control %#x, status %#x\n", step, t, kinds[t], enabled,
+		step_say("TCS %u (%s): commands enabled %#x, control %#x, status %#x\n", t, kinds[t], enabled,
 		    rd(rsc.base + RSC_TCS(t) + TCS_CONTROL), rd(rsc.base + RSC_TCS(t) + TCS_STATUS));
 		for (uint32_t c = 0; c < commands && c < 16; c++) {
 			uint32_t flags = rd(rsc.base + RSC_TCS(t) + TCS_COMMAND(c));
@@ -472,7 +472,7 @@ step_rpmh(void)
 			if (address == 0 && !(enabled & 1u << c)) {
 				continue;
 			}
-			printf("wifi: %u:   command %u%s: %#x (%.8s + %u) = %#x, flags %#x\n", step, c, enabled & 1u << c ? "" :
+			step_say("  command %u%s: %#x (%.8s + %u) = %#x, flags %#x\n", c, enabled & 1u << c ? "" :
 			    " (not enabled)", address, entry ? entry->id : "?", entry ? address - entry->address : 0, value, flags);
 		}
 	}
@@ -548,9 +548,9 @@ step_rails(void)
 	announce("map the PMIC arbiter (where the SoC file's spmi { } has it; the buttons' driver reads through it too) and "
 	    "read its version");
 	known = darwin_spmi_map(&arb);
-	printf("wifi: %u: arbiter version %#x, %u channels\n", step, arb.version, arb.channels);
+	step_say("arbiter version %#x, %u channels\n", arb.version, arb.channels);
 	if (!known) {
-		printf("wifi: %u: this knows versions 5, 7 and 8 of the arbiter only: the supplies are not read\n", step);
+		step_say("this knows versions 5, 7 and 8 of the arbiter only: the supplies are not read\n");
 		return true;
 	}
 
@@ -579,7 +579,7 @@ step_rails(void)
 				    types[peripheral][1]);
 			}
 			if (at > 0 && (at > (int)sizeof(line) - 80 || peripheral == 255)) {
-				printf("wifi: %u: slave %u (%s), peripheral:type/subtype:%s\n", step, slave, slave == 1 ? "PM7325" : "PM8350C",
+				step_say("slave %u (%s), peripheral:type/subtype:%s\n", slave, slave == 1 ? "PM7325" : "PM8350C",
 				    line);
 				at = 0;
 			}
@@ -599,15 +599,16 @@ step_rails(void)
 				problem = spmi_read(channel, 0x40, control, 8);
 			}
 			if (problem != NULL) {
-				printf("wifi: %u: slave %u, the regulator at %#x: %s\n", step, slave, peripheral << 8, problem);
+				step_say("slave %u, the regulator at %#x: %s\n", slave, peripheral << 8, problem);
 				continue;
 			}
-			printf("wifi: %u: slave %u, the regulator at %#x (type %#x/%#x): %s, status %#x %#x (%s); asked %u mV, makes %u "
-			    "mV; mode %#x; registers 0x40..0x47: %02x %02x %02x %02x %02x %02x %02x %02x\n", step, slave, peripheral << 8,
-			    types[peripheral][0], types[peripheral][1], control[6] & 0x80 ? "ENABLED" : "NOT ENABLED", status[0], status[1],
+			step_say("slave %u, the regulator at %#x (type %#x/%#x): %s, status %#x %#x (%s); asked %u mV, makes %u "
+			    "mV; mode %#x; registers 0x40..0x47: %02x %02x %02x %02x %02x %02x %02x %02x\n", slave,
+			    peripheral << 8, types[peripheral][0], types[peripheral][1],
+			    control[6] & 0x80 ? "ENABLED" : "NOT ENABLED", status[0], status[1],
 			    status[0] & 0x80 ? "in regulation" : "not in regulation", (unsigned)(control[0] | control[1] << 8),
-			    (unsigned)(control[2] | control[3] << 8), control[5], control[0], control[1], control[2], control[3], control[4],
-			    control[5], control[6], control[7]);
+			    (unsigned)(control[2] | control[3] << 8), control[5], control[0], control[1], control[2], control[3],
+			    control[4], control[5], control[6], control[7]);
 		}
 	}
 	return true;
@@ -641,14 +642,14 @@ step_pins(void)
 		uint32_t cfg, io;
 
 		if (pin < 0) {
-			printf("wifi: %u: %s: the board file does not say which pin it is (wifi { } pins)\n", step, what[i]);
+			step_say("%s: the board file does not say which pin it is (wifi { } pins)\n", what[i]);
 			continue;
 		}
 		tlmm[i].phys = darwin_board()->pins.tlmm + 0x1000 * (uint64_t)pin;
 		need(&tlmm[i]);
 		cfg = rd(tlmm[i].base + GPIO_CFG);
 		io = rd(tlmm[i].base + GPIO_IO);
-		printf("wifi: %u: gpio%d (%s): configuration %#x: function %u, pull %u, %u mA, %s; reads %u\n", step, pin,
+		step_say("gpio%d (%s): configuration %#x: function %u, pull %u, %u mA, %s; reads %u\n", pin,
 		    what[i], cfg, (cfg >> 2) & 15, cfg & 3, (((cfg >> 6) & 7) + 1) * 2, (cfg & 1u << 9) ? (io & 2 ? "DRIVES HIGH" :
 		    "DRIVES LOW") : "an input", io & 1);
 	}
@@ -670,8 +671,8 @@ image_file(const char *name, uint64_t *size)
 	if (data != NULL) {
 		return data;
 	}
-	printf("wifi: %u: no fw/%s in the small image: put the phone's /vendor/firmware_mnt/image/%s into fw-wifi/ and run "
-	    "userland/build.sh\n", step, name, name);
+	step_say("no fw/%s in the small image: put the phone's /vendor/firmware_mnt/image/%s into fw-wifi/ and run "
+	    "userland/build.sh\n", name, name);
 	return NULL;
 }
 
@@ -706,12 +707,12 @@ step_mailbox_open(void)
 	need(&ipcc);
 	problem = darwin_soc_aop_open(&was_open);
 	if (problem != NULL) {
-		printf("wifi: %u: %s\n", step, problem);
+		step_say("%s\n", problem);
 		return false;
 	}
 	mailbox_opened = true;
-	printf("wifi: %u: THE MAILBOX TO THE ALWAYS-ON PROCESSOR IS OPEN%s; the doorbells say %#x\n", step,
-	    was_open ? ", and was already" : "", rd(ipcc.base + IPCC_RECEIVED));
+	step_say("THE MAILBOX TO THE ALWAYS-ON PROCESSOR IS OPEN%s; the doorbells say %#x\n", was_open ? ", and was already" : "",
+	    rd(ipcc.base + IPCC_RECEIVED));
 	return true;
 }
 
@@ -746,7 +747,7 @@ dsp_shutdown(const char *why)
 {
 	bool ours = dsp_started;                /* (not the DSP of a kernel before this one, shut down before ours is started) */
 
-	printf("wifi: %u: %s: the DSP is asked to stop, then TrustZone to shut it down\n", step, why);
+	step_say("%s: the DSP is asked to stop, then TrustZone to shut it down\n", why);
 	if (!leaving) {
 		if (ours) {
 			/*
@@ -797,13 +798,13 @@ step_header(void)
 			return false;
 		}
 		if (!stopped_by_its_word && !(PE_parse_boot_argn("wifi_again", &again, sizeof(again)) && again)) {
-			printf("wifi: %u: THE DSP IS NOT STARTED AGAIN: it was shut down without having acknowledged a stop, and a start "
-			    "after that has reset the phone (see the top of board/wifi.c; wifi_again=1 to try all the same)\n", step);
+			step_say("THE DSP IS NOT STARTED AGAIN: it was shut down without having acknowledged a stop, and a start "
+			    "after that has reset the phone (see the top of board/wifi.c; wifi_again=1 to try all the same)\n");
 			return false;
 		}
 	} else {
-		printf("wifi: %u: the DSP has left nothing in the shared memory: it has not run since the phone was started, and "
-		    "there is nothing to shut down\n", step);
+		step_say("the DSP has left nothing in the shared memory: it has not run since the phone was started, and "
+		    "there is nothing to shut down\n");
 	}
 
 	announce("hand the image's header to TrustZone to check its signature, in a page of ours, and tell it where the image will be");
@@ -873,7 +874,7 @@ step_start(void)
 	bool had, up, spoke;
 
 	if (!image.placed || !mailbox_opened) {
-		printf("wifi: %u: the image is not in place, or the mailbox not open\n", step);
+		step_say("the image is not in place, or the mailbox not open\n");
 		return false;
 	}
 	PE_parse_boot_argn("wifi_wait", &wait_seconds, sizeof(wait_seconds));
@@ -890,8 +891,8 @@ step_start(void)
 	if (!up) {
 		return false;
 	}
-	printf("wifi: %u: TRUSTZONE HAS AUTHENTICATED THE IMAGE AND LET THE WI-FI DSP OUT OF RESET; watching the shared memory "
-	    "and our doorbell for %u s\n", step, wait_seconds);
+	step_say("TRUSTZONE HAS AUTHENTICATED THE IMAGE AND LET THE WI-FI DSP OUT OF RESET; watching the shared memory "
+	    "and our doorbell for %u s\n", wait_seconds);
 	up = remote_watch(had ? &before : NULL, started, wait_seconds, watch_seconds, NULL, &spoke);
 	return up || spoke;
 }
@@ -1029,7 +1030,7 @@ step_driver(uint32_t how)
 	    "nor written (wifi_lx=1), and nothing is written but datagrams");
 	error = darwin_lx_start();
 	darwin_wifi_memory_faults();
-	printf("wifi: %u: the driver's start returns %d\n", step, error);
+	step_say("the driver's start returns %d\n", error);
 	return error == 0;
 }
 
@@ -1136,31 +1137,31 @@ step_registers(void)
 	bool mission = false;
 
 	if (!darwin_wlfw_registers(&address, &size, &mission)) {
-		printf("wifi: %u: the firmware has not said where the radio's registers are (step 15)\n", step);
+		step_say("the firmware has not said where the radio's registers are (step 15)\n");
 		return false;
 	}
 	/* (board/wlfw.c keeps only the window above; the map below would cover whatever lies at another) */
 	if (!darwin_wifi_radio_window(&window, &window_size) || address != window || size != window_size) {
-		printf("wifi: %u: THE RADIO'S REGISTERS ARE NOT WHERE THEY CAN BE (%#x bytes at %#llx): not mapped\n", step, size, address);
+		step_say("THE RADIO'S REGISTERS ARE NOT WHERE THEY CAN BE (%#x bytes at %#llx): not mapped\n", size, address);
 		return false;
 	}
 	PE_parse_boot_argn("wifi_radio_read", &asked, sizeof(asked));
 	if (asked == 0 || (!mission && asked < 2)) {
-		printf("wifi: %u: THE RADIO'S REGISTERS (%#llx) ARE NOT READ: %s (see the top of this step in board/wifi.c)\n", step,
+		step_say("THE RADIO'S REGISTERS (%#llx) ARE NOT READ: %s (see the top of this step in board/wifi.c)\n",
 		    address, asked == 0 ? "not asked for (wifi_radio_read=1)" : "the firmware is not in mission mode (wifi_mission=1), "
 		    "and outside it a read there has ended the kernel with a bus error (wifi_radio_read=2 to read all the same)");
 		return false;
 	}
 	announce("read the radio's registers where the firmware says they are, the word ath11k touches first before any other; "
 	    "if nothing answers there the kernel ends at that read");
-	printf("wifi: %u: the registers: %#x bytes at %#llx; the firmware %s\n", step, size, address, mission ? "is in mission mode" :
+	step_say("the registers: %#x bytes at %#llx; the firmware %s\n", size, address, mission ? "is in mission mode" :
 	    "IS NOT IN MISSION MODE (wifi_mission=1 gets it there): the state in which the read failed before");
 	radio.phys = (uint32_t)address;
 	radio.size = size;
 	radio.base = ml_io_map_unmappable(radio.phys, radio.size, VM_WIMG_IO);
 	/* A failed map must not be read through. */
 	if (radio.base == 0) {
-		printf("wifi: %u: the radio's registers could not be mapped\n", step);
+		step_say("the radio's registers could not be mapped\n");
 		return false;
 	}
 	for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
@@ -1169,10 +1170,10 @@ step_registers(void)
 		/* ahb.c: which of the three windows a register of the chip is seen through, and where in it */
 		at = chip < RADIO_WINDOW ? chip : (chip ^ RADIO_DATA_PATH) < RADIO_WINDOW ? RADIO_WINDOW + (chip & (RADIO_WINDOW - 1)) :
 		    2 * RADIO_WINDOW + (chip & (RADIO_WINDOW - 1));
-		printf("wifi: %u: about to read the radio's %s (the chip's %#x) at %#x\n", step, words[i].name, chip, radio.phys + at);
+		step_say("about to read the radio's %s (the chip's %#x) at %#x\n", words[i].name, chip, radio.phys + at);
 		snprintf(last_write, sizeof(last_write), "step %u was reading the radio's registers at %#x", step, radio.phys + at);
 		sleep_ms(i == 0 ? pause_ms : 50);
-		printf("wifi: %u: THE RADIO'S %s (%#x) = %#x\n", step, words[i].name, radio.phys + at, rd(radio.base + at));
+		step_say("THE RADIO'S %s (%#x) = %#x\n", words[i].name, radio.phys + at, rd(radio.base + at));
 	}
 	darwin_io_unmap(radio.base, radio.size);
 	return true;
@@ -1192,15 +1193,15 @@ step_qrtr(void)
 	    "port of ours looks the Wi-Fi firmware's service up, as the radio's driver will");
 	port = darwin_qrtr_open(&qrtr.ops, wlfw_receive, wlfw_service, NULL);
 	if (port == NULL || darwin_qrtr_lookup(port, SERVICE_WLFW, 1, 0) != 0) {
-		printf("wifi: %u: no port\n", step);
+		step_say("no port\n");
 		return false;
 	}
 	for (unsigned ms = 0; ms < seconds * 1000 && !(wlfw_port != 0 && ms >= 500); ms++) {
 		sleep_ms(1);
 	}
 	services = darwin_qrtr_services(&qrtr);
-	printf("wifi: %u: QRTR: the DSP is node %u; hellos from it %u; datagrams received %u, sent %u; services it has told of: "
-	    "%u; the Wi-Fi firmware's service: %s\n", step, qrtr.peer, qrtr.hellos, qrtr.in, qrtr.out, services, wlfw_port != 0 ?
+	step_say("QRTR: the DSP is node %u; hellos from it %u; datagrams received %u, sent %u; services it has told of: "
+	    "%u; the Wi-Fi firmware's service: %s\n", qrtr.peer, qrtr.hellos, qrtr.in, qrtr.out, services, wlfw_port != 0 ?
 	    "THERE" : "NOT THERE");
 	if (wlfw_port != 0 && PE_parse_boot_argn("wifi_ask", &ask, sizeof(ask)) && ask) {
 		/*
@@ -1219,14 +1220,14 @@ step_qrtr(void)
 			sleep_ms(1);
 		}
 		if (error != 0 || wlfw_answer == 0) {
-			printf("wifi: %u: %s\n", step, error != 0 ? "THE QUESTION COULD NOT BE SENT" : "no answer within a second");
+			step_say("%s\n", error != 0 ? "THE QUESTION COULD NOT BE SENT" : "no answer within a second");
 		} else {
 			char text[3 * 48 + 1] = "";
 
 			for (uint32_t i = 0; i < wlfw_answer && i < 48; i++) {
 				snprintf(text + 3 * i, 4, " %02x", wlfw_answer_bytes[i]);
 			}
-			printf("wifi: %u: THE SERVICE ANSWERS: %u bytes, beginning%s\n", step, wlfw_answer, text);
+			step_say("THE SERVICE ANSWERS: %u bytes, beginning%s\n", wlfw_answer, text);
 		}
 	}
 	darwin_qrtr_close(port);
@@ -1247,7 +1248,7 @@ darwin_wifi_pause(void)
 bool
 darwin_wifi_dsp_is_up(void)
 {
-	printf("wifi: %u: the driver asks for the firmware's processor: it %s\n", step, dsp_started && glink.channel[CHANNEL_QRTR].open ? "has been up "
+	step_say("the driver asks for the firmware's processor: it %s\n", dsp_started && glink.channel[CHANNEL_QRTR].open ? "has been up "
 	    "since step 11, with the link of step 13" : "IS NOT UP");
 	return dsp_started && glink.channel[CHANNEL_QRTR].open;
 }
