@@ -46,14 +46,14 @@
 #define TFTP_MAX_BLOCK          8000            /* a datagram of ours holds 8192; the modem's intents 0x4400 */
 #define TFTP_MAX_WINDOW         4
 #define TFTP_WRITE_MAX          (1u << 20)      /* the most one file the modem writes may hold */
+#define TFTP_READ_MAX           (64u << 20)     /* ... and one of the firmware's that it reads */
 #define TFTP_IDLE_US            (10ull * 1000000)      /* a transfer the modem has said nothing on for this long is over */
 #define TFTP_TOLD               40              /* reads said in the log one by one; after them only what goes wrong is */
 
 struct tftp_transfer {
 	struct darwin_qrtr_port *port;          /* NULL: the slot is free */
 	uint32_t node, peer;
-	uint8_t *data;                          /* a read: the file, whole, in memory of ours; NULL: an empty one */
-	uint64_t size;
+	struct darwin_firmware file;            /* a read: the file, whole; none: an empty one */
 	uint32_t blksize, wsize, rsize, seek;
 	uint32_t sent;                          /* blocks sent so far */
 	uint32_t last;                          /* the block shorter than the others (perhaps empty) that ends a read; 0: not sent */
@@ -148,7 +148,7 @@ tftp_send_window(struct tftp_transfer *t, uint32_t from)
 		const uint32_t block = from + 1 + w;
 		const uint64_t before = (uint64_t)(block - 1) * t->blksize;     /* what the blocks before it hold */
 		const uint64_t offset = t->seek + before;
-		uint64_t n = offset >= t->size ? 0 : t->size - offset;
+		uint64_t n = offset >= t->file.size ? 0 : t->file.size - offset;
 
 		if (t->rsize != 0) {
 			if (before >= t->rsize) {
@@ -160,7 +160,7 @@ tftp_send_window(struct tftp_transfer *t, uint32_t from)
 		tftp_word(packet, TFTP_DATA);
 		tftp_word(packet + 2, block);
 		if (n != 0) {
-			memcpy(packet + TFTP_HEADER, t->data + offset, (size_t)n);
+			memcpy(packet + TFTP_HEADER, t->file.data + offset, (size_t)n);
 		}
 		if (darwin_qrtr_send(t->port, t->node, t->peer, packet, TFTP_HEADER + (size_t)n) != 0) {
 			break;
@@ -194,7 +194,7 @@ tftp_accept(const struct tftp_transfer *t, const struct tftp_request *r)
 	at = tftp_option(packet, sizeof(packet), at, "blksize", t->blksize);
 	at = tftp_option(packet, sizeof(packet), at, "timeoutms", 1000);
 	if (r->tsize && !t->writing) {
-		at = tftp_option(packet, sizeof(packet), at, "tsize", t->size);
+		at = tftp_option(packet, sizeof(packet), at, "tsize", t->file.size);
 	}
 	at = tftp_option(packet, sizeof(packet), at, "wsize", t->wsize);
 	if (r->rsize != 0) {
@@ -227,9 +227,7 @@ tftp_transfer_end(struct tftp_transfer *t)
 	if (t->port != NULL) {
 		darwin_qrtr_close(t->port);
 	}
-	if (t->data != NULL) {
-		kfree_data(t->data, t->size);
-	}
+	darwin_firmware_release(&t->file);
 	if (t->written != NULL) {
 		kfree_data(t->written, TFTP_WRITE_MAX);
 	}
@@ -404,33 +402,33 @@ tftp_file_of(const char *path)
  * file. Of what it wrote, a copy: a write of the same name finishing meanwhile frees the kept one. False: refused, and said so.
  */
 static bool
-tftp_find(const struct tftp_request *r, uint8_t **data, uint64_t *size)
+tftp_find(const struct tftp_request *r, struct darwin_firmware *found)
 {
 	const int kept = strncmp(r->name, "/readwrite/", 11) == 0 ? tftp_kept(r->name, false) : -1;
 	const char *file;
 	char path[160];
 
-	*data = NULL;
-	*size = 0;
+	*found = (struct darwin_firmware){ 0 };
 	if (kept >= 0) {
+		uint8_t *copy;
+
 		if (tftp_files[kept].size == 0) {
 			return true;                    /* (an empty file: nothing to give back) */
 		}
-		*data = kalloc_data(tftp_files[kept].size, Z_WAITOK);
-		if (*data == NULL) {
+		copy = kalloc_data(tftp_files[kept].size, Z_WAITOK);
+		if (copy == NULL) {
 			tftp_refuse(r, TFTP_ENOENT, "no memory");
 			return false;
 		}
-		*size = tftp_files[kept].size;
-		memcpy(*data, tftp_files[kept].data, (size_t)*size);
+		memcpy(copy, tftp_files[kept].data, tftp_files[kept].size);
+		*found = (struct darwin_firmware){ .data = copy, .size = tftp_files[kept].size, .ours = true };
 		return true;
 	}
 	file = tftp_file_of(r->name);
 	if (file != NULL) {
 		snprintf(path, sizeof(path), "image/%s", file);
-		*data = darwin_mpss_file(path, size);
 	}
-	if (*data == NULL) {
+	if (file == NULL || !darwin_firmware_read(found, "fw", path, TFTP_READ_MAX)) {
 		tftp_refuse(r, TFTP_ENOENT, file == NULL ? "not a path served here" : "file not found");
 		return false;
 	}
@@ -441,26 +439,22 @@ static void
 tftp_read(const struct tftp_request *r)
 {
 	struct tftp_transfer *t;
-	uint8_t *data;
-	uint64_t size;
+	struct darwin_firmware file;
 
-	if (!tftp_find(r, &data, &size)) {
+	if (!tftp_find(r, &file)) {
 		return;
 	}
 	t = tftp_transfer_begin(r);
 	if (t == NULL) {
-		if (data != NULL) {
-			kfree_data(data, size);
-		}
+		darwin_firmware_release(&file);
 		return;
 	}
-	t->data = data;
-	t->size = size;
+	t->file = file;
 	t->rsize = r->rsize;
 	t->seek = r->seek;
 	if (tftp_counts.requests <= TFTP_TOLD) {
 		darwin_mpss_say("mpss: tftp: the modem reads \"%s\": %llu bytes; blocks of %u, window %u, %u asked for, from %u%s\n", r->shown,
-		    size, t->blksize, t->wsize, t->rsize, t->seek, r->options ? "" : " (no options)");
+		    file.size, t->blksize, t->wsize, t->rsize, t->seek, r->options ? "" : " (no options)");
 	}
 	if (r->options) {
 		tftp_accept(t, r);

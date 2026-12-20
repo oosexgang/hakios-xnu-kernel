@@ -23,6 +23,7 @@
 #include <sys/types.h>
 #include <sys/cdefs.h>
 #include "qrtr_router.h"
+#include "firmware.h"
 
 /* A line of the driver's to the logs it goes to now (both; the kernel's own alone on an ordinary start). */
 extern int darwin_mpss_say(const char *format, ...) __printflike(1, 2);

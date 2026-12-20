@@ -16,19 +16,20 @@ static int failures;
 /* the files of /fw/image that there are, without a zero at their end, as files are */
 static struct { const char *name, *text; } files[4];
 
-uint8_t *
-darwin_mpss_file(const char *name, uint64_t *size)
+bool
+darwin_firmware_read(struct darwin_firmware *file, const char *root __unused, const char *name, uint64_t most)
 {
+	*file = (struct darwin_firmware){ 0 };
 	for (unsigned f = 0; f < 4; f++) {
 		if (files[f].name != NULL && strcmp(name, files[f].name) == 0) {
 			uint8_t *data = kalloc_data(strlen(files[f].text), 0);
 
-			*size = strlen(files[f].text);
-			memcpy(data, files[f].text, (size_t)*size);
-			return data;
+			memcpy(data, files[f].text, strlen(files[f].text));
+			*file = (struct darwin_firmware){ .data = data, .size = strlen(files[f].text), .ours = true };
+			return file->size <= most;
 		}
 	}
-	return NULL;
+	return false;
 }
 
 #define MODEM_FILE "{\n  \"sr_version\": { \"major\": 1 },\n  \"sr_domain\": { \"soc\": \"msm\", \"domain\": \"modem\",\n" \
