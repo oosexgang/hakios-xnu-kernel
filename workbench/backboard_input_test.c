@@ -31,6 +31,7 @@
 
 /* ---- what the code needs of Darwin's headers --------------------------------------------------- */
 
+#undef __unused
 #define __unused        __attribute__((unused))
 
 typedef const void *CFTypeRef;
@@ -192,6 +193,7 @@ dispatch_source_set_timer(dispatch_source_t s, dispatch_time_t start, uint64_t i
 }
 UNUSED_STUB void dispatch_source_set_event_handler_f(dispatch_source_t s, void (*handler)(void *)) { (void)s; (void)handler; }
 UNUSED_STUB void dispatch_resume(void *o) { (void)o; }
+#define pthread_set_qos_class_self_np test_qos_class   /* (macOS declares its own) */
 UNUSED_STUB int pthread_set_qos_class_self_np(int qos, int relative) { (void)qos; (void)relative; return 0; }
 
 #define NOTIFY_TOKEN_INVALID    (-1)

@@ -30,6 +30,7 @@
 #define nitems(x)			(sizeof((x)) / sizeof((x)[0]))
 #define roundup2(x, y)			(((x) + ((y) - 1)) & (~((y) - 1)))
 #define __containerof(p, type, field)	((type *)(void *)((char *)(p) - offsetof(type, field)))
+#undef __printflike
 #define __printflike(a, b)		__attribute__((__format__(__printf__, a, b)))
 #define MAX_SCHEDULE_TIMEOUT		INT_MAX
 #define TASK_RUNNING			0
@@ -161,7 +162,11 @@ struct dmi_system_id {
  */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
+#ifdef __clang__
+#pragma GCC diagnostic ignored "-Wincompatible-pointer-types-discards-qualifiers"
+#else
 #pragma GCC diagnostic ignored "-Wdiscarded-qualifiers"
+#endif
 #define printf		lx_base_printf
 #define log		lx_base_log
 #define explicit_bzero	lx_base_explicit_bzero

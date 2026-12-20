@@ -298,6 +298,7 @@ sysctl_writes(void)
 
 /* ---- the C library of Darwin's that Linux's has not got -------------------------------------------------------- */
 
+#define getprogname test_getprogname     /* (macOS has both: the test's own all the same) */
 static const char *getprogname(void) { return "SpringBoard"; }
 
 static size_t
@@ -313,6 +314,7 @@ test_strlcpy(char *out, const char *in, size_t size)
 	}
 	return n;
 }
+#undef strlcpy
 #define strlcpy test_strlcpy
 
 /* (what the library says, to standard error as there; glibc's write() would have its answer looked at) */

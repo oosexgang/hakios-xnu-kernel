@@ -221,9 +221,15 @@ for header in CoreFoundation/CoreFoundation.h CoreFoundation/CFPlugInCOM.h CoreA
 	mkdir -p "$DARWIN_STUBS/$(dirname "$header")"
 	: > "$DARWIN_STUBS/$header"
 done
+# (a Mac's sys/ioctl.h takes _IOW() from there: its own, then)
+printf '#ifdef __APPLE__\n#include_next <sys/ioccom.h>\n#endif\n' > "$DARWIN_STUBS/sys/ioccom.h"
+# what a Mac's compiler turns on by itself: blocks, which the parts of the injected libraries below leave out where a
+# compiler has none, and the checking forms of memcpy() and the like, which are macros over the tests' own
+HOST_FLAGS=()
+[ "$(uname -s)" != Darwin ] || HOST_FLAGS=(-fno-blocks -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0)
 for test in audio_plugin_test record_analysis_test brightness_slider_test; do
 	echo "== $test (host${SANITIZE[0]:+, sanitizers})"
-	if "$CC" -std=gnu11 -Wall -Wextra -Werror -Wno-multichar -O2 -pthread "${SANITIZE[@]}" -I"$DARWIN_STUBS" "$HERE/$test.c" \
+	if "$CC" "${HOST_FLAGS[@]}" -std=gnu11 -Wall -Wextra -Werror -Wno-multichar -O2 -pthread "${SANITIZE[@]}" -I"$DARWIN_STUBS" "$HERE/$test.c" \
 		-o "$WORK/$test" -lm; then
 		scenarios "" "$WORK/$test"
 	else
@@ -261,7 +267,7 @@ echo "== backboard_input_test (host${SANITIZE[0]:+, sanitizers})"
 if ! grep -q '^input_thread(' "$WORK/inject26/inject26_input.c"; then
 	echo "FAIL: no input part between the two lines in userland/userland/src/inject26.c"
 	failed=1
-elif "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -I"$WORK/inject26" -I"$HERE/../userland/userland/src" "$HERE/backboard_input_test.c" \
+elif "$CC" "${HOST_FLAGS[@]}" -std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -I"$WORK/inject26" -I"$HERE/../userland/userland/src" "$HERE/backboard_input_test.c" \
 	-o "$WORK/backboard_input_test" -lm; then
 	scenarios "" "$WORK/backboard_input_test"
 else
@@ -278,7 +284,7 @@ echo "== backboard_input16_test (host${SANITIZE[0]:+, sanitizers})"
 if ! grep -q '^input_thread(' "$WORK/inject/inject_input.c"; then
 	echo "FAIL: no input part between the two lines in userland/userland/src/inject.c"
 	failed=1
-elif "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -I"$WORK/inject" -I"$HERE/../userland/userland/src" "$HERE/backboard_input16_test.c" \
+elif "$CC" "${HOST_FLAGS[@]}" -std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -I"$WORK/inject" -I"$HERE/../userland/userland/src" "$HERE/backboard_input16_test.c" \
 	-o "$WORK/backboard_input16_test" -lm; then
 	scenarios "" "$WORK/backboard_input16_test"
 else
@@ -295,7 +301,7 @@ echo "== springboard_remote_test (host${SANITIZE[0]:+, sanitizers})"
 if ! grep -q '^layer_line(' "$WORK/inject_sb/inject_sb_remote.c" || ! grep -q '^switcher(' "$WORK/inject_sb/inject_sb_remote.c"; then
 	echo "FAIL: no layer_line() and switcher() between the two lines in userland/userland/src/inject_sb.c"
 	failed=1
-elif "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -I"$WORK/inject_sb" "$HERE/springboard_remote_test.c" \
+elif "$CC" "${HOST_FLAGS[@]}" -std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -I"$WORK/inject_sb" "$HERE/springboard_remote_test.c" \
 	-o "$WORK/springboard_remote_test"; then
 	scenarios "" "$WORK/springboard_remote_test"
 else

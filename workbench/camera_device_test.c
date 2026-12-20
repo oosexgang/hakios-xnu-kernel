@@ -624,9 +624,11 @@ dispatch_queue_attr_make_with_qos_class(dispatch_queue_attr_t attr, dispatch_qos
 static dispatch_queue_t dispatch_queue_create(const char *label, dispatch_queue_attr_t attr) { (void)label; (void)attr; return (dispatch_queue_t)1; }
 static void dispatch_async_f(dispatch_queue_t queue, void *context, void (*work)(void *)) { (void)queue; work(context); }
 /* the capture thread's class (user interactive, as the preview's frames need): the host's scheduler is left as it is */
+#define pthread_set_qos_class_self_np test_qos_class
 static int pthread_set_qos_class_self_np(unsigned int qos, int relative) { (void)qos; (void)relative; return 0; }
 
 /* the thread's processor time, as Darwin's clock_gettime_nsec_np gives it */
+#define clock_gettime_nsec_np test_clock_nsec
 static uint64_t
 clock_gettime_nsec_np(clockid_t clock)
 {
@@ -759,7 +761,9 @@ static void *test_dlsym(void *handle, const char *name);
 #define write                           test_write
 #define close                           test_close
 #define dlsym                           test_dlsym
+#ifndef __APPLE__                       /* (there it names the calling thread, as on the phone) */
 #define pthread_setname_np(name)        pthread_setname_np(pthread_self(), name)
+#endif
 /* (as cameracaptured's library builds it, with iOS 27's formats; Darwin's uint64_t is an unsigned long long, and the
  * file's initializers leave the fields at the end to be zero) */
 #define DARWIN_IOS27
