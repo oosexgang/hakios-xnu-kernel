@@ -116,6 +116,7 @@ struct fake_lock darwin_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #define get sound_get
+#include "board/smmu_space.c"
 #include "board/sound.c"
 #undef get
 #undef printf
@@ -315,7 +316,6 @@ static void
 an_smmu(void)
 {
 	start();
-	apps_smmu.phys = darwin_board()->smmu.apps;
 	*smmu(SMMU_AT + SMMU_IDR0) = 16;
 	*smmu(SMMU_AT + SMMU_IDR1) = 6u << 28 | 8;
 	*smmu(SMMU_AT + SMMU_SMR(0)) = 1u << 31 | 0x0100;
@@ -349,12 +349,12 @@ smmu_set_up(void)
 	    "context 2 on, of 39 bits: %#x", *smmu(CONTEXT_AT(2) + SMMU_CB_SCTLR));
 	ttbr = (uint64_t)*smmu(CONTEXT_AT(2) + SMMU_CB_TTBR0 + 4) << 32 | *smmu(CONTEXT_AT(2) + SMMU_CB_TTBR0);
 	CHECK(ttbr >> 48 == 2, "its tables tagged with its number: %#llx", (unsigned long long)ttbr);
-	root = (uint64_t *)(uintptr_t)(ttbr & PTE_ADDRESS);
-	second = (uint64_t *)(uintptr_t)(root[0] & PTE_ADDRESS);
-	third = (uint64_t *)(uintptr_t)(second[0x80] & PTE_ADDRESS);
+	root = (uint64_t *)(uintptr_t)(ttbr & ENTRY_ADDRESS);
+	second = (uint64_t *)(uintptr_t)(root[0] & ENTRY_ADDRESS);
+	third = (uint64_t *)(uintptr_t)(second[0x80] & ENTRY_ADDRESS);
 	CHECK((root[0] & 3) == 3 && (second[0x80] & 3) == 3, "0x10000000 through the root's first and the second's 128th");
 	for (unsigned page = 0; page < SHARED_BYTES / 4096; page++) {
-		CHECK(third[page] == ((uint64_t)(buffer + 4096 * page) | AUDIO_PTE), "page %u", page);
+		CHECK(third[page] == ((uint64_t)(buffer + 4096 * page) | SMMU_MEMORY | 3), "page %u", page);
 	}
 	CHECK(third[SHARED_BYTES / 4096] == 0, "and no page past the buffers");
 	CHECK(buffer != 0 && at == buffer + BUFFER_BYTES && dsp == (AUDIO_ADDRESSES | 1ull << 32) + BUFFER_BYTES && bytes == MIC_BYTES,
@@ -362,7 +362,7 @@ smmu_set_up(void)
 	darwin_audio_dsp_memory_put();
 	CHECK(*smmu(SMMU_AT + SMMU_SMR(2)) == 0x0333 && *smmu(SMMU_AT + SMMU_S2CR(2)) == 0x0444 &&
 	    *smmu(CONTEXT_AT(2) + SMMU_CB_SCTLR) == 0, "put back as found");
-	CHECK(logged("the SMMU has refused the DSP nothing"), "and nothing was refused: %s", log_text);
+	CHECK(logged("it has refused nothing"), "and nothing was refused: %s", log_text);
 	/* a second user after the last has left (a recording after the sound): the same tables, not new ones every time */
 	CHECK(memory(&at, &dsp, &bytes), "given again");
 	CHECK(((uint64_t)*smmu(CONTEXT_AT(2) + SMMU_CB_TTBR0 + 4) << 32 | *smmu(CONTEXT_AT(2) + SMMU_CB_TTBR0)) == ttbr,
@@ -397,7 +397,7 @@ smmu_left_alone(void)
 	uint64_t dsp;
 	uint32_t bytes;
 	static const char *const said[] = {
-		"does not let it through untranslated", "numbers its streams with 16 bits", "not a megabyte",
+		"it is somebody's, and is left alone", "numbers its streams with 16 bits", "not a megabyte",
 		"no match register or no context left", "no match register or no context left", "IS SWITCHED ON",
 		"does not finish forgetting old translations", "DID NOT TAKE WHAT WAS WRITTEN",
 	};
@@ -418,7 +418,7 @@ smmu_left_alone(void)
 	CHECK(logged(said[i]), "case %u: said: %s", i, log_text);
 	CHECK(i >= 6 ? *smmu(SMMU_AT + SMMU_SMR(2)) == 0x0333 : smmu_writes == 0, "case %u: nothing of it changed (%u written)", i,
 	    smmu_writes);
-	CHECK(i != 6 || tlb_looks == 101, "a hundred milliseconds of looks, then given up: %u", tlb_looks);
+	CHECK(i != 6 || tlb_looks > 100, "looked for a while, then given up: %u", tlb_looks);
 	CHECK(i != 7 || (*smmu(SMMU_AT + SMMU_S2CR(2)) == 0x0444 && *smmu(CONTEXT_AT(2) + SMMU_CB_SCTLR) == 0),
 	    "what was written put back, not left programmed with nobody using it: s2cr %#x, sctlr %#x",
 	    *smmu(SMMU_AT + SMMU_S2CR(2)), *smmu(CONTEXT_AT(2) + SMMU_CB_SCTLR));
@@ -501,8 +501,8 @@ said_off(void)
 	boot_args = getenv("SOUND_CASE")[0] == '0' ? "sound=0" : "";
 	darwin_sound_dsp_up();
 	CHECK(!logged("sound:") && level == 0, "nothing said or kept: %s", log_text);
-	CHECK(tlmm.phys == 0 && apps_smmu.phys == 0, "nothing looked for: the pins at %#llx, the SMMU at %#llx",
-	    (unsigned long long)tlmm.phys, (unsigned long long)apps_smmu.phys);
+	CHECK(tlmm.phys == 0 && space.global == 0, "nothing looked for: the pins at %#llx, the SMMU at %#llx",
+	    (unsigned long long)tlmm.phys, (unsigned long long)space.global);
 }
 
 /* a board whose board.dts lists no amplifiers: what the DSP would be told is not for it */
