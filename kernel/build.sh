@@ -16,12 +16,14 @@
 # Needs an iPhoneOS SDK and Mach-O tools: Xcode on macOS, or theos/LLVM on Linux; see Documentation/building.md.
 set -e -o pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
+# shellcheck source=../scripts/compat.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../scripts/compat.sh"
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"         # (focaltech_stub)
 K=$DARWIN_KERNEL
 BD=$K/deps
 HOST_OS=$(uname -s)
-JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.logicalcpu)}
+JOBS=${JOBS:-$(nproc)}
 log() { echo "build.sh: $*"; }
 die() { echo "build.sh: $*" >&2; exit 1; }
 link() { [ "$(readlink "$2" 2>/dev/null)" = "$1" ] || ln -sfn "$1" "$2"; }
@@ -128,7 +130,7 @@ if [ ! -d $MACOS26/System/Library/Frameworks/Kernel.framework/Headers/DriverKit 
 	U=https://github.com/socheatsok78/macos-sdks/releases/download/rolling/$MACOS26.tar.xz
 	curl -L --fail --retry 3 -s -o macos26.tar.xz $U || die "download failed: $U"
 	if [ "$HOST_OS" = Darwin ]; then
-		echo "e3dfe99521e8587b1eb820c5d8e21fa3721e629c8fe61e9ea4a89315ae249190  macos26.tar.xz" | shasum -a 256 -c - > /dev/null ||
+		echo "e3dfe99521e8587b1eb820c5d8e21fa3721e629c8fe61e9ea4a89315ae249190  macos26.tar.xz" | sha256sum -c --quiet ||
 			die "$U: unexpected checksum"
 		tar -xJf macos26.tar.xz "*$MACOS26/System/Library/Frameworks/Kernel.framework*" ||
 			die "cannot unpack $U"

@@ -18,6 +18,8 @@ set -e
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=env.sh
 source "$RN/userland/env.sh"
+# shellcheck source=../../scripts/compat.sh
+source "$RN/../scripts/compat.sh"
 
 DROPBEAR=dropbear-2026.94
 DROPBEAR_SHA256=e098034a843699200c8c977a991fff73159735bf795d5f72ef672c41a6b1ae81
