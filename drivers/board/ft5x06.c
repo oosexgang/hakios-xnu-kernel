@@ -141,10 +141,9 @@ ft5x06_wait_us(uint32_t us)
 static void
 show_pin(unsigned pin, const char *what)
 {
-	uint32_t cfg = rd(GPIO_CFG(pin)), io = rd(GPIO_IO(pin));
+	char text[72];
 
-	say("ft5x06: gpio%u (%s): function %u, pull %u, %u mA, %s, reads %u\n", pin, what, (cfg >> 2) & 15, cfg & 3,
-	    (((cfg >> 6) & 7) + 1) * 2, (cfg & CFG_OUTPUT) ? (io & 2 ? "drives high" : "drives low") : "input", io & 1);
+	say("ft5x06: gpio%u (%s): %s\n", pin, what, gpio_text(pin, text));
 }
 
 /* step 1, at a look too: reads of the pin controller only */
