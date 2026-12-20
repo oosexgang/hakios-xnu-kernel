@@ -24,20 +24,22 @@ file_byte(uint64_t at)
 	return (uint8_t)(at * 7 + (at >> 8));
 }
 
-uint8_t *
-darwin_mpss_file(const char *name, uint64_t *size)
+bool
+darwin_firmware_read(struct darwin_firmware *file, const char *root, const char *name, uint64_t most)
 {
 	uint8_t *data;
 
-	if (strcmp(name, "image/mcfg/a.mbn") != 0) {
-		return NULL;
+	CHECK(strcmp(root, "fw") == 0, "%s", root);
+	*file = (struct darwin_firmware){ 0 };
+	if (strcmp(name, "image/mcfg/a.mbn") != 0 || file_size > most) {
+		return false;
 	}
 	data = kalloc_data(file_size, 0);
 	for (uint64_t i = 0; i < file_size; i++) {
 		data[i] = file_byte(i);
 	}
-	*size = file_size;
-	return data;
+	*file = (struct darwin_firmware){ .data = data, .size = file_size, .ours = true };
+	return true;
 }
 
 /* ---- the modem's ----------------------------------------------------------------------------------------------- */

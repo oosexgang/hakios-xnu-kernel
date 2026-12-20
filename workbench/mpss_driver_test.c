@@ -87,11 +87,15 @@ ml_io_map_unmappable(vm_offset_t phys __unused, vm_size_t size, unsigned int fla
 uint64_t kvtophys(vm_offset_t va) { return va; }
 void FlushPoC_DcacheRegion(vm_offset_t va __unused, size_t length __unused) { }
 
+struct darwin_firmware;
 /* (what mpss.c calls elsewhere: these scenarios reach none of it, or nothing of it that answers) */
 const uint8_t *darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused)
 {
 	return NULL;
 }
+bool darwin_firmware_read(struct darwin_firmware *file __unused, const char *root __unused, const char *name __unused,
+    uint64_t most __unused) { return false; }
+void darwin_firmware_release(struct darwin_firmware *file __unused) { }
 int darwin_ufs_read_partition(const char *name __unused, uint64_t offset __unused, uint8_t *to __unused, uint64_t size __unused,
     uint64_t *whole __unused) { return ENXIO; }
 void darwin_ipa_modem_endpoints(uint32_t *to_modem __unused, uint32_t *from_modem __unused) { }

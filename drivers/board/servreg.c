@@ -97,6 +97,8 @@ servreg_read(const char *text, const char *end)
 	return true;
 }
 
+#define SERVREG_FILE_MOST       (64u << 10)     /* (they have a few hundred bytes) */
+
 void
 darwin_servreg_load(void)
 {
@@ -106,20 +108,18 @@ darwin_servreg_load(void)
 	servreg_maps = 0;
 	for (unsigned f = 0; f < countof(files); f++) {
 		char name[64];
-		uint64_t size = 0;
-		uint8_t *data;
+		struct darwin_firmware file;
 
 		snprintf(name, sizeof(name), "image/%s", files[f]);
-		data = darwin_mpss_file(name, &size);
-		if (data == NULL) {
+		if (!darwin_firmware_read(&file, "fw", name, SERVREG_FILE_MOST)) {
 			continue;                       /* (not every phone has each of these domains) */
 		}
-		if (servreg_read((const char *)data, (const char *)data + size)) {
+		if (servreg_read((const char *)file.data, (const char *)file.data + file.size)) {
 			read++;
 		} else {
 			darwin_mpss_say("mpss: servreg: fw/%s: not of the shape this reads\n", name);
 		}
-		kfree_data(data, size);
+		darwin_firmware_release(&file);
 	}
 	darwin_mpss_say("mpss: servreg: %u services, from %u of %u files\n", servreg_maps, read, (unsigned)countof(files));
 	for (unsigned i = 0; i < servreg_maps; i++) {

@@ -9,15 +9,8 @@ static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 
-#define MODEM_HAS_FILES
 #include "modem_service_model.h"
 #include "board/ipa_qmi.c"
-
-uint8_t *
-darwin_mpss_file(const char *name __unused, uint64_t *size __unused)
-{
-	return NULL;
-}
 
 #define MEMORY_AT       0x800u          /* where the phone's register says the local memory begins */
 

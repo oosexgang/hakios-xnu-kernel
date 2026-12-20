@@ -146,8 +146,23 @@ ports_open(void)
 /* ---- the driver's side --------------------------------------------------------------------------------------- */
 
 /* (a test with files or a TrustZone of its own says so before it includes this) */
+void
+darwin_firmware_release(struct darwin_firmware *file)
+{
+	if (file->data != NULL) {
+		void *data = (void *)(uintptr_t)file->data;
+
+		kfree_data(data, file->size);
+	}
+	*file = (struct darwin_firmware){ 0 };
+}
 #ifndef MODEM_HAS_FILES
-uint8_t *darwin_mpss_file(const char *name __unused, uint64_t *size __unused) { return NULL; }
+bool
+darwin_firmware_read(struct darwin_firmware *file, const char *root __unused, const char *name __unused, uint64_t most __unused)
+{
+	*file = (struct darwin_firmware){ 0 };
+	return false;
+}
 #endif
 #ifndef MODEM_HAS_TRUSTZONE
 int32_t darwin_mpss_trustzone(const char *what __unused, uint64_t function __unused, uint64_t arguments __unused,
