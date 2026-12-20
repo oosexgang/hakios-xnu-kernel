@@ -969,8 +969,14 @@ void hm_prewarm_start(void);
 /* render_pipeline.m */
 const void *hm_vs_bytes(arcturus_engine_buffer *const *vs, const uint64_t *offsets, unsigned count, unsigned i, uint64_t need);
 
-/* ArcturusEngineCA.m */
+/* trace.m */
 void hm_note_constants(const void *program, NSString *constants);
 BOOL hm_tracing(void);
+void hm_dump_config(const char *program, arcturus_engine_buffer *const *buffers, const uint64_t *offsets, unsigned count);
+BOOL hm_luma_boost_left_out(const char *program);
+void hm_geom(const char *program, arcturus_engine_buffer *const *vs, const uint64_t *offsets, unsigned count, unsigned vertices, unsigned instances,
+	unsigned baseInstance, const struct arcturus_engine_render_pass *pass);
+BOOL hm_trace_draw(const void *which, const char *program, const struct arcturus_engine_render_pass *pass, arcturus_engine_texture *const *textures, unsigned count,
+	      unsigned primitive, unsigned blend);
 
 #pragma GCC visibility pop
