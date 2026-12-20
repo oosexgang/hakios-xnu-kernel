@@ -152,7 +152,7 @@ darwin_nas_client_open(struct darwin_nas_client *client, const struct darwin_qrt
 	client->transport = transport;
 	client->changed = changed;
 	client->context = context;
-	client->port = transport->open(nas_receive, nas_server, client);
+	client->port = transport->open(transport, nas_receive, nas_server, client);
 	if (client->port == NULL) return -1;
 	error = transport->lookup(client->port, 3, 0, 0);
 	if (error != 0) {

@@ -705,8 +705,9 @@ struct darwin_qrtr_port {
 static struct darwin_qrtr_port router;
 
 static struct darwin_qrtr_port *
-router_open(darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
+router_open(const struct darwin_qrtr_ops *transport, darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
 {
+	(void)transport;
 	memset(&router, 0, sizeof(router));
 	router.receive = receive;
 	router.server = server;

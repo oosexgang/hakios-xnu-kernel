@@ -172,8 +172,9 @@ static uint8_t sent[2048];
 static size_t sent_length;
 
 static struct darwin_qrtr_port *
-fake_open(darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
+fake_open(const struct darwin_qrtr_ops *transport, darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
 {
+	(void)transport;
 	(void)receive;
 	(void)server;
 	(void)context;

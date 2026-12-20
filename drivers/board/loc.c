@@ -332,7 +332,7 @@ darwin_loc_client_open(struct darwin_loc_client *client, const struct darwin_qrt
 	client->transport = transport;
 	client->changed = changed;
 	client->context = context;
-	client->port = transport->open(loc_receive, loc_server, client);
+	client->port = transport->open(transport, loc_receive, loc_server, client);
 	if (client->port == NULL) return -1;
 	error = transport->lookup(client->port, QMI_LOC, 0, 0);
 	if (error != 0) {

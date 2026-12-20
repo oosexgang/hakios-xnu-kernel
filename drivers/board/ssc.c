@@ -997,7 +997,7 @@ darwin_ssc_dsp_up(const struct darwin_qrtr_ops *transport)
 		return;
 	}
 	ssc.transport = transport;
-	ssc.port = transport->open(ssc_receive, ssc_server, NULL);
+	ssc.port = transport->open(transport, ssc_receive, ssc_server, NULL);
 	if (ssc.port == NULL || transport->lookup(ssc.port, QMI_SSC, 1, 0) != 0) {
 		tell("ssc: no port on the audio DSP's router: no sensors\n");
 		return;

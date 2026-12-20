@@ -1606,7 +1606,7 @@ qrtr_fresh(void)
 }
 
 static struct darwin_qrtr_port *
-qrtr_open(darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
+qrtr_open(const struct darwin_qrtr_ops *transport __unused, darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
 {
 	struct darwin_qrtr_port *port = NULL;
 

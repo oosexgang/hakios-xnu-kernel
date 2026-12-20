@@ -2281,7 +2281,7 @@ qrtr_fresh(void)
 }
 
 static struct darwin_qrtr_port *
-qrtr_open(darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
+qrtr_open(const struct darwin_qrtr_ops *transport __unused, darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
 {
 	struct darwin_qrtr_port *port = NULL;
 
@@ -2896,7 +2896,7 @@ static bool
 rmtfs_start(void)
 {
 	if (rmtfs_port == NULL) {
-		rmtfs_port = qrtr_open(rmtfs_receive, NULL, NULL);
+		rmtfs_port = qrtr_open(&qrtr_ops, rmtfs_receive, NULL, NULL);
 	}
 	if (rmtfs_port == NULL) {
 		return false;
@@ -2906,7 +2906,7 @@ rmtfs_start(void)
 	our_servers[0].port = rmtfs_port->number;
 	if (!option("modem_no_tftp")) {
 		if (tftp_port == NULL) {
-			tftp_port = qrtr_open(tftp_receive, NULL, NULL);
+			tftp_port = qrtr_open(&qrtr_ops, tftp_receive, NULL, NULL);
 		}
 		if (tftp_port != NULL) {
 			our_servers[1].service = 4096;          /* TQFTP (below) */
@@ -2914,7 +2914,7 @@ rmtfs_start(void)
 			our_servers[1].port = tftp_port->number;
 		}
 		if (servreg_port == NULL) {
-			servreg_port = qrtr_open(servreg_receive, NULL, NULL);
+			servreg_port = qrtr_open(&qrtr_ops, servreg_receive, NULL, NULL);
 		}
 		if (servreg_port != NULL) {
 			our_servers[2].service = 64;            /* the service registry's locator (below) */
@@ -3356,7 +3356,7 @@ tftp_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 	if (writing) {
 		bzero(t, sizeof(*t));
 		t->written = kalloc_data(TFTP_WRITE_MAX, Z_WAITOK);
-		t->port = t->written == NULL ? NULL : qrtr_open(tftp_transfer_receive, NULL, t);
+		t->port = t->written == NULL ? NULL : qrtr_open(&qrtr_ops, tftp_transfer_receive, NULL, t);
 		if (t->port == NULL) {
 			tftp_transfer_end(t);
 			tftp_error(tftp_port, node, port, TFTP_ENOENT, "no port");
@@ -3429,7 +3429,7 @@ tftp_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 		bzero(t, sizeof(*t));
 		t->borrowed = borrowed;
 	}
-	t->port = qrtr_open(tftp_transfer_receive, NULL, t);
+	t->port = qrtr_open(&qrtr_ops, tftp_transfer_receive, NULL, t);
 	if (t->port == NULL) {
 		if (!t->borrowed) {
 			uint8_t *gone = __DECONST(uint8_t *, file);
@@ -3971,10 +3971,10 @@ ipa_qmi_start(void)
 		return false;
 	}
 	if (ipa_host_port == NULL) {
-		ipa_host_port = qrtr_open(ipa_host_receive, NULL, NULL);
+		ipa_host_port = qrtr_open(&qrtr_ops, ipa_host_receive, NULL, NULL);
 	}
 	if (ipa_client_port == NULL) {
-		ipa_client_port = qrtr_open(ipa_client_receive, ipa_client_server, NULL);
+		ipa_client_port = qrtr_open(&qrtr_ops, ipa_client_receive, ipa_client_server, NULL);
 		if (ipa_client_port != NULL) {
 			qrtr_lookup(ipa_client_port, IPA_QMI_SERVICE, 1, 2);
 		}
@@ -4584,19 +4584,19 @@ static void
 wds_open(void)
 {
 	if (wds_port == NULL && !option("modem_data_off")) {
-		wds_port = qrtr_open(wds_receive, wds_server, NULL);
+		wds_port = qrtr_open(&qrtr_ops, wds_receive, wds_server, NULL);
 		if (wds_port != NULL) {
 			qrtr_lookup(wds_port, QMI_WDS, 0, 0);
 		}
 	}
 	if (dpm_port == NULL && !option("modem_dpm_off") && !option("modem_data_off")) {
-		dpm_port = qrtr_open(dpm_receive, dpm_server, NULL);
+		dpm_port = qrtr_open(&qrtr_ops, dpm_receive, dpm_server, NULL);
 		if (dpm_port != NULL) {
 			qrtr_lookup(dpm_port, QMI_DPM, 0, 0);
 		}
 	}
 	if (wda_port == NULL && !option("modem_wda_off") && !option("modem_data_off")) {
-		wda_port = qrtr_open(wda_receive, wda_server, NULL);
+		wda_port = qrtr_open(&qrtr_ops, wda_receive, wda_server, NULL);
 		if (wda_port != NULL) {
 			qrtr_lookup(wda_port, QMI_WDA, 0, 0);
 		}
@@ -4949,13 +4949,13 @@ static void
 sim_probe_open(void)
 {
 	if (uim_port == NULL) {
-		uim_port = qrtr_open(uim_receive, uim_server, NULL);
+		uim_port = qrtr_open(&qrtr_ops, uim_receive, uim_server, NULL);
 		if (uim_port != NULL) {
 			qrtr_lookup(uim_port, QMI_UIM, 0, 0);
 		}
 	}
 	if (nas2_port == NULL) {
-		nas2_port = qrtr_open(nas2_receive, nas2_server, NULL);
+		nas2_port = qrtr_open(&qrtr_ops, nas2_receive, nas2_server, NULL);
 		if (nas2_port != NULL) {
 			qrtr_lookup(nas2_port, QMI_NAS, 0, 0);
 		}
@@ -5018,7 +5018,7 @@ step_nas(void)
 	announce("look the modem's services up as they come (they take some 30 s): DMS asked to put the modem online as soon as it is "
 	    "there (modem_online=0: not), NAS asked for the serving system and the signal every second, until the modem is registered "
 	    "with a signal read or modem_nas_wait seconds (default 90) are over");
-	dms_port = qrtr_open(dms_receive, dms_server, NULL);
+	dms_port = qrtr_open(&qrtr_ops, dms_receive, dms_server, NULL);
 	if (dms_port == NULL || qrtr_lookup(dms_port, QMI_DMS, 0, 0) != 0) {
 		printf("mpss: %u: no port for DMS\n", step);
 		return false;

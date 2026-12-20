@@ -33,8 +33,9 @@ typedef void (*darwin_qrtr_server_t)(void *context, bool arrived, uint32_t servi
  * what open() was given.
  */
 struct darwin_qrtr_ops {
-	/* A port of our own node; NULL if there is none to be had. */
-	struct darwin_qrtr_port *(*open)(darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context);
+	/* A port of our own node on this transport (each processor beside ours has one); NULL if there is none to be had. */
+	struct darwin_qrtr_port *(*open)(const struct darwin_qrtr_ops *transport, darwin_qrtr_receive_t receive,
+	    darwin_qrtr_server_t server, void *context);
 	/* One datagram to (node, port); 0, or an errno. May sleep. Up to 8192 bytes. */
 	int (*send)(struct darwin_qrtr_port *port, uint32_t node, uint32_t to_port, const void *data, size_t length);
 	/* Tell this port's `server` callback about the servers of that service, now and from now on; 0, or an errno. */
