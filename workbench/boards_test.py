@@ -1087,6 +1087,10 @@ class Generate(Sandbox):
         self.assertEqual(self.problems(), '')
         self.assertIn('.ipc = { .aoss = 0x0c300000, .ipcc = 0x00408000, .smem = 0x80900000, .smem_size = 0x200000, '
                       '.smem_lock = 0x01f43000 },', boards.table_text(*boards.load()))
+        # its interrupt, if the file says it
+        self.soc('smem-lock = <0x1f43000>;\n', 'smem-lock = <0x1f43000>;\n\t\tipcc-interrupt = <229>;\n')
+        self.assertEqual(self.problems(), '')
+        self.assertIn('.smem_lock = 0x01f43000, .ipcc_interrupt = 229 },', boards.table_text(*boards.load()))
         # all of it or none: a mailbox without the memory is no way to anybody
         self.soc('smem-lock = <0x1f43000>;\n', '')
         self.assertIn('"smem-lock" is missing', self.problems())
@@ -1125,6 +1129,10 @@ class Generate(Sandbox):
                 aoss_qmp: power-management@c300000 { compatible = "qcom,sc7280-aoss-qmp", "qcom,aoss-qmp"; reg = <0 0x0c300000 0 0x400>; };
             }; };'''
         self.assertEqual(devicetree.from_dts(linux)[0]['ipc'], expected)
+        # the interrupt, as a vendor's source, a compiled tree and Linux's say it; one of another kind is not one of these
+        for said, line in (('<0 229 4>', 229), ('<0x00 0xe5 0x04>', 229), ('<GIC_SPI 229 IRQ_TYPE_LEVEL_HIGH>', 229), ('<1 9 4>', None)):
+            with_line = vendor.replace('reg = <0x408000 0x1000>;', f'reg = <0x408000 0x1000>; interrupts = {said};')
+            self.assertEqual(devicetree.from_dts(with_line)[0]['ipc'].get('ipcc_interrupt'), line, said)
         # half of it: said, and the section left out
         soc, board, notes = devicetree.from_dts('/ { soc { m@408000 { compatible = "qcom,ipcc"; reg = <0x408000 0x1000>; }; }; };')
         self.assertNotIn('ipc', soc)

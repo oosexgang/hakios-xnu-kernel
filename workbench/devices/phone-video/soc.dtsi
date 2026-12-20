@@ -103,6 +103,7 @@
 	ipc {
 		aoss = <0x0c300000>;            // qmp_aop (qcom,qmp-mbox): the always-on processor's mailbox
 		ipcc = <0x00408000>;            // ipcc_mproc (qcom,ipcc): what the processors ring each other through
+		ipcc-interrupt = <229>;
 		smem = <0x80900000>;            // smem_mem: the memory they share
 		smem-size = <0x200000>;
 		smem-lock = <0x01f43000>;       // tcsr_mutex 3 (0x1f40000 + 3 x 0x1000): the lock on its allocations

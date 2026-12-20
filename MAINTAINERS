@@ -390,6 +390,8 @@ F:	drivers/board/mdt_loader.h
 F:	drivers/board/mdt_loader.c
 F:	drivers/board/text.h
 F:	drivers/board/ipc.h
+F:	drivers/board/ipcc.c
+F:	drivers/board/ipcc.h
 F:	drivers/board/aop_mailbox.h
 F:	drivers/board/glink_queue.h
 F:	drivers/board/glink.c
@@ -423,6 +425,7 @@ T:	workbench/ipc_test.c
 T:	workbench/aop_mailbox_test.c
 T:	workbench/glink_queue_test.c
 T:	workbench/glink_test.c
+T:	workbench/ipcc_test.c
 T:	workbench/smmu_space_test.c
 T:	workbench/qrtr_frame_test.c
 T:	workbench/qmi_message_test.c

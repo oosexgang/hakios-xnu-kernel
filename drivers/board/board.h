@@ -214,6 +214,7 @@ struct darwin_board {
 	struct {
 		uint32_t aoss;                  /* the always-on processor's mailbox (QMP) */
 		uint32_t ipcc;                  /* the block the processors ring each other through */
+		uint32_t ipcc_interrupt;        /* ... its interrupt, as an SPI of the device tree's; 0: not said */
 		uint32_t smem, smem_size;       /* the memory they share, as the boot loader laid it out */
 		uint32_t smem_lock;             /* the hardware lock that guards its allocations */
 	} ipc;

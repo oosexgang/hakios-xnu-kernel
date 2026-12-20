@@ -1090,3 +1090,95 @@ set_as_root(const char *name, int32_t value)
 /* ---- what the touch drivers say when nobody answers (board/drivers.c): a test that looks at it has its own ----------- */
 
 __attribute__((weak)) void darwin_touch_absent(uint32_t feature __unused) { }
+
+/* ---- the interrupt controller (<sys/board/irq.h>): four lines, raised by the test ------------------------------------------------- */
+
+static struct {
+	uint32_t intid;
+	void (*handler)(void *context, uint32_t intid);
+	void *context;
+	bool masked;
+	uint64_t count;
+} spis[4];
+static pthread_mutex_t spi_lock = PTHREAD_MUTEX_INITIALIZER;    /* (held while a handler runs: a detach waits for it) */
+bool fake_spi_refuse;
+
+static int
+spi_find(uint32_t intid)
+{
+	for (unsigned i = 0; i < sizeof(spis) / sizeof(spis[0]); i++) {
+		if (spis[i].intid == intid) {
+			return (int)i;
+		}
+	}
+	return -1;
+}
+
+__attribute__((weak)) kern_return_t
+gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context)
+{
+	kern_return_t result = KERN_FAILURE;
+	int slot;
+
+	(void)edge;
+	pthread_mutex_lock(&spi_lock);
+	if (!fake_spi_refuse && intid >= 32 && spi_find(intid) < 0 && (slot = spi_find(0)) >= 0) {
+		spis[slot].intid = intid;
+		spis[slot].handler = handler;
+		spis[slot].context = context;
+		spis[slot].masked = false;
+		spis[slot].count = 0;
+		result = KERN_SUCCESS;
+	}
+	pthread_mutex_unlock(&spi_lock);
+	return result;
+}
+
+__attribute__((weak)) void
+gic_v3_spi_detach(uint32_t intid)
+{
+	int slot;
+
+	pthread_mutex_lock(&spi_lock);
+	if ((slot = spi_find(intid)) >= 0) {
+		spis[slot].intid = 0;
+	}
+	pthread_mutex_unlock(&spi_lock);
+}
+
+static void
+spi_mask(uint32_t intid, bool masked)
+{
+	const int slot = spi_find(intid);               /* (called by the handler too: without the lock) */
+
+	if (slot >= 0) {
+		spis[slot].masked = masked;
+	}
+}
+
+__attribute__((weak)) void gic_v3_spi_mask(uint32_t intid) { spi_mask(intid, true); }
+__attribute__((weak)) void gic_v3_spi_unmask(uint32_t intid) { spi_mask(intid, false); }
+
+__attribute__((weak)) uint64_t
+gic_v3_spi_count(uint32_t intid)
+{
+	const int slot = spi_find(intid);
+
+	return slot < 0 ? 0 : spis[slot].count;
+}
+
+bool
+fake_spi_raise(uint32_t intid)
+{
+	bool handled = false;
+	int slot;
+
+	pthread_mutex_lock(&spi_lock);
+	if ((slot = spi_find(intid)) >= 0 && !spis[slot].masked) {
+		spis[slot].count++;
+		spis[slot].handler(spis[slot].context, intid);
+		handled = true;
+	}
+	pthread_mutex_unlock(&spi_lock);
+	return handled;
+}

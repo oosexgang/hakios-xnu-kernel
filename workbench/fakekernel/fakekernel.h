@@ -168,6 +168,13 @@ extern void (*fake_before_wait)(void);
 kern_return_t thread_terminate(thread_t thread);        /* (the calling thread's end) */
 
 bool ml_get_interrupts_enabled(void);
+
+/*
+ * The interrupt controller, for the driver that attaches to a line (<sys/board/irq.h>): the test raises it. A line nobody has attached, or
+ * that is masked, or a refusal asked for (fake_spi_refuse): nothing happens, and false is returned.
+ */
+bool fake_spi_raise(uint32_t intid);
+extern bool fake_spi_refuse;
 bool PE_parse_boot_argn(const char *name, void *value, int size);
 bool PE_parse_boot_arg_str(const char *name, char *value, int size);
 

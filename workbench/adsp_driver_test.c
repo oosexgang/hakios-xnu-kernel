@@ -89,7 +89,7 @@ bool darwin_mdt_read(struct darwin_mdt_image *image __unused, const char *root _
 bool darwin_mdt_introduce(struct darwin_mdt_image *image __unused) { return false; }
 bool darwin_mdt_place(struct darwin_mdt_image *image __unused) { return false; }
 bool darwin_mdt_start(struct darwin_mdt_image *image __unused) { return false; }
-bool darwin_mdt_stop(struct darwin_mdt_image *image __unused) { return false; }
+bool darwin_mdt_stop(struct darwin_mdt_image *image __unused) { return true; }
 void darwin_mdt_release_files(struct darwin_mdt_image *image __unused) { }
 struct darwin_battery_state;
 void darwin_battery_report(const struct darwin_battery_state *state __unused) { }
@@ -116,6 +116,8 @@ void loader_return(void) { }
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
+#include "board/ipcc.c"
+#undef CLIENTS
 #include "board/glink.c"                  /* (the engine, for the link of adsp.c) */
 #include "board/soc.c"
 #include "board/qrtr_router.c"
@@ -576,10 +578,48 @@ intent_told_again(void)
 	CHECK(sending.error == ENOBUFS, "and not sent when the DSP refuses it: %d", sending.error);
 }
 
+/*
+ * With ipcc_irq=1: a ring wakes the link's thread, which reads the register no more (the interrupt has); without one the queue is looked at
+ * all the same, some 50 times a second and not a thousand; and the line is given back with the link.
+ */
+static void
+rings_by_interrupt(void)
+{
+	thread_t thread;
+
+	phone();
+	shared_memory();
+	boot_args = "ipcc_irq=1";
+	doorbell.by_interrupt = darwin_ipcc_listen(REMOTE_CLIENT, remote_rang) == 0;
+	CHECK(doorbell.by_interrupt, "the line is taken");
+	pending[pending_count++] = REMOTE_CLIENT << 16 | IPCC_GLINK;
+	doorbells();
+	CHECK(pending_count == 1, "the register is the interrupt's to read");
+	CHECK(fake_spi_raise(229 + 32) && pending_count == 0 && doorbell.glink == 1, "%u left, %u counted", pending_count, doorbell.glink);
+	{
+		uint64_t began = now_us();
+
+		link_wait();
+		CHECK(now_us() - began < 10000 && !doorbell.rang, "a ring before the wait: no wait");
+		began = now_us();
+		link_wait();
+		CHECK(now_us() - began >= LINK_LOOKS_MS * 1000 / 2, "none: it waits, %llu us", (unsigned long long)(now_us() - began));
+	}
+	dsp_started = link_wanted = link_runs = true;
+	CHECK(kernel_thread_start(link_thread, NULL, &thread) == KERN_SUCCESS, "the thread");
+	usleep(30000);
+	link_end();
+	WAIT_FOR(!link_runs, 1000);
+	CHECK(!link_runs, "the thread ends");
+	remote_stop(&image);
+	CHECK(!doorbell.by_interrupt && !fake_spi_raise(229 + 32), "and the line is given back");
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
 } scenarios[] = {
+	{ "rings_by_interrupt", rings_by_interrupt },
 	{ "intent_answer_own_channel", intent_answer_own_channel },
 	{ "intent_told_again", intent_told_again },
 	{ "dsp_gives_up", dsp_gives_up },

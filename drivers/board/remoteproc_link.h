@@ -50,11 +50,23 @@ glink_reset(void)
 	darwin_glink_reset(&glink);
 }
 
-/* Until there may be something new to hear: the queue is looked at every millisecond. */
+#define LINK_LOOKS_MS           20              /* how long the thread waits for a ring before it looks all the same */
+
+/* Until there may be something new to hear: a ring, if they come by interrupt; else the queue is looked at every millisecond. */
 static void
 link_wait(void)
 {
-	sleep_us(1000);
+	if (!doorbell.by_interrupt) {
+		sleep_us(1000);
+		return;
+	}
+	assert_wait_timeout((event_t)&doorbell, THREAD_UNINT, LINK_LOOKS_MS, NSEC_PER_MSEC);
+	if (__atomic_load_n(&doorbell.rang, __ATOMIC_SEQ_CST)) {
+		clear_wait(current_thread(), THREAD_AWAKENED);
+	} else {
+		thread_block(THREAD_CONTINUE_NULL);
+	}
+	__atomic_store_n(&doorbell.rang, false, __ATOMIC_SEQ_CST);      /* (before the look: a ring from here on is one more look) */
 }
 
 /* Everything the DSP says once it runs: its SMP2P item, its queue, and from that the packets, handed on from here. */
@@ -117,7 +129,7 @@ link_take_up(void)
 		return false;
 	}
 	announce("take up GLINK with " REMOTE ": our version into our queue and its doorbell, then whatever its messages call for (writes: our "
-	    "queue, our two marks in the descriptor, the doorbell); a thread of ours listens from here on, every millisecond");
+	    "queue, our two marks in the descriptor, the doorbell); a thread of ours listens from here on");
 	snprintf(last_write, sizeof(last_write), "step %u took up GLINK", step);
 	darwin_qrtr_start(&qrtr);
 	doorbell.since = began = now_us();
@@ -151,6 +163,8 @@ link_end(void)
 	link_wanted = false;
 	darwin_glink_down(&glink);
 	if (ran) {
+		__atomic_store_n(&doorbell.rang, true, __ATOMIC_SEQ_CST);
+		thread_wakeup((event_t)&doorbell);
 		/*
 		 * (longer than the longest wait in the thread, darwin_glink_send()'s five seconds for an intent: a callback that is sending when
 		 * the link is taken down returns before the link's memory goes. With the link down it returns at once, and the thread ends

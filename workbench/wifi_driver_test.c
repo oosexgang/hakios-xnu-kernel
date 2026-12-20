@@ -194,6 +194,8 @@ void loader_return(void) { }
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
+#include "board/ipcc.c"
+#undef CLIENTS
 #include "board/glink.c"                  /* (the engine, for the link of wifi.c) */
 #include "board/soc.c"
 #include "board/qrtr_router.c"
