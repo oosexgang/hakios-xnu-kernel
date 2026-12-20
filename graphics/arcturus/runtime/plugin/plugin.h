@@ -676,6 +676,7 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
  * With the device the text is there from the first frames (with the static groups off: -[ArcturusCommandBuffer initWithDarwinQueue:]).
  */
 #define HM_POSTERS      "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,PhotosPosterProvider,ClockPosterExtension"
+#define HM_SHOWN        "iconservicesagent,Weather,Maps," HM_POSTERS ",WidgetRenderer_Default,SpringBoard,Spotlight,Preferences,faceunlockd,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator"
 struct hm_canary {
 	id buffer;                      /* retained */
 	uint64_t offset, hash;
@@ -713,10 +714,18 @@ void hm_main_timed_end(struct hm_main_timed *timed);
 uint64_t hm_main_timed_begin(void);
 void ca_prof_start(void);
 
+/* options.m */
+BOOL hm_strict(void);
+bool hm_window_server(void);
+bool hm_shown(const char *name);
+bool hm_boot_arg_value(const char *what, char *out, size_t outCap);
+bool hm_boot_arg_set(const char *what);
+bool hm_own_cache_dir(const char *dir);
+bool hm_shared_cache_parent(const char *dir);
+
 /* ArcturusEngineCA.m */
 extern id (*hm_orig_fn_name)(id, SEL, NSString *);
 extern id (*hm_orig_fn_constants)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **);
-bool hm_window_server(void);
 BOOL hm_fps_on(void);
 
 #pragma GCC visibility pop
