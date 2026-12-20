@@ -567,29 +567,29 @@ node_find(struct apfs_rwmount *rm, uint64_t id)
 }
 
 static void
-node_unhash(struct apfs_rwmount *rm, struct apfs_rwnode *node)
+node_unhash(struct apfs_rwmount *rm, struct apfs_rwnode *apfs_tnode)
 {
-	struct apfs_rwnode **link = &rm->rm_hash[node->n_id & (APFS_RW_HASH - 1)];
+	struct apfs_rwnode **link = &rm->rm_hash[apfs_tnode->n_id & (APFS_RW_HASH - 1)];
 
-	while (*link != NULL && *link != node) {
+	while (*link != NULL && *link != apfs_tnode) {
 		link = &(*link)->n_next;
 	}
-	if (*link == node) {
-		*link = node->n_next;
+	if (*link == apfs_tnode) {
+		*link = apfs_tnode->n_next;
 	}
 }
 
 /* NODE's run holding LBLK, from its cache: 1 and *PBLK (0: a hole), *LEFT blocks from LBLK on; 0 if not known */
 static int
-map_find(struct apfs_rwmount *rm, struct apfs_rwnode *node, uint64_t lblk, uint64_t *pblk, uint64_t *left)
+map_find(struct apfs_rwmount *rm, struct apfs_rwnode *apfs_tnode, uint64_t lblk, uint64_t *pblk, uint64_t *left)
 {
 	int found = 0;
 
 	lck_spin_lock(&rm->rm_map_spin);
-	for (uint32_t i = 0; i < node->n_nmap; i++) {
-		if (lblk >= node->n_map[i].lblk && lblk < node->n_map[i].lblk + node->n_map[i].len) {
-			*pblk = node->n_map[i].pblk == 0 ? 0 : node->n_map[i].pblk + (lblk - node->n_map[i].lblk);
-			*left = node->n_map[i].lblk + node->n_map[i].len - lblk;
+	for (uint32_t i = 0; i < apfs_tnode->n_nmap; i++) {
+		if (lblk >= apfs_tnode->n_map[i].lblk && lblk < apfs_tnode->n_map[i].lblk + apfs_tnode->n_map[i].len) {
+			*pblk = apfs_tnode->n_map[i].pblk == 0 ? 0 : apfs_tnode->n_map[i].pblk + (lblk - apfs_tnode->n_map[i].lblk);
+			*left = apfs_tnode->n_map[i].lblk + apfs_tnode->n_map[i].len - lblk;
 			found = 1;
 			break;
 		}
@@ -599,30 +599,30 @@ map_find(struct apfs_rwmount *rm, struct apfs_rwnode *node, uint64_t lblk, uint6
 }
 
 static void
-map_put(struct apfs_rwmount *rm, struct apfs_rwnode *node, uint64_t lblk, uint64_t pblk, uint64_t len)
+map_put(struct apfs_rwmount *rm, struct apfs_rwnode *apfs_tnode, uint64_t lblk, uint64_t pblk, uint64_t len)
 {
 	lck_spin_lock(&rm->rm_map_spin);
 	/* (a run that overlaps one known goes: a hole filled is a hole no longer) */
-	for (uint32_t i = 0; i < node->n_nmap;) {
-		if (lblk < node->n_map[i].lblk + node->n_map[i].len && node->n_map[i].lblk < lblk + len) {
-			node->n_map[i] = node->n_map[--node->n_nmap];
+	for (uint32_t i = 0; i < apfs_tnode->n_nmap;) {
+		if (lblk < apfs_tnode->n_map[i].lblk + apfs_tnode->n_map[i].len && apfs_tnode->n_map[i].lblk < lblk + len) {
+			apfs_tnode->n_map[i] = apfs_tnode->n_map[--apfs_tnode->n_nmap];
 		} else {
 			i++;
 		}
 	}
-	if (node->n_nmap < N_MAPS) {
-		node->n_map[node->n_nmap++] = (typeof(node->n_map[0])){ lblk, pblk, len };
+	if (apfs_tnode->n_nmap < N_MAPS) {
+		apfs_tnode->n_map[apfs_tnode->n_nmap++] = (typeof(apfs_tnode->n_map[0])){ lblk, pblk, len };
 	} else {
-		node->n_map[node->n_map_next++ % N_MAPS] = (typeof(node->n_map[0])){ lblk, pblk, len };
+		apfs_tnode->n_map[apfs_tnode->n_map_next++ % N_MAPS] = (typeof(apfs_tnode->n_map[0])){ lblk, pblk, len };
 	}
 	lck_spin_unlock(&rm->rm_map_spin);
 }
 
 static void
-map_drop(struct apfs_rwmount *rm, struct apfs_rwnode *node)
+map_drop(struct apfs_rwmount *rm, struct apfs_rwnode *apfs_tnode)
 {
 	lck_spin_lock(&rm->rm_map_spin);
-	node->n_nmap = 0;
+	apfs_tnode->n_nmap = 0;
 	lck_spin_unlock(&rm->rm_map_spin);
 }
 
@@ -641,22 +641,22 @@ rw_vget(struct apfs_rwmount *rm, uint64_t id, vnode_t dvp, struct componentname 
 {
 	struct vnode_fsparam param;
 	struct apfs_fs_inode st;
-	struct apfs_rwnode *node, *fresh = NULL;
+	struct apfs_rwnode *apfs_tnode, *fresh = NULL;
 	vnode_t vp;
 	int error;
 
 	for (;;) {
 		lck_mtx_lock(&rm->rm_nlock);
-		node = node_find(rm, id);
-		if (node != NULL && (node->n_state & N_CREATING)) {
-			node->n_state |= N_WANTED;
-			msleep(node, &rm->rm_nlock, PINOD | PDROP, "apfs-rw-vget", NULL);
+		apfs_tnode = node_find(rm, id);
+		if (apfs_tnode != NULL && (apfs_tnode->n_state & N_CREATING)) {
+			apfs_tnode->n_state |= N_WANTED;
+			msleep(apfs_tnode, &rm->rm_nlock, PINOD | PDROP, "apfs-rw-vget", NULL);
 			continue;
 		}
-		if (node != NULL && node->n_vp != NULLVP) {
-			uint32_t vid = node->n_vid;
+		if (apfs_tnode != NULL && apfs_tnode->n_vp != NULLVP) {
+			uint32_t vid = apfs_tnode->n_vid;
 
-			vp = node->n_vp;
+			vp = apfs_tnode->n_vp;
 			lck_mtx_unlock(&rm->rm_nlock);
 			if (vnode_getwithvid(vp, vid) == 0) {
 				if (fresh != NULL) {
@@ -687,27 +687,27 @@ rw_vget(struct apfs_rwmount *rm, uint64_t id, vnode_t dvp, struct componentname 
 			lck_mtx_unlock(&rm->rm_nlock);  /* (another thread got there first) */
 			continue;
 		}
-		node = fresh;
+		apfs_tnode = fresh;
 		fresh = NULL;
-		node->n_mount = rm;
-		node->n_id = id;
-		node->n_type = vtype_of(st.mode);
-		node->n_state = N_CREATING;
-		node->n_next = rm->rm_hash[id & (APFS_RW_HASH - 1)];
-		rm->rm_hash[id & (APFS_RW_HASH - 1)] = node;
+		apfs_tnode->n_mount = rm;
+		apfs_tnode->n_id = id;
+		apfs_tnode->n_type = vtype_of(st.mode);
+		apfs_tnode->n_state = N_CREATING;
+		apfs_tnode->n_next = rm->rm_hash[id & (APFS_RW_HASH - 1)];
+		rm->rm_hash[id & (APFS_RW_HASH - 1)] = apfs_tnode;
 		lck_mtx_unlock(&rm->rm_nlock);
 		break;
 	}
 
 	bzero(&param, sizeof(param));
 	param.vnfs_mp = rm->rm_mp;
-	param.vnfs_vtype = node->n_type;
+	param.vnfs_vtype = apfs_tnode->n_type;
 	param.vnfs_str = "apfs";
 	param.vnfs_dvp = dvp;
-	param.vnfs_fsnode = node;
+	param.vnfs_fsnode = apfs_tnode;
 	param.vnfs_vops = apfs_rw_vnodeop_p;
 	param.vnfs_markroot = (id == APFS_ROOT_DIR_INO_NUM);
-	param.vnfs_filesize = node->n_type == VREG ? (off_t)st.size : 0;
+	param.vnfs_filesize = apfs_tnode->n_type == VREG ? (off_t)st.size : 0;
 	param.vnfs_cnp = cnp;
 	param.vnfs_flags = VNFS_NOCACHE | VNFS_CANTCACHE;
 	{
@@ -720,19 +720,19 @@ rw_vget(struct apfs_rwmount *rm, uint64_t id, vnode_t dvp, struct componentname 
 
 	lck_mtx_lock(&rm->rm_nlock);
 	if (!error) {
-		node->n_vp = vp;
-		node->n_vid = vnode_vid(vp);
+		apfs_tnode->n_vp = vp;
+		apfs_tnode->n_vid = vnode_vid(vp);
 	}
-	if (node->n_state & N_WANTED) {
-		wakeup(node);
+	if (apfs_tnode->n_state & N_WANTED) {
+		wakeup(apfs_tnode);
 	}
-	node->n_state &= ~(uint32_t)(N_CREATING | N_WANTED);
+	apfs_tnode->n_state &= ~(uint32_t)(N_CREATING | N_WANTED);
 	if (error) {
-		node_unhash(rm, node);
+		node_unhash(rm, apfs_tnode);
 	}
 	lck_mtx_unlock(&rm->rm_nlock);
 	if (error) {
-		kfree_type(struct apfs_rwnode, node);
+		kfree_type(struct apfs_rwnode, apfs_tnode);
 	} else {
 		*vpp = vp;
 	}
@@ -942,12 +942,12 @@ apfs_rw_mknod(struct vnop_mknod_args *ap)
 static int
 apfs_rw_remove(struct vnop_remove_args *ap)
 {
-	struct apfs_rwnode *dir = NODE(ap->a_dvp), *node = NODE(ap->a_vp);
+	struct apfs_rwnode *dir = NODE(ap->a_dvp), *apfs_tnode = NODE(ap->a_vp);
 	struct apfs_rwmount *rm = dir->n_mount;
 	bool orphaned = false;
 	int error;
 
-	if (node->n_type == VDIR) {
+	if (apfs_tnode->n_type == VDIR) {
 		return EPERM;
 	}
 	if ((ap->a_flags & VNODE_REMOVE_NODELETEBUSY) && vnode_isinuse(ap->a_vp, 0)) {
@@ -965,7 +965,7 @@ apfs_rw_remove(struct vnop_remove_args *ap)
 		rm->rm_n_remove++;
 		error = rw_changed(rm, error, "removing a name");
 		if (error == 0 && orphaned) {
-			node->n_orphan = true;
+			apfs_tnode->n_orphan = true;
 		}
 	}
 	rw_unlock(rm);
@@ -975,12 +975,12 @@ apfs_rw_remove(struct vnop_remove_args *ap)
 static int
 apfs_rw_rmdir(struct vnop_rmdir_args *ap)
 {
-	struct apfs_rwnode *dir = NODE(ap->a_dvp), *node = NODE(ap->a_vp);
+	struct apfs_rwnode *dir = NODE(ap->a_dvp), *apfs_tnode = NODE(ap->a_vp);
 	struct apfs_rwmount *rm = dir->n_mount;
 	bool orphaned = false;
 	int error;
 
-	if (node->n_type != VDIR) {
+	if (apfs_tnode->n_type != VDIR) {
 		return ENOTDIR;
 	}
 	rw_lock(rm);
@@ -990,7 +990,7 @@ apfs_rw_rmdir(struct vnop_rmdir_args *ap)
 		    &orphaned);
 		error = rw_changed(rm, error, "removing a directory");
 		if (error == 0) {
-			node->n_gone = true;
+			apfs_tnode->n_gone = true;
 		}
 	}
 	rw_unlock(rm);
@@ -1000,11 +1000,11 @@ apfs_rw_rmdir(struct vnop_rmdir_args *ap)
 static int
 apfs_rw_link(struct vnop_link_args *ap)
 {
-	struct apfs_rwnode *node = NODE(ap->a_vp), *dir = NODE(ap->a_tdvp);
+	struct apfs_rwnode *apfs_tnode = NODE(ap->a_vp), *dir = NODE(ap->a_tdvp);
 	struct apfs_rwmount *rm = dir->n_mount;
 	int error;
 
-	if (node->n_type == VDIR) {
+	if (apfs_tnode->n_type == VDIR) {
 		return EPERM;
 	}
 	if (ap->a_cnp->cn_namelen > 255) {
@@ -1013,8 +1013,8 @@ apfs_rw_link(struct vnop_link_args *ap)
 	rw_lock(rm);
 	if ((error = rw_may_change(rm, 0)) == 0) {
 		rw_begin(rm);
-		error = (node->n_orphan || node->n_gone || dir->n_gone) ? ENOENT :
-		    apfs_fs_link(&rm->rm_v, node->n_id, dir->n_id, ap->a_cnp->cn_nameptr, (size_t)ap->a_cnp->cn_namelen);
+		error = (apfs_tnode->n_orphan || apfs_tnode->n_gone || dir->n_gone) ? ENOENT :
+		    apfs_fs_link(&rm->rm_v, apfs_tnode->n_id, dir->n_id, ap->a_cnp->cn_nameptr, (size_t)ap->a_cnp->cn_namelen);
 		error = rw_changed(rm, error, "linking");
 	}
 	rw_unlock(rm);
@@ -1025,8 +1025,8 @@ static int
 rw_rename(vnode_t fdvp, vnode_t fvp, struct componentname *fcnp, vnode_t tdvp, vnode_t tvp, struct componentname *tcnp,
     uint32_t flags)
 {
-	struct apfs_rwnode *fdir = NODE(fdvp), *tdir = NODE(tdvp), *node = NODE(fvp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *fdir = NODE(fdvp), *tdir = NODE(tdvp), *apfs_tnode = NODE(fvp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	uint64_t orphan = 0;
 	int error;
 
@@ -1040,7 +1040,7 @@ rw_rename(vnode_t fdvp, vnode_t fvp, struct componentname *fcnp, vnode_t tdvp, v
 		    apfs_fs_rename(&rm->rm_v, fdir->n_id, fcnp->cn_nameptr, (size_t)fcnp->cn_namelen, tdir->n_id, tcnp->cn_nameptr,
 		    (size_t)tcnp->cn_namelen, flags, tvp != NULLVP, &orphan);
 		error = rw_changed(rm, error, "renaming");
-		if (error == 0 && tvp != NULLVP && !(flags & APFS_RENAME_SWAP) && NODE(tvp) != node) {
+		if (error == 0 && tvp != NULLVP && !(flags & APFS_RENAME_SWAP) && NODE(tvp) != apfs_tnode) {
 			struct apfs_rwnode *t = NODE(tvp);
 
 			if (orphan != 0 && orphan == t->n_id) {
@@ -1377,22 +1377,22 @@ apfs_rw_getattr(struct vnop_getattr_args *ap)
 {
 	vnode_t vp = ap->a_vp;
 	struct vnode_attr *vap = ap->a_vap;
-	struct apfs_rwnode *node = NODE(vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	struct apfs_fs_inode st;
 	uint64_t size, alloc;
 	int error;
 
 	rw_lock_shared(rm);
-	error = node->n_gone ? ENOENT : apfs_fs_stat(&rm->rm_v, node->n_id, &st);
+	error = apfs_tnode->n_gone ? ENOENT : apfs_fs_stat(&rm->rm_v, apfs_tnode->n_id, &st);
 	rw_unlock_shared(rm);
 	if (error) {
 		return error;
 	}
-	if (node->n_type == VDIR) {
+	if (apfs_tnode->n_type == VDIR) {
 		size = (uint64_t)(st.nlink + 2) * 32;
 		alloc = 4096;
-	} else if (node->n_type == VREG) {
+	} else if (apfs_tnode->n_type == VREG) {
 		/* (the page cache's size: ahead of the inode's for the length of a write) */
 		size = MAX(st.size, (uint64_t)ubc_getsize(vp));
 		alloc = st.alloced - st.sparse;
@@ -1400,19 +1400,19 @@ apfs_rw_getattr(struct vnop_getattr_args *ap)
 		size = st.size;
 		alloc = st.alloced;
 	}
-	if (node->n_type == VLNK) {
+	if (apfs_tnode->n_type == VLNK) {
 		char *t = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_NOFAIL);
 		uint32_t len = 0;
 
 		rw_lock_shared(rm);
-		if (apfs_fs_readlink(&rm->rm_v, node->n_id, t, MAXPATHLEN, &len) == 0) {
+		if (apfs_fs_readlink(&rm->rm_v, apfs_tnode->n_id, t, MAXPATHLEN, &len) == 0) {
 			size = len;
 		}
 		rw_unlock_shared(rm);
 		kfree_data(t, MAXPATHLEN);
 	}
 	VATTR_RETURN(vap, va_rdev, st.rdev);
-	VATTR_RETURN(vap, va_nlink, node->n_type == VDIR ? (uint64_t)st.nlink + 2 : (uint64_t)st.nlink);
+	VATTR_RETURN(vap, va_nlink, apfs_tnode->n_type == VDIR ? (uint64_t)st.nlink + 2 : (uint64_t)st.nlink);
 	VATTR_RETURN(vap, va_total_size, size);
 	VATTR_RETURN(vap, va_total_alloc, alloc);
 	VATTR_RETURN(vap, va_data_size, size);
@@ -1426,16 +1426,16 @@ apfs_rw_getattr(struct vnop_getattr_args *ap)
 	VATTR_RETURN(vap, va_access_time, ts_of(st.atime));
 	VATTR_RETURN(vap, va_modify_time, ts_of(st.mtime));
 	VATTR_RETURN(vap, va_change_time, ts_of(st.ctime));
-	VATTR_RETURN(vap, va_fileid, node->n_id);
-	VATTR_RETURN(vap, va_linkid, node->n_id);
+	VATTR_RETURN(vap, va_fileid, apfs_tnode->n_id);
+	VATTR_RETURN(vap, va_linkid, apfs_tnode->n_id);
 	VATTR_RETURN(vap, va_fsid, vfs_statfs(vnode_mount(vp))->f_fsid.val[0]);
 	VATTR_RETURN(vap, va_filerev, 0);
 	VATTR_RETURN(vap, va_gen, 0);
 	VATTR_RETURN(vap, va_dataprotect_class, st.pclass);
 	VATTR_RETURN(vap, va_document_id, st.docid);
 	VATTR_RETURN(vap, va_write_gencount, st.gencount != 0 ? st.gencount : 1);
-	VATTR_RETURN(vap, va_parentid, node->n_id == APFS_ROOT_DIR_INO_NUM ? APFS_ROOT_DIR_INO_NUM : st.parent);
-	if (VATTR_IS_ACTIVE(vap, va_name) && vap->va_name != NULL && node->n_id != APFS_ROOT_DIR_INO_NUM && st.name[0] != 0) {
+	VATTR_RETURN(vap, va_parentid, apfs_tnode->n_id == APFS_ROOT_DIR_INO_NUM ? APFS_ROOT_DIR_INO_NUM : st.parent);
+	if (VATTR_IS_ACTIVE(vap, va_name) && vap->va_name != NULL && apfs_tnode->n_id != APFS_ROOT_DIR_INO_NUM && st.name[0] != 0) {
 		/* (the primary link's: what fsgetpath() of a vnode vfs_vget made needs) */
 		strlcpy(vap->va_name, st.name, MAXPATHLEN);
 		VATTR_SET_SUPPORTED(vap, va_name);
@@ -1454,8 +1454,8 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 {
 	vnode_t vp = ap->a_vp;
 	struct vnode_attr *vap = ap->a_vap;
-	struct apfs_rwnode *node = NODE(vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	struct apfs_fs_attr a;
 	uint32_t mask = 0;
 	int error = 0;
@@ -1464,10 +1464,10 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 	if (VATTR_IS_ACTIVE(vap, va_data_size)) {
 		uint64_t size = (uint64_t)vap->va_data_size, old;
 
-		if (node->n_type == VDIR) {
+		if (apfs_tnode->n_type == VDIR) {
 			return EISDIR;
 		}
-		if (node->n_type != VREG) {
+		if (apfs_tnode->n_type != VREG) {
 			return EINVAL;
 		}
 		old = (uint64_t)ubc_getsize(vp);
@@ -1478,8 +1478,8 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 		rw_lock(rm);
 		if ((error = rw_may_change(rm, 0)) == 0) {
 			rw_begin(rm);
-			error = rw_changed(rm, apfs_fs_truncate(&rm->rm_v, node->n_id, size), "truncating");
-			map_drop(rm, node);
+			error = rw_changed(rm, apfs_fs_truncate(&rm->rm_v, apfs_tnode->n_id, size), "truncating");
+			map_drop(rm, apfs_tnode);
 		}
 		rw_unlock(rm);
 		if (error) {
@@ -1540,18 +1540,18 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 		return 0;
 	}
 	rw_lock(rm);
-	if ((error = rw_may_change(rm, 0)) == 0 && (error = (node->n_gone ? ENOENT : 0)) == 0) {
+	if ((error = rw_may_change(rm, 0)) == 0 && (error = (apfs_tnode->n_gone ? ENOENT : 0)) == 0) {
 		rw_begin(rm);
 		if ((mask & APFS_SET_FLAGS) && (a.bsd_flags & UF_TRACKED)) {
 			struct apfs_fs_inode st;
 
 			/* tracked: a document ID for good, if it has none yet */
-			if (apfs_fs_stat(&rm->rm_v, node->n_id, &st) == 0 && st.docid == 0) {
+			if (apfs_fs_stat(&rm->rm_v, apfs_tnode->n_id, &st) == 0 && st.docid == 0) {
 				a.docid = rw_new_docid(rm);
 				mask |= APFS_SET_DOCID;
 			}
 		}
-		error = rw_changed(rm, apfs_fs_setattr(&rm->rm_v, node->n_id, mask, &a), "changing attributes");
+		error = rw_changed(rm, apfs_fs_setattr(&rm->rm_v, apfs_tnode->n_id, mask, &a), "changing attributes");
 	}
 	rw_unlock(rm);
 	return error;
@@ -1578,8 +1578,8 @@ apfs_rw_write(struct vnop_write_args *ap)
 {
 	vnode_t vp = ap->a_vp;
 	struct uio *uio = ap->a_uio;
-	struct apfs_rwnode *node = NODE(vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	off_t size, off, end;
 	int lflag, error;
 
@@ -1593,7 +1593,7 @@ apfs_rw_write(struct vnop_write_args *ap)
 		return 0;
 	}
 	rw_lock(rm);
-	error = rm->rm_broken ? EROFS : (node->n_gone ? ENOENT : 0);
+	error = rm->rm_broken ? EROFS : (apfs_tnode->n_gone ? ENOENT : 0);
 	if (error == 0 && apfs_w_space(&rm->rm_w) < APFS_RW_RESERVE + (uint64_t)uio_resid(uio) / 4096 + 1) {
 		error = rw_may_change(rm, (uint64_t)uio_resid(uio) / 4096 + 1);
 	}
@@ -1629,7 +1629,7 @@ apfs_rw_write(struct vnop_write_args *ap)
 		rw_lock(rm);
 		t0 = mach_absolute_time();
 		rw_begin(rm);
-		e = rw_changed(rm, apfs_fs_written(&rm->rm_v, node->n_id, (uint64_t)MAX(size, end)), "a write's length and time");
+		e = rw_changed(rm, apfs_fs_written(&rm->rm_v, apfs_tnode->n_id, (uint64_t)MAX(size, end)), "a write's length and time");
 		rm->rm_t_wmeta += rw_us(t0);
 		rm->rm_n_wmeta++;
 		rw_unlock(rm);
@@ -1648,13 +1648,13 @@ apfs_rw_write(struct vnop_write_args *ap)
  * mount's lock -- a write's blocks allocated there, as they are first written.
  */
 static int
-rw_map(struct apfs_rwmount *rm, struct apfs_rwnode *node, uint64_t lblk, uint64_t want, bool write, uint64_t *p,
+rw_map(struct apfs_rwmount *rm, struct apfs_rwnode *apfs_tnode, uint64_t lblk, uint64_t want, bool write, uint64_t *p,
     uint64_t *run)
 {
 	uint64_t t0;
 	int error;
 
-	if (map_find(rm, node, lblk, p, run) && (*p != 0 || !write)) {
+	if (map_find(rm, apfs_tnode, lblk, p, run) && (*p != 0 || !write)) {
 		*run = MIN(*run, want);
 		return 0;
 	}
@@ -1664,15 +1664,15 @@ rw_map(struct apfs_rwmount *rm, struct apfs_rwnode *node, uint64_t lblk, uint64_
 		error = rm->rm_broken ? EROFS : 0;
 		if (error == 0) {
 			rw_begin(rm);
-			error = rw_changed(rm, apfs_fs_map(&rm->rm_v, node->n_id, lblk, want, true, p, run), "allocating blocks");
+			error = rw_changed(rm, apfs_fs_map(&rm->rm_v, apfs_tnode->n_id, lblk, want, true, p, run), "allocating blocks");
 		}
 	} else {
 		rw_lock_shared(rm);
 		t0 = mach_absolute_time();
-		error = apfs_fs_map(&rm->rm_v, node->n_id, lblk, want, false, p, run);
+		error = apfs_fs_map(&rm->rm_v, apfs_tnode->n_id, lblk, want, false, p, run);
 	}
 	if (error == 0) {
-		map_put(rm, node, lblk, *p, *run);
+		map_put(rm, apfs_tnode, lblk, *p, *run);
 	}
 	os_atomic_add(&rm->rm_t_map, rw_us(t0), relaxed);
 	os_atomic_inc(&rm->rm_n_map, relaxed);
@@ -1687,8 +1687,8 @@ rw_map(struct apfs_rwmount *rm, struct apfs_rwnode *node, uint64_t lblk, uint64_
 static int
 apfs_rw_blockmap(struct vnop_blockmap_args *ap)
 {
-	struct apfs_rwnode *node = NODE(ap->a_vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(ap->a_vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	const uint32_t bs = 4096;
 	uint64_t lblk = (uint64_t)ap->a_foffset / bs, in = (uint64_t)ap->a_foffset % bs, want, p = 0, run = 0;
 	int error;
@@ -1703,7 +1703,7 @@ apfs_rw_blockmap(struct vnop_blockmap_args *ap)
 	if (want == 0) {
 		want = 1;
 	}
-	if ((error = rw_map(rm, node, lblk, want, (ap->a_flags & VNODE_WRITE) != 0, &p, &run)) != 0) {
+	if ((error = rw_map(rm, apfs_tnode, lblk, want, (ap->a_flags & VNODE_WRITE) != 0, &p, &run)) != 0) {
 		return error;
 	}
 	*ap->a_bpn = p == 0 ? (daddr64_t)-1 : (daddr64_t)(p * (bs / rm->rm_devblock) + in / rm->rm_devblock);
@@ -1716,14 +1716,14 @@ apfs_rw_blockmap(struct vnop_blockmap_args *ap)
 static int
 apfs_rw_strategy(struct vnop_strategy_args *ap)
 {
-	struct apfs_rwnode *node = NODE(buf_vnode(ap->a_bp));
+	struct apfs_rwnode *apfs_tnode = NODE(buf_vnode(ap->a_bp));
 
 	/* (buf_strategy takes the arguments, not the buffer: it maps the logical block with VNOP_BLOCKMAP if need be) */
 	uint64_t t0 = mach_absolute_time();
-	int error = buf_strategy(node->n_mount->rm_devvp, ap);
+	int error = buf_strategy(apfs_tnode->n_mount->rm_devvp, ap);
 
-	node->n_mount->rm_t_strategy += rw_us(t0);
-	node->n_mount->rm_n_strategy++;
+	apfs_tnode->n_mount->rm_t_strategy += rw_us(t0);
+	apfs_tnode->n_mount->rm_n_strategy++;
 	return error;
 }
 
@@ -1745,8 +1745,8 @@ static int
 apfs_rw_pageout(struct vnop_pageout_args *ap)
 {
 	vnode_t vp = ap->a_vp;
-	struct apfs_rwnode *node = NODE(vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	off_t filesize = ubc_getsize(vp);
 
 	if (!vnode_isreg(vp) || ap->a_pl == NULL) {
@@ -1780,9 +1780,9 @@ apfs_rw_pageout(struct vnop_pageout_args *ap)
 
 			rw_begin(rm);
 			error = rm->rm_broken ? EROFS :
-			    rw_changed(rm, apfs_fs_map(&rm->rm_v, node->n_id, b, end - b, true, &p, &run), "allocating blocks");
+			    rw_changed(rm, apfs_fs_map(&rm->rm_v, apfs_tnode->n_id, b, end - b, true, &p, &run), "allocating blocks");
 			if (error == 0) {
-				map_put(rm, node, b, p, run);
+				map_put(rm, apfs_tnode, b, p, run);
 				b += run;
 			}
 		}
@@ -1941,18 +1941,18 @@ apfs_rw_readdir(struct vnop_readdir_args *ap)
 static int
 apfs_rw_readlink(struct vnop_readlink_args *ap)
 {
-	struct apfs_rwnode *node = NODE(ap->a_vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(ap->a_vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	char *t;
 	uint32_t len = 0;
 	int error;
 
-	if (node->n_type != VLNK) {
+	if (apfs_tnode->n_type != VLNK) {
 		return EINVAL;
 	}
 	t = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_NOFAIL);
 	rw_lock_shared(rm);
-	error = apfs_fs_readlink(&rm->rm_v, node->n_id, t, MAXPATHLEN, &len);
+	error = apfs_fs_readlink(&rm->rm_v, apfs_tnode->n_id, t, MAXPATHLEN, &len);
 	rw_unlock_shared(rm);
 	if (error == 0) {
 		error = uiomove(t, (int)len, ap->a_uio);
@@ -1978,8 +1978,8 @@ apfs_rw_readlink(struct vnop_readlink_args *ap)
 static int
 apfs_rw_ioctl(struct vnop_ioctl_args *ap)
 {
-	struct apfs_rwnode *node = NODE(ap->a_vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(ap->a_vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	uint32_t *value = (uint32_t *)(void *)ap->a_data;
 	struct apfs_fs_inode st;
 	struct apfs_fs_attr a;
@@ -2004,7 +2004,7 @@ apfs_rw_ioctl(struct vnop_ioctl_args *ap)
 	case RAMFSIOC_GET_DOCID:
 	case RAMFSIOC_GET_GENCOUNT:
 		rw_lock_shared(rm);
-		error = apfs_fs_stat(&rm->rm_v, node->n_id, &st);
+		error = apfs_fs_stat(&rm->rm_v, apfs_tnode->n_id, &st);
 		rw_unlock_shared(rm);
 		if (error == 0) {
 			*value = ap->a_command == RAMFSIOC_GET_DOCID ? st.docid : st.gencount;
@@ -2024,7 +2024,7 @@ apfs_rw_ioctl(struct vnop_ioctl_args *ap)
 		rw_lock(rm);
 		if ((error = rw_may_change(rm, 0)) == 0) {
 			rw_begin(rm);
-			error = rw_changed(rm, apfs_fs_setattr(&rm->rm_v, node->n_id,
+			error = rw_changed(rm, apfs_fs_setattr(&rm->rm_v, apfs_tnode->n_id,
 			    ap->a_command == RAMFSIOC_SET_DOCID ? APFS_SET_DOCID : APFS_SET_GENCOUNT, &a), "setting a number");
 		}
 		rw_unlock(rm);
@@ -2037,26 +2037,26 @@ apfs_rw_ioctl(struct vnop_ioctl_args *ap)
 
 /* An orphan purged: its pages gone first (the lock not held) */
 static void
-rw_purge(vnode_t vp, struct apfs_rwnode *node)
+rw_purge(vnode_t vp, struct apfs_rwnode *apfs_tnode)
 {
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 
 	if (vnode_isreg(vp)) {
 		(void)ubc_setsize(vp, 0);
 	}
 	rw_lock(rm);
-	if (node->n_orphan && !rm->rm_broken) {
+	if (apfs_tnode->n_orphan && !rm->rm_broken) {
 		uint64_t t0 = mach_absolute_time();
 
 		rw_begin(rm);
-		if (rw_changed(rm, apfs_fs_purge(&rm->rm_v, node->n_id), "purging an orphan") == 0) {
+		if (rw_changed(rm, apfs_fs_purge(&rm->rm_v, apfs_tnode->n_id), "purging an orphan") == 0) {
 			rm->rm_purged++;
 		}
 		rm->rm_t_purge += rw_us(t0);
 	}
-	node->n_orphan = false;
-	node->n_gone = true;
-	map_drop(rm, node);
+	apfs_tnode->n_orphan = false;
+	apfs_tnode->n_gone = true;
+	map_drop(rm, apfs_tnode);
 	rw_unlock(rm);
 }
 
@@ -2064,12 +2064,12 @@ static int
 apfs_rw_inactive(struct vnop_inactive_args *ap)
 {
 	vnode_t vp = ap->a_vp;
-	struct apfs_rwnode *node = NODE(vp);
+	struct apfs_rwnode *apfs_tnode = NODE(vp);
 
-	if (node->n_orphan && !vnode_isinuse(vp, 0)) {
-		rw_purge(vp, node);
+	if (apfs_tnode->n_orphan && !vnode_isinuse(vp, 0)) {
+		rw_purge(vp, apfs_tnode);
 	}
-	if (node->n_gone) {
+	if (apfs_tnode->n_gone) {
 		vnode_recycle(vp);
 	}
 	return 0;
@@ -2079,18 +2079,18 @@ static int
 apfs_rw_reclaim(struct vnop_reclaim_args *ap)
 {
 	vnode_t vp = ap->a_vp;
-	struct apfs_rwnode *node = NODE(vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 
-	if (node->n_orphan) {
-		rw_purge(vp, node);
+	if (apfs_tnode->n_orphan) {
+		rw_purge(vp, apfs_tnode);
 	}
 	lck_mtx_lock(&rm->rm_nlock);
-	node->n_vp = NULLVP;
-	node->n_vid = 0;
-	node_unhash(rm, node);
+	apfs_tnode->n_vp = NULLVP;
+	apfs_tnode->n_vid = 0;
+	node_unhash(rm, apfs_tnode);
 	lck_mtx_unlock(&rm->rm_nlock);
-	kfree_type(struct apfs_rwnode, node);
+	kfree_type(struct apfs_rwnode, apfs_tnode);
 	vnode_clearfsnode(vp);
 	return 0;
 }
@@ -2139,8 +2139,8 @@ apfs_rw_pathconf(struct vnop_pathconf_args *ap)
 static int
 apfs_rw_getxattr(struct vnop_getxattr_args *ap)
 {
-	struct apfs_rwnode *node = NODE(ap->a_vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(ap->a_vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	uint32_t len = 0, room;
 	void *copy = NULL;
 	int error;
@@ -2149,7 +2149,7 @@ apfs_rw_getxattr(struct vnop_getxattr_args *ap)
 		return ENOATTR;
 	}
 	rw_lock_shared(rm);
-	error = apfs_fs_getxattr(&rm->rm_v, node->n_id, ap->a_name, NULL, 0, &len);
+	error = apfs_fs_getxattr(&rm->rm_v, apfs_tnode->n_id, ap->a_name, NULL, 0, &len);
 	rw_unlock_shared(rm);
 	if (error || ap->a_uio == NULL) {
 		if (error == 0) {
@@ -2168,7 +2168,7 @@ apfs_rw_getxattr(struct vnop_getxattr_args *ap)
 		return ENOMEM;
 	}
 	rw_lock_shared(rm);
-	error = apfs_fs_getxattr(&rm->rm_v, node->n_id, ap->a_name, copy, room, &len);
+	error = apfs_fs_getxattr(&rm->rm_v, apfs_tnode->n_id, ap->a_name, copy, room, &len);
 	rw_unlock_shared(rm);
 	if (error == 0) {
 		error = uiomove(copy, (int)MIN(len, room), ap->a_uio);
@@ -2180,8 +2180,8 @@ apfs_rw_getxattr(struct vnop_getxattr_args *ap)
 static int
 apfs_rw_setxattr(struct vnop_setxattr_args *ap)
 {
-	struct apfs_rwnode *node = NODE(ap->a_vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(ap->a_vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	size_t size = (size_t)uio_resid(ap->a_uio);
 	void *data = NULL;
 	int error, xflags = 0;
@@ -2210,7 +2210,7 @@ apfs_rw_setxattr(struct vnop_setxattr_args *ap)
 	rw_lock(rm);
 	if ((error = rw_may_change(rm, size / 4096 + 1)) == 0) {
 		rw_begin(rm);
-		error = rw_changed(rm, apfs_fs_setxattr(&rm->rm_v, node->n_id, ap->a_name, data, (uint32_t)size, xflags),
+		error = rw_changed(rm, apfs_fs_setxattr(&rm->rm_v, apfs_tnode->n_id, ap->a_name, data, (uint32_t)size, xflags),
 		    "setting an attribute");
 	}
 	rw_unlock(rm);
@@ -2223,8 +2223,8 @@ apfs_rw_setxattr(struct vnop_setxattr_args *ap)
 static int
 apfs_rw_removexattr(struct vnop_removexattr_args *ap)
 {
-	struct apfs_rwnode *node = NODE(ap->a_vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(ap->a_vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	int error;
 
 	if (strcmp(ap->a_name, APFS_SYMLINK_EA_NAME) == 0) {
@@ -2233,7 +2233,7 @@ apfs_rw_removexattr(struct vnop_removexattr_args *ap)
 	rw_lock(rm);
 	if ((error = rw_may_change(rm, 0)) == 0) {
 		rw_begin(rm);
-		error = rw_changed(rm, apfs_fs_removexattr(&rm->rm_v, node->n_id, ap->a_name), "removing an attribute");
+		error = rw_changed(rm, apfs_fs_removexattr(&rm->rm_v, apfs_tnode->n_id, ap->a_name), "removing an attribute");
 	}
 	rw_unlock(rm);
 	return error;
@@ -2260,8 +2260,8 @@ lx_cb(void *ctx, const char *name, size_t len)
 static int
 apfs_rw_listxattr(struct vnop_listxattr_args *ap)
 {
-	struct apfs_rwnode *node = NODE(ap->a_vp);
-	struct apfs_rwmount *rm = node->n_mount;
+	struct apfs_rwnode *apfs_tnode = NODE(ap->a_vp);
+	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	struct lx_ctx lx = { NULL, 0, 0 };
 	bool told = false;              /* the names are in the buffer, or there are none, or only their length was asked */
 	int error = 0;
@@ -2270,7 +2270,7 @@ apfs_rw_listxattr(struct vnop_listxattr_args *ap)
 	for (int tries = 0; tries < 4 && !told; tries++) {
 		lx.used = 0;
 		rw_lock_shared(rm);
-		error = apfs_fs_listxattr(&rm->rm_v, node->n_id, lx_cb, &lx);
+		error = apfs_fs_listxattr(&rm->rm_v, apfs_tnode->n_id, lx_cb, &lx);
 		rw_unlock_shared(rm);
 		if (error) {
 			break;

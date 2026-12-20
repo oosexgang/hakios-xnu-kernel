@@ -183,7 +183,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
  
  bsd/libkern/crc32.c			standard
  bsd/libkern/random.c			standard
-@@ -155,6 +249,21 @@ bsd/miscfs/devfs/devfs_vfsops.c		optional devfs
+@@ -155,6 +249,22 @@ bsd/miscfs/devfs/devfs_vfsops.c		optional devfs
  bsd/miscfs/mockfs/mockfs_fsnode.c	optional mockfs
  bsd/miscfs/mockfs/mockfs_vfsops.c	optional mockfs
  bsd/miscfs/mockfs/mockfs_vnops.c	optional mockfs
@@ -191,6 +191,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
 +bsd/miscfs/apfs/apfs_zbitmap.c		optional apfs
 +bsd/miscfs/apfs/apfs_lib.c		optional apfs
 +bsd/miscfs/apfs/apfs_compressed.c		optional apfs
++bsd/miscfs/apfs/apfs_container.c		optional apfs
 +bsd/miscfs/apfs/apfs_dir.c		optional apfs
 +bsd/miscfs/apfs/apfs_write.c		optional apfs
 +bsd/miscfs/apfs/apfs_store.c		optional apfs
@@ -205,7 +206,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
  
  bsd/miscfs/routefs/routefs_ops.c	optional routefs
  
-@@ -380,6 +489,7 @@ bsd/security/audit/audit_syscalls.c		standard
+@@ -380,6 +490,7 @@ bsd/security/audit/audit_syscalls.c		standard
  bsd/security/audit/audit_worker.c		optional config_audit
  
  bsd/pthread/pthread_shims.c		standard
@@ -213,7 +214,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
  bsd/pthread/pthread_priority.c		standard
  bsd/pthread/pthread_workqueue.c		standard
  
-@@ -403,6 +513,7 @@ bsd/kern/kern_debug.c			standard
+@@ -403,6 +514,7 @@ bsd/kern/kern_debug.c			standard
  bsd/kern/kern_symfile.c			standard
  bsd/kern/kern_descrip.c			standard
  bsd/kern/kern_guarded.c			standard
