@@ -99,6 +99,7 @@
 #include <mach/mach_types.h>
 #include <mach/vm_param.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/gpu.h>
 #include <sys/board/input.h>
 #include <sys/stat.h>
 #include <sys/systm.h>
@@ -3361,8 +3362,6 @@ gpu_address_span(uint64_t size)
 	return gpu_va >= 2 ? span + GPU_ADDRESS_GRANULE : span;
 }
 
-extern void DarwinGPUStart(void);
-extern void DarwinGPUStop(void);       /* takes the clients' lock, then calls darwin_gpu_stop() */
 static void gpu_block_stop(void);
 
 /*
@@ -3668,7 +3667,6 @@ uint32_t darwin_gpu_kept_seconds = 10;
 SYSCTL_UINT(_kern_darwin, OID_AUTO, gpu_kept_seconds, CTLFLAG_RW | CTLFLAG_LOCKED, &darwin_gpu_kept_seconds, 0,
     "a GPU buffer kept for its program is let go this many seconds after it was given back (0: never so)");
 
-extern int darwin_gpu_memory_report(char *out, size_t room);
 
 static int
 sysctl_gpu_memory SYSCTL_HANDLER_ARGS

@@ -45,6 +45,7 @@ extern "C" void flush_dcache64(addr64_t addr, unsigned count, int phys);
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/signal.h>
+#include <sys/board/gpu.h>
 
 #include "MiniIOSurface.h"
 #include <vm/vm_kern_xnu.h>             /* kmem_alloc for the allocation diagnostic (gemNew) */
@@ -53,31 +54,7 @@ extern "C" unsigned int vm_page_free_count, vm_page_wire_count;
 extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
 
 extern "C" {
-/* bsd/dev/board/adreno.c ("the GPU kept on"; declared in bsd/sys/board/input.h, which is not seen from here) */
-bool darwin_gpu_ready(void);
-bool darwin_gpu_parameter(uint32_t which, uint64_t * value);
-uint64_t darwin_gpu_address(uint64_t size);
-void darwin_gpu_address_free(uint64_t address, uint64_t size);
-void darwin_gpu_space(uint64_t * used, uint32_t * live, uint64_t * largest, unsigned * holes, unsigned * most,
-    uint64_t * lost, uint32_t * refused);
-extern uint32_t gpu_va;                 /* boot-arg gpu_va: 0 as before, 1 describe the addresses, 2 also guard them */
-bool darwin_gpu_map(uint64_t address, uint64_t phys, bool read_only);
-void darwin_gpu_mapped(void);
-bool darwin_gpu_unmap(uint64_t address, uint64_t size);
-void darwin_gpu_to_memory(void * start, uint64_t size);
-uint32_t darwin_gpu_submit(const uint64_t * addresses, const uint32_t * words, uint32_t count);
-extern uint32_t gpu_log;
-bool darwin_gpu_done(uint32_t fence);
-uint32_t darwin_gpu_last(void);
-void darwin_gpu_worked(uint64_t * microseconds, uint32_t * submissions, uint32_t by[7]);
-void darwin_gpu_report(const char * why);
-void darwin_gpu_ib(uint64_t ib[2]);
 static void gpuSayWhose(void);
-bool darwin_gpu_recover(void);
-void darwin_gpu_stop(void);
-
-void DarwinGPUStart(void);
-void DarwinGPUStop(void);
 void MiniIOMobileFramebufferShow(const uint8_t * pixels, uint32_t width, uint32_t height, uint32_t rowBytes);
 void MiniIOMobileFramebufferPanel(uint32_t * width, uint32_t * height);
 }
@@ -266,7 +243,6 @@ static bool gGPUCached;                         /* boot-arg gpu_cached=1 */
  * (backboardd) then submits only once its last submission is done, or N milliseconds have gone by: at most one of its
  * submissions is ahead of the window server's next. (0: off; 30 by default -- board/adreno.c has the numbers.)
  */
-extern "C" uint32_t darwin_gpu_fair_ms;       /* (board/adreno.c, where sysctl kern.darwin.gpu_fair_ms changes it) */
 #define gGPUFairMs darwin_gpu_fair_ms
 extern "C" void darwin_cputop_start(void);
 extern "C" void darwin_display_poll_settle(void);
@@ -683,7 +659,6 @@ extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continua
     thread_t * new_thread);
 extern "C" void thread_deallocate(thread_t thread);
 
-extern "C" uint64_t darwin_gpu_trim_all(void);
 
 static IOBufferMemoryDescriptor *
 gpuMakeMemory(uint64_t size)
@@ -989,7 +964,6 @@ DarwinGPUUserClient::trimKept(uint64_t now, uint64_t age)
  */
 #define GPU_TRIM_EVERY  5
 #define GPU_TRIM_LOW    15
-extern "C" uint32_t darwin_gpu_kept_seconds;    /* (board/adreno.c: sysctl kern.darwin.gpu_kept_seconds; 0: no trimming) */
 extern "C" unsigned int memorystatus_level;     /* (bsd/kern/kern_memorystatus.c: the memory available, per cent) */
 static thread_call_t gGPUTrimCall;
 static uint64_t gGPUTrimmed;                    /* bytes let go so, for the report */

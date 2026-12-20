@@ -200,6 +200,19 @@ diff --git a/bsd/conf/files b/bsd/conf/files
  bsd/kern/kern_event.c			standard
  bsd/kern/kern_control.c			optional networking bound-checks
  bsd/kern/kern_exec.c			standard
+diff --git a/bsd/sys/Makefile b/bsd/sys/Makefile
+--- a/bsd/sys/Makefile
++++ b/bsd/sys/Makefile
+@@ -10,7 +10,8 @@ INSTINC_SUBDIRS = \
+ 	_types
+ 
+ EXPINC_SUBDIRS = \
+-	_types
++	_types \
++	board
+ 
+ # Files that are public on macOS, but private on embedded
+ EMBEDDED_PRIVATE_DATAFILES = \
 diff --git a/config/MASTER b/config/MASTER
 --- a/config/MASTER
 +++ b/config/MASTER

@@ -18,6 +18,7 @@
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/battery.h>
 #include <sys/board/input.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
@@ -201,7 +202,6 @@ static uint32_t battery_shown_override = ~0u;
 SYSCTL_INT(_kern_darwin, OID_AUTO, battery_shown, CTLFLAG_RD | CTLFLAG_LOCKED, &battery_shown_tenths, 0,
     "the charge iOS is shown, tenths of a percent: the firmware's when the voltage agrees, else the voltage's (-1 if none)");
 
-extern void DarwinBatteryReport(const void *state, unsigned size);     /* iokit/Kernel/BoardBattery.cpp */
 
 /*
  * How long the charge lasts, for Darwin's power source to say beside the percentage (battery_core.h has what is
@@ -297,7 +297,6 @@ battery_tell_ios(const struct loader_battery *sample)
 		battery_shown_tenths = (int)battery_shown_override * 10;
 	}
 	memset(&state, 0, sizeof(state));
-	state.size = sizeof(state);
 	state.percent_hundredths = battery_shown_tenths * 10;
 	state.voltage_uv = mv > 0 ? mv * 1000 : 0;
 	state.current_ua = -ma * 1000;
@@ -309,7 +308,7 @@ battery_tell_ios(const struct loader_battery *sample)
 	lck_mtx_lock(&battery_report_lock);
 	if (!battery_source_dsp) {
 		battery_time_tell(&state);
-		DarwinBatteryReport(&state, sizeof(state));
+		DarwinBatteryReport(&state);
 	}
 	lck_mtx_unlock(&battery_report_lock);
 	{
@@ -435,7 +434,7 @@ darwin_battery_report(const struct darwin_battery_state *b)
 	__atomic_store_n(&battery_heard, true, __ATOMIC_RELAXED);
 	battery_updates++;
 	battery_time_tell(&told);
-	DarwinBatteryReport(&told, sizeof(told));
+	DarwinBatteryReport(&told);
 	lck_mtx_unlock(&battery_report_lock);
 	if (back) {
 		printf("battery: the audio DSP's battery manager speaks again: its readings are passed on again\n");
@@ -461,7 +460,6 @@ darwin_battery_source_lost(const char *why)
 		return;
 	}
 	memset(&told, 0, sizeof(told));
-	told.size = sizeof(told);
 	told.percent_hundredths = battery_soc_percent * 100;
 	told.voltage_uv = battery_voltage_mv * 1000;
 	told.temperature_hundredths = battery_temperature_c > -273 ? battery_temperature_c * 100 : 2500;
@@ -476,7 +474,7 @@ darwin_battery_source_lost(const char *why)
 	battery_current_ma = 0;
 	battery_charger_action = 3;
 	battery_time_tell(&told);
-	DarwinBatteryReport(&told, sizeof(told));
+	DarwinBatteryReport(&told);
 	lck_mtx_unlock(&battery_report_lock);
 	printf("battery: %s: its last charge (%d%%) is kept, the port and the charging are no longer said to be as it last said\n",
 	    why, battery_soc_percent);

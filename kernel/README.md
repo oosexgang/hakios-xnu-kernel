@@ -82,6 +82,9 @@ git diff                                         # review, commit
   patch in a tree and exports.
 - New source files also need a line in the tree's `bsd/conf/files` (or `iokit/conf/files`,
   `osfmk/conf/files.arm64`), like their neighbours.
+- A header that two parts of the kernel share (a driver in `bsd/dev/board` and its class in `iokit/Kernel`) is in
+  `include/board/` and in the list of its `Makefile`, which exports it as XNU exports its own: both include
+  `<sys/board/NAME.h>`, and neither declares the other's functions again.
 - `bsd/dev/board/board_table.h` in the tree is the build's, like `BUILD/`: `export.sh` leaves it out.
   A board is changed in its package, not there.
 

@@ -11,7 +11,7 @@
 # What is compiled and how: the build on Linux with upstream clang, the configuration, the lists of
 # files, headers that Apple's own compiler needs nothing for.
 0001-build.patch                Makefile SETUP/ makedefs/ config/
-0001-build.patch                bsd/conf/ iokit/conf/ libkern/conf/ osfmk/conf/ san/conf/ pexpert/pexpert/arm64/Makefile
+0001-build.patch                bsd/conf/ iokit/conf/ libkern/conf/ osfmk/conf/ san/conf/ pexpert/pexpert/arm64/Makefile bsd/sys/Makefile
 0001-build.patch                libkern/os/base.h libkern/libkern/c++/OSData.h osfmk/kern/kalloc.h
 0001-build.patch                iokit/IOKit/IOCircularDataQueueImplementation.h
 
