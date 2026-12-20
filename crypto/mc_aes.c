@@ -10,6 +10,7 @@
 #include <corecrypto/ccaes.h>
 #include <corecrypto/cc.h>
 #include <corecrypto/cc_error.h>
+#include <corecrypto/cc_priv.h>
 #include <string.h>
 
 #include "mc_aes.h"
@@ -105,9 +106,7 @@ mc_cbc_encrypt(const cccbc_ctx *ctx, cccbc_iv *iv, size_t nblocks, const void *i
 		return mc_aes_refuse(nblocks * 16, out);
 	}
 	for (; nblocks > 0; nblocks--, i += 16, o += 16) {
-		for (int b = 0; b < 16; b++) {
-			chain[b] ^= i[b];
-		}
+		mc_xor(chain, chain, i, 16);
 		mc_aes_encrypt_blocks(k, chain, chain, 1);
 		memcpy(o, chain, 16);
 	}
@@ -120,21 +119,24 @@ mc_cbc_decrypt(const cccbc_ctx *ctx, cccbc_iv *iv, size_t nblocks, const void *i
 	const struct mc_aes_key *k = (const struct mc_aes_key *)ctx;
 	const uint8_t *i = in;
 	uint8_t *o = out, *chain = (uint8_t *)iv;
-	uint8_t cipher[16], plain[16];
+	uint8_t cipher[16 * MC_AES_AT_ONCE];
 
 	if (!mc_aes_keyed(k)) {
 		return mc_aes_refuse(nblocks * 16, out);
 	}
-	for (; nblocks > 0; nblocks--, i += 16, o += 16) {
-		memcpy(cipher, i, 16); /* in and out may be the same buffer */
-		mc_aes_decrypt_blocks(k, cipher, plain, 1);
-		for (int b = 0; b < 16; b++) {
-			o[b] = plain[b] ^ chain[b];
-		}
-		memcpy(chain, cipher, 16);
+	/* (each block needs only the cipher text before it, so many can be decrypted at once) */
+	while (nblocks > 0) {
+		size_t n = nblocks < MC_AES_AT_ONCE ? nblocks : MC_AES_AT_ONCE;
+
+		memcpy(cipher, i, 16 * n);      /* in and out may be the same buffer */
+		mc_aes_decrypt_blocks(k, cipher, o, n);
+		mc_xor(o, o, chain, 16);
+		mc_xor(o + 16, o + 16, cipher, 16 * (n - 1));
+		memcpy(chain, cipher + 16 * (n - 1), 16);
+		nblocks -= n;
+		i += 16 * n;
+		o += 16 * n;
 	}
-	cc_clear(sizeof(plain), plain);
-	cc_clear(sizeof(cipher), cipher);
 	return 0;
 }
 
@@ -160,6 +162,21 @@ struct mc_aes_ctr {
 	uint8_t  stream[16];
 	uint32_t used;              /* bytes of stream[] already consumed */
 };
+
+/* n counters one after the other into blocks, the last one left in counter */
+static void
+mc_ctr_counters(uint8_t counter[16], uint8_t *blocks, size_t n)
+{
+	uint64_t high = cc_load64_be(counter), low = cc_load64_be(counter + 8);
+
+	for (; n > 0; n--, blocks += 16) {
+		cc_store64_be(high, blocks);
+		cc_store64_be(low, blocks + 8);
+		high += ++low == 0;
+	}
+	cc_store64_be(high, counter);
+	cc_store64_be(low, counter + 8);
+}
 
 static int
 mc_ctr_setctr(const struct ccmode_ctr *mode __unused, ccctr_ctx *ctx, const void *ctr)
@@ -188,20 +205,35 @@ mc_ctr_crypt(ccctr_ctx *ctx, size_t nbytes, const void *in, void *out)
 {
 	struct mc_aes_ctr *c = (struct mc_aes_ctr *)ctx;
 	const uint8_t *i = in;
-	uint8_t *o = out;
+	uint8_t *o = out, stream[16 * MC_AES_AT_ONCE];
 
 	if (!mc_aes_keyed(&c->key)) {
 		return mc_aes_refuse(nbytes, out);
 	}
-	for (; nbytes > 0; nbytes--) {
-		if (c->used == 16) {
-			mc_aes_encrypt_blocks(&c->key, c->counter, c->stream, 1);
-			for (int b = 15; b >= 0 && ++c->counter[b] == 0; b--) {
-			}
-			c->used = 0;
-		}
+	/* what is left of the last block's stream */
+	for (; nbytes > 0 && c->used < 16; nbytes--) {
 		*o++ = *i++ ^ c->stream[c->used++];
 	}
+	/* whole blocks, many at once */
+	while (nbytes >= 16) {
+		size_t n = nbytes / 16 < MC_AES_AT_ONCE ? nbytes / 16 : MC_AES_AT_ONCE;
+
+		mc_ctr_counters(c->counter, stream, n);
+		mc_aes_encrypt_blocks(&c->key, stream, stream, n);
+		mc_xor(o, i, stream, 16 * n);
+		nbytes -= 16 * n;
+		i += 16 * n;
+		o += 16 * n;
+	}
+	/* a part of one, its stream kept for the next call */
+	if (nbytes > 0) {
+		mc_ctr_counters(c->counter, c->stream, 1);
+		mc_aes_encrypt_blocks(&c->key, c->stream, c->stream, 1);
+		for (c->used = 0; nbytes > 0; nbytes--) {
+			*o++ = *i++ ^ c->stream[c->used++];
+		}
+	}
+	cc_clear(sizeof(stream), stream);
 	return 0;
 }
 

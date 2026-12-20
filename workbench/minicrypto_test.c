@@ -401,6 +401,80 @@ test_aes_forms(struct mc_cpu all)
 	}
 }
 
+/* CBC and CTR a block or a byte at a time, as the standard says them, over the block cipher: what the modes must give
+ * however the caller cuts the text up, in place or not, and with a counter that carries through all 128 bits. */
+static void
+test_aes_modes(void)
+{
+	const struct ccmode_cbc *ce = &mc_aes_cbc_encrypt, *cd = &mc_aes_cbc_decrypt;
+	const struct ccmode_ctr *cr = &mc_aes_ctr_crypt;
+	cccbc_ctx_decl(ce->size, c);
+	cccbc_ctx_decl(cd->size, d);
+	ccctr_ctx_decl(cr->size, r);
+	uint8_t key[32], text[700], want[700], got[700], iv[16], chain[16], counter[16], s[16];
+
+	for (int i = 0; i < 300; i++) {
+		struct mc_aes_key k;
+		size_t key_len = 16 + 8 * (next() % 3), n = next() % (sizeof(text) / 16 + 1), bytes = next() % sizeof(text), at;
+
+		fill(key, sizeof(key));
+		fill(text, sizeof(text));
+		fill(iv, sizeof(iv));
+		mc_aes_encrypt_key(&k, key_len, key);
+
+		memcpy(chain, iv, 16);
+		for (size_t b = 0; b < n; b++) {
+			mc_xor(chain, chain, text + 16 * b, 16);
+			mc_aes_encrypt_blocks(&k, chain, chain, 1);
+			memcpy(want + 16 * b, chain, 16);
+		}
+		ce->init(ce, c, key_len, key);
+		cd->init(cd, d, key_len, key);
+		memcpy(chain, iv, 16);
+		memcpy(got, text, sizeof(got));
+		for (at = 0; at < n;) {
+			size_t part = 1 + next() % (n - at);
+
+			ce->cbc(c, (cccbc_iv *)chain, part, got + 16 * at, got + 16 * at);
+			at += part;
+		}
+		CHECK(memcmp(got, want, 16 * n) == 0, "cbc encrypt, %zu blocks", n);
+		memcpy(chain, iv, 16);
+		for (at = 0; at < n;) {
+			size_t part = 1 + next() % (n - at);
+
+			cd->cbc(d, (cccbc_iv *)chain, part, i % 2 ? want + 16 * at : got + 16 * at, got + 16 * at);
+			at += part;
+		}
+		CHECK(memcmp(got, text, 16 * n) == 0, "cbc decrypt, %zu blocks", n);
+
+		if (i % 3 == 0) {
+			memset(iv + next() % 16, 0xff, 1);
+			memset(iv + 8, 0xff, 8);                /* the carry into the upper half */
+			iv[15] = (uint8_t)(0xff - next() % 20);
+		}
+		memcpy(counter, iv, 16);
+		for (at = 0; at < bytes; at++) {
+			if (at % 16 == 0) {
+				mc_aes_encrypt_blocks(&k, counter, s, 1);
+				for (int b = 15; b >= 0 && ++counter[b] == 0; b--) {
+				}
+			}
+			want[at] = text[at] ^ s[at % 16];
+		}
+		cr->init(cr, r, key_len, key, iv);
+		memcpy(got, text, sizeof(got));
+		for (at = 0; at < bytes;) {
+			size_t part = 1 + next() % (bytes - at);
+
+			cr->ctr(r, part, got + at, got + at);
+			at += part;
+		}
+		CHECK(memcmp(got, want, bytes) == 0 && memcmp(got + bytes, text + bytes, sizeof(text) - bytes) == 0,
+		    "ctr, %zu bytes", bytes);
+	}
+}
+
 static void
 run(const char *name, struct mc_cpu cpu)
 {
@@ -408,6 +482,7 @@ run(const char *name, struct mc_cpu cpu)
 	mc_cpu = cpu;
 	test_selftests();
 	test_aes_vectors();
+	test_aes_modes();
 	test_digest_vectors();
 	test_chacha_vectors();
 	fflush(stdout);
