@@ -423,13 +423,8 @@ beside the code, so the file named in each heading has the full explanation.
 | `modem` | modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread beside the system's start, and the modem stays on, its network state asked every two seconds. |
 | `modem_again` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
 | `modem_ipa` | modem_ipa=0: no such word. |
-| `modem_ipa_bus_off` | modem_ipa_bus_off=1 no vote for the buses between the IPA and the memory |
-| `modem_ipa_fw` | modem_ipa_fw=0 leaves it out. |
-| `modem_ipa_gsi_enable` | modem_ipa_gsi_enable=1 the IPA's DMA engine switched on from here, as Android does, not by TrustZone alone |
+| `modem_ipa_fw` | modem_ipa_fw=0 the IPA not made ready: its firmware not loaded (board/ipa_firmware.c, with its own switches) |
 | `modem_ipa_item` | (modem_ipa_item=0: not; our SMMU context maps all of DDR, so the item needs no mapping of its own). |
-| `modem_ipa_quiet` | modem_ipa_quiet=1 the IPA's state not read for the log |
-| `modem_ipa_raw` | modem_ipa_raw=1 the IPA's memory and registers left as its firmware has them: no data path |
-| `modem_ipa_smmu_off` | modem_ipa_smmu_off=1 no translation of ours set up for the IPA |
 | `modem_keep` | What is started is stopped: when the steps are over (unless modem_keep=1, and then when the run ends), and on a panic's way back to the loader. |
 | `modem_listen` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
 | `modem_new` | More boot-args: modem_new=K, modem_pause=MS, |
@@ -617,6 +612,16 @@ beside the code, so the file named in each heading has the full explanation.
 | --- | --- |
 | `modem_ipa_data_off` | modem_ipa_data_off=1: none of this. modem_ipa_data_trace=1: a line per packet. |
 | `modem_ipa_data_trace` | modem_ipa_data_trace=1: a line per packet. |
+
+### `bsd/dev/board/ipa_firmware.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_ipa_bus_off` | modem_ipa_bus_off=1 no vote for the buses between the IPA and the memory |
+| `modem_ipa_gsi_enable` | Whether the GSI runs; with modem_ipa_gsi_enable=1 made to, as Android's gsi_enable_fw() does where the firmware was put into the instruction memory by hand (GSI 2.5 and later): the sequencer on, then GSI on with the doubled sequencer clock and the sleep clock divided by 2. |
+| `modem_ipa_quiet` | modem_ipa_quiet=1 the IPA's state not read for the log |
+| `modem_ipa_raw` | modem_ipa_raw=1 the IPA's memory and registers left as its firmware has them: no data path |
+| `modem_ipa_smmu_off` | modem_ipa_smmu_off=1 no translation of ours set up for the IPA |
 
 ### `bsd/dev/board/ipa_qmi.c`
 

@@ -59,11 +59,7 @@
  *
  *   modem_share_off=1          that buffer not given to the modem at all
  *   modem_no_tftp=1            none of the services beside its file systems: no TFTP, no registry, no IPA handshake
- *   modem_ipa_bus_off=1        no vote for the buses between the IPA and the memory
- *   modem_ipa_smmu_off=1       no translation of ours set up for the IPA
- *   modem_ipa_gsi_enable=1     the IPA's DMA engine switched on from here, as Android does, not by TrustZone alone
- *   modem_ipa_raw=1            the IPA's memory and registers left as its firmware has them: no data path
- *   modem_ipa_quiet=1          the IPA's state not read for the log
+ *   modem_ipa_fw=0             the IPA not made ready: its firmware not loaded (board/ipa_firmware.c, with its own switches)
  *
  * Nothing here writes a clock or changes a pin. One request goes to RPMh (the two rails), as
  * Linux's remoteproc makes it; the SIM is not touched, no call is made, no data session opened.
@@ -95,7 +91,6 @@
 #include "time.h"
 #include "text.h"
 #include "cache.h"
-#include "ipa_memory.h"
 #include <sys/board/ipa.h>
 #include <sys/board/qrtr.h>
 #include <sys/sysctl.h>
@@ -104,10 +99,7 @@
 
 static LCK_GRP_DECLARE(mpss_lock_group, "darwin-mpss");
 
-static bool ipa_firmware_load(void);
-static void ipa_firmware_stop(void);
-static bool ipa_loaded;                 /* the IPA's firmware runs (ipa_firmware_load()) */
-static uint32_t ipa_mem_offset;          /* where the IPA's local memory begins, as its register says */
+static bool ipa_loaded;                 /* the IPA's firmware runs (board/ipa_firmware.c) */
 
 #define STEPS                   11
 
@@ -132,27 +124,6 @@ DARWIN_DEFINE_SHARED_LOG(darwin_mpss_tell, leaving ? DARWIN_LOG_LOADER : DARWIN_
 #define BRINGUP_OF              "mpss"
 #define BRINGUP_LEAVING         leaving
 #include "bringup.h"                 /* the steps, and registers read and written in them */
-
-/*
- * A block looked at once and given back after (give_back()): what need() maps stays mapped for good, and
- * cannot be taken down. The mapping is of whole pages, from the one the block begins in.
- */
-static void
-need_for_now(struct block *b)
-{
-	if (b->base == 0) {
-		b->base = ml_io_map_unmappable(b->phys, b->size, VM_WIMG_IO);
-	}
-}
-
-static void
-give_back(struct block *b)
-{
-	if (b->base != 0) {
-		darwin_io_unmap(b->base, b->size);
-		b->base = 0;
-	}
-}
 
 /* ---- the shared memory (board/wifi.c, step 1) --------------------------------------------------- */
 
@@ -368,52 +339,6 @@ rails(uint32_t level)
 	    values[0], addresses[1], values[1], level, level == 0 ? ": given back" : "");
 	snprintf(what, sizeof(what), "the modem's rails at level %u", level);
 	return rpmh_ask(what, addresses, values, 2);
-}
-
-/*
- * One command to RPMh: a resource's address from the command database and the word for it. The IPA's clock is such a
- * resource, a "bus clock manager" named IP0 (Linux's clk-rpmh.c: BCM votes are a word of commit (bit 30), valid
- * (bit 29) and a vote of 14 bits).
- */
-static bool
-rpmh_command(const char *name, uint32_t value)
-{
-	uint32_t address = 0;
-	char what[48];
-
-	(void)rail_position(name, 0, &address);
-	if (address == 0) {
-		return false;
-	}
-	printf("mpss: %u: about to ask RPMh for %s (%#x) = %#x\n", step, name, address, value);
-	snprintf(what, sizeof(what), "%s = %#x", name, value);
-	return rpmh_ask(what, &address, &value, 1);
-}
-
-#define BCM_VOTE(on, vote)      (1u << 30 | (uint32_t)(on) << 29 | ((vote) & 0x3fffu))
-
-/* The IPA's clock, on or off: the BCM "IP0" (dt of Linux: clocks = <&rpmhcc RPMH_IPA_CLK>). */
-static bool
-ipa_clock(bool on)
-{
-	bool ok = rpmh_command("IP0", BCM_VOTE(on, on ? 0x3fffu : 0));
-
-	/*
-	 * The buses on the IPA's way to memory, voted for as Android's driver does while the IPA is on (its
-	 * ipa3_enable_clks(): "ICC Voting for BW", the paths ipa_to_llcc, llcc_to_ebi1 and appss_to_ipa of the
-	 * device tree): the BCMs of the sc7280 interconnect driver on that way -- SN8 (aggre2 noc, the IPA's
-	 * master), SH0 (gem noc to the last-level cache), MC0 and ACV (the memory controller) -- all in the
-	 * command database. Whether a NoC that nobody votes for stays clocked for the IPA's own traffic is
-	 * what this tells (modem_ipa_bus_off=1: not voted).
-	 */
-	if (!darwin_boot_option("modem_ipa_bus_off")) {
-		static const char *const buses[] = { "SN8", "SH0", "MC0", "ACV" };
-
-		for (unsigned b = 0; b < sizeof(buses) / sizeof(buses[0]); b++) {
-			rpmh_command(buses[b], BCM_VOTE(on, on ? 0x3fffu : 0));
-		}
-	}
-	return ok;
 }
 
 /* ---- step 1: the shared memory --------------------------------------------------------------------- */
@@ -767,7 +692,7 @@ dsp_shutdown(const char *why)
 	}
 	printf("mpss: %u: THE MODEM IS SHUT DOWN\n", step);
 	if (ipa_loaded) {
-		ipa_firmware_stop();
+		darwin_ipa_firmware_stop(leaving);
 		ipa_loaded = false;
 	}
 	if (!leaving) {
@@ -970,464 +895,6 @@ step_our_item(void)
 	return true;
 }
 
-/* ---- the IPA's firmware, loaded before the modem (Android's pil "ipa_fws") -------------------------- */
-
-/*
- * The IPA (the SoC's packet engine, the modem's path for data) has a small firmware of its own,
- * which Android's IPA driver has TrustZone load before the modem starts (dt: qcom,ipa_fws, image
- * 15, yupik_ipa_fws.mdt + .b*, into reserved-memory ipa_fw@8b700000 and ipa_gsi@8b710000). A modem
- * that goes online without it dies in its LTE downlink task (23 October: "EX:kernel:0x0:enl2_dl",
- * a null pointer, twice of two). Nothing else of the IPA is done here yet: no clock, no tables.
- * modem_ipa_fw=0 leaves it out.
- */
-#define PAS_IPA                 15              /* TrustZone's number for an IPA's image (dt: qcom,pas-id of qcom,ipa_fws) */
-/*
- * Where the image goes. Android's pil (its dmesg: "yupik_ipa_fws: loading from 0x8b710000 to 0x8b717000")
- * puts it at the ipa_gsi reservation (0x8b710000, 0xa000; gpu_micro_code follows at 0x8b71a000), not at
- * ipa_fw@8b700000 as the reservations' names suggest; loaded at 0x8b700000 (runs up to 23 of 24 October)
- * TrustZone started it and GSI came up, but the microcontroller never wrote "booted" and the modem,
- * which starts it, never answered INIT_DRIVER. Should the microcontroller fetch its code from DDR at
- * the address Android uses, this is why. So the board file's modem { } ipa-memory is the place Android's log names.
- */
-#define IPA_FW_MEMORY           (darwin_board()->modem.ipa_memory)
-#define IPA_FW_SIZE             (darwin_board()->modem.ipa_memory_size)
-
-/*
- * What the IPA says of itself, read with its clock on: its shared memory register (where the local
- * memory is), the microcontroller's area at the start of that memory (Linux's ipa_uc.c: command,
- * response -- 1 once it has booted --, event, error, hardware state, interface version) and GSI's
- * status (bit 0: the GSI firmware is enabled) and error log, for our execution environment.
- */
-static struct block ipa_regs = { "ipa", 0, 0x1000 };
-static struct block ipa_sram = { "ipa-shared", 0, 0x4000 };  /* the local memory: 0x3000 bytes (SHARED_MEM_SIZE) */
-static struct block gsi_ee0 = { "gsi-ee0", 0, 0x1000 };
-#define GSI_EE0                 0x12000         /* our execution environment's registers in the GSI */
-
-static void
-ipa_status(const char *when)
-{
-	uint32_t shared, uc0, uc3, uc5, uc7, uc8, gsi, error;
-
-	need(&ipa_regs);
-	need(&ipa_sram);
-	need(&gsi_ee0);
-	shared = rd(ipa_regs.base + 0x54);
-	uc0 = rd(ipa_sram.base + 0x00);         /* command (byte 0) */
-	uc3 = rd(ipa_sram.base + 0x0c);         /* response (byte 0) */
-	uc5 = rd(ipa_sram.base + 0x14);         /* event (byte 0) */
-	uc7 = rd(ipa_sram.base + 0x1c);         /* first error address */
-	uc8 = rd(ipa_sram.base + 0x20);         /* hw_state (byte 0), warning counter (byte 1) */
-	gsi = rd(gsi_ee0.base + 0x000);         /* GSI_STATUS */
-	error = rd(gsi_ee0.base + 0x200);       /* ERROR_LOG */
-	tell("mpss: ipa: %s: shared memory %#x (offset %u, %u bytes); uC command %#x response %#x (1: booted) event %#x error address %#x "
-	    "hw_state %u warnings %u, interface %#x; GSI status %#x (%s), error log %#x\n", when, shared, 8 * (shared >> 16),
-	    8 * (shared & 0xffff), uc0 & 0xff, uc3 & 0xff, uc5 & 0xff, uc7, uc8 & 0xff, (uc8 >> 8) & 0xff, rd(ipa_sram.base + 0x24) & 0xffff,
-	    gsi, gsi & 1 ? "ENABLED" : "NOT ENABLED", error);
-	ipa_mem_offset = 8 * (shared >> 16);
-}
-
-/*
- * The IPA's local memory as Linux's ipa_mem_config() and ipa_mem_setup() leave it before the modem
- * is told of it: zeroed, with "canaries" (0xdeadbeef) in the words before the regions that have
- * them (IPA v4.11: ipa_data-v4.11.c), and the register that says where the modem's processing
- * contexts begin. The modem reads this memory for the microcontroller's state and its own tables;
- * what it finds there after power-on is whatever was left.
- */
-static void
-ipa_memory_init(void)
-{
-	static const struct {
-		uint16_t offset, canaries;
-	} regions[] = {
-		/* Android's _ipa_init_sram_v3() for IPA 4.11 (its ipa_4_11_mem_part): two before each table and the modem's
-		 * headers and processing contexts, one 16 bytes before the NAT table (0x17a0) and the modem's quota statistics
-		 * (0x1d00), two before the modem's region (0x27d8), one at the end */
-		{ IPA_MEM_V4_FILTER_HASHED, 2 }, { IPA_MEM_V4_FILTER, 2 }, { IPA_MEM_V6_FILTER_HASHED, 2 }, { IPA_MEM_V6_FILTER, 2 },
-		{ IPA_MEM_V4_ROUTE_HASHED, 2 }, { IPA_MEM_V4_ROUTE, 2 }, { IPA_MEM_V6_ROUTE_HASHED, 2 }, { IPA_MEM_V6_ROUTE, 2 },
-		{ IPA_MEM_MODEM_HEADER, 2 }, { IPA_MEM_MODEM_PROC_CONTEXT, 2 }, { IPA_MEM_NAT - 12, 1 },
-		{ IPA_MEM_MODEM_QUOTA_STATS - 12, 1 }, { IPA_MEM_MODEM, 2 }, { IPA_MEM_END, 1 },
-	};
-	const uint32_t size = IPA_MEM_END;
-
-	/*
-	 * (the offset is the IPA's register's, up to half a megabyte, and the local memory is mapped as 0x4000 bytes: its
-	 * 0x3000, the canaries before the regions among them, are written only where they lie inside that)
-	 */
-	if ((uint64_t)ipa_mem_offset + size > ipa_sram.size) {
-		printf("mpss: ipa: its local memory said to begin at offset %#x: %#x bytes from there are not inside the %#x mapped; "
-		    "left as it is\n", ipa_mem_offset, size, ipa_sram.size);
-		return;
-	}
-	need(&ipa_sram);
-	need(&ipa_regs);
-	/* from 0x288: the microcontroller's own area (its shared words at 0, its info at 0x80) is left alone, as Linux leaves it */
-	for (uint32_t at = IPA_MEM_FIRST; at < size; at += 4) {
-		wr(ipa_sram.base + ipa_mem_offset + at, 0);
-	}
-	for (unsigned r = 0; r < sizeof(regions) / sizeof(regions[0]); r++) {
-		for (unsigned c = 1; c <= regions[r].canaries; c++) {
-			wr(ipa_sram.base + ipa_mem_offset + regions[r].offset - 4 * c, IPA_MEM_CANARY);
-		}
-	}
-	wr(ipa_regs.base + 0x1e8, ipa_mem_offset + IPA_MEM_MODEM_PROC_CONTEXT);    /* LOCAL_PKT_PROC_CNTXT: the modem's processing contexts */
-	darwin_barrier();
-	printf("mpss: ipa: its local memory zeroed (0x288..%#x at offset %#x), the canaries written, the processing contexts' base set\n",
-	    size, ipa_mem_offset);
-}
-
-/*
- * What Android's IPA driver programs into the IPA after its firmware starts and before the modem
- * boots (techpack/dataipa, ipa3_post_init(): ipa3_init_hw(), ipa3_set_resorce_groups_min_max_limits(),
- * ipa3_cfg_route()), as read from its source for IPA 4.11 and from the live registers of the phone's
- * Android (debugfs gen_reg): the QSB masters' outstanding reads and writes, the Qtime timers, the
- * GSI's in-order bits of COMP_CFG, the idle indication for clock division, the resource groups'
- * limits (without them nothing can be processed: the modem's own commands to the IPA would never
- * complete, and its answer to INIT_DRIVER never come), and the default route. Nothing of the
- * application processor's own pipes: there is no data path on this side yet.
- */
-#define IPA_COMP_CFG            0x3c
-#define IPA_ROUTE               0x48
-#define IPA_QSB_MAX_WRITES      0x74
-#define IPA_QSB_MAX_READS       0x78
-#define IPA_IDLE_INDICATION_CFG 0x240
-#define IPA_QTIME_TIMESTAMP_CFG 0x24c
-#define IPA_TIMERS_XO_CLK_DIV_CFG 0x250
-#define IPA_TIMERS_PULSE_GRAN_CFG 0x254
-#define IPA_SRC_RSRC_GRP_01(n)  (0x400 + 0x20 * (n))    /* groups 0 and 1: x_min [5:0] x_max [13:8] y_min [21:16] y_max [29:24] */
-#define IPA_SRC_RSRC_GRP_23(n)  (0x404 + 0x20 * (n))
-#define IPA_DST_RSRC_GRP_01(n)  (0x500 + 0x20 * (n))
-#define IPA_DST_RSRC_GRP_23(n)  (0x504 + 0x20 * (n))
-#define RSRC(xmin, xmax, ymin, ymax) ((uint32_t)(xmin) | (uint32_t)(xmax) << 8 | (uint32_t)(ymin) << 16 | (uint32_t)(ymax) << 24)
-
-static void
-ipa_hardware_init(void)
-{
-	static const uint8_t source[5] = { 6, 8, 18, 2, 15 };  /* packet contexts, descriptor lists, descriptor buffers, HPS DMARs, ACK entries: group 0 (UL/DL) */
-	uint32_t value;
-
-	need(&ipa_regs);
-	/* QSB: 12 outstanding writes, 13 reads of 120 beats on the DDR master (ipa3_qmb_outstanding[IPA_4_11]) */
-	value = rd(ipa_regs.base + IPA_QSB_MAX_WRITES);
-	wr(ipa_regs.base + IPA_QSB_MAX_WRITES, (value & ~0xfu) | 12);
-	value = rd(ipa_regs.base + IPA_QSB_MAX_READS);
-	wr(ipa_regs.base + IPA_QSB_MAX_READS, (value & ~0x00ff000fu) | 13 | 120u << 16);
-	/* Qtime: the divider off, the timestamps and pulse generators as Android leaves them, the divider 192 on */
-	wr(ipa_regs.base + IPA_TIMERS_XO_CLK_DIV_CFG, 0);
-	wr(ipa_regs.base + IPA_QTIME_TIMESTAMP_CFG, 0x180e8e);
-	wr(ipa_regs.base + IPA_TIMERS_PULSE_GRAN_CFG, 0x123);
-	wr(ipa_regs.base + IPA_TIMERS_XO_CLK_DIV_CFG, 0xbf);
-	wr(ipa_regs.base + IPA_TIMERS_XO_CLK_DIV_CFG, 0x800000bf);
-	/* COMP_CFG: GSI_MULTI_INORDER_RD_DIS and _WR_DIS */
-	value = rd(ipa_regs.base + IPA_COMP_CFG);
-	wr(ipa_regs.base + IPA_COMP_CFG, value | 1u << 7 | 1u << 8);
-	/* dynamic clock division: enter idle after 256, no constant non-idle */
-	wr(ipa_regs.base + IPA_IDLE_INDICATION_CFG, 256);
-	/* the resource groups: the sources' five types for group 0 alone; the destinations' data sectors 3 for group 0
-	 * and 25 for group 2 (DRB_IP), DPS DMARs 2 for group 0 */
-	for (unsigned n = 0; n < 5; n++) {
-		wr(ipa_regs.base + IPA_SRC_RSRC_GRP_01(n), RSRC(source[n], source[n], 0, 0));
-	}
-	wr(ipa_regs.base + IPA_DST_RSRC_GRP_01(0), RSRC(3, 3, 0, 0));
-	wr(ipa_regs.base + IPA_DST_RSRC_GRP_23(0), RSRC(25, 25, 0, 0));
-	wr(ipa_regs.base + IPA_DST_RSRC_GRP_01(1), RSRC(2, 2, 0, 0));
-	wr(ipa_regs.base + IPA_DST_RSRC_GRP_23(1), 0);
-	/* the default route as Android's: not disabled, default pipe 9, header table 1, fragments to pipe 9, header retained */
-	wr(ipa_regs.base + IPA_ROUTE, 0x1120052);
-	darwin_barrier();
-	printf("mpss: ipa: the hardware set up as Android's driver does before the modem: QSB %#x %#x, COMP_CFG %#x, idle %#x, route %#x, "
-	    "source group 0 %u/%u/%u/%u/%u, destination sectors %#x %#x\n", rd(ipa_regs.base + IPA_QSB_MAX_WRITES),
-	    rd(ipa_regs.base + IPA_QSB_MAX_READS), rd(ipa_regs.base + IPA_COMP_CFG), rd(ipa_regs.base + IPA_IDLE_INDICATION_CFG),
-	    rd(ipa_regs.base + IPA_ROUTE), rd(ipa_regs.base + IPA_SRC_RSRC_GRP_01(0)) & 0x3f, rd(ipa_regs.base + IPA_SRC_RSRC_GRP_01(1)) & 0x3f,
-	    rd(ipa_regs.base + IPA_SRC_RSRC_GRP_01(2)) & 0x3f, rd(ipa_regs.base + IPA_SRC_RSRC_GRP_01(3)) & 0x3f,
-	    rd(ipa_regs.base + IPA_SRC_RSRC_GRP_01(4)) & 0x3f, rd(ipa_regs.base + IPA_DST_RSRC_GRP_01(0)), rd(ipa_regs.base + IPA_DST_RSRC_GRP_23(0)));
-}
-
-/*
- * The IPA reaches memory through the application processors' SMMU (the SoC file's smmu { }: ipa-stream,
- * and ipa-uc-stream of its microcontroller; 0x480 and 0x482 on an SM7325), where a stream nobody matches faults, and the hypervisor grants no bypass
- * (tried on 24 October: the S2CR stayed "fault"). So, as the Wi-Fi's radio has, a space of its own
- * (board/smmu_space.h). The IPA, though, is shown memory as it is: the DDR from 0x80000000 (the
- * shared memory, the modem's memory, our buffers) onto itself, uncached, and 2 MB with the SoC's
- * internal memory at 0x146a8000 (Linux's ipa_mem_data: imem), as a device. Put back when the IPA
- * is stopped (modem_ipa_smmu_off=1: not done at all).
- *
- * The hypervisor checks what is written to a match register against the masters it knows (the
- * device tree's "iommus" entries, stream and mask): on 24 October one register with stream 0x480
- * and the mask 0x2 (both streams at once) was refused -- the S2CR took, the SMR read back 0 --
- * while the Wi-Fi's register, whose mask 1 is the device tree's, was granted. The device tree
- * gives the IPA's streams the mask 0, so each takes a match register of its own, with the mask 0,
- * both sending to the one context.
- */
-static uint64_t ipa_space_ddr = 0x80000000ull;  /* where DDR starts in the SoC's map (dt: memory): a gigabyte from here, as it is */
-#define IPA_IMEM                (darwin_board()->ipa.imem & ~0x1fffffu)  /* the 2 MB that hold the SoC's internal memory (the SoC file's ipa { }) */
-#include "smmu_space.h"
-extern lck_mtx_t darwin_smmu_lock;
-#define IPA_DDR_GIGABYTES       8               /* (the phone has 6 or 8 from 0x80000000: the data path's buffers, board/ipa.c, are anywhere) */
-
-static struct darwin_smmu_space ipa_space = { .who = "mpss: ipa", .say = darwin_mpss_say, .loud = darwin_mpss_tell, .streams = 2 };
-
-static void
-ipa_space_on(void)
-{
-	const struct darwin_board *board = darwin_board();
-
-	if (board->smmu.ipa_stream[0] == 0 || board->smmu.ipa_uc_stream[0] == 0) {
-		tell("mpss: %u: the SoC file does not say which streams of the SMMU the IPA comes in on (smmu { } ipa-stream, ipa-uc-stream): "
-		    "it is shown no memory\n", step);
-		return;
-	}
-	lck_mtx_lock(&darwin_smmu_lock);
-	ipa_space.stream[0].id = board->smmu.ipa_stream[0];
-	ipa_space.stream[0].mask = board->smmu.ipa_stream[1];
-	ipa_space.stream[1].id = board->smmu.ipa_uc_stream[0];
-	ipa_space.stream[1].mask = board->smmu.ipa_uc_stream[1];
-	if (!ipa_space.on && darwin_smmu_find(&ipa_space) &&
-	    darwin_smmu_map(&ipa_space, ipa_space_ddr, ipa_space_ddr, (uint64_t)IPA_DDR_GIGABYTES << 30, SMMU_MEMORY) &&
-	    darwin_smmu_map(&ipa_space, IPA_IMEM, IPA_IMEM, 0x200000, SMMU_REGISTERS)) {
-		(void)darwin_smmu_on(&ipa_space);
-	}
-	lck_mtx_unlock(&darwin_smmu_lock);
-}
-
-/* (on the way back to the loader no lock is taken: the streams and the context are put back all the same, else the IPA's go on
- * through tables in memory that the loader or the next kernel reuses) */
-static void
-ipa_space_off(void)
-{
-	if (!leaving) {
-		lck_mtx_lock(&darwin_smmu_lock);
-	}
-	darwin_smmu_off(&ipa_space);
-	if (!leaving) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-	}
-}
-
-static bool
-ipa_firmware_load(void)
-{
-	const uint8_t *header, *segment_file[8] = { NULL };
-	uint64_t header_size = 0, segment_size[8] = { 0 }, answer = ~0ull;
-	struct elf_segment segments[8];
-	volatile uint8_t *memory;
-	vm_offset_t page = 0;
-	uint32_t count, loaded = 0, highest = 0, size;
-	int32_t result;
-	const char *const fw = darwin_board()->modem.ipa_firmware;      /* (dt: qcom,firmware-name of qcom,ipa_fws) */
-	char path[96];
-	bool ok = false, taken = false;         /* taken: TrustZone has taken the header, and is to be told to forget the image */
-
-	announce("turn the IPA's clock on (RPMh), load the IPA's firmware (image 15) into its memory and have TrustZone start it, as "
-	    "Android does before the modem");
-	printf("mpss: %u: the IPA's image goes at %#x (%#x bytes allowed)\n", step, IPA_FW_MEMORY, IPA_FW_SIZE);
-	if (!ipa_clock(true)) {
-		printf("mpss: %u: the IPA's clock is not on: its firmware is not loaded (a start without the clock ends the kernel)\n", step);
-		return false;
-	}
-	if (!darwin_boot_option("modem_ipa_smmu_off")) {
-		ipa_space_on();
-	}
-	snprintf(path, sizeof(path), "image/%s.mdt", fw);
-	header = darwin_mpss_file(path, &header_size);
-	if (header == NULL) {
-		printf("mpss: %u: no fw/%s: the IPA's firmware is not loaded\n", step, path);
-		goto out;
-	}
-	count = mdt_segment_count(header, header_size, 8, PAGE_SIZE);
-	if (count == 0) {
-		printf("mpss: %u: fw/%s.mdt is not such a header (%llu bytes)\n", step, fw, header_size);
-		goto out;
-	}
-	/* (the image is relocatable, bit 27 of the flags: its addresses count from the lowest, which goes at the region's start) */
-	for (uint32_t i = 0; i < count; i++) {
-		mdt_segment(header, i, &segments[i]);
-	}
-	{
-		uint32_t lowest = ~0u;
-		bool relocatable = false;
-
-		for (uint32_t i = 0; i < count; i++) {
-			if (mdt_loaded(&segments[i])) {
-				relocatable |= (segments[i].flags & (1u << 27)) != 0;
-				lowest = segments[i].paddr < lowest ? segments[i].paddr : lowest;
-			}
-		}
-		if (relocatable && lowest != ~0u) {
-			for (uint32_t i = 0; i < count; i++) {
-				segments[i].paddr = segments[i].paddr - lowest + IPA_FW_MEMORY;
-			}
-		}
-	}
-	for (uint32_t i = 0; i < count; i++) {
-		if (!mdt_loaded(&segments[i])) {
-			continue;
-		}
-		if (!mdt_within(&segments[i], IPA_FW_MEMORY, IPA_FW_SIZE)) {
-			printf("mpss: %u: the IPA's segment %u (%#x, %#x bytes) is not within its memory\n", step, i, segments[i].paddr,
-			    segments[i].memory_size);
-			goto out;
-		}
-		if (segments[i].file_size != 0) {
-			snprintf(path, sizeof(path), "image/%s.b%02u", fw, i);
-			segment_file[i] = darwin_mpss_file(path, &segment_size[i]);
-			if (segment_file[i] == NULL || segment_size[i] != segments[i].file_size) {
-				printf("mpss: %u: fw/%s: %s\n", step, path, segment_file[i] == NULL ? "not there" : "not the size the header says");
-				goto out;
-			}
-		}
-		if (segments[i].paddr + segments[i].memory_size > highest) {
-			highest = segments[i].paddr + segments[i].memory_size;
-		}
-		loaded++;
-	}
-	size = ((highest + 0xfff) & ~0xfffu) - IPA_FW_MEMORY;
-	printf("mpss: %u: the IPA's image: %u segments to load, %#x bytes from %#x\n", step, loaded, size, IPA_FW_MEMORY);
-	if (kmem_alloc(kernel_map, &page, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		goto out;
-	}
-	memcpy((void *)page, header, header_size < PAGE_SIZE ? header_size : PAGE_SIZE);
-	darwin_cache_flush(page, page + PAGE_SIZE);
-	darwin_barrier();
-	result = scm("to take the IPA's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, PAS_IPA, kvtophys(page), 0, 0, &answer);
-	if (result != 0 || answer != 0) {
-		printf("mpss: %u: TRUSTZONE DOES NOT TAKE THE IPA'S HEADER (%d, %#llx)\n", step, result, answer);
-		goto out;
-	}
-	taken = true;
-	result = scm("where the IPA's image will be", SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, PAS_IPA, IPA_FW_MEMORY, size, 0, &answer);
-	if (result != 0 || answer != 0) {
-		printf("mpss: %u: TRUSTZONE DOES NOT TAKE THE IPA'S PLACE (%d, %#llx)\n", step, result, answer);
-		goto out;
-	}
-	memory = (volatile uint8_t *)ml_io_map_unmappable(IPA_FW_MEMORY, size, VM_WIMG_WCOMB);
-	if (memory == NULL) {
-		goto out;
-	}
-	for (uint32_t i = 0; i < count; i++) {
-		uint32_t at = segments[i].paddr - IPA_FW_MEMORY;
-
-		if (!mdt_loaded(&segments[i])) {
-			continue;
-		}
-		for (uint32_t b = 0; b < segments[i].memory_size; b++) {
-			memory[at + b] = b < segments[i].file_size ? segment_file[i][b] : 0;
-		}
-	}
-	darwin_barrier();
-	darwin_io_unmap((vm_offset_t)memory, size);
-	result = scm("to authenticate the IPA's image and start it", SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, PAS_IPA, 0, 0, 0, &answer);
-	if (result != 0 || answer != 0) {
-		printf("mpss: %u: TRUSTZONE DOES NOT START THE IPA'S FIRMWARE (%d, %#llx)\n", step, result, answer);
-		goto out;
-	}
-	tell("mpss: %u: THE IPA'S FIRMWARE IS LOADED AND STARTED (image 15, %u segments)\n", step, loaded);
-	/*
-	 * Whether TrustZone has copied the segments where the image says they run (their virtual addresses:
-	 * GSI's instruction memory at 0x1e1f000 and the microcontroller's at 0x1e81000, both in the IPA's
-	 * register space) is checked by reading them back: the GSI's status bit alone does not prove its
-	 * firmware runs (24 October: the modem's IPA_CTL task never answers, as if GSI answered nothing).
-	 */
-	for (uint32_t i = 0; i < count; i++) {
-		if (mdt_loaded(&segments[i]) && segment_file[i] != NULL && segments[i].file_size >= 16 &&
-		    segments[i].vaddr >= 0x01e00000u && segments[i].vaddr < 0x01f00000u) {
-			struct block iram = { "ipa iram", segments[i].vaddr & ~0xfffu, 0x8000 };
-			uint32_t n = segments[i].file_size < 256 ? segments[i].file_size : 256, same = 0, first[4];
-
-			need_for_now(&iram);
-			for (uint32_t at = 0; at < n; at += 4) {
-				uint32_t ours = rd(iram.base + (segments[i].vaddr & 0xfff) + at), file;
-
-				memcpy(&file, segment_file[i] + at, 4);
-				same += ours == file ? 4 : 0;
-				if (at < 16) {
-					first[at / 4] = ours;
-				}
-			}
-			tell("mpss: %u: the IPA's segment %u at %#x: %u of the first %u bytes read back as the file has them (%s); it begins %#x %#x %#x %#x\n",
-			    step, i, segments[i].vaddr, same, n, same == n ? "TRUSTZONE HAS PUT IT THERE" : "NOT WHAT TRUSTZONE WAS GIVEN",
-			    first[0], first[1], first[2], first[3]);
-			give_back(&iram);
-		}
-	}
-	{
-		struct block gsi = { "gsi", darwin_board()->ipa.gsi, 0xc000 };       /* GSI_CFG at 0, MCS_CFG at 0xb000 (the panic of cycle 26: 0x1000 mapped) */
-
-		need_for_now(&gsi);
-		tell("mpss: %u: GSI_CFG %#x (bit 0 GSI enable, 1 MCS enable, 2 double MCS clock, 3 uC is MCS, 4 power collapse, 5 bypass matrix off, "
-		    "[11:8] sleep clock divider), MCS_CFG %#x (bit 0: the sequencer runs)\n", step, rd(gsi.base + 0), rd(gsi.base + 0xb000));
-		if (darwin_boot_option("modem_ipa_gsi_enable")) {
-			/*
-			 * What Android's gsi_enable_fw() writes when the firmware was put into the instruction memory by hand
-			 * rather than by TrustZone (GSI 2.5 and later): the sequencer on, then GSI on with the doubled
-			 * sequencer clock and the sleep clock divided by 2. TrustZone's start is supposed to do the same.
-			 */
-			wr(gsi.base + 0xb000, 1);
-			wr(gsi.base + 0, 1u | 1u << 2 | 2u << 8);
-			darwin_barrier();
-			need(&gsi_ee0);
-			tell("mpss: %u: GSI enabled by hand: GSI_CFG %#x, MCS_CFG %#x, status %#x\n", step, rd(gsi.base + 0), rd(gsi.base + 0xb000),
-			    rd(gsi_ee0.base + 0));
-		}
-		give_back(&gsi);
-	}
-	sleep_ms(50);
-	if (!darwin_boot_option("modem_ipa_quiet")) {
-		ipa_status("after its firmware's start");
-	}
-	if (!darwin_boot_option("modem_ipa_raw")) {
-		ipa_memory_init();
-		ipa_hardware_init();
-		/* this processor's own channels and endpoints, and the IPA's tables, before the modem (board/ipa.c); then en1 on them */
-		if (darwin_ipa_data_setup()) {
-			darwin_cell_attach();
-		}
-	}
-	ok = true;
-out:
-	if (!ok) {
-		/*
-		 * Nothing of a load that failed is left on: TrustZone told to forget an image it has taken, the IPA's
-		 * streams and our context of the SMMU put back, the clock's vote taken back (as ipa_firmware_stop() does
-		 * for one that runs: ipa_loaded stays false, and nobody else would)
-		 */
-		if (taken) {
-			(void)scm("to forget the IPA's image", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, PAS_IPA, 0, 0, 0, &answer);
-		}
-		ipa_space_off();
-		ipa_clock(false);
-	}
-	if (page != 0) {
-		kmem_free(kernel_map, page, PAGE_SIZE);
-	}
-	if (header != NULL) {
-		uint8_t *gone = __DECONST(uint8_t *, header);
-
-		kfree_data(gone, header_size);
-	}
-	for (uint32_t i = 0; i < 8; i++) {
-		if (segment_file[i] != NULL) {
-			uint8_t *gone = __DECONST(uint8_t *, segment_file[i]);
-
-			kfree_data(gone, segment_size[i]);
-		}
-	}
-	return ok;
-}
-
-static void
-ipa_firmware_stop(void)
-{
-	uint64_t answer = ~0ull;
-
-	/* (this processor's data path first: en1's poll is not to read the GSI once its clock is off) */
-	darwin_ipa_data_stop(leaving);
-	(void)scm("to shut the IPA's firmware down", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, PAS_IPA, 0, 0, 0, &answer);
-	ipa_space_off();
-	if (!leaving) {
-		ipa_clock(false);
-	}
-}
-
 /* ---- step 7: the DSP, started ---------------------------------------------------------------------- */
 
 /*
@@ -1466,7 +933,7 @@ step_start(void)
 		uint32_t ipa_fw = 1;
 
 		PE_parse_boot_argn("modem_ipa_fw", &ipa_fw, sizeof(ipa_fw));
-		ipa_loaded = ipa_fw != 0 && ipa_firmware_load();
+		ipa_loaded = ipa_fw != 0 && darwin_ipa_firmware_load();
 	}
 	if (darwin_boot_option("modem_share_off")) {
 		printf("mpss: %u: the buffer is not shared with the modem (modem_share_off)\n", step);
@@ -1712,7 +1179,7 @@ services_start(void)
 	if (!darwin_boot_option("modem_no_tftp")) {
 		(void)darwin_tqftp_start(&qrtr);
 		(void)darwin_servreg_start(&qrtr);
-		(void)darwin_ipa_qmi_start(&qrtr, ipa_mem_offset);
+		(void)darwin_ipa_qmi_start(&qrtr, darwin_ipa_memory_at());
 	}
 	return true;
 }
@@ -1820,9 +1287,8 @@ step_cellular(void)
 	snprintf(last_write, sizeof(last_write), "step %u asked the modem to go online", step);
 	hold(false);
 	there = darwin_cellular_start(&qrtr, keep);
-	if (ipa_loaded && !darwin_boot_option("modem_ipa_quiet")) {
-		ipa_status("at the end of step 11");
-		(void)darwin_smmu_faults(&ipa_space, "at the end of step 11");
+	if (ipa_loaded) {
+		darwin_ipa_firmware_tell("at the end of step 11");
 	}
 	if (dsp_words(&words)) {
 		show_words("the modem's item now", &words);
@@ -1984,9 +1450,6 @@ blocks_from_board(void)
 		return false;
 	}
 	ipcc.phys = b->ipc.ipcc;
-	ipa_regs.phys = b->ipa.registers;
-	ipa_sram.phys = b->ipa.shared;
-	gsi_ee0.phys = b->ipa.gsi + GSI_EE0;
 	return true;
 }
 
