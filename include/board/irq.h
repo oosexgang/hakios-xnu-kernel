@@ -26,6 +26,7 @@ uint64_t gic_v3_spi_count(uint32_t intid);
 
 /* ---- for the processors' own code (osfmk/arm64/psci_smp.c, loader_return.c): this processor's part ---- */
 
+void gic_v3_irq_cpu_init(void);        /* its interface and its redistributor set up: from PE_init_cpu(), on each */
 void gic_v3_irq_quiesce(void);         /* what it had acknowledged is ended, the drivers' interrupts are off: the loader can take over */
 void gic_v3_irq_cpu_shutdown(void);    /* nothing left that could interrupt it: it is about to be switched off */
 void gic_v3_irq_sleep_enter(void);     /* only its own timer may wake it ... */
