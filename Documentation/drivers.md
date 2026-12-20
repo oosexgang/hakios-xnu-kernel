@@ -116,7 +116,7 @@ side to see it by.
 | File | Part | Feature / boot argument | Portability |
 | --- | --- | --- | --- |
 | `bsd/dev/board/adsp.c` | The audio DSP: started, and spoken to. Also carries the battery manager. | `adsp`, `adsp { }` / `adsp=1` | phone: the firmware directory, memory size and the gauge's units are data (`adsp { }`); the DSP's own addresses are the 7-series' |
-| `bsd/dev/board/ssc.c`, `board/fastrpc.c` | Qualcomm's sensor hub (SSC) on the audio DSP, its registry served over FastRPC: the accelerometer, gyroscope, magnetometer, light and proximity sensor, steps and the pick-up gesture, for backboardd (`sys/board/motion.h`). | `adsp=1 sensors=1` | phone |
+| `bsd/dev/board/ssc.c`, `board/fastrpc.c`, `board/fastrpc_local.c` | Qualcomm's sensor hub (SSC) on the audio DSP, its registry served over FastRPC: the accelerometer, gyroscope, magnetometer, light and proximity sensor, steps and the pick-up gesture, for backboardd (`sys/board/motion.h`). | `adsp=1 sensors=1` | phone |
 | `bsd/dev/board/audio.c` | `/dev/darwin-audio`: what Darwin plays, to whichever sink is there. | — | any |
 | `bsd/dev/board/sound.c`, `board/guard.c` | What the DSP is told so the AW88261 speakers play; speaker protection. | `speaker-aw88261` / `sound=N` with `adsp=1` | part; the sound's pins, its TDM interface and the DSP's stream are data (`speaker { }`, `smmu { }`) |
 | `bsd/dev/board/mic.c` | The microphones on a WCD938x codec, through the DSP. | `mic-wcd938x` / `mic=N` with `adsp=1` | part; the codec's reset pin is data (`mic { }`), and so are the LPASS blocks and the SoundWire pins (`lpass { }`) |

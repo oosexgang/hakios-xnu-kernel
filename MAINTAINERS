@@ -321,7 +321,10 @@ F:	drivers/board/lsm6dso_core.h
 F:	drivers/board/bmi160_core.h
 F:	drivers/board/ssc.c
 F:	drivers/board/fastrpc.c
+F:	drivers/board/fastrpc_local.h
+F:	drivers/board/fastrpc_local.c
 F:	include/board/motion.h
+T:	workbench/fastrpc_local_test.c
 T:	workbench/imu_driver_test.c
 T:	workbench/orientation_test.c
 T:	workbench/sensor_axes_test.c
