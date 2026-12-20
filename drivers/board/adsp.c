@@ -347,58 +347,27 @@ show_partition(void)
 
 /* ---- SMP2P ---------------------------------------------------------------------------------------- */
 
-#include "smp2p.h"                   /* an SMP2P item's shape, and a word of it by name */
+#include "smp2p_side.h"              /* our half of the conversation with it: its words, and ours */
 
-/* The bits of the DSP's entry "slave-kernel" (dt: the interrupts of qcom,lpass@3700000). */
-#define DSP_FATAL               (1u << 0)
-#define DSP_READY               (1u << 1)
-#define DSP_HANDOVER            (1u << 2)
-#define DSP_STOP_ACK            (1u << 3)
-#define DSP_SHUTDOWN_ACK        (1u << 7)
+/* Our half of the conversation with the audio DSP (board/smp2p_side.h). Its doorbell is ours to ring once ipcc is mapped. */
+static struct smp2p_side dsp = {
+	.us = SMEM_US, .them = SMEM_ADSP, .our_item = ITEM_SMP2P_OURS, .their_item = ITEM_SMP2P_THEIRS, .client = IPCC_LPASS,
+};
 
-/* Our entry (dt: the child "master-kernel" of qcom,smp2p-adsp; "qcom,force-stop" of qcom,lpass@3700000). */
-#define OUR_ENTRY_STOP          "master-kernel"
-#define DSP_STOP                (1u << 0)
-
+/* Its SMP2P item as it is now, if there is one. */
 static bool
 dsp_words(struct smp2p *words)
 {
-	static uint32_t at;
-	uint32_t size = 0;
-
-	if (at == 0) {
-		at = smem_item(ITEM_SMP2P_THEIRS, &size);
-		if (at == 0 || size < sizeof(*words)) {
-			at = 0;
-			return false;
-		}
-	}
-	return smem_peek(at, words, sizeof(*words)) && words->magic == SMP2P_MAGIC;
-}
-
-static uint32_t
-dsp_state(const struct smp2p *words)
-{
-	int entry = smp2p_entry(words, "slave-kernel");
-
-	return entry < 0 ? 0 : words->entry[entry].value;
+	dsp.area = smem_area();
+	return smp2p_theirs(&dsp, words);
 }
 
 static void
 show_words(const char *prefix, const struct smp2p *words)
 {
-	char line[320];
-	int at = 0;
+	char line[400];
 
-	line[0] = 0;
-	for (unsigned i = 0; i < words->valid && i < 16 && at < (int)sizeof(line) - 40; i++) {
-		char name[sizeof(words->entry[i].name) + 1];
-
-		at += snprintf(line + at, sizeof(line) - (size_t)at, " %s = %#x;", darwin_printable(name, sizeof(name), words->entry[i].name,
-		    sizeof(words->entry[i].name)), words->entry[i].value);
-	}
-	printf("adsp: %u: %s: SMP2P version %u, features %#x, from processor %u to %u, flags %#x, %u of %u entries:%s\n", step, prefix,
-	    words->version & 0xff, words->version >> 8, words->local, words->remote, words->flags, words->valid, words->total, line);
+	printf("adsp: %u: %s: %s\n", step, prefix, smp2p_text(words, line, sizeof(line)));
 }
 
 static void
@@ -428,7 +397,6 @@ show_crash_reason(void)
 
 static struct block aoss = { "mailbox", 0, 0x400 };              /* where: the SoC file's ipc { }, at the start */
 
-#define IPCC_LPASS              3u              /* dt: mboxes of qcom,smp2p-adsp and qcom,glink/adsp */
 
 static struct block ipcc = { "ipcc", 0, 0x1000 };                /* where: the SoC file's ipc { }, at the start */
 
@@ -941,8 +909,6 @@ static LCK_MTX_DECLARE(dsp_lock, &adsp_lock_group);     /* the DSP being started
 static bool rails_asked;                /* our request for its rails stands (until it asks for its own, or is shut down) */
 static bool dsp_started;
 static bool stopped_by_its_word;
-static uint32_t our_item;
-static bool smp2p_agreed, smp2p_restart_acks, smp2p_restart_acked;
 
 static int32_t
 scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t *answer)
@@ -962,97 +928,44 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
 	return result;
 }
 
-static uint32_t
-our_item_find(void)
-{
-	uint32_t size = 0, at = smem_item(ITEM_SMP2P_OURS, &size);
-
-	return at != 0 && size >= sizeof(struct smp2p) ? at : 0;
-}
-
-/* What Linux does when the DSP rings for SMP2P: agree on the features once, and answer a restart. */
+/* What its item asks of us, done, whenever it is seen to have changed: the features agreed on once, and a restart answered. */
 static void
 dsp_listen(const struct smp2p *theirs)
 {
-	struct smp2p ours;
+	unsigned did;
 
-	if (our_item == 0 || !smem_peek(our_item, &ours, sizeof(ours)) || ours.magic != SMP2P_MAGIC) {
-		return;
+	dsp.doorbells = ipcc.base;
+	did = smp2p_listen(&dsp, theirs);
+	if (did & SMP2P_DID_AGREE) {
+		printf("adsp: %u: the audio DSP and we agree on SMP2P: restarts are %s\n", step, dsp.restart_acks ? "acknowledged" : "not acknowledged");
 	}
-	if (!smp2p_agreed) {
-		uint32_t features = (ours.version >> 8) & (theirs->version >> 8);
-
-		if ((theirs->version & 0xff) != (ours.version & 0xff)) {
-			return;
-		}
-		if (features != ours.version >> 8) {
-			smem_poke(our_item + SMP2P_AT_VERSION, features << 8 | (ours.version & 0xff));
-		}
-		smp2p_restart_acks = features & SMP2P_RESTART_ACKS;
-		smp2p_agreed = true;
-		printf("adsp: %u: the DSP and we agree on SMP2P: version %u, features %#x\n", step, ours.version & 0xff, features);
-	}
-	if (smp2p_restart_acks && ((theirs->flags & SMP2P_RESTART_DONE) != 0) != smp2p_restart_acked) {
-		smp2p_restart_acked = !smp2p_restart_acked;
-		printf("adsp: %u: the DSP's flags say it has restarted (%#x): answered in our flags (bit 1 = %u), and its SMP2P doorbell\n",
-		    step, theirs->flags, smp2p_restart_acked);
-		smem_poke(our_item + SMP2P_AT_FLAGS, (ours.flags & ~SMP2P_RESTART_ACK) | (smp2p_restart_acked ? SMP2P_RESTART_ACK : 0));
-		darwin_barrier();
-		wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
+	if (did & SMP2P_DID_ACK_RESTART) {
+		printf("adsp: %u: the audio DSP's flags say it has restarted (%#x): answered in ours (bit 1 = %u), and its doorbell rung\n", step,
+		    theirs->flags, dsp.restart_acked);
 	}
 }
 
-/* Linux's qcom_q6v5_request_stop(): our bit "stop", the DSP's "stop ack" waited for, our bit taken back. */
+/*
+ * It is asked to stop in our word "master-kernel" before TrustZone takes it down, as Linux's qcom_q6v5_request_stop() does:
+ * through whatever item of ours is there, this kernel's or the one before's, whose DSP may still be running. True: it has
+ * stopped by its own word, now or before.
+ */
 static bool
 dsp_ask_to_stop(uint32_t bound_ms)
 {
-	struct smp2p ours, theirs;
-	uint32_t at = our_item_find(), state, value_at;
-	uint64_t asked, now;
-	int entry = -1;
+	enum smp2p_stop how;
+	uint32_t state;
+	uint64_t took;
 
-	if (at == 0 || !smem_peek(at, &ours, sizeof(ours)) || ours.magic != SMP2P_MAGIC || (ours.version & 0xff) != SMP2P_VERSION ||
-	    (entry = smp2p_entry(&ours, OUR_ENTRY_STOP)) < 0) {
-		printf("adsp: %u: the DSP is not asked to stop first: there is no SMP2P item of ours to ask it with\n", step);
-		return false;
-	}
-	if (!dsp_words(&theirs) || smp2p_entry(&theirs, "slave-kernel") < 0) {
-		printf("adsp: %u: the DSP is not asked to stop first: its item has no entry to answer in\n", step);
-		return false;
-	}
-	state = dsp_state(&theirs);
-	if (state & DSP_STOP_ACK) {
-		printf("adsp: %u: the DSP is not asked to stop: its entry says %#x, that it has stopped when asked before\n", step, state);
-		return true;
-	}
-	if (!(state & DSP_READY) || (state & DSP_FATAL)) {
-		printf("adsp: %u: the DSP is not asked to stop first: its entry says %#x, not \"up\"\n", step, state);
-		return false;
-	}
 	need(&ipcc);
-	value_at = at + SMP2P_AT_VALUE((uint32_t)entry);
-	printf("adsp: %u: about to ask the DSP to stop: bit 0 of our entry \"%s\" at %#lx, and its SMP2P doorbell\n", step,
-	    OUR_ENTRY_STOP, SMEM_PHYS + value_at);
+	dsp.area = smem_area();
+	dsp.doorbells = ipcc.base;
+	printf("adsp: %u: about to ask the audio DSP to stop, in our word \"%s\", and to ring its SMP2P doorbell\n", step, OUR_WORD_STOP);
 	snprintf(last_write, sizeof(last_write), "step %u asked the audio DSP to stop", step);
-	smem_poke(value_at, ours.entry[entry].value | DSP_STOP);
-	darwin_barrier();
-	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
-	asked = now = now_us();
-	while (now - asked < bound_ms * 1000ull) {
-		if (dsp_words(&theirs) && (dsp_state(&theirs) & (DSP_STOP_ACK | DSP_FATAL))) {
-			break;
-		}
-		sleep_us(200);
-		now = now_us();
-	}
-	state = dsp_words(&theirs) ? dsp_state(&theirs) : 0;
-	printf("adsp: %u: %s after %llu.%03llu ms; its entry says %#x\n", step, state & DSP_STOP_ACK ?
-	    "THE AUDIO DSP ACKNOWLEDGES THE STOP" : "THE AUDIO DSP DOES NOT ACKNOWLEDGE THE STOP", (now - asked) / 1000,
-	    (now - asked) % 1000, state);
-	smem_poke(value_at, ours.entry[entry].value & ~DSP_STOP);
-	darwin_barrier();
-	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
-	return (state & DSP_STOP_ACK) != 0;
+	how = smp2p_ask_to_stop(&dsp, bound_ms, &state, &took);
+	printf("adsp: %u: THE AUDIO DSP %s (after %llu.%03llu ms; its word \"%s\" is %#x)\n", step, smp2p_stop_text(how), took / 1000, took % 1000,
+	    THEIR_WORD_STATE, state);
+	return smp2p_stopped(how);
 }
 
 static void link_stop(void);
@@ -1225,7 +1138,7 @@ step_our_item(void)
 {
 	struct smem_partition header;
 	struct smp2p ours;
-	uint32_t cacheline = 0, size = 0, partition, name[4] = { 0 };
+	uint32_t cacheline = 0, size = 0, partition;
 
 	announce("look for an SMP2P item of ours (429) in our partition with the audio DSP, make it if there is none, and fill it in");
 	partition = smem_partition(SMEM_US, SMEM_ADSP, &cacheline, &size);
@@ -1233,42 +1146,24 @@ step_our_item(void)
 		printf("adsp: %u: there is no such partition\n", step);
 		return false;
 	}
-	our_item = our_item_find();
-	if (our_item != 0) {
+	dsp.area = smem_area();
+	if (smp2p_find_ours(&dsp) != 0) {
 		printf("adsp: %u: item %u is there, at %#lx: a kernel before this one made it, and it is used again\n", step,
-		    ITEM_SMP2P_OURS, SMEM_PHYS + our_item);
+		    ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
 	} else {
 		if (!our_item_make(partition, ITEM_SMP2P_OURS, sizeof(struct smp2p))) {
 			return false;
 		}
-		our_item = our_item_find();
-		if (our_item == 0) {
+		if (smp2p_find_ours(&dsp) == 0) {
 			printf("adsp: %u: THE ITEM IS NOT FOUND where it was just made\n", step);
 			return false;
 		}
-		printf("adsp: %u: item %u made, at %#lx\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + our_item);
+		printf("adsp: %u: item %u made, at %#lx\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
 	}
-	/* zeroes; from processor 0 to 2, room for 16 entries, "master-kernel" at zero, feature bit 0; last the version */
 	snprintf(last_write, sizeof(last_write), "step %u filled in our SMP2P item", step);
-	for (uint32_t at = 0; at < sizeof(ours); at += 4) {
-		smem_poke(our_item + at, 0);
-	}
-	darwin_barrier();
-	smem_poke(our_item, SMP2P_MAGIC);
-	smem_poke(our_item + SMP2P_AT_PROCESSORS, SMEM_US | SMEM_ADSP << 16);
-	strlcpy((char *)name, OUR_ENTRY_STOP, sizeof(name));
-	for (uint32_t word = 0; word < 4; word++) {
-		smem_poke(our_item + SMP2P_AT_NAME(0) + 4 * word, name[word]);
-	}
-	smem_poke(our_item + SMP2P_AT_COUNTS, 16 | 1u << 16);
-	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8);
-	darwin_barrier();
-	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8 | SMP2P_VERSION);
-	darwin_barrier();
-	smp2p_agreed = smp2p_restart_acks = smp2p_restart_acked = false;
 	need(&ipcc);
-	wr(ipcc.base + IPCC_SEND, IPCC_LPASS << 16 | IPCC_SMP2P);
-	if (!smem_peek(our_item, &ours, sizeof(ours)) || ours.magic != SMP2P_MAGIC || smp2p_entry(&ours, OUR_ENTRY_STOP) < 0) {
+	dsp.doorbells = ipcc.base;
+	if (!smp2p_fill(&dsp, &(struct smp2p_word){ OUR_WORD_STOP, 0 }, 1) || !smp2p_ours(&dsp, &ours)) {
 		printf("adsp: %u: OUR ITEM DOES NOT READ BACK AS WRITTEN\n", step);
 		return false;
 	}
@@ -1360,7 +1255,7 @@ step_start(void)
 			last = words;
 			have = spoke = true;
 			dsp_listen(&words);
-			state = dsp_state(&words);
+			state = smp2p_state(&words);
 			if ((state & DSP_READY) && ready_at == 0) {
 				ready_at = now;
 				limit = now + 3000000ull;
@@ -1389,7 +1284,7 @@ step_start(void)
 	printf("adsp: %u: the watch is over after %llu ms; its doorbells heard: GLINK %u, SMP2P %u\n", step,
 	    (now_us() - started) / 1000, doorbell.glink, doorbell.smp2p);
 	show_partition();
-	if (our_item != 0 && smem_peek(our_item, &words, sizeof(words))) {
+	if (smp2p_ours(&dsp, &words)) {
 		show_words("our item (429) now", &words);
 	}
 	{
@@ -2842,7 +2737,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
 			last = words;
 			dsp_listen(&words);
-			if ((dsp_state(&words) & DSP_FATAL) && !gave_up) {
+			if ((smp2p_state(&words) & DSP_FATAL) && !gave_up) {
 				gave_up = true;
 				/*
 				 * (whoever sends to it would wait five seconds for an intent it never gives, and a question over APR
@@ -2852,7 +2747,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 				lck_mtx_lock(&glink_lock);
 				glink.given_up = true;
 				lck_mtx_unlock(&glink_lock);
-				tell("adsp: link: THE AUDIO DSP SAYS IT HAS GIVEN UP (\"slave-kernel\" = %#x)\n", dsp_state(&words));
+				tell("adsp: link: THE AUDIO DSP SAYS IT HAS GIVEN UP (\"slave-kernel\" = %#x)\n", smp2p_state(&words));
 				show_crash_reason();
 				darwin_battery_source_lost("the audio DSP has given up");
 			}

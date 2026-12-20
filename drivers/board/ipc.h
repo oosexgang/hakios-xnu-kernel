@@ -60,6 +60,9 @@ qmp_box_usable(uint32_t box, uint32_t size, uint64_t block)
 #define IPCC_CLEAR              0x1c            /* write: that one has been heard */
 #define IPCC_NOBODY             0xffffffffu
 #define IPCC_AOP                0u              /* the client that is the always-on processor */
+#define IPCC_MPSS               2u              /* ... the modem (dt: the mboxes of qcom,smp2p-modem) */
+#define IPCC_LPASS              3u              /* ... the audio DSP (qcom,smp2p-adsp) */
+#define IPCC_WPSS               24u             /* ... the Wi-Fi DSP (qcom,smp2p-wpss) */
 #define IPCC_GLINK              0u              /* signals: the mailbox, or GLINK */
 #define IPCC_SMP2P              2u              /* ... and SMP2P */
 
