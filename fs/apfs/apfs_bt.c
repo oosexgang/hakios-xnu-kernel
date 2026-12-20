@@ -912,33 +912,6 @@ apfs_bt_walk(struct apfs_wtree *t, const void *lo, uint32_t lolen, const void *h
 	return err == -1 ? 0 : err;
 }
 
-int
-apfs_bt_create(struct apfs_wtree *t, uint32_t bt_flags)
-{
-	struct tnode tn;
-	struct apfs_btree_info *bi;
-	int err;
-
-	memset(&tn, 0, sizeof(tn));
-	if ((err = tnode_new(t, &tn)) != 0) {
-		return err;
-	}
-	apfs_enode_init(tn.n, tn.data, t->w->bs, APFS_BTNODE_ROOT | APFS_BTNODE_LEAF | (t->key_size ? APFS_BTNODE_FIXED_KV_SIZE : 0), 0,
-	    t->key_size, t->val_size);
-	bi = (struct apfs_btree_info *)(void *)tn.n->info;
-	bi->bt_fixed.bt_flags = bt_flags;
-	bi->bt_fixed.bt_node_size = t->w->bs;
-	bi->bt_fixed.bt_key_size = t->key_size;
-	bi->bt_fixed.bt_val_size = t->val_size;
-	bi->bt_node_count = 1;
-	tn.id = t->physical ? 0 : apfs_w_next_oid(t->w);
-	if ((err = tnode_write(t, &tn, true)) == 0) {
-		t->root = tn.id;
-	}
-	tnode_free(t, &tn);
-	return err;
-}
-
 /* ---- the object map ---- */
 
 struct omap_find {

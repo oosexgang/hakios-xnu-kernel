@@ -100,21 +100,6 @@ apfs_checksum_ok(const uint8_t *block, uint32_t block_size)
 	return apfs_fletcher64(block + 8, block_size - 8) == le64(block);
 }
 
-uint16_t
-apfs_mode_to_dtype(uint16_t mode)
-{
-	switch (mode & APFS_S_IFMT) {
-	case APFS_S_IFIFO:  return APFS_DT_FIFO;
-	case APFS_S_IFCHR:  return APFS_DT_CHR;
-	case APFS_S_IFDIR:  return APFS_DT_DIR;
-	case APFS_S_IFBLK:  return APFS_DT_BLK;
-	case APFS_S_IFREG:  return APFS_DT_REG;
-	case APFS_S_IFLNK:  return APFS_DT_LNK;
-	case APFS_S_IFSOCK: return APFS_DT_SOCK;
-	default:            return APFS_DT_UNKNOWN;
-	}
-}
-
 /* ------------------------------------------------------------------ blocks */
 
 /*

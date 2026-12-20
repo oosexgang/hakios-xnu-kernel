@@ -57,9 +57,6 @@ int apfs_enode_store(const struct apfs_enode *n, uint8_t *blk);
 /* Would N, with ADD more bytes of keys and values and EXTRA more records, still fit in a block? */
 bool apfs_enode_fits(const struct apfs_enode *n, uint32_t add, uint32_t extra);
 
-/* The bytes a node's records take now, table included: for splitting and merging */
-uint32_t apfs_enode_bytes(const struct apfs_enode *n);
-
 /* Record I made KEY/VAL (a ghost when VAL is NULL), the others moved up; ENOSPC when there is no room in data[] */
 int apfs_enode_insert(struct apfs_enode *n, uint32_t i, const void *key, uint32_t klen, const void *val, uint32_t vlen);
 

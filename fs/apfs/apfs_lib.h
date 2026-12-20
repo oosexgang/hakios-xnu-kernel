@@ -594,6 +594,5 @@ int apfs_file_in_place(struct apfs_vol *vol, const struct apfs_inode *ino, uint6
 
 uint64_t apfs_fletcher64(const uint8_t *data, size_t len);
 bool apfs_checksum_ok(const uint8_t *block, uint32_t block_size);
-uint16_t apfs_mode_to_dtype(uint16_t mode);
 
 #endif /* _MISCFS_APFS_APFS_LIB_H_ */
