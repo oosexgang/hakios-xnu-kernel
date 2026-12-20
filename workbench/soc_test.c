@@ -190,6 +190,7 @@ unsaid(void)
 	CHECK(darwin_soc_smem_make(0x1000, 428, 256, &holder) != NULL, "no item");
 	CHECK(darwin_soc_aop_open(&was_open) != NULL && darwin_soc_aop_send("{class: image}", false) != NULL, "no mailbox");
 	CHECK(darwin_soc_cmd_db() == NULL && darwin_soc_rail("cx.lvl", 0, &address) == -1, "no list");
+	CHECK(darwin_soc_rpmh_ask(&address, &address, 1, false) != NULL, "nobody to ask");
 	CHECK(mapped == 0 && elsewhere == 0, "%u mappings, %u accesses", mapped, elsewhere);
 }
 
