@@ -64,6 +64,7 @@ hardware has a test of its own in `workbench/`.
 | `board/scm.h` | `darwin_scm_call()`: a call to TrustZone, made again while it is preempted; the peripheral authentication service's calls. | — |
 | `board/qrtr_frame.h` | QRTR's datagrams as they arrive over GLINK: the header in either version, and where the datagram's bytes are. | — |
 | `board/qmi_message.h` | A QMI message read and written by hand: its header, its TLVs and the numbers in them, never past an end; for the few messages a driver exchanges itself (`board/qmi.c` has Linux's tables for the rest). | — |
+| `board/option.h` | `darwin_boot_option()`: a boot argument that is a switch; read so, it is in the reference (`tools/bootargs.py`). | — |
 | `board/qrtr_router.h` | Qualcomm's IPC router on one link, `board/qrtr_router.c`: ports, the other side's services and ours. `&router->ops` is what the QMI clients take (`sys/board/qrtr.h`). | `ipc { }` |
 
 What is not there yet is written in the driver first, and moves to a header when a second driver
