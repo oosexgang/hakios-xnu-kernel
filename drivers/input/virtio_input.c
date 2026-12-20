@@ -22,6 +22,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/board/drivers.h>
 #include <sys/board/input.h>
+#include <sys/board/trace.h>
 #include <sys/systm.h>
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
@@ -62,8 +63,6 @@ struct input_device {
 static struct input_device devices[MAX_DEVICES];
 static int device_count;
 static thread_call_t poll_call;
-
-extern void ustacks_now(const char *name);
 
 #define KEY_ENTER               28
 #define KEY_LEFTSHIFT           42

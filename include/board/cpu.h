@@ -36,7 +36,7 @@ void darwin_cpuload_start(void);               /* cpuload=MS: how busy each core
 void darwin_membench(void);                    /* membench=: how fast the cores get at memory */
 void darwin_cputop_start(void);                /* cputop=S: which processes the processors' time goes to (drivers/board/cputop.c) */
 
-/* ---- the slower cores (osfmk/arm64/psci_smp.c) ---- */
+/* ---- the slower cores (arch/arm64/kernel/psci_smp.c) ---- */
 
 /*
  * How many the topology has, for work that streams through memory and should leave the faster ones to the interface; and the calling
@@ -47,11 +47,16 @@ int darwin_bind_slow_core(unsigned n);
 
 /* ---- while the system sleeps: for the one processor left, with its interrupts off ---- */
 
-/* The hypervisor's watchdog fed and the loader's heartbeat raised; true: the host has asked for the run's end (osfmk/arm64/loader_return.c). */
+/* The hypervisor's watchdog fed and the loader's heartbeat raised; true: the host has asked for the run's end (arch/arm64/kernel/heartbeat.c). */
 bool darwin_sleep_alive(bool feed);
 /* The power button is held: the system wakes (drivers/input/buttons.c); and that it did, for that driver to report the press. */
 bool darwin_buttons_power_down(void);
 extern volatile bool darwin_buttons_woke;
+
+/* ---- the whole phone ---- */
+
+/* Restarted by its firmware (PSCI SYSTEM_RESET), not back to the loader; does not come back unless the firmware refuses. */
+void psci_system_reset(void);
 __END_DECLS
 
 #endif /* _SYS_BOARD_CPU_H_ */

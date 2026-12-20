@@ -174,9 +174,9 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 + * trap): pacib of a fixed value is its fingerprint, the register read-back what the core claims. A
 + * leaf function, so that it signs no return address of its own across the write.
 + */
-+struct hk_ibprobe { uint64_t before, after, reg_before, reg_after, cpacr, ttbr; };
++struct pac_key_probe { uint64_t before, after, reg_before, reg_after, cpacr, ttbr; };
 +static void __attribute__((noinline))
-+hk_ib_probe(struct hk_ibprobe *r)
++pac_key_read(struct pac_key_probe *r)
 +{
 +	uint64_t v, ttbr;
 +
@@ -195,7 +195,7 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 +
 +/* no printf: on a core whose CPACR is not what was written, varargs (SIMD registers) trap */
 +static char *
-+hk_hex(char *o, uint64_t v)
++put_hex(char *o, uint64_t v)
 +{
 +	for (int i = 60; i >= 0; i -= 4) {
 +		*o++ = "0123456789abcdef"[(v >> i) & 15];
@@ -204,15 +204,15 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 +	return o;
 +}
 +
-+void hk_ib_report(const char *where);
++void darwin_pac_key_report(const char *where);
 +void
-+hk_ib_report(const char *where)
++darwin_pac_key_report(const char *where)
 +{
-+	struct hk_ibprobe r;
++	struct pac_key_probe r;
 +	char line[200], *o = line;
 +	const char *prefix = "darwin: ib ";
 +
-+	hk_ib_probe(&r);
++	pac_key_read(&r);
 +	while (*prefix) {
 +		*o++ = *prefix++;
 +	}
@@ -222,12 +222,12 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 +	*o++ = ' ';
 +	*o++ = (char)('0' + cpu_number());
 +	*o++ = ' ';
-+	o = hk_hex(o, r.before);
-+	o = hk_hex(o, r.after);
-+	o = hk_hex(o, r.reg_before);
-+	o = hk_hex(o, r.reg_after);
-+	o = hk_hex(o, r.cpacr);
-+	o = hk_hex(o, r.ttbr);
++	o = put_hex(o, r.before);
++	o = put_hex(o, r.after);
++	o = put_hex(o, r.reg_before);
++	o = put_hex(o, r.reg_after);
++	o = put_hex(o, r.cpacr);
++	o = put_hex(o, r.ttbr);
 +	*o++ = '\n';
 +	*o = 0;
 +	loader_log_line(line);
@@ -1602,8 +1602,8 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
  
 +	if (is_user && class != ESR_EC_SVC_64) {
 +		/* darwin: the first user-mode faults, on one line each, before they become signals */
-+		static uint32_t hk_user_faults;
-+		if (hk_user_faults++ < 16) {
++		static uint32_t user_faults_said;
++		if (user_faults_said++ < 16) {
 +			char line[200];
 +			uint64_t ia = 0, ga = 0;
 +#if HAS_STD_PAC        /* darwin: no key registers on an ARMv8.2 core */
@@ -1636,10 +1636,10 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
  
  	if (PSR64_IS_KERNEL(get_saved_state_cpsr(state))) {
 -		panic("ESR (0x%llx) for SIMD trap from userland, actually came from kernel?", esr);
-+		uint64_t hk_cpacr;
-+		__asm__ volatile ("mrs %0, cpacr_el1" : "=r" (hk_cpacr));
++		uint64_t cpacr_now;
++		__asm__ volatile ("mrs %0, cpacr_el1" : "=r" (cpacr_now));
 +		panic("ESR (0x%llx) for SIMD trap from userland, actually came from kernel? pc 0x%llx lr 0x%llx cpacr 0x%llx cpu %d",
-+		    esr, get_saved_state_pc(state), get_saved_state_lr(state), hk_cpacr, cpu_number());
++		    esr, get_saved_state_pc(state), get_saved_state_lr(state), cpacr_now, cpu_number());
  	}
  
  	COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));

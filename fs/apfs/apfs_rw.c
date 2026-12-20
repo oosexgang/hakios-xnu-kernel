@@ -51,6 +51,7 @@
 #include <os/atomic_private.h>
 #include <mach/vm_param.h>
 #include <sys/attr.h>
+#include <sys/board/vm.h>
 #include <sys/buf.h>
 #include <sys/content_protection.h>
 #include <sys/dirent.h>
@@ -165,8 +166,6 @@ int(**apfs_rw_vnodeop_p)(void *);
 
 static LCK_MTX_DECLARE(apfs_rw_list_lock, &apfs_rw_grp);
 static struct apfs_rwmount *apfs_rw_mounts;
-
-extern bool darwin_vm_privileged(void);
 
 static uint64_t
 rw_us(uint64_t t0)

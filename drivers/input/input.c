@@ -117,8 +117,6 @@ exit_hold_elapsed(__unused thread_call_param_t p0, __unused thread_call_param_t 
  * PSCI SYSTEM_RESET, into Android, where `reboot` would hand control to a loader that no longer answers.
  * The GPU and the other processors are shut down first, as at the end of a run.
  */
-extern void psci_system_reset(void);
-
 static int
 sysctl_restart_phone SYSCTL_HANDLER_ARGS
 {

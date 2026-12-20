@@ -257,6 +257,8 @@ F:	arch/arm64/configs/kconfig/
 F:	tools/kconfig.py
 F:	tools/gen_headers.py
 F:	arch/arm64/kernel/
+F:	include/board/trace.h
+F:	include/board/vm.h
 F:	arch/arm64/include/
 F:	arch/arm64/tools/
 F:	include/external/
@@ -266,6 +268,9 @@ T:	workbench/gic_v3_irq_test.c
 T:	workbench/psci_smp_test.c
 T:	workbench/a64emu_test.c
 T:	workbench/user_exception_trace_test.c
+T:	workbench/loader_log_test.c
+T:	workbench/heartbeat_test.c
+T:	workbench/user_stacks_test.c
 T:	workbench/memory_floor_test.c
 T:	workbench/sandbox_blastdoor_test.c
 T:	workbench/kconfig_test.py

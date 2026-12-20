@@ -21,6 +21,7 @@
 #include <mach/exception_types.h>
 #include <mach/machine/thread_status.h>
 #include <string.h>
+#include <sys/board/trace.h>
 #include <vm/vm_map.h>
 #include <vm/vm_map_xnu.h>          /* xnu-12377 split the kernel-internal VM API into *_xnu.h */
 #include <vm/vm_shared_region.h>
@@ -28,8 +29,6 @@
 
 extern char *proc_name_address(struct proc *p);
 extern int proc_pid(struct proc *p);    /* (bsd/sys/proc.h; osfmk sees it only through headers a DEVELOPMENT kernel includes) */
-
-void user_exception_trace(exception_type_t exception, mach_exception_data_t code, mach_msg_type_number_t count, thread_t thread);
 
 static TUNABLE(uint32_t, user_exception_trace_enabled, "systrace", 0);
 
@@ -164,8 +163,6 @@ user_exception_trace(exception_type_t exception, mach_exception_data_t code, mac
  * caught, or an assertion; the text of it goes to the program's standard error (boot-arg applog=1
  * puts that on the console), the stack is here.
  */
-void user_abort_trace(void);
-
 void
 user_abort_trace(void)
 {
@@ -465,8 +462,6 @@ again:
 }
 
 /* The same at once, for whoever asks (a debugging key sequence, see drivers/input/virtio_input.c). */
-void ustacks_now(const char *name);
-
 void
 ustacks_now(const char *name)
 {
