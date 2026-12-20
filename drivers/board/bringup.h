@@ -11,8 +11,8 @@
  * and if it wants to:
  *   BRINGUP_LEAVING         true on the way back to the loader, where nothing waits
  *   BRINGUP_SILENT          true while accesses are repeated that have been said once: get() and put() say nothing
- *   BRINGUP_SHARED          the name of its struct bringup, where the steps are in more files than one: one of them has
- *                           struct bringup NAME = BRINGUP_INITIAL, and all of them go on with the same step
+ *   BRINGUP_SHARED          the name of its struct bringup_state, where the steps are in more files than one: one of them has
+ *                           struct bringup_state NAME = BRINGUP_INITIAL, and all of them go on with the same step
  *   BRINGUP_WATCH(what, physical) and BRINGUP_WATCHED()   called right before and right after every access
  */
 #ifndef DARWIN_BRINGUP_H
@@ -32,7 +32,7 @@
 #define BRINGUP_WATCHED()               ((void)0)
 #endif
 
-struct bringup {
+struct bringup_state {
 	uint32_t        step;                   /* the one being performed, from 1 */
 	uint32_t        new_from;               /* the first of the steps that have not been seen to work: they wait */
 	uint32_t        pause_ms;               /* ... so long, after each announcement */
@@ -42,10 +42,10 @@ struct bringup {
 #define BRINGUP_INITIAL                 { .pause_ms = 2200, .last_write = "nothing written" }
 
 #ifdef BRINGUP_SHARED
-extern struct bringup BRINGUP_SHARED;
+extern struct bringup_state BRINGUP_SHARED;
 #define bringup                         BRINGUP_SHARED
 #else
-static struct bringup bringup = BRINGUP_INITIAL;
+static struct bringup_state bringup = BRINGUP_INITIAL;
 #endif
 
 /* A line about the step being performed, with its number. */

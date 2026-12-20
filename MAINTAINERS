@@ -193,6 +193,7 @@ D:	Documentation/boot-args.md
 
 GPU AND METAL
 F:	drivers/gpu/adreno.c
+F:	drivers/gpu/adreno.h
 F:	include/board/gpu.h
 F:	drivers/gpu/adreno_profile.h
 F:	drivers/gpu/gen8_regs.h
