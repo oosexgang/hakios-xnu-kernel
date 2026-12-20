@@ -82,7 +82,7 @@
 #include "board.h"
 #include "log.h"
 
-static vm_offset_t tlmm, gcc, cmd_db;
+static vm_offset_t tlmm, gcc;
 static uint32_t probe_level;
 static bool leaving;                    /* on a panic's way out: nothing sleeps, nothing is said but to the loader */
 
@@ -1101,21 +1101,10 @@ show_amplifiers(void)
 
 /* ---- power names of the audio subsystem ------------------------------------------------------------- */
 
-#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
 #define GCC_PHYS                (darwin_board()->clocks.gcc)    /* the SoC file's clocks { } */
 #define GCC_SIZE                0x60000UL
 
-#include "cmd_db.h"
-
-/* The RPMh address of a resource by its name in the command database the boot loader left; 0 = none. */
-static uint32_t
-rpmh_address(const char *name)
-{
-	const struct cmd_db_header *db = (const struct cmd_db_header *)cmd_db;
-
-	return darwin_cmd_db_address(db, CMD_DB_SIZE, name);
-}
+#include "soc.h"                     /* the list of what RPMh can switch */
 
 static void
 show_power(void)
@@ -1124,7 +1113,7 @@ show_power(void)
 	static const char *const supplies[] = { "lcx.lvl", "lmx.lvl", "cx.lvl", "mx.lvl", "xo.lvl" };
 
 	for (unsigned i = 0; i < sizeof(supplies) / sizeof(supplies[0]); i++) {
-		uint32_t address = rpmh_address(supplies[i]);
+		uint32_t address = darwin_soc_rpmh_address(supplies[i]);
 
 		if (address) {
 			say("speaker: supply \"%s\" can be asked for at RPMh address %#x\n", supplies[i], address);
@@ -1146,7 +1135,6 @@ probe_thread(__unused void *parameter, __unused wait_result_t result)
 		tlmm = ml_io_map(TLMM_PHYS, TLMM_SIZE);
 	}
 	gcc = ml_io_map(GCC_PHYS, GCC_SIZE);
-	cmd_db = ml_io_map_wcomb(CMD_DB_PHYS, CMD_DB_SIZE);      /* memory, not registers: no alignment rules */
 	say("speaker: a look at the phone's sound hardware (level %u; nothing is switched on)\n", probe_level);
 	show_pins();
 	show_power();

@@ -36,7 +36,12 @@ darwin_test_rd(vm_offset_t address)
 void darwin_test_wr(vm_offset_t address, uint32_t value) { tlmm_model_wr(address, value); }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 /* the command database is memory the boot loader left: the image */
-vm_offset_t ml_io_map_wcomb(vm_offset_t phys __unused, vm_size_t size __unused) { return (vm_offset_t)&image; }
+#define VM_WIMG_WCOMB 6
+vm_offset_t
+ml_io_map_unmappable(vm_offset_t phys __unused, vm_size_t size __unused, unsigned int flags __unused)
+{
+	return (vm_offset_t)&image;
+}
 
 /* what is written into the amplifiers, for the scenarios that prepare them: [0] the first, [1] the second */
 static bool register_written[2][128];
@@ -102,6 +107,7 @@ void darwin_speaker_quiesce(void);
 #define get speaker_get
 #define put speaker_put
 #include "board/board.c"
+#include "board/soc.c"
 #include "board/speaker.c"
 #undef get
 #undef put
