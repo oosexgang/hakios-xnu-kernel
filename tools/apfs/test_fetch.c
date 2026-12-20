@@ -1,5 +1,5 @@
 /*
- * stream_fetch() -- the part of reading a file's contents that runs without the volume's
+ * apfs_stream_fetch() -- the part of reading a file's contents that runs without the volume's
  * lock -- against made-up runs, since the Darwin 16.5 root volume has no sparse file and so
  * never gives it a hole: holes at the front, between runs and at the end, runs that start
  * and end inside a block, a run inside one block, no runs at all.  apfs_lib.c is included
@@ -8,6 +8,7 @@
  * the wrong block or the wrong place shows.  Built and run by run-tests.sh.
  */
 #include "apfs_lib.c"
+#include "apfs_compressed.c"
 
 #define BS   4096
 #define NBLK 64
@@ -76,7 +77,7 @@ main(void)
 			memcpy(want + run->at, disk + run->addr * BS + run->skew, run->len);
 		}
 		memset(dst, 0xAA, sizeof(dst));         /* what is not written shows */
-		error = stream_fetch(&nx, fc->runs, fc->nruns, fc->covered, dst, bounce, &calls,
+		error = apfs_stream_fetch(&nx, fc->runs, fc->nruns, fc->covered, dst, bounce, &calls,
 		    &bytes);
 		if (error != 0 || memcmp(dst, want, fc->covered) != 0 || dst[fc->covered] != 0xAA) {
 			printf("  FAIL  %s (error %d)\n", fc->what, error);
