@@ -143,7 +143,8 @@ vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; 
 static vm_offset_t memory_at(vm_offset_t phys);
 vm_offset_t ml_io_map_unmappable(vm_offset_t phys, vm_size_t size __unused, unsigned int flags __unused) { return memory_at(phys); }
 uint64_t kvtophys(vm_offset_t va) { return va; }
-int kmem_alloc(void *map __unused, vm_offset_t *address __unused, vm_size_t size __unused, int flags __unused, int tag __unused) { return 1; }
+int kmem_alloc(void *map __unused, vm_offset_t *address __unused, vm_size_t size __unused, int flags __unused,
+    int tag __unused) { return 1; }
 void kmem_free(void *map __unused, vm_offset_t address __unused, vm_size_t size __unused) { }
 /* the small image's files: none, but for a sensor's table a scenario makes (camera_table) */
 static const uint8_t *table_file;
@@ -164,6 +165,7 @@ void darwin_spmi_unlock(void) { }
 #include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
+#include "board/camera_capture.c"
 #include "board/camera_clock.c"
 #include "board/camera_power.c"
 #undef printf
@@ -196,9 +198,11 @@ static const struct {
 	{ "wide (S5KHM2SD)", "camera-s5khm2sd.tab", "CCI 0 master 1", "S5KHM2SD", 71, 72, 21, 65, 1, 0xe01c, 0xe034, 0xe0ec, 0xe0d0,
 	  0xe0e8, CAMERA_REGS_SMIA, 1, 2, 32, 0x800, { 2, 0, 2800, 106, 135 }, { 1, 1, 1000, 0, 0 }, { 1, 5, 1800, 0, 0 }, true, true },
 	{ "front (OV16A1Q)", "camera-ov16a1q.tab", "CCI 0 master 0", "OV16A1Q", 69, 70, 20, 64, 0, 0xe000, 0xe018, 0xe0c8, 0xe0ac,
-	  0xe0c4, CAMERA_REGS_OV16, 3, 0, 0x100, 0xf80, { 1, 3, 2800, 0, 0 }, { 1, 2, 1200, 0, 0 }, { 1, 5, 1800, 0, 0 }, false, false },
+	  0xe0c4, CAMERA_REGS_OV16, 3, 0, 0x100, 0xf80, { 1, 3, 2800, 0, 0 }, { 1, 2, 1200, 0, 0 }, { 1, 5, 1800, 0, 0 }, false,
+	  false },
 	{ "ultra-wide (S5K4H7)", "camera-s5k4h7.tab", "CCI 1 master 1", "S5K4H7", 75, 76, 78, 67, 3, 0xe054, 0xe06c, 0xe138, 0xe11c,
-	  0xe134, CAMERA_REGS_SMIA, 1, 2, 32, 0x200, { 1, 4, 2800, 0, 0 }, { 2, 0, 1200, 108, 135 }, { 1, 5, 1800, 0, 0 }, false, false },
+	  0xe134, CAMERA_REGS_SMIA, 1, 2, 32, 0x200, { 1, 4, 2800, 0, 0 }, { 2, 0, 1200, 108, 135 }, { 1, 5, 1800, 0, 0 }, false,
+	  false },
 };
 
 static bool
@@ -229,30 +233,38 @@ as_before(void)
 	for (unsigned i = 0; i < 4 && i < camera_sensor_count; i++) {
 		const struct camera_sensor_hw *s = &camera_sensors[i];
 
-		CHECK(strcmp(s->name, before[i].name) == 0 && strcmp(s->tab, before[i].tab) == 0 && strcmp(s->bus_name, before[i].bus_name) == 0 &&
+		CHECK(strcmp(s->name, before[i].name) == 0 && strcmp(s->tab, before[i].tab) == 0 &&
+		    strcmp(s->bus_name, before[i].bus_name) == 0 &&
 		    strcmp(s->chip, before[i].chip) == 0, "%u: %s, %s, %s, %s", i, s->name, s->tab, s->bus_name, s->chip);
-		CHECK(s->sda == before[i].sda && s->scl == before[i].scl && s->reset == before[i].reset && s->mclk_pin == before[i].mclk_pin &&
-		    s->csiphy == before[i].csiphy, "%u: pins %u %u %u %u, csiphy %u", i, s->sda, s->scl, s->reset, s->mclk_pin, s->csiphy);
+		CHECK(s->sda == before[i].sda && s->scl == before[i].scl && s->reset == before[i].reset &&
+		    s->mclk_pin == before[i].mclk_pin &&
+		    s->csiphy == before[i].csiphy, "%u: pins %u %u %u %u, csiphy %u", i, s->sda, s->scl, s->reset, s->mclk_pin,
+		    s->csiphy);
 		CHECK(s->mclk_cmd == before[i].mclk_cmd && s->mclk_cbcr == before[i].mclk_cbcr && s->phy_cbcr == before[i].phy_cbcr &&
 		    s->timer_cmd == before[i].timer_cmd && s->timer_cbcr == before[i].timer_cbcr, "%u: clocks %#x %#x %#x %#x %#x", i,
 		    s->mclk_cmd, s->mclk_cbcr, s->phy_cbcr, s->timer_cmd, s->timer_cbcr);
 		CHECK(s->regs == before[i].regs && s->bayer == before[i].bayer && s->pattern_bayer == before[i].pattern_bayer &&
 		    s->gain_unity == before[i].gain_unity && s->gain_max == before[i].gain_max, "%u: its chip's ways", i);
-		CHECK(same_supply(&s->vana, &before[i].vana) && same_supply(&s->vdig, &before[i].vdig) && same_supply(&s->vio, &before[i].vio),
+		CHECK(same_supply(&s->vana, &before[i].vana) && same_supply(&s->vdig, &before[i].vdig) &&
+		    same_supply(&s->vio, &before[i].vio),
 		    "%u: supplies", i);
 		CHECK(s->focus_motor == before[i].focus_motor && s->exposure == before[i].exposure, "%u: focus %d, exposure %d", i,
 		    s->focus_motor, s->exposure);
 	}
-	CHECK(darwin_board()->cameras.test_sensor == 0 && darwin_board()->cameras.darwin_sensor == 1, "the macro tested, the wide for Darwin");
-	CHECK(darwin_board()->cameras.darwin_front == 2, "the front one as Darwin's front camera: %u", darwin_board()->cameras.darwin_front);
+	CHECK(darwin_board()->cameras.test_sensor == 0 && darwin_board()->cameras.darwin_sensor == 1,
+	    "the macro tested, the wide for Darwin");
+	CHECK(darwin_board()->cameras.darwin_front == 2, "the front one as Darwin's front camera: %u",
+	    darwin_board()->cameras.darwin_front);
 	for (unsigned i = 0; i < 4; i++) {
 		CHECK(darwin_board()->cameras.sensors[i].upside_down == (i == 2), "%u: upside down only the front one", i);
 	}
-	CHECK(strcmp(darwin_board()->cameras.sensors[1].focus_supply, "ldoc9") == 0 && darwin_board()->cameras.sensors[1].focus_mv == 2800,
+	CHECK(strcmp(darwin_board()->cameras.sensors[1].focus_supply, "ldoc9") == 0 &&
+	    darwin_board()->cameras.sensors[1].focus_mv == 2800,
 	    "the wide one's lens motor supply");
 	CHECK(accesses == 0, "no register touched: %u", accesses);
 	select_sensor(2);
-	CHECK(camera_hw == &camera_sensors[2] && camera_cci_bus.pins.sda == 69 && camera_cci_bus.pins.scl == 70 && strcmp(camera_cci_bus.name, "CCI 0 master 0") == 0,
+	CHECK(camera_hw == &camera_sensors[2] && camera_cci_bus.pins.sda == 69 && camera_cci_bus.pins.scl == 70 &&
+	    strcmp(camera_cci_bus.name, "CCI 0 master 0") == 0,
 	    "a sensor chosen is the bus the driver talks on");
 }
 
@@ -339,7 +351,8 @@ pgpio_through_our_channel(void)
 	CHECK(camera_pgpio_found && pgpio_writable && pgpio_channel == 9, "channel 9, ours: %u", pgpio_channel);
 	CHECK(logged("channel 4 is the PM8008i's reset GPIO (0x28a00); written by system 3\n") &&
 	    logged("channel 9 is the PM8008i's reset GPIO (0x28a00); written by system 0, which is us"), "both said: %s", log_text);
-	CHECK(camera_pgpio_put(PGPIO_MODE_CTL, 1, false) && pgpio_model.reg[PGPIO_MODE_CTL] == 1 && spmi.denied == 0, "written, read back");
+	CHECK(camera_pgpio_put(PGPIO_MODE_CTL, 1, false) && pgpio_model.reg[PGPIO_MODE_CTL] == 1 && spmi.denied == 0,
+	    "written, read back");
 }
 
 /* its only channel another system's: read through it, never written */
@@ -390,9 +403,11 @@ pgpio_dropped(void)
 	CHECK(camera_pgpio_read(PGPIO_TYPE, &type) != NULL, "three dropped: not read");
 	spmi.drop_reads = 0;
 	spmi.drop_writes = 2;
-	CHECK(camera_pgpio_put(PGPIO_EN_CTL, 0x80, false) && pgpio_model.reg[PGPIO_EN_CTL] == 0x80, "two writes dropped, the third made");
+	CHECK(camera_pgpio_put(PGPIO_EN_CTL, 0x80, false) && pgpio_model.reg[PGPIO_EN_CTL] == 0x80,
+	    "two writes dropped, the third made");
 	spmi.drop_writes = 3;
-	CHECK(!camera_pgpio_put(PGPIO_EN_CTL, 0x00, false) && pgpio_model.reg[PGPIO_EN_CTL] == 0x80 && camera_broken, "three dropped: not written");
+	CHECK(!camera_pgpio_put(PGPIO_EN_CTL, 0x00, false) && pgpio_model.reg[PGPIO_EN_CTL] == 0x80 && camera_broken,
+	    "three dropped: not written");
 }
 
 /* a register that does not take what is written; a channel that is somebody else's by now: given up */
@@ -408,14 +423,17 @@ pgpio_given_up(void)
 	CHECK(!camera_pgpio_put(PGPIO_DIG_PULL_CTL, 5, false) && camera_broken, "not taken");
 	CHECK(logged("the PM8008i's reset GPIO 0x42 <- 0x05: does not read back (reads 0x00)"), "said: %s", log_text);
 	pgpio_model.written = NULL;
-	CHECK(!camera_pgpio_put(PGPIO_DIG_PULL_CTL, 5, false) && pgpio_model.reg[PGPIO_DIG_PULL_CTL] == 0, "once given up, nothing more");
-	CHECK(camera_pgpio_put(PGPIO_DIG_PULL_CTL, 5, true) && pgpio_model.reg[PGPIO_DIG_PULL_CTL] == 5, "but what puts things back, yes");
+	CHECK(!camera_pgpio_put(PGPIO_DIG_PULL_CTL, 5, false) && pgpio_model.reg[PGPIO_DIG_PULL_CTL] == 0,
+	    "once given up, nothing more");
+	CHECK(camera_pgpio_put(PGPIO_DIG_PULL_CTL, 5, true) && pgpio_model.reg[PGPIO_DIG_PULL_CTL] == 5,
+	    "but what puts things back, yes");
 	spmi.map[9] = 0x3c000;
 	{
 		unsigned transfers = spmi.transfers;
 
 		/* (given up on already, the reason is not said again: what is looked at is that nothing was written) */
-		CHECK(!camera_pgpio_put(PGPIO_DIG_PULL_CTL, 1, true) && pgpio_model.reg[PGPIO_DIG_PULL_CTL] == 5 && spmi.transfers == transfers,
+		CHECK(!camera_pgpio_put(PGPIO_DIG_PULL_CTL, 1, true) && pgpio_model.reg[PGPIO_DIG_PULL_CTL] == 5 &&
+		    spmi.transfers == transfers,
 		    "a channel that is not its own now: nothing sent through it (%u transfers)", spmi.transfers - transfers);
 	}
 }
@@ -459,7 +477,8 @@ pm8008_whitelist(void)
 
 		camera_broken = false;
 		CHECK(!camera_pm8008_put(refused[i].address, refused[i].reg, 0, false) && accesses == before &&
-		    said_times("not to be written") == said + 1 && camera_broken, "%s: refused, said, the bus untouched", refused[i].what);
+		    said_times("not to be written") == said + 1 && camera_broken, "%s: refused, said, the bus untouched",
+		    refused[i].what);
 	}
 	static const uint16_t allowed[] = { LDO_BASE(2) + LDO_VSET_LB, LDO_BASE(2) + LDO_VSET_UB, LDO_BASE(3) + LDO_MODE_CTL1,
 		LDO_BASE(5) + LDO_ENABLE };
@@ -489,7 +508,8 @@ pm8008_whitelist(void)
 	camera_hw = &camera_sensors[0];
 	camera_broken = false;
 	(void)camera_pm8008_put(PM8008_REGULATORS, LDO_BASE(7) + LDO_ENABLE, 0, false);
-	CHECK(said_times("not to be written") == sizeof(refused) / sizeof(refused[0]), "LDO1 and LDO7 when they are the sensor's: not refused");
+	CHECK(said_times("not to be written") == sizeof(refused) / sizeof(refused[0]),
+	    "LDO1 and LDO7 when they are the sensor's: not refused");
 }
 
 /*
@@ -515,7 +535,8 @@ camcc_whitelist(void)
 		unsigned before = camcc_writes;
 
 		camera_broken = false;
-		CHECK(!camcc_put(refused[i], 0x77, ~0u) && camcc_writes == before && camera_broken && camcc_memory[refused[i] / 4] != 0x77,
+		CHECK(!camcc_put(refused[i], 0x77, ~0u) && camcc_writes == before && camera_broken &&
+		    camcc_memory[refused[i] / 4] != 0x77,
 		    "%#x: refused, nothing written", refused[i]);
 	}
 	CHECK(said_times("a camcc register that is not to be written") == sizeof(refused) / sizeof(refused[0]), "each said");
@@ -539,7 +560,8 @@ titan_top_power_domain(void)
 	select_sensor(1);
 	camera_camcc = CAMCC_AT;
 	camcc_memory[TITAN_TOP_GDSCR / 4] = GDSC_ON;
-	CHECK(camera_gdsc_on() && logged("the titan top power domain was on already") && camcc_writes == 0 && !camera_gdsc_switched, "left: %s", log_text);
+	CHECK(camera_gdsc_on() && logged("the titan top power domain was on already") && camcc_writes == 0 && !camera_gdsc_switched,
+	    "left: %s", log_text);
 	camcc_memory[TITAN_TOP_GDSCR / 4] = GDSC_ON | GDSC_COLLAPSE;
 	CHECK(camera_gdsc_on() && camcc_writes == 1 && camera_gdsc_switched && camcc_memory[TITAN_TOP_GDSCR / 4] == GDSC_ON,
 	    "on but asked to collapse: the collapse taken away (%#x)", camcc_memory[TITAN_TOP_GDSCR / 4]);
@@ -569,8 +591,10 @@ mclk_put_back(void)
 	    mclk_taken[1]);
 	camera_mclk_off();
 	for (unsigned r = 0; r < 4; r++) {
-		CHECK(camcc_memory[MCLK_CFG_RCGR / 4 + r] == found[r], "register %u as found: %#x", r, camcc_memory[MCLK_CFG_RCGR / 4 + r]);
-		CHECK(mclk_taken[r] == found[r], "register %u taken by the last update as found: %#x, not %#x", r, mclk_taken[r], found[r]);
+		CHECK(camcc_memory[MCLK_CFG_RCGR / 4 + r] == found[r], "register %u as found: %#x", r,
+		    camcc_memory[MCLK_CFG_RCGR / 4 + r]);
+		CHECK(mclk_taken[r] == found[r], "register %u taken by the last update as found: %#x, not %#x", r, mclk_taken[r],
+		    found[r]);
 	}
 	mclk_cmd_at = mclk_cbcr_at = pll2_mode_at = -1;
 }
@@ -671,7 +695,8 @@ ldo_past_seventh(void)
 	CHECK(camera_sensors_from_board(), "the board's sensors");
 	select_sensor(2);
 	before = accesses;
-	CHECK(!camera_ldo_on(8, 2800) && camera_broken && accesses == before, "LDO8: refused, the bus untouched (%u accesses)", accesses - before);
+	CHECK(!camera_ldo_on(8, 2800) && camera_broken && accesses == before, "LDO8: refused, the bus untouched (%u accesses)",
+	    accesses - before);
 	CHECK(logged("PM8008i LDO8: the chip has LDO1 to LDO7"), "said: %s", log_text);
 	camera_broken = false;
 	CHECK(!camera_ldo_on(9, 1200) && camera_broken && accesses == before, "LDO9: refused");
@@ -698,13 +723,13 @@ csiphy_past_fourth(void)
 	/* (RPMh's database has no rails here: titan_up() stops at them, after the CSIPHY is mapped) */
 	board->rpmh.cmd_db_size = SIZE;
 	empty();
-	CHECK(!titan_up(), "stopped at the rails");
-	CHECK(csiphy == CSIPHY_PHYS(DARWIN_CAMERA_CLOCKS - 1), "CSIPHY %u at %#lx: %#lx", DARWIN_CAMERA_CLOCKS - 1,
-	    (unsigned long)CSIPHY_PHYS(DARWIN_CAMERA_CLOCKS - 1), (unsigned long)csiphy);
+	CHECK(!camera_titan_up(), "stopped at the rails");
+	CHECK(camera_csiphy == CSIPHY_PHYS(DARWIN_CAMERA_CLOCKS - 1), "CSIPHY %u at %#lx: %#lx", DARWIN_CAMERA_CLOCKS - 1,
+	    (unsigned long)CSIPHY_PHYS(DARWIN_CAMERA_CLOCKS - 1), (unsigned long)camera_csiphy);
 	select_sensor(2);
 	camera_broken = false;
-	(void)titan_up();
-	CHECK(csiphy == CSIPHY_PHYS(0), "the front one's, CSIPHY 0, after it");
+	(void)camera_titan_up();
+	CHECK(camera_csiphy == CSIPHY_PHYS(0), "the front one's, CSIPHY 0, after it");
 }
 
 /* RPMh's database with the rails and the lens motor's supply, and the sequencer where the camera finds it */
@@ -716,7 +741,8 @@ static void
 rpmh_there(void)
 {
 	static const uint16_t levels[] = { 0, 16, 48, 64, 128, 192, 256, 384 };
-	static const struct resource rails[] = { { "cx.lvl", CX_AT, levels, sizeof(levels) }, { "mx.lvl", MX_AT, levels, sizeof(levels) } };
+	static const struct resource rails[] = { { "cx.lvl", CX_AT, levels, sizeof(levels) },
+	    { "mx.lvl", MX_AT, levels, sizeof(levels) } };
 	static const struct resource regulators[] = { { "ldoc9", VAF_AT, NULL, 0 } };
 	struct darwin_board *board = board_to_change();
 
@@ -791,7 +817,7 @@ rails_given_back(void)
 	rpmh_deaf = true;
 	CHECK(!camera_rails(true) && camera_rails_voted, "sent, not answered: voted all the same");
 	from = rpmh_sends;
-	titan_down();
+	camera_titan_down();
 	CHECK(rpmh_triggers == 2 && last_sent(from, CX_AT, 0) && last_sent(from, MX_AT, 0), "given back: %u requests", rpmh_triggers);
 	CHECK(camera_rails_voted, "not answered: still to be given back");
 	rpmh_deaf = false;
@@ -801,7 +827,7 @@ rails_given_back(void)
 	darwin_camera_quiesce();
 	CHECK(rpmh_triggers == 3 && last_sent(from, CX_AT, 0) && last_sent(from, MX_AT, 0) && !camera_rails_voted,
 	    "at the run's end, asked again and taken: %u requests", rpmh_triggers);
-	titan_down();
+	camera_titan_down();
 	CHECK(rpmh_triggers == 3, "not again");
 	rpmh_busy = true;
 	camera_leaving = false;
@@ -816,7 +842,8 @@ modes_table(const uint32_t (*modes)[3], uint32_t count)
 
 	for (uint32_t m = 0; m < count; m++) {
 		struct ctab_mode mode = { .width = modes[m][0], .height = modes[m][1], .lanes = 1, .pixel_clock = 100000000,
-			                  .line_length = 2000, .frame_length = 1300, .fps_milli = modes[m][2] * 1000, .data_type = RAW10_DT };
+			                  .line_length = 2000, .frame_length = 1300, .fps_milli = modes[m][2] * 1000,
+			                  .data_type = RAW10_DT };
 
 		memcpy(table + sizeof(struct ctab_head) + m * sizeof(struct ctab_mode), &mode, sizeof(mode));
 	}
@@ -862,7 +889,8 @@ read_place_kept(void)
 	darwin_frames_done = 3;
 	CHECK(!place_written(writing, next) && place[0].state == PLACE_WRITING, "frame 3 done, no other place given: dropped");
 	place_started(&writing, &next);
-	CHECK(writing == 0 && next == -1 && darwin_writes_late == 1 && place[1].state == PLACE_READING && place[2].state == PLACE_READING,
+	CHECK(writing == 0 && next == -1 && darwin_writes_late == 1 && place[1].state == PLACE_READING &&
+	    place[2].state == PLACE_READING,
 	    "frame 4 where frame 3 went; the readers' places theirs");
 	/* a reader done: its place for the frame after the next */
 	place[1].state = PLACE_READY;
@@ -891,12 +919,15 @@ main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "as_before", as_before }, { "pgpio_through_our_channel", pgpio_through_our_channel },
 		{ "pgpio_only_anothers_channel", pgpio_only_anothers_channel }, { "pgpio_five_registers", pgpio_five_registers },
-		{ "pgpio_dropped", pgpio_dropped }, { "pgpio_given_up", pgpio_given_up }, { "unknown_chip", unknown_chip }, { "no_such_clock", no_such_clock }, { "no_sensor", no_sensor },
+		{ "pgpio_dropped", pgpio_dropped }, { "pgpio_given_up", pgpio_given_up }, { "unknown_chip", unknown_chip },
+		    { "no_such_clock", no_such_clock }, { "no_sensor", no_sensor },
 		{ "clock_plan", clock_plan }, { "pm8008_whitelist", pm8008_whitelist },
 		{ "camcc_whitelist", camcc_whitelist }, { "titan_top_power_domain", titan_top_power_domain },
 		{ "mclk_put_back", mclk_put_back }, { "titan_rcg_put_back", titan_rcg_put_back },
-		{ "camera_table", camera_table }, { "ldo_past_seventh", ldo_past_seventh }, { "csiphy_past_fourth", csiphy_past_fourth },
-		{ "vaf_given_back", vaf_given_back }, { "rails_given_back", rails_given_back }, { "mode_past_limits", mode_past_limits },
+		{ "camera_table", camera_table }, { "ldo_past_seventh", ldo_past_seventh },
+		    { "csiphy_past_fourth", csiphy_past_fourth },
+		{ "vaf_given_back", vaf_given_back }, { "rails_given_back", rails_given_back },
+		    { "mode_past_limits", mode_past_limits },
 		{ "read_place_kept", read_place_kept },
 	};
 

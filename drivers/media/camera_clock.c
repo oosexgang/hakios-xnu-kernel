@@ -52,8 +52,10 @@ void
 camera_show_clocks(void)
 {
 	say("camera: GCC: camera AHB %#x, camera XO %#x\n", rd(camera_gcc + GCC_CAMERA_AHB_CBCR), rd(camera_gcc + GCC_CAMERA_XO_CBCR));
-	say("camera: camcc: titan top GDSC %#x; the sensor's MCLK RCG cmd %#x cfg %#x m %#x n %#x d %#x, branch %#x\n", rd(camera_camcc + TITAN_TOP_GDSCR),
-	    rd(camera_camcc + MCLK_CMD_RCGR), rd(camera_camcc + MCLK_CFG_RCGR), rd(camera_camcc + MCLK_M), rd(camera_camcc + MCLK_N), rd(camera_camcc + MCLK_D),
+	say("camera: camcc: titan top GDSC %#x; the sensor's MCLK RCG cmd %#x cfg %#x m %#x n %#x d %#x, branch %#x\n",
+	    rd(camera_camcc + TITAN_TOP_GDSCR),
+	    rd(camera_camcc + MCLK_CMD_RCGR), rd(camera_camcc + MCLK_CFG_RCGR), rd(camera_camcc + MCLK_M), rd(camera_camcc + MCLK_N),
+	    rd(camera_camcc + MCLK_D),
 	    rd(camera_camcc + MCLK_CBCR));
 }
 
@@ -61,7 +63,8 @@ camera_show_clocks(void)
 static bool
 camcc_put(uint32_t offset, uint32_t value, uint32_t check_mask)
 {
-	if (offset != TITAN_TOP_GDSCR && offset != MCLK_CFG_RCGR && offset != MCLK_CMD_RCGR && offset != MCLK_CBCR && offset != MCLK_M &&
+	if (offset != TITAN_TOP_GDSCR && offset != MCLK_CFG_RCGR && offset != MCLK_CMD_RCGR && offset != MCLK_CBCR &&
+	    offset != MCLK_M &&
 	    offset != MCLK_N && offset != MCLK_D && !(offset >= PLL2_BASE && offset <= PLL2_BASE + PLL2_STATUS)) {
 		camera_give_up("a camcc register that is not to be written");
 		return false;
@@ -168,7 +171,8 @@ pll2_up(void)
 		return false;
 	}
 	spin_us(1);
-	if (!camcc_put(PLL2_BASE + PLL2_MODE, rd(camera_camcc + PLL2_BASE + PLL2_MODE) | 4u, 4) || !camcc_put(PLL2_BASE + PLL2_OPMODE, 1, 1)) {
+	if (!camcc_put(PLL2_BASE + PLL2_MODE, rd(camera_camcc + PLL2_BASE + PLL2_MODE) | 4u, 4) ||
+	    !camcc_put(PLL2_BASE + PLL2_OPMODE, 1, 1)) {
 		return false;
 	}
 	uint32_t locked = rd(camera_camcc + PLL2_BASE + PLL2_TEST_CTL) & (1u << 16) ? 1u << 29 : 1u << 31;
@@ -182,7 +186,8 @@ pll2_up(void)
 	    !camcc_put(PLL2_BASE + PLL2_MODE, rd(camera_camcc + PLL2_BASE + PLL2_MODE) | 1u, 1)) {
 		return false;
 	}
-	say("camera: camcc's PLL2 locked at %u MHz (mode %#x, user_ctl %#x)\n", pll2_khz() / 1000, rd(camera_camcc + PLL2_BASE + PLL2_MODE),
+	say("camera: camcc's PLL2 locked at %u MHz (mode %#x, user_ctl %#x)\n", pll2_khz() / 1000,
+	    rd(camera_camcc + PLL2_BASE + PLL2_MODE),
 	    rd(camera_camcc + PLL2_BASE + PLL2_USER_CTL));
 	return true;
 }
@@ -239,7 +244,8 @@ camera_mclk_on(uint32_t khz)
 		camera_give_up("a clock that does not come on");
 		return false;
 	}
-	wr(GPIO_CFG(camera_hw->mclk_pin), CFG_FUNCTION(1) | CFG_DRIVE_MA(4));    /* cam_mclk, no pull, 4 mA: cam_macro_mclk_active, cam_wide_mclk_active */
+	/* cam_mclk, no pull, 4 mA: cam_macro_mclk_active, cam_wide_mclk_active */
+	wr(GPIO_CFG(camera_hw->mclk_pin), CFG_FUNCTION(1) | CFG_DRIVE_MA(4));
 	say("camera: MCLK on at %u.%u MHz (RCG cfg %#x, branch %#x)\n", khz / 1000, khz % 1000 / 100, rd(camera_camcc + MCLK_CFG_RCGR),
 	    rd(camera_camcc + MCLK_CBCR));
 	return true;
@@ -407,7 +413,8 @@ camera_rails(bool on)
 		camera_rails_voted = false;
 	}
 	say("camera: CX (%#x) position %u and MX (%#x) position %u %s: %s%s\n", addresses[0], values[0], addresses[1], values[1],
-	    on ? "asked of RPMh" : "given back", problem == NULL ? "done" : problem, !on && camera_rails_voted ? " (to be asked again)" : "");
+	    on ? "asked of RPMh" : "given back", problem == NULL ? "done" : problem, !on &&
+	    camera_rails_voted ? " (to be asked again)" : "");
 	return problem == NULL;
 }
 
@@ -611,7 +618,8 @@ camera_clocks_up(void)
 	}
 	/* (a branch on already is left on at the end too) */
 	for (unsigned i = 0; i < sizeof(branches) / sizeof(branches[0]); i++) {
-		if (!darwin_cc_branch_on(&titan_clocks, branches[i].gcc ? &titan_gcc : &titan_camcc, branches[i].cbcr, branches[i].name)) {
+		if (!darwin_cc_branch_on(&titan_clocks, branches[i].gcc ? &titan_gcc : &titan_camcc, branches[i].cbcr,
+		    branches[i].name)) {
 			camera_give_up("a clock that does not come on");
 			return false;
 		}

@@ -145,4 +145,46 @@ void camera_clocks_down(void);
 void camera_show_clocks(void);
 void camera_look_around(void);
 
+/* ---- camera_capture.c ---- */
+
+#define CAMERA_FRAME_ADDRESSES  0x40000000ull   /* the IFE's addresses for the frames (in dt's iova pool 0x100000-0xfff00000) */
+#define CAMERA_HEADER_BYTES     4096
+#define CAMERA_FRAMES           2
+
+/* What the loader hands to the host (components/camera/tools/camraw.py reads it), before the frames themselves. */
+struct camera_header {
+	char            magic[8];       /* "RWCAM001" */
+	uint32_t        width, height;  /* pixels */
+	uint32_t        stride;         /* bytes from one line to the next */
+	uint32_t        format;         /* 1: MIPI RAW10, packed (four pixels in five bytes) */
+	uint32_t        bayer;          /* 0 RGGB, 1 GRBG, 2 GBRG, 3 BGGR */
+	uint32_t        frames;         /* how many were written whole */
+	uint32_t        frame_bytes;    /* each, from CAMERA_HEADER_BYTES on */
+	uint32_t        source;         /* 0: the CSID's test pattern, 1: the sensor */
+	char            sensor[16];
+	uint32_t        last;           /* which of the frames' places holds the last one written */
+};
+
+extern vm_offset_t camera_frames;               /* the memory the IFE writes: a camera_header, then CAMERA_FRAMES places */
+extern uint64_t camera_frames_bytes;
+extern vm_offset_t camera_keep;                 /* memory in one piece, taken at boot */
+extern uint64_t camera_keep_bytes;
+bool camera_frames_alloc(uint32_t width, uint32_t height, uint32_t stride, uint32_t source);
+bool camera_smmu_up(void);
+bool camera_smmu_faults(void);                  /* true: none */
+
+extern vm_offset_t camera_csid, camera_ife, camera_csiphy;      /* the three blocks, mapped */
+extern bool camera_csid_running, camera_ife_running;            /* ... and which of them is to be stopped */
+/* A block's register written (for `check', read back), unless the camera has been given up. */
+bool camera_put(vm_offset_t base, const char *what, uint32_t offset, uint32_t value, bool check);
+/* the camera subsystem: rails, power, clocks, SMMU; and all of it off again in the reverse order */
+bool camera_titan_up(void);
+void camera_titan_down(void);
+bool camera_csid_reset(void);
+bool camera_csid_config(int phy, unsigned lanes, uint32_t lane_cfg, uint32_t vc, uint32_t width, uint32_t height, bool cphy);
+bool camera_tpg_start(void);                    /* the CSID's own test pattern instead of a sensor's lanes */
+bool camera_ife_config(uint64_t address, uint32_t frame_bytes, uint32_t frame_inc);
+void camera_show_paths(const char *when);
+void camera_capture_tpg(void);                  /* cam=3 */
+
 #endif /* DARWIN_CAMERA_H */

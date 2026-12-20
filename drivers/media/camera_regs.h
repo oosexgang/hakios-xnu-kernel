@@ -1,6 +1,6 @@
 /*
- * The camera's registers, by the block they are in. Where the blocks are is the SoC file's camera { }, pins { }, clocks { } and smmu { };
- * the names are Linux's (clk-alpha-pll.c, camss-csid-gen2.c, camss-vfe-170.c) and the PMIC drivers'.
+ * The camera's registers, by the block they are in. Where the blocks are is the SoC file's camera { }, pins { }, clocks { } and smmu
+ * { }; the names are Linux's (clk-alpha-pll.c, camss-csid-gen2.c, camss-vfe-170.c) and the PMIC drivers'.
  */
 #ifndef DARWIN_CAMERA_REGS_H
 #define DARWIN_CAMERA_REGS_H
