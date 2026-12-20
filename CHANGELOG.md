@@ -288,7 +288,7 @@ tags yet, so the current work is one section.
   takes the answer of the device's cache flush after a write (`ufs_service.c`): a failed flush and a read back from the
   cache said "written" of blocks not on the flash. A review of the whole write path found nothing that could write
   outside the darwin partition or at the wrong block.
-- The Metal plug-in (`components/metal/plugin`, five new tests): a draw into another slice or depth layer of the same
+- The Metal plug-in (`graphics/arcturus`, five new tests): a draw into another slice or depth layer of the same
   texture joined the open pass and landed on the first slice; a mip level past the texture's made the default viewport
   loop four billion times; a fragment shader with enough varyings wrote past the link's mask into the position's
   location; and a command buffer, or a tile pass's draws, longer than an indirect buffer's 2^20 words was handed to the
@@ -391,11 +391,11 @@ tags yet, so the current work is one section.
   had given up, every send still waited five seconds for it (now `ENOTCONN` at once); text the DSP writes (its last
   words, entry and channel names) reached the log raw, escape sequences and all; and the DSP's QRTR hello went
   unanswered after it opened the channel again.
-- The Metal shader reader (both copies of the AIR bitcode reader, `components/metal`): a fuzzer found 135 inputs that
+- The Metal shader reader (both copies of the AIR bitcode reader): a fuzzer found 135 inputs that
   crashed it -- writes far out of bounds, numbers from the file used as pointers, unbounded recursion on types, counts
   never checked, quadratic time. Every count is now bounded by the bits left, forward references and metadata ids are
   checked, recursive and too-deep types are refused, layouts are cached, and `.metallib` offsets are checked. A new
-  sanitizer check, `components/metal/tools/air/readercheck.sh`, reads the 35 good modules and refuses 70 bad ones;
+  sanitizer check, `readercheck.sh`, reads the 35 good modules and refuses 70 bad ones;
   ten minutes of fuzzing each copy afterwards found nothing. Over the 41146 shader modules of Darwin 27's own
   `.metallib` files the reader prints the same as before for every module it read before, and refuses none it read.
 - Wi-Fi's WPA2 handshake (`kernel/lx`): a forged message 1 from anyone in range between the access point's messages 1
@@ -588,7 +588,7 @@ tags yet, so the current work is one section.
   pixel types were read as 16-bit; the Metal drawable's first use on two threads at once gave one of them no GPU; a
   PosterBoard dictionary leaked on every retried check.
 
-- The Metal driver's core (`components/metal/plugin`), all found in review before a phone has run it: an indirect
+- The Metal driver's core (`graphics/arcturus`), all found in review before a phone has run it: an indirect
   draw's, an indirect dispatch's, a visibility result's and an argument-buffer member's offset were each added to a
   size and the sum could wrap past the buffer and still pass the bounds test, so the GPU read or wrote just before a
   buffer (one client's memory is every client's); a surface wrapped again while its `Buffer` was being destroyed
