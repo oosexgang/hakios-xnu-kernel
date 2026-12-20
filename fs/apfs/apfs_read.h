@@ -94,8 +94,6 @@ struct apfs_scratch {
 
 int apfs_cfile_header(struct apfs_vol *vol, const struct apfs_inode *ino, bool *compressed, uint32_t *type, uint64_t *size,
     bool *in_rsrc);
-void apfs_cfile_fini(struct apfs_cfile *cf);
-int apfs_cfile_init(struct apfs_vol *vol, const struct apfs_inode *ino, struct apfs_cfile *cf);
 int apfs_read_cfile_attr(struct apfs_vol *vol, const struct apfs_inode *ino, struct apfs_cfile *cf, uint64_t off, uint8_t *buf,
     size_t len, size_t *out);
 struct apfs_scratch *apfs_scratch_get(struct apfs_nx *nx);
@@ -107,12 +105,12 @@ int apfs_read_cfile_rsrc(struct apfs_vol *vol, const struct apfs_inode *ino, str
 /* ---- apfs_lib.c ---- */
 
 /*
- * File contents without the lock.  apfs_read_stream above fetches a file's data a block
+ * File contents without the lock.  apfs_read_stream fetches a file's data a block
  * at a time through the block cache, with the caller's lock held all the while: one
  * request to the device per 4096 bytes, each block copied in and copied out again, and
  * the cache filled with data that pushes the B-tree nodes out of it.  Reading a stream is
- * split in two here instead.  stream_plan(), with the lock, turns the extent records into
- * runs of blocks on the device; stream_fetch(), without it, reads those runs with
+ * split in two here instead.  apfs_stream_plan(), with the lock, turns the extent records into
+ * runs of blocks on the device; apfs_stream_fetch(), without it, reads those runs with
  * dev.read_data -- one request a run, whole blocks straight into the destination.
  */
 struct apfs_run {
@@ -124,13 +122,24 @@ struct apfs_run {
 
 #define APFS_MAX_RUNS 8
 
-int apfs_xattr_lookup(struct apfs_vol *vol, uint64_t obj_id, const char *name, struct apfs_xattr *xa);
-int apfs_xattr_read(struct apfs_vol *vol, uint64_t obj_id, const char *name, void *buf, size_t len, size_t *out);
-int apfs_read_stream(struct apfs_vol *vol, uint64_t stream_id, uint64_t stream_size, uint64_t off, void *buf, size_t len, size_t *out);
 int apfs_stream_plan(struct apfs_vol *vol, uint64_t stream_id, uint64_t off, uint64_t len, struct apfs_run *runs, uint32_t max,
     uint32_t *nruns, uint64_t *covered);
 int apfs_dev_read_data(struct apfs_nx *nx, uint64_t addr, void *buf, size_t len, uint64_t *calls, uint64_t *bytes);
 int apfs_stream_fetch(struct apfs_nx *nx, const struct apfs_run *runs, uint32_t nruns, uint64_t covered, uint8_t *dst,
     uint8_t *bounce, uint64_t *calls, uint64_t *bytes);
+
+/*
+ * Where a seek is going: (obj_id, type), and for a directory record also the word that
+ * holds its name's hash and length (with_nlh) -- the records of one directory sort by
+ * that word, then by name.
+ */
+struct apfs_seek_target {
+	uint64_t obj_id;
+	uint8_t  type;
+	bool     with_nlh;
+	uint32_t nlh;
+};
+
+int apfs_seek_to(struct apfs_btree *tree, const struct apfs_seek_target *t, struct apfs_cursor *cur);
 
 #endif /* APFS_READ_H */
