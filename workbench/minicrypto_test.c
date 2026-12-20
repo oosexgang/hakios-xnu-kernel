@@ -18,15 +18,44 @@
 #include <corecrypto/cchmac.h>
 #include <corecrypto/ccmode.h>
 
+#include "mc_aes.h"
+#include "mc_cpu.h"
 #include "minicrypto.h"
 
+#if defined(__linux__) && defined(__aarch64__)
+#include <sys/auxv.h>
+#endif
+
+/* what mc_cpu.c reads from a register no program may read: every test here runs without any of it and with all */
+struct mc_cpu mc_cpu;
+
+static struct mc_cpu
+host_cpu(void)
+{
+	struct mc_cpu c = { 0 };
+
+#if defined(__APPLE__) && defined(__aarch64__)
+	c = (struct mc_cpu){ .aes = true, .pmull = true, .sha1 = true, .sha256 = true, .sha512 = true };
+#elif defined(__linux__) && defined(__aarch64__)
+	unsigned long caps = getauxval(AT_HWCAP);               /* (arch/arm64/include/uapi/asm/hwcap.h) */
+
+	c.aes = caps >> 3 & 1;
+	c.pmull = caps >> 4 & 1;
+	c.sha1 = caps >> 5 & 1;
+	c.sha256 = caps >> 6 & 1;
+	c.sha512 = caps >> 21 & 1;
+#endif
+	return c;
+}
+
 static int failures, checks;
+static const char *form = "";           /* which form of the code a failure is of */
 
 #define CHECK(cond, ...) do { \
 	checks++; \
 	if (!(cond)) { \
 		failures++; \
-		printf("FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
+		printf("FAIL %s:%d (%s): %s: ", __FILE__, __LINE__, form, #cond); \
 		printf(__VA_ARGS__); \
 		printf("\n"); \
 	} \
@@ -319,15 +348,83 @@ test_bad_key(void)
 	test_bad_key_ctr();
 }
 
-int
-main(void)
+/* a small generator, the same numbers every time */
+static uint32_t
+next(void)
 {
+	static uint64_t x = 88172645463325252ull;
+
+	x ^= x << 13;
+	x ^= x >> 7;
+	x ^= x << 17;
+	return (uint32_t)(x >> 16);
+}
+
+static void
+fill(void *p, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		((uint8_t *)p)[i] = (uint8_t)next();
+	}
+}
+
+/* The block cipher with the processor's instructions and without, on the same keys and blocks: the same key schedule,
+ * the same blocks out, in place or not, whatever number of them, and decrypting undoes encrypting. */
+static void
+test_aes_forms(struct mc_cpu all)
+{
+	static const struct mc_cpu none;
+	uint8_t key[32], in[16 * 40], a[16 * 40], b[16 * 40];
+
+	for (int i = 0; i < 600; i++) {
+		struct mc_aes_key ea, eb, da, db;
+		size_t key_len = 16 + 8 * (next() % 3), n = next() % 41;
+
+		fill(key, sizeof(key));
+		fill(in, sizeof(in));
+		mc_cpu = none;
+		mc_aes_encrypt_key(&ea, key_len, key);
+		mc_aes_decrypt_key(&da, key_len, key);
+		mc_aes_encrypt_blocks(&ea, in, a, n);
+		mc_cpu = all;
+		mc_aes_encrypt_key(&eb, key_len, key);
+		mc_aes_decrypt_key(&db, key_len, key);
+		memcpy(b, in, 16 * n);
+		mc_aes_encrypt_blocks(&eb, b, b, n);
+		CHECK(memcmp(a, b, 16 * n) == 0, "%zu blocks, a %zu-byte key", n, key_len);
+		CHECK(memcmp(da.rk, db.rk, 16 * (da.rounds + 1)) == 0 && ea.rounds == eb.rounds, "a %zu-byte key", key_len);
+		mc_aes_decrypt_blocks(&db, b, b, n);
+		CHECK(memcmp(b, in, 16 * n) == 0, "%zu blocks back, with the instructions", n);
+		mc_cpu = none;
+		mc_aes_decrypt_blocks(&da, a, a, n);
+		CHECK(memcmp(a, in, 16 * n) == 0, "%zu blocks back, without", n);
+	}
+}
+
+static void
+run(const char *name, struct mc_cpu cpu)
+{
+	form = name;
+	mc_cpu = cpu;
 	test_selftests();
 	test_aes_vectors();
 	test_digest_vectors();
 	test_chacha_vectors();
 	fflush(stdout);
 	test_bad_key();
+}
+
+int
+main(void)
+{
+	struct mc_cpu none = { 0 }, all = host_cpu();
+
+	run("portable", none);
+	if (all.aes || all.sha256) {
+		run("with the processor's instructions", all);
+	}
+	form = "both";
+	test_aes_forms(all);
 	printf("minicrypto_test: %d checks, %d failed\n", checks, failures);
 	return failures != 0;
 }

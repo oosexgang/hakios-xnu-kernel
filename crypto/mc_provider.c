@@ -44,6 +44,7 @@
 #include <prng/random.h>
 #include <string.h>
 
+#include "mc_cpu.h"
 #include "minicrypto.h"
 
 #ifndef MIN
@@ -845,6 +846,20 @@ SECURITY_READ_ONLY_LATE(static struct crypto_functions) mc_funcs = {
 	.hmac_verify_fn = mc_hmac_verify,
 };
 
+static const char *
+mc_selftests(void)
+{
+	const char *failed = mc_digest_selftest();
+
+	if (failed == NULL) {
+		failed = mc_aes_selftest();
+	}
+	if (failed == NULL) {
+		failed = mc_chacha_selftest();
+	}
+	return failed;
+}
+
 /*
  * Runs where the corecrypto kext would normally have been started: before
  * the first consumer in the EARLY_BOOT stage (kmem's random generator).
@@ -853,15 +868,16 @@ __startup_func
 static void
 minicrypto_init(void)
 {
-	const char *failed = mc_digest_selftest();
-	if (failed == NULL) {
-		failed = mc_aes_selftest();
-	}
-	if (failed == NULL) {
-		failed = mc_chacha_selftest();
-	}
+	const char *failed = mc_selftests();
+
 	if (failed != NULL) {
 		panic("minicrypto: %s self-test failed", failed);
+	}
+	/* the portable forms are right; the same again with the processor's own instructions, if it has them */
+	mc_cpu_init();
+	failed = mc_selftests();
+	if (failed != NULL) {
+		panic("minicrypto: %s self-test failed with the processor's instructions", failed);
 	}
 
 	mc_funcs.ccsha256_di = ccsha256_di();
@@ -872,5 +888,8 @@ minicrypto_init(void)
 	register_and_init_prng((struct cckprng_ctx *)(void *)&mc_prng, &mc_prng_funcs);
 	printf("minicrypto: registered (md5, sha1, sha2, hmac, aes-ecb/cbc/ctr, hmac-drbg prng with chacha20 per CPU); no "
 	    "xts/gcm, no RSA; des, 3des and chacha20-poly1305 refused\n");
+	printf("minicrypto: the processor's instructions for%s%s%s%s%s%s\n", mc_cpu.aes ? " aes" : "", mc_cpu.pmull ? " ghash" : "",
+	    mc_cpu.sha1 ? " sha1" : "", mc_cpu.sha256 ? " sha256" : "", mc_cpu.sha512 ? " sha512" : "",
+	    mc_cpu.aes || mc_cpu.sha1 || mc_cpu.sha256 ? "" : " nothing");
 }
 STARTUP(EARLY_BOOT, STARTUP_RANK_FIRST, minicrypto_init);
