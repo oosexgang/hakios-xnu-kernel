@@ -45,11 +45,10 @@ in_camcc(vm_offset_t address)
 }
 
 /*
- * (and RPMh's sequencer, for the scenarios of the camera's votes: the TCS it sends through, the second, which
+ * (and RPMh's sequencer, for the scenarios of the camera's votes: the TCS they go through, the first, which
  * a trigger sends and RPMh answers in the interrupt status, unless it is deaf; or busy, never idle)
  */
 #define RSC_AT          0x18220000ul
-#define TCS1            (rsc_tcs_at + 672)
 static uint32_t rsc_memory[0x10000 / 4];
 static uint32_t rsc_tcs_at;             /* the board's rpmh { } tcs_offset */
 static bool rpmh_deaf, rpmh_busy;
@@ -65,7 +64,7 @@ in_rsc(vm_offset_t address)
 static uint32_t
 rsc_rd(uint32_t at)
 {
-	return at == TCS1 + 0x18 ? !rpmh_busy : rsc_memory[at / 4];
+	return at == rsc_tcs_at + 0x18 ? !rpmh_busy : rsc_memory[at / 4];
 }
 
 static void
@@ -78,16 +77,16 @@ rsc_wr(uint32_t at, uint32_t value)
 		return;
 	}
 	rsc_memory[at / 4] = value;
-	if (at == TCS1 + 0x14 && !(was & 1u << 24) && (value & 1u << 24) && (value & 1u << 16)) {
+	if (at == rsc_tcs_at + 0x14 && !(was & 1u << 24) && (value & 1u << 24) && (value & 1u << 16)) {
 		rpmh_triggers++;
 		for (unsigned c = 0; c < 16; c++) {
-			if ((rsc_memory[(TCS1 + 0x1c) / 4] >> c & 1) && rpmh_sends < 32) {
-				rpmh_sent[rpmh_sends].address = rsc_memory[(TCS1 + 0x30 + 20 * c + 4) / 4];
-				rpmh_sent[rpmh_sends++].value = rsc_memory[(TCS1 + 0x30 + 20 * c + 8) / 4];
+			if ((rsc_memory[(rsc_tcs_at + 0x1c) / 4] >> c & 1) && rpmh_sends < 32) {
+				rpmh_sent[rpmh_sends].address = rsc_memory[(rsc_tcs_at + 0x30 + 20 * c + 4) / 4];
+				rpmh_sent[rpmh_sends++].value = rsc_memory[(rsc_tcs_at + 0x30 + 20 * c + 8) / 4];
 			}
 		}
 		if (!rpmh_deaf) {
-			rsc_memory[(rsc_tcs_at + 0x04) / 4] |= 1u << 1;
+			rsc_memory[(rsc_tcs_at + 0x04) / 4] |= 1;
 		}
 	}
 }
@@ -141,7 +140,8 @@ darwin_test_wr(vm_offset_t address, uint32_t value)
 	}
 }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
-vm_offset_t ml_io_map_unmappable(vm_offset_t phys, vm_size_t size __unused, unsigned int flags __unused) { return phys; }
+static vm_offset_t memory_at(vm_offset_t phys);
+vm_offset_t ml_io_map_unmappable(vm_offset_t phys, vm_size_t size __unused, unsigned int flags __unused) { return memory_at(phys); }
 uint64_t kvtophys(vm_offset_t va) { return va; }
 int kmem_alloc(void *map __unused, vm_offset_t *address __unused, vm_size_t size __unused, int flags __unused, int tag __unused) { return 1; }
 void kmem_free(void *map __unused, vm_offset_t address __unused, vm_size_t size __unused) { }
@@ -154,20 +154,24 @@ darwin_wifi_file(const char *name __unused, uint64_t *size)
 	*size = table_size;
 	return table_file;
 }
-void darwin_rpmh_lock(void) { }
-void darwin_rpmh_unlock(void) { }
 void darwin_spmi_lock(void) { }
 void darwin_spmi_unlock(void) { }
-struct fake_lock darwin_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
+#include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
 #undef printf
 #include "cmd_db_image.h"               /* (the command database the votes are looked up in) */
+/* (the command database is memory, mapped as such: the image, wherever the board has it) */
+static vm_offset_t
+memory_at(vm_offset_t phys)
+{
+	return phys == darwin_board()->rpmh.cmd_db ? (vm_offset_t)DB : phys;
+}
 
 uint64_t loader_recording[3];          /* (the loader's, where the driver says which memory holds a recording) */
 
@@ -690,7 +694,6 @@ csiphy_past_fourth(void)
 	camcc = CAMCC_AT;
 	camcc_memory[TITAN_TOP_GDSCR / 4] = GDSC_ON;
 	/* (RPMh's database has no rails here: titan_up() stops at them, after the CSIPHY is mapped) */
-	cmd_db = DB;
 	board->rpmh.cmd_db_size = SIZE;
 	empty();
 	CHECK(!titan_up(), "stopped at the rails");
@@ -719,8 +722,6 @@ rpmh_there(void)
 	slave(0, CMD_DB_ARC, rails, 2);
 	slave(1, CMD_DB_VRM, regulators, 1);
 	board->rpmh.cmd_db_size = SIZE;
-	cmd_db = DB;
-	rsc = RSC_AT;
 	rsc_tcs_at = board->rpmh.tcs_offset;
 	CHECK(sensors_from_board(), "the board's sensors");
 	select_sensor(1);               /* (the wide one: its lens motor's supply is ldoc9 at 2800 mV) */
@@ -741,7 +742,7 @@ last_sent(unsigned from, uint32_t address, uint32_t value)
 
 /*
  * The lens motor's supply: a vote RPMh did not answer may be in force, and is given back as one it answered --
- * enable, mode and voltage -- and asked again until RPMh says it took the withdrawal; one never sent (the TCS
+ * its enable -- and asked again until RPMh says it took the withdrawal; one never sent (the TCS
  * busy) is not given back
  */
 static void
@@ -752,18 +753,17 @@ vaf_given_back(void)
 	rpmh_there();
 	rpmh_deaf = true;
 	CHECK(!vaf(true) && rpmh_triggers == 1, "sent, not answered");
-	CHECK(last_sent(0, VAF_AT + VRM_VOLTAGE, 2800) && last_sent(0, VAF_AT + VRM_MODE, VRM_MODE_HPM) && last_sent(0, VAF_AT + VRM_ENABLE, 1),
+	CHECK(last_sent(0, VAF_AT, 2800) && last_sent(0, VAF_AT + 8, 7) && last_sent(0, VAF_AT + 4, 1),
 	    "2800 mV, high power, on");
 	from = rpmh_sends;
 	af_down();
 	CHECK(rpmh_triggers == 2, "given back at the end all the same: %u requests", rpmh_triggers);
-	CHECK(last_sent(from, VAF_AT + VRM_ENABLE, 0) && last_sent(from, VAF_AT + VRM_MODE, 0) && last_sent(from, VAF_AT + VRM_VOLTAGE, 0),
-	    "off, its mode and its voltage given back");
+	CHECK(last_sent(from, VAF_AT + 4, 0) && rpmh_sends == from + 1, "off: its enable alone");
 	/* the withdrawal not answered either: asked again at the next end (the run's: darwin_camera_quiesce()) */
 	rpmh_deaf = false;
 	from = rpmh_sends;
 	af_down();
-	CHECK(rpmh_triggers == 3 && last_sent(from, VAF_AT + VRM_ENABLE, 0), "asked again: %u requests", rpmh_triggers);
+	CHECK(rpmh_triggers == 3 && last_sent(from, VAF_AT + 4, 0), "asked again: %u requests", rpmh_triggers);
 	af_down();
 	CHECK(rpmh_triggers == 3, "taken: not again");
 	/* the TCS busy: nothing sent, nothing to give back */
