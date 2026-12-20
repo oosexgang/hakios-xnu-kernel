@@ -99,12 +99,12 @@ device packages                     tools/boards.py gen        build/boards/boar
   `bsd/dev/board/board_table.h`，只在有变化时）、`arch/arm64/boot/build.sh`、`darwin/userland/inj26.sh`、
   `kernel/syntax-check.sh` 和 `workbench/run.sh`。因此内核、加载器和库认识的，是构建时在场的那些设备包中的板子，
   数据和代码不会脱节。没有任何设备包时构建，它们只认识模拟器的板子。
-- 主机上的测试不使用真实的手机。它们针对 `workbench/devices/` 中的六个替身运行：`phone-cmd`（sm7350 上的命令模式
+- 主机上的测试不使用真实的手机。它们针对 `workbench/devices/` 中的七个替身运行：`phone-cmd`（sm7350 上的命令模式
   面板）、`phone-video`（sm7325 上的视频模式面板，列出了所有部件驱动）、`phone-keys`（在一颗虚构的芯片上，部件
   接在与前两台不同的引脚和总线上：部件驱动的测试也在这里运行，所以代码中遗留的某台手机的值会暴露出来）、
   `phone-scmi`（一颗虚构的芯片，核心的频率由固件通过 SCMI 管理）、`phone-buses`（一颗虚构的芯片，PMIC 仲裁器为
-  第 7 版，手机的 PMIC 在它的第二条总线上）以及 `phone-i2c`（一颗只有引脚和 RPMh 的虚构芯片，手机的触摸控制器接在
-  I2C 上）。
+  第 7 版，手机的 PMIC 在它的第二条总线上）、`phone-i2c`（一颗只有引脚和 RPMh 的虚构芯片，手机的触摸控制器接在
+  I2C 上）以及 `phone-spi`（一颗虚构的芯片，SPI 上的触摸控制器没有自己的复位和供电）。
 - 启动时内核按 `/chosen/darwin-board` 找到自己那一行。驱动在启动前询问 `darwin_board_has(DARWIN_HAS_…)`，并从
   `darwin_board()` 读取地址。不在表中的板子没有任何功能：在没有人描述过的机器上，不会碰任何手机的东西。
 

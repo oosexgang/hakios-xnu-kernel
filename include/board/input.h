@@ -70,6 +70,9 @@ void darwin_ft5x06_init(void);          /* touchscreen=1: a FocalTech FT5x06-fam
 void darwin_ft5x06_quiesce(void);       /* its polling stopped, the chip powered off: at the run's end and on a panic's way out */
 void darwin_goodix_init(void);         /* boot-arg touchscreen=1: the phone's Goodix or FocalTech touch screen */
 void darwin_goodix_quiesce(void);      /* its polling stopped, the chip powered down: at the run's end and on a panic's way out */
+void darwin_touch_spi_init(void);       /* touchscreen=1: a Synaptics or a Novatek touch screen, whichever answers (feature touch-spi) */
+void darwin_touch_spi_quiesce(void);    /* its polling stopped, the chip powered off: at the run's end and on a panic's way out */
+void darwin_touch_absent(uint32_t feature); /* the driver of that feature found no controller: the next one is tried (board/drivers.c) */
 void darwin_buttons_init(void);        /* boot-arg buttons=1: the phone's power and volume keys */
 void darwin_ufs_init(void);           /* ufs=2 to xnuloader: the phone's storage, read only, through the loader (ufs_shared_pa=) */
 void darwin_ufs_report(const char *when); /* where reading the storage has spent its time so far */

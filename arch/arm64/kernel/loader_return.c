@@ -60,6 +60,7 @@ extern void darwin_imu_quiesce(void);
 extern void darwin_goodix_quiesce(void);
 extern void darwin_fts_quiesce(void);
 extern void darwin_ft5x06_quiesce(void);
+extern void darwin_touch_spi_quiesce(void);
 extern void darwin_torch_quiesce(void);
 extern void darwin_bt_wcn6750_quiesce(void);
 extern void darwin_backlight_quiesce(void);
@@ -627,6 +628,7 @@ loader_return(void)
 	darwin_goodix_quiesce();       /* the Goodix touch controller's polling stopped, the chip powered down, if it was powered up */
 	darwin_fts_quiesce();          /* the FocalTech touch controller's polling stopped and the chip powered off, likewise */
 	darwin_ft5x06_quiesce();       /* ... and the one on I2C, its bus's pins given back as they were found */
+	darwin_touch_spi_quiesce();    /* ... and a Synaptics' or a Novatek's */
 	darwin_torch_quiesce();        /* the flashlight off, if it was lit */
 	darwin_backlight_quiesce();     /* the panel's light back where the loader expects it */
 	darwin_display_quiesce();       /* the panel back on the firmware's framebuffer, the frame on it copied there (flipping) */

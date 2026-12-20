@@ -182,7 +182,8 @@ main(int argc, char **argv)
 	    b->buttons.pon_name ? b->buttons.pon_name : "-", b->buttons.volume_up,
 	    b->buttons.volume_up_name ? b->buttons.volume_up_name : "-");
 	printf("epss=%d touch=%d torch=%d\n", darwin_board_has(DARWIN_HAS_CPUFREQ_EPSS), darwin_board_has(DARWIN_HAS_TOUCH_GOODIX) ||
-	    darwin_board_has(DARWIN_HAS_TOUCH_FT3658U) || darwin_board_has(DARWIN_HAS_TOUCH_FT5X06), darwin_board_has(DARWIN_HAS_TORCH_PM8350C));
+	    darwin_board_has(DARWIN_HAS_TOUCH_FT3658U) || darwin_board_has(DARWIN_HAS_TOUCH_FT5X06) ||
+	    darwin_board_has(DARWIN_HAS_TOUCH_SPI), darwin_board_has(DARWIN_HAS_TORCH_PM8350C));
 	return 0;
 }
 EOF

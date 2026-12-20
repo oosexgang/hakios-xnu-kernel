@@ -38,7 +38,7 @@ Apple 的内核和 Darwin 的词。每个条目说明该术语的一般含义，
 | **SoC file**（SoC 文件） | 设备包的 `soc.dtsi`：其芯片的各个模块在哪里（中断控制器、核心、时钟控制器、DSI 控制器、传感器）。使用该芯片的每个设备包都有一份副本。每个键都在 `arch/arm64/boot/dts/_template/soc.dtsi` 中有说明。 |
 | **Stand-in**（替代品） | 代替某个闭源或缺失之物的代码。主要是 `drivers/iokit/` 中 Apple 闭源内核扩展的替代品（名为 `Mini...` 的文件）；也包括测试中虚构的手机，以及 Apple `iig` 的替代品。 |
 | **System image**（系统镜像） | 含有 Darwin 本身的大型 APFS 镜像：从 IPSW 中挑选的文件，其中每个 arm64e Mach-O 和共享缓存都经过 `pacstrip` 处理，还有 launchd 的任务。由 `darwin/tools/mkimage26.py` 构建；[ram-budget.md](ram-budget.md) 讨论它的大小。 |
-| **Tests' phones**（替身手机） | `workbench/devices` 中虚构的板子（`phone-cmd`、`phone-video`、`phone-keys`、`phone-scmi`、`phone-buses`、`phone-i2c`），主机测试针对它们运行，而不是针对真实的设备包。它们的名称不是真实的，所以真实的设备包永远不会与它们冲突。 |
+| **Tests' phones**（替身手机） | `workbench/devices` 中虚构的板子（`phone-cmd`、`phone-video`、`phone-keys`、`phone-scmi`、`phone-buses`、`phone-i2c`、`phone-spi`），主机测试针对它们运行，而不是针对真实的设备包。它们的名称不是真实的，所以真实的设备包永远不会与它们冲突。 |
 | **Topic patch**（主题补丁） | `kernel/patches/` 中的补丁之一，按主题分组保存对 Apple 自己文件的修改。`kernel/patches/series` 说明哪个文件属于哪个补丁；`kernel/export.sh` 重新生成它们，所以不要手工编辑。 |
 
 ## Qualcomm、Android 和 Linux

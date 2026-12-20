@@ -45,8 +45,10 @@
 | `ddr=1`、`ddr=2` | 1 只读取命令数据库中内存总线的时钟管理器；2（与 `cpufreq=1` 一起）为带宽投票。 | `bsd/dev/board/ddr.c` |
 | `buttons=1` | 读取 PMIC 上的按键并记录每次按下和松开。这个驱动只读取。 | `bsd/dev/board/buttons.c` |
 | `battery=1` | 读取手机常驻 UEFI 报告的电池状态（功能 `battery-uefi`）。 | `bsd/dev/board/battery.c` |
-| `touchscreen=-1`、`touchscreen=1` | -1 只查看引脚和芯片的身份，什么也不改；1 给触摸控制器上电、复位并读取触摸。 | `bsd/dev/board/goodix.c`、`fts.c`、`ft5x06.c` |
+| `touchscreen=-1`、`touchscreen=1` | -1 只查看引脚和芯片的身份，什么也不改；1 给触摸控制器上电、复位并读取触摸。 | `bsd/dev/board/goodix.c`、`fts.c`、`touch_spi.c`、`ft5x06.c` |
 | `ft5x06_steps=N` | FT5x06 系列的启动在第 N 步之后停止，并关闭为这几步打开的电源。 | `bsd/dev/board/ft5x06.c` |
+| `touch_maker=NAME` | `synaptics` 或 `novatek`：`touch-spi` 先问哪一个（加载器按手机的设备树给出）。 | `bsd/dev/board/touch_spi.c` |
+| `touch_fw=NAME` | 发送给 Novatek 控制器的固件文件，从加载器由手机读出的文件中选取。 | `bsd/dev/board/touch_spi.c` |
 | `adsp=1` | 启动音频 DSP；声音（`sound=N`）、麦克风（`mic=N`）和传感器（`sensors=N`）都需要它。 | `bsd/dev/board/adsp.c` |
 | `gpu=1` | 启动 GPU，交给窗口服务器绘制；需要小镜像中有 GPU 的固件。显示画面不需要它。 | `bsd/dev/board/adreno.c` |
 | `bt=-1`、`bt=1`、`bt=2` | -1 只读取并记录；1 上电并读取控制器的版本，运行结束时断电；2 把控制器交给 Darwin（bluetoothd）。 | `bsd/dev/board/bt_uart.c`、`bt_wcn6750.c` |

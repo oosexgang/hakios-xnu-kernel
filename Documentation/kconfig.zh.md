@@ -10,7 +10,7 @@
 导致构建失败；关闭的驱动永远不会启动，内核在启动时会说明它缺少哪些驱动：
 
 ```
-kconfig: made of bringup.config, without TOUCH_GOODIX TOUCH_FTS TOUCH_FT5X06 ADRENO_A6XX WIFI_WCN6750 ...
+kconfig: made of bringup.config, without TOUCH_GOODIX TOUCH_FTS TOUCH_SPI TOUCH_FT5X06 ADRENO_A6XX WIFI_WCN6750 ...
 ```
 
 一个已启动的驱动是否真正做事，仍然和以前一样，由板子和启动参数决定：`board.dts` 中它的功能，SoC 文件中它的地址，

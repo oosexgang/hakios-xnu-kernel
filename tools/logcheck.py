@@ -48,6 +48,8 @@ PARTS = [
     ('Touch (Goodix)', 'goodix', [r'touch screen ready'], [r'failed', r'no (goodix|focaltech) touch screen']),
     ('Touch (FocalTech)', 'fts', [r'touchscreen ready'], [r'stopped after repeated', r'failed', r'touchscreen unavailable']),
     ('Touch (FocalTech on I2C)', 'ft5x06', [r'touch screen ready'], [r'stopped: the chip does not come back', r'touch screen unavailable']),
+    ('Touch (Synaptics or Novatek)', 'touch', [r'touch screen ready'],
+     [r'given up after repeated errors', r'is there and cannot be used', r'no touch controller this kernel knows answers']),
     ('Touch (FocalTech firmware)', 'focaltech', [], [r'failed', r'is not started']),
     ('Buttons', 'buttons', [r'believed from here on'],
      [r'giving up', r'of the arbiter only: no buttons', r'which has no keys this driver reads', r'has not been read for']),

@@ -34,6 +34,7 @@ section 时，`tools/boards.py check` 拒绝它；`tools/boards.py status NAME` 
 | `imu-bmi160` | `pins { }` | `imu { }`：`sda`、`scl`、`interrupt`、`address`、`full-scale`、`mount` | `sensors=1` 只观察；`sensors=2` 跟随屏幕方向 |
 | `touch-ft5x06` | `pins { }` | `touch-i2c { }`：`sda`、`scl`、`interrupt`、`reset`、`address`、`contacts`、`coordinates` | `touchscreen=-1` 只观察；`touchscreen=1` |
 | `bluetooth-wcn6750` | `pins { }`；`clocks { }`；`rpmh { }` | `bt-wcn6750 { }`：`serial-engine`、`wrapper` | `bt=-1` 只观察；`bt=1` 识别控制器；`bt=2` 是给 Darwin 用的蓝牙 |
+| `touch-spi` | `pins { }`；`clocks { }`；`rpmh { }` | `touch { }`：`serial-engine`、`clocks`、`vote-register`、`votes`、`bus-pins`、`interrupt` | `touchscreen=-1` 只观察；`touchscreen=1` |
 
 亮度（`backlight { }`）、温度下限（`thermal { }`）、PMIC 的时钟（`rtc { }`，需要 SoC 文件中有 `spmi { }`）以及
 允许写入的分区（`storage { }`）不是功能：板子给出相应的 section 就拥有它们。`display-scan` 也跟随视频模式面板的

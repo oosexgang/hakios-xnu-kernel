@@ -18,7 +18,7 @@ STARTS(darwin_bt_uart_init)
 STARTS(darwin_bt_wcn6750_init) STARTS(darwin_hid_init)
 STARTS(darwin_scmi_perf_init)
 STARTS(darwin_input_init) STARTS(darwin_cpufreq_init) STARTS(darwin_virtio_input_init) STARTS(darwin_fts_init)
-STARTS(darwin_ft5x06_init)
+STARTS(darwin_ft5x06_init) STARTS(darwin_touch_spi_init)
 STARTS(darwin_goodix_init) STARTS(darwin_prof_start) STARTS(darwin_buttons_init) STARTS(darwin_rtc_init) STARTS(darwin_battery_init)
 STARTS(darwin_ufs_init) STARTS(darwin_net_init) STARTS(darwin_adreno_init) STARTS(darwin_backlight_init)
 STARTS(darwin_thermal_init) STARTS(darwin_wifi_init) STARTS(darwin_adsp_init) STARTS(darwin_mpss_init) STARTS(darwin_audio_init)
@@ -29,6 +29,7 @@ STARTS(darwin_camera_init) STARTS(darwin_virtio_blk_init) STARTS(darwin_sparse_i
 #define CONFIG_ADRENO_A6XX      0
 #define CONFIG_TOUCH_GOODIX     0
 #define CONFIG_TOUCH_FT5X06     0
+#define CONFIG_TOUCH_SPI        0
 #define CONFIG_MODEM_SM7325     0
 #define CONFIG_VIRTIO_BLK       0
 #define CONFIG_APFS_CHECK       0

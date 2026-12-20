@@ -142,8 +142,9 @@ BOARD_SCHEMA = {
             'full_scale': (int, True), 'mount': ([str], True)},
     'touch': {'serial_engine': (int, True), 'clocks': ([int], True), 'vote_register': (int, True), 'votes': ([int], True),
               'bus_pins': ([int], True),
-              'interrupt': (int, True), 'reset': (int, True), 'io_supply': (str, True), 'analog_supply': (str, False),
-              'analog_enable': (int, False), 'vendor_pins': ([int], False), 'coordinates': ([int], False)},
+              'interrupt': (int, True), 'reset': (int, False), 'io_supply': (str, False), 'analog_supply': (str, False),
+              'analog_enable': (int, False), 'vendor_pins': ([int], False), 'coordinates': ([int], False),
+              'novatek_registers': ([int], False)},
     # a touch controller on two of the SoC's pins as I2C (board/ft5x06.c): nothing of a serial engine's
     'touch_i2c': {'sda': (int, True), 'scl': (int, True), 'interrupt': (int, True), 'reset': (int, True),
                   'address': (int, True), 'contacts': (int, True), 'coordinates': ([int], True),
@@ -192,6 +193,7 @@ FEATURE_NEEDS = {'bluetooth-wcn-uart': ('pins', 'clocks', 'rpmh', 'spmi'), 'virt
                  # the part drivers that drive the SoC's pins, switch a bus's clocks on in the GCC, ask RPMh
                  # for a part's supply, and give a device its addresses in the SMMU
                  'touch-goodix': ('pins', 'clocks', 'rpmh'), 'touch-ft3658u': ('pins', 'clocks', 'rpmh'),
+                 'touch-spi': ('pins', 'clocks', 'rpmh'),
                  'touch-ft5x06': ('pins',),      # (and rpmh, if its touch_i2c names a supply: feature_needs())
                  'speaker-aw88261': ('pins', 'clocks', 'rpmh', 'smmu'), 'haptic-aw86927': ('pins',),
                  'imu-lsm6dso': ('pins',), 'imu-bmi160': ('pins',),
@@ -216,6 +218,7 @@ FEATURE_BOOTARGS = {
     'touch-goodix': 'touchscreen=1',
     'touch-ft3658u': 'touchscreen=1',
     'touch-ft5x06': 'touchscreen=-1 looks; touchscreen=1',
+    'touch-spi': 'touchscreen=-1 looks; touchscreen=1',
     'speaker-aw88261': 'speaker_probe=N looks; sound=N with adsp=1',
     'haptic-aw86927': 'haptic=N',
     'imu-lsm6dso': 'sensors=1 looks; sensors=2 follows the orientation',
@@ -232,12 +235,16 @@ PART_DRIVERS = ('bluetooth', 'touch', 'speaker', 'haptic', 'imu', 'torch', 'came
 # ... and of the board's own file
 FEATURE_NEEDS_OF_BOARD = {'bluetooth-wcn-uart': 'bluetooth', 'gpu-a660': 'gpu', 'adsp': 'adsp', 'buttons-pmic': 'buttons', 'torch-pm8350c': 'torch',
                           'haptic-aw86927': 'haptic', 'speaker-aw88261': 'speaker', 'mic-wcd938x': 'mic', 'touch-goodix': 'touch',
-                          'touch-ft3658u': 'touch', 'touch-ft5x06': 'touch_i2c', 'camera-sm7325': 'camera', 'imu-lsm6dso': 'imu',
+                          'touch-ft3658u': 'touch', 'touch-spi': 'touch', 'touch-ft5x06': 'touch_i2c', 'camera-sm7325': 'camera', 'imu-lsm6dso': 'imu',
                           'imu-bmi160': 'imu', 'bluetooth-wcn6750': 'bt_wcn6750'}
+# the feature to begin with, by the maker the phone's tree names
+TOUCH_FEATURE_OF = {'goodix': '"touch-goodix"', 'focaltech': '"touch-ft3658u"', 'novatek': '"touch-spi"', 'synaptics': '"touch-spi"'}
 # ... and what a controller's driver uses of [touch] beyond what every one needs
-TOUCH_NEEDS = {'touch-goodix': ('analog_enable', 'vendor_pins', 'coordinates'), 'touch-ft3658u': ('analog_supply',)}
-# the touch controllers' drivers, each a feature: a board has one controller (board/drivers.c starts one)
-TOUCH_CHIPS = ('touch-goodix', 'touch-ft3658u', 'touch-ft5x06')
+TOUCH_NEEDS = {'touch-goodix': ('reset', 'io_supply', 'analog_enable', 'vendor_pins', 'coordinates'),
+               'touch-ft3658u': ('reset', 'io_supply', 'analog_supply')}
+# the touch controllers' drivers, each a feature: a board has one controller, and lists the one to begin with (board/
+# drivers.c starts it, and goes on to the others on SPI when nobody answers)
+TOUCH_CHIPS = ('touch-goodix', 'touch-ft3658u', 'touch-spi', 'touch-ft5x06')
 # what a chip of the FT5x06 family can say (board/ft5x06_report.h): so many fingers, coordinates of 12 bits; and the
 # analog supply its data sheets allow, 2.6 to 3.6 V
 FT5X06_CONTACTS, FT5X06_COORDINATE_MAX, FT5X06_ANALOG_MV = 10, 0xfff, (2600, 3600)
@@ -737,13 +744,17 @@ def load(problems=None):
             bluetooth_problems(f'{rel} [bluetooth]', bt, problems)
         touch = data.get('touch')
         if touch is not None:
-            wires = list(touch['bus_pins']) + [touch['interrupt'], touch['reset']] + list(touch.get('vendor_pins', [])) + \
-                ([touch['analog_enable']] if 'analog_enable' in touch else [])
+            wires = list(touch['bus_pins']) + [touch['interrupt']] + list(touch.get('vendor_pins', [])) + \
+                [touch[key] for key in ('reset', 'analog_enable') if key in touch]
             if len(touch['bus_pins']) != 4 or len(touch.get('vendor_pins', [0, 0])) != 2 or \
                     any(not 0 <= pin <= 255 for pin in wires) or len(set(wires)) != len(wires):
                 problems.add(f'{rel} [touch]', 'bus_pins are four, vendor_pins two; every pin is a different pin of the SoC, 0 to 255')
             if 'coordinates' in touch and (len(touch['coordinates']) != 2 or 0 in touch['coordinates']):
                 problems.add(f'{rel} [touch]', 'coordinates are the largest x and y the controller reports: two numbers, not 0')
+            if 'novatek_registers' in touch and (len(touch['novatek_registers']) != 2 or
+                                                 any(not 0 < at < 1 << 23 for at in touch['novatek_registers'])):
+                problems.add(f'{rel} [touch]', 'novatek_registers are two addresses in the controller, under 0x800000: the tree\'s '
+                             'novatek,swrst-n8-addr and novatek,spi-rd-fast-addr')
             if not 0 < touch['vote_register'] < 0x100000 or touch['vote_register'] & 3:
                 problems.add(f'{rel} [touch]', 'vote_register is an offset in the clock controller: a register\'s, not 0')
             # (the drivers map 0x100000 of the clock controller; the engine's clock has its rate registers up to 0xbc after it)
@@ -1126,18 +1137,19 @@ def table_text(socs, boards):
         if touch:
             pins, clocks = touch['bus_pins'], touch['clocks']
             straps = touch.get('vendor_pins', [-1, -1])
-            supplies = f'.io_supply = {c_string(touch["io_supply"])}' + (
-                f', .analog_supply = {c_string(touch["analog_supply"])}' if 'analog_supply' in touch else '')
+            supplies = ', '.join(f'.{key} = {c_string(touch[key])}' for key in ('io_supply', 'analog_supply') if key in touch)
+            novatek = touch.get('novatek_registers')
             out += [
                 '\t\t.touch = {',
                 f'\t\t\t.serial_engine = {touch["serial_engine"]:#010x},',
                 f'\t\t\t.m_ahb_clock = {clocks[0]:#x}, .s_ahb_clock = {clocks[1]:#x}, .se_clock = {clocks[2]:#x},',
                 f'\t\t\t.vote_register = {touch["vote_register"]:#x}, .vote = {{ {", ".join(str(bit) for bit in touch["votes"])} }},',
                 f'\t\t\t.data_in = {pins[0]}, .data_out = {pins[1]}, .clock = {pins[2]}, .chip_select = {pins[3]},',
-                f'\t\t\t.interrupt = {touch["interrupt"]}, .reset = {touch["reset"]},',
+                f'\t\t\t.interrupt = {touch["interrupt"]}, .reset = {touch.get("reset", -1)},',
                 f'\t\t\t.analog_enable = {touch.get("analog_enable", -1)}, .vendor_pin = {{ {straps[0]}, {straps[1]} }},',
-                f'\t\t\t{supplies},',
+            ] + ([f'\t\t\t{supplies},'] if supplies else []) + [
                 f'\t\t\t.max_x = {touch.get("coordinates", [0, 0])[0]}, .max_y = {touch.get("coordinates", [0, 0])[1]},',
+            ] + ([f'\t\t\t.novatek_register = {{ {novatek[0]:#x}, {novatek[1]:#x} }},'] if novatek else []) + [
                 '\t\t},',
             ]
         wired = board.get('touch_i2c')
@@ -1610,12 +1622,20 @@ def new_board(name, soc_name, dts=None, panel=None, description=None, moved=Fals
                  'VRM resource names need the clock/power drivers. Inspect with bt=-1 first.'),
                 'bluetooth', list(bt.items()), commented=True)
     wired = board.get('touch', {})
-    if 'reset' in wired and 'interrupt' in wired:
-        section(('The touch controller\'s wiring, for a feature "touch-...": its reset and its interrupt are from the tree'
-                 + (', and the serial engine it is on' if 'serial_engine' in wired else '') + ';',
-                 "the engine's clocks and votes, the bus's pins and the supplies are yours to fill in",
-                 '(arch/arm64/boot/dts/_template/board.dts says where each is).'), 'touch',
-                [(key, wired[key]) for key in ('serial_engine', 'interrupt', 'reset', 'coordinates') if key in wired], commented=True)
+    if 'interrupt' in wired:
+        keys = [key for key in ('serial_engine', 'bus_pins', 'interrupt', 'reset', 'io_supply', 'analog_supply', 'analog_enable',
+                                'coordinates', 'novatek_registers') if key in wired]
+        makers, engine = wired.get('makers', []), wired.get('serial_engine')
+        # a wrapper's engines are 0x4000 apart, from a multiple of 0x40000 on
+        ask = f'tools/qupclocks.py gcc-SOC.c WRAPPER {engine % 0x40000 // 0x4000}' if engine else 'tools/qupclocks.py'
+        section(('The touch controller\'s wiring as the phone\'s tree has it, to be checked against the phone. Its node is for '
+                 + ' and '.join(maker.capitalize() for maker in makers) + ':',
+                 'the feature ' + TOUCH_FEATURE_OF.get(makers[0] if makers else '', '"touch-..."') + '; when no such controller '
+                 'answers, the others on SPI are tried.',
+                 'Not in any tree: the engine\'s clocks and votes'
+                 + (', and the two straps (vendor-pins) touch-goodix asks for' if 'goodix' in makers else '') + '.',
+                 f'{ask} prints the first from Linux\'s clock driver.'), 'touch',
+                [(key, wired[key]) for key in keys], commented=True)
     dsp = board.get('adsp', {})
     if 'memory' in dsp:
         section(('The audio DSP, for the feature "adsp": its reserved memory is from the tree; the directory with',

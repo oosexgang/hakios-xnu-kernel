@@ -130,7 +130,7 @@ def collect():
 B = 'bsd/dev/board/'
 AREAS = [
     ('Display, graphics and input', ('iokit/Kernel/MiniIOMobileFramebuffer', 'iokit/Kernel/MiniIOSurface', 'iokit/Kernel/BoardGPU',
-                                     B + 'adreno', B + 'backlight', B + 'input', B + 'drivers', B + 'goodix', B + 'fts', B + 'ft5x06',
+                                     B + 'adreno', B + 'backlight', B + 'input', B + 'drivers', B + 'goodix', B + 'fts', B + 'ft5x06', B + 'touch_spi',
                                      B + 'buttons', B + 'virtio_input', B + 'imu', B + 'ssc', B + 'fastrpc', B + 'hid',
                                      'iokit/Kernel/MiniIOHIDResource')),
     ('Power, CPU and temperature', (B + 'cpufreq', B + 'scmi_perf', B + 'ddr', B + 'bench', B + 'thermal', B + 'cputop',

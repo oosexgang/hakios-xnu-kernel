@@ -24,7 +24,7 @@
 	// gpu-a660        an Adreno of the A660 family (642, 642L, 643, 660 ...) behind a GMU (gpu=1); needs gpu { }
 	// and these, each a driver of one part wired the way one phone has it -- list one only if your phone
 	// has that part on the same pins and bus (drivers/board/board.h, Documentation/drivers.md):
-	// touch-goodix, touch-ft3658u, touch-ft5x06, speaker-aw88261, haptic-aw86927, imu-lsm6dso, imu-bmi160, torch-pm8350c,
+	// touch-goodix, touch-ft3658u, touch-spi, touch-ft5x06, speaker-aw88261, haptic-aw86927, imu-lsm6dso, imu-bmi160, torch-pm8350c,
 	// camera-sm7325, wifi-wcn6750, mic-wcd938x, modem-sm7325, bluetooth-wcn-uart, bluetooth-wcn6750
 	// Documentation/features.md has what each needs written down first; tools/boards.py status NAME says it for
 	// this board.
@@ -99,14 +99,17 @@
 		//                              // (tools/qupclocks.py gcc-SOC.c WRAPPER ENGINE prints these three lines)
 		// bus-pins = <52 53 54 55>;    // the bus's pinctrl node: data in (MISO), data out (MOSI), clock, chip select
 		// interrupt = <81>;            // the controller's node: its interrupt GPIO
-		// reset = <105>;               // ... and its reset GPIO
+		// reset = <105>;               // ... and its reset GPIO (touch-spi: left out where it has none)
 		// io-supply = "ldoc2";         // its 1.8 V supply (vdd/iovdd-supply) by its RPMh name: L2C is "ldoc2"
 		// analog-supply = "ldoc7";     // touch-ft3658u: its 3.3 V supply the same way
 		// analog-enable = <107>;       // touch-goodix: the GPIO that switches its analog supply on (avdd-gpio)
 		// vendor-pins = <68 96>;       // touch-goodix: the two straps that say whose controller is fitted
 		// coordinates = <10800 24000>; // touch-goodix: the largest x and y it reports (goodix,panel-max-x and -y,
 		//                              // or focaltech,display-coords' last two, of the controller's node);
-		//                              // touch-ft3658u the same, 1080 x 2400 when it is left out
+		//                              // touch-ft3658u the same, 1080 x 2400 when it is left out; touch-spi asks
+		//                              // the controller
+		// novatek-registers = <0x3f0fe 0x3f310>; // touch-spi, a Novatek whose node has others than these:
+		//                              // novatek,swrst-n8-addr and novatek,spi-rd-fast-addr
 	// };
 
 	// A touch controller on I2C, for the feature "touch-ft5x06": a FocalTech chip of the FT5x06 register family

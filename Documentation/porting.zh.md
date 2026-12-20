@@ -193,9 +193,15 @@ phone_perf 还不适合这部手机），`phone_ufs_bench` 给出闪存在 1 到
 `drivers/board/`，每个驱动都有一个以部件及其接线方式命名的功能（`touch-goodix`、`haptic-aw86927`……）。
 
 - 如果你的手机有**同样的部件、同样的接线**，列入该功能试一试。
-- 如果它用的是**某款 SPI 触摸控制器**（`touch-goodix`、`touch-ft3658u`），但在另一个串行引擎或另外的引脚上：
+- 如果它用的是**某款 SPI 触摸控制器**（`touch-goodix`、`touch-ft3658u`、`touch-spi`），但在另一个串行引擎或另外的引脚上：
   填写板级文件的 `touch { }`。`arch/arm64/boot/dts/_template/board.dts` 说明了每个值在设备树和 SoC 时钟驱动中
   的位置；`tools/qupclocks.py gcc-SOC.c WRAPPER ENGINE` 会替你从该驱动中读出这个引擎的时钟及其投票。
+- `tools/boards.py new --dts` 会把手机设备树中的接线（引擎、总线引脚、中断、复位、供电、坐标）以注释形式写入
+  `touch { }`，并指出先用哪个功能，以及用来取得其余值的 `qupclocks.py` 命令。
+- 如果不知道**装的是哪一种**，或者同一型号有多种：列入三者中的任意一个。找不到控制器的驱动会关闭自己打开的供电，
+  然后尝试由同一个 `touch { }` 接线的下一个驱动，每个一次；日志会说明是谁应答。缺少某个驱动专用的键时
+  （`touch-goodix` 的 `vendor-pins`、`touch-ft3658u` 的 `analog-supply`）就跳过它。`touch-spi` 用于 Synaptics 和
+  Novatek，只在模型上运行过，还没有在手机上运行过。
 - 如果它的触摸控制器是 **I2C 上的 FocalTech 芯片**（设备树中某条 `i2c@` 总线下的 `focaltech,...` 节点：
   FT5x06、FT5x46、FT6x36 及其同类，在骁龙手机上很常见）：列入 `touch-ft5x06` 并填写 `touch-i2c { }`——总线的
   两个引脚、地址、中断和复位、手指数量和最大坐标，以及它的供电（如果是没有别的部件保持开启的 RPMh 稳压器）。
@@ -212,8 +218,8 @@ phone_perf 还不适合这部手机），`phone_ufs_bench` 给出闪存在 1 到
 - 如果它有**别的部件**，就在现有驱动旁边写一个驱动，并在 `board/board.h` 中为它添加一个功能。
   [writing-a-driver.zh.md](writing-a-driver.zh.md) 是指南，附有一个可以作为起点的示例驱动及其测试，以及驱动可以使用的
   头文件：SoC 的引脚、在其中两个引脚上手工实现的 I2C、PMIC、RPMh。对于一颗没人运行过的芯片，
-  [chipsets.zh.md](chipsets.zh.md) 说明这些头文件各自对它默认了什么（引脚在一个块中、PMIC 仲裁器的版本等）。`board/goodix.c` 旁边的 `board/fts.c` 和
-  `board/ft5x06.c` 展示了同类部件的做法：三种触摸控制器，一个面向 Darwin 的接口（`/dev/darwin-touch`，
+  [chipsets.zh.md](chipsets.zh.md) 说明这些头文件各自对它默认了什么（引脚在一个块中、PMIC 仲裁器的版本等）。`board/goodix.c` 旁边的 `board/fts.c`、`board/touch_spi.c` 和
+  `board/ft5x06.c` 展示了同类部件的做法：四个触摸驱动，一个面向 Darwin 的接口（`/dev/darwin-touch`，
   `bsd/sys/board/input.h`）。
 
 [drivers.md](drivers.md) 列出了每个驱动、它所针对的部件，以及它与某一部手机绑定的程度。先做触摸：没有触摸，
