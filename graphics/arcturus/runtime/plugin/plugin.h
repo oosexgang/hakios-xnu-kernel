@@ -957,8 +957,16 @@ extern struct hm_paths_stat hm_paths_stat;
 void hm_path_judge(MTLRenderPipelineDescriptor *d, unsigned writes, unsigned *role, unsigned *shift, BOOL *keeps, BOOL *zeroes);
 void hm_mask_begin(const struct arcturus_engine_render_pass *pass, struct ca_paths_map *map);
 
-/* ArcturusEngineCA.m */
+/* folds.m */
+BOOL hm_spec_off(void);
+bool hm_spec_process_excluded(void);
+unsigned hm_spec_words(void);
+uint64_t hm_fold_key(NSData *air, const arcturus_engine_constant *constants, unsigned count, int binding, unsigned length);
+BOOL hm_fold_known(uint64_t key, uint8_t *fold, unsigned length);
+void hm_fold_keep(uint64_t key, const uint8_t *fold, unsigned length);
 void hm_prewarm_start(void);
+
+/* ArcturusEngineCA.m */
 void hm_note_constants(const void *program, NSString *constants);
 BOOL hm_tracing(void);
 
