@@ -32,8 +32,9 @@ void darwin_test_wr(vm_offset_t address __unused, uint32_t value __unused) { }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 void darwin_tl(const char *format __unused, ...) { }
-void darwin_rpmh_lock(void) { }
-void darwin_rpmh_unlock(void) { }
+#include "regulator_model.h"           /* (RPMh has none by any name here) */
+static uint32_t regulator_at(const char *name __unused) { return 0; }
+static const char *regulator_asked(const uint32_t *a __unused, const uint32_t *v __unused, unsigned n __unused) { return NULL; }
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1

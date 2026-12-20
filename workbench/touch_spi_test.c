@@ -73,25 +73,16 @@ darwin_test_wr(vm_offset_t a, uint32_t v)
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 void darwin_tl(const char *format __unused, ...) { }
-void darwin_rpmh_lock(void) { }
-void darwin_rpmh_unlock(void) { }
 
-#define DARWIN_CMD_DB_H
-struct cmd_db_header { uint8_t magic[4]; };
-static bool darwin_cmd_db_valid(const struct cmd_db_header *db __unused) { return true; }
-static uint32_t
-darwin_cmd_db_address(const struct cmd_db_header *db __unused, uint32_t size __unused, const char *name)
-{
-	return 0x40000 + 0x100 * (uint32_t)(name[4] - '0');     /* ("ldoc2", "ldoc7") */
-}
-#define DARWIN_RPMH_H
 #include "board/time.h"
 static volatile unsigned supplies_asked, supplies_dropped;
+#include "regulator_model.h"
+static uint32_t regulator_at(const char *name) { return 0x40000 + 0x100 * (uint32_t)(name[4] - '0'); }      /* ("ldoc2", "ldoc7") */
 static const char *
-darwin_rpmh_send_rsc(vm_offset_t r __unused, uint32_t o __unused, const uint32_t *a __unused, const uint32_t *d, unsigned c)
+regulator_asked(const uint32_t *address __unused, const uint32_t *value, unsigned count)
 {
-	supplies_asked += c == 3 && d[1] == 1;
-	supplies_dropped += c == 1 && d[0] == 0;
+	supplies_asked += count == 3 && value[1] == 1;
+	supplies_dropped += count == 1 && value[0] == 0;
 	return NULL;
 }
 

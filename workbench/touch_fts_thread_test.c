@@ -163,15 +163,11 @@ vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; 
 vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 void darwin_tl(const char *format __unused, ...) { }
 static volatile bool in_quiesce;
-static volatile unsigned locks, locks_in_quiesce;
-void darwin_rpmh_lock(void) { locks++; locks_in_quiesce += in_quiesce; }
-void darwin_rpmh_unlock(void) { }
+static volatile unsigned locks_in_quiesce;
 
-/* ---- RPMh and its command database, in place of board/cmd_db.h and board/rpmh.h ---------------------------------- */
+/* ---- RPMh's regulators ------------------------------------------------------------------------------------------- */
 
-#define DARWIN_CMD_DB_H
-struct cmd_db_header { uint8_t magic[4]; };
-static bool darwin_cmd_db_valid(const struct cmd_db_header *db __unused) { return true; }
+#include "regulator_model.h"
 /* a regulator's address by its name (the two phones' four); RPMh's regulators are at 0x4xxxx */
 static uint32_t
 supply_base(const char *name)
@@ -185,19 +181,22 @@ supply_base(const char *name)
 	}
 	return 0x40f00;
 }
-static uint32_t darwin_cmd_db_address(const struct cmd_db_header *db __unused, uint32_t s __unused, const char *n) { return supply_base(n); }
+static uint32_t regulator_at(const char *name) { return supply_base(name); }
 
-#define DARWIN_RPMH_H
 #include "board/time.h"
 static uint32_t refused_supply;                 /* a supply whose switching on RPMh does not answer */
 static const char *
-darwin_rpmh_send_rsc(vm_offset_t r __unused, uint32_t o __unused, const uint32_t *a, const uint32_t *d, unsigned c)
+regulator_asked(const uint32_t *a, const uint32_t *d, unsigned c)
 {
+	static unsigned locks_before;
+
+	locks_in_quiesce += in_quiesce && regulator_locks != locks_before;
+	locks_before = regulator_locks;
 	for (unsigned i = 0; i < c; i++) {
 		note(EV_RPMH, a[i], d[i]);
 	}
 	if (refused_supply != 0 && c == 3 && a[0] == refused_supply && d[1] == 1) {
-		return "no answer to the request";
+		return REGULATOR_NO_ANSWER;
 	}
 	return NULL;
 }
@@ -390,7 +389,7 @@ static void
 powered_off(const char *when)
 {
 	const struct darwin_board *b = darwin_board();
-	uint32_t io = supply_base(b->touch.io_supply) + VRM_ENABLE, analog = supply_base(b->touch.analog_supply) + VRM_ENABLE;
+	uint32_t io = supply_base(b->touch.io_supply) + 4, analog = supply_base(b->touch.analog_supply) + 4;
 	int io_off = last_event(EV_RPMH, io, 0, 0), io_on = last_event(EV_RPMH, io, 1, 0);
 	int analog_off = last_event(EV_RPMH, analog, 0, 0), analog_on = last_event(EV_RPMH, analog, 1, 0);
 
