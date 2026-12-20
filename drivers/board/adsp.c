@@ -104,6 +104,7 @@
 #include "scm.h"
 #include "cache.h"
 #include "board.h"
+#include "log.h"
 #include "time.h"
 #include "text.h"
 
@@ -122,62 +123,12 @@ static char last_write[96] = "nothing written";
 static bool leaving;                    /* on the way back to the loader after a panic: no lock is taken, nothing sleeps */
 
 /*
- * Every line goes to the log the loader reads from another core as well (as in board/wifi.c);
- * with adsp=1 only the few that say how it went (tell()), the rest to the kernel's own log.
+ * What the steps say goes to both logs (board/log.h), and with adsp=1 to the kernel's own alone: for the loader's, which an
+ * ordinary session is read from, are then the few lines that say how it went (tell()).
  */
-
-static LCK_MTX_DECLARE(say_lock, &adsp_lock_group);
 static bool quiet;
-
-static void
-say_line(const char *line, bool aloud)
-{
-	if (leaving) {
-		for (const char *c = line; *c != 0; c++) {
-			loader_log_putc(*c);
-		}
-		return;
-	}
-	lck_mtx_lock(&say_lock);
-	if (!quiet || aloud) {
-		for (const char *c = line; *c != 0; c++) {
-			loader_log_putc(*c);
-		}
-	}
-	printf("%s", line);
-	lck_mtx_unlock(&say_lock);
-}
-
-static int say(const char *format, ...) __printflike(1, 2);
-static int tell(const char *format, ...) __printflike(1, 2);
-
-static int
-say(const char *format, ...)
-{
-	char line[400];
-	va_list list;
-	int length;
-
-	va_start(list, format);
-	length = vsnprintf(line, sizeof(line), format, list);
-	va_end(list);
-	say_line(line, false);
-	return length;
-}
-
-static int
-tell(const char *format, ...)
-{
-	char line[400];
-	va_list list;
-	int length;
-
-	va_start(list, format);
-	length = vsnprintf(line, sizeof(line), format, list);
-	va_end(list);
-	say_line(line, true);
-	return length;
-}
+DARWIN_DEFINE_LOG(say, leaving ? DARWIN_LOG_LOADER : quiet ? DARWIN_LOG_KERNEL : DARWIN_LOG_BOTH)
+DARWIN_DEFINE_LOG(tell, leaving ? DARWIN_LOG_LOADER : DARWIN_LOG_BOTH)
 #define printf say
 
 static bool
