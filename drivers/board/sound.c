@@ -87,7 +87,7 @@
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 
 #include "kernel.h"
-#include "smmu.h"
+#include "smmu_space.h"
 #include "cache.h"
 #include "board.h"
 #include "log.h"
@@ -471,13 +471,6 @@ afe_off(void)
 
 /* ---- the DSP's view of our memory: stream 0x1801 of the SMMU ------------------------------------------- */
 
-static struct block apps_smmu = { "apps smmu", 0, 0x2000 };     /* where: the SoC file's smmu { }, at the start */
-static struct block apps_smmu_second = { "apps smmu", 0, 0x1000 };              /* the second page: a word per context */
-static struct block apps_smmu_context = { "apps smmu, the audio context", 0, 0x1000 };
-#define SMMU_SCTLR_ON           (1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 8 | 1u << 12)
-#define PTE_ADDRESS             0x0000fffffffff000ull
-#define AUDIO_PTE               (3ull | 1ull << 6 | 2ull << 8 | 1ull << 10 | 1ull << 11)       /* as board/wifi.c's */
-
 #define AUDIO_STREAM            (darwin_board()->smmu.audio_stream[0])     /* the SoC file's smmu { } */
 #define AUDIO_STREAM_MASK       (darwin_board()->smmu.audio_stream[1])
 #define AUDIO_ADDRESSES         0x10000000ull   /* dt: qcom,iommu-dma-addr-pool of qcom,msm-audio-ion */
@@ -490,190 +483,28 @@ static struct block apps_smmu_context = { "apps smmu, the audio context", 0, 0x1
 #define MIC_BYTES               (16 * 4096)             /* the microphones' (board/mic.c), behind the periods */
 #define SHARED_BYTES            (BUFFER_BYTES + MIC_BYTES)
 
-static struct {
-	bool found, on, passed;         /* passed: the boot chain lets the stream through untranslated */
-	uint32_t page, pages, match, context, old_smr, old_s2cr, old_sctlr;
-	vm_offset_t tables;             /* three of 4K: the root, one of the second level, one of the third */
-} space;
+/* (passed: the boot chain lets the stream through untranslated, and the DSP is given the memory's own addresses) */
+static struct darwin_smmu_space space = { .who = "sound", .say = say, .streams = 1, .pass_will_do = true };
 static vm_offset_t buffer;              /* BUFFER_BYTES of ours, the periods (and MIC_BYTES behind them: the microphones') */
 static uint64_t buffer_address;         /* as the DSP is to know it */
 
-static bool
-space_find(void)
-{
-	bool used[256] = { false };
-	uint32_t scr0 = get(&apps_smmu, "scr0", SMMU_SCR0), idr0 = get(&apps_smmu, "idr0", SMMU_IDR0);
-	uint32_t idr1 = get(&apps_smmu, "idr1", SMMU_IDR1), matches = idr0 & 0xff, contexts = idr1 & 0xff;
-
-	if (scr0 & 1u << 3) {
-		say("sound: this SMMU numbers its streams with 16 bits, which nothing here is written for\n");
-		return false;
-	}
-	space.page = idr1 >> 31 ? 0x10000 : 0x1000;
-	space.pages = 2u << (idr1 >> 28 & 7);
-	if (2 * space.pages * space.page != 0x100000) {
-		say("sound: the SMMU says it has 2 x %u pages of %#x bytes, not a megabyte: its contexts are not looked for\n",
-		    space.pages, space.page);
-		return false;
-	}
-	space.match = ~0u;
-	for (uint32_t n = 0; n < matches && SMMU_SMR(n) < 0xc00; n++) {
-		uint32_t smr = rd(apps_smmu.base + SMMU_SMR(n)), s2cr = rd(apps_smmu.base + SMMU_S2CR(n));
-		uint32_t stream = smr & 0x7fff, mask = smr >> 16 & 0x7fff;
-
-		if (smr >> 31) {
-			used[s2cr & 0xff] = true;
-			if (((stream ^ AUDIO_STREAM) & ~mask) == 0) {
-				say("sound: match register %u covers the audio stream already: stream %#x mask %#x, s2cr %#x\n", n,
-				    stream, mask, s2cr);
-				if ((s2cr >> 16 & 3) == 1) {
-					space.passed = true;
-					return true;
-				}
-				say("sound: ... and does not let it through untranslated: it is somebody's, and is left alone\n");
-				return false;
-			}
-		} else if (space.match == ~0u) {
-			space.match = n;
-			space.old_smr = smr;
-			space.old_s2cr = s2cr;
-		}
-	}
-	for (space.context = 0; space.context < contexts && used[space.context]; space.context++) {
-	}
-	if (space.match == ~0u || space.context >= contexts) {
-		say("sound: the SMMU has no match register or no context left\n");
-		return false;
-	}
-	apps_smmu_second.phys = apps_smmu.phys + space.page;
-	if (apps_smmu_context.phys != apps_smmu.phys + (space.pages + space.context) * space.page) {
-		/*
-		 * A context other than the one an earlier look found (that look came to nothing, or the one it found was
-		 * given back and taken by somebody else since): mapped where it is. The mapping of the old one would have
-		 * this one's registers written into that one -- which may be the Wi-Fi's or the modem's by now.
-		 */
-		apps_smmu_context.phys = apps_smmu.phys + (space.pages + space.context) * space.page;
-		apps_smmu_context.base = 0;
-	}
-	say("sound: the boot chain has set nothing up for stream %#x; free: match register %u (smr %#x, s2cr %#x) and context %u, at "
-	    "%#x\n", AUDIO_STREAM, space.match, space.old_smr, space.old_s2cr, space.context, apps_smmu_context.phys);
-	space.old_sctlr = get(&apps_smmu_context, "sctlr", SMMU_CB_SCTLR);
-	if (space.old_sctlr & 1) {
-		say("sound: CONTEXT %u IS SWITCHED ON although no stream is sent through it: it is somebody's, and is left alone\n",
-		    space.context);
-		return false;
-	}
-	space.found = true;
-	return true;
-}
-
-static void
-space_faults(void)
-{
-	uint32_t status, global;
-
-	if (!space.on) {
-		return;
-	}
-	status = rd(apps_smmu_context.base + SMMU_CB_FSR);
-	global = rd(apps_smmu.base + SMMU_SGFSR);
-	if ((status & SMMU_FSR_ALL) == 0 && global == 0) {
-		say("sound: the SMMU has refused the DSP nothing (context %u: fsr %#x; sgfsr 0)\n", space.context, status);
-		return;
-	}
-	say("sound: THE SMMU HAS REFUSED A REQUEST: context %u: status %#x, address %#llx, syndrome %#x; the SMMU as a whole: status "
-	    "%#x, stream %#x\n", space.context, status, (uint64_t)rd(apps_smmu_context.base + SMMU_CB_FAR + 4) << 32 |
-	    rd(apps_smmu_context.base + SMMU_CB_FAR), rd(apps_smmu_context.base + SMMU_CB_FSYNR0), global,
-	    rd(apps_smmu.base + SMMU_SGFSYNR1));
-}
-
-static void space_off(void);
-
-/* Our buffer behind the DSP's addresses from AUDIO_ADDRESSES on, through a context of ours. */
+/* Our buffer behind the DSP's addresses from AUDIO_ADDRESSES on, through a context of ours. With darwin_smmu_lock held. */
 static bool
 space_on(void)
 {
-	uint64_t *root, *second, *third, table_root;
-	uint32_t smr = SMMU_SMR(space.match), s2cr = SMMU_S2CR(space.match), sees = 1u << 31 | (uint32_t)AUDIO_STREAM_MASK << 16 | AUDIO_STREAM;
-
-	/* (made once and kept: the next user after the last has left finds them as they were, the same buffer behind them) */
-	if (space.tables == 0 &&
-	    kmem_alloc(kernel_map, &space.tables, 3 * 4096, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		space.tables = 0;
+	space.stream[0].id = AUDIO_STREAM;
+	space.stream[0].mask = AUDIO_STREAM_MASK;
+	if (!darwin_smmu_find(&space)) {
 		return false;
 	}
-	root = (uint64_t *)space.tables;
-	second = (uint64_t *)(space.tables + 4096);
-	third = (uint64_t *)(space.tables + 8192);
-	root[AUDIO_ADDRESSES >> 30 & 0x1ff] = kvtophys((vm_offset_t)second) | 3;
-	second[AUDIO_ADDRESSES >> 21 & 0x1ff] = kvtophys((vm_offset_t)third) | 3;
-	for (unsigned page = 0; page < SHARED_BYTES / 4096; page++) {
-		third[(AUDIO_ADDRESSES >> 12 & 0x1ff) + page] = kvtophys(buffer + 4096 * page) | AUDIO_PTE;
+	if (space.passed) {
+		return true;
 	}
-	darwin_cache_flush(space.tables, space.tables + 3 * 4096);
-	table_root = kvtophys(space.tables) | (uint64_t)space.context << 48;
-	say("sound: THE SMMU IS ABOUT TO BE WRITTEN: context %u gets page tables of ours (root %#llx) for the %u KB of the periods and the microphones' "
-	    "at %#llx, and match register %u sends stream %#x through it\n", space.context, table_root & PTE_ADDRESS,
-	    SHARED_BYTES / 1024, AUDIO_ADDRESSES, space.match, AUDIO_STREAM);
 	if (pause_ms) {
 		sleep_ms(pause_ms);
 	}
-	put(&apps_smmu_context, "sctlr", SMMU_CB_SCTLR, 0);
-	put(&apps_smmu_second, "cba2r", SMMU_CBA2R(space.context), SMMU_CBA2R_64_BIT);
-	put(&apps_smmu_second, "cbar", SMMU_CBAR(space.context), SMMU_CBAR_STAGE_1);
-	put(&apps_smmu_context, "tcr2", SMMU_CB_TCR2, SMMU_TCR2);
-	put(&apps_smmu_context, "tcr", SMMU_CB_TCR, SMMU_TCR_39_BITS);
-	put(&apps_smmu_context, "ttbr0, low", SMMU_CB_TTBR0, (uint32_t)table_root);
-	put(&apps_smmu_context, "ttbr0, high", SMMU_CB_TTBR0 + 4, (uint32_t)(table_root >> 32));
-	put(&apps_smmu_context, "ttbr1, low", SMMU_CB_TTBR1, 0);
-	put(&apps_smmu_context, "ttbr1, high", SMMU_CB_TTBR1 + 4, 0);
-	put(&apps_smmu_context, "mair0", SMMU_CB_MAIR0, SMMU_MAIR0);
-	put(&apps_smmu_context, "mair1", SMMU_CB_MAIR1, 0);
-	put(&apps_smmu_context, "fsr", SMMU_CB_FSR, SMMU_FSR_ALL);
-	put(&apps_smmu_context, "tlbiasid", SMMU_CB_TLBIASID, space.context);
-	put(&apps_smmu_context, "tlbsync", SMMU_CB_TLBSYNC, 1);
-	for (unsigned ms = 0; rd(apps_smmu_context.base + SMMU_CB_TLBSTATUS) & 1; ms++) {
-		if (ms == 100) {
-			say("sound: the SMMU does not finish forgetting old translations\n");
-			return false;
-		}
-		sleep_ms(1);
-	}
-	put(&apps_smmu_context, "sctlr", SMMU_CB_SCTLR, SMMU_SCTLR_ON);
-	space.on = true;
-	put(&apps_smmu, "s2cr", s2cr, space.context);
-	put(&apps_smmu, "smr", smr, sees);
-	if (get(&apps_smmu, "smr", smr) != sees || (get(&apps_smmu, "s2cr", s2cr) & 0x300ff) != space.context ||
-	    !(get(&apps_smmu_context, "sctlr", SMMU_CB_SCTLR) & 1) ||
-	    get(&apps_smmu_context, "ttbr0, low", SMMU_CB_TTBR0) != (uint32_t)table_root) {
-		say("sound: THE SMMU DID NOT TAKE WHAT WAS WRITTEN: stream %#x is not going through context %u\n", AUDIO_STREAM,
-		    space.context);
-		space_off();            /* (nobody uses it now: what was written is put back, not left behind) */
-		return false;
-	}
-	say("sound: THE AUDIO STREAM GOES THROUGH CONTEXT %u of the SMMU, with our page tables\n", space.context);
-	return true;
-}
-
-static void
-space_off(void)
-{
-	if (!space.on) {
-		return;
-	}
-	space_faults();
-	say("sound: the audio stream and context %u of the SMMU are put back as they were found\n", space.context);
-	put(&apps_smmu, "smr", SMMU_SMR(space.match), space.old_smr);
-	put(&apps_smmu, "s2cr", SMMU_S2CR(space.match), space.old_s2cr);
-	put(&apps_smmu_context, "sctlr", SMMU_CB_SCTLR, space.old_sctlr);
-	get(&apps_smmu, "smr", SMMU_SMR(space.match));
-	space.on = false;
-	/*
-	 * The match register and the context are free again, and the Wi-Fi's start or the modem's (board/wifi.c,
-	 * board/mpss.c) may take them before the next user of ours comes: that one looks for free ones again, and does
-	 * not write its stream over somebody's.
-	 */
-	space.found = false;
+	/* (entered once and kept: the next user after the last has left finds the tables as they were, the same buffer behind them) */
+	return darwin_smmu_map_kernel(&space, AUDIO_ADDRESSES, buffer, SHARED_BYTES, SMMU_MEMORY) && darwin_smmu_on(&space);
 }
 
 /*
@@ -693,11 +524,7 @@ shared_get(unsigned user)
 			say("sound: no memory for the DSP's buffers\n");
 			return false;
 		}
-		if (!space.found && !space.passed && !space_find()) {
-			return false;
-		}
-		if (!space.passed && !space.on && !space_on()) {
-			space.found = false;    /* (the next try looks for free ones again, as after space_off()) */
+		if (!space_on()) {
 			return false;
 		}
 		buffer_address = space.passed ? (kvtophys(buffer) | AUDIO_STREAM_BITS) : (AUDIO_ADDRESSES | AUDIO_STREAM_BITS);
@@ -722,7 +549,7 @@ shared_put(unsigned user)
 	}
 	space_users &= ~(1u << user);
 	if (space_users == 0) {
-		space_off();
+		darwin_smmu_off(&space);
 	}
 }
 
@@ -1518,7 +1345,7 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 	say_when("the tone begins");
 	ok = play(seconds * 1000, level >= 3);
 	say_when("the tone has ended");
-	space_faults();
+	(void)darwin_smmu_faults(&space, "so far");
 out:
 	if (acf != NULL) {
 		darwin_adsp_fw_free(acf, acf_size);
@@ -1549,7 +1376,6 @@ darwin_sound_dsp_up(void)
 		return;
 	}
 	tlmm.phys = darwin_board()->pins.tlmm;
-	apps_smmu.phys = darwin_board()->smmu.apps;
 	if (level > 4) {
 		level = 4;
 	}
