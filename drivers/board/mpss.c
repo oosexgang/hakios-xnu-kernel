@@ -75,10 +75,7 @@
 #include <vm/memory_types.h>
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
-#include <sys/kauth.h>
-#include <sys/stat.h>
 #include <sys/systm.h>
-#include <sys/vnode.h>
 #include <sys/vnode_internal.h>
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
@@ -87,6 +84,7 @@
 #include "board.h"
 #include "log.h"
 #include "option.h"
+#include "mdt_loader.h"
 #include "mpss.h"
 #include "time.h"
 #include "text.h"
@@ -371,196 +369,24 @@ step_survey(void)
 #define MPSS_MEMORY_SIZE        (darwin_board()->modem.memory_size)
 #define PAS_MPSS                4               /* TrustZone's number for a modem's image, on every SoC (dt: qcom,pas-id) */
 
+static int32_t image_trustzone(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third,
+    uint64_t *answer);
 /*
- * A file of /fw on the root file system, read whole into memory of ours: the system image, where
- * userland/build.sh puts fw-modem/ when it makes that image. It is compressed there, which the file
- * system undoes and the reading of the small image's memory below does not; and it is there only
- * once the root is mounted, so only modem=1, which waits for that on its own thread, finds it so.
+ * The image (board/mdt_loader.h), from the small image or the phone's partitions, else from the root file system: once that is mounted, so
+ * the steps wait for it. TrustZone is told that the whole of the modem's memory is the image's, as Linux tells it.
  */
-uint8_t *
-darwin_mpss_file(const char *name, uint64_t *size)
-{
-	char path[256];
-	vfs_context_t context = vfs_context_kernel();
-	vnode_t vnode = NULLVP;
-	struct vnode_attr attributes;
-	uint8_t *data;
-	int left = 0, error;
-
-	if (rootvnode == NULLVP) {
-		return NULL;
-	}
-	snprintf(path, sizeof(path), "/fw/%s", name);
-	if (vnode_lookup(path, 0, &vnode, context) != 0) {
-		return NULL;
-	}
-	VATTR_INIT(&attributes);
-	VATTR_WANTED(&attributes, va_data_size);
-	if (vnode_getattr(vnode, &attributes, context) != 0 || attributes.va_data_size == 0 ||
-	    attributes.va_data_size > MPSS_MEMORY_SIZE) {
-		vnode_put(vnode);
-		return NULL;
-	}
-	data = kalloc_data(attributes.va_data_size, Z_WAITOK);
-	if (data == NULL) {
-		vnode_put(vnode);
-		return NULL;
-	}
-	error = vn_rdwr(UIO_READ, vnode, (caddr_t)data, (int)attributes.va_data_size, 0, UIO_SYSSPACE, 0,
-	    vfs_context_ucred(context), &left, vfs_context_proc(context));
-	vnode_put(vnode);
-	if (error != 0 || left != 0) {
-		printf("mpss: %u: %s: read error %d, %d bytes left\n", step, path, error, left);
-		kfree_data(data, attributes.va_data_size);
-		return NULL;
-	}
-	*size = attributes.va_data_size;
-	return data;
-}
-
-/*
- * A file of fw/ in the small image (MODEM=1 userland/build.sh puts fw-modem/ there), else of /fw on the root (above).
- * *ours: the size of the memory to give back once the file is written, the file's own (darwin_mpss_file()); 0 for one of the
- * small image, which is image.c's to keep. Each file says it of itself: the files of one image may come from both.
- */
-extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
-static const uint8_t *
-image_file(const char *name, uint64_t *size, uint64_t *ours)
-{
-	*ours = 0;
-	{
-		const uint8_t *data = darwin_image_file("fw", name, size, NULL);  /* (board/image.c) */
-
-		if (data != NULL) {
-			return data;
-		}
-	}
-	{
-		const uint8_t *data = darwin_mpss_file(name, size);
-
-		if (data != NULL) {
-			*ours = *size;
-			return data;
-		}
-	}
-	printf("mpss: %u: no fw/%s in the small image nor on the root: put the phone's /vendor/firmware_mnt/image/%s into "
-	    "fw-modem/ and run SYSTEM=1 userland/build.sh (or MODEM=1, for the small image)\n", step, name, name);
-	return NULL;
-}
-
-#include "mdt.h"                     /* the header file and its segments, checked */
-#define MAX_SEGMENTS            48
-
-static struct {
-	const uint8_t *header;
-	uint64_t header_size, header_ours;      /* ours: what image_file() said of it */
-	struct {
-		struct mdt_piece piece;
-		uint64_t ours;                  /* the bytes of darwin_mpss_file()'s to give back, which a file of the wrong size has too */
-	} segment[MAX_SEGMENTS];
-	unsigned segments;
-	uint32_t size;
-} image;
-
-/* The image's files given back, those that were read into memory of ours, each with the size it was read with. */
-static void
-image_forget(void)
-{
-	if (image.header != NULL && image.header_ours != 0) {
-		void *data = (void *)(uintptr_t)image.header;
-
-		kfree_data(data, image.header_ours);
-	}
-	for (unsigned s = 0; s < image.segments; s++) {
-		if (image.segment[s].piece.file != NULL && image.segment[s].ours != 0) {
-			void *data = (void *)(uintptr_t)image.segment[s].piece.file;
-
-			kfree_data(data, image.segment[s].ours);
-		}
-	}
-	bzero(&image, sizeof(image));
-}
-
+static struct darwin_mdt_image image = { .who = "mpss", .what = "the modem", .say = darwin_mpss_say, .loud = darwin_mpss_tell,
+	.trustzone = image_trustzone, .pas = PAS_MPSS, .whole_memory = true };
 
 static bool
 step_firmware(void)
 {
-	struct elf_segment segment;
-	const uint8_t *header;
-	uint64_t size = 0, files = 0, ours = 0;
-	uint32_t count, hashes = 0, lowest = ~0u, highest = 0;
-
 	announce("find the modem's image in the small image or on the root, and check it against its own header");
-	image_forget();
-	image.segments = 0;
-	header = image_file("modem.mdt", &size, &ours);
-	if (header == NULL) {
+	image.memory = MPSS_MEMORY;
+	image.memory_size = MPSS_MEMORY_SIZE;
+	if (!darwin_mdt_read(&image, "fw", "modem")) {
 		return false;
 	}
-	image.header = header;
-	image.header_size = size;
-	image.header_ours = ours;
-	count = mdt_segment_count(header, size, MAX_SEGMENTS, PAGE_SIZE);
-	if (count == 0) {
-		/* say which check it failed, where the file itself says */
-		printf("mpss: %u: modem.mdt is not such a header (%llu bytes, %u segments in its table, at most %u taken)\n", step,
-		    size, size >= 46 && memcmp(header, "\177ELF", 4) == 0 ? header[44] | header[45] << 8 : 0, MAX_SEGMENTS);
-		goto fail;
-	}
-	for (uint32_t i = 0; i < count; i++) {
-		char name[16];
-
-		mdt_segment(header, i, &segment);
-		if (!mdt_loaded(&segment)) {
-			continue;
-		}
-		if (!mdt_within(&segment, MPSS_MEMORY, MPSS_MEMORY_SIZE)) {
-			printf("mpss: %u: segment %u (%#x, %#x bytes) is not within the modem's memory\n", step, i, segment.paddr,
-			    segment.memory_size);
-			goto fail;
-		}
-		for (uint32_t j = 0; j < image.segments; j++) {
-			if (!mdt_apart(segment.paddr - MPSS_MEMORY, segment.memory_size, image.segment[j].piece.at, image.segment[j].piece.memory_size)) {
-				printf("mpss: %u: segment %u (%#x, %#x bytes) is loaded over one before it\n", step, i, segment.paddr,
-				    segment.memory_size);
-				goto fail;
-			}
-		}
-		image.segment[image.segments].piece.at = segment.paddr - MPSS_MEMORY;
-		image.segment[image.segments].piece.file_size = segment.file_size;
-		image.segment[image.segments].piece.memory_size = segment.memory_size;
-		image.segment[image.segments].piece.file = NULL;
-		image.segment[image.segments].ours = 0;
-		if (segment.file_size != 0) {
-			uint64_t file_size = 0;
-
-			snprintf(name, sizeof(name), "modem.b%02u", i);
-			image.segment[image.segments].piece.file = image_file(name, &file_size, &image.segment[image.segments].ours);
-			if (image.segment[image.segments].piece.file == NULL) {
-				goto fail;
-			}
-			if (file_size != segment.file_size) {
-				printf("mpss: %u: fw/%s has %llu bytes, the header says %u\n", step, name, file_size, segment.file_size);
-				image.segments++;               /* (for its file to be given back) */
-				goto fail;
-			}
-			files += file_size;
-		}
-		lowest = segment.paddr < lowest ? segment.paddr : lowest;
-		highest = segment.paddr + segment.memory_size > highest ? segment.paddr + segment.memory_size : highest;
-		image.segments++;
-	}
-	if (image.segments == 0 || lowest != MPSS_MEMORY || !mdt_header_whole(header, count, size, &hashes)) {
-		printf("mpss: %u: not what TrustZone takes: %u segments to load, the lowest at %#x; the header file has %llu bytes, "
-		    "the header %u and the hashes %u\n", step, image.segments, lowest, size, 52 + 32 * count, hashes);
-		goto fail;
-	}
-	image.header = header;
-	image.header_size = size;
-	image.size = ((highest + 0xfff) & ~0xfffu) - MPSS_MEMORY;
-	printf("mpss: %u: the image is whole (%s): a header of %llu bytes (%u of hashes), %u segments, %llu bytes of files, %#x "
-	    "bytes of the DSP's %#x from %#x\n", step, image.header_ours != 0 ? "from /fw on the root" : "from the small image", size, hashes,
-	    image.segments, files, image.size, MPSS_MEMORY_SIZE, MPSS_MEMORY);
 	announce("read the modem's four file systems from the phone's storage into memory of ours (rmtfs below)");
 	{
 		unsigned loaded = darwin_rmtfs_load();
@@ -570,10 +396,6 @@ step_firmware(void)
 		darwin_servreg_load();
 	}
 	return true;
-fail:
-	image_forget();
-	image.segments = 0;
-	return false;
 }
 
 /* ---- step 3: the mailbox --------------------------------------------------------------------------- */
@@ -599,6 +421,7 @@ step_mailbox(void)
 static LCK_MTX_DECLARE(dsp_lock, &mpss_lock_group);     /* the DSP being started or stopped */
 static bool rails_asked;                /* our request for its rails stands (until it asks for its own, or is shut down) */
 static bool dsp_started;
+static bool buffer_shared;              /* the modem has been let into the buffer of board/rmtfs.c */
 static bool stopped_by_its_word;
 static volatile bool ending;            /* darwin_mpss_stop() has begun: no link is taken up any more */
 
@@ -628,6 +451,12 @@ darwin_mpss_trustzone(const char *what, uint64_t function, uint64_t arguments, u
 {
 	hold(false);
 	return scm(what, function, arguments, first, second, third, fourth, answer);
+}
+
+static int32_t
+image_trustzone(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t *answer)
+{
+	return scm(what, function, arguments, first, second, third, 0, answer);
 }
 
 /* What its item asks of us, done, whenever it is seen to have changed: the features agreed on once, and a restart answered. */
@@ -672,41 +501,49 @@ dsp_ask_to_stop(uint32_t bound_ms)
 
 static void link_stop(void);
 
+/* Our request for its rails, if it stands, given back. */
+static void
+rails_give_back(void)
+{
+	if (rails_asked) {
+		rails(0);
+		rails_asked = false;
+	}
+}
+
+/* What was made ready around the modem for it, over: the IPA, and the buffer its files go through. */
+static void
+surroundings_undo(void)
+{
+	if (ipa_loaded) {
+		darwin_ipa_firmware_stop(leaving);
+		ipa_loaded = false;
+	}
+	if (!leaving && buffer_shared) {
+		buffer_shared = !darwin_rmtfs_share(false);
+	}
+}
+
 /* Asked to stop, then shut down by TrustZone, then the always-on processor told that the image is gone. */
 static bool
 dsp_shutdown(const char *why)
 {
-	uint64_t answer = ~0ull;
-	int32_t result;
-
 	printf("mpss: %u: %s: the modem is asked to stop, then TrustZone to shut it down\n", step, why);
 	if (!leaving) {
 		link_stop();
 	}
 	stopped_by_its_word = dsp_ask_to_stop(leaving ? 2000 : 5000);
-	result = scm("to shut the modem down", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, PAS_MPSS, 0, 0, 0, &answer);
-	if (result != 0 || answer != 0) {
-		printf("mpss: %u: TRUSTZONE DOES NOT SHUT THE MODEM DOWN: the call returns %d, its answer is %#llx\n", step, result,
-		    answer);
+	if (!darwin_mdt_stop(&image)) {
 		return false;
 	}
 	printf("mpss: %u: THE MODEM IS SHUT DOWN\n", step);
-	if (ipa_loaded) {
-		darwin_ipa_firmware_stop(leaving);
-		ipa_loaded = false;
-	}
-	if (!leaving) {
-		darwin_rmtfs_share(false);
-	}
+	surroundings_undo();
 	need(&ipcc);
 	wr(ipcc.base + IPCC_DISABLE, IPCC_MPSS << 16 | IPCC_SMP2P);
 	doorbells();
 	dsp_started = false;
 	mailbox_send("{class: image, res: load_state, name: modem, val: off}");
-	if (rails_asked) {
-		rails(0);
-		rails_asked = false;
-	}
+	rails_give_back();
 	return true;
 }
 
@@ -716,9 +553,6 @@ static bool
 step_header(void)
 {
 	struct smp2p words;
-	vm_offset_t page = 0;
-	uint64_t answer = ~0ull;
-	int32_t result;
 
 	if (image.segments == 0) {
 		return false;
@@ -738,70 +572,28 @@ step_header(void)
 		printf("mpss: %u: the DSP has left nothing in the shared memory: it has not run since the phone was started\n", step);
 	}
 
-	announce("hand the image's header to TrustZone to check its signature (image 4), in a page of ours");
-	if (kmem_alloc(kernel_map, &page, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		printf("mpss: %u: no memory\n", step);
-		return false;
-	}
-	memcpy((void *)page, image.header, image.header_size);
-	darwin_cache_flush(page, page + PAGE_SIZE);
-	darwin_barrier();
-	result = scm("to take the modem's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, PAS_MPSS, kvtophys(page), 0, 0, &answer);
-	if (result != 0 || answer != 0) {
-		printf("mpss: %u: TRUSTZONE DOES NOT TAKE THE HEADER: the call returns %d, its answer is %#llx\n", step, result, answer);
-		return false;
-	}
-	printf("mpss: %u: TRUSTZONE ACCEPTS THE MODEM'S SIGNATURE FROM THIS KERNEL\n", step);
-
-	announce("tell TrustZone where the image will be: the whole of the modem's memory, as Linux does");
-	result = scm("where the image will be", SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, PAS_MPSS, MPSS_MEMORY, MPSS_MEMORY_SIZE, 0, &answer);
-	if (result != 0 || answer != 0) {
-		printf("mpss: %u: TRUSTZONE DOES NOT TAKE THE PLACE: the call returns %d, its answer is %#llx\n", step, result, answer);
-		return false;
-	}
-	printf("mpss: %u: TrustZone takes the place: %#x bytes at %#x (the image takes %#x of them)\n", step, MPSS_MEMORY_SIZE, MPSS_MEMORY,
-	    image.size);
-	return true;
+	announce("hand the image's header to TrustZone to check its signature, in a page of ours, and tell it where the image will be");
+	return darwin_mdt_introduce(&image);
 }
 
 /* ---- step 5: the image, in the DSP's memory --------------------------------------------------------- */
 
-static bool image_written;
-
 static bool
 step_image(void)
 {
-	volatile uint8_t *dsp_memory;
-	uint64_t written = 0, cleared = 0, wrong = 0, began;
+	const uint64_t began = now_us();
+	bool placed;
 
 	if (image.segments == 0) {
 		return false;
 	}
 	announce("put the image's segments into the modem's memory (the board file's modem { }: memory of nobody's until TrustZone starts "
 	    "the modem), with zeroes where a segment is longer than its file, and read them back");
-	dsp_memory = (volatile uint8_t *)ml_io_map_unmappable(MPSS_MEMORY, image.size, VM_WIMG_WCOMB);
-	if (dsp_memory == NULL) {
-		printf("mpss: %u: the modem's memory cannot be mapped (%#x bytes)\n", step, image.size);
-		return false;
-	}
 	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#x", step, MPSS_MEMORY);
-	began = now_us();
-	for (unsigned s = 0; s < image.segments; s++) {
-		mdt_piece_put(dsp_memory, &image.segment[s].piece);
-		written += image.segment[s].piece.file_size;
-		cleared += image.segment[s].piece.memory_size - image.segment[s].piece.file_size;
-	}
-	darwin_barrier();
-	for (unsigned s = 0; s < image.segments; s++) {
-		wrong += mdt_piece_differs(dsp_memory, &image.segment[s].piece);
-	}
-	printf("mpss: %u: %u segments, %llu bytes written and %llu cleared in %llu ms; read back, %llu words or bytes differ\n", step,
-	    image.segments, written, cleared, (now_us() - began) / 1000, wrong);
-	darwin_barrier();
-	darwin_io_unmap((vm_offset_t)dsp_memory, image.size);
-	image_written = wrong == 0;
-	image_forget();                         /* (it is in the modem's memory now: what was read of the root, given back) */
-	return image_written;
+	placed = darwin_mdt_place(&image);
+	darwin_mdt_release_files(&image);       /* (it is in the modem's memory now: what was read of the root, given back) */
+	printf("mpss: %u: %llu ms for that\n", step, (now_us() - began) / 1000);
+	return placed;
 }
 
 /* ---- step 6: our SMP2P item ------------------------------------------------------------------------ */
@@ -907,12 +699,11 @@ static bool
 step_start(void)
 {
 	struct smp2p words, last;
-	uint64_t answer = ~0ull, started, now, ready_at = 0, limit;
+	uint64_t started, now, ready_at = 0, limit;
 	uint32_t state = 0, rang, changes = 0, wait_seconds = 10;
-	int32_t result;
-	bool have, spoke = false, handed_over = false;
+	bool have, up, spoke = false, handed_over = false;
 
-	if (!image_written) {
+	if (!image.placed) {
 		printf("mpss: %u: the image is not in place\n", step);
 		return false;
 	}
@@ -937,30 +728,21 @@ step_start(void)
 	}
 	if (darwin_boot_option("modem_share_off")) {
 		printf("mpss: %u: the buffer is not shared with the modem (modem_share_off)\n", step);
-	} else if (!darwin_rmtfs_share(true)) {
+	} else if (!(buffer_shared = darwin_rmtfs_share(true))) {
 		printf("mpss: %u: THE MODEM GETS NO BUFFER FOR ITS FILES: it is started all the same, and will offer little\n", step);
 	}
-	if (!rails(384)) {
+	if (!(rails_asked = rails(384)) || !mailbox_send("{class: image, res: load_state, name: modem, val: on}")) {
+		rails_give_back();
+		surroundings_undo();
 		lck_mtx_unlock(&dsp_lock);
 		return false;
 	}
-	rails_asked = true;
-	if (!mailbox_send("{class: image, res: load_state, name: modem, val: on}")) {
-		rails(0);
-		rails_asked = false;
-		lck_mtx_unlock(&dsp_lock);
-		return false;
-	}
-	result = scm("to authenticate the modem's image and start it", SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, PAS_MPSS, 0, 0, 0,
-	    &answer);
+	up = darwin_mdt_start(&image);
 	doorbell.since = started = now_us();
-	image_written = false;
-	if (result != 0 || answer != 0) {
-		printf("mpss: %u: TRUSTZONE DOES NOT START THE MODEM: the call returns %d, its answer is %#llx\n", step, result,
-		    answer);
+	if (!up) {
 		mailbox_send("{class: image, res: load_state, name: modem, val: off}");
-		rails(0);
-		rails_asked = false;
+		rails_give_back();
+		surroundings_undo();
 		lck_mtx_unlock(&dsp_lock);
 		return false;
 	}
@@ -999,10 +781,7 @@ step_start(void)
 				printf("mpss: %u: the DSP says it has asked for its own power (bit 2), %llu.%03llu ms after the start: ours is "
 				    "given back\n", step, (now - started) / 1000, (now - started) % 1000);
 				lck_mtx_lock(&dsp_lock);
-				if (rails_asked) {
-					rails(0);
-					rails_asked = false;
-				}
+				rails_give_back();
 				lck_mtx_unlock(&dsp_lock);
 			}
 			if (state & DSP_FATAL) {
@@ -1379,19 +1158,7 @@ run_steps(void)
 static void
 wait_for_image(void)
 {
-	vfs_context_t context = vfs_context_kernel();
-	uint64_t size;
-
-	for (unsigned waited = 0; waited < 600; waited++) {
-		vnode_t vnode = NULLVP;
-
-		if (darwin_image_file("fw", "modem.mdt", &size, NULL) != NULL) {
-			return;
-		}
-		if (rootvnode != NULLVP && vnode_lookup("/fw/modem.mdt", 0, &vnode, context) == 0) {
-			vnode_put(vnode);
-			return;
-		}
+	for (unsigned waited = 0; waited < 600 && !darwin_firmware_exists("fw", "modem.mdt", NULL); waited++) {
 		sleep_ms(200);
 	}
 }

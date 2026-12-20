@@ -79,10 +79,6 @@ void FlushPoC_DcacheRegion(vm_offset_t va __unused, size_t length __unused) { }
 
 struct darwin_firmware;
 /* (what mpss.c calls elsewhere: these scenarios reach none of it, or nothing of it that answers) */
-const uint8_t *darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused)
-{
-	return NULL;
-}
 bool darwin_firmware_read(struct darwin_firmware *file __unused, const char *root __unused, const char *name __unused,
     uint64_t most __unused) { return false; }
 void darwin_firmware_release(struct darwin_firmware *file __unused) { }
@@ -91,8 +87,10 @@ int darwin_ufs_read_partition(const char *name __unused, uint64_t offset __unuse
 void darwin_ipa_modem_endpoints(uint32_t *to_modem __unused, uint32_t *from_modem __unused) { }
 void darwin_cell_session(bool up __unused, uint32_t ip __unused, uint32_t mask __unused, uint32_t gateway __unused,
     uint32_t dns1 __unused, uint32_t dns2 __unused, uint32_t mtu __unused) { }
-bool darwin_ipa_firmware_load(void) { return false; }
-void darwin_ipa_firmware_stop(bool leaving __unused) { }
+static unsigned ipa_loads, ipa_stops;
+bool darwin_ipa_firmware_load(void) { ipa_loads++; return true; }
+void darwin_ipa_firmware_stop(bool leaving __unused) { ipa_stops++; }
+bool darwin_firmware_exists(const char *root __unused, const char *name __unused, uint64_t *size __unused) { return true; }
 void darwin_ipa_firmware_tell(const char *when __unused) { }
 uint32_t darwin_ipa_memory_at(void) { return 0x800; }
 bool darwin_board_has(uint32_t feature __unused) { return true; }
@@ -139,6 +137,15 @@ const struct darwin_board *darwin_board(void) { return &the_board; }
 #include "board/ipa_qmi.c"
 #define get mpss_get
 #include "board/mpss.c"
+
+/* the image's loader (board/mdt_loader.c, with a test of its own) */
+bool darwin_mdt_read(struct darwin_mdt_image *i __unused, const char *root __unused, const char *name __unused) { return false; }
+bool darwin_mdt_introduce(struct darwin_mdt_image *i __unused) { return false; }
+bool darwin_mdt_place(struct darwin_mdt_image *i __unused) { return false; }
+static unsigned image_starts;
+bool darwin_mdt_start(struct darwin_mdt_image *i __unused) { image_starts++; return false; }
+bool darwin_mdt_stop(struct darwin_mdt_image *i __unused) { return true; }
+void darwin_mdt_release_files(struct darwin_mdt_image *i __unused) { }
 
 /* the phone's network (board/cellular.c): not waited for here */
 bool darwin_cellular_start(struct darwin_qrtr_router *router __unused, bool kept __unused) { return false; }
@@ -504,6 +511,19 @@ data_too_long(void)
 	    "a packet that fits is handed on whole, the intent empty before it");
 }
 
+/* A start that comes to nothing because no rail is to be had: the modem is not let go, and what was made ready for it is over. */
+static void
+start_refused(void)
+{
+	phone();
+	shared_memory();
+	boot_args = "modem_share_off=1 modem_wait=1";
+	CHECK(!step_start() && ipa_loads == 0, "nothing is begun before the image is in place");
+	image.placed = true;
+	CHECK(!step_start() && !dsp_started && image_starts == 0, "no rails, no start");
+	CHECK(ipa_loads == 1 && ipa_stops == 1 && !ipa_loaded && !rails_asked && !buffer_shared, "the IPA is off again");
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
@@ -511,6 +531,7 @@ static const struct {
 	{ "qrtr_hello_again", qrtr_hello_again },
 	{ "intent_told_again", intent_told_again },
 	{ "data_too_long", data_too_long },
+	{ "start_refused", start_refused },
 };
 
 int
