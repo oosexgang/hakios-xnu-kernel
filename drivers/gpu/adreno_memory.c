@@ -100,6 +100,7 @@ adreno_step_smmu_context(void)
  * GMU (dt: iommus) -- goes through which. Formats and the order of programming: Linux
  * drivers/iommu/io-pgtable-arm.c and arm-smmu.c.
  */
+#define SMMU_S2CR_FAULT         (2u << 16)
 #define SMMU_SMR_VALID          (1u << 31)
 #define SMMU_STREAM_MASK        0x400           /* dt: the second cell of every "iommus" of this SMMU */
 #define SMMU_SCTLR_ON           (1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 12) /* on; faults recorded, no interrupt */
@@ -356,13 +357,40 @@ adreno_space_on(struct gpu_space *space, uint32_t match, uint32_t stream)
 	return true;
 }
 
-/* A stream goes nowhere again, and its context translates nothing. */
+/* A stream goes nowhere again ... */
 void
-adreno_space_off(struct gpu_space *space, uint32_t match)
+adreno_stream_off(uint32_t match)
 {
 	put(&adreno_smmu, "smr", SMMU_SMR(match), 0);
 	put(&adreno_smmu, "s2cr", SMMU_S2CR(match), SMMU_S2CR_FAULT);
+}
+
+/* ... and its context translates nothing; what the SMMU refused it is said before. */
+void
+adreno_space_off(struct gpu_space *space, uint32_t match)
+{
+	adreno_space_faulted(space);
+	adreno_stream_off(match);
 	put(&adreno_smmu, "cb sctlr", adreno_smmu_context(space) + SMMU_CB_SCTLR, 0);
+}
+
+/*
+ * Both without a word, for a kernel that is on its way back to the loader: the match is taken away and the stream sent to fault, not the
+ * context switched off alone. One whose SCTLR is cleared is skipped, and what the core or the GMU still writes would go to the physical
+ * memory its addresses name: somebody else's after the run.
+ */
+void
+adreno_stream_cut(uint32_t match)
+{
+	wr(adreno_smmu.base + SMMU_SMR(match), 0);
+	wr(adreno_smmu.base + SMMU_S2CR(match), SMMU_S2CR_FAULT);
+}
+
+void
+adreno_space_cut(const struct gpu_space *space, uint32_t match)
+{
+	adreno_stream_cut(match);
+	wr(adreno_smmu.base + adreno_smmu_context(space) + SMMU_CB_SCTLR, 0);
 }
 
 /* The same for the first COUNT of both, whoever left them: without spaces of ours at hand. */
@@ -370,8 +398,7 @@ void
 adreno_smmu_off(uint32_t count)
 {
 	for (uint32_t match = 0; match < count; match++) {
-		put(&adreno_smmu, "smr", SMMU_SMR(match), 0);
-		put(&adreno_smmu, "s2cr", SMMU_S2CR(match), SMMU_S2CR_FAULT);
+		adreno_stream_off(match);
 		put(&adreno_smmu, "cb sctlr", (smmu_pages + match) * smmu_page + SMMU_CB_SCTLR, 0);
 	}
 }
