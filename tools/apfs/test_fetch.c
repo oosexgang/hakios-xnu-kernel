@@ -8,6 +8,7 @@
  * the wrong block or the wrong place shows.  Built and run by run-tests.sh.
  */
 #include "apfs_lib.c"
+#include "apfs_dir.c"
 #include "apfs_compressed.c"
 
 #define BS   4096

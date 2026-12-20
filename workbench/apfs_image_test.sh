@@ -133,7 +133,7 @@ SRC=$WORK/kernel/bsd
 A=$SRC/miscfs/apfs
 cc -std=c11 -O2 -w -I"$APFS/host-shim" -c -o "$WORK/deflate.o" "$A/apfs_deflate.c"
 if cc -std=gnu11 -D_DEFAULT_SOURCE -O1 -Wall -Wextra -Wno-unused-parameter -pthread -I"$HERE/fakekernel" -I"$SRC/dev" -I"$SRC" \
-	"$HERE/fakekernel/fakekernel.c" "$HERE/image_file_test.c" "$A/apfs_lib.c" "$A/apfs_compressed.c" "$A/apfs_zbitmap.c" "$WORK/deflate.o" \
+	"$HERE/fakekernel/fakekernel.c" "$HERE/image_file_test.c" "$A/apfs_lib.c" "$A/apfs_compressed.c" "$A/apfs_dir.c" "$A/apfs_zbitmap.c" "$WORK/deflate.o" \
 	-lz -lcrypto -o "$WORK/image_file_test"; then
 	"$WORK/image_file_test" "$WORK/md1.img" "$WORK/md0.img" "$in/sys" || failed=1
 else
