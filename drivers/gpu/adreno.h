@@ -27,6 +27,7 @@
 #include "smmu.h"
 #include "cache.h"
 #include "adreno_profile.h"
+#include "adreno_regs.h"
 
 #include "firmware.h"
 #include "board.h"
