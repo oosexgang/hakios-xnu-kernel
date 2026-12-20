@@ -237,4 +237,11 @@ bool camera_csiphy_up(unsigned lanes, bool cphy, uint32_t lane_assign, unsigned 
 void camera_csiphy_down(void);
 void camera_show_csiphy(const char *when);
 
+/* ---- camera_darwin.c ---- */
+
+extern bool camera_fake;                /* cam_fake=1: a chart drawn here instead of a sensor's frames */
+
+void camera_dev_make(void);             /* /dev/darwin-camera */
+void camera_serve_darwin(void);         /* the camera's thread, for as long as the run lasts */
+
 #endif /* DARWIN_CAMERA_H */

@@ -72,6 +72,7 @@ void darwin_spmi_unlock(void) { }
 #include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
+#include "board/camera_darwin.c"
 #include "board/camera_csiphy.c"
 #include "board/camera_sensor.c"
 #include "board/camera_capture.c"
@@ -473,7 +474,7 @@ macro_for_darwin(void)
 	rcg_cmds[rcg_count++] = b->camera.ife_csid_rcg;
 	rcg_cmds[rcg_count++] = b->camera.ife_rcg;
 	macro_table();
-	camdev_make();
+	camera_dev_make();
 	CHECK(camdev_made, "the node made");
 }
 
@@ -483,7 +484,7 @@ static volatile bool serving_done;
 static void
 serving(void *parameter __unused, wait_result_t result __unused)
 {
-	serve_darwin();
+	camera_serve_darwin();
 	serving_done = true;
 	thread_terminate(current_thread());
 }
@@ -706,11 +707,11 @@ no_tables_no_frames(void)
 	CHECK(camera_sensors_from_board(), "the board's sensors");
 	camera_select_sensor(1);
 	pins();
-	camdev_make();
+	camera_dev_make();
 	CHECK(camdev_made, "the node made");
 	table_file = NULL;
 	table_size = 0;
-	serve_darwin();
+	camera_serve_darwin();
 	CHECK(fake_dev_open(NODE, 0) == EIO, "opened: %s", log_text);
 	from = mach_absolute_time();
 	error = fake_dev_read(NODE, buffer, sizeof(buffer));
