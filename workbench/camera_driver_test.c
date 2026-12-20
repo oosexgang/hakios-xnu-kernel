@@ -72,6 +72,7 @@ void darwin_spmi_unlock(void) { }
 #include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
+#include "board/camera_sensor.c"
 #include "board/camera_capture.c"
 #include "board/camera_clock.c"
 #include "board/camera_power.c"
@@ -346,7 +347,7 @@ table_put(const void *p, size_t n)
 }
 
 static void
-table_block(const char *name, const struct ctab_entry *e, uint32_t n)
+table_block(const char *name, const struct camera_tab_entry *e, uint32_t n)
 {
 	char named[8] = { 0 };
 
@@ -361,11 +362,11 @@ table_block(const char *name, const struct ctab_entry *e, uint32_t n)
 static void
 macro_table(void)
 {
-	struct ctab_head head = { .slave = SENSOR_ADDRESS << 1, .address_bytes = 2, .data_bytes = 1, .id_address = 0x0203, .id = 0x2b,
+	struct camera_tab_head head = { .slave = SENSOR_ADDRESS << 1, .address_bytes = 2, .data_bytes = 1, .id_address = 0x0203, .id = 0x2b,
 		                  .id_mask = 0, .lane_assign = 0, .modes = 1 };
-	struct ctab_mode mode = { .width = 64, .height = 48, .lanes = 1, .settle = 20, .pixel_clock = 100000000, .line_length = 2560,
+	struct camera_tab_mode mode = { .width = 64, .height = 48, .lanes = 1, .settle = 20, .pixel_clock = 100000000, .line_length = 2560,
 		                  .frame_length = FRAME_LENGTH, .fps_milli = 30000, .data_type = RAW10_DT };
-	struct ctab_entry up[2] = { { .address = 8, .data = 0 }, { .address = 8, .data = 1 } }, page = { 0xfd, 0, 1, 1, 0, 0, 0 };
+	struct camera_tab_entry up[2] = { { .address = 8, .data = 0 }, { .address = 8, .data = 1 } }, page = { 0xfd, 0, 1, 1, 0, 0, 0 };
 	uint32_t tables = 4;
 
 	memcpy(head.magic, "RWCTAB02", 8);
@@ -447,7 +448,7 @@ macro_for_darwin(void)
 	CHECK(camera_sensors_from_board(), "the board's sensors: %s", log_text);
 	camera_pmic_bus.pins.sda = b->cameras.pmic_sda;
 	camera_pmic_bus.pins.scl = b->cameras.pmic_scl;
-	select_sensor(0);
+	camera_select_sensor(0);
 	pins();
 	device.read = pm8008_read;
 	device.written = chip_written;
@@ -553,7 +554,7 @@ smmu_found_not_taken(void)
 
 	board = "phone-video";
 	CHECK(camera_sensors_from_board(), "the board's sensors");
-	select_sensor(0);
+	camera_select_sensor(0);
 	smmu = darwin_board()->smmu.apps;
 	*cell(smmu + SMMU_IDR0) = 4;
 	*cell(smmu + SMMU_IDR1) = 6u << 28 | 4;
@@ -595,14 +596,14 @@ two_switched_supplies(void)
 	b = board_to_change();
 	b->cameras.sensors[3].vana = (struct darwin_camera_supply){ DARWIN_SUPPLY_GPIO, 0, 2800, 107, 135 };
 	CHECK(camera_sensors_from_board(), "the board's sensors");
-	select_sensor(3);               /* (the ultra-wide one: its VDIG is GPIO 108's, its VANA now GPIO 107's) */
+	camera_select_sensor(3);               /* (the ultra-wide one: its VDIG is GPIO 108's, its VANA now GPIO 107's) */
 	pins();
 	model.cfg[107] = 1;             /* (an input, pulled down) */
 	model.cfg[108] = 3;             /* (an input, pulled up) */
 	camera_find_pins();
 	CHECK(supply_on(&camera_hw->vana) && supply_on(&camera_hw->vdig) && (model.io[107] & 2) && (model.io[108] & 2) &&
 	    !camera_broken, "both on");
-	power_down();
+	camera_power_down();
 	CHECK(model.cfg[107] == 1 && !(model.io[107] & 2), "GPIO 107 as it was found: cfg %#x, io %#x", model.cfg[107], model.io[107]);
 	CHECK(model.cfg[108] == 3 && !(model.io[108] & 2), "GPIO 108 as it was found: cfg %#x, io %#x", model.cfg[108], model.io[108]);
 }
@@ -644,7 +645,7 @@ second_bus(void)
 	CHECK(camera_sensors_from_board(), "the board's sensors: %s", log_text);
 	camera_pmic_bus.pins.sda = b->cameras.pmic_sda;
 	camera_pmic_bus.pins.scl = b->cameras.pmic_scl;
-	select_sensor(0);
+	camera_select_sensor(0);
 	pins();
 	device.read = pm8008_read;
 	arbiter_there();
@@ -672,7 +673,7 @@ second_bus(void)
 	    spmi_get(&pgpio_model, PGPIO_EN_CTL) == 0x80 && pgpio_model.writes == 5, "an output, high, as Android has it: %u writes",
 	    pgpio_model.writes);
 	camera_leaving = true;
-	power_down();
+	camera_power_down();
 	CHECK(logged("the PM8008i's reset GPIO back as it was found"), "put back at the kernel's end: %s", log_text);
 	for (int i = 0; i < 5; i++) {
 		CHECK(spmi_get(&pgpio_model, camera_pgpio_which[i]) == held[i], "register %#x as it was found: %#x",
@@ -702,7 +703,7 @@ no_tables_no_frames(void)
 	board = "phone-video";
 	camera_level = 5;
 	CHECK(camera_sensors_from_board(), "the board's sensors");
-	select_sensor(1);
+	camera_select_sensor(1);
 	pins();
 	camdev_make();
 	CHECK(camdev_made, "the node made");

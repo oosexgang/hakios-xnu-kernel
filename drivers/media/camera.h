@@ -187,4 +187,47 @@ bool camera_ife_config(uint64_t address, uint32_t frame_bytes, uint32_t frame_in
 void camera_show_paths(const char *when);
 void camera_capture_tpg(void);                  /* cam=3 */
 
+/* ---- camera_sensor.c ---- */
+
+/*
+ * The sensor's tables are Android's, read at run time from fw/ of the small image, where
+ * userland/build.sh puts what components/camera/tools/camsensor.py makes of the sensor's module file ("RWCTAB02"):
+ * the slave address and the chip ID's read, the lane assignment, the modes, the power sequences
+ * (Android's cam_sensor kinds: 0 MCLK, 1 VANA, 2 VDIG, 3 VIO, 8 RESET, with their delays) and the
+ * register tables (init, res0.., on, off, ...).
+ */
+struct camera_tab_head {
+	char            magic[8];       /* "RWCTAB02" */
+	uint32_t        slave, address_bytes, data_bytes, id_address, id, id_mask, lane_assign, modes;
+};
+struct camera_tab_mode {
+	uint32_t        width, height, x, y, lanes, cphy, settle, pixel_clock, line_length, frame_length, fps_milli, data_type;
+};
+struct camera_tab_entry {
+	uint16_t        address, data;  /* (a power sequence's: kind, value -- MCLK in kHz) */
+	uint8_t         address_bytes, data_bytes, operation, zero;
+	uint32_t        delay_us;
+};
+
+extern const struct camera_tab_head *camera_tab;        /* the sensor's tables, once camera_tab_load() has found them */
+extern const struct camera_tab_mode *camera_tab_modes;
+extern uint32_t camera_af_position;                     /* where the lens is: DARWIN_CAMERA_NO_FOCUS while the motor is off */
+
+void camera_select_sensor(unsigned i);                  /* camera_sensors[i] from now on: its bus, its pins */
+bool camera_tab_load(void);
+const struct camera_tab_entry *camera_tab_find(const char *name, uint32_t *count);
+uint8_t camera_sensor_address(void);
+void camera_sensor_delay(uint32_t us);
+/* as the tables' power sequences say; what was found switched on is left so */
+bool camera_power_up(void);
+void camera_power_down(void);
+bool camera_healthy(void);                              /* its LDOs ready and none over its current */
+bool camera_read_chip_id(void);                         /* true: the chip the tables are for */
+bool camera_sensor_table(const char *name);             /* one of its tables written in order */
+bool camera_sensor_write(uint16_t address, uint16_t value, bool sixteen);
+bool camera_exposure(const struct camera_tab_mode *mode);       /* cam_shutter, cam_gain, cam_vblank, or what cam=5 asks */
+void camera_af_up(bool sensor_frames);
+void camera_af_move(uint32_t position);
+void camera_af_down(void);
+
 #endif /* DARWIN_CAMERA_H */
