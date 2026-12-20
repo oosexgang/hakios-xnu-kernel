@@ -317,7 +317,7 @@ if [ -n "$XNU" ] && [ -f "$XNU/osfmk/corecrypto/cchmac.c" ] && [ -d "$XNU/EXTERN
 		*) MINICRYPTO_SOURCES+=("$part") ;;
 		esac
 	done
-	for part in ccdigest_init ccdigest_update ccdigest_final_64be cchmac_init cchmac_update cchmac_final cchmac cc_clear cc_cmp_safe; do
+	for part in ccsha256_ltc_compress ccsha256_K ccsha256_initial_state ccdigest_init ccdigest_update ccdigest_final_64be cchmac_init cchmac_update cchmac_final cchmac cc_clear cc_cmp_safe; do
 		MINICRYPTO_SOURCES+=("$XNU/osfmk/corecrypto/$part.c")
 	done
 	# (corecrypto's headers alone: beside them lie Apple's Availability.h and stdint.h of the kernel, over this machine's own)

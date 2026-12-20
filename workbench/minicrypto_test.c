@@ -217,6 +217,8 @@ test_digest_vectors(void)
 	check_hex("RFC 1321 MD5", o, "57edf4a22be3c955ac49da2e2107b67a");
 	mc_digest(&mc_sha1_di, strlen(m448), m448, o);
 	check_hex("FIPS 180 SHA-1 448 bits", o, "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
+	mc_digest(&mc_sha256_di, strlen(m448), m448, o);
+	check_hex("FIPS 180 SHA-256 448 bits", o, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
 	mc_digest(&mc_sha384_di, strlen(m896), m896, o);
 	check_hex("FIPS 180 SHA-384 896 bits", o, "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039");
 	mc_digest(&mc_sha512_di, strlen(m896), m896, o);
@@ -227,6 +229,8 @@ test_digest_vectors(void)
 	check_hex("RFC 2202 HMAC-MD5 2", o, "750c783e6ab0b503eaa86e310a5db738");
 	cchmac(&mc_sha1_di, 4, "Jefe", strlen(jefe), jefe, o);
 	check_hex("RFC 2202 HMAC-SHA-1 2", o, "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79");
+	cchmac(&mc_sha256_di, 4, "Jefe", strlen(jefe), jefe, o);
+	check_hex("RFC 4231 HMAC-SHA-256 2", o, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
 	cchmac(&mc_sha384_di, 4, "Jefe", strlen(jefe), jefe, o);
 	check_hex("RFC 4231 HMAC-SHA-384 2", o, "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649");
 	cchmac(&mc_sha512_di, 4, "Jefe", strlen(jefe), jefe, o);
@@ -836,6 +840,36 @@ test_chachapoly(void)
 	CHECK(memcmp(again, text, sizeof(text)) == 0, "the text back");
 }
 
+/* Every digest with the processor's instructions and without, over any length and cut, the two taking turns within one */
+static void
+test_digest_forms(struct mc_cpu all)
+{
+	static const struct mc_cpu none;
+	static const struct ccdigest_info *const digests[] = { &mc_md5_di, &mc_sha1_di, &mc_sha256_di, &mc_sha384_di, &mc_sha512_di };
+	uint8_t text[1500], a[64], b[64];
+
+	for (int i = 0; i < 1000; i++) {
+		const struct ccdigest_info *di = digests[i % 5];
+		size_t n = next() % sizeof(text);
+
+		fill(text, sizeof(text));
+		mc_cpu = none;
+		mc_digest(di, n, text, a);
+		ccdigest_di_decl(di, c);
+		ccdigest_init(di, c);
+		for (size_t at = 0; at < n;) {
+			size_t part = 1 + next() % (n - at);
+
+			mc_cpu = next() % 3 ? all : none;
+			ccdigest_update(di, c, part, text + at);
+			at += part;
+		}
+		mc_cpu = all;
+		di->final(di, c, b);
+		CHECK(memcmp(a, b, di->output_size) == 0, "%zu-byte digest of %zu bytes", di->output_size, n);
+	}
+}
+
 static void
 run(const char *name, struct mc_cpu cpu)
 {
@@ -868,6 +902,7 @@ main(void)
 	form = "both";
 	test_aes_forms(all);
 	test_ghash_forms(all);
+	test_digest_forms(all);
 	printf("minicrypto_test: %d checks, %d failed\n", checks, failures);
 	return failures != 0;
 }
