@@ -1,5 +1,5 @@
 /*
- * The camera driver itself (drivers/board/camera.c), run as a host program against models of what it reaches:
+ * The camera driver itself (drivers/media/camera.c), run as a host program against models of what it reaches:
  * the SoC's pins (tlmm_model.h) with the PM8008i and the sensor on an I2C bus of them (i2c_device_model.h), the
  * PMIC arbiter (spmi_model.h) with the PM8008i's reset GPIO, RPMh's sequencer and command database, and the
  * camera's blocks -- camcc, the GCC, the SMMU, the CSID, the IFE and the CSIPHY -- as registers that keep what is

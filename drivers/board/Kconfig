@@ -133,16 +133,6 @@ config MODEM_SM7325
 	  registration, the IPA's data path behind en1, the GNSS receiver through QMI LOC (board/mpss.c, board/ipa.c,
 	  board/nas.c, board/cell.c, board/loc.c, the board's "modem-sm7325", modem=1).
 
-config CAMERA_SM7325
-	bool "The cameras on SM7325's camera blocks"
-	default y
-	select QCOM_GCC
-	select QCOM_SMMU
-	select QCOM_TLMM
-	help
-	  The camera clock controller, CSIPHY, CSID and IFE, the sensors the board's camera { } wires, frames for Darwin
-	  (board/camera.c, the board's "camera-sm7325", cam=).
-
 config BT_WCN_UART
 	bool "Qualcomm Bluetooth on a UART, and Darwin's side of it"
 	default y

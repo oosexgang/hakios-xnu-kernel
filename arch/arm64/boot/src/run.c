@@ -201,7 +201,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	int more_cores = 0, battery_requested = 0, ufs_requested = 0;
 	/* "torch=N" (not 0) there too: the phone's flashlight is the kernel's (drivers/video/torch.c) */
 	int torch_requested = 0;
-	/* "cam=5" there too: the phone's wide camera is Darwin's (drivers/board/camera.c) */
+	/* "cam=5" there too: the phone's wide camera is Darwin's (drivers/media/camera.c) */
 	int camera_requested = 0;
 	/* (the loader stays for run after run: what the last run's arguments said must not hold for this one) */
 	gamut_p3 = 0;
