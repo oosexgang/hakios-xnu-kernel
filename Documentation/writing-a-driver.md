@@ -60,6 +60,7 @@ hardware has a test of its own in `workbench/`.
 | `board/smmu.h` | The SMMU's registers (an MMU-500): stream matching, context banks, the translation settings. | `smmu { }` (where it is, and the parts' streams) |
 | `board/smmu_space.h` | A device's own addresses behind the SoC's SMMU, `board/smmu_space.c`: page tables, a free context, match registers, all put back after. | `smmu { }` |
 | `board/soc.h` | What the drivers of one SoC share, `board/soc.c`: the processors' shared memory and items made in it, a message to the always-on processor, the list of what RPMh can switch, a rail's levels, a regulator on and off, a request to RPMh. A driver asks here rather than through `board/rpmh.h` itself. Each is mapped once for all. | `ipc { }`, `rpmh { }` |
+| `board/bringup.h` | A part started one step at a time and told to the log as it goes: a register read and said, one said and written, a step not seen to work before that waits for the loader to note it, the run of them all. | — |
 | `board/scm.h` | `darwin_scm_call()`: a call to TrustZone, made again while it is preempted; the peripheral authentication service's calls. | — |
 | `board/qrtr_frame.h` | QRTR's datagrams as they arrive over GLINK: the header in either version, and where the datagram's bytes are. | — |
 | `board/qrtr_router.h` | Qualcomm's IPC router on one link, `board/qrtr_router.c`: ports, the other side's services and ours. `&router->ops` is what the QMI clients take (`sys/board/qrtr.h`). | `ipc { }` |
