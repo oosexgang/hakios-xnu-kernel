@@ -1591,22 +1591,15 @@ diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
 diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -83,6 +83,7 @@
+@@ -83,6 +83,8 @@
  
  
  #include <arm64/platform_error_handler.h>
 +#include <sys/board/loader.h>
++#include <arm64/a64emu.h>
  
  #if KASAN_TBI
  #include <san/kasan.h>
-@@ -168,6 +169,7 @@ static void handle_bti_fail(arm_saved_state_t *state, uint64_t esr);
- extern kern_return_t arm_fast_fault(pmap_t, vm_map_address_t, vm_prot_t, bool, bool);
- 
- static void handle_uncategorized(arm_saved_state_t *);
-+extern bool darwin_a64emu(arm_context_t *context);
- 
- static void handle_kernel_breakpoint(arm_saved_state_t *, uint64_t);
- 
 @@ -804,6 +806,23 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
  #endif
  	bool is_user = PSR64_IS_USER(get_saved_state_cpsr(state));

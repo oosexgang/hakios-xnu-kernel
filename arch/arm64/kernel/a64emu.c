@@ -36,7 +36,7 @@
 #include <arm64/proc_reg.h>
 #include <machine/atomic.h>
 
-bool darwin_a64emu(arm_context_t *context);
+#include "a64emu.h"
 
 enum {
 	EMU_RET, EMU_BR, EMU_BLR, EMU_PAC, EMU_PACGA, EMU_LDRA, EMU_RCPC2, EMU_FJCVTZS, EMU_SB, EMU_KINDS
