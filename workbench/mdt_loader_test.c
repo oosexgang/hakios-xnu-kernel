@@ -1,5 +1,5 @@
 /*
- * A processor's firmware from its files to its start (drivers/board/mdt_loader.c): the files, TrustZone and the processor's memory are this
+ * A processor's firmware from its files to its start (drivers/soc/mdt_loader.c): the files, TrustZone and the processor's memory are this
  * test. (What a header may say is workbench/mdt_test.c's.)
  *
  *   mdt_loader_test SCENARIO

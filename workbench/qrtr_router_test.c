@@ -1,5 +1,5 @@
 /*
- * The IPC router (drivers/board/qrtr_router.c) by itself: GLINK below it is a list of the packets it sends, the other
+ * The IPC router (drivers/soc/qrtr_router.c) by itself: GLINK below it is a list of the packets it sends, the other
  * processor's datagrams are given to it as the link's thread would. Two routers are up at once, as on a phone: what one
  * hears never reaches the other's ports.
  *

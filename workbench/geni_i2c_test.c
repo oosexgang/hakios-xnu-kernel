@@ -1,5 +1,5 @@
 /*
- * I2C through a serial engine (drivers/board/geni_i2c.h), polled, against a model of the engine with a
+ * I2C through a serial engine (drivers/soc/geni_i2c.h), polled, against a model of the engine with a
  * device on its bus (geni_model.h): the bus set up at a rate as Linux's i2c-qcom-geni.c sets it, and
  * transfers -- a register written and read back with the bus held between, more bytes than the FIFOs hold,
  * a last word not full -- and what goes wrong: no device at the address, one that stops taking data,

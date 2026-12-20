@@ -379,7 +379,7 @@ battery_poll(void)
 }
 
 /*
- * What the audio DSP's battery manager says (drivers/board/adsp.c, with adsp=1 unless battmgr=0):
+ * What the audio DSP's battery manager says (drivers/soc/adsp.c, with adsp=1 unless battmgr=0):
  * the values that Android shows, from where Android takes them. They are kept here for the sysctls
  * and passed on to the power source that Darwin reads (drivers/iokit/BoardBattery.cpp).
  */

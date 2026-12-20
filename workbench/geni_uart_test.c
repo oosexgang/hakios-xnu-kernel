@@ -1,5 +1,5 @@
 /*
- * A UART through a serial engine (drivers/board/geni_uart.h), polled, against a model of the engine with
+ * A UART through a serial engine (drivers/soc/geni_uart.h), polled, against a model of the engine with
  * UART firmware (geni_model.h): set up as Linux's qcom_geni_serial.c sets one up; bytes sent, more than
  * the TX FIFO holds; bytes read, a last word part full, one that says more bytes than a word holds, the
  * read's errors; the read stopped and started again, aborted when it takes no cancel; and what goes

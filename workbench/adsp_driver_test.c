@@ -1,5 +1,5 @@
 /*
- * The audio DSP's bring-up and its link (drivers/board/adsp.c), compiled as it is into a host program, its parts
+ * The audio DSP's bring-up and its link (drivers/soc/adsp.c), compiled as it is into a host program, its parts
  * that need no TrustZone and no running DSP called one at a time: against a model of the doorbells (IPCC) and of
  * the shared memory with GLINK's queues and the DSP's items in it, the DSP's side of them played by the test. What
  * is tested: an answer the DSP gives to a request for an intent on one channel is not taken for the answer on

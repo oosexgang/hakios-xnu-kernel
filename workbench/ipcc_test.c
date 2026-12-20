@@ -1,5 +1,5 @@
 /*
- * The doorbells' interrupt (drivers/board/ipcc.c): whoever rang is told to the driver that listens for that processor, and to no other; the
+ * The doorbells' interrupt (drivers/soc/ipcc.c): whoever rang is told to the driver that listens for that processor, and to no other; the
  * line is heard until nobody has rung, taken with the first listener and given back with the last. The register that names one ring at a time
  * is this test's.
  *

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and run the tests of the QMI helpers (drivers/board/qmi.c) on this machine,
+# Build and run the tests of the QMI helpers (drivers/soc/qmi.c) on this machine,
 # under the sanitizers it can run (../sanitizers.sh). workbench/run.sh runs this.
 #
 # With ath11k's sources at hand (ATH11K=<the directory with its qmi.c and qmi.h>;

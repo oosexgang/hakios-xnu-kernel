@@ -159,7 +159,7 @@ job "apfs_image_test (images of tools/apfs/mkapfs.py read back by the kernel's r
 	"$HERE/apfs_image_test.sh"
 
 qmi() { "$HERE/qmi/run.sh" 2>&1 | grep -v "said once"; }
-job "qmi (drivers/board/qmi.c under the sanitizers)" qmi
+job "qmi (drivers/soc/qmi.c under the sanitizers)" qmi
 
 run backlight_test -I"$SRC" "$HERE/backlight_test.c"
 run thermal_test -I"$SRC" "$HERE/thermal_test.c"

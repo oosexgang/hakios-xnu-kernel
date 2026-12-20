@@ -1,5 +1,5 @@
 /*
- * What the drivers of one SoC share (drivers/board/soc.c), as the whole of it: where things are comes from a SoC file, each is
+ * What the drivers of one SoC share (drivers/soc/soc.c), as the whole of it: where things are comes from a SoC file, each is
  * mapped once however many ask, the always-on processor answers behind its mailbox, and nothing is touched whose place the file
  * does not say.
  *

@@ -1,5 +1,5 @@
 /*
- * The service registry's locator (drivers/board/servreg.c): the table it makes of the firmware's description files, and its answers.
+ * The service registry's locator (drivers/soc/servreg.c): the table it makes of the firmware's description files, and its answers.
  *
  *   servreg_test SCENARIO
  */

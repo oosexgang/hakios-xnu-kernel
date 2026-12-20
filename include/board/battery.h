@@ -1,5 +1,5 @@
 /*
- * How the battery is, as whoever knows says it: the audio DSP's battery manager (drivers/board/adsp.c, with adsp=1), or the charger's
+ * How the battery is, as whoever knows says it: the audio DSP's battery manager (drivers/soc/adsp.c, with adsp=1), or the charger's
  * state that the loader shares. It is handed to drivers/power/battery.c, which keeps it for the sysctls kern.darwin.battery_* and passes
  * it on to drivers/iokit/BoardBattery.cpp, the power source that Darwin reads.
  */
