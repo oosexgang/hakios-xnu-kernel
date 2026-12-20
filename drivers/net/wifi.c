@@ -695,12 +695,6 @@ step_firmware(void)
 
 static bool mailbox_opened;             /* step 7 has been, and found or made it open */
 
-static void
-ring(uint32_t client, uint32_t signal, const char *whose)
-{
-	put(&ipcc, whose, IPCC_SEND, client << 16 | signal);
-}
-
 /* The mailbox to the always-on processor opened, or found open: a kernel before this one or another driver did it. */
 static bool
 step_mailbox_open(void)
