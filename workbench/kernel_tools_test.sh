@@ -59,7 +59,7 @@ UPSTREAM_URL=$W/upstream
 UPSTREAM_TAG=rel-1
 UPSTREAM_COMMIT=$(g -C "$W/upstream" rev-parse HEAD)
 EOF
-printf 'int ours(void)\n{\n\treturn 10;\n}\n' > "$K/overlay/drivers/ours.c"
+printf 'int ours(void);\nint ours(void)\n{\n\treturn 10;\n}\n' > "$K/overlay/drivers/ours.c"
 printf '0001-a.patch a.c\n# a comment\n\n0002-dir.patch dir/\n' > "$K/patches/series"
 cat > "$K/patches/0001-a.patch" <<'EOF'
 diff --git a/a.c b/a.c
@@ -86,7 +86,7 @@ check "the repository verifies" "$K/verify.sh"
 
 # --- an update touches only what changed ---------------------------------------------------------
 touch -d '2001-01-01' "$T/a.c" "$T/c.c" "$T/drivers/ours.c"
-printf 'int ours(void)\n{\n\treturn 11;\n}\n' > "$K/overlay/drivers/ours.c"
+printf 'int ours(void);\nint ours(void)\n{\n\treturn 11;\n}\n' > "$K/overlay/drivers/ours.c"
 says "a changed overlay file is brought over" "1 files updated" "$K/assemble.sh" --update "$T"
 check "... with its new contents" grep -q 'return 11' "$T/drivers/ours.c"
 check "... and no other file touched" test "$(stat -c %Y "$T/a.c")" = "$(stat -c %Y "$T/c.c")" -a \
@@ -95,7 +95,7 @@ check "... the changed one was" test "$(date -d @"$(stat -c %Y "$T/drivers/ours.
 
 # --- work in the tree ----------------------------------------------------------------------------
 sed -i 's/return 2/return 200/' "$T/dir/b.c"
-printf 'int more(void)\n{\n\treturn 12;\n}\n' > "$T/drivers/more.c"
+printf 'int more(void);\nint more(void)\n{\n\treturn 12;\n}\n' > "$T/drivers/more.c"
 mkdir -p "$T/BUILD" && echo object > "$T/BUILD/x.o"
 says "an update leaves unexported work alone" "left as it is" "$K/assemble.sh" --update "$T"
 check "... the work is still there" grep -q 'return 200' "$T/dir/b.c"
@@ -114,7 +114,7 @@ check "the repository verifies with the new work" "$K/verify.sh"
 
 # --- work in the tree and in the repository at once ----------------------------------------------
 sed -i 's/return 200/return 201/' "$T/dir/b.c"
-printf 'int ours(void)\n{\n\treturn 13;\n}\n' > "$K/overlay/drivers/ours.c"
+printf 'int ours(void);\nint ours(void)\n{\n\treturn 13;\n}\n' > "$K/overlay/drivers/ours.c"
 refuses "an update does not run over work when the repository changed too" "not in the repository" \
 	"$K/assemble.sh" --update "$T"
 check "... the work is still there" grep -q 'return 201' "$T/dir/b.c"
@@ -174,37 +174,44 @@ if command -v clang > /dev/null; then
 	mkdir -p "$K/deps/hostinc"
 	cp "$HERE/../kernel/deps/hostinc/xnu_clang_compat.h" "$K/deps/hostinc/"
 	: > "$K/syntax-check.skip"
-	says "the overlay's files compile" "ok: [0-9]* files compile (syntax, types and formats); 0 need the real build" \
+	# (the patches above brought functions nothing declares, which this check is against)
+	sed -i 's/^int \(second\|theirs\)(void)$/&;\n&/' "$K/overlay/drivers/second.c" "$K/overlay/drivers/theirs.c"
+	says "the overlay's files compile" "ok: [0-9]* files compile (syntax, types, formats, nothing unused or declared by hand); 0 need the real build" \
 		"$K/syntax-check.sh" --tree "$T"
 	says "one file can be asked for" "ok: 1 files compile" "$K/syntax-check.sh" --tree "$T" drivers/ours.c
 	refuses "a file that is not there is said to be" "neither of the repository nor of the tree" "$K/syntax-check.sh" --tree "$T" drivers/none.c
 	# a file is named as the repository has it as well, in kernel/overlay and in a directory lib.sh maps into the tree
 	mkdir -p "$W/repo/crypto"
-	printf 'int sum(void)\n{\n\treturn 0;\n}\n' > "$W/repo/crypto/sum.c"
+	printf 'int sum(void);\nint sum(void)\n{\n\treturn 0;\n}\n' > "$W/repo/crypto/sum.c"
 	says "files by their paths in the repository, and one by the tree's" "ok: 4 files compile" "$K/syntax-check.sh" --tree "$T" \
 		kernel/overlay/drivers/ours.c crypto/sum.c osfmk/minicrypto/sum.c c.c
 	refuses "... one that is not there is said to be" "crypto/none.c is a file neither" "$K/syntax-check.sh" --tree "$T" crypto/none.c
 	rm -r "$W/repo/crypto"
-	printf 'int broken(void)\n{\n\treturn not_declared;\n}\n' > "$K/overlay/drivers/broken.c"
+	printf 'int broken(void);\nint broken(void)\n{\n\treturn not_declared;\n}\n' > "$K/overlay/drivers/broken.c"
 	refuses "a file that does not compile fails the check, with the error" "not_declared" "$K/syntax-check.sh" --tree "$T"
 	echo 'drivers/broken.c' > "$K/syntax-check.skip"
 	says "a file on the list of those that need the real build is left out" "1 need the real build" \
 		"$K/syntax-check.sh" --tree "$T"
-	printf 'int broken(void)\n{\n\treturn 0;\n}\n' > "$K/overlay/drivers/broken.c"
+	printf 'int broken(void);\nint broken(void)\n{\n\treturn 0;\n}\n' > "$K/overlay/drivers/broken.c"
 	refuses "... and must come off the list once it compiles" "take it off" "$K/syntax-check.sh" --tree "$T"
 	: > "$K/syntax-check.skip"
 	# what a file prints is checked as the real build checks it: a format that does not go with its arguments
-	printf 'int printf(const char *, ...) __attribute__((format(printf, 1, 2)));\nint broken(void)\n{\n\tlong long big = 1;\n\treturn printf("%%d of %%s\\n", big);\n}\n' > "$K/overlay/drivers/broken.c"
+	printf 'int printf(const char *, ...) __attribute__((format(printf, 1, 2)));\nint broken(void);\nint broken(void)\n{\n\tlong long big = 1;\n\treturn printf("%%d of %%s\\n", big);\n}\n' > "$K/overlay/drivers/broken.c"
 	refuses "a format that does not go with its arguments fails the check" "format specifies type" "$K/syntax-check.sh" --tree "$T"
-	printf 'int printf(const char *, ...) __attribute__((format(printf, 1, 2)));\nint broken(void)\n{\n\tlong long big = 1;\n\treturn printf("%%lld\\n", big);\n}\n' > "$K/overlay/drivers/broken.c"
+	printf 'int printf(const char *, ...) __attribute__((format(printf, 1, 2)));\nint broken(void);\nint broken(void)\n{\n\tlong long big = 1;\n\treturn printf("%%lld\\n", big);\n}\n' > "$K/overlay/drivers/broken.c"
 	says "... and one that does passes" "0 need the real build" "$K/syntax-check.sh" --tree "$T"
+	# what is left over, and what nothing declares, in our own lines
+	printf 'int broken(void)\n{\n\treturn 0;\n}\n' > "$K/overlay/drivers/broken.c"
+	refuses "a function no header declares fails the check" "no previous prototype" "$K/syntax-check.sh" --tree "$T"
+	printf 'static int nobody(void)\n{\n\treturn 0;\n}\n' > "$K/overlay/drivers/broken.c"
+	refuses "... and one nobody calls" "unused function" "$K/syntax-check.sh" --tree "$T"
 	# --analyze: the static analyzer's findings in the overlay's own lines are listed, and nothing fails
 	printf 'int share(int n)\n{\n\tint parts = 0;\n\n\treturn n / parts;\n}\n' > "$K/overlay/drivers/broken.c"
 	says "the analyzer's finding in a file of the overlay is listed" "drivers/broken.c:5:.*Division by zero" \
 		"$K/syntax-check.sh" --tree "$T" --analyze
 	says "... counted, and the check does not fail on it" "the static analyzer: 1 findings in Darwin' files" \
 		"$K/syntax-check.sh" --tree "$T" --analyze
-	printf 'int broken(void)\n{\n\treturn 0;\n}\n' > "$K/overlay/drivers/broken.c"
+	printf 'int broken(void);\nint broken(void)\n{\n\treturn 0;\n}\n' > "$K/overlay/drivers/broken.c"
 	says "... and a file without one adds none" "the static analyzer: 0 findings" "$K/syntax-check.sh" --tree "$T" --analyze
 	printf 'class thing { };\n' > "$K/overlay/drivers/thing.cpp"
 	says "C++ files wait for the DriverKit headers" "1 C++ files not checked (no --driverkit)" "$K/syntax-check.sh" --tree "$T"

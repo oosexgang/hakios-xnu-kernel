@@ -90,8 +90,18 @@ flags=(--target=arm64-apple-darwin -fsyntax-only -ferror-limit=5 -nostdinc
 
 # compile FILE: quiet when it compiles; its first errors otherwise. A file that compiles is compiled
 # once more for what it prints: a format that does not go with its arguments is an error in the real
-# build (-Werror=format), and the first pass, which silences every warning, cannot see it.
+# build (-Werror=format), and the first pass, which silences every warning, cannot see it. The same pass asks
+# for what is left over or declared by hand where it is used, in our own lines only: Apple's headers are as
+# they are, and so is what is taken over from elsewhere (THEIRS).
+STRICT=(-Wunused-function -Wunused-variable -Wunused-but-set-variable -Wunused-label -Wmissing-prototypes
+	-Wsometimes-uninitialized -Wuninitialized -Wcomma -Wparentheses -Wself-assign -Wtautological-compare)
+THEIRS='^bsd/miscfs/apfs/(libdeflate|libzbitmap)/'
+strict() {
+	grep ': warning: ' | grep -F -f "$work/ours" | grep -v -E "$THEIRS" | sed 's/: warning: /: error: /' | sort -u || true
+}
+
 compile() {
+	local said
 	local language=(-std=gnu11)
 	case "$1" in *.cpp) language=(-x c++ -std=gnu++20 -fno-exceptions -fno-rtti -fapple-kext) ;; esac
 	if [ "$analyze" = 1 ]; then
@@ -103,7 +113,9 @@ compile() {
 		return 0
 	fi
 	(cd "$X" && clang "${flags[@]}" -w "${language[@]}" "$1" 2>&1) || return 1
-	(cd "$X" && clang "${flags[@]}" -Wno-everything -Wformat -Werror=format "${language[@]}" "$1" 2>&1)
+	said=$(cd "$X" && clang "${flags[@]}" -Wno-everything -Wformat -Werror=format "${STRICT[@]}" "${language[@]}" "$1" 2>&1) ||
+		{ echo "$said"; return 1; }
+	strict <<< "$said"
 }
 
 skipped() {
@@ -167,4 +179,4 @@ done
 [ $failed = 0 ] || die "$failed of ${#files[@]} files failed (above)"
 more=
 [ $without_driverkit = 0 ] || more="; $without_driverkit C++ files not checked (no --driverkit)"
-log "ok: $compiled files compile (syntax, types and formats); $left_out need the real build (kernel/syntax-check.skip)$more"
+log "ok: $compiled files compile (syntax, types, formats, nothing unused or declared by hand); $left_out need the real build (kernel/syntax-check.skip)$more"
