@@ -81,7 +81,6 @@ void	 lx_os_net_input(const unsigned char *frame, unsigned long length);	/* an E
 int	 lx_os_irq_msi(unsigned long long *address, unsigned *data);	/* where and what: 1, or 0 (no interrupts) */
 int	 lx_os_irq_attach(unsigned vector, void (*function)(void *), void *argument);	/* masked to begin with; 0 or an errno */
 void	 lx_os_irq_enable(unsigned vector);
-void	 lx_os_irq_disable(unsigned vector);			/* returns when its function is not running */
 void	 lx_os_irq_detach_all(void);				/* returns when no function is running */
 unsigned long long lx_os_irq_count(unsigned vector);		/* how many have arrived */
 
