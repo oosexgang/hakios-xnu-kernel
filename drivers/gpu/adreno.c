@@ -94,587 +94,9 @@
 const struct adreno_board_profile *adreno_profile;
 
 static uint32_t last_step, skip_steps, watch_seconds = 20;
-static uint32_t speed_bin;              /* which of the GPUs of this kind the fuses say this is (step 2) */
 bool adreno_quiet;
 
 struct bringup_state adreno_bringup = BRINGUP_INITIAL;
-
-/* ---- step 1: the clocks from outside, and RPMh's names ------------------------------------------------ */
-
-/*
- * dt: clock-controller@100000 (qcom,yupik-gcc). The GPU's clocks there, by the names the GPU's
- * nodes give them: gcc_gpu_memnoc_gfx and gcc_gpu_snoc_dvm_gfx (its two bus connections),
- * "axi_clk" = gcc_ddrss_gpu_axi (memory), gcc_gpu_cfg_ahb (the registers of its clock controller);
- * and the two taps of the 600 MHz PLL that its clock controller takes as inputs. None of them is
- * among that node's protected-clocks, the ones the hypervisor keeps to itself. Offsets:
- * gcc-sc7280.c. The touch screen driver uses this controller too.
- */
-static struct block gcc = { "gcc", 0, 0x80000 };                        /* soc: clocks { } gcc */
-
-#include "cmd_db.h"
-#include "soc.h"                     /* the list of what RPMh can switch */
-
-/*
- * Where RPMh has a resource (0: nowhere) and, for a supply rail, the levels it knows: the GMU's
- * firmware is told the levels by their position in this list.
- */
-static uint32_t
-rpmh_resource(const char *name, uint16_t *levels, unsigned *level_count)
-{
-	return darwin_cmd_db_levels(darwin_soc_cmd_db(), darwin_board()->rpmh.cmd_db_size, name, levels, 16, level_count);
-}
-
-static void
-show_rpmh_resource(const char *name)
-{
-	uint16_t level[16];
-	unsigned count = 0;
-	uint32_t address = rpmh_resource(name, level, &count);
-	char levels[160];
-	int at = 0;
-
-	if (address == 0) {
-		step_say("RPMh has no \"%s\"\n", name);
-		return;
-	}
-	levels[0] = 0;
-	for (unsigned l = 0; l < count && at < (int)sizeof(levels) - 8; l++) {
-		at += snprintf(levels + at, sizeof(levels) - (size_t)at, " %u", level[l]);
-	}
-	step_say("RPMh has \"%s\" at %#x; levels:%s\n", name, address, levels);
-}
-
-static bool
-step_outside(void)
-{
-	announce("read the GPU's clocks in the global clock controller (registers the touch screen driver uses too)");
-	get(&gcc, "pll votes", GCC_PLL_VOTE);
-	get(&gcc, "gpu_cfg_ahb", GCC_GPU_CFG_AHB_CBCR);
-	get(&gcc, "gpu_memnoc_gfx", GCC_GPU_MEMNOC_GFX_CBCR);
-	get(&gcc, "gpu_snoc_dvm_gfx", GCC_GPU_SNOC_DVM_GFX_CBCR);
-	get(&gcc, "ddrss_gpu_axi", GCC_DDRSS_GPU_AXI_CBCR);
-
-	announce("look up the GPU's supply rails in the boot loader's list of RPMh resources (the command database)");
-	show_rpmh_resource("gfx.lvl");          /* the 3D core's own rail (dt: VDD_GFX_LEVEL, PM8350C S7) */
-	show_rpmh_resource("cx.lvl");           /* the rail of the CX half, shared with most of the SoC */
-	show_rpmh_resource("mx.lvl");           /* memories */
-	return true;
-}
-
-/* ---- step 2: the fuses ------------------------------------------------------------------------------- */
-
-/*
- * dt: qfprom@780000 with gpu_speed_bin@1e9 (two bytes, 8 bits from bit 5) and gpu_gaming_bin@1f5
- * (bit 5). Linux has the same cell 0x4000 further on, in the error-corrected copy of the fuses
- * (sc7280.dtsi: efuse@784000), and that is the copy it reads under this hypervisor on sibling
- * boards; so that one first.
- */
-static struct block qfprom = { "qfprom", 0, 0x7000 };                   /* soc: adreno { } qfprom */
-#define QFPROM_CORRECTED        0x4000
-#define QFPROM_GPU_SPEED_BIN    (adreno_profile ? adreno_profile->speed_fuse : 0x1e9)
-#define QFPROM_GPU_GAMING_BIN   (adreno_profile ? adreno_profile->gaming_fuse : 0x1f5)
-
-static uint32_t
-get8(struct block *b, const char *name, uint32_t offset)
-{
-	uint32_t value;
-
-	need(b);
-	if (bringup.step >= bringup.new_from) {
-		step_say("about to read %s %s at %#x (a byte)\n", b->name, name, b->phys + offset);
-		hold(true);
-	}
-	value = rd8(b->base + offset);
-	step_say("%s %s (%#x) = %#x\n", b->name, name, b->phys + offset, value);
-	return value;
-}
-
-static bool
-step_fuses(void)
-{
-	uint32_t bin, gaming;
-
-	announce("read the GPU's fuses in the error-corrected copy (0x784000), which Linux reads");
-	bin = get8(&qfprom, "speed bin, low", QFPROM_CORRECTED + QFPROM_GPU_SPEED_BIN);
-	bin |= get8(&qfprom, "speed bin, high", QFPROM_CORRECTED + QFPROM_GPU_SPEED_BIN + 1) << 8;
-	bin = bin >> 5 & 0xff;
-	speed_bin = bin;
-	gaming = get8(&qfprom, "gaming bin", QFPROM_CORRECTED + QFPROM_GPU_GAMING_BIN) >> 5 & 1;
-	/* dt: qcom,gpu-models: some speed bins are sold under another name (gpu { } alt-model, alt-bins: on the first phone 0xac and 0xbe as the 643) */
-	step_say("speed bin %u: %s; gaming bin %u\n", bin,
-	    adreno_profile == NULL ? "unknown" :
-	    adreno_profile->alt_model != NULL && (bin == adreno_profile->alt_bins[0] || bin == adreno_profile->alt_bins[1]) ?
-	    adreno_profile->alt_model : adreno_profile->model,
-	    gaming);
-
-	announce("read the same fuses where the phone's device tree has them (0x780000)");
-	bin = get8(&qfprom, "raw speed bin, low", QFPROM_GPU_SPEED_BIN);
-	bin |= get8(&qfprom, "raw speed bin, high", QFPROM_GPU_SPEED_BIN + 1) << 8;
-	step_say("raw speed bin %u\n", bin >> 5 & 0xff);
-	return true;
-}
-
-/* ---- step 3: the GPU's clock controller ----------------------------------------------------------------- */
-
-/*
- * dt: clock-controller@3d90000 (qcom,yupik-gpucc), 0x9000 long; offsets: gpucc-sc7280.c. Its
- * registers answer only while gcc_gpu_cfg_ahb runs, which Linux turns on for good when it
- * starts (gcc-sc7280.c, the end of the probe function).
- */
-static struct block gpucc = { "gpucc", 0, 0x9000 };                     /* soc: adreno { } gpucc */
-
-static bool
-step_gpucc(void)
-{
-	announce("make sure the clock of the GPU clock controller's registers runs (gcc_gpu_cfg_ahb)");
-	if ((set(&gcc, "gpu_cfg_ahb", GCC_GPU_CFG_AHB_CBCR, CBCR_ENABLE) & CBCR_OFF) &&
-	    !wait_for(&gcc, GCC_GPU_CFG_AHB_CBCR, CBCR_OFF, 0, 10)) {
-		step_say("it stays off (%#x): the GPU's clock controller would not answer\n", rd(gcc.base + GCC_GPU_CFG_AHB_CBCR));
-		return false;
-	}
-
-	announce("read the GPU's clock controller as it is: the first access to the GPU's part of the SoC");
-	get(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
-	get(&gpucc, "cx_hw_ctrl", GPUCC_CX_HW_CTRL);
-	get(&gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
-	get(&gpucc, "gx_sw_reset", GPUCC_GX_SW_RESET);
-	get(&gpucc, "gx_domain_misc", GPUCC_GX_DOMAIN_MISC);
-	get(&gpucc, "pll0 mode", GPUCC_PLL0_MODE);
-	get(&gpucc, "pll0 multiplier", GPUCC_PLL0_MODE + 4);
-	get(&gpucc, "pll1 mode", GPUCC_PLL1_MODE);
-	get(&gpucc, "pll1 multiplier", GPUCC_PLL1_MODE + 4);
-	get(&gpucc, "gmu_clk_src command", GPUCC_GMU_RCGR);
-	get(&gpucc, "gmu_clk_src source", GPUCC_GMU_RCGR + 4);
-	get(&gpucc, "hub_clk_src command", GPUCC_HUB_RCGR);
-	get(&gpucc, "hub_clk_src source", GPUCC_HUB_RCGR + 4);
-	get(&gpucc, "cxo_aon", GPUCC_CXO_AON_CBCR);
-	get(&gpucc, "gx_gmu", GPUCC_GX_GMU_CBCR);
-	get(&gpucc, "ahb", GPUCC_AHB_CBCR);
-	get(&gpucc, "cx_gmu", GPUCC_CX_GMU_CBCR);
-	get(&gpucc, "cxo", GPUCC_CXO_CBCR);
-	get(&gpucc, "cb", GPUCC_CB_CBCR);
-	get(&gpucc, "hub_aon", GPUCC_HUB_AON_CBCR);
-	get(&gpucc, "hub_cx_int", GPUCC_HUB_CX_INT_CBCR);
-	get(&gpucc, "smmu vote", GPUCC_SMMU_VOTE_CBCR);
-	return true;
-}
-
-/* ---- step 4: CX power --------------------------------------------------------------------------------- */
-
-/* Not to touch the GPU's clock controller without the clock of its registers: where step 3 has not been. */
-static bool
-gpucc_answers(void)
-{
-	need(&gcc);
-	need(&gpucc);
-	if (rd(gcc.base + GCC_GPU_CFG_AHB_CBCR) & CBCR_OFF) {
-		step_say("the GPU clock controller's registers have no clock (gcc gpu_cfg_ahb %#x): step 3\n",
-		    rd(gcc.base + GCC_GPU_CFG_AHB_CBCR));
-		return false;
-	}
-	return true;
-}
-
-static bool
-cx_is_on(void)
-{
-	return (rd(gpucc.base + GPUCC_CX_GDSCR) | rd(gpucc.base + GPUCC_CX_HW_CTRL)) & GDSC_POWER_ON;
-}
-
-static void stale_stop(void);
-static bool cx_ours;                    /* step 4 switched CX on: gpu_block_stop() switches it off if a step failed */
-
-/*
- * The switch hangs on the rail "cx.lvl", which is up for as long as the SoC runs at all; the
- * vendor's driver (gdsc-regulator.c) clears the collapse bit and waits for bit 31 of the register
- * the device tree calls hw-ctrl-addr, Linux for bit 31 of the control register itself.
- */
-static bool
-step_cx_power(void)
-{
-	uint32_t gdscr;
-
-	if (!gpucc_answers()) {
-		return false;
-	}
-	announce("switch the CX half of the GPU block on (gpu_cx_gdsc): clear the collapse bit of its power switch");
-	gdscr = get(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
-	get(&gpucc, "cx_hw_ctrl", GPUCC_CX_HW_CTRL);
-	if (cx_is_on()) {
-		/*
-		 * A kernel that kept the GPU for the system to use (adreno_keep) leaves it running when
-		 * its run ends. What it left -- the GMU's processor, the 3D core's power, the GMU's
-		 * votes in RPMh, the SMMU's contexts pointing into memory that is somebody else's now --
-		 * is taken down as gpu_block_stop() would have, and the start is from nothing.
-		 */
-		step_say("CX is on already: an earlier kernel left the GPU block running; stopping it first\n");
-		stale_stop();
-		if (cx_is_on()) {
-			step_say("CX stays on: going on with it as it is\n");
-			return true;
-		}
-		gdscr = rd(gpucc.base + GPUCC_CX_GDSCR);
-	}
-	if (gdscr & GDSC_HW_CONTROL) {
-		step_say("the switch is under hardware control: not ours to operate\n");
-		return false;
-	}
-	put(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR, gdscr & ~GDSC_SW_COLLAPSE);
-	cx_ours = true;
-	for (int i = 0; i < 500 && !cx_is_on(); i++) {
-		sleep_us(100);
-	}
-	get(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
-	get(&gpucc, "cx_hw_ctrl", GPUCC_CX_HW_CTRL);
-	if (!cx_is_on()) {
-		step_say("CX does not come on\n");
-		return false;
-	}
-	step_say("CX is on\n");
-	if (rd(gpucc.base + GPUCC_GX_GDSCR) & GDSC_POWER_ON) {
-		/*
-		 * The 3D core kept its power while the rest of the block lost it: an ending that went
-		 * wrong (a GMU that did not answer, before gpu_block_stop() switched the core off
-		 * itself). Such a core is where it was, in the middle of things, and does not take the
-		 * steps' commands (seen: step 21); switching it off from here has hung the whole phone
-		 * (seen once). Left alone: no GPU until the phone has been restarted.
-		 */
-		step_say("THE 3D CORE HAS POWER ALREADY, left on by an earlier kernel: not usable until the phone is restarted\n");
-		return false;
-	}
-	return true;
-}
-
-/* ---- step 5: clocks ------------------------------------------------------------------------------------ */
-
-/* Turn a clock on and see it run. Not every clock's status can be believed (halt_check in Linux): `must` says which. */
-static bool
-clock_on(struct block *b, const char *name, uint32_t cbcr, bool must)
-{
-	if (!(set(b, name, cbcr, CBCR_ENABLE) & CBCR_OFF) || wait_for(b, cbcr, CBCR_OFF, 0, 10)) {
-		return true;
-	}
-	step_say("%s %s stays off (%#x)%s\n", b->name, name, rd(b->base + cbcr),
-	    must ? "" : "; its status bit is not one to rely on, going on");
-	return !must;
-}
-
-static bool
-clock_source(const char *name, uint32_t rcgr, uint32_t source)
-{
-	uint32_t was = get(&gpucc, name, rcgr + 4);
-
-	if ((was & RCG_SOURCE_MASK) == source) {
-		return true;
-	}
-	put(&gpucc, name, rcgr + 4, (was & ~RCG_SOURCE_MASK) | source);
-	put(&gpucc, name, rcgr, rd(gpucc.base + rcgr) | RCG_UPDATE);
-	if (!wait_for(&gpucc, rcgr, RCG_UPDATE, 0, 10)) {
-		step_say("%s does not take its new source (command %#x)\n", name, rd(gpucc.base + rcgr));
-		return false;
-	}
-	get(&gpucc, name, rcgr + 4);
-	return true;
-}
-
-static bool measure_clocks(void);
-
-/*
- * What of the global clock controller step 5 turned on itself (it was off when the phone started): given back by
- * gpu_block_stop() once CX is off, so the memory interconnect is not kept from its low power after the run.
- */
-static struct {
-	bool pll_vote, memnoc, snoc, ddrss;
-} gcc_ours;
-
-/*
- * The clocks the device tree gives the GMU and the SMMU, at the rates both the vendor's driver
- * and Linux bring the GMU up with: 200 MHz for the GMU, 150 MHz for the "hub" (a6xx_gmu_resume).
- * Both come from the 300 MHz tap of the global 600 MHz PLL, which runs anyway: no PLL of the
- * GPU's own has to be started.
- */
-static bool
-step_clocks(void)
-{
-	if (!gpucc_answers()) {
-		return false;
-	}
-	if (!cx_is_on()) {
-		step_say("CX is off: step 4\n");
-		return false;
-	}
-	announce("in the global clock controller: ask for the 300 MHz tap for the GPU; the GPU's bus and memory clocks on");
-	gcc_ours.pll_vote = gcc_ours.pll_vote || !(rd(gcc.base + GCC_PLL_VOTE) & GCC_PLL_VOTE_GPU_DIV);
-	gcc_ours.memnoc = gcc_ours.memnoc || !(rd(gcc.base + GCC_GPU_MEMNOC_GFX_CBCR) & CBCR_ENABLE);
-	gcc_ours.snoc = gcc_ours.snoc || !(rd(gcc.base + GCC_GPU_SNOC_DVM_GFX_CBCR) & CBCR_ENABLE);
-	gcc_ours.ddrss = gcc_ours.ddrss || !(rd(gcc.base + GCC_DDRSS_GPU_AXI_CBCR) & CBCR_ENABLE);
-	set(&gcc, "pll votes", GCC_PLL_VOTE, GCC_PLL_VOTE_GPU_DIV);
-	if (!clock_on(&gcc, "gpu_memnoc_gfx", GCC_GPU_MEMNOC_GFX_CBCR, false) ||
-	    !clock_on(&gcc, "gpu_snoc_dvm_gfx", GCC_GPU_SNOC_DVM_GFX_CBCR, true) ||
-	    !clock_on(&gcc, "ddrss_gpu_axi", GCC_DDRSS_GPU_AXI_CBCR, false)) {
-		return false;
-	}
-
-	announce("in the GPU's clock controller: the GMU's clock to 200 MHz, the hub's to 150 MHz");
-	if (!clock_source("gmu_clk_src", GPUCC_GMU_RCGR, RCG_GPLL0_DIV(3)) ||       /* 300 MHz / 1.5 */
-	    !clock_source("hub_clk_src", GPUCC_HUB_RCGR, RCG_GPLL0_DIV(4))) {       /* 300 MHz / 2 */
-		return false;
-	}
-
-	announce("in the GPU's clock controller: the clocks of the GMU and of the SMMU on");
-	if (!clock_on(&gpucc, "cb", GPUCC_CB_CBCR, false) ||
-	    !clock_on(&gpucc, "cxo", GPUCC_CXO_CBCR, true) ||
-	    !clock_on(&gpucc, "ahb", GPUCC_AHB_CBCR, false) ||
-	    !clock_on(&gpucc, "hub_aon", GPUCC_HUB_AON_CBCR, true) ||
-	    !clock_on(&gpucc, "hub_cx_int", GPUCC_HUB_CX_INT_CBCR, true) ||
-	    !clock_on(&gpucc, "cx_gmu", GPUCC_CX_GMU_CBCR, true) ||
-	    !clock_on(&gpucc, "smmu vote", GPUCC_SMMU_VOTE_CBCR, false)) {
-		return false;
-	}
-	return measure_clocks();
-}
-
-/*
- * Whether a clock runs is not always to be had from its control register: the one of the register
- * bus inside the GPU block, gpu_cc_ahb, reads 0 on this phone before and after its enable bit is
- * written (Linux, for which it has "no bit to check", writes the bit and waits 10 us). The SoC can
- * measure instead: a clock controller can put any of its clocks on a debug output, and the global
- * controller counts what it is given there against the crystal. The vendor's kernel shows the
- * result as "clk_measure"; registers, selections and procedure are its debugcc-yupik.c and
- * clk-debug.c (mainline Linux has no counterpart).
- */
-
-/* Let the counter run for so many ticks of its time base; what it counted of the clock on its input. */
-static uint32_t
-count_clock(uint32_t ticks)
-{
-	uint32_t control = get(&gcc, "measure control", GCC_MEASURE_CTL) & ~(MEASURE_RUN | MEASURE_CLEAR | 0xfffffu);
-	uint32_t status = 0;
-
-	put(&gcc, "measure control", GCC_MEASURE_CTL, control | MEASURE_CLEAR);
-	sleep_us(10);
-	put(&gcc, "measure control", GCC_MEASURE_CTL, control | ticks);
-	put(&gcc, "measure control", GCC_MEASURE_CTL, control | ticks | MEASURE_RUN);
-	for (int i = 0; i < 2000 && !(status & MEASURE_DONE); i++) {
-		sleep_us(100);
-		status = rd(gcc.base + GCC_MEASURE_STATUS);
-	}
-	put(&gcc, "measure control", GCC_MEASURE_CTL, control | ticks);
-	return status & MEASURE_DONE ? get(&gcc, "measure status", GCC_MEASURE_STATUS) & 0x1ffffff : MEASURE_FAILED;
-}
-
-/*
- * The rate in Hz of one of the GPU clock controller's clocks; 0 if it does not run, MEASURE_FAILED
- * if the counter does not finish. Everything that is changed for it is put back.
- */
-static LCK_GRP_DECLARE(measure_lck_grp, "darwin-adreno-measure");
-static LCK_MTX_DECLARE(measure_lock, &measure_lck_grp);   /* one user of the debug muxes at a time: bring-up, recovery, the thermal lines */
-
-static uint32_t measure_locked(uint32_t select);
-
-static uint32_t
-measure(uint32_t select)
-{
-	uint32_t hz;
-
-	lck_mtx_lock(&measure_lock);
-	hz = measure_locked(select);
-	lck_mtx_unlock(&measure_lock);
-	return hz;
-}
-
-static uint32_t
-measure_locked(uint32_t select)
-{
-	uint32_t gpu_mux = get(&gpucc, "debug mux", GPUCC_DEBUG_MUX), gpu_div = get(&gpucc, "debug divider", GPUCC_DEBUG_DIV);
-	uint32_t gpu_cbcr = get(&gpucc, "debug output", GPUCC_DEBUG_CBCR), mux = get(&gcc, "debug mux", GCC_DEBUG_MUX);
-	uint32_t div = get(&gcc, "debug divider", GCC_DEBUG_DIV), cbcr = get(&gcc, "debug input", GCC_DEBUG_CBCR);
-	uint32_t base = get(&gcc, "crystal/4", GCC_XO_DIV4_CBCR), control = get(&gcc, "measure control", GCC_MEASURE_CTL);
-	uint32_t brief, full;
-
-	put(&gpucc, "debug mux", GPUCC_DEBUG_MUX, (gpu_mux & ~0xffu) | select);
-	put(&gpucc, "debug divider", GPUCC_DEBUG_DIV, (gpu_div & ~0xfu) | 1);
-	put(&gpucc, "debug output", GPUCC_DEBUG_CBCR, gpu_cbcr | CBCR_ENABLE);
-	put(&gcc, "debug mux", GCC_DEBUG_MUX, (mux & ~0x3ffu) | GCC_DEBUG_MUX_GPUCC);
-	put(&gcc, "debug divider", GCC_DEBUG_DIV, (div & ~0xfu) | 1);
-	put(&gcc, "debug input", GCC_DEBUG_CBCR, cbcr | CBCR_ENABLE);
-	put(&gcc, "crystal/4", GCC_XO_DIV4_CBCR, base | CBCR_ENABLE);
-	/* a counter whose input stands still keeps its last count: the two counts differ only if the clock runs */
-	brief = count_clock(MEASURE_BRIEF);
-	full = brief == MEASURE_FAILED ? MEASURE_FAILED : count_clock(MEASURE_FULL);
-	put(&gcc, "measure control", GCC_MEASURE_CTL, control);
-	put(&gcc, "crystal/4", GCC_XO_DIV4_CBCR, base);
-	put(&gcc, "debug input", GCC_DEBUG_CBCR, cbcr);
-	put(&gcc, "debug divider", GCC_DEBUG_DIV, div);
-	put(&gcc, "debug mux", GCC_DEBUG_MUX, mux);
-	put(&gpucc, "debug output", GPUCC_DEBUG_CBCR, gpu_cbcr);
-	put(&gpucc, "debug divider", GPUCC_DEBUG_DIV, gpu_div);
-	put(&gpucc, "debug mux", GPUCC_DEBUG_MUX, gpu_mux);
-
-	if (full == MEASURE_FAILED) {
-		return MEASURE_FAILED;
-	}
-	if (full == brief) {
-		return 0;
-	}
-	/* the vendor's formula; times 4 for the two dividers on the way to the counter */
-	return (uint32_t)(((uint64_t)full * 10 + 15) * 4800000 / ((uint64_t)MEASURE_FULL * 10 + 35) * 4);
-}
-
-static uint32_t
-measure_quietly(uint32_t select)
-{
-	uint32_t hz;
-
-	adreno_quiet = true;
-	hz = measure(select);
-	adreno_quiet = false;
-	return hz;
-}
-
-/*
- * Measure the clocks step 5 has turned on. The crystal's comes first and aloud: its rate is known,
- * so it shows whether the counter can be believed; one that is off (the 3D core's) comes last.
- */
-static bool
-measure_clocks(void)
-{
-	static const struct {
-		const char *name;
-		uint32_t select;
-	} clocks[] = {
-		{ "cx_gmu (200 MHz was asked for)", GPUCC_DEBUG_CX_GMU }, { "hub_cx_int (from 150 MHz)", GPUCC_DEBUG_HUB_CX_INT },
-		{ "hub_aon", GPUCC_DEBUG_HUB_AON }, { "cb", GPUCC_DEBUG_CB }, { "cxo_aon", GPUCC_DEBUG_CXO_AON },
-		{ "gx_gmu (should be off)", GPUCC_DEBUG_GX_GMU }, { "ahb, THE ONE IN QUESTION,", GPUCC_DEBUG_AHB },
-	};
-	uint32_t hz, ahb_hz = MEASURE_FAILED;
-
-	announce("measure the GPU block's clocks with the SoC's frequency counter (the debug registers of gcc and of "
-	    "gpucc)");
-	hz = measure(GPUCC_DEBUG_CXO);
-	if (hz == MEASURE_FAILED) {
-		step_say("the counter did not finish: it cannot be used as it is set up here\n");
-		return false;
-	}
-	step_say("measured: cxo runs at %u Hz (the crystal: 19200000)\n", hz);
-	if (hz < 18600000 || hz > 19800000) {
-		step_say("the counter does not show the crystal's rate: nothing it says can be used\n");
-		return false;
-	}
-	for (unsigned i = 0; i < sizeof(clocks) / sizeof(clocks[0]); i++) {
-		hz = measure_quietly(clocks[i].select);
-		if (hz == MEASURE_FAILED) {
-			step_say("measured: %s: the counter did not finish\n", clocks[i].name);
-		} else {
-			step_say("measured: %s runs at %u Hz\n", clocks[i].name, hz);
-		}
-		if (clocks[i].select == GPUCC_DEBUG_AHB) {
-			ahb_hz = hz;
-		}
-	}
-	if (ahb_hz != MEASURE_FAILED && ahb_hz >= 1000000) {
-		step_say("THE REGISTER BUS OF THE GPU BLOCK HAS ITS CLOCK, whatever its control register says\n");
-		return true;
-	}
-	/* for study: what else is there in the clock controller that could be its switch */
-	step_say("the register bus of the GPU block has no clock; what is not 0 in gpucc 0x1000..0x15fc:\n");
-	for (uint32_t offset = 0x1000; offset < 0x1600; offset += 16) {
-		uint32_t row[4] = { rd(gpucc.base + offset), rd(gpucc.base + offset + 4), rd(gpucc.base + offset + 8),
-			            rd(gpucc.base + offset + 12) };
-
-		if (row[0] | row[1] | row[2] | row[3]) {
-			step_say("gpucc %#x: %#x %#x %#x %#x\n", gpucc.phys + offset, row[0], row[1], row[2], row[3]);
-		}
-	}
-	return false;
-}
-
-/*
- * What every later step stands on: CX powered, the GMU's clock running by its control register,
- * and the register bus's clock running by measurement (see above).
- */
-bool
-adreno_cx_ready(void)
-{
-	uint32_t gmu_clock, ahb_hz;
-
-	if (!gpucc_answers()) {
-		return false;
-	}
-	gmu_clock = rd(gpucc.base + GPUCC_CX_GMU_CBCR);
-	if (!cx_is_on() || (gmu_clock & (CBCR_ENABLE | CBCR_OFF)) != CBCR_ENABLE) {
-		step_say("needs CX on (it is %s) and the GMU's clock running (cx_gmu %#x): steps 4 and 5\n",
-		    cx_is_on() ? "on" : "off", gmu_clock);
-		return false;
-	}
-	ahb_hz = measure_quietly(GPUCC_DEBUG_AHB);
-	if (ahb_hz == MEASURE_FAILED) {
-		step_say("the frequency counter did not finish (step 5 shows whether it works)\n");
-	} else {
-		step_say("the GPU block's register bus clock (ahb) measures %u Hz\n", ahb_hz);
-	}
-	if (ahb_hz == MEASURE_FAILED || ahb_hz < 1000000) {
-		step_say("without that clock a register of the GPU block would not answer: not touching it\n");
-		return false;
-	}
-	return true;
-}
-
-/* The CX half off again: the GMU with all it remembers and the SMMU lose their power. The switch takes votes; ours is all this withdraws. */
-static bool
-cx_power_off(void)
-{
-	put(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR, rd(gpucc.base + GPUCC_CX_GDSCR) | GDSC_SW_COLLAPSE);
-	for (int i = 0; i < 1000 && cx_is_on(); i++) {
-		sleep_us(100);
-	}
-	get(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
-	get(&gpucc, "cx_hw_ctrl", GPUCC_CX_HW_CTRL);
-	cx_ours = false;
-	return !cx_is_on();
-}
-
-/* What step 5 turned on in the global controller, once nothing of the GPU's runs: as the phone's start leaves it. */
-static void
-gcc_clocks_back(void)
-{
-	if (gcc_ours.ddrss) {
-		put(&gcc, "ddrss_gpu_axi", GCC_DDRSS_GPU_AXI_CBCR, rd(gcc.base + GCC_DDRSS_GPU_AXI_CBCR) & ~CBCR_ENABLE);
-	}
-	if (gcc_ours.snoc) {
-		put(&gcc, "gpu_snoc_dvm_gfx", GCC_GPU_SNOC_DVM_GFX_CBCR, rd(gcc.base + GCC_GPU_SNOC_DVM_GFX_CBCR) & ~CBCR_ENABLE);
-	}
-	if (gcc_ours.memnoc) {
-		put(&gcc, "gpu_memnoc_gfx", GCC_GPU_MEMNOC_GFX_CBCR, rd(gcc.base + GCC_GPU_MEMNOC_GFX_CBCR) & ~CBCR_ENABLE);
-	}
-	if (gcc_ours.pll_vote) {
-		put(&gcc, "pll votes", GCC_PLL_VOTE, rd(gcc.base + GCC_PLL_VOTE) & ~GCC_PLL_VOTE_GPU_DIV);
-	}
-	bzero(&gcc_ours, sizeof(gcc_ours));
-}
-
-/* A clock of the GPU block running: its control register says on, and the clock is not said to be off */
-static bool
-gpucc_running(uint32_t cbcr)
-{
-	return (rd(gpucc.base + cbcr) & (CBCR_ENABLE | CBCR_OFF)) == CBCR_ENABLE;
-}
-
-/* The register bus's clock, whose control register says nothing on this phone: measured, as cx_ready() does */
-static bool
-ahb_running(void)
-{
-	uint32_t hz = measure_quietly(GPUCC_DEBUG_AHB);
-
-	return hz != MEASURE_FAILED && hz >= 1000000;
-}
-
-/* Whether the GMU, the RSCC and the SMMU have the clocks their registers need. */
-static bool
-gmu_clocks_run(void)
-{
-	return gpucc_running(GPUCC_CX_GMU_CBCR) && gpucc_running(GPUCC_HUB_AON_CBCR) && ahb_running();
-}
 
 /* ---- step 6: the first words from the GPU block ------------------------------------------------------- */
 
@@ -1470,13 +892,13 @@ gmu_post_mortem(void)
 		    gmu_data(GMU_STATE_ADDRESS + 4 * i + 28));
 	}
 	rscc_show();
-	get(&gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
-	get(&gpucc, "gx_sw_reset", GPUCC_GX_SW_RESET);
-	get(&gpucc, "gx_domain_misc", GPUCC_GX_DOMAIN_MISC);
-	get(&gpucc, "pll0 mode", GPUCC_PLL0_MODE);
-	get(&gpucc, "pll0 multiplier", GPUCC_PLL0_MODE + 4);
-	get(&gpucc, "pll1 mode", GPUCC_PLL1_MODE);
-	get(&gpucc, "pll1 multiplier", GPUCC_PLL1_MODE + 4);
+	get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
+	get(&adreno_gpucc, "gx_sw_reset", GPUCC_GX_SW_RESET);
+	get(&adreno_gpucc, "gx_domain_misc", GPUCC_GX_DOMAIN_MISC);
+	get(&adreno_gpucc, "pll0 mode", GPUCC_PLL0_MODE);
+	get(&adreno_gpucc, "pll0 multiplier", GPUCC_PLL0_MODE + 4);
+	get(&adreno_gpucc, "pll1 mode", GPUCC_PLL1_MODE);
+	get(&adreno_gpucc, "pll1 multiplier", GPUCC_PLL1_MODE + 4);
 	get(&gmu, "rpmh_power_state", GMU_RPMH_POWER_STATE);
 	get(&gmu, "sptprac_pwr_clk_status", GMU_SPTPRAC_PWR_CLK_STATUS);
 	get(&gmu, "ao_host_interrupt_status", GMU_AO_HOST_INTERRUPT_STATUS);
@@ -1582,8 +1004,8 @@ step_core_power(void)
 	if (!adreno_cx_ready() || !gmu_talks) {
 		return false;
 	}
-	if (!rpmh_resource("gfx.lvl", gfx, &gfx_levels) || !rpmh_resource("cx.lvl", cx, &cx_levels) ||
-	    !rpmh_resource("mx.lvl", mx, &mx_levels)) {
+	if (!adreno_rpmh_resource("gfx.lvl", gfx, &gfx_levels) || !adreno_rpmh_resource("cx.lvl", cx, &cx_levels) ||
+	    !adreno_rpmh_resource("mx.lvl", mx, &mx_levels)) {
 		step_say("RPMh's list lacks one of the rails\n");
 		return false;
 	}
@@ -1609,13 +1031,13 @@ step_core_power(void)
 	bw.levels = 1;
 	bw.ddr_commands = 3;
 	bw.ddr_wait = 7;
-	bw.ddr_address[0] = rpmh_resource("SH0", NULL, NULL);
-	bw.ddr_address[1] = rpmh_resource("MC0", NULL, NULL);
-	bw.ddr_address[2] = rpmh_resource("ACV", NULL, NULL);
+	bw.ddr_address[0] = adreno_rpmh_resource("SH0", NULL, NULL);
+	bw.ddr_address[1] = adreno_rpmh_resource("MC0", NULL, NULL);
+	bw.ddr_address[2] = adreno_rpmh_resource("ACV", NULL, NULL);
 	bw.ddr_data[0][0] = bw.ddr_data[0][1] = bw.ddr_data[0][2] = 0x40000000;
 	bw.cnoc_commands = 1;
 	bw.cnoc_wait = 1;
-	bw.cnoc_address[0] = rpmh_resource("CN0", NULL, NULL);
+	bw.cnoc_address[0] = adreno_rpmh_resource("CN0", NULL, NULL);
 	bw.cnoc_data[0][0] = 0x40000000;
 	bw.cnoc_data[1][0] = 0x60000001;
 	step_say("RPMh's bus resources: SH0 %#x, MC0 %#x, ACV %#x, CN0 %#x (Linux has 0x50004, 0x50000, 0x50088, "
@@ -1640,7 +1062,7 @@ step_core_power(void)
 
 	announce("ask the GMU to power the 3D core and keep it powered");
 	get(&gmu, "sptprac_pwr_clk_status", GMU_SPTPRAC_PWR_CLK_STATUS);
-	get(&gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
+	get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
 	put(&gmu, "host2gmu_intr_set", GMU_HOST2GMU_INTR_SET, GMU_CORE_REQUEST);
 	for (int i = 0; i < 5000 && !(granted & GMU_CORE_GRANTED); i++) {
 		sleep_us(100);
@@ -1649,7 +1071,7 @@ step_core_power(void)
 	core_is_on = true;                      /* asked for, at least: to be given back */
 	put(&gmu, "gmu2host_intr_clr", GMU_GMU2HOST_INTR_CLR, GMU_CORE_GRANTED);
 	get(&gmu, "sptprac_pwr_clk_status", GMU_SPTPRAC_PWR_CLK_STATUS);
-	get(&gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
+	get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
 	get(&gmu, "rpmh_power_state", GMU_RPMH_POWER_STATE);
 	if (!(granted & GMU_CORE_GRANTED) || (rd(gmu.base + GMU_SPTPRAC_PWR_CLK_STATUS) & 0xc0) != 0) {
 		step_say("the GMU does not power the 3D core (gmu2host_intr_info %#x, fw_init_result %#x)\n", granted,
@@ -1661,7 +1083,7 @@ step_core_power(void)
 		return false;
 	}
 	step_say("measured: the 3D core's clock runs at %u Hz (%u MHz was asked for), the GMU's in it at %u Hz\n",
-	    measure_quietly(GPUCC_DEBUG_GX_GFX3D), core_khz / 1000, measure_quietly(GPUCC_DEBUG_GX_GMU));
+	    adreno_measure_quietly(GPUCC_DEBUG_GX_GFX3D), core_khz / 1000, adreno_measure_quietly(GPUCC_DEBUG_GX_GMU));
 
 	announce("read registers of the 3D core itself: the first time it has power");
 	get(&gpu, "rbbm_status", RBBM_STATUS);
@@ -2251,27 +1673,27 @@ step_frame(void)
 static void
 gx_off(void)
 {
-	uint32_t gx = get(&gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
+	uint32_t gx = get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
 
 	if (gx & GDSC_POWER_ON) {
-		put(&gpucc, "gx_gdscr", GPUCC_GX_GDSCR, gx | GDSC_SW_COLLAPSE);
-		wait_for(&gpucc, GPUCC_GX_GDSCR, GDSC_POWER_ON, 0, 100);
-		get(&gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
+		put(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR, gx | GDSC_SW_COLLAPSE);
+		wait_for(&adreno_gpucc, GPUCC_GX_GDSCR, GDSC_POWER_ON, 0, 100);
+		get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
 	}
 }
 
 /* What step 4 does when it finds the GPU block running: see there. Nothing here has been set up by this kernel. */
-static void
-stale_stop(void)
+void
+adreno_stale_stop(void)
 {
 	/*
 	 * (the GMU, the RSCC and the SMMU are written only while their clocks run: a kernel that stopped before its step 5,
 	 * or failed in it, leaves CX on with them off -- and a register of a block whose clock is off hangs the bus. Then CX
 	 * alone is switched off: a GMU without its clock does not run anyway.)
 	 */
-	if (!gmu_clocks_run()) {
+	if (!adreno_gmu_clocks_run()) {
 		step_say("the GMU's clocks are off: the GMU, the RSCC and the SMMU are not touched, CX alone switched off\n");
-		cx_power_off();
+		adreno_cx_power_off();
 		return;
 	}
 	need(&gmu);
@@ -2287,7 +1709,7 @@ stale_stop(void)
 	if (adreno_smmu_layout()) {
 		adreno_smmu_off(3);
 	}
-	cx_power_off();
+	adreno_cx_power_off();
 }
 
 /*
@@ -2336,7 +1758,7 @@ static void
 gpu_block_stop(void)
 {
 	uint32_t slumber[3] = { 0, 0, 0 };
-	bool power_off = cx_ours;               /* (also where a step failed before the GMU had its memory: steps 5 to 12) */
+	bool power_off = adreno_cx_ours;               /* (also where a step failed before the GMU had its memory: steps 5 to 12) */
 
 	bringup.step = 0;
 	bringup.new_from = ~0u;
@@ -2360,7 +1782,7 @@ gpu_block_stop(void)
 			get(&gmu, "ao_gpu_cx_busy_status", GMU_AO_GPU_CX_BUSY_STATUS);
 		}
 		get(&gmu, "sptprac_pwr_clk_status", GMU_SPTPRAC_PWR_CLK_STATUS);
-		get(&gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
+		get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
 		gmu_talks = false;
 	}
 	if (gmu_runs) {
@@ -2411,11 +1833,11 @@ gpu_block_stop(void)
 	 * and the SMMU lose their power, and the next time starts from nothing (vendor's
 	 * a6xx_gmu_suspend). The switch takes votes; ours is all this withdraws.
 	 */
-	if (power_off && gpucc_answers()) {
-		cx_off = cx_power_off();
+	if (power_off && adreno_gpucc_answers()) {
+		cx_off = adreno_cx_power_off();
 	}
 	if (cx_off) {
-		gcc_clocks_back();
+		adreno_gcc_clocks_back();
 	}
 }
 
@@ -2439,7 +1861,7 @@ darwin_adreno_quiesce(void)
 		 * (only while the 3D core has its power: a stop that a panic cut short after gx_off() leaves core_runs set, and a
 		 * register of a block whose power is off hangs the bus)
 		 */
-		if (rd(gpucc.base + GPUCC_GX_GDSCR) & GDSC_POWER_ON) {
+		if (rd(adreno_gpucc.base + GPUCC_GX_GDSCR) & GDSC_POWER_ON) {
 			core_bus_halt(true);
 		}
 		core_runs = false;
@@ -2658,7 +2080,7 @@ darwin_adreno_core_mhz(void)
 	if (!gpu_kept || !core_is_on) {
 		return 0;
 	}
-	hz = measure(GPUCC_DEBUG_GX_GFX3D);
+	hz = adreno_measure(GPUCC_DEBUG_GX_GFX3D);
 	return hz == MEASURE_FAILED ? 0 : (hz + 500000) / 1000000;
 }
 
@@ -2680,7 +2102,7 @@ darwin_gpu_parameter(uint32_t which, uint64_t *value)
 		*value = adreno_profile->gmem_bytes;
 		return true;
 	case 0x03:                              /* CHIP_ID, with the speed bin above it */
-		*value = GPU_CHIP_ID | (uint64_t)speed_bin << 32;
+		*value = GPU_CHIP_ID | (uint64_t)adreno_speed_bin << 32;
 		return true;
 	case 0x04:                              /* MAX_FREQ */
 		*value = core_khz * 1000ull;
@@ -3036,7 +2458,7 @@ gx_on(const char *when)
 	printf("adreno: gpu: THE 3D CORE HAS LOST ITS POWER OR CLOCK (%s, submission %u, the core has done %u): sptprac %#x "
 	    "(bit 6 power, 7 clock), gx_gdscr %#x, rpmh_power_state %#x, cx_busy %#x, gmu2host %#x, fence status %#x, fw_init "
 	    "%#x: nothing of it is touched again, nothing more is given it\n", when, gpu_fence,
-	    *(volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT), status, rd(gpucc.base + GPUCC_GX_GDSCR),
+	    *(volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT), status, rd(adreno_gpucc.base + GPUCC_GX_GDSCR),
 	    rd(gmu.base + GMU_RPMH_POWER_STATE), rd(gmu.base + GMU_AO_GPU_CX_BUSY_STATUS), rd(gmu.base + GMU_GMU2HOST_INTR_INFO),
 	    rd(gmu.base + GMU_AHB_FENCE_STATUS), rd(gmu.base + GMU_CM3_FW_INIT_RESULT));
 	return false;
@@ -3285,7 +2707,7 @@ darwin_gpu_recover(void)
 /* ---- all of it together ---------------------------------------------------------------------------- */
 
 static bool(*const steps[])(void) = {
-	step_outside, step_fuses, step_gpucc, step_cx_power, step_clocks, step_first_words, step_rscc, adreno_step_smmu,
+	adreno_step_outside, adreno_step_fuses, adreno_step_gpucc, adreno_step_cx_power, adreno_step_clocks, step_first_words, step_rscc, adreno_step_smmu,
 	adreno_step_smmu_context, step_gmu_memory, step_trustzone, step_zap_signature, step_gmu_space, step_gmu_firmware,
 	step_gmu_start, step_gmu_queues, step_core_power, step_core_space, step_zap_load, step_core_start, step_core_commands,
 	step_frame,
@@ -3387,9 +2809,9 @@ blocks_of_board(void)
 	    board->adreno.qfprom == 0 || board->clocks.gcc == 0 || board->rpmh.cmd_db == 0 || board->rpmh.cmd_db_size == 0) {
 		return false;
 	}
-	gcc.phys = board->clocks.gcc;
-	qfprom.phys = board->adreno.qfprom;
-	gpucc.phys = board->adreno.gpucc;
+	adreno_gcc.phys = board->clocks.gcc;
+	adreno_qfprom.phys = board->adreno.qfprom;
+	adreno_gpucc.phys = board->adreno.gpucc;
 	gmu.phys = board->adreno.gmu;
 	gpu.phys = board->adreno.gpu;
 	gbif.phys = board->adreno.gpu + 4 * 0x3c00;
@@ -3509,7 +2931,7 @@ darwin_adreno_init(void)
 	 * adreno_only=N+1; the CX of one whose step failed is switched off again, as is everything after step 13's)
 	 */
 	if (failed == 0) {
-		cx_ours = false;
+		adreno_cx_ours = false;
 	}
 	gpu_block_stop();
 	if (PE_parse_boot_argn("adreno_return", &only, sizeof(only)) && only) {

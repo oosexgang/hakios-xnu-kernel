@@ -210,6 +210,7 @@ in_memory(const void *table)
 #include "board/soc.h"
 const struct cmd_db_header *darwin_soc_cmd_db(void) { return NULL; }    /* (no list of RPMh's: these scenarios ask for no rail) */
 #include "board/adreno.c"
+#include "board/adreno_clock.c"
 #include "board/adreno_memory.c"
 #undef get
 #undef set
@@ -226,7 +227,7 @@ phone(void)
 	fake_delay_divisor = 100;
 	adreno_profile = adreno_profile_for_board();
 	CHECK(adreno_profile != NULL && blocks_of_board(), "the test's phone has a GPU and says where its blocks are");
-	CHECK(gcc.phys == GCC && gpucc.phys == GPUCC && gmu.phys == GMU && adreno_smmu.phys == SMMU,
+	CHECK(adreno_gcc.phys == GCC && adreno_gpucc.phys == GPUCC && gmu.phys == GMU && adreno_smmu.phys == SMMU,
 	    "the model is where the phone's SoC file puts the blocks");
 	bringup.pause_ms = 0;
 	*reg(GCC + GCC_GPU_CFG_AHB_CBCR) = CBCR_ENABLE;         /* (step 3: the clock controller's registers answer) */
@@ -355,7 +356,7 @@ stale_stop_measures_ahb(void)
 	*reg(SMMU + SMMU_SMR(0)) = SMMU_SMR_VALID | SMMU_STREAM_MASK << 16;
 	*reg(SMMU + SMMU_SMR(1)) = SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | GMU_STREAM;
 	*reg(SMMU + SMMU_SMR(2)) = SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | 1;
-	CHECK(step_cx_power(), "step 4 goes on");
+	CHECK(adreno_step_cx_power(), "step 4 goes on");
 	CHECK(written(GMU + GMU_CM3_SYSRESET, 1, 0) >= 0, "the GMU's processor is put into reset: %s", log_text);
 	for (uint32_t match = 0; match < 3; match++) {
 		CHECK(written(SMMU + SMMU_SMR(match), 0, 0) >= 0 && written(SMMU + SMMU_S2CR(match), SMMU_S2CR_FAULT, 0) >= 0,
@@ -374,7 +375,7 @@ stale_stop_without_ahb(void)
 	*reg(GPUCC + GPUCC_CX_GDSCR) = GDSC_POWER_ON;
 	*reg(GPUCC + GPUCC_CX_GMU_CBCR) = CBCR_ENABLE;
 	*reg(GPUCC + GPUCC_HUB_AON_CBCR) = CBCR_ENABLE;
-	CHECK(step_cx_power(), "step 4 goes on");
+	CHECK(adreno_step_cx_power(), "step 4 goes on");
 	CHECK(logged("the GMU's clocks are off"), "said: %s", log_text);
 	CHECK(writes_to(GMU, GPUCC) == 0 && writes_to(SMMU, SMMU + 0x20000) == 0, "the GMU and the SMMU are not written");
 	CHECK(written(GPUCC + GPUCC_CX_GDSCR, GDSC_POWER_ON | GDSC_SW_COLLAPSE, 0) >= 0, "CX is switched off first");
@@ -422,7 +423,7 @@ stop_with_cx_not_ours(void)
 	bringup.step = bringup.new_from = 4;
 	*reg(GPUCC + GPUCC_CX_GDSCR) = 0;
 	*reg(GPUCC + GPUCC_CX_HW_CTRL) = GDSC_POWER_ON;         /* (on by the other register, which a collapse does not change here) */
-	CHECK(step_cx_power(), "step 4 goes on with CX as it is");
+	CHECK(adreno_step_cx_power(), "step 4 goes on with CX as it is");
 	write_count = 0;
 	gpu_block_stop();
 	CHECK(writes_to(GPUCC, GPUCC + 0x9000) == 0, "nothing of the GPU's clock controller is written at the end");

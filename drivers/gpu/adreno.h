@@ -105,7 +105,32 @@ wait_for(struct block *b, uint32_t offset, uint32_t mask, uint32_t value, uint32
 	return (rd(b->base + offset) & mask) == value;
 }
 
-/* ---- adreno_memory.c ---- */
+/* ---- adreno_clock.c: steps 1 to 5 ---- */
+
+extern struct block adreno_gcc, adreno_gpucc, adreno_qfprom;
+extern uint32_t adreno_speed_bin;       /* which of the GPUs of this kind the fuses say this is (step 2) */
+extern bool adreno_cx_ours;             /* step 4 switched CX on: to be switched off if a step failed */
+
+/* Where RPMh has a resource (0: nowhere) and, for a rail, the levels it knows. */
+uint32_t adreno_rpmh_resource(const char *name, uint16_t *levels, unsigned *level_count);
+
+bool adreno_gpucc_answers(void);        /* the GPU's clock controller has the clock its registers need */
+bool adreno_cx_ready(void);             /* CX is on, with the clocks of the register bus and the GMU: else it says what is missing */
+bool adreno_gmu_clocks_run(void);       /* the same without a word, for a block an earlier kernel left */
+bool adreno_cx_power_off(void);         /* true: it is off */
+void adreno_gcc_clocks_back(void);      /* what step 5 turned on outside the block, off again */
+
+/* What a clock runs at, Hz, by the SoC's frequency counter (a GPUCC_DEBUG_ of adreno_regs.h); MEASURE_FAILED. */
+uint32_t adreno_measure(uint32_t select);
+uint32_t adreno_measure_quietly(uint32_t select);
+
+bool adreno_step_outside(void);
+bool adreno_step_fuses(void);
+bool adreno_step_gpucc(void);
+bool adreno_step_cx_power(void);
+bool adreno_step_clocks(void);
+
+/* ---- adreno_memory.c: steps 8 and 9, and what every later step stands on ---- */
 
 /* an entry of the page tables */
 #define PTE_TABLE               3ull
@@ -172,6 +197,7 @@ bool adreno_step_smmu_context(void);
 
 /* ---- adreno.c ---- */
 
-bool adreno_cx_ready(void);
+/* What step 4 does when it finds the GPU block running: an earlier kernel's is stopped as gpu_block_stop() would have. */
+void adreno_stale_stop(void);
 
 #endif /* DARWIN_ADRENO_H */
