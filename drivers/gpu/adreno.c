@@ -526,7 +526,7 @@ static struct block pdc = { "pdc", 0, 0x10000 };        /* soc: adreno { } pdc (
 static bool
 step_gmu_queues(void)
 {
-	static const uint32_t program[5] = { 0xeaaae5a0, 0xe1a1ebab, 0xa2e0a581, 0xecac82e2, 0x0020edad };
+	static const uint32_t program[5] = { RSCC_SEQUENCE_FIRST, 0xe1a1ebab, 0xa2e0a581, 0xecac82e2, 0x0020edad };
 
 	if (!adreno_cx_ready() || !adreno_is.gmu_running) {
 		return false;
@@ -910,6 +910,82 @@ step_core_power(void)
 	get(&gpu, "cp_rb_base", CP_RB_BASE);
 	step_say("THE 3D CORE HAS POWER AND ANSWERS\n");
 	return !adreno_space_faulted(&gmu_space);
+}
+
+/*
+ * The 3D core's own power switch is the GMU's to operate. Where the GMU is gone and has left it
+ * on (it is in reset; it did not answer when told to slumber), the switch is turned off from
+ * here (vendor's a6xx_gmu_suspend): a core that keeps its power while the rest of the block
+ * loses it is found by the next start as the last one left it, in the middle of things.
+ */
+static void
+gx_off(void)
+{
+	uint32_t gx = get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
+
+	if (gx & GDSC_POWER_ON) {
+		put(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR, gx | GDSC_SW_COLLAPSE);
+		wait_for(&adreno_gpucc, GPUCC_GX_GDSCR, GDSC_POWER_ON, 0, 100);
+		get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
+	}
+}
+
+/*
+ * The GMU's channel to RPMh handed over to the always-on sequencer, which drops the GMU's votes (the vendor's
+ * a6xx_rscc_sleep_sequence). Nothing is asked of a channel step 16 has not set up.
+ */
+static void
+gmu_rpmh_sleep(void)
+{
+	if (rd(rscc.base + RSCC_SEQ_MEM_0_DRV0) != RSCC_SEQUENCE_FIRST) {
+		return;
+	}
+	put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 1);
+	if (!wait_for(&rscc, RSCC_RSC_STATUS0_DRV0, RSCC_ASLEEP, RSCC_ASLEEP, 100)) {
+		step_say("the GMU's RPMh channel does not go to sleep\n");
+	}
+	get(&rscc, "rsc_status0_drv0", RSCC_RSC_STATUS0_DRV0);
+	put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 0);
+}
+
+/* The 3D core given back, the GMU told to drop what it holds for it, and the GMU's processor into reset: as far as each of them is up. */
+static void
+gmu_slumber(void)
+{
+	uint32_t slumber[3] = { 0, 0, 0 };
+
+	if (adreno_is.core_on) {
+		put(&gmu, "host2gmu_intr_set", GMU_HOST2GMU_INTR_SET, 1u << 31);
+		adreno_is.core_on = false;
+	}
+	if (adreno_is.gmu_talking) {
+		hfi_send("\"slumber\"", HFI_PREPARE_SLUMBER, slumber, 3);
+		if (!wait_for(&gmu, GMU_AO_GPU_CX_BUSY_STATUS, 1u << 23, 0, 100)) {
+			get(&gmu, "ao_gpu_cx_busy_status", GMU_AO_GPU_CX_BUSY_STATUS);
+		}
+		get(&gmu, "sptprac_pwr_clk_status", GMU_SPTPRAC_PWR_CLK_STATUS);
+		get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
+		adreno_is.gmu_talking = false;
+	}
+	if (adreno_is.gmu_running) {
+		put(&gmu, "cm3_sysreset", GMU_CM3_SYSRESET, 1);
+		adreno_is.gmu_running = false;
+		gx_off();                               /* (a GMU that has slumbered has done it itself) */
+		adreno_is.core_running = false;                      /* (no register of the 3D core is to be reached from here on) */
+	}
+}
+
+/* The same for the GMU an earlier kernel left running, which does not talk to this one: what the stop of the GPU takes down of it. */
+static void
+gmu_stale_stop(void)
+{
+	need(&gmu);
+	need(&rscc);
+	put(&gmu, "cm3_sysreset", GMU_CM3_SYSRESET, 1);
+	gx_off();
+	if (!(rd(rscc.base + RSCC_RSC_STATUS0_DRV0) & RSCC_ASLEEP)) {
+		gmu_rpmh_sleep();
+	}
 }
 
 /* ---- step 18: the 3D core's memory and its microcode -------------------------------------------------------- */
@@ -1378,24 +1454,6 @@ step_frame(void)
  * core given back, the GMU told to drop its votes ("slumber") and stopped, its RPMh channel put
  * to sleep; then the processor into reset and its stream sent nowhere.
  */
-/*
- * The 3D core's own power switch is the GMU's to operate. Where the GMU is gone and has left it
- * on (it is in reset; it did not answer when told to slumber), the switch is turned off from
- * here (vendor's a6xx_gmu_suspend): a core that keeps its power while the rest of the block
- * loses it is found by the next start as the last one left it, in the middle of things.
- */
-static void
-gx_off(void)
-{
-	uint32_t gx = get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
-
-	if (gx & GDSC_POWER_ON) {
-		put(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR, gx | GDSC_SW_COLLAPSE);
-		wait_for(&adreno_gpucc, GPUCC_GX_GDSCR, GDSC_POWER_ON, 0, 100);
-		get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
-	}
-}
-
 /* What step 4 does when it finds the GPU block running: see there. Nothing here has been set up by this kernel. */
 void
 adreno_stale_stop(void)
@@ -1410,16 +1468,7 @@ adreno_stale_stop(void)
 		adreno_cx_power_off();
 		return;
 	}
-	need(&gmu);
-	need(&rscc);
-	put(&gmu, "cm3_sysreset", GMU_CM3_SYSRESET, 1);
-	gx_off();
-	if (rd(rscc.base + RSCC_SEQ_MEM_0_DRV0) == 0xeaaae5a0 && !(rd(rscc.base + RSCC_RSC_STATUS0_DRV0) & RSCC_ASLEEP)) {
-		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 1);
-		wait_for(&rscc, RSCC_RSC_STATUS0_DRV0, RSCC_ASLEEP, RSCC_ASLEEP, 100);
-		get(&rscc, "rsc_status0_drv0", RSCC_RSC_STATUS0_DRV0);
-		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 0);
-	}
+	gmu_stale_stop();
 	if (adreno_smmu_layout()) {
 		adreno_smmu_off(3);
 	}
@@ -1470,7 +1519,6 @@ static bool gpu_gx_lost;                /* the 3D core's half found without powe
 static void
 gpu_block_stop(void)
 {
-	uint32_t slumber[3] = { 0, 0, 0 };
 	bool power_off = adreno_cx_ours;               /* (also where a step failed before the GMU had its memory: steps 5 to 12) */
 
 	bringup.step = 0;
@@ -1485,39 +1533,15 @@ gpu_block_stop(void)
 		    adreno_is.core_stuck ? ", the 3D core's side too, and stays so" : " and let go again",
 		    rd(gpu.base + RBBM_GBIF_HALT_ACK), rd(gbif.base + GBIF_HALT_ACK));
 	}
-	if (adreno_is.core_on) {
-		put(&gmu, "host2gmu_intr_set", GMU_HOST2GMU_INTR_SET, 1u << 31);
-		adreno_is.core_on = false;
-	}
-	if (adreno_is.gmu_talking) {
-		hfi_send("\"slumber\"", HFI_PREPARE_SLUMBER, slumber, 3);
-		if (!wait_for(&gmu, GMU_AO_GPU_CX_BUSY_STATUS, 1u << 23, 0, 100)) {
-			get(&gmu, "ao_gpu_cx_busy_status", GMU_AO_GPU_CX_BUSY_STATUS);
-		}
-		get(&gmu, "sptprac_pwr_clk_status", GMU_SPTPRAC_PWR_CLK_STATUS);
-		get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
-		adreno_is.gmu_talking = false;
-	}
-	if (adreno_is.gmu_running) {
-		put(&gmu, "cm3_sysreset", GMU_CM3_SYSRESET, 1);
-		adreno_is.gmu_running = false;
-		gx_off();                               /* (a GMU that has slumbered has done it itself) */
-		adreno_is.core_running = false;                      /* (no register of the 3D core is to be reached from here on) */
-	}
+	gmu_slumber();
 	if (adreno_is.zap_loaded) {
 		/* the next kernel loads its own: see step_zap_load() */
 		step_say("the zap shader: %s\n", adreno_zap_unload() ? "TrustZone has given it up" :
 		    "TRUSTZONE DOES NOT GIVE IT UP; the next kernel will find it there");
 		adreno_is.zap_loaded = false;
 	}
-	/* vendor's a6xx_rscc_sleep_sequence: the GMU's votes in RPMh are dropped, by the always-on sequencer */
-	if (adreno_is.rsc_awake && rd(rscc.base + RSCC_SEQ_MEM_0_DRV0) == 0xeaaae5a0) {
-		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 1);
-		if (!wait_for(&rscc, RSCC_RSC_STATUS0_DRV0, RSCC_ASLEEP, RSCC_ASLEEP, 100)) {
-			step_say("the GMU's RPMh channel does not go to sleep\n");
-		}
-		get(&rscc, "rsc_status0_drv0", RSCC_RSC_STATUS0_DRV0);
-		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 0);
+	if (adreno_is.rsc_awake) {
+		gmu_rpmh_sleep();
 	}
 	adreno_is.rsc_awake = false;
 	if (adreno_is.gmu_space_on) {

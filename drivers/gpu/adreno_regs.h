@@ -138,6 +138,7 @@
 #define RSCC_PDC_SLAVE_ID_DRV0  (4 * 0x00b)
 #define RSCC_SEQ_BUSY_DRV0      (4 * 0x101)
 #define RSCC_SEQ_MEM_0_DRV0     (4 * 0x180)
+#define RSCC_SEQUENCE_FIRST     0xeaaae5a0u     /* the first word of the sequence step 16 puts there */
 #define RSCC_TCS0_DRV0_STATUS   (4 * 0x346)
 #define RSCC_ASLEEP             (1u << 16)      /* of rsc_status0: handed over to the always-on sequencer */
 #define RSCC_DRV_CONFIG         0x00c
