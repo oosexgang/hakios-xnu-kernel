@@ -330,13 +330,16 @@ rcg_set_for(uint32_t rate)
 	switch (rate * sampling) {
 	case 115200u * 16:
 	case 115200u * 32:
-		m = 384, n = 15625;
+		m = 384;
+		n = 15625;
 		break;
 	case 3200000u * 16:
-		m = 64, n = 375;
+		m = 64;
+		n = 375;
 		break;
 	case 3200000u * 32:
-		m = 128, n = 375;
+		m = 128;
+		n = 375;
 		break;
 	default:
 		return false;
