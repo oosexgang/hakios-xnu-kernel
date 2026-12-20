@@ -1,11 +1,25 @@
 /*
- * What the drivers of one Qualcomm SoC share while each starts its own part beside the others: the
- * mailbox to the always-on processor (one message at a time), the allocation of items in the shared
- * memory (whose hardware lock both the Wi-Fi and the audio DSP take under the same number, so it does not
- * keep the two apart), RPMh's sequencer (TCS 0 of the RSC), and a free match register and context of the
- * SMMU, found and taken. darwin_wifi.c, darwin_adsp.c, darwin_sound.c and darwin_camera.c use them.
+ * What the drivers of one Qualcomm SoC share (board/soc.h), and the locks around it:
+ *
+ *   darwin_aop_mailbox_lock   the mailbox to the always-on processor: one message at a time
+ *   darwin_smem_alloc_lock    items made in the shared memory: its hardware lock is taken under one number by all of our drivers, so it
+ *                             does not keep two of them apart
+ *   darwin_rsc_lock           RPMh's sequencer (slot set 0 of the RSC): one lock for all who ask RPMh for something, the touch's, the
+ *                             radio's, the memory's, the modem's; two locks let two of them write one slot at once
+ *   darwin_smmu_lock          a free match register and context of the SMMU, found and taken (board/smmu_space.c)
  */
 #include <kern/locks.h>
+#include <mach/vm_param.h>
+#include <vm/memory_types.h>
+#include <sys/systm.h>
+#include "kernel.h"
+#include "board.h"
+#include "mmio.h"
+#include "smem_alloc.h"
+#include "aop_mailbox.h"
+#include "cmd_db.h"
+#include "rpmh.h"
+#include "soc.h"
 
 static LCK_GRP_DECLARE(darwin_soc_lock_group, "darwin-soc");
 
@@ -13,3 +27,131 @@ LCK_MTX_DECLARE(darwin_aop_mailbox_lock, &darwin_soc_lock_group);
 LCK_MTX_DECLARE(darwin_smem_alloc_lock, &darwin_soc_lock_group);
 LCK_MTX_DECLARE(darwin_rsc_lock, &darwin_soc_lock_group);
 LCK_MTX_DECLARE(darwin_smmu_lock, &darwin_soc_lock_group);
+
+void darwin_rpmh_lock(void) { lck_mtx_lock(&darwin_rsc_lock); }
+void darwin_rpmh_unlock(void) { lck_mtx_unlock(&darwin_rsc_lock); }
+
+#define SOC_SAYS_UNSAID         "the SoC file does not say where its processors meet (ipc { })"
+
+/*
+ * Memory of the boot chain's, mapped once. It is memory and not registers: uncached, so that what other processors write is seen,
+ * with no rules of alignment; and from the kernel's own map, as where ml_io_map() puts things there are 8 MB in all. Two who ask at
+ * the same moment map it twice, and one of the mappings is used by all.
+ */
+static const volatile uint8_t *
+soc_memory(const volatile uint8_t **mapped, uint32_t physical, uint32_t size)
+{
+	if (*mapped == NULL && physical != 0 && size != 0) {
+		*mapped = (const volatile uint8_t *)ml_io_map_unmappable(physical, size, VM_WIMG_WCOMB);
+	}
+	return *mapped;
+}
+
+/* ---- the shared memory -------------------------------------------------------------------------------- */
+
+struct darwin_smem
+darwin_soc_smem(void)
+{
+	static const volatile uint8_t *mapped;
+	const struct darwin_board *board = darwin_board();
+
+	return (struct darwin_smem){ soc_memory(&mapped, board->ipc.smem, board->ipc.smem_size), mapped != NULL ? board->ipc.smem_size : 0 };
+}
+
+const char *
+darwin_soc_smem_make(uint32_t partition, uint32_t item, uint32_t bytes, uint32_t *holder)
+{
+	static vm_offset_t hardware_lock;
+	const struct darwin_smem area = darwin_soc_smem();
+	const char *problem = SOC_SAYS_UNSAID;
+
+	*holder = 0;
+	lck_mtx_lock(&darwin_smem_alloc_lock);
+	if (hardware_lock == 0 && darwin_board()->ipc.smem_lock != 0) {
+		hardware_lock = ml_io_map(darwin_board()->ipc.smem_lock, 0x1000);
+	}
+	if (hardware_lock != 0 && area.at != NULL) {
+		problem = darwin_smem_make(&area, hardware_lock, partition, (uint16_t)item, bytes, holder);
+	}
+	lck_mtx_unlock(&darwin_smem_alloc_lock);
+	return problem;
+}
+
+/* ---- the always-on processor --------------------------------------------------------------------------- */
+
+static struct aop_mailbox soc_mailbox = { .size = 0x400 };      /* (its box: 0 until it is open) */
+
+/* With darwin_aop_mailbox_lock held. */
+static const char *
+soc_mailbox_open(bool *was_open)
+{
+	const struct darwin_board *board = darwin_board();
+
+	*was_open = false;
+	if (board->ipc.aoss == 0 || board->ipc.ipcc == 0) {
+		return SOC_SAYS_UNSAID;
+	}
+	if (soc_mailbox.at == 0) {
+		soc_mailbox.at = ml_io_map(board->ipc.aoss, soc_mailbox.size);
+		soc_mailbox.doorbells = ml_io_map(board->ipc.ipcc, 0x1000);
+	}
+	return aop_open(&soc_mailbox, was_open);
+}
+
+const char *
+darwin_soc_aop_open(bool *was_open)
+{
+	const char *problem;
+
+	lck_mtx_lock(&darwin_aop_mailbox_lock);
+	problem = soc_mailbox_open(was_open);
+	lck_mtx_unlock(&darwin_aop_mailbox_lock);
+	return problem;
+}
+
+const char *
+darwin_soc_aop_send(const char *text, bool leaving)
+{
+	const char *problem = NULL;
+	bool was_open;
+
+	if (leaving) {
+		return aop_send(&soc_mailbox, text);    /* (which says so if it is not open) */
+	}
+	lck_mtx_lock(&darwin_aop_mailbox_lock);
+	if (soc_mailbox.box == 0) {
+		problem = soc_mailbox_open(&was_open);
+	}
+	if (problem == NULL) {
+		problem = aop_send(&soc_mailbox, text);
+	}
+	lck_mtx_unlock(&darwin_aop_mailbox_lock);
+	return problem;
+}
+
+/* ---- what RPMh can switch ------------------------------------------------------------------------------ */
+
+const struct cmd_db_header *
+darwin_soc_cmd_db(void)
+{
+	static const volatile uint8_t *mapped;
+	const struct cmd_db_header *db = (const struct cmd_db_header *)(uintptr_t)
+	    soc_memory(&mapped, darwin_board()->rpmh.cmd_db, darwin_board()->rpmh.cmd_db_size);
+
+	return darwin_cmd_db_valid(db) ? db : NULL;
+}
+
+int
+darwin_soc_rail(const char *name, uint32_t level, uint32_t *address)
+{
+	uint16_t levels[16];
+	unsigned count = 0;
+
+	*address = darwin_cmd_db_levels(darwin_soc_cmd_db(), darwin_board()->rpmh.cmd_db_size, name, levels, 16, &count);
+	for (unsigned l = 0; *address != 0 && l < count; l++) {
+		if (levels[l] >= level) {
+			return (int)l;
+		}
+	}
+	return -1;
+}
