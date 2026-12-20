@@ -192,7 +192,7 @@ shared_memory(void)
 	smem_bytes = aligned_alloc(4096, SMEM_BYTES);
 	memset(smem_bytes, 0, SMEM_BYTES);
 	memcpy(smem_bytes + TABLE, &table, sizeof(table));
-	smem_partition_at(OURS_WITH_ADSP, 0x40000, SMEM_US, SMEM_ADSP);
+	smem_partition_at(OURS_WITH_ADSP, 0x40000, SMEM_US, REMOTE_HOST);
 }
 
 /* GLINK's descriptor and two queues of 4K, found by the driver as step 8 finds them */
@@ -414,7 +414,7 @@ intent_answer_own_channel(void)
 static void
 dsp_gives_up(void)
 {
-	struct smp2p item = { .magic = SMP2P_MAGIC, .version = 1, .local = SMEM_ADSP, .remote = SMEM_US, .total = 16, .valid = 1 };
+	struct smp2p item = { .magic = SMP2P_MAGIC, .version = 1, .local = REMOTE_HOST, .remote = SMEM_US, .total = 16, .valid = 1 };
 	uint32_t intent[2] = { 0x200, 3 }, item_at;
 	uint64_t began;
 	thread_t thread;
@@ -458,7 +458,7 @@ dsp_text_filtered(void)
 {
 	static const char words[] = "fatal\x1b[2J\r\nerr:\x07";
 	static const char channel[] = "\x1b[31mDIAG\x07";
-	struct smp2p item = { .magic = SMP2P_MAGIC, .version = 1, .local = SMEM_ADSP, .remote = SMEM_US, .total = 16, .valid = 2 };
+	struct smp2p item = { .magic = SMP2P_MAGIC, .version = 1, .local = REMOTE_HOST, .remote = SMEM_US, .total = 16, .valid = 2 };
 
 	phone();
 	shared_memory();

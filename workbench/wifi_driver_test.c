@@ -280,7 +280,7 @@ shared_memory(void)
 	smem_bytes = aligned_alloc(4096, SMEM_BYTES);
 	memset(smem_bytes, 0, SMEM_BYTES);
 	memcpy(smem_bytes + TABLE, &table, sizeof(table));
-	smem_partition_at(OURS_WITH_WPSS, 0x40000, SMEM_US, SMEM_WPSS);
+	smem_partition_at(OURS_WITH_WPSS, 0x40000, SMEM_US, REMOTE_HOST);
 }
 
 /* GLINK's descriptor and two queues of 4K, found by the driver as step 12 finds them */

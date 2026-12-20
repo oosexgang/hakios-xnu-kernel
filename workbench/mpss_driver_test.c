@@ -181,9 +181,9 @@ static void
 shared_memory(void)
 {
 	struct smem_table table = { .magic = "$TOC", .version = 1, .count = 1 };
-	struct smem_table_entry entry = { .offset = OURS_WITH_MPSS, .size = 0x40000, .host0 = SMEM_US, .host1 = SMEM_MPSS,
+	struct smem_table_entry entry = { .offset = OURS_WITH_MPSS, .size = 0x40000, .host0 = SMEM_US, .host1 = REMOTE_HOST,
 		                          .cacheline = 64 };
-	struct smem_partition header = { .magic = "$PRT", .host0 = SMEM_US, .host1 = SMEM_MPSS, .size = 0x40000,
+	struct smem_partition header = { .magic = "$PRT", .host0 = SMEM_US, .host1 = REMOTE_HOST, .size = 0x40000,
 		                         .free_uncached = sizeof(header), .free_cached = 0x40000 };
 
 	smem_bytes = aligned_alloc(4096, SMEM_BYTES);
