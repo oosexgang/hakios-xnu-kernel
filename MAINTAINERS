@@ -365,6 +365,8 @@ F:	drivers/board/smmu_space.c
 F:	drivers/board/smmu_space.h
 F:	drivers/board/scm.h
 F:	drivers/board/mdt.h
+F:	drivers/board/mdt_loader.h
+F:	drivers/board/mdt_loader.c
 F:	drivers/board/text.h
 F:	drivers/board/ipc.h
 F:	drivers/board/aop_mailbox.h
@@ -394,6 +396,7 @@ T:	workbench/smem_test.c
 T:	workbench/smp2p_side_test.c
 T:	workbench/smem_alloc_test.c
 T:	workbench/mdt_test.c
+T:	workbench/mdt_loader_test.c
 T:	workbench/text_test.c
 T:	workbench/ipc_test.c
 T:	workbench/aop_mailbox_test.c

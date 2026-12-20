@@ -56,6 +56,7 @@ hardware has a test of its own in `workbench/`.
 | `board/glink_queue.h` | The two queues GLINK runs over in that memory: the arithmetic of their marks, the messages' commands and how long each message is. | — |
 | `board/glink.h` | Named channels of packets to a processor that runs its own firmware: one engine, `board/glink.c`, for the drivers of the audio DSP, the modem and the Wi-Fi DSP. A driver describes its link and its channels, and calls `darwin_glink_start()`, `_receive()`, `_send()`. | `ipc { }` |
 | `board/mdt.h` | A processor's firmware image as Qualcomm splits it: the header file checked, its segments, which are loaded and whether each lies in the processor's memory. | The board's `adsp { }`, `wifi { }` (the memory) |
+| `board/mdt_loader.h` | A processor's firmware from its files to its start: read and checked, its header to TrustZone, the segments put in their place and read back, started, stopped. | — |
 | `board/firmware.h` | `darwin_firmware_read()`: a file of the phone's firmware, whole, from the small image, the loader's pack or the root file system; given back or not by whose memory it is. | — |
 | `board/text.h` | `darwin_printable()`: text another processor or the network wrote, made fit for the log and a sysctl: what is not printable is a `?`. | — |
 | `board/smmu.h` | The SMMU's registers (an MMU-500): stream matching, context banks, the translation settings. | `smmu { }` (where it is, and the parts' streams) |
