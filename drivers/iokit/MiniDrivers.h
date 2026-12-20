@@ -4,10 +4,15 @@
  * (GenericARMPE) starts them once the registry is up.
  *
  *   MiniIOSurface.cpp              IOSurface: pixel buffers shared between processes
+ *     MiniIOSurfaceUserClient.cpp  ... and what processes call to make, find, lock and share them
  *   MiniIOMobileFramebuffer.cpp    IOMobileFramebuffer: the display (the boot framebuffer)
+ *     MiniIOMobileFramebufferUserClient.cpp  ... and what the window server calls (swaps, vsync)
+ *   MiniIOAccelerator.cpp          IOAcceleratorES: the accelerator CoreAnimation waits for (Metal's plug-in)
  *   MiniAppleKeyStore.cpp          AppleKeyStore: the keybag of a device without a passcode
  *   MiniIONetworkStack.cpp         IONetworkStack: what configd's interface namer waits for
  *   MiniIOReport.cpp               IOReportHub: what libIOReport reads the drivers' reports through
+ *   MiniFairPlay.cpp               FairPlay's service as adid reaches for it, with nothing behind it
+ *   MiniIOHIDResource.cpp          IOHIDResource: the virtual HID devices user space makes
  */
 #ifndef _IOKIT_MINIDRIVERS_H
 #define _IOKIT_MINIDRIVERS_H
