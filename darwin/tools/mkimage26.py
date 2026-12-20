@@ -19,7 +19,7 @@ usage: [IOS=DIR] [WALLPAPER=COLOUR] [METAL=1] mkimage26.py [--min | --prune] [--
           the frameworks' resources whole as well (flash_resource: models, tables; 2.6 GB more)
 
 /System/Library/Extensions/DarwinMetal.bundle leads to /darwin/lib/DarwinMetal.bundle, the plug-in Metal opens
-when the kernel names it (boot-arg metal=1; components/metal/plugin/plugin, built by darwin/userland/metal.sh into the small image).
+when the kernel names it (boot-arg metal=1; graphics/arcturus/runtime, built by darwin/userland/metal.sh into the small image).
 
 /sbin/launchd is our stage0 ($OBJ/stage0, which darwin/userland/root26-darwin.sh builds: it mounts the small image
 on /darwin and runs its init), the real one /sbin/launchd.darwin. With LAUNCHDAEMONS=DIR (darwin/userland/root26-darwin.sh writes $IOS/jobs26)
