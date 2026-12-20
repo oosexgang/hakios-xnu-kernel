@@ -22,13 +22,13 @@
  *   - the modem receive endpoint (16, channel 7): IP packets from the modem, QMAP-framed, several
  *     per buffer (the IPA aggregates them until 12 KB or 500 us).
  * No checksum offload, no status packets: the network stack computes its checksums itself and
- * the modem is told QMAP without checksum (darwin_mpss.c, WDA Set Data Format).
+ * the modem is told QMAP without checksum (board/mpss.c, WDA Set Data Format).
  *
  * All of this is done before the modem starts (Linux does the same): the tables the commands
  * write hold pointers to one "zero rule", and the modem then writes its own rules into its part
  * of them. The IPA reaches this memory through the SMMU context the modem driver gave it, which
  * shows DDR as it is (physical addresses). The memory is cached for us, so every buffer is
- * written back and dropped from the cache (dc civac) before the hardware looks at it and before
+ * written back and dropped from the cache (board/cache.h) before the hardware looks at it and before
  * we look at what the hardware wrote.
  *
  * modem_ipa_data_off=1: none of this. modem_ipa_data_trace=1: a line per packet.
@@ -45,8 +45,11 @@
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 #include <sys/board/ipa.h>
 #include "kernel.h"
+#include "cache.h"
 #include "ipa_memory.h"
 #include "board.h"
+#define DARWIN_MMIO_SYNC             /* (a doorbell after what it rings for) */
+#include "mmio.h"
 
 static LCK_GRP_DECLARE(ipa_lock_group, "darwin-ipa");
 static LCK_MTX_DECLARE(ipa_lock, &ipa_lock_group);
@@ -63,31 +66,10 @@ static LCK_MTX_DECLARE(ipa_lock, &ipa_lock_group);
 
 static vm_offset_t ipa_regs, gsi_regs;         /* gsi_regs: from GSI_FROM on */
 
-static inline uint32_t
-ipa_rd(uint32_t offset)
-{
-	return *(volatile uint32_t *)(ipa_regs + offset);
-}
-
-static inline void
-ipa_wr(uint32_t offset, uint32_t value)
-{
-	*(volatile uint32_t *)(ipa_regs + offset) = value;
-	__asm__ volatile ("dsb sy" ::: "memory");
-}
-
-static inline uint32_t
-gsi_rd(uint32_t offset)
-{
-	return *(volatile uint32_t *)(gsi_regs + (offset - GSI_FROM));
-}
-
-static inline void
-gsi_wr(uint32_t offset, uint32_t value)
-{
-	*(volatile uint32_t *)(gsi_regs + (offset - GSI_FROM)) = value;
-	__asm__ volatile ("dsb sy" ::: "memory");
-}
+static inline uint32_t ipa_rd(uint32_t offset) { return rd(ipa_regs + offset); }
+static inline void ipa_wr(uint32_t offset, uint32_t value) { wr(ipa_regs + offset, value); }
+static inline uint32_t gsi_rd(uint32_t offset) { return rd(gsi_regs + (offset - GSI_FROM)); }
+static inline void gsi_wr(uint32_t offset, uint32_t value) { wr(gsi_regs + (offset - GSI_FROM), value); }
 
 /* The GSI's registers for our execution environment (EE 0; another EE's are 0x4000 further) */
 #define CH_CNTXT(c, n)          (0xf000 + 0x80 * (c) + 4 * (n))        /* n 0..3: type/dir/event ring/state, length, address */
@@ -173,7 +155,7 @@ dma_page(struct dma *d)
 	}
 	d->virt = virt;
 	d->phys = kvtophys(virt);
-	FlushPoC_DcacheRegion(virt, PAGE_SIZE);
+	darwin_cache_flush(virt, virt + PAGE_SIZE);
 	return true;
 }
 
@@ -181,10 +163,7 @@ dma_page(struct dma *d)
 static inline void
 dma_sync(vm_offset_t virt, size_t size)
 {
-	vm_offset_t from = virt & ~63ul;
-
-	FlushPoC_DcacheRegion(from, ((virt + size + 63) & ~63ul) - from);
-	__asm__ volatile ("dsb sy" ::: "memory");
+	darwin_cache_flush(virt, virt + size);
 }
 
 /* ---- the channels ------------------------------------------------------------------------------ */
