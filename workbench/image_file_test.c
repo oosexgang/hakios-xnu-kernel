@@ -51,8 +51,32 @@ mdevgetkernelrange(dev_t dev, vm_offset_t *base, uint64_t *size)
 	return 0;
 }
 
+/* the loader's pack of the phone's own firmware: its address and size as /chosen/memory-map has them, none when 0 */
+static uint64_t pack_where[2];
+
+static int
+pack_entry(const DTEntry search __unused, const char *path, DTEntry *entry)
+{
+	*entry = (DTEntry)&pack_where;
+	return strcmp(path, "/chosen/memory-map") == 0 && pack_where[0] != 0 ? kSuccess : kError;
+}
+
+static int
+pack_property(const DTEntry entry __unused, const char *name, void const **value, unsigned int *size)
+{
+	*value = pack_where;
+	*size = sizeof(pack_where);
+	return strcmp(name, "FirmwarePack") == 0 ? kSuccess : kError;
+}
+
+vm_offset_t ml_static_ptovirt(vm_offset_t pa) { return pa; }
+
 #define printf said
+#define SecureDTLookupEntry pack_entry
+#define SecureDTGetProperty pack_property
 #include "board/image.c"
+#undef SecureDTGetProperty
+#undef SecureDTLookupEntry
 #undef printf
 
 static int failures;
@@ -100,6 +124,71 @@ static bool
 inside(int which, const uint8_t *data, uint64_t size)
 {
 	return data >= disk[which] && data + size <= disk[which] + disk_size[which];
+}
+
+/* a pack as the loader leaves it (arch/arm64/boot), with entries no loader would write among them */
+static void
+check_pack(void)
+{
+	static _Alignas(8) uint8_t pack[8192];
+	static const struct { const char *name, *text; uint64_t offset, size; } files[] = {
+		{ "novatek_ts_fw.bin", "novatek", 0, 0 },
+		{ "Goodix_fw.bin", "goodix", 0, 0 },
+		{ "outside.bin", NULL, sizeof(pack) - 4, 8 },           /* ends past the pack */
+		{ "wraps.bin", NULL, 4096, UINT64_MAX - 100 },          /* its end is not a number of 64 bits */
+		{ "goodix_fw_2.bin", "goodix", 0, 0 },                  /* the same file again */
+		{ "focaltech_a.bin", "one", 0, 0 },
+		{ "focaltech_b.bin", "another", 0, 0 },
+	};
+	enum { COUNT = sizeof(files) / sizeof(files[0]) };
+	struct firmware_pack_entry *entry = (struct firmware_pack_entry *)(pack + 16);
+	uint32_t *head = (uint32_t *)pack;
+	const uint8_t *data;
+	const char *name = NULL;
+	uint64_t at = 4096, size = 0;
+	unsigned count = 99;
+
+	CHECK(darwin_firmware_pack_file(0, &name, &size) == NULL, "no pack: no file");
+	head[0] = FIRMWARE_PACK_MAGIC;
+	head[1] = COUNT + 1;
+	for (unsigned i = 0; i < COUNT; i++) {
+		strlcpy(entry[i].name, files[i].name, sizeof(entry[i].name));
+		entry[i].offset = files[i].text != NULL ? at : files[i].offset;
+		entry[i].size = files[i].text != NULL ? strlen(files[i].text) : files[i].size;
+		if (files[i].text != NULL) {
+			memcpy(pack + at, files[i].text, strlen(files[i].text));
+			at += 64;
+		}
+	}
+	memset(entry[COUNT].name, 'n', sizeof(entry[COUNT].name));      /* (a name that does not end) */
+	entry[COUNT].offset = 4096;
+	entry[COUNT].size = 1;
+	pack_where[0] = (uint64_t)(uintptr_t)pack;
+	pack_where[1] = sizeof(pack);
+
+	data = darwin_image_file("fw", "NOVATEK_TS_FW.BIN", &size, NULL);
+	CHECK(data != NULL && size == 7 && memcmp(data, "novatek", 7) == 0, "a file no RAM disk has comes from the pack, whatever its case");
+	data = darwin_image_file("fw", "goodix*", &size, NULL);
+	CHECK(data != NULL && size == 6 && memcmp(data, "goodix", 6) == 0, "one by the beginning of its name");
+	CHECK(darwin_image_file("fw", "outside.bin", &size, NULL) == NULL, "an entry past the pack's end is no file");
+	CHECK(darwin_image_file("fw", "wraps.bin", &size, NULL) == NULL, "nor one whose size wraps");
+	CHECK(darwin_firmware_pack_file(1, &name, &size) != NULL && strcmp(name, "Goodix_fw.bin") == 0, "the second one: %s", name);
+	CHECK(darwin_firmware_pack_file(2, &name, &size) != NULL && strcmp(name, "goodix_fw_2.bin") == 0,
+	    "from the third on, the two that are no files passed over: %s", name);
+	CHECK(darwin_firmware_pack_file(COUNT, &name, &size) == NULL, "nothing after the last, nor one whose name does not end");
+
+	CHECK(darwin_firmware_pack_only("goodix", ".bin", &name, &size, &count) != NULL && count == 1,
+	    "the same file under two names is one: %u", count);
+	CHECK(darwin_firmware_pack_only("focaltech", ".bin", &name, &size, &count) == NULL && count == 2,
+	    "two different ones: neither, and how many there are: %u", count);
+	CHECK(darwin_firmware_pack_only("synaptics", ".bin", &name, &size, &count) == NULL && count == 0, "none: %u", count);
+
+	head[1] = UINT32_MAX;
+	CHECK(darwin_firmware_pack_file(0, &name, &size) == NULL, "more entries than the pack has room for: no pack");
+	head[1] = COUNT;
+	head[0] ^= 1;
+	CHECK(darwin_firmware_pack_file(0, &name, &size) == NULL, "another magic: no pack");
+	pack_where[0] = 0;
 }
 
 int
@@ -154,6 +243,8 @@ main(int argc, char **argv)
 	longname[sizeof(longname) - 1] = 0;
 	CHECK(darwin_image_file("fw", longname, &size, NULL) == NULL && strstr(log_text, "is not looked up") != NULL,
 	    "a path too long: nothing, and said: %s", log_text);
+
+	check_pack();
 
 	/* a RAM disk that is not an APFS container */
 	memset(disk[0] + 32, 0, 4);

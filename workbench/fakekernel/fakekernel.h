@@ -20,8 +20,11 @@
 #endif
 #include <sys/types.h>
 
+#undef __printflike
 #define __printflike(a, b)      __attribute__((format(printf, a, b)))
+#undef __unused
 #define __unused                __attribute__((unused))
+#undef __DEVOLATILE
 #define __DEVOLATILE(type, var) ((type)(uintptr_t)(volatile void *)(var))
 #define MIN(a, b)               ((a) < (b) ? (a) : (b))
 #define MAX(a, b)               ((a) > (b) ? (a) : (b))
@@ -101,6 +104,7 @@ bool thread_call_cancel(thread_call_t call);
 #define Z_ZERO                          0
 #define kalloc_type(type, flags)        ((type *)calloc(1, sizeof(type)))
 #define kfree_type(type, pointer)       free(pointer)
+#undef __DECONST
 #define __DECONST(type, var)            ((type)(uintptr_t)(const void *)(var))
 #define os_atomic_add(pointer, value, order)    __sync_add_and_fetch((pointer), (value))
 #define os_atomic_inc(pointer, order)           __sync_add_and_fetch((pointer), 1)
@@ -132,7 +136,6 @@ void kmem_free(void *map, vm_offset_t address, vm_size_t size);
 void IOSleep(unsigned int milliseconds);
 #define VM_WIMG_DEFAULT                 0       /* how memory is mapped (vm/memory_types.h): the host maps nothing */
 #define VM_WIMG_WCOMB                   1
-uint32_t crc32(uint32_t crc, const void *data, size_t size);    /* libkern/crc.h: zlib's */
 
 /* processes (sys/proc.h): the calling one is fake_pid, and the processes alive are it, fake_other_pid (0: none) and the
  * kernel's, pid 0, which proc_find() finds as XNU's does */
@@ -378,6 +381,7 @@ size_t mbuf_len(mbuf_t m);
 void *mbuf_data(mbuf_t m);
 void mbuf_freem(mbuf_t m);
 typedef uint64_t user_addr_t;
+#undef USER_ADDR_NULL
 #define USER_ADDR_NULL                  ((user_addr_t)0)
 #ifndef EAUTH
 #define EAUTH                           80

@@ -16,7 +16,6 @@ const char *board = "";
 static pthread_mutex_t big = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t woken;
 static uint64_t wake_generation;
-static __thread void *wait_event;
 static __thread uint64_t wait_until_ns, wait_generation;
 char log_text[1 << 16];
 static size_t log_length;
@@ -74,7 +73,6 @@ assert_wait(void *event, int interruptible __unused)
 		now();
 	}
 	pthread_mutex_lock(&big);
-	wait_event = event;
 	wait_until_ns = 0;
 	wait_generation = wake_generation;
 	pthread_mutex_unlock(&big);
@@ -84,7 +82,6 @@ void
 assert_wait_timeout(void *event, int interruptible __unused, uint32_t interval, uint64_t scale)
 {
 	pthread_mutex_lock(&big);
-	wait_event = event;
 	wait_until_ns = mach_absolute_time() + interval * scale;
 	wait_generation = wake_generation;
 	pthread_mutex_unlock(&big);
@@ -124,7 +121,6 @@ thread_block(thread_continue_t continuation __unused)
 			pthread_cond_wait(&woken, &big);
 		}
 	}
-	wait_event = NULL;
 	pthread_mutex_unlock(&big);
 	return 0;
 }
@@ -646,6 +642,7 @@ IOSleep(unsigned int milliseconds)
 	usleep(milliseconds * 1000 / fake_delay_divisor);
 }
 
+#include <libkern/crc.h>
 uint32_t
 crc32(uint32_t crc, const void *data, size_t size)
 {
