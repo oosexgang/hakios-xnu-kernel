@@ -527,6 +527,13 @@ def from_dts(text, panel=None):
             streams.setdefault('wifi_stream', first_stream(node))
         if (node.name == 'msm_cam_smmu_ife' or 'msm_cam_smmu_ife' in node.labels) and first_stream(node):
             streams.setdefault('camera_stream', first_stream(node))
+        # ... the audio DSP's for FastRPC (the first of its context banks that is nobody's secret), and the IPA's two
+        if 'qcom,msm-fastrpc-compute-cb' in compatible and strings(node.props.get('label')) == ['adsprpc-smd'] and \
+                'qcom,secure-context-bank' not in node.props and first_stream(node):
+            streams.setdefault('sensors_stream', first_stream(node))
+        for key, kind in (('ipa_stream', 'qcom,ipa-smmu-ap-cb'), ('ipa_uc_stream', 'qcom,ipa-smmu-uc-cb')):
+            if kind in compatible and first_stream(node):
+                streams.setdefault(key, first_stream(node))
         # the audio DSP's reserved memory: what the node that loads "adsp" points at
         if strings(node.props.get('qcom,firmware-name')) == ['adsp']:
             region = referred(tree, node.props.get('memory-region'))

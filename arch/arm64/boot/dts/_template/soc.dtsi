@@ -71,6 +71,10 @@
 		wifi-stream = <0x1c00 0x1>;     // for "wifi-wcn6750": the Wi-Fi DSP's (the iommus of qcom,wpss or its
 		                                // remoteproc node)
 		camera-stream = <0x800 0x4e0>;  // for "camera-sm7325": the IFEs' (the iommus of msm_cam_smmu_ife)
+		sensors-stream = <0x1803 0x0>;  // for the sensor hub (sensors=1): the audio DSP's for FastRPC, the iommus of the
+		                                // first qcom,msm-fastrpc-compute-cb labelled "adsprpc-smd"
+		ipa-stream = <0x480 0x0>;       // for mobile data: the IPA's (the iommus of ipa_smmu_ap), and its
+		ipa-uc-stream = <0x482 0x0>;    // microcontroller's (of ipa_smmu_uc)
 	};
 
 	// The camera subsystem's blocks, for the feature "camera-sm7325". From the SoC's -camera.dtsi (the

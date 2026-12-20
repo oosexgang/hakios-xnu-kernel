@@ -66,6 +66,8 @@ class U64(int):
     """A number of up to 64 bits (an address the loader works with), where int means 32."""
 
 
+# The streams of the SoC's SMMU that parts' DMA comes in on, each [stream ID, mask] (smmu { } of the SoC file)
+SMMU_STREAMS = ('audio_stream', 'wifi_stream', 'camera_stream', 'sensors_stream', 'ipa_stream', 'ipa_uc_stream')
 # key: (type, required). Types: str, int (32-bit), U64, bool, [int] and so on; a tuple of strings is a choice.
 TSENS_MAX = 8   # DARWIN_TSENS_MAX (drivers/board/board.h)
 CAMERA_CLOCKS = 8       # DARWIN_CAMERA_CLOCKS (the same)
@@ -102,8 +104,7 @@ SOC_SCHEMA = {
     'adreno': {'gpu': (int, True), 'gmu': (int, True), 'gpucc': (int, True), 'cx_misc': (int, True), 'rscc': (int, True),
                'smmu': (int, True), 'pdc': (int, True), 'qfprom': (int, True), 'tsens': (int, False)},
     'pins': {'tlmm': (int, True)},
-    'smmu': {'apps': (int, True), 'audio_stream': ([int], False), 'wifi_stream': ([int], False),
-             'camera_stream': ([int], False)},
+    'smmu': {'apps': (int, True), **{key: ([int], False) for key in SMMU_STREAMS}},
     'camera': {'camcc': (int, True), 'ife': (int, True), 'csid': (int, True), 'csiphy': (int, True),
                **{key: (int, True) for key in CAMCC_OFFSETS + CAMCC_SOURCES},
                **{key: ([int], True) for key in CAMCC_LISTS + tuple(CAMCC_PLLS)}},
@@ -638,7 +639,7 @@ def load_soc(path, problems):
                          'multiples of 4, below 0x100000')
     smmu = data.get('smmu')
     if isinstance(smmu, dict):
-        for key in ('audio_stream', 'wifi_stream', 'camera_stream'):
+        for key in SMMU_STREAMS:
             if key in smmu and (len(smmu[key]) != 2 or any(not 0 <= v <= 0x7fff for v in smmu[key])):
                 problems.add(f'{shown(path)} [smmu]', f'{key} is a stream ID and its mask (the device tree\'s iommus), '
                              'two numbers of 15 bits')
@@ -1089,7 +1090,7 @@ def table_text(socs, boards):
                     '\t\t},']
         if 'smmu' in soc:
             streams = ''.join(f', .{key} = {{ {soc["smmu"][key][0]:#x}, {soc["smmu"][key][1]:#x} }}'
-                              for key in ('audio_stream', 'wifi_stream', 'camera_stream') if key in soc['smmu'])
+                              for key in SMMU_STREAMS if key in soc['smmu'])
             out.append(f'\t\t.smmu = {{ .apps = {soc["smmu"]["apps"]:#010x}{streams} }},')
         ipc = soc.get('ipc')
         if ipc:

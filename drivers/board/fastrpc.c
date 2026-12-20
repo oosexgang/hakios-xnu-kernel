@@ -50,6 +50,7 @@
 #include "log.h"
 #include "time.h"
 #include "cache.h"
+#include "board.h"
 #include "smmu_space.h"
 
 extern lck_mtx_t darwin_smmu_lock;
@@ -58,15 +59,16 @@ static LCK_GRP_DECLARE(frpc_lock_group, "darwin-fastrpc");
 
 DARWIN_DEFINE_LOG(tell, DARWIN_LOG_BOTH)
 
-/* ---- the DSP's view of our memory: stream 0x1803 of the SMMU (board/smmu_space.h) ---------------------------- */
+/* ---- the DSP's view of our memory: a stream of the SMMU (board/smmu_space.h) ----------------------------------- */
 
-#define FRPC_STREAM             0x1803
-#define FRPC_STREAM_BITS        (3ull << 32)    /* the stream's low bits (0x1803 & 0xf), where the DSP takes them from */
+#define FRPC_STREAM             (darwin_board()->smmu.sensors_stream[0])        /* the SoC file's smmu { } */
+#define FRPC_STREAM_MASK        (darwin_board()->smmu.sensors_stream[1])
+#define FRPC_STREAM_BITS        ((uint64_t)(FRPC_STREAM & 0xf) << 32)   /* the stream's low bits, where the DSP takes them from */
 #define FRPC_ADDRESSES          0x40000000ull   /* where our memory is in the stream's space */
 #define POOL_PAGES              1024            /* 4 MB: the calls' arguments, and what the DSP asks for */
 #define CALL_BYTES              (512 * 1024)    /* the first of it: one call's arguments at a time */
 
-static struct darwin_smmu_space space = { .who = "fastrpc", .say = tell, .stream = { { FRPC_STREAM, 0 } }, .streams = 1 };
+static struct darwin_smmu_space space = { .who = "fastrpc", .say = tell, .streams = 1 };
 static vm_offset_t pool;                /* POOL_PAGES of ours */
 static uint32_t pool_used = CALL_BYTES; /* what apps_mem has given the DSP, behind the calls' part */
 
@@ -74,6 +76,12 @@ static uint32_t pool_used = CALL_BYTES; /* what apps_mem has given the DSP, behi
 static bool
 pool_shown(void)
 {
+	if (FRPC_STREAM == 0) {
+		tell("fastrpc: the SoC file does not say which stream of the SMMU the audio DSP comes in on (smmu { } sensors-stream)\n");
+		return false;
+	}
+	space.stream[0].id = FRPC_STREAM;
+	space.stream[0].mask = FRPC_STREAM_MASK;
 	if (pool == 0 && kmem_alloc(kernel_map, &pool, POOL_PAGES * 4096, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) !=
 	    KERN_SUCCESS) {
 		pool = 0;
