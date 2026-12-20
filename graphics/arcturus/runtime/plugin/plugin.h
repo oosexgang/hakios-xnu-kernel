@@ -1,0 +1,706 @@
+/*
+ * ArcturusEngine: the Metal plug-in of darwin, over the C interface of arcturus-engine.
+ *
+ * Metal.framework finds a GPU by reading MetalPluginName and MetalPluginClassName off the IOAcceleratorES service
+ * (docs: the kernel's IOAcceleratorES::setProperties, behind boot-arg metal=1), opens
+ * /System/Library/Extensions/<name>.bundle with NSBundle, takes the class the second property names and sends it
+ * -initWithAcceleratorPort:. That object is the device; everything Metal does afterwards it does by sending that object
+ * and the objects it hands out the selectors of its protocols. The files of this directory are those objects,
+ * a file a part; this header has what they share: the private classes of Metal they stand on, their own classes, and what
+ * the parts use of one another. The GPU work itself -- memory,
+ * the compiler, command buffers, the ring -- is arcturus-engine's (include/arcturus-engine/arcturus_engine.h), linked in as a
+ * static library; nothing here touches a register or a packet.
+ *
+ * It began as vcvkk's plug-in (github.com/vcvkk/darwin-redwood, branch darwin-workspace, userland/src/ArcturusEngine.m
+ * at eb9fdf5), the one that serves CoreAnimation's window server. This tree added CoreAnimation's shaders chosen by pipeline
+ * (shaders.m), QuartzCore's pipeline library given a default.metallib, stand-ins for functions the library lacks (library.m),
+ * and the device shown to the window server alone (options.m; metal_all=1: all). The library it needs comes from
+ * tools/ca-metallib.py.
+ *
+ * What is written here is written against MEASUREMENTS, taken with an earlier Gallium-based plug-in on the same
+ * phone (iOS 16.5, Metal 306.6.4). Each one is a thing that aborted a process before it was known:
+ *
+ *   - the device class subclasses Metal's private _MTLDevice DIRECTLY. The symbol _OBJC_CLASS_$__MTLDevice links
+ *     because IOGPU.framework imports it; IOGPUMetalDevice, the class Apple's own driver subclasses, cannot be used
+ *     because its init opens the accelerator with IOServiceOpen type 1, which this kernel refuses.
+ *   - the contract MTLAddDevice puts on that object is FOUR methods and one protocol: -initWithAcceleratorPort: not
+ *     nil, -featureProfile (0 is the lowest value whose limits table fills; 2, 3 and 10-12 abort inside Apple's
+ *     initLimits), -maxBufferLength non-zero, -supportsVertexAmplificationCount:, and conformance to <MTLDeviceSPI>,
+ *     which is private, requires 337 methods and is declared here at runtime with class_addProtocol. Both
+ *     conformsToProtocol: checks in MTLAddDevice are asserts: a class without the protocol does not get a nil, it
+ *     gets abort(), and a daemon that aborts is restarted by launchd (88 crashes in 100 s, measured).
+ *   - Apple's own ivars are never laid out here: the few that have to be touched are found BY NAME with
+ *     class_getInstanceVariable, in the Metal this code is actually running against.
+ *   - -[_MTLCommandQueue initWithDevice:descriptor:] and -[_MTLComputePipelineState
+ *     initWithDevice:pipelineStateDescriptor:] assert a non-nil descriptor; the first version of each in the earlier
+ *     plug-in passed nil and was killed by it.
+ *   - -[_MTLCommandBuffer initWithQueue:retainedReferences:synchronousDebugMode:] waits on the queue's 64-slot
+ *     semaphore, and nothing in Metal signals it for a driver that does its own completion: the 65th -commandBuffer
+ *     blocked for four minutes. The slot is given back here when the command buffer completes.
+ *   - -[_MTLCommandEncoder initWithCommandBuffer:] retains the command buffer and -endEncoding is the only thing that
+ *     releases it; -[_MTLCommandEncoder dealloc] aborts with "Command encoder released without endEncoding" (43 times
+ *     in one boot). Every -endEncoding here calls super.
+ *   - -commitWithDeadline: is an abstract method of _MTLCommandBuffer (its body is doesNotRecognizeSelector:), so it
+ *     has to be overridden; so is -setThreadgroupPackingDisabled: of _MTLCommandEncoder.
+ *   - -[_MTLDevice compiler] is a nil-stub and both pipeline entry points route through it, so a driver that leaves
+ *     them alone gets nil and no reason. Metal parses .metallib containers itself (newLibraryWithData: asks the driver
+ *     nothing) and the function's AIR is one call away: -[_MTLFunction bitcodeData] (<MTLFunctionSPI>) returns the
+ *     function's module in LLVM's 0x0B17C0DE wrapper, the same bytes arcturus-engine's own reader finds (checked by
+ *     checksum on every function of a system library). So the pipeline-state entry points are overridden, as Apple's
+ *     own AGX driver overrides them, and the bitcode goes to arcturus_engine_kernel_compile_bitcode.
+ *   - -targetDeviceInfo is a nil-stub of _MTLDevice that respondsToSelector: says yes to, and its one caller
+ *     (QuartzCore asking for its precompiled pipeline library) dereferences the answer: 44 crashes in one boot. It is
+ *     answered with a real struct, as Apple's own branch for a device that does not respond would fill one.
+ *   - rendering (read off the shared cache of this image, 20F66, with the earlier work's tools): the render pipeline
+ *     state's base class is _MTLRenderPipelineState, whose designated initialiser -initWithDevice:pipelineStateDescriptor:
+ *     (0x181a294dc) opens the validation context "Render Pipeline Descriptor Validation", asserts "device must not be
+ *     nil." / "device is not a MTLDevice." / "desc must not be nil." / "desc is not a MTLRenderPipelineDescriptor." and
+ *     one rule about tessellationFactorScaleEnabled with indirect command buffers, then reads label (copied),
+ *     supportIndirectCommandBuffers, textureWriteRoundingMode, meshFunction and, with one, the two mesh threadgroup
+ *     limits -- and NOT the vertex or fragment function, the colour attachments, the vertex descriptor or the sample
+ *     counts. Every one of those is this plug-in's to read, so the pipeline is validated here before super sees the
+ *     descriptor (the context's end is the abort of the sampler lesson). There is no _MTLRenderCommandEncoder: Apple's
+ *     render encoder descends from _MTLCommandEncoder through IOGPUMetalCommandEncoder, so the plug-in's descends from
+ *     _MTLCommandEncoder directly, as the compute one does; -[_MTLCommandBuffer renderCommandEncoderWithDescriptor:]
+ *     does not exist (the selector is the public protocol's and the driver's command buffer answers it, as
+ *     AGXA11FamilyCommandBuffer does), and -[IOGPUMetalRenderCommandEncoder initWithCommandBuffer:descriptor:] drops
+ *     the pass descriptor: the attachments are read here, in full, and nothing of Metal's reads them again.
+ *
+ * And one rule that is a measurement too: EVERYTHING THE PLUG-IN DOES NOT IMPLEMENT REFUSES OUT LOUD. Of the 563
+ * methods the earlier plug-in grew, 181 answered nil, zero or nothing without a line anywhere, and a nil without a
+ * line was the failure mode that cost the most boots: a blit encoder answering nil silently hid that the window
+ * server asked for a texture copy in every boot anybody had read. So every selector a Metal protocol declares and this
+ * plug-in does not answer goes through -forwardInvocation: (hm_forward, refuse.m), which prints the selector, the class and
+ * the caller once (then on powers of two, with the count) and returns zeros, which is what Metal's own nil-stubs
+ * return; a selector no protocol declares prints the same line and then raises, which is what Metal's own abstract
+ * methods do. Nil-stubs INHERITED from Metal's base classes stay silent -- the runtime cannot tell them from a real
+ * method, and only reading the cache can (the private tree's components/metal/tools/metal/absmeth.py did) -- which is why the ones
+ * known to matter are overridden by name here.
+ *
+ * Every line carries the process it was written by: a driver is a library, several Metal clients may be alive in one
+ * boot, and a refusal nobody can attribute is half a refusal. Manual reference counting throughout (no ARC): the plug-in
+ * sends objc_msgSend by hand and installs protocols at runtime, and the private base classes are declared by name
+ * only, nothing of their layout.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#pragma once
+
+#import <Foundation/Foundation.h>
+#include <sys/sysctl.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#import <Metal/Metal.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#include <IOKit/IOKitLib.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <pthread/qos.h>
+#include <execinfo.h>
+#include <ptrauth.h>
+#include <mach-o/dyld.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <dirent.h>
+#include <os/lock.h>
+#include <stdatomic.h>
+#include <unistd.h>
+
+#include "arcturus-engine/arcturus_engine.h"
+#include "../ca_paths.h"
+
+#pragma GCC visibility push(hidden)
+
+/*
+ * (metal_fps, a process other than the window server) a call into this plug-in on the main thread that took 16 ms or
+ * more -- a frame at 60 Hz -- said with its name, how long and when it began, in microseconds of mach_absolute_time as
+ * the "tl:" lines are (inject_sb.c: tl: a, SpringBoard's main-loop turns): "main-slow: WHAT took N ms from US". A
+ * turn of SpringBoard's over 100 ms with such a line inside it is this plug-in's; one without, somebody else's
+ * (waitstack=sbfull and darwin/tools/sbtree.py for what that was). HM_MAIN_TIMED("name") at the top of a method.
+ */
+struct hm_main_timed {
+	const char *what;
+	uint64_t began;                 /* us; 0: not timed (not the main thread, or metal_fps off) */
+};
+
+/* --- the private base classes, by name only ---------------------------------------------------------------- */
+
+/* The designated initialisers are the ones Apple's own driver sends to super (IOGPUMetalCommandQueue,
+ * IOGPUMetalCommandEncoder, AGXA11FamilyComputePipeline), read out of the cache by the earlier work; nothing of any
+ * layout is declared. */
+@interface _MTLDevice : NSObject
+- (instancetype)init;
+@end
+
+@interface _MTLObjectWithLabel : NSObject
+- (instancetype)init;
+- (NSString *)label;   /* the base's own: ivar _label under _labelLock */
+- (void)setLabel:(NSString *)label;
+@end
+
+@interface _MTLResource : _MTLObjectWithLabel
+@end
+
+@interface _MTLCommandQueue : _MTLObjectWithLabel
+- (instancetype)initWithDevice:(id)device descriptor:(id)descriptor;
+- (NSUInteger)maxCommandBufferCount;
+@end
+
+@interface _MTLCommandBuffer : _MTLObjectWithLabel
+- (instancetype)initWithQueue:(id)queue retainedReferences:(BOOL)retained synchronousDebugMode:(BOOL)synchronous;
+@end
+
+@interface _MTLCommandEncoder : _MTLObjectWithLabel
+- (instancetype)initWithCommandBuffer:(id)commandBuffer;
+- (void)endEncoding;
+@end
+
+@interface _MTLComputePipelineState : NSObject
+- (instancetype)initWithDevice:(id)device pipelineStateDescriptor:(id)descriptor;
+@end
+
+/* The render pipeline state's base (what AGXA11FamilyRenderPipeline sends to super). It answers <MTLRenderPipelineState>
+ * itself: -label and -device are ivars its initialiser fills, -gpuResourceID is -gpuHandle is the resourceIndex ivar,
+ * and allocatedSize, imageblockSampleLength, imageblockMemoryLengthForDimensions:, maxTotalThreadsPerThreadgroup and
+ * uniqueIdentifier are nil-stubs (components/metal/tools/metal/absmeth.py over the class: 65 selectors, 5 nil-stubs, 21 ivars). The
+ * initialiser asserts a non-nil _MTLDevice and a non-nil MTLRenderPipelineDescriptor (see the header) and reads six
+ * properties none of which is a function or an attachment, so what is handed to it has been checked here first. */
+@interface _MTLRenderPipelineState : NSObject
+- (instancetype)initWithDevice:(id)device pipelineStateDescriptor:(id)descriptor;
+@end
+
+/* The sampler HAS a base class (ivars _device, _label, _pixelFormat, _resourceIndex, _gpuAddress; it answers its whole
+ * protocol itself), and its designated initialiser -- what AGXA11FamilySampler sends to super -- VALIDATES: it opens Metal's
+ * "New Sampler State Validation" context and records "device must not be nil.", "desc must not be nil.", "desc is not a
+ * MTLSamplerDescriptor.", "filter is not a valid MTLSamplerMinMagFilter." (minFilter, magFilter, mipFilter each < 3),
+ * "addressMode is not a valid MTLSamplerAddressMode." (s, t, r each < 7), the border colour (< 4) and the compare function;
+ * the context's end is _MTLReportFailure, which aborts the process (the frame the earlier plug-in read as
+ * _MTLReportFailure.cold.1 above abort). So every one of those is checked HERE before super is given the descriptor. */
+@interface _MTLSamplerState : NSObject
+- (instancetype)initWithDevice:(id)device samplerDescriptor:(id)descriptor;
+@end
+
+/*
+ * The one struct Metal reads out of a device by raw pointer. Name and field types are Apple's own, from the type
+ * encoding MTLDeviceSPI records for -targetDeviceInfo (r^{MTLTargetDeviceArch=QI*}16@0:8); which field means what was
+ * read off its readers: +0x08 pairs with 1 into a pipeline cache version, +0x10 is formatted into
+ * "<pipelinelib>/pipelines.%s" and must be a C string, +0x00 is read by nothing on that path.
+ */
+struct MTLTargetDeviceArch {
+	uint64_t target;
+	uint32_t version;
+	char *name;
+};
+
+_Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(struct MTLTargetDeviceArch, version) == 8 &&
+	       __builtin_offsetof(struct MTLTargetDeviceArch, name) == 16, "Metal reads the name at +0x10 and the version at +0x8");
+
+/* Metal's buffer table has 31 entries per stage (profile 0's maxVertexBuffers); the compute encoder's is the same size */
+#define HM_MAX_BUFFERS 31
+/* The texture and sampler tables: 128 and 16 are what Apple's AIR modules declare for this phone (air.max_textures 128,
+ * air.max_samplers 16 in every .metallib of the image) and what profile 0 gives samplers (16). arcturus-engine serves the
+ * first 16 texture indices (kernel.hpp: kMaxTextureSlots) and refuses a kernel declaring one beyond that by name at
+ * dispatch; the encoder keeps Metal's full table so that a binding past 16 is stored, not dropped, and the dispatch says why. */
+#define HM_MAX_TEXTURES 128
+#define HM_MAX_SAMPLERS 16
+
+/* --- the classes ------------------------------------------------------------------------------------------- */
+
+@class ArcturusCommandQueue;
+@class ArcturusCommandBuffer;
+
+/* _MTLDevice answers this one itself (it sends the source to MTLCompilerService); the SDK's headers do not say so */
+@interface _MTLDevice (ArcturusSource)
+- (id)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)options error:(NSError **)error;
+@end
+
+/* and this one (MTLPipelineLibraryBuilder::newLibraryWithFile), reading the .pipelinelib directory */
+@interface _MTLDevice (ArcturusPipelineLibrary)
+- (id)newPipelineLibraryWithFilePath:(NSString *)path error:(NSError **)error;
+@end
+
+@interface ArcturusDevice : _MTLDevice {
+	io_service_t _acceleratorService;        /* the IOAcceleratorES service Metal handed us */
+	arcturus_engine_device *_gpu;               /* arcturus-engine's device: the kernel's DarwinGPU client */
+	struct MTLTargetDeviceArch _target;      /* answered by pointer: see -targetDeviceInfo */
+	char _targetName[96];                    /* the bytes _target.name points at, inside the object */
+	id _architecture;                        /* iOS 26 and later: -targetDeviceArchitecture's object, made once */
+	NSString *_name;
+}
+- (arcturus_engine_device *)darwinDevice;
+@end
+
+@interface ArcturusBuffer : _MTLResource {
+	ArcturusDevice *_device;
+	arcturus_engine_buffer *_buffer;
+	/* a no-copy buffer's own pages and the block Metal promises to call when the buffer goes (see
+	 * -newBufferWithBytesNoCopy:...) */
+	void (^_deallocator)(void *, NSUInteger);
+	void *_callerBytes;
+	NSUInteger _callerLength;
+}
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device length:(NSUInteger)length;
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device length:(NSUInteger)length zero:(BOOL)zero;
+- (void)darwinSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length;
+- (arcturus_engine_buffer *)darwinBuffer;
+- (void *)contents;
+@end
+
+/*
+ * A texture: arcturus-engine's, one 2D level in GPU memory of its own, laid out as the GPU reads it (linear rows of
+ * -bufferBytesPerRow bytes). Metal has no _MTLTexture base class to inherit from -- Apple's chain is AGXTexture :
+ * IOGPUMetalTexture : IOGPUMetalResource : _MTLResource, and IOGPU never loads here -- so the class subclasses _MTLResource
+ * directly and declares <MTLTexture>, <MTLTextureSPI>, <MTLTextureImplementation> and <MTLResourceSPI> at +load, the road
+ * the other classes take. Metal reads no ivar of a texture: every fact about one is asked by selector, which is why every
+ * member of those protocols that has a value here answers it below and none is left to the catch-all's zeros -- a width of
+ * zero, pixel format 0 (Invalid), a swizzle of four zeros (every channel reads 0) and NO to isComplete would each be
+ * wrong without a word.
+ */
+@interface ArcturusTexture : _MTLResource {
+	ArcturusDevice *_device;
+	arcturus_engine_texture *_texture;
+	MTLTextureUsage _usage;             /* what arcturus-engine was given: ShaderRead, ShaderWrite, or both */
+	MTLResourceOptions _askedOptions;   /* the descriptor's, for -unfilteredResourceOptions; what was GIVEN is shared memory */
+	BOOL _memoryless;                   /* asked for with MTLStorageModeMemoryless: nothing of it is kept past a pass */
+	BOOL _poolable;                     /* ... and made by arcturus_engine_texture_new_levels: its memory goes to hm_memoryless_give */
+	unsigned _shape[5];                 /* ... its type, format, width, height and levels there */
+	BOOL _allowGPUOptimizedContents;    /* the descriptor's word; the layout is linear either way */
+	uint64_t _uniqueIdentifier;         /* from a counter, never 0 and never the object's address: see hm_next_resource_id */
+	IOSurfaceRef _iosurface;            /* the surface whose pixels the texture's rows are (retained), NULL for one of its own */
+	NSUInteger _iosurfacePlane;
+	BOOL _shadow;                       /* the rows are a copy of _iosurface's, refreshed when its seed moves (see below) */
+	uint32_t _shadowSeed;
+	uint8_t *_shadowBase;               /* ... and, for a copy something writes, the surface's rows as the copy last took them */
+	arcturus_engine_texture *_turnedSurface; /* a framebuffer with a rotation: the surface itself, upright, that _texture is turned into */
+	unsigned _turn;                     /* ... by this a6xx_rotation (the 2D engine's, probe "2D rotation") */
+	ArcturusTexture *_parent;        /* a view: _texture is the parent's and is freed with it, not with the view... */
+	BOOL _ownsView;                     /* ...unless the view names a level or slices of it: then _texture is the core's
+	                                     * own view of the parent's memory (Texture::view), and is the view's to free */
+	NSUInteger _parentLevel, _parentSlice;
+	BOOL _swizzled;                     /* a swizzled view: _texture is the core's, read through _swizzle */
+	MTLTextureSwizzleChannels _swizzle;
+	void (^_deallocator)(void *, NSUInteger);   /* a no-copy texture's: its caller's bytes are given back at dealloc */
+	int _ycbcr;                         /* a two-plane surface read as RGBA8 converted from it: 0 not, 1 BT.601, 2 BT.709 */
+	BOOL _ycbcrFull;                    /* ... '420f' (full range) rather than '420v' (video range) */
+	MTLPixelFormat _ycbcrFormat;        /* ... and the private format it was asked as (500, 540), which it answers */
+	void *_deallocBytes;
+	NSUInteger _deallocLength;
+	NSUInteger _askedSamples;           /* a multisample texture given fewer samples than asked (hm_target_samples): what it answers */
+	MTLPixelFormat _askedFormat;        /* a Depth16Unorm texture, kept as Depth32Float (hm_depth16): the format it answers */
+}
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device texture:(arcturus_engine_texture *)texture
+			  descriptor:(MTLTextureDescriptor *)descriptor usage:(MTLTextureUsage)usage;
+- (arcturus_engine_texture *)darwinTexture;
+- (void)darwinSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane;
+- (void)darwinShadow:(IOSurfaceRef)surface;
+- (BOOL)darwinIsShadow;
+- (BOOL)darwinIsTurned;
+- (void)darwinTurnInto:(arcturus_engine_cb *)cb;
+- (void)darwinSetTurned:(arcturus_engine_texture *)surface rotation:(unsigned)rotation;
+- (void)darwinWriteBackShadow;
+#define HM_CACHE_DIR  "/private/var/db/arcturus-engine-cache"     /* compiled stages, kept across boots by var_store */
+/* where the small image is mounted, every path of it below: /darwin as common's mkimage26.py mounts it; a tree that mounts
+ * it elsewhere says so when it builds the plug-in (-DHM_IMAGE_ROOT=...) -- with the path written out, the seed of the
+ * stage cache, QuartzCore-default.metallib and the Vulkan driver were looked for where that tree had nothing */
+#ifndef HM_IMAGE_ROOT
+#define HM_IMAGE_ROOT "/darwin"
+#endif
+#define HM_CACHE_SEED HM_IMAGE_ROOT "/share/arcturus-engine-cache"     /* the same, baked into the image (read-only) */
+- (void)darwinShadowYCbCr:(IOSurfaceRef)surface format:(MTLPixelFormat)format;
+- (void)darwinRefreshShadow;
+- (void)darwinSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length;
+- (unsigned)darwinStorageKind;   /* metal_fps=timeline: 0 a surface's, else 1 + its storage mode */
+- (BOOL)darwinMemoryless;         /* asked for with MTLStorageModeMemoryless */
+- (void)darwinKeepMemoryAs:(const unsigned *)shape;   /* its memory to hm_memoryless_give at dealloc, as a texture of SHAPE */
+- (void)darwinAskedSamples:(NSUInteger)count;   /* a multisample texture given fewer samples (hm_target_samples): the count it answers */
+- (void)darwinAskedFormat:(MTLPixelFormat)format;   /* a Depth16Unorm texture kept as Depth32Float: the format it answers */
+@end
+
+/* A sampler state: arcturus-engine's four TEX_SAMP words, computed once from the descriptor, under Metal's own base class
+ * (which keeps the device, the label and the pixel format and answers <MTLSamplerState> itself). The ivar names are
+ * prefixed so that none can shadow the base's own _device/_label/_pixelFormat/_resourceIndex/_gpuAddress. */
+/* A depth/stencil state: the descriptor's depth half as arcturus-engine takes it (the compare function and the write), read
+ * by this plug-in's render encoder alone. A plain object adopting <MTLDepthStencilState>: nothing in Metal's own code
+ * looks inside one on this road (the encoder that binds it is ours), and _MTLDepthStencilState's initialiser is not one
+ * this plug-in knows the contract of. */
+/* A fence: a name for an ordering this device already keeps. Every encoder of a command buffer runs in the order it
+ * was encoded and every command buffer of the queue in commit order, each dispatch and pass flushing what it wrote
+ * before the next begins, so -updateFence: and -waitForFence: have nothing to add and the encoders take them as
+ * no-ops. What Metal requires of the object is a device and a label. */
+@interface ArcturusFence : NSObject <MTLFence> {
+	id<MTLDevice> _device;
+	NSString *_label;
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device;
+@end
+
+/* MTLEvent and MTLSharedEvent: a 64-bit value that command buffers signal when they complete and wait for before they
+ * run, and that the processor may read, set and listen to (a shared event). The GPU never touches it: this plug-in's
+ * queue runs command buffers one after another, so a signal is applied when its buffer completes and a buffer that
+ * waits is committed to the GPU once the value has come (ArcturusCommandBuffer). Values only rise, as Metal's do. One
+ * class for both: an MTLEvent is a shared event no one shares. A handle for another process is not served. */
+@interface ArcturusEvent : NSObject <MTLSharedEvent> {
+	id<MTLDevice> _device;
+	NSString *_label;
+	uint64_t _value;                     /* under _lock */
+	NSCondition *_lock;
+	NSMutableArray *_listeners;          /* { value, listener, block }, under _lock */
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device;
+- (void)darwinSignal:(uint64_t)value;
+- (BOOL)darwinReached:(uint64_t)value;
+- (void)darwinWaitFor:(uint64_t)value;
+@end
+
+/* A texture layout (-newTextureLayoutWithDescriptor:isHeapOrBufferBacked:): how this device wants a texture's bytes in
+ * memory a client fills ahead of the texture. ImageIO's ASTCTwiddler asks for one to stage an asset catalogue's ASTC
+ * image ("twiddled" into the GPU's order on an Apple GPU), and the bytes reach Metal again through
+ * -newTextureWithBytesNoCopy:length:descriptor:deallocator:. Here the order is the plainest: the levels one after
+ * another, each in rows of whole blocks (or pixels) packed tight -- and the no-copy texture reads exactly that, so the two
+ * agree by construction. -watermark is zero, the name of the plain layout (below). */
+@interface ArcturusTextureLayout : NSObject {
+	unsigned _blockW, _blockH, _bytes;   /* arcturus_engine_format_block's */
+	NSUInteger _width, _height, _levels;
+}
+- (instancetype)initWithDescriptor:(MTLTextureDescriptor *)descriptor blockW:(unsigned)bw blockH:(unsigned)bh bytes:(unsigned)bytes;
+@end
+
+/* A heap (MTLHeapTypeAutomatic): a budget of SIZE bytes that resources are made from. Every buffer and texture here is a
+ * kernel allocation of its own, so one made from the heap is the device's own, counted against the budget (and not given
+ * back when it goes: the budget only grows, so a heap refuses early rather than late);
+ * what a heap adds on an Apple GPU -- resources aliasing one another's memory after -makeAliasable -- is the one part a
+ * resource here cannot do (its -makeAliasable says so).
+ * A placement heap (MTLHeapTypePlacement) is served the same way: a resource asked for at an offset is an allocation of
+ * its own, checked only to fit the heap there, and nothing aliases -- more memory than Apple's, the same contents, since
+ * aliasing is for reusing memory whose old contents nobody reads. CMCapture's FigMetalAllocator makes its textures so
+ * (cameracaptured's preview and photographs): refused, it had no texture, and the camera's preview stayed black. */
+@interface ArcturusHeap : NSObject <MTLHeap> {
+	id<MTLDevice> _device;
+	NSString *_label;
+	MTLHeapDescriptor *_descriptor;
+	NSUInteger _used;
+}
+- (instancetype)initWithDevice:(id)device descriptor:(MTLHeapDescriptor *)descriptor;
+@end
+
+/* An argument encoder (MTLArgumentEncoder) over the layout the AIR front end reads back (nir_air.h, air_argbuf): the
+ * set as the struct it is in the shader, its members in order of their [[id(n)]] at their natural alignment -- a
+ * descriptor eight bytes (a buffer's GPU address plus its offset, a texture's or sampler's gpuResourceID), a number its
+ * own size (constantDataAtIndex:, which the shader reads out of the set itself: WeatherUI's VFX scene keeps `dt` and
+ * `time` so). A draw or dispatch reads the descriptor words when it is recorded (arcturus-engine's bindArgumentBuffers)
+ * and binds what they name, and binds the set itself for the numbers. Nested argument buffers and indirect command
+ * buffers are refused by name where they are asked for. */
+@interface ArcturusArgumentEncoder : NSObject {
+	id<MTLDevice> _device;
+	NSString *_label;
+	NSUInteger _count;
+	NSUInteger *_ids, *_offsets, *_lengths;   /* by position, sorted by id: the member's id, byte offset, array length */
+	NSUInteger *_strides;                     /* bytes an element: eight for a descriptor, a number's own size */
+	BOOL *_data;                              /* a number (constantDataAtIndex:), not a descriptor */
+	NSUInteger _alignment;                    /* the widest member's: the set's own */
+	NSUInteger _length;
+	id _buffer;
+	NSUInteger _base;
+	char _source[96];                         /* where the layout came from, for a refusal to say */
+}
+- (instancetype)initWithDevice:(id)device arguments:(NSArray *)arguments;
+- (void)darwinSetSource:(const char *)source;
+- (instancetype)initWithDevice:(id)device ids:(const unsigned *)ids offsets:(const unsigned *)offsets count:(NSUInteger)count;
+- (instancetype)initWithDevice:(id)device ids:(const NSUInteger *)ids offsets:(const NSUInteger *)offsets strides:(const NSUInteger *)strides
+			lengths:(const NSUInteger *)lengths data:(const BOOL *)data count:(NSUInteger)count length:(NSUInteger)length
+		      alignment:(NSUInteger)alignment;
+@end
+
+@interface DarwinReflBinding : NSObject <MTLBinding> {
+@public
+	NSString *_name;
+	MTLBindingType _type;
+	MTLArgumentAccess _access;
+	NSUInteger _index;
+	BOOL _used;
+}
+@end
+
+@interface ArcturusDepthStencilState : NSObject <MTLDepthStencilState> {
+	id<MTLDevice> _device;
+	NSString *_label;
+	unsigned _compare;
+	BOOL _write;
+	BOOL _stencil;
+	struct arcturus_engine_stencil_face _front, _back;
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLDepthStencilDescriptor *)descriptor;
+- (unsigned)darwinDepthCompare;
+- (BOOL)darwinDepthWrite;
+- (BOOL)darwinStencil;
+- (const struct arcturus_engine_stencil_face *)darwinStencilFront;
+- (const struct arcturus_engine_stencil_face *)darwinStencilBack;
+@end
+
+@interface ArcturusSamplerState : _MTLSamplerState {
+	arcturus_engine_sampler *_darwinSampler;
+	uint64_t _darwinUniqueIdentifier;   /* -[_MTLSamplerState uniqueIdentifier] is a nil-stub, and gpuResourceID is built on it */
+}
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device sampler:(arcturus_engine_sampler *)sampler
+			  descriptor:(MTLSamplerDescriptor *)descriptor;
+- (arcturus_engine_sampler *)darwinSampler;
+@end
+
+@interface ArcturusComputePipelineState : _MTLComputePipelineState {
+	ArcturusDevice *_device;
+	arcturus_engine_kernel *_kernel;
+	NSString *_label;
+}
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device kernel:(arcturus_engine_kernel *)kernel descriptor:(id)descriptor;
+- (arcturus_engine_kernel *)darwinKernel;
+@end
+
+/* A render pipeline state: a vertex and a fragment function compiled and linked by arcturus-engine for one colour
+ * attachment (arcturus_engine_program), under Metal's own base class. The ivar names are prefixed so that none shadows the
+ * base's _device and _label, which its designated initialiser fills from the descriptor. */
+@interface ArcturusRenderPipelineState : _MTLRenderPipelineState {
+	ArcturusDevice *_darwinDevice;
+	arcturus_engine_program *_program;
+	uint64_t _darwinUniqueIdentifier;   /* the base's uniqueIdentifier is a nil-stub; see the sampler */
+	/* an uber shader's specialisations (darwinProgramFor:): its fragment bitcode and constants, the constant buffer
+	 * whose bytes choose its path, and the programs compiled for each content seen (NSNull while one compiles) */
+	NSData *_fsAir;
+	arcturus_engine_constant _fsConstants[64];
+	unsigned _fsConstantCount;
+	int _specBinding;
+	unsigned _specLength;
+	NSMutableDictionary *_specialised;
+	struct {
+		uint64_t hash;
+		arcturus_engine_program *prog;
+		uint8_t bytes[64];
+		uint8_t len;
+	} _specFast[32];
+	uint8_t _specFastNext;
+	pthread_mutex_t _specLock;
+	/* which of those bytes choose the path (arcturus_engine_function_control_bytes, once: 1 each), when known; the rest --
+	 * colours, opacities, sizes, which change every frame of an animation -- are read by the specialised program as by
+	 * the uber shader, and a specialisation is one for each content of the bytes that choose */
+	uint8_t _specFold[256];
+	BOOL _specFoldKnown, _specFoldAsked;
+	/* the specialisations compiled so far, and the time they took together (darwinProgramFor:: cheap ones are compiled in
+	 * the draw that first needs them) */
+	unsigned _specCompiled;
+	uint64_t _specCompileNs;
+	uint32_t _specRecentNs[8];   /* the last 8 compiles' times (cheap: most of them under HM_SPEC_SYNC_US) */
+	/* (metal_fps) the draws since the last line: specialised, and drawn by the pipeline's own program -- the buffer missing or
+	 * short, the bytes that choose not known yet, the content's program compiling, HM_SPEC_MAX reached */
+	unsigned _specDraws[6];
+	/* what it is to CoreAnimation's path renderer (ca_paths.h): CA_PATH_NONE for every other pipeline */
+	unsigned _pathRole, _pathShift;
+	BOOL _pathKeepsOnZero;   /* path_blit: its colour times a coverage of 0 leaves the attachments as they were */
+	BOOL _pathZeroes;        /* path_blit, path_clear: it writes the mask, unblended: 0 wherever it draws */
+	unsigned _colorWrites;   /* the colour attachments it writes (arcturus_engine_program_color_writes) */
+}
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device program:(arcturus_engine_program *)program
+			  descriptor:(MTLRenderPipelineDescriptor *)descriptor;
+- (arcturus_engine_program *)darwinProgram;
+- (unsigned)darwinPathRole;
+- (unsigned)darwinPathShift;
+- (BOOL)darwinPathKeepsOnZero;
+- (BOOL)darwinPathZeroes;
+- (unsigned)darwinColorWrites;
+- (void)darwinKeepFragment:(NSData *)air constants:(const arcturus_engine_constant *)constants count:(unsigned)count;
+- (arcturus_engine_program *)darwinProgramFor:(arcturus_engine_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count;
+- (void)darwinSpecSaid:(unsigned)why;
+@end
+
+@interface ArcturusCommandQueue : _MTLCommandQueue {
+	ArcturusDevice *_device;
+	arcturus_engine_queue *_queue;
+	NSUInteger _gpuPriority, _backgroundGPUPriority;
+	dispatch_queue_t _completionQueue;       /* only where Apple's own ivar is missing */
+	dispatch_queue_t _deferred;              /* commits held for an event, in commit order; made on the first one */
+	long _deferring;                         /* commits on _deferred not yet made (atomic) */
+}
+- (instancetype)initWithDarwinDevice:(ArcturusDevice *)device descriptor:(id)descriptor;
+- (arcturus_engine_queue *)darwinQueue;
+- (dispatch_queue_t)darwinCompletionQueue;
+- (BOOL)darwinDeferring;
+- (void)darwinDefer:(dispatch_block_t)commit;
+@end
+
+@interface ArcturusCommandBuffer : _MTLCommandBuffer {
+	ArcturusCommandQueue *_queue;
+	arcturus_engine_cb *_cb;
+	NSMutableArray *_scheduled, *_completed; /* handler blocks, copied to the heap */
+	NSError *_error;
+	BOOL _committed;
+	BOOL _completedTaken;                    /* (under @synchronized) darwinCompletedNow has taken _completed: a handler now is run at once */
+	BOOL _owesSlot;                          /* holds one of the queue's maxCommandBufferCount slots */
+	double _committedAt;                     /* host seconds, for the GPU times Metal reports */
+	double _createdAt;                       /* ...and when it was made: metal_fps's encoding time */
+	NSUInteger _protectionOptions;
+	NSMutableArray *_signals, *_waits;       /* { ArcturusEvent, value }: applied at completion / met before the GPU sees it */
+	dispatch_semaphore_t _sent;              /* a held commit: signalled once it has reached the GPU */
+	NSMutableArray *_turned;                 /* ArcturusTexture: turned framebuffers drawn here, copied into their surfaces at commit */
+	NSMutableArray *_arenas;                 /* ArcturusBuffer: the arenas its encoders' small bytes are in (hm_arena_*) */
+	NSUInteger _arenaUsed;                   /* ...of the last of them */
+	struct hm_canary *_canary;               /* metal_canary: the draws' buffer bytes, fingerprinted at commit (hm_canary_*) */
+	unsigned _canaryCount;
+	uint64_t _commitSeq;                     /* (metal_canary) this process's commits, in order */
+	BOOL _wasHeld;                           /* (metal_canary) its commit was held for an event */
+}
+- (instancetype)initWithDarwinQueue:(ArcturusCommandQueue *)queue;
+- (void)darwinCanaryNote:(id)buffer offset:(uint64_t)offset stage:(unsigned)stage index:(unsigned)index;
+- (ArcturusBuffer *)darwinArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset;
+- (void)darwinTurnAtCommit:(id)texture;
+- (arcturus_engine_cb *)darwinCommandBuffer;
+- (double)darwinCreatedAt;
+@end
+
+/* A parallel render encoder: one pass whose draws come from several sub-encoders, filled on any thread in any order and
+ * run in the order they were made. Each records into a core command buffer of its own; -endEncoding appends them to
+ * this command buffer in that order (arcturus_engine_cb_append). The first takes the pass's load actions and the rest load
+ * what came before; every one stores, and the pass's resolves run once at the end, over the whole of it. */
+@interface ArcturusParallelRenderCommandEncoder : _MTLCommandEncoder {
+	ArcturusCommandBuffer *_commandBuffer;   /* not retained: the base class retains it until -endEncoding */
+	struct arcturus_engine_render_pass _pass;
+	ArcturusTexture *_colorTexture;
+	MTLRenderPassDescriptor *_descriptor;       /* copied: its resolves are read at -endEncoding */
+	NSMutableArray *_subs;                      /* NSValue (pointer) of each sub-encoder's arcturus_engine_cb, in creation order */
+	NSLock *_lock;
+}
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
+			       colorTexture:(ArcturusTexture *)texture descriptor:(MTLRenderPassDescriptor *)descriptor;
+@end
+
+@interface ArcturusBlitCommandEncoder : _MTLCommandEncoder {
+	ArcturusCommandBuffer *_commandBuffer;   /* not retained: the base class retains it until -endEncoding */
+}
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer;
+@end
+
+@interface ArcturusComputeCommandEncoder : _MTLCommandEncoder {
+	ArcturusCommandBuffer *_commandBuffer;   /* not retained, as above */
+	ArcturusComputePipelineState *_pipeline;
+	ArcturusBuffer *_buffers[HM_MAX_BUFFERS];
+	uint64_t _offsets[HM_MAX_BUFFERS];
+	unsigned _highest;                          /* one past the highest index bound */
+	ArcturusTexture *_textures[HM_MAX_TEXTURES];         /* by Metal texture index: a sampled texture or an image, the kernel decides */
+	unsigned _highestTexture;
+	ArcturusSamplerState *_samplers[HM_MAX_SAMPLERS];    /* by Metal sampler index */
+	unsigned _highestSampler;
+	NSMutableArray *_scratch;                   /* the buffers -setBytes: made, alive until -endEncoding */
+	NSUInteger _threadgroupLength;              /* setThreadgroupMemoryLength: at index 0, given to each dispatch */
+	NSUInteger _threadgroupLengths[8];          /* ... and at every index (0 the same as above) */
+	char _refused[160];                         /* a binding this encoder could not take: the dispatch is failed by it */
+}
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer;
+@end
+
+/*
+ * The render encoder: one colour attachment read off the pass descriptor at creation (Metal reads nothing of it
+ * afterwards), the pipeline, viewport, scissor and per-stage buffer tables stored as the compute encoder stores its
+ * bindings, and each -drawPrimitives: one whole pass of arcturus-engine's (begin, state, draw, end: arcturus_engine_cb_draw).
+ * No _MTLRenderCommandEncoder exists to inherit from; the base is _MTLCommandEncoder, as for the compute encoder.
+ */
+@interface ArcturusRenderCommandEncoder : _MTLCommandEncoder {
+	ArcturusCommandBuffer *_commandBuffer;   /* not retained: the base class retains it until -endEncoding */
+	arcturus_engine_cb *_sub;                      /* a parallel encoder's sub-encoder: its own core command buffer, which
+	                                             * the parallel encoder appends in creation order; NULL otherwise */
+	ArcturusTexture *_colorTexture;          /* colour attachment 0, retained until the encoder goes */
+	ArcturusTexture *_resolveFrom[8], *_resolveTo[8];   /* each colour attachment's samples and its resolveTexture, retained */
+	unsigned _resolveLevel[8];
+	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
+	struct arcturus_engine_render_pass _pass;      /* its darwin texture, load and store actions, clear colour */
+	ArcturusRenderPipelineState *_pipeline;
+	struct arcturus_engine_viewport _viewport;
+	struct arcturus_engine_scissor _scissor;
+	BOOL _hasViewport, _hasScissor;             /* unset: arcturus-engine takes the whole attachment (NULL) */
+	id _indirectArgs;                           /* the next draw is indirect: its words at _indirectOffset of this buffer */
+	NSUInteger _indirectOffset;
+	ArcturusBuffer *_vsBuffers[HM_MAX_BUFFERS];
+	ArcturusBuffer *_fsBuffers[HM_MAX_BUFFERS];
+	arcturus_engine_buffer *_vsBufPtr[HM_MAX_BUFFERS];
+	arcturus_engine_buffer *_fsBufPtr[HM_MAX_BUFFERS];
+	uint64_t _vsOffsets[HM_MAX_BUFFERS], _fsOffsets[HM_MAX_BUFFERS];
+	unsigned _vsHighest, _fsHighest;            /* one past the highest index bound, per stage */
+	ArcturusTexture *_fsTextures[HM_MAX_TEXTURES];         /* the fragment stage's [[texture(n)]], retained */
+	ArcturusSamplerState *_fsSamplers[HM_MAX_SAMPLERS];    /* ... and [[sampler(n)]] */
+	arcturus_engine_texture *_fsTexPtr[HM_MAX_TEXTURES];
+	arcturus_engine_sampler *_fsSampPtr[HM_MAX_SAMPLERS];
+	unsigned _fsHighestTexture, _fsHighestSampler;
+	ArcturusTexture *_vsTextures[HM_MAX_TEXTURES];         /* the vertex stage's, the same way */
+	ArcturusSamplerState *_vsSamplers[HM_MAX_SAMPLERS];
+	arcturus_engine_texture *_vsTexPtr[HM_MAX_TEXTURES];
+	arcturus_engine_sampler *_vsSampPtr[HM_MAX_SAMPLERS];
+	unsigned _vsHighestTexture, _vsHighestSampler;
+	NSMutableArray *_scratch;                   /* the buffers -setVertexBytes:/-setFragmentBytes: made */
+	MTLWinding _frontFacingWinding;             /* -setFrontFacingWinding:'s, also in _pass.winding for the draws */
+	char _refused[160];                         /* a binding or state this encoder could not take: the next draw is failed by it */
+	NSMutableIndexSet *_visibilityCounted;      /* the result words (offset / 8) a draw of this encoder has counted into */
+	struct ca_paths_map _mask;                  /* CoreAnimation's path mask: each band's columns where it may not be 0 */
+	BOOL _inPathDraw;                           /* -darwinPathDraw: is drawing (its draw is not judged again) */
+	BOOL _vsTexDirty;                           /* vertex textures/samplers need syncing to core before draw */
+}
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
+			       colorTexture:(ArcturusTexture *)texture;
+- (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
+			       colorTexture:(ArcturusTexture *)texture sub:(arcturus_engine_cb *)sub;
+- (void)darwinTakeResolves:(MTLRenderPassDescriptor *)descriptor;
+@end
+#define CA_PROF_DEPTH   10
+
+/*
+ * The processes shown the device besides the window server: those whose Metal was seen to work (a comma-separated
+ * list). iconservicesagent draws iOS 26's icons with RenderBox (SwiftUI's renderer) and IconRendering's effects.
+ * Without the device it draws them on the processor, and there half of Settings' rows come out EMPTY: the 56x56
+ * pictures Preferences is handed (_SwiftUIProxyImage's _image) hold not one pixel with any alpha -- Wi-Fi,
+ * Bluetooth, Battery, Camera and Control Center in one boot, the same five on every opening of Settings, with the
+ * icon cache moved aside or the agent restarted. With the device (since the visible functions its custom effects
+ * call are linked, and RenderBox's coverage draws are kept in raster order) every row has its icon and the home
+ * screen's icons are whole, so it is shown the device by default.
+ * Weather too: its animated skies are VFX's (Metal), and with no device the app ends at launch in VFX
+ * (swift_getObjectType of the nil device); shown it, it opens and draws them.
+ * Maps as well: VectorKit draws the whole map with Metal, and with no device the map stays empty.
+ * The wallpapers: Astronomy (AegirPoster) and iOS 27's (MercuryPosterExtension, its Celosia scene) draw with Metal
+ * and nothing else -- Astronomy ended at launch without it, iOS 27 stayed black but for the clock -- and PosterBoard
+ * itself makes the home screen's preview with a CARenderer on the system device: with none it put a nil command
+ * queue into the renderer's options and ended ("attempt to insert nil object", -[PBFHomeScreenPreviewImageBuilder
+ * _imageForView:]), the gallery closing under the finger and Settings' current wallpapers grey.
+ *
+ * And WidgetRenderer (WidgetRenderer_Default), which draws the home screen's widgets: while an application is open its
+ * widgets' pictures are let go of, and as the application closes they are drawn again -- on the processor that took
+ * the whole of the close animation, the widgets' text missing until the home screen stood still (30.11, every close).
+ * With the device the text is there from the first frames (with the static groups off: -[ArcturusCommandBuffer initWithDarwinQueue:]).
+ */
+#define HM_POSTERS      "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,PhotosPosterProvider,ClockPosterExtension"
+struct hm_canary {
+	id buffer;                      /* retained */
+	uint64_t offset, hash;
+	uint32_t length;
+	uint8_t stage, index;
+};
+
+/*
+ * boot-arg metal_handlers=1 (a diagnostic): each different handler a process puts on its command buffers, said once --
+ * the block's function and the three calls that added it, as unslid addresses of the shared cache (ipsw dyld a2s names
+ * them) or IMAGE+OFFSET -- so that what the window server does when a frame's GPU work is scheduled or done can be read.
+ * (iOS 27.2's window server: MetalContext::prepare_new_command_buffer's block counts completed buffers,
+ * MetalContext::flush's reads GPUStartTime and GPUEndTime, MetalContext::delete_image's is a scheduled one.)
+ */
+extern const void *_dyld_get_shared_cache_range(size_t *length);
+
+/* --- what the parts use of one another --------------------------------------------------------------------- */
+
+/* log.m */
+void hm_print(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void hm_caller(char *out, size_t size);
+void hm_print_callers(const char *what);
+
+/* ArcturusEngineCA.m */
+extern id (*hm_orig_fn_name)(id, SEL, NSString *);
+extern id (*hm_orig_fn_constants)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **);
+
+#pragma GCC visibility pop

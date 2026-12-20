@@ -3,7 +3,7 @@
 # the executable of ArcturusEngine.bundle, which root26-darwin.sh puts into /darwin/lib/ArcturusEngine.bundle
 # (and symlinks DarwinMetal.bundle -> ArcturusEngine.bundle for flashed system volume compatibility).
 #
-# Built from graphics/arcturus/runtime/ArcturusEngineCA.m + runtime/ca_paths.c over out/ios/libarcturus-engine.a
+# Built from graphics/arcturus/runtime/plugin/*.m, ArcturusEngineCA.m and ca_paths.c over out/ios/libarcturus-engine.a
 # (make ios MESA=1) and Mesa's compiler archives (graphics/arcturus/tools/mk-mesa.sh).
 set -e
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -18,9 +18,20 @@ TMPMK=$(mktemp /tmp/arcturus-mesa-libs.XXXXXX.mk)
 trap 'rm -f "$TMPMK"' EXIT
 printf 'include tools/compiler.mk\nprint:\n\t@echo $(ARCTURUS_ENGINE_IOS_MESA_LIBS)\n' > "$TMPMK"
 MESA_LIBS=$(make -s -C "$M" -f "$TMPMK" IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" print)
+# the plug-in's parts, a file each, side by side
+PARTS=$(mktemp -d)
+trap 'rm -rf "$TMPMK" "$PARTS"' EXIT
+pids=()
+for part in "$M"/runtime/plugin/*.m "$M/runtime/ArcturusEngineCA.m" "$M/runtime/ca_paths.c"; do
+	# shellcheck disable=SC2086
+	$DYN -I"$M/include" -I"$M/runtime" -c -o "$PARTS/$(basename "$part").o" "$part" &
+	pids+=($!)
+	while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do sleep 0.05; done
+done
+for pid in "${pids[@]}"; do wait "$pid"; done           # (set -e: the first that does not compile ends this)
 # shellcheck disable=SC2086  # (DYN and MESA_LIBS are lists of words)
 $DYN -bundle -framework Foundation -framework IOKit -framework IOSurface -framework Metal -lobjc \
-	-I"$M/include" -I"$M/runtime" -o "$OBJ/ArcturusEngine" "$M/runtime/ArcturusEngineCA.m" "$M/runtime/ca_paths.c" "$M/out/ios/libarcturus-engine.a" $MESA_LIBS -lc++
+	-o "$OBJ/ArcturusEngine" "$PARTS"/*.o "$M/out/ios/libarcturus-engine.a" $MESA_LIBS -lc++
 pac_strip "$OBJ/ArcturusEngine"
 "$LDID" -S "$OBJ/ArcturusEngine"
 SIZE=$(wc -c < "$OBJ/ArcturusEngine" | tr -d " ")    # (stat differs between a Mac's and GNU's, and either may come first)
