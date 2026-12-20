@@ -1993,371 +1993,30 @@ glink_reset(void)
 	darwin_glink_reset(&glink);
 }
 
-/* ---- QRTR: the router's datagrams, and ports of ours (board/wifi.c) ------------------------------ */
+/* ---- QRTR: the modem's services, and ports of ours on its router ------------------------------------- */
 
 /*
- * What goes over the channel: datagrams of Qualcomm's IPC router, each with a header that says
- * who sends it (a node, a port) and to whom, and of which kind. The control port hears of the
- * services the modem offers ("new server": a service, an instance, a node, a port), and later
- * their going. We are node 1 (Linux's default, and what this phone's Android is); the modem says
- * who it is in what it sends. The interface for the rest of the kernel is sys/board/qrtr.h:
- * the four calls at the end of this section, which the NAS client (board/nas.c) and the QMI
- * helpers (board/qmi.c) take.
+ * The router is board/qrtr_router.c's; here is which link it is on. Of the modem's services the rest of the kernel takes NAS
+ * and location (board/nas.c, board/loc.c) and what QMI helpers look up (board/qmi.c), through sys/board/qrtr.h. What we offer
+ * the modem is below: its file systems, its files over TFTP, the service registry, the IPA's host side.
  */
-#define DARWIN_QRTR_MAX        8192            /* the most a datagram holds, either way */
-#include "qrtr_frame.h"              /* the header in either version, its constants, and where the datagram is */
-#define QRTR_FIRST_PORT         0x4000u         /* where Linux begins numbering ports that ask for no number */
+#include "qrtr_router.h"
 
-struct darwin_qrtr_port {
-	uint32_t number;                        /* 0: free */
-	darwin_qrtr_receive_t receive;
-	darwin_qrtr_server_t server;
-	void *context;
-	struct {
-		uint32_t service, instance;     /* the instance as on the wire: version | instance << 8; 0: any */
-		bool asked;
-		bool fresh;                     /* not yet told of the services that were there before it */
-	} lookups[4];
+static LCK_MTX_DECLARE(qrtr_lock, &mpss_lock_group);    /* the router's tables */
+static LCK_MTX_DECLARE(qrtr_calling, &mpss_lock_group); /* held by the link's thread around a callback */
+static struct darwin_qrtr_router qrtr = {
+	.ops = DARWIN_QRTR_OPS, .link = &glink, .channel = CHANNEL_QRTR, .lock = &qrtr_lock, .calling = &qrtr_calling,
 };
 
-static LCK_MTX_DECLARE(qrtr_lock, &mpss_lock_group);    /* the tables below */
-static LCK_MTX_DECLARE(qrtr_calling, &mpss_lock_group); /* held by the link's thread around a callback */
-static struct darwin_qrtr_port qrtr_ports[16];
-static struct {
-	uint32_t service, instance, node, port;
-	bool there;
-} qrtr_servers[64];
-static uint32_t qrtr_peer;                      /* the modem's node; 0: it has not said */
-static uint32_t qrtr_next_port = QRTR_FIRST_PORT, qrtr_in, qrtr_out, qrtr_hellos, qrtr_lookups;
-static uint32_t qrtr_hello_answered;    /* the opening of "IPCRTR" (its count) whose hello has been answered; 0: none */
-static thread_t link_thread_is;
-
-/* The name service's side: our servers, told of on hello and on lookup (the one there is: rmtfs, below). */
-static struct {
-	uint32_t service, instance, port;
-} our_servers[4];
+/* what the services of ours below have done, for the log */
 static uint32_t rmtfs_requests, rmtfs_reads, rmtfs_writes, rmtfs_sectors_read, rmtfs_sectors_written, rmtfs_refused;
 static uint32_t tftp_requests, tftp_served, tftp_refused, servreg_requests;
-
-/* One datagram out, of any type. */
-static int
-qrtr_out_packet(uint32_t type, uint32_t from_port, uint32_t to_node, uint32_t to_port, const void *data, uint32_t length)
-{
-	uint32_t padded = (length + 3) & ~3u;
-	struct qrtr_header *packet;
-	int error;
-
-	if (length == 0 || length > DARWIN_QRTR_MAX) {
-		return EMSGSIZE;
-	}
-	packet = kalloc_data(sizeof(*packet) + padded, Z_WAITOK | Z_ZERO);
-	if (packet == NULL) {
-		return ENOMEM;
-	}
-	packet->version = 1;
-	packet->type = type;
-	packet->from_node = QRTR_US;
-	packet->from_port = from_port;
-	packet->size = length;
-	packet->to_node = to_node;
-	packet->to_port = to_port;
-	memcpy(packet + 1, data, length);
-	error = darwin_glink_send(&glink, CHANNEL_QRTR, packet, (uint32_t)sizeof(*packet) + padded);
-	kfree_data(packet, sizeof(*packet) + padded);
-	qrtr_out += error == 0;
-	return error;
-}
-
-static bool
-qrtr_matches(uint32_t service, uint32_t instance, unsigned server)
-{
-	return qrtr_servers[server].there && qrtr_servers[server].service == service &&
-	       (instance == 0 || qrtr_servers[server].instance == instance);
-}
-
-/* Everybody who looked a service up is told that it has come, or gone. From the link's thread. */
-static void
-qrtr_tell(uint32_t service, uint32_t instance, uint32_t node, uint32_t port, bool arrived)
-{
-	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
-		for (unsigned l = 0; l < 4; l++) {
-			darwin_qrtr_server_t server = NULL;
-			void *context;
-
-			lck_mtx_lock(&qrtr_lock);
-			if (qrtr_ports[p].number != 0 && qrtr_ports[p].lookups[l].asked && !qrtr_ports[p].lookups[l].fresh &&
-			    qrtr_ports[p].lookups[l].service == service &&
-			    (qrtr_ports[p].lookups[l].instance == 0 || qrtr_ports[p].lookups[l].instance == instance)) {
-				server = qrtr_ports[p].server;
-			}
-			context = qrtr_ports[p].context;
-			lck_mtx_unlock(&qrtr_lock);
-			if (server != NULL) {
-				server(context, arrived, service, instance & 0xff, instance >> 8, node, port);
-			}
-		}
-	}
-}
-
-static void qrtr_announce(uint32_t node, unsigned server, bool end);
-static void qrtr_announce_all(uint32_t node);
-
-/* The control port's part: Linux's name service, with our one service to tell of. */
-static void
-qrtr_control(const struct qrtr_header *header, const struct qrtr_control *control)
-{
-	struct qrtr_control hello = { .command = QRTR_HELLO };
-	int found = -1, error;
-	uint32_t opening;
-
-	switch (control->command) {
-	case QRTR_HELLO:
-		/*
-		 * (answered once each time the channel is opened: two that answer every hello never end. A modem that closes
-		 * "IPCRTR" and opens it again starts its router afresh on it and says hello again; until ours comes back it
-		 * takes us for a node that is not there -- tells of no service, looks for ours in vain (our services are told
-		 * of with the answer) -- as on the first opening. As board/adsp.c answers it.)
-		 */
-		qrtr_hellos++;
-		lck_mtx_lock(&glink_lock);
-		opening = glink.channel[CHANNEL_QRTR].openings;
-		lck_mtx_unlock(&glink_lock);
-		if (opening == qrtr_hello_answered) {
-			break;
-		}
-		qrtr_hello_answered = opening;
-		error = qrtr_out_packet(QRTR_HELLO, QRTR_CONTROL, header->from_node, QRTR_CONTROL, &hello, sizeof(hello));
-		printf("mpss: qrtr: HELLO FROM NODE %u; ours to it: %s\n", header->from_node, error == 0 ? "SENT" : "NOT SENT");
-		qrtr_announce_all(header->from_node);    /* (the name service's part: what we offer) */
-		break;
-	case QRTR_NEW_SERVER:
-		lck_mtx_lock(&qrtr_lock);
-		for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
-			if (qrtr_servers[i].there && qrtr_servers[i].node == control->words[2] && qrtr_servers[i].port == control->words[3]) {
-				found = (int)i;
-				break;
-			}
-			if (!qrtr_servers[i].there && found < 0) {
-				found = (int)i;
-			}
-		}
-		if (found >= 0) {
-			qrtr_servers[found].there = true;
-			qrtr_servers[found].service = control->words[0];
-			qrtr_servers[found].instance = control->words[1];
-			qrtr_servers[found].node = control->words[2];
-			qrtr_servers[found].port = control->words[3];
-		}
-		lck_mtx_unlock(&qrtr_lock);
-		printf("mpss: qrtr: a service: %u (%#x), version %u, instance %u, at node %u port %u\n", control->words[0],
-		    control->words[0], control->words[1] & 0xff, control->words[1] >> 8, control->words[2], control->words[3]);
-		qrtr_tell(control->words[0], control->words[1], control->words[2], control->words[3], true);
-		break;
-	case QRTR_DEL_SERVER:
-	case QRTR_BYE:
-		for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
-			bool gone;
-
-			lck_mtx_lock(&qrtr_lock);
-			gone = qrtr_servers[i].there && (control->command == QRTR_BYE ? qrtr_servers[i].node == header->from_node :
-			    qrtr_servers[i].node == control->words[2] && qrtr_servers[i].port == control->words[3]);
-			qrtr_servers[i].there = qrtr_servers[i].there && !gone;
-			lck_mtx_unlock(&qrtr_lock);
-			if (gone) {
-				printf("mpss: qrtr: service %u at node %u port %u has gone\n", qrtr_servers[i].service, qrtr_servers[i].node,
-				    qrtr_servers[i].port);
-				qrtr_tell(qrtr_servers[i].service, qrtr_servers[i].instance, qrtr_servers[i].node, qrtr_servers[i].port, false);
-			}
-		}
-		break;
-	case QRTR_NEW_LOOKUP: {
-		/* the modem looks for a service: ours that match, then the empty "new server" that ends the answer */
-		unsigned matches = 0;
-
-		for (unsigned i = 0; i < sizeof(our_servers) / sizeof(our_servers[0]); i++) {
-			if (our_servers[i].port != 0 && (control->words[0] == 0 || our_servers[i].service == control->words[0]) &&
-			    (control->words[1] == 0 || our_servers[i].instance == control->words[1])) {
-				qrtr_announce(header->from_node, i, false);
-				matches++;
-			}
-		}
-		qrtr_announce(header->from_node, 0, true);
-		if (qrtr_lookups++ < 16) {
-			printf("mpss: qrtr: the modem looks for service %u (%#x), instance %u: %u of ours\n", control->words[0],
-			    control->words[0], control->words[1], matches);
-		}
-		break;
-	}
-	default:
-		break;                                  /* (a client's going, and what else there is: nothing here wants it) */
-	}
-}
-
-/* A message from the channel: one datagram. From the link's thread. */
-static void
-qrtr_input(const uint8_t *data, uint32_t length)
-{
-	struct qrtr_header header;
-	darwin_qrtr_receive_t receive = NULL;
-	void *context = NULL;
-	uint32_t at;
-
-	switch (qrtr_frame(data, length, &header, &at)) {
-	case QRTR_FRAME_NO_DATAGRAM:
-		printf("mpss: qrtr: %u bytes that are no datagram (they begin %#x)\n", length, length ? data[0] : 0);
-		return;
-	case QRTR_FRAME_SIZE_WRONG:
-		printf("mpss: qrtr: a datagram of %u bytes in a message of %u: dropped\n", header.size, length);
-		return;
-	case QRTR_FRAME_OK:
-		break;
-	}
-	qrtr_in++;
-	if (qrtr_peer == 0) {
-		qrtr_peer = header.from_node;
-	}
-	if (header.type == QRTR_RESUME_TX) {
-		return;                                 /* (we never ask for one: GLINK's intents hold us back already) */
-	}
-	if (header.confirm) {
-		/* the sender counts what it has sent to this port, and waits for this before it sends many more */
-		struct qrtr_control resume = { .command = QRTR_RESUME_TX, .words = { header.to_node, header.to_port } };
-
-		qrtr_out_packet(QRTR_RESUME_TX, header.to_port, header.from_node, header.from_port, &resume, sizeof(resume));
-	}
-	if (header.to_port == QRTR_CONTROL || header.type == QRTR_HELLO || header.type == QRTR_BYE ||
-	    header.type == QRTR_NEW_SERVER || header.type == QRTR_DEL_SERVER || header.type == QRTR_NEW_LOOKUP) {
-		struct qrtr_control control = { 0 };
-
-		memcpy(&control, data + at, header.size < sizeof(control) ? header.size : sizeof(control));
-		qrtr_control(&header, &control);
-		return;
-	}
-	lck_mtx_lock(&qrtr_lock);
-	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
-		if (qrtr_ports[p].number == header.to_port && header.type == QRTR_DATA) {
-			receive = qrtr_ports[p].receive;
-			context = qrtr_ports[p].context;
-		}
-	}
-	lck_mtx_unlock(&qrtr_lock);
-	if (receive != NULL) {
-		receive(context, header.from_node, header.from_port, data + at, header.size);
-	} else if (qrtr_in <= 64) {
-		printf("mpss: qrtr: a datagram of %u bytes from node %u port %u to our port %u: nobody here listens there\n", header.size,
-		    header.from_node, header.from_port, header.to_port);
-	}
-}
-
-/* Lookups made since the last look are told of the services that were there before them. From the link's thread. */
-static void
-qrtr_fresh(void)
-{
-	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
-		for (unsigned l = 0; l < 4; l++) {
-			darwin_qrtr_server_t server;
-			uint32_t service, instance;
-			void *context;
-
-			lck_mtx_lock(&qrtr_lock);
-			if (qrtr_ports[p].number == 0 || !qrtr_ports[p].lookups[l].fresh) {
-				lck_mtx_unlock(&qrtr_lock);
-				continue;
-			}
-			qrtr_ports[p].lookups[l].fresh = false;
-			server = qrtr_ports[p].server;
-			service = qrtr_ports[p].lookups[l].service;
-			instance = qrtr_ports[p].lookups[l].instance;
-			context = qrtr_ports[p].context;
-			lck_mtx_unlock(&qrtr_lock);
-			for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]) && server != NULL; i++) {
-				if (qrtr_matches(service, instance, i)) {
-					server(context, true, qrtr_servers[i].service, qrtr_servers[i].instance & 0xff,
-					    qrtr_servers[i].instance >> 8, qrtr_servers[i].node, qrtr_servers[i].port);
-				}
-			}
-		}
-	}
-}
-
-static struct darwin_qrtr_port *
-qrtr_open(const struct darwin_qrtr_ops *transport __unused, darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
-{
-	struct darwin_qrtr_port *port = NULL;
-
-	lck_mtx_lock(&qrtr_lock);
-	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]) && port == NULL; p++) {
-		if (qrtr_ports[p].number == 0) {
-			port = &qrtr_ports[p];
-			bzero(port, sizeof(*port));
-			port->number = qrtr_next_port++;
-			port->receive = receive;
-			port->server = server;
-			port->context = context;
-		}
-	}
-	lck_mtx_unlock(&qrtr_lock);
-	return port;
-}
-
-static int
-qrtr_send(struct darwin_qrtr_port *port, uint32_t node, uint32_t to, const void *data, size_t length)
-{
-	if (port == NULL || port->number == 0 || length > DARWIN_QRTR_MAX) {
-		return EINVAL;
-	}
-	return qrtr_out_packet(QRTR_DATA, port->number, node, to, data, (uint32_t)length);
-}
-
-static int
-qrtr_lookup(struct darwin_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
-{
-	int error = ENOSPC;
-
-	lck_mtx_lock(&qrtr_lock);
-	for (unsigned l = 0; l < 4 && error != 0 && port != NULL && port->number != 0; l++) {
-		if (!port->lookups[l].asked) {
-			port->lookups[l].service = service;
-			port->lookups[l].instance = instance != 0 ? (version & 0xff) | instance << 8 : 0;
-			port->lookups[l].asked = true;
-			port->lookups[l].fresh = true;
-			error = 0;
-		}
-	}
-	lck_mtx_unlock(&qrtr_lock);
-	return error;
-}
-
-static void
-qrtr_close(struct darwin_qrtr_port *port)
-{
-	struct qrtr_control gone = { .command = QRTR_DEL_CLIENT, .words = { QRTR_US, port ? port->number : 0 } };
-	bool outside = current_thread() != link_thread_is;
-
-	if (port == NULL || port->number == 0) {
-		return;
-	}
-	if (outside) {
-		lck_mtx_lock(&qrtr_calling);            /* (a callback of the port's that is running ends first) */
-	}
-	lck_mtx_lock(&qrtr_lock);
-	port->number = 0;
-	lck_mtx_unlock(&qrtr_lock);
-	if (outside) {
-		lck_mtx_unlock(&qrtr_calling);
-	}
-	if (qrtr_peer != 0 && glink.channel[CHANNEL_QRTR].open) {
-		qrtr_out_packet(QRTR_DEL_CLIENT, gone.words[1], qrtr_peer, QRTR_CONTROL, &gone, sizeof(gone));
-	}
-}
-
-static const struct darwin_qrtr_ops qrtr_ops = { .open = qrtr_open, .send = qrtr_send, .lookup = qrtr_lookup, .close = qrtr_close };
 
 /* The modem's QRTR for the rest of the kernel: NULL until the link is up (sys/board/qrtr.h). */
 const struct darwin_qrtr_ops *
 darwin_mpss_qrtr(void)
 {
-	return glink.channel[CHANNEL_QRTR].open ? &qrtr_ops : NULL;
+	return glink.channel[CHANNEL_QRTR].open ? &qrtr.ops : NULL;
 }
 
 /* ---- the link's thread ----------------------------------------------------------------------------- */
@@ -2389,15 +2048,12 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			}
 		}
 		while ((packet = darwin_glink_receive(&glink, &from)) != NULL) {
-			lck_mtx_lock(&qrtr_calling);
-			qrtr_input(packet->data, packet->length);
-			lck_mtx_unlock(&qrtr_calling);
+			darwin_qrtr_input(&qrtr, packet->data, packet->length);
 			darwin_glink_free(packet);
 		}
-		lck_mtx_lock(&qrtr_calling);
-		qrtr_fresh();
-		lck_mtx_unlock(&qrtr_calling);
+		darwin_qrtr_catch_up(&qrtr);
 	}
+	qrtr.thread = NULL;                             /* (the handle is no longer one once this thread ends) */
 	link_runs = false;
 	thread_terminate(current_thread());
 }
@@ -2418,16 +2074,13 @@ link_stop(void)
 		}
 		printf("mpss: link: %s; GLINK said %u and heard %u messages, QRTR sent %u and received %u datagrams; its doorbells heard: "
 		    "GLINK %u, SMP2P %u; rmtfs: %u requests, %u reads (%u sectors), %u writes (%u sectors), %u refused\n", link_runs ?
-		    "THE THREAD DOES NOT END" : "down", glink.said, glink.heard, qrtr_out, qrtr_in, doorbell.glink, doorbell.smp2p,
+		    "THE THREAD DOES NOT END" : "down", glink.said, glink.heard, qrtr.out, qrtr.in, doorbell.glink, doorbell.smp2p,
 		    rmtfs_requests, rmtfs_reads, rmtfs_sectors_read, rmtfs_writes, rmtfs_sectors_written, rmtfs_refused);
 		printf("mpss: link: tftp: %u requests, %u served whole, %u refused; the registry: %u questions\n", tftp_requests, tftp_served,
 		    tftp_refused, servreg_requests);
 	}
 	darwin_glink_down(&glink);
-	lck_mtx_lock(&qrtr_lock);
-	bzero(qrtr_servers, sizeof(qrtr_servers));
-	qrtr_peer = 0;
-	lck_mtx_unlock(&qrtr_lock);
+	darwin_qrtr_down(&qrtr);
 }
 
 /* ---- the modem's file systems: RMTFS, a service of ours on QRTR ----------------------------------- */
@@ -2851,35 +2504,10 @@ rmtfs_receive(__unused void *context, uint32_t node, uint32_t port, const void *
 	answer[12] = (uint8_t)error;
 	answer[13] = (uint8_t)(error >> 8);
 	if (rmtfs_port != NULL) {
-		int sent = qrtr_send(rmtfs_port, node, port, answer, 7 + 7 + extra);
+		int sent = darwin_qrtr_send(rmtfs_port, node, port, answer, 7 + 7 + extra);
 
 		if (sent != 0) {
 			printf("mpss: rmtfs: the answer to %#x is NOT SENT (%d)\n", message, sent);
-		}
-	}
-}
-
-/* Our service announced to a node (its control port): a "new server", or the empty one that ends an answer to a lookup. */
-static void
-qrtr_announce(uint32_t node, unsigned server, bool end)
-{
-	struct qrtr_control packet = { .command = QRTR_NEW_SERVER };
-
-	if (!end) {
-		packet.words[0] = our_servers[server].service;
-		packet.words[1] = our_servers[server].instance;
-		packet.words[2] = QRTR_US;
-		packet.words[3] = our_servers[server].port;
-	}
-	qrtr_out_packet(QRTR_NEW_SERVER, QRTR_CONTROL, node, QRTR_CONTROL, &packet, sizeof(packet));
-}
-
-static void
-qrtr_announce_all(uint32_t node)
-{
-	for (unsigned i = 0; i < sizeof(our_servers) / sizeof(our_servers[0]); i++) {
-		if (our_servers[i].port != 0) {
-			qrtr_announce(node, i, false);
 		}
 	}
 }
@@ -2896,35 +2524,28 @@ static bool
 rmtfs_start(void)
 {
 	if (rmtfs_port == NULL) {
-		rmtfs_port = qrtr_open(&qrtr_ops, rmtfs_receive, NULL, NULL);
+		rmtfs_port = darwin_qrtr_open(&qrtr.ops, rmtfs_receive, NULL, NULL);
 	}
 	if (rmtfs_port == NULL) {
 		return false;
 	}
-	our_servers[0].service = RMTFS_SERVICE;
-	our_servers[0].instance = RMTFS_VERSION | RMTFS_INSTANCE << 8;
-	our_servers[0].port = rmtfs_port->number;
+	darwin_qrtr_withdraw_all(&qrtr);                /* (the link may be taken up a second time) */
+	darwin_qrtr_offer(rmtfs_port, RMTFS_SERVICE, RMTFS_VERSION | RMTFS_INSTANCE << 8);
 	if (!option("modem_no_tftp")) {
 		if (tftp_port == NULL) {
-			tftp_port = qrtr_open(&qrtr_ops, tftp_receive, NULL, NULL);
+			tftp_port = darwin_qrtr_open(&qrtr.ops, tftp_receive, NULL, NULL);
 		}
 		if (tftp_port != NULL) {
-			our_servers[1].service = 4096;          /* TQFTP (below) */
-			our_servers[1].instance = 1;
-			our_servers[1].port = tftp_port->number;
+			darwin_qrtr_offer(tftp_port, 4096, 1);             /* TQFTP (below) */
 		}
 		if (servreg_port == NULL) {
-			servreg_port = qrtr_open(&qrtr_ops, servreg_receive, NULL, NULL);
+			servreg_port = darwin_qrtr_open(&qrtr.ops, servreg_receive, NULL, NULL);
 		}
 		if (servreg_port != NULL) {
-			our_servers[2].service = 64;            /* the service registry's locator (below) */
-			our_servers[2].instance = 257;
-			our_servers[2].port = servreg_port->number;
+			darwin_qrtr_offer(servreg_port, 64, 257);          /* the service registry's locator (below) */
 		}
 		if (ipa_qmi_start()) {
-			our_servers[3].service = 0x31;          /* the IPA's host service (below) */
-			our_servers[3].instance = 0x101;
-			our_servers[3].port = ipa_host_port->number;
+			darwin_qrtr_offer(ipa_host_port, 0x31, 0x101);     /* the IPA's host service (below) */
 		}
 	}
 	return true;
@@ -2935,19 +2556,17 @@ static void tftp_stop_all(void);
 static void
 rmtfs_stop(void)
 {
-	for (unsigned i = 0; i < sizeof(our_servers) / sizeof(our_servers[0]); i++) {
-		our_servers[i].port = 0;
-	}
+	darwin_qrtr_withdraw_all(&qrtr);
 	if (rmtfs_port != NULL) {
-		qrtr_close(rmtfs_port);
+		darwin_qrtr_close(rmtfs_port);
 		rmtfs_port = NULL;
 	}
 	if (tftp_port != NULL) {
-		qrtr_close(tftp_port);
+		darwin_qrtr_close(tftp_port);
 		tftp_port = NULL;
 	}
 	if (servreg_port != NULL) {
-		qrtr_close(servreg_port);
+		darwin_qrtr_close(servreg_port);
 		servreg_port = NULL;
 	}
 	ipa_qmi_stop();
@@ -3027,13 +2646,13 @@ tftp_error(struct darwin_qrtr_port *from, uint32_t node, uint32_t port, uint16_t
 	packet[3] = (uint8_t)code;
 	memcpy(packet + 4, text, n);
 	packet[4 + n - 1] = 0;
-	qrtr_send(from, node, port, packet, 4 + n);
+	darwin_qrtr_send(from, node, port, packet, 4 + n);
 }
 
 /*
  * A transfer ended, by the link's thread (its last block, an error, a slot taken back) or by the run's end
  * (tftp_stop_all()), once: whichever marks it done first ends it, under tftp_lock. Its port is closed before
- * its memory goes: from outside the link's thread qrtr_close() waits for a callback that is running, and that
+ * its memory goes: from outside the link's thread darwin_qrtr_close() waits for a callback that is running, and that
  * callback may still be sending from the file or taking a block into what has been written.
  */
 static LCK_MTX_DECLARE(tftp_lock, &mpss_lock_group);
@@ -3049,7 +2668,7 @@ tftp_transfer_end(struct tftp_transfer *t)
 	t->done = true;
 	lck_mtx_unlock(&tftp_lock);
 	if (t->port != NULL) {
-		qrtr_close(t->port);
+		darwin_qrtr_close(t->port);
 	}
 	if (t->data != NULL && !t->borrowed) {
 		uint8_t *data = __DECONST(uint8_t *, t->data);
@@ -3104,7 +2723,7 @@ tftp_send_window(struct tftp_transfer *t, uint32_t from)
 		if (n != 0) {
 			memcpy(packet + 4, t->data + offset, n);
 		}
-		if (qrtr_send(t->port, t->node, t->peer, packet, 4 + n) != 0) {
+		if (darwin_qrtr_send(t->port, t->node, t->peer, packet, 4 + n) != 0) {
 			break;
 		}
 		t->sent = block;
@@ -3149,7 +2768,7 @@ tftp_transfer_receive(void *context, uint32_t node, uint32_t port, const void *d
 		t->active_us = now_us();
 		t->expected++;
 		if (block % t->wsize == 0 || n < t->blksize) {
-			qrtr_send(t->port, node, port, ack, sizeof(ack));
+			darwin_qrtr_send(t->port, node, port, ack, sizeof(ack));
 		}
 		if (n < t->blksize) {
 			/* the last block: the file is kept, under its name, for the run */
@@ -3356,7 +2975,7 @@ tftp_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 	if (writing) {
 		bzero(t, sizeof(*t));
 		t->written = kalloc_data(TFTP_WRITE_MAX, Z_WAITOK);
-		t->port = t->written == NULL ? NULL : qrtr_open(&qrtr_ops, tftp_transfer_receive, NULL, t);
+		t->port = t->written == NULL ? NULL : darwin_qrtr_open(&qrtr.ops, tftp_transfer_receive, NULL, t);
 		if (t->port == NULL) {
 			tftp_transfer_end(t);
 			tftp_error(tftp_port, node, port, TFTP_ENOENT, "no port");
@@ -3374,7 +2993,7 @@ tftp_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 		if (!options) {
 			uint8_t ack[4] = { 0, TFTP_ACK, 0, 0 };
 
-			qrtr_send(t->port, node, port, ack, sizeof(ack));
+			darwin_qrtr_send(t->port, node, port, ack, sizeof(ack));
 			return;
 		}
 		size = 0;
@@ -3429,7 +3048,7 @@ tftp_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 		bzero(t, sizeof(*t));
 		t->borrowed = borrowed;
 	}
-	t->port = qrtr_open(&qrtr_ops, tftp_transfer_receive, NULL, t);
+	t->port = darwin_qrtr_open(&qrtr.ops, tftp_transfer_receive, NULL, t);
 	if (t->port == NULL) {
 		if (!t->borrowed) {
 			uint8_t *gone = __DECONST(uint8_t *, file);
@@ -3480,7 +3099,7 @@ oack:
 		at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "seek") + 1;
 		at += (unsigned)snprintf((char *)oack + at, sizeof(oack) - at, "%u", seek) + 1;
 	}
-	qrtr_send(t->port, node, port, oack, at);
+	darwin_qrtr_send(t->port, node, port, oack, at);
 }
 
 /* ---- the service registry's locator (pd-mapper) ---------------------------------------------------- */
@@ -3675,7 +3294,7 @@ servreg_receive(__unused void *context, uint32_t node, uint32_t port, const void
 	}
 	answer[5] = (uint8_t)(at - 7);
 	answer[6] = (uint8_t)((at - 7) >> 8);
-	qrtr_send(servreg_port, node, port, answer, at);
+	darwin_qrtr_send(servreg_port, node, port, answer, at);
 }
 
 /* ---- the IPA's QMI handshake with the modem (Linux's ipa_qmi.c) ------------------------------------- */
@@ -3739,7 +3358,7 @@ ipa_qmi_result(struct darwin_qrtr_port *from, uint32_t node, uint32_t port, uint
 	uint8_t packet[14] = { flags, (uint8_t)transaction, (uint8_t)(transaction >> 8), (uint8_t)message, (uint8_t)(message >> 8), 7, 0,
 			       2, 4, 0, 0, 0, 0, 0 };
 
-	qrtr_send(from, node, port, packet, sizeof(packet));
+	darwin_qrtr_send(from, node, port, packet, sizeof(packet));
 }
 
 static void
@@ -3820,7 +3439,7 @@ ipa_host_receive(__unused void *context, uint32_t node, uint32_t port, const voi
 		}
 		answer[5] = (uint8_t)(at - 7);
 		answer[6] = (uint8_t)((at - 7) >> 8);
-		qrtr_send(ipa_host_port, node, port, answer, at);
+		darwin_qrtr_send(ipa_host_port, node, port, answer, at);
 		printf("mpss: ipa: the modem's %u filter rules taken (not installed), their ids answered\n", count);
 		break;
 	}
@@ -3928,7 +3547,7 @@ ipa_init_driver(void)
 	packet[6] = (uint8_t)((at - 7) >> 8);
 	printf("mpss: ipa: about to ask the modem's IPA driver (node %u port %u) to initialize with the IPA's memory layout (%u bytes, "
 	    "offset %#x)\n", ipa_modem_node, ipa_modem_port, at, o);
-	if (qrtr_send(ipa_client_port, ipa_modem_node, ipa_modem_port, packet, at) != 0) {
+	if (darwin_qrtr_send(ipa_client_port, ipa_modem_node, ipa_modem_port, packet, at) != 0) {
 		printf("mpss: ipa: INIT_DRIVER not sent\n");
 	}
 	if (!option("modem_ipa_no_probe")) {
@@ -3939,7 +3558,7 @@ ipa_init_driver(void)
 		 */
 		uint8_t probe[7] = { QMI_REQUEST, 0x7e, 0x00, 0xff, 0x7f, 0, 0 };
 
-		if (qrtr_send(ipa_client_port, ipa_modem_node, ipa_modem_port, probe, sizeof(probe)) == 0) {
+		if (darwin_qrtr_send(ipa_client_port, ipa_modem_node, ipa_modem_port, probe, sizeof(probe)) == 0) {
 			printf("mpss: ipa: a probe sent to the modem's IPA service too (message 0x7fff, transaction 0x7e): an error back means it listens\n");
 		}
 	}
@@ -3971,12 +3590,12 @@ ipa_qmi_start(void)
 		return false;
 	}
 	if (ipa_host_port == NULL) {
-		ipa_host_port = qrtr_open(&qrtr_ops, ipa_host_receive, NULL, NULL);
+		ipa_host_port = darwin_qrtr_open(&qrtr.ops, ipa_host_receive, NULL, NULL);
 	}
 	if (ipa_client_port == NULL) {
-		ipa_client_port = qrtr_open(&qrtr_ops, ipa_client_receive, ipa_client_server, NULL);
+		ipa_client_port = darwin_qrtr_open(&qrtr.ops, ipa_client_receive, ipa_client_server, NULL);
 		if (ipa_client_port != NULL) {
-			qrtr_lookup(ipa_client_port, IPA_QMI_SERVICE, 1, 2);
+			darwin_qrtr_lookup(ipa_client_port, IPA_QMI_SERVICE, 1, 2);
 		}
 	}
 	ipa_driver_ready = ipa_indication_sent = ipa_indication_wanted = ipa_uc_ready = false;
@@ -3987,11 +3606,11 @@ static void
 ipa_qmi_stop(void)
 {
 	if (ipa_host_port != NULL) {
-		qrtr_close(ipa_host_port);
+		darwin_qrtr_close(ipa_host_port);
 		ipa_host_port = NULL;
 	}
 	if (ipa_client_port != NULL) {
-		qrtr_close(ipa_client_port);
+		darwin_qrtr_close(ipa_client_port);
 		ipa_client_port = NULL;
 	}
 	ipa_modem_node = ipa_modem_port = 0;
@@ -4029,7 +3648,7 @@ step_link(void)
 	if (!rmtfs_start()) {
 		printf("mpss: %u: no port for the modem's file systems\n", step);
 	}
-	qrtr_hellos = qrtr_in = qrtr_out = qrtr_lookups = qrtr_hello_answered = 0;
+	darwin_qrtr_start(&qrtr);
 	doorbell.since = began = now_us();
 	darwin_glink_start(&glink);
 	link_wanted = link_runs = true;
@@ -4038,7 +3657,6 @@ step_link(void)
 		printf("mpss: %u: no thread\n", step);
 		return false;
 	}
-	link_thread_is = thread;
 	thread_deallocate(thread);
 	for (unsigned ms = 0; ms < 5000 && !glink.channel[CHANNEL_QRTR].open && !glink.broken; ms++) {
 		sleep_ms(1);
@@ -4055,7 +3673,7 @@ step_link(void)
 static bool
 step_qrtr(void)
 {
-	unsigned services = 0;
+	unsigned services;
 
 	if (!glink.channel[CHANNEL_QRTR].open) {
 		return false;
@@ -4065,13 +3683,11 @@ step_qrtr(void)
 	for (unsigned ms = 0; ms < listen_seconds * 1000; ms++) {
 		sleep_ms(1);
 	}
-	for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
-		services += qrtr_servers[i].there;
-	}
+	services = darwin_qrtr_services(&qrtr);
 	printf("mpss: %u: after %u s: %s; the DSP is node %u and has told of %u services; it looked for %u of ours; QRTR received %u "
-	    "and sent %u datagrams\n", step, listen_seconds, qrtr_hellos ? "HELLO BOTH WAYS" : "NO HELLO FROM THE DSP", qrtr_peer,
-	    services, qrtr_lookups, qrtr_in, qrtr_out);
-	return qrtr_hellos != 0;
+	    "and sent %u datagrams\n", step, listen_seconds, qrtr.hellos ? "HELLO BOTH WAYS" : "NO HELLO FROM THE DSP", qrtr.peer,
+	    services, qrtr.lookups, qrtr.in, qrtr.out);
+	return qrtr.hellos != 0;
 }
 
 /* ---- step 11: the modem's services: online, and what the network says ------------------------------ */
@@ -4246,7 +3862,7 @@ dms_set_mode(uint32_t mode)
 		question[2] = (uint8_t)(dms_transaction >> 8);
 		dms_waited_message = DMS_GET_OPERATING_MODE;
 		before = dms_answers;
-		if (qrtr_send(dms_port, dms_node, dms_port_number, question, sizeof(question)) == 0) {
+		if (darwin_qrtr_send(dms_port, dms_node, dms_port_number, question, sizeof(question)) == 0) {
 			for (unsigned ms = 0; ms < 3000 && dms_answers == before; ms++) {
 				sleep_ms(1);
 			}
@@ -4261,7 +3877,7 @@ dms_set_mode(uint32_t mode)
 	    dms_port_number, mode, DMS_SET_OPERATING_MODE);
 	snprintf(last_write, sizeof(last_write), "step %u asked the modem to go online", step);
 	hold();
-	error = qrtr_send(dms_port, dms_node, dms_port_number, request, sizeof(request));
+	error = darwin_qrtr_send(dms_port, dms_node, dms_port_number, request, sizeof(request));
 	if (error != 0) {
 		printf("mpss: %u: NOT SENT (%d)\n", step, error);
 		return false;
@@ -4368,7 +3984,7 @@ wda_send_format(void)
 	}
 	request[5] = sizeof(request) - 7;
 	tell("mpss: wda: about to set the data format of the embedded port: raw IP in QMAP, no checksum offload\n");
-	qrtr_send(wda_port, wda_node, wda_port_number, request, sizeof(request));
+	darwin_qrtr_send(wda_port, wda_node, wda_port_number, request, sizeof(request));
 }
 
 static void
@@ -4462,7 +4078,7 @@ dpm_server(__unused void *context, bool arrived, uint32_t service, __unused uint
 #undef PUT32
 		tell("mpss: dpm: about to open the embedded data port (interface %u, the modem receives on IPA endpoint %u and sends on %u)\n",
 		    DATA_ENDPOINT_INTERFACE, to_modem, from_modem);
-		qrtr_send(dpm_port, node, port, request, sizeof(request));
+		darwin_qrtr_send(dpm_port, node, port, request, sizeof(request));
 	} else if (node == dpm_node && port == dpm_port_number) {
 		dpm_node = dpm_port_number = 0;
 	}
@@ -4502,7 +4118,7 @@ wds_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 
 			wds_handle = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24);
 			tell("mpss: wds: THE DATA SESSION IS STARTED (handle %#x); its settings asked for\n", wds_handle);
-			qrtr_send(wds_port, wds_node, wds_port_number, ask, sizeof(ask));
+			darwin_qrtr_send(wds_port, wds_node, wds_port_number, ask, sizeof(ask));
 		} else {
 			tell("mpss: wds: the data session is refused for now: result %u, error %u%s, call end reason %u (will retry)\n",
 			    result, error, error == 70 ? " (invalid operation: the packet domain is not attached yet)" : "", reason);
@@ -4523,7 +4139,7 @@ wds_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 			/* the client's IP family: IPv4 (WDS Set IP Family 0x4d), as MM does before starting */
 			uint8_t family[11] = { 0, 0x46, 0, WDS_SET_IP_FAMILY & 0xff, WDS_SET_IP_FAMILY >> 8, 4, 0, 0x01, 1, 0, 4 };
 
-			qrtr_send(wds_port, wds_node, wds_port_number, family, sizeof(family));
+			darwin_qrtr_send(wds_port, wds_node, wds_port_number, family, sizeof(family));
 		}
 		wds_last_try = now_us();        /* give the session a moment after the bind */
 		wds_advance();
@@ -4584,21 +4200,21 @@ static void
 wds_open(void)
 {
 	if (wds_port == NULL && !option("modem_data_off")) {
-		wds_port = qrtr_open(&qrtr_ops, wds_receive, wds_server, NULL);
+		wds_port = darwin_qrtr_open(&qrtr.ops, wds_receive, wds_server, NULL);
 		if (wds_port != NULL) {
-			qrtr_lookup(wds_port, QMI_WDS, 0, 0);
+			darwin_qrtr_lookup(wds_port, QMI_WDS, 0, 0);
 		}
 	}
 	if (dpm_port == NULL && !option("modem_dpm_off") && !option("modem_data_off")) {
-		dpm_port = qrtr_open(&qrtr_ops, dpm_receive, dpm_server, NULL);
+		dpm_port = darwin_qrtr_open(&qrtr.ops, dpm_receive, dpm_server, NULL);
 		if (dpm_port != NULL) {
-			qrtr_lookup(dpm_port, QMI_DPM, 0, 0);
+			darwin_qrtr_lookup(dpm_port, QMI_DPM, 0, 0);
 		}
 	}
 	if (wda_port == NULL && !option("modem_wda_off") && !option("modem_data_off")) {
-		wda_port = qrtr_open(&qrtr_ops, wda_receive, wda_server, NULL);
+		wda_port = darwin_qrtr_open(&qrtr.ops, wda_receive, wda_server, NULL);
 		if (wda_port != NULL) {
-			qrtr_lookup(wda_port, QMI_WDA, 0, 0);
+			darwin_qrtr_lookup(wda_port, QMI_WDA, 0, 0);
 		}
 	}
 }
@@ -4642,7 +4258,7 @@ wds_advance(void)
 		}
 		wds_last_try = now_us();
 		tell("mpss: wds: about to bind the client to mux %u of the embedded port (the IPA)\n", DATA_MUX);
-		qrtr_send(wds_port, wds_node, wds_port_number, bind, sizeof(bind));
+		darwin_qrtr_send(wds_port, wds_node, wds_port_number, bind, sizeof(bind));
 		return;
 	}
 	/* start the session only once registered, and retry while it is refused */
@@ -4677,22 +4293,22 @@ wds_send_start(void)
 	}
 	request[5] = (uint8_t)(at - 7); request[6] = (uint8_t)((at - 7) >> 8);
 	tell("mpss: wds: about to start the data session (IPv4, %s%s)\n", apn[0] ? "APN " : "the default profile", apn);
-	qrtr_send(wds_port, wds_node, wds_port_number, request, at);
+	darwin_qrtr_send(wds_port, wds_node, wds_port_number, request, at);
 }
 
 static void
 wds_close(void)
 {
 	if (wds_port != NULL) {
-		qrtr_close(wds_port);
+		darwin_qrtr_close(wds_port);
 		wds_port = NULL;
 	}
 	if (wda_port != NULL) {
-		qrtr_close(wda_port);
+		darwin_qrtr_close(wda_port);
 		wda_port = NULL;
 	}
 	if (dpm_port != NULL) {
-		qrtr_close(dpm_port);
+		darwin_qrtr_close(dpm_port);
 		dpm_port = NULL;
 	}
 	wds_node = wds_port_number = wda_node = wda_port_number = dpm_node = dpm_port_number = 0;
@@ -4846,7 +4462,7 @@ uim_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 			sim_provisioned = true;
 			tell("mpss: uim: THE USIM OF SLOT 1 IS MADE THE PRIMARY GW APPLICATION (AID of %u bytes; its state is looked at again)\n",
 			    ready_aid[0]);
-			qrtr_send(uim_port, uim_node, uim_port_number, pr, n);
+			darwin_qrtr_send(uim_port, uim_node, uim_port_number, pr, n);
 		}
 		if (first_card != 1 && sim_slot_ready > 1 && !sim_slot_switched && !option("modem_sim_switch_off") && uim_port != NULL) {
 			uint8_t sw[7 + 4 + 7] = { 0, 0x34, 0, UIM_SWITCH_SLOT & 0xff, UIM_SWITCH_SLOT >> 8, 11, 0,
@@ -4854,7 +4470,7 @@ uim_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 
 			sim_slot_switched = true;
 			tell("mpss: uim: LOGICAL SLOT 1 IS POINTED AT PHYSICAL SLOT %u, where the card is ready\n", sim_slot_ready);
-			qrtr_send(uim_port, uim_node, uim_port_number, sw, sizeof(sw));
+			darwin_qrtr_send(uim_port, uim_node, uim_port_number, sw, sizeof(sw));
 		}
 	}
 }
@@ -4949,15 +4565,15 @@ static void
 sim_probe_open(void)
 {
 	if (uim_port == NULL) {
-		uim_port = qrtr_open(&qrtr_ops, uim_receive, uim_server, NULL);
+		uim_port = darwin_qrtr_open(&qrtr.ops, uim_receive, uim_server, NULL);
 		if (uim_port != NULL) {
-			qrtr_lookup(uim_port, QMI_UIM, 0, 0);
+			darwin_qrtr_lookup(uim_port, QMI_UIM, 0, 0);
 		}
 	}
 	if (nas2_port == NULL) {
-		nas2_port = qrtr_open(&qrtr_ops, nas2_receive, nas2_server, NULL);
+		nas2_port = darwin_qrtr_open(&qrtr.ops, nas2_receive, nas2_server, NULL);
 		if (nas2_port != NULL) {
-			qrtr_lookup(nas2_port, QMI_NAS, 0, 0);
+			darwin_qrtr_lookup(nas2_port, QMI_NAS, 0, 0);
 		}
 	}
 }
@@ -4972,15 +4588,15 @@ sim_probe(void)
 
 	if (uim_port != NULL && uim_port_number != 0) {
 		printf("mpss: uim: about to ask for the card's status (node %u port %u)\n", uim_node, uim_port_number);
-		qrtr_send(uim_port, uim_node, uim_port_number, card, sizeof(card));
+		darwin_qrtr_send(uim_port, uim_node, uim_port_number, card, sizeof(card));
 	} else {
 		printf("mpss: uim: NOT THERE: the card's status is not asked\n");
 	}
 	if (nas2_port != NULL && nas2_port_number != 0) {
 		printf("mpss: nas: about to ask for the system selection preference, and for automatic registration (node %u port %u)\n",
 		    nas2_node, nas2_port_number);
-		qrtr_send(nas2_port, nas2_node, nas2_port_number, selection, sizeof(selection));
-		qrtr_send(nas2_port, nas2_node, nas2_port_number, reg, sizeof(reg));
+		darwin_qrtr_send(nas2_port, nas2_node, nas2_port_number, selection, sizeof(selection));
+		darwin_qrtr_send(nas2_port, nas2_node, nas2_port_number, reg, sizeof(reg));
 	}
 }
 
@@ -4988,11 +4604,11 @@ static void
 sim_probe_close(void)
 {
 	if (uim_port != NULL) {
-		qrtr_close(uim_port);
+		darwin_qrtr_close(uim_port);
 		uim_port = NULL;
 	}
 	if (nas2_port != NULL) {
-		qrtr_close(nas2_port);
+		darwin_qrtr_close(nas2_port);
 		nas2_port = NULL;
 	}
 	uim_node = uim_port_number = nas2_node = nas2_port_number = 0;
@@ -5018,17 +4634,17 @@ step_nas(void)
 	announce("look the modem's services up as they come (they take some 30 s): DMS asked to put the modem online as soon as it is "
 	    "there (modem_online=0: not), NAS asked for the serving system and the signal every second, until the modem is registered "
 	    "with a signal read or modem_nas_wait seconds (default 90) are over");
-	dms_port = qrtr_open(&qrtr_ops, dms_receive, dms_server, NULL);
-	if (dms_port == NULL || qrtr_lookup(dms_port, QMI_DMS, 0, 0) != 0) {
+	dms_port = darwin_qrtr_open(&qrtr.ops, dms_receive, dms_server, NULL);
+	if (dms_port == NULL || darwin_qrtr_lookup(dms_port, QMI_DMS, 0, 0) != 0) {
 		printf("mpss: %u: no port for DMS\n", step);
 		return false;
 	}
-	if (darwin_nas_client_open(&nas, &qrtr_ops, nas_changed, NULL) != 0) {
+	if (darwin_nas_client_open(&nas, &qrtr.ops, nas_changed, NULL) != 0) {
 		printf("mpss: %u: no port for NAS\n", step);
 		return false;
 	}
 	nas_opened = true;
-	if (darwin_loc_client_open(&loc, &qrtr_ops, loc_changed, NULL) == 0) {
+	if (darwin_loc_client_open(&loc, &qrtr.ops, loc_changed, NULL) == 0) {
 		loc_opened = true;
 	} else {
 		printf("mpss: %u: no port for LOC (GNSS)\n", step);
@@ -5059,7 +4675,7 @@ step_nas(void)
 
 			sim_register_again = false;
 			sleep_ms(3000);
-			qrtr_send(nas2_port, nas2_node, nas2_port_number, reg, sizeof(reg));
+			darwin_qrtr_send(nas2_port, nas2_node, nas2_port_number, reg, sizeof(reg));
 			printf("mpss: nas: automatic registration asked for again after the provisioning\n");
 		}
 		if (probed && now_us() - watched_at > 10000000ull && uim_port_number != 0 && nas2_port_number != 0) {
@@ -5068,8 +4684,8 @@ step_nas(void)
 			uint8_t info[7] = { 0, 0x36, 0, NAS_GET_SYSTEM_INFO & 0xff, NAS_GET_SYSTEM_INFO >> 8, 0, 0 };
 
 			watched_at = now_us();
-			qrtr_send(uim_port, uim_node, uim_port_number, card, sizeof(card));
-			qrtr_send(nas2_port, nas2_node, nas2_port_number, info, sizeof(info));
+			darwin_qrtr_send(uim_port, uim_node, uim_port_number, card, sizeof(card));
+			darwin_qrtr_send(nas2_port, nas2_node, nas2_port_number, info, sizeof(info));
 		}
 		if (nas.connected) {
 			nas_polls += darwin_nas_client_poll(&nas) == 0;
@@ -5579,7 +5195,7 @@ nas_stop(void)
 		loc_opened = false;
 	}
 	if (dms_port != NULL) {
-		qrtr_close(dms_port);
+		darwin_qrtr_close(dms_port);
 		dms_port = NULL;
 	}
 	rmtfs_stop();
@@ -5617,13 +5233,11 @@ darwin_mpss_stop(void)
 	nas_stop();                             /* the questions first, then the ports (the modem is told nothing of them) */
 	lck_mtx_lock(&dsp_lock);
 	if (dsp_started) {
-		unsigned services = 0;
-		uint32_t node = qrtr_peer;
+		unsigned services;
+		uint32_t node = qrtr.peer;
 		bool down;
 
-		for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
-			services += qrtr_servers[i].there;
-		}
+		services = darwin_qrtr_services(&qrtr);
 		down = dsp_shutdown("the run is about to end");
 		/* (said again at the end: a long run's log keeps its beginning and its end, and the middle may be gone) */
 		tell("mpss: the modem is off: it had been up%s (node %u, %u services; NAS %s, %s, %u bars), it %s, and TrustZone %s\n",
@@ -5715,7 +5329,7 @@ static void
 whole_thread(__unused void *parameter, __unused wait_result_t result)
 {
 	uint64_t began = now_us();
-	unsigned services = 0;
+	unsigned services;
 
 	/* (the firmware may be on the root file system, which is not mounted yet when this begins: a minute at most) */
 	for (unsigned waited = 0; waited < 300 && rootvnode == NULLVP; waited++) {
@@ -5723,12 +5337,10 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	wait_for_image();
 	run_steps();
-	for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
-		services += qrtr_servers[i].there;
-	}
+	services = darwin_qrtr_services(&qrtr);
 	if (step == STEPS && dsp_started) {
 		tell("mpss: THE MODEM IS UP AND LINKED, %llu ms after the kernel began on it (the root's waited for included): node %u, %u "
-		    "services; NAS %s, %s, %u bars (%d dBm, %s); it stays on, asked every two seconds\n", (now_us() - began) / 1000, qrtr_peer,
+		    "services; NAS %s, %s, %u bars (%d dBm, %s); it stays on, asked every two seconds\n", (now_us() - began) / 1000, qrtr.peer,
 		    services, nas.connected ? "there" : "NOT THERE", nas.state.registered ? "REGISTERED" : "not registered", nas.state.bars,
 		    nas.state.has_signal ? nas.state.dbm : 0, radio_name(nas.state.radio_interface));
 		nas_start();
