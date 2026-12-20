@@ -1,7 +1,7 @@
 /*
  * Bluetooth: the firmware a Qualcomm controller is given before it is used -- its patch to the ROM ("rampatch") and
  * its configuration (NVM) -- as the files the phone's Android has (vendor/firmware: msbtfw*.mbn or .tlv, msnv*.bin)
- * and as the commands that carry them. Pure: no hardware, no locks; board/bt_uart.c sends what is made here and
+ * and as the commands that carry them. Pure: no hardware, no locks; drivers/bluetooth/bt_uart.c sends what is made here and
  * hands back what the controller answers, and a test runs these on a host (workbench/bt_qca_test.c).
  *
  * What the files are and how they are sent is Qualcomm's protocol as Linux's drivers/bluetooth/btqca.c speaks it
@@ -16,7 +16,7 @@
  *     unless the download mode says it leaves that answer out; the last segment is answered whatever the mode says.
  *
  * The NVM is sent as it is: Linux changes two of its tags to turn on the controller's in-band sleep and a faster UART,
- * which board/bt_uart.c, at 115200 baud without that sleep protocol, does not want.
+ * which drivers/bluetooth/bt_uart.c, at 115200 baud without that sleep protocol, does not want.
  */
 #ifndef BOARD_BT_QCA_H
 #define BOARD_BT_QCA_H

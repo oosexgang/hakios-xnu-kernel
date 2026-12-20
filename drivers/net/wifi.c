@@ -8,7 +8,7 @@
  * somebody loads it: the application processor puts the signed image -- the phone's own
  * wpss.mdt and wpss.b02 to wpss.b07, from /vendor/firmware_mnt/image of its Android -- into the
  * memory reserved for it and asks TrustZone to authenticate and start it, as for the GPU's zap
- * shader (board/adreno.c). Everything after that is conversation with the running firmware.
+ * shader (drivers/gpu/adreno_firmware.c). Everything after that is conversation with the running firmware.
  * Its first words go through what this file begins with:
  *
  *   SMEM    two megabytes of memory that every processor of the SoC can reach, laid out by the
@@ -53,7 +53,7 @@
  *  14  talks   QRTR on that channel: hello both ways, the services the DSP tells of; a port
  *              of ours looks the Wi-Fi firmware's service up (sys/board/qrtr.h)
  *  15  talks   to the Wi-Fi firmware's service, what a WCN6750's driver says to it before it
- *              touches the radio: a stand-in for ath11k's own code, see board/wlfw.c
+ *              touches the radio: a stand-in for ath11k's own code, see drivers/net/wlfw.c
  *  16  reads   seven words of the radio's registers, where the firmware said they are: only
  *              with wifi_radio_read=1, and only with the firmware in mission mode (outside
  *              it a read there has ended the kernel)
@@ -113,18 +113,18 @@
  *                      acknowledged a stop: THAT HAS RESET THE PHONE, twice of two
  *   wifi_return=1      when all is over, go back to the loader instead of starting the system
  *   wifi_smmu=1        before any step: read what the boot chain has set up in the SMMU for the
- *                      radio's stream (board/wifi_memory.c; nothing is written)
+ *                      radio's stream (drivers/net/wifi_memory.c; nothing is written)
  *   wifi_smmu=2        ... and give that stream a context of the SMMU with page tables of ours,
- *                      so that the radio can be shown memory (board/wifi_memory.c: THE
+ *                      so that the radio can be shown memory (drivers/net/wifi_memory.c: THE
  *                      SMMU IS WRITTEN); taken back when the DSP is stopped
- *   wifi_mac=A         the radio's own address for the driver (board/wifi_files.c;
+ *   wifi_mac=A         the radio's own address for the driver (drivers/net/wifi_files.c;
  *                      bench takes it from a file that is not in the repository)
  *   wifi_scan=1        with wifi_lx=2: once the driver is up, an interface in station mode is
  *                      made and the radio scans, listening only; what it heard goes to the log
  *                      (other people's networks by name and address: the log is not for
  *                      passing on)
  *   wifi_join=1        with wifi_lx=2: the station joins the network named in fw/network of
- *                      the small image (board/wifi_files.c) and the driver stays
+ *                      the small image (drivers/net/wifi_files.c) and the driver stays
  *                      up as the link behind en0; with wifi_keep=1 while the system runs,
  *                      else until the steps are over (wifi_hold=S: S seconds longer)
  *   wifi_station=1     with wifi_lx=2: the driver stays up and its station is the kernel's to
@@ -138,7 +138,7 @@
  *                      20 MHz; wifi=1 stands for it
  *   wifi_lx_step=MS    the driver's start says each stub it comes to and waits MS there: for
  *                      a run that ends without a word (follow it with BENCH_FOLLOW=2)
- *   wifi_lx=1          step 15 is ath11k's own instead of the stand-in (board/lx.c), with
+ *   wifi_lx=1          step 15 is ath11k's own instead of the stand-in (drivers/net/lx.c), with
  *                      the radio's registers neither read nor written; 2: for real (which
  *                      wants wifi_smmu=2: the radio is given addresses of its rings)
  * The system does not go on starting until all of this is over, so that the end of the log is
@@ -189,7 +189,7 @@ static uint32_t last_step, watch_seconds = 3;
 
 static bool leaving;                    /* on the way back to the loader after a panic: no lock is taken, nothing sleeps */
 
-#define tell(...)       darwin_wifi_tell(__VA_ARGS__)   /* (board/wifi_log.c) */
+#define tell(...)       darwin_wifi_tell(__VA_ARGS__)   /* (drivers/net/wifi_log.c) */
 #define printf          darwin_wifi_say
 
 /* ---- options --------------------------------------------------------------------------------------- */
@@ -231,7 +231,7 @@ darwin_wifi_option(const char *name)
 
 /* ---- register access ------------------------------------------------------------------------------- */
 
-/* One access is one plain load or store (see board/adreno.c: the hypervisor carries some of them out). */
+/* One access is one plain load or store (drivers/board/mmio.h: the hypervisor carries some of them out). */
 #define DARWIN_MMIO_EXACT
 #include "mmio.h"
 #define BRINGUP_OF              "wifi"
@@ -313,8 +313,8 @@ step_smem(void)
 static struct block aoss = { "mailbox", 0, 0x400 };              /* where: the SoC file's ipc { }, at the start */
 
 /*
- * The doorbells (ipcc, board/remoteproc.h), dt: qcom,ipcc@408000 (its interrupt: SPI 229). A doorbell is a processor ("client") and one
- * of its signals; clients: the always-on processor 0, the Wi-Fi DSP 24; signals: 0 the mailbox
+ * The doorbells (ipcc, drivers/soc/remoteproc.h), dt: qcom,ipcc@408000 (its interrupt: SPI 229). A doorbell is a processor ("client")
+ * and one of its signals; clients: the always-on processor 0, the Wi-Fi DSP 24; signals: 0 the mailbox
  * or GLINK, 2 SMP2P (dt: the mboxes of power-controller@c300000, qcom,smp2p-wpss, glink wpss).
  */
 
@@ -354,7 +354,7 @@ step_mailbox(void)
 
 /* ---- step 3: RPMh -------------------------------------------------------------------------------------- */
 
-/* dt: reserved-memory cmd_db@80860000: the boot loader's list of what RPMh can switch (cmd-db.c; as in board/adreno.c) */
+/* dt: reserved-memory cmd_db@80860000: the boot loader's list of what RPMh can switch (cmd-db.c; as in drivers/soc/soc.c) */
 #define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
 
 #include "cmd_db.h"
@@ -482,11 +482,11 @@ step_rpmh(void)
 /* ---- step 4: the supplies themselves ------------------------------------------------------------------- */
 
 /*
- * The PMIC arbiter, as in board/buttons.c: reads go through the "observer" channels, which
+ * The PMIC arbiter, as in drivers/input/buttons.c: reads go through the "observer" channels, which
  * every system has for every peripheral, whoever owns it. dt: qcom,spmi@c440000; on the bus the
  * PM7325 is slave 1 and the PM8350C slave 2.
  */
-/* The arbiter's registers and one transfer: board/spmi.h, as in the keys' and the flashlight's drivers. */
+/* The arbiter's registers and one transfer: drivers/soc/spmi.h, as in the keys' and the flashlight's drivers. */
 #include "spmi.h"
 
 static struct darwin_spmi arb;
@@ -666,7 +666,7 @@ step_pins(void)
 static const uint8_t *
 image_file(const char *name, uint64_t *size)
 {
-	const uint8_t *data = darwin_image_file("fw", name, size, NULL);  /* (board/image.c) */
+	const uint8_t *data = darwin_image_file("fw", name, size, NULL);  /* (drivers/storage/image.c) */
 
 	if (data != NULL) {
 		return data;
@@ -677,8 +677,8 @@ image_file(const char *name, uint64_t *size)
 }
 
 /*
- * The image: wpss.mdt and a file wpss.bNN for each segment (board/mdt_loader.h). It is looked for in memory only: the radio is brought up
- * before there is a root file system to look in.
+ * The image: wpss.mdt and a file wpss.bNN for each segment (drivers/soc/mdt_loader.h). It is looked for in memory only: the radio is
+ * brought up before there is a root file system to look in.
  */
 static struct darwin_mdt_image image = { .who = "wifi", .what = "the Wi-Fi DSP", .say = darwin_wifi_say, .loud = darwin_wifi_tell,
 	.trustzone = scm, .pas = PAS_WPSS };
@@ -731,7 +731,7 @@ static bool link_end(void);
 
 /* ---- step 8: TrustZone takes the header ---------------------------------------------------------------- */
 
-/* The calls, as in board/adreno.c (qcom_scm.c: qcom_scm_pas_*; convention: qcom_scm-smc.c). */
+/* The calls, as in drivers/gpu/adreno_firmware.c (qcom_scm.c: qcom_scm_pas_*; convention: qcom_scm-smc.c). */
 
 static LCK_MTX_DECLARE(dsp_lock, &wifi_lock_group);     /* the DSP being started or stopped */
 static uint32_t dirty;
@@ -799,7 +799,7 @@ step_header(void)
 		}
 		if (!stopped_by_its_word && !(PE_parse_boot_argn("wifi_again", &again, sizeof(again)) && again)) {
 			step_say("THE DSP IS NOT STARTED AGAIN: it was shut down without having acknowledged a stop, and a start "
-			    "after that has reset the phone (see the top of board/wifi.c; wifi_again=1 to try all the same)\n");
+			    "after that has reset the phone (see the top of drivers/net/wifi.c; wifi_again=1 to try all the same)\n");
 			return false;
 		}
 	} else {
@@ -912,7 +912,7 @@ static struct glink_channel glink_channels[CHANNELS] = {
 #define LINK_SAY                darwin_wifi_say
 /*
  * GLINK, the QRTR router on it, and the thread that listens; steps 12 and 13 are there too. The router is handed to the QMI helpers
- * (sys/board/qrtr.h, board/qmi.c), which is what speaks to the Wi-Fi firmware's service, WLFW.
+ * (sys/board/qrtr.h, drivers/soc/qmi.c), which is what speaks to the Wi-Fi firmware's service, WLFW.
  */
 #include "remoteproc_link.h"
 
@@ -1046,7 +1046,7 @@ step_exchange(void)
 		return step_driver(driver);
 	}
 	announce("have the exchange a WCN6750's driver has with the Wi-Fi firmware's service before it touches the radio, by "
-	    "hand in ath11k's order (board/wlfw.c): indications, capabilities both ways, the regulatory database and the "
+	    "hand in ath11k's order (drivers/net/wlfw.c): indications, capabilities both ways, the regulatory database and the "
 	    "board's data; nothing is written but datagrams");
 	return darwin_wlfw_exchange(bringup.step);
 }
@@ -1092,7 +1092,7 @@ step_exchange(void)
  * word is all ath11k goes by, and a map of whatever address it gave would be read and written as
  * the radio's. Neither the board file nor the SoC file has the window (the tree has no node for
  * it, see above), so it is the one the firmware has given on this SoC, 2 MB at 0x61e00000 in the
- * first PCIe controller's memory window -- written here, once, for board/wlfw.c, board/lx.c and
+ * first PCIe controller's memory window -- written here, once, for drivers/net/wlfw.c, drivers/net/lx.c and
  * step 16 below. Not known for any other radio.
  */
 #define RADIO_REGISTERS         0x61e00000u
@@ -1140,14 +1140,14 @@ step_registers(void)
 		step_say("the firmware has not said where the radio's registers are (step 15)\n");
 		return false;
 	}
-	/* (board/wlfw.c keeps only the window above; the map below would cover whatever lies at another) */
+	/* (drivers/net/wlfw.c keeps only the window above; the map below would cover whatever lies at another) */
 	if (!darwin_wifi_radio_window(&window, &window_size) || address != window || size != window_size) {
 		step_say("THE RADIO'S REGISTERS ARE NOT WHERE THEY CAN BE (%#x bytes at %#llx): not mapped\n", size, address);
 		return false;
 	}
 	PE_parse_boot_argn("wifi_radio_read", &asked, sizeof(asked));
 	if (asked == 0 || (!mission && asked < 2)) {
-		step_say("THE RADIO'S REGISTERS (%#llx) ARE NOT READ: %s (see the top of this step in board/wifi.c)\n",
+		step_say("THE RADIO'S REGISTERS (%#llx) ARE NOT READ: %s (see the top of this step in drivers/net/wifi.c)\n",
 		    address, asked == 0 ? "not asked for (wifi_radio_read=1)" : "the firmware is not in mission mode (wifi_mission=1), "
 		    "and outside it a read there has ended the kernel with a bus error (wifi_radio_read=2 to read all the same)");
 		return false;
@@ -1243,7 +1243,7 @@ darwin_wifi_pause(void)
 	sleep_ms(bringup.pause_ms);
 }
 
-/* ---- for the driver (board/lx.c): the firmware's processor, and files ------------------------------- */
+/* ---- for the driver (drivers/net/lx.c): the firmware's processor, and files ------------------------------- */
 
 bool
 darwin_wifi_dsp_is_up(void)
@@ -1392,7 +1392,7 @@ join_given(uint64_t began)
 		tell("wifi: THE NETWORK OF THE FILE IS JOINED, %llu.%llu s after the kernel began on the radio\n", (now_us() - began) /
 		    1000000, (now_us() - began) / 100000 % 10);
 	} else {
-		tell("wifi: THE NETWORK OF THE FILE IS NOT JOINED (%d, %d) yet: it is tried again (board/sta.c). The last of what "
+		tell("wifi: THE NETWORK OF THE FILE IS NOT JOINED (%d, %d) yet: it is tried again (drivers/net/sta.c). The last of what "
 		    "was said:\n", error, state->last_error);
 		darwin_wifi_log_show_kept();
 	}
@@ -1552,7 +1552,7 @@ darwin_wifi_init(void)
 
 /*
  * What interrupts would take, instead of looking. The buttons want the same (the PMIC arbiter's
- * line, see the end of board/buttons.c), and the radio will: so the general case first.
+ * line, see the end of drivers/input/buttons.c), and the radio will: so the general case first.
  *
  * The general case is one shared peripheral interrupt (an "SPI": the interrupt controller's
  * number for it is 32 more than the device tree's) with a handler. osfmk/arm64/gic_v3_irq.c
@@ -1586,7 +1586,7 @@ darwin_wifi_init(void)
  *     processor's mailbox (every wait in aop_wait()), client 24 signal 2 the Wi-Fi DSP's
  *     SMP2P item (the watch of step 11, the wait in dsp_ask_to_stop()), client 24 signal 0 its
  *     GLINK. Since a mark is not a count, whoever is woken looks until there is nothing left:
- *     the link's thread does. With that, link_wait() (board/remoteproc_link.h) is the one function to change.
+ *     the link's thread does. With that, link_wait() (drivers/soc/remoteproc_link.h) is the one function to change.
  *   - The DSP's watchdog has a line of its own (SPI 587), raised when its firmware hangs
  *     without managing to say so in the shared memory.
  *   - The radio itself, later, raises 32 more (SPI 768 to 799, edge), by writing their numbers

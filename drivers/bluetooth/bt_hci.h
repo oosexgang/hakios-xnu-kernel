@@ -1,7 +1,7 @@
 /*
  * Bluetooth between Darwin's bluetoothd and a controller that is not Apple's: H4 packets, and what has to be
  * answered or changed on the way so that bluetoothd, which was written for Broadcom's and Apple's own
- * controllers, takes the controller it finds. Pure: no hardware, no locks; board/bt_host.c does the moving,
+ * controllers, takes the controller it finds. Pure: no hardware, no locks; drivers/bluetooth/bt_host.c does the moving,
  * and a test runs these on a host (workbench/bt_hci_test.c, workbench/bt_wcn6750_test.c).
  *
  * What bluetoothd asks and what its parsers read was found by Darwin's MediaTek port (hakios-mt6768,

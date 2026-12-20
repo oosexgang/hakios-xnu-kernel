@@ -1,12 +1,12 @@
 /*
  * Bluetooth: the WCN6750's Bluetooth as redwood has it wired -- a controller of its own on a UART of the SoC -- powered,
- * identified, given the phone's own firmware, and handed to Darwin's bluetoothd (board/bt_host.c carries the packets).
+ * identified, given the phone's own firmware, and handed to Darwin's bluetoothd (drivers/bluetooth/bt_host.c carries the packets).
  *
  * The wiring, from the phone's Android device tree (bt_wcn6750, qupv3_se7_4uart):
  *   the UART        serial engine 7 of the first QUP (0x99c000), pins 28 CTS, 29 RFR, 30 TX, 31 RX (function 1,
  *                   "qup07"), its interrupt SPI 608
  *   the controller  BT_EN on pin 85 (qcom,bt-reset-gpio), its SW_CTRL on 86; the WLAN's enable (84) is the Wi-Fi
- *                   driver's (board/wifi.c) and not touched
+ *                   driver's (drivers/net/wifi.c) and not touched
  *   its supplies    by RPMh: vdd-io PM7325 L19 1.8 V; vdd-aon, -dig, -rfacmn, -rfa-0p8 PM7325 S7 0.824 V; vdd-rfa1
  *                   S1 1.872 V; vdd-rfa2 S8 1.256 V; vdd-ipa-2p2 PM8350C S1 2.2 V; vdd-asd PM8350C L11 2.8 V (qcom,bt-vdd-*-
  *                   config's lowest; S7, S1 and S8 are the Wi-Fi radio's too, at the same voltages in its node, and
@@ -15,12 +15,12 @@
  *                   configuration), in the small image's fw/ (firmware/redwood/fw/)
  * The clocks (Linux's gcc-sc7280.c): the serial engine's and its wrapper's AHB and core clocks by vote in the global
  * clock controller, the engine's own rate from its RCG -- or, where the firmware has left that RCG in dynamic frequency
- * mode, by choosing one of its preset rates in the engine (as board/goodix.c does for the touch screen's).
+ * mode, by choosing one of its preset rates in the engine (as drivers/input/goodix.c does for the touch screen's).
  *
  * What is sent, in Linux's order (drivers/bluetooth/hci_qca.c, btqca.c, for the WCN6750): the supplies, BT_EN low then
  * high, 50 ms each; the version (EDL_PATCH_GETVER) at 115200 baud; the patch configuration; the patch, an ELF file
- * answered only at its end; the NVM, made fit for this host (board/bt_wcn6750_qca.h: the UART's speed the one the host runs at,
- * no in-band or deep sleep, Darwin's address for it, one bit the Wi-Fi of the chip minds); the controller's logging
+ * answered only at its end; the NVM, made fit for this host (drivers/bluetooth/bt_wcn6750_qca.h: the UART's speed the one the host runs
+ * at, no in-band or deep sleep, Darwin's address for it, one bit the Wi-Fi of the chip minds); the controller's logging
  * off; HCI_Reset. The UART runs at 3.2 Mbit/s from the version on, as in Linux (bt_baud=115200: at the ROM's speed).
  *
  * Levels, boot-arg bt=N: -1 reads and says (the engine, its clocks and their preset rates, the pins, the supplies in
@@ -29,7 +29,7 @@
  * firmware.
  *
  * Registers: Linux's drivers/tty/serial/qcom_geni_serial.c, drivers/soc/qcom/qcom-geni-se.c and
- * drivers/pinctrl/qcom/pinctrl-msm.c. After board/bt_uart.c, which is written for a controller whose enable is a PMIC's
+ * drivers/pinctrl/qcom/pinctrl-msm.c. After drivers/bluetooth/bt_uart.c, which is written for a controller whose enable is a PMIC's
  * GPIO and takes its wiring from the board; this one has the WCN6750's as redwood has it (the board's feature
  * "bluetooth-wcn6750") and is what ran there.
  */

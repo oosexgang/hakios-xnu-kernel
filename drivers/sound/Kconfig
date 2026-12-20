@@ -5,13 +5,13 @@ menu "Sound"
 config AUDIO_QUEUE
 	def_bool y
 	help
-	  /dev/darwin-audio, what Darwin plays, handed to a sink (board/audio.c). Not a choice.
+	  /dev/darwin-audio, what Darwin plays, handed to a sink (drivers/sound/audio.c). Not a choice.
 
 config SPEAKER_AMPS
 	bool "A look at the speaker amplifiers on I2C"
 	default y
 	select QCOM_TLMM
 	help
-	  The amplifiers found on their bus and their state said (board/speaker.c, speaker_probe=).
+	  The amplifiers found on their bus and their state said (drivers/sound/speaker.c, speaker_probe=).
 
 endmenu

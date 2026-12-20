@@ -1,5 +1,5 @@
 /*
- * What the files of the Wi-Fi driver say (board/wifi.h), where it can be read while the phone runs (board/log.h).
+ * What the files of the Wi-Fi driver say (drivers/net/wifi.h), where it can be read while the phone runs (board/log.h).
  *
  * With wifi=1 what the steps and the driver say is not for the log of an ordinary session: it is kept here, the last of it, and shown only
  * if the radio does not come up. What that log is for is said with darwin_wifi_tell().

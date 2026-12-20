@@ -2,7 +2,7 @@
  * A STAND-IN, TO BE THROWN AWAY when ath11k's own qmi.c runs here.
  *
  * Before a WCN6750's driver touches the radio it has an exchange with the Wi-Fi firmware's
- * service ("WLFW", on the DSP that board/wifi.c starts): it says which indications it wants
+ * service ("WLFW", on the DSP that drivers/net/wifi.c starts): it says which indications it wants
  * and what the host can do, asks what the firmware and the chip are, sends the regulatory
  * database and the board's data file in pieces, and is told "init done" and "ready". This file
  * makes that exchange by hand, in the order and with the values of ath11k's qmi.c for this chip
@@ -10,7 +10,7 @@
  * work of running the real qmi.c is spent: whether this firmware build takes ath11k's messages,
  * whether it takes the phone's own board file, and what calibration does.
  *
- * It is step 15 of wifi_step=N (board/wifi.c), and stops where qmi.c hands over to the rest of the
+ * It is step 15 of wifi_step=N (drivers/net/wifi.c), and stops where qmi.c hands over to the rest of the
  * driver. Boot-arg wifi_cal=1 adds what qmi.c does with cold-boot calibration switched on.
  * Boot-arg wifi_mission=1 adds what qmi.c is asked for next (ath11k_qmi_firmware_start()): the
  * firmware's logging, the configuration, the mode "mission", after which the firmware has the
@@ -34,7 +34,7 @@
  * The messages' structures and the tables that describe them are ath11k's own, taken out of its
  * sources when the kernel is built (tools/mk-wlfw.sh) and not kept anywhere: nothing of them is
  * in this file. Without them this compiles to a line that says so. The coding itself and the
- * transactions are ours (board/qmi.c).
+ * transactions are ours (drivers/soc/qmi.c).
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
@@ -538,7 +538,7 @@ darwin_wlfw_exchange(uint32_t step)
 	say("wifi: %u:   registers at %#llx (%s), %#x bytes (%s; ath11k wants exactly %#x)\n", step,
 	    (unsigned long long)device.bar_addr, device.bar_addr_valid ? "given" : "not given", device.bar_size,
 	    device.bar_size_valid ? "given" : "not given", ATH11K_QMI_DEVICE_BAR_SIZE);
-	/* (step 16 maps what is kept here, and reads there: only the window the radio's registers can be in, board/wifi.c) */
+	/* (step 16 maps what is kept here, and reads there: only the window the radio's registers can be in, drivers/net/wifi.c) */
 	if (device.bar_addr_valid && device.bar_size_valid) {
 		uint64_t window = 0, window_size = 0;
 
@@ -549,13 +549,13 @@ darwin_wlfw_exchange(uint32_t step)
 			say("wifi: %u:   THAT IS NOT THE WINDOW THE RADIO'S REGISTERS ARE IN (%#llx bytes at %#llx): not kept, not mapped\n",
 			    step, (unsigned long long)window_size, (unsigned long long)window);
 		} else {
-			say("wifi: %u:   NO WINDOW IS KNOWN FOR THIS RADIO'S REGISTERS (board/wifi.c): not kept, not mapped\n", step);
+			say("wifi: %u:   NO WINDOW IS KNOWN FOR THIS RADIO'S REGISTERS (drivers/net/wifi.c): not kept, not mapped\n", step);
 		}
 	}
 
 	/*
 	 * ath11k_qmi_event_load_bdf(): the regulatory database, whose fate qmi.c does not look at, then
-	 * the board's data: this phone's own files (darwin_wifi_calibration(), board/wifi.c).
+	 * the board's data: this phone's own files (darwin_wifi_calibration(), drivers/net/wifi.c).
 	 */
 	darwin_wifi_board_id(board_id);
 	send_file("the regulatory database", true, board_id);

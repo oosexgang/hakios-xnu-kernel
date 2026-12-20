@@ -1,7 +1,7 @@
 /*
  * Bluetooth: the firmware a Qualcomm controller is given before it is used -- its patch to the ROM ("rampatch") and
  * its configuration (NVM) -- as the files the phone's Android has (/vendor/bt_firmware/image: msbtfw11.mbn, msnv11.bin
- * on a WCN6750), and the commands that carry them and the answers to them. Pure: no hardware, no locks; board/bt_uart.c
+ * on a WCN6750), and the commands that carry them and the answers to them. Pure: no hardware, no locks; drivers/bluetooth/bt_uart.c
  * sends what is made here and hands back what the controller answers, and workbench/bt_wcn6750_test.c runs these on a host.
  *
  * Qualcomm's protocol as Linux's drivers/bluetooth/btqca.c speaks it, for the chips from the WCN3991 on (the WCN6750
@@ -266,7 +266,7 @@ bt_qca_rom_digits(const struct bt_qca_version *v)
 }
 
 /*
- * The phone's NVM, NVM (SIZE bytes, a copy that may be changed), made fit for this host as board/bt_uart.c drives the
+ * The phone's NVM, NVM (SIZE bytes, a copy that may be changed), made fit for this host as drivers/bluetooth/bt_uart.c drives the
  * controller: tag 17 (the HCI transport's settings) with in-band sleep off and the UART's speed BAUD (BT_QCA_BAUD_*),
  * tag 27 (deep sleep) off, tag 2 the address ADDRESS (as Darwin writes it, most significant byte first; NULL: left as
  * it is). What was changed is written into SAID (ROOM bytes). The number of tags changed, -1 when the file is not an

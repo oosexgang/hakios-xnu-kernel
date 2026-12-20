@@ -1,13 +1,13 @@
 /*
  * The sound, step 3: what the audio DSP's services are told so that the speakers play. Which TDM
  * interface and pins the amplifiers are on is the board's speaker { }; nothing here happens
- * unless boot-arg sound=N asks for it, with adsp=1 (board/adsp.c), which starts the DSP and
+ * unless boot-arg sound=N asks for it, with adsp=1 (drivers/soc/adsp.c), which starts the DSP and
  * calls darwin_sound_dsp_up() once its audio services are up.
  *
  * Under Android the speakers' sound goes from the audio server through three of the DSP's
  * services: ASM, a stream the samples are written into; ADM, the matrix that routes a stream to
  * a device path ("COPP"); and AFE, the port at the SoC's interface. The amplifiers
- * (board/speaker.c) sit on one of the SoC's TDM interfaces, which the DSP runs; the board's
+ * (drivers/sound/speaker.c) sit on one of the SoC's TDM interfaces, which the DSP runs; the board's
  * speaker { } tdm says which (the primary is Android's PRI_TDM_RX_0, AFE port 0x9000 in group
  * 0x9100). The samples themselves lie in memory of ours that the DSP reads through the
  * application processors' SMMU, as the SoC file's smmu { } audio-stream (Android:
@@ -26,7 +26,7 @@
  *            up, started once the clock runs, faded in to sound_below eighths of a dB under
  *            Android's own level (default 240: 30 dB under, the least it may be is 0, the most 960), faded
  *            out and powered down at the end. Audible.
- *   sound=4  what Darwin plays (/dev/darwin-audio, board/audio.c), until the run ends: the port
+ *   sound=4  what Darwin plays (/dev/darwin-audio, drivers/sound/audio.c), until the run ends: the port
  *            and the stream as above, kept running (silence when Darwin writes nothing); the
  *            amplifiers set up once and powered down, started and faded in (the driver's quick
  *            fade) whenever a write is not silence, stopped after three seconds of silence; their
@@ -35,7 +35,7 @@
  *            that control only once, to the top, and applies its volume to the samples itself --
  *            see components/audio/audio_plugin.c --; at its volume 0 it writes silence, and the
  *            amplifiers stay off for that too.) On their way the samples go through the speakers'
- *            guard (board/guard.c), in place of the DSP's speaker protection that Android has:
+ *            guard (drivers/sound/guard.c), in place of the DSP's speaker protection that Android has:
  *            sound_gain eighths of a dB of gain (default and most 96, 12 dB: Darwin's own processing
  *            keeps its top that far under full scale), a high-pass filter, three averages of the
  *            power at the speakers and a peak limiter. sound_guard_as=N, for a test: the guard
@@ -43,7 +43,7 @@
  *            and holds back as it would there -- with sound_below=720 (the amplifiers at -90 dB)
  *            what it does at the loudest can be seen in the log and the recording without a sound.
  *            Amplifiers given up on (one would not start, or reported a fault, or did not answer)
- *            may not have been seen to power down (board/speaker.c tries again, every 200 ms): from
+ *            may not have been seen to power down (drivers/sound/speaker.c tries again, every 200 ms): from
  *            then on until the run ends the DSP is sent silence in place of what Darwin plays.
  *
  * The numbers are Android's own, from the phone's live device tree (qcom,msm-dai-tdm-pri-rx and
@@ -71,7 +71,7 @@
  * The amplifiers are powered down on a panic's way out (darwin_sound_quiesce()).
  *
  * Message layouts: the files above, and Linux's sound/soc/qcom/qdsp6/ (q6afe.c, q6adm.c,
- * q6asm.c); the SMMU: board/wifi.c, which does the same for the Wi-Fi's stream.
+ * q6asm.c); the SMMU: drivers/net/wifi.c, which does the same for the Wi-Fi's stream.
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
@@ -479,7 +479,7 @@ afe_off(void)
 #define PERIOD_FRAMES           960             /* 20 ms */
 #define PERIOD_BYTES            (PERIOD_FRAMES * 4)
 #define BUFFER_BYTES            (PERIODS * 4096)        /* a page each */
-#define MIC_BYTES               (16 * 4096)             /* the microphones' (board/mic.c), behind the periods */
+#define MIC_BYTES               (16 * 4096)             /* the microphones' (drivers/sound/mic.c), behind the periods */
 #define SHARED_BYTES            (BUFFER_BYTES + MIC_BYTES)
 
 /* (passed: the boot chain lets the stream through untranslated, and the DSP is given the memory's own addresses) */
@@ -508,7 +508,7 @@ space_on(void)
 
 /*
  * The DSP's view of our memory is one: the sound's periods and the microphones' buffers behind them
- * (board/mic.c), through the same stream and context. Whoever comes first sets it up, whoever
+ * (drivers/sound/mic.c), through the same stream and context. Whoever comes first sets it up, whoever
  * leaves last takes it down. user: 0 the sound, 1 the microphones. With darwin_smmu_lock held.
  */
 static uint32_t space_users;
@@ -853,7 +853,7 @@ play(uint32_t ms, bool amplifiers)
 /* ---- sound=4: what Darwin plays ------------------------------------------------------------------------------ */
 
 /*
- * /dev/darwin-audio's writer (the audio server's real-time thread, board/audio.c) puts frames
+ * /dev/darwin-audio's writer (the audio server's real-time thread, drivers/sound/audio.c) puts frames
  * into a ring and does not wait; the feeder, a thread of ours, takes them from there into each
  * period the DSP gives back (and silence when there is nothing), so the stream never stops
  * while the run lasts. The amplifiers are only on while there is sound: the watcher starts them
@@ -861,7 +861,7 @@ play(uint32_t ms, bool amplifiers)
  * seconds of silence or no writes.
  */
 #define RING_FRAMES             32768           /* 0.68 s; a power of two, the indices run on and wrap */
-#define SILENCE                 8               /* samples no larger than this are silence (as board/audio.c's) */
+#define SILENCE                 8               /* samples no larger than this are silence (as drivers/sound/audio.c's) */
 #define QUIET_BEFORE_OFF_US     3000000ull
 
 static int16_t ring[RING_FRAMES * 2];
@@ -872,7 +872,7 @@ static uint64_t fed_frames, silent_frames, darwin_frames, dropped_frames;
 static volatile bool cut_off;                   /* the amplifiers given up on: none of Darwin's sound goes to the DSP */
 static volatile uint32_t darwin_peak;              /* the largest sample since the amplifiers last started */
 
-/* From the writer's thread, under board/audio.c's lock: never waits. */
+/* From the writer's thread, under drivers/sound/audio.c's lock: never waits. */
 static uint32_t
 darwin_sink(const int16_t *frames, uint32_t count)
 {
@@ -910,7 +910,7 @@ db_text(char *text, int tenths)
 	return text;
 }
 
-/* What the guard has done since it was last said (board/guard.c), as one line; nothing if `quiet'. */
+/* What the guard has done since it was last said (drivers/sound/guard.c), as one line; nothing if `quiet'. */
 static void
 guard_say(const char *when, bool quiet)
 {
@@ -950,7 +950,7 @@ period_fill_darwin(unsigned period)
 	bzero(samples + 2 * kept, (PERIOD_FRAMES - kept) * 4);
 	OSMemoryBarrier();
 	ring_tail = tail + n;
-	/* the guard, on every period, silence too: its filter and its averages go on (board/guard.c) */
+	/* the guard, on every period, silence too: its filter and its averages go on (drivers/sound/guard.c) */
 	darwin_guard_process(samples, PERIOD_FRAMES);
 	/*
 	 * (and looked at again after it: the amplifiers given up on while this period was in the guard, it may have gone
@@ -1058,7 +1058,7 @@ guard_off(bool unheard)
 }
 
 /*
- * The amplifiers given up on, for the rest of the run: their power-down may not have read back (board/speaker.c
+ * The amplifiers given up on, for the rest of the run: their power-down may not have read back (drivers/sound/speaker.c
  * tries it again, here every 200 ms), so from now on none of Darwin's sound goes to the DSP -- silence in its
  * place -- and only then is the guard told that nothing reaches the speakers.
  */
@@ -1312,10 +1312,10 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 		thread_deallocate(feeder);
 		watcher_runs = true;
-		darwin_audio_set_sink("the speakers (the audio DSP, board/sound.c)", darwin_sink);
+		darwin_audio_set_sink("the speakers (the audio DSP, drivers/sound/sound.c)", darwin_sink);
 		say("sound: WHAT DARWIN PLAYS GOES TO THE SPEAKERS from here on, %u.%03u dB under Android's level, until the run ends\n",
 		    below / 8, below % 8 * 125);
-		say("sound: through the guard (board/guard.c): %u.%03u dB of gain first (sound_gain), then high-pass at 200 Hz; peaks "
+		say("sound: through the guard (drivers/sound/guard.c): %u.%03u dB of gain first (sound_gain), then high-pass at 200 Hz; peaks "
 		    "3 dB, the 0.2 s/3 s/60 s power 6/9/12 dB under full scale at Android's level\n", gain / 8, gain % 8 * 125);
 		if (guard_as < below) {
 			say("sound: sound_guard_as=%u: FOR A TEST the guard reckons the amplifiers %u.%03u dB under Android's level, louder "
