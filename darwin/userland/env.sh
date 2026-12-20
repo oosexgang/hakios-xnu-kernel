@@ -43,12 +43,12 @@ SDK=${DARWIN_SDK:-$THEOS/sdks/iPhoneOS16.5.sdk}   # (DARWIN_SDK: another place o
 DARWIN_LD=${DARWIN_LD:-$THEOS/toolchain/linux/iphone/bin/ld}
 # shellcheck disable=SC2034  # for the scripts that source this file
 if [ -x "$DARWIN_LD" ]; then
-	DYN="xnu-clang -arch arm64e -isysroot $SDK -O1 -mios-version-min=16.0 --ld-path=$DARWIN_LD"
+	DYN="xnu-clang -arch arm64e -isysroot $SDK -I$IOS_REPO/include/uapi -O1 -mios-version-min=16.0 --ld-path=$DARWIN_LD"
 	DARWIN_LLD=0
 else
 	echo "no ld64 at $DARWIN_LD (theos' toolchain, or DARWIN_LD=FILE): ours are linked by ld64.lld, as arm64" >&2
 	# (+pauth: for the assembler, the PAC instructions some of ours write by hand, which pacstrip then rewrites)
-	DYN="xnu-clang -arch arm64 -Xclang -target-feature -Xclang +pauth -isysroot $SDK -O1 -mios-version-min=16.0 -Wl,-fixup_chains"
+	DYN="xnu-clang -arch arm64 -Xclang -target-feature -Xclang +pauth -isysroot $SDK -I$IOS_REPO/include/uapi -O1 -mios-version-min=16.0 -Wl,-fixup_chains"
 	DARWIN_LLD=1
 fi
 export IOS OBJ BOARD LDID US SDK

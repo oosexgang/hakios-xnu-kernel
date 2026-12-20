@@ -40,7 +40,7 @@ class Maintainers(unittest.TestCase):
                 self.assertTrue((ROOT / first).exists(), f'{name}: {first} is not there')
 
     def test_every_driver_tool_and_script_belongs_to_a_part(self):
-        prefixes = ('drivers/', 'tools/', 'scripts/', 'arch/arm64/boot/', 'include/board/', 'samples/')
+        prefixes = ('drivers/', 'tools/', 'scripts/', 'arch/arm64/boot/', 'include/board/', 'include/uapi/', 'samples/')
         for path in TRACKED:
             if path.startswith(prefixes) and '__pycache__' not in path and not path.endswith('README.md'):
                 self.assertTrue(taken(path), f'{path} belongs to no part of MAINTAINERS')

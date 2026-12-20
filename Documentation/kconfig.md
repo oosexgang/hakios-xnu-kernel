@@ -72,7 +72,8 @@ and `workbench/drivers_kconfig_test.c` builds `drivers.c` with drivers turned of
 
 ## The headers user space shares
 
-`tools/gen_headers.py --user` writes the headers of `include/board/` (`sys/board/` in the kernel's tree) as user space
-is to see them into `build/headers/sys/board/`: what is the kernel's alone (`#ifdef KERNEL ... #endif`, the `#else`
-of an `#ifndef KERNEL`) is left out, and each one is compiled on its own to be sure it stands without the kernel. A
-program of user space takes them with `-I build/headers`. `make headers` makes both kinds.
+Not made, but kept apart, as Linux keeps `include/uapi`: `include/uapi/board/` (`bsd/sys/board/uapi/` in the kernel's
+tree) is what the kernel says to programs, the records of its devices and sysctls, and `include/board/` (`sys/board/`)
+is what its own parts say to each other. A kernel header that has a half for programs includes it. A program is built
+with `-I include/uapi` and includes `board/input.h`. `workbench/uapi_test.py` compiles each on its own, in C and in
+C++, and holds the size of every record.

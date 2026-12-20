@@ -87,7 +87,7 @@
 #include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <sys/board/audio.h>
-#include <sys/board/camera.h>
+#include <sys/board/uapi/camera.h>
 
 #include "firmware.h"
 #include "kernel.h"
@@ -2873,7 +2873,7 @@ capture_sensor(void)
 
 /*
  * The sensor's frames for a program (Darwin's camera stack in mediaserverd, libdarwin-media.dylib), for
- * as long as it holds /dev/darwin-camera open (sys/board/camera.h): the sensor powered up and
+ * as long as it holds /dev/darwin-camera open (sys/board/uapi/camera.h): the sensor powered up and
  * streaming at the first read after the open, everything down again at the last close, after
  * IDLE_MS without a read, and on any fault (and then for the rest of the run). The sequence is
  * cam=4's. The frames go into three places in turn (kernel memory, mapped page by page through the

@@ -106,7 +106,6 @@ enum darwin_sta_event {
 	DARWIN_STA_QUALITY,                    /* the network joined is heard differently now (state(): bss.rssi, noise, tx_*) */
 };
 
-#ifdef KERNEL
 /* ---- the station side ---- */
 void     darwin_sta_attach(const struct darwin_sta_ops *ops);         /* NULL: it is going away (waits for a call under way) */
 void     darwin_sta_lost(int error);                                   /* the network joined is gone by itself */
@@ -137,6 +136,4 @@ bool     darwin_sta_country(char code[3]);                            /* the reg
 /* ---- the listener: drivers/wifi/darwin_apple80211.c ---- */
 void     darwin_apple80211_event(enum darwin_sta_event event, int status);
 void     darwin_apple80211_summary(void);                              /* what was asked in this run, to the log */
-#endif
-
 #endif

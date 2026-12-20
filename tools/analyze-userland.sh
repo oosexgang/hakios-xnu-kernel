@@ -27,7 +27,7 @@ fi
 found=0
 for f in "${files[@]}"; do
 	# (the same target as the builds; Objective-C without ARC, as the libraries are built)
-	out=$(cd "$HERE/$(dirname "$f")" && clang -target arm64-apple-ios16.5 -isysroot "$SDK" -I. -I"$HERE/build/boards" \
+	out=$(cd "$HERE/$(dirname "$f")" && clang -target arm64-apple-ios16.5 -isysroot "$SDK" -I. -I"$HERE/build/boards" -I"$HERE/include/uapi" \
 		-I"$HERE/userland/userland/src" --analyze -Xanalyzer -analyzer-output=text -w "$(basename "$f")" -o /dev/null 2>&1)
 	name=$(basename "$f")
 	findings=$(grep -E "^$name:[0-9]+:[0-9]+: warning" <<< "$out" | sort -u)

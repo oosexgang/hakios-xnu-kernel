@@ -14,7 +14,8 @@ O=$OBJ
 mkdir -p "$O" "$O/src"
 cp "$US"/src/*.c "$O/src/"
 cp "$US"/src/*.h "$O/src/"
-cp -R "$US/src/board" "$O/src/"    # (the headers the libraries share with the kernel's drivers: board/input.h, ...)
+rm -rf "$O/src/board"          # (a header that has moved since would be found here first)
+cp -R "$US/src/board" "$O/src/"    # (the OpenGL bridge's headers; what is the kernel's too is include/uapi/board: env.sh)
 # SpringBoard's methods that are replaced, at the build's addresses: only those whose code was read and
 # found to do the same as on 16.5 (inject_sb.c checks each against the address it expects and leaves a
 # method alone otherwise).

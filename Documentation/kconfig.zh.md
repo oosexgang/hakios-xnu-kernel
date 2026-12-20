@@ -71,7 +71,7 @@ make kconfig FRAGMENTS=qemu                      # check every file, then list
 
 ## 用户空间共用的头文件
 
-`tools/gen_headers.py --user` 把 `include/board/` 的头文件（内核树中的 `sys/board/`）按用户空间应当看到的样子
-写入 `build/headers/sys/board/`：只属于内核的部分（`#ifdef KERNEL ... #endif`，以及 `#ifndef KERNEL` 的 `#else`
-部分）被去掉，每个头文件都单独编译一次，以确认它不依赖内核也能成立。用户空间的程序用 `-I build/headers` 使用它们。
-`make headers` 生成这两种头文件。
+它们不是生成的，而是像 Linux 的 `include/uapi` 那样单独存放：`include/uapi/board/`（内核树中的
+`bsd/sys/board/uapi/`）是内核对程序说的内容，即其设备和 sysctl 的记录；`include/board/`（`sys/board/`）是内核各部分
+之间说的内容。有一半属于程序的内核头文件会包含前者。程序用 `-I include/uapi` 构建，并包含 `board/input.h`。
+`workbench/uapi_test.py` 用 C 和 C++ 分别单独编译每个头文件，并记录每条记录的大小。

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""tools/kconfig.py and tools/gen_headers.py: the tree's own Kconfig and fragments hold together; the language as this
+"""tools/kconfig.py: the tree's own Kconfig and fragments hold together; the language as this
 tree uses it (depends on, select, default if, def_bool, menus, if blocks, source) gives the values Linux's would; a
 fragment's ask is taken where the dependencies allow it, and said where they do not; savedefconfig gives back a fragment
-of the same configuration; kconfig.h defines every symbol under #ifndef and names what is off; and the headers user
-space shares with the kernel come out without the kernel's part, each compiling on its own."""
+of the same configuration; kconfig.h defines every symbol under #ifndef and names what is off."""
 import contextlib
 import io
 import re
@@ -18,7 +17,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 
-import gen_headers  # noqa: E402
 import kconfig  # noqa: E402
 
 TOP = '''mainmenu "A test"
@@ -264,46 +262,6 @@ class Tree(unittest.TestCase):
         self.assertIn('QCOM_UFS', on['bringup'])
         self.assertNotIn('WIFI_WCN6750', on['bringup'])
         self.assertNotIn('QCOM_QRTR', on['bringup'], 'no driver of the common ones needs QRTR')
-
-
-class UserHeaders(unittest.TestCase):
-    def test_a_header_that_needs_stdint_and_does_not_say_so(self):
-        out = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, out)
-        source = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, source)
-        (source / 'bad.h').write_text('struct bad { uint32_t x; };\n')
-        with mock.patch.object(gen_headers, 'USER_SOURCES', source):
-            problems = gen_headers.user_headers(out)
-        self.assertTrue(any(p.startswith('bad.h: does not compile on its own') for p in problems), problems)
-
-    def test_the_kernels_part_left_out(self):
-        text = ('#include <stdint.h>\nstruct a { uint32_t x; };\n#ifdef KERNEL\n#if X\nvoid k(void);\n#endif\nint kk;\n'
-                '#else\nint user_only;\n#endif\n#ifndef KERNEL\nint also_user;\n#else\nint kernel_again;\n#endif\n'
-                '#if defined(KERNEL)\nint third;\n#endif\n#if OTHER\nint other;\n#endif\n')
-        out = gen_headers.without_kernel(text, 'x.h')
-        self.assertNotIn('kk', out)
-        self.assertNotIn('void k', out)
-        self.assertNotIn('kernel_again', out)
-        self.assertNotIn('third', out)
-        self.assertIn('int user_only;', out)
-        self.assertIn('int also_user;', out)
-        self.assertIn('#if OTHER\nint other;\n#endif', out, 'a condition of another name kept as it is')
-        self.assertNotIn('KERNEL', out)
-
-    def test_the_trees_headers_for_user_space(self):
-        out = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, out)
-        (out / 'sys/board').mkdir(parents=True)
-        (out / 'sys/board/gone.h').write_text('/* a header whose source is no more */\n')
-        problems = gen_headers.user_headers(out)
-        self.assertEqual(problems, [])
-        self.assertFalse((out / 'sys/board/gone.h').exists(), 'a header whose source is gone is taken away')
-        exported = sorted(p.name for p in (out / 'sys/board').glob('*.h'))
-        self.assertEqual(exported, sorted(p.name for p in (ROOT / 'include/board').glob('*.h')))
-        text = (out / 'sys/board/input.h').read_text()
-        self.assertNotIn('darwin_drivers_init', text, "the kernel's declarations left out")
-        self.assertIn('as user space sees it', text)
 
 
 if __name__ == '__main__':

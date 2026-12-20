@@ -12,8 +12,6 @@
 #   - no C format says a number with %#0Nx, which leaves the 0x off a zero ("0000"): 0x%0Mx says it one way
 #   - every command of the QEMU shell (tools/qemu-init/main.c) has its row in Documentation/qemu.md
 #   - every host test (workbench/*_test.c, Documentation/examples/*_test.c) is run by a script of workbench/
-#   - the copies of the kernel's device interfaces that the Darwin side compiles against
-#     (userland/userland/src/board/*.h of include/board/) say what the kernel's say
 # `make lint` runs this; it changes nothing.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
@@ -87,21 +85,6 @@ done
 for command in $(sed -n 's/^\t{ "\([a-z0-9-]*\)",.*/\1/p' tools/qemu-init/main.c); do
 	if ! grep -q "^| \`${command}[\` ]" Documentation/qemu.md && ! grep -q "^| .*, \`${command}[\` ]" Documentation/qemu.md; then
 		echo "lint: the QEMU shell's $command is not in Documentation/qemu.md's table of its commands"
-		failed=1
-	fi
-done
-
-# (each copy's first comment may say where it is used, and its #ifdef KERNEL part is the kernel's own; the rest is
-# what a program sees, and is the kernel's word for word)
-seen_by_programs() {
-	sed '1,/^ \*\/$/d' "$1" | awk '/^#ifdef KERNEL$/ { skip = 1; next } skip && /^#endif/ { skip = 0; next } !skip'
-}
-for copy in userland/userland/src/board/*.h; do
-	kernel=include/board/$(basename "$copy")
-	[ -f "$kernel" ] || continue
-	if ! diff -q <(seen_by_programs "$kernel") <(seen_by_programs "$copy") > /dev/null; then
-		echo "lint: $copy does not say what $kernel says to programs:"
-		diff <(seen_by_programs "$kernel") <(seen_by_programs "$copy") | head -20
 		failed=1
 	fi
 done

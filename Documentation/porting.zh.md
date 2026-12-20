@@ -220,7 +220,7 @@ phone_perf 还不适合这部手机），`phone_ufs_bench` 给出闪存在 1 到
   头文件：SoC 的引脚、在其中两个引脚上手工实现的 I2C、PMIC、RPMh。对于一颗没人运行过的芯片，
   [chipsets.zh.md](chipsets.zh.md) 说明这些头文件各自对它默认了什么（引脚在一个块中、PMIC 仲裁器的版本等）。`board/goodix.c` 旁边的 `board/fts.c`、`board/touch_spi.c` 和
   `board/ft5x06.c` 展示了同类部件的做法：四个触摸驱动，一个面向 Darwin 的接口（`/dev/darwin-touch`，
-  `bsd/sys/board/input.h`）。
+  `bsd/sys/board/uapi/input.h`）。
 
 [drivers.md](drivers.md) 列出了每个驱动、它所针对的部件，以及它与某一部手机绑定的程度。先做触摸：没有触摸，
 手机只是一张图片。

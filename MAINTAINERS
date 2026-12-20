@@ -34,6 +34,7 @@ F:	drivers/board/guard.c
 F:	drivers/board/adsp.c
 F:	components/audio/
 F:	include/board/audio.h
+F:	include/uapi/board/audio.h
 T:	workbench/audio_device_test.c
 T:	workbench/audio_plugin_test.c
 T:	workbench/record_analysis_test.c
@@ -122,7 +123,11 @@ F:	include/board/drivers.h
 F:	include/board/loader.h
 F:	include/board/cpu.h
 F:	include/board/display.h
+F:	include/board/hid.h
 F:	include/board/input.h
+F:	include/uapi/board/Makefile
+F:	include/uapi/board/hid.h
+F:	include/uapi/board/input.h
 T:	workbench/buttons_driver_test.c
 T:	workbench/input_queue_test.c
 K:	buttons-pmic; buttons=
@@ -131,7 +136,7 @@ CAMERA AND FLASHLIGHT
 F:	drivers/board/camera.c
 F:	drivers/board/torch.c
 F:	components/camera/
-F:	include/board/camera.h
+F:	include/uapi/board/camera.h
 T:	workbench/camera_device_test.c
 T:	workbench/camera_driver_test.c
 T:	workbench/camera_isp_test.c
@@ -243,6 +248,7 @@ T:	workbench/user_exception_trace_test.c
 T:	workbench/memory_floor_test.c
 T:	workbench/sandbox_blastdoor_test.c
 T:	workbench/kconfig_test.py
+T:	workbench/uapi_test.py
 T:	workbench/drivers_kconfig_test.c
 T:	kernel/verify.sh (make verify-kernel; network)
 T:	kernel/syntax-check.sh (make syntax-kernel; network)
@@ -331,6 +337,7 @@ F:	drivers/board/fastrpc.c
 F:	drivers/board/fastrpc_local.h
 F:	drivers/board/fastrpc_local.c
 F:	include/board/motion.h
+F:	include/uapi/board/motion.h
 T:	workbench/fastrpc_local_test.c
 T:	workbench/imu_driver_test.c
 T:	workbench/orientation_test.c

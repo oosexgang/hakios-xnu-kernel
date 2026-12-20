@@ -640,7 +640,7 @@ clock_gettime_nsec_np(clockid_t clock)
 
 /* ---- the kernel's /dev/darwin-camera, the test's ----------------------------------------------------------------- */
 
-#include "../userland/userland/src/board/camera.h"
+#include "../include/uapi/board/camera.h"
 
 #define CAMERA_FD       900             /* (no file of the process's has this number) */
 #define WIDTH           64

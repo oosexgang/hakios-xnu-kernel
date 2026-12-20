@@ -27,6 +27,7 @@ OVERLAY_PLACES=(
 	"security/amfi:libkern/amfi"
 	"drivers/board:bsd/dev/board"
 	"drivers/iokit:iokit/Kernel"
+	"include/uapi/board:bsd/sys/board/uapi"
 	"include/board:bsd/sys/board"
 	"include/external:EXTERNAL_HEADERS"
 )
