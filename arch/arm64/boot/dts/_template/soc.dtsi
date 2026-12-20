@@ -194,7 +194,7 @@
 	// qcom,cpufreq-hw); tools/boards.py new --dts reads it, the layout with it.
 	cpufreq {
 		block = "epss";                 // optional: "epss" (the default) or "osm", the registers' layout
-		                                // (drivers/board/cpufreq_hw.h): "osm" for a qcom,cpufreq-hw node
+		                                // (drivers/cpufreq/cpufreq_hw.h): "osm" for a qcom,cpufreq-hw node
 		epss = <0x18591000>;            // the first of its "freq-domainN" regs
 		epss-domain-size = <0x1000>;    // their size (at least 0x324 for EPSS, 0x924 for the OSM), and the distance
 		                                // from one to the next unless domains says otherwise

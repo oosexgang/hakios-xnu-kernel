@@ -57,7 +57,7 @@ Apple 的内核和 Darwin 的词。每个条目说明该术语的一般含义，
 | **DSI**（MIPI Display Serial Interface） | SoC 与面板之间的串行链路，以及 SoC 中驱动它的控制器。SoC 文件 `display { }` 中的 `dsi0`；`dcs` 背光通过它发送命令。 |
 | **DSU**（Dynamic System Update） | Android 启动以文件形式保存在 userdata 中的系统镜像的方式。加载器通过 Android 的 `lp_metadata` 给出的区段在那里找到 Darwin 系统镜像（`arch/arm64/boot/src/dsu_*.c`），并且只通过这些区段写入。 |
 | **EE**（执行环境） | PMIC 仲裁器用来识别共享它的各个系统（引导加载程序、基带、操作系统）的编号；它决定哪些通道和中断属于该系统。`spmi { }` 中的 `ee`，设备树的 `qcom,ee`。 |
-| **EPSS** | Qualcomm 控制 CPU 频率的硬件模块：它为每个核心分组保存一张频率表，被告知需要哪一行时，自己切换时钟和电压。SoC 文件中的 `cpufreq { }`，功能 `cpufreq-epss`，`drivers/board/cpufreq.c`。 |
+| **EPSS** | Qualcomm 控制 CPU 频率的硬件模块：它为每个核心分组保存一张频率表，被告知需要哪一行时，自己切换时钟和电压。SoC 文件中的 `cpufreq { }`，功能 `cpufreq-epss`，`drivers/cpufreq/cpufreq.c`。 |
 | **fastboot** | Android 引导加载程序的 USB 协议，以及使用它的主机工具。`fastboot boot` 把一个镜像发送到 RAM 中并启动，而不写入存储：UEFI 就是这样启动的。加载器使用同样的协议接收下一次运行。 |
 | **GCC**（全局时钟控制器） | SoC 的主时钟控制器，不是编译器。SoC 文件 `clocks { }` 中的 `gcc` 和 `gcc-disp-ahb-cbcr`；偏移来自 Linux 的 `gcc-*.c`。 |
 | **GDSC**（globally distributed switch controller） | SoC 某个模块的电源开关，由时钟控制器中的一个寄存器（GDSCR）控制。`clocks { }` 中的 `dispcc-mdss-gdscr` 是显示模块的。 |
