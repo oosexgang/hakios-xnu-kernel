@@ -84,9 +84,6 @@ ml_io_map_unmappable(vm_offset_t phys __unused, vm_size_t size, unsigned int fla
 uint64_t kvtophys(vm_offset_t va) { return va; }
 
 /* (what adsp.c calls elsewhere: these scenarios reach none of it, or nothing of it that answers) */
-struct fake_lock darwin_aop_mailbox_lock = { PTHREAD_MUTEX_INITIALIZER }, darwin_smem_alloc_lock = { PTHREAD_MUTEX_INITIALIZER };
-void darwin_rpmh_lock(void) { }
-void darwin_rpmh_unlock(void) { }
 const uint8_t *darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused)
 {
 	return NULL;
@@ -117,6 +114,7 @@ void loader_return(void) { }
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/glink.c"                  /* (the engine, for the link of adsp.c) */
+#include "board/soc.c"
 #include "board/qrtr_router.c"
 #define get adsp_get
 #include "board/adsp.c"
@@ -135,10 +133,8 @@ phone(void)
 	board = "phone-video";
 	boot_args = "";
 	fake_delay_divisor = 5;
-	aoss.phys = darwin_board()->ipc.aoss;
 	ipcc.phys = darwin_board()->ipc.ipcc;
-	need(&aoss);                            /* (as steps 3 and 7 leave them) */
-	need(&ipcc);
+	need(&ipcc);                            /* (as step 7 leaves it) */
 	pause_ms = 0;
 	new_from = ~0u;
 	step = 9;
@@ -221,7 +217,7 @@ glink_queues(void)
 	descriptor_at = smem_item_made(GLINK_ITEM_DESCRIPTOR, NULL, 32);
 	ours_at = smem_item_made(GLINK_ITEM_OUR_QUEUE, NULL, QUEUE_BYTES);
 	theirs_at = smem_item_made(GLINK_ITEM_THEIR_QUEUE, NULL, QUEUE_BYTES);
-	glink.area = smem_area();
+	glink.area = darwin_soc_smem();
 	glink.doorbells = ipcc.base;
 	CHECK(darwin_glink_find(&glink), "the driver finds GLINK's items");
 	ours_read = 0;
