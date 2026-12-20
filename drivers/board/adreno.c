@@ -4356,12 +4356,13 @@ display_probe(void)
 		 * pipe's clock is forced on first, as Linux's dpu_hw_top setup_clk_force_ctrl does it -- the device tree's
 		 * qcom,sde-sspp-clk-ctrl: vig0 0x2ac bit 0, dma0 0x2ac bit 8, dma1 0x2b4 bit 8, dma2 0x2c4 bit 8 in the top
 		 * block at 0xae01000; its clk-status beside them -- and put back as it was after.) */
-		static struct block pipes[4] = { { "sspp_vig0", 0x0ae05000, 0x1000 }, { "sspp_dma0", 0x0ae25000, 0x1000 },
-						 { "sspp_dma1", 0x0ae27000, 0x1000 }, { "sspp_dma2", 0x0ae29000, 0x1000 } };
-		static struct block mdp_top = { "mdp_top", 0x0ae01000, 0x1000 };
+		const uint32_t display = darwin_board()->display.intf & ~0xfffffu;     /* (the interface is in the display block's megabyte) */
+		struct block pipes[4] = { { "sspp_vig0", display + 0x5000, 0x1000 }, { "sspp_dma0", display + 0x25000, 0x1000 },
+					  { "sspp_dma1", display + 0x27000, 0x1000 }, { "sspp_dma2", display + 0x29000, 0x1000 } };
+		struct block mdp_top = { "mdp_top", display + 0x1000, 0x1000 };
 		static const uint32_t clk_ctrl[4] = { 0x2ac, 0x2ac, 0x2b4, 0x2c4 }, clk_bit[4] = { 0, 8, 8, 8 };
 		static const uint32_t clk_status[4] = { 0x2b0, 0x2b0, 0x2b8, 0x2c8 }, status_bit[4] = { 0, 12, 12, 12 };
-		static struct block ctl0 = { "ctl0", 0x0ae16000, 0x1000 }, lm0 = { "lm0", 0x0ae45000, 0x1000 };
+		struct block ctl0 = { "ctl0", display + 0x16000, 0x1000 }, lm0 = { "lm0", display + 0x45000, 0x1000 };
 		static const struct { const char *name; uint32_t at; } pipe_regs[] = {
 			{ "src_size", 0x00 }, { "src_img_size", 0x04 }, { "src_xy", 0x08 }, { "out_size", 0x0c }, { "out_xy", 0x10 },
 			{ "src0_addr", 0x14 }, { "src1_addr", 0x18 }, { "src_ystride0", 0x24 }, { "src_ystride1", 0x28 },
