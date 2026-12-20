@@ -115,8 +115,10 @@ tcm_wait(uint8_t wanted, uint32_t ms)
 {
 	uint64_t until = now_us() + (uint64_t)ms * 1000;
 	uint8_t code;
+	bool late;
 
 	do {
+		late = now_us() >= until;       /* (before the look: one after the limit is still taken) */
 		touch_sleep_ms(5);
 		if (!tcm_read(&code)) {
 			continue;
@@ -127,7 +129,7 @@ tcm_wait(uint8_t wanted, uint32_t ms)
 		if (wanted == TCM_STATUS_OK && code >= TCM_STATUS_FIRST_ERROR && code < TCM_REPORT_IDENTIFY) {
 			return false;                   /* (the command was refused) */
 		}
-	} while (now_us() < until && !__atomic_load_n(&leaving, __ATOMIC_SEQ_CST));
+	} while (!late && !__atomic_load_n(&leaving, __ATOMIC_SEQ_CST));
 	return false;
 }
 
@@ -289,13 +291,15 @@ nvt_wait(uint8_t state, uint32_t ms)
 {
 	uint64_t until = now_us() + (uint64_t)ms * 1000;
 	uint8_t is;
+	bool late;
 
 	do {
+		late = now_us() >= until;       /* (as in tcm_wait()) */
 		touch_sleep_ms(10);
 		if (nvt_read(nvt->events + NVT_EVENTS_STATE, &is, 1) && is >= state && is <= NVT_STATE_LAST) {
 			return true;
 		}
-	} while (now_us() < until && !__atomic_load_n(&leaving, __ATOMIC_SEQ_CST));
+	} while (!late && !__atomic_load_n(&leaving, __ATOMIC_SEQ_CST));
 	return false;
 }
 

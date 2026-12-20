@@ -477,6 +477,7 @@ wait_standby_until(uint64_t until)
 	states_seen = 0;
 	for (;;) {
 		uint8_t state = 0xff;
+		bool late = now_us() >= until;  /* (before the look: one after the limit is still taken) */
 
 		if (!get(AW_GLBRD5, &state)) {
 			return false;
@@ -485,7 +486,7 @@ wait_standby_until(uint64_t until)
 		if ((state & 0x0f) == 0) {
 			return true;
 		}
-		if (now_us() >= until) {
+		if (late) {
 			return false;
 		}
 		wait_ms(2);

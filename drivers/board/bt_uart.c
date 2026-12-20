@@ -451,6 +451,7 @@ receive_byte(uint8_t *byte, uint64_t deadline)
 
 	for (unsigned tries = 0; tries < 1000000; tries++) {
 		uint32_t irq;
+		bool late;
 
 		if (rx_left) {
 			*byte = (uint8_t)rx_word;
@@ -458,6 +459,8 @@ receive_byte(uint8_t *byte, uint64_t deadline)
 			rx_left--;
 			return true;
 		}
+		/* (the clock before the look: a thread held up between the two would give up on what has come meanwhile) */
+		late = now_us() >= deadline;
 		irq = rd(SE(0x640));
 
 		if (irq) {
@@ -491,7 +494,7 @@ receive_byte(uint8_t *byte, uint64_t deadline)
 				continue;
 			}
 		}
-		if (now_us() >= deadline) {
+		if (late) {
 			return false;
 		}
 		sleep_us(100);
