@@ -42,6 +42,7 @@ void darwin_rtc_init(void);            /* the PMIC's clock, read once (rtc=0: no
 void darwin_battery_init(void);        /* battery=1: the charger's state, which the loader shares */
 void darwin_ufs_init(void);            /* ufs=2 to xnuloader: the phone's storage, read only, through the loader */
 void darwin_net_init(void);            /* en0, if there is something to carry its frames: sys/board/net.h */
+void darwin_display_scan_init(void);   /* display_probe=1, display_clocks=1: what the firmware left the display doing, in the log */
 void darwin_adreno_init(void);         /* adreno=N: the first N steps of waking the phone's GPU */
 void darwin_backlight_init(void);      /* backlight=N: the panel's light */
 void darwin_thermal_init(void);        /* thermal=N: held back when hot */

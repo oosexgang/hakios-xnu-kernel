@@ -22,7 +22,7 @@ STARTS(darwin_scmi_perf_init)
 STARTS(darwin_input_init) STARTS(darwin_cpufreq_init) STARTS(darwin_virtio_input_init) STARTS(darwin_fts_init) STARTS(darwin_synaptics_init)
 STARTS(darwin_ft5x06_init) STARTS(darwin_touch_spi_init)
 STARTS(darwin_goodix_init) STARTS(darwin_prof_start) STARTS(darwin_buttons_init) STARTS(darwin_rtc_init) STARTS(darwin_battery_init)
-STARTS(darwin_ufs_init) STARTS(darwin_net_init) STARTS(darwin_adreno_init) STARTS(darwin_backlight_init)
+STARTS(darwin_ufs_init) STARTS(darwin_net_init) STARTS(darwin_display_scan_init) STARTS(darwin_adreno_init) STARTS(darwin_backlight_init)
 STARTS(darwin_thermal_init) STARTS(darwin_wifi_init) STARTS(darwin_adsp_init) STARTS(darwin_mpss_init) STARTS(darwin_audio_init)
 STARTS(darwin_virtio_sound_init) STARTS(darwin_speaker_init) STARTS(darwin_haptic_init) STARTS(darwin_imu_init) STARTS(darwin_torch_init)
 STARTS(darwin_camera_init) STARTS(darwin_virtio_blk_init) STARTS(darwin_sparse_init) STARTS(darwin_apfs_check_init)
@@ -77,7 +77,7 @@ all_once(const char *touch)
 {
 	static const char *const every[] = {
 		"darwin_bt_uart_init ", "darwin_input_init ", "darwin_board_init ", "darwin_scmi_perf_init ", "darwin_cpufreq_init ", "darwin_virtio_input_init ", "darwin_prof_start ",
-		"darwin_buttons_init ", "darwin_rtc_init ", "darwin_battery_init ", "darwin_ufs_init ", "darwin_net_init ", "darwin_adreno_init ",
+		"darwin_buttons_init ", "darwin_rtc_init ", "darwin_battery_init ", "darwin_ufs_init ", "darwin_net_init ", "darwin_display_scan_init ", "darwin_adreno_init ",
 		"darwin_backlight_init ", "darwin_thermal_init ", "darwin_wifi_init ", "darwin_adsp_init ", "darwin_mpss_init ", "darwin_audio_init ",
 		"darwin_virtio_sound_init ", "darwin_speaker_init ", "darwin_haptic_init ", "darwin_imu_init ", "darwin_torch_init ", "darwin_camera_init ",
 		"darwin_virtio_blk_init ", "darwin_sparse_init ", "darwin_apfs_check_init ", "darwin_bt_wcn6750_init ", "darwin_hid_init ",

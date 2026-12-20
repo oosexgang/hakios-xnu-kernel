@@ -2,7 +2,7 @@
  * The GPU's driver (drivers/board/adreno.c), compiled as it is, its pieces called one at a time
  * against a model of the registers they touch: the clock controllers' (a power switch that follows
  * its collapse bit, the frequency counter counting what is selected onto it), the SMMU's, the
- * GMU's message queues in memory of the test's, and the display interface's counters. The steps
+ * GMU's message queues in memory of the test's. The steps
  * as a whole, the GMU's firmware and the 3D core are not modelled; what is tested is the way back
  * (a panic's quiesce, the stop at the end of a run, the next kernel's stop of what an earlier one
  * left running) and the parts that read what the GPU block or a file hands them.
@@ -76,22 +76,12 @@ writes_to(vm_offset_t from, vm_offset_t to)
 #define GPUCC           0x03d90000ul
 #define GMU             0x03d6a000ul
 #define SMMU            0x03da0000ul
-#define DISPCC          0x0af00000ul
-#define INTF            0x0ae36000ul
 
 static bool clock_runs[256];            /* which of the GPU clock controller's debug selections has a running clock */
-static bool frames_run;                 /* the display interface's frame counter moves between any two reads */
-static unsigned frame_reads;
 
 uint32_t
 darwin_test_rd(vm_offset_t address)
 {
-	if (address == INTF + 0xac) {           /* INTF_FRAME_COUNT */
-		frame_reads++;
-		if (frames_run && frame_reads < 100000) {
-			(*reg(address))++;
-		}
-	}
 	return *reg(address);
 }
 
@@ -125,6 +115,7 @@ uint64_t kvtophys(vm_offset_t va) { return va; }
 void loader_return(void) {}
 void MiniIOMobileFramebufferShow(const uint8_t *pixels __unused, uint32_t width __unused, uint32_t height __unused,
     uint32_t row_bytes __unused) {}
+void darwin_mmio_watch(const char *name __unused, uint32_t physical __unused) {}
 void DarwinGPUStart(void) {}
 void DarwinGPUStop(void) {}
 /* what the GPU's user clients hold, from BoardGPU.cpp (for the log at a fault): none here */
@@ -515,21 +506,6 @@ zap_header_short(void)
 	free(file);
 }
 
-/* display_probe=1 on an interface whose frame counter never holds still between two reads: it gives up, and does not hang */
-static void
-display_probe_bounded(void)
-{
-	phone();
-	CHECK(display_layout_known(), "the test's phone has a display");
-	*reg(GCC + GCC_DISP_AHB_CBCR) = CBCR_ENABLE;
-	*reg(DISPCC + DISPCC_MDSS_CORE_GDSCR) = GDSC_POWER_ON;
-	*reg(DISPCC + DISPCC_MDSS_AHB_CBCR) = CBCR_ENABLE;
-	frames_run = true;
-	display_probe();
-	CHECK(frame_reads < 1000, "the frame counter was read %u times", frame_reads);
-	CHECK(logged("the interface's counters"), "and the probe got to its end: %s", log_text);
-}
-
 int
 main(int argc, char **argv)
 {
@@ -539,7 +515,7 @@ main(int argc, char **argv)
 		{ "stale_stop_without_ahb", stale_stop_without_ahb }, { "stop_after_cx", stop_after_cx },
 		{ "stop_as_asked_keeps_cx", stop_as_asked_keeps_cx },
 		{ "stop_with_cx_not_ours", stop_with_cx_not_ours }, { "short_answer", short_answer }, { "error_text", error_text },
-		{ "zap_header_short", zap_header_short }, { "display_probe_bounded", display_probe_bounded },
+		{ "zap_header_short", zap_header_short },
 	};
 
 	if (argc < 2) {

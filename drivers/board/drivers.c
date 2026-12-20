@@ -149,6 +149,9 @@ darwin_drivers_init(void)
 		darwin_ufs_init();  /* the phone's storage, read only */
 	}
 	darwin_net_init();             /* en0, if something carries its frames */
+	if (CONFIG_DISPLAY_PROBE) {
+		darwin_display_scan_init();  /* boot-args display_probe=1, display_clocks=1: a look at what the panel is sent */
+	}
 	if (CONFIG_ADRENO_A6XX) {
 		darwin_adreno_init();  /* boot-arg adreno=N: the GPU */
 	}
