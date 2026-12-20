@@ -80,38 +80,9 @@ void darwin_ufs_report(const char *when); /* where reading the storage has spent
 bool darwin_ufs_dev(dev_t dev);           /* one of the storage's devices */
 int darwin_ufs_read_partition(const char *name, uint64_t offset, uint8_t *dst, uint64_t len, uint64_t *bytes); /* for drivers */
 void darwin_battery_init(void);        /* boot-arg battery=1: Qualcomm UEFI charger state shared by xnuloader */
-int darwin_battery_temperature(void);  /* the battery's temperature in C, -273 while it is not known (or no longer) */
-bool darwin_battery_went_quiet(void);  /* its temperature was known in this run and is no longer reported */
 /* one transfer at a time through the PMIC arbiter for this system (bsd/dev/board/buttons.c) */
 void darwin_spmi_lock(void);
 void darwin_spmi_unlock(void);
-/*
- * How the battery is, as the audio DSP's battery manager says (bsd/dev/board/adsp.c, with adsp=1):
- * handed to bsd/dev/board/battery.c, which keeps it for the sysctls kern.darwin.battery_* and
- * passes it on to iokit/Kernel/BoardBattery.cpp, the power source that Darwin reads. The structure
- * is repeated there (this header is not seen from iokit/), and `size` tells whether the two agree.
- */
-struct darwin_battery_state {
-	uint32_t size;                  /* sizeof(struct darwin_battery_state) */
-	int32_t percent_hundredths;     /* the charge, 0..10000 */
-	int32_t voltage_uv;
-	int32_t current_ua;             /* more than 0 while the battery takes charge */
-	int32_t temperature_hundredths; /* of a degree Celsius */
-	int32_t present;                /* 1 if there is a battery */
-	int32_t external;               /* 1 if a charger or a computer is on the USB port */
-	int32_t status;                 /* Linux's POWER_SUPPLY_STATUS_*: 1 charging, 2 discharging, 3 not charging, 4 full */
-	int32_t charge_uah, full_uah, design_uah, cycles;      /* 0 when not known (yet) */
-	int32_t usb_type;               /* Linux's POWER_SUPPLY_USB_TYPE_*: 1 a computer's port, 2 a charger, ... */
-	int32_t usb_voltage_uv, usb_current_ua;                 /* what the port gives */
-	/*
-	 * The minutes until the battery is empty (with no charger), and until it is full (while it takes charge): -1 not
-	 * known or not what is happening, -2 nothing to be said of it (battery_time=0). battery.c works them out and
-	 * writes them: what a source leaves here is not looked at.
-	 */
-	int32_t minutes_to_empty, minutes_to_full;
-};
-void darwin_battery_report(const struct darwin_battery_state *state);
-void darwin_battery_source_lost(const char *why); /* the DSP that reported has stopped: its last word is not shown as now */
 void darwin_net_init(void);            /* en0, if there is something to carry its frames: sys/board/net.h */
 void darwin_cpufreq_init(void);        /* boot-arg cpufreq=1: the phone's processor at full speed */
 void darwin_ddr_init(bool with_cpufreq); /* boot-arg ddr=: the memory's bandwidth, asked of RPMh (bsd/dev/board/ddr.c) */
@@ -127,30 +98,6 @@ void darwin_adsp_init(void);           /* boot-arg adsp=1: the phone's audio DSP
 void darwin_mpss_init(void);           /* boot-arg modem=1: the phone's modem started and linked; modem_step=N: the first N steps */
 void darwin_wifi_stop(void);           /* where a run ends in order: the Wi-Fi DSP, if it was started, shut down */
 void darwin_wifi_quiesce(void);        /* on the way back to the loader: the Wi-Fi DSP, if it still runs, shut down */
-
-/*
- * The GPU kept on (boot-arg adreno_keep=1), for iokit/Kernel/BoardGPU.cpp: see "the GPU kept on"
- * in bsd/dev/board/adreno.c. One caller at a time.
- */
-bool darwin_gpu_ready(void);
-bool darwin_gpu_parameter(uint32_t which, uint64_t *value);
-uint64_t darwin_gpu_address(uint64_t size);
-void darwin_gpu_address_free(uint64_t address, uint64_t size);
-void darwin_gpu_space(uint64_t *used, uint32_t *live, uint64_t *largest, unsigned *holes, unsigned *most,
-    uint64_t *lost, uint32_t *refused);
-extern uint32_t gpu_va;                 /* boot-arg gpu_va: 0 as before, 1 describe the addresses, 2 also guard them */
-bool darwin_gpu_map(uint64_t address, uint64_t phys, bool read_only);
-void darwin_gpu_mapped(void);
-/* false: the SMMU's TLB did not say it had forgotten them -- the pages are to stay the GPU's, not go back */
-bool darwin_gpu_unmap(uint64_t address, uint64_t size);
-void darwin_gpu_to_memory(void *start, uint64_t size);
-uint32_t darwin_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count);
-bool darwin_gpu_done(uint32_t fence);
-uint32_t darwin_gpu_last(void);
-void darwin_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7]);
-void darwin_gpu_report(const char *why);
-bool darwin_gpu_recover(void);
-void darwin_gpu_stop(void);
 #endif
 
 #endif /* _SYS_DARWIN_INPUT_H_ */

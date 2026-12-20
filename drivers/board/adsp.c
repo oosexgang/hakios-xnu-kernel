@@ -88,9 +88,9 @@
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
 #include <sys/systm.h>
-#include <sys/board/input.h>
 #include <sys/vnode_internal.h>        /* rootvnode */
 #include <sys/board/audio.h>
+#include <sys/board/battery.h>
 #include <sys/board/input.h>
 #include <sys/board/qrtr.h>
 #include <sys/board/motion.h>
@@ -1185,7 +1185,7 @@ battmgr_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 	}
 	for (unsigned round = 0; battmgr.wanted && glink.up && glink.channel[CHANNEL_PMIC].open; round++) {
-		struct darwin_battery_state b = { .size = sizeof(b) };
+		struct darwin_battery_state b = { 0 };
 		uint32_t capacity = 0, status = 0, present = 0, volt = 0, curr = 0, temp = 0, usb = 0;
 		uint32_t usb_type = 0, usb_volt = 0, usb_curr = 0, charge = 0;
 		static uint32_t full, design, cycles;

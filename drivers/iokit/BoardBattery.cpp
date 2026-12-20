@@ -33,22 +33,7 @@
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSSymbol.h>
-
-/* The same as struct darwin_battery_state in bsd/sys/board/input.h, which is not seen from here. */
-struct darwin_battery_state {
-	uint32_t size;
-	int32_t percent_hundredths;
-	int32_t voltage_uv;
-	int32_t current_ua;             /* more than 0 while the battery takes charge */
-	int32_t temperature_hundredths;
-	int32_t present, external, status;
-	int32_t charge_uah, full_uah, design_uah, cycles;
-	int32_t usb_type;
-	int32_t usb_voltage_uv, usb_current_ua;
-	int32_t minutes_to_empty, minutes_to_full;      /* -1 not known or not what is happening, -2 not to be said */
-};
-
-extern "C" void DarwinBatteryReport(const void * state, unsigned size);
+#include <sys/board/battery.h>
 
 class DarwinBattery : public IOPMPowerSource
 {
@@ -204,21 +189,10 @@ DarwinBattery::report(const struct darwin_battery_state * b)
 
 /* With every reading of the battery (bsd/dev/board/battery.c); the first one makes the service. One caller at a time. */
 void
-DarwinBatteryReport(const void * state, unsigned size)
+DarwinBatteryReport(const struct darwin_battery_state * b)
 {
-	const struct darwin_battery_state * b = (const struct darwin_battery_state *) state;
 	IOService * platform;
 
-	if (size != sizeof(struct darwin_battery_state) || b->size != sizeof(struct darwin_battery_state)) {
-		static bool said;
-
-		if (!said) {
-			said = true;
-			IOLog("DarwinBattery: the battery's state is %u bytes, not %lu: bsd/sys/board/input.h and this file disagree\n",
-			    size, sizeof(struct darwin_battery_state));
-		}
-		return;
-	}
 	if (battery == NULL) {
 		DarwinBattery * made = OSTypeAlloc(DarwinBattery);
 

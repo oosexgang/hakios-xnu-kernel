@@ -65,15 +65,16 @@ publish(uint32_t flags, int soc, int mv, int ma, int c)
 	cache->sequence++;
 }
 
+#include <sys/board/battery.h>
+
 /* what the kernel's power source would be handed (iokit/Kernel/BoardBattery.cpp) */
-static unsigned reported, reported_size;
-static unsigned char last_report[256];
+static unsigned reported;
+static struct darwin_battery_state last_report;
 void
-DarwinBatteryReport(const void *state, unsigned size)
+DarwinBatteryReport(const struct darwin_battery_state *state)
 {
 	reported++;
-	reported_size = size;
-	memcpy(last_report, state, size < sizeof(last_report) ? size : sizeof(last_report));
+	last_report = *state;
 }
 
 void darwin_tl(const char *format __unused, ...) {}
@@ -436,7 +437,7 @@ static void
 from_the_dsp(void)
 {
 	struct darwin_battery_state state = {
-		.size = sizeof(state), .percent_hundredths = 8349, .voltage_uv = 4201000, .current_ua = -512000,
+		.percent_hundredths = 8349, .voltage_uv = 4201000, .current_ua = -512000,
 		.temperature_hundredths = 3149, .present = 1, .external = 1, .status = 1, .full_uah = 4100000,
 		.design_uah = 4250000, .cycles = 212,
 	};
@@ -450,7 +451,7 @@ from_the_dsp(void)
 	    "its state");
 	CHECK(s("battery_full_uah") == 4100000 && s("battery_design_uah") == 4250000 && s("battery_cycles") == 212,
 	    "what the gauge has learnt");
-	CHECK(reported == 1 && reported_size == sizeof(state), "handed on whole to the power source Darwin reads");
+	CHECK(reported == 1, "handed on whole to the power source Darwin reads");
 	state.percent_hundredths = 10160;       /* (a gauge above its own full charge: 102%) */
 	state.full_uah = 0;
 	darwin_battery_report(&state);
@@ -472,7 +473,7 @@ from_the_dsp(void)
 
 /* ---- what Darwin is told, from the firmware's readings (darwin_battery_core.h) ----------------------- */
 
-static const struct darwin_battery_state *told(void) { return (const struct darwin_battery_state *)(const void *)last_report; }
+static const struct darwin_battery_state *told(void) { return &last_report; }
 
 /* the arithmetic: the table, the resistance, the firmware's figure believed only when the voltage agrees */
 static void
@@ -500,7 +501,7 @@ a_stale_figure_is_not_shown(void)
 	publish(VALID | PRESENT | CHARGER | VOLTAGE_VALID | CHARGING, 15, 4405, -373, 45);
 	darwin_battery_init();
 	WAIT_FOR(reported > 0, 2000);
-	CHECK(reported > 0 && reported_size == sizeof(struct darwin_battery_state), "Darwin is told");
+	CHECK(reported > 0, "Darwin is told");
 	CHECK(told()->percent_hundredths >= 9900, "nearly full, not 15%%: %d", told()->percent_hundredths);
 	CHECK(told()->status == 1 && told()->external == 1 && told()->current_ua == 373000, "charging, 373 mA in, Darwin's way round: %d %d %d",
 	    told()->status, told()->external, told()->current_ua);
@@ -546,7 +547,7 @@ static void
 the_dsp_knows_better(void)
 {
 	struct darwin_battery_state state = {
-		.size = sizeof(state), .percent_hundredths = 5100, .voltage_uv = 3900000, .current_ua = -100000,
+		.percent_hundredths = 5100, .voltage_uv = 3900000, .current_ua = -100000,
 		.temperature_hundredths = 3000, .present = 1, .external = 0, .status = 2,
 	};
 
@@ -596,7 +597,7 @@ static void
 dsp_goes_quiet(void)
 {
 	struct darwin_battery_state state = {
-		.size = sizeof(state), .percent_hundredths = 6000, .voltage_uv = 3900000, .current_ua = -100000,
+		.percent_hundredths = 6000, .voltage_uv = 3900000, .current_ua = -100000,
 		.temperature_hundredths = 3149, .present = 1, .external = 0, .status = 2,
 	};
 
@@ -628,7 +629,7 @@ static void
 dsp_quiet_loader_takes_over(void)
 {
 	struct darwin_battery_state state = {
-		.size = sizeof(state), .percent_hundredths = 5100, .voltage_uv = 3900000, .current_ua = -100000,
+		.percent_hundredths = 5100, .voltage_uv = 3900000, .current_ua = -100000,
 		.temperature_hundredths = 2500, .present = 1, .external = 0, .status = 2,
 	};
 
@@ -674,7 +675,7 @@ static void
 dsp_speaks_as_the_cache_is_taken(void)
 {
 	struct darwin_battery_state state = {
-		.size = sizeof(state), .percent_hundredths = 5100, .voltage_uv = 3900000, .current_ua = -100000,
+		.percent_hundredths = 5100, .voltage_uv = 3900000, .current_ua = -100000,
 		.temperature_hundredths = 2500, .present = 1, .external = 0, .status = 2,
 	};
 
@@ -740,7 +741,7 @@ static void
 a_temperature_that_cannot_be(void)
 {
 	struct darwin_battery_state state = {
-		.size = sizeof(state), .percent_hundredths = 6000, .voltage_uv = 3900000, .current_ua = -100000,
+		.percent_hundredths = 6000, .voltage_uv = 3900000, .current_ua = -100000,
 		.temperature_hundredths = INT32_MAX, .present = 1, .external = 0, .status = 2,
 	};
 
@@ -811,7 +812,7 @@ at_the_edges(void)
 	/* the DSP's, in hundredths: its edges the same, looked at before they are rounded */
 	{
 		struct darwin_battery_state state = {
-			.size = sizeof(state), .percent_hundredths = 6000, .voltage_uv = 3900000, .current_ua = -100000,
+			.percent_hundredths = 6000, .voltage_uv = 3900000, .current_ua = -100000,
 			.temperature_hundredths = -4000, .present = 1, .external = 0, .status = 2,
 		};
 
@@ -946,14 +947,14 @@ static void
 time_to_empty(void)
 {
 	struct darwin_battery_state state = {
-		.size = sizeof(state), .percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -500000,
+		.percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -500000,
 		.temperature_hundredths = 3000, .present = 1, .external = 0, .status = 2, .charge_uah = 2500000,
 		.full_uah = 4000000, .minutes_to_empty = 77, .minutes_to_full = 78,
 	};
 
 	phone("phone-cmd");
 	darwin_battery_report(&state);
-	CHECK(reported == 1 && reported_size == sizeof(state) && time_told(-1, -1) && s("battery_minutes") == -1,
+	CHECK(reported == 1 && time_told(-1, -1) && s("battery_minutes") == -1,
 	    "one reading: not known, whatever the source left there (%d)", told()->minutes_to_empty);
 	CHECK(told()->charge_uah == 2500000 && told()->current_ua == -500000 && told()->percent_hundredths == 6250,
 	    "the rest handed on as it was");
@@ -997,7 +998,7 @@ static void
 time_to_full(void)
 {
 	struct darwin_battery_state state = {
-		.size = sizeof(state), .percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -500000,
+		.percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -500000,
 		.temperature_hundredths = 3000, .present = 1, .external = 0, .status = 2, .charge_uah = 2500000,
 		.full_uah = 4000000,
 	};
@@ -1046,7 +1047,7 @@ static void
 time_not_said(void)
 {
 	struct darwin_battery_state state = {
-		.size = sizeof(state), .percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -12000,
+		.percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -12000,
 		.temperature_hundredths = 3000, .present = 1, .external = 0, .status = 2, .charge_uah = 2500000,
 		.full_uah = 4000000,
 	};
@@ -1113,7 +1114,7 @@ time_asked_for_none(void)
 {
 	static char arguments[128];
 	struct darwin_battery_state state = {
-		.size = sizeof(state), .percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -500000,
+		.percent_hundredths = 6250, .voltage_uv = 3900000, .current_ua = -500000,
 		.temperature_hundredths = 3000, .present = 1, .external = 0, .status = 2, .charge_uah = 2500000,
 		.full_uah = 4000000,
 	};

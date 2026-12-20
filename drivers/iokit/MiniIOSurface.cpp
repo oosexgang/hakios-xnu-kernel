@@ -31,6 +31,7 @@
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include <sys/board/gpu.h>
 
 #include "MiniIOSurface.h"
 
@@ -121,7 +122,6 @@ static IOLock *         gSurfaceLock;
 static OSArray *        gBridgedKeys;
 static MiniIOSurface *  gSurfaceTable[MINISURF_TABLE_SIZE];     /* index = surface number; [0] unused */
 static uint32_t         gSurfaceNext = 1;
-extern "C" uint64_t     darwin_gpu_trim_all(void);     /* (BoardGPU.cpp) */
 static uint32_t         gSurfaceCount;
 static uint64_t         gSurfaceBytes;
 static uint32_t         gSurfaceUnheld;         /* surfaces around client memory that could not be made (said a few times) */
