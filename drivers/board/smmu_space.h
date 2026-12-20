@@ -50,7 +50,7 @@ struct darwin_smmu_space {
 	bool pass_will_do;                      /* a stream the boot chain lets through untranslated is left so (.passed) */
 
 	/* board/smmu_space.c's */
-	bool found, on, passed, left_over;
+	bool found, on, passed, left_over, unmatched_said;
 	uint32_t context, old_sctlr;
 	struct {
 		uint32_t match, old_smr, old_s2cr;

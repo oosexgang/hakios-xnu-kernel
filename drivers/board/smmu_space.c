@@ -248,7 +248,7 @@ darwin_smmu_find(struct darwin_smmu_space *space)
 	bool used[SMMU_CONTEXTS] = { false };
 	uint32_t scr0, idr1, matches, contexts, page_bytes, pages, left = ~0u;
 
-	space->found = space->passed = space->left_over = false;
+	space->found = space->passed = space->left_over = space->unmatched_said = false;
 	if (darwin_board()->smmu.apps == 0 || space->streams == 0 || space->streams > SMMU_SPACE_STREAMS) {
 		return false;
 	}
@@ -412,26 +412,39 @@ darwin_smmu_on(struct darwin_smmu_space *space)
 	return true;
 }
 
-/* What the SMMU has recorded of the device's requests that it could not serve: said, and cleared for the next look. */
+/*
+ * What the SMMU has recorded of the device's requests that it could not serve: said, and cleared for the next look. What it
+ * refused as a whole is of streams that no match register knew, anybody's: it counts when it names one of ours, and is said
+ * once, as it stays there.
+ */
 bool
 darwin_smmu_faults(struct darwin_smmu_space *space, const char *when)
 {
-	uint32_t status, whole;
+	uint32_t status, whole, stream;
+	bool refused, ours = false;
 
 	if (!space->on) {
 		return false;
 	}
 	status = rd(space->bank + SMMU_CB_FSR);
+	refused = (status & SMMU_FSR_ALL) != 0;
 	whole = rd(space->global + SMMU_SGFSR);
-	if ((status & SMMU_FSR_ALL) == 0 && whole == 0) {
-		return false;
+	stream = rd(space->global + SMMU_SGFSYNR1);
+	for (unsigned s = 0; s < space->streams && whole != 0; s++) {
+		ours = ours || smmu_streams_meet(stream & SMMU_STREAM_BITS, smmu_stream_match(space, s));
 	}
-	LOUD(space, "%s: %s: THE SMMU HAS REFUSED A REQUEST: context %u: status %#x, address %#llx, syndrome %#x; the SMMU as a whole: status "
-	    "%#x, syndromes %#x %#x (the second names the stream)\n", space->who, when, space->context, status,
-	    (uint64_t)rd(space->bank + SMMU_CB_FAR + 4) << 32 | rd(space->bank + SMMU_CB_FAR), rd(space->bank + SMMU_CB_FSYNR0), whole,
-	    rd(space->global + SMMU_SGFSYNR0), rd(space->global + SMMU_SGFSYNR1));
-	wr(space->bank + SMMU_CB_FSR, status);
-	return true;
+	if (ours && !space->unmatched_said) {
+		space->unmatched_said = refused = true;
+		LOUD(space, "%s: %s: THE SMMU HAS REFUSED STREAM %#x AS A WHOLE: status %#x, syndrome %#x\n", space->who, when,
+		    stream & SMMU_STREAM_BITS, whole, rd(space->global + SMMU_SGFSYNR0));
+	}
+	if ((status & SMMU_FSR_ALL) != 0) {
+		LOUD(space, "%s: %s: THE SMMU HAS REFUSED A REQUEST: context %u: status %#x, address %#llx, syndrome %#x\n", space->who, when,
+		    space->context, status, (uint64_t)rd(space->bank + SMMU_CB_FAR + 4) << 32 | rd(space->bank + SMMU_CB_FAR),
+		    rd(space->bank + SMMU_CB_FSYNR0));
+		wr(space->bank + SMMU_CB_FSR, status);
+	}
+	return refused;
 }
 
 void
