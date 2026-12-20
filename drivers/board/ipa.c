@@ -44,6 +44,7 @@
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 #include <sys/board/ipa.h>
+#include "ipa_memory.h"
 #include "board.h"
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
@@ -562,10 +563,7 @@ ipa_command(const char *what, uint8_t opcode, const void *payload, size_t size)
  * route tables' size, 0x78 bytes), each the zero rule's address. The filter table is the bitmap
  * and 3 entries from offset 8; a route table the 15 entries from offset 16.
  *
- * The IPA's local memory, in the layout the modem driver zeroed (Android's ipa_4_11_mem_part,
- * the same offsets as Linux's ipa_mem_local_data for these): IPv4 filter hashed 0x288, not
- * hashed 0x308, IPv6 0x388/0x408; IPv4 route 0x488/0x508, IPv6 0x588/0x608; the modem's and our
- * headers 0x688, 0x440 bytes in all.
+ * Where they go in the IPA's local memory, which the modem driver zeroed, is board/ipa_memory.h's.
  */
 #define FILTERED_ENDPOINTS      ((1ull << 2) | (1ull << 5) | (1ull << 8))
 #define FILTER_ENTRIES          4               /* the bitmap and one per filtering endpoint */
@@ -602,14 +600,18 @@ tables_setup(void)
 		t[2 + n] = table.phys;
 	}
 	dma_sync(table.virt, (2 + ROUTE_ENTRIES) * 8);
-	if (!table_init("IPv4 route table init", IPA_CMD_IP_V4_ROUTING_INIT, false, 0x488, 0x508) ||
-	    !table_init("IPv6 route table init", IPA_CMD_IP_V6_ROUTING_INIT, false, 0x588, 0x608) ||
-	    !table_init("IPv4 filter table init", IPA_CMD_IP_V4_FILTER_INIT, true, 0x288, 0x308) ||
-	    !table_init("IPv6 filter table init", IPA_CMD_IP_V6_FILTER_INIT, true, 0x388, 0x408)) {
+	if (!table_init("IPv4 route table init", IPA_CMD_IP_V4_ROUTING_INIT, false, IPA_MEM_V4_ROUTE_HASHED,
+	    IPA_MEM_V4_ROUTE) ||
+	    !table_init("IPv6 route table init", IPA_CMD_IP_V6_ROUTING_INIT, false, IPA_MEM_V6_ROUTE_HASHED,
+	    IPA_MEM_V6_ROUTE) ||
+	    !table_init("IPv4 filter table init", IPA_CMD_IP_V4_FILTER_INIT, true, IPA_MEM_V4_FILTER_HASHED,
+	    IPA_MEM_V4_FILTER) ||
+	    !table_init("IPv6 filter table init", IPA_CMD_IP_V6_FILTER_INIT, true, IPA_MEM_V6_FILTER_HASHED,
+	    IPA_MEM_V6_FILTER)) {
 		return false;
 	}
 	headers.hdr_table_addr = zero.phys;
-	headers.flags = 0x440 | (mem_offset + 0x688) << 12;
+	headers.flags = IPA_MEM_HEADERS_SIZE | (mem_offset + IPA_MEM_MODEM_HEADER) << 12;
 	headers.reserved = 0;
 	if (!ipa_command("header table init", IPA_CMD_HDR_INIT_LOCAL, &headers, sizeof(headers))) {
 		return false;
