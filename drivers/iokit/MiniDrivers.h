@@ -5,6 +5,7 @@
  *
  *   MiniIOSurface.cpp              IOSurface: pixel buffers shared between processes
  *     MiniIOSurfaceUserClient.cpp  ... and what processes call to make, find, lock and share them
+ *     MiniIOSurfaceEvent.cpp       ... and the shared events processes signal each other with
  *   MiniIOMobileFramebuffer.cpp    IOMobileFramebuffer: the display (the boot framebuffer)
  *     MiniIOMobileFramebufferUserClient.cpp  ... and what the window server calls (swaps, vsync)
  *   MiniIOAccelerator.cpp          IOAcceleratorES: the accelerator CoreAnimation waits for (Metal's plug-in)
