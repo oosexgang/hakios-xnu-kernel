@@ -204,7 +204,7 @@ adreno_step_zap_signature(void)
  * this phone's own order is kept. Once that is done the memory is TrustZone's, and nothing
  * here can see whether it is so; to write there again would be the end of the run. Our kernels
  * come and go without the phone restarting, so a kernel leaves no zap shader behind: when it
- * gives the GPU back it has TrustZone take the shader away again (gpu_block_stop(); the
+ * gives the GPU back it has TrustZone take the shader away again (adreno_block_stop(); the
  * vendor's driver does the same when it is unloaded: kgsl_zap_shader_unload), and the next one
  * loads it as if the phone had just started. A kernel that did not end in order cannot have
  * done that. So the same request is made here first: TrustZone answers it with success whether

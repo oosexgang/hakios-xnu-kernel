@@ -117,6 +117,7 @@ extern struct adreno_is {
 	bool    zap_loaded;             /* TrustZone holds the zap shader (step 19) */
 	bool    core_running;           /* the 3D core's command processor runs (step 20) */
 	bool    core_stuck;             /* it has not finished what it was given, and is not waited for */
+	bool    core_lost;              /* its half was found without power or clock: its registers are not touched any more */
 	bool    kept;                   /* it stays on, for the system to draw with */
 } adreno_is;
 
@@ -282,9 +283,15 @@ bool adreno_step_frame(void);
 #define GPU_ADDRESSES_SIZE      0xe0000000ull
 void adreno_addresses_start(void);      /* all of them free: once, before any client exists */
 
+/* ---- adreno_queue.c (the rest of it is in sys/board/gpu.h) ---- */
+
+void adreno_queue_start(void);          /* the steps are over and the GPU is the system's */
+
 /* ---- adreno.c ---- */
 
-/* What step 4 does when it finds the GPU block running: an earlier kernel's is stopped as gpu_block_stop() would have. */
+/* Everything the steps have started stopped again, in reverse, and the CX half switched off. */
+void adreno_block_stop(void);
+/* What step 4 does when it finds the GPU block running: an earlier kernel's is stopped in the same way. */
 void adreno_stale_stop(void);
 
 #endif /* DARWIN_ADRENO_H */

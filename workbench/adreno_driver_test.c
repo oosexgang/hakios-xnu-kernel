@@ -210,6 +210,7 @@ in_memory(const void *table)
 #include "board/soc.h"
 const struct cmd_db_header *darwin_soc_cmd_db(void) { return NULL; }    /* (no list of RPMh's: these scenarios ask for no rail) */
 #include "board/adreno.c"
+#include "board/adreno_queue.c"
 #include "board/adreno_address.c"
 #include "board/adreno_core.c"
 #include "board/adreno_gmu.c"
@@ -429,7 +430,7 @@ stop_with_cx_not_ours(void)
 	*reg(GPUCC + GPUCC_CX_HW_CTRL) = GDSC_POWER_ON;         /* (on by the other register, which a collapse does not change here) */
 	CHECK(adreno_step_cx_power(), "step 4 goes on with CX as it is");
 	write_count = 0;
-	gpu_block_stop();
+	adreno_block_stop();
 	CHECK(writes_to(GPUCC, GPUCC + 0x9000) == 0, "nothing of the GPU's clock controller is written at the end");
 }
 
