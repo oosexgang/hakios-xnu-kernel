@@ -338,24 +338,6 @@ endmenu
 
 menu "The emulator (QEMU)"
 
-config VIRTIO_INPUT
-	bool "QEMU's keyboard and pointer"
-	default y
-	help
-	  virtio input devices as the touch screen and the keys (board/virtio_input.c, virtio_input=1).
-
-config VIRTIO_SOUND
-	bool "QEMU's sound device"
-	default y
-	help
-	  A virtio sound device as the sink of what Darwin plays (board/virtio_sound.c, virtio_sound=1).
-
-config VIRTIO_BLK
-	bool "A disk image of the host"
-	default y
-	help
-	  A virtio block device as /dev/rvblk0 (board/virtio_blk.c).
-
 config SPARSE_IMAGE
 	bool "Part of an image too big to hold, as a device"
 	default y

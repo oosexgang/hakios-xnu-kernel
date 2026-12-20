@@ -234,6 +234,7 @@ F:	build.config.*
 F:	Kconfig
 F:	drivers/Kconfig
 F:	drivers/board/Kconfig
+F:	drivers/virtio/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig
@@ -360,8 +361,8 @@ F:	tools/qemu-bench.sh
 F:	tools/qemu-root.sh
 F:	tools/qemu/
 F:	tools/qemu-init/
-F:	drivers/board/virtio.c
-F:	drivers/board/virtio.h
+F:	drivers/virtio/virtio.c
+F:	drivers/virtio/virtio.h
 F:	drivers/board/virtio_blk.c
 F:	drivers/board/virtio_net.c
 F:	drivers/board/virtio_sound.c
