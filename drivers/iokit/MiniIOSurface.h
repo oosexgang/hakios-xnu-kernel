@@ -12,6 +12,7 @@
 #include <IOKit/IOLocks.h>
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <sys/board/services.h>
 
 #include "MiniDrivers.h"
 
@@ -224,12 +225,6 @@ MiniIOSurface * MiniIOSurfaceCopy(uint32_t sid);
  * each; how many got memory that was kept from one before.
  */
 void            MiniIOSurfaceCost(uint32_t * made, uint64_t * making, uint32_t * freed, uint64_t * freeing, uint32_t * again);
-/*
- * The surfaces of our own memory their makers have marked volatile (IOSurfaceSetPurgeable): how many and how many bytes are
- * idle -- no use count, no other part of the kernel holding them, none for a few seconds -- and how many are marked at all.
- * Only counted: nothing is taken from them (see the comment above it in MiniIOSurface.cpp).
- */
-extern "C" void MiniIOSurfaceVolatile(uint32_t * idle, uint64_t * idleBytes, uint32_t * marked, uint64_t * markedBytes);
 /* the surfaces there are, the bytes in them, and the memory kept for the next (BoardGPU.cpp: sysctl kern.darwin.gpu_memory) */
 void            MiniIOSurfaceReport(uint64_t * count, uint64_t * bytes, uint64_t * kept);
 /* locks that waited for the GPU's drawing (IOSurfaceLock without kIOSurfaceLockAvoidSync): taken out of the cache, waited, us */

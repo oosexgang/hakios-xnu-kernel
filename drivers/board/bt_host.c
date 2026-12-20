@@ -40,6 +40,7 @@
 #include <sys/systm.h>
 #include <sys/ttycom.h>
 #include <sys/uio.h>
+#include <sys/board/services.h>
 #include <sys/board/bt.h>
 #include <skywalk/os_skywalk_private.h>
 

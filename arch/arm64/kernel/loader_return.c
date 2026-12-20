@@ -25,6 +25,8 @@
 #include <arm64/proc_reg.h>
 #include <pexpert/pexpert.h>
 #include <pexpert/arm64/board_config.h>
+#include <sys/board/services.h>
+#include <sys/board/irq.h>
 #include <sys/board/gpu.h>
 #include <sys/board/cpu.h>
 #include <sys/board/loader.h>
@@ -41,11 +43,6 @@
 #define LOADER_LOG_SIZE (1536 * 1024)
 #define LOADER_LOG_HEAD (256 * 1024)
 #define LOADER_LOG_RING (1024 * 1024)
-
-#if defined(GENERIC_GIC_V3_IRQ)
-extern void gic_v3_irq_quiesce(void);
-extern void gic_v3_irq_cpu_shutdown(void);
-#endif
 
 /*
  * Also referenced from the early exception vector in start.s, which writes it back to RAM 64 bytes (a
@@ -790,8 +787,6 @@ extern uint32_t memorystatus_get_idle_exit_page_shortage_threshold(void);
 extern uint32_t memorystatus_get_critical_page_shortage_threshold(void);
 extern uint32_t c_segment_pages_compressed;
 extern _Atomic uint64_t ramfs_pages_in_use;
-extern void MiniIOSurfaceUsage(uint32_t *count, uint64_t *bytes);
-extern void MiniIOSurfaceVolatile(uint32_t *idle, uint64_t *idle_bytes, uint32_t *marked, uint64_t *marked_bytes);
 
 /*
  * Where the memory is, in megabytes: for reading a session's log afterwards. "available" is what

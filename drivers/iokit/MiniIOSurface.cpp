@@ -31,6 +31,7 @@
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include <sys/board/services.h>
 #include <sys/board/loader.h>
 #include <sys/board/gpu.h>
 

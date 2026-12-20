@@ -30,12 +30,11 @@
 #include <sys/kern_event.h>
 #include <sys/kpi_mbuf.h>
 #include <sys/proc.h>
+#include <sys/board/services.h>
 #include <sys/board/drivers.h>
 #include <sys/board/net.h>
 #include <sys/sockio.h>
 #include <sys/systm.h>
-
-extern void DarwinWLANStart(const char *interface, const uint8_t *address);  /* iokit/Kernel/BoardWLAN.cpp */
 
 static LCK_GRP_DECLARE(net_lck_grp, "darwin-net");
 

@@ -59,6 +59,7 @@ psci_smp_boot_cpu(void)
 #include <pexpert/device_tree.h>
 #include <pexpert/arm64/board_config.h>
 #include <vm/pmap.h>
+#include <sys/board/irq.h>
 #include <sys/board/cpu.h>
 #include <sys/board/loader.h>
 
@@ -522,8 +523,6 @@ psci_smp_cpu_sleep(void)
 
 uint64_t psci_sleep_wake_at;            /* mach_absolute_time() of a wake asked for, 0: none */
 
-extern void gic_v3_irq_sleep_enter(void);
-extern void gic_v3_irq_sleep_exit(void);
 extern uint64_t wake_abstime;
 extern void arm_init_cpu(cpu_data_t *cpu_data_ptr, uint64_t hib_header_phys);
 

@@ -39,8 +39,7 @@
 #include <IOKit/IOUserClient.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSNumber.h>
-
-extern "C" void DarwinWLANStart(const char * interface, const uint8_t * address);
+#include <sys/board/services.h>
 
 class IONetworkController : public IOService
 {

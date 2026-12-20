@@ -20,6 +20,7 @@
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSString.h>
 #include <sys/errno.h>
+#include <sys/board/services.h>
 #include <sys/board/storage.h>
 
 /* (declared for C in board/ufs.c, which the IOKit side's include paths do not reach) */

@@ -18,10 +18,9 @@
 #include <IOKit/IOService.h>
 #include <libkern/c++/OSData.h>
 #include <sys/errno.h>
+#include <sys/board/services.h>
 
 /* (declared for C in include/board/bt.h, which the IOKit side's include paths do not reach) */
-extern "C" int board_bt_publish(void);
-extern "C" void board_bt_unpublish(void);
 
 class BoardBluetooth : public IOService
 {

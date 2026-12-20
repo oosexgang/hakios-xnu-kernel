@@ -18,7 +18,9 @@ EXPORT_MI_LIST = \
 	drivers.h \
 	gpu.h \
 	hid.h \
+	irq.h \
 	loader.h \
+	services.h \
 	storage.h
 
 EXPORT_MI_DIR = sys/board
