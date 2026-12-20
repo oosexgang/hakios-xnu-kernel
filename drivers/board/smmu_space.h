@@ -41,6 +41,7 @@ struct darwin_smmu_space {
 	/* the driver's */
 	const char *who;                        /* what its lines begin with */
 	int (*say)(const char *format, ...) __printflike(1, 2);
+	int (*loud)(const char *format, ...) __printflike(1, 2);        /* for what has gone wrong; NULL: say */
 	struct {
 		uint32_t id, mask;
 	} stream[SMMU_SPACE_STREAMS];
