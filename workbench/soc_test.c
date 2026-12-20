@@ -16,6 +16,7 @@
 #define SMEM            0x80900000u
 #define SMEM_LOCK       0x01f43000u
 #define CMD_DB          0x80860000u
+#define RSC             0x18220000u
 #define BOX             0x100u
 #define UP              0x0000ffffu
 
@@ -25,10 +26,11 @@ static int failures;
 
 #include "board/board.h"
 #include "cmd_db_image.h"
+#include "rsc_model.h"
 
 static struct darwin_board the_board = {
 	.ipc = { .aoss = AOSS, .ipcc = IPCC, .smem = SMEM, .smem_size = 0x4000, .smem_lock = SMEM_LOCK },
-	.rpmh = { .cmd_db = CMD_DB, .cmd_db_size = SIZE },
+	.rpmh = { .cmd_db = CMD_DB, .cmd_db_size = SIZE, .rsc = RSC, .tcs_offset = 0xd00 },
 };
 const struct darwin_board *darwin_board(void) { return &the_board; }
 
@@ -74,6 +76,12 @@ darwin_test_rd(vm_offset_t address)
 	if (address >= AOSS && address < AOSS + sizeof(messages)) {
 		return messages[(address - AOSS) / 4];
 	}
+	if (address == RSC) {
+		return 2u << 16;                        /* (RSC_DRV_ID: a sequencer of version 2) */
+	}
+	if (address >= RSC && address < RSC + 0x10000) {
+		return rsc_model_rd(address);
+	}
 	elsewhere++;
 	return 0;
 }
@@ -100,6 +108,8 @@ darwin_test_wr(vm_offset_t address, uint32_t value)
 			messages[BOX / 4] = 0;
 			taken++;
 		}
+	} else if (address >= RSC && address < RSC + 0x10000) {
+		rsc_model_wr(address, value);
 	} else {
 		elsewhere++;
 	}
@@ -113,8 +123,12 @@ as_the_boot_chain_leaves_it(void)
 	static const uint16_t cx_levels[] = { 0, 48, 64, 128, 256, 384, 416, 0 };
 	static const struct resource rails[] = { { "cx.lvl", 0x30000, cx_levels, sizeof(cx_levels) }, { "xo.lvl", 0x30080, NULL, 0 } };
 
+	static const struct resource regulators[] = { { "ldoc2", 0x40200, NULL, 0 }, { "smpb7", 0x40300, NULL, 0 } };
+
 	empty();
 	slave(0, CMD_DB_ARC, rails, 2);
+	slave(1, CMD_DB_VRM, regulators, 2);
+	rsc.base = RSC + 0xd00;
 	messages[QMP_MAGIC / 4] = QMP_MAGIC_VALUE;
 	messages[QMP_VERSION / 4] = 1;
 	messages[QMP_OUR_BOX / 4] = BOX;
@@ -178,6 +192,35 @@ a_rail(void)
 	CHECK(darwin_soc_cmd_db() == NULL && darwin_soc_rail("cx.lvl", 0, &address) == -1, "not such a list: not read");
 }
 
+/* a regulator on and off again; a request that is not answered is one to be given back, one that was not sent is not */
+static void
+a_regulator(void)
+{
+	uint32_t voted = 0;
+
+	as_the_boot_chain_leaves_it();
+	CHECK(darwin_soc_regulator_off(&voted, false) == NULL && rsc.writes == 0, "nothing to give back");
+	CHECK(darwin_soc_regulator_on("ldoc2", 1800, &voted) == NULL && voted == 0x40200 && rsc.triggers == 1 && rsc.sends == 3, "on");
+	CHECK(rsc.sent[0].address == 0x40200 && rsc.sent[0].data == 1800 && rsc.sent[1].address == 0x40204 && rsc.sent[1].data == 1 &&
+	    rsc.sent[2].address == 0x40208 && rsc.sent[2].data == 7, "its voltage, its enable, its mode");
+	CHECK(darwin_soc_regulator_off(&voted, false) == NULL && voted == 0 && rsc.sends == 4 && rsc.sent[3].address == 0x40204 &&
+	    rsc.sent[3].data == 0, "off: the enable alone");
+	CHECK(darwin_soc_regulator_on("smpb7", 1352, &voted) == NULL && rsc.sends == 6, "a switching regulator's mode is not an LDO's");
+	voted = 0;
+	CHECK(darwin_soc_regulator_on("cx.lvl", 1800, &voted) != NULL && darwin_soc_regulator_on("ldoc9", 1800, &voted) != NULL &&
+	    voted == 0 && rsc.triggers == 3, "a rail is no regulator, and there is no ldoc9");
+	rsc.busy = true;
+	CHECK(darwin_soc_regulator_on("ldoc2", 1800, &voted) != NULL && voted == 0 && rsc.triggers == 3, "the slots are busy: not sent");
+	rsc.busy = false;
+	rsc.deaf = true;
+	CHECK(darwin_soc_regulator_on("ldoc2", 1800, &voted) != NULL && voted == 0x40200, "no answer: in force, perhaps");
+	CHECK(darwin_soc_regulator_off(&voted, false) != NULL && voted == 0x40200, "nor to its withdrawal: it can be asked again");
+	rsc.deaf = false;
+	lck_mtx_lock(&darwin_rsc_lock);                 /* (whoever the panic stopped has it) */
+	CHECK(darwin_soc_regulator_off(&voted, true) == NULL && voted == 0 && soc_leaving, "on the way out, without a lock, not sleeping");
+	CHECK(elsewhere == 0 && rsc.elsewhere == 0 && rsc.changed_while_sent == 0 && mapped == 2, "%u mappings", mapped);
+}
+
 /* a SoC file that does not say: nothing is mapped, nothing read */
 static void
 unsaid(void)
@@ -190,7 +233,7 @@ unsaid(void)
 	CHECK(darwin_soc_smem_make(0x1000, 428, 256, &holder) != NULL, "no item");
 	CHECK(darwin_soc_aop_open(&was_open) != NULL && darwin_soc_aop_send("{class: image}", false) != NULL, "no mailbox");
 	CHECK(darwin_soc_cmd_db() == NULL && darwin_soc_rail("cx.lvl", 0, &address) == -1, "no list");
-	CHECK(darwin_soc_rpmh_ask(&address, &address, 1, false) != NULL, "nobody to ask");
+	CHECK(darwin_soc_rpmh_ask(&address, &address, 1, false) != NULL && darwin_soc_rpmh_address("ldoc2") == 0, "nobody to ask");
 	CHECK(mapped == 0 && elsewhere == 0, "%u mappings, %u accesses", mapped, elsewhere);
 }
 
@@ -198,7 +241,8 @@ int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
-		{ "a_message", a_message }, { "an_item", an_item }, { "a_rail", a_rail }, { "unsaid", unsaid },
+		{ "a_message", a_message }, { "an_item", an_item }, { "a_rail", a_rail },
+		{ "a_regulator", a_regulator }, { "unsaid", unsaid },
 	};
 
 	if (argc < 2) {
