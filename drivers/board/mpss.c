@@ -47,9 +47,8 @@
  *   9  writes  our side of GLINK: the versions, the channel "IPCRTR" opened both ways, our intents;
  *              from here a thread of ours listens to the modem
  *  10  talks   QRTR on that channel: hello both ways, and the services the modem tells of
- *  11  talks   QMI: DMS "operating mode online" (modem_online=0: not), then NAS "serving system"
- *              and "signal info" every second for modem_nas_wait seconds (default 30), or until
- *              the modem says it is registered and how strong the signal is
+ *  11  talks   QMI: the modem put online, its SIM seen to, the network and the signal asked after until it
+ *              is registered, and the data session brought up (board/cellular.c)
  *
  * What is started is stopped: when the steps are over (unless modem_keep=1, and then when the run
  * ends), and on a panic's way back to the loader. More boot-args: modem_new=K, modem_pause=MS,
@@ -65,7 +64,6 @@
  *   modem_ipa_gsi_enable=1     the IPA's DMA engine switched on from here, as Android does, not by TrustZone alone
  *   modem_ipa_raw=1            the IPA's memory and registers left as its firmware has them: no data path
  *   modem_ipa_quiet=1          the IPA's state not read for the log
- *   modem_data_wait=S          how long a data session is tried for once the network has the phone (default 40)
  *
  * Nothing here writes a clock or changes a pin. One request goes to RPMh (the two rails), as
  * Linux's remoteproc makes it; the SIM is not touched, no call is made, no data session opened.
@@ -99,7 +97,6 @@
 #include "cache.h"
 #include "ipa_memory.h"
 #include <sys/board/ipa.h>
-#include <sys/board/nas.h>
 #include <sys/board/qrtr.h>
 #include <sys/sysctl.h>
 
@@ -1804,212 +1801,49 @@ step_qrtr(void)
 	return qrtr.hellos != 0;
 }
 
-/* ---- step 11: the modem's services: online, and what the network says ------------------------------ */
+/* ---- step 11: the modem on its network (board/cellular.c) -------------------------------------------- */
 
-/*
- * The device management service puts the modem online (board/dms.c). The network access service (NAS, 3) is then
- * asked, by board/nas.c, for the serving system (0x24: registered or not) and the signal (0x4f:
- * dBm, per radio); both are answers to questions, asked every second here and every two seconds
- * afterwards (modem=1), since no indication is asked for. What comes back is the kernel's to show:
- * sysctl kern.darwin.cellular_up, _registered, _bars, _dbm, _radio.
- */
-#define QMI_NAS                 3
-
-static struct darwin_nas_client nas;
-static bool nas_opened;
-static int cellular_up, cellular_registered, cellular_bars, cellular_dbm, cellular_radio;
-static char cellular_operator[40];               /* "MCC MNC name" of the serving network; "" when none */
-static uint32_t nas_polls, nas_changes;
-
-SYSCTL_DECL(_kern_darwin);
-SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_up, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_up, 0,
-    "the modem runs and its network access service answers");
-SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_registered, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_registered, 0,
-    "registered with a network");
-SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_bars, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_bars, 0, "signal, 0 to 4 bars");
-SYSCTL_STRING(_kern_darwin, OID_AUTO, cellular_operator, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_operator, 0,
-    "the serving network: its name as the modem gives it; empty when none");
-SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_dbm, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_dbm, 0, "signal, dBm; 0: none read");
-SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_radio, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_radio, 0,
-    "the radio (QMI NAS): 4 GSM, 5 UMTS, 8 LTE, 12 NR");
-
-static const char *
-radio_name(uint8_t radio)
-{
-	return radio == 4 ? "GSM" : radio == 5 ? "UMTS" : radio == 8 ? "LTE" : radio == 12 ? "NR" : "?";
-}
-
-static bool keep;                       /* (defined below: the DSP and the link stay up with modem=1) */
-
-/* From the link's thread, when what NAS says has changed. */
-static void
-nas_changed(__unused void *context, const struct darwin_nas_state *state)
-{
-	nas_changes++;
-	cellular_registered = state->registered;
-	snprintf(cellular_operator, sizeof(cellular_operator), "%s", state->registered ? state->operator_name : "");
-	cellular_bars = state->bars;
-	cellular_dbm = state->has_signal ? state->dbm : 0;
-	cellular_radio = state->has_signal ? state->radio_interface : 0;
-	darwin_wds_registered(state->registered);
-	tell("mpss: nas: %s%s%s (%u-%u); signal %s%d dBm (%s): %u bars\n", state->registered ? "REGISTERED WITH A NETWORK" : "not registered",
-	    state->operator_name[0] ? ", network " : "", state->operator_name, state->mcc, state->mnc,
-	    state->has_signal ? "" : "none read, ", state->has_signal ? state->dbm : 0, radio_name(state->radio_interface), state->bars);
-}
+static bool keep;                       /* the DSP and the link stay up while the system runs (modem_keep, modem=1) */
 
 static bool
-step_nas(void)
+step_cellular(void)
 {
-	uint32_t wait_seconds = 90, online = 1;
-	uint64_t began, asked_online = 0;
-	bool registered = false, is_online = false;
-	uint64_t data_deadline = 0;
-	uint32_t data_wait = 40;        /* seconds to keep trying the data session after registration */
+	struct smp2p words;
+	bool there;
 
 	if (!glink.channel[CHANNEL_QRTR].open) {
 		return false;
 	}
-	PE_parse_boot_argn("modem_nas_wait", &wait_seconds, sizeof(wait_seconds));
-	PE_parse_boot_argn("modem_online", &online, sizeof(online));
-	PE_parse_boot_argn("modem_data_wait", &data_wait, sizeof(data_wait));
-	announce("look the modem's services up as they come (they take some 30 s): DMS asked to put the modem online as soon as it is "
-	    "there (modem_online=0: not), NAS asked for the serving system and the signal every second, until the modem is registered "
-	    "with a signal read or modem_nas_wait seconds (default 90) are over");
-	if (!darwin_dms_start(&qrtr)) {
-		printf("mpss: %u: no port for DMS\n", step);
-		return false;
-	}
-	if (darwin_nas_client_open(&nas, &qrtr.ops, nas_changed, NULL) != 0) {
-		printf("mpss: %u: no port for NAS\n", step);
-		return false;
-	}
-	nas_opened = true;
-	if (!darwin_gnss_start(&qrtr)) {
-		printf("mpss: %u: no port for LOC (GNSS)\n", step);
-	}
-	if (!darwin_uim_start(&qrtr)) {
-		printf("mpss: %u: no port for UIM (the SIM)\n", step);
-	}
-	if (!darwin_wds_start(&qrtr)) {
-		printf("mpss: %u: no port for WDS (the data session)\n", step);
-	}
-	began = now_us();
-	while (now_us() - began < wait_seconds * 1000000ull) {
-		if (online && !is_online && darwin_dms_there() && now_us() - asked_online > 5000000ull) {
-			snprintf(last_write, sizeof(last_write), "step %u asked the modem to go online", step);
-			hold(false);
-			asked_online = now_us();
-			is_online = darwin_dms_online();        /* (asked again every five seconds until the modem agrees) */
-		}
-		darwin_uim_advance(is_online);
-		if (nas.connected) {
-			nas_polls += darwin_nas_client_poll(&nas) == 0;
-		}
-		darwin_wds_advance();
-		sleep_ms(1000);
-		if (nas.state.registered && nas.state.has_signal) {
-			if (!registered) {
-				registered = true;
-				data_deadline = now_us() + (uint64_t)data_wait * 1000000ull;
-				tell("mpss: nas: registered; the data session is given up to %u s to come up\n", data_wait);
-			}
-			/* stay in the loop until the data session is up or the data deadline passes */
-			if (darwin_wds_up() || darwin_boot_option("modem_data_off") || now_us() > data_deadline) {
-				break;
-			}
-		}
-	}
-	cellular_up = nas.connected;
-	darwin_uim_stop();
-	if (!keep) {
-		darwin_wds_stop();
-	}
+	announce("look the modem's services up as they come (they take some 30 s): the modem asked to go online as soon as it can be "
+	    "(modem_online=0: not), the network and the signal asked after every second, until the phone is registered with a signal read "
+	    "or modem_nas_wait seconds (default 90) are over");
+	snprintf(last_write, sizeof(last_write), "step %u asked the modem to go online", step);
+	hold(false);
+	there = darwin_cellular_start(&qrtr, keep);
 	if (ipa_loaded && !darwin_boot_option("modem_ipa_quiet")) {
 		ipa_status("at the end of step 11");
 		(void)darwin_smmu_faults(&ipa_space, "at the end of step 11");
 	}
-	{
-		struct smp2p words;
-
-		if (dsp_words(&words)) {
-			show_words("the modem's item now", &words);
-		}
+	if (dsp_words(&words)) {
+		show_words("the modem's item now", &words);
 	}
-	tell("mpss: %u: after %llu ms: DMS %s, the modem %s; NAS %s (node %u port %u), asked %u times, answered %u, %u changes; %s; "
-	    "signal %s%d dBm (%s), %u bars\n", step, (now_us() - began) / 1000, darwin_dms_there() ? "there" : "NOT THERE", is_online ?
-	    "online" : "NOT PUT ONLINE", nas.connected ? "there" : "NOT THERE", nas.peer_node, nas.peer_port, nas_polls, nas.answers,
-	    nas_changes, registered ? "REGISTERED WITH A NETWORK" : nas.state.registered ? "registered" : "not registered",
-	    nas.state.has_signal ? "" : "none read, ", nas.state.has_signal ? nas.state.dbm : 0, radio_name(nas.state.radio_interface),
-	    nas.state.bars);
-	return nas.connected;
-}
-
-/* With modem=1: NAS asked every two seconds while the modem runs, on a thread of its own. */
-static volatile bool nas_wanted, nas_runs;
-
-static void
-nas_thread(__unused void *parameter, __unused wait_result_t result)
-{
-	while (nas_wanted) {
-		if (nas_opened && nas.connected) {
-			nas_polls += darwin_nas_client_poll(&nas) == 0;
-		}
-		darwin_wds_advance();           /* (a session refused, or ended by the network, is asked for again) */
-		darwin_gnss_advance();
-		for (unsigned ms = 0; ms < 2000 && nas_wanted; ms += 100) {
-			sleep_ms(100);
-			/* gpsd asked for a session or gave help: at once, its sessions are short */
-			if (darwin_gnss_hurry()) {
-				darwin_gnss_advance();
-			}
-		}
-	}
-	nas_runs = false;
-	thread_terminate(current_thread());
-}
-
-static void
-nas_start(void)
-{
-	thread_t thread;
-
-	nas_wanted = nas_runs = true;
-	if (kernel_thread_start(nas_thread, NULL, &thread) != KERN_SUCCESS) {
-		nas_wanted = nas_runs = false;
-		return;
-	}
-	thread_deallocate(thread);
+	return there;
 }
 
 /* The questions end before the link does. */
 static void
-nas_stop(void)
+questions_stop(void)
 {
-	if (nas_runs) {
-		nas_wanted = false;
-		for (unsigned ms = 0; ms < 3000 && nas_runs; ms++) {
-			sleep_ms(1);
-		}
-	}
-	if (nas_opened) {
-		darwin_nas_client_close(&nas);
-		nas_opened = false;
-	}
-	darwin_gnss_stop();
-	darwin_wds_stop();
-	darwin_dms_stop();
+	darwin_cellular_stop();
 	services_stop();
-	cellular_up = cellular_registered = cellular_bars = cellular_dbm = cellular_radio = 0;
 }
 
 /* ---- the steps, and their end ----------------------------------------------------------------------- */
 
 static bool (*const steps[STEPS])(void) = {
 	step_survey, step_firmware, step_mailbox, step_header, step_image, step_our_item, step_start, step_queues, step_link,
-	step_qrtr, step_nas,
+	step_qrtr, step_cellular,
 };
-
-static bool keep;                       /* the DSP and the link stay up while the system runs (modem_keep, modem=1) */
 
 static void
 steps_over(uint32_t done)
@@ -2027,23 +1861,23 @@ steps_over(uint32_t done)
 void
 darwin_mpss_stop(void)
 {
+	char network[100];
+
 	/* (nothing sent from here on waits for the modem, which may have died: the run's end is not held up by it) */
 	ending = true;
 	darwin_glink_give_up(&glink);
-	nas_stop();                             /* the questions first, then the ports (the modem is told nothing of them) */
+	(void)darwin_cellular_words(network, sizeof(network));
+	questions_stop();                       /* the questions first, then the ports (the modem is told nothing of them) */
 	lck_mtx_lock(&dsp_lock);
 	if (dsp_started) {
-		unsigned services;
-		uint32_t node = qrtr.peer;
+		const uint32_t node = qrtr.peer;
 		bool down;
 
-		services = darwin_qrtr_services(&qrtr);
 		down = dsp_shutdown("the run is about to end");
 		/* (said again at the end: a long run's log keeps its beginning and its end, and the middle may be gone) */
-		tell("mpss: the modem is off: it had been up%s (node %u, %u services; NAS %s, %s, %u bars), it %s, and TrustZone %s\n",
-		    node ? " and linked" : ", NOT LINKED", node, services, nas.connected ? "there" : "NOT THERE", nas.state.registered ?
-		    "registered" : "not registered", nas.state.bars, stopped_by_its_word ? "stopped when asked" :
-		    "DID NOT SAY IT HAD STOPPED", down ? "has shut it down" : "DID NOT SHUT IT DOWN");
+		tell("mpss: the modem is off: it had been up%s (node %u; %s), it %s, and TrustZone %s\n", node ? " and linked" : ", NOT LINKED",
+		    node, network, stopped_by_its_word ? "stopped when asked" : "DID NOT SAY IT HAD STOPPED", down ? "has shut it down" :
+		    "DID NOT SHUT IT DOWN");
 	}
 	lck_mtx_unlock(&dsp_lock);
 }
@@ -2119,8 +1953,8 @@ steps_thread(__unused void *parameter, __unused wait_result_t result)
 static void
 whole_thread(__unused void *parameter, __unused wait_result_t result)
 {
-	uint64_t began = now_us();
-	unsigned services;
+	const uint64_t began = now_us();
+	char network[100];
 
 	/* (the firmware may be on the root file system, which is not mounted yet when this begins: a minute at most) */
 	for (unsigned waited = 0; waited < 300 && rootvnode == NULLVP; waited++) {
@@ -2128,13 +1962,11 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	wait_for_image();
 	run_steps();
-	services = darwin_qrtr_services(&qrtr);
 	if (step == STEPS && dsp_started) {
 		tell("mpss: THE MODEM IS UP AND LINKED, %llu ms after the kernel began on it (the root's waited for included): node %u, %u "
-		    "services; NAS %s, %s, %u bars (%d dBm, %s); it stays on, asked every two seconds\n", (now_us() - began) / 1000, qrtr.peer,
-		    services, nas.connected ? "there" : "NOT THERE", nas.state.registered ? "REGISTERED" : "not registered", nas.state.bars,
-		    nas.state.has_signal ? nas.state.dbm : 0, radio_name(nas.state.radio_interface));
-		nas_start();
+		    "services; %s; it stays on, asked every two seconds\n", (now_us() - began) / 1000, qrtr.peer, darwin_qrtr_services(&qrtr),
+		    darwin_cellular_words(network, sizeof(network)));
+		darwin_cellular_watch();
 	} else {
 		tell("mpss: THE MODEM DID NOT COME UP: step %u failed (%s); see the kernel's own log for the steps\n", step + 1,
 		    last_write);
