@@ -164,8 +164,11 @@ this machine: `metal_air_dump=1`, `components/metal/plugin/tools/airdump.py`, `s
   scanning the surface out itself, scaled by its own scaler, with no copy. (`bench screenshot` reads the panel's
   memory while a copy writes it, so a screenshot in motion holds rows of two frames; the recording does not.)
 - **Compiled stages across boots.** `/private/var` starts empty at every boot of iOS 27 here. The stages a run
-  compiled are taken off the phone over SSH (`darwin/tools/metal-cache-pull.sh`) into the next small image, where
-  the plug-in reads them after its own cache (`/darwin/share/darwin-metal-cache`).
+  compiled are handed to the computer as they are made (`to_bench --watch`, `out_mb=N`) and go into the next small
+  image, where the plug-in reads them after its own cache (`/darwin/share/arcturus-engine-cache`): xnu-uefi's
+  `tools/ios/run.sh` does it after every run, `darwin/tools/arcturus-cache-pull.sh` over SSH. Without any the log says
+  `cache warmup: 0 stages found`, and on redwood backboardd took 46 s of processor time in the 20 s of the first
+  gestures, 20 to 60 frames a second in them.
 - **Other processes.** The window server, iconservicesagent, Weather and Maps are shown the device (`metal_procs=NAME,NAME`
   shows it to others). Weather draws its skies with VFX on Metal and, without a device, ends at launch.
   iconservicesagent draws iOS 26's icons with RenderBox, SwiftUI's renderer, and downsamples them with CoreImage.

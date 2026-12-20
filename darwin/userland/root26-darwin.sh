@@ -625,6 +625,9 @@ else
 cat > $T/etc/rc.jobs <<'EOF'
 # iOS 26/27: towards SpringBoard
 /bin/ps -A
+# (the shaders' stages the GPU driver compiles, for the next image: tools/ios/run.sh takes them off the phone after the
+#  run, SEED above. With boot-arg out_mb=N; without, this says so and ends)
+/darwin/bin/to_bench --watch 30 /private/var/db/arcturus-engine-cache /private/var/tmp/arcturus-engine-cache &
 # (with wifi=1: en0 configured by configd's own Wi-Fi service, or else DHCP asked for it; without, nothing)
 /darwin/bin/net_test wifi
 /darwin/bin/net_test waitaddr en0 60

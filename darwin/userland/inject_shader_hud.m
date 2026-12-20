@@ -430,7 +430,7 @@ is_ui_display_window_class(const char *cls)
 		if (_completedAt == 0.0) {
 			_completedAt = now;
 			_headingLabel.text = @"Arcturus shaders ready";
-			_stageLabel.text = @"Cache compiled • Adreno 642L active";
+			_stageLabel.text = @"Cache compiled";
 			[_startButton setTitle:@"Ready" forState:UIControlStateNormal];
 			touch_marker_file(kWarmupDonePath);
 		} else if (now - _completedAt >= 1.2) {

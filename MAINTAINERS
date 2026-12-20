@@ -150,6 +150,7 @@ T:	workbench/qemu_post_test.sh (with a kernel: make qemu)
 T:	workbench/darwin_tools_test.py
 T:	workbench/jb_preinstall_test.py
 T:	workbench/var_store_test.c
+T:	workbench/to_bench_test.c
 T:	workbench/init_test.c
 T:	workbench/backboard_input_test.c
 T:	workbench/backboard_input16_test.c

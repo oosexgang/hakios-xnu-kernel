@@ -10,6 +10,13 @@ tags yet, so the current work is one section.
   stays `darwin` (`darwin_board()`, `/dev/darwin-touch`), and the documents now use those names too. Licences, copyright
   lines and other people's repositories keep theirs.
 
+- **The GPU's shaders, compiled once.** A run from RAM starts with an empty `/var`, so the window server compiled every
+  shader again while a finger was on the screen. The small image's jobs hand each compiled shader to the computer as it
+  is made (`to_bench --watch`), and xnu-uefi's `run.sh` puts them into the next small image.
+  `darwin/tools/bench-out.py --stages` keeps the compute kernels too, which it used to throw away, and `--most MB` keeps
+  the payload under its 64 MB. Tried against a stand-in for the phone, **not on one yet**.
+  ([metal-plugin.md](Documentation/metal-plugin.md))
+
 ### For whoever brings up a phone
 
 - **The way from nothing to a package, walked with a made-up phone, and what it tripped on put right.** One page has
