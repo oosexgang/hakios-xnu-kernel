@@ -21,8 +21,10 @@
 #include <corecrypto/cc_priv.h>
 
 #include "mc_aes.h"
+#include "mc_chachapoly.h"
 #include "mc_cpu.h"
 #include "mc_ghash.h"
+#include "mc_poly1305.h"
 #include "minicrypto.h"
 
 #if defined(__linux__) && defined(__aarch64__)
@@ -113,6 +115,8 @@ test_selftests(void)
 	CHECK(failed == NULL, "XTS's boot self-test: %s", failed);
 	failed = mc_aes_gcm_selftest();
 	CHECK(failed == NULL, "GCM's boot self-test: %s", failed);
+	failed = mc_chachapoly_selftest();
+	CHECK(failed == NULL, "ChaCha20-Poly1305's boot self-test: %s", failed);
 	failed = mc_chacha_selftest();
 	CHECK(failed == NULL, "ChaCha20's boot self-test: %s", failed);
 }
@@ -720,6 +724,118 @@ test_ghash_forms(struct mc_cpu all)
 	}
 }
 
+/* ChaCha20 four blocks at once against one at a time, the counter carried over 2^32 too */
+static void
+test_chacha_wide(void)
+{
+	uint8_t key[32], nonce[12], a[64 * 11], b[64 * 11];
+
+	for (int i = 0; i < 100; i++) {
+		uint32_t counter = i % 4 ? next() : 0u - next() % 12;
+		size_t n = next() % 12;
+
+		fill(key, sizeof(key));
+		fill(nonce, sizeof(nonce));
+		mc_chacha20_blocks(key, counter, nonce, a, n);
+		for (size_t j = 0; j < n; j++) {
+			mc_chacha20_blocks(key, counter + (uint32_t)j, nonce, b + 64 * j, 1);
+		}
+		CHECK(memcmp(a, b, 64 * n) == 0, "chacha20, %zu blocks", n);
+	}
+}
+
+/* Poly1305: RFC 8439's 2.5.2 and the cases of A.3 made to catch a wrong carry or a missing last reduction */
+static void
+test_poly1305(void)
+{
+	static const struct {
+		const char *key, *text, *tag;
+	} v[] = {
+		{ "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b",
+		  "43727970746f6772617068696320466f72756d2052657365617263682047726f7570", "a8061dc1305136c6c22b8baf0c0127a9" },
+		{ "0200000000000000000000000000000000000000000000000000000000000000",     /* #7: h = 2^130 - 5 + 3 */
+		  "ffffffffffffffffffffffffffffffff", "03000000000000000000000000000000" },
+		{ "02000000000000000000000000000000ffffffffffffffffffffffffffffffff",     /* #8: the pad's carry out */
+		  "02000000000000000000000000000000", "03000000000000000000000000000000" },
+		{ "0100000000000000000000000000000000000000000000000000000000000000",     /* #9 */
+		  "fffffffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffff11000000000000000000000000000000",
+		  "05000000000000000000000000000000" },
+		{ "0100000000000000000000000000000000000000000000000000000000000000",     /* #10 */
+		  "fffffffffffffffffffffffffffffffffbfefefefefefefefefefefefefefefe01010101010101010101010101010101",
+		  "00000000000000000000000000000000" },
+		{ "0200000000000000000000000000000000000000000000000000000000000000",     /* #11 */
+		  "fdffffffffffffffffffffffffffffff", "faffffffffffffffffffffffffffffff" },
+	};
+	uint8_t key[32], text[64], tag[16];
+
+	for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+		size_t n = unhex(v[i].text, text);
+
+		unhex(v[i].key, key);
+		for (size_t cut = 0; cut <= n; cut++) {
+			struct mc_poly1305 p;
+
+			mc_poly1305_init(&p, key);
+			mc_poly1305_update(&p, text, cut);
+			mc_poly1305_update(&p, text + cut, n - cut);
+			mc_poly1305_final(&p, tag);
+			check_hex("poly1305", tag, v[i].tag);
+			CHECK(all_zero(&p, sizeof(p)), "the key left behind");
+		}
+	}
+}
+
+/* ChaCha20-Poly1305: RFC 8439's A.5 to decrypt, and what must be refused */
+static void
+test_chachapoly(void)
+{
+	ccchacha20poly1305_ctx c;
+	uint8_t key[32], nonce[12], aad[12], text[300], out[300], again[300], tag[16], bad[16];
+	size_t n;
+
+	/* 2.8.2 is the boot's self-test; A.5, the first 64 bytes of the text and the tag of all of it */
+	unhex("1c9240a5eb55d38af333888604f6b5f0473917c1402b80099dca5cbc207075c0", key);
+	unhex("000000000102030405060708", nonce);
+	unhex("f33388860000000000004e91", aad);
+	n = unhex("64a0861575861af460f062c79be643bd5e805cfd345cf389f108670ac76c8cb24c6cfc18755d43eea09ee94e382d26b0"
+	    "bdb7b73c321b0100d4f03b7f355894cf332f830e710b97ce98c8a84abd0b948114ad176e008d33bd60f982b1ff37c855"
+	    "9797a06ef4f0ef61c186324e2b3506383606907b6a7c02b0f9f6157b53c867e4b9166c767b804d46a59b5216cde7a4e9"
+	    "9040c5a40433225ee282a1b0a06c523eaf4534d7f83fa1155b0047718cbc546a0d072b04b3564eea1b422273f548271a"
+	    "0bb2316053fa76991955ebd63159434ecebb4e466dae5a1073a6727627097a1049e617d91d361094fa68f0ff77987130"
+	    "305beaba2eda04df997b714d6c6f2c29a6ad5cb4022b02709b", text);
+	unhex("eead9d67890cbb22392336fea1851f38", tag);
+	CHECK(mc_ccp_init(NULL, &c, key) == 0 && mc_ccp_setnonce(NULL, &c, nonce) == 0, "a key");
+	CHECK(mc_ccp_aad(NULL, &c, sizeof(aad), aad) == 0 && mc_ccp_decrypt(NULL, &c, n, text, out) == 0, "decrypt");
+	CHECK(mc_ccp_verify(NULL, &c, tag) == 0, "RFC 8439 A.5: the tag");
+	CHECK(memcmp(out, "Internet-Drafts are draft documents valid for a maximum of six months", 69) == 0, "RFC 8439 A.5");
+
+	memset(&c, 0, sizeof(c));
+	memset(out, 0x5a, sizeof(out));
+	CHECK(mc_ccp_setnonce(NULL, &c, nonce) != 0 && mc_ccp_aad(NULL, &c, 4, aad) != 0 && mc_ccp_reset(NULL, &c) != 0, "no key");
+	CHECK(mc_ccp_encrypt(NULL, &c, 300, text, out) != 0 && all_zero(out, 300), "no key: zeros, not the text");
+	fill(key, sizeof(key));
+	fill(nonce, sizeof(nonce));
+	fill(text, sizeof(text));
+	mc_ccp_init(NULL, &c, key);
+	CHECK(mc_ccp_encrypt(NULL, &c, 300, text, out) != 0 && mc_ccp_finalize(NULL, &c, tag) != 0, "no nonce");
+	CHECK(mc_ccp_setnonce(NULL, &c, nonce) == 0 && mc_ccp_setnonce(NULL, &c, nonce) != 0, "a second nonce");
+	CHECK(mc_ccp_encrypt(NULL, &c, 300, text, out) == 0 && mc_ccp_aad(NULL, &c, 4, aad) != 0, "additional data after the text");
+	CHECK(mc_ccp_decrypt(NULL, &c, 300, text, again) != 0 && mc_ccp_verify(NULL, &c, tag) != 0, "both ways in one message");
+	CHECK(mc_ccp_finalize(NULL, &c, tag) == 0 && mc_ccp_finalize(NULL, &c, bad) != 0, "the tag, once");
+	CHECK(mc_ccp_encrypt(NULL, &c, 300, text, again) != 0 && mc_ccp_setnonce(NULL, &c, nonce) != 0, "the nonce is spent");
+	for (int bit = 0; bit <= 128; bit++) {
+		memcpy(bad, tag, 16);
+		if (bit < 128) {
+			bad[bit / 8] ^= 1 << bit % 8;
+		}
+		CHECK(mc_ccp_reset(NULL, &c) == 0 && mc_ccp_setnonce(NULL, &c, nonce) == 0, "a reset");
+		memcpy(again, out, sizeof(out));
+		CHECK(mc_ccp_decrypt(NULL, &c, 300, again, again) == 0 && (mc_ccp_verify(NULL, &c, bad) == 0) == (bit == 128),
+		    "forged, bit %d", bit);
+	}
+	CHECK(memcmp(again, text, sizeof(text)) == 0, "the text back");
+}
+
 static void
 run(const char *name, struct mc_cpu cpu)
 {
@@ -733,6 +849,9 @@ run(const char *name, struct mc_cpu cpu)
 	test_gcm_refuses();
 	test_digest_vectors();
 	test_chacha_vectors();
+	test_chacha_wide();
+	test_poly1305();
+	test_chachapoly();
 	fflush(stdout);
 	test_bad_key();
 }
