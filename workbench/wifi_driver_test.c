@@ -196,6 +196,7 @@ void loader_return(void) { }
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
+#include "board/glink.c"                  /* (the engine, for the link of wifi.c) */
 #define get wifi_get
 #include "board/wifi.c"
 #undef get
@@ -300,7 +301,9 @@ glink_queues(void)
 	descriptor_at = smem_item_made(GLINK_ITEM_DESCRIPTOR, NULL, 32);
 	ours_at = smem_item_made(GLINK_ITEM_OUR_QUEUE, NULL, QUEUE_BYTES);
 	theirs_at = smem_item_made(GLINK_ITEM_THEIR_QUEUE, NULL, QUEUE_BYTES);
-	CHECK(glink_find(), "the driver finds GLINK's items");
+	glink.area = smem_area();
+	glink.doorbells = ipcc.base;
+	CHECK(darwin_glink_find(&glink), "the driver finds GLINK's items");
 	ours_read = 0;
 }
 
@@ -329,7 +332,7 @@ static void
 pump(void)
 {
 	lck_mtx_lock(&glink_lock);
-	glink_pump();
+	glink_pump(&glink);
 	lck_mtx_unlock(&glink_lock);
 }
 
@@ -363,8 +366,8 @@ their_intents_known(void)
 {
 	unsigned known = 0;
 
-	for (unsigned n = 0; n < sizeof(glink.their_intents) / sizeof(glink.their_intents[0]); n++) {
-		known += glink.their_intents[n].there;
+	for (unsigned n = 0; n < sizeof(glink.channel[CHANNEL_QRTR].their_intents) / sizeof(glink.channel[CHANNEL_QRTR].their_intents[0]); n++) {
+		known += glink.channel[CHANNEL_QRTR].their_intents[n].there;
 	}
 	return known;
 }
@@ -545,24 +548,24 @@ glink_reopened(void)
 	for (unsigned session = 0; session < 3; session++) {
 		uint32_t intent[2] = { 0x800, 7 + session };
 
-		dsp_opens((uint16_t)(5 + session), GLINK_CHANNEL, sizeof(GLINK_CHANNEL));
+		dsp_opens((uint16_t)(5 + session), "IPCRTR", sizeof("IPCRTR"));
 		pump();
 		dsp_reads(counts);
 		opens += counts[GLINK_OPEN];
-		dsp_says(GLINK_OPEN_ACK, GLINK_US, 0, NULL, 0);
+		dsp_says(GLINK_OPEN_ACK, 1, 0, NULL, 0);
 		dsp_says(GLINK_INTENT, (uint16_t)(5 + session), 1, intent, sizeof(intent));
 		pump();
 		dsp_reads(counts);
-		CHECK(glink.open, "session %u: the channel is open", session);
-		CHECK(glink.our_intent_count == 10 && counts[GLINK_INTENT] == 10, "session %u: our ten intents offered: %u (%u told)",
-		    session, glink.our_intent_count, counts[GLINK_INTENT]);
+		CHECK(glink.channel[CHANNEL_QRTR].open, "session %u: the channel is open", session);
+		CHECK(glink.channel[CHANNEL_QRTR].our_intent_count == 10 && counts[GLINK_INTENT] == 10, "session %u: our ten intents offered: %u (%u told)",
+		    session, glink.channel[CHANNEL_QRTR].our_intent_count, counts[GLINK_INTENT]);
 		CHECK(their_intents_known() == 1, "session %u: the DSP's one intent known: %u", session, their_intents_known());
 		dsp_says(GLINK_CLOSE, (uint16_t)(5 + session), 0, NULL, 0);
 		pump();
 		dsp_reads(counts);
 		closes += counts[GLINK_CLOSE];
-		CHECK(!glink.open && counts[GLINK_CLOSE_ACK] == 1, "session %u: closed, and acknowledged", session);
-		dsp_says(GLINK_CLOSE_ACK, GLINK_US, 0, NULL, 0);
+		CHECK(!glink.channel[CHANNEL_QRTR].open && counts[GLINK_CLOSE_ACK] == 1, "session %u: closed, and acknowledged", session);
+		dsp_says(GLINK_CLOSE_ACK, 1, 0, NULL, 0);
 	}
 	CHECK(opens == 3 && closes == 3, "our side opened and closed with each session: %u opens, %u closes", opens, closes);
 }
@@ -592,7 +595,7 @@ dsp_text_filtered(void)
 	CHECK(logged("open 9 0xb ?[31mDIAG?"), "a channel's name in the DSP's queue: %s", log_text);
 	link_taken_up();
 	pump();
-	CHECK(logged("the DSP opens \"?[31mDIAG?\" as its channel 9: left unanswered"), "a channel nobody here speaks: %s", log_text);
+	CHECK(logged("they open \"?[31mDIAG?\" as their channel 9: left unanswered"), "a channel nobody here speaks: %s", log_text);
 	CHECK(log_printable(), "nothing but text in the log");
 }
 
@@ -617,10 +620,10 @@ dsp_gives_up(void)
 	item_at = smem_item_made(ITEM_SMP2P_THEIRS, &item, sizeof(item));
 	glink_queues();
 	link_taken_up();
-	dsp_opens(5, GLINK_CHANNEL, sizeof(GLINK_CHANNEL));
-	dsp_says(GLINK_OPEN_ACK, GLINK_US, 0, NULL, 0);
+	dsp_opens(5, "IPCRTR", sizeof("IPCRTR"));
+	dsp_says(GLINK_OPEN_ACK, 1, 0, NULL, 0);
 	pump();
-	CHECK(glink.open, "the channel is open");
+	CHECK(glink.channel[CHANNEL_QRTR].open, "the channel is open");
 	link_wanted = link_runs = true;
 	CHECK(kernel_thread_start(link_thread, NULL, &thread) == KERN_SUCCESS, "the link's thread");
 	usleep(100000);                         /* (the thread has read the item as it was) */
@@ -628,7 +631,7 @@ dsp_gives_up(void)
 	WAIT_FOR(logged("THE WI-FI DSP SAYS IT HAS GIVEN UP"), 2000);
 	CHECK(logged("THE WI-FI DSP SAYS IT HAS GIVEN UP"), "the link's thread sees it: %s", log_text);
 	began = mach_absolute_time();
-	error = glink_send(data, sizeof(data));
+	error = darwin_glink_send(&glink, CHANNEL_QRTR, data, sizeof(data));
 	CHECK(error == ENOTCONN, "a message to a DSP that has given up is not sent: %d", error);
 	CHECK(mach_absolute_time() - began < 300000000ull, "and not waited for: %llu ms",
 	    (unsigned long long)(mach_absolute_time() - began) / 1000000);
