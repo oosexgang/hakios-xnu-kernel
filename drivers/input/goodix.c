@@ -62,16 +62,6 @@ static vm_offset_t tlmm, gcc, se;
 static bool leaving;
 static bool busy;               /* the poll thread is reading the chip: the run's end waits for it, a little */
 
-static void
-goodix_wait_us(uint32_t us)
-{
-	if (__atomic_load_n(&leaving, __ATOMIC_SEQ_CST)) {
-		spin_us(us);
-	} else {
-		sleep_us(us);
-	}
-}
-
 /* ---- pins (TLMM) ------------------------------------------------------------------------------- */
 
 #define TLMM_PHYS               (darwin_board()->pins.tlmm)     /* the SoC file's pins { } */
