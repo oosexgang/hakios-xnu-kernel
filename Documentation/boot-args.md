@@ -422,8 +422,6 @@ beside the code, so the file named in each heading has the full explanation.
 | --- | --- |
 | `modem` | modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread beside the system's start, and the modem stays on, its network state asked every two seconds. |
 | `modem_again` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
-| `modem_data_off` | — |
-| `modem_data_wait` | modem_data_wait=S how long a data session is tried for once the network has the phone (default 40) |
 | `modem_ipa` | modem_ipa=0: no such word. |
 | `modem_ipa_bus_off` | modem_ipa_bus_off=1 no vote for the buses between the IPA and the memory |
 | `modem_ipa_fw` | modem_ipa_fw=0 leaves it out. |
@@ -434,10 +432,8 @@ beside the code, so the file named in each heading has the full explanation.
 | `modem_ipa_smmu_off` | modem_ipa_smmu_off=1 no translation of ours set up for the IPA |
 | `modem_keep` | What is started is stopped: when the steps are over (unless modem_keep=1, and then when the run ends), and on a panic's way back to the loader. |
 | `modem_listen` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
-| `modem_nas_wait` | "signal info" every second for modem_nas_wait seconds (default 30), or until the modem says it is registered and how strong the signal is |
 | `modem_new` | More boot-args: modem_new=K, modem_pause=MS, |
 | `modem_no_tftp` | modem_no_tftp=1 none of the services beside its file systems: no TFTP, no registry, no IPA handshake |
-| `modem_online` | 11 talks QMI: DMS "operating mode online" (modem_online=0: not), then NAS "serving system" and "signal info" every second for modem_nas_wait seconds (default 30), or until the modem says it is registered and how strong the signal is |
 | `modem_pause` | More boot-args: modem_new=K, modem_pause=MS, |
 | `modem_return` | modem_step=N: the steps once the root is there, then back to the loader if modem_return=1 says so. |
 | `modem_share_off` | modem_share_off=1 that buffer not given to the modem at all |
@@ -605,6 +601,15 @@ beside the code, so the file named in each heading has the full explanation.
 | Argument | What the source says |
 | --- | --- |
 | `modem_ipa_data_trace` | — |
+
+### `bsd/dev/board/cellular.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_data_off` | — |
+| `modem_data_wait` | modem_data_wait=S ... and then the data session (default 40) |
+| `modem_nas_wait` | modem_nas_wait=S how long a network is waited for (default 90) |
+| `modem_online` | modem_online=0 the modem is not asked to go online |
 
 ### `bsd/dev/board/ipa.c`
 

@@ -285,6 +285,7 @@ F:	drivers/board/cell.c
 F:	drivers/board/ipa.c
 F:	drivers/board/ipa_memory.h
 F:	drivers/board/ipa_qmi.c
+F:	drivers/board/cellular.c
 F:	drivers/board/dms.c
 F:	drivers/board/gnss.c
 F:	drivers/board/loc.c
@@ -301,6 +302,7 @@ T:	workbench/uim_test.c
 T:	workbench/wds_test.c
 T:	workbench/modem_service_model.h
 T:	workbench/nas_test.c
+T:	workbench/cellular_test.c
 T:	workbench/dms_test.c
 T:	workbench/gnss_test.c
 T:	workbench/loc_xtra_test.c

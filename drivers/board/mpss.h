@@ -9,6 +9,7 @@
  *
  * Every one of them is called from the link's one thread, but for its start and its stop. What we ask of the modem's own services:
  *
+ *   board/cellular.c      all of it: what calls the others, and whether a network has the phone (board/nas.c)
  *   board/dms.c           its mode: put online
  *   board/uim.c           the SIM: the slot it is in, its application, and the network chosen for it
  *   board/wds.c           the data session: its port, its format, its address
@@ -61,6 +62,17 @@ extern bool darwin_rmtfs_share(bool in);
 
 /* The registry's table read from /fw/image, before the service is offered. */
 extern void darwin_servreg_load(void);
+
+/*
+ * The phone on its network: the modem's services looked up as they come, the modem put online, the registration waited for, and then the
+ * data session, which lasts if it is to be kept. It takes as long as the network does, two minutes at most; false: the modem's network
+ * service never came. Then darwin_cellular_watch() goes on asking on a thread of its own, until it is all over with darwin_cellular_stop().
+ */
+extern bool darwin_cellular_start(struct darwin_qrtr_router *router, bool keep);
+extern void darwin_cellular_watch(void);
+extern void darwin_cellular_stop(void);
+/* How it is, in a line for the log: into `size' bytes at `to' (100 are enough). */
+extern const char *darwin_cellular_words(char *to, size_t size);
 
 /*
  * The modem's mode: the service looked up (false: no port), whether it is there, and the modem asked to go online, which waits for its

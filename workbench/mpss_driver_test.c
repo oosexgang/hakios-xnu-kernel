@@ -147,23 +147,11 @@ const struct darwin_board *darwin_board(void) { return &the_board; }
 #define get mpss_get
 #include "board/mpss.c"
 
-/* the modem's mode, its SIM, its data session and its GNSS receiver (board/dms.c, uim.c, wds.c, gnss.c): not opened here */
-bool darwin_wds_start(struct darwin_qrtr_router *router __unused) { return false; }
-void darwin_wds_stop(void) { }
-void darwin_wds_registered(bool registered __unused) { }
-void darwin_wds_advance(void) { }
-bool darwin_wds_up(void) { return false; }
-bool darwin_uim_start(struct darwin_qrtr_router *router __unused) { return false; }
-void darwin_uim_stop(void) { }
-void darwin_uim_advance(bool online __unused) { }
-bool darwin_dms_start(struct darwin_qrtr_router *router __unused) { return false; }
-void darwin_dms_stop(void) { }
-bool darwin_dms_there(void) { return false; }
-bool darwin_dms_online(void) { return false; }
-bool darwin_gnss_start(struct darwin_qrtr_router *router __unused) { return false; }
-void darwin_gnss_stop(void) { }
-void darwin_gnss_advance(void) { }
-bool darwin_gnss_hurry(void) { return false; }
+/* the phone's network (board/cellular.c): not waited for here */
+bool darwin_cellular_start(struct darwin_qrtr_router *router __unused, bool kept __unused) { return false; }
+void darwin_cellular_watch(void) { }
+void darwin_cellular_stop(void) { }
+const char *darwin_cellular_words(char *to, size_t size __unused) { to[0] = 0; return to; }
 #undef get
 #undef printf
 
