@@ -10,7 +10,7 @@
 #include <sys/cdefs.h>
 
 __BEGIN_DECLS
-/* ---- the governor (drivers/board/cpufreq.c): these two from any context but an interrupt's, and cheap ---- */
+/* ---- the governor (drivers/cpufreq/cpufreq.c): these two from any context but an interrupt's, and cheap ---- */
 
 void darwin_cpufreq_hint(void);        /* a finger is on the screen */
 void darwin_cpufreq_frame(void);       /* a frame was shown */
@@ -22,7 +22,7 @@ uint64_t darwin_touched_at(void);
 /* Whether the governor sets GROUP's row of the frequency table, and then its top row; and the highest it may take from here on. */
 bool darwin_cpufreq_governed(unsigned group, uint32_t *top);
 void darwin_cpufreq_cap(unsigned group, uint32_t row);
-/* Where the firmware sets the frequencies (drivers/board/scmi_perf.c): a domain's level as found and its top, 0 when there is none to
+/* Where the firmware sets the frequencies (drivers/cpufreq/scmi_perf.c): a domain's level as found and its top, 0 when there is none to
  * set; and a level asked for: the firmware's status, 0 for done. */
 int darwin_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top);
 int darwin_scmi_perf_set(unsigned domain, uint32_t level);
@@ -31,7 +31,7 @@ void darwin_cpufreq_quiesce(void);
 
 /* ---- measuring (boot arguments) ---- */
 
-void darwin_ddr_init(bool with_cpufreq);       /* ddr=: the memory's bandwidth, asked of RPMh (drivers/board/ddr.c) */
+void darwin_ddr_init(bool with_cpufreq);       /* ddr=: the memory's bandwidth, asked of RPMh (drivers/cpufreq/ddr.c) */
 void darwin_cpuload_start(void);               /* cpuload=MS: how busy each core is (drivers/board/bench.c) */
 void darwin_membench(void);                    /* membench=: how fast the cores get at memory */
 void darwin_cputop_start(void);                /* cputop=S: which processes the processors' time goes to (drivers/board/cputop.c) */

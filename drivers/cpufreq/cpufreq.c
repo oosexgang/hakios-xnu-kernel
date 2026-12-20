@@ -865,7 +865,7 @@ darwin_cpufreq_init(void)
 	darwin_cpuload_start();
 	PE_parse_boot_argn("cpufreq", &enabled, sizeof(enabled));
 	if (CONFIG_QCOM_DDR_VOTE) {
-		darwin_ddr_init(enabled != 0);  /* (the memory first, as before: drivers/board/ddr.c) */
+		darwin_ddr_init(enabled != 0);  /* (the memory first, as before: drivers/cpufreq/ddr.c) */
 	}
 	if (!enabled) {
 		park_start();           /* (the small cores parked all the same: no clocks are touched for that) */

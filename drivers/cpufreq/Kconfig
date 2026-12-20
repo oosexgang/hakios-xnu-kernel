@@ -1,0 +1,29 @@
+# How fast the cores and the memory go, whichever block of the SoC sets it.
+
+menu "Processor and memory speed"
+
+config QCOM_CPUFREQ
+	bool "CPU frequency through EPSS or the OSM, the cores' load, the small cores parked"
+	default y
+	help
+	  The cores' groups raised to their top rows and governed by their load (board/cpufreq.c, cpufreq=1) on every
+	  Snapdragon since the SDM845 (board/cpufreq_hw.h: EPSS from the SM8350 on, the OSM's firmware before), the load
+	  measured (cpuload=), the small cores parked (park_small=), the L3 and the last-level cache looked at.
+
+config QCOM_DDR_VOTE
+	bool "A vote for the memory's bandwidth through RPMh"
+	default y
+	depends on QCOM_CPUFREQ
+	select QCOM_RPMH
+	help
+	  MC0 and SH0 voted to their top while the cores run at theirs, and given back at the run's end (board/ddr.c,
+	  ddr=). Started by the CPU frequency driver.
+
+config QCOM_SCMI_PERF
+	bool "CPU performance levels through SCMI"
+	default y
+	help
+	  Where the firmware sets the cores' frequency itself: its domains, levels and limits over SCMI's shared memory
+	  and doorbell (board/scmi_perf.c, scmi_perf=), given back at the run's end.
+
+endmenu

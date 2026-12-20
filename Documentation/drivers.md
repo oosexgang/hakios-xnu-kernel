@@ -74,16 +74,16 @@ global surfaces.
 
 | File | Part | Feature / boot argument | Portability |
 | --- | --- | --- | --- |
-| `drivers/board/cpufreq.c` | CPU frequency through EPSS (SM8350 and later) or the OSM's firmware before it (SDM845 to SM8250). | `cpufreq-epss` / `cpufreq=1` | data (`cpufreq { }`) |
-| `drivers/board/scmi_perf.c` | CPU performance levels and limits through SCMI. | `cpufreq-scmi` / `scmi-perf=1` | data (`scmi-perf { }`) |
-| `drivers/board/ddr.c` | Memory bandwidth votes through RPMh. | `ddr-rpmh` / `ddr=` | data (`rpmh { }`), with the slot layout and BCM names of the 7-series |
+| `drivers/cpufreq/cpufreq.c` | CPU frequency through EPSS (SM8350 and later) or the OSM's firmware before it (SDM845 to SM8250). | `cpufreq-epss` / `cpufreq=1` | data (`cpufreq { }`) |
+| `drivers/cpufreq/scmi_perf.c` | CPU performance levels and limits through SCMI. | `cpufreq-scmi` / `scmi-perf=1` | data (`scmi-perf { }`) |
+| `drivers/cpufreq/ddr.c` | Memory bandwidth votes through RPMh. | `ddr-rpmh` / `ddr=` | data (`rpmh { }`), with the slot layout and BCM names of the 7-series |
 | `drivers/board/bench.c` | Measurements: how fast the cores get at memory, how busy each core is. | — / `membench=`, `cpuload=` | any |
 | `drivers/power/thermal.c` | Reads TSENS; holds CPU groups and the panel back when hot. | `thermal { }` / `thermal=` | data |
 | `drivers/power/battery.c` | The battery as the UEFI's charger drivers report it to the loader. | `battery-uefi` / `battery=1` | any phone whose loader provides it |
 | `drivers/board/cputop.c` | Which processes use the CPU (`cputop=S`). | — | any |
 
 The frequency table of a group is read as Linux's `qcom-cpufreq-hw.c` reads it for the source and the multiplier, up
-to the row it repeats, in either of its layouts (`drivers/board/cpufreq_hw.h`: EPSS's, and the OSM's with its rows 32
+to the row it repeats, in either of its layouts (`drivers/cpufreq/cpufreq_hw.h`: EPSS's, and the OSM's with its rows 32
 bytes apart, its row register at 0x920 and its limit at 0x704); the row register is held inside the table, whatever it
 reads, and a group whose enable register (0x0) says the hardware is not in charge of its clock is left alone, as
 Linux leaves it. **Not done yet**, for want of a phone to see them on: leaving out the rows the table's core-count field

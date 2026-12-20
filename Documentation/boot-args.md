@@ -143,38 +143,11 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `cpuload` | cpuload=MS: every MS milliseconds, how busy each of our cores was meanwhile, in percent, to the loader's log (tools/frames.py shows it per gesture): tl: u at US 7:NN 6:NN ... 1:NN the core's number (as in its MPIDR), then its share of the time it was not idle (interrupts included). |
 | `membench` | membench=1: how fast this processor reads, writes and copies memory, in MB a second (32 MB at a time, far more than any cache): what the memory's clock allows a processor, which nobody here asks to be raised. |
 
-### `drivers/board/cpufreq.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `cpu_gov` | The speed of each group of cores by its load (boot-arg cpu_gov=0: every group at its top row all along, as before). |
-| `cpufreq` | With cpufreq=1 every group was raised to its top row and kept there: idle cores too stood at the top row's voltage, and the SoC ran at 81-86 C on rc.jobs.fps (its thermal lines), where its own limits hardware held the big cores to 2131 of 2400 MHz and the prime to 2208. |
-| `gov_frame_pct` | gov_frame_pct=N, sysctl kern.darwin.gov_frame_pct) |
-| `gov_hint_pct` | gov_hint_pct=N and sysctl kern.darwin.gov_hint_pct: another floor while the interface moves, 0 to 100 -- for an A/B in one boot, the governor taking a change at its next look) |
-| `l3` | The L3 cache's clock, for a look (boot-arg l3=1: raised to its top row; l3_probe=1: its table, the block's words that are not 0, and a load chasing through 2 MB -- past L2, inside L3 -- before and after). |
-| `l3_probe` | The L3 cache's clock, for a look (boot-arg l3=1: raised to its top row; l3_probe=1: its table, the block's words that are not 0, and a load chasing through 2 MB -- past L2, inside L3 -- before and after). |
-| `llcc` | llcc=1: a look (the block's version, its banks, each slice's attributes and state); llcc=2: the processors' slice (1) and the one of the SMMU's table walks (13) programmed as Linux does and activated, the GPU's two (11, 12) programmed only (activating those is the GPU's own business), and a load cha… |
-| `park_small` | The small cores parked while the big ones have room (boot-arg park_small=0: not). |
-
 ### `drivers/board/cputop.c`
 
 | Argument | What the source says |
 | --- | --- |
 | `cputop` | cputop=S: every S seconds, the processes that took the most CPU time since the last time, by name and pid, and how many processes came and went meanwhile. |
-
-### `drivers/board/ddr.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `ddr` | ddr=1: the memory's bus clock managers ("BCM") in the command database the boot loader left, with what is needed to vote for bandwidth on them -- only read. |
-| `ddr_rest` | the vote left for the loader (ddr_rest=N); see darwin_ddr_quiesce() |
-| `ddr_vote` | ddr_vote=N: N instead of the most (16383). |
-
-### `drivers/board/scmi_perf.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `scmi_perf` | scmi_perf=2 each domain is also asked for its highest level (the UI is drawn by the CPUs); the level it was found at stays the floor that thermal=2 holds it back to |
 
 ### `drivers/iokit/GenericARMPE.cpp`
 
@@ -632,6 +605,33 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `ipcc_irq` | ipcc_irq=1 take the interrupt. |
+
+### `drivers/cpufreq/cpufreq.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `cpu_gov` | The speed of each group of cores by its load (boot-arg cpu_gov=0: every group at its top row all along, as before). |
+| `cpufreq` | With cpufreq=1 every group was raised to its top row and kept there: idle cores too stood at the top row's voltage, and the SoC ran at 81-86 C on rc.jobs.fps (its thermal lines), where its own limits hardware held the big cores to 2131 of 2400 MHz and the prime to 2208. |
+| `gov_frame_pct` | gov_frame_pct=N, sysctl kern.darwin.gov_frame_pct) |
+| `gov_hint_pct` | gov_hint_pct=N and sysctl kern.darwin.gov_hint_pct: another floor while the interface moves, 0 to 100 -- for an A/B in one boot, the governor taking a change at its next look) |
+| `l3` | The L3 cache's clock, for a look (boot-arg l3=1: raised to its top row; l3_probe=1: its table, the block's words that are not 0, and a load chasing through 2 MB -- past L2, inside L3 -- before and after). |
+| `l3_probe` | The L3 cache's clock, for a look (boot-arg l3=1: raised to its top row; l3_probe=1: its table, the block's words that are not 0, and a load chasing through 2 MB -- past L2, inside L3 -- before and after). |
+| `llcc` | llcc=1: a look (the block's version, its banks, each slice's attributes and state); llcc=2: the processors' slice (1) and the one of the SMMU's table walks (13) programmed as Linux does and activated, the GPU's two (11, 12) programmed only (activating those is the GPU's own business), and a load cha… |
+| `park_small` | The small cores parked while the big ones have room (boot-arg park_small=0: not). |
+
+### `drivers/cpufreq/ddr.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `ddr` | ddr=1: the memory's bus clock managers ("BCM") in the command database the boot loader left, with what is needed to vote for bandwidth on them -- only read. |
+| `ddr_rest` | the vote left for the loader (ddr_rest=N); see darwin_ddr_quiesce() |
+| `ddr_vote` | ddr_vote=N: N instead of the most (16383). |
+
+### `drivers/cpufreq/scmi_perf.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `scmi_perf` | scmi_perf=2 each domain is also asked for its highest level (the UI is drawn by the CPUs); the level it was found at stays the floor that thermal=2 holds it back to |
 
 ### `drivers/input/buttons.c`
 

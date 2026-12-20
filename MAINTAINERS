@@ -238,6 +238,7 @@ F:	drivers/virtio/Kconfig
 F:	drivers/input/Kconfig
 F:	drivers/sensors/Kconfig
 F:	drivers/power/Kconfig
+F:	drivers/cpufreq/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig
@@ -284,10 +285,10 @@ T:	workbench/bench_test.py
 D:	arch/arm64/boot/README.md
 
 MEASUREMENTS AND PERFORMANCE
-F:	drivers/board/cpufreq.c
-F:	drivers/board/cpufreq_hw.h
-F:	drivers/board/scmi_perf.c
-F:	drivers/board/ddr.c
+F:	drivers/cpufreq/cpufreq.c
+F:	drivers/cpufreq/cpufreq_hw.h
+F:	drivers/cpufreq/scmi_perf.c
+F:	drivers/cpufreq/ddr.c
 F:	drivers/board/bench.c
 F:	drivers/board/cputop.c
 F:	drivers/iokit/MiniIOReport.cpp

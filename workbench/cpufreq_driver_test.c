@@ -1,5 +1,5 @@
 /*
- * The CPU frequency driver itself (drivers/board/cpufreq.c), run as a host program
+ * The CPU frequency driver itself (drivers/cpufreq/cpufreq.c), run as a host program
  * against a model of the frequency block, EPSS's or the OSM's (board/cpufreq_hw.h): a frequency table, a
  * "row wanted" register and an enable bit for each group of cores, where the board's SoC file says they are
  * and laid out as it says. What is tested: every group that has a core of the
@@ -90,7 +90,7 @@ darwin_test_wr(vm_offset_t address, uint32_t value)
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 
-/* the driver's neighbours, which its start calls (drivers/board/ddr.c, board/bench.c) */
+/* the driver's neighbours, which its start calls (drivers/cpufreq/ddr.c, board/bench.c) */
 static unsigned load_meters, memory_votes, benchmarks;
 static bool vote_with_cpufreq;
 void darwin_cpuload_start(void) { load_meters++; }

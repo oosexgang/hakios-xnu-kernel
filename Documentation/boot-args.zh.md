@@ -40,9 +40,9 @@
 | `fb_scan=1` | 命令模式面板按面板自己的刷新写入画面，默认开启。 | `drivers/iokit/MiniIOMobileFramebuffer.cpp` |
 | `backlight=1`、`backlight=2` | 1 只读取 DSI 控制器的版本和状态并记录日志；2 通过 DCS 设置亮度。 | `drivers/board/backlight.c` |
 | `thermal=1`、`thermal=2` | 1（默认）只查看，每十秒记录一次最高温度，什么也不写；2 在过热时限制 CPU 频率。 | `drivers/power/thermal.c` |
-| `cpufreq=1` | 让每个核心分组运行在频率表中的一行上。没有它，所有核心都在 300 MHz。之后加上 `thermal=2`。 | `drivers/board/cpufreq.c` |
+| `cpufreq=1` | 让每个核心分组运行在频率表中的一行上。没有它，所有核心都在 300 MHz。之后加上 `thermal=2`。 | `drivers/cpufreq/cpufreq.c` |
 | `cpuload=MS` | 每 MS 毫秒把每个核心的繁忙程度写进加载器的日志。 | `drivers/board/bench.c` |
-| `ddr=1`、`ddr=2` | 1 只读取命令数据库中内存总线的时钟管理器；2（与 `cpufreq=1` 一起）为带宽投票。 | `drivers/board/ddr.c` |
+| `ddr=1`、`ddr=2` | 1 只读取命令数据库中内存总线的时钟管理器；2（与 `cpufreq=1` 一起）为带宽投票。 | `drivers/cpufreq/ddr.c` |
 | `buttons=1` | 读取 PMIC 上的按键并记录每次按下和松开。这个驱动只读取。 | `drivers/input/buttons.c` |
 | `battery=1` | 读取手机常驻 UEFI 报告的电池状态（功能 `battery-uefi`）。 | `drivers/power/battery.c` |
 | `touchscreen=-1`、`touchscreen=1` | -1 只查看引脚和芯片的身份，什么也不改；1 给触摸控制器上电、复位并读取触摸。 | `drivers/input/goodix.c`、`fts.c`、`touch_spi.c`、`ft5x06.c` |

@@ -23,7 +23,7 @@ writes to them, and it ignores implausible readings (below −40 °C or above 15
 The limiter never raises a group above the row it found at start: without `cpufreq=1` the groups stay at their
 300 MHz and it never writes. At the end of the run the rows are restored, so the loader is not left slow.
 
-With the governor on (`cpu_gov=1`, the default: `drivers/board/cpufreq.c`) the limiter writes no row itself: it tells the
+With the governor on (`cpu_gov=1`, the default: `drivers/cpufreq/cpufreq.c`) the limiter writes no row itself: it tells the
 governor the highest one a group may have, and the governor goes on choosing by load under that. Before, `thermal=2` turned
 the governor off and every core stood at its top row all day.
 
