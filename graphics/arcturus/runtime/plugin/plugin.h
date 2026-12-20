@@ -729,6 +729,10 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
  */
 #define HM_POSTERS      "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,PhotosPosterProvider,ClockPosterExtension"
 #define HM_SHOWN        "iconservicesagent,Weather,Maps," HM_POSTERS ",WidgetRenderer_Default,SpringBoard,Spotlight,Preferences,faceunlockd,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator"
+struct hm_memoryless_stat {
+	unsigned made, again;           /* for metal_fps: memoryless textures given new memory, and given kept memory */
+	unsigned kept, freed;           /* ... and of those given up, the memory kept and the memory freed for want of room */
+};
 struct hm_canary {
 	id buffer;                      /* retained */
 	uint64_t offset, hash;
@@ -804,6 +808,12 @@ void hm_print_power(void);
 
 /* constants.m */
 unsigned hm_function_constants(id function, arcturus_engine_constant *out, unsigned max);
+
+/* memoryless.m */
+extern struct hm_memoryless_stat hm_memoryless_stat;
+arcturus_engine_texture *hm_memoryless_take(unsigned type, unsigned format, unsigned width, unsigned height, unsigned levels, MTLTextureUsage usage);
+void hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, unsigned width, unsigned height, unsigned levels,
+		   MTLTextureUsage usage);
 
 /* ArcturusEngineCA.m */
 NSUInteger hm_target_samples(NSUInteger asked); /* metal_max_samples: the samples a multisample target is given */
