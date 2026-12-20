@@ -37,8 +37,8 @@ extern bool darwin_firmware_read(struct darwin_firmware *file, const char *root,
 extern void darwin_firmware_release(struct darwin_firmware *file);
 /* Where it came from, for the log. */
 extern const char *darwin_firmware_from(const struct darwin_firmware *file);
-/* Whether there is such a file now, without reading it. */
-extern bool darwin_firmware_exists(const char *root, const char *name);
+/* Whether there is such a file now, without reading it; *size, unless NULL: how large it is. */
+extern bool darwin_firmware_exists(const char *root, const char *name, uint64_t *size);
 
 /* ---- board/image.c: what is in memory ---- */
 

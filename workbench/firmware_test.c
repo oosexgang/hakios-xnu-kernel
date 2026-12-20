@@ -103,15 +103,17 @@ static void
 found(void)
 {
 	struct darwin_firmware f;
+	uint64_t size = 0;
 	vnode_t root = &(struct fake_vnode){ 0 };
 
 	file.size = 11;
 	CHECK(darwin_firmware_read(&f, "fw", "a.bin", 100) && f.data == in_memory && f.size == 5 && !f.ours, "in memory, before there is a root");
 	darwin_firmware_release(&f);
 	CHECK(f.data == NULL && held == NULL, "only lent");
-	CHECK(nothing(&f, "fw", "b.bin", 100) && !darwin_firmware_exists("fw", "b.bin"), "no root yet");
+	CHECK(nothing(&f, "fw", "b.bin", 100) && !darwin_firmware_exists("fw", "b.bin", NULL), "no root yet");
 	rootvnode = root;
-	CHECK(darwin_firmware_exists("fw", "b.bin") && darwin_firmware_exists("fw", "a.bin") && !darwin_firmware_exists("fw", "c.bin") &&
+	CHECK(darwin_firmware_exists("fw", "b.bin", &size) && size == 11 && darwin_firmware_exists("fw", "a.bin", &size) && size == 5 &&
+	    !darwin_firmware_exists("fw", "c.bin", &size) &&
 	    file.references == 0, "there");
 	CHECK(darwin_firmware_read(&f, "fw-audio", "b.bin", 11) && f.size == 11 && f.ours && memcmp(f.data, on_root, 11) == 0, "the root's");
 	CHECK(strcmp(looked_up, "/fw-audio/b.bin") == 0 && strstr(darwin_firmware_from(&f), "root") != NULL, "%s", looked_up);
@@ -153,7 +155,7 @@ not_read(void)
 	memset(name, 'x', sizeof(name));
 	memcpy(name + 240, "/b.bin", 7);
 	looked_up[0] = 0;
-	CHECK(darwin_firmware_exists("fw", name) && nothing(&f, "fw-a-little-longer", name, 100) && strstr(looked_up, "longer") == NULL,
+	CHECK(darwin_firmware_exists("fw", name, NULL) && nothing(&f, "fw-a-little-longer", name, 100) && strstr(looked_up, "longer") == NULL,
 	    "a path that does not fit is not looked up cut short");
 }
 
