@@ -374,7 +374,10 @@ F:	crypto/
 F:	components/sep/
 F:	drivers/iokit/MiniAppleKeyStore.cpp
 F:	drivers/iokit/MiniFairPlay.cpp
+F:	Documentation/crypto.md
 T:	workbench/minicrypto_test.c
+T:	workbench/crypto_vectors.c
+T:	workbench/crypto_vectors.py
 
 STORAGE
 F:	drivers/board/ufs.c
