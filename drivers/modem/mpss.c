@@ -445,13 +445,6 @@ static struct glink_channel glink_channels[CHANNELS] = {
  * the modem is below: its file systems, its files over TFTP, the service registry, the IPA's host side.
  */
 
-/* The modem's QRTR for the rest of the kernel: NULL until the link is up (sys/board/qrtr.h). */
-const struct darwin_qrtr_ops *
-darwin_mpss_qrtr(void)
-{
-	return glink.channel[CHANNEL_QRTR].open ? &qrtr.ops : NULL;
-}
-
 /* The link given up, and what the modem's files and questions came to while it was there. */
 static void
 link_stop(void)

@@ -393,13 +393,6 @@ static void link_input(unsigned channel, const uint8_t *data, uint32_t length);
  * it none; the link's thread also carries APR, the battery's channel and FastRPC.
  */
 
-/* The audio DSP's QRTR for the rest of the kernel: NULL until the link is up (sys/board/qrtr.h). */
-const struct darwin_qrtr_ops *
-darwin_adsp_qrtr(void)
-{
-	return glink.channel[CHANNEL_QRTR].open ? &qrtr.ops : NULL;
-}
-
 /* FastRPC's channel, for board/fastrpc.c: whether it is open both ways, and one message on it (may sleep). */
 bool
 darwin_adsp_fastrpc_open(void)
