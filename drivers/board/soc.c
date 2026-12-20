@@ -192,6 +192,12 @@ darwin_soc_rpmh_ask(const uint32_t *addresses, const uint32_t *values, unsigned 
 	       darwin_rpmh_send_shared(sequencer, darwin_board()->rpmh.tcs_offset, addresses, values, count, leaving);
 }
 
+bool
+darwin_soc_rpmh_sent(const char *problem)
+{
+	return problem == NULL || strcmp(problem, RPMH_SAYS_NO_ANSWER) == 0;    /* (the words, not where they are) */
+}
+
 uint32_t
 darwin_soc_rpmh_address(const char *name)
 {
@@ -220,7 +226,7 @@ darwin_soc_regulator_on(const char *name, uint32_t millivolts, uint32_t *voted)
 		return SOC_SAYS_NO_REGULATOR;
 	}
 	problem = darwin_soc_rpmh_ask(address, value, name[0] == 'l' || name[0] == 'L' ? 3 : 2, false);
-	if (problem == NULL || strcmp(problem, RPMH_SAYS_NO_ANSWER) == 0) {     /* (the words, not where they are) */
+	if (darwin_soc_rpmh_sent(problem)) {
 		*voted = at;
 	}
 	return problem;
