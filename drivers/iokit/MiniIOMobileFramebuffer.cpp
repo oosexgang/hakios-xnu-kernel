@@ -3350,7 +3350,7 @@ publishDisplayNode(void)
  * over by both, which leaves CoreAnimation with its software renderer, as before.
  *
  * With boot-arg metal=1 the service names our Metal plug-in from the start: MetalPluginName
- * "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (graphics/arcturus/runtime/ArcturusEngineCA.m, installed as
+ * "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (graphics/arcturus/runtime/plugin/, installed as
  * /System/Library/Extensions/DarwinMetal.bundle), and a program that asks Metal for a device gets
  * ours -- CoreAnimation in backboardd among them, which then draws the screen with the GPU. A user
  * process may also remove the two, or put them back as they were (setProperties below): removing

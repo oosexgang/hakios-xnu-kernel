@@ -3,7 +3,7 @@
 # the executable of ArcturusEngine.bundle, which root26-darwin.sh puts into /darwin/lib/ArcturusEngine.bundle
 # (and symlinks DarwinMetal.bundle -> ArcturusEngine.bundle for flashed system volume compatibility).
 #
-# Built from graphics/arcturus/runtime/plugin/*.m, ArcturusEngineCA.m and ca_paths.c over out/ios/libarcturus-engine.a
+# Built from graphics/arcturus/runtime/plugin/*.m and runtime/ca_paths.c over out/ios/libarcturus-engine.a
 # (make ios MESA=1) and Mesa's compiler archives (graphics/arcturus/tools/mk-mesa.sh).
 set -e
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -22,7 +22,7 @@ MESA_LIBS=$(make -s -C "$M" -f "$TMPMK" IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" pr
 PARTS=$(mktemp -d)
 trap 'rm -rf "$TMPMK" "$PARTS"' EXIT
 pids=()
-for part in "$M"/runtime/plugin/*.m "$M/runtime/ArcturusEngineCA.m" "$M/runtime/ca_paths.c"; do
+for part in "$M"/runtime/plugin/*.m "$M/runtime/ca_paths.c"; do
 	# shellcheck disable=SC2086
 	$DYN -I"$M/include" -I"$M/runtime" -c -o "$PARTS/$(basename "$part").o" "$part" &
 	pids+=($!)

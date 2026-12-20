@@ -1229,7 +1229,7 @@ commandBufferCommit(id self, __unused SEL _cmd)
 	}
 	c->committed = YES;
 	arcturus_engine_cb_commit(c->cb, commandBufferDone, [self retain]);
-	/* the scheduled handlers once the commit has reached the kernel (ArcturusEngineCA.m -waitUntilScheduled), not before it */
+	/* the scheduled handlers once the commit has reached the kernel (plugin/command_buffer.m -waitUntilScheduled), not before it */
 	if ([c->scheduled count] != 0) {
 		NSArray *scheduled = [c->scheduled copy];
 		arcturus_engine_cb *cb = c->cb;
