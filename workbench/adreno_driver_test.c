@@ -210,6 +210,7 @@ in_memory(const void *table)
 #include "board/soc.h"
 const struct cmd_db_header *darwin_soc_cmd_db(void) { return NULL; }    /* (no list of RPMh's: these scenarios ask for no rail) */
 #include "board/adreno.c"
+#include "board/adreno_core.c"
 #include "board/adreno_gmu.c"
 #include "board/adreno_firmware.c"
 #include "board/adreno_clock.c"
@@ -253,12 +254,12 @@ quiesce_second_stream(void)
 	adreno_is.core_space_on = adreno_is.second_stream_on = true;
 	*reg(SMMU + SMMU_SMR(CORE_MATCH)) = SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | CORE_STREAM;
 	*reg(SMMU + SMMU_SMR(SECOND_MATCH)) = SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | 1;
-	*reg(SMMU + SMMU_S2CR(SECOND_MATCH)) = core_space.context;
-	*reg(SMMU + adreno_smmu_context(&core_space) + SMMU_CB_SCTLR) = SMMU_SCTLR_ON | core_space.control;
+	*reg(SMMU + SMMU_S2CR(SECOND_MATCH)) = adreno_core_space.context;
+	*reg(SMMU + adreno_smmu_context(&adreno_core_space) + SMMU_CB_SCTLR) = SMMU_SCTLR_ON | adreno_core_space.control;
 	darwin_adreno_quiesce();
 
 	int smr = written(SMMU + SMMU_SMR(SECOND_MATCH), 0, 0), s2cr = written(SMMU + SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT, 0);
-	int sctlr = written(SMMU + adreno_smmu_context(&core_space) + SMMU_CB_SCTLR, 0, 0);
+	int sctlr = written(SMMU + adreno_smmu_context(&adreno_core_space) + SMMU_CB_SCTLR, 0, 0);
 
 	CHECK(*reg(SMMU + SMMU_SMR(SECOND_MATCH)) == 0 && *reg(SMMU + SMMU_S2CR(SECOND_MATCH)) == SMMU_S2CR_FAULT,
 	    "the second stream matches nothing and faults: smr %#x, s2cr %#x", *reg(SMMU + SMMU_SMR(SECOND_MATCH)),
@@ -325,16 +326,16 @@ unmap_makes_no_tables(void)
 {
 	phone();
 	CHECK(darwin_gpu_map(0x01000000, 0x80000000, false), "a page is mapped");
-	CHECK(core_space.table_count == 3, "with three tables (%u)", core_space.table_count);
+	CHECK(adreno_core_space.table_count == 3, "with three tables (%u)", adreno_core_space.table_count);
 	darwin_gpu_unmap(0x40000000, 0x10000);
-	CHECK(core_space.table_count == 3, "an unmap where nothing was mapped makes none (%u tables)", core_space.table_count);
-	CHECK(core_space.root[1] == 0, "nor an entry in the root for them: %#llx", (unsigned long long)core_space.root[1]);
+	CHECK(adreno_core_space.table_count == 3, "an unmap where nothing was mapped makes none (%u tables)", adreno_core_space.table_count);
+	CHECK(adreno_core_space.root[1] == 0, "nor an entry in the root for them: %#llx", (unsigned long long)adreno_core_space.root[1]);
 	darwin_gpu_unmap(0x01200000, 0x1000);
-	CHECK(core_space.table_count == 3, "nor where the level above has a table and the level below none (%u)",
-	    core_space.table_count);
+	CHECK(adreno_core_space.table_count == 3, "nor where the level above has a table and the level below none (%u)",
+	    adreno_core_space.table_count);
 	darwin_gpu_unmap(0x01000000, 0x1000);
-	CHECK(core_space.table_count == 3 && core_space.tables[2].table[0] == 0, "the page mapped is unmapped (%#llx)",
-	    (unsigned long long)core_space.tables[2].table[0]);
+	CHECK(adreno_core_space.table_count == 3 && adreno_core_space.tables[2].table[0] == 0, "the page mapped is unmapped (%#llx)",
+	    (unsigned long long)adreno_core_space.tables[2].table[0]);
 	allocations = 0;
 	fail_allocation = 0;
 	darwin_gpu_unmap(0x7f00000000ull, 0x4000);

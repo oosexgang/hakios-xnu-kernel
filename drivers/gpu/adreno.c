@@ -100,543 +100,6 @@ bool adreno_quiet;
 
 struct bringup_state adreno_bringup = BRINGUP_INITIAL;
 
-/* ---- step 18: the 3D core's memory and its microcode -------------------------------------------------------- */
-
-/*
- * The 3D core takes its orders as words in a ring of memory, which a small processor inside it
- * ("SQE", with microcode of its own: a660_sqe.fw) reads up to where a register says we have
- * written. Like the GMU it reaches memory through the SMMU: stream 0, to which this gives
- * context 0, with tables of ours that hold the ring, the microcode and later what is drawn into.
- * What is written to the core's registers before its processor is started, and in what order,
- * is Linux's a6xx_gpu.c hw_init for this GPU, less what only matters once it draws (clock gating,
- * the protection of registers against user programs' commands, counters).
- */
-#define CORE_STREAM             0
-#define CORE_MATCH              0
-#define PTE_CORE                (PTE_GMU | PTE_UNPRIVILEGED)
-#define PTE_READ_ONLY           (1ull << 7)     /* Linux gives the core its microcode so (MSM_BO_GPU_READONLY) */
-#define CORE_RING_ADDRESS       0x01000000u
-#define CORE_RING_SIZE          0x8000u         /* Linux's; 8192 words */
-#define CORE_SQE_ADDRESS        0x01100000u
-#define CORE_SCRATCH_ADDRESS    0x01200000u
-#define CORE_TARGET_ADDRESS     0x10000000u
-#define CORE_NOWHERE            0x7f000000u     /* never given anything */
-
-/*
- * Linux (qcom_adreno_smmu_write_sctlr): after a fault the core's other requests are served, or it
- * hangs. And the core has a second stream, 1 (dt: gfx3d_lpac; Linux's sc7280.dtsi gives the GPU
- * both): once started, the microcode starts a second command processor ("LPAC"), which fetches
- * its own part of the microcode as that stream at once -- seen on the phone as a request for
- * 0x7e60 into the microcode, refused by an empty context given to stream 1 (adreno_stream1=2).
- * With nothing at all set up for stream 1 the phone resets without a word the moment the
- * command processor is started (adreno_stream1=0); a start with the microcode nowhere
- * (adreno_blind=1) does not get that far.
- */
-#define SMMU_SCTLR_SERVE_AFTER_FAULT (1u << 8)
-static struct gpu_space core_space = { .name = "the 3D core", .context = 0, .control = SMMU_SCTLR_SERVE_AFTER_FAULT };
-/* adreno_stream1=2: the second stream gets a context of its own with nothing in it, to see what it asks for */
-static struct gpu_space second_space = {
-	.name = "the 3D core's second stream", .context = 2, .control = SMMU_SCTLR_SERVE_AFTER_FAULT,
-};
-#define SECOND_MATCH            2
-static struct gpu_block core_ring, core_sqe, core_scratch, core_target;
-#define RING_WORDS              (CORE_RING_SIZE / 4)
-static uint32_t ring_at;                /* where the next word goes: the ring goes round */
-static uint32_t ring_sent;              /* up to where the core has been told to read */
-
-static uint32_t
-odd_parity(uint32_t v)
-{
-	return 0x9669 >> (0xf & (v ^ v >> 4 ^ v >> 8 ^ v >> 12 ^ v >> 16 ^ v >> 20 ^ v >> 24 ^ v >> 28)) & 1;
-}
-
-static void
-ring(uint32_t word)
-{
-	((uint32_t *)core_ring.memory)[ring_at] = word;
-	ring_at = (ring_at + 1) % RING_WORDS;
-}
-
-/* The header of a command with so many words after it. */
-static void
-ring_command(uint32_t command, uint32_t words)
-{
-	ring(7u << 28 | words | odd_parity(words) << 15 | command << 16 | odd_parity(command) << 23);
-}
-
-/* A register of the 3D core (by its word number) written by command, in the order of the other commands. */
-static void
-ring_register(uint32_t number, uint32_t value)
-{
-	ring(4u << 28 | 1 | odd_parity(1) << 7 | number << 8 | odd_parity(number) << 27);
-	ring(value);
-}
-
-/* What has been written to the ring since the last time: out to memory, and the core told how far to read. */
-static void
-ring_send(void)
-{
-	if (ring_at >= ring_sent) {
-		adreno_to_memory(core_ring.memory + 4 * ring_sent, 4 * (ring_at - ring_sent));
-	} else {
-		adreno_to_memory(core_ring.memory + 4 * ring_sent, 4 * (RING_WORDS - ring_sent));
-		adreno_to_memory(core_ring.memory, 4 * ring_at);
-	}
-	ring_sent = ring_at;
-	wr(adreno_core.base + CP_RB_WPTR, ring_at);
-}
-
-/* Let the 3D core have what is in the ring, and wait until it has taken all of it and rests. */
-static bool
-ring_run(const char *what)
-{
-	uint32_t taken = ~0u, status = ~0u;
-
-	step_say("about to have the 3D core %s: the ring up to word %u\n", what, ring_at);
-	step_did("had the 3D core %s", what);
-	hold(true);
-	ring_send();
-	for (int i = 0; i < 20000 && (taken != ring_at || (status & ~1u)); i++) {
-		sleep_us(100);
-		taken = rd(adreno_core.base + CP_RB_RPTR);
-		status = rd(adreno_core.base + RBBM_STATUS);
-	}
-	if (taken == ring_at && !(status & ~1u) && rd(adreno_core.base + CP_HW_FAULT) == 0 && !adreno_space_faulted(&core_space)) {
-		step_say("the 3D core has done it (ring read up to %u, status %#x)\n", taken, status);
-		return true;
-	}
-	step_say("the 3D core does not get through: ring read up to %u of %u, status %#x, interrupts %#x, "
-	    "command processor: fault %#x, interrupts %#x, protection %#x\n", taken, ring_at, status,
-	    rd(adreno_core.base + RBBM_INT_0_STATUS), rd(adreno_core.base + CP_HW_FAULT), rd(adreno_core.base + CP_INTERRUPT_STATUS),
-	    rd(adreno_core.base + CP_PROTECT_STATUS));
-	adreno_space_faulted(&core_space);
-	return false;
-}
-
-static void
-put64(struct block *b, const char *name, uint32_t offset, uint64_t value)
-{
-	put(b, name, offset, (uint32_t)value);
-	put(b, name, offset + 4, (uint32_t)(value >> 32));
-}
-
-static bool
-step_core_space(void)
-{
-	const uint8_t *microcode;
-	uint64_t size = 0;
-	uint32_t stream1 = 1, private = 0;
-	uint64_t kernels;
-
-	if (!adreno_cx_ready() || !adreno_is.core_on) {
-		return false;
-	}
-	PE_parse_boot_argn("adreno_stream1", &stream1, sizeof(stream1));
-	/*
-	 * gpu_private=1: the ring and the page of fences for the core's privileged accesses alone, as Linux maps them
-	 * (MSM_BO_MAP_PRIV): CP_APRIV_CNTL makes the ring's own fetches and writes privileged, and a program's command buffer,
-	 * run unprivileged, then cannot write into the ring or forge a fence. Off by default until a phone has run with it.
-	 */
-	PE_parse_boot_argn("gpu_private", &private, sizeof(private));
-	kernels = private ? PTE_GMU : PTE_CORE;
-	if (private) {
-		printf("adreno: gpu_private=1: the ring and the fences are the core's privileged accesses' alone\n");
-	}
-	announce("make the 3D core's memory: its ring, its microcode (fw/a660_sqe.fw), a page to try writing to");
-	microcode = adreno_image_file(adreno_profile ? adreno_profile->firmware_directory : "fw", "a660_sqe.fw", &size);
-	if (microcode == NULL || size < 8 || size > 0x40000 ||
-	    !adreno_block_new(&core_space, &core_ring, CORE_RING_ADDRESS, CORE_RING_SIZE, kernels) ||
-	    !adreno_block_new(&core_space, &core_sqe, CORE_SQE_ADDRESS, (uint32_t)size - 4, PTE_CORE | PTE_READ_ONLY) ||
-	    !adreno_block_new(&core_space, &core_scratch, CORE_SCRATCH_ADDRESS, 4096, kernels)) {
-		return false;
-	}
-	memcpy((void *)core_sqe.memory, microcode + 4, size - 4);       /* the file's first word is not microcode */
-	adreno_to_memory(core_sqe.memory, core_sqe.size);
-
-	announce("give the SMMU's context 0 these tables and send the 3D core's requests (stream 0) through it");
-	adreno_is.core_space_on = true;
-	if (!adreno_space_on(&core_space, CORE_MATCH, CORE_STREAM)) {
-		return false;
-	}
-	if (stream1 == 2) {
-		if ((second_space.root = adreno_space_new_table(&second_space)) == NULL) {
-			return false;
-		}
-		adreno_is.second_space_on = true;
-		if (!adreno_space_on(&second_space, SECOND_MATCH, 1)) {
-			return false;
-		}
-	} else if (stream1 == 1) {
-		adreno_is.second_stream_on = true;
-		if (!adreno_space_stream(&core_space, SECOND_MATCH, 1)) {
-			return false;
-		}
-	}
-	get(&adreno_core, "rbbm_status", RBBM_STATUS);
-	return !adreno_space_faulted(&core_space);
-}
-
-/*
- * The GPU block's bus interface is told to let what is under way finish and to start nothing
- * more (Linux's a6xx_bus_clear_pending_transactions). (Without it, a core whose SMMU context is
- * taken away under a draw leaves the SMMU waiting for good, and the CX half cannot be switched
- * off any more: only a restart of the phone gets the GPU back.)
- * `for_good`: the 3D core may be in the middle of a frame and nobody will tell it to stop (a
- * panic; a core that does not come to rest): its own side is halted too, and all of it stays
- * halted, so that nothing of it reaches memory after this, whatever becomes of its tables.
- * Otherwise the halt is lifted again at once, as Linux does: the GMU reaches its memory through
- * the same interface, and one that cannot read its messages does not answer "slumber".
- */
-static bool
-core_bus_halt(bool for_good)
-{
-	bool acknowledged = true;
-
-	/* (each acknowledgement waited for 100 ms at most, by the clock -- also with interrupts off, on a run's way back) */
-	if (for_good) {
-		wr(adreno_core.base + RBBM_GBIF_HALT, 1);
-		for (int i = 0; i < 10000 && !(rd(adreno_core.base + RBBM_GBIF_HALT_ACK) & 1); i++) {
-			spin_us(10);
-		}
-		acknowledged &= (rd(adreno_core.base + RBBM_GBIF_HALT_ACK) & 1) != 0;
-	}
-	wr(adreno_gbif.base + GBIF_HALT, 1);
-	for (int i = 0; i < 10000 && !(rd(adreno_gbif.base + GBIF_HALT_ACK) & 1); i++) {
-		spin_us(10);
-	}
-	wr(adreno_gbif.base + GBIF_HALT, 2);
-	for (int i = 0; i < 10000 && !(rd(adreno_gbif.base + GBIF_HALT_ACK) & 2); i++) {
-		spin_us(10);
-	}
-	acknowledged &= (rd(adreno_gbif.base + GBIF_HALT_ACK) & 3) == 3;
-	if (!for_good) {
-		wr(adreno_gbif.base + GBIF_HALT, 0);
-	}
-	return acknowledged;
-}
-
-/* Both of the core's streams off the SMMU again, and their contexts. */
-static void
-core_space_off(void)
-{
-	if (adreno_is.second_space_on) {
-		adreno_space_off(&second_space, SECOND_MATCH);
-		adreno_is.second_space_on = false;
-	}
-	if (adreno_is.second_stream_on) {
-		adreno_stream_off(SECOND_MATCH);
-		adreno_is.second_stream_on = false;
-	}
-	if (adreno_is.core_space_on) {
-		adreno_space_off(&core_space, CORE_MATCH);
-		adreno_is.core_space_on = adreno_is.core_running = false;
-	}
-}
-
-/* The same when there is no time for asking. */
-static void
-core_space_cut(void)
-{
-	/* (the core's second stream goes through context 0 too: sent to fault before that context stops translating) */
-	if (adreno_is.second_stream_on) {
-		adreno_stream_cut(SECOND_MATCH);
-		adreno_is.second_stream_on = false;
-	}
-	if (adreno_is.core_space_on) {
-		adreno_space_cut(&core_space, CORE_MATCH);
-		adreno_is.core_space_on = false;
-	}
-	if (adreno_is.second_space_on) {
-		adreno_space_cut(&second_space, SECOND_MATCH);
-		adreno_is.second_space_on = false;
-	}
-}
-
-/* ---- step 20: the 3D core's registers, its command processor started, its first command ------------------- */
-
-/*
- * Which of the GPU's registers the command buffers of programs may write (and read): Linux's a660_protect_regs
- * (a6xx_catalog.c; the 7c+ Gen 3, this GPU's chip ID, has the A660's), written as a6xx_set_cp_protect() writes them:
- * 48 slots, the last range open to the end. The command processor reaches every register of the GPU block with its
- * register writes, the GMU's, the GPU's clock controller and its SMMU among them; unprotected, one stray write --
- * a command buffer read before it was all in memory, a program's mistake -- can switch off a clock or a power switch
- * under the core's bus, which stops the bus and every core of the SoC behind it. Protected, it is a fault of the
- * command processor (cp_protect_status, in the report of a submission that does not come back). Boot-arg
- * adreno_protect=0 leaves the protection off, as before.
- */
-static const uint32_t cp_protect[] = {
-	PROTECT_RDONLY(0x00000, 0x04ff), PROTECT_RDONLY(0x00501, 0x0005), PROTECT_RDONLY(0x0050b, 0x02f4),
-	PROTECT_NORDWR(0x0050e, 0x0000), PROTECT_NORDWR(0x00510, 0x0000), PROTECT_NORDWR(0x00534, 0x0000),
-	PROTECT_NORDWR(0x00800, 0x0082), PROTECT_NORDWR(0x008a0, 0x0008), PROTECT_NORDWR(0x008ab, 0x0024),
-	PROTECT_RDONLY(0x008de, 0x00ae), PROTECT_NORDWR(0x00900, 0x004d), PROTECT_NORDWR(0x0098d, 0x0272),
-	PROTECT_NORDWR(0x00e00, 0x0001), PROTECT_NORDWR(0x00e03, 0x000c), PROTECT_NORDWR(0x03c00, 0x00c3),
-	PROTECT_RDONLY(0x03cc4, 0x1fff), PROTECT_NORDWR(0x08630, 0x01cf), PROTECT_NORDWR(0x08e00, 0x0000),
-	PROTECT_NORDWR(0x08e08, 0x0000), PROTECT_NORDWR(0x08e50, 0x001f), PROTECT_NORDWR(0x08e80, 0x027f),
-	PROTECT_NORDWR(0x09624, 0x01db), PROTECT_NORDWR(0x09e60, 0x0011), PROTECT_NORDWR(0x09e78, 0x0187),
-	PROTECT_NORDWR(0x0a630, 0x01cf), PROTECT_NORDWR(0x0ae02, 0x0000), PROTECT_NORDWR(0x0ae50, 0x012f),
-	PROTECT_NORDWR(0x0b604, 0x0000), PROTECT_NORDWR(0x0b608, 0x0006), PROTECT_NORDWR(0x0be02, 0x0001),
-	PROTECT_NORDWR(0x0be20, 0x015f), PROTECT_NORDWR(0x0d000, 0x05ff), PROTECT_NORDWR(0x0f000, 0x0bff),
-	PROTECT_RDONLY(0x0fc00, 0x1fff), PROTECT_NORDWR(0x18400, 0x1fff), PROTECT_NORDWR(0x1a400, 0x1fff),
-	PROTECT_NORDWR(0x1f400, 0x0443), PROTECT_RDONLY(0x1f844, 0x007b), PROTECT_NORDWR(0x1f860, 0x0000),
-	PROTECT_NORDWR(0x1f887, 0x001b),
-	PROTECT_NORDWR(0x1f8c0, 0x0000),        /* (the last: to the end, LAST_SPAN_INF_RANGE) */
-};
-
-static void
-core_protect(void)
-{
-	const unsigned count = sizeof(cp_protect) / sizeof(cp_protect[0]);
-	uint32_t protect = 1;
-
-	PE_parse_boot_argn("adreno_protect", &protect, sizeof(protect));
-	if (!protect) {
-		return;
-	}
-	put(&adreno_core, "cp_protect_cntl", CP_PROTECT_CNTL, 1u << 3 | 1u << 1 | 1u << 0);     /* infinite last span, fault, on */
-	for (unsigned i = 0; i + 1 < count; i++) {
-		put(&adreno_core, "cp_protect", CP_PROTECT(i), cp_protect[i]);
-	}
-	put(&adreno_core, "cp_protect", CP_PROTECT(CP_PROTECT_SLOTS - 1), cp_protect[count - 1]);
-}
-
-static bool
-step_core_start(void)
-{
-	static const uint32_t address_modes[] = { 0x0842, 0x0c01, 0x8601, 0x8e05, 0x9e01, 0xbe05, 0xa601, 0x9601, 0x0e00, 0xae01,
-		                                  0xb601, 0xf810 };
-	uint32_t blind = 0;
-
-	if (!adreno_cx_ready() || !adreno_is.core_on || !adreno_is.core_space_on) {
-		return false;
-	}
-	announce("write the 3D core's registers as Linux does before it starts the command processor: the first writes "
-	    "to the core itself");
-	put(&adreno_gbif, "halt", GBIF_HALT, 0);
-	put(&adreno_core, "rbbm_gbif_halt", RBBM_GBIF_HALT, 0);
-	put(&adreno_core, "rbbm_secvid_tsb_cntl", RBBM_SECVID_TSB_CNTL, 0);
-	put64(&adreno_core, "rbbm_secvid_tsb_trusted_base", RBBM_SECVID_TSB_TRUSTED_BASE, 0);
-	put(&adreno_core, "rbbm_secvid_tsb_trusted_size", RBBM_SECVID_TSB_TRUSTED_SIZE, 0);
-	for (unsigned i = 0; i < sizeof(address_modes) / sizeof(address_modes[0]); i++) {
-		put(&adreno_core, "address mode: 64 bits", GPU_WORD(address_modes[i]), 1);
-	}
-	for (unsigned i = 0; i < 4; i++) {
-		put(&adreno_gbif, "qsb_side", GBIF_QSB_SIDE0 + 4 * i, 0x00071620);
-	}
-	put(&adreno_core, "rbbm_gbif_client_qos_cntl", RBBM_GBIF_CLIENT_QOS_CNTL, 3);
-	put(&adreno_core, "rbbm_perfctr_gpu_busy_masked", RBBM_PERFCTR_GPU_BUSY_MASKED, 0xffffffff);
-	put64(&adreno_core, "uche_write_range_max", UCHE_WRITE_RANGE_MAX, 0x0001ffffffffffc0ull);
-	put64(&adreno_core, "uche_trap_base", UCHE_TRAP_BASE, 0x0001fffffffff000ull);
-	put64(&adreno_core, "uche_write_thru_base", UCHE_WRITE_THRU_BASE, 0x0001fffffffff000ull);
-	put(&adreno_core, "uche_filter_cntl", UCHE_FILTER_CNTL, 0x804);
-	put(&adreno_core, "uche_cache_ways", UCHE_CACHE_WAYS, 0x4);
-	put(&adreno_core, "cp_roq_thresholds_2", CP_ROQ_THRESHOLDS_2, 0x02000140);
-	put(&adreno_core, "cp_roq_thresholds_1", CP_ROQ_THRESHOLDS_1, 0x8040362c);
-	put(&adreno_core, "cp_lpac_prog_fifo_size", CP_LPAC_PROG_FIFO_SIZE, 0x20);
-	put(&adreno_core, "cp_mem_pool_size", CP_MEM_POOL_SIZE, 128);
-	put(&adreno_core, "pc_dbg_eco_cntl", PC_DBG_ECO_CNTL, (adreno_profile ? adreno_profile->primitive_fifo : 0x00200000) | 0x200);
-	put(&adreno_core, "cp_ahb_cntl", CP_AHB_CNTL, 1);
-	/*
-	 * How textures in the GPU's own tiled and compressed layouts are laid out in memory (Linux's
-	 * a6xx_calc_ubwc_config, a6xx_set_ubwc_config for this GPU: highest bank bit 14, and the
-	 * rest as below); Mesa is told the same (darwin_gpu_parameter()).
-	 */
-	put(&adreno_core, "rb_nc_mode_cntl", GPU_WORD(0x8e08), 1u << 11 | 1u << 4 | 1u << 1);
-	put(&adreno_core, "tpl1_nc_mode_cntl", GPU_WORD(0xb604), 1u << 1);
-	put(&adreno_core, "sp_nc_mode_cntl", GPU_WORD(0xae02), 2u << 4 | 1u << 1);
-	put(&adreno_core, "uche_mode_cntl", GPU_WORD(0x0e01), 1u << 21);
-	put(&adreno_core, "rbbm_nc_mode_cntl", GPU_WORD(0x0534), 1);
-	put(&adreno_core, "rbbm_perfctr_cntl", RBBM_PERFCTR_CNTL, 1);
-	put(&adreno_core, "rbbm_interface_hang_int_cntl", RBBM_INTERFACE_HANG_INT_CNTL, 1u << 30 | (adreno_profile ? adreno_profile->hang_cycles : 0x1fffff));
-	put(&adreno_core, "uche_client_pf", UCHE_CLIENT_PF, 1u << 7 | 1);
-	/* a6xx_start: A642 uses the A660 dual queue / almost-full configuration. */
-	if (adreno_profile != NULL && adreno_profile->uche_cmdq_config != 0) {
-		put(&adreno_core, "uche_cmdq_config", GPU_WORD(0x0e3c), adreno_profile->uche_cmdq_config);
-	}
-	core_protect();
-	put(&adreno_core, "cp_chicken_dbg", CP_CHICKEN_DBG, 1);
-	put(&adreno_core, "rbbm_gbif_client_qos_cntl", RBBM_GBIF_CLIENT_QOS_CNTL, 0);
-	put(&adreno_core, "cp_apriv_cntl", CP_APRIV_CNTL, 1u << 6 | 1u << 5 | 1u << 3 | 1u << 2 | 1u << 1);
-	put(&adreno_core, "rb_dbg_eco_cntl", RB_DBG_ECO_CNTL, 0x04100000);     /* Mesa's value for this GPU */
-	/*
-	 * adreno_blind=1: the command processor is started with its microcode at an address where
-	 * nothing is. All it can do then is ask the SMMU for it, and the SMMU's record of the refusal
-	 * shows that its requests come through context 0 as meant, and what they look like.
-	 */
-	PE_parse_boot_argn("adreno_blind", &blind, sizeof(blind));
-	put64(&adreno_core, "cp_sqe_instr_base", CP_SQE_INSTR_BASE, blind ? CORE_NOWHERE : CORE_SQE_ADDRESS);
-	put64(&adreno_core, "cp_rb_base", CP_RB_BASE, CORE_RING_ADDRESS);
-	put(&adreno_core, "cp_rb_cntl", CP_RB_CNTL, CP_RB_CNTL_VALUE);
-	get(&adreno_core, "cp_sqe_instr_base", CP_SQE_INSTR_BASE);
-	get(&adreno_core, "cp_rb_base", CP_RB_BASE);
-	get(&adreno_core, "cp_rb_cntl", CP_RB_CNTL);
-	get(&adreno_core, "cp_apriv_cntl", CP_APRIV_CNTL);
-	get(&adreno_core, "rbbm_status", RBBM_STATUS);
-
-	announce(blind ? "start the 3D core's command processor with its microcode nowhere" :
-	    "start the 3D core's command processor");
-	adreno_is.core_running = true;
-	put(&adreno_core, "cp_sqe_cntl", CP_SQE_CNTL, 1);
-	sleep_ms(20);
-	step_say("alive after it; status %#x, interrupts %#x, command processor: fault %#x, interrupts %#x, "
-	    "protection %#x, ring read up to %u\n", rd(adreno_core.base + RBBM_STATUS), rd(adreno_core.base + RBBM_INT_0_STATUS),
-	    rd(adreno_core.base + CP_HW_FAULT), rd(adreno_core.base + CP_INTERRUPT_STATUS), rd(adreno_core.base + CP_PROTECT_STATUS),
-	    rd(adreno_core.base + CP_RB_RPTR));
-	get(&adreno_smmu, "sgfsr", SMMU_SGFSR);
-	get(&adreno_smmu, "sgfsynr0", SMMU_SGFSR + 8);
-	get(&adreno_smmu, "sgfsynr1", SMMU_SGFSR + 12);
-	if (blind) {
-		return adreno_space_faulted(&core_space);
-	}
-	if (adreno_is.second_space_on) {
-		sleep_ms(200);
-		return adreno_space_faulted(&second_space) | !adreno_space_faulted(&core_space);
-	}
-	if (adreno_space_faulted(&core_space)) {
-		return false;
-	}
-
-	announce("give the 3D core its first command, \"initialize\"");
-	ring_command(CP_ME_INIT, 8);            /* a6xx_cp_init */
-	ring(0x0000002f);
-	ring(0x00000003);                       /* several hardware contexts */
-	ring(0x20000000);                       /* error detection */
-	ring(0);
-	ring(0);
-	ring(0);
-	ring(0);
-	ring(0);
-	if (!ring_run("initialize its command processor")) {
-		return false;
-	}
-	step_say("THE 3D CORE TAKES COMMANDS\n");
-	return true;
-}
-
-/* ---- step 21: out of secure mode; a word written on command ------------------------------------------------ */
-
-static bool
-step_core_commands(void)
-{
-	volatile uint32_t *scratch = (volatile uint32_t *)core_scratch.memory;
-
-	if (!adreno_cx_ready() || !adreno_is.core_running) {
-		return false;
-	}
-	announce("command the 3D core out of secure mode (it asks the zap shader), then to write a word into a page of ours");
-	ring_command(CP_SET_SECURE_MODE, 1);
-	ring(0);
-	if (!ring_run("leave secure mode")) {
-		return false;
-	}
-	ring_command(CP_MEM_WRITE, 3);
-	ring(CORE_SCRATCH_ADDRESS);
-	ring(0);
-	ring(0x600dc0de);
-	if (!ring_run("write a word to memory")) {
-		return false;
-	}
-	adreno_to_memory(core_scratch.memory, 64);
-	step_say("the page reads %#x: %s\n", scratch[0], scratch[0] == 0x600dc0de ?
-	    "THE 3D CORE WRITES OUR MEMORY ON COMMAND" : "not what it was told to write");
-	return scratch[0] == 0x600dc0de;
-}
-
-/* ---- step 22: a frame filled by the GPU, on the panel ------------------------------------------------------ */
-
-/*
- * The simplest thing the 3D core draws: its 2D engine filling a rectangle with one colour (Mesa's
- * fd6_blitter.cc: fd6_clear_surface; the registers under their older names, as in Linux's
- * a6xx.xml), three times for three bands. The picture is 32-bit pixels in rows of a multiple of
- * 64 bytes, in memory of ours; the framebuffer driver copies it to the panel.
- */
-#define TARGET_WIDTH            1080
-#define TARGET_HEIGHT           2400
-#define TARGET_ROW              4352            /* 1088 pixels: the next multiple of 64 bytes */
-
-static void
-ring_fill(uint32_t top, uint32_t bottom, uint32_t red, uint32_t green, uint32_t blue)
-{
-	ring_register(GRAS_2D_DST_TL, top << 16);
-	ring_register(GRAS_2D_DST_BR, (TARGET_WIDTH - 1) | (bottom - 1) << 16);
-	ring_register(RB_2D_SRC_SOLID_C0, red);         /* a register for each part of the colour, 0 to 255 */
-	ring_register(RB_2D_SRC_SOLID_C0 + 1, green);
-	ring_register(RB_2D_SRC_SOLID_C0 + 2, blue);
-	ring_register(RB_2D_SRC_SOLID_C0 + 3, 255);
-	ring_register(RB_2D_BLIT_CNTL, BLIT_SOLID_8888);
-	ring_register(GRAS_2D_BLIT_CNTL, BLIT_SOLID_8888);
-	ring_register(SP_2D_DST_FORMAT, 1 | FORMAT_8888 << 3 | 0xfu << 12);
-	ring_register(RB_2D_PIXEL_CNTL, 0);
-	ring_register(RB_2D_DST_INFO, DST_BGRA_LINEAR);
-	ring_register(RB_2D_DST, CORE_TARGET_ADDRESS);
-	ring_register(RB_2D_DST + 1, 0);
-	ring_register(RB_2D_DST_PITCH, TARGET_ROW >> 6);
-	ring_command(CP_WAIT_FOR_IDLE, 0);
-	ring_command(CP_BLIT, 1);
-	ring(3);                                /* "scale": the 2D engine's one operation */
-}
-
-static bool
-step_frame(void)
-{
-	const volatile uint8_t *pixel;
-
-	if (!adreno_cx_ready() || !adreno_is.core_running) {
-		return false;
-	}
-	announce("make a picture's worth of memory for the 3D core (10 MB) and have it fill three bands of colour");
-	if (!adreno_block_new(&core_space, &core_target, CORE_TARGET_ADDRESS, TARGET_ROW * TARGET_HEIGHT, PTE_CORE)) {
-		return false;
-	}
-	/* tables that the SMMU has in use have grown: it has not seen these addresses, so nothing stale to forget */
-	for (uint32_t i = 0; i < core_space.table_count; i++) {
-		adreno_to_memory((vm_offset_t)core_space.tables[i].table, 4096);
-	}
-	ring_command(CP_SET_MARKER, 1);
-	ring(12);                               /* "2D blits follow" */
-	ring_register(RB_CCU_CNTL, 0x10000004); /* Mesa's for this GPU when it draws straight into memory */
-	ring_fill(0, 800, 255, 128, 0);         /* orange */
-	ring_fill(800, 1600, 255, 255, 255);
-	ring_fill(1600, TARGET_HEIGHT, 0, 128, 255);
-	/*
-	 * What it has drawn out of its caches into memory. Each of the two events is followed by an
-	 * address and a word that the core writes there when it is done (Linux's a6xx_submit; Mesa's
-	 * tu6_emit_event_write: the events named ..._TS): the core takes those three words whether
-	 * they are there or not.
-	 */
-	ring_command(CP_EVENT_WRITE, 4);
-	ring(EVENT_FLUSH_COLOR);
-	ring(CORE_SCRATCH_ADDRESS + 32);
-	ring(0);
-	ring(0x0c0c0c0c);
-	ring_command(CP_EVENT_WRITE, 4);
-	ring(EVENT_CACHE_FLUSH);
-	ring(CORE_SCRATCH_ADDRESS + 16);
-	ring(0);
-	ring(0x0d0e0d0e);
-	ring_command(CP_WAIT_FOR_IDLE, 0);
-	if (!ring_run("fill a picture")) {
-		return false;
-	}
-	adreno_to_memory(core_scratch.memory, 64);
-	step_say("the words it writes when its caches are in memory: %#x, %#x (told: 0xc0c0c0c, 0xd0e0d0e)\n",
-	    ((volatile uint32_t *)core_scratch.memory)[8], ((volatile uint32_t *)core_scratch.memory)[4]);
-	adreno_to_memory(core_target.memory, core_target.size);
-	pixel = (const volatile uint8_t *)core_target.memory;
-	step_say("the picture's first pixel is %02x %02x %02x %02x (blue green red alpha; told: 00 80 ff ff), one in "
-	    "the middle %02x %02x %02x %02x, one in the last row %02x %02x %02x %02x\n", pixel[0], pixel[1], pixel[2], pixel[3],
-	    pixel[1200 * TARGET_ROW + 2160], pixel[1200 * TARGET_ROW + 2161], pixel[1200 * TARGET_ROW + 2162],
-	    pixel[1200 * TARGET_ROW + 2163], pixel[2399 * TARGET_ROW + 4316], pixel[2399 * TARGET_ROW + 4317],
-	    pixel[2399 * TARGET_ROW + 4318], pixel[2399 * TARGET_ROW + 4319]);
-	if ((pixel[0] | pixel[1] | pixel[2]) == 0 || pixel[1200 * TARGET_ROW + 2160] == 0 || (pixel[2399 * TARGET_ROW + 4316] |
-	    pixel[2399 * TARGET_ROW + 4317] | pixel[2399 * TARGET_ROW + 4318]) == 0) {
-		step_say("the picture is not what the 3D core was told to draw\n");
-		return false;
-	}
-	MiniIOMobileFramebufferShow((const uint8_t *)core_target.memory, TARGET_WIDTH, TARGET_HEIGHT, TARGET_ROW);
-	step_say("A PICTURE DRAWN BY THE GPU IS ON THE PANEL: orange, white, blue from the top\n");
-	return true;
-}
-
 /* ---- the way back ------------------------------------------------------------------------------------- */
 
 /*
@@ -679,8 +142,8 @@ gpu_block_stop(void)
 		/* (what the core looks like when it is given back: a GMU that then does not answer may have its reasons here) */
 		step_say("the 3D core before it is stopped: status %#x, interrupts %#x, ring read up to %u of %u; the GMU "
 		    "sees it busy: %#x\n", rd(adreno_core.base + RBBM_STATUS), rd(adreno_core.base + RBBM_INT_0_STATUS),
-		    rd(adreno_core.base + CP_RB_RPTR), ring_at, rd(adreno_gmu.base + GMU_AO_GPU_CX_BUSY_STATUS));
-		core_bus_halt(adreno_is.core_stuck);
+		    rd(adreno_core.base + CP_RB_RPTR), adreno_ring_at, rd(adreno_gmu.base + GMU_AO_GPU_CX_BUSY_STATUS));
+		adreno_core_bus_halt(adreno_is.core_stuck);
 		step_say("the GPU block's bus has been halted%s (rbbm_gbif_halt_ack %#x, gbif halt_ack %#x)\n",
 		    adreno_is.core_stuck ? ", the 3D core's side too, and stays so" : " and let go again",
 		    rd(adreno_core.base + RBBM_GBIF_HALT_ACK), rd(adreno_gbif.base + GBIF_HALT_ACK));
@@ -701,7 +164,7 @@ gpu_block_stop(void)
 		adreno_is.gmu_space_on = false;
 		power_off = true;
 	}
-	core_space_off();
+	adreno_core_space_off();
 	/*
 	 * And the CX half off again, as it was when the phone started: the GMU with all it remembers
 	 * and the SMMU lose their power, and the next time starts from nothing (vendor's
@@ -736,7 +199,7 @@ darwin_adreno_quiesce(void)
 		 * register of a block whose power is off hangs the bus)
 		 */
 		if (rd(adreno_gpucc.base + GPUCC_GX_GDSCR) & GDSC_POWER_ON) {
-			core_bus_halt(true);
+			adreno_core_bus_halt(true);
 		}
 		adreno_is.core_running = false;
 	}
@@ -744,7 +207,7 @@ darwin_adreno_quiesce(void)
 		adreno_space_cut(&adreno_gmu_space, GMU_MATCH);
 		adreno_is.gmu_space_on = false;
 	}
-	core_space_cut();
+	adreno_core_space_cut();
 }
 
 /* ---- the GPU kept on, for the system to draw with --------------------------------------------------- */
@@ -1097,28 +560,28 @@ darwin_gpu_map(uint64_t address, uint64_t phys, bool read_only)
 		printf("adreno: gpu: %#llx mapped to %#llx%s, a page the kernel does not manage\n", address, phys,
 		    read_only ? " (read only)" : "");
 	}
-	return adreno_space_map(&core_space, address, phys, PTE_CORE | (read_only ? PTE_READ_ONLY : 0));
+	return adreno_space_map(&adreno_core_space, address, phys, PTE_CORE | (read_only ? PTE_READ_ONLY : 0));
 }
 
 void
 darwin_gpu_mapped(void)
 {
-	adreno_space_commit(&core_space);
+	adreno_space_commit(&adreno_core_space);
 }
 
 bool
 darwin_gpu_unmap(uint64_t address, uint64_t size)
 {
-	uint32_t context = adreno_smmu_context(&core_space);
+	uint32_t context = adreno_smmu_context(&adreno_core_space);
 
 	for (uint64_t offset = 0; offset < size; offset += 4096) {
-		adreno_space_map(&core_space, address + offset, 0, 0);
+		adreno_space_map(&adreno_core_space, address + offset, 0, 0);
 	}
-	adreno_space_commit(&core_space);
+	adreno_space_commit(&adreno_core_space);
 	if (!gpu_kept) {
 		return true;            /* (the GPU given back: its SMMU context is off, and its registers not to be touched) */
 	}
-	wr(adreno_smmu.base + context + SMMU_CB_TLBIASID, core_space.context);
+	wr(adreno_smmu.base + context + SMMU_CB_TLBIASID, adreno_core_space.context);
 	wr(adreno_smmu.base + context + SMMU_CB_TLBSYNC, 1);
 	/* (the pages go back to the system once this returns: what the TLB held of them is gone first, 10 ms at most) */
 	for (int i = 0; i < 1000 && (rd(adreno_smmu.base + context + SMMU_CB_TLBSTATUS) & 1); i++) {
@@ -1183,7 +646,7 @@ SYSCTL_PROC(_kern_darwin, OID_AUTO, gpu_memory, CTLTYPE_STRING | CTLFLAG_RD | CT
 bool
 darwin_gpu_done(uint32_t fence)
 {
-	volatile uint32_t *word = (volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT);
+	volatile uint32_t *word = (volatile uint32_t *)(adreno_core_scratch.memory + GPU_FENCE_AT);
 
 	adreno_to_memory((vm_offset_t)word, 4);
 	return (int32_t)(*word - fence) >= 0;
@@ -1199,21 +662,21 @@ darwin_gpu_last(void)
 static void
 ring_time(uint32_t fence, uint32_t end)
 {
-	ring_command(CP_REG_TO_MEM, 3);
-	ring(CP_ALWAYS_ON_COUNTER | 2u << 18 | 1u << 30);       /* two words, a 64-bit register */
-	ring(CORE_SCRATCH_ADDRESS + GPU_TIMES_AT + 16 * (fence % GPU_TIMES) + 8 * end);
-	ring(0);
+	adreno_ring_command(CP_REG_TO_MEM, 3);
+	adreno_ring(CP_ALWAYS_ON_COUNTER | 2u << 18 | 1u << 30);       /* two words, a 64-bit register */
+	adreno_ring(CORE_SCRATCH_ADDRESS + GPU_TIMES_AT + 16 * (fence % GPU_TIMES) + 8 * end);
+	adreno_ring(0);
 }
 
 /* Add up the times of the submissions the core has finished since this was last done. */
 static void
 gpu_times(void)
 {
-	volatile uint64_t *times = (volatile uint64_t *)(core_scratch.memory + GPU_TIMES_AT);
+	volatile uint64_t *times = (volatile uint64_t *)(adreno_core_scratch.memory + GPU_TIMES_AT);
 	uint32_t done;
 
-	adreno_to_memory(core_scratch.memory, 4096);
-	done = *(volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT);
+	adreno_to_memory(adreno_core_scratch.memory, 4096);
+	done = *(volatile uint32_t *)(adreno_core_scratch.memory + GPU_FENCE_AT);
 	if (done - gpu_timed > GPU_TIMES) {
 		gpu_timed = done - GPU_TIMES;           /* (the older ones have been written over) */
 	}
@@ -1298,7 +761,7 @@ gx_on(const char *when)
 	printf("adreno: gpu: THE 3D CORE HAS LOST ITS POWER OR CLOCK (%s, submission %u, the core has done %u): sptprac %#x "
 	    "(bit 6 power, 7 clock), gx_gdscr %#x, rpmh_power_state %#x, cx_busy %#x, gmu2host %#x, fence status %#x, fw_init "
 	    "%#x: nothing of it is touched again, nothing more is given it\n", when, gpu_fence,
-	    *(volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT), status, rd(adreno_gpucc.base + GPUCC_GX_GDSCR),
+	    *(volatile uint32_t *)(adreno_core_scratch.memory + GPU_FENCE_AT), status, rd(adreno_gpucc.base + GPUCC_GX_GDSCR),
 	    rd(adreno_gmu.base + GMU_RPMH_POWER_STATE), rd(adreno_gmu.base + GMU_AO_GPU_CX_BUSY_STATUS), rd(adreno_gmu.base + GMU_GMU2HOST_INTR_INFO),
 	    rd(adreno_gmu.base + GMU_AHB_FENCE_STATUS), rd(adreno_gmu.base + GMU_CM3_FW_INIT_RESULT));
 	return false;
@@ -1329,7 +792,7 @@ darwin_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 	}
 
 	for (int i = 0; i < 20000; i++) {
-		room = (rd(adreno_core.base + CP_RB_RPTR) + RING_WORDS - ring_at - 1) % RING_WORDS;
+		room = (rd(adreno_core.base + CP_RB_RPTR) + RING_WORDS - adreno_ring_at - 1) % RING_WORDS;
 		if (room >= wanted) {
 			break;
 		}
@@ -1343,27 +806,27 @@ darwin_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 		gpu_fence = 1;
 	}
 	ring_time(gpu_fence, 0);
-	ring_command(CP_EVENT_WRITE, 1);
-	ring(EVENT_INVALIDATE_DEPTH);
-	ring_command(CP_EVENT_WRITE, 1);
-	ring(EVENT_INVALIDATE_COLOR);
+	adreno_ring_command(CP_EVENT_WRITE, 1);
+	adreno_ring(EVENT_INVALIDATE_DEPTH);
+	adreno_ring_command(CP_EVENT_WRITE, 1);
+	adreno_ring(EVENT_INVALIDATE_COLOR);
 	for (uint32_t i = 0; i < count; i++) {
-		ring_command(CP_INDIRECT_BUFFER, 3);
-		ring((uint32_t)addresses[i]);
-		ring((uint32_t)(addresses[i] >> 32));
-		ring(words[i]);
+		adreno_ring_command(CP_INDIRECT_BUFFER, 3);
+		adreno_ring((uint32_t)addresses[i]);
+		adreno_ring((uint32_t)(addresses[i] >> 32));
+		adreno_ring(words[i]);
 	}
 	if (gpu_exact) {
-		ring_command(CP_WAIT_FOR_IDLE, 0);      /* the time is the pipeline's, not the command processor's, which is ahead of it */
+		adreno_ring_command(CP_WAIT_FOR_IDLE, 0);      /* the time is the pipeline's, not the command processor's, which is ahead of it */
 	}
 	ring_time(gpu_fence, 1);
-	ring_register(CP_SCRATCH_REG2, gpu_fence);
-	ring_command(CP_EVENT_WRITE, 4);
-	ring(EVENT_CACHE_FLUSH);
-	ring(CORE_SCRATCH_ADDRESS + GPU_FENCE_AT);
-	ring(0);
-	ring(gpu_fence);
-	ring_send();
+	adreno_ring_register(CP_SCRATCH_REG2, gpu_fence);
+	adreno_ring_command(CP_EVENT_WRITE, 4);
+	adreno_ring(EVENT_CACHE_FLUSH);
+	adreno_ring(CORE_SCRATCH_ADDRESS + GPU_FENCE_AT);
+	adreno_ring(0);
+	adreno_ring(gpu_fence);
+	adreno_ring_send();
 	return gpu_fence;
 }
 
@@ -1383,7 +846,7 @@ darwin_gpu_ib(uint64_t ib[2])
 void
 darwin_gpu_report(const char *why)
 {
-	uint32_t context = adreno_smmu_context(&core_space);
+	uint32_t context = adreno_smmu_context(&adreno_core_space);
 
 	if (!gpu_kept) {
 		printf("adreno: gpu: %s: the GPU has been given back: nothing of it is read\n", why);
@@ -1395,14 +858,14 @@ darwin_gpu_report(const char *why)
 
 	printf("adreno: gpu: %s: submission %u is the last, the core has done %u; ring: read up to %u, written up to %u; status "
 	    "%#x, interrupts %#x; command processor: fault %#x, interrupts %#x, protection %#x\n", why, gpu_fence,
-	    *(volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT), rd(adreno_core.base + CP_RB_RPTR), ring_at,
+	    *(volatile uint32_t *)(adreno_core_scratch.memory + GPU_FENCE_AT), rd(adreno_core.base + CP_RB_RPTR), adreno_ring_at,
 	    rd(adreno_core.base + RBBM_STATUS), rd(adreno_core.base + RBBM_INT_0_STATUS), rd(adreno_core.base + CP_HW_FAULT),
 	    rd(adreno_core.base + CP_INTERRUPT_STATUS), rd(adreno_core.base + CP_PROTECT_STATUS));
 	printf("adreno: gpu:   in the first command buffer at %#llx, %u words to go; in the second at %#llx, %u to go\n",
 	    (uint64_t)rd(adreno_core.base + CP_IB1_BASE + 4) << 32 | rd(adreno_core.base + CP_IB1_BASE), rd(adreno_core.base + CP_IB1_REM_SIZE),
 	    (uint64_t)rd(adreno_core.base + CP_IB2_BASE + 4) << 32 | rd(adreno_core.base + CP_IB2_BASE), rd(adreno_core.base + CP_IB2_REM_SIZE));
 	bringup.step = 0;
-	if (adreno_space_faulted(&core_space)) {
+	if (adreno_space_faulted(&adreno_core_space)) {
 		wr(adreno_smmu.base + context + SMMU_CB_FSR, SMMU_FSR_ALL);    /* so that the next one shows */
 	}
 }
@@ -1478,7 +941,7 @@ darwin_gpu_recover(void)
 
 	wr(adreno_core.base + CP_SQE_CNTL, 3);
 	wr(adreno_gmu.base + GMU_PWR_COL_KEEPALIVE, 1);
-	if (!core_bus_halt(true)) {
+	if (!adreno_core_bus_halt(true)) {
 		/* (a reset pulled while the bus still has the core's transactions under way leaves the SMMU waiting for good) */
 		printf("adreno: gpu: the core's bus did not say it had halted: not reset, the GPU is not waited for again\n");
 		wr(adreno_gmu.base + GMU_PWR_COL_KEEPALIVE, 0);        /* (so that the slumber at the end is not refused for it) */
@@ -1508,15 +971,15 @@ darwin_gpu_recover(void)
 	 * The two positions are made equal, whatever it says, so there is nothing to fetch until
 	 * something is submitted; step 20 then writes the ring's address and size again itself.
 	 */
-	ring_at = ring_sent = rd(adreno_core.base + CP_RB_RPTR) % RING_WORDS;
-	wr(adreno_core.base + CP_RB_WPTR, ring_at);
+	adreno_ring_at = adreno_ring_sent = rd(adreno_core.base + CP_RB_RPTR) % RING_WORDS;
+	wr(adreno_core.base + CP_RB_WPTR, adreno_ring_at);
 	wr(adreno_core.base + RBBM_INT_CLEAR_CMD, rd(adreno_core.base + RBBM_INT_0_STATUS));    /* so that what is reported next is this core's */
 	printf("adreno: gpu: the 3D core's half has been reset: status %#x, interrupts %#x, ring at %u; the GMU sees it busy: "
 	    "%#x, and powered: %#x (bits 6 and 7 clear); it had dropped writes of ours: %#x\n", rd(adreno_core.base + RBBM_STATUS),
-	    rd(adreno_core.base + RBBM_INT_0_STATUS), ring_at, rd(adreno_gmu.base + GMU_AO_GPU_CX_BUSY_STATUS),
+	    rd(adreno_core.base + RBBM_INT_0_STATUS), adreno_ring_at, rd(adreno_gmu.base + GMU_AO_GPU_CX_BUSY_STATUS),
 	    rd(adreno_gmu.base + GMU_SPTPRAC_PWR_CLK_STATUS), fence_status);
 
-	if (!step_core_start() || !step_core_commands()) {
+	if (!adreno_step_core_start() || !adreno_step_core_commands()) {
 		printf("adreno: gpu: THE 3D CORE DOES NOT TAKE COMMANDS AGAIN after the reset: it is given up for this run, as it "
 		    "would have been without gpu_recover=1\n");
 		wr(adreno_gmu.base + GMU_PWR_COL_KEEPALIVE, 0);
@@ -1535,9 +998,9 @@ darwin_gpu_recover(void)
 	 * submit"), and it is the only answer that lets the waiters go. Their times go with them:
 	 * a submission that did not run is not counted among those the core worked on.
 	 */
-	bzero((void *)core_scratch.memory, 4096);
-	*(volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT) = gpu_fence;
-	adreno_to_memory(core_scratch.memory, 4096);
+	bzero((void *)adreno_core_scratch.memory, 4096);
+	*(volatile uint32_t *)(adreno_core_scratch.memory + GPU_FENCE_AT) = gpu_fence;
+	adreno_to_memory(adreno_core_scratch.memory, 4096);
 	gpu_timed = gpu_fence;
 	printf("adreno: gpu: THE 3D CORE IS RECOVERED (%u time%s in this run); submissions up to %u are given up as done\n",
 	    gpu_recoveries, gpu_recoveries == 1 ? "" : "s", gpu_fence);
@@ -1549,8 +1012,8 @@ darwin_gpu_recover(void)
 static bool(*const steps[])(void) = {
 	adreno_step_outside, adreno_step_fuses, adreno_step_gpucc, adreno_step_cx_power, adreno_step_clocks, adreno_step_first_words, adreno_step_rscc, adreno_step_smmu,
 	adreno_step_smmu_context, adreno_step_gmu_memory, adreno_step_trustzone, adreno_step_zap_signature, adreno_step_gmu_space, adreno_step_gmu_firmware,
-	adreno_step_gmu_start, adreno_step_gmu_queues, adreno_step_core_power, step_core_space, adreno_step_zap_load, step_core_start, step_core_commands,
-	step_frame,
+	adreno_step_gmu_start, adreno_step_gmu_queues, adreno_step_core_power, adreno_step_core_space, adreno_step_zap_load, adreno_step_core_start, adreno_step_core_commands,
+	adreno_step_frame,
 };
 #define STEPS                   ((uint32_t)(sizeof(steps) / sizeof(steps[0])))
 
@@ -1726,8 +1189,8 @@ darwin_adreno_init(void)
 			gpu_free[0].start = GPU_ADDRESSES_START;
 			gpu_free[0].size = GPU_ADDRESSES_SIZE;
 			gpu_free_count = 1;
-			bzero((void *)core_scratch.memory, 4096);
-			adreno_to_memory(core_scratch.memory, 4096);
+			bzero((void *)adreno_core_scratch.memory, 4096);
+			adreno_to_memory(adreno_core_scratch.memory, 4096);
 			PE_parse_boot_argn("gpu_exact", &gpu_exact, sizeof(gpu_exact));
 			PE_parse_boot_argn("gpu_log", &gpu_log, sizeof(gpu_log));
 			PE_parse_boot_argn("gpu_recover", &gpu_recover, sizeof(gpu_recover));

@@ -244,6 +244,37 @@ bool adreno_step_gmu_start(void);
 bool adreno_step_gmu_queues(void);
 bool adreno_step_core_power(void);
 
+/* ---- adreno_core.c: steps 18 and 20 to 22 ---- */
+
+extern struct gpu_space adreno_core_space;      /* context 0: everything the 3D core reads and writes */
+#define PTE_CORE                (PTE_GMU | PTE_UNPRIVILEGED)
+#define PTE_READ_ONLY           (1ull << 7)     /* Linux gives the core its microcode so (MSM_BO_GPU_READONLY) */
+
+extern struct gpu_block adreno_core_scratch;    /* a page the core writes words into for us */
+#define CORE_SCRATCH_ADDRESS    0x01200000u
+
+/*
+ * The ring the core's command processor reads: words put into it, whole commands and registers written by command, and then the core told
+ * that they are there. adreno_ring_at is where the next word goes, adreno_ring_sent up to where the core has been told.
+ */
+#define CORE_RING_SIZE          0x8000u         /* Linux's; 8192 words */
+#define RING_WORDS              (CORE_RING_SIZE / 4)
+extern uint32_t adreno_ring_at, adreno_ring_sent;
+void adreno_ring(uint32_t word);
+void adreno_ring_command(uint32_t command, uint32_t words);
+void adreno_ring_register(uint32_t number, uint32_t value);
+void adreno_ring_send(void);
+
+/* The way back: the block's bus halted (FOR_GOOD: the core's own side as well, and left so), the core's streams taken off the SMMU. */
+bool adreno_core_bus_halt(bool for_good);
+void adreno_core_space_off(void);
+void adreno_core_space_cut(void);       /* at once and without a word */
+
+bool adreno_step_core_space(void);
+bool adreno_step_core_start(void);
+bool adreno_step_core_commands(void);
+bool adreno_step_frame(void);
+
 /* ---- adreno.c ---- */
 
 /* What step 4 does when it finds the GPU block running: an earlier kernel's is stopped as gpu_block_stop() would have. */
