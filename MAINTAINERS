@@ -280,12 +280,15 @@ F:	drivers/board/tqftp.c
 F:	drivers/board/nas.c
 F:	drivers/board/cell.c
 F:	drivers/board/ipa.c
+F:	drivers/board/ipa_memory.h
+F:	drivers/board/ipa_qmi.c
 F:	drivers/board/loc.c
 F:	include/board/ipa.h
 F:	include/board/loc.h
 F:	include/board/nas.h
 T:	workbench/cell_driver_test.c
 T:	workbench/mpss_driver_test.c
+T:	workbench/ipa_qmi_test.c
 T:	workbench/servreg_test.c
 T:	workbench/tqftp_test.c
 T:	workbench/modem_service_model.h

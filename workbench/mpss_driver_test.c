@@ -5,8 +5,7 @@
  * to the driver's receivers as the link's thread hands them on. What is tested: the modem's QRTR hello on "IPCRTR"
  * closed and opened again is answered, as the first one was; an intent of the modem's told again is known once, at
  * its new size; a packet too long for our intent is dropped whole -- its last piece is not handed on as a datagram
- * of its own -- and the intent given back; a late answer to an INIT_DRIVER sent before is not taken for the answer
- * to the one sent last; and a request for the modem's files with an empty list of pieces reads nothing past it.
+ * of its own -- and the intent given back; and a request for the modem's files with an empty list of pieces reads nothing past it.
  *
  *   mpss_driver_test SCENARIO      one scenario a process: the driver keeps its state in statics
  */
@@ -144,6 +143,7 @@ const struct darwin_board *darwin_board(void) { return &the_board; }
 #define scnprintf snprintf
 #include "board/tqftp.c"
 #include "board/servreg.c"
+#include "board/ipa_qmi.c"
 #define get mpss_get
 #include "board/mpss.c"
 
@@ -515,51 +515,6 @@ data_too_long(void)
 	    "a packet that fits is handed on whole, the intent empty before it");
 }
 
-/* an answer of the modem's IPA service to INIT_DRIVER, of transaction `transaction`: accepted, or refused */
-static void
-ipa_answer(uint16_t transaction, bool accepted)
-{
-	uint8_t answer[14] = { QMI_RESPONSE, (uint8_t)transaction, (uint8_t)(transaction >> 8), IPA_QMI_INIT_DRIVER, 0, 7, 0,
-			       2, 4, 0, accepted ? 0 : 1, 0, accepted ? 0 : 3, 0 };
-
-	ipa_client_receive(NULL, 0, 0x30, answer, sizeof(answer));
-}
-
-/*
- * The modem's IPA service comes and is asked to initialize its driver (INIT_DRIVER); it goes and comes back, and is
- * asked again. The answer to the first, accepting it, comes late, after the second was sent: it is not the answer to
- * the second, which the modem has not given yet -- the modem is not told that the IPA is all set up on it (the
- * indication INIT_COMPLETE) before its driver has taken the layout it was sent last.
- */
-static void
-ipa_late_answer(void)
-{
-	uint16_t first;
-
-	static const uint8_t registration[7] = { QMI_REQUEST, 9, 0, IPA_QMI_INDICATION_REGISTER, 0, 0, 0 };
-
-	phone();
-	CHECK(ipa_qmi_start(), "the IPA's two ports");
-	ipa_client_server(NULL, true, IPA_QMI_SERVICE, 1, 2, 0, 0x30);
-	first = ipa_transaction;
-	ipa_client_server(NULL, false, IPA_QMI_SERVICE, 1, 2, 0, 0x30);
-	ipa_client_server(NULL, true, IPA_QMI_SERVICE, 1, 2, 0, 0x30);
-	CHECK(ipa_transaction != first, "the second INIT_DRIVER is another transaction");
-	ipa_host_receive(NULL, 0, 0x31, registration, sizeof(registration));
-	CHECK(ipa_indication_wanted, "the modem registers for the indication");
-	ipa_answer(first, true);
-	CHECK(!ipa_driver_ready && !ipa_indication_sent, "the first's answer is not the second's");
-	ipa_answer(ipa_transaction, true);
-	CHECK(ipa_driver_ready && ipa_indication_sent, "the second's answer is taken, and the modem told");
-
-	/* a service that is told of again while it is there is asked again: its answer, not the last one's, decides */
-	ipa_client_server(NULL, true, IPA_QMI_SERVICE, 1, 2, 0, 0x30);
-	CHECK(!ipa_driver_ready, "asked again: nothing of the last answer kept");
-	ipa_answer(ipa_transaction, false);
-	CHECK(!ipa_driver_ready, "the refusal of the one asked last is what counts");
-	ipa_qmi_stop();
-}
-
 /*
  * The modem's request to read or write its files with the list of pieces empty (a count of 0, the TLV one byte), the
  * TLV at the end of the datagram: with modem_rmtfs_delay=1 the first request is said aloud before it is served, and
@@ -634,7 +589,6 @@ static const struct {
 	{ "ipa_streams", ipa_streams },
 	{ "intent_told_again", intent_told_again },
 	{ "data_too_long", data_too_long },
-	{ "ipa_late_answer", ipa_late_answer },
 	{ "rmtfs_no_pieces", rmtfs_no_pieces },
 };
 

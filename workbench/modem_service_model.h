@@ -76,16 +76,16 @@ host_strnstr(const char *s, const char *find, size_t length)
 static struct darwin_qrtr_router router;
 static struct sent { uint32_t from, to; size_t length; uint8_t data[8200]; } sent[32];
 static unsigned sent_count;
-static uint32_t offered_service, offered_instance;
+static uint32_t offered_service, offered_instance, looked_up;
 static bool no_ports;
 
 struct darwin_qrtr_port *
-darwin_qrtr_open(const struct darwin_qrtr_ops *ops, darwin_qrtr_receive_t receive, darwin_qrtr_server_t server __unused, void *context)
+darwin_qrtr_open(const struct darwin_qrtr_ops *ops, darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
 {
 	CHECK(ops == &router.ops, "opened on the router that was given");
 	for (unsigned i = 0; i < 16 && !no_ports; i++) {
 		if (router.ports[i].number == 0) {
-			router.ports[i] = (struct darwin_qrtr_port){ .number = 0x4000 + i, .receive = receive, .context = context };
+			router.ports[i] = (struct darwin_qrtr_port){ .number = 0x4000 + i, .receive = receive, .server = server, .context = context };
 			return &router.ports[i];
 		}
 	}
@@ -112,6 +112,14 @@ darwin_qrtr_close(struct darwin_qrtr_port *port)
 	port->number = 0;
 }
 
+int
+darwin_qrtr_lookup(struct darwin_qrtr_port *port, uint32_t service, uint32_t version __unused, uint32_t instance __unused)
+{
+	CHECK(port->server != NULL, "asked for without somebody to tell");
+	looked_up = service;
+	return 0;
+}
+
 bool
 darwin_qrtr_offer(const struct darwin_qrtr_port *port __unused, uint32_t service, uint32_t instance)
 {
@@ -134,6 +142,21 @@ ports_open(void)
 /* ---- the driver's side --------------------------------------------------------------------------------------- */
 
 static char told[8192];
+static unsigned aloud;                          /* lines for both logs (darwin_mpss_tell()) */
+int
+darwin_mpss_tell(const char *format, ...)
+{
+	size_t at = strlen(told);
+	va_list list;
+	int length;
+
+	aloud++;
+	va_start(list, format);
+	length = vsnprintf(told + at, sizeof(told) - at, format, list);
+	va_end(list);
+	return length;
+}
+
 int
 darwin_mpss_say(const char *format, ...)
 {
