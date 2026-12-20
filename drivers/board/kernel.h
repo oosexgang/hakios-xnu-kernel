@@ -7,6 +7,7 @@
 #define _DARWIN_KERNEL_H
 
 #include <mach/mach_types.h>
+#include <mach/vm_param.h>
 #include <sys/types.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
@@ -14,6 +15,17 @@ extern vm_offset_t ml_static_ptovirt(vm_offset_t paddr);   /* (the kernel's stat
 extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
 extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, unsigned int flags);
 extern void ml_io_unmap(vm_offset_t addr, vm_size_t sz);
+/*
+ * What ml_io_map_unmappable() has mapped, taken down: ml_io_unmap() wants the whole pages it lies in, and the address it gave is where the
+ * registers are in the first of them. (What ml_io_map() maps stays for good.)
+ */
+static inline void __attribute__((unused))
+darwin_io_unmap(vm_offset_t address, vm_size_t size)
+{
+	const vm_offset_t first = address & ~(vm_offset_t)PAGE_MASK;
+
+	ml_io_unmap(first, ((address + size + PAGE_MASK) & ~(vm_offset_t)PAGE_MASK) - first);
+}
 extern uint64_t kvtophys(vm_offset_t va);
 extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);
 extern kern_return_t thread_terminate(thread_t thread);
