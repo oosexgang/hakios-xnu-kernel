@@ -406,6 +406,7 @@ main(int argc, char **argv)
 	for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {
 		if (strcmp(argv[1], scenarios[i].name) == 0) {
 			scenarios[i].run();
+			CHECK(retained == 0, "every string let go as often as it was kept: %d left", retained);
 			printf("audio_plugin_test %s: %d checks, %d failed\n", argv[1], checks, failures);
 			return failures ? 1 : 0;
 		}
