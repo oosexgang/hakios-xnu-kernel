@@ -338,25 +338,29 @@ step_trustzone(void)
  * the start that image is the root if there is no system image, and not mounted at all if there
  * is one (it is /dev/md1 then; see userland/src/stage0.c).
  */
-static bool image_asked_quietly;        /* image_file() says nothing: is the file there at all */
-
 static const uint8_t *
 image_file(const char *directory, const char *name, uint64_t *size)
 {
 	int disk = -1;
 	const uint8_t *data = darwin_image_file(directory, name, size, &disk);  /* (board/image.c) */
 
-	if (data != NULL) {
-		if (!image_asked_quietly) {
-			step_say("%s/%s: %llu bytes in the image of /dev/md%d\n", directory, name, *size, disk);
-		}
-		return data;
-	}
-	if (!image_asked_quietly) {
+	if (data == NULL) {
 		step_say("no %s/%s in the small image: put the phone's /vendor/firmware/%s into fw-gpu/ and run "
 		    "userland/build.sh\n", directory, name, name);
+		return NULL;
 	}
-	return NULL;
+	step_say("%s/%s: %llu bytes in the image of /dev/md%d\n", directory, name, *size, disk);
+	return data;
+}
+
+/* Whether such a file is there at all: without a word. */
+static bool
+image_is_there(const char *directory, const char *name)
+{
+	uint64_t size;
+	int disk = -1;
+
+	return darwin_image_file(directory, name, &size, &disk) != NULL;
 }
 
 /*
@@ -2766,19 +2770,16 @@ start_by_itself(void)
 	/* where the steps read it from: the profile's firmware directory (gpu { } firmware) */
 	const char *directory = adreno_profile ? adreno_profile->firmware_directory : "fw";
 	const char *missing = NULL;
-	uint64_t size;
 
 	if (adreno_profile == NULL) {
 		printf("adreno: THE GPU IS NOT STARTED: this board has no GPU profile\n");
 		return false;
 	}
-	image_asked_quietly = true;
 	for (unsigned i = 0; i < sizeof(files) / sizeof(files[0]) && missing == NULL; i++) {
-		if (image_file(directory, files[i], &size) == NULL) {
+		if (!image_is_there(directory, files[i])) {
 			missing = files[i];
 		}
 	}
-	image_asked_quietly = false;
 	if (missing != NULL) {
 		printf("adreno: THE GPU IS NOT STARTED: the small image has no %s/%s (the phone's /vendor/firmware/%s goes into "
 		    "fw-gpu/); the system draws with its software renderer\n", directory, missing, missing);
