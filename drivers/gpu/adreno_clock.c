@@ -182,7 +182,7 @@ adreno_gpucc_answers(void)
 }
 
 static bool
-adreno_cx_is_on(void)
+cx_is_on(void)
 {
 	return (rd(adreno_gpucc.base + GPUCC_CX_GDSCR) | rd(adreno_gpucc.base + GPUCC_CX_HW_CTRL)) & GDSC_POWER_ON;
 }
@@ -205,7 +205,7 @@ adreno_step_cx_power(void)
 	announce("switch the CX half of the GPU block on (gpu_cx_gdsc): clear the collapse bit of its power switch");
 	gdscr = get(&adreno_gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
 	get(&adreno_gpucc, "cx_hw_ctrl", GPUCC_CX_HW_CTRL);
-	if (adreno_cx_is_on()) {
+	if (cx_is_on()) {
 		/*
 		 * A kernel that kept the GPU for the system to use (adreno_keep) leaves it running when
 		 * its run ends. What it left -- the GMU's processor, the 3D core's power, the GMU's
@@ -214,7 +214,7 @@ adreno_step_cx_power(void)
 		 */
 		step_say("CX is on already: an earlier kernel left the GPU block running; stopping it first\n");
 		adreno_stale_stop();
-		if (adreno_cx_is_on()) {
+		if (cx_is_on()) {
 			step_say("CX stays on: going on with it as it is\n");
 			return true;
 		}
@@ -226,12 +226,12 @@ adreno_step_cx_power(void)
 	}
 	put(&adreno_gpucc, "cx_gdscr", GPUCC_CX_GDSCR, gdscr & ~GDSC_SW_COLLAPSE);
 	adreno_cx_ours = true;
-	for (int i = 0; i < 500 && !adreno_cx_is_on(); i++) {
+	for (int i = 0; i < 500 && !cx_is_on(); i++) {
 		sleep_us(100);
 	}
 	get(&adreno_gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
 	get(&adreno_gpucc, "cx_hw_ctrl", GPUCC_CX_HW_CTRL);
-	if (!adreno_cx_is_on()) {
+	if (!cx_is_on()) {
 		step_say("CX does not come on\n");
 		return false;
 	}
@@ -304,7 +304,7 @@ adreno_step_clocks(void)
 	if (!adreno_gpucc_answers()) {
 		return false;
 	}
-	if (!adreno_cx_is_on()) {
+	if (!cx_is_on()) {
 		step_say("CX is off: step 4\n");
 		return false;
 	}
@@ -507,9 +507,9 @@ adreno_cx_ready(void)
 		return false;
 	}
 	gmu_clock = rd(adreno_gpucc.base + GPUCC_CX_GMU_CBCR);
-	if (!adreno_cx_is_on() || (gmu_clock & (CBCR_ENABLE | CBCR_OFF)) != CBCR_ENABLE) {
+	if (!cx_is_on() || (gmu_clock & (CBCR_ENABLE | CBCR_OFF)) != CBCR_ENABLE) {
 		step_say("needs CX on (it is %s) and the GMU's clock running (cx_gmu %#x): steps 4 and 5\n",
-		    adreno_cx_is_on() ? "on" : "off", gmu_clock);
+		    cx_is_on() ? "on" : "off", gmu_clock);
 		return false;
 	}
 	ahb_hz = adreno_measure_quietly(GPUCC_DEBUG_AHB);
@@ -530,13 +530,13 @@ bool
 adreno_cx_power_off(void)
 {
 	put(&adreno_gpucc, "cx_gdscr", GPUCC_CX_GDSCR, rd(adreno_gpucc.base + GPUCC_CX_GDSCR) | GDSC_SW_COLLAPSE);
-	for (int i = 0; i < 1000 && adreno_cx_is_on(); i++) {
+	for (int i = 0; i < 1000 && cx_is_on(); i++) {
 		sleep_us(100);
 	}
 	get(&adreno_gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
 	get(&adreno_gpucc, "cx_hw_ctrl", GPUCC_CX_HW_CTRL);
 	adreno_cx_ours = false;
-	return !adreno_cx_is_on();
+	return !cx_is_on();
 }
 
 /* What step 5 turned on in the global controller, once nothing of the GPU's runs: as the phone's start leaves it. */
