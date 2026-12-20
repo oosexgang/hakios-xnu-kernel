@@ -3350,7 +3350,7 @@ publishDisplayNode(void)
  * over by both, which leaves CoreAnimation with its software renderer, as before.
  *
  * With boot-arg metal=1 the service names our Metal plug-in from the start: MetalPluginName
- * "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (components/metal/plugin/plugin/DarwinMetalCA.m, installed as
+ * "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (graphics/arcturus/runtime/ArcturusEngineCA.m, installed as
  * /System/Library/Extensions/DarwinMetal.bundle), and a program that asks Metal for a device gets
  * ours -- CoreAnimation in backboardd among them, which then draws the screen with the GPU. A user
  * process may also remove the two, or put them back as they were (setProperties below): removing
@@ -3362,7 +3362,7 @@ publishDisplayNode(void)
 /* Metal's step 2 reads exactly these two, in this order, off this service (docs/metal.md 1). */
 #define kAcceleratorPluginNameKey      "MetalPluginName"
 #define kAcceleratorPluginClassNameKey "MetalPluginClassName"
-/* ... and the only values they take here: Arcturus Engine's plug-in (components/metal/plugin).
+/* ... and the only values they take here: Arcturus Engine's plug-in (graphics/arcturus).
  * Keep kAcceleratorPluginName as "DarwinMetal" so existing flashed system volumes (/System/Library/Extensions/DarwinMetal.bundle)
  * resolve via /darwin/lib/DarwinMetal.bundle -> ArcturusEngine.bundle and instantiate ArcturusDevice. */
 #define kAcceleratorPluginName         "DarwinMetal"

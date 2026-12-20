@@ -8,7 +8,7 @@ beside the code, so the file named in each heading has the full explanation.
 - Pass them with `--boot-arg NAME=VALUE` to the boot tool, or in the loader's command line.
 - An argument that is not given leaves its feature off unless the text says otherwise: drivers of a phone's
   hardware do nothing until asked.
-- 14 arguments have no comment naming them yet and show "—".
+- 13 arguments have no comment naming them yet and show "—".
 - To document an argument, write a comment with `name=` in it next to where it is read, then run `make docs`.
 - Apple's own boot arguments (`debug=`, `serial=`, `-v` ...) work as in any XNU and are not listed.
 
@@ -159,7 +159,7 @@ beside the code, so the file named in each heading has the full explanation.
 
 | Argument | What the source says |
 | --- | --- |
-| `arcturus` | — |
+| `arcturus` | "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (graphics/arcturus/runtime/ArcturusEngineCA.m, installed as /System/Library/Extensions/DarwinMetal.bundle), and a program that asks Metal for a device gets ours -- CoreAnimation in backboardd among them, which then draws the screen with the GPU… |
 | `fb_beat` | fb_beat=0: at once): frames then follow each other at an even pace whatever each took to draw, as long as there is one for every beat. |
 | `fb_calm_hz` | fb_calm_hz=N (60; 0: no limit): frames a second at most while no finger has been on the screen for CALM_AFTER_MS, when the display refreshes faster. |
 | `fb_diff` | fb_diff=1: which pixels of the panel each frame changed (it costs: the panel's memory is slow to read) |
@@ -179,7 +179,7 @@ beside the code, so the file named in each heading has the full explanation.
 | `fbscale` | fbscale=N: the same points drawn at N pixels a point instead of the iPhone's own scale (fbscale=2 on an iPhone X's 375 x 812 points). |
 | `fbtrace` | fbtrace=N: log the first N calls of every selector (default 3). |
 | `fbwidth` | fbwidth= and fbheight= change the size reported (0: the panel's). |
-| `metal` | With boot-arg metal=1 the service names our Metal plug-in from the start: MetalPluginName "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (graphics/arcturus/runtime/ArcturusEngineCA.m, installed as /System/Library/Extensions/DarwinMetal.bundle), and a program that asks Metal for a device g… |
+| `metal` | With boot-arg metal=1 the service names our Metal plug-in from the start: MetalPluginName "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (graphics/arcturus/runtime/ArcturusEngineCA.m, installed as /System/Library/Extensions/DarwinMetal.bundle), and a program that asks Metal for a device get… |
 | `metal_cpu` | metal_cpu=1: with metal=1, the phone's processor draws whatever the GPU is; metal_cpu=0: it never does; not given: the GPU draws where the engine drives it and the processor on every other phone (slower than a GPU). |
 | `rec_mb` | rec_secs=N [rec_start=S] [rec_mb=M]: from S seconds after the first frame, for N seconds, every frame that is shown is also kept -- one pixel of every REC_STEP in each direction, three bytes a pixel -- in a piece of memory of M megabytes (default 480, which is 520 frames) that is left in place when… |
 | `rec_ring` | rec_ring=1: when the memory is full the recording does not stop but goes on over its oldest frames, so that what it holds at the end is the last of the run: for something that happens once in a long session, the run is ended right after it (five fingers) and the frames before it are there. |

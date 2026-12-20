@@ -2488,7 +2488,7 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
     * compute_average_luma and the compute blurs). A texel fetch has no use for a sampler -- no
     * filter, no addressing beyond the texture's own size -- so it is passed over, and the offset
     * is taken when it is zero, which is every call seen; another is refused. (The first
-    * generation's front end, components/metal/tools/mesa/air, found this on iOS 26.)
+    * generation's front end, graphics/arcturus/tools/mesa/air, found this on iOS 26.)
     */
    bool read_with_sampler = false;
    if (!strcmp(t.op, "read") && in->num_operands > arg &&
