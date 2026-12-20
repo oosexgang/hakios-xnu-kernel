@@ -3,9 +3,8 @@
  * or C-PHY trios: its reset, the common registers with the lanes to enable (from the module file's lane assignment: the macro's data
  * lane 0 and the clock lane; the wide one's three trios), then the two-phase (D-PHY) settings of every lane position or the three-phase
  * (C-PHY) ones of every trio with the row of the data rate's table that covers the rate, the settle count among them, and its
- * interrupts
- * (status only, nothing handled). The settle count is the module file's for the mode (the macro's 20, the wide one's 34, in periods of
- * the 300 MHz timer). Boot-arg cam_settle=N sets it instead.
+ * interrupts (status only, nothing handled). The settle count is the module file's for the mode (the macro's 20, the wide one's 34,
+ * in periods of the 300 MHz timer). Boot-arg cam_settle=N sets it instead.
  */
 #include "camera.h"
 

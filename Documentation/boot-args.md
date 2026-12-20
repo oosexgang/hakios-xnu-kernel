@@ -10,7 +10,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 - Pass them with `--boot-arg NAME=VALUE` to the boot tool, or in the loader's command line.
 - An argument that is not given leaves its feature off unless the text says otherwise: drivers of a phone's
   hardware do nothing until asked.
-- 12 arguments have no comment naming them yet and show "—".
+- 9 arguments have no comment naming them yet and show "—".
 - To document an argument, write a comment with `name=` in it next to where it is read, then run `make docs`.
 - Apple's own boot arguments (`debug=`, `serial=`, `-v` ...) work as in any XNU and are not listed.
 
@@ -153,15 +153,15 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 | Argument | What the source says |
 | --- | --- |
-| `fb_beat` | — |
+| `fb_beat` | fb_beat=1: frames shown on a beat of the refresh rate, at an even pace; fb_beat=0, the default: as soon as the GPU is done with them (the swap queue in MiniIOMobileFramebuffer.h says more) |
 | `fb_calm_hz` | fb_calm_hz=N (60; 0: no limit): frames a second at most while no finger has been on the screen for CALM_AFTER_MS, when the display refreshes faster. |
-| `fb_diff` | Drawn here (a recording, fb_diff; a video's layer of two planes is one more layer). |
+| `fb_diff` | fb_diff=1: which pixels of the panel each frame changed (it costs: the panel's memory is slow to read) |
 | `fb_double` | fb_double=1: the frame is scaled into a copy in ordinary memory first and copied to the panel's memory afterwards. |
 | `fb_filter` | fb_filter=0: the picture is scaled to the panel nearest neighbour, as it once was. |
 | `fb_flip` | Flipping (boot-arg fb_flip, 1 by default where the board names the pipe the firmware scans its framebuffer out through, soc: [display] scanout_pipe, ctl0; board: [screen] flip_region). |
-| `fb_fps` | fb_fps (1, the default): a line a second while something moves, the frames shown in it ("fps:") |
+| `fb_fps` | fb_fps=1, the default: a line a second while something moves, the frames shown in it ("fps:"), the time they moved, the longest of them, how many missed one refresh and how many two; fb_fps=0: none |
 | `fb_hz` | 60 Hz (boot-arg fb_hz=N: at N), with one colour mode, 8-bit RGB. |
-| `fb_queue` | Frame it waited for (fb_queue). |
+| `fb_queue` | fb_queue=N: frames that may wait for the panel, 1 or 2 (the default, for the reason MiniIOMobileFramebuffer.h gives) |
 | `fb_scan` | The panel's own refresh (boot-arg fb_scan, on by default; drivers/video/display_scan.c says where it is read from). |
 | `fb_scan_lead` | fb_scan_lead=US: the first lead from a frame's start to its target, 1000 to 8000 microseconds (default 2000) |
 | `fb_scanout` | fb_scanout (1 by default, with flipping): a frame that is the window server's one surface over the whole display, made in one piece for it (MiniIOSurfaceSetScanout), is not copied at all -- the pipe fetches the surface itself and its scaler stretches it to the panel, as Android's display driver show… |
@@ -334,15 +334,15 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 | Argument | What the source says |
 | --- | --- |
-| `cam` | cam=3 the CSID's test pattern through RDI 0 and IFE-lite 0 into memory, which the loader hands to the host after the run (the first generation's xl camera): the camera subsystem's rails, PLL, clocks, SMMU and blocks without the sensor (capture_tpg() below) |
+| `cam` | cam=N: how far the cameras are taken (the list at the top of this file says more): 1 a look, reading only; 2 the sensor powered up, its chip ID read, and down again; 3 the CSID's test pattern into memory; 4 the sensor's own frames through its CSIPHY; 5 /dev/darwin-camera for Darwin's camera stack (c… |
 | `cam_after` | cam_after=N: how many seconds after the start the camera is looked at (default 20: the system up first) |
-| `cam_fake` | — |
+| `cam_fake` | cam_fake=1 (with cam=5; for QEMU): /dev/darwin-camera without the phone's camera (camera_darwin.c) |
 | `cam_frames` | cam_frames=N: how many frames are taken, 1 to 300 (default 8) |
 | `cam_keep_mb` | Memory in one piece for the host (cam_keep_mb, default 24: a 12-megapixel NV12 picture of cam=5, or two frames of cam=3 and cam=4 up to 12 MB each), taken now, while the system's memory still is in large pieces. |
-| `cam_mode` | table ("resN": boot-arg cam_mode=N, or the mode with the fewest pixels: the macro's 1600x1200 RAW10 on one lane at 665.6 Mbit/s, 30 frames a second; the wide one's 1920x1080 RAW10 on three C-PHY trios at 3.11 Gbit/s each, 120 frames a second); the sensor's CSIPHY, CSID-lite 0's RX from that PHY and… |
-| `cam_pattern` | The OV02B10's own colour bars (cam_pattern=1) are still taken for GBRG, as before: the module file says nothing of them. |
+| `cam_mode` | cam_mode=N: the sensor's mode N of its module file's table; else, or past its end, the one with the fewest pixels |
+| `cam_pattern` | cam_pattern=1: the sensor's own colour bars, where its module file has them, rather than its picture |
 | `cam_sensor` | — |
-| `cam_settle` | — |
+| `cam_settle` | cam_settle=N: the CSIPHY's settle count, in periods of its 300 MHz timer, instead of the module file's |
 
 ### `drivers/media/camera_darwin.c`
 
@@ -350,8 +350,8 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | --- | --- |
 | `cam_fake_fps` | cam_fake_fps: frames a second (default 5: QEMU's processor is slow). |
 | `cam_gain` | — |
-| `cam_mode` | (a cam_mode that cannot be used: the usual mode instead.) Neither: no frames in this run, and said so to whoever opens the node -- it stays there, and was opened and read as if the camera were coming, each read waiting its 15 s for frames nothing would make, and each DARWIN_CAMERA_SENSOR taken and n… |
-| `cam_pattern` | sensor's (its one test pattern table is empty), so cam_pattern=1 gives it the CSID's. |
+| `cam_mode` | cam_mode=N: the sensor's mode N of its module file's table; one that cannot be used, or none: its usual one |
+| `cam_pattern` | What the frames are (boot-arg cam_pattern=N): 0 the sensor's picture; 1 colour bars -- the sensor's own, where its module file has a table for them (Android's "testPatternData"), else the CSID's; 2 the CSID's colour bars (no sensor at all). |
 | `cam_shutter` | — |
 
 ### `drivers/media/camera_sensor.c`
