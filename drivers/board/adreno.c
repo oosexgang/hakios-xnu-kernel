@@ -111,6 +111,7 @@
 #include "cache.h"
 #include "adreno_profile.h"
 
+#include "firmware.h"
 #include "board.h"
 #include "log.h"
 #include "time.h"
@@ -1509,7 +1510,6 @@ step_trustzone(void)
  */
 static bool image_asked_quietly;        /* image_file() says nothing: is the file there at all */
 
-extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
 static const uint8_t *
 image_file(const char *directory, const char *name, uint64_t *size)
 {

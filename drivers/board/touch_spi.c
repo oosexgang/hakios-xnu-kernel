@@ -25,11 +25,11 @@
 #include <sys/systm.h>
 
 #define TOUCH_BUS_NAME          "touch"
+#include "firmware.h"
 #include "touch_spi_bus.h"          /* the pins, the supplies, the engine's clocks, a transfer, all of it off again */
 #include "synaptics_tcm.h"
 #include "novatek_ts.h"
 
-extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);   /* board/image.c */
 extern const uint8_t *darwin_firmware_pack_file(uint32_t index, const char **name, uint64_t *size);
 
 #define SPI_PIECE               2048            /* a longer write is made of pieces of this */

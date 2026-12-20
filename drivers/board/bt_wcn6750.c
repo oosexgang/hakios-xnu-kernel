@@ -47,6 +47,7 @@
 #include <sys/board/bt.h>
 
 #define DARWIN_MMIO_SYNC        /* (each write reaches the device before the next line runs, as before) */
+#include "firmware.h"
 #include "board.h"
 #include "log.h"
 #include "mmio.h"
@@ -64,7 +65,6 @@ extern void gic_v3_spi_mask(uint32_t intid);
 extern void gic_v3_spi_unmask(uint32_t intid);
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern kern_return_t thread_terminate(thread_t thread);
-extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);   /* board/image.c */
 
 /* ---- where things are ---------------------------------------------------------------------------------------- */
 

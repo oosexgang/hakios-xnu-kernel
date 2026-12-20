@@ -16,6 +16,7 @@
 #include <sys/errno.h>
 
 #include "kernel.h"
+#include "firmware.h"
 #include "board.h"
 #include "mmio.h"
 #include "time.h"
@@ -626,7 +627,6 @@ wait_event(bool version)
 
 /* ---- the firmware: the patch to the controller's ROM and its configuration (board/bt_qca.h) ------------------- */
 
-extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);     /* board/image.c */
 
 /* The controller's answer to segment NUMBER: true when it took it. Other events before it are passed over (at most
  * 16, within 2 s: a segment of the patch is written into the controller's RAM before it answers). */

@@ -22,9 +22,8 @@
 #include <sys/systm.h>
 #include <miscfs/apfs/apfs_lib.h>
 
+#include "firmware.h"
 #include "kernel.h"
-
-const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
 
 /* ---- APFS ---- */
 
