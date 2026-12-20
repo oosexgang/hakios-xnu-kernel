@@ -147,6 +147,7 @@ job "jb_preinstall_test (the packages put into the prefix of tweaks (components/
 
 job "qemu_helpers_test (what the QEMU boot test judges with (workbench/tone_in_wav.py, workbench/screen_shows_draw.py))" python qemu_helpers_test
 
+job "uapi_test (what the kernel says to programs, include/uapi)" python uapi_test
 job "bootargs_test (boot-args reference (tools/bootargs.py))" python bootargs_test
 
 job "porting_test (Documentation/porting.md on a made-up phone)" "$HERE/porting_test.sh"
@@ -294,7 +295,7 @@ sed -n '/^\/\* ---- backboardd: the touch screen and the buttons/,/^\/\* ---- bi
 	"$HERE/../userland/userland/src/inject26.c" > "$WORK/inject26/inject26_input.c"
 if grep -q '^input_thread(' "$WORK/inject26/inject26_input.c"; then
 	job "backboard_input_test (host$SANITIZED)" scenario_test "" backboard_input_test "$CC" "${HOST_FLAGS[@]}" "${PLAIN_FLAGS[@]}" \
-		"${SANITIZE[@]}" -I"$WORK/inject26" -I"$HERE/../userland/userland/src" "$HERE/backboard_input_test.c"
+		"${SANITIZE[@]}" -I"$WORK/inject26" -I"$HERE/../userland/userland/src" -I"$HERE/../include/uapi" "$HERE/backboard_input_test.c"
 else
 	echo "FAIL: no input part between the two lines in userland/userland/src/inject26.c"
 	failed=1
@@ -308,7 +309,7 @@ sed -n '/^\/\* ---- backboardd: the touch screen and the buttons/,/^\/\* ---- co
 	"$HERE/../userland/userland/src/inject.c" > "$WORK/inject/inject_input.c"
 if grep -q '^input_thread(' "$WORK/inject/inject_input.c"; then
 	job "backboard_input16_test (host$SANITIZED)" scenario_test "" backboard_input16_test "$CC" "${HOST_FLAGS[@]}" "${PLAIN_FLAGS[@]}" \
-		"${SANITIZE[@]}" -I"$WORK/inject" -I"$HERE/../userland/userland/src" "$HERE/backboard_input16_test.c"
+		"${SANITIZE[@]}" -I"$WORK/inject" -I"$HERE/../userland/userland/src" -I"$HERE/../include/uapi" "$HERE/backboard_input16_test.c"
 else
 	echo "FAIL: no input part between the two lines in userland/userland/src/inject.c"
 	failed=1

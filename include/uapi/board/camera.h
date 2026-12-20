@@ -1,6 +1,5 @@
 /*
- * /dev/darwin-camera: the phone's cameras for Darwin (boot-arg cam=5; the kernel's bsd/dev/board/camera.c,
- * whose bsd/sys/board/camera.h this is a copy of).
+ * /dev/darwin-camera: the phone's cameras for Darwin (boot-arg cam=5; bsd/dev/board/camera.c).
  *
  *   open()   the first one powers the sensor up and starts its frames (the sensor's mode: boot-arg
  *            cam_mode, else the module file's 4000x3000 one); the last close puts everything down
@@ -11,8 +10,8 @@
  *            EIO when the camera has had a fault: it stays off for the rest of the run.
  *   write()  commands: a struct darwin_camera_command, then what it says follows.
  */
-#ifndef _SYS_DARWIN_CAMERA_H_
-#define _SYS_DARWIN_CAMERA_H_
+#ifndef _UAPI_BOARD_CAMERA_H_
+#define _UAPI_BOARD_CAMERA_H_
 
 #include <stdint.h>
 
@@ -71,4 +70,4 @@ struct darwin_camera_command {
 _Static_assert(sizeof(struct darwin_camera_frame) == 120, "a frame's header is 120 bytes");
 _Static_assert(sizeof(struct darwin_camera_command) == 24, "a command is 24 bytes");
 
-#endif /* _SYS_DARWIN_CAMERA_H_ */
+#endif /* _UAPI_BOARD_CAMERA_H_ */

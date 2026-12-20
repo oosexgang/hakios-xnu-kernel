@@ -1,46 +1,13 @@
 /*
- * /dev/darwin-audio: the sound Darwin plays, on its way to whatever can make it heard.
- *
- * Darwin expects its output devices from Apple's audio drivers through IOAudio2; neither exists
- * here. Instead the audio server (mediaserverd) is given a plug-in of ours that presents one
- * stereo output device, and the plug-in writes what the server has mixed for that device
- * here. In the kernel the samples go to a sink -- a driver for something that plays them --
- * and, if asked for, into a recording that outlives the kernel (see dev/board/audio.c).
- *
- *   write(): whole frames in the format below. Never blocks: the writer is the audio server's
- *            real-time thread, which paces itself (48000 frames a second while anything
- *            plays, nothing at all otherwise). What the sink cannot take is dropped.
+ * Sound inside the kernel: the sinks /dev/darwin-audio's frames go to, the phone's speakers and what guards them, the audio DSP's
+ * messages, the microphones. What a program sees of it: sys/board/uapi/audio.h.
  */
-#ifndef _SYS_DARWIN_AUDIO_H_
-#define _SYS_DARWIN_AUDIO_H_
+#ifndef _SYS_BOARD_AUDIO_H_
+#define _SYS_BOARD_AUDIO_H_
 
-#include <stdint.h>
-
-#define DARWIN_AUDIO_DEVICE    "/dev/darwin-audio"
-
-/* The one format: 16-bit signed little-endian samples, left then right. */
-#define DARWIN_AUDIO_RATE      48000
-#define DARWIN_AUDIO_CHANNELS  2
-#define DARWIN_AUDIO_FRAME     4       /* bytes */
-
-/*
- * ioctl(DARWIN_AUDIO_SET_VOLUME): the speakers' volume, as Darwin sets it on the plug-in's volume
- * control -- how many eighths of a dB under the loudest they may play, and whether they are
- * muted (Darwin's volume at 0). The loudest is the kernel's to say (on the phone: Android's own
- * level less sound_below, board/sound.c); the plug-in only says how far under it.
- */
-#include <sys/ioccom.h>
-
-struct darwin_audio_volume {
-	uint32_t below;                 /* eighths of a dB, at most DARWIN_AUDIO_BELOW_MOST */
-	uint32_t muted;
-};
-#define DARWIN_AUDIO_BELOW_MOST (120 * 8)       /* further under than any amplifier goes (EINVAL past it) */
-_Static_assert(sizeof(struct darwin_audio_volume) == 8, "the volume is 8 bytes (the ioctl's number carries the size)");
-#define DARWIN_AUDIO_SET_VOLUME _IOW('r', 1, struct darwin_audio_volume)
-
-#ifdef KERNEL
 #include <stdbool.h>
+#include <stdint.h>
+#include <sys/board/uapi/audio.h>
 
 /*
  * For drivers. A sink is offered frames as they are written and says how many it took (the
@@ -136,6 +103,5 @@ void darwin_adsp_apr_events_second(darwin_apr_events_t handler);
 bool darwin_audio_recording_mic(void);
 void darwin_mic_dsp_up(void);          /* the DSP's audio services are up (adsp=1): boot-arg mic=N begins */
 void darwin_mic_dsp_down(void);        /* before the DSP is shut down at the run's end: what the microphones' path asked for given back */
-#endif
 
-#endif /* _SYS_DARWIN_AUDIO_H_ */
+#endif /* _SYS_BOARD_AUDIO_H_ */

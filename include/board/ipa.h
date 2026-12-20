@@ -14,7 +14,6 @@
 #ifndef _SYS_DARWIN_IPA_H_
 #define _SYS_DARWIN_IPA_H_
 
-#ifdef KERNEL
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -55,5 +54,4 @@ void darwin_cell_session(bool up, uint32_t address, uint32_t mask, uint32_t gate
 /* Make en1 on the IPA's data path once darwin_ipa_data_setup() has succeeded. */
 void darwin_cell_attach(void);
 
-#endif /* KERNEL */
 #endif /* _SYS_DARWIN_IPA_H_ */

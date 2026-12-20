@@ -67,16 +67,14 @@ kconfig:
 	tools/kconfig.py check
 	tools/kconfig.py list $(FRAGMENTS)
 
-# every header the build makes (build/boards), and the ones user space shares with the kernel (build/headers)
+# every header the build makes (build/boards)
 .PHONY: headers
 headers:
 	tools/gen_headers.py $(FRAGMENTS)
-	tools/gen_headers.py --user
 
 .PHONY: kconfig-check
 kconfig-check:
 	tools/kconfig.py check
-	tools/gen_headers.py --user --out build/headers
 
 .PHONY: boards-check
 boards-check:

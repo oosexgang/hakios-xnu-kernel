@@ -65,7 +65,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "../../userland/userland/src/board/audio.h"
+#include "../../include/uapi/board/audio.h"
 
 /* ---- the AudioServerPlugIn interface (macOS: CoreAudio/AudioServerPlugIn.h, AudioHardwareBase.h) ---- */
 

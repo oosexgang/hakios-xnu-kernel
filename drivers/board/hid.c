@@ -22,7 +22,7 @@
 #include <sys/systm.h>
 #include <sys/uio.h>
 #include <sys/board/drivers.h>
-#include <sys/board/input.h>
+#include <sys/board/hid.h>
 
 #include "log.h"
 

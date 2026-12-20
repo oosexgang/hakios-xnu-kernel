@@ -101,7 +101,7 @@ LD="-Wl,-e,_start -Wl,-pagezero_size,0x100000000"
 # at run time). Override with DARWIN_SDK.
 DARWIN_SDK=${DARWIN_SDK:-${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk}
 [ -d "$DARWIN_SDK" ] || { [ -n "$XNU_HOST_DARWIN" ] && DARWIN_SDK=$(/usr/bin/xcrun --sdk iphoneos --show-sdk-path); }
-DYN="xnu-clang -arch $ARCH -isysroot $DARWIN_SDK -O1"
+DYN="xnu-clang -arch $ARCH -isysroot $DARWIN_SDK -I../../include/uapi -O1"   # (include/uapi: what the kernel says to programs)
 DARWIN_FW=${DARWIN_FW:-../darwin165}   # DARWIN_FW=../darwin26 for the Darwin 26 system (darwin26/fetch.sh)
 CACHE=${CACHE:-$DARWIN_FW/20F66__iPhone10,3_6}
 # darwin165/rootfs and darwin165/cryptex must be this copy's own directories of hard links, the way

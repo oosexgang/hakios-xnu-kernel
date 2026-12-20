@@ -51,7 +51,9 @@
 #include <unistd.h>
 
 #include "board/gl.h"
+#include "board/hid.h"
 #include "board/input.h"
+#include "board/motion.h"
 
 extern const void *_dyld_get_shared_cache_range(size_t *length);
 
@@ -1079,9 +1081,9 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 /* ---- backboardd: the motion sensors, and the device's orientation from them ------------------------- */
 
 /*
- * The kernel has the phone's accelerometer, gyroscope and magnetometer from its sensor hub (bsd/dev/darwin_ssc.c,
+ * The kernel has the phone's accelerometer, gyroscope and magnetometer from its sensor hub (bsd/dev/board/ssc.c,
  * boot-arg sensors=1): their latest samples in sysctl kern.darwin.motion, in Android's frame and units, as float
- * bits (sys/darwin_motion.h). They become HID services of ours here, where an iPhone's sensor processor has them:
+ * bits (include/uapi/board/motion.h). They become HID services of ours here, where an iPhone's sensor processor has them:
  *   - the device's orientation, {0x20, 0x8a} built in, which locationd's CLOrientationNotifier opens (an iPhone 11's
  *     comes from its sensor processor) and from which CoreMotion gives backboardd the orientation the interface
  *     turns with: event 10 (device orientation) with usage 0x64 + n (1 portrait, 2 upside down, 3 landscape left,
@@ -1092,28 +1094,6 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
  * Apple's frame is Android's (x right, y up the screen, z out of it); its acceleration is the opposite of
  * Android's and in g: flat on its back an iPhone reads z = -1 where Android reads +9.8.
  */
-struct darwin_motion_sample {
-	uint64_t time, hub_time;
-	uint32_t v[3];
-	int32_t accuracy;
-	uint32_t count;
-};
-#define MOTION_SENSORS                  7       /* accelerometer, gyroscope, magnetometer, light, proximity, steps, pick-up */
-struct darwin_motion {
-	uint32_t version, streaming, found, rate[MOTION_SENSORS];
-	struct darwin_motion_sample sample[MOTION_SENSORS];
-};
-/* every sample of the last MOTION_RING of each (kern.darwin.motion_ring): each is sent, at its own time */
-#define MOTION_RING                     32
-struct darwin_motion_ring {
-	uint32_t version, count[MOTION_SENSORS];
-	struct {
-		uint64_t time;
-		uint32_t v[3];
-		int32_t accuracy;
-	} sample[MOTION_SENSORS][MOTION_RING];
-};
-
 extern IOHIDEventRef IOHIDEventCreateDeviceOrientationEventWithUsage(CFAllocatorRef allocator, uint64_t time, uint32_t usage,
     uint32_t options);
 extern IOHIDEventRef IOHIDEventCreateVendorDefinedEvent(CFAllocatorRef allocator, uint64_t time, uint32_t page, uint32_t usage,
@@ -1233,7 +1213,7 @@ motion_light(const struct darwin_motion_ring *r)
 		return;
 	}
 	if (count != motion.light_seen) {
-		float lux = float_of(r->sample[3][(count - 1) % MOTION_RING].v[0]);
+		float lux = float_of(r->sample[3][(count - 1) % DARWIN_MOTION_RING].v[0]);
 
 		motion.light_seen = count;
 		motion.lux = lux < 0 ? 0 : (uint32_t)(lux + 0.5f);
@@ -1273,7 +1253,7 @@ motion_proximity(const struct darwin_motion_ring *r)
 	}
 	if (count != motion.proximity_seen) {
 		motion.proximity_seen = count;
-		near = r->sample[4][(count - 1) % MOTION_RING].v[0] != 0;
+		near = r->sample[4][(count - 1) % DARWIN_MOTION_RING].v[0] != 0;
 	}
 	if (near < 0 || near == motion.near || motion.proximity_ours->detection_mode <= 0) {
 		return;
@@ -1400,12 +1380,12 @@ motion_tick(void)
 	for (int s = 0; s < 3; s++) {
 		uint32_t count = r.count[s];
 
-		if (count - motion.seen[s] > MOTION_RING) {
-			motion.seen[s] = count - MOTION_RING;
+		if (count - motion.seen[s] > DARWIN_MOTION_RING) {
+			motion.seen[s] = count - DARWIN_MOTION_RING;
 		}
 		for (uint32_t c = motion.seen[s] + 1; c <= count && count != motion.seen[s]; c++) {
-			const uint32_t *v = r.sample[s][(c - 1) % MOTION_RING].v;
-			uint64_t time = r.sample[s][(c - 1) % MOTION_RING].time;
+			const uint32_t *v = r.sample[s][(c - 1) % DARWIN_MOTION_RING].v;
+			uint64_t time = r.sample[s][(c - 1) % DARWIN_MOTION_RING].time;
 			double x = float_of(v[0]), y = float_of(v[1]), z = float_of(v[2]);
 			IOHIDEventRef event;
 

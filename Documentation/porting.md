@@ -242,7 +242,7 @@ feature named after the part and the wiring it expects (`touch-goodix`, `haptic-
   and its test to start from, and the headers a driver has at hand: the SoC's pins, I2C by hand on
   two of them, the PMICs, RPMh. On a chip nobody has run, [chipsets.md](chipsets.md#the-shared-helpers-on-a-new-chip)
   says what each of those headers takes for granted of it (one block of pins, the PMIC arbiter's version, ...). `board/fts.c`, `board/touch_spi.c` and `board/ft5x06.c` beside `board/goodix.c` show
-  parts of a kind: four touch drivers, one interface to Darwin (`/dev/darwin-touch`, `bsd/sys/board/input.h`).
+  parts of a kind: four touch drivers, one interface to Darwin (`/dev/darwin-touch`, `bsd/sys/board/uapi/input.h`).
 
 [drivers.md](drivers.md) lists every driver with the part it is for and how tied to one phone it is.
 Touch first: without it the phone is a picture.

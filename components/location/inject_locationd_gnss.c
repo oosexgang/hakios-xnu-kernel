@@ -42,6 +42,8 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
 
+#include "../../include/uapi/board/motion.h"
+
 extern int proc_pidpath_audittoken(audit_token_t *token, void *buffer, uint32_t buffersize);
 extern bool $s7CoreGPS11isAvailableSbyF(void) __asm__("_$s7CoreGPS11isAvailableSbyF");
 
@@ -255,19 +257,6 @@ hk_bootstrap_look_up(mach_port_t bp, const char *service_name, mach_port_t *sp)
  *    the time of the last step and the start of the walk, the stride in metres and the cadence (steps a second), and
  *    the time walked; floors 0 (no barometer); workout type 0x1a, as the processor's.
  */
-struct darwin_motion_sample {
-	uint64_t time, hub_time;
-	uint32_t v[3];
-	int32_t accuracy;
-	uint32_t count;
-};
-#define MOTION_SENSORS 7
-#define MOTION_STEPS 5
-struct darwin_motion {
-	uint32_t version, streaming, found, rate[MOTION_SENSORS];
-	struct darwin_motion_sample sample[MOTION_SENSORS];
-};
-
 #define STEP_ENTRY_SIZE         0xc8
 #define STEP_TYPE_DESCRIPTOR    0x1081c00ed926357ull
 static const struct {
@@ -346,7 +335,7 @@ steps_tick(void)
 	if (sysctlbyname("kern.darwin.motion", &m, &size, NULL, 0) != 0 || size != sizeof(m) || m.version != 3) {
 		return;
 	}
-	s = &m.sample[MOTION_STEPS];
+	s = &m.sample[DARWIN_MOTION_STEPS];
 	{
 		/* diagnostics: with /private/var/root/steps.test present, its number is the step counter (a test without walking) */
 		FILE *test = fopen("/private/var/root/steps.test", "r");

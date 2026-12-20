@@ -27,7 +27,9 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "../userland/userland/src/board/input.h"
+#include "../include/uapi/board/hid.h"
+#include "../include/uapi/board/input.h"
+#include "../include/uapi/board/motion.h"
 
 /* ---- what the code needs of Darwin's headers --------------------------------------------------- */
 
