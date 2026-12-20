@@ -94,12 +94,14 @@ F:	drivers/board/board.c
 F:	drivers/board/board.h
 F:	drivers/board/soc.c
 F:	drivers/board/soc.h
+F:	drivers/board/bringup.h
 F:	drivers/board/drivers.c
 F:	samples/device-repo/
 T:	workbench/boards_test.py
 T:	workbench/device_test.py
 T:	workbench/board_test.c
 T:	workbench/soc_test.c
+T:	workbench/bringup_test.c
 T:	workbench/drivers_list_test.c
 T:	workbench/porting_test.sh
 T:	workbench/qupclocks_test.py
