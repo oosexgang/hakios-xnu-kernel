@@ -462,6 +462,22 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 }
 @end
 
+@interface DarwinReflBufferBinding : DarwinReflBinding <MTLBufferBinding> {
+@public
+	NSUInteger _alignment, _dataSize;
+	MTLDataType _dataType;
+	MTLStructType *_struct;
+	MTLPointerType *_pointer;
+	/* a set's layout, for an encoder: by member its [[id]], byte offset, element bytes, elements, and whether a number */
+	BOOL _isSet;
+	NSUInteger _setCount;
+	NSUInteger *_ids, *_offsets, *_strides, *_lengths;
+	BOOL *_data;
+}
+- (void)darwinLayOut:(NSArray *)members;
+- (id)darwinEncoderWithDevice:(id)device;
+@end
+
 @interface ArcturusDepthStencilState : NSObject <MTLDepthStencilState> {
 	id<MTLDevice> _device;
 	NSString *_label;
@@ -762,6 +778,11 @@ bool hm_shared_cache_parent(const char *dir);
 /* texture_layout.m */
 void hm_tight_level(NSUInteger width, NSUInteger height, NSUInteger levels, unsigned bw, unsigned bh, unsigned bytes, NSUInteger level,
 	       NSUInteger *offset, NSUInteger *rowBytes, NSUInteger *rows);
+
+/* reflection.m */
+MTLRenderPipelineReflection *hm_refl_render(MTLRenderPipelineDescriptor *descriptor);
+MTLComputePipelineReflection *hm_refl_compute(id function);
+BOOL hm_layered(unsigned type);
 
 /* ArcturusEngineCA.m */
 extern id (*hm_orig_fn_name)(id, SEL, NSString *);
