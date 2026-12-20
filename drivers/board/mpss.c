@@ -442,7 +442,8 @@ show_crash_reason(void)
 
 /* ---- the doorbells, and the mailbox to the always-on processor (board/wifi.c, steps 2 and 7) ------ */
 
-#include "ipc.h"                     /* the mailbox's words and the doorbells' registers */
+#include "ipc.h"                     /* the doorbells' registers */
+#include "aop_mailbox.h"             /* a message to the always-on processor */
 
 static struct block aoss = { "mailbox", 0x0c300000, 0x400 };
 
@@ -482,121 +483,48 @@ doorbells(void)
 	}
 }
 
-static uint32_t our_box;                /* where in the message memory our mailbox is; 0: not open */
+static struct aop_mailbox mailbox;       /* (its box: 0 until it is open) */
 
-static bool
-mailbox_wait(uint32_t offset, uint32_t value, uint32_t ms)
-{
-	for (uint32_t i = 0; i < ms * 10; i++) {
-		if (rd(aoss.base + offset) == value) {
-			return true;
-		}
-		sleep_us(100);
-	}
-	return rd(aoss.base + offset) == value;
-}
-
-static void
-ring_aop(void)
-{
-	wr(ipcc.base + IPCC_SEND, IPCC_AOP << 16 | 0);
-}
-
-/* Linux's qmp_open(), as board/wifi.c does it; what is done already is found done. Under the mailbox's lock. */
+/* The mailbox to the always-on processor opened, or found open (another driver's start, a kernel before this one). Under its lock. */
 static bool
 mailbox_open(void)
 {
-	uint32_t box, size;
+	const char *problem;
+	bool was_open;
 
 	need(&aoss);
 	need(&ipcc);
-	if (get(&aoss, "magic", QMP_MAGIC) != QMP_MAGIC_VALUE || get(&aoss, "version", QMP_VERSION) != 1) {
-		printf("mpss: %u: not a mailbox this knows\n", step);
+	mailbox.at = aoss.base;
+	mailbox.size = aoss.size;
+	mailbox.doorbells = ipcc.base;
+	problem = aop_open(&mailbox, &was_open);
+	if (problem != NULL) {
+		printf("mpss: %u: %s\n", step, problem);
 		return false;
 	}
-	box = get(&aoss, "our mailbox", QMP_OUR_BOX);
-	size = get(&aoss, "our mailbox's size", QMP_OUR_BOX_SIZE);
-	if (!qmp_box_usable(box, size, aoss.size)) {
-		printf("mpss: %u: our mailbox is not where a message fits\n", step);
-		return false;
-	}
-	if (rd(aoss.base + QMP_OUR_LINK) == QMP_UP && rd(aoss.base + QMP_OUR_LINK_ACK) == QMP_UP &&
-	    rd(aoss.base + QMP_OUR_CHANNEL) == QMP_UP && rd(aoss.base + QMP_THEIR_CHANNEL) == QMP_UP &&
-	    rd(aoss.base + QMP_OUR_CHANNEL_ACK) == QMP_UP) {
-		printf("mpss: %u: the mailbox is open already (the Wi-Fi's start, or a kernel before this one, opened it)\n", step);
-		our_box = box;
-		return true;
-	}
-	put(&aoss, "their link, seen by us", QMP_THEIR_LINK_ACK, rd(aoss.base + QMP_THEIR_LINK));
-	put(&aoss, "our link", QMP_OUR_LINK, QMP_UP);
-	ring_aop();
-	if (!mailbox_wait(QMP_OUR_LINK_ACK, QMP_UP, 1000)) {
-		printf("mpss: %u: THE ALWAYS-ON PROCESSOR DOES NOT ACKNOWLEDGE OUR LINK within a second; taken down again\n", step);
-		put(&aoss, "our link", QMP_OUR_LINK, QMP_DOWN);
-		ring_aop();
-		return false;
-	}
-	put(&aoss, "our channel", QMP_OUR_CHANNEL, QMP_UP);
-	ring_aop();
-	if (!mailbox_wait(QMP_THEIR_CHANNEL, QMP_UP, 1000)) {
-		printf("mpss: %u: THE ALWAYS-ON PROCESSOR DOES NOT OPEN ITS CHANNEL within a second; ours is taken down again\n", step);
-		put(&aoss, "our channel", QMP_OUR_CHANNEL, QMP_DOWN);
-		put(&aoss, "our link", QMP_OUR_LINK, QMP_DOWN);
-		ring_aop();
-		return false;
-	}
-	put(&aoss, "their channel, seen by us", QMP_THEIR_CHANNEL_ACK, QMP_UP);
-	ring_aop();
-	if (!mailbox_wait(QMP_OUR_CHANNEL_ACK, QMP_UP, 1000)) {
-		printf("mpss: %u: THE ALWAYS-ON PROCESSOR DOES NOT ACKNOWLEDGE OUR CHANNEL within a second; taken down again\n", step);
-		put(&aoss, "our channel", QMP_OUR_CHANNEL, QMP_DOWN);
-		put(&aoss, "our link", QMP_OUR_LINK, QMP_DOWN);
-		ring_aop();
-		return false;
-	}
-	printf("mpss: %u: THE MAILBOX TO THE ALWAYS-ON PROCESSOR IS OPEN\n", step);
-	our_box = box;
+	printf("mpss: %u: THE MAILBOX TO THE ALWAYS-ON PROCESSOR IS OPEN%s\n", step, was_open ? ", and was already" : "");
 	return true;
 }
 
-/* A message to the always-on processor (Linux's qmp_send()), under the lock the Wi-Fi's start takes too. */
+/* A message to the always-on processor, under the lock every driver that has one for it takes. */
 static bool
 mailbox_send(const char *text)
 {
-	uint32_t words[QMP_MESSAGE / 4] = { 0 };
-	bool sent = false;
+	const char *problem = AOP_SAYS_NOT_OPEN;
 
 	if (!leaving) {
 		lck_mtx_lock(&darwin_aop_mailbox_lock);
 	}
-	if (our_box == 0 && (leaving || !mailbox_open())) {
-		goto out;
+	if (mailbox.box != 0 || (!leaving && mailbox_open())) {
+		printf("mpss: %u: about to tell the always-on processor \"%s\"\n", step, text);
+		snprintf(last_write, sizeof(last_write), "step %u sent the always-on processor a message", step);
+		problem = aop_send(&mailbox, text);
 	}
-	strlcpy((char *)words, text, sizeof(words));
-	printf("mpss: %u: about to tell the always-on processor \"%s\"\n", step, text);
-	snprintf(last_write, sizeof(last_write), "step %u sent the always-on processor a message", step);
-	if (rd(aoss.base + our_box) != 0) {
-		printf("mpss: %u: our mailbox still holds a message of %u bytes: not sent\n", step, rd(aoss.base + our_box));
-		goto out;
-	}
-	for (unsigned i = 0; i < QMP_MESSAGE / 4; i++) {
-		wr(aoss.base + our_box + 4 + 4 * i, words[i]);
-	}
-	wr(aoss.base + our_box, QMP_MESSAGE);
-	(void)rd(aoss.base + our_box);
-	ring_aop();
-	if (!mailbox_wait(our_box, 0, 1000)) {
-		printf("mpss: %u: THE ALWAYS-ON PROCESSOR DOES NOT TAKE THE MESSAGE within a second; it is taken back\n", step);
-		wr(aoss.base + our_box, 0);
-		goto out;
-	}
-	printf("mpss: %u: the always-on processor has taken it\n", step);
-	sent = true;
-out:
 	if (!leaving) {
 		lck_mtx_unlock(&darwin_aop_mailbox_lock);
 	}
-	return sent;
+	printf("mpss: %u: %s\n", step, problem == NULL ? "the always-on processor has taken it" : problem);
+	return problem == NULL;
 }
 
 /* ---- RPMh: the DSP's two rails, asked for while it boots ------------------------------------------------ */

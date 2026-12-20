@@ -520,7 +520,7 @@ doorbells_own_only(void)
 	rings(IPCC_WPSS, IPCC_SMP2P);
 	rings(2, IPCC_GLINK);
 	image_written = true;
-	our_box = 0x100;
+	mailbox = (struct aop_mailbox){ .at = aoss.base, .size = aoss.size, .doorbells = ipcc.base, .box = 0x100 };
 	aoss_regs[0x100 / 4] = 64;
 	CHECK(!step_start(), "the start goes no further than the mailbox");
 	CHECK(!still_pending(IPCC_WPSS, IPCC_SMP2P) && was_cleared(IPCC_WPSS, IPCC_SMP2P), "the DSP's old ring is cleared");
