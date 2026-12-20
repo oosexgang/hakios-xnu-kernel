@@ -815,9 +815,14 @@ arcturus_engine_texture *hm_memoryless_take(unsigned type, unsigned format, unsi
 void hm_memoryless_give(arcturus_engine_texture *t, unsigned type, unsigned format, unsigned width, unsigned height, unsigned levels,
 		   MTLTextureUsage usage);
 
-/* ArcturusEngineCA.m */
+/* device_textures.m */
+uint64_t hm_next_resource_id(void);
 NSUInteger hm_target_samples(NSUInteger asked); /* metal_max_samples: the samples a multisample target is given */
+BOOL hm_compress_rt_ok(void);
+
+/* ArcturusEngineCA.m */
 BOOL hm_fps_on(void);
+BOOL hm_timeline_on(void); /* metal_fps=timeline */
 void hm_prewarm_start(void);
 void hm_note_constants(const void *program, NSString *constants);
 BOOL hm_tracing(void);
