@@ -72,6 +72,7 @@ void darwin_spmi_unlock(void) { }
 #include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
+#include "board/camera_csiphy.c"
 #include "board/camera_sensor.c"
 #include "board/camera_capture.c"
 #include "board/camera_clock.c"
@@ -752,7 +753,7 @@ csiphy_kinds(void)
 	phy_writes = log;
 
 	phy_count = 0;
-	CHECK(csiphy_up(4, false, 0x3210, 0x1234, 0), "D-PHY: %s", log_text);
+	CHECK(camera_csiphy_up(4, false, 0x3210, 0x1234, 0), "D-PHY: %s", log_text);
 	CHECK(phy_count == 10 + 4 * 17 + 19 + 2 * 11 + 2, "D-PHY: %u writes", phy_count);
 	CHECK(phy_wrote(0x814, &value) == 2 && value == 0xd5, "the lanes enabled: %#x", value);
 	CHECK(phy_wrote(0x008, &value) == 1 && value == 0x34 && phy_wrote(0x708, &value) == 1 && value == 0x34, "the settle count's low byte");
@@ -761,7 +762,7 @@ csiphy_kinds(void)
 
 	for (unsigned r = 0; r < countof(rates); r++) {
 		phy_count = 0;
-		CHECK(csiphy_up(3, true, 0x210, 0x1234, rates[r].bits), "C-PHY at %llu: %s", (unsigned long long)rates[r].bits, log_text);
+		CHECK(camera_csiphy_up(3, true, 0x210, 0x1234, rates[r].bits), "C-PHY at %llu: %s", (unsigned long long)rates[r].bits, log_text);
 		CHECK(phy_count == 10 + 3 * (7 + 26 + 3) + (rates[r].rb4 ? 3 : 0) + 2 * 11 + 2, "C-PHY at %llu: %u writes",
 		    (unsigned long long)rates[r].bits, phy_count);
 		CHECK(phy_wrote(0x814, &value) == 2 && value == 0x2a, "the trios enabled: %#x", value);

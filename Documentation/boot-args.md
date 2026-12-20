@@ -10,7 +10,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 - Pass them with `--boot-arg NAME=VALUE` to the boot tool, or in the loader's command line.
 - An argument that is not given leaves its feature off unless the text says otherwise: drivers of a phone's
   hardware do nothing until asked.
-- 9 arguments have no comment naming them yet and show "—".
+- 10 arguments have no comment naming them yet and show "—".
 - To document an argument, write a comment with `name=` in it next to where it is read, then run `make docs`.
 - Apple's own boot arguments (`debug=`, `serial=`, `-v` ...) work as in any XNU and are not listed.
 
@@ -347,7 +347,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `cam_mode` | table ("resN": boot-arg cam_mode=N, or the mode with the fewest pixels: the macro's 1600x1200 RAW10 on one lane at 665.6 Mbit/s, 30 frames a second; the wide one's 1920x1080 RAW10 on three C-PHY trios at 3.11 Gbit/s each, 120 frames a second); the sensor's CSIPHY, CSID-lite 0's RX from that PHY and… |
 | `cam_pattern` | The OV02B10's own colour bars (cam_pattern=1) are still taken for GBRG, as before: the module file says nothing of them. |
 | `cam_sensor` | — |
-| `cam_settle` | cam_settle=N sets it instead. |
+| `cam_settle` | — |
 | `cam_shutter` | — |
 
 ### `drivers/media/camera_sensor.c`

@@ -165,6 +165,7 @@ void darwin_spmi_unlock(void) { }
 #include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
+#include "board/camera_csiphy.c"
 #include "board/camera_sensor.c"
 #include "board/camera_capture.c"
 #include "board/camera_clock.c"
