@@ -36,7 +36,7 @@ needs its feature in the board's `features`.
 | File | Stands in for | Portability |
 | --- | --- | --- |
 | `drivers/iokit/MiniIOMobileFramebuffer.cpp`, `MiniIOMobileFramebufferUserClient.cpp`, `MiniIOAccelerator.cpp` | The display driver family: swaps, vsync, scaling to the panel, software dimming; the accelerator service and its Metal plug-in gate (`metal=1`). | any; `fb_scan` timing is **data** (`display-scan`, `display { }` intf1) |
-| `drivers/iokit/MiniIOSurface.cpp` | IOSurface. | any |
+| `drivers/iokit/MiniIOSurface.cpp`, `MiniIOSurfaceUserClient.cpp` | IOSurface. | any |
 | `drivers/iokit/MiniAppleKeyStore.cpp` | AppleKeyStore: a device without a passcode. | any |
 | `drivers/iokit/MiniIONetworkStack.cpp`, `BoardWLAN.cpp` | The registry entries by which Darwin finds network interfaces. | any |
 | `drivers/iokit/MiniIOReport.cpp` | IOReportHub: libIOReport's subscriptions to the drivers' reports (IOReporter), and their samples and deltas. The display reports the swaps it showed, the late ones and the ones given up, in the Field category. | any |
