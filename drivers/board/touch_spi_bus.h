@@ -10,7 +10,7 @@
 #ifndef DARWIN_TOUCH_SPI_BUS_H
 #define DARWIN_TOUCH_SPI_BUS_H
 
-static vm_offset_t tlmm, gcc, se, rsc, cmd_db;
+static vm_offset_t tlmm, gcc, se;
 
 /*
  * The thread and the run's end (touch_quiesce()): the thread holds `busy' around each transaction with the
@@ -73,102 +73,40 @@ touch_sleep_ms(uint32_t ms)
 
 /* ---- the I/O supply (RPMh) ----------------------------------------------------------------------- */
 
-#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
-#define RSC_PHYS                (darwin_board()->rpmh.rsc)      /* the application processor's "DRV 2" */
-#define RSC_SIZE                0x10000UL
-#define TCS(reg)                (rsc + darwin_board()->rpmh.tcs_offset + (reg))           /* command slot set 0, an "active" one */
-#include "rpmh.h"                    /* a slot set's registers, and one request through it */
+#include "soc.h"                     /* RPMh, and a regulator of its on and off */
 
-#define VRM_VOLTAGE             0               /* a regulator's registers, from its address: millivolts */
-#define VRM_ENABLE              4
-#define VRM_MODE                8
-#define VRM_MODE_LDO_HPM        7
-
-#include "cmd_db.h"
-
-/* The RPMh address of a resource by its name in the command database the boot loader left; 0 = none. */
-static uint32_t
-rpmh_address(const char *name)
-{
-	const struct cmd_db_header *db = (const struct cmd_db_header *)cmd_db;
-
-	if (db == NULL) {
-		printf(TOUCH_BUS_NAME ": the command database is not mapped\n");
-		return 0;
-	}
-	if (!darwin_cmd_db_valid(db)) {
-		printf(TOUCH_BUS_NAME ": no command database (magic %02x %02x %02x %02x)\n", db->magic[0], db->magic[1], db->magic[2],
-		    db->magic[3]);
-		return 0;
-	}
-	return darwin_cmd_db_address(db, CMD_DB_SIZE, name);
-}
-
-/* Send up to three register writes to RPMh and wait until they are done (board/rpmh.h); what went wrong is said. */
-static bool
-rpmh_write_locked(const uint32_t *address, const uint32_t *data, unsigned count)
-{
-	const char *problem = darwin_rpmh_send_rsc(rsc, darwin_board()->rpmh.tcs_offset, address, data, count);
-
-	if (problem != NULL) {
-		printf(TOUCH_BUS_NAME ": RPMh: %s\n", problem);
-	}
-	return problem == NULL;
-}
-
-/* (not on the way out: the other cores are stopped, one of them perhaps holding the lock -- as in board/bt_uart.c) */
-static bool
-rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
-{
-	bool locking = !__atomic_load_n(&leaving, __ATOMIC_SEQ_CST), ok;
-
-	if (locking) {
-		darwin_rpmh_lock();
-	}
-	ok = rpmh_write_locked(address, data, count);
-	if (locking) {
-		darwin_rpmh_unlock();
-	}
-	return ok;
-}
-
-/* each supply's RPMh address once it has been asked for, whether the request went through or not; 0: not asked */
+/* each supply's RPMh address while a vote of ours for it may be in force; 0: none */
 static uint32_t io_supply_at, analog_supply_at;
 
-/* The board's two regulators (darwin: L2C = I/O at 1.8 V, L7C = analog at 3.3 V). */
+/* One of the board's regulators on; what went wrong is said. */
 static bool
-supply_on(const char *name, uint32_t millivolts, uint32_t *asked)
+supply_on(const char *name, uint32_t millivolts, uint32_t *voted)
 {
-    if (name == NULL) {
-        return true;                    /* (not this driver's to switch: always on, or the panel's) */
-    }
+	const char *problem;
 
-    uint32_t base = rpmh_address(name);
-    uint32_t address[3] = { base + VRM_VOLTAGE, base + VRM_ENABLE, base + VRM_MODE };
-    uint32_t data[3] = { millivolts, 1, VRM_MODE_LDO_HPM };
-
-    if (base == 0 || (base >> 16 & 0xf) != 4) {
-        printf(TOUCH_BUS_NAME ": no RPMh regulator %s (address %#x)\n", name, base);
-        return false;
-    }
-    printf(TOUCH_BUS_NAME ": regulator %s at %#x: %u mV\n", name, base, millivolts);
-    *asked = base;
-    return rpmh_write(address, data, 3);
+	if (name == NULL) {
+		return true;                    /* (not this driver's to switch: always on, or the panel's) */
+	}
+	problem = darwin_soc_regulator_on(name, millivolts, voted);
+	if (problem != NULL) {
+		printf(TOUCH_BUS_NAME ": regulator %s: %s\n", name, problem);
+		return false;
+	}
+	printf(TOUCH_BUS_NAME ": regulator %s at %#x: %u mV\n", name, *voted, millivolts);
+	return true;
 }
 
-/* this driver's vote for a supply withdrawn, if it voted (only the enable, as board/bt_uart.c does: another may want it on) */
+/* this driver's vote for a supply withdrawn, if it voted */
 static void
-supply_off(const char *name, uint32_t *asked)
+supply_off(const char *name, uint32_t *voted)
 {
-    uint32_t address = *asked + VRM_ENABLE, off = 0;
+	const char *problem;
 
-    if (*asked == 0) {
-        return;
-    }
-    *asked = 0;
-    printf(TOUCH_BUS_NAME ": regulator %s: vote withdrawn\n", name);
-    (void)rpmh_write(&address, &off, 1);
+	if (*voted == 0) {
+		return;
+	}
+	problem = darwin_soc_regulator_off(voted, __atomic_load_n(&leaving, __ATOMIC_SEQ_CST));
+	printf(TOUCH_BUS_NAME ": regulator %s: %s\n", name, problem == NULL ? "vote withdrawn" : problem);
 }
 
 /* ---- clocks (GCC) -------------------------------------------------------------------------------- */
@@ -430,7 +368,7 @@ touch_look(void)
     printf(TOUCH_BUS_NAME ": touchscreen=-1: nothing powered, configured or sent\n");
 }
 
-/* The registers mapped; the serial engine, RPMh and its command database only to be used, not to be looked at. */
+/* The registers mapped; the serial engine only to be used, not to be looked at. */
 static bool
 touch_map(void)
 {
@@ -438,10 +376,8 @@ touch_map(void)
     gcc = ml_io_map(GCC_PHYS, GCC_SIZE);
     if (!looking_only) {
         se = ml_io_map(SE_PHYS, SE_SIZE);
-        rsc = ml_io_map(RSC_PHYS, RSC_SIZE);
-        cmd_db = ml_io_map_wcomb(CMD_DB_PHYS, CMD_DB_SIZE);
     }
-    return tlmm && gcc && (looking_only || (se && rsc && cmd_db));
+    return tlmm && gcc && (looking_only || se);
 }
 
 /* The controller is the thread's from here until it calls touch_done(); false once the run's end has it. */
