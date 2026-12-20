@@ -423,36 +423,7 @@ root_file(const char *name, uint64_t *size)
 
 static bool from_root;                  /* a file of the image came from the root (for the log) */
 
-/* For the sound (board/sound.c): a file of /fw on the root, read whole into memory of ours, and given back. */
 extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);   /* board/image.c */
-
-const uint8_t *
-darwin_adsp_fw_file(const char *name, uint64_t *size)
-{
-	/*
-	 * fw/ of the small image first, where Darwin 26/27's boots have the phone's firmware (firmware/BOARD/fw/;
-	 * their system image has no /fw): a copy, so that the caller gives back what it was given either way
-	 * (darwin_adsp_fw_free()). Then the root's, as on 16.5.
-	 */
-	uint64_t found = 0;
-	const uint8_t *in_image = darwin_image_file("fw", name, &found, NULL);
-	uint8_t *copy;
-
-	if (in_image != NULL && found != 0 && (copy = kalloc_data(found, Z_WAITOK)) != NULL) {
-		memcpy(copy, in_image, found);
-		*size = found;
-		return copy;
-	}
-	return root_file(name, size);
-}
-
-void
-darwin_adsp_fw_free(const uint8_t *data, uint64_t size)
-{
-	uint8_t *ours = __DECONST(uint8_t *, data);
-
-	kfree_data(ours, size);
-}
 
 /*
  * A file of fw/ in the small image (ADSP=1 userland/build.sh puts fw-audio/ there), else of the board's firmware

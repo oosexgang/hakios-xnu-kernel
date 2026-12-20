@@ -131,8 +131,6 @@ darwin_apr_status_name(uint32_t status)
 	return status < sizeof(names) / sizeof(names[0]) ? names[status] : "an error this does not know";
 }
 void darwin_adsp_apr_events(darwin_apr_events_t handler);
-const uint8_t *darwin_adsp_fw_file(const char *name, uint64_t *size);        /* /fw/name, read whole; give back with: */
-void darwin_adsp_fw_free(const uint8_t *data, uint64_t size);
 
 void darwin_sound_dsp_up(void);        /* the DSP's audio services are up (adsp=1): boot-arg sound=N begins */
 void darwin_sound_dsp_down(void);      /* before the DSP is shut down at the run's end: everything of the sound's stopped */

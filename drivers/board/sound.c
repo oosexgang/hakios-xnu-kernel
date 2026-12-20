@@ -91,6 +91,7 @@
 #include "cache.h"
 #include "board.h"
 #include "log.h"
+#include "firmware.h"
 #include "time.h"
 
 /* The SMMU's match registers and contexts are found free and taken by the Wi-Fi's start as well (board/wifi.c). */
@@ -1236,11 +1237,12 @@ take_down(void)
 	lck_mtx_unlock(&sound_lock);
 }
 
+#define ACF_MOST        (4u << 20)      /* the POCO X5 Pro's has 60 KB */
+
 static void
 sound_thread(__unused void *parameter, __unused wait_result_t result)
 {
-	const uint8_t *acf = NULL;
-	uint64_t acf_size = 0;
+	struct darwin_firmware acf = { 0 };     /* the amplifiers' registers and profiles */
 	bool ok = false;
 
 	lck_mtx_lock(&sound_lock);
@@ -1256,8 +1258,7 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		    "the port, a stream with a test tone, and the amplifiers", seconds);
 	}
 	if (level >= 3) {
-		acf = darwin_adsp_fw_file("aw882xx_acf.bin", &acf_size);
-		if (acf == NULL) {
+		if (!darwin_firmware_read(&acf, darwin_board()->adsp.firmware, "aw882xx_acf.bin", ACF_MOST)) {
 			say("sound: no aw882xx_acf.bin in fw/ of the small image nor /fw of the root: put the phone's "
 			    "/vendor/firmware/aw882xx_acf.bin into firmware/BOARD/fw/ (iOS 26/27) or fw-audio/ (16.5)\n");
 			goto out;
@@ -1296,11 +1297,10 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		thread_t feeder;
 
 		announce("the amplifiers, set up from Android's Music profile, powered down until Darwin plays");
-		if (!darwin_speaker_prepare(acf, acf_size)) {
+		if (!darwin_speaker_prepare(acf.data, acf.size)) {
 			goto out;
 		}
-		darwin_adsp_fw_free(acf, acf_size);
-		acf = NULL;
+		darwin_firmware_release(&acf);
 		if (stopping) {
 			/* (the run ended while this was being set up: take_down() waits for the lock, and puts it all back) */
 			say("sound: the run has ended: Darwin's sound is not started\n");
@@ -1330,7 +1330,7 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 	if (level >= 3) {
 		/* the clock runs (the port is started, the stream as well): the amplifiers can lock to it */
 		announce("the amplifiers, set up from Android's Music profile, then started at the lowest volume");
-		if (!darwin_speaker_prepare(acf, acf_size) || !darwin_speaker_start()) {
+		if (!darwin_speaker_prepare(acf.data, acf.size) || !darwin_speaker_start()) {
 			goto out;
 		}
 	}
@@ -1347,9 +1347,7 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 	say_when("the tone has ended");
 	(void)darwin_smmu_faults(&space, "so far");
 out:
-	if (acf != NULL) {
-		darwin_adsp_fw_free(acf, acf_size);
-	}
+	darwin_firmware_release(&acf);
 	lck_mtx_unlock(&sound_lock);
 	take_down();
 	say("sound: %s; last: %s\n", ok ? "LEVEL DONE" : "STOPPED SHORT", last_write);
