@@ -318,37 +318,13 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
 
 /* ---- the shared memory (board/wifi.c, step 1) --------------------------------------------------- */
 
+#include "smem.h"                    /* the area's structures, its partitions and their items */
+
 #define SMEM_PHYS_DEFAULT       0x80900000u   /* dt: reg of /soc/qcom,smem */
 static uint32_t smem_phys = SMEM_PHYS_DEFAULT;
 #define SMEM_SIZE               0x00200000u
 #define SMEM_US                 0
 #define SMEM_MPSS               1               /* dt: qcom,remote-pid of qcom,smp2p-modem and qcom,glink/modem */
-#define SMEM_GLOBAL             0xfffe
-#define SMEM_CANARY             0xa5a5
-
-struct smem_table_entry {
-	uint32_t offset, size, flags;
-	uint16_t host0, host1;
-	uint32_t cacheline, reserved[7];
-};
-struct smem_table {
-	uint8_t magic[4];
-	uint32_t version, count, reserved[5];
-};
-struct smem_partition {
-	uint8_t magic[4];
-	uint16_t host0, host1;
-	uint32_t size, free_uncached, free_cached, reserved[3];
-};
-struct smem_entry {
-	uint16_t canary, item;
-	uint32_t size;
-	uint16_t padding_data, padding_header;
-	uint32_t reserved;
-};
-struct smem_item {
-	uint32_t item, offset, size;
-};
 
 /*
  * The DSP's items (dt: qcom,smem of qcom,smp2p-modem, <435 428>: the item the DSP writes first, then
@@ -367,13 +343,17 @@ smem_peek(uint64_t offset, void *to, uint32_t size)
 	if (smem == NULL) {
 		smem = (const volatile uint8_t *)ml_io_map_unmappable(smem_phys, SMEM_SIZE, VM_WIMG_WCOMB);
 	}
-	if (offset + size > SMEM_SIZE) {
-		return false;
-	}
-	for (uint32_t i = 0; i < size; i++) {
-		((uint8_t *)to)[i] = smem[offset + i];
-	}
-	return true;
+	return darwin_smem_peek(&(struct darwin_smem){ smem, SMEM_SIZE }, offset, to, size);
+}
+
+/* The area for board/smem.h, mapped if it was not yet. */
+static struct darwin_smem
+smem_area(void)
+{
+	uint8_t first;
+
+	(void)smem_peek(0, &first, sizeof(first));
+	return (struct darwin_smem){ smem, SMEM_SIZE };
 }
 
 static void
@@ -395,103 +375,26 @@ smem_word(uint32_t offset)
 static uint32_t
 smem_partition(uint16_t one, uint16_t other, uint32_t *cacheline, uint32_t *size)
 {
-	struct smem_table table;
-	struct smem_table_entry entry;
-	struct smem_partition header;
+	struct darwin_smem area = smem_area();
 
-	if (!smem_peek(SMEM_SIZE - 0x1000, &table, sizeof(table)) || memcmp(table.magic, "$TOC", 4) != 0 || table.version != 1 ||
-	    table.count > 64) {
-		return 0;
-	}
-	for (uint32_t i = 0; i < table.count; i++) {
-		if (!smem_peek(SMEM_SIZE - 0x1000 + sizeof(table) + i * sizeof(entry), &entry, sizeof(entry)) || entry.offset == 0 ||
-		    entry.size == 0) {
-			continue;
-		}
-		if (!((entry.host0 == one && entry.host1 == other) || (entry.host0 == other && entry.host1 == one))) {
-			continue;
-		}
-		if ((uint64_t)entry.offset + entry.size > SMEM_SIZE - 0x1000 || !smem_peek(entry.offset, &header, sizeof(header)) ||
-		    memcmp(header.magic, "$PRT", 4) != 0 || header.size != entry.size) {
-			return 0;
-		}
-		*cacheline = entry.cacheline;
-		*size = entry.size;
-		return entry.offset;
-	}
-	return 0;
+	return darwin_smem_partition(&area, one, other, cacheline, size);
 }
 
 static unsigned
 smem_items(uint32_t partition, uint32_t cacheline, struct smem_item *found, unsigned max)
 {
-	struct smem_partition header;
-	struct smem_entry entry;
-	uint32_t at, step_back;
-	unsigned count = 0;
+	struct darwin_smem area = smem_area();
 
-	/* (as board/smem.h's darwin_smem_items(): every entry's padding and size inside the partition, the partition inside the area) */
-	if (partition == 0 || !smem_peek(partition, &header, sizeof(header)) || header.free_uncached > header.size ||
-	    header.free_cached > header.size || (uint64_t)partition + header.size > SMEM_SIZE) {
-		return 0;
-	}
-	for (at = sizeof(header); at + sizeof(entry) <= header.free_uncached;) {
-		if (!smem_peek(partition + at, &entry, sizeof(entry)) || entry.canary != SMEM_CANARY || entry.size > header.size ||
-		    entry.padding_data > entry.size ||
-		    (uint64_t)at + sizeof(entry) + entry.padding_header + entry.size > header.free_uncached) {
-			break;
-		}
-		if (count < max) {
-			found[count].item = entry.item;
-			found[count].offset = partition + at + sizeof(entry) + entry.padding_header;
-			found[count].size = entry.size - entry.padding_data;
-		}
-		count++;
-		at += sizeof(entry) + entry.padding_header + entry.size;
-	}
-	if (cacheline == 0 || (cacheline & (cacheline - 1))) {
-		return count;
-	}
-	step_back = ((uint32_t)sizeof(entry) + cacheline - 1) & ~(cacheline - 1);
-	for (at = header.size - step_back; at > header.free_cached && at < header.size;) {
-		if (!smem_peek(partition + at, &entry, sizeof(entry)) || entry.canary != SMEM_CANARY || entry.size > at ||
-		    entry.padding_data > entry.size || at - entry.size < header.free_cached) {
-			break;
-		}
-		if (count < max) {
-			found[count].item = entry.item;
-			found[count].offset = partition + at - entry.size;
-			found[count].size = entry.size - entry.padding_data;
-		}
-		count++;
-		if (entry.size + step_back > at) {
-			break;
-		}
-		at -= entry.size + step_back;
-	}
-	return count;
+	return darwin_smem_items(&area, partition, cacheline, found, max);
 }
 
-/* An item the DSP and we share: in the partition of the two, or else in the global one. Where it is; 0: nowhere. */
+/* An item the modem and we share: in the partition of the two, or else in the global one. Where it is; 0: nowhere. */
 static uint32_t
 smem_item(uint32_t item, uint32_t *size)
 {
-	static struct smem_item found[256];
-	static const uint16_t hosts[2][2] = { { SMEM_US, SMEM_MPSS }, { SMEM_GLOBAL, SMEM_GLOBAL } };
+	struct darwin_smem area = smem_area();
 
-	for (unsigned h = 0; h < 2; h++) {
-		uint32_t cacheline = 0, partition_size = 0;
-		uint32_t partition = smem_partition(hosts[h][0], hosts[h][1], &cacheline, &partition_size);
-		unsigned count = smem_items(partition, cacheline, found, 256);
-
-		for (unsigned i = 0; i < count && i < 256; i++) {
-			if (found[i].item == item) {
-				*size = found[i].size;
-				return found[i].offset;
-			}
-		}
-	}
-	return 0;
+	return darwin_smem_item(&area, SMEM_US, SMEM_MPSS, item, size);
 }
 
 static void
@@ -993,7 +896,6 @@ rails(uint32_t level)
 	return done != 0;
 }
 
-
 /*
  * One command to RPMh through the sequencer, as rails() sends its two: a resource's address from
  * the command database and the word for it. True: RPMh has said done. The IPA's clock is such a
@@ -1105,7 +1007,6 @@ static uint32_t mpss_memory = MPSS_MEMORY_DEFAULT;
 #define PAS_MPSS_DEFAULT        4               /* dt: qcom,pas-id of qcom,mss */
 static uint32_t pas_mpss = PAS_MPSS_DEFAULT;
 
-
 /*
  * A file of /fw on the root file system, read whole into memory of ours: the system image, where
  * userland/build.sh puts fw-modem/ when it makes that image. It is compressed there, which the file
@@ -1182,7 +1083,6 @@ image_file(const char *name, uint64_t *size, uint64_t *ours)
 	    "fw-modem/ and run SYSTEM=1 userland/build.sh (or MODEM=1, for the small image)\n", step, name, name);
 	return NULL;
 }
-
 
 #define MDT_HASH(flags)         (((flags) >> 24 & 7) == 2)
 #define MAX_SEGMENTS            48
@@ -1843,7 +1743,6 @@ step_our_item(void)
 	return true;
 }
 
-
 /* ---- the IPA's firmware, loaded before the modem (Android's pil "ipa_fws") -------------------------- */
 
 /*
@@ -1865,7 +1764,6 @@ static uint32_t pas_ipa = PAS_IPA_DEFAULT;
  * the address Android uses, this is why. modem_ipa_fw_at=ADDRESS chooses (0x8b700000 allows 0x1a000).
  */
 static uint32_t ipa_fw_memory = 0x8b710000u, ipa_fw_size = 0xa000u;
-
 
 /*
  * What the IPA says of itself, read with its clock on: its shared memory register (where the local
@@ -1899,7 +1797,6 @@ ipa_status(const char *when)
 	    gsi, gsi & 1 ? "ENABLED" : "NOT ENABLED", error);
 	ipa_mem_offset = 8 * (shared >> 16);
 }
-
 
 /*
  * The IPA's local memory as Linux's ipa_mem_config() and ipa_mem_setup() leave it before the modem
@@ -1947,7 +1844,6 @@ ipa_memory_init(void)
 	printf("mpss: ipa: its local memory zeroed (0x288..%#x at offset %#x), the canaries written, the processing contexts' base set\n",
 	    size, ipa_mem_offset);
 }
-
 
 /*
  * What Android's IPA driver programs into the IPA after its firmware starts and before the modem
@@ -2015,7 +1911,6 @@ ipa_hardware_init(void)
 	    rd(ipa_regs.base + IPA_SRC_RSRC_GRP_01(2)) & 0x3f, rd(ipa_regs.base + IPA_SRC_RSRC_GRP_01(3)) & 0x3f,
 	    rd(ipa_regs.base + IPA_SRC_RSRC_GRP_01(4)) & 0x3f, rd(ipa_regs.base + IPA_DST_RSRC_GRP_01(0)), rd(ipa_regs.base + IPA_DST_RSRC_GRP_23(0)));
 }
-
 
 /*
  * The IPA reaches memory through the application processors' SMMU (dt of Linux: iommus 0x480 and
