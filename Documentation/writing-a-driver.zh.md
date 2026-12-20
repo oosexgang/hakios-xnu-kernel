@@ -59,6 +59,7 @@
 | `board/scm.h` | `darwin_scm_call()`：对 TrustZone 的调用，被抢占时重新发起；外设认证服务的调用。 | — |
 | `board/qrtr_frame.h` | 经由 GLINK 到达的 QRTR 数据报：两种版本的头部，以及数据报的字节在哪里。 | — |
 | `board/qmi_message.h` | 手工读写 QMI 消息：头部、TLV 及其中的数值，绝不越界；用于驱动自己收发的少量消息（其余由 `board/qmi.c` 的 Linux 式表处理）。 | — |
+| `board/qmi_client.h` | 某处理器路由器上一个 QMI 服务的客户端：查找服务、获知其出现与消失、为请求编号，只接受该服务本身的应答。 | `board/qrtr_router.c` |
 | `board/option.h` | `darwin_boot_option()`：开关型启动参数；这样读取的参数会出现在参考文档中（`tools/bootargs.py`）。 | — |
 | `board/qrtr_router.h` | 一条链路上的高通 IPC 路由器 `board/qrtr_router.c`：端口、对方的服务和我方的服务。QMI 客户端使用 `&router->ops`（`sys/board/qrtr.h`）。 | `ipc { }` |
 
