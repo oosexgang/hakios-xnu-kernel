@@ -22,256 +22,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | --- | --- |
 | `touchscreen` | touchscreen=1 asks for the touch screen; read here only to say that this board has none |
 
-### `drivers/iokit/BoardGPU.cpp`
-
-| Argument | What the source says |
-| --- | --- |
-| `gpu_cached` | freedreno; boot-arg gpu_cached=1 makes them ordinary memory, pushed out of the cache whenever the GPU is given something to do: see submit()). |
-| `gpu_client_snapshot` | gpu_client_snapshot, default 1) The pixels as they are now, copied into memory of the GPU's own, rather than the program's pages themselves: iconservicesagent hands the window server an icon made around its own memory and then draws the next picture -- a label -- into that same memory, and the icons… |
-| `gpu_fair_ms` | gpu_fair_ms=N: the GPU has one ring and no preemption, so a program that hands it frame after frame (the wallpaper's 40-55 ms ones, widgets) has the window server's frames wait behind all of them. |
-| `gpu_keep` | gpu_keep=0 (a test): none kept; gpu_keep=2: kept ones cleared when given again |
-| `gpu_spare` | — |
-| `touch_lat` | touch_lat=1: a line for every wait of a program's for the GPU that took a millisecond or more ("tl: f KIND US at US"), for telling apart what holds a frame up (tools/frames.py). |
-
-### `drivers/iokit/MiniIOMobileFramebuffer.cpp`
-
-| Argument | What the source says |
-| --- | --- |
-| `arcturus` | "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (graphics/arcturus/runtime/plugin/, installed as /System/Library/Extensions/DarwinMetal.bundle), and a program that asks Metal for a device gets ours -- CoreAnimation in backboardd among them, which then draws the screen with the GPU. |
-| `fb_beat` | fb_beat=0: at once): frames then follow each other at an even pace whatever each took to draw, as long as there is one for every beat. |
-| `fb_calm_hz` | fb_calm_hz=N (60; 0: no limit): frames a second at most while no finger has been on the screen for CALM_AFTER_MS, when the display refreshes faster. |
-| `fb_diff` | fb_diff=1: which pixels of the panel each frame changed (it costs: the panel's memory is slow to read) |
-| `fb_double` | fb_double=1: the frame is scaled into a copy in ordinary memory first and copied to the panel's memory afterwards. |
-| `fb_filter` | fb_filter=0: the picture is scaled to the panel nearest neighbour, as it once was. |
-| `fb_flip` | Flipping (boot-arg fb_flip, 1 by default where the board names the pipe the firmware scans its framebuffer out through, soc: [display] scanout_pipe, ctl0; board: [screen] flip_region). |
-| `fb_fps` | and second by second ("fps:" lines, fb_fps=1, the default): the frames shown in it, the time they moved (the frame-to-frame times under FRAME_PAUSE), the longest of those, how many were over 20 ms (a refresh missed at 60 a second) and over 34 (two missed) |
-| `fb_hz` | 60 Hz (boot-arg fb_hz=N: at N), with one colour mode, 8-bit RGB. |
-| `fb_queue` | By default two frames may wait (boot-arg fb_queue=1: one, as before): CoreAnimation draws on a clock of its own, and a SwapEnd held past its next tick makes that tick late, the clock going on from there (rc.jobs.fps: 28% of the frames over 16.7 ms with two, 33% with one). |
-| `fb_scan` | The panel's own refresh (boot-arg fb_scan, on by default; drivers/gpu/adreno.c says where it is read from). |
-| `fb_scan_lead` | fb_scan_lead=US: the first lead from a frame's start to its target, 1000 to 8000 microseconds (default 2000) |
-| `fb_scanout` | fb_scanout (1 by default, with flipping): a frame that is the window server's one surface over the whole display, made in one piece for it (MiniIOSurfaceSetScanout), is not copied at all -- the pipe fetches the surface itself and its scaler stretches it to the panel, as Android's display driver show… |
-| `fb_small` | fb_small=0: the drawers anywhere, as before. |
-| `fb_threads` | fb_threads=N (1 to 8): so many processors scale a frame onto the panel together (see drawRows()). |
-| `fb_yuv` | fb_yuv=1: a swap layer of two planes ('420f', '420v': a video's frames, the camera's preview) is drawn as well, under the others, and the four-byte layers drawn after it in that swap are laid over it by their alpha (premultiplied, as CoreAnimation renders them). iOS hands a video to the display as a… |
-| `fbheight` | fbwidth= and fbheight= change the size reported (0: the panel's). |
-| `fbscale` | fbscale=N: the same points drawn at N pixels a point instead of the iPhone's own scale (fbscale=2 on an iPhone X's 375 x 812 points). |
-| `fbtrace` | fbtrace=N: log the first N calls of every selector (default 3). |
-| `fbwidth` | fbwidth= and fbheight= change the size reported (0: the panel's). |
-| `metal` | With boot-arg metal=1 the service names our Metal plug-in from the start: MetalPluginName "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (graphics/arcturus/runtime/plugin/, installed as /System/Library/Extensions/DarwinMetal.bundle), and a program that asks Metal for a device gets ours -- C… |
-| `metal_cpu` | metal_cpu=1: with metal=1, the phone's processor draws whatever the GPU is; metal_cpu=0: it never does; not given: the GPU draws where the engine drives it and the processor on every other phone (slower than a GPU). |
-| `rec_mb` | rec_secs=N [rec_start=S] [rec_mb=M]: from S seconds after the first frame, for N seconds, every frame that is shown is also kept -- one pixel of every REC_STEP in each direction, three bytes a pixel -- in a piece of memory of M megabytes (default 480, which is 520 frames) that is left in place when… |
-| `rec_ring` | rec_ring=1: when the memory is full the recording does not stop but goes on over its oldest frames, so that what it holds at the end is the last of the run: for something that happens once in a long session, the run is ended right after it (five fingers) and the frames before it are there. |
-| `rec_secs` | rec_secs=N [rec_start=S] [rec_mb=M]: from S seconds after the first frame, for N seconds, every frame that is shown is also kept -- one pixel of every REC_STEP in each direction, three bytes a pixel -- in a piece of memory of M megabytes (default 480, which is 520 frames) that is left in place when… |
-| `rec_start` | rec_secs=N [rec_start=S] [rec_mb=M]: from S seconds after the first frame, for N seconds, every frame that is shown is also kept -- one pixel of every REC_STEP in each direction, three bytes a pixel -- in a piece of memory of M megabytes (default 480, which is 520 frames) that is left in place when… |
-| `rec_step` | rec_step=N (2 to 8, default 3) keeps one pixel of every N instead of 3: N = 4 holds 1.8 times as many frames, 6 four times. |
-| `touch_lat` | touch_lat=1: a line for every swap handed over ("tl: s ID at US") and for every frame put on the panel ("tl: v ID ready US shown US done US": the GPU done with it, its beat come, the pixels in the panel's memory), in microseconds of mach_absolute_time, for measuring how long a touch takes to show (t… |
-
-### `drivers/iokit/MiniIOSurface.cpp`
-
-| Argument | What the source says |
-| --- | --- |
-| `lowdma` | Memory below 4 GB in one piece, out of what the loader kept there for devices with 32-bit addresses (boot-args lowdma=, |
-| `lowdma_mb` | lowdma_mb=; window.c). |
-| `surf_clear` | surf_clear=0: kept memory is given out as it is (to see what the clearing costs; a surface is then not all zeroes) |
-| `surftrace` | surftrace=N: log the first N surfaces created (default 24). |
-| `surftrace_of` | surftrace_of=NAME: only the surfaces made by programs whose name begins with NAME count for surftrace (then up to N of theirs), and what becomes of them is said as well: the ports made for them and who looks them up from a port (another program, which shows it: the window server for a layer). |
-
-## Power, CPU and temperature
-
-### `arch/arm64/kernel/psci_smp.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `sleep_wake_after` | - boot-arg sleep_wake_after=SECONDS, after so long (for tests with nobody at the phone). |
-
-### `drivers/board/bench.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `cpuload` | cpuload=MS: every MS milliseconds, how busy each of our cores was meanwhile, in percent, to the loader's log (tools/frames.py shows it per gesture): tl: u at US 7:NN 6:NN ... 1:NN the core's number (as in its MPIDR), then its share of the time it was not idle (interrupts included). |
-| `membench` | membench=1: how fast this processor reads, writes and copies memory, in MB a second (32 MB at a time, far more than any cache): what the memory's clock allows a processor, which nobody here asks to be raised. |
-
-### `drivers/board/cputop.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `cputop` | cputop=S: every S seconds, the processes that took the most CPU time since the last time, by name and pid, and how many processes came and went meanwhile. |
-
-### `drivers/iokit/GenericARMPE.cpp`
-
-| Argument | What the source says |
-| --- | --- |
-| `epoch` | says what time it was then -- the boot-arg epoch= (seconds since 1970, put there by the host scripts) or, failing that, the property boot-epoch of /chosen (the loader, from the firmware's clock) -- and the counter of the generic timer counts from there. |
-| `iokit_busy` | iokit_busy=S: S seconds after this, the services that are still busy -- matching, starting or waiting -- with their busy count, and the registry root's. iOS's configd makes the network's default configuration only once the registry is quiet (its InterfaceNamer waits up to 300 s otherwise); this says… |
-| `machine_name` | machine_name=0: the plain "arm64" this used to be.) |
-
-### `iokit/Kernel/IOPMrootDomain.cpp`
-
-| Argument | What the source says |
-| --- | --- |
-| `syssleep` | darwin: the system sleeps with boot-arg syssleep=1. |
-
-## Wi-Fi, Bluetooth, the modem and network
-
-### `kernel/overlay/bsd/kern/kern_minimac.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `inject_strict` | inject_strict=1: backboardd may not go on without an inserted library (bit 0x20, "failed insertions allowed", cleared): dyld halts with its reason instead of dropping the library silently (and kern_exit.c logs the reason). |
-| `privs` | privs=0: only PRIV_WORK_INTERVAL, as before. |
-| `sandbox_blastdoor` | sandbox_blastdoor=0: no process is told it is sandboxed, as before (BlastDoor then stops at its start, and incoming messages are dropped). |
-
-## Storage and file systems
-
-### `bsd/dev/memdev.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `rdtail` | rdtail=ADDRESS:BYTES,... in hex, in the disk's order): RAM the kernel's one window does not take in. |
-
-### `bsd/vfs/vfs_attrlist.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `trace_attr` | darwin: boot-arg trace_attr=name[,name...] (p_comm) logs what such a process asks getattrlist, fgetattrlist and getattrlistbulk for and what it gets (common and extended-common attributes, options, the full path built for ATTR_CMN_FULLPATH): a newer userland asks for paths in ways this kernel may an… |
-
-### `bsd/vfs/vfs_lookup.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `trace_open` | darwin: boot-arg trace_open=name[,name...] (p_comm) puts every path such a process looks up -- open, stat, access, getattrlist all come through here -- and what came of it into the loader's log, to see which file a daemon looks for and does not find. |
-| `trace_open_path` | darwin: trace_open_path=SUBSTRING, only the paths with it (the 400 lines go further) |
-
-### `fs/apfs/apfs_vfsops.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `apfs_cheap` | apfs_cheap=0 puts neighbouring requests together, for a disk where each request costs. |
-| `apfs_meta_cluster` | apfs_meta_cluster=N: blocks a metadata read brings in, 1 to 16 (default 4; apfs_lib.h says why) |
-| `apfs_par` | apfs_par=N: at most N threads on one request, the caller's included (default: four, or the processors if fewer -- see apfs_pool_start(); 1 turns the helpers off). |
-| `apfs_root_c` | apfs_root_c=N and apfs_root_v=M say which container of the device and which volume of it (default: the first container, its first volume with a root directory). |
-| `apfs_root_v` | apfs_root_c=N and apfs_root_v=M say which container of the device and which volume of it (default: the first container, its first volume with a root directory). |
-| `apfs_round` | apfs_round=BYTES: the I/O buffer a read is rounded to, 64 KB steps up to 2 MB (default 1 MB) |
-| `apfs_ubc_read` | apfs_ubc_read=0: read(2) past the page cache (default 1: through it) |
-
-### `fs/ramfs/ramfs.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `var_apfs` | var_apfs=0: /private/var is "ramfs" to fileproviderd as well, and Files has no "On My iPhone". |
-
-## Kernel core, processes and diagnostics
-
-### `arch/arm64/kernel/loader_return.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `bootcpu` | With a core of its own (bootcpu=) the kernel does not go back into the loader's code on this processor: the stub leaves the log where the loader's core finds it and has the firmware switch this one off. |
-| `hv_wdt_pet` | hv_wdt_pet=1: the loader has armed the Qualcomm hypervisor's virtual watchdog (it resets the phone when a kernel hangs, so that test runs need nobody at the device). |
-| `keep_words` | keep_words="a,b": any line containing one of them (e.g. the wallpaper's: keep_words=oster,allpaper) |
-| `loader_return_after` | loader_return_after=<seconds>: hand control back to the loader after that long, whatever the kernel is doing. |
-| `return_cpu` | For trying the ways out when there is more than one processor: boot-arg return_cpu=<n> has that processor make the timed return, from an interrupt handler -- any but the boot processor has to hand it over (psci_smp_stop_others()) --, and return_panic=1 makes a panic of it. |
-| `return_panic` | has to hand it over (psci_smp_stop_others()) --, and return_panic=1 makes a panic of it. |
-| `stacks` | stacks="name name ..." (p_comm, at most 16 characters each); by default the window server and the system shell. |
-
-### `arch/arm64/kernel/prof.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `darwin_pmu` | darwin_pmu=1 (or 2) beside darwin_prof=NAME: the core's own counters (the ARMv8 PMU, as Linux's perf reads them) read at each sample as well, and what they counted since the last sample of the same CPU added to the thread found there both times -- when it has not been switched out between them (its… |
-| `darwin_prof` | A sampling profiler for one process (boot-arg darwin_prof=NAME, e.g. backboardd): about 1000 times a second each other CPU running a thread of that process is interrupted (cpu_xcall) and the PC it was at is counted -- the user PC, or the kernel PC when the thread was in the kernel. |
-| `darwin_prof_main` | darwin_prof_main=1: the process's main thread alone (its first: the task's oldest thread) -- SpringBoard's turn of 200 ms when an application opens, without its other threads' samples beside it |
-| `darwin_prof_secs` | Every darwin_prof_secs (default 10) the log gets the 60 commonest PCs ("dprof: PC count": a user PC marked u, the return address beside it l, a kernel PC k, its caller's c) and the process's images outside the shared cache with their load addresses and the cache's slide, so the PCs can be named on t… |
-
-### `arch/arm64/kernel/user_exception_trace.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `systrace` | Bring-up aid: with boot-arg systrace set, describe every fatal-looking exception a user thread takes, before it is delivered. |
-| `ustacks` | ustacks=NAME ustacks_at=SECONDS [ustacks_ms=MILLISECONDS]: that long after boot (and then periodically) print where every thread of every process called NAME is -- pc, lr and the return addresses up the stack. |
-| `ustacks_at` | ustacks=NAME ustacks_at=SECONDS [ustacks_ms=MILLISECONDS]: that long after boot (and then periodically) print where every thread of every process called NAME is -- pc, lr and the return addresses up the stack. |
-| `ustacks_count` | ustacks_count=N: so many times, then no more (0: for ever) |
-| `ustacks_ms` | ustacks=NAME ustacks_at=SECONDS [ustacks_ms=MILLISECONDS]: that long after boot (and then periodically) print where every thread of every process called NAME is -- pc, lr and the return addresses up the stack. |
-| `ustacks_threads` | ustacks_threads=N: only the first N (1: the main thread) |
-| `ustacks_tname` | ustacks_tname=TEXT: only the threads whose name has TEXT in it (ustacks_tname=coreanimation: the window server's render-server and its other threads), each line with the thread's name and, in the first, the time in microseconds of mach_absolute_time (as the "tl:" lines of tools/latency.py); the line… |
-
-### `bsd/dev/arm/systemcalls.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `errtrace` | errtrace=NAME:ERRNO (darwin): every system call of a process named NAME that fails with ERRNO, said with its number and first four arguments -- which call it is that a daemon dies of ("Operation not supported by device" and no word of what was asked), to be made to work rather than the daemon kept f… |
-| `systrace` | Bring-up aid: boot-arg systrace=1 logs every BSD system call that fails, |
-
-### `bsd/kern/kern_exec.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `applog` | Bring-up aid, boot-arg applog=1: what applications and other programs started without a terminal say is worth reading here. |
-| `exec_env` | exec_env=NAME:VAR=VALUE: one more environment variable for the programs of that file name -- for jobs whose definition is on the system image and cannot be changed from ours (bluetoothd's BT_HCI_TRANSPORT=H4: launchd took /usr/sbin/bluetoothd and its own job file whatever our LaunchDaemons said, run… |
-| `exec_log` | exec_log=NAME: the whole path each program of that file name is started from (which binary runs) |
-| `exec_swap` | exec_swap=NAME:PATH: a program of that file name is run from PATH instead -- for a job whose definition is on the system image (BlueTool: Apple's knows no Qualcomm chip, "result 10", run w83o2; ours, /darwin/bin/bluetool, answers for the chip the kernel brought up) |
-| `inject_print` | inject_print=1: and dyld says what it loads (does it take our library?) |
-| `memfloor` | the floor under the memory limits of a few of the system's daemons (memory_floor.h), boot-arg memfloor=MB |
-| `systrace` | Bring-up aid: with boot-arg systrace set, say which stage of an exec refused the image. |
-| `xpcproxy_idversion` | xpcproxy_idversion=1: a new version, as XNU. |
-
-### `bsd/kern/kern_newsysctl.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `trace_sysctl` | darwin: boot-arg trace_sysctl=1 logs the names a process asks for that this kernel has not got ("sysctl: launchd[1] has no security.mac.foo"), the first 300 of them: a newer userland than the kernel looks up sysctls the kernel never had, and often abort()s on the answer. |
-
-### `drivers/bluetooth/bt_host.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `bt_quirks` | bt_quirks=BITS: what is answered or changed (board/bt_hci.h, default BT_Q_DEFAULT). |
-| `bt_trace` | sysctl kern.darwin.bt_trace=N: the next N packets said, from now -- what happens as a device is paired, without a boot's worth of packets before it. |
-
-### `drivers/bluetooth/bt_uart.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `bt` | bt=-1: read and log only; bt=1: power, UART and HCI identification; bt=2: then the controller Darwin's (bluetoothd's); bt=0/absent: off. |
-| `bt_fw` | bt_fw=0: at bt=2, the controller handed over as its ROM runs, without the firmware bluetooth { } names |
-
-### `drivers/bluetooth/bt_wcn6750.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `bt` | Levels, boot-arg bt=N: -1 reads and says (the engine, its clocks and their preset rates, the pins, the supplies in the command database), nothing written; 1 powers the controller, reads its version, and powers it down at the run's end; 2 does all of it and hands the controller to Darwin. bt_fw=0 han… |
-| `bt_baud` | The UART at 3.2 Mbit/s from the version on (bt_baud=115200: not), as Linux's hci_qca.c (qca_set_speed) has it for the WCN6750: the controller told (0xfc48, the speed's number), the host's RFR line held "not ready" while the speed changes so that nothing comes at the old one, the command sent whole a… |
-| `bt_fw` | bt_fw=0 hands it over as its ROM runs, without the firmware. |
-| `bt_nvm` | bt_nvm=N: 1 (the default) the NVM made fit (bt_qca_nvm_fit); 2 the same with its deep sleep (tag 27) left as the phone's file has it; 0 no NVM at all, the controller on its patch's defaults -- for finding what of the controller's configuration the Wi-Fi of the same chip minds. |
-| `bt_nvm_file` | bt_nvm_file=NAME: another NVM of fw/ in its place (a bisection of what of it the Wi-Fi of the same chip minds) |
-
-### `drivers/cpufreq/cpufreq.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `cpu_gov` | The speed of each group of cores by its load (boot-arg cpu_gov=0: every group at its top row all along, as before). |
-| `cpufreq` | With cpufreq=1 every group was raised to its top row and kept there: idle cores too stood at the top row's voltage, and the SoC ran at 81-86 C on rc.jobs.fps (its thermal lines), where its own limits hardware held the big cores to 2131 of 2400 MHz and the prime to 2208. |
-| `gov_frame_pct` | gov_frame_pct=N, sysctl kern.darwin.gov_frame_pct) |
-| `gov_hint_pct` | gov_hint_pct=N and sysctl kern.darwin.gov_hint_pct: another floor while the interface moves, 0 to 100 -- for an A/B in one boot, the governor taking a change at its next look) |
-| `l3` | The L3 cache's clock, for a look (boot-arg l3=1: raised to its top row; l3_probe=1: its table, the block's words that are not 0, and a load chasing through 2 MB -- past L2, inside L3 -- before and after). |
-| `l3_probe` | The L3 cache's clock, for a look (boot-arg l3=1: raised to its top row; l3_probe=1: its table, the block's words that are not 0, and a load chasing through 2 MB -- past L2, inside L3 -- before and after). |
-| `llcc` | llcc=1: a look (the block's version, its banks, each slice's attributes and state); llcc=2: the processors' slice (1) and the one of the SMMU's table walks (13) programmed as Linux does and activated, the GPU's two (11, 12) programmed only (activating those is the GPU's own business), and a load cha… |
-| `park_small` | The small cores parked while the big ones have room (boot-arg park_small=0: not). |
-
-### `drivers/cpufreq/ddr.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `ddr` | ddr=1: the memory's bus clock managers ("BCM") in the command database the boot loader left, with what is needed to vote for bandwidth on them -- only read. |
-| `ddr_rest` | the vote left for the loader (ddr_rest=N); see darwin_ddr_quiesce() |
-| `ddr_vote` | ddr_vote=N: N instead of the most (16383). |
-
-### `drivers/cpufreq/scmi_perf.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `scmi_perf` | scmi_perf=2 each domain is also asked for its highest level (the UI is drawn by the CPUs); the level it was found at stays the floor that thermal=2 holds it back to |
-
 ### `drivers/gpu/adreno.c`
 
 | Argument | What the source says |
@@ -334,15 +84,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `touch_spi_hz` | touch_spi_hz=N: the bus at N Hz (Android's device tree gives the chip 5 MHz) |
 | `touchscreen` | Only with boot-arg touchscreen=1; touchscreen=-1 only looks: the clocks', pins' and straps' state as the firmware left them, in the log, and nothing powered, configured or sent. |
 
-### `drivers/input/haptic.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `haptic` | haptic=5 ... configured and loaded as for 3, and instead of the effect the motor for Darwin until the run ends: what Darwin plays on its "Actuator" device (the HAL plug-in's, components/audio/audio_plugin.c: the system's feedbacks and vibrations, CoreHaptics' patterns, UIKit's feedbacks) is written… |
-| `haptic_effect` | and one short effect played (haptic_effect=N, default 1: Android's effect 0) |
-| `haptic_settle` | haptic_settle=N: how much of Darwin's waveform, in frames at 48 kHz, is heard before a tap starts (its loudness says the tap's gain); 256 (5.3 ms of waveform) unless said. 0: by the clock only, SETTLE_US after the waveform's first write. |
-| `haptic_tap_gain` | haptic_tap_gain=N with 5: every tap at this one gain (1..0x80, Android's; more is taken as 0x80), whatever Darwin's loudness, and as the shortest of Android's short waveforms (1..10, by their lengths in the file), started as soon as Darwin's waveform is heard. 0, the default: taps as above. |
-
 ### `drivers/input/input.c`
 
 | Argument | What the source says |
@@ -377,6 +118,201 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | --- | --- |
 | `virtio_input` | Only with boot-arg virtio_input=1: the bus address is QEMU's and means nothing on the phone. |
 
+### `drivers/iokit/BoardGPU.cpp`
+
+| Argument | What the source says |
+| --- | --- |
+| `gpu_cached` | freedreno; boot-arg gpu_cached=1 makes them ordinary memory, pushed out of the cache whenever the GPU is given something to do: see submit()). |
+| `gpu_client_snapshot` | gpu_client_snapshot, default 1) The pixels as they are now, copied into memory of the GPU's own, rather than the program's pages themselves: iconservicesagent hands the window server an icon made around its own memory and then draws the next picture -- a label -- into that same memory, and the icons… |
+| `gpu_fair_ms` | gpu_fair_ms=N: the GPU has one ring and no preemption, so a program that hands it frame after frame (the wallpaper's 40-55 ms ones, widgets) has the window server's frames wait behind all of them. |
+| `gpu_keep` | gpu_keep=0 (a test): none kept; gpu_keep=2: kept ones cleared when given again |
+| `gpu_spare` | — |
+| `touch_lat` | touch_lat=1: a line for every wait of a program's for the GPU that took a millisecond or more ("tl: f KIND US at US"), for telling apart what holds a frame up (tools/frames.py). |
+
+### `drivers/iokit/MiniIOMobileFramebuffer.cpp`
+
+| Argument | What the source says |
+| --- | --- |
+| `arcturus` | "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (graphics/arcturus/runtime/plugin/, installed as /System/Library/Extensions/DarwinMetal.bundle), and a program that asks Metal for a device gets ours -- CoreAnimation in backboardd among them, which then draws the screen with the GPU. |
+| `fb_beat` | fb_beat=0: at once): frames then follow each other at an even pace whatever each took to draw, as long as there is one for every beat. |
+| `fb_calm_hz` | fb_calm_hz=N (60; 0: no limit): frames a second at most while no finger has been on the screen for CALM_AFTER_MS, when the display refreshes faster. |
+| `fb_diff` | fb_diff=1: which pixels of the panel each frame changed (it costs: the panel's memory is slow to read) |
+| `fb_double` | fb_double=1: the frame is scaled into a copy in ordinary memory first and copied to the panel's memory afterwards. |
+| `fb_filter` | fb_filter=0: the picture is scaled to the panel nearest neighbour, as it once was. |
+| `fb_flip` | Flipping (boot-arg fb_flip, 1 by default where the board names the pipe the firmware scans its framebuffer out through, soc: [display] scanout_pipe, ctl0; board: [screen] flip_region). |
+| `fb_fps` | and second by second ("fps:" lines, fb_fps=1, the default): the frames shown in it, the time they moved (the frame-to-frame times under FRAME_PAUSE), the longest of those, how many were over 20 ms (a refresh missed at 60 a second) and over 34 (two missed) |
+| `fb_hz` | 60 Hz (boot-arg fb_hz=N: at N), with one colour mode, 8-bit RGB. |
+| `fb_queue` | By default two frames may wait (boot-arg fb_queue=1: one, as before): CoreAnimation draws on a clock of its own, and a SwapEnd held past its next tick makes that tick late, the clock going on from there (rc.jobs.fps: 28% of the frames over 16.7 ms with two, 33% with one). |
+| `fb_scan` | The panel's own refresh (boot-arg fb_scan, on by default; drivers/gpu/adreno.c says where it is read from). |
+| `fb_scan_lead` | fb_scan_lead=US: the first lead from a frame's start to its target, 1000 to 8000 microseconds (default 2000) |
+| `fb_scanout` | fb_scanout (1 by default, with flipping): a frame that is the window server's one surface over the whole display, made in one piece for it (MiniIOSurfaceSetScanout), is not copied at all -- the pipe fetches the surface itself and its scaler stretches it to the panel, as Android's display driver show… |
+| `fb_small` | fb_small=0: the drawers anywhere, as before. |
+| `fb_threads` | fb_threads=N (1 to 8): so many processors scale a frame onto the panel together (see drawRows()). |
+| `fb_yuv` | fb_yuv=1: a swap layer of two planes ('420f', '420v': a video's frames, the camera's preview) is drawn as well, under the others, and the four-byte layers drawn after it in that swap are laid over it by their alpha (premultiplied, as CoreAnimation renders them). iOS hands a video to the display as a… |
+| `fbheight` | fbwidth= and fbheight= change the size reported (0: the panel's). |
+| `fbscale` | fbscale=N: the same points drawn at N pixels a point instead of the iPhone's own scale (fbscale=2 on an iPhone X's 375 x 812 points). |
+| `fbtrace` | fbtrace=N: log the first N calls of every selector (default 3). |
+| `fbwidth` | fbwidth= and fbheight= change the size reported (0: the panel's). |
+| `metal` | With boot-arg metal=1 the service names our Metal plug-in from the start: MetalPluginName "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (graphics/arcturus/runtime/plugin/, installed as /System/Library/Extensions/DarwinMetal.bundle), and a program that asks Metal for a device gets ours -- C… |
+| `metal_cpu` | metal_cpu=1: with metal=1, the phone's processor draws whatever the GPU is; metal_cpu=0: it never does; not given: the GPU draws where the engine drives it and the processor on every other phone (slower than a GPU). |
+| `rec_mb` | rec_secs=N [rec_start=S] [rec_mb=M]: from S seconds after the first frame, for N seconds, every frame that is shown is also kept -- one pixel of every REC_STEP in each direction, three bytes a pixel -- in a piece of memory of M megabytes (default 480, which is 520 frames) that is left in place when… |
+| `rec_ring` | rec_ring=1: when the memory is full the recording does not stop but goes on over its oldest frames, so that what it holds at the end is the last of the run: for something that happens once in a long session, the run is ended right after it (five fingers) and the frames before it are there. |
+| `rec_secs` | rec_secs=N [rec_start=S] [rec_mb=M]: from S seconds after the first frame, for N seconds, every frame that is shown is also kept -- one pixel of every REC_STEP in each direction, three bytes a pixel -- in a piece of memory of M megabytes (default 480, which is 520 frames) that is left in place when… |
+| `rec_start` | rec_secs=N [rec_start=S] [rec_mb=M]: from S seconds after the first frame, for N seconds, every frame that is shown is also kept -- one pixel of every REC_STEP in each direction, three bytes a pixel -- in a piece of memory of M megabytes (default 480, which is 520 frames) that is left in place when… |
+| `rec_step` | rec_step=N (2 to 8, default 3) keeps one pixel of every N instead of 3: N = 4 holds 1.8 times as many frames, 6 four times. |
+| `touch_lat` | touch_lat=1: a line for every swap handed over ("tl: s ID at US") and for every frame put on the panel ("tl: v ID ready US shown US done US": the GPU done with it, its beat come, the pixels in the panel's memory), in microseconds of mach_absolute_time, for measuring how long a touch takes to show (t… |
+
+### `drivers/iokit/MiniIOSurface.cpp`
+
+| Argument | What the source says |
+| --- | --- |
+| `lowdma` | Memory below 4 GB in one piece, out of what the loader kept there for devices with 32-bit addresses (boot-args lowdma=, |
+| `lowdma_mb` | lowdma_mb=; window.c). |
+| `surf_clear` | surf_clear=0: kept memory is given out as it is (to see what the clearing costs; a surface is then not all zeroes) |
+| `surftrace` | surftrace=N: log the first N surfaces created (default 24). |
+| `surftrace_of` | surftrace_of=NAME: only the surfaces made by programs whose name begins with NAME count for surftrace (then up to N of theirs), and what becomes of them is said as well: the ports made for them and who looks them up from a port (another program, which shows it: the window server for a layer). |
+
+### `drivers/sensors/imu.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `gyro_hid` | gyro_hid=0 the accelerometer's samples are given as ever, but the gyroscope is not switched on: it stays powered down (CTRL2_G as the reset leaves it, 0), hw.sensors.gyro stays 0, no sample carries rates and backboardd's library makes no gyroscope service. |
+| `motion_hid` | motion_hid=0 the samples themselves are not given to Darwin's motion stack: hw.sensors.motion stays 0 and backboardd's library makes no accelerometer service; the orientation is given as ever. |
+| `orientation_hid` | orientation_hid=0 the orientation is followed and said all the same, but Darwin is not given it: hw.sensors.hid stays 0, backboardd's library makes no orientation service, and only the log hears of a turn, as before there was such a service. |
+| `sensors` | sensors=2 ... and, the identity being the LSM6DSO's, the chip reset (CTRL3_C), its output kept whole while it is read and the register address counting up across a read (BDU, IF_INC), and the accelerometer switched on at 104 Hz and the board's range (CTRL1_XL; the gyroscope too only for Darwin's mot… |
+
+### `drivers/sensors/ssc.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `sensors` | The phone's sensors, from Qualcomm's sensor hub (SSC, "Snapdragon Sensor Core"): boot-arg sensors=1, with the audio DSP up (adsp=1), on whose router the hub is QMI service 400. |
+
+### `drivers/soc/fastrpc.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `sensors` | sensors=1 (with adsp=1): the domain served, and with it the hub's registry and its chips' configuration. |
+
+### `drivers/video/backlight.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `backlight` | backlight=1 the profile's backend, read only: the DSI controller's version and state logged |
+| `bl_auto` | bl_auto=1 automatic brightness from the start |
+| `bl_backend` | bl_backend=dcs\|soft\|none |
+| `bl_bytes` | bl_bytes=1\|2 how many bytes the panel's 0x51 takes; bl_le=1: least significant first |
+| `bl_dsi` | bl_dsi=ADDRESS the DSI controller's registers (physical) |
+| `bl_floor` | bl_floor=N backend soft: what is kept of a pixel at level 0, of 256 (default 24) |
+| `bl_le` | bl_bytes=1\|2 how many bytes the panel's 0x51 takes; bl_le=1: least significant first |
+| `bl_level` | bl_level=N the level at boot (default 600) |
+| `bl_max` | bl_min= bl_max= the panel's numbers for the lowest and the highest brightness |
+| `bl_min` | bl_min= bl_max= the panel's numbers for the lowest and the highest brightness |
+
+### `drivers/video/display_scan.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `display_clocks` | display_clocks=1 three registers that say whether the display's clocks are on. |
+| `display_probe` | driver (drivers/iokit/MiniIOMobileFramebuffer.cpp, boot-arg fb_scan), and a look at all of it for a person (display_probe=1). |
+
+## Power, CPU and temperature
+
+### `arch/arm64/kernel/psci_smp.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `sleep_wake_after` | - boot-arg sleep_wake_after=SECONDS, after so long (for tests with nobody at the phone). |
+
+### `drivers/board/bench.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `cpuload` | cpuload=MS: every MS milliseconds, how busy each of our cores was meanwhile, in percent, to the loader's log (tools/frames.py shows it per gesture): tl: u at US 7:NN 6:NN ... 1:NN the core's number (as in its MPIDR), then its share of the time it was not idle (interrupts included). |
+| `membench` | membench=1: how fast this processor reads, writes and copies memory, in MB a second (32 MB at a time, far more than any cache): what the memory's clock allows a processor, which nobody here asks to be raised. |
+
+### `drivers/board/cputop.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `cputop` | cputop=S: every S seconds, the processes that took the most CPU time since the last time, by name and pid, and how many processes came and went meanwhile. |
+
+### `drivers/cpufreq/cpufreq.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `cpu_gov` | The speed of each group of cores by its load (boot-arg cpu_gov=0: every group at its top row all along, as before). |
+| `cpufreq` | With cpufreq=1 every group was raised to its top row and kept there: idle cores too stood at the top row's voltage, and the SoC ran at 81-86 C on rc.jobs.fps (its thermal lines), where its own limits hardware held the big cores to 2131 of 2400 MHz and the prime to 2208. |
+| `gov_frame_pct` | gov_frame_pct=N, sysctl kern.darwin.gov_frame_pct) |
+| `gov_hint_pct` | gov_hint_pct=N and sysctl kern.darwin.gov_hint_pct: another floor while the interface moves, 0 to 100 -- for an A/B in one boot, the governor taking a change at its next look) |
+| `l3` | The L3 cache's clock, for a look (boot-arg l3=1: raised to its top row; l3_probe=1: its table, the block's words that are not 0, and a load chasing through 2 MB -- past L2, inside L3 -- before and after). |
+| `l3_probe` | The L3 cache's clock, for a look (boot-arg l3=1: raised to its top row; l3_probe=1: its table, the block's words that are not 0, and a load chasing through 2 MB -- past L2, inside L3 -- before and after). |
+| `llcc` | llcc=1: a look (the block's version, its banks, each slice's attributes and state); llcc=2: the processors' slice (1) and the one of the SMMU's table walks (13) programmed as Linux does and activated, the GPU's two (11, 12) programmed only (activating those is the GPU's own business), and a load cha… |
+| `park_small` | The small cores parked while the big ones have room (boot-arg park_small=0: not). |
+
+### `drivers/cpufreq/ddr.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `ddr` | ddr=1: the memory's bus clock managers ("BCM") in the command database the boot loader left, with what is needed to vote for bandwidth on them -- only read. |
+| `ddr_rest` | the vote left for the loader (ddr_rest=N); see darwin_ddr_quiesce() |
+| `ddr_vote` | ddr_vote=N: N instead of the most (16383). |
+
+### `drivers/cpufreq/scmi_perf.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `scmi_perf` | scmi_perf=2 each domain is also asked for its highest level (the UI is drawn by the CPUs); the level it was found at stays the floor that thermal=2 holds it back to |
+
+### `drivers/iokit/GenericARMPE.cpp`
+
+| Argument | What the source says |
+| --- | --- |
+| `epoch` | says what time it was then -- the boot-arg epoch= (seconds since 1970, put there by the host scripts) or, failing that, the property boot-epoch of /chosen (the loader, from the firmware's clock) -- and the counter of the generic timer counts from there. |
+| `iokit_busy` | iokit_busy=S: S seconds after this, the services that are still busy -- matching, starting or waiting -- with their busy count, and the registry root's. iOS's configd makes the network's default configuration only once the registry is quiet (its InterfaceNamer waits up to 300 s otherwise); this says… |
+| `machine_name` | machine_name=0: the plain "arm64" this used to be.) |
+
+### `drivers/power/battery.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `battery` | The battery, as the phone's resident UEFI reports it (feature battery-uefi). |
+| `battery_shared_pa` | battery_shared_pa=ADDRESS: the page the loader shares the charger's state in (the loader gives it) |
+| `battery_shown` | battery_shown=N (a test): iOS is shown N percent whatever the cell says, the rest (voltage, current, the charger, the temperature) as it is -- for iOS's own low-battery alert at 19, an alert to look at on purpose (the Metal plug-in's binning once left one out of most frames while a finger moved on i… |
+| `battery_time` | battery_time=0: nothing is averaged and nothing of it is said to Darwin, whose power source is then as it was before this (no TimeRemaining, AvgTimeToEmpty or AvgTimeToFull at all). |
+
+### `drivers/power/rtc.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `rtc` | rtc=0: the PMIC's clock left alone, nothing read and hw.rtc_seconds not answered |
+
+### `drivers/power/thermal.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `th_clear` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
+| `th_critical` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
+| `th_period_ms` | th_period_ms=N how often it looks (default 1000) |
+| `th_trip` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
+| `thermal` | thermal=1 (the default) looking only: a "tl: h" line a look, the hottest reading logged every ten seconds, nothing written |
+
+### `iokit/Kernel/IOPMrootDomain.cpp`
+
+| Argument | What the source says |
+| --- | --- |
+| `syssleep` | darwin: the system sleeps with boot-arg syssleep=1. |
+
+## Sound, camera, haptics, flashlight
+
+### `drivers/input/haptic.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `haptic` | haptic=5 ... configured and loaded as for 3, and instead of the effect the motor for Darwin until the run ends: what Darwin plays on its "Actuator" device (the HAL plug-in's, components/audio/audio_plugin.c: the system's feedbacks and vibrations, CoreHaptics' patterns, UIKit's feedbacks) is written… |
+| `haptic_effect` | and one short effect played (haptic_effect=N, default 1: Android's effect 0) |
+| `haptic_settle` | haptic_settle=N: how much of Darwin's waveform, in frames at 48 kHz, is heard before a tap starts (its loudness says the tap's gain); 256 (5.3 ms of waveform) unless said. 0: by the clock only, SETTLE_US after the waveform's first write. |
+| `haptic_tap_gain` | haptic_tap_gain=N with 5: every tap at this one gain (1..0x80, Android's; more is taken as 0x80), whatever Darwin's loudness, and as the shortest of Android's short waveforms (1..10, by their lengths in the file), started as soon as Darwin's waveform is heard. 0, the default: taps as above. |
+
 ### `drivers/media/camera.c`
 
 | Argument | What the source says |
@@ -394,6 +330,102 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `cam_settle` | cam_settle=N sets it instead. |
 | `cam_shutter` | for a look in other light, written the sensor's way: cam_shutter= LINES, cam_gain=N (OV02B10: 0x22, 16 is 1x; |
 | `cam_vblank` | LINES, cam_gain=N (OV02B10: 0x22, 16 is 1x; S5KHM2SD: 0x0204, 32 is 1x), cam_vblank=LINES (the frame that much longer: OV02B10 0x14/0x15; |
+
+### `drivers/soc/adsp.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `adsp` | Once everything is up with adsp=1, the sound's path takes over (board/sound.c, boot-arg sound=N): darwin_adsp_apr() is how it speaks to the audio services (any service, port and token; what nobody waits for goes to its handler of events), and it is stopped before the DSP is. |
+| `adsp_again` | (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
+| `adsp_apr_wait` | adsp_apr_wait=N: for how many seconds (default 10) the core service is asked whether the audio services are up |
+| `adsp_keep` | What is started is stopped: when the steps are over (unless adsp_keep=1, and then when the run ends), and on a panic's way back to the loader. |
+| `adsp_listen` | adsp_listen=N: for how many seconds (default 3) the services the DSP tells of are written down |
+| `adsp_new` | More boot-args: adsp_new=K (steps K on have not been seen to work, and wait adsp_pause=MS after each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader… |
+| `adsp_pause` | More boot-args: adsp_new=K (steps K on have not been seen to work, and wait adsp_pause=MS after each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader… |
+| `adsp_return` | (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
+| `adsp_step` | adsp_step=N performs steps 1 to N and stops; as with wifi_step, a step says what it is about to touch before it touches it, and a step that does not find what it needs ends the sequence. adsp=1 is all of them, on a thread beside the system's start. |
+| `adsp_wait` | each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
+| `battmgr` | The properties' numbers are this phone's firmware's, read with battmgr=2 and checked against what Android shows at the same moment (dumpsys battery, /sys/class/power_supply/battery): up to 9 they are those of Linux's qcom_battmgr.c (sm8350), from there on one more property comes before the temperatu… |
+| `battmgr_plug` | battmgr_plug=MS: the port looked at every MS milliseconds instead (100 to 5000); battmgr_plug=0: the rounds alone, as before. |
+
+### `drivers/sound/audio.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `out_mb` | /dev/darwin-out: files for the bench, in the same slot, with boot-arg out_mb=N and no rec_sound. |
+| `rec_sound` | into a recording, with boot-arg rec_sound=N: the first N seconds of sound are also kept in one piece of memory that is left in place when the kernel returns to the loader, which hands it to the host ("bench sound"; under QEMU, the monitor's pmemsave), where tools/sound.py makes a WAV file of it. |
+| `rec_sound_fed` | With rec_sound_fed=1 as well, the recording has instead what the speakers' guard let through (board/guard.c, on the phone): what reaches the amplifiers. |
+| `rec_sound_mic` | rec_sound_mic=1, what the main microphone hears (board/mic.c, mic=3), in both channels; not with rec_sound_fed=1 too, which then has the recording (two streams in one file would be neither). |
+
+### `drivers/sound/mic.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `mic` | here happens unless boot-arg mic=N asks for it, with adsp=1 (board/adsp.c), which calls darwin_mic_dsp_up() once the DSP's audio services are up. |
+| `mic_adc` | mic_adc=0 (ADC1 left off), mic_test=1 (no mic bias), mic_test=2 (ADC1's input held), |
+| `mic_input` | mic_input=N: TX SMIC MUX1's input (1 SWR_MIC0, Android's; 0 ZERO, a test) |
+| `mic_main` | clipped tone at about the bus clock / 560, whatever the microphone hears (mic_main=1 shows it). |
+| `mic_secs` | The main microphone listened to for mic_secs seconds (default 10, at most 600) the way Android records from it: the codec set up as wcd938x_bind() and wcd938x_init_reg() set it up (its interrupts as edges, the mic biases' 2750 mV, its bias and sleep registers); the DSP's side (a stream read through… |
+| `mic_tap` | mic_tap=1 with haptic=5 (the vibration motor from 2 s to 3 s of listening, once in a run: the motor's 175.5 Hz in the samples) |
+| `mic_test` | mic_adc=0 (ADC1 left off), mic_test=1 (no mic bias), mic_test=2 (ADC1's input held), |
+
+### `drivers/sound/sound.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `sound` | unless boot-arg sound=N asks for it, with adsp=1 (board/adsp.c), which starts the DSP and calls darwin_sound_dsp_up() once its audio services are up. |
+| `sound_below` | and holds back as it would there -- with sound_below=720 (the amplifiers at -90 dB) what it does at the loudest can be seen in the log and the recording without a sound. |
+| `sound_gain` | sound_gain eighths of a dB of gain (default and most 96, 12 dB: Darwin's own processing keeps its top that far under full scale), a high-pass filter, three averages of the power at the speakers and a peak limiter. sound_guard_as=N, for a test: the guard reckons the amplifiers N eighths of a dB under… |
+| `sound_guard_as` | sound_guard_as=N, for a test: the guard reckons the amplifiers N eighths of a dB under Android's level (louder than they are) and holds back as it would there -- with sound_below=720 (the amplifiers at -90 dB) what it does at the loudest can be seen in the log and the recording without a sound. |
+| `sound_pause` | sound_pause=MS: the pause after each step is said, for the loader to note it (default 1000; 0: none) |
+| `sound_secs` | Held for sound_secs (default 3), then everything stopped and put back |
+
+### `drivers/sound/speaker.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `speaker_probe` | ---- speaker_probe=N: a look ------------------------------------------------------------------------ |
+
+### `drivers/sound/virtio_sound.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `virtio_sound` | Only with boot-arg virtio_sound=1: the bus address is QEMU's and means nothing on the phone. |
+
+### `drivers/video/torch.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `torch` | What Darwin's flashlight is on this machine: the loader says the camera has a flash (with torch=N, /product/camera "flash": MobileGestalt's camera-flash, Control Center's flashlight button), and libdarwin-media.dylib in mediaserverd hands FigFlashlight, which finds no camera here, a device of ours w… |
+| `torch_mask` | torch_mask=N: LED channels driven (chenfeng switch mask 0x09: channels 0+3) |
+| `torch_max_s` | Limits, whatever asks: Android's current at most; with the boot-arg torch_max_s=N (1 to 3600), the light on for N s at a time at most, after which it stays off until it is asked for anew (0, then more). |
+| `torch_secs` | The light on once at Android's torch current for torch_secs (default 2), then off, every write read back |
+
+## Wi-Fi, Bluetooth, the modem and network
+
+### `drivers/bluetooth/bt_host.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `bt_quirks` | bt_quirks=BITS: what is answered or changed (board/bt_hci.h, default BT_Q_DEFAULT). |
+| `bt_trace` | sysctl kern.darwin.bt_trace=N: the next N packets said, from now -- what happens as a device is paired, without a boot's worth of packets before it. |
+
+### `drivers/bluetooth/bt_uart.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `bt` | bt=-1: read and log only; bt=1: power, UART and HCI identification; bt=2: then the controller Darwin's (bluetoothd's); bt=0/absent: off. |
+| `bt_fw` | bt_fw=0: at bt=2, the controller handed over as its ROM runs, without the firmware bluetooth { } names |
+
+### `drivers/bluetooth/bt_wcn6750.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `bt` | Levels, boot-arg bt=N: -1 reads and says (the engine, its clocks and their preset rates, the pins, the supplies in the command database), nothing written; 1 powers the controller, reads its version, and powers it down at the run's end; 2 does all of it and hands the controller to Darwin. bt_fw=0 han… |
+| `bt_baud` | The UART at 3.2 Mbit/s from the version on (bt_baud=115200: not), as Linux's hci_qca.c (qca_set_speed) has it for the WCN6750: the controller told (0xfc48, the speed's number), the host's RFR line held "not ready" while the speed changes so that nothing comes at the old one, the command sent whole a… |
+| `bt_fw` | bt_fw=0 hands it over as its ROM runs, without the firmware. |
+| `bt_nvm` | bt_nvm=N: 1 (the default) the NVM made fit (bt_qca_nvm_fit); 2 the same with its deep sleep (tag 27) left as the phone's file has it; 0 no NVM at all, the controller on its patch's defaults -- for finding what of the controller's configuration the Wi-Fi of the same chip minds. |
+| `bt_nvm_file` | bt_nvm_file=NAME: another NVM of fw/ in its place (a bisection of what of it the Wi-Fi of the same chip minds) |
 
 ### `drivers/modem/cell.c`
 
@@ -545,118 +577,34 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `wifi_mission` | wifi_mission=1 adds what qmi.c is asked for next (ath11k_qmi_firmware_start()): the firmware's logging, the configuration, the mode "mission", after which the firmware has the radio on and the driver begins to use its registers. |
 | `wifi_ready` | wifi_ready=N: how many seconds to wait for the firmware's "ready" (default 5) |
 
-### `drivers/power/battery.c`
+### `kernel/overlay/bsd/kern/kern_minimac.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `battery` | The battery, as the phone's resident UEFI reports it (feature battery-uefi). |
-| `battery_shared_pa` | battery_shared_pa=ADDRESS: the page the loader shares the charger's state in (the loader gives it) |
-| `battery_shown` | battery_shown=N (a test): iOS is shown N percent whatever the cell says, the rest (voltage, current, the charger, the temperature) as it is -- for iOS's own low-battery alert at 19, an alert to look at on purpose (the Metal plug-in's binning once left one out of most frames while a finger moved on i… |
-| `battery_time` | battery_time=0: nothing is averaged and nothing of it is said to Darwin, whose power source is then as it was before this (no TimeRemaining, AvgTimeToEmpty or AvgTimeToFull at all). |
+| `inject_strict` | inject_strict=1: backboardd may not go on without an inserted library (bit 0x20, "failed insertions allowed", cleared): dyld halts with its reason instead of dropping the library silently (and kern_exit.c logs the reason). |
+| `privs` | privs=0: only PRIV_WORK_INTERVAL, as before. |
+| `sandbox_blastdoor` | sandbox_blastdoor=0: no process is told it is sandboxed, as before (BlastDoor then stops at its start, and incoming messages are dropped). |
 
-### `drivers/power/rtc.c`
+## Storage and file systems
 
-| Argument | What the source says |
-| --- | --- |
-| `rtc` | rtc=0: the PMIC's clock left alone, nothing read and hw.rtc_seconds not answered |
-
-### `drivers/power/thermal.c`
+### `bsd/dev/memdev.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `th_clear` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
-| `th_critical` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
-| `th_period_ms` | th_period_ms=N how often it looks (default 1000) |
-| `th_trip` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
-| `thermal` | thermal=1 (the default) looking only: a "tl: h" line a look, the hottest reading logged every ten seconds, nothing written |
+| `rdtail` | rdtail=ADDRESS:BYTES,... in hex, in the disk's order): RAM the kernel's one window does not take in. |
 
-### `drivers/sensors/imu.c`
+### `bsd/vfs/vfs_attrlist.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `gyro_hid` | gyro_hid=0 the accelerometer's samples are given as ever, but the gyroscope is not switched on: it stays powered down (CTRL2_G as the reset leaves it, 0), hw.sensors.gyro stays 0, no sample carries rates and backboardd's library makes no gyroscope service. |
-| `motion_hid` | motion_hid=0 the samples themselves are not given to Darwin's motion stack: hw.sensors.motion stays 0 and backboardd's library makes no accelerometer service; the orientation is given as ever. |
-| `orientation_hid` | orientation_hid=0 the orientation is followed and said all the same, but Darwin is not given it: hw.sensors.hid stays 0, backboardd's library makes no orientation service, and only the log hears of a turn, as before there was such a service. |
-| `sensors` | sensors=2 ... and, the identity being the LSM6DSO's, the chip reset (CTRL3_C), its output kept whole while it is read and the register address counting up across a read (BDU, IF_INC), and the accelerometer switched on at 104 Hz and the board's range (CTRL1_XL; the gyroscope too only for Darwin's mot… |
+| `trace_attr` | darwin: boot-arg trace_attr=name[,name...] (p_comm) logs what such a process asks getattrlist, fgetattrlist and getattrlistbulk for and what it gets (common and extended-common attributes, options, the full path built for ATTR_CMN_FULLPATH): a newer userland asks for paths in ways this kernel may an… |
 
-### `drivers/sensors/ssc.c`
+### `bsd/vfs/vfs_lookup.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `sensors` | The phone's sensors, from Qualcomm's sensor hub (SSC, "Snapdragon Sensor Core"): boot-arg sensors=1, with the audio DSP up (adsp=1), on whose router the hub is QMI service 400. |
-
-### `drivers/soc/adsp.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `adsp` | Once everything is up with adsp=1, the sound's path takes over (board/sound.c, boot-arg sound=N): darwin_adsp_apr() is how it speaks to the audio services (any service, port and token; what nobody waits for goes to its handler of events), and it is stopped before the DSP is. |
-| `adsp_again` | (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
-| `adsp_apr_wait` | adsp_apr_wait=N: for how many seconds (default 10) the core service is asked whether the audio services are up |
-| `adsp_keep` | What is started is stopped: when the steps are over (unless adsp_keep=1, and then when the run ends), and on a panic's way back to the loader. |
-| `adsp_listen` | adsp_listen=N: for how many seconds (default 3) the services the DSP tells of are written down |
-| `adsp_new` | More boot-args: adsp_new=K (steps K on have not been seen to work, and wait adsp_pause=MS after each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader… |
-| `adsp_pause` | More boot-args: adsp_new=K (steps K on have not been seen to work, and wait adsp_pause=MS after each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader… |
-| `adsp_return` | (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
-| `adsp_step` | adsp_step=N performs steps 1 to N and stops; as with wifi_step, a step says what it is about to touch before it touches it, and a step that does not find what it needs ends the sequence. adsp=1 is all of them, on a thread beside the system's start. |
-| `adsp_wait` | each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
-| `battmgr` | The properties' numbers are this phone's firmware's, read with battmgr=2 and checked against what Android shows at the same moment (dumpsys battery, /sys/class/power_supply/battery): up to 9 they are those of Linux's qcom_battmgr.c (sm8350), from there on one more property comes before the temperatu… |
-| `battmgr_plug` | battmgr_plug=MS: the port looked at every MS milliseconds instead (100 to 5000); battmgr_plug=0: the rounds alone, as before. |
-
-### `drivers/soc/fastrpc.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `sensors` | sensors=1 (with adsp=1): the domain served, and with it the hub's registry and its chips' configuration. |
-
-### `drivers/soc/ipcc.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `ipcc_irq` | ipcc_irq=1 take the interrupt. |
-
-### `drivers/sound/audio.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `out_mb` | /dev/darwin-out: files for the bench, in the same slot, with boot-arg out_mb=N and no rec_sound. |
-| `rec_sound` | into a recording, with boot-arg rec_sound=N: the first N seconds of sound are also kept in one piece of memory that is left in place when the kernel returns to the loader, which hands it to the host ("bench sound"; under QEMU, the monitor's pmemsave), where tools/sound.py makes a WAV file of it. |
-| `rec_sound_fed` | With rec_sound_fed=1 as well, the recording has instead what the speakers' guard let through (board/guard.c, on the phone): what reaches the amplifiers. |
-| `rec_sound_mic` | rec_sound_mic=1, what the main microphone hears (board/mic.c, mic=3), in both channels; not with rec_sound_fed=1 too, which then has the recording (two streams in one file would be neither). |
-
-### `drivers/sound/mic.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `mic` | here happens unless boot-arg mic=N asks for it, with adsp=1 (board/adsp.c), which calls darwin_mic_dsp_up() once the DSP's audio services are up. |
-| `mic_adc` | mic_adc=0 (ADC1 left off), mic_test=1 (no mic bias), mic_test=2 (ADC1's input held), |
-| `mic_input` | mic_input=N: TX SMIC MUX1's input (1 SWR_MIC0, Android's; 0 ZERO, a test) |
-| `mic_main` | clipped tone at about the bus clock / 560, whatever the microphone hears (mic_main=1 shows it). |
-| `mic_secs` | The main microphone listened to for mic_secs seconds (default 10, at most 600) the way Android records from it: the codec set up as wcd938x_bind() and wcd938x_init_reg() set it up (its interrupts as edges, the mic biases' 2750 mV, its bias and sleep registers); the DSP's side (a stream read through… |
-| `mic_tap` | mic_tap=1 with haptic=5 (the vibration motor from 2 s to 3 s of listening, once in a run: the motor's 175.5 Hz in the samples) |
-| `mic_test` | mic_adc=0 (ADC1 left off), mic_test=1 (no mic bias), mic_test=2 (ADC1's input held), |
-
-### `drivers/sound/sound.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `sound` | unless boot-arg sound=N asks for it, with adsp=1 (board/adsp.c), which starts the DSP and calls darwin_sound_dsp_up() once its audio services are up. |
-| `sound_below` | and holds back as it would there -- with sound_below=720 (the amplifiers at -90 dB) what it does at the loudest can be seen in the log and the recording without a sound. |
-| `sound_gain` | sound_gain eighths of a dB of gain (default and most 96, 12 dB: Darwin's own processing keeps its top that far under full scale), a high-pass filter, three averages of the power at the speakers and a peak limiter. sound_guard_as=N, for a test: the guard reckons the amplifiers N eighths of a dB under… |
-| `sound_guard_as` | sound_guard_as=N, for a test: the guard reckons the amplifiers N eighths of a dB under Android's level (louder than they are) and holds back as it would there -- with sound_below=720 (the amplifiers at -90 dB) what it does at the loudest can be seen in the log and the recording without a sound. |
-| `sound_pause` | sound_pause=MS: the pause after each step is said, for the loader to note it (default 1000; 0: none) |
-| `sound_secs` | Held for sound_secs (default 3), then everything stopped and put back |
-
-### `drivers/sound/speaker.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `speaker_probe` | ---- speaker_probe=N: a look ------------------------------------------------------------------------ |
-
-### `drivers/sound/virtio_sound.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `virtio_sound` | Only with boot-arg virtio_sound=1: the bus address is QEMU's and means nothing on the phone. |
+| `trace_open` | darwin: boot-arg trace_open=name[,name...] (p_comm) puts every path such a process looks up -- open, stat, access, getattrlist all come through here -- and what came of it into the loader's log, to see which file a daemon looks for and does not find. |
+| `trace_open_path` | darwin: trace_open_path=SUBSTRING, only the paths with it (the 400 lines go further) |
 
 ### `drivers/storage/apfs_check.c`
 
@@ -721,36 +669,90 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | --- | --- |
 | `virtio_blk` | Only with boot-arg virtio_blk=1: the bus address is QEMU's and means nothing on the phone. |
 
-### `drivers/video/backlight.c`
+### `fs/apfs/apfs_vfsops.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `backlight` | backlight=1 the profile's backend, read only: the DSI controller's version and state logged |
-| `bl_auto` | bl_auto=1 automatic brightness from the start |
-| `bl_backend` | bl_backend=dcs\|soft\|none |
-| `bl_bytes` | bl_bytes=1\|2 how many bytes the panel's 0x51 takes; bl_le=1: least significant first |
-| `bl_dsi` | bl_dsi=ADDRESS the DSI controller's registers (physical) |
-| `bl_floor` | bl_floor=N backend soft: what is kept of a pixel at level 0, of 256 (default 24) |
-| `bl_le` | bl_bytes=1\|2 how many bytes the panel's 0x51 takes; bl_le=1: least significant first |
-| `bl_level` | bl_level=N the level at boot (default 600) |
-| `bl_max` | bl_min= bl_max= the panel's numbers for the lowest and the highest brightness |
-| `bl_min` | bl_min= bl_max= the panel's numbers for the lowest and the highest brightness |
+| `apfs_cheap` | apfs_cheap=0 puts neighbouring requests together, for a disk where each request costs. |
+| `apfs_meta_cluster` | apfs_meta_cluster=N: blocks a metadata read brings in, 1 to 16 (default 4; apfs_lib.h says why) |
+| `apfs_par` | apfs_par=N: at most N threads on one request, the caller's included (default: four, or the processors if fewer -- see apfs_pool_start(); 1 turns the helpers off). |
+| `apfs_root_c` | apfs_root_c=N and apfs_root_v=M say which container of the device and which volume of it (default: the first container, its first volume with a root directory). |
+| `apfs_root_v` | apfs_root_c=N and apfs_root_v=M say which container of the device and which volume of it (default: the first container, its first volume with a root directory). |
+| `apfs_round` | apfs_round=BYTES: the I/O buffer a read is rounded to, 64 KB steps up to 2 MB (default 1 MB) |
+| `apfs_ubc_read` | apfs_ubc_read=0: read(2) past the page cache (default 1: through it) |
 
-### `drivers/video/display_scan.c`
+### `fs/ramfs/ramfs.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `display_clocks` | display_clocks=1 three registers that say whether the display's clocks are on. |
-| `display_probe` | driver (drivers/iokit/MiniIOMobileFramebuffer.cpp, boot-arg fb_scan), and a look at all of it for a person (display_probe=1). |
+| `var_apfs` | var_apfs=0: /private/var is "ramfs" to fileproviderd as well, and Files has no "On My iPhone". |
 
-### `drivers/video/torch.c`
+## Kernel core, processes and diagnostics
+
+### `arch/arm64/kernel/loader_return.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `torch` | What Darwin's flashlight is on this machine: the loader says the camera has a flash (with torch=N, /product/camera "flash": MobileGestalt's camera-flash, Control Center's flashlight button), and libdarwin-media.dylib in mediaserverd hands FigFlashlight, which finds no camera here, a device of ours w… |
-| `torch_mask` | torch_mask=N: LED channels driven (chenfeng switch mask 0x09: channels 0+3) |
-| `torch_max_s` | Limits, whatever asks: Android's current at most; with the boot-arg torch_max_s=N (1 to 3600), the light on for N s at a time at most, after which it stays off until it is asked for anew (0, then more). |
-| `torch_secs` | The light on once at Android's torch current for torch_secs (default 2), then off, every write read back |
+| `bootcpu` | With a core of its own (bootcpu=) the kernel does not go back into the loader's code on this processor: the stub leaves the log where the loader's core finds it and has the firmware switch this one off. |
+| `hv_wdt_pet` | hv_wdt_pet=1: the loader has armed the Qualcomm hypervisor's virtual watchdog (it resets the phone when a kernel hangs, so that test runs need nobody at the device). |
+| `keep_words` | keep_words="a,b": any line containing one of them (e.g. the wallpaper's: keep_words=oster,allpaper) |
+| `loader_return_after` | loader_return_after=<seconds>: hand control back to the loader after that long, whatever the kernel is doing. |
+| `return_cpu` | For trying the ways out when there is more than one processor: boot-arg return_cpu=<n> has that processor make the timed return, from an interrupt handler -- any but the boot processor has to hand it over (psci_smp_stop_others()) --, and return_panic=1 makes a panic of it. |
+| `return_panic` | has to hand it over (psci_smp_stop_others()) --, and return_panic=1 makes a panic of it. |
+| `stacks` | stacks="name name ..." (p_comm, at most 16 characters each); by default the window server and the system shell. |
+
+### `arch/arm64/kernel/prof.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `darwin_pmu` | darwin_pmu=1 (or 2) beside darwin_prof=NAME: the core's own counters (the ARMv8 PMU, as Linux's perf reads them) read at each sample as well, and what they counted since the last sample of the same CPU added to the thread found there both times -- when it has not been switched out between them (its… |
+| `darwin_prof` | A sampling profiler for one process (boot-arg darwin_prof=NAME, e.g. backboardd): about 1000 times a second each other CPU running a thread of that process is interrupted (cpu_xcall) and the PC it was at is counted -- the user PC, or the kernel PC when the thread was in the kernel. |
+| `darwin_prof_main` | darwin_prof_main=1: the process's main thread alone (its first: the task's oldest thread) -- SpringBoard's turn of 200 ms when an application opens, without its other threads' samples beside it |
+| `darwin_prof_secs` | Every darwin_prof_secs (default 10) the log gets the 60 commonest PCs ("dprof: PC count": a user PC marked u, the return address beside it l, a kernel PC k, its caller's c) and the process's images outside the shared cache with their load addresses and the cache's slide, so the PCs can be named on t… |
+
+### `arch/arm64/kernel/user_exception_trace.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `systrace` | Bring-up aid: with boot-arg systrace set, describe every fatal-looking exception a user thread takes, before it is delivered. |
+| `ustacks` | ustacks=NAME ustacks_at=SECONDS [ustacks_ms=MILLISECONDS]: that long after boot (and then periodically) print where every thread of every process called NAME is -- pc, lr and the return addresses up the stack. |
+| `ustacks_at` | ustacks=NAME ustacks_at=SECONDS [ustacks_ms=MILLISECONDS]: that long after boot (and then periodically) print where every thread of every process called NAME is -- pc, lr and the return addresses up the stack. |
+| `ustacks_count` | ustacks_count=N: so many times, then no more (0: for ever) |
+| `ustacks_ms` | ustacks=NAME ustacks_at=SECONDS [ustacks_ms=MILLISECONDS]: that long after boot (and then periodically) print where every thread of every process called NAME is -- pc, lr and the return addresses up the stack. |
+| `ustacks_threads` | ustacks_threads=N: only the first N (1: the main thread) |
+| `ustacks_tname` | ustacks_tname=TEXT: only the threads whose name has TEXT in it (ustacks_tname=coreanimation: the window server's render-server and its other threads), each line with the thread's name and, in the first, the time in microseconds of mach_absolute_time (as the "tl:" lines of tools/latency.py); the line… |
+
+### `bsd/dev/arm/systemcalls.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `errtrace` | errtrace=NAME:ERRNO (darwin): every system call of a process named NAME that fails with ERRNO, said with its number and first four arguments -- which call it is that a daemon dies of ("Operation not supported by device" and no word of what was asked), to be made to work rather than the daemon kept f… |
+| `systrace` | Bring-up aid: boot-arg systrace=1 logs every BSD system call that fails, |
+
+### `bsd/kern/kern_exec.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `applog` | Bring-up aid, boot-arg applog=1: what applications and other programs started without a terminal say is worth reading here. |
+| `exec_env` | exec_env=NAME:VAR=VALUE: one more environment variable for the programs of that file name -- for jobs whose definition is on the system image and cannot be changed from ours (bluetoothd's BT_HCI_TRANSPORT=H4: launchd took /usr/sbin/bluetoothd and its own job file whatever our LaunchDaemons said, run… |
+| `exec_log` | exec_log=NAME: the whole path each program of that file name is started from (which binary runs) |
+| `exec_swap` | exec_swap=NAME:PATH: a program of that file name is run from PATH instead -- for a job whose definition is on the system image (BlueTool: Apple's knows no Qualcomm chip, "result 10", run w83o2; ours, /darwin/bin/bluetool, answers for the chip the kernel brought up) |
+| `inject_print` | inject_print=1: and dyld says what it loads (does it take our library?) |
+| `memfloor` | the floor under the memory limits of a few of the system's daemons (memory_floor.h), boot-arg memfloor=MB |
+| `systrace` | Bring-up aid: with boot-arg systrace set, say which stage of an exec refused the image. |
+| `xpcproxy_idversion` | xpcproxy_idversion=1: a new version, as XNU. |
+
+### `bsd/kern/kern_newsysctl.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `trace_sysctl` | darwin: boot-arg trace_sysctl=1 logs the names a process asks for that this kernel has not got ("sysctl: launchd[1] has no security.mac.foo"), the first 300 of them: a newer userland than the kernel looks up sysctls the kernel never had, and often abort()s on the answer. |
+
+### `drivers/soc/ipcc.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `ipcc_irq` | ipcc_irq=1 take the interrupt. |
 
 ### `iokit/Kernel/IOUserClient.cpp`
 

@@ -128,33 +128,27 @@ def collect():
     return found
 
 
-B = 'drivers/board/'
-K = 'drivers/iokit/'
+D, K = 'drivers/', 'drivers/iokit/'
 AREAS = [
     ('Display, graphics and input', (K + 'MiniIOMobileFramebuffer', K + 'MiniIOSurface', K + 'BoardGPU', K + 'MiniIOHIDResource',
-                                     B + 'adreno', B + 'backlight', B + 'display', B + 'input', B + 'drivers', B + 'goodix', B + 'synaptics',
-                                     B + 'fts', B + 'ft5x06', B + 'touch_spi', B + 'buttons', B + 'virtio_input', B + 'imu', B + 'ssc',
-                                     B + 'fastrpc', B + 'hid')),
-    ('Power, CPU and temperature', (B + 'cpufreq', B + 'scmi_perf', B + 'ddr', B + 'bench', B + 'thermal', B + 'cputop',
-                                    B + 'battery', B + 'rtc', K + 'BoardBattery', K + 'GenericARMPE', 'iokit/Kernel/IOPMrootDomain',
-                                    'arch/arm64/kernel/cpu_idle', 'arch/arm64/kernel/psci_smp')),
-    ('Sound, camera, haptics, flashlight', (B + 'adsp', B + 'audio', B + 'sound', B + 'speaker', B + 'guard', B + 'mic',
-                                            B + 'virtio_sound', B + 'camera', B + 'haptic', B + 'torch')),
-    ('Wi-Fi, Bluetooth, the modem and network', (B + 'wifi', B + 'wlfw', B + 'qmi', B + 'lx', B + 'sta', B + 'net', B + 'virtio_net',
-                                                 B + 'apple80211', B + 'bt_uart', B + 'bt_wcn6750', B + 'bt_host', B + 'mpss', B + 'loc',
-                                                 B + 'cell', B + 'ipa', B + 'rmtfs', B + 'uim', B + 'wds', K + 'BoardWLAN',
-                                                 K + 'BoardBluetooth', K + 'MiniIONetworkStack', 'kernel/overlay/bsd/kern/kern_minimac')),
-    ('Storage and file systems', (B + 'ufs', B + 'virtio_blk', B + 'sparse', B + 'image', B + 'apfs_check', 'fs/', 'bsd/miscfs/',
-                                  'bsd/dev/memdev', 'bsd/vfs/', K + 'BoardMedia')),
+                                     D + 'gpu/', D + 'video/backlight', D + 'video/display_scan', D + 'input/',
+                                     D + 'sensors/', D + 'soc/fastrpc', D + 'board/drivers')),
+    ('Power, CPU and temperature', (D + 'cpufreq/', D + 'power/', D + 'board/bench', D + 'board/cputop', K + 'BoardBattery',
+                                    K + 'GenericARMPE', 'iokit/Kernel/IOPMrootDomain', 'arch/arm64/kernel/cpu_idle',
+                                    'arch/arm64/kernel/psci_smp')),
+    ('Sound, camera, haptics, flashlight', (D + 'sound/', D + 'media/', D + 'soc/adsp', D + 'input/haptic', D + 'video/torch')),
+    ('Wi-Fi, Bluetooth, the modem and network', (D + 'net/', D + 'bluetooth/', D + 'modem/', D + 'soc/qmi', K + 'BoardWLAN',
+                                                 K + 'BoardBluetooth', K + 'MiniIONetworkStack',
+                                                 'kernel/overlay/bsd/kern/kern_minimac')),
+    ('Storage and file systems', (D + 'storage/', 'fs/', 'bsd/miscfs/', 'bsd/dev/memdev', 'bsd/vfs/', K + 'BoardMedia')),
 ]
 REST = 'Kernel core, processes and diagnostics'
 
 
 def area_of(file):
-    for title, prefixes in AREAS:
-        if any(file.startswith(prefix) for prefix in prefixes):
-            return title
-    return REST
+    """The area whose prefix of the file's path is the longest: drivers/input/haptic.c is not drivers/input/'s"""
+    fits = [(len(prefix), title) for title, prefixes in AREAS for prefix in prefixes if file.startswith(prefix)]
+    return max(fits)[1] if fits else REST
 
 
 def cell(text):
