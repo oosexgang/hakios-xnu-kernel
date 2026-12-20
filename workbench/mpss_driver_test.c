@@ -24,9 +24,6 @@ extern char log_text[];
 static uint32_t pending[16];
 static unsigned pending_count;
 
-#define APPS_SMMU_AT    0x15000000u             /* the SMMU: a megabyte of registers that keep what is written */
-static uint32_t smmu_words[0x100000 / 4];
-
 static uint8_t *smem_bytes;                     /* the shared memory: the driver reads it as memory and through rd() */
 
 static bool
@@ -44,9 +41,6 @@ darwin_test_rd(vm_offset_t address)
 		memcpy(&value, (const void *)address, 4);
 		return value;
 	}
-	if (address >= APPS_SMMU_AT && address < APPS_SMMU_AT + sizeof(smmu_words)) {
-		return smmu_words[(address - APPS_SMMU_AT) / 4];
-	}
 	if (address == IPCC_AT + 0x10) {                                /* (IPCC_RECEIVED) */
 		return pending_count ? pending[0] : 0xffffffffu;
 	}
@@ -58,10 +52,6 @@ darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	if (in_smem(address)) {
 		memcpy((void *)address, &value, 4);
-		return;
-	}
-	if (address >= APPS_SMMU_AT && address < APPS_SMMU_AT + sizeof(smmu_words)) {
-		smmu_words[(address - APPS_SMMU_AT) / 4] = (address & 0xfff) == 0x7f4 || (address & 0xfff) == 0x58 ? 0 : value;
 		return;
 	}
 	if (address == IPCC_AT + 0x1c) {                                /* (IPCC_CLEAR): that one heard, the next named */
@@ -101,8 +91,10 @@ int darwin_ufs_read_partition(const char *name __unused, uint64_t offset __unuse
 void darwin_ipa_modem_endpoints(uint32_t *to_modem __unused, uint32_t *from_modem __unused) { }
 void darwin_cell_session(bool up __unused, uint32_t ip __unused, uint32_t mask __unused, uint32_t gateway __unused,
     uint32_t dns1 __unused, uint32_t dns2 __unused, uint32_t mtu __unused) { }
-bool darwin_ipa_data_setup(void) { return false; }
-void darwin_ipa_data_stop(bool leaving __unused) { }
+bool darwin_ipa_firmware_load(void) { return false; }
+void darwin_ipa_firmware_stop(bool leaving __unused) { }
+void darwin_ipa_firmware_tell(const char *when __unused) { }
+uint32_t darwin_ipa_memory_at(void) { return 0x800; }
 bool darwin_board_has(uint32_t feature __unused) { return true; }
 void loader_return(void) { }
 
@@ -133,16 +125,13 @@ host_strnstr(const char *s, const char *find, size_t slen)
 static struct darwin_board the_board = { 
 	.ipc = { .aoss = 0x0c300000, .ipcc = IPCC_AT, .smem = 0x80900000, .smem_size = SMEM_BYTES, .smem_lock = 0x01f43000 },
 	.rpmh = { .cmd_db = 0x80860000, .cmd_db_size = 0x20000, .rsc = 0x18220000, .tcs_offset = 0xd00 },
-	.ipa = { .registers = 0x01e40000, .shared = 0x01e50000, .gsi = 0x01e04000, .imem = 0x146a8000 },
-	.modem = { .memory = 0x8b800000, .memory_size = 0x0f600000, .buffer = 0x9c700000, .ipa_memory = 0x8b710000,
-	    .ipa_memory_size = 0xa000, .ipa_firmware = "yupik_ipa_fws" },
-	.smmu = { .apps = APPS_SMMU_AT, .ipa_stream = { 0x480, 0 }, .ipa_uc_stream = { 0x482, 0 } } };
+	.ipa = { .registers = 0x01e40000 },
+	.modem = { .memory = 0x8b800000, .memory_size = 0x0f600000, .buffer = 0x9c700000 } };
 const struct darwin_board *darwin_board(void) { return &the_board; }
 #include "board/nas.c"
 #include "board/glink.c"                  /* (the engine, for the link of mpss.c) */
 #include "board/soc.c"
 #include "board/qrtr_router.c"
-#include "board/smmu_space.c"
 #define scnprintf snprintf
 #include "board/rmtfs.c"
 #include "board/tqftp.c"
@@ -515,48 +504,11 @@ data_too_long(void)
 	    "a packet that fits is handed on whole, the intent empty before it");
 }
 
-/*
- * The IPA's two streams through one context of the SMMU, each with a match register of its own; memory is where it is; on the
- * way back to the loader all is put back without a lock, which may be held for good there.
- */
-static void
-ipa_streams(void)
-{
-	uint32_t *const global = smmu_words, *const bank = &smmu_words[(128 + 3) * 0x1000 / 4];
-	const uint64_t *root;
-
-	global[SMMU_IDR0 / 4] = 8;
-	global[SMMU_IDR1 / 4] = 6u << 28 | 8;
-	for (unsigned n = 0; n < 3; n++) {
-		global[SMMU_SMR(n) / 4] = 1u << 31 | n;
-		global[SMMU_S2CR(n) / 4] = n;
-	}
-	global[SMMU_S2CR(3) / 4] = global[SMMU_S2CR(4) / 4] = 2u << 16;
-	the_board.smmu.ipa_uc_stream[0] = 0;
-	ipa_space_on();
-	CHECK(!ipa_space.on && strstr(log_text, "ipa-uc-stream") != NULL, "a SoC file that does not name a stream: said, nothing set up");
-	the_board.smmu.ipa_uc_stream[0] = 0x482;
-	ipa_space_on();
-	CHECK(ipa_space.on && ipa_space.context == 3, "on: %s", log_text);
-	CHECK(global[SMMU_SMR(3) / 4] == (1u << 31 | 0x480) && global[SMMU_SMR(4) / 4] == (1u << 31 | 0x482) && global[SMMU_S2CR(3) / 4] == 3 &&
-	    global[SMMU_S2CR(4) / 4] == 3, "each stream its register, with the mask 0, to the one context");
-	root = (const uint64_t *)(uintptr_t)(bank[SMMU_CB_TTBR0 / 4] | (uint64_t)(bank[SMMU_CB_TTBR0 / 4 + 1] & 0xffff) << 32);
-	for (unsigned gigabyte = 2; gigabyte < 10; gigabyte++) {
-		CHECK(root[gigabyte] == ((uint64_t)gigabyte << 30 | SMMU_MEMORY | 1), "gigabyte %u as it is: %#llx", gigabyte, root[gigabyte]);
-	}
-	CHECK(root[1] == 0 && root[10] == 0 && (root[0] & 3) == 3, "nothing beside DDR and the SoC's own memory");
-	lck_mtx_lock(&darwin_smmu_lock);                /* (held by whoever the panic stopped) */
-	leaving = true;
-	ipa_space_off();
-	CHECK(global[SMMU_SMR(3) / 4] == 0 && global[SMMU_S2CR(3) / 4] == 2u << 16 && global[SMMU_SMR(4) / 4] == 0 && !(bank[0] & 1), "put back");
-}
-
 static const struct {
 	const char *name;
 	void (*run)(void);
 } scenarios[] = {
 	{ "qrtr_hello_again", qrtr_hello_again },
-	{ "ipa_streams", ipa_streams },
 	{ "intent_told_again", intent_told_again },
 	{ "data_too_long", data_too_long },
 };

@@ -7,7 +7,9 @@
  *   board/servreg.c       where its services are, for its own domains to find them
  *   board/ipa_qmi.c       what is where in the memory of the IPA, which moves packets between it and us
  *
- * Every one of them is called from the link's one thread, but for its start and its stop. What we ask of the modem's own services:
+ * And before the modem starts, board/ipa_firmware.c: the IPA's clock, its view of the memory, its firmware and its registers.
+ *
+ * Every one of those services is called from the link's one thread, but for its start and its stop. What we ask of the modem's own services:
  *
  *   board/cellular.c      all of it: what calls the others, and whether a network has the phone (board/nas.c)
  *   board/dms.c           its mode: put online
@@ -53,6 +55,16 @@ extern void darwin_servreg_stop(void);
 /* (memory_at: where the IPA's local memory begins in its shared memory, as its register says) */
 extern bool darwin_ipa_qmi_start(struct darwin_qrtr_router *router, uint32_t memory_at);
 extern void darwin_ipa_qmi_stop(void);
+
+/*
+ * The IPA made ready for the modem before that starts: clocked, shown the memory, its firmware started, and this processor's way through it
+ * set up. False: it is off, as it was. Then over, after the modem is (LEAVING: on the way back to the loader, where no lock is taken); how
+ * it is, for the log; and where its local memory begins in its shared memory, which darwin_ipa_qmi_start() wants.
+ */
+extern bool darwin_ipa_firmware_load(void);
+extern void darwin_ipa_firmware_stop(bool leaving);
+extern void darwin_ipa_firmware_tell(const char *when);
+extern uint32_t darwin_ipa_memory_at(void);
 
 /*
  * The modem's partitions read into memory, before the service is offered: how many of the four. And the buffer it reads and writes them
