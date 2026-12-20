@@ -71,6 +71,7 @@ void darwin_spmi_unlock(void) { }
 #include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
+static vm_offset_t smmu;                        /* where the board has it */
 #undef printf
 #include "cmd_db_image.h"               /* (RPMh's database, where the camera's rails are looked up) */
 /* (the command database is memory, mapped as such: the image, wherever the board has it) */

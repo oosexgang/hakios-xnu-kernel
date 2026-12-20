@@ -222,7 +222,6 @@ phone(void)
 	board = "phone-video";
 	boot_args = "";
 	fake_delay_divisor = 5;
-	apps_smmu.phys = darwin_board()->smmu.apps;
 	aoss.phys = darwin_board()->ipc.aoss;
 	ipcc.phys = darwin_board()->ipc.ipcc;
 	need(&aoss);                            /* (as steps 2 and 7 leave them) */

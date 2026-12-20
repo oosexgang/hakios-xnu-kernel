@@ -1494,43 +1494,19 @@ show_rail(const char *name, uint32_t *address)
 	}
 }
 
-#define SMMU_PHYS               ((unsigned long)darwin_board()->smmu.apps)      /* the SoC file's smmu { } */
 #define IFE_STREAM              (darwin_board()->smmu.camera_stream[0])     /* the SoC file's smmu { } */
 #define IFE_STREAM_MASK         (darwin_board()->smmu.camera_stream[1])
 
-static vm_offset_t smmu;
-
+/* The SMMU as the boot chain leaves it, and whether it has anything for the IFEs' streams: 0x800 to 0x8e0 and 0xc00 to 0xce0. */
 static void
 show_smmu(void)
 {
-	uint32_t scr0 = rd(smmu + SMMU_SCR0), idr0 = rd(smmu + SMMU_IDR0), idr1 = rd(smmu + SMMU_IDR1), free_matches = 0;
-	bool used[256] = { false };
-	unsigned contexts = idr1 & 0xff, free_contexts = 0;
+	struct darwin_smmu_stream ife[16];
 
-	for (uint32_t n = 0; n < (idr0 & 0xff) && SMMU_SMR(n) < 0xc00; n++) {
-		uint32_t smr = rd(smmu + SMMU_SMR(n)), s2cr = rd(smmu + SMMU_S2CR(n));
-		uint32_t stream = smr & 0x7fff, mask = smr >> 16 & 0x7fff;
-
-		if (!(smr >> 31)) {
-			free_matches++;
-			continue;
-		}
-		used[s2cr & 0xff] = true;
-		for (uint32_t ife = 0; ife < 0x10; ife++) {
-			uint32_t sid = (ife < 8 ? 0x800 : 0xc00) + 0x20 * (ife & 7);
-
-			if (((stream ^ sid) & ~mask) == 0) {
-				say("camera: SMMU match register %u (stream %#x mask %#x, s2cr %#x) covers the IFEs' stream %#x\n", n, stream,
-				    mask, s2cr, sid);
-				break;
-			}
-		}
+	for (uint32_t i = 0; i < countof(ife); i++) {
+		ife[i] = (struct darwin_smmu_stream){ .id = (i < 8 ? 0x800 : 0xc00) + 0x20 * (i & 7) };
 	}
-	for (unsigned c = 0; c < contexts; c++) {
-		free_contexts += !used[c];
-	}
-	say("camera: the SMMU: scr0 %#x (a stream nobody matches %s), %u match registers free, %u of %u contexts unused by them\n", scr0,
-	    scr0 & (1u << 10) ? "faults" : "passes", free_matches, free_contexts, contexts);
+	(void)darwin_smmu_show("camera", say, ife, countof(ife));
 }
 
 static void
@@ -1552,7 +1528,6 @@ look_around(void)
 
 	if (rsc == 0) {
 		rsc = ml_io_map(RSC_PHYS, 0x10000);
-		smmu = ml_io_map(SMMU_PHYS, 0x1000);
 	}
 	show_rail("cx.lvl", &cx);
 	show_rail("mx.lvl", &mx);

@@ -37,14 +37,17 @@
 #define SMMU_MEMORY             (1ull << 6 | 2ull << 8 | 1ull << 10 | 1ull << 11)
 #define SMMU_REGISTERS          (SMMU_MEMORY | 2ull << 2 | 1ull << 53 | 1ull << 54)
 
+/* The streams a device comes in on: the number and, in the mask, the bits of it that are not looked at (a device tree's "iommus"). */
+struct darwin_smmu_stream {
+	uint32_t id, mask;
+};
+
 struct darwin_smmu_space {
 	/* the driver's */
 	const char *who;                        /* what its lines begin with */
 	int (*say)(const char *format, ...) __printflike(1, 2);
 	int (*loud)(const char *format, ...) __printflike(1, 2);        /* for what has gone wrong; NULL: say */
-	struct {
-		uint32_t id, mask;
-	} stream[SMMU_SPACE_STREAMS];
+	struct darwin_smmu_stream stream[SMMU_SPACE_STREAMS];
 	unsigned streams;
 	bool take_over;                         /* a match register set just as ours would be was left by a kernel before: taken */
 	bool pass_will_do;                      /* a stream the boot chain lets through untranslated is left so (.passed) */
@@ -72,5 +75,13 @@ extern bool darwin_smmu_on(struct darwin_smmu_space *space);
 extern bool darwin_smmu_faults(struct darwin_smmu_space *space, const char *when);      /* true: there were some; they are cleared */
 extern void darwin_smmu_refuse(struct darwin_smmu_space *space);                /* the streams to fault from here on; still on */
 extern void darwin_smmu_off(struct darwin_smmu_space *space);
+
+/*
+ * The SMMU as it is now, in words, for a driver's first steps: on or off, what it does with a stream nobody matches, how much of it is
+ * free, and which match registers cover one of the COUNT streams. Only reads. Returns how many do; -1: the SoC file does not say where
+ * the SMMU is.
+ */
+extern int darwin_smmu_show(const char *who, int (*say)(const char *format, ...) __printflike(1, 2), const struct darwin_smmu_stream *streams,
+    unsigned count);
 
 #endif /* DARWIN_SMMU_SPACE_H */
