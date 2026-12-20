@@ -21,7 +21,7 @@ diff --git a/bsd/dev/arm/kern_machdep.c b/bsd/dev/arm/kern_machdep.c
 diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
 --- a/bsd/dev/arm/systemcalls.c
 +++ b/bsd/dev/arm/systemcalls.c
-@@ -29,13 +29,101 @@
+@@ -29,13 +29,102 @@
  #include <sys/sysproto.h>
  #include <sys/kauth.h>
  #include <sys/bitstring.h>
@@ -29,6 +29,7 @@ diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
  
  #include <security/audit/audit.h>
 +#include <sys/board/loader.h>
++#include <sys/board/vm.h>
  
  #if CONFIG_MACF
  #include <security/mac_framework.h>
@@ -123,7 +124,7 @@ diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
  #if CONFIG_DTRACE
  extern int32_t dtrace_systrace_syscall(struct proc *, void *, int *);
  extern void dtrace_systrace_syscall_return(unsigned short, int, int *);
-@@ -86,6 +174,120 @@ extern int mach_trap_count;
+@@ -86,6 +175,119 @@ extern int mach_trap_count;
   *
   * Outputs:	none
   */
@@ -135,7 +136,6 @@ diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
 + * return addresses, and the shared cache's slide to name them by) -- which code of the process asks, when the call
 + * itself is one many libraries make (__mac_syscall for the Sandbox's container: PosterBoard, 27.11).
 + */
-+extern uint32_t darwin_task_slide(void);
 +static char darwin_errtrace_name[MAXCOMLEN + 1];
 +static int darwin_errtrace_errno = -1;          /* -1: not looked up yet; -2: off */
 +static int darwin_errtrace_syscall = -1;        /* -1: every call, no frames */
@@ -625,7 +625,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  again:
  	error = namei(ndp);
 +	if (error && error != ENOENT && exec_failure_logged()) {
-+		{ char hk_line[200]; snprintf(hk_line, sizeof(hk_line), "darwin: exec lookup of %s: error %d (uid %d)\n", imgp->ip_strings, error, kauth_getuid()); loader_log_line(hk_line); }
++		darwin_tl("darwin: exec lookup of %s: error %d (uid %d)\n", imgp->ip_strings, error, kauth_getuid());
 +	}
  	if (error) {
  		if (error == ERESTART) {
@@ -861,7 +861,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
  {
  	proc_t p = ap;
-+	int hk_stage = 0;       /* darwin: which step a failed spawn stopped at (see bad:) */
++	int spawn_stage = 0;       /* darwin: which step a failed spawn stopped at (see bad:) */
  	user_addr_t pid = uap->pid;
  	int ival[2];            /* dummy retval for setpgid() */
  	char *subsystem_root_path = NULL;
@@ -898,7 +898,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  		struct kaudit_record *save_uu_ar = uthread->uu_ar;
  		uthread->uu_ar = NULL;
  #endif
-+		hk_stage = 1;
++		spawn_stage = 1;
  		error = exec_handle_file_actions(imgp,
  		    imgp->ip_px_sa != NULL ? px_sa.psa_flags : 0);
  #if CONFIG_AUDIT
@@ -906,7 +906,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  		struct kaudit_record *save_uu_ar = uthread->uu_ar;
  		uthread->uu_ar = NULL;
  #endif
-+		hk_stage = 2;
++		spawn_stage = 2;
  		error = exec_handle_port_actions(imgp, &port_actions);
  #if CONFIG_AUDIT
  		/* Restore the AUE_POSIX_SPAWN audit record. */
@@ -914,7 +914,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  				goto bad;
  			}
  
-+			hk_stage = 3;
++			spawn_stage = 3;
  			error = spawn_posix_cred_adopt(p, imgp->ip_px_pcred_info);
  			if (error != 0) {
  				goto bad;
@@ -922,7 +922,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  			 * to ensure that the new persona has access to the image/file
  			 * being executed.
  			 */
-+			hk_stage = 4;
++			spawn_stage = 4;
  			error = spawn_persona_adopt(p, imgp->ip_px_persona);
  			if (error != 0) {
  				goto bad;
@@ -930,7 +930,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  
  #if MAC_SPAWN   /* XXX */
  	if (uap->mac_p != USER_ADDR_NULL) {
-+		hk_stage = 5;
++		spawn_stage = 5;
  		error = mac_execve_enter(uap->mac_p, imgp);
  		if (error) {
  			goto bad;
@@ -938,7 +938,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	 * Warning: If activation failed after point of no return, it returns error
  	 * as 0 and pretends the call succeeded.
  	 */
-+	hk_stage = 6;
++	spawn_stage = 6;
  	error = exec_activate_image(imgp);
  #if defined(HAS_APPLE_PAC)
  	const uint8_t disable_user_jop = imgp->ip_flags & IMGPF_NOJOP ? TRUE : FALSE;
@@ -947,8 +947,8 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  
  bad:
 +	if ((error == EACCES || error == EPERM) && exec_failure_logged()) {
-+		{ char hk_line[200]; snprintf(hk_line, sizeof(hk_line), "darwin: posix_spawn %s: error %d at stage %d (uid %d)\n",
-+		    imgp && imgp->ip_strings ? imgp->ip_strings : "?", error, hk_stage, kauth_getuid()); loader_log_line(hk_line); }
++		darwin_tl("darwin: posix_spawn %s: error %d at stage %d (uid %d)\n", imgp && imgp->ip_strings ? imgp->ip_strings : "?",
++		    error, spawn_stage, kauth_getuid());
 +	}
  
  	if (error == 0) {
@@ -957,7 +957,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  
  		/* Set task exception ports now that we can check entitlements */
  		if (imgp->ip_px_spa != NULL) {
-+			hk_stage = 7;
++			spawn_stage = 7;
  			error = exec_handle_exception_port_actions(imgp, &port_actions);
  		}
  
@@ -977,7 +977,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  			task_set_thread_limit(new_task, (uint16_t)px_sa.psa_thread_limit);
  		}
  		if (error == 0 && imgp->ip_px_sa != NULL && px_sa.psa_conclave_mem_limit > 0) {
-+			hk_stage = 8;
++			spawn_stage = 8;
  			error = task_set_conclave_mem_limit_internal(new_task, px_sa.psa_conclave_mem_limit);
  		}
  
@@ -985,7 +985,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  		 * exec_activate_image because task_bank_init checks entitlements that
  		 * aren't loaded until subsequent calls (including exec_resettextvp).
  		 */
-+		hk_stage = 9;
++		spawn_stage = 9;
  		error = proc_transstart(p, 0, 0);
  
  		if (error == 0) {
@@ -993,7 +993,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	if (error == 0 && imgp->ip_px_sa != NULL) {
  		struct _posix_spawnattr *psa = (struct _posix_spawnattr *) imgp->ip_px_sa;
  
-+		hk_stage = 10;
++		spawn_stage = 10;
  		error = exec_handle_spawnattr_policy(p, imgp->ip_new_thread, psa->psa_apptype, psa->psa_qos_clamp,
  		    psa->psa_darwin_role, &port_actions);
  	}
@@ -1001,7 +1001,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	 * fire.
  	 */
  	if (error == 0) {
-+		hk_stage = 12;
++		spawn_stage = 12;
  		error = process_signature(p, imgp);
  
  		/*
@@ -1010,7 +1010,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  
  	assert(spawn_no_exec || exec_failure_reason == NULL);
 +	if ((error == EACCES || error == EPERM) && exec_failure_logged()) {
-+		{ char hk_line[200]; snprintf(hk_line, sizeof(hk_line), "darwin: posix_spawn returns %d, last stage %d (uid %d)\n", error, hk_stage, kauth_getuid()); loader_log_line(hk_line); }
++		darwin_tl("darwin: posix_spawn returns %d, last stage %d (uid %d)\n", error, spawn_stage, kauth_getuid());
 +	}
  	return error;
  }
@@ -1482,43 +1482,40 @@ diff --git a/bsd/kern/kern_priv.c b/bsd/kern/kern_priv.c
 diff --git a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
 --- a/bsd/kern/kern_sig.c
 +++ b/bsd/kern/kern_sig.c
-@@ -121,6 +121,7 @@
+@@ -121,6 +121,8 @@
  #include <sys/codesign.h>
  #include <sys/random.h>
  #include <libkern/section_keywords.h>
 +#include <sys/board/loader.h>
++#include <sys/board/trace.h>
  
  #if CONFIG_MACF
  #include <security/mac_framework.h>
-@@ -1107,6 +1108,14 @@ __pthread_kill(__unused proc_t p, struct __pthread_kill_args *uap,
+@@ -1107,6 +1109,12 @@ __pthread_kill(__unused proc_t p, struct __pthread_kill_args *uap,
  	thread_t target_act;
  	int error = 0;
  	int signum = uap->sig;
 +
 +#if defined(__arm64__)
 +	if (signum == SIGABRT) {
-+		extern void user_abort_trace(void);
-+
 +		user_abort_trace();             /* no crash reporter here: this is where an abort() gets recorded */
 +	}
 +#endif
  	struct uthread *uth;
  
  	target_act = (thread_t)port_name_to_thread(uap->thread_port,
-@@ -1610,6 +1619,12 @@ terminate_with_payload_internal(struct proc *cur_proc, int target_pid, uint32_t
+@@ -1610,6 +1618,10 @@ terminate_with_payload_internal(struct proc *cur_proc, int target_pid, uint32_t
  		 */
  		psignal_thread_with_reason(target_proc, current_thread(), SIGKILL, signal_reason);
  	} else {
-+		/* darwin: an application that did not answer in time: where it stands, before it is gone (loader_return.c) */
++		/* darwin: an application that did not answer in time: where it stands, before it is gone (user_stacks.c) */
 +		if (reason_code == 0x8badf00dULL) {
-+			extern void hk_late_report(task_t task, const char *name, int pid);
-+
-+			hk_late_report(proc_task(target_proc), proc_best_name(target_proc), target_pid);
++			darwin_late_report(proc_task(target_proc), proc_best_name(target_proc), target_pid);
 +		}
  		psignal_with_reason(target_proc, SIGKILL, signal_reason);
  	}
  
-@@ -2064,6 +2079,17 @@ psignal_internal(proc_t p, task_t task, thread_t thread, int flavor, int signum,
+@@ -2064,6 +2076,17 @@ psignal_internal(proc_t p, task_t task, thread_t thread, int flavor, int signum,
  	char                    *launchd_exit_reason_desc = NULL;
  	boolean_t               update_thread_policy = FALSE;
  
@@ -1536,17 +1533,16 @@ diff --git a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
  	if ((u_int)signum >= NSIG || signum == 0) {
  		panic("psignal: bad signal number %d", signum);
  	}
-@@ -3111,6 +3137,14 @@ postsig_locked(int signum)
+@@ -3111,6 +3134,13 @@ postsig_locked(int signum)
  			p->p_sigacts.ps_sig = signum;
  			proc_signalend(p, 1);
  			proc_unlock(p);
 +			{
 +				/*
-+				 * darwin: see loader_return.c. After the proc lock is let go of: the report reads the process's memory,
++				 * darwin: see osfmk/arm64/user_stacks.c. After the proc lock is let go of: the report reads the process's memory,
 +				 * and a page it waits for under memory pressure would hold jetsam's exit of this very process behind it.
 +				 */
-+				extern void hk_crash_report(const char *name, int pid, int sig);
-+				hk_crash_report(p->p_comm, proc_getpid(p), signum);
++				darwin_crash_report(p->p_comm, proc_getpid(p), signum);
 +			}
  #if CONFIG_COREDUMP || CONFIG_UCOREDUMP
  			/*

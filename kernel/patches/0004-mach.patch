@@ -73,22 +73,22 @@ diff --git a/osfmk/ipc/ipc_kmsg.c b/osfmk/ipc/ipc_kmsg.c
  #pragma mark ipc_kmsg signing
  
 +/* darwin: what each kmsg looked like when it was signed, to compare against on a mismatch */
-+struct hk_sign_rec {
++struct signed_rec {
 +	ipc_kmsg_t      kmsg;
 +	void           *trailer;
 +	uint32_t        sig;
 +	uint8_t         base[sizeof(mach_msg_base_t)];
 +	uint8_t         tr[MAX_TRAILER_SIZE];
 +};
-+#define HK_SIGN_RING 64
-+static struct hk_sign_rec hk_sign_ring[HK_SIGN_RING];
-+static uint32_t hk_sign_next;
++#define SIGNED_RING 64
++static struct signed_rec signed_ring[SIGNED_RING];
++static uint32_t signed_next;
 +static uint32_t __ipc_kmsg_sign(ipc_kmsg_t kmsg, mach_msg_max_trailer_t *trailer, mach_msg_size_t *dsc_count);
 +
 +static void
-+hk_sign_record(ipc_kmsg_t kmsg, mach_msg_max_trailer_t *trailer, uint32_t sig)
++signed_record(ipc_kmsg_t kmsg, mach_msg_max_trailer_t *trailer, uint32_t sig)
 +{
-+	struct hk_sign_rec *r = &hk_sign_ring[os_atomic_inc_orig(&hk_sign_next, relaxed) % HK_SIGN_RING];
++	struct signed_rec *r = &signed_ring[os_atomic_inc_orig(&signed_next, relaxed) % SIGNED_RING];
 +
 +	r->kmsg = kmsg;
 +	r->trailer = trailer;
@@ -98,7 +98,7 @@ diff --git a/osfmk/ipc/ipc_kmsg.c b/osfmk/ipc/ipc_kmsg.c
 +}
 +
 +static void
-+hk_sign_explain(ipc_kmsg_t kmsg, uint32_t sig)
++signed_explain(ipc_kmsg_t kmsg, uint32_t sig)
 +{
 +	char line[200];
 +	mach_msg_max_trailer_t *trailer = ipc_kmsg_get_trailer(kmsg);
@@ -109,8 +109,8 @@ diff --git a/osfmk/ipc/ipc_kmsg.c b/osfmk/ipc/ipc_kmsg.c
 +	snprintf(line, sizeof(line), "darwin kmsg: kmsg=%p sig now=0x%08x again=0x%08x/0x%08x stored=0x%08x trailer=%p\n",
 +	    kmsg, sig, again1, again2, kmsg->ikm_signature, trailer);
 +	loader_log_line(line);
-+	for (int i = HK_SIGN_RING - 1; i >= 0; i--) {
-+		struct hk_sign_rec *r = &hk_sign_ring[(hk_sign_next + (uint32_t)i) % HK_SIGN_RING];
++	for (int i = SIGNED_RING - 1; i >= 0; i--) {
++		struct signed_rec *r = &signed_ring[(signed_next + (uint32_t)i) % SIGNED_RING];
 +		if (r->kmsg != kmsg) {
 +			continue;
 +		}
@@ -139,7 +139,7 @@ diff --git a/osfmk/ipc/ipc_kmsg.c b/osfmk/ipc/ipc_kmsg.c
  {
  	mach_msg_header_t *hdr = ikm_header(kmsg);
  
-+	hk_sign_explain(kmsg, sig);
++	signed_explain(kmsg, sig);
  	panic("IPC kmsg header signature mismatch: "
  	    "kmsg=%p, hdr=%p, id=%d, sig=0x%08x (expected 0x%08x)",
  	    kmsg, hdr, hdr->msgh_id, sig, kmsg->ikm_signature);
@@ -147,7 +147,7 @@ diff --git a/osfmk/ipc/ipc_kmsg.c b/osfmk/ipc/ipc_kmsg.c
  ipc_kmsg_sign(ipc_kmsg_t kmsg, mach_msg_max_trailer_t *trailer)
  {
  	kmsg->ikm_signature = __ipc_kmsg_sign(kmsg, trailer, NULL);
-+	hk_sign_record(kmsg, trailer, kmsg->ikm_signature);
++	signed_record(kmsg, trailer, kmsg->ikm_signature);
  }
  
  /*
@@ -298,19 +298,17 @@ diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
 diff --git a/osfmk/kern/exception.c b/osfmk/kern/exception.c
 --- a/osfmk/kern/exception.c
 +++ b/osfmk/kern/exception.c
-@@ -739,6 +739,11 @@ check_exc_receiver_dependency(
-  *	Returns:
-  *		KERN_SUCCESS if exception is handled by any of the handlers.
-  */
+@@ -101,6 +101,9 @@
+ #include <libkern/coreanalytics/coreanalytics.h>
+ 
+ #include <sys/code_signing.h> /* for developer mode state */
 +#if defined(__arm64__)
-+extern void user_exception_trace(exception_type_t exception, mach_exception_data_t code,
-+    mach_msg_type_number_t count, thread_t thread);
++#include <sys/board/trace.h>      /* darwin */
 +#endif
-+
- kern_return_t
- exception_triage_thread(
- 	exception_type_t        exception,
-@@ -753,6 +758,11 @@ exception_triage_thread(
+ 
+ bool panic_on_exception_triage = false;
+ 
+@@ -753,6 +756,11 @@ exception_triage_thread(
  	struct exception_action *actions;
  	kern_return_t   kr = KERN_FAILURE;
  
@@ -322,16 +320,14 @@ diff --git a/osfmk/kern/exception.c b/osfmk/kern/exception.c
  	assert(exception != EXC_RPC_ALERT);
  
  	/*
-@@ -879,6 +889,13 @@ maybe_unrecoverable_exception_triage(
+@@ -879,6 +887,11 @@ maybe_unrecoverable_exception_triage(
  	int pid = proc_selfpid();
  	char *proc_name = proc_name_address(proc);
  	os_log_error(OS_LOG_DEFAULT, "%s: process %s[%d] hit an unrecoverable exception\n", __func__, proc_name, pid);
 +	{
 +		/* darwin: the trap that ends it (esr holds the BRK comment) and where, in the loader's log;
 +		 * it never reaches postsig, where a crash is otherwise reported */
-+		extern void hk_crash_report(const char *name, int pid, int sig);
-+
-+		hk_crash_report(proc_name, pid, 9 /* SIGKILL */);
++		darwin_crash_report(proc_name, pid, 9 /* SIGKILL */);
 +	}
  
  	exception_info_t info = {

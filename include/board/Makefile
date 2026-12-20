@@ -21,7 +21,9 @@ EXPORT_MI_LIST = \
 	irq.h \
 	loader.h \
 	services.h \
-	storage.h
+	storage.h \
+	trace.h \
+	vm.h
 
 EXPORT_MI_DIR = sys/board
 

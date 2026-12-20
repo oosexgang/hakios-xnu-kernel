@@ -2440,11 +2440,12 @@ IOSurfaceRootUserClient::method(uint32_t selector, IOExternalMethodArguments * a
 	IOMemoryMap * inMap = NULL;
 	struct minisurf_client_ref * ref;
 	IOReturn ret;
-	static uint32_t hk_calls;
+	static uint32_t calls_said;
 
-	if (hk_calls < 40) {
+	if (calls_said < 40) {
 		char procname[32] = "?";
-		hk_calls++;
+
+		calls_said++;
 		proc_selfname(procname, sizeof(procname));
 		IOLog("MiniIOSurface: %s[%d] selector %u (scalars %u in, %u out; structure %u in, %u out)\n", procname,
 		    proc_selfpid(), selector, args->scalarInputCount, args->scalarOutputCount, args->structureInputSize,

@@ -8,9 +8,6 @@
 #include "fakekernel.h"
 #include "mach/arm/thread_status.h"
 
-typedef int exception_type_t;
-typedef int64_t *mach_exception_data_t;
-typedef unsigned int mach_msg_type_number_t;
 #define EXC_BAD_ACCESS          1
 #define EXC_BAD_INSTRUCTION     2
 #define EXC_ARITHMETIC          3
@@ -34,7 +31,6 @@ struct fake_task {
 	queue_chain_t tasks;
 	vm_map_t map;
 };
-typedef struct fake_task *task_t;
 struct fake_thread {
 	queue_chain_t task_threads;
 	int state;

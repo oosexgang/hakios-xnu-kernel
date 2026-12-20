@@ -134,7 +134,7 @@ AREAS = [
                                      D + 'gpu/', D + 'video/backlight', D + 'video/display_scan', D + 'input/',
                                      D + 'sensors/', D + 'soc/fastrpc', D + 'board/drivers')),
     ('Power, CPU and temperature', (D + 'cpufreq/', D + 'power/', D + 'board/bench', D + 'board/cputop', K + 'BoardBattery',
-                                    K + 'GenericARMPE', 'iokit/Kernel/IOPMrootDomain', 'arch/arm64/kernel/cpu_idle',
+                                    K + 'GenericARMPE', 'iokit/Kernel/IOPMrootDomain',
                                     'arch/arm64/kernel/psci_smp')),
     ('Sound, camera, haptics, flashlight', (D + 'sound/', D + 'media/', D + 'soc/adsp', D + 'input/haptic', D + 'video/torch')),
     ('Wi-Fi, Bluetooth, the modem and network', (D + 'net/', D + 'bluetooth/', D + 'modem/', D + 'soc/qmi', K + 'BoardWLAN',

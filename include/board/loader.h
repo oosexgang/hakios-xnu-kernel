@@ -1,5 +1,5 @@
 /*
- * The loader that started this kernel, from the kernel's side (osfmk/arm64/loader_return.c): the log it keeps, what it shows and fetches
+ * The loader that started this kernel, from the kernel's side (arch/arm64/kernel/loader_return.c, loader_log.c): the log it keeps, what it shows and fetches
  * while the kernel runs, and the way back to it.
  *
  * Its log is memory the loader left: a line is there as soon as it is written, also when the kernel ends in the next instant, and can be
@@ -8,6 +8,7 @@
 #ifndef _SYS_BOARD_LOADER_H_
 #define _SYS_BOARD_LOADER_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <sys/cdefs.h>
 
@@ -30,6 +31,11 @@ void loader_return(void);
 void loader_checkpoint(uint64_t number);
 
 /* ---- what it reads while the kernel runs ---- */
+
+/* A sign of life, for one that watches from another core: how many there have been. (arch/arm64/kernel/heartbeat.c, and psci_smp.c asleep) */
+uint64_t loader_beat(void);
+/* The host has asked it for the end of the run. */
+bool loader_stop_asked(void);
 
 /* The frame on the screen now: where in memory, and how it is laid out. */
 void loader_screen_shown(uint64_t physical);

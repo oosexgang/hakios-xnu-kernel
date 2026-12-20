@@ -22,7 +22,9 @@ needs its feature in the board's `features`.
 | --- | --- | --- |
 | `arch/arm64/kernel/gic_v3_irq.c` | Interrupts through a GICv3. | any (addresses from the loader) |
 | `arch/arm64/kernel/psci_smp.c` | The other cores, started through PSCI. `cpus=N`. The system's sleep (`syssleep=1`): the other cores switched off, the boot processor waiting in WFI for the power button or a wake; seen on a phone, seven sleeps in a row. | any |
-| `arch/arm64/kernel/loader_return.c` | Return to the loader with the log, on exit and on panic. | any |
+| `arch/arm64/kernel/loader_return.c`, `loader_log.c` | Return to the loader with the log, on exit and on panic; the log itself: the start of the boot, a ring with the latest, and the lines kept whatever the ring loses (`keep_words=`). | any |
+| `arch/arm64/kernel/heartbeat.c` | The hypervisor's watchdog fed (`hv_wdt_pet=1`), a sign of life for a loader that watches, and a line about memory once a minute or when it runs short. | any |
+| `arch/arm64/kernel/user_stacks.c` | Where a program's threads are, in the loader's log: one that crashes, an application a watchdog ends, the programs of `stacks=` as a run ends. | any |
 | `arch/arm64/kernel/a64emu.c` | The few arm64e instructions an ARMv8.2 core lacks, emulated when they trap. | any |
 | `arch/arm64/kernel/prof.c`, `user_exception_trace.c` | A sampling profiler (`darwin_prof=NAME`) and crash descriptions (`systrace=`). | any |
 | `drivers/iokit/GenericARMPE.cpp` | The platform expert: CPUs, the time of day, the wakes powerd asks for. | any |

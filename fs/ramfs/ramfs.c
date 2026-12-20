@@ -30,6 +30,7 @@
 #include <libkern/libkern.h>
 #include <mach/vm_param.h>
 #include <sys/attr.h>
+#include <sys/board/vm.h>
 #include <sys/content_protection.h>
 #include <sys/dirent.h>
 #include <sys/errno.h>
@@ -272,8 +273,6 @@ static LCK_MTX_DECLARE(ramfs_slab_lock, &ramfs_lck_grp);
 static struct ramfs_slab **ramfs_slabs;         /* by base, ascending */
 static uint32_t ramfs_nslabs, ramfs_slabs_room;
 _Atomic uint64_t ramfs_slab_bytes;              /* pageable memory held for pages (the kernel's memory report) */
-
-extern bool darwin_vm_privileged(void);
 
 /* the slab holding ADDR, by its base (ramfs_slab_lock held) */
 static struct ramfs_slab *
