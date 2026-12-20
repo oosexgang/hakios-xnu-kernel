@@ -50,7 +50,7 @@
 | `touch_maker=NAME` | `synaptics` 或 `novatek`：`touch-spi` 先问哪一个（加载器按手机的设备树给出）。 | `drivers/input/touch_spi.c` |
 | `touch_fw=NAME` | 发送给 Novatek 控制器的固件文件，从加载器由手机读出的文件中选取。 | `drivers/input/touch_spi.c` |
 | `adsp=1` | 启动音频 DSP；声音（`sound=N`）、麦克风（`mic=N`）和传感器（`sensors=N`）都需要它。 | `drivers/board/adsp.c` |
-| `gpu=1` | 启动 GPU，交给窗口服务器绘制；需要小镜像中有 GPU 的固件。显示画面不需要它。 | `drivers/board/adreno.c` |
+| `gpu=1` | 启动 GPU，交给窗口服务器绘制；需要小镜像中有 GPU 的固件。显示画面不需要它。 | `drivers/gpu/adreno.c` |
 | `bt=-1`、`bt=1`、`bt=2` | -1 只读取并记录；1 上电并读取控制器的版本，运行结束时断电；2 把控制器交给 Darwin（bluetoothd）。 | `drivers/board/bt_uart.c`、`bt_wcn6750.c` |
 | `wifi=1` | 启动 Wi-Fi 的全部所需步骤，把站点交给 Darwin。 | `drivers/board/wifi.c` |
 | `ufs_write=1` | 只有移植自己的分区（`/dev/rufs_darwin`）接受写入，且只接受整块；需要板级文件中的 `storage { }`。 | `drivers/board/ufs.c` |

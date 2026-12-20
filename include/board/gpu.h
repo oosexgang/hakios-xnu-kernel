@@ -1,6 +1,6 @@
 /*
  * The GPU kept on (boot-arg adreno_keep=1): what its driver does for drivers/iokit/BoardGPU.cpp, which has the programs' side of it --
- * their buffers, their submissions, the fences they wait for. See "the GPU kept on" in drivers/board/adreno.c. One caller at a time.
+ * their buffers, their submissions, the fences they wait for. See "the GPU kept on" in drivers/gpu/adreno.c. One caller at a time.
  */
 #ifndef _SYS_BOARD_GPU_H_
 #define _SYS_BOARD_GPU_H_
@@ -11,7 +11,7 @@
 #include <stddef.h>
 
 __BEGIN_DECLS
-/* ---- drivers/board/adreno.c ---- */
+/* ---- drivers/gpu/adreno.c ---- */
 
 bool darwin_gpu_ready(void);
 /* Linux's MSM_PARAM_*; false: a parameter it does not know. */

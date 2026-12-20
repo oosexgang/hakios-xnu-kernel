@@ -29,7 +29,7 @@
  *          pattern" store, which Linux's display driver uses where it may not use memory. The
  *          controller is the one the firmware set the panel going with; nothing of its setup is
  *          changed, only a command added. Every read and write is behind the same checks of clocks as
- *          the display scan (drivers/board/adreno.c): the display block's power switch and the bus
+ *          the display scan (drivers/gpu/adreno.c): the display block's power switch and the bus
  *          clock of its registers. A command that could not be sent is tried again a moment later;
  *          three in a row the controller does not report sent within 20 ms stop this backend for the
  *          run (but for one last try at the run's end, to leave the panel lit for the loader).

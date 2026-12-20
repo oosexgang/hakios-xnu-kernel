@@ -316,7 +316,7 @@ recStep(void)
 #define REC_STEP        recStep()
 
 /*
- * The panel's own refresh (boot-arg fb_scan, on by default; drivers/board/adreno.c says where it is
+ * The panel's own refresh (boot-arg fb_scan, on by default; drivers/gpu/adreno.c says where it is
  * read from). A command-mode panel: at each of its refreshes the display controller
  * reads this framebuffer out to it, top to bottom, in about half a refresh, and leaves it alone the
  * rest. Redwood's is a video one, read out all the time but its blanking (8.23 of 8.34 ms): a band then

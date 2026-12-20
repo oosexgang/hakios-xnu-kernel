@@ -192,10 +192,10 @@ T:	workbench/bootargs_test.py
 D:	Documentation/boot-args.md
 
 GPU AND METAL
-F:	drivers/board/adreno.c
+F:	drivers/gpu/adreno.c
 F:	include/board/gpu.h
-F:	drivers/board/adreno_profile.h
-F:	drivers/board/gen8_regs.h
+F:	drivers/gpu/adreno_profile.h
+F:	drivers/gpu/gen8_regs.h
 F:	drivers/iokit/BoardGPU.cpp
 F:	drivers/iokit/MiniIOSurface.cpp
 F:	drivers/iokit/MiniIOSurface.h
@@ -239,6 +239,7 @@ F:	drivers/input/Kconfig
 F:	drivers/sensors/Kconfig
 F:	drivers/power/Kconfig
 F:	drivers/cpufreq/Kconfig
+F:	drivers/gpu/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig
