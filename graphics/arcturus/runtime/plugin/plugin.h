@@ -864,6 +864,16 @@ extern struct hm_reuse hm_reuse[HM_REUSE_SLOTS];
 extern pthread_mutex_t hm_reuse_lock;
 extern unsigned hm_reuse_checked, hm_reuse_racing;
 
+/* render_pass.m */
+BOOL hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pass *pass, ArcturusTexture **texture, char *why, size_t size);
+BOOL hm_owes_clear(const struct arcturus_engine_render_pass *pass);
+void hm_spend_clears(struct arcturus_engine_render_pass *pass);
+void hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb);
+BOOL hm_gmem_on(void); /* metal_gmem=1: tiled rendering where a pass allows it */
+BOOL hm_binning_on(void); /* metal_gmem_binning=1: the hardware's binning in GMEM passes */
+unsigned hm_gmem_off(void); /* metal_gmem_off=N: GMEM's refinements off, by bit */
+unsigned hm_gmem_max_tiles(void); /* metal_gmem_max_tiles=N: tile cap for single-sample GMEM */
+
 /* ArcturusEngineCA.m */
 BOOL hm_fps_on(void);
 void hm_fps_shadow(BOOL in, double seconds); /* metal_fps's count of the copies below */
