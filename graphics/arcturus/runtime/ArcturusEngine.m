@@ -307,7 +307,7 @@ stubFactory(__unused id self, SEL _cmd)
  *
  *   buffers     -newBufferWithLength:options:, ...WithBytes:..., ...WithBytesNoCopy:...: memory a program writes and reads back
  *               through -contents. The Adreno shares the system's memory, so a buffer in shared storage is the same bytes
- *               for the CPU and, later, the GPU; until the GPU is used (darwin.gpu.cpp's buffers, mapped into its address
+ *               for the CPU and, later, the GPU; until the GPU is used (BoardGPU.cpp's buffers, mapped into its address
  *               space) it is ordinary memory of this process, zeroed, and -gpuAddress is 0.
  *   libraries   -newLibraryWithData:error:, -newLibraryWithURL:error:, -newLibraryWithFile:error:, -newDefaultLibrary...:
  *               the .metallib read (darwin_metallib.c, every offset checked), its functions listed by name and type, and
@@ -553,7 +553,7 @@ bufferDidModify(__unused id self, __unused SEL _cmd, __unused NSRange range)
 {
 }
 
-/* no GPU address until the GPU's own buffers are used (darwin.gpu.cpp) */
+/* no GPU address until the GPU's own buffers are used (BoardGPU.cpp) */
 static uint64_t
 bufferGPUAddress(__unused id self, __unused SEL _cmd)
 {

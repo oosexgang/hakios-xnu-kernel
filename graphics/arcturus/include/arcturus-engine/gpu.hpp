@@ -1,7 +1,8 @@
-// The GPU as the kernel's driver (DarwinGPU, drivers/gpu/darwin.gpu.cpp in darwin) offers it: Linux's msm DRM requests
-// (include/uapi/drm/msm_drm.h), each one a call of the driver's IOKit user client whose selector is the request's
-// number and whose structure goes in and comes back as it is. freedreno reaches the same driver the same way, through
-// darwin's stand-in for libdrm (tools/mesa/darwin-drm); this is the Metal driver's own way there, without Mesa.
+// The GPU as the kernel's driver (DarwinGPU, drivers/iokit/BoardGPU.cpp in darwin, its interface
+// include/uapi/board/gpu.h) offers it: Linux's msm DRM requests (include/uapi/drm/msm_drm.h), each one a call of the
+// driver's IOKit user client whose selector is the request's number and whose structure goes in and comes back as it
+// is. freedreno reaches the same driver the same way, through darwin's stand-in for libdrm (tools/mesa/darwin-drm);
+// this is the Metal driver's own way there, without Mesa.
 //
 // What it does: buffers (GEM objects) with their GPU address and a CPU mapping, submissions of command streams, and
 // waits on the fences the driver hands back. The Transport under it is the only part that knows IOKit, so that the
@@ -35,7 +36,7 @@ enum Request : uint32_t {
     kWaitFence = 0x47,
     kSubmitQueueNew = 0x4a,
     kSubmitQueueClose = 0x4b,
-    kDarwinSurface = 0x7e,   // darwin's own (darwin.gpu.cpp surfaceBuffer): an IOSurface's memory as a buffer, by the surface's ID
+    kDarwinSurface = 0x7e,   // darwin's own (BoardGPU.cpp surfaceBuffer): an IOSurface's memory as a buffer, by the surface's ID
 };
 
 struct MsmTimespec { int64_t seconds, nanoseconds; };
@@ -57,7 +58,7 @@ struct MsmGemSubmit {
 struct MsmWaitFence { uint32_t fence, flags; MsmTimespec timeout; uint32_t queueid; };
 struct MsmSubmitQueue { uint32_t flags, prio, id; };
 struct DrmGemClose { uint32_t handle, pad; };
-// struct darwin_surface (darwin.gpu.cpp): SURFACE the IOSurface's ID in; HANDLE kDarwinDescribe for a description alone,
+// struct darwin_surface (uapi/board/gpu.h): SURFACE the IOSurface's ID in; HANDLE kDarwinDescribe for a description alone,
 // else back the buffer (the same handle again while this client holds the surface's buffer); SIZE the buffer's bytes
 // (whole pages), OFFSET where the pixels start in it, ROW_BYTES, and the surface's WIDTH, HEIGHT, PIXEL_FORMAT (a
 // FourCC, 'BGRA' and so on) and PLANES
@@ -67,7 +68,7 @@ constexpr uint32_t kDarwinDescribe = 0xffffffffu;
 static_assert(sizeof(MsmParam) == 24 && sizeof(MsmGemNew) == 16 && sizeof(MsmGemInfo) == 24, "msm_drm.h layout");
 static_assert(sizeof(MsmSubmitCmd) == 32 && sizeof(MsmSubmitBo) == 16 && sizeof(MsmGemSubmit) == 72, "msm_drm.h layout");
 static_assert(sizeof(MsmWaitFence) == 32, "msm_drm.h layout");
-static_assert(sizeof(DarwinSurface) == 40, "darwin.gpu.cpp layout");
+static_assert(sizeof(DarwinSurface) == 40, "uapi/board/gpu.h layout");
 
 // what the kernel says of an IOSurface whose memory became a buffer
 struct SurfaceInfo {
