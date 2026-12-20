@@ -117,6 +117,7 @@ extern struct adreno_is {
 	bool    zap_loaded;             /* TrustZone holds the zap shader (step 19) */
 	bool    core_running;           /* the 3D core's command processor runs (step 20) */
 	bool    core_stuck;             /* it has not finished what it was given, and is not waited for */
+	bool    kept;                   /* it stays on, for the system to draw with */
 } adreno_is;
 
 /* ---- adreno_clock.c: steps 1 to 5 ---- */
@@ -274,6 +275,12 @@ bool adreno_step_core_space(void);
 bool adreno_step_core_start(void);
 bool adreno_step_core_commands(void);
 bool adreno_step_frame(void);
+
+/* ---- adreno_address.c (what it has for the service DarwinGPU is in sys/board/gpu.h) ---- */
+
+#define GPU_ADDRESSES_START     0x20000000ull   /* above everything the steps use; below 4 GB, as Linux keeps them */
+#define GPU_ADDRESSES_SIZE      0xe0000000ull
+void adreno_addresses_start(void);      /* all of them free: once, before any client exists */
 
 /* ---- adreno.c ---- */
 
