@@ -24,4 +24,9 @@ extern void loader_return(void);
 extern dev_t mdevlookup(int devid);
 extern int mdevgetkernelrange(dev_t dev, vm_offset_t *base, uint64_t *size);
 
+/* how many elements an array has */
+#ifndef countof
+#define countof(array)          (sizeof(array) / sizeof((array)[0]))
+#endif
+
 #endif /* _DARWIN_KERNEL_H */
