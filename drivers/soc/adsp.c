@@ -325,7 +325,7 @@ static bool
 step_start(void)
 {
 	struct smp2p before;
-	uint64_t started;
+	uint64_t started = 0;
 	uint32_t wait_seconds = 10;
 	bool had, up, spoke;
 

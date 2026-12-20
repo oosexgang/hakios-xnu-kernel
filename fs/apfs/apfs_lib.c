@@ -2435,7 +2435,7 @@ apfs_file_in_place(struct apfs_vol *vol, const struct apfs_inode *ino, uint64_t 
 {
 	bool compressed = false, in_rsrc = false;
 	uint32_t type = 0;
-	uint64_t csize = 0, logical, length, phys;
+	uint64_t csize = 0, logical = 0, length = 0, phys = 0;
 	struct ext_iter it;
 	int error;
 
