@@ -206,7 +206,7 @@ lx: THE HANDSHAKE DID NOT COME THROUGH in 8000 ms: its message 3 was refused: it
     def test_the_parts_words_are_the_drivers(self):
         # each part's prefix is one its driver writes its lines with
         # (or the loader: the identity is its)
-        sources = ''.join(p.read_text(errors='replace') for p in [*(ROOT / 'drivers/board').glob('*.c'), *(ROOT / 'drivers/iokit').glob('*.cpp'),
+        sources = ''.join(p.read_text(errors='replace') for p in [*(ROOT / 'drivers').rglob('*.c'), *(ROOT / 'drivers').rglob('*.cpp'),
                                                                    *(ROOT / 'arch/arm64/boot/src').glob('*.c')])
         for name, prefix, _, _ in logcheck.PARTS:
             self.assertTrue(f'"{prefix}: ' in sources, f'{name}: nothing writes lines beginning {prefix}:')
