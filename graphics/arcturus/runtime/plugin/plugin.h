@@ -966,6 +966,9 @@ BOOL hm_fold_known(uint64_t key, uint8_t *fold, unsigned length);
 void hm_fold_keep(uint64_t key, const uint8_t *fold, unsigned length);
 void hm_prewarm_start(void);
 
+/* render_pipeline.m */
+const void *hm_vs_bytes(arcturus_engine_buffer *const *vs, const uint64_t *offsets, unsigned count, unsigned i, uint64_t need);
+
 /* ArcturusEngineCA.m */
 void hm_note_constants(const void *program, NSString *constants);
 BOOL hm_tracing(void);
