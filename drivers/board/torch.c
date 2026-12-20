@@ -82,6 +82,7 @@
 #include "log.h"
 
 static uint32_t level;
+static uint32_t torch_mask = 1; /* torch_mask=N: LED channels driven (chenfeng switch mask 0x09: channels 0+3) */
 static bool broken, leaving;
 /*
  * The thread is between registers: set before it looks at `leaving' and writes, cleared after. The run's end sets
@@ -226,7 +227,10 @@ spmi_read_once(const struct peripheral *p, uint8_t reg, uint8_t *bytes, uint32_t
 #define COOLED_BATTERY_C        46              /* ... until it is at this again (Android: 46 C) */
 
 static const uint8_t writable_regs[] = {
-	FLASH_SAFETY_TIMER0, FLASH_ITARGET0, FLASH_MODULE_EN, FLASH_IRESOLUTION, FLASH_STROBE_CTRL0, FLASH_EN_LED_CTRL,
+	FLASH_SAFETY_TIMER0, FLASH_SAFETY_TIMER0 + 1, FLASH_SAFETY_TIMER0 + 2, FLASH_SAFETY_TIMER0 + 3,
+	FLASH_ITARGET0, FLASH_ITARGET0 + 1, FLASH_ITARGET0 + 2, FLASH_ITARGET0 + 3,
+	FLASH_MODULE_EN, FLASH_IRESOLUTION, FLASH_STROBE_CTRL0, FLASH_STROBE_CTRL0 + 1, FLASH_STROBE_CTRL0 + 2,
+	FLASH_STROBE_CTRL0 + 3, FLASH_EN_LED_CTRL,
 };
 
 static void
@@ -438,12 +442,20 @@ too_warm(void)
 
 static bool configured, lit;
 
-/* Android's probe, once: channel 0 strobed by software, its safety timer off. */
+/* Android's probe, once: the driven channels strobed by software, their safety timers off.
+ * (chenfeng leaves channels 1-3 at 0x93: timer on, 200 ms -- clearing only channel 0's,
+ * as the first phone needed, lets a masked channel's timer cut the light.) */
 static bool
 configure(void)
 {
-	if (!configured && put_bits(FLASH_STROBE_CTRL0, 0x74, 0x00) && put_bits(FLASH_SAFETY_TIMER0, 0x80, 0x00)) {
+	if (!configured) {
 		configured = true;
+		for (unsigned ch = 0; configured && ch < 4; ch++) {
+			if (torch_mask & (1u << ch)) {
+				configured = put_bits((uint8_t)(FLASH_SAFETY_TIMER0 + ch), 0x80, 0x00) &&
+				    put_bits((uint8_t)(FLASH_STROBE_CTRL0 + ch), 0x74, 0x00);
+			}
+		}
 	}
 	return configured;
 }
@@ -467,8 +479,13 @@ light(uint32_t permille)
 		give_up("trouble before the light");
 		return false;
 	}
-	if (!configure() || !put_bits(FLASH_IRESOLUTION, 0x01, 0x00) || !put_bits(FLASH_ITARGET0, 0x7f, (uint8_t)code)) {
+	if (!configure() || !put_bits(FLASH_IRESOLUTION, (uint8_t)torch_mask, 0x00)) {
 		return false;
+	}
+	for (unsigned ch = 0; ch < 4; ch++) {
+		if ((torch_mask & (1u << ch)) && !put_bits((uint8_t)(FLASH_ITARGET0 + ch), 0x7f, (uint8_t)code)) {
+			return false;
+		}
 	}
 	if (!lit) {
 		/*
@@ -476,7 +493,7 @@ light(uint32_t permille)
 		 * it lit all the same, and whatever ends this (the service, the run's end) switches it off only if lit is set.
 		 */
 		lit = true;
-		if (!put(FLASH_MODULE_EN, 0x80) || !put_bits(FLASH_EN_LED_CTRL, 0x01, 0x01)) {
+		if (!put(FLASH_MODULE_EN, 0x80) || !put_bits(FLASH_EN_LED_CTRL, (uint8_t)torch_mask, (uint8_t)torch_mask)) {
 			return false;
 		}
 	}
@@ -510,7 +527,7 @@ dark(void)
 		written = put_off(FLASH_EN_LED_CTRL) & written;
 		module = channels = 0xff;
 		off = get(&flash, FLASH_MODULE_EN, &module) && get(&flash, FLASH_EN_LED_CTRL, &channels) && (module & 0x80) == 0 &&
-		    (channels & 0x01) == 0;
+		    (channels & torch_mask) == 0;
 	}
 	if (!off) {
 		note("THE LIGHT IS NOT SEEN TO GO OUT after %d tries: enable 0x%02x, channels 0x%02x", DARK_TRIES, module, channels);
@@ -520,7 +537,13 @@ dark(void)
 		written = false;
 	}
 	broken = false;
-	ok = put_bits(FLASH_ITARGET0, 0x7f, 0x00) && put_bits(FLASH_SAFETY_TIMER0, 0x80, 0x00) && off && written;
+	ok = off && written;
+	for (unsigned ch = 0; ch < 4; ch++) {
+		if (torch_mask & (1u << ch)) {
+			ok = put_bits((uint8_t)(FLASH_SAFETY_TIMER0 + ch), 0x80, 0x00) && ok;
+			ok = put_bits((uint8_t)(FLASH_ITARGET0 + ch), 0x7f, 0x00) && ok;
+		}
+	}
 	broken = was_broken || !ok;
 	lit = lit && !off;
 	return ok;
@@ -731,6 +754,12 @@ torch_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	flash.write = darwin_spmi_map_write(&arb, flash.channel);
 	PE_parse_boot_argn("torch_max_s", &max_secs, sizeof(max_secs));
+	PE_parse_boot_argn("torch_mask", &torch_mask, sizeof(torch_mask));
+	torch_mask &= 0x0f;
+	if (torch_mask == 0) {
+		torch_mask = 1;
+	}
+	say("torch: driving LED channel mask %#x\n", torch_mask);
 	max_secs = max_secs > 3600 ? 3600 : max_secs;
 	if (level == 2) {
 		uint32_t secs = 2;
@@ -746,12 +775,19 @@ torch_thread(__unused void *parameter, __unused wait_result_t result)
 		} else if (light(1000)) {
 			uint8_t rt = 0, s1 = 0, s2 = 0;
 
+			uint8_t en = 0, module = 0, timers[4] = { 0 };
+
 			wait_ms(50);
 			(void)get(&flash, FLASH_INT_RT_STS, &rt);
 			(void)get(&flash, FLASH_STATUS1, &s1);
 			(void)get(&flash, FLASH_STATUS2, &s2);
-			note("lit at Android's %u mA; 50 ms on: interrupt status %#x (%s), channels %#x, temperature and supply %#x",
-			    ANDROID_TORCH_MA, rt, (rt & 0x10) ? "ramped up" : "NOT ramped up", s1, s2);
+			(void)get(&flash, FLASH_EN_LED_CTRL, &en);
+			(void)get(&flash, FLASH_MODULE_EN, &module);
+			(void)spmi_read(&flash, FLASH_SAFETY_TIMER0, timers, 4);
+			note("lit at Android's %u mA; 50 ms on: interrupt status %#x (%s), fault channels %#x, temperature and supply %#x, "
+			    "enable %#x, module %#x, safety timers %02x %02x %02x %02x",
+			    ANDROID_TORCH_MA, rt, (rt & 0x10) ? "ramped up" : "NOT ramped up", s1, s2, en, module,
+			    timers[0], timers[1], timers[2], timers[3]);
 			show_registers();
 			for (until = now_ms() + secs * 1000ull; now_ms() < until && (why = trouble()) == NULL && (why = too_warm()) == NULL;) {
 				wait_ms(100);

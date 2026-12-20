@@ -3371,7 +3371,7 @@ smmu_look(void)
  * everything read back as written (but two bits that the SMMU does not keep), and the radio
  * then read and wrote the memory it was shown without a fault.
  */
-#define RADIO_ADDRESSES         0xa0000000ull
+#define RADIO_ADDRESSES         (darwin_board()->wifi.radio_addresses ? darwin_board()->wifi.radio_addresses : 0xa0000000ull)
 #define RADIO_ADDRESSES_SIZE    0x10000000u
 #define RADIO_TABLES            32              /* of 4K: the root, one of the second level, and 2 MB of addresses each other */
 #define RADIO_PTE               (3ull | 1ull << 6 | 2ull << 8 | 1ull << 10 | 1ull << 11) /* a page; for requests of either
@@ -3385,7 +3385,7 @@ smmu_look(void)
  * tree's node for it, a register of the GIC that raises the SPI whose number is written; the
  * node's interrupts are SPI 768..799, so vector v is the GIC's number 800 + v.
  */
-#define RADIO_MSI_REGISTER      0x17a10040ull
+#define RADIO_MSI_REGISTER      (darwin_board()->wifi.msi_register ? darwin_board()->wifi.msi_register : 0x17a10040ull)
 #define RADIO_FIRST_SPI         768u
 #define PTE_ADDRESS             0x0000fffffffff000ull
 #define SMMU_SGFSYNR0           0x050

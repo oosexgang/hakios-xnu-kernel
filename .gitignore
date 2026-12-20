@@ -59,3 +59,6 @@ qemu-kernel.log
 
 # the board lock bench takes for a run (BOARD.lock at the top)
 /*.lock
+
+# ath11k text taken out at build time (tools/mk-wlfw.sh)
+drivers/board/wlfw_ath11k.h

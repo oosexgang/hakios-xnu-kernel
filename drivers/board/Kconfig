@@ -192,6 +192,17 @@ config TOUCH_FTS
 	help
 	  A FocalTech FT3658U on a serial engine as SPI (board/fts.c, the board's "touch-ft3658u").
 
+config TOUCH_SYNAPTICS
+	bool "Synaptics TCM touch screens on SPI"
+	default y
+	select QCOM_GENI
+	select QCOM_TLMM
+	select QCOM_RPMH
+	help
+	  A Synaptics TCM controller (chenfeng's S3905S) on a serial engine as SPI, or on the same pins
+	  bitbanged (board/synaptics.c, the board's "touch-synaptics"). No firmware is uploaded: the
+	  chip boots its own flash.
+
 config TOUCH_FT5X06
 	bool "FocalTech FT5x06-family touch screens on I2C"
 	default y

@@ -525,6 +525,147 @@ def package_prefix():
           f'in /Applications, /bin/{{{",".join(SILEO_BIN)}}} into it')
 
 
+def macho_slices(path):
+    """(cputype, subtype, cryptid) per slice of a Mach-O, [] if not one. LC_ENCRYPTION_INFO_64 is 0x2c."""
+    try:
+        with open(path, 'rb') as f:
+            data = f.read(1 << 20)
+    except OSError:
+        return []
+    if len(data) < 32:
+        return []
+    out = []
+
+    def one(off):
+        if struct.unpack_from('<I', data, off)[0] != 0xfeedfacf:
+            return
+        cputype, subtype, _, _, ncmds, sizeofcmds = struct.unpack_from('<iiIIII', data, off + 4)
+        cryptid = 0
+        p = off + 32
+        for _ in range(ncmds):
+            if p + 8 > len(data):
+                break
+            cmd, cmdsize = struct.unpack_from('<II', data, p)
+            if cmd == 0x2c and p + 24 <= len(data):
+                cryptid = struct.unpack_from('<I', data, p + 16)[0]
+            if cmdsize < 8:
+                break
+            p += cmdsize
+        out.append((cputype, subtype, cryptid))
+
+    magic = struct.unpack_from('>I', data)[0]
+    if magic in (0xcafebabe, 0xcafebabf):
+        big = magic == 0xcafebabf
+        count = struct.unpack_from('>I', data, 4)[0]
+        size = 32 if big else 20
+        for i in range(min(count, 16)):
+            e = 8 + i * size
+            if e + size > len(data):
+                break
+            off = struct.unpack_from('>Q' if big else '>I', data, e + 8)[0]
+            if off < len(data):
+                one(off)
+    else:
+        one(0)
+    return out
+
+
+def user_apps():
+    """
+    APPS=IPA[:IPA...] (or .app directories): the user's own applications, in /Applications as system
+    applications, where LaunchServices finds them by itself (package_prefix's Sileo is the precedent; no
+    installd, no container database). The IPA must be decrypted: an encrypted slice (cryptid 1) is
+    refused here, by name, rather than dying on the phone. Every Mach-O is signed again ad hoc with
+    ldid, keeping its entitlements (the kernel's AMFI stand-in takes CS_ADHOC for a platform binary,
+    root26-darwin.sh); the main executable also gets platform-application, without which a system
+    application is not launched. arm64e slices go through pacstrip first, as the system's own do.
+    """
+    spec = os.environ.get('APPS')
+    if not spec:
+        return
+    import tempfile
+    import zipfile
+
+    ldid = os.environ.get('LDID') or os.path.expanduser('~/darwin_kernel/bin/ldid')
+    if not os.access(ldid, os.X_OK):
+        raise SystemExit(f'mkimage26: APPS needs ldid at {ldid} (tools/ios/prepare.sh, or LDID=FILE)')
+    for item in spec.split(':'):
+        if not item:
+            continue
+        tmp = None
+        if item.endswith('.ipa'):
+            if not os.path.isfile(item):
+                raise SystemExit(f'mkimage26: APPS: no {item}')
+            tmp = tempfile.mkdtemp(prefix='mkimage26-ipa-')
+            with zipfile.ZipFile(item) as z:
+                z.extractall(tmp)
+            payload = os.path.join(tmp, 'Payload')
+            apps = [os.path.join(payload, n) for n in sorted(os.listdir(payload)) if n.endswith('.app')] \
+                if os.path.isdir(payload) else []
+            if len(apps) != 1:
+                raise SystemExit(f'mkimage26: {item}: Payload holds {len(apps)} .app bundles, want 1')
+            src = apps[0]
+        elif item.endswith('.app') and os.path.isdir(item):
+            src = item
+        else:
+            raise SystemExit(f'mkimage26: APPS: {item} is neither an .ipa nor an .app directory')
+        info = os.path.join(src, 'Info.plist')
+        with open(info, 'rb') as f:
+            plist = plistlib.load(f)
+        exe_name = plist.get('CFBundleExecutable')
+        bundle_id = plist.get('CFBundleIdentifier', '?')
+        dst = os.path.join(WORK, 'Applications', os.path.basename(src))
+        if os.path.lexists(dst):
+            shutil.rmtree(dst)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copytree(src, dst, symlinks=True)
+        if tmp:
+            shutil.rmtree(tmp)
+        # the main executable: arm64 present, decrypted
+        exe = os.path.join(dst, exe_name or '')
+        slices = macho_slices(exe)
+        arm = [s for s in slices if s[0] == 0x0100000c]
+        if not arm:
+            raise SystemExit(f'mkimage26: {os.path.basename(src)} ({bundle_id}): no arm64 slice in {exe_name} '
+                             f'(slices: {slices or "not a Mach-O"})')
+        if any(s[2] for s in arm):
+            raise SystemExit(f'mkimage26: {os.path.basename(src)} ({bundle_id}) is still encrypted (cryptid 1): '
+                             'a decrypted IPA is needed')
+        signed = 0
+        for dp, _, fns in os.walk(dst):
+            for name in fns:
+                path = os.path.join(dp, name)
+                if os.path.islink(path) or not macho_slices(path):
+                    continue
+                if is_arm64e_macho(path):
+                    r = subprocess.run([PACSTRIP, 'macho', path, path + '.pac'], capture_output=True, text=True)
+                    if r.returncode != 0:
+                        raise RuntimeError(f'pacstrip {path}: {r.stderr.strip()}')
+                    os.replace(path + '.pac', path)
+                ent = subprocess.run([ldid, '-e', path], capture_output=True).stdout
+                ents = {}
+                if ent.strip():
+                    try:
+                        ents = plistlib.loads(ent)
+                    except Exception:
+                        ents = {}
+                if path == exe:
+                    ents['platform-application'] = True
+                with tempfile.NamedTemporaryFile('wb', suffix='.entitlements', delete=False) as tf:
+                    plistlib.dump(ents, tf)
+                    ent_file = tf.name
+                try:
+                    r = subprocess.run([ldid, '-Cadhoc', '-S' + ent_file, path], capture_output=True, text=True)
+                finally:
+                    os.unlink(ent_file)
+                if r.returncode != 0:
+                    raise RuntimeError(f'ldid {path}: {r.stderr.strip()}')
+                signed += 1
+        size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(dst) for f in fs)
+        print(f'mkimage26: {os.path.basename(src)} ({bundle_id}) in /Applications, {size / 1e6:.0f} MB, '
+              f'{signed} Mach-Os signed ad hoc')
+
+
 def modem_firmware():
     """
     MODEM_FW=DIR: the phone's modem firmware as /fw of the image, where the modem driver (boot-arg modem=1,
@@ -685,6 +826,7 @@ def main():
         trim_emoji()
     if not minimal:
         package_prefix()
+        user_apps()
         modem_firmware()
     for name in sorted(os.listdir(CACHE)):
         if name.endswith(('.symbols', '.atlas')):
