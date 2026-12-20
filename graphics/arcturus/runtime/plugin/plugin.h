@@ -116,6 +116,39 @@
 
 #pragma GCC visibility push(hidden)
 
+/* a sentence that is true every time and says nothing new after the first */
+#define HM_ONCE(...)							\
+	do {								\
+		static BOOL hm_said_;					\
+									\
+		if (!hm_said_) {					\
+			hm_said_ = YES;					\
+			hm_print(__VA_ARGS__);				\
+		}							\
+	} while (0)
+
+/* The three methods every class of this file carries. -methodSignatureForSelector: asks super first so that a method
+ * that exists is never forwarded; -doesNotRecognizeSelector: prints before super raises, so that the exception's
+ * sentence -- which names the RECEIVER and reads exactly like a missing method -- has a line beside it that names the
+ * sender. */
+#define HM_REFUSES_OUT_LOUD								\
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel			\
+{										\
+	NSMethodSignature *s = [super methodSignatureForSelector:sel];		\
+										\
+	return s != nil ? s : hm_signature([self class], sel);			\
+}										\
+- (void)forwardInvocation:(NSInvocation *)invocation				\
+{										\
+	hm_forward(self, invocation);						\
+}										\
+- (void)doesNotRecognizeSelector:(SEL)sel					\
+{										\
+	hm_refusal(self, sel, "is declared by no protocol in this process and "	\
+		   "implemented by nothing in its class chain; it raises");	\
+	[super doesNotRecognizeSelector:sel];					\
+}
+
 /*
  * (metal_fps, a process other than the window server) a call into this plug-in on the main thread that took 16 ms or
  * more -- a frame at 60 Hz -- said with its name, how long and when it began, in microseconds of mach_absolute_time as
