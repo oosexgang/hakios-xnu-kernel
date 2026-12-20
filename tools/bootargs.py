@@ -31,7 +31,7 @@ def overlay_files():
 PATCHES = ROOT / 'kernel/patches'
 OUT = ROOT / 'Documentation/boot-args.md'
 
-READ = re.compile(r'(?:PE_parse_boot_argn|PE_parse_boot_arg_str|PE_parse_boot_arg|darwin_boot_option|darwin_wifi_option)\(\s*"([A-Za-z0-9_]+)"|'
+READ = re.compile(r'(?:PE_parse_boot_argn|PE_parse_boot_arg_str|PE_parse_boot_arg|darwin_boot_option|darwin_wifi_option|darwin_virtio_wanted)\(\s*"([A-Za-z0-9_]+)"|'
                   r'TUNABLE(?:_WRITEABLE|_DEV_WRITEABLE|_DT)?\([^;]*?"([A-Za-z0-9_]+)"')
 COMMENT = re.compile(r'/\*.*?\*/', re.S)
 SOURCES = ('.c', '.cpp', '.h', '.s', '.m')

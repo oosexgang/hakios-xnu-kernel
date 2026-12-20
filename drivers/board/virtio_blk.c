@@ -43,8 +43,6 @@
 #include "virtio.h"
 #include "kernel.h"
 
-#define QUEUE_SIZE              64
-
 /* the request types we use */
 #define VIRTIO_BLK_T_IN         0
 #define VIRTIO_BLK_S_OK         0
@@ -59,25 +57,6 @@
 #define BLK_MAX_XFER            (64 * 1024)
 #define BLK_MAX_DATA_DESC       (BLK_MAX_XFER / PAGE_SIZE + 1)
 
-struct vq_desc {
-	uint64_t addr;
-	uint32_t len;
-	uint16_t flags;
-	uint16_t next;
-};
-struct vq_avail {
-	uint16_t flags;
-	uint16_t idx;
-	uint16_t ring[QUEUE_SIZE];
-};
-struct vq_used {
-	uint16_t flags;
-	uint16_t idx;
-	struct {
-		uint32_t id;
-		uint32_t len;
-	} ring[QUEUE_SIZE];
-};
 struct blk_req_hdr {
 	uint32_t type;
 	uint32_t reserved;
@@ -85,30 +64,23 @@ struct blk_req_hdr {
 };
 
 /* the ring and the small request pieces share one page */
-#define OFFSET_DESC             0x0000
-#define OFFSET_AVAIL            0x0400
-#define OFFSET_USED             0x0800
-#define OFFSET_HDR              0x0c00
-#define OFFSET_STATUS           0x0c40
+#define OFFSET_HDR              VIRTIO_RING_BYTES
+#define OFFSET_STATUS           (OFFSET_HDR + 0x40)
 
 struct blk_device {
-	vm_offset_t          regs;
+	struct virtio_device device;
+	struct virtio_ring   ring;
 	vm_offset_t          page;
 	uint64_t             page_phys;
-	struct vq_desc      *desc;
-	struct vq_avail     *avail;
-	struct vq_used      *used;
 	struct blk_req_hdr  *hdr;
 	volatile uint8_t    *status;
-	uint16_t             seen;      /* how far the used ring has been read */
 	uint64_t             capacity;  /* in 512-byte sectors */
-	lck_mtx_t            lock;
 };
 
 static LCK_GRP_DECLARE(blk_lck_grp, "darwin-virtio-blk");
-static struct blk_device blk_dev;
+static LCK_MTX_DECLARE(blk_lock, &blk_lck_grp);         /* one request at a time */
+static struct blk_device blk_dev = { .device = { .name = "virtio-blk" } };
 static bool blk_ready;
-static struct blk_device *blk_driven;   /* the device set going: reset on the way back to the loader */
 static int blk_bmajor = -1, blk_cmajor = -1;
 
 /* One of this driver's devices: every request is a trip through the hypervisor */
@@ -119,25 +91,6 @@ darwin_virtio_blk_dev(dev_t dev)
 	       (blk_cmajor >= 0 && major(dev) == blk_cmajor);
 }
 
-static inline uint32_t
-reg_read(struct blk_device *d, uint32_t reg)
-{
-	return *(volatile uint32_t *)(d->regs + reg);
-}
-
-static inline void
-reg_write(struct blk_device *d, uint32_t reg, uint32_t value)
-{
-	*(volatile uint32_t *)(d->regs + reg) = value;
-}
-
-static inline void
-reg_write64(struct blk_device *d, uint32_t reg, uint64_t value)
-{
-	reg_write(d, reg, (uint32_t)value);
-	reg_write(d, reg + 4, (uint32_t)(value >> 32));
-}
-
 /*
  * One read.  `data` is kernel memory that need not be page aligned and whose pages need
  * not be next to each other in physical memory, so it goes on the queue a page at a time.
@@ -145,8 +98,10 @@ reg_write64(struct blk_device *d, uint32_t reg, uint64_t value)
 static int
 blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
 {
+	struct virtio_descriptor *piece = d->ring.descriptors;
 	vm_offset_t va = (vm_offset_t)data;
-	uint16_t idx = 0;
+	uint32_t written;
+	uint16_t idx = 0, first;
 	size_t done = 0;
 	uint64_t deadline;
 	int error = 0;
@@ -162,7 +117,7 @@ blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
 		return EINVAL;
 	}
 
-	lck_mtx_lock(&d->lock);
+	lck_mtx_lock(&blk_lock);
 
 	d->hdr->type = VIRTIO_BLK_T_IN;
 	d->hdr->reserved = 0;
@@ -170,10 +125,8 @@ blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
 	*d->status = 0xff;
 
 	/* descriptor 0: the header, which the device reads */
-	d->desc[0].addr = d->page_phys + OFFSET_HDR;
-	d->desc[0].len = sizeof(struct blk_req_hdr);
-	d->desc[0].flags = DESC_F_NEXT;
-	d->desc[0].next = 1;
+	piece[0] = (struct virtio_descriptor){ .address = d->page_phys + OFFSET_HDR, .length = sizeof(struct blk_req_hdr),
+		                               .flags = VIRTIO_NEXT, .next = 1 };
 	idx = 1;
 
 	/* then the data, one descriptor per run of bytes inside a page */
@@ -185,29 +138,19 @@ blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
 			chunk = len - done;
 		}
 		if (idx >= 1 + BLK_MAX_DATA_DESC) {
-			lck_mtx_unlock(&d->lock);
+			lck_mtx_unlock(&blk_lock);
 			return EINVAL;
 		}
-		d->desc[idx].addr = kvtophys(at);
-		d->desc[idx].len = (uint32_t)chunk;
-		d->desc[idx].flags = DESC_F_WRITE | DESC_F_NEXT;
-		d->desc[idx].next = (uint16_t)(idx + 1);
+		piece[idx] = (struct virtio_descriptor){ .address = kvtophys(at), .length = (uint32_t)chunk,
+			                                 .flags = VIRTIO_DEVICE_WRITES | VIRTIO_NEXT, .next = (uint16_t)(idx + 1) };
 		idx++;
 		done += chunk;
 	}
 
 	/* last: the status byte, which the device writes */
-	d->desc[idx].addr = d->page_phys + OFFSET_STATUS;
-	d->desc[idx].len = 1;
-	d->desc[idx].flags = DESC_F_WRITE;
-	d->desc[idx].next = 0;
-
-	d->avail->flags = AVAIL_F_NO_INTERRUPT;
-	d->avail->ring[d->avail->idx % QUEUE_SIZE] = 0;         /* the chain starts at 0 */
-	__builtin_arm_dmb(0xb);
-	d->avail->idx++;
-	__builtin_arm_dmb(0xb);
-	reg_write(d, VIRTIO_QUEUE_NOTIFY, 0);
+	piece[idx] = (struct virtio_descriptor){ .address = d->page_phys + OFFSET_STATUS, .length = 1, .flags = VIRTIO_DEVICE_WRITES };
+	darwin_virtio_offer(&d->ring, 0);
+	darwin_virtio_notify(&d->ring);
 
 	/* wait for it to come back; a read off the host's disk should take microseconds */
 	clock_interval_to_deadline(10, NSEC_PER_SEC, &deadline);
@@ -215,10 +158,7 @@ blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
 		/* (the clock before the look: a thread held up between the two would give up on what has come meanwhile) */
 		bool late = mach_absolute_time() > deadline;
 
-		__builtin_arm_dmb(0xb);
-		if (d->used->idx != d->seen) {
-			d->seen = d->used->idx;
-			VIRTIO_USED_READ_BARRIER();     /* (the status byte after the index) */
+		if (darwin_virtio_used(&d->ring, &first, &written) && first == 0) {
 			break;
 		}
 		if (late) {
@@ -229,19 +169,18 @@ blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
 			printf("virtio-blk: a read of %lu bytes at %llu went unanswered: the disk is given up on\n",
 			    (unsigned long)len, offset);
 			blk_ready = false;
-			lck_mtx_unlock(&d->lock);
+			lck_mtx_unlock(&blk_lock);
 			return EIO;
 		}
 		delay(10);
 	}
-	reg_write(d, VIRTIO_INTERRUPT_ACK, reg_read(d, 0x060));  /* keep the device quiet */
 
 	if (*d->status != VIRTIO_BLK_S_OK) {
 		printf("virtio-blk: a read of %lu bytes at %llu failed with status %u\n",
 		    (unsigned long)len, offset, *d->status);
 		error = EIO;
 	}
-	lck_mtx_unlock(&d->lock);
+	lck_mtx_unlock(&blk_lock);
 	return error;
 }
 
@@ -389,7 +328,7 @@ blk_dev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	if (uio_offset(uio) < 0 || uio_offset(uio) % VIRTIO_BLK_SECTOR != 0 || uio_resid(uio) % VIRTIO_BLK_SECTOR != 0) {
 		return EINVAL;          /* (whole sectors, as a raw disk is read) */
 	}
-	if (kmem_alloc(kernel_map, &bounce, BLK_MAX_XFER, KMA_KOBJECT | KMA_DATA, VM_KERN_MEMORY_FILE) != KERN_SUCCESS) {
+	if (kmem_alloc(kernel_map, &bounce, BLK_MAX_XFER, KMA_KOBJECT | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 		return ENOMEM;
 	}
 	while (uio_resid(uio) > 0 && error == 0) {
@@ -439,91 +378,37 @@ static const struct cdevsw blk_cdevsw = {
 /* ---- bringing it up ---- */
 
 static bool
-blk_attach(struct blk_device *d, int slot)
+blk_attach(struct blk_device *d)
 {
-	uint32_t cap_lo, cap_hi;
-
-	if (kmem_alloc(kernel_map, &d->page, PAGE_SIZE,
-	    KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+	if (kmem_alloc(kernel_map, &d->page, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 		return false;
 	}
 	d->page_phys = kvtophys(d->page);
-	d->desc = (struct vq_desc *)(d->page + OFFSET_DESC);
-	d->avail = (struct vq_avail *)(d->page + OFFSET_AVAIL);
-	d->used = (struct vq_used *)(d->page + OFFSET_USED);
 	d->hdr = (struct blk_req_hdr *)(d->page + OFFSET_HDR);
 	d->status = (volatile uint8_t *)(d->page + OFFSET_STATUS);
-
-	reg_write(d, VIRTIO_STATUS, 0);         /* reset */
-	reg_write(d, VIRTIO_STATUS, STATUS_ACKNOWLEDGE);
-	reg_write(d, VIRTIO_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER);
-	/* nothing in the low half is wanted; bit 32 is VIRTIO_F_VERSION_1 */
-	reg_write(d, VIRTIO_DRIVER_FEATURES_SEL, 0);
-	reg_write(d, VIRTIO_DRIVER_FEATURES, 0);
-	reg_write(d, VIRTIO_DRIVER_FEATURES_SEL, 1);
-	reg_write(d, VIRTIO_DRIVER_FEATURES, 1);
-	reg_write(d, VIRTIO_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK);
-	if (!(reg_read(d, VIRTIO_STATUS) & STATUS_FEATURES_OK)) {
-		printf("virtio-blk: slot %d: features refused\n", slot);
-		return false;
+	/* (nothing of what it offers is wanted) */
+	if (darwin_virtio_begin(&d->device, 0) && darwin_virtio_ring(&d->device, &d->ring, 0, d->page)) {
+		d->capacity = darwin_virtio_config(&d->device, 0) | (uint64_t)darwin_virtio_config(&d->device, 4) << 32;
+		if (d->capacity != 0) {
+			darwin_virtio_ready(&d->device);
+			return true;
+		}
+		printf("virtio-blk: slot %d: the disk is empty\n", d->device.slot);
 	}
-
-	cap_lo = reg_read(d, VIRTIO_CONFIG);
-	cap_hi = reg_read(d, VIRTIO_CONFIG + 4);
-	d->capacity = ((uint64_t)cap_hi << 32) | cap_lo;
-	if (d->capacity == 0) {
-		printf("virtio-blk: slot %d: the disk is empty\n", slot);
-		return false;
-	}
-
-	reg_write(d, VIRTIO_QUEUE_SEL, 0);
-	if (reg_read(d, VIRTIO_QUEUE_NUM_MAX) < QUEUE_SIZE) {
-		printf("virtio-blk: slot %d: request queue of %u\n", slot,
-		    reg_read(d, VIRTIO_QUEUE_NUM_MAX));
-		return false;
-	}
-	reg_write(d, VIRTIO_QUEUE_NUM, QUEUE_SIZE);
-	reg_write64(d, VIRTIO_QUEUE_DESC, d->page_phys + OFFSET_DESC);
-	reg_write64(d, VIRTIO_QUEUE_DRIVER, d->page_phys + OFFSET_AVAIL);
-	reg_write64(d, VIRTIO_QUEUE_DEVICE, d->page_phys + OFFSET_USED);
-	__builtin_arm_dmb(0xb);
-	reg_write(d, VIRTIO_QUEUE_READY, 1);
-	reg_write(d, VIRTIO_STATUS,
-	    STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK);
-	blk_driven = d;
-	return true;
+	kmem_free(kernel_map, d->page, PAGE_SIZE);      /* (the device was never told to begin: it has nothing of ours) */
+	return false;
 }
 
 void
 darwin_virtio_blk_init(void)
 {
-	uint32_t enabled = 0;
-	vm_offset_t bus;
 	struct blk_device *d = &blk_dev;
-	int slot;
 
-	if (!PE_parse_boot_argn("virtio_blk", &enabled, sizeof(enabled)) || !enabled) {
+	if (!darwin_virtio_wanted("virtio_blk", "virtio-blk")) {
 		return;
 	}
-	if (!darwin_board_has(DARWIN_HAS_VIRTIO)) {
-		printf("virtio-blk: disabled: this board's board.dts lists no \"virtio\"\n");
-		return;
-	}
-	bus = ml_io_map(VIRTIO_BUS, VIRTIO_SLOTS * VIRTIO_SLOT_SIZE);
-	for (slot = 0; slot < VIRTIO_SLOTS; slot++) {
-		d->regs = bus + (vm_offset_t)slot * VIRTIO_SLOT_SIZE;
-		if (reg_read(d, VIRTIO_MAGIC) != 0x74726976 ||
-		    reg_read(d, VIRTIO_DEVICE_ID) != VIRTIO_ID_BLOCK) {
-			continue;
-		}
-		if (reg_read(d, VIRTIO_VERSION) != 2) {
-			printf("virtio-blk: slot %d is a legacy transport; start QEMU with "
-			    "-global virtio-mmio.force-legacy=false\n", slot);
-			continue;
-		}
-		lck_mtx_init(&d->lock, &blk_lck_grp, LCK_ATTR_NULL);
-		if (!blk_attach(d, slot)) {
-			lck_mtx_destroy(&d->lock, &blk_lck_grp);
+	for (; darwin_virtio_find(&d->device, VIRTIO_ID_BLOCK); d->device.slot++) {
+		if (!blk_attach(d)) {
 			continue;
 		}
 		blk_bmajor = bdevsw_add(-1, &blk_bdevsw);
@@ -545,7 +430,7 @@ darwin_virtio_blk_init(void)
 		}
 		blk_ready = true;
 		printf("virtio-blk: /dev/rvblk0 in slot %d, %llu sectors of %u (%llu MB)\n",
-		    slot, d->capacity, VIRTIO_BLK_SECTOR,
+		    d->device.slot, d->capacity, VIRTIO_BLK_SECTOR,
 		    d->capacity * VIRTIO_BLK_SECTOR / (1024 * 1024));
 		return;
 	}
@@ -555,8 +440,5 @@ darwin_virtio_blk_init(void)
 void
 darwin_virtio_blk_quiesce(void)
 {
-	if (blk_driven != NULL) {
-		reg_write(blk_driven, VIRTIO_STATUS, 0);        /* reset: no request finished into this kernel's memory later */
-		blk_driven = NULL;
-	}
+	darwin_virtio_reset(&blk_dev.device);   /* no request finished into this kernel's memory later */
 }

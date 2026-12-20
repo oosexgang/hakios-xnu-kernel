@@ -28,112 +28,72 @@
 
 #define VIRTIO_NET_F_MAC        (1u << 5)       /* the device has an address of its own */
 
-#define QUEUE_SIZE              64              /* descriptors, and buffers, per queue */
 #define QUEUE_RECEIVE           0
 #define QUEUE_TRANSMIT          1
+#define BUFFERS                 VIRTIO_RING_ENTRIES     /* each way, one for a descriptor */
 #define BUFFER_SIZE             2048            /* a buffer never crosses a page: one address will do for it */
 
-struct vq_desc {
-	uint64_t addr;
-	uint32_t len;
-	uint16_t flags;
-	uint16_t next;
-};
-struct vq_avail {
-	uint16_t flags;
-	uint16_t idx;
-	uint16_t ring[QUEUE_SIZE];
-};
-struct vq_used {
-	uint16_t flags;
-	uint16_t idx;
-	struct {
-		uint32_t id;
-		uint32_t len;
-	} ring[QUEUE_SIZE];
-};
 /* before every frame, either way; nothing of it is used (no checksum or segmentation is left to the device) */
 struct virtio_net_header {
 	uint8_t flags, gso_type;
 	uint16_t header_length, gso_size, checksum_start, checksum_offset, buffers;
 };
 
-/* the rings of a queue are in one page */
-#define OFFSET_DESC             0x0000
-#define OFFSET_AVAIL            0x0400
-#define OFFSET_USED             0x0800
-
 struct queue {
-	struct vq_desc *        desc;
-	struct vq_avail *       avail;
-	struct vq_used *        used;
-	uint8_t *               buffers;        /* QUEUE_SIZE of BUFFER_SIZE */
-	uint16_t                seen;           /* how far the used ring has been read */
-	uint16_t                free[QUEUE_SIZE];       /* transmit: the buffers the device does not have */
+	struct virtio_ring      ring;
+	uint8_t *               buffers;                /* BUFFERS of BUFFER_SIZE */
+	bool                    with_device[BUFFERS];   /* which of them it has */
+	uint16_t                free[BUFFERS];          /* transmit: those it has not */
 	unsigned                free_count;
 };
 
-static vm_offset_t virtio;                      /* the device's registers */
+static struct virtio_device device = { .name = "net" };
 static struct queue receive_queue, transmit_queue;
-static bool net_driven;                         /* the device set going: reset on the way back to the loader */
-
-static inline uint32_t
-reg_read(uint32_t reg)
-{
-	return *(volatile uint32_t *)(virtio + reg);
-}
-
-static inline void
-reg_write(uint32_t reg, uint32_t value)
-{
-	*(volatile uint32_t *)(virtio + reg) = value;
-}
-
-static inline void
-reg_write64(uint32_t reg, uint64_t value)
-{
-	reg_write(reg, (uint32_t)value);
-	reg_write(reg + 4, (uint32_t)(value >> 32));
-}
 
 static bool
 queue_make(struct queue *q, uint32_t index, bool device_writes)
 {
-	vm_offset_t rings = 0, buffers = 0;
+	vm_offset_t ring = 0, buffers = 0;
 
-	reg_write(VIRTIO_QUEUE_SEL, index);
-	if (reg_read(VIRTIO_QUEUE_NUM_MAX) < QUEUE_SIZE) {
-		printf("net: virtio queue %u holds only %u\n", index, reg_read(VIRTIO_QUEUE_NUM_MAX));
+	if (kmem_alloc(kernel_map, &ring, round_page(VIRTIO_RING_BYTES), KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) !=
+	    KERN_SUCCESS) {
 		return false;
 	}
-	if (kmem_alloc(kernel_map, &rings, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS ||
-	    kmem_alloc(kernel_map, &buffers, round_page(QUEUE_SIZE * BUFFER_SIZE), KMA_KOBJECT | KMA_ZERO | KMA_DATA,
-	    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+	if (kmem_alloc(kernel_map, &buffers, round_page(BUFFERS * BUFFER_SIZE), KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) !=
+	    KERN_SUCCESS || !darwin_virtio_ring(&device, &q->ring, index, ring)) {
+		/* (the device has not been told to begin: it has seen none of this) */
+		kmem_free(kernel_map, ring, round_page(VIRTIO_RING_BYTES));
+		if (buffers != 0) {
+			kmem_free(kernel_map, buffers, round_page(BUFFERS * BUFFER_SIZE));
+		}
 		return false;
 	}
-	q->desc = (struct vq_desc *)(rings + OFFSET_DESC);
-	q->avail = (struct vq_avail *)(rings + OFFSET_AVAIL);
-	q->used = (struct vq_used *)(rings + OFFSET_USED);
 	q->buffers = (uint8_t *)buffers;
-	for (int i = 0; i < QUEUE_SIZE; i++) {
-		q->desc[i].addr = kvtophys(buffers + (vm_offset_t)i * BUFFER_SIZE);
-		q->desc[i].len = BUFFER_SIZE;
-		q->desc[i].flags = device_writes ? DESC_F_WRITE : 0;
+	for (uint16_t i = 0; i < BUFFERS; i++) {
+		q->ring.descriptors[i] = (struct virtio_descriptor){ .address = kvtophys(buffers + (vm_offset_t)i * BUFFER_SIZE),
+			                                             .length = BUFFER_SIZE,
+			                                             .flags = device_writes ? VIRTIO_DEVICE_WRITES : 0 };
 		if (device_writes) {
-			q->avail->ring[i] = (uint16_t)i;         /* the device gets them all, to fill */
+			q->with_device[i] = true;       /* the device gets them all, to fill */
+			darwin_virtio_offer(&q->ring, i);
 		} else {
-			q->free[q->free_count++] = (uint16_t)i;
+			q->free[q->free_count++] = i;
 		}
 	}
-	q->avail->flags = AVAIL_F_NO_INTERRUPT;
-	q->avail->idx = device_writes ? QUEUE_SIZE : 0;
-	reg_write(VIRTIO_QUEUE_NUM, QUEUE_SIZE);
-	reg_write64(VIRTIO_QUEUE_DESC, kvtophys(rings) + OFFSET_DESC);
-	reg_write64(VIRTIO_QUEUE_DRIVER, kvtophys(rings) + OFFSET_AVAIL);
-	reg_write64(VIRTIO_QUEUE_DEVICE, kvtophys(rings) + OFFSET_USED);
-	__builtin_arm_dmb(0xb);         /* ISH */
-	reg_write(VIRTIO_QUEUE_READY, 1);
 	return true;
+}
+
+/* One of our buffers the device is done with; one it does not have is not taken back, or it would be in use twice. */
+static bool
+queue_took_back(struct queue *q, uint16_t *id, uint32_t *length)
+{
+	while (darwin_virtio_used(&q->ring, id, length)) {
+		if (q->with_device[*id]) {
+			q->with_device[*id] = false;
+			return true;
+		}
+	}
+	return false;
 }
 
 /* A frame to send. */
@@ -142,33 +102,26 @@ virtio_transmit(mbuf_t packet, size_t length)
 {
 	struct queue *q = &transmit_queue;
 	uint8_t *buffer;
+	uint32_t written;
 	uint16_t id;
 
-	/* the buffers the device has done with */
-	while (q->seen != *(volatile uint16_t *)&q->used->idx) {
-		VIRTIO_USED_READ_BARRIER();
-		if (q->free_count >= QUEUE_SIZE) {
-			q->seen++;                      /* (an entry more than there are buffers: a duplicate, not believed) */
-			continue;
-		}
-		q->free[q->free_count++] = (uint16_t)(q->used->ring[q->seen++ % QUEUE_SIZE].id % QUEUE_SIZE);
+	while (queue_took_back(q, &id, &written)) {
+		q->free[q->free_count++] = id;
 	}
-	if (q->free_count == 0) {
+	if (q->free_count == 0 || length > BUFFER_SIZE - sizeof(struct virtio_net_header)) {
 		return false;
 	}
-	id = q->free[--q->free_count];
+	id = q->free[q->free_count - 1];
 	buffer = q->buffers + (size_t)id * BUFFER_SIZE;
 	bzero(buffer, sizeof(struct virtio_net_header));
 	if (mbuf_copydata(packet, 0, length, buffer + sizeof(struct virtio_net_header)) != 0) {
-		q->free[q->free_count++] = id;
 		return false;
 	}
-	q->desc[id].len = (uint32_t)(sizeof(struct virtio_net_header) + length);
-	q->avail->ring[q->avail->idx % QUEUE_SIZE] = id;
-	__builtin_arm_dmb(0xb);
-	q->avail->idx++;
-	__builtin_arm_dmb(0xb);
-	reg_write(VIRTIO_QUEUE_NOTIFY, QUEUE_TRANSMIT);
+	q->free_count--;
+	q->with_device[id] = true;
+	q->ring.descriptors[id].length = (uint32_t)(sizeof(struct virtio_net_header) + length);
+	darwin_virtio_offer(&q->ring, id);
+	darwin_virtio_notify(&q->ring);
 	return true;
 }
 
@@ -178,28 +131,20 @@ virtio_poll(void)
 {
 	struct queue *q = &receive_queue;
 	unsigned frames = 0;
+	uint32_t length;
+	uint16_t id;
 
-	while (q->seen != *(volatile uint16_t *)&q->used->idx) {
-		uint32_t id, length;
-
-		VIRTIO_USED_READ_BARRIER();
-		id = q->used->ring[q->seen % QUEUE_SIZE].id % QUEUE_SIZE;
-		length = q->used->ring[q->seen % QUEUE_SIZE].len;
-
-		q->seen++;
+	while (queue_took_back(q, &id, &length)) {
 		if (length > sizeof(struct virtio_net_header) && length <= BUFFER_SIZE) {
 			darwin_net_input(q->buffers + (size_t)id * BUFFER_SIZE + sizeof(struct virtio_net_header),
 			    length - sizeof(struct virtio_net_header));
 		}
-		/* give the buffer back */
-		q->avail->ring[q->avail->idx % QUEUE_SIZE] = (uint16_t)id;
-		__builtin_arm_dmb(0xb);
-		q->avail->idx++;
+		q->with_device[id] = true;
+		darwin_virtio_offer(&q->ring, id);
 		frames++;
 	}
 	if (frames) {
-		__builtin_arm_dmb(0xb);
-		reg_write(VIRTIO_QUEUE_NOTIFY, QUEUE_RECEIVE);
+		darwin_virtio_notify(&q->ring);
 	}
 	return frames;
 }
@@ -207,50 +152,23 @@ virtio_poll(void)
 static bool
 virtio_net_start(uint8_t address[ETHER_ADDR_LEN])
 {
-	vm_offset_t bus = ml_io_map(VIRTIO_BUS, VIRTIO_SLOTS * VIRTIO_SLOT_SIZE);
-	uint32_t features;
-	int slot;
-
-	for (slot = 0; slot < VIRTIO_SLOTS; slot++) {
-		virtio = bus + (vm_offset_t)slot * VIRTIO_SLOT_SIZE;
-		if (reg_read(VIRTIO_MAGIC) == 0x74726976 && reg_read(VIRTIO_DEVICE_ID) == VIRTIO_ID_NET) {
-			break;
-		}
-	}
-	if (slot == VIRTIO_SLOTS) {
+	if (!darwin_virtio_find(&device, VIRTIO_ID_NET)) {
 		printf("net: no virtio network device (start QEMU with -device virtio-net-device)\n");
 		return false;
 	}
-	if (reg_read(VIRTIO_VERSION) != 2) {
-		printf("net: slot %d is a legacy transport; start QEMU with -global virtio-mmio.force-legacy=false\n", slot);
+	/* (and nothing else of what it offers) */
+	if (!darwin_virtio_begin(&device, VIRTIO_NET_F_MAC) || !queue_make(&receive_queue, QUEUE_RECEIVE, true) ||
+	    !queue_make(&transmit_queue, QUEUE_TRANSMIT, false)) {
 		return false;
 	}
-	reg_write(VIRTIO_STATUS, 0);            /* reset */
-	reg_write(VIRTIO_STATUS, STATUS_ACKNOWLEDGE);
-	reg_write(VIRTIO_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER);
-	reg_write(VIRTIO_DEVICE_FEATURES_SEL, 0);
-	features = reg_read(VIRTIO_DEVICE_FEATURES);
-	reg_write(VIRTIO_DRIVER_FEATURES_SEL, 0);
-	reg_write(VIRTIO_DRIVER_FEATURES, features & VIRTIO_NET_F_MAC);         /* and nothing else of what it offers */
-	reg_write(VIRTIO_DRIVER_FEATURES_SEL, 1);
-	reg_write(VIRTIO_DRIVER_FEATURES, 1);   /* bit 32: VIRTIO_F_VERSION_1 */
-	reg_write(VIRTIO_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK);
-	if (!(reg_read(VIRTIO_STATUS) & STATUS_FEATURES_OK)) {
-		printf("net: slot %d: features refused (the device offers %#x)\n", slot, features);
-		return false;
-	}
-	if (!queue_make(&receive_queue, QUEUE_RECEIVE, true) || !queue_make(&transmit_queue, QUEUE_TRANSMIT, false)) {
-		return false;
-	}
-	if (features & VIRTIO_NET_F_MAC) {
-		for (int i = 0; i < ETHER_ADDR_LEN; i++) {
-			address[i] = *(volatile uint8_t *)(virtio + VIRTIO_CONFIG + i);
+	if (device.offered & VIRTIO_NET_F_MAC) {
+		for (uint32_t i = 0; i < ETHER_ADDR_LEN; i++) {
+			address[i] = darwin_virtio_config8(&device, i);
 		}
 	}
-	reg_write(VIRTIO_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK);
-	net_driven = true;
-	reg_write(VIRTIO_QUEUE_NOTIFY, QUEUE_RECEIVE);
-	printf("net: virtio network device in slot %d (it offers features %#x)\n", slot, features);
+	darwin_virtio_ready(&device);
+	darwin_virtio_notify(&receive_queue.ring);
+	printf("net: virtio network device in slot %d (it offers features %#x)\n", device.slot, device.offered);
 	return true;
 }
 
@@ -265,13 +183,7 @@ static struct darwin_net_link virtio_link = {
 void
 darwin_virtio_net_init(void)
 {
-	uint32_t enabled = 0;
-
-	if (!PE_parse_boot_argn("virtio_net", &enabled, sizeof(enabled)) || !enabled) {
-		return;
-	}
-	if (!darwin_board_has(DARWIN_HAS_VIRTIO)) {
-		printf("net: disabled: this board's board.dts lists no \"virtio\" (an emulator's MMIO transport)\n");
+	if (!darwin_virtio_wanted("virtio_net", "net")) {
 		return;
 	}
 	if (!virtio_net_start(virtio_link.address) || !darwin_net_attach(&virtio_link)) {
@@ -282,8 +194,5 @@ darwin_virtio_net_init(void)
 void
 darwin_virtio_net_quiesce(void)
 {
-	if (net_driven) {
-		reg_write(VIRTIO_STATUS, 0);    /* reset: no more frames written into this kernel's buffers */
-		net_driven = false;
-	}
+	darwin_virtio_reset(&device);           /* no more frames written into this kernel's buffers */
 }

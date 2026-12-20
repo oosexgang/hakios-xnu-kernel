@@ -29,38 +29,15 @@
 #include "kernel.h"
 #include "virtio.h"
 
-#define QUEUE_SIZE              64
-
-struct vq_desc {
-	uint64_t addr;
-	uint32_t len;
-	uint16_t flags;
-	uint16_t next;
-};
-struct vq_avail {
-	uint16_t flags;
-	uint16_t idx;
-	uint16_t ring[QUEUE_SIZE];
-};
-struct vq_used {
-	uint16_t flags;
-	uint16_t idx;
-	struct {
-		uint32_t id;
-		uint32_t len;
-	} ring[QUEUE_SIZE];
-};
 struct input_event {
 	uint16_t type;
 	uint16_t code;
 	uint32_t value;
 };
 
-/* everything the device reads and writes is in one page */
-#define OFFSET_DESC             0x0000
-#define OFFSET_AVAIL            0x0400
-#define OFFSET_USED             0x0800
+/* everything the device reads and writes is in one page: the ring, then the events */
 #define OFFSET_EVENTS           0x1000
+#define EVENTS                  VIRTIO_RING_ENTRIES
 
 /* Linux input event numbers, which is what virtio input speaks */
 #define EV_SYN                  0
@@ -73,11 +50,9 @@ struct input_event {
 #define BTN_TOUCH               0x14a
 
 struct input_device {
-	vm_offset_t             regs;
-	struct vq_avail *       avail;
-	struct vq_used *        used;
+	struct virtio_device    device;
+	struct virtio_ring      ring;
 	struct input_event *    events;
-	uint16_t                seen;           /* how far the used ring has been read */
 	/* the pointer */
 	uint32_t                x, y;
 	bool                    pressed, touching, moved;
@@ -87,25 +62,6 @@ struct input_device {
 static struct input_device devices[MAX_DEVICES];
 static int device_count;
 static thread_call_t poll_call;
-
-static inline uint32_t
-reg_read(struct input_device *d, uint32_t reg)
-{
-	return *(volatile uint32_t *)(d->regs + reg);
-}
-
-static inline void
-reg_write(struct input_device *d, uint32_t reg, uint32_t value)
-{
-	*(volatile uint32_t *)(d->regs + reg) = value;
-}
-
-static inline void
-reg_write64(struct input_device *d, uint32_t reg, uint64_t value)
-{
-	reg_write(d, reg, (uint32_t)value);
-	reg_write(d, reg + 4, (uint32_t)(value >> 32));
-}
 
 extern void ustacks_now(const char *name);
 
@@ -231,23 +187,18 @@ input_poll(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	for (int i = 0; i < device_count; i++) {
 		struct input_device *d = &devices[i];
 		bool returned = false;
+		uint32_t length;
+		uint16_t id;
 
-		while (d->seen != *(volatile uint16_t *)&d->used->idx) {
-			uint32_t id;
-
-			VIRTIO_USED_READ_BARRIER();
-			id = d->used->ring[d->seen++ % QUEUE_SIZE].id % QUEUE_SIZE;
-
-			input_event(d, &d->events[id]);
-			/* give the buffer back */
-			d->avail->ring[d->avail->idx % QUEUE_SIZE] = (uint16_t)id;
-			__builtin_arm_dmb(0xb);         /* ISH */
-			d->avail->idx++;
+		while (darwin_virtio_used(&d->ring, &id, &length)) {
+			if (length >= sizeof(struct input_event)) {
+				input_event(d, &d->events[id]);
+			}
+			darwin_virtio_offer(&d->ring, id);      /* give the buffer back */
 			returned = true;
 		}
 		if (returned) {
-			__builtin_arm_dmb(0xb);
-			reg_write(d, VIRTIO_QUEUE_NOTIFY, 0);
+			darwin_virtio_notify(&d->ring);
 		}
 	}
 	clock_interval_to_deadline(8, NSEC_PER_MSEC, &deadline);
@@ -255,85 +206,44 @@ input_poll(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 }
 
 static bool
-input_attach(struct input_device *d, int slot)
+input_attach(struct input_device *d)
 {
 	vm_offset_t page = 0;
-	struct vq_desc *desc;
-	uint64_t phys;
 
 	if (kmem_alloc(kernel_map, &page, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 		return false;
 	}
-	phys = kvtophys(page);
-	desc = (struct vq_desc *)(page + OFFSET_DESC);
-	d->avail = (struct vq_avail *)(page + OFFSET_AVAIL);
-	d->used = (struct vq_used *)(page + OFFSET_USED);
+	/* queue 0 brings the events */
+	if (!darwin_virtio_begin(&d->device, 0) || !darwin_virtio_ring(&d->device, &d->ring, 0, page)) {
+		kmem_free(kernel_map, page, PAGE_SIZE); /* (the device was never told to begin: it has nothing of ours) */
+		return false;
+	}
 	d->events = (struct input_event *)(page + OFFSET_EVENTS);
-
-	reg_write(d, VIRTIO_STATUS, 0);         /* reset */
-	reg_write(d, VIRTIO_STATUS, STATUS_ACKNOWLEDGE);
-	reg_write(d, VIRTIO_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER);
-	reg_write(d, VIRTIO_DRIVER_FEATURES_SEL, 0);
-	reg_write(d, VIRTIO_DRIVER_FEATURES, 0);
-	reg_write(d, VIRTIO_DRIVER_FEATURES_SEL, 1);
-	reg_write(d, VIRTIO_DRIVER_FEATURES, 1);        /* bit 32: VIRTIO_F_VERSION_1 */
-	reg_write(d, VIRTIO_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK);
-	if (!(reg_read(d, VIRTIO_STATUS) & STATUS_FEATURES_OK)) {
-		printf("virtio-input: slot %d: features refused\n", slot);
-		return false;
+	for (uint16_t i = 0; i < EVENTS; i++) {
+		d->ring.descriptors[i] = (struct virtio_descriptor){ .address = kvtophys((vm_offset_t)&d->events[i]),
+			                                             .length = sizeof(struct input_event), .flags = VIRTIO_DEVICE_WRITES };
+		darwin_virtio_offer(&d->ring, i);       /* the device gets them all */
 	}
-
-	/* queue 0 brings the events: hand the device all the buffers */
-	reg_write(d, VIRTIO_QUEUE_SEL, 0);
-	if (reg_read(d, VIRTIO_QUEUE_NUM_MAX) < QUEUE_SIZE) {
-		printf("virtio-input: slot %d: event queue of %u\n", slot, reg_read(d, VIRTIO_QUEUE_NUM_MAX));
-		return false;
-	}
-	for (int i = 0; i < QUEUE_SIZE; i++) {
-		desc[i].addr = phys + OFFSET_EVENTS + (uint64_t)i * sizeof(struct input_event);
-		desc[i].len = sizeof(struct input_event);
-		desc[i].flags = DESC_F_WRITE;
-		d->avail->ring[i] = (uint16_t)i;
-	}
-	d->avail->flags = AVAIL_F_NO_INTERRUPT;
-	d->avail->idx = QUEUE_SIZE;
-	reg_write(d, VIRTIO_QUEUE_NUM, QUEUE_SIZE);
-	reg_write64(d, VIRTIO_QUEUE_DESC, phys + OFFSET_DESC);
-	reg_write64(d, VIRTIO_QUEUE_DRIVER, phys + OFFSET_AVAIL);
-	reg_write64(d, VIRTIO_QUEUE_DEVICE, phys + OFFSET_USED);
-	__builtin_arm_dmb(0xb);
-	reg_write(d, VIRTIO_QUEUE_READY, 1);
-	reg_write(d, VIRTIO_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK);
-	reg_write(d, VIRTIO_QUEUE_NOTIFY, 0);
+	darwin_virtio_ready(&d->device);
+	darwin_virtio_notify(&d->ring);
 	return true;
 }
 
 void
 darwin_virtio_input_init(void)
 {
-	uint32_t enabled = 0;
-	vm_offset_t bus;
-
-	if (!PE_parse_boot_argn("virtio_input", &enabled, sizeof(enabled)) || !enabled) {
+	if (!darwin_virtio_wanted("virtio_input", "virtio-input")) {
 		return;
 	}
-	if (!darwin_board_has(DARWIN_HAS_VIRTIO)) {
-		printf("virtio-input: disabled: this board's board.dts lists no \"virtio\" (an emulator's MMIO transport)\n");
-		return;
-	}
-	bus = ml_io_map(VIRTIO_BUS, VIRTIO_SLOTS * VIRTIO_SLOT_SIZE);
-	for (int slot = 0; slot < VIRTIO_SLOTS && device_count < MAX_DEVICES; slot++) {
+	for (int slot = 0; device_count < MAX_DEVICES; slot++) {
 		struct input_device *d = &devices[device_count];
 
-		d->regs = bus + (vm_offset_t)slot * VIRTIO_SLOT_SIZE;
-		if (reg_read(d, VIRTIO_MAGIC) != 0x74726976 || reg_read(d, VIRTIO_DEVICE_ID) != VIRTIO_ID_INPUT) {
-			continue;
+		d->device = (struct virtio_device){ .name = "virtio-input", .slot = slot };
+		if (!darwin_virtio_find(&d->device, VIRTIO_ID_INPUT)) {
+			break;
 		}
-		if (reg_read(d, VIRTIO_VERSION) != 2) {
-			printf("virtio-input: slot %d is a legacy transport; start QEMU with -global virtio-mmio.force-legacy=false\n", slot);
-			continue;
-		}
-		if (input_attach(d, slot)) {
+		slot = d->device.slot;
+		if (input_attach(d)) {
 			printf("virtio-input: device in slot %d\n", slot);
 			device_count++;
 		}
@@ -350,7 +260,7 @@ void
 darwin_virtio_input_quiesce(void)
 {
 	for (int i = 0; i < device_count; i++) {
-		reg_write(&devices[i], VIRTIO_STATUS, 0);       /* reset: no more events written into this kernel's buffers */
+		darwin_virtio_reset(&devices[i].device);        /* no more events written into this kernel's buffers */
 	}
 	device_count = 0;
 }
