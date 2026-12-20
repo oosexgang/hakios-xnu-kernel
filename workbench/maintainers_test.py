@@ -134,13 +134,15 @@ class NewDriver(unittest.TestCase):
                      'MAINTAINERS'):
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text((ROOT / path).read_text())
-        (self.root / 'drivers/board').mkdir(parents=True)
+        for kind in ('input', 'power', 'iokit'):
+            (self.root / 'drivers' / kind).mkdir(parents=True)
+            (self.root / 'drivers' / kind / 'Kconfig').write_text('')
 
     def make(self, *arguments):
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
             try:
-                code = new_driver.main(list(arguments), root=self.root)
+                code = new_driver.main([*arguments, *([] if '--in' in arguments else ['--in', 'power'])], root=self.root)
             except SystemExit as stop:
                 code = stop.code
         return code, said.getvalue()
@@ -148,7 +150,7 @@ class NewDriver(unittest.TestCase):
     def test_a_driver_and_its_test_made_and_listed(self):
         code, said = self.make('fan_ctl', '--part', 'a fan')
         self.assertEqual(code, 0, said)
-        driver = (self.root / 'drivers/board/fan_ctl.c').read_text()
+        driver = (self.root / 'drivers/power/fan_ctl.c').read_text()
         test = (self.root / 'workbench/fan_ctl_driver_test.c').read_text()
         self.assertIn('fan_ctl: what it drives', driver)
         self.assertIn('darwin_fan_ctl_init(void)', driver)
@@ -172,19 +174,26 @@ class NewDriver(unittest.TestCase):
         self.assertIn('lower-case', str(self.make('Fan')[0]))
         self.assertIn('lower-case', str(self.make('../fan')[0]))
 
+    def test_the_kinds_are_the_directories_and_a_name_is_in_one_of_them(self):
+        self.assertEqual(new_driver.kinds(self.root), ['input', 'power'])
+        self.assertEqual(self.make('fan', '--in', 'input')[0], 0)
+        self.assertIn('drivers/input/fan.c is there already', str(self.make('fan', '--in', 'power')[0]))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.make('fan2', '--in', 'iokit')[0], 2)
+
     def test_a_failed_run_leaves_no_files_so_the_retry_works(self):
         # if run.sh has no list to extend, new-driver.py must fail before writing anything; otherwise the driver and
         # its test are left behind and every retry stops at "there already", run.sh and MAINTAINERS never updated
         (self.root / 'workbench/run.sh').write_text('#!/bin/sh\necho nothing to extend here\n')
         code, said = self.make('fan_ctl', '--part', 'a fan')
         self.assertIn('run.sh has no list', str(code))
-        self.assertFalse((self.root / 'drivers/board/fan_ctl.c').exists(), 'no driver left behind')
+        self.assertFalse((self.root / 'drivers/power/fan_ctl.c').exists(), 'no driver left behind')
         self.assertFalse((self.root / 'workbench/fan_ctl_driver_test.c').exists(), 'no test left behind')
         self.assertNotIn('a fan', (self.root / 'MAINTAINERS').read_text())
         # with run.sh restored, a plain rerun now succeeds (nothing was left to block it)
         (self.root / 'workbench/run.sh').write_text((ROOT / 'workbench/run.sh').read_text())
         self.assertEqual(self.make('fan_ctl', '--part', 'a fan')[0], 0)
-        self.assertTrue((self.root / 'drivers/board/fan_ctl.c').exists())
+        self.assertTrue((self.root / 'drivers/power/fan_ctl.c').exists())
 
 
 if __name__ == '__main__':
