@@ -751,7 +751,7 @@ struct hm_memoryless_stat {
  * arenas of HM_ARENA_BYTES that a command buffer takes from a pool and gives back when it is freed, its GPU work done.
  * Each had a buffer of its own before, made through the kernel at about a millisecond: once path_blit's rectangles came
  * this way that was 25 buffers a frame, and every draw of the home screen paid 70 us for them on average
- * (logs/063415-run.log: 520 to 546 buffers made in 2 s, 45 before).
+ * (520 to 546 buffers made in 2 s, 45 before).
  */
 #define HM_ARENA_BYTES (64 * 1024)
 struct hm_canary {

@@ -111,7 +111,7 @@ hm_dump_config(const char *program, arcturus_engine_buffer *const *buffers, cons
  * QuartzCore's, CA_QC_METALLIB off a Mac: the colour already drawn, by framebuffer fetch, through a LUT) gets it
  * drawn as a full-screen pass at 1.5 ms a draw, 83% of the GPU's timed passes (logs/224205-run.log,
  * metal_fps=draws); its stand-in there, inplace_copy, stores through texture 3 as an image, which a draw cannot
- * (logs/225648-run.log: backboardd aborted). The picture as it is -- what inplace_copy stands for -- is the draw
+ * (backboardd aborted). The picture as it is -- what inplace_copy stands for -- is the draw
  * left out.
  */
 BOOL

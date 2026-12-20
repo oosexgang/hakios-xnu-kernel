@@ -9,7 +9,7 @@
  * Memoryless textures' memory, kept for the next one. iOS 27's window server asks for its main pass's colour attachments
  * 1 and 2 (RGBA16F and the path renderer's R32F mask, 828x1792 here) memoryless, and anew for every frame: 17.5 MB a
  * frame from the kernel, zeroed and mapped for the GPU and given back, 40 buffers and 350 MB in 2 s at 10 frames a second
- * on the home screen at rest (fps: ... buffers, logs/102547-run.log). Nothing of a memoryless texture outlives its pass,
+ * on the home screen at rest (fps: ... buffers). Nothing of a memoryless texture outlives its pass,
  * so the memory of one given up is as good as new for the next of the same shape: it is kept here (up to
  * HM_MEMORYLESS_KEEP bytes) and handed out again, uncleared, as Metal leaves a memoryless texture's contents undefined. A
  * command buffer still drawing into the old one is no hazard: the GPU takes passes one after the other off one ring, as

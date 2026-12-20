@@ -2220,8 +2220,8 @@ opengl_es(void)
  *
  * The window server spent about half of its processor time in dyld's search for the image that holds an address
  * (APIs::findImageMappedAt: forEachImageTextSegment, forEachRegion and strncmp, a walk over the shared cache's images
- * for every question; darwin_prof=backboardd, logs/203533-run.log), and none of it inside the Metal plug-in's draw
- * calls (metal_fps=sample, logs/204443-run.log). These four are the ways in; each call is counted by the address it
+ * for every question; darwin_prof=backboardd), and none of it inside the Metal plug-in's draw
+ * calls (metal_fps=sample). These four are the ways in; each call is counted by the address it
  * returns to, and every five seconds the call sites that asked most are said, unslid for `ipsw dyld a2s` when they are
  * in the shared cache. Interposed for the life of the process (dyld applies an inserted library's __interpose to every
  * image); counted only with the boot-arg, a load and a branch otherwise.

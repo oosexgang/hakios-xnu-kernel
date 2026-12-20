@@ -8,7 +8,7 @@
  * patch and NVM, and handed to Darwin (board/bt_wcn6750.c) -- and there is no AppleOLYHAL: MobileGestalt waits for it
  * five seconds at a time, BlueTool says "No WiFi" and asks again, and bluetoothd, waiting for the answer to its "boot"
  * on its own queue, answers nobody meanwhile -- Settings hung in -[CBXpcConnection _sendBarrier] once it went to the
- * background (logs/141813-run.log in hakios-sm7325).
+ * background.
  *
  * So in this process com.apple.BlueTool answers by what the kernel did (sysctl kern.darwin.bt_state):
  *   {"script": "boot" or "init", "btaddress"}  result 0 once the controller is Darwin's (state 2) -- waited for while

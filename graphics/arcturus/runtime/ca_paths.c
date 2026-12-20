@@ -227,7 +227,7 @@ ca_paths_zeroed(struct ca_paths_map *map, const struct ca_paths_viewport *vp, co
 
 		/* each row's columns under the rectangles that cross it, row by row at pixel centres, as the rasterizer goes:
 		 * CoreAnimation's rectangles of one path need not each span a row (no single one did, and every path_clear went
-		 * over the whole screen, logs/075020-run.log), and where they meet they may miss each other by a hundred-thousandth
+		 * over the whole screen), and where they meet they may miss each other by a hundred-thousandth
 		 * of a pixel (137.846150 and 137.846161) with no pixel centre in between */
 		for (double y = b * CA_PATHS_BAND + 0.5; all && y < end && to >= from; y++) {
 			double at = from;

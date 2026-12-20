@@ -1752,7 +1752,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     const bool barrier = fs.fbRead && o.fbReadBarrier && (!ordered || !afterFetch);
     // (the CACHE_INVALIDATE event goes down the pipeline behind the draws before it, as turnip's barrier has it -- its
     // events, then the one wait: the home screen's main pass, 117 draws in 56 tiles, 18.19 ms with a wait before it as
-    // well, 17.57 without, its paths the same to the pixel, metal_gmem_cycle=0,1024@20, logs/085911-run.log)
+    // well, 17.57 without, its paths the same to the pixel, metal_gmem_cycle=0,1024@20)
     if (barrier && gmem != nullptr) {
         if (!o.fbReadBarrierLight) stream.waitForIdle();
         event(stream, CACHE_INVALIDATE);

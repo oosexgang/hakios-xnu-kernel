@@ -219,7 +219,7 @@ beside the code, so the file named in each heading has the full explanation.
 | Argument | What the source says |
 | --- | --- |
 | `cpu_gov` | The speed of each group of cores by its load (boot-arg cpu_gov=0: every group at its top row all along, as before). |
-| `cpufreq` | With cpufreq=1 every group was raised to its top row and kept there: idle cores too stood at the top row's voltage, and the SoC ran at 81-86 C on rc.jobs.fps (its thermal lines, logs/140658-run.log), where its own limits hardware held the big cores to 2131 of 2400 MHz and the prime to 2208. |
+| `cpufreq` | With cpufreq=1 every group was raised to its top row and kept there: idle cores too stood at the top row's voltage, and the SoC ran at 81-86 C on rc.jobs.fps (its thermal lines), where its own limits hardware held the big cores to 2131 of 2400 MHz and the prime to 2208. |
 | `gov_frame_pct` | gov_frame_pct=N, sysctl kern.darwin.gov_frame_pct) |
 | `gov_hint_pct` | gov_hint_pct=N and sysctl kern.darwin.gov_hint_pct: another floor while the interface moves, 0 to 100 -- for an A/B in one boot, the governor taking a change at its next look) |
 | `l3` | The L3 cache's clock, for a look (boot-arg l3=1: raised to its top row; l3_probe=1: its table, the block's words that are not 0, and a load chasing through 2 MB -- past L2, inside L3 -- before and after). |

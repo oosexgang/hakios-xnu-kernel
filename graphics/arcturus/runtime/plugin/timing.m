@@ -101,7 +101,7 @@ ca_prof_main(__unused void *argument)
 				pthread_t pt = pthread_from_mach_thread_np(threads[t]);
 
 				/* the frame chain is followed only within the thread's own stack (another thread's frame pointer
-				 * read blindly faulted the window server: SIGSEGV, logs/155201-run.log) */
+				 * read blindly faulted the window server: SIGSEGV) */
 				if (pt != NULL) top = (uint64_t)(uintptr_t)pthread_get_stackaddr_np(pt);
 				stack[0] = arm_thread_state64_get_pc(state);
 				stack[1] = arm_thread_state64_get_lr(state);

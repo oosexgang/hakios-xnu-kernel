@@ -28,7 +28,7 @@ namespace {
 // each thread that compiles: ir3 keeps state in the compiler object (compileStage turns its preamble off and on again),
 // and with one for the process and a lock around every compilation the window server's thread waited for whatever the
 // specialising thread had begun -- 1 to 2.5 s an uber shader variant on the phone, 140 of them behind Settings, and a
-// buffer took up to 5 s from made to committed (logs/064041-run.log). The front end keeps nothing between calls. What
+// buffer took up to 5 s from made to committed. The front end keeps nothing between calls. What
 // one thread compiles is what the same compilation alone makes: sweep -j compares them word for word.
 struct ThreadCompiler {
     ir3_compiler* compiler = nullptr;

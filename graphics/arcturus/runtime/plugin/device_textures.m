@@ -96,7 +96,7 @@ hm_compress_ok(void)
  * the whole screen at 1-2.6 ms with 1 to 12 draws: some 18 MB a blended full-screen draw at ~14 GB/s, at the memory's
  * ceiling, and the same in GMEM. Compression is what moves fewer bytes. Private storage, because this processor never
  * reads such a texture (Metal forbids -getBytes: and -replaceRegion: on one; the core refuses both on a compressed render
- * target by name). Off: measured on the phone (05.12, logs/124423-run.log against logs/111626-run.log) it made two of
+ * target by name). Off: measured on the phone (05.12) it made two of
  * backboardd's render targets compressed in a whole run, a 258x258 and an 828x1792 -- the 832x1792, 832x1856 and 448x960
  * ones stayed linear, why not yet known -- and the passes into that 828x1792 (3 attachments, 13 to 56
  * tiles) took 2.8 ms at the median against 1.7, no frame more. metal_noubwc still turns every compressed texture off.

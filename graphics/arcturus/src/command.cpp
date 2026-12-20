@@ -252,7 +252,7 @@ std::map<std::pair<const Gpu*, uint32_t>, SurfaceWeak> gSurfaceBuffers;
 // is answered from here, no call to the kernel. The window server wraps its display's page in a texture anew for every
 // frame and lets go of it after: each frame opened the surface's buffer in the kernel and closed it again, the close
 // waiting for the GPU's lock beside the threads that wait for the GPU, and the next frame's wrap waiting on this lock
-// for the close (waitstack=1 on the phone: 1051 samples of the render thread here, logs/072837-run.log). So the last
+// for the close (waitstack=1 on the phone: 1051 samples of the render thread here). So the last
 // kRecentSurfaces buffers wrapped are kept past their last user. A kept buffer holds its surface in the kernel, whose
 // ID is not given to another surface meanwhile (MiniIOSurface: the slot frees with the surface's last holder).
 struct SurfaceEntry {
@@ -491,7 +491,7 @@ void CommandQueue::tuned(uint64_t key, bool gmem, double us) {
     double& avg = t.us[gmem ? 1 : 0];
     // (a time under half the average takes its place: what a pass costs has a floor and its odd times lie above it --
     // the wallpaper's 11 draws into 832x1856 took 173 ms their one time in tiles, against 10.5 in sysmem, and a quarter's
-    // weight on the next times would have kept them in sysmem for good, every app opened, logs/153645-run.log)
+    // weight on the next times would have kept them in sysmem for good, every app opened)
     const bool first = t.runs[gmem ? 1 : 0]++ == 0;
     avg = first || us < 0.5 * avg ? us : 0.75 * avg + 0.25 * us;
 }
