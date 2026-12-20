@@ -21,7 +21,7 @@
 | 说出它在做什么 | `darwin_say()` 立即在加载器的日志中写一行（手机运行时就能读到），也写入内核的日志。这些行也是测试所检查的内容。 | 每一处 `darwin_say()` |
 | 不拖住启动 | 需要等待的工作放进驱动自己的线程。 | `kernel_thread_start()` |
 | 先声明等待，再看一次 | 一个睡到被唤醒为止的线程，会先读取自己的状态，然后睡眠。在这两者之间到来的唤醒不会唤醒任何人。所以：`assert_wait()`，再看一次唤醒可能改变的东西，如果确实变了就 `clear_wait()` 并重新来过，然后才 `thread_block()`。带超时的等待（`assert_wait_timeout()`）最坏只是迟到；不带超时的则会一直睡下去。 | 示例中没有；见 `board/backlight.c`（`pokes`）、`board/lx.c` |
-| 让硬件恢复原状 | 返回加载器时，每个驱动都要撤销它做过的事。这一过程中不能睡眠，也不能获取锁。它的函数是 `bsd/dev/board/drivers.c` 中 `endings[]` 的一行。 | `example_led_quiesce()` |
+| 让硬件恢复原状 | 返回加载器时，每个驱动都要撤销它做过的事。这一过程中不能睡眠，也不能获取锁。它的函数是 `drivers/board/drivers.c` 中 `endings[]` 的一行。 | `example_led_quiesce()` |
 
 ## 驱动可以使用什么
 
@@ -99,7 +99,7 @@
    通过的测试，什么也没有测试。在主机上，测试在地址和未定义行为 sanitizer 下运行：越过表的读取或未对齐的加载都会
    失败。
 5. **加入构建**：在组装好的目录树的 `bsd/conf/files` 中加一行；在 `drivers/board/Kconfig` 中为它加一个
-   `config` 条目（[kconfig.zh.md](kconfig.zh.md) 的“添加驱动”）；把它的启动函数作为 `bsd/dev/board/drivers.c`
+   `config` 条目（[kconfig.zh.md](kconfig.zh.md) 的“添加驱动”）；把它的启动函数作为 `drivers/board/drivers.c`
    列表中的又一行，放在 `if (CONFIG_NAME)` 之下、它所依赖的驱动之后（这个列表是启动每个驱动的地方，按顺序进行；
    驱动自己决定是否有事要做），把收尾函数作为那里 `endings[]` 的一行；两者都在 `include/board/drivers.h` 中声明。然后运行 `kernel/export.sh`（[kernel/README.md](../kernel/README.md)）。它能否在
    整个内核中编译和链接，只需一次构建即可知道，在任何 Linux 机器上都可以，不需要 theos：用 LLVM 的工具
@@ -108,7 +108,7 @@
    HackiOS 代码行中发现的问题：赋值之前就使用的值、可能为空的指针、可能除以零的除法。它不知道 `uiomove()` 会填满
    给它的缓冲区，因此对每次读取都会报告；其余的都值得看一看。
 6. **为它写文档**：在文件中用注释写出每个启动参数，形式为 `name=…`（`make docs` 把它们放进
-   [boot-args.md](boot-args.md)），并在 [drivers.md](drivers.md) 中加一行。设备节点在 `bsd/sys/board/*.h` 中的
+   [boot-args.md](boot-args.md)），并在 [drivers.md](drivers.md) 中加一行。设备节点在 `include/board/*.h` 中的
    接口如果被 Darwin 一侧编译使用，在 `userland/userland/src/board/` 中有一份副本：两处都要修改（`make lint` 会
    检查程序看到的两者是否相同）。
 7. **在手机上**：先用级别 1。随修改一起附上日志行，并在设备包的 README 中写明看到了什么

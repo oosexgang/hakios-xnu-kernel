@@ -21,7 +21,7 @@
 
 ## Linux
 
-Our drivers (`bsd/dev/board/*.c`, `BoardGPU.cpp`, ...) name the Linux drivers whose register layouts and bring-up
+Our drivers (`drivers/board/*.c`, `BoardGPU.cpp`, ...) name the Linux drivers whose register layouts and bring-up
 order they follow (msm/adreno, qcom clocks and PHYs, cs35l41, spi-geni, ...). They are written for xnu, not copied.
 The optional Wi-Fi build script (`kernel/lx/build.sh`) fetches Linux's ath11k
 (BSD-3-Clause-Clear, with an ISC header) and FreeBSD's LinuxKPI headers (BSD-2-Clause).
@@ -38,7 +38,7 @@ What other ports found about Darwin's own side -- what its daemons ask a driver 
 is credited where it is used, in the comment beside the code and in the commit: the OnePlus Nord 2 (MediaTek) port of
 iOS, `frxncyyy/ios-denniz`, branch `nord2-port-20261116` (its kernel pieces under APSL-2.0, its own credits in its
 LICENSES-AND-CREDITS.md), and through it HackiOS's MediaTek port: what bluetoothd opens and asks of a controller
-(`board/bt_hci.h`, `board/bt_host.c`, `iokit/Kernel/BoardBluetooth.cpp`), Wi-Fi's RSSI bounds, the sandbox's
+(`board/bt_hci.h`, `board/bt_host.c`, `drivers/iokit/BoardBluetooth.cpp`), Wi-Fi's RSSI bounds, the sandbox's
 extensions, the application log's name alone. From its own findings, not its code: what holds locationd here (its FairPlay
 signer waiting on fairplayd, `components/location/inject_locationd.c`) and the motor's tap as one short tick at a low
 fixed gain (`board/haptic.c`, `haptic_tap_gain=`). Nothing of its GPU stack, which it says derives from sources whose licence it has not checked,

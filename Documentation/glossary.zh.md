@@ -32,7 +32,7 @@ Apple 的内核和 Darwin 的词。每个条目说明该术语的一般含义，
 | **`pacstrip`** | `arch/arm64/tools/pacstrip.c`：把 Mach-O 或 dyld 共享缓存中的每条 PAC 指令改写为对应的普通指令，并重新计算代码签名的页哈希，使 arm64e 代码能在没有指针认证的核心上运行。 |
 | **Part driver**（部件驱动） | 为某个部件按某部手机的接线方式编写的驱动，例如触摸控制器或功放。它只在列入了其功能的板子上运行；[drivers.md](drivers.md) 的 Portability 一栏中写作 "part"。 |
 | **Payload** | 加载器启动的东西：内核、镜像和启动参数放在 RAM 的一个块中，格式在文档中称为 "XNUP"。由 `arch/arm64/boot/mkpayload.py` 打包。 |
-| **`darwin_*`** | 本项目符号（函数、类型、`/dev` 节点）的前缀。本项目的文件则放在 `board/` 目录中（`bsd/dev/board/`）。它与代码是为哪部手机写的无关：那由板子决定。 |
+| **`darwin_*`** | 本项目符号（函数、类型、`/dev` 节点）的前缀。本项目的文件则放在 `board/` 目录中（`drivers/board/`）。它与代码是为哪部手机写的无关：那由板子决定。 |
 | **Resident loader**（常驻加载器） | 在内核运行期间留在内存中的加载器，内核返回时取得日志，并通过 USB 接收下一次运行。`arch/arm64/boot/` 就是这样工作的；文档也用这个名称指 `darwin-renoir` 中一个单独的 USB 加载器。 |
 | **Small image**（小镜像） | 小型 APFS 根镜像（`/darwin`）：本项目自己的根目录树，含插入库、固件目录和 `etc/inject.conf`。由 `darwin/userland/root26-darwin.sh` 构建；也叫 root image（根镜像，`darwin/tools/boot26.py` 的 `--root`）。 |
 | **SoC file**（SoC 文件） | 设备包的 `soc.dtsi`：其芯片的各个模块在哪里（中断控制器、核心、时钟控制器、DSI 控制器、传感器）。使用该芯片的每个设备包都有一份副本。每个键都在 `arch/arm64/boot/dts/_template/soc.dtsi` 中有说明。 |
