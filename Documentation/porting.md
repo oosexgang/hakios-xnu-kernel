@@ -399,11 +399,11 @@ Stated plainly, so nobody finds out the hard way:
   amplifiers that is all: a phone with one of those parts wired differently needs its section of the
   board file filled in and no change to the driver. [features.md](features.md) lists what each
   feature needs.
-- **The modem** (`modem-sm7325`, `board/mpss.c`) has its addresses in its code: where an SM7325 has the register
-  blocks it uses, its shared memory, its command database and the modem's reserved memory, the TrustZone numbers of
-  its images and the IPA's SMMU streams. No section of either file is asked for, so `tools/boards.py status` cannot say
-  whether it fits: it is for a phone on that chip with that memory map (the `soc_*` boot arguments of
-  [boot-args.md](boot-args.md) give other addresses for a look).
+- **The modem** (`modem-sm7325`, `board/mpss.c`) takes its addresses from the two files: the SoC file's `ipc { }`,
+  `rpmh { }`, `smmu { }` and `ipa { }` say where the blocks are, the board file's `modem { }` which memory the phone
+  reserves for the modem's image, for the IPA's and for the modem's file systems. `tools/boards.py new` finds them in the
+  phone's device tree. What stays in the code is the order in which an SM7325's modem and its IPA (4.11) are brought up:
+  no other chip's has been tried.
 - **Darwin's camera** (`components/camera/src/camera_device.c`, of the Darwin 16.5 generation) presents two
   cameras the way an iPhone X has them (optics and formats, which Darwin's capture stack matches its
   presets to). Which of the phone's sensors is the back and which the front camera, and whether a

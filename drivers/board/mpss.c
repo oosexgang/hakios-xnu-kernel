@@ -22,7 +22,7 @@
  *   - processor 1 in the shared memory; its SMP2P items 435 (its) and 428 (ours); its last words
  *     in item 421; GLINK's three items in our partition with it
  *   - its doorbells are IPCC client 2 (MPSS): signal 0 GLINK, signal 2 SMP2P
- *   - TrustZone knows it as image 4; its memory is 0x8b800000, 246 MB, of which the image takes
+ *   - TrustZone knows it as image 4; its memory (modem { } of the board file) is 246 MB at 0x8b800000, of which the image takes
  *     the first 85 (TrustZone is told of all of it: the modem uses the rest)
  *   - its rails are CX and MSS (cx.lvl and mss.lvl), asked for at level 384 while it boots
  *   - the always-on processor is told of it as "modem"
@@ -214,9 +214,8 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
 #include "smem.h"                    /* the area's structures, its partitions and their items */
 #include "smem_alloc.h"              /* an item made there */
 
-#define SMEM_PHYS_DEFAULT       0x80900000u   /* dt: reg of /soc/qcom,smem */
-static uint32_t smem_phys = SMEM_PHYS_DEFAULT;
-#define SMEM_SIZE               0x00200000u
+#define SMEM_PHYS               (darwin_board()->ipc.smem)              /* the SoC file's ipc { } */
+#define SMEM_SIZE               (darwin_board()->ipc.smem_size)
 #define SMEM_US                 0
 #define SMEM_MPSS               1               /* dt: qcom,remote-pid of qcom,smp2p-modem and qcom,glink/modem */
 
@@ -235,7 +234,7 @@ static bool
 smem_peek(uint64_t offset, void *to, uint32_t size)
 {
 	if (smem == NULL) {
-		smem = (const volatile uint8_t *)ml_io_map_unmappable(smem_phys, SMEM_SIZE, VM_WIMG_WCOMB);
+		smem = (const volatile uint8_t *)ml_io_map_unmappable(SMEM_PHYS, SMEM_SIZE, VM_WIMG_WCOMB);
 	}
 	return darwin_smem_peek(&(struct darwin_smem){ smem, SMEM_SIZE }, offset, to, size);
 }
@@ -290,7 +289,7 @@ show_partition(void)
 	}
 	count = smem_items(partition, cacheline, found, 256);
 	printf("mpss: %u: the partition for us and the modem (0 and 1): at %#x, %#x bytes, of which %#x free; %u items\n", step,
-	    smem_phys + partition, size, header.free_cached - header.free_uncached, count);
+	    SMEM_PHYS + partition, size, header.free_cached - header.free_uncached, count);
 	for (unsigned i = 0; i < count && i < 256;) {
 		int at = 0;
 
@@ -351,10 +350,10 @@ show_crash_reason(void)
 #include "ipc.h"                     /* the doorbells' registers */
 #include "aop_mailbox.h"             /* a message to the always-on processor */
 
-static struct block aoss = { "mailbox", 0x0c300000, 0x400 };
+static struct block aoss = { "mailbox", 0, 0x400 };
 
 
-static struct block ipcc = { "ipcc", 0x00408000, 0x1000 };
+static struct block ipcc = { "ipcc", 0, 0x1000 };
 
 static struct {
 	uint32_t glink, smp2p, said;
@@ -444,16 +443,15 @@ mailbox_send(const char *text)
  * 0xd00; board/rpmh.h). A rail asked for by level is asked by position in the list of its levels that the boot loader's
  * command database keeps (board/cmd_db.h), the first position at or above the level wanted.
  */
-#define CMD_DB_PHYS_DEFAULT     0x80860000u   /* dt: reg of /reserved-memory/cmd_db */
-static uint32_t cmd_db_phys = CMD_DB_PHYS_DEFAULT;
-#define CMD_DB_SIZE             0x20000UL
+#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
+#define CMD_DB_SIZE             ((uint64_t)darwin_board()->rpmh.cmd_db_size)
 
 #include "cmd_db.h"                  /* the boot loader's command database, read */
 
 static const struct cmd_db_header *cmd_db;
 
-static struct block rsc = { "rsc", 0x18220000, 0x10000 };
-#define RSC_TCS_BASE            0xd00                   /* the first slot set, of the two for requests made at once */
+static struct block rsc = { "rsc", 0, 0x10000 };
+#define RSC_TCS_BASE            (darwin_board()->rpmh.tcs_offset)       /* the first slot set, of the two for requests made at once */
 #include "rpmh.h"                    /* a request to RPMh, sent and waited for */
 
 /* The level position RPMh takes for that rail and level; -1: not found. */
@@ -467,7 +465,7 @@ rail_position(const char *name, uint32_t level, uint32_t *address)
 	int at;
 
 	if (cmd_db == NULL) {
-		cmd_db = (const struct cmd_db_header *)ml_io_map_unmappable(cmd_db_phys, CMD_DB_SIZE, VM_WIMG_WCOMB);
+		cmd_db = (const struct cmd_db_header *)ml_io_map_unmappable(CMD_DB_PHYS, CMD_DB_SIZE, VM_WIMG_WCOMB);
 	}
 	if (!darwin_cmd_db_valid(cmd_db)) {
 		printf("mpss: %u: the boot loader's command database is not there\n", step);
@@ -597,7 +595,7 @@ step_survey(void)
 	struct smp2p words;
 	uint32_t size = 0;
 
-	announce("read our partition with the modem in the shared memory (0x80900000), and its items");
+	announce("read our partition with the modem in the shared memory, and its items");
 	show_partition();
 	if (dsp_words(&words)) {
 		show_words("the DSP's item (435) is there: it has run since the phone was started", &words);
@@ -615,11 +613,9 @@ step_survey(void)
 
 /* ---- step 2: the firmware -------------------------------------------------------------------------- */
 
-#define MPSS_MEMORY_DEFAULT     0x8b800000u   /* dt: reserved-memory mpss@..., memory-region of qcom,mss */
-static uint32_t mpss_memory = MPSS_MEMORY_DEFAULT;
-#define MPSS_MEMORY_SIZE        0x0f600000u
-#define PAS_MPSS_DEFAULT        4               /* dt: qcom,pas-id of qcom,mss */
-static uint32_t pas_mpss = PAS_MPSS_DEFAULT;
+#define MPSS_MEMORY             (darwin_board()->modem.memory)          /* the board file's modem { } */
+#define MPSS_MEMORY_SIZE        (darwin_board()->modem.memory_size)
+#define PAS_MPSS                4               /* TrustZone's number for a modem's image, on every SoC (dt: qcom,pas-id) */
 
 /*
  * A file of /fw on the root file system, read whole into memory of ours: the system image, where
@@ -766,19 +762,19 @@ step_firmware(void)
 		if (!mdt_loaded(&segment)) {
 			continue;
 		}
-		if (!mdt_within(&segment, mpss_memory, MPSS_MEMORY_SIZE)) {
+		if (!mdt_within(&segment, MPSS_MEMORY, MPSS_MEMORY_SIZE)) {
 			printf("mpss: %u: segment %u (%#x, %#x bytes) is not within the modem's memory\n", step, i, segment.paddr,
 			    segment.memory_size);
 			goto fail;
 		}
 		for (uint32_t j = 0; j < image.segments; j++) {
-			if (!mdt_apart(segment.paddr - mpss_memory, segment.memory_size, image.segment[j].piece.at, image.segment[j].piece.memory_size)) {
+			if (!mdt_apart(segment.paddr - MPSS_MEMORY, segment.memory_size, image.segment[j].piece.at, image.segment[j].piece.memory_size)) {
 				printf("mpss: %u: segment %u (%#x, %#x bytes) is loaded over one before it\n", step, i, segment.paddr,
 				    segment.memory_size);
 				goto fail;
 			}
 		}
-		image.segment[image.segments].piece.at = segment.paddr - mpss_memory;
+		image.segment[image.segments].piece.at = segment.paddr - MPSS_MEMORY;
 		image.segment[image.segments].piece.file_size = segment.file_size;
 		image.segment[image.segments].piece.memory_size = segment.memory_size;
 		image.segment[image.segments].piece.file = NULL;
@@ -802,17 +798,17 @@ step_firmware(void)
 		highest = segment.paddr + segment.memory_size > highest ? segment.paddr + segment.memory_size : highest;
 		image.segments++;
 	}
-	if (image.segments == 0 || lowest != mpss_memory || !mdt_header_whole(header, count, size, &hashes)) {
+	if (image.segments == 0 || lowest != MPSS_MEMORY || !mdt_header_whole(header, count, size, &hashes)) {
 		printf("mpss: %u: not what TrustZone takes: %u segments to load, the lowest at %#x; the header file has %llu bytes, "
 		    "the header %u and the hashes %u\n", step, image.segments, lowest, size, 52 + 32 * count, hashes);
 		goto fail;
 	}
 	image.header = header;
 	image.header_size = size;
-	image.size = ((highest + 0xfff) & ~0xfffu) - mpss_memory;
+	image.size = ((highest + 0xfff) & ~0xfffu) - MPSS_MEMORY;
 	printf("mpss: %u: the image is whole (%s): a header of %llu bytes (%u of hashes), %u segments, %llu bytes of files, %#x "
 	    "bytes of the DSP's %#x from %#x\n", step, image.header_ours != 0 ? "from /fw on the root" : "from the small image", size, hashes,
-	    image.segments, files, image.size, MPSS_MEMORY_SIZE, mpss_memory);
+	    image.segments, files, image.size, MPSS_MEMORY_SIZE, MPSS_MEMORY);
 	announce("read the modem's four file systems from the phone's storage into memory of ours (rmtfs below)");
 	{
 		unsigned loaded = rmtfs_load();
@@ -925,7 +921,7 @@ dsp_shutdown(const char *why)
 		link_stop();
 	}
 	stopped_by_its_word = dsp_ask_to_stop(leaving ? 2000 : 5000);
-	result = scm("to shut the modem down", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, pas_mpss, 0, 0, 0, &answer);
+	result = scm("to shut the modem down", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, PAS_MPSS, 0, 0, 0, &answer);
 	if (result != 0 || answer != 0) {
 		printf("mpss: %u: TRUSTZONE DOES NOT SHUT THE MODEM DOWN: the call returns %d, its answer is %#llx\n", step, result,
 		    answer);
@@ -987,7 +983,7 @@ step_header(void)
 	memcpy((void *)page, image.header, image.header_size);
 	darwin_cache_flush(page, page + PAGE_SIZE);
 	darwin_barrier();
-	result = scm("to take the modem's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, pas_mpss, kvtophys(page), 0, 0, &answer);
+	result = scm("to take the modem's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, PAS_MPSS, kvtophys(page), 0, 0, &answer);
 	if (result != 0 || answer != 0) {
 		printf("mpss: %u: TRUSTZONE DOES NOT TAKE THE HEADER: the call returns %d, its answer is %#llx\n", step, result, answer);
 		return false;
@@ -995,12 +991,12 @@ step_header(void)
 	printf("mpss: %u: TRUSTZONE ACCEPTS THE MODEM'S SIGNATURE FROM THIS KERNEL\n", step);
 
 	announce("tell TrustZone where the image will be: the whole of the modem's memory, as Linux does");
-	result = scm("where the image will be", SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, pas_mpss, mpss_memory, MPSS_MEMORY_SIZE, 0, &answer);
+	result = scm("where the image will be", SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, PAS_MPSS, MPSS_MEMORY, MPSS_MEMORY_SIZE, 0, &answer);
 	if (result != 0 || answer != 0) {
 		printf("mpss: %u: TRUSTZONE DOES NOT TAKE THE PLACE: the call returns %d, its answer is %#llx\n", step, result, answer);
 		return false;
 	}
-	printf("mpss: %u: TrustZone takes the place: %#x bytes at %#x (the image takes %#x of them)\n", step, MPSS_MEMORY_SIZE, mpss_memory,
+	printf("mpss: %u: TrustZone takes the place: %#x bytes at %#x (the image takes %#x of them)\n", step, MPSS_MEMORY_SIZE, MPSS_MEMORY,
 	    image.size);
 	return true;
 }
@@ -1018,14 +1014,14 @@ step_image(void)
 	if (image.segments == 0) {
 		return false;
 	}
-	announce("put the image's segments into the modem's memory (0x8b800000, 246 MB: memory of nobody's until TrustZone starts "
+	announce("put the image's segments into the modem's memory (the board file's modem { }: memory of nobody's until TrustZone starts "
 	    "the modem), with zeroes where a segment is longer than its file, and read them back");
-	dsp_memory = (volatile uint8_t *)ml_io_map_unmappable(mpss_memory, image.size, VM_WIMG_WCOMB);
+	dsp_memory = (volatile uint8_t *)ml_io_map_unmappable(MPSS_MEMORY, image.size, VM_WIMG_WCOMB);
 	if (dsp_memory == NULL) {
 		printf("mpss: %u: the modem's memory cannot be mapped (%#x bytes)\n", step, image.size);
 		return false;
 	}
-	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#x", step, mpss_memory);
+	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#x", step, MPSS_MEMORY);
 	began = now_us();
 	for (unsigned s = 0; s < image.segments; s++) {
 		mdt_piece_put(dsp_memory, &image.segment[s].piece);
@@ -1047,7 +1043,7 @@ step_image(void)
 
 /* ---- step 6: our SMP2P item ------------------------------------------------------------------------ */
 
-static struct block smem_lock = { "shared memory's lock", 0x01f43000, 0x1000 };
+static struct block smem_lock = { "shared memory's lock", 0, 0x1000 };
 
 /* An item of ours made in the partition, in zeroes (board/smem_alloc.h), under the lock our drivers share for it. */
 static bool
@@ -1088,7 +1084,7 @@ step_our_item(void)
 	dsp.area = smem_area();
 	if (smp2p_find_ours(&dsp) != 0) {
 		printf("mpss: %u: item %u is there, at %#x: a kernel before this one made it, and it is used again\n", step,
-		    ITEM_SMP2P_OURS, smem_phys + dsp.ours);
+		    ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
 	} else {
 		if (!our_item_make(partition, ITEM_SMP2P_OURS, sizeof(struct smp2p))) {
 			return false;
@@ -1097,7 +1093,7 @@ step_our_item(void)
 			printf("mpss: %u: THE ITEM IS NOT FOUND where it was just made\n", step);
 			return false;
 		}
-		printf("mpss: %u: item %u made, at %#x\n", step, ITEM_SMP2P_OURS, smem_phys + dsp.ours);
+		printf("mpss: %u: item %u made, at %#x\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
 	}
 	snprintf(last_write, sizeof(last_write), "step %u filled in our SMP2P item", step);
 	need(&ipcc);
@@ -1152,17 +1148,17 @@ step_our_item(void)
  * a null pointer, twice of two). Nothing else of the IPA is done here yet: no clock, no tables.
  * modem_ipa_fw=0 leaves it out.
  */
-#define PAS_IPA_DEFAULT         15              /* dt: qcom,pas-id of qcom,ipa_fws */
-static uint32_t pas_ipa = PAS_IPA_DEFAULT;
+#define PAS_IPA                 15              /* TrustZone's number for an IPA's image (dt: qcom,pas-id of qcom,ipa_fws) */
 /*
  * Where the image goes. Android's pil (its dmesg: "yupik_ipa_fws: loading from 0x8b710000 to 0x8b717000")
  * puts it at the ipa_gsi reservation (0x8b710000, 0xa000; gpu_micro_code follows at 0x8b71a000), not at
  * ipa_fw@8b700000 as the reservations' names suggest; loaded at 0x8b700000 (runs up to 23 of 24 October)
  * TrustZone started it and GSI came up, but the microcontroller never wrote "booted" and the modem,
  * which starts it, never answered INIT_DRIVER. Should the microcontroller fetch its code from DDR at
- * the address Android uses, this is why. modem_ipa_fw_at=ADDRESS chooses (0x8b700000 allows 0x1a000).
+ * the address Android uses, this is why. So the board file's modem { } ipa-memory is the place Android's log names.
  */
-static uint32_t ipa_fw_memory = 0x8b710000u, ipa_fw_size = 0xa000u;
+#define IPA_FW_MEMORY           (darwin_board()->modem.ipa_memory)
+#define IPA_FW_SIZE             (darwin_board()->modem.ipa_memory_size)
 
 /*
  * What the IPA says of itself, read with its clock on: its shared memory register (where the local
@@ -1170,9 +1166,10 @@ static uint32_t ipa_fw_memory = 0x8b710000u, ipa_fw_size = 0xa000u;
  * response -- 1 once it has booted --, event, error, hardware state, interface version) and GSI's
  * status (bit 0: the GSI firmware is enabled) and error log, for our execution environment.
  */
-static struct block ipa_regs = { "ipa", 0x01e40000, 0x1000 };
-static struct block ipa_sram = { "ipa-shared", 0x01e50000, 0x4000 };  /* the local memory: 0x3000 bytes (SHARED_MEM_SIZE) */
-static struct block gsi_ee0 = { "gsi-ee0", 0x01e16000, 0x1000 };
+static struct block ipa_regs = { "ipa", 0, 0x1000 };
+static struct block ipa_sram = { "ipa-shared", 0, 0x4000 };  /* the local memory: 0x3000 bytes (SHARED_MEM_SIZE) */
+static struct block gsi_ee0 = { "gsi-ee0", 0, 0x1000 };
+#define GSI_EE0                 0x12000         /* our execution environment's registers in the GSI */
 
 static void
 ipa_status(const char *when)
@@ -1328,8 +1325,7 @@ ipa_hardware_init(void)
  * both sending to the one context.
  */
 static uint64_t ipa_space_ddr = 0x80000000ull;  /* where DDR starts in the SoC's map (dt: memory): a gigabyte from here, as it is */
-#define IPA_IMEM_DEFAULT        0x14600000u   /* the 2 MB block that holds the SoC internal memory (dt: qcom,msm-imem) */
-static uint32_t ipa_imem = IPA_IMEM_DEFAULT;
+#define IPA_IMEM                (darwin_board()->ipa.imem & ~0x1fffffu)  /* the 2 MB that hold the SoC's internal memory (the SoC file's ipa { }) */
 #include "smmu_space.h"
 extern lck_mtx_t darwin_smmu_lock;
 #define IPA_DDR_GIGABYTES       8               /* (the phone has 6 or 8 from 0x80000000: the data path's buffers, board/ipa.c, are anywhere) */
@@ -1353,7 +1349,7 @@ ipa_space_on(void)
 	ipa_space.stream[1].mask = board->smmu.ipa_uc_stream[1];
 	if (!ipa_space.on && darwin_smmu_find(&ipa_space) &&
 	    darwin_smmu_map(&ipa_space, ipa_space_ddr, ipa_space_ddr, (uint64_t)IPA_DDR_GIGABYTES << 30, SMMU_MEMORY) &&
-	    darwin_smmu_map(&ipa_space, ipa_imem, ipa_imem, 0x200000, SMMU_REGISTERS)) {
+	    darwin_smmu_map(&ipa_space, IPA_IMEM, IPA_IMEM, 0x200000, SMMU_REGISTERS)) {
 		(void)darwin_smmu_on(&ipa_space);
 	}
 	lck_mtx_unlock(&darwin_smmu_lock);
@@ -1383,14 +1379,13 @@ ipa_firmware_load(void)
 	vm_offset_t page = 0;
 	uint32_t count, loaded = 0, highest = 0, size;
 	int32_t result;
-	char fw[80] = "yupik_ipa_fws", path[96];
+	const char *const fw = darwin_board()->modem.ipa_firmware;      /* (dt: qcom,firmware-name of qcom,ipa_fws) */
+	char path[96];
 	bool ok = false, taken = false;         /* taken: TrustZone has taken the header, and is to be told to forget the image */
 
-	PE_parse_boot_argn("modem_ipa_fw_at", &ipa_fw_memory, sizeof(ipa_fw_memory));
-	ipa_fw_size = ipa_fw_memory == 0x8b700000u ? 0x1a000u : 0xa000u;
 	announce("turn the IPA's clock on (RPMh), load the IPA's firmware (image 15) into its memory and have TrustZone start it, as "
 	    "Android does before the modem");
-	printf("mpss: %u: the IPA's image goes at %#x (%#x bytes allowed)\n", step, ipa_fw_memory, ipa_fw_size);
+	printf("mpss: %u: the IPA's image goes at %#x (%#x bytes allowed)\n", step, IPA_FW_MEMORY, IPA_FW_SIZE);
 	if (!ipa_clock(true)) {
 		printf("mpss: %u: the IPA's clock is not on: its firmware is not loaded (a start without the clock ends the kernel)\n", step);
 		return false;
@@ -1398,9 +1393,6 @@ ipa_firmware_load(void)
 	if (!option("modem_ipa_smmu_off")) {
 		ipa_space_on();
 	}
-	/* the IPA's firmware file is SoC-specific (dt: qcom,firmware-name of qcom,ipa_fws; "yupik_ipa_fws"
-	 * on the first phone, something else on another SoC); soc_ipa_fw= overrides the name, of every part of it */
-	PE_parse_boot_argn("soc_ipa_fw", fw, sizeof(fw));
 	snprintf(path, sizeof(path), "image/%s.mdt", fw);
 	header = root_file(path, &header_size);
 	if (header == NULL) {
@@ -1428,7 +1420,7 @@ ipa_firmware_load(void)
 		}
 		if (relocatable && lowest != ~0u) {
 			for (uint32_t i = 0; i < count; i++) {
-				segments[i].paddr = segments[i].paddr - lowest + ipa_fw_memory;
+				segments[i].paddr = segments[i].paddr - lowest + IPA_FW_MEMORY;
 			}
 		}
 	}
@@ -1436,7 +1428,7 @@ ipa_firmware_load(void)
 		if (!mdt_loaded(&segments[i])) {
 			continue;
 		}
-		if (!mdt_within(&segments[i], ipa_fw_memory, ipa_fw_size)) {
+		if (!mdt_within(&segments[i], IPA_FW_MEMORY, IPA_FW_SIZE)) {
 			printf("mpss: %u: the IPA's segment %u (%#x, %#x bytes) is not within its memory\n", step, i, segments[i].paddr,
 			    segments[i].memory_size);
 			goto out;
@@ -1454,31 +1446,31 @@ ipa_firmware_load(void)
 		}
 		loaded++;
 	}
-	size = ((highest + 0xfff) & ~0xfffu) - ipa_fw_memory;
-	printf("mpss: %u: the IPA's image: %u segments to load, %#x bytes from %#x\n", step, loaded, size, ipa_fw_memory);
+	size = ((highest + 0xfff) & ~0xfffu) - IPA_FW_MEMORY;
+	printf("mpss: %u: the IPA's image: %u segments to load, %#x bytes from %#x\n", step, loaded, size, IPA_FW_MEMORY);
 	if (kmem_alloc(kernel_map, &page, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 		goto out;
 	}
 	memcpy((void *)page, header, header_size < PAGE_SIZE ? header_size : PAGE_SIZE);
 	darwin_cache_flush(page, page + PAGE_SIZE);
 	darwin_barrier();
-	result = scm("to take the IPA's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, pas_ipa, kvtophys(page), 0, 0, &answer);
+	result = scm("to take the IPA's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, PAS_IPA, kvtophys(page), 0, 0, &answer);
 	if (result != 0 || answer != 0) {
 		printf("mpss: %u: TRUSTZONE DOES NOT TAKE THE IPA'S HEADER (%d, %#llx)\n", step, result, answer);
 		goto out;
 	}
 	taken = true;
-	result = scm("where the IPA's image will be", SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, pas_ipa, ipa_fw_memory, size, 0, &answer);
+	result = scm("where the IPA's image will be", SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, PAS_IPA, IPA_FW_MEMORY, size, 0, &answer);
 	if (result != 0 || answer != 0) {
 		printf("mpss: %u: TRUSTZONE DOES NOT TAKE THE IPA'S PLACE (%d, %#llx)\n", step, result, answer);
 		goto out;
 	}
-	memory = (volatile uint8_t *)ml_io_map_unmappable(ipa_fw_memory, size, VM_WIMG_WCOMB);
+	memory = (volatile uint8_t *)ml_io_map_unmappable(IPA_FW_MEMORY, size, VM_WIMG_WCOMB);
 	if (memory == NULL) {
 		goto out;
 	}
 	for (uint32_t i = 0; i < count; i++) {
-		uint32_t at = segments[i].paddr - ipa_fw_memory;
+		uint32_t at = segments[i].paddr - IPA_FW_MEMORY;
 
 		if (!mdt_loaded(&segments[i])) {
 			continue;
@@ -1489,7 +1481,7 @@ ipa_firmware_load(void)
 	}
 	darwin_barrier();
 	ml_io_unmap((vm_offset_t)memory, size);
-	result = scm("to authenticate the IPA's image and start it", SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, pas_ipa, 0, 0, 0, &answer);
+	result = scm("to authenticate the IPA's image and start it", SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, PAS_IPA, 0, 0, 0, &answer);
 	if (result != 0 || answer != 0) {
 		printf("mpss: %u: TRUSTZONE DOES NOT START THE IPA'S FIRMWARE (%d, %#llx)\n", step, result, answer);
 		goto out;
@@ -1565,7 +1557,7 @@ out:
 		 * for one that runs: ipa_loaded stays false, and nobody else would)
 		 */
 		if (taken) {
-			(void)scm("to forget the IPA's image", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, pas_ipa, 0, 0, 0, &answer);
+			(void)scm("to forget the IPA's image", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, PAS_IPA, 0, 0, 0, &answer);
 		}
 		ipa_space_off();
 		ipa_clock(false);
@@ -1595,7 +1587,7 @@ ipa_firmware_stop(void)
 
 	/* (this processor's data path first: en1's poll is not to read the GSI once its clock is off) */
 	darwin_ipa_data_stop(leaving);
-	(void)scm("to shut the IPA's firmware down", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, pas_ipa, 0, 0, 0, &answer);
+	(void)scm("to shut the IPA's firmware down", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, PAS_IPA, 0, 0, 0, &answer);
 	ipa_space_off();
 	if (!leaving) {
 		ipa_clock(false);
@@ -1658,7 +1650,7 @@ step_start(void)
 		lck_mtx_unlock(&dsp_lock);
 		return false;
 	}
-	result = scm("to authenticate the modem's image and start it", SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, pas_mpss, 0, 0, 0,
+	result = scm("to authenticate the modem's image and start it", SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, PAS_MPSS, 0, 0, 0,
 	    &answer);
 	doorbell.since = started = now_us();
 	image_written = false;
@@ -1974,19 +1966,17 @@ rmtfs_load(void)
 /*
  * The buffer, once. The modem's requests carry addresses of 32 bits, so it has to be below 4 GB,
  * and the kernel's free memory there is not to be had in one piece of 2.5 MB; so it is the first
- * 2.5 MB of the memory reserved for the compute DSP (dt: reserved-memory cdsp@9c700000, 30 MB,
+ * 2.5 MB of the memory reserved for the compute DSP (the board file's modem { } buffer: cdsp@9c700000, 30 MB,
  * no-map: nothing of ours uses it, and the CDSP is never started here), through an uncached
  * window, as the modem reads it.
  */
-#define RMTFS_BUFFER_PA_DEFAULT 0x9c700000ull   /* dt: a window into reserved-memory cdsp@... (the CDSP is not started here) */
-
 static bool
 rmtfs_buffer_make(void)
 {
 	if (rmtfs_window != NULL) {
 		return true;
 	}
-	rmtfs_buffer_pa = RMTFS_BUFFER_PA_DEFAULT;
+	rmtfs_buffer_pa = darwin_board()->modem.buffer;
 	PE_parse_boot_argn("modem_buffer", &rmtfs_buffer_pa, sizeof(rmtfs_buffer_pa));      /* (another region, to try) */
 	rmtfs_window = (volatile uint8_t *)ml_io_map_unmappable((vm_offset_t)rmtfs_buffer_pa, RMTFS_BUFFER_SIZE, VM_WIMG_WCOMB);
 	if (rmtfs_window == NULL) {
@@ -5142,43 +5132,23 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	thread_terminate(current_thread());
 }
 
-/*
- * The SoC addresses of another Qualcomm phone, from boot-args, over the first phone's built-in
- * values. Everything the modem and the IPA touch is here: the register blocks mapped at run time
- * (the AOSS and IPCC mailboxes, the RPMh controller, the shared-memory hardware lock, the IPA and
- * GSI registers and the IPA's local memory, the application processors' SMMU) and the few
- * addresses kept as values (shared memory, the command DB, the modem's memory, the SoC's internal
- * memory). A port passes soc_<name>=0x... for each that differs; tools/soc-args.py reads them off
- * the phone's own device tree. Anything not given keeps the built-in value, so the first phone
- * needs no arguments. (The RMTFS buffer has its own argument, modem_buffer.)
- */
-static void
-soc_override(void)
+/* Where the blocks are, from the SoC file. False: it, or the board file, leaves out what the modem needs. */
+static bool
+blocks_from_board(void)
 {
-	static const struct { const char *arg; struct block *block; } blocks[] = {
-		{ "soc_aoss", &aoss }, { "soc_ipcc", &ipcc }, { "soc_rsc", &rsc }, { "soc_smem_lock", &smem_lock },
-		{ "soc_ipa_regs", &ipa_regs }, { "soc_ipa_sram", &ipa_sram }, { "soc_gsi_ee0", &gsi_ee0 },
-	};
-	unsigned said = 0;
+	const struct darwin_board *b = darwin_board();
 
-	for (unsigned i = 0; i < sizeof(blocks) / sizeof(blocks[0]); i++) {
-		uint32_t phys = 0;
-
-		if (PE_parse_boot_argn(blocks[i].arg, &phys, sizeof(phys)) && phys != 0 && blocks[i].block->base == 0) {
-			blocks[i].block->phys = phys;
-			said++;
-		}
+	if (b->ipc.aoss == 0 || b->rpmh.rsc == 0 || b->ipa.registers == 0 || b->modem.memory == 0) {
+		return false;
 	}
-	PE_parse_boot_argn("soc_smem", &smem_phys, sizeof(smem_phys));
-	PE_parse_boot_argn("soc_cmd_db", &cmd_db_phys, sizeof(cmd_db_phys));
-	PE_parse_boot_argn("soc_mpss_mem", &mpss_memory, sizeof(mpss_memory));
-	PE_parse_boot_argn("soc_imem", &ipa_imem, sizeof(ipa_imem));
-	PE_parse_boot_argn("soc_pas_mpss", &pas_mpss, sizeof(pas_mpss));
-	PE_parse_boot_argn("soc_pas_ipa", &pas_ipa, sizeof(pas_ipa));
-	if (said != 0 || smem_phys != SMEM_PHYS_DEFAULT || mpss_memory != MPSS_MEMORY_DEFAULT) {
-		printf("mpss: SoC addresses from boot-args: %u register blocks; shared memory %#x, command DB %#x, the modem's "
-		    "memory %#x, the SoC's internal memory %#x\n", said, smem_phys, cmd_db_phys, mpss_memory, ipa_imem);
-	}
+	aoss.phys = b->ipc.aoss;
+	ipcc.phys = b->ipc.ipcc;
+	smem_lock.phys = b->ipc.smem_lock;
+	rsc.phys = b->rpmh.rsc;
+	ipa_regs.phys = b->ipa.registers;
+	ipa_sram.phys = b->ipa.shared;
+	gsi_ee0.phys = b->ipa.gsi + GSI_EE0;
+	return true;
 }
 
 /* Called while the system starts (bsd/dev/board/input.c), after the Wi-Fi's start has been set going. */
@@ -5196,7 +5166,11 @@ darwin_mpss_init(void)
 		printf("mpss: modem=1 and modem_step=N are for a phone whose board.dts lists \"modem-sm7325\", and this is not one\n");
 		return;
 	}
-	soc_override();
+	if (!blocks_from_board()) {
+		printf("mpss: the SoC file does not say where its processors, RPMh and the IPA are (ipc { }, rpmh { }, ipa { }), or the board "
+		    "file where the modem's memory is (modem { }): the modem is not brought up\n");
+		return;
+	}
 	if (last_step == 0) {
 		/* all of it, on a thread of its own, and left up */
 		last_step = STEPS;

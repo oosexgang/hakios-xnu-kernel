@@ -130,7 +130,13 @@ host_strnstr(const char *s, const char *find, size_t slen)
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.h"
-static struct darwin_board the_board = { .smmu = { .apps = APPS_SMMU_AT, .ipa_stream = { 0x480, 0 }, .ipa_uc_stream = { 0x482, 0 } } };
+static struct darwin_board the_board = { 
+	.ipc = { .aoss = 0x0c300000, .ipcc = IPCC_AT, .smem = 0x80900000, .smem_size = SMEM_BYTES, .smem_lock = 0x01f43000 },
+	.rpmh = { .cmd_db = 0x80860000, .cmd_db_size = 0x20000, .rsc = 0x18220000, .tcs_offset = 0xd00 },
+	.ipa = { .registers = 0x01e40000, .shared = 0x01e50000, .gsi = 0x01e04000, .imem = 0x146a8000 },
+	.modem = { .memory = 0x8b800000, .memory_size = 0x0f600000, .buffer = 0x9c700000, .ipa_memory = 0x8b710000,
+	    .ipa_memory_size = 0xa000, .ipa_firmware = "yupik_ipa_fws" },
+	.smmu = { .apps = APPS_SMMU_AT, .ipa_stream = { 0x480, 0 }, .ipa_uc_stream = { 0x482, 0 } } };
 const struct darwin_board *darwin_board(void) { return &the_board; }
 #include "board/nas.c"
 #include "board/glink.c"                  /* (the engine, for the link of mpss.c) */
