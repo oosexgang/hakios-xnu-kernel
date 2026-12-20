@@ -68,8 +68,6 @@
  *   modem_data_off=1           no data session
  *   modem_data_wait=S          how long a data session is tried for once the network has the phone (default 40)
  *   modem_data_nobind=1        the session not tied to the IPA's endpoint
- *   modem_sim_probe_off=1      the SIM not asked after when no network is found
- *   modem_sim_switch_off=1     ... and the other slot not tried
  *
  * Nothing here writes a clock or changes a pin. One request goes to RPMh (the two rails), as
  * Linux's remoteproc makes it; the SIM is not touched, no call is made, no data session opened.
@@ -1872,7 +1870,27 @@ radio_name(uint8_t radio)
 
 static void wds_advance(void);
 static volatile bool wds_registered;      /* NAS says the modem is registered (set by nas_changed) */
-static void probe_dump(const char *who, const uint8_t *m, size_t length);
+static void
+probe_dump(const char *who, const uint8_t *m, size_t length)
+{
+	uint32_t result = ~0u, error = ~0u;
+
+	for (size_t at = 7; at + 3 <= length;) {
+		uint16_t size = (uint16_t)(m[at + 1] | m[at + 2] << 8);
+
+		if (m[at] == 2 && size == 4 && at + 7 <= length) {
+			result = (uint32_t)(m[at + 3] | m[at + 4] << 8);
+			error = (uint32_t)(m[at + 5] | m[at + 6] << 8);
+		}
+		at += 3 + size;
+	}
+	printf("mpss: %s: < %s %#x, transaction %u, %u bytes: result %u, error %u;", who, m[0] == 2 ? "answer" : m[0] == 4 ? "indication" : "?",
+	    m[3] | m[4] << 8, m[1] | m[2] << 8, (unsigned)length, result, error);
+	for (size_t i = 0; i < length && i < 64; i++) {
+		printf(" %02x", m[i]);
+	}
+	printf("%s\n", length > 64 ? " ..." : "");
+}
 
 /* From the link's thread, when what NAS says has changed. */
 static void
@@ -2303,305 +2321,13 @@ wds_close(void)
 	cellular_ip[0] = cellular_gateway[0] = cellular_dns[0] = 0;
 }
 
-/*
- * ---- the SIM and the network selection, looked at once the modem is online ----
- *
- * Online (cycle 29, 24 October) the modem reported no registration and no search: "registration 0,
- * CS 2, PS 2", no signal. What the modem thinks of the SIM (UIM, service 0xb: Get Card Status 0x2f:
- * the card's state and its applications' states) and of the network selection (NAS Get System
- * Selection Preference 0x34: mode preference, automatic or manual) is asked here, and the modem is
- * told to register automatically (NAS Initiate Network Register 0x22, action 1). Every answer is
- * shown as it comes (modem_sim_probe=0: not).
- */
-#define QMI_UIM                 0x0b
-#define UIM_GET_CARD_STATUS     0x002f
-#define UIM_SWITCH_SLOT         0x0046
-#define UIM_CHANGE_PROVISIONING_SESSION 0x0038
-static volatile uint32_t sim_slot_ready;        /* the physical slot whose card is READY, found by uim_receive(); 0: none yet */
-static volatile bool sim_slot_switched, sim_provisioned, sim_register_again;
-#define NAS_INITIATE_NETWORK_REGISTER 0x0022
-#define NAS_GET_SYSTEM_SELECTION_PREFERENCE 0x0034
-#define NAS_GET_SYSTEM_INFO     0x004d
-static struct darwin_qrtr_port *uim_port, *nas2_port;
-static uint32_t uim_node, uim_port_number, nas2_node, nas2_port_number;
-
-static void
-probe_dump(const char *who, const uint8_t *m, size_t length)
-{
-	uint32_t result = ~0u, error = ~0u;
-
-	for (size_t at = 7; at + 3 <= length;) {
-		uint16_t size = (uint16_t)(m[at + 1] | m[at + 2] << 8);
-
-		if (m[at] == 2 && size == 4 && at + 7 <= length) {
-			result = (uint32_t)(m[at + 3] | m[at + 4] << 8);
-			error = (uint32_t)(m[at + 5] | m[at + 6] << 8);
-		}
-		at += 3 + size;
-	}
-	printf("mpss: %s: < %s %#x, transaction %u, %u bytes: result %u, error %u;", who, m[0] == 2 ? "answer" : m[0] == 4 ? "indication" : "?",
-	    m[3] | m[4] << 8, m[1] | m[2] << 8, (unsigned)length, result, error);
-	for (size_t i = 0; i < length && i < 64; i++) {
-		printf(" %02x", m[i]);
-	}
-	printf("%s\n", length > 64 ? " ..." : "");
-}
-
-static void
-uim_receive(__unused void *context, __unused uint32_t node, __unused uint32_t port, const void *data, size_t length)
-{
-	const uint8_t *m = data;
-	uint16_t size = 0;
-	const uint8_t *v;
-
-	if (length < 7) {
-		return;
-	}
-	probe_dump("uim", m, length);
-	if ((m[3] | m[4] << 8) == UIM_SWITCH_SLOT) {
-		tell("mpss: uim: the modem answers the slot switch\n");
-		return;
-	}
-	if ((m[3] | m[4] << 8) == UIM_CHANGE_PROVISIONING_SESSION) {
-		tell("mpss: uim: the modem answers the provisioning change: registration will be asked for again\n");
-		sim_register_again = true;
-		return;
-	}
-	if ((m[3] | m[4] << 8) != UIM_GET_CARD_STATUS || (v = qmi_tlv(m, length, 0x10, &size)) == NULL || size < 9) {
-		return;
-	}
-	{
-		/* card status: four indices of 16 bits, the number of slots, then per slot: the card's state (0 absent, 1 present, 2 error),
-		 * UPIN state and retries, PUK retries, error code, the applications' count, and per application: type (1 SIM, 2 USIM, 3 RUIM,
-		 * 4 CSIM, 5 ISIM), state (0 unknown, 1 detected, 2 PIN1 wanted, 3 PUK1 wanted, 4 personalization, 5 PIN1 blocked, 6 illegal,
-		 * 7 READY), then 11 bytes of personalization and PIN states, and the AID */
-		static const char *const card_states[] = { "ABSENT", "PRESENT", "ERROR" };
-		static const char *const app_states[] = { "unknown", "detected", "PIN1 WANTED", "PUK1 wanted", "personalization", "PIN1 blocked",
-			"illegal", "READY" };
-		unsigned at = 8, slots = v[8], first_card = ~0u, primary_gw = (unsigned)(v[0] | v[1] << 8);
-		uint8_t ready_aid[1 + 32] = { 0 };     /* the AID (a length, then the bytes) of a READY USIM in logical slot 1 */
-
-		tell("mpss: uim: the primary GW application is slot %u application %u (0xff: none)\n", v[1], v[0]);
-		at = 9;
-		for (unsigned slot = 0; slot < slots && at + 6 <= size; slot++) {
-			unsigned card = v[at], apps = v[at + 5];
-
-			tell("mpss: uim: SLOT %u: THE CARD IS %s (%u), UPIN state %u, error %u, %u applications\n", slot + 1,
-			    card < 3 ? card_states[card] : "?", card, v[at + 1], v[at + 4], apps);
-			if (slot == 0) {
-				first_card = card;
-			}
-			at += 6;
-			for (unsigned a = 0; a < apps && at + 7 <= size; a++) {
-				/* libqmi's "UIM Card Status": type, state, personalization state, feature, retries, unblock retries, the AID
-				 * (a length and the bytes), UPIN replaces PIN1, PIN1 state, PIN1 retries, PUK1 retries, PIN2 state, retries, PUK2 */
-				unsigned type = v[at], state = v[at + 1], aid = v[at + 6], pin = at + 7 + aid;
-
-				tell("mpss: uim:   application %u: type %u, state %u (%s), PIN1 state %u (0 unknown, 1 enabled not verified, 2 enabled verified, "
-				    "3 disabled, 4 blocked, 5 permanently blocked), retries %u\n", a, type, state, state < 8 ? app_states[state] : "?",
-				    pin + 1 < size ? v[pin + 1] : 0, pin + 2 < size ? v[pin + 2] : 0);
-				if (card == 1 && state == 7 && sim_slot_ready == 0) {
-					sim_slot_ready = slot + 1;
-				}
-				/* a USIM (or SIM) in logical slot 1 that is READY, or only "detected" (cycle 37: the card sits in slot 1 with its
-				 * application detected and never initialized, as no provisioning session names it): either is provisioned below */
-				if (slot == 0 && card == 1 && (state == 7 || state == 1) && (type == 2 || type == 1) && aid <= 32 && at + 7 + aid <= size) {
-					ready_aid[0] = (uint8_t)aid;
-					memcpy(ready_aid + 1, v + at + 7, aid);
-				}
-				at += 7 + aid + 7;
-			}
-		}
-		/*
-		 * The first (logical) slot is the primary subscription's, the one NAS registers with. On this phone
-		 * (cycle 30) the card there is "ERROR" while the SIM sits READY in slot 2: logical slot 1 is pointed at
-		 * physical slot 2 (UIM Switch Slot: TLV 1 the logical slot, TLV 2 the physical one, both from 1), as
-		 * Android's telephony does with its dual-SIM mapping (modem_sim_switch=0: not).
-		 */
-		/*
-		 * The primary GW provisioning session: which application the subscription NAS registers with uses.
-		 * After the slots are switched it is "none" (0xffff: cycle 32), and the modem sits in power save
-		 * with no service: the READY USIM of logical slot 1 is made the primary GW application (UIM
-		 * Change Provisioning Session: session type 0, activate 1, the slot and the AID).
-		 */
-		if (primary_gw == 0xffff && ready_aid[0] != 0 && !sim_provisioned && uim_port != NULL) {
-			uint8_t pr[7 + 5 + 3 + 2 + 32];
-			unsigned n = 0;
-
-			pr[n++] = 0; pr[n++] = 0x37; pr[n++] = 0;
-			pr[n++] = UIM_CHANGE_PROVISIONING_SESSION & 0xff; pr[n++] = UIM_CHANGE_PROVISIONING_SESSION >> 8;
-			pr[n++] = 0; pr[n++] = 0;       /* the length, below */
-			pr[n++] = 0x01; pr[n++] = 2; pr[n++] = 0; pr[n++] = 0; pr[n++] = 1;   /* primary GW, activate */
-			pr[n++] = 0x10; pr[n++] = (uint8_t)(2 + ready_aid[0]); pr[n++] = 0;
-			pr[n++] = 1;                    /* logical slot 1 */
-			pr[n++] = ready_aid[0];
-			memcpy(pr + n, ready_aid + 1, ready_aid[0]);
-			n += ready_aid[0];
-			pr[5] = (uint8_t)(n - 7); pr[6] = (uint8_t)((n - 7) >> 8);
-			sim_provisioned = true;
-			tell("mpss: uim: THE USIM OF SLOT 1 IS MADE THE PRIMARY GW APPLICATION (AID of %u bytes; its state is looked at again)\n",
-			    ready_aid[0]);
-			darwin_qrtr_send(uim_port, uim_node, uim_port_number, pr, n);
-		}
-		if (first_card != 1 && sim_slot_ready > 1 && !sim_slot_switched && !darwin_boot_option("modem_sim_switch_off") && uim_port != NULL) {
-			uint8_t sw[7 + 4 + 7] = { 0, 0x34, 0, UIM_SWITCH_SLOT & 0xff, UIM_SWITCH_SLOT >> 8, 11, 0,
-						  1, 1, 0, 1, 2, 4, 0, (uint8_t)sim_slot_ready, 0, 0, 0 };
-
-			sim_slot_switched = true;
-			tell("mpss: uim: LOGICAL SLOT 1 IS POINTED AT PHYSICAL SLOT %u, where the card is ready\n", sim_slot_ready);
-			darwin_qrtr_send(uim_port, uim_node, uim_port_number, sw, sizeof(sw));
-		}
-	}
-}
-
-static void
-nas2_receive(__unused void *context, __unused uint32_t node, __unused uint32_t port, const void *data, size_t length)
-{
-	const uint8_t *m = data;
-	uint16_t size = 0;
-	const uint8_t *v;
-
-	if (length < 7) {
-		return;
-	}
-	probe_dump("nas", m, length);
-	if ((m[3] | m[4] << 8) == NAS_GET_SYSTEM_SELECTION_PREFERENCE) {
-		uint32_t mode = ~0u, selection = ~0u, emergency = ~0u, roaming = ~0u, domain = ~0u;
-
-		if ((v = qmi_tlv(m, length, 0x11, &size)) != NULL && size >= 2) {
-			mode = (uint32_t)(v[0] | v[1] << 8);
-		}
-		if ((v = qmi_tlv(m, length, 0x16, &size)) != NULL && size >= 1) {
-			selection = v[0];
-		}
-		if ((v = qmi_tlv(m, length, 0x10, &size)) != NULL && size >= 1) {
-			emergency = v[0];
-		}
-		if ((v = qmi_tlv(m, length, 0x14, &size)) != NULL && size >= 1) {
-			roaming = v[0];
-		}
-		if ((v = qmi_tlv(m, length, 0x1c, &size)) != NULL && size >= 4) {
-			domain = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24);
-		}
-		tell("mpss: nas: SYSTEM SELECTION: mode preference %#x (bits: 1 CDMA, 2 EVDO, 4 GSM, 8 UMTS, 0x10 LTE, 0x40 TD-SCDMA), network "
-		    "selection %u (0 automatic, 1 manual), emergency mode %u, roaming %u, service domain %#x (0 CS, 1 PS, 2 both)\n", mode, selection,
-		    emergency, roaming, domain);
-	} else if ((m[3] | m[4] << 8) == NAS_INITIATE_NETWORK_REGISTER) {
-		tell("mpss: nas: the modem answers INITIATE NETWORK REGISTER (automatic)\n");
-	} else if ((m[3] | m[4] << 8) == NAS_GET_SYSTEM_INFO) {
-		/* per radio: service status (0 none, 1 limited, 2 available, 3 limited regional, 4 power save), true status, data path;
-		 * and the SIM reject reason (0x27: 0 available, 1 not available, 2 CS invalid, 3 CS+PS invalid, 4 PS invalid) */
-		static const char *const radios[] = { "GSM", "WCDMA", "LTE" };
-		static const uint8_t types[] = { 0x12, 0x13, 0x14 };
-		uint32_t reject = ~0u;
-		char line[160] = "";
-		size_t at = 0;
-
-		for (unsigned r = 0; r < 3; r++) {
-			if ((v = qmi_tlv(m, length, types[r], &size)) != NULL && size >= 3) {
-				at += (size_t)snprintf(line + at, sizeof(line) - at, "%s service %u (true %u, data path %u); ", radios[r], v[0], v[1], v[2]);
-			}
-		}
-		if ((v = qmi_tlv(m, length, 0x27, &size)) != NULL && size >= 4) {
-			reject = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24);
-		}
-		tell("mpss: nas: SYSTEM INFO: %sSIM reject %u (0 available, 1 not available, 2 CS invalid, 3 CS and PS invalid, 4 PS invalid)\n",
-		    line, reject);
-	}
-}
-
-static void
-uim_server(__unused void *context, bool arrived, uint32_t service, __unused uint32_t version, __unused uint32_t instance, uint32_t node,
-    uint32_t port)
-{
-	if (service != QMI_UIM) {
-		return;
-	}
-	if (arrived) {
-		uim_node = node;
-		uim_port_number = port;
-	} else if (node == uim_node && port == uim_port_number) {
-		uim_node = uim_port_number = 0;
-	}
-}
-
-static void
-nas2_server(__unused void *context, bool arrived, uint32_t service, __unused uint32_t version, __unused uint32_t instance, uint32_t node,
-    uint32_t port)
-{
-	if (service != QMI_NAS) {
-		return;
-	}
-	if (arrived) {
-		nas2_node = node;
-		nas2_port_number = port;
-	} else if (node == nas2_node && port == nas2_port_number) {
-		nas2_node = nas2_port_number = 0;
-	}
-}
-
-static void
-sim_probe_open(void)
-{
-	if (uim_port == NULL) {
-		uim_port = darwin_qrtr_open(&qrtr.ops, uim_receive, uim_server, NULL);
-		if (uim_port != NULL) {
-			darwin_qrtr_lookup(uim_port, QMI_UIM, 0, 0);
-		}
-	}
-	if (nas2_port == NULL) {
-		nas2_port = darwin_qrtr_open(&qrtr.ops, nas2_receive, nas2_server, NULL);
-		if (nas2_port != NULL) {
-			darwin_qrtr_lookup(nas2_port, QMI_NAS, 0, 0);
-		}
-	}
-}
-
-/* The three questions, sent; the answers come to uim_receive() and nas2_receive(). */
-static void
-sim_probe(void)
-{
-	uint8_t card[7] = { 0, 0x31, 0, UIM_GET_CARD_STATUS & 0xff, UIM_GET_CARD_STATUS >> 8, 0, 0 };
-	uint8_t selection[7] = { 0, 0x32, 0, NAS_GET_SYSTEM_SELECTION_PREFERENCE & 0xff, NAS_GET_SYSTEM_SELECTION_PREFERENCE >> 8, 0, 0 };
-	uint8_t reg[11] = { 0, 0x33, 0, NAS_INITIATE_NETWORK_REGISTER & 0xff, NAS_INITIATE_NETWORK_REGISTER >> 8, 4, 0, 1, 1, 0, 1 };
-
-	if (uim_port != NULL && uim_port_number != 0) {
-		printf("mpss: uim: about to ask for the card's status (node %u port %u)\n", uim_node, uim_port_number);
-		darwin_qrtr_send(uim_port, uim_node, uim_port_number, card, sizeof(card));
-	} else {
-		printf("mpss: uim: NOT THERE: the card's status is not asked\n");
-	}
-	if (nas2_port != NULL && nas2_port_number != 0) {
-		printf("mpss: nas: about to ask for the system selection preference, and for automatic registration (node %u port %u)\n",
-		    nas2_node, nas2_port_number);
-		darwin_qrtr_send(nas2_port, nas2_node, nas2_port_number, selection, sizeof(selection));
-		darwin_qrtr_send(nas2_port, nas2_node, nas2_port_number, reg, sizeof(reg));
-	}
-}
-
-static void
-sim_probe_close(void)
-{
-	if (uim_port != NULL) {
-		darwin_qrtr_close(uim_port);
-		uim_port = NULL;
-	}
-	if (nas2_port != NULL) {
-		darwin_qrtr_close(nas2_port);
-		nas2_port = NULL;
-	}
-	uim_node = uim_port_number = nas2_node = nas2_port_number = 0;
-	sim_slot_ready = 0;
-	sim_slot_switched = sim_provisioned = sim_register_again = false;
-}
-
 static bool
 step_nas(void)
 {
 	uint32_t wait_seconds = 90, online = 1;
 	uint64_t began, asked_online = 0;
-	bool registered = false, is_online = false, probed = darwin_boot_option("modem_sim_probe_off"), probed_again = false;
-	uint64_t probed_at = 0, watched_at = 0, data_deadline = 0;
+	bool registered = false, is_online = false;
+	uint64_t data_deadline = 0;
 	uint32_t data_wait = 40;        /* seconds to keep trying the data session after registration */
 
 	if (!glink.channel[CHANNEL_QRTR].open) {
@@ -2625,8 +2351,8 @@ step_nas(void)
 	if (!darwin_gnss_start(&qrtr)) {
 		printf("mpss: %u: no port for LOC (GNSS)\n", step);
 	}
-	if (!probed) {
-		sim_probe_open();
+	if (!darwin_uim_start(&qrtr)) {
+		printf("mpss: %u: no port for UIM (the SIM)\n", step);
 	}
 	wds_open();
 	began = now_us();
@@ -2637,34 +2363,7 @@ step_nas(void)
 			asked_online = now_us();
 			is_online = darwin_dms_online();        /* (asked again every five seconds until the modem agrees) */
 		}
-		if (!probed && (is_online || now_us() - began > 40000000ull) && uim_port_number != 0 && nas2_port_number != 0) {
-			sleep_ms(2000);                 /* (the modem, just online, is given a moment) */
-			sim_probe();
-			probed = true;
-			probed_at = now_us();
-		}
-		if (probed && sim_slot_switched && !probed_again && now_us() - probed_at > 6000000ull) {
-			/* the slots switched: the card's status, the selection and the registration asked once more */
-			probed_again = true;
-			sim_probe();
-		}
-		if (sim_register_again && nas2_port_number != 0) {
-			uint8_t reg[11] = { 0, 0x38, 0, NAS_INITIATE_NETWORK_REGISTER & 0xff, NAS_INITIATE_NETWORK_REGISTER >> 8, 4, 0, 1, 1, 0, 1 };
-
-			sim_register_again = false;
-			sleep_ms(3000);
-			darwin_qrtr_send(nas2_port, nas2_node, nas2_port_number, reg, sizeof(reg));
-			printf("mpss: nas: automatic registration asked for again after the provisioning\n");
-		}
-		if (probed && now_us() - watched_at > 10000000ull && uim_port_number != 0 && nas2_port_number != 0) {
-			/* every ten seconds: the card's state as it initializes, and the system's service status */
-			uint8_t card[7] = { 0, 0x35, 0, UIM_GET_CARD_STATUS & 0xff, UIM_GET_CARD_STATUS >> 8, 0, 0 };
-			uint8_t info[7] = { 0, 0x36, 0, NAS_GET_SYSTEM_INFO & 0xff, NAS_GET_SYSTEM_INFO >> 8, 0, 0 };
-
-			watched_at = now_us();
-			darwin_qrtr_send(uim_port, uim_node, uim_port_number, card, sizeof(card));
-			darwin_qrtr_send(nas2_port, nas2_node, nas2_port_number, info, sizeof(info));
-		}
+		darwin_uim_advance(is_online);
 		if (nas.connected) {
 			nas_polls += darwin_nas_client_poll(&nas) == 0;
 		}
@@ -2683,7 +2382,7 @@ step_nas(void)
 		}
 	}
 	cellular_up = nas.connected;
-	sim_probe_close();
+	darwin_uim_stop();
 	if (!keep) {
 		wds_close();
 	}

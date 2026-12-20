@@ -10,6 +10,7 @@
  * Every one of them is called from the link's one thread, but for its start and its stop. What we ask of the modem's own services:
  *
  *   board/dms.c           its mode: put online
+ *   board/uim.c           the SIM: the slot it is in, its application, and the network chosen for it
  *   board/gnss.c          its satellite receiver, for the GPS daemon
  */
 #ifndef DARWIN_MPSS_H
@@ -68,6 +69,14 @@ extern bool darwin_dms_start(struct darwin_qrtr_router *router);
 extern void darwin_dms_stop(void);
 extern bool darwin_dms_there(void);
 extern bool darwin_dms_online(void);
+
+/*
+ * The SIM: its services looked up (false: no port), and over. darwin_uim_advance(), called about every second until the network has the
+ * phone, does what the answers call for; `online': the modem has agreed to be.
+ */
+extern bool darwin_uim_start(struct darwin_qrtr_router *router);
+extern void darwin_uim_stop(void);
+extern void darwin_uim_advance(bool online);
 
 /*
  * The satellite receiver: its service looked up (false: no port), and over. What the programs want of it goes to the modem from
