@@ -47,6 +47,7 @@
 | `board/ipc.h` | 常开处理器的 mailbox 寄存器，以及处理器之间的 doorbell 寄存器；它所给出的 mailbox 能否放下一条消息。 | `ipc { }` |
 | `board/aop_mailbox.h` | `aop_open()` 和 `aop_send()`：发给常开处理器的消息；启动 SoC 的某个处理器之前，必须先告诉它镜像已加载。在 `darwin_aop_mailbox_lock` 下使用。 | `ipc { }` |
 | `board/smp2p.h` | SMP2P 条目的结构，以及按名称取其中的一个字：两个处理器如何互相告知状态。 | — |
+| `board/smp2p_side.h` | `smp2p_fill()`、`smp2p_listen()`、`smp2p_ask_to_stop()`：与运行自有固件的处理器对话时我方的一半。写入我方的字而不会被看到半成品，应答对方的重启，并在 TrustZone 关闭处理器之前请它停止。 | `ipc { }` |
 | `board/glink_queue.h` | GLINK 在这块内存中所用的两个队列：标记的算术、消息的命令以及每条消息的长度。 | — |
 | `board/mdt.h` | 高通拆分处理器固件镜像的方式：检查头文件、它的各个段、哪些要加载，以及每个段是否位于该处理器的内存中。 | 板子的 `adsp { }`、`wifi { }`（内存） |
 | `board/text.h` | `darwin_printable()`：把其他处理器或网络写来的文本变得适合写入日志和 sysctl：不可打印的字节显示为 `?`。 | — |
