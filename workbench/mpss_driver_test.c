@@ -141,6 +141,8 @@ const struct darwin_board *darwin_board(void) { return &the_board; }
 #include "board/soc.c"
 #include "board/qrtr_router.c"
 #include "board/smmu_space.c"
+#define scnprintf snprintf
+#include "board/tqftp.c"
 #define get mpss_get
 #include "board/mpss.c"
 

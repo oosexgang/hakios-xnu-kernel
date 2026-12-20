@@ -274,6 +274,9 @@ K:	cpufreq-epss, ddr-rpmh; cpufreq=, ddr=, membench=, cpuload=, cputop=
 
 MODEM
 F:	drivers/board/mpss.c
+F:	drivers/board/mpss.h
+F:	drivers/board/tqftp.c
+F:	drivers/board/tqftp.h
 F:	drivers/board/nas.c
 F:	drivers/board/cell.c
 F:	drivers/board/ipa.c
@@ -283,6 +286,7 @@ F:	include/board/loc.h
 F:	include/board/nas.h
 T:	workbench/cell_driver_test.c
 T:	workbench/mpss_driver_test.c
+T:	workbench/tqftp_test.c
 T:	workbench/nas_test.c
 T:	workbench/loc_xtra_test.c
 T:	workbench/qmi/run.sh
