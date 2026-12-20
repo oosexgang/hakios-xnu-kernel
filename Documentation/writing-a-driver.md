@@ -49,6 +49,7 @@ hardware has a test of its own in `workbench/`.
 | `board/qcom_vreg.h` | A supply through RPMh: a PMIC's regulator on at a voltage in a mode, a rail (CX, MX) at a level, given back; a value the regulator cannot have refused before anything is sent; whether a vote of ours is still in force. A PMIC's regulator over SPMI: read, set, on and ready, put back as found. | `rpmh { }`, `spmi { }`; the board (which supply, how many mV) |
 | `board/smem.h` | The memory the SoC's processors share: the partition of two processors, and its items by number. | `ipc { }` |
 | `board/ipc.h` | The registers of the always-on processor's mailbox and of the doorbells between the processors, and whether the mailbox it gives is one a message fits in. | `ipc { }` |
+| `board/aop_mailbox.h` | `aop_open()` and `aop_send()`: a message to the always-on processor, which has to hear that a processor of the SoC is loaded before it is started. Under `darwin_aop_mailbox_lock`. | `ipc { }` |
 | `board/smp2p.h` | An SMP2P item's shape, and a word of it by name: how two processors tell each other their state. | — |
 | `board/glink_queue.h` | The two queues GLINK runs over in that memory: the arithmetic of their marks, the messages' commands and how long each message is. | — |
 | `board/mdt.h` | A processor's firmware image as Qualcomm splits it: the header file checked, its segments, which are loaded and whether each lies in the processor's memory. | The board's `adsp { }`, `wifi { }` (the memory) |
