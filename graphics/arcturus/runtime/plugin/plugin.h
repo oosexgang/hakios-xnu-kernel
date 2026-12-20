@@ -149,6 +149,14 @@
 	[super doesNotRecognizeSelector:sel];					\
 }
 
+/* what the map of CoreAnimation's path mask did (hm_mask_*, ca_paths.h), for metal_fps's lines: path_blit and path_clear
+ * cut (into how many rectangles), left out, drawn as they came; and how often something it cannot follow marked every
+ * column, the last by which program */
+struct hm_paths_stat {
+	unsigned cut, rects, left, asIs, fills;
+	char fillBy[96];
+};
+
 /*
  * (metal_fps, a process other than the window server) a call into this plug-in on the main thread that took 16 ms or
  * more -- a frame at 60 Hz -- said with its name, how long and when it began, in microseconds of mach_absolute_time as
@@ -762,6 +770,51 @@ struct hm_canary {
 struct hm_reuse { const void *buffer; uint64_t offset, hash; uint32_t fence; arcturus_engine_queue *queue; double at; };
 
 /*
+ * The work goes to the GPU here. arcturus_engine_cb_commit submits synchronously (the status is 'scheduled' when it
+ * returns) and runs the one callback on the queue's thread after completion or error -- or on THIS thread, inside
+ * the call, for a buffer whose recording already failed, which is why nothing after the call assumes the callback has
+ * not run yet. The object is retained across its own flight and released by the callback, so a buffer an application
+ * released right after -commit lives until its handlers have run, as Metal's do.
+ */
+/*
+ * boot-arg metal_fps (a diagnostic): every two seconds of a process's command buffers, how many frames it presented, how
+ * many buffers it committed, how long the GPU was busy with them, how long -commit kept the caller's thread and how
+ * long a buffer took from commit to completion. Which of the three is near the two seconds says where a low frame
+ * rate comes from: the GPU, the driver's own work on the caller's thread, or the waiting between them.
+ */
+struct hm_fps {
+	pthread_mutex_t lock;
+	double since;
+	unsigned presents, buffers;
+	double gpu, commit, latency, latencyMax;
+	unsigned passes, draws, dispatches, copies, gmemPasses, tiles;
+	double shadowIn, shadowOut;   /* seconds in surface copies: taken from the surface, written back into it */
+	unsigned shadowIns, shadowOuts;
+	struct { unsigned kind, width, height, draws, tiles; double us; char why[96]; } slowest[4];   /* the slowest passes of the period (WHY: a sysmem pass's reason) */
+	double passUs;                /* all passes timed, together */
+	char gmemWhy[160];            /* the last reason a pass stayed in sysmem */
+	struct { char name[96]; unsigned count; double us; } programs[48];   /* metal_fps=draws: GPU time by program */
+	BOOL heavyShown;              /* metal_fps=draws: a heavy pass's draws printed this period */
+	/* the gaps between one commit and the next, where something moves (under 0.25 s): on time for 60 Hz (20 ms at
+	 * most), a frame missed (to 50), a stall (past 50) -- what a user sees as smooth or not, which the GPU's busy
+	 * time alone does not say */
+	double lastCommit;
+	unsigned gapsOnTime, gapsLate, gapsStall;
+	double encode, encodeMax;
+	unsigned held;
+	double waited;
+	unsigned waits;
+	double drawCpu, coreCpu;
+	unsigned drawCalls;
+	unsigned drawsOn[8];   /* the draw calls on each processor (TPIDR_EL0's number), and their time there */
+	double drawUsOn[8];
+	uint64_t lastTpidr;
+	double sampledBytes[6];   /* metal_fps=timeline: the bound fragment textures' sizes, by darwinStorageKind */
+	struct { unsigned w, h, origin; double bytes; } bySize[16];
+	unsigned binnedPasses;   /* of the GMEM passes, those binned (arcturus_engine_cb_binned_passes) */
+};
+
+/*
  * boot-arg metal_handlers=1 (a diagnostic): each different handler a process puts on its command buffers, said once --
  * the block's function and the three calls that added it, as unslid addresses of the shared cache (ipsw dyld a2s names
  * them) or IMAGE+OFFSET -- so that what the window server does when a frame's GPU work is scheduled or done can be read.
@@ -874,9 +927,24 @@ BOOL hm_binning_on(void); /* metal_gmem_binning=1: the hardware's binning in GME
 unsigned hm_gmem_off(void); /* metal_gmem_off=N: GMEM's refinements off, by bit */
 unsigned hm_gmem_max_tiles(void); /* metal_gmem_max_tiles=N: tile cap for single-sample GMEM */
 
-/* ArcturusEngineCA.m */
+/* fps.m */
+BOOL hm_touch_lat_on(void);
+extern struct hm_fps hm_fps;
+BOOL hm_fps_draws(void);
+unsigned hm_gmem_draws(void);
 BOOL hm_fps_on(void);
+void hm_fps_note(BOOL present, double gpu, double latency, arcturus_engine_cb *cb);
 void hm_fps_shadow(BOOL in, double seconds); /* metal_fps's count of the copies below */
+void hm_fps_drew(double seconds, unsigned cpu); /* metal_fps: our time in a draw call */
+void hm_fps_core(double seconds); /* metal_fps: the core's time in a draw call */
+void hm_fps_waited(double seconds); /* metal_fps: time in -waitUntilCompleted */
+void hm_fps_encoded(double seconds, BOOL held); /* metal_fps: a buffer's making to its commit */
+void hm_fps_commit(double seconds);
+
+/* ArcturusEngineCA.m */
+extern struct hm_paths_stat hm_paths_stat;
+BOOL hm_sampling(void);
+void hm_sample_report(void);
 BOOL hm_timeline_on(void); /* metal_fps=timeline */
 void hm_prewarm_start(void);
 void hm_note_constants(const void *program, NSString *constants);
