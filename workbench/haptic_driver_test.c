@@ -124,7 +124,7 @@ static uint8_t waveforms[1024];
 static size_t waveforms_size;
 
 const uint8_t *
-darwin_wifi_file(const char *name, uint64_t *size)
+darwin_image_file(const char *dir __unused, const char *name, uint64_t *size, int *disk __unused)
 {
 	if (waveforms_size == 0 || strcmp(name, "aw8697_haptic.bin") != 0) {
 		return NULL;

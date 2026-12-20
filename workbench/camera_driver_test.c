@@ -55,7 +55,7 @@ static const uint8_t *table_file;
 static uint64_t table_size;
 
 const uint8_t *
-darwin_wifi_file(const char *name __unused, uint64_t *size)
+darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size, int *disk __unused)
 {
 	*size = table_size;
 	return table_file;
