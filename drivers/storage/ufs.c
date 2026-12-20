@@ -946,13 +946,6 @@ ufs_var_ioctl(u_long cmd, caddr_t data)
 	}
 }
 
-/* A flush of the data volume for the kernel's own callers (bsd/miscfs/apfs, at a commit) */
-int
-darwin_ufs_var_flush(void)
-{
-	return ufs_ready && ufs_write_part >= 0 ? ufs_var_flush() : ENXIO;
-}
-
 /* ---- the devices ---- */
 
 static int
