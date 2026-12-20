@@ -8,7 +8,8 @@
  * needs the frames' pixels.
  *
  * What is tested: the PM8008i's reset GPIO found on the second bus of a version 7 arbiter, let out of reset and put
- * back through that bus's channel, a namesake on the first bus left alone; a frame length any process may ask for through /dev/darwin-camera, up to the longest, is waited
+ * back through that bus's channel, a namesake on the first bus left alone; a frame length any process may ask for through
+ * /dev/darwin-camera, up to the longest, is waited
  * for and the frames go on; a match register of the SMMU the driver found free and never wrote is not "put back"
  * over the driver that took it meanwhile; a sensor with two supplies switched by pins gets each pin back as it
  * was found; and a sensor whose tables cannot be used leaves the node saying so (EIO) rather than taking opens
@@ -71,6 +72,7 @@ void darwin_spmi_unlock(void) { }
 #include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
+#include "board/camera_capture.c"
 #include "board/camera_clock.c"
 #include "board/camera_power.c"
 static vm_offset_t smmu;                        /* where the board has it */
@@ -126,7 +128,8 @@ static uint32_t rsc_memory[0x10000 / 4];
 static bool
 in_rsc(vm_offset_t address)
 {
-	return darwin_board()->rpmh.rsc != 0 && address >= darwin_board()->rpmh.rsc && address < darwin_board()->rpmh.rsc + sizeof(rsc_memory);
+	return darwin_board()->rpmh.rsc != 0 && address >= darwin_board()->rpmh.rsc &&
+	    address < darwin_board()->rpmh.rsc + sizeof(rsc_memory);
 }
 
 static uint32_t
@@ -176,7 +179,7 @@ static struct {
 static void
 frames_until(uint64_t now)
 {
-	if (ife == 0 || *cell(ife + WM0_CFG) != 3) {
+	if (camera_ife == 0 || *cell(camera_ife + WM0_CFG) != 3) {
 		ife_model.streaming = false;
 		return;
 	}
@@ -240,10 +243,11 @@ darwin_test_rd(vm_offset_t address)
 	if (in_rsc(address)) {
 		return rsc_rd((uint32_t)(address - b->rpmh.rsc));
 	}
-	if (ife != 0 && (address == ife + IFE_IRQ_STATUS0 || address == ife + BUS_IRQ_STATUS1)) {
+	if (camera_ife != 0 && (address == camera_ife + IFE_IRQ_STATUS0 || address == camera_ife + BUS_IRQ_STATUS1)) {
 		pthread_mutex_lock(&ife_model.lock);
 		frames_until(mach_absolute_time());
-		value = address == ife + IFE_IRQ_STATUS0 ? 1u << 31 | (ife_model.sof ? RDI0_SOF : 0) : ife_model.done ? WM0_DONE : 0;
+		value = address == camera_ife + IFE_IRQ_STATUS0 ? 1u << 31 | (ife_model.sof ? RDI0_SOF : 0) : ife_model.done
+		    ? WM0_DONE : 0;
 		pthread_mutex_unlock(&ife_model.lock);
 		return value;           /* (bit 31: the IFE's reset done) */
 	}
@@ -270,12 +274,12 @@ darwin_test_wr(vm_offset_t address, uint32_t value)
 		spmi_model_wr(address, value);
 	} else if (in_rsc(address)) {
 		rsc_wr((uint32_t)(address - b->rpmh.rsc), value);
-	} else if (ife != 0 && (address == ife + IFE_IRQ_CLEAR0 || address == ife + BUS_IRQ_CLEAR1)) {
+	} else if (camera_ife != 0 && (address == camera_ife + IFE_IRQ_CLEAR0 || address == camera_ife + BUS_IRQ_CLEAR1)) {
 		pthread_mutex_lock(&ife_model.lock);
-		if (address == ife + IFE_IRQ_CLEAR0 && (value & RDI0_SOF)) {
+		if (address == camera_ife + IFE_IRQ_CLEAR0 && (value & RDI0_SOF)) {
 			ife_model.sof = false;
 		}
-		if (address == ife + BUS_IRQ_CLEAR1 && (value & WM0_DONE)) {
+		if (address == camera_ife + BUS_IRQ_CLEAR1 && (value & WM0_DONE)) {
 			ife_model.done = false;
 		}
 		pthread_mutex_unlock(&ife_model.lock);
@@ -375,7 +379,8 @@ static void
 rails_there(void)
 {
 	static const uint16_t levels[] = { 0, 16, 48, 64, 128, 192, 256, 384 };
-	static const struct resource list[] = { { "cx.lvl", 0x30000, levels, sizeof(levels) }, { "mx.lvl", 0x30010, levels, sizeof(levels) } };
+	static const struct resource list[] = { { "cx.lvl", 0x30000, levels, sizeof(levels) },
+	    { "mx.lvl", 0x30010, levels, sizeof(levels) } };
 
 	empty();
 	slave(0, CMD_DB_ARC, list, 2);
@@ -516,7 +521,8 @@ long_frame_asked(void)
 		frames++;
 		long_ones += error == 0 && f.frame_lines == 0xfff0;
 	}
-	CHECK(error == 0 && long_ones == 2 && !camera_broken, "two frames of 0xfff0 lines read: error %d, %u frames, %u of them long, %s", error,
+	CHECK(error == 0 && long_ones == 2 && !camera_broken,
+	    "two frames of 0xfff0 lines read: error %d, %u frames, %u of them long, %s", error,
 	    frames, long_ones, camera_broken ? "the camera given up" : "the camera on");
 	CHECK(!logged("no frame in its time"), "not given up: %s", log_text);
 	CHECK(fake_dev_close(NODE) == 0, "closed");
@@ -545,23 +551,25 @@ smmu_found_not_taken(void)
 	*cell(smmu + SMMU_SMR(0)) = 1u << 31 | 0x1801;  /* (the audio DSP's: context 0) */
 	*cell(smmu + SMMU_S2CR(0)) = 0;
 	*cell(smmu + SMMU_S2CR(1)) = 2u << 16;          /* (free: its stream-to-context as found) */
-	frames = (vm_offset_t)memory;
-	frames_bytes = sizeof(memory);
+	camera_frames = (vm_offset_t)memory;
+	camera_frames_bytes = sizeof(memory);
 	tables_refused = true;
-	CHECK(!smmu_up() && camera_broken, "no memory for the tables: not set up");
+	CHECK(!camera_smmu_up() && camera_broken, "no memory for the tables: not set up");
 	/* meanwhile the Wi-Fi driver takes the free match register for its stream, through context 1 */
 	*cell(smmu + SMMU_SMR(1)) = 1u << 31 | 1u << 16 | 0x1c00;
 	*cell(smmu + SMMU_S2CR(1)) = 1;
-	titan_down();
+	camera_titan_down();
 	CHECK(*cell(smmu + SMMU_SMR(1)) == (1u << 31 | 1u << 16 | 0x1c00) && *cell(smmu + SMMU_S2CR(1)) == 1,
 	    "the Wi-Fi driver's match register as it set it: smr %#x, s2cr %#x", *cell(smmu + SMMU_SMR(1)), *cell(smmu + SMMU_S2CR(1)));
 	/* the next session: the next free one, taken, and put back at its end */
 	camera_broken = false;
 	tables_refused = false;
-	CHECK(smmu_up() && frames_space.taken[0].match == 2 && frames_space.context == 2 && (*cell(smmu + SMMU_SMR(2)) >> 31), "set up through match register %u, "
+	CHECK(camera_smmu_up() && frames_space.taken[0].match == 2 && frames_space.context == 2 && (*cell(smmu + SMMU_SMR(2)) >> 31),
+	    "set up through match register %u, "
 	    "context %u: %s", frames_space.taken[0].match, frames_space.context, log_text);
-	titan_down();
-	CHECK(*cell(smmu + SMMU_SMR(2)) == 0 && *cell(smmu + SMMU_S2CR(2)) == 0 && *cell(smmu + SMMU_SMR(1)) == (1u << 31 | 1u << 16 | 0x1c00),
+	camera_titan_down();
+	CHECK(*cell(smmu + SMMU_SMR(2)) == 0 && *cell(smmu + SMMU_S2CR(2)) == 0 &&
+	    *cell(smmu + SMMU_SMR(1)) == (1u << 31 | 1u << 16 | 0x1c00),
 	    "its own put back, the other's left: smr %#x / %#x", *cell(smmu + SMMU_SMR(2)), *cell(smmu + SMMU_SMR(1)));
 }
 
@@ -583,7 +591,8 @@ two_switched_supplies(void)
 	model.cfg[107] = 1;             /* (an input, pulled down) */
 	model.cfg[108] = 3;             /* (an input, pulled up) */
 	camera_find_pins();
-	CHECK(supply_on(&camera_hw->vana) && supply_on(&camera_hw->vdig) && (model.io[107] & 2) && (model.io[108] & 2) && !camera_broken, "both on");
+	CHECK(supply_on(&camera_hw->vana) && supply_on(&camera_hw->vdig) && (model.io[107] & 2) && (model.io[108] & 2) &&
+	    !camera_broken, "both on");
 	power_down();
 	CHECK(model.cfg[107] == 1 && !(model.io[107] & 2), "GPIO 107 as it was found: cfg %#x, io %#x", model.cfg[107], model.io[107]);
 	CHECK(model.cfg[108] == 3 && !(model.io[108] & 2), "GPIO 108 as it was found: cfg %#x, io %#x", model.cfg[108], model.io[108]);
@@ -640,7 +649,8 @@ second_bus(void)
 	spmi_channel(9, &namesake, spmi.ee);
 	memcpy(as_it_was, namesake.reg, sizeof(as_it_was));
 
-	CHECK(darwin_spmi_map(&camera_spmi) && camera_spmi.channels == 40, "the arbiter mapped, the second bus's own channels: %u", camera_spmi.channels);
+	CHECK(darwin_spmi_map(&camera_spmi) && camera_spmi.channels == 40, "the arbiter mapped, the second bus's own channels: %u",
+	    camera_spmi.channels);
 	camera_pgpio_find();
 	CHECK(logged("camera: channel 9 is the PM8008i's reset GPIO (0x28a00); written by system 1, which is us"),
 	    "its channel on the second bus: %s", log_text);
@@ -656,10 +666,12 @@ second_bus(void)
 	power_down();
 	CHECK(logged("the PM8008i's reset GPIO back as it was found"), "put back at the kernel's end: %s", log_text);
 	for (int i = 0; i < 5; i++) {
-		CHECK(spmi_get(&pgpio_model, camera_pgpio_which[i]) == held[i], "register %#x as it was found: %#x", camera_pgpio_which[i],
+		CHECK(spmi_get(&pgpio_model, camera_pgpio_which[i]) == held[i], "register %#x as it was found: %#x",
+		    camera_pgpio_which[i],
 		    spmi_get(&pgpio_model, camera_pgpio_which[i]));
 	}
-	CHECK(pgpio_model.writes == 10 && spmi.writes == 10, "every write to this bus's GPIO: %u of %u", pgpio_model.writes, spmi.writes);
+	CHECK(pgpio_model.writes == 10 && spmi.writes == 10, "every write to this bus's GPIO: %u of %u", pgpio_model.writes,
+	    spmi.writes);
 	CHECK(namesake.writes == 0 && namesake_reads == 0 && memcmp(as_it_was, namesake.reg, sizeof(as_it_was)) == 0,
 	    "the first bus's GPIO neither written nor read (%u, %u)", namesake.writes, namesake_reads);
 	CHECK(spmi.past_the_table == 0, "%u reads of the first bus's part of the tables", spmi.past_the_table);

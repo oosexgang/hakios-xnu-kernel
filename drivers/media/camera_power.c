@@ -272,7 +272,8 @@ camera_pgpio_put(uint8_t reg, uint8_t value, bool force)
 		}
 	}
 	if (problem != NULL || (problem = camera_pgpio_read(reg, &back)) != NULL || back != value) {
-		say("camera: the PM8008i's reset GPIO 0x%02x <- 0x%02x: %s (reads 0x%02x)\n", reg, value, problem ? problem : "does not read back", back);
+		say("camera: the PM8008i's reset GPIO 0x%02x <- 0x%02x: %s (reads 0x%02x)\n", reg, value,
+		    problem ? problem : "does not read back", back);
 		camera_give_up("a write to the PMIC that failed");
 		return false;
 	}
@@ -375,7 +376,8 @@ camera_pm8008_put(uint8_t address, uint16_t reg, uint8_t value, bool force)
 	uint8_t out[3] = { (uint8_t)(reg >> 8), (uint8_t)reg, value }, back = 0xff;
 	uint16_t base = reg & 0xff00, offset = reg & 0xff;
 	bool allowed = (address == PM8008_CHIP && reg == MISC_CHIP_ENABLE) ||
-	    (address == PM8008_REGULATORS && base >= LDO_BASE(1) && base <= LDO_BASE(7) && sensor_ldo((base - LDO_BASE(1)) / 0x100 + 1, 0) &&
+	    (address == PM8008_REGULATORS && base >= LDO_BASE(1) && base <= LDO_BASE(7) &&
+	    sensor_ldo((base - LDO_BASE(1)) / 0x100 + 1, 0) &&
 	    (offset == LDO_MODE_CTL1 || offset == LDO_ENABLE || offset == LDO_VSET_LB || offset == LDO_VSET_UB));
 
 	if ((camera_broken && !force) || !allowed) {
@@ -390,7 +392,8 @@ camera_pm8008_put(uint8_t address, uint16_t reg, uint8_t value, bool force)
 	    address == PM8008_REGULATORS && offset == LDO_ENABLE ? 0x80 : 0xff;
 
 	for (unsigned go = 0; go < PM8008_GOES; go++) {
-		if (camera_i2c(&camera_pmic_bus, address, out, 3, NULL, 0) && camera_pm8008_get(address, reg, &back, 1) && back != 0xff &&
+		if (camera_i2c(&camera_pmic_bus, address, out, 3, NULL, 0) && camera_pm8008_get(address, reg, &back, 1) &&
+		    back != 0xff &&
 		    (back & kept) == (value & kept)) {
 			camera_pm8008_retries += go;
 			return true;
@@ -413,7 +416,8 @@ camera_show_ldo(unsigned n)
 	    camera_pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_MODE_CTL1), &mode, 1) &&
 	    camera_pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_ENABLE), &enable, 1)) {
 		say("camera: PM8008i LDO%u: status 0x%02x (%sready%s, mode %u), set to %u mV, mode control 0x%02x, enable 0x%02x\n", n,
-		    status, status & 0x80 ? "" : "not ", status & 0x20 ? ", OVER-CURRENT" : "", status & 3, vset[1] << 8 | vset[0], mode,
+		    status, status & 0x80 ? "" : "not ", status & 0x20 ? ", OVER-CURRENT" : "", status & 3, vset[1] << 8 | vset[0],
+		    mode,
 		    enable);
 	} else {
 		say("camera: PM8008i LDO%u: no answer\n", n);
