@@ -396,28 +396,6 @@ gpuWait(uint32_t fence, uint64_t milliseconds)
 	return false;
 }
 
-/*
- * With two rings: every one of `fences` (0s left out) done, in `milliseconds` together -- as gpuWait, of which this is
- * one call a fence, each with what is left of the time.
- */
-static bool
-gpuWaitList(const uint32_t * fences, unsigned count, uint64_t milliseconds)
-{
-	uint64_t began = mach_absolute_time(), ns, used;
-
-	for (unsigned i = 0; i < count; i++) {
-		if (fences[i] == 0) {
-			continue;
-		}
-		absolutetime_to_nanoseconds(mach_absolute_time() - began, &ns);
-		used = ns / NSEC_PER_MSEC;
-		if (!gpuWait(fences[i], used < milliseconds ? milliseconds - used : 0)) {
-			return false;
-		}
-	}
-	return true;
-}
-
 bool
 MiniIOSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds)
 {
