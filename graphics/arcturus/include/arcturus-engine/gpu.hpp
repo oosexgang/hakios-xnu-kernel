@@ -11,7 +11,9 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <cerrno>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -114,6 +116,20 @@ public:
     virtual void unmap(uint32_t handle, void* address) = 0;
     // now, in nanoseconds of the clock the driver's deadlines are in (mach_continuous_time on the phone)
     virtual int64_t nowNs() = 0;
+
+    // A device with no GPU behind it, this one's processor (cpu_device.cpp): work reaches it as a function to run, never
+    // as packets. runJob() gives JOB a fence kWaitFence takes; jobs run one after another in the order given. USES: the
+    // handles of the memory it reads (false) or writes (true).
+    virtual bool isProcessor() const { return false; }
+    virtual int runJob(std::function<void()> job, const std::vector<std::pair<uint32_t, bool>>& uses, uint32_t* fence) {
+        (void)job, (void)uses, (void)fence;
+        return ENOSYS;
+    }
+    // Waits until no more than kJobsAhead of the jobs given are still to be done (a second at most: whoever commits may hold
+    // what one of them needs). A window server commits a frame whenever it has one to show, and Metal lets 64 wait; a
+    // processor that draws four a second then showed a touch 18 seconds later (POCO X5 Pro, 20.12).
+    static constexpr uint32_t kJobsAhead = 2;
+    virtual void catchUp() {}
 };
 
 // DarwinGPU's user client (Darwin only: src/iokit_transport.cpp). nullptr when there is no such service: no gpu=1,
@@ -134,6 +150,7 @@ public:
     uint32_t handle() const { return handle_; }
     uint64_t size() const { return size_; }
     uint64_t gpuAddress() const { return iova_; }
+    Gpu& gpu() const { return gpu_; }
     void* cpu() const { return cpu_; }      // write-combined: write it in order, read it rarely
 
 private:
@@ -161,7 +178,7 @@ void forgetSurfaceBuffers(const class Gpu* gpu);
 
 class Gpu {
 public:
-    explicit Gpu(std::unique_ptr<Transport> transport) : t_(std::move(transport)) {}
+    explicit Gpu(std::unique_ptr<Transport> transport) : processor_(transport->isProcessor()), t_(std::move(transport)) {}
     // (after every CommandQueue over it is gone: QueueHold)
     ~Gpu();
 
@@ -230,9 +247,13 @@ public:
     void cpuFini(const Bo& bo);
 
     Transport& transport() { return *t_; }
+    // whether this device's own processor does the work (Transport::isProcessor), and JOB given to it
+    bool isProcessor() const { return processor_; }
+    int run(std::function<void()> job, const std::vector<BoUse>& uses, uint32_t* fence);
 
 private:
     friend class Bo;
+    const bool processor_;
     struct PooledBo {
         uint32_t handle;
         uint32_t flags;

@@ -17,6 +17,9 @@ tags yet, so the current work is one section.
   the payload under its 64 MB. Tried against a stand-in for the phone, **not on one yet**.
   ([metal-plugin.md](Documentation/metal-plugin.md))
 
+- **Two shader functions corrected, on the Adreno too.** Packing and unpacking sRGB colours left out the sRGB curve, and
+  asking a texture for its level of detail read a pixel instead. No shader of the home screen uses either.
+
 ### For whoever brings up a phone
 
 - **Synaptics and Novatek touch screens on SPI, and the touch driver found out by asking.** A board lists `touch-spi`

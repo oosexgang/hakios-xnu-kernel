@@ -4,6 +4,8 @@
 #                        fake GPU (include/arcturus-engine/fake_gpu.hpp), which runs the command streams it is given
 #   make tsan            the same under ThreadSanitizer (out/host-thread/)
 #   make asan            the same under AddressSanitizer (out/host-address/)
+#   make compare MESA=1  the processor's executor against this Mac's GPU: shaders, textures and pictures (macOS only;
+#                        $(HOSTOUT)/compare --speed: how long a phone's full-screen layers take)
 #   make check           the tests, then the Metal plug-in (plugin/) on this Mac twice: as hackios-xnu-kernel builds it without
 #                        arcturus-engine, and with it (plugin/tests/arcturus-plugin-test.sh; macOS only)
 #   make ios             the library and the probe for iOS 16.5 on the phone (needs the iPhoneOS 16.5 SDK; THEOS
@@ -60,14 +62,16 @@ IOS_CXX   ?= $(XNUDEPS)/host/bin/xnu-clang++ -arch $(IOS_ARCH) -isysroot $(SDK) 
 IOS_AR    ?= llvm-ar --format=darwin rcs
 endif
 
-CORE      = src/pm4.cpp src/gpu.cpp src/command.cpp src/compute.cpp src/texture.cpp src/render.cpp src/link.cpp src/compiler.cpp src/metallib.cpp src/c_api.cpp
+CORE      = src/pm4.cpp src/gpu.cpp src/command.cpp src/compute.cpp src/texture.cpp src/render.cpp src/link.cpp src/compiler.cpp src/metallib.cpp src/c_api.cpp \
+	    src/compile_adreno.cpp src/cpu_compile.cpp src/cpu_exec.cpp src/cpu_texture.cpp src/cpu_device.cpp src/cpu_render.cpp
+INTERNAL  = src/compile.hpp src/render_shared.hpp
 HOST      = $(CORE) src/fake_gpu.cpp
 TESTS     = $(wildcard validation/*_test.cpp) validation/main.cpp
 
-.PHONY: test tsan asan check ios darwin clean sweep helper helper-test
+.PHONY: test tsan asan check compare ios darwin clean sweep helper helper-test
 
 # (and the front end's archive: a test binary linked before the front end changed passed or failed for the old one)
-$(HOSTOUT)/tests: $(HOST) $(TESTS) $(wildcard include/arcturus-engine/*.hpp) $(wildcard validation/fixtures/*.hpp) validation/test.hpp runtime/ca_paths.c runtime/ca_paths.h \
+$(HOSTOUT)/tests: $(HOST) $(INTERNAL) $(TESTS) $(wildcard include/arcturus-engine/*.hpp) $(wildcard validation/fixtures/*.hpp) validation/test.hpp runtime/ca_paths.c runtime/ca_paths.h \
 		$(if $(strip $(MESA)),$(MESA_BUILD)/src/compiler/air/libair.a)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -pthread -o $@ $(HOST) $(TESTS) $(HOSTLIBS)
@@ -75,7 +79,7 @@ $(HOSTOUT)/tests: $(HOST) $(TESTS) $(wildcard include/arcturus-engine/*.hpp) $(w
 # the metallib sweep (tools/sweep.cpp): every function of the libraries given through the compiler, the refusals counted;
 # `make sweep MESA=1` builds $(HOSTOUT)/sweep, then run it on the libraries where they lie (relinked when the front end's
 # archive changes, as the tests are: a sweep of the old front end reports refusals the new one does not make)
-$(HOSTOUT)/sweep: tools/sweep.cpp $(HOST) $(wildcard include/arcturus-engine/*.hpp) \
+$(HOSTOUT)/sweep: tools/sweep.cpp $(HOST) $(INTERNAL) $(wildcard include/arcturus-engine/*.hpp) \
 		$(if $(strip $(MESA)),$(MESA_BUILD)/src/compiler/air/libair.a)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -pthread -o $@ tools/sweep.cpp $(HOST) $(HOSTLIBS)
@@ -85,6 +89,15 @@ sweep: $(HOSTOUT)/sweep
 # (with the compiler in, compiler_test compiles every tools/kernels/*.ll against its fixture: their bitcode must be there)
 test: $(HOSTOUT)/tests $(if $(strip $(MESA)),$(KERNEL_BC))
 	$(HOSTOUT)/tests
+
+# (what the processor draws held to what a real GPU draws: validation/metal/compare.mm)
+$(HOSTOUT)/compare: validation/metal/compare.mm $(HOST) $(INTERNAL) $(wildcard include/arcturus-engine/*.hpp include/arcturus-engine/*.h) \
+		$(if $(strip $(MESA)),$(MESA_BUILD)/src/compiler/air/libair.a)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fobjc-arc -pthread -o $@ validation/metal/compare.mm $(HOST) $(HOSTLIBS) -framework Metal -framework Foundation
+
+compare: $(HOSTOUT)/compare
+	$(HOSTOUT)/compare
 
 tsan:
 	$(MAKE) test SAN=thread
@@ -114,14 +127,14 @@ IOS_LIBS     += $(ARCTURUS_ENGINE_IOS_MESA_LIBS)
 # command buffers', the device's and the library reader's, and an edit of a pass's bookkeeping in command.hpp emptied
 # the window server's cache as a compiler change would: 361 stages compiled again on the next boot)
 IOS_CACHE_HEADERS := $(filter-out %/command.hpp %/gpu.hpp %/pm4.hpp %/fake_gpu.hpp %/metallib.hpp,$(wildcard include/arcturus-engine/*.hpp))
-IOS_CACHE_BUILD := $(shell cat src/compiler.cpp $(IOS_CACHE_HEADERS) $(wildcard $(filter %.a,$(ARCTURUS_ENGINE_IOS_MESA_LIBS))) 2>/dev/null \
+IOS_CACHE_BUILD := $(shell cat src/compiler.cpp src/compile.hpp src/compile_adreno.cpp src/cpu_compile.cpp $(IOS_CACHE_HEADERS) $(wildcard $(filter %.a,$(ARCTURUS_ENGINE_IOS_MESA_LIBS))) 2>/dev/null \
 	| (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-24)
 ifneq ($(strip $(IOS_CACHE_BUILD)),)
 IOS_CXXFLAGS += -DARCTURUS_ENGINE_CACHE_BUILD='"$(IOS_CACHE_BUILD)"'
 endif
 endif
 
-out/ios/libarcturus-engine.a: $(CORE) src/fake_gpu.cpp src/iokit_transport.cpp $(wildcard include/arcturus-engine/*.hpp)
+out/ios/libarcturus-engine.a: $(CORE) src/fake_gpu.cpp src/iokit_transport.cpp $(INTERNAL) $(wildcard include/arcturus-engine/*.hpp)
 	@mkdir -p out/ios/obj
 	cd out/ios/obj && for f in $(CORE) src/fake_gpu.cpp src/iokit_transport.cpp; do \
 		$(IOS_CXX) $(IOS_CXXFLAGS) -I../../../include -c ../../../$$f || exit 1; done

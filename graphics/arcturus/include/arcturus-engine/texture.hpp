@@ -326,6 +326,10 @@ public:
     uint64_t flagAddress() const { return buffer_->gpuAddress() + ubwcOffset_; }
     uint32_t flagPitch() const { return ubwcPitch_; }
     uint32_t flagLayerSize() const { return ubwcLayerSize_; }
+    // the view's swizzle (MTLTextureSwizzle, Red 2 to Alpha 5 as they are) and a two-plane surface's second plane, from
+    // the start of buffer(): a GPU is given both in its descriptor, the processor's device asks
+    const uint8_t* swizzle() const { return swizzle_; }
+    SurfacePlane chroma() const { return chroma_; }
 
     // -replaceRegion:mipmapLevel:withBytes:bytesPerRow: for level 0: H rows of W pixels from BYTES, the caller's rows
     // BYTES_PER_ROW apart, into the texture's rows at (X, Y). False with *why when the region lies outside the texture
@@ -437,6 +441,7 @@ struct SamplerDesc {
 // life of its own on the GPU and freeing one needs no in-flight case.
 struct Sampler {
     uint32_t words[4] = {};
+    SamplerDesc desc;  // as it was asked for: what the processor's device samples by
     uint64_t id = 0;   // makeSampler's: what an argument buffer encodes for it (gpuResourceID), never 0
 };
 // the sampler makeSampler made with ID, as it was made (a copy kept for the process: samplers are 24 bytes and few);

@@ -7,7 +7,8 @@
 #include <unordered_map>
 #include <cstring>
 
-#ifdef ARCTURUS_ENGINE_MESA
+#include "arcturus-engine/target.hpp"
+#ifdef ARCTURUS_ENGINE_ADRENO
 // (Mesa's headers carry their own C++ guards)
 #include "fdl/freedreno_layout.h"
 #include "common/freedreno_dev_info.h"
@@ -472,6 +473,12 @@ const Sampler* samplerById(uint64_t id) {
 }
 
 std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::string* why) {
+    if (desc.compressed && gpu.isProcessor()) {
+        // (compression saves a GPU's memory bandwidth; the processor reads and writes rows)
+        TextureDesc plain = desc;
+        plain.compressed = false;
+        return make(gpu, plain, why);
+    }
     const FormatInfo* info = nullptr;
     uint64_t pitch = 0, bytes = 0;
     if (!plan(desc, &info, &pitch, &bytes, why)) {
@@ -480,7 +487,7 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
     if (desc.compressed) {
         // UBWC as Mesa lays it out for this chip (fdl6_layout with the tile mode and UBWC asked for, as turnip asks when
         // an image is optimal): the flag buffer first, then the tiled data, at offsets fdl gives
-#ifdef ARCTURUS_ENGINE_MESA
+#ifdef ARCTURUS_ENGINE_ADRENO
         if (desc.type != TextureType::k2D || desc.mipLevels != 1 || desc.samples != 1 ||
             (desc.format != PixelFormat::kRGBA8Unorm && desc.format != PixelFormat::kRGBA8UnormSrgb &&
              desc.format != PixelFormat::kBGRA8Unorm && desc.format != PixelFormat::kBGRA8UnormSrgb &&
@@ -505,7 +512,7 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
             if (staging == nullptr) return nullptr;
         }
         fd_dev_id id{};
-        id.chip_id = a6xx::kChipId;
+        id.chip_id = target().chip;
         const struct ::fd_dev_info* dev = ::fd_dev_info_raw(&id);
         fdl_layout l{};
         l.ubwc = true;
@@ -739,7 +746,7 @@ bool Texture::replace(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32
     if (desc_.samples != 1) {
         return refuse(why, "a multisample texture's samples are the GPU's alone: resolve it into a texture of one sample first (Metal refuses this too)");
     }
-    if (info_->depth) {
+    if (info_->depth && !buffer_->bo().gpu().isProcessor()) {
         return refuse(why, std::string("a ") + info_->name + " texture is tiled (TILE6_3): its bytes are not rows the CPU can address");
     }
     if (info_->twoPlane) {
@@ -769,7 +776,7 @@ bool Texture::read(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t 
     if (desc_.samples != 1) {
         return refuse(why, "a multisample texture's samples are the GPU's alone: resolve it into a texture of one sample first (Metal refuses this too)");
     }
-    if (info_->depth) {
+    if (info_->depth && !buffer_->bo().gpu().isProcessor()) {
         return refuse(why, std::string("a ") + info_->name + " texture is tiled (TILE6_3): its bytes are not rows the CPU can address");
     }
     if (info_->twoPlane) {
@@ -1530,6 +1537,7 @@ bool makeSampler(const SamplerDesc& d, Sampler* out, std::string* why) {
     f.bcolor = toColour ? d.borderColor : 0;
     TexSamp s = texSamp(f);
     for (uint32_t i = 0; i < kTexSampDwords; i++) out->words[i] = s.dword[i];
+    out->desc = d;
     {
         std::lock_guard<std::mutex> g(gIdLock);
         out->id = gNextId++;
