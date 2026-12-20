@@ -39,6 +39,11 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `gpu_exact` | gpu_exact=0: the core does not wait to be idle before it notes the time |
 | `gpu_log` | gpu_log=1: a line for every submission and the time the core spent on it |
 | `gpu_recover` | gpu_recover=1: a submission the core never finishes does not cost the rest of the run. |
+
+### `drivers/gpu/adreno_address.c`
+
+| Argument | What the source says |
+| --- | --- |
 | `gpu_va` | gpu_va: 0 (the default) as it has always been. |
 
 ### `drivers/gpu/adreno_core.c`
