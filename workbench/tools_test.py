@@ -299,7 +299,7 @@ class Repository(unittest.TestCase):
             return found
 
         loader = sources('arch/arm64/boot/src/*.c', 'arch/arm64/boot/src/*.h')
-        kernel = sources('drivers/board/*.c', 'drivers/board/*.h', 'include/board/*.h', 'include/uapi/board/*.h',
+        kernel = sources('drivers/*/*.c', 'drivers/*/*.h', 'include/board/*.h', 'include/uapi/board/*.h',
                          'arch/arm64/kernel/*.c', 'arch/arm64/kernel/*.h')
         ours, theirs = defines(loader), defines(kernel)
         both = sorted(set(ours) & set(theirs))

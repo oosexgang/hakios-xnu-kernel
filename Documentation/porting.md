@@ -204,7 +204,7 @@ and `phone_ufs_bench` says what the flash gives with 1 to 31 reads in flight; bo
 ## 6. Parts that need a driver
 
 Some parts are not a matter of addresses: a touch controller speaks its own protocol on its own bus,
-an amplifier has its own registers. These are drivers, in `drivers/board/`, and each has a
+an amplifier has its own registers. These are drivers, in `drivers/`, and each has a
 feature named after the part and the wiring it expects (`touch-goodix`, `haptic-aw86927`, ...).
 
 - If your phone has **the same part wired the same way**, list the feature and try it.

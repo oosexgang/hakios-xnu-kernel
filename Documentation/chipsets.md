@@ -91,7 +91,7 @@ reg of `qcom,ufshc`); both are read.
 
 ## The shared helpers on a new chip
 
-The common drivers and the part drivers reach the hardware through the helpers of `drivers/board/` (the table in
+The common drivers and the part drivers reach the hardware through the helpers of `drivers/soc/` (the table in
 [writing-a-driver.md](writing-a-driver.md#what-a-driver-has-at-hand) says what each gives a driver). On a chip nobody
 has run, this is what each takes from the SoC file and what it takes for granted of the chip. Where that does not
 hold, the helper is the place to work, not each driver that uses it.

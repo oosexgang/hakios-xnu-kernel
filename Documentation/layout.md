@@ -13,7 +13,8 @@ at their paths in the tree for the host's tests.
 | `arch/arm64/include/pexpert/` | `pexpert/pexpert/arm64/` | The machine's header (`BCM2837.h`). |
 | `arch/arm64/configs/` | `xnu/`: `config/` | `*_defconfig`: the boot arguments of each kind of run (`tools/defconfig.py`; `./bench` with `BENCH_DEFCONFIG`, `tools/qemu-kernel.sh --defconfig`). `xnu/`: the kernel's build configuration. |
 | `arch/arm64/tools/` | | `pacstrip` (arm64e made to run without pointer authentication), `a64census`. |
-| `drivers/board/`, `drivers/iokit/` | `bsd/dev/board/`, `iokit/Kernel/` | The drivers, and the stand-ins for Apple's closed kernel extensions. |
+| `drivers/`: `board/`, `soc/`, `input/`, `net/`, `gpu/` ... | `bsd/dev/board/` | The drivers, a directory for each kind, and what they share ([drivers/README.md](../drivers/README.md)). |
+| `drivers/iokit/` | `iokit/Kernel/` | The stand-ins for Apple's closed kernel extensions. |
 | `include/board/`, `include/external/` | `bsd/sys/board/`, `EXTERNAL_HEADERS/` | The headers user space shares; the headers of Apple's closed parts. |
 | `fs/apfs/`, `fs/ramfs/` | `bsd/miscfs/apfs/`, `ramfs/` | Our APFS, read and written, and the file system in memory. `tools/apfs/` makes and checks APFS images on this machine from the same sources. |
 | `crypto/` | `osfmk/minicrypto/` | The kernel's cryptography provider in place of corecrypto ([crypto.md](crypto.md)). |

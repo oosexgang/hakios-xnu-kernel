@@ -24,7 +24,7 @@ Each is one place in the example, but the one about waiting.
 
 ## What a driver has at hand
 
-Headers in `drivers/board/`. Each says in its first lines what it is for; each that touches
+Headers in `drivers/board/` (of every driver) and `drivers/soc/` (of a Snapdragon's). Each says in its first lines what it is for; each that touches
 hardware has a test of its own in `workbench/`.
 
 | Header | What it gives | Where the data is |
@@ -80,8 +80,8 @@ needs it. What each header takes for granted of a chip, for a chip nobody has ru
 
 ## Steps
 
-1. **Copy the example** to `drivers/board/NAME.c`. A driver works on any board from its
-   data; one of a single part is named after the part. `scripts/new-driver.py NAME` does this step and the
+1. **Copy the example** to `drivers/KIND/NAME.c`. A driver works on any board from its
+   data; one of a single part is named after the part. `scripts/new-driver.py NAME --in KIND` does this step and the
    mechanical half of step 4 -- the test copied, in `workbench/run.sh`'s list, the part in `MAINTAINERS` -- and
    prints the rest.
 2. **Data.** A part gets a feature: a `DARWIN_HAS_…` bit in `board/board.h`; in `tools/boards.py` the boot argument
@@ -94,7 +94,7 @@ needs it. What each header takes for granted of a chip, for a chip nobody has ru
 3. **Compile it** against an assembled tree, in a second, without the kernel toolchain:
 
    ```sh
-   kernel/syntax-check.sh --tree ../xnu-12377-darwin drivers/board/NAME.c
+   kernel/syntax-check.sh --tree ../xnu-12377-darwin drivers/KIND/NAME.c
    ```
 
 4. **Test it on the host.** Copy the example's test to `workbench/NAME_driver_test.c` and add its name to

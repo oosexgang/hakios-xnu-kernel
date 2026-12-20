@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# (part, its lines' prefix, what says it came up, what says it did not): each driver's own words (drivers/board/*.c)
+# (part, its lines' prefix, what says it came up, what says it did not): each driver's own words (drivers/*/*.c)
 PARTS = [
     ('Identity (loader)', 'identity', [r'from the payload \('], [r"the payload's is not one"]),
     ('GPU', 'adreno', [r'A PICTURE DRAWN BY THE GPU IS ON THE PANEL', r'the GPU runs'],

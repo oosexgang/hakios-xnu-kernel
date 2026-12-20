@@ -1,33 +1,10 @@
-# The phone's drivers, as drivers/board/drivers.c starts them. A driver chosen here is started; whether it then does
-# anything is still the board's (its features, its SoC file) and the boot arguments' to say (Documentation/drivers.md).
-#
-# Two kinds. The common ones work on every Snapdragon: what they need of a chip is its SoC file's addresses and the
-# versions its blocks report, nothing of one chip's in their code. The others are drivers of particular parts -- a GPU
-# generation, a radio, a codec, a camera block -- that a chip or a phone may or may not have.
+# What every driver stands on: which board this is, the list the drivers are started from, the log, registers, caches, waits.
+# The drivers themselves are beside this directory, a directory for each kind (drivers/Kconfig).
 
 config BOARD
 	def_bool y
 	help
 	  Which board this is and what it has (board/board.c): every other driver asks it. Not a choice.
-
-config INPUT_QUEUE
-	def_bool y
-	help
-	  /dev/darwin-touch, the queue every source of touches and keys feeds (board/input.c). Not a choice.
-
-# ---- the shared helpers: no choice of their own, on when a driver that uses them is ----------------------------
-
-menu "Common to every Snapdragon"
-
-endmenu
-
-menu "Parts of particular chips and phones"
-
-endmenu
-
-menu "The emulator (QEMU)"
-
-endmenu
 
 menu "Debugging"
 

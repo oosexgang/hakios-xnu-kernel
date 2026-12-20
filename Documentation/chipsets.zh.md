@@ -86,7 +86,7 @@ reg）；两者都能读取。
 
 ## 新芯片上的共用辅助头文件
 
-通用驱动和部件驱动都通过 `drivers/board/` 中的辅助头文件访问硬件（[writing-a-driver.zh.md](writing-a-driver.zh.md)
+通用驱动和部件驱动都通过 `drivers/soc/` 中的辅助头文件访问硬件（[writing-a-driver.zh.md](writing-a-driver.zh.md)
 中的表格说明每个头文件为驱动提供什么）。对于一颗没人运行过的芯片，下表说明每个头文件从 SoC 文件中取得什么、对芯片
 默认了什么。如果默认的情况不成立，要修改的是这个辅助头文件，而不是每个使用它的驱动。
 

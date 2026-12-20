@@ -56,7 +56,7 @@ POCO X5 Pro 的 U-Boot 途径，见组织的 `hakios-uefi` 仓库（其中的 U-
 | 层 | 位置 | 何时改动 |
 | --- | --- | --- |
 | **设备数据** | 每台手机一个设备包（`NAME/board.dts` 和 `NAME/soc.dtsi`，保存在 `devices` 分支上） | 新手机，或新 SoC。没有代码。 |
-| **部件的驱动** | `drivers/board/`、`drivers/iokit/` | 手机上有一个还没有人写驱动的部件（触摸控制器、功放）。 |
+| **部件的驱动** | `drivers/` | 手机上有一个还没有人写驱动的部件（触摸控制器、功放）。 |
 | **移植本身** | `kernel/patches/`、`kernel/overlay/` 的其余部分、`arch/arm64/boot/`、`darwin/` | Apple 的内核或 Darwin 变了，或者移植有了新的认识。对所有设备都相同。 |
 
 目标是：一台新手机，无论 SoC 已知还是全新，都只需改动第一行。还做不到的地方，[drivers.md](drivers.md) 逐个驱动
@@ -133,12 +133,12 @@ overlay 提供的内容，按启动时遇到的顺序：
 4. **驱动**（`bsd/dev/`）：显示和 GPU、触摸、按键、电池、声音、摄像头、Wi-Fi、存储、CPU 调频、背光、温控。每个
    驱动在其启动参数要求之前什么也不做。它们都从一个列表 `drivers/board/drivers.c` 启动，`bsd_init()` 调用它一次：
    这个列表不了解任何板子，由驱动自己决定是否有事可做。
-5. **驱动共用的部分**（`drivers/board/` 的头文件）：板子的数据、日志、寄存器、等待、SoC 的引脚、PMIC 仲裁器的
+5. **驱动共用的部分**（`drivers/board/` 和 `drivers/soc/` 的头文件）：板子的数据、日志、寄存器、等待、SoC 的引脚、PMIC 仲裁器的
    协议、RPMh 的命令数据库和对它的请求、通往其他处理器的途径（共享内存、SMP2P、GLINK 的队列和消息、QRTR 的帧格式、
    DSP 的固件镜像、mailbox）。其他处理器发来的内容在这里统一检查一次，而不是在每个与它通信的驱动中各查一次。每一项
    只写一次，有逻辑的部分在主机上测试；[writing-a-driver.zh.md](writing-a-driver.zh.md) 列出了它们。
 
-命名：移植添加到内核的东西放在 `board/` 目录中（`drivers/board/`、`include/board/`），或者以自己的名字放在 Apple
+命名：移植添加到内核的东西放在自己的目录中（`drivers/`、`include/board/`，在内核树中是 `board/`），或者以自己的名字放在 Apple
 文件旁边（`drivers/iokit/BoardGPU.cpp`、`arch/arm64/kernel/psci_smp.c`）；符号名为 `darwin_*`（`/dev/darwin-touch`、
 `DarwinGPU` 服务）。文件按其功能命名；某个部件的驱动以该部件命名。代码中没有任何名字说明它是为哪台手机写的：
 那是板子要说的。

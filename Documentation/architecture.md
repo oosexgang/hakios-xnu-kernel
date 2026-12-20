@@ -43,7 +43,7 @@ For the POCO X5 Pro's U-Boot path, see the organization's `hakios-uefi` reposito
 | Layer | Where | Changes when |
 | --- | --- | --- |
 | **Device data** | A device package per phone (`NAME/board.dts` and `NAME/soc.dtsi`, kept on the `devices` branch) | A new phone, or a new SoC. No code. |
-| **Drivers for parts** | `drivers/board/`, `drivers/iokit/` | A phone has a part nobody wrote a driver for yet (a touch controller, an amplifier). |
+| **Drivers for parts** | `drivers/` | A phone has a part nobody wrote a driver for yet (a touch controller, an amplifier). |
 | **The port itself** | `kernel/patches/`, the rest of `kernel/overlay/`, `arch/arm64/boot/`, `darwin/` | Apple's kernel or Darwin changes, or the port learns something new. Same for every device. |
 
 The aim is that a new phone, on a known SoC or a new one, is a change to the first row only. Where that is not yet true, [drivers.md](drivers.md) says so driver by driver.
@@ -127,7 +127,7 @@ What the overlay provides, in the order a boot meets it:
    CPU frequency, backlight, thermal. Each does nothing until its boot argument asks. All of them
    are started from one list, `drivers/board/drivers.c`, which `bsd_init()` calls once: the list
    has no knowledge of any board, a driver decides for itself whether it has anything to do.
-5. **What the drivers share** (the headers of `drivers/board/`): the board's data, the log, registers, waits,
+5. **What the drivers share** (the headers of `drivers/board/` and `drivers/soc/`): the board's data, the log, registers, waits,
    the SoC's pins, the PMIC arbiter's protocol, RPMh's command database and a request to it, the
    way to the other processors (their shared memory, SMP2P, GLINK's queues and messages, QRTR's
    framing, a DSP's firmware image, the mailbox). What another processor sends is checked there, once,
@@ -135,8 +135,8 @@ What the overlay provides, in the order a boot meets it:
    on the host;
    [writing-a-driver.md](writing-a-driver.md) lists them.
 
-Naming: what the port adds to the kernel lives in `board/` directories (`drivers/board/`,
-`include/board/`) or beside Apple's files under its own name (`drivers/iokit/BoardGPU.cpp`,
+Naming: what the port adds to the kernel lives in directories of its own (`drivers/`,
+`include/board/`; `board/` in the kernel's tree) or beside Apple's files under its own name (`drivers/iokit/BoardGPU.cpp`,
 `arch/arm64/kernel/psci_smp.c`); the symbols are `darwin_*` (`/dev/darwin-touch`, the `DarwinGPU` service).
 Files are named for what they do; a driver of one part is named after the part. No name in the code
 says which phone it is for: that is the board's to say.

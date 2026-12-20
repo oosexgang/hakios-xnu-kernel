@@ -1,19 +1,25 @@
-# The drivers: the phone's hardware (drivers/board/, bsd/dev/board/ in the kernel's tree) and the stand-ins for Apple's
-# closed kernel extensions Darwin's programs talk to (drivers/iokit/, iokit/Kernel/).
+# The drivers: the phone's hardware, a directory for each kind, and the stand-ins for Apple's closed kernel extensions
+# Darwin's programs talk to (drivers/iokit/). In the kernel's tree the first are one directory, bsd/dev/board/, and the
+# last iokit/Kernel/ (kernel/lib.sh).
+#
+# A driver chosen here is started (drivers/board/drivers.c); whether it then does anything is still the board's (its
+# features, its SoC file) and the boot arguments' to say (Documentation/drivers.md). Some work on every Snapdragon: what
+# they need of a chip is its SoC file's addresses and the versions its blocks report. The others are drivers of particular
+# parts -- a GPU generation, a radio, a codec, a camera block -- that a chip or a phone may or may not have.
 
 source "drivers/board/Kconfig"
+source "drivers/soc/Kconfig"
+source "drivers/cpufreq/Kconfig"
+source "drivers/power/Kconfig"
+source "drivers/storage/Kconfig"
 source "drivers/virtio/Kconfig"
 source "drivers/input/Kconfig"
 source "drivers/sensors/Kconfig"
-source "drivers/power/Kconfig"
-source "drivers/cpufreq/Kconfig"
-source "drivers/gpu/Kconfig"
 source "drivers/video/Kconfig"
+source "drivers/gpu/Kconfig"
 source "drivers/sound/Kconfig"
 source "drivers/media/Kconfig"
-source "drivers/bluetooth/Kconfig"
 source "drivers/net/Kconfig"
+source "drivers/bluetooth/Kconfig"
 source "drivers/modem/Kconfig"
-source "drivers/storage/Kconfig"
-source "drivers/soc/Kconfig"
 source "drivers/iokit/Kconfig"
