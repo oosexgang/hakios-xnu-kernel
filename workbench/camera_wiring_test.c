@@ -352,7 +352,7 @@ pgpio_only_anothers_channel(void)
 	CHECK(pgpio_found && !pgpio_writable && pgpio_channel == 4, "channel 4, not ours: %u", pgpio_channel);
 	CHECK(pgpio_read(PGPIO_TYPE, &type) == NULL && type == 0x10, "read: %#x", type);
 	CHECK(!pgpio_put(PGPIO_MODE_CTL, 1, false) && spmi.writes == 0 && spmi.denied == 0, "not written, not even tried");
-	CHECK(broken && logged("a write to the PMIC that may not be made"), "and given up: %s", log_text);
+	CHECK(camera_broken && logged("a write to the PMIC that may not be made"), "and given up: %s", log_text);
 }
 
 /* of all its registers five may be written, and only those */
@@ -366,7 +366,7 @@ pgpio_five_registers(void)
 	for (unsigned reg = 0; reg < 256; reg++) {
 		bool put;
 
-		broken = false;
+		camera_broken = false;
 		put = pgpio_put((uint8_t)reg, 0, false);
 		allowed += put;
 		CHECK(put == (reg == 0x40 || reg == 0x41 || reg == 0x42 || reg == 0x44 || reg == 0x46), "register %#x", reg);
@@ -390,7 +390,7 @@ pgpio_dropped(void)
 	spmi.drop_writes = 2;
 	CHECK(pgpio_put(PGPIO_EN_CTL, 0x80, false) && pgpio_model.reg[PGPIO_EN_CTL] == 0x80, "two writes dropped, the third made");
 	spmi.drop_writes = 3;
-	CHECK(!pgpio_put(PGPIO_EN_CTL, 0x00, false) && pgpio_model.reg[PGPIO_EN_CTL] == 0x80 && broken, "three dropped: not written");
+	CHECK(!pgpio_put(PGPIO_EN_CTL, 0x00, false) && pgpio_model.reg[PGPIO_EN_CTL] == 0x80 && camera_broken, "three dropped: not written");
 }
 
 /* a register that does not take what is written; a channel that is somebody else's by now: given up */
@@ -403,7 +403,7 @@ pgpio_given_up(void)
 	arbiter_and_gpio();
 	pgpio_find();
 	pgpio_model.written = keeps_nothing;
-	CHECK(!pgpio_put(PGPIO_DIG_PULL_CTL, 5, false) && broken, "not taken");
+	CHECK(!pgpio_put(PGPIO_DIG_PULL_CTL, 5, false) && camera_broken, "not taken");
 	CHECK(logged("the PM8008i's reset GPIO 0x42 <- 0x05: does not read back (reads 0x00)"), "said: %s", log_text);
 	pgpio_model.written = NULL;
 	CHECK(!pgpio_put(PGPIO_DIG_PULL_CTL, 5, false) && pgpio_model.reg[PGPIO_DIG_PULL_CTL] == 0, "once given up, nothing more");
@@ -455,23 +455,23 @@ pm8008_whitelist(void)
 	for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
 		unsigned before = accesses, said = said_times("not to be written");
 
-		broken = false;
+		camera_broken = false;
 		CHECK(!pm8008_put(refused[i].address, refused[i].reg, 0, false) && accesses == before &&
-		    said_times("not to be written") == said + 1 && broken, "%s: refused, said, the bus untouched", refused[i].what);
+		    said_times("not to be written") == said + 1 && camera_broken, "%s: refused, said, the bus untouched", refused[i].what);
 	}
 	static const uint16_t allowed[] = { LDO_BASE(2) + LDO_VSET_LB, LDO_BASE(2) + LDO_VSET_UB, LDO_BASE(3) + LDO_MODE_CTL1,
 		LDO_BASE(5) + LDO_ENABLE };
 	for (unsigned i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
 		unsigned said = said_times("not to be written");
 
-		broken = false;
+		camera_broken = false;
 		(void)pm8008_put(PM8008_REGULATORS, allowed[i], 0, false);
 		CHECK(said_times("not to be written") == said, "register %#x of the sensor's LDOs: not refused", allowed[i]);
 	}
-	broken = false;
+	camera_broken = false;
 	(void)pm8008_put(PM8008_CHIP, MISC_CHIP_ENABLE, 0, false);
 	CHECK(said_times("not to be written") == sizeof(refused) / sizeof(refused[0]), "the chip's enable: not refused");
-	broken = true;
+	camera_broken = true;
 	CHECK(!pm8008_put(PM8008_CHIP, MISC_CHIP_ENABLE, 0, false), "after a fault: not even the enable");
 	/* (what switches the rails off after a fault writes all the same) */
 	{
@@ -482,10 +482,10 @@ pm8008_whitelist(void)
 	}
 	/* the first LDO and the seventh, when they are the sensor's (the wide one's vdig, the macro's vana) */
 	hw = &sensors[1];
-	broken = false;
+	camera_broken = false;
 	(void)pm8008_put(PM8008_REGULATORS, LDO_BASE(1) + LDO_ENABLE, 0, false);
 	hw = &sensors[0];
-	broken = false;
+	camera_broken = false;
 	(void)pm8008_put(PM8008_REGULATORS, LDO_BASE(7) + LDO_ENABLE, 0, false);
 	CHECK(said_times("not to be written") == sizeof(refused) / sizeof(refused[0]), "LDO1 and LDO7 when they are the sensor's: not refused");
 }
@@ -505,24 +505,24 @@ camcc_whitelist(void)
 	const uint32_t refused[] = { PLL2_BASE - 4, PLL2_BASE + PLL2_STATUS + 4, MCLK_D + 4, MCLK_CBCR + 4, TITAN_TOP_GDSCR + 4, 0 };
 
 	for (unsigned i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
-		broken = false;
-		CHECK(camcc_put(allowed[i], 0x5a5a0000u + i, ~0u) && camcc_memory[allowed[i] / 4] == 0x5a5a0000u + i && !broken,
+		camera_broken = false;
+		CHECK(camcc_put(allowed[i], 0x5a5a0000u + i, ~0u) && camcc_memory[allowed[i] / 4] == 0x5a5a0000u + i && !camera_broken,
 		    "%#x: written and read back", allowed[i]);
 	}
 	for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
 		unsigned before = camcc_writes;
 
-		broken = false;
-		CHECK(!camcc_put(refused[i], 0x77, ~0u) && camcc_writes == before && broken && camcc_memory[refused[i] / 4] != 0x77,
+		camera_broken = false;
+		CHECK(!camcc_put(refused[i], 0x77, ~0u) && camcc_writes == before && camera_broken && camcc_memory[refused[i] / 4] != 0x77,
 		    "%#x: refused, nothing written", refused[i]);
 	}
 	CHECK(said_times("a camcc register that is not to be written") == sizeof(refused) / sizeof(refused[0]), "each said");
 	/* one that does not keep what is written: a fault; one whose other bits differ, where only some are looked at: not */
-	broken = false;
+	camera_broken = false;
 	camcc_deaf = MCLK_M;
-	CHECK(!camcc_put(MCLK_M, 0x1234, ~0u) && broken && logged("but it reads 0x5a5a0003"), "not as written: %s", log_text);
-	broken = false;
-	CHECK(camcc_put(MCLK_M, 0x5a5a0001, 1) && !broken, "the bit looked at is as written");
+	CHECK(!camcc_put(MCLK_M, 0x1234, ~0u) && camera_broken && logged("but it reads 0x5a5a0003"), "not as written: %s", log_text);
+	camera_broken = false;
+	CHECK(camcc_put(MCLK_M, 0x5a5a0001, 1) && !camera_broken, "the bit looked at is as written");
 	camcc_deaf = -1;
 	/* a bit waited for: found at once, or not in the time given */
 	camcc_memory[MCLK_CBCR / 4] = 0x80000001u;
@@ -562,7 +562,7 @@ mclk_put_back(void)
 	for (unsigned r = 0; r < 4; r++) {
 		camcc_memory[MCLK_CFG_RCGR / 4 + r] = found[r];
 	}
-	CHECK(mclk_on(24000) && !broken, "on at 24 MHz: %s", log_text);
+	CHECK(mclk_on(24000) && !camera_broken, "on at 24 MHz: %s", log_text);
 	CHECK(mclk_taken[0] != found[0] && (mclk_taken[1] & 0xff) == 1, "PLL2's configuration taken: cfg %#x m %#x", mclk_taken[0],
 	    mclk_taken[1]);
 	mclk_off();
@@ -589,7 +589,7 @@ titan_rcg_put_back(void)
 	cfg = CAMERA.slow_ahb_rcg + 4;
 	camcc_garbled = cfg;
 	camcc_memory[cfg / 4] = found;
-	CHECK(!clocks_up() && broken && logged("did not read back"), "refused: %s", log_text);
+	CHECK(!clocks_up() && camera_broken && logged("did not read back"), "refused: %s", log_text);
 	CHECK(camcc_memory[cfg / 4] != found, "written");
 	clocks_down();
 	CHECK(camcc_memory[cfg / 4] == found, "put back as found: %#x", camcc_memory[cfg / 4]);
@@ -669,12 +669,12 @@ ldo_past_seventh(void)
 	CHECK(sensors_from_board(), "the board's sensors");
 	select_sensor(2);
 	before = accesses;
-	CHECK(!ldo_on(8, 2800) && broken && accesses == before, "LDO8: refused, the bus untouched (%u accesses)", accesses - before);
+	CHECK(!ldo_on(8, 2800) && camera_broken && accesses == before, "LDO8: refused, the bus untouched (%u accesses)", accesses - before);
 	CHECK(logged("PM8008i LDO8: the chip has LDO1 to LDO7"), "said: %s", log_text);
-	broken = false;
-	CHECK(!ldo_on(9, 1200) && broken && accesses == before, "LDO9: refused");
-	broken = false;
-	CHECK(!ldo_on(0, 2800) && broken && accesses == before, "LDO0: refused");
+	camera_broken = false;
+	CHECK(!ldo_on(9, 1200) && camera_broken && accesses == before, "LDO9: refused");
+	camera_broken = false;
+	CHECK(!ldo_on(0, 2800) && camera_broken && accesses == before, "LDO0: refused");
 	ldo_off(8);
 	ldo_off(9);
 	ldo_off(0);
@@ -700,7 +700,7 @@ csiphy_past_fourth(void)
 	CHECK(csiphy == CSIPHY_PHYS(DARWIN_CAMERA_CLOCKS - 1), "CSIPHY %u at %#lx: %#lx", DARWIN_CAMERA_CLOCKS - 1,
 	    (unsigned long)CSIPHY_PHYS(DARWIN_CAMERA_CLOCKS - 1), (unsigned long)csiphy);
 	select_sensor(2);
-	broken = false;
+	camera_broken = false;
 	(void)titan_up();
 	CHECK(csiphy == CSIPHY_PHYS(0), "the front one's, CSIPHY 0, after it");
 }
@@ -793,8 +793,8 @@ rails_given_back(void)
 	CHECK(rpmh_triggers == 2 && last_sent(from, CX_AT, 0) && last_sent(from, MX_AT, 0), "given back: %u requests", rpmh_triggers);
 	CHECK(rails_voted, "not answered: still to be given back");
 	rpmh_deaf = false;
-	level = 5;
-	tlmm = 0x1000;                  /* (what quiesce looks at to know the camera was started) */
+	camera_level = 5;
+	camera_tlmm = 0x1000;                  /* (what quiesce looks at to know the camera was started) */
 	from = rpmh_sends;
 	darwin_camera_quiesce();
 	CHECK(rpmh_triggers == 3 && last_sent(from, CX_AT, 0) && last_sent(from, MX_AT, 0) && !rails_voted,
@@ -802,7 +802,7 @@ rails_given_back(void)
 	titan_down();
 	CHECK(rpmh_triggers == 3, "not again");
 	rpmh_busy = true;
-	leaving = false;
+	camera_leaving = false;
 	CHECK(!rails(true) && !rails_voted, "the TCS busy: nothing sent, nothing voted");
 }
 
@@ -838,7 +838,7 @@ mode_past_limits(void)
 	CHECK(logged("mode 1 (12000x9000, 30.000 frames/s) is more than the sessions take"), "said: %s", log_text);
 	CHECK(!darwin_select(2, 2) && darwin_mode_n == 3, "120 frames a second asked for: refused");
 	CHECK(darwin_select(2, 0) && darwin_mode_n == 0 && darwin_mode->width == 1600, "one within: taken");
-	CHECK(!broken, "nothing given up");
+	CHECK(!camera_broken, "nothing given up");
 }
 
 /*
