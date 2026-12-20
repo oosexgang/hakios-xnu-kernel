@@ -99,7 +99,7 @@ reg）；两者都能读取。
 | `board/cmd_db.h` | `rpmh { cmd-db, cmd-db-size }` | 命令数据库的格式与 Linux `cmd-db.c` 读取的相同 | 无需处理；其中的名称属于芯片及其 PMIC（`ddr=1` 和 `speaker_probe=1` 会打印数据库中有的名称） |
 | `board/rpmh.h` | `rpmh { rsc, tcs-offset }` | 定序器的第一个槽组是 active 槽组 | 如果设备树的 `qcom,tcs-config` 把别的类型列在前面，`new --dts` 会说明 |
 | `board/ipc.h` | `ipc { aoss, ipcc }` | 常开处理器的 QMP 邮箱，以及各处理器互相通知所用的 IPCC 模块（`qcom,ipcc`） | 缺少其中之一的设备树不会得到 `ipc { }`（其余都找到时，会提示缺少什么）：与其他处理器通信的驱动（`adsp`、`wifi-wcn6750`）不能列入 |
-| `board/smem.h`、`smp2p.h`、`glink_queue.h`、`qrtr_frame.h`、`mdt.h`、`scm.h` | `ipc { smem, smem-size, smem-lock }`（用于 `smem.h`） | Linux 中高通的格式和协议：共享内存、SMP2P、GLINK、QRTR、拆分的固件镜像、TrustZone 调用。不涉及任何芯片的寄存器 | 无需处理；哪个处理器、哪个镜像、哪个 TrustZone 编号由各个驱动决定 |
+| `board/smem.h`、`smp2p.h`、`glink.h`、`qrtr_frame.h`、`mdt.h`、`scm.h` | `ipc { smem, smem-size, smem-lock }`（用于 `smem.h`） | Linux 中高通的格式和协议：共享内存、SMP2P、GLINK、QRTR、拆分的固件镜像、TrustZone 调用。不涉及任何芯片的寄存器 | 无需处理；哪个处理器、哪个镜像、哪个 TrustZone 编号由各个驱动决定 |
 | `board/smmu.h` | `smmu { apps }`，以及各部件的流 | Arm MMU-500（设备树中的 `qcom,qsmmu-v500`、`qcom,...-smmu-500`、`arm,mmu-500`） | 流由芯片决定：各部件节点的 `iommus` |
 | `board/cpufreq_hw.h` | `cpufreq { }` | EPSS 或 OSM 的布局 | 见上文“核心的调频模块” |
 | `board/geni_spi.h` | 板子的 `touch { serial-engine }` | Linux `qcom-geni-se.c` 所驱动的 QUPv3 串行引擎（GENI），以及引擎时钟的来源：晶振、600 MHz 的 GPLL0 及其一半（`rcg_rate()`） | 如果芯片的 GCC 用别的来源给引擎供时钟，需要把它们加进 `rcg_rate()`：`tools/qupclocks.py` 会显示芯片 `gcc-CODENAME.c` 中该引擎的时钟 |

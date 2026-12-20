@@ -339,6 +339,8 @@ F:	drivers/board/text.h
 F:	drivers/board/ipc.h
 F:	drivers/board/aop_mailbox.h
 F:	drivers/board/glink_queue.h
+F:	drivers/board/glink.c
+F:	drivers/board/glink.h
 F:	drivers/board/qrtr_frame.h
 F:	drivers/board/qmi.c
 F:	include/board/qmi.h
@@ -360,6 +362,7 @@ T:	workbench/text_test.c
 T:	workbench/ipc_test.c
 T:	workbench/aop_mailbox_test.c
 T:	workbench/glink_queue_test.c
+T:	workbench/glink_test.c
 T:	workbench/qrtr_frame_test.c
 T:	workbench/qmi/run.sh
 
