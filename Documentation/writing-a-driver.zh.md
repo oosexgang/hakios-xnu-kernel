@@ -47,6 +47,7 @@
 | `board/smp2p.h` | SMP2P 条目的结构，以及按名称取其中的一个字：两个处理器如何互相告知状态。 | — |
 | `board/glink_queue.h` | GLINK 在这块内存中所用的两个队列：标记的算术、消息的命令以及每条消息的长度。 | — |
 | `board/mdt.h` | 高通拆分处理器固件镜像的方式：检查头文件、它的各个段、哪些要加载，以及每个段是否位于该处理器的内存中。 | 板子的 `adsp { }`、`wifi { }`（内存） |
+| `board/text.h` | `darwin_printable()`：把其他处理器或网络写来的文本变得适合写入日志和 sysctl：不可打印的字节显示为 `?`。 | — |
 | `board/smmu.h` | SMMU（MMU-500）的寄存器：流匹配、上下文 bank、转换设置。 | `smmu { }`（它在哪里，以及各部件的流） |
 | `board/scm.h` | `darwin_scm_call()`：对 TrustZone 的调用，被抢占时重新发起；外设认证服务的调用。 | — |
 | `board/qrtr_frame.h` | 经由 GLINK 到达的 QRTR 数据报：两种版本的头部，以及数据报的字节在哪里。 | — |

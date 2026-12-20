@@ -105,6 +105,7 @@
 #include "cache.h"
 #include "board.h"
 #include "time.h"
+#include "text.h"
 
 /* What the Wi-Fi's DSP and this one both use (board/wifi.c). */
 extern lck_mtx_t darwin_aop_mailbox_lock;
@@ -178,29 +179,6 @@ tell(const char *format, ...)
 	return length;
 }
 #define printf say
-
-/*
- * Text the DSP writes (its last words, the names of its entries and of the channels it opens), made fit
- * for the log, as board/wifi.c makes the Wi-Fi DSP's: at most `size` bytes of `from`, up to a zero, into
- * `to`, every byte that is not printable ASCII (0x20 to 0x7e) a '?', so that none of it moves the
- * console's cursor, colours it or begins a line of its own in the log the loader shows. `to` may be
- * `from`. Returns `to`.
- */
-static char *
-printable(char *to, size_t to_size, const void *from, size_t size)
-{
-	const uint8_t *in = from;
-	size_t n;
-
-	if (to_size == 0) {
-		return to;
-	}
-	for (n = 0; n < size && n < to_size - 1 && in[n] != 0; n++) {
-		to[n] = in[n] >= 0x20 && in[n] <= 0x7e ? (char)in[n] : '?';
-	}
-	to[n] = 0;
-	return to;
-}
 
 static bool
 option(const char *name)
@@ -415,7 +393,7 @@ show_words(const char *prefix, const struct smp2p *words)
 	for (unsigned i = 0; i < words->valid && i < 16 && at < (int)sizeof(line) - 40; i++) {
 		char name[sizeof(words->entry[i].name) + 1];
 
-		at += snprintf(line + at, sizeof(line) - (size_t)at, " %s = %#x;", printable(name, sizeof(name), words->entry[i].name,
+		at += snprintf(line + at, sizeof(line) - (size_t)at, " %s = %#x;", darwin_printable(name, sizeof(name), words->entry[i].name,
 		    sizeof(words->entry[i].name)), words->entry[i].value);
 	}
 	printf("adsp: %u: %s: SMP2P version %u, features %#x, from processor %u to %u, flags %#x, %u of %u entries:%s\n", step, prefix,
@@ -434,7 +412,7 @@ show_crash_reason(void)
 	}
 	bzero(text, sizeof(text));
 	smem_peek(at, text, size < sizeof(text) - 1 ? size : sizeof(text) - 1);
-	printable(text, sizeof(text), text, sizeof(text));
+	darwin_printable(text, sizeof(text), text, sizeof(text));
 	if (text[0] == 0) {
 		tell("adsp: %u: item %u, the DSP's last words (%u bytes): none\n", step, ITEM_CRASH_REASON, size);
 	} else {
@@ -1900,7 +1878,7 @@ glink_pump(void)
 				}
 			}
 			if (channel == NULL) {
-				printable(name, sizeof(name), name, sizeof(name));      /* (for the log, here and in step 9's) */
+				darwin_printable(name, sizeof(name), name, sizeof(name));      /* (for the log, here and in step 9's) */
 				printf("adsp: glink: the DSP opens \"%s\" as its channel %u: left unanswered, nobody here speaks it\n", name,
 				    message.param1);
 				for (unsigned i = 0; i < 4; i++) {
@@ -3152,7 +3130,7 @@ step_queues(void)
 			length += message.param2;
 		}
 		printf("adsp: %u:   in the DSP's queue at %#x: %s %u %#x %s\n", step, at, glink_name(message.command), message.param1,
-		    message.param2, printable(name, sizeof(name), name, sizeof(name)));
+		    message.param2, darwin_printable(name, sizeof(name), name, sizeof(name)));
 		if (message.command != GLINK_VERSION && message.command != GLINK_OPEN) {
 			break;
 		}

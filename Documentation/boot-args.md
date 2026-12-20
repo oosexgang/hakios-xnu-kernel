@@ -437,7 +437,7 @@ beside the code, so the file named in each heading has the full explanation.
 | `modem_wait` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
 | `soc_cmd_db` | — |
 | `soc_imem` | — |
-| `soc_ipa_fw` | on the first phone, something else on another SoC); soc_ipa_fw= overrides the name |
+| `soc_ipa_fw` | on the first phone, something else on another SoC); soc_ipa_fw= overrides the name, of every part of it |
 | `soc_ipa_stream` | — |
 | `soc_ipa_stream_uc` | — |
 | `soc_mpss_mem` | — |
