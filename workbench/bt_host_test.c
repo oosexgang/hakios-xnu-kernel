@@ -1,5 +1,5 @@
 /*
- * Darwin's side of Bluetooth (drivers/board/bt_host.c), run as a host program: its kernel control
+ * Darwin's side of Bluetooth (drivers/bluetooth/bt_host.c), run as a host program: its kernel control
  * com.apple.uart.sk.bluetooth, called as XNU's sockets call it, in front of a controller that keeps what it is sent.
  * Skywalk is a stand-in that never opens a channel (fakekernel/skywalk), so what reaches the controller is what was
  * written to the socket. What is tested: one socket at a time -- a second is refused while one is connected, and the

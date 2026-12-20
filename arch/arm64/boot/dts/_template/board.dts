@@ -344,7 +344,7 @@
 		// nvm = "msnv11.bin";          // its configuration, sent after the patch; without either the ROM runs as it is
 	// };
 
-	// A WCN6750's Bluetooth wired as redwood has it (feature "bluetooth-wcn6750", drivers/board/bt_wcn6750.c): the
+	// A WCN6750's Bluetooth wired as redwood has it (feature "bluetooth-wcn6750", drivers/bluetooth/bt_wcn6750.c): the
 	// pins, clock votes and supplies are that phone's, so only a phone wired the same way lists it; the clock
 	// controller, the pins and RPMh are the SoC file's. bt=2 hands the controller to Darwin.
 	// bt-wcn6750 {

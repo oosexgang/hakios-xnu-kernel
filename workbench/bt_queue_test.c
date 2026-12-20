@@ -1,5 +1,5 @@
 /*
- * The two queues between bluetoothd and the controller (drivers/board/bt_queue.h), as they are: the line of what
+ * The two queues between bluetoothd and the controller (drivers/bluetooth/bt_queue.h), as they are: the line of what
  * bluetoothd wrote, whole packets taken from its front, and the ring of packets for bluetoothd, each in and out whole
  * across the ring's end -- held, at the end, to a plain list of packets over thousands of steps.
  *

@@ -123,7 +123,7 @@ tools/boards.py compare renoir --dts device-tree.dts        # a board and its So
 `bt=-1` 观察；`bt=1` 只上电和识别。在没有歧义时，`tools/boards.py new --dts` 会提取蓝牙子节点的 UART 以及 PMIC/TLMM
 GPIO 引用。没有 UART 关联的厂商电源节点需要手工对应；时钟投票和资源名仍需对照时钟和电源驱动检查。每个键见模板。
 
-像 redwood 那样接线的 WCN6750 有自己的驱动（功能 `bluetooth-wcn6750`，`drivers/board/bt_wcn6750.c`）：它的引脚、
+像 redwood 那样接线的 WCN6750 有自己的驱动（功能 `bluetooth-wcn6750`，`drivers/bluetooth/bt_wcn6750.c`）：它的引脚、
 时钟投票和电源是那台手机的，所以板子只需说明它的 UART 在哪里，即带串口引擎及其 QUP wrapper 的 `bt-wcn6750 { }`；
 时钟控制器、引脚和 RPMh 由 SoC 文件提供。
 

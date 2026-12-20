@@ -123,7 +123,7 @@ millivolts, and the RF VRM clock name. `bt=-1` inspects first; `bt=1` powers and
 unambiguous. Vendor power nodes without a UART link require manual association; clock votes and
 resource names still need checking against the clock/power drivers. See the template for every key.
 
-A WCN6750 wired as redwood's has a driver of its own (feature `bluetooth-wcn6750`, `drivers/board/bt_wcn6750.c`): its
+A WCN6750 wired as redwood's has a driver of its own (feature `bluetooth-wcn6750`, `drivers/bluetooth/bt_wcn6750.c`): its
 pins, clock votes and supplies are that phone's, so the board names only where its UART is, `bt-wcn6750 { }` with the
 serial engine and its QUP wrapper; the clock controller, the pins and RPMh are the SoC file's.
 

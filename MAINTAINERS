@@ -71,13 +71,13 @@ T:	workbench/plug_watch_test.c
 K:	battery-uefi; battery=
 
 BLUETOOTH
-F:	drivers/board/bt_uart.c
-F:	drivers/board/bt_host.c
-F:	drivers/board/bt_wcn6750.c
-F:	drivers/board/bt_wcn6750_qca.h
-F:	drivers/board/bt_hci.h
-F:	drivers/board/bt_qca.h
-F:	drivers/board/bt_queue.h
+F:	drivers/bluetooth/bt_uart.c
+F:	drivers/bluetooth/bt_host.c
+F:	drivers/bluetooth/bt_wcn6750.c
+F:	drivers/bluetooth/bt_wcn6750_qca.h
+F:	drivers/bluetooth/bt_hci.h
+F:	drivers/bluetooth/bt_qca.h
+F:	drivers/bluetooth/bt_queue.h
 F:	drivers/iokit/BoardBluetooth.cpp
 F:	include/board/bt.h
 T:	workbench/bt_uart_test.c
@@ -243,6 +243,7 @@ F:	drivers/gpu/Kconfig
 F:	drivers/video/Kconfig
 F:	drivers/sound/Kconfig
 F:	drivers/media/Kconfig
+F:	drivers/bluetooth/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig

@@ -28,7 +28,7 @@
  * 153, 154 and 161 as linux-firmware's, it joined; 161 alone, it joined; this bit alone, it joined (logs 153440,
  * 153740, 153950, 154213).
  *
- * (From xnu-kernel-qcom's drivers/board/bt_qca.h, by the same authors as Darwin; there the ELF patch was waited on
+ * (From xnu-kernel-qcom's drivers/bluetooth/bt_qca.h, by the same authors as Darwin; there the ELF patch was waited on
  * segment by segment and the NVM sent unchanged, which on this phone's file would have switched the controller to
  * 3.2 Mbit/s under a host at 115200.)
  */

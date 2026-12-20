@@ -1,5 +1,5 @@
 /*
- * Host tests of the pure parts of redwood's WCN6750 driver (drivers/board/bt_wcn6750.c): the firmware and answers
+ * Host tests of the pure parts of redwood's WCN6750 driver (drivers/bluetooth/bt_wcn6750.c): the firmware and answers
  * (bt_wcn6750_qca.h) and the two queues it shares with bt_host.c (bt_queue.h). The byte strings are the phone's own,
  * from its log (bt=2, bt_trace=N).
  */

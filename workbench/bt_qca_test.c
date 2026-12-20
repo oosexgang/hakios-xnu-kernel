@@ -1,5 +1,5 @@
 /*
- * The firmware a Qualcomm Bluetooth controller is given (drivers/board/bt_qca.h), as it is: what a file is, the
+ * The firmware a Qualcomm Bluetooth controller is given (drivers/bluetooth/bt_qca.h), as it is: what a file is, the
  * segments that carry it, which of them the controller answers, and what its answers say.
  *
  *   bt_qca_test SCENARIO

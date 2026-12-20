@@ -1,0 +1,28 @@
+# Bluetooth: a controller on a UART, and Darwin's side of it (board/bt_host.c).
+
+menu "Bluetooth"
+
+config BT_WCN_UART
+	bool "Qualcomm Bluetooth on a UART, and Darwin's side of it"
+	default y
+	select QCOM_GENI
+	select QCOM_SPMI
+	select QCOM_RPMH
+	select QCOM_TLMM
+	help
+	  The controller powered, identified and given its firmware over the serial engine as a UART, then handed to
+	  bluetoothd through the registry, nodes, a Skywalk channel and a kernel control (board/bt_uart.c,
+	  board/bt_host.c, the board's "bluetooth-wcn-uart", bt=).
+
+config BT_WCN6750
+	bool "A WCN6750's Bluetooth wired as redwood has it, and Darwin's side of it"
+	default y
+	select QCOM_TLMM
+	select QCOM_RPMH
+	help
+	  The WCN6750 on serial engine 7 of the first QUP, its enable on pin 85: powered through RPMh, given the phone's
+	  patch and NVM at 3.2 Mbit/s, its in-band sleep answered, then handed to bluetoothd (board/bt_wcn6750.c,
+	  board/bt_host.c, the board's "bluetooth-wcn6750", bt=). What ran on the phone; bt_uart.c takes the wiring from
+	  the board instead.
+
+endmenu

@@ -144,30 +144,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | --- | --- |
 | `wifi_rssi_threshold` | wifi_rssi_threshold=DBM: the weakest network auto-join takes, -127 to -1 (default -80). |
 
-### `drivers/board/bt_host.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `bt_quirks` | bt_quirks=BITS: what is answered or changed (board/bt_hci.h, default BT_Q_DEFAULT). |
-| `bt_trace` | sysctl kern.darwin.bt_trace=N: the next N packets said, from now -- what happens as a device is paired, without a boot's worth of packets before it. |
-
-### `drivers/board/bt_uart.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `bt` | bt=-1: read and log only; bt=1: power, UART and HCI identification; bt=2: then the controller Darwin's (bluetoothd's); bt=0/absent: off. |
-| `bt_fw` | bt_fw=0: at bt=2, the controller handed over as its ROM runs, without the firmware bluetooth { } names |
-
-### `drivers/board/bt_wcn6750.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `bt` | Levels, boot-arg bt=N: -1 reads and says (the engine, its clocks and their preset rates, the pins, the supplies in the command database), nothing written; 1 powers the controller, reads its version, and powers it down at the run's end; 2 does all of it and hands the controller to Darwin. bt_fw=0 han… |
-| `bt_baud` | The UART at 3.2 Mbit/s from the version on (bt_baud=115200: not), as Linux's hci_qca.c (qca_set_speed) has it for the WCN6750: the controller told (0xfc48, the speed's number), the host's RFR line held "not ready" while the speed changes so that nothing comes at the old one, the command sent whole a… |
-| `bt_fw` | bt_fw=0 hands it over as its ROM runs, without the firmware. |
-| `bt_nvm` | bt_nvm=N: 1 (the default) the NVM made fit (bt_qca_nvm_fit); 2 the same with its deep sleep (tag 27) left as the phone's file has it; 0 no NVM at all, the controller on its patch's defaults -- for finding what of the controller's configuration the Wi-Fi of the same chip minds. |
-| `bt_nvm_file` | bt_nvm_file=NAME: another NVM of fw/ in its place (a bisection of what of it the Wi-Fi of the same chip minds) |
-
 ### `drivers/board/cell.c`
 
 | Argument | What the source says |
@@ -482,6 +458,30 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `trace_sysctl` | darwin: boot-arg trace_sysctl=1 logs the names a process asks for that this kernel has not got ("sysctl: launchd[1] has no security.mac.foo"), the first 300 of them: a newer userland than the kernel looks up sysctls the kernel never had, and often abort()s on the answer. |
+
+### `drivers/bluetooth/bt_host.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `bt_quirks` | bt_quirks=BITS: what is answered or changed (board/bt_hci.h, default BT_Q_DEFAULT). |
+| `bt_trace` | sysctl kern.darwin.bt_trace=N: the next N packets said, from now -- what happens as a device is paired, without a boot's worth of packets before it. |
+
+### `drivers/bluetooth/bt_uart.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `bt` | bt=-1: read and log only; bt=1: power, UART and HCI identification; bt=2: then the controller Darwin's (bluetoothd's); bt=0/absent: off. |
+| `bt_fw` | bt_fw=0: at bt=2, the controller handed over as its ROM runs, without the firmware bluetooth { } names |
+
+### `drivers/bluetooth/bt_wcn6750.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `bt` | Levels, boot-arg bt=N: -1 reads and says (the engine, its clocks and their preset rates, the pins, the supplies in the command database), nothing written; 1 powers the controller, reads its version, and powers it down at the run's end; 2 does all of it and hands the controller to Darwin. bt_fw=0 han… |
+| `bt_baud` | The UART at 3.2 Mbit/s from the version on (bt_baud=115200: not), as Linux's hci_qca.c (qca_set_speed) has it for the WCN6750: the controller told (0xfc48, the speed's number), the host's RFR line held "not ready" while the speed changes so that nothing comes at the old one, the command sent whole a… |
+| `bt_fw` | bt_fw=0 hands it over as its ROM runs, without the firmware. |
+| `bt_nvm` | bt_nvm=N: 1 (the default) the NVM made fit (bt_qca_nvm_fit); 2 the same with its deep sleep (tag 27) left as the phone's file has it; 0 no NVM at all, the controller on its patch's defaults -- for finding what of the controller's configuration the Wi-Fi of the same chip minds. |
+| `bt_nvm_file` | bt_nvm_file=NAME: another NVM of fw/ in its place (a bisection of what of it the Wi-Fi of the same chip minds) |
 
 ### `drivers/board/ipcc.c`
 

@@ -1,6 +1,6 @@
 /*
  * Bluetooth's H4 packets and what is answered or changed between bluetoothd and the controller
- * (drivers/board/bt_hci.h), as it is: a packet's length from its first bytes, the answers given in the
+ * (drivers/bluetooth/bt_hci.h), as it is: a packet's length from its first bytes, the answers given in the
  * kernel with the data bluetoothd's parsers read, what goes to the controller untouched, and the
  * controller's packets as bluetoothd is to see them.
  *
