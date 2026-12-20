@@ -208,11 +208,18 @@ an amplifier has its own registers. These are drivers, in `drivers/board/`, and 
 feature named after the part and the wiring it expects (`touch-goodix`, `haptic-aw86927`, ...).
 
 - If your phone has **the same part wired the same way**, list the feature and try it.
-- If it has **one of the SPI touch controllers** (`touch-goodix`, `touch-ft3658u`) on another serial
-  engine or other pins: fill in `touch { }` of the board file. `arch/arm64/boot/dts/_template/board.dts` says
+- If it has **one of the SPI touch controllers** (`touch-goodix`, `touch-ft3658u`, `touch-spi`) on another serial
+  engine or other pins: fill in `touch { }` of the board file. `tools/boards.py new --dts` writes there what the
+  phone's tree says (the engine, the bus's pins, interrupt, reset, supplies, coordinates), commented out, names the
+  feature to begin with and the `qupclocks.py` command for the rest. `arch/arm64/boot/dts/_template/board.dts` says
   where each value is in the device tree and in the SoC's clock driver;
   `tools/qupclocks.py gcc-SOC.c WRAPPER ENGINE` reads the engine's clocks and their votes out of
   that driver for you.
+- If you do not know **which of them it has**, or the phone is sold with more than one: list any of the three. A
+  driver that finds nobody switches its supplies off again and the next one wired by the same `touch { }` is tried,
+  each once; the log says which answered (`touch: no controller so far; trying ...`). A driver is passed over when
+  `touch { }` lacks what only it needs (`vendor-pins` for `touch-goodix`, `analog-supply` for `touch-ft3658u`).
+  `touch-spi` covers Synaptics and Novatek and has been run against models only, not on a phone.
 - If its touch controller is **a FocalTech chip on I2C** (a `focaltech,...` node under an `i2c@` bus
   of the device tree: FT5x06, FT5x46, FT6x36 and their relatives, common on Snapdragon phones): list
   `touch-ft5x06` and fill in `touch-i2c { }` -- the bus's two pins, the address, interrupt and reset, how many
@@ -234,8 +241,8 @@ feature named after the part and the wiring it expects (`touch-goodix`, `haptic-
   `board/board.h`. [writing-a-driver.md](writing-a-driver.md) is the guide, with an example driver
   and its test to start from, and the headers a driver has at hand: the SoC's pins, I2C by hand on
   two of them, the PMICs, RPMh. On a chip nobody has run, [chipsets.md](chipsets.md#the-shared-helpers-on-a-new-chip)
-  says what each of those headers takes for granted of it (one block of pins, the PMIC arbiter's version, ...). `board/fts.c` and `board/ft5x06.c` beside `board/goodix.c` show parts of a kind:
-  three touch controllers, one interface to Darwin (`/dev/darwin-touch`, `bsd/sys/board/input.h`).
+  says what each of those headers takes for granted of it (one block of pins, the PMIC arbiter's version, ...). `board/fts.c`, `board/touch_spi.c` and `board/ft5x06.c` beside `board/goodix.c` show
+  parts of a kind: four touch drivers, one interface to Darwin (`/dev/darwin-touch`, `bsd/sys/board/input.h`).
 
 [drivers.md](drivers.md) lists every driver with the part it is for and how tied to one phone it is.
 Touch first: without it the phone is a picture.

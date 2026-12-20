@@ -320,6 +320,79 @@ def compatibles(text):
     return found
 
 
+# the makers of touch controllers on SPI, as their vendors' drivers begin their properties' names; and what they call the
+# supplies a board file calls io-supply and analog-supply
+TOUCH_MAKERS = ('goodix', 'focaltech', 'novatek', 'synaptics')
+TOUCH_IO_SUPPLY = ('iovdd', 'vddio', 'vdd_io', 'vcc_i2c', 'vcc_io', 'vio', 'dvdd')
+TOUCH_ANALOG_SUPPLY = ('avdd', 'vdd_ana', 'vcc_ana', 'vdda', 'vdd_avdd')
+
+
+def spi_pins(tree, bus):
+    """[data in, data out, clock, chip select] of a GENI SPI engine from its pinctrl-0, which lists them by the engine's
+    lanes: in one group, or in a group each with the lane's name in it. None where neither says it."""
+    found, named = [], {}
+    for state in referred_all(tree, bus.props.get('pinctrl-0')):
+        for group in state.walk() if state is not None else ():
+            pins = [int(pin[4:]) for pin in strings(group.props.get('pins')) if re.fullmatch(r'gpio\d+', pin)]
+            found += [pin for pin in pins if pin not in found]
+            where = ' '.join([group.name] + group.labels + ([group.parent.name] if group is not state else []))
+            for lane in ('miso', 'mosi', 'clk', 'cs'):
+                if len(pins) == 1 and re.search(rf'(^|[-_ ]){lane}\d?($|[-_ ])', where):
+                    named[lane] = pins[0]
+    if len(named) == 4:
+        return [named[lane] for lane in ('miso', 'mosi', 'clk', 'cs')]
+    return sorted(found) if len(found) == 4 and not named else None
+
+
+def regulator_name(tree, value):
+    """What RPMh's command database calls the regulator a supply property points at ("ldoc2"); None where it is another kind."""
+    node = referred(tree, value)
+    for at in (node, node.parent if node is not None else None):
+        name = strings(at.props.get('qcom,resource-name')) if at is not None else []
+        if name:
+            return name[0]
+    return None
+
+
+def touch_wiring(tree, node):
+    """What a touch controller's node on an SPI bus, and the bus it is under, say for touch { } of a board file: its reset
+    and its interrupt (<&tlmm PIN FLAGS>), the largest coordinates, the engine, the bus's pins, the supplies. Also 'makers':
+    whose controllers the node is for, more than one where a phone is sold with either. {} where the node is none."""
+    props = node.props
+    makers = [maker for maker in TOUCH_MAKERS if f'{maker},irq-gpio' in props]
+    touch = {}
+    for maker in makers:
+        for key, name in (('interrupt', 'irq-gpio'), ('reset', 'reset-gpio'), ('analog_enable', 'avdd-gpio')):
+            pin = cells(props.get(f'{maker},{name}'))
+            if len(pin) >= 2:
+                touch.setdefault(key, pin[-2])
+    if 'interrupt' not in touch or ('reset' not in touch and 'novatek' not in makers):
+        return {}                       # (a Novatek is one chip with the panel's driver and may have no reset of its own)
+    touch['makers'] = makers
+    # the range of its coordinates: Goodix's two properties, or FocalTech's corners
+    size = cells(props.get('goodix,panel-max-x')) + cells(props.get('goodix,panel-max-y'))
+    corners = cells(props.get('focaltech,display-coords'))
+    size = size if len(size) == 2 else corners[2:4] if len(corners) == 4 else []
+    if len(size) == 2 and all(size):
+        touch['coordinates'] = size
+    registers = cells(props.get('novatek,swrst-n8-addr')) + cells(props.get('novatek,spi-rd-fast-addr'))
+    if len(registers) == 2:
+        touch['novatek_registers'] = registers
+    for key, names in (('io_supply', TOUCH_IO_SUPPLY), ('analog_supply', TOUCH_ANALOG_SUPPLY)):
+        # (the property's own name, or the one another property of the maker's gives it: goodix,iovdd-name = "vdd")
+        given = [name for maker in makers for name in strings(props.get(f'{maker},{"iovdd" if key == "io_supply" else "avdd"}-name'))]
+        supply = next(filter(None, (regulator_name(tree, props.get(f'{name}-supply')) for name in given + list(names))), None)
+        if supply:
+            touch[key] = supply
+    bus = node.parent
+    if bus is not None and 'qcom,spi-geni' in strings(bus.props.get('compatible')) and only_reg(bus)[0]:
+        touch['serial_engine'] = only_reg(bus)[0]
+        pins = spi_pins(tree, bus)
+        if pins:
+            touch['bus_pins'] = pins
+    return touch
+
+
 def from_dts(text, panel=None):
     """What a device tree says of a board, and what it leaves open. Returns (soc_values, board_values, notes)."""
     tree = parse_dts(text)
@@ -369,7 +442,8 @@ def from_dts(text, panel=None):
             soc.setdefault('clocks', {})['dispcc'] = unit_address(node)
         if any(re.fullmatch(r'qcom,.*-gcc(-.*)?|qcom,gcc-.*', c) for c in compatible) and unit_address(node):
             soc.setdefault('clocks', {})['gcc'] = unit_address(node)
-        if any(re.fullmatch(r'qcom,.*-pinctrl|qcom,.*-tlmm', c) for c in compatible) and 'gpio-controller' in node.props:
+        if any(re.fullmatch(r'qcom,.*-pinctrl|qcom,.*-tlmm', c) for c in compatible) and 'gpio-controller' in node.props and \
+                not any('lpi' in c or 'msm-cdc' in c for c in compatible):      # (the audio DSP's few pins are another block)
             reg = cells(node.props.get('reg'))
             tiles = [name for name in strings(node.props.get('reg-names')) if name in ('north', 'south', 'east', 'west', 'center')]
             if tiles:
@@ -414,24 +488,11 @@ def from_dts(text, panel=None):
             if slave is not None and alarm is not None:
                 board['torch'] = {'flash': slave << 8 | unit_address(node) >> 8, 'alarm': slave << 8 | unit_address(alarm) >> 8}
                 uses['torch'] = node
-        # the touch controller on an SPI bus: its reset and its interrupt, pins of the SoC (<&tlmm PIN FLAGS>), as the
-        # vendors' drivers name them; and the bus it is on, where the tree has the controller under it
+        # the touch controller on an SPI bus, and what of its wiring the tree has
         if 'spi-max-frequency' in node.props:
-            for vendor in ('focaltech', 'goodix'):
-                reset, wakes = cells(node.props.get(f'{vendor},reset-gpio')), cells(node.props.get(f'{vendor},irq-gpio'))
-                if len(reset) >= 2 and len(wakes) >= 2:
-                    touch = board.setdefault('touch', {})
-                    touch['reset'], touch['interrupt'] = reset[-2], wakes[-2]
-                    # the range of its coordinates: Goodix's two properties, or FocalTech's corners
-                    size = cells(node.props.get('goodix,panel-max-x')) + cells(node.props.get('goodix,panel-max-y'))
-                    corners = cells(node.props.get('focaltech,display-coords'))
-                    size = size if len(size) == 2 else corners[2:4] if len(corners) == 4 else []
-                    if len(size) == 2 and all(size):
-                        touch['coordinates'] = size
-                    bus = node.parent
-                    if bus is not None and 'qcom,spi-geni' in strings(bus.props.get('compatible')) and only_reg(bus)[0]:
-                        touch['serial_engine'] = only_reg(bus)[0]
-                    break
+            touch = touch_wiring(tree, node)
+            if touch:
+                board.setdefault('touch', {}).update(touch)
         # A Bluetooth child of a GENI UART is unambiguous; a separate vendor power node is not a
         # UART selector. Never guess among the several serial engines a vendor tree may enable.
         if any('bluetooth' in c or re.fullmatch(r'qcom,wcn[0-9]+-bt', c) for c in compatible):

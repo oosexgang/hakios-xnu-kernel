@@ -32,6 +32,18 @@
 #define CFG_DRIVE_MA(ma)        ((uint32_t)((ma) / 2 - 1) << 6)
 #define CFG_OUTPUT              (1u << 9)
 
+/* the pin's interrupt detector (Linux pinctrl-msm.c, sc7280's PINGROUP: intr_cfg_reg +8, intr_status_reg +0xc;
+ * enable bit 0, polarity 1, detection [3:2], RAW_STATUS_EN 4): with RAW_STATUS_EN an edge is latched into the status
+ * register whether or not the interrupt goes anywhere -- Linux keeps it so for an edge interrupt so that "edges are
+ * latched while the line is masked" -- and stays there until it is written 0 */
+#define GPIO_INTR_CFG(n)        ((DARWIN_TLMM) + 0x1000UL * (n) + 8)
+#define GPIO_INTR_STATUS(n)     ((DARWIN_TLMM) + 0x1000UL * (n) + 0xc)
+#define INTR_ENABLE             (1u << 0)
+#define INTR_POLARITY           (1u << 1)
+#define INTR_DETECTION(v)       ((uint32_t)(v) << 2)    /* 2 with POLARITY: the falling edge */
+#define INTR_DETECTION_MASK     (3u << 2)
+#define INTR_RAW_STATUS_EN      (1u << 4)
+
 /* `function' 0 is a plain GPIO, the others are the SoC's own uses of the pin; `ma' the drive strength, 2 to 16 in twos */
 static inline void __attribute__((unused))
 gpio_configure(unsigned pin, unsigned function, unsigned pull, unsigned ma, bool output)

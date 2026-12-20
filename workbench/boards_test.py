@@ -1347,13 +1347,13 @@ class Generate(Sandbox):
         soc, board, notes = devicetree.from_dts('''/ { soc { spi@a94000 { compatible = "qcom,spi-geni"; reg = <0xa94000 0x4000>;
             touch@0 { compatible = "goodix,9916r-spi"; reg = <0>; spi-max-frequency = <12000000>;
                 goodix,reset-gpio = <&tlmm 105 0x00>; goodix,irq-gpio = <&tlmm 81 0x2800>; }; }; }; };''')
-        self.assertEqual(board['touch'], {'reset': 105, 'interrupt': 81, 'serial_engine': 0xa94000})
+        self.assertEqual(board['touch'], {'makers': ['goodix'], 'reset': 105, 'interrupt': 81, 'serial_engine': 0xa94000})
         # in an overlay, whose target is not in the file: the two pins
         overlay = '''/ { fragment@66 { target = <0xffffffff>; __overlay__ { status = "ok";
             xiaomi_k9_touch@0 { compatible = "xiaomi,k9-spi"; reg = <0x00>; spi-max-frequency = <0x5b8d80>;
                 focaltech,reset-gpio = <0xffffffff 0x1e 0x00>; focaltech,irq-gpio = <0xffffffff 0x1f 0x2008>; }; }; }; };'''
         soc, board, notes = devicetree.from_dts(overlay)
-        self.assertEqual(board['touch'], {'reset': 30, 'interrupt': 31})
+        self.assertEqual(board['touch'], {'makers': ['focaltech'], 'reset': 30, 'interrupt': 31})
         # a controller on I2C that the same vendor's driver also knows is another part: not taken
         soc, board, notes = devicetree.from_dts('''/ { soc { i2c@980000 { focaltech@38 { compatible = "focaltech,fts_ts"; reg = <0x38>;
             focaltech,reset-gpio = <&tlmm 22 0>; focaltech,irq-gpio = <&tlmm 23 0x2008>; }; }; }; };''')
@@ -1366,6 +1366,56 @@ class Generate(Sandbox):
         text = (self.dir / 'devices/phone6/board.dts').read_text()
         self.assertIn('\t// touch {\n\t\t// interrupt = <31>;\n\t\t// reset = <30>;\n\t// };\n', text)
         self.assertEqual(self.problems(), '')
+
+    def test_the_touch_controllers_whole_wiring_is_found_in_a_tree(self):
+        # as the POCO X5 Pro's tree has it, compiled: one node for two makers, the pins in one group in no order, the
+        # supply by a name another property gives, its regulator under the resource it is of
+        whole = '''/ { soc {
+            pinctrl@f000000 { compatible = "qcom,yupik-pinctrl"; reg = <0xf000000 0x1000000>; gpio-controller; phandle = <0x3c>;
+                active { phandle = <0x1ff>; mux { pins = "gpio53", "gpio52", "gpio55", "gpio54"; function = "qup15"; };
+                    config { pins = "gpio53", "gpio52", "gpio55", "gpio54"; bias-disable; }; }; };
+            lpi { lpi_pinctrl@33c0000 { compatible = "qcom,lpi-pinctrl"; reg = <0x33c0000 0x20000>; gpio-controller; }; };
+            rpmh-regulator-ldoc2 { qcom,resource-name = "ldoc2"; regulator-pm8350c-l2 { phandle = <0x2fa>; }; };
+            spi@a94000 { compatible = "qcom,spi-geni"; reg = <0xa94000 0x4000>; pinctrl-0 = <0x1ff>;
+                touch@0 { compatible = "xiaomi,m20-spi"; spi-max-frequency = <0x4c4b40>;
+                    goodix,irq-gpio = <0x3c 0x51 0x2802>; goodix,reset-gpio = <0x3c 0x69 0>; goodix,avdd-gpio = <0x3c 0x6b 0>;
+                    goodix,panel-max-x = <0x2a30>; goodix,panel-max-y = <0x5dc0>; goodix,iovdd-name = "vdd"; vdd-supply = <0x2fa>;
+                    focaltech,irq-gpio = <0x3c 0x51 0x2808>; focaltech,reset-gpio = <0x3c 0x69 0>; }; }; }; };'''
+        soc, board, notes = devicetree.from_dts(whole)
+        self.assertEqual(soc['pins'], {'tlmm': 0xf100000})          # (the audio DSP's few pins are not the SoC's)
+        self.assertEqual(board['touch'], {
+            'makers': ['goodix', 'focaltech'], 'serial_engine': 0xa94000, 'bus_pins': [52, 53, 54, 55], 'interrupt': 81,
+            'reset': 105, 'analog_enable': 107, 'io_supply': 'ldoc2', 'coordinates': [10800, 24000]})
+        dts = self.dir / 'touch.dts'
+        dts.write_text(whole)
+        with contextlib.redirect_stdout(io.StringIO()):
+            boards.new_board('phone7', 'sm0001', dts)
+        text = (self.dir / 'devices/phone7/board.dts').read_text()
+        for line in ('// Goodix and Focaltech', 'the feature "touch-goodix"', 'qupclocks.py gcc-SOC.c WRAPPER 5 ',
+                     '// serial-engine = <0x00a94000>;', '// bus-pins = <52 53 54 55>;', '// io-supply = "ldoc2";',
+                     '// analog-enable = <107>;', '// coordinates = <10800 24000>;'):
+            self.assertIn(line.replace('// Goodix', 'Goodix'), text)
+        self.assertEqual(self.problems(), '')
+
+    def test_a_novateks_wiring_is_found_without_a_reset(self):
+        tree = '''/ { soc { spi@998000 { compatible = "qcom,spi-geni"; reg = <0x998000 0x4000>; pinctrl-0 = <&cs &clk &miso &mosi>;
+            touch@0 { compatible = "novatek,NVT-ts-spi"; spi-max-frequency = <19200000>; novatek,irq-gpio = <&tlmm 39 0x2001>;
+                novatek,swrst-n8-addr = <0x03F0FE>; novatek,spi-rd-fast-addr = <0x03F310>; }; };
+            miso: spi6_miso { pins = "gpio27"; }; mosi: spi6_mosi { pins = "gpio24"; }; clk: spi6_clk { pins = "gpio25"; };
+            cs: spi6_cs { pins = "gpio26"; }; }; };'''
+        soc, board, notes = devicetree.from_dts(tree)
+        self.assertEqual(board['touch'], {'makers': ['novatek'], 'serial_engine': 0x998000, 'bus_pins': [27, 24, 25, 26],
+                                          'interrupt': 39, 'novatek_registers': [0x3f0fe, 0x3f310]})
+        # another maker's without a reset is no node this knows; three pins of the four are not guessed
+        soc, board, notes = devicetree.from_dts(tree.replace('novatek,irq', 'goodix,irq'))
+        self.assertNotIn('touch', board)
+        soc, board, notes = devicetree.from_dts(tree.replace('<&cs &clk &miso &mosi>', '<&clk &miso &mosi>'))
+        self.assertNotIn('bus_pins', board['touch'])
+        dts = self.dir / 'touch.dts'
+        dts.write_text(tree)
+        with contextlib.redirect_stdout(io.StringIO()):
+            boards.new_board('phone8', 'sm0001', dts)
+        self.assertIn('the feature "touch-spi"', (self.dir / 'devices/phone8/board.dts').read_text())
 
     def test_the_pins_are_found_in_a_vendors_tree_and_in_linuxs(self):
         # the vendor's node is the whole block, in which the pins begin 1 MiB in
@@ -2349,7 +2399,7 @@ class Repository(unittest.TestCase):
         problems = boards.Problems()
         socs, found = boards.load(problems)
         self.assertEqual(list(problems), [])
-        for name in ('phone-cmd', 'phone-video', 'phone-keys', 'phone-buses', 'phone-i2c'):
+        for name in ('phone-cmd', 'phone-video', 'phone-keys', 'phone-buses', 'phone-i2c', 'phone-spi'):
             self.assertIn(name, found)
             names = [argument.split('=')[0] for argument in found[name].get('boot', {}).get('bootargs', [])]
             self.assertEqual(len(names), len(set(names)))
@@ -2363,7 +2413,7 @@ class Repository(unittest.TestCase):
                                       ['gen', '--out', str(out)],
                                       capture_output=True, text=True, env={**os.environ, **environment})
                 self.assertEqual(done.returncode, 0, done.stderr)
-                self.assertIn('phone-buses, phone-cmd, phone-i2c, phone-keys, phone-scmi, phone-video', done.stdout)
+                self.assertIn('phone-buses, phone-cmd, phone-i2c, phone-keys, phone-scmi, phone-spi, phone-video', done.stdout)
                 self.assertIn('.name = "phone-cmd"', (out / 'board_table.h').read_text())
         finally:
             shutil.rmtree(out)
@@ -2385,7 +2435,7 @@ class Repository(unittest.TestCase):
                     self.assertNotEqual(boards.feature_needs(feature, board, soc), [], f'{feature} without [{section}]')
                     part[section] = kept
                     for key in keys if part is soc or section in ('touch', 'wifi') else ():
-                        if section == 'wifi' and key == 'radio_model' or section == 'touch' and key not in boards.TOUCH_NEEDS[feature]:
+                        if section == 'wifi' and key == 'radio_model' or section == 'touch' and key not in boards.TOUCH_NEEDS.get(feature, ()):
                             continue        # (the schema's, for every board with the section)
                         value = part[section].pop(key)
                         self.assertNotEqual(boards.feature_needs(feature, board, soc), [], f'{feature} without {key} in [{section}]')

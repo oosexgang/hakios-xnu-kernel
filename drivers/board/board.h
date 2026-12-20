@@ -65,6 +65,8 @@ enum {
 	                                         * board lists one of the two */
 	DARWIN_HAS_TOUCH_FT5X06    = 1u << 21,  /* a FocalTech controller of the FT5x06 register family (FT5x06, FT5x46,
 	                                         * FT6x36 ...) on I2C, wired as touch-i2c { } says (board/ft5x06.c) */
+	DARWIN_HAS_TOUCH_SPI       = 1u << 24,  /* a Synaptics TouchComm or a Novatek NT36xxx on SPI, wired as touch { } says;
+	                                         * which of them, the driver asks (board/touch_spi.c) */
 	DARWIN_HAS_BLUETOOTH_WCN6750 = 1u << 22, /* a WCN6750's Bluetooth on serial engine 7 of the first QUP, BT_EN on pin 85,
 	                                         * as redwood has it (board/bt_wcn6750.c, board/bt_host.c) */
 	DARWIN_HAS_CPUFREQ_SCMI = 1u << 16,     /* CPU performance queries via SCMI */
@@ -259,7 +261,8 @@ struct darwin_board {
 
 	/*
 	 * The touch controller's wiring (board: touch { }): the serial engine it is on, that engine's clocks in
-	 * the clock controller, its pins and its supplies. One driver for a controller, any wiring.
+	 * the clock controller, its pins and its supplies. One driver for a controller, any wiring; and one wiring for
+	 * several controllers, where a phone is sold with one maker's or another's (board/drivers.c).
 	 */
 	struct {
 		uint32_t serial_engine;         /* the SPI engine's registers */
@@ -268,11 +271,14 @@ struct darwin_board {
 		uint32_t vote_register;         /* the clock controller's register the application processor votes in, as an offset */
 		uint8_t vote[5];                /* its bits for: core 2x, core, the two bus clocks, the engine */
 		uint8_t data_in, data_out, clock, chip_select;  /* the bus's four pins of the SoC */
-		uint8_t interrupt, reset;       /* low: the chip has a report; low: in reset */
+		uint8_t interrupt;              /* low: the chip has a report (a Novatek's: a pulse up) */
+		int16_t reset;                  /* low: in reset; -1: none (a chip that is one with the panel's may have none) */
 		int16_t analog_enable;          /* a pin that switches the chip's analog supply on, -1: none */
 		int16_t vendor_pin[2];          /* two straps that say which maker's controller is fitted, -1: none */
 		const char *io_supply, *analog_supply;  /* regulators by their names in RPMh's command database; NULL: none */
 		uint32_t max_x, max_y;          /* the largest coordinates the controller reports; 0: not said */
+		uint32_t novatek_register[2];   /* a Novatek's registers for its reset and for reading fast, as the phone's tree
+		                                 * says them; 0: the ones usual (board/novatek_ts.h) */
 	} touch;
 
 	/*

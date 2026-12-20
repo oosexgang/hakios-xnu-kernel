@@ -1,0 +1,26 @@
+/dts-v1/;
+
+// A test phone whose touch controller is one chip with its panel's driver, on SPI: no reset of its own, no supply of
+// its own, two registers elsewhere than usual, on a made-up chip (soc.dtsi beside this file). For the test of the
+// driver that asks which controller it has (workbench/touch_spi_test.c).
+/ {
+	name = "phone-spi";
+	description = "Test phone, its touch controller on SPI whichever it is";
+	soc = "soc-spi";
+
+	features = "touch-spi";
+
+	backlight {
+		type = "soft";
+	};
+
+	touch {
+		serial-engine = <0x00a98000>;
+		clocks = <0x1e004 0x1e008 0x1e738>;
+		vote-register = <0x52010>;
+		votes = <3 4 1 2 26>;
+		bus-pins = <60 61 62 63>;
+		interrupt = <23>;
+		novatek-registers = <0x3f0fa 0x3f318>;
+	};
+};

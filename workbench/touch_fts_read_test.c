@@ -272,7 +272,7 @@ the_crystal_put_back(void)
 	gcc_reg[vote_offset / 4] = 1u << 30;
 	CHECK(clocks_on(12000000) && gcc_reg[(se_clock_offset + 0x08) / 4] == (0x4000u | 1), "on the crystal");
 	__atomic_store_n(&pins_found, true, __ATOMIC_SEQ_CST);
-	fts_power_off();
+	touch_power_off();
 	CHECK(gcc_reg[(se_clock_offset + 0x08) / 4] == found, "put back as found: %#x", gcc_reg[(se_clock_offset + 0x08) / 4]);
 	CHECK(gcc_reg[vote_offset / 4] == 1u << 30, "the votes given back: %#x", gcc_reg[vote_offset / 4]);
 	CHECK(logged("clock votes 0x"), "the votes dropped said: %s", log_text);
@@ -306,9 +306,9 @@ clocks_stay_off(void)
 static void
 bus_clock_ready(void)
 {
-	CHECK(fts_ahb_clock_ready(0), "on");
-	CHECK(fts_ahb_clock_ready(CLOCK_OFF | 2), "off while idle, voted for");
-	CHECK(!fts_ahb_clock_ready(CLOCK_OFF), "off");
+	CHECK(touch_ahb_clock_ready(0), "on");
+	CHECK(touch_ahb_clock_ready(CLOCK_OFF | 2), "off while idle, voted for");
+	CHECK(!touch_ahb_clock_ready(CLOCK_OFF), "off");
 }
 
 /* ---- the probe: the application's ID, its work mode, its firmware ------------------------------------- */

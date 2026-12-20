@@ -1049,3 +1049,7 @@ set_as_root(const char *name, int32_t value)
 		*(volatile int32_t *)oid->arg1 = value;
 	}
 }
+
+/* ---- what the touch drivers say when nobody answers (board/drivers.c): a test that looks at it has its own ----------- */
+
+__attribute__((weak)) void darwin_touch_absent(uint32_t feature __unused) { }

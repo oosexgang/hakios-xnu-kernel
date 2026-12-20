@@ -220,6 +220,9 @@ static void __attribute__((unused)) geni_recover(void) { recovered++; note(EV_RE
 /* the run's end, weak: a driver without one is shown left running rather than failing to build */
 void darwin_fts_quiesce(void) __attribute__((weak));
 
+static volatile uint32_t absent;                /* what darwin_touch_absent() was told: nobody here, the next driver */
+void darwin_touch_absent(uint32_t feature) { absent |= feature; }
+
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
@@ -532,6 +535,8 @@ bring_up_fails(void)
 	start();
 	CHECK(logged("touchscreen unavailable"), "given up: %s", log_text);
 	WAIT_FOR(logged("fts: powered off"), 5000);  /* (said after "unavailable") */
+	WAIT_FOR(absent != 0, 1000);
+	CHECK(absent == DARWIN_HAS_TOUCH_FT3658U, "then the next driver is sent for: %#x", absent);
 	powered_off("after a failed bring-up");
 	no_more_polling("after a failed bring-up");
 }

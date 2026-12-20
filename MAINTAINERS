@@ -445,6 +445,11 @@ TOUCH SCREENS
 F:	drivers/board/goodix.c
 F:	drivers/board/fts.c
 F:	drivers/board/fts_protocol.h
+F:	drivers/board/touch_spi.c
+F:	drivers/board/touch_spi_bus.h
+F:	drivers/board/touch_frame.h
+F:	drivers/board/synaptics_tcm.h
+F:	drivers/board/novatek_ts.h
 F:	drivers/board/ft5x06.c
 F:	drivers/board/ft5x06_report.h
 F:	drivers/board/synaptics_report.h
@@ -455,9 +460,10 @@ T:	workbench/touch_fts_wiring_test.c
 T:	workbench/touch_fts_read_test.c
 T:	workbench/touch_fts_reports_test.c
 T:	workbench/touch_fts_thread_test.c
+T:	workbench/touch_spi_test.c
 T:	workbench/touch_ft5x06_test.c
 T:	workbench/synaptics_report_test.c
-K:	touch-goodix, touch-ft3658u, touch-ft5x06; touchscreen=
+K:	touch-goodix, touch-ft3658u, touch-spi, touch-ft5x06; touchscreen=
 
 WI-FI AND THE NETWORK
 F:	drivers/board/wifi.c

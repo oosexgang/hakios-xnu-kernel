@@ -58,10 +58,56 @@ touch_controller_init(void)
 		} else {
 			darwin_say("touch: this board's Goodix touch screen has no driver in this kernel (CONFIG_TOUCH_GOODIX)\n");
 		}
+	} else if (darwin_board_has(DARWIN_HAS_TOUCH_SPI)) {
+		if (CONFIG_TOUCH_SPI) {
+			darwin_touch_spi_init();
+		} else {
+			darwin_say("touch: this board's touch screen on SPI has no driver in this kernel (CONFIG_TOUCH_SPI)\n");
+		}
 	} else if (PE_parse_boot_argn("touchscreen", &asked, sizeof(asked)) && asked != 0) {
 		/* boot-arg touchscreen=1 asks for the touch screen; read here only to say that this board has none */
 		darwin_say("touch: touchscreen=%d, but this board's board.dts lists no touch controller (\"touch-...\")\n", asked);
 	}
+}
+
+/*
+ * A touch screen's driver found no controller where the board says one is, and has powered off what it powered: phones of
+ * one name are sold with one maker's panel or another's, on the same wires, so the next driver of a controller on SPI is
+ * tried that this kernel has and the board's touch { } says enough for, each once. (One that is there and cannot be used
+ * is the answer, and its driver does not come here.)
+ */
+void
+darwin_touch_absent(uint32_t feature)
+{
+	static const struct {
+		uint32_t feature;
+		const char *name;
+		void (*start)(void);
+		bool made;                      /* this kernel has it */
+	} drivers[] = {
+		{ DARWIN_HAS_TOUCH_SPI, "Synaptics and Novatek", darwin_touch_spi_init, CONFIG_TOUCH_SPI },
+		{ DARWIN_HAS_TOUCH_GOODIX, "Goodix GT9916 and FocalTech FT3680", darwin_goodix_init, CONFIG_TOUCH_GOODIX },
+		{ DARWIN_HAS_TOUCH_FT3658U, "FocalTech FT3658U", darwin_fts_init, CONFIG_TOUCH_FTS },
+	};
+	static uint32_t tried;                  /* (one driver at a time is at it) */
+	const struct darwin_board *board = darwin_board();
+	bool goodix_wired = board->touch.reset >= 0 && board->touch.io_supply != NULL && board->touch.analog_enable >= 0 &&
+	    board->touch.vendor_pin[0] >= 0 && board->touch.vendor_pin[1] >= 0 && board->touch.max_x > 1 && board->touch.max_y > 1;
+	bool fts_wired = board->touch.reset >= 0 && board->touch.io_supply != NULL && board->touch.analog_supply != NULL;
+
+	tried |= feature;
+	for (unsigned i = 0; i < sizeof(drivers) / sizeof(drivers[0]); i++) {
+		if ((tried & drivers[i].feature) || !drivers[i].made || board->touch.serial_engine == 0 ||
+		    (drivers[i].feature == DARWIN_HAS_TOUCH_GOODIX && !goodix_wired) ||
+		    (drivers[i].feature == DARWIN_HAS_TOUCH_FT3658U && !fts_wired)) {
+			continue;
+		}
+		tried |= drivers[i].feature;
+		darwin_say("touch: no controller so far; trying %s on the same wires\n", drivers[i].name);
+		drivers[i].start();
+		return;
+	}
+	darwin_say("touch: no touch controller this kernel knows answers: touching the screen does nothing\n");
 }
 
 void

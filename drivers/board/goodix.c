@@ -76,17 +76,6 @@ goodix_wait_us(uint32_t us)
 #define TLMM_PHYS               (darwin_board()->pins.tlmm)     /* the SoC file's pins { } */
 #define DARWIN_TLMM             tlmm
 #include "tlmm.h"                    /* a pin's two registers, and the four things done with them */
-/* the pin's interrupt detector (Linux pinctrl-msm.c, sc7280's PINGROUP: intr_cfg_reg +8, intr_status_reg +0xc;
- * enable bit 0, polarity 1, detection [3:2], RAW_STATUS_EN 4): with RAW_STATUS_EN an edge is latched into the status
- * register whether or not the interrupt goes anywhere -- Linux keeps it so for an edge interrupt so that "edges are
- * latched while the line is masked" -- and stays there until it is written 0 */
-#define GPIO_INTR_CFG(n)        (tlmm + 0x1000UL * (n) + 8)
-#define GPIO_INTR_STATUS(n)     (tlmm + 0x1000UL * (n) + 0xc)
-#define INTR_ENABLE             (1u << 0)
-#define INTR_POLARITY           (1u << 1)
-#define INTR_DETECTION(v)       ((uint32_t)(v) << 2)    /* 2 with POLARITY: the falling edge */
-#define INTR_DETECTION_MASK     (3u << 2)
-#define INTR_RAW_STATUS_EN      (1u << 4)
 
 /* Which pins, which serial engine and which of its clocks: the board file's touch { } (board/board.h). */
 #define WIRED                   (&darwin_board()->touch)
@@ -1472,6 +1461,7 @@ goodix_thread(__unused void *parameter, __unused wait_result_t result)
 	if (!bring_up()) {
 		printf("goodix: no %s touch screen; what was switched on for it is off again\n", chip_name());
 		power_down();
+		darwin_touch_absent(DARWIN_HAS_TOUCH_GOODIX);  /* (another maker's on the same wires, perhaps) */
 		thread_terminate(current_thread());
 		return;
 	}
@@ -1569,7 +1559,7 @@ darwin_goodix_init(void)
 		return;
 	}
 	if (WIRED->serial_engine == 0 || WIRED->io_supply == NULL || WIRED->analog_enable < 0 || WIRED->vendor_pin[0] < 0 ||
-	    WIRED->vendor_pin[1] < 0 || WIRED->max_x < 2 || WIRED->max_y < 2) {
+	    WIRED->vendor_pin[1] < 0 || WIRED->reset < 0 || WIRED->max_x < 2 || WIRED->max_y < 2) {
 		printf("touch: disabled: the board file does not say how the controller is wired (touch { }, with analog-enable, "
 		    "vendor-pins and coordinates)\n");
 		return;

@@ -19,6 +19,16 @@ tags yet, so the current work is one section.
 
 ### For whoever brings up a phone
 
+- **Synaptics and Novatek touch screens on SPI, and the touch driver found out by asking.** A board lists `touch-spi`
+  for a Synaptics TouchComm or a Novatek NT36xxx controller; the driver asks which is there, and takes its size from
+  the controller. A Novatek's firmware comes from the phone's own vendor partition, through the files the loader read.
+  When the driver a board lists finds nobody, the others on SPI that its `touch { }` has the wiring for are tried,
+  each once, so a phone sold with two makers' panels needs one package. Run against models, **not on a phone yet**.
+  ([drivers.md](Documentation/drivers.md), [porting.md](Documentation/porting.md))
+- **The touch controller's wiring from the phone's tree.** `tools/boards.py new --dts` now writes the engine, the
+  bus's four pins, interrupt, reset, supplies and coordinates into `touch { }`, and `compare` checks a package against
+  them. On the POCO X5 Pro's tree it finds the values the working package has; the clocks, votes and straps are in no
+  tree. The SoC's pin controller is no longer taken for the audio DSP's when the tree has both.
 - **The way from nothing to a package, walked with a made-up phone, and what it tripped on put right.** One page has
   the whole layout of a phone's repository: every file and directory, who writes it and whether it is committed
   ([porting.md](Documentation/porting.md), "Or keep it in a repository of your own"). Bringing a package in from the

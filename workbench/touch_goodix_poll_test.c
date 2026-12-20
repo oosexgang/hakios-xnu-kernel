@@ -49,6 +49,11 @@ void darwin_tl(const char *format __unused, ...) { }
 static unsigned rpmh_locks;             /* (taken in a thread's context; at the run's end, where the other cores are stopped, not) */
 void darwin_rpmh_lock(void) { rpmh_locks++; }
 void darwin_rpmh_unlock(void) { }
+static volatile uint32_t absent;                /* what darwin_touch_absent() was told: nobody here, the next driver */
+void darwin_touch_absent(uint32_t feature) { absent |= feature; }
+
+/* (no firmware among the phone's own files: what the build has is what there is) */
+const uint8_t *darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused) { return NULL; }
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
@@ -558,7 +563,7 @@ focaltech_without_firmware(void)
 	focaltech_phone(false);
 	CHECK(FOCALTECH_FW_LENGTH == 0, "(the build's stand-in header)");
 	CHECK(!focaltech_probe(true), "not started");
-	CHECK(strstr(log_text, "no firmware built in") != NULL, "said: %s", log_text);
+	CHECK(strstr(log_text, "no firmware (none from the phone") != NULL, "said: %s", log_text);
 	CHECK(ft.started == 0 && ft.pram_writes == 0, "no start command, no write into its memory: %u, %u", ft.started, ft.pram_writes);
 }
 
@@ -1049,6 +1054,10 @@ not_found_powered_down(void)
 	wired_phone(false);
 	darwin_goodix_init();
 	CHECK(waited_for("no goodix touch screen", 5000), "given up: %s", log_text);
+	for (int waited = 0; absent == 0 && waited < 1000; waited += 5) {
+		usleep(5000);
+	}
+	CHECK(absent == DARWIN_HAS_TOUCH_GOODIX, "the next driver sent for: %#x", absent);
 	usleep(20 * 1000);
 	CHECK(rpmh.triggers >= 1, "(the I/O supply was asked for: %u)", rpmh.triggers);
 	powered_down("not found");

@@ -241,7 +241,7 @@ table(void)
 		    b->spmi.channels != 0), "%s: a driver that writes to a PMIC without the arbiter's channels", b->name);
 		CHECK(!(b->features & (DARWIN_HAS_TOUCH_GOODIX | DARWIN_HAS_TOUCH_FT3658U | DARWIN_HAS_SPEAKER_AW88261 |
 		    DARWIN_HAS_HAPTIC_AW86927 | DARWIN_HAS_CAMERA_SM7325 | DARWIN_HAS_MIC_WCD938X | DARWIN_HAS_WIFI_WCN6750 |
-		    DARWIN_HAS_IMU_LSM6DSO | DARWIN_HAS_IMU_BMI160 | DARWIN_HAS_TOUCH_FT5X06)) || b->pins.tlmm != 0,
+		    DARWIN_HAS_IMU_LSM6DSO | DARWIN_HAS_IMU_BMI160 | DARWIN_HAS_TOUCH_FT5X06 | DARWIN_HAS_TOUCH_SPI)) || b->pins.tlmm != 0,
 		    "%s: a driver that drives the SoC's pins without pins { }", b->name);
 		CHECK(!(b->features & (DARWIN_HAS_TOUCH_GOODIX | DARWIN_HAS_TOUCH_FT3658U | DARWIN_HAS_SPEAKER_AW88261 |
 		    DARWIN_HAS_CAMERA_SM7325)) || b->clocks.gcc != 0, "%s: a driver that switches a bus's clocks on without clocks { }",
@@ -276,6 +276,11 @@ table(void)
 		    "%s: a touch controller's driver without its wiring", b->name);
 		CHECK(!(b->features & DARWIN_HAS_TOUCH_GOODIX) || (b->touch.analog_enable >= 0 && b->touch.vendor_pin[0] >= 0 &&
 		    b->touch.vendor_pin[1] >= 0), "%s: the Goodix driver without its analog supply's pin and the two straps", b->name);
+		CHECK(!(b->features & (DARWIN_HAS_TOUCH_GOODIX | DARWIN_HAS_TOUCH_FT3658U)) || b->touch.reset >= 0,
+		    "%s: a touch controller's driver without its reset", b->name);
+		CHECK(!(b->features & DARWIN_HAS_TOUCH_SPI) || (b->touch.serial_engine != 0 && b->touch.se_clock != 0 &&
+		    b->touch.data_in != b->touch.data_out && b->touch.clock != b->touch.chip_select && b->rpmh.cmd_db != 0),
+		    "%s: the driver of a touch controller on SPI without its wiring", b->name);
 		CHECK(!(b->features & DARWIN_HAS_TOUCH_FT3658U) || b->touch.analog_supply != NULL,
 		    "%s: the FT3658U's driver without its analog supply", b->name);
 		CHECK(!(b->features & DARWIN_HAS_TOUCH_FT5X06) || (b->touch_i2c.sda != b->touch_i2c.scl && b->touch_i2c.address != 0 &&
@@ -312,7 +317,8 @@ table(void)
 		}
 		CHECK(!(b->features & DARWIN_HAS_VIRTIO) || !(b->features & ~DARWIN_HAS_VIRTIO), "%s: virtio beside a phone's parts",
 		    b->name);
-		CHECK(__builtin_popcount(b->features & (DARWIN_HAS_TOUCH_GOODIX | DARWIN_HAS_TOUCH_FT3658U | DARWIN_HAS_TOUCH_FT5X06)) <= 1,
+		CHECK(__builtin_popcount(b->features & (DARWIN_HAS_TOUCH_GOODIX | DARWIN_HAS_TOUCH_FT3658U | DARWIN_HAS_TOUCH_FT5X06 |
+		    DARWIN_HAS_TOUCH_SPI)) <= 1,
 		    "%s lists two touch controllers", b->name);
 		for (unsigned j = 0; j < i; j++) {
 			CHECK(strcmp(b->name, darwin_boards[j].name) != 0, "%s is there twice", b->name);

@@ -127,6 +127,17 @@ beside the code, so the file named in each heading has the full explanation.
 | --- | --- |
 | `sensors` | The phone's sensors, from Qualcomm's sensor hub (SSC, "Snapdragon Sensor Core"): boot-arg sensors=1, with the audio DSP up (adsp=1), on whose router the hub is QMI service 400. |
 
+### `bsd/dev/board/touch_spi.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `touch_flip` | touch_flip=N: bit 0 mirrors the touches left to right, bit 1 top to bottom. |
+| `touch_fw` | The phone's firmware for the chip: the file the boot-arg touch_fw= names, else the one that can be meant of those the loader read from the vendor partition. |
+| `touch_maker` | touch_maker=NAME: whom to ask first, synaptics or novatek (nvt); the loader gives it from the phone's device tree. |
+| `touch_spi_hz` | touch_spi_hz=N: the SPI clock, 1 to 10 MHz (9.6 MHz otherwise). |
+| `touch_trace` | touch_trace=1: the first 40 touches' positions as the controller gives them, in the log. |
+| `touchscreen` | touchscreen=1: the controller started, its touches posted to /dev/darwin-touch; -1: only looked at |
+
 ### `bsd/dev/board/virtio_input.c`
 
 | Argument | What the source says |
