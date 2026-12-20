@@ -148,12 +148,26 @@ radio_of(struct ieee80211_hw *hw)
 	return (__containerof(hw, struct lx_radio, hw));
 }
 
-/* ---- lx_80211.c: what lx_sta.c asks the station to do ---- */
+/* ---- lx_80211.c: the radio, elements, frames, the interface and a scan ---- */
+
+extern const uint8_t wmm[4];            /* the vendor element WMM is announced with */
 
 int station_up(struct lx_radio *radio);
 void station_down(struct lx_radio *radio);
+void station_open(struct lx_radio *radio);
+void station_close(struct lx_radio *radio);
 int station_scan(struct lx_radio *radio, const uint8_t *name, unsigned name_length, bool quiet, const struct darwin_sta_scan *what);
-void station_leave(struct lx_radio *radio);
+unsigned channel_of(unsigned frequency);
+const uint8_t *element(const uint8_t *elements, unsigned length, unsigned number);
+const uint8_t *vendor_element(const uint8_t *elements, unsigned length, const uint8_t *begins);
+struct sk_buff *frame_new(struct lx_radio *radio, unsigned length, uint8_t **bytes);
+void frame_send(struct lx_radio *radio, struct sk_buff *skb);
+uint8_t *management(struct lx_radio *radio, uint8_t *frame, unsigned kind);
+void ba_handle(struct work_struct *work);
+
+/* ---- lx_mlme.c: joining a network and leaving it ---- */
+
 int station_join(struct lx_radio *radio, const struct darwin_sta_join *what);
+void station_leave(struct lx_radio *radio);
 
 #endif

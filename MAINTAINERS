@@ -626,6 +626,7 @@ F:	include/board/net.h
 F:	include/board/sta.h
 F:	kernel/lx/src/lx_80211.c
 F:	kernel/lx/src/lx_80211.h
+F:	kernel/lx/src/lx_mlme.c
 F:	kernel/lx/src/lx_sta.c
 F:	kernel/lx/src/lx_wpa.c
 F:	kernel/lx/src/lx_wpa.h
