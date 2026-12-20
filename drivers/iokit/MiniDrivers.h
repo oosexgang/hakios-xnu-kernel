@@ -16,10 +16,20 @@
 
 void MiniIOSurfaceStart(IOService * provider);
 void MiniIOMobileFramebufferStart(IOService * provider);
+void MiniIOAcceleratorStart(IOService * provider);   /* (by the framebuffer, once it is up) */
 void MiniAppleKeyStoreStart(void);
 void MiniIONetworkStackStart(void);
 void MiniFairPlayStart(void);
 void MiniIOHIDResourceStart(void);
 void MiniIOReportStart(void);
+
+/* Metal's step 2 reads exactly these two, in this order, off this service (docs/metal.md 1). */
+#define kAcceleratorPluginNameKey      "MetalPluginName"
+#define kAcceleratorPluginClassNameKey "MetalPluginClassName"
+/* ... and the only values they take here: Arcturus Engine's plug-in (graphics/arcturus).
+ * Keep kAcceleratorPluginName as "DarwinMetal" so existing flashed system volumes (/System/Library/Extensions/DarwinMetal.bundle)
+ * resolve via /darwin/lib/DarwinMetal.bundle -> ArcturusEngine.bundle and instantiate ArcturusDevice. */
+#define kAcceleratorPluginName         "DarwinMetal"
+#define kAcceleratorPluginClassName    "ArcturusDevice"
 
 #endif /* _IOKIT_MINIDRIVERS_H */
