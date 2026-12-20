@@ -55,6 +55,7 @@
 #include <sys/errno.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
+#include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 
 #include "kernel.h"
@@ -64,7 +65,6 @@
 #include "log.h"
 
 extern void darwin_backlight_set_cap(uint32_t level);
-extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 extern uint32_t darwin_adreno_core_mhz(void);
 extern int darwin_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top);
 extern int darwin_scmi_perf_set(unsigned domain, uint32_t level);

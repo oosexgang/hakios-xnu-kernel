@@ -31,11 +31,11 @@
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include <sys/board/loader.h>
 #include <sys/board/gpu.h>
 
 #include "MiniIOSurface.h"
 
-extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
 /* darwin: once user space owns the console the kernel's IOLog reaches no log we can read: say it in the loader's */
 #define IOLog(...) darwin_tl(__VA_ARGS__)
 
@@ -138,8 +138,6 @@ static uint32_t         gSurfaceTraced;                         /* (a tunable is
  * and who looks them up from a port (another program, which shows it: the window server for a layer).
  */
 static char             gSurfaceTraceOf[32];
-
-extern "C" void loader_log_line(const char *line);
 
 /* A line about a traced surface: to the loader's log too, where it outlives the kernel's own, short log. */
 static void

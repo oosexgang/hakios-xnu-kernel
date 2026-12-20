@@ -37,10 +37,9 @@
 #include <IOKit/IOReportTypes.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
+#include <sys/board/loader.h>
 
 #include "MiniDrivers.h"
-
-extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
 
 enum {
 	kMiniReportOpen = 0,

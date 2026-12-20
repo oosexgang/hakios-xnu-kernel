@@ -22,6 +22,7 @@
 #include <sys/fcntl.h>
 #include <sys/kauth.h>
 #include <sys/proc.h>
+#include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <sys/board/input.h>
 #include <sys/sysctl.h>
@@ -42,8 +43,6 @@
  */
 static uint32_t touch_lat = 2;          /* 2: not yet looked up */
 
-extern void loader_log_line(const char *line);
-
 /*
  * A "tl:" line, for the kernel's drivers: into the loader's log as it is written -- the kernel's own
  * log keeps only the last of a run, and a live look at the loader's (BENCH_FOLLOW) then misses nothing.
@@ -52,7 +51,6 @@ extern void loader_log_line(const char *line);
  * returns to it, and the shell's runs do not: the profiler's lines (darwin_prof=, "dprof:") are then on the serial port
  * as they come. Not for a phone, whose console is slow.
  */
-void darwin_tl(const char *format, ...) __printflike(1, 2);
 
 static uint32_t tl_console = 2;         /* 2: not yet looked up */
 

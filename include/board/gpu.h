@@ -5,7 +5,6 @@
 #ifndef _SYS_BOARD_GPU_H_
 #define _SYS_BOARD_GPU_H_
 
-#ifdef KERNEL
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/cdefs.h>
@@ -57,6 +56,5 @@ int darwin_gpu_memory_report(char *out, size_t room);
 /* What nobody has used for a while given back to the system; how many bytes that was. */
 uint64_t darwin_gpu_trim_all(void);
 __END_DECLS
-#endif
 
 #endif /* _SYS_BOARD_GPU_H_ */

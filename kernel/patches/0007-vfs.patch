@@ -334,15 +334,18 @@ diff --git a/bsd/sys/disk_private.h b/bsd/sys/disk_private.h
 diff --git a/bsd/vfs/vfs_attrlist.c b/bsd/vfs/vfs_attrlist.c
 --- a/bsd/vfs/vfs_attrlist.c
 +++ b/bsd/vfs/vfs_attrlist.c
-@@ -50,6 +50,7 @@
+@@ -50,8 +50,10 @@
  #include <sys/xattr.h>
  #include <sys/fsevents.h>
  #include <kern/zalloc.h>
 +#include <pexpert/pexpert.h>
  #include <miscfs/specfs/specdev.h>
  #include <security/audit/audit.h>
++#include <sys/board/loader.h>
  
-@@ -667,6 +668,14 @@ static struct getattrlist_attrtab getattrlistbulk_common_extended_tab[] = {
+ #if CONFIG_MACF
+ #include <security/mac_framework.h>
+@@ -667,6 +669,14 @@ static struct getattrlist_attrtab getattrlistbulk_common_extended_tab[] = {
  	                         ATTR_VOL_ATTRIBUTES | ATTR_VOL_ENCODINGSUSED | \
  	                         ATTR_VOL_MOUNTEXTFLAGS)
  
@@ -357,7 +360,7 @@ diff --git a/bsd/vfs/vfs_attrlist.c b/bsd/vfs/vfs_attrlist.c
  #define VFS_DFLT_ATTR_CMN       (ATTR_CMN_NAME | ATTR_CMN_DEVID |  \
  	                         ATTR_CMN_FSID | ATTR_CMN_OBJTYPE |  \
  	                         ATTR_CMN_OBJTAG | ATTR_CMN_OBJID |  \
-@@ -678,7 +687,7 @@ static struct getattrlist_attrtab getattrlistbulk_common_extended_tab[] = {
+@@ -678,7 +688,7 @@ static struct getattrlist_attrtab getattrlistbulk_common_extended_tab[] = {
  	                         ATTR_CMN_USERACCESS | ATTR_CMN_FILEID | \
  	                         ATTR_CMN_PARENTID | ATTR_CMN_RETURNED_ATTRS | \
  	                         ATTR_CMN_DOCUMENT_ID | ATTR_CMN_GEN_COUNT | \
@@ -366,7 +369,7 @@ diff --git a/bsd/vfs/vfs_attrlist.c b/bsd/vfs/vfs_attrlist.c
  
  #define VFS_DFLT_ATTR_CMN_EXT   (ATTR_CMNEXT_PRIVATESIZE | ATTR_CMNEXT_LINKID |  \
  	                         ATTR_CMNEXT_NOFIRMLINKPATH | ATTR_CMNEXT_REALDEVID |  \
-@@ -2846,6 +2855,61 @@ out:
+@@ -2846,6 +2856,60 @@ out:
  	return error;
  }
  
@@ -405,7 +408,6 @@ diff --git a/bsd/vfs/vfs_attrlist.c b/bsd/vfs/vfs_attrlist.c
 +attr_trace(vnode_t vp, struct attrlist *alp, uint64_t options, const struct _attrlist_buf *abp,
 +    const char *fullpath, int error)
 +{
-+	extern void loader_log_line(const char *line);
 +	const char *name, *vname;
 +	char line[300];
 +
@@ -568,7 +570,15 @@ diff --git a/bsd/vfs/vfs_conf.c b/bsd/vfs/vfs_conf.c
 diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
 --- a/bsd/vfs/vfs_lookup.c
 +++ b/bsd/vfs/vfs_lookup.c
-@@ -261,8 +261,67 @@ __typed_allocators_ignore_pop
+@@ -96,6 +96,7 @@
+ #include <os/atomic_private.h>
+ 
+ #include <sys/paths.h>
++#include <sys/board/loader.h>
+ 
+ #if NAMEDRSRCFORK
+ #include <sys/xattr.h>
+@@ -261,8 +262,66 @@ __typed_allocators_ignore_pop
   *		lookup: ???
   *		VNOP_READLINK:???
   */
@@ -621,7 +631,6 @@ diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
 +	}
 +	error = namei_untraced(ndp);
 +	if (name != NULL && lines < 400) {
-+		extern void loader_log_line(const char *line);
 +		char line[220];
 +
 +		lines++;
@@ -665,12 +674,19 @@ diff --git a/bsd/vfs/vfs_subr.c b/bsd/vfs/vfs_subr.c
 diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
-@@ -14427,6 +14427,16 @@ fsgetpath_extended(user_addr_t buf, user_size_t bufsize, user_addr_t user_fsid,
+@@ -143,6 +143,7 @@
+ #include <os/log.h>
+ 
+ #include <nfs/nfs_conf.h>
++#include <sys/board/loader.h>
+ 
+ #if ROUTEFS
+ #include <miscfs/routefs/routefs.h>
+@@ -14427,6 +14428,15 @@ fsgetpath_extended(user_addr_t buf, user_size_t bufsize, user_addr_t user_fsid,
  	int error;
  
  	if (options & ~(FSOPT_NOFIRMLINKPATH | FSOPT_ISREALFSID)) {
 +		extern const char *attr_trace_wanted(void);
-+		extern void loader_log_line(const char *line);
 +		const char *name = attr_trace_wanted();
 +		char line[160];
 +
@@ -682,14 +698,13 @@ diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
  		return EINVAL;
  	}
  
-@@ -14456,6 +14466,19 @@ fsgetpath_extended(user_addr_t buf, user_size_t bufsize, user_addr_t user_fsid,
+@@ -14456,6 +14466,18 @@ fsgetpath_extended(user_addr_t buf, user_size_t bufsize, user_addr_t user_fsid,
  
  	*retval = (user_ssize_t)length; /* may be superseded by error */
  out:
 +	{
 +		/* darwin: boot-arg trace_attr (bsd/vfs/vfs_attrlist.c) */
 +		extern const char *attr_trace_wanted(void);
-+		extern void loader_log_line(const char *line);
 +		const char *name = attr_trace_wanted();
 +		char line[300];
 +

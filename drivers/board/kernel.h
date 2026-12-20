@@ -9,6 +9,7 @@
 #include <mach/mach_types.h>
 #include <mach/vm_param.h>
 #include <sys/types.h>
+#include <sys/board/loader.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern vm_offset_t ml_static_ptovirt(vm_offset_t paddr);   /* (the kernel's static memory: what the loader left below topOfKernelData) */
@@ -31,8 +32,6 @@ extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);
 extern kern_return_t thread_terminate(thread_t thread);
 extern void thread_set_thread_name(thread_t thread, const char *name);
 extern void IOSleep(unsigned int milliseconds);
-extern void loader_log_putc(char c);
-extern void loader_return(void);
 extern dev_t mdevlookup(int devid);
 extern int mdevgetkernelrange(dev_t dev, vm_offset_t *base, uint64_t *size);
 

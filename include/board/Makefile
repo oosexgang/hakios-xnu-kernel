@@ -11,7 +11,8 @@ include $(MakeInc_def)
 EXPORT_MI_LIST = \
 	battery.h \
 	drivers.h \
-	gpu.h
+	gpu.h \
+	loader.h
 
 EXPORT_MI_DIR = sys/board
 

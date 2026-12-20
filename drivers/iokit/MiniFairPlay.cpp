@@ -22,11 +22,11 @@
 #include <IOKit/IOUserClient.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
+#include <sys/board/loader.h>
 
 #include "MiniDrivers.h"
 
 /* the log this project reads back from the phone; IOLog goes to the console alone and is not in it */
-extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
 
 /* Selectors are not small numbers here, so they are not a bit per selector: the ones already
  * reported are kept as a short list, and the list is what bounds the log. */

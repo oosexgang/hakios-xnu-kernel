@@ -24,10 +24,10 @@
 #include <IOKit/IOUserClient.h>
 #include <libkern/c++/OSUnserialize.h>
 #include <sys/proc.h>
+#include <sys/board/loader.h>
 
 #include "MiniDrivers.h"
 
-extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
 /* (bsd/sys/board/input.h is not seen from iokit/: its constants and the function, again) */
 extern "C" void darwin_hid_post(uint32_t type, uint32_t device, uint64_t time, const void * data, uint32_t length);
 #define DARWIN_HID_ADD          1

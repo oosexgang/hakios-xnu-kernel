@@ -44,6 +44,7 @@
 #include <sys/conf.h>
 #include <sys/errno.h>
 #include <sys/proc.h>
+#include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <sys/board/audio.h>
 #include <sys/systm.h>
@@ -71,7 +72,6 @@ struct rec_block {
 };
 
 /* { physical address, bytes, kernel address } of the recording, for the loader: osfmk/arm64/loader_return.c */
-extern uint64_t loader_sound[3];
 
 static LCK_GRP_DECLARE(audio_lck_grp, "darwin-audio");
 static LCK_MTX_DECLARE(audio_lock, &audio_lck_grp);

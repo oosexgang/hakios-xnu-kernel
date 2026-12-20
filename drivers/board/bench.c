@@ -9,6 +9,7 @@
 #include <mach/mach_types.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/loader.h>
 #include <sys/board/input.h>
 #include <sys/systm.h>
 #include <vm/vm_kern.h>
@@ -16,7 +17,6 @@
 
 #include "log.h"
 
-extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
 
 /* (the loader's log as well: the kernel's own log of a run keeps only its end) */

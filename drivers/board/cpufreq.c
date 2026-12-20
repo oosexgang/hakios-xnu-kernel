@@ -21,6 +21,7 @@
 #include <mach/mach_types.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <sys/board/input.h>
 #include <sys/sysctl.h>
@@ -35,8 +36,6 @@
 #include "log.h"
 #include "mmio.h"
 #include "time.h"
-
-extern void darwin_tl(const char *format, ...) __printflike(1, 2);   /* the kernel's log beside the console (input.c) */
 
 /* (the loader's log as well: this runs early, and the kernel's own log of a run keeps only its end) */
 #define tell darwin_say

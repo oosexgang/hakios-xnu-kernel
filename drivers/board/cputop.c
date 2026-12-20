@@ -14,12 +14,12 @@
 #include <kern/thread.h>
 #include <kern/clock.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/loader.h>
 
 #define CPUTOP_PROCS            640
 #define CPUTOP_SHOWN            12
 #define CPUTOP_MAX_SECONDS      3600
 
-extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 extern task_t proc_task(proc_t);
 
 struct cputop_entry {
