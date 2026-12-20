@@ -8,7 +8,7 @@
  * Android's "adsp" -- which stays in reset until somebody loads it, exactly as the Wi-Fi's does
  * (board/wifi.c): the phone's own signed image, adsp.mdt and adsp.b02 to adsp.b36 from
  * /vendor/firmware_mnt/image of its Android (20 MB: in the system image under /fw, or with ADSP=1 in
- * the small one, see image_file()), goes into the 64 MB reserved for it, TrustZone is
+ * the small one: board/firmware.c), goes into the 64 MB reserved for it, TrustZone is
  * asked to authenticate and start it, and from there everything is conversation through the
  * shared memory: SMP2P for "up", "given up", "stopped"; GLINK for channels; QRTR on the channel
  * "IPCRTR" for the services the DSP offers. (Reading an LPASS clock register from here ends the
@@ -78,7 +78,6 @@
  * Linux (see board/wifi.c for the files).
  */
 #include <kern/clock.h>
-#include <kern/kalloc.h>
 #include <kern/locks.h>
 #include <kern/thread.h>
 #include <libkern/libkern.h>
@@ -88,26 +87,21 @@
 #include <vm/memory_types.h>
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
-#include <sys/kauth.h>
-#include <sys/stat.h>
 #include <sys/systm.h>
 #include <sys/board/input.h>
-#include <sys/vnode.h>
-#include <sys/vnode_internal.h>
-#include <vm/vm_kern.h>
-#include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
+#include <sys/vnode_internal.h>        /* rootvnode */
 #include <sys/board/audio.h>
 #include <sys/board/input.h>
 #include <sys/board/qrtr.h>
 #include <sys/board/motion.h>
 #include "kernel.h"
 #include "scm.h"
-#include "cache.h"
 #include "board.h"
 #include "log.h"
 #include "option.h"
 #include "time.h"
 #include "text.h"
+#include "mdt_loader.h"
 
 /* What the Wi-Fi's DSP and this one both use (board/wifi.c). */
 
@@ -375,207 +369,19 @@ static uint32_t charge_counter_divisor = 1;     /* ... and what its battery mana
 #define PAS_ADSP                1               /* dt: qcom,pas-id */
 
 /*
- * A file of /fw on the root file system, read whole into memory of ours: the system image, where
- * userland/build.sh puts fw-audio/ when it makes that image. It is compressed there, which the file
- * system undoes and the reading of the small image's memory below does not; and it is there only
- * once the root is mounted, so only adsp=1, which waits for that on its own thread, finds it so.
+ * The image (board/mdt_loader.h), from the small image or the phone's partitions, else from the root file system: once that is mounted, so
+ * only adsp=1, which waits for it on its own thread, finds it there.
  */
-static const uint8_t *
-root_file(const char *name, uint64_t *size)
-{
-	char path[64];
-	vfs_context_t context = vfs_context_kernel();
-	vnode_t vnode = NULLVP;
-	struct vnode_attr attributes;
-	uint8_t *data;
-	int left = 0, error;
-
-	if (rootvnode == NULLVP) {
-		return NULL;
-	}
-	snprintf(path, sizeof(path), "/%s/%s", adsp_firmware, name);
-	if (vnode_lookup(path, 0, &vnode, context) != 0) {
-		return NULL;
-	}
-	VATTR_INIT(&attributes);
-	VATTR_WANTED(&attributes, va_data_size);
-	if (vnode_getattr(vnode, &attributes, context) != 0 || attributes.va_data_size == 0 ||
-	    attributes.va_data_size > ADSP_MEMORY_SIZE) {
-		vnode_put(vnode);
-		return NULL;
-	}
-	data = kalloc_data(attributes.va_data_size, Z_WAITOK);
-	if (data == NULL) {
-		vnode_put(vnode);
-		return NULL;
-	}
-	error = vn_rdwr(UIO_READ, vnode, (caddr_t)data, (int)attributes.va_data_size, 0, UIO_SYSSPACE, 0,
-	    vfs_context_ucred(context), &left, vfs_context_proc(context));
-	vnode_put(vnode);
-	if (error != 0 || left != 0) {
-		printf("adsp: %u: %s: read error %d, %d bytes left\n", step, path, error, left);
-		kfree_data(data, attributes.va_data_size);
-		return NULL;
-	}
-	*size = attributes.va_data_size;
-	return data;
-}
-
-static bool from_root;                  /* a file of the image came from the root (for the log) */
-
-extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);   /* board/image.c */
-
-/*
- * A file of fw/ in the small image (ADSP=1 userland/build.sh puts fw-audio/ there), else of the board's firmware
- * directory on the root (above). *owned: whether it is memory of ours, read from the root, to be given back (at *size, its
- * own size), or the small image's, only lent. Each file says it for itself: an image of both kinds is given back file by
- * file, what was lent left alone.
- */
-static const uint8_t *
-image_file(const char *name, uint64_t *size, bool *owned)
-{
-	*owned = false;
-	{
-		const uint8_t *data = darwin_image_file("fw", name, size, NULL);  /* (board/image.c) */
-
-		if (data != NULL) {
-			return data;
-		}
-	}
-	{
-		const uint8_t *data = root_file(name, size);
-
-		if (data != NULL) {
-			from_root = true;
-			*owned = true;
-			return data;
-		}
-	}
-	printf("adsp: %u: no fw/%s in the small image nor /%s/%s on the root: put the phone's /vendor/firmware_mnt/image/%s into "
-	    "fw-audio/ and run SYSTEM=1 userland/build.sh (or ADSP=1, for the small image)\n", step, name, adsp_firmware, name, name);
-	return NULL;
-}
-
-#include "mdt.h"                    /* the header file and its segments, checked */
-#define MAX_SEGMENTS            64      /* the POCO X5 Pro's image has 38 segments, chenfeng's (sm8635) 54 */
-
-static struct {
-	const uint8_t *header;
-	uint64_t header_size;
-	bool header_owned;
-	struct {
-		struct mdt_piece piece;
-		uint64_t owned_size;            /* the file as read from the root, its own size; 0: lent, not ours to give back */
-	} segment[MAX_SEGMENTS];
-	unsigned segments;
-	uint32_t size;
-} image;
-
-/* The image's files given back, those read into memory of ours, each at the size it was read at. */
-static void
-image_forget(void)
-{
-	if (image.header != NULL && image.header_owned) {
-		void *data = (void *)(uintptr_t)image.header;
-
-		kfree_data(data, image.header_size);
-	}
-	for (unsigned s = 0; s < image.segments; s++) {
-		if (image.segment[s].piece.file != NULL && image.segment[s].owned_size != 0) {
-			void *data = (void *)(uintptr_t)image.segment[s].piece.file;
-
-			kfree_data(data, image.segment[s].owned_size);
-		}
-	}
-	bzero(&image, sizeof(image));
-	from_root = false;
-}
+static int32_t scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t *answer);
+static struct darwin_mdt_image image = { .who = "adsp", .what = "the audio DSP", .say = say, .loud = tell, .trustzone = scm, .pas = PAS_ADSP };
 
 static bool
 step_firmware(void)
 {
-	struct elf_segment segment;
-	const uint8_t *header;
-	uint64_t size = 0, files = 0;
-	uint32_t count, hashes = 0, lowest = ~0u, highest = 0;
-
 	announce("find the audio DSP's image in the small image or on the root, and check it against its own header");
-	image_forget();
-	image.segments = 0;
-	header = image_file("adsp.mdt", &size, &image.header_owned);
-	if (header == NULL) {
-		return false;
-	}
-	image.header = header;
-	image.header_size = size;
-	count = mdt_segment_count(header, size, MAX_SEGMENTS, PAGE_SIZE);
-	if (count == 0) {
-		/* say which check it failed, where the file itself says: chenfeng's 54 segments overran a cap of 48 */
-		printf("adsp: %u: adsp.mdt is not such a header (%llu bytes, %u segments in its table, at most %u taken)\n", step,
-		    size, size >= 46 && memcmp(header, "\177ELF", 4) == 0 ? header[44] | header[45] << 8 : 0, MAX_SEGMENTS);
-		goto fail;
-	}
-	for (uint32_t i = 0; i < count; i++) {
-		char name[16];
-
-		mdt_segment(header, i, &segment);
-		if (!mdt_loaded(&segment)) {
-			continue;
-		}
-		if (!mdt_within(&segment, ADSP_MEMORY, ADSP_MEMORY_SIZE)) {
-			printf("adsp: %u: segment %u (%#x, %#x bytes) is not within the DSP's memory\n", step, i, segment.paddr,
-			    segment.memory_size);
-			goto fail;
-		}
-		for (uint32_t j = 0; j < image.segments; j++) {
-			if (!mdt_apart(segment.paddr - ADSP_MEMORY, segment.memory_size, image.segment[j].piece.at, image.segment[j].piece.memory_size)) {
-				printf("adsp: %u: segment %u (%#x, %#x bytes) is loaded over one before it\n", step, i, segment.paddr,
-				    segment.memory_size);
-				goto fail;
-			}
-		}
-		image.segment[image.segments].piece.at = segment.paddr - ADSP_MEMORY;
-		image.segment[image.segments].piece.file_size = segment.file_size;
-		image.segment[image.segments].piece.memory_size = segment.memory_size;
-		image.segment[image.segments].piece.file = NULL;
-		image.segment[image.segments].owned_size = 0;
-		if (segment.file_size != 0) {
-			uint64_t file_size = 0;
-			bool owned = false;
-
-			snprintf(name, sizeof(name), "adsp.b%02u", i);
-			image.segment[image.segments].piece.file = image_file(name, &file_size, &owned);
-			if (image.segment[image.segments].piece.file == NULL) {
-				goto fail;
-			}
-			image.segment[image.segments].owned_size = owned ? file_size : 0;
-			if (file_size != segment.file_size) {
-				printf("adsp: %u: fw/%s has %llu bytes, the header says %u\n", step, name, file_size, segment.file_size);
-				image.segments++;               /* (for its file to be given back) */
-				goto fail;
-			}
-			files += file_size;
-		}
-		lowest = segment.paddr < lowest ? segment.paddr : lowest;
-		highest = segment.paddr + segment.memory_size > highest ? segment.paddr + segment.memory_size : highest;
-		image.segments++;
-	}
-	if (image.segments == 0 || lowest != ADSP_MEMORY || !mdt_header_whole(header, count, size, &hashes)) {
-		printf("adsp: %u: not what TrustZone takes: %u segments to load, the lowest at %#x; the header file has %llu bytes, "
-		    "the header %u and the hashes %u\n", step, image.segments, lowest, size, 52 + 32 * count, hashes);
-		goto fail;
-	}
-	image.header = header;
-	image.header_size = size;
-	image.size = ((highest + 0xfff) & ~0xfffu) - ADSP_MEMORY;
-	printf("adsp: %u: the image is whole (%s): a header of %llu bytes (%u of hashes), %u segments, %llu bytes of files, %#x "
-	    "bytes of the DSP's %#x from %#x\n", step, from_root ? "from /fw on the root" : "from the small image", size, hashes,
-	    image.segments, files, image.size, ADSP_MEMORY_SIZE, ADSP_MEMORY);
-	return true;
-fail:
-	image_forget();
-	image.segments = 0;
-	return false;
+	image.memory = ADSP_MEMORY;
+	image.memory_size = ADSP_MEMORY_SIZE;
+	return darwin_mdt_read(&image, adsp_firmware, "adsp");
 }
 
 /* ---- step 3: the mailbox --------------------------------------------------------------------------- */
@@ -665,18 +471,12 @@ static void link_stop(void);
 static bool
 dsp_shutdown(const char *why)
 {
-	uint64_t answer = ~0ull;
-	int32_t result;
-
 	printf("adsp: %u: %s: the audio DSP is asked to stop, then TrustZone to shut it down\n", step, why);
 	if (!leaving) {
 		link_stop();
 	}
 	stopped_by_its_word = dsp_ask_to_stop(leaving ? 2000 : 5000);
-	result = scm("to shut the audio DSP down", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, PAS_ADSP, 0, 0, &answer);
-	if (result != 0 || answer != 0) {
-		printf("adsp: %u: TRUSTZONE DOES NOT SHUT THE AUDIO DSP DOWN: the call returns %d, its answer is %#llx\n", step, result,
-		    answer);
+	if (!darwin_mdt_stop(&image)) {
 		return false;
 	}
 	printf("adsp: %u: THE AUDIO DSP IS SHUT DOWN\n", step);
@@ -699,9 +499,6 @@ static bool
 step_header(void)
 {
 	struct smp2p words;
-	vm_offset_t page = 0;
-	uint64_t answer = ~0ull;
-	int32_t result;
 
 	if (image.segments == 0) {
 		return false;
@@ -721,80 +518,26 @@ step_header(void)
 		printf("adsp: %u: the DSP has left nothing in the shared memory: it has not run since the phone was started\n", step);
 	}
 
-	announce("hand the image's header to TrustZone to check its signature (image 1), in a page of ours");
-	if (kmem_alloc(kernel_map, &page, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		printf("adsp: %u: no memory\n", step);
-		return false;
-	}
-	memcpy((void *)page, image.header, image.header_size);
-	darwin_cache_flush(page, page + PAGE_SIZE);
-	darwin_barrier();
-	result = scm("to take the audio DSP's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, PAS_ADSP, kvtophys(page), 0, &answer);
-	/* (TrustZone has taken its copy by the time the call returns: Linux's qcom_scm_pas_init_image() frees it then too) */
-	kmem_free(kernel_map, page, PAGE_SIZE);
-	if (result != 0 || answer != 0) {
-		printf("adsp: %u: TRUSTZONE DOES NOT TAKE THE HEADER: the call returns %d, its answer is %#llx\n", step, result, answer);
-		return false;
-	}
-	printf("adsp: %u: TRUSTZONE ACCEPTS THE AUDIO DSP'S SIGNATURE FROM THIS KERNEL\n", step);
-
-	announce("tell TrustZone where the image will be");
-	result = scm("where the image will be", SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, PAS_ADSP, ADSP_MEMORY, image.size, &answer);
-	if (result != 0 || answer != 0) {
-		printf("adsp: %u: TRUSTZONE DOES NOT TAKE THE PLACE: the call returns %d, its answer is %#llx\n", step, result, answer);
-		return false;
-	}
-	printf("adsp: %u: TrustZone takes the place: %#x bytes at %#x\n", step, image.size, ADSP_MEMORY);
-	return true;
+	announce("hand the image's header to TrustZone to check its signature, in a page of ours, and tell it where the image will be");
+	return darwin_mdt_introduce(&image);
 }
 
 /* ---- step 5: the image, in the DSP's memory --------------------------------------------------------- */
 
-static bool image_written;
-
 static bool
 step_image(void)
 {
-	volatile uint8_t *dsp_memory;
-	uint64_t written = 0, cleared = 0, wrong = 0;
+	bool placed;
 
 	if (image.segments == 0) {
 		return false;
 	}
 	announce("put the image's segments into the audio DSP's memory (memory of nobody's until TrustZone starts the DSP), "
 	    "with zeroes where a segment is longer than its file, and read them back");
-	dsp_memory = (volatile uint8_t *)ml_io_map_unmappable(ADSP_MEMORY, ADSP_MEMORY_SIZE, VM_WIMG_WCOMB);
-	if (dsp_memory == NULL) {
-		tell("adsp: %u: the audio DSP's memory cannot be mapped (%#x bytes at %#x)\n", step, ADSP_MEMORY_SIZE,
-		    ADSP_MEMORY);
-		return false;
-	}
 	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#x", step, ADSP_MEMORY);
-	for (unsigned s = 0; s < image.segments; s++) {
-		mdt_piece_put(dsp_memory, &image.segment[s].piece);
-		written += image.segment[s].piece.file_size;
-		cleared += image.segment[s].piece.memory_size - image.segment[s].piece.file_size;
-	}
-	darwin_barrier();
-	for (unsigned s = 0; s < image.segments; s++) {
-		uint64_t segment_wrong = mdt_piece_differs(dsp_memory, &image.segment[s].piece);
-
-		if (segment_wrong != 0 && wrong == 0) {
-			tell("adsp: %u: segment %u at +%#x (%#x bytes, %#x of file) reads back wrong in %llu places\n", step, s,
-			    image.segment[s].piece.at, image.segment[s].piece.memory_size, image.segment[s].piece.file_size, segment_wrong);
-		}
-		wrong += segment_wrong;
-	}
-	printf("adsp: %u: %u segments, %llu bytes written and %llu cleared; read back, %llu words or bytes differ\n", step,
-	    image.segments, written, cleared, wrong);
-	if (wrong != 0) {
-		tell("adsp: %u: the image does not read back as written: %llu words or bytes differ\n", step, wrong);
-	}
-	darwin_barrier();
-	ml_io_unmap((vm_offset_t)dsp_memory, ADSP_MEMORY_SIZE);
-	image_written = wrong == 0;
-	image_forget();                         /* (it is in the DSP's memory now: what was read of the root, given back) */
-	return image_written;
+	placed = darwin_mdt_place(&image);
+	darwin_mdt_release_files(&image);       /* (it is in the DSP's memory now: what was read of the root, given back) */
+	return placed;
 }
 
 /* ---- step 6: our SMP2P item ------------------------------------------------------------------------ */
@@ -871,12 +614,11 @@ static bool
 step_start(void)
 {
 	struct smp2p words, last;
-	uint64_t answer = ~0ull, started, now, ready_at = 0, limit;
+	uint64_t started, now, ready_at = 0, limit;
 	uint32_t state = 0, rang, changes = 0, wait_seconds = 10;
-	int32_t result;
-	bool have, spoke = false, handed_over = false;
+	bool have, up, spoke = false, handed_over = false;
 
-	if (!image_written) {
+	if (!image.placed) {
 		printf("adsp: %u: the image is not in place\n", step);
 		return false;
 	}
@@ -904,13 +646,9 @@ step_start(void)
 		lck_mtx_unlock(&dsp_lock);
 		return false;
 	}
-	result = scm("to authenticate the audio DSP's image and start it", SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, PAS_ADSP, 0, 0,
-	    &answer);
+	up = darwin_mdt_start(&image);
 	doorbell.since = started = now_us();
-	image_written = false;
-	if (result != 0 || answer != 0) {
-		printf("adsp: %u: TRUSTZONE DOES NOT START THE AUDIO DSP: the call returns %d, its answer is %#llx\n", step, result,
-		    answer);
+	if (!up) {
 		mailbox_send("{class: image, res: load_state, name: adsp, val: off}");
 		rails(0);
 		rails_asked = false;

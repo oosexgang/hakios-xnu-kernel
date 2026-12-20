@@ -83,11 +83,14 @@ ml_io_map_unmappable(vm_offset_t phys __unused, vm_size_t size, unsigned int fla
 
 uint64_t kvtophys(vm_offset_t va) { return va; }
 
+struct darwin_mdt_image;
 /* (what adsp.c calls elsewhere: these scenarios reach none of it, or nothing of it that answers) */
-const uint8_t *darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused)
-{
-	return NULL;
-}
+bool darwin_mdt_read(struct darwin_mdt_image *image __unused, const char *root __unused, const char *name __unused) { return false; }
+bool darwin_mdt_introduce(struct darwin_mdt_image *image __unused) { return false; }
+bool darwin_mdt_place(struct darwin_mdt_image *image __unused) { return false; }
+bool darwin_mdt_start(struct darwin_mdt_image *image __unused) { return false; }
+bool darwin_mdt_stop(struct darwin_mdt_image *image __unused) { return false; }
+void darwin_mdt_release_files(struct darwin_mdt_image *image __unused) { }
 struct darwin_battery_state;
 void darwin_battery_report(const struct darwin_battery_state *state __unused) { }
 void darwin_battery_source_lost(const char *why __unused) { }

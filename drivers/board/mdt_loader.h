@@ -5,7 +5,8 @@
  * header, with the hashes of its segments and the signature over them, then told where the image will be, and only when the segments lie
  * there does it check them and let the processor go ("peripheral authentication service", PAS). The steps, in their order:
  *
- *	static struct darwin_mdt_image image = { .who = "adsp", .what = "the audio DSP", .say = say, .trustzone = scm, .pas = 1 };
+ *	static struct darwin_mdt_image image = { .who = "adsp", .what = "the audio DSP", .say = say, .loud = tell,
+ *	    .trustzone = scm, .pas = 1 };
  *
  *	image.memory = ..., image.memory_size = ...;            the memory the board reserves for it
  *	darwin_mdt_read(&image, "fw", "adsp")                   adsp.mdt and its adsp.bNN, found and checked (board/mdt.h)
@@ -40,6 +41,7 @@ struct darwin_mdt_image {
 	const char *who;                        /* what a line of the log begins with: "adsp" */
 	const char *what;                       /* whose image it is, in words: "the audio DSP" */
 	int (*say)(const char *format, ...) __printflike(1, 2);
+	int (*loud)(const char *format, ...) __printflike(1, 2);        /* ... and what went wrong, which is read first */
 	/* one call to TrustZone (board/scm.h), said and paced as the driver does: its status, 0 done, and what it answers */
 	int32_t (*trustzone)(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third,
 	    uint64_t *answer);
