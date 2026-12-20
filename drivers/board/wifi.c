@@ -174,6 +174,7 @@
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 
+#include "wifi.h"
 #include "kernel.h"
 #include "mdt_loader.h"
 #include "scm.h"
@@ -1555,13 +1556,6 @@ wlfw_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 }
 
 /* ---- step 15: the exchange with the Wi-Fi firmware's service ---------------------------------------- */
-
-
-const uint8_t *
-darwin_wifi_file(const char *name, uint64_t *size)
-{
-	return image_file(name, size);
-}
 
 static void radio_space_look(void);
 

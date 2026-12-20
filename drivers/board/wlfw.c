@@ -45,6 +45,7 @@
 #include <sys/board/qmi.h>
 #include <sys/systm.h>
 
+#include "wifi.h"
 #include "board.h"
 #include "text.h"
 
