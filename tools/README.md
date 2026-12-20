@@ -31,6 +31,7 @@ first lines; `make` lists the common ones.
 | `gen_headers.py [FRAGMENT...]`, `gen_headers.py --user` | Every header the build makes, in one place: the board tables and `kconfig.h` into `build/boards` (the kernel's build, the loader's and the tests run it); with `--user` the headers user space shares with the kernel, without the kernel's part, into `build/headers`, each compiled on its own. |
 | `identity.py` | A phone's identity: the seed the loader makes its serial numbers, ECID and addresses from (`identity=` among the boot arguments), kept per phone. |
 | `kernel-view.sh DIR` | The kernel's files of ours laid out at their paths in its tree, as links to the repository's: what the host tests include (`drivers/board` as `bsd/dev/board`, and so on). |
+| `opencore.sh [COMMAND]` | Starts the boot loader's own tools (a checkout of xnu-uefi at `boot/opencore`, or `OPENCORE=DIR`) with this checkout's kernel and loader: reads a phone over ADB, builds its UEFI and boot image, starts them from RAM. |
 | `mk-libdeflate.sh` | Puts the decompressing half of libdeflate into the kernel tree, for the APFS driver's compressed files. |
 | `qupclocks.py` | The clocks of a serial engine, for `touch { }` of a board file, out of Linux's clock driver for the SoC. |
 | `recording.py` | A video of a screen recording the kernel's display driver left (`rec_secs=N`, `./bench recording`). |
