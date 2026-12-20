@@ -45,6 +45,12 @@ int darwin_soc_rail(const char *name, uint32_t level, uint32_t *address);
  */
 const char *darwin_soc_rpmh_ask(const uint32_t *addresses, const uint32_t *values, unsigned count, bool leaving);
 
+/*
+ * Whether a request with that outcome may be in force: it was done, or it was sent and not answered. What was asked for is then to be
+ * given back; a request that was never sent is not.
+ */
+bool darwin_soc_rpmh_sent(const char *problem);
+
 /* Where a resource of that name is in RPMh; 0: it has none, or there is no list. */
 uint32_t darwin_soc_rpmh_address(const char *name);
 
