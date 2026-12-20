@@ -218,8 +218,8 @@ phone_perf 还不适合这部手机），`phone_ufs_bench` 给出闪存在 1 到
 - 如果它有**别的部件**，就在现有驱动旁边写一个驱动，并在 `board/board.h` 中为它添加一个功能。
   [writing-a-driver.zh.md](writing-a-driver.zh.md) 是指南，附有一个可以作为起点的示例驱动及其测试，以及驱动可以使用的
   头文件：SoC 的引脚、在其中两个引脚上手工实现的 I2C、PMIC、RPMh。对于一颗没人运行过的芯片，
-  [chipsets.zh.md](chipsets.zh.md) 说明这些头文件各自对它默认了什么（引脚在一个块中、PMIC 仲裁器的版本等）。`board/goodix.c` 旁边的 `board/fts.c`、`board/touch_spi.c` 和
-  `board/ft5x06.c` 展示了同类部件的做法：四个触摸驱动，一个面向 Darwin 的接口（`/dev/darwin-touch`，
+  [chipsets.zh.md](chipsets.zh.md) 说明这些头文件各自对它默认了什么（引脚在一个块中、PMIC 仲裁器的版本等）。`drivers/input/goodix.c` 旁边的 `drivers/input/fts.c`、`drivers/input/touch_spi.c` 和
+  `drivers/input/ft5x06.c` 展示了同类部件的做法：四个触摸驱动，一个面向 Darwin 的接口（`/dev/darwin-touch`，
   `include/uapi/board/input.h`）。
 
 [drivers.md](drivers.md) 列出了每个驱动、它所针对的部件，以及它与某一部手机绑定的程度。先做触摸：没有触摸，
@@ -343,16 +343,16 @@ tools/device.py add --from ../mido                                   # 或者从
 
 直说出来，免得有人踩坑才发现：
 
-- **GPU。** `board/adreno.c` 启动 A660 系列的 Adreno。两部手机之间的差异是数据（板级文件中的 `gpu { }`，功能
+- **GPU。** `drivers/gpu/adreno.c` 启动 A660 系列的 Adreno。两部手机之间的差异是数据（板级文件中的 `gpu { }`，功能
   `gpu-a660`），GPU 各模块的位置也是数据（SoC 文件中的 `adreno { }`），所以第三部 642 或 642L 只需填写两节。
   启动序列本身（GMU 的寄存器、时钟控制器的布局、zap shader 的交接）只在这两颗芯片上运行过：其他代际的 Adreno
-  需要修改驱动。zap shader 在交给 TrustZone 之前写入的内存（`board/adreno.c` 中的 `ZAP_MEMORY`，0x8b71a000）
+  需要修改驱动。zap shader 在交给 TrustZone 之前写入的内存（`drivers/gpu/adreno_firmware.c` 中的 `ZAP_MEMORY`，0x8b71a000）
   是这两部手机的 `qcom,gpu-zap` 保留区；如果你的手机内存布局把它保留在别处，就必须在 `gpu=1` 走到第 19 步之前
   改掉它，否则 shader 会写进内核正在使用的 RAM。
 - **内存带宽投票**（`ddr-rpmh`）的地址在 SoC 文件中（`rpmh { }`），但它假定了两部手机都具备的条件：sequencer
   的第一个槽位组是 active 的，内存的总线时钟管理器名为 MC0、SH0 和 ACV。`ddr=1` 只查看并打印你的 SoC 有什么。
 - **声音、麦克风、摄像头和 Wi-Fi** 是特定部件的驱动：SoundWire 上的 WCD938x 编解码器，SoC 的 Wi-Fi DSP 上的
-  WCN6750 射频，SM7325 摄像头模块上的四种摄像头传感器芯片（`board/camera.c` 中的 `chips[]`）。它们是新手机上
+  WCN6750 射频，SM7325 摄像头模块上的四种摄像头传感器芯片（`drivers/media/camera.c` 中的 `chips[]`）。它们是新手机上
   工作量最大的部分。拥有这些部件的手机之间的所有差异都是数据：
   - 在 SoC 文件中：各模块的位置（`pins { }`、`clocks { }`、`rpmh { }`、`ipc { }`、`lpass { }`、
     `camera { }`），麦克风 SoundWire 的 LPASS 引脚（`lpass { }` 的 `swr-tx-pins`），以及这些部件的 DMA 所用的
@@ -367,7 +367,7 @@ tools/device.py add --from ../mido                                   # 或者从
   `camera { }` 中，驱动据此算出分频。对于触摸控制器、按键、闪光灯、振动马达和扬声器功放，这就是全部：一部这些
   部件接线不同的手机，只需填写板级文件中对应的节，不必修改驱动。[features.md](features.zh.md) 列出了每个功能需要
   什么。
-- **调制解调器**（`modem-sm7325`，`board/mpss.c`）的地址取自两个文件：SoC 文件的 `ipc { }`、`rpmh { }`、
+- **调制解调器**（`modem-sm7325`，`drivers/modem/mpss.c`）的地址取自两个文件：SoC 文件的 `ipc { }`、`rpmh { }`、
   `smmu { }` 和 `ipa { }` 说明各模块的位置，板级文件的 `modem { }` 说明手机为调制解调器镜像、IPA 镜像和调制解调器的
   文件系统保留了哪些内存。`tools/boards.py new` 会在手机的设备树中找到它们。留在代码里的是 SM7325 的调制解调器及其
   IPA（4.11）的启动顺序：其他芯片尚未试过。

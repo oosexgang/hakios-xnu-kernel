@@ -241,7 +241,7 @@ feature named after the part and the wiring it expects (`touch-goodix`, `haptic-
   `board/board.h`. [writing-a-driver.md](writing-a-driver.md) is the guide, with an example driver
   and its test to start from, and the headers a driver has at hand: the SoC's pins, I2C by hand on
   two of them, the PMICs, RPMh. On a chip nobody has run, [chipsets.md](chipsets.md#the-shared-helpers-on-a-new-chip)
-  says what each of those headers takes for granted of it (one block of pins, the PMIC arbiter's version, ...). `board/fts.c`, `board/touch_spi.c` and `board/ft5x06.c` beside `board/goodix.c` show
+  says what each of those headers takes for granted of it (one block of pins, the PMIC arbiter's version, ...). `drivers/input/fts.c`, `drivers/input/touch_spi.c` and `drivers/input/ft5x06.c` beside `drivers/input/goodix.c` show
   parts of a kind: four touch drivers, one interface to Darwin (`/dev/darwin-touch`, `include/uapi/board/input.h`).
 
 [drivers.md](drivers.md) lists every driver with the part it is for and how tied to one phone it is.
@@ -368,12 +368,12 @@ any other: what a board turns on is its `features`, and what each feature needs 
 
 Stated plainly, so nobody finds out the hard way:
 
-- **GPU.** `board/adreno.c` starts an Adreno of the A660 family. What differed between the two phones
+- **GPU.** `drivers/gpu/adreno.c` starts an Adreno of the A660 family. What differed between the two phones
   is data (`gpu { }` in the board file, feature `gpu-a660`), and so is where the GPU's blocks are
   (`adreno { }` in the SoC file), so a third 642 or 642L is two sections to fill in. The sequence itself
   (the GMU's registers, the clock controller's layout, the zap shader's hand-over) has only been run on
   these two chips: another generation of Adreno needs work in the driver. The memory the zap shader is
-  written into before TrustZone takes it (`ZAP_MEMORY` in `board/adreno.c`, 0x8b71a000) is these phones'
+  written into before TrustZone takes it (`ZAP_MEMORY` in `drivers/gpu/adreno_firmware.c`, 0x8b71a000) is these phones'
   `qcom,gpu-zap` reserved region; a phone whose memory map reserves it elsewhere needs it changed before
   `gpu=1` reaches step 19, or the shader goes into RAM the kernel uses.
 - **The memory bandwidth vote** (`ddr-rpmh`) has its addresses in the SoC file (`rpmh { }`), but expects
@@ -381,7 +381,7 @@ Stated plainly, so nobody finds out the hard way:
   managers are named MC0, SH0 and ACV. `ddr=1` only looks and prints what your SoC has.
 - **Sound, microphones, camera and Wi-Fi** are drivers of particular parts: a WCD938x codec on
   SoundWire, a WCN6750 radio on the SoC's Wi-Fi DSP, four camera sensor chips (`chips[]` in
-  `board/camera.c`) on an SM7325's camera blocks. They are the largest share of the work on a new
+  `drivers/media/camera.c`) on an SM7325's camera blocks. They are the largest share of the work on a new
   phone. Everything that differs between phones with those parts is data:
   - in the SoC file: where the blocks are (`pins { }`, `clocks { }`, `rpmh { }`, `ipc { }`, `lpass { }`,
     `camera { }`), the LPASS pins of the microphones' SoundWire (`lpass { }` `swr-tx-pins`), and the
@@ -399,7 +399,7 @@ Stated plainly, so nobody finds out the hard way:
   amplifiers that is all: a phone with one of those parts wired differently needs its section of the
   board file filled in and no change to the driver. [features.md](features.md) lists what each
   feature needs.
-- **The modem** (`modem-sm7325`, `board/mpss.c`) takes its addresses from the two files: the SoC file's `ipc { }`,
+- **The modem** (`modem-sm7325`, `drivers/modem/mpss.c`) takes its addresses from the two files: the SoC file's `ipc { }`,
   `rpmh { }`, `smmu { }` and `ipa { }` say where the blocks are, the board file's `modem { }` which memory the phone
   reserves for the modem's image, for the IPA's and for the modem's file systems. `tools/boards.py new` finds them in the
   phone's device tree. What stays in the code is the order in which an SM7325's modem and its IPA (4.11) are brought up:
