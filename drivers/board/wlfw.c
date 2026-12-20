@@ -75,6 +75,7 @@ darwin_wlfw_exchange(uint32_t step)
 
 #define DARWIN_QMI_NO_KERNEL_CONNECT
 #include "wlfw_ath11k.h"
+#include "time.h"
 
 #define MODE_COLD_BOOT          7               /* core.h: ATH11K_FIRMWARE_MODE_COLD_BOOT */
 #define ATH11K_FIRMWARE_MODE_NORMAL 0           /* core.h: the mode "mission" */
@@ -103,15 +104,6 @@ static struct {
 	uint32_t init_dones, readies, cal_dones;        /* how many times each came: the first is said, the rest counted */
 	uint32_t step;
 } wlfw;
-
-static uint64_t
-now_ms(void)
-{
-	uint64_t nanoseconds;
-
-	absolutetime_to_nanoseconds(mach_absolute_time(), &nanoseconds);
-	return nanoseconds / 1000000;
-}
 
 /* As qmi.c's ath11k_qmi_ops_new_server(): what follows goes to the server that has appeared. */
 static int

@@ -603,15 +603,6 @@ static const struct cdevsw torch_cdevsw = {
 	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
 };
 
-static uint64_t
-now_ms(void)
-{
-	uint64_t ns;
-
-	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
-	return ns / NSEC_PER_MSEC;
-}
-
 static void
 serve(void)
 {
