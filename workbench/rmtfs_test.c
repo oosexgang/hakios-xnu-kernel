@@ -9,6 +9,7 @@ static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 
+#define MODEM_HAS_TRUSTZONE
 #include "modem_service_model.h"
 #include "board/board.h"
 
@@ -17,7 +18,6 @@ static struct darwin_board the_board = { .modem = { .buffer = BUFFER_AT } };
 const struct darwin_board *darwin_board(void) { return &the_board; }
 uint64_t kvtophys(vm_offset_t va) { return va; }
 void FlushPoC_DcacheRegion(vm_offset_t va __unused, size_t length __unused) { }
-uint8_t *darwin_mpss_file(const char *name __unused, uint64_t *size __unused) { return NULL; }
 #define VM_WIMG_WCOMB   3
 #include "board/rmtfs.c"
 

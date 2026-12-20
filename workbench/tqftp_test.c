@@ -10,6 +10,7 @@ static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 
+#define MODEM_HAS_FILES
 #include "modem_service_model.h"
 #include "board/tqftp.c"
 

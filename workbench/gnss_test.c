@@ -11,9 +11,6 @@ static int failures;
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 
 #include "modem_service_model.h"
-uint8_t *darwin_mpss_file(const char *name __unused, uint64_t *size __unused) { return NULL; }
-int32_t darwin_mpss_trustzone(const char *what __unused, uint64_t function __unused, uint64_t arguments __unused, uint64_t first __unused,
-    uint64_t second __unused, uint64_t third __unused, uint64_t fourth __unused, uint64_t *answer __unused) { return -1; }
 #include "board/qmi_message.h"
 #include "board/loc.c"
 #include "board/gnss.c"
