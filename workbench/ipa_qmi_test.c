@@ -1,5 +1,5 @@
 /*
- * The IPA's handshake with the modem (drivers/board/ipa_qmi.c): what the modem is asked, what it is told, and when.
+ * The IPA's handshake with the modem (drivers/modem/ipa_qmi.c): what the modem is asked, what it is told, and when.
  *
  *   ipa_qmi_test SCENARIO
  */

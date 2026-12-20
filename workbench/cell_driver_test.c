@@ -1,5 +1,5 @@
 /*
- * The modem's interface (drivers/board/cell.c), run as a host program: the frames the stack sends on en1 and the
+ * The modem's interface (drivers/modem/cell.c), run as a host program: the frames the stack sends on en1 and the
  * packets the modem sends back, with the IPA and the interface replaced by stand-ins that note every packet sent to the
  * modem, every frame handed to the stack and every change of the link. What is tested: only what is sent to the router
  * goes to the modem, not the link's broadcasts and multicasts; a DHCP request is one from the client's port to the

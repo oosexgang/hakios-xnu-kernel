@@ -138,94 +138,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 ## Wi-Fi, Bluetooth, the modem and network
 
-### `drivers/board/cell.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `modem_ipa_data_trace` | — |
-
-### `drivers/board/cellular.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `modem_data_off` | — |
-| `modem_data_wait` | modem_data_wait=S ... and then the data session (default 40) |
-| `modem_nas_wait` | modem_nas_wait=S how long a network is waited for (default 90) |
-| `modem_online` | modem_online=0 the modem is not asked to go online |
-
-### `drivers/board/ipa.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `modem_ipa_data_off` | modem_ipa_data_off=1: none of this. modem_ipa_data_trace=1: a line per packet. |
-| `modem_ipa_data_trace` | modem_ipa_data_trace=1: a line per packet. |
-
-### `drivers/board/ipa_firmware.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `modem_ipa_bus_off` | modem_ipa_bus_off=1 no vote for the buses between the IPA and the memory |
-| `modem_ipa_gsi_enable` | Whether the GSI runs; with modem_ipa_gsi_enable=1 made to, as Android's gsi_enable_fw() does where the firmware was put into the instruction memory by hand (GSI 2.5 and later): the sequencer on, then GSI on with the doubled sequencer clock and the sleep clock divided by 2. |
-| `modem_ipa_quiet` | modem_ipa_quiet=1 the IPA's state not read for the log |
-| `modem_ipa_raw` | modem_ipa_raw=1 the IPA's memory and registers left as its firmware has them: no data path |
-| `modem_ipa_smmu_off` | modem_ipa_smmu_off=1 no translation of ours set up for the IPA |
-
-### `drivers/board/ipa_qmi.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `modem_ipa_no_probe` | modem_ipa_no_probe=1 the IPA handshake without the probe that follows it |
-| `modem_ipa_routes` | modem_ipa_routes=N how many entries of each route table are the modem's (default 8) |
-| `modem_ipa_skip_uc` | modem_ipa_skip_uc=1 the modem told that the IPA's microcontroller is loaded already |
-| `modem_no_ipa_qmi` | modem_no_ipa_qmi=1 no IPA handshake |
-
-### `drivers/board/mpss.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `modem` | modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread beside the system's start, and the modem stays on, its network state asked every two seconds. |
-| `modem_again` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
-| `modem_ipa` | modem_ipa=0: no such word. |
-| `modem_ipa_fw` | modem_ipa_fw=0 the IPA not made ready: its firmware not loaded (board/ipa_firmware.c, with its own switches) |
-| `modem_ipa_item` | (modem_ipa_item=0: not; our SMMU context maps all of DDR, so the item needs no mapping of its own). |
-| `modem_keep` | What is started is stopped: when the steps are over (unless modem_keep=1, and then when the run ends), and on a panic's way back to the loader. |
-| `modem_listen` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
-| `modem_new` | More boot-args: modem_new=K, modem_pause=MS, |
-| `modem_no_tftp` | modem_no_tftp=1 none of the services beside its file systems: no TFTP, no registry, no IPA handshake |
-| `modem_pause` | More boot-args: modem_new=K, modem_pause=MS, |
-| `modem_return` | modem_step=N: the steps once the root is there, then back to the loader if modem_return=1 says so. |
-| `modem_share_off` | modem_share_off=1 that buffer not given to the modem at all |
-| `modem_step` | modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread beside the system's start, and the modem stays on, its network state asked every two seconds. |
-| `modem_wait` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
-
-### `drivers/board/rmtfs.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `modem_buffer` | modem_buffer=A the buffer for its files at another address than the board file's |
-| `modem_no_nav` | modem_no_nav=1 the buffer given to the modem alone, without its navigation side |
-| `modem_rmtfs_delay` | modem_rmtfs_delay=S its first request for a file waits S seconds before it is served |
-| `modem_rmtfs_rw_fake` | modem_rmtfs_rw_fake=1 every read and write of a file done, and refused all the same |
-| `modem_rmtfs_rw_off` | modem_rmtfs_rw_off=1 every read and write of a file refused |
-| `modem_share_test` | modem_share_test=1 a word written into it and read back once the modem has it |
-
-### `drivers/board/uim.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `modem_sim_probe_off` | modem_sim_probe_off=1 none of it |
-| `modem_sim_switch_off` | modem_sim_switch_off=1 the slots left as the modem has them |
-
-### `drivers/board/wds.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `modem_apn` | modem_apn=NAME a session to that APN instead of the default profile |
-| `modem_data_nobind` | modem_data_nobind=1 the session not tied to the IPA's endpoint |
-| `modem_data_off` | modem_data_off=1 no data session |
-| `modem_dpm_off` | modem_dpm_off=1 the data port not opened (1 above) |
-| `modem_wda_off` | modem_wda_off=1 its format not set (2 above) |
-
 ### `kernel/overlay/bsd/kern/kern_minimac.c`
 
 | Argument | What the source says |
@@ -576,6 +488,94 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `cam_settle` | cam_settle=N sets it instead. |
 | `cam_shutter` | for a look in other light, written the sensor's way: cam_shutter= LINES, cam_gain=N (OV02B10: 0x22, 16 is 1x; |
 | `cam_vblank` | LINES, cam_gain=N (OV02B10: 0x22, 16 is 1x; S5KHM2SD: 0x0204, 32 is 1x), cam_vblank=LINES (the frame that much longer: OV02B10 0x14/0x15; |
+
+### `drivers/modem/cell.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_ipa_data_trace` | — |
+
+### `drivers/modem/cellular.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_data_off` | — |
+| `modem_data_wait` | modem_data_wait=S ... and then the data session (default 40) |
+| `modem_nas_wait` | modem_nas_wait=S how long a network is waited for (default 90) |
+| `modem_online` | modem_online=0 the modem is not asked to go online |
+
+### `drivers/modem/ipa.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_ipa_data_off` | modem_ipa_data_off=1: none of this. modem_ipa_data_trace=1: a line per packet. |
+| `modem_ipa_data_trace` | modem_ipa_data_trace=1: a line per packet. |
+
+### `drivers/modem/ipa_firmware.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_ipa_bus_off` | modem_ipa_bus_off=1 no vote for the buses between the IPA and the memory |
+| `modem_ipa_gsi_enable` | Whether the GSI runs; with modem_ipa_gsi_enable=1 made to, as Android's gsi_enable_fw() does where the firmware was put into the instruction memory by hand (GSI 2.5 and later): the sequencer on, then GSI on with the doubled sequencer clock and the sleep clock divided by 2. |
+| `modem_ipa_quiet` | modem_ipa_quiet=1 the IPA's state not read for the log |
+| `modem_ipa_raw` | modem_ipa_raw=1 the IPA's memory and registers left as its firmware has them: no data path |
+| `modem_ipa_smmu_off` | modem_ipa_smmu_off=1 no translation of ours set up for the IPA |
+
+### `drivers/modem/ipa_qmi.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_ipa_no_probe` | modem_ipa_no_probe=1 the IPA handshake without the probe that follows it |
+| `modem_ipa_routes` | modem_ipa_routes=N how many entries of each route table are the modem's (default 8) |
+| `modem_ipa_skip_uc` | modem_ipa_skip_uc=1 the modem told that the IPA's microcontroller is loaded already |
+| `modem_no_ipa_qmi` | modem_no_ipa_qmi=1 no IPA handshake |
+
+### `drivers/modem/mpss.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem` | modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread beside the system's start, and the modem stays on, its network state asked every two seconds. |
+| `modem_again` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
+| `modem_ipa` | modem_ipa=0: no such word. |
+| `modem_ipa_fw` | modem_ipa_fw=0 the IPA not made ready: its firmware not loaded (board/ipa_firmware.c, with its own switches) |
+| `modem_ipa_item` | (modem_ipa_item=0: not; our SMMU context maps all of DDR, so the item needs no mapping of its own). |
+| `modem_keep` | What is started is stopped: when the steps are over (unless modem_keep=1, and then when the run ends), and on a panic's way back to the loader. |
+| `modem_listen` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
+| `modem_new` | More boot-args: modem_new=K, modem_pause=MS, |
+| `modem_no_tftp` | modem_no_tftp=1 none of the services beside its file systems: no TFTP, no registry, no IPA handshake |
+| `modem_pause` | More boot-args: modem_new=K, modem_pause=MS, |
+| `modem_return` | modem_step=N: the steps once the root is there, then back to the loader if modem_return=1 says so. |
+| `modem_share_off` | modem_share_off=1 that buffer not given to the modem at all |
+| `modem_step` | modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread beside the system's start, and the modem stays on, its network state asked every two seconds. |
+| `modem_wait` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
+
+### `drivers/modem/rmtfs.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_buffer` | modem_buffer=A the buffer for its files at another address than the board file's |
+| `modem_no_nav` | modem_no_nav=1 the buffer given to the modem alone, without its navigation side |
+| `modem_rmtfs_delay` | modem_rmtfs_delay=S its first request for a file waits S seconds before it is served |
+| `modem_rmtfs_rw_fake` | modem_rmtfs_rw_fake=1 every read and write of a file done, and refused all the same |
+| `modem_rmtfs_rw_off` | modem_rmtfs_rw_off=1 every read and write of a file refused |
+| `modem_share_test` | modem_share_test=1 a word written into it and read back once the modem has it |
+
+### `drivers/modem/uim.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_sim_probe_off` | modem_sim_probe_off=1 none of it |
+| `modem_sim_switch_off` | modem_sim_switch_off=1 the slots left as the modem has them |
+
+### `drivers/modem/wds.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_apn` | modem_apn=NAME a session to that APN instead of the default profile |
+| `modem_data_nobind` | modem_data_nobind=1 the session not tied to the IPA's endpoint |
+| `modem_data_off` | modem_data_off=1 no data session |
+| `modem_dpm_off` | modem_dpm_off=1 the data port not opened (1 above) |
+| `modem_wda_off` | modem_wda_off=1 its format not set (2 above) |
 
 ### `drivers/net/apple80211.c`
 

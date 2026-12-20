@@ -1,5 +1,5 @@
 /*
- * The modem's satellite receiver for the GPS daemon (drivers/board/gnss.c) over its QMI client (loc.c), both as they are: the modem's
+ * The modem's satellite receiver for the GPS daemon (drivers/modem/gnss.c) over its QMI client (loc.c), both as they are: the modem's
  * location service, gpsd's device and xtra_fetch are this test.
  *
  *   gnss_test SCENARIO

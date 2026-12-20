@@ -1,5 +1,5 @@
 /*
- * The modem put online (drivers/board/dms.c): its device management service is this test, with a mode of its own.
+ * The modem put online (drivers/modem/dms.c): its device management service is this test, with a mode of its own.
  *
  *   dms_test SCENARIO
  */

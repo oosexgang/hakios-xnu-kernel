@@ -1,5 +1,5 @@
 /*
- * The modem's bring-up and its link (drivers/board/mpss.c), compiled as it is into a host program, its parts that
+ * The modem's bring-up and its link (drivers/modem/mpss.c), compiled as it is into a host program, its parts that
  * need no TrustZone and no running modem called one at a time: against a model of the doorbells (IPCC) and of the
  * shared memory with GLINK's queues in it, the modem's side of them played by the test, and its QMI answers handed
  * to the driver's receivers as the link's thread hands them on. What is tested: the modem's QRTR hello on "IPCRTR"

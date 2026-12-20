@@ -1,5 +1,5 @@
 /*
- * The QMI NAS parser (drivers/board/nas.c), compiled as it is, given the serving system's answer as the modem sends it.
+ * The QMI NAS parser (drivers/modem/nas.c), compiled as it is, given the serving system's answer as the modem sends it.
  * What is tested: the network's name in TLV 0x10 is what the network sent, cut to what is kept, and nothing in it that
  * is not printable ASCII reaches the state the log and kern.darwin.cellular_operator are made from: an escape, a
  * line's end or a byte of UTF-8 is a '?', and a zero ends the name.

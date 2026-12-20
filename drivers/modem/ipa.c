@@ -8,7 +8,7 @@
  * flags; 16 bytes) that this processor fills and the hardware consumes, and an event ring the
  * hardware fills with one event per finished TRE. Writing a doorbell register tells the hardware
  * how far the ring is filled; the event ring's write pointer, read from a register, tells us how
- * far the hardware got. No interrupt is used: the interface's thread polls (drivers/board/cell.c).
+ * far the hardware got. No interrupt is used: the interface's thread polls (drivers/modem/cell.c).
  *
  * What this processor needs, as Linux's driver sets them up for IPA 4.11 (drivers/net/ipa,
  * ipa_data-v4.11.c, gsi.c, ipa_endpoint.c, ipa_cmd.c, ipa_table.c; the register layout from

@@ -245,6 +245,7 @@ F:	drivers/sound/Kconfig
 F:	drivers/media/Kconfig
 F:	drivers/bluetooth/Kconfig
 F:	drivers/net/Kconfig
+F:	drivers/modem/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig
@@ -304,23 +305,23 @@ T:	workbench/ddr_driver_test.c
 K:	cpufreq-epss, ddr-rpmh; cpufreq=, ddr=, membench=, cpuload=, cputop=
 
 MODEM
-F:	drivers/board/mpss.c
-F:	drivers/board/mpss.h
-F:	drivers/board/rmtfs.c
+F:	drivers/modem/mpss.c
+F:	drivers/modem/mpss.h
+F:	drivers/modem/rmtfs.c
 F:	drivers/board/servreg.c
-F:	drivers/board/tqftp.c
-F:	drivers/board/uim.c
-F:	drivers/board/wds.c
-F:	drivers/board/nas.c
-F:	drivers/board/cell.c
-F:	drivers/board/ipa.c
-F:	drivers/board/ipa_memory.h
-F:	drivers/board/ipa_qmi.c
-F:	drivers/board/ipa_firmware.c
-F:	drivers/board/cellular.c
-F:	drivers/board/dms.c
-F:	drivers/board/gnss.c
-F:	drivers/board/loc.c
+F:	drivers/modem/tqftp.c
+F:	drivers/modem/uim.c
+F:	drivers/modem/wds.c
+F:	drivers/modem/nas.c
+F:	drivers/modem/cell.c
+F:	drivers/modem/ipa.c
+F:	drivers/modem/ipa_memory.h
+F:	drivers/modem/ipa_qmi.c
+F:	drivers/modem/ipa_firmware.c
+F:	drivers/modem/cellular.c
+F:	drivers/modem/dms.c
+F:	drivers/modem/gnss.c
+F:	drivers/modem/loc.c
 F:	include/board/ipa.h
 F:	include/board/loc.h
 F:	include/board/nas.h

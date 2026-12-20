@@ -24,7 +24,7 @@
 #include <sys/kpi_mbuf.h>
 
 #define DARWIN_NET_FRAME_MAX   1514
-#define DARWIN_NET_UNITS       2       /* en0: the radio (or virtio); en1: the modem's packets (drivers/board/cell.c) */
+#define DARWIN_NET_UNITS       2       /* en0: the radio (or virtio); en1: the modem's packets (drivers/modem/cell.c) */
 
 struct darwin_net_link {
 	const char *    name;           /* for the log */

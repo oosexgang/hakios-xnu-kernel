@@ -1,5 +1,5 @@
 /*
- * The modem's file systems (drivers/board/rmtfs.c): the phone's partitions, TrustZone and the modem are this test.
+ * The modem's file systems (drivers/modem/rmtfs.c): the phone's partitions, TrustZone and the modem are this test.
  *
  *   rmtfs_test SCENARIO
  */

@@ -1,5 +1,5 @@
 /*
- * The modem's files over TFTP (drivers/board/tqftp.c) by themselves: the modem is this test, and what is below the service is
+ * The modem's files over TFTP (drivers/modem/tqftp.c) by themselves: the modem is this test, and what is below the service is
  * modem_service_model.h's.
  *
  *   tqftp_test SCENARIO

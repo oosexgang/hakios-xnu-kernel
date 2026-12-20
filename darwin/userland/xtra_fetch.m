@@ -4,7 +4,7 @@
  * Without them the receiver has to hear each satellite's orbit from the satellite itself, which takes half a minute and
  * more at every cold start (and indoors near a window, often longer than locationd's short sessions). Android's
  * xtra-daemon on this phone downloads a file of some 50-64 KB from Qualcomm's servers about once a day and gives it to the
- * receiver; here the kernel gives it (kern.darwin.gnss_xtra, drivers/board/gnss.c and loc.c), and this program gets it.
+ * receiver; here the kernel gives it (kern.darwin.gnss_xtra, drivers/modem/gnss.c and loc.c), and this program gets it.
  *
  * Started from the boot job list. It waits for the receiver (kern.darwin.gnss_xtra_info answers ENODEV until the modem's
  * location service is there), asks how long the data the receiver has is good for, and when that is less than a day
