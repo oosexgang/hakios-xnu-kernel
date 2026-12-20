@@ -125,10 +125,6 @@ struct gic_spi {
 static struct gic_spi gic_spi[GIC_SPI_MOST];
 static decl_simple_lock_data(, gic_spi_lock);
 
-void gic_v3_irq_cpu_init(void);
-void gic_v3_irq_signal(uint32_t phys_id);
-void gic_v3_irq_signal_stop(uint32_t phys_id);
-
 static inline uint32_t
 gic_read32(vm_offset_t addr)
 {

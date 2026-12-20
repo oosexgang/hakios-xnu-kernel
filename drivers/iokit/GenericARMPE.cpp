@@ -23,6 +23,7 @@ extern "C" {
 #include <IOKit/pwr_mgt/RootDomain.h>
 #include <IOKit/pwr_mgt/IOPMPrivate.h>
 #include <sys/board/loader.h>
+#include <arm64/psci_smp.h>
 
 #include "MiniDrivers.h"
 #include "build_date.h"
@@ -30,18 +31,9 @@ extern "C" {
 extern "C" {
 kern_return_t processor_exit(processor_t processor);
 
-/* osfmk/arm64/psci_smp.c and gic_v3_irq.c */
-void psci_smp_init(void);
-kern_return_t psci_smp_start_cpu(int cpu);
-void psci_smp_cpu_running(void);
-void psci_smp_cpu_off(void) __dead2;
-void psci_smp_cpu_sleep(void) __dead2;
-void psci_smp_sleep_boot_cpu(void) __dead2;
 void ml_cpu_init_completed(void);
 /* the scheduler knows every processor (ml_cpu_init_completed()): the system may sleep (iokit/Kernel/IOPMrootDomain.cpp) */
 bool darwin_cpus_ready;
-extern uint64_t psci_sleep_wake_at;
-void gic_v3_irq_signal(uint32_t phys_id);
 uint64_t ml_get_hwclock(void);
 
 /* the kernel's version string, with the date it was built (libkern/version.h, which the build makes from a template) */

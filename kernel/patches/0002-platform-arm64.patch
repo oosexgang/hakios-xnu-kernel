@@ -446,6 +446,17 @@ diff --git a/osfmk/arm/rtclock.c b/osfmk/arm/rtclock.c
  }
  
  void
+diff --git a/osfmk/arm64/Makefile b/osfmk/arm64/Makefile
+--- a/osfmk/arm64/Makefile
++++ b/osfmk/arm64/Makefile
+@@ -53,6 +53,7 @@ EXPORT_MD_LIST = \
+ 	machine_remote_time.h \
+ 	monotonic.h \
+ 	proc_reg.h \
++	psci_smp.h \
+ 	asm.h \
+ 	speculation.h \
+ 	static_if.h \
 diff --git a/osfmk/arm64/corecrypto/arm64_isa_compatibility.h b/osfmk/arm64/corecrypto/arm64_isa_compatibility.h
 --- a/osfmk/arm64/corecrypto/arm64_isa_compatibility.h
 +++ b/osfmk/arm64/corecrypto/arm64_isa_compatibility.h
@@ -2360,13 +2371,22 @@ diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
 diff --git a/pexpert/arm/pe_fiq.c b/pexpert/arm/pe_fiq.c
 --- a/pexpert/arm/pe_fiq.c
 +++ b/pexpert/arm/pe_fiq.c
-@@ -169,6 +169,15 @@ pe_init_fiq()
+@@ -10,6 +10,9 @@
+ #include <machine/machine_routines.h>
+ #include <pexpert/device_tree.h>
+ #include <pexpert/arm64/board_config.h>
++#if defined(GENERIC_GIC_V3_IRQ)
++#include <sys/board/irq.h>
++#endif
+ 
+ 
+ #if HAS_GIC_V3
+@@ -169,6 +172,14 @@ pe_init_fiq()
  	__builtin_arm_wsr64("ICC_IGRPEN0_EL1", 1);
  	__builtin_arm_isb(ISB_SY);
  }
 +#elif defined(GENERIC_GIC_V3_IRQ)
 +/* Generic boards: Group 1 IRQs through a GICv3, see osfmk/arm64/gic_v3_irq.c */
-+extern void gic_v3_irq_cpu_init(void);
 +
 +void
 +pe_init_fiq()
