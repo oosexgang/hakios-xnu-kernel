@@ -68,7 +68,7 @@ the checkout; `userland/userland/build.sh` puts them into `fw/`). `tools/boards.
 
 ## The firmware
 
-As Linux's Qualcomm driver sends it (`board/bt_qca.h`, written from what that driver does): each file in segments of at
+As Linux's Qualcomm driver sends it (`drivers/bluetooth/bt_qca.h`, written from what that driver does): each file in segments of at
 most 243 bytes, each the vendor command 0xfc00 with the TLV request 0x1e; the controller answers a segment with a vendor
 event or a Command Complete, status 0 -- unless a TLV patch's download mode says it leaves that answer out, and the last
 segment is answered whatever the mode. The configuration is sent as it is: Linux turns on the controller's in-band sleep
@@ -78,7 +78,7 @@ HCI_Reset, and the controller runs what it was given.
 ## What is answered or changed (`bt_quirks=`)
 
 bluetoothd was written for Broadcom's and Apple's controllers. What a Qualcomm one does not answer as it wants is
-answered in the kernel, each a bit of `bt_quirks` (`board/bt_hci.h`, after HackiOS's MediaTek port and the OnePlus Nord 2
+answered in the kernel, each a bit of `bt_quirks` (`drivers/bluetooth/bt_hci.h`, after HackiOS's MediaTek port and the OnePlus Nord 2
 port of iOS built on it, APSL 2.0):
 
 | Bit | What |
@@ -140,7 +140,7 @@ never opens a channel (`bt_host_test.c`).
 ## The WCN6750 as redwood has it (`bt_wcn6750.c`)
 
 redwood's Bluetooth is the WCN6750's: a controller of its own on a UART of the SoC (the Wi-Fi half of the same chip
-runs on the SoC's Wi-Fi DSP, `board/wifi.c`). The kernel powers it, gives it the phone's own firmware and hands it to
+runs on the SoC's Wi-Fi DSP, `drivers/net/wifi.c`). The kernel powers it, gives it the phone's own firmware and hands it to
 Darwin's own `bluetoothd`, which takes it for the Broadcom chip of the iPhone 11 this phone says it is. Boot argument
 `bt=2`, board feature `bluetooth-wcn6750`.
 
@@ -152,14 +152,14 @@ Settings, apps ──CoreBluetooth/XPC── bluetoothd (Darwin 27, MobileBlueto
    │                                            transport-encoding 3 ("H4BC")
    │  com.apple.BlueTool {"boot", "init"}     → inject_bluetool.c in BlueTool's process: answered by
    │                                            kern.darwin.bt_state (2: the kernel has booted the controller)
-   │  PF_SYSTEM com.apple.uart.sk.bluetooth  → board/bt_host.c: the Skywalk channel's UUID, the UART's termios
+   │  PF_SYSTEM com.apple.uart.sk.bluetooth  → drivers/bluetooth/bt_host.c: the Skywalk channel's UUID, the UART's termios
    │  os_channel_create(UUID)                 → a Skywalk kernel pipe, one whole H4 packet a slot
    ▼
-board/bt_host.c: one thread, asleep until the UART's interrupt or bluetoothd's write
-   │  bluetoothd's commands → to the controller, or answered here (board/bt_hci.h: Broadcom's vendor commands)
+drivers/bluetooth/bt_host.c: one thread, asleep until the UART's interrupt or bluetoothd's write
+   │  bluetoothd's commands → to the controller, or answered here (drivers/bluetooth/bt_hci.h: Broadcom's vendor commands)
    │  the controller's packets → bluetoothd (its own log, ACL handle 0x2edc, and vendor events left out)
    ▼
-board/bt_wcn6750.c: the WCN6750 on serial engine 7 of the first QUP (0x99c000), pins 28-31, SPI 608
+drivers/bluetooth/bt_wcn6750.c: the WCN6750 on serial engine 7 of the first QUP (0x99c000), pins 28-31, SPI 608
    supplies by RPMh → clocks → UART (own loopback) → BT_EN (pin 85) low/high → EDL_PATCH_GETVER →
    0xfc48, the UART at 3.2 Mbit/s → patch configuration → msbtfw11.mbn → msnv11.bin (made fit)
    → logging off → HCI_Reset → darwin_bt_start()
@@ -201,7 +201,7 @@ between boots.
 | `bt_fw=0` | With `bt=2`: no firmware, the controller as its ROM runs. |
 | `bt_baud=115200` | The UART left at the ROM's speed; by default it goes to 3.2 Mbit/s after the version (Linux's speed: the patch in 0.8 s, not 15). |
 | `bt_nvm=N` | 1 (default) the NVM made fit; 2 the same with its deep sleep left; 0 no NVM. `bt_nvm_file=NAME`: another file of `fw/` in its place. For bisecting the NVM. |
-| `bt_quirks=BITS` | What is answered or changed between `bluetoothd` and the controller (`board/bt_hci.h`). |
+| `bt_quirks=BITS` | What is answered or changed between `bluetoothd` and the controller (`drivers/bluetooth/bt_hci.h`). |
 | `bt_trace=N` | The first N packets each way in the log: `>` to the controller, `<` from it, `=` answered here. |
 
 `sysctl kern.darwin.bt_state`: 0 none, 1 coming up, 2 `bluetoothd`'s, 3 identified only, -1 failed.
@@ -240,7 +240,7 @@ halves (`bt_nvm=0` joined; tags 153, 154, 161 as linux-firmware's joined; 161 al
 
 `bluetoothd` sends a Broadcom chip ~150 vendor commands at its start and more when it scans. Each goes through
 `OI_HCI_VendorCmd` (`bluetoothd+0x61e0c`) with its OCF, its parameters and the parser of its answer. The table in
-`board/bt_hci.h` was made by reading every such call (OCF, first parameter byte, parser) and what each parser reads:
+`drivers/bluetooth/bt_hci.h` was made by reading every such call (OCF, first parameter byte, parser) and what each parser reads:
 a status-only parser nothing more, `_BCM_ByteStreamEventParser` more than one byte (with one or none the command is
 dropped and `bluetoothd` leaves, "VSC stall detected"), the others the sum of their `ByteStream_NumReadBytesAvail`
 assertions.

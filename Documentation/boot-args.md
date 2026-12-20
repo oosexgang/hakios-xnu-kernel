@@ -163,7 +163,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `fb_fps` | and second by second ("fps:" lines, fb_fps=1, the default): the frames shown in it, the time they moved (the frame-to-frame times under FRAME_PAUSE), the longest of those, how many were over 20 ms (a refresh missed at 60 a second) and over 34 (two missed) |
 | `fb_hz` | 60 Hz (boot-arg fb_hz=N: at N), with one colour mode, 8-bit RGB. |
 | `fb_queue` | By default two frames may wait (boot-arg fb_queue=1: one, as before): CoreAnimation draws on a clock of its own, and a SwapEnd held past its next tick makes that tick late, the clock going on from there (rc.jobs.fps: 28% of the frames over 16.7 ms with two, 33% with one). |
-| `fb_scan` | The panel's own refresh (boot-arg fb_scan, on by default; drivers/gpu/adreno.c says where it is read from). |
+| `fb_scan` | The panel's own refresh (boot-arg fb_scan, on by default; drivers/video/display_scan.c says where it is read from). |
 | `fb_scan_lead` | fb_scan_lead=US: the first lead from a frame's start to its target, 1000 to 8000 microseconds (default 2000) |
 | `fb_scanout` | fb_scanout (1 by default, with flipping): a frame that is the window server's one surface over the whole display, made in one piece for it (MiniIOSurfaceSetScanout), is not copied at all -- the pipe fetches the surface itself and its scaler stretches it to the panel, as Android's display driver show… |
 | `fb_small` | fb_small=0: the drawers anywhere, as before. |
@@ -355,7 +355,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 | Argument | What the source says |
 | --- | --- |
-| `adsp` | Once everything is up with adsp=1, the sound's path takes over (board/sound.c, boot-arg sound=N): darwin_adsp_apr() is how it speaks to the audio services (any service, port and token; what nobody waits for goes to its handler of events), and it is stopped before the DSP is. |
+| `adsp` | Once everything is up with adsp=1, the sound's path takes over (drivers/sound/sound.c, boot-arg sound=N): darwin_adsp_apr() is how it speaks to the audio services (any service, port and token; what nobody waits for goes to its handler of events), and it is stopped before the DSP is. |
 | `adsp_again` | (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
 | `adsp_apr_wait` | adsp_apr_wait=N: for how many seconds (default 10) the core service is asked whether the audio services are up |
 | `adsp_keep` | What is started is stopped: when the steps are over (unless adsp_keep=1, and then when the run ends), and on a panic's way back to the loader. |
@@ -374,14 +374,14 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | --- | --- |
 | `out_mb` | /dev/darwin-out: files for the bench, in the same slot, with boot-arg out_mb=N and no rec_sound. |
 | `rec_sound` | into a recording, with boot-arg rec_sound=N: the first N seconds of sound are also kept in one piece of memory that is left in place when the kernel returns to the loader, which hands it to the host ("bench sound"; under QEMU, the monitor's pmemsave), where tools/sound.py makes a WAV file of it. |
-| `rec_sound_fed` | With rec_sound_fed=1 as well, the recording has instead what the speakers' guard let through (board/guard.c, on the phone): what reaches the amplifiers. |
-| `rec_sound_mic` | rec_sound_mic=1, what the main microphone hears (board/mic.c, mic=3), in both channels; not with rec_sound_fed=1 too, which then has the recording (two streams in one file would be neither). |
+| `rec_sound_fed` | With rec_sound_fed=1 as well, the recording has instead what the speakers' guard let through (drivers/sound/guard.c, on the phone): what reaches the amplifiers. |
+| `rec_sound_mic` | rec_sound_mic=1, what the main microphone hears (drivers/sound/mic.c, mic=3), in both channels; not with rec_sound_fed=1 too, which then has the recording (two streams in one file would be neither). |
 
 ### `drivers/sound/mic.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `mic` | here happens unless boot-arg mic=N asks for it, with adsp=1 (board/adsp.c), which calls darwin_mic_dsp_up() once the DSP's audio services are up. |
+| `mic` | here happens unless boot-arg mic=N asks for it, with adsp=1 (drivers/soc/adsp.c), which calls darwin_mic_dsp_up() once the DSP's audio services are up. |
 | `mic_adc` | mic_adc=0 (ADC1 left off), mic_test=1 (no mic bias), mic_test=2 (ADC1's input held), |
 | `mic_input` | mic_input=N: TX SMIC MUX1's input (1 SWR_MIC0, Android's; 0 ZERO, a test) |
 | `mic_main` | clipped tone at about the bus clock / 560, whatever the microphone hears (mic_main=1 shows it). |
@@ -393,7 +393,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 | Argument | What the source says |
 | --- | --- |
-| `sound` | unless boot-arg sound=N asks for it, with adsp=1 (board/adsp.c), which starts the DSP and calls darwin_sound_dsp_up() once its audio services are up. |
+| `sound` | unless boot-arg sound=N asks for it, with adsp=1 (drivers/soc/adsp.c), which starts the DSP and calls darwin_sound_dsp_up() once its audio services are up. |
 | `sound_below` | and holds back as it would there -- with sound_below=720 (the amplifiers at -90 dB) what it does at the loudest can be seen in the log and the recording without a sound. |
 | `sound_gain` | sound_gain eighths of a dB of gain (default and most 96, 12 dB: Darwin's own processing keeps its top that far under full scale), a high-pass filter, three averages of the power at the speakers and a peak limiter. sound_guard_as=N, for a test: the guard reckons the amplifiers N eighths of a dB under… |
 | `sound_guard_as` | sound_guard_as=N, for a test: the guard reckons the amplifiers N eighths of a dB under Android's level (louder than they are) and holds back as it would there -- with sound_below=720 (the amplifiers at -90 dB) what it does at the loudest can be seen in the log and the recording without a sound. |
@@ -427,7 +427,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 | Argument | What the source says |
 | --- | --- |
-| `bt_quirks` | bt_quirks=BITS: what is answered or changed (board/bt_hci.h, default BT_Q_DEFAULT). |
+| `bt_quirks` | bt_quirks=BITS: what is answered or changed (drivers/bluetooth/bt_hci.h, default BT_Q_DEFAULT). |
 | `bt_trace` | sysctl kern.darwin.bt_trace=N: the next N packets said, from now -- what happens as a device is paired, without a boot's worth of packets before it. |
 
 ### `drivers/bluetooth/bt_uart.c`
@@ -495,7 +495,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `modem` | modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread beside the system's start, and the modem stays on, its network state asked every two seconds. |
 | `modem_again` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
 | `modem_ipa` | modem_ipa=0: no such word. |
-| `modem_ipa_fw` | modem_ipa_fw=0 the IPA not made ready: its firmware not loaded (board/ipa_firmware.c, with its own switches) |
+| `modem_ipa_fw` | modem_ipa_fw=0 the IPA not made ready: its firmware not loaded (drivers/modem/ipa_firmware.c, with its own switches) |
 | `modem_ipa_item` | (modem_ipa_item=0: not; our SMMU context maps all of DDR, so the item needs no mapping of its own). |
 | `modem_keep` | What is started is stopped: when the steps are over (unless modem_keep=1, and then when the run ends), and on a panic's way back to the loader. |
 | `modem_listen` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |

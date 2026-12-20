@@ -14,16 +14,16 @@
 
 | 驱动 | SoC 文件给它什么 | 它认识的类型 | 遇到其他类型时怎么做 |
 | --- | --- | --- | --- |
-| 存储（`board/ufs.c`、`board/ufshc.c`） | `platform { ufs }`：UFS 主机控制器（`ufs_mem`，Linux 中 `qcom,ufshc` 的第一个 reg） | 经由加载器：任何驱动存储的 UEFI。内核自己的驱动（`ufs_native=1`）：按 JEDEC 布局的 UFS 2.x 或 3.x 主机 | 说出它的版本；eMMC（部分 4 系和 6 系手机）没有驱动 |
-| 按键（`board/buttons.c`） | `spmi { }`，以及板子的 `buttons { }`（PON 模块和音量加的 GPIO） | 版本 5、版本 7（`spmi { bus }` 指定的那条总线）以及带 `channel-map` 的版本 8 的 PMIC 仲裁器；Linux 的 `pm8941-pwrkey.c` 能读的每一代开机模块——第 1、2 代（PM8998、PM8150 的：按键在位 0 和位 1），第 3 代中给操作系统的那一半（PMK8350 及之后的：位 7 和位 6）——以及 PMIC 的 GPIO | 仲裁器版本 2 和 3：说出来，没有按键。没有按键的开机模块（次要的那个）：说出来，不去动它 |
-| PMIC 的时钟（`board/rtc.c`） | `spmi { }`，以及板子的 `rtc { }`（PMIC 的 RTC_RW 模块） | 按键驱动认识的仲裁器版本；Linux 的 `rtc-pm8xxx.c` 读取的 RTC_RW 模块，PM8941 的布局（PM8998、PM8150、PM8250：`rtc@6000`）和 PMK8350 的布局（`rtc@6100`）：计数在 0x48，控制在 0x46 | 其他子类型的模块，或已停止的时钟：说出来，不读取（启动它会是一次写入） |
-| 电池（`board/battery.c`） | 什么也不需要：加载器从 UEFI 读到的内容 | 任何带有高通充电协议的 UEFI | 没有可读的：说出来 |
-| 温度（`board/thermal.c`） | `thermal { tsens }`：每个 TSENS 控制器的读数（`tsens_tm_physical`，Linux 中 `qcom,tsens-v2` 的第一个 reg） | TSENS 版本 2：MSM8996 以来的每一颗芯片；调频模块两种布局中各分组的行 | 硬件不负责其时钟的分组：查看，但从不限制 |
-| 核心频率（`board/cpufreq.c`） | `cpufreq { }`：调频模块、它的布局以及每个分组的核心 | EPSS（SM8350、SM7325、SC7280 以及之后的每一颗芯片）和在它之前的 OSM 固件（SDM845、SM8150、SM8250、SC7180、SM6350、SM7225）：`board/cpufreq_hw.h` | 硬件不负责其时钟的分组：说出来，不去动它 |
-| 由固件设置的核心频率（`board/scmi_perf.c`） | `scmi-perf { }`：共享内存、mailbox、doorbell | SCMI 的性能协议，用于固件自行设置核心频率的芯片 | — |
-| 内存投票（`board/ddr.c`） | `rpmh { }`：命令数据库和应用处理器的 RSC | RPMh 的总线投票，使用命令数据库给出的名称（`MC0`、`SH0`），经由 sequencer 的第一个槽位组：每一颗有 RPMh 的芯片，其设备树把 active 槽位列在最前（`qcom,tcs-config`） | 数据库中没有的名称：说出来，不投票。第一组槽位不是 active 的设备树：由 `tools/boards.py new --dts` 说出来 |
-| 面板亮度（`board/backlight.c`） | `display { dsi0 }`、`clocks { }`，以及板子的 `backlight { }` | 通过 MDSS DSI 2.2 及之后版本发送 DCS（任何接受 0x51 的面板），或者用软件实现 | DSI 控制器关闭：用软件调节亮度 |
-| 闪光灯（`board/torch.c`） | `spmi { }` 和板子的 `torch { }` | PM8350C 的闪光 LED 模块 | 说出来，不去动它 |
+| 存储（`drivers/storage/ufs.c`、`drivers/storage/ufshc.c`） | `platform { ufs }`：UFS 主机控制器（`ufs_mem`，Linux 中 `qcom,ufshc` 的第一个 reg） | 经由加载器：任何驱动存储的 UEFI。内核自己的驱动（`ufs_native=1`）：按 JEDEC 布局的 UFS 2.x 或 3.x 主机 | 说出它的版本；eMMC（部分 4 系和 6 系手机）没有驱动 |
+| 按键（`drivers/input/buttons.c`） | `spmi { }`，以及板子的 `buttons { }`（PON 模块和音量加的 GPIO） | 版本 5、版本 7（`spmi { bus }` 指定的那条总线）以及带 `channel-map` 的版本 8 的 PMIC 仲裁器；Linux 的 `pm8941-pwrkey.c` 能读的每一代开机模块——第 1、2 代（PM8998、PM8150 的：按键在位 0 和位 1），第 3 代中给操作系统的那一半（PMK8350 及之后的：位 7 和位 6）——以及 PMIC 的 GPIO | 仲裁器版本 2 和 3：说出来，没有按键。没有按键的开机模块（次要的那个）：说出来，不去动它 |
+| PMIC 的时钟（`drivers/power/rtc.c`） | `spmi { }`，以及板子的 `rtc { }`（PMIC 的 RTC_RW 模块） | 按键驱动认识的仲裁器版本；Linux 的 `rtc-pm8xxx.c` 读取的 RTC_RW 模块，PM8941 的布局（PM8998、PM8150、PM8250：`rtc@6000`）和 PMK8350 的布局（`rtc@6100`）：计数在 0x48，控制在 0x46 | 其他子类型的模块，或已停止的时钟：说出来，不读取（启动它会是一次写入） |
+| 电池（`drivers/power/battery.c`） | 什么也不需要：加载器从 UEFI 读到的内容 | 任何带有高通充电协议的 UEFI | 没有可读的：说出来 |
+| 温度（`drivers/power/thermal.c`） | `thermal { tsens }`：每个 TSENS 控制器的读数（`tsens_tm_physical`，Linux 中 `qcom,tsens-v2` 的第一个 reg） | TSENS 版本 2：MSM8996 以来的每一颗芯片；调频模块两种布局中各分组的行 | 硬件不负责其时钟的分组：查看，但从不限制 |
+| 核心频率（`drivers/cpufreq/cpufreq.c`） | `cpufreq { }`：调频模块、它的布局以及每个分组的核心 | EPSS（SM8350、SM7325、SC7280 以及之后的每一颗芯片）和在它之前的 OSM 固件（SDM845、SM8150、SM8250、SC7180、SM6350、SM7225）：`drivers/cpufreq/cpufreq_hw.h` | 硬件不负责其时钟的分组：说出来，不去动它 |
+| 由固件设置的核心频率（`drivers/cpufreq/scmi_perf.c`） | `scmi-perf { }`：共享内存、mailbox、doorbell | SCMI 的性能协议，用于固件自行设置核心频率的芯片 | — |
+| 内存投票（`drivers/cpufreq/ddr.c`） | `rpmh { }`：命令数据库和应用处理器的 RSC | RPMh 的总线投票，使用命令数据库给出的名称（`MC0`、`SH0`），经由 sequencer 的第一个槽位组：每一颗有 RPMh 的芯片，其设备树把 active 槽位列在最前（`qcom,tcs-config`） | 数据库中没有的名称：说出来，不投票。第一组槽位不是 active 的设备树：由 `tools/boards.py new --dts` 说出来 |
+| 面板亮度（`drivers/video/backlight.c`） | `display { dsi0 }`、`clocks { }`，以及板子的 `backlight { }` | 通过 MDSS DSI 2.2 及之后版本发送 DCS（任何接受 0x51 的面板），或者用软件实现 | DSI 控制器关闭：用软件调节亮度 |
+| 闪光灯（`drivers/video/torch.c`） | `spmi { }` 和板子的 `torch { }` | PM8350C 的闪光 LED 模块 | 说出来，不去动它 |
 
 ## 区分各种类型
 
@@ -93,16 +93,16 @@ reg）；两者都能读取。
 | 头文件 | 来自 SoC 文件 | 默认的情况 | 在新芯片上 |
 | --- | --- | --- | --- |
 | `board/mmio.h`、`time.h`、`cache.h`、`kernel.h`、`log.h`、`board.h` | — | 不涉及任何芯片：属于内核和 arm64 架构 | 无需处理 |
-| `board/tlmm.h`，以及建立在它之上的 `board/i2c_gpio.h` | `pins { tlmm }` | 引脚在一个块中，GPIO n 的两个寄存器位于其中 0x1000 × n 处，配置字采用 Linux `pinctrl-msm.c` 的格式（上下拉 [1:0]、功能 [5:2]、驱动强度 [8:6]、输出 [9]）；最多 256 个引脚 | 节点只有一个 `reg` 的引脚控制器属于这种情况，`tools/boards.py new --dts` 会写出 `pins { }`。分成多个 tile 的（`reg-names` 为 "north"、"south" 等）则不是：`new` 会说明这一点，并且不写 `pins { }`；驱动引脚的部件驱动要等 `tlmm.h` 支持 tile |
-| `board/qcom_cc.h` | 各个控制器的位置：`clocks { gcc, dispcc }`、`adreno { gpucc }`、`camera { camcc }` | Linux 的 drivers/clk/qcom 中的寄存器类型：branch 的 CBCR（bit 0 打开，bit 31 表示关闭）、投票寄存器、RCG 的命令和配置寄存器、GDSC（bit 0 关断，bit 31 表示有电）、模块复位 | 哪个寄存器是哪个时钟由芯片决定：偏移在它的 `gcc-CODENAME.c` 和 `dispcc-CODENAME.c` 中，写进 SoC 文件的键（`clocks { }`、`camera { }`）或部件驱动自己的数据 |
-| `board/spmi.h` | `spmi { }` | 版本 5、7 或 8 的 PMIC 仲裁器，由其版本寄存器区分 | 不认识版本 2 和 3；版本 7 是凭记忆写的（见上文“PMIC 仲裁器”）。先用只读取的 `buttons=1` |
-| `board/cmd_db.h` | `rpmh { cmd-db, cmd-db-size }` | 命令数据库的格式与 Linux `cmd-db.c` 读取的相同 | 无需处理；其中的名称属于芯片及其 PMIC（`ddr=1` 和 `speaker_probe=1` 会打印数据库中有的名称） |
-| `board/rpmh.h` | `rpmh { rsc, tcs-offset }` | 定序器的第一个槽组是 active 槽组 | 如果设备树的 `qcom,tcs-config` 把别的类型列在前面，`new --dts` 会说明 |
-| `board/ipc.h` | `ipc { aoss, ipcc }` | 常开处理器的 QMP 邮箱，以及各处理器互相通知所用的 IPCC 模块（`qcom,ipcc`） | 缺少其中之一的设备树不会得到 `ipc { }`（其余都找到时，会提示缺少什么）：与其他处理器通信的驱动（`adsp`、`wifi-wcn6750`）不能列入 |
-| `board/smem.h`、`smp2p.h`、`glink.h`、`qrtr_frame.h`、`mdt.h`、`scm.h` | `ipc { smem, smem-size, smem-lock }`（用于 `smem.h`） | Linux 中高通的格式和协议：共享内存、SMP2P、GLINK、QRTR、拆分的固件镜像、TrustZone 调用。不涉及任何芯片的寄存器 | 无需处理；哪个处理器、哪个镜像、哪个 TrustZone 编号由各个驱动决定 |
-| `board/smmu.h` | `smmu { apps }`，以及各部件的流 | Arm MMU-500（设备树中的 `qcom,qsmmu-v500`、`qcom,...-smmu-500`、`arm,mmu-500`） | 流由芯片决定：各部件节点的 `iommus` |
-| `board/cpufreq_hw.h` | `cpufreq { }` | EPSS 或 OSM 的布局 | 见上文“核心的调频模块” |
-| `board/geni_spi.h` | 板子的 `touch { serial-engine }` | Linux `qcom-geni-se.c` 所驱动的 QUPv3 串行引擎（GENI），以及引擎时钟的来源：晶振、600 MHz 的 GPLL0 及其一半（`board/rcg.h` 中的 `rcg_rate()`） | 如果芯片的 GCC 用别的来源给引擎供时钟，需要把它们加进 `rcg_rate()`：`tools/qupclocks.py` 会显示芯片 `gcc-CODENAME.c` 中该引擎的时钟 |
+| `drivers/soc/tlmm.h`，以及建立在它之上的 `drivers/soc/i2c_gpio.h` | `pins { tlmm }` | 引脚在一个块中，GPIO n 的两个寄存器位于其中 0x1000 × n 处，配置字采用 Linux `pinctrl-msm.c` 的格式（上下拉 [1:0]、功能 [5:2]、驱动强度 [8:6]、输出 [9]）；最多 256 个引脚 | 节点只有一个 `reg` 的引脚控制器属于这种情况，`tools/boards.py new --dts` 会写出 `pins { }`。分成多个 tile 的（`reg-names` 为 "north"、"south" 等）则不是：`new` 会说明这一点，并且不写 `pins { }`；驱动引脚的部件驱动要等 `tlmm.h` 支持 tile |
+| `drivers/soc/qcom_cc.h` | 各个控制器的位置：`clocks { gcc, dispcc }`、`adreno { gpucc }`、`camera { camcc }` | Linux 的 drivers/clk/qcom 中的寄存器类型：branch 的 CBCR（bit 0 打开，bit 31 表示关闭）、投票寄存器、RCG 的命令和配置寄存器、GDSC（bit 0 关断，bit 31 表示有电）、模块复位 | 哪个寄存器是哪个时钟由芯片决定：偏移在它的 `gcc-CODENAME.c` 和 `dispcc-CODENAME.c` 中，写进 SoC 文件的键（`clocks { }`、`camera { }`）或部件驱动自己的数据 |
+| `drivers/soc/spmi.h` | `spmi { }` | 版本 5、7 或 8 的 PMIC 仲裁器，由其版本寄存器区分 | 不认识版本 2 和 3；版本 7 是凭记忆写的（见上文“PMIC 仲裁器”）。先用只读取的 `buttons=1` |
+| `drivers/soc/cmd_db.h` | `rpmh { cmd-db, cmd-db-size }` | 命令数据库的格式与 Linux `cmd-db.c` 读取的相同 | 无需处理；其中的名称属于芯片及其 PMIC（`ddr=1` 和 `speaker_probe=1` 会打印数据库中有的名称） |
+| `drivers/soc/rpmh.h` | `rpmh { rsc, tcs-offset }` | 定序器的第一个槽组是 active 槽组 | 如果设备树的 `qcom,tcs-config` 把别的类型列在前面，`new --dts` 会说明 |
+| `drivers/soc/ipc.h` | `ipc { aoss, ipcc }` | 常开处理器的 QMP 邮箱，以及各处理器互相通知所用的 IPCC 模块（`qcom,ipcc`） | 缺少其中之一的设备树不会得到 `ipc { }`（其余都找到时，会提示缺少什么）：与其他处理器通信的驱动（`adsp`、`wifi-wcn6750`）不能列入 |
+| `drivers/soc/smem.h`、`smp2p.h`、`glink.h`、`qrtr_frame.h`、`mdt.h`、`scm.h` | `ipc { smem, smem-size, smem-lock }`（用于 `smem.h`） | Linux 中高通的格式和协议：共享内存、SMP2P、GLINK、QRTR、拆分的固件镜像、TrustZone 调用。不涉及任何芯片的寄存器 | 无需处理；哪个处理器、哪个镜像、哪个 TrustZone 编号由各个驱动决定 |
+| `drivers/soc/smmu.h` | `smmu { apps }`，以及各部件的流 | Arm MMU-500（设备树中的 `qcom,qsmmu-v500`、`qcom,...-smmu-500`、`arm,mmu-500`） | 流由芯片决定：各部件节点的 `iommus` |
+| `drivers/cpufreq/cpufreq_hw.h` | `cpufreq { }` | EPSS 或 OSM 的布局 | 见上文“核心的调频模块” |
+| `drivers/soc/geni_spi.h` | 板子的 `touch { serial-engine }` | Linux `qcom-geni-se.c` 所驱动的 QUPv3 串行引擎（GENI），以及引擎时钟的来源：晶振、600 MHz 的 GPLL0 及其一半（`drivers/soc/rcg.h` 中的 `rcg_rate()`） | 如果芯片的 GCC 用别的来源给引擎供时钟，需要把它们加进 `rcg_rate()`：`tools/qupclocks.py` 会显示芯片 `gcc-CODENAME.c` 中该引擎的时钟 |
 
 ## 点亮一颗芯片
 

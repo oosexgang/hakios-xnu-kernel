@@ -178,7 +178,7 @@ Darwin 27 的库和小镜像，都是根据这个布局（arch/、fs/、componen
 | 看到的内容 | 含义 | 怎么办 |
 | --- | --- | --- |
 | `buttons: disabled: no spmi { } in the SoC file or no buttons { } in the board file` | 列入了该功能，但仲裁器的地址或某个按键的外设缺失。 | 填写这两节。 |
-| `buttons: this driver knows versions 5, 7 and 8 of the arbiter only: no buttons` | 前一行中读到的版本低于 5；或者是版本 8 而 `spmi { }` 中没有 `channel-map`；或者是版本 7 而总线没有通道（数量在同一行中）或 `bus` 不是 0 或 1；或者是版本 5 或 8 却写了只有版本 7 仲裁器才有的 `bus = <1>`。 | 检查 `spmi { }` 中的 `core`，版本 7 的 `bus`（节点的 `qcom,bus-id`），以及版本 8 的 `channel-map`（[chipsets.zh.md](chipsets.zh.md)）。版本 2 和 3 需要修改 `board/spmi.h`。 |
+| `buttons: this driver knows versions 5, 7 and 8 of the arbiter only: no buttons` | 前一行中读到的版本低于 5；或者是版本 8 而 `spmi { }` 中没有 `channel-map`；或者是版本 7 而总线没有通道（数量在同一行中）或 `bus` 不是 0 或 1；或者是版本 5 或 8 却写了只有版本 7 仲裁器才有的 `bus = <1>`。 | 检查 `spmi { }` 中的 `core`，版本 7 的 `bus`（节点的 `qcom,bus-id`），以及版本 8 的 `channel-map`（[chipsets.zh.md](chipsets.zh.md)）。版本 2 和 3 需要修改 `drivers/soc/spmi.h`。 |
 | `buttons: no channel of the arbiter is NAME (slave N, peripheral 0x...)` | 仲裁器的表中没有该外设的通道。 | 检查 `buttons { }` 中的 `pon` 和 `volume-up`：SPMI 从设备号乘以 256，加上外设寄存器地址的高字节（`0x18d`：从设备 1，寄存器 `0x8d00`）。 |
 | `buttons: ... a power-on block of subtype 0x..., which has no keys this driver reads: left alone` | `buttons { }` 中的 `pon` 是一个没有按键的开机模块：次要 PMIC 的，或者 PMK8350 中不属于操作系统的那一半（子类型 8）。 | `pon` 应当是主 PMIC 的模块（子类型 1 或 4），或者 PMK8350 的 `pon_hlos`（子类型 9）（[chipsets.zh.md](chipsets.zh.md)）。 |
 | `buttons: ... which is not what this driver knows (type 0x..., subtype 0x... to 0x...): left alone` | 该地址上的外设不是开机模块，或者不是 GPIO。前一行显示它报告的类型。 | 同样是这两个值。 |
@@ -206,7 +206,7 @@ Darwin 27 的库和小镜像，都是根据这个布局（arch/、fs/、componen
 | 看到的内容 | 含义 | 怎么办 |
 | --- | --- | --- |
 | `ufs: the loader's page at ADDR is not used: REASON` | 内核通过这一页向加载器请求存储的块，而页中的内容无法构成任何请求：缓冲区不是整块，块大小不是 2 的幂，分区大小溢出。不会创建设备。 | 加载器和内核不是同一次构建的，或者加载器的页被覆盖了：从同一个检出构建两者。 |
-| `ufs: native: the whitelist is WRONG, ...` | 内核自己的 UFS 驱动在发出第一条命令之前，先用虚构的命令测试它的命令检查，结果检查放过了一条不该放过的命令，或者拒绝了一条应当放过的命令。不使用该驱动；读取经由加载器进行。 | 内核是用修改过的 `board/ufshc.c` 构建的：`workbench/ufs_whitelist_test.c`（`make check` 的一部分）会显示问题所在。 |
+| `ufs: native: the whitelist is WRONG, ...` | 内核自己的 UFS 驱动在发出第一条命令之前，先用虚构的命令测试它的命令检查，结果检查放过了一条不该放过的命令，或者拒绝了一条应当放过的命令。不使用该驱动；读取经由加载器进行。 | 内核是用修改过的 `drivers/storage/ufshc.c` 构建的：`workbench/ufs_whitelist_test.c`（`make check` 的一部分）会显示问题所在。 |
 | `sparse: N of those have an entry that points past the image's blocks: the image is damaged` | 稀疏镜像的表中引用了镜像中没有的块；读出来是零。 | 用 `mksparse.py` 重新生成镜像。 |
 | `darwin_image: /DIR/NAME: a path longer than 95 bytes is not looked up` | 某个驱动请求固件文件时用的路径太长，无法查找。 | 在板级文件中用更短的名称或目录（`adsp { } firmware`、`gpu { } firmware`）。 |
 

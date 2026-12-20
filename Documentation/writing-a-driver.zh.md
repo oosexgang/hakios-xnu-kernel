@@ -20,7 +20,7 @@
 | 写之前先检查 | 那里的东西可能不是驱动所预期的：另一个部件，一个正在使用的引脚。说出来，然后不要动它。 | "is in use as function" |
 | 说出它在做什么 | `darwin_say()` 立即在加载器的日志中写一行（手机运行时就能读到），也写入内核的日志。这些行也是测试所检查的内容。 | 每一处 `darwin_say()` |
 | 不拖住启动 | 需要等待的工作放进驱动自己的线程。 | `kernel_thread_start()` |
-| 先声明等待，再看一次 | 一个睡到被唤醒为止的线程，会先读取自己的状态，然后睡眠。在这两者之间到来的唤醒不会唤醒任何人。所以：`assert_wait()`，再看一次唤醒可能改变的东西，如果确实变了就 `clear_wait()` 并重新来过，然后才 `thread_block()`。带超时的等待（`assert_wait_timeout()`）最坏只是迟到；不带超时的则会一直睡下去。 | 示例中没有；见 `board/backlight.c`（`pokes`）、`board/lx.c` |
+| 先声明等待，再看一次 | 一个睡到被唤醒为止的线程，会先读取自己的状态，然后睡眠。在这两者之间到来的唤醒不会唤醒任何人。所以：`assert_wait()`，再看一次唤醒可能改变的东西，如果确实变了就 `clear_wait()` 并重新来过，然后才 `thread_block()`。带超时的等待（`assert_wait_timeout()`）最坏只是迟到；不带超时的则会一直睡下去。 | 示例中没有；见 `drivers/video/backlight.c`（`pokes`）、`drivers/net/lx.c` |
 | 让硬件恢复原状 | 返回加载器时，每个驱动都要撤销它做过的事。这一过程中不能睡眠，也不能获取锁。它的函数是 `drivers/board/drivers.c` 中 `endings[]` 的一行。 | `example_led_quiesce()` |
 
 ## 驱动可以使用什么
@@ -36,38 +36,38 @@
 | `board/time.h` | `sleep_ms()`、`sleep_us()`、`spin_us()`（用于不能睡眠的地方）、`now_us()`。 | — |
 | `board/kernel.h` | 内核的头文件没有向 `bsd/dev` 提供的内核功能：`ml_io_map()`、`kvtophys()`、`thread_terminate()`、加载器的日志、内存盘。 | — |
 | `board/cache.h` | 另一个总线主设备绕过缓存读写的内存：`darwin_cache_clean()`、`darwin_cache_flush()`、`darwin_cache_invalidate()`；`darwin_barrier()`。在主机上只约束编译器。 | — |
-| `board/tlmm.h` | SoC 的引脚：`gpio_configure()`、`gpio_output()`、`gpio_set()`、`gpio_get()`。 | SoC 文件的 `pins { }` |
-| `board/qcom_cc.h` | 时钟控制器的 branch、投票、RCG、电源域和复位，按 Linux 中高通的时钟驱动（drivers/clk/qcom）的方式切换，每次修改都记入日志：`darwin_cc_undo()` 把原来的状态恢复回去。 | SoC 文件（控制器在哪里）；驱动（哪个寄存器是哪个时钟） |
-| `board/rcg.h` | 由寄存器算出串行引擎时钟发生器给出的频率：`rcg_rate()`。 | |
-| `board/i2c_gpio.h` | 在其中两个引脚上手工实现的 I2C，用于这里没有人驱动的总线上的部件：获取和释放总线、起始条件、发送一个字节、接收一个字节。 | — |
-| `board/spmi.h` | 通过仲裁器访问 PMIC：查找通道、一次读、一次写、状态的含义。在 `darwin_spmi_lock()` 之下进行。 | `spmi { }` |
-| `board/cmd_db.h` | 按名称查找 RPMh 的资源：供电轨及其电平、稳压器、总线时钟管理器。 | `rpmh { }` |
-| `board/rpmh.h` | `darwin_rpmh_send()`：向 RPMh 发送请求并等待完成。在 `darwin_rpmh_lock()` 之下进行。 | `rpmh { }` |
-| `board/smem.h` | SoC 各处理器共享的内存：两个处理器之间的分区，以及按编号查找其中的条目。 | `ipc { }` |
-| `board/smem_alloc.h` | `darwin_smem_make()`：在所有处理器共用的锁之下，在该内存中创建一个条目，任何处理器都不会看到它的一半。在 `darwin_smem_alloc_lock` 下使用。 | `ipc { smem-lock }` |
-| `board/ipc.h` | 常开处理器的 mailbox 寄存器，以及处理器之间的 doorbell 寄存器；它所给出的 mailbox 能否放下一条消息。 | `ipc { }` |
-| `board/ipcc.h` | 由该模块的中断得知某个处理器何时按了门铃，而不必轮询：所有处理器共用一条中断线，因此由 `board/ipcc.c` 掌管，并把每次门铃交给监听该处理器的驱动。需要 `ipcc_irq=1` 以及 SoC 文件中的 `ipcc-interrupt`；否则返回错误，驱动照旧轮询。 | `ipc { ipcc-interrupt }` |
-| `board/aop_mailbox.h` | `aop_open()` 和 `aop_send()`：发给常开处理器的消息；启动 SoC 的某个处理器之前，必须先告诉它镜像已加载。在 `darwin_aop_mailbox_lock` 下使用。 | `ipc { }` |
-| `board/smp2p.h` | SMP2P 条目的结构，以及按名称取其中的一个字：两个处理器如何互相告知状态。 | — |
-| `board/smp2p_side.h` | `smp2p_fill()`、`smp2p_listen()`、`smp2p_ask_to_stop()`：与运行自有固件的处理器对话时我方的一半。写入我方的字而不会被看到半成品，应答对方的重启，并在 TrustZone 关闭处理器之前请它停止。 | `ipc { }` |
-| `board/remoteproc.h` | SoC 中运行自有固件的处理器（音频 DSP、调制解调器、Wi-Fi DSP）的启动、监听与停止：它在共享内存中的条目与最后的话、门铃、与它的 SMP2P 对话、供电轨、发给常开处理器的消息、对 TrustZone 的调用。文件先说明是哪个处理器，再包含它。 | `ipc { }`、`rpmh { }` |
-| `board/remoteproc_link.h` | 这种处理器运行之后与它的链路：GLINK、其上的 QRTR 路由器，以及监听它们的线程。`link_take_up()`、`link_end()`；文件其他通道上到来的内容交给 `LINK_INPUT`。 | `ipc { }` |
-| `board/glink_queue.h` | GLINK 在这块内存中所用的两个队列：标记的算术、消息的命令以及每条消息的长度。 | — |
-| `board/glink.h` | 通往运行自有固件的处理器的命名数据包通道：音频 DSP、调制解调器和 Wi-Fi DSP 的驱动共用一个引擎 `board/glink.c`。驱动描述自己的链路和通道，然后调用 `darwin_glink_start()`、`_receive()`、`_send()`。 | `ipc { }` |
-| `board/mdt.h` | 高通拆分处理器固件镜像的方式：检查头文件、它的各个段、哪些要加载，以及每个段是否位于该处理器的内存中。 | 板子的 `adsp { }`、`wifi { }`（内存） |
-| `board/mdt_loader.h` | 处理器固件从文件到启动：读取并检查，把头部交给 TrustZone，把各段放到位并回读，启动，停止。 | — |
+| `drivers/soc/tlmm.h` | SoC 的引脚：`gpio_configure()`、`gpio_output()`、`gpio_set()`、`gpio_get()`。 | SoC 文件的 `pins { }` |
+| `drivers/soc/qcom_cc.h` | 时钟控制器的 branch、投票、RCG、电源域和复位，按 Linux 中高通的时钟驱动（drivers/clk/qcom）的方式切换，每次修改都记入日志：`darwin_cc_undo()` 把原来的状态恢复回去。 | SoC 文件（控制器在哪里）；驱动（哪个寄存器是哪个时钟） |
+| `drivers/soc/rcg.h` | 由寄存器算出串行引擎时钟发生器给出的频率：`rcg_rate()`。 | |
+| `drivers/soc/i2c_gpio.h` | 在其中两个引脚上手工实现的 I2C，用于这里没有人驱动的总线上的部件：获取和释放总线、起始条件、发送一个字节、接收一个字节。 | — |
+| `drivers/soc/spmi.h` | 通过仲裁器访问 PMIC：查找通道、一次读、一次写、状态的含义。在 `darwin_spmi_lock()` 之下进行。 | `spmi { }` |
+| `drivers/soc/cmd_db.h` | 按名称查找 RPMh 的资源：供电轨及其电平、稳压器、总线时钟管理器。 | `rpmh { }` |
+| `drivers/soc/rpmh.h` | `darwin_rpmh_send()`：向 RPMh 发送请求并等待完成。在 `darwin_rpmh_lock()` 之下进行。 | `rpmh { }` |
+| `drivers/soc/smem.h` | SoC 各处理器共享的内存：两个处理器之间的分区，以及按编号查找其中的条目。 | `ipc { }` |
+| `drivers/soc/smem_alloc.h` | `darwin_smem_make()`：在所有处理器共用的锁之下，在该内存中创建一个条目，任何处理器都不会看到它的一半。在 `darwin_smem_alloc_lock` 下使用。 | `ipc { smem-lock }` |
+| `drivers/soc/ipc.h` | 常开处理器的 mailbox 寄存器，以及处理器之间的 doorbell 寄存器；它所给出的 mailbox 能否放下一条消息。 | `ipc { }` |
+| `drivers/soc/ipcc.h` | 由该模块的中断得知某个处理器何时按了门铃，而不必轮询：所有处理器共用一条中断线，因此由 `drivers/soc/ipcc.c` 掌管，并把每次门铃交给监听该处理器的驱动。需要 `ipcc_irq=1` 以及 SoC 文件中的 `ipcc-interrupt`；否则返回错误，驱动照旧轮询。 | `ipc { ipcc-interrupt }` |
+| `drivers/soc/aop_mailbox.h` | `aop_open()` 和 `aop_send()`：发给常开处理器的消息；启动 SoC 的某个处理器之前，必须先告诉它镜像已加载。在 `darwin_aop_mailbox_lock` 下使用。 | `ipc { }` |
+| `drivers/soc/smp2p.h` | SMP2P 条目的结构，以及按名称取其中的一个字：两个处理器如何互相告知状态。 | — |
+| `drivers/soc/smp2p_side.h` | `smp2p_fill()`、`smp2p_listen()`、`smp2p_ask_to_stop()`：与运行自有固件的处理器对话时我方的一半。写入我方的字而不会被看到半成品，应答对方的重启，并在 TrustZone 关闭处理器之前请它停止。 | `ipc { }` |
+| `drivers/soc/remoteproc.h` | SoC 中运行自有固件的处理器（音频 DSP、调制解调器、Wi-Fi DSP）的启动、监听与停止：它在共享内存中的条目与最后的话、门铃、与它的 SMP2P 对话、供电轨、发给常开处理器的消息、对 TrustZone 的调用。文件先说明是哪个处理器，再包含它。 | `ipc { }`、`rpmh { }` |
+| `drivers/soc/remoteproc_link.h` | 这种处理器运行之后与它的链路：GLINK、其上的 QRTR 路由器，以及监听它们的线程。`link_take_up()`、`link_end()`；文件其他通道上到来的内容交给 `LINK_INPUT`。 | `ipc { }` |
+| `drivers/soc/glink_queue.h` | GLINK 在这块内存中所用的两个队列：标记的算术、消息的命令以及每条消息的长度。 | — |
+| `drivers/soc/glink.h` | 通往运行自有固件的处理器的命名数据包通道：音频 DSP、调制解调器和 Wi-Fi DSP 的驱动共用一个引擎 `drivers/soc/glink.c`。驱动描述自己的链路和通道，然后调用 `darwin_glink_start()`、`_receive()`、`_send()`。 | `ipc { }` |
+| `drivers/soc/mdt.h` | 高通拆分处理器固件镜像的方式：检查头文件、它的各个段、哪些要加载，以及每个段是否位于该处理器的内存中。 | 板子的 `adsp { }`、`wifi { }`（内存） |
+| `drivers/soc/mdt_loader.h` | 处理器固件从文件到启动：读取并检查，把头部交给 TrustZone，把各段放到位并回读，启动，停止。 | — |
 | `board/firmware.h` | `darwin_firmware_read()`：完整读取手机固件的一个文件，来源为小镜像、加载器的固件包或根文件系统；是否归还取决于内存属于谁。 | — |
 | `board/text.h` | `darwin_printable()`：把其他处理器或网络写来的文本变得适合写入日志和 sysctl：不可打印的字节显示为 `?`。 | — |
-| `board/smmu.h` | SMMU（MMU-500）的寄存器：流匹配、上下文 bank、转换设置。 | `smmu { }`（它在哪里，以及各部件的流） |
-| `board/smmu_space.h` | 设备在 SoC 的 SMMU 之后拥有的地址空间 `board/smmu_space.c`：页表、空闲上下文、流匹配寄存器，用完后全部还原。 | `smmu { }` |
-| `board/soc.h` | 同一 SoC 的各驱动共用的部分 `board/soc.c`：处理器间的共享内存及在其中创建的条目、发给常开处理器的消息、RPMh 可切换资源的列表、电源轨的级别、稳压器的开与关、对 RPMh 的请求。驱动应从这里请求，而不是自己使用 `board/rpmh.h`。每项只映射一次。 | `ipc { }`、`rpmh { }` |
+| `drivers/soc/smmu.h` | SMMU（MMU-500）的寄存器：流匹配、上下文 bank、转换设置。 | `smmu { }`（它在哪里，以及各部件的流） |
+| `drivers/soc/smmu_space.h` | 设备在 SoC 的 SMMU 之后拥有的地址空间 `drivers/soc/smmu_space.c`：页表、空闲上下文、流匹配寄存器，用完后全部还原。 | `smmu { }` |
+| `drivers/soc/soc.h` | 同一 SoC 的各驱动共用的部分 `drivers/soc/soc.c`：处理器间的共享内存及在其中创建的条目、发给常开处理器的消息、RPMh 可切换资源的列表、电源轨的级别、稳压器的开与关、对 RPMh 的请求。驱动应从这里请求，而不是自己使用 `drivers/soc/rpmh.h`。每项只映射一次。 | `ipc { }`、`rpmh { }` |
 | `board/bringup.h` | 逐步启动一个部件，并随时写入日志：读取寄存器并报告、报告后写入，未验证过的步骤会等待加载器记录，以及全部步骤的运行。 | — |
-| `board/scm.h` | `darwin_scm_call()`：对 TrustZone 的调用，被抢占时重新发起；外设认证服务的调用。 | — |
-| `board/qrtr_frame.h` | 经由 GLINK 到达的 QRTR 数据报：两种版本的头部，以及数据报的字节在哪里。 | — |
-| `board/qmi_message.h` | 手工读写 QMI 消息：头部、TLV 及其中的数值，绝不越界；用于驱动自己收发的少量消息（其余由 `board/qmi.c` 的 Linux 式表处理）。 | — |
-| `board/qmi_client.h` | 某处理器路由器上一个 QMI 服务的客户端：查找服务、获知其出现与消失、为请求编号，只接受该服务本身的应答。 | `board/qrtr_router.c` |
+| `drivers/soc/scm.h` | `darwin_scm_call()`：对 TrustZone 的调用，被抢占时重新发起；外设认证服务的调用。 | — |
+| `drivers/soc/qrtr_frame.h` | 经由 GLINK 到达的 QRTR 数据报：两种版本的头部，以及数据报的字节在哪里。 | — |
+| `drivers/soc/qmi_message.h` | 手工读写 QMI 消息：头部、TLV 及其中的数值，绝不越界；用于驱动自己收发的少量消息（其余由 `drivers/soc/qmi.c` 的 Linux 式表处理）。 | — |
+| `drivers/soc/qmi_client.h` | 某处理器路由器上一个 QMI 服务的客户端：查找服务、获知其出现与消失、为请求编号，只接受该服务本身的应答。 | `drivers/soc/qrtr_router.c` |
 | `board/option.h` | `darwin_boot_option()`：开关型启动参数；这样读取的参数会出现在参考文档中（`tools/bootargs.py`）。 | — |
-| `board/qrtr_router.h` | 一条链路上的高通 IPC 路由器 `board/qrtr_router.c`：端口、对方的服务和我方的服务。QMI 客户端使用 `&router->ops`（`sys/board/qrtr.h`）。 | `ipc { }` |
+| `drivers/soc/qrtr_router.h` | 一条链路上的高通 IPC 路由器 `drivers/soc/qrtr_router.c`：端口、对方的服务和我方的服务。QMI 客户端使用 `&router->ops`（`sys/board/qrtr.h`）。 | `ipc { }` |
 
 还没有的东西先写在驱动里，等到第二个驱动也需要它时，再移到头文件中。对于一颗没人运行过的芯片，每个头文件对芯片默认了什么，见 [chipsets.zh.md](chipsets.zh.md)。
 
