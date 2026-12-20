@@ -69,6 +69,18 @@
  * The camera subsystem's own registers (camcc's PLL0 and the clocks named there, the sensor's CSIPHY,
  * CSID-lite 0, IFE-lite 0, one match register and context of the SMMU) are written the same way, read back
  * where they keep what they are given, and taken back in the reverse order.
+ *
+ * The driver's files, in the order a sensor is brought up:
+ *
+ *   camera_power.c     the board's sensors, their pins, I2C by hand, the PM8008i and its LDOs
+ *   camera_clock.c     camcc's PLLs, the sensor's MCLK, the camera subsystem's power switch, clocks and rails
+ *   camera_sensor.c    a sensor's tables, its power sequence, its chip ID, its exposure, its lens
+ *   camera_csiphy.c    the PHY that receives its lanes
+ *   camera_capture.c   the frames' memory and SMMU, CSID-lite, IFE-lite; cam=3
+ *   camera_darwin.c    /dev/darwin-camera: cam=5
+ *   camera.c           this: cam=4, the look of cam=1, and the thread
+ *
+ * camera.h is what they share, camera_regs.h the registers' names.
  */
 #include "camera.h"
 
