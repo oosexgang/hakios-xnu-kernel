@@ -124,8 +124,10 @@ overlay_files | cut -f2 | sed 's|$|:|' > "$work/ours"
 mkdir "$work/out"
 jobs=$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 2)
 running=0
+for file in "${files[@]}"; do
+	[ -f "$X/$file" ] || die "$file is a file neither of the repository nor of the tree"
+done
 for i in "${!files[@]}"; do
-	[ -f "$X/${files[$i]}" ] || die "${files[$i]} is a file neither of the repository nor of the tree"
 	(compile "${files[$i]}" > "$work/out/$i" || echo failed >> "$work/out/$i") &
 	running=$((running + 1))
 	if [ "$running" -ge "$jobs" ]; then
