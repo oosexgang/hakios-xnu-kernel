@@ -170,11 +170,11 @@ kernel_thread_start(thread_continue_t fn, void *arg, thread_t *thread)
 
 	s->fn = fn;
 	s->arg = arg;
-	*thread = (thread_t)(uintptr_t)0x7e57;  /* (a reference the caller is given, and must let go of) */
 	if (pthread_create(&t, NULL, thread_main, s) != 0) {
 		*thread = NULL;
 		return KERN_FAILURE;
 	}
+	*thread = (thread_t)(void *)t;          /* (a reference the caller is given, and must let go of) */
 	__atomic_fetch_add(&fake_threads_started, 1, __ATOMIC_RELAXED);
 	return KERN_SUCCESS;
 }
@@ -760,7 +760,8 @@ kmem_alloc(void *map, vm_offset_t *address, vm_size_t size, int flags, int tag)
 
 __attribute__((weak)) void kmem_free(void *map __unused, vm_offset_t address, vm_size_t size __unused) { free((void *)address); }
 
-thread_t current_thread(void) { return NULL; }
+/* (each thread has a handle of its own, the one kernel_thread_start() gave for it) */
+thread_t current_thread(void) { return (thread_t)(void *)pthread_self(); }
 
 kern_return_t
 thread_terminate(thread_t thread __unused)
