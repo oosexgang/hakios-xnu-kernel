@@ -227,6 +227,11 @@ static uint8_t pm8008_read(uint8_t reg __unused) { return 0x01; }
 
 #define SMMU_CONTEXTS_AT        (darwin_board()->smmu.apps + 128 * 0x1000)     /* (the layout of the IDR1 below: 128 pages of 4K) */
 
+/* the CSIPHY's writes, in order, while a scenario looks at them (csiphy_kinds) */
+#define PHY_AT          0x7a000000ul
+static struct phy_write { uint32_t offset, value; } *phy_writes;
+static unsigned phy_count;
+
 uint32_t
 darwin_test_rd(vm_offset_t address)
 {
@@ -267,6 +272,10 @@ void
 darwin_test_wr(vm_offset_t address, uint32_t value)
 {
 	const struct darwin_board *b = darwin_board();
+
+	if (phy_writes != NULL && address >= PHY_AT && address < PHY_AT + 0x1000) {
+		phy_writes[phy_count++] = (struct phy_write){ (uint32_t)(address - PHY_AT), value };
+	}
 
 	if (address >= model.base && address < model.base + 0x1000 * PINS) {
 		tlmm_model_wr(address, value);
@@ -707,13 +716,68 @@ no_tables_no_frames(void)
 	    (unsigned long long)((mach_absolute_time() - from) / 1000000));
 }
 
+/* the value last written to a register of the CSIPHY, and how often it was written */
+static unsigned
+phy_wrote(uint32_t offset, uint32_t *value)
+{
+	unsigned times = 0;
+
+	for (unsigned i = 0; i < phy_count; i++) {
+		if (phy_writes[i].offset == offset) {
+			*value = phy_writes[i].value;
+			times++;
+		}
+	}
+	return times;
+}
+
+/*
+ * Both kinds of the PHY: four D-PHY lanes and the clock lane, and three C-PHY trios at each of the three rates its table knows, the
+ * settle count in the bytes it goes to, and each rate's own values in the right trio registers.
+ */
+static void
+csiphy_kinds(void)
+{
+	static struct phy_write log[512];
+	static const struct { uint64_t bits; uint32_t r144, rb4; } rates[] = {
+		{ 5000000000ull, 0x32, 0 }, { 7000000000ull, 0xb2, 0x03 }, { 9000000000ull, 0xb2, 0x02 }, { 20000000000ull, 0xb2, 0x02 },
+	};
+	uint32_t value = 0;
+
+	board = "phone-video";
+	(void)board_to_change();
+	CHECK(camera_sensors_from_board(), "the board's sensors: %s", log_text);
+	camera_csiphy = PHY_AT;
+	phy_writes = log;
+
+	phy_count = 0;
+	CHECK(csiphy_up(4, false, 0x3210, 0x1234, 0), "D-PHY: %s", log_text);
+	CHECK(phy_count == 10 + 4 * 17 + 19 + 2 * 11 + 2, "D-PHY: %u writes", phy_count);
+	CHECK(phy_wrote(0x814, &value) == 2 && value == 0xd5, "the lanes enabled: %#x", value);
+	CHECK(phy_wrote(0x008, &value) == 1 && value == 0x34 && phy_wrote(0x708, &value) == 1 && value == 0x34, "the settle count's low byte");
+	CHECK(phy_wrote(0x70c, &value) == 1 && value == 0xa5 && phy_wrote(0x00c, &value) == 0, "only the clock lane's 0x0c");
+	CHECK(phy_wrote(0x700, &value) == 1 && value == 0x80 && phy_wrote(0x600, &value) == 1 && value == 0x8d, "the clock lane, a data lane");
+
+	for (unsigned r = 0; r < countof(rates); r++) {
+		phy_count = 0;
+		CHECK(csiphy_up(3, true, 0x210, 0x1234, rates[r].bits), "C-PHY at %llu: %s", (unsigned long long)rates[r].bits, log_text);
+		CHECK(phy_count == 10 + 3 * (7 + 26 + 3) + (rates[r].rb4 ? 3 : 0) + 2 * 11 + 2, "C-PHY at %llu: %u writes",
+		    (unsigned long long)rates[r].bits, phy_count);
+		CHECK(phy_wrote(0x814, &value) == 2 && value == 0x2a, "the trios enabled: %#x", value);
+		CHECK(phy_wrote(0x10c, &value) == 1 && value == 0x34 && phy_wrote(0x508, &value) == 1 && value == 0x12, "the settle count's bytes");
+		CHECK(phy_wrote(0x344, &value) == 1 && value == rates[r].r144, "rate %u: %#x", r, value);
+		CHECK(phy_wrote(0xb80 + 0x34, &value) == (rates[r].rb4 ? 1u : 0u) && (rates[r].rb4 == 0 || value == rates[r].rb4), "rate %u: rb4", r);
+	}
+	phy_writes = NULL;
+}
+
 int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "long_frame_asked", long_frame_asked }, { "smmu_found_not_taken", smmu_found_not_taken },
 		{ "two_switched_supplies", two_switched_supplies }, { "no_tables_no_frames", no_tables_no_frames },
-		{ "second_bus", second_bus },
+		{ "second_bus", second_bus }, { "csiphy_kinds", csiphy_kinds },
 	};
 
 	if (argc < 2) {
