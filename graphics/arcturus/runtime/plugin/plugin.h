@@ -948,9 +948,12 @@ BOOL hm_sampling(void);
 void *hm_sampler(void *unused);
 void hm_sample_report(void);
 
+/* timeline.m */
+BOOL hm_timeline_on(void); /* metal_fps=timeline */
+void hm_timeline(double created, double committed, double completed, double gpu);
+
 /* ArcturusEngineCA.m */
 extern struct hm_paths_stat hm_paths_stat;
-BOOL hm_timeline_on(void); /* metal_fps=timeline */
 void hm_prewarm_start(void);
 void hm_note_constants(const void *program, NSString *constants);
 BOOL hm_tracing(void);
