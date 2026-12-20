@@ -56,6 +56,19 @@ nx_relock(struct apfs_nx *nx)
 	}
 }
 
+/* The key of a file-system record: the object id and the kind, packed into eight bytes. */
+static inline uint64_t
+jkey_id(const uint8_t *k)
+{
+	return le64(k) & APFS_OBJ_ID_MASK;
+}
+
+static inline uint8_t
+jkey_type(const uint8_t *k)
+{
+	return (uint8_t)(le64(k) >> APFS_OBJ_TYPE_SHIFT);
+}
+
 /* ---- apfs_compressed.c ---- */
 
 /*
@@ -141,5 +154,29 @@ struct apfs_seek_target {
 };
 
 int apfs_seek_to(struct apfs_btree *tree, const struct apfs_seek_target *t, struct apfs_cursor *cur);
+
+bool apfs_checksum_ok(const uint8_t *block, uint32_t block_size);
+
+/* ---- apfs_container.c ---- */
+
+struct apfs_tnode {
+	const uint8_t *blk;
+	uint16_t       flags;
+	uint16_t       level;
+	uint32_t       nkeys;
+	uint32_t       toc_off;
+	uint32_t       toc_len;
+	uint32_t       key_base;
+	uint32_t       val_end;
+	bool           fixed;
+	bool           leaf;
+};
+
+int apfs_nx_block(struct apfs_nx *nx, uint64_t addr, const uint8_t **out, bool verify);
+int apfs_tnode_entry(struct apfs_btree *tree, const struct apfs_tnode *n, uint32_t i, const uint8_t **kp, uint16_t *klen,
+    const uint8_t **vp, uint16_t *vlen);
+int apfs_tnode_at_h(struct apfs_btree *tree, uint64_t addr, uint64_t hash8, const uint8_t **blk, struct apfs_tnode *n);
+int apfs_tnode_at(struct apfs_btree *tree, uint64_t addr, const uint8_t **blk, struct apfs_tnode *n);
+int apfs_tnode_child_addr(struct apfs_btree *tree, const struct apfs_tnode *n, uint32_t i, uint64_t *addr, uint64_t *hash8);
 
 #endif /* APFS_READ_H */
