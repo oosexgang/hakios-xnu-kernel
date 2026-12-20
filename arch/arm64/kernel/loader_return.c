@@ -25,6 +25,8 @@
 #include <arm64/proc_reg.h>
 #include <pexpert/pexpert.h>
 #include <pexpert/arm64/board_config.h>
+#include <sys/board/gpu.h>
+#include <sys/board/cpu.h>
 #include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <vm/vm_page.h>
@@ -44,10 +46,6 @@
 extern void gic_v3_irq_quiesce(void);
 extern void gic_v3_irq_cpu_shutdown(void);
 #endif
-
-extern void darwin_adreno_minute(void);
-extern void darwin_ufs_close(void);
-extern void darwin_var_save_on_return(void);   /* bsd/dev/board/ufs.c: the data volume into the flash */
 
 /*
  * Also referenced from the early exception vector in start.s, which writes it back to RAM 64 bytes (a
@@ -902,7 +900,6 @@ hv_wdt_feed(void)
  * and the heartbeat raised (FEED), as hv_wdt_pet() does, so that neither the hypervisor nor a watching loader takes a
  * sleeping kernel for a hung one. Says whether the host has asked for the run to end: the system wakes for that.
  */
-bool darwin_sleep_alive(bool feed);
 
 bool
 darwin_sleep_alive(bool feed)

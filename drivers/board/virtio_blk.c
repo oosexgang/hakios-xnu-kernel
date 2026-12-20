@@ -35,8 +35,8 @@
 #include <sys/disk.h>
 #include <sys/errno.h>
 #include <sys/systm.h>
+#include <sys/board/storage.h>
 #include <sys/board/drivers.h>
-#include <sys/board/virtio_blk.h>
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 

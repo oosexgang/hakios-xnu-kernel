@@ -99,10 +99,10 @@
 #include <mach/mach_types.h>
 #include <mach/vm_param.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/display.h>
 #include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <sys/board/gpu.h>
-#include <sys/board/input.h>
 #include <sys/stat.h>
 #include <sys/systm.h>
 #include <vm/vm_kern.h>
@@ -203,7 +203,6 @@ watch_tick(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 /* an access to PHYS about to begin (NAME saying what), or (PHYS 0) the last one back; for the display driver too
  * (darwin_mmio_watch) */
 static void watch(const char *name, uint32_t phys);
-void darwin_mmio_watch(const char *name, uint32_t phys);
 void
 darwin_mmio_watch(const char *name, uint32_t phys)
 {
@@ -2861,8 +2860,6 @@ step_core_commands(void)
 #define TARGET_WIDTH            1080
 #define TARGET_HEIGHT           2400
 #define TARGET_ROW              4352            /* 1088 pixels: the next multiple of 64 bytes */
-
-extern void MiniIOMobileFramebufferShow(const uint8_t *pixels, uint32_t width, uint32_t height, uint32_t row_bytes);
 
 static void
 ring_fill(uint32_t top, uint32_t bottom, uint32_t red, uint32_t green, uint32_t blue)

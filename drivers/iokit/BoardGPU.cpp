@@ -45,6 +45,8 @@ extern "C" void flush_dcache64(addr64_t addr, unsigned count, int phys);
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/signal.h>
+#include <sys/board/display.h>
+#include <sys/board/cpu.h>
 #include <sys/board/loader.h>
 #include <sys/board/gpu.h>
 
@@ -54,7 +56,6 @@ extern "C" unsigned int vm_page_free_count, vm_page_wire_count;
 
 extern "C" {
 static void gpuSayWhose(void);
-void MiniIOMobileFramebufferShow(const uint8_t * pixels, uint32_t width, uint32_t height, uint32_t rowBytes);
 void MiniIOMobileFramebufferPanel(uint32_t * width, uint32_t * height);
 }
 
@@ -170,7 +171,6 @@ struct darwin_show {
 struct darwin_boot_progress {
 	uint32_t done, expected;
 };
-extern "C" void darwin_boot_progress(uint32_t done, uint32_t expected);
 /*
  * kDarwinGPUWorked: the GPU's own side of a measurement a program makes with its own clock.
  *
@@ -243,8 +243,6 @@ static bool gGPUCached;                         /* boot-arg gpu_cached=1 */
  * submissions is ahead of the window server's next. (0: off; 30 by default -- board/adreno.c has the numbers.)
  */
 #define gGPUFairMs darwin_gpu_fair_ms
-extern "C" void darwin_cputop_start(void);
-extern "C" void darwin_display_poll_settle(void);
 static uint64_t gGPUFairWaits, gGPUFairWaited;  /* submissions that waited so, and for how long together (absolute time) */
 static TUNABLE(uint32_t, gGPUClientSnapshot, "gpu_client_snapshot", 1);
 static bool gGPUSaidSetIova;                    /* MSM_INFO_SET_IOVA has been refused out loud once */

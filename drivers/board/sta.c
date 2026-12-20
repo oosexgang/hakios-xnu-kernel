@@ -32,7 +32,6 @@
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <sys/errno.h>
-#include <sys/board/input.h>
 #include <sys/board/sta.h>
 #include <sys/systm.h>
 

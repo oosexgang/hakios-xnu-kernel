@@ -22,6 +22,7 @@
 #include <sys/fcntl.h>
 #include <sys/kauth.h>
 #include <sys/proc.h>
+#include <sys/board/cpu.h>
 #include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <sys/board/input.h>
@@ -161,8 +162,6 @@ count_fingers(uint32_t type, uint32_t finger)
 		thread_call_cancel(exit_call);
 	}
 }
-
-extern void darwin_cpufreq_hint(void);         /* board/cpufreq.c */
 
 static void
 touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y, bool from_driver)

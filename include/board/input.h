@@ -59,19 +59,7 @@ struct darwin_hid_record {
 /* For drivers; not from interrupt context. */
 void darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y);
 void darwin_hid_post(uint32_t type, uint32_t device, uint64_t time, const void *data, uint32_t length);
-void darwin_rpmh_lock(void);          /* APPS DRV2/TCS0 transaction; thread context only */
-void darwin_rpmh_unlock(void);
 void darwin_touch_absent(uint32_t feature); /* the driver of that feature found no controller: the next one is tried (board/drivers.c) */
-void darwin_ufs_report(const char *when); /* where reading the storage has spent its time so far */
-bool darwin_ufs_dev(dev_t dev);           /* one of the storage's devices */
-int darwin_ufs_read_partition(const char *name, uint64_t offset, uint8_t *dst, uint64_t len, uint64_t *bytes); /* for drivers */
-/* one transfer at a time through the PMIC arbiter for this system (bsd/dev/board/buttons.c) */
-void darwin_spmi_lock(void);
-void darwin_spmi_unlock(void);
-void darwin_ddr_init(bool with_cpufreq); /* boot-arg ddr=: the memory's bandwidth, asked of RPMh (bsd/dev/board/ddr.c) */
-void darwin_cpuload_start(void);        /* boot-arg cpuload=MS: how busy each core is, to the loader's log (bsd/dev/board/bench.c) */
-void darwin_membench(void);             /* boot-arg membench=: how fast the cores get at memory */
-void darwin_adreno_minute(void);       /* once a minute: a line about how warm the GPU is, if it is in use */
 #endif
 
 #endif /* _SYS_DARWIN_INPUT_H_ */

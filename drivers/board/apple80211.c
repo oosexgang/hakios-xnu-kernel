@@ -40,7 +40,6 @@
 #include <sys/kern_event.h>
 #include <sys/kernel.h>
 #include <sys/proc.h>
-#include <sys/board/input.h>
 #include <sys/board/net.h>
 #include <sys/board/sta.h>
 #include <sys/sockio.h>

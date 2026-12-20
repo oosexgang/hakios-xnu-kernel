@@ -63,6 +63,7 @@ void darwin_apfs_check_init(void);     /* (APFS) the checks of the file system a
 
 /* ---- stopped ---- */
 
+void darwin_var_save_on_return(void);  /* first of all, while the system is still whole: the data volume into the flash (ufs.c) */
 void darwin_adreno_stop(void);         /* the GPU kept for the system given back */
 void darwin_wifi_stop(void);           /* the Wi-Fi DSP shut down, if it was started */
 void darwin_adsp_stop(void);           /* ... and the audio DSP */
@@ -70,6 +71,7 @@ void darwin_mpss_stop(void);           /* ... and the modem */
 
 /* ---- put away, in this order ---- */
 
+void darwin_ufs_close(void);           /* before the other processors are stopped: no read of the storage in flight from here on */
 void darwin_bt_uart_quiesce(void);
 void darwin_ufs_quiesce(void);
 void darwin_adreno_quiesce(void);

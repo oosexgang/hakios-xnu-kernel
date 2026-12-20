@@ -18,7 +18,6 @@
 #include <pexpert/pexpert.h>
 #include <sys/kpi_mbuf.h>
 #include <sys/board/drivers.h>
-#include <sys/board/input.h>
 #include <sys/board/net.h>
 #include <sys/systm.h>
 #include <vm/vm_kern.h>

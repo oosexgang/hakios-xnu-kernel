@@ -41,7 +41,6 @@
 #include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
-#include <sys/board/input.h>
 #include <sys/board/qmi.h>
 #include <sys/systm.h>
 

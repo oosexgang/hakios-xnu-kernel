@@ -23,6 +23,7 @@
 #include "board.h"
 #include "log.h"
 #include <sys/systm.h>
+#include <sys/board/cpu.h>
 #include <sys/board/drivers.h>
 
 #define SCMI_SHMEM_SIZE 0x80UL
@@ -113,8 +114,6 @@ scmi_query(uint32_t message, const uint32_t *in, unsigned nin, uint32_t *out, un
 	return (int)*scmi_word(0x1c);
 }
 
-int darwin_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top);
-int darwin_scmi_perf_set(unsigned domain, uint32_t level);
 static int scmi_set(unsigned domain, uint32_t level);
 
 void

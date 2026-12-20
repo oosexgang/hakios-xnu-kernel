@@ -75,7 +75,6 @@
 #include <sys/board/drivers.h>
 #include <sys/board/audio.h>
 #include <sys/board/battery.h>
-#include <sys/board/input.h>
 #include <sys/systm.h>
 #include <sys/uio.h>
 

@@ -17,8 +17,8 @@
 #include <mach/mach_types.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/cpu.h>
 #include <sys/board/drivers.h>
-#include <sys/board/input.h>
 #include <sys/systm.h>
 
 #include "kernel.h"
@@ -35,8 +35,6 @@
  * context") at the end of every run once the memory vote was taken away on the way back.
  */
 #define tell darwin_say
-
-extern void darwin_cpufreq_quiesce(void);      /* board/cpufreq.c */
 
 /*
  * Boot-arg ddr=1: the memory's bus clock managers ("BCM") in the command database the boot loader

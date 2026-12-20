@@ -24,7 +24,6 @@
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
 #include <sys/random.h>
-#include <sys/board/input.h>
 #include <sys/board/lx.h>
 #include <sys/board/net.h>
 #include <sys/systm.h>

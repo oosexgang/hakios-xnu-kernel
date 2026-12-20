@@ -21,7 +21,6 @@
 #include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <sys/board/battery.h>
-#include <sys/board/input.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
 
