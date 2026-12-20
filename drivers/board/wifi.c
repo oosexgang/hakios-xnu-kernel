@@ -113,9 +113,9 @@
  *                      acknowledged a stop: THAT HAS RESET THE PHONE, twice of two
  *   wifi_return=1      when all is over, go back to the loader instead of starting the system
  *   wifi_smmu=1        before any step: read what the boot chain has set up in the SMMU for the
- *                      radio's stream (smmu_look() below; nothing is written)
+ *                      radio's stream (board/wifi_memory.c; nothing is written)
  *   wifi_smmu=2        ... and give that stream a context of the SMMU with page tables of ours,
- *                      so that the radio can be shown memory (radio_space_on() below: THE
+ *                      so that the radio can be shown memory (board/wifi_memory.c: THE
  *                      SMMU IS WRITTEN); taken back when the DSP is stopped
  *   wifi_mac=A         the radio's own address for the driver (board/wifi_files.c;
  *                      bench takes it from a file that is not in the repository)
@@ -178,7 +178,6 @@
 #include "kernel.h"
 #include "mdt_loader.h"
 #include "scm.h"
-#include "smmu_space.h"
 #include "cache.h"
 #include "board.h"
 #include "time.h"
@@ -186,122 +185,12 @@
 
 static LCK_GRP_DECLARE(wifi_lock_group, "darwin-wifi");
 
-/*
- * The SoC's locks this shares with the other drivers (board/soc.c has them): the mailbox to the always-on
- * processor and the allocation of items in the shared memory (with the audio DSP's start, board/adsp.c),
- * a free match register and context of the SMMU (with the sound, board/sound.c), and RPMh's sequencer
- * (with the modem, board/mpss.c).
- */
-extern lck_mtx_t darwin_smmu_lock;
-
 static uint32_t last_step, watch_seconds = 3;
 
-/* As in board/adreno.c: every line goes to the log the loader reads from another core as well. */
-
-static int say(const char *format, ...) __printflike(1, 2);
-
-static LCK_MTX_DECLARE(say_lock, &wifi_lock_group);      /* two threads talk here: a line at a time */
 static bool leaving;                    /* on the way back to the loader after a panic: no lock is taken, nothing sleeps */
 
-/*
- * With wifi=1 what the steps and the driver say is not for the log of an ordinary session: it is
- * kept here, the last of it, and shown only if the radio does not come up. What that log is for
- * is said with darwin_wifi_tell().
- */
-static bool quiet;
-static char kept[64 * 1024];
-static uint32_t kept_at;
-static bool kept_wrapped;
-
-static void
-say_line(const char *line, bool aloud)
-{
-	if (leaving) {
-		for (const char *c = line; *c != 0; c++) {
-			loader_log_putc(*c);
-		}
-		return;
-	}
-	lck_mtx_lock(&say_lock);
-	if (quiet && !aloud) {
-		for (const char *c = line; *c != 0; c++) {
-			kept[kept_at] = *c;
-			if (++kept_at == sizeof(kept)) {
-				kept_at = 0;
-				kept_wrapped = true;
-			}
-		}
-	} else {
-		for (const char *c = line; *c != 0; c++) {
-			loader_log_putc(*c);
-		}
-		printf("%s", line);
-	}
-	lck_mtx_unlock(&say_lock);
-}
-
-static int
-say(const char *format, ...)
-{
-	char line[400];
-	va_list list;
-	int length;
-
-	va_start(list, format);
-	length = vsnprintf(line, sizeof(line), format, list);
-	va_end(list);
-	say_line(line, false);
-	return length;
-}
-
-/* (for board/wlfw.c and the driver's side, which say their lines the same way) */
-int
-darwin_wifi_say(const char *format, ...)
-{
-	char line[400];
-	va_list list;
-
-	va_start(list, format);
-	vsnprintf(line, sizeof(line), format, list);
-	va_end(list);
-	say_line(line, false);
-	return 0;
-}
-
-/* A line for whoever runs the phone, not only for whoever looks for a fault: said also when the rest is kept. */
-int
-darwin_wifi_tell(const char *format, ...)
-{
-	char line[400];
-	va_list list;
-
-	va_start(list, format);
-	vsnprintf(line, sizeof(line), format, list);
-	va_end(list);
-	say_line(line, true);
-	return 0;
-}
-#define tell darwin_wifi_tell
-
-/* The last of what was kept, into the log after all: the radio has not come up. */
-static void
-say_kept(void)
-{
-	uint32_t length = kept_wrapped ? sizeof(kept) : kept_at, show = length < 24 * 1024 ? length : 24 * 1024;
-	char piece[201];
-
-	quiet = false;
-	for (uint32_t i = length - show; i < length; i += sizeof(piece) - 1) {
-		uint32_t n = length - i < sizeof(piece) - 1 ? length - i : sizeof(piece) - 1;
-
-		for (uint32_t k = 0; k < n; k++) {
-			piece[k] = kept[(kept_wrapped ? kept_at + i + k : i + k) % sizeof(kept)];
-		}
-		piece[n] = 0;
-		say_line(piece, true);
-	}
-}
-#define printf say
+#define tell(...)       darwin_wifi_tell(__VA_ARGS__)   /* (board/wifi_log.c) */
+#define printf          darwin_wifi_say
 
 /* ---- options --------------------------------------------------------------------------------------- */
 
@@ -324,7 +213,7 @@ darwin_wifi_option(const char *name)
 	uint32_t value = 0;
 
 	if (strcmp(name, "wifi_quiet") == 0) {
-		return quiet;
+		return darwin_wifi_log_kept();
 	}
 	if (strcmp(name, "wifi_ending") == 0) {
 		return ending;                  /* (for the driver's start: it is cut short, see darwin_wifi_stop()) */
@@ -857,8 +746,6 @@ static uint32_t dirty;
  * (it takes the image's memory back, cleared), and the always-on processor to know that the
  * image is gone: it was told of one by us, or by the kernel that left the DSP running.
  */
-static void radio_space_off(void);
-static void radio_space_refuse(void);
 
 static bool
 dsp_shutdown(const char *why)
@@ -882,7 +769,7 @@ dsp_shutdown(const char *why)
 		/* (the radio may still be in mission mode, its receive buffers in memory that is not ours once the run is over: its
 		 * stream is sent to fault, not given back to translation that goes on, nor to the pass-through it was found in) */
 		if (ours) {
-			radio_space_refuse();
+			darwin_wifi_memory_refuse();
 		}
 		return false;
 	}
@@ -894,7 +781,7 @@ dsp_shutdown(const char *why)
 	 * without a word: every second start, and never a first.
 	 */
 	if (ours) {
-		radio_space_off();
+		darwin_wifi_memory_off(leaving);
 	}
 	return true;
 }
@@ -1027,7 +914,7 @@ static struct glink_channel glink_channels[CHANNELS] = {
 };
 
 #define LINK_LOCKS              wifi_lock_group
-#define LINK_SAY                say
+#define LINK_SAY                darwin_wifi_say
 /*
  * GLINK, the QRTR router on it, and the thread that listens; steps 12 and 13 are there too. The router is handed to the QMI helpers
  * (sys/board/qrtr.h, board/qmi.c), which is what speaks to the Wi-Fi firmware's service, WLFW.
@@ -1062,7 +949,6 @@ wlfw_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 
 /* ---- step 15: the exchange with the Wi-Fi firmware's service ---------------------------------------- */
 
-static void radio_space_look(void);
 
 /*
  * With wifi_lx: ath11k itself in place of the stand-in. Its qmi.c has the exchange, core.c asks
@@ -1148,7 +1034,7 @@ step_driver(uint32_t how)
 	    "hand the firmware to ath11k itself: its own exchange up to mission mode; the radio's registers are neither read "
 	    "nor written (wifi_lx=1), and nothing is written but datagrams");
 	error = darwin_lx_start();
-	radio_space_look();
+	darwin_wifi_memory_faults();
 	printf("wifi: %u: the driver's start returns %d\n", step, error);
 	return error == 0;
 }
@@ -1353,207 +1239,13 @@ step_qrtr(void)
 	return qrtr.hellos != 0 && qrtr.out != 0;
 }
 
-/* ---- beside the steps: the radio's stream in the SMMU (boot-arg wifi_smmu=1) ------------------------------ */
+/* ---- for the driver's other files -------------------------------------------------------------------- */
 
-/*
- * What the radio reads and writes in memory by itself (its copy engines, the rings of the data
- * path) goes through the application processors' SMMU as stream 0x1c00, with the mask 1 (dt:
- * "iommus" of qcom,wcn6750; the SMMU is apps-smmu@15000000, an Arm MMU-500 like the GPU's).
- * Whether the boot chain leaves that stream passing untranslated, translated or faulting decides
- * what has to be made before the radio is given an address. This reads the SMMU's global
- * registers -- the ones the hypervisor answers for, see board/adreno.c -- and says which of
- * its stream match registers cover that stream. Nothing is written.
- */
-#define RADIO_STREAM            (darwin_board()->smmu.wifi_stream[0])      /* the SoC file's smmu { } */
-#define RADIO_STREAM_MASK       (darwin_board()->smmu.wifi_stream[1])
-
-static void
-smmu_look(void)
-{
-	const struct darwin_smmu_stream radio = { RADIO_STREAM, RADIO_STREAM_MASK };
-
-	printf("wifi: 0: read the global registers of the application processors' SMMU (the first access of ours to "
-	    "that block; the hypervisor answers for them)\n");
-	sleep_ms(pause_ms);
-	(void)darwin_smmu_show("wifi", say, &radio, 1);
-}
-
-/* ---- beside the steps: the radio's view of memory (boot-arg wifi_smmu=2) ----------------------------- */
-
-/*
- * The boot chain sets nothing up for the radio's stream, and a stream nobody matches faults
- * (smmu_look()): before the radio can be given the address of a ring, it needs a space of its own
- * (board/smmu_space.h): a match register, a translation context and page tables, the free ones
- * looked for on top of what the boot chain left (dt "qcom,skip-init").
- *
- * The radio's addresses are where Android's tree puts them (dt: qcom,iommu-dma-addr-pool of
- * qcom,wcn6750: 256 MB from 0xa0000000), handed out upwards and never taken back; its faults
- * are recorded and do not stop it (dt: qcom,iommu-faults "stall-disable", "HUPCF"), and nobody
- * takes their interrupt: radio_space_look() does.
- *
- * Everything written is put back when the DSP has been stopped, and on the way back to the
- * loader after a panic (radio_space_off()). A kernel that ends otherwise (or with wifi_dirty=1)
- * leaves its match register for the stream valid, and a second one for the same stream is a
- * conflict to the SMMU: the next kernel takes that one over, with its context, instead of adding
- * one -- the stream sent to fault at once, as the tables it leads to were the last kernel's
- * memory -- and gives them back invalid and off.
- *
- * What the phone said (13 October): the hypervisor grants it. The boot chain uses match
- * registers 0 to 7 and contexts 0 to 6; register 8 and context 7 (at 0x15087000) were taken,
- * everything read back as written (but two bits that the SMMU does not keep), and the radio
- * then read and wrote the memory it was shown without a fault.
- */
-#define RADIO_ADDRESSES         (darwin_board()->wifi.radio_addresses ? darwin_board()->wifi.radio_addresses : 0xa0000000ull)
-#define RADIO_ADDRESSES_SIZE    0x10000000u
-/*
- * Where the radio raises an interrupt by writing (its "MSI"): resource "msi_addr" of the device
- * tree's node for it, a register of the GIC that raises the SPI whose number is written; the
- * node's interrupts are SPI 768..799, so vector v is the GIC's number 800 + v.
- */
-#define RADIO_MSI_REGISTER      (darwin_board()->wifi.msi_register ? darwin_board()->wifi.msi_register : 0x17a10040ull)
-#define RADIO_FIRST_SPI         768u
-
-static struct darwin_smmu_space radio_space = { .who = "wifi", .say = say, .loud = tell, .streams = 1, .take_over = true };
-static struct {
-	uint32_t wanted;                /* wifi_smmu */
-	uint64_t next;                  /* of the radio's addresses, the first not handed out (from RADIO_ADDRESSES) */
-} radio_memory;
-
-/* Where the radio's space is to be in the SMMU; with darwin_smmu_lock held, like what follows it. */
-static bool
-radio_space_find(void)
-{
-	radio_space.stream[0].id = RADIO_STREAM;
-	radio_space.stream[0].mask = RADIO_STREAM_MASK;
-	return darwin_smmu_find(&radio_space);
-}
-
-static bool
-radio_space_on(void)
+/* Time for the loader to note what is about to be tried, in a run that goes step by step (wifi_pause). */
+void
+darwin_wifi_pause(void)
 {
 	sleep_ms(pause_ms);
-	return darwin_smmu_on(&radio_space);
-}
-
-/* What the SMMU has refused the radio. */
-static void
-radio_space_look(void)
-{
-	lck_mtx_lock(&darwin_smmu_lock);
-	(void)darwin_smmu_faults(&radio_space, "so far");
-	lck_mtx_unlock(&darwin_smmu_lock);
-}
-
-/* The radio's stream to fault, its match left: whatever the radio still reaches for is neither translated nor passed through */
-static void
-radio_space_refuse(void)
-{
-	if (radio_space.on) {
-		printf("wifi: %u: the radio's stream is sent to fault (context %u): what it still reaches for goes nowhere\n", step,
-		    radio_space.context);
-		darwin_smmu_refuse(&radio_space);
-	}
-}
-
-/* The stream goes nowhere again. On the way back to the loader no lock is taken. */
-static void
-radio_space_off(void)
-{
-	if (!leaving) {
-		lck_mtx_lock(&darwin_smmu_lock);
-	}
-	darwin_smmu_off(&radio_space);
-	if (!leaving) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-	}
-}
-
-/*
- * For the driver (board/lx.c): memory of ours that the radio is to see, at the address
- * returned. Without wifi_smmu=2 it has an address and the radio is shown nothing.
- */
-static bool
-radio_map(uint64_t physical, uint64_t size, uint64_t attributes, unsigned long long *address)
-{
-	bool shown = false;
-
-	/* (the size is the radio's driver's: held to the space before it is rounded or added, which could wrap) */
-	if (size > RADIO_ADDRESSES_SIZE) {
-		return false;
-	}
-	size = (size + 4095) & ~4095ull;
-	if (size > RADIO_ADDRESSES_SIZE - radio_memory.next) {
-		return false;
-	}
-	*address = RADIO_ADDRESSES + radio_memory.next;
-	radio_memory.next += size;
-	if (whole) {
-		radio_memory.wanted = 2;
-	}
-	if (radio_memory.wanted != 2) {
-		printf("wifi: %u: THE RADIO IS NOT SHOWN the %llu KB of ours at %#llx that the driver will know as %#llx: that takes "
-		    "a context of the SMMU (wifi_smmu=2)\n", step, size >> 10, physical, *address);
-		return true;
-	}
-	lck_mtx_lock(&darwin_smmu_lock);       /* (the sound may be looking for a free context at the same time) */
-	if (!radio_space.on && !radio_space_find()) {
-		radio_memory.next -= size;              /* (the addresses given back, for a try that comes after) */
-	} else if (darwin_smmu_map(&radio_space, *address, physical, size, attributes)) {
-		printf("wifi: %u: the radio is to see %llu KB of ours (%#llx) at %#llx\n", step, size >> 10, physical, *address);
-		shown = radio_space.on || radio_space_on();
-	}
-	lck_mtx_unlock(&darwin_smmu_lock);
-	return shown;
-}
-
-bool
-darwin_wifi_radio_map(uint64_t physical, uint64_t size, unsigned long long *address)
-{
-	return radio_map(physical, size, SMMU_MEMORY, address);
-}
-
-/*
- * What the radio is to write, and where, to raise its interrupt vector 0 (vector v: data + v): the
- * GIC's register that raises an SPI, shown to the radio in its SMMU context as a device's page.
- * Once; the GIC's number of the SPI of vector 0 goes to *first_spi.
- */
-bool
-darwin_wifi_radio_msi(unsigned long long *address, uint32_t *data, uint32_t *first_spi)
-{
-	static unsigned long long page;
-
-	if (page == 0) {
-		tell("wifi: wifi_irq: THE RADIO'S SMMU CONTEXT GETS AN ENTRY for the GIC's register that raises an interrupt (%#llx), "
-		    "as a device's page\n", RADIO_MSI_REGISTER);
-		if (!radio_map(RADIO_MSI_REGISTER & ~4095ull, 4096, SMMU_REGISTERS, &page)) {
-			page = 0;
-			return false;
-		}
-	}
-	*address = page + (RADIO_MSI_REGISTER & 4095);
-	*data = RADIO_FIRST_SPI + 32;
-	*first_spi = RADIO_FIRST_SPI + 32;
-	tell("wifi: wifi_irq: the radio raises its interrupt vector v by writing %u + v at %#llx\n", *data, *address);
-	return true;
-}
-
-/*
- * wifi_smmu=2 in a run that does not get as far as the driver: the context is set up with empty
- * tables, so that whatever the stream asked for would be refused as it is now, and taken back.
- * This is the first write to this SMMU, and to see whether the hypervisor grants it.
- */
-static void
-radio_space_try(void)
-{
-	bool as_found;
-
-	lck_mtx_lock(&darwin_smmu_lock);
-	as_found = radio_space_find() && darwin_smmu_map(&radio_space, RADIO_ADDRESSES, 0, 0, SMMU_MEMORY) && radio_space_on();
-	lck_mtx_unlock(&darwin_smmu_lock);
-	sleep_ms(pause_ms);
-	radio_space_off();
-	printf("wifi: %u: %s\n", step, as_found ? "THE SMMU TOOK A CONTEXT FOR THE RADIO'S STREAM, and it has been taken back" :
-	    "THE SMMU DID NOT TAKE A CONTEXT FOR THE RADIO'S STREAM");
 }
 
 /* ---- for the driver (board/lx.c): the firmware's processor, and files ------------------------------- */
@@ -1631,13 +1323,15 @@ darwin_wifi_quiesce(void)
 		 * bring-up gave up before it, leaves the mapping -- and the next kernel would find a match for the radio's stream
 		 * that is nobody's) */
 		leaving = true;
-		radio_space_off();
+		darwin_wifi_log_leave();
+		darwin_wifi_memory_off(leaving);
 		return;
 	}
 	if (dirty) {
 		return;
 	}
 	leaving = true;
+	darwin_wifi_log_leave();
 	new_from = ~0u;                         /* (no pauses) */
 	dsp_shutdown("the kernel is on its way back to the loader");
 }
@@ -1655,7 +1349,7 @@ steps_over(uint32_t done)
 		dsp_shutdown("the steps are over");
 	}
 	if (!dsp_started) {
-		radio_space_off();              /* (if the DSP could not be shut down in order: all the same) */
+		darwin_wifi_memory_off(leaving);              /* (if the DSP could not be shut down in order: all the same) */
 	}
 	lck_mtx_unlock(&dsp_lock);
 }
@@ -1705,7 +1399,7 @@ join_given(uint64_t began)
 	} else {
 		tell("wifi: THE NETWORK OF THE FILE IS NOT JOINED (%d, %d) yet: it is tried again (board/sta.c). The last of what "
 		    "was said:\n", error, state->last_error);
-		say_kept();
+		darwin_wifi_log_show_kept();
 	}
 	kfree_data(state, sizeof(*state));
 }
@@ -1723,7 +1417,7 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 
 	/* the memory the radio is shown is one piece: taken now, while that is easy to find */
 	if (darwin_lx_prepare() != 0) {
-		radio_space_off();              /* (whatever of the mapping was made before the memory ran out) */
+		darwin_wifi_memory_off(leaving);              /* (whatever of the mapping was made before the memory ran out) */
 		tell("wifi: NO MEMORY FOR THE RADIO in one piece: it is not brought up\n");
 		whole_runs = false;
 		thread_terminate(current_thread());
@@ -1754,7 +1448,7 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	} else {
 		tell("wifi: THE RADIO DID NOT COME UP: step %u failed, %llu s in. The last of what was said on the way:\n", failed,
 		    (now_us() - began) / 1000000);
-		say_kept();
+		darwin_wifi_log_show_kept();
 	}
 	steps_over(failed == 0 ? last_step : 0);
 	step = done;
@@ -1813,7 +1507,9 @@ darwin_wifi_init(void)
 			return;
 		}
 		whole = whole_runs = true;
-		quiet = !(PE_parse_boot_argn("wifi_loud", &back, sizeof(back)) && back);
+		if (!PE_parse_boot_argn("wifi_loud", &back, sizeof(back)) || !back) {
+			darwin_wifi_log_keep();
+		}
 		darwin_lx_net_early();
 		pause_ms = watch_seconds = 0;
 		new_from = STEPS + 1;
@@ -1838,13 +1534,13 @@ darwin_wifi_init(void)
 
 	printf("wifi: steps up to %u; those from %u on are new and wait %u ms %s\n", last_step, new_from, pause_ms,
 	    fine ? "before every write and call" : "after each announcement");
-	if ((radio_memory.wanted = darwin_wifi_option("wifi_smmu")) != 0) {
-		smmu_look();
-		if (radio_memory.wanted == 2 && last_step < 15) {
+	if (darwin_wifi_option("wifi_smmu") != 0) {
+		darwin_wifi_memory_look();
+		if (darwin_wifi_option("wifi_smmu") == 2 && last_step < 15) {
 			uint32_t known_from = new_from;
 
 			new_from = 0;                   /* (this is new: it waits as a new step does) */
-			radio_space_try();
+			darwin_wifi_memory_try();
 			new_from = known_from;
 		}
 	}

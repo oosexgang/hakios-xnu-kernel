@@ -33,8 +33,6 @@
 #define DARWIN_MMIO_EXACT
 #include "mmio.h"
 
-extern lck_mtx_t darwin_smmu_lock;
-
 /* ---- its clock ------------------------------------------------------------------------------------------------------- */
 
 /* A vote for a "bus clock manager" as RPMh takes it (Linux: clk-rpmh.c): commit, bit 30; valid, bit 29; so much of 14 bits. */

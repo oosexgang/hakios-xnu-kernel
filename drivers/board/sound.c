@@ -94,8 +94,6 @@
 #include "firmware.h"
 #include "time.h"
 
-/* The SMMU's match registers and contexts are found free and taken by the Wi-Fi's start as well (board/wifi.c). */
-extern lck_mtx_t darwin_smmu_lock;
 
 static LCK_GRP_DECLARE(sound_lock_group, "darwin-sound");
 static LCK_MTX_DECLARE(sound_lock, &sound_lock_group);  /* the path being set up or taken down */
