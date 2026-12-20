@@ -55,8 +55,6 @@
 #include "smmu_space.h"
 #include "fastrpc_local.h"
 
-extern lck_mtx_t darwin_smmu_lock;
-
 static LCK_GRP_DECLARE(frpc_lock_group, "darwin-fastrpc");
 
 DARWIN_DEFINE_LOG(tell, DARWIN_LOG_BOTH)

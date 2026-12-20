@@ -1850,8 +1850,6 @@ struct cam_header {
 	uint32_t        last;           /* which of the frames' places holds the last one written */
 };
 
-extern lck_mtx_t darwin_smmu_lock;
-
 static vm_offset_t frames;
 static vm_offset_t keep;                /* memory in one piece, taken at boot (darwin_camera_init()) */
 static uint64_t keep_bytes;

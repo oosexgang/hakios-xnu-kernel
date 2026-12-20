@@ -21,10 +21,14 @@
 #ifndef DARWIN_SMMU_SPACE_H
 #define DARWIN_SMMU_SPACE_H
 
+#include <kern/locks.h>
 #include <mach/mach_types.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include "smmu.h"
+
+/* (board/soc.c) */
+extern lck_mtx_t darwin_smmu_lock;
 
 #define SMMU_SPACE_STREAMS      2u
 #define SMMU_SPACE_TABLES       128u            /* the most tables of 4 KB a space has */

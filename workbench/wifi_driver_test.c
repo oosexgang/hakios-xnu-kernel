@@ -198,6 +198,9 @@ void loader_return(void) { }
 #include "board/soc.c"
 #include "board/qrtr_router.c"
 #include "board/smmu_space.c"
+#include "board/wifi_log.c"
+#undef SHOWN_MOST
+#include "board/wifi_memory.c"
 #define get wifi_get
 #include "board/wifi.c"
 #undef get
@@ -453,7 +456,7 @@ smmu_fresh(void)
 	    radio_space.taken[0].match, radio_space.context);
 	CHECK(darwin_smmu_map(&radio_space, RADIO_ADDRESSES, 0, 0, SMMU_MEMORY) && radio_space_on(), "the radio's stream goes through context 7");
 	CHECK(matching_the_radio() == 1 && *smmu_reg(SMMU_AT + SMMU_SMR(8)) == SMR_RADIO, "one match register for the stream");
-	radio_space_off();
+	darwin_wifi_memory_off(false);
 	CHECK(*smmu_reg(SMMU_AT + SMMU_SMR(8)) == 0 && *smmu_reg(SMMU_AT + SMMU_S2CR(8)) == S2CR_FAULT &&
 	    *smmu_reg(CONTEXT_AT(7) + SMMU_CB_SCTLR) == 0, "as found again: smr %#x, s2cr %#x, sctlr %#x",
 	    *smmu_reg(SMMU_AT + SMMU_SMR(8)), *smmu_reg(SMMU_AT + SMMU_S2CR(8)), *smmu_reg(CONTEXT_AT(7) + SMMU_CB_SCTLR));
@@ -485,7 +488,7 @@ smmu_left_over(void)
 	    "the stream was sent to fault before its context was touched");
 	CHECK(*smmu_reg(SMMU_AT + SMMU_SMR(8)) == SMR_RADIO && *smmu_reg(SMMU_AT + SMMU_S2CR(8)) == 7 &&
 	    (*smmu_reg(CONTEXT_AT(7) + SMMU_CB_SCTLR) & 1), "and then through context 7 with our tables");
-	radio_space_off();
+	darwin_wifi_memory_off(false);
 	CHECK(!(*smmu_reg(SMMU_AT + SMMU_SMR(8)) >> 31) && *smmu_reg(SMMU_AT + SMMU_S2CR(8)) == S2CR_FAULT &&
 	    *smmu_reg(CONTEXT_AT(7) + SMMU_CB_SCTLR) == 0, "given back invalid and off: smr %#x, s2cr %#x, sctlr %#x",
 	    *smmu_reg(SMMU_AT + SMMU_SMR(8)), *smmu_reg(SMMU_AT + SMMU_S2CR(8)), *smmu_reg(CONTEXT_AT(7) + SMMU_CB_SCTLR));
@@ -502,7 +505,7 @@ smmu_somebody_covers(void)
 	*smmu_reg(SMMU_AT + SMMU_S2CR(8)) = 1u << 16;          /* (passed untranslated) */
 	CHECK(!radio_space_find(), "no context is set up for the radio");
 	CHECK(smmu_writes == 0, "%u writes to the SMMU", smmu_writes);
-	radio_space_off();
+	darwin_wifi_memory_off(false);
 	CHECK(smmu_writes == 0 && matching_the_radio() == 1, "and none at the end");
 }
 
