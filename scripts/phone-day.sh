@@ -81,7 +81,8 @@ for run in "${runs[@]}"; do
 	after=$(readlink logs/last.log 2> /dev/null || true)
 	# what the kernel said while it ran, fetched as it went (all there is of a run that stopped answering)
 	for live in logs/*.log.live; do
-		[ -f "$live" ] && [ "$live" -nt "$day/.$run.began" ] && cp "$live" "$day/$run.live.log"
+		# (not "is newer": macOS's bash 3.2 compares whole seconds, and a run that ends in its first one is as old)
+		[ -f "$live" ] && ! [ "$day/.$run.began" -nt "$live" ] && cp "$live" "$day/$run.live.log"
 	done
 	rm -f "$day/.$run.began"
 	{
