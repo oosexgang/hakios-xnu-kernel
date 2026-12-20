@@ -4,7 +4,7 @@
  * XNU's own corecrypto they rest on (digest and HMAC framing, cc_clear, cc_cmp_safe) from the kernel tree.
  *
  * The published vectors, through the descriptors the kernel calls (FIPS 197, SP 800-38A, RFC 1321,
- * FIPS 180-4, RFC 2202, RFC 4231, RFC 8439, IEEE 1619); and a context that holds no key. Not every caller looks at what a key
+ * FIPS 180-4, RFC 2202, RFC 4231, RFC 8439, IEEE 1619, the GCM submission); and a context that holds no key. Not every caller looks at what a key
  * schedule returned (ESP's does not), so a key of a length AES does not take must leave nothing usable
  * behind, and a context that was never keyed -- zeroed memory, or garbage -- must be refused by every
  * mode rather than run zero rounds and give the plaintext back as the ciphertext.
@@ -18,8 +18,11 @@
 #include <corecrypto/cchmac.h>
 #include <corecrypto/ccmode.h>
 
+#include <corecrypto/cc_priv.h>
+
 #include "mc_aes.h"
 #include "mc_cpu.h"
+#include "mc_ghash.h"
 #include "minicrypto.h"
 
 #if defined(__linux__) && defined(__aarch64__)
@@ -108,6 +111,8 @@ test_selftests(void)
 	CHECK(failed == NULL, "AES's boot self-test: %s", failed);
 	failed = mc_aes_xts_selftest();
 	CHECK(failed == NULL, "XTS's boot self-test: %s", failed);
+	failed = mc_aes_gcm_selftest();
+	CHECK(failed == NULL, "GCM's boot self-test: %s", failed);
 	failed = mc_chacha_selftest();
 	CHECK(failed == NULL, "ChaCha20's boot self-test: %s", failed);
 }
@@ -564,6 +569,157 @@ test_xts(void)
 	}
 }
 
+/* The GCM submission's test cases (McGrew and Viega), the text and the tag: IVs of 12, 8 and 60 bytes, nothing at all */
+static void
+test_gcm_vectors(void)
+{
+	static const struct {
+		const char *key, *iv, *aad, *text, *cipher, *tag;
+	} v[] = {
+		{ "00000000000000000000000000000000", "000000000000000000000000", "", "", "",
+		  "58e2fccefa7e3061367f1d57a4e7455a" },
+		{ "00000000000000000000000000000000", "000000000000000000000000", "", "00000000000000000000000000000000",
+		  "0388dace60b6a392f328c2b971b2fe78", "ab6e47d42cec13bdf53a67b21257bddf" },
+		{ "feffe9928665731c6d6a8f9467308308", "cafebabefacedbad", "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+		  "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
+		  "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", NULL, "3612d2e79e3b0785561be14aaca2fccb" },
+		{ "feffe9928665731c6d6a8f9467308308",
+		  "9313225df88406e555909c5aff5269aa6a7a9538534f7da1e4c303d2a318a728c3c0c951"
+		  "56809539fcf0e2429a6b525416aedbf5a0de6a57a637b39b", "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+		  "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
+		  "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", NULL, "619cc5aefffe0bfa462af43c1699d050" },
+		{ "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308", "cafebabefacedbaddecaf888",
+		  "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+		  "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
+		  "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", NULL, "76fc6ece0f4e1768cddf8853bb2d551b" },
+	};
+	const struct ccmode_gcm *e = &mc_aes_gcm_encrypt, *d = &mc_aes_gcm_decrypt;
+	ccgcm_ctx_decl(e->size, c);
+	uint8_t key[32], iv[64], aad[64], text[64], out[64], tag[16];
+
+	for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+		size_t key_len = unhex(v[i].key, key), iv_len = unhex(v[i].iv, iv), aad_len = unhex(v[i].aad, aad);
+		size_t n = unhex(v[i].text, text);
+
+		CHECK(e->init(e, c, key_len, key) == 0 && e->set_iv(c, iv_len, iv) == 0, "case %zu", i);
+		CHECK(e->gmac(c, aad_len, aad) == 0 && e->gcm(c, n, text, out) == 0, "case %zu", i);
+		CHECK(e->finalize(c, 16, tag) == 0, "case %zu", i);
+		check_hex("gcm: the tag", tag, v[i].tag);
+		if (v[i].cipher != NULL) {
+			check_hex("gcm: the cipher text", out, v[i].cipher);
+		}
+		CHECK(d->init(d, c, key_len, key) == 0 && d->set_iv(c, iv_len, iv) == 0, "case %zu", i);
+		CHECK(d->gmac(c, aad_len, aad) == 0 && d->gcm(c, n, out, out) == 0, "case %zu", i);
+		CHECK(d->finalize(c, 16, tag) == 0 && memcmp(out, text, n) == 0, "case %zu back", i);
+	}
+}
+
+/* What GCM must refuse: calls out of their order, an IV used twice, a tag that is too short, one that is wrong */
+static void
+test_gcm_refuses(void)
+{
+	const struct ccmode_gcm *e = &mc_aes_gcm_encrypt, *d = &mc_aes_gcm_decrypt;
+	ccgcm_ctx_decl(e->size, c);
+	uint8_t key[16], iv[12], next_iv[12], text[48], out[48], again[48], tag[16], bad[16];
+
+	fill(key, sizeof(key));
+	fill(iv, sizeof(iv));
+	fill(text, sizeof(text));
+
+	memset(c, 0, e->size);
+	memset(out, 0x5a, sizeof(out));
+	CHECK(e->set_iv(c, 12, iv) != 0 && e->gmac(c, 4, text) != 0 && e->reset(c) != 0, "no key");
+	CHECK(e->gcm(c, 48, text, out) != 0 && all_zero(out, 48), "no key: zeros, not the text");
+	CHECK(e->init(e, c, 15, key) != 0 && all_zero(c, e->size), "a key of 15 bytes");
+
+	CHECK(e->init(e, c, 16, key) == 0, "a key");
+	CHECK(e->gcm(c, 48, text, out) != 0 && e->finalize(c, 16, tag) != 0, "no IV");
+	CHECK(e->set_iv(c, 0, iv) != 0, "an empty IV");
+	CHECK(e->set_iv(c, 12, iv) == 0 && e->set_iv(c, 12, iv) != 0, "a second IV");
+	CHECK(e->gcm(c, 48, text, out) == 0 && e->gmac(c, 4, text) != 0, "additional data after the text");
+	CHECK(e->finalize(c, 17, tag) != 0 && e->finalize(c, 11, tag) != 0 && e->finalize(c, 0, tag) != 0, "tags of no length");
+	CHECK(e->finalize(c, 16, tag) == 0, "the tag");
+	CHECK(e->finalize(c, 16, bad) != 0 && e->gcm(c, 48, text, again) != 0, "more after the end: the IV is spent");
+	CHECK(e->set_iv(c, 12, iv) != 0 && e->reset(c) == 0 && e->set_iv(c, 12, iv) == 0, "a new IV wants a reset");
+	CHECK(e->gcm(c, 48, text, again) == 0 && memcmp(out, again, 48) == 0, "the same again after a reset");
+
+	/* every bit of the tag counts, and one of the text, and a short tag is compared for its length */
+	for (int bit = 0; bit < 128 + 8; bit++) {
+		CHECK(d->init(d, c, 16, key) == 0 && d->set_iv(c, 12, iv) == 0, "a key");
+		memcpy(bad, tag, 16);
+		memcpy(again, out, 48);
+		if (bit < 128) {
+			bad[bit / 8] ^= 1 << bit % 8;
+		} else {
+			again[bit % 48] ^= 1;
+		}
+		CHECK(d->gcm(c, 48, again, again) == 0 && d->finalize(c, 16, bad) != 0, "forged, bit %d", bit);
+	}
+	CHECK(d->init(d, c, 16, key) == 0 && d->set_iv(c, 12, iv) == 0 && d->gcm(c, 48, out, again) == 0 &&
+	    d->finalize(c, 12, tag) == 0, "a tag of 12 bytes");
+
+	/* a context that counts its own IVs: each the one before plus one, and nobody sets another */
+	memset(iv + 4, 0xff, 8);
+	iv[4] = 0;
+	CHECK(mc_aes_gcm_init_with_iv(e, c, 16, key, iv) == 0, "its own IVs");
+	CHECK(mc_aes_gcm_inc_iv(e, c, next_iv) != 0, "the first is not over");
+	CHECK(e->gcm(c, 48, text, out) == 0 && e->finalize(c, 16, tag) == 0 && e->reset(c) == 0, "the first");
+	CHECK(e->set_iv(c, 12, iv) != 0, "an IV from outside");
+	CHECK(mc_aes_gcm_inc_iv(e, c, next_iv) == 0 && memcmp(next_iv, iv, 4) == 0 && next_iv[4] == 1 &&
+	    all_zero(next_iv + 5, 7), "the next one");
+	CHECK(e->gcm(c, 48, text, out) == 0 && e->finalize(c, 16, tag) == 0, "the second");
+	CHECK(d->init(d, c, 16, key) == 0 && d->set_iv(c, 12, next_iv) == 0 && d->gcm(c, 48, out, again) == 0 &&
+	    d->finalize(c, 16, tag) == 0 && memcmp(again, text, 48) == 0, "the second, read with the IV that was sent");
+	CHECK(e->init(e, c, 16, key) == 0 && mc_aes_gcm_inc_iv(e, c, next_iv) != 0, "counting without init_with_iv");
+}
+
+/* GHASH by its definition (SP 800-38D 6.3: bit by bit) against both forms, over runs of any length */
+static void
+test_ghash_forms(struct mc_cpu all)
+{
+	static const struct mc_cpu none;
+	uint8_t h[16], in[16 * 30], want[16], got[16];
+
+	for (int i = 0; i < 200; i++) {
+		struct mc_ghash_key k;
+		struct mc_ghash_el a = { 0 }, b = { 0 };
+		uint64_t yh = 0, yl = 0, hh, hl;
+		size_t n = next() % 31;
+
+		fill(h, sizeof(h));
+		fill(in, sizeof(in));
+		hh = cc_load64_be(h);
+		hl = cc_load64_be(h + 8);
+		for (size_t j = 0; j < n; j++) {
+			uint64_t xh = yh ^ cc_load64_be(in + 16 * j), xl = yl ^ cc_load64_be(in + 16 * j + 8);
+			uint64_t vh = hh, vl = hl;
+
+			yh = yl = 0;
+			for (int bit = 0; bit < 128; bit++) {
+				uint64_t low = vl & 1;
+
+				if ((bit < 64 ? xh >> (63 - bit) : xl >> (127 - bit)) & 1) {
+					yh ^= vh;
+					yl ^= vl;
+				}
+				vl = vl >> 1 | vh << 63;
+				vh = vh >> 1 ^ (low ? 0xe1ull << 56 : 0);
+			}
+		}
+		cc_store64_be(yh, want);
+		cc_store64_be(yl, want + 8);
+		mc_cpu = none;
+		mc_ghash_init(&k, h);
+		mc_ghash_blocks(&k, &a, in, n);
+		mc_ghash_out(&a, got);
+		CHECK(memcmp(got, want, 16) == 0, "ghash in C, %zu blocks", n);
+		mc_cpu = all;
+		mc_ghash_blocks(&k, &b, in, n);
+		mc_ghash_out(&b, got);
+		CHECK(memcmp(got, want, 16) == 0, "ghash with the instructions, %zu blocks", n);
+	}
+}
+
 static void
 run(const char *name, struct mc_cpu cpu)
 {
@@ -573,6 +729,8 @@ run(const char *name, struct mc_cpu cpu)
 	test_aes_vectors();
 	test_aes_modes();
 	test_xts();
+	test_gcm_vectors();
+	test_gcm_refuses();
 	test_digest_vectors();
 	test_chacha_vectors();
 	fflush(stdout);
@@ -590,6 +748,7 @@ main(void)
 	}
 	form = "both";
 	test_aes_forms(all);
+	test_ghash_forms(all);
 	printf("minicrypto_test: %d checks, %d failed\n", checks, failures);
 	return failures != 0;
 }
