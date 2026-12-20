@@ -799,7 +799,11 @@ void hm_library_stand_ins(void);
 /* drawable.m */
 void hmd_install(void);
 
+/* device.m */
+void hm_print_power(void);
+
 /* ArcturusEngineCA.m */
 BOOL hm_fps_on(void);
+void hm_prewarm_start(void);
 
 #pragma GCC visibility pop
