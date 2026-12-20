@@ -55,6 +55,7 @@
 | `board/smmu.h` | SMMU（MMU-500）的寄存器：流匹配、上下文 bank、转换设置。 | `smmu { }`（它在哪里，以及各部件的流） |
 | `board/scm.h` | `darwin_scm_call()`：对 TrustZone 的调用，被抢占时重新发起；外设认证服务的调用。 | — |
 | `board/qrtr_frame.h` | 经由 GLINK 到达的 QRTR 数据报：两种版本的头部，以及数据报的字节在哪里。 | — |
+| `board/qrtr_router.h` | 一条链路上的高通 IPC 路由器 `board/qrtr_router.c`：端口、对方的服务和我方的服务。QMI 客户端使用 `&router->ops`（`sys/board/qrtr.h`）。 | `ipc { }` |
 
 还没有的东西先写在驱动里，等到第二个驱动也需要它时，再移到头文件中。对于一颗没人运行过的芯片，每个头文件对芯片默认了什么，见 [chipsets.zh.md](chipsets.zh.md)。
 
