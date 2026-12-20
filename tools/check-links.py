@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Every relative link in the repository's Markdown points at something that is there, and every
-`path` in backticks that looks like a file of this repository exists. Part of `make lint`.
+`path` in backticks that looks like a file of this repository exists. A file of ours is named by its path
+here, not by the one it gets in the kernel's tree (bsd/dev/board/thermal.c), which a reader could not open;
+a line that speaks of the tree may say both. Part of `make lint`.
 
 The first generation's documents (userland/) describe a workspace that is not this
 repository's layout and are left out. A document that has to name paths that no longer exist puts them
@@ -35,8 +37,27 @@ TOP = ('arch', 'devices', 'drivers', 'fs', 'include', 'init', 'lib', 'crypto', '
 PATH = re.compile(r'`((?:' + '|'.join(TOP) + r')/[A-Za-z0-9_./-]+)`')
 
 
+TREE_PATH = re.compile(r'`((?:bsd|osfmk|iokit|libkern|pexpert|config|EXTERNAL_HEADERS)/[A-Za-z0-9_./+-]+\.[a-z]+)`')
+
+
+def places():
+    """(a directory of this repository, where its files are in the kernel's tree): kernel/lib.sh's OVERLAY_PLACES"""
+    script = ROOT / 'kernel/lib.sh'
+    text = script.read_text() if script.is_file() else ''
+    return re.findall(r'^\s*"([^":]+):([^"]+)"\s*$', text, re.M)
+
+
+def ours(target, mapped):
+    """The file of this repository that is TARGET in the kernel's tree, or None"""
+    for repo, tree in mapped:
+        if target.startswith(tree + '/') and (ROOT / repo / target[len(tree) + 1:]).is_file():
+            return repo + target[len(tree):]
+    return None
+
+
 def main():
     problems = []
+    mapped = places()
     documents = files.listed(['*.md'], root=ROOT)
     outputs = made_here()
     for name in documents:
@@ -56,6 +77,10 @@ def main():
                     continue
                 if not (path.parent / target.split('#')[0]).exists():
                     problems.append(f'{name}:{number}: link to {target}, which is not there')
+            for target in ([] if past else TREE_PATH.findall(line)):
+                here = ours(target, mapped)
+                if here and f'`{here}`' not in line:
+                    problems.append(f'{name}:{number}: `{target}` is `{here}` in the repository')
             for target in ([] if past else PATH.findall(line)):
                 # placeholders (NAME, SOC, …) and globs are not paths
                 if re.search(r'NAME|SOC|[*…]|\.\.\.', target):

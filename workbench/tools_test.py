@@ -106,6 +106,15 @@ class Links(Sandbox):
         self.assertNotIn('README.md:2: `tools/moved.py`', complained)
         self.assertIn('README.md:4: `tools/moved.py` is not in the repository', complained)
 
+    def test_a_file_of_ours_is_named_by_its_path_here(self):
+        self.write('kernel/lib.sh', 'OVERLAY_PLACES=(\n\t"drivers/board:bsd/dev/board"\n)\n')
+        self.write('drivers/board/thermal.c', '')
+        self.write('README.md', '`bsd/dev/board/thermal.c`\n`bsd/kern/kern_exec.c`, `bsd/dev/board/made.h`\n'
+                                '`drivers/board/thermal.c`, in the tree `bsd/dev/board/thermal.c`\n')
+        code, _, complained = self.run_tool(self.links)
+        self.assertEqual(code, 1)
+        self.assertEqual(complained, 'README.md:1: `bsd/dev/board/thermal.c` is `drivers/board/thermal.c` in the repository\n')
+
     def test_the_first_generation_is_left_out(self):
         self.write('userland/README.md', '[gone](nowhere.md) `tools/gone.py`\n')
         self.write('README.md', 'x\n')
