@@ -122,7 +122,6 @@ host_strnstr(const char *s, const char *find, size_t slen)
 #define __offsetof offsetof
 #define strnstr host_strnstr
 #define trunc_page(x)                   ((x) & ~(vm_offset_t)PAGE_MASK)
-#define SYSCTL_STRING(parent, nbr, name, access, ptr, len, descr) extern int fake_unused_string_##name
 #define VM_WIMG_IO 2
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
@@ -148,7 +147,12 @@ const struct darwin_board *darwin_board(void) { return &the_board; }
 #define get mpss_get
 #include "board/mpss.c"
 
-/* the modem's mode, its SIM and its GNSS receiver (board/dms.c, uim.c, gnss.c): not opened here */
+/* the modem's mode, its SIM, its data session and its GNSS receiver (board/dms.c, uim.c, wds.c, gnss.c): not opened here */
+bool darwin_wds_start(struct darwin_qrtr_router *router __unused) { return false; }
+void darwin_wds_stop(void) { }
+void darwin_wds_registered(bool registered __unused) { }
+void darwin_wds_advance(void) { }
+bool darwin_wds_up(void) { return false; }
 bool darwin_uim_start(struct darwin_qrtr_router *router __unused) { return false; }
 void darwin_uim_stop(void) { }
 void darwin_uim_advance(bool online __unused) { }

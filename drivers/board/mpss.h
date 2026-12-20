@@ -11,6 +11,7 @@
  *
  *   board/dms.c           its mode: put online
  *   board/uim.c           the SIM: the slot it is in, its application, and the network chosen for it
+ *   board/wds.c           the data session: its port, its format, its address
  *   board/gnss.c          its satellite receiver, for the GPS daemon
  */
 #ifndef DARWIN_MPSS_H
@@ -77,6 +78,16 @@ extern bool darwin_dms_online(void);
 extern bool darwin_uim_start(struct darwin_qrtr_router *router);
 extern void darwin_uim_stop(void);
 extern void darwin_uim_advance(bool online);
+
+/*
+ * The data session: its services looked up (false: no port), and over, which takes en1 down. It is brought up by the modem's answers, by
+ * the network's having the phone or not, and by the time: darwin_wds_advance() is called every second or two.
+ */
+extern bool darwin_wds_start(struct darwin_qrtr_router *router);
+extern void darwin_wds_stop(void);
+extern void darwin_wds_registered(bool registered);
+extern void darwin_wds_advance(void);
+extern bool darwin_wds_up(void);
 
 /*
  * The satellite receiver: its service looked up (false: no port), and over. What the programs want of it goes to the modem from

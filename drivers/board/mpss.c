@@ -65,9 +65,7 @@
  *   modem_ipa_gsi_enable=1     the IPA's DMA engine switched on from here, as Android does, not by TrustZone alone
  *   modem_ipa_raw=1            the IPA's memory and registers left as its firmware has them: no data path
  *   modem_ipa_quiet=1          the IPA's state not read for the log
- *   modem_data_off=1           no data session
  *   modem_data_wait=S          how long a data session is tried for once the network has the phone (default 40)
- *   modem_data_nobind=1        the session not tied to the IPA's endpoint
  *
  * Nothing here writes a clock or changes a pin. One request goes to RPMh (the two rails), as
  * Linux's remoteproc makes it; the SIM is not touched, no call is made, no data session opened.
@@ -95,7 +93,6 @@
 #include "board.h"
 #include "log.h"
 #include "option.h"
-#include "qmi_message.h"
 #include "mpss.h"
 #include "time.h"
 #include "text.h"
@@ -1733,25 +1730,6 @@ services_stop(void)
 	darwin_ipa_qmi_stop();
 }
 
-/* A TLV of a QMI message: its value and length, or NULL. */
-static const uint8_t *
-qmi_tlv(const uint8_t *m, size_t length, uint8_t type, uint16_t *size)
-{
-	for (size_t at = 7; at + 3 <= length;) {
-		uint16_t n = (uint16_t)(m[at + 1] | m[at + 2] << 8);
-
-		if (at + 3 + n > length) {
-			return NULL;
-		}
-		if (m[at] == type) {
-			*size = n;
-			return m + at + 3;
-		}
-		at += 3 + n;
-	}
-	return NULL;
-}
-
 /* ---- step 8: GLINK's queues, looked at -------------------------------------------------------------- */
 
 static bool
@@ -1841,8 +1819,6 @@ static struct darwin_nas_client nas;
 static bool nas_opened;
 static int cellular_up, cellular_registered, cellular_bars, cellular_dbm, cellular_radio;
 static char cellular_operator[40];               /* "MCC MNC name" of the serving network; "" when none */
-static char cellular_ip[20], cellular_gateway[20], cellular_dns[44];  /* the data session's addresses; "" until it is up */
-static int cellular_data, cellular_mtu;         /* 1 once the data session is up */
 static uint32_t nas_polls, nas_changes;
 
 SYSCTL_DECL(_kern_darwin);
@@ -1853,11 +1829,6 @@ SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_registered, CTLFLAG_RD | CTLFLAG_LOC
 SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_bars, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_bars, 0, "signal, 0 to 4 bars");
 SYSCTL_STRING(_kern_darwin, OID_AUTO, cellular_operator, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_operator, 0,
     "the serving network: its name as the modem gives it; empty when none");
-SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_data, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_data, 0, "1: the data session is up");
-SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_mtu, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_mtu, 0, "the data session's MTU");
-SYSCTL_STRING(_kern_darwin, OID_AUTO, cellular_ip, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_ip, 0, "the data session's IPv4 address");
-SYSCTL_STRING(_kern_darwin, OID_AUTO, cellular_gateway, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_gateway, 0, "its gateway");
-SYSCTL_STRING(_kern_darwin, OID_AUTO, cellular_dns, CTLFLAG_RD | CTLFLAG_LOCKED, cellular_dns, 0, "its DNS servers, space-separated");
 SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_dbm, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_dbm, 0, "signal, dBm; 0: none read");
 SYSCTL_INT(_kern_darwin, OID_AUTO, cellular_radio, CTLFLAG_RD | CTLFLAG_LOCKED, &cellular_radio, 0,
     "the radio (QMI NAS): 4 GSM, 5 UMTS, 8 LTE, 12 NR");
@@ -1868,29 +1839,7 @@ radio_name(uint8_t radio)
 	return radio == 4 ? "GSM" : radio == 5 ? "UMTS" : radio == 8 ? "LTE" : radio == 12 ? "NR" : "?";
 }
 
-static void wds_advance(void);
-static volatile bool wds_registered;      /* NAS says the modem is registered (set by nas_changed) */
-static void
-probe_dump(const char *who, const uint8_t *m, size_t length)
-{
-	uint32_t result = ~0u, error = ~0u;
-
-	for (size_t at = 7; at + 3 <= length;) {
-		uint16_t size = (uint16_t)(m[at + 1] | m[at + 2] << 8);
-
-		if (m[at] == 2 && size == 4 && at + 7 <= length) {
-			result = (uint32_t)(m[at + 3] | m[at + 4] << 8);
-			error = (uint32_t)(m[at + 5] | m[at + 6] << 8);
-		}
-		at += 3 + size;
-	}
-	printf("mpss: %s: < %s %#x, transaction %u, %u bytes: result %u, error %u;", who, m[0] == 2 ? "answer" : m[0] == 4 ? "indication" : "?",
-	    m[3] | m[4] << 8, m[1] | m[2] << 8, (unsigned)length, result, error);
-	for (size_t i = 0; i < length && i < 64; i++) {
-		printf(" %02x", m[i]);
-	}
-	printf("%s\n", length > 64 ? " ..." : "");
-}
+static bool keep;                       /* (defined below: the DSP and the link stay up with modem=1) */
 
 /* From the link's thread, when what NAS says has changed. */
 static void
@@ -1902,423 +1851,10 @@ nas_changed(__unused void *context, const struct darwin_nas_state *state)
 	cellular_bars = state->bars;
 	cellular_dbm = state->has_signal ? state->dbm : 0;
 	cellular_radio = state->has_signal ? state->radio_interface : 0;
-	wds_registered = state->registered;
-	wds_advance();          /* bind once, start the session once registered, retry if refused */
+	darwin_wds_registered(state->registered);
 	tell("mpss: nas: %s%s%s (%u-%u); signal %s%d dBm (%s): %u bars\n", state->registered ? "REGISTERED WITH A NETWORK" : "not registered",
 	    state->operator_name[0] ? ", network " : "", state->operator_name, state->mcc, state->mnc,
 	    state->has_signal ? "" : "none read, ", state->has_signal ? state->dbm : 0, radio_name(state->radio_interface), state->bars);
-}
-
-/*
- * ---- the data session (QMI WDS, service 1) ----
- *
- * Once NAS says the modem is registered, a packet data session is started (Start Network
- * Interface 0x20: IPv4, the SIM's default profile -- what Android does for the default APN) and
- * its settings asked for (Get Current Settings 0x2d: the address, gateway, netmask, DNS, MTU),
- * which go to the log and to sysctl kern.darwin.cellular_ip, _gateway, _dns, _mtu, _data. The
- * packets themselves need the IPA's endpoints for the application processor, which is the next
- * step (the modem's side of the session is independent of them). modem_data=0: not started;
- * modem_apn=NAME: a session to that APN instead of the default profile.
- */
-static bool keep;                       /* (defined below: the DSP and the link stay up with modem=1) */
-#define QMI_WDS                 0x01
-#define WDS_START_NETWORK_INTERFACE 0x0020
-#define WDS_GET_CURRENT_SETTINGS 0x002d
-#define WDS_BIND_MUX_DATA_PORT  0x00a2
-#define WDS_SET_IP_FAMILY       0x004d
-#define QMI_WDA                 0x1a
-#define WDA_SET_DATA_FORMAT     0x0020
-#define QMI_DPM                 0x2f            /* Data Port Mapper */
-#define DPM_OPEN_PORT           0x0020
-#define DATA_ENDPOINT_EMBEDDED  4               /* the IPA, "interface" 1: where the packets of this session go (as ModemManager binds it) */
-#define DATA_ENDPOINT_INTERFACE 1
-#define DATA_MUX                1               /* the QMAP mux id (board/cell.c carries mux 1) */
-static struct darwin_qrtr_port *wds_port, *wda_port, *dpm_port;
-static uint32_t wds_node, wds_port_number, wda_node, wda_port_number, dpm_node, dpm_port_number;
-static volatile bool wds_started, wds_up, wds_bound, wda_set;
-static volatile bool dpm_done, dpm_open, wda_sent, wda_done;  /* the port mapped, the data format asked and answered */
-static uint64_t data_setup_began;       /* when WDS was first seen: the mapping and the format get 20 s before the bind goes ahead */
-static volatile bool wds_bind_sent, wds_start_pending;
-static uint64_t wds_last_try;           /* when the bind or the session was last sent, for the retry */
-static uint32_t wds_handle;
-static void wds_send_start(void);
-
-/*
- * Before the session, the modem is told where its data goes and how it is framed, in the order
- * ModemManager follows for a modem behind the IPA (its port for the "ipa" network driver):
- *
- *   1. DPM Open Port (Data Port Mapper, service 0x2f, 0x20): the hardware data port -- the embedded
- *      endpoint, interface 1, and the IPA endpoints it runs on. The modem's receiving end is our
- *      transmit endpoint (2) and its transmitting end our receive endpoint (16), which is how Linux
- *      exports them (ipa_sysfs.c: modem/tx_endpoint_id, rx_endpoint_id) and MM hands them over.
- *      Without this the modem knows no embedded port: WDA answers InvalidOperation, the mux bind
- *      Internal, the session InvalidOperation -- what cycles 38 to 41 got.
- *   2. WDA Set Data Format (0x1a, 0x20) on that port: raw IP in QMAP (v1: no checksum headers, as
- *      board/ipa.c programs the endpoints), at most 16 packets or 14 KB per downlink aggregate.
- *   3. WDS Bind Mux Data Port, Set IP Family, Start Network Interface: wds_advance() below.
- *
- * Each step goes on when the one before has been answered, or after 20 s without an answer.
- * modem_dpm_off=1 / modem_wda_off=1: those steps left out.
- */
-static void
-wda_send_format(void)
-{
-	/* raw IP, QMAP both ways, downlink at most 16 packets or 14 KB per aggregate, on the embedded port */
-	uint8_t request[7 + 7 + 7 + 7 + 7 + 7 + 11] = { 0, 0x43, 0, WDA_SET_DATA_FORMAT & 0xff, WDA_SET_DATA_FORMAT >> 8, 0, 0,
-		0x11, 4, 0, 2, 0, 0, 0,
-		0x12, 4, 0, 5, 0, 0, 0,
-		0x13, 4, 0, 5, 0, 0, 0,
-		0x15, 4, 0, 16, 0, 0, 0,
-		0x16, 4, 0, 0x00, 0x38, 0, 0,
-		0x17, 8, 0, DATA_ENDPOINT_EMBEDDED, 0, 0, 0, DATA_ENDPOINT_INTERFACE, 0, 0, 0 };
-
-	if (wda_sent || wda_port == NULL || wda_port_number == 0) {
-		return;
-	}
-	/* (the link's thread and the steps' both come here: whichever takes the flag first sends, the other does not) */
-	if (__atomic_exchange_n(&wda_sent, true, __ATOMIC_SEQ_CST)) {
-		return;
-	}
-	request[5] = sizeof(request) - 7;
-	tell("mpss: wda: about to set the data format of the embedded port: raw IP in QMAP, no checksum offload\n");
-	darwin_qrtr_send(wda_port, wda_node, wda_port_number, request, sizeof(request));
-}
-
-static void
-wda_receive(__unused void *context, __unused uint32_t node, __unused uint32_t port, const void *data, size_t length)
-{
-	const uint8_t *m = data;
-	uint16_t size = 0;
-	const uint8_t *v;
-	uint32_t result = ~0u, error = ~0u, link = 0, ul = 0, dl = 0;
-
-	if (length < 7 || m[0] != 2 || (uint16_t)(m[3] | m[4] << 8) != WDA_SET_DATA_FORMAT) {
-		return;
-	}
-	probe_dump("wda", m, length);
-	if ((v = qmi_tlv(m, length, 2, &size)) != NULL && size >= 4) {
-		result = (uint32_t)(v[0] | v[1] << 8);
-		error = (uint32_t)(v[2] | v[3] << 8);
-	}
-	if ((v = qmi_tlv(m, length, 0x11, &size)) != NULL && size >= 4) { link = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
-	if ((v = qmi_tlv(m, length, 0x12, &size)) != NULL && size >= 4) { ul = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
-	if ((v = qmi_tlv(m, length, 0x13, &size)) != NULL && size >= 4) { dl = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
-	wda_set = result == 0;
-	wda_done = true;
-	tell("mpss: wda: THE DATA FORMAT %s: result %u error %u; link layer %u (2: raw IP), aggregation up %u down %u (5: QMAP)\n",
-	    result == 0 ? "IS SET" : "IS REFUSED", result, error, link, ul, dl);
-	wds_advance();
-}
-
-static void
-wda_server(__unused void *context, bool arrived, uint32_t service, __unused uint32_t version, __unused uint32_t instance, uint32_t node,
-    uint32_t port)
-{
-	if (service != QMI_WDA) {
-		return;
-	}
-	if (arrived) {
-		wda_node = node;
-		wda_port_number = port;
-		if (dpm_done || darwin_boot_option("modem_dpm_off")) {
-			wda_send_format();
-		}
-	} else if (node == wda_node && port == wda_port_number) {
-		wda_node = wda_port_number = 0;
-	}
-}
-
-static void
-dpm_receive(__unused void *context, __unused uint32_t node, __unused uint32_t port, const void *data, size_t length)
-{
-	const uint8_t *m = data;
-	uint16_t size = 0;
-	const uint8_t *v;
-	uint32_t result = ~0u, error = ~0u;
-
-	if (length < 7 || m[0] != 2 || (uint16_t)(m[3] | m[4] << 8) != DPM_OPEN_PORT) {
-		return;
-	}
-	probe_dump("dpm", m, length);
-	if ((v = qmi_tlv(m, length, 2, &size)) != NULL && size >= 4) {
-		result = (uint32_t)(v[0] | v[1] << 8);
-		error = (uint32_t)(v[2] | v[3] << 8);
-	}
-	dpm_open = result == 0;
-	dpm_done = true;
-	tell("mpss: dpm: THE EMBEDDED DATA PORT %s: result %u error %u\n", dpm_open ? "IS OPEN" : "IS NOT OPENED", result, error);
-	wda_send_format();
-}
-
-static void
-dpm_server(__unused void *context, bool arrived, uint32_t service, __unused uint32_t version, __unused uint32_t instance, uint32_t node,
-    uint32_t port)
-{
-	if (service != QMI_DPM) {
-		return;
-	}
-	if (arrived) {
-		uint32_t to_modem = 2, from_modem = 16;
-		/* TLV 0x11, the hardware data ports: a one-byte count, then per port the endpoint type, the interface
-		 * number, the modem's receiving endpoint (ours that sends) and its transmitting one (ours that receives) */
-		uint8_t request[7 + 3 + 1 + 16] = { 0, 0x45, 0, DPM_OPEN_PORT & 0xff, DPM_OPEN_PORT >> 8, 20, 0, 0x11, 17, 0, 1 };
-		unsigned at = 11;
-
-		darwin_ipa_modem_endpoints(&to_modem, &from_modem);
-		dpm_node = node;
-		dpm_port_number = port;
-#define PUT32(x) do { request[at++] = (uint8_t)(x); request[at++] = (uint8_t)((x) >> 8); request[at++] = (uint8_t)((x) >> 16); request[at++] = (uint8_t)((x) >> 24); } while (0)
-		PUT32(DATA_ENDPOINT_EMBEDDED);
-		PUT32(DATA_ENDPOINT_INTERFACE);
-		PUT32(to_modem);
-		PUT32(from_modem);
-#undef PUT32
-		tell("mpss: dpm: about to open the embedded data port (interface %u, the modem receives on IPA endpoint %u and sends on %u)\n",
-		    DATA_ENDPOINT_INTERFACE, to_modem, from_modem);
-		darwin_qrtr_send(dpm_port, node, port, request, sizeof(request));
-	} else if (node == dpm_node && port == dpm_port_number) {
-		dpm_node = dpm_port_number = 0;
-	}
-}
-
-static void
-ip4_string(char *to, size_t size, uint32_t address)
-{
-	snprintf(to, size, "%u.%u.%u.%u", address >> 24, (address >> 16) & 0xff, (address >> 8) & 0xff, address & 0xff);
-}
-
-static void
-wds_receive(__unused void *context, __unused uint32_t node, __unused uint32_t port, const void *data, size_t length)
-{
-	const uint8_t *m = data;
-	uint16_t size = 0, message;
-	const uint8_t *v;
-
-	if (length < 7) {
-		return;
-	}
-	probe_dump("wds", m, length);
-	message = (uint16_t)(m[3] | m[4] << 8);
-	if (m[0] == 2 && message == WDS_START_NETWORK_INTERFACE) {
-		uint32_t result = ~0u, error = ~0u, reason = ~0u;
-
-		if ((v = qmi_tlv(m, length, 2, &size)) != NULL && size >= 4) {
-			result = (uint32_t)(v[0] | v[1] << 8);
-			error = (uint32_t)(v[2] | v[3] << 8);
-		}
-		if ((v = qmi_tlv(m, length, 0x10, &size)) != NULL && size >= 2) {
-			reason = (uint32_t)(v[0] | v[1] << 8);
-		}
-		if (result == 0 && (v = qmi_tlv(m, length, 0x01, &size)) != NULL && size >= 4) {
-			uint8_t ask[14] = { 0, 0x42, 0, WDS_GET_CURRENT_SETTINGS & 0xff, WDS_GET_CURRENT_SETTINGS >> 8, 7, 0, 0x10, 4, 0,
-					    0x10, 0xa3, 0, 0 };      /* DNS, the address, the gateway, the MTU, the IP family */
-
-			wds_handle = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24);
-			tell("mpss: wds: THE DATA SESSION IS STARTED (handle %#x); its settings asked for\n", wds_handle);
-			darwin_qrtr_send(wds_port, wds_node, wds_port_number, ask, sizeof(ask));
-		} else {
-			tell("mpss: wds: the data session is refused for now: result %u, error %u%s, call end reason %u (will retry)\n",
-			    result, error, error == 70 ? " (invalid operation: the packet domain is not attached yet)" : "", reason);
-			wds_start_pending = false;      /* retried by wds_advance() after a few seconds */
-			wds_last_try = now_us();
-		}
-	} else if (m[0] == 2 && message == WDS_BIND_MUX_DATA_PORT) {
-		uint32_t result = ~0u, error = ~0u;
-
-		if ((v = qmi_tlv(m, length, 2, &size)) != NULL && size >= 4) {
-			result = (uint32_t)(v[0] | v[1] << 8);
-			error = (uint32_t)(v[2] | v[3] << 8);
-		}
-		wds_bound = result == 0;
-		tell("mpss: wds: the client %s to mux %u of the embedded port (result %u, error %u); the session waits for registration%s\n",
-		    wds_bound ? "is bound" : "IS NOT BOUND", DATA_MUX, result, error, wds_bound ? "" : " (started all the same)");
-		{
-			/* the client's IP family: IPv4 (WDS Set IP Family 0x4d), as MM does before starting */
-			uint8_t family[11] = { 0, 0x46, 0, WDS_SET_IP_FAMILY & 0xff, WDS_SET_IP_FAMILY >> 8, 4, 0, 0x01, 1, 0, 4 };
-
-			darwin_qrtr_send(wds_port, wds_node, wds_port_number, family, sizeof(family));
-		}
-		wds_last_try = now_us();        /* give the session a moment after the bind */
-		wds_advance();
-	} else if (m[0] == 2 && message == WDS_SET_IP_FAMILY) {
-		uint32_t result = ~0u, error = ~0u;
-
-		if ((v = qmi_tlv(m, length, 2, &size)) != NULL && size >= 4) {
-			result = (uint32_t)(v[0] | v[1] << 8);
-			error = (uint32_t)(v[2] | v[3] << 8);
-		}
-		tell("mpss: wds: the IP family (IPv4) %s (result %u, error %u)\n", result == 0 ? "is set" : "is not set", result, error);
-	} else if (m[0] == 2 && message == WDS_GET_CURRENT_SETTINGS) {
-		uint32_t ip = 0, gw = 0, mask = 0, dns1 = 0, dns2 = 0, mtu = 0;
-		char a[20], g[20], d1[20], d2[20], mk[20];
-
-		if ((v = qmi_tlv(m, length, 0x1e, &size)) != NULL && size >= 4) { ip = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
-		if ((v = qmi_tlv(m, length, 0x20, &size)) != NULL && size >= 4) { gw = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
-		if ((v = qmi_tlv(m, length, 0x21, &size)) != NULL && size >= 4) { mask = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
-		if ((v = qmi_tlv(m, length, 0x15, &size)) != NULL && size >= 4) { dns1 = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
-		if ((v = qmi_tlv(m, length, 0x16, &size)) != NULL && size >= 4) { dns2 = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
-		if ((v = qmi_tlv(m, length, 0x29, &size)) != NULL && size >= 4) { mtu = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
-		ip4_string(a, sizeof(a), ip);
-		ip4_string(g, sizeof(g), gw);
-		ip4_string(mk, sizeof(mk), mask);
-		ip4_string(d1, sizeof(d1), dns1);
-		ip4_string(d2, sizeof(d2), dns2);
-		if (ip != 0) {
-			snprintf(cellular_ip, sizeof(cellular_ip), "%s", a);
-			snprintf(cellular_gateway, sizeof(cellular_gateway), "%s", g);
-			snprintf(cellular_dns, sizeof(cellular_dns), "%s%s%s", dns1 ? d1 : "", dns1 && dns2 ? " " : "", dns2 ? d2 : "");
-			cellular_mtu = (int)mtu;
-			cellular_data = 1;
-			wds_up = true;
-		}
-		tell("mpss: wds: THE DATA SESSION'S SETTINGS: address %s, gateway %s, netmask %s, DNS %s %s, MTU %u\n", a, g, mk, d1, d2, mtu);
-		if (ip != 0) {
-			darwin_cell_session(true, ip, mask, gw, dns1, dns2, mtu);   /* en1 (board/cell.c) */
-		}
-	}
-}
-
-static void
-wds_server(__unused void *context, bool arrived, uint32_t service, __unused uint32_t version, __unused uint32_t instance, uint32_t node,
-    uint32_t port)
-{
-	if (service != QMI_WDS) {
-		return;
-	}
-	if (arrived) {
-		wds_node = node;
-		wds_port_number = port;
-	} else if (node == wds_node && port == wds_port_number) {
-		wds_node = wds_port_number = 0;
-	}
-}
-
-static void
-wds_open(void)
-{
-	if (wds_port == NULL && !darwin_boot_option("modem_data_off")) {
-		wds_port = darwin_qrtr_open(&qrtr.ops, wds_receive, wds_server, NULL);
-		if (wds_port != NULL) {
-			darwin_qrtr_lookup(wds_port, QMI_WDS, 0, 0);
-		}
-	}
-	if (dpm_port == NULL && !darwin_boot_option("modem_dpm_off") && !darwin_boot_option("modem_data_off")) {
-		dpm_port = darwin_qrtr_open(&qrtr.ops, dpm_receive, dpm_server, NULL);
-		if (dpm_port != NULL) {
-			darwin_qrtr_lookup(dpm_port, QMI_DPM, 0, 0);
-		}
-	}
-	if (wda_port == NULL && !darwin_boot_option("modem_wda_off") && !darwin_boot_option("modem_data_off")) {
-		wda_port = darwin_qrtr_open(&qrtr.ops, wda_receive, wda_server, NULL);
-		if (wda_port != NULL) {
-			darwin_qrtr_lookup(wda_port, QMI_WDA, 0, 0);
-		}
-	}
-}
-
-/*
- * The data session, step by step, idempotent and retry-aware: bind the client to the mux once,
- * then -- only once NAS is registered, and the packet domain has had a moment to attach -- start
- * the session, retrying every few seconds while it is refused (error 70 right after registration
- * means the packet domain is not attached yet). Called from nas_changed(), from the bind reply,
- * and every second from step_nas's loop. From the link's thread.
- */
-#define WDS_RETRY_US    6000000ull
-static void
-wds_advance(void)
-{
-	uint8_t bind[7 + 11 + 4] = { 0, 0x44, 0, WDS_BIND_MUX_DATA_PORT & 0xff, WDS_BIND_MUX_DATA_PORT >> 8, 15, 0,
-		0x10, 8, 0, DATA_ENDPOINT_EMBEDDED, 0, 0, 0, DATA_ENDPOINT_INTERFACE, 0, 0, 0,
-		0x11, 1, 0, DATA_MUX };
-
-	if (wds_port == NULL || wds_port_number == 0 || wds_up) {
-		return;
-	}
-	if (data_setup_began == 0) {
-		data_setup_began = now_us();
-	}
-	/* the port mapping and the data format first (or 20 s for them); a WDA that never came is not waited for */
-	if (!wds_bind_sent && now_us() - data_setup_began < 20000000ull) {
-		if (!darwin_boot_option("modem_dpm_off") && !dpm_done) {
-			return;
-		}
-		if (!darwin_boot_option("modem_wda_off") && wda_port_number != 0 && !wda_done) {
-			wda_send_format();      /* (if DPM answered before WDA was there) */
-			return;
-		}
-	}
-	/* bind once (unless modem_data_nobind), before or after registration */
-	if (!wds_bind_sent && !darwin_boot_option("modem_data_nobind")) {
-		/* (the link's thread and the steps' both come here: one bind, sent by whichever takes the flag first) */
-		if (__atomic_exchange_n(&wds_bind_sent, true, __ATOMIC_SEQ_CST)) {
-			return;
-		}
-		wds_last_try = now_us();
-		tell("mpss: wds: about to bind the client to mux %u of the embedded port (the IPA)\n", DATA_MUX);
-		darwin_qrtr_send(wds_port, wds_node, wds_port_number, bind, sizeof(bind));
-		return;
-	}
-	/* start the session only once registered, and retry while it is refused */
-	if (wds_registered && !wds_start_pending && now_us() - wds_last_try >= WDS_RETRY_US) {
-		if (__atomic_exchange_n(&wds_start_pending, true, __ATOMIC_SEQ_CST)) {
-			return;                 /* (the other thread is starting it) */
-		}
-		wds_last_try = now_us();
-		wds_send_start();
-	}
-}
-
-static void
-wds_send_start(void)
-{
-	uint8_t request[7 + 4 + 3 + 100];
-	unsigned at = 7;
-	char apn[64] = "";
-
-	if (wds_port == NULL || wds_port_number == 0) {
-		return;
-	}
-	request[0] = 0; request[1] = 0x41; request[2] = 0;
-	request[3] = WDS_START_NETWORK_INTERFACE & 0xff; request[4] = WDS_START_NETWORK_INTERFACE >> 8;
-	request[at++] = 0x19; request[at++] = 1; request[at++] = 0; request[at++] = 4;      /* IPv4 */
-	if (PE_parse_boot_argn("modem_apn", apn, sizeof(apn)) && apn[0] != 0) {
-		size_t n = strlen(apn);
-
-		request[at++] = 0x14; request[at++] = (uint8_t)n; request[at++] = 0;
-		memcpy(request + at, apn, n);
-		at += n;
-	}
-	request[5] = (uint8_t)(at - 7); request[6] = (uint8_t)((at - 7) >> 8);
-	tell("mpss: wds: about to start the data session (IPv4, %s%s)\n", apn[0] ? "APN " : "the default profile", apn);
-	darwin_qrtr_send(wds_port, wds_node, wds_port_number, request, at);
-}
-
-static void
-wds_close(void)
-{
-	if (wds_port != NULL) {
-		darwin_qrtr_close(wds_port);
-		wds_port = NULL;
-	}
-	if (wda_port != NULL) {
-		darwin_qrtr_close(wda_port);
-		wda_port = NULL;
-	}
-	if (dpm_port != NULL) {
-		darwin_qrtr_close(dpm_port);
-		dpm_port = NULL;
-	}
-	wds_node = wds_port_number = wda_node = wda_port_number = dpm_node = dpm_port_number = 0;
-	dpm_done = dpm_open = wda_sent = wda_done = false;
-	data_setup_began = 0;
-	wds_started = wds_up = wds_bound = wda_set = false;
-	wds_bind_sent = wds_start_pending = wds_registered = false;
-	wds_last_try = 0;
-	if (cellular_data) {
-		darwin_cell_session(false, 0, 0, 0, 0, 0, 0);
-	}
-	cellular_data = 0;
-	cellular_ip[0] = cellular_gateway[0] = cellular_dns[0] = 0;
 }
 
 static bool
@@ -2354,7 +1890,9 @@ step_nas(void)
 	if (!darwin_uim_start(&qrtr)) {
 		printf("mpss: %u: no port for UIM (the SIM)\n", step);
 	}
-	wds_open();
+	if (!darwin_wds_start(&qrtr)) {
+		printf("mpss: %u: no port for WDS (the data session)\n", step);
+	}
 	began = now_us();
 	while (now_us() - began < wait_seconds * 1000000ull) {
 		if (online && !is_online && darwin_dms_there() && now_us() - asked_online > 5000000ull) {
@@ -2367,7 +1905,7 @@ step_nas(void)
 		if (nas.connected) {
 			nas_polls += darwin_nas_client_poll(&nas) == 0;
 		}
-		wds_advance();          /* bind / start / retry the data session on its own clock */
+		darwin_wds_advance();
 		sleep_ms(1000);
 		if (nas.state.registered && nas.state.has_signal) {
 			if (!registered) {
@@ -2376,7 +1914,7 @@ step_nas(void)
 				tell("mpss: nas: registered; the data session is given up to %u s to come up\n", data_wait);
 			}
 			/* stay in the loop until the data session is up or the data deadline passes */
-			if (wds_up || darwin_boot_option("modem_data_off") || now_us() > data_deadline) {
+			if (darwin_wds_up() || darwin_boot_option("modem_data_off") || now_us() > data_deadline) {
 				break;
 			}
 		}
@@ -2384,7 +1922,7 @@ step_nas(void)
 	cellular_up = nas.connected;
 	darwin_uim_stop();
 	if (!keep) {
-		wds_close();
+		darwin_wds_stop();
 	}
 	if (ipa_loaded && !darwin_boot_option("modem_ipa_quiet")) {
 		ipa_status("at the end of step 11");
@@ -2416,6 +1954,7 @@ nas_thread(__unused void *parameter, __unused wait_result_t result)
 		if (nas_opened && nas.connected) {
 			nas_polls += darwin_nas_client_poll(&nas) == 0;
 		}
+		darwin_wds_advance();           /* (a session refused, or ended by the network, is asked for again) */
 		darwin_gnss_advance();
 		for (unsigned ms = 0; ms < 2000 && nas_wanted; ms += 100) {
 			sleep_ms(100);
@@ -2457,6 +1996,7 @@ nas_stop(void)
 		nas_opened = false;
 	}
 	darwin_gnss_stop();
+	darwin_wds_stop();
 	darwin_dms_stop();
 	services_stop();
 	cellular_up = cellular_registered = cellular_bars = cellular_dbm = cellular_radio = 0;
