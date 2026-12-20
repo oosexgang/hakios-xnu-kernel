@@ -24,6 +24,7 @@ first lines; `make` lists the common ones.
 | `heredoc-python.py` | Takes the Python out of the shell scripts' quoted here-documents (`python3 - <<'PY'`), parses it, and writes it out for pyflakes' checks. |
 | `lint.sh` | All of the checks of form in one: syntax of every script, shellcheck, pyflakes' checks (ruff or pyflakes) of every Python script and here-document, the checks above. `make lint`. |
 | `mk-focaltech-fw.py` | Makes the header one touch driver includes from a firmware file of your own phone. The firmware is not in the repository. |
+| `mk-wlfw.sh [ATH11K_DIR]` | Makes `drivers/board/wlfw_ath11k.h`, the Wi-Fi firmware's message descriptions, out of ath11k's sources (`kernel/lx/build.sh fetch` brings them). Not in the repository. |
 | `boardfile.py` | Reads and writes board and SoC files: the syntax of a device tree source, the one a porter reads in the phone's Android tree. A module of `boards.py`, not a command. |
 | `defconfig.py NAME` | The boot arguments of a defconfig of `arch/arm64/configs` (or of a file), on one line; `--list` names every defconfig with its first line. `./bench`, `tools/qemu-kernel.sh` and `tools/image.py` read them through it. |
 | `kconfig.py check`, `list`, `config`, `header`, `savedefconfig` | The kernel's configuration (Kconfig): which drivers the kernel starts, of the fragments in `arch/arm64/configs/kconfig/` (or `KCONFIG_FRAGMENTS`). `check` reads every Kconfig file and fragment and the `CONFIG_` the drivers ask for. [Documentation/kconfig.md](../Documentation/kconfig.md). |
