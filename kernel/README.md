@@ -92,7 +92,7 @@ git diff                                         # review, commit
 
 ```sh
 kernel/verify.sh            # the release assembles and exports back unchanged
-kernel/syntax-check.sh      # the files Darwin adds compile (syntax, types, formats), with any clang
+kernel/syntax-check.sh      # the files Darwin adds compile (syntax, types, formats, nothing unused), with any clang
 workbench/run.sh                # host tests of drivers, also under qemu-aarch64
 ```
 

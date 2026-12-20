@@ -559,7 +559,7 @@ static uint32_t max_secs;                       /* torch_max_s; 0: no limit */
 static int
 torch_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 {
-	uint32_t value;
+	uint32_t value = 0;
 	int error;
 
 	if (broken) {
