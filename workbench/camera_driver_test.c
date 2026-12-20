@@ -71,6 +71,7 @@ void darwin_spmi_unlock(void) { }
 #include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
+#include "board/camera_power.c"
 static vm_offset_t smmu;                        /* where the board has it */
 #undef printf
 #include "cmd_db_image.h"               /* (RPMh's database, where the camera's rails are looked up) */
@@ -406,8 +407,8 @@ static void
 arbiter(void)
 {
 	arbiter_there();
-	CHECK(darwin_spmi_map(&arb), "the arbiter mapped");
-	pgpio_find();
+	CHECK(darwin_spmi_map(&camera_spmi), "the arbiter mapped");
+	camera_pgpio_find();
 }
 
 /*
@@ -428,9 +429,9 @@ macro_for_darwin(void)
 	sda_pin = b->cameras.pmic_sda;
 	scl_pin = b->cameras.pmic_scl;
 	camera_level = 5;
-	CHECK(sensors_from_board(), "the board's sensors: %s", log_text);
-	pmic_bus.pins.sda = b->cameras.pmic_sda;
-	pmic_bus.pins.scl = b->cameras.pmic_scl;
+	CHECK(camera_sensors_from_board(), "the board's sensors: %s", log_text);
+	camera_pmic_bus.pins.sda = b->cameras.pmic_sda;
+	camera_pmic_bus.pins.scl = b->cameras.pmic_scl;
 	select_sensor(0);
 	pins();
 	device.read = pm8008_read;
@@ -535,7 +536,7 @@ smmu_found_not_taken(void)
 	static uint8_t memory[0x10000] __attribute__((aligned(4096)));
 
 	board = "phone-video";
-	CHECK(sensors_from_board(), "the board's sensors");
+	CHECK(camera_sensors_from_board(), "the board's sensors");
 	select_sensor(0);
 	smmu = darwin_board()->smmu.apps;
 	*cell(smmu + SMMU_IDR0) = 4;
@@ -575,13 +576,13 @@ two_switched_supplies(void)
 	board = "phone-video";
 	b = board_to_change();
 	b->cameras.sensors[3].vana = (struct darwin_camera_supply){ DARWIN_SUPPLY_GPIO, 0, 2800, 107, 135 };
-	CHECK(sensors_from_board(), "the board's sensors");
+	CHECK(camera_sensors_from_board(), "the board's sensors");
 	select_sensor(3);               /* (the ultra-wide one: its VDIG is GPIO 108's, its VANA now GPIO 107's) */
 	pins();
 	model.cfg[107] = 1;             /* (an input, pulled down) */
 	model.cfg[108] = 3;             /* (an input, pulled up) */
-	find_pins();
-	CHECK(supply_on(&hw->vana) && supply_on(&hw->vdig) && (model.io[107] & 2) && (model.io[108] & 2) && !camera_broken, "both on");
+	camera_find_pins();
+	CHECK(supply_on(&camera_hw->vana) && supply_on(&camera_hw->vdig) && (model.io[107] & 2) && (model.io[108] & 2) && !camera_broken, "both on");
 	power_down();
 	CHECK(model.cfg[107] == 1 && !(model.io[107] & 2), "GPIO 107 as it was found: cfg %#x, io %#x", model.cfg[107], model.io[107]);
 	CHECK(model.cfg[108] == 3 && !(model.io[108] & 2), "GPIO 108 as it was found: cfg %#x, io %#x", model.cfg[108], model.io[108]);
@@ -621,15 +622,15 @@ second_bus(void)
 	CHECK(b->spmi.bus == 1 && b->spmi.channels != 0, "the arbiter of the phone with two buses: bus %u", b->spmi.bus);
 	sda_pin = b->cameras.pmic_sda;
 	scl_pin = b->cameras.pmic_scl;
-	CHECK(sensors_from_board(), "the board's sensors: %s", log_text);
-	pmic_bus.pins.sda = b->cameras.pmic_sda;
-	pmic_bus.pins.scl = b->cameras.pmic_scl;
+	CHECK(camera_sensors_from_board(), "the board's sensors: %s", log_text);
+	camera_pmic_bus.pins.sda = b->cameras.pmic_sda;
+	camera_pmic_bus.pins.scl = b->cameras.pmic_scl;
 	select_sensor(0);
 	pins();
 	device.read = pm8008_read;
 	arbiter_there();
 	for (int i = 0; i < 5; i++) {
-		pgpio_model.reg[pgpio_which[i]] = held[i];
+		pgpio_model.reg[camera_pgpio_which[i]] = held[i];
 	}
 	spmi_version_7(b->spmi.observer, 1, 24, 40);
 	namesake = pgpio_model;
@@ -638,11 +639,11 @@ second_bus(void)
 	spmi_channel(9, &namesake, spmi.ee);
 	memcpy(as_it_was, namesake.reg, sizeof(as_it_was));
 
-	CHECK(darwin_spmi_map(&arb) && arb.channels == 40, "the arbiter mapped, the second bus's own channels: %u", arb.channels);
-	pgpio_find();
+	CHECK(darwin_spmi_map(&camera_spmi) && camera_spmi.channels == 40, "the arbiter mapped, the second bus's own channels: %u", camera_spmi.channels);
+	camera_pgpio_find();
 	CHECK(logged("camera: channel 9 is the PM8008i's reset GPIO (0x28a00); written by system 1, which is us"),
 	    "its channel on the second bus: %s", log_text);
-	CHECK(pgpio_found && pgpio_writable && pgpio_write != 0, "found, and this system's to write");
+	CHECK(camera_pgpio_found && pgpio_writable && pgpio_write != 0, "found, and this system's to write");
 	CHECK(pm8008_up() && !camera_broken, "the PM8008i let out of reset: %s", log_text);
 	CHECK(logged("the PM8008i is held in reset (GPIO 3 vin, pull, mode, source, enable: 01 04 00 00 00)"),
 	    "read as this bus's GPIO has it: %s", log_text);
@@ -654,8 +655,8 @@ second_bus(void)
 	power_down();
 	CHECK(logged("the PM8008i's reset GPIO back as it was found"), "put back at the kernel's end: %s", log_text);
 	for (int i = 0; i < 5; i++) {
-		CHECK(spmi_get(&pgpio_model, pgpio_which[i]) == held[i], "register %#x as it was found: %#x", pgpio_which[i],
-		    spmi_get(&pgpio_model, pgpio_which[i]));
+		CHECK(spmi_get(&pgpio_model, camera_pgpio_which[i]) == held[i], "register %#x as it was found: %#x", camera_pgpio_which[i],
+		    spmi_get(&pgpio_model, camera_pgpio_which[i]));
 	}
 	CHECK(pgpio_model.writes == 10 && spmi.writes == 10, "every write to this bus's GPIO: %u of %u", pgpio_model.writes, spmi.writes);
 	CHECK(namesake.writes == 0 && namesake_reads == 0 && memcmp(as_it_was, namesake.reg, sizeof(as_it_was)) == 0,
@@ -678,7 +679,7 @@ no_tables_no_frames(void)
 
 	board = "phone-video";
 	camera_level = 5;
-	CHECK(sensors_from_board(), "the board's sensors");
+	CHECK(camera_sensors_from_board(), "the board's sensors");
 	select_sensor(1);
 	pins();
 	camdev_make();

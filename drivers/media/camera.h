@@ -51,4 +51,78 @@ extern vm_offset_t camera_tlmm;
 #define DARWIN_TLMM             camera_tlmm
 #include "tlmm.h"
 
+/* ---- camera_power.c ---- */
+
+#include "i2c_gpio.h"
+#include "spmi.h"
+
+#define TLMM_PHYS               (darwin_board()->pins.tlmm)     /* the SoC file's pins { } */
+#define PM8008_LDOS             7       /* LDO1 to LDO7: another number is refused before anything is read or written */
+
+/* how a sensor takes its exposure: its chip's way */
+enum {
+	CAMERA_REGS_OV_PAGED,           /* OmniVision, 8-bit registers in pages (0xfd): exposure 0x0e/0x0f, gain 0x22, VTS 0x14/0x15 */
+	CAMERA_REGS_SMIA,               /* SMIA: frame length 0x0340, coarse integration 0x0202, analog gain 0x0204, hold 0x0104 */
+	CAMERA_REGS_OV16,               /* OmniVision, 16-bit addresses: exposure 0x3500.., gain 0x3508, VTS 0x380e, hold 0x3208 */
+};
+
+/* a sensor as the driver works on it: the board's wiring, its chip's ways, its clocks' registers */
+struct camera_sensor_hw {
+	char            name[40];       /* "macro (OV02B10)" */
+	const char *    tab;
+	char            bus_name[24];   /* "CCI 1 master 0" */
+	unsigned        sda, scl, reset;
+	uint32_t        mclk_cmd, mclk_cbcr;
+	unsigned        mclk_pin;
+	struct darwin_camera_supply vana, vdig, vio;
+	unsigned        csiphy;
+	uint32_t        phy_cbcr, timer_cmd, timer_cbcr;
+	uint8_t         regs, bayer, pattern_bayer;
+	bool            exposure, focus_motor;
+	const char *    chip;           /* for the frames' header */
+	uint16_t        gain_unity, gain_max;
+};
+
+extern struct camera_sensor_hw camera_sensors[4];
+extern unsigned camera_sensor_count, camera_hw_index;
+extern const struct camera_sensor_hw *camera_hw;        /* the one being worked on: camera_sensors[camera_hw_index] */
+/* the board's sensors, each with its chip's ways; false (and said why) when one of them cannot be worked with */
+bool camera_sensors_from_board(void);
+
+/* The pins written while powered up, as they were found, to be put back at the power-down. */
+extern uint32_t camera_found_reset_cfg, camera_found_reset_io, camera_found_mclk_cfg;
+extern bool camera_pins_found;
+void camera_find_pins(void);
+void camera_reset_pin(bool high);
+void camera_show_pin(unsigned pin, const char *what);
+
+struct camera_bus {
+	const char *    name;
+	struct i2c_gpio pins;
+};
+extern struct camera_bus camera_pmic_bus;       /* the PM8008i's */
+extern struct camera_bus camera_cci_bus;        /* the sensor's */
+/* `out' written, then for a read `in_count' bytes after a repeated start; false if anybody did not acknowledge */
+bool camera_i2c(struct camera_bus *b, uint8_t address, const uint8_t *out, unsigned out_count, uint8_t *in, unsigned in_count);
+
+/* the PMIC's GPIO that holds the PM8008i in reset */
+extern struct darwin_spmi camera_spmi;
+extern bool camera_pgpio_found, camera_pgpio_changed;
+extern const uint8_t camera_pgpio_which[5];             /* its registers that are put back ... */
+extern uint8_t camera_pgpio_found_regs[5];              /* ... to these */
+void camera_pgpio_find(void);
+const char *camera_pgpio_read(uint8_t reg, uint8_t *value);
+bool camera_pgpio_read_all(uint8_t *regs);
+bool camera_pgpio_put(uint8_t reg, uint8_t value, bool force);
+bool camera_pgpio_active(uint8_t *regs);
+
+/* the PM8008i; `force': written although the camera has been given up (it switches something off) */
+extern uint64_t camera_pm8008_retries;
+extern bool camera_ldo_switched[PM8008_LDOS + 1];       /* (by the LDO's number: [0] is not used) */
+bool camera_pm8008_get(uint8_t address, uint16_t reg, uint8_t *values, unsigned count);
+bool camera_pm8008_put(uint8_t address, uint16_t reg, uint8_t value, bool force);
+bool camera_ldo_on(unsigned n, unsigned mv);
+void camera_ldo_off(unsigned n);
+void camera_show_ldo(unsigned n);
+
 #endif /* DARWIN_CAMERA_H */
