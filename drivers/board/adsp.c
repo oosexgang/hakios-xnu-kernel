@@ -1329,7 +1329,7 @@ static struct glink_channel glink_channels[CHANNELS] = {
 
 static LCK_MTX_DECLARE(glink_lock, &adsp_lock_group);
 static struct glink_link glink = {
-	.who = "adsp", .say = say, .us = SMEM_US, .them = SMEM_ADSP, .client = IPCC_LPASS, 
+	.who = "adsp", .say = say, .us = SMEM_US, .them = SMEM_ADSP, .client = IPCC_LPASS,
 	.lock = &glink_lock, .channel = glink_channels, .channels = CHANNELS,
 };
 

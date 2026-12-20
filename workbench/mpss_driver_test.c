@@ -120,6 +120,7 @@ host_strnstr(const char *s, const char *find, size_t slen)
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/nas.c"
+#include "board/glink.c"                  /* (the engine, for the link of mpss.c) */
 #define get mpss_get
 #include "board/mpss.c"
 
@@ -215,7 +216,9 @@ glink_queues(void)
 	descriptor_at = smem_item_made(GLINK_ITEM_DESCRIPTOR, 32);
 	ours_at = smem_item_made(GLINK_ITEM_OUR_QUEUE, QUEUE_BYTES);
 	theirs_at = smem_item_made(GLINK_ITEM_THEIR_QUEUE, QUEUE_BYTES);
-	CHECK(glink_find(), "the driver finds GLINK's items");
+	glink.area = smem_area();
+	glink.doorbells = ipcc.base;
+	CHECK(darwin_glink_find(&glink), "the driver finds GLINK's items");
 	ours_read = 0;
 }
 
@@ -265,7 +268,7 @@ static void
 pump(void)
 {
 	lck_mtx_lock(&glink_lock);
-	glink_pump();
+	glink_pump(&glink);
 	lck_mtx_unlock(&glink_lock);
 }
 
@@ -397,7 +400,7 @@ send_thread(void *parameter __unused)
 {
 	static uint8_t data[0x800];
 
-	sending.error = glink_send(&glink.channel[CHANNEL_QRTR], data, sending.length);
+	sending.error = darwin_glink_send(&glink, CHANNEL_QRTR, data, sending.length);
 	__atomic_store_n(&sending.done, true, __ATOMIC_RELEASE);
 	return NULL;
 }
