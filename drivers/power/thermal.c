@@ -317,7 +317,7 @@ th_thread(__unused void *argument, __unused wait_result_t result)
 	}
 }
 
-/* how far the processors are held back now, 0 to `*of` (for the GPU's driver, should it want to follow) */
+/* (sys/board/cpu.h) for the GPU's driver, should it want to follow */
 uint32_t
 darwin_thermal_step(uint32_t *of)
 {
