@@ -752,6 +752,14 @@ struct hm_canary {
 	uint32_t length;
 	uint8_t stage, index;
 };
+/*
+ * ... and the exact question: when a command buffer is committed, for each range its draws bind, the last command
+ * buffer that bound the same range -- has the GPU passed its submission? If not, the bytes the client has just
+ * written for this one are bytes that one is still going to read: a reuse before the GPU is done, with no doubt about
+ * late completion handlers (the fingerprint above can be fooled by those).
+ */
+#define HM_REUSE_SLOTS 8192
+struct hm_reuse { const void *buffer; uint64_t offset, hash; uint32_t fence; arcturus_engine_queue *queue; double at; };
 
 /*
  * boot-arg metal_handlers=1 (a diagnostic): each different handler a process puts on its command buffers, said once --
@@ -845,6 +853,16 @@ extern double hm_depth_waited;
 /* arena.m */
 ArcturusBuffer *hm_arena_take(id<MTLDevice> device);
 void hm_arenas_give(NSArray *arenas);
+
+/* canary.m */
+unsigned hm_statics_exclude(void);
+BOOL hm_statics_on(void);
+BOOL hm_canary_on(void);
+uint64_t hm_canary_hash(const uint8_t *p, uint32_t n);
+extern unsigned hm_canary_checked, hm_canary_changed;
+extern struct hm_reuse hm_reuse[HM_REUSE_SLOTS];
+extern pthread_mutex_t hm_reuse_lock;
+extern unsigned hm_reuse_checked, hm_reuse_racing;
 
 /* ArcturusEngineCA.m */
 BOOL hm_fps_on(void);
