@@ -9,7 +9,6 @@
 #ifndef _SYS_BOARD_DRIVERS_H_
 #define _SYS_BOARD_DRIVERS_H_
 
-#ifdef KERNEL
 #include <stdbool.h>
 #include <sys/cdefs.h>
 
@@ -98,6 +97,5 @@ void darwin_virtio_input_quiesce(void);
 void darwin_virtio_sound_quiesce(void);
 void darwin_virtio_blk_quiesce(void);
 __END_DECLS
-#endif
 
 #endif /* _SYS_BOARD_DRIVERS_H_ */

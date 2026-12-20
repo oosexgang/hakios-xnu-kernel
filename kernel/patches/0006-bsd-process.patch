@@ -21,15 +21,16 @@ diff --git a/bsd/dev/arm/kern_machdep.c b/bsd/dev/arm/kern_machdep.c
 diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
 --- a/bsd/dev/arm/systemcalls.c
 +++ b/bsd/dev/arm/systemcalls.c
-@@ -29,6 +29,7 @@
+@@ -29,13 +29,101 @@
  #include <sys/sysproto.h>
  #include <sys/kauth.h>
  #include <sys/bitstring.h>
 +#include <sys/sysctl.h>
  
  #include <security/audit/audit.h>
++#include <sys/board/loader.h>
  
-@@ -36,6 +37,92 @@
+ #if CONFIG_MACF
  #include <security/mac_framework.h>
  #endif
  
@@ -122,7 +123,7 @@ diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
  #if CONFIG_DTRACE
  extern int32_t dtrace_systrace_syscall(struct proc *, void *, int *);
  extern void dtrace_systrace_syscall_return(unsigned short, int, int *);
-@@ -86,6 +173,121 @@ extern int mach_trap_count;
+@@ -86,6 +174,120 @@ extern int mach_trap_count;
   *
   * Outputs:	none
   */
@@ -134,7 +135,6 @@ diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
 + * return addresses, and the shared cache's slide to name them by) -- which code of the process asks, when the call
 + * itself is one many libraries make (__mac_syscall for the Sandbox's container: PosterBoard, 27.11).
 + */
-+extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 +extern uint32_t darwin_task_slide(void);
 +static char darwin_errtrace_name[MAXCOMLEN + 1];
 +static int darwin_errtrace_errno = -1;          /* -1: not looked up yet; -2: off */
@@ -496,7 +496,11 @@ diff --git a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -180,6 +180,53 @@
+@@ -177,9 +177,57 @@
+ 
+ #include <pexpert/pexpert.h>
+ #include <pexpert/device_tree.h>
++#include <sys/board/loader.h>
  
  #if CONFIG_MEMORYSTATUS
  #include <sys/kern_memorystatus.h>
@@ -550,12 +554,11 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  #endif
  
  #include <IOKit/IOBSD.h>
-@@ -1919,6 +1966,29 @@ SYSCTL_PROC(_vm, OID_AUTO, shared_region_control,
+@@ -1919,6 +1967,28 @@ SYSCTL_PROC(_vm, OID_AUTO, shared_region_control,
   *		activators should not be given the opportunity to attempt
   *		to activate the image.
   */
 +/* Bring-up aid: with boot-arg systrace set, say which stage of an exec refused the image. */
-+extern void loader_log_line(const char *line);
 +static TUNABLE(uint32_t, exec_trace, "systrace", 0);
 +
 +/*
@@ -1158,7 +1161,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	/*
  	 * Adjust space reserved for the path name by however much padding it
  	 * needs. Doing this here since we didn't know if this would be a 32-
-@@ -6897,6 +7318,114 @@ exec_extract_strings(struct image_params *imgp)
+@@ -6897,6 +7318,113 @@ exec_extract_strings(struct image_params *imgp)
  		imgp->ip_envc++;
  	}
  
@@ -1222,7 +1225,6 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	/* one more variable for the programs that get our library inside them (see exec_inject_env) */
 +	if (exec_inject_env(imgp, inject_env, sizeof(inject_env))) {
 +		{
-+			extern void loader_log_line(const char *line);
 +			char line[160];
 +
 +			snprintf(line, sizeof(line), "exec: %.*s gets %s\n", (int)imgp->ip_ndp->ni_cnd.cn_namelen,
@@ -1273,7 +1275,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	/* Save space for envv[] NULL terminator */
  	if (imgp->ip_argspace < new_ptr_size) {
  		error = E2BIG;
-@@ -7789,11 +8318,33 @@ handle_mac_transition:
+@@ -7789,11 +8317,33 @@ handle_mac_transition:
  	 * Also, ensure we always see a modified identity version (rdar://129775819).
  	 */
  	int previous_pid_version = proc_get_ro(p)->p_idversion;
@@ -1312,7 +1314,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	task_set_uniqueid(proc_task(p));
  
  	/*
-@@ -8767,6 +9318,11 @@ process_signature(proc_t p, struct image_params *imgp)
+@@ -8767,6 +9317,11 @@ process_signature(proc_t p, struct image_params *imgp)
  	}
  
  done:
@@ -1327,13 +1329,20 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1524,6 +1524,21 @@ abort_with_payload_internal(proc_t p,
+@@ -144,6 +144,7 @@
+ #include <kern/telemetry.h>
+ 
+ #include <libkern/coreanalytics/coreanalytics.h>
++#include <sys/board/loader.h>
+ 
+ #if SYSV_SHM
+ #include <sys/shm_internal.h>   /* shmexit */
+@@ -1524,6 +1525,20 @@ abort_with_payload_internal(proc_t p,
  	if (abort_should_be_throttled(p, reason_namespace, internal_flags)) {
  		return EQFULL;
  	}
 +	/* darwin: why a process gave up (dyld's halt() among them), in the loader's log ("exec: " is kept) */
 +	{
-+		extern void loader_log_line(const char *line);
 +		char text[160] = "", line[240];
 +		size_t got = 0;
 +
@@ -1349,13 +1358,12 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  
  	KERNEL_DEBUG_CONSTANT(BSDDBG_CODE(DBG_BSD_PROC, BSD_PROC_EXITREASON_CREATE) | DBG_FUNC_NONE,
  	    proc_getpid(p), reason_namespace,
-@@ -1647,6 +1662,17 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate,
+@@ -1647,6 +1662,16 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate,
  	int error = 0;
  	bool proc_exiting = false;
  
 +	/* darwin: an exit by a signal with a reason (a guard exception, code signing...) says which */
 +	if (WIFSIGNALED(rv) && exit_reason != OS_REASON_NULL && exit_reason->osr_namespace != 0) {
-+		extern void loader_log_line(const char *line);
 +		char line[200];
 +
 +		snprintf(line, sizeof(line), "exec: %s[%d] ends by signal %d, reason namespace %u code %#llx, from %p\n",
@@ -1474,7 +1482,15 @@ diff --git a/bsd/kern/kern_priv.c b/bsd/kern/kern_priv.c
 diff --git a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
 --- a/bsd/kern/kern_sig.c
 +++ b/bsd/kern/kern_sig.c
-@@ -1107,6 +1107,14 @@ __pthread_kill(__unused proc_t p, struct __pthread_kill_args *uap,
+@@ -121,6 +121,7 @@
+ #include <sys/codesign.h>
+ #include <sys/random.h>
+ #include <libkern/section_keywords.h>
++#include <sys/board/loader.h>
+ 
+ #if CONFIG_MACF
+ #include <security/mac_framework.h>
+@@ -1107,6 +1108,14 @@ __pthread_kill(__unused proc_t p, struct __pthread_kill_args *uap,
  	thread_t target_act;
  	int error = 0;
  	int signum = uap->sig;
@@ -1489,7 +1505,7 @@ diff --git a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
  	struct uthread *uth;
  
  	target_act = (thread_t)port_name_to_thread(uap->thread_port,
-@@ -1610,6 +1618,12 @@ terminate_with_payload_internal(struct proc *cur_proc, int target_pid, uint32_t
+@@ -1610,6 +1619,12 @@ terminate_with_payload_internal(struct proc *cur_proc, int target_pid, uint32_t
  		 */
  		psignal_thread_with_reason(target_proc, current_thread(), SIGKILL, signal_reason);
  	} else {
@@ -1502,13 +1518,12 @@ diff --git a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
  		psignal_with_reason(target_proc, SIGKILL, signal_reason);
  	}
  
-@@ -2064,6 +2078,18 @@ psignal_internal(proc_t p, task_t task, thread_t thread, int flavor, int signum,
+@@ -2064,6 +2079,17 @@ psignal_internal(proc_t p, task_t task, thread_t thread, int flavor, int signum,
  	char                    *launchd_exit_reason_desc = NULL;
  	boolean_t               update_thread_policy = FALSE;
  
 +	/* darwin: who is killed, by whom and why: a SIGKILL otherwise leaves no word ("exec: " is kept) */
 +	if (signum == SIGKILL && p != PROC_NULL) {
-+		extern void loader_log_line(const char *line);
 +		char line[200];
 +		proc_t self = current_proc();
 +
@@ -1605,7 +1620,15 @@ diff --git a/bsd/kern/mach_loader.c b/bsd/kern/mach_loader.c
 diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
 --- a/bsd/kern/ubc_subr.c
 +++ b/bsd/kern/ubc_subr.c
-@@ -3157,8 +3157,7 @@ ubc_cs_blob_allocate(
+@@ -83,6 +83,7 @@
+ #include <stdbool.h>
+ #include <stdatomic.h>
+ #include <libkern/amfi/amfi.h>
++#include <sys/board/loader.h>
+ 
+ extern void Debugger(const char *message);
+ 
+@@ -3157,8 +3158,7 @@ ubc_cs_blob_allocate(
  			Z_WAITOK | Z_ZERO,
  			VM_KERN_MEMORY_SECURITY);
  
@@ -1615,7 +1638,7 @@ diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
  	}
  
  	if (kr == KERN_SUCCESS) {
-@@ -3954,6 +3953,28 @@ ubc_cs_convert_to_multilevel_hash(struct cs_blob *blob)
+@@ -3954,6 +3954,27 @@ ubc_cs_convert_to_multilevel_hash(struct cs_blob *blob)
  static void
  cs_blob_cleanup(struct cs_blob *blob)
  {
@@ -1628,7 +1651,6 @@ diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
 +	 */
 +	if (blob->csb_entitlements != NULL &&
 +	    ((uintptr_t)blob->csb_entitlements >> 40) != ((uintptr_t)VM_MIN_KERNEL_ADDRESS >> 40)) {
-+		extern void loader_log_line(const char *line);
 +		static unsigned said;
 +		char line[200];
 +

@@ -18,6 +18,7 @@
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <sys/board/battery.h>
 #include <sys/board/input.h>
@@ -270,7 +271,6 @@ battery_time_tell(struct darwin_battery_state *state)
  */
 static LCK_GRP_DECLARE(battery_lock_group, "darwin-battery");
 static LCK_MTX_DECLARE(battery_report_lock, &battery_lock_group);
-extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 
 /*
  * The firmware's reading as iOS's power source wants it (iokit/Kernel/BoardBattery.cpp): the charge judged by

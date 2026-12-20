@@ -25,6 +25,7 @@
 #include <arm64/proc_reg.h>
 #include <pexpert/pexpert.h>
 #include <pexpert/arm64/board_config.h>
+#include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <vm/vm_page.h>
 #include <vm/vm_compressor_xnu.h>  /* xnu-12377 split */
@@ -44,12 +45,9 @@ extern void gic_v3_irq_quiesce(void);
 extern void gic_v3_irq_cpu_shutdown(void);
 #endif
 
-void loader_log_putc(char c);
-void loader_return(void);
 extern void darwin_adreno_minute(void);
 extern void darwin_ufs_close(void);
 extern void darwin_var_save_on_return(void);   /* bsd/dev/board/ufs.c: the data volume into the flash */
-void loader_checkpoint(uint64_t n);
 
 /*
  * Also referenced from the early exception vector in start.s, which writes it back to RAM 64 bytes (a
@@ -279,7 +277,6 @@ loader_log_putc(char c)
  * A whole line at once, under the lock: lines written from several processors at the same time
  * (tools/latency.py's "tl:" lines, a frame's on one and a touch's on another) are not mixed up.
  */
-void loader_log_line(const char *line);
 
 void
 loader_log_line(const char *line)
@@ -399,8 +396,6 @@ struct loader_live loader_live = {
 	.magic4 = 0x344556494c554e58ULL,
 };
 
-void loader_screen_shown(uint64_t phys);
-void loader_screen_shown_frame(uint64_t phys, uint32_t width, uint32_t height, uint32_t stride);
 void
 loader_screen_shown_frame(uint64_t phys, uint32_t width, uint32_t height, uint32_t stride)
 {
@@ -858,7 +853,6 @@ memory_report(void)
 	darwin_adreno_minute();                /* (and how warm the GPU is, if it is in use) */
 	{
 		/* (the addresses drivers' buffers come from: with them gone no memory helps, vm_kern.c) */
-		extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 		extern void darwin_kmem_use(uint32_t *private_mb, uint32_t *shared_mb, uint32_t *of_mb);
 		uint32_t own = 0, shared = 0, of = 0;
 

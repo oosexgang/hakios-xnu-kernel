@@ -59,8 +59,7 @@ psci_smp_boot_cpu(void)
 #include <pexpert/device_tree.h>
 #include <pexpert/arm64/board_config.h>
 #include <vm/pmap.h>
-
-extern void loader_log_line(const char *line);     /* osfmk/arm64/loader_return.c: the log the loader keeps whole */
+#include <sys/board/loader.h>
 
 #if defined(GENERIC_PSCI_SMP)
 
@@ -73,8 +72,6 @@ extern void loader_log_line(const char *line);     /* osfmk/arm64/loader_return.
 #define PSCI_SMP_START_SECONDS  5       /* how long a started core is waited for */
 #define PSCI_SMP_STOP_SECONDS   3       /* ... and the cores that were told to stop */
 
-extern void loader_return(void);
-extern void loader_log_putc(char c);
 extern unsigned long gVirtBase, gPhysBase;
 
 /* The firmware is called with HVC, not SMC. (start.s reads this too, at its physical address.) */
@@ -163,7 +160,6 @@ psci_smp_init(void)
 		psci_smp_hvc = 1;
 	}
 	{
-		extern void loader_log_line(const char *line);
 		char line[120];
 		int found = SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
 		    SecureDTGetProperty(chosen, "darwin,secondary-entry", &prop, &size) == kSuccess;
@@ -260,7 +256,6 @@ psci_smp_start_cpu(int cpu)
 	 */
 	os_atomic_or(&psci_smp_started, 1u << cpu, release);
 	{
-		extern void loader_log_line(const char *line);
 		char line[120];
 		snprintf(line, sizeof(line), "darwin: psci CPU_ON cpu %d (MPIDR 0x%x) at 0x%llx, kernel entry 0x%llx\n", cpu,
 		    phys_id, psci_smp_loader_entry ? psci_smp_loader_entry : entry, entry);

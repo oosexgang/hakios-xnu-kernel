@@ -214,6 +214,7 @@ user_abort_trace(void)
 #include <kern/clock.h>
 #include <kern/queue.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/loader.h>
 
 extern queue_head_t tasks;
 extern lck_mtx_t tasks_threads_lock;
@@ -236,7 +237,6 @@ static uint32_t ustacks_count;          /* boot-arg ustacks_count=N: so many tim
 static thread_call_t ustacks_call;
 
 extern void bsd_getthreadname(void *uth, char *buffer);
-extern void loader_log_line(const char *line);
 
 static void
 ustacks_say(const char *line)

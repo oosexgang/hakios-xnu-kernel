@@ -29,7 +29,6 @@ struct darwin_battery_state {
 	int32_t minutes_to_empty, minutes_to_full;
 };
 
-#ifdef KERNEL
 __BEGIN_DECLS
 /* For whoever knows: a reading, and that there will be no more of them (the last word is then not shown as now). */
 void darwin_battery_report(const struct darwin_battery_state *state);
@@ -42,6 +41,5 @@ bool darwin_battery_went_quiet(void);
 /* iokit/Kernel/BoardBattery.cpp: with every reading; the first one makes the service. One caller at a time. */
 void DarwinBatteryReport(const struct darwin_battery_state *state);
 __END_DECLS
-#endif
 
 #endif /* _SYS_BOARD_BATTERY_H_ */

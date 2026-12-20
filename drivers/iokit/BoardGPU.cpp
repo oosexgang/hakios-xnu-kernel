@@ -45,13 +45,12 @@ extern "C" void flush_dcache64(addr64_t addr, unsigned count, int phys);
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/signal.h>
+#include <sys/board/loader.h>
 #include <sys/board/gpu.h>
 
 #include "MiniIOSurface.h"
 #include <vm/vm_kern_xnu.h>             /* kmem_alloc for the allocation diagnostic (gemNew) */
 extern "C" unsigned int vm_page_free_count, vm_page_wire_count;
-
-extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
 
 extern "C" {
 static void gpuSayWhose(void);
@@ -272,7 +271,6 @@ static struct {
 } gGPUOwners[GPU_OWNERS];
 static int32_t gGPUGuiltyPid = -1;
 static uint64_t gGPUGuiltyAt;
-extern "C" void loader_log_line(const char *line);
 
 static void
 gpuOwnerNote(uint32_t fence, int pid)

@@ -1,7 +1,15 @@
 diff --git a/bsd/dev/arm/km.c b/bsd/dev/arm/km.c
 --- a/bsd/dev/arm/km.c
 +++ b/bsd/dev/arm/km.c
-@@ -199,6 +199,15 @@ kmioctl(dev_t dev, u_long cmd, caddr_t data, int flag, proc_t p)
+@@ -23,6 +23,7 @@
+ #include <dev/kmreg_com.h>
+ #include <pexpert/pexpert.h>
+ #include <console/serial_protos.h>
++#include <sys/board/loader.h>
+ 
+ extern int      hz;
+ 
+@@ -199,6 +200,15 @@ kmioctl(dev_t dev, u_long cmd, caddr_t data, int flag, proc_t p)
  		error = EINVAL;
  		break;
  
@@ -17,17 +25,15 @@ diff --git a/bsd/dev/arm/km.c b/bsd/dev/arm/km.c
  	/* Bodge in the CLOCAL flag as the km device is always local */
  	case TIOCSETA_32:
  	case TIOCSETAW_32:
-@@ -246,6 +255,9 @@ fallthrough:
+@@ -246,6 +256,7 @@ fallthrough:
   *		assumptions here, this routine should be static (and
   *		inlined, given there is only one call site).
   */
 +
-+extern void loader_log_putc(char c);
-+
  int
  kmputc(__unused dev_t dev, char c)
  {
-@@ -357,6 +369,8 @@ kmoutput(struct tty * tp)
+@@ -357,6 +368,8 @@ kmoutput(struct tty * tp)
  		for (cp = buf; cp < &buf[cc]; cp++) {
  			/* output the buffer one charatcer at a time */
  			*cp = *cp & 0x7f;
@@ -39,7 +45,7 @@ diff --git a/bsd/dev/arm/km.c b/bsd/dev/arm/km.c
 diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 --- a/osfmk/arm/arm_init.c
 +++ b/osfmk/arm/arm_init.c
-@@ -75,6 +75,9 @@
+@@ -75,8 +75,12 @@
  #include <sys/kdebug.h>
  
  #include <pexpert/pexpert.h>
@@ -48,13 +54,15 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 +#endif
  
  #include <console/serial_protos.h>
++#include <sys/board/loader.h>
  
-@@ -345,7 +348,11 @@ arm_auxkc_init(void *mh, void *base)
+ #if CONFIG_TELEMETRY
+ #include <kern/telemetry.h>
+@@ -345,7 +349,10 @@ arm_auxkc_init(void *mh, void *base)
   */
  
  __startup_func
 +/* Bring-up checkpoints, see osfmk/arm64/loader_return.c */
-+extern void loader_checkpoint(uint64_t n);
 +
  void
 +
@@ -155,7 +163,7 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
  	machine_startup(args);
  }
  
-@@ -696,6 +721,75 @@ arm_init(
+@@ -696,6 +721,73 @@ arm_init(
   *    Runs on S2R resume (all CPUs) and SMP boot (non-boot CPUs only).
   */
  
@@ -184,8 +192,6 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
 +	r->after = v;
 +	__asm__ volatile ("mrs %0, APIBKeyLo_EL1" : "=r" (r->reg_after));
 +}
-+
-+extern void loader_log_line(const char *line);
 +
 +/* no printf: on a core whose CPACR is not what was written, varargs (SIMD registers) trap */
 +static char *
@@ -231,7 +237,7 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
  void
  arm_init_cpu(
  	cpu_data_t      *cpu_data_ptr,
-@@ -719,6 +813,10 @@ arm_init_cpu(
+@@ -719,6 +811,10 @@ arm_init_cpu(
  
  
  	machine_set_current_thread(cpu_data_ptr->cpu_active_thread);
@@ -242,7 +248,7 @@ diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
  
  #if APPLE_ARM64_ARCH_FAMILY
  	configure_late_apple_regs(false);
-@@ -750,6 +848,7 @@ arm_init_cpu(
+@@ -750,6 +846,7 @@ arm_init_cpu(
  
  #if __arm64__
  	wfe_timeout_init();
@@ -1118,17 +1124,16 @@ diff --git a/osfmk/arm64/locore.s b/osfmk/arm64/locore.s
 diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -907,6 +907,9 @@ ml_get_machine_mem(void)
- 	return machine_info.memory_size;
- }
+@@ -81,6 +81,8 @@
  
-+extern void loader_return(void);
-+extern void darwin_adreno_stop(void);
-+
- __attribute__((noreturn))
- void
- halt_all_cpus(boolean_t reboot)
-@@ -918,6 +921,9 @@ halt_all_cpus(boolean_t reboot)
+ #include <libkern/OSAtomic.h>
+ #include <libkern/section_keywords.h>
++#include <sys/board/drivers.h>
++#include <sys/board/loader.h>
+ 
+ /**
+  * On supported hardware, debuggable builds make the HID bits read-only
+@@ -918,6 +920,9 @@ halt_all_cpus(boolean_t reboot)
  		printf("CPU halted\n");
  		PEHaltRestart(kPEHaltCPU);
  	}
@@ -1138,7 +1143,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	while (1) {
  		;
  	}
-@@ -1140,6 +1146,61 @@ ml_read_chip_revision(unsigned int *rev __unused)
+@@ -1140,6 +1145,59 @@ ml_read_chip_revision(unsigned int *rev __unused)
  #endif
  }
  
@@ -1156,8 +1161,6 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 + */
 +static uint32_t small_cores_apart = 2;          /* boot-arg small_cores, read in ml_parse_cpu_topology() (before tunables are) */
 +static int ml_slow_core_partner[MAX_CPUS];      /* by cpu_id: the faster core it is paired with, -1 if none */
-+
-+extern void loader_log_line(const char *line);
 +
 +/*
 + * darwin/xnu-12377: the slow-core ("secondary") pairing is a big.LITTLE optimization that used
@@ -1200,7 +1203,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  void
  ml_parse_cpu_topology(void)
  {
-@@ -1153,6 +1214,7 @@ ml_parse_cpu_topology(void)
+@@ -1153,6 +1211,7 @@ ml_parse_cpu_topology(void)
  	int64_t cluster_max_cpu_phys_id[MAX_CPU_CLUSTER_PHY_ID + 1];
  	const boolean_t cpus_boot_arg_present = PE_parse_boot_argn("cpus", &cpu_boot_arg, sizeof(cpu_boot_arg));
  	const boolean_t cpumask_boot_arg_present = PE_parse_boot_argn("cpumask", &cpumask_boot_arg, sizeof(cpumask_boot_arg));
@@ -1208,7 +1211,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  
  	// The cpus=N and cpumask=N boot args cannot be used simultaneously. Flag this
  	// so that we trigger a panic later in the boot process, once serial is enabled.
-@@ -1218,6 +1280,11 @@ ml_parse_cpu_topology(void)
+@@ -1218,6 +1277,11 @@ ml_parse_cpu_topology(void)
  
  		cpu->phys_id = (uint32_t)ml_readprop(child, "reg", ML_READPROP_MANDATORY);
  
@@ -1220,7 +1223,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  		cpu->l2_cache_size = (uint32_t)ml_readprop(child, "l2-cache-size", 0);
  		cpu->l2_cache_id = (uint32_t)ml_readprop(child, "l2-cache-id", 0);
  		cpu->l3_cache_size = (uint32_t)ml_readprop(child, "l3-cache-size", 0);
-@@ -1334,6 +1401,7 @@ ml_parse_cpu_topology(void)
+@@ -1334,6 +1398,7 @@ ml_parse_cpu_topology(void)
  	cluster_offsets[0] = 0;
  #endif
  	assert(topology_info.boot_cpu != NULL);
@@ -1228,7 +1231,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	ml_read_chip_revision(&topology_info.chip_revision);
  	ml_cluster_power_override(&topology_info.cluster_power_down);
  
-@@ -1414,7 +1482,7 @@ ml_get_boot_cluster_type(void)
+@@ -1414,7 +1479,7 @@ ml_get_boot_cluster_type(void)
  int
  ml_get_cpu_number(uint32_t phys_id)
  {
@@ -1237,7 +1240,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  
  	for (unsigned i = 0; i < topology_info.num_cpus; i++) {
  		if (topology_info.cpus[i].phys_id == phys_id) {
-@@ -1705,6 +1773,12 @@ ml_processor_register(ml_processor_info_t *in_processor_info,
+@@ -1705,6 +1770,12 @@ ml_processor_register(ml_processor_info_t *in_processor_info,
  
  	processor_t processor = PERCPU_GET_WITH_BASE(other_percpu_base(this_cpu_datap->cpu_number), processor);
  	*processor_out = processor;
@@ -1250,7 +1253,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	if (!is_boot_cpu) {
  		smr_cpu_init(*processor_out);
  	}
-@@ -2465,6 +2539,22 @@ ml_interrupt_prewarm(__unused uint64_t deadline)
+@@ -2465,6 +2536,22 @@ ml_interrupt_prewarm(__unused uint64_t deadline)
  #define KERNEL_CNTKCTL_EL1   "CNTKCTL_EL1"
  #endif
  
@@ -1273,7 +1276,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  /*
   * Assumes fiq, irq disabled.
   */
-@@ -2476,6 +2566,11 @@ ml_set_decrementer(uint32_t dec_value)
+@@ -2476,6 +2563,11 @@ ml_set_decrementer(uint32_t dec_value)
  	assert(ml_get_interrupts_enabled() == FALSE);
  	cdp->cpu_decrementer = dec_value;
  
@@ -1285,7 +1288,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	if (cdp->cpu_set_decrementer_func) {
  		cdp->cpu_set_decrementer_func(dec_value);
  	} else {
-@@ -2490,7 +2585,7 @@ ml_set_decrementer(uint32_t dec_value)
+@@ -2490,7 +2582,7 @@ ml_set_decrementer(uint32_t dec_value)
  static inline uint64_t
  speculative_timebase(void)
  {
@@ -1294,7 +1297,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  }
  
  /**
-@@ -2502,7 +2597,7 @@ static inline uint64_t
+@@ -2502,7 +2594,7 @@ static inline uint64_t
  nonspeculative_timebase(void)
  {
  #if   __ARM_ARCH_8_6__
@@ -1303,7 +1306,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  #else
  	// ISB required by ARMV7C.b section B8.1.2 & ARMv8 section D6.1.2
  	// "Reads of CNT[PV]CT[_EL0] can occur speculatively and out of order relative
-@@ -2619,6 +2714,11 @@ ml_get_decrementer(void)
+@@ -2619,6 +2711,11 @@ ml_get_decrementer(void)
  		assert(wide_val == (uint64_t)dec);
  	}
  
@@ -1315,7 +1318,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	return dec;
  }
  
-@@ -2677,6 +2777,12 @@ _enable_timebase_event_stream(uint32_t bit_index)
+@@ -2677,6 +2774,12 @@ _enable_timebase_event_stream(uint32_t bit_index)
  
  	uint64_t cntkctl = __builtin_arm_rsr64(KERNEL_CNTKCTL_EL1);
  
@@ -1328,7 +1331,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	cntkctl |= (bit_index << CNTKCTL_EL1_EVENTI_SHIFT);
  	cntkctl |= CNTKCTL_EL1_EVNTEN;
  	cntkctl |= CNTKCTL_EL1_EVENTDIR; /* 1->0; why not? */
-@@ -2685,7 +2791,7 @@ _enable_timebase_event_stream(uint32_t bit_index)
+@@ -2685,7 +2788,7 @@ _enable_timebase_event_stream(uint32_t bit_index)
  	 * If the SOC supports it (and it isn't broken), enable
  	 * EL0 access to the timebase registers.
  	 */
@@ -1337,7 +1340,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  		cntkctl |= (CNTKCTL_EL1_PL0PCTEN | CNTKCTL_EL1_PL0VCTEN);
  	}
  
-@@ -2708,11 +2814,19 @@ _enable_virtual_timer(void)
+@@ -2708,11 +2811,19 @@ _enable_virtual_timer(void)
  	uint64_t cntvctl = CNTV_CTL_EL0_ENABLE; /* One wants to use 32 bits, but "mrs" prefers it this way */
  
  	__builtin_arm_wsr64(KERNEL_CNTV_CTL_EL0, cntvctl);
@@ -1357,7 +1360,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  }
  
  void
-@@ -2762,6 +2876,9 @@ wfe_timeout_configure(void)
+@@ -2762,6 +2873,9 @@ wfe_timeout_configure(void)
  		events_per_sec = USEC_PER_SEC;
  	}
  	ticks_per_sec = gPEClockFrequencyInfo.timebase_frequency_hz;
@@ -1367,7 +1370,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	ticks_per_event = ticks_per_sec / events_per_sec;
  
  	/* Bit index of next power of two greater than ticks_per_event */
-@@ -3394,6 +3511,17 @@ ml_unsafe_kernel_text_init(void)
+@@ -3394,6 +3508,17 @@ ml_unsafe_kernel_text_init(void)
  	    size == sizeof(int)) {
  		_unsafe_kernel_text_initialized = true;
  		_unsafe_kernel_text = (0 == *(const int *)value);
@@ -1577,7 +1580,15 @@ diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
 diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -168,6 +168,7 @@ static void handle_bti_fail(arm_saved_state_t *state, uint64_t esr);
+@@ -83,6 +83,7 @@
+ 
+ 
+ #include <arm64/platform_error_handler.h>
++#include <sys/board/loader.h>
+ 
+ #if KASAN_TBI
+ #include <san/kasan.h>
+@@ -168,6 +169,7 @@ static void handle_bti_fail(arm_saved_state_t *state, uint64_t esr);
  extern kern_return_t arm_fast_fault(pmap_t, vm_map_address_t, vm_prot_t, bool, bool);
  
  static void handle_uncategorized(arm_saved_state_t *);
@@ -1585,16 +1596,7 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
  
  static void handle_kernel_breakpoint(arm_saved_state_t *, uint64_t);
  
-@@ -766,6 +767,8 @@ is_platform_error(uint64_t esr)
- 	       is_table_walk_error(fault_code);
- }
- 
-+extern void loader_log_line(const char *line);
-+
- void
- sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused bool did_initiate_panic_lockdown)
- {
-@@ -804,6 +807,23 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
+@@ -804,6 +806,23 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
  #endif
  	bool is_user = PSR64_IS_USER(get_saved_state_cpsr(state));
  
@@ -1618,7 +1620,7 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
  #if CONFIG_SPTM
  	// Lockdown should only be initiated for kernel exceptions
  	assert(!(is_user && did_initiate_panic_lockdown));
-@@ -1010,6 +1030,10 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
+@@ -1010,6 +1029,10 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
  			break;
  		}
  #endif /* CONFIG_XNUPOST */
@@ -1629,7 +1631,7 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
  		handle_uncategorized(&context->ss);
  		break;
  
-@@ -2989,7 +3013,10 @@ handle_simd_trap(arm_saved_state_t *state, uint64_t esr)
+@@ -2989,7 +3012,10 @@ handle_simd_trap(arm_saved_state_t *state, uint64_t esr)
  	uint32_t                   instr     = 0;
  
  	if (PSR64_IS_KERNEL(get_saved_state_cpsr(state))) {
@@ -1641,15 +1643,7 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
  	}
  
  	COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));
-@@ -3236,12 +3263,23 @@ sleh_interrupt_handler_epilogue(void)
- 	recount_leave_interrupt();
- }
- 
-+extern void loader_log_line(const char *line);
-+
- void
- sleh_invalid_stack(arm_context_t *context, uint64_t esr __unused, vm_offset_t far __unused)
- {
+@@ -3242,6 +3268,15 @@ sleh_invalid_stack(arm_context_t *context, uint64_t esr __unused, vm_offset_t fa
  	thread_t thread = current_thread();
  	vm_offset_t kernel_stack_bottom, sp;
  
@@ -2081,7 +2075,15 @@ diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
-@@ -1293,6 +1293,15 @@ static int vc_rendered_char_size = 0;
+@@ -109,6 +109,7 @@
+ #endif
+ 
+ #include "sys/msgbuf.h"
++#include <sys/board/loader.h>
+ 
+ /*
+  * Generic Console (Front-End)
+@@ -1293,6 +1294,15 @@ static int vc_rendered_char_size = 0;
  #define REN_MAX_DEPTH   32
  static unsigned char vc_rendered_char[ISO_CHAR_HEIGHT * ((REN_MAX_DEPTH / 8) * ISO_CHAR_WIDTH)];
  
@@ -2097,7 +2099,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  #if defined(XNU_TARGET_OS_OSX)
  #define CONFIG_VC_PROGRESS_METER_SUPPORT        1
  #endif /* XNU_TARGET_OS_OSX */
-@@ -1336,7 +1345,7 @@ vc_clear_screen(unsigned int xx, unsigned int yy, unsigned int scrreg_top,
+@@ -1336,7 +1346,7 @@ vc_clear_screen(unsigned int xx, unsigned int yy, unsigned int scrreg_top,
  		return;
  	}
  
@@ -2106,7 +2108,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	rowline = vinfo.v_rowscanbytes >> 2;
  	rowlongs = vinfo.v_rowbytes >> 2;
  
-@@ -1563,6 +1572,41 @@ vc_paint_char_32(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+@@ -1563,6 +1573,41 @@ vc_paint_char_32(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
  	if (attrs_previous) {
  		theCharPrevious = NULL;
  	}
@@ -2148,7 +2150,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	where = (uint32_t*)(vinfo.v_baseaddr +
  	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
  	    (xx * ISO_CHAR_WIDTH * 4));
-@@ -1708,9 +1752,9 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
+@@ -1708,9 +1753,9 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
  	}
  
  	where = (uint32_t*)(vinfo.v_baseaddr +
@@ -2161,7 +2163,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  		switch (vinfo.v_depth) {
  		case 8:
  			where[0] = ~where[0];
-@@ -1722,7 +1766,7 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
+@@ -1722,7 +1767,7 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
  			}
  			break;
  		case 32:
@@ -2170,7 +2172,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  				where[col] = ~where[col];
  			}
  			break;
-@@ -1740,7 +1784,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+@@ -1740,7 +1785,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
  		return;
  	}
  
@@ -2179,7 +2181,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	rowline = vinfo.v_rowbytes >> 2;
  	rowscanline = vinfo.v_rowscanbytes >> 2;
  
-@@ -1751,7 +1795,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+@@ -1751,7 +1796,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
  	i = (scrreg_bottom - scrreg_top) - num;
  
  	while (i-- > 0) {
@@ -2188,7 +2190,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  			/*
  			 * Only copy what is displayed
  			 */
-@@ -1774,7 +1818,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+@@ -1774,7 +1819,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
  		return;
  	}
  
@@ -2197,7 +2199,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	rowline = vinfo.v_rowbytes >> 2;
  	rowscanline = vinfo.v_rowscanbytes >> 2;
  
-@@ -1784,7 +1828,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+@@ -1784,7 +1829,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
  	i = (scrreg_bottom - scrreg_top) - num;
  
  	while (i-- > 0) {
@@ -2206,7 +2208,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  			/*
  			 * Only copy what is displayed
  			 */
-@@ -2779,11 +2823,59 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
+@@ -2779,11 +2824,59 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
  	simple_unlock(&vc_progress_lock);
  }
  
@@ -2268,7 +2270,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	vinfo.v_rowscanbytes = ((vinfo.v_depth + 7) / 8) * vinfo.v_width;
  	vc_uiscale = vinfo.v_scale;
  	if (vc_uiscale > kMaxProgressData) {
-@@ -2791,8 +2883,13 @@ vc_initialize(__unused struct vc_info * vinfo_p)
+@@ -2791,6 +2884,9 @@ vc_initialize(__unused struct vc_info * vinfo_p)
  	} else if (!vc_uiscale) {
  		vc_uiscale = 1;
  	}
@@ -2277,12 +2279,8 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
 +	}
  }
  
-+extern void loader_checkpoint(uint64_t n);
-+
  void
- initialize_screen(PE_Video * boot_vinfo, unsigned int op)
- {
-@@ -2801,6 +2898,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2801,6 +2897,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  	boolean_t graphics_now;
  	uint32_t delay;
  
@@ -2290,7 +2288,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  	if (boot_vinfo) {
  		struct vc_info new_vinfo = vinfo;
  		boolean_t makeMapping = FALSE;
-@@ -2847,6 +2945,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2847,6 +2944,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  #ifndef __LP64__
  			new_vinfo.v_physaddr |= (((uint64_t) boot_vinfo->v_baseAddrHigh) << 32);
  #endif
@@ -2298,7 +2296,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  			kprintf("initialize_screen: b=%08llX, w=%08X, h=%08X, r=%08X, d=%08X\n",                  /* (BRINGUP) */
  			    new_vinfo.v_physaddr, new_vinfo.v_width, new_vinfo.v_height, new_vinfo.v_rowbytes, new_vinfo.v_type);       /* (BRINGUP) */
  		}
-@@ -2860,8 +2959,12 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2860,8 +2958,12 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  			gc_acquired = TRUE;
  		} else {
  			if (makeMapping) {
@@ -2312,7 +2310,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  				 * Framebuffers would normally use VM_WIMG_RT, which
  				 * io_map doesn't support.  However this buffer is set up
  				 * by the bootloader and doesn't require D$ cleaning, so
-@@ -2877,7 +2980,9 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2877,7 +2979,9 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  				} else {
  					newMapSize = (unsigned int) round_page(new_vinfo.v_height * new_vinfo.v_rowbytes);                      /* Remember size */
  				}
@@ -2322,7 +2320,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  			}
  			new_vinfo.v_baseaddr = newVideoVirt + boot_vinfo->v_offset;                     /* Set the new framebuffer address */
  		}
-@@ -2927,6 +3032,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2927,6 +3031,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  			gc_ops.show_cursor  = vc_reverse_cursor;
  			gc_ops.update_color = vc_update_color;
  			gc_initialize(&vinfo);
@@ -2330,7 +2328,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  		}
  	}
  
-@@ -3004,6 +3110,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -3004,6 +3109,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  		break;
  
  	case kPEReleaseScreen:
@@ -2429,16 +2427,15 @@ diff --git a/pexpert/arm/pe_identify_machine.c b/pexpert/arm/pe_identify_machine
 diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
 --- a/pexpert/arm/pe_init.c
 +++ b/pexpert/arm/pe_init.c
-@@ -125,6 +125,8 @@ pe_init_fill_buffer_from_property(DTEntry entry, const char *property_name, char
- 	}
- }
+@@ -21,6 +21,7 @@
+ #include <os/overflow.h>
  
-+extern void loader_checkpoint(uint64_t n);
-+
- static void
- check_for_panic_log(void)
- {
-@@ -170,7 +172,9 @@ check_for_panic_log(void)
+ #include <pexpert/arm64/board_config.h>
++#include <sys/board/loader.h>
+ 
+ #if CONFIG_SPTM
+ #include <arm64/sptm/sptm.h>
+@@ -170,7 +171,9 @@ check_for_panic_log(void)
  		return;
  	}
  
@@ -2448,7 +2445,7 @@ diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
  
  	/* Deduct the size of the panic header from the panic region size */
  	panic_text_len = panic_region_length[0] - sizeof(struct embedded_panic_header);
-@@ -193,6 +197,9 @@ check_for_panic_log(void)
+@@ -193,6 +196,9 @@ check_for_panic_log(void)
  	panic_info = (struct embedded_panic_header *)gPanicBase;
  
  	/* Check if a shared memory console is running in the panic buffer */
@@ -2458,7 +2455,7 @@ diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
  	if (panic_info->eph_magic == 'SHMC') {
  		panic_console_available = TRUE;
  		return;
-@@ -212,7 +219,15 @@ check_for_panic_log(void)
+@@ -212,7 +218,15 @@ check_for_panic_log(void)
  
  	/* Clear panic region */
  	CleanPoC_DcacheRegion_Force(gPanicBase, gPanicSize);
@@ -2478,14 +2475,14 @@ diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
 diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
 --- a/pexpert/arm/pe_kprintf.c
 +++ b/pexpert/arm/pe_kprintf.c
-@@ -32,6 +32,7 @@ SECURITY_READ_ONLY_LATE(bool) enable_dklog_serial_output = false;
- static SIMPLE_LOCK_DECLARE(kprintf_lock, 0);
+@@ -12,6 +12,7 @@
+ #include <kern/simple_lock.h>
+ #include <os/log_private.h>
+ #include <libkern/section_keywords.h>
++#include <sys/board/loader.h>
  
- static void serial_putc_crlf(char c);
-+extern void loader_log_putc(char c);
- 
- __startup_func
- static void
+ /* Globals */
+ typedef void (*PE_kputc_t)(char);
 @@ -163,6 +164,7 @@ serial_putc_crlf(char c)
  	if (c == '\n') {
  		uart_putc('\r');

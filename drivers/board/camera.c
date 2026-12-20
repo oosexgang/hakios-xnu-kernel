@@ -84,6 +84,7 @@
 #include <sys/conf.h>
 #include <sys/uio.h>
 #include <miscfs/devfs/devfs.h>
+#include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <sys/board/audio.h>
 #include <sys/board/camera.h>
@@ -1850,7 +1851,6 @@ struct cam_header {
 	uint32_t        last;           /* which of the frames' places holds the last one written */
 };
 
-extern uint64_t loader_recording[3];
 extern lck_mtx_t darwin_smmu_lock;
 
 static vm_offset_t frames;

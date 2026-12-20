@@ -22,6 +22,7 @@ extern "C" {
 #include <kern/thread_call.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
 #include <IOKit/pwr_mgt/IOPMPrivate.h>
+#include <sys/board/loader.h>
 
 #include "MiniDrivers.h"
 #include "build_date.h"
@@ -42,7 +43,6 @@ bool darwin_cpus_ready;
 extern uint64_t psci_sleep_wake_at;
 void gic_v3_irq_signal(uint32_t phys_id);
 uint64_t ml_get_hwclock(void);
-void loader_log_line(const char *line);        /* osfmk/arm64/loader_return.c: the log the loader keeps whole */
 
 /* the kernel's version string, with the date it was built (libkern/version.h, which the build makes from a template) */
 extern const char version[];

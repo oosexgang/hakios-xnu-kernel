@@ -99,6 +99,7 @@
 #include <mach/mach_types.h>
 #include <mach/vm_param.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 #include <sys/board/gpu.h>
 #include <sys/board/input.h>
@@ -3287,7 +3288,6 @@ static uint32_t gpu_exact = 1;          /* boot-arg gpu_exact=0: the core does n
 static uint32_t gpu_recover;            /* boot-arg gpu_recover=1: a core that has stopped answering is reset and given work again */
 static uint32_t gpu_recoveries;         /* ... and how many times that has been done in this run */
 uint32_t gpu_log;                       /* boot-arg gpu_log=1: a line for every submission and the time the core spent on it */
-extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 static struct {
 	uint64_t start, size;
 } gpu_free[1024];                       /* the addresses not in use, in order */

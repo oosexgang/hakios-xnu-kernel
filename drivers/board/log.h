@@ -15,9 +15,7 @@
 #include <stdarg.h>
 #include <libkern/libkern.h>
 #include <machine/machine_routines.h>
-
-extern void loader_log_putc(char c);
-extern void loader_log_line(const char *line);
+#include <sys/board/loader.h>
 
 enum { DARWIN_LOG_LOADER = 1, DARWIN_LOG_KERNEL = 2, DARWIN_LOG_BOTH = DARWIN_LOG_LOADER | DARWIN_LOG_KERNEL };
 

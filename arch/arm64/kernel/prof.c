@@ -24,11 +24,11 @@
 #include <vm/vm_map_xnu.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
+#include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 
 extern char *proc_name_address(void *p);
 extern lck_mtx_t tasks_threads_lock;
-extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 extern kern_return_t cpu_xcall(int cpu_number, broadcastFunc func, void *param);
 
 #define PROF_CPUS       8

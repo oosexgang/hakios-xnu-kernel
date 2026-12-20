@@ -30,6 +30,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
+#include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 
 extern "C" {
@@ -43,7 +44,6 @@ extern struct vc_info vinfo;            /* the boot framebuffer, as the text con
 
 #include "MiniIOSurface.h"
 
-extern "C" void darwin_tl(const char * format, ...) __printflike(1, 2);
 /* darwin: once user space owns the console the kernel's IOLog reaches no log we can read: say it in the loader's */
 #define IOLog(...) darwin_tl(__VA_ARGS__)
 
@@ -290,8 +290,6 @@ static TUNABLE(uint32_t, gFlip, "fb_flip", 1);
  */
 static TUNABLE(uint32_t, gScanout, "fb_scanout", 1);
 #define INTF_INTR_CLEAR         0x1c8
-extern "C" void loader_screen_shown(uint64_t phys);
-extern "C" void loader_screen_shown_frame(uint64_t phys, uint32_t width, uint32_t height, uint32_t stride);
 extern "C" void darwin_mmio_watch(const char * name, uint32_t phys);
 extern "C" void darwin_cpufreq_frame(void);   /* board/adreno.c: "THE BUS HUNG" */
 #define CTL_INTF_FLUSH          0x110
@@ -438,8 +436,6 @@ struct rec_header {
 struct rec_frame {
 	uint64_t nanoseconds;           /* since the first frame of the recording */
 };
-
-extern "C" uint64_t loader_recording[3];        /* { physical address, bytes, kernel address }: osfmk/arm64/loader_return.c */
 
 /*
  * The panel's light made in software (bsd/dev/board/backlight.c, backend soft: a machine whose panel's
