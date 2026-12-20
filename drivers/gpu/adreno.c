@@ -89,106 +89,15 @@
  * cmd-db.c, drivers/firmware/qcom/qcom_scm{,-smc}.c, drivers/soc/qcom/mdt_loader.c. The phone's
  * vendor kernel agrees on every offset used here, and is the only source for the frequency counter.
  */
-#include <sys/sysctl.h>
-#include <kern/clock.h>
-#include <kern/locks.h>
-#include <kern/thread_call.h>
-#include <libkern/libkern.h>
-#include <mach/mach_types.h>
-#include <mach/vm_param.h>
-#include <pexpert/pexpert.h>
-#include <sys/board/display.h>
-#include <sys/board/loader.h>
-#include <sys/board/drivers.h>
-#include <sys/board/gpu.h>
-#include <sys/stat.h>
-#include <sys/systm.h>
-#include <vm/vm_kern.h>
-#include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
+#include "adreno.h"
 
-#include "kernel.h"
-#include "scm.h"
-#include "smmu.h"
-#include "cache.h"
-#include "adreno_profile.h"
-
-#include "firmware.h"
-#include "board.h"
-#include "log.h"
-#include "time.h"
-#include "text.h"
-
-static const struct adreno_board_profile *gpu_profile;
+const struct adreno_board_profile *adreno_profile;
 
 static uint32_t last_step, skip_steps, watch_seconds = 20;
 static uint32_t speed_bin;              /* which of the GPUs of this kind the fuses say this is (step 2) */
-static bool quiet;                      /* repeating accesses that have been announced and seen to work: say nothing */
+bool adreno_quiet;
 
-/*
- * The kernel's log reaches the loader when a run is over, and a run that ends in a reset
- * without a word leaves none. The loader also reads a log of the kernel's from another core
- * while it runs (loader_return.c; bench keeps it with BENCH_FOLLOW): every line said here goes there
- * as well, before the next register is touched.
- */
-
-DARWIN_DEFINE_SAY(true)
-#define printf say
-
-/* ---- register access ------------------------------------------------------------------------------- */
-
-/* One access is one plain load or store of a general register: board/mmio.h says why. */
-#define DARWIN_MMIO_EXACT
-#include "mmio.h"
-
-#if defined(DARWIN_MMIO_TEST)
-/* (a test's model of the registers answers by words: a byte is taken out of the word it lies in) */
-static uint32_t
-rd8(vm_offset_t address)
-{
-	return darwin_test_rd(address & ~(vm_offset_t)3) >> 8 * (address & 3) & 0xff;
-}
-#else
-static uint32_t __attribute__((noinline))
-rd8(vm_offset_t address)
-{
-	uint32_t value;
-
-	__asm__ volatile ("ldrb %w0, [%1]" : "=r" (value) : "r" (address) : "memory");
-	return value;
-}
-#endif
-
-#define BRINGUP_OF              "adreno"
-#define BRINGUP_SILENT          quiet
-#define BRINGUP_WATCH(what, physical)   darwin_mmio_watch((what), (physical))
-#define BRINGUP_WATCHED()               darwin_mmio_watch(NULL, 0)
-#include "bringup.h"                 /* the steps, and registers read and written in them */
-
-/* Set bits of a register unless they are set. Returns what the register holds afterwards. */
-static uint32_t
-set(struct block *b, const char *name, uint32_t offset, uint32_t bits)
-{
-	uint32_t was = get(b, name, offset);
-
-	if ((was & bits) == bits) {
-		return was;
-	}
-	put(b, name, offset, was | bits);
-	return get(b, name, offset);
-}
-
-/* Look at a register that has been read before until the masked bits have the value, for so many milliseconds. */
-static bool
-wait_for(struct block *b, uint32_t offset, uint32_t mask, uint32_t value, uint32_t ms)
-{
-	for (uint32_t i = 0; i < ms * 10; i++) {
-		if ((rd(b->base + offset) & mask) == value) {
-			return true;
-		}
-		sleep_us(100);
-	}
-	return (rd(b->base + offset) & mask) == value;
-}
+struct bringup_state adreno_bringup = BRINGUP_INITIAL;
 
 /* ---- step 1: the clocks from outside, and RPMh's names ------------------------------------------------ */
 
@@ -270,8 +179,8 @@ step_outside(void)
  */
 static struct block qfprom = { "qfprom", 0, 0x7000 };                   /* soc: adreno { } qfprom */
 #define QFPROM_CORRECTED        0x4000
-#define QFPROM_GPU_SPEED_BIN    (gpu_profile ? gpu_profile->speed_fuse : 0x1e9)
-#define QFPROM_GPU_GAMING_BIN   (gpu_profile ? gpu_profile->gaming_fuse : 0x1f5)
+#define QFPROM_GPU_SPEED_BIN    (adreno_profile ? adreno_profile->speed_fuse : 0x1e9)
+#define QFPROM_GPU_GAMING_BIN   (adreno_profile ? adreno_profile->gaming_fuse : 0x1f5)
 
 static uint32_t
 get8(struct block *b, const char *name, uint32_t offset)
@@ -301,9 +210,9 @@ step_fuses(void)
 	gaming = get8(&qfprom, "gaming bin", QFPROM_CORRECTED + QFPROM_GPU_GAMING_BIN) >> 5 & 1;
 	/* dt: qcom,gpu-models: some speed bins are sold under another name (gpu { } alt-model, alt-bins: on the first phone 0xac and 0xbe as the 643) */
 	step_say("speed bin %u: %s; gaming bin %u\n", bin,
-	    gpu_profile == NULL ? "unknown" :
-	    gpu_profile->alt_model != NULL && (bin == gpu_profile->alt_bins[0] || bin == gpu_profile->alt_bins[1]) ?
-	    gpu_profile->alt_model : gpu_profile->model,
+	    adreno_profile == NULL ? "unknown" :
+	    adreno_profile->alt_model != NULL && (bin == adreno_profile->alt_bins[0] || bin == adreno_profile->alt_bins[1]) ?
+	    adreno_profile->alt_model : adreno_profile->model,
 	    gaming);
 
 	announce("read the same fuses where the phone's device tree has them (0x780000)");
@@ -569,7 +478,7 @@ step_clocks(void)
  * clk-debug.c (mainline Linux has no counterpart).
  */
 #define GCC_DEBUG_MUX           0x62000         /* [9:0] which clock goes to the counter */
-#define GCC_DEBUG_MUX_GPUCC     (gpu_profile ? gpu_profile->gcc_debug_gpucc : 0x146)
+#define GCC_DEBUG_MUX_GPUCC     (adreno_profile ? adreno_profile->gcc_debug_gpucc : 0x146)
 #define GCC_DEBUG_DIV           0x62004         /* [3:0] divider - 1; both controllers divide by 2 */
 #define GCC_DEBUG_CBCR          0x62008
 #define GCC_XO_DIV4_CBCR        0x6200c         /* the counter's time base: the crystal / 4, 4.8 MHz */
@@ -676,9 +585,9 @@ measure_quietly(uint32_t select)
 {
 	uint32_t hz;
 
-	quiet = true;
+	adreno_quiet = true;
 	hz = measure(select);
-	quiet = false;
+	adreno_quiet = false;
 	return hz;
 }
 
@@ -1478,7 +1387,7 @@ zap_header(uint64_t *phys)
 	uint64_t size = 0;
 	uint32_t segments, hashes;
 
-	header = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", "a660_zap.mdt", &size);
+	header = image_file(adreno_profile ? adreno_profile->firmware_directory : "fw", "a660_zap.mdt", &size);
 	if (header == NULL) {
 		return false;
 	}
@@ -1578,7 +1487,7 @@ step_gmu_space(void)
 		return false;
 	}
 	announce("find the GMU's firmware, fw/a660_gmu.bin, in the small image, and make the memory it asks for");
-	gmu_firmware = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", "a660_gmu.bin", &gmu_firmware_size);
+	gmu_firmware = image_file(adreno_profile ? adreno_profile->firmware_directory : "fw", "a660_gmu.bin", &gmu_firmware_size);
 	if (gmu_firmware == NULL) {
 		return false;
 	}
@@ -1711,7 +1620,7 @@ step_gmu_firmware(void)
 #define GMU_RSCC_CONTROL_REQ    GMU_WORD(0x9307)
 #define GMU_AO_AHB_FENCE_CTRL   GMU_WORD(0x9310)
 #define GMU_AHB_FENCE_RANGE_0   GMU_WORD(0x9311)
-#define GMU_CHIP                (gpu_profile ? adreno642_gmu_chip_id(gpu_profile->chip_id) : 0x06035000)
+#define GMU_CHIP                (adreno_profile ? adreno642_gmu_chip_id(adreno_profile->chip_id) : 0x06035000)
 #define GMU_STARTED_MASK        0x1ff           /* of fw_init_result, for firmware newer than core 0x20010004 */
 #define GMU_STARTED             0x100
 #define GMU_FAILED              0xe00
@@ -2138,10 +2047,10 @@ step_core_power(void)
 	uint16_t gfx[16], cx[16], mx[16];
 	unsigned gfx_levels, cx_levels, mx_levels;
 
-	if (gpu_profile == NULL) {
+	if (adreno_profile == NULL) {
 		return false;           /* (the driver does not start without one: darwin_adreno_init) */
 	}
-	speeds = gpu_profile->speeds;
+	speeds = adreno_profile->speeds;
 
 	if (!cx_ready() || !gmu_talks) {
 		return false;
@@ -2151,8 +2060,8 @@ step_core_power(void)
 		step_say("RPMh's list lacks one of the rails\n");
 		return false;
 	}
-	perf.gpu_levels = gpu_profile->speed_count;
-	vote[2] = gpu_profile->default_speed;
+	perf.gpu_levels = adreno_profile->speed_count;
+	vote[2] = adreno_profile->default_speed;
 	for (unsigned i = 0; i < perf.gpu_levels; i++) {
 		perf.gpu[i].khz = speeds[i].khz;
 		perf.gpu[i].acd = 0xffffffff;           /* no adaptive clocking */
@@ -2428,7 +2337,7 @@ step_core_space(void)
 		printf("adreno: gpu_private=1: the ring and the fences are the core's privileged accesses' alone\n");
 	}
 	announce("make the 3D core's memory: its ring, its microcode (fw/a660_sqe.fw), a page to try writing to");
-	microcode = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", "a660_sqe.fw", &size);
+	microcode = image_file(adreno_profile ? adreno_profile->firmware_directory : "fw", "a660_sqe.fw", &size);
 	if (microcode == NULL || size < 8 || size > 0x40000 ||
 	    !block_new(&core_space, &core_ring, CORE_RING_ADDRESS, CORE_RING_SIZE, kernels) ||
 	    !block_new(&core_space, &core_sqe, CORE_SQE_ADDRESS, (uint32_t)size - 4, PTE_CORE | PTE_READ_ONLY) ||
@@ -2510,7 +2419,7 @@ step_zap_load(void)
 	announce("ask TrustZone to give up a zap shader that a kernel before this one may have left");
 	step_say("%s\n", zap_unload() ? "TrustZone has given up what it had (it says so with none, too)" :
 	    "TRUSTZONE DOES NOT GIVE IT UP: the next answers tell whether it keeps one");
-	segment = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", "a660_zap.b02", &size);
+	segment = image_file(adreno_profile ? adreno_profile->firmware_directory : "fw", "a660_zap.b02", &size);
 	if (segment == NULL || size == 0 || size > 0x1000) {
 		return false;
 	}
@@ -2522,8 +2431,8 @@ step_zap_load(void)
 	if (scm("to take the zap shader's signature", SCM_64 | SCM_SIP | SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, PAS_GPU,
 	    header, 0, &answer) != 0 || answer != 0) {
 		step_say("TrustZone does not take the signature (%#llx)\n", answer);
-		if (gpu_profile != NULL && gpu_profile->zap_must_authenticate) {
-			printf("adreno: %s: authentication not confirmed; GPU startup stops\n", gpu_profile->board);
+		if (adreno_profile != NULL && adreno_profile->zap_must_authenticate) {
+			printf("adreno: %s: authentication not confirmed; GPU startup stops\n", adreno_profile->board);
 			return false;
 		}
 		printf("adreno: using the zap shader presumed to remain from before\n");
@@ -2533,8 +2442,8 @@ step_zap_load(void)
 	if (scm("where the image will be", SCM_64 | SCM_SIP | SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, PAS_GPU, ZAP_MEMORY, 0x1000,
 	    &answer) != 0 || answer != 0) {
 		step_say("TrustZone does not take the place (%#llx)\n", answer);
-		if (gpu_profile != NULL && gpu_profile->zap_must_authenticate) {
-			printf("adreno: %s: zap memory setup not confirmed; GPU startup stops\n", gpu_profile->board);
+		if (adreno_profile != NULL && adreno_profile->zap_must_authenticate) {
+			printf("adreno: %s: zap memory setup not confirmed; GPU startup stops\n", adreno_profile->board);
 			return false;
 		}
 		printf("adreno: using the zap shader presumed to remain from before\n");
@@ -2649,7 +2558,7 @@ step_core_start(void)
 	put(&gpu, "cp_roq_thresholds_1", CP_ROQ_THRESHOLDS_1, 0x8040362c);
 	put(&gpu, "cp_lpac_prog_fifo_size", CP_LPAC_PROG_FIFO_SIZE, 0x20);
 	put(&gpu, "cp_mem_pool_size", CP_MEM_POOL_SIZE, 128);
-	put(&gpu, "pc_dbg_eco_cntl", PC_DBG_ECO_CNTL, (gpu_profile ? gpu_profile->primitive_fifo : 0x00200000) | 0x200);
+	put(&gpu, "pc_dbg_eco_cntl", PC_DBG_ECO_CNTL, (adreno_profile ? adreno_profile->primitive_fifo : 0x00200000) | 0x200);
 	put(&gpu, "cp_ahb_cntl", CP_AHB_CNTL, 1);
 	/*
 	 * How textures in the GPU's own tiled and compressed layouts are laid out in memory (Linux's
@@ -2662,11 +2571,11 @@ step_core_start(void)
 	put(&gpu, "uche_mode_cntl", GPU_WORD(0x0e01), 1u << 21);
 	put(&gpu, "rbbm_nc_mode_cntl", GPU_WORD(0x0534), 1);
 	put(&gpu, "rbbm_perfctr_cntl", RBBM_PERFCTR_CNTL, 1);
-	put(&gpu, "rbbm_interface_hang_int_cntl", RBBM_INTERFACE_HANG_INT_CNTL, 1u << 30 | (gpu_profile ? gpu_profile->hang_cycles : 0x1fffff));
+	put(&gpu, "rbbm_interface_hang_int_cntl", RBBM_INTERFACE_HANG_INT_CNTL, 1u << 30 | (adreno_profile ? adreno_profile->hang_cycles : 0x1fffff));
 	put(&gpu, "uche_client_pf", UCHE_CLIENT_PF, 1u << 7 | 1);
 	/* a6xx_start: A642 uses the A660 dual queue / almost-full configuration. */
-	if (gpu_profile != NULL && gpu_profile->uche_cmdq_config != 0) {
-		put(&gpu, "uche_cmdq_config", GPU_WORD(0x0e3c), gpu_profile->uche_cmdq_config);
+	if (adreno_profile != NULL && adreno_profile->uche_cmdq_config != 0) {
+		put(&gpu, "uche_cmdq_config", GPU_WORD(0x0e3c), adreno_profile->uche_cmdq_config);
 	}
 	core_protect();
 	put(&gpu, "cp_chicken_dbg", CP_CHICKEN_DBG, 1);
@@ -3175,7 +3084,7 @@ darwin_adreno_quiesce(void)
  * (darwin_gpu_recover() below, which says what is done and which source says so). Without it
  * such a submission is only reported, and the GPU stays stopped.
  */
-#define GPU_CHIP_ID             (gpu_profile ? (uint64_t)gpu_profile->chip_id : 0x06030500ull)
+#define GPU_CHIP_ID             (adreno_profile ? (uint64_t)adreno_profile->chip_id : 0x06030500ull)
 #define GPU_ADDRESSES_START     0x20000000ull   /* above everything the steps use; below 4 GB, as Linux keeps them */
 #define GPU_ADDRESSES_SIZE      0xe0000000ull
 #define GPU_FENCE_AT            0x40            /* in the scratch page */
@@ -3301,7 +3210,7 @@ darwin_gpu_stop(void)
 		uint32_t waited = 0;
 
 		gpu_kept = false;                       /* (nothing more is taken) */
-		quiet = false;
+		adreno_quiet = false;
 		/*
 		 * What the core has been given, it finishes first: told to slumber in the middle of a
 		 * frame, the GMU may not answer. Half a second at the most; then its bus is halted
@@ -3355,7 +3264,7 @@ darwin_adreno_core_mhz(void)
 bool
 darwin_gpu_parameter(uint32_t which, uint64_t *value)
 {
-	if (gpu_profile == NULL) { return false; }
+	if (adreno_profile == NULL) { return false; }
 	switch (which) {
 	case 0x01:                              /* GPU_ID: none, the chip ID says it */
 	case 0x06:                              /* GMEM_BASE */
@@ -3366,7 +3275,7 @@ darwin_gpu_parameter(uint32_t which, uint64_t *value)
 		*value = 0;
 		return true;
 	case 0x02:                              /* GMEM_SIZE */
-		*value = gpu_profile->gmem_bytes;
+		*value = adreno_profile->gmem_bytes;
 		return true;
 	case 0x03:                              /* CHIP_ID, with the speed bin above it */
 		*value = GPU_CHIP_ID | (uint64_t)speed_bin << 32;
@@ -3381,7 +3290,7 @@ darwin_gpu_parameter(uint32_t which, uint64_t *value)
 		*value = 1;
 		return true;
 	case 0x10:                              /* HIGHEST_BANK_BIT */
-		*value = gpu_profile->highest_bank_bit;
+		*value = adreno_profile->highest_bank_bit;
 		return true;
 	case 0x12:                              /* UBWC_SWIZZLE */
 		*value = 6;
@@ -3948,11 +3857,11 @@ darwin_gpu_recover(void)
 		printf("adreno: gpu: THE 3D CORE DOES NOT TAKE COMMANDS AGAIN after the reset: it is given up for this run, as it "
 		    "would have been without gpu_recover=1\n");
 		wr(gmu.base + GMU_PWR_COL_KEEPALIVE, 0);
-		quiet = true;
+		adreno_quiet = true;
 		return false;
 	}
 	wr(gmu.base + GMU_PWR_COL_KEEPALIVE, 0);
-	quiet = true;                           /* (cx_ready() measures a clock, and measure_quietly() ends by clearing this) */
+	adreno_quiet = true;                           /* (cx_ready() measures a clock, and measure_quietly() ends by clearing this) */
 
 	/*
 	 * And everything the core had been given is given up: the word by which it says how far it
@@ -4034,11 +3943,11 @@ start_by_itself(void)
 {
 	static const char *const files[] = { "a660_gmu.bin", "a660_sqe.fw", "a660_zap.mdt", "a660_zap.b02" };
 	/* where the steps read it from: the profile's firmware directory (gpu { } firmware) */
-	const char *directory = gpu_profile ? gpu_profile->firmware_directory : "fw";
+	const char *directory = adreno_profile ? adreno_profile->firmware_directory : "fw";
 	const char *missing = NULL;
 	uint64_t size;
 
-	if (gpu_profile == NULL) {
+	if (adreno_profile == NULL) {
 		printf("adreno: THE GPU IS NOT STARTED: this board has no GPU profile\n");
 		return false;
 	}
@@ -4106,19 +4015,19 @@ darwin_adreno_init(void)
 	if (!darwin_board_has(DARWIN_HAS_GPU_A660)) {
 		return;                 /* no Adreno on this board: nothing to say */
 	}
-	gpu_profile = adreno_profile_for_board();
-	if (gpu_profile == NULL) {
+	adreno_profile = adreno_profile_for_board();
+	if (adreno_profile == NULL) {
 		printf("adreno: disabled: the board lists \"gpu-a660\" but its board.dts has no usable gpu { } section\n");
 		return;
 	}
 	if (!blocks_of_board()) {
 		printf("adreno: disabled: the SoC file does not say where the GPU's blocks are (adreno { }, clocks { }, rpmh { })\n");
-		gpu_profile = NULL;
+		adreno_profile = NULL;
 		return;
 	}
-	printf("adreno: %s: %s (chip %#x), %u speeds up to %u MHz, default %u MHz\n", gpu_profile->board, gpu_profile->model,
-	    gpu_profile->chip_id, gpu_profile->speed_count - 1, gpu_profile->speeds[gpu_profile->speed_count - 1].khz / 1000,
-	    gpu_profile->speeds[gpu_profile->default_speed].khz / 1000);
+	printf("adreno: %s: %s (chip %#x), %u speeds up to %u MHz, default %u MHz\n", adreno_profile->board, adreno_profile->model,
+	    adreno_profile->chip_id, adreno_profile->speed_count - 1, adreno_profile->speeds[adreno_profile->speed_count - 1].khz / 1000,
+	    adreno_profile->speeds[adreno_profile->default_speed].khz / 1000);
 
 	if (!PE_parse_boot_argn("adreno", &last_step, sizeof(last_step))) {
 		if (!(PE_parse_boot_argn("gpu", &only, sizeof(only)) && only) || !start_by_itself()) {
@@ -4165,7 +4074,7 @@ darwin_adreno_init(void)
 			/* before any client exists: gpu_address_span() must not change under a live buffer */
 			PE_parse_boot_argn("gpu_va", &gpu_va, sizeof(gpu_va));
 			gpu_kept = true;
-			quiet = true;
+			adreno_quiet = true;
 			printf("adreno: THE GPU STAYS ON for the system to draw with: the service DarwinGPU\n");
 			if (gpu_va != 0) {
 				printf("adreno: the 3D core's addresses: %#llx..%#llx are the kernel's to give, "

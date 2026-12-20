@@ -223,8 +223,8 @@ phone(void)
 {
 	board = "phone-video";
 	fake_delay_divisor = 100;
-	gpu_profile = adreno_profile_for_board();
-	CHECK(gpu_profile != NULL && blocks_of_board(), "the test's phone has a GPU and says where its blocks are");
+	adreno_profile = adreno_profile_for_board();
+	CHECK(adreno_profile != NULL && blocks_of_board(), "the test's phone has a GPU and says where its blocks are");
 	CHECK(gcc.phys == GCC && gpucc.phys == GPUCC && gmu.phys == GMU && smmu.phys == SMMU,
 	    "the model is where the phone's SoC file puts the blocks");
 	bringup.pause_ms = 0;
