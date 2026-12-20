@@ -176,13 +176,13 @@ F:	drivers/iokit/BoardGPU.cpp
 F:	drivers/iokit/MiniIOSurface.cpp
 F:	drivers/iokit/MiniIOSurface.h
 F:	drivers/iokit/MiniIOMobileFramebuffer.cpp
-F:	components/metal/
+F:	graphics/arcturus/
 T:	workbench/adreno_driver_test.c
 T:	workbench/board_test.c
-T:	components/metal/plugin/Makefile (make -C components/metal/plugin test)
+T:	graphics/arcturus/Makefile (make -C graphics/arcturus test)
 D:	Documentation/metal-glass.md
 D:	Documentation/metal-plugin.md
-K:	gpu-a660; gpu=, metal=
+K:	gpu-a660; gpu=, metal=, metal_cpu=
 
 HAPTICS
 F:	drivers/board/haptic.c

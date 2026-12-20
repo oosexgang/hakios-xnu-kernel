@@ -4,9 +4,50 @@
 
 # Arcturus Engine
 
-High-throughput userspace GPU execution engine, PM4 command stream compiler, and adaptive tile-memory scheduler targeting Qualcomm Adreno A6xx/A7xx GPUs on **darwin**.
+Userspace graphics engine for **darwin**: Metal's command model, Apple's shaders and the textures on one side, and on the other an executor that does the work. There are two:
 
-Arcturus Engine translates high-level graphics and compute workloads directly into native Adreno PM4 Indirect Buffer streams, driving hardware submission via the kernel DRM/MSM transport (`iokit_transport.cpp` / `gpu.cpp`) without an intermediate Vulkan or OpenGL driver layer.
+| Executor | What it needs | State |
+|---|---|---|
+| Adreno | a GPU with the registers of `a6xx.hpp`, today the Adreno 642L | draws the home screen on the POCO X5 Pro |
+| The processor | nothing but the phone's cores | agrees with an Apple GPU on a Mac (`make compare`); draws iOS on the POCO X5 Pro with its GPU off, **slowly: 10 to 20 frames a second** |
+
+On the Adreno the engine writes PM4 command streams itself and submits them through the kernel (`iokit_transport.cpp`, `gpu.cpp`), with no Vulkan or OpenGL driver in between.
+
+## A phone without a supported Adreno
+
+The processor's device runs the same shaders, passes, blits and kernels with no GPU at all. On a phone with `metal=1` it is taken when the kernel has started no GPU this engine drives: the kernel's service for it is then not there, and no register is touched to find out.
+
+- `metal_cpu=1` asks for the processor whatever the GPU is, `metal_cpu=0` for the GPU or no device at all;
+- in a program: `arcturus_engine_open_processor()`, or `ARCTURUS_ENGINE_PROCESSOR=1` in the environment of one that calls `arcturus_engine_open()`. `ARCTURUS_ENGINE_THREADS=N` sets how many threads it uses.
+
+One full layer of 1080 by 2400, in milliseconds on an Apple M1 Pro (`compare --speed`):
+
+| Layer | Eight cores | One core |
+|---|---|---|
+| one colour | 0.4 | 0.8 |
+| a colour blended | 1.2 | 3.9 |
+| a gradient | 1.8 | 9.5 |
+| an image | 2.7 | 15 |
+| an image tinted and blended | 4.6 | 21 |
+| an image with round corners | 7.0 | 28 |
+| nine samples a pixel | 27 | 128 |
+| nine samples a pixel, half floats (a blur's own format) | | 174 |
+
+A phone's processor is several times slower. On the POCO X5 Pro (`gpu=0 metal=1`, 20 December 2026) a frame of the home screen took 85 to 160 ms, and what moves is not smooth: this is a way to see and use a phone whose GPU has no driver, not a replacement for one.
+
+Colours laid down whole, rows of pixels and images at their own size have short ways of their own. They give the same bytes as the long way: `processor_takes_short_ways_to_the_same_bytes` draws scenes at random both ways (`ARCTURUS_ENGINE_ROUNDS=N` for more of them), and `ARCTURUS_ENGINE_SHORT=0` turns the short ways off.
+
+What keeps it from harming the phone:
+
+- **Heat.** Once a second while it draws, the engine reads `hw.thermal` (it never writes it). Where the kernel slows the cores itself (`thermal=2`) that is left to it, until it can go no slower. Otherwise at `trip` the engine gives up one thread a look, and at `clear` it takes them back one at a time. At `critical` one thread is left. A phone with no thermometer the kernel can read gets half of its cores.
+- **A server that keeps dying.** When `backboardd` or `SpringBoard` has started on the processor four times within three minutes, the next start gets no device, and CoreAnimation's own software drawing is used until the next boot.
+
+- **The battery.** On a phone half of the cores draw, unless the boot argument `metal_threads=N` (1 to 16) says otherwise. With all seven the POCO X5 Pro stopped charging on its cable and restarted by itself after three minutes; why is not known. With three it drew about as fast and reached the end of its five minutes.
+- **A queue that grows.** A program may commit a frame before the last is drawn, and Metal lets 64 wait. Here a commit waits until two at most are ahead (`Transport::catchUp()`): on the first run on a phone, without that, a touch was seen 18 seconds later.
+
+`metal_fps=1` prints how many command buffers the processor drew, how long each took, with how many threads, what the battery gives meanwhile, and which shaders took the time.
+
+A Mali, a PowerVR or a newer Adreno gets its speed from an executor of its own: a compiler behind `src/compile.hpp` (`Backend`), what its work is made into beside `Recorder` in `cpu.hpp`, and a kernel driver for the chip. None of those exists yet. `target.hpp` says which executor a process uses, and the shader cache keeps the executors' files apart.
 
 ---
 
@@ -66,8 +107,8 @@ Arcturus Engine translates high-level graphics and compute workloads directly in
 | Path | Description |
 |---|---|
 | `assets/` | Project branding & banners (`banner.jpg`, `banner.svg`) |
-| `include/arcturus-engine/` | Public C ABI (`arcturus_engine.h`) and internal C++ headers (`a6xx.hpp`, `pm4.hpp`, `gpu.hpp`, `command.hpp`, `render.hpp`, `compute.hpp`, `texture.hpp`, `compiler.hpp`, `kernel.hpp`, `metallib.hpp`, `fake_gpu.hpp`) |
-| `src/` | Core C++17 implementation (`render.cpp`, `command.cpp`, `compute.cpp`, `texture.cpp`, `compiler.cpp`, `link.cpp`, `metallib.cpp`, `pm4.cpp`, `gpu.cpp`, `iokit_transport.cpp`, `c_api.cpp`, `fake_gpu.cpp`) |
+| `include/arcturus-engine/` | Public C ABI (`arcturus_engine.h`) and internal C++ headers (`a6xx.hpp`, `pm4.hpp`, `gpu.hpp`, `command.hpp`, `render.hpp`, `compute.hpp`, `texture.hpp`, `compiler.hpp`, `target.hpp`, `cpu.hpp`, `kernel.hpp`, `metallib.hpp`, `fake_gpu.hpp`) |
+| `src/` | Core C++17 implementation (`render.cpp`, `command.cpp`, `compute.cpp`, `texture.cpp`, `compiler.cpp`, `link.cpp`, `metallib.cpp`, `pm4.cpp`, `gpu.cpp`, `iokit_transport.cpp`, `c_api.cpp`, `fake_gpu.cpp`), the Adreno's half of the compiler (`compile_adreno.cpp`) and the processor's executor (`cpu_*.cpp`) |
 | `runtime/` | Apple OS compositor/graphics runtime layer (`ArcturusEngine.m`, `ArcturusEngineCA.m`, `ArcturusEngine.plist`) and runtime integration checks (`runtime/validation/`) |
 | `validation/` | Host unit & regression validation suite (`render_test.cpp`, `a6xx_test.cpp`, `command_test.cpp`, `texture_test.cpp`, `ubwc_test.cpp`, etc.) plus IR/bitcode test fixtures |
 | `helper/` | Rust CLI & library (`arcturus-helper`) for `.stage`/`.kernel` cache inspection, pruning, warmup status, and live log analysis |
@@ -86,6 +127,8 @@ make helper          # Build release binary of arcturus-helper
 make tsan            # Run suite under ThreadSanitizer
 make asan            # Run suite under AddressSanitizer
 ```
+
+On a Mac with a Mesa built for it, `make compare MESA=1` runs the same Metal source on the processor's device and on the Mac's own GPU, and compares expressions, kernels, textures and pictures.
 
 With a host Mesa build (`tools/mk-mesa-host.sh`):
 ```sh

@@ -17,6 +17,21 @@ tags yet, so the current work is one section.
   the payload under its 64 MB. Tried against a stand-in for the phone, **not on one yet**.
   ([metal-plugin.md](Documentation/metal-plugin.md))
 
+- **The graphics engine no longer needs an Adreno.** Arcturus has a second way to run Metal: the phone's own processor.
+  With `metal=1` the GPU draws where the engine drives it, and the processor on every other phone, with nothing to set;
+  `metal_cpu=1` asks for the processor anywhere and `metal_cpu=0` forbids it. It runs the same shaders and passes and is
+  slower than a GPU. Against a Mac's real GPU 177 comparisons of shaders, textures and pictures agree. On the POCO X5 Pro
+  with its GPU off iOS starts and draws this way, at 10 to 20 frames a second: usable, not smooth. Mali and other GPUs
+  still have no driver of their own; where one goes is in [the engine's README](graphics/arcturus/README.md). The
+  Adreno's machine code is what it was, on the 3398 iOS shaders compared before and after.
+- **Drawing with the processor, faster and kinder to the phone.** A layer of one colour costs a tenth to a thirtieth of
+  what it did on one core, an image or a gradient a third to a half; a blur costs what it did. The short ways
+  give the same bytes as the long one, on 8000 pictures made at random. While the phone is hot the engine draws with
+  fewer cores, on a phone with no thermometer with half of them, and a window server that dies four times within three
+  minutes is left to CoreAnimation's own software drawing until the next boot. What is painted over is not drawn, and no
+  more than two frames wait their turn: on a phone, without that, a touch was seen up to 18 seconds later. Half of a
+  phone's cores draw, or as many as the new boot argument `metal_threads` says: with all of them the POCO restarted by
+  itself once, and was no faster.
 - **Two shader functions corrected, on the Adreno too.** Packing and unpacking sRGB colours left out the sRGB curve, and
   asking a texture for its level of detail read a pixel instead. No shader of the home screen uses either.
 

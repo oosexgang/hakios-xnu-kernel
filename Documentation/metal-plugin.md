@@ -68,12 +68,16 @@ BENCH_RAMDISK="$IOS/root26-darwin.apfs" BENCH_CMDLINE="gpu=1 metal=1 wifi=1 root
 ```
 
 Notes:
+- With `metal=1` alone, a phone whose GPU the engine does not drive, or whose GPU did not start, is drawn by its processor:
+  neither `gpu=1` nor a supported Adreno is needed. `metal_cpu=1` asks for that on any phone, and `metal_cpu=0` forbids it
+  (no GPU, no device). It is slower than a GPU: 10 to 20 frames a second on the POCO X5 Pro. Half of the cores draw; `metal_threads=N` sets another number. The log's line
+  `device: Processor (Arcturus Engine 2.0)` says that it was taken, and the line before it why.
 - `root_apfs=ufs_darwin ufs=2 bootcpu=7` make the system on the flash the root (init's flash_root): the kernel reads
   the `darwin` partition through the loader (`ufs=2`) from a core of its own (`bootcpu=7`). Without them init runs
   the small image's rc as for a RAM boot and stops at `/sbin/launchd.darwin: No such file or directory`.
 - A FocalTech unit of redwood (straps gpio96=1, gpio68=0) needs its touch firmware built into the kernel:
   `tools/mk-focaltech-fw.py focaltech_ts_fw_m20.bin $XNU_SRC/bsd/dev/board/focaltech_fw.h` from the phone's
-  `/vendor/firmware`, then `kernel/build.sh`; without it the log says `focaltech: no firmware built in`.
+  `/vendor/firmware`, then `kernel/build.sh`; without it the log says `focaltech: no firmware`.
 - `--metal` keeps 280 Metal libraries, CoreAnimation's among them. That puts the image past fastboot's
   4 GiB - 1, so it is for the flash (`darwin-write.py`).
 - A new plug-in needs only a new small image. The system image links to it and does not change.

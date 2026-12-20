@@ -3494,19 +3494,29 @@ publishAccelerator(IOService * provider)
 	bool hasMetal = PE_parse_boot_argn("metal", &metal, sizeof(metal)) && metal != 0;
 	bool hasArcturus = !hasMetal && PE_parse_boot_argn("arcturus", &metal, sizeof(metal)) && metal != 0;
 
+	/* metal_cpu=1: with metal=1, the phone's processor draws whatever the GPU is; metal_cpu=0: it never does; not given: the GPU
+	 * draws where the engine drives it and the processor on every other phone (slower than a GPU).
+	 * The plug-in reads it for itself and decides; here it is for who looks at the service. */
+	uint32_t onProcessor = 2;
+	const char * renderer;
+
+	if (!PE_parse_boot_argn("metal_cpu", &onProcessor, sizeof(onProcessor))) {
+		onProcessor = 2;
+	}
+	renderer = onProcessor == 1 ? "processor" : onProcessor == 0 ? "GPU" : "GPU or processor";
 	gAcceleratorTakesProperties = hasMetal || hasArcturus;
 	if (accelerator != NULL && accelerator->init() && accelerator->attach(provider)) {
 		accelerator->setName("sgx");
 		accelerator->setProperty("ArcturusEngineVersion", "2.0-arcturus");
-		accelerator->setProperty("ArcturusRenderer", "Adreno 642L Tile-First");
+		accelerator->setProperty("ArcturusRenderer", renderer);
 		/* (before registerService: whoever finds the service finds it with them) */
 		if (gAcceleratorTakesProperties) {
 			accelerator->setProperty(kAcceleratorPluginNameKey, kAcceleratorPluginName);
 			accelerator->setProperty(kAcceleratorPluginClassNameKey, kAcceleratorPluginClassName);
 			/* the first line to look for in the log of such a boot */
-			IOLog("ArcturusEngine: %s=%u: bound ArcturusDevice via ArcturusEngine.bundle (SM7325 Adreno 642L); "
+			IOLog("ArcturusEngine: %s=%u: bound ArcturusDevice via ArcturusEngine.bundle (%s); "
 			    "user space may remove or restore " kAcceleratorPluginNameKey " and " kAcceleratorPluginClassNameKey "\n",
-			    hasArcturus ? "arcturus" : "metal", metal);
+			    hasArcturus ? "arcturus" : "metal", metal, renderer);
 		}
 		accelerator->registerService();
 	}
