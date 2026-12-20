@@ -13,6 +13,8 @@
  *   REMOTE, REMOTE_LOUD     "the modem", "THE MODEM"
  *   REMOTE_HOST             its number in the shared memory (the device tree's qcom,remote-pid)
  *   REMOTE_CLIENT           its number at the doorbells (board/ipc.h)
+ *   REMOTE_IMAGE            its image's name to the always-on processor ("modem")
+ *   REMOTE_GLINK_BELL       true if nobody listens for its ring for GLINK yet (the boot chain does for the Wi-Fi DSP's)
  *   ITEM_SMP2P_OURS, ITEM_SMP2P_THEIRS, ITEM_CRASH_REASON   its items there (qcom,smem, qcom,smem-id)
  */
 #ifndef DARWIN_REMOTEPROC_H
@@ -21,6 +23,7 @@
 #include "bringup.h"
 #include "board.h"
 #include "ipc.h"
+#include "mdt_loader.h"
 #include "scm.h"
 #include "soc.h"
 #include "smp2p_side.h"
@@ -28,6 +31,9 @@
 
 #define SMEM_US                 0               /* the application processors' number in the shared memory */
 #define SMEM_PHYS               (darwin_board()->ipc.smem)      /* where that is: the SoC file's ipc { } */
+
+static bool dsp_started;                /* TrustZone has let it out of reset, and has not shut it down since */
+static bool stopped_by_its_word;        /* the shutdown last asked for was of a DSP that had acknowledged a stop */
 
 /* ---- its items in the shared memory ---------------------------------------------------------------- */
 
@@ -70,6 +76,32 @@ static void __attribute__((unused))
 show_partition(void)
 {
 	show_partition_of("us and " REMOTE, SMEM_US, REMOTE_HOST);
+}
+
+/* What is at the bottom of our partition, entry by entry, as it is now. */
+static void __attribute__((unused))
+show_partition_bottom(void)
+{
+	uint32_t cacheline = 0, size = 0, partition = darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &cacheline, &size);
+	struct smem_partition header;
+	struct smem_entry entry;
+
+	if (partition == 0 || !darwin_soc_smem_peek(partition, &header, sizeof(header))) {
+		return;
+	}
+	printf(BRINGUP_OF ": %u: the partition's header: hosts %u and %u, size %#x, free from the bottom at +%#x, from the top at +%#x; "
+	    "the table's line size %u\n", step, header.host0, header.host1, header.size, header.free_uncached, header.free_cached, cacheline);
+	for (uint32_t at = sizeof(header), n = 0; at + sizeof(entry) <= header.size && n < 8; n++) {
+		if (!darwin_soc_smem_peek(partition + at, &entry, sizeof(entry))) {
+			break;
+		}
+		printf(BRINGUP_OF ": %u:   +%#x: canary %#x item %u size %u padding %u/%u\n", step, at, entry.canary, entry.item, entry.size,
+		    entry.padding_data, entry.padding_header);
+		if (entry.canary != SMEM_CANARY) {
+			break;
+		}
+		at += sizeof(entry) + entry.padding_header + entry.size;
+	}
 }
 
 /*
@@ -216,6 +248,46 @@ dsp_ask_to_stop(uint32_t bound_ms)
 	return smp2p_stopped(how);
 }
 
+/*
+ * Our item there, made in our partition if no kernel before this one has (everything in the shared memory stays until the phone is
+ * restarted), and filled in with these words.
+ */
+static bool __attribute__((unused))
+our_words_ready(const struct smp2p_word *words, uint32_t count)
+{
+	uint32_t cacheline = 0, size = 0, partition = darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &cacheline, &size);
+	struct smp2p ours;
+
+	if (partition == 0) {
+		printf(BRINGUP_OF ": %u: there is no such partition\n", step);
+		return false;
+	}
+	dsp.area = darwin_soc_smem();
+	if (smp2p_find_ours(&dsp) != 0) {
+		printf(BRINGUP_OF ": %u: item %u is there, at %#x: a kernel before this one made it, and it is used again\n", step,
+		    ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
+	} else {
+		if (!our_item_make(partition, ITEM_SMP2P_OURS, sizeof(struct smp2p))) {
+			return false;
+		}
+		if (smp2p_find_ours(&dsp) == 0) {
+			printf(BRINGUP_OF ": %u: THE ITEM IS NOT FOUND where it was just made\n", step);
+			return false;
+		}
+		printf(BRINGUP_OF ": %u: item %u made, at %#x\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
+	}
+	snprintf(last_write, sizeof(last_write), "step %u filled in our SMP2P item", step);
+	hold(true);
+	need(&ipcc);
+	dsp.doorbells = ipcc.base;
+	if (!smp2p_fill(&dsp, words, count) || !smp2p_ours(&dsp, &ours)) {
+		printf(BRINGUP_OF ": %u: OUR ITEM DOES NOT READ BACK AS WRITTEN\n", step);
+		return false;
+	}
+	show_words("our item reads back", &ours);
+	return true;
+}
+
 /* ---- the always-on processor, and TrustZone -------------------------------------------------------------- */
 
 /* A message to the always-on processor (board/soc.c), which has to hear of an image before it is started. */
@@ -322,6 +394,148 @@ static int32_t __attribute__((unused))
 scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t *answer)
 {
 	return scm4(what, function, arguments, first, second, third, 0, answer);
+}
+
+/* ---- the start, and what is seen of it -------------------------------------------------------------------- */
+
+/*
+ * Before the start: its rings from before this kernel are told that they have been heard (nobody answered them, and a ring after the
+ * start is to be this DSP's; another processor's is its own driver's), and its rings are listened for from here on. (The boot chain
+ * listens for the Wi-Fi DSP's GLINK ring and for no other: without this a ring leaves no trace.)
+ */
+static void __attribute__((unused))
+remote_listen(void)
+{
+	uint32_t rang;
+
+	need(&ipcc);
+	for (unsigned i = 0; i < 8 && (rang = rd(ipcc.base + IPCC_RECEIVED)) != IPCC_NOBODY && rang >> 16 == REMOTE_CLIENT; i++) {
+		put(&ipcc, "heard", IPCC_CLEAR, rang);
+	}
+	put(&ipcc, "listened for", IPCC_ENABLE, REMOTE_CLIENT << 16 | IPCC_SMP2P);
+	if (REMOTE_GLINK_BELL) {
+		put(&ipcc, "listened for", IPCC_ENABLE, REMOTE_CLIENT << 16 | IPCC_GLINK);
+	}
+	bzero(&doorbell, sizeof(doorbell));
+}
+
+/*
+ * The always-on processor told that the image is there, and TrustZone asked to authenticate it and to let the DSP out of reset. When that
+ * was: *started. Under the driver's lock, with whatever power and memory the DSP needs given before. Linux's order (qcom_q6v5_pas.c).
+ */
+static bool __attribute__((unused))
+remote_start(struct darwin_mdt_image *image, uint64_t *started)
+{
+	if (!mailbox_send("{class: image, res: load_state, name: " REMOTE_IMAGE ", val: on}")) {
+		return false;
+	}
+	dsp_started = darwin_mdt_start(image);
+	doorbell.since = *started = now_us();
+	if (!dsp_started) {
+		mailbox_send("{class: image, res: load_state, name: " REMOTE_IMAGE ", val: off}");
+	}
+	return dsp_started;
+}
+
+/*
+ * The DSP asked to stop, if it can be; then, whatever it says, TrustZone is to shut it down (it takes the image's memory back, cleared), and
+ * the always-on processor to know that the image is gone: it was told of one by us, or by the kernel that left the DSP running. False:
+ * TrustZone has not, and it may still run.
+ */
+static bool __attribute__((unused))
+remote_stop(struct darwin_mdt_image *image)
+{
+	stopped_by_its_word = dsp_ask_to_stop(leaving ? 2000 : 5000);
+	if (!darwin_mdt_stop(image)) {
+		return false;
+	}
+	printf(BRINGUP_OF ": %u: " REMOTE_LOUD " IS SHUT DOWN\n", step);
+	need(&ipcc);
+	wr(ipcc.base + IPCC_DISABLE, REMOTE_CLIENT << 16 | IPCC_SMP2P);
+	if (REMOTE_GLINK_BELL) {
+		wr(ipcc.base + IPCC_DISABLE, REMOTE_CLIENT << 16 | IPCC_GLINK);
+	}
+	doorbells();
+	dsp_started = false;
+	mailbox_send("{class: image, res: load_state, name: " REMOTE_IMAGE ", val: off}");
+	return true;
+}
+
+/*
+ * The shared memory and our doorbell watched after a start, every 200 microseconds, for `seconds' and, once the DSP has said that it is up,
+ * for `seconds_up' more: for its item to appear, for every change in it, for a ring; and what SMP2P's rules have us answer is answered
+ * (dsp_listen()). `before': its item as it was before the start, or NULL; it is believed again once it changes. own_power(), or NULL, is
+ * called once, when the DSP says that it has asked for its own power. True: it has said that it is up, and has not given up since;
+ * *spoke: there was a ring or a word of its at all.
+ */
+static bool __attribute__((unused))
+remote_watch(const struct smp2p *before, uint64_t started, uint32_t seconds, uint32_t seconds_up, void (*own_power)(void), bool *spoke)
+{
+	struct smp2p words, last;
+	uint64_t now, limit = started + seconds * 1000000ull;
+	uint32_t state = 0, changes = 0;
+	bool have = before != NULL, up = false, handed_over = false;
+
+	*spoke = false;
+	bzero(&last, sizeof(last));
+	if (have) {
+		last = *before;
+	}
+	while ((now = now_us()) < limit && dsp_started) {
+		doorbells();
+		*spoke = *spoke || doorbell.glink + doorbell.smp2p != 0;
+		if (!dsp_words(&words) || (have && memcmp(&words, &last, sizeof(words)) == 0)) {
+			sleep_us(200);
+			continue;
+		}
+		if (changes++ < 40) {
+			char when[64];
+
+			snprintf(when, sizeof(when), "+%llu.%03llu ms: the DSP's item %s", (now - started) / 1000, (now - started) % 1000,
+			    have ? "changes" : "APPEARS");
+			show_words(when, &words);
+		}
+		last = words;
+		have = *spoke = true;
+		dsp_listen(&words);
+		state = smp2p_state(&words);
+		if ((state & DSP_READY) && !up) {
+			up = true;
+			limit = now + seconds_up * 1000000ull;
+			printf(BRINGUP_OF ": %u: " REMOTE_LOUD " SAYS IT IS UP: \"slave-kernel\" says %#x, %llu.%03llu ms after TrustZone started it\n",
+			    step, state, (now - started) / 1000, (now - started) % 1000);
+		}
+		if ((state & DSP_HANDOVER) && !handed_over) {
+			handed_over = true;
+			printf(BRINGUP_OF ": %u: the DSP says it has asked for its own power (bit 2), %llu.%03llu ms after the start%s\n", step,
+			    (now - started) / 1000, (now - started) % 1000, own_power != NULL ? ": ours is given back" : "");
+			if (own_power != NULL) {
+				own_power();
+			}
+		}
+		if (state & DSP_FATAL) {
+			printf(BRINGUP_OF ": %u: " REMOTE_LOUD " SAYS IT HAS GIVEN UP (bit 0 of \"slave-kernel\")\n", step);
+			show_crash_reason();
+			break;
+		}
+		sleep_us(200);
+	}
+	printf(BRINGUP_OF ": %u: the watch is over after %llu ms; its doorbells heard: GLINK %u, SMP2P %u\n", step, (now_us() - started) / 1000,
+	    doorbell.glink, doorbell.smp2p);
+	if (have) {
+		show_words("at the end of the watch the DSP's item says", &last);
+	}
+	if (smp2p_ours(&dsp, &words)) {
+		show_words("and ours", &words);
+	}
+	if (state & DSP_FATAL) {
+		return false;
+	}
+	if (!up) {
+		printf(BRINGUP_OF ": %u: %s\n", step, *spoke ? REMOTE_LOUD " RUNS BUT HAS NOT SAID \"UP\"" : "NOT A WORD FROM " REMOTE_LOUD);
+		show_crash_reason();
+	}
+	return up;
 }
 
 /* A step of the audio DSP's and the modem's: the mailbox open, whoever opened it. */

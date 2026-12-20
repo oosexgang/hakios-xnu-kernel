@@ -350,6 +350,8 @@ darwin_wifi_option(const char *name)
 #define REMOTE_LOUD             "THE WI-FI DSP"
 #define REMOTE_HOST             13              /* dt: qcom,remote-pid of qcom,smp2p-wpss */
 #define REMOTE_CLIENT           IPCC_WPSS
+#define REMOTE_IMAGE            "wpss"
+#define REMOTE_GLINK_BELL       false           /* (the boot chain listens for it) */
 /* The DSP's items (dt: qcom,smem of qcom,smp2p-wpss, qcom,smem-id of qcom,wpss@8a00000). */
 #define ITEM_SMP2P_OURS         616             /* SMP2P from us to the DSP: ours to allocate, when there is something to say */
 #define ITEM_SMP2P_THEIRS       617             /* ... and from the DSP to us */
@@ -841,15 +843,13 @@ step_mailbox_open(void)
 #define OUR_WORD_RADIO          "wlan"
 
 static void glink_reset(void);
-static void link_stop(void);
+static bool link_end(void);
 
 /* ---- step 8: TrustZone takes the header ---------------------------------------------------------------- */
 
 /* The calls, as in board/adreno.c (qcom_scm.c: qcom_scm_pas_*; convention: qcom_scm-smc.c). */
 
 static LCK_MTX_DECLARE(dsp_lock, &wifi_lock_group);     /* the DSP being started or stopped */
-static bool dsp_started;                /* TrustZone has let it out of reset, and has not shut it down since */
-static bool stopped_by_its_word;        /* the shutdown last asked for was of a DSP that had acknowledged a stop */
 static uint32_t dirty;
 
 /*
@@ -876,10 +876,9 @@ dsp_shutdown(const char *why)
 			darwin_lx_stop();
 		}
 		darwin_wlfw_stop(step);                /* (what the stand-in of step 15 has to say first, while there is a link) */
-		link_stop();
+		link_end();
 	}
-	stopped_by_its_word = dsp_ask_to_stop(leaving ? 2000 : 5000);
-	if (!darwin_mdt_stop(&image)) {
+	if (!remote_stop(&image)) {
 		/* (the radio may still be in mission mode, its receive buffers in memory that is not ours once the run is over: its
 		 * stream is sent to fault, not given back to translation that goes on, nor to the pass-through it was found in) */
 		if (ours) {
@@ -887,11 +886,6 @@ dsp_shutdown(const char *why)
 		}
 		return false;
 	}
-	printf("wifi: %u: THE WI-FI DSP IS SHUT DOWN\n", step);
-	wr(ipcc.base + IPCC_DISABLE, IPCC_WPSS << 16 | IPCC_SMP2P);     /* (as the boot chain left it) */
-	doorbells();
-	dsp_started = false;
-	mailbox_send("{class: image, res: load_state, name: wpss, val: off}");
 	/*
 	 * Nobody is left to use the radio's stream. Only after a DSP of ours: with wifi=1 the radio
 	 * is shown its memory before the DSP is started, and the shutdown of an earlier kernel's
@@ -955,48 +949,14 @@ step_image(void)
 static bool
 step_our_item(void)
 {
-	struct smem_partition header;
-	struct smp2p ours;
-	uint32_t cacheline = 0, size = 0, partition;
-
-	announce("look at our partition with the DSP in the shared memory, and for an SMP2P item of ours (616) in it");
-	partition = darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &cacheline, &size);
-	if (partition == 0 || !darwin_soc_smem_peek(partition, &header, sizeof(header))) {
-		printf("wifi: %u: there is no such partition\n", step);
+	announce("look at our partition with the DSP in the shared memory, and for an SMP2P item of ours (616) in it; make it if there is none, "
+	    "with the SoC's lock for that memory around it, and fill it in: from processor 0 to 13, the entries \"master-kernel\" and \"wlan\" "
+	    "at zero, and last the version, which makes it valid; then the DSP's SMP2P doorbell, as Linux rings it");
+	show_partition();
+	if (!our_words_ready((const struct smp2p_word[]){ { OUR_WORD_STOP, 0 }, { OUR_WORD_RADIO, 0 } }, 2)) {
 		return false;
 	}
 	show_partition();
-	printf("wifi: %u: its items from the bottom end at +%#x, those from the top begin at +%#x\n", step, header.free_uncached,
-	    header.free_cached);
-	dsp.area = darwin_soc_smem();
-	if (smp2p_find_ours(&dsp) != 0) {
-		printf("wifi: %u: item %u is there, at %#x: a kernel before this one made it, and it is used again\n", step,
-		    ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
-	} else {
-		announce("make the item: the SoC's lock for the shared memory (the first access to that block) around it");
-		if (!our_item_make(partition, ITEM_SMP2P_OURS, sizeof(struct smp2p))) {
-			return false;
-		}
-		if (smp2p_find_ours(&dsp) == 0) {
-			printf("wifi: %u: THE ITEM IS NOT FOUND where it was just made\n", step);
-			return false;
-		}
-		printf("wifi: %u: item %u made, at %#x\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
-		show_partition();
-	}
-
-	announce("fill our item in (340 bytes at the address above): zeroes, then from processor 0 to 13, room for 16 entries, "
-	    "the entries \"master-kernel\" and \"wlan\" at zero, feature bit 0, and last the version, which makes it valid; "
-	    "then the DSP's SMP2P doorbell, as Linux rings it");
-	snprintf(last_write, sizeof(last_write), "step %u filled in our SMP2P item", step);
-	need(&ipcc);
-	dsp.doorbells = ipcc.base;
-	if (!smp2p_fill(&dsp, (const struct smp2p_word[]){ { OUR_WORD_STOP, 0 }, { OUR_WORD_RADIO, 0 } }, 2) || !smp2p_ours(&dsp, &ours)) {
-		printf("wifi: %u: OUR ITEM DOES NOT READ BACK AS WRITTEN\n", step);
-		return false;
-	}
-	show_words("our item reads back", &ours);
-
 	announce("see that our two marks in GLINK's descriptor are at zero before the DSP starts");
 	glink_reset();
 	return true;
@@ -1026,112 +986,33 @@ step_our_item(void)
 static bool
 step_start(void)
 {
-	struct smp2p words, last;
-	uint64_t started, now, ready_at = 0, limit;
-	uint32_t state = 0, rang, changes = 0, wait_seconds = 10;
-	bool rung, up;
-	bool have, spoke = false, handed_over = false;
+	struct smp2p before;
+	uint64_t started;
+	uint32_t wait_seconds = 10;
+	bool had, up, spoke;
 
 	if (!image.placed || !mailbox_opened) {
 		printf("wifi: %u: the image is not in place, or the mailbox not open\n", step);
 		return false;
 	}
 	PE_parse_boot_argn("wifi_wait", &wait_seconds, sizeof(wait_seconds));
-	bzero(&last, sizeof(last));
-	have = dsp_words(&last);
-	if (have) {
-		show_words("before the start, the DSP's item says (from its last run; believed again once it changes)", &last);
+	if ((had = dsp_words(&before))) {
+		show_words("before the start, the DSP's item says (from its last run; believed again once it changes)", &before);
 	}
 	announce("tell the doorbells that the DSP's rings from before this kernel have been heard and that its SMP2P ring is "
 	    "listened for, tell the always-on processor that the image is loaded, and ask TrustZone to authenticate it and let "
 	    "the DSP out of reset");
-	/* (nobody answered them, and a ring after the start is to be the DSP's; another processor's is its own driver's) */
-	for (unsigned i = 0; i < 8 && (rang = rd(ipcc.base + IPCC_RECEIVED)) != IPCC_NOBODY && rang >> 16 == IPCC_WPSS; i++) {
-		put(&ipcc, "heard", IPCC_CLEAR, rang);
-	}
-	/* (the boot chain listens for the DSP's GLINK ring and no other: without this an SMP2P ring leaves no trace) */
-	put(&ipcc, "listened for", IPCC_ENABLE, IPCC_WPSS << 16 | IPCC_SMP2P);
-	bzero(&doorbell, sizeof(doorbell));
+	remote_listen();
 	lck_mtx_lock(&dsp_lock);
-	if (!mailbox_send("{class: image, res: load_state, name: wpss, val: on}")) {
-		lck_mtx_unlock(&dsp_lock);
-		return false;
-	}
-	up = darwin_mdt_start(&image);
-	doorbell.since = started = now_us();
-	if (!up) {
-		mailbox_send("{class: image, res: load_state, name: wpss, val: off}");
-		lck_mtx_unlock(&dsp_lock);
-		return false;
-	}
-	dsp_started = true;
+	up = remote_start(&image, &started);
 	lck_mtx_unlock(&dsp_lock);
+	if (!up) {
+		return false;
+	}
 	printf("wifi: %u: TRUSTZONE HAS AUTHENTICATED THE IMAGE AND LET THE WI-FI DSP OUT OF RESET; watching the shared memory "
 	    "and our doorbell for %u s\n", step, wait_seconds);
-
-	limit = started + wait_seconds * 1000000ull;
-	for (;;) {
-		now = now_us();
-		if (now >= limit || !dsp_started) {
-			break;
-		}
-		doorbells();
-		spoke = spoke || doorbell.glink + doorbell.smp2p != 0;
-		if (dsp_words(&words) && (!have || memcmp(&words, &last, sizeof(words)) != 0)) {
-			char when[64];
-
-			snprintf(when, sizeof(when), "+%llu.%03llu ms: the DSP's item %s", (now - started) / 1000, (now - started) % 1000,
-			    have ? "changes" : "APPEARS");
-			if (changes++ < 40) {
-				show_words(when, &words);
-			}
-			last = words;
-			have = true;
-			spoke = true;
-			dsp_listen(&words);
-			state = smp2p_state(&words);
-			if ((state & DSP_READY) && ready_at == 0) {
-				ready_at = now;
-				limit = now + watch_seconds * 1000000ull;
-				printf("wifi: %u: THE WI-FI DSP SAYS IT IS UP: its entry \"slave-kernel\" says %#x (bit 1: \"error ready\"), "
-				    "%llu.%03llu ms after TrustZone started it\n", step, state, (now - started) / 1000, (now - started) % 1000);
-			}
-			if ((state & DSP_HANDOVER) && !handed_over) {
-				handed_over = true;
-				printf("wifi: %u: the DSP says it has asked for its own power (bit 2), %llu.%03llu ms after the start\n", step,
-				    (now - started) / 1000, (now - started) % 1000);
-			}
-			if (state & DSP_FATAL) {
-				printf("wifi: %u: THE WI-FI DSP SAYS IT HAS GIVEN UP (bit 0 of \"slave-kernel\")\n", step);
-				show_crash_reason();
-				break;
-			}
-		}
-		sleep_us(200);
-	}
-	if (have) {
-		show_words("at the end of the watch the DSP's item says", &last);
-	}
-	if (smp2p_ours(&dsp, &words)) {
-		show_words("and ours", &words);
-	}
-	rung = doorbell.glink + doorbell.smp2p != 0;
-	printf("wifi: %u: the watch is over after %llu ms; its doorbells heard: GLINK %u, SMP2P %u\n", step,
-	    (now_us() - started) / 1000, doorbell.glink, doorbell.smp2p);
-	if (state & DSP_FATAL) {
-		return false;
-	}
-	if (ready_at != 0) {
-		printf("wifi: %u: the DSP said it was up%s\n", step, handed_over ? ", and that it has asked for its own power" : "");
-	} else if (spoke) {
-		printf("wifi: %u: THE WI-FI DSP RUNS BUT HAS NOT SAID \"UP\": it has %s%s, with %u entries\n", step, rung ?
-		    "rung our doorbell" : "", have ? (rung ? " and has its item in the shared memory" :
-		    "its item in the shared memory") : "", last.valid);
-	} else {
-		printf("wifi: %u: NOT A WORD FROM THE DSP: no ring, and %s\n", step, have ? "its item in the shared memory is as a "
-		    "kernel before this one left it" : "no item of its in the shared memory");
-	}
-	return ready_at != 0 || spoke;
+	up = remote_watch(had ? &before : NULL, started, wait_seconds, watch_seconds, NULL, &spoke);
+	return up || spoke;
 }
 
 /* ---- GLINK ----------------------------------------------------------------------------------------------- */
@@ -1145,159 +1026,13 @@ static struct glink_channel glink_channels[CHANNELS] = {
 	[CHANNEL_QRTR] = { .name = "IPCRTR", .ours = 1, .intents = { { 0x800, 5 }, { 0x2000, 3 }, { 0x4400, 2 } } },
 };
 
-static LCK_MTX_DECLARE(glink_lock, &wifi_lock_group);
-static struct glink_link glink = {
-	.who = "wifi", .say = say, .us = SMEM_US, .them = REMOTE_HOST, .client = IPCC_WPSS,
-	.lock = &glink_lock, .channel = glink_channels, .channels = CHANNELS,
-};
-
-/* Our two marks to zero, before the Wi-Fi DSP starts: it reads our queue from the start when it comes up. */
-static void
-glink_reset(void)
-{
-	need(&ipcc);
-	glink.area = darwin_soc_smem();
-	glink.doorbells = ipcc.base;
-	hold(true);
-	darwin_glink_reset(&glink);
-}
-
-/* ---- QRTR: the Wi-Fi DSP's services, and ports of ours on its router --------------------------------- */
-
+#define LINK_LOCKS              wifi_lock_group
+#define LINK_SAY                say
 /*
- * The router is board/qrtr_router.c's; here is which link it is on. It is handed to the QMI helpers (sys/board/qrtr.h,
- * board/qmi.c), which is what speaks to the Wi-Fi firmware's service, WLFW.
+ * GLINK, the QRTR router on it, and the thread that listens; steps 12 and 13 are there too. The router is handed to the QMI helpers
+ * (sys/board/qrtr.h, board/qmi.c), which is what speaks to the Wi-Fi firmware's service, WLFW.
  */
-#include "qrtr_router.h"
-
-static LCK_MTX_DECLARE(qrtr_lock, &wifi_lock_group);    /* the router's tables */
-static LCK_MTX_DECLARE(qrtr_calling, &wifi_lock_group); /* held by the link's thread around a callback */
-static struct darwin_qrtr_router qrtr = {
-	.ops = DARWIN_QRTR_OPS, .link = &glink, .channel = CHANNEL_QRTR, .lock = &qrtr_lock, .calling = &qrtr_calling,
-};
-
-/* ---- the link's thread -------------------------------------------------------------------------------- */
-
-static volatile bool link_wanted, link_runs;
-/*
- * Until the DSP may have said something. Nothing tells us today, so: a millisecond. This is the
- * one function to change when the doorbells' interrupt can be taken (the end of this file): it
- * then blocks until the handler has seen a ring of the DSP's.
- */
-static void
-link_wait(void)
-{
-	sleep_us(1000);
-}
-
-/* Everything the DSP says once it runs: its SMP2P item, its queue, and from that the datagrams, handed on from here. */
-static void
-link_thread(__unused void *parameter, __unused wait_result_t result)
-{
-	struct smp2p words, last;
-	struct glink_packet *packet;
-	unsigned from;
-	bool gave_up = false;
-
-	bzero(&last, sizeof(last));
-	dsp_words(&last);
-	while (link_wanted) {
-		link_wait();
-		doorbells();
-		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
-			last = words;
-			dsp_listen(&words);
-			if ((smp2p_state(&words) & DSP_FATAL) && !gave_up) {
-				gave_up = true;
-				darwin_glink_give_up(&glink);   /* (whoever waits for an intent of its would wait for nothing) */
-				printf("wifi: link: THE WI-FI DSP SAYS IT HAS GIVEN UP (\"slave-kernel\" = %#x)\n", smp2p_state(&words));
-				show_crash_reason();
-			}
-		}
-		while ((packet = darwin_glink_receive(&glink, &from)) != NULL) {
-			darwin_qrtr_input(&qrtr, packet->data, packet->length);
-			darwin_glink_free(packet);
-		}
-		darwin_qrtr_catch_up(&qrtr);
-	}
-	qrtr.thread = NULL;                             /* (the handle is no longer one once this thread ends) */
-	link_runs = false;
-	thread_terminate(current_thread());
-}
-
-/* The link given up, before the DSP is stopped: Linux too takes GLINK down first and tells the DSP nothing of it. */
-static void
-link_stop(void)
-{
-	/* (first: a send that waits for an intent of the DSP's returns at once, and the thread finds nothing more to read) */
-	link_wanted = false;
-	darwin_glink_down(&glink);
-	if (link_runs) {
-		/*
-		 * (longer than the longest wait in the thread, darwin_glink_send()'s five seconds for an intent: a callback that is
-		 * sending when the link is taken down returns before the link's memory goes. With the link down it returns at
-		 * once, and the thread ends within a few milliseconds)
-		 */
-		for (unsigned ms = 0; ms < 6000 && link_runs; ms++) {
-			sleep_ms(1);
-		}
-		printf("wifi: link: %s; GLINK said %u and heard %u messages, QRTR sent %u and received %u datagrams; its doorbells "
-		    "heard: GLINK %u, SMP2P %u\n", link_runs ? "THE THREAD DOES NOT END" : "down", glink.said, glink.heard, qrtr.out,
-		    qrtr.in, doorbell.glink, doorbell.smp2p);
-	}
-	darwin_qrtr_down(&qrtr);
-}
-
-/* ---- step 12: GLINK's queues, looked at --------------------------------------------------------------- */
-
-static bool
-step_queues(void)
-{
-	announce("find GLINK's descriptor and the two queues in the shared memory, and read what the DSP has put into its own "
-	    "(nothing is taken out)");
-	if (!darwin_glink_find(&glink)) {
-		printf("wifi: %u: GLINK's items are not all there, or not of a shape this knows (descriptor %#x, ours %#x of %u bytes, "
-		    "the DSP's %#x of %u)\n", step, glink.descriptor, glink.ours, glink.ours_size, glink.theirs, glink.theirs_size);
-		return false;
-	}
-	darwin_glink_show(&glink);
-	return true;
-}
-
-/* ---- step 13: GLINK, spoken ---------------------------------------------------------------------------- */
-
-static bool
-step_link(void)
-{
-	thread_t thread;
-	uint64_t began;
-
-	if (!dsp_started || glink.descriptor == 0) {
-		return false;
-	}
-	announce("take up GLINK with the DSP: our version into our queue and its doorbell, then whatever its messages call for "
-	    "(writes: our queue, our two marks in the descriptor, the doorbell); a thread of ours listens from here on, "
-	    "every millisecond");
-	snprintf(last_write, sizeof(last_write), "step %u took up GLINK", step);
-	darwin_qrtr_start(&qrtr);
-	doorbell.since = began = now_us();
-	darwin_glink_start(&glink);
-	link_wanted = link_runs = true;
-	if (kernel_thread_start(link_thread, NULL, &thread) != KERN_SUCCESS) {
-		link_wanted = link_runs = false;
-		printf("wifi: %u: no thread\n", step);
-		return false;
-	}
-	thread_deallocate(thread);
-	for (unsigned ms = 0; ms < 5000 && !glink.channel[CHANNEL_QRTR].open && !glink.broken; ms++) {
-		sleep_ms(1);
-	}
-	sleep_ms(50);                                   /* (for the intents each side tells the other of, to be in the log) */
-	printf("wifi: %u: %llu ms after our version: versions %s (features %#x); the channel \"IPCRTR\" is %s\n", step,
-	    (now_us() - began) / 1000, glink.agreed ? "agreed" : "NOT AGREED", glink.features, glink.channel[CHANNEL_QRTR].open ?
-	    "OPEN" : "NOT OPEN");
-	return glink.channel[CHANNEL_QRTR].open;
-}
+#include "remoteproc_link.h"
 
 /* ---- step 14: QRTR ------------------------------------------------------------------------------------- */
 
@@ -1835,7 +1570,7 @@ darwin_wifi_dsp_is_up(void)
 
 static bool(*const steps[])(void) = {
 	step_smem, step_mailbox, step_rpmh, step_rails, step_pins, step_firmware, step_mailbox_open, step_header, step_image,
-	step_our_item, step_start, step_queues, step_link, step_qrtr, step_exchange, step_registers,
+	step_our_item, step_start, step_queues, link_take_up, step_qrtr, step_exchange, step_registers,
 };
 #define STEPS                   ((uint32_t)(sizeof(steps) / sizeof(steps[0])))
 
@@ -2160,7 +1895,7 @@ darwin_wifi_init(void)
  *     processor's mailbox (every wait in aop_wait()), client 24 signal 2 the Wi-Fi DSP's
  *     SMP2P item (the watch of step 11, the wait in dsp_ask_to_stop()), client 24 signal 0 its
  *     GLINK. Since a mark is not a count, whoever is woken looks until there is nothing left:
- *     the link's thread does. With that, link_wait() is the one function to change.
+ *     the link's thread does. With that, link_wait() (board/remoteproc_link.h) is the one function to change.
  *   - The DSP's watchdog has a line of its own (SPI 587), raised when its firmware hangs
  *     without managing to say so in the shared memory.
  *   - The radio itself, later, raises 32 more (SPI 768 to 799, edge), by writing their numbers
