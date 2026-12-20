@@ -46,6 +46,12 @@ touch_controller_init(void)
 		} else {
 			darwin_say("touch: this board's FocalTech FT3658U has no driver in this kernel (CONFIG_TOUCH_FTS)\n");
 		}
+	} else if (darwin_board_has(DARWIN_HAS_TOUCH_SYNAPTICS)) {
+		if (CONFIG_TOUCH_SYNAPTICS) {
+			darwin_synaptics_init();
+		} else {
+			darwin_say("touch: this board's Synaptics TCM touch screen has no driver in this kernel (CONFIG_TOUCH_SYNAPTICS)\n");
+		}
 	} else if (darwin_board_has(DARWIN_HAS_TOUCH_FT5X06)) {
 		if (CONFIG_TOUCH_FT5X06) {
 			darwin_ft5x06_init();
