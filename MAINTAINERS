@@ -360,6 +360,7 @@ F:	tools/qemu-bench.sh
 F:	tools/qemu-root.sh
 F:	tools/qemu/
 F:	tools/qemu-init/
+F:	drivers/board/virtio.c
 F:	drivers/board/virtio.h
 F:	drivers/board/virtio_blk.c
 F:	drivers/board/virtio_net.c
@@ -367,6 +368,11 @@ F:	drivers/board/virtio_sound.c
 T:	workbench/qemu_boot_test.sh (with a kernel: make qemu)
 T:	workbench/qemu_smp_test.sh (with a kernel: make qemu)
 T:	workbench/qemu_helpers_test.py
+T:	workbench/virtio_net_test.c
+T:	workbench/virtio_blk_test.c
+T:	workbench/virtio_input_test.c
+T:	workbench/virtio_sound_test.c
+T:	workbench/fakekernel/virtio_model.h
 D:	Documentation/qemu.md
 
 QUALCOMM'S BUSES AND SERVICES

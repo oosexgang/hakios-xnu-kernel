@@ -37,27 +37,6 @@
 
 #define QUEUE_CONTROL           0
 #define QUEUE_TX                2
-#define QUEUE_SIZE              64
-
-struct vq_desc {
-	uint64_t addr;
-	uint32_t len;
-	uint16_t flags;
-	uint16_t next;
-};
-struct vq_avail {
-	uint16_t flags;
-	uint16_t idx;
-	uint16_t ring[QUEUE_SIZE];
-};
-struct vq_used {
-	uint16_t flags;
-	uint16_t idx;
-	struct {
-		uint32_t id;
-		uint32_t len;
-	} ring[QUEUE_SIZE];
-};
 
 /* the sound device's own messages */
 #define SND_R_PCM_INFO          0x0100
@@ -93,7 +72,7 @@ struct snd_pcm_status {
 
 #define PERIOD_FRAMES           (DARWIN_AUDIO_RATE / 100)
 #define PERIOD_BYTES            (PERIOD_FRAMES * DARWIN_AUDIO_FRAME)
-#define TX_BUFFERS              (QUEUE_SIZE / 2)        /* two descriptors each: 0.32 s in the device at most */
+#define TX_BUFFERS              (VIRTIO_RING_ENTRIES / 2)      /* two descriptors each: 0.32 s in the device at most */
 #define RING_FRAMES             16384                   /* a power of two: 0.34 s more */
 #define MAX_STREAMS             8
 
@@ -104,26 +83,17 @@ struct tx_buffer {
 	struct snd_pcm_status status;
 };
 
-/* what the device reads and writes: the two queues' rings in the first page, then the buffers */
-#define OFFSET_DESC(q)          ((q) ? 0x2000 : 0x0000)
-#define OFFSET_AVAIL(q)         ((q) ? 0x2400 : 0x0400)
-#define OFFSET_USED(q)          ((q) ? 0x2800 : 0x0800)
+/* what the device reads and writes: the control queue's ring and its messages, then the transmit queue's ring and buffers */
+#define OFFSET_CONTROL_RING     0x0000
+#define OFFSET_TX_RING          0x2000
 #define OFFSET_CONTROL          0x1000                  /* a request, and at +0x800 the answer */
 #define OFFSET_TX               0x4000
 #define SHARED_SIZE             round_page(OFFSET_TX + TX_BUFFERS * sizeof(struct tx_buffer))
 
-struct queue {
-	struct vq_desc *        desc;
-	struct vq_avail *       avail;
-	struct vq_used *        used;
-	uint16_t                seen;           /* how far the used ring has been read */
-};
-
-static vm_offset_t regs;
+static struct virtio_device device = { .name = "virtio-sound" };
 static vm_offset_t shared;
-static bool sound_driven;               /* the device set going: reset on the way back to the loader */
 static uint64_t shared_phys;
-static struct queue control, tx;
+static struct virtio_ring control, tx;
 static uint32_t stream;
 
 static LCK_GRP_DECLARE(sound_lck_grp, "darwin-virtio-sound");
@@ -135,57 +105,6 @@ static uint32_t tx_free_count;
 static thread_call_t poll_call;
 static bool poll_armed;
 
-static inline uint32_t
-reg_read(uint32_t reg)
-{
-	return *(volatile uint32_t *)(regs + reg);
-}
-
-static inline void
-reg_write(uint32_t reg, uint32_t value)
-{
-	*(volatile uint32_t *)(regs + reg) = value;
-}
-
-static inline void
-reg_write64(uint32_t reg, uint64_t value)
-{
-	reg_write(reg, (uint32_t)value);
-	reg_write(reg + 4, (uint32_t)(value >> 32));
-}
-
-static bool
-queue_setup(struct queue *q, uint32_t index, int which)
-{
-	q->desc = (struct vq_desc *)(shared + OFFSET_DESC(which));
-	q->avail = (struct vq_avail *)(shared + OFFSET_AVAIL(which));
-	q->used = (struct vq_used *)(shared + OFFSET_USED(which));
-	q->avail->flags = AVAIL_F_NO_INTERRUPT;
-	reg_write(VIRTIO_QUEUE_SEL, index);
-	if (reg_read(VIRTIO_QUEUE_NUM_MAX) < QUEUE_SIZE) {
-		printf("virtio-sound: queue %u of %u\n", index, reg_read(VIRTIO_QUEUE_NUM_MAX));
-		return false;
-	}
-	reg_write(VIRTIO_QUEUE_NUM, QUEUE_SIZE);
-	reg_write64(VIRTIO_QUEUE_DESC, shared_phys + OFFSET_DESC(which));
-	reg_write64(VIRTIO_QUEUE_DRIVER, shared_phys + OFFSET_AVAIL(which));
-	reg_write64(VIRTIO_QUEUE_DEVICE, shared_phys + OFFSET_USED(which));
-	__builtin_arm_dmb(0xb);         /* ISH */
-	reg_write(VIRTIO_QUEUE_READY, 1);
-	return true;
-}
-
-/* Hand the device the descriptor chain that starts at `first`. */
-static void
-queue_add(struct queue *q, uint32_t index, uint16_t first)
-{
-	q->avail->ring[q->avail->idx % QUEUE_SIZE] = first;
-	__builtin_arm_dmb(0xb);
-	q->avail->idx++;
-	__builtin_arm_dmb(0xb);
-	reg_write(VIRTIO_QUEUE_NOTIFY, index);
-}
-
 /*
  * One request over the control queue; the answer begins with a status word. Only while the
  * driver starts: the answer is waited for.
@@ -194,21 +113,24 @@ static bool
 control_request(const void *request, uint32_t request_size, void *answer, uint32_t answer_size)
 {
 	uint8_t *out = (uint8_t *)(shared + OFFSET_CONTROL), *in = out + 0x800;
+	uint32_t written;
+	uint16_t first;
 
 	memcpy(out, request, request_size);
 	bzero(in, answer_size);
-	control.desc[0] = (struct vq_desc){ .addr = shared_phys + OFFSET_CONTROL, .len = request_size, .flags = DESC_F_NEXT, .next = 1 };
-	control.desc[1] = (struct vq_desc){ .addr = shared_phys + OFFSET_CONTROL + 0x800, .len = answer_size, .flags = DESC_F_WRITE };
-	queue_add(&control, QUEUE_CONTROL, 0);
-	for (int tries = 0; control.seen == *(volatile uint16_t *)&control.used->idx; tries++) {
+	control.descriptors[0] = (struct virtio_descriptor){ .address = shared_phys + OFFSET_CONTROL, .length = request_size,
+		                                             .flags = VIRTIO_NEXT, .next = 1 };
+	control.descriptors[1] = (struct virtio_descriptor){ .address = shared_phys + OFFSET_CONTROL + 0x800, .length = answer_size,
+		                                             .flags = VIRTIO_DEVICE_WRITES };
+	darwin_virtio_offer(&control, 0);
+	darwin_virtio_notify(&control);
+	for (int tries = 0; !darwin_virtio_used(&control, &first, &written); tries++) {
 		if (tries == 1000) {
 			printf("virtio-sound: no answer to request %#x\n", *(const uint32_t *)request);
 			return false;
 		}
 		delay_for_interval(1, NSEC_PER_MSEC);
 	}
-	control.seen++;
-	VIRTIO_USED_READ_BARRIER();
 	memcpy(answer, in, answer_size);
 	if (*(const uint32_t *)answer != SND_S_OK) {
 		printf("virtio-sound: request %#x refused: %#x\n", *(const uint32_t *)request, *(const uint32_t *)answer);
@@ -221,11 +143,10 @@ control_request(const void *request, uint32_t request_size, void *answer, uint32
 static void
 sound_pump(void)
 {
-	while (tx.seen != *(volatile uint16_t *)&tx.used->idx) {
-		uint32_t id;
+	uint32_t written;
+	uint16_t id;
 
-		VIRTIO_USED_READ_BARRIER();
-		id = tx.used->ring[tx.seen++ % QUEUE_SIZE].id;
+	while (darwin_virtio_used(&tx, &id, &written)) {
 		/*
 		 * (the device's id is the chain's first descriptor, 2n for buffer n: one past the buffers, odd, or one more
 		 * than there are -- a duplicate -- would have the frames written past the shared memory, and is not believed)
@@ -245,7 +166,8 @@ sound_pump(void)
 			buffer->frames[2 * i] = ring[2 * (ring_head % RING_FRAMES)];
 			buffer->frames[2 * i + 1] = ring[2 * (ring_head % RING_FRAMES) + 1];
 		}
-		queue_add(&tx, QUEUE_TX, (uint16_t)(2 * n));
+		darwin_virtio_offer(&tx, (uint16_t)(2 * n));
+		darwin_virtio_notify(&tx);
 	}
 }
 
@@ -290,7 +212,7 @@ sound_play(const int16_t *frames, uint32_t count)
 }
 
 static bool
-sound_attach(int slot)
+sound_attach(void)
 {
 	uint8_t streams[sizeof(uint32_t) + MAX_STREAMS * SND_PCM_INFO_SIZE];     /* a status word, then the streams */
 	struct snd_query_info query = { .code = SND_R_PCM_INFO, .size = SND_PCM_INFO_SIZE };
@@ -306,36 +228,25 @@ sound_attach(int slot)
 	}
 	shared_phys = kvtophys(shared);
 
-	reg_write(VIRTIO_STATUS, 0);            /* reset */
-	reg_write(VIRTIO_STATUS, STATUS_ACKNOWLEDGE);
-	reg_write(VIRTIO_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER);
-	reg_write(VIRTIO_DRIVER_FEATURES_SEL, 0);
-	reg_write(VIRTIO_DRIVER_FEATURES, 0);
-	reg_write(VIRTIO_DRIVER_FEATURES_SEL, 1);
-	reg_write(VIRTIO_DRIVER_FEATURES, 1);   /* bit 32: VIRTIO_F_VERSION_1 */
-	reg_write(VIRTIO_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK);
-	if (!(reg_read(VIRTIO_STATUS) & STATUS_FEATURES_OK)) {
-		printf("virtio-sound: slot %d: features refused\n", slot);
-		return false;
-	}
-	if (!queue_setup(&control, QUEUE_CONTROL, 0) || !queue_setup(&tx, QUEUE_TX, 1)) {
+	if (!darwin_virtio_begin(&device, 0) || !darwin_virtio_ring(&device, &control, QUEUE_CONTROL, shared + OFFSET_CONTROL_RING) ||
+	    !darwin_virtio_ring(&device, &tx, QUEUE_TX, shared + OFFSET_TX_RING)) {
 		return false;
 	}
 	/* every transmit buffer is a chain of two descriptors that never changes */
 	for (uint16_t n = 0; n < TX_BUFFERS; n++) {
 		uint64_t buffer = shared_phys + OFFSET_TX + (uint64_t)n * sizeof(struct tx_buffer);
 
-		tx.desc[2 * n] = (struct vq_desc){ .addr = buffer, .len = offsetof(struct tx_buffer, status), .flags = DESC_F_NEXT,
-			                           .next = (uint16_t)(2 * n + 1) };
-		tx.desc[2 * n + 1] = (struct vq_desc){ .addr = buffer + offsetof(struct tx_buffer, status),
-			                               .len = sizeof(struct snd_pcm_status), .flags = DESC_F_WRITE };
+		tx.descriptors[2 * n] = (struct virtio_descriptor){ .address = buffer, .length = offsetof(struct tx_buffer, status),
+			                                            .flags = VIRTIO_NEXT, .next = (uint16_t)(2 * n + 1) };
+		tx.descriptors[2 * n + 1] = (struct virtio_descriptor){ .address = buffer + offsetof(struct tx_buffer, status),
+			                                                .length = sizeof(struct snd_pcm_status),
+			                                                .flags = VIRTIO_DEVICE_WRITES };
 		tx_free[tx_free_count++] = n;
 	}
-	reg_write(VIRTIO_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK);
-	sound_driven = true;
+	darwin_virtio_ready(&device);
 
 	/* the first stream that plays */
-	count = *(volatile uint32_t *)(regs + VIRTIO_CONFIG + 4);
+	count = darwin_virtio_config(&device, 4);
 	if (count > MAX_STREAMS) {
 		count = MAX_STREAMS;
 	}
@@ -349,7 +260,7 @@ sound_attach(int slot)
 		}
 	}
 	if (stream == count) {
-		printf("virtio-sound: slot %d: no output stream among %u\n", slot, count);
+		printf("virtio-sound: slot %d: no output stream among %u\n", device.slot, count);
 		return false;
 	}
 	params.stream_id = command.stream_id = stream;
@@ -367,41 +278,29 @@ sound_attach(int slot)
 void
 darwin_virtio_sound_init(void)
 {
-	uint32_t enabled = 0;
-	vm_offset_t bus;
-
-	if (!PE_parse_boot_argn("virtio_sound", &enabled, sizeof(enabled)) || !enabled) {
+	if (!darwin_virtio_wanted("virtio_sound", "virtio-sound")) {
 		return;
 	}
-	if (!darwin_board_has(DARWIN_HAS_VIRTIO)) {
-		printf("virtio-sound: disabled: this board's board.dts lists no \"virtio\"\n");
+	if (!darwin_virtio_find(&device, VIRTIO_ID_SOUND)) {
+		printf("virtio-sound: no sound device\n");
 		return;
 	}
-	bus = ml_io_map(VIRTIO_BUS, VIRTIO_SLOTS * VIRTIO_SLOT_SIZE);
-	for (int slot = 0; slot < VIRTIO_SLOTS; slot++) {
-		regs = bus + (vm_offset_t)slot * VIRTIO_SLOT_SIZE;
-		if (reg_read(VIRTIO_MAGIC) != 0x74726976 || reg_read(VIRTIO_DEVICE_ID) != VIRTIO_ID_SOUND) {
-			continue;
+	if (!sound_attach()) {
+		darwin_virtio_reset(&device);           /* (one that did not answer, or plays nothing, keeps nothing of ours) */
+		if (shared != 0) {
+			kmem_free(kernel_map, shared, SHARED_SIZE);
+			shared = 0;
 		}
-		if (reg_read(VIRTIO_VERSION) != 2) {
-			printf("virtio-sound: slot %d is a legacy transport; start QEMU with -global virtio-mmio.force-legacy=false\n", slot);
-			continue;
-		}
-		if (sound_attach(slot)) {
-			printf("virtio-sound: device in slot %d, stream %u\n", slot, stream);
-			poll_call = thread_call_allocate(sound_poll, NULL);
-			darwin_audio_set_sink("the virtio sound device", sound_play);
-		}
+		tx_free_count = 0;
 		return;
 	}
-	printf("virtio-sound: no sound device\n");
+	printf("virtio-sound: device in slot %d, stream %u\n", device.slot, stream);
+	poll_call = thread_call_allocate(sound_poll, NULL);
+	darwin_audio_set_sink("the virtio sound device", sound_play);
 }
 
 void
 darwin_virtio_sound_quiesce(void)
 {
-	if (sound_driven) {
-		reg_write(VIRTIO_STATUS, 0);    /* reset: nothing more read from, or written into, this kernel's buffers */
-		sound_driven = false;
-	}
+	darwin_virtio_reset(&device);           /* nothing more read from, or written into, this kernel's buffers */
 }
