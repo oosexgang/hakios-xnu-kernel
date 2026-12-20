@@ -38,7 +38,7 @@
 
 extern void darwin_tl(const char *format, ...) __printflike(1, 2);
 
-static vm_offset_t tlmm, gcc, se, rsc, cmd_db;
+static vm_offset_t tlmm, gcc, se;
 
 #include "kernel.h"
 #include "board.h"
@@ -92,104 +92,34 @@ goodix_wait_us(uint32_t us)
 
 /* ---- the I/O supply (RPMh) ----------------------------------------------------------------------- */
 
-#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
-#define RSC_PHYS                (darwin_board()->rpmh.rsc)      /* the application processor's "DRV 2" */
-#define RSC_SIZE                0x10000UL
-#define TCS(reg)                (rsc + darwin_board()->rpmh.tcs_offset + (reg))           /* command slot set 0, an "active" one */
-#define sleep_us goodix_wait_us
-#include "rpmh.h"                    /* a slot set's registers, and one request through it */
-#undef sleep_us
+#include "soc.h"                     /* RPMh, and a regulator of its on and off */
 
-#define VRM_VOLTAGE             0               /* a regulator's registers, from its address: millivolts */
-#define VRM_ENABLE              4
-#define VRM_MODE                8
-#define VRM_MODE_LDO_HPM        7
+static uint32_t io_voted;       /* its RPMh address while a vote of ours for it may be in force: withdrawn when the chip is powered down */
 
-#include "cmd_db.h"
-
-/* The RPMh address of a resource by its name in the command database the boot loader left; 0 = none. */
-static uint32_t
-rpmh_address(const char *name)
-{
-	const struct cmd_db_header *db = (const struct cmd_db_header *)cmd_db;
-
-	if (db == NULL) {
-		printf("goodix: the command database is not mapped\n");
-		return 0;
-	}
-	if (!darwin_cmd_db_valid(db)) {
-		printf("goodix: no command database (magic %02x %02x %02x %02x)\n", db->magic[0], db->magic[1], db->magic[2],
-		    db->magic[3]);
-		return 0;
-	}
-	return darwin_cmd_db_address(db, CMD_DB_SIZE, name);
-}
-
-/* Send up to three register writes to RPMh and wait until they are done (board/rpmh.h); NULL, or what went wrong, said. */
-static const char *
-rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
-{
-	const char *problem;
-	bool locked = !__atomic_load_n(&leaving, __ATOMIC_SEQ_CST);
-
-	/* (the slots are shared: the memory's vote, Bluetooth's supplies, the audio DSP's may be sent at the same time) */
-	if (locked) {
-		darwin_rpmh_lock();
-	}
-	problem = darwin_rpmh_send_rsc(rsc, darwin_board()->rpmh.tcs_offset, address, data, count);
-	if (locked) {
-		darwin_rpmh_unlock();
-	}
-
-	if (problem != NULL) {
-		printf("goodix: RPMh: %s\n", problem);
-	}
-	return problem;
-}
-
-static uint32_t io_supply;      /* the regulator's RPMh address, once the supply has been asked for */
-static bool io_voted;           /* ... and the request sent: it is withdrawn when the chip is powered down */
-
-/* The chip's I/O supply: 1.8 V from the regulator the board names (touch { } io-supply: for example "ldoc2", LDO2 of a PM8350C). Nothing else is connected to it. */
+/*
+ * The chip's I/O supply: 1.8 V from the regulator the board names (touch { } io-supply: for example "ldoc2", LDO2 of a PM8350C).
+ * Nothing else is connected to it.
+ */
 static bool
 io_supply_on(void)
 {
-	uint32_t base = rpmh_address(WIRED->io_supply);
-	uint32_t address[3] = { base + VRM_VOLTAGE, base + VRM_ENABLE, base + VRM_MODE };
-	uint32_t data[3] = { 1800, 1, VRM_MODE_LDO_HPM };
-	const char *problem;
+	const char *const problem = darwin_soc_regulator_on(WIRED->io_supply, 1800, &io_voted);
 
-	/* addresses of regulators ("VRM") have 4 in bits 19:16; anything else is not what we are looking for */
-	if (base == 0 || (base >> 16 & 0xf) != 4) {
-		printf("goodix: RPMh: no regulator \"%s\" (address %#x)\n", WIRED->io_supply, base);
-		return false;
-	}
-	printf("goodix: RPMh: %s is at %#x; slot status %#x, control %#x, irq enable %#x status %#x\n", WIRED->io_supply, base,
-	    rd(TCS(TCS_STATUS)), rd(TCS(TCS_CONTROL)), rd(TCS(TCS_IRQ_ENABLE)), rd(TCS(TCS_IRQ_STATUS)));
-	io_supply = base;
-	problem = rpmh_write(address, data, 3);
-	/* (a request without an answer was triggered all the same and may be in force: withdrawn like one that was answered, as board/ddr.c does) */
-	io_voted = problem == NULL || strcmp(problem, RPMH_SAYS_NO_ANSWER) == 0;
 	if (problem != NULL) {
+		printf("goodix: regulator %s: %s\n", WIRED->io_supply, problem);
 		return false;
 	}
-	printf("goodix: I/O supply on (1.8 V)\n");
+	printf("goodix: I/O supply on (1.8 V from %s, %#x)\n", WIRED->io_supply, io_voted);
 	return true;
 }
 
-/* The I/O supply's request withdrawn. True when RPMh has said it is done: then the chip has no supply of ours. */
-static bool
+/* The I/O supply's request withdrawn: once RPMh has said it is done (io_voted is 0), the chip has no supply of ours. */
+static void
 io_supply_off(void)
 {
-	uint32_t address = io_supply + VRM_ENABLE, off = 0;
+	const char *const problem = darwin_soc_regulator_off(&io_voted, __atomic_load_n(&leaving, __ATOMIC_SEQ_CST));
 
-	if (rpmh_write(&address, &off, 1) != NULL) {
-		return false;
-	}
-	io_voted = false;
-	printf("goodix: I/O supply off\n");
-	return true;
+	printf("goodix: I/O supply %s\n", problem == NULL ? "off" : problem);
 }
 
 /* ---- clocks (GCC) -------------------------------------------------------------------------------- */
@@ -1286,7 +1216,7 @@ power_on(void)
 static void
 power_down(void)
 {
-	if (bus_taken && io_voted) {
+	if (bus_taken && io_voted != 0) {
 		gpio_output(PIN_CS, true, PULL_NONE, 2);        /* (also the end of a transfer that was cut off) */
 	}
 	if (reset_driven) {
@@ -1301,10 +1231,10 @@ power_down(void)
 		int_pulled = false;
 	}
 	(void)darwin_cc_undo(&gcc_journal);
-	if (io_voted) {
-		(void)io_supply_off();
+	if (io_voted != 0) {
+		io_supply_off();
 	}
-	if (bus_taken && !io_voted) {
+	if (bus_taken && io_voted == 0) {
 		gpio_configure(PIN_CS, 0, PULL_NONE, 2, false);
 		gpio_configure(PIN_CLK, 0, PULL_NONE, 2, false);
 		gpio_configure(PIN_MOSI, 0, PULL_NONE, 2, false);
@@ -1450,11 +1380,8 @@ goodix_thread(__unused void *parameter, __unused wait_result_t result)
 		return;
 	}
 	se = ml_io_map(SE_PHYS, SE_SIZE);
-	rsc = ml_io_map(RSC_PHYS, RSC_SIZE);
-	cmd_db = ml_io_map_wcomb(CMD_DB_PHYS, CMD_DB_SIZE);      /* memory, not registers: no alignment rules */
-
-	if (!se || !rsc || !cmd_db) {
-		printf("goodix: the serial engine, RPMh or its command database could not be mapped\n");
+	if (!se) {
+		printf("goodix: the serial engine could not be mapped\n");
 		thread_terminate(current_thread());
 		return;
 	}
@@ -1532,7 +1459,7 @@ darwin_goodix_quiesce(void)
 {
 	__atomic_store_n(&leaving, true, __ATOMIC_SEQ_CST);
 	/* (nothing switched on, or all of it off again already: a chip that was not found) */
-	if (tlmm == 0 || !(io_voted || avdd_on || int_pulled || bus_taken || gcc_journal.count != 0)) {
+	if (tlmm == 0 || !(io_voted != 0 || avdd_on || int_pulled || bus_taken || gcc_journal.count != 0)) {
 		return;
 	}
 	for (unsigned i = 0; i < 100 && __atomic_load_n(&busy, __ATOMIC_SEQ_CST); i++) {
@@ -1540,7 +1467,7 @@ darwin_goodix_quiesce(void)
 	}
 	power_down();
 	printf("goodix: at the run's end: %u reports in %u looks; the chip held in reset, its analog supply off, its I/O supply %s\n",
-	    seen.reports, seen.polls, io_voted ? "STILL ASKED FOR" : "off");
+	    seen.reports, seen.polls, io_voted != 0 ? "STILL ASKED FOR" : "off");
 }
 
 void
