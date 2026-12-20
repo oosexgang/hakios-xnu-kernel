@@ -141,6 +141,7 @@ K:	buttons-pmic; buttons=
 CAMERA AND FLASHLIGHT
 F:	drivers/media/camera.c
 F:	drivers/media/camera.h
+F:	drivers/media/camera_darwin.c
 F:	drivers/media/camera_csiphy.c
 F:	drivers/media/camera_sensor.c
 F:	drivers/media/camera_capture.c
