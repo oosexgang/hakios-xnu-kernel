@@ -43,9 +43,9 @@ soc_wait_us(uint32_t us)
 
 static LCK_GRP_DECLARE(darwin_soc_lock_group, "darwin-soc");
 
-LCK_MTX_DECLARE(darwin_aop_mailbox_lock, &darwin_soc_lock_group);
-LCK_MTX_DECLARE(darwin_smem_alloc_lock, &darwin_soc_lock_group);
-LCK_MTX_DECLARE(darwin_rsc_lock, &darwin_soc_lock_group);
+static LCK_MTX_DECLARE(darwin_aop_mailbox_lock, &darwin_soc_lock_group);
+static LCK_MTX_DECLARE(darwin_smem_alloc_lock, &darwin_soc_lock_group);
+static LCK_MTX_DECLARE(darwin_rsc_lock, &darwin_soc_lock_group);
 LCK_MTX_DECLARE(darwin_smmu_lock, &darwin_soc_lock_group);
 
 void darwin_rpmh_lock(void) { lck_mtx_lock(&darwin_rsc_lock); }

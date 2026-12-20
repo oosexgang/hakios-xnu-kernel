@@ -192,7 +192,7 @@ touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y, bool from_dri
 }
 
 /* when a finger last touched the screen, in absolute time */
-uint64_t darwin_touch_last;
+static uint64_t darwin_touch_last;
 
 void
 darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
