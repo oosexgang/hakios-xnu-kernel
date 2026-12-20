@@ -1,0 +1,15 @@
+# The cameras: sensors, CSI and the ISP.
+
+menu "Cameras"
+
+config CAMERA_SM7325
+	bool "The cameras on SM7325's camera blocks"
+	default y
+	select QCOM_GCC
+	select QCOM_SMMU
+	select QCOM_TLMM
+	help
+	  The camera clock controller, CSIPHY, CSID and IFE, the sensors the board's camera { } wires, frames for Darwin
+	  (board/camera.c, the board's "camera-sm7325", cam=).
+
+endmenu

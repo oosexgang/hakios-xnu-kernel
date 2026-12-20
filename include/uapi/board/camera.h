@@ -1,5 +1,5 @@
 /*
- * /dev/darwin-camera: the phone's cameras for Darwin (boot-arg cam=5; drivers/board/camera.c).
+ * /dev/darwin-camera: the phone's cameras for Darwin (boot-arg cam=5; drivers/media/camera.c).
  *
  *   open()   the first one powers the sensor up and starts its frames (the sensor's mode: boot-arg
  *            cam_mode, else the module file's 4000x3000 one); the last close puts everything down
