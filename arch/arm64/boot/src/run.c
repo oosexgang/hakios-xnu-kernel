@@ -76,7 +76,7 @@ show_boot_logo(const uint8_t *logo, uint32_t size)
 static int
 run_kernel(int have_checkpoint, uint64_t checkpoint)
 {
-	static uint8_t map_buf[65536];
+	static uint8_t map_buf[65536] __attribute__((aligned(16)));    /* (read as efi_memory_descriptor) */
 	uint64_t map_size, map_key, desc_size;
 	uint32_t desc_ver;
 	struct payload_info pi;

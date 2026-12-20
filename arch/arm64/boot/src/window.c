@@ -25,7 +25,7 @@ set_result(const char *what, uint64_t a, uint64_t b)
 static void
 print_memory_map(void)
 {
-	static uint8_t map_buf[65536];
+	static uint8_t map_buf[65536] __attribute__((aligned(16)));    /* (read as efi_memory_descriptor) */
 	uint64_t map_size = sizeof(map_buf), map_key, desc_size, totals[16];
 	uint32_t desc_ver;
 
@@ -59,7 +59,7 @@ static uint64_t low_dma;
 static int
 choose_window(const struct payload_info *pi)
 {
-	static uint8_t map_buf[65536];
+	static uint8_t map_buf[65536] __attribute__((aligned(16)));    /* (read as efi_memory_descriptor) */
 	uint64_t map_size = sizeof(map_buf), map_key, desc_size;
 	uint32_t desc_ver;
 	uint64_t best_base = 0, best_size = 0;
