@@ -12,7 +12,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 CC=${CC:-cc}
 WORK=$(mktemp -d)
-# the kernel's files of ours at their paths in its tree (drivers/board as bsd/dev/board, include/board as
+# the kernel's files of ours at their paths in its tree (drivers/* as bsd/dev/board, include/board as
 # bsd/sys/board, ...: tools/kernel-view.sh), and the drivers under test there, as the kernel compiles them
 "$HERE/../tools/kernel-view.sh" "$WORK/kernel"
 SRC=$WORK/kernel/bsd/dev

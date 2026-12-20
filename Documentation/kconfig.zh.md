@@ -22,7 +22,7 @@ kconfig: made of bringup.config, without TOUCH_GOODIX TOUCH_FTS TOUCH_SPI TOUCH_
 | --- | --- |
 | `Kconfig` | 顶层：读取其他文件。 |
 | `arch/arm64/Kconfig` | 平台：PSCI、GIC、返回加载器的路径。它们不是选项：描述它们，是为了让其余部分可以依赖它们。 |
-| `drivers/board/Kconfig` | 手机的驱动，分为三个菜单：**所有 Snapdragon 通用**、**特定芯片和手机的部件**、**模拟器**；以及共用的辅助模块（TLMM、时钟控制器、RPMh 和命令数据库、SPMI、GENI、SMEM、GLINK、QRTR、TrustZone 调用、SMMU），它们没有人去选择，在使用它们的驱动开启时自动开启。 |
+| `drivers/Kconfig` | 手机的驱动：它读取 `drivers/` 中每个目录的 `Kconfig`。共用的辅助模块（TLMM、时钟控制器、RPMh 和命令数据库、SPMI、GENI、SMEM、GLINK、QRTR、TrustZone 调用、SMMU）在 `drivers/soc/Kconfig` 中，没有人直接选择它们，用到它们的驱动打开时它们就打开。 |
 | `drivers/iokit/Kconfig` | Apple 闭源内核扩展的替代品：不是选项，各自跟随它所配合的驱动（GPU 服务跟随 `ADRENO_A6XX`）。 |
 | `fs/Kconfig`、`security/Kconfig` | APFS 和 RAM 文件系统，代码签名和 MAC 策略：不是选项。 |
 | `arch/arm64/configs/kconfig/*.config` | 配置片段。 |
@@ -59,7 +59,7 @@ make kconfig FRAGMENTS=qemu                      # check every file, then list
 
 ## 添加驱动
 
-1. 在 `drivers/board/Kconfig` 中它所属的菜单里加一个 `config` 条目：`bool "what it is"`、`default y`，把它使用的
+1. 在驱动所在目录的 `Kconfig`（`drivers/input/Kconfig` 等）中加一个 `config` 条目：`bool "what it is"`、`default y`，把它使用的
    辅助模块写成 `select`，把它需要的写成 `depends on`，再写一段 `help`，说明它做什么、是哪个文件
    （没有 `help` 的选项会被 `tools/kconfig.py check` 拒绝）。
 2. 在 `drivers/board/drivers.c` 中，把它的启动放在 `if (CONFIG_NAME) { ... }` 之下：用的是 C 自己的 `if`，这样

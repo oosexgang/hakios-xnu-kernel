@@ -156,7 +156,7 @@ The whole procedure, with what to take from the device tree and in which order t
    and commit it there, its `soc.dtsi` with it.
 
 Drivers that are specific to one device's parts (a touch controller, a speaker amplifier) are code,
-not data: they live in `drivers/board/` and are started for the boards that have the part.
+not data: they live in `drivers/` and are started for the boards that have the part.
 
 ## Adding a kind of data
 

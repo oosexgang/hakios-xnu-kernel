@@ -25,13 +25,13 @@ first lines; `make` lists the common ones.
 | `heredoc-python.py` | Takes the Python out of the shell scripts' quoted here-documents (`python3 - <<'PY'`), parses it, and writes it out for pyflakes' checks. |
 | `lint.sh` | All of the checks of form in one: syntax of every script, shellcheck, pyflakes' checks (ruff or pyflakes) of every Python script and here-document, the checks above. `make lint`. |
 | `mk-focaltech-fw.py` | Makes the header one touch driver includes from a firmware file of your own phone. The firmware is not in the repository. |
-| `mk-wlfw.sh [ATH11K_DIR]` | Makes `drivers/board/wlfw_ath11k.h`, the Wi-Fi firmware's message descriptions, out of ath11k's sources (`kernel/lx/build.sh fetch` brings them). Not in the repository. |
+| `mk-wlfw.sh [ATH11K_DIR]` | Makes `drivers/net/wlfw_ath11k.h`, the Wi-Fi firmware's message descriptions, out of ath11k's sources (`kernel/lx/build.sh fetch` brings them). Not in the repository. |
 | `boardfile.py` | Reads and writes board and SoC files: the syntax of a device tree source, the one a porter reads in the phone's Android tree. A module of `boards.py`, not a command. |
 | `defconfig.py NAME` | The boot arguments of a defconfig of `arch/arm64/configs` (or of a file), on one line; `--list` names every defconfig with its first line. `./bench`, `tools/qemu-kernel.sh` and `tools/image.py` read them through it. |
 | `kconfig.py check`, `list`, `config`, `header`, `savedefconfig` | The kernel's configuration (Kconfig): which drivers the kernel starts, of the fragments in `arch/arm64/configs/kconfig/` (or `KCONFIG_FRAGMENTS`). `check` reads every Kconfig file and fragment and the `CONFIG_` the drivers ask for. [Documentation/kconfig.md](../Documentation/kconfig.md). |
 | `gen_headers.py [FRAGMENT...]` | Every header the build makes, in one place: the board tables and `kconfig.h` into `build/boards` (the kernel's build, the loader's and the tests run it). |
 | `identity.py` | A phone's identity: the seed the loader makes its serial numbers, ECID and addresses from (`identity=` among the boot arguments), kept per phone. |
-| `kernel-view.sh DIR` | The kernel's files of ours laid out at their paths in its tree, as links to the repository's: what the host tests include (`drivers/board` as `bsd/dev/board`, and so on). |
+| `kernel-view.sh DIR` | The kernel's files of ours laid out at their paths in its tree, as links to the repository's: what the host tests include (`drivers/*` as `bsd/dev/board`, and so on). |
 | `package.py [--device NAME]` | Puts one phone's whole kit into `out/target/product/NAME/`: the boot image, the EFI folder, kernel, loader and small images, with their hashes. Only what there is: a part that was not built is left out. |
 | `opencore.sh [COMMAND]` | Starts the boot loader's own tools (a checkout of xnu-uefi at `boot/opencore`, or `OPENCORE=DIR`) with this checkout's kernel and loader: reads a phone over ADB, builds its UEFI and boot image, starts them from RAM. |
 | `mk-libdeflate.sh` | Puts the decompressing half of libdeflate into the kernel tree, for the APFS driver's compressed files. |

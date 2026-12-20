@@ -103,7 +103,7 @@ cd ../mido && git add images && git commit -m "images: 第一个镜像" && git p
 | --- | --- |
 | 修改某个文件后要运行哪些测试 | `scripts/tests-for.py --changed`（依据 [MAINTAINERS](../MAINTAINERS)） |
 | 单独运行一个驱动的测试 | `workbench/mutate.sh 名称_test board/文件.c x x`（`scripts/tests-for.py` 会给出确切的命令） |
-| 新驱动的骨架 | `scripts/new-driver.py 名称`（驱动、它的测试、`make check` 中的一行以及 MAINTAINERS） |
+| 新驱动的骨架 | `scripts/new-driver.py 名称 --in 目录`（驱动、它的测试、`make check` 中的一行以及 MAINTAINERS） |
 | 检查测试能否发现故障 | `workbench/mutate.sh 名称_test board/文件.c '原来的' '改成的'` |
 | 提交前的全部检查 | `make check` |
 | 发布用的源码 | `scripts/release.sh 1.0`（压缩包、SHA256SUMS 以及根据 CHANGELOG 生成的说明，放在 `build/release/`） |

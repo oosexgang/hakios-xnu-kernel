@@ -21,7 +21,7 @@
 
 ## Linux
 
-Our drivers (`drivers/board/*.c`, `BoardGPU.cpp`, ...) name the Linux drivers whose register layouts and bring-up
+Our drivers (`drivers/*/*.c`, `BoardGPU.cpp`, ...) name the Linux drivers whose register layouts and bring-up
 order they follow (msm/adreno, qcom clocks and PHYs, cs35l41, spi-geni, ...). They are written for xnu, not copied.
 The optional Wi-Fi build script (`kernel/lx/build.sh`) fetches Linux's ath11k
 (BSD-3-Clause-Clear, with an ISC header) and FreeBSD's LinuxKPI headers (BSD-2-Clause).

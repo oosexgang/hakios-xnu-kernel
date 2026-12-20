@@ -22,7 +22,7 @@ its feature in `board.dts`, its addresses in the SoC file, its boot argument ([d
 | --- | --- |
 | `Kconfig` | The top: it reads the others. |
 | `arch/arm64/Kconfig` | The platform: PSCI, the GIC, the way back to the loader. Not choices: described so that the rest can depend on them. |
-| `drivers/board/Kconfig` | The phone's drivers, in three menus: **common to every Snapdragon**, **parts of particular chips and phones**, **the emulator**, and the shared helpers (TLMM, the clock controller, RPMh and the command database, SPMI, GENI, SMEM, GLINK, QRTR, TrustZone's calls, the SMMU), which nobody chooses and are on when a driver that uses them is. |
+| `drivers/Kconfig` | The phone's drivers: it reads the `Kconfig` of each directory of `drivers/`. `drivers/soc/Kconfig` has the shared helpers as well (TLMM, the clock controller, RPMh and the command database, SPMI, GENI, SMEM, GLINK, QRTR, TrustZone's calls, the SMMU), which nobody chooses and are on when a driver that uses them is. |
 | `drivers/iokit/Kconfig` | The stand-ins for Apple's closed kernel extensions: not choices, each following the driver it stands beside (the GPU service follows `ADRENO_A6XX`). |
 | `fs/Kconfig`, `security/Kconfig` | APFS and the RAM file system, the code-signing and MAC policies: not choices. |
 | `arch/arm64/configs/kconfig/*.config` | The fragments. |
@@ -60,7 +60,7 @@ make kconfig FRAGMENTS=qemu                      # check every file, then list
 
 ## Adding a driver
 
-1. A `config` entry in `drivers/board/Kconfig`, in the menu it belongs to: `bool "what it is"`, `default y`, the
+1. A `config` entry in the `Kconfig` of the driver's directory (`drivers/input/Kconfig` ...): `bool "what it is"`, `default y`, the
    helpers it uses as `select`, what it needs as `depends on`, and a `help` that says what it does and which file it
    is (`tools/kconfig.py check` refuses a choice without one).
 2. Its start in `drivers/board/drivers.c` under `if (CONFIG_NAME) { ... }`: C's own `if`, so that the code is compiled

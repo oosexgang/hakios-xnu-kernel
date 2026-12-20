@@ -25,7 +25,7 @@
 
 ## 驱动可以使用什么
 
-`drivers/board/` 中的头文件。每个头文件在开头几行说明它的用途；凡是接触硬件的，在 `workbench/` 中都有自己的
+`drivers/board/`（所有驱动）和 `drivers/soc/`（Snapdragon 的驱动）中的头文件。每个头文件在开头几行说明它的用途；凡是接触硬件的，在 `workbench/` 中都有自己的
 测试。
 
 | 头文件 | 提供什么 | 数据在哪里 |
@@ -73,8 +73,8 @@
 
 ## 步骤
 
-1. **复制示例**到 `drivers/board/NAME.c`。驱动根据数据可以在任何板子上工作；针对单一部件的驱动以该部件命名。
-   `scripts/new-driver.py NAME` 完成这一步以及第 4 步中机械性的那一半——复制测试、加入 `workbench/run.sh` 的
+1. **复制示例**到 `drivers/KIND/NAME.c`。驱动根据数据可以在任何板子上工作；针对单一部件的驱动以该部件命名。
+   `scripts/new-driver.py NAME --in KIND` 完成这一步以及第 4 步中机械性的那一半——复制测试、加入 `workbench/run.sh` 的
    列表、在 `MAINTAINERS` 中加入这一部分——并打印其余要做的事。
 2. **数据。** 一个部件对应一个功能：`board/board.h` 中的一个 `DARWIN_HAS_…` 位；`tools/boards.py` 中启动它的
    启动参数（`FEATURE_BOOTARGS`）、它需要的节（`FEATURE_NEEDS`、`FEATURE_NEEDS_OF_BOARD`），如果是针对单一部件
@@ -86,7 +86,7 @@
 3. **编译它**：针对组装好的目录树，一秒钟即可完成，不需要内核工具链：
 
    ```sh
-   kernel/syntax-check.sh --tree ../xnu-12377-darwin drivers/board/NAME.c
+   kernel/syntax-check.sh --tree ../xnu-12377-darwin drivers/KIND/NAME.c
    ```
 
 4. **在主机上测试它。** 把示例的测试复制为 `workbench/NAME_driver_test.c`，并把它的名字加入

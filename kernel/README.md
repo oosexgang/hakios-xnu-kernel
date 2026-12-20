@@ -26,7 +26,7 @@ kernel's tree, and `assemble.sh`, `export.sh`, `verify.sh` and `syntax-check.sh`
 
 | In the repository | In the kernel's tree | Contents |
 | --- | --- | --- |
-| `drivers/board/` | `bsd/dev/board/` | Device drivers: display and GPU, touch, buttons, battery, audio, camera, Wi-Fi, modem, storage, CPU frequency, backlight, thermal, and the headers they share. Which of them runs is the board's to say. |
+| `drivers/` (all but `iokit/`) | `bsd/dev/board/` | Device drivers, a directory for each kind ([drivers/README.md](../drivers/README.md)): display and GPU, touch, buttons, battery, audio, camera, Wi-Fi, modem, storage, CPU frequency, backlight, thermal, and the headers they share. Which of them runs is the board's to say. |
 | `drivers/iokit/` | `iokit/Kernel/` | Stand-ins for Apple's closed kernel extensions: IOMobileFramebuffer, IOSurface, AppleKeyStore, the GPU service, the battery, the platform expert. |
 | `include/board/`, `include/external/` | `bsd/sys/board/`, `EXTERNAL_HEADERS/` | The drivers' headers user space shares; the headers of Apple's closed parts the open tree lacks (TrustCache, CoreEntitlements). |
 | `fs/apfs/`, `fs/ramfs/` | `bsd/miscfs/apfs/`, `ramfs/` | A read/write APFS implementation and the RAM file system `/private/var` lives in. |

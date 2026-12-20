@@ -152,7 +152,7 @@ GPIO 引用。没有 UART 关联的厂商电源节点需要手工对应；时钟
    `git worktree add ../darwin-devices devices`，然后 `tools/device.py export NAME ../darwin-devices`，在那里提交，
    连同它的 `soc.dtsi`。
 
-某台设备特有部件的驱动（触摸控制器、功放）是代码，不是数据：它们在 `drivers/board/` 中，为拥有该部件的板子启动。
+某台设备特有部件的驱动（触摸控制器、功放）是代码，不是数据：它们在 `drivers/` 中，为拥有该部件的板子启动。
 
 ## 添加一种数据
 

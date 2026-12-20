@@ -233,6 +233,7 @@ F:	kernel/
 F:	build.config.*
 F:	Kconfig
 F:	drivers/Kconfig
+F:	drivers/README.md
 F:	drivers/board/Kconfig
 F:	drivers/virtio/Kconfig
 F:	drivers/input/Kconfig

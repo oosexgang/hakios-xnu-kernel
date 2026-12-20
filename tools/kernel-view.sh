@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The kernel's files of ours at their paths in its tree, as links to the repository's: DIR/bsd/dev/board/thermal.c
-# (drivers/board), DIR/bsd/sys/board/input.h (include/board), DIR/bsd/sys/board/uapi (include/uapi/board), DIR/bsd/miscfs/apfs (fs/apfs), DIR/osfmk/arm64
+# (drivers/power), DIR/bsd/sys/board/input.h (include/board), DIR/bsd/miscfs/apfs (fs/apfs), DIR/osfmk/arm64
 # (arch/arm64/kernel), ... -- what the host's tests compile them in, with the paths the kernel's build has. The
 # list of where each part is kept is kernel/lib.sh's (OVERLAY_PLACES).
 #

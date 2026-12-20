@@ -3,6 +3,11 @@
 
 menu "Touch screens, keys and what the hand feels"
 
+config INPUT_QUEUE
+	def_bool y
+	help
+	  /dev/darwin-touch, the queue every source of touches and keys feeds (board/input.c). Not a choice.
+
 config QCOM_BUTTONS
 	bool "The power and volume keys on the PMIC"
 	default y
