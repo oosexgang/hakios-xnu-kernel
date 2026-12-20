@@ -79,6 +79,7 @@
 #include <sys/vnode_internal.h>
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
+#include <sys/board/drivers.h>
 #include <sys/board/input.h>
 #include "kernel.h"
 #include "board.h"

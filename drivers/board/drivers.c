@@ -1,5 +1,5 @@
 /*
- * Where the kernel's drivers are started: one list, in the order they start.
+ * Where the kernel's drivers are started, stopped and put away: one list of each, in their order.
  *
  * bsd_init() calls darwin_drivers_init() once, when /dev is there. Every driver's start function is
  * called from here and from nowhere else, whatever the board: a driver decides for itself whether it
@@ -15,24 +15,14 @@
  */
 #include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
-#include <sys/board/apfs_check.h>
-#include <sys/board/audio.h>
+#include <sys/board/drivers.h>
 #include <sys/board/input.h>
-#include <sys/board/sparse.h>
-#include <sys/board/virtio_blk.h>
 
+#include "kernel.h"
 #include "board.h"
 #include "kconfig.h"                    /* (the configuration: CONFIG_NAME 1 or 0, tools/gen_headers.py) */
 #include "log.h"
 
-extern void darwin_bt_uart_init(void);
-extern void darwin_bt_wcn6750_init(void);
-extern void darwin_scmi_perf_init(void);
-extern void darwin_prof_start(void);            /* osfmk/arm64/prof.c */
-extern void darwin_backlight_init(void);        /* bsd/dev/board/backlight.c */
-extern void darwin_thermal_init(void);          /* bsd/dev/board/thermal.c */
-extern void darwin_imu_init(void);              /* bsd/dev/board/imu.c */
-extern void darwin_rtc_init(void);              /* bsd/dev/board/rtc.c */
 
 /* The touch screen: the driver of the controller this board has, if it lists one. */
 static void
@@ -102,7 +92,7 @@ darwin_touch_absent(uint32_t feature)
 	bool fts_wired = board->touch.reset >= 0 && board->touch.io_supply != NULL && board->touch.analog_supply != NULL;
 
 	tried |= feature;
-	for (unsigned i = 0; i < sizeof(drivers) / sizeof(drivers[0]); i++) {
+	for (unsigned i = 0; i < countof(drivers); i++) {
 		if ((tried & drivers[i].feature) || !drivers[i].made || board->touch.serial_engine == 0 ||
 		    (drivers[i].feature == DARWIN_HAS_TOUCH_GOODIX && !goodix_wired) ||
 		    (drivers[i].feature == DARWIN_HAS_TOUCH_FT3658U && !fts_wired)) {
@@ -219,4 +209,70 @@ darwin_drivers_init(void)
 		darwin_apfs_check_init();  /* mounts and walks /dev/rvblk0 once userland has /private/var up */
 	}
 #endif
+}
+
+void
+darwin_drivers_stop(void)
+{
+	darwin_adreno_stop();           /* a GPU kept for the system is given back while there is a thread to wait in */
+	darwin_wifi_stop();
+	darwin_adsp_stop();
+	darwin_mpss_stop();
+}
+
+#define PUT_AWAY(driver)        { #driver, darwin_##driver##_quiesce }
+static const struct {
+	const char *name;
+	void (*quiesce)(void);
+} endings[] = {
+	PUT_AWAY(bt_uart),             /* Bluetooth enable low and its power/clock votes dropped */
+	PUT_AWAY(ufs),                 /* this kernel's requests to the storage done, UEFI's list as it was, for the log */
+	PUT_AWAY(adreno),              /* the GPU block, if it was started, has tables in memory that is about to be reused */
+	PUT_AWAY(wifi),                /* the Wi-Fi DSP, if it still runs (a panic), is not left to itself */
+	PUT_AWAY(bt_wcn6750),          /* the WCN6750 held in reset, its UART stopped */
+	PUT_AWAY(adsp),                /* nor the audio DSP */
+	PUT_AWAY(mpss),                /* nor the modem */
+	PUT_AWAY(ddr),                 /* the vote for the memory's bandwidth taken away */
+	PUT_AWAY(haptic),              /* the vibration motor's chip back into reset, if it was let out */
+	PUT_AWAY(imu),                 /* the motion sensor's chip powered down, if it was switched on */
+	PUT_AWAY(goodix),              /* the touch controllers: the polling stopped, the chip powered off, if it was powered up ... */
+	PUT_AWAY(fts),
+	PUT_AWAY(synaptics),
+	PUT_AWAY(ft5x06),              /* ... this one's bus's pins given back as they were found */
+	PUT_AWAY(touch_spi),
+	PUT_AWAY(torch),               /* the flashlight off, if it was lit */
+	PUT_AWAY(backlight),           /* the panel's light back where the loader expects it */
+	PUT_AWAY(display),             /* the panel back on the firmware's framebuffer, the frame on it copied there (iokit/Kernel/MiniIOMobileFramebuffer.cpp) */
+	PUT_AWAY(thermal),             /* the processors' groups back at the rows they were found at */
+	PUT_AWAY(scmi_perf),           /* ... and, where the firmware sets them (SCMI), at the levels they were found at */
+	PUT_AWAY(camera),              /* the camera powered down, if it was powered up */
+	PUT_AWAY(mic),                 /* (what the microphones' path did, said again: it happens in the log's middle) */
+	PUT_AWAY(virtio_net),          /* (the emulator's devices reset: they write no more into memory about to be reused) */
+	PUT_AWAY(virtio_input),
+	PUT_AWAY(virtio_sound),
+	PUT_AWAY(virtio_blk),
+};
+
+/*
+ * Each is begun once. A panic in one of them comes back here, deeper in the same stack: what it was doing is left, and the others, whose
+ * hardware writes into memory that is about to be reused, have their turn all the same.
+ */
+bool
+darwin_drivers_quiesce(void)
+{
+	static unsigned next;
+	static bool entered;
+	const bool again = entered;
+
+	entered = true;
+	if (again && next == countof(endings)) {
+		return false;
+	}
+	if (again) {
+		darwin_say("drivers: a panic while \"%s\" was put away: on with the next\n", endings[next - 1].name);
+	}
+	while (next < countof(endings)) {
+		endings[next++].quiesce();
+	}
+	return true;
 }

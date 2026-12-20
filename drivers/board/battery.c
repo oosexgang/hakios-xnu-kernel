@@ -18,6 +18,7 @@
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/drivers.h>
 #include <sys/board/battery.h>
 #include <sys/board/input.h>
 #include <sys/sysctl.h>

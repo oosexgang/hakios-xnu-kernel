@@ -25,6 +25,7 @@
 #include <arm64/proc_reg.h>
 #include <pexpert/pexpert.h>
 #include <pexpert/arm64/board_config.h>
+#include <sys/board/drivers.h>
 #include <vm/vm_page.h>
 #include <vm/vm_compressor_xnu.h>  /* xnu-12377 split */
 
@@ -45,38 +46,8 @@ extern void gic_v3_irq_cpu_shutdown(void);
 
 void loader_log_putc(char c);
 void loader_return(void);
-extern void darwin_adreno_quiesce(void);
-extern void darwin_adreno_stop(void);
 extern void darwin_adreno_minute(void);
-extern void darwin_wifi_stop(void);
-extern void darwin_wifi_quiesce(void);
-extern void darwin_adsp_stop(void);
-extern void darwin_adsp_quiesce(void);
-extern void darwin_mpss_stop(void);
-extern void darwin_mpss_quiesce(void);
-extern void darwin_ddr_quiesce(void);
-extern void darwin_haptic_quiesce(void);
-extern void darwin_imu_quiesce(void);
-extern void darwin_goodix_quiesce(void);
-extern void darwin_fts_quiesce(void);
-extern void darwin_synaptics_quiesce(void);
-extern void darwin_ft5x06_quiesce(void);
-extern void darwin_touch_spi_quiesce(void);
-extern void darwin_torch_quiesce(void);
-extern void darwin_bt_wcn6750_quiesce(void);
-extern void darwin_backlight_quiesce(void);
-extern void darwin_display_quiesce(void);   /* iokit/Kernel/MiniIOMobileFramebuffer.cpp: flipping undone */
-extern void darwin_thermal_quiesce(void);
-extern void darwin_scmi_perf_quiesce(void);
-extern void darwin_camera_quiesce(void);
-extern void darwin_mic_quiesce(void);
-extern void darwin_bt_uart_quiesce(void);
-extern void darwin_ufs_quiesce(void);
 extern void darwin_ufs_close(void);
-extern void darwin_virtio_net_quiesce(void);
-extern void darwin_virtio_input_quiesce(void);
-extern void darwin_virtio_sound_quiesce(void);
-extern void darwin_virtio_blk_quiesce(void);
 extern void darwin_var_save_on_return(void);   /* bsd/dev/board/ufs.c: the data volume into the flash */
 void loader_checkpoint(uint64_t n);
 
@@ -592,8 +563,6 @@ loader_log_append_msgbuf(void)
 void
 loader_return(void)
 {
-	static bool quiescing;
-
 	darwin_ufs_close();             /* no read of the storage in flight from here on */
 #if defined(GENERIC_PSCI_SMP)
 	/*
@@ -610,38 +579,11 @@ loader_return(void)
 	 * the hardware half put away under it.
 	 */
 	(void) ml_set_interrupts_enabled(FALSE);
-	/* (a panic in one of them comes back here: the rest is not tried again, the loader is gone back to) */
-	if (quiescing) {
+	/* (a panic in one of the drivers comes back here, and the next of them has its turn; false: they all had theirs) */
+	if (!darwin_drivers_quiesce()) {
 		loader_jump(0, 0);
 		return;
 	}
-	quiescing = true;
-	darwin_bt_uart_quiesce();     /* Bluetooth enable low and its power/clock votes dropped */
-	darwin_ufs_quiesce();          /* this kernel's requests to the storage done, UEFI's list as it was, for the log */
-	darwin_adreno_quiesce();       /* the GPU block, if it was started, has tables in memory that is about to be reused */
-	darwin_wifi_quiesce();         /* the Wi-Fi DSP, if it still runs (a panic), is not left to itself */
-	darwin_bt_wcn6750_quiesce();   /* the WCN6750 (board/bt_wcn6750.c) held in reset, its UART stopped */
-	darwin_adsp_quiesce();         /* nor the audio DSP */
-	darwin_mpss_quiesce();         /* nor the modem */
-	darwin_ddr_quiesce();          /* and the vote for the memory's bandwidth taken away */
-	darwin_haptic_quiesce();       /* the vibration motor's chip back into reset, if it was let out */
-	darwin_imu_quiesce();          /* the motion sensor's chip powered down, if it was switched on */
-	darwin_goodix_quiesce();       /* the Goodix touch controller's polling stopped, the chip powered down, if it was powered up */
-	darwin_fts_quiesce();
-	darwin_synaptics_quiesce();    /* the Synaptics TCM controller's polling stopped and the chip powered off, likewise */          /* the FocalTech touch controller's polling stopped and the chip powered off, likewise */
-	darwin_ft5x06_quiesce();       /* ... and the one on I2C, its bus's pins given back as they were found */
-	darwin_touch_spi_quiesce();    /* ... and a Synaptics' or a Novatek's */
-	darwin_torch_quiesce();        /* the flashlight off, if it was lit */
-	darwin_backlight_quiesce();     /* the panel's light back where the loader expects it */
-	darwin_display_quiesce();       /* the panel back on the firmware's framebuffer, the frame on it copied there (flipping) */
-	darwin_thermal_quiesce();       /* the processors' groups back at the rows they were found at */
-	darwin_scmi_perf_quiesce();     /* ... and, where the firmware sets them (SCMI), at the levels they were found at */
-	darwin_camera_quiesce();       /* the camera powered down, if it was powered up */
-	darwin_mic_quiesce();          /* (what the microphones' path did, said again: it happens in the log's middle) */
-	darwin_virtio_net_quiesce();   /* (the emulator's devices reset: they write no more into memory about to be reused) */
-	darwin_virtio_input_quiesce();
-	darwin_virtio_sound_quiesce();
-	darwin_virtio_blk_quiesce();
 	/*
 	 * A panic's text is first collected in the panic buffer and only later
 	 * flushed to the console; if the console itself is what failed, that
@@ -751,10 +693,7 @@ loader_return_timer(__unused thread_call_param_t p0, __unused thread_call_param_
 	}
 	if (!as_panic) {
 		darwin_var_save_on_return();   /* the data volume kept, while the system is still whole */
-		darwin_adreno_stop();          /* a GPU kept for the system is given back while there is a thread to wait in */
-		darwin_wifi_stop();            /* and the Wi-Fi DSP, if it runs, shut down */
-		darwin_adsp_stop();            /* and the audio DSP */
-		darwin_mpss_stop();            /* and the modem */
+		darwin_drivers_stop();         /* the GPU and the other processors, while there is a thread to wait in */
 	}
 	/*
 	 * The return is the boot processor's to make (it is the core the loader gave the kernel; the others
@@ -821,10 +760,7 @@ loader_stop_poll(__unused thread_call_param_t p0, __unused thread_call_param_t p
 			loader_log_putc(*c);
 		}
 		darwin_var_save_on_return();
-		darwin_adreno_stop();
-		darwin_wifi_stop();
-		darwin_adsp_stop();
-		darwin_mpss_stop();
+		darwin_drivers_stop();
 		loader_return();
 	}
 	clock_interval_to_deadline(1, NSEC_PER_SEC, &deadline);

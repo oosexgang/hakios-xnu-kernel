@@ -29,9 +29,4 @@ int board_bt_start(const struct board_bt_controller *controller);
 int board_bt_publish(void);
 void board_bt_unpublish(void);
 
-/* boot-arg bt=N: a WCN6750 wired as the board's feature "bluetooth-wcn6750" says (board/bt_wcn6750.c); and at the run's
- * end, the controller powered down */
-void darwin_bt_wcn6750_init(void);
-void darwin_bt_wcn6750_quiesce(void);
-
 #endif /* _SYS_BOARD_BT_H */

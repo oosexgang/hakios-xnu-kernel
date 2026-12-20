@@ -84,6 +84,7 @@
 #include <sys/conf.h>
 #include <sys/uio.h>
 #include <miscfs/devfs/devfs.h>
+#include <sys/board/drivers.h>
 #include <sys/board/audio.h>
 #include <sys/board/camera.h>
 #include <sys/board/input.h>

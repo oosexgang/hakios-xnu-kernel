@@ -27,7 +27,7 @@ needs its feature in the board's `features`.
 | `osfmk/arm64/prof.c`, `user_exception_trace.c` | A sampling profiler (`darwin_prof=NAME`) and crash descriptions (`systrace=`). | any |
 | `iokit/Kernel/GenericARMPE.cpp` | The platform expert: CPUs, the time of day, the wakes powerd asks for. | any |
 | `bsd/dev/board/board.c` | Which board this is; `hw.board.*`. | data |
-| `bsd/dev/board/drivers.c` | The list every driver below is started from, in order. | any |
+| `bsd/dev/board/drivers.c` | The list every driver below is started from, in order, and the one they are put away by at a run's end. | any |
 
 ## Stand-ins for Apple's closed kernel extensions
 

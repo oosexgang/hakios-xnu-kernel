@@ -459,7 +459,4 @@ extern const unsigned darwin_board_count;
 extern const char *const darwin_feature_names[];        /* by bit: "cpufreq-epss", ... */
 extern const unsigned darwin_feature_count;
 
-/* Says in the log which board this is and what it has; called once while the system starts. */
-void darwin_board_init(void);
-
 #endif /* _DARWIN_BOARD_H */

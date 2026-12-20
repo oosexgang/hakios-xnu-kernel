@@ -6,7 +6,6 @@
 #ifndef _SYS_DARWIN_SPARSE_H_
 #define _SYS_DARWIN_SPARSE_H_
 
-void darwin_sparse_init(void);
 void darwin_sparse_report(void);
 
 #endif /* _SYS_DARWIN_SPARSE_H_ */

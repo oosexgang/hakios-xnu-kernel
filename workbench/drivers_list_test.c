@@ -3,7 +3,8 @@
  * stand-in for every driver's start function that only writes its name down. What is tested: each
  * start function is called once, in the order the drivers depend on each other, on every board; and
  * a board gets the driver of the touch controller it lists, and no other (one of four); and when that driver finds nobody,
- * the next of those on SPI that the board is wired for, each once.
+ * the next of those on SPI that the board is wired for, each once. And the two lists of a run's end: every driver is put away once,
+ * in order, also when one of them panics on the way.
  *
  *   drivers_list_test SCENARIO      one scenario a process
  */
@@ -25,6 +26,16 @@ STARTS(darwin_ufs_init) STARTS(darwin_net_init) STARTS(darwin_adreno_init) START
 STARTS(darwin_thermal_init) STARTS(darwin_wifi_init) STARTS(darwin_adsp_init) STARTS(darwin_mpss_init) STARTS(darwin_audio_init)
 STARTS(darwin_virtio_sound_init) STARTS(darwin_speaker_init) STARTS(darwin_haptic_init) STARTS(darwin_imu_init) STARTS(darwin_torch_init)
 STARTS(darwin_camera_init) STARTS(darwin_virtio_blk_init) STARTS(darwin_sparse_init) STARTS(darwin_apfs_check_init)
+STARTS(darwin_adreno_stop) STARTS(darwin_wifi_stop) STARTS(darwin_adsp_stop) STARTS(darwin_mpss_stop)
+
+/* the endings: each writes its name down, and the one a scenario names panics, which in the kernel is loader_return() once more */
+static const char *panics_in;
+static void panic_in_the_middle(void);
+#define ENDS(name) void darwin_##name##_quiesce(void); void darwin_##name##_quiesce(void) { \
+	strcat(started, #name " "); if (panics_in != NULL && strcmp(panics_in, #name) == 0) { panic_in_the_middle(); } }
+ENDS(bt_uart) ENDS(ufs) ENDS(adreno) ENDS(wifi) ENDS(bt_wcn6750) ENDS(adsp) ENDS(mpss) ENDS(ddr) ENDS(haptic) ENDS(imu)
+ENDS(goodix) ENDS(fts) ENDS(synaptics) ENDS(ft5x06) ENDS(touch_spi) ENDS(torch) ENDS(backlight) ENDS(display) ENDS(thermal)
+ENDS(scmi_perf) ENDS(camera) ENDS(mic) ENDS(virtio_net) ENDS(virtio_input) ENDS(virtio_sound) ENDS(virtio_blk)
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
@@ -206,6 +217,61 @@ board_without_touch_not_asked(void)
 	CHECK(!logged("touch:"), "nothing is said when nothing was asked: %s", log_text);
 }
 
+/* ---- the end of a run ---- */
+
+/* the processors at work for the kernel are shut down where there are threads to wait in: the GPU, then the DSPs, the modem last */
+static void
+stopped_in_order(void)
+{
+	darwin_drivers_stop();
+	CHECK(strcmp(started, "darwin_adreno_stop darwin_wifi_stop darwin_adsp_stop darwin_mpss_stop ") == 0, "%s", started);
+}
+
+static const char all_endings[] =
+    "bt_uart ufs adreno wifi bt_wcn6750 adsp mpss ddr haptic imu goodix fts synaptics ft5x06 touch_spi torch "
+    "backlight display thermal scmi_perf camera mic virtio_net virtio_input virtio_sound virtio_blk ";
+
+static void
+put_away(void)
+{
+	CHECK(darwin_drivers_quiesce(), "the first time");
+	CHECK(strcmp(started, all_endings) == 0, "each once, in this order: %s", started);
+	CHECK(!logged("drivers:"), "nothing to say: %s", log_text);
+	/* a panic after the last of them: nothing is put away twice, and the caller is to go back at once */
+	CHECK(!darwin_drivers_quiesce() && strcmp(started, all_endings) == 0, "there is nothing left: %s", started);
+}
+
+/*
+ * A panic while one of them is put away comes in by the same door, deeper in the stack. It never returns there in the kernel; here it
+ * does, and what the first call then finds is an empty list.
+ */
+static void
+panic_in_the_middle(void)
+{
+	const bool last = strcmp(panics_in, "virtio_blk") == 0;
+
+	panics_in = NULL;
+	CHECK(darwin_drivers_quiesce() == !last, "the rest has its turn, if there is one");
+}
+
+static void
+put_away_past_a_panic(void)
+{
+	panics_in = "haptic";
+	CHECK(darwin_drivers_quiesce(), "the first time");
+	CHECK(strcmp(started, all_endings) == 0, "the one that panicked is not tried again, the others are, once: %s", started);
+	CHECK(logged("drivers: a panic while \"haptic\" was put away: on with the next"), "said: %s", log_text);
+}
+
+/* the very last one panics: nobody is left, and the caller goes back */
+static void
+put_away_last_panics(void)
+{
+	panics_in = "virtio_blk";
+	CHECK(darwin_drivers_quiesce(), "the first time");
+	CHECK(strcmp(started, all_endings) == 0, "each once: %s", started);
+}
+
 /* a board the kernel does not know: every driver is still asked, each finds nothing to do */
 static void
 unknown_board(void)
@@ -225,7 +291,8 @@ main(int argc, char **argv)
 		{ "nobody_answers", nobody_answers }, { "nobody_answers_wired_for_all", nobody_answers_wired_for_all },
 		{ "board_without_touch", board_without_touch }, { "board_without_touch_looked_at", board_without_touch_looked_at }, { "board_without_touch_not_asked", board_without_touch_not_asked },
 		{ "board_without_touch_turned_off", board_without_touch_turned_off },
-		{ "unknown_board", unknown_board },
+		{ "unknown_board", unknown_board }, { "stopped_in_order", stopped_in_order }, { "put_away", put_away },
+		{ "put_away_past_a_panic", put_away_past_a_panic }, { "put_away_last_panics", put_away_last_panics },
 	};
 
 	if (argc < 2) {

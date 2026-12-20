@@ -18,7 +18,6 @@ F:	drivers/board/firmware.h
 F:	drivers/board/firmware.c
 F:	drivers/board/apfs_check.c
 F:	drivers/board/sparse.c
-F:	include/board/apfs_check.h
 F:	include/board/sparse.h
 F:	include/board/virtio_blk.h
 T:	workbench/apfs_image_test.sh
@@ -120,6 +119,7 @@ F:	drivers/board/virtio_input.c
 F:	drivers/board/hid.c
 F:	drivers/iokit/MiniIOHIDResource.cpp
 F:	include/board/Makefile
+F:	include/board/drivers.h
 F:	include/board/input.h
 T:	workbench/buttons_driver_test.c
 T:	workbench/input_queue_test.c

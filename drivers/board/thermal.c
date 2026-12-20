@@ -55,6 +55,7 @@
 #include <sys/errno.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
+#include <sys/board/drivers.h>
 
 #include "kernel.h"
 #include "board.h"

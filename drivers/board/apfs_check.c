@@ -85,11 +85,11 @@
 #include <sys/vnode.h>
 #include <sys/vnode_if.h>
 #include <sys/vnode_internal.h>
+#include <sys/board/drivers.h>
 #include <sys/board/input.h>
 #include <sys/sysctl.h>
 #include <pexpert/pexpert.h>
 #include <libkern/OSAtomic.h>
-#include <sys/board/apfs_check.h>
 #include <miscfs/apfs/apfs_lib.h>
 #include <miscfs/apfs/apfs_write.h>
 #include <miscfs/apfs/apfs_store.h>

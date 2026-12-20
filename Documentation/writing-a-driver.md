@@ -20,7 +20,7 @@ Each is one place in the example, but the one about waiting.
 | says what it does | `darwin_say()` puts a line in the loader's log at once, where it can be read while the phone runs, and in the kernel's. The lines are also what the test checks. | every `darwin_say()` |
 | does not hold up the boot | Work that waits goes into a thread of the driver's own. | `kernel_thread_start()` |
 | declares its wait, then looks again | A thread that sleeps until it is poked reads its state, then sleeps. A poke between the two wakes nobody. So: `assert_wait()`, look once more at what the poke would have changed, `clear_wait()` and go round if it did, and only then `thread_block()`. A wait with a time (`assert_wait_timeout()`) is late at worst; one without sleeps on. | not in the example; `board/backlight.c` (`pokes`), `board/lx.c` |
-| leaves the hardware as it found it | On the way back to the loader each driver undoes what it did. Nothing there sleeps or takes a lock. | `example_led_quiesce()` |
+| leaves the hardware as it found it | On the way back to the loader each driver undoes what it did. Nothing there sleeps or takes a lock. Its function is a line of `endings[]` in `bsd/dev/board/drivers.c`. | `example_led_quiesce()` |
 
 ## What a driver has at hand
 
@@ -108,7 +108,8 @@ needs it. What each header takes for granted of a chip, for a chip nobody has ru
    `drivers/board/Kconfig` ([kconfig.md](kconfig.md), "Adding a driver"); and its start function as one more line of
    the list in `bsd/dev/board/drivers.c`, under `if (CONFIG_NAME)`, after what it needs (the list is
    where every driver is started, in order; a driver decides for itself whether it has anything
-   to do). Then `kernel/export.sh` ([kernel/README.md](../kernel/README.md)). That it compiles and
+   to do), and the function that puts it away as a line of `endings[]` there; both are declared in
+   `include/board/drivers.h`. Then `kernel/export.sh` ([kernel/README.md](../kernel/README.md)). That it compiles and
    links in the whole kernel is a build away, on any Linux machine, without theos: with LLVM's tools
    ([building.md](building.md)) a build from scratch takes minutes, and `XNU_WARNINGS=1` shows what the
    compiler says of the file (HackiOS' own files give no warning; keep it so). `make analyze-kernel`

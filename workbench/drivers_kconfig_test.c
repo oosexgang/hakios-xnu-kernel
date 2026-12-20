@@ -24,6 +24,15 @@ STARTS(darwin_ufs_init) STARTS(darwin_net_init) STARTS(darwin_adreno_init) START
 STARTS(darwin_thermal_init) STARTS(darwin_wifi_init) STARTS(darwin_adsp_init) STARTS(darwin_mpss_init) STARTS(darwin_audio_init)
 STARTS(darwin_virtio_sound_init) STARTS(darwin_speaker_init) STARTS(darwin_haptic_init) STARTS(darwin_imu_init) STARTS(darwin_torch_init)
 STARTS(darwin_camera_init) STARTS(darwin_virtio_blk_init) STARTS(darwin_sparse_init) STARTS(darwin_apfs_check_init)
+STARTS(darwin_adreno_stop) STARTS(darwin_wifi_stop) STARTS(darwin_adsp_stop) STARTS(darwin_mpss_stop)
+/* (how a run ends is workbench/drivers_list_test.c's) */
+STARTS(darwin_bt_uart_quiesce) STARTS(darwin_ufs_quiesce) STARTS(darwin_adreno_quiesce) STARTS(darwin_wifi_quiesce)
+STARTS(darwin_bt_wcn6750_quiesce) STARTS(darwin_adsp_quiesce) STARTS(darwin_mpss_quiesce) STARTS(darwin_ddr_quiesce)
+STARTS(darwin_haptic_quiesce) STARTS(darwin_imu_quiesce) STARTS(darwin_goodix_quiesce) STARTS(darwin_fts_quiesce)
+STARTS(darwin_synaptics_quiesce) STARTS(darwin_ft5x06_quiesce) STARTS(darwin_touch_spi_quiesce) STARTS(darwin_torch_quiesce)
+STARTS(darwin_backlight_quiesce) STARTS(darwin_display_quiesce) STARTS(darwin_thermal_quiesce) STARTS(darwin_scmi_perf_quiesce)
+STARTS(darwin_camera_quiesce) STARTS(darwin_mic_quiesce) STARTS(darwin_virtio_net_quiesce) STARTS(darwin_virtio_input_quiesce)
+STARTS(darwin_virtio_sound_quiesce) STARTS(darwin_virtio_blk_quiesce)
 
 /* a kernel of a fragment that leaves the GPU, two of the touch screens' drivers, the modem and QEMU's disk out */
 #define CONFIG_ADRENO_A6XX      0

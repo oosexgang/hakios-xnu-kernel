@@ -51,16 +51,7 @@ typedef uint32_t (*darwin_audio_sink_t)(const int16_t *frames, uint32_t count);
 void darwin_audio_set_sink(const char *name, darwin_audio_sink_t sink);
 /* The volume Darwin has set last (DARWIN_AUDIO_SET_VOLUME): false if it has set none; *generation counts the settings. */
 bool darwin_audio_volume(uint32_t *below, bool *muted, uint32_t *generation);
-void darwin_audio_init(void);
-void darwin_virtio_sound_init(void);   /* boot-arg virtio_sound=1: QEMU's virtio sound device */
-void darwin_speaker_init(void);        /* boot-arg speaker_probe=N: a look at the phone's speaker amplifiers */
-void darwin_haptic_init(void);         /* boot-arg haptic=N: the phone's vibration motor (bsd/dev/board/haptic.c) */
-void darwin_haptic_quiesce(void);      /* its chip back into reset: at the run's end and on a panic's way out */
 void darwin_haptic_pretend(uint32_t peak); /* a test's stand-in for Darwin's waveform: as if a write of this loudness came */
-void darwin_torch_init(void);          /* boot-arg torch=N: the phone's flashlight (bsd/dev/board/torch.c) */
-void darwin_torch_quiesce(void);       /* the light off: at the run's end and on a panic's way out */
-void darwin_camera_init(void);         /* boot-arg cam=N: the phone's cameras (bsd/dev/board/camera.c) */
-void darwin_camera_quiesce(void);      /* whatever of them was switched on, off: at the run's end and on a panic's way out */
 
 /*
  * The phone's speakers (bsd/dev/board/speaker.c): its two Awinic amplifiers, set up as
