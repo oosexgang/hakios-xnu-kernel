@@ -86,7 +86,7 @@
 3. **编译它**：针对组装好的目录树，一秒钟即可完成，不需要内核工具链：
 
    ```sh
-   kernel/syntax-check.sh --tree ../xnu-12377-darwin bsd/dev/NAME.c
+   kernel/syntax-check.sh --tree ../xnu-12377-darwin drivers/board/NAME.c
    ```
 
 4. **在主机上测试它。** 把示例的测试复制为 `workbench/NAME_driver_test.c`，并把它的名字加入

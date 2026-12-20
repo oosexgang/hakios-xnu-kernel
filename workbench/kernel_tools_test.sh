@@ -177,7 +177,14 @@ if command -v clang > /dev/null; then
 	says "the overlay's files compile" "ok: [0-9]* files compile (syntax, types and formats); 0 need the real build" \
 		"$K/syntax-check.sh" --tree "$T"
 	says "one file can be asked for" "ok: 1 files compile" "$K/syntax-check.sh" --tree "$T" drivers/ours.c
-	refuses "a file that is not there is said to be" "is not a file of the tree" "$K/syntax-check.sh" --tree "$T" drivers/none.c
+	refuses "a file that is not there is said to be" "neither of the repository nor of the tree" "$K/syntax-check.sh" --tree "$T" drivers/none.c
+	# a file is named as the repository has it as well, in kernel/overlay and in a directory lib.sh maps into the tree
+	mkdir -p "$W/repo/crypto"
+	printf 'int sum(void)\n{\n\treturn 0;\n}\n' > "$W/repo/crypto/sum.c"
+	says "files by their paths in the repository, and one by the tree's" "ok: 4 files compile" "$K/syntax-check.sh" --tree "$T" \
+		kernel/overlay/drivers/ours.c crypto/sum.c osfmk/minicrypto/sum.c c.c
+	refuses "... one that is not there is said to be" "crypto/none.c is a file neither" "$K/syntax-check.sh" --tree "$T" crypto/none.c
+	rm -r "$W/repo/crypto"
 	printf 'int broken(void)\n{\n\treturn not_declared;\n}\n' > "$K/overlay/drivers/broken.c"
 	refuses "a file that does not compile fails the check, with the error" "not_declared" "$K/syntax-check.sh" --tree "$T"
 	echo 'drivers/broken.c' > "$K/syntax-check.skip"

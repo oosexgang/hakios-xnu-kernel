@@ -66,6 +66,18 @@ place_of() {
 	done
 	return 1
 }
+
+# in_tree FILE: where a file is in the kernel's tree, given as the repository has it (drivers/board/thermal.c) or as the
+# tree does (bsd/dev/board/thermal.c, and any file of Apple's)
+in_tree() {
+	local place dir
+	for place in "${OVERLAY_PLACES[@]}"; do
+		dir=${place%%:*}
+		# (arch/arm64/kernel/x.c is the repository's; a file of the tree whose path begins like that of a place is not there)
+		case "$1" in "$dir"/*) [ ! -e "$REPO_DIR/$1" ] || { echo "${place#*:}/${1#"$dir"/}"; return 0; } ;; esac
+	done
+	echo "${1#kernel/overlay/}"
+}
 PATCHES=$KERNEL_DIR/patches
 SERIES=$PATCHES/series
 # shellcheck source=UPSTREAM
