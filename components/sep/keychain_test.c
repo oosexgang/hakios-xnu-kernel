@@ -12,7 +12,7 @@
  *            keychain kept in it too (var_store_keychain=1: var_store leaves it out otherwise): the
  *            keychain's database is a file under /private/var like any other, and whether an item
  *            written in one boot can still be decrypted in the next is the question (the class keys
- *            are a reversible transformation in the kernel, iokit/Kernel/MiniAppleKeyStore.cpp, not
+ *            are a reversible transformation in the kernel, drivers/iokit/MiniAppleKeyStore.cpp, not
  *            a key of a Secure Enclave this phone has not got, so it should be -- and now is; and
  *            for the same reason the kept keychain is readable by whoever reads the flash).
  *   read     read it and print it, and nothing else

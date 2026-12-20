@@ -81,7 +81,7 @@
  *
  * wifi=1 is all of it for whoever uses the phone: the steps that are needed (not the ones that
  * only look), ath11k as step 15 for real, its station given to the rest of the kernel to ask
- * (sys/board/sta.h: Darwin's Wi-Fi side does, through bsd/dev/board/apple80211.c), the network
+ * (sys/board/sta.h: Darwin's Wi-Fi side does, through drivers/board/apple80211.c), the network
  * of fw/network joined if the small image has that file, and everything left running while the
  * system does -- on a thread of its own, so that the system's start does not wait for it, and
  * without a word in the log but the outcome (what the steps say is kept, and shown if the radio

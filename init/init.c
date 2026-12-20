@@ -1023,7 +1023,7 @@ boot_arg_preferences(void)
 #define EPOCH_2100      4102444800L     /* 1 January 2100, in seconds since 1970 */
 
 /*
- * The count of the PMIC's real-time clock now (hw.rtc_seconds, bsd/dev/board/rtc.c): seconds it has run, not the time
+ * The count of the PMIC's real-time clock now (hw.rtc_seconds, drivers/board/rtc.c): seconds it has run, not the time
  * of day. 0 when the kernel gives none: no driver, a board that names no clock, rtc=0, or one it could not read.
  */
 static int

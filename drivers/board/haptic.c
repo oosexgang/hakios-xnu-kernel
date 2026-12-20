@@ -887,7 +887,7 @@ serve(void)
 		return;
 	}
 	say("haptic: THE MOTOR PLAYS WHAT DARWIN PLAYS ON ITS ACTUATOR (/dev/darwin-haptic) from here on, until the run ends\n");
-	DarwinHapticsReady();           /* the service Darwin's haptic server waits for (iokit/Kernel/BoardHaptics.cpp) */
+	DarwinHapticsReady();           /* the service Darwin's haptic server waits for (drivers/iokit/BoardHaptics.cpp) */
 	while (!broken) {
 		uint64_t now = now_us();
 		bool active = heard_us != 0 && now - heard_us < ACTIVE_US;

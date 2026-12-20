@@ -1,7 +1,7 @@
 /*
  * DarwinGPU: the phone's Adreno for programs to draw with.
  *
- * bsd/dev/board/adreno.c wakes the GPU and, with boot-arg adreno_keep=1, keeps it on and
+ * drivers/board/adreno.c wakes the GPU and, with boot-arg adreno_keep=1, keeps it on and
  * starts this service. A program that opens it speaks the interface of Linux's msm DRM driver,
  * the one Mesa's freedreno knows: every request of that interface is a call of the user client
  * with the request's number as the selector and the request's structure passed in and back
@@ -26,7 +26,7 @@
  * goes takes its own away), fences and buffers as file descriptors. A GPU that has stopped
  * answering is reported (darwin_gpu_report()) and, with boot-arg gpu_recover=1, reset and
  * started again, so that the submission that hung is all that is lost: what that does and
- * which source says so is at darwin_gpu_recover() in bsd/dev/board/adreno.c. Without the
+ * which source says so is at darwin_gpu_recover() in drivers/board/adreno.c. Without the
  * boot-arg it stays stopped and nothing is waited for again.
  */
 
@@ -177,7 +177,7 @@ struct darwin_boot_progress {
  * A program timing this driver (components/metal/src/metal_drv_test.m --time) can measure only wall
  * time: the whole of a draw, which is its own work, this ioctl, the submission, the core's
  * execution and the wait. Nothing it can reach says how much of that was the core -- and the
- * kernel has known all along, because bsd/dev/board/adreno.c times every submission off
+ * kernel has known all along, because drivers/board/adreno.c times every submission off
  * CP_ALWAYS_ON_COUNTER (19.2 ticks a microsecond) and until now only ever printed it. This
  * request hands the same three numbers to the program, so the subtraction happens where the
  * two halves are both in hand instead of in whoever reads the log afterwards.
@@ -530,7 +530,7 @@ DarwinGPUStart(void)
 
 	gGPUCached = PE_parse_boot_argn("gpu_cached", &cached, sizeof(cached)) && cached != 0;
 	(void)PE_parse_boot_argn("gpu_fair_ms", &gGPUFairMs, sizeof(gGPUFairMs));
-	darwin_cputop_start();                         /* (boot-arg cputop=S: who the CPUs work for; bsd/dev/board/cputop.c) */
+	darwin_cputop_start();                         /* (boot-arg cputop=S: who the CPUs work for; drivers/board/cputop.c) */
 	gGPUFairMs = MIN(gGPUFairMs, 500u);             /* (a wait of a second is taken for a GPU that has stopped: gpuWait) */
 	gGPULock = IOLockAlloc();
 	spareStart();

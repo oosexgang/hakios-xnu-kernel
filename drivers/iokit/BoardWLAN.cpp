@@ -1,7 +1,7 @@
 /*
  * DarwinWLAN: the registry entries by which Darwin finds the Wi-Fi interface.
  *
- * en0 is made with the BSD interface KPI (bsd/dev/board/net.c) and has no IOKit object behind
+ * en0 is made with the BSD interface KPI (drivers/board/net.c) and has no IOKit object behind
  * it of its own; Darwin looks for two, as IO80211Family would have made them:
  *
  *   - wifid's device is whatever service has the property IO80211InterfaceRole =

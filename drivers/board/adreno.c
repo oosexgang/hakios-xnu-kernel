@@ -3171,7 +3171,7 @@ darwin_adreno_quiesce(void)
 
 /*
  * With boot-arg adreno_keep=1 the steps are not undone: the GPU block stays as step 21 leaves it,
- * the 3D core powered and taking commands, and the service DarwinGPU (iokit/Kernel/BoardGPU.cpp)
+ * the 3D core powered and taking commands, and the service DarwinGPU (drivers/iokit/BoardGPU.cpp)
  * hands it to programs through the interface of Linux's msm driver, which is what Mesa's
  * freedreno speaks. That file keeps the buffers and the clients; what is the GPU's is here:
  * addresses in the 3D core's SMMU context, the ring, and the word by which the core says how
@@ -3575,7 +3575,7 @@ darwin_gpu_to_memory(void *start, uint64_t size)
 }
 
 /*
- * gpu_fair_ms (iokit/Kernel/BoardGPU.cpp): every program but the window server submits once its last submission is done
+ * gpu_fair_ms (drivers/iokit/BoardGPU.cpp): every program but the window server submits once its last submission is done
  * or that many milliseconds have gone by. 30 by default: Maps panned, A/B in one boot (26.11, fair2/fair3), 60.5 -> 65.2
  * frames a second at 2x samples and 42 -> 50.5 at 4x, the frames over 34 ms 52-61 -> 1-9 a stretch -- Maps handed the
  * GPU frame after frame, 71 a second where the window server showed 54, each of the window server's waiting ~30 ms behind
@@ -3587,7 +3587,7 @@ SYSCTL_UINT(_kern_darwin, OID_AUTO, gpu_fair_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &d
     "every program but the window server waits for its last GPU submission, at most this many ms (0: off)");
 
 /*
- * The GPU's programs' buffers given back and kept for the next of the same size (iokit/Kernel/BoardGPU.cpp, struct
+ * The GPU's programs' buffers given back and kept for the next of the same size (drivers/iokit/BoardGPU.cpp, struct
  * gpu_kept) are let go once given back longer than this many seconds ago (0: only when their program asks again, as
  * before); sysctl kern.darwin.gpu_kept_seconds. And what every program holds, a line each: sysctl kern.darwin.gpu_memory.
  */
@@ -3664,7 +3664,7 @@ gpu_times(void)
 			if (gpu_log) {
 				/* "tl: q FENCE took US from US": what the core spent on that submission, and when it began by the
 				 * GPU's always-on counter (19.2 MHz, as the processor's; from another origin, some 21525 s from mach
-				 * time on redwood, so against iokit/Kernel/BoardGPU.cpp's tl: Q, when it was given, the gaps
+				 * time on redwood, so against drivers/iokit/BoardGPU.cpp's tl: Q, when it was given, the gaps
 				 * between submissions are what compare) */
 				darwin_tl("tl: q %u took %llu from %llu\n", gpu_timed, ticks * 10 / 192, times[2 * slot] * 10 / 192);
 			}
@@ -3849,7 +3849,7 @@ darwin_gpu_report(const char *why)
  * Returns whether that worked; without the boot-arg, false at once and nothing is touched.
  *
  * Why it is worth doing: one submission the core never finishes otherwise costs the rest of the
- * run. gpuWait() (iokit/Kernel/BoardGPU.cpp) stops waiting for good after the first such
+ * run. gpuWait() (drivers/iokit/BoardGPU.cpp) stops waiting for good after the first such
  * submission, and from then on every wait says at once that the GPU is not done -- so every
  * later submission "succeeds" and writes nothing, which reads like a measurement and is not
  * one. With this, a core that hangs costs one submission.

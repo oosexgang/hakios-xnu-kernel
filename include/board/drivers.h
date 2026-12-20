@@ -1,5 +1,5 @@
 /*
- * The start and the end of every driver (bsd/dev/board/drivers.c), declared once: for that file, which has them in their order, and for
+ * The start and the end of every driver (drivers/board/drivers.c), declared once: for that file, which has them in their order, and for
  * the drivers, whose definitions the compiler then compares with these.
  *
  * A driver has three moments here. It is started, once, and decides for itself whether it has anything to do. Where a run ends in order

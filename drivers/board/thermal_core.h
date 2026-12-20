@@ -1,5 +1,5 @@
 /*
- * The arithmetic of the thermal limiter (bsd/dev/board/thermal.c), apart from any hardware: what a
+ * The arithmetic of the thermal limiter (drivers/board/thermal.c), apart from any hardware: what a
  * sensor's word says, how hot the phone is, how far to hold the processors back. Integers only, no
  * state; compiled by the host tests too (workbench/thermal_test.c).
  *

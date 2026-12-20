@@ -865,7 +865,7 @@ darwin_cpufreq_init(void)
 	darwin_cpuload_start();
 	PE_parse_boot_argn("cpufreq", &enabled, sizeof(enabled));
 	if (CONFIG_QCOM_DDR_VOTE) {
-		darwin_ddr_init(enabled != 0);  /* (the memory first, as before: bsd/dev/board/ddr.c) */
+		darwin_ddr_init(enabled != 0);  /* (the memory first, as before: drivers/board/ddr.c) */
 	}
 	if (!enabled) {
 		park_start();           /* (the small cores parked all the same: no clocks are touched for that) */
@@ -893,7 +893,7 @@ darwin_cpufreq_init(void)
 		}
 	}
 	tell("cpufreq: on core %u a loop ran at %u, now at %u\n", here, before, loop_speed());
-	darwin_membench();                      /* (after the cores' clocks: bsd/dev/board/bench.c) */
+	darwin_membench();                      /* (after the cores' clocks: drivers/board/bench.c) */
 	l3_raise();
 	llcc_setup();
 	/* the groups by their load from here on (cpu_gov), and the small cores parked (park_small): one thread looks */

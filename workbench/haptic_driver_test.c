@@ -107,7 +107,7 @@ darwin_test_rd(vm_offset_t address)
 }
 
 void darwin_test_wr(vm_offset_t address, uint32_t value) { tlmm_model_wr(address, value); }
-/* the IOKit service Darwin's haptic server waits for (iokit/Kernel/BoardHaptics.cpp): counted, not made; and taken away */
+/* the IOKit service Darwin's haptic server waits for (drivers/iokit/BoardHaptics.cpp): counted, not made; and taken away */
 static unsigned haptics_published, haptics_gone;
 void DarwinHapticsReady(void);
 void DarwinHapticsReady(void) { haptics_published++; }

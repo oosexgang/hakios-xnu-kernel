@@ -1,5 +1,5 @@
 /*
- * The sensors' hub on the audio DSP, inside the kernel: who brings it up and takes it down (bsd/dev/board/ssc.c, fastrpc.c). The samples as
+ * The sensors' hub on the audio DSP, inside the kernel: who brings it up and takes it down (drivers/board/ssc.c, fastrpc.c). The samples as
  * programs read them: sys/board/uapi/motion.h.
  */
 #ifndef _SYS_BOARD_MOTION_H_

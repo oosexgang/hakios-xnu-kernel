@@ -84,7 +84,7 @@ static struct darwin_spmi arb;
 
 /*
  * One transfer at a time through the arbiter for this system, whoever asks (the flashlight's
- * driver, bsd/dev/board/torch.c, as well): with two at once the arbiter drops one ("the transfer
+ * driver, drivers/board/torch.c, as well): with two at once the arbiter drops one ("the transfer
  * was dropped"), as Linux never lets happen (one lock for the bus).
  */
 static LCK_GRP_DECLARE(spmi_lck_grp, "darwin-spmi");

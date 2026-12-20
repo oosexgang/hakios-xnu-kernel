@@ -303,7 +303,7 @@ darwin_fts_init(void)
     /* boot-arg touchscreen=1: the controller started, its touches posted to /dev/darwin-touch; -1: only looked at */
     if (!PE_parse_boot_argn("touchscreen", &enabled, sizeof(enabled)) || !enabled) { return; }
     looking_only = enabled == -1;
-    /* (called only on a board that lists "touch-ft3658u": bsd/dev/board/drivers.c) */
+    /* (called only on a board that lists "touch-ft3658u": drivers/board/drivers.c) */
     if (darwin_board()->pins.tlmm == 0 || darwin_board()->clocks.gcc == 0 || darwin_board()->rpmh.cmd_db == 0) {
         printf("fts: disabled: the SoC file does not say where the pins, the clock controller and RPMh are (pins { }, clocks { }, rpmh { })\n");
         return;

@@ -866,7 +866,7 @@ darwin_synaptics_init(void)
 	 * /dev/darwin-touch; -1: brought up and logged, nothing posted */
 	if (!PE_parse_boot_argn("touchscreen", &enabled, sizeof(enabled)) || !enabled) { return; }
 	looking_only = enabled == -1;
-	/* (called only on a board that lists "touch-synaptics": bsd/dev/board/drivers.c) */
+	/* (called only on a board that lists "touch-synaptics": drivers/board/drivers.c) */
 	if (darwin_board()->pins.tlmm == 0 || darwin_board()->clocks.gcc == 0 || darwin_board()->rpmh.cmd_db == 0) {
 		printf("synaptics: disabled: the SoC file does not say where the pins, the clock controller and RPMh are (pins { }, clocks { }, rpmh { })\n");
 		return;

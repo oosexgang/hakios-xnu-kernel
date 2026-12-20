@@ -11,7 +11,7 @@
  * a hypervisor that implements them itself, with HVC; the boot loader says
  * which (/chosen/psci-method).
  *
- * The platform expert (iokit/Kernel/GenericARMPE.cpp) registers the cores of
+ * The platform expert (drivers/iokit/GenericARMPE.cpp) registers the cores of
  * the device tree and starts them here, one after the other. Signals between
  * processors are interrupts of the GIC (gic_v3_irq.c).
  *
@@ -505,11 +505,11 @@ psci_smp_cpu_sleep(void)
  * have switched themselves off by then (CPU_OFF, quiesceCPU on each), and IOCPUSleepKernel() starts them again on wake.
  * This one stays on -- its state is the kernel's, which nothing here could restore -- and waits in WFI, with nothing but
  * its own virtual timer let through to it (gic_v3_irq_sleep_enter()): ten times a second it looks at the power button
- * (bsd/dev/board/buttons.c) and the clock, and every ten seconds it feeds the hypervisor's watchdog and the heartbeat a
+ * (drivers/board/buttons.c) and the clock, and every ten seconds it feeds the hypervisor's watchdog and the heartbeat a
  * watching loader goes by (osfmk/arm64/loader_return.c). Interrupts of the devices stay pending meanwhile and are taken
  * on waking. It wakes for:
  *   - the power button;
- *   - a wake asked for (psci_sleep_wake_at: powerd's "wake", the alarms and maintenance of iokit/Kernel/GenericARMPE.cpp);
+ *   - a wake asked for (psci_sleep_wake_at: powerd's "wake", the alarms and maintenance of drivers/iokit/GenericARMPE.cpp);
  *   - the host's request to end the run (the loader's), so that it ends as any other;
  *   - boot-arg sleep_wake_after=SECONDS, after so long (for tests with nobody at the phone).
  * Waking is Apple's way back from a power-down without the power-down: arm_init_cpu() on this processor, as its reset
@@ -667,7 +667,7 @@ psci_smp_sleep_boot_cpu(void)
 /*
  * The slower cores (ml_parse_cpu_topology(): an L2 access penalty, the loader's "small-core"; none with
  * boot-arg small_cores=0), for kernel work that streams through memory and should leave the faster
- * ones to the user interface (iokit/Kernel/MiniIOMobileFramebuffer.cpp): how many the topology has,
+ * ones to the user interface (drivers/iokit/MiniIOMobileFramebuffer.cpp): how many the topology has,
  * and the calling thread bound to the n-th of them that is up, which it then runs on. -1 when there
  * is no such core, and the thread is left as it was.
  */

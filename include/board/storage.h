@@ -1,7 +1,7 @@
 /*
  * The disks of this kernel, for who reads them past the file systems or has to know whose one is: the phone's own storage
- * (bsd/dev/board/ufs.c), QEMU's (bsd/dev/board/virtio_blk.c: /dev/rvblk0), and the parts of an image too big to hold
- * (bsd/dev/board/sparse.c: /dev/rsp0, boot argument apfs_sparse=).
+ * (drivers/board/ufs.c), QEMU's (drivers/board/virtio_blk.c: /dev/rvblk0), and the parts of an image too big to hold
+ * (drivers/board/sparse.c: /dev/rsp0, boot argument apfs_sparse=).
  */
 #ifndef _SYS_BOARD_STORAGE_H_
 #define _SYS_BOARD_STORAGE_H_

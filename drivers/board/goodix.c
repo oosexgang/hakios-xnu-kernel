@@ -1479,7 +1479,7 @@ darwin_goodix_init(void)
 		return;
 	}
 	looking_only = enabled == -1;
-	/* (called only on a board that lists "touch-goodix": bsd/dev/board/drivers.c) */
+	/* (called only on a board that lists "touch-goodix": drivers/board/drivers.c) */
 	if (darwin_board()->pins.tlmm == 0 || darwin_board()->clocks.gcc == 0 || darwin_board()->rpmh.cmd_db == 0) {
 		printf("touch: disabled: the SoC file does not say where the pins, the clock controller and RPMh are (pins { }, clocks { }, rpmh { })\n");
 		return;

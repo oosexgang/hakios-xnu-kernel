@@ -9,13 +9,13 @@
  * resident, and this loader already serves the kernel from core 0 while the kernel runs on another
  * (the battery). So the kernel asks for blocks through a page both can see, and core 0 reads them
  * with that driver's ReadBlocks into a buffer both can see. The kernel's side is
- * bsd/dev/board/ufs.c; it gets the page's address as ufs_shared_pa= on its command line.
+ * drivers/board/ufs.c; it gets the page's address as ufs_shared_pa= on its command line.
  *
  * Reads, and -- with ufs_write=1 on the command line -- writes into one partition and nowhere
  * else: the port's own darwin, proved by its GPT entry (name, both GUIDs, first and last LBA, its
  * logical unit), and in it only past everything the build writes from the computer, so that no
  * answer to the kernel can reach Android's partitions, the Darwin volume or the cryptexes. The
- * refusals are here, in the kernel (bsd/dev/board/ufs.c) and in UEFI's own driver, which gives
+ * refusals are here, in the kernel (drivers/board/ufs.c) and in UEFI's own driver, which gives
  * out a partition's BlockIo and bounds it: a request has to pass all three.
  *
  * Each side writes its own cache lines only: the kernel the request, core 0 the answer (and the
@@ -126,7 +126,7 @@ _Static_assert(__builtin_offsetof(struct loader_block, ask) == 128,
 
 /*
  * Right after the page, at its size (a multiple of 128): where this loader is in its loop while a kernel runs, for the
- * kernel to say when the loader stops going round (bsd/dev/board/ufs.c, ufs_watch_loader). A phone whose loader stopped
+ * kernel to say when the loader stops going round (drivers/board/ufs.c, ufs_watch_loader). A phone whose loader stopped
  * answering USB mid-run kept running for minutes after it (the loader silent from 155 s, the
  * kernel drawing until 292 s), and nothing said where the loader stood. The page's own layout and size are untouched.
  */

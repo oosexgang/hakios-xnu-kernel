@@ -241,7 +241,7 @@ swapQueue(void)
  * Boot-arg touch_lat=1: a line for every swap handed over ("tl: s ID at US") and for every frame
  * put on the panel ("tl: v ID ready US shown US done US": the GPU done with it, its beat come, the
  * pixels in the panel's memory), in microseconds of mach_absolute_time, for measuring how long a
- * touch takes to show (tools/latency.py; the touch's own lines: bsd/dev/board/input.c).
+ * touch takes to show (tools/latency.py; the touch's own lines: drivers/board/input.c).
  */
 static TUNABLE(uint32_t, gTouchLat, "touch_lat", 0);
 /* boot-arg fb_fps (1, the default): a line a second while something moves, the frames shown in it ("fps:") */
@@ -316,7 +316,7 @@ recStep(void)
 #define REC_STEP        recStep()
 
 /*
- * The panel's own refresh (boot-arg fb_scan, on by default; bsd/dev/board/adreno.c says where it is
+ * The panel's own refresh (boot-arg fb_scan, on by default; drivers/board/adreno.c says where it is
  * read from). A command-mode panel: at each of its refreshes the display controller
  * reads this framebuffer out to it, top to bottom, in about half a refresh, and leaves it alone the
  * rest. Redwood's is a video one, read out all the time but its blanking (8.23 of 8.34 ms): a band then
@@ -432,7 +432,7 @@ struct rec_frame {
 };
 
 /*
- * The panel's light made in software (bsd/dev/board/backlight.c, backend soft: a machine whose panel's
+ * The panel's light made in software (drivers/board/backlight.c, backend soft: a machine whose panel's
  * light cannot be set, QEMU among them): the frame is drawn into a copy in memory (as with fb_double)
  * and darkened on its way to the panel, so that a new level can be shown at once from that copy, also
  * when no new frame comes.

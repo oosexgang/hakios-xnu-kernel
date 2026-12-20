@@ -67,7 +67,7 @@ publish(uint32_t flags, int soc, int mv, int ma, int c)
 
 #include <sys/board/battery.h>
 
-/* what the kernel's power source would be handed (iokit/Kernel/BoardBattery.cpp) */
+/* what the kernel's power source would be handed (drivers/iokit/BoardBattery.cpp) */
 static unsigned reported;
 static struct darwin_battery_state last_report;
 void

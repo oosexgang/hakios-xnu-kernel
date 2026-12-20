@@ -1,6 +1,6 @@
 /*
  * AHSFirmwareReadyNotifier: the IOKit service iOS's haptic server waits for, published when the
- * phone's motor plays what iOS plays (bsd/dev/board/haptic.c, haptic=5).
+ * phone's motor plays what iOS plays (drivers/board/haptic.c, haptic=5).
  *
  * On a phone whose haptics are "closed-loop" (MobileGestalt's DeviceSupportsClosedLoopHaptics, the
  * device tree's /product/haptics: what makes iOS play its haptics as waveforms on the audio device

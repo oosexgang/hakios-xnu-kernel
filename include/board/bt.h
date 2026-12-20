@@ -1,7 +1,7 @@
 /*
  * Bluetooth: a controller's driver (board/bt_uart.c, board/bt_wcn6750.c: a controller on a UART of the SoC) hands it to the
- * side Darwin talks to (bsd/dev/board/bt_host.c), which makes what bluetoothd opens -- the IORegistry service
- * "bluetooth" (iokit/Kernel/BoardBluetooth.cpp), /dev/btwake and its fellows, a Skywalk pipe and the kernel control
+ * side Darwin talks to (drivers/board/bt_host.c), which makes what bluetoothd opens -- the IORegistry service
+ * "bluetooth" (drivers/iokit/BoardBluetooth.cpp), /dev/btwake and its fellows, a Skywalk pipe and the kernel control
  * com.apple.uart.sk.bluetooth -- and carries H4 packets between the two.
  */
 #ifndef _SYS_BOARD_BT_H

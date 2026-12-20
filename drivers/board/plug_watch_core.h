@@ -2,7 +2,7 @@
  * When a charger is plugged in or pulled out, Darwin is to hear of it within a moment, not at the battery's next
  * round: the arithmetic of that, apart from any hardware, so that the host tests it (workbench/plug_watch_test.c).
  *
- * The audio DSP's battery manager is asked how the battery is in rounds (bsd/dev/board/adsp.c, BATTMGR_SECONDS
+ * The audio DSP's battery manager is asked how the battery is in rounds (drivers/board/adsp.c, BATTMGR_SECONDS
  * apart): a dozen questions each, and their answers go to the power source powerd reads. A charger plugged in just
  * after a round was shown up to a whole round later -- the status bar's lightning, the lock screen's "Charging", the
  * chime -- and pulled out, the phone went on saying it charged for as long. Between two rounds the port alone is now

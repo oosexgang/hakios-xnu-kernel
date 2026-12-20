@@ -21,7 +21,7 @@ bool darwin_audio_volume(uint32_t *below, bool *muted, uint32_t *generation);
 void darwin_haptic_pretend(uint32_t peak); /* a test's stand-in for Darwin's waveform: as if a write of this loudness came */
 
 /*
- * The phone's speakers (bsd/dev/board/speaker.c): its two Awinic amplifiers, set up as
+ * The phone's speakers (drivers/board/speaker.c): its two Awinic amplifiers, set up as
  * Android's driver sets them up, from Android's own configuration file (see there).
  */
 bool darwin_speaker_prepare(const uint8_t *acf, uint64_t size);       /* found, reset, configured: powered down, muted */
@@ -35,7 +35,7 @@ void darwin_speaker_quiesce(void);     /* powered down at once, without sleeping
 uint32_t darwin_speaker_monitor(bool tell);
 
 /*
- * The speakers' guard (bsd/dev/board/guard.c): what the samples go through in the feeder on their
+ * The speakers' guard (drivers/board/guard.c): what the samples go through in the feeder on their
  * way to the amplifiers, for want of the DSP's speaker protection. Levels in eighths of a dB.
  */
 #define DARWIN_GUARD_SILENT    0xffffffffu     /* nothing reaches the speakers (the amplifiers off, or given up on and
@@ -61,7 +61,7 @@ bool darwin_audio_recording_fed(void);
 void darwin_audio_record_fed(const int16_t *frames, uint32_t count);
 
 /*
- * The audio DSP's services, for the sound's path (bsd/dev/board/adsp.c, bsd/dev/board/sound.c).
+ * The audio DSP's services, for the sound's path (drivers/board/adsp.c, drivers/board/sound.c).
  * darwin_adsp_apr() sends one APR packet to a service of the DSP (AFE 4, ASM 7, ADM 8) with the
  * given port and token (0: one of its own) and, with wait_ms, waits for the packet that carries
  * that token back. What is not waited for goes to the handler of events, if there is one and it
