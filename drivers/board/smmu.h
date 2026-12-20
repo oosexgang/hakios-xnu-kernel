@@ -13,9 +13,12 @@
 #define SMMU_IDR0               0x020           /* [7:0] stream match registers */
 #define SMMU_IDR1               0x024           /* bit 31: 64K pages, [30:28] log2(pages)-1, [7:0] translation contexts */
 #define SMMU_SGFSR              0x048           /* what the SMMU as a whole has refused ... */
+#define SMMU_SGFSYNR0           0x050           /* ... how ... */
 #define SMMU_SGFSYNR1           0x054           /* ... and of which stream */
 #define SMMU_SMR(n)             (0x800 + 4 * (n))       /* bit 31 valid, [30:16] mask, [14:0] stream */
 #define SMMU_S2CR(n)            (0xc00 + 4 * (n))       /* [17:16] 0 translate 1 bypass 2 fault, [7:0] context */
+#define SMMU_SMR_VALID          (1u << 31)
+#define SMMU_S2CR_FAULT         (2u << 16)
 
 /* the context banks' attributes, in the second page */
 #define SMMU_CBAR(n)            (4 * (n))       /* [17:16] kind of context */

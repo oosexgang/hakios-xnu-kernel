@@ -53,6 +53,7 @@
 | `board/mdt.h` | 高通拆分处理器固件镜像的方式：检查头文件、它的各个段、哪些要加载，以及每个段是否位于该处理器的内存中。 | 板子的 `adsp { }`、`wifi { }`（内存） |
 | `board/text.h` | `darwin_printable()`：把其他处理器或网络写来的文本变得适合写入日志和 sysctl：不可打印的字节显示为 `?`。 | — |
 | `board/smmu.h` | SMMU（MMU-500）的寄存器：流匹配、上下文 bank、转换设置。 | `smmu { }`（它在哪里，以及各部件的流） |
+| `board/smmu_space.h` | 设备在 SoC 的 SMMU 之后拥有的地址空间 `board/smmu_space.c`：页表、空闲上下文、流匹配寄存器，用完后全部还原。 | `smmu { }` |
 | `board/scm.h` | `darwin_scm_call()`：对 TrustZone 的调用，被抢占时重新发起；外设认证服务的调用。 | — |
 | `board/qrtr_frame.h` | 经由 GLINK 到达的 QRTR 数据报：两种版本的头部，以及数据报的字节在哪里。 | — |
 | `board/qrtr_router.h` | 一条链路上的高通 IPC 路由器 `board/qrtr_router.c`：端口、对方的服务和我方的服务。QMI 客户端使用 `&router->ops`（`sys/board/qrtr.h`）。 | `ipc { }` |

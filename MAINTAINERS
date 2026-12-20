@@ -333,6 +333,8 @@ F:	drivers/board/smem_alloc.h
 F:	drivers/board/smp2p.h
 F:	drivers/board/smp2p_side.h
 F:	drivers/board/smmu.h
+F:	drivers/board/smmu_space.c
+F:	drivers/board/smmu_space.h
 F:	drivers/board/scm.h
 F:	drivers/board/mdt.h
 F:	drivers/board/text.h
@@ -365,6 +367,7 @@ T:	workbench/ipc_test.c
 T:	workbench/aop_mailbox_test.c
 T:	workbench/glink_queue_test.c
 T:	workbench/glink_test.c
+T:	workbench/smmu_space_test.c
 T:	workbench/qrtr_frame_test.c
 T:	workbench/qrtr_router_test.c
 T:	workbench/qmi/run.sh

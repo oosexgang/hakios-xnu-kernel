@@ -58,6 +58,7 @@ hardware has a test of its own in `workbench/`.
 | `board/mdt.h` | A processor's firmware image as Qualcomm splits it: the header file checked, its segments, which are loaded and whether each lies in the processor's memory. | The board's `adsp { }`, `wifi { }` (the memory) |
 | `board/text.h` | `darwin_printable()`: text another processor or the network wrote, made fit for the log and a sysctl: what is not printable is a `?`. | — |
 | `board/smmu.h` | The SMMU's registers (an MMU-500): stream matching, context banks, the translation settings. | `smmu { }` (where it is, and the parts' streams) |
+| `board/smmu_space.h` | A device's own addresses behind the SoC's SMMU, `board/smmu_space.c`: page tables, a free context, match registers, all put back after. | `smmu { }` |
 | `board/scm.h` | `darwin_scm_call()`: a call to TrustZone, made again while it is preempted; the peripheral authentication service's calls. | — |
 | `board/qrtr_frame.h` | QRTR's datagrams as they arrive over GLINK: the header in either version, and where the datagram's bytes are. | — |
 | `board/qrtr_router.h` | Qualcomm's IPC router on one link, `board/qrtr_router.c`: ports, the other side's services and ours. `&router->ops` is what the QMI clients take (`sys/board/qrtr.h`). | `ipc { }` |
