@@ -26,11 +26,11 @@ T:	workbench/firmware_test.c
 D:	Documentation/ram-budget.md
 
 AUDIO
-F:	drivers/board/audio.c
-F:	drivers/board/sound.c
-F:	drivers/board/speaker.c
-F:	drivers/board/mic.c
-F:	drivers/board/guard.c
+F:	drivers/sound/audio.c
+F:	drivers/sound/sound.c
+F:	drivers/sound/speaker.c
+F:	drivers/sound/mic.c
+F:	drivers/sound/guard.c
 F:	drivers/board/adsp.c
 F:	components/audio/
 F:	include/board/audio.h
@@ -241,6 +241,7 @@ F:	drivers/power/Kconfig
 F:	drivers/cpufreq/Kconfig
 F:	drivers/gpu/Kconfig
 F:	drivers/video/Kconfig
+F:	drivers/sound/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig
@@ -371,7 +372,7 @@ F:	drivers/virtio/virtio.c
 F:	drivers/virtio/virtio.h
 F:	drivers/board/virtio_blk.c
 F:	drivers/board/virtio_net.c
-F:	drivers/board/virtio_sound.c
+F:	drivers/sound/virtio_sound.c
 T:	workbench/qemu_boot_test.sh (with a kernel: make qemu)
 T:	workbench/qemu_smp_test.sh (with a kernel: make qemu)
 T:	workbench/qemu_helpers_test.py
