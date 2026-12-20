@@ -343,14 +343,8 @@ static struct block gcc = { "gcc", 0, 0x80000 };                        /* soc: 
 #define CBCR_ENABLE             (1u << 0)       /* a clock's control register: on */
 #define CBCR_OFF                (1u << 31)      /* ... and whether it is in fact off */
 
-/* dt: the reserved memory "qcom,cmd-db": the boot loader's list of what RPMh can switch (cmd-db.c);
- * where it is and how long, the SoC file's rpmh { } */
-#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)
-#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
-
 #include "cmd_db.h"
-
-static const struct cmd_db_header *cmd_db;
+#include "soc.h"                     /* the list of what RPMh can switch */
 
 /*
  * Where RPMh has a resource (0: nowhere) and, for a supply rail, the levels it knows: the GMU's
@@ -359,10 +353,7 @@ static const struct cmd_db_header *cmd_db;
 static uint32_t
 rpmh_resource(const char *name, uint16_t *levels, unsigned *level_count)
 {
-	if (cmd_db == NULL) {
-		cmd_db = (const struct cmd_db_header *)ml_io_map_wcomb(CMD_DB_PHYS, CMD_DB_SIZE);       /* memory, not registers */
-	}
-	return darwin_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, levels, 16, level_count);
+	return darwin_cmd_db_levels(darwin_soc_cmd_db(), darwin_board()->rpmh.cmd_db_size, name, levels, 16, level_count);
 }
 
 static void
