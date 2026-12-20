@@ -822,6 +822,7 @@ BOOL hm_compress_rt_ok(void);
 
 /* ArcturusEngineCA.m */
 BOOL hm_fps_on(void);
+void hm_fps_shadow(BOOL in, double seconds); /* metal_fps's count of the copies below */
 BOOL hm_timeline_on(void); /* metal_fps=timeline */
 void hm_prewarm_start(void);
 void hm_note_constants(const void *program, NSString *constants);
