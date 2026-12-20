@@ -8,7 +8,7 @@
  *     "Infrastructure", and IO80211.framework binds to an interface through a service whose
  *     IOInterfaceName is the interface's name. The service has no user client, on purpose:
  *     the framework's attempt to open one fails, it says "Falling back to IOCTL path", and
- *     from then on every request is an ioctl on a socket, which drivers/wifi/darwin_apple80211.c
+ *     from then on every request is an ioctl on a socket, which drivers/board/apple80211.c
  *     answers.
  *   - SystemConfiguration (SCNetworkInterfaceCopyAll) lists the network interfaces it finds as
  *     objects of the class IONetworkInterface, and calls one a Wi-Fi interface when its parent

@@ -8,7 +8,7 @@
  * not pass here, and neither does "the link is up": those go through bsd/sys/board/net.h,
  * which the station side calls itself.
  *
- * Between the two stands drivers/wifi/darwin_sta.c: one thread, on which every call into the station
+ * Between the two stands drivers/board/sta.c: one thread, on which every call into the station
  * side is made, one at a time, and what the last scan heard, kept for whoever asks.
  *
  * Nothing but C's own types here: the station side is not compiled as XNU's code.
@@ -133,7 +133,7 @@ unsigned darwin_sta_channels(struct darwin_sta_channel *channels, unsigned most)
 bool     darwin_sta_address(uint8_t *address);
 bool     darwin_sta_country(char code[3]);                            /* the regulatory country, a NUL after it */
 
-/* ---- the listener: drivers/wifi/darwin_apple80211.c ---- */
+/* ---- the listener: drivers/board/apple80211.c ---- */
 void     darwin_apple80211_event(enum darwin_sta_event event, int status);
 void     darwin_apple80211_summary(void);                              /* what was asked in this run, to the log */
 #endif
