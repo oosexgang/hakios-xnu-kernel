@@ -1038,11 +1038,7 @@ image_file(const char *name, uint64_t *size)
 static struct {
 	const uint8_t *header;
 	uint64_t header_size;
-	struct {
-		uint32_t at;                    /* in the DSP's memory */
-		uint32_t file_size, memory_size;
-		const uint8_t *file;
-	} segment[MAX_SEGMENTS];
+	struct mdt_piece segment[MAX_SEGMENTS];
 	unsigned segments;
 	uint32_t size;                          /* of the memory all of them take, from the start of the DSP's */
 } image;
@@ -1581,22 +1577,10 @@ step_header(void)
 
 static bool image_written;
 
-/* Eight bytes of a segment as they are to be in the DSP's memory, from byte `at` of it: the file's, then zeroes. */
-static uint64_t
-segment_word(unsigned s, uint32_t at)
-{
-	uint64_t word = 0;
-
-	for (unsigned b = 0; b < 8 && at + b < image.segment[s].file_size; b++) {
-		word |= (uint64_t)image.segment[s].file[at + b] << (8 * b);
-	}
-	return word;
-}
-
 static bool
 step_image(void)
 {
-	volatile uint64_t *dsp_memory;
+	volatile uint8_t *dsp_memory;
 	uint64_t written = 0, cleared = 0, wrong = 0;
 
 	if (image.segments == 0) {
@@ -1608,42 +1592,29 @@ step_image(void)
 	 * (The memory is looked at only now: TrustZone has just said that it is not its own. And it
 	 * is mapped for as long as this takes: 25 MB do not fit where ml_io_map() puts what stays.)
 	 */
-	dsp_memory = (volatile uint64_t *)ml_io_map_unmappable(WPSS_MEMORY, WPSS_MEMORY_SIZE, VM_WIMG_WCOMB);
+	dsp_memory = (volatile uint8_t *)ml_io_map_unmappable(WPSS_MEMORY, WPSS_MEMORY_SIZE, VM_WIMG_WCOMB);
 	/* A failed map must not be read or written through. */
 	if (dsp_memory == NULL) {
 		printf("wifi: %u: the DSP's memory could not be mapped\n", step);
 		return false;
 	}
-	printf("wifi: %u: the memory begins %#llx, the image %#llx\n", step, dsp_memory[0], segment_word(0, 0));
+	printf("wifi: %u: the memory begins %#llx, the image %#llx\n", step,
+	    *(volatile uint64_t *)(uintptr_t)dsp_memory, mdt_piece_word(&image.segment[0], 0));
 	for (unsigned s = 0; s < image.segments; s++) {
-		volatile uint64_t *to = dsp_memory + image.segment[s].at / 8;
-
-		if ((image.segment[s].at | image.segment[s].memory_size) & 7) {
-			printf("wifi: %u: a segment that does not begin and end at a multiple of eight bytes: not written\n", step);
-			/* The 25 MB mapping is given back on this way out too, or every failed try would keep it. */
-			ml_io_unmap((vm_offset_t)dsp_memory, WPSS_MEMORY_SIZE);
-			return false;
-		}
 		printf("wifi: %u: about to write %#x bytes at %#x (%#x of them the file's)\n", step, image.segment[s].memory_size,
 		    WPSS_MEMORY + image.segment[s].at, image.segment[s].file_size);
 		snprintf(last_write, sizeof(last_write), "step %u wrote a segment of the image at %#x", step,
 		    WPSS_MEMORY + image.segment[s].at);
 		hold(true);
-		for (uint32_t i = 0; i < image.segment[s].memory_size; i += 8) {
-			to[i / 8] = segment_word(s, i);
-		}
+		mdt_piece_put(dsp_memory, &image.segment[s]);
 		written += image.segment[s].file_size;
 		cleared += image.segment[s].memory_size - image.segment[s].file_size;
 	}
 	darwin_barrier();
 	for (unsigned s = 0; s < image.segments; s++) {
-		volatile uint64_t *from = dsp_memory + image.segment[s].at / 8;
-
-		for (uint32_t i = 0; i < image.segment[s].memory_size; i += 8) {
-			wrong += from[i / 8] != segment_word(s, i);
-		}
+		wrong += mdt_piece_differs(dsp_memory, &image.segment[s]);
 	}
-	printf("wifi: %u: %llu bytes written and %llu cleared; read back, %llu words of eight bytes differ\n", step, written, cleared,
+	printf("wifi: %u: %llu bytes written and %llu cleared; read back, %llu words or bytes differ\n", step, written, cleared,
 	    wrong);
 	darwin_barrier();
 	ml_io_unmap((vm_offset_t)dsp_memory, WPSS_MEMORY_SIZE);

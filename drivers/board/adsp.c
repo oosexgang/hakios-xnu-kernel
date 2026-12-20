@@ -878,9 +878,7 @@ static struct {
 	uint64_t header_size;
 	bool header_owned;
 	struct {
-		uint32_t at;
-		uint32_t file_size, memory_size;
-		const uint8_t *file;
+		struct mdt_piece piece;
 		uint64_t owned_size;            /* the file as read from the root, its own size; 0: lent, not ours to give back */
 	} segment[MAX_SEGMENTS];
 	unsigned segments;
@@ -897,8 +895,8 @@ image_forget(void)
 		kfree_data(data, image.header_size);
 	}
 	for (unsigned s = 0; s < image.segments; s++) {
-		if (image.segment[s].file != NULL && image.segment[s].owned_size != 0) {
-			void *data = (void *)(uintptr_t)image.segment[s].file;
+		if (image.segment[s].piece.file != NULL && image.segment[s].owned_size != 0) {
+			void *data = (void *)(uintptr_t)image.segment[s].piece.file;
 
 			kfree_data(data, image.segment[s].owned_size);
 		}
@@ -944,24 +942,24 @@ step_firmware(void)
 			goto fail;
 		}
 		for (uint32_t j = 0; j < image.segments; j++) {
-			if (!mdt_apart(segment.paddr - ADSP_MEMORY, segment.memory_size, image.segment[j].at, image.segment[j].memory_size)) {
+			if (!mdt_apart(segment.paddr - ADSP_MEMORY, segment.memory_size, image.segment[j].piece.at, image.segment[j].piece.memory_size)) {
 				printf("adsp: %u: segment %u (%#x, %#x bytes) is loaded over one before it\n", step, i, segment.paddr,
 				    segment.memory_size);
 				goto fail;
 			}
 		}
-		image.segment[image.segments].at = segment.paddr - ADSP_MEMORY;
-		image.segment[image.segments].file_size = segment.file_size;
-		image.segment[image.segments].memory_size = segment.memory_size;
-		image.segment[image.segments].file = NULL;
+		image.segment[image.segments].piece.at = segment.paddr - ADSP_MEMORY;
+		image.segment[image.segments].piece.file_size = segment.file_size;
+		image.segment[image.segments].piece.memory_size = segment.memory_size;
+		image.segment[image.segments].piece.file = NULL;
 		image.segment[image.segments].owned_size = 0;
 		if (segment.file_size != 0) {
 			uint64_t file_size = 0;
 			bool owned = false;
 
 			snprintf(name, sizeof(name), "adsp.b%02u", i);
-			image.segment[image.segments].file = image_file(name, &file_size, &owned);
-			if (image.segment[image.segments].file == NULL) {
+			image.segment[image.segments].piece.file = image_file(name, &file_size, &owned);
+			if (image.segment[image.segments].piece.file == NULL) {
 				goto fail;
 			}
 			image.segment[image.segments].owned_size = owned ? file_size : 0;
@@ -1221,59 +1219,6 @@ step_header(void)
 
 static bool image_written;
 
-static uint64_t
-segment_word(unsigned s, uint32_t at)
-{
-	uint64_t word = 0;
-
-	for (unsigned b = 0; b < 8 && at + b < image.segment[s].file_size; b++) {
-		word |= (uint64_t)image.segment[s].file[at + b] << (8 * b);
-	}
-	return word;
-}
-
-/*
- * A segment put in by words of eight where it begins at a multiple of eight, its tail (or the whole
- * of it, where it does not) by bytes: chenfeng's (sm8635) image has segments that do not end at a
- * multiple of eight, which the POCO X5 Pro's has none of (board/mpss.c does the same for the modem).
- */
-static void
-segment_put(volatile uint8_t *dsp_memory, unsigned s)
-{
-	uint32_t at = image.segment[s].at, size = image.segment[s].memory_size, i = 0;
-
-	if ((at & 7) == 0) {
-		volatile uint64_t *to = (volatile uint64_t *)(dsp_memory + at);
-
-		for (; i + 8 <= size; i += 8) {
-			to[i / 8] = segment_word(s, i);
-		}
-	}
-	for (; i < size; i++) {
-		dsp_memory[at + i] = i < image.segment[s].file_size ? image.segment[s].file[i] : 0;
-	}
-}
-
-/* ... and read back: how many words of eight (or bytes, where it is not written by words) differ. */
-static uint64_t
-segment_check(volatile uint8_t *dsp_memory, unsigned s)
-{
-	uint32_t at = image.segment[s].at, size = image.segment[s].memory_size, i = 0;
-	uint64_t wrong = 0;
-
-	if ((at & 7) == 0) {
-		volatile uint64_t *from = (volatile uint64_t *)(dsp_memory + at);
-
-		for (; i + 8 <= size; i += 8) {
-			wrong += from[i / 8] != segment_word(s, i);
-		}
-	}
-	for (; i < size; i++) {
-		wrong += dsp_memory[at + i] != (i < image.segment[s].file_size ? image.segment[s].file[i] : 0);
-	}
-	return wrong;
-}
-
 static bool
 step_image(void)
 {
@@ -1293,17 +1238,17 @@ step_image(void)
 	}
 	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#x", step, ADSP_MEMORY);
 	for (unsigned s = 0; s < image.segments; s++) {
-		segment_put(dsp_memory, s);
-		written += image.segment[s].file_size;
-		cleared += image.segment[s].memory_size - image.segment[s].file_size;
+		mdt_piece_put(dsp_memory, &image.segment[s].piece);
+		written += image.segment[s].piece.file_size;
+		cleared += image.segment[s].piece.memory_size - image.segment[s].piece.file_size;
 	}
 	darwin_barrier();
 	for (unsigned s = 0; s < image.segments; s++) {
-		uint64_t segment_wrong = segment_check(dsp_memory, s);
+		uint64_t segment_wrong = mdt_piece_differs(dsp_memory, &image.segment[s].piece);
 
 		if (segment_wrong != 0 && wrong == 0) {
 			tell("adsp: %u: segment %u at +%#x (%#x bytes, %#x of file) reads back wrong in %llu places\n", step, s,
-			    image.segment[s].at, image.segment[s].memory_size, image.segment[s].file_size, segment_wrong);
+			    image.segment[s].piece.at, image.segment[s].piece.memory_size, image.segment[s].piece.file_size, segment_wrong);
 		}
 		wrong += segment_wrong;
 	}

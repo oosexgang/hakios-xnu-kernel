@@ -187,12 +187,50 @@ apart(void)
 	CHECK(!mdt_apart(0x1000, 0xffffffffu, 0x2000, 0x10), "a size that would wrap a 32-bit sum below the other");
 }
 
+/* a segment in the processor's memory: the file's bytes, zeroes behind them, and not a byte beside it */
+static void
+pieces(void)
+{
+	static _Alignas(8) uint8_t memory[256];
+	uint8_t bytes[64];
+
+	for (unsigned i = 0; i < sizeof(bytes); i++) {
+		bytes[i] = (uint8_t)(i + 1);
+	}
+	for (uint32_t at = 16; at < 25; at++) {                         /* on a word of eight and not */
+		for (uint32_t in_file = 0; in_file <= 24; in_file++) {
+			for (uint32_t size = in_file; size <= in_file + 19; size++) {
+				struct mdt_piece piece = { .at = at, .file_size = in_file, .memory_size = size, .file = in_file ? bytes : NULL };
+
+				memset(memory, 0xee, sizeof(memory));
+				mdt_piece_put(memory, &piece);
+				for (uint32_t i = 0; i < sizeof(memory); i++) {
+					const uint8_t want = i < at || i >= at + size ? 0xee : i - at < in_file ? bytes[i - at] : 0;
+
+					if (memory[i] != want) {
+						CHECK(false, "at %u, %u of %u: byte %u is %#x, not %#x", at, in_file, size, i, memory[i], want);
+						return;
+					}
+				}
+				if (mdt_piece_differs(memory, &piece) != 0) {
+					CHECK(false, "at %u, %u of %u: what was written differs", at, in_file, size);
+					return;
+				}
+				if (size != 0) {
+					memory[at + size - 1] ^= 0x80;
+					CHECK(mdt_piece_differs(memory, &piece) == 1, "at %u, %u of %u: its last byte, changed", at, in_file, size);
+				}
+			}
+		}
+	}
+}
+
 int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "headers", headers }, { "segments", segments }, { "within", within }, { "whole", whole }, { "boundaries", boundaries },
-		{ "apart", apart },
+		{ "apart", apart }, { "pieces", pieces },
 	};
 
 	if (argc < 2) {

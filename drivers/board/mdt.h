@@ -3,8 +3,9 @@
  * header, table of segments and block of hashes and certificates are the file NAME.mdt, and whose loadable
  * segments are a file each, NAME.bNN for segment NN. The checks that a header is one, that a segment lies
  * in the memory reserved for the processor, and that the header file is nothing but those three parts:
- * once, for the drivers that hand an image to TrustZone (the audio DSP's, the Wi-Fi DSP's). The files come
- * from a RAM disk: nothing here trusts a count, an address or a size in them.
+ * once, for the drivers that hand an image to TrustZone (the audio DSP's, the Wi-Fi DSP's, the modem's). The files
+ * come from a RAM disk: nothing here trusts a count, an address or a size in them. And a segment written into the
+ * processor's memory, and read back.
  */
 #ifndef DARWIN_MDT_H
 #define DARWIN_MDT_H
@@ -102,6 +103,66 @@ mdt_header_whole(const uint8_t *header, uint32_t count, uint64_t size, uint32_t 
 	 */
 	return seen == 1 && found.file_size != 0 &&
 	       MDT_ELF_HEADER + (uint64_t)MDT_SEGMENT * count + found.file_size == size;
+}
+
+/* A segment to be loaded: where in the processor's memory, how much of it, and its file, which may be shorter. */
+struct mdt_piece {
+	uint32_t at;                            /* from the memory's beginning */
+	uint32_t file_size, memory_size;
+	const uint8_t *file;                    /* not read when file_size is 0 */
+};
+
+/* Eight bytes of a segment as they are to be in memory, from its byte `at' on: the file's, then zeroes. */
+static inline uint64_t
+mdt_piece_word(const struct mdt_piece *piece, uint32_t at)
+{
+	uint64_t word = 0;
+
+	for (unsigned b = 0; b < 8 && at + b < piece->file_size; b++) {
+		word |= (uint64_t)piece->file[at + b] << (8 * b);
+	}
+	return word;
+}
+
+/*
+ * A segment written at its place in the processor's memory, which begins at `memory': words of eight where it begins on
+ * one, bytes where it does not or at its end. What is behind the file's end is written as zeroes.
+ */
+static inline void
+mdt_piece_put(volatile uint8_t *memory, const struct mdt_piece *piece)
+{
+	uint32_t i = 0;
+
+	if ((piece->at & 7) == 0) {
+		volatile uint64_t *to = (volatile uint64_t *)(uintptr_t)(memory + piece->at);
+
+		for (; piece->memory_size - i >= 8; i += 8) {
+			to[i / 8] = mdt_piece_word(piece, i);
+		}
+	}
+	for (; i < piece->memory_size; i++) {
+		memory[piece->at + i] = i < piece->file_size ? piece->file[i] : 0;
+	}
+}
+
+/* ... and read back: how many words of eight (or bytes, where it is not written by words) differ. */
+static inline uint64_t
+mdt_piece_differs(const volatile uint8_t *memory, const struct mdt_piece *piece)
+{
+	uint64_t wrong = 0;
+	uint32_t i = 0;
+
+	if ((piece->at & 7) == 0) {
+		const volatile uint64_t *from = (const volatile uint64_t *)(uintptr_t)(memory + piece->at);
+
+		for (; piece->memory_size - i >= 8; i += 8) {
+			wrong += from[i / 8] != mdt_piece_word(piece, i);
+		}
+	}
+	for (; i < piece->memory_size; i++) {
+		wrong += memory[piece->at + i] != (i < piece->file_size ? piece->file[i] : 0);
+	}
+	return wrong;
 }
 
 #endif /* DARWIN_MDT_H */
