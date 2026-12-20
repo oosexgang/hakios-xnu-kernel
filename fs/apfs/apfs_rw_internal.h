@@ -140,6 +140,9 @@ void rw_unlock_shared(struct apfs_rwmount *rm);
 void rw_begin(struct apfs_rwmount *rm);
 int rw_changed(struct apfs_rwmount *rm, int error, const char *what);
 int rw_may_change(struct apfs_rwmount *rm, uint64_t blocks);
+int rw_vget(struct apfs_rwmount *rm, uint64_t id, vnode_t dvp, struct componentname *cnp, vnode_t *vpp);
+uint32_t rw_attr_from(struct vnode_attr *vap, enum vtype type, uint32_t dir_pclass, struct apfs_fs_attr *a);
+int rw_make(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, struct vnode_attr *vap, enum vtype type, const char *target);
 
 /* ---- apfs_rw_xattr.c: extended attributes ---- */
 
@@ -147,5 +150,9 @@ int apfs_rw_getxattr(struct vnop_getxattr_args *ap);
 int apfs_rw_setxattr(struct vnop_setxattr_args *ap);
 int apfs_rw_removexattr(struct vnop_removexattr_args *ap);
 int apfs_rw_listxattr(struct vnop_listxattr_args *ap);
+
+/* ---- apfs_rw_clone.c: clonefile(2) ---- */
+
+int apfs_rw_clonefile(struct vnop_clonefile_args *ap);
 
 #endif /* _MISCFS_APFS_APFS_RW_INTERNAL_H_ */
