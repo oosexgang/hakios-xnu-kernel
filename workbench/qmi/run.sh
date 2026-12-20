@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build and run the tests of the QMI helpers (drivers/board/qmi.c) on this machine,
-# under the address and undefined-behaviour sanitizers. workbench/run.sh runs this.
+# under the sanitizers it can run (../sanitizers.sh). workbench/run.sh runs this.
 #
 # With ath11k's sources at hand (ATH11K=<the directory with its qmi.c and qmi.h>;
 # kernel/lx/build.sh fetches them) its own message tables are tested too; without, only what
@@ -13,8 +13,8 @@ trap 'rm -rf "$B"' EXIT
 # (the kernel's files at their paths in its tree: tools/kernel-view.sh)
 "$HERE/../../tools/kernel-view.sh" "$B/kernel"
 K=$B/kernel/bsd
-# shellcheck disable=SC2054  # (address,undefined is one argument)
-FLAGS=(-std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -pthread)
+read -ra SANITIZE <<< "$("$HERE/../sanitizers.sh" "${CC:-cc}")"
+FLAGS=(-std=gnu11 -O1 -g -Wall -Wextra -Werror "${SANITIZE[@]}" -pthread)
 if [ -n "${ATH11K:-}" ] && [ -f "$ATH11K/qmi.c" ]; then
 	"$HERE/extract.py" "$ATH11K" > "$B/tables.inc"
 	"${CC:-cc}" "${FLAGS[@]}" -I"$K" -I"$B" -I"$HERE/shim" -I"$ATH11K" -o "$B/test" "$HERE/test_qmi.c" "$K/dev/board/qmi.c"

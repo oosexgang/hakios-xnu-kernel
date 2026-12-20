@@ -126,14 +126,11 @@ DRIVER_FLAGS=(-std=gnu11 -Wall -Wextra -Wno-unknown-pragmas -Wno-unused-paramete
 	-I"$HERE" -I"$HERE/fakekernel" -I"$SRC" -I"$SRC/.." -I"$BOARDS" -I"$WORK/identity" -I"$HERE/../arch/arm64/boot" "$HERE/fakekernel/fakekernel.c")
 # (the last is the example driver of Documentation/writing-a-driver.md, which lives beside the guide)
 EXAMPLES=$HERE/../Documentation/examples
-# On the host, under the address and undefined-behaviour sanitizers where the compiler has them: a read or
+# On the host, under the address and undefined-behaviour sanitizers where programs with them run (sanitizers.sh): a read or
 # a write past a buffer, or a load of a 64-bit number from an address that is not a multiple of 8, fails
 # the scenario (what the drivers leak on purpose -- a run's memory is never given back -- is not looked for)
-SANITIZE=()
-if echo 'int main(void) { return 0; }' | "$CC" -fsanitize=address,undefined -x c - -o "$WORK/sanitizers" 2> /dev/null; then
-	SANITIZE=(-O1 '-fsanitize=address,undefined' -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
-	export ASAN_OPTIONS=detect_leaks=0
-fi
+read -ra SANITIZE <<< "$("$HERE/sanitizers.sh" "$CC")"
+export ASAN_OPTIONS=detect_leaks=0
 scenarios() {
 	local runner=$1 binary=$2 scenario list
 	list=$($runner "$binary")
@@ -235,10 +232,7 @@ done
 # has them; left out where there is no clang
 CLANG=${CLANG:-clang}
 if command -v "$CLANG" > /dev/null; then
-	CLANG_SANITIZE=()
-	if echo 'int main(void) { return 0; }' | "$CLANG" -fsanitize=address,undefined -x c - -o "$WORK/sanitizers-clang" 2> /dev/null; then
-		CLANG_SANITIZE=(-O1 '-fsanitize=address,undefined' -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
-	fi
+	read -ra CLANG_SANITIZE <<< "$("$HERE/sanitizers.sh" "$CLANG")"
 	echo "== camera_device_test (host, clang${CLANG_SANITIZE[0]:+, sanitizers})"
 	if "$CLANG" -std=gnu11 -fblocks -Wall -Wextra -Werror -O2 -pthread "${CLANG_SANITIZE[@]}" -I"$DARWIN_STUBS" \
 		"$HERE/camera_device_test.c" -o "$WORK/camera_device_test" -lm; then
