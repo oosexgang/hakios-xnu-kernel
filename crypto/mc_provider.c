@@ -4,7 +4,8 @@
  * of the open-source release and cannot be loaded into this static kernel.
  *
  * Provided:
- *   - digests: MD5, SHA-1, SHA-256 (the kernel's built-in), SHA-384, SHA-512
+ *   - digests: MD5, SHA-1, SHA-256, SHA-384, SHA-512 (mc_digests.c, and with the
+ *     processor's instructions mc_sha_arm.c)
  *   - HMAC over those digests
  *   - the kernel PRNG, an HMAC-DRBG (SHA-256) seeded from the boot seed and
  *     reseeded from the kernel entropy collector
@@ -104,7 +105,7 @@ mc_prng_init_with_getentropy(struct cckprng_ctx *ctx __unused, unsigned max_ngen
 	static const char ps[] = "xnu minicrypto kernel prng";
 
 	simple_lock_init(&mc_prng.lock, 0);
-	mc_prng_custom.di = &ccsha256_ltc_di;
+	mc_prng_custom.di = &mc_sha256_di;
 	mc_prng_custom.strictFIPS = 0;
 	ccdrbg_factory_nisthmac(&mc_prng_info, &mc_prng_custom);
 	if (mc_prng_info.size > sizeof(mc_prng.state)) {
@@ -459,7 +460,7 @@ mc_di_find(crypto_digest_alg_t alg)
 	case CRYPTO_DIGEST_ALG_SHA1:
 		return &mc_sha1_di;
 	case CRYPTO_DIGEST_ALG_SHA256:
-		return ccsha256_di();
+		return &mc_sha256_di;
 	case CRYPTO_DIGEST_ALG_SHA384:
 		return &mc_sha384_di;
 	case CRYPTO_DIGEST_ALG_SHA512:
@@ -737,9 +738,7 @@ static const struct ccchacha20poly1305_fns mc_chachapoly = {
 
 /*
  * The kernel keeps only a pointer to this (g_crypto_funcs, itself read-only
- * after lockdown), so the table becomes read-only then too. Everything is set
- * here but SHA-256, whose descriptor the kernel's built-in corecrypto picks at
- * run time (ccsha256_di) and init fills in.
+ * after lockdown), so the table becomes read-only then too.
  */
 SECURITY_READ_ONLY_LATE(static struct crypto_functions) mc_funcs = {
 	.ccdigest_init_fn = ccdigest_init,
@@ -748,6 +747,7 @@ SECURITY_READ_ONLY_LATE(static struct crypto_functions) mc_funcs = {
 	.ccdigest_fn = mc_ccdigest,
 	.ccmd5_di = &mc_md5_di,
 	.ccsha1_di = &mc_sha1_di,
+	.ccsha256_di = &mc_sha256_di,
 	.ccsha384_di = &mc_sha384_di,
 	.ccsha512_di = &mc_sha512_di,
 
@@ -845,7 +845,6 @@ minicrypto_init(void)
 		panic("minicrypto: %s self-test failed with the processor's instructions", failed);
 	}
 
-	mc_funcs.ccsha256_di = ccsha256_di();
 	if (register_crypto_functions(&mc_funcs) != 0) {
 		return; /* a real provider got there first */
 	}
