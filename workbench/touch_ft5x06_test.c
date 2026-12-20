@@ -55,22 +55,19 @@ darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 	pthread_mutex_unlock(&post_lock);
 }
 
-/* ---- RPMh and its command database, in place of board/cmd_db.h and board/rpmh.h ------------------------------------- */
+/* ---- RPMh's regulators ---------------------------------------------------------------------------------------------- */
 
-static volatile unsigned locks, locks_in_quiesce;
-void darwin_rpmh_lock(void) { locks++; locks_in_quiesce += in_quiesce; }
-void darwin_rpmh_unlock(void) { }
+static volatile unsigned locks_in_quiesce;
+#include "regulator_model.h"
+#define locks regulator_locks
 
-#define DARWIN_CMD_DB_H
-struct cmd_db_header { uint8_t magic[4]; };
-static bool darwin_cmd_db_valid(const struct cmd_db_header *db __unused) { return true; }
 /* a regulator's address by its name (the test phone's two); RPMh's regulators are at 0x4xxxx */
 static uint32_t
 supply_base(const char *name)
 {
 	return strcmp(name, "ldoa8") == 0 ? 0x40800 : strcmp(name, "ldoa17") == 0 ? 0x41100 : 0x30f00;
 }
-static uint32_t darwin_cmd_db_address(const struct cmd_db_header *db __unused, uint32_t s __unused, const char *n) { return supply_base(n); }
+static uint32_t regulator_at(const char *name) { return supply_base(name); }
 
 #define IO_SUPPLY       0x40800
 #define ANALOG_SUPPLY   0x41100
@@ -80,10 +77,13 @@ static uint32_t refused_supply;                 /* a supply whose switching on R
 static bool io_on, analog_on;                   /* the two supplies, as RPMh has them */
 static void chip_state(void);
 
-#define DARWIN_RPMH_H
 static const char *
-darwin_rpmh_send_rsc(vm_offset_t r __unused, uint32_t o __unused, const uint32_t *a, const uint32_t *d, unsigned c)
+regulator_asked(const uint32_t *a, const uint32_t *d, unsigned c)
 {
+	static unsigned locks_before;
+
+	locks_in_quiesce += in_quiesce && regulator_locks != locks_before;
+	locks_before = regulator_locks;
 	for (unsigned i = 0; i < c; i++) {
 		if (asks < 64) {
 			asked[asks].address = a[i];
@@ -92,7 +92,7 @@ darwin_rpmh_send_rsc(vm_offset_t r __unused, uint32_t o __unused, const uint32_t
 		asks++;
 	}
 	if (refused_supply != 0 && c == 3 && a[0] == refused_supply) {
-		return "no answer to the request";
+		return REGULATOR_NO_ANSWER;
 	}
 	for (unsigned i = 0; i < c; i++) {
 		if (a[i] == IO_SUPPLY + 4) {
@@ -661,7 +661,7 @@ brought_up_in_steps(void)
 	CHECK((model.cfg[int_pin] & (1u << 9 | 0x3c | 3u)) == 3u, "the interrupt's pin an input, pulled up: %#x", model.cfg[int_pin]);
 	CHECK(device.writes == 0, "%u bytes written into the chip", device.writes);
 	CHECK(device.driven_high == 0 && model.drove_wrong == 0 && model.elsewhere == 0, "the pins used as they are meant");
-	CHECK(mappings == 3, "the pins, RPMh and its command database mapped: %u", mappings);
+	CHECK(mappings == 1, "the pins alone mapped, RPMh is the service's: %u", mappings);
 	CHECK(posts == 0, "nothing posted of a chip nobody touches: %u", posts);
 }
 
@@ -772,7 +772,7 @@ supply_refused(void)
 	refused_supply = ANALOG_SUPPLY;
 	start("touchscreen=1");
 	WAIT_FOR(logged("powered off"), 10000);
-	CHECK(logged("ft5x06: RPMh: no answer to the request") && logged("unavailable") && !logged("step 3"), "said: %s", log_text);
+	CHECK(logged("ldoa17: " REGULATOR_NO_ANSWER) && logged("unavailable") && !logged("step 3"), "said: %s", log_text);
 	CHECK(boots == 0 && device.starts == 0, "the reset not let go, the bus not used");
 	CHECK(ask_of(IO_SUPPLY + 4, 0, true) > ask_of(IO_SUPPLY + 4, 1, true) && ask_of(ANALOG_SUPPLY + 4, 0, true) > 0,
 	    "both votes withdrawn, the one that may have gone through too");
