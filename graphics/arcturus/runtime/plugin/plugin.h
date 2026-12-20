@@ -784,6 +784,12 @@ MTLRenderPipelineReflection *hm_refl_render(MTLRenderPipelineDescriptor *descrip
 MTLComputePipelineReflection *hm_refl_compute(id function);
 BOOL hm_layered(unsigned type);
 
+/* shaders.m */
+NSData *hm_bitcode_for(id function, NSString *pipeline, BOOL vertex);
+void hm_dump_function(const char *label, id function, const char *key, const arcturus_engine_constant *constants, unsigned count);
+void hm_air_dump_bytes(const uint8_t *bytes, size_t length);
+void hm_dump_refused(const char *label, id function);
+
 /* ArcturusEngineCA.m */
 extern id (*hm_orig_fn_name)(id, SEL, NSString *);
 extern id (*hm_orig_fn_constants)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **);
