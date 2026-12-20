@@ -41,7 +41,7 @@ needs its feature in the board's `features`.
 | `iokit/Kernel/BoardBattery.cpp` | The battery as Darwin looks for it (IOPMPowerSource). Fed by `board/battery.c` or the audio DSP. Says how long the charge lasts too (below). | any |
 | `iokit/Kernel/BoardGPU.cpp` | The GPU for user space: the interface of Linux's msm DRM driver, as Mesa's freedreno speaks it. | any Adreno the kernel has started |
 | `libkern/amfi/`, `bsd/kern/kern_minimac.c` | AMFI and Sandbox policies. | any |
-| `osfmk/minicrypto/` | corecrypto. | any |
+| `osfmk/minicrypto/` | corecrypto: the digests, AES, ChaCha20-Poly1305 and the random numbers ([crypto.md](crypto.md)). | any |
 
 These are reached by any program: none of their user clients asks for an entitlement (the kernel has no IOKit MAC
 hook). What a program gives them is held to what it is: a surface's rows are drawn only where they lie in its memory

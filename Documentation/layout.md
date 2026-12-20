@@ -16,7 +16,7 @@ at their paths in the tree for the host's tests.
 | `drivers/board/`, `drivers/iokit/` | `bsd/dev/board/`, `iokit/Kernel/` | The drivers, and the stand-ins for Apple's closed kernel extensions. |
 | `include/board/`, `include/external/` | `bsd/sys/board/`, `EXTERNAL_HEADERS/` | The headers user space shares; the headers of Apple's closed parts. |
 | `fs/apfs/`, `fs/ramfs/` | `bsd/miscfs/apfs/`, `ramfs/` | Our APFS, read and written, and the file system in memory. `tools/apfs/` makes and checks APFS images on this machine from the same sources. |
-| `crypto/` | `osfmk/minicrypto/` | The kernel's cryptography provider in place of corecrypto. |
+| `crypto/` | `osfmk/minicrypto/` | The kernel's cryptography provider in place of corecrypto ([crypto.md](crypto.md)). |
 | `security/amfi/` | `libkern/amfi/` | The stand-in for AMFI: entitlements and code-signing policy. |
 | `kernel/overlay/` | the same paths | The two files that belong to none of those. |
 | `init/` | | The first programs Darwin runs: `stage0`, `init` (process 1 until Apple's launchd), `var_store`. |
