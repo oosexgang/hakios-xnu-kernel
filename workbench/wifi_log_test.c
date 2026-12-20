@@ -1,5 +1,5 @@
 /*
- * What the Wi-Fi driver says (drivers/board/wifi_log.c): what is kept back, what is said all the same, and the last of what was kept once
+ * What the Wi-Fi driver says (drivers/net/wifi_log.c): what is kept back, what is said all the same, and the last of what was kept once
  * the radio has not come up.
  *
  *   wifi_log_test SCENARIO

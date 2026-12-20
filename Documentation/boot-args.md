@@ -138,12 +138,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 ## Wi-Fi, Bluetooth, the modem and network
 
-### `drivers/board/apple80211.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `wifi_rssi_threshold` | wifi_rssi_threshold=DBM: the weakest network auto-join takes, -127 to -1 (default -80). |
-
 ### `drivers/board/cell.c`
 
 | Argument | What the source says |
@@ -204,13 +198,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `modem_step` | modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread beside the system's start, and the modem stays on, its network state asked every two seconds. |
 | `modem_wait` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
 
-### `drivers/board/net.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `net_names` | net_names=1: a line for every name asked of a DNS server and for every TCP connection begun from here -- which is how to see what a system that has just been given a network does with it (up to NAMES_MAX lines). |
-| `net_trace` | net_trace=N: a line in the log for each of the first N frames, either way. |
-
 ### `drivers/board/rmtfs.c`
 
 | Argument | What the source says |
@@ -229,12 +216,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `modem_sim_probe_off` | modem_sim_probe_off=1 none of it |
 | `modem_sim_switch_off` | modem_sim_switch_off=1 the slots left as the modem has them |
 
-### `drivers/board/virtio_net.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `virtio_net` | Only with boot-arg virtio_net=1: the bus address is QEMU's and means nothing on the phone. |
-
 ### `drivers/board/wds.c`
 
 | Argument | What the source says |
@@ -244,49 +225,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `modem_data_off` | modem_data_off=1 no data session |
 | `modem_dpm_off` | modem_dpm_off=1 the data port not opened (1 above) |
 | `modem_wda_off` | modem_wda_off=1 its format not set (2 above) |
-
-### `drivers/board/wifi.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `wifi` | wifi=1 is all of it for whoever uses the phone: the steps that are needed (not the ones that only look), ath11k as step 15 for real, its station given to the rest of the kernel to ask (sys/board/sta.h: Darwin's Wi-Fi side does, through drivers/board/apple80211.c), the network of fw/network joined if… |
-| `wifi_again` | wifi_again=1 start the DSP although the one before it was shut down without having acknowledged a stop: THAT HAS RESET THE PHONE, twice of two |
-| `wifi_ask` | wifi_ask=1 step 14 also asks that service a question (its capabilities) and writes down the beginning of an answer |
-| `wifi_dirty` | wifi_dirty=1 the DSP is not stopped: left as a kernel that died leaves it |
-| `wifi_file` | wifi_file=0 with wifi=1: the network of fw/network is not joined at the start |
-| `wifi_fine` | wifi_fine=1 such a step waits like that before every single write and call |
-| `wifi_keep` | With wifi_keep=1 and the system started on top, configd's DHCP has an address in 4 to 6 s, names resolve, and pages are fetched over HTTPS: Darwin on the network through the phone's own radio. 20 MB come down in 10.5 s (15 Mbit/s) with one processor, the rings looked at by a thread and the radio's b… |
-| `wifi_listen` | wifi_listen=S how long step 14 waits for the Wi-Fi firmware's service (default 3) |
-| `wifi_loud` | (wifi_loud=1 with it: nothing is kept back, for looking into a start that goes wrong.) The rest of this comment is about the steps one by one, wifi_step=N, which is how all this was found out. |
-| `wifi_lx` | With wifi_lx=2 and wifi_smmu=2, 100 words of ring set-up go into the registers of copy engines 0, 1, 2, 3, 4, 5 and 7 without an abort, 510 buffers are posted on each of the three receiving rings, and 9 ms later the firmware's first message is in a buffer of copy engine 2: HTC's "ready" (2 credits o… |
-| `wifi_new` | wifi_new=K steps K and later have not been seen to work (default: the last one) |
-| `wifi_pause` | wifi_pause=MS how long such a step waits after announcing a group of accesses (default 2200: the loader, watching from another core, notes the end of our log every two seconds, and after a silent reset that is all there is) |
-| `wifi_radio_read` | with wifi_radio_read=1, and only with the firmware in mission mode (outside it a read there has ended the kernel) Steps 1 to 5 are the survey; they write to nothing but the arbiter's command word. |
-| `wifi_return` | wifi_return=1 when all is over, go back to the loader instead of starting the system |
-| `wifi_smmu` | With wifi_lx=2 and wifi_smmu=2, 100 words of ring set-up go into the registers of copy engines 0, 1, 2, 3, 4, 5 and 7 without an abort, 510 buffers are posted on each of the three receiving rings, and 9 ms later the firmware's first message is in a buffer of copy engine 2: HTC's "ready" (2 credits o… |
-| `wifi_step` | wifi_step=N performs steps 1 to N and stops; a step says what it is about to touch before it touches it and what it found after, reads come before writes, and a step that does not find what it needs ends the sequence instead of going on blind. |
-| `wifi_wait` | wifi_wait=S how long step 11 watches for the DSP to say that it is up (default 10) |
-| `wifi_watch` | wifi_watch=S ... and how long it goes on watching once it has (default 3) |
-
-### `drivers/board/wifi_files.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `wifi_mac` | kernel when that is started -- boot-arg wifi_mac, six bytes in hexadecimal with colons between -- and is nowhere in these sources. |
-
-### `drivers/board/wifi_memory.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `wifi_smmu` | wifi_smmu=2 in a run that does not get as far as the driver: the context is set up with empty tables, so that whatever the stream asked for would be refused as it is now, and taken back. |
-
-### `drivers/board/wlfw.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `wifi_cal` | wifi_cal=1 adds what qmi.c does with cold-boot calibration switched on. |
-| `wifi_mission` | wifi_mission=1 adds what qmi.c is asked for next (ath11k_qmi_firmware_start()): the firmware's logging, the configuration, the mode "mission", after which the firmware has the radio on and the driver begins to use its registers. |
-| `wifi_ready` | wifi_ready=N: how many seconds to wait for the firmware's "ready" (default 5) |
 
 ### `kernel/overlay/bsd/kern/kern_minimac.c`
 
@@ -638,6 +576,68 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `cam_settle` | cam_settle=N sets it instead. |
 | `cam_shutter` | for a look in other light, written the sensor's way: cam_shutter= LINES, cam_gain=N (OV02B10: 0x22, 16 is 1x; |
 | `cam_vblank` | LINES, cam_gain=N (OV02B10: 0x22, 16 is 1x; S5KHM2SD: 0x0204, 32 is 1x), cam_vblank=LINES (the frame that much longer: OV02B10 0x14/0x15; |
+
+### `drivers/net/apple80211.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `wifi_rssi_threshold` | wifi_rssi_threshold=DBM: the weakest network auto-join takes, -127 to -1 (default -80). |
+
+### `drivers/net/net.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `net_names` | net_names=1: a line for every name asked of a DNS server and for every TCP connection begun from here -- which is how to see what a system that has just been given a network does with it (up to NAMES_MAX lines). |
+| `net_trace` | net_trace=N: a line in the log for each of the first N frames, either way. |
+
+### `drivers/net/virtio_net.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `virtio_net` | Only with boot-arg virtio_net=1: the bus address is QEMU's and means nothing on the phone. |
+
+### `drivers/net/wifi.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `wifi` | wifi=1 is all of it for whoever uses the phone: the steps that are needed (not the ones that only look), ath11k as step 15 for real, its station given to the rest of the kernel to ask (sys/board/sta.h: Darwin's Wi-Fi side does, through drivers/net/apple80211.c), the network of fw/network joined if t… |
+| `wifi_again` | wifi_again=1 start the DSP although the one before it was shut down without having acknowledged a stop: THAT HAS RESET THE PHONE, twice of two |
+| `wifi_ask` | wifi_ask=1 step 14 also asks that service a question (its capabilities) and writes down the beginning of an answer |
+| `wifi_dirty` | wifi_dirty=1 the DSP is not stopped: left as a kernel that died leaves it |
+| `wifi_file` | wifi_file=0 with wifi=1: the network of fw/network is not joined at the start |
+| `wifi_fine` | wifi_fine=1 such a step waits like that before every single write and call |
+| `wifi_keep` | With wifi_keep=1 and the system started on top, configd's DHCP has an address in 4 to 6 s, names resolve, and pages are fetched over HTTPS: Darwin on the network through the phone's own radio. 20 MB come down in 10.5 s (15 Mbit/s) with one processor, the rings looked at by a thread and the radio's b… |
+| `wifi_listen` | wifi_listen=S how long step 14 waits for the Wi-Fi firmware's service (default 3) |
+| `wifi_loud` | (wifi_loud=1 with it: nothing is kept back, for looking into a start that goes wrong.) The rest of this comment is about the steps one by one, wifi_step=N, which is how all this was found out. |
+| `wifi_lx` | With wifi_lx=2 and wifi_smmu=2, 100 words of ring set-up go into the registers of copy engines 0, 1, 2, 3, 4, 5 and 7 without an abort, 510 buffers are posted on each of the three receiving rings, and 9 ms later the firmware's first message is in a buffer of copy engine 2: HTC's "ready" (2 credits o… |
+| `wifi_new` | wifi_new=K steps K and later have not been seen to work (default: the last one) |
+| `wifi_pause` | wifi_pause=MS how long such a step waits after announcing a group of accesses (default 2200: the loader, watching from another core, notes the end of our log every two seconds, and after a silent reset that is all there is) |
+| `wifi_radio_read` | with wifi_radio_read=1, and only with the firmware in mission mode (outside it a read there has ended the kernel) Steps 1 to 5 are the survey; they write to nothing but the arbiter's command word. |
+| `wifi_return` | wifi_return=1 when all is over, go back to the loader instead of starting the system |
+| `wifi_smmu` | With wifi_lx=2 and wifi_smmu=2, 100 words of ring set-up go into the registers of copy engines 0, 1, 2, 3, 4, 5 and 7 without an abort, 510 buffers are posted on each of the three receiving rings, and 9 ms later the firmware's first message is in a buffer of copy engine 2: HTC's "ready" (2 credits o… |
+| `wifi_step` | wifi_step=N performs steps 1 to N and stops; a step says what it is about to touch before it touches it and what it found after, reads come before writes, and a step that does not find what it needs ends the sequence instead of going on blind. |
+| `wifi_wait` | wifi_wait=S how long step 11 watches for the DSP to say that it is up (default 10) |
+| `wifi_watch` | wifi_watch=S ... and how long it goes on watching once it has (default 3) |
+
+### `drivers/net/wifi_files.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `wifi_mac` | kernel when that is started -- boot-arg wifi_mac, six bytes in hexadecimal with colons between -- and is nowhere in these sources. |
+
+### `drivers/net/wifi_memory.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `wifi_smmu` | wifi_smmu=2 in a run that does not get as far as the driver: the context is set up with empty tables, so that whatever the stream asked for would be refused as it is now, and taken back. |
+
+### `drivers/net/wlfw.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `wifi_cal` | wifi_cal=1 adds what qmi.c does with cold-boot calibration switched on. |
+| `wifi_mission` | wifi_mission=1 adds what qmi.c is asked for next (ath11k_qmi_firmware_start()): the firmware's logging, the configuration, the mode "mission", after which the firmware has the radio on and the driver begins to use its registers. |
+| `wifi_ready` | wifi_ready=N: how many seconds to wait for the firmware's "ready" (default 5) |
 
 ### `drivers/power/battery.c`
 

@@ -1,5 +1,5 @@
 /*
- * The kernel's side of the Wi-Fi driver's object (drivers/board/lx.c), run as a host program: the radio made the link
+ * The kernel's side of the Wi-Fi driver's object (drivers/net/lx.c), run as a host program: the radio made the link
  * behind en0, with the network stack replaced by a stand-in that can refuse the link, and the object's lx_transmit()
  * by the one a kernel without the object has. What is tested: an attach that the stack refused is tried again, and
  * only the attach -- the queue of frames to send and the thread that takes them to the driver are made once, so that

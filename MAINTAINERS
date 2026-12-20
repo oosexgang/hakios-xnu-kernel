@@ -244,6 +244,7 @@ F:	drivers/video/Kconfig
 F:	drivers/sound/Kconfig
 F:	drivers/media/Kconfig
 F:	drivers/bluetooth/Kconfig
+F:	drivers/net/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig
@@ -373,7 +374,7 @@ F:	tools/qemu-init/
 F:	drivers/virtio/virtio.c
 F:	drivers/virtio/virtio.h
 F:	drivers/board/virtio_blk.c
-F:	drivers/board/virtio_net.c
+F:	drivers/net/virtio_net.c
 F:	drivers/sound/virtio_sound.c
 T:	workbench/qemu_boot_test.sh (with a kernel: make qemu)
 T:	workbench/qemu_smp_test.sh (with a kernel: make qemu)
@@ -575,16 +576,16 @@ T:	workbench/synaptics_report_test.c
 K:	touch-goodix, touch-ft3658u, touch-spi, touch-synaptics, touch-ft5x06; touchscreen=
 
 WI-FI AND THE NETWORK
-F:	drivers/board/wifi.c
-F:	drivers/board/wifi.h
-F:	drivers/board/wifi_files.c
-F:	drivers/board/wifi_log.c
-F:	drivers/board/wifi_memory.c
-F:	drivers/board/wlfw.c
-F:	drivers/board/lx.c
-F:	drivers/board/sta.c
-F:	drivers/board/apple80211.c
-F:	drivers/board/net.c
+F:	drivers/net/wifi.c
+F:	drivers/net/wifi.h
+F:	drivers/net/wifi_files.c
+F:	drivers/net/wifi_log.c
+F:	drivers/net/wifi_memory.c
+F:	drivers/net/wlfw.c
+F:	drivers/net/lx.c
+F:	drivers/net/sta.c
+F:	drivers/net/apple80211.c
+F:	drivers/net/net.c
 F:	drivers/iokit/BoardWLAN.cpp
 F:	drivers/iokit/MiniIONetworkStack.cpp
 F:	include/board/lx.h

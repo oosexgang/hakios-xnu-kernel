@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Write drivers/board/wlfw_ath11k.h: ath11k's WLFW message descriptions (qmi.h's structures
+# Write drivers/net/wlfw_ath11k.h: ath11k's WLFW message descriptions (qmi.h's structures
 # and defines, qmi.c's qmi_elem_info tables) and the WCN6750's copy-engine pipe/service
 # tables (hw.c's qca6390 ones, which core.c gives the WCN6750), taken out of ath11k's
 # sources. board/wlfw.c includes the result; without it step 15 of wifi_step=N says the
@@ -21,7 +21,7 @@ for f in qmi.c qmi.h hw.c core.c ce.h htc.h; do
 	[ -f "$ATH11K/$f" ] || { echo "mk-wlfw.sh: no ath11k sources at $ATH11K ($f missing; kernel/lx/build.sh fetch)" >&2; exit 1; }
 done
 command -v python3 > /dev/null || { echo "mk-wlfw.sh: no python3" >&2; exit 1; }
-OUT=$ROOT/drivers/board/wlfw_ath11k.h
+OUT=$ROOT/drivers/net/wlfw_ath11k.h
 trap 'rm -f "$OUT.new"' EXIT
 python3 - "$ATH11K" > "$OUT.new" <<'PY'
 import re, sys

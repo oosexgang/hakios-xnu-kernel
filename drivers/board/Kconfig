@@ -15,11 +15,6 @@ config INPUT_QUEUE
 	help
 	  /dev/darwin-touch, the queue every source of touches and keys feeds (board/input.c). Not a choice.
 
-config NET_EN0
-	def_bool y
-	help
-	  en0, an Ethernet interface as far as Darwin can tell, for whatever carries frames (board/net.c). Not a choice.
-
 # ---- the shared helpers: no choice of their own, on when a driver that uses them is ----------------------------
 
 config QCOM_TLMM
@@ -96,20 +91,6 @@ config QCOM_UFS
 endmenu
 
 menu "Parts of particular chips and phones"
-
-config WIFI_WCN6750
-	bool "WCN6750 Wi-Fi on the SoC's Wi-Fi DSP"
-	default y
-	select QCOM_SCM
-	select QCOM_SMMU
-	select QCOM_QRTR
-	select QCOM_RPMH
-	select QCOM_SPMI
-	select QCOM_TLMM
-	help
-	  The Wi-Fi DSP started through TrustZone, the radio's firmware and calibration given through QMI, Linux's ath11k
-	  driver (kernel/lx) behind a station boundary, Apple80211's requests answered (board/wifi.c, the board's
-	  "wifi-wcn6750", wifi=1).
 
 config AUDIO_DSP
 	bool "The audio DSP: sound, the microphones, the battery's details"
