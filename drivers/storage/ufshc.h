@@ -28,7 +28,7 @@ bool ufshc_list_in(void);
 int ufshc_read(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len);
 /* the same, the waiter looking at its request for SPIN_US before it sleeps (0: as ufshc_read) */
 int ufshc_read_spin(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len, uint32_t spin_us);
-/* writes: only into the one window set for the run (drivers/board/ufshc.c, "Writes") */
+/* writes: only into the one window set for the run (drivers/storage/ufshc.c, "Writes") */
 int ufshc_set_write_window(uint8_t lun, uint64_t first, uint64_t end);
 bool ufshc_can_write(void);
 int ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len);

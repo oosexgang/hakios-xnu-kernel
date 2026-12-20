@@ -194,12 +194,12 @@ driver's work (`cancel_work_sync`) as before.
 | --- | --- | --- |
 | `fs/apfs/` | APFS: reads the Darwin images in RAM; writes for the data volume. | any |
 | `fs/ramfs/` | The RAM file system for `/private/var`. | any |
-| `drivers/board/image.c` | A file of one of the RAM disks by path, for drivers that need firmware before there is a root. | any |
+| `drivers/storage/image.c` | A file of one of the RAM disks by path, for drivers that need firmware before there is a root. | any |
 | `drivers/board/firmware.c` | A file of the phone's firmware, whole, for any driver: from those RAM disks, the loader's pack or `/fw` on the root. | any |
 | `drivers/board/mdt_loader.c` | A processor's signed firmware from its files to its start, through TrustZone: the steps every DSP's driver takes. | any Qualcomm SoC |
-| `drivers/board/ufs.c`, `board/ufshc.c` | The phone's UFS: through the resident UEFI's driver, or the host controller directly: its own reads (`ufs_native=1`), and writes only inside one window of the port's own partition (the data volume, `ufs_write=1`). | Through UEFI: any phone the loader runs on. Directly: where the controller is is data (`ufs` in `platform { }` of the SoC file), the controller is taken to be Qualcomm's, as on the SM7325 and SM7350 |
+| `drivers/storage/ufs.c`, `board/ufshc.c` | The phone's UFS: through the resident UEFI's driver, or the host controller directly: its own reads (`ufs_native=1`), and writes only inside one window of the port's own partition (the data volume, `ufs_write=1`). | Through UEFI: any phone the loader runs on. Directly: where the controller is is data (`ufs` in `platform { }` of the SoC file), the controller is taken to be Qualcomm's, as on the SM7325 and SM7350 |
 | `fs/apfs/apfs_w.c`, `apfs_bt.c`, `apfs_fsw.c`, `apfs_node.c`, `apfs_rw.c`, `drivers/iokit/BoardMedia.cpp` | A writer of APFS and the vnode layer over it: `/private/var` as the data volume on the flash (`var_apfs=1`), committed 1 s after a change; `disk0`'s size for Settings. | `var_apfs=1` | phone |
-| `drivers/board/sparse.c`, `board/virtio_blk.c`, `board/apfs_check.c` | An image with only some of its blocks; QEMU's block device; a walk of a volume for comparison with the host tools. | any |
+| `drivers/storage/sparse.c`, `board/virtio_blk.c`, `board/apfs_check.c` | An image with only some of its blocks; QEMU's block device; a walk of a volume for comparison with the host tools. | any |
 
 ## Which of them run on the host
 

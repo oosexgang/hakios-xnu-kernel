@@ -378,7 +378,7 @@ tools/device.py add --from ../mido                                   # 或者从
   文件生成）。
 - **写入手机存储**需要移植自己的一个分区，名为 `darwin`，以及它在板级文件 `storage { }` 中的 GPT 条目：两个
   GUID、首块和末块，以及允许写入的起始块。加载器只对每个字段都与该条目一致的分区执行写入
-  （`arch/arm64/boot/src/own_partition.c`），内核也只在那里请求写入（`drivers/board/ufs.c`），固件则把写入限制在
+  （`arch/arm64/boot/src/own_partition.c`），内核也只在那里请求写入（`drivers/storage/ufs.c`），固件则把写入限制在
   该分区内。没有 `storage { }` 的板子永远不会写入；读取照常工作，数据卷放在 RAM 中。
 - **Renoir 自己的启动路径**使用的加载器和工具还不在本仓库中（见 [architecture.md](architecture.zh.md) 中的
   “What is not in this repository”）。

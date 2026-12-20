@@ -39,6 +39,7 @@ OVERLAY_PLACES=(
 	"drivers/bluetooth:bsd/dev/board"
 	"drivers/net:bsd/dev/board"
 	"drivers/modem:bsd/dev/board"
+	"drivers/storage:bsd/dev/board"
 	"drivers/iokit:iokit/Kernel"
 	"include/uapi/board:bsd/sys/board/uapi"
 	"include/board:bsd/sys/board"
