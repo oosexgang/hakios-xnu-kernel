@@ -222,6 +222,28 @@ bool adreno_step_trustzone(void);
 bool adreno_step_zap_signature(void);
 bool adreno_step_zap_load(void);
 
+/* ---- adreno_gmu.c: steps 6, 7, 10 and 13 to 17 ---- */
+
+extern struct block adreno_gmu, adreno_gbif, adreno_cx_misc, adreno_rscc, adreno_pdc;
+extern struct block adreno_core;        /* the 3D core's registers: they answer once step 17 has given it power */
+extern struct gpu_space adreno_gmu_space;       /* what the GMU's firmware reaches of our memory */
+#define GMU_MATCH               1               /* ... by this entry of the stream table; 0 is kept for the 3D core */
+extern uint32_t adreno_core_khz;        /* the speed the GMU was asked to run the 3D core at */
+
+/* The way back, each as far as the GMU is up: the core given back and the GMU into reset; its votes in RPMh dropped. */
+void adreno_gmu_slumber(void);
+void adreno_gmu_rpmh_sleep(void);
+void adreno_gmu_stale_stop(void);       /* both, for a GMU that an earlier kernel left running */
+
+bool adreno_step_first_words(void);
+bool adreno_step_rscc(void);
+bool adreno_step_gmu_memory(void);
+bool adreno_step_gmu_space(void);
+bool adreno_step_gmu_firmware(void);
+bool adreno_step_gmu_start(void);
+bool adreno_step_gmu_queues(void);
+bool adreno_step_core_power(void);
+
 /* ---- adreno.c ---- */
 
 /* What step 4 does when it finds the GPU block running: an earlier kernel's is stopped as gpu_block_stop() would have. */
