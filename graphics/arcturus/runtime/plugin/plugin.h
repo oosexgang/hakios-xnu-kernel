@@ -952,8 +952,12 @@ void hm_sample_report(void);
 BOOL hm_timeline_on(void); /* metal_fps=timeline */
 void hm_timeline(double created, double committed, double completed, double gpu);
 
-/* ArcturusEngineCA.m */
+/* path_mask.m */
 extern struct hm_paths_stat hm_paths_stat;
+void hm_path_judge(MTLRenderPipelineDescriptor *d, unsigned writes, unsigned *role, unsigned *shift, BOOL *keeps, BOOL *zeroes);
+void hm_mask_begin(const struct arcturus_engine_render_pass *pass, struct ca_paths_map *map);
+
+/* ArcturusEngineCA.m */
 void hm_prewarm_start(void);
 void hm_note_constants(const void *program, NSString *constants);
 BOOL hm_tracing(void);
