@@ -43,6 +43,7 @@
 | `board/cmd_db.h` | 按名称查找 RPMh 的资源：供电轨及其电平、稳压器、总线时钟管理器。 | `rpmh { }` |
 | `board/rpmh.h` | `darwin_rpmh_send()`：向 RPMh 发送请求并等待完成。在 `darwin_rpmh_lock()` 之下进行。 | `rpmh { }` |
 | `board/smem.h` | SoC 各处理器共享的内存：两个处理器之间的分区，以及按编号查找其中的条目。 | `ipc { }` |
+| `board/smem_alloc.h` | `darwin_smem_make()`：在所有处理器共用的锁之下，在该内存中创建一个条目，任何处理器都不会看到它的一半。在 `darwin_smem_alloc_lock` 下使用。 | `ipc { smem-lock }` |
 | `board/ipc.h` | 常开处理器的 mailbox 寄存器，以及处理器之间的 doorbell 寄存器；它所给出的 mailbox 能否放下一条消息。 | `ipc { }` |
 | `board/aop_mailbox.h` | `aop_open()` 和 `aop_send()`：发给常开处理器的消息；启动 SoC 的某个处理器之前，必须先告诉它镜像已加载。在 `darwin_aop_mailbox_lock` 下使用。 | `ipc { }` |
 | `board/smp2p.h` | SMP2P 条目的结构，以及按名称取其中的一个字：两个处理器如何互相告知状态。 | — |
