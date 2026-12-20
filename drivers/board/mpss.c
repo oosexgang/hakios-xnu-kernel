@@ -573,7 +573,6 @@ image_forget(void)
 }
 
 static unsigned rmtfs_load(void);
-static void servreg_load(void);
 
 static bool
 step_firmware(void)
@@ -660,7 +659,7 @@ step_firmware(void)
 
 		printf("mpss: %u: %u of the modem's 4 file systems are here%s\n", step, loaded, loaded == 4 ? "" :
 		    ": WITHOUT THEM ALL THE MODEM OFFERS NO SERVICES BUT ITS OWN (DMS, NAS... stay away)");
-		servreg_load();
+		darwin_servreg_load();
 	}
 	return true;
 fail:
@@ -1625,7 +1624,6 @@ glink_reset(void)
  * the modem is below: its file systems, its files over TFTP, the service registry, the IPA's host side.
  */
 #include "qrtr_router.h"
-#include "tqftp.h"
 
 static LCK_MTX_DECLARE(qrtr_lock, &mpss_lock_group);    /* the router's tables */
 static LCK_MTX_DECLARE(qrtr_calling, &mpss_lock_group); /* held by the link's thread around a callback */
@@ -1635,7 +1633,6 @@ static struct darwin_qrtr_router qrtr = {
 
 /* what the services of ours below have done, for the log */
 static uint32_t rmtfs_requests, rmtfs_reads, rmtfs_writes, rmtfs_sectors_read, rmtfs_sectors_written, rmtfs_refused;
-static uint32_t servreg_requests;
 
 /* The modem's QRTR for the rest of the kernel: NULL until the link is up (sys/board/qrtr.h). */
 const struct darwin_qrtr_ops *
@@ -1704,7 +1701,7 @@ link_stop(void)
 		    "THE THREAD DOES NOT END" : "down", glink.said, glink.heard, qrtr.out, qrtr.in, doorbell.glink, doorbell.smp2p,
 		    rmtfs_requests, rmtfs_reads, rmtfs_sectors_read, rmtfs_writes, rmtfs_sectors_written, rmtfs_refused);
 		printf("mpss: link: tftp: %u requests, %u served whole, %u refused; the registry: %u questions\n", tftp.requests,
-		    tftp.served, tftp.refused, servreg_requests);
+		    tftp.served, tftp.refused, darwin_servreg_questions());
 	}
 	darwin_glink_down(&glink);
 	darwin_qrtr_down(&qrtr);
@@ -2137,8 +2134,6 @@ rmtfs_receive(__unused void *context, uint32_t node, uint32_t port, const void *
 	}
 }
 
-static void servreg_receive(void *context, uint32_t node, uint32_t port, const void *data, size_t length);
-static struct darwin_qrtr_port *servreg_port;
 static bool ipa_qmi_start(void);
 static void ipa_qmi_stop(void);
 static struct darwin_qrtr_port *ipa_host_port;
@@ -2156,13 +2151,8 @@ rmtfs_start(void)
 	darwin_qrtr_withdraw_all(&qrtr);                /* (the link may be taken up a second time) */
 	darwin_qrtr_offer(rmtfs_port, RMTFS_SERVICE, RMTFS_VERSION | RMTFS_INSTANCE << 8);
 	if (!option("modem_no_tftp")) {
-		(void)darwin_tqftp_start(&qrtr);                /* (board/tqftp.c) */
-		if (servreg_port == NULL) {
-			servreg_port = darwin_qrtr_open(&qrtr.ops, servreg_receive, NULL, NULL);
-		}
-		if (servreg_port != NULL) {
-			darwin_qrtr_offer(servreg_port, 64, 257);          /* the service registry's locator (below) */
-		}
+		(void)darwin_tqftp_start(&qrtr);
+		(void)darwin_servreg_start(&qrtr);
 		if (ipa_qmi_start()) {
 			darwin_qrtr_offer(ipa_host_port, 0x31, 0x101);     /* the IPA's host service (below) */
 		}
@@ -2179,209 +2169,11 @@ rmtfs_stop(void)
 		rmtfs_port = NULL;
 	}
 	darwin_tqftp_stop();
-	if (servreg_port != NULL) {
-		darwin_qrtr_close(servreg_port);
-		servreg_port = NULL;
-	}
+	darwin_servreg_stop();
 	ipa_qmi_stop();
 	for (unsigned f = 0; f < 4; f++) {
 		rmtfs_files[f].open = false;
 	}
-}
-
-/* ---- the service registry's locator (pd-mapper) ---------------------------------------------------- */
-
-/*
- * The modem's protection domains register their services with a registry whose locator (QMI
- * service 64) is the application processor's: asked for a service by name ("tms/servreg",
- * "gps/gps_service"), it answers with the domains that provide it ("msm/modem/root_pd") and their
- * QMI instance. Linux's pd-mapper reads the table from the *.jsn files beside the firmware; here
- * they are read from /fw/image (the phone's own), each one domain with its services.
- */
-#define SERVREG_SERVICE         64
-#define SERVREG_INSTANCE        257             /* what pd-mapper publishes: version 257 */
-#define SERVREG_GET_DOMAIN_LIST 0x21
-#define SERVREG_PFR             0x24
-
-static struct {
-	char service[48];                       /* provider/service */
-	char domain[48];                        /* soc/domain/subdomain */
-	uint32_t instance;
-} servreg_map[32];
-static unsigned servreg_maps;
-
-/* The text between the quotes after "key": in a JSON file of the registry's simple shape; NULL if there is none. */
-static const char *
-jsn_string(const char *from, const char *end, const char *key, char *out, size_t out_size)
-{
-	char quoted[48];
-	const char *at;
-
-	snprintf(quoted, sizeof(quoted), "\"%s\"", key);
-	at = strnstr(from, quoted, (size_t)(end - from));
-	if (at == NULL) {
-		return NULL;
-	}
-	at += strlen(quoted);
-	while (at < end && (*at == ':' || *at == ' ' || *at == '\t' || *at == '\n' || *at == '\r')) {
-		at++;
-	}
-	if (at >= end) {
-		return NULL;
-	}
-	if (*at == '"') {
-		const char *close = at + 1;
-
-		while (close < end && *close != '"') {
-			close++;
-		}
-		if (close >= end) {
-			return NULL;
-		}
-		snprintf(out, out_size, "%.*s", (int)(close - at - 1), at + 1);
-		return close + 1;
-	}
-	/* a number */
-	{
-		const char *close = at;
-
-		while (close < end && ((*close >= '0' && *close <= '9') || *close == '-')) {
-			close++;
-		}
-		snprintf(out, out_size, "%.*s", (int)(close - at), at);
-		return close;
-	}
-}
-
-static void
-servreg_load(void)
-{
-	static const char *const files[] = { "modemr.jsn", "adspr.jsn", "adsps.jsn", "adspua.jsn", "battmgr.jsn", "cdspr.jsn", "wpssr.jsn" };
-
-	servreg_maps = 0;
-	for (unsigned f = 0; f < sizeof(files) / sizeof(files[0]); f++) {
-		char name[64], soc[24], domain[24], subdomain[24], instance[16], provider[24], service[24], full[48];
-		uint64_t size = 0;
-		const uint8_t *data;
-		const char *text, *end, *at;
-
-		snprintf(name, sizeof(name), "image/%s", files[f]);
-		data = darwin_mpss_file(name, &size);
-		if (data == NULL) {
-			continue;
-		}
-		text = (const char *)data;
-		end = text + size;
-		if (jsn_string(text, end, "soc", soc, sizeof(soc)) == NULL || jsn_string(text, end, "domain", domain, sizeof(domain)) == NULL ||
-		    jsn_string(text, end, "subdomain", subdomain, sizeof(subdomain)) == NULL ||
-		    jsn_string(text, end, "qmi_instance_id", instance, sizeof(instance)) == NULL) {
-			uint8_t *gone = __DECONST(uint8_t *, data);
-
-			printf("mpss: servreg: fw/%s: not of the shape this reads\n", name);
-			kfree_data(gone, size);
-			continue;
-		}
-		snprintf(full, sizeof(full), "%s/%s/%s", soc, domain, subdomain);
-		at = text;
-		while (servreg_maps < sizeof(servreg_map) / sizeof(servreg_map[0]) &&
-		    (at = jsn_string(at, end, "provider", provider, sizeof(provider))) != NULL &&
-		    jsn_string(at, end, "service", service, sizeof(service)) != NULL) {
-			snprintf(servreg_map[servreg_maps].service, sizeof(servreg_map[0].service), "%s/%s", provider, service);
-			strlcpy(servreg_map[servreg_maps].domain, full, sizeof(servreg_map[0].domain));
-			servreg_map[servreg_maps].instance = (uint32_t)strtoul(instance, NULL, 10);
-			servreg_maps++;
-		}
-		{
-			uint8_t *gone = __DECONST(uint8_t *, data);
-
-			kfree_data(gone, size);
-		}
-	}
-	printf("mpss: %u: the service registry: %u services of %u files\n", step, servreg_maps, (unsigned)(sizeof(files) / sizeof(files[0])));
-	for (unsigned i = 0; i < servreg_maps; i++) {
-		printf("mpss: %u:   %s at %s, instance %u\n", step, servreg_map[i].service, servreg_map[i].domain, servreg_map[i].instance);
-	}
-}
-
-/* A question to the locator, answered. From the link's thread. */
-static void
-servreg_receive(__unused void *context, uint32_t node, uint32_t port, const void *data, size_t length)
-{
-	const uint8_t *m = data, *value;
-	uint8_t answer[512];
-	uint16_t message, size = 0;
-	unsigned at = 7 + 7, found = 0;
-	char wanted[64] = "";
-
-	if (length < 7 || m[0] != QMI_REQUEST) {
-		return;
-	}
-	message = (uint16_t)(m[3] | m[4] << 8);
-	servreg_requests++;
-	bzero(answer, sizeof(answer));
-	answer[0] = QMI_RESPONSE;
-	answer[1] = m[1];
-	answer[2] = m[2];
-	answer[3] = m[3];
-	answer[4] = m[4];
-	answer[7] = 2;                          /* result: success */
-	answer[8] = 4;
-	if (message == SERVREG_GET_DOMAIN_LIST) {
-		value = qmi_tlv(m, length, 1, &size);
-		if (value != NULL) {
-			snprintf(wanted, sizeof(wanted), "%.*s", (int)(size < 63 ? size : 63), (const char *)value);
-		}
-		for (unsigned i = 0; i < servreg_maps; i++) {
-			found += strcmp(servreg_map[i].service, wanted) == 0;
-		}
-		/* TLV 0x10: how many domains in all; 0x11: the table's revision; 0x12: the list, each a string with a
-		 * byte of length, the instance (4 bytes), and the service data (a byte of validity, 4 bytes) */
-		answer[at++] = 0x10;
-		answer[at++] = 2;
-		answer[at++] = 0;
-		answer[at++] = (uint8_t)found;
-		answer[at++] = (uint8_t)(found >> 8);
-		answer[at++] = 0x11;
-		answer[at++] = 2;
-		answer[at++] = 0;
-		answer[at++] = 1;
-		answer[at++] = 0;
-		if (found != 0) {
-			unsigned list = at;
-
-			answer[at++] = 0x12;
-			at += 2;                        /* the length, filled in below */
-			answer[at++] = (uint8_t)found;
-			for (unsigned i = 0; i < servreg_maps && at + 64 < sizeof(answer); i++) {
-				if (strcmp(servreg_map[i].service, wanted) != 0) {
-					continue;
-				}
-				answer[at++] = (uint8_t)strlen(servreg_map[i].domain);
-				memcpy(answer + at, servreg_map[i].domain, strlen(servreg_map[i].domain));
-				at += (unsigned)strlen(servreg_map[i].domain);
-				for (unsigned b = 0; b < 4; b++) {
-					answer[at++] = (uint8_t)(servreg_map[i].instance >> (8 * b));
-				}
-				answer[at++] = 0;       /* no service data */
-				at += 4;
-			}
-			answer[list + 1] = (uint8_t)(at - list - 3);
-			answer[list + 2] = (uint8_t)((at - list - 3) >> 8);
-		}
-		printf("mpss: servreg: the modem asks where \"%s\" is: %u domain%s\n", darwin_printable(wanted, sizeof(wanted), wanted, sizeof(wanted)),
-		    found, found == 1 ? "" : "s");
-	} else if (message == SERVREG_PFR) {
-		value = qmi_tlv(m, length, 1, &size);
-		printf("mpss: servreg: the modem reports a failure of \"%s\"\n", darwin_printable(wanted, sizeof(wanted), value ? (const void *)value : "",
-		    value ? size : 0));
-	} else {
-		printf("mpss: servreg: a request this does not know (%#x)\n", message);
-		answer[10] = QMI_RESULT_FAILURE;
-		answer[12] = QMI_ERR_MALFORMED;
-	}
-	answer[5] = (uint8_t)(at - 7);
-	answer[6] = (uint8_t)((at - 7) >> 8);
-	darwin_qrtr_send(servreg_port, node, port, answer, at);
 }
 
 /* ---- the IPA's QMI handshake with the modem (Linux's ipa_qmi.c) ------------------------------------- */

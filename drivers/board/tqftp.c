@@ -23,7 +23,6 @@
 #include "mpss.h"
 #include "text.h"
 #include "time.h"
-#include "tqftp.h"
 
 #define TQFTP_SERVICE           4096
 #define TQFTP_INSTANCE          1               /* version 1, instance 0 */
@@ -49,8 +48,6 @@
 #define TFTP_WRITE_MAX          (1u << 20)      /* the most one file the modem writes may hold */
 #define TFTP_IDLE_US            (10ull * 1000000)      /* a transfer the modem has said nothing on for this long is over */
 #define TFTP_TOLD               40              /* reads said in the log one by one; after them only what goes wrong is */
-
-#define COUNT(array)            (sizeof(array) / sizeof((array)[0]))
 
 struct tftp_transfer {
 	struct darwin_qrtr_port *port;          /* NULL: the slot is free */
@@ -247,12 +244,12 @@ tftp_transfer_begin(const struct tftp_request *r)
 {
 	struct tftp_transfer *t = NULL;
 
-	for (unsigned i = 0; i < COUNT(tftp_transfers) && t == NULL; i++) {
+	for (unsigned i = 0; i < countof(tftp_transfers) && t == NULL; i++) {
 		if (tftp_transfers[i].port == NULL) {
 			t = &tftp_transfers[i];
 		}
 	}
-	for (unsigned i = 0; i < COUNT(tftp_transfers) && t == NULL; i++) {
+	for (unsigned i = 0; i < countof(tftp_transfers) && t == NULL; i++) {
 		if (now_us() - tftp_transfers[i].active_us > TFTP_IDLE_US) {
 			char given_up[sizeof(tftp_transfers[i].name)];
 
@@ -290,7 +287,7 @@ tftp_kept(const char *name, bool or_free)
 {
 	int place = -1;
 
-	for (unsigned f = 0; f < COUNT(tftp_files); f++) {
+	for (unsigned f = 0; f < countof(tftp_files); f++) {
 		if (tftp_files[f].data == NULL) {
 			place = or_free && place < 0 ? (int)f : place;
 		} else if (strcmp(tftp_files[f].name, name) == 0) {
@@ -392,7 +389,7 @@ tftp_file_of(const char *path)
 	static const char *const prefixes[] = { "/readonly/firmware/image/", "/readonly/vendor/firmware_mnt/image/",
 		"/readonly/vendor/firmware/", "/readonly/firmware/" };
 
-	for (unsigned i = 0; i < COUNT(prefixes); i++) {
+	for (unsigned i = 0; i < countof(prefixes); i++) {
 		size_t n = strlen(prefixes[i]);
 
 		if (strncmp(path, prefixes[i], n) == 0 && strnstr(path + n, "..", strlen(path + n)) == NULL) {
@@ -648,7 +645,7 @@ darwin_tqftp_stop(void)
 		darwin_qrtr_close(tftp_port);           /* (first: no transfer begins after this) */
 		tftp_port = NULL;
 	}
-	for (unsigned i = 0; i < COUNT(tftp_transfers); i++) {
+	for (unsigned i = 0; i < countof(tftp_transfers); i++) {
 		if (tftp_transfers[i].port != NULL) {
 			tftp_transfer_end(&tftp_transfers[i]);
 		}
