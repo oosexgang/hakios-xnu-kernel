@@ -111,10 +111,9 @@ static struct i2c_gpio i2c_bus;
 static void
 show_pin(unsigned pin, const char *what)
 {
-	uint32_t cfg = rd(GPIO_CFG(pin)), io = rd(GPIO_IO(pin));
+	char text[72];
 
-	say("speaker: gpio%u (%s): function %u, pull %u, %u mA, %s, reads %u\n", pin, what, (cfg >> 2) & 15, cfg & 3,
-	    (((cfg >> 6) & 7) + 1) * 2, (cfg & CFG_OUTPUT) ? (io & 2 ? "drives high" : "drives low") : "input", io & 1);
+	say("speaker: gpio%u (%s): %s\n", pin, what, gpio_text(pin, text));
 }
 
 static void

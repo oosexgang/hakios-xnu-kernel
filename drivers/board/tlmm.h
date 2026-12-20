@@ -71,4 +71,15 @@ gpio_output(unsigned pin, bool high, unsigned pull, unsigned ma)
 	gpio_configure(pin, 0, pull, ma, true);
 }
 
+/* A pin as it is, in words, for the log: its function, pull, strength, and which way it goes. Reads only. Returns TEXT. */
+static inline const char *__attribute__((unused))
+gpio_text(unsigned pin, char text[72])
+{
+	const uint32_t cfg = rd(GPIO_CFG(pin)), io = rd(GPIO_IO(pin));
+
+	snprintf(text, 72, "function %u, pull %u, %u mA, %s, reads %u", cfg >> 2 & 15, cfg & 3, ((cfg >> 6 & 7) + 1) * 2,
+	    cfg & CFG_OUTPUT ? (io & 2 ? "drives high" : "drives low") : "input", io & 1);
+	return text;
+}
+
 #endif /* DARWIN_TLMM_H */
