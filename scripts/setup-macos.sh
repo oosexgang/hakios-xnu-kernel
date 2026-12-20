@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Check, or install with Homebrew, the host tools used by this repository on macOS.
 set -euo pipefail
 

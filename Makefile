@@ -5,7 +5,7 @@
 # gcc-aarch64-linux-gnu and qemu-user, and is left out without them.
 
 .DEFAULT_GOAL := help
-SHELL := /bin/bash
+SHELL := $(shell command -v bash)
 
 .PHONY: help
 help:

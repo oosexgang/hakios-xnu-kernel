@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Fetch what Sileo needs into jb/ (never in the repository, like fw-*): the Procursus bootstrap for
 # Darwin and the Sileo package, both for arm64 and both "rootless" -- everything under /var/jb.
 #

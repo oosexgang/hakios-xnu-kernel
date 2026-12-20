@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The kernel's source tools (kernel/assemble.sh, export.sh, verify.sh, syntax-check.sh, and the LLVM stand-ins for cctools
 # in kernel/host/llvm) on a small made-up release: no
 # network, a few seconds. What is checked is what a kernel developer relies on: the tree is what the

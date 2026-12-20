@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Compile the files Darwin adds to the kernel -- for syntax, types and what they print, with the machine's own
 # clang, against the headers of an assembled tree. No Darwin toolchain, no SDK, nothing is linked: it
 # says in a minute or two whether a driver still compiles, where the kernel build (kernel/build.sh)

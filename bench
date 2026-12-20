@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # bench -- the phone on the bench: start the resident loader, give it images, run a kernel, fetch its log.
 # Everything is in the phone's RAM: nothing here flashes, erases or writes its storage, and a reboot
 # brings Android back.

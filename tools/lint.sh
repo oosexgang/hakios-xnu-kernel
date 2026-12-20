@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The checks of form, for every file the repository tracks or is about to (tools/files.py --others: what git tracks
 # and what it does not ignore, so that a file not yet added is looked at before it is; a release's list):
 #   - every shell script parses (bash -n), every Python script parses and passes pyflakes' checks (ruff or pyflakes),

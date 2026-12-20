@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Look for what must not be published before every commit/push: binaries, firmware, Apple's shader code,
 # home directories, keys. Prints what it finds; exit status 1 if anything.
 # What is looked at is what git could publish: the tracked files and the untracked ones it does not ignore

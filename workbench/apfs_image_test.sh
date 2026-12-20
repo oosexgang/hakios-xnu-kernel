@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The image builder and the kernel's APFS reader, against each other: tools/apfs/mkapfs.py makes containers
 # of made-up files the way the port's images are made (two volumes; compressed files, firmware under
 # --plain left as it is), and the kernel's own reader (bsd/miscfs/apfs/apfs_lib.c, as apfs-tool) has to read

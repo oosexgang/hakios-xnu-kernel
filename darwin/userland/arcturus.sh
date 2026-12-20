@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Arcturus Engine (arcturus-engine) for iOS 26/27, arm64e, into $OBJ (darwin/userland/env.sh): $OBJ/ArcturusEngine,
 # the executable of ArcturusEngine.bundle, which root26-darwin.sh puts into /darwin/lib/ArcturusEngine.bundle
 # (and symlinks DarwinMetal.bundle -> ArcturusEngine.bundle for flashed system volume compatibility).

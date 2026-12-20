@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Stand-in for Apple's closed-source iig (DriverKit interface generator).
 #
 # It now PREFERS the real iig from the active Xcode, passing through the exact arguments the build

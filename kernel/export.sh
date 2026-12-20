@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Take the kernel's sources out of an assembled tree, back into the repository: the files the tree has
 # and Apple's release has not become kernel/overlay (or the directory of the top that holds that part of
 # the tree: kernel/lib.sh's OVERLAY_PLACES), the changes to Apple's files become the patches

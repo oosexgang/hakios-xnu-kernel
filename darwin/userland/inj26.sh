@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Our libraries for iOS 26/27, arm64e, into $OBJ (darwin/userland/env.sh): the ones the kernel inserts into
 # a few processes (etc/inject.conf of the small image), and the audio server's output device.
 # BUILD: the iOS build they are for (23G90 = 26.6.2, 24B119 = 27.2); default: the unpacked IPSW's.

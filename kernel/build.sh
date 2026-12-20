@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Build the kernel on Linux or macOS: Apple's release (kernel/UPSTREAM) with kernel/overlay and kernel/patches,
 # as plain arm64 (no PAC), MACHINE=BCM2837, DEVELOPMENT. One kernel serves every board: which one it runs
 # on it learns at boot (/chosen/darwin-board; arch/arm64/boot/dts/).

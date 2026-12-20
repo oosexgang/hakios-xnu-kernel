@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Unpack an iPhone IPSW you have on your own disk into the layout the image builders read:
 #
 #   DIR/rootfs/          the system volume (BuildManifest: OS)

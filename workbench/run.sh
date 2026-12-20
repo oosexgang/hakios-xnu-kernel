@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Host tests: of the tools, and of kernel code that can run without a phone or a kernel build. Each of the latter includes the
 # kernel's own source files (kernel/overlay), so it tests what the kernel compiles, built with the host's cc.
 #

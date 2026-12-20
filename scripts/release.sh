@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The sources of a release, as they are published: a tarball of a commit, checked first.
 #
 #   scripts/release.sh VERSION [--no-check] [--tag]

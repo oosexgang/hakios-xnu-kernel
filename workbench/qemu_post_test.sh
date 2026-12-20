@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The kernel's own tests (XNU's POST, osfmk/tests: zalloc, os_log, the console, thread calls, turnstiles,
 # the VM, the arm64 platform's own) run in QEMU before the first process: boot-arg kernPOST=1. Each says
 # PASS or FAIL as it goes; none may fail, and the first process is reached after them.

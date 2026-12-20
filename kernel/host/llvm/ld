@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # LLVM's Mach-O linker in the place of cctools' ld64, for a build without theos' toolchain
 # (kernel/build.sh: TOOLCHAIN=llvm). What differs from ld64 is made up for here:
 # - ld64.lld wants the platform said where ld64 takes it from the objects;

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Which sanitizers a C compiler's programs can run under on this machine, as its flags, on one line:
 #
 #   workbench/sanitizers.sh [CC]            (cc)

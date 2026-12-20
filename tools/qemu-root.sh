@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A root for the kernel in QEMU, made of nothing of Apple's: an APFS image (tools/apfs/mkapfs.py)
 # with /dev, where the kernel mounts devfs, /etc/motd, and /sbin/launchd, tools/qemu-init/ built as a static arm64
 # program with clang and ld64.lld (kernel/host/llvm/place-kernel.py --program makes it one a kernel runs

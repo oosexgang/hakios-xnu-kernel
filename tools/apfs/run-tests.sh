@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Everything about the APFS reader that can be checked on the computer.
 #
 #   1. the on-disk structures in apfs_format.h against the offsets apfs.py reads at

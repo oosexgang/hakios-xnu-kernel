@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The loader as it boots: built for the emulator's board, started by a real UEFI in QEMU's virt machine,
 # with a stand-in kernel (one segment, a branch to itself) in the payload. What is held: the identity it
 # makes of identity=SEED is the one tools/identity.py says of that seed (the serial number and the ECID it

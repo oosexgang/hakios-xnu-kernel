@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A day with the phone, run for you: the runs of Documentation/phone-test.ru.md in order, each through ./bench, each
 # log looked at (tools/logcheck.py), the day's logs and a summary kept together in logs/day-TIME/ -- the folder to send
 # back. It stops at the first run that did not go (a part STOPPED, a panic, no kernel), unless told to go on.

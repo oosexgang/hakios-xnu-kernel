@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Build the XNU loader as a freestanding AArch64 UEFI application: clang and lld, no EDK2.
 # platforms.h (the boards it knows) is made here, by tools/gen_headers.py, from the device packages that
 # are there (arch/arm64/boot/dts/, DARWIN_DEVICES): the loader knows the boards it was built with.

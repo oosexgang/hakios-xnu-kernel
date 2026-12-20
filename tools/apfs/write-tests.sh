@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Judge apfs_write.c -- the kernel's writing code -- on images on this machine, where a ruined
 # image costs nothing and the phone's flash is not involved at all.  Builds what that takes:
 #

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # nmedit, ctf_insert, codesign_allocate in a build without theos' toolchain (kernel/build.sh:
 # TOOLCHAIN=llvm). XNU's makefiles look each up when they start; the kernel the build makes uses none
 # of them (the kext symbol sets are not built, CTF is off, the signature is kernel/deps' no-op). One

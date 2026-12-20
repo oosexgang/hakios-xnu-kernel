@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Build apfs-wtest (tests of the APFS write path) from the kernel's own files: tools/apfs/build-wtest.sh [OUT]
 set -eu
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

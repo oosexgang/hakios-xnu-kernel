@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Mesa for THIS machine (Linux) with the AIR front end in it: the build `make test MESA=1`, `make sweep MESA=1`
 # and the fixture writers (tools/kernels.mk) compile and link against. The one that goes on the phone is
 # tools/mk-mesa.sh; both take the front end from tools/mesa/air, so what is tested here is what runs there.
