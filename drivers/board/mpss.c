@@ -425,27 +425,7 @@ show_partition(void)
 
 /* ---- SMP2P ---------------------------------------------------------------------------------------- */
 
-struct smp2p {
-	uint32_t magic;
-	uint32_t version;
-	uint16_t local, remote, total, valid;
-	uint32_t flags;
-	struct {
-		char name[16];
-		uint32_t value;
-	} entry[16];
-};
-#define SMP2P_MAGIC             0x504d5324
-#define SMP2P_VERSION           1
-#define SMP2P_RESTART_ACKS      1u
-#define SMP2P_RESTART_DONE      (1u << 0)
-#define SMP2P_RESTART_ACK       (1u << 1)
-#define SMP2P_AT_VERSION        4
-#define SMP2P_AT_PROCESSORS     8
-#define SMP2P_AT_COUNTS         12
-#define SMP2P_AT_FLAGS          16
-#define SMP2P_AT_NAME(i)        (20 + 20 * (i))
-#define SMP2P_AT_VALUE(i)       (36 + 20 * (i))
+#include "smp2p.h"                   /* an SMP2P item's shape, and a word of it by name */
 
 /* The bits of the DSP's entry "slave-kernel" (dt: the interrupts of qcom,lpass@3700000). */
 #define DSP_FATAL               (1u << 0)
@@ -472,17 +452,6 @@ dsp_words(struct smp2p *words)
 		}
 	}
 	return smem_peek(at, words, sizeof(*words)) && words->magic == SMP2P_MAGIC;
-}
-
-static int
-smp2p_entry(const struct smp2p *words, const char *name)
-{
-	for (unsigned i = 0; i < words->valid && i < 16; i++) {
-		if (strncmp(words->entry[i].name, name, sizeof(words->entry[i].name)) == 0) {
-			return (int)i;
-		}
-	}
-	return -1;
 }
 
 static uint32_t
