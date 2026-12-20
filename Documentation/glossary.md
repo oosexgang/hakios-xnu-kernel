@@ -43,7 +43,7 @@ the term is in general and, where it helps, where it shows in this repository.
 
 | Term | Meaning |
 | --- | --- |
-| **Adreno** | Qualcomm's GPU family. The driver here is for the A660 family (642, 642L, 643, 660): feature `gpu-a660`, `adreno { }` in the SoC file for where its blocks are, `gpu { }` in the board file, `drivers/board/adreno.c`. |
+| **Adreno** | Qualcomm's GPU family. The driver here is for the A660 family (642, 642L, 643, 660): feature `gpu-a660`, `adreno { }` in the SoC file for where its blocks are, `gpu { }` in the board file, `drivers/gpu/adreno.c`. |
 | **ADSP** (audio DSP) | A separate signal processor in the SoC that runs Qualcomm's signed audio firmware; the battery manager's service also sits behind it. Feature `adsp`, `adsp { }` in the board file, `drivers/board/adsp.c`. |
 | **BCM** (bus clock manager) | An RPMh resource that stands for the clock of a bus or of the memory; a system votes on it for the bandwidth it needs. The feature `ddr-rpmh` votes on the memory's, found by name in the command database. |
 | **CBCR** (clock branch control register) | The register of a Qualcomm clock controller that switches one clock branch on and shows whether it runs. Keys ending in `_cbcr` in `clocks { }` of the SoC file; the offsets come from Linux's clock drivers. |

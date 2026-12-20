@@ -1,5 +1,5 @@
 /*
- * The GPU's driver (drivers/board/adreno.c), compiled as it is, its pieces called one at a time
+ * The GPU's driver (drivers/gpu/adreno.c), compiled as it is, its pieces called one at a time
  * against a model of the registers they touch: the clock controllers' (a power switch that follows
  * its collapse bit, the frequency counter counting what is selected onto it), the SMMU's, the
  * GMU's message queues in memory of the test's. The steps

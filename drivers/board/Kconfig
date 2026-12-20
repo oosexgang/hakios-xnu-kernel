@@ -126,17 +126,6 @@ endmenu
 
 menu "Parts of particular chips and phones"
 
-config ADRENO_A6XX
-	bool "Adreno 6xx GPU (A660 family): started, and Metal's device for Darwin"
-	default y
-	select QCOM_GCC
-	select QCOM_RPMH
-	select QCOM_SMMU
-	select QCOM_SCM
-	help
-	  The GPU's clocks, GMU, zap shader and rings, and the service Darwin's Metal stand-in draws through
-	  (board/adreno.c, the board's "gpu-a660", gpu=1).
-
 config WIFI_WCN6750
 	bool "WCN6750 Wi-Fi on the SoC's Wi-Fi DSP"
 	default y

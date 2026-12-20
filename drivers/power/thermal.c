@@ -43,7 +43,7 @@
  *
  * Adding a device: the TSENS controllers ("tsens_tm_physical") and the frequency block ("cpufreq-hw") in its
  * SoC's file, the floors in its board file. GPU frequency is not touched here: the GPU's speed belongs to
- * its GMU (drivers/board/adreno.c, boot-arg adreno_speed); darwin_thermal_step() tells it how far to go.
+ * its GMU (drivers/gpu/adreno.c, boot-arg adreno_speed); darwin_thermal_step() tells it how far to go.
  */
 #include <kern/clock.h>
 #include <kern/sched_prim.h>
