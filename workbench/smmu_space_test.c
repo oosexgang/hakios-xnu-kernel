@@ -90,6 +90,7 @@ kmem_alloc(void *map __unused, vm_offset_t *address, vm_size_t size, int flags _
 static struct darwin_board a_board = { .smmu = { .apps = SMMU_AT } };
 const struct darwin_board *darwin_board(void) { return &a_board; }
 
+static char said[4096];
 static int __printflike(1, 2)
 say(const char *format, ...)
 {
@@ -100,6 +101,7 @@ say(const char *format, ...)
 	va_start(list, format);
 	length = vsnprintf(line, sizeof(line), format, list);
 	va_end(list);
+	strlcat(said, line, sizeof(said));
 	CHECK(length < 400, "a line of %d characters is cut off", length);
 	return length;
 }
@@ -346,11 +348,42 @@ faults(void)
 	    reaches(0x1801, 0x10000000, NULL) == 0xa0000000 && reaches(0x1801, 0x20000000, NULL) == REFUSED, "afresh, on the same memory");
 }
 
+/* What a driver asks before it writes anything: who covers its streams, and how much is left. */
+static void
+shown(void)
+{
+	const struct darwin_smmu_stream ours[2] = { { 0x1c00, 1 }, { 0x480, 0 } };
+
+	an_smmu();
+	said[0] = 0;
+	CHECK(darwin_smmu_show("t", say, ours, 2) == 0 && strstr(said, "is on") != NULL && strstr(said, "passes untranslated") != NULL &&
+	    strstr(said, "2 of 16 match registers and 2 of 8 contexts are in use, none for this device") != NULL, "%s", said);
+	*at(SMMU_AT + SMMU_SMR(5)) = SMMU_SMR_VALID | 0x1c01;            /* (its mask is ours: 1) */
+	*at(SMMU_AT + SMMU_S2CR(5)) = 1;
+	*at(SMMU_AT + SMMU_SMR(6)) = SMMU_SMR_VALID | 0x80u << 16 | 0x400;       /* (its own covers 0x480) */
+	*at(SMMU_AT + SMMU_S2CR(6)) = SMMU_S2CR_FAULT | 7;
+	*at(SMMU_AT + SMMU_SCR0) = 1u << 10;
+	said[0] = 0;
+	CHECK(darwin_smmu_show("t", say, ours, 2) == 2 && strstr(said, "register 5 (stream 0x1c01, mask 0) covers stream 0x1c00: translated") != NULL &&
+	    strstr(said, "register 6 (stream 0x400, mask 0x80) covers stream 0x480: made to fault") != NULL &&
+	    strstr(said, "4 of 16 match registers and 2 of 8 contexts are in use\n") != NULL, "%s", said);
+	/* streams of 16 bits: "valid" is in the other register, and the 16th bit tells two streams apart */
+	*at(SMMU_AT + SMMU_SCR0) = 1u << 3 | 1;
+	*at(SMMU_AT + SMMU_S2CR(5)) = 1u << 10 | 1;
+	said[0] = 0;
+	CHECK(darwin_smmu_show("t", say, ours, 2) == 1 && strstr(said, "is OFF") != NULL, "%s", said);
+	*at(SMMU_AT + SMMU_SMR(5)) = 0x9c01;
+	CHECK(darwin_smmu_show("t", say, ours, 2) == 0 && writes == 0, "another stream; nothing written");
+	a_board.smmu.apps = 0;
+	CHECK(darwin_smmu_show("t", say, ours, 2) == -1, "no SMMU");
+}
+
 int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "tables", tables }, { "put_back_as_found", put_back_as_found }, { "refused", refused }, { "left_over", left_over }, { "faults", faults },
+		{ "shown", shown },
 	};
 
 	if (argc < 2) {

@@ -1865,44 +1865,18 @@ step_qrtr(void)
  * registers -- the ones the hypervisor answers for, see board/adreno.c -- and says which of
  * its stream match registers cover that stream. Nothing is written.
  */
-static struct block apps_smmu = { "apps smmu", 0, 0x2000 };     /* where: the SoC file's smmu { }, at the start */
 #define RADIO_STREAM            (darwin_board()->smmu.wifi_stream[0])      /* the SoC file's smmu { } */
 #define RADIO_STREAM_MASK       (darwin_board()->smmu.wifi_stream[1])
 
 static void
 smmu_look(void)
 {
-	static const char *const kinds[] = { "translated by context", "PASSED UNTRANSLATED (bypass; the number is", "MADE TO FAULT "
-		                             "(the number is", "of a reserved kind (the number is" };
-	uint32_t scr0, idr0, idr1, matches, valid = 0, covering = 0;
+	const struct darwin_smmu_stream radio = { RADIO_STREAM, RADIO_STREAM_MASK };
 
 	printf("wifi: 0: read the global registers of the application processors' SMMU (the first access of ours to "
 	    "that block; the hypervisor answers for them)\n");
 	sleep_ms(pause_ms);
-	scr0 = get(&apps_smmu, "scr0", SMMU_SCR0);
-	idr0 = get(&apps_smmu, "idr0", SMMU_IDR0);
-	idr1 = get(&apps_smmu, "idr1", SMMU_IDR1);
-	matches = idr0 & 0xff;
-	printf("wifi: 0: the SMMU is %s; %u stream match registers, %u contexts; a stream nobody matches %s\n", scr0 & 1 ? "OFF" : "on",
-	    matches, idr1 & 0xff, scr0 & 1u << 10 ? "faults" : "passes untranslated");
-	for (uint32_t n = 0; n < matches && 0x800 + 4 * n < 0xc00; n++) {
-		uint32_t smr = rd(apps_smmu.base + SMMU_SMR(n)), s2cr = rd(apps_smmu.base + SMMU_S2CR(n));
-		/* with 16-bit stream numbers switched on "valid" moves from bit 31 of the one to bit 10 of the other */
-		uint32_t wide = scr0 & 1u << 3, stream = smr & (wide ? 0xffff : 0x7fff), mask = (smr >> 16) & (wide ? 0xffff : 0x7fff);
-
-		if (!(wide ? s2cr & 1u << 10 : smr >> 31)) {
-			continue;
-		}
-		valid++;
-		if (((stream ^ RADIO_STREAM) & ~(mask | RADIO_STREAM_MASK)) != 0) {
-			continue;
-		}
-		printf("wifi: 0: match register %u covers the radio's stream: stream %#x mask %#x (%#x), %s %u; s2cr %#x)\n", n, stream,
-		    mask, smr, kinds[(s2cr >> 16) & 3], s2cr & 0xff, s2cr);
-		covering++;
-	}
-	printf("wifi: 0: %u of the %u match registers are in use; %u cover stream %#x%s\n", valid, matches, covering, RADIO_STREAM,
-	    covering ? "" : ": THE BOOT CHAIN HAS SET NOTHING UP FOR THE RADIO'S STREAM");
+	(void)darwin_smmu_show("wifi", say, &radio, 1);
 }
 
 /* ---- beside the steps: the radio's view of memory (boot-arg wifi_smmu=2) ----------------------------- */
@@ -2509,7 +2483,6 @@ darwin_wifi_init(void)
 		    "reached there\n");
 		return;
 	}
-	apps_smmu.phys = darwin_board()->smmu.apps;
 	aoss.phys = darwin_board()->ipc.aoss;
 	ipcc.phys = darwin_board()->ipc.ipcc;
 	rsc.phys = darwin_board()->rpmh.rsc;

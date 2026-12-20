@@ -198,6 +198,8 @@ smmu_streams_meet(uint32_t smr, uint32_t ours)
 }
 
 /* The SMMU's registers are mapped once, for whoever comes: the first two pages, and the page of each context that is taken. */
+static vm_offset_t first_page;
+
 static vm_offset_t
 smmu_registers(vm_offset_t *mapped, uint32_t offset)
 {
@@ -244,7 +246,7 @@ smmu_covered(struct darwin_smmu_space *space, unsigned stream, uint32_t match, u
 bool
 darwin_smmu_find(struct darwin_smmu_space *space)
 {
-	static vm_offset_t first_page, second_page, context_page[SMMU_CONTEXTS];
+	static vm_offset_t second_page, context_page[SMMU_CONTEXTS];
 	bool used[SMMU_CONTEXTS] = { false };
 	uint32_t scr0, idr1, matches, contexts, page_bytes, pages, left = ~0u;
 
@@ -474,4 +476,55 @@ darwin_smmu_off(struct darwin_smmu_space *space)
 	smmu_put_back(space, true);
 	space->say("%s: the stream's match register and context %u of the SMMU are put back as they were found%s\n", space->who,
 	    space->context, refused ? "" : "; it has refused nothing");
+}
+
+int
+darwin_smmu_show(const char *who, int (*say)(const char *format, ...) __printflike(1, 2), const struct darwin_smmu_stream *streams,
+    unsigned count)
+{
+	static const char *const kinds[] = { "translated by context", "passed untranslated, its number", "made to fault, its number",
+		                             "of a reserved kind, its number" };
+	vm_offset_t global;
+	uint32_t scr0, idr1, matches, contexts, valid = 0, used_contexts = 0;
+	bool used[SMMU_CONTEXTS] = { false }, wide;
+	int covering = 0;
+
+	if (darwin_board()->smmu.apps == 0) {
+		return -1;
+	}
+	global = smmu_registers(&first_page, 0);
+	scr0 = rd(global + SMMU_SCR0);
+	matches = rd(global + SMMU_IDR0) & 0xff;
+	idr1 = rd(global + SMMU_IDR1);
+	contexts = idr1 & 0xff;
+	/* with 16-bit stream numbers switched on "valid" moves from bit 31 of the one register to bit 10 of the other */
+	wide = (scr0 & 1u << 3) != 0;
+	if (matches > (SMMU_S2CR(0) - SMMU_SMR(0)) / 4) {
+		matches = (SMMU_S2CR(0) - SMMU_SMR(0)) / 4;
+	}
+	for (uint32_t n = 0; n < matches; n++) {
+		const uint32_t smr = rd(global + SMMU_SMR(n)), s2cr = rd(global + SMMU_S2CR(n)), bits = wide ? 0xffff : 0x7fff;
+		const uint32_t stream = smr & bits, mask = smr >> 16 & bits;
+
+		if (!(wide ? s2cr & 1u << 10 : smr & SMMU_SMR_VALID)) {
+			continue;
+		}
+		valid++;
+		used[s2cr & 0xff] = used[s2cr & 0xff] || (s2cr >> 16 & 3) == 0;
+		for (unsigned s = 0; s < count; s++) {
+			if (((stream ^ streams[s].id) & ~(mask | streams[s].mask) & bits) == 0) {
+				say("%s: the SMMU's match register %u (stream %#x, mask %#x) covers stream %#x: %s %u\n", who, n, stream, mask,
+				    streams[s].id, kinds[s2cr >> 16 & 3], s2cr & 0xff);
+				covering++;
+				break;
+			}
+		}
+	}
+	for (uint32_t c = 0; c < contexts; c++) {
+		used_contexts += used[c];
+	}
+	say("%s: the SMMU is %s (scr0 %#x): a stream nobody matches %s; %u of %u match registers and %u of %u contexts are in use%s\n", who,
+	    scr0 & 1 ? "OFF" : "on", scr0, scr0 & 1u << 10 ? "faults" : "passes untranslated", valid, matches, used_contexts, contexts,
+	    count != 0 && covering == 0 ? ", none for this device" : "");
+	return covering;
 }
