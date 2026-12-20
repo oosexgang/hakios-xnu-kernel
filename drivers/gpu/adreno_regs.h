@@ -118,6 +118,8 @@
 #define GMU_RSCC_CONTROL_REQ    GMU_WORD(0x9307)
 #define GMU_AO_AHB_FENCE_CTRL   GMU_WORD(0x9310)
 #define GMU_AHB_FENCE_RANGE_0   GMU_WORD(0x9311)
+#define GMU_PWR_COL_KEEPALIVE   GMU_WORD(0x50c3)        /* a6xx_gmu.xml; 1: the GMU keeps the core powered, whatever it makes of it */
+#define GMU_AHB_FENCE_STATUS_CLR GMU_WORD(0x9314)       /* the bits of ahb_fence_status written here are forgotten */
 #define GMU_CHIP                (adreno_profile ? adreno642_gmu_chip_id(adreno_profile->chip_id) : 0x06035000)
 #define GMU_STARTED_MASK        0x1ff           /* of fw_init_result, for firmware newer than core 0x20010004 */
 #define GMU_STARTED             0x100
@@ -221,21 +223,18 @@
 #define FORMAT_8888             0x30
 #define BLIT_SOLID_8888         (1u << 7 | FORMAT_8888 << 8 | 0xfu << 20 | 0x10u << 24) /* one colour; all channels; 8-bit */
 #define DST_BGRA_LINEAR         (FORMAT_8888 | 1u << 10)        /* rows of pixels, blue first in memory */
-#define EVENT_FLUSH_COLOR       0x1d
-#define EVENT_CACHE_FLUSH       0x04
-#define TARGET_WIDTH            1080
-#define TARGET_HEIGHT           2400
-#define TARGET_ROW              4352            /* 1088 pixels: the next multiple of 64 bytes */
 
 #define RBBM_SW_RESET_CMD       GPU_WORD(0x0043)        /* a6xx.xml; 1 holds the 3D core's own half (GX) in reset */
 #define RBBM_INT_CLEAR_CMD      GPU_WORD(0x0037)        /* the bits of rbbm_int_0_status written here are forgotten */
-#define GMU_PWR_COL_KEEPALIVE   GMU_WORD(0x50c3)        /* a6xx_gmu.xml; 1: the GMU keeps the core powered, whatever it makes of it */
-#define GMU_AHB_FENCE_STATUS_CLR GMU_WORD(0x9314)       /* the bits of ahb_fence_status written here are forgotten */
-#define GPU_RECOVERIES          64                      /* at most in one run: a program that hangs every submission fills no log with this */
+#define CP_ALWAYS_ON_COUNTER    0x0980          /* ticks of the 19.2 MHz crystal, 64 bits: for the core to read itself */
+#define CP_SCRATCH_REG2         0x0885
+#define CP_IB1_BASE             GPU_WORD(0x0928)
+#define CP_IB1_REM_SIZE         GPU_WORD(0x092a)
+#define CP_IB2_BASE             GPU_WORD(0x092b)
+#define CP_IB2_REM_SIZE         GPU_WORD(0x092d)
 
-/* ---- the command processor's commands ---- */
+/* ---- the command processor's commands (Mesa's adreno_pm4.xml): a packet is a header word and so many more ---- */
 
-/* commands (Mesa's adreno_pm4.xml); a packet is a header word and so many more */
 #define CP_NOP                  0x10
 #define CP_WAIT_FOR_IDLE        0x26
 #define CP_BLIT                 0x2c
@@ -244,5 +243,13 @@
 #define CP_ME_INIT              0x48
 #define CP_SET_MARKER           0x65
 #define CP_SET_SECURE_MODE      0x66
+#define CP_REG_TO_MEM           0x3e
+#define CP_INDIRECT_BUFFER      0x3f
+
+/* ... and the events of CP_EVENT_WRITE */
+#define EVENT_FLUSH_COLOR       0x1d
+#define EVENT_CACHE_FLUSH       0x04
+#define EVENT_INVALIDATE_DEPTH  0x18
+#define EVENT_INVALIDATE_COLOR  0x19
 
 #endif /* DARWIN_ADRENO_REGS_H */

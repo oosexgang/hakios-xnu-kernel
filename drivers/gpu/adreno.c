@@ -276,6 +276,82 @@ step_core_space(void)
 	return !adreno_space_faulted(&core_space);
 }
 
+/*
+ * The GPU block's bus interface is told to let what is under way finish and to start nothing
+ * more (Linux's a6xx_bus_clear_pending_transactions). (Without it, a core whose SMMU context is
+ * taken away under a draw leaves the SMMU waiting for good, and the CX half cannot be switched
+ * off any more: only a restart of the phone gets the GPU back.)
+ * `for_good`: the 3D core may be in the middle of a frame and nobody will tell it to stop (a
+ * panic; a core that does not come to rest): its own side is halted too, and all of it stays
+ * halted, so that nothing of it reaches memory after this, whatever becomes of its tables.
+ * Otherwise the halt is lifted again at once, as Linux does: the GMU reaches its memory through
+ * the same interface, and one that cannot read its messages does not answer "slumber".
+ */
+static bool
+core_bus_halt(bool for_good)
+{
+	bool acknowledged = true;
+
+	/* (each acknowledgement waited for 100 ms at most, by the clock -- also with interrupts off, on a run's way back) */
+	if (for_good) {
+		wr(adreno_core.base + RBBM_GBIF_HALT, 1);
+		for (int i = 0; i < 10000 && !(rd(adreno_core.base + RBBM_GBIF_HALT_ACK) & 1); i++) {
+			spin_us(10);
+		}
+		acknowledged &= (rd(adreno_core.base + RBBM_GBIF_HALT_ACK) & 1) != 0;
+	}
+	wr(adreno_gbif.base + GBIF_HALT, 1);
+	for (int i = 0; i < 10000 && !(rd(adreno_gbif.base + GBIF_HALT_ACK) & 1); i++) {
+		spin_us(10);
+	}
+	wr(adreno_gbif.base + GBIF_HALT, 2);
+	for (int i = 0; i < 10000 && !(rd(adreno_gbif.base + GBIF_HALT_ACK) & 2); i++) {
+		spin_us(10);
+	}
+	acknowledged &= (rd(adreno_gbif.base + GBIF_HALT_ACK) & 3) == 3;
+	if (!for_good) {
+		wr(adreno_gbif.base + GBIF_HALT, 0);
+	}
+	return acknowledged;
+}
+
+/* Both of the core's streams off the SMMU again, and their contexts. */
+static void
+core_space_off(void)
+{
+	if (adreno_is.second_space_on) {
+		adreno_space_off(&second_space, SECOND_MATCH);
+		adreno_is.second_space_on = false;
+	}
+	if (adreno_is.second_stream_on) {
+		adreno_stream_off(SECOND_MATCH);
+		adreno_is.second_stream_on = false;
+	}
+	if (adreno_is.core_space_on) {
+		adreno_space_off(&core_space, CORE_MATCH);
+		adreno_is.core_space_on = adreno_is.core_running = false;
+	}
+}
+
+/* The same when there is no time for asking. */
+static void
+core_space_cut(void)
+{
+	/* (the core's second stream goes through context 0 too: sent to fault before that context stops translating) */
+	if (adreno_is.second_stream_on) {
+		adreno_stream_cut(SECOND_MATCH);
+		adreno_is.second_stream_on = false;
+	}
+	if (adreno_is.core_space_on) {
+		adreno_space_cut(&core_space, CORE_MATCH);
+		adreno_is.core_space_on = false;
+	}
+	if (adreno_is.second_space_on) {
+		adreno_space_cut(&second_space, SECOND_MATCH);
+		adreno_is.second_space_on = false;
+	}
+}
+
 /* ---- step 20: the 3D core's registers, its command processor started, its first command ------------------- */
 
 /*
@@ -473,6 +549,9 @@ step_core_commands(void)
  * a6xx.xml), three times for three bands. The picture is 32-bit pixels in rows of a multiple of
  * 64 bytes, in memory of ours; the framebuffer driver copies it to the panel.
  */
+#define TARGET_WIDTH            1080
+#define TARGET_HEIGHT           2400
+#define TARGET_ROW              4352            /* 1088 pixels: the next multiple of 64 bytes */
 
 static void
 ring_fill(uint32_t top, uint32_t bottom, uint32_t red, uint32_t green, uint32_t blue)
@@ -587,45 +666,6 @@ adreno_stale_stop(void)
 	adreno_cx_power_off();
 }
 
-/*
- * The GPU block's bus interface is told to let what is under way finish and to start nothing
- * more (Linux's a6xx_bus_clear_pending_transactions). (Without it, a core whose SMMU context is
- * taken away under a draw leaves the SMMU waiting for good, and the CX half cannot be switched
- * off any more: only a restart of the phone gets the GPU back.)
- * `for_good`: the 3D core may be in the middle of a frame and nobody will tell it to stop (a
- * panic; a core that does not come to rest): its own side is halted too, and all of it stays
- * halted, so that nothing of it reaches memory after this, whatever becomes of its tables.
- * Otherwise the halt is lifted again at once, as Linux does: the GMU reaches its memory through
- * the same interface, and one that cannot read its messages does not answer "slumber".
- */
-static bool
-core_bus_halt(bool for_good)
-{
-	bool acknowledged = true;
-
-	/* (each acknowledgement waited for 100 ms at most, by the clock -- also with interrupts off, on a run's way back) */
-	if (for_good) {
-		wr(adreno_core.base + RBBM_GBIF_HALT, 1);
-		for (int i = 0; i < 10000 && !(rd(adreno_core.base + RBBM_GBIF_HALT_ACK) & 1); i++) {
-			spin_us(10);
-		}
-		acknowledged &= (rd(adreno_core.base + RBBM_GBIF_HALT_ACK) & 1) != 0;
-	}
-	wr(adreno_gbif.base + GBIF_HALT, 1);
-	for (int i = 0; i < 10000 && !(rd(adreno_gbif.base + GBIF_HALT_ACK) & 1); i++) {
-		spin_us(10);
-	}
-	wr(adreno_gbif.base + GBIF_HALT, 2);
-	for (int i = 0; i < 10000 && !(rd(adreno_gbif.base + GBIF_HALT_ACK) & 2); i++) {
-		spin_us(10);
-	}
-	acknowledged &= (rd(adreno_gbif.base + GBIF_HALT_ACK) & 3) == 3;
-	if (!for_good) {
-		wr(adreno_gbif.base + GBIF_HALT, 0);
-	}
-	return acknowledged;
-}
-
 static bool gpu_gx_lost;                /* the 3D core's half found without power or clock: gx_on() */
 
 static void
@@ -661,18 +701,7 @@ gpu_block_stop(void)
 		adreno_is.gmu_space_on = false;
 		power_off = true;
 	}
-	if (adreno_is.second_space_on) {
-		adreno_space_off(&second_space, SECOND_MATCH);
-		adreno_is.second_space_on = false;
-	}
-	if (adreno_is.second_stream_on) {
-		adreno_stream_off(SECOND_MATCH);
-		adreno_is.second_stream_on = false;
-	}
-	if (adreno_is.core_space_on) {
-		adreno_space_off(&core_space, CORE_MATCH);
-		adreno_is.core_space_on = adreno_is.core_running = false;
-	}
+	core_space_off();
 	/*
 	 * And the CX half off again, as it was when the phone started: the GMU with all it remembers
 	 * and the SMMU lose their power, and the next time starts from nothing (vendor's
@@ -715,19 +744,7 @@ darwin_adreno_quiesce(void)
 		adreno_space_cut(&adreno_gmu_space, GMU_MATCH);
 		adreno_is.gmu_space_on = false;
 	}
-	/* (the core's second stream goes through context 0 too: sent to fault before that context stops translating) */
-	if (adreno_is.second_stream_on) {
-		adreno_stream_cut(SECOND_MATCH);
-		adreno_is.second_stream_on = false;
-	}
-	if (adreno_is.core_space_on) {
-		adreno_space_cut(&core_space, CORE_MATCH);
-		adreno_is.core_space_on = false;
-	}
-	if (adreno_is.second_space_on) {
-		adreno_space_cut(&second_space, SECOND_MATCH);
-		adreno_is.second_space_on = false;
-	}
+	core_space_cut();
 }
 
 /* ---- the GPU kept on, for the system to draw with --------------------------------------------------- */
@@ -752,17 +769,6 @@ darwin_adreno_quiesce(void)
 #define GPU_FENCE_AT            0x40            /* in the scratch page */
 #define GPU_TIMES_AT            0x400           /* ... and when the core began and ended each of its last submissions */
 #define GPU_TIMES               64
-#define CP_ALWAYS_ON_COUNTER    0x0980          /* ticks of the 19.2 MHz crystal, 64 bits: for the core to read itself */
-#define CP_REG_TO_MEM           0x3e
-#define CP_SCRATCH_REG2         0x0885
-#define CP_IB1_BASE             GPU_WORD(0x0928)
-#define CP_IB1_REM_SIZE         GPU_WORD(0x092a)
-#define CP_IB2_BASE             GPU_WORD(0x092b)
-#define CP_IB2_REM_SIZE         GPU_WORD(0x092d)
-#define CP_INDIRECT_BUFFER      0x3f
-#define EVENT_INVALIDATE_DEPTH  0x18
-#define EVENT_INVALIDATE_COLOR  0x19
-/* and, for a core that has stopped answering (gpu_recover=1: darwin_gpu_recover() below) */
 
 static bool gpu_kept;
 static uint32_t gpu_fence;              /* the number of the last submission */
@@ -772,6 +778,7 @@ static uint32_t gpu_timed_count;
 static uint32_t gpu_timed_by[7];        /* ... how many of them under 0.1, 0.25, 0.5, 1, 2, 4 ms, and longer */
 static uint32_t gpu_exact = 1;          /* boot-arg gpu_exact=0: the core does not wait to be idle before it notes the time */
 static uint32_t gpu_recover;            /* boot-arg gpu_recover=1: a core that has stopped answering is reset and given work again */
+#define GPU_RECOVERIES          64                      /* at most in one run: a program that hangs every submission fills no log with this */
 static uint32_t gpu_recoveries;         /* ... and how many times that has been done in this run */
 uint32_t gpu_log;                       /* boot-arg gpu_log=1: a line for every submission and the time the core spent on it */
 static struct {
