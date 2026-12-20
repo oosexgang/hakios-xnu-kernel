@@ -166,14 +166,14 @@ step_survey(void)
 	if (dsp_words(&words)) {
 		show_words("the DSP's item (435) is there: it has run since the phone was started", &words);
 	} else {
-		printf("mpss: %u: the DSP's SMP2P item (435) is not there: it has not run since the phone was started\n", step);
+		step_say("the DSP's SMP2P item (435) is not there: it has not run since the phone was started\n");
 	}
-	printf("mpss: %u: our SMP2P item (428): %s; GLINK's descriptor (478): %s, our queue (479): %s, the DSP's (480): %s\n", step,
+	step_say("our SMP2P item (428): %s; GLINK's descriptor (478): %s, our queue (479): %s, the DSP's (480): %s\n",
 	    smem_item(ITEM_SMP2P_OURS, &size) ? "there" : "not there", smem_item(478, &size) ? "there" : "NOT THERE",
 	    smem_item(479, &size) ? "there" : "NOT THERE", smem_item(480, &size) ? "there" : "not there (the DSP makes it)");
 	show_crash_reason();
 	need(&ipcc);
-	printf("mpss: %u: the doorbells say %#x\n", step, rd(ipcc.base + IPCC_RECEIVED));
+	step_say("the doorbells say %#x\n", rd(ipcc.base + IPCC_RECEIVED));
 	return darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &size, &size) != 0;
 }
 
@@ -203,7 +203,7 @@ step_firmware(void)
 	{
 		unsigned loaded = darwin_rmtfs_load();
 
-		printf("mpss: %u: %u of the modem's 4 file systems are here%s\n", step, loaded, loaded == 4 ? "" :
+		step_say("%u of the modem's 4 file systems are here%s\n", loaded, loaded == 4 ? "" :
 		    ": WITHOUT THEM ALL THE MODEM OFFERS NO SERVICES BUT ITS OWN (DMS, NAS... stay away)");
 		darwin_servreg_load();
 	}
@@ -264,7 +264,7 @@ surroundings_undo(void)
 static bool
 dsp_shutdown(const char *why)
 {
-	printf("mpss: %u: %s: the modem is asked to stop, then TrustZone to shut it down\n", step, why);
+	step_say("%s: the modem is asked to stop, then TrustZone to shut it down\n", why);
 	if (!leaving) {
 		link_stop();
 	}
@@ -293,12 +293,12 @@ step_header(void)
 			return false;
 		}
 		if (!stopped_by_its_word && !darwin_boot_option("modem_again")) {
-			printf("mpss: %u: THE MODEM IS NOT STARTED AGAIN: it was shut down without having acknowledged a stop, and "
-			    "with the Wi-Fi's DSP a start after that reset the phone (modem_again=1 to try all the same)\n", step);
+			step_say("THE MODEM IS NOT STARTED AGAIN: it was shut down without having acknowledged a stop, and "
+			    "with the Wi-Fi's DSP a start after that reset the phone (modem_again=1 to try all the same)\n");
 			return false;
 		}
 	} else {
-		printf("mpss: %u: the DSP has left nothing in the shared memory: it has not run since the phone was started\n", step);
+		step_say("the DSP has left nothing in the shared memory: it has not run since the phone was started\n");
 	}
 
 	announce("hand the image's header to TrustZone to check its signature, in a page of ours, and tell it where the image will be");
@@ -321,7 +321,7 @@ step_image(void)
 	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#x", step, MPSS_MEMORY);
 	placed = darwin_mdt_place(&image);
 	darwin_mdt_release_files(&image);       /* (it is in the modem's memory now: what was read of the root, given back) */
-	printf("mpss: %u: %llu ms for that\n", step, (now_us() - began) / 1000);
+	step_say("%llu ms for that\n", (now_us() - began) / 1000);
 	return placed;
 }
 
@@ -341,7 +341,7 @@ step_our_item(void)
 	 * The modem's IPA driver waits for this word to exist (see the IPA's handshake). modem_ipa=0: no such word.
 	 */
 	PE_parse_boot_argn("modem_ipa", &ipa, sizeof(ipa));
-	printf("mpss: %u: our word \"ipa\": %#x%s\n", step, ipa, ipa != 0 ? "" : ", so none");
+	step_say("our word \"ipa\": %#x%s\n", ipa, ipa != 0 ? "" : ", so none");
 	if (!our_words_ready((const struct smp2p_word[]){ { OUR_WORD_STOP, 0 }, { "ipa", ipa } }, ipa != 0 ? 2 : 1)) {
 		return false;
 	}
@@ -356,13 +356,13 @@ step_our_item(void)
 	 */
 	PE_parse_boot_argn("modem_ipa_item", &ipa_item, sizeof(ipa_item));
 	if (ipa_item == 0) {
-		printf("mpss: %u: no item for the IPA (modem_ipa_item=0)\n", step);
+		step_say("no item for the IPA (modem_ipa_item=0)\n");
 	} else if (smem_item(ipa_item, &ipa_size) != 0) {
-		printf("mpss: %u: the IPA's item %u is there already (%u bytes)\n", step, ipa_item, ipa_size);
+		step_say("the IPA's item %u is there already (%u bytes)\n", ipa_item, ipa_size);
 	} else if (our_item_make(darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &ignored, &ignored), ipa_item, 0x9000)) {
 		tell("mpss: %u: THE IPA'S ITEM %u MADE, 0x9000 bytes, zeroed (the modem's filter tables go there)\n", step, ipa_item);
 	} else {
-		printf("mpss: %u: the IPA's item %u could not be made\n", step, ipa_item);
+		step_say("the IPA's item %u could not be made\n", ipa_item);
 	}
 	glink_reset();
 	return true;
@@ -385,7 +385,7 @@ step_start(void)
 	bool had, up, spoke;
 
 	if (!image.placed) {
-		printf("mpss: %u: the image is not in place\n", step);
+		step_say("the image is not in place\n");
 		return false;
 	}
 	PE_parse_boot_argn("modem_wait", &wait_seconds, sizeof(wait_seconds));
@@ -401,9 +401,9 @@ step_start(void)
 		ipa_loaded = ipa_fw != 0 && darwin_ipa_firmware_load();
 	}
 	if (darwin_boot_option("modem_share_off")) {
-		printf("mpss: %u: the buffer is not shared with the modem (modem_share_off)\n", step);
+		step_say("the buffer is not shared with the modem (modem_share_off)\n");
 	} else if (!(buffer_shared = darwin_rmtfs_share(true))) {
-		printf("mpss: %u: THE MODEM GETS NO BUFFER FOR ITS FILES: it is started all the same, and will offer little\n", step);
+		step_say("THE MODEM GETS NO BUFFER FOR ITS FILES: it is started all the same, and will offer little\n");
 	}
 	up = (rails_asked = rails(384)) && remote_start(&image, &started);
 	if (!up) {
@@ -414,8 +414,7 @@ step_start(void)
 	if (!up) {
 		return false;
 	}
-	printf("mpss: %u: TRUSTZONE HAS AUTHENTICATED THE IMAGE AND LET " REMOTE_LOUD " OUT OF RESET; watching for %u s\n", step,
-	    wait_seconds);
+	step_say("TRUSTZONE HAS AUTHENTICATED THE IMAGE AND LET " REMOTE_LOUD " OUT OF RESET; watching for %u s\n", wait_seconds);
 	up = remote_watch(had ? &before : NULL, started, wait_seconds, 3, own_power, &spoke);
 	show_partition();
 	show_partition_bottom();
@@ -497,7 +496,7 @@ step_link(void)
 		return false;
 	}
 	if (!services_start()) {
-		printf("mpss: %u: no port for the modem's file systems\n", step);
+		step_say("no port for the modem's file systems\n");
 	}
 	return link_take_up();
 }
@@ -518,8 +517,8 @@ step_qrtr(void)
 		sleep_ms(1);
 	}
 	services = darwin_qrtr_services(&qrtr);
-	printf("mpss: %u: after %u s: %s; the DSP is node %u and has told of %u services; it looked for %u of ours; QRTR received %u "
-	    "and sent %u datagrams\n", step, listen_seconds, qrtr.hellos ? "HELLO BOTH WAYS" : "NO HELLO FROM THE DSP", qrtr.peer,
+	step_say("after %u s: %s; the DSP is node %u and has told of %u services; it looked for %u of ours; QRTR received %u "
+	    "and sent %u datagrams\n", listen_seconds, qrtr.hellos ? "HELLO BOTH WAYS" : "NO HELLO FROM THE DSP", qrtr.peer,
 	    services, qrtr.lookups, qrtr.in, qrtr.out);
 	return qrtr.hellos != 0;
 }

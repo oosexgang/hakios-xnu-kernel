@@ -173,14 +173,14 @@ step_survey(void)
 	if (dsp_words(&words)) {
 		show_words("the DSP's item (443) is there: it has run since the phone was started", &words);
 	} else {
-		printf("adsp: %u: the DSP's SMP2P item (443) is not there: it has not run since the phone was started\n", step);
+		step_say("the DSP's SMP2P item (443) is not there: it has not run since the phone was started\n");
 	}
-	printf("adsp: %u: our SMP2P item (429): %s; GLINK's descriptor (478): %s, our queue (479): %s, the DSP's (480): %s\n", step,
+	step_say("our SMP2P item (429): %s; GLINK's descriptor (478): %s, our queue (479): %s, the DSP's (480): %s\n",
 	    smem_item(ITEM_SMP2P_OURS, &size) ? "there" : "not there", smem_item(478, &size) ? "there" : "NOT THERE",
 	    smem_item(479, &size) ? "there" : "NOT THERE", smem_item(480, &size) ? "there" : "not there (the DSP makes it)");
 	show_crash_reason();
 	need(&ipcc);
-	printf("adsp: %u: the doorbells say %#x\n", step, rd(ipcc.base + IPCC_RECEIVED));
+	step_say("the doorbells say %#x\n", rd(ipcc.base + IPCC_RECEIVED));
 	return darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &size, &size) != 0;
 }
 
@@ -238,7 +238,7 @@ own_power(void)
 static bool
 dsp_shutdown(const char *why)
 {
-	printf("adsp: %u: %s: the audio DSP is asked to stop, then TrustZone to shut it down\n", step, why);
+	step_say("%s: the audio DSP is asked to stop, then TrustZone to shut it down\n", why);
 	if (!leaving) {
 		link_stop();
 	}
@@ -266,12 +266,12 @@ step_header(void)
 			return false;
 		}
 		if (!stopped_by_its_word && !darwin_boot_option("adsp_again")) {
-			printf("adsp: %u: THE AUDIO DSP IS NOT STARTED AGAIN: it was shut down without having acknowledged a stop, and "
-			    "with the Wi-Fi's DSP a start after that reset the phone (adsp_again=1 to try all the same)\n", step);
+			step_say("THE AUDIO DSP IS NOT STARTED AGAIN: it was shut down without having acknowledged a stop, and "
+			    "with the Wi-Fi's DSP a start after that reset the phone (adsp_again=1 to try all the same)\n");
 			return false;
 		}
 	} else {
-		printf("adsp: %u: the DSP has left nothing in the shared memory: it has not run since the phone was started\n", step);
+		step_say("the DSP has left nothing in the shared memory: it has not run since the phone was started\n");
 	}
 
 	announce("hand the image's header to TrustZone to check its signature, in a page of ours, and tell it where the image will be");
@@ -330,7 +330,7 @@ step_start(void)
 	bool had, up, spoke;
 
 	if (!image.placed) {
-		printf("adsp: %u: the image is not in place\n", step);
+		step_say("the image is not in place\n");
 		return false;
 	}
 	PE_parse_boot_argn("adsp_wait", &wait_seconds, sizeof(wait_seconds));
@@ -347,8 +347,7 @@ step_start(void)
 	if (!up) {
 		return false;
 	}
-	printf("adsp: %u: TRUSTZONE HAS AUTHENTICATED THE IMAGE AND LET " REMOTE_LOUD " OUT OF RESET; watching for %u s\n", step,
-	    wait_seconds);
+	step_say("TRUSTZONE HAS AUTHENTICATED THE IMAGE AND LET " REMOTE_LOUD " OUT OF RESET; watching for %u s\n", wait_seconds);
 	up = remote_watch(had ? &before : NULL, started, wait_seconds, 3, own_power, &spoke);
 	show_partition();
 	show_partition_bottom();
@@ -945,7 +944,7 @@ step_link(void)
 		audio_up = false;
 	}
 	open = link_take_up();
-	printf("adsp: %u: the channel \"apr_audio_svc\" is %s\n", step, glink.channel[CHANNEL_APR].open ? "OPEN" : "NOT OPEN");
+	step_say("the channel \"apr_audio_svc\" is %s\n", glink.channel[CHANNEL_APR].open ? "OPEN" : "NOT OPEN");
 	return open;
 }
 
@@ -966,8 +965,8 @@ step_qrtr(void)
 		sleep_ms(1);
 	}
 	services = darwin_qrtr_services(&qrtr);
-	printf("adsp: %u: after %u s: %s; the DSP is node %u and has told of %u services; it looked for %u of ours; QRTR received %u "
-	    "and sent %u datagrams\n", step, listen_seconds, qrtr.hellos ? "HELLO BOTH WAYS" : "NO HELLO FROM THE DSP", qrtr.peer,
+	step_say("after %u s: %s; the DSP is node %u and has told of %u services; it looked for %u of ours; QRTR received %u "
+	    "and sent %u datagrams\n", listen_seconds, qrtr.hellos ? "HELLO BOTH WAYS" : "NO HELLO FROM THE DSP", qrtr.peer,
 	    services, qrtr.lookups, qrtr.in, qrtr.out);
 	return qrtr.hellos != 0;
 }
@@ -988,7 +987,7 @@ step_apr(void)
 		sleep_ms(1);
 	}
 	if (!glink.channel[CHANNEL_APR].open) {
-		printf("adsp: %u: the channel \"apr_audio_svc\" is not open: the DSP has not opened it\n", step);
+		step_say("the channel \"apr_audio_svc\" is not open: the DSP has not opened it\n");
 		return false;
 	}
 	while (now_us() - began < wait_seconds * 1000000ull) {
@@ -1003,7 +1002,7 @@ step_apr(void)
 		sleep_ms(200);
 	}
 	audio_up = state == 1;
-	printf("adsp: %u: %s after %llu ms and %u questions (the last answer: opcode %#x, %u bytes, %#x)\n", step, state == 1 ?
+	step_say("%s after %llu ms and %u questions (the last answer: opcode %#x, %u bytes, %#x)\n", state == 1 ?
 	    "THE AUDIO SERVICES ARE UP" : "THE AUDIO SERVICES DO NOT SAY THEY ARE UP", (now_us() - began) / 1000, asked,
 	    apr_answer.opcode, apr_answer.length, apr_answer.words[0]);
 	if (apr_ask(APR_SVC_ADSP_CORE, AVCS_GET_VERSIONS, NULL, 0, 1000)) {
@@ -1013,10 +1012,9 @@ step_apr(void)
 		for (uint32_t i = 0; i < apr_answer.length / 4 && i < 64 && at < (int)sizeof(line) - 12; i++) {
 			at += snprintf(line + at, sizeof(line) - (size_t)at, " %#x", apr_answer.words[i]);
 		}
-		printf("adsp: %u: the services and their versions (opcode %#x, %u bytes):%s\n", step, apr_answer.opcode,
-		    apr_answer.length, line);
+		step_say("the services and their versions (opcode %#x, %u bytes):%s\n", apr_answer.opcode, apr_answer.length, line);
 	} else {
-		printf("adsp: %u: no answer to the question of the services' versions\n", step);
+		step_say("no answer to the question of the services' versions\n");
 	}
 	return state == 1;
 }
