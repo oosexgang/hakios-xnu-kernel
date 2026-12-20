@@ -250,7 +250,7 @@ static TUNABLE(uint32_t, gFps, "fb_fps", 1);
  * Flipping (boot-arg fb_flip, 1 by default where the board names the pipe the firmware scans its framebuffer out through,
  * soc: [display] scanout_pipe, ctl0; board: [screen] flip_region). Written into the one buffer the panel is read from,
  * each frame had to wait for the readout band by band -- some 9 ms of every frame's 16 in this driver, the window
- * server's frames held behind it (logs/195040-run.log: 15.8 ms a frame here, 4 of them waiting for the GPU). Instead
+ * server's frames held behind it (15.8 ms a frame here, 4 of them waiting for the GPU). Instead
  * the frame is drawn into a buffer the panel is not reading, as fast as it can be written, and shown by its address:
  * the pipe's SRC0_ADDR, which takes at the next refresh once the control path's flush has the pipe's bit (Linux's
  * dpu_hw_sspp / dpu_hw_ctl). FLIP_BUFFERS of them in the firmware's reservation (Android's cont_splash_region,
@@ -1058,7 +1058,7 @@ IOMobileFramebuffer::flipStart(void)
 		return;
 	}
 	/* the display block's registers have a clock only once it is turned on (the firmware takes it away: a read of the
-	 * pipe without it was an SError, 205615-run.log): the panel scan's own start turns it on, as display_probe does */
+	 * pipe without it was an SError): the panel scan's own start turns it on, as display_probe does */
 	if (!darwin_display_scan_start()) {
 		IOLog("MiniIOMobileFramebuffer: flipping: the display block's registers have no clock: off\n");
 		return;
@@ -1105,8 +1105,8 @@ IOMobileFramebuffer::flipStart(void)
 	 */
 	unsigned scanSlots = gScanout ? MiniIOSurfaceSetScanout(fWidth, fHeight) : 0;
 	/*
-	 * (The rest of the firmware's reservation is not this kernel's: the first write into its second frame was an SError,
-	 * 205354-run.log -- the hypervisor maps the framebuffer alone. The other buffers are this kernel's memory, in one piece
+	 * (The rest of the firmware's reservation is not this kernel's: the first write into its second frame was an SError:
+	 * the hypervisor maps the framebuffer alone. The other buffers are this kernel's memory, in one piece
 	 * each and below 4 GB, for the pipe's 32-bit address; whether the display controller may fetch from it is seen at the
 	 * first flips: an underrun at the interface, and flipping is undone, the firmware's buffer shown again.)
 	 */
@@ -2492,7 +2492,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	 * tenth of one after 60 frames in a row in time (a video panel: after 10): as little delay as
 	 * there is room for. (A video panel's next readout begins as this one ends; a lead grown to 4.9 ms
 	 * by 4 late frames in 1591 had every other frame miss the readout after it: the home screen's pages
-	 * at 56 frames a second, logs/103400-run.log.)
+	 * at 56 frames a second.)
 	 */
 	fScanTarget = 0;
 	fScanLate = 0;

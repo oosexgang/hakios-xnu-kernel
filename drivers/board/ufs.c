@@ -162,7 +162,7 @@ static volatile struct loader_block *ufs_page;
 /*
  * Right after the page, at its size: where the loader is in its loop on core 0 (xnuloader/block_page.h, struct
  * loader_watch). A loader that stops going round answers neither USB nor this kernel's reads and stops feeding the
- * watchdog, while this kernel runs on for minutes (logs/202318-run.log.live); ufs_watch_loader() says where it stopped.
+ * watchdog, while this kernel runs on for minutes; ufs_watch_loader() says where it stopped.
  */
 #define WATCH_MAGIC        0x4843544157524457ULL       /* "WDRWATCH" */
 struct loader_watch {

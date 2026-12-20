@@ -141,8 +141,8 @@ raise_domain(uint32_t domain, uint32_t cores)
  * tree's epss_l3_cpu ("qcom,lahaina-epss-l3-cpu", reg 0x18590000 0x4000), sits just before the cores' groups and has
  * their layout: the table at +0x100 (300-1516 MHz here), the row wanted at +0x320 (upstream Linux's sc7280/sm8250
  * epss-l3), which the boot loader leaves at row 0. Raising it changed nothing measured: the chase 7.28 ns against 7.21
- * after, SpringBoard's turn after a tap on an icon 188-193 ms against 190-230 (logs/182753-run.log in hakios-sm7325;
- * a first look, 8.11 against 6.83, did not come again). So it is left where the boot loader put it.
+ * after, SpringBoard's turn after a tap on an icon 188-193 ms against 190-230 (a
+ * first look, 8.11 against 6.83, did not come again). So it is left where the boot loader put it.
  */
 #define L3_EPSS                 0x18590000
 #define L3_CHASE_BYTES          (2u << 20)
@@ -250,7 +250,7 @@ l3_raise(void)
  * and state); llcc=2: the processors' slice (1) and the one of the SMMU's table walks (13) programmed as Linux does
  * and activated, the GPU's two (11, 12) programmed only (activating those is the GPU's own business), and a load
  * chasing through 1-6 MB before and after. The slices activated here are taken back on the way to the loader.
- * What it found here (logs/194716-run.log in hakios-sm7325): version 2.0, two banks, no slice programmed or active.
+ * What it found here: version 2.0, two banks, no slice programmed or active.
  * With the processors' slice on, the kernel's chase through 3 MB took 20.7 ns a load against 25.8 (1-2 MB and 4-6 MB
  * the same), but nothing else measured moved: SpringBoard's turn after a tap on an icon 180-190 ms against 196-197,
  * the gap before the opening animation 225-233 ms against 192-242. So it is left off, as the L3's clock is.
@@ -435,7 +435,7 @@ llcc_quiesce(void)
  * kernel made each small core the SMT sibling of a big one, which Clutch refuses ("The clutch scheduler does not
  * support CONFIG_SCHED_SMT"). Measured on the phone (rc.jobs.fps, the 0.7 s after each gesture): with the three small
  * cores, 47.8 frames a second on the home screen's pages and 19 gaps of 50 ms or more; with cpus=4, the big ones alone,
- * 51.5 and 6 (logs/110921-run.log, logs/112454-run.log). The small cores are not taken away, though: they are left out
+ * 51.5 and 6. The small cores are not taken away, though: they are left out
  * of the scheduler's recommended cores (as Apple's performance controller does with cores it wants idle) while the big
  * ones have time to spare, and recommended again as soon as every big core was busy for most of PARK_MS -- a build or
  * a burst of compiles gets all seven, a gesture the four. The scheduler's own failsafe gives every core back to a
@@ -454,7 +454,7 @@ static bool park_wanted;
 /*
  * The speed of each group of cores by its load (boot-arg cpu_gov=0: every group at its top row all along, as
  * before). With cpufreq=1 every group was raised to its top row and kept there: idle cores too stood at the top
- * row's voltage, and the SoC ran at 81-86 C on rc.jobs.fps (its thermal lines, logs/140658-run.log), where its
+ * row's voltage, and the SoC ran at 81-86 C on rc.jobs.fps (its thermal lines), where its
  * own limits hardware held the big cores to 2131 of 2400 MHz and the prime to 2208. Now, at every look (PARK_MS),
  * each group the kernel has all of is set to the lowest row of its table that covers what its busiest core did
  * at the speed it had, with GOV_HEADROOM_PCT to spare: up at once, to the top at once from GOV_UP_BUSY, and down
