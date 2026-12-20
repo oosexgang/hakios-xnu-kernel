@@ -189,7 +189,7 @@ static uint32_t ufs_last_part = ~0u;
 static uint64_t ufs_last_end;
 
 /*
- * This kernel's own UFS driver (board/ufshc.c), with ufs_native=1: each partition's logical
+ * This kernel's own UFS driver (drivers/storage/ufshc.c), with ufs_native=1: each partition's logical
  * unit and where it begins there, in bytes; reads go that way unless it fails, and then through
  * the loader again. While its list is in the controller the loader is asked for nothing.
  */
@@ -1502,7 +1502,7 @@ ufs_entry(const char *name)
 }
 
 /*
- * For the kernel's own drivers (the modem's file systems, board/mpss.c): bytes [offset, offset + len)
+ * For the kernel's own drivers (the modem's file systems, drivers/modem/mpss.c): bytes [offset, offset + len)
  * of the partition of that name (or of its _a or _b slot), and how big it is. ENXIO without the
  * storage, ENOENT without the partition; nothing is written.
  */

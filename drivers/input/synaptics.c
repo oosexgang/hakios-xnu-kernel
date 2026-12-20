@@ -50,7 +50,7 @@
 
 static vm_offset_t tlmm, gcc, se;
 
-/* As in board/fts.c: `busy' around each transaction, `leaving' stops new
+/* As in drivers/input/fts.c: `busy' around each transaction, `leaving' stops new
  * ones, `in_transfer' marks chip select asserted. */
 static bool leaving, busy, in_transfer;
 

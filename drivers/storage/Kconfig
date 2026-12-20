@@ -7,21 +7,21 @@ config QCOM_UFS
 	default y
 	select QCOM_GCC
 	help
-	  The storage's partitions as block and character devices (board/ufs.c), read through the loader while UEFI's
-	  driver has the controller, or through this kernel's own UFS host controller driver (board/ufshc.c, ufs_native=1):
+	  The storage's partitions as block and character devices (drivers/storage/ufs.c), read through the loader while UEFI's
+	  driver has the controller, or through this kernel's own UFS host controller driver (drivers/storage/ufshc.c, ufs_native=1):
 	  UFS 2.x and 3.x hosts as JEDEC lays them out.
 
 config SPARSE_IMAGE
 	bool "Part of an image too big to hold, as a device"
 	default y
 	help
-	  /dev/rsp0: the blocks of a sparse image the loader holds (board/sparse.c).
+	  /dev/rsp0: the blocks of a sparse image the loader holds (drivers/storage/sparse.c).
 
 config APFS_CHECK
 	bool "A walk of the disk image's APFS once user space is up"
 	default y
 	depends on VIRTIO_BLK
 	help
-	  /dev/rvblk0 mounted and walked once, with what was found said (board/apfs_check.c).
+	  /dev/rvblk0 mounted and walked once, with what was found said (drivers/storage/apfs_check.c).
 
 endmenu

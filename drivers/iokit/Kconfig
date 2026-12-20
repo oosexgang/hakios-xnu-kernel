@@ -37,7 +37,7 @@ config IOKIT_HID_RESOURCE
 	def_bool y
 	help
 	  IOHIDResource: the HID devices programs make through IOHIDUserDevice (bluetoothd's keyboards and game
-	  controllers), to /dev/darwin-hid for backboardd (MiniIOHIDResource.cpp, board/hid.c).
+	  controllers), to /dev/darwin-hid for backboardd (MiniIOHIDResource.cpp, drivers/input/hid.c).
 
 config IOKIT_REPORT
 	def_bool y

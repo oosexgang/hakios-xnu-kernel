@@ -1,6 +1,6 @@
 /*
  * What a FocalTech controller of the FT5x06 register family says in its working mode, apart from the bus it says it
- * on: which registers hold a report, and a report made into fingers. For board/ft5x06.c and the host's tests.
+ * on: which registers hold a report, and a report made into fingers. For drivers/input/ft5x06.c and the host's tests.
  *
  * The layout, as remembered from the family's data sheets and application notes; none of it has met a chip here. How
  * sure each line is, is said with it:

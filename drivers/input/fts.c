@@ -3,7 +3,7 @@
  * Written from: OKX sm8350-kernel-OKX 08bbb0c150ea, renoir-sm7350.dtsi,
  * shima-qupv3.dtsi, pinctrl-shima.c and gcc-shima.c. Protocol facts:
  * focaltech_3658u/focaltech_spi.c and focaltech_core.{c,h}.
- * The way to it (pins, supplies, clocks, SPI) is board/touch_spi_bus.h.
+ * The way to it (pins, supplies, clocks, SPI) is drivers/input/touch_spi_bus.h.
  * Only with touchscreen=1 on a board that lists "touch-ft3658u"; which serial engine, clocks, pins
  * and supplies is the board file's touch { } (the numbers named in comments are the first phone's).
  * touchscreen=-1 only looks: the clocks' and pins' state as the firmware left them, in the log, and

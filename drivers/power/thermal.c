@@ -1,18 +1,19 @@
 /*
  * Keeping the phone from getting hot, for any device of the Qualcomm kind: one driver; what differs
  * between devices is the board's data (board/board.h: thermal { } of arch/arm64/boot/dts/NAME/board.dts, thermal { } and
- * cpufreq { } of its SoC's file), and the arithmetic is board/thermal_core.h (tested on the host:
+ * cpufreq { } of its SoC's file), and the arithmetic is drivers/power/thermal_core.h (tested on the host:
  * workbench/thermal_test.c, and the driver itself: workbench/thermal_driver_test.c).
  *
  * Every second the SoC's temperature sensors are read (every TSENS controller, every sensor that has a
  * reading: Linux's tsens-v2.c; read only, never written), and from the hottest of them:
  *
- *   - the processors: each group's (EPSS or OSM domain's: board/cpufreq_hw.h) frequency row is held back one row a second while the
+ *   - the processors: each group's (EPSS or OSM domain's: drivers/cpufreq/cpufreq_hw.h) frequency row is held back one row a second
+ *   while the
  *     hottest is at or above th_trip, given back one row a second at or below th_clear, all the way down
  *     to the group's floor at once at th_critical. Never above the row the group was at when this started
  *     (cpufreq=1 raises them first; without it nothing is ever raised here), never below its floor (the
  *     first row at the profile's floor_mhz: the interface must stay usable). A group whose row follows its load
- *     (board/cpufreq.c's governor) is given the limit and stays under it; the others' rows are written here;
+ *     (drivers/cpufreq/cpufreq.c's governor) is given the limit and stays under it; the others' rows are written here;
  *   - the panel's light: darwin_backlight_set_cap(), from full when nothing is held back down to 60%
  *     when everything is (an AMOLED at full white is heat as well), as an iPhone dims when hot.
  *
@@ -43,7 +44,7 @@
  *
  * Adding a device: the TSENS controllers ("tsens_tm_physical") and the frequency block ("cpufreq-hw") in its
  * SoC's file, the floors in its board file. GPU frequency is not touched here: the GPU's speed belongs to
- * its GMU (drivers/gpu/adreno.c, boot-arg adreno_speed); darwin_thermal_step() tells it how far to go.
+ * its GMU (drivers/gpu/adreno_gmu.c, boot-arg adreno_speed); darwin_thermal_step() tells it how far to go.
  */
 #include <kern/clock.h>
 #include <kern/sched_prim.h>
@@ -429,7 +430,10 @@ darwin_thermal_init(void)
 		epss[d] = ml_io_map(cpufreq_hw_domain(this_board, d), cpufreq_hw_map_size(this_board));
 		read_table(d);
 		if ((rd(epss[d] + layout->enable) & 1) == 0) {
-			/* (as board/cpufreq.c leaves it, and Linux: looked at; its floor its row, so that row is never written) */
+			/*
+			 * (as drivers/cpufreq/cpufreq.c leaves it, and Linux: looked at; its floor its row, so that row is never
+			 * written)
+			 */
 			say("thermal: group %u: the hardware is not in charge of its clock: looked at, never held back\n", d);
 			floor_row[d] = top_row[d];
 		}

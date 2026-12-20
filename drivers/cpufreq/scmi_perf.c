@@ -10,7 +10,7 @@
  * Each domain's attributes (PERFORMANCE_DOMAIN_ATTRIBUTES) are logged: whether this agent may set its
  * level and its limits, whether it has fast channels, its sustained frequency.
  *
- * board/thermal.c uses darwin_scmi_perf_domain() and darwin_scmi_perf_set() when the SoC has no EPSS.
+ * drivers/power/thermal.c uses darwin_scmi_perf_domain() and darwin_scmi_perf_set() when the SoC has no EPSS.
  */
 #include <kern/clock.h>
 #include <kern/locks.h>

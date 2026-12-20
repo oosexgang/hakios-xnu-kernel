@@ -6,8 +6,8 @@
  *
  * Nothing is taken for a controller because it was expected: a Synaptics has to send its identity in its own framing, a
  * Novatek to hold a number of this file's table. The one the phone's device tree names is asked first (boot-arg
- * touch_maker=, from the loader). The protocols are board/synaptics_tcm.h and board/novatek_ts.h, the way to the
- * chip board/touch_spi_bus.h.
+ * touch_maker=, from the loader). The protocols are drivers/input/synaptics_tcm.h and drivers/input/novatek_ts.h, the way to the
+ * chip drivers/input/touch_spi_bus.h.
  *
  * A Synaptics starts its own firmware, from its flash. A Novatek has none: its firmware is the phone's, out of what the
  * loader read from the vendor partition (fw/), and is put in its memory at every start. Neither chip's flash is written.
@@ -584,7 +584,7 @@ any_down(void)
 	return down;
 }
 
-/* The edge the controller announces a report with, kept by the pin until it is taken back (board/tlmm.h). */
+/* The edge the controller announces a report with, kept by the pin until it is taken back (drivers/soc/tlmm.h). */
 static void
 latch_on(void)
 {

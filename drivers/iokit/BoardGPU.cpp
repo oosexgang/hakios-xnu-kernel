@@ -26,7 +26,7 @@
  * goes takes its own away), fences and buffers as file descriptors. A GPU that has stopped
  * answering is reported (darwin_gpu_report()) and, with boot-arg gpu_recover=1, reset and
  * started again, so that the submission that hung is all that is lost: what that does and
- * which source says so is at darwin_gpu_recover() in drivers/gpu/adreno.c. Without the
+ * which source says so is at darwin_gpu_recover() in drivers/gpu/adreno_queue.c. Without the
  * boot-arg it stays stopped and nothing is waited for again.
  */
 
@@ -176,7 +176,7 @@ struct darwin_boot_progress {
  * A program timing this driver (components/metal/src/metal_drv_test.m --time) can measure only wall
  * time: the whole of a draw, which is its own work, this ioctl, the submission, the core's
  * execution and the wait. Nothing it can reach says how much of that was the core -- and the
- * kernel has known all along, because drivers/gpu/adreno.c times every submission off
+ * kernel has known all along, because drivers/gpu/adreno_queue.c times every submission off
  * CP_ALWAYS_ON_COUNTER (19.2 ticks a microsecond) and until now only ever printed it. This
  * request hands the same three numbers to the program, so the subtraction happens where the
  * two halves are both in hand instead of in whoever reads the log afterwards.
@@ -239,7 +239,7 @@ static bool gGPUCached;                         /* boot-arg gpu_cached=1 */
  * boot-arg gpu_fair_ms=N: the GPU has one ring and no preemption, so a program that hands it frame after frame (the wallpaper's
  * 40-55 ms ones, widgets) has the window server's frames wait behind all of them. Every program but the window server
  * (backboardd) then submits only once its last submission is done, or N milliseconds have gone by: at most one of its
- * submissions is ahead of the window server's next. (0: off; 30 by default -- board/adreno.c has the numbers.)
+ * submissions is ahead of the window server's next. (0: off; 30 by default -- drivers/gpu/adreno_queue.c has the numbers.)
  */
 #define gGPUFairMs darwin_gpu_fair_ms
 static uint64_t gGPUFairWaits, gGPUFairWaited;  /* submissions that waited so, and for how long together (absolute time) */
@@ -524,7 +524,7 @@ DarwinGPUStart(void)
 	gpu->release();
 }
 
-/* The run is ending (board/adreno.c): nobody is in the middle of anything when the GPU goes. */
+/* The run is ending (drivers/gpu/adreno_queue.c): nobody is in the middle of anything when the GPU goes. */
 void
 DarwinGPUStop(void)
 {
@@ -986,7 +986,7 @@ gpuTrim(thread_call_param_t unused0 __unused, thread_call_param_t unused1 __unus
 }
 
 /*
- * What the GPU's clients hold, for sysctl kern.darwin.gpu_memory (board/adreno.c): a line a client -- its pid
+ * What the GPU's clients hold, for sysctl kern.darwin.gpu_memory (drivers/gpu/adreno_queue.c): a line a client -- its pid
  * and name, its buffers, the bytes of its own and of the surfaces it draws into, what it keeps for later --, the
  * totals, and the surfaces' (MiniIOSurfaceReport). Asked rarely: every buffer of every client is looked at.
  */
@@ -2250,7 +2250,7 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 			 * The address space itself, because nothing else said anything about it: what
 			 * argument buffers and heaps are built on is that this allocator holds, and
 			 * "lost" and "refused" are the two ways it stops holding (bsd/dev/
-			 * board/adreno.c, darwin_gpu_address_free).
+			 * drivers/gpu/adreno_address.c, darwin_gpu_address_free).
 			 */
 			uint64_t used, largest, lost;
 			uint32_t live, refused;

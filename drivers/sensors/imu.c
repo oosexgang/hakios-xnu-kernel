@@ -2,17 +2,17 @@
  * The motion sensor: an ST LSM6DSO (or LSM6DSOX) accelerometer and gyroscope on I2C, read here for the
  * phone's orientation -- which way up it is held, what Darwin's auto-rotate reads. Which pins the chip is
  * on, its address, the range it measures and how it is turned on the board are the board's (imu { },
- * board/board.h); the chip's registers are board/lsm6dso_core.h's, the turn onto Darwin's axes and the
- * units board/sensor_axes_core.h's, the orientation board/orientation_core.h's, and the three together
- * board/sensors_core.h's. This file is the bus, the levels and the thread.
+ * board/board.h); the chip's registers are drivers/sensors/lsm6dso_core.h's, the turn onto Darwin's axes and the
+ * units drivers/sensors/sensor_axes_core.h's, the orientation drivers/sensors/orientation_core.h's, and the three together
+ * drivers/sensors/sensors_core.h's. This file is the bus, the levels and the thread.
  *
  * Or a Bosch BMI160, where the board lists "imu-bmi160" instead: the same pins, levels, boot-args, units, mounting
- * and hw.sensors.*, the chip's own registers and commands (board/bmi160_core.h; "A BMI160" below says what differs).
+ * and hw.sensors.*, the chip's own registers and commands (drivers/sensors/bmi160_core.h; "A BMI160" below says what differs).
  * Which chip is the board's word (its feature), never a guess from what answers: the one's identity register is in
  * the middle of the other's output. What is said of the LSM6DSO from here on is said of the chip of the board, by
  * the names its row of chips[] has for them.
  *
- *   I2C        done by hand (board/i2c_gpio.h) on the board's two pins, taken for each transaction and given
+ *   I2C        done by hand (drivers/soc/i2c_gpio.h) on the board's two pins, taken for each transaction and given
  *              back as they were found
  *   interrupt  the chip's INT1, only looked at: the output is polled
  *
@@ -92,7 +92,7 @@
  * on, is powered down too (CTRL2_G 0), before the accelerometer. Nothing is written anywhere but to the chip's three
  * control registers and the bus's two pins.
  *
- * A BMI160 (board/bmi160_core.h; its numbers are its datasheet's as remembered, and none of this has met a chip):
+ * A BMI160 (drivers/sensors/bmi160_core.h; its numbers are its datasheet's as remembered, and none of this has met a chip):
  * its identity is CHIP_ID (0x00), 0xd1. At the second level it is reset by a command (CMD, 0x7e <- 0xb6) and waited for
  * until it answers its identity again with both halves suspended; the accelerometer is switched on by a command
  * (0x11), then given 100 Hz (ACC_CONF 0x28) and the board's range (ACC_RANGE), and the gyroscope, only when its
@@ -175,7 +175,7 @@ show_pins(void)
 	}
 }
 
-/* ---- I2C by hand (as in board/haptic.c) ---------------------------------------------------------- */
+/* ---- I2C by hand (as in drivers/input/haptic.c) ---------------------------------------------------------- */
 
 #include "i2c_gpio.h"                /* the two lines, a bit, a byte, the bus taken and given back */
 

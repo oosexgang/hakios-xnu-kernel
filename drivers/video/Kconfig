@@ -8,7 +8,7 @@ config BACKLIGHT
 	select QCOM_GCC
 	help
 	  The brightness Darwin asks for, sent to the panel as its 0x51 through the DSI controller the firmware left
-	  running (MDSS DSI 2.2 and later), or darkened in software (board/backlight.c, backlight=). Automatic brightness
+	  running (MDSS DSI 2.2 and later), or darkened in software (drivers/video/backlight.c, backlight=). Automatic brightness
 	  and the thermal cap on it too.
 
 config DISPLAY_PROBE
@@ -16,7 +16,7 @@ config DISPLAY_PROBE
 	default y
 	select QCOM_GCC
 	help
-	  display_probe=1 and display_clocks=1 (board/display_scan.c): the panel's timing, its counters and who reads the framebuffer, in the
+	  display_probe=1 and display_clocks=1 (drivers/video/display_scan.c): the panel's timing, its counters and who reads the framebuffer, in the
 	  log. Without it the boot arguments do nothing; the display's driver still times its frames by the same counters (fb_scan=).
 
 config TORCH
@@ -24,6 +24,6 @@ config TORCH
 	default y
 	select QCOM_SPMI
 	help
-	  The PMIC's flash LED module as a torch Darwin switches (board/torch.c, torch=).
+	  The PMIC's flash LED module as a torch Darwin switches (drivers/video/torch.c, torch=).
 
 endmenu

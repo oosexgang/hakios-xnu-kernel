@@ -14,7 +14,7 @@
  * apart in one and 32 in the other. Which a chip has is its SoC file's (cpufreq { block }), and where each
  * group's block is (cpufreq { epss, epss-domain-size, domains }).
  *
- * Shared by board/cpufreq.c and board/thermal.c; compiled by the host tests as well.
+ * Shared by drivers/cpufreq/cpufreq.c and drivers/power/thermal.c; compiled by the host tests as well.
  */
 #ifndef _DARWIN_CPUFREQ_HW_H
 #define _DARWIN_CPUFREQ_HW_H

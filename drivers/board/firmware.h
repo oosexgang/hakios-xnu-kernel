@@ -2,7 +2,8 @@
  * A file of firmware, whole, from wherever this phone has it (Linux: request_firmware(), drivers/base/firmware_loader).
  *
  * The phone's firmware is not this project's, and is never in its repository: it is the phone's own. It is looked for in the small image
- * that travels with the kernel (fw/ of it), in what the loader has read from the phone's partitions and left in memory (board/image.c
+ * that travels with the kernel (fw/ of it), in what the loader has read from the phone's partitions and left in memory
+ * (drivers/storage/image.c
  * finds both), and then on the root file system, which is there only once it is mounted: a driver that may begin before waits for it.
  *
  *	struct darwin_firmware file;
@@ -40,7 +41,7 @@ extern const char *darwin_firmware_from(const struct darwin_firmware *file);
 /* Whether there is such a file now, without reading it; *size, unless NULL: how large it is. */
 extern bool darwin_firmware_exists(const char *root, const char *name, uint64_t *size);
 
-/* ---- board/image.c: what is in memory ---- */
+/* ---- drivers/storage/image.c: what is in memory ---- */
 
 /*
  * The file NAME of the directory DIR of one of the RAM disks, or, for a directory of firmware ("fw..."), of the loader's pack, where a NAME

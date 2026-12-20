@@ -3,7 +3,7 @@
  * I2C or SPI), apart from any bus: its register numbers, the identity it answers with, the commands that switch
  * its two halves on and off, how its output registers assemble into signed samples, and how many counts it gives
  * per g and per degree a second at each range. A driver reads the bytes over whatever bus the board wires
- * (board/i2c_gpio.h) and uses this to make sense of them; the numbers here are the public Bosch datasheet's
+ * (drivers/soc/i2c_gpio.h) and uses this to make sense of them; the numbers here are the public Bosch datasheet's
  * (BST-BMI160-DS000) as remembered, no board's and no vendor's driver's -- nothing here has been run against a chip,
  * and what is less than sure says so where it stands. Integers only, no state: the host test
  * (workbench/bmi160_test.c) compiles this same file, so what is tested is what the driver uses.

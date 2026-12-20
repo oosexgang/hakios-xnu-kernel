@@ -2,7 +2,7 @@
  * The facts of an ST LSM6DSO/LSM6DSOX inertial chip (a 6-axis accelerometer + gyroscope, common on
  * Snapdragon phones on I2C or SPI), apart from any bus: its register numbers, the identity it answers
  * with, how its output registers assemble into signed samples, and how many counts it gives per g at
- * each full-scale setting. A driver reads the bytes over whatever bus the board wires (board/i2c_gpio.h)
+ * each full-scale setting. A driver reads the bytes over whatever bus the board wires (drivers/soc/i2c_gpio.h)
  * and uses this to make sense of them; the numbers here are from the public ST datasheet (DS12306), no
  * board's and no vendor's. Integers only, no state: the host test (workbench/lsm6dso_test.c) compiles
  * this same file, so what is tested is what the driver uses.
@@ -10,7 +10,7 @@
  * The chip gives its six outputs little-endian, gyro first: a read of 12 bytes from OUTX_L_G returns
  * gyro x,y,z then accel x,y,z, each a 16-bit two's-complement count. Only the accelerometer drives
  * orientation (orientation_core.h, sensors_core.h); the gyro's rates go to Darwin's motion stack beside the
- * accelerometer's samples (board/imu.c), at the full scale and sensitivity below.
+ * accelerometer's samples (drivers/sensors/imu.c), at the full scale and sensitivity below.
  */
 #ifndef _DARWIN_LSM6DSO_CORE_H
 #define _DARWIN_LSM6DSO_CORE_H

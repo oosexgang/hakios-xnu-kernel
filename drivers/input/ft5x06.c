@@ -1,6 +1,6 @@
 /*
  * A touch screen on I2C: a FocalTech controller of the FT5x06 register family (FT5x06, FT5x16, FT5x46, FT6x06,
- * FT6x36 and their relatives; what they say and how sure this file is of it: board/ft5x06_report.h), as a source of
+ * FT6x36 and their relatives; what they say and how sure this file is of it: drivers/input/ft5x06_report.h), as a source of
  * touches for /dev/darwin-touch (sys/board/input.h). Where the chip is, its address, its interrupt and reset, its
  * supplies, how many fingers it reports and the largest coordinates are the board's touch-i2c { } (board/board.h),
  * on a board that lists "touch-ft5x06".
@@ -8,7 +8,7 @@
  * NOT RUN ON A PHONE: written from the family's register layout as remembered, and run against a model of the chip
  * only (workbench/touch_ft5x06_test.c). Begin with touchscreen=-1.
  *
- *   I2C        done by hand (board/i2c_gpio.h) on the board's two pins, taken for each transaction and given back as
+ *   I2C        done by hand (drivers/soc/i2c_gpio.h) on the board's two pins, taken for each transaction and given back as
  *              they were found: this kernel drives no serial engine as I2C
  *   interrupt  the chip's INT, low while it has a report: only looked at, 125 times a second
  *   power      up to two regulators asked of RPMh by name, and a pin that switches the analog supply, each only where
@@ -62,7 +62,7 @@
  * Timings (NOT SURE of any: remembered from data sheets that differ between parts, and taken long): the supplies are
  * given 10 ms before the reset is let go; the reset is held low 10 ms (the data sheets ask for 1 to 5); the chip is
  * first asked 200 ms after it (they say up to 300 ms until it reports), and then every 100 ms for a second more.
- * The order of the supplies, I/O before analog as board/fts.c has it, is not known to matter with the chip in reset.
+ * The order of the supplies, I/O before analog as drivers/input/fts.c has it, is not known to matter with the chip in reset.
  */
 #include <kern/clock.h>
 #include <kern/thread.h>
@@ -97,8 +97,8 @@ DARWIN_DEFINE_SAY(!__atomic_load_n(&leaving, __ATOMIC_SEQ_CST) && ml_get_interru
 
 #define wait_ms(ms)             darwin_wait_ms((ms), __atomic_load_n(&leaving, __ATOMIC_SEQ_CST))   /* (spun on the way out) */
 
-/* On the way out every wait spins: interrupts are off and the other cores stopped (as in board/fts.c). */
-static void __attribute__((unused))    /* (not where a test stands in for board/rpmh.h) */
+/* On the way out every wait spins: interrupts are off and the other cores stopped (as in drivers/input/fts.c). */
+static void __attribute__((unused))    /* (not where a test stands in for drivers/soc/rpmh.h) */
 ft5x06_wait_us(uint32_t us)
 {
 	if (__atomic_load_n(&leaving, __ATOMIC_SEQ_CST)) {
@@ -137,7 +137,7 @@ ft5x06_wait_us(uint32_t us)
 #define HAS_AVDD                (WIRED->analog_enable >= 0)
 #define ADDRESS                 (WIRED->address)
 
-/* a pin as it is, in words (as board/imu.c says its pins) */
+/* a pin as it is, in words (as drivers/sensors/imu.c says its pins) */
 static void
 show_pin(unsigned pin, const char *what)
 {
@@ -194,7 +194,7 @@ supply_off(const char *name, uint32_t *voted)
 	say("ft5x06: regulator %s: %s\n", name, problem == NULL ? "vote withdrawn" : problem);
 }
 
-/* ---- I2C by hand (as in board/imu.c) ------------------------------------------------------------------- */
+/* ---- I2C by hand (as in drivers/sensors/imu.c) ------------------------------------------------------------------- */
 
 #include "i2c_gpio.h"                /* the two lines, a bit, a byte, the bus taken and given back */
 

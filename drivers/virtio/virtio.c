@@ -1,5 +1,5 @@
 /*
- * The transport and the rings of an emulator's virtio devices (board/virtio.h has what they are for and in which order).
+ * The transport and the rings of an emulator's virtio devices (drivers/virtio/virtio.h has what they are for and in which order).
  *
  * A device is QEMU, or whatever stands in its place: what it writes into the rings is data, and an index of its is checked before it is one.
  */

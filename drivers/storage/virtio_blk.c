@@ -312,7 +312,7 @@ blk_dev_size(dev_t dev)
 
 /*
  * The character device: read through a buffer of the kernel's. physio() would hand the strategy routine the reader's own
- * address, which kvtophys() cannot translate -- the device was told to write at physical 0 (board/ufs.c says the same of
+ * address, which kvtophys() cannot translate -- the device was told to write at physical 0 (drivers/storage/ufs.c says the same of
  * physio in this kernel).
  */
 static int

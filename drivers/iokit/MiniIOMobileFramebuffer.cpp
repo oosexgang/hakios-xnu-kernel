@@ -316,7 +316,7 @@ recStep(void)
 #define REC_STEP        recStep()
 
 /*
- * The panel's own refresh (boot-arg fb_scan, on by default; drivers/gpu/adreno.c says where it is
+ * The panel's own refresh (boot-arg fb_scan, on by default; drivers/video/display_scan.c says where it is
  * read from). A command-mode panel: at each of its refreshes the display controller
  * reads this framebuffer out to it, top to bottom, in about half a refresh, and leaves it alone the
  * rest. Redwood's is a video one, read out all the time but its blanking (8.23 of 8.34 ms): a band then
@@ -1178,7 +1178,7 @@ IOMobileFramebuffer::flipStart(void)
 	}
 }
 
-/* a register of the scanout pipe written, watched for a bus that does not answer (board/adreno.c) */
+/* a register of the scanout pipe written, watched for a bus that does not answer (drivers/board/bus_watch.c) */
 void
 IOMobileFramebuffer::pipeWrite(uint32_t offset, uint32_t value, const char * name)
 {
@@ -2380,7 +2380,7 @@ IOMobileFramebuffer::presenter(void)
 void
 IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 {
-	darwin_cpufreq_frame();                 /* (a frame shown -- board/cpufreq.c GOV_FRAME_MS) */
+	darwin_cpufreq_frame();                 /* (a frame shown -- drivers/cpufreq/cpufreq.c GOV_FRAME_MS) */
 	uint32_t set = swapWord(swap, SWAP_LAYERS_SET);
 	uint64_t began = mach_absolute_time(), nanos, ready, shown, composed, drawn;
 	uint32_t layers = 0;

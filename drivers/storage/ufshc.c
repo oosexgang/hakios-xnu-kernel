@@ -1,7 +1,7 @@
 /*
  * The phone's UFS host controller, driven from this kernel -- read only, next to UEFI's driver.
  *
- * Reading the storage through the loader (board/ufs.c) is one request at a time: Qualcomm's
+ * Reading the storage through the loader (drivers/storage/ufs.c) is one request at a time: Qualcomm's
  * UFSDxe reads synchronously on core 0, and its transfer request list has room for one request
  * only (UTRLBA points at a single descriptor, with UFSDxe's command descriptor right behind it,
  * where slots 8.. would be). The controller takes 32 at once. So for the length of a run this
@@ -316,7 +316,7 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, uint32_t lun_mask, bool any_comman
 
 /*
  * Writes: one window of one logical unit, and nothing else. With ufs_write=1 the window is the data volume's stretch
- * of darwin (board/ufs.c, ufshc_set_write_window), set once for the run and never moved; before it is set, and
+ * of darwin (drivers/storage/ufs.c, ufshc_set_write_window), set once for the run and never moved; before it is set, and
  * outside it, every write is refused as it always was. Two commands only: WRITE(10) of whole blocks, all of them
  * inside the window, with no protection field, group or control bits (DPO and FUA may be set), its data direction
  * host to device and its UPIU's flags W alone; and SYNCHRONIZE CACHE(10) of that unit, no data, of the whole unit
@@ -1717,7 +1717,7 @@ ufshc_probe(const struct ufshc_loader *loader, bool only)
 	hc_nslots = slots;
 	hc_free = (uint32_t)(((1ULL << (slots + 1)) - 1) & ~1ULL);       /* slots 1..n */
 	hc_usable = true;
-	hc_say("ufs: native: usable: a list of %u slots at %llx (the loader's), reads in %u of them, %u KB each (the logical units reads may go to are set by board/ufs.c)%s\n",
+	hc_say("ufs: native: usable: a list of %u slots at %llx (the loader's), reads in %u of them, %u KB each (the logical units reads may go to are set by drivers/storage/ufs.c)%s\n",
 	    SLOTS, loader->area_pa, slots, hc_slot_buffer >> 10, hc_leave ? "; ufs_native_leave=1: the list is left in "
 	    "at the end, for the loader to take back" : "");
 	return true;

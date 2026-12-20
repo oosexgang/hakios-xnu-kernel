@@ -1,19 +1,19 @@
 # What a hand does and feels: touch screens, keys, other people's keyboards and game controllers, the vibration motor. Each driver feeds
-# /dev/darwin-touch (board/input.c) or is fed by /dev/darwin-haptic.
+# /dev/darwin-touch (drivers/input/input.c) or is fed by /dev/darwin-haptic.
 
 menu "Touch screens, keys and what the hand feels"
 
 config INPUT_QUEUE
 	def_bool y
 	help
-	  /dev/darwin-touch, the queue every source of touches and keys feeds (board/input.c). Not a choice.
+	  /dev/darwin-touch, the queue every source of touches and keys feeds (drivers/input/input.c). Not a choice.
 
 config QCOM_BUTTONS
 	bool "The power and volume keys on the PMIC"
 	default y
 	select QCOM_SPMI
 	help
-	  The keys of the main PMIC's PON block and GPIOs, read through the SPMI arbiter (board/buttons.c, buttons=1).
+	  The keys of the main PMIC's PON block and GPIOs, read through the SPMI arbiter (drivers/input/buttons.c, buttons=1).
 
 config TOUCH_GOODIX
 	bool "Goodix GT9916 and FocalTech FT3680 touch screens on SPI"
@@ -22,7 +22,7 @@ config TOUCH_GOODIX
 	select QCOM_TLMM
 	select QCOM_RPMH
 	help
-	  A touch screen on a serial engine as SPI (board/goodix.c, the board's "touch-goodix"): the Berlin-D protocol, or
+	  A touch screen on a serial engine as SPI (drivers/input/goodix.c, the board's "touch-goodix"): the Berlin-D protocol, or
 	  FocalTech's FTS 5.x for the variant the straps name.
 
 config TOUCH_FTS
@@ -32,7 +32,7 @@ config TOUCH_FTS
 	select QCOM_TLMM
 	select QCOM_RPMH
 	help
-	  A FocalTech FT3658U on a serial engine as SPI (board/fts.c, the board's "touch-ft3658u").
+	  A FocalTech FT3658U on a serial engine as SPI (drivers/input/fts.c, the board's "touch-ft3658u").
 
 config TOUCH_SYNAPTICS
 	bool "Synaptics TCM touch screens on SPI"
@@ -42,7 +42,7 @@ config TOUCH_SYNAPTICS
 	select QCOM_RPMH
 	help
 	  A Synaptics TCM controller (chenfeng's S3905S) on a serial engine as SPI, or on the same pins
-	  bitbanged (board/synaptics.c, the board's "touch-synaptics"). No firmware is uploaded: the
+	  bitbanged (drivers/input/synaptics.c, the board's "touch-synaptics"). No firmware is uploaded: the
 	  chip boots its own flash.
 
 config TOUCH_FT5X06
@@ -52,7 +52,7 @@ config TOUCH_FT5X06
 	select QCOM_RPMH
 	help
 	  A FocalTech controller of the FT5x06 register family (FT5x06, FT5x46, FT6x36 ...) on two of the SoC's pins as
-	  I2C, driven by hand (board/ft5x06.c, the board's "touch-ft5x06" and touch-i2c { }). No firmware is uploaded.
+	  I2C, driven by hand (drivers/input/ft5x06.c, the board's "touch-ft5x06" and touch-i2c { }). No firmware is uploaded.
 
 config TOUCH_SPI
 	bool "Synaptics TouchComm and Novatek NT36xxx touch screens on SPI"
@@ -62,7 +62,7 @@ config TOUCH_SPI
 	select QCOM_RPMH
 	help
 	  A Synaptics S3908 or S3910, or a Novatek NT36523, NT36672 or NT36675 on a serial engine as SPI
-	  (board/touch_spi.c, the board's "touch-spi"); which of them it is, the driver asks. Also tried on a board whose own
+	  (drivers/input/touch_spi.c, the board's "touch-spi"); which of them it is, the driver asks. Also tried on a board whose own
 	  controller on SPI does not answer. Not seen on a phone yet.
 
 config HAPTIC
@@ -70,6 +70,6 @@ config HAPTIC
 	default y
 	select QCOM_TLMM
 	help
-	  The haptic driver chip on I2C and the motor Darwin plays (board/haptic.c, haptic=).
+	  The haptic driver chip on I2C and the motor Darwin plays (drivers/input/haptic.c, haptic=).
 
 endmenu

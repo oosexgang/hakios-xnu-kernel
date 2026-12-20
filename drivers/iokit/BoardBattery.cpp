@@ -20,7 +20,7 @@
  *
  * How long the charge lasts is said as a fuel gauge of Apple's says it, in minutes: TimeRemaining (-1 while it is
  * not known), and AvgTimeToEmpty and AvgTimeToFull, of which the one that does not apply, or is not known, is 65535.
- * The minutes are battery.c's (board/battery_core.h: the charge at the current averaged over a minute); with
+ * The minutes are battery.c's (drivers/power/battery_core.h: the charge at the current averaged over a minute); with
  * battery_time=0 none of the three is there, as before. After the idea of the OnePlus Nord 2 port's piece 0701
  * (frxncyyy/ios-denniz), which found these the keys to say it by; nothing of its code is here.
  */

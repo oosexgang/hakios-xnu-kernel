@@ -32,45 +32,45 @@
  */
 enum {
 	DARWIN_HAS_CPUFREQ_EPSS = 1u << 0,      /* CPU frequency through Qualcomm's EPSS (drivers/cpufreq/cpufreq.c) */
-	DARWIN_HAS_DDR_RPMH     = 1u << 1,      /* memory bandwidth votes through RPMh (board/ddr.c) */
-	DARWIN_HAS_BATTERY_UEFI = 1u << 2,      /* the battery as the firmware reports it to the loader (board/battery.c) */
-	DARWIN_HAS_BUTTONS_PMIC = 1u << 3,      /* power and volume keys on the PMIC, through the SPMI arbiter (board/buttons.c) */
-	DARWIN_HAS_ADSP         = 1u << 4,      /* the audio DSP: sound, and the battery manager behind it (board/adsp.c) */
+	DARWIN_HAS_DDR_RPMH     = 1u << 1,      /* memory bandwidth votes through RPMh (drivers/cpufreq/ddr.c) */
+	DARWIN_HAS_BATTERY_UEFI = 1u << 2,      /* the battery as the firmware reports it to the loader (drivers/power/battery.c) */
+	DARWIN_HAS_BUTTONS_PMIC = 1u << 3,      /* power and volume keys on the PMIC, through the SPMI arbiter (drivers/input/buttons.c) */
+	DARWIN_HAS_ADSP         = 1u << 4,      /* the audio DSP: sound, and the battery manager behind it (drivers/soc/adsp.c) */
 	DARWIN_HAS_DISPLAY_SCAN = 1u << 13,     /* a command-mode panel whose readout is followed on the DSI interface's
-	                                         * counters, for frames without tearing (board/adreno.c, fb_scan) */
+	                                         * counters, for frames without tearing (drivers/video/display_scan.c, fb_scan) */
 	DARWIN_HAS_VIRTIO       = 1u << 15,     /* an emulator's virtio devices on its MMIO transport: network, tablet
-	                                         * and keyboard (board/virtio_net.c, board/virtio_input.c) */
+	                                         * and keyboard (drivers/net/virtio_net.c, drivers/input/virtio_input.c) */
 	DARWIN_HAS_GPU_A660     = 1u << 14,     /* an Adreno of the A660 family behind a GMU; what differs from one to
-	                                         * the next is the board's gpu { } (board/adreno.c, gpu=1) */
+	                                         * the next is the board's gpu { } (drivers/gpu/adreno.c, gpu=1) */
 	/*
 	 * Drivers of one part, wired the way one phone has it (the pins, the bus, the chip): a board lists
 	 * one only if it has that part wired that way. Asked for on any other board, the driver says so and
 	 * does nothing, rather than write to another phone's pins.
 	 */
-	DARWIN_HAS_TOUCH_GOODIX    = 1u << 5,   /* Goodix GT9916 or FocalTech FT3680 on SPI, wired as touch { } says (board/goodix.c) */
-	DARWIN_HAS_TOUCH_FT3658U   = 1u << 6,   /* FocalTech FT3658U on SPI, wired as touch { } says (board/fts.c) */
-	DARWIN_HAS_SPEAKER_AW88261 = 1u << 7,   /* two Awinic AW88261 amplifiers on I2C (board/speaker.c, board/sound.c) */
-	DARWIN_HAS_HAPTIC_AW86927  = 1u << 8,   /* an Awinic AW86927 vibration motor driver (board/haptic.c) */
-	DARWIN_HAS_TORCH_PM8350C   = 1u << 9,   /* the flash LED module of a PM8350C (board/torch.c) */
+	DARWIN_HAS_TOUCH_GOODIX    = 1u << 5,   /* Goodix GT9916 or FocalTech FT3680 on SPI, wired as touch { } says (drivers/input/goodix.c) */
+	DARWIN_HAS_TOUCH_FT3658U   = 1u << 6,   /* FocalTech FT3658U on SPI, wired as touch { } says (drivers/input/fts.c) */
+	DARWIN_HAS_SPEAKER_AW88261 = 1u << 7,   /* two Awinic AW88261 amplifiers on I2C (drivers/sound/speaker.c, drivers/sound/sound.c) */
+	DARWIN_HAS_HAPTIC_AW86927  = 1u << 8,   /* an Awinic AW86927 vibration motor driver (drivers/input/haptic.c) */
+	DARWIN_HAS_TORCH_PM8350C   = 1u << 9,   /* the flash LED module of a PM8350C (drivers/video/torch.c) */
 	DARWIN_HAS_CAMERA_SM7325   = 1u << 10,  /* cameras on an SM7325's camera blocks, powered by a PM8008, wired as
-	                                         * the board's camera { } says (board/camera.c) */
-	DARWIN_HAS_WIFI_WCN6750    = 1u << 11,  /* a WCN6750 radio on the SoC's own Wi-Fi DSP (board/wifi.c) */
-	DARWIN_HAS_MIC_WCD938X     = 1u << 12,  /* the microphones on a WCD938x codec, through the audio DSP (board/mic.c) */
-	DARWIN_HAS_BLUETOOTH_WCN_UART = 1u << 17, /* Qualcomm Bluetooth over a GENI UART (board/bt_uart.c) */
+	                                         * the board's camera { } says (drivers/media/camera.c) */
+	DARWIN_HAS_WIFI_WCN6750    = 1u << 11,  /* a WCN6750 radio on the SoC's own Wi-Fi DSP (drivers/net/wifi.c) */
+	DARWIN_HAS_MIC_WCD938X     = 1u << 12,  /* the microphones on a WCD938x codec, through the audio DSP (drivers/sound/mic.c) */
+	DARWIN_HAS_BLUETOOTH_WCN_UART = 1u << 17, /* Qualcomm Bluetooth over a GENI UART (drivers/bluetooth/bt_uart.c) */
 	DARWIN_HAS_MODEM_SM7325    = 1u << 18,  /* an SM7325's modem, its packet engine and the SIM as this phone has them
-	                                         * (board/mpss.c, board/ipa.c, board/nas.c, board/cell.c) */
+	                                         * (drivers/modem/mpss.c, drivers/modem/ipa.c, drivers/modem/nas.c, drivers/modem/cell.c) */
 	DARWIN_HAS_IMU_LSM6DSO     = 1u << 19,  /* an ST LSM6DSO accelerometer on I2C, wired and mounted as the board's
-	                                         * imu { } says: the phone's orientation (board/imu.c) */
+	                                         * imu { } says: the phone's orientation (drivers/sensors/imu.c) */
 	DARWIN_HAS_IMU_BMI160      = 1u << 20,  /* ... or a Bosch BMI160 there instead: the same imu { }, the same driver; a
 	                                         * board lists one of the two */
 	DARWIN_HAS_TOUCH_FT5X06    = 1u << 21,  /* a FocalTech controller of the FT5x06 register family (FT5x06, FT5x46,
-	                                         * FT6x36 ...) on I2C, wired as touch-i2c { } says (board/ft5x06.c) */
+	                                         * FT6x36 ...) on I2C, wired as touch-i2c { } says (drivers/input/ft5x06.c) */
 	DARWIN_HAS_TOUCH_SPI       = 1u << 24,  /* a Synaptics TouchComm or a Novatek NT36xxx on SPI, wired as touch { } says;
-	                                         * which of them, the driver asks (board/touch_spi.c) */
+	                                         * which of them, the driver asks (drivers/input/touch_spi.c) */
 	DARWIN_HAS_BLUETOOTH_WCN6750 = 1u << 22, /* a WCN6750's Bluetooth on serial engine 7 of the first QUP, BT_EN on pin 85,
-	                                         * as redwood has it (board/bt_wcn6750.c, board/bt_host.c) */
+	                                         * as redwood has it (drivers/bluetooth/bt_wcn6750.c, drivers/bluetooth/bt_host.c) */
 	DARWIN_HAS_CPUFREQ_SCMI = 1u << 16,     /* CPU performance queries via SCMI */
-	DARWIN_HAS_TOUCH_SYNAPTICS = 1u << 23,  /* a Synaptics TCM touch screen on SPI, wired as touch { } says (board/synaptics.c) */
+	DARWIN_HAS_TOUCH_SYNAPTICS = 1u << 23,  /* a Synaptics TCM touch screen on SPI, wired as touch { } says (drivers/input/synaptics.c) */
 };
 
 /* how the panel's light is set (drivers/video/backlight.c) */
@@ -91,7 +91,7 @@ enum {
 #define DARWIN_TSENS_MAX        8               /* TSENS controllers of a SoC, at most (SM8845 has seven) */
 #define DARWIN_CAMERA_CLOCKS    8               /* MCLKs, and CSI receivers, of a SoC's camera, at most */
 
-/* the layouts of the cores' frequency hardware (soc: cpufreq { block }; board/cpufreq_hw.h) */
+/* the layouts of the cores' frequency hardware (soc: cpufreq { block }; drivers/cpufreq/cpufreq_hw.h) */
 enum {
 	DARWIN_CPUFREQ_EPSS = 0,                /* "epss" (the default): SM8350, SM7325, SC7280 and every chip after */
 	DARWIN_CPUFREQ_OSM  = 1,                /* "osm": the OSM's firmware of the SDM845 to the SM8250 */
@@ -229,7 +229,7 @@ struct darwin_board {
 	/* the modem (board: modem { }): the memory the boot chain's tree keeps for it and for what goes with it */
 	struct {
 		uint32_t memory, memory_size;   /* the modem's image */
-		uint32_t buffer;                /* below 4 GB, for its file systems' sectors (board/mpss.c, rmtfs) */
+		uint32_t buffer;                /* below 4 GB, for its file systems' sectors (drivers/modem/mpss.c, rmtfs) */
 		uint32_t ipa_memory, ipa_memory_size;   /* the IPA's image */
 		const char *ipa_firmware;       /* that image's file, without .mdt */
 	} modem;
@@ -264,7 +264,7 @@ struct darwin_board {
 	/*
 	 * The motion sensor (board: imu { }): an ST LSM6DSO or a Bosch BMI160 (the board's feature says which) on two
 	 * of the SoC's pins, and how the chip is turned on the board -- Darwin's axis i is the chip's axis axis[i] times
-	 * sign[i] (board/sensor_axes_core.h).
+	 * sign[i] (drivers/sensors/sensor_axes_core.h).
 	 */
 	struct {
 		uint8_t sda, scl;               /* its I2C bus's two lines */
@@ -295,13 +295,13 @@ struct darwin_board {
 		const char *io_supply, *analog_supply;  /* regulators by their names in RPMh's command database; NULL: none */
 		uint32_t max_x, max_y;          /* the largest coordinates the controller reports; 0: not said */
 		uint32_t novatek_register[2];   /* a Novatek's registers for its reset and for reading fast, as the phone's tree
-		                                 * says them; 0: the ones usual (board/novatek_ts.h) */
+		                                 * says them; 0: the ones usual (drivers/input/novatek_ts.h) */
 	} touch;
 
 	/*
 	 * A touch controller on I2C (board: touch-i2c { }): two of the SoC's pins for its bus, driven by hand, its
 	 * address there, its interrupt and reset, its supplies and what its reports can say. For the feature
-	 * "touch-ft5x06" (board/ft5x06.c).
+	 * "touch-ft5x06" (drivers/input/ft5x06.c).
 	 */
 	struct {
 		uint8_t sda, scl;               /* its I2C bus's two lines */
@@ -375,7 +375,7 @@ struct darwin_board {
 		uint8_t codec_reset;            /* the SoC's pin the codec's reset is on */
 	} mic;
 
-	/* the Wi-Fi radio (board: wifi { }), for the driver's layer under it (board/lx.c) */
+	/* the Wi-Fi radio (board: wifi { }), for the driver's layer under it (drivers/net/lx.c) */
 	struct {
 		uint32_t radio_model;           /* which radio: 0 a WCN6750 on the SoC's own bus, 1 a WCN6855 on PCIe */
 		uint32_t early_pool_mb;         /* memory in one piece kept for the radio's driver from early on; 0: none */
@@ -420,7 +420,7 @@ struct darwin_board {
 		                                         * next group's as well, unless domains says otherwise */
 		uint32_t domains[DARWIN_CPU_GROUPS];    /* each group's block, where they are not one step apart; 0: by the step */
 		uint8_t domain_cores[DARWIN_CPU_GROUPS]; /* how many cores each group has, in the cores' order; 0: no more */
-		uint8_t block;                          /* the registers' layout: DARWIN_CPUFREQ_* (board/cpufreq_hw.h) */
+		uint8_t block;                          /* the registers' layout: DARWIN_CPUFREQ_* (drivers/cpufreq/cpufreq_hw.h) */
 	} cpufreq;
 
 	/* an emulator's virtio devices on its MMIO transports (soc: virtio { }) */

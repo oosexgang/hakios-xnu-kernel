@@ -1,6 +1,6 @@
 /*
  * Novatek's NT36xxx touch controllers on SPI (NT36523, NT36672, NT36675): what their registers are, the firmware file,
- * and their reports. Nothing of a bus: board/touch_spi.c carries the bytes.
+ * and their reports. Nothing of a bus: drivers/input/touch_spi.c carries the bytes.
  *
  * These are one chip with the panel's driver and keep no firmware: whoever starts them puts it in their memory first,
  * from the file the phone's vendor partition has. The chip checks what arrived against the file's own checksums.
