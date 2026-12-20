@@ -255,15 +255,6 @@ apfs_unlock(struct apfs_mount *am)
 	apfs_unlock_inner(am);
 }
 
-/* The inode record of the object a vnode stands for. */
-static int
-apfs_vp_inode(vnode_t vp, struct apfs_inode *ino)
-{
-	struct apfs_node *an = APFS_VP(vp);
-
-	return apfs_inode_get(&an->an_mount->am_vol, an->an_id, ino);
-}
-
 /* ------------------------------------------------------------------ lookup */
 
 static int
