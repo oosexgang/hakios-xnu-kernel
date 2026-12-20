@@ -39,7 +39,7 @@ ml_io_map_unmappable(vm_offset_t phys, vm_size_t size, unsigned int flags __unus
 }
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
-/* the CPU frequency driver's own quiet (board/cpufreq.c), asked for before DDR's */
+/* the CPU frequency driver's own quiet (drivers/cpufreq/cpufreq.c), asked for before DDR's */
 static unsigned cpufreq_quiesced;
 void darwin_cpufreq_quiesce(void);
 void darwin_cpufreq_quiesce(void) { cpufreq_quiesced++; }

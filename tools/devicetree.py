@@ -450,7 +450,7 @@ def from_dts(text, panel=None):
             if tiles:
                 # (Linux's pinctrl drivers of such a chip give each pin the tile it is in: GPIO n is not 0x1000 n into one)
                 notes.append(f'the pin controller {node.name} has its pins in tiles ({", ".join(tiles)}): pins {{ }} and '
-                             'board/tlmm.h know one block, GPIO n 0x1000 n into it, so pins { } is left out, and the part '
+                             'drivers/soc/tlmm.h know one block, GPIO n 0x1000 n into it, so pins { } is left out, and the part '
                              'drivers that drive pins are not for this chip yet (Documentation/chipsets.md)')
             elif len(reg) in (2, 4):              # one cell an address, or two
                 base, size = (reg[0], reg[1]) if len(reg) == 2 else (reg[0] << 32 | reg[1], reg[2] << 32 | reg[3])

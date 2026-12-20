@@ -5,7 +5,7 @@
  * On an iPhone 11 BlueTool boots the Broadcom module: it asks MobileGestalt who made the Wi-Fi (kMGQWifiVendor, from the
  * AppleOLYHAL service of Apple's Wi-Fi driver), picks that module's boot script and firmware, and sends them down the
  * UART. This phone's Bluetooth is a WCN6750's, which the kernel brings up itself -- powered, given the phone's own
- * patch and NVM, and handed to Darwin (board/bt_wcn6750.c) -- and there is no AppleOLYHAL: MobileGestalt waits for it
+ * patch and NVM, and handed to Darwin (drivers/bluetooth/bt_wcn6750.c) -- and there is no AppleOLYHAL: MobileGestalt waits for it
  * five seconds at a time, BlueTool says "No WiFi" and asks again, and bluetoothd, waiting for the answer to its "boot"
  * on its own queue, answers nobody meanwhile -- Settings hung in -[CBXpcConnection _sendBarrier] once it went to the
  * background.
@@ -74,7 +74,10 @@ say(const char *format, ...)
 	}
 }
 
-/* the kernel's controller: 0 none, 1 coming up, 2 Darwin's, 3 identified only, -1 failed (board/bt_wcn6750.c); -2 no such sysctl */
+/*
+ * the kernel's controller: 0 none, 1 coming up, 2 Darwin's, 3 identified only, -1 failed (drivers/bluetooth/bt_wcn6750.c); -2 no such
+ * sysctl
+ */
 static int
 bt_state(void)
 {

@@ -14,11 +14,11 @@ struct darwin_qrtr_ops;
 void darwin_ssc_dsp_up(const struct darwin_qrtr_ops *transport);
 /* Before the DSP goes: the streams stopped and the port given back. */
 void darwin_ssc_dsp_down(void);
-/* The sensors' domain on the audio DSP served its files over FastRPC (board/fastrpc.c, boot-arg sensors=1). */
+/* The sensors' domain on the audio DSP served its files over FastRPC (drivers/soc/fastrpc.c, boot-arg sensors=1). */
 void darwin_fastrpc_dsp_up(void);
 void darwin_fastrpc_dsp_down(void);
 void darwin_fastrpc_input(const uint8_t *data, uint32_t length);        /* a message on its channel (the link's thread) */
-/* Its channel, "fastrpcglink-apps-dsp" (board/adsp.c). */
+/* Its channel, "fastrpcglink-apps-dsp" (drivers/soc/adsp.c). */
 bool darwin_adsp_fastrpc_open(void);
 int darwin_adsp_fastrpc_send(const void *message, uint32_t length);
 

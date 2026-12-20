@@ -744,7 +744,7 @@ say_radio(struct ath11k_base *ab)
 static struct ath11k_base *volatile driver;	/* the driver, while it is up: between lx_start() and lx_stop() */
 
 /*
- * lx_start() runs on the steps' thread and lx_stop() on whoever ends the run (board/wifi.c), so a stop can come while a
+ * lx_start() runs on the steps' thread and lx_stop() on whoever ends the run (drivers/net/wifi.c), so a stop can come while a
  * start is on its way. Under lx_os_lock(): that a start is, and that a stop has come meanwhile. The start then goes no
  * further and takes down what it has brought up, and the stop waits for it to have done so. The frames lx_transmit()
  * has in the driver are counted, so that the driver is not taken down under one.
@@ -848,7 +848,7 @@ bring_up(void)
 	 * The rest happens on the driver's own threads, until core.c has been through its start (it
 	 * says so with the flag below, whether that went well or not) or the exchange has failed.
 	 * It went well if the bus is still up: core.c stops it where it gives up. A run that ends
-	 * meanwhile ("wifi_ending", board/wifi.c), or an lx_stop() that comes, does not wait for it:
+	 * meanwhile ("wifi_ending", drivers/net/wifi.c), or an lx_stop() that comes, does not wait for it:
 	 * what was started is wound down below, before the DSP under it is shut down.
 	 */
 	began = lx_os_nanoseconds();

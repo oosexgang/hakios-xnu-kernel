@@ -1523,7 +1523,7 @@ class DeviceTree(Sandbox):
                                             'reg-names = "east", "north", "south"; gpio-controller; }; }; };')
         self.assertNotIn('pins', soc)
         self.assertIn('the pin controller pinctrl@3400000 has its pins in tiles (east, north, south): pins { } and '
-                      'board/tlmm.h know one block', '\n'.join(notes))
+                      'drivers/soc/tlmm.h know one block', '\n'.join(notes))
         # one block, as Linux's trees of the later chips have it: taken
         soc, _, notes = devicetree.from_dts('/ { soc { #address-cells = <2>; #size-cells = <2>; pinctrl@f100000 { '
                                             'compatible = "qcom,sm0280-tlmm"; reg = <0 0x0f100000 0 0x300000>; '

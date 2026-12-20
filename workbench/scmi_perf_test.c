@@ -522,7 +522,7 @@ failed_raise_not_raised_by_thermal(void)
 	CHECK(darwin_scmi_perf_domain(0, &found, &top) && top == 3000, "a raised one handed on with its top: %u", top);
 	if (darwin_scmi_perf_domain(1, &found, &top)) {
 		CHECK(top == found && found == 1001, "the one not raised: its top the level found: %u..%u", found, top);
-		/* (thermal's first step, as board/thermal.c asks it) */
+		/* (thermal's first step, as drivers/power/thermal.c asks it) */
 		darwin_scmi_perf_set(1, th_row(top, found, 1));
 	}
 	CHECK(levels[1] == 1001, "thermal's first step leaves it where it was found: %u", levels[1]);

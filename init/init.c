@@ -1048,7 +1048,7 @@ static int host_rtc_offset_known;
 
 /*
  * var_apfs=1: /private/var is the data volume on the flash, as on a phone -- an APFS volume in darwin from block
- * 3145728 to its end (the kernel's /dev/ufs_darwin_var, board/ufs.c), written by the kernel itself
+ * 3145728 to its end (the kernel's /dev/ufs_darwin_var, drivers/storage/ufs.c), written by the kernel itself
  * (fs/apfs/apfs_rw.c) and committed as it goes, instead of a memory filesystem packed into the store and
  * unpacked again (var_store). The first time, that stretch is no container yet: it gets the empty one this image
  * carries (/etc/var-apfs.tmpl, tools/apfs/mkvarapfs.py: the 79 blocks mkapfs writes), and then the store's

@@ -1,6 +1,6 @@
 /*
  * The CPU frequency driver itself (drivers/cpufreq/cpufreq.c), run as a host program
- * against a model of the frequency block, EPSS's or the OSM's (board/cpufreq_hw.h): a frequency table, a
+ * against a model of the frequency block, EPSS's or the OSM's (drivers/cpufreq/cpufreq_hw.h): a frequency table, a
  * "row wanted" register and an enable bit for each group of cores, where the board's SoC file says they are
  * and laid out as it says. What is tested: every group that has a core of the
  * kernel's is asked for the top row of its own table, a group without one is left alone, and nothing
@@ -101,12 +101,12 @@ void darwin_cpufreq_init(void);
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
-/* the kernel's log beside the console (board/input.c): what the parking of the small cores says there is not looked at */
+/* the kernel's log beside the console (drivers/input/input.c): what the parking of the small cores says there is not looked at */
 void darwin_tl(const char *format, ...) __printflike(1, 2);
 void darwin_tl(const char *format __unused, ...) {}
 
 /*
- * (cpu_gov=0 in every scenario that raises the clocks: the governor board/cpufreq.c starts after them looks at the
+ * (cpu_gov=0 in every scenario that raises the clocks: the governor drivers/cpufreq/cpufreq.c starts after them looks at the
  * cores' load in a thread of its own, and here, where no core is ever busy, would take the rows down while a
  * scenario reads them. What is checked is what the driver sets at its start.)
  */

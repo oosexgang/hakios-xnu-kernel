@@ -99,7 +99,7 @@ void darwin_sound_dsp_down(void) { }
 void darwin_sound_quiesce(void) { }
 void darwin_mic_dsp_up(void) { }
 void darwin_mic_dsp_down(void) { }
-/* the sensor hub's two drivers (board/ssc.c, board/fastrpc.c), with sensors=1: not under test here */
+/* the sensor hub's two drivers (drivers/sensors/ssc.c, drivers/soc/fastrpc.c), with sensors=1: not under test here */
 struct darwin_qrtr_ops;
 void darwin_ssc_dsp_up(const struct darwin_qrtr_ops *transport __unused) { }
 void darwin_ssc_dsp_down(void) { }

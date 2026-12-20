@@ -81,7 +81,7 @@ CAMCC_LISTS = ('mclk_rcg', 'mclk_branch', 'csiphy_branch', 'csiphy_timer_rcg', '
 CAMCC_PLLS = {'pll0_config': 9, 'pll2_config': 5}
 CAMCC_SOURCES = ('pll0_even_source', 'pll0_odd_source', 'pll2_source')
 
-# the layouts of the cores' frequency hardware (board/cpufreq_hw.h): EPSS (the default), the OSM's firmware before it;
+# the layouts of the cores' frequency hardware (drivers/cpufreq/cpufreq_hw.h): EPSS (the default), the OSM's firmware before it;
 # and how far into a group's block each reaches (its last register, the row wanted, and 4)
 CPUFREQ_BLOCKS = ('epss', 'osm')
 CPUFREQ_EXTENT = {'epss': 0x324, 'osm': 0x924}
@@ -124,7 +124,7 @@ SOC_SCHEMA = {
 SUPPLY = re.compile(r'ldo([1-7]) (\d{3,4})mV|gpio(\d{1,3}) (\d{3,4})mV (\d{1,4})us')
 # the supply a lens motor may need switched on: an RPMh regulator by its name in the command database, at a voltage
 FOCUS_SUPPLY = re.compile(r'([a-z]{3,4}[a-z]?[0-9]{1,2}) (\d{3,4})mV')
-# the sensor chips the camera driver knows (board/camera.c, chips[]: their registers, colour order and gains)
+# the sensor chips the camera driver knows (drivers/media/camera.c, chips[]: their registers, colour order and gains)
 CAMERA_CHIPS = ('OV02B10', 'S5KHM2SD', 'OV16A1Q', 'S5K4H7')
 CAMERA_SENSOR = {'name': (str, True), 'chip': (CAMERA_CHIPS, True), 'cci': ([int], True), 'pins': ([int], True),
                  'reset': (int, True), 'mclk': (int, True), 'mclk_pin': (int, True), 'csiphy': (int, True),
@@ -147,7 +147,7 @@ BOARD_SCHEMA = {
               'interrupt': (int, True), 'reset': (int, False), 'io_supply': (str, False), 'analog_supply': (str, False),
               'analog_enable': (int, False), 'vendor_pins': ([int], False), 'coordinates': ([int], False),
               'novatek_registers': ([int], False)},
-    # a touch controller on two of the SoC's pins as I2C (board/ft5x06.c): nothing of a serial engine's
+    # a touch controller on two of the SoC's pins as I2C (drivers/input/ft5x06.c): nothing of a serial engine's
     'touch_i2c': {'sda': (int, True), 'scl': (int, True), 'interrupt': (int, True), 'reset': (int, True),
                   'address': (int, True), 'contacts': (int, True), 'coordinates': ([int], True),
                   'io_supply': (str, False), 'analog_supply': (str, False), 'analog_millivolts': (int, False),
@@ -256,16 +256,16 @@ TOUCH_NEEDS = {'touch-goodix': ('reset', 'io_supply', 'analog_enable', 'vendor_p
 # the touch controllers' drivers, each a feature: a board has one controller, and lists the one to begin with (board/
 # drivers.c starts it, and goes on to the others on SPI when nobody answers)
 TOUCH_CHIPS = ('touch-goodix', 'touch-ft3658u', 'touch-spi', 'touch-synaptics', 'touch-ft5x06')
-# what a chip of the FT5x06 family can say (board/ft5x06_report.h): so many fingers, coordinates of 12 bits; and the
+# what a chip of the FT5x06 family can say (drivers/input/ft5x06_report.h): so many fingers, coordinates of 12 bits; and the
 # analog supply its data sheets allow, 2.6 to 3.6 V
 FT5X06_CONTACTS, FT5X06_COORDINATE_MAX, FT5X06_ANALOG_MV = 10, 0xfff, (2600, 3600)
-MODEM_BUFFER_SIZE = 0x280000    # (board/rmtfs.c: RMTFS_BUFFER_SIZE)
+MODEM_BUFFER_SIZE = 0x280000    # (drivers/modem/rmtfs.c: RMTFS_BUFFER_SIZE)
 GPU_SPEEDS = 5          # (struct darwin_board: gpu.speeds_khz)
-# the accelerometer's ranges an LSM6DSO has (board/lsm6dso_core.h), in g; a BMI160 has the same four (board/bmi160_core.h)
+# the accelerometer's ranges an LSM6DSO has (drivers/sensors/lsm6dso_core.h), in g; a BMI160 has the same four (drivers/sensors/bmi160_core.h)
 IMU_FULL_SCALES = (2, 4, 8, 16)
-# the motion sensor's chips, each a feature: board/imu.c drives the one the board lists, on the one [imu]
+# the motion sensor's chips, each a feature: drivers/sensors/imu.c drives the one the board lists, on the one [imu]
 IMU_CHIPS = ('imu-lsm6dso', 'imu-bmi160')
-# one of Darwin's axes as the chip's: "x", "-y", ... (imu { } mount; board/sensor_axes_core.h)
+# one of Darwin's axes as the chip's: "x", "-y", ... (imu { } mount; drivers/sensors/sensor_axes_core.h)
 IMU_AXIS = re.compile(r'([+-]?)([xyz])')
 
 
@@ -957,7 +957,7 @@ def load(problems=None):
         if isinstance(bus, int) and bus not in (0, 1):
             problems.add(rel, f'soc.dtsi [spmi]: bus is {bus}: a version 7 arbiter has the buses 0 and 1 (qcom,bus-id)')
         elif bus == 1 and soc['spmi'].get('channel_map'):
-            # (board/spmi.h takes neither: a version 8 arbiter's second bus has tables of its own, which nothing here reads)
+            # (drivers/soc/spmi.h takes neither: a version 8 arbiter's second bus has tables of its own, which nothing here reads)
             problems.add(rel, 'soc.dtsi [spmi]: bus = 1 is for a version 7 arbiter, channel_map for a version 8 one: '
                               'the second bus of a version 8 arbiter is not known to the drivers')
         if 'rtc' in data and 'spmi' not in soc:

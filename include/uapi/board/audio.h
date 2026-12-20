@@ -27,7 +27,7 @@
  * ioctl(DARWIN_AUDIO_SET_VOLUME): the speakers' volume, as Darwin sets it on the plug-in's volume
  * control -- how many eighths of a dB under the loudest they may play, and whether they are
  * muted (Darwin's volume at 0). The loudest is the kernel's to say (on the phone: Android's own
- * level less sound_below, board/sound.c); the plug-in only says how far under it.
+ * level less sound_below, drivers/sound/sound.c); the plug-in only says how far under it.
  */
 #include <sys/ioccom.h>
 

@@ -929,7 +929,7 @@ station_open(struct lx_radio *radio)
  * A frame whose Michael check failed (TKIP, which only the group's frames can be ciphered with here): somebody may be
  * trying keys against the group's. Twice within 60 s and the station does what TKIP's countermeasures ask (IEEE
  * 802.11-2020, TKIP countermeasures procedures): it leaves the network -- the access point told so, deauthentication with
- * reason 14, Michael's check failed -- and joins none for 60 s: station_join() refuses until then (board/sta.c, which joins
+ * reason 14, Michael's check failed -- and joins none for 60 s: station_join() refuses until then (drivers/net/sta.c, which joins
  * the network of the file again once it is lost, tries again later). The report of the failure that a station also sends
  * the access point, an EAPOL-Key frame with its error bit, is not sent.
  */
