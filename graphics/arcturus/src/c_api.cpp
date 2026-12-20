@@ -334,7 +334,7 @@ void bootProgressFrom(Transport& t) {
 #endif
 
 // The processor asked for by name (ARCTURUS_ENGINE_PROCESSOR=1), to see the two side by side. Who wants it only where there is
-// no GPU for this engine opens it after arcturus_engine_open() has refused (ArcturusEngineCA.m, hm_open_device()).
+// no GPU for this engine opens it after arcturus_engine_open() has refused (runtime/plugin/device.m, hm_open_device()).
 static bool processorAskedFor() {
     const char* e = getenv("ARCTURUS_ENGINE_PROCESSOR");
     return e != nullptr && e[0] != 0 && strcmp(e, "0") != 0;

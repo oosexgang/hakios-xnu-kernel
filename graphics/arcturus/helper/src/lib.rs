@@ -311,7 +311,7 @@ pub fn doctor_check(repo_root: &Path) -> Vec<(&'static str, bool)> {
         ("graphics/arcturus/Makefile", "graphics/arcturus/Makefile"),
         ("graphics/arcturus/assets/banner.jpg", "graphics/arcturus/assets/banner.jpg"),
         ("graphics/arcturus/runtime/ArcturusEngine.plist", "graphics/arcturus/runtime/ArcturusEngine.plist"),
-        ("graphics/arcturus/runtime/ArcturusEngineCA.m", "graphics/arcturus/runtime/ArcturusEngineCA.m"),
+        ("graphics/arcturus/runtime/plugin/plugin.h", "graphics/arcturus/runtime/plugin/plugin.h"),
         ("graphics/arcturus/src/compiler.cpp", "graphics/arcturus/src/compiler.cpp"),
         ("darwin/userland/arcturus.sh", "darwin/userland/arcturus.sh"),
         ("darwin/userland/inject_shader_hud.m", "darwin/userland/inject_shader_hud.m"),

@@ -44,7 +44,7 @@ week before these were 20 frames a second everywhere and 31–36 ms for the home
 | The plug-in's name | `IOAcceleratorES` in `MiniIOMobileFramebuffer.cpp` | with `metal=1`: `MetalPluginName` = DarwinMetal, `MetalPluginClassName` = DarwinMetalDevice. User space may remove them (an empty string) to go back to the software renderer without a reboot |
 | The driver | `graphics/arcturus/` (darwin-metal, with its history) | Metal's command model on the Adreno: blits, compute, the render pass, textures, IOSurface textures. Its tests run against a fake GPU; `make test` |
 | The compiler | `graphics/arcturus/tools/mesa/air` and `graphics/arcturus/src/compiler.cpp` | Apple's AIR to NIR (our front end), NIR to ir3 (Mesa), inside the driver, at pipeline creation |
-| The plug-in | `graphics/arcturus/runtime/ArcturusEngineCA.m` | the `MTLDevice` and its objects as Metal's private base classes want them, over the driver; the one that serves CoreAnimation |
+| The plug-in | `graphics/arcturus/runtime/plugin/` | the `MTLDevice` and its objects as Metal's private base classes want them, over the driver; the one that serves CoreAnimation |
 | Mesa for the phone | `graphics/arcturus/tools/mk-mesa.sh` | Mesa 25.0.7's compiler archives, cross-built arm64e |
 | Mesa for this machine | `graphics/arcturus/tools/mk-mesa-host.sh` | the same with the front end, for `make test MESA=1` and `make sweep MESA=1` |
 | The bundle | `darwin/userland/arcturus.sh` | the plug-in over the driver and Mesa, arm64e, pacstrip, ldid → `$OBJ/DarwinMetal` |
