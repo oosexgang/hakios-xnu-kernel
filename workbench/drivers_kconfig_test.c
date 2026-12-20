@@ -17,7 +17,7 @@ static char started[1024];
 STARTS(darwin_bt_uart_init)
 STARTS(darwin_bt_wcn6750_init) STARTS(darwin_hid_init)
 STARTS(darwin_scmi_perf_init)
-STARTS(darwin_input_init) STARTS(darwin_cpufreq_init) STARTS(darwin_virtio_input_init) STARTS(darwin_fts_init)
+STARTS(darwin_input_init) STARTS(darwin_cpufreq_init) STARTS(darwin_virtio_input_init) STARTS(darwin_fts_init) STARTS(darwin_synaptics_init)
 STARTS(darwin_ft5x06_init) STARTS(darwin_touch_spi_init)
 STARTS(darwin_goodix_init) STARTS(darwin_prof_start) STARTS(darwin_buttons_init) STARTS(darwin_rtc_init) STARTS(darwin_battery_init)
 STARTS(darwin_ufs_init) STARTS(darwin_net_init) STARTS(darwin_adreno_init) STARTS(darwin_backlight_init)

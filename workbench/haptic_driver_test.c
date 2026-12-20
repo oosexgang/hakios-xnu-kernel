@@ -203,6 +203,7 @@ phone(const char *name, uint16_t chip)
 	memset(device.reg, 0, sizeof(device.reg));
 	device.reg[0x57] = (uint8_t)(chip >> 8);
 	device.reg[0x58] = (uint8_t)chip;
+	device.reg[0x64] = 0x40;                /* (an AW8622x has this bit clear, and nothing of its own at 0x57) */
 	device.written = chip_written;
 	device.read = chip_read;
 	device.streams = true;

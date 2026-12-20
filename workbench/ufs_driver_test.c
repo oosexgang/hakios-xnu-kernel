@@ -18,7 +18,7 @@ void loader_log_putc(char c);
 
 /* what the driver says, kept where logged() looks */
 static void
-said(const char *format, ...)
+note(const char *format, ...)
 {
 	char line[768];
 	va_list arguments;
@@ -36,7 +36,7 @@ said(const char *format, ...)
 #pragma GCC diagnostic ignored "-Wformat"
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #pragma GCC diagnostic ignored "-Wunused-variable"
-#define printf said
+#define printf note
 #include "board/board.c"
 #include "board/ufs.c"
 #undef printf                           /* (the driver's is its own: what the test prints is the test's) */

@@ -670,7 +670,8 @@ backend_from_boot_arg(void)
 	CHECK(m.accesses == 0, "and the DSI controller is left alone: %u accesses", m.accesses);
 }
 
-/* a DCS profile that cannot be right -- three bytes a level, or no range -- is refused, and nothing sent */
+/* a DCS profile that cannot be right -- three bytes a level, or no range -- is refused: nothing is sent to the panel, and
+ * the picture is darkened instead */
 static void
 incomplete_profile(void)
 {
@@ -678,7 +679,7 @@ incomplete_profile(void)
 	boot_args = "backlight=2 bl_bytes=3";
 	darwin_backlight_init();
 	usleep(100000);
-	CHECK(logged("no complete DCS profile") && strcmp(get_string("backend"), "none") == 0, "refused: %s", log_text);
+	CHECK(logged("no complete DCS profile") && strcmp(get_string("backend"), "soft") == 0, "refused: %s", log_text);
 	CHECK(m.sent_n == 0, "nothing sent: %u", m.sent_n);
 }
 
@@ -690,7 +691,7 @@ no_controller(void)
 	boot_args = "backlight=2 bl_dsi=0";
 	darwin_backlight_init();
 	usleep(100000);
-	CHECK(logged("no complete DCS profile") && strcmp(get_string("backend"), "none") == 0, "refused: %s", log_text);
+	CHECK(logged("no complete DCS profile") && strcmp(get_string("backend"), "soft") == 0, "refused: %s", log_text);
 	CHECK(m.sent_n == 0 && m.accesses == 0, "nothing sent or touched: %u, %u", m.sent_n, m.accesses);
 }
 
@@ -701,7 +702,7 @@ no_range(void)
 	boot_args = "backlight=2 bl_min=100 bl_max=100";
 	darwin_backlight_init();
 	usleep(100000);
-	CHECK(logged("no complete DCS profile") && strcmp(get_string("backend"), "none") == 0, "refused: %s", log_text);
+	CHECK(logged("no complete DCS profile") && strcmp(get_string("backend"), "soft") == 0, "refused: %s", log_text);
 }
 
 /* a lowest number of 0 (the slider's lowest a black panel) is refused */
@@ -712,7 +713,7 @@ lowest_is_dark(void)
 	boot_args = "backlight=2 bl_min=0";
 	darwin_backlight_init();
 	usleep(100000);
-	CHECK(logged("no complete DCS profile") && strcmp(get_string("backend"), "none") == 0, "refused: %s", log_text);
+	CHECK(logged("no complete DCS profile") && strcmp(get_string("backend"), "soft") == 0, "refused: %s", log_text);
 	CHECK(m.sent_n == 0, "nothing sent: %u", m.sent_n);
 }
 
@@ -724,7 +725,7 @@ one_byte_too_few(void)
 	boot_args = "backlight=2 bl_bytes=1";
 	darwin_backlight_init();
 	usleep(100000);
-	CHECK(logged("no complete DCS profile") && strcmp(get_string("backend"), "none") == 0, "refused: %s", log_text);
+	CHECK(logged("no complete DCS profile") && strcmp(get_string("backend"), "soft") == 0, "refused: %s", log_text);
 	CHECK(m.sent_n == 0, "nothing sent: %u", m.sent_n);
 }
 
