@@ -39,16 +39,13 @@ static int reset_high = 1;
 /* the pins, the clock controller's votes and RPMh, once a scenario has the driver map them (after the driver: model_*()) */
 static uint32_t model_rd(vm_offset_t address);
 static void model_wr(vm_offset_t address, uint32_t value);
-static vm_offset_t model_database(vm_offset_t phys);
 
 uint32_t darwin_test_rd(vm_offset_t address) { return model_rd(address); }
 void darwin_test_wr(vm_offset_t address, uint32_t value) { if (address == reset_io) { reset_high = (value >> 1) & 1; } model_wr(address, value); }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
-vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { return model_database(phys); }
+vm_offset_t ml_io_map_wcomb(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 void darwin_tl(const char *format __unused, ...) { }
-static unsigned rpmh_locks;             /* (taken in a thread's context; at the run's end, where the other cores are stopped, not) */
-void darwin_rpmh_lock(void) { rpmh_locks++; }
-void darwin_rpmh_unlock(void) { }
+#include "regulator_model.h"
 static volatile uint32_t absent;                /* what darwin_touch_absent() was told: nobody here, the next driver */
 void darwin_touch_absent(uint32_t feature) { absent |= feature; }
 
@@ -791,8 +788,6 @@ focaltech_fallen_silent(void)
 
 /* ---- the driver's thread: the pins, the clock votes and RPMh modelled; the chip answers on the pins driven by hand ---- */
 
-#define LDO             0x4a000         /* where the command database says the I/O supply's regulator is */
-
 static struct {
 	uint32_t cfg[256], io[256];
 	uint32_t int_level;                     /* what the interrupt line reads (0: a report waits) */
@@ -804,28 +799,14 @@ static struct {
 } pin;
 
 static struct {
-	bool busy, deaf;                        /* the slot set never idle; RPMh never says done */
-	uint32_t control, irq_status, enabled, address[16], data[16];
-	unsigned triggers;
-	bool supply_on, withdrawn;
+	bool busy;                              /* RPMh's slots never idle: no request is sent */
+	bool on, withdrawn;
+	unsigned asked;
 	bool cs_high_at_off;                    /* chip select driven high when the supply was withdrawn */
-} rpmh;
+} supply;
 
 static uint32_t gcc_vote;
 static uint32_t gcc_se_cfg;     /* the serial engine's RCG's configuration (its update is taken at once: it reads 0) */
-
-static union {
-	struct cmd_db_header header;
-	uint8_t bytes[0x20000];
-} database;
-
-static vm_offset_t
-model_database(vm_offset_t phys)
-{
-	const struct darwin_board *b = darwin_board();
-
-	return b != NULL && phys == b->rpmh.cmd_db ? (vm_offset_t)&database : phys;
-}
 
 static bool
 driven_high(unsigned n)
@@ -836,7 +817,26 @@ driven_high(unsigned n)
 static bool
 chip_on(void)
 {
-	return pin.present && rpmh.supply_on && driven_high(PIN_AVDD) && driven_high(PIN_RESET);
+	return pin.present && supply.on && driven_high(PIN_AVDD) && driven_high(PIN_RESET);
+}
+
+/* the I/O supply's regulator, the only one the driver asks for */
+static uint32_t regulator_at(const char *name) { return strcmp(name, "ldoc2") == 0 ? 0x4a000 : 0; }
+
+static const char *
+regulator_asked(const uint32_t *address, const uint32_t *value, unsigned count)
+{
+	if (supply.busy) {
+		return "the command slots stay busy";
+	}
+	CHECK(address[count == 3] == 0x4a004, "its enable, at %#x", address[count == 3]);
+	supply.asked++;
+	supply.on = value[count == 3] != 0;
+	if (!supply.on) {
+		supply.withdrawn = true;
+		supply.cs_high_at_off = driven_high(PIN_CS);
+	}
+	return NULL;
 }
 
 /* the bit the chip puts on its data-out pin for the bit just clocked */
@@ -854,8 +854,6 @@ chip_out(void)
 static uint32_t
 model_rd(vm_offset_t address)
 {
-	const struct darwin_board *b = darwin_board();
-
 	if (tlmm != 0 && address >= tlmm && address < tlmm + TLMM_SIZE) {
 		unsigned n = (unsigned)((address - tlmm) / 0x1000);
 
@@ -870,22 +868,12 @@ model_rd(vm_offset_t address)
 	if (gcc != 0 && address == GCC_SE_CFG) {
 		return gcc_se_cfg;
 	}
-	if (b != NULL && address == b->rpmh.rsc) {
-		return 0x00020000;              /* (a version 2 sequencer) */
-	}
-	if (b != NULL && address >= b->rpmh.rsc + b->rpmh.tcs_offset && address < b->rpmh.rsc + b->rpmh.tcs_offset + 0x2a0) {
-		uint32_t reg = (uint32_t)(address - b->rpmh.rsc - b->rpmh.tcs_offset);
-
-		return reg == 0x18 ? !rpmh.busy : reg == 0x04 ? rpmh.irq_status : reg == 0x14 ? rpmh.control : 0;
-	}
 	return 0;
 }
 
 static void
 model_wr(vm_offset_t address, uint32_t value)
 {
-	const struct darwin_board *b = darwin_board();
-
 	if (tlmm != 0 && address >= tlmm && address < tlmm + TLMM_SIZE) {
 		unsigned n = (unsigned)((address - tlmm) / 0x1000);
 
@@ -893,7 +881,7 @@ model_wr(vm_offset_t address, uint32_t value)
 			pin.cfg[n] = value;
 			if (n == PIN_INT && (value & 3) == PULL_UP) {
 				pin.int_pulled_up = true;
-				pin.int_pulled_unpowered |= !rpmh.supply_on;
+				pin.int_pulled_unpowered |= !supply.on;
 			}
 			return;
 		}
@@ -919,48 +907,12 @@ model_wr(vm_offset_t address, uint32_t value)
 		gcc_se_cfg = value;
 		return;
 	}
-	if (b != NULL && address >= b->rpmh.rsc + b->rpmh.tcs_offset && address < b->rpmh.rsc + b->rpmh.tcs_offset + 0x2a0) {
-		uint32_t reg = (uint32_t)(address - b->rpmh.rsc - b->rpmh.tcs_offset);
-
-		if (reg == 0x14) {
-			if (!(rpmh.control & 1u << 24) && (value & 1u << 24) && (value & 1u << 16)) {
-				rpmh.triggers++;
-				for (unsigned c = 0; c < 16; c++) {
-					if ((rpmh.enabled & 1u << c) && rpmh.address[c] == LDO + 4) {
-						rpmh.supply_on = rpmh.data[c] != 0;
-						if (!rpmh.supply_on) {
-							rpmh.withdrawn = true;
-							rpmh.cs_high_at_off = driven_high(PIN_CS);
-						}
-					}
-				}
-				if (!rpmh.deaf) {
-					rpmh.irq_status |= 1;
-				}
-			}
-			rpmh.control = value;
-		} else if (reg == 0x08) {
-			rpmh.irq_status &= ~value;
-		} else if (reg == 0x1c) {
-			rpmh.enabled = value;
-		} else if (reg >= 0x30 && (reg - 0x30) / 20 < 16) {
-			unsigned c = (reg - 0x30) / 20;
-
-			if ((reg - 0x30) % 20 == 4) {
-				rpmh.address[c] = value;
-			} else if ((reg - 0x30) % 20 == 8) {
-				rpmh.data[c] = value;
-			}
-		}
-	}
 }
 
-/* the phone with its pins at rest, the M AHB clock's vote already taken (by the firmware), and RPMh's database */
+/* the phone with its pins at rest, the M AHB clock's vote already taken (by the firmware) */
 static void
 wired_phone(bool present)
 {
-	struct cmd_db_entry *entry = (struct cmd_db_entry *)database.header.data;
-
 	phone();
 	fake_delay_divisor = 100;
 	boot_args = "touchscreen=1";
@@ -970,18 +922,8 @@ wired_phone(bool present)
 	}
 	pin.int_level = 0;
 	pin.present = present;
-	memset(&rpmh, 0, sizeof(rpmh));
+	memset(&supply, 0, sizeof(supply));
 	gcc_vote = 1u << 20;
-	memset(&database, 0, sizeof(database));
-	database.header.magic[0] = 0xdb;
-	database.header.magic[1] = 0x30;
-	database.header.magic[2] = 0x03;
-	database.header.magic[3] = 0x0c;
-	database.header.slave[0].id = CMD_DB_VRM;
-	database.header.slave[0].data_offset = 0x100;
-	database.header.slave[0].count = 1;
-	memcpy(entry->id, "ldoc2", 5);
-	entry->address = LDO;
 	report(0, 0);
 	described(LISTS_END + 144, 1080, 2400);
 }
@@ -992,8 +934,6 @@ mapped(void)
 {
 	tlmm = TLMM_PHYS;
 	gcc = GCC_PHYS;
-	rsc = RSC_PHYS;
-	cmd_db = (vm_offset_t)&database;
 }
 
 static bool
@@ -1011,10 +951,10 @@ int_pull_up_waits_for_supply(void)
 {
 	wired_phone(true);
 	mapped();
-	rpmh.busy = true;
+	supply.busy = true;
 	CHECK(!power_on(), "not powered");
 	CHECK(!pin.int_pulled_up, "the interrupt line pulled up into a chip without its supply (configuration %#x)", pin.cfg[PIN_INT]);
-	rpmh.busy = false;
+	supply.busy = false;
 	CHECK(power_on(), "powered: %s", log_text);
 	CHECK(pin.int_pulled_up && !pin.int_pulled_unpowered, "pulled up only once the supply is on: %u, %u", pin.int_pulled_up,
 	    pin.int_pulled_unpowered);
@@ -1040,8 +980,8 @@ powered_down(const char *when)
 	    pin.io[PIN_RESET]);
 	CHECK((pin.cfg[PIN_AVDD] & CFG_OUTPUT) && !(pin.io[PIN_AVDD] & 2), "%s: the analog supply off (%#x, %#x)", when,
 	    pin.cfg[PIN_AVDD], pin.io[PIN_AVDD]);
-	CHECK(rpmh.withdrawn && !rpmh.supply_on, "%s: the I/O supply's request withdrawn (%u triggers)", when, rpmh.triggers);
-	CHECK(rpmh.cs_high_at_off, "%s: chip select raised while the chip still had its supply", when);
+	CHECK(supply.withdrawn && !supply.on, "%s: the I/O supply's request withdrawn (%u requests)", when, supply.asked);
+	CHECK(supply.cs_high_at_off, "%s: chip select raised while the chip still had its supply", when);
 	CHECK((pin.cfg[PIN_INT] & 3) == PULL_NONE, "%s: the interrupt line no longer pulled up (%#x)", when, pin.cfg[PIN_INT]);
 	CHECK(gcc_vote == 1u << 20, "%s: the votes this driver took given back, the firmware's kept: %#x", when, gcc_vote);
 	let_go(when);
@@ -1059,7 +999,7 @@ not_found_powered_down(void)
 	}
 	CHECK(absent == DARWIN_HAS_TOUCH_GOODIX, "the next driver sent for: %#x", absent);
 	usleep(20 * 1000);
-	CHECK(rpmh.triggers >= 1, "(the I/O supply was asked for: %u)", rpmh.triggers);
+	CHECK(supply.asked >= 1, "(the I/O supply was asked for: %u)", supply.asked);
 	powered_down("not found");
 }
 
@@ -1100,12 +1040,12 @@ run_end_puts_it_away(void)
 		CHECK(chip.reads == reads, "and its thread reads on: %u reads, then %u", reads, chip.reads);
 		return;
 	}
-	locks = rpmh_locks;
+	locks = regulator_locks;
 	put_away();
 	reads = chip.reads;
 	usleep(50 * 1000);
 	CHECK(chip.reads == reads, "no read after the run's end: %u, then %u", reads, chip.reads);
-	CHECK(rpmh_locks == locks, "RPMh's lock not taken at the run's end (%u times)", rpmh_locks - locks);
+	CHECK(regulator_locks == locks, "RPMh's lock not taken at the run's end (%u times)", regulator_locks - locks);
 	powered_down("at the run's end");
 	CHECK(logged("goodix: at the run's end"), "said: %s", log_text);
 }
