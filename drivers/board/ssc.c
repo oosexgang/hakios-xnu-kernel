@@ -35,14 +35,16 @@
 #include <libkern/libkern.h>
 #include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
-#include <stdarg.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <sys/board/motion.h>
 #include <sys/board/qrtr.h>
 
-extern kern_return_t thread_terminate(thread_t thread);
+#include "kernel.h"
+#include "log.h"
+#include "time.h"
+
 /* the panel's automatic brightness (board/backlight.c): the light sensor's every reading goes there */
 extern void darwin_als_report(uint32_t millilux, const char *source);
 
@@ -128,43 +130,7 @@ keep_sample(unsigned s, uint64_t hub_time, const uint32_t v[3], int32_t accuracy
 }
 
 /* A line to the loader's log (what the run's log keeps) and to the kernel's own. */
-extern void loader_log_putc(char c);
-static LCK_MTX_DECLARE(tell_lock, &ssc_lock_group);
-static int tell(const char *format, ...) __printflike(1, 2);
-
-static int
-tell(const char *format, ...)
-{
-	char line[400];
-	va_list list;
-	int length;
-
-	va_start(list, format);
-	length = vsnprintf(line, sizeof(line), format, list);
-	va_end(list);
-	lck_mtx_lock(&tell_lock);
-	for (const char *c = line; *c != 0; c++) {
-		loader_log_putc(*c);
-	}
-	printf("%s", line);
-	lck_mtx_unlock(&tell_lock);
-	return length;
-}
-
-static void
-sleep_ms(uint32_t ms)
-{
-	delay_for_interval(ms, NSEC_PER_MSEC);
-}
-
-static uint64_t
-now_ns(void)
-{
-	uint64_t ns;
-
-	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
-	return ns;
-}
+DARWIN_DEFINE_LOG(tell, DARWIN_LOG_BOTH)
 
 static long long
 magnitude(long long v)
