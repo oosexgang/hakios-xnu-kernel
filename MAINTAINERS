@@ -625,6 +625,7 @@ F:	include/board/lx.h
 F:	include/board/net.h
 F:	include/board/sta.h
 F:	kernel/lx/src/lx_80211.c
+F:	kernel/lx/src/lx_80211.h
 F:	kernel/lx/src/lx_wpa.c
 F:	kernel/lx/src/lx_wpa.h
 F:	tools/mk-wlfw.sh
