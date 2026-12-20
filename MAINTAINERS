@@ -218,6 +218,7 @@ F:	drivers/iokit/MiniIOSurface.cpp
 F:	drivers/iokit/MiniIOSurface.h
 F:	drivers/iokit/MiniIOSurfacePrivate.h
 F:	drivers/iokit/MiniIOSurfaceUserClient.cpp
+F:	drivers/iokit/MiniIOSurfaceEvent.cpp
 F:	drivers/iokit/MiniIOMobileFramebuffer.cpp
 F:	drivers/iokit/MiniIOMobileFramebuffer.h
 F:	drivers/iokit/MiniIOMobileFramebufferUserClient.cpp

@@ -144,4 +144,89 @@ public:
 	virtual void free(void) APPLE_KEXT_OVERRIDE;
 };
 
+/* One surface as one client has it. */
+struct minisurf_client_ref {
+	uint32_t        writers;                /* write locks to release if the client exits */
+	MiniIOSurface * surface;                /* held */
+	IOMemoryMap *   map;                    /* the whole of it in the client's address space */
+	IOMemoryMap *   pixelMap;               /* ... the pixels, where those are another client's memory */
+	uint32_t        use[2];                 /* what this client added to the use counts */
+	bool            detached;               /* the client let go of it and will release shortly */
+};
+
+class IOSurfaceRootUserClient : public IOUserClient
+{
+	OSDeclareDefaultStructors(IOSurfaceRootUserClient);
+
+	task_t                          fTask;          /* held (initWithTask): a call may come after its program is gone */
+	bool                            fClosed;        /* clientClose(): no call is served after (set under gSurfaceLock) */
+	struct minisurf_client_ref *    fRefs;
+	uint32_t                        fRefCount;
+	uint32_t                        fRefCapacity;
+	IOExternalTrap                  fTraps[kSurfaceTrapCount];
+	/* Under gEventLock. */
+	struct {
+		uint64_t                key;            /* the listener object's address (its reference's refcon); 0: a free place */
+		OSAsyncReference64      ref;
+		/*
+		 * The call that added the listener handed over a send right to its wake port (which `ref` names), the driver's
+		 * once the call succeeded: kept here, and given back when the listener is replaced, removed or forgotten.
+		 */
+		mach_port_t             port;
+	}                               fListeners[16];
+	OSArray *                       fEventMaps;     /* the event pages mapped into the task */
+
+	struct minisurf_client_ref * findRef(uint32_t sid, bool detached);
+	struct minisurf_client_ref * addRef(MiniIOSurface * surface);
+	void dropRef(struct minisurf_client_ref * ref);
+	IOReturn returnSurface(struct minisurf_client_ref * ref, bool known, IOExternalMethodArguments * args);
+	IOReturn returnSurface26(struct minisurf_client_ref * ref, bool known, IOExternalMethodArguments * args);
+
+	IOReturn method(uint32_t selector, IOExternalMethodArguments * args);
+	IOReturn methodInit(IOExternalMethodArguments * args);
+	IOReturn methodCreate(IOExternalMethodArguments * args);
+	IOReturn methodLookup(IOExternalMethodArguments * args);
+	IOReturn methodLookupFromPort(IOExternalMethodArguments * args);
+	IOReturn methodCreatePort(IOExternalMethodArguments * args);
+	IOReturn methodSetValue(IOExternalMethodArguments * args, const uint8_t * in, size_t inSize);
+	IOReturn methodCopyValue(IOExternalMethodArguments * args, const uint8_t * in, size_t inSize);
+	IOReturn methodRemoveValue(IOExternalMethodArguments * args, const uint8_t * in, size_t inSize);
+	IOReturn methodSetBulkAttachments(const uint8_t * in, size_t inSize);
+
+	IOReturn trapIncrementUseCount(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapDecrementUseCount(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapLock(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapUnlock(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapDetach(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapRelease(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapEventWait(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapEventSignal(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapRemoveBridgedValues(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapRemoveBulkAttachments(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapTransactions(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn trapUnsupported(void * p1, void * p2, void * p3, void * p4, void * p5, void * p6);
+	IOReturn methodSetBridgedKeys(const uint8_t * in, size_t inSize);
+	MiniSharedEvent * copyEvent(mach_port_name_t name);
+	IOReturn mapEvent(MiniSharedEvent * event, uint64_t * address);
+	IOReturn methodEventCreate(IOExternalMethodArguments * args);
+	IOReturn methodEventMap(IOExternalMethodArguments * args);
+	IOReturn methodEventNotify(IOExternalMethodArguments * args);
+	IOReturn methodEventAddListener(IOExternalMethodArguments * args);
+	IOReturn methodEventRemoveListener(IOExternalMethodArguments * args);
+	void forgetEventWaits(void);
+	static void eventTell(MiniSharedEvent * event, uint64_t value);
+	IOReturn lockCommon(uint32_t sid, uint32_t options, user_addr_t seedOut, bool locking);
+	IOReturn useCountCommon(uint32_t sid, uint32_t category, int delta);
+
+public:
+	virtual bool initWithTask(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties) APPLE_KEXT_OVERRIDE;
+	virtual bool start(IOService * provider) APPLE_KEXT_OVERRIDE;
+	virtual IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
+	virtual void free(void) APPLE_KEXT_OVERRIDE;
+	virtual IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments * args,
+	    IOExternalMethodDispatch * dispatch, OSObject * target, void * reference) APPLE_KEXT_OVERRIDE;
+	virtual IOExternalTrap * getTargetAndTrapForIndex(IOService ** targetP, UInt32 index) APPLE_KEXT_OVERRIDE;
+	static mach_port_name_t makeSendRight(task_t task, MiniIOSurface * surface);
+};
+
 #endif /* _IOKIT_MINIIOSURFACEPRIVATE_H */
