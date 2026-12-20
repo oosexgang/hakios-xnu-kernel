@@ -820,6 +820,15 @@ uint64_t hm_next_resource_id(void);
 NSUInteger hm_target_samples(NSUInteger asked); /* metal_max_samples: the samples a multisample target is given */
 BOOL hm_compress_rt_ok(void);
 
+/* queue.m */
+dispatch_semaphore_t hm_queue_semaphore(id queue);
+unsigned hm_depth_limit(void);
+extern pthread_mutex_t hm_depth_lock;
+extern id hm_depth_ring[9];
+extern unsigned hm_depth_at;
+extern unsigned hm_depth_waits;
+extern double hm_depth_waited;
+
 /* ArcturusEngineCA.m */
 BOOL hm_fps_on(void);
 void hm_fps_shadow(BOOL in, double seconds); /* metal_fps's count of the copies below */
