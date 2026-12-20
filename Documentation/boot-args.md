@@ -462,7 +462,6 @@ beside the code, so the file named in each heading has the full explanation.
 | `wifi_listen` | wifi_listen=S how long step 14 waits for the Wi-Fi firmware's service (default 3) |
 | `wifi_loud` | (wifi_loud=1 with it: nothing is kept back, for looking into a start that goes wrong.) The rest of this comment is about the steps one by one, wifi_step=N, which is how all this was found out. |
 | `wifi_lx` | With wifi_lx=2 and wifi_smmu=2, 100 words of ring set-up go into the registers of copy engines 0, 1, 2, 3, 4, 5 and 7 without an abort, 510 buffers are posted on each of the three receiving rings, and 9 ms later the firmware's first message is in a buffer of copy engine 2: HTC's "ready" (2 credits o… |
-| `wifi_mac` | wifi_mac=A the radio's own address for the driver (darwin_wifi_radio_address() below; bench takes it from a file that is not in the repository) |
 | `wifi_new` | wifi_new=K steps K and later have not been seen to work (default: the last one) |
 | `wifi_pause` | wifi_pause=MS how long such a step waits after announcing a group of accesses (default 2200: the loader, watching from another core, notes the end of our log every two seconds, and after a silent reset that is all there is) |
 | `wifi_radio_read` | with wifi_radio_read=1, and only with the firmware in mission mode (outside it a read there has ended the kernel) Steps 1 to 5 are the survey; they write to nothing but the arbiter's command word. |
@@ -471,6 +470,12 @@ beside the code, so the file named in each heading has the full explanation.
 | `wifi_step` | wifi_step=N performs steps 1 to N and stops; a step says what it is about to touch before it touches it and what it found after, reads come before writes, and a step that does not find what it needs ends the sequence instead of going on blind. |
 | `wifi_wait` | wifi_wait=S how long step 11 watches for the DSP to say that it is up (default 10) |
 | `wifi_watch` | wifi_watch=S ... and how long it goes on watching once it has (default 3) |
+
+### `bsd/dev/board/wifi_files.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `wifi_mac` | kernel when that is started -- boot-arg wifi_mac, six bytes in hexadecimal with colons between -- and is nowhere in these sources. |
 
 ### `bsd/dev/board/wlfw.c`
 
