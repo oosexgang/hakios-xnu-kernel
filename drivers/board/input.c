@@ -106,7 +106,7 @@ static void
 exit_hold_elapsed(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
 	printf("\n--- %d fingers held on the screen for %d ms: back to the loader ---\n", EXIT_FINGERS, EXIT_HOLD_MS);
-	darwin_adreno_stop();
+	darwin_drivers_stop();
 	loader_return();
 }
 
@@ -114,7 +114,7 @@ exit_hold_elapsed(__unused thread_call_param_t p0, __unused thread_call_param_t 
  * And when there is no loader to go back to -- its USB gone while the kernel runs on, which a modem run on
  * seven cores once did --: sysctl kern.darwin.restart_phone=1 (root) restarts the whole phone through
  * PSCI SYSTEM_RESET, into Android, where `reboot` would hand control to a loader that no longer answers.
- * The modem is shut down first, as at the end of a run.
+ * The GPU and the other processors are shut down first, as at the end of a run.
  */
 extern void psci_system_reset(void);
 
@@ -129,8 +129,7 @@ sysctl_restart_phone SYSCTL_HANDLER_ARGS
 		return error;
 	}
 	printf("\n--- kern.darwin.restart_phone: the whole phone restarts (PSCI SYSTEM_RESET), into Android ---\n");
-	darwin_mpss_stop();
-	darwin_adreno_stop();
+	darwin_drivers_stop();
 	psci_system_reset();
 	return EIO;
 }

@@ -1138,7 +1138,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  		PEHaltRestart(kPEHaltCPU);
  	}
 +	/* No platform driver powers the machine off: hand control (and the log) back to the loader. */
-+	darwin_adreno_stop();
++	darwin_drivers_stop();
 +	loader_return();
  	while (1) {
  		;

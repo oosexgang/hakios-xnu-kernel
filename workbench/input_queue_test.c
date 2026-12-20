@@ -17,13 +17,12 @@
 extern char log_text[];
 
 /* what the driver calls on the way out */
-static volatile unsigned returned, gpu_stopped;
+static volatile unsigned returned, others_stopped;
 void loader_return(void) { returned++; }
-void darwin_adreno_stop(void) { gpu_stopped++; }
+void darwin_drivers_stop(void) { others_stopped++; }
 /* (what the queue calls of other drivers: the governor's hint as the interface moves, and kern.darwin.restart_phone's
- * modem stop and PSCI reset -- none of which is under test here) */
+ * PSCI reset -- neither of which is under test here) */
 void darwin_cpufreq_hint(void) { }
-void darwin_mpss_stop(void) { }
 void psci_system_reset(void) { }
 void darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y);
 void darwin_input_init(void);
@@ -149,7 +148,7 @@ five_fingers_end_the_run(void)
 		darwin_touch_post(DARWIN_TOUCH_DOWN, f, 100 * f, 100);
 	}
 	EVENTUALLY(returned == 1, 3000, "the run ends: %u", returned);
-	CHECK(gpu_stopped == 1, "with the GPU given back first");
+	CHECK(others_stopped == 1, "with the GPU given back and the DSPs shut down first");
 }
 
 /* ... not if one lifts before the time is up, nor with four */
@@ -237,7 +236,7 @@ written_fingers_do_not_count(void)
 		CHECK(inject(DARWIN_TOUCH_DOWN, f, 0, 0) == 0, "finger %u written", f);
 	}
 	usleep(500 * 1000);
-	CHECK(returned == 0 && gpu_stopped == 0, "three times the hold, and the run goes on");
+	CHECK(returned == 0 && others_stopped == 0, "three times the hold, and the run goes on");
 	/* nor do they add to a driver's: four from a driver and one written */
 	for (unsigned f = 0; f < 4; f++) {
 		darwin_touch_post(DARWIN_TOUCH_DOWN, f, 0, 0);
