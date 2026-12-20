@@ -15,7 +15,7 @@
  *   reads when told through its notification port -- here always empty: nothing is ever asked of the device;
  *   method 2, handle report: one scalar (its time), the input report's bytes;
  *   methods 3 and 5, answers to requests there never are; method 1, the device's end, as closing the connection is.
- * What the device is and gives goes to /dev/darwin-hid (board/hid.c), where backboardd takes it up.
+ * What the device is and gives goes to /dev/darwin-hid (drivers/input/hid.c), where backboardd takes it up.
  */
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOLib.h>

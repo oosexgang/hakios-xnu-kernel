@@ -8,7 +8,7 @@
  *
  *   I2C        the serial engine 9 (qupv3_se9_i2c at 0xa84000, function qup11 on GPIO 36 data and
  *              37 clock, internal pull-ups, 400 kHz under Android), address 0x5a; done by hand here
- *              (board/i2c_gpio.h), the two pins taken for each transaction and given back as they
+ *              (drivers/soc/i2c_gpio.h), the two pins taken for each transaction and given back as they
  *              were found
  *   reset      GPIO 35, high = running (Android: low for 5 ms, then high, at its driver's start)
  *   interrupt  GPIO 18, pulled up, low when the chip has something to say (not used: polled)
@@ -135,7 +135,7 @@ reset_pin(bool high)
 	released = high;
 }
 
-/* ---- I2C by hand (as in board/speaker.c) ---------------------------------------------------------- */
+/* ---- I2C by hand (as in drivers/sound/speaker.c) ---------------------------------------------------------- */
 
 #include "i2c_gpio.h"                /* the two lines, a bit, a byte, the bus taken and given back */
 
@@ -745,7 +745,7 @@ haptic_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 }
 
 /*
- * A test's stand-in for Darwin's waveform (board/mic.c, mic_tap=1: the microphone hears the motor): as if
+ * A test's stand-in for Darwin's waveform (drivers/sound/mic.c, mic_tap=1: the microphone hears the motor): as if
  * a write of this loudness (of 32767) had just come, or silence for 0. The service plays it with all its
  * own limits, as it plays Darwin's.
  */

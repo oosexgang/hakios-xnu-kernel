@@ -116,7 +116,7 @@ darwin_drivers_init(void)
 	/* what everything else reads */
 	darwin_input_init();           /* /dev/darwin-touch: the queue every source of touches and keys feeds */
 	if (CONFIG_IOKIT_HID_RESOURCE) {
-		darwin_hid_init();     /* /dev/darwin-hid: the HID devices programs make (board/hid.c, MiniIOHIDResource.cpp) */
+		darwin_hid_init();     /* /dev/darwin-hid: the HID devices programs make (drivers/input/hid.c, MiniIOHIDResource.cpp) */
 	}
 	darwin_board_init();            /* which board this is and what it has, in the log (board/board.c) */
 

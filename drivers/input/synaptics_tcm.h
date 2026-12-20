@@ -1,6 +1,6 @@
 /*
  * Synaptics' TouchComm ("TCM", version 1), which its S3908, S3910 and their family speak: what a message is, what the
- * controller says of itself, and its reports. Nothing of a bus: board/touch_spi.c carries the messages.
+ * controller says of itself, and its reports. Nothing of a bus: drivers/input/touch_spi.c carries the messages.
  *
  * Protocol facts: the generic synaptics_tcm driver of the vendors' kernels (LineageOS android_kernel_oneplus_sm8350,
  * drivers/input/touchscreen/synaptics_tcm).

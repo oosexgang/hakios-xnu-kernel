@@ -4,7 +4,7 @@
  * TotalDiskCapacity from it -- IOServiceGetMatchingService(IOBSDNameMatching("disk0")), its kIOMediaSizeKey ("Size")
  * as a 64-bit number -- and Settings' About shows that as the capacity ("Zero KB" when it is not there: -1).
  *
- * Here iOS's storage is the partition darwin (board/ufs.c, /dev/ufs_darwin): the system volume, the data
+ * Here iOS's storage is the partition darwin (drivers/storage/ufs.c, /dev/ufs_darwin): the system volume, the data
  * volume and what the kernel keeps between them all lie in it, so it is iOS's whole disk, and it is published as
  * disk0, with the properties an IOMedia of a whole disk has (no partitions of its own are published).
  *
@@ -23,7 +23,7 @@
 #include <sys/board/services.h>
 #include <sys/board/storage.h>
 
-/* (declared for C in board/ufs.c, which the IOKit side's include paths do not reach) */
+/* (declared for C in drivers/storage/ufs.c, which the IOKit side's include paths do not reach) */
 
 class IOMedia : public IOService
 {

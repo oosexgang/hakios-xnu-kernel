@@ -1,4 +1,4 @@
-# The motion sensors: on a bus of the application processor's (board/imu.c), or behind the audio DSP's sensor hub (board/ssc.c).
+# The motion sensors: on a bus of the application processor's (drivers/sensors/imu.c), or behind the audio DSP's sensor hub (drivers/sensors/ssc.c).
 
 menu "Sensors"
 
@@ -8,7 +8,7 @@ config IMU_LSM6DSO
 	select QCOM_TLMM
 	help
 	  The motion sensor's chip found on its bus, then its accelerometer read about ten times a second and turned into
-	  the phone's orientation, hw.sensors.* (board/imu.c, the board's "imu-lsm6dso" or "imu-bmi160", sensors=). The
+	  the phone's orientation, hw.sensors.* (drivers/sensors/imu.c, the board's "imu-lsm6dso" or "imu-bmi160", sensors=). The
 	  symbol keeps the name of the chip the driver knew first.
 
 endmenu

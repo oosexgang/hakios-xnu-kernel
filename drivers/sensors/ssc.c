@@ -1,7 +1,7 @@
 /*
  * The phone's sensors, from Qualcomm's sensor hub (SSC, "Snapdragon Sensor Core"): boot-arg sensors=1, with the
  * audio DSP up (adsp=1), on whose router the hub is QMI service 400. The hub knows them once its sensors' domain has
- * read its registry from us (board/fastrpc.c).
+ * read its registry from us (drivers/soc/fastrpc.c).
  *
  * On this phone (redwood) the accelerometer and gyroscope (Bosch BMI3x0), the magnetometer and the rest hang on a bus
  * of the DSP's own; the application processor reaches them only through the hub, as Android does (sensors.ssc.so).
@@ -46,7 +46,7 @@
 #include "log.h"
 #include "time.h"
 
-/* the panel's automatic brightness (board/backlight.c): the light sensor's every reading goes there */
+/* the panel's automatic brightness (drivers/video/backlight.c): the light sensor's every reading goes there */
 
 #define QMI_SSC                 400u
 #define SSC_CONTROL             0x20u
@@ -908,7 +908,7 @@ ssc_thread(__unused void *parameter, __unused wait_result_t result)
 		goto out;
 	}
 	/*
-	 * The hub knows its sensors only once its registry is read (board/fastrpc.c: some 35 s after the DSP is up, here):
+	 * The hub knows its sensors only once its registry is read (drivers/soc/fastrpc.c: some 35 s after the DSP is up, here):
 	 * they are looked up every 5 s for 3 minutes, with updates on, until all are found. Each that is found streams as
 	 * soon as it is wanted.
 	 */

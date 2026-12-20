@@ -96,7 +96,7 @@ const uint8_t *
 adreno_image_file(const char *directory, const char *name, uint64_t *size)
 {
 	int disk = -1;
-	const uint8_t *data = darwin_image_file(directory, name, size, &disk);  /* (board/image.c) */
+	const uint8_t *data = darwin_image_file(directory, name, size, &disk);  /* (drivers/storage/image.c) */
 
 	if (data == NULL) {
 		step_say("no %s/%s in the small image: put the phone's /vendor/firmware/%s into fw-gpu/ and run "

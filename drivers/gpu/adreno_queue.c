@@ -86,7 +86,7 @@ darwin_gpu_ready(void)
 
 /*
  * The 3D core's clock now, as the SoC's frequency counter measures it, in MHz (28 ms, asleep); 0 when the GPU is
- * not up or its core has no power. For board/thermal.c's lines: the core's speed is the GMU's to set, and a GPU
+ * not up or its core has no power. For drivers/power/thermal.c's lines: the core's speed is the GMU's to set, and a GPU
  * slowed by heat is told apart from a slow frame only so.
  */
 uint32_t

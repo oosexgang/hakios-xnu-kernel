@@ -1,5 +1,5 @@
 /*
- * The kernel's own UFS driver (board/ufshc.c), as board/ufs.c uses it.
+ * The kernel's own UFS driver (drivers/storage/ufshc.c), as drivers/storage/ufs.c uses it.
  */
 #ifndef _DARWIN_UFSHC_H_
 #define _DARWIN_UFSHC_H_

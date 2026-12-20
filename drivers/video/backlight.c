@@ -1,6 +1,6 @@
 /*
  * The panel's light, for any device: one driver; what differs between devices is the board's data
- * (board/board.h, from arch/arm64/boot/dts/NAME/board.dts), and the arithmetic is board/backlight_core.h
+ * (board/board.h, from arch/arm64/boot/dts/NAME/board.dts), and the arithmetic is drivers/video/backlight_core.h
  * (tested on the host: workbench/backlight_test.c, and the driver itself: workbench/backlight_driver_test.c).
  *
  * What Darwin sees: the sysctls hw.backlight.* (any user may write the first four; the injected library
@@ -29,7 +29,7 @@
  *          pattern" store, which Linux's display driver uses where it may not use memory. The
  *          controller is the one the firmware set the panel going with; nothing of its setup is
  *          changed, only a command added. Every read and write is behind the same checks of clocks as
- *          the display scan (drivers/gpu/adreno.c): the display block's power switch and the bus
+ *          the display scan (drivers/video/display_scan.c): the display block's power switch and the bus
  *          clock of its registers. A command that could not be sent is tried again a moment later;
  *          three in a row the controller does not report sent within 20 ms stop this backend for the
  *          run (but for one last try at the run's end, to leave the panel lit for the loader).

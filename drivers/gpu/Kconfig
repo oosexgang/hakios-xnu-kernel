@@ -11,6 +11,6 @@ config ADRENO_A6XX
 	select QCOM_SCM
 	help
 	  The GPU's clocks, GMU, zap shader and rings, and the service Darwin's Metal stand-in draws through
-	  (board/adreno.c, the board's "gpu-a660", gpu=1).
+	  (drivers/gpu/adreno.c, the board's "gpu-a660", gpu=1).
 
 endmenu

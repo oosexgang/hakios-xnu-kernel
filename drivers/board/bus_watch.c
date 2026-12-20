@@ -3,7 +3,8 @@
  *
  * A register whose block has no clock does not answer: the load waits for ever and its core with it (seen: a read of a display pipe the
  * firmware left idle, its clock gated by the hardware itself), while the other cores go on. So the drivers of such blocks say before an
- * access what it is (the GPU's and board/display_scan.c in every get() and put(), the display's around each of its own), and it is watched
+ * access what it is (the GPU's and drivers/video/display_scan.c in every get() and put(), the display's around each of its own), and it
+ * is watched
  * from another core: one that has not come back after WATCH_MS is said in the log ("THE BUS HUNG"), where the host's run sees it and has the
  * loader, which still answers from its own core, restart the phone at once, not minutes later by the watchdog.
  *

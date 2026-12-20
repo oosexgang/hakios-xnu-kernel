@@ -1,5 +1,5 @@
-/* What a touch controller's report says once it is decoded: which fingers are down and where (board/synaptics_tcm.h,
- * board/novatek_ts.h, board/touch_spi.c). */
+/* What a touch controller's report says once it is decoded: which fingers are down and where (drivers/input/synaptics_tcm.h,
+ * drivers/input/novatek_ts.h, drivers/input/touch_spi.c). */
 #ifndef DARWIN_TOUCH_FRAME_H
 #define DARWIN_TOUCH_FRAME_H
 

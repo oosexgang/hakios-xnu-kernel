@@ -12,7 +12,7 @@
  * top row, for every group that has a core of ours in it (one core, unless boot-arg cpus=N
  * says more).
  *
- * Register layouts: board/cpufreq_hw.h (Linux drivers/cpufreq/qcom-cpufreq-hw.c, both of its variants). A group
+ * Register layouts: drivers/cpufreq/cpufreq_hw.h (Linux drivers/cpufreq/qcom-cpufreq-hw.c, both of its variants). A group
  * whose hardware is not in charge of its clock (the block's enable bit clear) is left alone, as Linux leaves it.
  */
 #include <kern/clock.h>
@@ -460,7 +460,7 @@ static bool park_wanted;
  * at the speed it had, with GOV_HEADROOM_PCT to spare: up at once, to the top at once from GOV_UP_BUSY, and down
  * only after GOV_DOWN_LOOKS looks wanted it, to the most any of them wanted. A group with a core the kernel has
  * not got -- the small one, whose core 0 is the loader's, serving the flash while the kernel runs -- stays at
- * its top row. With thermal=2 the limiter (board/thermal.c) says the highest row a governed group may have now
+ * its top row. With thermal=2 the limiter (drivers/power/thermal.c) says the highest row a governed group may have now
  * (darwin_cpufreq_cap) instead of writing the row itself, and the governor stays under it. (It used to be one or the
  * other: a phone with thermal=2 had no governor, every core at the top row's voltage with nothing to do, and the
  * limiter had to wait for 80 C to do anything about it. On a POCO X5 Pro the hottest sensor then read 55-58 C with

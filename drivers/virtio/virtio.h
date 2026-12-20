@@ -1,8 +1,8 @@
 /*
  * The virtio devices of an emulator, on its MMIO transports (the virtio specification, version 1: "Virtio Over MMIO"; Linux:
  * drivers/virtio/virtio_mmio.c, virtio_ring.c). Where the transports are is the SoC file's virtio { }. Finding a device of a kind, agreeing
- * with it and the rings its requests go through are here, once (board/virtio.c); what a device does with them is its driver's
- * (board/virtio_net.c, virtio_blk.c, virtio_input.c, virtio_sound.c).
+ * with it and the rings its requests go through are here, once (drivers/virtio/virtio.c); what a device does with them is its driver's
+ * (drivers/net/virtio_net.c, virtio_blk.c, virtio_input.c, virtio_sound.c).
  *
  * No interrupt is used: a driver asks its rings. Nothing here locks: one thread at a time has a ring.
  *

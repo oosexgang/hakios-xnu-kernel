@@ -12,7 +12,7 @@
  * The keyboard is also a way to tell the kernel something from the host while the system runs:
  * F12, a process name, Enter prints where every thread of that process is (ustacks_now(); the
  * host side is "qemu/touch.py stacks NAME"). F11 is five fingers on the screen for as long as it
- * is held, which is how the way out in board/input.c is tried ("qemu/touch.py key fivefingers 2000").
+ * is held, which is how the way out in drivers/input/input.c is tried ("qemu/touch.py key fivefingers 2000").
  */
 #include <kern/clock.h>
 #include <kern/thread_call.h>
@@ -156,7 +156,7 @@ input_event(struct input_device *d, const struct input_event *e)
 		} else if (command_key(e->code, e->value)) {
 			break;
 		} else if (e->code == KEY_F11 && e->value < 2) {
-			/* five more fingers, for as long as the key is held: the way out of board/input.c */
+			/* five more fingers, for as long as the key is held: the way out of drivers/input/input.c */
 			for (uint32_t i = 0; i < 5; i++) {
 				darwin_touch_post(e->value ? DARWIN_TOUCH_DOWN : DARWIN_TOUCH_UP, 5 + i, 13107 + 9830 * i, 32768);
 			}

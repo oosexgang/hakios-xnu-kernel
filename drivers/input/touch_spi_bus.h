@@ -1,11 +1,11 @@
 /*
- * The way to a touch controller on SPI that the drivers of several share (board/fts.c, board/touch_spi.c): its pins, its
- * supplies (RPMh), the clocks of its serial engine (GCC), a transfer through that engine (GENI) or on pins driven by
+ * The way to a touch controller on SPI that the drivers of several share (drivers/input/fts.c, drivers/input/touch_spi.c): its pins,
+ * its supplies (RPMh), the clocks of its serial engine (GCC), a transfer through that engine (GENI) or on pins driven by
  * hand, and all of it given back when bring-up fails, when the polling gives up and at the run's end.
  *
  * Which serial engine, clocks, pins and supplies is the board file's touch { }. The file that includes this one has
  * defined TOUCH_BUS_NAME, the name its lines in the log start with; it has one controller, whose state this keeps.
- * (board/goodix.c, written before this was shared, has its own.)
+ * (drivers/input/goodix.c, written before this was shared, has its own.)
  */
 #ifndef DARWIN_TOUCH_SPI_BUS_H
 #define DARWIN_TOUCH_SPI_BUS_H
@@ -25,7 +25,7 @@ static bool leaving, busy, in_transfer;
 #include "mmio.h"
 #include "time.h"
 
-/* On the way out every wait spins: interrupts are off and the other cores stopped (as in board/bt_uart.c). */
+/* On the way out every wait spins: interrupts are off and the other cores stopped (as in drivers/bluetooth/bt_uart.c). */
 static void
 touch_wait_us(uint32_t us)
 {
