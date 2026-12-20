@@ -39,4 +39,35 @@ const struct cmd_db_header *darwin_soc_cmd_db(void);
  */
 int darwin_soc_rail(const char *name, uint32_t level, uint32_t *address);
 
+/*
+ * A request to RPMh for `count' of its resources at once, each a value for an address out of the list, and its answer waited for.
+ * NULL: it has been done; else what went wrong. No lock is taken when `leaving'.
+ */
+const char *darwin_soc_rpmh_ask(const uint32_t *addresses, const uint32_t *values, unsigned count, bool leaving);
+
+/* The readers of board/smem.h on the one area there is. */
+static inline bool __attribute__((unused))
+darwin_soc_smem_peek(uint64_t offset, void *to, uint32_t size)
+{
+	const struct darwin_smem area = darwin_soc_smem();
+
+	return darwin_smem_peek(&area, offset, to, size);
+}
+
+static inline uint32_t __attribute__((unused))
+darwin_soc_smem_partition(uint16_t one, uint16_t other, uint32_t *cacheline, uint32_t *size)
+{
+	const struct darwin_smem area = darwin_soc_smem();
+
+	return darwin_smem_partition(&area, one, other, cacheline, size);
+}
+
+static inline unsigned __attribute__((unused))
+darwin_soc_smem_items(uint32_t partition, uint32_t cacheline, struct smem_item *found, unsigned max)
+{
+	const struct darwin_smem area = darwin_soc_smem();
+
+	return darwin_smem_items(&area, partition, cacheline, found, max);
+}
+
 #endif /* DARWIN_BOARD_SOC_H */

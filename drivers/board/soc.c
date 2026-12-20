@@ -155,3 +155,17 @@ darwin_soc_rail(const char *name, uint32_t level, uint32_t *address)
 	}
 	return -1;
 }
+
+#define SOC_SAYS_NO_RPMH        "the SoC file does not say where RPMh's sequencer is (rpmh { })"
+
+const char *
+darwin_soc_rpmh_ask(const uint32_t *addresses, const uint32_t *values, unsigned count, bool leaving)
+{
+	static vm_offset_t sequencer;
+
+	if (sequencer == 0 && darwin_board()->rpmh.rsc != 0) {
+		sequencer = ml_io_map(darwin_board()->rpmh.rsc, 0x10000);
+	}
+	return sequencer == 0 ? SOC_SAYS_NO_RPMH :
+	       darwin_rpmh_send_shared(sequencer, darwin_board()->rpmh.tcs_offset, addresses, values, count, leaving);
+}
