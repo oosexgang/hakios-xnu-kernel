@@ -134,7 +134,7 @@ static unsigned num_stitch_fns = 0;
  * buffer loads are replaced by the bytes actually in the buffers. No
  * interpreter is needed: NIR's own constant folding is the interpreter, and
  * what comes out can be compared against LLVM's answer for the same bytes
- * (components/metal/tools/air/cpuref.py). This is the check components/metal/docs/air.md section 4 calls the
+ * (components/metal/tools/air/cpuref.py). This is the check graphics/arcturus/docs/air.md section 4 calls the
  * strongest one, and it needs no GPU.
  */
 
