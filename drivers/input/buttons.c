@@ -410,9 +410,11 @@ pon_identify(void)
 		return false;
 	}
 	if (subtype == PON_SUBTYPE_GEN3_HLOS) {
-		pon_kpdpwr = PON_GEN3_KPDPWR, pon_resin = PON_GEN3_RESIN;
+		pon_kpdpwr = PON_GEN3_KPDPWR;
+		pon_resin = PON_GEN3_RESIN;
 	} else if (subtype == PON_SUBTYPE_PRIMARY || subtype == PON_SUBTYPE_GEN2_PRIMARY) {
-		pon_kpdpwr = PON_KPDPWR_BEFORE, pon_resin = PON_RESIN_BEFORE;
+		pon_kpdpwr = PON_KPDPWR_BEFORE;
+		pon_resin = PON_RESIN_BEFORE;
 	} else {
 		/*
 		 * (a secondary block, or the half that is not the operating system's: no keys there. Subtype 3, a block of

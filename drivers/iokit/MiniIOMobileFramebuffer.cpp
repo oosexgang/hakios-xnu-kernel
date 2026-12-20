@@ -1863,9 +1863,15 @@ IOMobileFramebuffer::scanCalibrate(void)
 		now = mach_absolute_time();
 		if (line >= 100 && line + 100 < fPanelHeight) {
 			if (!counting || frame != frames[0] || line < lines[0]) {
-				at[0] = now, lines[0] = line, frames[0] = frame, counting = true;    /* (a readout of its own) */
+				/* (a readout of its own) */
+				at[0] = now;
+				lines[0] = line;
+				frames[0] = frame;
+				counting = true;
 			} else if (line >= lines[0] + 400) {
-				at[1] = now, lines[1] = line, frames[1] = frame;
+				at[1] = now;
+				lines[1] = line;
+				frames[1] = frame;
 				gPanel.line_ticks = (at[1] - at[0]) / (lines[1] - lines[0]);
 				start = at[1] - (uint64_t) lines[1] * gPanel.line_ticks;
 				firstFrame = frame;
