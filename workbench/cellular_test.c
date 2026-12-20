@@ -1,5 +1,5 @@
 /*
- * The phone on its network (drivers/board/cellular.c) over the network service's client (nas.c): the modem, its other parts, and the time
+ * The phone on its network (drivers/modem/cellular.c) over the network service's client (nas.c): the modem, its other parts, and the time
  * are this test.
  *
  *   cellular_test SCENARIO

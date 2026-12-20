@@ -1,5 +1,5 @@
 /*
- * The SIM seen to (drivers/board/uim.c): the modem's two services and the card are this test.
+ * The SIM seen to (drivers/modem/uim.c): the modem's two services and the card are this test.
  *
  *   uim_test SCENARIO
  */

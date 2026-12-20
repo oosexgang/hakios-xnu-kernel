@@ -1,15 +1,15 @@
 /*
- * The modem's packets: the IPA's data path for this processor (drivers/board/ipa.c) and the
- * network interface that stands on it (drivers/board/cell.c).
+ * The modem's packets: the IPA's data path for this processor (drivers/modem/ipa.c) and the
+ * network interface that stands on it (drivers/modem/cell.c).
  *
  * The IPA (the SoC's packet engine) carries IP packets between the modem and this processor in
  * QMAP framing: a 4-byte header (pad length, mux id, packet length) before each packet. The
- * driver of the modem (drivers/board/mpss.c) brings the IPA up; drivers/board/ipa.c sets up this processor's
+ * driver of the modem (drivers/modem/mpss.c) brings the IPA up; drivers/modem/ipa.c sets up this processor's
  * side of it -- GSI rings, the IPA's endpoints, its tables -- before the modem is started, and
- * then moves packets. drivers/board/cell.c makes an Ethernet-looking interface (en1) out of that, with
+ * then moves packets. drivers/modem/cell.c makes an Ethernet-looking interface (en1) out of that, with
  * an ARP and DHCP responder of its own, so that Darwin configures it as it would a USB Ethernet
  * adapter: address, router and DNS come from the modem's data session (QMI WDS), which
- * drivers/board/mpss.c reports with darwin_cell_session().
+ * drivers/modem/mpss.c reports with darwin_cell_session().
  */
 #ifndef _SYS_DARWIN_IPA_H_
 #define _SYS_DARWIN_IPA_H_
@@ -18,7 +18,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* ---- drivers/board/ipa.c: the IPA's endpoints for this processor ---- */
+/* ---- drivers/modem/ipa.c: the IPA's endpoints for this processor ---- */
 
 /*
  * Set up this processor's channels and endpoints; before the modem starts, with the IPA's clock on,
@@ -44,7 +44,7 @@ void darwin_ipa_status(char *to, size_t size);
 /* The IPA endpoints of this processor's data path to and from the modem (for QMI DPM Open Port). */
 void darwin_ipa_modem_endpoints(uint32_t *to_modem, uint32_t *from_modem);
 
-/* ---- drivers/board/cell.c: the interface ---- */
+/* ---- drivers/modem/cell.c: the interface ---- */
 
 /*
  * Called by the modem driver: the data session is up with these settings (network byte order

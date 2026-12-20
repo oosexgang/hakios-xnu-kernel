@@ -1,5 +1,5 @@
 /*
- * The modem's data session (drivers/board/wds.c): its three services, the network and en1 are this test.
+ * The modem's data session (drivers/modem/wds.c): its three services, the network and en1 are this test.
  *
  *   wds_test SCENARIO
  */

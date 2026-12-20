@@ -104,16 +104,6 @@ config AUDIO_DSP
 	  sensor hub on the same DSP, its registry served over FastRPC: the motion, light and proximity sensors, steps
 	  (board/ssc.c, board/fastrpc.c).
 
-config MODEM_SM7325
-	bool "SM7325's modem: started, its file systems, the SIM, data through the IPA"
-	default y
-	select QCOM_SCM
-	select QCOM_QRTR
-	help
-	  The modem started through TrustZone, its remote file system served from the storage, the SIM and the network's
-	  registration, the IPA's data path behind en1, the GNSS receiver through QMI LOC (board/mpss.c, board/ipa.c,
-	  board/nas.c, board/cell.c, board/loc.c, the board's "modem-sm7325", modem=1).
-
 endmenu
 
 menu "The emulator (QEMU)"

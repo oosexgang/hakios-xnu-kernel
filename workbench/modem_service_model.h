@@ -1,5 +1,5 @@
 /*
- * What the modem's services (drivers/board/mpss.h: files over TFTP, the registry, its file systems, the IPA's) stand on in their
+ * What the modem's services (drivers/modem/mpss.h: files over TFTP, the registry, its file systems, the IPA's) stand on in their
  * tests: a router that is four calls which note what is sent, the driver's log as a text, and memory counted with the sizes it was
  * taken with, which the kernel's kfree_data() wants back.
  *

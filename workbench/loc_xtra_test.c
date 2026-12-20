@@ -1,5 +1,5 @@
 /*
- * XTRA in the QMI LOC client (drivers/board/loc.c), compiled as it is: what the receiver says of the predicted orbits it
+ * XTRA in the QMI LOC client (drivers/modem/loc.c), compiled as it is: what the receiver says of the predicted orbits it
  * has (Get Predicted Orbits Data Validity 0x37), where it would get more (Source 0x36, and its own request 0x29), its word
  * on each part (Inject XTRA Data 0xa7, and the older 0x35), a request it refuses outright, and a part's request as it
  * goes to the modem.

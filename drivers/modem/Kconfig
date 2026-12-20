@@ -1,0 +1,15 @@
+# The modem: its firmware and file services, its SIM, data sessions and packets, and its GNSS receiver.
+
+menu "The modem"
+
+config MODEM_SM7325
+	bool "SM7325's modem: started, its file systems, the SIM, data through the IPA"
+	default y
+	select QCOM_SCM
+	select QCOM_QRTR
+	help
+	  The modem started through TrustZone, its remote file system served from the storage, the SIM and the network's
+	  registration, the IPA's data path behind en1, the GNSS receiver through QMI LOC (board/mpss.c, board/ipa.c,
+	  board/nas.c, board/cell.c, board/loc.c, the board's "modem-sm7325", modem=1).
+
+endmenu
