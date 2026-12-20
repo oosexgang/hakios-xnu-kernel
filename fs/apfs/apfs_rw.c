@@ -51,6 +51,7 @@
 #include <os/atomic_private.h>
 #include <mach/vm_param.h>
 #include <sys/attr.h>
+#include <sys/board/storage.h>
 #include <sys/board/vm.h>
 #include <sys/buf.h>
 #include <sys/content_protection.h>
