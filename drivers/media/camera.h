@@ -230,4 +230,11 @@ void camera_af_up(bool sensor_frames);
 void camera_af_move(uint32_t position);
 void camera_af_down(void);
 
+/* ---- camera_csiphy.c ---- */
+
+/* `lanes' lanes (trios) of the module file's lane assignment, at a rate a C-PHY needs to know */
+bool camera_csiphy_up(unsigned lanes, bool cphy, uint32_t lane_assign, unsigned settle, uint64_t bits_per_lane);
+void camera_csiphy_down(void);
+void camera_show_csiphy(const char *when);
+
 #endif /* DARWIN_CAMERA_H */
