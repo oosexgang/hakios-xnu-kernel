@@ -65,7 +65,7 @@ named(thread_t thread __unused, const char *name)
 	}
 }
 
-/* ---- what else lx.c calls: the radio's side of board/wifi.c, the station, the GIC; none of it answers here ---- */
+/* ---- what else lx.c calls: the radio's side of drivers/net/wifi.c, the station, the GIC; none of it answers here ---- */
 
 int darwin_wifi_say(const char *format __unused, ...) { return 0; }
 int darwin_wifi_tell(const char *format __unused, ...) { return 0; }

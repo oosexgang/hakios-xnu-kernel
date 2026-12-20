@@ -1,6 +1,6 @@
 #include "../fakekernel.h"
 /*
- * Vnodes (sys/vnode.h), as far as a driver reads a file of the root whole (board/adsp.c): there is no file
+ * Vnodes (sys/vnode.h), as far as a driver reads a file of the root whole (drivers/soc/adsp.c): there is no file
  * system here -- no root, and a lookup finds nothing -- so a driver goes the way it goes before the root is
  * mounted. A test that has files of a root's defines FAKEKERNEL_ROOT before, and these functions itself.
  */

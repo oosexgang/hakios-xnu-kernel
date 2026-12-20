@@ -3,7 +3,7 @@
 # of made-up files the way the port's images are made (two volumes; compressed files, firmware under
 # --plain left as it is), and the kernel's own reader (bsd/miscfs/apfs/apfs_lib.c, as apfs-tool) has to read
 # every entry back as it was (tools/apfs/check-image.py); then the drivers' lookup of firmware in the RAM
-# disks (board/image.c) runs on them (workbench/image_file_test.c). Before that, the steps of the APFS suite
+# disks (drivers/storage/image.c) runs on them (workbench/image_file_test.c). Before that, the steps of the APFS suite
 # (tools/apfs/run-tests.sh) that need no image of Darwin; and images with a directory record damaged under a
 # good checksum, which the reader has to report rather than list or walk into. apfsck, the third reader
 # check-image.sh adds, is not built here: it is fetched from elsewhere.

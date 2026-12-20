@@ -2,7 +2,7 @@
 # Write drivers/net/wlfw_ath11k.h: ath11k's WLFW message descriptions (qmi.h's structures
 # and defines, qmi.c's qmi_elem_info tables) and the WCN6750's copy-engine pipe/service
 # tables (hw.c's qca6390 ones, which core.c gives the WCN6750), taken out of ath11k's
-# sources. board/wlfw.c includes the result; without it step 15 of wifi_step=N says the
+# sources. drivers/net/wlfw.c includes the result; without it step 15 of wifi_step=N says the
 # exchange is not built in. The output is ath11k's text (BSD-3-Clause-Clear) and is not
 # kept in the repository (gitignored), as workbench/qmi/extract.py does for the tests.
 #

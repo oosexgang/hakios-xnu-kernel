@@ -201,7 +201,7 @@ regulator_asked(const uint32_t *a, const uint32_t *d, unsigned c)
 	return NULL;
 }
 
-/* ---- the serial engine, in place of board/geni_spi.h: its transfer is the controller's model ------------------------- */
+/* ---- the serial engine, in place of drivers/soc/geni_spi.h: its transfer is the controller's model ------------------------- */
 
 #define DARWIN_GENI_SPI_H
 #define GENI_SER_M_CLK_CFG      (se + 0x048)

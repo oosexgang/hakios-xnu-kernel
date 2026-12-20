@@ -2,8 +2,8 @@
  * The thermal limiter itself (drivers/power/thermal.c),
  * run as a host program on the fake kernel (fakekernel/) against a model of two TSENS controllers and the
  * three EPSS groups of a lahaina-family SoC -- or, for phone-keys, one controller and the two groups of a chip
- * of the OSM's layout, their blocks not one size apart (board/cpufreq_hw.h). workbench/run.sh builds it for the host and for aarch64
- * under qemu-aarch64.
+ * of the OSM's layout, their blocks not one size apart (drivers/cpufreq/cpufreq_hw.h). workbench/run.sh builds it for the host and for
+ * aarch64 under qemu-aarch64.
  *
  *   thermal_driver_test SCENARIO
  */
@@ -128,7 +128,7 @@ darwin_test_wr(vm_offset_t a, uint32_t v)
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 void darwin_backlight_set_cap(uint32_t level) { cap = level; }
 uint32_t darwin_adreno_core_mhz(void) { return 550; }
-/* the governor of board/cpufreq.c: which groups it has (a bit each), and what it was told */
+/* the governor of drivers/cpufreq/cpufreq.c: which groups it has (a bit each), and what it was told */
 static uint32_t governed_groups, told_cap[3] = { 99, 99, 99 };
 bool darwin_cpufreq_governed(unsigned group, uint32_t *top) { if (!((governed_groups >> group) & 1)) { return false; } *top = ROWS - 1; return true; }
 void darwin_cpufreq_cap(unsigned group, uint32_t row) { told_cap[group] = row; }
@@ -289,7 +289,10 @@ heat_and_cool(void)
 	CHECK(scmi_asked == 0, "an EPSS board never asks SCMI: %u", scmi_asked);
 }
 
-/* groups the governor has (board/cpufreq.c): told the limit, their rows never written here, nor read as the most they may have */
+/*
+ * groups the governor has (drivers/cpufreq/cpufreq.c): told the limit, their rows never written here, nor read as the most they may
+ * have
+ */
 static void
 governed_groups_told(void)
 {
@@ -335,7 +338,7 @@ osm_chip(void)
 	CHECK(foreign == 0, "no other register: %u", foreign);
 }
 
-/* a group whose hardware is not in charge of its clock is looked at and never written, as board/cpufreq.c leaves it */
+/* a group whose hardware is not in charge of its clock is looked at and never written, as drivers/cpufreq/cpufreq.c leaves it */
 static void
 group_not_in_charge(void)
 {

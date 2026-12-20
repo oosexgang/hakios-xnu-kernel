@@ -1,6 +1,6 @@
 /*
  * The IPA made ready before the modem starts (drivers/modem/ipa_firmware.c), against a model of its registers, of its memory and of the
- * SMMU's; RPMh, the image's loader (board/mdt_loader.c, which has a test of its own) and the data path are this test.
+ * SMMU's; RPMh, the image's loader (drivers/soc/mdt_loader.c, which has a test of its own) and the data path are this test.
  *
  *   ipa_firmware_test SCENARIO
  */

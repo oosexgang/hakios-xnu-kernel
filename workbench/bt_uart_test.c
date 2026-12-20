@@ -67,7 +67,7 @@ extern char log_text[];
 #define CHECK(c, ...) do { if (!(c)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #c); \
 	fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 
-/* somebody holds RPMh's lock (board/soc.c's): the driver, there is nobody else */
+/* somebody holds RPMh's lock (drivers/soc/soc.c's): the driver, there is nobody else */
 static struct fake_lock darwin_rsc_lock;        /* (its declaration; soc.c, included below, has it) */
 static bool
 rpmh_locked(void)
@@ -439,7 +439,7 @@ vm_offset_t ml_io_map_unmappable(vm_offset_t phys __unused, vm_size_t size __unu
 #include "board/soc.c"
 #include "board/bt_uart.c"
 
-/* the RAM disks' files (board/image.c in the kernel): the model's firmware, in the directory the board names */
+/* the RAM disks' files (drivers/storage/image.c in the kernel): the model's firmware, in the directory the board names */
 const uint8_t *
 darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out)
 {
@@ -453,7 +453,7 @@ darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_o
 	return NULL;
 }
 
-/* the side Darwin talks to (board/bt_host.c): what it was handed, and an error to give back when asked to */
+/* the side Darwin talks to (drivers/bluetooth/bt_host.c): what it was handed, and an error to give back when asked to */
 static const struct board_bt_controller *handed;
 static int start_error;
 

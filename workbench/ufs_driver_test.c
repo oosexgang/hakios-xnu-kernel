@@ -204,7 +204,7 @@ FlushPoC_DcacheRegion(vm_offset_t va __unused, size_t length __unused)
 void loader_return(void) {}
 
 /*
- * this kernel's own driver of the controller (board/ufshc.c) is not part of this: it is there, and not used -- but by
+ * this kernel's own driver of the controller (drivers/storage/ufshc.c) is not part of this: it is there, and not used -- but by
  * the scenarios of the way between the two, which say what its reads answer (darwin's bytes, from where its unit has
  * it) and whether its list goes back in
  */

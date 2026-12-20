@@ -176,7 +176,7 @@ python3 -c "import sys; sys.stdout.buffer.write(bytes((i*31 + (i>>8)) & 0xff for
 cp "$IOS/var.skel" "$T/etc/var.skel"
 # the empty data volume on the flash (var_apfs=1): what init writes into /dev/rufs_darwin_var the first time
 # (tools/apfs/mkvarapfs.py: apfsprogs' mkapfs, the blocks it writes; MKAPFS=, or the one on the PATH). Its size is
-# darwin's from block 3145728 (board/ufs.c, UFS_VAR_FIRST) to its end, as the board's storage { } has it; VAR_BLOCKS=
+# darwin's from block 3145728 (drivers/storage/ufs.c, UFS_VAR_FIRST) to its end, as the board's storage { } has it; VAR_BLOCKS=
 # another. A volume smaller than the stretch works, and Settings shows it as the phone's free space.
 MKAPFS=${MKAPFS:-$(command -v mkapfs || echo mkapfs)}
 board_dts="$IOS_REPO/arch/arm64/boot/dts/${BOARD:-none}/board.dts"

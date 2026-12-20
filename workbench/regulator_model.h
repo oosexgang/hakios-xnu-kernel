@@ -16,7 +16,7 @@
 #include <string.h>
 #include "board/soc.h"
 
-#define REGULATOR_NO_ANSWER     "no answer to the request"     /* (board/rpmh.h's RPMH_SAYS_NO_ANSWER) */
+#define REGULATOR_NO_ANSWER     "no answer to the request"     /* (drivers/soc/rpmh.h's RPMH_SAYS_NO_ANSWER) */
 
 static uint32_t regulator_at(const char *name);
 static const char *regulator_asked(const uint32_t *address, const uint32_t *value, unsigned count);

@@ -93,7 +93,7 @@ void darwin_adsp_apr_events(darwin_apr_events_t handler);
 void darwin_sound_dsp_up(void);        /* the DSP's audio services are up (adsp=1): boot-arg sound=N begins */
 void darwin_sound_dsp_down(void);      /* before the DSP is shut down at the run's end: everything of the sound's stopped */
 void darwin_sound_quiesce(void);       /* on a panic's way out: the amplifiers off, without sleeping */
-/* the microphones' part of the memory the DSP sees (board/sound.c): false if it cannot be had; given back with _put() */
+/* the microphones' part of the memory the DSP sees (drivers/sound/sound.c): false if it cannot be had; given back with _put() */
 bool darwin_audio_dsp_memory(uintptr_t *memory, uint64_t *dsp_address, uint32_t *bytes);
 void darwin_audio_dsp_memory_put(void);
 /* a second handler of the DSP's events (the microphones'), asked when the first does not take one */

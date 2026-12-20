@@ -140,7 +140,7 @@ const struct darwin_board *darwin_board(void) { return &the_board; }
 #define get mpss_get
 #include "board/mpss.c"
 
-/* the image's loader (board/mdt_loader.c, with a test of its own) */
+/* the image's loader (drivers/soc/mdt_loader.c, with a test of its own) */
 bool darwin_mdt_read(struct darwin_mdt_image *i __unused, const char *root __unused, const char *name __unused) { return false; }
 bool darwin_mdt_introduce(struct darwin_mdt_image *i __unused) { return false; }
 bool darwin_mdt_place(struct darwin_mdt_image *i __unused) { return false; }
@@ -149,7 +149,7 @@ bool darwin_mdt_start(struct darwin_mdt_image *i __unused) { image_starts++; ret
 bool darwin_mdt_stop(struct darwin_mdt_image *i __unused) { return true; }
 void darwin_mdt_release_files(struct darwin_mdt_image *i __unused) { }
 
-/* the phone's network (board/cellular.c): not waited for here */
+/* the phone's network (drivers/modem/cellular.c): not waited for here */
 bool darwin_cellular_start(struct darwin_qrtr_router *router __unused, bool kept __unused) { return false; }
 void darwin_cellular_watch(void) { }
 void darwin_cellular_stop(void) { }

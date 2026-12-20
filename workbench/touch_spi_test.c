@@ -1,10 +1,10 @@
 /*
- * The touch screen on SPI whose maker is found out by asking (drivers/input/touch_spi.c, with board/synaptics_tcm.h and
- * board/novatek_ts.h): the driver compiled as it is, its transfers answered by a model of a Synaptics TouchComm
+ * The touch screen on SPI whose maker is found out by asking (drivers/input/touch_spi.c, with drivers/input/synaptics_tcm.h and
+ * drivers/input/novatek_ts.h): the driver compiled as it is, its transfers answered by a model of a Synaptics TouchComm
  * controller or of a Novatek NT36xxx, which holds what is written to it, checks its firmware and runs only a right one.
  * What is tested: each is told from the other and from nobody, started, and its fingers posted; what a chip that cannot
  * be used says; a chip that was reset under the driver; which firmware is sent, and where; nothing left powered.
- * The pins, supplies and clocks are board/touch_spi_bus.h, which the FT3658U's tests go through.
+ * The pins, supplies and clocks are drivers/input/touch_spi_bus.h, which the FT3658U's tests go through.
  *
  *   touch_spi_test SCENARIO
  */

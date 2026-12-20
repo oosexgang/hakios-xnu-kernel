@@ -1665,7 +1665,7 @@ micros(uint64_t absolute)
 #include "hid_gyro.h"
 
 /*
- * /dev/darwin-touch, opened for reading. One program may read it (board/input.c): while another does -- a
+ * /dev/darwin-touch, opened for reading. One program may read it (drivers/input/input.c): while another does -- a
  * backboardd of before that is still going away -- the open is EBUSY, and is tried again each second
  * rather than leaving this one without touches for good. -1: it cannot be read at all (said why).
  */

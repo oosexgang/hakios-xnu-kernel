@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Make bsd/dev/board/focaltech_fw.h, the firmware board/goodix.c loads into a FocalTech controller that
+# Make bsd/dev/board/focaltech_fw.h, the firmware drivers/input/goodix.c loads into a FocalTech controller that
 # boots without its own, from your phone's file (Android's /vendor/firmware/focaltech_ts_fw_*.bin); the
 # firmware is the vendor's and not ours to publish. A board with another controller needs none.
 #   mk-focaltech-fw.py focaltech_ts_fw_XXX.bin XNU_TREE/bsd/dev/board/focaltech_fw.h

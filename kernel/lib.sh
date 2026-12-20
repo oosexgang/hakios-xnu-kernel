@@ -126,7 +126,7 @@ tree_excludes() {
 }
 
 # A FocalTech controller's firmware is the vendor's and not ours to publish (tools/mk-focaltech-fw.py makes
-# the header from a phone's own file): this empty one keeps board/goodix.c compiling where there is none.
+# the header from a phone's own file): this empty one keeps drivers/input/goodix.c compiling where there is none.
 focaltech_stub() {
 	printf '%s\n' '/* A stub: no FocalTech firmware (see tools/mk-focaltech-fw.py) */' \
 		'#ifndef _DARWIN_FOCALTECH_FW_H' '#define _DARWIN_FOCALTECH_FW_H' '#define FOCALTECH_FW_LENGTH 0' \

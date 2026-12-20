@@ -3,7 +3,7 @@
 
 A run whose phone went silent (bench: "no answer", logs/TIME-run.log.live and no TIME-run.log) has left the kernel's
 log as the loader last fetched it: its head and its ring, the ring's end current. With boot-arg gpu_log=1 every
-submission is "tl: Q FENCE at US: ..." (iokit/BoardGPU.cpp) and its end "tl: q FENCE took ..." (board/adreno.c); the
+submission is "tl: Q FENCE at US: ..." (iokit/BoardGPU.cpp) and its end "tl: q FENCE took ..." (drivers/gpu/adreno_queue.c); the
 timeline's other lines ("tl: X ... at US", "tl: a US ...") say how long after the last submission the rest of the system
 went on. Printed for each log: the submissions given and never seen done, and the last timeline time after the last
 of them -- a few milliseconds of everything still running, then nothing, is the whole phone stopped, the loader's core

@@ -238,7 +238,7 @@ darwin_audio_volume(uint32_t *level_below, bool *muted, uint32_t *generation)
 	*generation = darwin_generation;
 	return darwin_generation != 0;
 }
-/* what is played, fed to a recording (board/audio.c) while a scenario says one is fed */
+/* what is played, fed to a recording (drivers/sound/audio.c) while a scenario says one is fed */
 static bool recording;
 static unsigned recorded_calls, recorded_frames;
 bool darwin_audio_recording_fed(void) { return recording; }
@@ -715,7 +715,7 @@ given_up_while_a_period_is_guarded(void)
 
 /*
  * The match register and the context, put back when the last user left, are taken by somebody else before the next
- * user comes (the Wi-Fi's start, board/wifi.c, finds them free): that one looks again, takes the next free ones, and
+ * user comes (the Wi-Fi's start, drivers/net/wifi.c, finds them free): that one looks again, takes the next free ones, and
  * leaves the Wi-Fi's alone -- its match register, its context's registers, through a mapping of the right context.
  */
 static void

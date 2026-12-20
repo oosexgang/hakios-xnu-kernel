@@ -1,6 +1,6 @@
 /*
- * An emulator's sound device (drivers/sound/virtio_sound.c, on board/virtio.c): set to the one format of /dev/darwin-audio, started, and given
- * what is played a hundredth of a second at a time, as fast as it plays; what finds no room is the player's to keep.
+ * An emulator's sound device (drivers/sound/virtio_sound.c, on drivers/virtio/virtio.c): set to the one format of /dev/darwin-audio,
+ * started, and given what is played a hundredth of a second at a time, as fast as it plays; what finds no room is the player's to keep.
  *
  *   virtio_sound_test SCENARIO
  */

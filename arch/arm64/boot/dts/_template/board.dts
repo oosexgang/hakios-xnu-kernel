@@ -63,7 +63,7 @@
 	// };
 
 	// The PMIC's real-time clock: a count of seconds that runs on while the phone is off, read once at boot
-	// (board/rtc.c, hw.rtc_seconds; rtc=0 leaves it alone). Nothing is ever written to it. Leave the section
+	// (drivers/power/rtc.c, hw.rtc_seconds; rtc=0 leaves it alone). Nothing is ever written to it. Leave the section
 	// out and the clock is not read. A peripheral as in buttons { }; `tools/boards.py new --dts` finds it.
 	// rtc {
 		// peripheral = <0x061>;        // its RTC_RW block: rtc@6100 of the PMK8350 (SM8350, SM7325 and after), or
@@ -206,7 +206,7 @@
 		// full-scale = <4>;            // the accelerometer's range in g: 2, 4, 8 or 16 (4 is enough to tell which way is down)
 		// mount = "-x", "-y", "-z";    // Darwin's x, y and z (right, up, out of the screen) as the chip's axes, "-"
 		//                              // where Darwin's is the other way. The chip reads +1 g along the axis that
-		//                              // points up and Darwin -1 g (board/orientation_core.h), so a chip square on
+		//                              // points up and Darwin -1 g (drivers/sensors/orientation_core.h), so a chip square on
 		//                              // the board is this; turned a quarter, "-y", "x", "-z". The chip's node's
 		//                              // mount-matrix, a row of it each, says how it is turned (the signs then
 		//                              // all the other way). Check it on the phone: sensors=2 says each orientation
@@ -267,7 +267,7 @@
 		// alt-bins = <0xac 0xbe>;      // ... listed here
 	// };
 
-	// The Wi-Fi radio, for the driver's layer in the kernel (board/lx.c). Left out: a WCN6750, no pool.
+	// The Wi-Fi radio, for the driver's layer in the kernel (drivers/net/lx.c). Left out: a WCN6750, no pool.
 	// wifi {
 		// radio-model = <1>;           // 0: a WCN6750 on the SoC's own bus (feature "wifi-wcn6750");
 		//                              // 1: a WCN6855 on PCIe (its driver is being brought over)

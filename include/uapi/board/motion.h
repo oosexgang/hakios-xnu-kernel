@@ -1,7 +1,7 @@
 /*
  * The phone's sensors -- accelerometer, gyroscope, magnetometer, ambient light, proximity, and the hub's step counter
  * and pick-up gesture -- as the kernel has them
- * from Qualcomm's sensor hub (SSC) on the audio DSP (board/ssc.c, boot-arg sensors=1 with adsp=1).
+ * from Qualcomm's sensor hub (SSC) on the audio DSP (drivers/sensors/ssc.c, boot-arg sensors=1 with adsp=1).
  *
  * The values are the hub's, in Android's frame of the device (x to the right of the screen held upright, y up along
  * it, z out of the screen) and Android's units: the acceleration in m/s^2 (gravity included: flat on its back the
