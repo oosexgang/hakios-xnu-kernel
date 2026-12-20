@@ -146,17 +146,34 @@ struct ramfs_mount {
 extern int(**ramfs_vnodeop_p)(void *);
 extern int(**ramfs_fifoop_p)(void *);
 
-/* ---- ramfs_xattr.c ---- */
+/* ---- ramfs.c: nodes, contents and the other operations ---- */
+
+uint64_t ramfs_xattr_pages(size_t bytes);
+void ramfs_xattr_free(struct ramfs_xattr *xa);
+void ramfs_touch(struct ramfs_node *node, bool modified);
+
+extern _Atomic uint64_t ramfs_pages_in_use;     /* file pages on all the mounts together */
+
+struct ramfs_node *ramfs_node_alloc(struct ramfs_mount *rm, enum vtype type, struct vnode_attr *vap);
+void *ramfs_page_alloc(bool wait);
+void ramfs_page_free(void *page);
+void ramfs_node_free(struct ramfs_node *node);
+struct ramfs_dirent *ramfs_dir_find(struct ramfs_node *dir, const char *name, size_t len);
+int ramfs_vget_locked(struct ramfs_mount *rm, struct ramfs_node *node, vnode_t dvp, struct componentname *cnp, vnode_t *vpp);
+int ramfs_grow_slots(struct ramfs_node *node, uint64_t index, bool can_wait);
+void ramfs_sync_mapping(vnode_t vp, struct ramfs_node *node);
+int ramfs_make(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, struct vnode_attr *vap, enum vtype type, const char *target);
+int ramfs_insert(vnode_t dvp, struct ramfs_node *node, struct componentname *cnp, vnode_t *vpp);
+
+/* ---- ramfs_xattr.c: extended attributes ---- */
 
 int ramfs_getxattr(struct vnop_getxattr_args *ap);
 int ramfs_setxattr(struct vnop_setxattr_args *ap);
 int ramfs_removexattr(struct vnop_removexattr_args *ap);
 int ramfs_listxattr(struct vnop_listxattr_args *ap);
 
-/* ---- ramfs.c ---- */
+/* ---- ramfs_clone.c: clonefile(2) ---- */
 
-uint64_t ramfs_xattr_pages(size_t bytes);
-void ramfs_xattr_free(struct ramfs_xattr *xa);
-void ramfs_touch(struct ramfs_node *node, bool modified);
+int ramfs_clonefile(struct vnop_clonefile_args *ap);
 
 #endif /* _MISCFS_RAMFS_RAMFS_H */
