@@ -120,6 +120,8 @@ F:	drivers/board/hid.c
 F:	drivers/iokit/MiniIOHIDResource.cpp
 F:	include/board/Makefile
 F:	include/board/drivers.h
+F:	include/board/irq.h
+F:	include/board/services.h
 F:	include/board/loader.h
 F:	include/board/cpu.h
 F:	include/board/display.h

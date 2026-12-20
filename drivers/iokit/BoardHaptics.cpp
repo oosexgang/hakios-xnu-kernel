@@ -17,6 +17,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOService.h>
+#include <sys/board/services.h>
 
 class AHSFirmwareReadyNotifier : public IOService
 {
@@ -24,9 +25,6 @@ class AHSFirmwareReadyNotifier : public IOService
 };
 
 OSDefineMetaClassAndStructors(AHSFirmwareReadyNotifier, IOService);
-
-extern "C" void DarwinHapticsReady(void);
-extern "C" void DarwinHapticsGone(void);
 
 static AHSFirmwareReadyNotifier * notifier;
 

@@ -50,6 +50,7 @@
 #include <sys/proc.h>
 #include <sys/sysctl.h>
 #include <sys/uio.h>
+#include <sys/board/services.h>
 #include <sys/board/storage.h>
 #include <sys/board/drivers.h>
 #include <libkern/crc.h>

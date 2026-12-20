@@ -76,6 +76,7 @@
 #include <sys/conf.h>
 #include <sys/systm.h>
 #include <sys/uio.h>
+#include <sys/board/services.h>
 #include <sys/board/drivers.h>
 #include <sys/board/audio.h>
 
@@ -83,9 +84,6 @@
 #include "kernel.h"
 #include "board.h"
 #include "log.h"
-
-extern void DarwinHapticsReady(void);             /* iokit/Kernel/BoardHaptics.cpp */
-extern void DarwinHapticsGone(void);
 
 static vm_offset_t tlmm;
 static uint32_t level;

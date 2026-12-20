@@ -24,6 +24,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
 #include <sys/random.h>
+#include <sys/board/irq.h>
 #include <sys/board/lx.h>
 #include <sys/board/net.h>
 #include <sys/systm.h>
@@ -433,12 +434,6 @@ lx_os_net_input(const unsigned char *frame, unsigned long length)
 }
 
 /* ---- the radio's interrupts ------------------------------------------------------------------------------- */
-
-extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
-extern void gic_v3_spi_mask(uint32_t intid);
-extern void gic_v3_spi_unmask(uint32_t intid);
-extern void gic_v3_spi_detach(uint32_t intid);
-extern uint64_t gic_v3_spi_count(uint32_t intid);
 
 #define LX_VECTORS      32
 

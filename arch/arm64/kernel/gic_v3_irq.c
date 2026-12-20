@@ -38,6 +38,7 @@
 #include <pexpert/pexpert.h>
 #include <pexpert/device_tree.h>
 #include <pexpert/arm64/board_config.h>
+#include <sys/board/irq.h>
 
 #if defined(GENERIC_GIC_V3_IRQ)
 
@@ -125,15 +126,6 @@ static struct gic_spi gic_spi[GIC_SPI_MOST];
 static decl_simple_lock_data(, gic_spi_lock);
 
 void gic_v3_irq_cpu_init(void);
-void gic_v3_irq_quiesce(void);
-kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
-void gic_v3_spi_mask(uint32_t intid);
-void gic_v3_spi_unmask(uint32_t intid);
-void gic_v3_spi_detach(uint32_t intid);
-uint64_t gic_v3_spi_count(uint32_t intid);
-void gic_v3_irq_cpu_shutdown(void);
-void gic_v3_irq_sleep_enter(void);
-void gic_v3_irq_sleep_exit(void);
 void gic_v3_irq_signal(uint32_t phys_id);
 void gic_v3_irq_signal_stop(uint32_t phys_id);
 

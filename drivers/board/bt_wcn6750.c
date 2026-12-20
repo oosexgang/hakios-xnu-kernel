@@ -44,6 +44,7 @@
 #include <sys/errno.h>
 #include <sys/systm.h>
 #include <sys/sysctl.h>
+#include <sys/board/irq.h>
 #include <sys/board/drivers.h>
 #include <sys/board/bt.h>
 
@@ -60,10 +61,6 @@
 
 DARWIN_DEFINE_SAY(ml_get_interrupts_enabled())
 
-extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
-extern void gic_v3_spi_detach(uint32_t intid);
-extern void gic_v3_spi_mask(uint32_t intid);
-extern void gic_v3_spi_unmask(uint32_t intid);
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern kern_return_t thread_terminate(thread_t thread);
 

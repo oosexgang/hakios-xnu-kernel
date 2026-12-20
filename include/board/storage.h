@@ -22,9 +22,6 @@ void darwin_ufs_report(const char *when);      /* where reading it has spent its
 
 bool darwin_virtio_blk_dev(dev_t dev);
 void darwin_sparse_report(void);               /* how many blocks were asked for that the image does not hold */
-
-/* An IOMedia of that name in the IORegistry (iokit/Kernel/BoardMedia.cpp), where Darwin's programs look for their disk. 0, or an errno. */
-int darwin_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, int major, int minor);
 __END_DECLS
 
 #endif /* _SYS_BOARD_STORAGE_H_ */
