@@ -699,6 +699,14 @@ void hm_print(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void hm_caller(char *out, size_t size);
 void hm_print_callers(const char *what);
 
+/* refuse.m */
+void hm_refusal(id self, SEL sel, const char *how);
+NSMethodSignature *hm_protocol_signature(Class cls, SEL sel);
+NSMethodSignature *hm_signature(Class cls, SEL sel);
+void hm_forward(id self, NSInvocation *invocation);
+void hm_adopt(Class cls, Protocol *protocol, const char *name);
+Ivar hm_ivar(const char *className, const char *ivarName);
+
 /* ArcturusEngineCA.m */
 extern id (*hm_orig_fn_name)(id, SEL, NSString *);
 extern id (*hm_orig_fn_constants)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **);
