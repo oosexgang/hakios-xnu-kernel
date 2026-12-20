@@ -248,7 +248,7 @@ quiesce_second_stream(void)
 	need(&adreno_smmu);
 	smmu_page = 0x1000;
 	smmu_pages = 16;
-	core_space_is_on = second_stream_is_on = true;
+	adreno_is.core_space_on = adreno_is.second_stream_on = true;
 	*reg(SMMU + SMMU_SMR(CORE_MATCH)) = SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | CORE_STREAM;
 	*reg(SMMU + SMMU_SMR(SECOND_MATCH)) = SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | 1;
 	*reg(SMMU + SMMU_S2CR(SECOND_MATCH)) = core_space.context;

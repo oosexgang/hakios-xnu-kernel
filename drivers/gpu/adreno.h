@@ -105,6 +105,20 @@ wait_for(struct block *b, uint32_t offset, uint32_t mask, uint32_t value, uint32
 	return (rd(b->base + offset) & mask) == value;
 }
 
+/* How far up the GPU block is: what each step has brought about, and the way back takes down again, in reverse. */
+extern struct adreno_is {
+	bool    cx_off;                 /* the CX half switched off again by us: nothing of the block is to be touched */
+	bool    gmu_space_on;           /* the GMU's context translates (step 13) */
+	bool    gmu_running;            /* its processor is out of reset (step 15) */
+	bool    gmu_talking;            /* ... and answers on its queues (step 16) */
+	bool    rsc_awake;              /* its way to RPMh is ours, not the always-on sequencer's (step 16) */
+	bool    core_on;                /* the 3D core's half has power (step 17) */
+	bool    core_space_on, second_space_on, second_stream_on;       /* the 3D core's context; its second stream's (step 18) */
+	bool    zap_loaded;             /* TrustZone holds the zap shader (step 19) */
+	bool    core_running;           /* the 3D core's command processor runs (step 20) */
+	bool    core_stuck;             /* it has not finished what it was given, and is not waited for */
+} adreno_is;
+
 /* ---- adreno_clock.c: steps 1 to 5 ---- */
 
 extern struct block adreno_gcc, adreno_gpucc, adreno_qfprom;
