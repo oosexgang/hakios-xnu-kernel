@@ -56,7 +56,6 @@ extern "C" unsigned int vm_page_free_count, vm_page_wire_count;
 
 extern "C" {
 static void gpuSayWhose(void);
-void MiniIOMobileFramebufferPanel(uint32_t * width, uint32_t * height);
 }
 
 /* Linux's include/uapi/drm/msm_drm.h and drm.h: the requests' numbers and structures. */
