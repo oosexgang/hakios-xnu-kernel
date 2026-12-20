@@ -10,6 +10,12 @@ tags yet, so the current work is one section.
   stays `darwin` (`darwin_board()`, `/dev/darwin-touch`), and the documents now use those names too. Licences, copyright
   lines and other people's repositories keep theirs.
 
+- **The kernel's cryptography, whole and faster.** AES-XTS, AES-GCM and ChaCha20-Poly1305 are there now: without the first
+  the kernel stopped when swap was to be encrypted, without the others IPsec refused its modern ciphers. Everything runs in
+  time that does not depend on the key, and with the processor's own instructions where it has them: SHA-256, which checks
+  every page of a program, ten times as fast, AES twenty to a hundred, by its mode. Checked against the standards, Wycheproof's vectors and OpenSSL;
+  **not started on a phone yet**. ([crypto.md](Documentation/crypto.md))
+
 - **The GPU's shaders, compiled once.** A run from RAM starts with an empty `/var`, so the window server compiled every
   shader again while a finger was on the screen. The small image's jobs hand each compiled shader to the computer as it
   is made (`to_bench --watch`), and xnu-uefi's `run.sh` puts them into the next small image.
