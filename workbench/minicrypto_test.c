@@ -4,7 +4,7 @@
  * XNU's own corecrypto they rest on (digest and HMAC framing, cc_clear, cc_cmp_safe) from the kernel tree.
  *
  * The published vectors, through the descriptors the kernel calls (FIPS 197, SP 800-38A, RFC 1321,
- * FIPS 180-4, RFC 2202, RFC 4231, RFC 8439); and a context that holds no key. Not every caller looks at what a key
+ * FIPS 180-4, RFC 2202, RFC 4231, RFC 8439, IEEE 1619); and a context that holds no key. Not every caller looks at what a key
  * schedule returned (ESP's does not), so a key of a length AES does not take must leave nothing usable
  * behind, and a context that was never keyed -- zeroed memory, or garbage -- must be refused by every
  * mode rather than run zero rounds and give the plaintext back as the ciphertext.
@@ -106,6 +106,8 @@ test_selftests(void)
 	CHECK(failed == NULL, "the digests' boot self-test: %s", failed);
 	failed = mc_aes_selftest();
 	CHECK(failed == NULL, "AES's boot self-test: %s", failed);
+	failed = mc_aes_xts_selftest();
+	CHECK(failed == NULL, "XTS's boot self-test: %s", failed);
 	failed = mc_chacha_selftest();
 	CHECK(failed == NULL, "ChaCha20's boot self-test: %s", failed);
 }
@@ -475,6 +477,93 @@ test_aes_modes(void)
 	}
 }
 
+/* IEEE 1619 annex B, and XTS as the standard says it, a block at a time with the tweak doubled byte by byte */
+static void
+test_xts(void)
+{
+	const struct ccmode_xts *xe = &mc_aes_xts_encrypt, *xd = &mc_aes_xts_decrypt;
+	ccxts_ctx_decl(xe->size, e);
+	ccxts_ctx_decl(xd->size, d);
+	ccxts_tweak_decl(xe->tweak_size, tw);
+	uint8_t k1[32], k2[32], iv[16] = { 0 }, text[16 * 50], want[16 * 50], got[16 * 50], t[16];
+
+	/* vector 2: the keys 11.. and 22.., sector 0x3333333333, the text 44.. */
+	memset(k1, 0x11, 16);
+	memset(k2, 0x22, 16);
+	memset(iv, 0x33, 5);
+	memset(text, 0x44, 32);
+	CHECK(xe->init(xe, e, 16, k1, k2) == 0 && xe->set_tweak(e, tw, iv) == 0, "a key");
+	CHECK(xe->xts(e, tw, 2, text, got) != NULL, "encrypt");
+	check_hex("IEEE 1619 vector 2", got, "c454185e6a16936e39334038acef838bfb186fff7480adc4289382ecd6d394f0");
+	/* vector 10: AES-256, sector 0xff, 512 bytes; its first two blocks and its last */
+	unhex("2718281828459045235360287471352662497757247093699959574966967627", k1);
+	unhex("3141592653589793238462643383279502884197169399375105820974944592", k2);
+	memset(iv, 0, 16);
+	iv[0] = 0xff;
+	for (int i = 0; i < 512; i++) {
+		text[i] = (uint8_t)i;
+	}
+	CHECK(xe->init(xe, e, 32, k1, k2) == 0 && xe->set_tweak(e, tw, iv) == 0, "a key");
+	CHECK(xe->xts(e, tw, 32, text, got) != NULL, "encrypt");
+	check_hex("IEEE 1619 vector 10", got, "1c3b3a102f770386e4836c99e370cf9bea00803f5e482357a4ae12d414a3e63b");
+	check_hex("IEEE 1619 vector 10, its end", got + 496, "c4f36ffda9fcea70b9c6e693e148c151");
+
+	for (int i = 0; i < 300; i++) {
+		size_t key_len = i % 2 ? 16 : 32, n = next() % 51, at;
+		struct mc_aes_key a, b;
+
+		fill(k1, 32);
+		fill(k2, 32);
+		fill(iv, 16);
+		fill(text, sizeof(text));
+		mc_aes_encrypt_key(&a, key_len, k1);
+		mc_aes_encrypt_key(&b, key_len, k2);
+		mc_aes_encrypt_blocks(&b, iv, t, 1);
+		for (size_t j = 0; j < n; j++) {
+			uint8_t top = t[15] >> 7;
+
+			mc_xor(want + 16 * j, text + 16 * j, t, 16);
+			mc_aes_encrypt_blocks(&a, want + 16 * j, want + 16 * j, 1);
+			mc_xor(want + 16 * j, want + 16 * j, t, 16);
+			for (int c = 15; c > 0; c--) {
+				t[c] = (uint8_t)(t[c] << 1 | t[c - 1] >> 7);
+			}
+			t[0] = (uint8_t)(t[0] << 1) ^ (top ? 0x87 : 0);
+		}
+		xe->init(xe, e, key_len, k1, k2);
+		xd->init(xd, d, key_len, k1, k2);
+		xe->set_tweak(e, tw, iv);
+		memcpy(got, text, sizeof(got));
+		for (at = 0; at < n;) {
+			size_t part = 1 + next() % (n - at);
+
+			CHECK(xe->xts(e, tw, part, got + 16 * at, got + 16 * at) != NULL, "a part");
+			at += part;
+		}
+		CHECK(memcmp(got, want, 16 * n) == 0, "xts encrypt, %zu blocks", n);
+		xd->set_tweak(d, tw, iv);
+		CHECK(xd->xts(d, tw, n, want, got) != NULL && memcmp(got, text, 16 * n) == 0, "xts decrypt, %zu blocks", n);
+	}
+
+	/* what must be refused: the same key twice, a length that is not XTS's, no tweak, more than 2^20 blocks under one */
+	CHECK(xe->init(xe, e, 16, k1, k1) != 0 && all_zero(e, xe->size), "one key for both");
+	CHECK(xe->init(xe, e, 24, k1, k2) != 0 && all_zero(e, xe->size), "AES-192");
+	CHECK(xe->set_tweak(e, tw, iv) != 0, "a tweak without a key");
+	memset(got, 0x5a, 32);
+	CHECK(xe->xts(e, tw, 2, text, got) == NULL && all_zero(got, 32), "no key: zeros, not the text");
+	CHECK(xe->init(xe, e, 16, k1, k2) == 0, "a key");
+	memset(tw, 0xa5, xe->tweak_size);
+	CHECK(xe->xts(e, tw, 2, text, got) == NULL && all_zero(got, 32), "a tweak never set");
+	{
+		const size_t most = 1u << 20;
+		uint8_t *big = calloc(most, 16);
+
+		CHECK(xe->set_tweak(e, tw, iv) == 0 && xe->xts(e, tw, most, big, big) != NULL, "2^20 blocks are allowed");
+		CHECK(xe->xts(e, tw, 1, text, got) == NULL, "one more is not");
+		free(big);
+	}
+}
+
 static void
 run(const char *name, struct mc_cpu cpu)
 {
@@ -483,6 +572,7 @@ run(const char *name, struct mc_cpu cpu)
 	test_selftests();
 	test_aes_vectors();
 	test_aes_modes();
+	test_xts();
 	test_digest_vectors();
 	test_chacha_vectors();
 	fflush(stdout);
