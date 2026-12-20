@@ -444,8 +444,6 @@ beside the code, so the file named in each heading has the full explanation.
 | `modem_pause` | More boot-args: modem_new=K, modem_pause=MS, |
 | `modem_return` | modem_step=N: the steps once the root is there, then back to the loader if modem_return=1 says so. |
 | `modem_share_off` | modem_share_off=1 that buffer not given to the modem at all |
-| `modem_sim_probe_off` | modem_sim_probe_off=1 the SIM not asked after when no network is found |
-| `modem_sim_switch_off` | modem_sim_switch_off=1 ... and the other slot not tried |
 | `modem_step` | modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread beside the system's start, and the modem stays on, its network state asked every two seconds. |
 | `modem_wait` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
 | `modem_wda_off` | modem_dpm_off=1 / modem_wda_off=1: those steps left out. |
@@ -648,6 +646,13 @@ beside the code, so the file named in each heading has the full explanation.
 | `synaptics_trace` | synaptics_trace=1: the first touches' positions and report heads, in the log. |
 | `touch_flip` | touch_flip=N: bit 0 mirrors the touches left to right, bit 1 top to bottom. |
 | `touchscreen` | touchscreen=-1 brings the controller up the same way and logs its reports and positions, but posts nothing: the bring-up look for this chip, whose identify answer is the first thing to prove. |
+
+### `bsd/dev/board/uim.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_sim_probe_off` | modem_sim_probe_off=1 none of it |
+| `modem_sim_switch_off` | modem_sim_switch_off=1 the slots left as the modem has them |
 
 ### `bsd/kern/kern_exec.c`
 
