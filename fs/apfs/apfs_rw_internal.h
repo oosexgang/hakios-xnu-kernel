@@ -1,0 +1,133 @@
+/*
+ * apfs, read-write: what the files of the vnode layer share (apfs_rw.c says how it works): a mounted volume
+ * (struct apfs_rwmount), a node (struct apfs_rwnode), the limits, and the includes. Its interface to the rest of apfs
+ * is apfs_rw.h.
+ */
+#ifndef _MISCFS_APFS_APFS_RW_INTERNAL_H_
+#define _MISCFS_APFS_APFS_RW_INTERNAL_H_
+
+#include <kern/assert.h>
+#include <kern/kalloc.h>
+#include <kern/locks.h>
+#include <kern/thread.h>
+#include <libkern/libkern.h>
+#include <libkern/OSAtomic.h>
+#include <os/atomic_private.h>
+#include <mach/vm_param.h>
+#include <sys/attr.h>
+#include <sys/board/storage.h>
+#include <sys/board/vm.h>
+#include <sys/buf.h>
+#include <sys/content_protection.h>
+#include <sys/dirent.h>
+#include <sys/disk.h>
+#include <sys/errno.h>
+#include <sys/fcntl.h>
+#include <sys/fsctl.h>
+#include <sys/kauth.h>
+#include <sys/mount_internal.h>
+#include <sys/namei.h>
+#include <sys/proc.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/systm.h>
+#include <sys/time.h>
+#include <sys/ubc.h>
+#include <sys/uio.h>
+#include <sys/unistd.h>
+#include <sys/vnode_internal.h>
+#include <sys/xattr.h>
+#include <vfs/vfs_support.h>
+#include <miscfs/apfs/apfs_fsw.h>
+#include <miscfs/apfs/apfs_rw.h>
+
+#define APFS_RW_HASH            4096u           /* chains of the node table, a power of two */
+#define APFS_RW_COMMIT_AGE_MS   1000            /* a transaction with changes is committed once this old */
+#define APFS_RW_IDLE_SECS       10              /* the committer's sleep with nothing to commit */
+#define APFS_RW_KEEP_BLOCKS     16384           /* metadata blocks kept in memory between transactions (64 MB) */
+#define APFS_RW_DIRTY_MAX       4096            /* blocks a transaction may have changed before it is committed */
+#define APFS_RW_RESERVE         512             /* blocks an operation must find free (its metadata's worst case) */
+#define APFS_RW_MAX_XATTR       (16u << 20)
+#define APFS_RW_IO_MAX          (1u << 20)      /* one device request */
+
+extern lck_grp_t apfs_rw_grp;
+
+
+struct apfs_rwnode;
+
+struct apfs_rwmount {
+	mount_t              rm_mp;
+	vnode_t              rm_devvp;
+	uint32_t             rm_devblock;       /* the device's block size: what buffers are counted in */
+	/*
+	 * The lock: shared by what only reads the trees (a name looked up, an inode's attributes, a directory listed,
+	 * where a file's blocks are), exclusive for what changes them. A commit takes it exclusive to close the
+	 * transaction and again to say its writes are out, not while they go out.
+	 */
+	lck_rw_t             rm_lock;
+	lck_mtx_t            rm_nlock;          /* the node table (rm_hash), and a node's n_vp, n_vid, n_state */
+	lck_mtx_t            rm_cmtx;           /* one commit at a time, its writes included */
+	lck_mtx_t            rm_clock;          /* the writer's table of blocks (apfs_w's cache_lock) */
+	lck_mtx_t            rm_wake;           /* the committer's sleep */
+	lck_spin_t           rm_map_spin;       /* the nodes' n_map */
+	struct apfs_dev      rm_dev;
+	struct apfs_w        rm_w;
+	struct apfs_wvol     rm_v;
+	int                  rm_volume;
+	bool                 rm_dirty;          /* the transaction has changes */
+	uint64_t             rm_dirty_at;       /* since (mach_absolute_time): the first of them */
+	bool                 rm_commit_now;     /* it has grown too big to wait for its age */
+	bool                 rm_broken;         /* half of an operation is in it: never committed */
+	const char          *rm_broken_why;
+	bool                 rm_stopping;
+	bool                 rm_committer_on;
+	struct apfs_rwnode **rm_hash;
+	uint32_t             rm_mount_time, rm_last_mtime;
+	uint64_t             rm_commits, rm_commit_us, rm_commit_us_max, rm_ops, rm_fsyncs, rm_purged;
+	/* where the time goes (microseconds, counts): kern.apfs_rw */
+	uint64_t             rm_t_dread, rm_n_dread, rm_t_dwrite, rm_n_dwrite, rm_t_flush, rm_n_flush;
+	uint64_t             rm_t_make, rm_n_make, rm_t_vcreate, rm_n_vcreate, rm_t_remove, rm_n_remove;
+	uint64_t             rm_t_map, rm_n_map, rm_t_wmeta, rm_n_wmeta, rm_t_cwrite, rm_t_push, rm_n_push, rm_t_purge;
+	uint64_t             rm_t_lock, rm_n_lock, rm_t_strategy, rm_n_strategy, rm_t_slock, rm_n_slock;
+	/* how long the lock is held, by where it was taken (under the lock) */
+#define HOLD_SITES 24
+	struct {
+		const char *name;
+		uint64_t    n, us, max;
+	}                    rm_hold[HOLD_SITES];
+	const char          *rm_hold_site;
+	uint64_t             rm_hold_t0;
+	struct apfs_rwmount *rm_next;
+};
+
+struct apfs_rwnode {
+	struct apfs_rwnode  *n_next;            /* the hash chain */
+	struct apfs_rwmount *n_mount;
+	uint64_t             n_id;
+	enum vtype           n_type;
+	vnode_t              n_vp;
+	uint32_t             n_vid;
+	uint32_t             n_state;
+	bool                 n_orphan;          /* its last name gone while it had this vnode: purged when that goes */
+	bool                 n_gone;            /* no inode any more */
+	/*
+	 * Where its blocks are, the last few runs VNOP_BLOCKMAP found (pblk 0: a hole), under rm_map_spin: the page
+	 * cache's I/O finds them without the mount's lock. Dropped whenever the extents change other than by a
+	 * blockmap's own allocation (truncation, purging).
+	 */
+#define N_MAPS 8
+	struct {
+		uint64_t lblk, pblk, len;
+	}                    n_map[N_MAPS];
+	uint32_t             n_nmap, n_map_next;
+};
+#define N_CREATING      0x1
+#define N_WANTED        0x2
+
+#define RM(mp)  ((struct apfs_rwmount *)vfs_fsprivate(mp))
+#define NODE(vp) ((struct apfs_rwnode *)vnode_fsnode(vp))
+#define VSBW(rm) ((struct apfs_superblock *)(void *)(rm)->rm_v.vsb)
+
+extern int(**apfs_rw_vnodeop_p)(void *);
+
+#endif /* _MISCFS_APFS_APFS_RW_INTERNAL_H_ */
