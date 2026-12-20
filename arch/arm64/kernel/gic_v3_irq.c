@@ -42,7 +42,8 @@
 #if defined(GENERIC_GIC_V3_IRQ)
 
 #define GICD_CTLR               0x0000
-#define GICD_CTLR_ENABLE_G1NS   (1u << 1)
+#define GICD_CTLR_ENABLE_G1     (1u << 0)   /* EnableGrp1, non-secure view */
+#define GICD_CTLR_ENABLE_G1A    (1u << 1)   /* EnableGrp1A, non-secure view */
 #define GICD_CTLR_ARE_NS        (1u << 4)
 #define GICD_CTLR_RWP           (1u << 31)
 #define GICD_IGROUPR(n)         (0x0080 + 4 * (n))
@@ -615,10 +616,17 @@ gic_v3_irq_cpu_init(void)
 	*(volatile uint8_t *)(gicr + GICR_IPRIORITYR(GIC_INTID_VTIMER)) = GIC_PRIORITY_DEFAULT;
 	gic_write32(gicr + GICR_ISENABLER0, mine);
 
-	/* Distributor: affinity routing, Group 1 enabled (normally already so) */
+	/*
+	 * Distributor: affinity routing, Group 1 and its Group 1A alias enabled. The non-secure
+	 * view of GICD_CTLR has EnableGrp1 in bit 0 and EnableGrp1A in bit 1; bit 1 alone does
+	 * not enable Group 1, and the firmware leaves both clear. Linux's gic_dist_init() sets
+	 * both, and so must this: a kernel that leaves EnableGrp1 clear gets no Group 1
+	 * interrupt at all.
+	 */
 	uint32_t ctlr = gic_read32(gicd_base + GICD_CTLR);
-	if ((ctlr & (GICD_CTLR_ENABLE_G1NS | GICD_CTLR_ARE_NS)) != (GICD_CTLR_ENABLE_G1NS | GICD_CTLR_ARE_NS)) {
-		gic_write32(gicd_base + GICD_CTLR, ctlr | GICD_CTLR_ENABLE_G1NS | GICD_CTLR_ARE_NS);
+	uint32_t want = GICD_CTLR_ENABLE_G1 | GICD_CTLR_ENABLE_G1A | GICD_CTLR_ARE_NS;
+	if ((ctlr & want) != want) {
+		gic_write32(gicd_base + GICD_CTLR, ctlr | want);
 		while (gic_read32(gicd_base + GICD_CTLR) & GICD_CTLR_RWP) {
 			/* wait for the write to take effect */
 		}
