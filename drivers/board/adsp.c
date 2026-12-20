@@ -114,10 +114,7 @@ static LCK_GRP_DECLARE(adsp_lock_group, "darwin-adsp");
 
 #define STEPS                   11
 
-static uint32_t last_step, pause_ms = 2200, listen_seconds = 3;
-static uint32_t step;                   /* the one being performed */
-static uint32_t new_from;               /* the first of the steps that have not been seen to work: they wait */
-static char last_write[96] = "nothing written";
+static uint32_t last_step, listen_seconds = 3;
 static bool leaving;                    /* on the way back to the loader after a panic: no lock is taken, nothing sleeps */
 
 /*
@@ -141,56 +138,9 @@ option(const char *name)
 
 #define DARWIN_MMIO_EXACT
 #include "mmio.h"
-
-struct block {
-	const char *name;
-	uint32_t phys, size;
-	vm_offset_t base;
-};
-
-static void
-need(struct block *b)
-{
-	if (b->base == 0) {
-		b->base = ml_io_map(b->phys, b->size);
-	}
-}
-
-/* Time for the loader to note what has just been said, where it is not yet known to be harmless. */
-static void
-hold(void)
-{
-	if (step >= new_from && pause_ms && !leaving) {
-		sleep_ms(pause_ms);
-	}
-}
-
-static void
-announce(const char *what)
-{
-	printf("adsp: step %u: %s\n", step, what);
-	hold();
-}
-
-static uint32_t
-get(struct block *b, const char *name, uint32_t offset)
-{
-	uint32_t value;
-
-	need(b);
-	value = rd(b->base + offset);
-	printf("adsp: %u: %s %s (%#x) = %#x\n", step, b->name, name, b->phys + offset, value);
-	return value;
-}
-
-static void
-put(struct block *b, const char *name, uint32_t offset, uint32_t value)
-{
-	need(b);
-	printf("adsp: %u: about to write %s %s at %#x: %#x\n", step, b->name, name, b->phys + offset, value);
-	snprintf(last_write, sizeof(last_write), "step %u wrote %#x to %s %s at %#x", step, value, b->name, name, b->phys + offset);
-	wr(b->base + offset, value);
-}
+#define BRINGUP_OF              "adsp"
+#define BRINGUP_LEAVING         leaving
+#include "bringup.h"                 /* the steps, and registers read and written in them */
 
 /* ---- the shared memory (board/wifi.c, step 1) --------------------------------------------------- */
 
@@ -390,7 +340,7 @@ rails(uint32_t level)
 	printf("adsp: %u: about to ask RPMh for lcx.lvl (%#x) = %u and lmx.lvl (%#x) = %u (level %u%s)\n", step, addresses[0], values[0],
 	    addresses[1], values[1], level, level == 0 ? ": given back" : "");
 	snprintf(last_write, sizeof(last_write), "step %u asked RPMh for the audio DSP's rails at level %u", step, level);
-	hold();
+	hold(false);
 	began = now_us();
 	problem = darwin_soc_rpmh_ask(addresses, values, 2, leaving);
 	printf("adsp: %u: RPMh %s after %llu us%s%s\n", step, problem == NULL ? "HAS DONE IT" : "HAS NOT DONE IT", now_us() - began,
@@ -1925,18 +1875,9 @@ darwin_adsp_quiesce(void)
 static void
 run_steps(void)
 {
-	uint32_t done = 0;
+	uint32_t failed;
+	const uint32_t done = bringup_run(steps, last_step, 0, &failed);
 
-	for (step = 1; step <= last_step; step++) {
-		if (!steps[step - 1]()) {
-			printf("adsp: step %u: FAILED; the steps after it are not attempted\n", step);
-			break;
-		}
-		printf("adsp: step %u: done\n", step);
-		done = step;
-	}
-	step = done;
-	new_from = STEPS + 1;
 	steps_over(done);
 	printf("adsp: over after step %u; %s\n", done, last_write);
 }
