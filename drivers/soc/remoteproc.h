@@ -58,19 +58,19 @@ show_partition_of(const char *whose, uint16_t one, uint16_t other)
 	char line[320];
 
 	if (partition == 0 || !darwin_soc_smem_peek(partition, &header, sizeof(header))) {
-		printf(BRINGUP_OF ": %u: there is no partition for %s (%u and %u)\n", step, whose, one, other);
+		step_say("there is no partition for %s (%u and %u)\n", whose, one, other);
 		return;
 	}
 	count = darwin_soc_smem_items(partition, cacheline, found, countof(found));
-	printf(BRINGUP_OF ": %u: the partition for %s (%u and %u): at %#x, %#x bytes, of which %#x free; %u items\n", step, whose, one,
-	    other, SMEM_PHYS + partition, size, header.free_cached - header.free_uncached, count);
+	step_say("the partition for %s (%u and %u): at %#x, %#x bytes, of which %#x free; %u items\n", whose, one, other,
+	    SMEM_PHYS + partition, size, header.free_cached - header.free_uncached, count);
 	for (unsigned i = 0; i < count && i < countof(found);) {
 		int at = 0;
 
 		for (unsigned n = 0; n < 12 && i < count && i < countof(found); n++, i++) {
 			at += snprintf(line + at, sizeof(line) - (size_t)at, " %u (%u)", found[i].item, found[i].size);
 		}
-		printf(BRINGUP_OF ": %u:   items (bytes):%s\n", step, line);
+		step_say("  items (bytes):%s\n", line);
 	}
 }
 
@@ -91,13 +91,14 @@ show_partition_bottom(void)
 	if (partition == 0 || !darwin_soc_smem_peek(partition, &header, sizeof(header))) {
 		return;
 	}
-	printf(BRINGUP_OF ": %u: the partition's header: hosts %u and %u, size %#x, free from the bottom at +%#x, from the top at +%#x; "
-	    "the table's line size %u\n", step, header.host0, header.host1, header.size, header.free_uncached, header.free_cached, cacheline);
+	step_say("the partition's header: hosts %u and %u, size %#x, free from the bottom at +%#x, from the top at +%#x; "
+	    "the table's line size %u\n", header.host0, header.host1, header.size, header.free_uncached, header.free_cached,
+	    cacheline);
 	for (uint32_t at = sizeof(header), n = 0; at + sizeof(entry) <= header.size && n < 8; n++) {
 		if (!darwin_soc_smem_peek(partition + at, &entry, sizeof(entry))) {
 			break;
 		}
-		printf(BRINGUP_OF ": %u:   +%#x: canary %#x item %u size %u padding %u/%u\n", step, at, entry.canary, entry.item, entry.size,
+		step_say("  +%#x: canary %#x item %u size %u padding %u/%u\n", at, entry.canary, entry.item, entry.size,
 		    entry.padding_data, entry.padding_header);
 		if (entry.canary != SMEM_CANARY) {
 			break;
@@ -137,13 +138,13 @@ our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
 	uint32_t holder;
 	const char *problem;
 
-	printf(BRINGUP_OF ": %u: about to take the shared memory's lock, make item %u of %u bytes in the partition, and release it\n", step,
-	    item, bytes);
+	step_say("about to take the shared memory's lock, make item %u of %u bytes in the partition, and release it\n", item,
+	    bytes);
 	snprintf(last_write, sizeof(last_write), "step %u took the shared memory's lock", step);
 	hold(true);
 	problem = darwin_soc_smem_make(partition, item, bytes, &holder);
 	if (problem != NULL) {
-		printf(BRINGUP_OF ": %u: %s (the lock was processor %u's): nothing is written\n", step, problem, holder);
+		step_say("%s (the lock was processor %u's): nothing is written\n", problem, holder);
 	}
 	return problem == NULL;
 }
@@ -220,7 +221,7 @@ show_words(const char *prefix, const struct smp2p *words)
 {
 	char line[400];
 
-	printf(BRINGUP_OF ": %u: %s: %s\n", step, prefix, smp2p_text(words, line, sizeof(line)));
+	step_say("%s: %s\n", prefix, smp2p_text(words, line, sizeof(line)));
 }
 
 /* What its item asks of us, done, whenever it is seen to have changed: the features agreed on once, and a restart answered. */
@@ -232,12 +233,12 @@ dsp_listen(const struct smp2p *theirs)
 	dsp.doorbells = ipcc.base;
 	did = smp2p_listen(&dsp, theirs);
 	if (did & SMP2P_DID_AGREE) {
-		printf(BRINGUP_OF ": %u: " REMOTE " and we agree on SMP2P: restarts are %s\n", step,
+		step_say(REMOTE " and we agree on SMP2P: restarts are %s\n",
 		    dsp.restart_acks ? "acknowledged" : "not acknowledged");
 	}
 	if (did & SMP2P_DID_ACK_RESTART) {
-		printf(BRINGUP_OF ": %u: " REMOTE "'s flags say it has restarted (%#x): answered in ours (bit 1 = %u), and its doorbell rung\n",
-		    step, theirs->flags, dsp.restart_acked);
+		step_say(REMOTE "'s flags say it has restarted (%#x): answered in ours (bit 1 = %u), and its doorbell rung\n",
+		    theirs->flags, dsp.restart_acked);
 	}
 }
 
@@ -256,12 +257,12 @@ dsp_ask_to_stop(uint32_t bound_ms)
 	need(&ipcc);
 	dsp.area = darwin_soc_smem();
 	dsp.doorbells = ipcc.base;
-	printf(BRINGUP_OF ": %u: about to ask " REMOTE " to stop, in our word \"%s\", and to ring its SMP2P doorbell\n", step, OUR_WORD_STOP);
+	step_say("about to ask " REMOTE " to stop, in our word \"%s\", and to ring its SMP2P doorbell\n", OUR_WORD_STOP);
 	snprintf(last_write, sizeof(last_write), "step %u asked " REMOTE " to stop", step);
 	hold(true);
 	how = smp2p_ask_to_stop(&dsp, bound_ms, &state, &took);
-	printf(BRINGUP_OF ": %u: " REMOTE_LOUD " %s (after %llu.%03llu ms; its word \"%s\" is %#x)\n", step, smp2p_stop_text(how),
-	    took / 1000, took % 1000, THEIR_WORD_STATE, state);
+	step_say(REMOTE_LOUD " %s (after %llu.%03llu ms; its word \"%s\" is %#x)\n", smp2p_stop_text(how), took / 1000,
+	    took % 1000, THEIR_WORD_STATE, state);
 	return smp2p_stopped(how);
 }
 
@@ -276,29 +277,29 @@ our_words_ready(const struct smp2p_word *words, uint32_t count)
 	struct smp2p ours;
 
 	if (partition == 0) {
-		printf(BRINGUP_OF ": %u: there is no such partition\n", step);
+		step_say("there is no such partition\n");
 		return false;
 	}
 	dsp.area = darwin_soc_smem();
 	if (smp2p_find_ours(&dsp) != 0) {
-		printf(BRINGUP_OF ": %u: item %u is there, at %#x: a kernel before this one made it, and it is used again\n", step,
-		    ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
+		step_say("item %u is there, at %#x: a kernel before this one made it, and it is used again\n", ITEM_SMP2P_OURS,
+		    SMEM_PHYS + dsp.ours);
 	} else {
 		if (!our_item_make(partition, ITEM_SMP2P_OURS, sizeof(struct smp2p))) {
 			return false;
 		}
 		if (smp2p_find_ours(&dsp) == 0) {
-			printf(BRINGUP_OF ": %u: THE ITEM IS NOT FOUND where it was just made\n", step);
+			step_say("THE ITEM IS NOT FOUND where it was just made\n");
 			return false;
 		}
-		printf(BRINGUP_OF ": %u: item %u made, at %#x\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
+		step_say("item %u made, at %#x\n", ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
 	}
 	snprintf(last_write, sizeof(last_write), "step %u filled in our SMP2P item", step);
 	hold(true);
 	need(&ipcc);
 	dsp.doorbells = ipcc.base;
 	if (!smp2p_fill(&dsp, words, count) || !smp2p_ours(&dsp, &ours)) {
-		printf(BRINGUP_OF ": %u: OUR ITEM DOES NOT READ BACK AS WRITTEN\n", step);
+		step_say("OUR ITEM DOES NOT READ BACK AS WRITTEN\n");
 		return false;
 	}
 	show_words("our item reads back", &ours);
@@ -313,11 +314,11 @@ mailbox_send(const char *text)
 {
 	const char *problem;
 
-	printf(BRINGUP_OF ": %u: about to tell the always-on processor \"%s\"\n", step, text);
+	step_say("about to tell the always-on processor \"%s\"\n", text);
 	snprintf(last_write, sizeof(last_write), "step %u sent the always-on processor a message", step);
 	hold(true);
 	problem = darwin_soc_aop_send(text, leaving);
-	printf(BRINGUP_OF ": %u: %s\n", step, problem == NULL ? "the always-on processor has taken it" : problem);
+	step_say("%s\n", problem == NULL ? "the always-on processor has taken it" : problem);
 	return problem == NULL;
 }
 
@@ -331,9 +332,9 @@ rail_position(const char *name, uint32_t level, uint32_t *address)
 	const int position = darwin_soc_rail(name, level, address);
 
 	if (*address == 0) {
-		printf(BRINGUP_OF ": %u: RPMh has no \"%s\"\n", step, name);
+		step_say("RPMh has no \"%s\"\n", name);
 	} else {
-		printf(BRINGUP_OF ": %u: RPMh has %s at %#x; level %u is position %d of its list\n", step, name, *address, level, position);
+		step_say("RPMh has %s at %#x; level %u is position %d of its list\n", name, *address, level, position);
 	}
 	return position;
 }
@@ -352,8 +353,8 @@ rpmh_ask(const char *what, const uint32_t *addresses, const uint32_t *values, un
 	hold(false);
 	began = now_us();
 	problem = darwin_soc_rpmh_ask(addresses, values, count, leaving);
-	printf(BRINGUP_OF ": %u: RPMh %s after %llu us for %s%s%s\n", step, problem == NULL ? "HAS DONE IT" : "HAS NOT DONE IT",
-	    now_us() - began, what, problem == NULL ? "" : ": ", problem == NULL ? "" : problem);
+	step_say("RPMh %s after %llu us for %s%s%s\n", problem == NULL ? "HAS DONE IT" : "HAS NOT DONE IT", now_us() - began,
+	    what, problem == NULL ? "" : ": ", problem == NULL ? "" : problem);
 	return problem == NULL;
 }
 
@@ -371,13 +372,13 @@ rails_ask(const char *const names[2], uint32_t level)
 		const int position = rail_position(names[r], level, &addresses[r]);
 
 		if (position < 0 || addresses[r] == 0) {
-			printf(BRINGUP_OF ": %u: no position for %s at level %u: the rails are not asked\n", step, names[r], level);
+			step_say("no position for %s at level %u: the rails are not asked\n", names[r], level);
 			return false;
 		}
 		values[r] = level == 0 ? 0 : (uint32_t)position;
 	}
-	printf(BRINGUP_OF ": %u: about to ask RPMh for %s (%#x) = %u and %s (%#x) = %u (level %u%s)\n", step, names[0], addresses[0],
-	    values[0], names[1], addresses[1], values[1], level, level == 0 ? ": given back" : "");
+	step_say("about to ask RPMh for %s (%#x) = %u and %s (%#x) = %u (level %u%s)\n", names[0], addresses[0], values[0],
+	    names[1], addresses[1], values[1], level, level == 0 ? ": given back" : "");
 	snprintf(what, sizeof(what), REMOTE "'s rails at level %u", level);
 	return rpmh_ask(what, addresses, values, 2);
 }
@@ -393,16 +394,15 @@ scm4(const char *what, uint64_t function, uint64_t arguments, uint64_t first, ui
 	int result;
 
 	function |= SCM_64 | SCM_SIP;
-	printf(BRINGUP_OF ": %u: about to ask TrustZone %s: smc %#llx, arguments %#llx, %#llx, %#llx\n", step, what, function, first, second,
-	    third);
+	step_say("about to ask TrustZone %s: smc %#llx, arguments %#llx, %#llx, %#llx\n", what, function, first, second, third);
 	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
 	hold(true);
 	result = darwin_scm_call4(function, arguments, first, second, third, fourth, answer);
 	if (result == SCM_GAVE_UP) {
-		printf(BRINGUP_OF ": %u: TrustZone keeps saying the call was interrupted\n", step);
+		step_say("TrustZone keeps saying the call was interrupted\n");
 		return -1;
 	}
-	printf(BRINGUP_OF ": %u: TrustZone returns %d, answer %#llx\n", step, result, *answer);
+	step_say("TrustZone returns %d, answer %#llx\n", result, *answer);
 	return result;
 }
 
@@ -467,7 +467,7 @@ remote_stop(struct darwin_mdt_image *image)
 	if (!darwin_mdt_stop(image)) {
 		return false;
 	}
-	printf(BRINGUP_OF ": %u: " REMOTE_LOUD " IS SHUT DOWN\n", step);
+	step_say(REMOTE_LOUD " IS SHUT DOWN\n");
 	need(&ipcc);
 	wr(ipcc.base + IPCC_DISABLE, REMOTE_CLIENT << 16 | IPCC_SMP2P);
 	if (REMOTE_GLINK_BELL) {
@@ -524,25 +524,25 @@ remote_watch(const struct smp2p *before, uint64_t started, uint32_t seconds, uin
 		if ((state & DSP_READY) && !up) {
 			up = true;
 			limit = now + seconds_up * 1000000ull;
-			printf(BRINGUP_OF ": %u: " REMOTE_LOUD " SAYS IT IS UP: \"slave-kernel\" says %#x, %llu.%03llu ms after TrustZone started it\n",
-			    step, state, (now - started) / 1000, (now - started) % 1000);
+			step_say(REMOTE_LOUD " SAYS IT IS UP: \"slave-kernel\" says %#x, %llu.%03llu ms after TrustZone started it\n",
+			    state, (now - started) / 1000, (now - started) % 1000);
 		}
 		if ((state & DSP_HANDOVER) && !handed_over) {
 			handed_over = true;
-			printf(BRINGUP_OF ": %u: the DSP says it has asked for its own power (bit 2), %llu.%03llu ms after the start%s\n", step,
+			step_say("the DSP says it has asked for its own power (bit 2), %llu.%03llu ms after the start%s\n",
 			    (now - started) / 1000, (now - started) % 1000, own_power != NULL ? ": ours is given back" : "");
 			if (own_power != NULL) {
 				own_power();
 			}
 		}
 		if (state & DSP_FATAL) {
-			printf(BRINGUP_OF ": %u: " REMOTE_LOUD " SAYS IT HAS GIVEN UP (bit 0 of \"slave-kernel\")\n", step);
+			step_say(REMOTE_LOUD " SAYS IT HAS GIVEN UP (bit 0 of \"slave-kernel\")\n");
 			show_crash_reason();
 			break;
 		}
 		sleep_us(200);
 	}
-	printf(BRINGUP_OF ": %u: the watch is over after %llu ms; its doorbells heard: GLINK %u, SMP2P %u\n", step, (now_us() - started) / 1000,
+	step_say("the watch is over after %llu ms; its doorbells heard: GLINK %u, SMP2P %u\n", (now_us() - started) / 1000,
 	    doorbell.glink, doorbell.smp2p);
 	if (have) {
 		show_words("at the end of the watch the DSP's item says", &last);
@@ -554,7 +554,7 @@ remote_watch(const struct smp2p *before, uint64_t started, uint32_t seconds, uin
 		return false;
 	}
 	if (!up) {
-		printf(BRINGUP_OF ": %u: %s\n", step, *spoke ? REMOTE_LOUD " RUNS BUT HAS NOT SAID \"UP\"" : "NOT A WORD FROM " REMOTE_LOUD);
+		step_say("%s\n", *spoke ? REMOTE_LOUD " RUNS BUT HAS NOT SAID \"UP\"" : "NOT A WORD FROM " REMOTE_LOUD);
 		show_crash_reason();
 	}
 	return up;
@@ -570,7 +570,7 @@ step_mailbox_ready(void)
 	announce("open the mailbox to the always-on processor, unless it is open: words of its message memory, and its doorbell");
 	need(&ipcc);
 	problem = darwin_soc_aop_open(&was_open);
-	printf(BRINGUP_OF ": %u: %s%s\n", step, problem == NULL ? "THE MAILBOX TO THE ALWAYS-ON PROCESSOR IS OPEN" : problem,
+	step_say("%s%s\n", problem == NULL ? "THE MAILBOX TO THE ALWAYS-ON PROCESSOR IS OPEN" : problem,
 	    problem == NULL && was_open ? ", and was already" : "");
 	return problem == NULL;
 }

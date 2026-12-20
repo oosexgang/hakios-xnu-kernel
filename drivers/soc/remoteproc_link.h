@@ -125,7 +125,7 @@ link_take_up(void)
 	}
 	if (link_runs) {
 		/* (link_end() went on without it: a second thread would read the same queue as the first) */
-		printf(BRINGUP_OF ": %u: the link's thread from before has not ended: GLINK is not taken up again\n", step);
+		step_say("the link's thread from before has not ended: GLINK is not taken up again\n");
 		return false;
 	}
 	announce("take up GLINK with " REMOTE ": our version into our queue and its doorbell, then whatever its messages call for (writes: our "
@@ -137,7 +137,7 @@ link_take_up(void)
 	link_wanted = link_runs = true;
 	if (kernel_thread_start(link_thread, NULL, &thread) != KERN_SUCCESS) {
 		link_wanted = link_runs = false;
-		printf(BRINGUP_OF ": %u: no thread\n", step);
+		step_say("no thread\n");
 		return false;
 	}
 	thread_deallocate(thread);
@@ -145,9 +145,10 @@ link_take_up(void)
 		sleep_ms(1);
 	}
 	sleep_ms(50);                                   /* (for the intents each side tells the other of, to be in the log) */
-	printf(BRINGUP_OF ": %u: %llu ms after our version: versions %s (features %#x); the channel \"IPCRTR\" is %s; the DSP also opened \"%s\" "
-	    "\"%s\" \"%s\" \"%s\"\n", step, (now_us() - began) / 1000, glink.agreed ? "agreed" : "NOT AGREED", glink.features,
-	    glink.channel[CHANNEL_QRTR].open ? "OPEN" : "NOT OPEN", glink.others[0], glink.others[1], glink.others[2], glink.others[3]);
+	step_say("%llu ms after our version: versions %s (features %#x); the channel \"IPCRTR\" is %s; the DSP also opened \"%s\" "
+	    "\"%s\" \"%s\" \"%s\"\n", (now_us() - began) / 1000, glink.agreed ? "agreed" : "NOT AGREED", glink.features,
+	    glink.channel[CHANNEL_QRTR].open ? "OPEN" : "NOT OPEN", glink.others[0], glink.others[1], glink.others[2],
+	    glink.others[3]);
 	return glink.channel[CHANNEL_QRTR].open;
 }
 
@@ -188,8 +189,8 @@ step_queues(void)
 	announce("find GLINK's descriptor and the two queues in the shared memory, and read what " REMOTE " has put into its own (nothing is "
 	    "taken out)");
 	if (!darwin_glink_find(&glink)) {
-		printf(BRINGUP_OF ": %u: GLINK's items are not all there, or not of a shape this knows (descriptor %#x, ours %#x of %u bytes, "
-		    "the DSP's %#x of %u)\n", step, glink.descriptor, glink.ours, glink.ours_size, glink.theirs, glink.theirs_size);
+		step_say("GLINK's items are not all there, or not of a shape this knows (descriptor %#x, ours %#x of %u bytes, "
+		    "the DSP's %#x of %u)\n", glink.descriptor, glink.ours, glink.ours_size, glink.theirs, glink.theirs_size);
 		return false;
 	}
 	darwin_glink_show(&glink);
