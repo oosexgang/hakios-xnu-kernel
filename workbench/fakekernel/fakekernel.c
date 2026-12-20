@@ -883,30 +883,21 @@ SecureDTGetProperty(const DTEntry entry, const char *name, void const **value, u
 	return kSuccess;
 }
 
-/* "name=value" among the boot-args: a number (decimal or 0x hex) or a string */
-bool
-PE_parse_boot_argn(const char *name, void *value, int size)
+/* "name=value" among the boot-args, the value as it is written; false: there is none */
+static bool
+boot_argument(const char *name, char *text, size_t room)
 {
-	size_t n = strlen(name);
+	const size_t n = strlen(name);
 
 	for (const char *a = boot_args; *a != 0;) {
-		const char *end = strchr(a, ' ');
-		size_t length = end ? (size_t)(end - a) : strlen(a);
+		const char *const end = strchr(a, ' ');
+		const size_t length = end ? (size_t)(end - a) : strlen(a);
 
 		if (length > n && strncmp(a, name, n) == 0 && a[n] == '=') {
-			char text[64];
-			size_t vlen = length - n - 1;
+			const size_t size = length - n - 1 < room - 1 ? length - n - 1 : room - 1;
 
-			memcpy(text, a + n + 1, vlen < sizeof(text) - 1 ? vlen : sizeof(text) - 1);
-			text[vlen < sizeof(text) - 1 ? vlen : sizeof(text) - 1] = 0;
-			if ((text[0] >= '0' && text[0] <= '9') || (text[0] == '-' && text[1] >= '0' && text[1] <= '9')) {
-				uint64_t number = strtoull(text, NULL, 0);
-
-				memcpy(value, &number, (size_t)size < sizeof(number) ? (size_t)size : sizeof(number));
-			} else {
-				strncpy(value, text, (size_t)size);
-				((char *)value)[size - 1] = 0;
-			}
+			memcpy(text, a + n + 1, size);
+			text[size] = 0;
 			return true;
 		}
 		a += length;
@@ -917,11 +908,31 @@ PE_parse_boot_argn(const char *name, void *value, int size)
 	return false;
 }
 
-/* (the kernel's own: a string argument, as PE_parse_boot_argn() takes one) */
+/* a number (decimal or 0x hex), or a string */
+bool
+PE_parse_boot_argn(const char *name, void *value, int size)
+{
+	char text[64];
+
+	if (!boot_argument(name, text, sizeof(text))) {
+		return false;
+	}
+	if ((text[0] >= '0' && text[0] <= '9') || (text[0] == '-' && text[1] >= '0' && text[1] <= '9')) {
+		uint64_t number = strtoull(text, NULL, 0);
+
+		memcpy(value, &number, (size_t)size < sizeof(number) ? (size_t)size : sizeof(number));
+	} else {
+		strncpy(value, text, (size_t)size);
+		((char *)value)[size - 1] = 0;
+	}
+	return true;
+}
+
+/* a string whatever it begins with, as the kernel's own takes it: "02:11:..." is not the number 2 */
 bool
 PE_parse_boot_arg_str(const char *name, char *value, int size)
 {
-	return PE_parse_boot_argn(name, value, size);
+	return boot_argument(name, value, (size_t)size);
 }
 
 /* sysctl: a table by name ("_hw_backlight.level") */
