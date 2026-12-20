@@ -26,6 +26,10 @@ void darwin_cpufreq_cap(unsigned group, uint32_t row);
  * set; and a level asked for: the firmware's status, 0 for done. */
 int darwin_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top);
 int darwin_scmi_perf_set(unsigned domain, uint32_t level);
+/*
+ * How far the limiter holds the processors back now, 0 to *OF (OF may be NULL): for a driver whose own part makes heat as well.
+ */
+uint32_t darwin_thermal_step(uint32_t *of);
 /* The processors given back the rows they were found at. */
 void darwin_cpufreq_quiesce(void);
 
