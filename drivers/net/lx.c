@@ -550,23 +550,6 @@ lx_os_irq_enable(unsigned vector)
 }
 
 void
-lx_os_irq_disable(unsigned vector)
-{
-	if (vector >= LX_VECTORS || !lx_vector[vector].attached) {
-		return;
-	}
-	gic_v3_spi_mask(lx_irq_first + vector);
-	if (current_thread() == lx_irq_thread) {
-		return;                         /* (from the vector's own function, or another's: nothing to wait for) */
-	}
-	lck_mtx_lock(&lx_irq_lock);
-	while (lx_irq_running & 1u << vector) {
-		lck_mtx_sleep(&lx_irq_lock, LCK_SLEEP_DEFAULT, (event_t)&lx_irq_running, THREAD_UNINT);
-	}
-	lck_mtx_unlock(&lx_irq_lock);
-}
-
-void
 lx_os_irq_detach_all(void)
 {
 	bool was[LX_VECTORS];
