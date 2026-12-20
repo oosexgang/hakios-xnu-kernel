@@ -1,5 +1,5 @@
 /*
- * The transport of an emulator's virtio devices and the network device on it (drivers/board/virtio.c, virtio_net.c), against a model of the
+ * The transport of an emulator's virtio devices and the network device on it (drivers/virtio/virtio.c, virtio_net.c), against a model of the
  * registers that reads and writes the rings as the device does (fakekernel/virtio_model.h).
  *
  *   virtio_net_test SCENARIO

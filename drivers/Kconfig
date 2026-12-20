@@ -2,4 +2,5 @@
 # closed kernel extensions Darwin's programs talk to (drivers/iokit/, iokit/Kernel/).
 
 source "drivers/board/Kconfig"
+source "drivers/virtio/Kconfig"
 source "drivers/iokit/Kconfig"
