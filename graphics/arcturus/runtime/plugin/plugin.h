@@ -726,6 +726,10 @@ bool hm_boot_arg_set(const char *what);
 bool hm_own_cache_dir(const char *dir);
 bool hm_shared_cache_parent(const char *dir);
 
+/* texture_layout.m */
+void hm_tight_level(NSUInteger width, NSUInteger height, NSUInteger levels, unsigned bw, unsigned bh, unsigned bytes, NSUInteger level,
+	       NSUInteger *offset, NSUInteger *rowBytes, NSUInteger *rows);
+
 /* ArcturusEngineCA.m */
 extern id (*hm_orig_fn_name)(id, SEL, NSString *);
 extern id (*hm_orig_fn_constants)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **);
