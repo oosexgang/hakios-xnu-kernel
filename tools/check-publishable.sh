@@ -17,27 +17,34 @@ tools/files.py -z --others | while IFS= read -r -d '' f; do
 done > "$list"
 scan() { xargs -0 -r grep "$@" < "$list"; }
 
-while IFS= read -r -d '' f; do
-	case "$f" in *.png|*.jpg|*.jpeg) continue ;; esac
-	t=$(file -b "$f")
-	case "$t" in
-	*"Device Tree"*text*) ;;        # a device tree's source (a board.dts, a SoC's .dtsi), not a compiled one
-	*Mach-O*|*ELF*|*"PE32"*|*"Device Tree"*|LLVM*|*"compiled Java"*) say "binary: $f ($t)" ;;
-	esac
-	case "$f" in
-	*/rc.jobs.*|*/rc.*) ;;
-	*.bin|*.mbn|*.elf|*.efi|*.fd|*.dtb|*.metallib|*.bc|*.air|*.ipsw|*.img|*.apfs|*_fw.h|*.payload|*.im4p) say "firmware/Apple file name: $f" ;;
-	esac
-	# (by its bytes: an image's payload, an identity blob, an Apple image file -- whatever the file is called)
-	case "$(head -c 4 "$f" 2> /dev/null | od -An -c | tr -d ' ')" in
-	XNUP) say "an image's payload: $f" ;;
-	IDNT) say "an identity blob (Apple's data): $f" ;;
-	esac
-done < "$list"
+# by what they are (file), what they are called, and how they begin: an image's payload, an identity blob, whatever the
+# file's name. Each in one go: a process or three for every file took most of the time of `make lint'. A check that
+# itself fails is a finding: nothing found must mean that everything was looked at
+found=$(xargs -0 -r file -0 < "$list" | perl -ne '
+	# (a program for several processors has a line for each: the name is in the first)
+	if (/^([^\0]*)\0(.*)$/) { ($f, $type) = ($1, $2) } else { $type = $_ }
+	$type =~ s/^:?\s*|\s+$//g;
+	next if $f =~ /\.(png|jpe?g)$/ || $type =~ /Device Tree.*text/;     # (a tree in source: a board.dts, a SoC .dtsi)
+	print "binary: $f ($type)\n" if $type =~ /Mach-O|ELF|PE32|Device Tree|^LLVM|compiled Java/ && !$said{$f}++;
+') || say "tools/check-publishable.sh: what the files are could not be looked at"
+[ -z "$found" ] || say "$found"
+found=$(perl -0ne '
+	chomp;
+	next if /\.(png|jpe?g)$/;
+	print "firmware/Apple file name: $_\n" if !m{/rc\.[^/]*$} &&
+	    /(\.(bin|mbn|elf|efi|fd|dtb|metallib|bc|air|ipsw|img|apfs|payload|im4p)|_fw\.h)$/;
+	open(my $file, "<:raw", $_) or die "$_: $!\n";
+	my $begins = "";
+	read $file, $begins, 4;
+	print "an image\x27s payload: $_\n" if $begins eq "XNUP";
+	print "an identity blob (Apple\x27s data): $_\n" if $begins eq "IDNT";
+	print "a compiled device tree: $_\n" if $begins eq "\xd0\x0d\xfe\xed";     # (which not every file(1) knows)
+' "$list") || say "tools/check-publishable.sh: how the files begin could not be looked at"
+[ -z "$found" ] || say "$found"
 scan -lI -e "/Users/[a-z]" -e "/private/tmp/[a-z]*-[0-9]*/" | grep -v "^./tools/check-publishable.sh$" | while read -r f; do echo "home path: $f"; done | grep . && bad=1
 # (and a Linux home of somebody's: /home/NAME/ -- the build machine's generic /home/user/ and /home/runner/ aside)
 scan -HIoE "/home/[a-z][a-z0-9_-]*/" | grep -vE ":/home/(user|runner)/$" | grep -v "^./tools/check-publishable.sh:" | while read -r f; do echo "home path: $f"; done | grep . && bad=1
-scan -lIE "(ghp_[A-Za-z0-9]{20}|github_pat_|AKIA[0-9A-Z]{16}|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY)" | grep -v "^./tools/check-publishable.sh$" | while read -r f; do echo "secret: $f"; done | grep . && bad=1
+scan -lIE "(gh[opsu]_[A-Za-z0-9]{20}|github_pat_|AKIA[0-9A-Z]{16}|BEGIN ([A-Z0-9]+ )*PRIVATE KEY)" | grep -v "^./tools/check-publishable.sh$" | while read -r f; do echo "secret: $f"; done | grep . && bad=1
 # e-mail addresses other than the author's (git config user.email)
 me=$(git config user.email)
 scan -HIoE "[A-Za-z0-9._%+-]+@(gmail|qq|163|outlook|hotmail|icloud|me)\\.com" | grep -v ":$me\$" | while read -r f; do echo "e-mail: $f"; done | grep . && bad=1

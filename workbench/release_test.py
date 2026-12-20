@@ -6,6 +6,7 @@ tag; and what is refused (changes not committed, a version that is not one, a ta
 import hashlib
 import os
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -145,7 +146,16 @@ class Release(unittest.TestCase):
         for path, data, said in (('images/v1/zeta.payload', b'XNUP' + bytes(60), 'zeta.payload'),
                                  ('notes/zeta-image', b'XNUP' + bytes(60), "an image's payload"),
                                  ('notes/mine', b'IDNT\x01\x00\x00\x00' + bytes(56), 'an identity blob'),
-                                 ('firmware/DeviceTree.n104ap.im4p', b'0\x82' + bytes(62), 'DeviceTree.n104ap.im4p')):
+                                 ('firmware/DeviceTree.n104ap.im4p', b'0\x82' + bytes(62), 'DeviceTree.n104ap.im4p'),
+                                 ('notes/a program', b'\x7fELF\x02\x01\x01' + bytes(9) + b'\x02\x00\xb7\x00\x01' + bytes(43), 'binary: ./notes/a program (ELF'),
+                                 ('notes/tree', struct.pack('>10I', 0xd00dfeed, 40, 40, 40, 40, 17, 16, 0, 0, 0), 'a compiled device tree: ./notes/tree'),
+                                 ('notes/both', struct.pack('>12I', 0xcafebabe, 2, 0x01000007, 3, 4096, 64, 12, 0x0100000c, 0, 8192, 64, 12),
+                                  'binary: ./notes/both (Mach-O'),
+                                 ('notes/thin', struct.pack('<8I', 0xfeedfacf, 0x0100000c, 0, 2, 0, 0, 0, 0), 'binary: ./notes/thin (Mach-O'),
+                                 # (put together here, or this file would be found itself)
+                                 ('notes/key', b'-----BEGIN ' + b'PRIVATE KEY-----\n', 'secret: ./notes/key'),
+                                 ('notes/token', b'gho' + b'_' + b'a1' * 18, 'secret: ./notes/token'),
+                                 ('notes/path', b'built in /Us' + b'ers/somebody/kernel\n', 'home path: ./notes/path')):
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / path).write_bytes(data)
             self.git('add', '-f', path)
