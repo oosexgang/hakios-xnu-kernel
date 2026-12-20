@@ -9,7 +9,7 @@
  * What it writes in setting the engine up is read first and kept (darwin_geni_se_save()), and
  * darwin_geni_se_restore() puts it back: a driver leaves the engine as it found it.
  *
- * Where the engine is comes from the board; its clock (the GCC's branch and RCG, board/qcom_cc.h) is the
+ * Where the engine is comes from the board; its clock (the GCC's branch and RCG, drivers/soc/qcom_cc.h) is the
  * driver's to switch on before any of this: a read of an engine without its clock can hang the bus. The
  * file that includes this one has rd() and wr() (board/mmio.h). Register layout: Linux
  * include/linux/soc/qcom/geni-se.h.

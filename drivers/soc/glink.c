@@ -1,6 +1,6 @@
 /*
  * GLINK between us and one of the SoC's processors: the engine under QRTR, the audio services, the battery
- * manager's channel and FastRPC (board/glink.h says what it is, and in which order its calls come). It was three engines once, in
+ * manager's channel and FastRPC (drivers/soc/glink.h says what it is, and in which order its calls come). It was three engines once, in
  * the audio DSP's, the modem's and the Wi-Fi DSP's drivers, each with corrections the others had not.
  *
  * What the other side writes is not trusted: its marks, its messages' lengths, the numbers it gives channels and intents,

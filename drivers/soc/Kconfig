@@ -7,7 +7,7 @@ menu "The SoC's services"
 config QCOM_TLMM
 	bool
 	help
-	  The pin controller: a pin's function, pull, drive and level (board/tlmm.h).
+	  The pin controller: a pin's function, pull, drive and level (drivers/soc/tlmm.h).
 
 config QCOM_GCC
 	bool
@@ -18,51 +18,51 @@ config QCOM_RPMH
 	bool
 	select QCOM_CMD_DB
 	help
-	  Requests to the resource power manager through a command slot set, of either sequencer version (board/rpmh.h).
+	  Requests to the resource power manager through a command slot set, of either sequencer version (drivers/soc/rpmh.h).
 
 config QCOM_CMD_DB
 	bool
 	help
-	  The command database: which RPMh address a resource's name has (board/cmd_db.h).
+	  The command database: which RPMh address a resource's name has (drivers/soc/cmd_db.h).
 
 config QCOM_SPMI
 	bool
 	help
-	  The PMICs through the SPMI arbiter (board/spmi.h): versions 5 and 6, version 7 (two buses behind one
+	  The PMICs through the SPMI arbiter (drivers/soc/spmi.h): versions 5 and 6, version 7 (two buses behind one
 	  arbiter; which one is the SoC file's spmi { bus }) and version 8 (with spmi { channel-map }).
 
 config QCOM_GENI
 	bool
 	select QCOM_GCC
 	help
-	  A serial engine (GENI/QUP) as SPI or UART: its firmware's registers, a transfer, a recovery (board/geni_spi.h).
+	  A serial engine (GENI/QUP) as SPI or UART: its firmware's registers, a transfer, a recovery (drivers/soc/geni_spi.h).
 
 config QCOM_SMEM
 	bool
 	help
-	  Shared memory with the other processors (board/smem.h).
+	  Shared memory with the other processors (drivers/soc/smem.h).
 
 config QCOM_GLINK
 	bool
 	select QCOM_SMEM
 	help
-	  Channels of packets to the DSPs and the modem over shared memory (board/glink.c, board/smp2p_side.h).
+	  Channels of packets to the DSPs and the modem over shared memory (drivers/soc/glink.c, drivers/soc/smp2p_side.h).
 
 config QCOM_QRTR
 	bool
 	select QCOM_GLINK
 	help
-	  QRTR and QMI over GLINK: the services of the DSPs and the modem (board/qrtr_router.c, board/qmi.c).
+	  QRTR and QMI over GLINK: the services of the DSPs and the modem (drivers/soc/qrtr_router.c, drivers/soc/qmi.c).
 
 config QCOM_SCM
 	bool
 	help
-	  Calls to TrustZone: a DSP's image authenticated and started, shut down (board/scm.h, board/mdt.h).
+	  Calls to TrustZone: a DSP's image authenticated and started, shut down (drivers/soc/scm.h, drivers/soc/mdt.h).
 
 config QCOM_SMMU
 	bool
 	help
-	  The application processors' SMMU: a stream's match, its context, faults (board/smmu.h).
+	  The application processors' SMMU: a stream's match, its context, faults (drivers/soc/smmu.h).
 
 config AUDIO_DSP
 	bool "The audio DSP: sound, the microphones, the battery's details"
@@ -72,8 +72,8 @@ config AUDIO_DSP
 	select QCOM_QRTR
 	help
 	  The audio DSP started, its APR/GPR services, the WCD938x codec and the speakers' path, the microphones, the
-	  battery manager's details (board/adsp.c with board/sound.c and board/mic.c, adsp=1); with sensors=1 the
+	  battery manager's details (drivers/soc/adsp.c with drivers/sound/sound.c and drivers/sound/mic.c, adsp=1); with sensors=1 the
 	  sensor hub on the same DSP, its registry served over FastRPC: the motion, light and proximity sensors, steps
-	  (board/ssc.c, board/fastrpc.c).
+	  (drivers/sensors/ssc.c, drivers/soc/fastrpc.c).
 
 endmenu

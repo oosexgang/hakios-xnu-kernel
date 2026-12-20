@@ -1,5 +1,5 @@
 /*
- * A processor's firmware from its files to its start, through TrustZone (board/mdt_loader.h).
+ * A processor's firmware from its files to its start, through TrustZone (drivers/soc/mdt_loader.h).
  */
 #include <libkern/libkern.h>
 #include <mach/vm_param.h>

@@ -16,7 +16,7 @@
 #define DARWIN_TLMM_H
 
 #ifndef DARWIN_TLMM
-#error "say where the pins are mapped: #define DARWIN_TLMM before including board/tlmm.h"
+#error "say where the pins are mapped: #define DARWIN_TLMM before including drivers/soc/tlmm.h"
 #endif
 
 #define TLMM_SIZE               0x100000UL      /* 256 pins of 0x1000 each */

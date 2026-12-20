@@ -1,11 +1,11 @@
 /*
- * An address space of a device's own, behind the SoC's SMMU (an Arm MMU-500, registers in board/smmu.h): page tables of
+ * An address space of a device's own, behind the SoC's SMMU (an Arm MMU-500, registers in drivers/soc/smmu.h): page tables of
  * ours, one of the SMMU's translation contexts, and the match registers that send the device's streams through it. Once, for
  * the drivers of the devices that stand behind it: the radio, the IPA, the audio DSP (its sound and its sensors' domain) and
- * the camera. (The GPU has an SMMU of its own with other rules: board/adreno.c.)
+ * the camera. (The GPU has an SMMU of its own with other rules: drivers/gpu/adreno_memory.c.)
  *
  * The boot chain leaves contexts and match registers in use, and more than one driver takes free ones: which are free is
- * looked up each time, under darwin_smmu_lock (board/soc.c). EVERY CALL HERE IS MADE WITH THAT LOCK HELD, from looking to
+ * looked up each time, under darwin_smmu_lock (drivers/soc/soc.c). EVERY CALL HERE IS MADE WITH THAT LOCK HELD, from looking to
  * having taken; on the way back to the loader, when one core is left, without it.
  *
  *   1. the driver fills in .who, .say and .stream[]
@@ -27,7 +27,7 @@
 #include <stdint.h>
 #include "smmu.h"
 
-/* (board/soc.c) */
+/* (drivers/soc/soc.c) */
 extern lck_mtx_t darwin_smmu_lock;
 
 #define SMMU_SPACE_STREAMS      2u
@@ -56,7 +56,7 @@ struct darwin_smmu_space {
 	bool take_over;                         /* a match register set just as ours would be was left by a kernel before: taken */
 	bool pass_will_do;                      /* a stream the boot chain lets through untranslated is left so (.passed) */
 
-	/* board/smmu_space.c's */
+	/* drivers/soc/smmu_space.c's */
 	bool found, on, passed, left_over, unmatched_said;
 	uint32_t context, old_sctlr;
 	struct {

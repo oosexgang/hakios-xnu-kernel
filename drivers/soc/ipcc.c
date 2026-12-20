@@ -1,5 +1,5 @@
 /*
- * The doorbells' interrupt (board/ipcc.h has what it is for).
+ * The doorbells' interrupt (drivers/soc/ipcc.h has what it is for).
  *
  * What IPCC is seen to do: it keeps one mark per doorbell (a client and a signal), not a count: 46 GLINK messages of the Wi-Fi DSP's were
  * five rings heard. A ring leaves a mark only if IPCC has been told that it is listened for (IPCC_ENABLE, which the driver writes). Its line

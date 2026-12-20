@@ -1,5 +1,5 @@
 /*
- * Our half of an SMP2P conversation (board/smp2p.h has the items' shape) with one of the SoC's processors that runs a
+ * Our half of an SMP2P conversation (drivers/soc/smp2p.h has the items' shape) with one of the SoC's processors that runs a
  * firmware of its own: the audio DSP, the modem, the Wi-Fi DSP. Our item made and filled, theirs read, a restart of theirs
  * acknowledged, and the processor asked to stop before TrustZone takes it down.
  *

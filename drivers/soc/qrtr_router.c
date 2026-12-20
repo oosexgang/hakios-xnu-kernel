@@ -1,5 +1,5 @@
 /*
- * Qualcomm's IPC router over GLINK (board/qrtr_router.h says what it is and in which order its calls come): the ports of our
+ * Qualcomm's IPC router over GLINK (drivers/soc/qrtr_router.h says what it is and in which order its calls come): the ports of our
  * node, the other side's services and who asked for them, and ours. It was three routers once, in the drivers of the audio
  * DSP, the modem and the Wi-Fi DSP; only the modem's offered services, and the Wi-Fi's answered one hello in its life.
  *

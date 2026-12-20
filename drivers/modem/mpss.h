@@ -1,21 +1,21 @@
 /*
- * What the parts of the modem's driver share. board/mpss.c starts the modem and keeps its link; what the modem asks of us over
- * that link, each a service of its own on the router (board/qrtr_router.h), is a file of its own:
+ * What the parts of the modem's driver share. drivers/modem/mpss.c starts the modem and keeps its link; what the modem asks of us over
+ * that link, each a service of its own on the router (drivers/soc/qrtr_router.h), is a file of its own:
  *
- *   board/rmtfs.c         its file systems, which are partitions of the phone's storage
- *   board/tqftp.c         its files of configuration, over TFTP
- *   board/servreg.c       where its services are, for its own domains to find them
- *   board/ipa_qmi.c       what is where in the memory of the IPA, which moves packets between it and us
+ *   drivers/modem/rmtfs.c         its file systems, which are partitions of the phone's storage
+ *   drivers/modem/tqftp.c         its files of configuration, over TFTP
+ *   drivers/soc/servreg.c       where its services are, for its own domains to find them
+ *   drivers/modem/ipa_qmi.c       what is where in the memory of the IPA, which moves packets between it and us
  *
- * And before the modem starts, board/ipa_firmware.c: the IPA's clock, its view of the memory, its firmware and its registers.
+ * And before the modem starts, drivers/modem/ipa_firmware.c: the IPA's clock, its view of the memory, its firmware and its registers.
  *
  * Every one of those services is called from the link's one thread, but for its start and its stop. What we ask of the modem's own services:
  *
- *   board/cellular.c      all of it: what calls the others, and whether a network has the phone (board/nas.c)
- *   board/dms.c           its mode: put online
- *   board/uim.c           the SIM: the slot it is in, its application, and the network chosen for it
- *   board/wds.c           the data session: its port, its format, its address
- *   board/gnss.c          its satellite receiver, for the GPS daemon
+ *   drivers/modem/cellular.c      all of it: what calls the others, and whether a network has the phone (drivers/modem/nas.c)
+ *   drivers/modem/dms.c           its mode: put online
+ *   drivers/modem/uim.c           the SIM: the slot it is in, its application, and the network chosen for it
+ *   drivers/modem/wds.c           the data session: its port, its format, its address
+ *   drivers/modem/gnss.c          its satellite receiver, for the GPS daemon
  */
 #ifndef DARWIN_MPSS_H
 #define DARWIN_MPSS_H
@@ -33,8 +33,8 @@ extern int darwin_mpss_say(const char *format, ...) __printflike(1, 2);
 extern int darwin_mpss_tell(const char *format, ...) __printflike(1, 2);
 
 /*
- * A call to TrustZone (board/scm.h), said in the log before and after: `what' is asked, as in "to take the buffer back". The fourth
- * argument is a value, or where the rest of them lie when there are more than four. Its status; 0: done, and *answer says what.
+ * A call to TrustZone (drivers/soc/scm.h), said in the log before and after: `what' is asked, as in "to take the buffer back". The
+ * fourth argument is a value, or where the rest of them lie when there are more than four. Its status; 0: done, and *answer says what.
  */
 extern int32_t darwin_mpss_trustzone(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second,
     uint64_t third, uint64_t fourth, uint64_t *answer);

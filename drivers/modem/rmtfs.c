@@ -10,7 +10,8 @@
  * through that buffer.
  *
  * Here the four partitions are read whole into memory of ours when the steps begin (the phone's storage through the loader,
- * board/ufs.c: ufs=2, which the ordinary run has), the modem is served out of that, and what it writes goes into that memory and no
+ * drivers/storage/ufs.c: ufs=2, which the ordinary run has), the modem is served out of that, and what it writes goes into that memory
+ * and no
  * further: the storage is not written. The modem is content with that for a run; what it would have saved is lost when the run ends, as
  * the next run reads the partitions afresh.
  *

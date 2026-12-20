@@ -4,7 +4,7 @@
  * the way Linux's drivers/interconnect/qcom/icc-rpmh.c and bcm-voter.c cast one. What ddr.c does for the
  * memory and the GPU's tables of bus votes spell out, once.
  *
- * A BCM is looked up by name in the command database (board/cmd_db.h), with its own data there:
+ * A BCM is looked up by name in the command database (drivers/soc/cmd_db.h), with its own data there:
  *
  *   unit       what one step of a vote is worth (bcm_db.unit)
  *   width      the bus's width the votes are counted in (bcm_db.width)
@@ -22,12 +22,12 @@
  *
  * A request goes to RPMh as one command a BCM (tcs_cmd_gen()): commit [30], valid [29] (clear: no
  * request of ours), x [27:14], y [13:0]; the BCMs sorted by domain, the last of each domain with the
- * commit that makes the domain change. It is sent through board/rpmh.h's first slot set: whoever sends
+ * commit that makes the domain change. It is sent through drivers/soc/rpmh.h's first slot set: whoever sends
  * holds darwin_rpmh_lock() (not on the way back to the loader). As qcom_vreg.h does for supplies, a vote
  * counts as cast once sent, answered or not, and as withdrawn only when RPMh has said done.
  *
  * Which BCM a part needs, and how much, is the driver's or the board's; nothing here is one chip's. The
- * file that includes this one has rd() and wr() (board/mmio.h), for board/rpmh.h, and maps the command
+ * file that includes this one has rd() and wr() (board/mmio.h), for drivers/soc/rpmh.h, and maps the command
  * database itself.
  */
 #ifndef DARWIN_QCOM_ICC_H

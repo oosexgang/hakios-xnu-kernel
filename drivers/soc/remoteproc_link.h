@@ -1,9 +1,9 @@
 /*
- * The link to a processor of the SoC with a firmware of its own (board/remoteproc.h), once it runs: GLINK on the shared memory
- * (board/glink.h), QRTR on its channel "IPCRTR" (board/qrtr_router.h), and the one thread that listens to both, and to the processor's
- * SMP2P item, for as long as it is up.
+ * The link to a processor of the SoC with a firmware of its own (drivers/soc/remoteproc.h), once it runs: GLINK on the shared memory
+ * (drivers/soc/glink.h), QRTR on its channel "IPCRTR" (drivers/soc/qrtr_router.h), and the one thread that listens to both, and to the
+ * processor's SMP2P item, for as long as it is up.
  *
- * For one processor a file, after board/remoteproc.h. The file gives, before this:
+ * For one processor a file, after drivers/soc/remoteproc.h. The file gives, before this:
  *   enum { CHANNEL_QRTR, ... CHANNELS }, glink_channels[]    the channels we answer when the DSP opens them
  *   LINK_LOCKS              its lock group
  *   LINK_SAY                what says a line of the link's to the log, as a function

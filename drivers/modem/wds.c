@@ -8,13 +8,15 @@
  *      endpoints it runs on. The modem's receiving end is our transmit endpoint and its transmitting end our receive endpoint, which is how
  *      Linux exports them (ipa_sysfs.c: modem/tx_endpoint_id, rx_endpoint_id) and ModemManager hands them over. Without this the modem
  *      knows no embedded port: WDA answers InvalidOperation, the mux bind Internal, the session InvalidOperation.
- *   2. WDA (0x1a), Set Data Format 0x20 on that port: raw IP in QMAP (v1: no checksum headers, as board/ipa.c programs the endpoints), at
+ *   2. WDA (0x1a), Set Data Format 0x20 on that port: raw IP in QMAP (v1: no checksum headers, as drivers/modem/ipa.c programs the
+ *   endpoints), at
  *      most 16 packets or 14 KB in what comes at once.
  *   3. WDS (1), Bind Mux Data Port 0xa2 and Set IP Family 0x4d.
  *   4. WDS, Start Network Interface 0x20, once NAS says that the network has the phone: IPv4, the SIM's default profile, which is what
  *      Android does for the default APN. Refused right after registration (error 70: the packet domain is not attached yet), it is asked for
  *      again every few seconds.
- *   5. WDS, Get Current Settings 0x2d: the address, the gateway, the netmask, DNS and MTU, which go to en1 (board/cell.c), the log and
+ *   5. WDS, Get Current Settings 0x2d: the address, the gateway, the netmask, DNS and MTU, which go to en1 (drivers/modem/cell.c), the
+ *   log and
  *      sysctl kern.darwin.cellular_ip, _gateway, _dns, _mtu, _data.
  *
  * Each step goes on when the one before has been answered; the first two are given up after 20 s. When the network ends the session
@@ -51,7 +53,7 @@
 
 #define DATA_ENDPOINT_EMBEDDED  4               /* the IPA, "interface" 1: where the packets go (as ModemManager binds it) */
 #define DATA_ENDPOINT_INTERFACE 1
-#define DATA_MUX                1               /* the QMAP mux id (board/cell.c carries mux 1) */
+#define DATA_MUX                1               /* the QMAP mux id (drivers/modem/cell.c carries mux 1) */
 #define DATA_RAW_IP             2
 #define DATA_QMAP               5
 #define DATA_IPV4               4
@@ -109,7 +111,7 @@ data_write_endpoint(struct qmi_writer *w)
 	qmi_write_number(w, DATA_ENDPOINT_INTERFACE, 4);
 }
 
-/* (the numbers of the IPA's endpoints are board/ipa.c's; from the link's thread, when DPM is there) */
+/* (the numbers of the IPA's endpoints are drivers/modem/ipa.c's; from the link's thread, when DPM is there) */
 static void
 dpm_arrived(__unused struct darwin_qmi_client *client)
 {
@@ -310,7 +312,7 @@ data_up(const struct qmi_message *m)
 	lck_mtx_unlock(&data_lock);
 	darwin_mpss_tell("mpss: wds: THE DATA SESSION'S SETTINGS: address %s, gateway %s, netmask %s, DNS %s, MTU %u\n", cellular_ip,
 	    cellular_gateway, netmask, cellular_dns, mtu);
-	darwin_cell_session(true, ip, mask, gateway, dns1, dns2, mtu);          /* en1 (board/cell.c) */
+	darwin_cell_session(true, ip, mask, gateway, dns1, dns2, mtu);          /* en1 (drivers/modem/cell.c) */
 	cellular_data = 1;
 }
 

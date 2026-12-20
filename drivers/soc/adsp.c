@@ -6,7 +6,7 @@
  * The SoC's audio (LPASS: its clocks, its I2S and SoundWire, the codec's macros) does not belong
  * to the application processor. It is the audio DSP's -- a Hexagon of its own inside LPASS,
  * Android's "adsp" -- which stays in reset until somebody loads it, exactly as the Wi-Fi's does
- * (board/wifi.c): the phone's own signed image, adsp.mdt and adsp.b02 to adsp.b36 from
+ * (drivers/net/wifi.c): the phone's own signed image, adsp.mdt and adsp.b02 to adsp.b36 from
  * /vendor/firmware_mnt/image of its Android (20 MB: in the system image under /fw, or with ADSP=1 in
  * the small one: board/firmware.c), goes into the 64 MB reserved for it, TrustZone is
  * asked to authenticate and start it, and from there everything is conversation through the
@@ -16,7 +16,7 @@
  * What audio needs of it later -- the audio services, the codec, the speaker's path -- is for the
  * steps after this one; this file only brings the DSP up and the link with it.
  *
- * The way is the Wi-Fi DSP's, taken over from board/wifi.c with the audio DSP's numbers: its
+ * The way is the Wi-Fi DSP's, taken over from drivers/net/wifi.c with the audio DSP's numbers: its
  * comments say why each thing is done so. What is different is said here:
  *   - processor 2 (not 13) in the shared memory; its SMP2P items 443 (its) and 429 (ours), its
  *     last words in item 423; GLINK's three items in our partition with it
@@ -26,7 +26,7 @@
  *   - the always-on processor is told of it as "adsp"
  *   - the Wi-Fi DSP may be running at the same time (wifi=1): the mailbox to the always-on
  *     processor and the lock for allocating in the shared memory are the two things both use,
- *     each behind a lock both take (board/wifi.c); the doorbells are only counted here, and
+ *     each behind a lock both take (drivers/net/wifi.c); the doorbells are only counted here, and
  *     only the audio DSP's are cleared from here
  * The code is a copy, not a shared library, for now: step 1 is not to change what the Wi-Fi does.
  *
@@ -53,7 +53,7 @@
  *  11  talks   APR, on the channel apr_audio_svc that the DSP opens and we answer as well: whether
  *              the audio services are up, and which there are (see step_apr())
  *
- * Once everything is up with adsp=1, the sound's path takes over (board/sound.c, boot-arg sound=N):
+ * Once everything is up with adsp=1, the sound's path takes over (drivers/sound/sound.c, boot-arg sound=N):
  * darwin_adsp_apr() is how it speaks to the audio services (any service, port and token; what
  * nobody waits for goes to its handler of events), and it is stopped before the DSP is.
  *
@@ -75,7 +75,7 @@
  *
  * Addresses are from the phone's own device tree (qcom,lpass@3700000, qcom,smp2p-adsp,
  * qcom,glink/adsp, qcom,ipcc@408000, power-controller@c300000, reserved-memory), layouts from
- * Linux (see board/wifi.c for the files).
+ * Linux (see drivers/net/wifi.c for the files).
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
@@ -103,7 +103,7 @@
 #include "text.h"
 #include "mdt_loader.h"
 
-/* What the Wi-Fi's DSP and this one both use (board/wifi.c). */
+/* What the Wi-Fi's DSP and this one both use (drivers/net/wifi.c). */
 
 static LCK_GRP_DECLARE(adsp_lock_group, "darwin-adsp");
 
@@ -121,7 +121,7 @@ DARWIN_DEFINE_LOG(say, leaving ? DARWIN_LOG_LOADER : quiet ? DARWIN_LOG_KERNEL :
 DARWIN_DEFINE_LOG(tell, leaving ? DARWIN_LOG_LOADER : DARWIN_LOG_BOTH)
 #define printf say
 
-/* ---- what the kernel starts, hears and stops it with (board/remoteproc.h) ----------------------------- */
+/* ---- what the kernel starts, hears and stops it with (drivers/soc/remoteproc.h) ----------------------------- */
 
 #define DARWIN_MMIO_EXACT
 #include "mmio.h"
@@ -194,8 +194,8 @@ static uint32_t charge_counter_divisor = 1;     /* ... and what its battery mana
 #define PAS_ADSP                1               /* dt: qcom,pas-id */
 
 /*
- * The image (board/mdt_loader.h), from the small image or the phone's partitions, else from the root file system: once that is mounted, so
- * only adsp=1, which waits for it on its own thread, finds it there.
+ * The image (drivers/soc/mdt_loader.h), from the small image or the phone's partitions, else from the root file system: once that is
+ * mounted, so only adsp=1, which waits for it on its own thread, finds it there.
  */
 static struct darwin_mdt_image image = { .who = "adsp", .what = "the audio DSP", .say = say, .loud = tell, .trustzone = scm, .pas = PAS_ADSP };
 
@@ -371,7 +371,7 @@ static struct glink_channel glink_channels[CHANNELS] = {
 	[CHANNEL_APR] = { .name = "apr_audio_svc", .ours = 2, .intents = { { 0x200, 8 }, { 0x1000, 4 }, { 0x2000, 2 } } },
 	/* the battery manager's (battmgr below): answers of a few dozen bytes, a name of 128 */
 	[CHANNEL_PMIC] = { .name = "PMIC_RTR_ADSP_APPS", .ours = 3, .intents = { { 0x200, 6 }, { 0x1000, 2 } } },
-	/* FastRPC's (board/fastrpc.c): its answers are 16 bytes each, a context and a value */
+	/* FastRPC's (drivers/soc/fastrpc.c): its answers are 16 bytes each, a context and a value */
 	[CHANNEL_FASTRPC] = { .name = "fastrpcglink-apps-dsp", .ours = 4, .intents = { { 0x40, 16 }, { 0x200, 2 } } },
 };
 
@@ -387,12 +387,12 @@ static void link_input(unsigned channel, const uint8_t *data, uint32_t length);
 /* ---- QRTR: the audio DSP's services, and ports of ours on its router --------------------------------- */
 
 /*
- * The router is board/qrtr_router.c's; here is which link it is on. It is for the QMI clients of the rest of the kernel
- * (sys/board/qrtr.h): the sensors' hub, Qualcomm's SSC, is one of the services this DSP offers (400, board/ssc.c). We offer
+ * The router is drivers/soc/qrtr_router.c's; here is which link it is on. It is for the QMI clients of the rest of the kernel
+ * (sys/board/qrtr.h): the sensors' hub, Qualcomm's SSC, is one of the services this DSP offers (400, drivers/sensors/ssc.c). We offer
  * it none; the link's thread also carries APR, the battery's channel and FastRPC.
  */
 
-/* FastRPC's channel, for board/fastrpc.c: whether it is open both ways, and one message on it (may sleep). */
+/* FastRPC's channel, for drivers/soc/fastrpc.c: whether it is open both ways, and one message on it (may sleep). */
 bool
 darwin_adsp_fastrpc_open(void)
 {
@@ -447,8 +447,8 @@ static struct {
 static uint32_t apr_in, apr_out, apr_next_token = 1;
 static bool audio_up;                   /* the core service has said that the audio services are up (step 11) */
 static uint32_t apr_waited_for;         /* the token a question waits for the answer to; 0: none */
-static darwin_apr_events_t apr_events; /* the sound's (board/sound.c): what nobody waits for */
-static darwin_apr_events_t apr_events_second;  /* the microphones' (board/mic.c) */
+static darwin_apr_events_t apr_events; /* the sound's (drivers/sound/sound.c): what nobody waits for */
+static darwin_apr_events_t apr_events_second;  /* the microphones' (drivers/sound/mic.c) */
 static LCK_MTX_DECLARE(apr_lock, &adsp_lock_group);     /* one question at a time */
 
 /* A packet from the DSP's audio services. From the link's thread. */
@@ -621,7 +621,7 @@ apr_ask(uint8_t service, uint32_t opcode, const void *payload, uint32_t length, 
  * goes to drivers/power/battery.c (darwin_battery_report()), and from there to the power source
  * that Darwin reads (drivers/iokit/BoardBattery.cpp). battmgr=2: every property once, for the log.
  * Between two rounds the USB port alone is asked about every half second, and a charger plugged in or
- * pulled out has a round made at once and two more after it (board/plug_watch_core.h): Darwin hears of it
+ * pulled out has a round made at once and two more after it (drivers/power/plug_watch_core.h): Darwin hears of it
  * within a second, not up to a round later (after the idea of the OnePlus Nord 2 port's piece 0703).
  * battmgr_plug=MS: the port looked at every MS milliseconds instead (100 to 5000); battmgr_plug=0: the rounds alone, as before.
  * Units: capacity in hundredths of a percent, voltage in uV, current in uA (more than 0 while the
@@ -850,7 +850,7 @@ battmgr_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 		/*
 		 * The wait for the next round, cut short when a look at the port finds it is not as this round read it, and
-		 * when a round after such a change is due (board/plug_watch_core.h)
+		 * when a round after such a change is due (drivers/power/plug_watch_core.h)
 		 */
 		plug_watch_round(&watch, good ? usb != 0 : -1);
 		for (unsigned ms = 0, next_look = look_ms; ms < BATTMGR_SECONDS * 1000 && battmgr.wanted && glink.up; ms += 50) {
@@ -1103,11 +1103,11 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	if (bringup.step == STEPS && dsp_started) {
 		tell("adsp: THE AUDIO DSP IS UP AND LINKED, its audio services up (APR), %llu ms after the kernel began on it (the "
 		    "root's waited for included): node %u, %u services; it stays on\n", (now_us() - began) / 1000, qrtr.peer, services);
-		darwin_sound_dsp_up();         /* (boot-arg sound=N: the speakers' path, board/sound.c) */
-		darwin_mic_dsp_up();           /* (boot-arg mic=N: the microphones' path, board/mic.c) */
+		darwin_sound_dsp_up();         /* (boot-arg sound=N: the speakers' path, drivers/sound/sound.c) */
+		darwin_mic_dsp_up();           /* (boot-arg mic=N: the microphones' path, drivers/sound/mic.c) */
 		battmgr_start();                /* (how the battery is, from the DSP; battmgr=0: not asked) */
-		darwin_fastrpc_dsp_up();        /* (boot-arg sensors=1: its sensors' domain served its files: board/fastrpc.c) */
-		darwin_ssc_dsp_up(&qrtr.ops);   /* (boot-arg sensors=1: the motion sensors, from its sensor hub: board/ssc.c) */
+		darwin_fastrpc_dsp_up();        /* (boot-arg sensors=1: its sensors' domain served its files: drivers/soc/fastrpc.c) */
+		darwin_ssc_dsp_up(&qrtr.ops);   /* (boot-arg sensors=1: the motion sensors, from its sensor hub: drivers/sensors/ssc.c) */
 	} else {
 		tell("adsp: THE AUDIO DSP DID NOT COME UP: step %u failed (%s); see the kernel's own log for the steps\n", bringup.step + 1,
 		    bringup.last_write);

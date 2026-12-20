@@ -1,5 +1,5 @@
 /*
- * Address spaces of devices behind the SoC's SMMU (board/smmu_space.h says what they are and in which order the calls come).
+ * Address spaces of devices behind the SoC's SMMU (drivers/soc/smmu_space.h says what they are and in which order the calls come).
  * It was the same code five times: in the drivers of the radio, the IPA, the sound, the sensors' domain and the camera.
  *
  * The SMMU's global registers are the hypervisor's: an access traps and is carried out on our behalf, or is not. So each

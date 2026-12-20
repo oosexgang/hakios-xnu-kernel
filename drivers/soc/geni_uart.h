@@ -171,7 +171,7 @@ darwin_geni_uart_setup(struct darwin_geni_uart *u, unsigned clock_select, uint32
 	return NULL;
 }
 
-/* a transmit gone wrong: the command cancelled, or aborted (board/geni_se.h), the reason said and given */
+/* a transmit gone wrong: the command cancelled, or aborted (drivers/soc/geni_se.h), the reason said and given */
 static inline const char *
 darwin_geni_uart_tx_failed(const struct darwin_geni_uart *u, const char *wrong, uint32_t status)
 {

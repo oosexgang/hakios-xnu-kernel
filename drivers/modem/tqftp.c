@@ -1,8 +1,8 @@
 /*
  * TFTP over QRTR: the modem's files of configuration.
  *
- * Besides its file systems (board/rmtfs.c), the modem reads files of its firmware partition -- the carrier configurations (mcfg),
- * shared objects -- through TFTP carried in QRTR datagrams, from a service numbered 4096 that Linux's tqftpserv and Android's
+ * Besides its file systems (drivers/modem/rmtfs.c), the modem reads files of its firmware partition -- the carrier configurations
+ * (mcfg), shared objects -- through TFTP carried in QRTR datagrams, from a service numbered 4096 that Linux's tqftpserv and Android's
  * provide; until it has them it stays offline ("device not ready" to every request to go online). Here the partition's directory
  * image/ is in the system image under /fw/image (userland/build.sh: fw-modem/image, pulled from the phone's
  * /vendor/firmware_mnt/image), and served read-only: a read request names a file as /readonly/firmware/image/..., its options

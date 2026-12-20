@@ -1,6 +1,6 @@
 /*
  * A QMI message read and written by hand: for the few that a driver exchanges itself, where the tables that Linux's helpers want
- * (board/qmi.c: struct qmi_elem_info) would be longer than the messages.
+ * (drivers/soc/qmi.c: struct qmi_elem_info) would be longer than the messages.
  *
  * A message is a header of seven bytes -- what it is, a transaction's number that its answer repeats, the message's own number, how
  * many bytes follow -- and then TLVs: a type (one byte), a length (two), a value. All numbers are little endian. Type 2 of every

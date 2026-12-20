@@ -43,7 +43,7 @@
 #ifndef DARWIN_SPMI_H
 #define DARWIN_SPMI_H
 
-/* one transfer at a time through the arbiter for this system, whichever PMIC it is for (board/buttons.c) */
+/* one transfer at a time through the arbiter for this system, whichever PMIC it is for (drivers/input/buttons.c) */
 void darwin_spmi_lock(void);
 void darwin_spmi_unlock(void);
 

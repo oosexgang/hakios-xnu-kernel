@@ -1,6 +1,6 @@
 /*
- * A client of one QMI service (board/qmi_client.h). Linux's is drivers/soc/qcom/qmi_interface.c, with a socket and a work queue for what
- * is here a port of the router's and its one thread.
+ * A client of one QMI service (drivers/soc/qmi_client.h). Linux's is drivers/soc/qcom/qmi_interface.c, with a socket and a work queue
+ * for what is here a port of the router's and its one thread.
  */
 #include <sys/errno.h>
 #include <sys/types.h>

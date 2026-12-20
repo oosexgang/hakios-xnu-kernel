@@ -22,7 +22,7 @@
  *   - the modem receive endpoint (16, channel 7): IP packets from the modem, QMAP-framed, several
  *     per buffer (the IPA aggregates them until 12 KB or 500 us).
  * No checksum offload, no status packets: the network stack computes its checksums itself and
- * the modem is told QMAP without checksum (board/mpss.c, WDA Set Data Format).
+ * the modem is told QMAP without checksum (drivers/modem/mpss.c, WDA Set Data Format).
  *
  * All of this is done before the modem starts (Linux does the same): the tables the commands
  * write hold pointers to one "zero rule", and the modem then writes its own rules into its part
@@ -539,7 +539,7 @@ ipa_command(const char *what, uint8_t opcode, const void *payload, size_t size)
  * route tables' size, 0x78 bytes), each the zero rule's address. The filter table is the bitmap
  * and 3 entries from offset 8; a route table the 15 entries from offset 16.
  *
- * Where they go in the IPA's local memory, which the modem driver zeroed, is board/ipa_memory.h's.
+ * Where they go in the IPA's local memory, which the modem driver zeroed, is drivers/modem/ipa_memory.h's.
  */
 #define FILTERED_ENDPOINTS      ((1ull << 2) | (1ull << 5) | (1ull << 8))
 #define FILTER_ENTRIES          4               /* the bitmap and one per filtering endpoint */

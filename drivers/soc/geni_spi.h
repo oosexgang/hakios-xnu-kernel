@@ -1,10 +1,10 @@
 /*
  * SPI through a serial engine (Qualcomm's GENI) in its FIFO mode, as a touch screen's driver uses it
- * (board/goodix.c, board/fts.c): the engine's registers, its setting up for SPI at a rate, a transfer
+ * (drivers/input/goodix.c, drivers/input/fts.c): the engine's registers, its setting up for SPI at a rate, a transfer
  * of so many bytes each way, and getting it going again after one went wrong.
  *
  * The file that includes this one has defined first: `se', where the engine is mapped; se_source_hz and
- * se_clock_select, the rate of the clock it has been given (board/rcg.h) and which of its presets that is;
+ * se_clock_select, the rate of the clock it has been given (drivers/soc/rcg.h) and which of its presets that is;
  * rd(), wr(), sleep_us() and printf(); and GENI_SPI_NAME, the driver's name its lines start with.
  * Register layout: Linux drivers/spi/spi-geni-qcom.c and drivers/soc/qcom/qcom-geni-se.c.
  */

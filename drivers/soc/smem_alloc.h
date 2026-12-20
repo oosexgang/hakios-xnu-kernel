@@ -1,5 +1,5 @@
 /*
- * An item made in the memory the SoC's processors share (board/smem.h reads what is there). The memory is everybody's:
+ * An item made in the memory the SoC's processors share (drivers/soc/smem.h reads what is there). The memory is everybody's:
  * a wrong word here is a wrong word for the modem, the audio DSP, TrustZone. So it is written in one way only, as Linux's
  * qcom_smem_alloc_private() does it, under the hardware lock all processors take:
  *
@@ -10,7 +10,7 @@
  * The lock is a word of the TCSR's mutex block (dt: qcom,tcsr-mutex; qcom_hwspinlock.c): it takes the number of whoever
  * writes it while it holds zero, and keeps it until zero is written. The application processor's number is 1, for all
  * its cores: two of our drivers do not keep each other out with it, so a caller holds darwin_smem_alloc_lock as well
- * (board/soc.c). The file that includes this one has rd() and wr() (board/mmio.h).
+ * (drivers/soc/soc.c). The file that includes this one has rd() and wr() (board/mmio.h).
  */
 #ifndef DARWIN_SMEM_ALLOC_H
 #define DARWIN_SMEM_ALLOC_H

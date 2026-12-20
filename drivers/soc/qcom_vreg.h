@@ -13,7 +13,7 @@
  *              "aux data": up to sixteen levels, RPMH_REGULATOR_LEVEL_ below): a level the list does not
  *              have is asked for as the next above it
  *
- * Several supplies go in one request (up to sixteen writes), sent through board/rpmh.h's first slot
+ * Several supplies go in one request (up to sixteen writes), sent through drivers/soc/rpmh.h's first slot
  * set: whoever sends holds darwin_rpmh_lock() (not on the way back to the loader, when the other cores
  * are stopped). A request with one refused write in it is not sent at all.
  *
@@ -23,7 +23,7 @@
  * the way back to the loader, leaves nothing of its own behind.
  *
  * A regulator that RPMh does not hold -- one of a PMIC the application processor owns, or one another
- * processor left as it was -- is switched in the PMIC itself, over SPMI (board/spmi.h): its peripheral's
+ * processor left as it was -- is switched in the PMIC itself, over SPMI (drivers/soc/spmi.h): its peripheral's
  * registers, as Linux's qcom_spmi-regulator.c has them for PMIC5's regulators (and PM8008's, which are
  * the same behind I2C):
  *
@@ -37,8 +37,8 @@
  * Which supply a part has, at what voltage, is the board's (board.dts) and never this file's; the
  * ranges below are those of the PMIC's kinds of regulator, which are the same on every phone.
  *
- * The file that includes this one has rd() and wr() (board/mmio.h), for board/rpmh.h and board/spmi.h,
- * and maps the command database itself (it is memory: see board/cmd_db.h).
+ * The file that includes this one has rd() and wr() (board/mmio.h), for drivers/soc/rpmh.h and drivers/soc/spmi.h,
+ * and maps the command database itself (it is memory: see drivers/soc/cmd_db.h).
  */
 #ifndef DARWIN_QCOM_VREG_H
 #define DARWIN_QCOM_VREG_H
@@ -281,7 +281,7 @@ darwin_vreg_off(struct darwin_vreg_request *r, struct darwin_vreg *v)
 /*
  * The request sent through the sequencer at `rsc' (mapped; its slot sets at `tcs_offset': the SoC file's
  * rpmh { }), the caller holding darwin_rpmh_lock(). NULL when RPMh has said done, else what went wrong
- * (board/rpmh.h's RPMH_SAYS_..., or VREG_SAYS_REFUSED: nothing was sent). Each supply's `voted' follows:
+ * (drivers/soc/rpmh.h's RPMH_SAYS_..., or VREG_SAYS_REFUSED: nothing was sent). Each supply's `voted' follows:
  * cast once sent, withdrawn once done. The request is emptied, to be built again.
  */
 static inline const char * __attribute__((unused))

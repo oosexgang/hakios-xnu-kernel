@@ -8,7 +8,7 @@
  * taken when the length reads zero. The always-on processor is restarted only with the phone: what a kernel before this
  * one, or another driver, has opened is found open and left so.
  *
- * The mailbox is one for all: whoever opens it or sends holds darwin_aop_mailbox_lock (board/soc.c), but not on the way
+ * The mailbox is one for all: whoever opens it or sends holds darwin_aop_mailbox_lock (drivers/soc/soc.c), but not on the way
  * back to the loader, when the other cores are stopped. The file that includes this one has rd() and wr() (board/mmio.h);
  * the message memory takes accesses of 32 bits only.
  */
