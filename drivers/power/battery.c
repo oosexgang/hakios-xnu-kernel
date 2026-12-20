@@ -273,7 +273,7 @@ static LCK_MTX_DECLARE(battery_report_lock, &battery_lock_group);
 
 /*
  * The firmware's reading as iOS's power source wants it (drivers/iokit/BoardBattery.cpp): the charge judged by
- * drivers/board/battery_core.h, the current the other way round (iOS's is more than 0 while the battery takes charge), and
+ * drivers/power/battery_core.h, the current the other way round (iOS's is more than 0 while the battery takes charge), and
  * charging only while charge goes in -- on a computer's port the phone can draw more than the port gives, and is
  * then on a charger and not charging, as iOS says of a battery on hold. Not while the audio DSP's battery manager
  * reports (darwin_battery_report): it knows better.

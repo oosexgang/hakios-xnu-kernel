@@ -267,7 +267,7 @@ uint32_t workers();
 
 // --- keeping the phone cool (cpu_device.cpp) -------------------------------------------------------------------------------------
 // The threads that draw are given back one at a time while the phone is hot, and taken again one at a time once it has cooled:
-// the kernel's thermometer (hw.thermal, drivers/board/thermal.c) is looked at once a second while there is work. It is only read.
+// the kernel's thermometer (hw.thermal, drivers/power/thermal.c) is looked at once a second while there is work. It is only read.
 struct Heat {
     bool known = false;                                  // a reading, and the three marks beside it
     int32_t hottest = 0, trip = 0, clear = 0, critical = 0;   // tenths of a degree

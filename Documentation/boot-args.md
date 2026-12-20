@@ -136,15 +136,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | --- | --- |
 | `sleep_wake_after` | - boot-arg sleep_wake_after=SECONDS, after so long (for tests with nobody at the phone). |
 
-### `drivers/board/battery.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `battery` | The battery, as the phone's resident UEFI reports it (feature battery-uefi). |
-| `battery_shared_pa` | battery_shared_pa=ADDRESS: the page the loader shares the charger's state in (the loader gives it) |
-| `battery_shown` | battery_shown=N (a test): iOS is shown N percent whatever the cell says, the rest (voltage, current, the charger, the temperature) as it is -- for iOS's own low-battery alert at 19, an alert to look at on purpose (the Metal plug-in's binning once left one out of most frames while a finger moved on i… |
-| `battery_time` | battery_time=0: nothing is averaged and nothing of it is said to Darwin, whose power source is then as it was before this (no TimeRemaining, AvgTimeToEmpty or AvgTimeToFull at all). |
-
 ### `drivers/board/bench.c`
 
 | Argument | What the source says |
@@ -179,27 +170,11 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `ddr_rest` | the vote left for the loader (ddr_rest=N); see darwin_ddr_quiesce() |
 | `ddr_vote` | ddr_vote=N: N instead of the most (16383). |
 
-### `drivers/board/rtc.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `rtc` | rtc=0: the PMIC's clock left alone, nothing read and hw.rtc_seconds not answered |
-
 ### `drivers/board/scmi_perf.c`
 
 | Argument | What the source says |
 | --- | --- |
 | `scmi_perf` | scmi_perf=2 each domain is also asked for its highest level (the UI is drawn by the CPUs); the level it was found at stays the floor that thermal=2 holds it back to |
-
-### `drivers/board/thermal.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `th_clear` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
-| `th_critical` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
-| `th_period_ms` | th_period_ms=N how often it looks (default 1000) |
-| `th_trip` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
-| `thermal` | thermal=1 (the default) looking only: a "tl: h" line a look, the hottest reading logged every ten seconds, nothing written |
 
 ### `drivers/iokit/GenericARMPE.cpp`
 
@@ -738,6 +713,31 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `virtio_input` | Only with boot-arg virtio_input=1: the bus address is QEMU's and means nothing on the phone. |
+
+### `drivers/power/battery.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `battery` | The battery, as the phone's resident UEFI reports it (feature battery-uefi). |
+| `battery_shared_pa` | battery_shared_pa=ADDRESS: the page the loader shares the charger's state in (the loader gives it) |
+| `battery_shown` | battery_shown=N (a test): iOS is shown N percent whatever the cell says, the rest (voltage, current, the charger, the temperature) as it is -- for iOS's own low-battery alert at 19, an alert to look at on purpose (the Metal plug-in's binning once left one out of most frames while a finger moved on i… |
+| `battery_time` | battery_time=0: nothing is averaged and nothing of it is said to Darwin, whose power source is then as it was before this (no TimeRemaining, AvgTimeToEmpty or AvgTimeToFull at all). |
+
+### `drivers/power/rtc.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `rtc` | rtc=0: the PMIC's clock left alone, nothing read and hw.rtc_seconds not answered |
+
+### `drivers/power/thermal.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `th_clear` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
+| `th_critical` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
+| `th_period_ms` | th_period_ms=N how often it looks (default 1000) |
+| `th_trip` | th_trip=N th_clear=N th_critical=N in tenths of a degree (default 700, 620, 950) |
+| `thermal` | thermal=1 (the default) looking only: a "tl: h" line a look, the hottest reading logged every ten seconds, nothing written |
 
 ### `drivers/sensors/imu.c`
 

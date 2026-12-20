@@ -1,5 +1,5 @@
 /*
- * Host tests of the thermal limiter's arithmetic (drivers/board/thermal_core.h).
+ * Host tests of the thermal limiter's arithmetic (drivers/power/thermal_core.h).
  */
 #include <stdio.h>
 

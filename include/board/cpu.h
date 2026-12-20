@@ -17,7 +17,7 @@ void darwin_cpufreq_frame(void);       /* a frame was shown */
 /* When the finger was (mach_absolute_time(); 0: not yet), for the display's driver, which refreshes faster under one. */
 uint64_t darwin_touched_at(void);
 
-/* ---- for the thermal limiter (drivers/board/thermal.c) ---- */
+/* ---- for the thermal limiter (drivers/power/thermal.c) ---- */
 
 /* Whether the governor sets GROUP's row of the frequency table, and then its top row; and the highest it may take from here on. */
 bool darwin_cpufreq_governed(unsigned group, uint32_t *top);

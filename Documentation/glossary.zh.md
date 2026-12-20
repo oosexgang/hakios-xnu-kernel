@@ -89,7 +89,7 @@ Apple 的内核和 Darwin 的词。每个条目说明该术语的一般含义，
 | **SPMI**（System Power Management Interface） | MIPI 在 SoC 与其 PMIC 之间的双线总线。`buttons { }` 用从设备号左移 8 位，加上寄存器地址的高字节，来指定一个外设。 |
 | **TCS**（触发命令集） | RSC 中的一组命令槽；写入同一组的命令会一起发送给 RPMh。有 active、sleep 和 wake 三种。`rpmh { }` 中的 `tcs-offset`；文档称之为 slot sets（槽组）。 |
 | **TrustZone** | Arm 的安全世界，SoC 的安全固件在其中运行，操作系统无法触及。它校验签名固件，例如 zap shader：`gpu { }` 中的 `zap-must-authenticate`。 |
-| **TSENS** | Qualcomm 的温度传感器控制器：一个模块读取分布在芯片各处的许多传感器。SoC 文件 `thermal { }` 和 `adreno { }` 中的 `tsens`；`drivers/board/thermal.c`，[thermal.md](thermal.md)。 |
+| **TSENS** | Qualcomm 的温度传感器控制器：一个模块读取分布在芯片各处的许多传感器。SoC 文件 `thermal { }` 和 `adreno { }` 中的 `tsens`；`drivers/power/thermal.c`，[thermal.md](thermal.md)。 |
 | **UEFI** | 标准固件接口：提供帧缓冲和各种服务，并运行应用程序。在手机上，它是从 RAM 启动的一个 Mu-Silicium 移植版本；加载器是一个 UEFI 应用程序，根据 UEFI 报告的帧缓冲识别它的板子。 |
 | **virtio** | 模拟器向客户机提供的设备的标准：网络、块设备、输入、声音。功能 `virtio`，用于模拟器的板子（`arch/arm64/boot/dts/qemu-virt`），不用于手机。 |
 | **WCD938x** | Qualcomm 用于耳机和麦克风的音频编解码芯片，位于 SoundWire 上。它与 SoC 相连的唯一引脚是复位：板子 `mic { }` 的 `codec-reset`。 |

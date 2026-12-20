@@ -1,5 +1,5 @@
 /*
- * The thermal limiter itself (drivers/board/thermal.c),
+ * The thermal limiter itself (drivers/power/thermal.c),
  * run as a host program on the fake kernel (fakekernel/) against a model of two TSENS controllers and the
  * three EPSS groups of a lahaina-family SoC -- or, for phone-keys, one controller and the two groups of a chip
  * of the OSM's layout, their blocks not one size apart (board/cpufreq_hw.h). workbench/run.sh builds it for the host and for aarch64

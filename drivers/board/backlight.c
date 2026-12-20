@@ -14,7 +14,7 @@
  *              components/brightness/inject_backlight.c from Darwin's display modes (the side button, the idle timer)
  *   lux        the ambient light in thousandths of a lux. Written: a reading of the "virtual" sensor
  *              (QEMU, tests, or user space with a sensor of its own); read: the light in use
- *   cap        the most it may show while the phone is hot (drivers/board/thermal.c), 1000 otherwise
+ *   cap        the most it may show while the phone is hot (drivers/power/thermal.c), 1000 otherwise
  *   shown      what is on the panel now, 0 to 1000 (it moves towards the level, see bl_step())
  *   raw        the last number the panel was given (backend dcs)
  *   offset     the user's move of the automatic curve
@@ -635,7 +635,7 @@ darwin_backlight_set_redraw(void (*redraw)(void))
 	soft_redraw = redraw;
 }
 
-/* the thermal limiter (drivers/board/thermal.c): the most the panel may show, 0 to 1000 */
+/* the thermal limiter (drivers/power/thermal.c): the most the panel may show, 0 to 1000 */
 void
 darwin_backlight_set_cap(uint32_t level)
 {

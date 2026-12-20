@@ -48,7 +48,7 @@ is not, or not wholly, under the APSL by its own notes (a file of ios-sweet's, a
 floor under the clock (its piece 0530; `drivers/iokit/build_date.h`, `init/init.c`), `/private/var` named "apfs" to
 fileproviderd (0734; `fs/ramfs/ramfs.c`), a container path for application extensions (0730;
 `kernel/overlay/bsd/kern/kern_minimac.c`), the time of day kept by the PMIC's clock and a saved difference (0540;
-`drivers/board/rtc.c`, `init/init.c`), dasd's 1970 modulation time taken out of a kept data volume (its dasdmod1;
+`drivers/power/rtc.c`, `init/init.c`), dasd's 1970 modulation time taken out of a kept data volume (its dasdmod1;
 `init/init.c`), fairplayd's restarts spaced out, where it takes the job out (its respawn1; `userland/userland/mkjobs.py`),
 Messages' last build written for it (its 0277y; `darwin/userland/root26-darwin.sh`, `userland/userland/build.sh`),
 Messages' BlastDoor told it is sandboxed (its 0277v; `kernel/overlay/bsd/kern/sandbox_blastdoor.h`, `kern_minimac.c`),
@@ -59,9 +59,9 @@ the accelerometer's samples given to Darwin's motion stack as accelerometer even
 and at the rate the service is asked for, as far as the kernel reads them, and the gyroscope's rates beside them as
 gyroscope events of Apple's own gyroscope service, in radians per second on the same axes (its 0760;
 `userland/userland/src/hid_motion.h`, `userland/userland/src/hid_gyro.h`, `drivers/sensors/imu.c`), a charger plugged in or pulled out between two of the battery's rounds calling for a round at once (its 0703;
-`drivers/board/plug_watch_core.h`, `drivers/board/adsp.c`), and how long the charge lasts, or until the battery is
+`drivers/power/plug_watch_core.h`, `drivers/board/adsp.c`), and how long the charge lasts, or until the battery is
 full, said by Darwin's power source in minutes from the charge and an averaged current (its 0701;
-`drivers/board/battery_core.h`, `drivers/board/battery.c`, `drivers/iokit/BoardBattery.cpp`).
+`drivers/power/battery_core.h`, `drivers/power/battery.c`, `drivers/iokit/BoardBattery.cpp`).
 
 ## Excluded from this repository
 

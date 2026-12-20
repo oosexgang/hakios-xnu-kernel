@@ -81,7 +81,7 @@ The whole map: [Documentation/layout.md](Documentation/layout.md). Who keeps wha
 
 ## Contributing
 
-* Change the file where it is kept (`drivers/board/thermal.c`), not a copy in an assembled tree.
+* Change the file where it is kept (`drivers/power/thermal.c`), not a copy in an assembled tree.
 * `make check` must pass; for a kernel change also `kernel/verify.sh` and `kernel/syntax-check.sh`.
 * One topic a commit. The subject starts with what it touches (`drivers/board/thermal:`), the body says why.
 * Nothing of Apple's, of a phone maker's or of a vendor's is committed: `tools/check-publishable.sh` looks.
