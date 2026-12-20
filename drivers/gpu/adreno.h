@@ -209,6 +209,18 @@ bool adreno_space_faulted(const struct gpu_space *space);       /* says what the
 bool adreno_step_smmu(void);
 bool adreno_step_smmu_context(void);
 
+/* ---- adreno_firmware.c: steps 11, 12 and 19 ---- */
+
+/* DIRECTORY/NAME of the small image, in place: NULL, and a line that says what is to be done about it, if it is not there. */
+const uint8_t *adreno_image_file(const char *directory, const char *name, uint64_t *size);
+bool adreno_image_is_there(const char *directory, const char *name);    /* the same without a word */
+
+bool adreno_zap_unload(void);           /* TrustZone gives the zap shader up: the next kernel loads its own */
+
+bool adreno_step_trustzone(void);
+bool adreno_step_zap_signature(void);
+bool adreno_step_zap_load(void);
+
 /* ---- adreno.c ---- */
 
 /* What step 4 does when it finds the GPU block running: an earlier kernel's is stopped as gpu_block_stop() would have. */

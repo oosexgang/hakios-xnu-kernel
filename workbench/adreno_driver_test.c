@@ -210,6 +210,7 @@ in_memory(const void *table)
 #include "board/soc.h"
 const struct cmd_db_header *darwin_soc_cmd_db(void) { return NULL; }    /* (no list of RPMh's: these scenarios ask for no rail) */
 #include "board/adreno.c"
+#include "board/adreno_firmware.c"
 #include "board/adreno_clock.c"
 #include "board/adreno_memory.c"
 #undef get
