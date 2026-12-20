@@ -36,6 +36,7 @@
 #include <sys/board/sta.h>
 #include <sys/systm.h>
 
+#include "wifi.h"
 #include "kernel.h"
 
 #define HEARD_MOST      128

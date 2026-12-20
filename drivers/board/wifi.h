@@ -1,0 +1,63 @@
+/*
+ * What the files of the Wi-Fi driver have of each other. The radio of a WCN6750 is two processors' work: its firmware runs on a DSP of
+ * the SoC, and Linux's ath11k, built as one object (kernel/lx), drives it from here.
+ *
+ *   board/wifi.c          the DSP started and linked, its supplies and pins, the radio's view of memory; the log of all of them
+ *   board/wlfw.c          the exchange with the firmware's service, where ath11k does not make it itself
+ *   board/lx.c            the kernel's side of ath11k's object, and the link behind en0
+ *   board/sta.c           the station: a network joined and kept (sys/board/sta.h)
+ *   board/apple80211.c    that station as Darwin's Wi-Fi daemon sees it
+ */
+#ifndef DARWIN_WIFI_H
+#define DARWIN_WIFI_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <sys/cdefs.h>
+
+/* ---- board/wifi.c ---- */
+
+/* A line of the driver's log, which with wifi=1 is shown only if the radio does not come up; and one that is said all the same. */
+extern int darwin_wifi_say(const char *format, ...) __printflike(1, 2);
+extern int darwin_wifi_tell(const char *format, ...) __printflike(1, 2);
+/* A boot argument's number; not given, what wifi=1 stands for; else 0. */
+extern uint32_t darwin_wifi_option(const char *name);
+
+/* Which board the radio says it is on, and then this phone's data for it: its calibration, or the regulatory database. */
+extern void darwin_wifi_board_id(uint32_t id);
+extern const uint8_t *darwin_wifi_calibration(bool regulatory, const char **name, uint64_t *size);
+/* A file by the name Linux has for it. */
+extern const uint8_t *darwin_wifi_driver_file(const char *name, uint64_t *size);
+
+/* The DSP that runs the radio's firmware has been started, and has a link. */
+extern bool darwin_wifi_dsp_is_up(void);
+/* Memory of ours shown to the radio, and at which address it sees it. */
+extern bool darwin_wifi_radio_map(uint64_t physical, uint64_t size, unsigned long long *address);
+/* Where its registers may be; false: not known. */
+extern bool darwin_wifi_radio_window(uint64_t *physical, uint64_t *size);
+/* Where it writes, and what, to raise an interrupt of its, and the GIC's number of the first. */
+extern bool darwin_wifi_radio_msi(unsigned long long *address, uint32_t *data, uint32_t *first_spi);
+/* Its own address (six bytes), if it was given one. */
+extern bool darwin_wifi_radio_address(uint8_t *address);
+/* The network to join: name and passphrase, the buffers' sizes in and the lengths out. */
+extern bool darwin_wifi_network(uint8_t *name, unsigned *name_length, uint8_t *passphrase, unsigned *passphrase_length);
+
+/* ---- board/wlfw.c: step 15 of wifi_step=N ---- */
+
+extern bool darwin_wlfw_exchange(uint32_t step);
+/* ... what it learnt for step 16, */
+extern bool darwin_wlfw_registers(uint64_t *address, uint32_t *size, bool *mission);
+/* ... and its end, before the DSP is stopped. */
+extern void darwin_wlfw_stop(uint32_t step);
+
+/* ---- board/lx.c ---- */
+
+/* Before all else: the memory the radio will be shown, taken. 0 or an errno. */
+extern int darwin_lx_prepare(void);
+/* en0 made on the radio at once, if the kernel was given its address. */
+extern void darwin_lx_net_early(void);
+/* ath11k brought up on the radio as far as it is built, 0 or an errno; and down again, if it stayed up (a network joined). */
+extern int darwin_lx_start(void);
+extern void darwin_lx_stop(void);
+
+#endif /* DARWIN_WIFI_H */

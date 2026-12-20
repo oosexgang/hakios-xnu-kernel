@@ -126,29 +126,7 @@ void darwin_wifi_init(void);           /* boot-arg wifi=1: the phone's Wi-Fi; wi
 void darwin_adsp_init(void);           /* boot-arg adsp=1: the phone's audio DSP started and linked; adsp_step=N: the first N steps */
 void darwin_mpss_init(void);           /* boot-arg modem=1: the phone's modem started and linked; modem_step=N: the first N steps */
 void darwin_wifi_stop(void);           /* where a run ends in order: the Wi-Fi DSP, if it was started, shut down */
-int darwin_wifi_say(const char *format, ...) __printflike(1, 2);      /* a line of the Wi-Fi steps' log */
-int darwin_wifi_tell(const char *format, ...) __printflike(1, 2);     /* ... one that is said even with wifi=1 */
-uint32_t darwin_wifi_option(const char *name);                         /* a boot-arg's number, or what wifi=1 stands for */
-const uint8_t *darwin_wifi_file(const char *name, uint64_t *size);     /* a file of fw/ in the small image, in place */
-void darwin_wifi_board_id(uint32_t id);                                /* which board the radio says it is on */
-const uint8_t *darwin_wifi_calibration(bool regulatory, const char **name, uint64_t *size); /* this phone's data for it */
-bool darwin_wlfw_exchange(uint32_t step);                              /* step 15 of wifi_step=N: board/wlfw.c */
-bool darwin_wlfw_registers(uint64_t *address, uint32_t *size, bool *mission); /* ... and what it learnt for step 16 */
-void darwin_wlfw_stop(uint32_t step);                                  /* ... and its end, before the DSP is stopped */
 void darwin_wifi_quiesce(void);        /* on the way back to the loader: the Wi-Fi DSP, if it still runs, shut down */
-/* ath11k's object and the kernel's side of it (bsd/dev/board/lx.c), and what that asks of the phone's radio */
-int darwin_lx_start(void);             /* the driver brought up on the radio as far as it is built: 0 or an errno */
-void darwin_lx_stop(void);             /* ... and down again, if it stayed up (a network joined) */
-int darwin_lx_prepare(void);           /* before all that: the memory the radio will be shown, taken; 0 or an errno */
-void darwin_lx_net_early(void);        /* ... and en0 made on the radio now, if the kernel was given its address */
-bool darwin_wifi_dsp_is_up(void);      /* the DSP that runs the radio's firmware has been started and has a link */
-const uint8_t *darwin_wifi_driver_file(const char *name, uint64_t *size);     /* a file by the name Linux has for it */
-bool darwin_wifi_radio_map(uint64_t physical, uint64_t size, unsigned long long *address); /* memory shown to the radio */
-bool darwin_wifi_radio_window(uint64_t *physical, uint64_t *size);     /* where its registers may be; false: not known */
-bool darwin_wifi_radio_msi(unsigned long long *address, uint32_t *data, uint32_t *first_spi); /* where the radio raises its interrupts */
-bool darwin_wifi_radio_address(uint8_t *address);      /* the radio's own address (boot-arg wifi_mac), if one was given */
-/* the network to join (fw/network of the small image): name and passphrase, buffer sizes in and lengths out */
-bool darwin_wifi_network(uint8_t *name, unsigned *name_length, uint8_t *passphrase, unsigned *passphrase_length);
 
 /*
  * The GPU kept on (boot-arg adreno_keep=1), for iokit/Kernel/BoardGPU.cpp: see "the GPU kept on"

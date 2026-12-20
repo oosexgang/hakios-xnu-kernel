@@ -536,6 +536,7 @@ K:	touch-goodix, touch-ft3658u, touch-spi, touch-synaptics, touch-ft5x06; touchs
 
 WI-FI AND THE NETWORK
 F:	drivers/board/wifi.c
+F:	drivers/board/wifi.h
 F:	drivers/board/wlfw.c
 F:	drivers/board/lx.c
 F:	drivers/board/sta.c
