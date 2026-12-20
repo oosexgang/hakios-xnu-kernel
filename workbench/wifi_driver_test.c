@@ -197,6 +197,7 @@ void loader_return(void) { }
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/glink.c"                  /* (the engine, for the link of wifi.c) */
+#include "board/qrtr_router.c"
 #define get wifi_get
 #include "board/wifi.c"
 #undef get
