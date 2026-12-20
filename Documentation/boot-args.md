@@ -27,23 +27,28 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `adreno` | adreno=N performs steps 1 to N and stops; a step says what it is about to touch before it touches it and what it found after, reads come before writes, and a step that does not find what it needs ends the sequence instead of going on blind. |
-| `adreno_blind` | adreno_blind=1: the command processor is started with its microcode at an address where nothing is. |
 | `adreno_dirty` | adreno_dirty=1 makes every ending a panic's in this respect, to see that work. |
 | `adreno_fine` | adreno_fine=1 the newest step waits like that before every single access |
 | `adreno_keep` | With boot-arg adreno_keep=1 the steps are not undone: the GPU block stays as step 21 leaves it, the 3D core powered and taking commands, and the service DarwinGPU (drivers/iokit/BoardGPU.cpp) hands it to programs through the interface of Linux's msm driver, which is what Mesa's freedreno speaks. |
 | `adreno_only` | adreno_only=K step K alone (what steps 6 to 10 need, they check for themselves: within one session of the loader, power and clocks stay as an earlier run left them) |
 | `adreno_pause` | "adreno=21 adreno_skip=0x1c00 adreno_pause=0 adreno_keep=1" asks for at length: the steps that only look (10 to 12) left out, no pauses, no watch. |
-| `adreno_protect` | adreno_protect=0 leaves the protection off, as before. |
 | `adreno_return` | adreno_return=1 when all is over, go back to the loader instead of starting the system |
 | `adreno_skip` | "adreno=21 adreno_skip=0x1c00 adreno_pause=0 adreno_keep=1" asks for at length: the steps that only look (10 to 12) left out, no pauses, no watch. |
-| `adreno_stream1` | adreno_stream1=N step 18 leaves the core's second stream out (0) or gives it an empty context of its own (2): what the SMMU then records shows what the core asks for. |
 | `adreno_watch` | adreno_watch=S after the last step, say once a second for S seconds (default 20) that the machine is still alive, and what was written last |
 | `gpu` | gpu=1, on the phone and with the GPU's firmware in the small image: the GPU is started while the system starts and kept for the window server to draw with (the service DarwinGPU; "the GPU kept on" below). |
 | `gpu_exact` | gpu_exact=0: the core does not wait to be idle before it notes the time |
 | `gpu_log` | gpu_log=1: a line for every submission and the time the core spent on it |
-| `gpu_private` | gpu_private=1: the ring and the page of fences for the core's privileged accesses alone, as Linux maps them (MSM_BO_MAP_PRIV): CP_APRIV_CNTL makes the ring's own fetches and writes privileged, and a program's command buffer, run unprivileged, then cannot write into the ring or forge a fence. |
 | `gpu_recover` | gpu_recover=1: a submission the core never finishes does not cost the rest of the run. |
 | `gpu_va` | gpu_va: 0 (the default) as it has always been. |
+
+### `drivers/gpu/adreno_core.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `adreno_blind` | adreno_blind=1: the command processor is started with its microcode at an address where nothing is. |
+| `adreno_protect` | adreno_protect=0 leaves the protection off, as before. |
+| `adreno_stream1` | command processor is started (adreno_stream1=0); a start with the microcode nowhere (adreno_blind=1) does not get that far. |
+| `gpu_private` | gpu_private=1: the ring and the page of fences for the core's privileged accesses alone, as Linux maps them (MSM_BO_MAP_PRIV): CP_APRIV_CNTL makes the ring's own fetches and writes privileged, and a program's command buffer, run unprivileged, then cannot write into the ring or forge a fence. |
 
 ### `drivers/gpu/adreno_gmu.c`
 

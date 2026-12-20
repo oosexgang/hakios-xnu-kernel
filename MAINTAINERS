@@ -194,6 +194,7 @@ D:	Documentation/boot-args.md
 GPU AND METAL
 F:	drivers/gpu/adreno.c
 F:	drivers/gpu/adreno.h
+F:	drivers/gpu/adreno_core.c
 F:	drivers/gpu/adreno_gmu.c
 F:	drivers/gpu/adreno_firmware.c
 F:	drivers/gpu/adreno_clock.c
