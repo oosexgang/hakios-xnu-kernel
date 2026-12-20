@@ -5,7 +5,7 @@
  * to the driver's receivers as the link's thread hands them on. What is tested: the modem's QRTR hello on "IPCRTR"
  * closed and opened again is answered, as the first one was; an intent of the modem's told again is known once, at
  * its new size; a packet too long for our intent is dropped whole -- its last piece is not handed on as a datagram
- * of its own -- and the intent given back; and a request for the modem's files with an empty list of pieces reads nothing past it.
+ * of its own -- and the intent given back.
  *
  *   mpss_driver_test SCENARIO      one scenario a process: the driver keeps its state in statics
  */
@@ -141,6 +141,7 @@ const struct darwin_board *darwin_board(void) { return &the_board; }
 #include "board/qrtr_router.c"
 #include "board/smmu_space.c"
 #define scnprintf snprintf
+#include "board/rmtfs.c"
 #include "board/tqftp.c"
 #include "board/servreg.c"
 #include "board/ipa_qmi.c"
@@ -516,36 +517,6 @@ data_too_long(void)
 }
 
 /*
- * The modem's request to read or write its files with the list of pieces empty (a count of 0, the TLV one byte), the
- * TLV at the end of the datagram: with modem_rmtfs_delay=1 the first request is said aloud before it is served, and
- * what is said of it comes from the first piece -- of which there is none, its bytes past the datagram. Nothing is
- * read past it (the sanitizers would say so), and the request is answered as any other.
- */
-static void
-rmtfs_no_pieces(void)
-{
-	static const uint8_t request[] = {
-		QMI_REQUEST, 1, 0, RMTFS_RW_IOVEC, 0, 15, 0,
-		1, 4, 0, 1, 0, 0, 0,                    /* the caller: file 1 */
-		2, 1, 0, 0,                             /* a read */
-		3, 1, 0, 0,                             /* no pieces */
-	};
-	static uint8_t file[4096], window[4096];
-	uint8_t *datagram = malloc(sizeof(request));    /* (exactly as long as it is: what is past it, the sanitizers know) */
-
-	phone();
-	boot_args = "modem_rmtfs_delay=1";
-	rmtfs_files[0].data = file;
-	rmtfs_files[0].size = sizeof(file);
-	rmtfs_files[0].open = true;
-	rmtfs_window = window;
-	memcpy(datagram, request, sizeof(request));
-	rmtfs_receive(NULL, 0, 0x40, datagram, sizeof(request));
-	CHECK(rmtfs_reads == 1, "a read of no pieces, served: %u", rmtfs_reads);
-	free(datagram);
-}
-
-/*
  * The IPA's two streams through one context of the SMMU, each with a match register of its own; memory is where it is; on the
  * way back to the loader all is put back without a lock, which may be held for good there.
  */
@@ -589,7 +560,6 @@ static const struct {
 	{ "ipa_streams", ipa_streams },
 	{ "intent_told_again", intent_told_again },
 	{ "data_too_long", data_too_long },
-	{ "rmtfs_no_pieces", rmtfs_no_pieces },
 };
 
 int

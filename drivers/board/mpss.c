@@ -58,13 +58,7 @@
  *
  * For looking for a fault, one thing at a time left out or done otherwise:
  *
- *   modem_buffer=A             the buffer for its files at another address than the board file's
  *   modem_share_off=1          that buffer not given to the modem at all
- *   modem_share_test=1         a word written into it and read back once the modem has it
- *   modem_no_nav=1             ... and given to the modem alone, without its navigation side
- *   modem_rmtfs_delay=S        its first request for a file waits S seconds before it is served
- *   modem_rmtfs_rw_off=1       every read and write of a file refused
- *   modem_rmtfs_rw_fake=1      ... done, and refused all the same
  *   modem_no_tftp=1            none of the services beside its file systems: no TFTP, no registry, no IPA handshake
  *   modem_ipa_bus_off=1        no vote for the buses between the IPA and the memory
  *   modem_ipa_smmu_off=1       no translation of ours set up for the IPA
@@ -103,6 +97,7 @@
 #include "board.h"
 #include "log.h"
 #include "option.h"
+#include "qmi_message.h"
 #include "mpss.h"
 #include "time.h"
 #include "text.h"
@@ -118,15 +113,10 @@
 
 static LCK_GRP_DECLARE(mpss_lock_group, "darwin-mpss");
 
-/* the modem's file systems, served from here (rmtfs, below) */
-static bool rmtfs_buffer_make(void);
 static bool ipa_firmware_load(void);
 static void ipa_firmware_stop(void);
 static bool ipa_loaded;                 /* the IPA's firmware runs (ipa_firmware_load()) */
 static uint32_t ipa_mem_offset;          /* where the IPA's local memory begins, as its register says */
-static bool rmtfs_share(bool in);
-static bool rmtfs_start(void);
-static void rmtfs_stop(void);
 
 #define STEPS                   11
 
@@ -575,7 +565,6 @@ image_forget(void)
 	bzero(&image, sizeof(image));
 }
 
-static unsigned rmtfs_load(void);
 
 static bool
 step_firmware(void)
@@ -658,7 +647,7 @@ step_firmware(void)
 	    image.segments, files, image.size, MPSS_MEMORY_SIZE, MPSS_MEMORY);
 	announce("read the modem's four file systems from the phone's storage into memory of ours (rmtfs below)");
 	{
-		unsigned loaded = rmtfs_load();
+		unsigned loaded = darwin_rmtfs_load();
 
 		printf("mpss: %u: %u of the modem's 4 file systems are here%s\n", step, loaded, loaded == 4 ? "" :
 		    ": WITHOUT THEM ALL THE MODEM OFFERS NO SERVICES BUT ITS OWN (DMS, NAS... stay away)");
@@ -714,6 +703,15 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
 	}
 	printf("mpss: %u: TrustZone returns %d, answer %#llx\n", step, result, *answer);
 	return result;
+}
+
+/* ... for the parts of the driver that are files of their own: waited before, if the step is a new one (board/bringup.h) */
+int32_t
+darwin_mpss_trustzone(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third,
+    uint64_t fourth, uint64_t *answer)
+{
+	hold(false);
+	return scm(what, function, arguments, first, second, third, fourth, answer);
 }
 
 /* What its item asks of us, done, whenever it is seen to have changed: the features agreed on once, and a restart answered. */
@@ -782,7 +780,7 @@ dsp_shutdown(const char *why)
 		ipa_loaded = false;
 	}
 	if (!leaving) {
-		rmtfs_share(false);
+		darwin_rmtfs_share(false);
 	}
 	need(&ipcc);
 	wr(ipcc.base + IPCC_DISABLE, IPCC_MPSS << 16 | IPCC_SMP2P);
@@ -1481,7 +1479,7 @@ step_start(void)
 	}
 	if (darwin_boot_option("modem_share_off")) {
 		printf("mpss: %u: the buffer is not shared with the modem (modem_share_off)\n", step);
-	} else if (!rmtfs_buffer_make() || !rmtfs_share(true)) {
+	} else if (!darwin_rmtfs_share(true)) {
 		printf("mpss: %u: THE MODEM GETS NO BUFFER FOR ITS FILES: it is started all the same, and will offer little\n", step);
 	}
 	if (!rails(384)) {
@@ -1636,9 +1634,6 @@ static struct darwin_qrtr_router qrtr = {
 	.ops = DARWIN_QRTR_OPS, .link = &glink, .channel = CHANNEL_QRTR, .lock = &qrtr_lock, .calling = &qrtr_calling,
 };
 
-/* what the services of ours below have done, for the log */
-static uint32_t rmtfs_requests, rmtfs_reads, rmtfs_writes, rmtfs_sectors_read, rmtfs_sectors_written, rmtfs_refused;
-
 /* The modem's QRTR for the rest of the kernel: NULL until the link is up (sys/board/qrtr.h). */
 const struct darwin_qrtr_ops *
 darwin_mpss_qrtr(void)
@@ -1691,6 +1686,7 @@ link_stop(void)
 {
 	if (link_runs) {
 		link_wanted = false;
+		const struct darwin_rmtfs_counts files = darwin_rmtfs_counts();
 		const struct darwin_tqftp_counts tftp = darwin_tqftp_counts();
 
 		/*
@@ -1704,7 +1700,7 @@ link_stop(void)
 		printf("mpss: link: %s; GLINK said %u and heard %u messages, QRTR sent %u and received %u datagrams; its doorbells heard: "
 		    "GLINK %u, SMP2P %u; rmtfs: %u requests, %u reads (%u sectors), %u writes (%u sectors), %u refused\n", link_runs ?
 		    "THE THREAD DOES NOT END" : "down", glink.said, glink.heard, qrtr.out, qrtr.in, doorbell.glink, doorbell.smp2p,
-		    rmtfs_requests, rmtfs_reads, rmtfs_sectors_read, rmtfs_writes, rmtfs_sectors_written, rmtfs_refused);
+		    files.requests, files.reads, files.sectors_read, files.writes, files.sectors_written, files.refused);
 		printf("mpss: link: tftp: %u requests, %u served whole, %u refused; the registry: %u questions\n", tftp.requests,
 		    tftp.served, tftp.refused, darwin_servreg_questions());
 	}
@@ -1712,213 +1708,32 @@ link_stop(void)
 	darwin_qrtr_down(&qrtr);
 }
 
-/* ---- the modem's file systems: RMTFS, a service of ours on QRTR ----------------------------------- */
+/* ---- what the modem asks of us: its services, each a file of its own (board/mpss.h) ------------------------- */
 
-/*
- * The modem keeps its own files -- its settings, its calibration, what it has learnt of the
- * networks -- on four partitions of the phone's storage, which it cannot reach itself: the
- * application processor reads and writes them for it, through QMI service 14, "RMTFS" (Linux:
- * github.com/linux-msm/rmtfs, which this follows). Until that service is there the modem offers
- * nothing beyond SSCTL and its service registry (service 43 and 66: what the first run saw), and
- * waits. The modem opens a file by path (/boot/modem_fs1 and so on), asks for a buffer (2.5 MB
- * of memory both can reach: dt qcom,rmtfs_sharedmem@0; TrustZone is asked to let the modem into
- * it, as Linux's rmtfs_mem and Android's sharedmem do, and out again when it is shut down), and
- * then reads and writes sectors of 512 bytes through that buffer.
- *
- * Here the four partitions are read whole into memory of ours when the steps begin (the phone's
- * storage through the loader, board/ufs.c: ufs=2, which the ordinary run has), the modem is
- * served out of that, and what it writes goes into that memory and no further: the storage is
- * not written. The modem is content with that for a run; what it would have saved is lost when
- * the run ends, as the next run reads the partitions afresh.
- *
- * QRTR's name service is the application processor's job as well (Linux: net/qrtr/ns.c): the
- * modem is told of our service when it says hello and when it looks for one, with an empty
- * "new server" to end an answer to a lookup, as Linux ends it.
- */
-#define RMTFS_SERVICE           14
-#define RMTFS_VERSION           1
-#define RMTFS_INSTANCE          0
-#define RMTFS_SECTOR            512
-#define RMTFS_BUFFER_SIZE       0x280000u       /* dt: reg of qcom,rmtfs_sharedmem@0 */
-#define RMTFS_OPEN              1
-#define RMTFS_CLOSE             2
-#define RMTFS_RW_IOVEC          3
-#define RMTFS_ALLOC_BUFF        4
-#define RMTFS_GET_DEV_ERROR     5
-#define QMI_REQUEST             0
-#define QMI_RESPONSE            2
-#define QMI_RESULT_FAILURE      1
-#define QMI_ERR_INTERNAL        1
-#define QMI_ERR_MALFORMED       2
-#define SCM_MP_ASSIGN           SCM_CALL(0xc, 0x16)
-#define SCM_ASSIGN_ARGUMENTS    0x1117          /* seven: a buffer, a value, a buffer, a value, a buffer, two values */
-#define VMID_HLOS               3
-#define VMID_MSS_MSA            15
-#define VMID_NAV                0x2b            /* the modem's navigation side; dt: qcom,vm-nav-path of qcom,rmtfs_sharedmem@0 */
-#define VM_PERM_RW              6
-
-static struct {
-	const char *path, *partition;
-	uint8_t *data;
-	uint64_t size;
-	bool open;
-} rmtfs_files[4] = {
-	{ "/boot/modem_fs1", "modemst1" }, { "/boot/modem_fs2", "modemst2" }, { "/boot/modem_fsc", "fsc" },
-	{ "/boot/modem_fsg", "fsg" },
-};
-static struct darwin_qrtr_port *rmtfs_port;
-static vm_offset_t rmtfs_buffer;                /* the buffer, as this kernel sees it; 0: none yet */
-static volatile uint8_t *rmtfs_window;          /* ... and the uncached one it is used through */
-static uint64_t rmtfs_buffer_pa;
-static bool rmtfs_shared;                       /* the modem has been let into it */
-
-static unsigned
-rmtfs_load(void)
-{
-	unsigned loaded = 0;
-
-	for (unsigned f = 0; f < 4; f++) {
-		uint64_t size = 0;
-		int error = darwin_ufs_read_partition(rmtfs_files[f].partition, 0, NULL, 0, &size);
-
-		if (error != 0 || size == 0 || size > (64u << 20)) {
-			printf("mpss: %u: the partition %s: %s (%d)\n", step, rmtfs_files[f].partition, error == ENXIO ?
-			    "no storage to read it from (the loader was not asked for ufs=2)" : "not read", error);
-			continue;
-		}
-		if (rmtfs_files[f].data == NULL || rmtfs_files[f].size != size) {
-			if (rmtfs_files[f].data != NULL) {
-				kfree_data(rmtfs_files[f].data, rmtfs_files[f].size);
-			}
-			rmtfs_files[f].data = kalloc_data(size, Z_WAITOK | Z_ZERO);
-			rmtfs_files[f].size = rmtfs_files[f].data == NULL ? 0 : size;
-		}
-		if (rmtfs_files[f].data == NULL) {
-			printf("mpss: %u: no memory for %s (%llu bytes)\n", step, rmtfs_files[f].partition, size);
-			continue;
-		}
-		error = darwin_ufs_read_partition(rmtfs_files[f].partition, 0, rmtfs_files[f].data, size, NULL);
-		if (error != 0) {
-			printf("mpss: %u: the partition %s: read error %d\n", step, rmtfs_files[f].partition, error);
-			continue;
-		}
-		printf("mpss: %u: the partition %s (%s): %llu bytes read into memory of ours\n", step, rmtfs_files[f].partition,
-		    rmtfs_files[f].path, size);
-		loaded++;
-	}
-	return loaded;
-}
-
-/*
- * The buffer, once. The modem's requests carry addresses of 32 bits, so it has to be below 4 GB,
- * and the kernel's free memory there is not to be had in one piece of 2.5 MB; so it is the first
- * 2.5 MB of the memory reserved for the compute DSP (the board file's modem { } buffer: cdsp@9c700000, 30 MB,
- * no-map: nothing of ours uses it, and the CDSP is never started here), through an uncached
- * window, as the modem reads it.
- */
+/* All of them offered; the partitions and the registry's table are read in step 2, the buffer shared in step 7. */
 static bool
-rmtfs_buffer_make(void)
+services_start(void)
 {
-	if (rmtfs_window != NULL) {
-		return true;
-	}
-	rmtfs_buffer_pa = darwin_board()->modem.buffer;
-	PE_parse_boot_argn("modem_buffer", &rmtfs_buffer_pa, sizeof(rmtfs_buffer_pa));      /* (another region, to try) */
-	rmtfs_window = (volatile uint8_t *)ml_io_map_unmappable((vm_offset_t)rmtfs_buffer_pa, RMTFS_BUFFER_SIZE, VM_WIMG_WCOMB);
-	if (rmtfs_window == NULL) {
-		printf("mpss: %u: the modem's buffer at %#llx cannot be mapped\n", step, rmtfs_buffer_pa);
+	darwin_qrtr_withdraw_all(&qrtr);                /* (the link may be taken up a second time) */
+	if (!darwin_rmtfs_start(&qrtr)) {
 		return false;
 	}
-	rmtfs_buffer = (vm_offset_t)rmtfs_window;
-	for (uint32_t i = 0; i < RMTFS_BUFFER_SIZE; i += 8) {
-		*(volatile uint64_t *)(rmtfs_window + i) = 0;
+	if (!darwin_boot_option("modem_no_tftp")) {
+		(void)darwin_tqftp_start(&qrtr);
+		(void)darwin_servreg_start(&qrtr);
+		(void)darwin_ipa_qmi_start(&qrtr, ipa_mem_offset);
 	}
-	darwin_barrier();
-	printf("mpss: %u: the modem's buffer: %u bytes at %#llx (the compute DSP's memory, unused here)\n", step, RMTFS_BUFFER_SIZE,
-	    rmtfs_buffer_pa);
 	return true;
 }
 
-/*
- * TrustZone asked to let the modem into the buffer (Linux's qcom_scm_assign_mem(): the memory, who
- * has it now, who is to have it and how), or, with `in` false, out of it again.
- */
-static bool
-rmtfs_share(bool in)
+static void
+services_stop(void)
 {
-	struct {
-		uint64_t address, size;                 /* +0: the memory */
-		uint64_t pad0[6];
-		uint32_t sources[3];                    /* +64: who has it */
-		uint32_t pad1[13];
-		struct {                                /* +128: who is to have it */
-			uint32_t vmid, permission;
-			uint64_t context;
-			uint32_t context_size, unused;
-		} destinations[3];
-		uint8_t pad2[40];
-		uint64_t more[7];                       /* +240: the arguments beyond the registers */
-	} *page;
-	vm_offset_t memory = 0;
-	uint64_t answer = ~0ull, pa;
-	unsigned sources, destinations;
-	int32_t result;
-
-	if (rmtfs_buffer == 0 || rmtfs_shared == in) {
-		return rmtfs_buffer != 0;
-	}
-	if (kmem_alloc(kernel_map, &memory, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		return false;
-	}
-	page = (void *)memory;
-	page->address = rmtfs_buffer_pa;
-	page->size = RMTFS_BUFFER_SIZE;
-	if (in) {
-		page->sources[0] = VMID_HLOS;
-		sources = 1;
-		page->destinations[0].vmid = VMID_HLOS;
-		page->destinations[0].permission = VM_PERM_RW;
-		page->destinations[1].vmid = VMID_MSS_MSA;
-		page->destinations[1].permission = VM_PERM_RW;
-		page->destinations[2].vmid = VMID_NAV;
-		page->destinations[2].permission = VM_PERM_RW;
-		destinations = darwin_boot_option("modem_no_nav") ? 2 : 3;
-	} else {
-		page->sources[0] = VMID_HLOS;
-		page->sources[1] = VMID_MSS_MSA;
-		page->sources[2] = VMID_NAV;
-		sources = darwin_boot_option("modem_no_nav") ? 2 : 3;
-		page->destinations[0].vmid = VMID_HLOS;
-		page->destinations[0].permission = VM_PERM_RW;
-		destinations = 1;
-	}
-	pa = kvtophys(memory);
-	page->more[0] = sources * 4;                                    /* argument 3: the size of the sources */
-	page->more[1] = pa + 128;                                       /* 4: the destinations */
-	page->more[2] = destinations * sizeof(page->destinations[0]);   /* 5: their size */
-	page->more[3] = 0;                                              /* 6: spare */
-	darwin_cache_flush(memory, memory + PAGE_SIZE);
-	darwin_barrier();
-	announce(in ? "ask TrustZone to let the modem into our buffer for its files (the memory assigned to HLOS and MSS, both "
-	    "read and write)" : "ask TrustZone to take the buffer back from the modem (assigned to HLOS alone)");
-	result = scm(in ? "to share the buffer with the modem" : "to take the buffer back", SCM_MP_ASSIGN, SCM_ASSIGN_ARGUMENTS, pa, 16,
-	    pa + 64, pa + 240, &answer);
-	kmem_free(kernel_map, memory, PAGE_SIZE);
-	if (result != 0 || answer != 0) {
-		printf("mpss: %u: TRUSTZONE DOES NOT %s: the call returns %d, its answer is %#llx\n", step, in ? "SHARE THE BUFFER" :
-		    "TAKE THE BUFFER BACK", result, answer);
-		return false;
-	}
-	rmtfs_shared = in;
-	printf("mpss: %u: %s\n", step, in ? "THE MODEM MAY USE THE BUFFER" : "the buffer is ours alone again");
-	if (in && darwin_boot_option("modem_share_test")) {
-		/* (an experiment: is the buffer still ours to write, now that it is shared? said aloud before and after) */
-		tell("mpss: %u: about to write a word into the shared buffer at %#llx, and read it back\n", step, rmtfs_buffer_pa + 0x200);
-		*(volatile uint32_t *)(rmtfs_window + 0x200) = 0x52545346;
-		darwin_barrier();
-		tell("mpss: %u: the shared buffer takes our write: it reads %#x\n", step, *(volatile uint32_t *)(rmtfs_window + 0x200));
-	}
-	return true;
+	darwin_qrtr_withdraw_all(&qrtr);
+	darwin_rmtfs_stop();
+	darwin_tqftp_stop();
+	darwin_servreg_stop();
+	darwin_ipa_qmi_stop();
 }
 
 /* A TLV of a QMI message: its value and length, or NULL. */
@@ -1938,241 +1753,6 @@ qmi_tlv(const uint8_t *m, size_t length, uint8_t type, uint16_t *size)
 		at += 3 + n;
 	}
 	return NULL;
-}
-
-static uint32_t
-le32(const uint8_t *p)
-{
-	return (uint32_t)(p[0] | p[1] << 8 | p[2] << 16 | p[3] << 24);
-}
-
-/* The modem's request for its files: answered, the one TLV the answer carries besides the result made here. From the link's thread. */
-static void
-rmtfs_receive(__unused void *context, uint32_t node, uint32_t port, const void *data, size_t length)
-{
-	const uint8_t *m = data, *value;
-	uint8_t answer[64], *tlv;
-	uint16_t message, size = 0, result = 0, error = 0, extra = 0;
-	unsigned file = 4;
-
-	if (length < 7 || m[0] != QMI_REQUEST) {
-		return;
-	}
-	message = (uint16_t)(m[3] | m[4] << 8);
-	rmtfs_requests++;
-	bzero(answer, sizeof(answer));
-	answer[0] = QMI_RESPONSE;
-	answer[1] = m[1];
-	answer[2] = m[2];
-	answer[3] = m[3];
-	answer[4] = m[4];
-	tlv = answer + 7 + 7;                   /* (the result TLV, 7 bytes, comes first) */
-	switch (message) {
-	case RMTFS_OPEN:
-		/* (the path: the TLV's value is the string itself, with no length in front -- the modem sends it so) */
-		value = qmi_tlv(m, length, 1, &size);
-		for (unsigned f = 0; value != NULL && f < 4; f++) {
-			if (size == strlen(rmtfs_files[f].path) && memcmp(value, rmtfs_files[f].path, size) == 0) {
-				file = f;
-			}
-		}
-		if (file == 4 || rmtfs_files[file].data == NULL) {
-			char path[65];
-
-			printf("mpss: rmtfs: the modem opens \"%s\": NOT HERE\n", darwin_printable(path, sizeof(path), value != NULL ? (const void *)value : "",
-			    value != NULL ? size : 0));
-			result = QMI_RESULT_FAILURE;
-			error = QMI_ERR_INTERNAL;
-			rmtfs_refused++;
-			break;
-		}
-		rmtfs_files[file].open = true;
-		printf("mpss: rmtfs: the modem opens %s (%s, %llu bytes): caller %u\n", rmtfs_files[file].path, rmtfs_files[file].partition,
-		    rmtfs_files[file].size, file + 1);
-		tlv[0] = 0x10;                  /* the caller's id: the file's number plus one */
-		tlv[1] = 4;
-		tlv[2] = 0;
-		tlv[3] = (uint8_t)(file + 1);
-		extra = 7;
-		break;
-	case RMTFS_CLOSE:
-		value = qmi_tlv(m, length, 1, &size);
-		file = value != NULL && size == 4 && le32(value) >= 1 && le32(value) <= 4 ? le32(value) - 1 : 4;
-		if (file < 4) {
-			rmtfs_files[file].open = false;
-			printf("mpss: rmtfs: the modem closes %s\n", rmtfs_files[file].path);
-		}
-		break;
-	case RMTFS_ALLOC_BUFF:
-		value = qmi_tlv(m, length, 2, &size);
-		if (value == NULL || size != 4 || le32(value) > RMTFS_BUFFER_SIZE || rmtfs_buffer == 0 || !rmtfs_shared) {
-			printf("mpss: rmtfs: the modem asks for a buffer of %u bytes: NOT GIVEN (ours is %u, %s)\n", value != NULL && size == 4 ?
-			    le32(value) : 0, RMTFS_BUFFER_SIZE, rmtfs_shared ? "shared" : "NOT SHARED");
-			result = QMI_RESULT_FAILURE;
-			error = QMI_ERR_INTERNAL;
-			rmtfs_refused++;
-			break;
-		}
-		tell("mpss: rmtfs: the modem asks for a buffer of %u bytes: given ours at %#llx\n", le32(value), rmtfs_buffer_pa);
-		tlv[0] = 0x10;
-		tlv[1] = 8;
-		tlv[2] = 0;
-		for (unsigned b = 0; b < 8; b++) {
-			tlv[3 + b] = (uint8_t)(rmtfs_buffer_pa >> (8 * b));
-		}
-		extra = 11;
-		break;
-	case RMTFS_RW_IOVEC: {
-		const uint8_t *direction = qmi_tlv(m, length, 2, &size), *entries;
-		uint16_t direction_size = size, entries_size = 0;
-		bool write;
-		unsigned count;
-
-		value = qmi_tlv(m, length, 1, &size);
-		entries = qmi_tlv(m, length, 3, &entries_size);
-		file = value != NULL && size == 4 && le32(value) >= 1 && le32(value) <= 4 ? le32(value) - 1 : 4;
-		if (file == 4 || !rmtfs_files[file].open || direction == NULL || direction_size != 1 || entries == NULL || entries_size < 1 ||
-		    entries_size != 1 + 12 * entries[0] || rmtfs_window == NULL) {
-			result = QMI_RESULT_FAILURE;
-			error = QMI_ERR_MALFORMED;
-			rmtfs_refused++;
-			break;
-		}
-		write = direction[0] != 0;
-		count = entries[0];
-		{
-			/* (an experiment: the first request waited on, said aloud before and after, for the log to catch what follows) */
-			static bool first = true;
-			uint32_t delay = 0;
-
-			/* (what is said of it is its first piece's: a request of no pieces has none, and its bytes are past the TLV) */
-			if (first && count != 0 && PE_parse_boot_argn("modem_rmtfs_delay", &delay, sizeof(delay)) && delay != 0) {
-				tell("mpss: rmtfs: the modem's first request (%s %u pieces of %s, from sector %u, %u sectors, to %#x): waiting %u s "
-				    "before it is served\n", write ? "write" : "read", count, rmtfs_files[file].partition, le32(entries + 1),
-				    le32(entries + 9), le32(entries + 5), delay);
-				for (uint32_t ms = 0; ms < delay * 1000; ms++) {
-					sleep_ms(1);
-				}
-				tell("mpss: rmtfs: serving it now\n");
-			}
-			first = false;
-		}
-		if (darwin_boot_option("modem_rmtfs_rw_off")) {
-			/* (an experiment: the modem is told no, and the buffer is not touched from here) */
-			printf("mpss: rmtfs: the modem %s %u pieces of %s: REFUSED (modem_rmtfs_rw_off)\n", write ? "writes" : "reads", count,
-			    rmtfs_files[file].partition);
-			result = QMI_RESULT_FAILURE;
-			error = QMI_ERR_INTERNAL;
-			rmtfs_refused++;
-			break;
-		}
-		for (unsigned e = 0; e < count && result == 0; e++) {
-			uint64_t sector = le32(entries + 1 + 12 * e), physical = le32(entries + 5 + 12 * e), sectors = le32(entries + 9 + 12 * e);
-			uint64_t bytes = sectors * RMTFS_SECTOR;
-
-			if (physical < rmtfs_buffer_pa || physical - rmtfs_buffer_pa + bytes > RMTFS_BUFFER_SIZE ||
-			    sector * RMTFS_SECTOR + bytes > rmtfs_files[file].size) {
-				printf("mpss: rmtfs: %s %llu sectors from %llu of %s at %#llx: OUTSIDE THE FILE OR THE BUFFER\n", write ? "write" :
-				    "read", sectors, sector, rmtfs_files[file].partition, physical);
-				result = QMI_RESULT_FAILURE;
-				error = QMI_ERR_MALFORMED;
-				rmtfs_refused++;
-				break;
-			}
-			if (write) {
-				for (uint64_t i = 0; i < bytes; i++) {
-					rmtfs_files[file].data[sector * RMTFS_SECTOR + i] = rmtfs_window[physical - rmtfs_buffer_pa + i];
-				}
-				rmtfs_sectors_written += sectors;
-			} else {
-				for (uint64_t i = 0; i < bytes; i++) {
-					rmtfs_window[physical - rmtfs_buffer_pa + i] = rmtfs_files[file].data[sector * RMTFS_SECTOR + i];
-				}
-				rmtfs_sectors_read += sectors;
-			}
-		}
-		darwin_barrier();
-		if (darwin_boot_option("modem_rmtfs_rw_fake")) {
-			/* (an experiment: the buffer is filled as asked, but the modem is told no: does the filling alone end the run?) */
-			tell("mpss: rmtfs: the buffer is filled for the modem's %s of %s, and it is told NO (modem_rmtfs_rw_fake)\n",
-			    write ? "write" : "read", rmtfs_files[file].partition);
-			result = QMI_RESULT_FAILURE;
-			error = QMI_ERR_INTERNAL;
-			break;
-		}
-		rmtfs_reads += !write;
-		rmtfs_writes += write;
-		if (rmtfs_reads + rmtfs_writes <= 12) {
-			tell("mpss: rmtfs: the modem %s %u pieces of %s%s: served\n", write ? "writes" : "reads", count, rmtfs_files[file].partition,
-			    write ? " (kept in memory, not on the storage)" : "");
-		}
-		break;
-	}
-	case RMTFS_GET_DEV_ERROR:
-		tlv[0] = 0x10;                  /* the device's error status: none */
-		tlv[1] = 1;
-		tlv[2] = 0;
-		tlv[3] = 0;
-		extra = 4;
-		break;
-	default:
-		printf("mpss: rmtfs: a request this does not know (%#x, %zu bytes)\n", message, length);
-		result = QMI_RESULT_FAILURE;
-		error = QMI_ERR_MALFORMED;
-		break;
-	}
-	answer[5] = (uint8_t)(7 + extra);
-	answer[6] = (uint8_t)((7 + extra) >> 8);
-	answer[7] = 2;                          /* the result TLV */
-	answer[8] = 4;
-	answer[9] = 0;
-	answer[10] = (uint8_t)result;
-	answer[11] = (uint8_t)(result >> 8);
-	answer[12] = (uint8_t)error;
-	answer[13] = (uint8_t)(error >> 8);
-	if (rmtfs_port != NULL) {
-		int sent = darwin_qrtr_send(rmtfs_port, node, port, answer, 7 + 7 + extra);
-
-		if (sent != 0) {
-			printf("mpss: rmtfs: the answer to %#x is NOT SENT (%d)\n", message, sent);
-		}
-	}
-}
-
-/* The port, and the service on it; the partitions are read in step 2, the buffer shared in step 7. */
-static bool
-rmtfs_start(void)
-{
-	if (rmtfs_port == NULL) {
-		rmtfs_port = darwin_qrtr_open(&qrtr.ops, rmtfs_receive, NULL, NULL);
-	}
-	if (rmtfs_port == NULL) {
-		return false;
-	}
-	darwin_qrtr_withdraw_all(&qrtr);                /* (the link may be taken up a second time) */
-	darwin_qrtr_offer(rmtfs_port, RMTFS_SERVICE, RMTFS_VERSION | RMTFS_INSTANCE << 8);
-	if (!darwin_boot_option("modem_no_tftp")) {
-		(void)darwin_tqftp_start(&qrtr);
-		(void)darwin_servreg_start(&qrtr);
-		(void)darwin_ipa_qmi_start(&qrtr, ipa_mem_offset);
-	}
-	return true;
-}
-
-static void
-rmtfs_stop(void)
-{
-	darwin_qrtr_withdraw_all(&qrtr);
-	if (rmtfs_port != NULL) {
-		darwin_qrtr_close(rmtfs_port);
-		rmtfs_port = NULL;
-	}
-	darwin_tqftp_stop();
-	darwin_servreg_stop();
-	darwin_ipa_qmi_stop();
-	for (unsigned f = 0; f < 4; f++) {
-		rmtfs_files[f].open = false;
-	}
 }
 
 /* ---- step 8: GLINK's queues, looked at -------------------------------------------------------------- */
@@ -2204,7 +1784,7 @@ step_link(void)
 	announce("take up GLINK with the modem: our version, then whatever its messages call for; a thread of ours listens "
 	    "from here on, every millisecond");
 	snprintf(last_write, sizeof(last_write), "step %u took up GLINK", step);
-	if (!rmtfs_start()) {
+	if (!services_start()) {
 		printf("mpss: %u: no port for the modem's file systems\n", step);
 	}
 	darwin_qrtr_start(&qrtr);
@@ -3757,7 +3337,7 @@ nas_stop(void)
 		darwin_qrtr_close(dms_port);
 		dms_port = NULL;
 	}
-	rmtfs_stop();
+	services_stop();
 	cellular_up = cellular_registered = cellular_bars = cellular_dbm = cellular_radio = 0;
 }
 

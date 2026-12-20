@@ -259,7 +259,7 @@ TOUCH_CHIPS = ('touch-goodix', 'touch-ft3658u', 'touch-spi', 'touch-synaptics', 
 # what a chip of the FT5x06 family can say (board/ft5x06_report.h): so many fingers, coordinates of 12 bits; and the
 # analog supply its data sheets allow, 2.6 to 3.6 V
 FT5X06_CONTACTS, FT5X06_COORDINATE_MAX, FT5X06_ANALOG_MV = 10, 0xfff, (2600, 3600)
-MODEM_BUFFER_SIZE = 0x280000    # (board/mpss.c: RMTFS_BUFFER_SIZE)
+MODEM_BUFFER_SIZE = 0x280000    # (board/rmtfs.c: RMTFS_BUFFER_SIZE)
 GPU_SPEEDS = 5          # (struct darwin_board: gpu.speeds_khz)
 # the accelerometer's ranges an LSM6DSO has (board/lsm6dso_core.h), in g; a BMI160 has the same four (board/bmi160_core.h)
 IMU_FULL_SCALES = (2, 4, 8, 16)

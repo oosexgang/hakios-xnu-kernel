@@ -423,7 +423,6 @@ beside the code, so the file named in each heading has the full explanation.
 | `modem` | modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread beside the system's start, and the modem stays on, its network state asked every two seconds. |
 | `modem_again` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
 | `modem_apn` | modem_apn=NAME: a session to that APN instead of the default profile. |
-| `modem_buffer` | modem_buffer=A the buffer for its files at another address than the board file's |
 | `modem_data_nobind` | modem_data_nobind=1 the session not tied to the IPA's endpoint |
 | `modem_data_off` | modem_data_off=1 no data session |
 | `modem_data_wait` | modem_data_wait=S how long a data session is tried for once the network has the phone (default 40) |
@@ -440,16 +439,11 @@ beside the code, so the file named in each heading has the full explanation.
 | `modem_listen` | modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1, |
 | `modem_nas_wait` | "signal info" every second for modem_nas_wait seconds (default 30), or until the modem says it is registered and how strong the signal is |
 | `modem_new` | More boot-args: modem_new=K, modem_pause=MS, |
-| `modem_no_nav` | modem_no_nav=1 ... and given to the modem alone, without its navigation side |
 | `modem_no_tftp` | modem_no_tftp=1 none of the services beside its file systems: no TFTP, no registry, no IPA handshake |
 | `modem_online` | 11 talks QMI: DMS "operating mode online" (modem_online=0: not), then NAS "serving system" and "signal info" every second for modem_nas_wait seconds (default 30), or until the modem says it is registered and how strong the signal is |
 | `modem_pause` | More boot-args: modem_new=K, modem_pause=MS, |
 | `modem_return` | modem_step=N: the steps once the root is there, then back to the loader if modem_return=1 says so. |
-| `modem_rmtfs_delay` | modem_rmtfs_delay=S its first request for a file waits S seconds before it is served |
-| `modem_rmtfs_rw_fake` | modem_rmtfs_rw_fake=1 ... done, and refused all the same |
-| `modem_rmtfs_rw_off` | modem_rmtfs_rw_off=1 every read and write of a file refused |
 | `modem_share_off` | modem_share_off=1 that buffer not given to the modem at all |
-| `modem_share_test` | modem_share_test=1 a word written into it and read back once the modem has it |
 | `modem_sim_probe_off` | modem_sim_probe_off=1 the SIM not asked after when no network is found |
 | `modem_sim_switch_off` | modem_sim_switch_off=1 ... and the other slot not tried |
 | `modem_step` | modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread beside the system's start, and the modem stays on, its network state asked every two seconds. |
@@ -633,6 +627,17 @@ beside the code, so the file named in each heading has the full explanation.
 | `modem_ipa_routes` | modem_ipa_routes=N how many entries of each route table are the modem's (default 8) |
 | `modem_ipa_skip_uc` | modem_ipa_skip_uc=1 the modem told that the IPA's microcontroller is loaded already |
 | `modem_no_ipa_qmi` | modem_no_ipa_qmi=1 no IPA handshake |
+
+### `bsd/dev/board/rmtfs.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `modem_buffer` | modem_buffer=A the buffer for its files at another address than the board file's |
+| `modem_no_nav` | modem_no_nav=1 the buffer given to the modem alone, without its navigation side |
+| `modem_rmtfs_delay` | modem_rmtfs_delay=S its first request for a file waits S seconds before it is served |
+| `modem_rmtfs_rw_fake` | modem_rmtfs_rw_fake=1 every read and write of a file done, and refused all the same |
+| `modem_rmtfs_rw_off` | modem_rmtfs_rw_off=1 every read and write of a file refused |
+| `modem_share_test` | modem_share_test=1 a word written into it and read back once the modem has it |
 
 ### `bsd/dev/board/synaptics.c`
 
