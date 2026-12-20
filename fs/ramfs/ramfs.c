@@ -23,152 +23,13 @@
  * last unlink it is freed when its vnode is reclaimed.
  */
 
-#include <kern/assert.h>
-#include <kern/kalloc.h>
-#include <kern/locks.h>
-#include <kern/startup.h>
-#include <libkern/libkern.h>
-#include <mach/vm_param.h>
-#include <sys/attr.h>
-#include <sys/board/vm.h>
-#include <sys/content_protection.h>
-#include <sys/dirent.h>
-#include <sys/errno.h>
-#include <sys/fcntl.h>
-#include <sys/fsctl.h>
-#include <sys/kauth.h>
-#include <sys/mount_internal.h>
-#include <sys/namei.h>
-#include <sys/proc.h>
-#include <sys/queue.h>
-#include <sys/stat.h>
-#include <sys/systm.h>
-#include <sys/time.h>
-#include <sys/ubc.h>
-#include <sys/uio.h>
-#include <sys/unistd.h>
-#include <sys/vnode_internal.h>
-#include <sys/xattr.h>
-#include <uuid/uuid.h>
-#include <vfs/vfs_support.h>
-#include <miscfs/fifofs/fifo.h>          /* (after sys/vnode_internal.h: it needs vfs_context_t) */
-#include <vm/vm_kern.h>
-#include <vm/vm_kern_xnu.h>
-
-#define RAMFS_MAX_NAME          255
-#define RAMFS_MAX_XATTR         (16u * 1024 * 1024)  /* of a node's extended attributes together, names and values */
-#define RAMFS_ROOT_INO          2
-#define RAMFS_MAX_FILE          (1ull << 40)    /* 1 TB: a table of its pages is 2 GB, past any room there is */
-
-struct ramfs_mount;
-struct ramfs_node;
-
-struct ramfs_dirent {
-	TAILQ_ENTRY(ramfs_dirent) rd_link;
-	struct ramfs_node *rd_node;
-	char              *rd_name;             /* rd_namelen bytes and a terminator */
-	uint32_t           rd_namelen;
-	uint64_t           rd_cookie;           /* where readdir finds it: the directory's count of entries made */
-};
-
-/* An extended attribute: Darwin keeps container metadata, ACLs and much else in them. */
-struct ramfs_xattr {
-	TAILQ_ENTRY(ramfs_xattr) rx_link;
-	char   *rx_name;                        /* rx_namelen bytes and a terminator */
-	size_t  rx_namelen;
-	void   *rx_data;
-	size_t  rx_size;
-};
-
-struct ramfs_node {
-	struct ramfs_mount *rn_mount;
-	uint64_t            rn_ino;
-	enum vtype          rn_type;
-	uint32_t            rn_mode;            /* permission bits only */
-	uid_t               rn_uid;
-	gid_t               rn_gid;
-	uint32_t            rn_bsdflags;
-	uint32_t            rn_dpclass;         /* data protection class: a label only, nothing is encrypted */
-	uint32_t            rn_nlink;
-	uint32_t            rn_state;
-	vnode_t             rn_vp;
-	uint32_t            rn_vid;
-	struct timespec     rn_atime, rn_mtime, rn_ctime, rn_btime;
-	uint64_t            rn_size;            /* file: bytes; symlink: target length */
-	/*
-	 * What APFS has and FileProvider will not do without: its volume check (-[FPFSVolume setupForPath:error:])
-	 * wants VOL_CAP_FMT_DOCUMENT_ID, VOL_CAP_FMT_WRITE_GENERATION_COUNT and VOL_CAP_INT_CLONE of the volume, and
-	 * fails with ENODEV otherwise -- fileindexerd stopped at every start on it ("failed to subscribe to events ...
-	 * POSIX 19"). The write generation moves with every change of a file's contents or a directory's entries
-	 * (ATTR_CMN_GEN_COUNT; never 0, which says "not supported"); the document ID is a number given to a file for good
-	 * once it is tracked (UF_TRACKED), and handed on to the new copy that replaces it by a rename (a safe save), as
-	 * HFS and APFS do.
-	 */
-	uint32_t            rn_gencount;
-	uint32_t            rn_docid;
-	uint32_t            rn_xgen;            /* moves with every change of the extended attributes (a clone's copy) */
-
-	/*
-	 * Held across a write() and a change of size, which drop the mount lock while they copy and allocate:
-	 * without it two appenders could both take the same end of the file, and a truncate could land in the
-	 * middle of a write. Page-in and page-out never take it (a write's own copy from user memory can fault
-	 * on a mapping of this very file); it is taken before the mount lock, never under it.
-	 */
-	lck_rw_t            rn_io_lock;
-
-	/* directory */
-	struct ramfs_node  *rn_parent;          /* NULL once the directory has been removed */
-	TAILQ_HEAD(, ramfs_dirent) rn_entries;  /* in the order they were made: their cookies rising */
-	uint32_t            rn_nentries;
-	uint64_t            rn_cookies;         /* entries ever made in it; the next one's cookie is this and 2 */
-
-	/* regular file */
-	void              **rn_pages;           /* rn_nslots slots; NULL is a hole that reads as zeros */
-	uint64_t            rn_nslots;
-	uint64_t            rn_nalloc;          /* pages actually allocated */
-	bool                rn_mapped_write;    /* has been mapped writable: the page cache may be ahead of us */
-
-	/* symlink */
-	char               *rn_target;
-
-	struct ramfs_node  *rn_hnext;           /* the next node in rm_hash's chain */
-	bool                rn_hashed;
-
-	TAILQ_HEAD(, ramfs_xattr) rn_xattrs;
-	size_t              rn_xattr_bytes;     /* their names and values: charged to the mount's pages */
-};
-#define RAMFS_N_CREATING        0x1         /* a thread is in vnode_create() for this node */
-#define RAMFS_N_WANTED          0x2         /* somebody sleeps on the node */
-
-struct ramfs_mount {
-	mount_t             rm_mp;
-	lck_mtx_t           rm_lock;
-	struct ramfs_node  *rm_root;
-	uint64_t            rm_next_ino;
-	uint64_t            rm_nodes;
-	uint64_t            rm_pages;           /* file pages in use, extended attributes' bytes in pages, rm_slot_bytes in pages */
-	uint64_t            rm_slot_bytes;      /* the files' tables of their pages, together */
-	uint64_t            rm_max_pages;
-	uint64_t            rm_alloc_failures;
-	uint32_t            rm_next_docid;      /* the next document ID given (RAMFSIOC_SET_DOCID keeps it past any set) */
-	uint32_t            rm_mount_time;      /* when this was mounted, seconds: SPOTLIGHT_IOC_GET_MOUNT_TIME */
-	uint32_t            rm_last_mtime;      /* when anything here last changed, seconds: SPOTLIGHT_IOC_GET_LAST_MTIME */
-	struct ramfs_node **rm_hash;            /* every node by its number, for vfs_vget */
-};
-
-#define RAMFS_HASH_SIZE         4096u       /* chains, a power of two */
+#include "ramfs.h"
 
 /* file pages in use on all the mounts together (each mount has its own lock): for the kernel's memory report */
 _Atomic uint64_t ramfs_pages_in_use;
 extern unsigned int vm_page_free_count;      /* osfmk/vm/vm_resident.c, for a refusal's line */
 
-#define RAMFS_MP(mp)    ((struct ramfs_mount *)vfs_fsprivate(mp))
-#define RAMFS_NODE(vp)  ((struct ramfs_node *)vnode_fsnode(vp))
-
 static LCK_GRP_DECLARE(ramfs_lck_grp, "ramfs");
-
-extern int(**ramfs_vnodeop_p)(void *);
-extern int(**ramfs_fifoop_p)(void *);
 
 /* ------------------------------------------------------------------------ */
 /* Nodes                                                                    */
@@ -1198,12 +1059,13 @@ static int
 ramfs_mknod(struct vnop_mknod_args *ap)
 {
 	enum vtype type = ap->a_vap->va_type;
-
 #if FIFO && SOCKETS
-	if (type != VSOCK && type != VFIFO) {
+	bool made_here = type == VSOCK || type == VFIFO;
 #else
-	if (type != VSOCK) {
+	bool made_here = type == VSOCK;
 #endif
+
+	if (!made_here) {
 		return ENOTSUP;
 	}
 	return ramfs_make(ap->a_dvp, ap->a_vpp, ap->a_cnp, ap->a_vap, type, NULL);
