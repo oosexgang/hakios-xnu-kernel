@@ -68,7 +68,7 @@ extern char log_text[];
 	fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 
 /* somebody holds RPMh's lock (board/soc.c's): the driver, there is nobody else */
-extern struct fake_lock darwin_rsc_lock;
+static struct fake_lock darwin_rsc_lock;        /* (its declaration; soc.c, included below, has it) */
 static bool
 rpmh_locked(void)
 {
