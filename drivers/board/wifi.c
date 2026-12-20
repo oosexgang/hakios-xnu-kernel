@@ -175,6 +175,7 @@
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 
 #include "kernel.h"
+#include "mdt_loader.h"
 #include "scm.h"
 #include "smmu_space.h"
 #include "cache.h"
@@ -856,11 +857,7 @@ step_pins(void)
 #define WPSS_MEMORY             (darwin_board()->wifi.dsp_memory)       /* dt: the reserved memory the DSP's node points at; */
 #define WPSS_MEMORY_SIZE        (darwin_board()->wifi.dsp_memory_size)  /* the board's wifi { } */
 
-/*
- * A file of fw/ in the small image that travels with the kernel -- userland/build.sh puts what
- * is in fw-wifi/ there --, found in the memory of the RAM disk itself (see board/adreno.c).
- */
-extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
+/* A file that is in memory since before the kernel's start: the small image's fw/ (userland/build.sh puts fw-wifi/ there), the loader's pack. */
 static const uint8_t *
 image_file(const char *name, uint64_t *size)
 {
@@ -874,98 +871,23 @@ image_file(const char *name, uint64_t *size)
 	return NULL;
 }
 
-/*
- * The image as its header describes it (mdt_loader.c): a 32-bit ELF whose header, table of
- * segments and block of hashes and certificates are the file wpss.mdt, and whose loadable
- * segments are a file each, wpss.bNN for segment NN. The segments are "relocatable": they go
- * where the memory reserved for the DSP is, which on this phone is where they say they are.
- */
-#include "mdt.h"                    /* the header file and its segments, checked */
-#define MAX_SEGMENTS            16
+static int32_t scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third,
+    uint64_t *answer);
 
-static struct {
-	const uint8_t *header;
-	uint64_t header_size;
-	struct mdt_piece segment[MAX_SEGMENTS];
-	unsigned segments;
-	uint32_t size;                          /* of the memory all of them take, from the start of the DSP's */
-} image;
+/*
+ * The image: wpss.mdt and a file wpss.bNN for each segment (board/mdt_loader.h). It is looked for in memory only: the radio is brought up
+ * before there is a root file system to look in.
+ */
+static struct darwin_mdt_image image = { .who = "wifi", .what = "the Wi-Fi DSP", .say = darwin_wifi_say, .loud = darwin_wifi_tell,
+	.trustzone = scm, .pas = PAS_WPSS };
 
 static bool
 step_firmware(void)
 {
-	struct elf_segment segment;
-	const uint8_t *header;
-	uint64_t size = 0, files = 0;
-	uint32_t count, hashes = 0, lowest = ~0u, highest = 0;
-
 	announce("find the DSP's image in the small image that came with the kernel, and check it against its own header");
-	image.segments = 0;
-	header = image_file("wpss.mdt", &size);
-	if (header == NULL) {
-		return false;
-	}
-	count = mdt_segment_count(header, size, MAX_SEGMENTS, PAGE_SIZE);
-	if (count == 0) {
-		printf("wifi: %u: fw/wpss.mdt is not such a header (%llu bytes, beginning %02x %02x %02x %02x)\n", step, size,
-		    size > 0 ? header[0] : 0, size > 1 ? header[1] : 0, size > 2 ? header[2] : 0, size > 3 ? header[3] : 0);
-		return false;
-	}
-	for (uint32_t i = 0; i < count; i++) {
-		char name[16];
-
-		mdt_segment(header, i, &segment);
-		if (!mdt_loaded(&segment)) {
-			continue;                       /* (not one that is loaded) */
-		}
-		if (!mdt_within(&segment, WPSS_MEMORY, WPSS_MEMORY_SIZE)) {
-			printf("wifi: %u: segment %u (%#x, %#x bytes) is not within the DSP's memory\n", step, i, segment.paddr,
-			    segment.memory_size);
-			return false;
-		}
-		for (uint32_t j = 0; j < image.segments; j++) {
-			if (!mdt_apart(segment.paddr - WPSS_MEMORY, segment.memory_size, image.segment[j].at, image.segment[j].memory_size)) {
-				printf("wifi: %u: segment %u (%#x, %#x bytes) is loaded over one before it\n", step, i, segment.paddr,
-				    segment.memory_size);
-				return false;
-			}
-		}
-		image.segment[image.segments].at = segment.paddr - WPSS_MEMORY;
-		image.segment[image.segments].file_size = segment.file_size;
-		image.segment[image.segments].memory_size = segment.memory_size;
-		image.segment[image.segments].file = NULL;
-		if (segment.file_size != 0) {
-			uint64_t file_size = 0;
-
-			snprintf(name, sizeof(name), "wpss.b%02u", i);
-			image.segment[image.segments].file = image_file(name, &file_size);
-			if (image.segment[image.segments].file == NULL) {
-				return false;
-			}
-			if (file_size != segment.file_size) {
-				printf("wifi: %u: fw/%s has %llu bytes, the header says %u\n", step, name, file_size, segment.file_size);
-				return false;
-			}
-			files += file_size;
-		}
-		printf("wifi: %u: segment %u: %#x bytes at %#x, of which %#x from its file\n", step, i, segment.memory_size, segment.paddr,
-		    segment.file_size);
-		lowest = segment.paddr < lowest ? segment.paddr : lowest;
-		highest = segment.paddr + segment.memory_size > highest ? segment.paddr + segment.memory_size : highest;
-		image.segments++;
-	}
-	if (image.segments == 0 || lowest != WPSS_MEMORY || !mdt_header_whole(header, count, size, &hashes)) {
-		printf("wifi: %u: not what TrustZone takes: %u segments to load, the lowest at %#x; the header file has %llu bytes, "
-		    "the header %u and the hashes %u\n", step, image.segments, lowest, size, 52 + 32 * count, hashes);
-		image.segments = 0;
-		return false;
-	}
-	image.header = header;
-	image.header_size = size;
-	image.size = ((highest + 0xfff) & ~0xfffu) - WPSS_MEMORY;
-	printf("wifi: %u: the image is whole: a header of %llu bytes (%u of hashes), %u segments, %llu bytes of files, %#x bytes "
-	    "of the DSP's %#x from %#x\n", step, size, hashes, image.segments, files, image.size, WPSS_MEMORY_SIZE, WPSS_MEMORY);
-	return true;
+	image.memory = WPSS_MEMORY;
+	image.memory_size = WPSS_MEMORY_SIZE;
+	return darwin_mdt_read(&image, NULL, "wpss");
 }
 
 /* ---- step 7: the mailbox, opened ----------------------------------------------------------------------- */
@@ -1144,8 +1066,6 @@ static void radio_space_refuse(void);
 static bool
 dsp_shutdown(const char *why)
 {
-	uint64_t answer = ~0ull;
-	int32_t result;
 	bool ours = dsp_started;                /* (not the DSP of a kernel before this one, shut down before ours is started) */
 
 	printf("wifi: %u: %s: the DSP is asked to stop, then TrustZone to shut it down\n", step, why);
@@ -1162,9 +1082,7 @@ dsp_shutdown(const char *why)
 		link_stop();
 	}
 	stopped_by_its_word = dsp_ask_to_stop(leaving ? 2000 : 5000);
-	result = scm("to shut the Wi-Fi DSP down", SCM_PAS_SHUTDOWN, SCM_ONE_VALUE, PAS_WPSS, 0, 0, &answer);
-	if (result != 0 || answer != 0) {
-		printf("wifi: %u: TRUSTZONE DOES NOT SHUT THE DSP DOWN: the call returns %d, its answer is %#llx\n", step, result, answer);
+	if (!darwin_mdt_stop(&image)) {
 		/* (the radio may still be in mission mode, its receive buffers in memory that is not ours once the run is over: its
 		 * stream is sent to fault, not given back to translation that goes on, nor to the pass-through it was found in) */
 		if (ours) {
@@ -1194,10 +1112,7 @@ static bool
 step_header(void)
 {
 	struct smp2p words;
-	vm_offset_t page = 0;
-	uint64_t answer = ~0ull;
 	uint32_t again = 0;
-	int32_t result;
 
 	if (image.segments == 0) {
 		return false;
@@ -1219,80 +1134,23 @@ step_header(void)
 		    "there is nothing to shut down\n", step);
 	}
 
-	announce("hand the image's header to TrustZone to check its signature (image 6), in a page of ours");
-	/* in memory of ours, page-aligned and in one piece, not touched again and never freed (see board/adreno.c) */
-	if (kmem_alloc(kernel_map, &page, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		printf("wifi: %u: no memory\n", step);
-		return false;
-	}
-	memcpy((void *)page, image.header, image.header_size);
-	/* TrustZone reads memory, not this processor's cache */
-	darwin_cache_flush(page, page + PAGE_SIZE);
-	darwin_barrier();
-	result = scm("to take the Wi-Fi DSP's header", SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, PAS_WPSS, kvtophys(page), 0, &answer);
-	if (result != 0 || answer != 0) {
-		printf("wifi: %u: TRUSTZONE DOES NOT TAKE THE HEADER: the call returns %d, its answer is %#llx\n", step, result, answer);
-		return false;
-	}
-	printf("wifi: %u: TRUSTZONE ACCEPTS THE WI-FI DSP'S SIGNATURE FROM THIS KERNEL\n", step);
-
-	announce("tell TrustZone where the image will be");
-	result = scm("where the image will be", SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, PAS_WPSS, WPSS_MEMORY, image.size, &answer);
-	if (result != 0 || answer != 0) {
-		printf("wifi: %u: TRUSTZONE DOES NOT TAKE THE PLACE: the call returns %d, its answer is %#llx\n", step, result, answer);
-		return false;
-	}
-	printf("wifi: %u: TrustZone takes the place: %#x bytes at %#x\n", step, image.size, WPSS_MEMORY);
-	return true;
+	announce("hand the image's header to TrustZone to check its signature, in a page of ours, and tell it where the image will be");
+	return darwin_mdt_introduce(&image);
 }
 
 /* ---- step 9: the image, in the DSP's memory ------------------------------------------------------------ */
 
-static bool image_written;
-
 static bool
 step_image(void)
 {
-	volatile uint8_t *dsp_memory;
-	uint64_t written = 0, cleared = 0, wrong = 0;
-
 	if (image.segments == 0) {
 		return false;
 	}
 	announce("put the image's segments into the DSP's memory (memory of nobody's until TrustZone "
 	    "starts the DSP), with zeroes where a segment is longer than its file, and read them back");
-	/*
-	 * (The memory is looked at only now: TrustZone has just said that it is not its own. And it
-	 * is mapped for as long as this takes: 25 MB do not fit where ml_io_map() puts what stays.)
-	 */
-	dsp_memory = (volatile uint8_t *)ml_io_map_unmappable(WPSS_MEMORY, WPSS_MEMORY_SIZE, VM_WIMG_WCOMB);
-	/* A failed map must not be read or written through. */
-	if (dsp_memory == NULL) {
-		printf("wifi: %u: the DSP's memory could not be mapped\n", step);
-		return false;
-	}
-	printf("wifi: %u: the memory begins %#llx, the image %#llx\n", step,
-	    *(volatile uint64_t *)(uintptr_t)dsp_memory, mdt_piece_word(&image.segment[0], 0));
-	for (unsigned s = 0; s < image.segments; s++) {
-		printf("wifi: %u: about to write %#x bytes at %#x (%#x of them the file's)\n", step, image.segment[s].memory_size,
-		    WPSS_MEMORY + image.segment[s].at, image.segment[s].file_size);
-		snprintf(last_write, sizeof(last_write), "step %u wrote a segment of the image at %#x", step,
-		    WPSS_MEMORY + image.segment[s].at);
-		hold(true);
-		mdt_piece_put(dsp_memory, &image.segment[s]);
-		written += image.segment[s].file_size;
-		cleared += image.segment[s].memory_size - image.segment[s].file_size;
-	}
-	darwin_barrier();
-	for (unsigned s = 0; s < image.segments; s++) {
-		wrong += mdt_piece_differs(dsp_memory, &image.segment[s]);
-	}
-	printf("wifi: %u: %llu bytes written and %llu cleared; read back, %llu words or bytes differ\n", step, written, cleared,
-	    wrong);
-	darwin_barrier();
-	darwin_io_unmap((vm_offset_t)dsp_memory, WPSS_MEMORY_SIZE);
-	image_written = wrong == 0;
-	return image_written;
+	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#llx", step, (uint64_t)WPSS_MEMORY);
+	hold(true);
+	return darwin_mdt_place(&image);
 }
 
 /* ---- step 10: our SMP2P item --------------------------------------------------------------------------- */
@@ -1398,13 +1256,12 @@ static bool
 step_start(void)
 {
 	struct smp2p words, last;
-	uint64_t answer = ~0ull, started, now, ready_at = 0, limit;
+	uint64_t started, now, ready_at = 0, limit;
 	uint32_t state = 0, rang, changes = 0, wait_seconds = 10;
-	bool rung;
-	int32_t result;
+	bool rung, up;
 	bool have, spoke = false, handed_over = false;
 
-	if (!image_written || !mailbox_opened) {
+	if (!image.placed || !mailbox_opened) {
 		printf("wifi: %u: the image is not in place, or the mailbox not open\n", step);
 		return false;
 	}
@@ -1429,12 +1286,9 @@ step_start(void)
 		lck_mtx_unlock(&dsp_lock);
 		return false;
 	}
-	result = scm("to authenticate the Wi-Fi DSP's image and start it", SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, PAS_WPSS, 0, 0,
-	    &answer);
+	up = darwin_mdt_start(&image);
 	doorbell.since = started = now_us();
-	image_written = false;                  /* (whatever the answer: the memory is not ours to look at now) */
-	if (result != 0 || answer != 0) {
-		printf("wifi: %u: TRUSTZONE DOES NOT START THE DSP: the call returns %d, its answer is %#llx\n", step, result, answer);
+	if (!up) {
 		mailbox_send("{class: image, res: load_state, name: wpss, val: off}");
 		lck_mtx_unlock(&dsp_lock);
 		return false;
@@ -1702,7 +1556,6 @@ wlfw_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 
 /* ---- step 15: the exchange with the Wi-Fi firmware's service ---------------------------------------- */
 
-static const uint8_t *image_file(const char *name, uint64_t *size);
 
 const uint8_t *
 darwin_wifi_file(const char *name, uint64_t *size)
@@ -2246,10 +2099,6 @@ darwin_wifi_dsp_is_up(void)
  * radio itself reports (0xff: it has none); then the only bd_*.elf (Xiaomi's way of naming them) the loader found in the
  * phone's partitions. Of several none is taken: calibration that is another board's is worse than no Wi-Fi.
  */
-extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
-extern const uint8_t *darwin_firmware_pack_only(const char *begins, const char *ends, const char **name, uint64_t *size,
-    unsigned *count);
-
 static uint32_t radio_board_id = 0xff;
 
 void

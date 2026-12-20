@@ -203,6 +203,13 @@ void loader_return(void) { }
 #undef get
 #undef printf
 
+/* the image's loader (board/mdt_loader.c, with a test of its own) */
+bool darwin_mdt_read(struct darwin_mdt_image *i __unused, const char *root __unused, const char *name __unused) { return false; }
+bool darwin_mdt_introduce(struct darwin_mdt_image *i __unused) { return false; }
+bool darwin_mdt_place(struct darwin_mdt_image *i __unused) { return false; }
+bool darwin_mdt_start(struct darwin_mdt_image *i __unused) { return false; }
+bool darwin_mdt_stop(struct darwin_mdt_image *i __unused) { return true; }
+
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
 	fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
@@ -523,7 +530,7 @@ doorbells_own_only(void)
 	pending_count = cleared_count = 0;
 	rings(IPCC_WPSS, IPCC_SMP2P);
 	rings(2, IPCC_GLINK);
-	image_written = true;
+	image.placed = true;
 	mailbox_opened = true;
 	soc_mailbox = (struct aop_mailbox){ .at = aoss.base, .size = aoss.size, .doorbells = ipcc.base, .box = 0x100 };
 	aoss_regs[0x100 / 4] = 64;
