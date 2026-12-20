@@ -47,7 +47,7 @@
 #include <sys/board/input.h>
 #include <sys/systm.h>
 
-static vm_offset_t tlmm, gcc, se, rsc, cmd_db;
+static vm_offset_t tlmm, gcc, se;
 
 /* As in board/fts.c: `busy' around each transaction, `leaving' stops new
  * ones, `in_transfer' marks chip select asserted. */
@@ -100,80 +100,35 @@ syn_sleep_ms(uint32_t ms)
 
 /* ---- the analog supply (RPMh) -------------------------------------------------------------------- */
 
-#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)
-#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
-#define RSC_PHYS                (darwin_board()->rpmh.rsc)
-#define RSC_SIZE                0x10000UL
-#include "rpmh.h"
-
-#define VRM_VOLTAGE             0
-#define VRM_ENABLE              4
-#define VRM_MODE                8
-#define VRM_MODE_LDO_HPM        7
-
-#include "cmd_db.h"
-
-static uint32_t
-rpmh_address(const char *name)
-{
-	const struct cmd_db_header *db = (const struct cmd_db_header *)cmd_db;
-
-	if (db == NULL || !darwin_cmd_db_valid(db)) {
-		printf("synaptics: no command database\n");
-		return 0;
-	}
-	return darwin_cmd_db_address(db, CMD_DB_SIZE, name);
-}
-
-static bool
-rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
-{
-	bool locking = !__atomic_load_n(&leaving, __ATOMIC_SEQ_CST), ok;
-	const char *problem;
-
-	if (locking) {
-		darwin_rpmh_lock();
-	}
-	problem = darwin_rpmh_send_rsc(rsc, darwin_board()->rpmh.tcs_offset, address, data, count);
-	if (locking) {
-		darwin_rpmh_unlock();
-	}
-	if (problem != NULL) {
-		printf("synaptics: RPMh: %s\n", problem);
-	}
-	ok = problem == NULL;
-	return ok;
-}
+#include "soc.h"                     /* RPMh, and a regulator of its on and off */
 
 static uint32_t analog_supply_at;
 
+/* One of the board's regulators on; what went wrong is said. */
 static bool
-supply_on(const char *name, uint32_t millivolts, uint32_t *asked)
+supply_on(const char *name, uint32_t millivolts, uint32_t *voted)
 {
-	uint32_t base = rpmh_address(name);
-	uint32_t address[3] = { base + VRM_VOLTAGE, base + VRM_ENABLE, base + VRM_MODE };
-	uint32_t data[3] = { millivolts, 1, VRM_MODE_LDO_HPM };
+	const char *const problem = darwin_soc_regulator_on(name, millivolts, voted);
 
-	if (base == 0 || (base >> 16 & 0xf) != 4) {
-		printf("synaptics: no RPMh regulator %s (address %#x)\n", name, base);
+	if (problem != NULL) {
+		printf("synaptics: regulator %s: %s\n", name, problem);
 		return false;
 	}
-	printf("synaptics: regulator %s at %#x: %u mV\n", name, base, millivolts);
-	*asked = base;
-	return rpmh_write(address, data, 3);
+	printf("synaptics: regulator %s at %#x: %u mV\n", name, *voted, millivolts);
+	return true;
 }
 
+/* this driver's vote for a supply withdrawn, if it voted */
 static void
-supply_off(const char *name, uint32_t *asked)
+supply_off(const char *name, uint32_t *voted)
 {
-	uint32_t address = *asked + VRM_ENABLE, off = 0;
+	const char *problem;
 
-	if (*asked == 0) {
+	if (*voted == 0) {
 		return;
 	}
-	*asked = 0;
-	printf("synaptics: regulator %s: vote withdrawn\n", name);
-	(void)rpmh_write(&address, &off, 1);
+	problem = darwin_soc_regulator_off(voted, __atomic_load_n(&leaving, __ATOMIC_SEQ_CST));
+	printf("synaptics: regulator %s: %s\n", name, problem == NULL ? "vote withdrawn" : problem);
 }
 
 /* ---- clocks (GCC), only for the opt-in GENI path -------------------------------------------------- */
@@ -873,13 +828,11 @@ syn_thread(__unused void *parameter, __unused wait_result_t result)
 	tlmm = ml_io_map(TLMM_PHYS, TLMM_SIZE);
 	gcc = ml_io_map(GCC_PHYS, GCC_SIZE);
 	se = ml_io_map(SE_PHYS, SE_SIZE);
-	rsc = ml_io_map(RSC_PHYS, RSC_SIZE);
-	cmd_db = ml_io_map_wcomb(CMD_DB_PHYS, CMD_DB_SIZE);
 	if (!syn_begin()) {
 		thread_terminate(current_thread());
 		return;
 	}
-	if (!tlmm || !gcc || !se || !rsc || !cmd_db || !syn_bring_up()) {
+	if (!tlmm || !gcc || !se || !syn_bring_up()) {
 		printf("synaptics: touchscreen unavailable\n");
 		syn_power_off();
 		syn_done();
