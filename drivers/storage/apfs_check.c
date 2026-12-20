@@ -1788,7 +1788,6 @@ apfs_check_census(uint32_t mode, struct census *cs)
 		 */
 		{
 			vnode_t t = NULLVP;
-			int tries;
 
 			for (tries = 0; tries < 100; tries++) {
 				if (vnode_lookup(devname, 0, &t, ctx) == 0) {
@@ -2092,8 +2091,6 @@ darwin_apfs_check_init(void)
 		 * So the walk gets a thread of ordinary priority, and this one sleeps until
 		 * it is done.
 		 */
-		thread_t th;
-
 		apfs_check_finished = 0;
 		if (kernel_thread_start(apfs_check_runner, (void *)(uintptr_t)mode, &th) !=
 		    KERN_SUCCESS) {

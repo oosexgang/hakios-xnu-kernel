@@ -2579,7 +2579,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		layers = 1;
 	} else {
 	if (fBackBuffer == NULL) {
-		unsigned drawn = 0;
+		unsigned layersDrawn = 0;
 		bool whole = false;
 
 		for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
@@ -2589,12 +2589,12 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			if (s == NULL || swapWord(swap, SWAP_SURFACE(layer)) == 0) {
 				continue;
 			}
-			drawn++;
+			layersDrawn++;
 			memcpy(dst, swap + SWAP_DEST(layer), sizeof(dst));
 			whole = whole || (dst[0] <= 0 && dst[1] <= 0 && dst[2] >= (int32_t) fWidth && dst[3] >= (int32_t) fHeight) ||
 			    (dst[2] <= 0 || dst[3] <= 0);
 		}
-		if (drawn > 1 && fComposeBuffer == NULL) {
+		if (layersDrawn > 1 && fComposeBuffer == NULL) {
 			IOBufferMemoryDescriptor * memory = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut,
 			    (vm_size_t) fPanelHeight * fRowBytes, 64);
 
@@ -2606,7 +2606,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 				    (unsigned) (((size_t) fPanelHeight * fRowBytes) >> 10));
 			}
 		}
-		if (drawn > 1 && fComposeBuffer != NULL) {
+		if (layersDrawn > 1 && fComposeBuffer != NULL) {
 			fComposing = true;
 			fBackBuffer = fComposeBuffer;
 			if (!whole) {
