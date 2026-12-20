@@ -228,6 +228,18 @@ regs_write(uint8_t reg, const uint8_t *values, unsigned count)
 #define AW_CHIPIDH              0x57
 #define AW_CHIPIDL              0x58
 #define AW_CHIPID               0x9270
+/* The AW8622x family (AW86224: chenfeng, whose tree says aw8622x/aw8624 properties): CHIPID is one
+ * register, 0x64, bit 6 clear; 0x57/0x58 are not identity there (chenfeng reads 0x20f0).
+ * Same play/RAM registers, but RAMINIT is SYSCTRL1 0x43 bit 3 (not SYSCTRL3 0x45 bit 2),
+ * standby is forced by toggling SYSCTRL2 0x44 bit 6 (Linux aw86224.c: set, then clear;
+ * chenfeng sat in GLBRD5 state 2 after Android and wait_standby timed out, so the RAM
+ * never opened), SYSINT faults are UV/OC/OT only, and the
+ * AW86927 Android configuration/analog/trim values must not be written. (Linux aw86224.c.) */
+#define AW8622X_CHIPID          0x64
+#define AW8622X_SYSCTRL1        0x43            /* [3] EN_RAMINIT */
+#define AW8622X_SYSCTRL2        0x44            /* [6] standby: toggle set-then-clear to force it */
+#define AW8622X_SYSCTRL7        0x49            /* [6] gain bypass */
+static bool aw8622x;
 
 #define SYSINT_FAULTS           0xe6            /* boost short circuit and over-voltage, under-voltage, over-current, over-temperature */
 #define HAPTIC_MAX_MS           1000
@@ -288,7 +300,7 @@ healthy(const char *when)
 		give_up("the flags could not be read");
 		return false;
 	}
-	if (flags & SYSINT_FAULTS) {
+	if (flags & (aw8622x ? 0x26 : SYSINT_FAULTS)) {
 		say("haptic: %s: the chip reports 0x%02x:%s%s%s%s%s\n", when, flags, flags & 0x80 ? " BOOST SHORT CIRCUIT" : "",
 		    flags & 0x40 ? " BOOST OVER-VOLTAGE" : "", flags & 0x20 ? " UNDER-VOLTAGE" : "", flags & 0x04 ? " OVER-CURRENT" : "",
 		    flags & 0x02 ? " OVER-TEMPERATURE" : "");
@@ -345,9 +357,21 @@ chip_answers(void)
 		say("haptic: nobody answers at %#x on the bus of gpio%u/%u\n", AW_ADDRESS, PIN_SDA, PIN_SCL);
 		return false;
 	}
-	say("haptic: the chip at %#x is 0x%04x%s\n", AW_ADDRESS, id[0] << 8 | id[1], (id[0] << 8 | id[1]) == AW_CHIPID ? ", an AW86927" :
-	    ": NOT THE AW86927 EXPECTED");
-	return (id[0] << 8 | id[1]) == AW_CHIPID;
+	if ((id[0] << 8 | id[1]) == AW_CHIPID) {
+		say("haptic: the chip at %#x is 0x%04x, an AW86927\n", AW_ADDRESS, AW_CHIPID);
+		return true;
+	}
+	{
+		uint8_t id64 = 0;
+		if (regs_read(AW8622X_CHIPID, &id64, 1) && !(id64 & 0x40)) {
+			aw8622x = true;
+			say("haptic: the chip at %#x is an AW8622x (CHIPID 0x64 = 0x%02x; 0x57/0x58 read 0x%04x, not identity on this family)\n",
+			    AW_ADDRESS, id64, id[0] << 8 | id[1]);
+			return true;
+		}
+	}
+	say("haptic: the chip at %#x is 0x%04x: NOT THE AW86927 EXPECTED, and not an AW8622x\n", AW_ADDRESS, id[0] << 8 | id[1]);
+	return false;
 }
 
 /*
@@ -397,6 +421,27 @@ unlock(bool open)
 static bool
 configure(void)
 {
+	if (aw8622x) {
+		uint8_t sysctrl2 = 0, sysctrl7 = 0, softrst = 0xaa;
+		say("haptic: AW8622x configuration (Linux aw86224.c): soft reset, standby toggle, "
+		    "interrupt masks, gain bypass; no AW86927 values\n");
+		/* Linux probe order: soft reset (SRAM survives), wait, masks, standby toggle, gain bypass.
+		 * Without the reset/standby the chip keeps Android's state (GLBRD5 state 2 on chenfeng)
+		 * and the RAM load's wait for standby never ends. RSTCFG does not read back as written. */
+		if (!regs_write(AW_RSTCFG, &softrst, 1)) {
+			give_up("the soft reset was not acknowledged");
+			return false;
+		}
+		wait_ms(3);
+		if (!put(AW_SYSINTM, 0x19) || !get(AW8622X_SYSCTRL2, &sysctrl2) ||
+		    !put(AW8622X_SYSCTRL2, (uint8_t)(sysctrl2 | 0x40)) ||
+		    !put(AW8622X_SYSCTRL2, (uint8_t)(sysctrl2 & ~0x40)) ||
+		    !get(AW8622X_SYSCTRL7, &sysctrl7) ||
+		    !put(AW8622X_SYSCTRL7, (uint8_t)(sysctrl7 | 0x40))) {
+			return false;
+		}
+		return healthy("after the configuration");
+	}
 	say("haptic: Android's configuration is written\n");
 	for (unsigned i = 0; i < sizeof(android_config) / sizeof(android_config[0]); i++) {
 		if (!put(android_config[i][0], android_config[i][1])) {
@@ -506,13 +551,38 @@ load_waveforms(void)
 	length = (uint32_t)size - 4;
 	say("haptic: Android's waveforms: %u bytes from %#x on, %u waveforms\n", length, base, (unsigned)(((file[5] << 8 | file[6]) -
 	    base - 1) / 4));
-	if (!wait_standby(250) || !put(AW_SYSCTRL3, (uint8_t)(android_regs[AW_SYSCTRL3] | 0x04))) {
+	if (aw8622x && base != 0x800) {
+		say("haptic: AW8622x RAM base is 0x800 by default, the file says %#x: not loaded\n", base);
+		return false;
+	}
+	if (aw8622x) {
+		uint8_t sysctrl1 = 0, sysctrl2 = 0;
+		if (!wait_standby(250)) {
+			/* force standby as Linux aw86224_stop does, then wait again */
+			say("haptic: not in standby (states seen %#x): toggling SYSCTRL2 standby\n", states_seen);
+			if (!get(AW8622X_SYSCTRL2, &sysctrl2) ||
+			    !put(AW8622X_SYSCTRL2, (uint8_t)(sysctrl2 | 0x40)) ||
+			    !put(AW8622X_SYSCTRL2, (uint8_t)(sysctrl2 & ~0x40)) || !wait_standby(250)) {
+				say("haptic: still not in standby (states seen %#x)\n", states_seen);
+				give_up("the RAM could not be opened: no standby");
+				return false;
+			}
+		}
+		if (!get(AW8622X_SYSCTRL1, &sysctrl1) ||
+		    !put(AW8622X_SYSCTRL1, (uint8_t)(sysctrl1 | 0x08))) {
+			give_up("the RAM could not be opened: EN_RAMINIT");
+			return false;
+		}
+		wait_ms(1);
+	} else if (!wait_standby(250) || !put(AW_SYSCTRL3, (uint8_t)(android_regs[AW_SYSCTRL3] | 0x04))) {
 		give_up("the RAM could not be opened");
 		return false;
 	}
 	address[0] = (uint8_t)(base >> 8);
 	address[1] = (uint8_t)base;
-	if (!put(AW_BASEADDRH, address[0]) || !put(AW_BASEADDRL, address[1]) || !regs_write(AW_RAMADDRH, address, 2)) {
+	/* datasheet waveform-library steps set the base (0x2d/0x2e) on AW86224 too */
+	if (!put(AW_BASEADDRH, address[0]) || !put(AW_BASEADDRL, address[1]) ||
+	    !regs_write(AW_RAMADDRH, address, 2)) {
 		give_up("the RAM's address could not be set");
 		return false;
 	}
@@ -537,7 +607,12 @@ load_waveforms(void)
 			return false;
 		}
 	}
-	if (!put(AW_SYSCTRL3, android_regs[AW_SYSCTRL3])) {
+	if (aw8622x) {
+		uint8_t sysctrl1 = 0;
+		if (!get(AW8622X_SYSCTRL1, &sysctrl1) || !put(AW8622X_SYSCTRL1, (uint8_t)(sysctrl1 & ~0x08))) {
+			return false;
+		}
+	} else if (!put(AW_SYSCTRL3, android_regs[AW_SYSCTRL3])) {
 		return false;
 	}
 	say("haptic: Android's waveforms are in the chip's RAM and read back as written\n");

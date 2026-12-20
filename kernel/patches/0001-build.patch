@@ -99,6 +99,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
 +bsd/dev/board/ssc.c	standard
 +bsd/dev/board/fastrpc.c	standard
 +bsd/dev/board/fts.c	standard
++bsd/dev/board/synaptics.c	standard
 +bsd/dev/board/ft5x06.c	standard
 +bsd/dev/board/touch_spi.c	standard
 +bsd/dev/board/cputop.c	standard
