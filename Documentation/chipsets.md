@@ -108,7 +108,7 @@ hold, the helper is the place to work, not each driver that uses it.
 | `board/smem.h`, `smp2p.h`, `glink.h`, `qrtr_frame.h`, `mdt.h`, `scm.h` | `ipc { smem, smem-size, smem-lock }` (for `smem.h`) | Qualcomm's formats and protocols as Linux has them: the shared memory, SMP2P, GLINK, QRTR, the split firmware images, TrustZone's calls. No chip's registers | Nothing; which processor, image and TrustZone number is each driver's |
 | `board/smmu.h` | `smmu { apps }`, and the parts' streams | An Arm MMU-500 (the trees' `qcom,qsmmu-v500`, `qcom,...-smmu-500`, `arm,mmu-500`) | The streams are the chip's: the `iommus` of each part's node |
 | `board/cpufreq_hw.h` | `cpufreq { }` | The EPSS or the OSM layout | "The cores' frequency block" above |
-| `board/geni_spi.h` | The board's `touch { serial-engine }` | QUPv3 serial engines (GENI) as Linux's `qcom-geni-se.c` drives them, and the engine clock's sources: the crystal, GPLL0 at 600 MHz and its half (`rcg_rate()`) | A chip whose GCC feeds the engines from other sources needs them in `rcg_rate()`: `tools/qupclocks.py` shows the engine's clock in the chip's `gcc-CODENAME.c` |
+| `board/geni_spi.h` | The board's `touch { serial-engine }` | QUPv3 serial engines (GENI) as Linux's `qcom-geni-se.c` drives them, and the engine clock's sources: the crystal, GPLL0 at 600 MHz and its half (`rcg_rate()` in `board/rcg.h`) | A chip whose GCC feeds the engines from other sources needs them in `rcg_rate()`: `tools/qupclocks.py` shows the engine's clock in the chip's `gcc-CODENAME.c` |
 
 ## Bringing up a chip
 

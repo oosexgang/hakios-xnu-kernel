@@ -91,7 +91,7 @@ regulator_asked(const uint32_t *address __unused, const uint32_t *value, unsigne
 #define GENI_IF_DISABLE_RO      (se + 0x064)
 #define GENI_FW_REVISION_RO     (se + 0x068)
 #define SE_HW_PARAM_0           (se + 0xe24)
-static uint32_t rcg_rate(uint32_t a __unused, uint32_t b __unused, uint32_t c __unused) { return 0; }
+#include "board/rcg.h"
 static const char *geni_spi_init(uint32_t hz __unused) { return NULL; }
 static bool geni_transfer(const uint8_t *tx, uint8_t *rx, uint32_t length);
 static void __attribute__((unused)) geni_recover(void) { }

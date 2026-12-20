@@ -131,7 +131,6 @@ supply_off(const char *name, uint32_t *voted)
 #define GCC_SE_PERF_M(l)        (gcc + WIRED->se_clock + 0x60 + 4 * (l))
 #define GCC_SE_PERF_N(l)        (gcc + WIRED->se_clock + 0xa0 + 4 * (l))
 #define CLOCK_OFF               (1u << 31)
-#define XO_HZ                   19200000
 
 #include "qcom_cc.h"
 

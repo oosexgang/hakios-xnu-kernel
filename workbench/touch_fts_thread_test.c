@@ -209,7 +209,7 @@ regulator_asked(const uint32_t *a, const uint32_t *d, unsigned c)
 #define GENI_FW_REVISION_RO     (se + 0x068)
 #define SE_HW_PARAM_0           (se + 0xe24)
 static const char *geni_problem;                /* why the engine cannot be used (NULL: it can) */
-static uint32_t rcg_rate(uint32_t a __unused, uint32_t b __unused, uint32_t c __unused) { return 0; }
+#include "board/rcg.h"
 static const char *geni_spi_init(uint32_t hz __unused) { return geni_problem; }
 static bool model_transfer(const uint8_t *tx, uint8_t *rx, uint32_t length);
 static bool geni_transfer(const uint8_t *tx, uint8_t *rx, uint32_t length) { return model_transfer(tx, rx, length); }

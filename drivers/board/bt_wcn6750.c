@@ -56,6 +56,7 @@
 #include "mmio.h"
 #include "time.h"
 #include "qcom_cc.h"
+#include "rcg.h"
 #include "soc.h"
 #include "bt_hci.h"
 #include "bt_wcn6750_qca.h"
@@ -104,7 +105,6 @@ DARWIN_DEFINE_SAY(ml_get_interrupts_enabled())
 #define RCG_PERF_M(l)           (0x5c + 4 * (l))
 #define RCG_PERF_N(l)           (0x9c + 4 * (l))
 #define CLOCK_OFF               (1u << 31)
-#define XO_HZ                   19200000u
 
 /* the serial engine (qcom_geni_serial.c, qcom-geni-se.c) */
 #define GENI_FORCE_DEFAULT      0x020
@@ -265,26 +265,6 @@ supplies_on(void)
 }
 
 /* ---- the clocks ---------------------------------------------------------------------------------------------- */
-
-static uint32_t
-rcg_rate(uint32_t cfg, uint32_t m, uint32_t not_n_minus_m)
-{
-	static const uint32_t parent[8] = { XO_HZ, 600000000, 0, 0, 0, 0, 300000000, 0 };      /* gcc_parent_map_0 */
-	uint64_t hz = parent[cfg >> 8 & 7];
-	uint32_t divider = cfg & 0x1f, mode = cfg >> 12 & 3;
-
-	if (divider) {
-		hz = hz * 2 / (divider + 1);
-	}
-	if (mode) {
-		uint32_t n = (~not_n_minus_m & 0xffff) + (m & 0xffff);
-
-		if (n) {
-			hz = hz * (m & 0xffff) / n;
-		}
-	}
-	return (uint32_t)hz;
-}
 
 /*
  * A branch clock running: its CBCR's bit 31 clear -- or the branch in hardware-controlled gating (bit 1, HW_CTL), where
