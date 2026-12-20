@@ -1695,7 +1695,7 @@ open_touch_device(void)
 /*
  * bluetoothd makes a device for a Bluetooth keyboard, mouse or game controller through IOHIDUserDevice, which the
  * kernel's stand-in for IOHIDResource hands on to /dev/darwin-hid (drivers/iokit/MiniIOHIDResource.cpp,
- * drivers/board/hid.c): the device's properties (its report descriptor among them) and its input reports. Each
+ * drivers/input/hid.c): the device's properties (its report descriptor among them) and its input reports. Each
  * device becomes a HID service of ours here, with the usage of its first application collection, and each report
  * keyboard events: the keys of the keyboard page (7), the consumer page (0xc: volume, play) and the button page (9),
  * a key down when a usage appears in a report and up when it leaves -- what IOHIDFamily's event driver does for a

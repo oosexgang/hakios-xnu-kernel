@@ -17,7 +17,7 @@ __BEGIN_DECLS
 void loader_log_putc(char c);
 void loader_log_line(const char *line);        /* a whole line at once: those of other processors come before it or after it */
 /*
- * The same with a format, for a part of the kernel that speaks rarely (drivers/board/input.c): "tl:" is the line's beginning by custom.
+ * The same with a format, for a part of the kernel that speaks rarely (drivers/input/input.c): "tl:" is the line's beginning by custom.
  * A driver has darwin_say() instead (drivers/board/log.h), which is in the kernel's log too.
  */
 void darwin_tl(const char *format, ...) __printflike(1, 2);

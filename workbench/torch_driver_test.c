@@ -103,7 +103,7 @@ static bool battery_quiet;
 int darwin_battery_temperature(void) { return battery_c; }
 bool darwin_battery_went_quiet(void) { return battery_quiet; }
 
-/* the one lock of the bus is the buttons' driver's (drivers/board/buttons.c) */
+/* the one lock of the bus is the buttons' driver's (drivers/input/buttons.c) */
 static pthread_mutex_t bus = PTHREAD_MUTEX_INITIALIZER;
 void darwin_spmi_lock(void) { pthread_mutex_lock(&bus); }
 void darwin_spmi_unlock(void) { pthread_mutex_unlock(&bus); }

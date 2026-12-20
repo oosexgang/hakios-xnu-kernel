@@ -505,7 +505,7 @@ psci_smp_cpu_sleep(void)
  * have switched themselves off by then (CPU_OFF, quiesceCPU on each), and IOCPUSleepKernel() starts them again on wake.
  * This one stays on -- its state is the kernel's, which nothing here could restore -- and waits in WFI, with nothing but
  * its own virtual timer let through to it (gic_v3_irq_sleep_enter()): ten times a second it looks at the power button
- * (drivers/board/buttons.c) and the clock, and every ten seconds it feeds the hypervisor's watchdog and the heartbeat a
+ * (drivers/input/buttons.c) and the clock, and every ten seconds it feeds the hypervisor's watchdog and the heartbeat a
  * watching loader goes by (osfmk/arm64/loader_return.c). Interrupts of the devices stay pending meanwhile and are taken
  * on waking. It wakes for:
  *   - the power button;

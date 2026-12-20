@@ -1,5 +1,5 @@
 /*
- * How the Goodix driver (drivers/board/goodix.c) reads a report: the header first with two fingers'
+ * How the Goodix driver (drivers/input/goodix.c) reads a report: the header first with two fingers'
  * room, the rest only when there are more, the chip told it has been read, the header's and the
  * touches' checksums checked before a finger is believed, and a request of the chip's to be reset
  * honoured; fingers not left down when the chip falls silent; and the chip powered down again when it

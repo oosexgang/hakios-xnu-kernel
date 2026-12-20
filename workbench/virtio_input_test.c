@@ -1,5 +1,5 @@
 /*
- * An emulator's pointer and keyboard (drivers/board/virtio_input.c, on board/virtio.c): what the devices say as Linux's input events arrives
+ * An emulator's pointer and keyboard (drivers/input/virtio_input.c, on board/virtio.c): what the devices say as Linux's input events arrives
  * as touches and buttons (<sys/board/input.h>), in its order, and every buffer goes back to the device.
  *
  *   virtio_input_test SCENARIO

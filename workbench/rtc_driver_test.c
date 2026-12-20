@@ -20,7 +20,7 @@ uint32_t darwin_test_rd(vm_offset_t address) { return spmi_model_rd(address); }
 void darwin_test_wr(vm_offset_t address, uint32_t value) { spmi_model_wr(address, value); }
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 
-/* the one lock of the bus is the buttons' driver's (drivers/board/buttons.c): here, that it is taken and given back */
+/* the one lock of the bus is the buttons' driver's (drivers/input/buttons.c): here, that it is taken and given back */
 static int bus_held;
 void darwin_spmi_lock(void) { bus_held++; }
 void darwin_spmi_unlock(void) { bus_held--; }
