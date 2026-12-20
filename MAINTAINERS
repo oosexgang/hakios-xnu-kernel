@@ -14,6 +14,8 @@ F:	fs/apfs/
 F:	fs/ramfs/
 F:	tools/apfs/
 F:	drivers/board/image.c
+F:	drivers/board/firmware.h
+F:	drivers/board/firmware.c
 F:	drivers/board/apfs_check.c
 F:	drivers/board/sparse.c
 F:	include/board/apfs_check.h
@@ -22,6 +24,7 @@ F:	include/board/virtio_blk.h
 T:	workbench/apfs_image_test.sh
 T:	workbench/image_file_test.c (run by workbench/apfs_image_test.sh)
 T:	workbench/sparse_driver_test.c
+T:	workbench/firmware_test.c
 D:	Documentation/ram-budget.md
 
 AUDIO
