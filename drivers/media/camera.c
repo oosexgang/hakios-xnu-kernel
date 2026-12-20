@@ -3640,12 +3640,12 @@ camdev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		error = uiomove((caddr_t)at, (int)n, uio);
 		t2 = mach_absolute_time();
 		if (f.sequence <= 3 || f.sequence % 300 == 0) {
-			uint64_t a, b;
+			uint64_t forgotten, copied;
 
-			absolutetime_to_nanoseconds(t1 - t0, &a);
-			absolutetime_to_nanoseconds(t2 - t1, &b);
+			absolutetime_to_nanoseconds(t1 - t0, &forgotten);
+			absolutetime_to_nanoseconds(t2 - t1, &copied);
 			say("camera: frame %llu read: %u bytes, the caches' lines forgotten in %llu us, copied in %llu us\n", f.sequence, n,
-			    a / 1000, b / 1000);
+			    forgotten / 1000, copied / 1000);
 		}
 	}
 	lck_mtx_lock(&darwin_lock);

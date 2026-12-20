@@ -2420,7 +2420,8 @@ DarwinGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments
 		IOLockLock(gGPULock);
 		patience = (r.cpuPrep.op & MSM_PREP_NOSYNC) ? 0 : millisecondsUntil(&r.cpuPrep.timeout);
 		{
-			struct gpu_buffer * b = buffer(r.cpuPrep.handle);
+			b = buffer(r.cpuPrep.handle);
+
 			uint32_t fence = b != NULL ? b->fence : darwin_gpu_last();
 			bool done;
 
