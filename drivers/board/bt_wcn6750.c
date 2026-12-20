@@ -52,6 +52,7 @@
 #include "mmio.h"
 #include "time.h"
 #include "qcom_cc.h"
+#include "soc.h"
 #include "bt_hci.h"
 #include "bt_wcn6750_qca.h"
 
@@ -61,10 +62,7 @@ extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler
 extern void gic_v3_spi_detach(uint32_t intid);
 extern void gic_v3_spi_mask(uint32_t intid);
 extern void gic_v3_spi_unmask(uint32_t intid);
-extern void darwin_rpmh_lock(void);
-extern void darwin_rpmh_unlock(void);
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
-extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
 extern kern_return_t thread_terminate(thread_t thread);
 extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);   /* board/image.c */
 
@@ -77,8 +75,6 @@ extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint6
 #define QUP_SIZE                0x2000UL
 #define GCC_SIZE                0x1f0000UL
 #define TLMM_SIZE               0x100000UL
-#define CMD_DB_SIZE             0x20000UL
-#define RSC_SIZE                0x10000UL
 #define UART_INTID              (32 + 608)      /* dt: interrupts-extended <&intc GIC_SPI 608 IRQ_TYPE_LEVEL_HIGH> */
 
 #define PIN_CTS                 28
@@ -177,43 +173,21 @@ extern const uint8_t *darwin_image_file(const char *dir, const char *name, uint6
 #define UART_RX_WM              2               /* words in the RX FIFO that interrupt (qcom_geni_serial.c) */
 #define BAUD_START              115200u         /* the controller's ROM's, and the host's until bt_baud= says more */
 
-/* RPMh (cmd-db.c, rpmh-rsc.c): the regulators by name, written through the first "active" command slot set */
-#define TCS(r)                  (rsc + 0xd00 + (r))
-#define TCS_IRQ_ENABLE          0x00
-#define TCS_IRQ_STATUS          0x04
-#define TCS_IRQ_CLEAR           0x08
-#define TCS_WAIT_FOR_COMPLETION 0x10
-#define TCS_CONTROL             0x14
-#define TCS_CONTROL_ENABLE      (1u << 16)
-#define TCS_CONTROL_TRIGGER     (1u << 24)
-#define TCS_STATUS              0x18            /* 0 while busy */
-#define TCS_CMD_ENABLE          0x1c
-#define TCS_CMD_MSGID(n)        (0x30 + 20 * (n))
-#define TCS_CMD_ADDR(n)         (0x34 + 20 * (n))
-#define TCS_CMD_DATA(n)         (0x38 + 20 * (n))
-#define MSGID_WRITE_4_BYTES     0x10008
-#define MSGID_RESPONSE          0x100
-#define VRM_VOLTAGE             0
-#define VRM_ENABLE              4
-#define VRM_MODE                8
-#define VRM_MODE_LDO_HPM        7
-
 static const struct supply {
 	const char *name;               /* in the command database */
 	uint32_t millivolts;
-	bool ldo;
 	const char *what;
 } supplies[] = {
-	{ "ldob19", 1800, true, "vdd-io (PM7325 L19)" },
-	{ "smpb7", 824, false, "vdd-aon, -dig, -rfacmn, -rfa-0p8 (PM7325 S7)" },
-	{ "smpb1", 1872, false, "vdd-rfa1 (PM7325 S1)" },
-	{ "smpb8", 1256, false, "vdd-rfa2 (PM7325 S8)" },
-	{ "smpc1", 2200, false, "vdd-ipa-2p2 (PM8350C S1)" },
-	{ "ldoc11", 2800, true, "vdd-asd (PM8350C L11)" },
+	{ "ldob19", 1800, "vdd-io (PM7325 L19)" },
+	{ "smpb7", 824, "vdd-aon, -dig, -rfacmn, -rfa-0p8 (PM7325 S7)" },
+	{ "smpb1", 1872, "vdd-rfa1 (PM7325 S1)" },
+	{ "smpb8", 1256, "vdd-rfa2 (PM7325 S8)" },
+	{ "smpc1", 2200, "vdd-ipa-2p2 (PM8350C S1)" },
+	{ "ldoc11", 2800, "vdd-asd (PM8350C L11)" },
 };
 #define SUPPLIES                (sizeof(supplies) / sizeof(supplies[0]))
 
-static vm_offset_t se, qup, gcc, tlmm, cmd_db, rsc;
+static vm_offset_t se, qup, gcc, tlmm;
 static int level;                       /* bt= */
 
 /*
@@ -282,115 +256,17 @@ static const unsigned pins[6] = { PIN_CTS, PIN_RFR, PIN_TX, PIN_RX, PIN_BT_EN, P
 
 /* ---- the supplies (RPMh) ------------------------------------------------------------------------------------ */
 
-struct cmd_db_slave {
-	uint16_t id, header_offset, data_offset, count, version, reserved[3];
-};
-struct cmd_db_header {
-	uint32_t version;
-	uint8_t magic[4];
-	struct cmd_db_slave slave[8];
-	uint32_t checksum, reserved;
-	uint8_t data[];
-};
-struct cmd_db_entry {
-	char id[8];
-	uint32_t priority[2];
-	uint32_t address;
-	uint16_t length, offset;
-};
-
-/* A resource's RPMh address by its name in the command database the boot loader left; 0: none */
-static uint32_t
-rpmh_address(const char *name)
-{
-	const struct cmd_db_header *db = (const struct cmd_db_header *)cmd_db;
-	char id[8] = { 0 };
-
-	if (db->magic[0] != 0xdb || db->magic[1] != 0x30 || db->magic[2] != 0x03 || db->magic[3] != 0x0c) {
-		return 0;
-	}
-	strlcpy(id, name, sizeof(id));
-	for (unsigned s = 0; s < 8; s++) {
-		const struct cmd_db_slave *slave = &db->slave[s];
-		const struct cmd_db_entry *entry = (const struct cmd_db_entry *)(db->data + slave->header_offset);
-
-		if (slave->id == 0 || slave->header_offset >= CMD_DB_SIZE - 0x1000 || slave->count > 512 ||
-		    slave->header_offset + (uint32_t)slave->count * sizeof(*entry) > CMD_DB_SIZE - sizeof(*db)) {
-			continue;
-		}
-		for (unsigned i = 0; i < slave->count; i++) {
-			if (memcmp(entry[i].id, id, sizeof(id)) == 0) {
-				return entry[i].address;
-			}
-		}
-	}
-	return 0;
-}
-
+/* Every supply is in RPMh's list, and a regulator ("VRM", 4 in bits 18:16) */
 static bool
-rpmh_wait(uint32_t reg, uint32_t mask, uint32_t value)
-{
-	for (int i = 0; i < 2000; i++) {
-		if ((rd(TCS(reg)) & mask) == value) {
-			return true;
-		}
-		sleep_us(100);
-	}
-	say("bt: RPMh: register %#x stays %#x\n", reg, rd(TCS(reg)));
-	return false;
-}
-
-/* Up to three writes to RPMh, done when this returns true (as board/fts.c, under the slot set's lock) */
-static bool
-rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
-{
-	uint32_t irq_enable;
-	bool done;
-
-	darwin_rpmh_lock();
-	irq_enable = rd(TCS(TCS_IRQ_ENABLE));
-	for (int i = 0; rd(TCS(TCS_STATUS)) == 0; i++) {
-		if (i > 2000) {
-			darwin_rpmh_unlock();
-			say("bt: RPMh: the command slots stay busy\n");
-			return false;
-		}
-		sleep_us(100);
-	}
-	wr(TCS(TCS_CONTROL), rd(TCS(TCS_CONTROL)) & ~TCS_CONTROL_TRIGGER);
-	wr(TCS(TCS_CONTROL), rd(TCS(TCS_CONTROL)) & ~TCS_CONTROL_ENABLE);
-	wr(TCS(TCS_IRQ_CLEAR), 1);
-	for (unsigned i = 0; i < count; i++) {
-		wr(TCS(TCS_CMD_MSGID(i)), MSGID_WRITE_4_BYTES | MSGID_RESPONSE);
-		wr(TCS(TCS_CMD_ADDR(i)), address[i]);
-		wr(TCS(TCS_CMD_DATA(i)), data[i]);
-	}
-	wr(TCS(TCS_WAIT_FOR_COMPLETION), (1u << count) - 1);
-	wr(TCS(TCS_CMD_ENABLE), (1u << count) - 1);
-	wr(TCS(TCS_IRQ_ENABLE), irq_enable | 1);        /* (the status bit follows the enable; the interrupt stays masked) */
-	wr(TCS(TCS_CONTROL), TCS_CONTROL_ENABLE);
-	wr(TCS(TCS_CONTROL), TCS_CONTROL_ENABLE | TCS_CONTROL_TRIGGER);
-	done = rpmh_wait(TCS_IRQ_STATUS, 1, 1);
-	wr(TCS(TCS_CONTROL), rd(TCS(TCS_CONTROL)) & ~TCS_CONTROL_TRIGGER);
-	wr(TCS(TCS_CONTROL), rd(TCS(TCS_CONTROL)) & ~TCS_CONTROL_ENABLE);
-	wr(TCS(TCS_CMD_ENABLE), 0);
-	wr(TCS(TCS_WAIT_FOR_COMPLETION), 0);
-	wr(TCS(TCS_IRQ_CLEAR), 1);
-	wr(TCS(TCS_IRQ_ENABLE), irq_enable);
-	darwin_rpmh_unlock();
-	return done;
-}
-
-/* Every supply found in the command database, and a regulator ("VRM", 4 in bits 19:16) */
-static bool
-supplies_known(uint32_t addresses[SUPPLIES])
+supplies_known(void)
 {
 	bool all = true;
 
 	for (unsigned i = 0; i < SUPPLIES; i++) {
-		addresses[i] = rpmh_address(supplies[i].name);
-		say("bt: supply %s, %s: RPMh %#x\n", supplies[i].name, supplies[i].what, addresses[i]);
-		if (addresses[i] == 0 || (addresses[i] >> 16 & 0xf) != 4) {
+		const uint32_t address = darwin_soc_rpmh_address(supplies[i].name);
+
+		say("bt: supply %s, %s: RPMh %#x\n", supplies[i].name, supplies[i].what, address);
+		if (address == 0 || (address >> 16 & 0x7) != 4) {
 			say("bt: %s is no regulator RPMh knows\n", supplies[i].name);
 			all = false;
 		}
@@ -399,14 +275,14 @@ supplies_known(uint32_t addresses[SUPPLIES])
 }
 
 static bool
-supplies_on(const uint32_t addresses[SUPPLIES])
+supplies_on(void)
 {
 	for (unsigned i = 0; i < SUPPLIES; i++) {
-		uint32_t address[3] = { addresses[i] + VRM_VOLTAGE, addresses[i] + VRM_ENABLE, addresses[i] + VRM_MODE };
-		uint32_t data[3] = { supplies[i].millivolts, 1, VRM_MODE_LDO_HPM };
+		uint32_t voted;         /* (never withdrawn: see cleanup()) */
+		const char *const problem = darwin_soc_regulator_on(supplies[i].name, supplies[i].millivolts, &voted);
 
-		if (!rpmh_write(address, data, supplies[i].ldo ? 3 : 2)) {
-			say("bt: supply %s not switched on\n", supplies[i].name);
+		if (problem != NULL) {
+			say("bt: supply %s not switched on: %s\n", supplies[i].name, problem);
 			return false;
 		}
 	}
@@ -1376,7 +1252,7 @@ power_down(void)
 
 /* What is there, nothing written */
 static bool
-look(uint32_t addresses[SUPPLIES])
+look(void)
 {
 	for (unsigned i = 0; i < 6; i++) {
 		uint32_t cfg = rd(GPIO_CFG(pins[i]));
@@ -1393,13 +1269,12 @@ look(uint32_t addresses[SUPPLIES])
 	} else {
 		say("bt: serial engine 7's clocks are off: its registers are read once they are on\n");
 	}
-	return supplies_known(addresses);
+	return supplies_known();
 }
 
 static void
 bt_thread(__unused void *argument, __unused wait_result_t result)
 {
-	uint32_t addresses[SUPPLIES];
 	struct bt_qca_version v = { 0 };
 	static const uint8_t getver[] = { 1, 0x00, 0xfc, 1, BT_QCA_VERSION_REQUEST };
 	int fw = 1;
@@ -1414,14 +1289,12 @@ bt_thread(__unused void *argument, __unused wait_result_t result)
 		qup = ml_io_map(board->bt_wcn6750.wrapper, QUP_SIZE);
 		gcc = ml_io_map(board->clocks.gcc, GCC_SIZE);
 		tlmm = ml_io_map(board->pins.tlmm, TLMM_SIZE);
-		cmd_db = ml_io_map_wcomb(board->rpmh.cmd_db, CMD_DB_SIZE);
-		rsc = ml_io_map(board->rpmh.rsc, RSC_SIZE);
 	}
-	if (!se || !qup || !gcc || !tlmm || !cmd_db || !rsc) {
+	if (!se || !qup || !gcc || !tlmm) {
 		say("bt: a block could not be mapped\n");
 		goto done;
 	}
-	if (!look(addresses) || level == -1) {
+	if (!look() || level == -1) {
 		goto done;
 	}
 	/* the controller held in reset while the UART is set up and tried on its own */
@@ -1431,7 +1304,7 @@ bt_thread(__unused void *argument, __unused wait_result_t result)
 	 * pinctrl and Linux's sc7280 boards have it. Without the pull it floats while the controller is in reset.) */
 	gpio_configure(PIN_SW_CTRL, 0, PULL_DOWN, 2, false);
 	en_changed = true;
-	if (!supplies_on(addresses)) {
+	if (!supplies_on()) {
 		goto failed;
 	}
 	sampling = (rd(qup + QUP_HW_VER) >= 0x20050000) ? 16 : 32;     /* (halved from QUP 2.5 on: qcom_geni_serial.c) */
