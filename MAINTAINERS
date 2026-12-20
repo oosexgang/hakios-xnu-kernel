@@ -362,6 +362,8 @@ F:	drivers/board/glink.c
 F:	drivers/board/glink.h
 F:	drivers/board/qrtr_frame.h
 F:	drivers/board/qmi_message.h
+F:	drivers/board/qmi_client.h
+F:	drivers/board/qmi_client.c
 F:	drivers/board/option.h
 F:	drivers/board/qrtr_router.c
 F:	drivers/board/qrtr_router.h
@@ -389,6 +391,7 @@ T:	workbench/glink_test.c
 T:	workbench/smmu_space_test.c
 T:	workbench/qrtr_frame_test.c
 T:	workbench/qmi_message_test.c
+T:	workbench/qmi_client_test.c
 T:	workbench/qrtr_router_test.c
 T:	workbench/qmi/run.sh
 
