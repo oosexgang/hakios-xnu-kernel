@@ -1,5 +1,5 @@
 /*
- * What libdeflate allocates its decompressor with (apfs_deflate.c gives it these two): apfs_lib.c has them, which knows how
+ * What libdeflate allocates its decompressor with (apfs_deflate.c gives it these two): apfs_compressed.c has them, which knows how
  * the side it is built for allocates, the kernel or the tool on the build machine.
  */
 #ifndef _MISCFS_APFS_APFS_DEFLATE_H_
