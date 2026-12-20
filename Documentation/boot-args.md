@@ -10,7 +10,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 - Pass them with `--boot-arg NAME=VALUE` to the boot tool, or in the loader's command line.
 - An argument that is not given leaves its feature off unless the text says otherwise: drivers of a phone's
   hardware do nothing until asked.
-- 11 arguments have no comment naming them yet and show "—".
+- 12 arguments have no comment naming them yet and show "—".
 - To document an argument, write a comment with `name=` in it next to where it is read, then run `make docs`.
 - Apple's own boot arguments (`debug=`, `serial=`, `-v` ...) work as in any XNU and are not listed.
 
@@ -153,15 +153,15 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 | Argument | What the source says |
 | --- | --- |
-| `fb_beat` | fb_beat=0: at once): frames then follow each other at an even pace whatever each took to draw, as long as there is one for every beat. |
+| `fb_beat` | — |
 | `fb_calm_hz` | fb_calm_hz=N (60; 0: no limit): frames a second at most while no finger has been on the screen for CALM_AFTER_MS, when the display refreshes faster. |
-| `fb_diff` | fb_diff=1: which pixels of the panel each frame changed (it costs: the panel's memory is slow to read) |
+| `fb_diff` | Drawn here (a recording, fb_diff; a video's layer of two planes is one more layer). |
 | `fb_double` | fb_double=1: the frame is scaled into a copy in ordinary memory first and copied to the panel's memory afterwards. |
 | `fb_filter` | fb_filter=0: the picture is scaled to the panel nearest neighbour, as it once was. |
 | `fb_flip` | Flipping (boot-arg fb_flip, 1 by default where the board names the pipe the firmware scans its framebuffer out through, soc: [display] scanout_pipe, ctl0; board: [screen] flip_region). |
-| `fb_fps` | and second by second ("fps:" lines, fb_fps=1, the default): the frames shown in it, the time they moved (the frame-to-frame times under FRAME_PAUSE), the longest of those, how many were over 20 ms (a refresh missed at 60 a second) and over 34 (two missed) |
+| `fb_fps` | fb_fps (1, the default): a line a second while something moves, the frames shown in it ("fps:") |
 | `fb_hz` | 60 Hz (boot-arg fb_hz=N: at N), with one colour mode, 8-bit RGB. |
-| `fb_queue` | By default two frames may wait (boot-arg fb_queue=1: one, as before): CoreAnimation draws on a clock of its own, and a SwapEnd held past its next tick makes that tick late, the clock going on from there (rc.jobs.fps: 28% of the frames over 16.7 ms with two, 33% with one). |
+| `fb_queue` | Frame it waited for (fb_queue). |
 | `fb_scan` | The panel's own refresh (boot-arg fb_scan, on by default; drivers/video/display_scan.c says where it is read from). |
 | `fb_scan_lead` | fb_scan_lead=US: the first lead from a frame's start to its target, 1000 to 8000 microseconds (default 2000) |
 | `fb_scanout` | fb_scanout (1 by default, with flipping): a frame that is the window server's one surface over the whole display, made in one piece for it (MiniIOSurfaceSetScanout), is not copied at all -- the pipe fetches the surface itself and its scaler stretches it to the panel, as Android's display driver show… |

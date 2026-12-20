@@ -217,6 +217,8 @@ F:	drivers/iokit/BoardGPU.cpp
 F:	drivers/iokit/MiniIOSurface.cpp
 F:	drivers/iokit/MiniIOSurface.h
 F:	drivers/iokit/MiniIOMobileFramebuffer.cpp
+F:	drivers/iokit/MiniIOMobileFramebuffer.h
+F:	drivers/iokit/MiniIOMobileFramebufferUserClient.cpp
 F:	drivers/iokit/MiniIOAccelerator.cpp
 F:	graphics/arcturus/
 T:	workbench/adreno_address_test.c
