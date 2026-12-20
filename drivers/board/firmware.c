@@ -30,12 +30,22 @@ firmware_lookup(const char *root, const char *name, char *path, size_t room)
 	return vnode;
 }
 
+/* How large it is; 0: that cannot be had. */
+static uint64_t
+firmware_vnode_size(vnode_t vnode)
+{
+	struct vnode_attr attributes;
+
+	VATTR_INIT(&attributes);
+	VATTR_WANTED(&attributes, va_data_size);
+	return vnode_getattr(vnode, &attributes, vfs_context_kernel()) == 0 ? attributes.va_data_size : 0;
+}
+
 /* The file of the root, read into memory of the caller's. */
 static bool
 firmware_read_root(struct darwin_firmware *file, const char *root, const char *name, uint64_t most)
 {
 	const vfs_context_t context = vfs_context_kernel();
-	struct vnode_attr attributes;
 	char path[256];
 	int left = 0, error;
 	uint8_t *data;
@@ -45,14 +55,11 @@ firmware_read_root(struct darwin_firmware *file, const char *root, const char *n
 	if (vnode == NULLVP) {
 		return false;
 	}
-	VATTR_INIT(&attributes);
-	VATTR_WANTED(&attributes, va_data_size);
-	error = vnode_getattr(vnode, &attributes, context);
-	size = error == 0 ? attributes.va_data_size : 0;
+	size = firmware_vnode_size(vnode);
 	/* (INT_MAX: vn_rdwr() takes no more at once) */
 	if (size == 0 || size > MIN(most, (uint64_t)INT_MAX)) {
 		vnode_put(vnode);
-		darwin_say("firmware: %s: %llu bytes, where 1 to %llu are taken (error %d)\n", path, size, most, error);
+		darwin_say("firmware: %s: %llu bytes, where 1 to %llu are taken\n", path, size, most);
 		return false;
 	}
 	data = kalloc_data((vm_size_t)size, Z_WAITOK);
@@ -105,19 +112,22 @@ darwin_firmware_from(const struct darwin_firmware *file)
 }
 
 bool
-darwin_firmware_exists(const char *root, const char *name)
+darwin_firmware_exists(const char *root, const char *name, uint64_t *size)
 {
 	char path[256];
-	uint64_t size;
+	uint64_t found = 0;
 	vnode_t vnode;
 
-	if (darwin_image_file("fw", name, &size, NULL) != NULL) {
-		return true;
+	if (darwin_image_file("fw", name, &found, NULL) == NULL) {
+		vnode = firmware_lookup(root, name, path, sizeof(path));
+		if (vnode == NULLVP) {
+			return false;
+		}
+		found = firmware_vnode_size(vnode);
+		vnode_put(vnode);
 	}
-	vnode = firmware_lookup(root, name, path, sizeof(path));
-	if (vnode == NULLVP) {
-		return false;
+	if (size != NULL) {
+		*size = found;
 	}
-	vnode_put(vnode);
 	return true;
 }
