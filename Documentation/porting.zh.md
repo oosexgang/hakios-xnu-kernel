@@ -356,7 +356,8 @@ tools/device.py add --from ../mido                                   # 或者从
   工作量最大的部分。拥有这些部件的手机之间的所有差异都是数据：
   - 在 SoC 文件中：各模块的位置（`pins { }`、`clocks { }`、`rpmh { }`、`ipc { }`、`lpass { }`、
     `camera { }`），麦克风 SoundWire 的 LPASS 引脚（`lpass { }` 的 `swr-tx-pins`），以及这些部件的 DMA 所用的
-    SMMU 流（`smmu { }` 的 `audio-stream`、`wifi-stream`、`camera-stream`）；
+    SMMU 流（`smmu { }` 的 `audio-stream`、`wifi-stream`、`camera-stream`，传感器中枢和移动数据则是
+    `sensors-stream`、`ipa-stream`、`ipa-uc-stream`）；
   - 在板级文件中：扬声器的总线、地址、声音引脚和 TDM 接口（`speaker { }`），编解码器的复位（`mic { }`），射频的
     引脚、供电和固件文件（`wifi { }`），以及摄像头（`camera { }`：给它们供电的 PMIC，以及每个传感器一个
     `sensor@N` 节点，含芯片型号、引脚、MCLK、CSI 接收器、供电和对焦马达的供电）。

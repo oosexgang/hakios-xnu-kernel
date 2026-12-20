@@ -1834,6 +1834,12 @@ class DeviceTree(Sandbox):
             qcom,msm-audio-ion { compatible = "qcom,msm-audio-ion"; iommus = <SMMU0x1801 0x00>; };
             remoteproc-wpss@8a00000 { qcom,firmware-name = "wpss"; iommus = <SMMU0x1c00 0x01>; };
             msm_cam_smmu_ife { compatible = "qcom,msm-cam-smmu-cb"; iommus = <SMMU0x800 0x4e0>, <SMMU0x820 0x4e0>; };
+            qcom,msm_fastrpc_compute_cb1 { compatible = "qcom,msm-fastrpc-compute-cb"; label = "cdsprpc-smd"; iommus = <SMMU0x11a1 0x420>; };
+            qcom,msm_fastrpc_compute_cb9 { compatible = "qcom,msm-fastrpc-compute-cb"; label = "adsprpc-smd"; qcom,secure-context-bank;
+                iommus = <SMMU0x1809 0x0>; };
+            qcom,msm_fastrpc_compute_cb10 { compatible = "qcom,msm-fastrpc-compute-cb"; label = "adsprpc-smd"; iommus = <SMMU0x1803 0x0>; };
+            ipa_smmu_ap { compatible = "qcom,ipa-smmu-ap-cb"; iommus = <SMMU0x480 0x0>; };
+            ipa_smmu_uc { compatible = "qcom,ipa-smmu-uc-cb"; iommus = <SMMU0x482 0x0>; };
             spi@a94000 { compatible = "qcom,spi-geni"; reg = <0xa94000 0x4000>;
                 touch@0 { spi-max-frequency = <0x5f5e10>; goodix,reset-gpio = <&tlmm 105 0>; goodix,irq-gpio = <&tlmm 81 0x2008>;
                     goodix,panel-max-x = <10800>; goodix,panel-max-y = <24000>; }; }; };"""
@@ -1842,7 +1848,8 @@ class DeviceTree(Sandbox):
                            ('0x05 ', '/ { apps-smmu@15000000 { compatible = "qcom,qsmmu-v500"; reg = <0x15000000 0x100000>; };')):
             soc, board, notes = devicetree.from_dts(head + parts.replace('SMMU', smmu))
             self.assertEqual(soc['smmu'], {'apps': 0x15000000, 'audio_stream': [0x1801, 0], 'wifi_stream': [0x1c00, 1],
-                                           'camera_stream': [0x800, 0x4e0]}, smmu)
+                                           'camera_stream': [0x800, 0x4e0], 'sensors_stream': [0x1803, 0],
+                                           'ipa_stream': [0x480, 0], 'ipa_uc_stream': [0x482, 0]}, smmu)
             self.assertEqual(board['touch']['coordinates'], [10800, 24000])
         soc, board, notes = devicetree.from_dts("""/ { spi@a94000 { compatible = "qcom,spi-geni"; reg = <0xa94000 0x4000>;
             touch@0 { spi-max-frequency = <1>; focaltech,reset-gpio = <&tlmm 105 0>; focaltech,irq-gpio = <&tlmm 81 0>;

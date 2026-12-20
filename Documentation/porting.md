@@ -385,7 +385,8 @@ Stated plainly, so nobody finds out the hard way:
   phone. Everything that differs between phones with those parts is data:
   - in the SoC file: where the blocks are (`pins { }`, `clocks { }`, `rpmh { }`, `ipc { }`, `lpass { }`,
     `camera { }`), the LPASS pins of the microphones' SoundWire (`lpass { }` `swr-tx-pins`), and the
-    SMMU streams the parts' DMA comes in on (`smmu { }` `audio-stream`, `wifi-stream`, `camera-stream`);
+    SMMU streams the parts' DMA comes in on (`smmu { }` `audio-stream`, `wifi-stream`, `camera-stream`,
+    and for the sensor hub and mobile data `sensors-stream`, `ipa-stream`, `ipa-uc-stream`);
   - in the board file: the speakers' bus, addresses and sound pins and the TDM interface
     (`speaker { }`), the codec's reset (`mic { }`), the radio's pins, supplies and firmware files
     (`wifi { }`), and the cameras (`camera { }`: the PMIC that feeds them, and a `sensor@N` node for each

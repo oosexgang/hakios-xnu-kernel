@@ -174,7 +174,7 @@ struct darwin_board {
 	struct {
 		uint32_t apps;
 		/* the streams parts' DMA comes in on: ID and mask (the device tree's iommus); 0, 0: not said */
-		uint16_t audio_stream[2], wifi_stream[2], camera_stream[2];
+		uint16_t audio_stream[2], wifi_stream[2], camera_stream[2], sensors_stream[2], ipa_stream[2], ipa_uc_stream[2];
 	} smmu;
 
 	/* the camera subsystem's blocks (soc: camera { }) */

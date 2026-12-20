@@ -1312,8 +1312,8 @@ ipa_hardware_init(void)
 }
 
 /*
- * The IPA reaches memory through the application processors' SMMU (dt of Linux: iommus 0x480 and
- * 0x482 of apps_smmu), where a stream nobody matches faults, and the hypervisor grants no bypass
+ * The IPA reaches memory through the application processors' SMMU (the SoC file's smmu { }: ipa-stream,
+ * and ipa-uc-stream of its microcontroller; 0x480 and 0x482 on an SM7325), where a stream nobody matches faults, and the hypervisor grants no bypass
  * (tried on 24 October: the S2CR stayed "fault"). So, as the Wi-Fi's radio has, a space of its own
  * (board/smmu_space.h). The IPA, though, is shown memory as it is: the DDR from 0x80000000 (the
  * shared memory, the modem's memory, our buffers) onto itself, uncached, and 2 MB with the SoC's
@@ -1327,9 +1327,6 @@ ipa_hardware_init(void)
  * gives the IPA's streams the mask 0, so each takes a match register of its own, with the mask 0,
  * both sending to the one context.
  */
-#define IPA_STREAM_DEFAULT      0x480u
-#define IPA_STREAM_UC_DEFAULT   0x482u          /* the IPA's microcontroller: its own match register */
-static uint32_t ipa_stream = IPA_STREAM_DEFAULT, ipa_stream_uc = IPA_STREAM_UC_DEFAULT;  /* dt: iommus of ipa_smmu_ap and ipa_smmu_uc */
 static uint64_t ipa_space_ddr = 0x80000000ull;  /* where DDR starts in the SoC's map (dt: memory): a gigabyte from here, as it is */
 #define IPA_IMEM_DEFAULT        0x14600000u   /* the 2 MB block that holds the SoC internal memory (dt: qcom,msm-imem) */
 static uint32_t ipa_imem = IPA_IMEM_DEFAULT;
@@ -1342,9 +1339,18 @@ static struct darwin_smmu_space ipa_space = { .who = "mpss: ipa", .say = say, .l
 static void
 ipa_space_on(void)
 {
+	const struct darwin_board *board = darwin_board();
+
+	if (board->smmu.ipa_stream[0] == 0 || board->smmu.ipa_uc_stream[0] == 0) {
+		tell("mpss: %u: the SoC file does not say which streams of the SMMU the IPA comes in on (smmu { } ipa-stream, ipa-uc-stream): "
+		    "it is shown no memory\n", step);
+		return;
+	}
 	lck_mtx_lock(&darwin_smmu_lock);
-	ipa_space.stream[0].id = ipa_stream;
-	ipa_space.stream[1].id = ipa_stream_uc;
+	ipa_space.stream[0].id = board->smmu.ipa_stream[0];
+	ipa_space.stream[0].mask = board->smmu.ipa_stream[1];
+	ipa_space.stream[1].id = board->smmu.ipa_uc_stream[0];
+	ipa_space.stream[1].mask = board->smmu.ipa_uc_stream[1];
 	if (!ipa_space.on && darwin_smmu_find(&ipa_space) &&
 	    darwin_smmu_map(&ipa_space, ipa_space_ddr, ipa_space_ddr, (uint64_t)IPA_DDR_GIGABYTES << 30, SMMU_MEMORY) &&
 	    darwin_smmu_map(&ipa_space, ipa_imem, ipa_imem, 0x200000, SMMU_REGISTERS)) {
@@ -5167,8 +5173,6 @@ soc_override(void)
 	PE_parse_boot_argn("soc_cmd_db", &cmd_db_phys, sizeof(cmd_db_phys));
 	PE_parse_boot_argn("soc_mpss_mem", &mpss_memory, sizeof(mpss_memory));
 	PE_parse_boot_argn("soc_imem", &ipa_imem, sizeof(ipa_imem));
-	PE_parse_boot_argn("soc_ipa_stream", &ipa_stream, sizeof(ipa_stream));
-	PE_parse_boot_argn("soc_ipa_stream_uc", &ipa_stream_uc, sizeof(ipa_stream_uc));
 	PE_parse_boot_argn("soc_pas_mpss", &pas_mpss, sizeof(pas_mpss));
 	PE_parse_boot_argn("soc_pas_ipa", &pas_ipa, sizeof(pas_ipa));
 	if (said != 0 || smem_phys != SMEM_PHYS_DEFAULT || mpss_memory != MPSS_MEMORY_DEFAULT) {

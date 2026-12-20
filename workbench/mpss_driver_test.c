@@ -130,7 +130,7 @@ host_strnstr(const char *s, const char *find, size_t slen)
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.h"
-static struct darwin_board the_board = { .smmu = { .apps = APPS_SMMU_AT } };
+static struct darwin_board the_board = { .smmu = { .apps = APPS_SMMU_AT, .ipa_stream = { 0x480, 0 }, .ipa_uc_stream = { 0x482, 0 } } };
 const struct darwin_board *darwin_board(void) { return &the_board; }
 #include "board/nas.c"
 #include "board/glink.c"                  /* (the engine, for the link of mpss.c) */
@@ -599,6 +599,10 @@ ipa_streams(void)
 		global[SMMU_S2CR(n) / 4] = n;
 	}
 	global[SMMU_S2CR(3) / 4] = global[SMMU_S2CR(4) / 4] = 2u << 16;
+	the_board.smmu.ipa_uc_stream[0] = 0;
+	ipa_space_on();
+	CHECK(!ipa_space.on && strstr(log_text, "ipa-uc-stream") != NULL, "a SoC file that does not name a stream: said, nothing set up");
+	the_board.smmu.ipa_uc_stream[0] = 0x482;
 	ipa_space_on();
 	CHECK(ipa_space.on && ipa_space.context == 3, "on: %s", log_text);
 	CHECK(global[SMMU_SMR(3) / 4] == (1u << 31 | 0x480) && global[SMMU_SMR(4) / 4] == (1u << 31 | 0x482) && global[SMMU_S2CR(3) / 4] == 3 &&
