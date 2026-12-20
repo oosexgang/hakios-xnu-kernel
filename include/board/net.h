@@ -4,7 +4,7 @@
  * The network interface Darwin uses here is made in bsd/dev/board/net.c with the kernel's own
  * interface KPI: Ethernet as far as the rest of the kernel and user space can tell. What carries
  * the frames is a "link", a driver of its own that knows nothing about interfaces: QEMU's virtio
- * network device today (drivers/net/darwin_virtio_net.c), the phone's radio or frames carried over
+ * network device today (drivers/board/virtio_net.c), the phone's radio or frames carried over
  * the boot loader's USB channel tomorrow. This is all the two know of each other.
  *
  * A link driver
@@ -24,7 +24,7 @@
 #include <sys/kpi_mbuf.h>
 
 #define DARWIN_NET_FRAME_MAX   1514
-#define DARWIN_NET_UNITS       2       /* en0: the radio (or virtio); en1: the modem's packets (darwin_cell.c) */
+#define DARWIN_NET_UNITS       2       /* en0: the radio (or virtio); en1: the modem's packets (drivers/board/cell.c) */
 
 struct darwin_net_link {
 	const char *    name;           /* for the log */

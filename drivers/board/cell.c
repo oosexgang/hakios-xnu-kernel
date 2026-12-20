@@ -2,14 +2,14 @@
  * en1: the modem's packets as a network interface Darwin will use.
  *
  * Darwin's own cellular interface (pdp_ip0) is made by its baseband stack, which is not here. What
- * is here is the kernel's Ethernet-looking interface (darwin_net.c) and configd, which treats an
+ * is here is the kernel's Ethernet-looking interface (drivers/board/net.c) and configd, which treats an
  * Ethernet interface whose link comes up the way it treats a USB Ethernet adapter: it runs DHCP
  * on it, takes the address, the router and the DNS servers it is given, and routes through it.
- * So the modem's IP packets (darwin_ipa.c, QMAP mux 1) are shown as Ethernet frames between two
+ * So the modem's IP packets (drivers/board/ipa.c, QMAP mux 1) are shown as Ethernet frames between two
  * made-up stations, the interface's and "the router's", and this file answers, in the kernel,
  * what the stack asks of the router: ARP for any address (everything is behind the router) and
  * DHCP with the data session's settings (the address and DNS servers the modem got from the
- * network, darwin_mpss.c, QMI WDS). Packets to the router go to the modem; packets from the modem
+ * network, drivers/board/mpss.c, QMI WDS). Packets to the router go to the modem; packets from the modem
  * come from the router. IPv6 is not carried (the session is IPv4).
  *
  * The mask and the router given to DHCP are not the modem's: a cellular session is a point-to-point
