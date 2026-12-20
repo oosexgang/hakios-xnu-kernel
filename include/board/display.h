@@ -1,6 +1,6 @@
 /*
- * The display, between its driver (drivers/iokit/MiniIOMobileFramebuffer.cpp), the light of its panel (drivers/board/backlight.c), the SoC's
- * registers that say what the panel is sent (drivers/board/display_scan.c), and who has something to show.
+ * The display, between its driver (drivers/iokit/MiniIOMobileFramebuffer.cpp), the light of its panel (drivers/video/backlight.c), the SoC's
+ * registers that say what the panel is sent (drivers/video/display_scan.c), and who has something to show.
  */
 #ifndef _SYS_BOARD_DISPLAY_H_
 #define _SYS_BOARD_DISPLAY_H_
@@ -19,7 +19,7 @@ void darwin_boot_progress(uint32_t done, uint32_t expected);
 /* If the panel has taken the frame flushed last, the surface that was on it before is let go: the GPU may draw into it again. */
 void darwin_display_poll_settle(void);
 
-/* ---- where the panel's own refresh is (drivers/board/display_scan.c) ---- */
+/* ---- where the panel's own refresh is (drivers/video/display_scan.c) ---- */
 
 bool darwin_display_scan_start(void);          /* the registers found and their clocks on: false where the board does not say where */
 bool darwin_display_scan(uint32_t *frame, uint32_t *line);     /* the frame counter, and the line it reads out now (1 between frames) */

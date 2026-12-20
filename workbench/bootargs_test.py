@@ -65,7 +65,7 @@ class Repository(unittest.TestCase):
 
     def test_the_arguments_of_the_newer_drivers_are_described(self):
         found = bootargs.collect()
-        for file, name in (('drivers/board/backlight.c', 'backlight'), ('drivers/power/thermal.c', 'thermal'),
+        for file, name in (('drivers/video/backlight.c', 'backlight'), ('drivers/power/thermal.c', 'thermal'),
                            ('drivers/power/thermal.c', 'th_trip')):
             self.assertTrue(found[file][name], f'{name} in {file} has no description')
 

@@ -1,5 +1,5 @@
 /*
- * The arithmetic of the backlight (drivers/board/backlight.c), apart from any hardware: what a level of
+ * The arithmetic of the backlight (drivers/video/backlight.c), apart from any hardware: what a level of
  * the brightness slider is on a panel, what the light around the phone asks for, how the light follows,
  * and the command that tells a DSI panel its brightness. Integers only (the kernel has no floating
  * point), no state, nothing of the kernel's: the same file is compiled by the host tests

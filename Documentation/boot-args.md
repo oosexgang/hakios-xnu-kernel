@@ -16,28 +16,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 ## Display, graphics and input
 
-### `drivers/board/backlight.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `backlight` | backlight=1 the profile's backend, read only: the DSI controller's version and state logged |
-| `bl_auto` | bl_auto=1 automatic brightness from the start |
-| `bl_backend` | bl_backend=dcs\|soft\|none |
-| `bl_bytes` | bl_bytes=1\|2 how many bytes the panel's 0x51 takes; bl_le=1: least significant first |
-| `bl_dsi` | bl_dsi=ADDRESS the DSI controller's registers (physical) |
-| `bl_floor` | bl_floor=N backend soft: what is kept of a pixel at level 0, of 256 (default 24) |
-| `bl_le` | bl_bytes=1\|2 how many bytes the panel's 0x51 takes; bl_le=1: least significant first |
-| `bl_level` | bl_level=N the level at boot (default 600) |
-| `bl_max` | bl_min= bl_max= the panel's numbers for the lowest and the highest brightness |
-| `bl_min` | bl_min= bl_max= the panel's numbers for the lowest and the highest brightness |
-
-### `drivers/board/display_scan.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `display_clocks` | display_clocks=1 three registers that say whether the display's clocks are on. |
-| `display_probe` | driver (drivers/iokit/MiniIOMobileFramebuffer.cpp, boot-arg fb_scan), and a look at all of it for a person (display_probe=1). |
-
 ### `drivers/board/drivers.c`
 
 | Argument | What the source says |
@@ -213,15 +191,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `speaker_probe` | ---- speaker_probe=N: a look ------------------------------------------------------------------------ |
-
-### `drivers/board/torch.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `torch` | What Darwin's flashlight is on this machine: the loader says the camera has a flash (with torch=N, /product/camera "flash": MobileGestalt's camera-flash, Control Center's flashlight button), and libdarwin-media.dylib in mediaserverd hands FigFlashlight, which finds no camera here, a device of ours w… |
-| `torch_mask` | torch_mask=N: LED channels driven (chenfeng switch mask 0x09: channels 0+3) |
-| `torch_max_s` | Limits, whatever asks: Android's current at most; with the boot-arg torch_max_s=N (1 to 3600), the light on for N s at a time at most, after which it stays off until it is asked for anew (0, then more). |
-| `torch_secs` | The light on once at Android's torch current for torch_secs (default 2), then off, every write read back |
 
 ### `drivers/board/virtio_sound.c`
 
@@ -753,6 +722,37 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `sensors` | The phone's sensors, from Qualcomm's sensor hub (SSC, "Snapdragon Sensor Core"): boot-arg sensors=1, with the audio DSP up (adsp=1), on whose router the hub is QMI service 400. |
+
+### `drivers/video/backlight.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `backlight` | backlight=1 the profile's backend, read only: the DSI controller's version and state logged |
+| `bl_auto` | bl_auto=1 automatic brightness from the start |
+| `bl_backend` | bl_backend=dcs\|soft\|none |
+| `bl_bytes` | bl_bytes=1\|2 how many bytes the panel's 0x51 takes; bl_le=1: least significant first |
+| `bl_dsi` | bl_dsi=ADDRESS the DSI controller's registers (physical) |
+| `bl_floor` | bl_floor=N backend soft: what is kept of a pixel at level 0, of 256 (default 24) |
+| `bl_le` | bl_bytes=1\|2 how many bytes the panel's 0x51 takes; bl_le=1: least significant first |
+| `bl_level` | bl_level=N the level at boot (default 600) |
+| `bl_max` | bl_min= bl_max= the panel's numbers for the lowest and the highest brightness |
+| `bl_min` | bl_min= bl_max= the panel's numbers for the lowest and the highest brightness |
+
+### `drivers/video/display_scan.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `display_clocks` | display_clocks=1 three registers that say whether the display's clocks are on. |
+| `display_probe` | driver (drivers/iokit/MiniIOMobileFramebuffer.cpp, boot-arg fb_scan), and a look at all of it for a person (display_probe=1). |
+
+### `drivers/video/torch.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `torch` | What Darwin's flashlight is on this machine: the loader says the camera has a flash (with torch=N, /product/camera "flash": MobileGestalt's camera-flash, Control Center's flashlight button), and libdarwin-media.dylib in mediaserverd hands FigFlashlight, which finds no camera here, a device of ours w… |
+| `torch_mask` | torch_mask=N: LED channels driven (chenfeng switch mask 0x09: channels 0+3) |
+| `torch_max_s` | Limits, whatever asks: Android's current at most; with the boot-arg torch_max_s=N (1 to 3600), the light on for N s at a time at most, after which it stays off until it is asked for anew (0, then more). |
+| `torch_secs` | The light on once at Android's torch current for torch_secs (default 2), then off, every write read back |
 
 ### `iokit/Kernel/IOUserClient.cpp`
 

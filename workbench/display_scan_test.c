@@ -1,5 +1,5 @@
 /*
- * What the display controller is doing, as it is read (drivers/board/display_scan.c), against a model of its clocks, the panel's interface and
+ * What the display controller is doing, as it is read (drivers/video/display_scan.c), against a model of its clocks, the panel's interface and
  * its two counters: nothing is read from a block without a clock, two clocks are turned on and nothing else is written, and a clock somebody
  * takes away later ends the reading for good.
  *
