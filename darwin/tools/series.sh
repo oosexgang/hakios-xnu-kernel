@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # darwin/tools/series.sh TAG "EXTRA ARGS" [...] : the phone taken to its fastboot from wherever it is (park), enter tried again until
 # it works, and the phone parked in its fastboot again at the end
 cd "$(dirname "$0")/../.." || exit

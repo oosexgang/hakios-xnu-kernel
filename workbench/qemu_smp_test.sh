@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The kernel on four processors in QEMU: all four started through PSCI and running, the kernel saying so to
 # programs; four threads of a program running side by side (on a computer with four processors of its own,
 # taking well under the time of one doing it all); eight threads taking turns under one lock without losing

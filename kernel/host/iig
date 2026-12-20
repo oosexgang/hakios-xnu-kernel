@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Stand-in for Apple's closed-source iig (DriverKit interface generator) on Linux, for xnu-12377.
 # kernel/deps/host/bin/iig takes its headers from the macOS 13.3 SDK (xnu-8796): xnu-12377's .iig
 # files added kernel methods (IOUserServer::Panic, IOService::SetPowerOverride/CreatePMAssertion, ...)

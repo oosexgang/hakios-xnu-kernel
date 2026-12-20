@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # clang's static analyzer on the user space this repository has for Darwin: the libraries put into
 # Darwin's processes and the programs of the small image (userland/userland/src, darwin/userland), against
 # the SDK the builds use. What it finds is listed, file by file, for a person to judge -- the kernel's

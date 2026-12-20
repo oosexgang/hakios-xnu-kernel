@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Take patches written against the kernel tree into the repository: each is applied to an assembled
 # tree, and the tree is exported, so their content ends up where it belongs -- new files in
 # kernel/overlay, changes to Apple's files in the topic patches of kernel/patches.

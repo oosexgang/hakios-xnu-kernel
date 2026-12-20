@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The small image (/darwin) for an iOS 26/27 boot towards SpringBoard, and the launchd jobs.
 #
 # The image is made here from the first generation's sources (darwin/userland/env.sh: US): its init and stage0,

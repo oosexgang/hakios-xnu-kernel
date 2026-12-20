@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A way in over Wi-Fi to a running iOS 26/27: an SSH server and a shell, arm64e, into $OBJ (darwin/userland/env.sh),
 # for root26-darwin.sh to put into the small image as /darwin/bin/dropbear, /darwin/bin/scp and /darwin/bin/sh.
 # rc.jobs.ssh starts the server once the phone has an address. With it a question to the running system is a

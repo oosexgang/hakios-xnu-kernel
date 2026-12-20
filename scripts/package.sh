@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Build kernel/loader/Arcturus (when requested) and package out/target/product/<codename>/.
 #
 #   scripts/package.sh [--device redwood] [--defconfig phone_arcturus] [--mode auto|open|full] [--build-all]

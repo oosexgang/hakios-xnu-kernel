@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Build the kernel's APFS reading code as a program for this machine, so it can be run
 # against a real image before it goes anywhere near the kernel.  The .c files are taken from
 # the kernel tree unchanged; only apfs_lib.h's few allocation and logging macros differ

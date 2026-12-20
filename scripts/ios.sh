@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # iOS by one command, from the system image already in the phone's own partition "darwin" (Documentation/metal-plugin.md,
 # "Building and booting"): the loader started (from Android or from the phone's fastboot), the RAM part of the flash
 # boot sent (flashboot.apfs), then the kernel with the small image (root26-darwin.apfs), running until the phone is

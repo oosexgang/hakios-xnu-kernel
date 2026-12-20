@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Build and run the tests of the QMI helpers (drivers/board/qmi.c) on this machine,
 # under the sanitizers it can run (../sanitizers.sh). workbench/run.sh runs this.
 #

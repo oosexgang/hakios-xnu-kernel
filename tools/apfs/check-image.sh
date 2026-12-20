@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Check an image made by mkapfs.py with two readers that are not it (tools/apfs/check-image.py):
 # apfsck -cw has to find the container clean, and the kernel's own apfs_lib (apfs-tool) has to
 # read every volume back as the directory it was made of. Builds what that takes, once:

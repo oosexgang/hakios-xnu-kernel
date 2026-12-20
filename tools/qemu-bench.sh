@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The kernel's costs (qemu-init's bench: a system call, the clock, a pipe, a switch, a Mach message, a page fault, a
 # fork) for one kernel, or two side by side: each booted ROUNDS times in QEMU with the root tools/qemu-root.sh makes,
 # `bench` typed on its console, and the median of the rounds kept for each number. With two kernels a third column says

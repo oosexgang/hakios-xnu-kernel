@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Metal's compiled shader stages off a running phone, for the next small image: no boot compiles them again.
 #
 #   darwin/tools/arcturus-cache-pull.sh ADDRESS   the phone booted with rc.jobs.ssh (or any list that starts the

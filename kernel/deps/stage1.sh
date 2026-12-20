@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # What the kernel build needs that is neither in this repository nor in theos, fetched and built into a
 # directory outside the repository: Apple's open sources at pinned commits, and three host tools.
 #

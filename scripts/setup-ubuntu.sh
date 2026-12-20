@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # What this repository needs of an Ubuntu 24.04 machine (or Debian's), by what it is for, installed or only looked for.
 #
 #   scripts/setup-ubuntu.sh [--check] [WHAT...]

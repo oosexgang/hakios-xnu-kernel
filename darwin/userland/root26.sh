@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # (pipefail: mkapfs.py's output goes through tail, which would otherwise hide a failed image)
 set -eo pipefail
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

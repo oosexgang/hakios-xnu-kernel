@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Make the kernel's source tree: Apple's release (kernel/UPSTREAM) with kernel/overlay copied in and
 # kernel/patches applied.
 #

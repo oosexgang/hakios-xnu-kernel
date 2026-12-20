@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The kernel booted in QEMU as a phone boots it, to its first process: the loader under a real UEFI, the
 # kernel's own start on two processors, the emulator's board found, its virtio devices taken, the root
 # mounted from the payload's RAM disk (tools/qemu-root.sh: nothing of Apple's), and /sbin/launchd run.

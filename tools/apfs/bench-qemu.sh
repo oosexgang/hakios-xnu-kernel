@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Readers at once over an APFS volume in QEMU, the way they are measured on the phone
 # (boot-arg apfs_check=5): one line per run, so two kernels can be put side by side.
 #

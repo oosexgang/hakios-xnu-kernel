@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # phone-lock.sh COMMAND [ARGS...]: COMMAND run while no other working copy builds an image or uses the phone.
 #
 # One phone and one ~/ios27 serve every working copy: root26-darwin.sh writes ~/ios27/root26-darwin.apfs and $OBJ,

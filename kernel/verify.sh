@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Check that the repository's kernel sources are consistent: the release assembles (every patch
 # applies), and exporting the assembled tree gives back exactly kernel/overlay and kernel/patches --
 # so nothing was edited in a patch by hand in a way the tools would not write, and no file sits in

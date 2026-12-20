@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Break a driver on purpose and see whether its test notices: one piece of text in a source file is
 # replaced, in a copy, the test is built against the copy and every scenario is run. A change no
 # scenario notices is a scenario to write, or a line that does nothing (workbench/README.md, "Adding a test").

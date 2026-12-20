@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Write drivers/board/wlfw_ath11k.h: ath11k's WLFW message descriptions (qmi.h's structures
 # and defines, qmi.c's qmi_elem_info tables) and the WCN6750's copy-engine pipe/service
 # tables (hw.c's qca6390 ones, which core.c gives the WCN6750), taken out of ath11k's

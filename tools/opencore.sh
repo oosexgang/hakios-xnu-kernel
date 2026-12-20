@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Darwin OpenCore (boot/opencore): read a Snapdragon phone over ADB or use its device profile,
 # build its EFI folder + OpenDuet UEFI + boot.img with this checkout's kernel and loader, and boot from RAM.
 #
