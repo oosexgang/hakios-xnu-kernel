@@ -122,7 +122,9 @@ run init_test -I"$HERE/../lib/libmini" "$HERE/init_test.c"
 
 # the loader's parts that are plain C, and the drivers themselves against models of the hardware, one scenario a process; on the host, then built for
 # aarch64 and run under qemu-aarch64 when both are there (apt: gcc-aarch64-linux-gnu qemu-user)
+# (no _FORTIFY_SOURCE, which some systems turn on: it makes macros of memcpy() and memmove(), and the loader has its own)
 DRIVER_FLAGS=(-std=gnu11 -Wall -Wextra -Wno-unknown-pragmas -Wno-unused-parameter -O2 -pthread
+	-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0
 	-I"$HERE" -I"$HERE/fakekernel" -I"$SRC" -I"$SRC/.." -I"$BOARDS" -I"$WORK/identity" -I"$HERE/../arch/arm64/boot" "$HERE/fakekernel/fakekernel.c")
 # (the last is the example driver of Documentation/writing-a-driver.md, which lives beside the guide)
 EXAMPLES=$HERE/../Documentation/examples

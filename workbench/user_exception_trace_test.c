@@ -91,6 +91,8 @@ test_strlcpy(char *to, const char *from, size_t size)
 }
 #define strlcpy test_strlcpy
 
+#define strnstr test_strnstr
+
 static char *
 strnstr(const char *haystack, const char *needle, size_t length)
 {

@@ -15,7 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/sysmacros.h>
+#ifdef __linux__
+#include <sys/sysmacros.h>          /* makedev() and its parts: in <sys/types.h> elsewhere */
+#endif
 #include <sys/types.h>
 
 #define __printflike(a, b)      __attribute__((format(printf, a, b)))
@@ -26,6 +28,7 @@
 
 typedef uintptr_t vm_offset_t;
 typedef uintptr_t vm_size_t;
+typedef uint32_t ppnum_t;
 typedef int kern_return_t;
 typedef int wait_result_t;
 typedef void *event_t;
@@ -111,6 +114,7 @@ typedef int boolean_t;
 #endif
 /* memory of the kernel's map in one piece (vm/vm_kern.h): the host's, aligned; the map and the flags are not looked at */
 #define PAGE_SIZE                       16384
+#define PAGE_SHIFT                      14
 #define PAGE_MASK                       (PAGE_SIZE - 1)
 #define round_page(x)                   (((x) + PAGE_MASK) & ~(vm_offset_t)PAGE_MASK)
 #define KMA_ZERO                        0x1
@@ -212,7 +216,9 @@ int fake_sysctl_in(struct sysctl_req *req, void *data, size_t size);
  * Character devices (sys/conf.h, sys/uio.h, miscfs/devfs/devfs.h): a driver's /dev node is kept by its
  * name, and a test reads and writes it as a program would (fake_dev_read(), fake_dev_write()).
  */
+#ifndef __APPLE__               /* (its <sys/types.h> has it) */
 typedef long user_ssize_t;
+#endif
 struct proc;
 struct uio {
 	char *base;
@@ -287,6 +293,8 @@ int proc_pid(proc_t p);                 /* (fake_pid, whichever process it is) *
 #define buf_biodone(bp)         ((bp)->done = true)
 /* (a request's pages, given a kernel address: here they have one already) */
 static inline int buf_map(buf_t bp, caddr_t *io_addr) { *io_addr = (caddr_t)bp->data; return 0; }
+static inline int buf_map_range(buf_t bp, caddr_t *io_addr) { *io_addr = (caddr_t)bp->data; return 0; }
+static inline void buf_unmap_range(buf_t bp __unused) { }
 static inline int buf_unmap(buf_t bp) { (void)bp; return 0; }
 struct bdevsw {
 	int (*d_open)(dev_t dev, int flags, int type, proc_t p);

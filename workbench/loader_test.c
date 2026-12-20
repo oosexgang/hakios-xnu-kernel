@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "efi.h"
 
@@ -250,7 +251,7 @@ device_tree_full(void)
 static void
 identity(void)
 {
-	static uint8_t tree[65536];
+	static uint8_t tree[65536] __attribute__((aligned(16)));    /* (the loader builds it on a page) */
 	struct dt_writer w = { .base = tree, .cur = tree };
 	const struct seen *s;
 	unsigned count = sizeof(identity_product) / sizeof(identity_product[0]);
@@ -396,7 +397,7 @@ identity_given(void)
 {
 	static const uint32_t counts[4] = { 3, 5, 1, 2 };
 	struct identity_view v, before;
-	static uint8_t tree[65536];
+	static uint8_t tree[65536] __attribute__((aligned(16)));    /* (the loader builds it on a page) */
 	struct dt_writer w = { .base = tree, .cur = tree };
 	const struct seen *s;
 
@@ -551,7 +552,7 @@ identity_given(void)
 static void
 identity_from_mkidentity(void)
 {
-	static uint8_t tree[65536];
+	static uint8_t tree[65536] __attribute__((aligned(16)));    /* (the loader builds it on a page) */
 	struct dt_writer w = { .base = tree, .cur = tree };
 	char directory[512], command[2048], tools[1024], path[1024];
 	struct identity_view v;
