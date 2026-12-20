@@ -31,8 +31,6 @@ beside the code, so the file named in each heading has the full explanation.
 | `adreno_speed` | adreno_speed=N step 17 asks the GMU for the 3D core's Nth speed: 1 315 MHz, 2 450 MHz, 3 550 MHz (the default: the most this phone's GPU is rated for) |
 | `adreno_stream1` | adreno_stream1=N step 18 leaves the core's second stream out (0) or gives it an empty context of its own (2): what the SMMU then records shows what the core asks for. |
 | `adreno_watch` | adreno_watch=S after the last step, say once a second for S seconds (default 20) that the machine is still alive, and what was written last |
-| `display_clocks` | display_clocks=1: an opt-in, read-only look at the display clocks' state. |
-| `display_probe` | display_probe=1 before any step: read what the firmware left the display controller doing (display_probe() below; two clocks are turned on, nothing else written) |
 | `gpu` | gpu=1, on the phone and with the GPU's firmware in the small image: the GPU is started while the system starts and kept for the window server to draw with (the service DarwinGPU; "the GPU kept on" below). |
 | `gpu_exact` | gpu_exact=0: the core does not wait to be idle before it notes the time |
 | `gpu_log` | gpu_log=1: a line for every submission and the time the core spent on it |
@@ -616,6 +614,13 @@ beside the code, so the file named in each heading has the full explanation.
 | `modem_data_wait` | modem_data_wait=S ... and then the data session (default 40) |
 | `modem_nas_wait` | modem_nas_wait=S how long a network is waited for (default 90) |
 | `modem_online` | modem_online=0 the modem is not asked to go online |
+
+### `bsd/dev/board/display_scan.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `display_clocks` | display_clocks=1 three registers that say whether the display's clocks are on. |
+| `display_probe` | driver (drivers/iokit/MiniIOMobileFramebuffer.cpp, boot-arg fb_scan), and a look at all of it for a person (display_probe=1). |
 
 ### `bsd/dev/board/ipa.c`
 

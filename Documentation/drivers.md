@@ -55,6 +55,8 @@ global surfaces.
 | File | Part | Feature / boot argument | Portability |
 | --- | --- | --- | --- |
 | `bsd/dev/board/backlight.c` | Panel brightness: MIPI DCS through a Qualcomm DSI controller, or software. Automatic brightness. | `backlight { }` / `backlight=` | data |
+| `bsd/dev/board/display_scan.c` | Where the panel's refresh is, from the display controller's counters, for the display driver's timing; and a look at all of that controller for a person. | `display-scan`, `display { }`, `clocks { }` / `fb_scan=`, `display_probe=1` | data; the pipes `display_probe=1` reads are one SoC's |
+| `bsd/dev/board/bus_watch.c` | Names in the log the register access that never came back, for the drivers of blocks whose clocks come and go. | any | none |
 | `bsd/dev/board/adreno.c` | Adreno 642/642L bring-up, step by step: clocks, GMU, zap shader, first frame. | `gpu-a660`, `gpu { }` / `gpu=1`, `adreno=` | data for a 642 or 642L (`gpu { }`, and `adreno { }` of the SoC file for where its blocks are); another Adreno generation: the driver |
 | `bsd/dev/board/input.c` | `/dev/darwin-touch`: the queue of touches and button presses every source feeds. | — | any |
 | `bsd/dev/board/goodix.c` | Goodix GT9916 or FocalTech FT3680 touch controller on an SPI serial engine. | `touch-goodix` / `touchscreen=1`; `touchscreen=-1` only looks | part; which engine, its clocks, the pins and the supply are data (`touch { }`) |
