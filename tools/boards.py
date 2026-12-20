@@ -112,6 +112,7 @@ SOC_SCHEMA = {
               'lpi': (int, True), 'lpi_slew': (int, True), 'swr_tx_pins': ([int], True), 'swr_tx_slew': ([int], True)},
     'ipc': {'aoss': (int, True), 'ipcc': (int, True), 'smem': (int, True), 'smem_size': (int, True),
             'smem_lock': (int, True)},
+    'ipa': {'registers': (int, True), 'shared': (int, True), 'gsi': (int, True), 'imem': (int, True)},
     'rpmh': {'cmd_db': (int, True), 'cmd_db_size': (int, True), 'rsc': (int, True), 'tcs_offset': (int, True)},
     'scmi_perf': {'shmem': (int, True), 'mailbox': (int, True), 'doorbell': (int, True)},
     'virtio': {'mmio': (int, True), 'transports': (int, True)},
@@ -163,6 +164,8 @@ BOARD_SCHEMA = {
     'rtc': {'peripheral': (int, True), 'name': (str, False)},
     'adsp': {'firmware': (str, True), 'memory': (int, True), 'memory_size': (int, True),
              'charge_counter_divisor': (int, False)},
+    'modem': {'memory': (int, True), 'memory_size': (int, True), 'buffer': (int, True), 'ipa_firmware': (str, True),
+              'ipa_memory': (int, True), 'ipa_memory_size': (int, True)},
     'gpu': {'model': (str, True), 'chip_id': (int, True), 'firmware': (str, True), 'gmem_kb': (int, True),
             'primitive_fifo': (int, True), 'hang_cycles': (int, True), 'uche_cmdq_config': (int, False),
             'speed_fuse': (int, True), 'gaming_fuse': (int, True), 'highest_bank_bit': (int, True),
@@ -201,9 +204,11 @@ FEATURE_NEEDS = {'bluetooth-wcn-uart': ('pins', 'clocks', 'rpmh', 'spmi'), 'virt
                  'speaker-aw88261': ('pins', 'clocks', 'rpmh', 'smmu'), 'haptic-aw86927': ('pins',),
                  'imu-lsm6dso': ('pins',), 'imu-bmi160': ('pins',),
                  'adsp': ('rpmh', 'ipc'), 'wifi-wcn6750': ('rpmh', 'pins', 'spmi', 'ipc', 'smmu'), 'mic-wcd938x': ('pins', 'lpass'),
+                 'modem-sm7325': ('ipc', 'rpmh', 'smmu', 'ipa'),
                  'bluetooth-wcn6750': ('pins', 'clocks', 'rpmh')}
-# ... and the stream of the SMMU that a part's DMA comes in on: [stream ID, mask], from the device tree's iommus
-STREAM_OF = {'speaker-aw88261': 'audio_stream', 'wifi-wcn6750': 'wifi_stream', 'camera-sm7325': 'camera_stream'}
+# ... and the streams of the SMMU that a part's DMA comes in on: each [stream ID, mask], from the device tree's iommus
+STREAMS_OF = {'speaker-aw88261': ('audio_stream',), 'wifi-wcn6750': ('wifi_stream',), 'camera-sm7325': ('camera_stream',),
+              'modem-sm7325': ('ipa_stream', 'ipa_uc_stream')}
 WRITES_TO_PMIC = ('bluetooth-wcn-uart', 'torch-pm8350c', 'camera-sm7325')    # ... these through the arbiter's channels as well
 # The boot arguments that start a feature's driver, as a porter is to try them: the level that only looks
 # first where there is one. (Documentation/boot-args.md has every argument; a test holds these names to it.)
@@ -240,7 +245,8 @@ PART_DRIVERS = ('bluetooth', 'touch', 'speaker', 'haptic', 'imu', 'torch', 'came
 FEATURE_NEEDS_OF_BOARD = {'bluetooth-wcn-uart': 'bluetooth', 'gpu-a660': 'gpu', 'adsp': 'adsp', 'buttons-pmic': 'buttons', 'torch-pm8350c': 'torch',
                           'haptic-aw86927': 'haptic', 'speaker-aw88261': 'speaker', 'mic-wcd938x': 'mic', 'touch-goodix': 'touch',
                           'touch-ft3658u': 'touch', 'touch-spi': 'touch', 'touch-synaptics': 'touch', 'touch-ft5x06': 'touch_i2c', 'camera-sm7325': 'camera', 'imu-lsm6dso': 'imu',
-                          'imu-bmi160': 'imu', 'bluetooth-wcn6750': 'bt_wcn6750'}
+                          'imu-bmi160': 'imu', 'bluetooth-wcn6750': 'bt_wcn6750',
+                          'modem-sm7325': 'modem'}
 # the feature to begin with, by the maker the phone's tree names
 TOUCH_FEATURE_OF = {'goodix': '"touch-goodix"', 'focaltech': '"touch-ft3658u"', 'novatek': '"touch-spi"', 'synaptics': '"touch-spi"'}
 # ... and what a controller's driver uses of [touch] beyond what every one needs
@@ -253,6 +259,7 @@ TOUCH_CHIPS = ('touch-goodix', 'touch-ft3658u', 'touch-spi', 'touch-synaptics', 
 # what a chip of the FT5x06 family can say (board/ft5x06_report.h): so many fingers, coordinates of 12 bits; and the
 # analog supply its data sheets allow, 2.6 to 3.6 V
 FT5X06_CONTACTS, FT5X06_COORDINATE_MAX, FT5X06_ANALOG_MV = 10, 0xfff, (2600, 3600)
+MODEM_BUFFER_SIZE = 0x280000    # (board/mpss.c: RMTFS_BUFFER_SIZE)
 GPU_SPEEDS = 5          # (struct darwin_board: gpu.speeds_khz)
 # the accelerometer's ranges an LSM6DSO has (board/lsm6dso_core.h), in g; a BMI160 has the same four (board/bmi160_core.h)
 IMU_FULL_SCALES = (2, 4, 8, 16)
@@ -358,8 +365,9 @@ def feature_needs(feature, board, soc):
     if feature in WRITES_TO_PMIC and isinstance(spmi, dict) and 'channels' not in spmi:
         needs.append(f'channels in [spmi] of {soc_file}')
     smmu = soc.get('smmu')
-    if feature in STREAM_OF and isinstance(smmu, dict) and STREAM_OF[feature] not in smmu:
-        needs.append(f'{STREAM_OF[feature]} in [smmu] of {soc_file}')
+    for stream in STREAMS_OF.get(feature, ()):
+        if isinstance(smmu, dict) and stream not in smmu:
+            needs.append(f'{stream} in [smmu] of {soc_file}')
     if feature == 'display-scan' and isinstance(display, dict) and ('intf1' not in display or 'clocks' not in soc):
         needs.append(f'intf1 in [display] and [clocks] in {soc_file}')
     if feature == 'display-scan' and clocks_missing(soc):
@@ -378,8 +386,8 @@ def feature_requirements(feature):
     of_soc = {section: [] for section in FEATURE_NEEDS.get(feature, ())}
     if feature in WRITES_TO_PMIC:
         of_soc.setdefault('spmi', []).append('channels')
-    if feature in STREAM_OF:
-        of_soc['smmu'].append(STREAM_OF[feature])
+    if feature in STREAMS_OF:
+        of_soc['smmu'] += STREAMS_OF[feature]
     if feature == 'display-scan':
         of_soc['display'].append('intf1')
         of_soc['clocks'] = list(DISPLAY_CLOCKS)
@@ -422,11 +430,9 @@ def features_text():
             '`touch-ft5x06` needs `[rpmh]` in the SoC file as well when its `[touch_i2c]` names a regulator',
             '(`io_supply`, `analog_supply` with `analog_millivolts`): a supply that is always on is not named.',
             '',
-            '"nothing" is what the checker asks for, not what the driver needs of the phone. `modem-sm7325` has',
-            'where an SM7325 keeps its shared memory, its command database and the modem\'s memory in its code',
-            '(`drivers/board/mpss.c`): it is for a phone on that chip with the same memory map. `battery-uefi`',
-            'shows what the loader read from the firmware: with the loader here, `uefi_charger` in `[loader]`',
-            'of the board file.',
+            '"nothing" is what the checker asks for, not what the driver needs of the phone: `battery-uefi` shows',
+            'what the loader read from the firmware (with the loader here, `uefi_charger` in `[loader]` of the',
+            'board file).',
             '']
     return as_written('\n'.join(out))
 
@@ -833,6 +839,19 @@ def load(problems=None):
                 problems.add(f'{rel} [adsp]', 'charge_counter_divisor must not be 0')
             if not re.fullmatch(r'[A-Za-z0-9._-]+', adsp['firmware']):
                 problems.add(f'{rel} [adsp]', 'firmware: the name of a directory of the root, without slashes')
+        modem = data.get('modem')
+        if modem is not None:
+            for key in ('memory', 'memory_size', 'buffer', 'ipa_memory', 'ipa_memory_size'):
+                if modem[key] == 0 or modem[key] & 0xfff:
+                    problems.add(f'{rel} [modem]', f'{key}: whole pages of reserved memory, and not 0')
+            pieces = sorted((modem[key], modem[key] + size) for key, size in (
+                ('memory', modem['memory_size']), ('ipa_memory', modem['ipa_memory_size']), ('buffer', MODEM_BUFFER_SIZE)))
+            if any(end > start for (_, end), (start, _) in zip(pieces, pieces[1:])):
+                problems.add(f'{rel} [modem]', 'the modem\'s memory, its buffer and the IPA\'s are three places apart')
+            if pieces[-1][1] > 1 << 32:
+                problems.add(f'{rel} [modem]', 'the modem\'s memory is below 4 GB: its addresses have 32 bits')
+            if not re.fullmatch(r'[A-Za-z0-9._-]+', modem['ipa_firmware']):
+                problems.add(f'{rel} [modem]', 'ipa_firmware: the name of a file of the modem\'s firmware, without its .mdt and slashes')
         gpu = data.get('gpu')
         if gpu is not None:
             speeds, levels = gpu['speeds_khz'], gpu['speed_levels']
@@ -1096,6 +1115,8 @@ def table_text(socs, boards):
         if ipc:
             out.append(f'\t\t.ipc = {{ .aoss = {ipc["aoss"]:#010x}, .ipcc = {ipc["ipcc"]:#010x}, .smem = {ipc["smem"]:#010x}, '
                        f'.smem_size = {ipc["smem_size"]:#x}, .smem_lock = {ipc["smem_lock"]:#010x} }},')
+        if 'ipa' in soc:
+            out.append('\t\t.ipa = { ' + ', '.join(f'.{key} = {soc["ipa"][key]:#010x}' for key in SOC_SCHEMA['ipa']) + ' },')
         rpmh = soc.get('rpmh')
         if rpmh:
             out.append(f'\t\t.rpmh = {{ .cmd_db = {rpmh["cmd_db"]:#010x}, .cmd_db_size = {rpmh["cmd_db_size"]:#x}, '
@@ -1184,6 +1205,10 @@ def table_text(socs, boards):
             out.append(f'\t\t.adsp = {{ .firmware = {c_string(adsp["firmware"])}, .memory = {adsp["memory"]:#010x}, '
                        f'.memory_size = {adsp["memory_size"]:#010x}, '
                        f'.charge_counter_divisor = {adsp.get("charge_counter_divisor", 1)} }},')
+        modem = board.get('modem')
+        if modem:
+            out.append('\t\t.modem = { ' + ', '.join(f'.{key} = {modem[key]:#010x}' for key in (
+                'memory', 'memory_size', 'buffer', 'ipa_memory', 'ipa_memory_size')) + f',\n\t\t\t.ipa_firmware = {c_string(modem["ipa_firmware"])} }},')
         radio = board.get('wifi')
         if radio:
             supplies = ", ".join(c_string(name) for name in radio.get("supplies", ["", "", ""]))
@@ -1647,6 +1672,11 @@ def new_board(name, soc_name, dts=None, panel=None, description=None, moved=Fals
         section(('The audio DSP, for the feature "adsp": its reserved memory is from the tree; the directory with',
                  "this phone's adsp.mdt and its parts is yours to name (arch/arm64/boot/dts/_template/board.dts)."), 'adsp',
                 [('firmware', f'fw-audio-{name}'), ('memory', dsp['memory']), ('memory_size', dsp['memory_size'])], commented=True)
+    modem = board.get('modem', {})
+    if modem:
+        section(('The modem, for the feature "modem-sm7325", all of it from the tree: the memory kept for its image, for the',
+                 "IPA's and (the compute DSP's, which is not started here) for its file systems."), 'modem',
+                [(key, modem[key]) for key in BOARD_SCHEMA['modem']], commented=True)
     amplifiers = board.get('speaker', {})
     if 'sound_pins' in amplifiers:
         section(('The speaker\'s amplifiers, for the feature "speaker-aw88261": the sound\'s four pins are from the tree',
@@ -1691,7 +1721,7 @@ def new_board(name, soc_name, dts=None, panel=None, description=None, moved=Fals
         if light.get('type') == 'dcs' or clocks:
             soc_section(out, 'clocks', clocks, above, after, examples=examples,
                         keys=('gcc', 'gcc_disp_ahb_cbcr', 'dispcc', 'dispcc_mdss_gdscr', 'dispcc_mdss_ahb_cbcr'))
-        for part in ('display', 'pins', 'spmi', 'rpmh', 'ipc', 'smmu', 'adreno', 'thermal', 'cpufreq'):
+        for part in ('display', 'pins', 'spmi', 'rpmh', 'ipc', 'smmu', 'ipa', 'adreno', 'thermal', 'cpufreq'):
             if part in soc:
                 soc_section(out, part, soc[part], above, after, examples=examples)
         if 'lpass' in soc:

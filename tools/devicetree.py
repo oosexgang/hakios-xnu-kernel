@@ -399,6 +399,7 @@ def from_dts(text, panel=None):
     soc, board, notes = {}, {}, []
     tsens, panels, cpus = [], [], []
     platform, keys, rpmh, adreno, ipc, radio_pins, streams, lpass, clock = {}, {}, {}, {}, {}, {}, {}, {}, {}
+    ipa, modem = {}, {}
     buses, uses = [], {}        # the PMIC arbiter's buses, and the nodes of what the board uses of a PMIC (choose_bus)
     for node in tree.walk():
         compatible = strings(node.props.get('compatible'))
@@ -539,6 +540,27 @@ def from_dts(text, panel=None):
             region = referred(tree, node.props.get('memory-region'))
             if region is not None and only_reg(region)[0]:
                 board['adsp'] = dict(zip(('memory', 'memory_size'), only_reg(region)))
+        # ... the modem's, the IPA's (with its file's name), and the compute DSP's, which lends the modem a buffer
+        loads = strings(node.props.get('qcom,firmware-name'))
+        if loads and (loads[0] in ('modem', 'cdsp') or loads[0].endswith('ipa_fws')):
+            region = referred(tree, node.props.get('memory-region'))
+            if region is not None and only_reg(region)[0]:
+                if loads[0] == 'modem':
+                    modem.update(zip(('memory', 'memory_size'), only_reg(region)))
+                elif loads[0] == 'cdsp':
+                    modem['buffer'] = only_reg(region)[0]
+                else:
+                    modem.update(zip(('ipa_memory', 'ipa_memory_size'), only_reg(region)))
+                    modem['ipa_firmware'] = loads[0]
+        # the IPA: its registers, the memory of its own (which the vendor's tree leaves unsaid: Linux's "ipa-shared"), the GSI
+        if 'qcom,ipa' in compatible or any(re.fullmatch(r'qcom,[a-z0-9]+-ipa', c) for c in compatible):
+            for key, names in (('registers', ('ipa-base', 'ipa-reg')), ('shared', ('ipa-shared',)), ('gsi', ('gsi-base', 'gsi'))):
+                for name in names:
+                    if reg_named(node, name):
+                        ipa.setdefault(key, reg_named(node, name))
+        if 'qcom,msm-imem' in compatible or any(re.fullmatch(r'qcom,[a-z0-9]+-imem', c) for c in compatible):
+            if unit_address(node):
+                ipa['imem'] = unit_address(node)
         # ... and the Wi-Fi DSP's, where the SoC has one
         if strings(node.props.get('qcom,firmware-name')) == ['wpss']:
             region = referred(tree, node.props.get('memory-region'))
@@ -678,6 +700,15 @@ def from_dts(text, panel=None):
     elif any(key in adreno for key in ('gpu', 'gmu', 'smmu')):
         notes.append("the GPU's blocks were not all found (missing: " + ', '.join(k for k in wanted if k not in adreno) +
                      '): [adreno] is left out; fill it in from arch/arm64/boot/dts/_template/soc.dtsi for the feature "gpu-a660"')
+    if 'registers' in ipa and 'shared' not in ipa:
+        ipa['shared'] = ipa['registers'] + 0x10000
+        notes.append('where the processors see the IPA\'s own memory is not in a vendor\'s tree: [ipa] shared is 0x10000 past its '
+                     'registers, as Linux has it for the IPA 4.x of an SM7325 and an SM8350; look at Linux\'s tree of this SoC ("ipa-shared")')
+    if all(key in ipa for key in ('registers', 'shared', 'gsi', 'imem')):
+        soc['ipa'] = {key: ipa[key] for key in ('registers', 'shared', 'gsi', 'imem')}
+    wanted = ('memory', 'memory_size', 'buffer', 'ipa_firmware', 'ipa_memory', 'ipa_memory_size')
+    if all(key in modem for key in wanted):
+        board['modem'] = {key: modem[key] for key in wanted}
     if lpass:
         soc['lpass'] = lpass
     if len(radio_pins) == 3 and len(set(radio_pins.values())) == 3:

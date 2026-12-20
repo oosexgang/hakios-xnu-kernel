@@ -29,7 +29,7 @@ section 时，`tools/boards.py check` 拒绝它；`tools/boards.py status NAME` 
 | `virtio` | `virtio { }` | 无 | `virtio_net=1`、`virtio_input=1` |
 | `cpufreq-scmi` | `scmi-perf { }` | 无 | `scmi_perf=1` |
 | `bluetooth-wcn-uart` | `pins { }`；`clocks { }`；`rpmh { }`；`spmi { }`：`channels` | `bluetooth { }`：`serial-engine`、`wrapper`、`clocks`、`clock-source`、`vote-register`、`votes`、`uart-pins`、`uart-function`、`enable-ppid`、`sw-ctrl`、`supplies`、`supply-mv`、`rf-clock` | `bt=-1` 只观察；`bt=1` 上电并识别；`bt=2` 再交给 Darwin |
-| `modem-sm7325` | 无 | 无 | `modem=1` |
+| `modem-sm7325` | `ipc { }`；`rpmh { }`；`smmu { }`：`ipa-stream`、`ipa-uc-stream`；`ipa { }` | `modem { }`：`memory`、`memory-size`、`buffer`、`ipa-firmware`、`ipa-memory`、`ipa-memory-size` | `modem=1` |
 | `imu-lsm6dso` | `pins { }` | `imu { }`：`sda`、`scl`、`interrupt`、`address`、`full-scale`、`mount` | `sensors=1` 只观察；`sensors=2` 跟随屏幕方向 |
 | `imu-bmi160` | `pins { }` | `imu { }`：`sda`、`scl`、`interrupt`、`address`、`full-scale`、`mount` | `sensors=1` 只观察；`sensors=2` 跟随屏幕方向 |
 | `touch-ft5x06` | `pins { }` | `touch-i2c { }`：`sda`、`scl`、`interrupt`、`reset`、`address`、`contacts`、`coordinates` | `touchscreen=-1` 只观察；`touchscreen=1` |
@@ -41,6 +41,5 @@ section 时，`tools/boards.py check` 拒绝它；`tools/boards.py status NAME` 
 读出。当 `touch-ft5x06` 的 `touch-i2c { }` 指定了稳压器（`io-supply`，或带 `analog-millivolts` 的
 `analog-supply`）时，SoC 文件中也需要 `rpmh { }`：常开的电源不写出来。
 
-“无”是检查器的要求，而不是驱动对手机的需要。`modem-sm7325` 在代码中写有 SM7325 存放共享内存、命令数据库和
-调制解调器内存的位置（`drivers/board/mpss.c`）：它适用于这颗芯片上、内存映射相同的手机。`battery-uefi` 显示加载器
-从固件中读到的内容：使用这里的加载器时，即板级文件 `loader { }` 中的 `uefi-charger`。
+“无”是检查器的要求，而不是驱动对手机的需要：`battery-uefi` 显示加载器从固件中读到的内容（使用这里的加载器时，即
+板级文件 `loader { }` 中的 `uefi-charger`）。

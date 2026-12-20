@@ -149,6 +149,15 @@
 		                                // N x 0x1000 into the qcom,tcsr-mutex block (0x1f40000 + 3 x 0x1000)
 	};
 
+	// The IP accelerator, through which the modem's packets reach memory, for the feature "modem-sm7325": qcom,ipa, by its
+	// reg-names.
+	ipa {
+		registers = <0x01e40000>;       // "ipa-base" (Linux: "ipa-reg")
+		shared = <0x01e50000>;          // its own memory as the processors see it: Linux's "ipa-shared"
+		gsi = <0x01e04000>;             // "gsi-base": the engine that runs its channels
+		imem = <0x146a8000>;            // the SoC's internal memory, some of which the IPA uses (Linux's ipa_mem_data)
+	};
+
 	// RPMh: for the features "ddr-rpmh", "adsp" and "gpu-a660", and for the part drivers that ask it for a
 	// supply (the touch controllers', the speaker amplifier's, the cameras', Wi-Fi's).
 	rpmh {
