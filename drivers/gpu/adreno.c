@@ -233,14 +233,14 @@ show_rpmh_resource(const char *name)
 	int at = 0;
 
 	if (address == 0) {
-		printf("adreno: %u: RPMh has no \"%s\"\n", step, name);
+		step_say("RPMh has no \"%s\"\n", name);
 		return;
 	}
 	levels[0] = 0;
 	for (unsigned l = 0; l < count && at < (int)sizeof(levels) - 8; l++) {
 		at += snprintf(levels + at, sizeof(levels) - (size_t)at, " %u", level[l]);
 	}
-	printf("adreno: %u: RPMh has \"%s\" at %#x; levels:%s\n", step, name, address, levels);
+	step_say("RPMh has \"%s\" at %#x; levels:%s\n", name, address, levels);
 }
 
 static bool
@@ -280,11 +280,11 @@ get8(struct block *b, const char *name, uint32_t offset)
 
 	need(b);
 	if (step >= new_from) {
-		printf("adreno: %u: about to read %s %s at %#x (a byte)\n", step, b->name, name, b->phys + offset);
+		step_say("about to read %s %s at %#x (a byte)\n", b->name, name, b->phys + offset);
 		hold(true);
 	}
 	value = rd8(b->base + offset);
-	printf("adreno: %u: %s %s (%#x) = %#x\n", step, b->name, name, b->phys + offset, value);
+	step_say("%s %s (%#x) = %#x\n", b->name, name, b->phys + offset, value);
 	return value;
 }
 
@@ -300,7 +300,7 @@ step_fuses(void)
 	speed_bin = bin;
 	gaming = get8(&qfprom, "gaming bin", QFPROM_CORRECTED + QFPROM_GPU_GAMING_BIN) >> 5 & 1;
 	/* dt: qcom,gpu-models: some speed bins are sold under another name (gpu { } alt-model, alt-bins: on the first phone 0xac and 0xbe as the 643) */
-	printf("adreno: %u: speed bin %u: %s; gaming bin %u\n", step, bin,
+	step_say("speed bin %u: %s; gaming bin %u\n", bin,
 	    gpu_profile == NULL ? "unknown" :
 	    gpu_profile->alt_model != NULL && (bin == gpu_profile->alt_bins[0] || bin == gpu_profile->alt_bins[1]) ?
 	    gpu_profile->alt_model : gpu_profile->model,
@@ -309,7 +309,7 @@ step_fuses(void)
 	announce("read the same fuses where the phone's device tree has them (0x780000)");
 	bin = get8(&qfprom, "raw speed bin, low", QFPROM_GPU_SPEED_BIN);
 	bin |= get8(&qfprom, "raw speed bin, high", QFPROM_GPU_SPEED_BIN + 1) << 8;
-	printf("adreno: %u: raw speed bin %u\n", step, bin >> 5 & 0xff);
+	step_say("raw speed bin %u\n", bin >> 5 & 0xff);
 	return true;
 }
 
@@ -350,8 +350,7 @@ step_gpucc(void)
 	announce("make sure the clock of the GPU clock controller's registers runs (gcc_gpu_cfg_ahb)");
 	if ((set(&gcc, "gpu_cfg_ahb", GCC_GPU_CFG_AHB_CBCR, CBCR_ENABLE) & CBCR_OFF) &&
 	    !wait_for(&gcc, GCC_GPU_CFG_AHB_CBCR, CBCR_OFF, 0, 10)) {
-		printf("adreno: %u: it stays off (%#x): the GPU's clock controller would not answer\n", step,
-		    rd(gcc.base + GCC_GPU_CFG_AHB_CBCR));
+		step_say("it stays off (%#x): the GPU's clock controller would not answer\n", rd(gcc.base + GCC_GPU_CFG_AHB_CBCR));
 		return false;
 	}
 
@@ -390,7 +389,7 @@ gpucc_answers(void)
 	need(&gcc);
 	need(&gpucc);
 	if (rd(gcc.base + GCC_GPU_CFG_AHB_CBCR) & CBCR_OFF) {
-		printf("adreno: %u: the GPU clock controller's registers have no clock (gcc gpu_cfg_ahb %#x): step 3\n", step,
+		step_say("the GPU clock controller's registers have no clock (gcc gpu_cfg_ahb %#x): step 3\n",
 		    rd(gcc.base + GCC_GPU_CFG_AHB_CBCR));
 		return false;
 	}
@@ -429,16 +428,16 @@ step_cx_power(void)
 		 * votes in RPMh, the SMMU's contexts pointing into memory that is somebody else's now --
 		 * is taken down as gpu_block_stop() would have, and the start is from nothing.
 		 */
-		printf("adreno: %u: CX is on already: an earlier kernel left the GPU block running; stopping it first\n", step);
+		step_say("CX is on already: an earlier kernel left the GPU block running; stopping it first\n");
 		stale_stop();
 		if (cx_is_on()) {
-			printf("adreno: %u: CX stays on: going on with it as it is\n", step);
+			step_say("CX stays on: going on with it as it is\n");
 			return true;
 		}
 		gdscr = rd(gpucc.base + GPUCC_CX_GDSCR);
 	}
 	if (gdscr & GDSC_HW_CONTROL) {
-		printf("adreno: %u: the switch is under hardware control: not ours to operate\n", step);
+		step_say("the switch is under hardware control: not ours to operate\n");
 		return false;
 	}
 	put(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR, gdscr & ~GDSC_SW_COLLAPSE);
@@ -449,10 +448,10 @@ step_cx_power(void)
 	get(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR);
 	get(&gpucc, "cx_hw_ctrl", GPUCC_CX_HW_CTRL);
 	if (!cx_is_on()) {
-		printf("adreno: %u: CX does not come on\n", step);
+		step_say("CX does not come on\n");
 		return false;
 	}
-	printf("adreno: %u: CX is on\n", step);
+	step_say("CX is on\n");
 	if (rd(gpucc.base + GPUCC_GX_GDSCR) & GDSC_POWER_ON) {
 		/*
 		 * The 3D core kept its power while the rest of the block lost it: an ending that went
@@ -461,8 +460,7 @@ step_cx_power(void)
 		 * steps' commands (seen: step 21); switching it off from here has hung the whole phone
 		 * (seen once). Left alone: no GPU until the phone has been restarted.
 		 */
-		printf("adreno: %u: THE 3D CORE HAS POWER ALREADY, left on by an earlier kernel: not usable until the phone is "
-		    "restarted\n", step);
+		step_say("THE 3D CORE HAS POWER ALREADY, left on by an earlier kernel: not usable until the phone is restarted\n");
 		return false;
 	}
 	return true;
@@ -481,7 +479,7 @@ clock_on(struct block *b, const char *name, uint32_t cbcr, bool must)
 	if (!(set(b, name, cbcr, CBCR_ENABLE) & CBCR_OFF) || wait_for(b, cbcr, CBCR_OFF, 0, 10)) {
 		return true;
 	}
-	printf("adreno: %u: %s %s stays off (%#x)%s\n", step, b->name, name, rd(b->base + cbcr),
+	step_say("%s %s stays off (%#x)%s\n", b->name, name, rd(b->base + cbcr),
 	    must ? "" : "; its status bit is not one to rely on, going on");
 	return !must;
 }
@@ -497,7 +495,7 @@ clock_source(const char *name, uint32_t rcgr, uint32_t source)
 	put(&gpucc, name, rcgr + 4, (was & ~RCG_SOURCE_MASK) | source);
 	put(&gpucc, name, rcgr, rd(gpucc.base + rcgr) | RCG_UPDATE);
 	if (!wait_for(&gpucc, rcgr, RCG_UPDATE, 0, 10)) {
-		printf("adreno: %u: %s does not take its new source (command %#x)\n", step, name, rd(gpucc.base + rcgr));
+		step_say("%s does not take its new source (command %#x)\n", name, rd(gpucc.base + rcgr));
 		return false;
 	}
 	get(&gpucc, name, rcgr + 4);
@@ -527,7 +525,7 @@ step_clocks(void)
 		return false;
 	}
 	if (!cx_is_on()) {
-		printf("adreno: %u: CX is off: step 4\n", step);
+		step_say("CX is off: step 4\n");
 		return false;
 	}
 	announce("in the global clock controller: ask for the 300 MHz tap for the GPU; the GPU's bus and memory clocks on");
@@ -705,38 +703,37 @@ measure_clocks(void)
 	    "gpucc)");
 	hz = measure(GPUCC_DEBUG_CXO);
 	if (hz == MEASURE_FAILED) {
-		printf("adreno: %u: the counter did not finish: it cannot be used as it is set up here\n", step);
+		step_say("the counter did not finish: it cannot be used as it is set up here\n");
 		return false;
 	}
-	printf("adreno: %u: measured: cxo runs at %u Hz (the crystal: 19200000)\n", step, hz);
+	step_say("measured: cxo runs at %u Hz (the crystal: 19200000)\n", hz);
 	if (hz < 18600000 || hz > 19800000) {
-		printf("adreno: %u: the counter does not show the crystal's rate: nothing it says can be used\n", step);
+		step_say("the counter does not show the crystal's rate: nothing it says can be used\n");
 		return false;
 	}
 	for (unsigned i = 0; i < sizeof(clocks) / sizeof(clocks[0]); i++) {
 		hz = measure_quietly(clocks[i].select);
 		if (hz == MEASURE_FAILED) {
-			printf("adreno: %u: measured: %s: the counter did not finish\n", step, clocks[i].name);
+			step_say("measured: %s: the counter did not finish\n", clocks[i].name);
 		} else {
-			printf("adreno: %u: measured: %s runs at %u Hz\n", step, clocks[i].name, hz);
+			step_say("measured: %s runs at %u Hz\n", clocks[i].name, hz);
 		}
 		if (clocks[i].select == GPUCC_DEBUG_AHB) {
 			ahb_hz = hz;
 		}
 	}
 	if (ahb_hz != MEASURE_FAILED && ahb_hz >= 1000000) {
-		printf("adreno: %u: THE REGISTER BUS OF THE GPU BLOCK HAS ITS CLOCK, whatever its control register says\n", step);
+		step_say("THE REGISTER BUS OF THE GPU BLOCK HAS ITS CLOCK, whatever its control register says\n");
 		return true;
 	}
 	/* for study: what else is there in the clock controller that could be its switch */
-	printf("adreno: %u: the register bus of the GPU block has no clock; what is not 0 in gpucc 0x1000..0x15fc:\n", step);
+	step_say("the register bus of the GPU block has no clock; what is not 0 in gpucc 0x1000..0x15fc:\n");
 	for (uint32_t offset = 0x1000; offset < 0x1600; offset += 16) {
 		uint32_t row[4] = { rd(gpucc.base + offset), rd(gpucc.base + offset + 4), rd(gpucc.base + offset + 8),
 			            rd(gpucc.base + offset + 12) };
 
 		if (row[0] | row[1] | row[2] | row[3]) {
-			printf("adreno: %u: gpucc %#x: %#x %#x %#x %#x\n", step, gpucc.phys + offset, row[0], row[1], row[2],
-			    row[3]);
+			step_say("gpucc %#x: %#x %#x %#x %#x\n", gpucc.phys + offset, row[0], row[1], row[2], row[3]);
 		}
 	}
 	return false;
@@ -756,18 +753,18 @@ cx_ready(void)
 	}
 	gmu_clock = rd(gpucc.base + GPUCC_CX_GMU_CBCR);
 	if (!cx_is_on() || (gmu_clock & (CBCR_ENABLE | CBCR_OFF)) != CBCR_ENABLE) {
-		printf("adreno: %u: needs CX on (it is %s) and the GMU's clock running (cx_gmu %#x): steps 4 and 5\n", step,
+		step_say("needs CX on (it is %s) and the GMU's clock running (cx_gmu %#x): steps 4 and 5\n",
 		    cx_is_on() ? "on" : "off", gmu_clock);
 		return false;
 	}
 	ahb_hz = measure_quietly(GPUCC_DEBUG_AHB);
 	if (ahb_hz == MEASURE_FAILED) {
-		printf("adreno: %u: the frequency counter did not finish (step 5 shows whether it works)\n", step);
+		step_say("the frequency counter did not finish (step 5 shows whether it works)\n");
 	} else {
-		printf("adreno: %u: the GPU block's register bus clock (ahb) measures %u Hz\n", step, ahb_hz);
+		step_say("the GPU block's register bus clock (ahb) measures %u Hz\n", ahb_hz);
 	}
 	if (ahb_hz == MEASURE_FAILED || ahb_hz < 1000000) {
-		printf("adreno: %u: without that clock a register of the GPU block would not answer: not touching it\n", step);
+		step_say("without that clock a register of the GPU block would not answer: not touching it\n");
 		return false;
 	}
 	return true;
@@ -842,7 +839,7 @@ step_first_words(void)
 	hz = rd(gmu.base + GMU_ALWAYS_ON_COUNTER_L) - before;
 	absolutetime_to_nanoseconds(mach_absolute_time() - start, &nanos);
 	hz = nanos ? (uint32_t)((uint64_t)hz * NSEC_PER_SEC / nanos) : 0;
-	printf("adreno: %u: the GMU's counter counts at %u Hz: %s\n", step, hz, hz > 18000000 && hz < 20500000 ?
+	step_say("the GMU's counter counts at %u Hz: %s\n", hz, hz > 18000000 && hz < 20500000 ?
 	    "the 19.2 MHz crystal: THE GPU BLOCK IS ALIVE" : "not the crystal's 19.2 MHz (firmware may start it): see the rest");
 	for (uint32_t i = 0; i < 5; i++) {
 		get(&gmu, "dtcm, where firmware has its versions", GMU_DTCM_VERSIONS + 4 * i);
@@ -891,12 +888,11 @@ rscc_show(void)
 	for (uint32_t slot = 0; slot < 4; slot++) {
 		vm_offset_t at = rscc.base + RSCC_SLOTS + RSCC_SLOT_SIZE * slot;
 
-		printf("adreno: %u: rscc slot %u: wait %#x, control %#x, idle %#x, enabled %#x; commands (number, address, data, "
-		    "status):\n", step, slot, rd(at + 0x10), rd(at + 0x14), rd(at + 0x18), rd(at + 0x1c));
-		printf("adreno: %u:   %x %x %x %x | %x %x %x %x | %x %x %x %x | %x %x %x %x\n", step,
-		    rd(at + 0x30), rd(at + 0x34), rd(at + 0x38), rd(at + 0x3c), rd(at + 0x44), rd(at + 0x48), rd(at + 0x4c),
-		    rd(at + 0x50), rd(at + 0x58), rd(at + 0x5c), rd(at + 0x60), rd(at + 0x64), rd(at + 0x6c), rd(at + 0x70),
-		    rd(at + 0x74), rd(at + 0x78));
+		step_say("rscc slot %u: wait %#x, control %#x, idle %#x, enabled %#x; commands (number, address, data, "
+		    "status):\n", slot, rd(at + 0x10), rd(at + 0x14), rd(at + 0x18), rd(at + 0x1c));
+		step_say("  %x %x %x %x | %x %x %x %x | %x %x %x %x | %x %x %x %x\n", rd(at + 0x30), rd(at + 0x34), rd(at + 0x38),
+		    rd(at + 0x3c), rd(at + 0x44), rd(at + 0x48), rd(at + 0x4c), rd(at + 0x50), rd(at + 0x58), rd(at + 0x5c),
+		    rd(at + 0x60), rd(at + 0x64), rd(at + 0x6c), rd(at + 0x70), rd(at + 0x74), rd(at + 0x78));
 	}
 }
 
@@ -940,10 +936,10 @@ smmu_layout(void)
 	smmu_pages = 2u << (idr1 >> 28 & 7);
 	smmu_contexts = idr1 & 0xff;
 	smmu_matches = idr0 & 0xff;
-	printf("adreno: %u: SMMU: %u stream match registers, %u contexts, %u pages of %#x before the contexts' own\n", step,
-	    smmu_matches, smmu_contexts, smmu_pages, smmu_page);
+	step_say("SMMU: %u stream match registers, %u contexts, %u pages of %#x before the contexts' own\n", smmu_matches,
+	    smmu_contexts, smmu_pages, smmu_page);
 	if (2 * smmu_pages * smmu_page != smmu.size) {
-		printf("adreno: %u: that makes %#x of registers, the device tree says %#x: not reading further\n", step,
+		step_say("that makes %#x of registers, the device tree says %#x: not reading further\n",
 		    2 * smmu_pages * smmu_page, smmu.size);
 		return false;
 	}
@@ -1019,7 +1015,7 @@ step_gmu_memory(void)
 	}
 	announce("hold the GMU's processor in reset, write two words into its data memory (the GMU's block + 0x7000), read them back");
 	if (get(&gmu, "cm3_fw_init_result", GMU_CM3_FW_INIT_RESULT) == 0xbabeface) {
-		printf("adreno: %u: firmware is running in the GMU: leaving its memory alone\n", step);
+		step_say("firmware is running in the GMU: leaving its memory alone\n");
 		return false;
 	}
 	put(&gmu, "cm3_sysreset", GMU_CM3_SYSRESET, 1);
@@ -1036,7 +1032,7 @@ step_gmu_memory(void)
 	for (int i = 0; i < 2; i++) {
 		put(&gmu, "dtcm", GMU_DTCM + 4 * i, was[i]);
 	}
-	printf("adreno: %u: the GMU's memory %s\n", step, back[0] == pattern[0] && back[1] == pattern[1] ?
+	step_say("the GMU's memory %s\n", back[0] == pattern[0] && back[1] == pattern[1] ?
 	    "TAKES WHAT IS WRITTEN: its firmware can be loaded" : "does not hold what was written");
 	return back[0] == pattern[0] && back[1] == pattern[1];
 }
@@ -1230,8 +1226,8 @@ block_new(struct gpu_space *space, struct gpu_block *block, uint64_t address, ui
 		}
 	}
 	to_memory(block->memory, block->size);
-	printf("adreno: %u: %s sees %#llx..%#llx in memory of ours (%#llx)\n", step, space->name, address,
-	    address + block->size - 1, kvtophys(block->memory));
+	step_say("%s sees %#llx..%#llx in memory of ours (%#llx)\n", space->name, address, address + block->size - 1,
+	    kvtophys(block->memory));
 	return true;
 }
 
@@ -1267,7 +1263,7 @@ space_faulted(const struct gpu_space *space)
 	if ((status & SMMU_FSR_ALL) == 0) {             /* bits 10:9 only tell the format of the syndrome */
 		return false;
 	}
-	printf("adreno: %u: THE SMMU REFUSED %s: status %#x, address %#llx, syndrome %#x\n", step, space->name, status,
+	step_say("THE SMMU REFUSED %s: status %#x, address %#llx, syndrome %#x\n", space->name, status,
 	    (uint64_t)rd(smmu.base + context + SMMU_CB_FAR + 4) << 32 | rd(smmu.base + context + SMMU_CB_FAR),
 	    rd(smmu.base + context + SMMU_CB_FSYNR0));
 	return true;
@@ -1284,8 +1280,8 @@ space_stream(struct gpu_space *space, uint32_t match, uint32_t stream)
 	put(&smmu, "smr", SMMU_SMR(match), SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | stream);
 	if (get(&smmu, "smr", SMMU_SMR(match)) != (SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | stream) ||
 	    (get(&smmu, "s2cr", SMMU_S2CR(match)) & 0x300ff) != space->context) {
-		printf("adreno: %u: the SMMU did not take what was written: stream %u is not going through context %u\n", step,
-		    stream, space->context);
+		step_say("the SMMU did not take what was written: stream %u is not going through context %u\n", stream,
+		    space->context);
 		return false;
 	}
 	return true;
@@ -1316,7 +1312,7 @@ space_on(struct gpu_space *space, uint32_t match, uint32_t stream)
 	put(&smmu, "cb tlbiasid", context + SMMU_CB_TLBIASID, space->context);
 	put(&smmu, "cb tlbsync", context + SMMU_CB_TLBSYNC, 1);
 	if (!wait_for(&smmu, context + SMMU_CB_TLBSTATUS, 1, 0, 100)) {
-		printf("adreno: %u: the SMMU does not finish forgetting old translations (%#x)\n", step,
+		step_say("the SMMU does not finish forgetting old translations (%#x)\n",
 		    rd(smmu.base + context + SMMU_CB_TLBSTATUS));
 		return false;
 	}
@@ -1331,8 +1327,8 @@ space_on(struct gpu_space *space, uint32_t match, uint32_t stream)
 	    !(get(&smmu, "cb sctlr", context + SMMU_CB_SCTLR) & 1) ||
 	    get(&smmu, "cb ttbr0, low", context + SMMU_CB_TTBR0) != (uint32_t)root ||
 	    get(&smmu, "cb ttbr0, high", context + SMMU_CB_TTBR0 + 4) != (uint32_t)(root >> 32)) {
-		printf("adreno: %u: the SMMU did not take what was written: stream %u is not going through context %u\n", step,
-		    stream, space->context);
+		step_say("the SMMU did not take what was written: stream %u is not going through context %u\n", stream,
+		    space->context);
 		return false;
 	}
 	get(&smmu, "cb tcr", context + SMMU_CB_TCR);
@@ -1375,16 +1371,15 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
 {
 	int result;
 
-	printf("adreno: %u: about to ask TrustZone %s: smc %#llx, arguments %#llx, %#llx, %#llx\n", step, what, function, first,
-	    second, third);
+	step_say("about to ask TrustZone %s: smc %#llx, arguments %#llx, %#llx, %#llx\n", what, function, first, second, third);
 	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
 	hold(true);
 	result = darwin_scm_call(function, arguments, first, second, third, answer);
 	if (result == SCM_GAVE_UP) {
-		printf("adreno: %u: TrustZone keeps saying the call was interrupted\n", step);
+		step_say("TrustZone keeps saying the call was interrupted\n");
 		return -1;
 	}
-	printf("adreno: %u: TrustZone returns %d, answer %#llx\n", step, result, *answer);
+	step_say("TrustZone returns %d, answer %#llx\n", result, *answer);
 	return result;
 }
 
@@ -1404,7 +1399,7 @@ step_trustzone(void)
 		how = SCM_FAST | SCM_SIP;       /* the same with 32-bit arguments, Linux's second try */
 		if (scm("the same, the 32-bit way", how | SCM_IS_CALL_AVAILABLE, SCM_ONE_VALUE, SCM_SIP | SCM_IS_CALL_AVAILABLE,
 		    0, 0, &answer) != 0 || answer != 1) {
-			printf("adreno: %u: TrustZone does not answer the way it answers Linux\n", step);
+			step_say("TrustZone does not answer the way it answers Linux\n");
 			return false;
 		}
 	}
@@ -1424,9 +1419,9 @@ step_trustzone(void)
 		slow[i] = scm(images[i].name, (how & ~SCM_FAST) | SCM_PAS_IS_SUPPORTED, SCM_ONE_VALUE, images[i].id, 0,
 		    0, &answer) == 0 && answer;
 	}
-	printf("adreno: %u: \"supported\", asked at once / as Linux asks: audio %u/%u, modem %u/%u, video %u/%u, GPU %u/%u\n",
-	    step, fast[0], slow[0], fast[1], slow[1], fast[2], slow[2], fast[3], slow[3]);
-	printf("adreno: %u: %s\n", step, fast[3] || slow[3] ? "TrustZone lists the GPU's zap shader" :
+	step_say("\"supported\", asked at once / as Linux asks: audio %u/%u, modem %u/%u, video %u/%u, GPU %u/%u\n", fast[0],
+	    slow[0], fast[1], slow[1], fast[2], slow[2], fast[3], slow[3]);
+	step_say("%s\n", fast[3] || slow[3] ? "TrustZone lists the GPU's zap shader" :
 	    fast[0] || slow[0] || fast[1] || slow[1] || fast[2] || slow[2] ?
 	    "TrustZone lists others but not the GPU's: step 12 will show whether that matters" :
 	    "TrustZone lists none, not even those the phone starts: this question tells nothing here");
@@ -1451,13 +1446,13 @@ image_file(const char *directory, const char *name, uint64_t *size)
 
 	if (data != NULL) {
 		if (!image_asked_quietly) {
-			printf("adreno: %u: %s/%s: %llu bytes in the image of /dev/md%d\n", step, directory, name, *size, disk);
+			step_say("%s/%s: %llu bytes in the image of /dev/md%d\n", directory, name, *size, disk);
 		}
 		return data;
 	}
 	if (!image_asked_quietly) {
-		printf("adreno: %u: no %s/%s in the small image: put the phone's /vendor/firmware/%s into fw-gpu/ and run "
-		    "userland/build.sh\n", step, directory, name, name);
+		step_say("no %s/%s in the small image: put the phone's /vendor/firmware/%s into fw-gpu/ and run "
+		    "userland/build.sh\n", directory, name, name);
 	}
 	return NULL;
 }
@@ -1489,24 +1484,24 @@ zap_header(uint64_t *phys)
 	}
 	/* a 32-bit ELF: the count of segments at 44, the table of them at 52, 32 bytes each, the file size of one at +16 */
 	if (size < 52 + 2 * 32 || size > PAGE_SIZE) {
-		printf("adreno: %u: that is not such a header (%llu bytes)\n", step, size);
+		step_say("that is not such a header (%llu bytes)\n", size);
 		return false;
 	}
 	segments = header[44] | header[45] << 8;
 	if (memcmp(header, "\177ELF\1", 5) != 0 || segments < 2) {
-		printf("adreno: %u: that is not such a header (%02x %02x %02x %02x, %u segments)\n", step, header[0], header[1],
-		    header[2], header[3], segments);
+		step_say("that is not such a header (%02x %02x %02x %02x, %u segments)\n", header[0], header[1], header[2],
+		    header[3], segments);
 		return false;
 	}
 	memcpy(&hashes, header + 52 + 32 + 16, sizeof(hashes));
-	printf("adreno: %u: an ELF header of %u segments, %u bytes with its table, then %llu bytes; by the table, %u of hashes\n",
-	    step, segments, 52 + 32 * segments, size - (52 + 32 * segments), hashes);
+	step_say("an ELF header of %u segments, %u bytes with its table, then %llu bytes; by the table, %u of hashes\n", segments,
+	    52 + 32 * segments, size - (52 + 32 * segments), hashes);
 	if (52 + 32 * segments + (uint64_t)hashes != size) {
-		printf("adreno: %u: the file is not the header followed by the hashes alone: not what TrustZone takes\n", step);
+		step_say("the file is not the header followed by the hashes alone: not what TrustZone takes\n");
 		return false;
 	}
 	if (kmem_alloc(kernel_map, &page, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		printf("adreno: %u: no memory\n", step);
+		step_say("no memory\n");
 		return false;
 	}
 	memcpy((void *)page, header, size);
@@ -1529,10 +1524,10 @@ step_zap_signature(void)
 	result = scm("to take the zap shader's signature", SCM_64 | SCM_SIP | SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, PAS_GPU,
 	    header, 0, &answer);
 	if (result == 0 && answer == 0) {
-		printf("adreno: %u: TRUSTZONE ACCEPTS THE ZAP SHADER'S SIGNATURE FROM THIS KERNEL\n", step);
+		step_say("TRUSTZONE ACCEPTS THE ZAP SHADER'S SIGNATURE FROM THIS KERNEL\n");
 		return true;
 	}
-	printf("adreno: %u: TrustZone does not take it: the call returns %d, its answer is %#llx\n", step, result, answer);
+	step_say("TrustZone does not take it: the call returns %d, its answer is %#llx\n", result, answer);
 	return false;
 }
 
@@ -1593,7 +1588,7 @@ step_gmu_space(void)
 		memcpy(&block, gmu_firmware + at, sizeof(block));
 		at += sizeof(block) + block.size;
 		if (at > gmu_firmware_size) {
-			printf("adreno: %u: the file ends inside a block\n", step);
+			step_say("the file ends inside a block\n");
 			return false;
 		}
 		if (block.size != 0 || (block.type != GMU_FIRMWARE_NEEDS && block.type != GMU_FIRMWARE_NEEDS_KEPT) ||
@@ -1603,7 +1598,7 @@ step_gmu_space(void)
 		if (gmu_block_count == sizeof(gmu_blocks) / sizeof(gmu_blocks[0]) || (block.address & 4095) ||
 		    block.value > 0x100000 || !block_new(&gmu_space, &gmu_blocks[gmu_block_count++], block.address, block.value,
 		    PTE_GMU)) {
-			printf("adreno: %u: cannot make %#x bytes at %#x for the firmware\n", step, block.value, block.address);
+			step_say("cannot make %#x bytes at %#x for the firmware\n", block.value, block.address);
 			return false;
 		}
 	}
@@ -1663,15 +1658,14 @@ step_gmu_firmware(void)
 					}
 				}
 				if (pass == 1) {
-					printf("adreno: %u: %#x bytes at the GMU's %#x, through its registers\n", step, block.size,
-					    block.address);
+					step_say("%#x bytes at the GMU's %#x, through its registers\n", block.size, block.address);
 				}
 				continue;
 			}
 			for (unsigned i = 0; pass == 0 && i <= gmu_block_count; i++) {
 				if (i == gmu_block_count) {
-					printf("adreno: %u: the firmware has %#x bytes for %#x, where it asked for no memory\n", step,
-					    block.size, block.address);
+					step_say("the firmware has %#x bytes for %#x, where it asked for no memory\n", block.size,
+					    block.address);
 					return false;
 				}
 				/* (64-bit sum: with 32 bits a block that wraps would pass and the copy would run past the block's memory) */
@@ -1679,7 +1673,7 @@ step_gmu_firmware(void)
 				    (uint64_t)block.address + block.size <= gmu_blocks[i].address + gmu_blocks[i].size) {
 					memcpy((void *)(gmu_blocks[i].memory + (block.address - gmu_blocks[i].address)), data, block.size);
 					to_memory(gmu_blocks[i].memory, gmu_blocks[i].size);
-					printf("adreno: %u: %#x bytes at the GMU's %#x, in memory\n", step, block.size, block.address);
+					step_say("%#x bytes at the GMU's %#x, in memory\n", block.size, block.address);
 					break;
 				}
 			}
@@ -1687,11 +1681,11 @@ step_gmu_firmware(void)
 	}
 	snprintf(last_write, sizeof(last_write), "step %u wrote the GMU's firmware into its code and data memory", step);
 	if (wrong) {
-		printf("adreno: %u: %u words of the GMU's own memory do not read back as written\n", step, wrong);
+		step_say("%u words of the GMU's own memory do not read back as written\n", wrong);
 		return false;
 	}
-	printf("adreno: %u: THE GMU'S FIRMWARE IS LOADED; its versions, read back from the GMU: core %#x, power %#x, HFI %#x\n",
-	    step, rd(gmu.base + GMU_DTCM_VERSIONS), rd(gmu.base + GMU_DTCM_VERSIONS + 8), rd(gmu.base + GMU_DTCM_VERSIONS + 16));
+	step_say("THE GMU'S FIRMWARE IS LOADED; its versions, read back from the GMU: core %#x, power %#x, HFI %#x\n",
+	    rd(gmu.base + GMU_DTCM_VERSIONS), rd(gmu.base + GMU_DTCM_VERSIONS + 8), rd(gmu.base + GMU_DTCM_VERSIONS + 16));
 	return true;
 }
 
@@ -1751,7 +1745,7 @@ step_gmu_start(void)
 	}
 	hfi = (volatile struct hfi_table *)block_uncached(&gmu_hfi);
 	if (hfi == NULL) {
-		printf("adreno: %u: the page for the messages is not in one piece\n", step);
+		step_say("the page for the messages is not in one piece\n");
 		return false;
 	}
 	hfi->words = sizeof(struct hfi_table) / 4;
@@ -1768,7 +1762,7 @@ step_gmu_start(void)
 	announce("tell the GMU where things are, by its registers: the message table, the log, which GPU this is; its "
 	    "caches and its use of RPMh; then let its processor out of reset");
 	if (get(&gmu, "cm3_sysreset", GMU_CM3_SYSRESET) != 1) {
-		printf("adreno: %u: the GMU's processor is not held in reset: not configuring it while it runs\n", step);
+		step_say("the GMU's processor is not held in reset: not configuring it while it runs\n");
 		return false;
 	}
 	/*
@@ -1780,7 +1774,7 @@ step_gmu_start(void)
 	if (rd(rscc.base + RSCC_RSC_STATUS0_DRV0) & RSCC_ASLEEP) {
 		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 2);
 		if (!wait_for(&gmu, GMU_RSCC_CONTROL_ACK, 2, 2, 100) || !wait_for(&rscc, RSCC_SEQ_BUSY_DRV0, ~0u, 0, 100)) {
-			printf("adreno: %u: the GMU's RPMh channel does not wake\n", step);
+			step_say("the GMU's RPMh channel does not wake\n");
 		}
 		get(&gmu, "rscc_control_ack", GMU_RSCC_CONTROL_ACK);
 		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 0);
@@ -1819,11 +1813,11 @@ step_gmu_start(void)
 	get(&gmu, "ao_host_interrupt_status", GMU_AO_HOST_INTERRUPT_STATUS);
 	get(&gmu, "hfi_ctrl_status", GMU_HFI_CTRL_STATUS);
 	if (space_faulted(&gmu_space) || (result & GMU_STARTED_MASK) != GMU_STARTED) {
-		printf("adreno: %u: the GMU's firmware does not come up\n", step);
+		step_say("the GMU's firmware does not come up\n");
 		gmu_post_mortem();
 		return false;
 	}
-	printf("adreno: %u: THE GMU'S FIRMWARE RUNS\n", step);
+	step_say("THE GMU'S FIRMWARE RUNS\n");
 	return true;
 }
 
@@ -1891,13 +1885,13 @@ programmed:
 		get(&gmu, "hfi_ctrl_status", GMU_HFI_CTRL_STATUS);
 		get(&gmu, "cm3_fw_init_result", GMU_CM3_FW_INIT_RESULT);
 		space_faulted(&gmu_space);
-		printf("adreno: %u: the GMU does not start its message queues\n", step);
+		step_say("the GMU does not start its message queues\n");
 		return false;
 	}
 	get(&gmu, "hfi_ctrl_status", GMU_HFI_CTRL_STATUS);
 	get(&gmu, "hfi_version_info", GMU_HFI_VERSION_INFO);
 	gmu_talks = true;
-	printf("adreno: %u: THE GMU'S MESSAGE QUEUES ARE UP\n", step);
+	step_say("THE GMU'S MESSAGE QUEUES ARE UP\n");
 	return !space_faulted(&gmu_space);
 }
 
@@ -1952,8 +1946,8 @@ hfi_receive(unsigned which, uint32_t number, uint32_t *verdict)
 		uint32_t message[8] = { 0 }, at = queue->read % HFI_QUEUE_WORDS, words = data[at] >> 8 & 0xff;
 
 		if (taken >= HFI_QUEUE_WORDS / 4) {
-			printf("adreno: %u: the GMU's queue %u does not end where it says (read %u, written %u): no more read of it\n",
-			    step, which, queue->read, queue->write);
+			step_say("the GMU's queue %u does not end where it says (read %u, written %u): no more read of it\n",
+			    which, queue->read, queue->write);
 			break;
 		}
 
@@ -1973,11 +1967,11 @@ hfi_receive(unsigned which, uint32_t number, uint32_t *verdict)
 				/* (the GMU's bytes, not text of ours: what is not printable goes into the log as '?') */
 				char text[21];
 
-				printf("adreno: %u: THE GMU REPORTS AN ERROR: %u, %u, \"%s\"\n", step, message[1] >> 16,
-				    message[1] & 0xffff, darwin_printable(text, sizeof(text), &message[2], sizeof(text) - 1));
+				step_say("THE GMU REPORTS AN ERROR: %u, %u, \"%s\"\n", message[1] >> 16, message[1] & 0xffff,
+				    darwin_printable(text, sizeof(text), &message[2], sizeof(text) - 1));
 			} else {
-				printf("adreno: %u: the GMU says (queue %u, %u words): %#x %#x %#x %#x %#x %#x\n", step, which, words,
-				    message[0], message[1], message[2], message[3], message[4], message[5]);
+				step_say("the GMU says (queue %u, %u words): %#x %#x %#x %#x %#x %#x\n", which, words, message[0],
+				    message[1], message[2], message[3], message[4], message[5]);
 			}
 		}
 		if (words == 0) {
@@ -2018,20 +2012,19 @@ gmu_post_mortem(void)
 	const volatile uint32_t *log = (const volatile uint32_t *)gmu_log.memory;
 
 	to_memory(gmu_log.memory, GMU_LOG_SIZE);
-	printf("adreno: %u: the GMU's log (event, time, two values), %u events in, the last 40:\n", step, next);
+	step_say("the GMU's log (event, time, two values), %u events in, the last 40:\n", next);
 	for (uint32_t i = next > 40 ? next - 40 : 0; i < next && i + 4 <= entries; i += 4) {
-		printf("adreno: %u:   %x %x %x %x | %x %x %x %x | %x %x %x %x | %x %x %x %x\n", step,
-		    log[4 * i], log[4 * i + 1], log[4 * i + 2], log[4 * i + 3],
-		    log[4 * i + 4], log[4 * i + 5], log[4 * i + 6], log[4 * i + 7],
-		    log[4 * i + 8], log[4 * i + 9], log[4 * i + 10], log[4 * i + 11],
-		    log[4 * i + 12], log[4 * i + 13], log[4 * i + 14], log[4 * i + 15]);
+		step_say("  %x %x %x %x | %x %x %x %x | %x %x %x %x | %x %x %x %x\n", log[4 * i], log[4 * i + 1], log[4 * i + 2],
+		    log[4 * i + 3], log[4 * i + 4], log[4 * i + 5], log[4 * i + 6], log[4 * i + 7], log[4 * i + 8],
+		    log[4 * i + 9], log[4 * i + 10], log[4 * i + 11], log[4 * i + 12], log[4 * i + 13], log[4 * i + 14],
+		    log[4 * i + 15]);
 	}
 	for (uint32_t i = 0; i < 24; i += 8) {
-		printf("adreno: %u: the GMU's state +%#x: %x %x %x %x %x %x %x %x\n", step, 4 * i,
-		    gmu_data(GMU_STATE_ADDRESS + 4 * i), gmu_data(GMU_STATE_ADDRESS + 4 * i + 4),
-		    gmu_data(GMU_STATE_ADDRESS + 4 * i + 8), gmu_data(GMU_STATE_ADDRESS + 4 * i + 12),
-		    gmu_data(GMU_STATE_ADDRESS + 4 * i + 16), gmu_data(GMU_STATE_ADDRESS + 4 * i + 20),
-		    gmu_data(GMU_STATE_ADDRESS + 4 * i + 24), gmu_data(GMU_STATE_ADDRESS + 4 * i + 28));
+		step_say("the GMU's state +%#x: %x %x %x %x %x %x %x %x\n", 4 * i, gmu_data(GMU_STATE_ADDRESS + 4 * i),
+		    gmu_data(GMU_STATE_ADDRESS + 4 * i + 4), gmu_data(GMU_STATE_ADDRESS + 4 * i + 8),
+		    gmu_data(GMU_STATE_ADDRESS + 4 * i + 12), gmu_data(GMU_STATE_ADDRESS + 4 * i + 16),
+		    gmu_data(GMU_STATE_ADDRESS + 4 * i + 20), gmu_data(GMU_STATE_ADDRESS + 4 * i + 24),
+		    gmu_data(GMU_STATE_ADDRESS + 4 * i + 28));
 	}
 	rscc_show();
 	get(&gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
@@ -2057,7 +2050,7 @@ hfi_send(const char *what, uint32_t id, uint32_t *message, uint32_t words)
 	bool answered = false;
 
 	message[0] = id | words << 8 | number << 20;
-	printf("adreno: %u: about to send the GMU %s: message %u, %u words, number %u\n", step, what, id, words, number);
+	step_say("about to send the GMU %s: message %u, %u words, number %u\n", what, id, words, number);
 	snprintf(last_write, sizeof(last_write), "step %u sent the GMU message %u (%s)", step, id, what);
 	hold(true);
 	for (uint32_t i = 0; i < (words + 3) / 4 * 4; i++) {
@@ -2080,7 +2073,7 @@ hfi_send(const char *what, uint32_t id, uint32_t *message, uint32_t words)
 	}
 	hfi_receive(2, ~0u, &waiting);
 	if (!answered || verdict != 0) {
-		printf("adreno: %u: the GMU %s (%#x) to %s; fw_init_result %#x, gmu2host_intr_info %#x\n", step,
+		step_say("the GMU %s (%#x) to %s; fw_init_result %#x, gmu2host_intr_info %#x\n",
 		    answered ? "says no" : "does not answer", verdict, what, rd(gmu.base + GMU_CM3_FW_INIT_RESULT),
 		    rd(gmu.base + GMU_GMU2HOST_INTR_INFO));
 		space_faulted(&gmu_space);
@@ -2090,7 +2083,7 @@ hfi_send(const char *what, uint32_t id, uint32_t *message, uint32_t words)
 		}
 		return false;
 	}
-	printf("adreno: %u: the GMU accepts %s\n", step, what);
+	step_say("the GMU accepts %s\n", what);
 	return true;
 }
 
@@ -2155,7 +2148,7 @@ step_core_power(void)
 	}
 	if (!rpmh_resource("gfx.lvl", gfx, &gfx_levels) || !rpmh_resource("cx.lvl", cx, &cx_levels) ||
 	    !rpmh_resource("mx.lvl", mx, &mx_levels)) {
-		printf("adreno: %u: RPMh's list lacks one of the rails\n", step);
+		step_say("RPMh's list lacks one of the rails\n");
 		return false;
 	}
 	perf.gpu_levels = gpu_profile->speed_count;
@@ -2164,7 +2157,7 @@ step_core_power(void)
 		perf.gpu[i].khz = speeds[i].khz;
 		perf.gpu[i].acd = 0xffffffff;           /* no adaptive clocking */
 		if (!rail_vote(speeds[i].level, gfx, gfx_levels, mx, mx_levels, &perf.gpu[i].vote)) {
-			printf("adreno: %u: RPMh has no level %u for the 3D core's rail\n", step, speeds[i].level);
+			step_say("RPMh has no level %u for the 3D core's rail\n", speeds[i].level);
 			return false;
 		}
 	}
@@ -2174,8 +2167,8 @@ step_core_power(void)
 	    !rail_vote(48, cx, cx_levels, mx, mx_levels, &perf.gmu[1].vote)) {  /* "minimum SVS", the vendor's choice */
 		return false;
 	}
-	printf("adreno: %u: votes: 3D core %#x %#x %#x %#x, GMU %#x %#x\n", step, perf.gpu[0].vote, perf.gpu[1].vote,
-	    perf.gpu[2].vote, perf.gpu[3].vote, perf.gmu[0].vote, perf.gmu[1].vote);
+	step_say("votes: 3D core %#x %#x %#x %#x, GMU %#x %#x\n", perf.gpu[0].vote, perf.gpu[1].vote, perf.gpu[2].vote,
+	    perf.gpu[3].vote, perf.gmu[0].vote, perf.gmu[1].vote);
 
 	bw.levels = 1;
 	bw.ddr_commands = 3;
@@ -2189,8 +2182,8 @@ step_core_power(void)
 	bw.cnoc_address[0] = rpmh_resource("CN0", NULL, NULL);
 	bw.cnoc_data[0][0] = 0x40000000;
 	bw.cnoc_data[1][0] = 0x60000001;
-	printf("adreno: %u: RPMh's bus resources: SH0 %#x, MC0 %#x, ACV %#x, CN0 %#x (Linux has 0x50004, 0x50000, 0x50088, "
-	    "0x5006c)\n", step, bw.ddr_address[0], bw.ddr_address[1], bw.ddr_address[2], bw.cnoc_address[0]);
+	step_say("RPMh's bus resources: SH0 %#x, MC0 %#x, ACV %#x, CN0 %#x (Linux has 0x50004, 0x50000, 0x50088, "
+	    "0x5006c)\n", bw.ddr_address[0], bw.ddr_address[1], bw.ddr_address[2], bw.cnoc_address[0]);
 	if (bw.ddr_address[0] == 0 || bw.ddr_address[1] == 0 || bw.ddr_address[2] == 0 || bw.cnoc_address[0] == 0) {
 		return false;
 	}
@@ -2199,7 +2192,7 @@ step_core_power(void)
 		vote[2] = speed;
 	}
 	core_khz = speeds[vote[2]].khz;
-	printf("adreno: %u: the speed wanted: %u MHz\n", step, core_khz / 1000);
+	step_say("the speed wanted: %u MHz\n", core_khz / 1000);
 	announce("send the GMU its tables (speeds and supply levels, bus votes), \"start\", and the speed wanted; "
 	    "from here on it casts votes in RPMh by itself");
 	if (!hfi_send("the table of speeds", HFI_PERF_TABLE, &perf.header, sizeof(perf) / 4) ||
@@ -2223,15 +2216,15 @@ step_core_power(void)
 	get(&gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
 	get(&gmu, "rpmh_power_state", GMU_RPMH_POWER_STATE);
 	if (!(granted & GMU_CORE_GRANTED) || (rd(gmu.base + GMU_SPTPRAC_PWR_CLK_STATUS) & 0xc0) != 0) {
-		printf("adreno: %u: the GMU does not power the 3D core (gmu2host_intr_info %#x, fw_init_result %#x)\n", step,
-		    granted, rd(gmu.base + GMU_CM3_FW_INIT_RESULT));
+		step_say("the GMU does not power the 3D core (gmu2host_intr_info %#x, fw_init_result %#x)\n", granted,
+		    rd(gmu.base + GMU_CM3_FW_INIT_RESULT));
 		space_faulted(&gmu_space);
 		return false;
 	}
 	if (!hfi_send("\"start\"", HFI_START, start, 1)) {
 		return false;
 	}
-	printf("adreno: %u: measured: the 3D core's clock runs at %u Hz (%u MHz was asked for), the GMU's in it at %u Hz\n", step,
+	step_say("measured: the 3D core's clock runs at %u Hz (%u MHz was asked for), the GMU's in it at %u Hz\n",
 	    measure_quietly(GPUCC_DEBUG_GX_GFX3D), core_khz / 1000, measure_quietly(GPUCC_DEBUG_GX_GMU));
 
 	announce("read registers of the 3D core itself: the first time it has power");
@@ -2239,7 +2232,7 @@ step_core_power(void)
 	get(&gpu, "rbbm_int_0_status", RBBM_INT_0_STATUS);
 	get(&gpu, "rbbm_clock_cntl", RBBM_CLOCK_CNTL);
 	get(&gpu, "cp_rb_base", CP_RB_BASE);
-	printf("adreno: %u: THE 3D CORE HAS POWER AND ANSWERS\n", step);
+	step_say("THE 3D CORE HAS POWER AND ANSWERS\n");
 	return !space_faulted(&gmu_space);
 }
 
@@ -2384,7 +2377,7 @@ ring_run(const char *what)
 {
 	uint32_t taken = ~0u, status = ~0u;
 
-	printf("adreno: %u: about to have the 3D core %s: the ring up to word %u\n", step, what, ring_at);
+	step_say("about to have the 3D core %s: the ring up to word %u\n", what, ring_at);
 	snprintf(last_write, sizeof(last_write), "step %u had the 3D core %s", step, what);
 	hold(true);
 	ring_send();
@@ -2394,11 +2387,11 @@ ring_run(const char *what)
 		status = rd(gpu.base + RBBM_STATUS);
 	}
 	if (taken == ring_at && !(status & ~1u) && rd(gpu.base + CP_HW_FAULT) == 0 && !space_faulted(&core_space)) {
-		printf("adreno: %u: the 3D core has done it (ring read up to %u, status %#x)\n", step, taken, status);
+		step_say("the 3D core has done it (ring read up to %u, status %#x)\n", taken, status);
 		return true;
 	}
-	printf("adreno: %u: the 3D core does not get through: ring read up to %u of %u, status %#x, interrupts %#x, "
-	    "command processor: fault %#x, interrupts %#x, protection %#x\n", step, taken, ring_at, status,
+	step_say("the 3D core does not get through: ring read up to %u of %u, status %#x, interrupts %#x, "
+	    "command processor: fault %#x, interrupts %#x, protection %#x\n", taken, ring_at, status,
 	    rd(gpu.base + RBBM_INT_0_STATUS), rd(gpu.base + CP_HW_FAULT), rd(gpu.base + CP_INTERRUPT_STATUS),
 	    rd(gpu.base + CP_PROTECT_STATUS));
 	space_faulted(&core_space);
@@ -2515,7 +2508,7 @@ step_zap_load(void)
 		return false;
 	}
 	announce("ask TrustZone to give up a zap shader that a kernel before this one may have left");
-	printf("adreno: %u: %s\n", step, zap_unload() ? "TrustZone has given up what it had (it says so with none, too)" :
+	step_say("%s\n", zap_unload() ? "TrustZone has given up what it had (it says so with none, too)" :
 	    "TRUSTZONE DOES NOT GIVE IT UP: the next answers tell whether it keeps one");
 	segment = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", "a660_zap.b02", &size);
 	if (segment == NULL || size == 0 || size > 0x1000) {
@@ -2528,7 +2521,7 @@ step_zap_load(void)
 	}
 	if (scm("to take the zap shader's signature", SCM_64 | SCM_SIP | SCM_PAS_INIT_IMAGE, SCM_VALUE_AND_BUFFER, PAS_GPU,
 	    header, 0, &answer) != 0 || answer != 0) {
-		printf("adreno: %u: TrustZone does not take the signature (%#llx)\n", step, answer);
+		step_say("TrustZone does not take the signature (%#llx)\n", answer);
 		if (gpu_profile != NULL && gpu_profile->zap_must_authenticate) {
 			printf("adreno: %s: authentication not confirmed; GPU startup stops\n", gpu_profile->board);
 			return false;
@@ -2539,7 +2532,7 @@ step_zap_load(void)
 	}
 	if (scm("where the image will be", SCM_64 | SCM_SIP | SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, PAS_GPU, ZAP_MEMORY, 0x1000,
 	    &answer) != 0 || answer != 0) {
-		printf("adreno: %u: TrustZone does not take the place (%#llx)\n", step, answer);
+		step_say("TrustZone does not take the place (%#llx)\n", answer);
 		if (gpu_profile != NULL && gpu_profile->zap_must_authenticate) {
 			printf("adreno: %s: zap memory setup not confirmed; GPU startup stops\n", gpu_profile->board);
 			return false;
@@ -2550,10 +2543,10 @@ step_zap_load(void)
 	}
 	/* (the memory is looked at only now: TrustZone has just said that it is not its own) */
 	memory = (volatile uint8_t *)ml_io_map_wcomb(ZAP_MEMORY, ZAP_MEMORY_SIZE);
-	printf("adreno: %u: the reserved memory begins %02x %02x %02x %02x, the zap shader %02x %02x %02x %02x\n", step,
-	    memory[0], memory[1], memory[2], memory[3], size > 0 ? segment[0] : 0, size > 1 ? segment[1] : 0,
-	    size > 2 ? segment[2] : 0, size > 3 ? segment[3] : 0);     /* (a file of fewer than four bytes: not read past) */
-	printf("adreno: %u: about to write %llu bytes at %#llx\n", step, size, ZAP_MEMORY);
+	step_say("the reserved memory begins %02x %02x %02x %02x, the zap shader %02x %02x %02x %02x\n", memory[0], memory[1],
+	    memory[2], memory[3], size > 0 ? segment[0] : 0, size > 1 ? segment[1] : 0, size > 2 ? segment[2] : 0,
+	    size > 3 ? segment[3] : 0);     /* (a file of fewer than four bytes: not read past) */
+	step_say("about to write %llu bytes at %#llx\n", size, ZAP_MEMORY);
 	snprintf(last_write, sizeof(last_write), "step %u wrote the zap shader into memory at %#llx", step, ZAP_MEMORY);
 	hold(true);
 	for (uint64_t i = 0; i < 0x1000; i++) {
@@ -2562,10 +2555,10 @@ step_zap_load(void)
 	darwin_barrier();
 	if (scm("to authenticate the zap shader and run it", SCM_64 | SCM_SIP | SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, PAS_GPU, 0,
 	    0, &answer) != 0 || answer != 0) {
-		printf("adreno: %u: TrustZone does not authenticate the zap shader (%#llx)\n", step, answer);
+		step_say("TrustZone does not authenticate the zap shader (%#llx)\n", answer);
 		return false;
 	}
-	printf("adreno: %u: TRUSTZONE HAS AUTHENTICATED AND STARTED THE ZAP SHADER\n", step);
+	step_say("TRUSTZONE HAS AUTHENTICATED AND STARTED THE ZAP SHADER\n");
 	zap_is_loaded = true;
 	return true;
 }
@@ -2700,8 +2693,8 @@ step_core_start(void)
 	core_runs = true;
 	put(&gpu, "cp_sqe_cntl", CP_SQE_CNTL, 1);
 	sleep_ms(20);
-	printf("adreno: %u: alive after it; status %#x, interrupts %#x, command processor: fault %#x, interrupts %#x, "
-	    "protection %#x, ring read up to %u\n", step, rd(gpu.base + RBBM_STATUS), rd(gpu.base + RBBM_INT_0_STATUS),
+	step_say("alive after it; status %#x, interrupts %#x, command processor: fault %#x, interrupts %#x, "
+	    "protection %#x, ring read up to %u\n", rd(gpu.base + RBBM_STATUS), rd(gpu.base + RBBM_INT_0_STATUS),
 	    rd(gpu.base + CP_HW_FAULT), rd(gpu.base + CP_INTERRUPT_STATUS), rd(gpu.base + CP_PROTECT_STATUS),
 	    rd(gpu.base + CP_RB_RPTR));
 	get(&smmu, "sgfsr", SMMU_SGFSR);
@@ -2731,7 +2724,7 @@ step_core_start(void)
 	if (!ring_run("initialize its command processor")) {
 		return false;
 	}
-	printf("adreno: %u: THE 3D CORE TAKES COMMANDS\n", step);
+	step_say("THE 3D CORE TAKES COMMANDS\n");
 	return true;
 }
 
@@ -2759,7 +2752,7 @@ step_core_commands(void)
 		return false;
 	}
 	to_memory(core_scratch.memory, 64);
-	printf("adreno: %u: the page reads %#x: %s\n", step, scratch[0], scratch[0] == 0x600dc0de ?
+	step_say("the page reads %#x: %s\n", scratch[0], scratch[0] == 0x600dc0de ?
 	    "THE 3D CORE WRITES OUR MEMORY ON COMMAND" : "not what it was told to write");
 	return scratch[0] == 0x600dc0de;
 }
@@ -2857,22 +2850,22 @@ step_frame(void)
 		return false;
 	}
 	to_memory(core_scratch.memory, 64);
-	printf("adreno: %u: the words it writes when its caches are in memory: %#x, %#x (told: 0xc0c0c0c, 0xd0e0d0e)\n", step,
+	step_say("the words it writes when its caches are in memory: %#x, %#x (told: 0xc0c0c0c, 0xd0e0d0e)\n",
 	    ((volatile uint32_t *)core_scratch.memory)[8], ((volatile uint32_t *)core_scratch.memory)[4]);
 	to_memory(core_target.memory, core_target.size);
 	pixel = (const volatile uint8_t *)core_target.memory;
-	printf("adreno: %u: the picture's first pixel is %02x %02x %02x %02x (blue green red alpha; told: 00 80 ff ff), one in "
-	    "the middle %02x %02x %02x %02x, one in the last row %02x %02x %02x %02x\n", step, pixel[0], pixel[1], pixel[2],
-	    pixel[3], pixel[1200 * TARGET_ROW + 2160], pixel[1200 * TARGET_ROW + 2161], pixel[1200 * TARGET_ROW + 2162],
+	step_say("the picture's first pixel is %02x %02x %02x %02x (blue green red alpha; told: 00 80 ff ff), one in "
+	    "the middle %02x %02x %02x %02x, one in the last row %02x %02x %02x %02x\n", pixel[0], pixel[1], pixel[2], pixel[3],
+	    pixel[1200 * TARGET_ROW + 2160], pixel[1200 * TARGET_ROW + 2161], pixel[1200 * TARGET_ROW + 2162],
 	    pixel[1200 * TARGET_ROW + 2163], pixel[2399 * TARGET_ROW + 4316], pixel[2399 * TARGET_ROW + 4317],
 	    pixel[2399 * TARGET_ROW + 4318], pixel[2399 * TARGET_ROW + 4319]);
 	if ((pixel[0] | pixel[1] | pixel[2]) == 0 || pixel[1200 * TARGET_ROW + 2160] == 0 || (pixel[2399 * TARGET_ROW + 4316] |
 	    pixel[2399 * TARGET_ROW + 4317] | pixel[2399 * TARGET_ROW + 4318]) == 0) {
-		printf("adreno: %u: the picture is not what the 3D core was told to draw\n", step);
+		step_say("the picture is not what the 3D core was told to draw\n");
 		return false;
 	}
 	MiniIOMobileFramebufferShow((const uint8_t *)core_target.memory, TARGET_WIDTH, TARGET_HEIGHT, TARGET_ROW);
-	printf("adreno: %u: A PICTURE DRAWN BY THE GPU IS ON THE PANEL: orange, white, blue from the top\n", step);
+	step_say("A PICTURE DRAWN BY THE GPU IS ON THE PANEL: orange, white, blue from the top\n");
 	return true;
 }
 
@@ -2928,8 +2921,7 @@ stale_stop(void)
 	 * alone is switched off: a GMU without its clock does not run anyway.)
 	 */
 	if (!gpucc_running(GPUCC_CX_GMU_CBCR) || !gpucc_running(GPUCC_HUB_AON_CBCR) || !ahb_running()) {
-		printf("adreno: %u: the GMU's clocks are off: the GMU, the RSCC and the SMMU are not touched, CX alone switched off\n",
-		    step);
+		step_say("the GMU's clocks are off: the GMU, the RSCC and the SMMU are not touched, CX alone switched off\n");
 		put(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR, rd(gpucc.base + GPUCC_CX_GDSCR) | GDSC_SW_COLLAPSE);
 		for (int i = 0; i < 1000 && cx_is_on(); i++) {
 			sleep_us(100);
@@ -3014,13 +3006,13 @@ gpu_block_stop(void)
 	new_from = ~0u;
 	if (core_runs && core_is_on && !gpu_gx_lost) {
 		/* (what the core looks like when it is given back: a GMU that then does not answer may have its reasons here) */
-		printf("adreno: %u: the 3D core before it is stopped: status %#x, interrupts %#x, ring read up to %u of %u; the GMU "
-		    "sees it busy: %#x\n", step, rd(gpu.base + RBBM_STATUS), rd(gpu.base + RBBM_INT_0_STATUS),
+		step_say("the 3D core before it is stopped: status %#x, interrupts %#x, ring read up to %u of %u; the GMU "
+		    "sees it busy: %#x\n", rd(gpu.base + RBBM_STATUS), rd(gpu.base + RBBM_INT_0_STATUS),
 		    rd(gpu.base + CP_RB_RPTR), ring_at, rd(gmu.base + GMU_AO_GPU_CX_BUSY_STATUS));
 		core_bus_halt(core_stuck);
-		printf("adreno: %u: the GPU block's bus has been halted%s (rbbm_gbif_halt_ack %#x, gbif halt_ack %#x)\n", step,
-		    core_stuck ? ", the 3D core's side too, and stays so" : " and let go again", rd(gpu.base + RBBM_GBIF_HALT_ACK),
-		    rd(gbif.base + GBIF_HALT_ACK));
+		step_say("the GPU block's bus has been halted%s (rbbm_gbif_halt_ack %#x, gbif halt_ack %#x)\n",
+		    core_stuck ? ", the 3D core's side too, and stays so" : " and let go again",
+		    rd(gpu.base + RBBM_GBIF_HALT_ACK), rd(gbif.base + GBIF_HALT_ACK));
 	}
 	if (core_is_on) {
 		put(&gmu, "host2gmu_intr_set", GMU_HOST2GMU_INTR_SET, 1u << 31);
@@ -3043,7 +3035,7 @@ gpu_block_stop(void)
 	}
 	if (zap_is_loaded) {
 		/* the next kernel loads its own: see step_zap_load() */
-		printf("adreno: %u: the zap shader: %s\n", step, zap_unload() ? "TrustZone has given it up" :
+		step_say("the zap shader: %s\n", zap_unload() ? "TrustZone has given it up" :
 		    "TRUSTZONE DOES NOT GIVE IT UP; the next kernel will find it there");
 		zap_is_loaded = false;
 	}
@@ -3051,7 +3043,7 @@ gpu_block_stop(void)
 	if (rsc_awake && rd(rscc.base + RSCC_SEQ_MEM_0_DRV0) == 0xeaaae5a0) {
 		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 1);
 		if (!wait_for(&rscc, RSCC_RSC_STATUS0_DRV0, RSCC_ASLEEP, RSCC_ASLEEP, 100)) {
-			printf("adreno: %u: the GMU's RPMh channel does not go to sleep\n", step);
+			step_say("the GMU's RPMh channel does not go to sleep\n");
 		}
 		get(&rscc, "rsc_status0_drv0", RSCC_RSC_STATUS0_DRV0);
 		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 0);
