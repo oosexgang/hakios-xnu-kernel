@@ -34,7 +34,8 @@ static unsigned sda_pin = 4, scl_pin = 5;
 extern char log_text[];
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
-vm_offset_t ml_io_map_unmappable(vm_offset_t phys, vm_size_t size __unused, unsigned int flags __unused) { return phys; }
+static vm_offset_t memory_at(vm_offset_t phys);
+vm_offset_t ml_io_map_unmappable(vm_offset_t phys, vm_size_t size __unused, unsigned int flags __unused) { return memory_at(phys); }
 uint64_t kvtophys(vm_offset_t va) { return va; }
 
 /* the memory the driver asks for; the page tables of the SMMU refused when a scenario says */
@@ -60,20 +61,24 @@ darwin_wifi_file(const char *name __unused, uint64_t *size)
 	return table_file;
 }
 
-void darwin_rpmh_lock(void) { }
-void darwin_rpmh_unlock(void) { }
 void darwin_spmi_lock(void) { }
 void darwin_spmi_unlock(void) { }
-struct fake_lock darwin_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
+#include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
 #undef printf
 #include "cmd_db_image.h"               /* (RPMh's database, where the camera's rails are looked up) */
+/* (the command database is memory, mapped as such: the image, wherever the board has it) */
+static vm_offset_t
+memory_at(vm_offset_t phys)
+{
+	return phys == darwin_board()->rpmh.cmd_db ? (vm_offset_t)DB : phys;
+}
 
 uint64_t loader_recording[3];          /* (the loader's, where the driver says which memory holds a recording) */
 
@@ -110,7 +115,7 @@ is_rcg_cmd(vm_offset_t address)
 }
 
 /*
- * RPMh's sequencer: the camera's TCS (the second), which a trigger sends and RPMh answers in the interrupt
+ * RPMh's sequencer: its first TCS, which a trigger sends and RPMh answers in the interrupt
  * status (as camera_wiring_test.c has it)
  */
 static uint32_t rsc_memory[0x10000 / 4];
@@ -124,21 +129,21 @@ in_rsc(vm_offset_t address)
 static uint32_t
 rsc_rd(uint32_t at)
 {
-	return at == darwin_board()->rpmh.tcs_offset + 672 + 0x18 ? 1 : rsc_memory[at / 4];
+	return at == darwin_board()->rpmh.tcs_offset + 0x18 ? 1 : rsc_memory[at / 4];
 }
 
 static void
 rsc_wr(uint32_t at, uint32_t value)
 {
-	uint32_t tcs1 = darwin_board()->rpmh.tcs_offset + 672, was = rsc_memory[at / 4];
+	uint32_t tcs = darwin_board()->rpmh.tcs_offset, was = rsc_memory[at / 4];
 
 	if (at == darwin_board()->rpmh.tcs_offset + 0x08) {
 		rsc_memory[(darwin_board()->rpmh.tcs_offset + 0x04) / 4] &= ~value;     /* the interrupts cleared */
 		return;
 	}
 	rsc_memory[at / 4] = value;
-	if (at == tcs1 + 0x14 && !(was & 1u << 24) && (value & 1u << 24) && (value & 1u << 16)) {
-		rsc_memory[(darwin_board()->rpmh.tcs_offset + 0x04) / 4] |= 1u << 1;
+	if (at == tcs + 0x14 && !(was & 1u << 24) && (value & 1u << 24) && (value & 1u << 16)) {
+		rsc_memory[(darwin_board()->rpmh.tcs_offset + 0x04) / 4] |= 1;
 	}
 }
 
@@ -371,8 +376,6 @@ rails_there(void)
 
 	empty();
 	slave(0, CMD_DB_ARC, list, 2);
-	cmd_db = DB;
-	rsc = darwin_board()->rpmh.rsc;
 }
 
 /* the arbiter where the SoC file has it, the PM8008i's reset GPIO on this system's channel, out of reset as Android leaves it */

@@ -1450,8 +1450,6 @@ healthy(void)
  * regulators (PM8350C S2 and S10); what the SMMU has for the IFEs' streams (dt: 0x800 and 0xc00 with
  * the mask 0x4e0); camcc's PLL0 and PLL6.
  */
-#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
 #define RSC_PHYS                (darwin_board()->rpmh.rsc)      /* DRV 2's (dt: rsc@18200000, drv-id 2) */
 #define RSC_TCS_BASE            (darwin_board()->rpmh.tcs_offset)
 #define RSC_TCS(n)              (RSC_TCS_BASE + 672 * (n))
@@ -1462,19 +1460,9 @@ healthy(void)
 #define RSC_TCS_COUNT           8               /* dt qcom,tcs-config: 2 active, 3 sleep, 3 wake */
 
 #include "cmd_db.h"
+#include "soc.h"                     /* the list of what RPMh can switch, and requests to it */
 
-static const struct cmd_db_header *cmd_db;
-static vm_offset_t rsc;
-
-/* RPMh's address for a resource, and its levels (as many as `max'); 0: not there. */
-static uint32_t
-rpmh_resource(const char *name, uint16_t *levels, unsigned max, unsigned *count)
-{
-	if (cmd_db == NULL) {
-		cmd_db = (const struct cmd_db_header *)ml_io_map_unmappable(CMD_DB_PHYS, CMD_DB_SIZE, VM_WIMG_WCOMB);
-	}
-	return darwin_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, levels, max, count);
-}
+static vm_offset_t rsc;                 /* (only looked at: what is sent goes through board/soc.c) */
 
 static void
 show_rail(const char *name, uint32_t *address)
@@ -1484,7 +1472,7 @@ show_rail(const char *name, uint32_t *address)
 	char line[200];
 	int at;
 
-	*address = rpmh_resource(name, levels, 16, &count);
+	*address = darwin_cmd_db_levels(darwin_soc_cmd_db(), darwin_board()->rpmh.cmd_db_size, name, levels, 16, &count);
 	at = snprintf(line, sizeof(line), "camera: RPMh's %s at %#x, levels:", name, *address);
 	for (unsigned l = 0; l < count && at < (int)sizeof(line) - 8; l++) {
 		at += snprintf(line + at, sizeof(line) - (size_t)at, " %u", levels[l]);
@@ -1587,7 +1575,7 @@ look_around(void)
  * What it takes, in Android's order and with Android's numbers (camcc-yupik.c, gcc-yupik.c, the
  * device tree's clock rates at the "svs" level of csid-lite 0, the sensor's csiphy and cpas):
  *   RPMh   CX at SVS (128) for camcc's clocks at 400 MHz, MX at SVS_L1 (192) for PLL0's 1.2 GHz --
- *          asked through DRV 2's second TCS for requests made at once, as camcc's vdd_cx and vdd_mx
+ *          asked of RPMh as camcc's vdd_cx and vdd_mx
  *          votes are, and given back (position 0) at the end: DRV 2 holds no other vote on them
  *          (cam=1 looks: none of its TCSs has a command for either)
  *   GCC    camera_hf_axi, camera_sf_axi (where each is: the SoC file's camera { }, as all the clocks below)
@@ -1599,87 +1587,10 @@ look_around(void)
  *          sensor's CSIPHY: 2 for the macro one and for the test pattern, 1 for the wide one)
  * Everything is taken back in the reverse order at the end, and on any fault.
  */
-#define RSC_IRQ_STATUS          (RSC_TCS_BASE + 0x04)
-#define RSC_IRQ_CLEAR           (RSC_TCS_BASE + 0x08)
-#define TCS_WAIT_FOR_DONE       0x10
-#define TCS_ACTIVE_MODE         (1u << 16)
-#define TCS_TRIGGER             (1u << 24)
-#define MSGID_WRITE_WAITED      (8u | 1u << 8 | 1u << 16)
-#define CAMERA_TCS              1                       /* the second TCS for requests made at once (the audio DSP's driver takes the first) */
 #define CX_LEVEL                128                     /* SVS */
 #define MX_LEVEL                192                     /* SVS_L1 */
 
 static bool rails_voted;
-
-/* The position of the first level at or above `level' in RPMh's list for that rail; -1: not there. */
-static int
-rail_position(const char *name, uint32_t level, uint32_t *address)
-{
-	uint16_t levels[16];
-	unsigned count;
-
-	*address = rpmh_resource(name, levels, 16, &count);
-	for (unsigned l = 0; *address != 0 && l < count; l++) {
-		if (levels[l] >= level) {
-			return (int)l;
-		}
-	}
-	return -1;
-}
-
-/*
- * What became of a request to RPMh (rpmh_write()). One that was triggered but not answered may well be in force
- * all the same (as board/ddr.c takes it): what sent it marks it voted, and gives it back as it gives back one
- * that was answered.
- */
-enum rpmh_sent {
-	RPMH_NOT_SENT,          /* the TCS was busy: nothing was sent */
-	RPMH_NO_ANSWER,         /* triggered, but RPMh did not say done within 100 ms */
-	RPMH_DONE,              /* RPMh has said done */
-};
-
-/* Up to three writes to RPMh's resources through the camera's TCS, waited for. */
-static enum rpmh_sent
-rpmh_write(unsigned n, const uint32_t *addresses, const uint32_t *values)
-{
-	vm_offset_t tcs = rsc + RSC_TCS(CAMERA_TCS);
-	uint32_t done = 0, all = (1u << n) - 1;
-
-	if (rd(tcs + TCS_STATUS) == 0) {
-		say("camera: TCS %u of the sequencer is busy (control %#x): nothing sent\n", CAMERA_TCS, rd(tcs + TCS_CONTROL));
-		return RPMH_NOT_SENT;
-	}
-	wr(rsc + RSC_IRQ_CLEAR, 1u << CAMERA_TCS);
-	for (unsigned r = 0; r < n; r++) {
-		wr(tcs + TCS_COMMAND(r), MSGID_WRITE_WAITED);
-		wr(tcs + TCS_COMMAND(r) + 4, addresses[r]);
-		wr(tcs + TCS_COMMAND(r) + 8, values[r]);
-	}
-	wr(tcs + TCS_WAIT_FOR_DONE, all);
-	wr(tcs + TCS_ENABLED, all);
-	wr(tcs + TCS_CONTROL, rd(tcs + TCS_CONTROL) & ~TCS_TRIGGER);
-	wr(tcs + TCS_CONTROL, rd(tcs + TCS_CONTROL) | TCS_ACTIVE_MODE);
-	wr(tcs + TCS_CONTROL, rd(tcs + TCS_CONTROL) | TCS_TRIGGER);
-	/* (each command's status: [8] issued, [16] completed -- the TCS's interrupt may not be enabled for this one) */
-	for (unsigned waited = 0; waited < 100000 && !done; waited += 50) {
-		unsigned completed = 0;
-
-		for (unsigned r = 0; r < n; r++) {
-			completed += (rd(tcs + TCS_COMMAND(r) + 12) >> 16) & 1;
-		}
-		done = (rd(rsc + RSC_IRQ_STATUS) & (1u << CAMERA_TCS)) || completed == n;
-		if (!done) {
-			spin_us(50);
-		}
-	}
-	say("camera: RPMh's TCS %u: interrupt status %#x (enabled %#x), the commands' status %#x %#x %#x\n", CAMERA_TCS,
-	    rd(rsc + RSC_IRQ_STATUS), rd(rsc + RSC_TCS_BASE), rd(tcs + TCS_COMMAND(0) + 12), n > 1 ? rd(tcs + TCS_COMMAND(1) + 12) : 0,
-	    n > 2 ? rd(tcs + TCS_COMMAND(2) + 12) : 0);
-	wr(rsc + RSC_IRQ_CLEAR, 1u << CAMERA_TCS);
-	wr(tcs + TCS_CONTROL, rd(tcs + TCS_CONTROL) & ~(TCS_TRIGGER | TCS_ACTIVE_MODE));
-	wr(tcs + TCS_ENABLED, 0);
-	return done != 0 ? RPMH_DONE : RPMH_NO_ANSWER;
-}
 
 /*
  * CX and MX at the camera's levels, or given back (`on' false). True: RPMh has said done. The vote is marked
@@ -1690,9 +1601,8 @@ static bool
 rails(bool on)
 {
 	uint32_t addresses[2], values[2];
-	int cx = rail_position("cx.lvl", CX_LEVEL, &addresses[0]), mx = rail_position("mx.lvl", MX_LEVEL, &addresses[1]);
-	enum rpmh_sent sent;
-	bool done;
+	const int cx = darwin_soc_rail("cx.lvl", CX_LEVEL, &addresses[0]), mx = darwin_soc_rail("mx.lvl", MX_LEVEL, &addresses[1]);
+	const char *problem;
 
 	if (cx < 0 || mx < 0) {
 		say("camera: RPMh has no position for CX %u or MX %u\n", CX_LEVEL, MX_LEVEL);
@@ -1700,17 +1610,15 @@ rails(bool on)
 	}
 	values[0] = on ? (uint32_t)cx : 0;
 	values[1] = on ? (uint32_t)mx : 0;
-	sent = rpmh_write(2, addresses, values);
-	done = sent == RPMH_DONE;
-	if (on && sent != RPMH_NOT_SENT) {
+	problem = darwin_soc_rpmh_ask(addresses, values, 2, leaving);
+	if (on && darwin_soc_rpmh_sent(problem)) {
 		rails_voted = true;
-	} else if (!on && done) {
+	} else if (!on && problem == NULL) {
 		rails_voted = false;
 	}
-	say("camera: RPMh %s CX (%#x) position %u and MX (%#x) position %u%s\n", done ? "took" : sent == RPMH_NOT_SENT ? "WAS NOT ASKED FOR" :
-	    "DID NOT SAY IT TOOK", addresses[0], values[0], addresses[1], values[1], on ? "" : rails_voted ? " (given back: to be asked again)" :
-	    " (given back)");
-	return done;
+	say("camera: CX (%#x) position %u and MX (%#x) position %u %s: %s%s\n", addresses[0], values[0], addresses[1], values[1],
+	    on ? "asked of RPMh" : "given back", problem == NULL ? "done" : problem, !on && rails_voted ? " (to be asked again)" : "");
+	return problem == NULL;
 }
 
 /* camcc's PLL0 (Lucid; where it is: the SoC file's camera { } pll0): the registers of clk-alpha-pll.c's Lucid layout */
@@ -2685,13 +2593,9 @@ sensor_write(uint16_t address, uint16_t value, bool sixteen)
 #define AF_POSITION             0x03            /* and 0x04: ten bits */
 #define AF_MODE                 0x06
 #define AF_TIMING               0x07
-#define VRM_VOLTAGE             0x0             /* an RPMh VRM resource's registers (rpmh-regulator.c) */
-#define VRM_ENABLE              0x4
-#define VRM_MODE                0x8
-#define VRM_MODE_HPM            7               /* a PMIC5 LDO's high power mode */
 
-static bool vaf_voted;                  /* a vote of ours on the lens motor's supply was sent: to be given back */
-static uint32_t vaf_at;                 /* ... to that resource (the sensor's then: another may be chosen before it is given back) */
+/* the lens motor's supply while a vote of ours for it may be in force: RPMh's address (another sensor may be chosen before it is given back) */
+static uint32_t vaf_voted;
 static const char *vaf_name;
 static uint32_t af_position = DARWIN_CAMERA_NO_FOCUS;
 
@@ -2725,61 +2629,32 @@ af_write(uint8_t reg, uint16_t value)
 }
 
 /*
- * The lens motor's supply (the sensor node's focus-supply) on in high power mode, or given back: its enable,
- * mode and voltage each back to 0, no request of ours, as the rails are given back. True: RPMh has said done.
- * The vote is marked (vaf_voted) once it was sent, answered or not, and the mark goes only when RPMh has said
- * done to its withdrawal: af_down() asks again, at the latest at the run's end.
+ * The lens motor's supply (the sensor node's focus-supply) on in high power mode, or given back. True: RPMh has said done. The vote
+ * is marked (vaf_voted) once it was sent, answered or not, and the mark goes only when RPMh has said done to its withdrawal:
+ * af_down() asks again, at the latest at the run's end.
  */
 static bool
 vaf(bool on)
 {
 	const struct darwin_camera_sensor *wired = &darwin_board()->cameras.sensors[hw_index];
-	uint16_t levels[1];
-	unsigned count;
-	uint32_t base, addresses[3], values[3];
-	enum rpmh_sent sent;
+	const char *problem;
 
 	if (!on) {
-		if (!vaf_voted) {
+		if (vaf_voted == 0) {
 			return true;    /* (nothing of ours to give back) */
 		}
-		base = vaf_at;
-		addresses[0] = base + VRM_ENABLE;
-		addresses[1] = base + VRM_MODE;
-		addresses[2] = base + VRM_VOLTAGE;
-		values[0] = values[1] = values[2] = 0;
-	} else {
-		if (wired->focus_supply[0] == 0) {
-			say("camera: the board names no supply for the lens motor (focus-supply)\n");
-			return false;
-		}
-		if ((base = rpmh_resource(wired->focus_supply, levels, 1, &count)) == 0) {
-			say("camera: RPMh has no %s (the lens motor's supply)\n", wired->focus_supply);
-			return false;
-		}
-		addresses[0] = base + VRM_VOLTAGE;
-		values[0] = wired->focus_mv;
-		addresses[1] = base + VRM_MODE;
-		values[1] = VRM_MODE_HPM;
-		addresses[2] = base + VRM_ENABLE;
-		values[2] = 1;
+		problem = darwin_soc_regulator_off(&vaf_voted, leaving);
+		say("camera: the lens motor's %s given back: %s\n", vaf_name, problem == NULL ? "done" : problem);
+		return problem == NULL;
 	}
-	sent = rpmh_write(3, addresses, values);
-	if (on && sent != RPMH_NOT_SENT) {
-		vaf_voted = true;
-		vaf_at = base;
-		vaf_name = wired->focus_supply;
-	} else if (!on && sent == RPMH_DONE) {
-		vaf_voted = false;
+	if (wired->focus_supply[0] == 0) {
+		say("camera: the board names no supply for the lens motor (focus-supply)\n");
+		return false;
 	}
-	if (on) {
-		say("camera: RPMh %s %s (%#x) on, %u mV\n", sent == RPMH_DONE ? "took" : sent == RPMH_NOT_SENT ? "WAS NOT ASKED FOR" :
-		    "DID NOT SAY IT TOOK", wired->focus_supply, base, wired->focus_mv);
-	} else {
-		say("camera: RPMh %s %s (%#x) given back%s\n", sent == RPMH_DONE ? "took" : sent == RPMH_NOT_SENT ? "WAS NOT ASKED FOR" :
-		    "DID NOT SAY IT TOOK", vaf_name, base, vaf_voted ? ": to be asked again" : "");
-	}
-	return sent == RPMH_DONE;
+	problem = darwin_soc_regulator_on(wired->focus_supply, wired->focus_mv, &vaf_voted);
+	vaf_name = wired->focus_supply;
+	say("camera: the lens motor's %s on, %u mV: %s\n", vaf_name, wired->focus_mv, problem == NULL ? "done" : problem);
+	return problem == NULL;
 }
 
 static void
@@ -2855,7 +2730,7 @@ af_down(void)
 		(void)af_write(AF_CONTROL, 0x01);
 		af_position = DARWIN_CAMERA_NO_FOCUS;
 	}
-	if (vaf_voted) {
+	if (vaf_voted != 0) {
 		(void)vaf(false);
 	}
 }
