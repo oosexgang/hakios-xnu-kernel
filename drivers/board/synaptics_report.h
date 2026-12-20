@@ -18,18 +18,24 @@ synaptics_le16(const uint8_t *bytes)
 	return bytes[0] | ((unsigned)bytes[1] << 8);
 }
 
-/* Commit the decoded frame only when every record is valid. */
+/* Commit the decoded frame only when every record is valid. The report
+ * carries only the contacts present (chenfeng S3905S, 2026-12-20: one
+ * finger is 5 bytes, release is 0), so any multiple of the contact size
+ * up to ten contacts; absent contacts decode inactive. Coordinates are
+ * in the units max_x/max_y are given in (chenfeng: pixels << 4). */
 static inline bool
 synaptics_parse_contacts(const uint8_t *report, unsigned length, unsigned max_x, unsigned max_y,
     struct synaptics_contact out[SYNAPTICS_CONTACTS])
 {
-	if (length != SYNAPTICS_CONTACTS * SYNAPTICS_CONTACT_BYTES || !max_x || !max_y) {
+	if (length % SYNAPTICS_CONTACT_BYTES ||
+	    length > SYNAPTICS_CONTACTS * SYNAPTICS_CONTACT_BYTES || !max_x || !max_y) {
 		return false;
 	}
 
 	struct synaptics_contact contacts[SYNAPTICS_CONTACTS] = { 0 };
 	unsigned seen = 0;
-	for (unsigned i = 0; i < SYNAPTICS_CONTACTS; i++, report += SYNAPTICS_CONTACT_BYTES) {
+	for (unsigned i = 0; i < length / SYNAPTICS_CONTACT_BYTES;
+	    i++, report += SYNAPTICS_CONTACT_BYTES) {
 		unsigned id = report[0] & 15;
 		unsigned classification = report[0] >> 4;
 		if (id >= SYNAPTICS_CONTACTS || (seen & (1u << id)) || classification > 3) {

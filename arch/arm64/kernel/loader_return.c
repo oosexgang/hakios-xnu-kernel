@@ -59,6 +59,7 @@ extern void darwin_haptic_quiesce(void);
 extern void darwin_imu_quiesce(void);
 extern void darwin_goodix_quiesce(void);
 extern void darwin_fts_quiesce(void);
+extern void darwin_synaptics_quiesce(void);
 extern void darwin_ft5x06_quiesce(void);
 extern void darwin_torch_quiesce(void);
 extern void darwin_bt_wcn6750_quiesce(void);
@@ -625,7 +626,8 @@ loader_return(void)
 	darwin_haptic_quiesce();       /* the vibration motor's chip back into reset, if it was let out */
 	darwin_imu_quiesce();          /* the motion sensor's chip powered down, if it was switched on */
 	darwin_goodix_quiesce();       /* the Goodix touch controller's polling stopped, the chip powered down, if it was powered up */
-	darwin_fts_quiesce();          /* the FocalTech touch controller's polling stopped and the chip powered off, likewise */
+	darwin_fts_quiesce();
+	darwin_synaptics_quiesce();    /* the Synaptics TCM controller's polling stopped and the chip powered off, likewise */          /* the FocalTech touch controller's polling stopped and the chip powered off, likewise */
 	darwin_ft5x06_quiesce();       /* ... and the one on I2C, its bus's pins given back as they were found */
 	darwin_torch_quiesce();        /* the flashlight off, if it was lit */
 	darwin_backlight_quiesce();     /* the panel's light back where the loader expects it */
