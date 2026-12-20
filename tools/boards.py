@@ -124,7 +124,7 @@ SOC_SCHEMA = {
 SUPPLY = re.compile(r'ldo([1-7]) (\d{3,4})mV|gpio(\d{1,3}) (\d{3,4})mV (\d{1,4})us')
 # the supply a lens motor may need switched on: an RPMh regulator by its name in the command database, at a voltage
 FOCUS_SUPPLY = re.compile(r'([a-z]{3,4}[a-z]?[0-9]{1,2}) (\d{3,4})mV')
-# the sensor chips the camera driver knows (drivers/media/camera.c, chips[]: their registers, colour order and gains)
+# the sensor chips the camera driver knows (drivers/media/camera_power.c, chips[]: their registers, colour order and gains)
 CAMERA_CHIPS = ('OV02B10', 'S5KHM2SD', 'OV16A1Q', 'S5K4H7')
 CAMERA_SENSOR = {'name': (str, True), 'chip': (CAMERA_CHIPS, True), 'cci': ([int], True), 'pins': ([int], True),
                  'reset': (int, True), 'mclk': (int, True), 'mclk_pin': (int, True), 'csiphy': (int, True),

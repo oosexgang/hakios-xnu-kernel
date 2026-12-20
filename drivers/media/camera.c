@@ -1,7 +1,7 @@
 /*
  * Cameras on an SM7325's camera blocks. How each sensor is wired is the board's camera { } and its
  * sensor@N nodes; where the camera's blocks and clocks are, the SoC file's camera { }; what each sensor
- * chip is (chips[] below), and how the clock controller's PLLs are set up and its clocks divided, this
+ * chip is (camera_power.c's chips[]), and how the clock controller's PLLs are set up and its clocks divided, this
  * file's. It was written on a phone with four: the macro one, an OmniVision OV02B10 (2 MP,
  * "<phone>_aac_ov02b10_macro"), the wide one, a Samsung S5KHM2SD (108 MP, "<phone>_sunny_s5khm2sd_wide"),
  * the front one and the ultra-wide one, described below as an example. Every number was found on
@@ -10,7 +10,7 @@
  * slave address, the chip ID and where it is read, the power sequence, the tables) and the drivers
  * of the phone's open kernel (its device package names the tree: cam_sensor_util.c, qcom_pm8008-regulator.c,
  * camcc-yupik.c, gdsc-regulator.c, pinctrl-yupik.c, pinctrl-spmi-gpio.c, cam_csiphy_*), read as
- * data. The macro one (the others' differences are in the board file, chips[] below and capture_sensor()):
+ * data. The macro one (the others' differences are in the board file, chips[] and capture_sensor()):
  *
  *   the sensor     on CCI 1, master 0 (GPIO 73 data, 74 clock, function cci_i2c, internal pull-ups),
  *                  slave address 0x3c; done by hand here, as the other drivers do their I2C (the
@@ -84,577 +84,14 @@ camera_give_up(const char *why)
 	}
 }
 
-/* ---- pins ------------------------------------------------------------------------------------------ */
-
-#define TLMM_PHYS               (darwin_board()->pins.tlmm)     /* the SoC file's pins { } */
-vm_offset_t camera_tlmm;
-
-/*
- * The sensors come from the board (camera { } and its sensor@N { } in board.dts): where each is wired
- * -- its CCI master's pins (taken by hand), the reset, which MCLK (its pin, function 1, cam_mclk, at 4 mA),
- * the CSIPHY, and how the module file's power sequence switches its supplies (a PM8008 LDO at the device
- * tree's voltage, or a GPIO that switches a fixed regulator). What a sensor is -- its module file, how its
- * exposure registers are laid out, its colour order and gains -- is its chip's, in chips[] below. Boot-arg
- * cam_sensor=NAME picks one by its name in the board (the start of it, up to a dash, will do: "ultra");
- * without it, the board's test-sensor, and for cam=5 its darwin-sensor (the back camera; darwin-front, the front one).
- */
-enum {
-	REGS_OV_PAGED,                  /* OmniVision, 8-bit registers in pages (0xfd): exposure 0x0e/0x0f, gain 0x22, VTS 0x14/0x15 */
-	REGS_SMIA,                      /* SMIA: frame length 0x0340, coarse integration 0x0202, analog gain 0x0204, hold 0x0104 */
-	REGS_OV16,                      /* OmniVision, 16-bit addresses: exposure 0x3500.., gain 0x3508, VTS 0x380e, hold 0x3208 */
-};
-/* the sensor chips this driver knows (tools/boards.py's CAMERA_CHIPS is this list's names) */
-static const struct chip {
-	const char *    name;           /* as the board names it, and for the frames' header */
-	const char *    tab;            /* its module file, in fw/ of the small image (components/camera/tools/camsensor.py) */
-	uint8_t         regs;           /* the exposure registers: REGS_OV_PAGED, REGS_SMIA or REGS_OV16 */
-	uint8_t         bayer;          /* the picture's order as it comes here (camraw.py's codes: 1 GRBG, 3 BGGR) */
-	uint8_t         pattern_bayer;  /* ... and its own colour bars' (its module file's "tpgon") */
-	bool            exposure;       /* cam_shutter, cam_gain and cam_vblank have been tried on it */
-	uint16_t        gain_unity, gain_max;   /* the analog gain register's 1x, and the most it is given */
-} chips[] = {
-	{ "OV02B10", "camera-ov02b10.tab", REGS_OV_PAGED, 3, 2, true, 16, 0xf8 },
-	{ "S5KHM2SD", "camera-s5khm2sd.tab", REGS_SMIA, 1, 2, true, 32, 0x800 },
-	{ "OV16A1Q", "camera-ov16a1q.tab", REGS_OV16, 3, 0, false, 0x100, 0xf80 },
-	{ "S5K4H7", "camera-s5k4h7.tab", REGS_SMIA, 1, 2, false, 32, 0x200 },
-};
-/* a sensor as the rest of this file works on it: the board's wiring, its chip's ways, its clocks' registers */
-struct sensor_hw {
-	char            name[40];       /* "macro (OV02B10)" */
-	const char *    tab;
-	char            bus_name[24];   /* "CCI 1 master 0" */
-	unsigned        sda, scl, reset;
-	uint32_t        mclk_cmd, mclk_cbcr;
-	unsigned        mclk_pin;
-	struct darwin_camera_supply vana, vdig, vio;
-	unsigned        csiphy;
-	uint32_t        phy_cbcr, timer_cmd, timer_cbcr;
-	uint8_t         regs, bayer, pattern_bayer;
-	bool            exposure, focus_motor;
-	const char *    chip;           /* for the frames' header */
-	uint16_t        gain_unity, gain_max;
-};
-static struct sensor_hw sensors[4];
-static unsigned sensor_count;
-static const struct sensor_hw *hw = &sensors[0];
-
-/* The board's sensors, each with its chip's ways; false (and said why) when one of them cannot be worked with. */
-static bool
-sensors_from_board(void)
-{
-	const struct darwin_board *board = darwin_board();
-
-	for (unsigned i = 0; i < board->cameras.sensor_count && i < sizeof(sensors) / sizeof(sensors[0]); i++) {
-		const struct darwin_camera_sensor *wired = &board->cameras.sensors[i];
-		const struct chip *chip = NULL;
-		struct sensor_hw *to = &sensors[i];
-
-		for (unsigned c = 0; c < sizeof(chips) / sizeof(chips[0]); c++) {
-			chip = strcmp(chips[c].name, wired->chip) == 0 ? &chips[c] : chip;
-		}
-		if (chip == NULL || wired->mclk >= board->camera.mclk_count || wired->csiphy >= board->camera.csiphy_count) {
-			say("camera: disabled: the board's %s camera is %s, which this driver does not know\n", wired->name,
-			    chip == NULL ? wired->chip : "on an MCLK or a CSIPHY the SoC has not");
-			return false;
-		}
-		snprintf(to->name, sizeof(to->name), "%s (%s)", wired->name, chip->name);
-		snprintf(to->bus_name, sizeof(to->bus_name), "CCI %u master %u", wired->cci, wired->cci_master);
-		to->tab = chip->tab;
-		to->chip = chip->name;
-		to->regs = chip->regs;
-		to->bayer = chip->bayer;
-		to->pattern_bayer = chip->pattern_bayer;
-		to->exposure = chip->exposure;
-		to->gain_unity = chip->gain_unity;
-		to->gain_max = chip->gain_max;
-		to->sda = wired->sda;
-		to->scl = wired->scl;
-		to->reset = wired->reset;
-		to->mclk_pin = wired->mclk_pin;
-		to->mclk_cmd = board->camera.mclk_rcg[wired->mclk];
-		to->mclk_cbcr = board->camera.mclk_branch[wired->mclk];
-		to->csiphy = wired->csiphy;
-		to->phy_cbcr = board->camera.csiphy_branch[wired->csiphy];
-		to->timer_cmd = board->camera.csiphy_timer_rcg[wired->csiphy];
-		to->timer_cbcr = board->camera.csiphy_timer_branch[wired->csiphy];
-		to->vana = wired->vana;
-		to->vdig = wired->vdig;
-		to->vio = wired->vio;
-		to->focus_motor = wired->focus_motor != 0;
-		sensor_count = i + 1;
-	}
-	if (sensor_count == 0) {
-		say("camera: disabled: the board's camera { } names no sensor\n");
-		return false;
-	}
-	return true;
-}
-static unsigned hw_index;
-
-static void
-show_pin(unsigned pin, const char *what)
-{
-	char text[72];
-
-	say("camera: gpio%u (%s): %s\n", pin, what, gpio_text(pin, text));
-}
-
-/* The pins written while powered up, as they were found, to be put back: the reset pin, MCLK's, a supply's (supply_on()). */
-static uint32_t found_reset_cfg, found_reset_io, found_mclk_cfg;
-static bool pins_found;
-
-/* the sensor's reset and MCLK pins as they are now (to be put back when it is powered down) */
-static void
-find_pins(void)
-{
-	found_reset_cfg = rd(GPIO_CFG(hw->reset));
-	found_reset_io = rd(GPIO_IO(hw->reset));
-	found_mclk_cfg = rd(GPIO_CFG(hw->mclk_pin));
-	pins_found = true;
-}
-
-static void
-reset_pin(bool high)
-{
-	wr(GPIO_IO(hw->reset), high ? 2 : 0);
-	wr(GPIO_CFG(hw->reset), CFG_OUTPUT | CFG_DRIVE_MA(2));         /* GPIO, no pull, 2 mA: Android's cam_sensor_active_* */
-}
-
-/* ---- I2C by hand (as in drivers/input/haptic.c) ---------------------------------------------------------- */
-
-#include "i2c_gpio.h"                /* the two lines, a bit, a byte, the bus taken, given back, and freed of a stuck device */
-
-struct bus {
-	const char *    name;
-	struct i2c_gpio pins;
-};
-static struct bus pmic_bus = { .name = "the PM8008i's I2C" };    /* (its pins: the board's camera { } pmic_pins) */
-static struct bus cci_bus;              /* the sensor's (from hw) */
-
-static void
-i2c_start(struct bus *b)
-{
-	i2c_gpio_start(&b->pins);
-}
-
-static void
-i2c_stop(struct bus *b)
-{
-	i2c_gpio_stop(&b->pins);
-}
-
-static bool
-i2c_write(struct bus *b, uint8_t byte)
-{
-	return i2c_gpio_write(&b->pins, byte);
-}
-
-static uint8_t
-i2c_read(struct bus *b, bool more)
-{
-	return i2c_gpio_read(&b->pins, more);
-}
-
-static void
-bus_give_back(struct bus *b)
-{
-	i2c_gpio_give_back(&b->pins);
-}
-
-/*
- * The bus taken for a transaction. A sensor stopped in the middle of a byte -- the camera switched
- * away from it between frames, its digital rail left on because the driver found it on -- goes on
- * holding the data line down: it is clocked out of that byte (drivers/soc/i2c_gpio.h). This is what kept
- * the wide camera's bus (CCI 0 master 1) for the rest of a session once Camera.app had switched to
- * the front camera and back.
- */
-static bool
-bus_take(struct bus *b)
-{
-	unsigned clocks = 0;
-
-	if (i2c_gpio_take(&b->pins)) {
-		return true;
-	}
-	if (i2c_gpio_unwedge(&b->pins, &clocks)) {
-		say("camera: %s: the data line was held down and came back after %u clock(s)\n", b->name, clocks);
-		return true;
-	}
-	say("camera: %s is not at rest (gpio%u reads %u, gpio%u reads %u): not touched\n", b->name, b->pins.sda,
-	    i2c_gpio_level(b->pins.sda), b->pins.scl, i2c_gpio_level(b->pins.scl));
-	return false;
-}
-
-/*
- * A transaction: `out' (the register's address, and for a write the data) written, then for a read
- * `in_count' bytes read after a repeated start. False if anybody did not acknowledge.
- */
-static bool
-i2c_transfer(struct bus *b, uint8_t address, const uint8_t *out, unsigned out_count, uint8_t *in, unsigned in_count)
-{
-	bool answered;
-
-	if (!bus_take(b)) {
-		return false;
-	}
-	i2c_start(b);
-	answered = i2c_write(b, (uint8_t)(address << 1));
-	for (unsigned i = 0; answered && i < out_count; i++) {
-		answered = i2c_write(b, out[i]);
-	}
-	if (answered && in_count != 0) {
-		i2c_start(b);
-		answered = i2c_write(b, (uint8_t)(address << 1 | 1));
-		for (unsigned i = 0; answered && i < in_count; i++) {
-			in[i] = i2c_read(b, i + 1 < in_count);
-		}
-	}
-	i2c_stop(b);
-	bus_give_back(b);
-	return answered;
-}
-
-/*
- * ---- the PMIC arbiter (versions 5 to 8: drivers/soc/spmi.h), for the PMIC GPIO of the PM8008i's reset: as in drivers/video/torch.c
- * ------
- */
-
-/* Where its blocks are: the SoC file's spmi { } (board/board.h). */
-#include "spmi.h"
-
-static struct darwin_spmi arb;
-static vm_offset_t pgpio_write;
-static uint16_t pgpio_channel;
-static bool pgpio_found, pgpio_writable;
-
-static void
-lock(void)
-{
-	if (!camera_leaving) {
-		darwin_spmi_lock();
-	}
-}
-
-static void
-unlock(void)
-{
-	if (!camera_leaving) {
-		darwin_spmi_unlock();
-	}
-}
-
-static const char *
-pgpio_read(uint8_t reg, uint8_t *value)
-{
-	const char *problem = "no channel";
-
-	for (int tries = 0; pgpio_found && tries < 3; tries++) {
-		lock();
-		problem = darwin_spmi_read(darwin_spmi_observer(&arb, pgpio_channel), reg, value, 1);
-		unlock();
-		if (problem == NULL || strcmp(problem, SPMI_SAYS_DROPPED) != 0) {
-			break;
-		}
-	}
-	return problem;
-}
-
-/* One of GPIO 3's five registers above written and read back (when `force', also after something went wrong). */
-static bool
-pgpio_put(uint8_t reg, uint8_t value, bool force)
-{
-	const char *problem = NULL;
-	uint8_t back = 0xff;
-
-	if ((camera_broken && !force) || !pgpio_writable || pgpio_write == 0 || (reg != PGPIO_MODE_CTL && reg != PGPIO_DIG_VIN_CTL &&
-	    reg != PGPIO_DIG_PULL_CTL && reg != PGPIO_OUT_SOURCE_CTL && reg != PGPIO_EN_CTL)) {
-		camera_give_up("a write to the PMIC that may not be made");
-		return false;
-	}
-	if (SPMI_ID_OF(darwin_spmi_channel_map(&arb, pgpio_channel)) != PGPIO_ID) {
-		camera_give_up("the arbiter's channel is no longer the PM8008i's reset GPIO");
-		return false;
-	}
-	for (int tries = 0; tries < 3; tries++) {
-		lock();
-		problem = darwin_spmi_write(pgpio_write, reg, value);
-		unlock();
-		if (problem == NULL || strcmp(problem, SPMI_SAYS_DROPPED) != 0) {
-			break;
-		}
-	}
-	if (problem != NULL || (problem = pgpio_read(reg, &back)) != NULL || back != value) {
-		say("camera: the PM8008i's reset GPIO 0x%02x <- 0x%02x: %s (reads 0x%02x)\n", reg, value, problem ? problem : "does not read back", back);
-		camera_give_up("a write to the PMIC that failed");
-		return false;
-	}
-	return true;
-}
-
-static void
-pgpio_find(void)
-{
-	for (uint32_t n = 0; n < arb.channels; n++) {
-		uint32_t map = darwin_spmi_channel_map(&arb, n), owner;
-
-		if (map == 0 || SPMI_ID_OF(map) != PGPIO_ID) {
-			continue;
-		}
-		owner = darwin_spmi_channel_owner(&arb, n);
-		say("camera: channel %u is the PM8008i's reset GPIO (%#x); written by system %u%s\n", n, map, owner,
-		    owner == arb.system ? ", which is us" : "");
-		if (!pgpio_found || owner == arb.system) {
-			pgpio_found = true;
-			pgpio_channel = (uint16_t)n;
-			pgpio_writable = owner == arb.system;
-		}
-	}
-	if (pgpio_found && pgpio_writable) {
-		pgpio_write = darwin_spmi_map_write(&arb, pgpio_channel);
-	}
-}
-
-/* GPIO 3 as Android's "pm8008i_active" has it: enabled, an output of the normal function, high, VIN0, no pull. */
-static uint8_t pgpio_found_regs[5];             /* DIG_VIN_CTL, DIG_PULL_CTL, MODE_CTL, OUT_SOURCE_CTL, EN_CTL as found */
-static bool pgpio_changed;
-
-static bool
-pgpio_active(uint8_t *regs)
-{
-	return (regs[0] & 7) == 0 && (regs[1] & 7) == 5 && (regs[2] & 3) == 1 && regs[3] == 0x80 && (regs[4] & 0x80);
-}
-
-static const uint8_t pgpio_which[5] = { PGPIO_DIG_VIN_CTL, PGPIO_DIG_PULL_CTL, PGPIO_MODE_CTL, PGPIO_OUT_SOURCE_CTL, PGPIO_EN_CTL };
-
-static bool
-pgpio_read_all(uint8_t *regs)
-{
-	for (int i = 0; i < 5; i++) {
-		if (pgpio_read(pgpio_which[i], &regs[i]) != NULL) {
-			return false;
-		}
-	}
-	return true;
-}
-
-/* ---- the PM8008i ----------------------------------------------------------------------------------- */
-
-/* LDO n is one of the sensor's supplies, at that set point. */
-static bool
-sensor_ldo(unsigned n, unsigned mv)
-{
-	const struct darwin_camera_supply *all[3] = { &hw->vana, &hw->vdig, &hw->vio };
-
-	for (int i = 0; i < 3; i++) {
-		if (all[i]->kind == DARWIN_SUPPLY_LDO && all[i]->ldo == n && (mv == 0 || all[i]->mv == mv)) {
-			return true;
-		}
-	}
-	return false;
-}
-
-/*
- * The PM8008i's I2C is bit-banged, on a bus whose lines the phone's own firmware holds as well, and
- * a transfer now and then goes unanswered -- more often the longer the run, and most often right
- * after the camera has been switched off and on again. Taken for a fault the first time, the camera
- * was gone for the rest of the run (give_up: nothing more is written); asked again, the chip
- * answers. The number of goes that were needed is said at the end of the run.
- */
-#define PM8008_GOES             4
-
-static uint64_t pm8008_retries;
-
-static bool
-pm8008_get(uint8_t address, uint16_t reg, uint8_t *values, unsigned count)
-{
-	uint8_t where[2] = { (uint8_t)(reg >> 8), (uint8_t)reg };
-
-	for (unsigned go = 0; go < PM8008_GOES; go++) {
-		if (i2c_transfer(&pmic_bus, address, where, 2, values, count)) {
-			pm8008_retries += go;
-			return true;
-		}
-		wait_ms(1);
-	}
-	pm8008_retries += PM8008_GOES;
-	return false;
-}
-
-/* The registers the PM8008i may be written in: the chip enable, and the set point, mode and enable of the sensor's LDOs. */
-static bool
-pm8008_put(uint8_t address, uint16_t reg, uint8_t value, bool force)
-{
-	uint8_t out[3] = { (uint8_t)(reg >> 8), (uint8_t)reg, value }, back = 0xff;
-	uint16_t base = reg & 0xff00, offset = reg & 0xff;
-	bool allowed = (address == PM8008_CHIP && reg == MISC_CHIP_ENABLE) ||
-	    (address == PM8008_REGULATORS && base >= LDO_BASE(1) && base <= LDO_BASE(7) && sensor_ldo((base - LDO_BASE(1)) / 0x100 + 1, 0) &&
-	    (offset == LDO_MODE_CTL1 || offset == LDO_ENABLE || offset == LDO_VSET_LB || offset == LDO_VSET_UB));
-
-	if ((camera_broken && !force) || !allowed) {
-		camera_give_up(allowed ? "a write to the PM8008i after a fault" : "a PM8008i register that is not to be written");
-		return false;
-	}
-	/*
-	 * (only the bits the register keeps: MODE_CTL1 has three, the enable one -- a mode written as 0xff, from a read of
-	 * all ones that was no answer, reads back 0x07, and ended the camera for the run as it opened, 28.11)
-	 */
-	const uint8_t kept = address == PM8008_REGULATORS && offset == LDO_MODE_CTL1 ? 0x07 :
-	    address == PM8008_REGULATORS && offset == LDO_ENABLE ? 0x80 : 0xff;
-
-	for (unsigned go = 0; go < PM8008_GOES; go++) {
-		if (i2c_transfer(&pmic_bus, address, out, 3, NULL, 0) && pm8008_get(address, reg, &back, 1) && back != 0xff &&
-		    (back & kept) == (value & kept)) {
-			pm8008_retries += go;
-			return true;
-		}
-		wait_ms(1);
-	}
-	say("camera: PM8008i 0x%02x:0x%04x <- 0x%02x: %s (reads 0x%02x), %u goes\n", address, reg, value, back == 0xff ? "no answer" :
-	    "does not read back", back, PM8008_GOES);
-	camera_give_up("a write to the PM8008i that failed");
-	return false;
-}
-
-static void
-show_ldo(unsigned n)
-{
-	uint8_t status = 0, vset[2] = { 0, 0 }, mode = 0, enable = 0;
-
-	if (pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_STATUS1), &status, 1) &&
-	    pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_VSET_LB), vset, 2) &&
-	    pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_MODE_CTL1), &mode, 1) &&
-	    pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_ENABLE), &enable, 1)) {
-		say("camera: PM8008i LDO%u: status 0x%02x (%sready%s, mode %u), set to %u mV, mode control 0x%02x, enable 0x%02x\n", n,
-		    status, status & 0x80 ? "" : "not ", status & 0x20 ? ", OVER-CURRENT" : "", status & 3, vset[1] << 8 | vset[0], mode,
-		    enable);
-	} else {
-		say("camera: PM8008i LDO%u: no answer\n", n);
-	}
-}
-
-/*
- * An LDO on as Android's regulator framework puts it on (set point, load -> normal mode, enable),
- * then ready within 10 tries of the driver's wait, and not over its current. The PM8008i has seven,
- * LDO1 to LDO7: another number (a board's, not to be trusted past what tools/boards.py checks) is
- * refused before anything is read, written or remembered of it.
- */
-#define PM8008_LDOS             7
-static bool ldo_was_on[PM8008_LDOS + 1], ldo_switched[PM8008_LDOS + 1];      /* (by the LDO's number: [0] is not used) */
-
-static bool
-ldo_on(unsigned n, unsigned mv)
-{
-	uint16_t base = (uint16_t)LDO_BASE(n);
-	uint8_t enable = 0, mode = 0, status = 0;
-
-	if (n < 1 || n > PM8008_LDOS) {
-		say("camera: PM8008i LDO%u: the chip has LDO1 to LDO%u\n", n, PM8008_LDOS);
-		camera_give_up("an LDO the PM8008i has not");
-		return false;
-	}
-	if (!sensor_ldo(n, mv)) {
-		camera_give_up("a voltage that is not Android's");
-		return false;
-	}
-	/*
-	 * (a byte of all ones is no answer on this bus, not the register -- see below: asked again. Taken as it came, an
-	 * enable of 0xff said the LDO was on already, and a mode of 0xff was written back as one)
-	 */
-	bool answered = false;
-
-	for (int go = 0; go < 4 && !answered; go++) {
-		answered = pm8008_get(PM8008_REGULATORS, (uint16_t)(base + LDO_ENABLE), &enable, 1) &&
-		    pm8008_get(PM8008_REGULATORS, (uint16_t)(base + LDO_MODE_CTL1), &mode, 1) && enable != 0xff && mode != 0xff;
-		if (!answered) {
-			wait_ms(1);
-		}
-	}
-	if (!answered) {
-		camera_give_up("a PM8008i that does not answer");
-		return false;
-	}
-	ldo_was_on[n] = enable & 0x80;
-	if (ldo_was_on[n]) {
-		say("camera: PM8008i LDO%u was on already: left as it is\n", n);
-		return true;
-	}
-	if (!pm8008_put(PM8008_REGULATORS, (uint16_t)(base + LDO_VSET_LB), (uint8_t)mv, false) ||
-	    !pm8008_put(PM8008_REGULATORS, (uint16_t)(base + LDO_VSET_UB), (uint8_t)(mv >> 8), false) ||
-	    !pm8008_put(PM8008_REGULATORS, (uint16_t)(base + LDO_MODE_CTL1), (uint8_t)7, false)) {   /* (normal mode: the three bits the register has) */
-		return false;
-	}
-	ldo_switched[n] = true;
-	if (!pm8008_put(PM8008_REGULATORS, (uint16_t)(base + LDO_ENABLE), (uint8_t)(enable | 0x80), false)) {
-		return false;
-	}
-	for (int tries = 0, allones = 0; tries < 10; tries++) {
-		spin_us(20 + mv * 1000 / 38400 + 1);   /* the driver's wait: 20 us and the set point at the stepper's 38.4 mV/us */
-		if (!pm8008_get(PM8008_REGULATORS, (uint16_t)(base + LDO_STATUS1), &status, 1)) {
-			camera_give_up("a PM8008i that does not answer");
-			return false;
-		}
-		/*
-		 * A byte with every bit set is not a status: a good one reads 0x87, and the bits between
-		 * "ready" and the mode are not used. It is what this bus reads when the PM8008i has not
-		 * answered properly, as it does for a few goes right after the front camera's rails have
-		 * gone down -- and it was read as an over-current, which switched the camera off for the
-		 * rest of the run just as Camera.app went back to the wide camera. Ask again.
-		 */
-		if (status == 0xff) {
-			if (allones++ == 0) {
-				say("camera: PM8008i LDO%u: a status of all ones, which is no answer: asking again\n", n);
-			}
-			continue;
-		}
-		if (status & 0x20) {
-			uint8_t again = 0;
-
-			/* as healthy() does while it runs: an over-current counts when it is still there */
-			wait_ms(2);
-			if (pm8008_get(PM8008_REGULATORS, (uint16_t)(base + LDO_STATUS1), &again, 1) && !(again & 0x20)) {
-				say("camera: PM8008i LDO%u: status 0x%02x, and 0x%02x when asked again\n", n, status, again);
-				status = again;
-			} else {
-				say("camera: PM8008i LDO%u reports over-current (status 0x%02x)\n", n, status);
-				camera_give_up("an LDO over its current");
-				return false;
-			}
-		}
-		if (status & 0x80) {
-			say("camera: PM8008i LDO%u on at %u mV (status 0x%02x)\n", n, mv, status);
-			return true;
-		}
-	}
-	say("camera: PM8008i LDO%u not ready (status 0x%02x)\n", n, status);
-	camera_give_up(status == 0xff ? "a PM8008i whose status is all ones" : "an LDO that is not ready");
-	return false;
-}
-
-static void
-ldo_off(unsigned n)
-{
-	uint8_t enable = 0;
-
-	if (n < 1 || n > PM8008_LDOS || !ldo_switched[n]) {
-		return;                 /* (one past the seventh was never switched on: ldo_on() refuses it) */
-	}
-	if (pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_ENABLE), &enable, 1) &&
-	    pm8008_put(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_ENABLE), (uint8_t)(enable & ~0x80), true)) {
-		ldo_switched[n] = false;
-		say("camera: PM8008i LDO%u off\n", n);
-	} else {
-		say("camera: PM8008i LDO%u COULD NOT BE SWITCHED OFF\n", n);
-	}
-}
-
 /* ---- the camera's clocks: camcc --------------------------------------------------------------------- */
 
-#define MCLK_CMD_RCGR           (hw->mclk_cmd)          /* [0] update, [31] the root is off */
-#define MCLK_CFG_RCGR           (hw->mclk_cmd + 4)      /* [4:0] divider (2n - 1), [10:8] source (0: the crystal), [13:12] M/N mode */
-#define MCLK_M                  (hw->mclk_cmd + 8)
-#define MCLK_N                  (hw->mclk_cmd + 12)
-#define MCLK_D                  (hw->mclk_cmd + 16)
-#define MCLK_CBCR               (hw->mclk_cbcr)         /* [0] enable, [31] the clock is off */
+#define MCLK_CMD_RCGR           (camera_hw->mclk_cmd)          /* [0] update, [31] the root is off */
+#define MCLK_CFG_RCGR           (camera_hw->mclk_cmd + 4)      /* [4:0] divider (2n - 1), [10:8] source (0: the crystal), [13:12] M/N mode */
+#define MCLK_M                  (camera_hw->mclk_cmd + 8)
+#define MCLK_N                  (camera_hw->mclk_cmd + 12)
+#define MCLK_D                  (camera_hw->mclk_cmd + 16)
+#define MCLK_CBCR               (camera_hw->mclk_cbcr)         /* [0] enable, [31] the clock is off */
 
 static vm_offset_t gcc, camcc;
 static bool gdsc_switched, mclk_switched, pll2_switched;
@@ -813,9 +250,9 @@ pll2_up(void)
 	if (!camcc_put(PLL2_BASE + PLL2_MODE, rd(camcc + PLL2_BASE + PLL2_MODE) | 4u, 4) || !camcc_put(PLL2_BASE + PLL2_OPMODE, 1, 1)) {
 		return false;
 	}
-	uint32_t lock = rd(camcc + PLL2_BASE + PLL2_TEST_CTL) & (1u << 16) ? 1u << 29 : 1u << 31;
+	uint32_t locked = rd(camcc + PLL2_BASE + PLL2_TEST_CTL) & (1u << 16) ? 1u << 29 : 1u << 31;
 
-	if (!wait_bits(PLL2_BASE + PLL2_MODE, lock, lock, 1000)) {
+	if (!wait_bits(PLL2_BASE + PLL2_MODE, locked, locked, 1000)) {
 		say("camera: camcc's PLL2 does not lock (mode %#x)\n", rd(camcc + PLL2_BASE + PLL2_MODE));
 		camera_give_up("a PLL that does not lock");
 		return false;
@@ -881,7 +318,7 @@ mclk_on(uint32_t khz)
 		camera_give_up("a clock that does not come on");
 		return false;
 	}
-	wr(GPIO_CFG(hw->mclk_pin), CFG_FUNCTION(1) | CFG_DRIVE_MA(4));    /* cam_mclk, no pull, 4 mA: cam_macro_mclk_active, cam_wide_mclk_active */
+	wr(GPIO_CFG(camera_hw->mclk_pin), CFG_FUNCTION(1) | CFG_DRIVE_MA(4));    /* cam_mclk, no pull, 4 mA: cam_macro_mclk_active, cam_wide_mclk_active */
 	say("camera: MCLK on at %u.%u MHz (RCG cfg %#x, branch %#x)\n", khz / 1000, khz % 1000 / 100, rd(camcc + MCLK_CFG_RCGR),
 	    rd(camcc + MCLK_CBCR));
 	return true;
@@ -893,8 +330,8 @@ mclk_off(void)
 	if (!mclk_switched) {
 		return;
 	}
-	if (pins_found) {
-		wr(GPIO_CFG(hw->mclk_pin), found_mclk_cfg);
+	if (camera_pins_found) {
+		wr(GPIO_CFG(camera_hw->mclk_pin), camera_found_mclk_cfg);
 	}
 	(void)darwin_cc_branch_off(sensor_cc(), MCLK_CBCR, "MCLK's branch");
 	(void)darwin_cc_undo(&mclk_rcg);
@@ -932,11 +369,11 @@ static const struct ctab_mode *ctab_modes;
 static void
 select_sensor(unsigned i)
 {
-	hw_index = i;
-	hw = &sensors[i];
-	cci_bus.name = hw->bus_name;
-	cci_bus.pins.sda = hw->sda;
-	cci_bus.pins.scl = hw->scl;
+	camera_hw_index = i;
+	camera_hw = &camera_sensors[i];
+	camera_cci_bus.name = camera_hw->bus_name;
+	camera_cci_bus.pins.sda = camera_hw->sda;
+	camera_cci_bus.pins.scl = camera_hw->scl;
 	ctab = NULL;
 }
 static const uint8_t *ctab_power, *ctab_tables;
@@ -947,10 +384,10 @@ ctab_load(void)
 {
 	const uint8_t *at, *end;
 
-	ctab = (const struct ctab_head *)darwin_image_file("fw", hw->tab, &ctab_size, NULL);
+	ctab = (const struct ctab_head *)darwin_image_file("fw", camera_hw->tab, &ctab_size, NULL);
 	if (ctab == NULL || ctab_size < sizeof(*ctab) || memcmp(ctab->magic, "RWCTAB02", 8) != 0 || ctab->modes == 0 ||
 	    ctab->modes > 16) {
-		say("camera: no %s (RWCTAB02) in fw/ of the small image (made from fw-camera/ when it is built)\n", hw->tab);
+		say("camera: no %s (RWCTAB02) in fw/ of the small image (made from fw-camera/ when it is built)\n", camera_hw->tab);
 		ctab = NULL;
 		return false;
 	}
@@ -970,7 +407,7 @@ ctab_load(void)
 		ctab = NULL;
 		return false;
 	}
-	say("camera: the %s sensor's tables: slave %#x, chip ID %#x at %#x, lanes %#x, %u modes, %u tables\n", hw->name, ctab->slave,
+	say("camera: the %s sensor's tables: slave %#x, chip ID %#x at %#x, lanes %#x, %u modes, %u tables\n", camera_hw->name, ctab->slave,
 	    ctab->id, ctab->id_address, ctab->lane_assign, ctab->modes, *(const uint32_t *)ctab_tables);
 	for (uint32_t m = 0; m < ctab->modes; m++) {
 		const struct ctab_mode *o = &ctab_modes[m];
@@ -1026,7 +463,7 @@ static bool supply_gpio_switched[3];
 static unsigned
 supply_gpio(const struct darwin_camera_supply *s)
 {
-	return s == &hw->vana ? 0 : s == &hw->vdig ? 1 : 2;
+	return s == &camera_hw->vana ? 0 : s == &camera_hw->vdig ? 1 : 2;
 }
 
 /* A GPIO-switched supply (the wide sensor's VANA, the ultra-wide's VDIG): the pin a high output (GPIO, no pull, 2 mA: cam_sensor_active_*). */
@@ -1034,7 +471,7 @@ static bool
 supply_on(const struct darwin_camera_supply *s)
 {
 	if (s->kind == DARWIN_SUPPLY_LDO) {
-		return ldo_on(s->ldo, s->mv);
+		return camera_ldo_on(s->ldo, s->mv);
 	}
 	if (s->kind == DARWIN_SUPPLY_GPIO) {
 		unsigned which = supply_gpio(s);
@@ -1064,7 +501,7 @@ static void
 supply_off(const struct darwin_camera_supply *s)
 {
 	if (s->kind == DARWIN_SUPPLY_LDO) {
-		ldo_off(s->ldo);
+		camera_ldo_off(s->ldo);
 	} else if (s->kind == DARWIN_SUPPLY_GPIO && supply_gpio_switched[supply_gpio(s)]) {
 		unsigned which = supply_gpio(s);
 
@@ -1091,12 +528,12 @@ sensor_delay(uint32_t us)
 static bool
 power_step(const struct ctab_entry *e, bool up)
 {
-	const struct darwin_camera_supply *s = e->address == 1 ? &hw->vana : e->address == 2 ? &hw->vdig : e->address == 3 ? &hw->vio : NULL;
+	const struct darwin_camera_supply *s = e->address == 1 ? &camera_hw->vana : e->address == 2 ? &camera_hw->vdig : e->address == 3 ? &camera_hw->vio : NULL;
 
 	switch (e->address) {
 	case 8:
 		reset_driven = true;
-		reset_pin(e->data != 0);
+		camera_reset_pin(e->data != 0);
 		break;
 	case 0:
 		if (e->data != 0 && e->data != 19200 && e->data != 24000) {
@@ -1137,13 +574,13 @@ power_step(const struct ctab_entry *e, bool up)
 static void
 power_down(void)
 {
-	bool was = powered || mclk_switched || gdsc_switched || reset_driven || chip_enable_switched || pgpio_changed ||
+	bool was = powered || mclk_switched || gdsc_switched || reset_driven || chip_enable_switched || camera_pgpio_changed ||
 	    supply_gpio_switched[0] || supply_gpio_switched[1] || supply_gpio_switched[2];
 	uint32_t count = 0;
 	const struct ctab_entry *e = ctab != NULL ? ctab_block(ctab_power, 2, "pwrdn", &count) : NULL;
 
 	for (unsigned n = 1; n <= PM8008_LDOS; n++) {
-		was |= ldo_switched[n];
+		was |= camera_ldo_switched[n];
 	}
 	if (!was) {
 		return;
@@ -1155,11 +592,11 @@ power_down(void)
 	/* (whatever the sequence did not reach) */
 	mclk_off();
 	if (reset_driven) {
-		reset_pin(false);
+		camera_reset_pin(false);
 	}
-	supply_off(&hw->vio);
-	supply_off(&hw->vana);
-	supply_off(&hw->vdig);
+	supply_off(&camera_hw->vio);
+	supply_off(&camera_hw->vana);
+	supply_off(&camera_hw->vdig);
 	gdsc_off();
 	/*
 	 * The PM8008i itself stays as it is between one use of the camera and the next: out of reset and
@@ -1172,34 +609,34 @@ power_down(void)
 	if (camera_leaving && chip_enable_switched) {
 		uint8_t enable = 0;
 
-		if (pm8008_get(PM8008_CHIP, MISC_CHIP_ENABLE, &enable, 1) &&
-		    pm8008_put(PM8008_CHIP, MISC_CHIP_ENABLE, (uint8_t)(enable & ~1), true)) {
+		if (camera_pm8008_get(PM8008_CHIP, MISC_CHIP_ENABLE, &enable, 1) &&
+		    camera_pm8008_put(PM8008_CHIP, MISC_CHIP_ENABLE, (uint8_t)(enable & ~1), true)) {
 			say("camera: the PM8008i's chip enable back off\n");
 		} else {
 			say("camera: the PM8008i's chip enable COULD NOT BE PUT BACK\n");
 		}
 		chip_enable_switched = false;
 	}
-	if (camera_leaving && pgpio_changed) {
+	if (camera_leaving && camera_pgpio_changed) {
 		uint8_t now[5] = { 0 };
-		bool all = pgpio_read_all(now);
+		bool all = camera_pgpio_read_all(now);
 
 		for (int i = 4; all && i >= 0; i--) {
-			if (now[i] != pgpio_found_regs[i]) {
-				all &= pgpio_put(pgpio_which[i], pgpio_found_regs[i], true);
+			if (now[i] != camera_pgpio_found_regs[i]) {
+				all &= camera_pgpio_put(camera_pgpio_which[i], camera_pgpio_found_regs[i], true);
 			}
 		}
 		say("camera: the PM8008i's reset GPIO %s\n", all ? "back as it was found" : "COULD NOT BE PUT BACK");
-		pgpio_changed = false;
+		camera_pgpio_changed = false;
 	}
-	if (reset_driven && pins_found) {
-		wr(GPIO_IO(hw->reset), found_reset_io & 2);
-		wr(GPIO_CFG(hw->reset), found_reset_cfg);
+	if (reset_driven && camera_pins_found) {
+		wr(GPIO_IO(camera_hw->reset), camera_found_reset_io & 2);
+		wr(GPIO_CFG(camera_hw->reset), camera_found_reset_cfg);
 		reset_driven = false;
 	}
 	powered = false;
-	if (pm8008_retries != 0) {
-		say("camera: powered down (the PM8008i needed %llu more goes on its I2C)\n", pm8008_retries);
+	if (camera_pm8008_retries != 0) {
+		say("camera: powered down (the PM8008i needed %llu more goes on its I2C)\n", camera_pm8008_retries);
 	} else {
 		say("camera: powered down\n");
 	}
@@ -1211,29 +648,29 @@ pm8008_up(void)
 {
 	uint8_t regs[5], revid[4] = { 0 }, enable = 0;
 
-	if (!pgpio_read_all(regs)) {
+	if (!camera_pgpio_read_all(regs)) {
 		camera_give_up("the PM8008i's reset GPIO cannot be read");
 		return false;
 	}
-	if (!pgpio_changed) {           /* (as Android left it, which is what the run's end puts back) */
-		memcpy(pgpio_found_regs, regs, sizeof(regs));
+	if (!camera_pgpio_changed) {           /* (as Android left it, which is what the run's end puts back) */
+		memcpy(camera_pgpio_found_regs, regs, sizeof(regs));
 	}
-	if (!pgpio_active(regs)) {
+	if (!camera_pgpio_active(regs)) {
 		uint8_t want[5] = { (uint8_t)(regs[0] & ~7), (uint8_t)((regs[1] & ~7) | 5), (uint8_t)((regs[2] & ~3) | 1), 0x80,
 			            (uint8_t)(regs[4] | 0x80) };
 
 		say("camera: the PM8008i is held in reset (GPIO 3 vin, pull, mode, source, enable: %02x %02x %02x %02x %02x): let out as "
 		    "Android lets it out\n", regs[0], regs[1], regs[2], regs[3], regs[4]);
-		pgpio_changed = true;
+		camera_pgpio_changed = true;
 		for (int i = 0; i < 5; i++) {
 			/* (only what differs, in the order Android's pinctrl driver writes them: the enable last) */
-			if (want[i] != regs[i] && !pgpio_put(pgpio_which[i], want[i], false)) {
+			if (want[i] != regs[i] && !camera_pgpio_put(camera_pgpio_which[i], want[i], false)) {
 				return false;
 			}
 		}
 		wait_ms(5);
 	}
-	if (!pm8008_get(PM8008_CHIP, REVID_BASE, revid, 4)) {
+	if (!camera_pm8008_get(PM8008_CHIP, REVID_BASE, revid, 4)) {
 		camera_give_up("the PM8008i does not answer");
 		return false;
 	}
@@ -1242,7 +679,7 @@ pm8008_up(void)
 	bool answered = false;
 
 	for (int go = 0; go < 4 && !answered; go++) {
-		answered = pm8008_get(PM8008_CHIP, MISC_CHIP_ENABLE, &enable, 1) && enable != 0xff;
+		answered = camera_pm8008_get(PM8008_CHIP, MISC_CHIP_ENABLE, &enable, 1) && enable != 0xff;
 		if (!answered) {
 			wait_ms(1);
 		}
@@ -1252,7 +689,7 @@ pm8008_up(void)
 		return false;
 	}
 	if (!(enable & 1)) {
-		if (!pm8008_put(PM8008_CHIP, MISC_CHIP_ENABLE, (uint8_t)(enable | 1), false)) {
+		if (!camera_pm8008_put(PM8008_CHIP, MISC_CHIP_ENABLE, (uint8_t)(enable | 1), false)) {
 			return false;
 		}
 		chip_enable_switched = true;
@@ -1281,7 +718,7 @@ power_up(void)
 			return false;
 		}
 	}
-	say("camera: the %s sensor powered up (%u steps)\n", hw->name, count);
+	say("camera: the %s sensor powered up (%u steps)\n", camera_hw->name, count);
 	return true;
 }
 
@@ -1302,22 +739,22 @@ read_chip_id(void)
 	unsigned go;
 
 	for (go = 0; go < 20; go++) {
-		if (i2c_transfer(&cci_bus, sensor_address(), out == 2 ? where : where + 1, out, id, in)) {
+		if (camera_i2c(&camera_cci_bus, sensor_address(), out == 2 ? where : where + 1, out, id, in)) {
 			break;
 		}
 		wait_ms(2);
 	}
 	if (go == 20) {
-		say("camera: the %s sensor does not answer at 0x%02x\n", hw->name, sensor_address());
+		say("camera: the %s sensor does not answer at 0x%02x\n", camera_hw->name, sensor_address());
 		return false;
 	}
 	if (go != 0) {
-		say("camera: the %s sensor answered at 0x%02x after %u more goes (%u ms)\n", hw->name, sensor_address(), go, go * 2);
+		say("camera: the %s sensor answered at 0x%02x after %u more goes (%u ms)\n", camera_hw->name, sensor_address(), go, go * 2);
 	}
 	for (unsigned i = 0; i < in; i++) {
 		chip = chip << 8 | id[i];
 	}
-	say("camera: the %s sensor's chip ID: 0x%04x (%s)\n", hw->name, chip, (chip & ctab->id_mask) == (ctab->id & ctab->id_mask) ?
+	say("camera: the %s sensor's chip ID: 0x%04x (%s)\n", camera_hw->name, chip, (chip & ctab->id_mask) == (ctab->id & ctab->id_mask) ?
 	    "as Android expects" : "NOT what Android expects");
 	return (chip & ctab->id_mask) == (ctab->id & ctab->id_mask);
 }
@@ -1343,11 +780,11 @@ healthy(void)
 		uint8_t status = 0;
 		bool read = false;
 
-		if (!ldo_switched[n]) {
+		if (!camera_ldo_switched[n]) {
 			continue;
 		}
 		for (int look = 0; look < 3; look++) {
-			read = pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_STATUS1), &status, 1) && status != 0xff && status != 0;
+			read = camera_pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_STATUS1), &status, 1) && status != 0xff && status != 0;
 			if (read && (status & 0x80) && !(status & 0x20)) {
 				break;
 			}
@@ -1693,10 +1130,10 @@ static struct darwin_cc_journal titan_clocks;
 static bool
 clocks_up(void)
 {
-	const uint32_t rcg_at[] = { CAMERA.slow_ahb_rcg, CAMERA.camnoc_axi_rcg, CAMERA.cphy_rx_rcg, hw->timer_cmd,
+	const uint32_t rcg_at[] = { CAMERA.slow_ahb_rcg, CAMERA.camnoc_axi_rcg, CAMERA.cphy_rx_rcg, camera_hw->timer_cmd,
 	                            CAMERA.ife_csid_rcg, CAMERA.ife_rcg };
 	const uint32_t branch_at[] = { CAMERA.gcc_hf_axi_branch, CAMERA.gcc_sf_axi_branch, CAMERA.cpas_ahb_branch,
-	                               CAMERA.camnoc_axi_branch, hw->phy_cbcr, hw->timer_cbcr, CAMERA.ife_csid_branch,
+	                               CAMERA.camnoc_axi_branch, camera_hw->phy_cbcr, camera_hw->timer_cbcr, CAMERA.ife_csid_branch,
 	                               CAMERA.ife_cphy_rx_branch, CAMERA.ife_branch };
 
 	_Static_assert(sizeof(rcg_at) / sizeof(rcg_at[0]) == sizeof(rcgs) / sizeof(rcgs[0]), "an RCG's place each");
@@ -1792,7 +1229,7 @@ frames_alloc(uint32_t width, uint32_t height, uint32_t stride, uint32_t source)
 	h->bayer = 0;                   /* (RGGB: the CSID's test pattern; a sensor's picture: capture_sensor()) */
 	h->frame_bytes = frame_bytes;
 	h->source = source;
-	strlcpy(h->sensor, !source ? "CSID TPG" : hw->chip, sizeof(h->sensor));
+	strlcpy(h->sensor, !source ? "CSID TPG" : camera_hw->chip, sizeof(h->sensor));
 	/* (what the processor wrote out of its caches; the IFE writes past them) */
 	darwin_cache_flush(frames, frames + frames_bytes);
 	loader_recording[0] = kvtophys(frames);
@@ -1890,20 +1327,20 @@ csid_reset(void)
 	for (unsigned r = 0; r < 4; r++) {
 		blk_put(csid, "CSID", CSID_RDI0_CFG0 + 0x100 * r, 2, false);
 	}
-	for (unsigned hw = 0; hw < 2; hw++) {
+	for (unsigned camera_hw = 0; camera_hw < 2; camera_hw++) {
 		blk_put(csid, "CSID", CSID_TOP_IRQ_CLEAR, 1, false);
 		blk_put(csid, "CSID", CSID_IRQ_CMD, 1, false);
-		if (hw) {
+		if (camera_hw) {
 			blk_put(csid, "CSID", CSID_TOP_IRQ_MASK, 1, false);
 			blk_put(csid, "CSID", CSID_IRQ_CMD, 1, false);
 		}
-		blk_put(csid, "CSID", CSID_RST_STROBES, hw ? 0x1e : 0x1, false);
-		if (!hw) {
+		blk_put(csid, "CSID", CSID_RST_STROBES, camera_hw ? 0x1e : 0x1, false);
+		if (!camera_hw) {
 			blk_put(csid, "CSID", CSID_TOP_IRQ_MASK, 1, false);
 			blk_put(csid, "CSID", CSID_IRQ_CMD, 1, false);
 		}
 		if (!wait_reg(csid, CSID_TOP_IRQ_STATUS, 1, 1, 100000)) {
-			say("camera: the CSID's %s reset does not finish (top irq %#x)\n", hw ? "hardware" : "registers'",
+			say("camera: the CSID's %s reset does not finish (top irq %#x)\n", camera_hw ? "hardware" : "registers'",
 			    rd(csid + CSID_TOP_IRQ_STATUS));
 			camera_give_up("a CSID that does not reset");
 			return false;
@@ -2042,10 +1479,10 @@ titan_up(void)
 		csid = ml_io_map(CSID_PHYS, 0x1000);
 		ife = ml_io_map(IFE_PHYS, 0x4000);
 	}
-	if (csiphys[hw->csiphy] == 0) {
-		csiphys[hw->csiphy] = ml_io_map(CSIPHY_PHYS(hw->csiphy), 0x2000);
+	if (csiphys[camera_hw->csiphy] == 0) {
+		csiphys[camera_hw->csiphy] = ml_io_map(CSIPHY_PHYS(camera_hw->csiphy), 0x2000);
 	}
-	csiphy = csiphys[hw->csiphy];   /* (the sensor's: another one after a change of sensor) */
+	csiphy = csiphys[camera_hw->csiphy];   /* (the sensor's: another one after a change of sensor) */
 	if (!(rd(camcc + TITAN_TOP_GDSCR) & GDSC_ON) && !gdsc_on()) {
 		return false;
 	}
@@ -2156,7 +1593,7 @@ sensor_table(const char *name)
 			out[n++] = (uint8_t)(e[i].data >> 8);
 		}
 		out[n++] = (uint8_t)e[i].data;
-		if (camera_broken || !i2c_transfer(&cci_bus, sensor_address(), out, n, NULL, 0)) {
+		if (camera_broken || !camera_i2c(&camera_cci_bus, sensor_address(), out, n, NULL, 0)) {
 			say("camera: \"%s\" %u: %#x <- %#x not acknowledged\n", name, i, e[i].address, e[i].data);
 			camera_give_up("a sensor write nobody acknowledged");
 			return false;
@@ -2272,7 +1709,7 @@ csiphy_cphy(unsigned settle, uint64_t bits_per_trio)
 			spin_us(1);
 		}
 	}
-	say("camera: CSIPHY %u: C-PHY rate row %u (up to %llu bit/s a trio) for %llu\n", hw->csiphy, r, rates[r].bandwidth, bits_per_trio);
+	say("camera: CSIPHY %u: C-PHY rate row %u (up to %llu bit/s a trio) for %llu\n", camera_hw->csiphy, r, rates[r].bandwidth, bits_per_trio);
 	return true;
 }
 
@@ -2310,7 +1747,7 @@ csiphy_up(unsigned lanes, bool cphy, uint32_t lane_assign, unsigned settle, uint
 	}
 	wr(csiphy + 0x828, 0x1);
 	wr(csiphy + 0x828, 0x0);
-	say("camera: CSIPHY %u configured: %u %s (lanes enabled %#x), settle count %u\n", hw->csiphy, lanes, cphy ? "trio(s), C-PHY" :
+	say("camera: CSIPHY %u configured: %u %s (lanes enabled %#x), settle count %u\n", camera_hw->csiphy, lanes, cphy ? "trio(s), C-PHY" :
 	    "lane(s), D-PHY", lane_enable, settle);
 	return true;
 }
@@ -2319,7 +1756,7 @@ static void
 show_csiphy(const char *when)
 {
 	char line[200];
-	int at = snprintf(line, sizeof(line), "camera: CSIPHY %u %s, interrupt status:", hw->csiphy, when);
+	int at = snprintf(line, sizeof(line), "camera: CSIPHY %u %s, interrupt status:", camera_hw->csiphy, when);
 
 	for (unsigned i = 0; i < 11 && at < (int)sizeof(line) - 6; i++) {
 		at += snprintf(line + at, sizeof(line) - (size_t)at, " %02x", rd(csiphy + 0x8b0 + 4 * i) & 0xff);
@@ -2359,13 +1796,13 @@ sensor_write(uint16_t address, uint16_t value, bool sixteen)
 {
 	uint8_t out[4] = { (uint8_t)(address >> 8), (uint8_t)address, (uint8_t)(value >> 8), (uint8_t)value };
 
-	if (hw->regs == REGS_OV_PAGED) {
+	if (camera_hw->regs == CAMERA_REGS_OV_PAGED) {
 		out[0] = (uint8_t)address;
 		out[1] = (uint8_t)value;
-		return i2c_transfer(&cci_bus, sensor_address(), out, 2, NULL, 0);
+		return camera_i2c(&camera_cci_bus, sensor_address(), out, 2, NULL, 0);
 	}
-	return sixteen ? i2c_transfer(&cci_bus, sensor_address(), out, 4, NULL, 0) :
-	       i2c_transfer(&cci_bus, sensor_address(), (uint8_t[]){ out[0], out[1], out[3] }, 3, NULL, 0);
+	return sixteen ? camera_i2c(&camera_cci_bus, sensor_address(), out, 4, NULL, 0) :
+	       camera_i2c(&camera_cci_bus, sensor_address(), (uint8_t[]){ out[0], out[1], out[3] }, 3, NULL, 0);
 }
 
 /*
@@ -2398,7 +1835,7 @@ af_look(const char *when)
 	for (unsigned n = 1; n <= PM8008_LDOS; n++) {
 		uint8_t status = 0;
 
-		if (ldo_switched[n] && pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_STATUS1), &status, 1) &&
+		if (camera_ldo_switched[n] && camera_pm8008_get(PM8008_REGULATORS, (uint16_t)(LDO_BASE(n) + LDO_STATUS1), &status, 1) &&
 		    (status & 0xb8) != 0x80) {
 			say("camera: %s: PM8008i LDO%u status 0x%02x\n", when, n, status);
 		}
@@ -2417,7 +1854,7 @@ af_write(uint8_t reg, uint16_t value)
 		out[1] = (uint8_t)(value >> 8 & 3);
 		out[2] = (uint8_t)value;
 	}
-	return i2c_transfer(&cci_bus, AF_ADDRESS, out, reg == AF_POSITION ? 3 : 2, NULL, 0);
+	return camera_i2c(&camera_cci_bus, AF_ADDRESS, out, reg == AF_POSITION ? 3 : 2, NULL, 0);
 }
 
 /*
@@ -2428,7 +1865,7 @@ af_write(uint8_t reg, uint16_t value)
 static bool
 vaf(bool on)
 {
-	const struct darwin_camera_sensor *wired = &darwin_board()->cameras.sensors[hw_index];
+	const struct darwin_camera_sensor *wired = &darwin_board()->cameras.sensors[camera_hw_index];
 	const char *problem;
 
 	if (!on) {
@@ -2453,7 +1890,7 @@ static void
 af_up(bool sensor_frames)
 {
 	af_position = DARWIN_CAMERA_NO_FOCUS;
-	if (!hw->focus_motor || !sensor_frames) {
+	if (!camera_hw->focus_motor || !sensor_frames) {
 		return;
 	}
 	if (!af_write(AF_CONTROL, 0x01)) {
@@ -2536,22 +1973,22 @@ exposure(const struct ctab_mode *mode)
 	(void)PE_parse_boot_argn("cam_shutter", &shutter, sizeof(shutter));
 	(void)PE_parse_boot_argn("cam_gain", &gain, sizeof(gain));
 	(void)PE_parse_boot_argn("cam_vblank", &vblank, sizeof(vblank));
-	if (hw->regs == REGS_OV_PAGED && !sensor_table("holdon")) {
+	if (camera_hw->regs == CAMERA_REGS_OV_PAGED && !sensor_table("holdon")) {
 		return false;
 	}
 	if (shutter == 0 && gain == 0 && vblank == 0) {
 		return true;
 	}
-	if (!hw->exposure) {
+	if (!camera_hw->exposure) {
 		say("camera: cam_shutter, cam_gain and cam_vblank have been tried on the OV02B10 and the S5KHM2SD: the %s one's "
-		    "exposure is its tables'\n", hw->name);
+		    "exposure is its tables'\n", camera_hw->name);
 		return true;
 	}
 	vblank = vblank > 0x3fff ? 0x3fff : vblank;
 	if (shutter > mode->frame_length + vblank - 40) {
 		shutter = mode->frame_length + vblank - 40;     /* (within the frame's lines, as the sensors want) */
 	}
-	if (hw->regs == REGS_OV_PAGED) {
+	if (camera_hw->regs == CAMERA_REGS_OV_PAGED) {
 		gain = gain > 0xf8 ? 0xf8 : gain;
 		ok = sensor_write(0xfd, 0x01, false) && (vblank == 0 || (sensor_write(0x14, (uint16_t)(vblank >> 8), false) &&
 		    sensor_write(0x15, (uint16_t)(vblank & 0xff), false))) && (shutter == 0 ||
@@ -2617,7 +2054,7 @@ capture_sensor(void)
 	}
 	if (!power_up() || !healthy() || !read_chip_id() || !sensor_table("init") || !sensor_table(res) || !healthy() ||
 	    !titan_up() || !smmu_up() || !csid_reset() ||
-	    !csid_config((int)hw->csiphy, mode->lanes, ctab->lane_assign & ((1u << (4 * mode->lanes)) - 1), 0, width, height,
+	    !csid_config((int)camera_hw->csiphy, mode->lanes, ctab->lane_assign & ((1u << (4 * mode->lanes)) - 1), 0, width, height,
 	    mode->cphy != 0) || !ife_config(FRAME_ADDRESSES + CAM_HEADER_BYTES, stride * height, stride * height) ||
 	    !csiphy_up(mode->lanes, mode->cphy != 0, ctab->lane_assign, settle, rate)) {
 		csiphy_down();
@@ -2643,10 +2080,10 @@ capture_sensor(void)
 	const struct ctab_entry *tpgon = ctab_find("tpgon", &tpg_count);
 
 	if (pattern && (tpgon == NULL || tpg_count == 0 || tpgon[0].address == 0)) {
-		say("camera: cam_pattern=1: the %s sensor's module file has no colour bars of its own: its picture\n", hw->name);
+		say("camera: cam_pattern=1: the %s sensor's module file has no colour bars of its own: its picture\n", camera_hw->name);
 		pattern = 0;
 	}
-	h->bayer = pattern ? hw->pattern_bayer : hw->bayer;
+	h->bayer = pattern ? camera_hw->pattern_bayer : camera_hw->bayer;
 	if ((pattern == 0 || sensor_table("tpgon")) && sensor_table("on") && exposure(mode)) {
 		/* frames one after the other into the two places, the last of `wanted' kept (the first ones come before the exposure) */
 		for (unsigned ms = 0, done = 0; ms < 5000 && done < wanted; ms += 2) {
@@ -2713,8 +2150,8 @@ capture_sensor(void)
 #define IDLE_MS                 1000
 #define FRAME_TIMEOUT_MS        1500
 #define EXPOSURE_MARGIN         40
-#define GAIN_UNITY              (hw->gain_unity)
-#define GAIN_MAX                (hw->gain_max)
+#define GAIN_UNITY              (camera_hw->gain_unity)
+#define GAIN_MAX                (camera_hw->gain_max)
 #define FRAME_LINES_MAX         0xfff0
 #define RDI0_SOF                (1u << 27)      /* IFE_IRQ_STATUS0 (cam_vfe_lite16x.h: sof_irq_mask of RDI 0) */
 #define WM0_DONE                1u              /* BUS_IRQ_STATUS1 */
@@ -2813,19 +2250,19 @@ smia_look(void)
 	char line[256];
 	size_t at = 0;
 
-	if (hw->regs != REGS_SMIA) {
+	if (camera_hw->regs != CAMERA_REGS_SMIA) {
 		return;
 	}
 	for (size_t i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
 		uint8_t where[2] = { (uint8_t)(regs[i] >> 8), (uint8_t)regs[i] }, v[2] = { 0, 0 };
 
-		if (i2c_transfer(&cci_bus, sensor_address(), where, 2, v, 2)) {
+		if (camera_i2c(&camera_cci_bus, sensor_address(), where, 2, v, 2)) {
 			at += (size_t)snprintf(line + at, sizeof(line) - at, " %04x=%u", regs[i], (unsigned)(v[0] << 8 | v[1]));
 		} else {
 			at += (size_t)snprintf(line + at, sizeof(line) - at, " %04x=?", regs[i]);
 		}
 	}
-	say("camera: the %s sensor's timing as it holds it:%s\n", hw->name, line);
+	say("camera: the %s sensor's timing as it holds it:%s\n", camera_hw->name, line);
 }
 
 static bool
@@ -2833,12 +2270,12 @@ exposure_write(uint32_t lines, uint32_t gain, uint32_t frame_lines)
 {
 	bool ok;
 
-	switch (hw->regs) {
-	case REGS_SMIA:
+	switch (camera_hw->regs) {
+	case CAMERA_REGS_SMIA:
 		ok = sensor_table("holdon") && sensor_write(0x0340, (uint16_t)frame_lines, true) && sensor_write(0x0202, (uint16_t)lines, true) &&
 		    sensor_write(0x0204, (uint16_t)gain, true) && sensor_table("holdoff");
 		break;
-	case REGS_OV16:
+	case CAMERA_REGS_OV16:
 		ok = sensor_table("holdon") && sensor_write(0x380e, (uint16_t)(frame_lines >> 8), false) &&
 		    sensor_write(0x380f, (uint16_t)(frame_lines & 0xff), false) && sensor_write(0x3500, (uint16_t)(lines >> 16 & 0xf), false) &&
 		    sensor_write(0x3501, (uint16_t)(lines >> 8 & 0xff), false) && sensor_write(0x3502, (uint16_t)(lines & 0xff), false) &&
@@ -3009,7 +2446,7 @@ darwin_start(void)
 	}
 	if (!power_up() || !healthy() || !read_chip_id() || !sensor_table("init") || !sensor_table(darwin_res()) || !healthy() ||
 	    !titan_up() || !smmu_up() || !csid_reset() ||
-	    !csid_config((int)hw->csiphy, darwin_mode->lanes, ctab->lane_assign & ((1u << (4 * darwin_mode->lanes)) - 1), 0, darwin_mode->width,
+	    !csid_config((int)camera_hw->csiphy, darwin_mode->lanes, ctab->lane_assign & ((1u << (4 * darwin_mode->lanes)) - 1), 0, darwin_mode->width,
 	    darwin_mode->height, darwin_mode->cphy != 0) || !ife_config(FRAME_ADDRESSES, ring_frame_bytes, 0) ||
 	    !csiphy_up(darwin_mode->lanes, darwin_mode->cphy != 0, ctab->lane_assign, darwin_mode->settle,
 	    (uint64_t)darwin_mode->pixel_clock * 10 / darwin_mode->lanes)) {
@@ -3064,7 +2501,7 @@ darwin_session(void)
 		return camera_broken;
 	}
 	darwin_started = true;
-	darwin_started_sensor = hw_index;
+	darwin_started_sensor = camera_hw_index;
 	darwin_started_mode = darwin_mode_n;
 	darwin_longest_lines = darwin_now.frame_lines;
 	last_frame = darwin_ms();
@@ -3210,7 +2647,7 @@ static void
 fake_line(uint8_t *out, uint32_t width, bool odd, bool ramp, uint64_t light)
 {
 	static const int red[4] = { 0, 1, 2, 3 }, blue[4] = { 3, 2, 1, 0 };
-	int r = red[hw->bayer & 3], b = blue[hw->bayer & 3];
+	int r = red[camera_hw->bayer & 3], b = blue[camera_hw->bayer & 3];
 	uint32_t v[4];
 
 	for (uint32_t x = 0; x < width; x += 4) {
@@ -3280,7 +2717,7 @@ fake_session(void)
 	darwin_last_read = darwin_ms();
 	lck_mtx_unlock(&darwin_lock);
 	say("camera: the frames for Darwin: cam_fake's colour chart, %ux%u in %s's order, %u a second\n", darwin_mode->width, darwin_mode->height,
-	    hw->chip, fps);
+	    camera_hw->chip, fps);
 	while (darwin_open && darwin_switch_to == 0) {
 		int p = -1;
 
@@ -3426,7 +2863,7 @@ camdev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	f.height = darwin_mode->height;
 	f.stride = RAW10_STRIDE(darwin_mode->width);
 	f.format = 1;
-	f.bayer = darwin_source == SOURCE_CSID_TPG ? 0 : darwin_source == SOURCE_SENSOR_PATTERN ? hw->pattern_bayer : hw->bayer;
+	f.bayer = darwin_source == SOURCE_CSID_TPG ? 0 : darwin_source == SOURCE_SENSOR_PATTERN ? camera_hw->pattern_bayer : camera_hw->bayer;
 	f.black = 64;
 	f.sequence = place[b].sequence;
 	f.time = place[b].time;
@@ -3439,10 +2876,10 @@ camdev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	f.frame_lines_min = darwin_mode->frame_length;
 	f.frame_lines_max = FRAME_LINES_MAX;
 	f.margin = EXPOSURE_MARGIN;
-	f.sensor = hw_index;
+	f.sensor = camera_hw_index;
 	f.focus = af_position;
-	strlcpy(f.chip, hw->chip, sizeof(f.chip));
-	f.upside_down = darwin_board()->cameras.sensors[hw_index].upside_down;
+	strlcpy(f.chip, camera_hw->chip, sizeof(f.chip));
+	f.upside_down = darwin_board()->cameras.sensors[camera_hw_index].upside_down;
 	f.darwin_back = darwin_board()->cameras.darwin_sensor;
 	f.darwin_front = darwin_board()->cameras.darwin_front;
 	lck_mtx_unlock(&darwin_lock);
@@ -3504,7 +2941,7 @@ keep_picture(const struct darwin_camera_command *c, struct uio *uio)
 	h->height = c->b;
 	h->stride = c->c;
 	h->format = c->d;
-	h->bayer = c->d == 1 ? hw->bayer : 0;
+	h->bayer = c->d == 1 ? camera_hw->bayer : 0;
 	h->frame_bytes = c->bytes;
 	h->source = 2;
 	strlcpy(h->sensor, "Darwin", sizeof(h->sensor));
@@ -3551,7 +2988,7 @@ camdev_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		return 0;
 	}
 	if (c.command == DARWIN_CAMERA_SENSOR) {
-		if (c.a >= sensor_count) {
+		if (c.a >= camera_sensor_count) {
 			return EINVAL;
 		}
 		lck_mtx_lock(&darwin_lock);
@@ -3609,7 +3046,7 @@ darwin_select(unsigned index, uint32_t mode_n)
 {
 	select_sensor(index);
 	if (!fake) {
-		find_pins();
+		camera_find_pins();
 	}
 	if (!ctab_load()) {
 		return false;
@@ -3660,7 +3097,7 @@ darwin_select(unsigned index, uint32_t mode_n)
 	(void)PE_parse_boot_argn("cam_shutter", &darwin_ask.lines, sizeof(darwin_ask.lines));
 	(void)PE_parse_boot_argn("cam_gain", &darwin_ask.gain, sizeof(darwin_ask.gain));
 	say("camera: /dev/darwin-camera: the %s camera's frames (mode %u: %ux%u, %u.%03u frames/s at the most), whenever it is "
-	    "read\n", hw->name, mode_n, darwin_mode->width, darwin_mode->height, darwin_mode->fps_milli / 1000, darwin_mode->fps_milli % 1000);
+	    "read\n", camera_hw->name, mode_n, darwin_mode->width, darwin_mode->height, darwin_mode->fps_milli / 1000, darwin_mode->fps_milli % 1000);
 	return true;
 }
 
@@ -3675,7 +3112,7 @@ serve_darwin(void)
 		return;
 	}
 	(void)PE_parse_boot_argn("cam_mode", &mode_n, sizeof(mode_n));
-	if (!darwin_select(hw_index, mode_n) && (mode_n == ~0u || !darwin_select(hw_index, ~0u))) {
+	if (!darwin_select(camera_hw_index, mode_n) && (mode_n == ~0u || !darwin_select(camera_hw_index, ~0u))) {
 		/*
 		 * (a cam_mode that cannot be used: the usual mode instead.) Neither: no frames in this run, and said so
 		 * to whoever opens the node -- it stays there, and was opened and read as if the camera were coming, each
@@ -3699,7 +3136,7 @@ serve_darwin(void)
 		}
 		if (to != 0) {
 			/* (the last session is over: everything is down) */
-			unsigned was_sensor = hw_index;
+			unsigned was_sensor = camera_hw_index;
 			uint32_t was_mode = darwin_mode_n;
 
 			if (!darwin_select(to - 1, darwin_switch_mode)) {
@@ -3726,7 +3163,7 @@ serve_darwin(void)
 			 * It did not start, with no fault, and everything is down again: back to the sensor and mode that
 			 * last started, if that was another. Else (the first session, or that one itself) given up as before.
 			 */
-			unsigned was_sensor = hw_index;
+			unsigned was_sensor = camera_hw_index;
 			uint32_t was_mode = darwin_mode_n;
 
 			if (darwin_started && (darwin_started_sensor != was_sensor || darwin_started_mode != was_mode)) {
@@ -3748,11 +3185,11 @@ serve_darwin(void)
 static void
 show_ldos(void)
 {
-	const struct darwin_camera_supply *all[3] = { &hw->vana, &hw->vdig, &hw->vio };
+	const struct darwin_camera_supply *all[3] = { &camera_hw->vana, &camera_hw->vdig, &camera_hw->vio };
 
 	for (int i = 0; i < 3; i++) {
 		if (all[i]->kind == DARWIN_SUPPLY_LDO) {
-			show_ldo(all[i]->ldo);
+			camera_show_ldo(all[i]->ldo);
 		}
 	}
 }
@@ -3763,28 +3200,28 @@ look(void)
 	uint8_t regs[5], type = 0, subtype = 0, sts = 0, revid[4] = { 0 }, enable = 0;
 
 	show_clocks();
-	show_pin(pmic_bus.pins.sda, "the PM8008i's I2C data");
-	show_pin(pmic_bus.pins.scl, "the PM8008i's I2C clock");
-	show_pin(hw->mclk_pin, "the sensor's MCLK");
-	show_pin(hw->sda, "the sensor's CCI data");
-	show_pin(hw->scl, "the sensor's CCI clock");
-	show_pin(hw->reset, "the sensor's reset");
-	if (hw->vana.kind == DARWIN_SUPPLY_GPIO) {
-		show_pin(hw->vana.gpio, "the sensor's VANA switch");
+	camera_show_pin(camera_pmic_bus.pins.sda, "the PM8008i's I2C data");
+	camera_show_pin(camera_pmic_bus.pins.scl, "the PM8008i's I2C clock");
+	camera_show_pin(camera_hw->mclk_pin, "the sensor's MCLK");
+	camera_show_pin(camera_hw->sda, "the sensor's CCI data");
+	camera_show_pin(camera_hw->scl, "the sensor's CCI clock");
+	camera_show_pin(camera_hw->reset, "the sensor's reset");
+	if (camera_hw->vana.kind == DARWIN_SUPPLY_GPIO) {
+		camera_show_pin(camera_hw->vana.gpio, "the sensor's VANA switch");
 	}
-	if (!pgpio_found || pgpio_read(PGPIO_TYPE, &type) != NULL || pgpio_read(PGPIO_SUBTYPE, &subtype) != NULL ||
-	    pgpio_read(PGPIO_RT_STS, &sts) != NULL || !pgpio_read_all(regs)) {
+	if (!camera_pgpio_found || camera_pgpio_read(PGPIO_TYPE, &type) != NULL || camera_pgpio_read(PGPIO_SUBTYPE, &subtype) != NULL ||
+	    camera_pgpio_read(PGPIO_RT_STS, &sts) != NULL || !camera_pgpio_read_all(regs)) {
 		say("camera: the PM8008i's reset GPIO cannot be read\n");
 		return;
 	}
 	say("camera: the PM8008i's reset GPIO: type 0x%02x subtype 0x%02x, at %u; vin 0x%02x pull 0x%02x mode 0x%02x "
 	    "source 0x%02x enable 0x%02x: %s\n", type, subtype, sts & 1, regs[0], regs[1], regs[2], regs[3], regs[4],
-	    pgpio_active(regs) ? "as Android's pm8008i_active (out of reset)" : "not as Android's pm8008i_active");
-	if (!pm8008_get(PM8008_CHIP, REVID_BASE, revid, 4)) {
+	    camera_pgpio_active(regs) ? "as Android's pm8008i_active (out of reset)" : "not as Android's pm8008i_active");
+	if (!camera_pm8008_get(PM8008_CHIP, REVID_BASE, revid, 4)) {
 		say("camera: the PM8008i does not answer (in reset, or its bus is not at rest)\n");
 		return;
 	}
-	(void)pm8008_get(PM8008_CHIP, MISC_CHIP_ENABLE, &enable, 1);
+	(void)camera_pm8008_get(PM8008_CHIP, MISC_CHIP_ENABLE, &enable, 1);
 	say("camera: the PM8008i: revision %02x %02x %02x %02x, chip enable 0x%02x\n", revid[0], revid[1], revid[2], revid[3], enable);
 	show_ldos();
 }
@@ -3802,16 +3239,16 @@ camera_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	select_sensor(camera_level == 5 ? darwin_board()->cameras.darwin_sensor : darwin_board()->cameras.test_sensor);
 	if (PE_parse_boot_arg_str("cam_sensor", which, sizeof(which))) {
-		for (unsigned i = 0; i < sensor_count; i++) {
-			if (strncmp(which, sensors[i].name, strlen(which)) == 0 && (sensors[i].name[strlen(which)] == ' ' ||
-			    sensors[i].name[strlen(which)] == '-')) {
+		for (unsigned i = 0; i < camera_sensor_count; i++) {
+			if (strncmp(which, camera_sensors[i].name, strlen(which)) == 0 && (camera_sensors[i].name[strlen(which)] == ' ' ||
+			    camera_sensors[i].name[strlen(which)] == '-')) {
 				select_sensor(i);
 			}
 		}
 	}
 	if (fake) {
 		say("camera: cam=5 cam_fake=1: the %s camera's frames for Darwin are a chart made here; nothing of the phone is touched\n",
-		    hw->name);
+		    camera_hw->name);
 		serve_darwin();
 		say("camera: done\n");
 		thread_terminate(current_thread());
@@ -3820,16 +3257,16 @@ camera_thread(__unused void *parameter, __unused wait_result_t result)
 	camera_tlmm = ml_io_map(TLMM_PHYS, TLMM_SIZE);
 	gcc = ml_io_map(GCC_PHYS, 0x30000);
 	camcc = ml_io_map(CAMCC_PHYS, CAMCC_SIZE);
-	if (!darwin_spmi_map(&arb)) {
-		say("camera: PMIC arbiter version %#x, not 5, 7 or 8: the PM8008i's reset GPIO is left alone\n", arb.version);
-		arb.channels = 0;       /* (no channel is looked for, so nothing of a PMIC is read or written) */
+	if (!darwin_spmi_map(&camera_spmi)) {
+		say("camera: PMIC arbiter version %#x, not 5, 7 or 8: the PM8008i's reset GPIO is left alone\n", camera_spmi.version);
+		camera_spmi.channels = 0;       /* (no channel is looked for, so nothing of a PMIC is read or written) */
 	}
-	say("camera: cam=%u: the %s camera%s\n", camera_level, hw->name, camera_level == 5 ? ": its frames for Darwin" :
+	say("camera: cam=%u: the %s camera%s\n", camera_level, camera_hw->name, camera_level == 5 ? ": its frames for Darwin" :
 	    camera_level == 4 ? ": its frames through its CSIPHY and RDI 0 into memory" :
 	    camera_level == 3 ? ": the CSID's test pattern through RDI 0 into memory" :
 	    camera_level == 2 ? ": powered up, its chip ID read, powered down" : ": a look, reading only");
-	pgpio_find();
-	find_pins();
+	camera_pgpio_find();
+	camera_find_pins();
 	look();
 	look_around();
 	if (camera_level == 3) {
@@ -3868,12 +3305,12 @@ darwin_camera_init(void)
 		camera_level = 0;
 		return;
 	}
-	if (!sensors_from_board()) {
+	if (!camera_sensors_from_board()) {
 		camera_level = 0;
 		return;
 	}
-	pmic_bus.pins.sda = darwin_board()->cameras.pmic_sda;
-	pmic_bus.pins.scl = darwin_board()->cameras.pmic_scl;
+	camera_pmic_bus.pins.sda = darwin_board()->cameras.pmic_sda;
+	camera_pmic_bus.pins.scl = darwin_board()->cameras.pmic_scl;
 	if (darwin_board()->spmi.core == 0 || darwin_board()->spmi.channels == 0) {
 		say("camera: disabled: the SoC file's spmi { } does not say where the arbiter and its channels are\n");
 		camera_level = 0;
