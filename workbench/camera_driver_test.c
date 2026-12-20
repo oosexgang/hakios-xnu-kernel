@@ -70,6 +70,7 @@ struct fake_lock darwin_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
+#include "board/smmu_space.c"
 #include "board/camera.c"
 #undef printf
 #include "cmd_db_image.h"               /* (RPMh's database, where the camera's rails are looked up) */
@@ -541,7 +542,7 @@ smmu_found_not_taken(void)
 	frames = (vm_offset_t)memory;
 	frames_bytes = sizeof(memory);
 	tables_refused = true;
-	CHECK(!smmu_up() && broken && smmu_match == 1, "no memory for the tables: not set up (match register %u found)", smmu_match);
+	CHECK(!smmu_up() && broken, "no memory for the tables: not set up");
 	/* meanwhile the Wi-Fi driver takes the free match register for its stream, through context 1 */
 	*cell(smmu + SMMU_SMR(1)) = 1u << 31 | 1u << 16 | 0x1c00;
 	*cell(smmu + SMMU_S2CR(1)) = 1;
@@ -551,8 +552,8 @@ smmu_found_not_taken(void)
 	/* the next session: the next free one, taken, and put back at its end */
 	broken = false;
 	tables_refused = false;
-	CHECK(smmu_up() && smmu_match == 2 && smmu_context_n == 2 && (*cell(smmu + SMMU_SMR(2)) >> 31), "set up through match register %u, "
-	    "context %u: %s", smmu_match, smmu_context_n, log_text);
+	CHECK(smmu_up() && frames_space.taken[0].match == 2 && frames_space.context == 2 && (*cell(smmu + SMMU_SMR(2)) >> 31), "set up through match register %u, "
+	    "context %u: %s", frames_space.taken[0].match, frames_space.context, log_text);
 	titan_down();
 	CHECK(*cell(smmu + SMMU_SMR(2)) == 0 && *cell(smmu + SMMU_S2CR(2)) == 0 && *cell(smmu + SMMU_SMR(1)) == (1u << 31 | 1u << 16 | 0x1c00),
 	    "its own put back, the other's left: smr %#x / %#x", *cell(smmu + SMMU_SMR(2)), *cell(smmu + SMMU_SMR(1)));

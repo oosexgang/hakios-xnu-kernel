@@ -89,7 +89,7 @@
 #include <sys/board/input.h>
 
 #include "kernel.h"
-#include "smmu.h"
+#include "smmu_space.h"
 #include "cache.h"
 #include "board.h"
 #include "log.h"
@@ -1950,8 +1950,6 @@ clocks_down(void)
 #define FRAME_ADDRESSES         0x40000000ull           /* the IFE's addresses for it (in dt's iova pool 0x100000-0xfff00000) */
 #define CAM_HEADER_BYTES        4096
 #define CAM_FRAMES              2
-#define SMMU_SCTLR_ON           (1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 8 | 1u << 12)
-#define CAM_PTE                 (3ull | 1ull << 6 | 2ull << 8 | 1ull << 10 | 1ull << 11)       /* as board/sound.c's */
 
 /* What the loader hands to the host (components/camera/tools/camraw.py reads it). */
 struct cam_header {
@@ -1970,19 +1968,12 @@ struct cam_header {
 extern uint64_t loader_recording[3];
 extern lck_mtx_t darwin_smmu_lock;
 
-static vm_offset_t frames, smmu_second, smmu_context, page_tables;
+static vm_offset_t frames;
 static vm_offset_t keep;                /* memory in one piece, taken at boot (darwin_camera_init()) */
 static uint64_t keep_bytes;
 static uint64_t frames_bytes;
-static uint32_t smmu_match = ~0u, smmu_context_n, smmu_old_smr, smmu_old_s2cr, smmu_pages_size, smmu_pages;
-static bool smmu_on;
-/*
- * The match register found free was written (smmu_up()): only then is it ours to put back. One found and not
- * taken -- no context left, no memory for the tables -- may be another driver's by the time the session ends
- * (the SMMU's lock is let go in between), and "putting it back" wrote the free register's old value over that
- * driver's stream.
- */
-static bool smmu_match_taken;
+/* what the IFEs see of memory (board/smmu_space.h) */
+static struct darwin_smmu_space frames_space = { .who = "camera", .say = say, .streams = 1 };
 
 static bool
 frames_alloc(uint32_t width, uint32_t height, uint32_t stride, uint32_t source)
@@ -2019,189 +2010,42 @@ frames_alloc(uint32_t width, uint32_t height, uint32_t stride, uint32_t source)
 	return true;
 }
 
-static bool
-smmu_find(void)
-{
-	bool used[256] = { false };
-	uint32_t idr0 = rd(smmu + SMMU_IDR0), idr1 = rd(smmu + SMMU_IDR1);
-
-	smmu_pages_size = idr1 >> 31 ? 0x10000 : 0x1000;
-	smmu_pages = 2u << (idr1 >> 28 & 7);
-	if (2 * smmu_pages * smmu_pages_size != 0x100000) {
-		say("camera: the SMMU's layout is not the one known here\n");
-		return false;
-	}
-	for (uint32_t n = 0; n < (idr0 & 0xff) && SMMU_SMR(n) < 0xc00; n++) {
-		uint32_t smr = rd(smmu + SMMU_SMR(n)), s2cr = rd(smmu + SMMU_S2CR(n));
-
-		if (smr >> 31) {
-			used[s2cr & 0xff] = true;
-			if ((((smr & 0x7fff) ^ IFE_STREAM) & ~((smr >> 16 & 0x7fff) | IFE_STREAM_MASK)) == 0) {
-				say("camera: SMMU match register %u (%#x) is somebody's for the IFEs' streams: left alone\n", n, smr);
-				return false;
-			}
-		} else if (smmu_match == ~0u) {
-			smmu_match = n;
-			smmu_old_smr = smr;
-			smmu_old_s2cr = s2cr;
-		}
-	}
-	for (smmu_context_n = 0; smmu_context_n < (idr1 & 0xff) && used[smmu_context_n]; smmu_context_n++) {
-	}
-	if (smmu_match == ~0u || smmu_context_n >= (idr1 & 0xff)) {
-		say("camera: the SMMU has no match register or context left\n");
-		return false;
-	}
-	/* (mapped once a context number: a session after every second of idleness mapped them anew, and nothing unmapped them) */
-	{
-		static uint32_t mapped_context = ~0u;
-		static vm_offset_t second_page, context_page;
-
-		if (second_page == 0) {
-			second_page = ml_io_map(SMMU_PHYS + smmu_pages_size, 0x1000);
-		}
-		if (mapped_context != smmu_context_n || context_page == 0) {
-			context_page = ml_io_map(SMMU_PHYS + (uint64_t)(smmu_pages + smmu_context_n) * smmu_pages_size, 0x1000);
-			mapped_context = smmu_context_n;
-		}
-		smmu_second = second_page;
-		smmu_context = context_page;
-	}
-	if (rd(smmu_context + SMMU_CB_SCTLR) & 1) {
-		say("camera: SMMU context %u is switched on although no stream uses it: somebody's\n", smmu_context_n);
-		return false;
-	}
-	return true;
-}
-
-static bool
-smmu_put(vm_offset_t base, uint32_t offset, uint32_t value, uint32_t check)
-{
-	wr(base + offset, value);
-	if ((rd(base + offset) & check) != (value & check)) {
-		say("camera: SMMU %#x <- %#x, but it reads %#x\n", offset, value, rd(base + offset));
-		give_up("an SMMU register that did not read back");
-		return false;
-	}
-	return true;
-}
-
-/* The frames' memory behind FRAME_ADDRESSES for the IFEs' streams, through a free context with tables of ours. */
+/* The frames' memory behind FRAME_ADDRESSES for the IFEs' streams; other memory than the last session's, so entered afresh. */
 static bool
 smmu_up(void)
 {
-	uint64_t *root, *second, table_root;
-	uint32_t thirds = (uint32_t)((frames_bytes + 0x1fffff) >> 21), pages = (uint32_t)(frames_bytes >> 12);
+	bool on;
 
 	lck_mtx_lock(&darwin_smmu_lock);
-	if (!smmu_find()) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-		give_up("no place in the SMMU");
-		return false;
-	}
-	if (kmem_alloc(kernel_map, &page_tables, (2 + thirds) * 4096, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) !=
-	    KERN_SUCCESS) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-		give_up("no memory for page tables");
-		return false;
-	}
-	root = (uint64_t *)page_tables;
-	second = (uint64_t *)(page_tables + 4096);
-	root[FRAME_ADDRESSES >> 30 & 0x1ff] = kvtophys((vm_offset_t)second) | 3;
-	for (uint32_t t = 0; t < thirds; t++) {
-		uint64_t *third = (uint64_t *)(page_tables + (2 + t) * 4096);
-
-		second[(FRAME_ADDRESSES >> 21 & 0x1ff) + t] = kvtophys((vm_offset_t)third) | 3;
-		for (uint32_t p = 0; p < 512 && t * 512 + p < pages; p++) {
-			third[p] = kvtophys(frames + 4096ull * (t * 512 + p)) | CAM_PTE;
-		}
-	}
-	darwin_cache_flush(page_tables, page_tables + (2 + thirds) * 4096);
-	table_root = kvtophys(page_tables) | (uint64_t)smmu_context_n << 48;
-	say("camera: SMMU: context %u gets our tables for %llu KB at %#llx; match register %u sends streams %#x/%#x through it\n",
-	    smmu_context_n, frames_bytes >> 10, FRAME_ADDRESSES, smmu_match, IFE_STREAM, IFE_STREAM_MASK);
-	if (!smmu_put(smmu_context, SMMU_CB_SCTLR, 0, ~0u) || !smmu_put(smmu_second, SMMU_CBA2R(smmu_context_n), 1, 1) ||
-	    !smmu_put(smmu_second, SMMU_CBAR(smmu_context_n), SMMU_CBAR_STAGE_1, 0x30000) ||
-	    !smmu_put(smmu_context, SMMU_CB_TCR2, SMMU_TCR2, 0) || !smmu_put(smmu_context, SMMU_CB_TCR, SMMU_TCR_39_BITS, ~0u) ||
-	    !smmu_put(smmu_context, SMMU_CB_TTBR0, (uint32_t)table_root, ~0u) ||
-	    !smmu_put(smmu_context, SMMU_CB_TTBR0 + 4, (uint32_t)(table_root >> 32), ~0u) ||
-	    !smmu_put(smmu_context, SMMU_CB_TTBR1, 0, ~0u) || !smmu_put(smmu_context, SMMU_CB_TTBR1 + 4, 0, ~0u) ||
-	    !smmu_put(smmu_context, SMMU_CB_MAIR0, SMMU_MAIR0, ~0u) || !smmu_put(smmu_context, SMMU_CB_MAIR1, 0, ~0u)) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-		return false;
-	}
-	wr(smmu_context + SMMU_CB_FSR, SMMU_FSR_ALL);
-	wr(smmu_context + SMMU_CB_TLBIASID, smmu_context_n);
-	wr(smmu_context + SMMU_CB_TLBSYNC, 1);
-	for (unsigned waited = 0; rd(smmu_context + SMMU_CB_TLBSTATUS) & 1; waited++) {
-		if (waited > 1000) {
-			lck_mtx_unlock(&darwin_smmu_lock);
-			give_up("the SMMU does not finish forgetting");
-			return false;
-		}
-		spin_us(10);
-	}
-	if (!smmu_put(smmu_context, SMMU_CB_SCTLR, SMMU_SCTLR_ON, 1)) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-		return false;
-	}
-	smmu_on = true;
-	smmu_match_taken = true;
-	if (!smmu_put(smmu, SMMU_S2CR(smmu_match), smmu_context_n, 0x300ff) ||
-	    !smmu_put(smmu, SMMU_SMR(smmu_match), 1u << 31 | (uint32_t)IFE_STREAM_MASK << 16 | IFE_STREAM, ~0u)) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-		return false;
-	}
+	frames_space.stream[0].id = IFE_STREAM;
+	frames_space.stream[0].mask = IFE_STREAM_MASK;
+	darwin_smmu_unmap_all(&frames_space);
+	on = darwin_smmu_map_kernel(&frames_space, FRAME_ADDRESSES, frames, frames_bytes, SMMU_MEMORY) && darwin_smmu_find(&frames_space) &&
+	    darwin_smmu_on(&frames_space);
 	lck_mtx_unlock(&darwin_smmu_lock);
-	return true;
+	if (!on) {
+		give_up("the frames' memory is not shown to the IFEs by the SMMU");
+	}
+	return on;
 }
 
-static void
+static bool
 smmu_faults(void)
 {
-	uint32_t status, global;
-
-	if (!smmu_on) {
-		return;
-	}
-	status = rd(smmu_context + SMMU_CB_FSR);
-	global = rd(smmu + SMMU_SGFSR);
-	if ((status & SMMU_FSR_ALL) == 0 && global == 0) {
-		say("camera: the SMMU has refused the IFE nothing (context %u)\n", smmu_context_n);
-		return;
-	}
-	say("camera: THE SMMU HAS REFUSED A REQUEST: context %u status %#x, address %#llx, syndrome %#x; global status %#x, stream %#x\n",
-	    smmu_context_n, status, (uint64_t)rd(smmu_context + SMMU_CB_FAR + 4) << 32 | rd(smmu_context + SMMU_CB_FAR),
-	    rd(smmu_context + SMMU_CB_FSYNR0), global, rd(smmu + SMMU_SGFSYNR1));
+	return darwin_smmu_faults(&frames_space, "so far");
 }
 
+/* (on the way back to the loader no lock is taken) */
 static void
 smmu_down(void)
 {
-	if (!smmu_on && !smmu_match_taken) {
-		smmu_match = ~0u;       /* (found, not taken: not ours to put back) */
-		return;
-	}
-	smmu_faults();
 	if (!leaving) {
 		lck_mtx_lock(&darwin_smmu_lock);
 	}
-	if (smmu_match_taken) {
-		wr(smmu + SMMU_SMR(smmu_match), smmu_old_smr);
-		wr(smmu + SMMU_S2CR(smmu_match), smmu_old_s2cr);
-	}
-	if (smmu_on) {
-		wr(smmu_context + SMMU_CB_SCTLR, 0);
-		wr(smmu_context + SMMU_CB_TLBIASID, smmu_context_n);
-		wr(smmu_context + SMMU_CB_TLBSYNC, 1);
-	}
+	darwin_smmu_off(&frames_space);
 	if (!leaving) {
 		lck_mtx_unlock(&darwin_smmu_lock);
 	}
-	smmu_on = false;
-	smmu_match_taken = false;
-	smmu_match = ~0u;
-	say("camera: the SMMU's match register and context put back as they were found\n");
 }
 
 /* ---- CSID-lite 0 and IFE-lite 0 ----------------------------------------------------------------------- */
@@ -2551,7 +2395,7 @@ capture_tpg(void)
 		}
 	}
 	show_paths("after the frames");
-	smmu_faults();
+	(void)smmu_faults();
 	titan_down();
 	/* (what the IFE wrote, a look: the first bytes of the frame, past the processor's caches) */
 	darwin_cache_flush(frames, frames + CAM_HEADER_BYTES + 256);
@@ -3164,7 +3008,7 @@ capture_sensor(void)
 		show_csiphy("after the frames");
 		(void)sensor_table("off");
 	}
-	smmu_faults();
+	(void)smmu_faults();
 	csiphy_down();
 	titan_down();
 	darwin_cache_flush(frames, frames + CAM_HEADER_BYTES + 256);
@@ -3219,7 +3063,7 @@ static struct {
 	uint32_t        exposure_lines, gain, frame_lines;
 } place[RING];
 static vm_offset_t ring;
-static uint64_t ring_bytes, ring_tables_bytes, ring_place_bytes;
+static uint64_t ring_bytes, ring_place_bytes;
 static uint32_t ring_frame_bytes, darwin_odd_frames;
 static const struct ctab_mode *darwin_mode;
 static uint32_t darwin_mode_n, darwin_line_ns;
@@ -3359,10 +3203,6 @@ ring_free(void)
 		(void)msleep(&darwin_readers, &darwin_lock, PZERO, "darwin-camera-readers", NULL);
 	}
 	lck_mtx_unlock(&darwin_lock);
-	if (page_tables != 0) {
-		kmem_free(kernel_map, page_tables, ring_tables_bytes);
-		page_tables = 0;
-	}
 	if (ring != 0) {
 		kmem_free(kernel_map, ring, ring_bytes);
 		ring = 0;
@@ -3385,7 +3225,6 @@ ring_alloc(uint32_t frame_bytes)
 	darwin_cache_flush(ring, ring + ring_bytes);
 	frames = ring;                  /* (what smmu_up() maps) */
 	frames_bytes = ring_bytes;
-	ring_tables_bytes = (2 + ((ring_bytes + 0x1fffff) >> 21)) * 4096;
 	return true;
 }
 
@@ -3412,7 +3251,7 @@ darwin_stop(const char *why)
 	if (csid_running || ife_running) {
 		show_paths("at the end");
 	}
-	smmu_faults();
+	(void)smmu_faults();
 	csiphy_down();
 	titan_down();
 	power_down();
@@ -3666,13 +3505,10 @@ darwin_session(void)
 			}
 		}
 		if ((bus & WM0_DONE) && darwin_frames_done % 30 == 0) {
-			uint32_t fsr = rd(smmu_context + SMMU_CB_FSR);
-
 			if (!healthy()) {
 				break;
 			}
-			if (fsr & SMMU_FSR_ALL) {
-				smmu_faults();
+			if (smmu_faults()) {
 				give_up("the SMMU refused the IFE");
 				break;
 			}

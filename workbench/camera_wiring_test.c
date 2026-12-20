@@ -164,6 +164,7 @@ struct fake_lock darwin_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
+#include "board/smmu_space.c"
 #include "board/camera.c"
 #undef printf
 #include "cmd_db_image.h"               /* (the command database the votes are looked up in) */
