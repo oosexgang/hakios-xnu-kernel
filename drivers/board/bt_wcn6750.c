@@ -70,7 +70,6 @@ DARWIN_DEFINE_SAY(ml_get_interrupts_enabled())
 #define SE_SIZE                 0x4000UL
 #define QUP_SIZE                0x2000UL
 #define GCC_SIZE                0x1f0000UL
-#define TLMM_SIZE               0x100000UL
 #define UART_INTID              (32 + 608)      /* dt: interrupts-extended <&intc GIC_SPI 608 IRQ_TYPE_LEVEL_HIGH> */
 
 #define PIN_CTS                 28
@@ -224,29 +223,8 @@ bt_sleep_ms(uint32_t ms)
 
 /* ---- pins (TLMM, pinctrl-msm.c) ------------------------------------------------------------------------------- */
 
-#define GPIO_CFG(n)             (tlmm + 0x1000UL * (n))         /* [1:0] pull, [5:2] function, [8:6] drive, [9] output */
-#define GPIO_IO(n)              (tlmm + 0x1000UL * (n) + 4)     /* bit 0 in, bit 1 out */
-#define PULL_NONE               0
-#define PULL_DOWN               1
-#define PULL_UP                 3
-
-static void
-gpio_configure(unsigned pin, unsigned function, unsigned pull, unsigned ma, bool output)
-{
-	wr(GPIO_CFG(pin), pull | function << 2 | (ma / 2 - 1) << 6 | (output ? 1u << 9 : 0));
-}
-
-static void
-gpio_set(unsigned pin, bool high)
-{
-	wr(GPIO_IO(pin), high ? 2 : 0);
-}
-
-static bool
-gpio_get(unsigned pin)
-{
-	return rd(GPIO_IO(pin)) & 1;
-}
+#define DARWIN_TLMM tlmm
+#include "tlmm.h"
 
 static const unsigned pins[6] = { PIN_CTS, PIN_RFR, PIN_TX, PIN_RX, PIN_BT_EN, PIN_SW_CTRL };
 
@@ -1251,12 +1229,10 @@ static bool
 look(void)
 {
 	for (unsigned i = 0; i < 6; i++) {
-		uint32_t cfg = rd(GPIO_CFG(pins[i]));
+		char text[72];
 
-		saved_pins[i] = cfg;
-		say("bt: gpio%u: configuration %#x (function %u, pull %u, %u mA, %s), reads %u\n", pins[i], cfg, (cfg >> 2) & 15, cfg & 3,
-		    (((cfg >> 6) & 7) + 1) * 2, cfg & (1u << 9) ? (rd(GPIO_IO(pins[i])) & 2 ? "drives high" : "drives low") : "an input",
-		    gpio_get(pins[i]));
+		saved_pins[i] = rd(GPIO_CFG(pins[i]));
+		say("bt: gpio%u: configuration %#x (%s)\n", pins[i], saved_pins[i], gpio_text(pins[i], text));
 	}
 	clocks_say(true);
 	if (branch_on(GCC(CBCR_SE7), 1) && branch_on(GCC(CBCR_S_AHB), 1) && branch_on(GCC(CBCR_M_AHB), 1)) {
