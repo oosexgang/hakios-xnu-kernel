@@ -355,6 +355,7 @@ F:	drivers/board/glink.c
 F:	drivers/board/glink.h
 F:	drivers/board/qrtr_frame.h
 F:	drivers/board/qmi_message.h
+F:	drivers/board/option.h
 F:	drivers/board/qrtr_router.c
 F:	drivers/board/qrtr_router.h
 F:	drivers/board/qmi.c

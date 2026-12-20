@@ -19,6 +19,8 @@ SOURCE = '''
  *   torch=2    ... and the light on once
  *   torch_secs=N       how long (default 2)
  *
+ *   torch_quiet=1      without a word
+ *
  * Other text. With rate=N the thing runs at N a second. And more words here.
  */
 /* Boot-arg fbtrace=N: log the first N calls of every selector (default 3). Unrelated sentence. */
@@ -28,6 +30,7 @@ void init(void) {
 	PE_parse_boot_argn("torch_secs", &secs, sizeof(secs));
 	PE_parse_boot_arg_str("who", name, sizeof(name));
 	if (PE_parse_boot_argn("rate", &rate, sizeof(rate))) { }
+	quiet = darwin_boot_option("torch_quiet");
 }
 '''
 
@@ -38,7 +41,7 @@ class Describe(unittest.TestCase):
         self.lines = bootargs.comment_lines(SOURCE)
 
     def test_every_kind_of_read_is_found(self):
-        self.assertEqual(self.names, ['fbtrace', 'rate', 'torch', 'torch_secs', 'who'])
+        self.assertEqual(self.names, ['fbtrace', 'rate', 'torch', 'torch_quiet', 'torch_secs', 'who'])
 
     def test_a_comment_written_for_the_argument(self):
         self.assertEqual(bootargs.describe('fbtrace', self.lines),

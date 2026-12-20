@@ -105,6 +105,7 @@
 #include "cache.h"
 #include "board.h"
 #include "log.h"
+#include "option.h"
 #include "time.h"
 #include "text.h"
 
@@ -125,14 +126,6 @@ static bool quiet;
 DARWIN_DEFINE_LOG(say, leaving ? DARWIN_LOG_LOADER : quiet ? DARWIN_LOG_KERNEL : DARWIN_LOG_BOTH)
 DARWIN_DEFINE_LOG(tell, leaving ? DARWIN_LOG_LOADER : DARWIN_LOG_BOTH)
 #define printf say
-
-static bool
-option(const char *name)
-{
-	uint32_t value = 0;
-
-	return PE_parse_boot_argn(name, &value, sizeof(value)) && value != 0;
-}
 
 /* ---- register access (as in board/wifi.c) ------------------------------------------------------- */
 
@@ -748,7 +741,7 @@ step_header(void)
 		if (!dsp_shutdown("it may be running")) {
 			return false;
 		}
-		if (!stopped_by_its_word && !option("adsp_again")) {
+		if (!stopped_by_its_word && !darwin_boot_option("adsp_again")) {
 			printf("adsp: %u: THE AUDIO DSP IS NOT STARTED AGAIN: it was shut down without having acknowledged a stop, and "
 			    "with the Wi-Fi's DSP a start after that reset the phone (adsp_again=1 to try all the same)\n", step);
 			return false;
@@ -1959,14 +1952,14 @@ darwin_adsp_init(void)
 	if (last_step > STEPS) {
 		last_step = STEPS;
 	}
-	keep = option("adsp_keep");
+	keep = darwin_boot_option("adsp_keep");
 	new_from = last_step;
 	PE_parse_boot_argn("adsp_new", &new_from, sizeof(new_from));
 	PE_parse_boot_argn("adsp_pause", &pause_ms, sizeof(pause_ms));
 	printf("adsp: steps up to %u; those from %u on are new and wait %u ms after each announcement\n", last_step, new_from,
 	    pause_ms);
 	run_steps();
-	if (option("adsp_return")) {
+	if (darwin_boot_option("adsp_return")) {
 		printf("adsp: back to the loader (adsp_return)\n");
 		loader_return();
 	}

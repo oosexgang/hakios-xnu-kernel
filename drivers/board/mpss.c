@@ -56,6 +56,29 @@
  * modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1,
  * modem_return=1, as the modem's.
  *
+ * For looking for a fault, one thing at a time left out or done otherwise:
+ *
+ *   modem_buffer=A             the buffer for its files at another address than the board file's
+ *   modem_share_off=1          that buffer not given to the modem at all
+ *   modem_share_test=1         a word written into it and read back once the modem has it
+ *   modem_no_nav=1             ... and given to the modem alone, without its navigation side
+ *   modem_rmtfs_delay=S        its first request for a file waits S seconds before it is served
+ *   modem_rmtfs_rw_off=1       every read and write of a file refused
+ *   modem_rmtfs_rw_fake=1      ... done, and refused all the same
+ *   modem_no_tftp=1            none of the services beside its file systems: no TFTP, no registry, no IPA handshake
+ *   modem_no_ipa_qmi=1         no IPA handshake
+ *   modem_ipa_no_probe=1       the IPA handshake without the probe that follows it
+ *   modem_ipa_bus_off=1        no vote for the buses between the IPA and the memory
+ *   modem_ipa_smmu_off=1       no translation of ours set up for the IPA
+ *   modem_ipa_gsi_enable=1     the IPA's DMA engine switched on from here, as Android does, not by TrustZone alone
+ *   modem_ipa_raw=1            the IPA's memory and registers left as its firmware has them: no data path
+ *   modem_ipa_quiet=1          the IPA's state not read for the log
+ *   modem_data_off=1           no data session
+ *   modem_data_wait=S          how long a data session is tried for once the network has the phone (default 40)
+ *   modem_data_nobind=1        the session not tied to the IPA's endpoint
+ *   modem_sim_probe_off=1      the SIM not asked after when no network is found
+ *   modem_sim_switch_off=1     ... and the other slot not tried
+ *
  * Nothing here writes a clock or changes a pin. One request goes to RPMh (the two rails), as
  * Linux's remoteproc makes it; the SIM is not touched, no call is made, no data session opened.
  */
@@ -81,6 +104,7 @@
 #include "kernel.h"
 #include "board.h"
 #include "log.h"
+#include "option.h"
 #include "mpss.h"
 #include "time.h"
 #include "text.h"
@@ -130,14 +154,6 @@ darwin_mpss_say(const char *format, ...)
 	length = darwin_vlog(leaving ? DARWIN_LOG_LOADER : quiet ? DARWIN_LOG_KERNEL : DARWIN_LOG_BOTH, format, list);
 	va_end(list);
 	return length;
-}
-
-static bool
-option(const char *name)
-{
-	uint32_t value = 0;
-
-	return PE_parse_boot_argn(name, &value, sizeof(value)) && value != 0;
 }
 
 /* ---- register access (as in board/wifi.c) ------------------------------------------------------- */
@@ -420,9 +436,9 @@ ipa_clock(bool on)
 	 * device tree): the BCMs of the sc7280 interconnect driver on that way -- SN8 (aggre2 noc, the IPA's
 	 * master), SH0 (gem noc to the last-level cache), MC0 and ACV (the memory controller) -- all in the
 	 * command database. Whether a NoC that nobody votes for stays clocked for the IPA's own traffic is
-	 * what this tells (modem_ipa_bus=0: not voted).
+	 * what this tells (modem_ipa_bus_off=1: not voted).
 	 */
-	if (!option("modem_ipa_bus_off")) {
+	if (!darwin_boot_option("modem_ipa_bus_off")) {
 		static const char *const buses[] = { "SN8", "SH0", "MC0", "ACV" };
 
 		for (unsigned b = 0; b < sizeof(buses) / sizeof(buses[0]); b++) {
@@ -812,7 +828,7 @@ step_header(void)
 		if (!dsp_shutdown("it may be running")) {
 			return false;
 		}
-		if (!stopped_by_its_word && !option("modem_again")) {
+		if (!stopped_by_its_word && !darwin_boot_option("modem_again")) {
 			printf("mpss: %u: THE MODEM IS NOT STARTED AGAIN: it was shut down without having acknowledged a stop, and "
 			    "with the Wi-Fi's DSP a start after that reset the phone (modem_again=1 to try all the same)\n", step);
 			return false;
@@ -1230,7 +1246,7 @@ ipa_firmware_load(void)
 		printf("mpss: %u: the IPA's clock is not on: its firmware is not loaded (a start without the clock ends the kernel)\n", step);
 		return false;
 	}
-	if (!option("modem_ipa_smmu_off")) {
+	if (!darwin_boot_option("modem_ipa_smmu_off")) {
 		ipa_space_on();
 	}
 	snprintf(path, sizeof(path), "image/%s.mdt", fw);
@@ -1361,7 +1377,7 @@ ipa_firmware_load(void)
 		need_for_now(&gsi);
 		tell("mpss: %u: GSI_CFG %#x (bit 0 GSI enable, 1 MCS enable, 2 double MCS clock, 3 uC is MCS, 4 power collapse, 5 bypass matrix off, "
 		    "[11:8] sleep clock divider), MCS_CFG %#x (bit 0: the sequencer runs)\n", step, rd(gsi.base + 0), rd(gsi.base + 0xb000));
-		if (option("modem_ipa_gsi_enable")) {
+		if (darwin_boot_option("modem_ipa_gsi_enable")) {
 			/*
 			 * What Android's gsi_enable_fw() writes when the firmware was put into the instruction memory by hand
 			 * rather than by TrustZone (GSI 2.5 and later): the sequencer on, then GSI on with the doubled
@@ -1377,10 +1393,10 @@ ipa_firmware_load(void)
 		give_back(&gsi);
 	}
 	sleep_ms(50);
-	if (!option("modem_ipa_quiet")) {
+	if (!darwin_boot_option("modem_ipa_quiet")) {
 		ipa_status("after its firmware's start");
 	}
-	if (!option("modem_ipa_raw")) {
+	if (!darwin_boot_option("modem_ipa_raw")) {
 		ipa_memory_init();
 		ipa_hardware_init();
 		/* this processor's own channels and endpoints, and the IPA's tables, before the modem (board/ipa.c); then en1 on them */
@@ -1474,7 +1490,7 @@ step_start(void)
 		PE_parse_boot_argn("modem_ipa_fw", &ipa_fw, sizeof(ipa_fw));
 		ipa_loaded = ipa_fw != 0 && ipa_firmware_load();
 	}
-	if (option("modem_share_off")) {
+	if (darwin_boot_option("modem_share_off")) {
 		printf("mpss: %u: the buffer is not shared with the modem (modem_share_off)\n", step);
 	} else if (!rmtfs_buffer_make() || !rmtfs_share(true)) {
 		printf("mpss: %u: THE MODEM GETS NO BUFFER FOR ITS FILES: it is started all the same, and will offer little\n", step);
@@ -1877,12 +1893,12 @@ rmtfs_share(bool in)
 		page->destinations[1].permission = VM_PERM_RW;
 		page->destinations[2].vmid = VMID_NAV;
 		page->destinations[2].permission = VM_PERM_RW;
-		destinations = option("modem_no_nav") ? 2 : 3;
+		destinations = darwin_boot_option("modem_no_nav") ? 2 : 3;
 	} else {
 		page->sources[0] = VMID_HLOS;
 		page->sources[1] = VMID_MSS_MSA;
 		page->sources[2] = VMID_NAV;
-		sources = option("modem_no_nav") ? 2 : 3;
+		sources = darwin_boot_option("modem_no_nav") ? 2 : 3;
 		page->destinations[0].vmid = VMID_HLOS;
 		page->destinations[0].permission = VM_PERM_RW;
 		destinations = 1;
@@ -1906,7 +1922,7 @@ rmtfs_share(bool in)
 	}
 	rmtfs_shared = in;
 	printf("mpss: %u: %s\n", step, in ? "THE MODEM MAY USE THE BUFFER" : "the buffer is ours alone again");
-	if (in && option("modem_share_test")) {
+	if (in && darwin_boot_option("modem_share_test")) {
 		/* (an experiment: is the buffer still ours to write, now that it is shared? said aloud before and after) */
 		tell("mpss: %u: about to write a word into the shared buffer at %#llx, and read it back\n", step, rmtfs_buffer_pa + 0x200);
 		*(volatile uint32_t *)(rmtfs_window + 0x200) = 0x52545346;
@@ -2052,7 +2068,7 @@ rmtfs_receive(__unused void *context, uint32_t node, uint32_t port, const void *
 			}
 			first = false;
 		}
-		if (option("modem_rmtfs_rw_off")) {
+		if (darwin_boot_option("modem_rmtfs_rw_off")) {
 			/* (an experiment: the modem is told no, and the buffer is not touched from here) */
 			printf("mpss: rmtfs: the modem %s %u pieces of %s: REFUSED (modem_rmtfs_rw_off)\n", write ? "writes" : "reads", count,
 			    rmtfs_files[file].partition);
@@ -2087,7 +2103,7 @@ rmtfs_receive(__unused void *context, uint32_t node, uint32_t port, const void *
 			}
 		}
 		darwin_barrier();
-		if (option("modem_rmtfs_rw_fake")) {
+		if (darwin_boot_option("modem_rmtfs_rw_fake")) {
 			/* (an experiment: the buffer is filled as asked, but the modem is told no: does the filling alone end the run?) */
 			tell("mpss: rmtfs: the buffer is filled for the modem's %s of %s, and it is told NO (modem_rmtfs_rw_fake)\n",
 			    write ? "write" : "read", rmtfs_files[file].partition);
@@ -2150,7 +2166,7 @@ rmtfs_start(void)
 	}
 	darwin_qrtr_withdraw_all(&qrtr);                /* (the link may be taken up a second time) */
 	darwin_qrtr_offer(rmtfs_port, RMTFS_SERVICE, RMTFS_VERSION | RMTFS_INSTANCE << 8);
-	if (!option("modem_no_tftp")) {
+	if (!darwin_boot_option("modem_no_tftp")) {
 		(void)darwin_tqftp_start(&qrtr);
 		(void)darwin_servreg_start(&qrtr);
 		if (ipa_qmi_start()) {
@@ -2429,7 +2445,7 @@ ipa_init_driver(void)
 	if (darwin_qrtr_send(ipa_client_port, ipa_modem_node, ipa_modem_port, packet, at) != 0) {
 		printf("mpss: ipa: INIT_DRIVER not sent\n");
 	}
-	if (!option("modem_ipa_no_probe")) {
+	if (!darwin_boot_option("modem_ipa_no_probe")) {
 		/*
 		 * A probe: a request of a message the service has no handler for. A QMI service answers it with an
 		 * error (invalid message id) at once -- or, if the modem's IPA driver is stuck before its service's
@@ -2465,7 +2481,7 @@ ipa_client_server(__unused void *context, bool arrived, uint32_t service, __unus
 static bool
 ipa_qmi_start(void)
 {
-	if (option("modem_no_ipa_qmi")) {
+	if (darwin_boot_option("modem_no_ipa_qmi")) {
 		return false;
 	}
 	if (ipa_host_port == NULL) {
@@ -2902,7 +2918,7 @@ wda_server(__unused void *context, bool arrived, uint32_t service, __unused uint
 	if (arrived) {
 		wda_node = node;
 		wda_port_number = port;
-		if (dpm_done || option("modem_dpm_off")) {
+		if (dpm_done || darwin_boot_option("modem_dpm_off")) {
 			wda_send_format();
 		}
 	} else if (node == wda_node && port == wda_port_number) {
@@ -3078,19 +3094,19 @@ wds_server(__unused void *context, bool arrived, uint32_t service, __unused uint
 static void
 wds_open(void)
 {
-	if (wds_port == NULL && !option("modem_data_off")) {
+	if (wds_port == NULL && !darwin_boot_option("modem_data_off")) {
 		wds_port = darwin_qrtr_open(&qrtr.ops, wds_receive, wds_server, NULL);
 		if (wds_port != NULL) {
 			darwin_qrtr_lookup(wds_port, QMI_WDS, 0, 0);
 		}
 	}
-	if (dpm_port == NULL && !option("modem_dpm_off") && !option("modem_data_off")) {
+	if (dpm_port == NULL && !darwin_boot_option("modem_dpm_off") && !darwin_boot_option("modem_data_off")) {
 		dpm_port = darwin_qrtr_open(&qrtr.ops, dpm_receive, dpm_server, NULL);
 		if (dpm_port != NULL) {
 			darwin_qrtr_lookup(dpm_port, QMI_DPM, 0, 0);
 		}
 	}
-	if (wda_port == NULL && !option("modem_wda_off") && !option("modem_data_off")) {
+	if (wda_port == NULL && !darwin_boot_option("modem_wda_off") && !darwin_boot_option("modem_data_off")) {
 		wda_port = darwin_qrtr_open(&qrtr.ops, wda_receive, wda_server, NULL);
 		if (wda_port != NULL) {
 			darwin_qrtr_lookup(wda_port, QMI_WDA, 0, 0);
@@ -3121,16 +3137,16 @@ wds_advance(void)
 	}
 	/* the port mapping and the data format first (or 20 s for them); a WDA that never came is not waited for */
 	if (!wds_bind_sent && now_us() - data_setup_began < 20000000ull) {
-		if (!option("modem_dpm_off") && !dpm_done) {
+		if (!darwin_boot_option("modem_dpm_off") && !dpm_done) {
 			return;
 		}
-		if (!option("modem_wda_off") && wda_port_number != 0 && !wda_done) {
+		if (!darwin_boot_option("modem_wda_off") && wda_port_number != 0 && !wda_done) {
 			wda_send_format();      /* (if DPM answered before WDA was there) */
 			return;
 		}
 	}
 	/* bind once (unless modem_data_nobind), before or after registration */
-	if (!wds_bind_sent && !option("modem_data_nobind")) {
+	if (!wds_bind_sent && !darwin_boot_option("modem_data_nobind")) {
 		/* (the link's thread and the steps' both come here: one bind, sent by whichever takes the flag first) */
 		if (__atomic_exchange_n(&wds_bind_sent, true, __ATOMIC_SEQ_CST)) {
 			return;
@@ -3343,7 +3359,7 @@ uim_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 			    ready_aid[0]);
 			darwin_qrtr_send(uim_port, uim_node, uim_port_number, pr, n);
 		}
-		if (first_card != 1 && sim_slot_ready > 1 && !sim_slot_switched && !option("modem_sim_switch_off") && uim_port != NULL) {
+		if (first_card != 1 && sim_slot_ready > 1 && !sim_slot_switched && !darwin_boot_option("modem_sim_switch_off") && uim_port != NULL) {
 			uint8_t sw[7 + 4 + 7] = { 0, 0x34, 0, UIM_SWITCH_SLOT & 0xff, UIM_SWITCH_SLOT >> 8, 11, 0,
 						  1, 1, 0, 1, 2, 4, 0, (uint8_t)sim_slot_ready, 0, 0, 0 };
 
@@ -3500,7 +3516,7 @@ step_nas(void)
 {
 	uint32_t wait_seconds = 90, online = 1;
 	uint64_t began, asked_online = 0;
-	bool registered = false, is_online = false, probed = option("modem_sim_probe_off"), probed_again = false;
+	bool registered = false, is_online = false, probed = darwin_boot_option("modem_sim_probe_off"), probed_again = false;
 	uint64_t probed_at = 0, watched_at = 0, data_deadline = 0;
 	uint32_t data_wait = 40;        /* seconds to keep trying the data session after registration */
 
@@ -3578,7 +3594,7 @@ step_nas(void)
 				tell("mpss: nas: registered; the data session is given up to %u s to come up\n", data_wait);
 			}
 			/* stay in the loop until the data session is up or the data deadline passes */
-			if (wds_up || option("modem_data_off") || now_us() > data_deadline) {
+			if (wds_up || darwin_boot_option("modem_data_off") || now_us() > data_deadline) {
 				break;
 			}
 		}
@@ -3588,7 +3604,7 @@ step_nas(void)
 	if (!keep) {
 		wds_close();
 	}
-	if (ipa_loaded && !option("modem_ipa_quiet")) {
+	if (ipa_loaded && !darwin_boot_option("modem_ipa_quiet")) {
 		ipa_status("at the end of step 11");
 		(void)darwin_smmu_faults(&ipa_space, "at the end of step 11");
 	}
@@ -4188,7 +4204,7 @@ steps_thread(__unused void *parameter, __unused wait_result_t result)
 	} else {
 		run_steps();
 	}
-	if (option("modem_return")) {
+	if (darwin_boot_option("modem_return")) {
 		printf("mpss: back to the loader (modem_return)\n");
 		loader_return();
 	}
@@ -4276,7 +4292,7 @@ darwin_mpss_init(void)
 	if (last_step > STEPS) {
 		last_step = STEPS;
 	}
-	keep = option("modem_keep");
+	keep = darwin_boot_option("modem_keep");
 	new_from = last_step;
 	PE_parse_boot_argn("modem_new", &new_from, sizeof(new_from));
 	PE_parse_boot_argn("modem_pause", &pause_ms, sizeof(pause_ms));

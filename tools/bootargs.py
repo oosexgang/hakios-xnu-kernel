@@ -6,7 +6,7 @@ read, and what the comment beside it says.
   tools/bootargs.py --write      write Documentation/boot-args.md
   tools/bootargs.py --check      fail if Documentation/boot-args.md is not what the sources say (`make check`)
 
-A boot argument is found by its read (PE_parse_boot_argn, PE_parse_boot_arg_str, TUNABLE) in
+A boot argument is found by its read (PE_parse_boot_argn, PE_parse_boot_arg_str, TUNABLE, and drivers/board/option.h's darwin_boot_option) in
 kernel/overlay and in the lines kernel/patches add. Its description is the comment in the same file that
 names it as `name=`: so an argument is documented by writing that comment, once, where the code is.
 """
@@ -31,7 +31,7 @@ def overlay_files():
 PATCHES = ROOT / 'kernel/patches'
 OUT = ROOT / 'Documentation/boot-args.md'
 
-READ = re.compile(r'(?:PE_parse_boot_argn|PE_parse_boot_arg_str|PE_parse_boot_arg)\(\s*"([A-Za-z0-9_]+)"|'
+READ = re.compile(r'(?:PE_parse_boot_argn|PE_parse_boot_arg_str|PE_parse_boot_arg|darwin_boot_option|darwin_wifi_option)\(\s*"([A-Za-z0-9_]+)"|'
                   r'TUNABLE(?:_WRITEABLE|_DEV_WRITEABLE|_DT)?\([^;]*?"([A-Za-z0-9_]+)"')
 COMMENT = re.compile(r'/\*.*?\*/', re.S)
 SOURCES = ('.c', '.cpp', '.h', '.s', '.m')
