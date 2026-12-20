@@ -2263,22 +2263,29 @@ apfs_rw_listxattr(struct vnop_listxattr_args *ap)
 	struct apfs_rwnode *node = NODE(ap->a_vp);
 	struct apfs_rwmount *rm = node->n_mount;
 	struct lx_ctx lx = { NULL, 0, 0 };
-	int error;
+	bool told = false;              /* the names are in the buffer, or there are none, or only their length was asked */
+	int error = 0;
 
-	for (int tries = 0; tries < 4; tries++) {
+	/* (the list may grow between the pass that measures it and the one that writes it) */
+	for (int tries = 0; tries < 4 && !told; tries++) {
 		lx.used = 0;
 		rw_lock_shared(rm);
 		error = apfs_fs_listxattr(&rm->rm_v, node->n_id, lx_cb, &lx);
 		rw_unlock_shared(rm);
-		if (error || lx.buf != NULL || ap->a_uio == NULL || lx.used == 0) {
-			if (error || lx.used <= lx.room || ap->a_uio == NULL || lx.used == 0) {
-				break;
-			}
-			kfree_data(lx.buf, lx.room);
-			lx.buf = NULL;
+		if (error) {
+			break;
 		}
-		lx.room = lx.used + 256;
-		lx.buf = kalloc_data(lx.room, Z_WAITOK | Z_NOFAIL);
+		told = ap->a_uio == NULL || lx.used == 0 || (lx.buf != NULL && lx.used <= lx.room);
+		if (!told) {
+			if (lx.buf != NULL) {
+				kfree_data(lx.buf, lx.room);
+			}
+			lx.room = lx.used + 256;
+			lx.buf = kalloc_data(lx.room, Z_WAITOK | Z_NOFAIL);
+		}
+	}
+	if (error == 0 && !told) {
+		error = EAGAIN;         /* (it grew every time: the buffer holds nothing of it) */
 	}
 	if (error == 0) {
 		if (ap->a_uio == NULL) {
