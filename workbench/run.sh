@@ -305,26 +305,41 @@ fi
 
 # the kernel's stand-in for corecrypto (crypto/, as osfmk/minicrypto) with the parts of XNU's own corecrypto it rests on,
 # from the kernel tree kernel/env.sh names (XNU_SRC): on the host under the sanitizers, and under qemu-aarch64 as the
-# picture processor's (built there without the DIT register's code: gcc has no builtin for it, and it would not run).
+# picture processor's (built without the DIT register's code: gcc has no builtin for it, and a program may not set it).
 # Left out where that tree is not there.
 XNU=$(source "$HERE/../kernel/env.sh" > /dev/null 2>&1 && echo "$XNU_SRC") || XNU=''
 if [ -n "$XNU" ] && [ -f "$XNU/osfmk/corecrypto/cchmac.c" ] && [ -d "$XNU/EXTERNAL_HEADERS/corecrypto" ]; then
 	MINICRYPTO=$WORK/kernel/osfmk/minicrypto
-	MINICRYPTO_SOURCES=("$HERE/minicrypto_test.c" "$MINICRYPTO/mc_aes.c" "$MINICRYPTO/mc_digests.c" "$MINICRYPTO/mc_chacha.c")
+	MINICRYPTO_SOURCES=("$HERE/minicrypto_test.c")
+	for part in "$MINICRYPTO"/*.c; do
+		case ${part##*/} in
+		mc_provider.c|mc_cpu.c) ;;      # (the kernel's side: its random numbers, a register only it may read)
+		*) MINICRYPTO_SOURCES+=("$part") ;;
+		esac
+	done
 	for part in ccdigest_init ccdigest_update ccdigest_final_64be cchmac_init cchmac_update cchmac_final cchmac cc_clear cc_cmp_safe; do
 		MINICRYPTO_SOURCES+=("$XNU/osfmk/corecrypto/$part.c")
 	done
-	MINICRYPTO_FLAGS=(-std=gnu11 -Wall -Wextra -Werror -O2 -I"$MINICRYPTO" -I"$XNU/EXTERNAL_HEADERS" -I"$XNU/osfmk/corecrypto"
-		'-D__unused=__attribute__((unused))' -Wno-parentheses)
+	# (corecrypto's headers alone: beside them lie Apple's Availability.h and stdint.h of the kernel, over this machine's own)
+	mkdir -p "$WORK/corecrypto-headers"
+	ln -s "$XNU/EXTERNAL_HEADERS/corecrypto" "$WORK/corecrypto-headers/corecrypto"
+	MINICRYPTO_FLAGS=(-std=gnu11 -Wall -Wextra -Werror -O2 -I"$MINICRYPTO" -I"$WORK/corecrypto-headers" -I"$XNU/osfmk/corecrypto"
+		'-D__unused=__attribute__((unused))' -Wno-parentheses -DCC_DIT_MAYBE_SUPPORTED=0)
 	echo "== minicrypto_test (host${SANITIZE[0]:+, sanitizers})"
 	if "$CC" "${MINICRYPTO_FLAGS[@]}" "${SANITIZE[@]}" "${MINICRYPTO_SOURCES[@]}" -o "$WORK/minicrypto_test" && "$WORK/minicrypto_test"; then
 		:
 	else
 		failed=1
 	fi
+	echo "== minicrypto_test (the forms in plain C)"
+	if "$CC" "${MINICRYPTO_FLAGS[@]}" -DMC_PLAIN_C "${MINICRYPTO_SOURCES[@]}" -o "$WORK/minicrypto_plain_test" && "$WORK/minicrypto_plain_test"; then
+		:
+	else
+		failed=1
+	fi
 	if command -v aarch64-linux-gnu-gcc > /dev/null && command -v qemu-aarch64 > /dev/null; then
 		echo "== minicrypto_test (aarch64, qemu-aarch64)"
-		if aarch64-linux-gnu-gcc -static "${MINICRYPTO_FLAGS[@]}" -DCC_DIT_MAYBE_SUPPORTED=0 "${MINICRYPTO_SOURCES[@]}" -o "$WORK/minicrypto_test.a64" &&
+		if aarch64-linux-gnu-gcc -static "${MINICRYPTO_FLAGS[@]}" "${MINICRYPTO_SOURCES[@]}" -o "$WORK/minicrypto_test.a64" &&
 		    qemu-aarch64 "$WORK/minicrypto_test.a64"; then
 			:
 		else
