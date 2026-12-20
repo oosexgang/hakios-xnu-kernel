@@ -31,6 +31,7 @@
 #include <libkern/crypto/register_crypto.h>
 #include <libkern/crypto/rand.h>
 #include <libkern/section_keywords.h>
+#include <os/atomic_private.h>     /* os_atomic_load */
 #include <corecrypto/cc_error.h>
 #include <corecrypto/cc_priv.h>
 #include <corecrypto/ccdes.h>
