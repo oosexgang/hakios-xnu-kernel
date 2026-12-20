@@ -14,6 +14,8 @@ __BEGIN_DECLS
 
 /* Rows of 32-bit pixels at the top left of the panel, as they are, cut to its size. */
 void MiniIOMobileFramebufferShow(const uint8_t *pixels, uint32_t width, uint32_t height, uint32_t row_bytes);
+/* That size, in pixels: 0 x 0 without a framebuffer to show on. */
+void MiniIOMobileFramebufferPanel(uint32_t *width, uint32_t *height);
 /* The bar under the boot logo (osfmk/console/video_console.c): DONE of EXPECTED; nothing where there is none. */
 void darwin_boot_progress(uint32_t done, uint32_t expected);
 /* If the panel has taken the frame flushed last, the surface that was on it before is let go: the GPU may draw into it again. */
