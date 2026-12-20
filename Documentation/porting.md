@@ -242,7 +242,7 @@ feature named after the part and the wiring it expects (`touch-goodix`, `haptic-
   and its test to start from, and the headers a driver has at hand: the SoC's pins, I2C by hand on
   two of them, the PMICs, RPMh. On a chip nobody has run, [chipsets.md](chipsets.md#the-shared-helpers-on-a-new-chip)
   says what each of those headers takes for granted of it (one block of pins, the PMIC arbiter's version, ...). `board/fts.c`, `board/touch_spi.c` and `board/ft5x06.c` beside `board/goodix.c` show
-  parts of a kind: four touch drivers, one interface to Darwin (`/dev/darwin-touch`, `bsd/sys/board/uapi/input.h`).
+  parts of a kind: four touch drivers, one interface to Darwin (`/dev/darwin-touch`, `include/uapi/board/input.h`).
 
 [drivers.md](drivers.md) lists every driver with the part it is for and how tied to one phone it is.
 Touch first: without it the phone is a picture.
@@ -414,7 +414,7 @@ Stated plainly, so nobody finds out the hard way:
   GPT entry in the board file's `storage { }`: both GUIDs, the first and last block, and the block from
   which writing is allowed. The loader serves a write only into a partition that is that entry in
   every field (`arch/arm64/boot/src/own_partition.c`), the kernel asks for one only there
-  (`bsd/dev/board/ufs.c`), and the firmware bounds it to the partition. A board without
+  (`drivers/board/ufs.c`), and the firmware bounds it to the partition. A board without
   `storage { }` is never written; reading works, the data volume lives in RAM.
 - **Renoir's own boot path** uses a loader and tools that are not in this repository yet
   (see "What is not in this repository" in [architecture.md](architecture.md)).

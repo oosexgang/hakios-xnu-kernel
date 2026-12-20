@@ -20,7 +20,7 @@ Each is one place in the example, but the one about waiting.
 | says what it does | `darwin_say()` puts a line in the loader's log at once, where it can be read while the phone runs, and in the kernel's. The lines are also what the test checks. | every `darwin_say()` |
 | does not hold up the boot | Work that waits goes into a thread of the driver's own. | `kernel_thread_start()` |
 | declares its wait, then looks again | A thread that sleeps until it is poked reads its state, then sleeps. A poke between the two wakes nobody. So: `assert_wait()`, look once more at what the poke would have changed, `clear_wait()` and go round if it did, and only then `thread_block()`. A wait with a time (`assert_wait_timeout()`) is late at worst; one without sleeps on. | not in the example; `board/backlight.c` (`pokes`), `board/lx.c` |
-| leaves the hardware as it found it | On the way back to the loader each driver undoes what it did. Nothing there sleeps or takes a lock. Its function is a line of `endings[]` in `bsd/dev/board/drivers.c`. | `example_led_quiesce()` |
+| leaves the hardware as it found it | On the way back to the loader each driver undoes what it did. Nothing there sleeps or takes a lock. Its function is a line of `endings[]` in `drivers/board/drivers.c`. | `example_led_quiesce()` |
 
 ## What a driver has at hand
 
@@ -110,7 +110,7 @@ needs it. What each header takes for granted of a chip, for a chip nobody has ru
    the address and undefined-behaviour sanitizers: a read past a table, or an unaligned load, fails.
 5. **Add it to the build**: its line in `bsd/conf/files` of an assembled tree; a `config` entry for it in
    `drivers/board/Kconfig` ([kconfig.md](kconfig.md), "Adding a driver"); and its start function as one more line of
-   the list in `bsd/dev/board/drivers.c`, under `if (CONFIG_NAME)`, after what it needs (the list is
+   the list in `drivers/board/drivers.c`, under `if (CONFIG_NAME)`, after what it needs (the list is
    where every driver is started, in order; a driver decides for itself whether it has anything
    to do), and the function that puts it away as a line of `endings[]` there; both are declared in
    `include/board/drivers.h`. Then `kernel/export.sh` ([kernel/README.md](../kernel/README.md)). That it compiles and
@@ -122,7 +122,7 @@ needs it. What each header takes for granted of a chip, for a chip nobody has ru
    that `uiomove()` fills what it is given, and says so of every read; the rest is worth a look.
 6. **Document it**: a comment in the file that names each boot argument as `name=…` (`make docs` puts
    them in [boot-args.md](boot-args.md)), and a row in [drivers.md](drivers.md). A device node's
-   interface in `bsd/sys/board/*.h` that the Darwin side compiles against has a copy in
+   interface in `include/board/*.h` that the Darwin side compiles against has a copy in
    `userland/userland/src/board/`: change both (`make lint` holds what programs see of them to be the same).
 7. **On the phone**: level 1 first. Send the log lines with the change, and say in the device
    package's README what was seen ([CONTRIBUTING.md](../CONTRIBUTING.md)).

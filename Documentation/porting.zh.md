@@ -220,7 +220,7 @@ phone_perf 还不适合这部手机），`phone_ufs_bench` 给出闪存在 1 到
   头文件：SoC 的引脚、在其中两个引脚上手工实现的 I2C、PMIC、RPMh。对于一颗没人运行过的芯片，
   [chipsets.zh.md](chipsets.zh.md) 说明这些头文件各自对它默认了什么（引脚在一个块中、PMIC 仲裁器的版本等）。`board/goodix.c` 旁边的 `board/fts.c`、`board/touch_spi.c` 和
   `board/ft5x06.c` 展示了同类部件的做法：四个触摸驱动，一个面向 Darwin 的接口（`/dev/darwin-touch`，
-  `bsd/sys/board/uapi/input.h`）。
+  `include/uapi/board/input.h`）。
 
 [drivers.md](drivers.md) 列出了每个驱动、它所针对的部件，以及它与某一部手机绑定的程度。先做触摸：没有触摸，
 手机只是一张图片。
@@ -378,7 +378,7 @@ tools/device.py add --from ../mido                                   # 或者从
   文件生成）。
 - **写入手机存储**需要移植自己的一个分区，名为 `darwin`，以及它在板级文件 `storage { }` 中的 GPT 条目：两个
   GUID、首块和末块，以及允许写入的起始块。加载器只对每个字段都与该条目一致的分区执行写入
-  （`arch/arm64/boot/src/own_partition.c`），内核也只在那里请求写入（`bsd/dev/board/ufs.c`），固件则把写入限制在
+  （`arch/arm64/boot/src/own_partition.c`），内核也只在那里请求写入（`drivers/board/ufs.c`），固件则把写入限制在
   该分区内。没有 `storage { }` 的板子永远不会写入；读取照常工作，数据卷放在 RAM 中。
 - **Renoir 自己的启动路径**使用的加载器和工具还不在本仓库中（见 [architecture.md](architecture.zh.md) 中的
   “What is not in this repository”）。

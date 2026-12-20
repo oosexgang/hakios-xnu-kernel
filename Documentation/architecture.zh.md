@@ -124,22 +124,22 @@ device packages                     tools/boards.py gen        build/boards/boar
 
 overlay 提供的内容，按启动时遇到的顺序：
 
-1. **平台**（`osfmk/arm64/`）：GICv3 中断，用 PSCI 启动其他核心，带着日志返回加载器，模拟 ARMv8.2 核心所缺的
+1. **平台**（`arch/arm64/kernel/`）：GICv3 中断，用 PSCI 启动其他核心，带着日志返回加载器，模拟 ARMv8.2 核心所缺的
    少数几条 arm64e 指令。
-2. **Apple 闭源内核扩展的替代品**（`iokit/Kernel/`、`libkern/amfi/`、`osfmk/minicrypto/`）：平台专家
+2. **Apple 闭源内核扩展的替代品**（`drivers/iokit/`、`security/amfi/`、`crypto/`）：平台专家
    （platform expert）、IOSurface、IOMobileFramebuffer、AppleKeyStore、网络栈的注册表一侧、代码签名策略、加密。
-3. **文件系统**（`bsd/miscfs/apfs/`、`ramfs/`）：一个从内存中读取 Darwin 镜像的 APFS 实现，以及用于
+3. **文件系统**（`fs/apfs/`、`ramfs/`）：一个从内存中读取 Darwin 镜像的 APFS 实现，以及用于
    `/private/var` 的内存文件系统。
 4. **驱动**（`bsd/dev/`）：显示和 GPU、触摸、按键、电池、声音、摄像头、Wi-Fi、存储、CPU 调频、背光、温控。每个
-   驱动在其启动参数要求之前什么也不做。它们都从一个列表 `bsd/dev/board/drivers.c` 启动，`bsd_init()` 调用它一次：
+   驱动在其启动参数要求之前什么也不做。它们都从一个列表 `drivers/board/drivers.c` 启动，`bsd_init()` 调用它一次：
    这个列表不了解任何板子，由驱动自己决定是否有事可做。
-5. **驱动共用的部分**（`bsd/dev/board/` 的头文件）：板子的数据、日志、寄存器、等待、SoC 的引脚、PMIC 仲裁器的
+5. **驱动共用的部分**（`drivers/board/` 的头文件）：板子的数据、日志、寄存器、等待、SoC 的引脚、PMIC 仲裁器的
    协议、RPMh 的命令数据库和对它的请求、通往其他处理器的途径（共享内存、SMP2P、GLINK 的队列和消息、QRTR 的帧格式、
    DSP 的固件镜像、mailbox）。其他处理器发来的内容在这里统一检查一次，而不是在每个与它通信的驱动中各查一次。每一项
    只写一次，有逻辑的部分在主机上测试；[writing-a-driver.zh.md](writing-a-driver.zh.md) 列出了它们。
 
-命名：移植添加到内核的东西放在 `board/` 目录中（`bsd/dev/board/`、`bsd/sys/board/`），或者以自己的名字放在 Apple
-文件旁边（`iokit/Kernel/BoardGPU.cpp`、`osfmk/arm64/psci_smp.c`）；符号名为 `darwin_*`（`/dev/darwin-touch`、
+命名：移植添加到内核的东西放在 `board/` 目录中（`drivers/board/`、`include/board/`），或者以自己的名字放在 Apple
+文件旁边（`drivers/iokit/BoardGPU.cpp`、`arch/arm64/kernel/psci_smp.c`）；符号名为 `darwin_*`（`/dev/darwin-touch`、
 `DarwinGPU` 服务）。文件按其功能命名；某个部件的驱动以该部件命名。代码中没有任何名字说明它是为哪台手机写的：
 那是板子要说的。
 

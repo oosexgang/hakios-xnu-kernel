@@ -20,28 +20,28 @@ needs its feature in the board's `features`.
 
 | File | What | Portability |
 | --- | --- | --- |
-| `osfmk/arm64/gic_v3_irq.c` | Interrupts through a GICv3. | any (addresses from the loader) |
-| `osfmk/arm64/psci_smp.c` | The other cores, started through PSCI. `cpus=N`. The system's sleep (`syssleep=1`): the other cores switched off, the boot processor waiting in WFI for the power button or a wake; seen on a phone, seven sleeps in a row. | any |
-| `osfmk/arm64/loader_return.c` | Return to the loader with the log, on exit and on panic. | any |
-| `osfmk/arm64/a64emu.c` | The few arm64e instructions an ARMv8.2 core lacks, emulated when they trap. | any |
-| `osfmk/arm64/prof.c`, `user_exception_trace.c` | A sampling profiler (`darwin_prof=NAME`) and crash descriptions (`systrace=`). | any |
-| `iokit/Kernel/GenericARMPE.cpp` | The platform expert: CPUs, the time of day, the wakes powerd asks for. | any |
-| `bsd/dev/board/board.c` | Which board this is; `hw.board.*`. | data |
-| `bsd/dev/board/drivers.c` | The list every driver below is started from, in order, and the one they are put away by at a run's end. | any |
+| `arch/arm64/kernel/gic_v3_irq.c` | Interrupts through a GICv3. | any (addresses from the loader) |
+| `arch/arm64/kernel/psci_smp.c` | The other cores, started through PSCI. `cpus=N`. The system's sleep (`syssleep=1`): the other cores switched off, the boot processor waiting in WFI for the power button or a wake; seen on a phone, seven sleeps in a row. | any |
+| `arch/arm64/kernel/loader_return.c` | Return to the loader with the log, on exit and on panic. | any |
+| `arch/arm64/kernel/a64emu.c` | The few arm64e instructions an ARMv8.2 core lacks, emulated when they trap. | any |
+| `arch/arm64/kernel/prof.c`, `user_exception_trace.c` | A sampling profiler (`darwin_prof=NAME`) and crash descriptions (`systrace=`). | any |
+| `drivers/iokit/GenericARMPE.cpp` | The platform expert: CPUs, the time of day, the wakes powerd asks for. | any |
+| `drivers/board/board.c` | Which board this is; `hw.board.*`. | data |
+| `drivers/board/drivers.c` | The list every driver below is started from, in order, and the one they are put away by at a run's end. | any |
 
 ## Stand-ins for Apple's closed kernel extensions
 
 | File | Stands in for | Portability |
 | --- | --- | --- |
-| `iokit/Kernel/MiniIOMobileFramebuffer.cpp` | The display driver family: swaps, vsync, scaling to the panel, software dimming, the Metal plug-in gate (`metal=1`). | any; `fb_scan` timing is **data** (`display-scan`, `display { }` intf1) |
-| `iokit/Kernel/MiniIOSurface.cpp` | IOSurface. | any |
-| `iokit/Kernel/MiniAppleKeyStore.cpp` | AppleKeyStore: a device without a passcode. | any |
-| `iokit/Kernel/MiniIONetworkStack.cpp`, `BoardWLAN.cpp` | The registry entries by which Darwin finds network interfaces. | any |
-| `iokit/Kernel/MiniIOReport.cpp` | IOReportHub: libIOReport's subscriptions to the drivers' reports (IOReporter), and their samples and deltas. The display reports the swaps it showed, the late ones and the ones given up, in the Field category. | any |
-| `iokit/Kernel/BoardBattery.cpp` | The battery as Darwin looks for it (IOPMPowerSource). Fed by `board/battery.c` or the audio DSP. Says how long the charge lasts too (below). | any |
-| `iokit/Kernel/BoardGPU.cpp` | The GPU for user space: the interface of Linux's msm DRM driver, as Mesa's freedreno speaks it. | any Adreno the kernel has started |
-| `libkern/amfi/`, `bsd/kern/kern_minimac.c` | AMFI and Sandbox policies. | any |
-| `osfmk/minicrypto/` | corecrypto: the digests, AES, ChaCha20-Poly1305 and the random numbers ([crypto.md](crypto.md)). | any |
+| `drivers/iokit/MiniIOMobileFramebuffer.cpp` | The display driver family: swaps, vsync, scaling to the panel, software dimming, the Metal plug-in gate (`metal=1`). | any; `fb_scan` timing is **data** (`display-scan`, `display { }` intf1) |
+| `drivers/iokit/MiniIOSurface.cpp` | IOSurface. | any |
+| `drivers/iokit/MiniAppleKeyStore.cpp` | AppleKeyStore: a device without a passcode. | any |
+| `drivers/iokit/MiniIONetworkStack.cpp`, `BoardWLAN.cpp` | The registry entries by which Darwin finds network interfaces. | any |
+| `drivers/iokit/MiniIOReport.cpp` | IOReportHub: libIOReport's subscriptions to the drivers' reports (IOReporter), and their samples and deltas. The display reports the swaps it showed, the late ones and the ones given up, in the Field category. | any |
+| `drivers/iokit/BoardBattery.cpp` | The battery as Darwin looks for it (IOPMPowerSource). Fed by `board/battery.c` or the audio DSP. Says how long the charge lasts too (below). | any |
+| `drivers/iokit/BoardGPU.cpp` | The GPU for user space: the interface of Linux's msm DRM driver, as Mesa's freedreno speaks it. | any Adreno the kernel has started |
+| `security/amfi/`, `kernel/overlay/bsd/kern/kern_minimac.c` | AMFI and Sandbox policies. | any |
+| `crypto/` | corecrypto: the digests, AES, ChaCha20-Poly1305 and the random numbers ([crypto.md](crypto.md)). | any |
 
 These are reached by any program: none of their user clients asks for an entitlement (the kernel has no IOKit MAC
 hook). What a program gives them is held to what it is: a surface's rows are drawn only where they lie in its memory
@@ -54,33 +54,33 @@ global surfaces.
 
 | File | Part | Feature / boot argument | Portability |
 | --- | --- | --- | --- |
-| `bsd/dev/board/backlight.c` | Panel brightness: MIPI DCS through a Qualcomm DSI controller, or software. Automatic brightness. | `backlight { }` / `backlight=` | data |
-| `bsd/dev/board/display_scan.c` | Where the panel's refresh is, from the display controller's counters, for the display driver's timing; and a look at all of that controller for a person. | `display-scan`, `display { }`, `clocks { }` / `fb_scan=`, `display_probe=1` | data; the pipes `display_probe=1` reads are one SoC's |
-| `bsd/dev/board/bus_watch.c` | Names in the log the register access that never came back, for the drivers of blocks whose clocks come and go. | any | none |
-| `bsd/dev/board/adreno.c` | Adreno 642/642L bring-up, step by step: clocks, GMU, zap shader, first frame. | `gpu-a660`, `gpu { }` / `gpu=1`, `adreno=` | data for a 642 or 642L (`gpu { }`, and `adreno { }` of the SoC file for where its blocks are); another Adreno generation: the driver |
-| `bsd/dev/board/input.c` | `/dev/darwin-touch`: the queue of touches and button presses every source feeds. | — | any |
-| `bsd/dev/board/goodix.c` | Goodix GT9916 or FocalTech FT3680 touch controller on an SPI serial engine. | `touch-goodix` / `touchscreen=1`; `touchscreen=-1` only looks | part; which engine, its clocks, the pins and the supply are data (`touch { }`) |
-| `bsd/dev/board/synaptics.c` | Synaptics TCM touch controller on SPI (GPIO bitbang, GENI opt-in). | `touch-synaptics` / `touchscreen=1`; `touchscreen=-1` logs reports, posts nothing | part; engine, pins and supplies are data (`touch { }`); chenfeng clock numbers unverified |
-| `bsd/dev/board/fts.c` | FocalTech FT3658U touch controller on an SPI serial engine. | `touch-ft3658u` / `touchscreen=1`; `touchscreen=-1` only looks | part; which engine, its clocks, the pins and the supplies are data (`touch { }`) |
-| `bsd/dev/board/touch_spi.c` (`touch_spi_bus.h`, `synaptics_tcm.h`, `novatek_ts.h`) | A Synaptics TouchComm (S3908, S3910 ...) or a Novatek (NT36672A, NT36672C, NT36675, NT36523) touch controller on an SPI serial engine: the driver asks which is there. A Novatek gets its firmware from the files the loader read from the phone's vendor partition; a Synaptics without flash is told apart and left alone. Not run on a phone. | `touch-spi` / `touchscreen=1`; `touchscreen=-1` only looks; `touch_maker=`, `touch_fw=` | part; its wiring is data (`touch { }`); size and fingers are asked of the controller |
-| `bsd/dev/board/ft5x06.c` | FocalTech touch controller of the FT5x06 register family (FT5x06, FT5x46, FT6x36 ...) on I2C, the bus driven by hand on two of the SoC's pins. Reads only: nothing is written into the chip, no firmware is uploaded (a chip without its own flash, an FT8719, is not this driver's). Not run on a phone. | `touch-ft5x06`, `touch-i2c { }` / `touchscreen=1`; `touchscreen=-1` only looks (the pins, the chip's identity); `ft5x06_steps=N` | part; its pins, address, supplies, fingers and coordinates are data (`touch-i2c { }`) |
-| `bsd/dev/board/buttons.c` | Power and volume keys on the PMIC, through the SPMI arbiter; the power key also wakes the system from sleep. | `buttons-pmic` / `buttons=1` | data (`spmi { }`, `buttons { }`); arbiter versions 5, 7 and 8 ([chipsets.md](chipsets.md)) |
-| `bsd/dev/board/rtc.c` | The PMIC's real-time clock, read once at boot and never written: `hw.rtc_seconds`, which process 1 keeps the time of day by across boots without the host (`/private/var/db/rtc-offset`). | `rtc { }` / on unless `rtc=0` | data (`spmi { }`, `rtc { }`); the RTC_RW block of the PM8941's layout (PM8998, PM8150, PM8250) and the PMK8350's |
-| `bsd/dev/board/virtio.c` | The transport and the rings of an emulator's virtio devices, once for the four drivers on them. | `virtio` / theirs | any (QEMU) |
-| `bsd/dev/board/virtio_input.c` | QEMU's tablet and keyboard as touch and buttons. | `virtio` / `virtio_input=1` | any (QEMU) |
-| `bsd/dev/board/imu.c` | An ST LSM6DSO or a Bosch BMI160 accelerometer and gyroscope on I2C (the board's feature says which chip; the BMI160's part is from its datasheet as remembered and has not met a chip): the phone's orientation, `hw.sensors.*`, which backboardd's library gives to Darwin as an iPhone's always-on processor does (`userland/userland/src/hid_orientation.h`; `orientation_hid=0`: not), and its samples, about 10 a second, to Darwin's motion stack as an iPhone's motion processor does (`userland/userland/src/hid_motion.h`; `motion_hid=0`: not), with the gyroscope's rates in the same samples, from a gyroscope service of their own (`userland/userland/src/hid_gyro.h`; the gyroscope is switched on only for that, and `gyro_hid=0` keeps it powered down). | `imu-lsm6dso` or `imu-bmi160` / `sensors=` | part; which pins it is on, its address, its range and how it is turned on the board are data (`imu { }`); each chip's facts are a header of its own, `board/lsm6dso_core.h` and `board/bmi160_core.h`, and a row of the driver's table of chips; the turn and the orientation are `board/sensor_axes_core.h`, `board/sensors_core.h` |
+| `drivers/board/backlight.c` | Panel brightness: MIPI DCS through a Qualcomm DSI controller, or software. Automatic brightness. | `backlight { }` / `backlight=` | data |
+| `drivers/board/display_scan.c` | Where the panel's refresh is, from the display controller's counters, for the display driver's timing; and a look at all of that controller for a person. | `display-scan`, `display { }`, `clocks { }` / `fb_scan=`, `display_probe=1` | data; the pipes `display_probe=1` reads are one SoC's |
+| `drivers/board/bus_watch.c` | Names in the log the register access that never came back, for the drivers of blocks whose clocks come and go. | any | none |
+| `drivers/board/adreno.c` | Adreno 642/642L bring-up, step by step: clocks, GMU, zap shader, first frame. | `gpu-a660`, `gpu { }` / `gpu=1`, `adreno=` | data for a 642 or 642L (`gpu { }`, and `adreno { }` of the SoC file for where its blocks are); another Adreno generation: the driver |
+| `drivers/board/input.c` | `/dev/darwin-touch`: the queue of touches and button presses every source feeds. | — | any |
+| `drivers/board/goodix.c` | Goodix GT9916 or FocalTech FT3680 touch controller on an SPI serial engine. | `touch-goodix` / `touchscreen=1`; `touchscreen=-1` only looks | part; which engine, its clocks, the pins and the supply are data (`touch { }`) |
+| `drivers/board/synaptics.c` | Synaptics TCM touch controller on SPI (GPIO bitbang, GENI opt-in). | `touch-synaptics` / `touchscreen=1`; `touchscreen=-1` logs reports, posts nothing | part; engine, pins and supplies are data (`touch { }`); chenfeng clock numbers unverified |
+| `drivers/board/fts.c` | FocalTech FT3658U touch controller on an SPI serial engine. | `touch-ft3658u` / `touchscreen=1`; `touchscreen=-1` only looks | part; which engine, its clocks, the pins and the supplies are data (`touch { }`) |
+| `drivers/board/touch_spi.c` (`touch_spi_bus.h`, `synaptics_tcm.h`, `novatek_ts.h`) | A Synaptics TouchComm (S3908, S3910 ...) or a Novatek (NT36672A, NT36672C, NT36675, NT36523) touch controller on an SPI serial engine: the driver asks which is there. A Novatek gets its firmware from the files the loader read from the phone's vendor partition; a Synaptics without flash is told apart and left alone. Not run on a phone. | `touch-spi` / `touchscreen=1`; `touchscreen=-1` only looks; `touch_maker=`, `touch_fw=` | part; its wiring is data (`touch { }`); size and fingers are asked of the controller |
+| `drivers/board/ft5x06.c` | FocalTech touch controller of the FT5x06 register family (FT5x06, FT5x46, FT6x36 ...) on I2C, the bus driven by hand on two of the SoC's pins. Reads only: nothing is written into the chip, no firmware is uploaded (a chip without its own flash, an FT8719, is not this driver's). Not run on a phone. | `touch-ft5x06`, `touch-i2c { }` / `touchscreen=1`; `touchscreen=-1` only looks (the pins, the chip's identity); `ft5x06_steps=N` | part; its pins, address, supplies, fingers and coordinates are data (`touch-i2c { }`) |
+| `drivers/board/buttons.c` | Power and volume keys on the PMIC, through the SPMI arbiter; the power key also wakes the system from sleep. | `buttons-pmic` / `buttons=1` | data (`spmi { }`, `buttons { }`); arbiter versions 5, 7 and 8 ([chipsets.md](chipsets.md)) |
+| `drivers/board/rtc.c` | The PMIC's real-time clock, read once at boot and never written: `hw.rtc_seconds`, which process 1 keeps the time of day by across boots without the host (`/private/var/db/rtc-offset`). | `rtc { }` / on unless `rtc=0` | data (`spmi { }`, `rtc { }`); the RTC_RW block of the PM8941's layout (PM8998, PM8150, PM8250) and the PMK8350's |
+| `drivers/board/virtio.c` | The transport and the rings of an emulator's virtio devices, once for the four drivers on them. | `virtio` / theirs | any (QEMU) |
+| `drivers/board/virtio_input.c` | QEMU's tablet and keyboard as touch and buttons. | `virtio` / `virtio_input=1` | any (QEMU) |
+| `drivers/board/imu.c` | An ST LSM6DSO or a Bosch BMI160 accelerometer and gyroscope on I2C (the board's feature says which chip; the BMI160's part is from its datasheet as remembered and has not met a chip): the phone's orientation, `hw.sensors.*`, which backboardd's library gives to Darwin as an iPhone's always-on processor does (`userland/userland/src/hid_orientation.h`; `orientation_hid=0`: not), and its samples, about 10 a second, to Darwin's motion stack as an iPhone's motion processor does (`userland/userland/src/hid_motion.h`; `motion_hid=0`: not), with the gyroscope's rates in the same samples, from a gyroscope service of their own (`userland/userland/src/hid_gyro.h`; the gyroscope is switched on only for that, and `gyro_hid=0` keeps it powered down). | `imu-lsm6dso` or `imu-bmi160` / `sensors=` | part; which pins it is on, its address, its range and how it is turned on the board are data (`imu { }`); each chip's facts are a header of its own, `board/lsm6dso_core.h` and `board/bmi160_core.h`, and a row of the driver's table of chips; the turn and the orientation are `board/sensor_axes_core.h`, `board/sensors_core.h` |
 
 ## Power, CPU, temperature
 
 | File | Part | Feature / boot argument | Portability |
 | --- | --- | --- | --- |
-| `bsd/dev/board/cpufreq.c` | CPU frequency through EPSS (SM8350 and later) or the OSM's firmware before it (SDM845 to SM8250). | `cpufreq-epss` / `cpufreq=1` | data (`cpufreq { }`) |
-| `bsd/dev/board/scmi_perf.c` | CPU performance levels and limits through SCMI. | `cpufreq-scmi` / `scmi-perf=1` | data (`scmi-perf { }`) |
-| `bsd/dev/board/ddr.c` | Memory bandwidth votes through RPMh. | `ddr-rpmh` / `ddr=` | data (`rpmh { }`), with the slot layout and BCM names of the 7-series |
-| `bsd/dev/board/bench.c` | Measurements: how fast the cores get at memory, how busy each core is. | — / `membench=`, `cpuload=` | any |
-| `bsd/dev/board/thermal.c` | Reads TSENS; holds CPU groups and the panel back when hot. | `thermal { }` / `thermal=` | data |
-| `bsd/dev/board/battery.c` | The battery as the UEFI's charger drivers report it to the loader. | `battery-uefi` / `battery=1` | any phone whose loader provides it |
-| `bsd/dev/board/cputop.c` | Which processes use the CPU (`cputop=S`). | — | any |
+| `drivers/board/cpufreq.c` | CPU frequency through EPSS (SM8350 and later) or the OSM's firmware before it (SDM845 to SM8250). | `cpufreq-epss` / `cpufreq=1` | data (`cpufreq { }`) |
+| `drivers/board/scmi_perf.c` | CPU performance levels and limits through SCMI. | `cpufreq-scmi` / `scmi-perf=1` | data (`scmi-perf { }`) |
+| `drivers/board/ddr.c` | Memory bandwidth votes through RPMh. | `ddr-rpmh` / `ddr=` | data (`rpmh { }`), with the slot layout and BCM names of the 7-series |
+| `drivers/board/bench.c` | Measurements: how fast the cores get at memory, how busy each core is. | — / `membench=`, `cpuload=` | any |
+| `drivers/board/thermal.c` | Reads TSENS; holds CPU groups and the panel back when hot. | `thermal { }` / `thermal=` | data |
+| `drivers/board/battery.c` | The battery as the UEFI's charger drivers report it to the loader. | `battery-uefi` / `battery=1` | any phone whose loader provides it |
+| `drivers/board/cputop.c` | Which processes use the CPU (`cputop=S`). | — | any |
 
 The frequency table of a group is read as Linux's `qcom-cpufreq-hw.c` reads it for the source and the multiplier, up
 to the row it repeats, in either of its layouts (`drivers/board/cpufreq_hw.h`: EPSS's, and the OSM's with its rows 32
@@ -118,16 +118,16 @@ side to see it by.
 
 | File | Part | Feature / boot argument | Portability |
 | --- | --- | --- | --- |
-| `bsd/dev/board/adsp.c` | The audio DSP: started, and spoken to. Also carries the battery manager. | `adsp`, `adsp { }` / `adsp=1` | phone: the firmware directory, memory size and the gauge's units are data (`adsp { }`); the DSP's own addresses are the 7-series' |
-| `bsd/dev/board/ssc.c`, `board/fastrpc.c`, `board/fastrpc_local.c` | Qualcomm's sensor hub (SSC) on the audio DSP, its registry served over FastRPC: the accelerometer, gyroscope, magnetometer, light and proximity sensor, steps and the pick-up gesture, for backboardd (`sys/board/motion.h`). | `adsp=1 sensors=1` | phone |
-| `bsd/dev/board/audio.c` | `/dev/darwin-audio`: what Darwin plays, to whichever sink is there. | — | any |
-| `bsd/dev/board/sound.c`, `board/guard.c` | What the DSP is told so the AW88261 speakers play; speaker protection. | `speaker-aw88261` / `sound=N` with `adsp=1` | part; the sound's pins, its TDM interface and the DSP's stream are data (`speaker { }`, `smmu { }`) |
-| `bsd/dev/board/mic.c` | The microphones on a WCD938x codec, through the DSP. | `mic-wcd938x` / `mic=N` with `adsp=1` | part; the codec's reset pin is data (`mic { }`), and so are the LPASS blocks and the SoundWire pins (`lpass { }`) |
-| `bsd/dev/board/speaker.c` | Two Awinic AW88261 amplifiers on I2C. | `speaker-aw88261` / `speaker_probe=` | part; the bus's pins, each amplifier's address and interrupt and the sound's four pins are data (`speaker { }`) |
-| `bsd/dev/board/haptic.c` | An Awinic AW86927 vibration motor driver. | `haptic-aw86927` / `haptic=` | part; which pins it is on and the motor's calibration are data (`haptic { }`) |
-| `bsd/dev/board/torch.c` | The flash LED module of a PM8350C. | `torch-pm8350c` / `torch=` | part; the arbiter and where the module is on the PMICs' bus are data (`spmi { }`, `torch { }`) |
-| `bsd/dev/board/camera.c` | cameras on an SM7325 as the board's `camera { }` wires them: sensors (four chips known), CSI, ISP. | `camera-sm7325` / `cam=` | part; each sensor's wiring and supplies, and which is Darwin's back and front camera, are data (`camera { }`), as are where the camera's clocks are in its clock controller and how its PLLs are configured (the SoC file's `camera { }`) |
-| `bsd/dev/board/virtio_sound.c` | QEMU's sound device as the sink. | QEMU only | any (QEMU) |
+| `drivers/board/adsp.c` | The audio DSP: started, and spoken to. Also carries the battery manager. | `adsp`, `adsp { }` / `adsp=1` | phone: the firmware directory, memory size and the gauge's units are data (`adsp { }`); the DSP's own addresses are the 7-series' |
+| `drivers/board/ssc.c`, `board/fastrpc.c`, `board/fastrpc_local.c` | Qualcomm's sensor hub (SSC) on the audio DSP, its registry served over FastRPC: the accelerometer, gyroscope, magnetometer, light and proximity sensor, steps and the pick-up gesture, for backboardd (`sys/board/motion.h`). | `adsp=1 sensors=1` | phone |
+| `drivers/board/audio.c` | `/dev/darwin-audio`: what Darwin plays, to whichever sink is there. | — | any |
+| `drivers/board/sound.c`, `board/guard.c` | What the DSP is told so the AW88261 speakers play; speaker protection. | `speaker-aw88261` / `sound=N` with `adsp=1` | part; the sound's pins, its TDM interface and the DSP's stream are data (`speaker { }`, `smmu { }`) |
+| `drivers/board/mic.c` | The microphones on a WCD938x codec, through the DSP. | `mic-wcd938x` / `mic=N` with `adsp=1` | part; the codec's reset pin is data (`mic { }`), and so are the LPASS blocks and the SoundWire pins (`lpass { }`) |
+| `drivers/board/speaker.c` | Two Awinic AW88261 amplifiers on I2C. | `speaker-aw88261` / `speaker_probe=` | part; the bus's pins, each amplifier's address and interrupt and the sound's four pins are data (`speaker { }`) |
+| `drivers/board/haptic.c` | An Awinic AW86927 vibration motor driver. | `haptic-aw86927` / `haptic=` | part; which pins it is on and the motor's calibration are data (`haptic { }`) |
+| `drivers/board/torch.c` | The flash LED module of a PM8350C. | `torch-pm8350c` / `torch=` | part; the arbiter and where the module is on the PMICs' bus are data (`spmi { }`, `torch { }`) |
+| `drivers/board/camera.c` | cameras on an SM7325 as the board's `camera { }` wires them: sensors (four chips known), CSI, ISP. | `camera-sm7325` / `cam=` | part; each sensor's wiring and supplies, and which is Darwin's back and front camera, are data (`camera { }`), as are where the camera's clocks are in its clock controller and how its PLLs are configured (the SoC file's `camera { }`) |
+| `drivers/board/virtio_sound.c` | QEMU's sound device as the sink. | QEMU only | any (QEMU) |
 
 ## Wi-Fi, network
 
@@ -176,30 +176,30 @@ driver's work (`cancel_work_sync`) as before.
 
 | File | Part | Feature / boot argument | Portability |
 | --- | --- | --- | --- |
-| `bsd/dev/board/bt_uart.c` | Qualcomm Bluetooth power, H4 identification, and the controller's packets through the UART. | `bluetooth-wcn-uart` / `bt=-1`, `bt=1`, `bt=2` | data (`bluetooth { }`, `pins { }`, `clocks { }`, `rpmh { }`, `spmi { }`); shared SPMI v5/v6 |
-| `bsd/dev/board/bt_host.c`, `bt_hci.h`, `iokit/Kernel/BoardBluetooth.cpp` | Darwin's side of Bluetooth: bluetoothd's service, nodes, Skywalk channel and kernel control; what is answered or changed between it and the controller. | `bt=2`, `bt_quirks=` | any controller a driver hands over (`include/board/bt.h`) |
-| `bsd/dev/board/bt_wcn6750.c`, `board/bt_wcn6750_qca.h` | A WCN6750's Bluetooth wired as redwood has it (serial engine 7 of the first QUP, BT_EN on pin 85): power through RPMh, the UART at 3.2 Mbit/s, the phone's patch and NVM, Qualcomm's in-band sleep answered; the controller handed to Darwin. What ran on the phone; `bt_uart.c` takes the wiring from the board instead. | `bluetooth-wcn6750` / `bt=2` | parts |
-| `bsd/dev/board/hid.c`, `iokit/Kernel/MiniIOHIDResource.cpp` | The HID devices programs make through IOHIDUserDevice (bluetoothd's, for a keyboard or a game controller), to `/dev/darwin-hid` for backboardd. | — | any |
-| `bsd/dev/board/wifi.c`, `board/wifi_files.c`, `board/wifi_memory.c`, `board/wifi_log.c`, `board/wlfw.c` | A WCN6750 on the SoC's Wi-Fi DSP: firmware load, bring-up. | `wifi-wcn6750` / `wifi=1` | part; the DSP's memory, the radio's pins and its supplies' names are data (`wifi { }`) |
-| `bsd/dev/board/lx.c`, `board/qmi.c`, `board/sta.c` | The kernel's side of the Linux Wi-Fi driver's object; QMI; the station boundary. | — | any |
-| `bsd/dev/board/apple80211.c` | Apple80211 requests of Darwin's Wi-Fi daemon, answered in the kernel; the link's quality (event 39, the 592-byte LQM of IO80211 27.2) every 2 s, from which wifid draws the status bar's bars. | — | any |
-| `bsd/dev/board/net.c` | `en0`, an Ethernet interface as far as Darwin can tell. | — | any |
-| `bsd/dev/board/mpss.c`, `board/rmtfs.c`, `board/tqftp.c`, `board/servreg.c`, `board/ipa.c`, `board/ipa_qmi.c`, `board/ipa_firmware.c`, `board/cellular.c`, `board/dms.c`, `board/uim.c`, `board/wds.c`, `board/nas.c`, `board/cell.c` | The modem: started through TrustZone, its file systems served from the flash, the SIM and the network's registration, the IPA's data path. | `modem-sm7325` / `modem=1` | part |
-| `bsd/dev/board/gnss.c`, `board/loc.c` | The modem's GNSS receiver (QMI LOC): sessions, fixes, the position and time hints a first fix needs, XTRA (the predicted orbits `xtra_fetch` downloads), for gpsd's device (`components/location/gnss_device.cpp`). | `modem=1` | phone |
-| `bsd/dev/board/virtio_net.c` | QEMU's network device behind `en0`. | `virtio` / `virtio_net=1` | any (QEMU) |
+| `drivers/board/bt_uart.c` | Qualcomm Bluetooth power, H4 identification, and the controller's packets through the UART. | `bluetooth-wcn-uart` / `bt=-1`, `bt=1`, `bt=2` | data (`bluetooth { }`, `pins { }`, `clocks { }`, `rpmh { }`, `spmi { }`); shared SPMI v5/v6 |
+| `drivers/board/bt_host.c`, `bt_hci.h`, `drivers/iokit/BoardBluetooth.cpp` | Darwin's side of Bluetooth: bluetoothd's service, nodes, Skywalk channel and kernel control; what is answered or changed between it and the controller. | `bt=2`, `bt_quirks=` | any controller a driver hands over (`include/board/bt.h`) |
+| `drivers/board/bt_wcn6750.c`, `board/bt_wcn6750_qca.h` | A WCN6750's Bluetooth wired as redwood has it (serial engine 7 of the first QUP, BT_EN on pin 85): power through RPMh, the UART at 3.2 Mbit/s, the phone's patch and NVM, Qualcomm's in-band sleep answered; the controller handed to Darwin. What ran on the phone; `bt_uart.c` takes the wiring from the board instead. | `bluetooth-wcn6750` / `bt=2` | parts |
+| `drivers/board/hid.c`, `drivers/iokit/MiniIOHIDResource.cpp` | The HID devices programs make through IOHIDUserDevice (bluetoothd's, for a keyboard or a game controller), to `/dev/darwin-hid` for backboardd. | — | any |
+| `drivers/board/wifi.c`, `board/wifi_files.c`, `board/wifi_memory.c`, `board/wifi_log.c`, `board/wlfw.c` | A WCN6750 on the SoC's Wi-Fi DSP: firmware load, bring-up. | `wifi-wcn6750` / `wifi=1` | part; the DSP's memory, the radio's pins and its supplies' names are data (`wifi { }`) |
+| `drivers/board/lx.c`, `board/qmi.c`, `board/sta.c` | The kernel's side of the Linux Wi-Fi driver's object; QMI; the station boundary. | — | any |
+| `drivers/board/apple80211.c` | Apple80211 requests of Darwin's Wi-Fi daemon, answered in the kernel; the link's quality (event 39, the 592-byte LQM of IO80211 27.2) every 2 s, from which wifid draws the status bar's bars. | — | any |
+| `drivers/board/net.c` | `en0`, an Ethernet interface as far as Darwin can tell. | — | any |
+| `drivers/board/mpss.c`, `board/rmtfs.c`, `board/tqftp.c`, `board/servreg.c`, `board/ipa.c`, `board/ipa_qmi.c`, `board/ipa_firmware.c`, `board/cellular.c`, `board/dms.c`, `board/uim.c`, `board/wds.c`, `board/nas.c`, `board/cell.c` | The modem: started through TrustZone, its file systems served from the flash, the SIM and the network's registration, the IPA's data path. | `modem-sm7325` / `modem=1` | part |
+| `drivers/board/gnss.c`, `board/loc.c` | The modem's GNSS receiver (QMI LOC): sessions, fixes, the position and time hints a first fix needs, XTRA (the predicted orbits `xtra_fetch` downloads), for gpsd's device (`components/location/gnss_device.cpp`). | `modem=1` | phone |
+| `drivers/board/virtio_net.c` | QEMU's network device behind `en0`. | `virtio` / `virtio_net=1` | any (QEMU) |
 
 ## Storage, file systems
 
 | File | What | Portability |
 | --- | --- | --- |
-| `bsd/miscfs/apfs/` | APFS: reads the Darwin images in RAM; writes for the data volume. | any |
-| `bsd/miscfs/ramfs/` | The RAM file system for `/private/var`. | any |
-| `bsd/dev/board/image.c` | A file of one of the RAM disks by path, for drivers that need firmware before there is a root. | any |
-| `bsd/dev/board/firmware.c` | A file of the phone's firmware, whole, for any driver: from those RAM disks, the loader's pack or `/fw` on the root. | any |
-| `bsd/dev/board/mdt_loader.c` | A processor's signed firmware from its files to its start, through TrustZone: the steps every DSP's driver takes. | any Qualcomm SoC |
-| `bsd/dev/board/ufs.c`, `board/ufshc.c` | The phone's UFS: through the resident UEFI's driver, or the host controller directly: its own reads (`ufs_native=1`), and writes only inside one window of the port's own partition (the data volume, `ufs_write=1`). | Through UEFI: any phone the loader runs on. Directly: where the controller is is data (`ufs` in `platform { }` of the SoC file), the controller is taken to be Qualcomm's, as on the SM7325 and SM7350 |
-| `bsd/miscfs/apfs/apfs_w.c`, `apfs_bt.c`, `apfs_fsw.c`, `apfs_node.c`, `apfs_rw.c`, `iokit/Kernel/BoardMedia.cpp` | A writer of APFS and the vnode layer over it: `/private/var` as the data volume on the flash (`var_apfs=1`), committed 1 s after a change; `disk0`'s size for Settings. | `var_apfs=1` | phone |
-| `bsd/dev/board/sparse.c`, `board/virtio_blk.c`, `board/apfs_check.c` | An image with only some of its blocks; QEMU's block device; a walk of a volume for comparison with the host tools. | any |
+| `fs/apfs/` | APFS: reads the Darwin images in RAM; writes for the data volume. | any |
+| `fs/ramfs/` | The RAM file system for `/private/var`. | any |
+| `drivers/board/image.c` | A file of one of the RAM disks by path, for drivers that need firmware before there is a root. | any |
+| `drivers/board/firmware.c` | A file of the phone's firmware, whole, for any driver: from those RAM disks, the loader's pack or `/fw` on the root. | any |
+| `drivers/board/mdt_loader.c` | A processor's signed firmware from its files to its start, through TrustZone: the steps every DSP's driver takes. | any Qualcomm SoC |
+| `drivers/board/ufs.c`, `board/ufshc.c` | The phone's UFS: through the resident UEFI's driver, or the host controller directly: its own reads (`ufs_native=1`), and writes only inside one window of the port's own partition (the data volume, `ufs_write=1`). | Through UEFI: any phone the loader runs on. Directly: where the controller is is data (`ufs` in `platform { }` of the SoC file), the controller is taken to be Qualcomm's, as on the SM7325 and SM7350 |
+| `fs/apfs/apfs_w.c`, `apfs_bt.c`, `apfs_fsw.c`, `apfs_node.c`, `apfs_rw.c`, `drivers/iokit/BoardMedia.cpp` | A writer of APFS and the vnode layer over it: `/private/var` as the data volume on the flash (`var_apfs=1`), committed 1 s after a change; `disk0`'s size for Settings. | `var_apfs=1` | phone |
+| `drivers/board/sparse.c`, `board/virtio_blk.c`, `board/apfs_check.c` | An image with only some of its blocks; QEMU's block device; a walk of a volume for comparison with the host tools. | any |
 
 ## Which of them run on the host
 

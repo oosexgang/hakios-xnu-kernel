@@ -805,7 +805,7 @@ Renoir ("What you will notice" below). What has not been verified since is at th
   the reader of Android's partition description (`workbench/loader_test.c`, `loader_window_test.c`,
   `loader_dsu_test.c`). A port's own memory map can be tried there.
 - **One list starts every driver.** The starts were spread over the touch queue's file, the audio
-  device's and `bsd_init()`; they are `bsd/dev/board/drivers.c` now, in the same order, and a new
+  device's and `bsd_init()`; they are `drivers/board/drivers.c` now, in the same order, and a new
   driver is one line there. A test runs the list on every test board.
 - **One file, one job.** The CPU frequency driver also voted for the memory's bandwidth and measured
   memory speed; those are `board/ddr.c` and `board/bench.c` now. It and the keys' driver work

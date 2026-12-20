@@ -116,18 +116,18 @@ Details and every key: [arch/arm64/boot/dts/README.md](../arch/arm64/boot/dts/RE
 
 What the overlay provides, in the order a boot meets it:
 
-1. **Platform** (`osfmk/arm64/`): GICv3 interrupts, PSCI for the other cores, the return to the
+1. **Platform** (`arch/arm64/kernel/`): GICv3 interrupts, PSCI for the other cores, the return to the
    loader with the log, emulation of the few arm64e instructions an ARMv8.2 core lacks.
-2. **Stand-ins for Apple's closed kernel extensions** (`iokit/Kernel/`, `libkern/amfi/`,
-   `osfmk/minicrypto/`): the platform expert, IOSurface, IOMobileFramebuffer, AppleKeyStore, the
+2. **Stand-ins for Apple's closed kernel extensions** (`drivers/iokit/`, `security/amfi/`,
+   `crypto/`): the platform expert, IOSurface, IOMobileFramebuffer, AppleKeyStore, the
    network stack's registry side, code-signing policy, crypto.
-3. **File systems** (`bsd/miscfs/apfs/`, `ramfs/`): an APFS implementation that reads the Darwin images
+3. **File systems** (`fs/apfs/`, `ramfs/`): an APFS implementation that reads the Darwin images
    from RAM, and the RAM file system for `/private/var`.
 4. **Drivers** (`bsd/dev/`): display and GPU, touch, buttons, battery, sound, camera, Wi-Fi, storage,
    CPU frequency, backlight, thermal. Each does nothing until its boot argument asks. All of them
-   are started from one list, `bsd/dev/board/drivers.c`, which `bsd_init()` calls once: the list
+   are started from one list, `drivers/board/drivers.c`, which `bsd_init()` calls once: the list
    has no knowledge of any board, a driver decides for itself whether it has anything to do.
-5. **What the drivers share** (the headers of `bsd/dev/board/`): the board's data, the log, registers, waits,
+5. **What the drivers share** (the headers of `drivers/board/`): the board's data, the log, registers, waits,
    the SoC's pins, the PMIC arbiter's protocol, RPMh's command database and a request to it, the
    way to the other processors (their shared memory, SMP2P, GLINK's queues and messages, QRTR's
    framing, a DSP's firmware image, the mailbox). What another processor sends is checked there, once,
@@ -135,9 +135,9 @@ What the overlay provides, in the order a boot meets it:
    on the host;
    [writing-a-driver.md](writing-a-driver.md) lists them.
 
-Naming: what the port adds to the kernel lives in `board/` directories (`bsd/dev/board/`,
-`bsd/sys/board/`) or beside Apple's files under its own name (`iokit/Kernel/BoardGPU.cpp`,
-`osfmk/arm64/psci_smp.c`); the symbols are `darwin_*` (`/dev/darwin-touch`, the `DarwinGPU` service).
+Naming: what the port adds to the kernel lives in `board/` directories (`drivers/board/`,
+`include/board/`) or beside Apple's files under its own name (`drivers/iokit/BoardGPU.cpp`,
+`arch/arm64/kernel/psci_smp.c`); the symbols are `darwin_*` (`/dev/darwin-touch`, the `DarwinGPU` service).
 Files are named for what they do; a driver of one part is named after the part. No name in the code
 says which phone it is for: that is the board's to say.
 
