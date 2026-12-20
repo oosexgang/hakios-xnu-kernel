@@ -707,8 +707,16 @@ void hm_forward(id self, NSInvocation *invocation);
 void hm_adopt(Class cls, Protocol *protocol, const char *name);
 Ivar hm_ivar(const char *className, const char *ivarName);
 
+/* timing.m */
+double hm_now(void);
+void hm_main_timed_end(struct hm_main_timed *timed);
+uint64_t hm_main_timed_begin(void);
+void ca_prof_start(void);
+
 /* ArcturusEngineCA.m */
 extern id (*hm_orig_fn_name)(id, SEL, NSString *);
 extern id (*hm_orig_fn_constants)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **);
+bool hm_window_server(void);
+BOOL hm_fps_on(void);
 
 #pragma GCC visibility pop
