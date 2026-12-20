@@ -872,9 +872,7 @@ static struct {
 	const uint8_t *header;
 	uint64_t header_size, header_ours;      /* ours: what image_file() said of it */
 	struct {
-		uint32_t at;
-		uint32_t file_size, memory_size;
-		const uint8_t *file;
+		struct mdt_piece piece;
 		uint64_t ours;                  /* the bytes of root_file()'s to give back, which a file of the wrong size has too */
 	} segment[MAX_SEGMENTS];
 	unsigned segments;
@@ -891,8 +889,8 @@ image_forget(void)
 		kfree_data(data, image.header_ours);
 	}
 	for (unsigned s = 0; s < image.segments; s++) {
-		if (image.segment[s].file != NULL && image.segment[s].ours != 0) {
-			void *data = (void *)(uintptr_t)image.segment[s].file;
+		if (image.segment[s].piece.file != NULL && image.segment[s].ours != 0) {
+			void *data = (void *)(uintptr_t)image.segment[s].piece.file;
 
 			kfree_data(data, image.segment[s].ours);
 		}
@@ -941,23 +939,23 @@ step_firmware(void)
 			goto fail;
 		}
 		for (uint32_t j = 0; j < image.segments; j++) {
-			if (!mdt_apart(segment.paddr - mpss_memory, segment.memory_size, image.segment[j].at, image.segment[j].memory_size)) {
+			if (!mdt_apart(segment.paddr - mpss_memory, segment.memory_size, image.segment[j].piece.at, image.segment[j].piece.memory_size)) {
 				printf("mpss: %u: segment %u (%#x, %#x bytes) is loaded over one before it\n", step, i, segment.paddr,
 				    segment.memory_size);
 				goto fail;
 			}
 		}
-		image.segment[image.segments].at = segment.paddr - mpss_memory;
-		image.segment[image.segments].file_size = segment.file_size;
-		image.segment[image.segments].memory_size = segment.memory_size;
-		image.segment[image.segments].file = NULL;
+		image.segment[image.segments].piece.at = segment.paddr - mpss_memory;
+		image.segment[image.segments].piece.file_size = segment.file_size;
+		image.segment[image.segments].piece.memory_size = segment.memory_size;
+		image.segment[image.segments].piece.file = NULL;
 		image.segment[image.segments].ours = 0;
 		if (segment.file_size != 0) {
 			uint64_t file_size = 0;
 
 			snprintf(name, sizeof(name), "modem.b%02u", i);
-			image.segment[image.segments].file = image_file(name, &file_size, &image.segment[image.segments].ours);
-			if (image.segment[image.segments].file == NULL) {
+			image.segment[image.segments].piece.file = image_file(name, &file_size, &image.segment[image.segments].ours);
+			if (image.segment[image.segments].piece.file == NULL) {
 				goto fail;
 			}
 			if (file_size != segment.file_size) {
@@ -1232,55 +1230,6 @@ step_header(void)
 
 static bool image_written;
 
-static uint64_t
-segment_word(unsigned s, uint32_t at)
-{
-	uint64_t word = 0;
-
-	for (unsigned b = 0; b < 8 && at + b < image.segment[s].file_size; b++) {
-		word |= (uint64_t)image.segment[s].file[at + b] << (8 * b);
-	}
-	return word;
-}
-
-/* A segment written at its place: words of eight where it begins on one, bytes where it does not or at its end. */
-static void
-segment_put(volatile uint8_t *dsp_memory, unsigned s)
-{
-	uint32_t at = image.segment[s].at, size = image.segment[s].memory_size, i = 0;
-
-	if ((at & 7) == 0) {
-		volatile uint64_t *to = (volatile uint64_t *)(dsp_memory + at);
-
-		for (; i + 8 <= size; i += 8) {
-			to[i / 8] = segment_word(s, i);
-		}
-	}
-	for (; i < size; i++) {
-		dsp_memory[at + i] = i < image.segment[s].file_size ? image.segment[s].file[i] : 0;
-	}
-}
-
-/* ... and read back: how many words of eight (or bytes, where it is not written by words) differ. */
-static uint64_t
-segment_check(volatile uint8_t *dsp_memory, unsigned s)
-{
-	uint32_t at = image.segment[s].at, size = image.segment[s].memory_size, i = 0;
-	uint64_t wrong = 0;
-
-	if ((at & 7) == 0) {
-		volatile uint64_t *from = (volatile uint64_t *)(dsp_memory + at);
-
-		for (; i + 8 <= size; i += 8) {
-			wrong += from[i / 8] != segment_word(s, i);
-		}
-	}
-	for (; i < size; i++) {
-		wrong += dsp_memory[at + i] != (i < image.segment[s].file_size ? image.segment[s].file[i] : 0);
-	}
-	return wrong;
-}
-
 static bool
 step_image(void)
 {
@@ -1300,13 +1249,13 @@ step_image(void)
 	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#x", step, mpss_memory);
 	began = now_us();
 	for (unsigned s = 0; s < image.segments; s++) {
-		segment_put(dsp_memory, s);
-		written += image.segment[s].file_size;
-		cleared += image.segment[s].memory_size - image.segment[s].file_size;
+		mdt_piece_put(dsp_memory, &image.segment[s].piece);
+		written += image.segment[s].piece.file_size;
+		cleared += image.segment[s].piece.memory_size - image.segment[s].piece.file_size;
 	}
 	darwin_barrier();
 	for (unsigned s = 0; s < image.segments; s++) {
-		wrong += segment_check(dsp_memory, s);
+		wrong += mdt_piece_differs(dsp_memory, &image.segment[s].piece);
 	}
 	printf("mpss: %u: %u segments, %llu bytes written and %llu cleared in %llu ms; read back, %llu words or bytes differ\n", step,
 	    image.segments, written, cleared, (now_us() - began) / 1000, wrong);
