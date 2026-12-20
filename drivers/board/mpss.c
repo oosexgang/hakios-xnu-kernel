@@ -2331,24 +2331,10 @@ step_start(void)
 #define ITEM_GLINK_DESCRIPTOR   478
 #define ITEM_GLINK_OUR_QUEUE    479
 #define ITEM_GLINK_THEIR_QUEUE  480
-#define GLINK_OUR_TAIL          0
-#define GLINK_OUR_HEAD          4
-#define GLINK_THEIR_TAIL        8
-#define GLINK_THEIR_HEAD        12
-#define GLINK_RESERVE           16
+#include "glink_queue.h"             /* the descriptor's words, the arithmetic of the two queues' marks, the messages */
 
-enum {
-	GLINK_VERSION = 0, GLINK_VERSION_ACK = 1, GLINK_OPEN = 2, GLINK_CLOSE = 3, GLINK_OPEN_ACK = 4, GLINK_INTENT = 5,
-	GLINK_DONE = 6, GLINK_INTENT_REQUEST = 7, GLINK_INTENT_REQUEST_ACK = 8, GLINK_DATA = 9, GLINK_CLOSE_ACK = 11,
-	GLINK_DATA_MORE = 12, GLINK_READ_NOTIFY = 13, GLINK_DONE_REUSE = 14, GLINK_SIGNALS = 15,
-};
-#define GLINK_VERSION_1         1
 #define GLINK_INTENT_REUSE      1u
 
-struct glink_message {
-	uint16_t command, param1;
-	uint32_t param2;
-};
 struct glink_packet {
 	struct glink_packet *next;
 	uint32_t length;
@@ -2430,8 +2416,7 @@ glink_find(void)
 	}
 	glink.ours = smem_item(ITEM_GLINK_OUR_QUEUE, &glink.ours_size);
 	glink.theirs = smem_item(ITEM_GLINK_THEIR_QUEUE, &glink.theirs_size);
-	return glink.ours != 0 && glink.theirs != 0 && glink.ours_size >= 1024 && glink.theirs_size >= 1024 &&
-	       !(glink.ours_size & 7) && !(glink.theirs_size & 7);
+	return glink.ours != 0 && glink.theirs != 0 && glink_queues_usable(glink.ours_size, glink.theirs_size);
 }
 
 static void
@@ -2457,40 +2442,34 @@ glink_reset(void)
 static uint32_t
 glink_waiting(void)
 {
-	uint32_t head = smem_word(glink.descriptor + GLINK_THEIR_HEAD), tail = smem_word(glink.descriptor + GLINK_THEIR_TAIL);
+	uint32_t unread = glink_queue_unread(smem_word(glink.descriptor + GLINK_THEIR_HEAD),
+	    smem_word(glink.descriptor + GLINK_THEIR_TAIL), glink.theirs_size);
 
-	if (head >= glink.theirs_size || tail >= glink.theirs_size) {
-		return 0;
-	}
-	return head >= tail ? head - tail : glink.theirs_size - tail + head;
+	/* (the head read before the bytes it says are there: the modem wrote them before it moved the head) */
+	darwin_barrier();
+	return unread;
 }
 
 static void
 glink_peek(void *to, uint32_t offset, uint32_t count)
 {
-	uint32_t at = (smem_word(glink.descriptor + GLINK_THEIR_TAIL) + offset) % glink.theirs_size;
-
-	for (uint32_t i = 0; i < count; i++) {
-		((uint8_t *)to)[i] = smem[glink.theirs + (at + i) % glink.theirs_size];
-	}
+	glink_queue_peek(smem + glink.theirs, glink.theirs_size, smem_word(glink.descriptor + GLINK_THEIR_TAIL), offset, to, count);
 }
 
 static void
 glink_advance(uint32_t count)
 {
-	smem_poke(glink.descriptor + GLINK_THEIR_TAIL, (smem_word(glink.descriptor + GLINK_THEIR_TAIL) + count) % glink.theirs_size);
+	/* (every byte of them read before the tail gives their room back to the modem) */
+	darwin_barrier();
+	smem_poke(glink.descriptor + GLINK_THEIR_TAIL,
+	    glink_queue_after(smem_word(glink.descriptor + GLINK_THEIR_TAIL), count, glink.theirs_size));
 }
 
 static uint32_t
 glink_room(void)
 {
-	uint32_t head = smem_word(glink.descriptor + GLINK_OUR_HEAD), tail = smem_word(glink.descriptor + GLINK_OUR_TAIL), room;
-
-	if (head >= glink.ours_size || tail >= glink.ours_size) {
-		return 0;
-	}
-	room = tail <= head ? glink.ours_size - head + tail : tail - head;
-	return room < GLINK_RESERVE ? 0 : room - GLINK_RESERVE;
+	return glink_queue_room(smem_word(glink.descriptor + GLINK_OUR_HEAD), smem_word(glink.descriptor + GLINK_OUR_TAIL),
+	           glink.ours_size);
 }
 
 static bool
@@ -2503,12 +2482,9 @@ glink_put(const void *first, uint32_t first_length, const void *second, uint32_t
 	if (!glink.up || glink_room() < padded) {
 		return false;
 	}
-	for (uint32_t i = 0; i < padded; i++) {
-		queue[(head + i) % glink.ours_size] = i < first_length ? ((const uint8_t *)first)[i] :
-		    i < length ? ((const uint8_t *)second)[i - first_length] : 0;
-	}
+	(void)glink_queue_put(queue, glink.ours_size, head, first, first_length, second, second_length);
 	darwin_barrier();
-	smem_poke(glink.descriptor + GLINK_OUR_HEAD, (head + padded) % glink.ours_size);
+	smem_poke(glink.descriptor + GLINK_OUR_HEAD, glink_queue_after(head, padded, glink.ours_size));
 	darwin_barrier();
 	wr(ipcc.base + IPCC_SEND, IPCC_MPSS << 16 | IPCC_GLINK);
 	glink.said++;
@@ -2625,18 +2601,10 @@ glink_pump(void)
 			piece = words[0];
 		}
 		/*
-		 * (64 bits, as board/glink_queue.h counts for the audio DSP: the counts are the modem's, and in 32 an OPEN of 0xfffffff8 bytes was 0 -- handled
-		 * for ever, glink_lock held, the run's end waiting behind it -- and 2^29 intents a message of eight)
+		 * (64 bits: the counts are the modem's, and in 32 an OPEN of 0xfffffff8 bytes was 0 -- handled for ever,
+		 * glink_lock held, the run's end waiting behind it -- and 2^29 intents a message of eight)
 		 */
-		whole = sizeof(message);
-		if (message.command == GLINK_OPEN) {
-			whole += message.param2;
-		} else if (message.command == GLINK_INTENT) {
-			whole += 8ull * message.param2;
-		} else if (message.command == GLINK_DATA || message.command == GLINK_DATA_MORE) {
-			whole = 16ull + piece;
-		}
-		whole = (whole + 7) & ~7ull;
+		whole = glink_message_length(&message, piece);
 		length = whole > UINT32_MAX ? UINT32_MAX : (uint32_t)whole;
 		if (whole > glink.theirs_size - 8) {
 			printf("mpss: glink: A MESSAGE OF %u BYTES (%s %u %#x): not believed, and nothing more is read\n", length,
