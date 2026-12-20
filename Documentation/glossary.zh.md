@@ -46,7 +46,7 @@ Apple 的内核和 Darwin 的词。每个条目说明该术语的一般含义，
 | 术语 | 含义 |
 | --- | --- |
 | **Adreno** | Qualcomm 的 GPU 系列。这里的驱动针对 A660 系列（642、642L、643、660）：功能 `gpu-a660`，SoC 文件中的 `adreno { }` 说明其模块的位置，板级文件中的 `gpu { }`，`drivers/gpu/adreno.c`。 |
-| **ADSP**（音频 DSP） | SoC 中一个独立的信号处理器，运行 Qualcomm 签名的音频固件；电池管理服务也在它后面。功能 `adsp`，板级文件中的 `adsp { }`，`drivers/board/adsp.c`。 |
+| **ADSP**（音频 DSP） | SoC 中一个独立的信号处理器，运行 Qualcomm 签名的音频固件；电池管理服务也在它后面。功能 `adsp`，板级文件中的 `adsp { }`，`drivers/soc/adsp.c`。 |
 | **BCM**（总线时钟管理器） | 代表某条总线或内存时钟的 RPMh 资源；各个系统为自己需要的带宽在它上面投票。功能 `ddr-rpmh` 为内存的 BCM 投票，按名称在命令数据库中查找。 |
 | **CBCR**（时钟分支控制寄存器） | Qualcomm 时钟控制器中打开某个时钟分支并显示它是否在运行的寄存器。SoC 文件 `clocks { }` 中以 `_cbcr` 结尾的键；偏移来自 Linux 的时钟驱动。 |
 | **cmd-db**（命令数据库） | 启动固件留在保留内存中的一张表，把 RPMh 资源的名称映射到它们的地址。SoC 文件 `rpmh { }` 中的 `cmd-db` 和 `cmd-db-size`。 |

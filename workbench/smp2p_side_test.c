@@ -1,5 +1,5 @@
 /*
- * Our half of an SMP2P conversation (drivers/board/smp2p_side.h), with the other half played here: a processor that looks at
+ * Our half of an SMP2P conversation (drivers/soc/smp2p_side.h), with the other half played here: a processor that looks at
  * our item only when its doorbell is rung, believes it only when its version is there, as Linux's and the firmwares' code
  * does, and answers -- or gives up, or says nothing.
  *

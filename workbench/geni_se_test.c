@@ -1,5 +1,5 @@
 /*
- * What every serial engine of Qualcomm's QUP has (drivers/board/geni_se.h), against a model of one
+ * What every serial engine of Qualcomm's QUP has (drivers/soc/geni_se.h), against a model of one
  * (geni_model.h): its firmware's protocol and its FIFOs checked before anything is written; the engine set
  * up for FIFO mode, its packing and its clock as Linux's qcom-geni-se.c writes them, and put back as it
  * was found; the divider for a rate from the clock's preset rates; a command cancelled, or aborted.

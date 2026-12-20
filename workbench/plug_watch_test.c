@@ -1,6 +1,6 @@
 /*
  * When a charger plugged in or pulled out between two of the battery's rounds calls for a round at once
- * (drivers/power/plug_watch_core.h, used by the audio DSP's battery manager in drivers/board/adsp.c), run as a host
+ * (drivers/power/plug_watch_core.h, used by the audio DSP's battery manager in drivers/soc/adsp.c), run as a host
  * program against the kernel's own header: the rounds and the looks between them are played as the driver makes them.
  *
  *   plug_watch_test SCENARIO      one scenario a process

@@ -1,5 +1,5 @@
 /*
- * Qualcomm's clock controllers as the drivers share them (drivers/board/qcom_cc.h), against a model of
+ * Qualcomm's clock controllers as the drivers share them (drivers/soc/qcom_cc.h), against a model of
  * one (cc_model.h): a branch, a vote, an RCG, a power domain switched on and waited for; what was on
  * already left alone; a part that does not answer said and given up on; and the journal putting back
  * exactly what was there, last first.

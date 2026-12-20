@@ -1,5 +1,5 @@
 /*
- * What the DSP may call in us over FastRPC (drivers/board/fastrpc_local.c): the DSP and the phone's files are this test.
+ * What the DSP may call in us over FastRPC (drivers/soc/fastrpc_local.c): the DSP and the phone's files are this test.
  *
  *   fastrpc_local_test SCENARIO
  */

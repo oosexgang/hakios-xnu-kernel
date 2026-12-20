@@ -1,6 +1,6 @@
 /*
  * QMI, the protocol in which the driver talks to the radio's firmware before the radio's own
- * registers exist. The helpers are the kernel's (include/board/qmi.h, drivers/board/qmi.c),
+ * registers exist. The helpers are the kernel's (include/board/qmi.h, drivers/soc/qmi.c),
  * under Linux's names; a kernel tree that does not have them yet gets LinuxKPI's header, in
  * which every call fails.
  */

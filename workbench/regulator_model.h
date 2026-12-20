@@ -1,5 +1,5 @@
 /*
- * RPMh's regulators as the kernel's service hands them to a driver (drivers/board/soc.h's darwin_soc_regulator_on() and _off()), for
+ * RPMh's regulators as the kernel's service hands them to a driver (drivers/soc/soc.h's darwin_soc_regulator_on() and _off()), for
  * the tests of the drivers that switch a supply or two: each request goes to the test as the writes RPMh would see, so that a test says
  * what becomes of the phone, and may refuse. How the service itself sends them is soc_test.c's.
  *

@@ -1,5 +1,5 @@
 /*
- * The address spaces behind the SoC's SMMU (drivers/board/smmu_space.c), against a model of the SMMU's megabyte of registers
+ * The address spaces behind the SoC's SMMU (drivers/soc/smmu_space.c), against a model of the SMMU's megabyte of registers
  * and a walk of the page tables such as the hardware makes: what a device would reach at an address is asked of the tables
  * the context was given, not of the code that wrote them.
  *

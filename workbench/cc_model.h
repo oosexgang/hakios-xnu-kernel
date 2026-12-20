@@ -1,5 +1,5 @@
 /*
- * A model of a Qualcomm clock controller (drivers/board/qcom_cc.h): its registers by offset, each of
+ * A model of a Qualcomm clock controller (drivers/soc/qcom_cc.h): its registers by offset, each of
  * one kind, behaving as the hardware does when nothing is wrong, and wrong on request.
  *
  *   branch     bit 31 reads 1 while bit 0 is 0 (or while the branch's vote is not cast)

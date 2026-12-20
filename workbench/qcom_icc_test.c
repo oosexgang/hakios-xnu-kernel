@@ -1,5 +1,5 @@
 /*
- * The SoC's bus votes as the drivers share them (drivers/board/qcom_icc.h), against a command database
+ * The SoC's bus votes as the drivers share them (drivers/soc/qcom_icc.h), against a command database
  * built here (cmd_db_image.h) and the model of the sequencer's first slot set (rsc_model.h): a bus clock
  * manager found with its unit, width and domain; what parts need counted into its units as Linux's
  * bcm-voter.c counts it; the commands sorted by domain with each domain's commit; the memory's vote as

@@ -1,5 +1,5 @@
 /*
- * A client of one QMI service (drivers/board/qmi_client.c), the router and the service played by the test.
+ * A client of one QMI service (drivers/soc/qmi_client.c), the router and the service played by the test.
  *
  *   qmi_client_test SCENARIO
  */

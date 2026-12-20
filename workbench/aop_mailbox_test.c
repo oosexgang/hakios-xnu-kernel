@@ -1,5 +1,5 @@
 /*
- * The way to the always-on processor the drivers share (drivers/board/aop_mailbox.h), by itself, against a model of that
+ * The way to the always-on processor the drivers share (drivers/soc/aop_mailbox.h), by itself, against a model of that
  * processor: it looks at the message memory when its doorbell is rung, as the real one does, and acknowledges what it
  * finds there -- or not, at each place where it can fall silent.
  *

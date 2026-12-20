@@ -22,12 +22,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | --- | --- |
 | `touchscreen` | touchscreen=1 asks for the touch screen; read here only to say that this board has none |
 
-### `drivers/board/fastrpc.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `sensors` | sensors=1 (with adsp=1): the domain served, and with it the hub's registry and its chips' configuration. |
-
 ### `drivers/iokit/BoardGPU.cpp`
 
 | Argument | What the source says |
@@ -116,25 +110,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `syssleep` | darwin: the system sleeps with boot-arg syssleep=1. |
-
-## Sound, camera, haptics, flashlight
-
-### `drivers/board/adsp.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `adsp` | Once everything is up with adsp=1, the sound's path takes over (board/sound.c, boot-arg sound=N): darwin_adsp_apr() is how it speaks to the audio services (any service, port and token; what nobody waits for goes to its handler of events), and it is stopped before the DSP is. |
-| `adsp_again` | (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
-| `adsp_apr_wait` | adsp_apr_wait=N: for how many seconds (default 10) the core service is asked whether the audio services are up |
-| `adsp_keep` | What is started is stopped: when the steps are over (unless adsp_keep=1, and then when the run ends), and on a panic's way back to the loader. |
-| `adsp_listen` | adsp_listen=N: for how many seconds (default 3) the services the DSP tells of are written down |
-| `adsp_new` | More boot-args: adsp_new=K (steps K on have not been seen to work, and wait adsp_pause=MS after each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader… |
-| `adsp_pause` | More boot-args: adsp_new=K (steps K on have not been seen to work, and wait adsp_pause=MS after each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader… |
-| `adsp_return` | (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
-| `adsp_step` | adsp_step=N performs steps 1 to N and stops; as with wifi_step, a step says what it is about to touch before it touches it, and a step that does not find what it needs ends the sequence. adsp=1 is all of them, on a thread beside the system's start. |
-| `adsp_wait` | each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
-| `battmgr` | The properties' numbers are this phone's firmware's, read with battmgr=2 and checked against what Android shows at the same moment (dumpsys battery, /sys/class/power_supply/battery): up to 9 they are those of Linux's qcom_battmgr.c (sm8350), from there on one more property comes before the temperatu… |
-| `battmgr_plug` | battmgr_plug=MS: the port looked at every MS milliseconds instead (100 to 5000); battmgr_plug=0: the rounds alone, as before. |
 
 ## Wi-Fi, Bluetooth, the modem and network
 
@@ -269,12 +244,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `bt_fw` | bt_fw=0 hands it over as its ROM runs, without the firmware. |
 | `bt_nvm` | bt_nvm=N: 1 (the default) the NVM made fit (bt_qca_nvm_fit); 2 the same with its deep sleep (tag 27) left as the phone's file has it; 0 no NVM at all, the controller on its patch's defaults -- for finding what of the controller's configuration the Wi-Fi of the same chip minds. |
 | `bt_nvm_file` | bt_nvm_file=NAME: another NVM of fw/ in its place (a bisection of what of it the Wi-Fi of the same chip minds) |
-
-### `drivers/board/ipcc.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `ipcc_irq` | ipcc_irq=1 take the interrupt. |
 
 ### `drivers/cpufreq/cpufreq.c`
 
@@ -615,6 +584,35 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `sensors` | The phone's sensors, from Qualcomm's sensor hub (SSC, "Snapdragon Sensor Core"): boot-arg sensors=1, with the audio DSP up (adsp=1), on whose router the hub is QMI service 400. |
+
+### `drivers/soc/adsp.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `adsp` | Once everything is up with adsp=1, the sound's path takes over (board/sound.c, boot-arg sound=N): darwin_adsp_apr() is how it speaks to the audio services (any service, port and token; what nobody waits for goes to its handler of events), and it is stopped before the DSP is. |
+| `adsp_again` | (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
+| `adsp_apr_wait` | adsp_apr_wait=N: for how many seconds (default 10) the core service is asked whether the audio services are up |
+| `adsp_keep` | What is started is stopped: when the steps are over (unless adsp_keep=1, and then when the run ends), and on a panic's way back to the loader. |
+| `adsp_listen` | adsp_listen=N: for how many seconds (default 3) the services the DSP tells of are written down |
+| `adsp_new` | More boot-args: adsp_new=K (steps K on have not been seen to work, and wait adsp_pause=MS after each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader… |
+| `adsp_pause` | More boot-args: adsp_new=K (steps K on have not been seen to work, and wait adsp_pause=MS after each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader… |
+| `adsp_return` | (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
+| `adsp_step` | adsp_step=N performs steps 1 to N and stops; as with wifi_step, a step says what it is about to touch before it touches it, and a step that does not find what it needs ends the sequence. adsp=1 is all of them, on a thread beside the system's start. |
+| `adsp_wait` | each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back to the loader when the steps are over). |
+| `battmgr` | The properties' numbers are this phone's firmware's, read with battmgr=2 and checked against what Android shows at the same moment (dumpsys battery, /sys/class/power_supply/battery): up to 9 they are those of Linux's qcom_battmgr.c (sm8350), from there on one more property comes before the temperatu… |
+| `battmgr_plug` | battmgr_plug=MS: the port looked at every MS milliseconds instead (100 to 5000); battmgr_plug=0: the rounds alone, as before. |
+
+### `drivers/soc/fastrpc.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `sensors` | sensors=1 (with adsp=1): the domain served, and with it the hub's registry and its chips' configuration. |
+
+### `drivers/soc/ipcc.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `ipcc_irq` | ipcc_irq=1 take the interrupt. |
 
 ### `drivers/sound/audio.c`
 

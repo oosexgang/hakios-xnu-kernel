@@ -61,7 +61,7 @@ bool darwin_audio_recording_fed(void);
 void darwin_audio_record_fed(const int16_t *frames, uint32_t count);
 
 /*
- * The audio DSP's services, for the sound's path (drivers/board/adsp.c, drivers/sound/sound.c).
+ * The audio DSP's services, for the sound's path (drivers/soc/adsp.c, drivers/sound/sound.c).
  * darwin_adsp_apr() sends one APR packet to a service of the DSP (AFE 4, ASM 7, ADM 8) with the
  * given port and token (0: one of its own) and, with wait_ms, waits for the packet that carries
  * that token back. What is not waited for goes to the handler of events, if there is one and it

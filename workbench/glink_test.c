@@ -1,5 +1,5 @@
 /*
- * The GLINK engine (drivers/board/glink.c) by itself, with the other processor played here against the same two queues in
+ * The GLINK engine (drivers/soc/glink.c) by itself, with the other processor played here against the same two queues in
  * a shared memory: what it opens, promises and sends reaches the driver's side whole and in order, what we send goes into an
  * intent that fits, and nothing it writes -- marks, lengths, numbers, names -- does more than end the reading of its queue.
  * The last scenario has it write at random.

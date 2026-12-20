@@ -1,5 +1,5 @@
 /*
- * Qualcomm's alpha PLLs as the drivers share them (drivers/board/qcom_pll.h), against a model of them in
+ * Qualcomm's alpha PLLs as the drivers share them (drivers/soc/qcom_pll.h), against a model of them in
  * a clock controller (pll_model.h, cc_model.h): each kind configured, started and waited for in Linux's
  * order, its rate read back; a PLL that never locks given up on after a bounded wait with its output
  * still off; one that runs already, or that its voters run, left alone; the journal taking each back

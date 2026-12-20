@@ -1,5 +1,5 @@
 /*
- * QMI messages read and written by hand (drivers/board/qmi_message.h): the bytes a known message is made of, what is written read
+ * QMI messages read and written by hand (drivers/soc/qmi_message.h): the bytes a known message is made of, what is written read
  * back, every way a length can lead out of a message, and a buffer too small by each number of bytes.
  *
  *   qmi_message_test

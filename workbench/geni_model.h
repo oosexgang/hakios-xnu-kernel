@@ -1,5 +1,5 @@
 /*
- * A model of a serial engine of Qualcomm's QUP (drivers/board/geni_se.h, geni_i2c.h) in its FIFO mode:
+ * A model of a serial engine of Qualcomm's QUP (drivers/soc/geni_se.h, geni_i2c.h) in its FIFO mode:
  * its registers by offset, what its firmware and FIFOs say of themselves, a command cancelled or aborted
  * (or only aborted, or neither, when it is deaf), and, for an engine whose firmware speaks I2C, a bus with one device on
  * it, as Linux's i2c-qcom-geni.c drives one:

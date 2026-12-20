@@ -1,5 +1,5 @@
 /*
- * A model of Qualcomm's alpha PLLs (drivers/board/qcom_pll.h) inside the model of a clock controller
+ * A model of Qualcomm's alpha PLLs (drivers/soc/qcom_pll.h) inside the model of a clock controller
  * (cc_model.h): each PLL's registers are the controller's, and its MODE register says what the
  * hardware would say of the rest.
  *

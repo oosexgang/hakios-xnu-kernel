@@ -1,5 +1,5 @@
 /*
- * An item made in the memory the SoC's processors share (drivers/board/smem_alloc.h), with the other processors looking
+ * An item made in the memory the SoC's processors share (drivers/soc/smem_alloc.h), with the other processors looking
  * on: after every single write another one reads the partition as it does (smem.h), and has to find either what was there
  * before or that and the whole new item -- never half of either. And where the partition or the lock is not as it should
  * be, not a word is written.

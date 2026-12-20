@@ -1,5 +1,5 @@
 /*
- * The SoC's supplies through RPMh as the drivers share them (drivers/board/qcom_vreg.h), against a
+ * The SoC's supplies through RPMh as the drivers share them (drivers/soc/qcom_vreg.h), against a
  * command database built here (cmd_db_image.h) and the model of the sequencer's first slot set
  * (rsc_model.h): a regulator on at a voltage of its range and given back, a rail at the place of its
  * level, a request with one refused write in it never sent, and what is held to be voted for when RPMh
