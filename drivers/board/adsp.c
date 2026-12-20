@@ -893,7 +893,7 @@ image_file(const char *name, uint64_t *size, bool *owned)
 }
 
 #include "mdt.h"                    /* the header file and its segments, checked */
-#define MAX_SEGMENTS            48
+#define MAX_SEGMENTS            64      /* the POCO X5 Pro's image has 38 segments, chenfeng's (sm8635) 54 */
 
 static struct {
 	const uint8_t *header;
@@ -948,7 +948,9 @@ step_firmware(void)
 	image.header_size = size;
 	count = mdt_segment_count(header, size, MAX_SEGMENTS, PAGE_SIZE);
 	if (count == 0) {
-		printf("adsp: %u: adsp.mdt is not such a header (%llu bytes)\n", step, size);
+		/* say which check it failed, where the file itself says: chenfeng's 54 segments overran a cap of 48 */
+		printf("adsp: %u: adsp.mdt is not such a header (%llu bytes, %u segments in its table, at most %u taken)\n", step,
+		    size, size >= 46 && memcmp(header, "\177ELF", 4) == 0 ? header[44] | header[45] << 8 : 0, MAX_SEGMENTS);
 		goto fail;
 	}
 	for (uint32_t i = 0; i < count; i++) {
@@ -1252,10 +1254,52 @@ segment_word(unsigned s, uint32_t at)
 	return word;
 }
 
+/*
+ * A segment put in by words of eight where it begins at a multiple of eight, its tail (or the whole
+ * of it, where it does not) by bytes: chenfeng's (sm8635) image has segments that do not end at a
+ * multiple of eight, which the POCO X5 Pro's has none of (board/mpss.c does the same for the modem).
+ */
+static void
+segment_put(volatile uint8_t *dsp_memory, unsigned s)
+{
+	uint32_t at = image.segment[s].at, size = image.segment[s].memory_size, i = 0;
+
+	if ((at & 7) == 0) {
+		volatile uint64_t *to = (volatile uint64_t *)(dsp_memory + at);
+
+		for (; i + 8 <= size; i += 8) {
+			to[i / 8] = segment_word(s, i);
+		}
+	}
+	for (; i < size; i++) {
+		dsp_memory[at + i] = i < image.segment[s].file_size ? image.segment[s].file[i] : 0;
+	}
+}
+
+/* ... and read back: how many words of eight (or bytes, where it is not written by words) differ. */
+static uint64_t
+segment_check(volatile uint8_t *dsp_memory, unsigned s)
+{
+	uint32_t at = image.segment[s].at, size = image.segment[s].memory_size, i = 0;
+	uint64_t wrong = 0;
+
+	if ((at & 7) == 0) {
+		volatile uint64_t *from = (volatile uint64_t *)(dsp_memory + at);
+
+		for (; i + 8 <= size; i += 8) {
+			wrong += from[i / 8] != segment_word(s, i);
+		}
+	}
+	for (; i < size; i++) {
+		wrong += dsp_memory[at + i] != (i < image.segment[s].file_size ? image.segment[s].file[i] : 0);
+	}
+	return wrong;
+}
+
 static bool
 step_image(void)
 {
-	volatile uint64_t *dsp_memory;
+	volatile uint8_t *dsp_memory;
 	uint64_t written = 0, cleared = 0, wrong = 0;
 
 	if (image.segments == 0) {
@@ -1263,32 +1307,33 @@ step_image(void)
 	}
 	announce("put the image's segments into the audio DSP's memory (memory of nobody's until TrustZone starts the DSP), "
 	    "with zeroes where a segment is longer than its file, and read them back");
-	dsp_memory = (volatile uint64_t *)ml_io_map_unmappable(ADSP_MEMORY, ADSP_MEMORY_SIZE, VM_WIMG_WCOMB);
+	dsp_memory = (volatile uint8_t *)ml_io_map_unmappable(ADSP_MEMORY, ADSP_MEMORY_SIZE, VM_WIMG_WCOMB);
+	if (dsp_memory == NULL) {
+		tell("adsp: %u: the audio DSP's memory cannot be mapped (%#x bytes at %#x)\n", step, ADSP_MEMORY_SIZE,
+		    ADSP_MEMORY);
+		return false;
+	}
 	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#x", step, ADSP_MEMORY);
 	for (unsigned s = 0; s < image.segments; s++) {
-		volatile uint64_t *to = dsp_memory + image.segment[s].at / 8;
-
-		if ((image.segment[s].at | image.segment[s].memory_size) & 7) {
-			printf("adsp: %u: a segment that does not begin and end at a multiple of eight bytes: not written\n", step);
-			ml_io_unmap((vm_offset_t)dsp_memory, ADSP_MEMORY_SIZE);
-			return false;
-		}
-		for (uint32_t i = 0; i < image.segment[s].memory_size; i += 8) {
-			to[i / 8] = segment_word(s, i);
-		}
+		segment_put(dsp_memory, s);
 		written += image.segment[s].file_size;
 		cleared += image.segment[s].memory_size - image.segment[s].file_size;
 	}
 	darwin_barrier();
 	for (unsigned s = 0; s < image.segments; s++) {
-		volatile uint64_t *from = dsp_memory + image.segment[s].at / 8;
+		uint64_t segment_wrong = segment_check(dsp_memory, s);
 
-		for (uint32_t i = 0; i < image.segment[s].memory_size; i += 8) {
-			wrong += from[i / 8] != segment_word(s, i);
+		if (segment_wrong != 0 && wrong == 0) {
+			tell("adsp: %u: segment %u at +%#x (%#x bytes, %#x of file) reads back wrong in %llu places\n", step, s,
+			    image.segment[s].at, image.segment[s].memory_size, image.segment[s].file_size, segment_wrong);
 		}
+		wrong += segment_wrong;
 	}
-	printf("adsp: %u: %u segments, %llu bytes written and %llu cleared; read back, %llu words of eight bytes differ\n", step,
+	printf("adsp: %u: %u segments, %llu bytes written and %llu cleared; read back, %llu words or bytes differ\n", step,
 	    image.segments, written, cleared, wrong);
+	if (wrong != 0) {
+		tell("adsp: %u: the image does not read back as written: %llu words or bytes differ\n", step, wrong);
+	}
 	darwin_barrier();
 	ml_io_unmap((vm_offset_t)dsp_memory, ADSP_MEMORY_SIZE);
 	image_written = wrong == 0;

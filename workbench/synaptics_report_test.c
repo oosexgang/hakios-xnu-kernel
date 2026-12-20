@@ -27,6 +27,17 @@ main(void)
 	assert(!synaptics_parse_contacts(report, sizeof(report), 1000, 1000, contacts));
 	assert(contacts[9].active && contacts[9].x == UINT16_MAX);
 
-	puts("Synaptics report: valid, truncated, out-of-range and duplicate contacts checked");
+	/* chenfeng S3905S hardware: only present contacts, 5 bytes each,
+	 * coordinates pixels << 4; release is a 0-byte report. */
+	const uint8_t one[] = { 0x10, 0x8b, 0x28, 0x5c, 0xa1 };
+	assert(synaptics_parse_contacts(one, sizeof(one), 1236 << 4, 2750 << 4, contacts));
+	assert(contacts[0].active && !contacts[1].active);
+	assert(contacts[0].x == (0x288b * 65535u / (1236 << 4)));
+	assert(contacts[0].y == (0xa15c * 65535u / (2750 << 4)));
+	assert(synaptics_parse_contacts(one, 0, 1236 << 4, 2750 << 4, contacts));
+	assert(!contacts[0].active);
+	assert(!synaptics_parse_contacts(one, 6, 1236 << 4, 2750 << 4, contacts));
+
+	puts("Synaptics report: valid, truncated, out-of-range, duplicate and variable-count contacts checked");
 	return 0;
 }

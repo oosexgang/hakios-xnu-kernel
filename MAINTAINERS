@@ -443,6 +443,7 @@ D:	Documentation/release.ru.md
 TOUCH SCREENS
 F:	drivers/board/goodix.c
 F:	drivers/board/fts.c
+F:	drivers/board/synaptics.c
 F:	drivers/board/fts_protocol.h
 F:	drivers/board/ft5x06.c
 F:	drivers/board/ft5x06_report.h
@@ -456,7 +457,7 @@ T:	workbench/touch_fts_reports_test.c
 T:	workbench/touch_fts_thread_test.c
 T:	workbench/touch_ft5x06_test.c
 T:	workbench/synaptics_report_test.c
-K:	touch-goodix, touch-ft3658u, touch-ft5x06; touchscreen=
+K:	touch-goodix, touch-ft3658u, touch-ft5x06, touch-synaptics; touchscreen=
 
 WI-FI AND THE NETWORK
 F:	drivers/board/wifi.c
