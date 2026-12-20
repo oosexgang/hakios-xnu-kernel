@@ -226,10 +226,10 @@ v7_not_taken(void)
 	spmi.bus_channels[1] = 0;
 	CHECK(!darwin_spmi_map(&arb) && arb.version == 0x70000000, "a second bus without channels: not taken");
 	spmi.bus_channels[1] = 40;
-	spmi.bus_channels[0] = 473;
-	CHECK(!darwin_spmi_map(&arb), "473 + 40 channels, more than 512: not taken");
-	spmi.bus_channels[0] = 472;
-	CHECK(darwin_spmi_map(&arb) && arb.first == 472, "472 + 40: taken");
+	spmi.bus_channels[0] = 985;
+	CHECK(!darwin_spmi_map(&arb), "985 + 40 channels, more than 1024: not taken");
+	spmi.bus_channels[0] = 984;
+	CHECK(darwin_spmi_map(&arb) && arb.first == 984, "984 + 40: taken");
 	spmi.bus_channels[0] = 24;
 	v7_board.spmi.bus = 2;
 	CHECK(!darwin_spmi_map(&arb), "a third bus: not taken");
