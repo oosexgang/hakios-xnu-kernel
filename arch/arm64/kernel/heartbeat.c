@@ -32,8 +32,7 @@ static uint64_t beats;                  /* how many so far */
 #define MEMORY_REPORT_BEATS     6               /* a line about memory every so many heartbeats */
 
 extern unsigned int memorystatus_available_pages;
-/* xnu-12377 keeps the jetsam thresholds behind these; the old memorystatus_available_pages_critical
- * names are only this port's stand-ins for the closed KernelSupport library and stay 0. */
+/* (bsd/kern/kern_memorystatus.c, whose header is the BSD half's) */
 extern uint32_t memorystatus_get_idle_exit_page_shortage_threshold(void);
 extern uint32_t memorystatus_get_critical_page_shortage_threshold(void);
 extern uint32_t c_segment_pages_compressed;
