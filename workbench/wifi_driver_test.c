@@ -160,8 +160,6 @@ ml_io_map_unmappable(vm_offset_t phys __unused, vm_size_t size, unsigned int fla
 uint64_t kvtophys(vm_offset_t va) { return va; }
 
 /* (what wifi.c calls elsewhere: these scenarios reach none of it, or nothing of it that answers) */
-struct fake_lock darwin_aop_mailbox_lock = { PTHREAD_MUTEX_INITIALIZER }, darwin_smem_alloc_lock = { PTHREAD_MUTEX_INITIALIZER },
-		 darwin_smmu_lock = { PTHREAD_MUTEX_INITIALIZER }, darwin_rsc_lock = { PTHREAD_MUTEX_INITIALIZER };
 void darwin_spmi_lock(void) { }
 void darwin_spmi_unlock(void) { }
 void darwin_apple80211_summary(void) { }
@@ -197,6 +195,7 @@ void loader_return(void) { }
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/glink.c"                  /* (the engine, for the link of wifi.c) */
+#include "board/soc.c"
 #include "board/qrtr_router.c"
 #include "board/smmu_space.c"
 #define get wifi_get
@@ -303,7 +302,7 @@ glink_queues(void)
 	descriptor_at = smem_item_made(GLINK_ITEM_DESCRIPTOR, NULL, 32);
 	ours_at = smem_item_made(GLINK_ITEM_OUR_QUEUE, NULL, QUEUE_BYTES);
 	theirs_at = smem_item_made(GLINK_ITEM_THEIR_QUEUE, NULL, QUEUE_BYTES);
-	glink.area = smem_area();
+	glink.area = darwin_soc_smem();
 	glink.doorbells = ipcc.base;
 	CHECK(darwin_glink_find(&glink), "the driver finds GLINK's items");
 	ours_read = 0;
@@ -525,7 +524,8 @@ doorbells_own_only(void)
 	rings(IPCC_WPSS, IPCC_SMP2P);
 	rings(2, IPCC_GLINK);
 	image_written = true;
-	mailbox = (struct aop_mailbox){ .at = aoss.base, .size = aoss.size, .doorbells = ipcc.base, .box = 0x100 };
+	mailbox_opened = true;
+	soc_mailbox = (struct aop_mailbox){ .at = aoss.base, .size = aoss.size, .doorbells = ipcc.base, .box = 0x100 };
 	aoss_regs[0x100 / 4] = 64;
 	CHECK(!step_start(), "the start goes no further than the mailbox");
 	CHECK(!still_pending(IPCC_WPSS, IPCC_SMP2P) && was_cleared(IPCC_WPSS, IPCC_SMP2P), "the DSP's old ring is cleared");
