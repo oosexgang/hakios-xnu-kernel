@@ -127,7 +127,7 @@ _Static_assert(__builtin_offsetof(struct loader_block, ask) == 128,
 /*
  * Right after the page, at its size (a multiple of 128): where this loader is in its loop while a kernel runs, for the
  * kernel to say when the loader stops going round (bsd/dev/board/ufs.c, ufs_watch_loader). A phone whose loader stopped
- * answering USB mid-run kept running for minutes after it (logs/202318-run.log.live: the loader silent from 155 s, the
+ * answering USB mid-run kept running for minutes after it (the loader silent from 155 s, the
  * kernel drawing until 292 s), and nothing said where the loader stood. The page's own layout and size are untouched.
  */
 #define WATCH_MAGIC        0x4843544157524457ULL       /* "WDRWATCH" */

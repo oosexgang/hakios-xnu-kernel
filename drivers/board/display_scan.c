@@ -97,8 +97,8 @@ display_layout_known(void)
 static void
 probe_pipes(void)
 {
-	/* (a pipe that is not fetching has its clock gated by the hardware, and a read of it hangs the bus -- dma1 in
-	 * 202436-run.log, dma0 in 204350-run.log, which had answered once: the gating follows the pipe's idling. So each
+	/* (a pipe that is not fetching has its clock gated by the hardware, and a read of it hangs the bus -- seen of dma1,
+	 * and of dma0, which had answered once: the gating follows the pipe's idling. So each
 	 * pipe's clock is forced on first, as Linux's dpu_hw_top setup_clk_force_ctrl does it -- the device tree's
 	 * qcom,sde-sspp-clk-ctrl: vig0 0x2ac bit 0, dma0 0x2ac bit 8, dma1 0x2b4 bit 8, dma2 0x2c4 bit 8 in the top
 	 * block at 0xae01000; its clk-status beside them -- and put back as it was after.) */
@@ -140,7 +140,7 @@ probe_pipes(void)
 		}
 	}
 	/* (vig0's scaler, QSEED3lite at 0xa00, answers its version, 0x3000, and the word after it; the third read hung
-	 * the bus: 203000-run.log -- not read) */
+	 * the bus: not read) */
 	for (unsigned r = 0; r < sizeof(ctl_regs) / sizeof(ctl_regs[0]); r++) {
 		get(&ctl0, ctl_regs[r].name, ctl_regs[r].at);
 	}

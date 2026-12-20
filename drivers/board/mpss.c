@@ -637,7 +637,7 @@ run_steps(void)
  * Until the modem's image can be found: in the small image, or on the root. With the iOS volume on the flash as
  * the root (root_apfs=) there is a root before that one, the loader's resident image, from the kernel's start
  * until init has moved to the flash: a look then found no /fw/modem.mdt and step 2 failed, or not, by how the boot
- * went (logs/025909-run.log in hakios-sm7325 against 012423). Two minutes at most.
+ * went. Two minutes at most.
  */
 static void
 wait_for_image(void)

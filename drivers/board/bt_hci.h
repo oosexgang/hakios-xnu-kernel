@@ -370,7 +370,7 @@ bt_rewrite(uint8_t *p, unsigned n, uint32_t quirks)
  * Advertising Set Random Address, 0x2035, handles 0, 1, 2, 4, 5) before any of them is made (LE Set Extended
  * Advertising Parameters, 0x2036) -- which the Broadcom controller it takes this one for allows, and which Core 5.x
  * (Vol 4 E 7.8.52) has a controller refuse: Unknown Advertising Identifier (0x42), from this one five times at every
- * start (logs/172455-run.log in hakios-sm7325). Here such a refusal goes back as done, the address is kept, and the set
+ * start. Here such a refusal goes back as done, the address is kept, and the set
  * is given it the moment it is made: the answer to its 0x2036 is held while 0x2035 goes to the controller again, then
  * handed on, before bluetoothd can enable the set (it waits for that answer; this controller takes one command at a
  * time, and bluetoothd sends one at a time, so the last 0x2035 and 0x2036 sent are the ones answered). A set removed

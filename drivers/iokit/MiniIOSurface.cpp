@@ -264,7 +264,7 @@ surfaceMemoryClear(thread_call_param_t unused0 __unused, thread_call_param_t unu
 /*
  * The display's size, whose frames of the window server's are made in one piece below 4 GB (MiniIOSurfaceSetScanout), for the
  * display controller to fetch them itself: from pieces put aside as the display starts. Asked for when the window server
- * makes its surfaces, there was no such piece any more (213452-run.log, 214528-run.log) -- the kernel's memory below 4 GB is
+ * makes its surfaces, there was no such piece any more -- the kernel's memory below 4 GB is
  * a window of some 190 MB, taken in pages by then.
  */
 #define SCANOUT_SLOTS   4
