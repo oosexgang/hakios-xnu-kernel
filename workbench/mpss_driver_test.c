@@ -121,6 +121,7 @@ host_strnstr(const char *s, const char *find, size_t slen)
 #define DARWIN_MMIO_TEST 1
 #include "board/nas.c"
 #include "board/glink.c"                  /* (the engine, for the link of mpss.c) */
+#include "board/qrtr_router.c"
 #define get mpss_get
 #include "board/mpss.c"
 
@@ -383,7 +384,7 @@ qrtr_hello_again(void)
 		modem_says(GLINK_CLOSE_ACK, (uint16_t)glink.channel[CHANNEL_QRTR].ours, 0, NULL, 0);
 	}
 	CHECK(answered == 2, "both hellos answered: %u", answered);
-	CHECK(qrtr_hellos == 2, "two hellos heard: %u", qrtr_hellos);
+	CHECK(qrtr.hellos == 2, "two hellos heard: %u", qrtr.hellos);
 	link_stop();
 	CHECK(!link_runs, "the link's thread ended");
 }
