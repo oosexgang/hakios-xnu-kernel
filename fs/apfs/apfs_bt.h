@@ -55,9 +55,6 @@ int apfs_bt_del(struct apfs_wtree *t, const void *key, uint32_t klen);
 typedef int (*apfs_bt_cb)(void *ctx, const uint8_t *key, uint32_t klen, const uint8_t *val, uint32_t vlen);
 int apfs_bt_walk(struct apfs_wtree *t, const void *lo, uint32_t lolen, const void *hi, uint32_t hilen, apfs_bt_cb cb, void *ctx);
 
-/* An empty tree: its root made (a leaf), *ROOT its address or identifier */
-int apfs_bt_create(struct apfs_wtree *t, uint32_t bt_flags);
-
 /*
  * The object map's part: where virtual object OID is as of this transaction (the newest entry not after it), and
  * OID's newest entry made this transaction's at ADDR (the older ones removed, their blocks freed when FREE_OLD).

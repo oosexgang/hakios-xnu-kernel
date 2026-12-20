@@ -150,17 +150,6 @@ apfs_enode_load(struct apfs_enode *n, uint8_t *data, const uint8_t *blk, uint32_
 	return 0;
 }
 
-uint32_t
-apfs_enode_bytes(const struct apfs_enode *n)
-{
-	uint32_t bytes = toc_len(n, n->nrec);
-
-	for (uint32_t i = 0; i < n->nrec; i++) {
-		bytes += n->rec[i].klen + n->rec[i].vlen;
-	}
-	return bytes;
-}
-
 bool
 apfs_enode_fits(const struct apfs_enode *n, uint32_t add, uint32_t extra)
 {
