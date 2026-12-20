@@ -190,7 +190,7 @@ static LCK_GRP_DECLARE(wifi_lock_group, "darwin-wifi");
  * a free match register and context of the SMMU (with the sound, board/sound.c), and RPMh's sequencer
  * (with the modem, board/mpss.c).
  */
-extern lck_mtx_t darwin_aop_mailbox_lock, darwin_smem_alloc_lock, darwin_rsc_lock, darwin_smmu_lock;
+extern lck_mtx_t darwin_smmu_lock;
 
 static uint32_t last_step, pause_ms = 2200, fine, watch_seconds = 3;
 static uint32_t step;                   /* the one being performed */
@@ -421,58 +421,17 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
 #define SMEM_VERSION            (0x40 + 4 * 7)  /* of the old header at the start: the boot loader's word, [31:16] */
 #define SMEM_VERSION_PARTITIONS 12              /* ... which is this where everything is in partitions */
 
-#include "smem.h"                    /* the area's structures, its partitions and their items */
-#include "smem_alloc.h"              /* an item made there */
+#include "soc.h"                     /* what the SoC's drivers share: that memory, the mailbox, RPMh's list */
 
 /* The DSP's items (dt: qcom,smem of qcom,smp2p-wpss, qcom,smem-id of qcom,wpss@8a00000). */
 #define ITEM_SMP2P_OURS         616             /* SMP2P from us to the DSP: ours to allocate, when there is something to say */
 #define ITEM_SMP2P_THEIRS       617             /* ... and from the DSP to us */
 #define ITEM_CRASH_REASON       626             /* a line of text the DSP leaves when it gives up */
 
-static const volatile uint8_t *smem;
-
-/* A piece of the area, copied: other processors write there while we look. */
-static bool
-smem_peek(uint64_t offset, void *to, uint32_t size)
-{
-	if (smem == NULL) {
-		/* memory, not registers; and from the kernel's own map: where ml_io_map() puts things there are 8 MB in all */
-		smem = (const volatile uint8_t *)ml_io_map_unmappable(SMEM_PHYS, SMEM_SIZE, VM_WIMG_WCOMB);
-	}
-	return darwin_smem_peek(&(struct darwin_smem){ smem, SMEM_SIZE }, offset, to, size);
-}
-
-/* The area for board/smem.h, mapped if it was not yet. */
-static struct darwin_smem
-smem_area(void)
-{
-	uint8_t first;
-
-	(void)smem_peek(0, &first, sizeof(first));
-	return (struct darwin_smem){ smem, SMEM_SIZE };
-}
-
-/* A word of the area, written in one store: other processors read there while we write. */
-static uint32_t
-smem_partition(uint16_t one, uint16_t other, uint32_t *cacheline, uint32_t *size)
-{
-	struct darwin_smem area = smem_area();
-
-	return darwin_smem_partition(&area, one, other, cacheline, size);
-}
-
-static unsigned
-smem_items(uint32_t partition, uint32_t cacheline, struct smem_item *found, unsigned max)
-{
-	struct darwin_smem area = smem_area();
-
-	return darwin_smem_items(&area, partition, cacheline, found, max);
-}
-
 static uint32_t
 smem_item(uint32_t item, uint32_t *size)
 {
-	struct darwin_smem area = smem_area();
+	const struct darwin_smem area = darwin_soc_smem();
 
 	return darwin_smem_item(&area, SMEM_US, SMEM_WPSS, item, size);
 }
@@ -488,7 +447,7 @@ static struct smp2p_side dsp = {
 static bool
 dsp_words(struct smp2p *words)
 {
-	dsp.area = smem_area();
+	dsp.area = darwin_soc_smem();
 	return smp2p_theirs(&dsp, words);
 }
 
@@ -515,7 +474,7 @@ show_crash_reason(void)
 		return;
 	}
 	bzero(text, sizeof(text));
-	smem_peek(at, text, size < sizeof(text) - 1 ? size : sizeof(text) - 1);
+	darwin_soc_smem_peek(at, text, size < sizeof(text) - 1 ? size : sizeof(text) - 1);
 	darwin_printable(text, sizeof(text), text, sizeof(text));
 	if (text[0] == 0) {
 		printf("wifi: %u: item %u, the DSP's last words (%u bytes): none\n", step, ITEM_CRASH_REASON, size);
@@ -530,15 +489,15 @@ show_partition(const char *name, uint16_t one, uint16_t other)
 {
 	static struct smem_item found[256];
 	struct smem_partition header;
-	uint32_t cacheline = 0, size = 0, partition = smem_partition(one, other, &cacheline, &size);
+	uint32_t cacheline = 0, size = 0, partition = darwin_soc_smem_partition(one, other, &cacheline, &size);
 	unsigned count;
 	char line[320];
 
-	if (partition == 0 || !smem_peek(partition, &header, sizeof(header))) {
+	if (partition == 0 || !darwin_soc_smem_peek(partition, &header, sizeof(header))) {
 		printf("wifi: %u: there is no partition for %s\n", step, name);
 		return;
 	}
-	count = smem_items(partition, cacheline, found, 256);
+	count = darwin_soc_smem_items(partition, cacheline, found, 256);
 	printf("wifi: %u: the partition for %s: at %#lx, %#x bytes, of which %#x free; %u items\n", step, name, SMEM_PHYS + partition,
 	    size, header.free_cached - header.free_uncached, count);
 	for (unsigned i = 0; i < count && i < 256;) {
@@ -560,7 +519,7 @@ step_smem(void)
 	uint32_t version = 0, size = 0, at;
 
 	announce("map the shared memory area (memory, not registers) and read how the boot loader laid it out");
-	if (!smem_peek(SMEM_VERSION, &version, sizeof(version)) || !smem_peek(SMEM_SIZE - 0x1000, &table, sizeof(table))) {
+	if (!darwin_soc_smem_peek(SMEM_VERSION, &version, sizeof(version)) || !darwin_soc_smem_peek(SMEM_SIZE - 0x1000, &table, sizeof(table))) {
 		return false;
 	}
 	printf("wifi: %u: the boot loader's version word is %#x; the table of partitions begins %02x %02x %02x %02x, version %u, "
@@ -570,7 +529,7 @@ step_smem(void)
 		return false;
 	}
 	for (uint32_t i = 0; i < table.count; i++) {
-		if (smem_peek(SMEM_SIZE - 0x1000 + sizeof(table) + i * sizeof(entry), &entry, sizeof(entry))) {
+		if (darwin_soc_smem_peek(SMEM_SIZE - 0x1000 + sizeof(table) + i * sizeof(entry), &entry, sizeof(entry))) {
 			printf("wifi: %u: partition %u: processors %#x and %#x, at %#lx, %#x bytes, flags %#x, alignment %u\n", step, i,
 			    entry.host0, entry.host1, SMEM_PHYS + entry.offset, entry.size, entry.flags, entry.cacheline);
 		}
@@ -649,31 +608,17 @@ step_mailbox(void)
 /* ---- step 3: RPMh -------------------------------------------------------------------------------------- */
 
 /* dt: reserved-memory cmd_db@80860000: the boot loader's list of what RPMh can switch (cmd-db.c; as in board/adreno.c) */
-#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
 #define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
 
 #include "cmd_db.h"
-
-static const struct cmd_db_header *cmd_db;
-
-static bool
-cmd_db_there(void)
-{
-	if (cmd_db == NULL) {
-		cmd_db = (const struct cmd_db_header *)ml_io_map_wcomb(CMD_DB_PHYS, CMD_DB_SIZE);       /* memory, not registers */
-	}
-	return darwin_cmd_db_valid(cmd_db);
-}
 
 /* The resource of that name, or (name NULL) the one an address belongs to: the nearest at or below it. */
 static const struct cmd_db_entry *
 rpmh_resource(const char *name, uint32_t address)
 {
+	const struct cmd_db_header *const cmd_db = darwin_soc_cmd_db();
 	const struct cmd_db_entry *best = NULL, *entry;
 
-	if (!cmd_db_there()) {
-		return NULL;
-	}
 	if (name != NULL) {
 		return darwin_cmd_db_find(cmd_db, CMD_DB_SIZE, name, CMD_DB_ANY, NULL);
 	}
@@ -704,7 +649,7 @@ show_rpmh_resource(const char *name, const char *what)
 		uint16_t level[16];
 		unsigned count = 0;
 
-		darwin_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, level, 16, &count);
+		darwin_cmd_db_levels(darwin_soc_cmd_db(), CMD_DB_SIZE, name, level, 16, &count);
 		at = snprintf(levels, sizeof(levels), "; levels:");
 		for (unsigned l = 0; l < count && at < (int)sizeof(levels) - 8; l++) {
 			at += snprintf(levels + at, sizeof(levels) - (size_t)at, " %u", level[l]);
@@ -737,7 +682,7 @@ step_rpmh(void)
 	uint32_t id, config, count, commands;
 
 	announce("look up the supplies involved in the boot loader's list of RPMh resources (the command database)");
-	if (!cmd_db_there()) {
+	if (darwin_soc_cmd_db() == NULL) {
 		printf("wifi: %u: the list is not there\n", step);
 		return false;
 	}
@@ -1083,7 +1028,7 @@ step_firmware(void)
 
 /* ---- step 7: the mailbox, opened ----------------------------------------------------------------------- */
 
-static struct aop_mailbox mailbox;       /* (its box: 0 until it is open) */
+static bool mailbox_opened;             /* step 7 has been, and found or made it open */
 
 static void
 ring(uint32_t client, uint32_t signal, const char *whose)
@@ -1134,43 +1079,31 @@ step_mailbox_open(void)
 	bool was_open;
 
 	announce("open the mailbox to the always-on processor: words of the message memory, and its doorbell");
-	need(&aoss);
 	need(&ipcc);
-	mailbox.at = aoss.base;
-	mailbox.size = aoss.size;
-	mailbox.doorbells = ipcc.base;
-	lck_mtx_lock(&darwin_aop_mailbox_lock);
-	problem = aop_open(&mailbox, &was_open);
-	lck_mtx_unlock(&darwin_aop_mailbox_lock);
+	problem = darwin_soc_aop_open(&was_open);
 	if (problem != NULL) {
 		printf("wifi: %u: %s\n", step, problem);
 		return false;
 	}
+	mailbox_opened = true;
 	printf("wifi: %u: THE MAILBOX TO THE ALWAYS-ON PROCESSOR IS OPEN%s; the doorbells say %#x\n", step,
 	    was_open ? ", and was already" : "", rd(ipcc.base + IPCC_RECEIVED));
 	return true;
 }
 
-/* A message to the always-on processor. On the way back to the loader one processor is left, and no lock is taken (darwin_wifi_quiesce()). */
+/* A message to the always-on processor (board/soc.c). */
 static bool
 mailbox_send(const char *text)
 {
 	const char *problem;
 
-	if (mailbox.box == 0) {
+	if (!mailbox_opened) {
 		return false;
 	}
-	printf("wifi: %u: about to tell the always-on processor \"%s\": %u bytes into our mailbox at %#x, its length in "
-	    "front, and the doorbell\n", step, text, QMP_MESSAGE, aoss.phys + mailbox.box);
+	printf("wifi: %u: about to tell the always-on processor \"%s\"\n", step, text);
 	snprintf(last_write, sizeof(last_write), "step %u sent the always-on processor a message", step);
 	hold(true);
-	if (!leaving) {
-		lck_mtx_lock(&darwin_aop_mailbox_lock);
-	}
-	problem = aop_send(&mailbox, text);
-	if (!leaving) {
-		lck_mtx_unlock(&darwin_aop_mailbox_lock);
-	}
+	problem = darwin_soc_aop_send(text, leaving);
 	printf("wifi: %u: %s\n", step, problem == NULL ? "the always-on processor has taken it" : problem);
 	return problem == NULL;
 }
@@ -1218,7 +1151,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
 	uint64_t took;
 
 	need(&ipcc);
-	dsp.area = smem_area();
+	dsp.area = darwin_soc_smem();
 	dsp.doorbells = ipcc.base;
 	printf("wifi: %u: about to ask the Wi-Fi DSP to stop, in our word \"%s\", and to ring its SMP2P doorbell\n", step, OUR_WORD_STOP);
 	snprintf(last_write, sizeof(last_write), "step %u asked the Wi-Fi DSP to stop", step);
@@ -1430,24 +1363,18 @@ step_image(void)
  * around the allocation only, and released on every way out; Linux waits a second for it,
  * and so does this: a lock that somebody keeps is said, not waited for.
  */
-static struct block smem_lock = { "shared memory's lock", 0, 0x1000 }; /* where: the SoC file's ipc { }, at the start */
-
-/* An item of ours made in the partition, in zeroes (board/smem_alloc.h), under the lock our drivers share for it. */
+/* An item of ours made in the partition, in zeroes. */
 static bool
 our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
 {
-	const struct darwin_smem area = smem_area();
-	uint32_t holder = 0;
+	uint32_t holder;
 	const char *problem;
 
-	need(&smem_lock);
-	printf("wifi: %u: about to take the shared memory's lock (%#x), make item %u of %u bytes in the partition, and release it\n",
-	    step, smem_lock.phys, item, bytes);
+	printf("wifi: %u: about to take the shared memory's lock, make item %u of %u bytes in the partition, and release it\n", step, item,
+	    bytes);
 	snprintf(last_write, sizeof(last_write), "step %u took the shared memory's lock", step);
 	hold(true);
-	lck_mtx_lock(&darwin_smem_alloc_lock);
-	problem = darwin_smem_make(&area, smem_lock.base, partition, (uint16_t)item, bytes, &holder);
-	lck_mtx_unlock(&darwin_smem_alloc_lock);
+	problem = darwin_soc_smem_make(partition, item, bytes, &holder);
 	if (problem != NULL) {
 		printf("wifi: %u: %s (the lock was processor %u's): nothing is written\n", step, problem, holder);
 	}
@@ -1462,15 +1389,15 @@ step_our_item(void)
 	uint32_t cacheline = 0, size = 0, partition;
 
 	announce("look at our partition with the DSP in the shared memory, and for an SMP2P item of ours (616) in it");
-	partition = smem_partition(SMEM_US, SMEM_WPSS, &cacheline, &size);
-	if (partition == 0 || !smem_peek(partition, &header, sizeof(header))) {
+	partition = darwin_soc_smem_partition(SMEM_US, SMEM_WPSS, &cacheline, &size);
+	if (partition == 0 || !darwin_soc_smem_peek(partition, &header, sizeof(header))) {
 		printf("wifi: %u: there is no such partition\n", step);
 		return false;
 	}
 	show_partition("us and the Wi-Fi DSP (0 and 13)", SMEM_US, SMEM_WPSS);
 	printf("wifi: %u: its items from the bottom end at +%#x, those from the top begin at +%#x\n", step, header.free_uncached,
 	    header.free_cached);
-	dsp.area = smem_area();
+	dsp.area = darwin_soc_smem();
 	if (smp2p_find_ours(&dsp) != 0) {
 		printf("wifi: %u: item %u is there, at %#lx: a kernel before this one made it, and it is used again\n", step,
 		    ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
@@ -1535,7 +1462,7 @@ step_start(void)
 	int32_t result;
 	bool have, spoke = false, handed_over = false;
 
-	if (!image_written || mailbox.box == 0) {
+	if (!image_written || !mailbox_opened) {
 		printf("wifi: %u: the image is not in place, or the mailbox not open\n", step);
 		return false;
 	}
@@ -1662,7 +1589,7 @@ static void
 glink_reset(void)
 {
 	need(&ipcc);
-	glink.area = smem_area();
+	glink.area = darwin_soc_smem();
 	glink.doorbells = ipcc.base;
 	hold(true);
 	darwin_glink_reset(&glink);
@@ -2793,7 +2720,6 @@ darwin_wifi_init(void)
 	apps_smmu.phys = darwin_board()->smmu.apps;
 	aoss.phys = darwin_board()->ipc.aoss;
 	ipcc.phys = darwin_board()->ipc.ipcc;
-	smem_lock.phys = darwin_board()->ipc.smem_lock;
 	rsc.phys = darwin_board()->rpmh.rsc;
 	darwin_qmi_set_transport(&qrtr.ops);
 	if (last_step == 0) {
