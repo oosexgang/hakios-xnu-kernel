@@ -105,4 +105,73 @@ wait_for(struct block *b, uint32_t offset, uint32_t mask, uint32_t value, uint32
 	return (rd(b->base + offset) & mask) == value;
 }
 
+/* ---- adreno_memory.c ---- */
+
+/* an entry of the page tables */
+#define PTE_TABLE               3ull
+#define PTE_PAGE                3ull
+#define PTE_CACHED              (1ull << 2)     /* memory attribute 1 of SMMU_MAIR0; without it 0, uncached */
+#define PTE_UNPRIVILEGED        (1ull << 6)     /* the 3D core's accesses are; the GMU's are not */
+#define PTE_SHARED              (2ull << 8)
+#define PTE_ACCESSED            (1ull << 10)
+#define PTE_NOT_GLOBAL          (1ull << 11)
+#define PTE_ADDRESS             0x0000fffffffff000ull
+#define PTE_GMU                 (PTE_SHARED | PTE_ACCESSED | PTE_NOT_GLOBAL)
+
+#define SMMU_S2CR_FAULT         (2u << 16)
+
+#define SPACE_TABLES            1024            /* 2 GB of addresses, were they all in use */
+
+/* Addresses of the GPU block's own, behind one context of the SMMU: page tables of ours. */
+struct gpu_space {
+	const char *name;
+	uint32_t context;               /* which of the SMMU's */
+	uint32_t control;               /* bits of its control register besides the usual */
+	uint32_t table_count;
+	uint64_t *root;
+	struct {
+		uint64_t phys;
+		uint64_t *table;
+		bool changed;           /* since it was last written out of this processor's cache (space_commit()) */
+	} tables[SPACE_TABLES];
+	uint64_t *last_entry, *last_table;      /* the level 2 entry looked up last, and its table */
+	uint32_t last_changed;                  /* the table an entry was written in last */
+};
+
+/* Memory of ours that the GPU block sees at an address of its own. */
+struct gpu_block {
+	uint64_t address;               /* the GPU's */
+	uint32_t size;
+	vm_offset_t memory;             /* ours */
+};
+
+extern struct block adreno_smmu;
+
+bool adreno_smmu_layout(void);          /* the SMMU's registers are laid out as the SoC file says: asked before any of these */
+uint32_t adreno_smmu_context(const struct gpu_space *space);    /* where that context's registers are */
+
+/* What this processor has written there, for the GPU block to read. */
+void adreno_to_memory(vm_offset_t start, vm_size_t size);
+
+/* A space's pages (with neither PHYS nor ATTRIBUTES the page is taken away), and its tables out to memory after a change of them. */
+uint64_t *adreno_space_new_table(struct gpu_space *space);
+void adreno_space_commit(struct gpu_space *space);
+bool adreno_space_map(struct gpu_space *space, uint64_t address, uint64_t phys, uint64_t attributes);
+/* Memory of ours in a space; and a second view of it, of one page, without this processor's cache in between. */
+bool adreno_block_new(struct gpu_space *space, struct gpu_block *block, uint64_t address, uint32_t size, uint64_t attributes);
+vm_offset_t adreno_block_uncached(const struct gpu_block *block);
+/* The context on, with a stream through it (MATCH: the stream table's entry to use), one stream more, and off again. */
+bool adreno_space_on(struct gpu_space *space, uint32_t match, uint32_t stream);
+bool adreno_space_stream(struct gpu_space *space, uint32_t match, uint32_t stream);
+void adreno_space_off(struct gpu_space *space, uint32_t match);
+void adreno_smmu_off(uint32_t count);   /* the first COUNT contexts and entries, whoever left them */
+bool adreno_space_faulted(const struct gpu_space *space);       /* says what the SMMU refused; false: nothing */
+
+bool adreno_step_smmu(void);
+bool adreno_step_smmu_context(void);
+
+/* ---- adreno.c ---- */
+
+bool adreno_cx_ready(void);
+
 #endif /* DARWIN_ADRENO_H */

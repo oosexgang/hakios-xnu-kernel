@@ -24,19 +24,18 @@ struct adreno_board_profile {
 };
 
 /* A642's patch high nibble encodes target, not patch: GMU expects it in [31:28]. */
-static uint32_t
+static inline uint32_t
 adreno642_gmu_chip_id(uint32_t chip)
 {
 	return (chip & 0xffff0000) | ((chip >> 8 & 0xff) << 12) |
 	       ((chip & 0xf) << 8) | ((chip >> 4 & 0xf) << 28);
 }
 
-static struct adreno_board_profile adreno_of_board;
-
 /* The profile of the board this kernel runs on; NULL when it has no GPU this driver knows. */
-static const struct adreno_board_profile *
+static inline const struct adreno_board_profile *
 adreno_profile_for_board(void)
 {
+	static struct adreno_board_profile adreno_of_board;
 	const struct darwin_board *board = darwin_board();
 	struct adreno_board_profile *p = &adreno_of_board;
 
