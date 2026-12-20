@@ -1,5 +1,5 @@
 /*
- * Host tests of the LSM6DSO chip facts (drivers/board/lsm6dso_core.h): the output bytes assemble into the
+ * Host tests of the LSM6DSO chip facts (drivers/sensors/lsm6dso_core.h): the output bytes assemble into the
  * right signed samples, the counts-per-g table, the gyroscope's sensitivities and the control-register packing are
  * the datasheet's.
  * workbench/run.sh builds this against the kernel's own header.

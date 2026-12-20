@@ -1,5 +1,5 @@
 /*
- * Host tests of the BMI160 chip facts (drivers/board/bmi160_core.h): the output bytes assemble into the right
+ * Host tests of the BMI160 chip facts (drivers/sensors/bmi160_core.h): the output bytes assemble into the right
  * signed samples, the register numbers and commands, the range codes with their counts per g, the gyroscope's
  * sensitivities, the rate packing and the reading of PMU_STATUS are the datasheet's, as that file remembers it.
  * workbench/run.sh builds this against the kernel's own header.

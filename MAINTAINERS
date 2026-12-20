@@ -236,6 +236,7 @@ F:	drivers/Kconfig
 F:	drivers/board/Kconfig
 F:	drivers/virtio/Kconfig
 F:	drivers/input/Kconfig
+F:	drivers/sensors/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig
@@ -334,13 +335,13 @@ T:	workbench/qmi/run.sh
 K:	mpss=; modem=; gnss
 
 ORIENTATION AND SENSORS
-F:	drivers/board/imu.c
-F:	drivers/board/orientation_core.h
-F:	drivers/board/sensor_axes_core.h
-F:	drivers/board/sensors_core.h
-F:	drivers/board/lsm6dso_core.h
-F:	drivers/board/bmi160_core.h
-F:	drivers/board/ssc.c
+F:	drivers/sensors/imu.c
+F:	drivers/sensors/orientation_core.h
+F:	drivers/sensors/sensor_axes_core.h
+F:	drivers/sensors/sensors_core.h
+F:	drivers/sensors/lsm6dso_core.h
+F:	drivers/sensors/bmi160_core.h
+F:	drivers/sensors/ssc.c
 F:	drivers/board/fastrpc.c
 F:	drivers/board/fastrpc_local.h
 F:	drivers/board/fastrpc_local.c
