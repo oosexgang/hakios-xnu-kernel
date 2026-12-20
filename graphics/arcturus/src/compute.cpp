@@ -5,6 +5,7 @@
 
 #include "arcturus-engine/a6xx.hpp"
 #include "arcturus-engine/command.hpp"
+#include "arcturus-engine/cpu.hpp"
 #include "arcturus-engine/texture.hpp"
 
 namespace arcturus::engine {
@@ -686,6 +687,13 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
     }
     if (!freshen(bindings)) return false;
     std::string why;
+    if (recorder_ != nullptr) {
+        const uint32_t size[3] = {local != nullptr ? local[0] : k.localSize[0], local != nullptr ? local[1] : k.localSize[1], local != nullptr ? local[2] : k.localSize[2]};
+        if (!recorder_->dispatch(k, groups, args, offset, size, bindings, &why)) return refuseWork(why);
+        counts_.dispatches++;
+        useForDispatch(k, args, bindings);
+        return true;
+    }
     const uint64_t program = programAddress(k, &why);
     if (program == 0) {
         return fail(std::string("no memory for the program: ") + why);
@@ -735,12 +743,17 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
         i += 1 + h.count;
     }
     stampEnd();
+    if (scratch != nullptr) use(*scratch, true);
+    useForDispatch(k, args, bindings);
+    return true;
+}
+
+void CommandBuffer::useForDispatch(const Kernel& k, const Buffer* args, const Bindings& bindings) {
     for (const Binding& bb : bindings.buffers) {
         if (bb.buffer != nullptr) {
             use(*bb.buffer, true);
         }
     }
-    if (scratch != nullptr) use(*scratch, true);
     if (args != nullptr) use(*args, false);   // the CP reads the counts from it as it runs
     // every texture bound, the kernel's or not (an extra one is harmless to name): its memory is used for the flight and
     // kept alive until completion, written when the kernel stores through it
@@ -755,7 +768,6 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
         use(*t->buffer(), writes);
         keep(t->buffer());
     }
-    return true;
 }
 
 }  // namespace arcturus::engine

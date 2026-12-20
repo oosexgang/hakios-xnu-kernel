@@ -23,6 +23,8 @@
 
 #include "arcturus-engine/command.hpp"
 #include "arcturus-engine/compiler.hpp"
+#include "arcturus-engine/cpu.hpp"
+#include "arcturus-engine/target.hpp"
 #include "arcturus-engine/fake_gpu.hpp"
 #include "arcturus-engine/arcturus_engine.h"
 #include "arcturus-engine/a6xx.hpp"
@@ -272,7 +274,7 @@ void arcturus_engine_draw_group_stats(uint64_t built[8], uint64_t words[8], uint
 
 // Tiles, GMEM offsets and the shader compiler are built for one chip (a6xx.hpp). A kernel that does not say (0) is taken at its
 // word that it is that one: only a chip it names as another is refused, so that the window server stays on OpenGL ES there.
-bool arcturus_engine_chip_known(uint32_t chip) { return chip == 0 || chip == a6xx::kChipId; }
+bool arcturus_engine_chip_known(uint32_t chip) { return chip == 0 || adrenoServed(chip); }
 [[maybe_unused]] static bool chipKnown(uint32_t chip) { return arcturus_engine_chip_known(chip); }
 
 static arcturus_engine_device* deviceOn(std::unique_ptr<Transport> t) {
@@ -331,7 +333,15 @@ void bootProgressFrom(Transport& t) {
 #endif
 #endif
 
+// The processor asked for by name (ARCTURUS_ENGINE_PROCESSOR=1), to see the two side by side. Who wants it only where there is
+// no GPU for this engine opens it after arcturus_engine_open() has refused (ArcturusEngineCA.m, hm_open_device()).
+static bool processorAskedFor() {
+    const char* e = getenv("ARCTURUS_ENGINE_PROCESSOR");
+    return e != nullptr && e[0] != 0 && strcmp(e, "0") != 0;
+}
+
 arcturus_engine_device* arcturus_engine_open(void) {
+    if (processorAskedFor()) return arcturus_engine_open_processor();
 #ifdef __APPLE__
 #if TARGET_OS_IPHONE || defined(ARCTURUS_ENGINE_IOKIT)
     std::string why;
@@ -342,13 +352,15 @@ arcturus_engine_device* arcturus_engine_open(void) {
     }
     arcturus_engine_device* d = deviceOn(std::move(t));
     if (!chipKnown(d->gpu->chipId())) {
-        char text[160];
-        snprintf(text, sizeof(text), "the GPU's chip ID is %#x: the tables of this driver are the Adreno's of chip ID %#x (a6xx.hpp), another's would hang it",
+        char text[256];
+        snprintf(text, sizeof(text), "the GPU's chip ID is %#x: the tables of this driver are the Adreno's of chip ID %#x (a6xx.hpp), another's would hang it "
+                 "(ARCTURUS_ENGINE_PROCESSOR=1 draws with the processor instead)",
                  d->gpu->chipId(), a6xx::kChipId);
         failed(text);
         delete d;
         return nullptr;
     }
+    setTarget(Target{Executor::kAdreno, a6xx::kChipId});
     bootProgressFrom(d->gpu->transport());
     d->gpu->setPoolEnabled(true);
     return d;
@@ -358,7 +370,53 @@ arcturus_engine_device* arcturus_engine_open(void) {
     return nullptr;
 }
 
-arcturus_engine_device* arcturus_engine_open_fake(void) { return deviceOn(std::make_unique<FakeGpu>(true)); }
+arcturus_engine_device* arcturus_engine_open_fake(void) {
+    setTarget(Target{Executor::kAdreno, a6xx::kChipId});
+    return deviceOn(std::make_unique<FakeGpu>(true));
+}
+
+arcturus_engine_device* arcturus_engine_open_processor(void) {
+    setTarget(Target{Executor::kProcessor, 0});
+    arcturus_engine_device* d = deviceOn(cpu::openProcessor());
+    d->gpu->setPoolEnabled(true);
+    return d;
+}
+unsigned arcturus_engine_processor_threads(const char* bootargs) {
+    static const char key[] = "metal_threads=";
+    unsigned n = 0;
+    for (const char* at = bootargs; at != nullptr && (at = strstr(at, key)) != nullptr; at += sizeof key - 1) {
+        if (at != bootargs && at[-1] != ' ') continue;
+        const char* v = at + sizeof key - 1;
+        char* end = nullptr;
+        const unsigned long asked = *v >= '1' && *v <= '9' ? strtoul(v, &end, 10) : 0;
+        if (asked >= 1 && asked <= 16 && (*end == 0 || *end == ' ')) {
+            n = unsigned(asked);
+            break;
+        }
+    }
+    cpu::setMostThreads(n);
+    return n;
+}
+int arcturus_engine_processor_choice(const char* bootargs) {
+    static const char key[] = "metal_cpu=";
+    for (const char* at = bootargs; at != nullptr && (at = strstr(at, key)) != nullptr; at += sizeof key - 1) {
+        if (at != bootargs && at[-1] != ' ') continue;      // (the end of another argument's name)
+        const char v = at[sizeof key - 1], end = v != 0 ? at[sizeof key] : 0;
+        if ((v == '0' || v == '1') && (end == 0 || end == ' ')) return v - '0';
+    }
+    return -1;
+}
+bool arcturus_engine_processor_start_allowed(const char* dir, const char* name, const char* boot, uint64_t now) { return cpu::startAllowed(dir, name, boot, now); }
+void arcturus_engine_processor_programs(char* text, size_t size) {
+    cpu::load::byProgram = true;
+    snprintf(text, size, "%s", cpu::load::programs(14).c_str());
+}
+unsigned arcturus_engine_processor_load(unsigned* jobs, unsigned long long* us) {
+    *jobs = cpu::load::jobs.exchange(0, std::memory_order_relaxed);
+    *us = cpu::load::us.exchange(0, std::memory_order_relaxed);
+    return cpu::threadsNow();
+}
+bool arcturus_engine_on_processor(arcturus_engine_device* d) { return d->gpu->isProcessor(); }
 
 void arcturus_engine_close(arcturus_engine_device* d) { delete d; }
 
@@ -492,7 +550,10 @@ void arcturus_engine_kernel_threadgroup_size(arcturus_engine_kernel* k, unsigned
 }
 
 unsigned arcturus_engine_kernel_max_threads(arcturus_engine_kernel*) { return compute::kMaxLocalThreads; }
-unsigned arcturus_engine_kernel_execution_width(arcturus_engine_kernel* k) { return k->kernel->kernel.doubleThreadsize ? 128 : 64; }
+unsigned arcturus_engine_kernel_execution_width(arcturus_engine_kernel* k) {
+    if (cpu::isProgram(k->kernel->kernel)) return cpu::kLanes;
+    return k->kernel->kernel.doubleThreadsize ? 128 : 64;
+}
 unsigned arcturus_engine_kernel_threadgroup_memory(arcturus_engine_kernel* k) { return k->kernel->threadgroupBytes; }
 
 static arcturus_engine_buffer* bufferNewImpl(arcturus_engine_device* d, uint64_t length, bool zero) {

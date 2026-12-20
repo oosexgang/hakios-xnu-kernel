@@ -10,7 +10,8 @@
 // The libraries are read where they lie (a phone's or an image's /System/Library/...): nothing of them is copied,
 // kept or printed but function names, counts and the compiler's own sentences.
 //
-//   sweep [-v] [-f FUNCTION] [-c INDEX=VALUE]... [-k BINDING=HEX] LIBRARY.metallib...
+//   sweep [-p] [-v] [-f FUNCTION] [-c INDEX=VALUE]... [-k BINDING=HEX] LIBRARY.metallib...
+//     -p: compiled for the processor (target.hpp), not for an Adreno;
 //     -v: a line per function; -f: that function alone, by name or as fnv:HEX (the 64-bit FNV-1a of its bitcode, as
 //     the plug-in's "specialise:" lines give it); -c: a function constant's value, as a pipeline supplies it (with
 //     IR3_SHADER_DEBUG=disasm the listing of one specialisation is what comes out); -k: the bytes of a constant
@@ -39,6 +40,7 @@
 
 #include "arcturus-engine/compiler.hpp"
 #include "arcturus-engine/metallib.hpp"
+#include "arcturus-engine/target.hpp"
 
 using namespace arcturus::engine;
 
@@ -183,7 +185,9 @@ int main(int argc, char** argv) {
             reflect = true;
             continue;
         }
-        if (std::strcmp(argv[i], "-v") == 0) {
+        if (std::strcmp(argv[i], "-p") == 0) {
+            setTarget({Executor::kProcessor, 0});
+        } else if (std::strcmp(argv[i], "-v") == 0) {
             verbose = true;
         } else if (std::strcmp(argv[i], "-j") == 0 && i + 1 < argc) {
             threads = unsigned(std::atoi(argv[++i]));
@@ -234,7 +238,7 @@ int main(int argc, char** argv) {
         }
     }
     if (files.empty() && air.empty()) {
-        std::fprintf(stderr, "usage: sweep [-v] [-j THREADS] LIBRARY.metallib...\n");
+        std::fprintf(stderr, "usage: sweep [-p] [-v] [-j THREADS] LIBRARY.metallib...\n");
         return 2;
     }
     if (!hasCompiler()) {

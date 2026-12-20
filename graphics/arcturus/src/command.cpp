@@ -1,4 +1,5 @@
 #include "arcturus-engine/command.hpp"
+#include "arcturus-engine/cpu.hpp"
 #include "arcturus-engine/texture.hpp"
 
 #include <algorithm>
@@ -570,7 +571,10 @@ void CommandBuffer::commit() {
     if (status_ > kEnqueued) {
         return;  // Metal asserts here; committing twice does nothing at all in this driver
     }
+    const std::shared_ptr<CommandQueue> queue = owner_;   // (the handlers may let go of everything else meanwhile)
+    Gpu& gpu = queue_.gpu();
     queue_.submit(shared_from_this());
+    if (gpu.isProcessor()) gpu.transport().catchUp();
 }
 
 void CommandBuffer::waitUntilCompleted() {
@@ -672,6 +676,12 @@ bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& 
     if (length == 0) {
         return true;
     }
+    if (recorder_ != nullptr) {
+        recorder_->copy(from, fromOffset, to, toOffset, length);
+        use(from, false);
+        use(to, true);
+        return true;
+    }
     if (fromOffset % 4 || toOffset % 4 || length % 4) {
         // the command processor moves words; a copy of bytes goes through the 2D engine instead (a pass of its own).
         // MapKit's snapshot service copies rows of 2 bytes into its textures.
@@ -714,6 +724,11 @@ bool CommandBuffer::fill(const Buffer& b, uint64_t offset, uint64_t length, uint
         return fail("fill outside the buffer");
     }
     if (length == 0) {
+        return true;
+    }
+    if (recorder_ != nullptr) {
+        recorder_->fill(b, offset, length, value);
+        use(b, true);
         return true;
     }
     uint32_t word = uint32_t(value) * 0x01010101u;
@@ -772,6 +787,7 @@ CommandQueue::~CommandQueue() {
 
 std::shared_ptr<CommandBuffer> CommandQueue::commandBuffer() {
     std::shared_ptr<CommandBuffer> cb(new CommandBuffer(shared_from_this()));
+    if (gpu_.isProcessor()) cb->recorder_ = std::make_shared<cpu::Recorder>();
     {
         SpareUses& u = spareUses();
         std::lock_guard<std::mutex> g(u.lock);
@@ -854,6 +870,21 @@ void CommandQueue::submit(std::shared_ptr<CommandBuffer> cb) {
         cb->finish(CommandBuffer::kError);   // a blit that was refused: nothing of it reaches the GPU
         return;
     }
+    if (cb->recorder_ != nullptr) {
+        std::unique_lock<std::mutex> g(lock_);
+        cb->status_ = CommandBuffer::kCommitted;
+        const int e = gpu_.run([work = cb->recorder_] { work->run(); }, cb->uses_, &cb->fence_);
+        if (e != 0) {
+            cb->error_ = std::string("the processor's queue refused the work: ") + strerror(e);
+            g.unlock();
+            cb->finish(CommandBuffer::kError);
+            return;
+        }
+        cb->status_ = CommandBuffer::kScheduled;
+        inFlight_.push_back(std::move(cb));
+        changed_.notify_all();
+        return;
+    }
     cb->closePass(true);   // the last pass's tail
     // every command buffer ends with the GPU idle: what Metal's completion promises, that the work is done
     cb->stream_.waitMemWrites();
@@ -915,6 +946,8 @@ void CommandQueue::waiter(const std::shared_ptr<bool>& orphaned) {
         std::shared_ptr<CommandQueue> self = cb->owner_;
         g.unlock();
         int e = gpu_.wait(id_, cb->fence_, kPatienceNs);
+        // (the processor does not hang, it is slow: its work is waited for however long it takes)
+        while (e == ETIMEDOUT && gpu_.isProcessor()) e = gpu_.wait(id_, cb->fence_, kPatienceNs);
         cb->completedAt_ = gpu_.transport().nowNs();
         // A fence that passed is not yet a submission that ran. When the kernel resets a hung GPU (gpu_recover=1) it
         // gives up everything the GPU had been given, the hung submission and those behind it in the ring, by setting

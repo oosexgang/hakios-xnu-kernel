@@ -74,6 +74,10 @@ std::shared_ptr<Buffer> surfaceBuffer(Gpu& gpu, uint32_t surfaceId, SurfaceInfo*
 // B, which surfaceBuffer gave for a texture that was then refused, not kept for the next wrap
 void forgetSurfaceBuffer(const Gpu* gpu, const std::shared_ptr<Buffer>& b);
 
+namespace cpu {
+class Recorder;
+}
+
 class CommandBuffer : public std::enable_shared_from_this<CommandBuffer> {
 public:
     enum Status { kNotEnqueued, kEnqueued, kCommitted, kScheduled, kCompleted, kError };
@@ -297,10 +301,15 @@ private:
     void stampEnd();
     uint32_t skipped_ = 0;
     std::string lastSkipped_;
+    // On a device whose processor does the work (Gpu::isProcessor) what is recorded goes here, not into the stream:
+    // nullptr on a GPU. The submitted job holds it too.
+    std::shared_ptr<cpu::Recorder> recorder_;
+    bool drawOnProcessor(const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings, const Bindings& fsBindings);
     // dispatch and dispatchIndirect: GROUPS, or (GROUPS null) the counts at OFFSET of ARGS
     bool dispatchAny(const Kernel& kernel, const uint32_t* groups, const Buffer* args, uint64_t offset, const uint32_t* local, const Bindings& bindings,
                      const uint32_t* immediates, const compute::Options& options);
     // the end of it, however it ends: the status, the handlers (which see that status), and only then the waiters
+    void useForDispatch(const Kernel& kernel, const Buffer* args, const Bindings& bindings);   // its memory, named for the submission and kept
     void finish(Status s, bool recycle = true);
     void use(const Buffer& b, bool write) {
         const Bo* bo = &b.bo();
@@ -481,6 +490,7 @@ private:
     void retirePass();
     std::unique_ptr<OpenPass> sparePass_;
     void useAttachments(const RenderPass& pass);
+    void useForDraw(const Program& program, const Draw& draw, const Bindings& vsBindings, const Bindings& fsBindings);
     std::unique_ptr<OpenPass> open_;
     // A piece of a larger buffer, for a draw's or a dispatch's table and a program's words. A buffer of its own for each
     // was three requests to the kernel for every draw, which on the phone cost about 200 us a draw (probe 9r) while the

@@ -1,6 +1,7 @@
 #include "arcturus-engine/gpu.hpp"
 #include "arcturus-engine/pm4.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 
@@ -294,6 +295,17 @@ int Gpu::submit(uint32_t queue, const Bo& commands, const std::vector<std::pair<
         *fence = s.fence;
     }
     return e;
+}
+
+int Gpu::run(std::function<void()> job, const std::vector<BoUse>& uses, uint32_t* fence) {
+    std::vector<std::pair<uint32_t, bool>> handles;
+    handles.reserve(uses.size());
+    for (const BoUse& u : uses) {
+        auto it = std::find_if(handles.begin(), handles.end(), [&](const std::pair<uint32_t, bool>& h) { return h.first == u.bo->handle(); });
+        if (it == handles.end()) handles.emplace_back(u.bo->handle(), u.write);
+        else it->second = it->second || u.write;
+    }
+    return t_->runJob(std::move(job), handles, fence);
 }
 
 int Gpu::wait(uint32_t queue, uint32_t fence, int64_t timeoutNs) {

@@ -89,6 +89,25 @@ arcturus_engine_device *arcturus_engine_open(void);
 bool arcturus_engine_chip_known(uint32_t chip);
 /* (for the tests: a device on the fake GPU, which runs the packets in this process) */
 arcturus_engine_device *arcturus_engine_open_fake(void);
+/* a device with no GPU behind it: shaders, draws and copies run by this device's processor (cpu.hpp), on any machine.
+ * arcturus_engine_open() gives this one when the environment has ARCTURUS_ENGINE_PROCESSOR=1. Functions are compiled for
+ * the device opened last: open it before any kernel or program is made, and no other after it */
+arcturus_engine_device *arcturus_engine_open_processor(void);
+/* who draws, as the kernel's boot arguments BOOTARGS ask: 1 the processor whatever the GPU is (metal_cpu=1), 0 the GPU or
+ * nobody (metal_cpu=0), -1 the GPU where this engine drives it and the processor everywhere else (nothing said) */
+int arcturus_engine_processor_choice(const char *bootargs);
+/* the most threads that may draw, as the boot arguments ask: metal_threads=1 to 16, taken from then on and returned; 0 when
+ * they do not say: half of a phone's cores */
+unsigned arcturus_engine_processor_threads(const char *bootargs);
+/* for a program that draws the screen, before arcturus_engine_open_processor(): false when it has started so several times
+ * within minutes and died each time (cpu.hpp, startAllowed()); DIR is where that is kept, BOOT this boot's name, NOW seconds */
+bool arcturus_engine_processor_start_allowed(const char *dir, const char *name, const char *boot, uint64_t now);
+bool arcturus_engine_on_processor(arcturus_engine_device *device);
+/* how many threads draw now (fewer while the phone is hot), and the work done since the last call: jobs, their microseconds */
+unsigned arcturus_engine_processor_load(unsigned *jobs, unsigned long long *us);
+/* the programs that took the processor longest since the last call, as text (all threads' time together). The first call
+ * begins the counting and finds nothing */
+void arcturus_engine_processor_programs(char *text, size_t size);
 void arcturus_engine_close(arcturus_engine_device *device);
 /* the chip id (0x06030500 on the phone: the kernel's GPU_ID is 0, the chip id is what names the GPU) */
 uint64_t arcturus_engine_gpu_id(arcturus_engine_device *device);

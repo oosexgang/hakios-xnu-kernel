@@ -16,7 +16,9 @@
 
 #include "arcturus-engine/a6xx.hpp"
 #include "arcturus-engine/command.hpp"
+#include "arcturus-engine/cpu.hpp"
 #include "arcturus-engine/texture.hpp"
+#include "render_shared.hpp"
 
 namespace arcturus::engine {
 
@@ -484,6 +486,15 @@ bool vertexFetch(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, 
     return true;
 }
 
+}  // namespace
+
+bool checkAttributes(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, const Bindings& b, std::string* why) {
+    static thread_local VertexFetch f;
+    return vertexFetch(vs, vd, draw, b, &f, why);
+}
+
+namespace {
+
 bool finite(double v) { return std::isfinite(v); }
 
 // float to IEEE half, rounding to nearest even as _mesa_float_to_half does (r2d_clear_value's R2D_FLOAT16 branch)
@@ -631,18 +642,7 @@ struct StageTextures {
 
 const char* elementOf(uint8_t e) { return e == kElemFloat ? "float" : e == kElemUint ? "uint" : e == kElemInt ? "int" : "?"; }
 
-// colour attachment I of a pass in one shape (attachment 0 is the pass's own fields, 1 to 7 its `more`)
-struct Attachment {
-    const Texture* texture;
-    uint32_t level;
-    LoadAction load;
-    StoreAction store;
-    const double* clearColor;
-    uint32_t slice = 0;   // the layer, face or depth plane: its memory is that many slices on (Texture::sliceBytes)
-    const Texture* resolve = nullptr;   // its resolveTexture and level (ColorAttachment::resolve)
-    uint32_t resolveLevel = 0;
-};
-Attachment attachmentOf(const RenderPass& p, uint32_t i);
+}  // namespace
 
 // The pass's window: the smallest of its colour attachments at their levels, as Metal's render target size is when they
 // differ -- QuartzCore's variable blur draws into a 576 x 80 target beside a 1152 x 160 one it does not write. Each
@@ -664,6 +664,8 @@ std::pair<uint32_t, uint32_t> windowOf(const RenderPass& pass) {
     return {w, h};
 }
 
+namespace {
+
 // the first attachment the pass has, colour before depth: what a draw's defaults (viewport, the LRZ's format) take
 const Texture* firstAttachment(const RenderPass& pass) {
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
@@ -672,11 +674,15 @@ const Texture* firstAttachment(const RenderPass& pass) {
     return pass.depth;
 }
 
+}  // namespace
+
 Attachment attachmentOf(const RenderPass& p, uint32_t i) {
     if (i == 0) return Attachment{p.color0, p.level, p.load, p.store, p.clearColor, p.slice, p.resolve, p.resolveLevel};
     const ColorAttachment& c = p.more[i - 1];
     return Attachment{c.texture, c.level, c.load, c.store, c.clearColor, c.slice, c.resolve, c.resolveLevel};
 }
+
+namespace {
 
 bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, StageTextures* out, std::string* why, const GmemPlan* gmem = nullptr) {
     const Kernel& k = fs.k;
@@ -1053,6 +1059,8 @@ constexpr uint8_t kFragResultData0 = 4;
 // the table word attachment I's Clear waits on (render.hpp: kTableMoreClearFlushAt says why each has its own)
 uint64_t clearFlushAt(uint64_t table, uint32_t i) { return table + (i == 0 ? kTableClearFlushAt : kTableMoreClearFlushAt + 4 * (i - 1)); }
 
+}  // namespace
+
 // The colour targets and the pass's actions, for a draw and for a pass with no draw alike; the colour of a Clear is
 // packed apart (clearWords), since only a Clear has one. Every attachment set is held to the same rules, and those past
 // 0 to attachment 0's size: the window is one rectangle for all of them.
@@ -1171,6 +1179,8 @@ bool checkTarget(const RenderPass& pass, std::string* why) {
     }
     return true;
 }
+
+namespace {
 
 // the Clear words of every set attachment that asks for a Clear (the rest left zero)
 bool clearsOf(const RenderPass& pass, ClearWords out[kMaxColorOutputs], std::string* why) {
@@ -3629,6 +3639,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     }
     // A compressed texture whose rows this processor changed since the GPU last copied them in (Texture::staging): the
     // copy first, by the 2D engine into the UBWC layout, in a pass of its own before this draw's
+    if (recorder_ != nullptr) return drawOnProcessor(program, pass, d, vsBindings, fsBindings);
     if (!freshen(vsBindings, options) || !freshen(fsBindings, options)) return false;
     std::string why;
     // the null texture's slot is the front end's, not the application's: the queue's texture goes there, over anything
@@ -4220,6 +4231,13 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     if (timed) drawStamp(uint32_t(2 * (timedDraws_ - 1) + 1));
     counts_.draws++;
     if ((profile_ || tuning_) && !profiled_.empty()) profiled_.back().draws++;
+    useForDraw(program, d, *vsb, *fsb);
+    return true;
+}
+
+// the buffers and textures a draw reads and writes, beside the pass's attachments: named for the submission and kept
+void CommandBuffer::useForDraw(const Program& program, const Draw& d, const Bindings& vsBindings, const Bindings& fsBindings) {
+    const Bindings *vsb = &vsBindings, *fsb = &fsBindings;
     // a stage with device buffers may write them (ldib's table is stib's): its whole table is used for writing
     for (const auto& [b, writes] : {std::pair<const Bindings*, bool>{vsb, program.vs.k.numSsbos != 0}, {fsb, program.fs.k.numSsbos != 0}}) {
         for (const Binding& x : b->buffers) {
@@ -4246,6 +4264,18 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             }
         }
     }
+}
+
+bool CommandBuffer::drawOnProcessor(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vsBindings, const Bindings& fsBindings) {
+    std::string why;
+    bool opened = false;
+    if (!recorder_->draw(program, pass, d, vsBindings, fsBindings, &opened, &why)) return refuseWork(why);
+    if (opened) {
+        counts_.passes++;
+        useAttachments(pass);
+    }
+    counts_.draws++;
+    useForDraw(program, d, vsBindings, fsBindings);
     return true;
 }
 
@@ -4305,6 +4335,15 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
         keep(t->buffer());
         return blit(src, srcLevel, s, *t, 0, render::BlitRect{0, 0, s.w, s.h}, false, options) &&
                blit(*t, 0, render::BlitRect{0, 0, s.w, s.h}, dst, dstLevel, d, linear, options);
+    }
+    if (recorder_ != nullptr) {
+        if (!recorder_->blit(src, srcLevel, s, dst, dstLevel, d, linear, options.rotate2d, &why)) return refuseWork(why);
+        counts_.copies++;
+        use(*src.buffer(), false);
+        use(*dst.buffer(), true);
+        keep(src.buffer());
+        keep(dst.buffer());
+        return true;
     }
     Piece table;
     if (!piece(render::kTableBytes, &table, &why)) {
@@ -4369,6 +4408,13 @@ void CommandBuffer::useAttachments(const RenderPass& pass) {
         use(*a.texture->buffer(), true);
         keep(a.texture->buffer());
     }
+    // (the processor resolves as a pass ends; a GPU's resolve is a copy after it, which names its own textures)
+    for (uint32_t i = 0; i < kMaxColorOutputs && recorder_ != nullptr; i++) {
+        const render::Attachment a = render::attachmentOf(pass, i);
+        if (a.texture == nullptr || a.resolve == nullptr) continue;
+        use(*a.resolve->buffer(), true);
+        keep(a.resolve->buffer());
+    }
 }
 
 // the open pass's tail: what puts its colour and depth in memory, before anything else is recorded or the buffer runs
@@ -4381,6 +4427,7 @@ bool CommandBuffer::append(CommandBuffer& other) {
     }
     closePass(true);         // each pass ends in its own stream: nothing of this one's continues into the other's
     other.closePass(true);
+    if (recorder_ != nullptr && other.recorder_ != nullptr) recorder_->append(*other.recorder_);
     appendStream(stream_, other.stream_);
     other.stream_ = pm4::Stream{};
     for (const BoUse& u : other.uses_) {
@@ -4702,6 +4749,12 @@ bool CommandBuffer::clear(const RenderPass& pass, const render::Options& options
     }
     closePass(true);
     std::string why;
+    if (recorder_ != nullptr) {
+        if (!recorder_->clear(pass, &why)) return refuseWork(why);
+        counts_.clears++;
+        useAttachments(pass);
+        return true;
+    }
     Piece table;
     if (!piece(render::kTableBytes, &table, &why)) {
         return fail(std::string("no memory for the pass's table: ") + why);
