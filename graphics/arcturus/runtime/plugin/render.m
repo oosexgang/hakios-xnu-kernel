@@ -8,7 +8,7 @@
 /* --- CoreAnimation's path renderer: where its coverage mask can be other than 0 (plugin/ca_paths.h says what and why)
  * ---------------------------------------------------------------------------------------------------------------------
  * The home screen's main pass, path_blit and path_clear over the whole screen for each stripe of the wallpaper: 36 ms on
- * the GPU; cut to the map, 18 (metal_gmem_cycle=0,256@20, logs/075602-run.log), 220 of their 480 draws in 2 s left out
+ * the GPU; cut to the map, 18 (metal_gmem_cycle=0,256@20), 220 of their 480 draws in 2 s left out
  * and the rest cut to some 53 rectangles each. The picture is the same to the pixel. Boot-arg metal_paths=0 draws them as
  * CoreAnimation asks. */
 #define HM_MASK_CUT_MAX 512         /* rectangles a cut draw may have; more and it goes as it is */

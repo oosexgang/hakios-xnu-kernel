@@ -101,7 +101,7 @@ static const char *const hm_stand_ins[][3] = {
 	{ "luma_boost_lph", "inplace_copy_lph", "" },
 	{ "luma_boost_lpf", "inplace_copy_lpf", "" },
 	/* the later CoreAnimation's edr_scale reads buffers 5 and 7 and texture 9; iOS 16.5's binds three fragment
-	 * buffers and its source at 3, and 3 259 of its draws were refused in one run (logs/163451-run.log) */
+	 * buffers and its source at 3, and 3 259 of its draws were refused in one run */
 	{ "edr_scale_lph", "inplace_copy_lph", "always" },
 	{ "edr_scale_lpf", "inplace_copy_lpf", "always" },
 };

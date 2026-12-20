@@ -4,7 +4,7 @@
  * The default wallpaper here (darwin/tools/mkimage26.py default_wallpaper(): Stripe Yellow, or the colour WALLPAPER= names) is SwiftUI's: a layer of six
  * CAShapeLayers (SwiftUI's ColorShapeLayer), a stripe each. The window server draws a shape layer by CoreAnimation's
  * path renderer, every frame, though the stripes never change: on the home screen's main pass 6.8 of its 12.3 ms on
- * the GPU (metal_gmem_off=2048, logs/090904-run.log), and while a page moved the pass went past a frame's time, so that
+ * the GPU (metal_gmem_off=2048), and while a page moved the pass went past a frame's time, so that
  * CoreAnimation kept to 30 frames a second.
  *
  * A layer whose sublayers are two shape layers or more has its stripes drawn here once, by the processor, into a picture
@@ -63,8 +63,8 @@ rasterize(CALayer *layer, unsigned depth)
  * The default (wallpaper_raster=2): instead of shouldRasterize, the stripes drawn once by the processor into a picture that
  * the layer itself shows, its shape layers hidden. A rasterized layer is drawn again by the window server, through the path
  * renderer, whenever it thinks the rasterization stale -- every frame while an application opens or closes and the
- * wallpaper moves under it: a pass of 8 draws over the whole screen, 22 ms of the GPU's in GMEM, 37 in sysmem
- * (logs/085726-run.log), which held those frames to 22-48 a second. A picture is a texture the window server scales like
+ * wallpaper moves under it: a pass of 8 draws over the whole screen, 22 ms of the GPU's in GMEM, 37 in sysmem,
+ * which held those frames to 22-48 a second. A picture is a texture the window server scales like
  * any other. Drawn again when a shape changes (what the shapes are is looked at each time the layers are).
  */
 static int

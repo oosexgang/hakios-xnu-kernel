@@ -83,8 +83,8 @@ hm_fold_key(NSData *air, const arcturus_engine_constant *constants, unsigned cou
  * that it goes where the stages go -- bench-out.py's --stages keeps the generation's *.stage files in the seed, and
  * root26-darwin.sh puts the seed's *.stage into the next image. As "fold-KEY" it stayed in /private/var, which starts empty at every
  * boot: every boot translated CoreAnimation's uber shaders again to find their folds, and the glass's (VfxXgh+A3Xghfc, 57024 words)
- * drew with its own program meanwhile -- 456 to 817 of its draws, a full-screen one 16 to 25 ms, a pass of 42 ms
- * (logs/113610-run.log, logs/124854-run.log). Boot-arg metal_fold_seed=0: the image's seed not looked in for one, as before.
+ * drew with its own program meanwhile -- 456 to 817 of its draws, a full-screen one 16 to 25 ms, a pass of 42 ms.
+ * Boot-arg metal_fold_seed=0: the image's seed not looked in for one, as before.
  */
 static BOOL
 hm_fold_path_in(const char *dir, uint64_t key, char *path, size_t size)

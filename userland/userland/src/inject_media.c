@@ -515,7 +515,7 @@ static struct replacement {
  * AppleCVAPhoto, asking for System/Library/PrivateFrameworks/AppleCVAPhoto.framework/Resources/
  * cvadepth-iOS.metallib. That file is not in this image (darwin165/select-system.py drops .metallib under
  * the framework directories), so the URL is nil and Metal aborts on `url must not be nil' -- twenty-eight
- * times in one boot, launchd restarting the daemon after each (logs/135751-run.log, docs/metal.md 10.38).
+ * times in one boot, launchd restarting the daemon after each (docs/metal.md 10.38).
  * AppleCVAPhoto itself survives a library it cannot make: it checks the result and logs "Error creating
  * metal library". What kills the process is Metal's own assertion, and that is reached only because there
  * IS a device to send the message to.

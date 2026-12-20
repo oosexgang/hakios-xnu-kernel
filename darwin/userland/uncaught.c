@@ -2,7 +2,7 @@
  * An exception nothing catches, named on the console before the application aborts (linked into
  * libdarwin-statusbar.dylib, which etc/inject.conf gives every application): an application's log does not reach
  * ours, and the kernel's backtrace of the abort shows only where the exception was rethrown. Camera and Photos
- * aborted so after photographs were taken (logs/093853-run.log, logs/095629-run.log in hakios-sm7325), both
+ * aborted so after photographs were taken, both
  * where NSXPC rethrows (-[_NSXPCConnectionRequestedReplies endTransactionForSequence:completionHandler:]) from a
  * reply of -[LNClientConnection fetchAppShortcutParametersForMangledName:withCompletionHandler:].
  *

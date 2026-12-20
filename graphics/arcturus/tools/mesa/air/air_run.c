@@ -1540,7 +1540,7 @@ dispatch_kernel(struct pipe_screen *screen, const struct air_shader_info *info,
        * about two dozen dispatches that bind textures or images; after that
        * every dispatch still "succeeds", every readback still prints, and
        * nothing the GPU writes is ever visible again -- measured on
-       * 20 October (logs/182513-run.log: writes land for the 13th, 15th and
+       * 20 October (writes land for the 13th, 15th and
        * 23rd kernel of the run and for nothing after it, while the same
        * kernels and four probe kernels all write correctly in a short run,
        * logs/182805-run.log). The same boot later refuses an allocation

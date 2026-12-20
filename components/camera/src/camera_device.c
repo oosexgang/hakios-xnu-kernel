@@ -1173,7 +1173,7 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 	 * Under iOS 27 here the preview showed the picture in bands, the rest of each frame black, at 6.5 frames a second;
 	 * with one piece the whole picture, at 0.9. The pieces now count themselves, each with a release as it ends and
 	 * this thread with an acquire, and wait here if any is not done: with that the whole picture shows, at 8 a second
-	 * (logs/085827-run.log in hakios-sm7325) -- and the wait was never needed, dispatch_apply_f came back with every
+	 * -- and the wait was never needed, dispatch_apply_f came back with every
 	 * piece done. What the bands were is then the order of the pieces' writes as the frame's next readers see them,
 	 * the window server and the kernel's display reading the same pages; the release and acquire put them in order.
 	 */

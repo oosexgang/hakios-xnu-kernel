@@ -5,7 +5,7 @@
  * (contents a CASlotProxy). AVFoundation sizes that sublayer from the over-capture geometry: the wide camera's
  * frame within the ultra wide's, from their base zoom factors -- and there is one camera here, whose camera
  * information has no base zoom factor (cameracaptured's preview stitcher reads it as 0 too). The size came out
- * 0x0 at the layer's centre (a layer dump on com.darwin.layers, logs/041316-run.log in hakios-sm7325): the frames
+ * 0x0 at the layer's centre (a layer dump on com.darwin.layers): the frames
  * reached the image queue about 8 a second, cameracaptured and the window server did their work, and the preview
  * was black. A sublayer of the preview layer given an empty or NaN size takes the preview layer's bounds instead:
  * the picture fills the preview, as AVLayerVideoGravityResizeAspectFill would with one camera.

@@ -1384,8 +1384,8 @@ int main(int argc, char** argv) {
             // (x/64, y/32, 0.5, 1.0) -- so a right pixel is four IEEE half bit patterns and nothing else. Until 29 October
             // the front end typed every texture write by the call's return type, void, and so as uint: ir3 then emitted
             // stib.b.typed.2d.u16.4 for a half value, and the driver, judging the kernel by that transport type, refused
-            // RGBA16Float for a texture2d<half> (what the plug-in's MetalFaceMask_Clear line hit, logs/011200-run.log).
-            // With the store typed by its value (f16) the halves land: 2048 of 2048 on 29 October (logs/012127-run.log).
+            // RGBA16Float for a texture2d<half> (what the plug-in's MetalFaceMask_Clear line hit).
+            // With the store typed by its value (f16) the halves land: 2048 of 2048 on 29 October.
             // A typed store converts its source as its type says, so a u16 store of half bits would land half(float(bits))
             // -- 1.0h = 0x3c00 read as 15360 -> 0x7380; the second count is of pixels matching that rule, and must be 0.
             {

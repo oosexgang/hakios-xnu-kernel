@@ -433,7 +433,7 @@ no_packed_stills(__unused id self, __unused SEL selector)
  * No HDR photographs: with scheme 2 the still image pipeline put a BWHDRNode before the noise reduction wherever
  * the format says HDR (N104's do), and the node's sample buffer processor is the iPhone's, which is not here:
  * -[BWHDRNode _setupSampleBufferProcessor] read through NULL when the graph went live, and cameracaptured died of
- * it at every start of the camera (SIGSEGV, far 8; logs/092322-run.log in hakios-sm7325). A bracket of exposures
+ * it at every start of the camera (SIGSEGV, far 8). A bracket of exposures
  * has nothing to fuse it here anyway. (The pipeline's configuration takes it with a direct setter, -setHdrSupported:,
  * which the runtime does not see: the format's answer is where it comes from.)
  */
@@ -583,7 +583,7 @@ static crop_mode_fn original_set_crop_mode;
  * The stitcher, passed by (below), also turned the camera's landscape buffer (4032x3024) into the preview's
  * portrait (828x1792), by the rotation the graph gives it (setRotationDegrees:). Passed by, the Preview Scaler
  * scaled the landscape buffer into the portrait one and wrote only bands of it: the rest of each frame stayed the
- * YCbCr black of an unwritten buffer (logs/054046-run.log, fb_yuv's profile). The rotation is handed to the
+ * YCbCr black of an unwritten buffer (fb_yuv's profile). The rotation is handed to the
  * Preview Scaler instead.
  */
 typedef void (*rotation_fn)(id, SEL, int);

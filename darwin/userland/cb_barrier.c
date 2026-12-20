@@ -5,7 +5,7 @@
  * an application's main thread as the application goes to the background (an observer of
  * -[UIApplication _applicationDidEnterBackground]'s notification): Settings, put in the background at boot, stopped
  * there for good -- white when it came back, deaf to touches, its main thread 59 s and more in
- * _dispatch_sema4_wait under _sendBarrier, 0 ms on a core (waitstack_app=Preferences, logs/121315-run.log).
+ * _dispatch_sema4_wait under _sendBarrier, 0 ms on a core (waitstack_app=Preferences).
  *
  * Now the original runs on a queue of its own and the caller waits for it 100 ms at most. While one is still stuck,
  * a later call does not start another (one thread waiting for ever at most, not one each time an application goes to
