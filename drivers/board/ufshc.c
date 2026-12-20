@@ -225,7 +225,7 @@ hc_say_late(const char *format, ...)
 	va_list list;
 
 	va_start(list, format);
-	darwin_vsay(false, format, list);
+	darwin_vlog(DARWIN_LOG_LOADER, format, list);
 	va_end(list);
 }
 

@@ -143,7 +143,7 @@ said_while_reported(const char *format, ...)
 	int length;
 
 	va_start(list, format);
-	length = darwin_vsay(true, format, list);
+	length = darwin_vlog(DARWIN_LOG_BOTH, format, list);
 	va_end(list);
 	if (strstr(format, "is passed on again") != NULL &&
 	    (report = __atomic_exchange_n(&report_when_passed_on, NULL, __ATOMIC_RELAXED)) != NULL) {

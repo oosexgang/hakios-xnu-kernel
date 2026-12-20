@@ -30,7 +30,7 @@ hardware has a test of its own in `workbench/`.
 | Header | What it gives | Where the data is |
 | --- | --- | --- |
 | `board/board.h` | `darwin_board()`: the board's row, with every address. `darwin_board_has()`: whether the board lists a feature. | The device package and the SoC file |
-| `board/log.h` | `darwin_say()`: a line to both logs; to the loader's only where the kernel's may not be written. | — |
+| `board/log.h` | `darwin_say()`: a line to both logs; to the loader's only where the kernel's may not be written. `DARWIN_DEFINE_LOG()`: a driver's own rule of which lines go where. | — |
 | `board/mmio.h` | `rd()`, `wr()`: 32-bit registers. `DARWIN_MMIO_SYNC` when a write must have arrived before the next line, `DARWIN_MMIO_EXACT` for what the hypervisor imitates. With `DARWIN_MMIO_TEST` they are the test's. | — |
 | `board/time.h` | `sleep_ms()`, `sleep_us()`, `spin_us()` (where nothing may sleep), `now_us()`. | — |
 | `board/kernel.h` | What of the kernel its headers do not offer to `bsd/dev`: `ml_io_map()`, `kvtophys()`, `thread_terminate()`, the loader's log, the RAM disk. | — |
