@@ -21,9 +21,7 @@
 #include "libdeflate/lib/zlib_decompress.c"
 #include "libdeflate/lib/adler32.c"
 
-/* in apfs_lib.c, which knows how this side allocates */
-extern void *apfs_deflate_malloc(size_t size);
-extern void apfs_deflate_free(void *ptr);
+#include "apfs_deflate.h"
 
 malloc_func_t libdeflate_default_malloc_func = apfs_deflate_malloc;
 free_func_t libdeflate_default_free_func = apfs_deflate_free;

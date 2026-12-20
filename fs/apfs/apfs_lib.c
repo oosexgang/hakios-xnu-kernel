@@ -25,6 +25,7 @@
 #else
 #include <zlib.h>
 #endif
+#include "apfs_deflate.h"
 #include "libdeflate/libdeflate.h"
 #include "libzbitmap/libzbitmap.h"
 #ifdef KERNEL
