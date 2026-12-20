@@ -4,7 +4,7 @@
  * device."). From it it reads:
  *   local-mac-address   the controller's address, 6 bytes, as written (FindLocalMacAddress)
  *   transport-encoding  4 bytes: 3 is "H4BC", the kernel control com.apple.uart.sk.bluetooth and a Skywalk channel
- *                       (drivers/board/bt_host.c); without BT_HCI_TRANSPORT in its environment it goes by this
+ *                       (drivers/bluetooth/bt_host.c); without BT_HCI_TRANSPORT in its environment it goes by this
  *   transport-speed     4 bytes: the UART's speed it then asks for
  * and Settings' Bluetooth (BluetoothManager) attaches only once the service is there. The address is the one the
  * loader put into the device tree for MobileGestalt (/chosen mac-address-bluetooth0): the same in both places.

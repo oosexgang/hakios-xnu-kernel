@@ -36,6 +36,7 @@ OVERLAY_PLACES=(
 	"drivers/video:bsd/dev/board"
 	"drivers/sound:bsd/dev/board"
 	"drivers/media:bsd/dev/board"
+	"drivers/bluetooth:bsd/dev/board"
 	"drivers/iokit:iokit/Kernel"
 	"include/uapi/board:bsd/sys/board/uapi"
 	"include/board:bsd/sys/board"
