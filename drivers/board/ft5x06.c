@@ -78,7 +78,7 @@
 #include "log.h"
 #include "ft5x06_report.h"
 
-static vm_offset_t tlmm, rsc, cmd_db;
+static vm_offset_t tlmm;
 
 /*
  * The thread and the run's end (darwin_ft5x06_quiesce()): the thread holds `busy' around everything it does with the
@@ -162,90 +162,36 @@ show_pins(void)
 
 /* ---- the supplies (RPMh) ---------------------------------------------------------------------------------- */
 
-#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
-#define RSC_PHYS                (darwin_board()->rpmh.rsc)      /* the application processor's "DRV 2" */
-#define RSC_SIZE                0x10000UL
-#define sleep_us ft5x06_wait_us
-#include "rpmh.h"                    /* a slot set's registers, and one request through it */
-#undef sleep_us
+#include "soc.h"                     /* RPMh, and a regulator of its on and off */
 
-#define VRM_VOLTAGE             0               /* a regulator's registers, from its address: millivolts */
-#define VRM_ENABLE              4
-#define VRM_MODE                8
-#define VRM_MODE_LDO_HPM        7
-
-#include "cmd_db.h"
-
-/* The RPMh address of a regulator by its name in the command database the boot loader left; 0 = none. */
-static uint32_t
-rpmh_address(const char *name)
-{
-	const struct cmd_db_header *db = (const struct cmd_db_header *)cmd_db;
-
-	if (db == NULL || rsc == 0) {
-		say("ft5x06: RPMh or its command database is not mapped\n");
-		return 0;
-	}
-	if (!darwin_cmd_db_valid(db)) {
-		say("ft5x06: no command database (magic %02x %02x %02x %02x)\n", db->magic[0], db->magic[1], db->magic[2],
-		    db->magic[3]);
-		return 0;
-	}
-	return darwin_cmd_db_address(db, CMD_DB_SIZE, name);
-}
-
-/* (without the lock on the way out: the other cores are stopped, one of them perhaps holding it -- as board/fts.c) */
-static bool
-rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
-{
-	bool locking = !__atomic_load_n(&leaving, __ATOMIC_SEQ_CST);
-	const char *problem;
-
-	if (locking) {
-		darwin_rpmh_lock();
-	}
-	problem = darwin_rpmh_send_rsc(rsc, darwin_board()->rpmh.tcs_offset, address, data, count);
-	if (locking) {
-		darwin_rpmh_unlock();
-	}
-	if (problem != NULL) {
-		say("ft5x06: RPMh: %s\n", problem);
-	}
-	return problem == NULL;
-}
-
-/* each supply's RPMh address once it has been asked for, whether the request went through or not; 0: not asked */
+/* each supply's RPMh address while a vote of ours for it may be in force; 0: none */
 static uint32_t io_supply_at, analog_supply_at;
 
+/* One of the board's regulators on; what went wrong is said. */
 static bool
-supply_on(const char *name, uint32_t millivolts, uint32_t *asked)
+supply_on(const char *name, uint32_t millivolts, uint32_t *voted)
 {
-	uint32_t base = rpmh_address(name);
-	uint32_t address[3] = { base + VRM_VOLTAGE, base + VRM_ENABLE, base + VRM_MODE };
-	uint32_t data[3] = { millivolts, 1, VRM_MODE_LDO_HPM };
+	const char *const problem = darwin_soc_regulator_on(name, millivolts, voted);
 
-	if (base == 0 || (base >> 16 & 0xf) != 4) {
-		say("ft5x06: no RPMh regulator %s (address 0x%x)\n", name, base);
+	if (problem != NULL) {
+		say("ft5x06: regulator %s: %s\n", name, problem);
 		return false;
 	}
-	say("ft5x06: regulator %s at 0x%x: %u mV\n", name, base, millivolts);
-	*asked = base;
-	return rpmh_write(address, data, 3);
+	say("ft5x06: regulator %s at %#x: %u mV\n", name, *voted, millivolts);
+	return true;
 }
 
-/* this driver's vote for a supply withdrawn, if it voted (only the enable: another may want the regulator on) */
+/* this driver's vote for a supply withdrawn, if it voted */
 static void
-supply_off(const char *name, uint32_t *asked)
+supply_off(const char *name, uint32_t *voted)
 {
-	uint32_t address = *asked + VRM_ENABLE, off = 0;
+	const char *problem;
 
-	if (*asked == 0) {
+	if (*voted == 0) {
 		return;
 	}
-	*asked = 0;
-	say("ft5x06: regulator %s: vote withdrawn\n", name);
-	(void)rpmh_write(&address, &off, 1);
+	problem = darwin_soc_regulator_off(voted, __atomic_load_n(&leaving, __ATOMIC_SEQ_CST));
+	say("ft5x06: regulator %s: %s\n", name, problem == NULL ? "vote withdrawn" : problem);
 }
 
 /* ---- I2C by hand (as in board/imu.c) ------------------------------------------------------------------- */
@@ -736,7 +682,6 @@ poll_once(unsigned tick)
 static void
 ft5x06_thread(__unused void *parameter, __unused wait_result_t result)
 {
-	bool supplied = WIRED->io_supply != NULL || WIRED->analog_supply != NULL;
 	enum bring_up made;
 
 	tlmm = ml_io_map(TLMM_PHYS, TLMM_SIZE);
@@ -753,20 +698,11 @@ ft5x06_thread(__unused void *parameter, __unused wait_result_t result)
 		thread_terminate(current_thread());
 		return;
 	}
-	if (supplied) {
-		rsc = ml_io_map(RSC_PHYS, RSC_SIZE);
-		cmd_db = ml_io_map_wcomb(CMD_DB_PHYS, CMD_DB_SIZE);
-	}
 	if (!begin()) {
 		thread_terminate(current_thread());
 		return;
 	}
-	if (supplied && (rsc == 0 || cmd_db == 0)) {
-		say("ft5x06: RPMh or its command database could not be mapped\n");
-		made = NO_CHIP;
-	} else {
-		made = bring_up();
-	}
+	made = bring_up();
 	if (made != READY) {
 		if (made == STEPS_MADE) {
 			say("ft5x06: stopping here (ft5x06_steps=%u)\n", steps);
