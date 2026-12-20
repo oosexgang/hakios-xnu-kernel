@@ -59,12 +59,12 @@ mdt_segment_file(struct darwin_mdt_image *image, const char *root, const char *n
 
 	snprintf(path, sizeof(path), "%s.b%02u", name, number);
 	if (!darwin_firmware_read(file, root, path, MAX(image->memory_size, PAGE_SIZE))) {
-		image->say("%s: no firmware file %s: it is the phone's own, from its /vendor/firmware_mnt/image or /vendor/firmware\n",
+		image->loud("%s: no firmware file %s: it is the phone's own, from its /vendor/firmware_mnt/image or /vendor/firmware\n",
 		    image->who, path);
 		return false;
 	}
 	if (file->size != size) {
-		image->say("%s: %s has %llu bytes, the header says %u\n", image->who, path, file->size, size);
+		image->loud("%s: %s has %llu bytes, the header says %u\n", image->who, path, file->size, size);
 		darwin_firmware_release(file);
 		return false;
 	}
@@ -91,7 +91,7 @@ mdt_hashes(struct darwin_mdt_image *image, const char *root, const char *name)
 		}
 	}
 	if (seen != 1 || found.file_size == 0 || found.file_size > PAGE_SIZE - table_end) {
-		image->say("%s: %s.mdt: %u segments of hashes, the last of %u bytes: not what TrustZone takes\n", image->who, name, seen,
+		image->loud("%s: %s.mdt: %u segments of hashes, the last of %u bytes: not what TrustZone takes\n", image->who, name, seen,
 		    found.file_size);
 		return false;
 	}
@@ -136,7 +136,7 @@ mdt_segment_add(struct darwin_mdt_image *image, const char *root, const char *na
 	struct mdt_piece piece;
 
 	if (!mdt_within(entry, base, image->memory_size)) {
-		image->say("%s: segment %u (%#x, %#x bytes) is not within the %#x bytes from %#llx\n", image->who, number, entry->paddr,
+		image->loud("%s: segment %u (%#x, %#x bytes) is not within the %#x bytes from %#llx\n", image->who, number, entry->paddr,
 		    entry->memory_size, image->memory_size, base);
 		return false;
 	}
@@ -145,7 +145,7 @@ mdt_segment_add(struct darwin_mdt_image *image, const char *root, const char *na
 		const struct mdt_piece *const before = &image->segment[s].piece;
 
 		if (!mdt_apart(piece.at, piece.memory_size, before->at, before->memory_size)) {
-			image->say("%s: segment %u (%#x, %#x bytes) is loaded over one before it\n", image->who, number, entry->paddr,
+			image->loud("%s: segment %u (%#x, %#x bytes) is loaded over one before it\n", image->who, number, entry->paddr,
 			    entry->memory_size);
 			return false;
 		}
@@ -170,7 +170,7 @@ mdt_read(struct darwin_mdt_image *image, const char *root, const char *name)
 
 	snprintf(path, sizeof(path), "%s.mdt", name);
 	if (!darwin_firmware_read(&image->header, root, path, PAGE_SIZE)) {
-		image->say("%s: no firmware file %s: it is the phone's own, from its /vendor/firmware_mnt/image or /vendor/firmware\n",
+		image->loud("%s: no firmware file %s: it is the phone's own, from its /vendor/firmware_mnt/image or /vendor/firmware\n",
 		    image->who, path);
 		return false;
 	}
@@ -179,7 +179,7 @@ mdt_read(struct darwin_mdt_image *image, const char *root, const char *name)
 		const uint8_t *const header = image->header.data;
 
 		/* (say which check it failed, where the file itself says) */
-		image->say("%s: %s is not such a header (%llu bytes, %u segments in its table, 3 to %u taken)\n", image->who, path,
+		image->loud("%s: %s is not such a header (%llu bytes, %u segments in its table, 3 to %u taken)\n", image->who, path,
 		    image->header.size, image->header.size >= 46 && memcmp(header, "\177ELF", 4) == 0 ? header[44] | header[45] << 8 : 0,
 		    MDT_SEGMENTS_MOST);
 		return false;
@@ -202,7 +202,7 @@ mdt_read(struct darwin_mdt_image *image, const char *root, const char *name)
 		files += entry.file_size;
 	}
 	if (image->segments == 0 || lowest != 0) {
-		image->say("%s: %u segments to load, the lowest %#x after the memory's beginning: not what TrustZone takes\n", image->who,
+		image->loud("%s: %u segments to load, the lowest %#x after the memory's beginning: not what TrustZone takes\n", image->who,
 		    image->segments, lowest);
 		return false;
 	}
@@ -217,7 +217,7 @@ darwin_mdt_read(struct darwin_mdt_image *image, const char *root, const char *na
 {
 	darwin_mdt_release(image);
 	if (image->memory == 0 || image->memory_size == 0) {
-		image->say("%s: the board file does not say where %s's memory is\n", image->who, image->what);
+		image->loud("%s: the board file does not say where %s's memory is\n", image->who, image->what);
 		return false;
 	}
 	if (!mdt_read(image, root, name)) {
@@ -237,7 +237,7 @@ mdt_ask(struct darwin_mdt_image *image, const char *what, uint64_t function, uin
 	const int32_t result = image->trustzone(what, function, arguments, image->pas, second, third, &answer);
 
 	if (result != 0 || answer != 0) {
-		image->say("%s: TRUSTZONE DOES NOT AGREE %s (%s, image %u): the call returns %d, its answer is %#llx\n", image->who, what,
+		image->loud("%s: TRUSTZONE DOES NOT AGREE %s (%s, image %u): the call returns %d, its answer is %#llx\n", image->who, what,
 		    image->what, image->pas, result, answer);
 		return false;
 	}
@@ -255,7 +255,7 @@ darwin_mdt_introduce(struct darwin_mdt_image *image)
 	mdt_metadata_release(image);
 	if (kmem_alloc(kernel_map, &image->metadata, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 		image->metadata = 0;
-		image->say("%s: no memory for the header\n", image->who);
+		image->loud("%s: no memory for the header\n", image->who);
 		return false;
 	}
 	/* the ELF header, the table and the hashes, one behind the other; TrustZone reads memory, not this processor's cache */
@@ -286,7 +286,7 @@ darwin_mdt_place(struct darwin_mdt_image *image)
 	/* (mapped for as long as this takes: tens of megabytes do not fit where what stays is mapped) */
 	memory = (volatile uint8_t *)ml_io_map_unmappable(image->memory, image->size, VM_WIMG_WCOMB);
 	if (memory == NULL) {
-		image->say("%s: %s's memory cannot be mapped (%#x bytes at %#llx)\n", image->who, image->what, image->size, image->memory);
+		image->loud("%s: %s's memory cannot be mapped (%#x bytes at %#llx)\n", image->who, image->what, image->size, image->memory);
 		return false;
 	}
 	for (unsigned s = 0; s < image->segments; s++) {
@@ -302,7 +302,7 @@ darwin_mdt_place(struct darwin_mdt_image *image)
 		const uint64_t differ = mdt_piece_differs(memory, piece);
 
 		if (differ != 0 && wrong == 0) {
-			image->say("%s: the segment at +%#x (%#x bytes, %#x of them its file's) reads back wrong in %llu places\n", image->who,
+			image->loud("%s: the segment at +%#x (%#x bytes, %#x of them its file's) reads back wrong in %llu places\n", image->who,
 			    piece->at, piece->memory_size, piece->file_size, differ);
 		}
 		wrong += differ;

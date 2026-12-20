@@ -187,7 +187,7 @@ trustzone(const char *what, uint64_t function, uint64_t arguments, uint64_t firs
 	return 0;
 }
 
-static struct darwin_mdt_image image = { .who = "test", .what = "the DSP", .say = say, .trustzone = trustzone, .pas = 7,
+static struct darwin_mdt_image image = { .who = "test", .what = "the DSP", .say = say, .loud = say, .trustzone = trustzone, .pas = 7,
 	.memory = MEMORY, .memory_size = ROOM };
 
 static bool
