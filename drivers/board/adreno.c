@@ -114,6 +114,7 @@
 #include "board.h"
 #include "log.h"
 #include "time.h"
+#include "text.h"
 
 static const struct adreno_board_profile *gpu_profile;
 
@@ -2113,16 +2114,10 @@ hfi_receive(unsigned which, uint32_t number, uint32_t *verdict)
 		} else {
 			if ((message[0] & 0xff) == HFI_ERROR) {         /* vendor's adreno_a6xx_receive_err_req */
 				/* (the GMU's bytes, not text of ours: what is not printable goes into the log as '?') */
-				const uint8_t *bytes = (const uint8_t *)&message[2];
 				char text[21];
-				unsigned n;
 
-				for (n = 0; n < sizeof(text) - 1 && bytes[n] != 0; n++) {
-					text[n] = bytes[n] >= 0x20 && bytes[n] <= 0x7e ? (char)bytes[n] : '?';
-				}
-				text[n] = 0;
 				printf("adreno: %u: THE GMU REPORTS AN ERROR: %u, %u, \"%s\"\n", step, message[1] >> 16,
-				    message[1] & 0xffff, text);
+				    message[1] & 0xffff, darwin_printable(text, sizeof(text), &message[2], sizeof(text) - 1));
 			} else {
 				printf("adreno: %u: the GMU says (queue %u, %u words): %#x %#x %#x %#x %#x %#x\n", step, which, words,
 				    message[0], message[1], message[2], message[3], message[4], message[5]);

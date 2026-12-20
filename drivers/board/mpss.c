@@ -81,6 +81,7 @@
 #include "kernel.h"
 #include "board.h"
 #include "time.h"
+#include "text.h"
 #include "cache.h"
 #include <sys/board/ipa.h>
 #include <sys/board/nas.h>
@@ -177,28 +178,6 @@ option(const char *name)
 	uint32_t value = 0;
 
 	return PE_parse_boot_argn(name, &value, sizeof(value)) && value != 0;
-}
-
-/*
- * Text the modem or the network sends (names, paths, its last words, an error's message), made fit for the log
- * and a sysctl: at most `size` bytes of `from`, up to a zero, into `to`, every byte that is not printable ASCII
- * (0x20 to 0x7e) a '?', so that none of it moves the console's cursor, colours it or begins a line of its own.
- * `to` may be `from`. Returns `to`.
- */
-static char *
-printable(char *to, size_t to_size, const void *from, size_t size)
-{
-	const uint8_t *in = from;
-	size_t n;
-
-	if (to_size == 0) {
-		return to;
-	}
-	for (n = 0; n < size && n < to_size - 1 && in[n] != 0; n++) {
-		to[n] = in[n] >= 0x20 && in[n] <= 0x7e ? (char)in[n] : '?';
-	}
-	to[n] = 0;
-	return to;
 }
 
 /* ---- register access (as in board/wifi.c) ------------------------------------------------------- */
@@ -434,7 +413,7 @@ show_words(const char *prefix, const struct smp2p *words)
 	for (unsigned i = 0; i < words->valid && i < 16 && at < (int)sizeof(line) - 40; i++) {
 		char name[sizeof(words->entry[i].name) + 1];
 
-		at += snprintf(line + at, sizeof(line) - (size_t)at, " %s = %#x;", printable(name, sizeof(name), words->entry[i].name,
+		at += snprintf(line + at, sizeof(line) - (size_t)at, " %s = %#x;", darwin_printable(name, sizeof(name), words->entry[i].name,
 		    sizeof(words->entry[i].name)), words->entry[i].value);
 	}
 	printf("mpss: %u: %s: SMP2P version %u, features %#x, from processor %u to %u, flags %#x, %u of %u entries:%s\n", step, prefix,
@@ -453,7 +432,7 @@ show_crash_reason(void)
 	}
 	bzero(text, sizeof(text));
 	smem_peek(at, text, size < sizeof(text) - 1 ? size : sizeof(text) - 1);
-	printable(text, sizeof(text), text, sizeof(text));
+	darwin_printable(text, sizeof(text), text, sizeof(text));
 	if (text[0] == 0) {
 		printf("mpss: %u: item %u, the DSP's last words (%u bytes): none\n", step, ITEM_CRASH_REASON, size);
 	} else {
@@ -2611,7 +2590,7 @@ glink_pump(void)
 					channel = &glink.channel[c];
 				}
 			}
-			printable(name, sizeof(name), name, sizeof(name));     /* (as it is said, and kept for the log) */
+			darwin_printable(name, sizeof(name), name, sizeof(name));     /* (as it is said, and kept for the log) */
 			if (channel == NULL) {
 				printf("mpss: glink: the DSP opens \"%s\" as its channel %u: left unanswered, nobody here speaks it\n", name,
 				    message.param1);
@@ -3601,7 +3580,7 @@ rmtfs_receive(__unused void *context, uint32_t node, uint32_t port, const void *
 		if (file == 4 || rmtfs_files[file].data == NULL) {
 			char path[65];
 
-			printf("mpss: rmtfs: the modem opens \"%s\": NOT HERE\n", printable(path, sizeof(path), value != NULL ? (const void *)value : "",
+			printf("mpss: rmtfs: the modem opens \"%s\": NOT HERE\n", darwin_printable(path, sizeof(path), value != NULL ? (const void *)value : "",
 			    value != NULL ? size : 0));
 			result = QMI_RESULT_FAILURE;
 			error = QMI_ERR_INTERNAL;
@@ -4080,7 +4059,7 @@ tftp_transfer_receive(void *context, uint32_t node, uint32_t port, const void *d
 					strlcpy(tftp_files[f].name, t->name, sizeof(tftp_files[f].name));
 				}
 			}
-			printf("mpss: tftp: the modem has written \"%s\": %u bytes, kept%s\n", printable(shown, sizeof(shown), t->name,
+			printf("mpss: tftp: the modem has written \"%s\": %u bytes, kept%s\n", darwin_printable(shown, sizeof(shown), t->name,
 			    sizeof(t->name)), t->written_size, f < 8 ? "" : " NOWHERE (no room)");
 			tftp_served++;
 			tftp_transfer_end(t);
@@ -4091,8 +4070,8 @@ tftp_transfer_receive(void *context, uint32_t node, uint32_t port, const void *d
 		if (block != TFTP_END_OF_TRANSFER) {
 			char text[64];
 
-			printf("mpss: tftp: %s: the modem ends the transfer with error %u \"%s\"\n", printable(shown, sizeof(shown), t->name,
-			    sizeof(t->name)), block, printable(text, sizeof(text), m + 4, length - 4));
+			printf("mpss: tftp: %s: the modem ends the transfer with error %u \"%s\"\n", darwin_printable(shown, sizeof(shown), t->name,
+			    sizeof(t->name)), block, darwin_printable(text, sizeof(text), m + 4, length - 4));
 		}
 		tftp_transfer_end(t);
 		return;
@@ -4226,7 +4205,7 @@ tftp_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 		tftp_refused++;
 		return;
 	}
-	printable(shown, sizeof(shown), name, strlen(name));   /* (the name as it is said; looked for as it is) */
+	darwin_printable(shown, sizeof(shown), name, strlen(name));   /* (the name as it is said; looked for as it is) */
 	read_write = strncmp(name, "/readwrite/", 11) == 0;
 	if (writing && !read_write) {
 		/* (a write anywhere else would stand, for the rest of the run, in front of the firmware of that name) */
@@ -4243,7 +4222,7 @@ tftp_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 	for (unsigned i = 0; i < sizeof(tftp_transfers) / sizeof(tftp_transfers[0]) && t == NULL; i++) {
 		if (now_us() - tftp_transfers[i].active_us > TFTP_IDLE_US) {
 			/* (a transfer the modem has not spoken on for that long it gave up on: its slot, file and port taken back) */
-			printf("mpss: tftp: \"%s\" given up after %u s without a word from the modem\n", printable(given_up, sizeof(given_up),
+			printf("mpss: tftp: \"%s\" given up after %u s without a word from the modem\n", darwin_printable(given_up, sizeof(given_up),
 			    tftp_transfers[i].name, sizeof(tftp_transfers[i].name)), (unsigned)(TFTP_IDLE_US / 1000000));
 			tftp_transfer_end(&tftp_transfers[i]);
 			t = &tftp_transfers[i];
@@ -4320,7 +4299,7 @@ tftp_receive(__unused void *context, uint32_t node, uint32_t port, const void *d
 		strlcpy(fwname, "(written by the modem)", sizeof(fwname));
 	}
 	if (file == NULL) {
-		printf("mpss: tftp: the modem reads \"%s\" (fw/%s): NOT HERE\n", shown, printable(fwname, sizeof(fwname), fwname, sizeof(fwname)));
+		printf("mpss: tftp: the modem reads \"%s\" (fw/%s): NOT HERE\n", shown, darwin_printable(fwname, sizeof(fwname), fwname, sizeof(fwname)));
 		tftp_error(tftp_port, node, port, TFTP_ENOENT, "file not found");
 		tftp_refused++;
 		return;
@@ -4564,11 +4543,11 @@ servreg_receive(__unused void *context, uint32_t node, uint32_t port, const void
 			answer[list + 1] = (uint8_t)(at - list - 3);
 			answer[list + 2] = (uint8_t)((at - list - 3) >> 8);
 		}
-		printf("mpss: servreg: the modem asks where \"%s\" is: %u domain%s\n", printable(wanted, sizeof(wanted), wanted, sizeof(wanted)),
+		printf("mpss: servreg: the modem asks where \"%s\" is: %u domain%s\n", darwin_printable(wanted, sizeof(wanted), wanted, sizeof(wanted)),
 		    found, found == 1 ? "" : "s");
 	} else if (message == SERVREG_PFR) {
 		value = qmi_tlv(m, length, 1, &size);
-		printf("mpss: servreg: the modem reports a failure of \"%s\"\n", printable(wanted, sizeof(wanted), value ? (const void *)value : "",
+		printf("mpss: servreg: the modem reports a failure of \"%s\"\n", darwin_printable(wanted, sizeof(wanted), value ? (const void *)value : "",
 		    value ? size : 0));
 	} else {
 		printf("mpss: servreg: a request this does not know (%#x)\n", message);

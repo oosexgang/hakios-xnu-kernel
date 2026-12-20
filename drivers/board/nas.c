@@ -6,6 +6,7 @@
 #include <sys/board/nas.h>
 #include <sys/systm.h>
 #include <sys/board/qrtr.h>
+#include "text.h"
 
 static uint16_t
 le16(const uint8_t *p)
@@ -81,14 +82,9 @@ darwin_nas_apply(struct darwin_nas_state *state, const void *frame, size_t lengt
 			 * network's, and goes to the log and to a sysctl: up to a zero, and every byte that is not printable
 			 * ASCII a '?' (an escape would act on the console that shows it)
 			 */
-			unsigned n = value[4] < sizeof(next.operator_name) - 1 ? value[4] : sizeof(next.operator_name) - 1, i;
-
 			next.mcc = le16(value);
 			next.mnc = le16(value + 2);
-			for (i = 0; i < n && value[5 + i] != 0; i++) {
-				next.operator_name[i] = value[5 + i] >= 0x20 && value[5 + i] <= 0x7e ? (char)value[5 + i] : '?';
-			}
-			next.operator_name[i] = 0;
+			darwin_printable(next.operator_name, sizeof(next.operator_name), value + 5, value[4]);
 		} else if ((message == 0x4f || message == 0x51) && type == 0x17 && size >= 4) {
 			level = (int16_t)le16(value); radio = 12; signal = true;
 		} else if ((message == 0x4f || message == 0x51) && type == 0x14 && size >= 6 && radio != 12) {

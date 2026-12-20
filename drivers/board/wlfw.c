@@ -46,6 +46,7 @@
 #include <sys/systm.h>
 
 #include "board.h"
+#include "text.h"
 
 #define say darwin_wifi_say
 
@@ -150,19 +151,6 @@ say_repeats(void)
 		say("wifi: %u:   the firmware's indications, each said once above, came: \"init done\" %u times, \"ready\" %u, "
 		    "\"calibration done\" %u\n", wlfw.step, wlfw.init_dones, wlfw.readies, wlfw.cal_dones);
 	}
-}
-
-/* A string of the firmware's, for the log: whatever is no printable character is shown as '?'. */
-static const char *
-printable(char *out, const char *in, size_t size)
-{
-	size_t i;
-
-	for (i = 0; i + 1 < size && in[i] != '\0'; i++) {
-		out[i] = (unsigned char)in[i] >= 0x20 && (unsigned char)in[i] < 0x7f ? in[i] : '?';
-	}
-	out[i] = '\0';
-	return out;
 }
 
 static void
@@ -542,8 +530,8 @@ darwin_wlfw_exchange(uint32_t step)
 	    target.chip_info.chip_family, target.chip_info_valid ? "given" : "not given", board_id, target.board_info_valid ?
 	    "given" : "not given: ath11k takes 0xff", target.soc_info.soc_id, target.soc_info_valid ? "given" : "not given");
 	say("wifi: %u:   firmware version %#x, built \"%s\" (%s); BUILD ID \"%s\" (%s)\n", step, target.fw_version_info.fw_version,
-	    printable(built, target.fw_version_info.fw_build_timestamp, sizeof(built)), target.fw_version_info_valid ? "given" :
-	    "not given", printable(build_id, target.fw_build_id, sizeof(build_id)), target.fw_build_id_valid ? "given" : "not given");
+	    darwin_printable(built, sizeof(built), target.fw_version_info.fw_build_timestamp, sizeof(built)), target.fw_version_info_valid ? "given" :
+	    "not given", darwin_printable(build_id, sizeof(build_id), target.fw_build_id, sizeof(build_id)), target.fw_build_id_valid ? "given" : "not given");
 	say("wifi: %u:   also:%s%s%s%s%s numbers: macs %u, voltage %u mV, time %u Hz, otp %#x, eeprom timeout %u\n", step,
 	    target.num_macs_valid ? " macs" : "", target.voltage_mv_valid ? " voltage" : "", target.time_freq_hz_valid ? " time" : "",
 	    target.otp_version_valid ? " otp" : "", target.eeprom_read_timeout_valid ? " eeprom" : "", target.num_macs,
