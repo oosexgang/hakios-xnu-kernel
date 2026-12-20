@@ -796,6 +796,9 @@ extern id (*hm_orig_fn_name)(id, SEL, NSString *);
 extern id (*hm_orig_fn_constants)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **);
 void hm_library_stand_ins(void);
 
+/* drawable.m */
+void hmd_install(void);
+
 /* ArcturusEngineCA.m */
 BOOL hm_fps_on(void);
 
