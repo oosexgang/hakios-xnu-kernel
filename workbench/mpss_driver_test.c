@@ -89,8 +89,6 @@ uint64_t kvtophys(vm_offset_t va) { return va; }
 void FlushPoC_DcacheRegion(vm_offset_t va __unused, size_t length __unused) { }
 
 /* (what mpss.c calls elsewhere: these scenarios reach none of it, or nothing of it that answers) */
-struct fake_lock darwin_aop_mailbox_lock = { PTHREAD_MUTEX_INITIALIZER }, darwin_smem_alloc_lock = { PTHREAD_MUTEX_INITIALIZER };
-struct fake_lock darwin_rsc_lock = { PTHREAD_MUTEX_INITIALIZER }, darwin_smmu_lock = { PTHREAD_MUTEX_INITIALIZER };
 const uint8_t *darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused)
 {
 	return NULL;
@@ -140,6 +138,7 @@ static struct darwin_board the_board = {
 const struct darwin_board *darwin_board(void) { return &the_board; }
 #include "board/nas.c"
 #include "board/glink.c"                  /* (the engine, for the link of mpss.c) */
+#include "board/soc.c"
 #include "board/qrtr_router.c"
 #include "board/smmu_space.c"
 #define get mpss_get
@@ -237,7 +236,7 @@ glink_queues(void)
 	descriptor_at = smem_item_made(GLINK_ITEM_DESCRIPTOR, 32);
 	ours_at = smem_item_made(GLINK_ITEM_OUR_QUEUE, QUEUE_BYTES);
 	theirs_at = smem_item_made(GLINK_ITEM_THEIR_QUEUE, QUEUE_BYTES);
-	glink.area = smem_area();
+	glink.area = darwin_soc_smem();
 	glink.doorbells = ipcc.base;
 	CHECK(darwin_glink_find(&glink), "the driver finds GLINK's items");
 	ours_read = 0;
