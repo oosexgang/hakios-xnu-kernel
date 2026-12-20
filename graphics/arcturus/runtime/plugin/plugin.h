@@ -733,6 +733,19 @@ struct hm_memoryless_stat {
 	unsigned made, again;           /* for metal_fps: memoryless textures given new memory, and given kept memory */
 	unsigned kept, freed;           /* ... and of those given up, the memory kept and the memory freed for want of room */
 };
+
+/* ============================================================================================================
+ * The command buffer: arcturus-engine's, with Metal's handlers and slot bookkeeping around it
+ * ============================================================================================================ */
+
+/*
+ * Small bytes for a stage -- -setVertexBytes:, -setFragmentBytes:, -setBytes:, the path renderer's cut rectangles -- in
+ * arenas of HM_ARENA_BYTES that a command buffer takes from a pool and gives back when it is freed, its GPU work done.
+ * Each had a buffer of its own before, made through the kernel at about a millisecond: once path_blit's rectangles came
+ * this way that was 25 buffers a frame, and every draw of the home screen paid 70 us for them on average
+ * (logs/063415-run.log: 520 to 546 buffers made in 2 s, 45 before).
+ */
+#define HM_ARENA_BYTES (64 * 1024)
 struct hm_canary {
 	id buffer;                      /* retained */
 	uint64_t offset, hash;
@@ -828,6 +841,10 @@ extern id hm_depth_ring[9];
 extern unsigned hm_depth_at;
 extern unsigned hm_depth_waits;
 extern double hm_depth_waited;
+
+/* arena.m */
+ArcturusBuffer *hm_arena_take(id<MTLDevice> device);
+void hm_arenas_give(NSArray *arenas);
 
 /* ArcturusEngineCA.m */
 BOOL hm_fps_on(void);
