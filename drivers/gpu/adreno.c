@@ -1521,23 +1521,19 @@ gpu_block_stop(void)
 	}
 	adreno_is.rsc_awake = false;
 	if (adreno_is.gmu_space_on) {
-		adreno_space_faulted(&gmu_space);
 		adreno_space_off(&gmu_space, GMU_MATCH);
 		adreno_is.gmu_space_on = false;
 		power_off = true;
 	}
 	if (adreno_is.second_space_on) {
-		adreno_space_faulted(&second_space);
 		adreno_space_off(&second_space, SECOND_MATCH);
 		adreno_is.second_space_on = false;
 	}
 	if (adreno_is.second_stream_on) {
-		put(&adreno_smmu, "smr", SMMU_SMR(SECOND_MATCH), 0);
-		put(&adreno_smmu, "s2cr", SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
+		adreno_stream_off(SECOND_MATCH);
 		adreno_is.second_stream_on = false;
 	}
 	if (adreno_is.core_space_on) {
-		adreno_space_faulted(&core_space);
 		adreno_space_off(&core_space, CORE_MATCH);
 		adreno_is.core_space_on = adreno_is.core_running = false;
 	}
@@ -1579,33 +1575,21 @@ darwin_adreno_quiesce(void)
 		}
 		adreno_is.core_running = false;
 	}
-	/*
-	 * (each stream's match taken away and its stream sent to fault, as space_off() does: a context with its SCTLR alone
-	 * cleared is one whose translation is skipped, and what the core or the GMU still writes would go to the physical
-	 * memory its addresses name -- somebody else's after the run)
-	 */
 	if (adreno_is.gmu_space_on) {
-		wr(adreno_smmu.base + SMMU_SMR(GMU_MATCH), 0);
-		wr(adreno_smmu.base + SMMU_S2CR(GMU_MATCH), SMMU_S2CR_FAULT);
-		wr(adreno_smmu.base + adreno_smmu_context(&gmu_space) + SMMU_CB_SCTLR, 0);
+		adreno_space_cut(&gmu_space, GMU_MATCH);
 		adreno_is.gmu_space_on = false;
 	}
 	/* (the core's second stream goes through context 0 too: sent to fault before that context stops translating) */
 	if (adreno_is.second_stream_on) {
-		wr(adreno_smmu.base + SMMU_SMR(SECOND_MATCH), 0);
-		wr(adreno_smmu.base + SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
+		adreno_stream_cut(SECOND_MATCH);
 		adreno_is.second_stream_on = false;
 	}
 	if (adreno_is.core_space_on) {
-		wr(adreno_smmu.base + SMMU_SMR(CORE_MATCH), 0);
-		wr(adreno_smmu.base + SMMU_S2CR(CORE_MATCH), SMMU_S2CR_FAULT);
-		wr(adreno_smmu.base + adreno_smmu_context(&core_space) + SMMU_CB_SCTLR, 0);
+		adreno_space_cut(&core_space, CORE_MATCH);
 		adreno_is.core_space_on = false;
 	}
 	if (adreno_is.second_space_on) {
-		wr(adreno_smmu.base + SMMU_SMR(SECOND_MATCH), 0);
-		wr(adreno_smmu.base + SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
-		wr(adreno_smmu.base + adreno_smmu_context(&second_space) + SMMU_CB_SCTLR, 0);
+		adreno_space_cut(&second_space, SECOND_MATCH);
 		adreno_is.second_space_on = false;
 	}
 }

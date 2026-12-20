@@ -157,8 +157,6 @@ bool adreno_step_clocks(void);
 #define PTE_ADDRESS             0x0000fffffffff000ull
 #define PTE_GMU                 (PTE_SHARED | PTE_ACCESSED | PTE_NOT_GLOBAL)
 
-#define SMMU_S2CR_FAULT         (2u << 16)
-
 #define SPACE_TABLES            1024            /* 2 GB of addresses, were they all in use */
 
 /* Addresses of the GPU block's own, behind one context of the SMMU: page tables of ours. */
@@ -203,6 +201,9 @@ vm_offset_t adreno_block_uncached(const struct gpu_block *block);
 bool adreno_space_on(struct gpu_space *space, uint32_t match, uint32_t stream);
 bool adreno_space_stream(struct gpu_space *space, uint32_t match, uint32_t stream);
 void adreno_space_off(struct gpu_space *space, uint32_t match);
+void adreno_stream_off(uint32_t match);
+void adreno_stream_cut(uint32_t match); /* both at once and without a word: the kernel is going back to the loader */
+void adreno_space_cut(const struct gpu_space *space, uint32_t match);
 void adreno_smmu_off(uint32_t count);   /* the first COUNT contexts and entries, whoever left them */
 bool adreno_space_faulted(const struct gpu_space *space);       /* says what the SMMU refused; false: nothing */
 
