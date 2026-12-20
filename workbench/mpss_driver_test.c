@@ -212,9 +212,9 @@ static uint32_t descriptor_at, ours_at, theirs_at, ours_read;
 static void
 glink_queues(void)
 {
-	descriptor_at = smem_item_made(ITEM_GLINK_DESCRIPTOR, 32);
-	ours_at = smem_item_made(ITEM_GLINK_OUR_QUEUE, QUEUE_BYTES);
-	theirs_at = smem_item_made(ITEM_GLINK_THEIR_QUEUE, QUEUE_BYTES);
+	descriptor_at = smem_item_made(GLINK_ITEM_DESCRIPTOR, 32);
+	ours_at = smem_item_made(GLINK_ITEM_OUR_QUEUE, QUEUE_BYTES);
+	theirs_at = smem_item_made(GLINK_ITEM_THEIR_QUEUE, QUEUE_BYTES);
 	CHECK(glink_find(), "the driver finds GLINK's items");
 	ours_read = 0;
 }

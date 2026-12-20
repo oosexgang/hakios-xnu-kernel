@@ -297,9 +297,9 @@ smem_set_u32(uint32_t offset, uint32_t value)
 static void
 glink_queues(void)
 {
-	descriptor_at = smem_item_made(ITEM_GLINK_DESCRIPTOR, NULL, 32);
-	ours_at = smem_item_made(ITEM_GLINK_OUR_QUEUE, NULL, QUEUE_BYTES);
-	theirs_at = smem_item_made(ITEM_GLINK_THEIR_QUEUE, NULL, QUEUE_BYTES);
+	descriptor_at = smem_item_made(GLINK_ITEM_DESCRIPTOR, NULL, 32);
+	ours_at = smem_item_made(GLINK_ITEM_OUR_QUEUE, NULL, QUEUE_BYTES);
+	theirs_at = smem_item_made(GLINK_ITEM_THEIR_QUEUE, NULL, QUEUE_BYTES);
 	CHECK(glink_find(), "the driver finds GLINK's items");
 	ours_read = 0;
 }

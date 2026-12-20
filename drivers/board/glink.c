@@ -94,17 +94,17 @@ bool
 darwin_glink_reset(struct glink_link *link)
 {
 	if (!glink_find_descriptor(link)) {
-		printf("%s: glink: the descriptor (item %u) is not there: nothing to reset\n", link->who, GLINK_ITEM_DESCRIPTOR);
+		link->say("%s: glink: the descriptor (item %u) is not there: nothing to reset\n", link->who, GLINK_ITEM_DESCRIPTOR);
 		return false;
 	}
-	printf("%s: glink: the descriptor at +%#x: our queue read to %#x and written to %#x, theirs read to %#x and written to %#x\n",
+	link->say("%s: glink: the descriptor at +%#x: our queue read to %#x and written to %#x, theirs read to %#x and written to %#x\n",
 	    link->who, link->descriptor, glink_mark(link, GLINK_OUR_TAIL), glink_mark(link, GLINK_OUR_HEAD),
 	    glink_mark(link, GLINK_THEIR_TAIL), glink_mark(link, GLINK_THEIR_HEAD));
 	if (glink_mark(link, GLINK_OUR_HEAD) != 0 || glink_mark(link, GLINK_THEIR_TAIL) != 0) {
 		glink_mark_set(link, GLINK_OUR_HEAD, 0);
 		glink_mark_set(link, GLINK_THEIR_TAIL, 0);
 		darwin_barrier();
-		printf("%s: glink: our two marks there (+4, +8) are zero now\n", link->who);
+		link->say("%s: glink: our two marks there (+4, +8) are zero now\n", link->who);
 	}
 	return true;
 }
@@ -206,13 +206,13 @@ glink_say(struct glink_link *link, unsigned command, uint32_t param1, uint32_t p
 			how = ": no room in our queue yet, sent once there is";
 		} else {
 			link->pending_lost++;
-			printf("%s: glink: > %s %u %#x: NO ROOM IN OUR QUEUE, not sent\n", link->who, glink_name(command), param1, param2);
+			link->say("%s: glink: > %s %u %#x: NO ROOM IN OUR QUEUE, not sent\n", link->who, glink_name(command), param1, param2);
 			return;
 		}
 	}
 	if (link->trace > 0) {
 		link->trace--;
-		printf("%s: glink: > %s %u %#x%s\n", link->who, glink_name(command), param1, param2, how);
+		link->say("%s: glink: > %s %u %#x%s\n", link->who, glink_name(command), param1, param2, how);
 	}
 }
 
@@ -291,7 +291,7 @@ glink_heard_open(struct glink_link *link, const struct glink_message *message, c
 	}
 	darwin_printable(name, GLINK_NAME_MAX + 1, name, GLINK_NAME_MAX + 1);
 	if (channel == NULL) {
-		printf("%s: glink: they open \"%s\" as their channel %u: left unanswered, nobody here speaks it\n", link->who, name,
+		link->say("%s: glink: they open \"%s\" as their channel %u: left unanswered, nobody here speaks it\n", link->who, name,
 		    message->param1);
 		for (unsigned i = 0; i < countof(link->others); i++) {
 			if (link->others[i][0] == 0) {
@@ -301,7 +301,7 @@ glink_heard_open(struct glink_link *link, const struct glink_message *message, c
 		}
 		return;
 	}
-	printf("%s: glink: they open \"%s\" as their channel %u: acknowledged, and opened from our side as channel %u\n", link->who,
+	link->say("%s: glink: they open \"%s\" as their channel %u: acknowledged, and opened from our side as channel %u\n", link->who,
 	    name, message->param1, channel->ours);
 	channel->theirs = message->param1;
 	glink_say(link, GLINK_OPEN_ACK, channel->theirs, 0, NULL, 0);
@@ -371,7 +371,7 @@ glink_keep(struct glink_link *link, struct glink_channel *channel, const uint8_t
 	struct glink_packet *packet = kalloc_data(sizeof(*packet) + length, Z_WAITOK);
 
 	if (packet == NULL) {
-		printf("%s: glink: NO MEMORY for a packet of %u bytes on \"%s\": lost\n", link->who, length, channel->name);
+		link->say("%s: glink: NO MEMORY for a packet of %u bytes on \"%s\": lost\n", link->who, length, channel->name);
 		return;
 	}
 	packet->next = NULL;
@@ -392,12 +392,12 @@ glink_take_data(struct glink_link *link, struct glink_channel *channel, const st
 	const uint32_t i = message->param2 - 1;
 
 	if (channel == NULL || i >= channel->our_intent_count) {
-		printf("%s: glink: < data of %u bytes on channel %u for intent %u: NOT OURS, dropped\n", link->who, piece, message->param1,
+		link->say("%s: glink: < data of %u bytes on channel %u for intent %u: NOT OURS, dropped\n", link->who, piece, message->param1,
 		    message->param2);
 		return false;
 	}
 	if (!channel->our_intents[i].dropping && piece > channel->our_intents[i].size - channel->our_intents[i].fill) {
-		printf("%s: glink: < data of %u bytes on channel %u for intent %u: TOO MUCH, the packet dropped\n", link->who, piece,
+		link->say("%s: glink: < data of %u bytes on channel %u for intent %u: TOO MUCH, the packet dropped\n", link->who, piece,
 		    message->param1, message->param2);
 		channel->our_intents[i].dropping = true;
 	}
@@ -440,7 +440,7 @@ glink_heard_close(struct glink_link *link, const struct glink_message *message)
 	if (channel == NULL) {
 		return;
 	}
-	printf("%s: glink: THEY CLOSE \"%s\": closed from our side too, to be opened afresh if they open it again\n", link->who,
+	link->say("%s: glink: THEY CLOSE \"%s\": closed from our side too, to be opened afresh if they open it again\n", link->who,
 	    channel->name);
 	if (channel->asked) {
 		glink_say(link, GLINK_CLOSE, channel->ours, 0, NULL, 0);
@@ -467,7 +467,7 @@ glink_opened(struct glink_link *link)
 		}
 		channel->open = true;
 		channel->openings++;
-		printf("%s: glink: THE CHANNEL \"%s\" IS OPEN both ways (ours %u, theirs %u); telling them our intents\n", link->who,
+		link->say("%s: glink: THE CHANNEL \"%s\" IS OPEN both ways (ours %u, theirs %u); telling them our intents\n", link->who,
 		    channel->name, channel->ours, channel->theirs);
 		for (unsigned i = 0; i < countof(channel->intents); i++) {
 			for (uint32_t n = 0; n < channel->intents[i].count; n++) {
@@ -594,7 +594,7 @@ glink_pump(struct glink_link *link)
 		 */
 		whole = glink_message_length(&message, piece[0]);
 		if (whole > link->theirs_size - 8) {
-			printf("%s: glink: A MESSAGE OF %llu BYTES (%s %u %#x): not believed, and nothing more is read\n", link->who,
+			link->say("%s: glink: A MESSAGE OF %llu BYTES (%s %u %#x): not believed, and nothing more is read\n", link->who,
 			    (unsigned long long)whole, glink_name(message.command), message.param1, message.param2);
 			link->broken = true;
 			return;
@@ -605,10 +605,10 @@ glink_pump(struct glink_link *link)
 		link->heard++;
 		if (link->trace > 0 && !data && message.command != GLINK_INTENT && message.command != GLINK_DONE_REUSE) {
 			link->trace--;
-			printf("%s: glink: < %s %u %#x\n", link->who, glink_name(message.command), message.param1, message.param2);
+			link->say("%s: glink: < %s %u %#x\n", link->who, glink_name(message.command), message.param1, message.param2);
 		}
 		if (!glink_heard(link, &message, (uint32_t)whole, piece)) {
-			printf("%s: glink: A MESSAGE THIS DOES NOT KNOW (%u, %u, %#x): nothing more is read\n", link->who, message.command,
+			link->say("%s: glink: A MESSAGE THIS DOES NOT KNOW (%u, %u, %#x): nothing more is read\n", link->who, message.command,
 			    message.param1, message.param2);
 			link->broken = true;
 			return;
@@ -778,7 +778,7 @@ darwin_glink_show(struct glink_link *link)
 	const uint32_t head = glink_mark(link, GLINK_THEIR_HEAD), tail = glink_mark(link, GLINK_THEIR_TAIL);
 	struct glink_message message;
 
-	printf("%s: glink: our queue has %u bytes at +%#x, written to %#x and read by them to %#x; theirs %u at +%#x, written to %#x, "
+	link->say("%s: glink: our queue has %u bytes at +%#x, written to %#x and read by them to %#x; theirs %u at +%#x, written to %#x, "
 	    "read by us to %#x\n", link->who, link->ours_size, link->ours, glink_mark(link, GLINK_OUR_HEAD),
 	    glink_mark(link, GLINK_OUR_TAIL), link->theirs_size, link->theirs, head, tail);
 	if (tail != 0 || head >= link->theirs_size) {
@@ -796,7 +796,7 @@ darwin_glink_show(struct glink_link *link)
 		} else if (message.command == GLINK_DATA || message.command == GLINK_DATA_MORE) {
 			glink_peek(link, &piece, at + 8, sizeof(piece));
 		}
-		printf("%s: glink:   in their queue at %#x: %s %u %#x %s\n", link->who, at, glink_name(message.command), message.param1,
+		link->say("%s: glink:   in their queue at %#x: %s %u %#x %s\n", link->who, at, glink_name(message.command), message.param1,
 		    message.param2, name);
 		whole = glink_message_length(&message, piece);
 		if (whole > head - at) {
