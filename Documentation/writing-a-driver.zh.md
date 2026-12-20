@@ -38,6 +38,7 @@
 | `board/cache.h` | 另一个总线主设备绕过缓存读写的内存：`darwin_cache_clean()`、`darwin_cache_flush()`、`darwin_cache_invalidate()`；`darwin_barrier()`。在主机上只约束编译器。 | — |
 | `board/tlmm.h` | SoC 的引脚：`gpio_configure()`、`gpio_output()`、`gpio_set()`、`gpio_get()`。 | SoC 文件的 `pins { }` |
 | `board/qcom_cc.h` | 时钟控制器的 branch、投票、RCG、电源域和复位，按 Linux 中高通的时钟驱动（drivers/clk/qcom）的方式切换，每次修改都记入日志：`darwin_cc_undo()` 把原来的状态恢复回去。 | SoC 文件（控制器在哪里）；驱动（哪个寄存器是哪个时钟） |
+| `board/rcg.h` | 由寄存器算出串行引擎时钟发生器给出的频率：`rcg_rate()`。 | |
 | `board/i2c_gpio.h` | 在其中两个引脚上手工实现的 I2C，用于这里没有人驱动的总线上的部件：获取和释放总线、起始条件、发送一个字节、接收一个字节。 | — |
 | `board/spmi.h` | 通过仲裁器访问 PMIC：查找通道、一次读、一次写、状态的含义。在 `darwin_spmi_lock()` 之下进行。 | `spmi { }` |
 | `board/cmd_db.h` | 按名称查找 RPMh 的资源：供电轨及其电平、稳压器、总线时钟管理器。 | `rpmh { }` |

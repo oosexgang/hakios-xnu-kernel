@@ -102,7 +102,7 @@ reg）；两者都能读取。
 | `board/smem.h`、`smp2p.h`、`glink.h`、`qrtr_frame.h`、`mdt.h`、`scm.h` | `ipc { smem, smem-size, smem-lock }`（用于 `smem.h`） | Linux 中高通的格式和协议：共享内存、SMP2P、GLINK、QRTR、拆分的固件镜像、TrustZone 调用。不涉及任何芯片的寄存器 | 无需处理；哪个处理器、哪个镜像、哪个 TrustZone 编号由各个驱动决定 |
 | `board/smmu.h` | `smmu { apps }`，以及各部件的流 | Arm MMU-500（设备树中的 `qcom,qsmmu-v500`、`qcom,...-smmu-500`、`arm,mmu-500`） | 流由芯片决定：各部件节点的 `iommus` |
 | `board/cpufreq_hw.h` | `cpufreq { }` | EPSS 或 OSM 的布局 | 见上文“核心的调频模块” |
-| `board/geni_spi.h` | 板子的 `touch { serial-engine }` | Linux `qcom-geni-se.c` 所驱动的 QUPv3 串行引擎（GENI），以及引擎时钟的来源：晶振、600 MHz 的 GPLL0 及其一半（`rcg_rate()`） | 如果芯片的 GCC 用别的来源给引擎供时钟，需要把它们加进 `rcg_rate()`：`tools/qupclocks.py` 会显示芯片 `gcc-CODENAME.c` 中该引擎的时钟 |
+| `board/geni_spi.h` | 板子的 `touch { serial-engine }` | Linux `qcom-geni-se.c` 所驱动的 QUPv3 串行引擎（GENI），以及引擎时钟的来源：晶振、600 MHz 的 GPLL0 及其一半（`board/rcg.h` 中的 `rcg_rate()`） | 如果芯片的 GCC 用别的来源给引擎供时钟，需要把它们加进 `rcg_rate()`：`tools/qupclocks.py` 会显示芯片 `gcc-CODENAME.c` 中该引擎的时钟 |
 
 ## 点亮一颗芯片
 
