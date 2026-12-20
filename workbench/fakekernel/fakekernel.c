@@ -998,6 +998,14 @@ fake_sysctl_out(struct sysctl_req *req, const void *data, size_t size)
 	return 0;
 }
 
+int
+fake_sysctl_string SYSCTL_HANDLER_ARGS
+{
+	(void)oidp;
+	(void)arg2;
+	return fake_sysctl_out(req, arg1, strlen(arg1) + 1);
+}
+
 uint32_t
 get(const char *name)
 {

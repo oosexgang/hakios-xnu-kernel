@@ -215,6 +215,8 @@ int fake_sysctl_in(struct sysctl_req *req, void *data, size_t size);
 #define SYSCTL_PROC(parent, nbr, name, access, ptr, arg, handler, fmt, descr) FAKE_OID(parent, name, 0, ptr, arg, handler, access)
 #define SYSCTL_UINT(parent, nbr, name, access, ptr, val, descr) FAKE_OID(parent, name, 1, (void *)(ptr), val, NULL, access)
 #define SYSCTL_INT(parent, nbr, name, access, ptr, val, descr) FAKE_OID(parent, name, 2, (void *)(ptr), val, NULL, access)
+int fake_sysctl_string SYSCTL_HANDLER_ARGS;
+#define SYSCTL_STRING(parent, nbr, name, access, text, size, descr) FAKE_OID(parent, name, 0, text, size, fake_sysctl_string, access)
 #define SYSCTL_QUAD(parent, nbr, name, access, ptr, descr) FAKE_OID(parent, name, 3, (void *)(ptr), 0, NULL, access)
 #define SYSCTL_DECL(name) extern int fake_unused_decl_##name
 
