@@ -1290,7 +1290,7 @@ step_image(void)
 	printf("wifi: %u: %llu bytes written and %llu cleared; read back, %llu words or bytes differ\n", step, written, cleared,
 	    wrong);
 	darwin_barrier();
-	ml_io_unmap((vm_offset_t)dsp_memory, WPSS_MEMORY_SIZE);
+	darwin_io_unmap((vm_offset_t)dsp_memory, WPSS_MEMORY_SIZE);
 	image_written = wrong == 0;
 	return image_written;
 }
@@ -1942,7 +1942,7 @@ step_registers(void)
 		sleep_ms(i == 0 ? pause_ms : 50);
 		printf("wifi: %u: THE RADIO'S %s (%#x) = %#x\n", step, words[i].name, radio.phys + at, rd(radio.base + at));
 	}
-	ml_io_unmap(radio.base, radio.size);
+	darwin_io_unmap(radio.base, radio.size);
 	return true;
 }
 

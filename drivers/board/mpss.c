@@ -149,7 +149,7 @@ static void
 give_back(struct block *b)
 {
 	if (b->base != 0) {
-		ml_io_unmap(trunc_page(b->base), round_page(b->size + (b->phys & PAGE_MASK)));
+		darwin_io_unmap(b->base, b->size);
 		b->base = 0;
 	}
 }
@@ -873,7 +873,7 @@ step_image(void)
 	printf("mpss: %u: %u segments, %llu bytes written and %llu cleared in %llu ms; read back, %llu words or bytes differ\n", step,
 	    image.segments, written, cleared, (now_us() - began) / 1000, wrong);
 	darwin_barrier();
-	ml_io_unmap((vm_offset_t)dsp_memory, image.size);
+	darwin_io_unmap((vm_offset_t)dsp_memory, image.size);
 	image_written = wrong == 0;
 	image_forget();                         /* (it is in the modem's memory now: what was read of the root, given back) */
 	return image_written;
@@ -1314,7 +1314,7 @@ ipa_firmware_load(void)
 		}
 	}
 	darwin_barrier();
-	ml_io_unmap((vm_offset_t)memory, size);
+	darwin_io_unmap((vm_offset_t)memory, size);
 	result = scm("to authenticate the IPA's image and start it", SCM_PAS_AUTH_AND_RESET, SCM_ONE_VALUE, PAS_IPA, 0, 0, 0, &answer);
 	if (result != 0 || answer != 0) {
 		printf("mpss: %u: TRUSTZONE DOES NOT START THE IPA'S FIRMWARE (%d, %#llx)\n", step, result, answer);

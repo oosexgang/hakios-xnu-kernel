@@ -111,25 +111,25 @@ files(uint32_t at, uint32_t flags)
 
 /* ---- the memory, and TrustZone ------------------------------------------------------------------------------------------- */
 
-static uint8_t dsp_memory[ROOM] __attribute__((aligned(16)));
+static uint8_t dsp_memory[ROOM + PAGE_SIZE] __attribute__((aligned(PAGE_SIZE)));
 static bool no_map;
 static unsigned maps;
 
 vm_offset_t
 ml_io_map_unmappable(vm_offset_t phys, vm_size_t size, unsigned int flags __unused)
 {
-	CHECK(phys == MEMORY && size <= ROOM, "%#lx, %#lx bytes", (unsigned long)phys, (unsigned long)size);
+	CHECK((phys == MEMORY || phys == MEMORY + 0x2000) && size <= ROOM, "%#lx, %#lx bytes", (unsigned long)phys, (unsigned long)size);
 	if (no_map) {
 		return 0;
 	}
 	maps++;
-	return (vm_offset_t)dsp_memory;
+	return (vm_offset_t)dsp_memory + (phys & PAGE_MASK);
 }
 
 void
-ml_io_unmap(vm_offset_t address, vm_size_t size __unused)
+ml_io_unmap(vm_offset_t address, vm_size_t size)
 {
-	CHECK(address == (vm_offset_t)dsp_memory, "another");
+	CHECK(address == (vm_offset_t)dsp_memory && (size & PAGE_MASK) == 0 && size != 0, "the whole pages it lies in");
 	maps--;
 }
 
@@ -159,7 +159,7 @@ kmem_free(void *map __unused, vm_offset_t address, vm_size_t size)
 uint64_t kvtophys(vm_offset_t va) { return va; }
 
 static uint64_t refused;                        /* the call TrustZone says no to */
-static uint64_t told_size;
+static uint64_t told_size, the_memory = MEMORY;
 static unsigned starts, stops;
 
 static int32_t
@@ -172,7 +172,7 @@ trustzone(const char *what, uint64_t function, uint64_t arguments, uint64_t firs
 		CHECK(memcmp(metadata, header, TABLE_END) == 0 && metadata[TABLE_END] == 1 &&
 		    metadata[TABLE_END + HASHES - 1] == (uint8_t)HASHES && metadata[TABLE_END + HASHES] == 0, "the table, then the hashes");
 	} else if (function == SCM_PAS_MEM_SETUP) {
-		CHECK(arguments == SCM_THREE_VALUES && second == MEMORY, "the place");
+		CHECK(arguments == SCM_THREE_VALUES && second == the_memory, "the place");
 		told_size = third;
 	} else if (function == SCM_PAS_AUTH_AND_RESET) {
 		CHECK(arguments == SCM_ONE_VALUE && metadata_held && maps == 0, "the header still there, the memory left alone");
@@ -248,6 +248,18 @@ moved(void)
 	CHECK(!darwin_mdt_read(&image, "fw", "p") && nothing_held(), "not to be moved");
 	files(MEMORY + 0x1000, 0);
 	CHECK(!darwin_mdt_read(&image, "fw", "p") && strstr(log_text, "lowest") != NULL && nothing_held(), "not at the beginning: %s", log_text);
+}
+
+/* Its memory begins inside one of this kernel's pages: TrustZone's are smaller. */
+static void
+inside_a_page(void)
+{
+	files(MEMORY + 0x2000, 0);
+	memset(dsp_memory, 0xee, sizeof(dsp_memory));
+	image.memory = the_memory = MEMORY + 0x2000;
+	CHECK(darwin_mdt_read(&image, "fw", "p") && darwin_mdt_introduce(&image) && darwin_mdt_place(&image) && maps == 0, "%s", log_text);
+	CHECK(dsp_memory[0x1fff] == 0xee && dsp_memory[0x2000] == 0x22 && dsp_memory[0x3000] == 0x33, "where it begins");
+	darwin_mdt_release(&image);
 }
 
 /* Where the hashes are: behind the table, in the header's file at their offset, or in a file of their own. */
@@ -333,7 +345,7 @@ int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
-		{ "started", started }, { "moved", moved }, { "hashes", hashes }, { "refusals", refusals }, { "trustzone_says_no", trustzone_says_no },
+		{ "started", started }, { "moved", moved }, { "inside_a_page", inside_a_page }, { "hashes", hashes }, { "refusals", refusals }, { "trustzone_says_no", trustzone_says_no },
 	};
 
 	if (argc < 2) {

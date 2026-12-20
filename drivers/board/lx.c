@@ -111,7 +111,7 @@ lx_os_radio_memory(unsigned long size, unsigned long long *address)
 		/* (given back as it was had: the memory in one piece, the early pool for the next try, the second view) */
 		say("lx: the radio cannot be shown %lu bytes of ours: given back\n", size);
 		if (uncached != 0) {
-			ml_io_unmap(uncached, size);
+			darwin_io_unmap(uncached, size);
 		}
 		if (early) {
 			lx_early_pool = cached;

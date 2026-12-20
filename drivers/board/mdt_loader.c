@@ -308,7 +308,7 @@ darwin_mdt_place(struct darwin_mdt_image *image)
 		wrong += differ;
 	}
 	darwin_barrier();
-	ml_io_unmap((vm_offset_t)memory, image->size);
+	darwin_io_unmap((vm_offset_t)memory, image->size);
 	image->say("%s: %u segments in their place, %llu bytes written and %llu cleared; read back, %llu words or bytes differ\n", image->who,
 	    image->segments, written, cleared, wrong);
 	image->placed = wrong == 0;
