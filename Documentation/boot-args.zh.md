@@ -37,23 +37,23 @@
 | 参数 | 作用 | 读取它的文件 |
 | --- | --- | --- |
 | `cpus=1` | 只用一个核心启动。这是 XNU 自己的参数；第一次启动用它，之后再用全部核心。 | XNU |
-| `fb_scan=1` | 命令模式面板按面板自己的刷新写入画面，默认开启。 | `iokit/Kernel/MiniIOMobileFramebuffer.cpp` |
-| `backlight=1`、`backlight=2` | 1 只读取 DSI 控制器的版本和状态并记录日志；2 通过 DCS 设置亮度。 | `bsd/dev/board/backlight.c` |
-| `thermal=1`、`thermal=2` | 1（默认）只查看，每十秒记录一次最高温度，什么也不写；2 在过热时限制 CPU 频率。 | `bsd/dev/board/thermal.c` |
-| `cpufreq=1` | 让每个核心分组运行在频率表中的一行上。没有它，所有核心都在 300 MHz。之后加上 `thermal=2`。 | `bsd/dev/board/cpufreq.c` |
-| `cpuload=MS` | 每 MS 毫秒把每个核心的繁忙程度写进加载器的日志。 | `bsd/dev/board/bench.c` |
-| `ddr=1`、`ddr=2` | 1 只读取命令数据库中内存总线的时钟管理器；2（与 `cpufreq=1` 一起）为带宽投票。 | `bsd/dev/board/ddr.c` |
-| `buttons=1` | 读取 PMIC 上的按键并记录每次按下和松开。这个驱动只读取。 | `bsd/dev/board/buttons.c` |
-| `battery=1` | 读取手机常驻 UEFI 报告的电池状态（功能 `battery-uefi`）。 | `bsd/dev/board/battery.c` |
-| `touchscreen=-1`、`touchscreen=1` | -1 只查看引脚和芯片的身份，什么也不改；1 给触摸控制器上电、复位并读取触摸。 | `bsd/dev/board/goodix.c`、`fts.c`、`touch_spi.c`、`ft5x06.c` |
-| `ft5x06_steps=N` | FT5x06 系列的启动在第 N 步之后停止，并关闭为这几步打开的电源。 | `bsd/dev/board/ft5x06.c` |
-| `touch_maker=NAME` | `synaptics` 或 `novatek`：`touch-spi` 先问哪一个（加载器按手机的设备树给出）。 | `bsd/dev/board/touch_spi.c` |
-| `touch_fw=NAME` | 发送给 Novatek 控制器的固件文件，从加载器由手机读出的文件中选取。 | `bsd/dev/board/touch_spi.c` |
-| `adsp=1` | 启动音频 DSP；声音（`sound=N`）、麦克风（`mic=N`）和传感器（`sensors=N`）都需要它。 | `bsd/dev/board/adsp.c` |
-| `gpu=1` | 启动 GPU，交给窗口服务器绘制；需要小镜像中有 GPU 的固件。显示画面不需要它。 | `bsd/dev/board/adreno.c` |
-| `bt=-1`、`bt=1`、`bt=2` | -1 只读取并记录；1 上电并读取控制器的版本，运行结束时断电；2 把控制器交给 Darwin（bluetoothd）。 | `bsd/dev/board/bt_uart.c`、`bt_wcn6750.c` |
-| `wifi=1` | 启动 Wi-Fi 的全部所需步骤，把站点交给 Darwin。 | `bsd/dev/board/wifi.c` |
-| `ufs_write=1` | 只有移植自己的分区（`/dev/rufs_darwin`）接受写入，且只接受整块；需要板级文件中的 `storage { }`。 | `bsd/dev/board/ufs.c` |
+| `fb_scan=1` | 命令模式面板按面板自己的刷新写入画面，默认开启。 | `drivers/iokit/MiniIOMobileFramebuffer.cpp` |
+| `backlight=1`、`backlight=2` | 1 只读取 DSI 控制器的版本和状态并记录日志；2 通过 DCS 设置亮度。 | `drivers/board/backlight.c` |
+| `thermal=1`、`thermal=2` | 1（默认）只查看，每十秒记录一次最高温度，什么也不写；2 在过热时限制 CPU 频率。 | `drivers/board/thermal.c` |
+| `cpufreq=1` | 让每个核心分组运行在频率表中的一行上。没有它，所有核心都在 300 MHz。之后加上 `thermal=2`。 | `drivers/board/cpufreq.c` |
+| `cpuload=MS` | 每 MS 毫秒把每个核心的繁忙程度写进加载器的日志。 | `drivers/board/bench.c` |
+| `ddr=1`、`ddr=2` | 1 只读取命令数据库中内存总线的时钟管理器；2（与 `cpufreq=1` 一起）为带宽投票。 | `drivers/board/ddr.c` |
+| `buttons=1` | 读取 PMIC 上的按键并记录每次按下和松开。这个驱动只读取。 | `drivers/board/buttons.c` |
+| `battery=1` | 读取手机常驻 UEFI 报告的电池状态（功能 `battery-uefi`）。 | `drivers/board/battery.c` |
+| `touchscreen=-1`、`touchscreen=1` | -1 只查看引脚和芯片的身份，什么也不改；1 给触摸控制器上电、复位并读取触摸。 | `drivers/board/goodix.c`、`fts.c`、`touch_spi.c`、`ft5x06.c` |
+| `ft5x06_steps=N` | FT5x06 系列的启动在第 N 步之后停止，并关闭为这几步打开的电源。 | `drivers/board/ft5x06.c` |
+| `touch_maker=NAME` | `synaptics` 或 `novatek`：`touch-spi` 先问哪一个（加载器按手机的设备树给出）。 | `drivers/board/touch_spi.c` |
+| `touch_fw=NAME` | 发送给 Novatek 控制器的固件文件，从加载器由手机读出的文件中选取。 | `drivers/board/touch_spi.c` |
+| `adsp=1` | 启动音频 DSP；声音（`sound=N`）、麦克风（`mic=N`）和传感器（`sensors=N`）都需要它。 | `drivers/board/adsp.c` |
+| `gpu=1` | 启动 GPU，交给窗口服务器绘制；需要小镜像中有 GPU 的固件。显示画面不需要它。 | `drivers/board/adreno.c` |
+| `bt=-1`、`bt=1`、`bt=2` | -1 只读取并记录；1 上电并读取控制器的版本，运行结束时断电；2 把控制器交给 Darwin（bluetoothd）。 | `drivers/board/bt_uart.c`、`bt_wcn6750.c` |
+| `wifi=1` | 启动 Wi-Fi 的全部所需步骤，把站点交给 Darwin。 | `drivers/board/wifi.c` |
+| `ufs_write=1` | 只有移植自己的分区（`/dev/rufs_darwin`）接受写入，且只接受整块；需要板级文件中的 `storage { }`。 | `drivers/board/ufs.c` |
 | `memfloor=MB` | 几个系统守护进程内存限制的下限；`memfloor=0` 关闭它。 | `bsd/kern/kern_exec.c` |
 
 各个级别的确切含义以原文表格中的注释为准。

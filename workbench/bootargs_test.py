@@ -65,9 +65,18 @@ class Repository(unittest.TestCase):
 
     def test_the_arguments_of_the_newer_drivers_are_described(self):
         found = bootargs.collect()
-        for file, name in (('bsd/dev/board/backlight.c', 'backlight'), ('bsd/dev/board/thermal.c', 'thermal'),
-                           ('bsd/dev/board/thermal.c', 'th_trip')):
+        for file, name in (('drivers/board/backlight.c', 'backlight'), ('drivers/board/thermal.c', 'thermal'),
+                           ('drivers/board/thermal.c', 'th_trip')):
             self.assertTrue(found[file][name], f'{name} in {file} has no description')
+
+
+    def test_a_file_is_named_by_a_path_that_is_there(self):
+        # (ours as the repository has it; of Apple's only the patches' names are known here)
+        patched = set()
+        for patch in bootargs.PATCHES.glob('*.patch'):
+            patched |= {line[6:] for line in patch.read_text(errors='replace').split('\n') if line.startswith('+++ b/')}
+        for file in bootargs.collect():
+            self.assertTrue((bootargs.ROOT / file).is_file() or file in patched, file)
 
 
 if __name__ == '__main__':
