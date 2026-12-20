@@ -323,6 +323,11 @@ faults(void)
 	CHECK(darwin_smmu_find(&b) && darwin_smmu_on(&b) && !darwin_smmu_faults(&b, "at first"), "none");
 	*at(BANK_AT(b.context) + SMMU_CB_FSR) = 2;
 	CHECK(darwin_smmu_faults(&b, "then") && !darwin_smmu_faults(&b, "after"), "one, said once");
+	*at(SMMU_AT + SMMU_SGFSR) = 2;
+	*at(SMMU_AT + SMMU_SGFSYNR1) = 0x1c00;
+	CHECK(!darwin_smmu_faults(&b, "whose"), "a stream nobody knew, and not ours");
+	*at(SMMU_AT + SMMU_SGFSYNR1) = 0x1801;
+	CHECK(darwin_smmu_faults(&b, "ours") && !darwin_smmu_faults(&b, "after"), "ours, said once");
 	no_memory = true;
 	CHECK(b.tables_made >= 3, "tables made: %u", b.tables_made);
 	for (unsigned n = 0; n < 8; n++) {
