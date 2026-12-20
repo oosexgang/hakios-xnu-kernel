@@ -8,7 +8,6 @@
 #include <stdbool.h>
 #include <sys/types.h>
 
-void darwin_virtio_blk_init(void);
 bool darwin_virtio_blk_dev(dev_t dev);    /* one of its devices */
 
 #endif /* _SYS_DARWIN_VIRTIO_BLK_H_ */

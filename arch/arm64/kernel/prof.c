@@ -24,6 +24,7 @@
 #include <vm/vm_map_xnu.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
+#include <sys/board/drivers.h>
 
 extern char *proc_name_address(void *p);
 extern lck_mtx_t tasks_threads_lock;
@@ -444,8 +445,6 @@ prof_all_thread(__unused void *arg, __unused wait_result_t wr)
 		}
 	}
 }
-
-void darwin_prof_start(void);
 
 void
 darwin_prof_start(void)

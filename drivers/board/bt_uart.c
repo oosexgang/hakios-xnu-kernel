@@ -11,6 +11,7 @@
 #include <kern/thread.h>
 #include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/drivers.h>
 #include <sys/board/bt.h>
 #include <sys/board/input.h>
 #include <sys/errno.h>

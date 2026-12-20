@@ -22,6 +22,7 @@
 #include <sys/fcntl.h>
 #include <sys/kauth.h>
 #include <sys/proc.h>
+#include <sys/board/drivers.h>
 #include <sys/board/input.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
@@ -118,7 +119,6 @@ exit_hold_elapsed(__unused thread_call_param_t p0, __unused thread_call_param_t 
  * The modem is shut down first, as at the end of a run.
  */
 extern void psci_system_reset(void);
-extern void darwin_mpss_stop(void);
 
 static int
 sysctl_restart_phone SYSCTL_HANDLER_ARGS

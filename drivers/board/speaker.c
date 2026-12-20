@@ -76,6 +76,7 @@
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>
 #include <sys/systm.h>
+#include <sys/board/drivers.h>
 #include <sys/board/audio.h>
 
 #include "kernel.h"

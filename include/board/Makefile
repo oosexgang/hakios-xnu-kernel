@@ -10,6 +10,7 @@ include $(MakeInc_def)
 # programs' side of these. Nothing is installed: they are the kernel's own.
 EXPORT_MI_LIST = \
 	battery.h \
+	drivers.h \
 	gpu.h
 
 EXPORT_MI_DIR = sys/board

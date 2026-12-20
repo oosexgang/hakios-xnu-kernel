@@ -265,7 +265,7 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
  #include <net/if_ether.h>               /* for ether_family_init() */
  #include <net/if_gif.h>                 /* for gif_init() */
  #include <miscfs/devfs/devfsdefs.h>     /* for devfs_kernel_mount() */
-+#include <sys/board/input.h>          /* darwin_drivers_init() */
++#include <sys/board/drivers.h>
  #include <vm/vm_kern.h>                 /* for kmem_suballoc() */
  #include <sys/proc_uuid_policy.h>       /* proc_uuid_policy_init() */
  #include <netinet/flow_divert.h>        /* flow_divert_init() */

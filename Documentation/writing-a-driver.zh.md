@@ -21,7 +21,7 @@
 | 说出它在做什么 | `darwin_say()` 立即在加载器的日志中写一行（手机运行时就能读到），也写入内核的日志。这些行也是测试所检查的内容。 | 每一处 `darwin_say()` |
 | 不拖住启动 | 需要等待的工作放进驱动自己的线程。 | `kernel_thread_start()` |
 | 先声明等待，再看一次 | 一个睡到被唤醒为止的线程，会先读取自己的状态，然后睡眠。在这两者之间到来的唤醒不会唤醒任何人。所以：`assert_wait()`，再看一次唤醒可能改变的东西，如果确实变了就 `clear_wait()` 并重新来过，然后才 `thread_block()`。带超时的等待（`assert_wait_timeout()`）最坏只是迟到；不带超时的则会一直睡下去。 | 示例中没有；见 `board/backlight.c`（`pokes`）、`board/lx.c` |
-| 让硬件恢复原状 | 返回加载器时，每个驱动都要撤销它做过的事。这一过程中不能睡眠，也不能获取锁。 | `example_led_quiesce()` |
+| 让硬件恢复原状 | 返回加载器时，每个驱动都要撤销它做过的事。这一过程中不能睡眠，也不能获取锁。它的函数是 `bsd/dev/board/drivers.c` 中 `endings[]` 的一行。 | `example_led_quiesce()` |
 
 ## 驱动可以使用什么
 
@@ -97,7 +97,7 @@
 5. **加入构建**：在组装好的目录树的 `bsd/conf/files` 中加一行；在 `drivers/board/Kconfig` 中为它加一个
    `config` 条目（[kconfig.zh.md](kconfig.zh.md) 的“添加驱动”）；把它的启动函数作为 `bsd/dev/board/drivers.c`
    列表中的又一行，放在 `if (CONFIG_NAME)` 之下、它所依赖的驱动之后（这个列表是启动每个驱动的地方，按顺序进行；
-   驱动自己决定是否有事要做）。然后运行 `kernel/export.sh`（[kernel/README.md](../kernel/README.md)）。它能否在
+   驱动自己决定是否有事要做），把收尾函数作为那里 `endings[]` 的一行；两者都在 `include/board/drivers.h` 中声明。然后运行 `kernel/export.sh`（[kernel/README.md](../kernel/README.md)）。它能否在
    整个内核中编译和链接，只需一次构建即可知道，在任何 Linux 机器上都可以，不需要 theos：用 LLVM 的工具
    （[building.zh.md](building.zh.md)）从头构建只需几分钟，`XNU_WARNINGS=1` 会显示编译器对这个文件的意见
    （HackiOS 自己的文件没有警告；请保持这样）。`make analyze-kernel` 对它们运行 clang 的静态分析器，并列出在

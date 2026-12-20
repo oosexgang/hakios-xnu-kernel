@@ -26,6 +26,7 @@
 #include <mach/mach_types.h>
 #include <mach/vm_param.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/drivers.h>
 #include <sys/board/audio.h>
 #include <sys/systm.h>
 #include <vm/vm_kern.h>

@@ -166,6 +166,7 @@
 #include <vm/memory_types.h>
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
+#include <sys/board/drivers.h>
 #include <sys/board/input.h>
 #include <sys/board/qrtr.h>
 #include <sys/board/sta.h>

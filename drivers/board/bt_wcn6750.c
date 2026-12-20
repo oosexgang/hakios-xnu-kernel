@@ -44,6 +44,7 @@
 #include <sys/errno.h>
 #include <sys/systm.h>
 #include <sys/sysctl.h>
+#include <sys/board/drivers.h>
 #include <sys/board/bt.h>
 
 #define DARWIN_MMIO_SYNC        /* (each write reaches the device before the next line runs, as before) */

@@ -50,6 +50,7 @@
 #include <sys/proc.h>
 #include <sys/sysctl.h>
 #include <sys/uio.h>
+#include <sys/board/drivers.h>
 #include <sys/board/input.h>
 #include <libkern/crc.h>
 #include <vm/memory_types.h>

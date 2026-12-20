@@ -34,6 +34,5 @@ bool ufshc_can_write(void);
 int ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len);
 int ufshc_flush(uint8_t lun);
 void ufshc_report(const char *when);
-void darwin_ufs_quiesce(void);
 
 #endif

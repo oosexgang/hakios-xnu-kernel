@@ -30,6 +30,7 @@
 #include <sys/kern_event.h>
 #include <sys/kpi_mbuf.h>
 #include <sys/proc.h>
+#include <sys/board/drivers.h>
 #include <sys/board/net.h>
 #include <sys/sockio.h>
 #include <sys/systm.h>

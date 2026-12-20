@@ -58,46 +58,20 @@ struct darwin_hid_record {
 #ifdef KERNEL
 /* For drivers; not from interrupt context. */
 void darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y);
-void darwin_drivers_init(void);         /* every driver started, in order: bsd_init() calls it (bsd/dev/board/drivers.c) */
-void darwin_input_init(void);          /* /dev/darwin-touch */
-void darwin_hid_init(void);            /* /dev/darwin-hid */
 void darwin_hid_post(uint32_t type, uint32_t device, uint64_t time, const void *data, uint32_t length);
-void darwin_virtio_input_init(void);   /* boot-arg virtio_input=1: QEMU's virtio pointer and keyboard */
 void darwin_rpmh_lock(void);          /* APPS DRV2/TCS0 transaction; thread context only */
 void darwin_rpmh_unlock(void);
-void darwin_synaptics_init(void);       /* touchscreen=1: Synaptics TCM (feature touch-synaptics); -1 logs, posts nothing */
-void darwin_fts_init(void);             /* touchscreen=1: FocalTech FT3658U (feature touch-ft3658u) */
-void darwin_ft5x06_init(void);          /* touchscreen=1: a FocalTech FT5x06-family controller on I2C (feature touch-ft5x06) */
-void darwin_ft5x06_quiesce(void);       /* its polling stopped, the chip powered off: at the run's end and on a panic's way out */
-void darwin_goodix_init(void);         /* boot-arg touchscreen=1: the phone's Goodix or FocalTech touch screen */
-void darwin_goodix_quiesce(void);      /* its polling stopped, the chip powered down: at the run's end and on a panic's way out */
-void darwin_touch_spi_init(void);       /* touchscreen=1: a Synaptics or a Novatek touch screen, whichever answers (feature touch-spi) */
-void darwin_touch_spi_quiesce(void);    /* its polling stopped, the chip powered off: at the run's end and on a panic's way out */
 void darwin_touch_absent(uint32_t feature); /* the driver of that feature found no controller: the next one is tried (board/drivers.c) */
-void darwin_buttons_init(void);        /* boot-arg buttons=1: the phone's power and volume keys */
-void darwin_ufs_init(void);           /* ufs=2 to xnuloader: the phone's storage, read only, through the loader (ufs_shared_pa=) */
 void darwin_ufs_report(const char *when); /* where reading the storage has spent its time so far */
 bool darwin_ufs_dev(dev_t dev);           /* one of the storage's devices */
 int darwin_ufs_read_partition(const char *name, uint64_t offset, uint8_t *dst, uint64_t len, uint64_t *bytes); /* for drivers */
-void darwin_battery_init(void);        /* boot-arg battery=1: Qualcomm UEFI charger state shared by xnuloader */
 /* one transfer at a time through the PMIC arbiter for this system (bsd/dev/board/buttons.c) */
 void darwin_spmi_lock(void);
 void darwin_spmi_unlock(void);
-void darwin_net_init(void);            /* en0, if there is something to carry its frames: sys/board/net.h */
-void darwin_cpufreq_init(void);        /* boot-arg cpufreq=1: the phone's processor at full speed */
 void darwin_ddr_init(bool with_cpufreq); /* boot-arg ddr=: the memory's bandwidth, asked of RPMh (bsd/dev/board/ddr.c) */
-void darwin_ddr_quiesce(void);         /* ... and given back on the way to the loader */
 void darwin_cpuload_start(void);        /* boot-arg cpuload=MS: how busy each core is, to the loader's log (bsd/dev/board/bench.c) */
 void darwin_membench(void);             /* boot-arg membench=: how fast the cores get at memory */
-void darwin_adreno_init(void);         /* boot-arg adreno=N: the first N steps of waking the phone's GPU */
-void darwin_adreno_quiesce(void);      /* on the way back to the loader: the GPU block stopped, out of our memory */
-void darwin_adreno_stop(void);         /* before that, where the ending is no panic's: the GPU given back in order */
 void darwin_adreno_minute(void);       /* once a minute: a line about how warm the GPU is, if it is in use */
-void darwin_wifi_init(void);           /* boot-arg wifi=1: the phone's Wi-Fi; wifi_step=N: the first N steps of it */
-void darwin_adsp_init(void);           /* boot-arg adsp=1: the phone's audio DSP started and linked; adsp_step=N: the first N steps */
-void darwin_mpss_init(void);           /* boot-arg modem=1: the phone's modem started and linked; modem_step=N: the first N steps */
-void darwin_wifi_stop(void);           /* where a run ends in order: the Wi-Fi DSP, if it was started, shut down */
-void darwin_wifi_quiesce(void);        /* on the way back to the loader: the Wi-Fi DSP, if it still runs, shut down */
 #endif
 
 #endif /* _SYS_DARWIN_INPUT_H_ */

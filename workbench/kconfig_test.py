@@ -246,7 +246,7 @@ class Tree(unittest.TestCase):
         used = set(re.findall(r'if \(CONFIG_([A-Z0-9_]+)\)', drivers))
         self.assertGreater(len(used), 20)
         self.assertTrue(used <= set(k.symbols), used - set(k.symbols))
-        calls = set(re.findall(r'^\t(darwin_[a-z0-9_]+)\(\);', drivers, re.M))
+        calls = set(re.findall(r'^\t(darwin_[a-z0-9_]+_init)\(\);', drivers, re.M))
         self.assertEqual(calls, {'darwin_input_init', 'darwin_board_init', 'darwin_net_init', 'darwin_audio_init'},
                          'started unasked: only what is not a choice')
 

@@ -33,6 +33,7 @@
 #include <sys/disk.h>
 #include <sys/errno.h>
 #include <sys/systm.h>
+#include <sys/board/drivers.h>
 #include <sys/board/sparse.h>
 
 #include "kernel.h"
