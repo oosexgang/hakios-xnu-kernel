@@ -117,14 +117,14 @@
  *   wifi_smmu=2        ... and give that stream a context of the SMMU with page tables of ours,
  *                      so that the radio can be shown memory (radio_space_on() below: THE
  *                      SMMU IS WRITTEN); taken back when the DSP is stopped
- *   wifi_mac=A         the radio's own address for the driver (darwin_wifi_radio_address()
- *                      below; bench takes it from a file that is not in the repository)
+ *   wifi_mac=A         the radio's own address for the driver (board/wifi_files.c;
+ *                      bench takes it from a file that is not in the repository)
  *   wifi_scan=1        with wifi_lx=2: once the driver is up, an interface in station mode is
  *                      made and the radio scans, listening only; what it heard goes to the log
  *                      (other people's networks by name and address: the log is not for
  *                      passing on)
  *   wifi_join=1        with wifi_lx=2: the station joins the network named in fw/network of
- *                      the small image (darwin_wifi_network() below) and the driver stays
+ *                      the small image (board/wifi_files.c) and the driver stays
  *                      up as the link behind en0; with wifi_keep=1 while the system runs,
  *                      else until the steps are over (wifi_hold=S: S seconds longer)
  *   wifi_station=1     with wifi_lx=2: the driver stays up and its station is the kernel's to
@@ -2059,185 +2059,6 @@ darwin_wifi_dsp_is_up(void)
 	printf("wifi: %u: the driver asks for the firmware's processor: it %s\n", step, dsp_started && glink.channel[CHANNEL_QRTR].open ? "has been up "
 	    "since step 11, with the link of step 13" : "IS NOT UP");
 	return dsp_started && glink.channel[CHANNEL_QRTR].open;
-}
-
-/*
- * The radio's calibration and its regulatory database, for any phone. The names board.dts gives come first. Without them,
- * or where no such file is: the board's data under the names Qualcomm's own driver looks for, made from the board id the
- * radio itself reports (0xff: it has none); then the only bd_*.elf (Xiaomi's way of naming them) the loader found in the
- * phone's partitions. Of several none is taken: calibration that is another board's is worse than no Wi-Fi.
- */
-static uint32_t radio_board_id = 0xff;
-
-void
-darwin_wifi_board_id(uint32_t id)
-{
-	radio_board_id = id;
-}
-
-const uint8_t *
-darwin_wifi_calibration(bool regulatory, const char **name, uint64_t *size)
-{
-	static char made[2][4][24];
-	char (*names)[24] = made[regulatory];
-	const char *given = regulatory ? darwin_board()->wifi.regdb : darwin_board()->wifi.board_data;
-	const uint8_t *data;
-	unsigned count = 0, several = 0;
-
-	if (given != NULL && given[0] != 0 && (data = darwin_image_file("fw", given, size, NULL)) != NULL) {
-		*name = given;
-		return data;
-	}
-	if (regulatory) {
-		strlcpy(names[0], "regdb.bin", sizeof(names[0]));
-		count = 1;
-	} else {
-		if (radio_board_id != 0xff) {
-			snprintf(names[0], sizeof(names[0]), radio_board_id < 0xff ? "bdwlan.e%02x" : "bdwlan.e%04x", radio_board_id);
-			snprintf(names[1], sizeof(names[1]), radio_board_id < 0xff ? "bdwlan.b%02x" : "bdwlan.b%04x", radio_board_id);
-			count = 2;
-		}
-		strlcpy(names[count++], "bdwlan.elf", sizeof(names[0]));
-		strlcpy(names[count++], "bdwlan.bin", sizeof(names[0]));
-	}
-	for (unsigned i = 0; i < count; i++) {
-		if ((data = darwin_image_file("fw", names[i], size, NULL)) != NULL) {
-			*name = names[i];
-			return data;
-		}
-	}
-	data = darwin_firmware_pack_only(regulatory ? "regdb" : "bd_", regulatory ? ".bin" : ".elf", name, size, &several);
-	if (data == NULL) {
-		darwin_wifi_tell("wifi: %u: NO %s FOR THIS PHONE: board.dts names \"%s\", the radio's board id is %#x, and the phone's "
-		    "partitions have %u files it could be: name the right one in board.dts\n", step, regulatory ? "REGULATORY DATABASE" :
-		    "BOARD DATA", given != NULL ? given : "", radio_board_id, several);
-	}
-	return data;
-}
-
-/*
- * ath11k asks for files by the names Linux's firmware tree has ("ath11k/WCN6750/hw1.0/board.bin"). The others it asks
- * for first and can do without (a container of several boards' data, a table of the firmware's features) are not there.
- */
-const uint8_t *
-darwin_wifi_driver_file(const char *name, uint64_t *size)
-{
-	const char *last = strrchr(name, '/'), *found;
-
-	last = last == NULL ? name : last + 1;
-	if (strcmp(last, "board.bin") == 0 || strcmp(last, "regdb.bin") == 0) {
-		return darwin_wifi_calibration(last[0] == 'r', &found, size);
-	}
-	return NULL;
-}
-
-/*
- * The radio's own address. Its firmware has none (it says zeros): Android keeps the phone's in
- * its storage and hands it to the radio's driver (dt: "use-nv-mac"). Here it is given to the
- * kernel when that is started -- boot-arg wifi_mac, six bytes in hexadecimal with colons
- * between -- and is nowhere in these sources. The log says that one was given and how long it
- * was, not which.
- */
-bool
-darwin_wifi_radio_address(uint8_t *address)
-{
-	char text[32] = "";
-	uint8_t bytes[6];
-	unsigned count = 0, digits = 0, value = 0;
-	bool good;
-
-	if (!PE_parse_boot_arg_str("wifi_mac", text, sizeof(text)) || text[0] == 0) {
-		/*
-		 * (none given: this unit's own, which the loader puts into /chosen as iBoot does -- mac-address-wifi0,
-		 * unicast and locally administered, from the seed of identity= or a new one each start -- the address
-		 * MobileGestalt already reads, so the radio and Darwin's Wi-Fi side say the same)
-		 */
-		DTEntry chosen;
-		const void *value;
-		unsigned int value_size = 0;
-
-		if (SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
-		    SecureDTGetProperty(chosen, "mac-address-wifi0", &value, &value_size) == kSuccess && value_size == 6) {
-			memcpy(bytes, value, 6);
-			if (!(bytes[0] & 1) && (bytes[0] | bytes[1] | bytes[2] | bytes[3] | bytes[4] | bytes[5]) != 0) {
-				memcpy(address, bytes, sizeof(bytes));
-				printf("wifi: %u: the driver asks for the radio's address: this unit's, from the loader (mac-address-wifi0)\n",
-				    step);
-				return true;
-			}
-		}
-		printf("wifi: %u: the driver asks for the radio's address: none was given (wifi_mac), none in /chosen\n", step);
-		return false;
-	}
-	good = true;
-	for (const char *c = text;; c++) {
-		int digit = *c >= '0' && *c <= '9' ? *c - '0' : *c >= 'a' && *c <= 'f' ? *c - 'a' + 10 : *c >= 'A' && *c <= 'F' ?
-		    *c - 'A' + 10 : -1;
-
-		if (digit >= 0 && digits < 2) {
-			value = value << 4 | (unsigned)digit;
-			digits++;
-		} else if ((*c == ':' || *c == 0) && digits != 0 && count < 6) {
-			bytes[count++] = (uint8_t)value;
-			digits = value = 0;
-		} else {
-			good = false;
-		}
-		if (*c == 0 || !good) {
-			break;
-		}
-	}
-	good = good && count == 6 && !(bytes[0] & 1) && (bytes[0] | bytes[1] | bytes[2] | bytes[3] | bytes[4] | bytes[5]) != 0;
-	printf("wifi: %u: the driver asks for the radio's address: one was given, %lu characters, %s\n", step,
-	    (unsigned long)strlen(text), good ? "six bytes: it is the radio's for this run" : "WHICH IS NOT A STATION'S ADDRESS: "
-	    "not used");
-	if (good) {
-		memcpy(address, bytes, sizeof(bytes));
-	}
-	return good;
-}
-
-/*
- * The network the radio is to join: the file "network" among the firmware in the small image,
- * the name on its first line, the passphrase on its second (userland/build.sh takes it from
- * fw-wifi/network, which is in no repository). Not a boot argument: those are echoed by the
- * loader and printed with a panic. The log says how long the two are, and nothing else of them.
- */
-bool
-darwin_wifi_network(uint8_t *name, unsigned *name_length, uint8_t *passphrase, unsigned *passphrase_length)
-{
-	uint64_t size = 0;
-	const uint8_t *file = image_file("network", &size), *end = file + size, *line = file;
-	unsigned lengths[2] = { 0, 0 }, sizes[2] = { *name_length, *passphrase_length };
-	uint8_t *where[2] = { name, passphrase };
-
-	if (file == NULL) {
-		printf("wifi: %u: which network to join: none was given (fw/network of the small image)\n", step);
-		return false;
-	}
-	for (unsigned n = 0; n < 2 && line < end; n++) {
-		const uint8_t *stop = line;
-
-		while (stop < end && *stop != '\n') {
-			stop++;
-		}
-		lengths[n] = (unsigned)(stop - line) - (stop > line && stop[-1] == '\r' ? 1 : 0);
-		if (lengths[n] > sizes[n]) {
-			lengths[n] = 0;
-		} else {
-			memcpy(where[n], line, lengths[n]);
-		}
-		line = stop + 1;
-	}
-	printf("wifi: %u: which network to join: a name of %u bytes and a passphrase of %u bytes were given%s\n", step,
-	    lengths[0], lengths[1], lengths[0] == 0 || lengths[1] < 8 || lengths[1] > 63 ? ": NOT A NAME OF 1 TO 32 BYTES AND A "
-	    "PASSPHRASE OF 8 TO 63" : "");
-	if (lengths[0] == 0 || lengths[1] < 8 || lengths[1] > 63) {
-		return false;
-	}
-	*name_length = lengths[0];
-	*passphrase_length = lengths[1];
-	return true;
 }
 
 /* ---- all of it together ---------------------------------------------------------------------------- */

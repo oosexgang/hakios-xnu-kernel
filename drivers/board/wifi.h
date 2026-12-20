@@ -3,6 +3,7 @@
  * the SoC, and Linux's ath11k, built as one object (kernel/lx), drives it from here.
  *
  *   board/wifi.c          the DSP started and linked, its supplies and pins, the radio's view of memory; the log of all of them
+ *   board/wifi_files.c    what the phone gives its radio: the calibration, the address, the network
  *   board/wlfw.c          the exchange with the firmware's service, where ath11k does not make it itself
  *   board/lx.c            the kernel's side of ath11k's object, and the link behind en0
  *   board/sta.c           the station: a network joined and kept (sys/board/sta.h)
@@ -23,12 +24,6 @@ extern int darwin_wifi_tell(const char *format, ...) __printflike(1, 2);
 /* A boot argument's number; not given, what wifi=1 stands for; else 0. */
 extern uint32_t darwin_wifi_option(const char *name);
 
-/* Which board the radio says it is on, and then this phone's data for it: its calibration, or the regulatory database. */
-extern void darwin_wifi_board_id(uint32_t id);
-extern const uint8_t *darwin_wifi_calibration(bool regulatory, const char **name, uint64_t *size);
-/* A file by the name Linux has for it. */
-extern const uint8_t *darwin_wifi_driver_file(const char *name, uint64_t *size);
-
 /* The DSP that runs the radio's firmware has been started, and has a link. */
 extern bool darwin_wifi_dsp_is_up(void);
 /* Memory of ours shown to the radio, and at which address it sees it. */
@@ -37,6 +32,14 @@ extern bool darwin_wifi_radio_map(uint64_t physical, uint64_t size, unsigned lon
 extern bool darwin_wifi_radio_window(uint64_t *physical, uint64_t *size);
 /* Where it writes, and what, to raise an interrupt of its, and the GIC's number of the first. */
 extern bool darwin_wifi_radio_msi(unsigned long long *address, uint32_t *data, uint32_t *first_spi);
+
+/* ---- board/wifi_files.c ---- */
+
+/* Which board the radio says it is on, and then this phone's data for it: its calibration, or the regulatory database. */
+extern void darwin_wifi_board_id(uint32_t id);
+extern const uint8_t *darwin_wifi_calibration(bool regulatory, const char **name, uint64_t *size);
+/* A file by the name Linux has for it. */
+extern const uint8_t *darwin_wifi_driver_file(const char *name, uint64_t *size);
 /* Its own address (six bytes), if it was given one. */
 extern bool darwin_wifi_radio_address(uint8_t *address);
 /* The network to join: name and passphrase, the buffers' sizes in and the lengths out. */
