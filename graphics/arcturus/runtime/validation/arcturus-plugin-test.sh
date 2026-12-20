@@ -15,7 +15,8 @@ trap 'rm -rf "$tmp"' EXIT
 gpu=
 if [ -n "$GPU" ]; then
 	# the core for this Mac, as `make test` builds it, under the same sanitizer
-	for f in src/pm4.cpp src/gpu.cpp src/command.cpp src/compute.cpp src/texture.cpp src/render.cpp src/link.cpp src/compiler.cpp src/metallib.cpp src/c_api.cpp src/fake_gpu.cpp; do
+	for f in src/pm4.cpp src/gpu.cpp src/command.cpp src/compute.cpp src/texture.cpp src/render.cpp src/link.cpp src/compiler.cpp src/metallib.cpp src/c_api.cpp \
+		src/compile_adreno.cpp src/cpu_compile.cpp src/cpu_exec.cpp src/cpu_texture.cpp src/cpu_device.cpp src/cpu_render.cpp src/fake_gpu.cpp; do
 		clang++ -std=c++17 -O1 -g -fsanitize=address -Wall -Wextra -Werror -Iinclude -c "$f" -o "$tmp/$(basename "$f" .cpp).o"
 	done
 	gpu="-DARCTURUS_ENGINE_GPU -Iinclude $tmp/*.o -lc++"
@@ -36,3 +37,9 @@ if [ -n "$1" ]; then
 fi
 "$tmp/metal_test" $files 2>&1 | grep -v '^.*ArcturusEngine: ' || true
 "$tmp/metal_test" $files >/dev/null 2>&1
+if [ -n "$GPU" ]; then
+	# and with the processor's device, the one for a phone whose GPU the engine does not drive
+	echo "with the processor:"
+	ARCTURUS_ENGINE_PROCESSOR=1 "$tmp/metal_test" 2>&1 | grep 'this processor\|command buffer\|blits' || true
+	ARCTURUS_ENGINE_PROCESSOR=1 "$tmp/metal_test" >/dev/null 2>&1
+fi

@@ -2672,6 +2672,84 @@ hm_dump_refused(const char *label, id function)
 	hm_dump_function(label, function, "metal_dump=refused", NULL, 0);
 }
 
+/* whether the window server, or SpringBoard, may start on the processor once more: one that has died so several times in a
+ * row is left to CoreAnimation's own software road for the rest of the boot, rather than to a phone that never gets past its
+ * logo. Asked once a process (every later device of it gets the same answer). */
+static bool
+hm_processor_may_start(void)
+{
+	static dispatch_once_t once;
+	static bool may = true;
+
+	dispatch_once(&once, ^{
+		const char *name = getprogname();
+		char boot[64] = "";
+		size_t size = sizeof(boot) - 1;
+
+		if (name == NULL || (strcmp(name, "backboardd") != 0 && strcmp(name, "SpringBoard") != 0)) {
+			return;
+		}
+		(void)sysctlbyname("kern.bootsessionuuid", boot, &size, NULL, 0);
+		may = arcturus_engine_processor_start_allowed(getenv("ARCTURUS_ENGINE_CACHE"), name, boot,
+		    clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / NSEC_PER_SEC);
+	});
+	return may;
+}
+
+/*
+ * The device this process draws with: the phone's GPU when this engine drives it, and its processor when it does not (a Mali,
+ * a PowerVR, an Adreno of another family, a GPU whose firmware the phone did not give). The first asks the kernel for its
+ * DarwinGPU, which is there only for a GPU the kernel has started: on any other phone not one register is touched to find out.
+ * Boot-arg metal_cpu=1: the processor whatever the GPU is. metal_cpu=0: the GPU or no device.
+ * Boot-arg metal_threads=N: at most N of the processor's threads draw (1 to 16; not given: half of its cores).
+ */
+static arcturus_engine_device *
+hm_open_device(void)
+{
+	static atomic_bool on_gpu;       /* what this process has compiled is the GPU's: it takes no other device later */
+	char args[1024] = "";
+	size_t size = sizeof(args) - 1;
+	const int choice = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 ? arcturus_engine_processor_choice(args) : -1;
+
+	if (choice != 1) {
+		arcturus_engine_device *gpu = arcturus_engine_open();
+
+		if (gpu != NULL) {
+			atomic_store(&on_gpu, !arcturus_engine_on_processor(gpu));
+			return gpu;
+		}
+		if (choice == 0 || atomic_load(&on_gpu)) {
+			return NULL;
+		}
+		HM_ONCE("no GPU for this engine (%s): the processor draws (metal_cpu=0: nobody does)\n", arcturus_engine_error());
+	}
+	if (!hm_processor_may_start()) {
+		HM_ONCE("%s has started on the processor several times within minutes and did not last: CoreAnimation's own "
+		    "software road until the next boot\n", getprogname());
+		return NULL;
+	}
+	(void)arcturus_engine_processor_threads(args);
+	return arcturus_engine_open_processor();
+}
+
+/* what feeds the phone while its processor draws: more than a charger gives comes out of the battery */
+static void
+hm_print_power(void)
+{
+	static const char *const names[5] = {"kern.darwin.battery_soc", "kern.darwin.battery_voltage_mv", "kern.darwin.battery_current_ma",
+		"kern.darwin.battery_charger_present", "kern.darwin.battery_charging"};
+	int v[5];
+
+	for (int i = 0; i < 5; i++) {
+		size_t size = sizeof(v[i]);
+
+		if (sysctlbyname(names[i], &v[i], &size, NULL, 0) != 0 || size != sizeof(v[i])) {
+			return;
+		}
+	}
+	hm_print("fps: ... power: battery %d%%, %d mV, %d mA out of it, charger %d, charging %d\n", v[0], v[1], v[2], v[3], v[4]);
+}
+
 @implementation ArcturusDevice
 
 /* Declared at +load because Metal loads this bundle and is therefore already in the process; -initWithAcceleratorPort:
@@ -3375,8 +3453,31 @@ hm_shared_cache_parent(const char *dir)
 		}
 	}
 	setenv("ARCTURUS_ENGINE_LISTING", "0", 0);
+	hm_ensure_spi([self class]);
+	hm_functions_encode_from_metadata();
+	self = [super init];
+	if (self == nil) {
+		return nil;
+	}
+	_acceleratorService = port;
+	if (port != IO_OBJECT_NULL) {
+		IOObjectRetain(port);
+	}
+	/*
+	 * The GPU, or the processor where there is none for this engine (hm_open_device()). With neither, no device: nil here
+	 * makes Metal skip the service -- its MTLRegisterDevices does so silently, which is why the reason is printed first --
+	 * and every process then takes CoreAnimation's software road. The alternative, a device that exists and refuses every
+	 * buffer, was measured worse than none: it lets CoreAnimation choose the Metal road and abort on it.
+	 */
+	_gpu = hm_open_device();
+	if (_gpu == NULL) {
+		hm_print("no device: %s\n", arcturus_engine_error());
+		[self release];
+		return nil;
+	}
 	/* (the window server, once a boot, takes away the stages of other builds of the compiler, in the background: they
-	 * can never be found again, and the cache lives in memory with the rest of /private/var) */
+	 * can never be found again, and the cache lives in memory with the rest of /private/var.
+	 * After the device is open: which stages are this one's depends on who runs them, the GPU or the processor) */
 	if (strcmp(getprogname(), "backboardd") == 0) {
 		static dispatch_once_t pruned;
 
@@ -3391,32 +3492,11 @@ hm_shared_cache_parent(const char *dir)
 			});
 		});
 	}
-	hm_ensure_spi([self class]);
-	hm_functions_encode_from_metadata();
-	self = [super init];
-	if (self == nil) {
-		return nil;
-	}
-	_acceleratorService = port;
-	if (port != IO_OBJECT_NULL) {
-		IOObjectRetain(port);
-	}
-	/*
-	 * No GPU, no device. arcturus-engine opens the kernel's DarwinGPU client, which exists only when the kernel has
-	 * started the Adreno (boot-arg gpu=1, firmware in fw/). Returning nil here makes Metal skip the service -- its
-	 * MTLRegisterDevices does so silently, which is why the reason is printed first -- and every process then takes
-	 * the software road it takes today. The alternative, a device that exists and refuses every buffer, was measured
-	 * worse than none: it lets CoreAnimation choose the Metal road and abort on it.
-	 */
-	_gpu = arcturus_engine_open();
-	if (_gpu == NULL) {
-		hm_print("no device: %s\n", arcturus_engine_error());
-		[self release];
-		return nil;
-	}
 	/* Without this the device inherits _MTLDevice's own name, "Apple GPU": true of the code, false of the hardware.
 	 * The chip id is asked of the kernel (arcturus-engine reads it off the GPU's parameters), not written down. */
-	_name = [[NSString alloc] initWithFormat:@"Adreno 642L (Arcturus Engine 2.0, chip %#llx)", (unsigned long long)arcturus_engine_gpu_id(_gpu)];
+	_name = arcturus_engine_on_processor(_gpu)
+	    ? [[NSString alloc] initWithString:@"Processor (Arcturus Engine 2.0)"]
+	    : [[NSString alloc] initWithFormat:@"Adreno (Arcturus Engine 2.0, chip %#llx)", (unsigned long long)arcturus_engine_gpu_id(_gpu)];
 	/* The struct -targetDeviceInfo answers by pointer, filled once here where nobody can have asked yet: the name
 	 * with its spaces removed is Apple's own rule for a device that does not answer, and the bytes are copied into
 	 * the object because the pointer is handed out for as long as the device lives. */
@@ -3583,7 +3663,7 @@ hm_shared_cache_parent(const char *dir)
 	return _architecture;
 }
 
-- (NSString *)name { return _name != nil ? _name : @"Adreno (arcturus-engine; no GPU)"; }
+- (NSString *)name { return _name != nil ? _name : @"Arcturus Engine (no GPU)"; }
 
 /* what, then the images and offsets of the calls that led here: for finding whose object a refusal or a free is */
 static void
@@ -8270,6 +8350,31 @@ hm_fps_note(BOOL present, double gpu, double latency, arcturus_engine_cb *cb)
 			unsigned long long bytes;
 
 			arcturus_engine_buffer_counts(&made, &reused, &bytes);
+			{
+				unsigned jobs = 0;
+				unsigned long long us = 0;
+				const unsigned threads = arcturus_engine_processor_load(&jobs, &us);
+
+				if (jobs != 0) {
+					hm_print("fps: ... the processor drew %u command buffers in %llu ms, %.1f ms each, with %u threads\n", jobs,
+						 us / 1000, (double)us / 1000.0 / jobs, threads);
+					hm_print_power();
+					{
+						static char text[4096];
+
+						arcturus_engine_processor_programs(text, sizeof(text));
+						if (text[0] != 0) {
+							for (char *at = text, *next; at != NULL && *at != 0; at = next) {
+								next = strstr(at, "; ");
+								if (next != NULL) {
+									*next = 0, next += 2;
+								}
+								hm_print("fps: ... by program: %s\n", at);
+							}
+						}
+					}
+				}
+			}
 			hm_print("fps: ... buffers: %u made (%llu KB), %u taken again from the pool; memoryless textures: %u new, %u over kept memory, "
 				 "%u given up and kept, %u freed\n", made, bytes >> 10, reused, hm_memoryless_stat.made, hm_memoryless_stat.again,
 				 hm_memoryless_stat.kept, hm_memoryless_stat.freed);

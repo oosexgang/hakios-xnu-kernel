@@ -61,7 +61,7 @@ deviceInit(id self, SEL _cmd, unsigned int port)
 static id
 deviceName(__unused id self, __unused SEL _cmd)
 {
-	return @"Adreno 642L (Arcturus Engine 2.0)";
+	return @"Arcturus Engine 2.0";
 }
 
 static uint64_t
@@ -128,12 +128,14 @@ gpu(void)
 	dispatch_once(&once, ^{
 #if !TARGET_OS_IPHONE
 		/* on a Mac, ARCTURUS_ENGINE_FAKE=1: the core's fake GPU, which runs the command streams it is given, so that command
-		 * buffers and blits are tried there too (plugin/tests/arcturus-plugin-test.sh, GPU=1) */
-		gGPU = getenv("ARCTURUS_ENGINE_FAKE") != NULL ? arcturus_engine_open_fake() : arcturus_engine_open();
+		 * buffers and blits are tried there too (plugin/tests/arcturus-plugin-test.sh, GPU=1); with ARCTURUS_ENGINE_PROCESSOR=1
+		 * as well, the processor's device, which is no imitation */
+		gGPU = getenv("ARCTURUS_ENGINE_FAKE") != NULL && getenv("ARCTURUS_ENGINE_PROCESSOR") == NULL ? arcturus_engine_open_fake() : arcturus_engine_open();
 #else
 		gGPU = arcturus_engine_open();
 #endif
-		say(gGPU != NULL ? [NSString stringWithFormat:@"the GPU: Adreno %#llx, through arcturus-engine", arcturus_engine_gpu_id(gGPU)]
+		say(gGPU != NULL ? [NSString stringWithFormat:@"the GPU: %s, chip %#llx, through arcturus-engine",
+		                                                           arcturus_engine_on_processor(gGPU) ? "this processor" : "Adreno", arcturus_engine_gpu_id(gGPU)]
 		                 : [NSString stringWithFormat:@"no GPU (%s): buffers in plain memory, no command buffers", arcturus_engine_error()]);
 	});
 	return gGPU;
