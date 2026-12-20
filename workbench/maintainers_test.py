@@ -91,9 +91,9 @@ class TestsFor(unittest.TestCase):
     def test_what_to_run_for_a_file(self):
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            tests_for.main(['drivers/board/torch.c', str(ROOT / 'tools/image.py')])
+            tests_for.main(['drivers/video/torch.c', str(ROOT / 'tools/image.py')])
         text = said.getvalue()
-        self.assertIn('drivers/board/torch.c: CAMERA AND FLASHLIGHT', text)
+        self.assertIn('drivers/video/torch.c: CAMERA AND FLASHLIGHT', text)
         self.assertIn('workbench/mutate.sh torch_driver_test board/board.c x x', text)
         self.assertIn('tools/image.py: IMAGES', text)
         self.assertIn('python3 workbench/image_test.py', text)

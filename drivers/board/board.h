@@ -73,7 +73,7 @@ enum {
 	DARWIN_HAS_TOUCH_SYNAPTICS = 1u << 23,  /* a Synaptics TCM touch screen on SPI, wired as touch { } says (board/synaptics.c) */
 };
 
-/* how the panel's light is set (drivers/board/backlight.c) */
+/* how the panel's light is set (drivers/video/backlight.c) */
 enum {
 	DARWIN_BACKLIGHT_NONE = 0,
 	DARWIN_BACKLIGHT_DCS  = 1,              /* MIPI DCS 0x51 through the SoC's DSI controller */

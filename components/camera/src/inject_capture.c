@@ -8,7 +8,7 @@
  * back camera's device and stream and sets the stream's "TorchLevel" (0 to 1). There is no camera of
  * Apple's here: no vendor, no device, and the flashlight is never available.
  *
- * Where the kernel has a flashlight (boot-arg torch=3, drivers/board/torch.c: /dev/darwin-torch takes a
+ * Where the kernel has a flashlight (boot-arg torch=3, drivers/video/torch.c: /dev/darwin-torch takes a
  * level of 0 to 1000), each FigFlashlightLocal is given a device and a stream of ours
  * (-_createDeviceAndStream), whose "TorchLevel" goes to the kernel; it says it is available
  * (-isAvailable, and in the "FlashlightAvailable" notification a client is sent as it connects),

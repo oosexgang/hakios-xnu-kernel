@@ -47,9 +47,9 @@ D:	Documentation/drivers.md
 K:	speaker-aw88261, mic-wcd938x, adsp; sound=, adsp=
 
 BACKLIGHT AND BRIGHTNESS
-F:	drivers/board/backlight.c
-F:	drivers/board/backlight_core.h
-F:	drivers/board/display_scan.c
+F:	drivers/video/backlight.c
+F:	drivers/video/backlight_core.h
+F:	drivers/video/display_scan.c
 F:	drivers/board/bus_watch.c
 F:	components/brightness/
 T:	workbench/backlight_driver_test.c
@@ -140,7 +140,7 @@ K:	buttons-pmic; buttons=
 
 CAMERA AND FLASHLIGHT
 F:	drivers/board/camera.c
-F:	drivers/board/torch.c
+F:	drivers/video/torch.c
 F:	components/camera/
 F:	include/uapi/board/camera.h
 T:	workbench/camera_device_test.c
@@ -240,6 +240,7 @@ F:	drivers/sensors/Kconfig
 F:	drivers/power/Kconfig
 F:	drivers/cpufreq/Kconfig
 F:	drivers/gpu/Kconfig
+F:	drivers/video/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig

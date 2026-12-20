@@ -1478,7 +1478,7 @@ ssc_motion_start(IOHIDEventSystemClientRef client)
 	{
 		/*
 		 * The light sensor, {0xff00, 4}: CoreBrightness's ALS manager and locationd read it (the panel's automatic
-		 * brightness itself is the kernel's, which has every reading: drivers/board/backlight.c); a sensor of no colour
+		 * brightness itself is the kernel's, which has every reading: drivers/video/backlight.c); a sensor of no colour
 		 * channels (ALSSensorType 0). The proximity sensor, {0xff00, 8}: backboardd takes the one at the top of the
 		 * display (Placement 1) and switches it with "DetectionMode", 0 off.
 		 */

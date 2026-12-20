@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | `cpus=1` | 只用一个核心启动。这是 XNU 自己的参数；第一次启动用它，之后再用全部核心。 | XNU |
 | `fb_scan=1` | 命令模式面板按面板自己的刷新写入画面，默认开启。 | `drivers/iokit/MiniIOMobileFramebuffer.cpp` |
-| `backlight=1`、`backlight=2` | 1 只读取 DSI 控制器的版本和状态并记录日志；2 通过 DCS 设置亮度。 | `drivers/board/backlight.c` |
+| `backlight=1`、`backlight=2` | 1 只读取 DSI 控制器的版本和状态并记录日志；2 通过 DCS 设置亮度。 | `drivers/video/backlight.c` |
 | `thermal=1`、`thermal=2` | 1（默认）只查看，每十秒记录一次最高温度，什么也不写；2 在过热时限制 CPU 频率。 | `drivers/power/thermal.c` |
 | `cpufreq=1` | 让每个核心分组运行在频率表中的一行上。没有它，所有核心都在 300 MHz。之后加上 `thermal=2`。 | `drivers/cpufreq/cpufreq.c` |
 | `cpuload=MS` | 每 MS 毫秒把每个核心的繁忙程度写进加载器的日志。 | `drivers/board/bench.c` |

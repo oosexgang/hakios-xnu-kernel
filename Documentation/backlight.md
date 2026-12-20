@@ -1,7 +1,7 @@
 # Brightness and Auto-Brightness
 
-The panel's brightness and automatic brightness, for any device. Kernel: `drivers/board/backlight.c`
-(`drivers/board/backlight.c`, the arithmetic in `drivers/board/backlight_core.h`). Darwin side:
+The panel's brightness and automatic brightness, for any device. Kernel: `drivers/video/backlight.c`
+(`drivers/video/backlight.c`, the arithmetic in `drivers/video/backlight_core.h`). Darwin side:
 `components/brightness/inject_brightness.c` (`libdarwin-brightness.dylib`).
 
 ## How it fits together

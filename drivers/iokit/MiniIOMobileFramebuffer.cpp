@@ -432,7 +432,7 @@ struct rec_frame {
 };
 
 /*
- * The panel's light made in software (drivers/board/backlight.c, backend soft: a machine whose panel's
+ * The panel's light made in software (drivers/video/backlight.c, backend soft: a machine whose panel's
  * light cannot be set, QEMU among them): the frame is drawn into a copy in memory (as with fb_double)
  * and darkened on its way to the panel, so that a new level can be shown at once from that copy, also
  * when no new frame comes.
