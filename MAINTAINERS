@@ -151,6 +151,7 @@ T:	workbench/darwin_tools_test.py
 T:	workbench/jb_preinstall_test.py
 T:	workbench/var_store_test.c
 T:	workbench/to_bench_test.c
+T:	workbench/darwin_host.c
 T:	workbench/init_test.c
 T:	workbench/backboard_input_test.c
 T:	workbench/backboard_input16_test.c
@@ -440,6 +441,7 @@ T:	workbench/maintainers_test.py
 T:	workbench/tools_test.py
 T:	workbench/logcheck_test.py
 T:	workbench/phone_day_test.py
+T:	workbench/compat_test.sh
 T:	workbench/phone_ready_test.py
 T:	workbench/release_test.py
 D:	tools/README.md
