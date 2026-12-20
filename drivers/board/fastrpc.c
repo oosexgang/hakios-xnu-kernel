@@ -37,7 +37,6 @@
 #include <libkern/libkern.h>
 #include <mach/vm_param.h>
 #include <pexpert/pexpert.h>
-#include <stdarg.h>
 #include <stddef.h>
 #include <sys/errno.h>
 #include <sys/param.h>
@@ -47,41 +46,15 @@
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>
 
-extern kern_return_t thread_terminate(thread_t thread);
-extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
-extern uint64_t kvtophys(vm_offset_t va);
+#include "kernel.h"
+#include "log.h"
+#include "time.h"
+
 extern lck_mtx_t darwin_smmu_lock;
-extern void loader_log_putc(char c);
 
 static LCK_GRP_DECLARE(frpc_lock_group, "darwin-fastrpc");
-static LCK_MTX_DECLARE(tell_lock, &frpc_lock_group);
 
-static int tell(const char *format, ...) __printflike(1, 2);
-
-static int
-tell(const char *format, ...)
-{
-	char line[400];
-	va_list list;
-	int length;
-
-	va_start(list, format);
-	length = vsnprintf(line, sizeof(line), format, list);
-	va_end(list);
-	lck_mtx_lock(&tell_lock);
-	for (const char *c = line; *c != 0; c++) {
-		loader_log_putc(*c);
-	}
-	printf("%s", line);
-	lck_mtx_unlock(&tell_lock);
-	return length;
-}
-
-static void
-sleep_ms(uint32_t ms)
-{
-	delay_for_interval(ms, NSEC_PER_MSEC);
-}
+DARWIN_DEFINE_LOG(tell, DARWIN_LOG_BOTH)
 
 /* ---- the DSP's view of our memory: stream 0x1803 of the SMMU (board/sound.c's way, for another stream) ---- */
 
