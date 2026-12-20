@@ -18,7 +18,7 @@
 #                   for one, and says so of every read. What it says is for a person to judge.
 #   --why           with --analyze: each finding with the path the analyzer took to it (its notes: which
 #                   branch it assumed, where the value came from), file by file, to judge it by
-#   FILE...         the files to check, by their paths in the repository (drivers/board/thermal.c) or in the
+#   FILE...         the files to check, by their paths in the repository (drivers/power/thermal.c) or in the
 #                   tree (bsd/dev/board/thermal.c, kern/...); all of the repository's if none is given
 #
 # What it cannot do: the files of kernel/syntax-check.skip need what only the real build has (headers

@@ -98,30 +98,6 @@ config QCOM_UFS
 	  driver has the controller, or through this kernel's own UFS host controller driver (board/ufshc.c, ufs_native=1):
 	  UFS 2.x and 3.x hosts as JEDEC lays them out.
 
-config QCOM_RTC
-	bool "The PMIC's real-time clock, read once at boot"
-	default y
-	select QCOM_SPMI
-	help
-	  The seconds counter of the PMIC's RTC, read (never written) through the SPMI arbiter where the board file's
-	  rtc { } names it, and given to process 1 as hw.rtc_seconds, which keeps the time of day across boots
-	  without the host with it (board/rtc.c, rtc=0 leaves it alone).
-
-config BATTERY_FROM_LOADER
-	bool "The battery and the charger, as the loader reads them from UEFI's charger drivers"
-	default y
-	help
-	  What Qualcomm's UEFI reports of the battery, read by the loader and given to Darwin's power source
-	  (board/battery.c, battery=1). Any phone whose UEFI has those protocols.
-
-config QCOM_THERMAL
-	bool "Temperatures (TSENS) and holding the processors and the panel back when hot"
-	default y
-	help
-	  The TSENS sensors' readings, and with thermal=2 the CPU groups' rows and the panel's level held back by
-	  policy (board/thermal.c). Its rows are the cores' frequency block's (EPSS's or the OSM's), or SCMI's where the
-	  firmware sets them.
-
 config QCOM_CPUFREQ
 	bool "CPU frequency through EPSS or the OSM, the cores' load, the small cores parked"
 	default y

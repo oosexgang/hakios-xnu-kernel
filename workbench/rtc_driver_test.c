@@ -1,5 +1,5 @@
 /*
- * The PMIC clock's driver itself (drivers/board/rtc.c), run as a host program: the kernel's interfaces are
+ * The PMIC clock's driver itself (drivers/power/rtc.c), run as a host program: the kernel's interfaces are
  * workbench/fakekernel, the registers a model of the SoC's PMIC arbiter (spmi_model.h) with the clock's block
  * behind it. Where the arbiter is and which block the clock is comes from the board the driver reads, so a wrong
  * address in the driver is a read of nothing here.

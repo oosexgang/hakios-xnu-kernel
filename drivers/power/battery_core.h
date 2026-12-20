@@ -1,5 +1,5 @@
 /*
- * What the battery's charge is shown as, from what a Qualcomm UEFI's charger drivers say (drivers/board/battery.c):
+ * What the battery's charge is shown as, from what a Qualcomm UEFI's charger drivers say (drivers/power/battery.c):
  * the arithmetic alone, so that the host tests it (workbench/battery_driver_test.c).
  *
  * The firmware's own state of charge cannot always be believed. On redwood it said 15% in every run of a day while

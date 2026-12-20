@@ -80,7 +80,7 @@ tools/boards.py doctor NAME      # 正在起步的设备包：按步骤说明第
 | `kernel/overlay is not what an export of the assembled tree gives (above)`、`kernel/patches/NAME is not what an export of the assembled tree gives (above): assemble, then export` | `kernel/verify.sh`：某个补丁被手工编辑成工具不会写出的样子，或者某个文件放错了位置。差异打印在这一行上面。 | 组装一个目录树，对它运行 `kernel/export.sh`，并提交得到的结果。 |
 | `DIR has work that is not in the repository: export it first (kernel/export.sh DIR)` | `kernel/import-patch.sh` 不会向带有未导出工作的目录树应用补丁。 | 导出或丢弃那些工作，然后再次导入。 |
 | `NAME.patch does not apply to the tree as the repository has it (nothing was exported)` | 补丁是针对其他源码写的。目录树停留在它前面的补丁应用后的状态。 | 用 `git -C DIR status` 查看，修正补丁，再次导入（[migrating.md](migrating.md)）。 |
-| `FILE is a file neither of the repository nor of the tree` | `kernel/syntax-check.sh` 接受仓库中或目录树中的路径。 | 用 `drivers/board/thermal.c` 或 `bsd/dev/board/thermal.c`。 |
+| `FILE is a file neither of the repository nor of the tree` | `kernel/syntax-check.sh` 接受仓库中或目录树中的路径。 | 用 `drivers/power/thermal.c` 或 `bsd/dev/board/thermal.c`。 |
 | `FILE compiles here: take it off kernel/syntax-check.skip` | 只能由真正构建检查的文件列表中，有一个文件其实可以编译。检查失败，是为了让列表如实反映情况。 | 从 `kernel/syntax-check.skip` 中删去它那一行。 |
 | `N of N files failed (above)` | 每个文件最初的几个错误在这一行上面。`ok:` 行中的 `N C++ files not checked (no --driverkit)` 不是失败。 | 修正错误。只有包含了唯独真正构建才有的东西的文件，才应当放进跳过列表。`--driverkit DIR` 也会检查 C++ 文件。 |
 

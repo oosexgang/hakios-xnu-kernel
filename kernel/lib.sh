@@ -30,6 +30,7 @@ OVERLAY_PLACES=(
 	"drivers/virtio:bsd/dev/board"
 	"drivers/input:bsd/dev/board"
 	"drivers/sensors:bsd/dev/board"
+	"drivers/power:bsd/dev/board"
 	"drivers/iokit:iokit/Kernel"
 	"include/uapi/board:bsd/sys/board/uapi"
 	"include/board:bsd/sys/board"
@@ -78,7 +79,7 @@ place_of() {
 	[ -n "$first" ]
 }
 
-# in_tree FILE: where a file is in the kernel's tree, given as the repository has it (drivers/board/thermal.c) or as the
+# in_tree FILE: where a file is in the kernel's tree, given as the repository has it (drivers/power/thermal.c) or as the
 # tree does (bsd/dev/board/thermal.c, and any file of Apple's)
 in_tree() {
 	local place dir

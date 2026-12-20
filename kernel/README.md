@@ -61,7 +61,7 @@ was built with. The repository describes no phone: bring a phone's package in fi
 Either edit in the repository:
 
 ```sh
-$EDITOR drivers/board/thermal.c
+$EDITOR drivers/power/thermal.c
 kernel/build.sh                                  # updates the tree, then builds
 ```
 

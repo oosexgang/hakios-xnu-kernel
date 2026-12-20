@@ -61,10 +61,10 @@ D:	Documentation/backlight.md
 K:	backlight { }; backlight=
 
 BATTERY
-F:	drivers/board/battery.c
+F:	drivers/power/battery.c
 F:	include/board/battery.h
-F:	drivers/board/battery_core.h
-F:	drivers/board/plug_watch_core.h
+F:	drivers/power/battery_core.h
+F:	drivers/power/plug_watch_core.h
 F:	drivers/iokit/BoardBattery.cpp
 T:	workbench/battery_driver_test.c
 T:	workbench/plug_watch_test.c
@@ -151,7 +151,7 @@ T:	workbench/torch_driver_test.c
 K:	camera-sm7325, torch-pm8350c; cam=, torch=
 
 CLOCK AND THE TIME OF DAY
-F:	drivers/board/rtc.c
+F:	drivers/power/rtc.c
 T:	workbench/rtc_driver_test.c
 T:	workbench/init_test.c
 K:	rtc=
@@ -237,6 +237,7 @@ F:	drivers/board/Kconfig
 F:	drivers/virtio/Kconfig
 F:	drivers/input/Kconfig
 F:	drivers/sensors/Kconfig
+F:	drivers/power/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig
@@ -498,8 +499,8 @@ T:	Documentation/examples/example_led_test.c
 D:	Documentation/writing-a-driver.md
 
 THERMAL
-F:	drivers/board/thermal.c
-F:	drivers/board/thermal_core.h
+F:	drivers/power/thermal.c
+F:	drivers/power/thermal_core.h
 T:	workbench/thermal_driver_test.c
 T:	workbench/thermal_test.c
 D:	Documentation/thermal.md

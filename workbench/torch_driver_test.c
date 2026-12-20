@@ -95,7 +95,7 @@ void darwin_test_wr(vm_offset_t address, uint32_t value) { spmi_model_wr(address
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 
 /*
- * the battery's temperature, which the driver asks for (drivers/board/battery.c in the kernel), and whether one known
+ * the battery's temperature, which the driver asks for (drivers/power/battery.c in the kernel), and whether one known
  * earlier in the run is no longer reported (its source gone quiet: the temperature is then -273 there as well)
  */
 static int battery_c = 30;

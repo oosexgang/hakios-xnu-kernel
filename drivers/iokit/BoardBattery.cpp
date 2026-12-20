@@ -10,7 +10,7 @@
  * the Batteries widget, Settings > Battery.
  *
  * What the values are comes from the audio DSP's battery manager (drivers/board/adsp.c,
- * with adsp=1, unless battmgr=0), by way of drivers/board/battery.c, which calls
+ * with adsp=1, unless battmgr=0), by way of drivers/power/battery.c, which calls
  * DarwinBatteryReport() with every reading; the first one makes the service. Nothing here asks
  * the charger anything or tells it anything.
  *
@@ -187,7 +187,7 @@ DarwinBattery::report(const struct darwin_battery_state * b)
 	updateStatus();
 }
 
-/* With every reading of the battery (drivers/board/battery.c); the first one makes the service. One caller at a time. */
+/* With every reading of the battery (drivers/power/battery.c); the first one makes the service. One caller at a time. */
 void
 DarwinBatteryReport(const struct darwin_battery_state * b)
 {
