@@ -23,6 +23,7 @@
 
 #include <kern/locks.h>
 #include <mach/mach_types.h>
+#include <sys/cdefs.h>
 #include "glink_queue.h"
 #include "smem.h"
 
@@ -69,6 +70,7 @@ struct glink_channel {
 struct glink_link {
 	/* the driver's, set before the link is used */
 	const char *who;                        /* for the log: "adsp" */
+	int (*say)(const char *format, ...) __printflike(1, 2);         /* ... and the driver's way to it */
 	uint16_t us, them;                      /* the processors' numbers in the shared memory */
 	uint32_t client;                        /* ... and whose doorbell is rung (board/ipc.h) */
 	lck_mtx_t *lock;                        /* the queues' marks and everything below; the driver's, of its own lock group */

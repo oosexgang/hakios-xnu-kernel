@@ -116,6 +116,7 @@ void loader_return(void) { }
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
+#include "board/glink.c"                  /* (the engine, for the link of adsp.c) */
 #define get adsp_get
 #include "board/adsp.c"
 #undef get
@@ -216,10 +217,12 @@ smem_set_u32(uint32_t offset, uint32_t value)
 static void
 glink_queues(void)
 {
-	descriptor_at = smem_item_made(ITEM_GLINK_DESCRIPTOR, NULL, 32);
-	ours_at = smem_item_made(ITEM_GLINK_OUR_QUEUE, NULL, QUEUE_BYTES);
-	theirs_at = smem_item_made(ITEM_GLINK_THEIR_QUEUE, NULL, QUEUE_BYTES);
-	CHECK(glink_find(), "the driver finds GLINK's items");
+	descriptor_at = smem_item_made(GLINK_ITEM_DESCRIPTOR, NULL, 32);
+	ours_at = smem_item_made(GLINK_ITEM_OUR_QUEUE, NULL, QUEUE_BYTES);
+	theirs_at = smem_item_made(GLINK_ITEM_THEIR_QUEUE, NULL, QUEUE_BYTES);
+	glink.area = smem_area();
+	glink.doorbells = ipcc.base;
+	CHECK(darwin_glink_find(&glink), "the driver finds GLINK's items");
 	ours_read = 0;
 }
 
@@ -263,7 +266,7 @@ static void
 pump(void)
 {
 	lck_mtx_lock(&glink_lock);
-	glink_pump();
+	glink_pump(&glink);
 	lck_mtx_unlock(&glink_lock);
 }
 
@@ -332,7 +335,7 @@ log_printable(void)
 
 /* a message sent on a channel on a thread of its own, as the sound's and the battery's threads send */
 static struct {
-	struct glink_channel *channel;
+	unsigned channel;
 	uint32_t length;
 	int error;
 	volatile bool done;
@@ -345,7 +348,7 @@ send_thread(void *parameter __unused)
 	static uint8_t data[0x800];
 	uint64_t began = mach_absolute_time();
 
-	sending.error = glink_send(sending.channel, data, sending.length);
+	sending.error = darwin_glink_send(&glink, sending.channel, data, sending.length);
 	sending.took_ms = (mach_absolute_time() - began) / 1000000;
 	__atomic_store_n(&sending.done, true, __ATOMIC_RELEASE);
 	return NULL;
@@ -356,7 +359,7 @@ send_begun(unsigned c, uint32_t length)
 {
 	pthread_t thread;
 
-	sending.channel = &glink.channel[c];
+	sending.channel = c;
 	sending.length = length;
 	sending.done = false;
 	pthread_create(&thread, NULL, send_thread, NULL);
@@ -474,7 +477,7 @@ dsp_text_filtered(void)
 	CHECK(logged("open 9 0xb ?[31mDIAG?"), "a channel's name in the DSP's queue: %s", log_text);
 	link_taken_up();
 	pump();
-	CHECK(logged("the DSP opens \"?[31mDIAG?\" as its channel 9: left unanswered"), "a channel nobody here speaks: %s", log_text);
+	CHECK(logged("they open \"?[31mDIAG?\" as their channel 9: left unanswered"), "a channel nobody here speaks: %s", log_text);
 	CHECK(log_printable(), "nothing but text in the log");
 }
 

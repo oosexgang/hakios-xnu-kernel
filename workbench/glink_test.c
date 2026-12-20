@@ -54,7 +54,6 @@ darwin_test_wr(vm_offset_t address, uint32_t value)
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/glink.c"
-#undef printf
 
 /* ---- the link, and the other side ------------------------------------------------------------------------- */
 
@@ -64,7 +63,24 @@ static struct glink_channel channels[CHANNELS] = {
 	[B] = { .name = "second", .ours = 2, .intents = { { 0x40, 2 } } },
 };
 static struct fake_lock lock = { PTHREAD_MUTEX_INITIALIZER };
-static struct glink_link line = { .who = "test", .us = 0, .them = 2, .client = CLIENT, .lock = &lock, .channel = channels,
+/* the log, as a driver keeps it */
+static int __printflike(1, 2)
+say(const char *format, ...)
+{
+	char text[400];
+	va_list list;
+	int length;
+
+	va_start(list, format);
+	length = vsnprintf(text, sizeof(text), format, list);
+	va_end(list);
+	for (const char *c = text; *c != 0; c++) {
+		loader_log_putc(*c);
+	}
+	return length;
+}
+
+static struct glink_link line = { .who = "test", .say = say, .us = 0, .them = 2, .client = CLIENT, .lock = &lock, .channel = channels,
 	                          .channels = CHANNELS, .doorbells = DOORBELLS };
 static uint32_t descriptor_at, ours_at, theirs_at;
 
