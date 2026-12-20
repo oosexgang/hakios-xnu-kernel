@@ -298,5 +298,39 @@ class AeaMetadata(unittest.TestCase):
         self.assertIsNotNone(handler.redirect_request(request, None, 302, 'Found', {}, 'https://example.com/k.pem'))
 
 
+class BenchOut(unittest.TestCase):
+    """darwin/tools/bench-out.py: the compiled shaders of a run, for the next small image."""
+    NEW, OLD = '11111111-', '22222222-'
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.raw, self.seed = Path(directory.name, 'raw'), Path(directory.name, 'seed')
+
+    def run_it(self, files, *options, cut=0):
+        data = b'RWOUT001' + b''.join(b'RWF1' + struct.pack('<IQ', len(n), len(b)) + n.encode() + b for n, b in files)
+        self.raw.write_bytes(data[:len(data) - cut])
+        done = subprocess.run([sys.executable, str(ROOT / 'darwin/tools/bench-out.py'), str(self.raw), str(self.seed), *options],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return {p.name: p.read_bytes() for p in self.seed.iterdir()}
+
+    def test_stages_and_kernels_of_one_compiler_are_kept_and_nothing_else(self):
+        self.seed.mkdir()
+        (self.seed / (self.OLD + 'x.kernel')).write_bytes(b'old')
+        (self.seed / (self.NEW + 'before.stage')).write_bytes(b'before')
+        kept = self.run_it([(self.NEW + 'a.stage', b'1'), (self.NEW + 'b.kernel', b'2'), ('log.txt', b'3'),
+                            (self.NEW + 'a.stage', b'newer')], '--stages', '--most', '1')
+        self.assertEqual(kept, {self.NEW + 'a.stage': b'newer', self.NEW + 'b.kernel': b'2', self.NEW + 'before.stage': b'before'})
+
+    def test_a_record_cut_short_is_dropped(self):
+        self.assertEqual(self.run_it([('a', b'whole'), ('b', b'cut short')], cut=3), {'a': b'whole'})
+
+    def test_no_more_than_it_is_to_hold(self):
+        files = [(self.NEW + '%d.stage' % i, bytes(400 << 10)) for i in range(4)]
+        self.assertEqual(len(self.run_it(files, '--stages', '--most', '1')), 2)
+        self.assertEqual(len(self.run_it(files, '--stages', '--most', '1')), 2)
+
+
 if __name__ == '__main__':
     unittest.main()
