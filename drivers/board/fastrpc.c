@@ -25,6 +25,7 @@
  * and the DSP's calls into us are to three interfaces of ours, by the handle remotectl gave it for their names:
  *   0 remotectl (open, close), 1 apps_std (fopen_with_env, fread, fseek, fclose, fflush, opendir, readdir,
  *   closedir, stat: files read only), 2 apps_mem (request_map64: memory of ours given to the DSP).
+ * The first two are board/fastrpc_local.c's, with the files.
  * The files are in the system image under /fw/sensors/ at Android's paths (firmware/redwood/fw/sensors: taken from
  * the phone, never published), listed in /fw/sensors/manifest.
  *
@@ -52,6 +53,7 @@
 #include "cache.h"
 #include "board.h"
 #include "smmu_space.h"
+#include "fastrpc_local.h"
 
 extern lck_mtx_t darwin_smmu_lock;
 
@@ -111,12 +113,6 @@ dsp_address(vm_offset_t at)
 #define HANDLE_LISTENER         3
 #define SENSORS_PD              2
 #define OUR_PROCESS             0x5a5a          /* the process number the DSP knows our calls by */
-#define MAX_ARGS                8
-
-#define AEE_EFAILED             1
-#define AEE_ENOMEMORY           2
-#define AEE_EBADPARM            14
-#define AEE_EUNSUPPORTED        20
 
 struct frpc_message {
 	int32_t process, thread;
@@ -178,7 +174,7 @@ frpc_call(uint32_t handle, uint32_t scalars, struct frpc_arg *args, bool kernel,
 	struct frpc_message message;
 	int error;
 
-	if (n > MAX_ARGS) {
+	if (n > FRPC_MAX_ARGS) {
 		return EINVAL;
 	}
 	bzero(base, at);
@@ -240,367 +236,13 @@ frpc_call(uint32_t handle, uint32_t scalars, struct frpc_arg *args, bool kernel,
 	return 0;
 }
 
-/* ---- the files: /fw/sensors/ at Android's paths ----------------------------------------------------------- */
+/* ---- the DSP's calls into us (board/fastrpc_local.h): memory for it, here, since it is a call to the DSP of its own --------- */
 
-#define FILES                   16
-static char *manifest;                  /* /fw/sensors/manifest: a path a line, relative to /fw/sensors/ */
-static uint64_t manifest_size;
-
-static struct {
-	bool used, dir;
-	const uint8_t *data;            /* a file's bytes, whole */
-	uint64_t size, at;              /* its size and our place in it; a directory's: the place in the manifest */
-	char path[160];                 /* a directory's, with its slash */
-} files[FILES];
-
-/* The DSP's path as ours: relative to /fw/sensors/, Android's names for the same places taken to one. */
-static bool
-our_path(const char *theirs, char *ours, size_t room)
-{
-	const char *p = theirs;
-
-	while (*p == '/') {
-		p++;
-	}
-	if (strncmp(p, "persist/", 8) == 0) {
-		snprintf(ours, room, "mnt/vendor/%s", p);
-	} else if (strncmp(p, "system/vendor/", 14) == 0) {
-		snprintf(ours, room, "%s", p + 7);
-	} else {
-		snprintf(ours, room, "%s", p);
-	}
-	return strnstr(ours, "..", room) == NULL;
-}
-
-static int
-file_slot(void)
-{
-	for (int i = 0; i < FILES; i++) {
-		if (!files[i].used) {
-			return i;
-		}
-	}
-	return -1;
-}
-
-static const uint8_t *
-file_bytes(const char *path, uint64_t *size)
-{
-	char name[200];
-
-	snprintf(name, sizeof(name), "sensors/%s", path);
-	return darwin_adsp_fw_file(name, size);
-}
-
-/* Whether a directory of that name (with its slash) has anything in the manifest. */
-static bool
-is_dir(const char *dir)
-{
-	size_t n = strlen(dir);
-
-	for (const char *line = manifest; line != NULL && line < manifest + manifest_size;) {
-		if (strncmp(line, dir, n) == 0) {
-			return true;
-		}
-		line = memchr(line, '\n', (size_t)(manifest + manifest_size - line));
-		line = line != NULL ? line + 1 : NULL;
-	}
-	return false;
-}
-
-static void
-file_close(uint32_t fd)
-{
-	if (fd >= FILES || !files[fd].used) {
-		return;
-	}
-	if (files[fd].data != NULL) {
-		darwin_adsp_fw_free(files[fd].data, files[fd].size);
-	}
-	bzero(&files[fd], sizeof(files[fd]));
-}
-
-/* ---- the DSP's calls into us -------------------------------------------------------------------------------- */
-
-struct buffers {
-	uint32_t n;
-	struct {
-		const uint8_t *data;
-		uint32_t length;
-	} b[MAX_ARGS];
-};
-
-static uint32_t opens, reads, refusals, missing;
-
-static uint32_t
-word(const struct buffers *in, uint32_t at)
-{
-	uint32_t w = 0;
-
-	if (in->n > 0 && at + 4 <= in->b[0].length) {
-		memcpy(&w, in->b[0].data + at, 4);
-	}
-	return w;
-}
-
-/* A string argument (input buffer N), as a C string in TO; false if it is not one. */
-static bool
-string_arg(const struct buffers *in, uint32_t n, char *to, size_t room)
-{
-	if (n >= in->n || in->b[n].length == 0 || in->b[n].length > room || in->b[n].data[in->b[n].length - 1] != 0) {
-		return false;
-	}
-	memcpy(to, in->b[n].data, in->b[n].length);
-	return true;
-}
-
-/* remotectl: open (method 0) a local interface by name, close (1). */
-static uint32_t
-remotectl(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_t *out_length)
-{
-	char name[64];
-	uint32_t handle = 0;
-	int32_t error = 0;
-
-	if (method == 1) {
-		if (out_length[0] >= 4) {
-			bzero(out[0], 4);
-		}
-		return 0;
-	}
-	if (method != 0 || !string_arg(in, 1, name, sizeof(name)) || out_length[0] < 8) {
-		return AEE_EBADPARM;
-	}
-	if (strcmp(name, "apps_std") == 0) {
-		handle = 1;
-	} else if (strcmp(name, "apps_mem") == 0) {
-		handle = 2;
-	} else {
-		error = -5;
-	}
-	memcpy(out[0], &handle, 4);
-	memcpy(out[0] + 4, &error, 4);
-	tell("fastrpc: the DSP opens our \"%s\": %s\n", name, error == 0 ? "given" : "WE HAVE NO SUCH INTERFACE");
-	return error == 0 ? 0 : (uint32_t)error;
-}
-
-static uint32_t
-apps_std(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_t *out_length)
-{
-	char theirs[200], ours[200], mode[8];
-	uint32_t fd;
-	int slot;
-
-	switch (method) {
-	case 2:         /* fflush */
-		return 0;
-	case 3:         /* fclose */
-		file_close(word(in, 0));
-		return 0;
-	case 4: {       /* fread: {fd, size} -> {read, eof}, the bytes */
-		uint32_t size = word(in, 4), n;
-
-		fd = word(in, 0);
-		if (fd >= FILES || !files[fd].used || files[fd].dir || out_length[0] < 8 || out_length[1] < size) {
-			return AEE_EBADPARM;
-		}
-		n = files[fd].at >= files[fd].size ? 0 : (uint32_t)MIN((uint64_t)size, files[fd].size - files[fd].at);
-		memcpy(out[1], files[fd].data + files[fd].at, n);
-		files[fd].at += n;
-		memcpy(out[0], &n, 4);
-		n = n < size;
-		memcpy(out[0] + 4, &n, 4);
-		reads++;
-		return 0;
-	}
-	case 9: {       /* fseek: {fd, offset, whence} */
-		int32_t offset = (int32_t)word(in, 4);
-		uint32_t whence = word(in, 8);
-		int64_t to;
-
-		fd = word(in, 0);
-		if (fd >= FILES || !files[fd].used || files[fd].dir) {
-			return AEE_EBADPARM;
-		}
-		to = (whence == 0 ? 0 : whence == 1 ? (int64_t)files[fd].at : (int64_t)files[fd].size) + offset;
-		if (to < 0 || whence > 2) {
-			return AEE_EBADPARM;
-		}
-		files[fd].at = (uint64_t)to;
-		return 0;
-	}
-	case 19: {      /* fopen_with_env: the variable, the delimiter, the name, the mode -> fd */
-		char variable[32];
-
-		if (!string_arg(in, 1, variable, sizeof(variable)) || !string_arg(in, 3, theirs, sizeof(theirs)) ||
-		    !string_arg(in, 4, mode, sizeof(mode)) || out_length[0] < 4) {
-			return AEE_EBADPARM;
-		}
-		opens++;
-		if (mode[0] == 'w' || mode[0] == 'a' || strchr(mode, '+') != NULL) {
-			refusals++;
-			tell("fastrpc: the DSP opens \"%s\" to write (\"%s\"): refused, files are read only here\n", theirs, mode);
-			return AEE_EUNSUPPORTED;
-		}
-		if (theirs[0] != '/') {
-			/* (a name on a search path: the DSP's libraries, ADSP_LIBRARY_PATH, or the audio's, ADSP_AVS_CFG_PATH) */
-			char joined[200];
-
-			snprintf(joined, sizeof(joined), "%s%s", strcmp(variable, "ADSP_AVS_CFG_PATH") == 0 ? "/vendor/etc/acdbdata/" :
-			    "/usr/lib/qcom/adsp/", theirs);
-			strlcpy(theirs, joined, sizeof(theirs));
-		}
-		if (!our_path(theirs, ours, sizeof(ours)) || (slot = file_slot()) < 0) {
-			return AEE_EFAILED;
-		}
-		files[slot].data = file_bytes(ours, &files[slot].size);
-		if (files[slot].data == NULL) {
-			if (missing++ < 24) {
-				tell("fastrpc: the DSP opens \"%s\": not here\n", theirs);
-			}
-			return AEE_EFAILED;
-		}
-		files[slot].used = true;
-		files[slot].at = 0;
-		fd = (uint32_t)slot;
-		memcpy(out[0], &fd, 4);
-		return 0;
-	}
-	case 26: {      /* opendir: the name -> a directory (u64) */
-		uint64_t dir;
-
-		if (!string_arg(in, 1, theirs, sizeof(theirs)) || out_length[0] < 8 || !our_path(theirs, ours, sizeof(ours) - 1)) {
-			return AEE_EBADPARM;
-		}
-		if (ours[0] != 0 && ours[strlen(ours) - 1] != '/') {
-			strlcat(ours, "/", sizeof(ours));
-		}
-		if (!is_dir(ours) || (slot = file_slot()) < 0) {
-			if (missing++ < 24) {
-				tell("fastrpc: the DSP opens the directory \"%s\": not here\n", theirs);
-			}
-			return AEE_EFAILED;
-		}
-		files[slot].used = true;
-		files[slot].dir = true;
-		files[slot].at = 0;
-		strlcpy(files[slot].path, ours, sizeof(files[slot].path));
-		dir = (uint64_t)slot;
-		memcpy(out[0], &dir, 8);
-		tell("fastrpc: the DSP lists \"%s\"\n", theirs);
-		return 0;
-	}
-	case 27: {      /* closedir */
-		uint64_t dir = 0;
-
-		if (in->n > 0 && in->b[0].length >= 8) {
-			memcpy(&dir, in->b[0].data, 8);
-		}
-		file_close((uint32_t)dir);
-		return 0;
-	}
-	case 28: {      /* readdir: a directory -> {inode, name[256], eof} */
-		uint64_t dir = 0;
-		size_t n;
-		uint32_t eof = 0;
-
-		if (in->n > 0 && in->b[0].length >= 8) {
-			memcpy(&dir, in->b[0].data, 8);
-		}
-		if (dir >= FILES || !files[dir].used || !files[dir].dir || out_length[0] < 264) {
-			return AEE_EBADPARM;
-		}
-		bzero(out[0], 264);
-		n = strlen(files[dir].path);
-		/* the next line of the manifest in that directory, itself (a file) or the first part of its path (a directory
-		 * under it): each name once (the manifest's lines are sorted, so a directory's files are together) */
-		for (;;) {
-			const char *line = manifest + files[dir].at, *end, *slash;
-			char name[256];
-			size_t k;
-
-			if (files[dir].at >= manifest_size) {
-				eof = 1;
-				break;
-			}
-			end = memchr(line, '\n', (size_t)(manifest_size - files[dir].at));
-			end = end != NULL ? end : manifest + manifest_size;
-			files[dir].at = (uint64_t)(end - manifest) + 1;
-			if ((size_t)(end - line) <= n || strncmp(line, files[dir].path, n) != 0) {
-				continue;
-			}
-			slash = memchr(line + n, '/', (size_t)(end - line - (ptrdiff_t)n));
-			k = (size_t)((slash != NULL ? slash : end) - (line + n));
-			if (k == 0 || k >= sizeof(name)) {
-				continue;
-			}
-			memcpy(name, line + n, k);
-			name[k] = 0;
-			if (slash != NULL) {
-				/* (a directory under it: said once, at its first file; its other files are skipped) */
-				const char *next = end + 1;
-
-				while (next < manifest + manifest_size && strncmp(next, line, (size_t)(slash - line) + 1) == 0) {
-					const char *e = memchr(next, '\n', (size_t)(manifest + manifest_size - next));
-
-					next = e != NULL ? e + 1 : manifest + manifest_size;
-				}
-				files[dir].at = (uint64_t)(next - manifest);
-			}
-			memcpy(out[0] + 4, name, k + 1);
-			break;
-		}
-		memcpy(out[0] + 260, &eof, 4);
-		return 0;
-	}
-	case 31: {      /* stat (an extended method: its number first): the name -> {..., mode at 24, size at 40, ...} */
-		uint64_t size = 0;
-		const uint8_t *data;
-		uint32_t mode_bits;
-
-		if (!string_arg(in, 1, theirs, sizeof(theirs)) || out_length[0] < 96) {
-			return AEE_EBADPARM;
-		}
-		if (theirs[0] != '/') {
-			char joined[200];
-
-			snprintf(joined, sizeof(joined), "/usr/lib/qcom/adsp/%s", theirs);
-			strlcpy(theirs, joined, sizeof(theirs));
-		}
-		if (!our_path(theirs, ours, sizeof(ours))) {
-			return AEE_EFAILED;
-		}
-		bzero(out[0], 96);
-		if ((data = file_bytes(ours, &size)) != NULL) {
-			darwin_adsp_fw_free(data, size);
-			mode_bits = 0100444;
-		} else {
-			strlcat(ours, "/", sizeof(ours));
-			if (!is_dir(ours)) {
-				if (missing++ < 24) {
-					tell("fastrpc: the DSP asks after \"%s\": not here\n", theirs);
-				}
-				return AEE_EFAILED;
-			}
-			mode_bits = 040555;
-		}
-		memcpy(out[0] + 24, &mode_bits, 4);
-		mode_bits = 1;
-		memcpy(out[0] + 28, &mode_bits, 4);
-		memcpy(out[0] + 40, &size, 8);
-		return 0;
-	}
-	default:
-		if (refusals++ < 16) {
-			tell("fastrpc: the DSP asks apps_std for method %u: not served\n", method);
-		}
-		return AEE_EUNSUPPORTED;
-	}
-}
+static uint32_t refused;                /* what it asked of us and was not given (the files' own: darwin_frpc_counts()) */
 
 /* apps_mem: request_map64 (2): {heap, local flags, remote flags, -, vin, length} -> {vapps, vadsp} */
 static uint32_t
-apps_mem(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_t *out_length)
+apps_mem(uint32_t method, const struct frpc_buffers *in, uint8_t *const *out, const uint32_t *out_length)
 {
 	struct {
 		int32_t process;
@@ -613,13 +255,13 @@ apps_mem(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 		uint64_t address, size;
 	} pages;
 	uint64_t answer = 0, length = 0, zero = 0;
-	uint32_t rflags = word(in, 8);
+	uint32_t rflags = darwin_frpc_word(in, 8);
 	struct frpc_arg args[3];
 	int32_t value = -1;
 	int error;
 
 	if (method != 2 || out_length[0] < 16) {
-		if (refusals++ < 16) {
+		if (refused++ < 16) {
 			tell("fastrpc: the DSP asks apps_mem for method %u: not served\n", method);
 		}
 		return AEE_EUNSUPPORTED;
@@ -627,12 +269,13 @@ apps_mem(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 	if (in->n > 0 && in->b[0].length >= 32) {
 		memcpy(&length, in->b[0].data + 24, 8);
 	}
-	length = (length + 4095) & ~4095ull;
-	if (!(rflags & 0x1000) || length == 0 || pool_used + length > POOL_PAGES * 4096ull) {
+	/* (compared before it is rounded up: the DSP's number may be one that wraps) */
+	if (!(rflags & 0x1000) || length == 0 || length > POOL_PAGES * 4096ull - pool_used) {
 		tell("fastrpc: the DSP asks for %llu bytes (flags %#x): %s\n", length, rflags, !(rflags & 0x1000) ? "not a request for pages, "
 		    "not served" : "more than there is");
 		return AEE_ENOMEMORY;
 	}
+	length = (length + 4095) & ~4095ull;    /* (what is left of the pool is whole pages) */
 	bzero(&request, sizeof(request));
 	request.process = OUR_PROCESS;
 	request.flags = 0x1000;
@@ -655,106 +298,26 @@ apps_mem(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 	return 0;
 }
 
-/* The DSP's call: its input buffers as next2 packed them {length, to 8, the bytes} each. */
-static bool
-unpack(const uint8_t *data, uint32_t length, uint32_t count, struct buffers *in)
-{
-	uint32_t at = 0;
-
-	in->n = 0;
-	for (uint32_t i = 0; i < count; i++) {
-		uint32_t n;
-
-		if (i >= MAX_ARGS || at + 4 > length) {
-			return false;
-		}
-		memcpy(&n, data + at, 4);
-		at += 4;
-		if (n != 0) {
-			at = (at + 7) & ~7u;
-		}
-		if (at + n > length) {
-			return false;
-		}
-		in->b[i].data = data + at;
-		in->b[i].length = n;
-		at += n;
-		in->n++;
-	}
-	return true;
-}
-
-/* Our answer's output buffers, packed the same way into TO (ROOM bytes); its length. */
-static uint32_t
-pack(uint8_t *to, uint32_t room, uint8_t **out, const uint32_t *out_length, uint32_t count)
-{
-	uint32_t at = 0;
-
-	for (uint32_t i = 0; i < count; i++) {
-		if (at + 4 + 8 + out_length[i] > room) {
-			return 0;
-		}
-		memcpy(to + at, &out_length[i], 4);
-		at += 4;
-		if (out_length[i] != 0) {
-			uint32_t aligned = (at + 7) & ~7u;
-
-			bzero(to + at, aligned - at);
-			at = aligned;
-			memcpy(to + at, out[i], out_length[i]);
-			at += out_length[i];
-		}
-	}
-	return at;
-}
-
-/*
- * The sizes of the output buffers a method of ours fills, from its input (QAIC's layout: the first is our "primary"
- * words, the others the sequences whose lengths the primary input gives).
- */
-static bool
-out_sizes(uint32_t handle, uint32_t method, const struct buffers *in, uint32_t count, uint32_t *sizes)
-{
-	bzero(sizes, sizeof(uint32_t) * MAX_ARGS);
-	if (count > MAX_ARGS) {
-		return false;
-	}
-	if (handle == 0 && method == 0 && count == 2) {         /* remotectl open: {handle, error}, the error text */
-		sizes[0] = 8;
-		sizes[1] = word(in, 4);
-	} else if (handle == 0 && method == 1 && count == 2) {  /* close: {error}, the error text */
-		sizes[0] = 4;
-		sizes[1] = word(in, 4);
-	} else if (handle == 1 && method == 4 && count == 2) {  /* fread: {read, eof}, the bytes */
-		sizes[0] = 8;
-		sizes[1] = word(in, 4);
-	} else if (handle == 1 && (method == 19) && count == 1) {
-		sizes[0] = 4;
-	} else if (handle == 1 && method == 26 && count == 1) {
-		sizes[0] = 8;
-	} else if (handle == 1 && method == 28 && count == 1) {
-		sizes[0] = 264;
-	} else if (handle == 1 && method == 31 && count == 1) {
-		sizes[0] = 96;
-	} else if (handle == 2 && method == 2 && count == 1) {
-		sizes[0] = 16;
-	} else {
-		return count == 0;
-	}
-	return sizes[1] <= 64 * 1024;
-}
-
 #define NEXT_IN                 4096            /* the most of the DSP's input buffers one call of its brings */
 #define NEXT_OUT                (68 * 1024)     /* the most our answer's output buffers take, packed */
 
 static void
+say_counts(const char *when, uint32_t calls)
+{
+	const struct frpc_counts files = darwin_frpc_counts();
+
+	tell("fastrpc: the sensors' domain, %s: %u calls of the DSP's served: %u files opened, %u reads, %u not here, %u refused\n", when, calls,
+	    files.opens, files.reads, files.missing, files.refused + refused);
+}
+
+static void
 frpc_thread(__unused void *parameter, __unused wait_result_t result)
 {
-	uint8_t *in_packed = NULL, *out_packed = NULL, *out[MAX_ARGS] = { NULL };
-	uint32_t out_length[MAX_ARGS] = { 0 }, packed_length = 0, prev_context = 0, prev_result = 0xffffffffu, calls = 0;
+	uint8_t *in_packed = NULL, *out_packed = NULL, *out[FRPC_MAX_ARGS] = { NULL };
+	uint32_t out_length[FRPC_MAX_ARGS] = { 0 }, packed_length = 0, prev_context = 0, prev_result = 0xffffffffu, calls = 0;
 	uint32_t listener = 0, handle_out = 0;
 	char error_text[256];
-	struct frpc_arg args[MAX_ARGS];
+	struct frpc_arg args[FRPC_MAX_ARGS];
 	int32_t value = 0;
 	int error;
 	unsigned waited;
@@ -766,8 +329,7 @@ frpc_thread(__unused void *parameter, __unused wait_result_t result)
 		tell("fastrpc: the DSP's channel \"fastrpcglink-apps-dsp\" is not open: the sensors' domain is not served\n");
 		goto out;
 	}
-	manifest = (char *)(uintptr_t)darwin_adsp_fw_file("sensors/manifest", &manifest_size);
-	if (manifest == NULL) {
+	if (!darwin_frpc_files_open(darwin_board()->adsp.firmware)) {
 		tell("fastrpc: no /fw/sensors/manifest in the image: the sensors' domain has no files to read\n");
 	}
 	lck_mtx_lock(&darwin_smmu_lock);
@@ -782,7 +344,7 @@ frpc_thread(__unused void *parameter, __unused wait_result_t result)
 	if (in_packed == NULL || out_packed == NULL) {
 		goto out;
 	}
-	for (unsigned i = 0; i < MAX_ARGS; i++) {
+	for (unsigned i = 0; i < FRPC_MAX_ARGS; i++) {
 		out[i] = kalloc_data(64 * 1024 + 264, Z_WAITOK | Z_ZERO);
 		if (out[i] == NULL) {
 			goto out;
@@ -835,8 +397,8 @@ frpc_thread(__unused void *parameter, __unused wait_result_t result)
 
 	while (frpc.wanted) {
 		uint32_t prim_in[4] = { prev_context, prev_result, packed_length, NEXT_IN }, prim_out[4] = { 0, 0, 0, 0 };
-		uint32_t sc, method, count_out, sizes[MAX_ARGS];
-		struct buffers in;
+		uint32_t sc, method, count_out, sizes[FRPC_MAX_ARGS];
+		struct frpc_buffers in;
 
 		args[0] = (struct frpc_arg){ prim_in, sizeof(prim_in) };
 		args[1] = (struct frpc_arg){ out_packed, packed_length };
@@ -855,7 +417,7 @@ frpc_thread(__unused void *parameter, __unused wait_result_t result)
 		count_out = SCALARS_OUT(sc);
 		packed_length = 0;
 		calls++;
-		if (!unpack(in_packed, MIN(prim_out[3], NEXT_IN), SCALARS_IN(sc), &in) || SCALARS_HANDLES(sc) != 0) {
+		if (!darwin_frpc_unpack(in_packed, MIN(prim_out[3], NEXT_IN), SCALARS_IN(sc), &in) || SCALARS_HANDLES(sc) != 0) {
 			prev_result = AEE_EBADPARM;
 			continue;
 		}
@@ -864,8 +426,8 @@ frpc_thread(__unused void *parameter, __unused wait_result_t result)
 			in.b[0].data += 4;              /* (the method's own words after its number) */
 			in.b[0].length -= 4;
 		}
-		if (!out_sizes(handle_out, method, &in, count_out, sizes)) {
-			if (refusals++ < 16) {
+		if (!darwin_frpc_out_sizes(handle_out, method, &in, count_out, sizes)) {
+			if (refused++ < 16) {
 				tell("fastrpc: the DSP calls our handle %u method %u (scalars %#x): not served\n", handle_out, method, sc);
 			}
 			prev_result = AEE_EUNSUPPORTED;
@@ -875,22 +437,17 @@ frpc_thread(__unused void *parameter, __unused wait_result_t result)
 			out_length[i] = sizes[i];
 			bzero(out[i], sizes[i]);
 		}
-		prev_result = handle_out == 0 ? remotectl(method, &in, out, out_length) :
-		    handle_out == 1 ? apps_std(method, &in, out, out_length) :
-		    handle_out == 2 ? apps_mem(method, &in, out, out_length) : AEE_EUNSUPPORTED;
-		packed_length = pack(out_packed, NEXT_OUT, out, out_length, count_out);
+		prev_result = handle_out == FRPC_APPS_MEM ? apps_mem(method, &in, out, out_length) :
+		    darwin_frpc_local_call(handle_out, method, &in, out, out_length);
+		packed_length = darwin_frpc_pack(out_packed, NEXT_OUT, out, out_length, count_out);
 		if (calls == 1 || calls % 200 == 0) {
-			tell("fastrpc: %u calls of the DSP's served: %u files opened, %u reads, %u not here, %u refused\n", calls, opens, reads,
-			    missing, refusals);
+			say_counts("so far", calls);
 		}
 	}
 out:
-	tell("fastrpc: the sensors' domain served for %u calls: %u files opened, %u reads, %u not here, %u refused\n", calls, opens, reads,
-	    missing, refusals);
-	for (unsigned i = 0; i < FILES; i++) {
-		file_close(i);
-	}
-	for (unsigned i = 0; i < MAX_ARGS; i++) {
+	say_counts("over", calls);
+	darwin_frpc_files_close();
+	for (unsigned i = 0; i < FRPC_MAX_ARGS; i++) {
 		if (out[i] != NULL) {
 			kfree_data(out[i], 64 * 1024 + 264);
 		}
