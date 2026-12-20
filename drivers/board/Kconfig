@@ -75,7 +75,7 @@ config QCOM_QRTR
 	bool
 	select QCOM_GLINK
 	help
-	  QRTR and QMI over GLINK: the services of the DSPs and the modem (board/qmi.c, board/qrtr_frame.h).
+	  QRTR and QMI over GLINK: the services of the DSPs and the modem (board/qrtr_router.c, board/qmi.c).
 
 config QCOM_SCM
 	bool

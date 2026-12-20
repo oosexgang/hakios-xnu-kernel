@@ -60,6 +60,7 @@ hardware has a test of its own in `workbench/`.
 | `board/smmu.h` | The SMMU's registers (an MMU-500): stream matching, context banks, the translation settings. | `smmu { }` (where it is, and the parts' streams) |
 | `board/scm.h` | `darwin_scm_call()`: a call to TrustZone, made again while it is preempted; the peripheral authentication service's calls. | — |
 | `board/qrtr_frame.h` | QRTR's datagrams as they arrive over GLINK: the header in either version, and where the datagram's bytes are. | — |
+| `board/qrtr_router.h` | Qualcomm's IPC router on one link, `board/qrtr_router.c`: ports, the other side's services and ours. `&router->ops` is what the QMI clients take (`sys/board/qrtr.h`). | `ipc { }` |
 
 What is not there yet is written in the driver first, and moves to a header when a second driver
 needs it. What each header takes for granted of a chip, for a chip nobody has run, is in
