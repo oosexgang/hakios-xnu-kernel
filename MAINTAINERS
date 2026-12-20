@@ -375,6 +375,7 @@ F:	drivers/board/tlmm.h
 F:	drivers/board/spmi.h
 F:	drivers/board/rpmh.h
 F:	drivers/board/cmd_db.h
+F:	drivers/board/remoteproc.h
 F:	drivers/board/smem.h
 F:	drivers/board/smem_alloc.h
 F:	drivers/board/smp2p.h

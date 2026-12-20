@@ -346,7 +346,15 @@ darwin_wifi_option(const char *name)
 #define DARWIN_MMIO_EXACT
 #include "mmio.h"
 #define BRINGUP_OF              "wifi"
-#include "bringup.h"                 /* the steps, and registers read and written in them */
+#define REMOTE                  "the Wi-Fi DSP"
+#define REMOTE_LOUD             "THE WI-FI DSP"
+#define REMOTE_HOST             13              /* dt: qcom,remote-pid of qcom,smp2p-wpss */
+#define REMOTE_CLIENT           IPCC_WPSS
+/* The DSP's items (dt: qcom,smem of qcom,smp2p-wpss, qcom,smem-id of qcom,wpss@8a00000). */
+#define ITEM_SMP2P_OURS         616             /* SMP2P from us to the DSP: ours to allocate, when there is something to say */
+#define ITEM_SMP2P_THEIRS       617             /* ... and from the DSP to us */
+#define ITEM_CRASH_REASON       626             /* a line of text the DSP leaves when it gives up */
+#include "remoteproc.h"              /* what the kernel starts, hears and stops it with */
 
 /* ---- step 1: the shared memory area ------------------------------------------------------------------- */
 
@@ -358,101 +366,9 @@ darwin_wifi_option(const char *name)
  * how long. Who is who: we are processor 0; the Wi-Fi DSP is 13 (dt: qcom,remote-pid of
  * qcom,smp2p-wpss). Nothing here writes to this memory.
  */
-#define SMEM_PHYS               ((unsigned long)darwin_board()->ipc.smem)       /* the SoC file's ipc { } */
 #define SMEM_SIZE               (darwin_board()->ipc.smem_size)
-#define SMEM_US                 0
-#define SMEM_WPSS               13
 #define SMEM_VERSION            (0x40 + 4 * 7)  /* of the old header at the start: the boot loader's word, [31:16] */
 #define SMEM_VERSION_PARTITIONS 12              /* ... which is this where everything is in partitions */
-
-#include "soc.h"                     /* what the SoC's drivers share: that memory, the mailbox, RPMh's list */
-
-/* The DSP's items (dt: qcom,smem of qcom,smp2p-wpss, qcom,smem-id of qcom,wpss@8a00000). */
-#define ITEM_SMP2P_OURS         616             /* SMP2P from us to the DSP: ours to allocate, when there is something to say */
-#define ITEM_SMP2P_THEIRS       617             /* ... and from the DSP to us */
-#define ITEM_CRASH_REASON       626             /* a line of text the DSP leaves when it gives up */
-
-static uint32_t
-smem_item(uint32_t item, uint32_t *size)
-{
-	const struct darwin_smem area = darwin_soc_smem();
-
-	return darwin_smem_item(&area, SMEM_US, SMEM_WPSS, item, size);
-}
-
-#include "smp2p_side.h"              /* our half of the conversation with it: its words, and ours */
-
-/* Our half of the conversation with the Wi-Fi DSP (board/smp2p_side.h). Its doorbell is ours to ring once ipcc is mapped. */
-static struct smp2p_side dsp = {
-	.us = SMEM_US, .them = SMEM_WPSS, .our_item = ITEM_SMP2P_OURS, .their_item = ITEM_SMP2P_THEIRS, .client = IPCC_WPSS,
-};
-
-/* Its SMP2P item as it is now, if there is one. */
-static bool
-dsp_words(struct smp2p *words)
-{
-	dsp.area = darwin_soc_smem();
-	return smp2p_theirs(&dsp, words);
-}
-
-static void
-show_words(const char *prefix, const struct smp2p *words)
-{
-	char line[400];
-
-	printf("wifi: %u: %s: %s\n", step, prefix, smp2p_text(words, line, sizeof(line)));
-}
-
-/*
- * The DSP's last words, if it has left any: its firmware makes the item when it starts, empty,
- * and writes a line into it when it gives up.
- */
-static void
-show_crash_reason(void)
-{
-	char text[81];
-	uint32_t size = 0, at = smem_item(ITEM_CRASH_REASON, &size);
-
-	if (at == 0 || size == 0) {
-		printf("wifi: %u: item %u, the DSP's last words: not there\n", step, ITEM_CRASH_REASON);
-		return;
-	}
-	bzero(text, sizeof(text));
-	darwin_soc_smem_peek(at, text, size < sizeof(text) - 1 ? size : sizeof(text) - 1);
-	darwin_printable(text, sizeof(text), text, sizeof(text));
-	if (text[0] == 0) {
-		printf("wifi: %u: item %u, the DSP's last words (%u bytes): none\n", step, ITEM_CRASH_REASON, size);
-	} else {
-		printf("wifi: %u: THE DSP'S LAST WORDS (item %u, %u bytes): \"%s\"\n", step, ITEM_CRASH_REASON, size, text);
-	}
-}
-
-/* A partition, in two or more lines. */
-static void
-show_partition(const char *name, uint16_t one, uint16_t other)
-{
-	static struct smem_item found[256];
-	struct smem_partition header;
-	uint32_t cacheline = 0, size = 0, partition = darwin_soc_smem_partition(one, other, &cacheline, &size);
-	unsigned count;
-	char line[320];
-
-	if (partition == 0 || !darwin_soc_smem_peek(partition, &header, sizeof(header))) {
-		printf("wifi: %u: there is no partition for %s\n", step, name);
-		return;
-	}
-	count = darwin_soc_smem_items(partition, cacheline, found, 256);
-	printf("wifi: %u: the partition for %s: at %#lx, %#x bytes, of which %#x free; %u items\n", step, name, SMEM_PHYS + partition,
-	    size, header.free_cached - header.free_uncached, count);
-	for (unsigned i = 0; i < count && i < 256;) {
-		int at = 0;
-
-		for (unsigned n = 0; n < 12 && i < count && i < 256; n++, i++) {
-			at += snprintf(line + at, sizeof(line) - (size_t)at, " %u (%u)", found[i].item, found[i].size);
-		}
-		printf("wifi: %u:   items (bytes):%s\n", step, line);
-	}
-}
 
 static bool
 step_smem(void)
@@ -474,12 +390,12 @@ step_smem(void)
 	}
 	for (uint32_t i = 0; i < table.count; i++) {
 		if (darwin_soc_smem_peek(SMEM_SIZE - 0x1000 + sizeof(table) + i * sizeof(entry), &entry, sizeof(entry))) {
-			printf("wifi: %u: partition %u: processors %#x and %#x, at %#lx, %#x bytes, flags %#x, alignment %u\n", step, i,
+			printf("wifi: %u: partition %u: processors %#x and %#x, at %#x, %#x bytes, flags %#x, alignment %u\n", step, i,
 			    entry.host0, entry.host1, SMEM_PHYS + entry.offset, entry.size, entry.flags, entry.cacheline);
 		}
 	}
-	show_partition("us and the Wi-Fi DSP (0 and 13)", SMEM_US, SMEM_WPSS);
-	show_partition("everybody (the global one)", SMEM_GLOBAL, SMEM_GLOBAL);
+	show_partition();
+	show_partition_of("everybody", SMEM_GLOBAL, SMEM_GLOBAL);
 
 	at = smem_item(ITEM_SMP2P_OURS, &size);
 	printf("wifi: %u: item %u, SMP2P from us to the DSP: %s\n", step, ITEM_SMP2P_OURS, at ? "there" : "not there");
@@ -503,17 +419,13 @@ step_smem(void)
  * is. A message is text; it goes into our mailbox behind its length, the doorbell is rung, and
  * the always-on processor has taken it when the length reads zero.
  */
-#include "ipc.h"                     /* the doorbells' registers */
-#include "aop_mailbox.h"             /* a message to the always-on processor */
-
 static struct block aoss = { "mailbox", 0, 0x400 };              /* where: the SoC file's ipc { }, at the start */
 
 /*
- * dt: qcom,ipcc@408000 (its interrupt: SPI 229). A doorbell is a processor ("client") and one
+ * The doorbells (ipcc, board/remoteproc.h), dt: qcom,ipcc@408000 (its interrupt: SPI 229). A doorbell is a processor ("client") and one
  * of its signals; clients: the always-on processor 0, the Wi-Fi DSP 24; signals: 0 the mailbox
  * or GLINK, 2 SMP2P (dt: the mboxes of power-controller@c300000, qcom,smp2p-wpss, glink wpss).
  */
-static struct block ipcc = { "ipcc", 0, 0x1000 };                /* where: the SoC file's ipc { }, at the start */
 
 static bool
 step_mailbox(void)
@@ -872,9 +784,6 @@ image_file(const char *name, uint64_t *size)
 	return NULL;
 }
 
-static int32_t scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third,
-    uint64_t *answer);
-
 /*
  * The image: wpss.mdt and a file wpss.bNN for each segment (board/mdt_loader.h). It is looked for in memory only: the radio is brought up
  * before there is a root file system to look in.
@@ -901,41 +810,6 @@ ring(uint32_t client, uint32_t signal, const char *whose)
 	put(&ipcc, whose, IPCC_SEND, client << 16 | signal);
 }
 
-static struct {
-	uint32_t glink, smp2p;                  /* the DSP's rings heard, by kind */
-	uint32_t said;                          /* how many have been written to the log */
-	uint64_t since;
-} doorbell;
-
-/*
- * Who has rung us (see the end of this file for what IPCC is seen to do): each pending ring of the
- * Wi-Fi DSP's is read and told that it has been heard, which is what an interrupt handler would do
- * before anything else. Another's ring (the modem's, the audio DSP's) is left for whoever listens
- * for it, as board/adsp.c and board/mpss.c leave this one's: IPCC names the same one until it is
- * cleared, so the look ends there. The first few are written to the log.
- */
-static void
-doorbells(void)
-{
-	for (unsigned i = 0; i < 8; i++) {
-		uint32_t who = rd(ipcc.base + IPCC_RECEIVED);
-
-		if (who == IPCC_NOBODY || who >> 16 != IPCC_WPSS) {
-			return;
-		}
-		wr(ipcc.base + IPCC_CLEAR, who);
-		doorbell.glink += (who & 0xffff) == IPCC_GLINK;
-		doorbell.smp2p += (who & 0xffff) == IPCC_SMP2P;
-		if (doorbell.said < 24) {
-			uint64_t now = now_us() - doorbell.since;
-
-			doorbell.said++;
-			printf("wifi: doorbell: +%llu.%03llu ms: signal %u of the Wi-Fi DSP; heard and cleared\n", now / 1000, now % 1000,
-			    who & 0xffff);
-		}
-	}
-}
-
 /* The mailbox to the always-on processor opened, or found open: a kernel before this one or another driver did it. */
 static bool
 step_mailbox_open(void)
@@ -956,23 +830,6 @@ step_mailbox_open(void)
 	return true;
 }
 
-/* A message to the always-on processor (board/soc.c). */
-static bool
-mailbox_send(const char *text)
-{
-	const char *problem;
-
-	if (!mailbox_opened) {
-		return false;
-	}
-	printf("wifi: %u: about to tell the always-on processor \"%s\"\n", step, text);
-	snprintf(last_write, sizeof(last_write), "step %u sent the always-on processor a message", step);
-	hold(true);
-	problem = darwin_soc_aop_send(text, leaving);
-	printf("wifi: %u: %s\n", step, problem == NULL ? "the always-on processor has taken it" : problem);
-	return problem == NULL;
-}
-
 /* ---- SMP2P, our half ----------------------------------------------------------------------------------- */
 
 /*
@@ -986,47 +843,6 @@ mailbox_send(const char *text)
 static void glink_reset(void);
 static void link_stop(void);
 
-/* What its item asks of us, done, whenever it is seen to have changed: the features agreed on once, and a restart answered. */
-static void
-dsp_listen(const struct smp2p *theirs)
-{
-	unsigned did;
-
-	dsp.doorbells = ipcc.base;
-	did = smp2p_listen(&dsp, theirs);
-	if (did & SMP2P_DID_AGREE) {
-		printf("wifi: %u: the Wi-Fi DSP and we agree on SMP2P: restarts are %s\n", step, dsp.restart_acks ? "acknowledged" : "not acknowledged");
-	}
-	if (did & SMP2P_DID_ACK_RESTART) {
-		printf("wifi: %u: the Wi-Fi DSP's flags say it has restarted (%#x): answered in ours (bit 1 = %u), and its doorbell rung\n", step,
-		    theirs->flags, dsp.restart_acked);
-	}
-}
-
-/*
- * It is asked to stop in our word "master-kernel" before TrustZone takes it down, as Linux's qcom_q6v5_request_stop() does:
- * through whatever item of ours is there, this kernel's or the one before's, whose DSP may still be running. True: it has
- * stopped by its own word, now or before.
- */
-static bool
-dsp_ask_to_stop(uint32_t bound_ms)
-{
-	enum smp2p_stop how;
-	uint32_t state;
-	uint64_t took;
-
-	need(&ipcc);
-	dsp.area = darwin_soc_smem();
-	dsp.doorbells = ipcc.base;
-	printf("wifi: %u: about to ask the Wi-Fi DSP to stop, in our word \"%s\", and to ring its SMP2P doorbell\n", step, OUR_WORD_STOP);
-	snprintf(last_write, sizeof(last_write), "step %u asked the Wi-Fi DSP to stop", step);
-	hold(true);
-	how = smp2p_ask_to_stop(&dsp, bound_ms, &state, &took);
-	printf("wifi: %u: THE WI-FI DSP %s (after %llu.%03llu ms; its word \"%s\" is %#x)\n", step, smp2p_stop_text(how), took / 1000, took % 1000,
-	    THEIR_WORD_STATE, state);
-	return smp2p_stopped(how);
-}
-
 /* ---- step 8: TrustZone takes the header ---------------------------------------------------------------- */
 
 /* The calls, as in board/adreno.c (qcom_scm.c: qcom_scm_pas_*; convention: qcom_scm-smc.c). */
@@ -1035,26 +851,6 @@ static LCK_MTX_DECLARE(dsp_lock, &wifi_lock_group);     /* the DSP being started
 static bool dsp_started;                /* TrustZone has let it out of reset, and has not shut it down since */
 static bool stopped_by_its_word;        /* the shutdown last asked for was of a DSP that had acknowledged a stop */
 static uint32_t dirty;
-
-/* One call, as Linux makes these: one that may be preempted. What TrustZone returns: 0 or an error of its own, and a word of answer. */
-static int32_t
-scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t *answer)
-{
-	int result;
-
-	function |= SCM_64 | SCM_SIP;
-	printf("wifi: %u: about to ask TrustZone %s: smc %#llx, arguments %#llx, %#llx, %#llx\n", step, what, function, first,
-	    second, third);
-	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
-	hold(true);
-	result = darwin_scm_call(function, arguments, first, second, third, answer);
-	if (result == SCM_GAVE_UP) {
-		printf("wifi: %u: TrustZone keeps saying the call was interrupted\n", step);
-		return -1;
-	}
-	printf("wifi: %u: TrustZone returns %d, answer %#llx\n", step, result, *answer);
-	return result;
-}
 
 /*
  * The DSP is asked to stop, if it can be; then, whatever it says, TrustZone is to shut it down
@@ -1156,32 +952,6 @@ step_image(void)
 
 /* ---- step 10: our SMP2P item --------------------------------------------------------------------------- */
 
-/*
- * The SoC's lock for allocating in the shared memory: dt: syscon@1f40000 and the hwlock
- * "qcom,tcsr-mutex" on it (0x1000 a lock), of which qcom,smem has the fourth ("hwlocks": 3). A
- * register that takes the number of whoever writes it while it holds zero, and keeps it until
- * zero is written (qcom_hwspinlock.c). The application processor's number is 1. It is held
- * around the allocation only, and released on every way out; Linux waits a second for it,
- * and so does this: a lock that somebody keeps is said, not waited for.
- */
-/* An item of ours made in the partition, in zeroes. */
-static bool
-our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
-{
-	uint32_t holder;
-	const char *problem;
-
-	printf("wifi: %u: about to take the shared memory's lock, make item %u of %u bytes in the partition, and release it\n", step, item,
-	    bytes);
-	snprintf(last_write, sizeof(last_write), "step %u took the shared memory's lock", step);
-	hold(true);
-	problem = darwin_soc_smem_make(partition, item, bytes, &holder);
-	if (problem != NULL) {
-		printf("wifi: %u: %s (the lock was processor %u's): nothing is written\n", step, problem, holder);
-	}
-	return problem == NULL;
-}
-
 static bool
 step_our_item(void)
 {
@@ -1190,17 +960,17 @@ step_our_item(void)
 	uint32_t cacheline = 0, size = 0, partition;
 
 	announce("look at our partition with the DSP in the shared memory, and for an SMP2P item of ours (616) in it");
-	partition = darwin_soc_smem_partition(SMEM_US, SMEM_WPSS, &cacheline, &size);
+	partition = darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &cacheline, &size);
 	if (partition == 0 || !darwin_soc_smem_peek(partition, &header, sizeof(header))) {
 		printf("wifi: %u: there is no such partition\n", step);
 		return false;
 	}
-	show_partition("us and the Wi-Fi DSP (0 and 13)", SMEM_US, SMEM_WPSS);
+	show_partition();
 	printf("wifi: %u: its items from the bottom end at +%#x, those from the top begin at +%#x\n", step, header.free_uncached,
 	    header.free_cached);
 	dsp.area = darwin_soc_smem();
 	if (smp2p_find_ours(&dsp) != 0) {
-		printf("wifi: %u: item %u is there, at %#lx: a kernel before this one made it, and it is used again\n", step,
+		printf("wifi: %u: item %u is there, at %#x: a kernel before this one made it, and it is used again\n", step,
 		    ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
 	} else {
 		announce("make the item: the SoC's lock for the shared memory (the first access to that block) around it");
@@ -1211,8 +981,8 @@ step_our_item(void)
 			printf("wifi: %u: THE ITEM IS NOT FOUND where it was just made\n", step);
 			return false;
 		}
-		printf("wifi: %u: item %u made, at %#lx\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
-		show_partition("us and the Wi-Fi DSP (0 and 13)", SMEM_US, SMEM_WPSS);
+		printf("wifi: %u: item %u made, at %#x\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
+		show_partition();
 	}
 
 	announce("fill our item in (340 bytes at the address above): zeroes, then from processor 0 to 13, room for 16 entries, "
@@ -1377,7 +1147,7 @@ static struct glink_channel glink_channels[CHANNELS] = {
 
 static LCK_MTX_DECLARE(glink_lock, &wifi_lock_group);
 static struct glink_link glink = {
-	.who = "wifi", .say = say, .us = SMEM_US, .them = SMEM_WPSS, .client = IPCC_WPSS,
+	.who = "wifi", .say = say, .us = SMEM_US, .them = REMOTE_HOST, .client = IPCC_WPSS,
 	.lock = &glink_lock, .channel = glink_channels, .channels = CHANNELS,
 };
 

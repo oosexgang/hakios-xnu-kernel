@@ -48,6 +48,7 @@
 | `board/aop_mailbox.h` | `aop_open()` 和 `aop_send()`：发给常开处理器的消息；启动 SoC 的某个处理器之前，必须先告诉它镜像已加载。在 `darwin_aop_mailbox_lock` 下使用。 | `ipc { }` |
 | `board/smp2p.h` | SMP2P 条目的结构，以及按名称取其中的一个字：两个处理器如何互相告知状态。 | — |
 | `board/smp2p_side.h` | `smp2p_fill()`、`smp2p_listen()`、`smp2p_ask_to_stop()`：与运行自有固件的处理器对话时我方的一半。写入我方的字而不会被看到半成品，应答对方的重启，并在 TrustZone 关闭处理器之前请它停止。 | `ipc { }` |
+| `board/remoteproc.h` | SoC 中运行自有固件的处理器（音频 DSP、调制解调器、Wi-Fi DSP）的启动、监听与停止：它在共享内存中的条目与最后的话、门铃、与它的 SMP2P 对话、供电轨、发给常开处理器的消息、对 TrustZone 的调用。文件先说明是哪个处理器，再包含它。 | `ipc { }`、`rpmh { }` |
 | `board/glink_queue.h` | GLINK 在这块内存中所用的两个队列：标记的算术、消息的命令以及每条消息的长度。 | — |
 | `board/glink.h` | 通往运行自有固件的处理器的命名数据包通道：音频 DSP、调制解调器和 Wi-Fi DSP 的驱动共用一个引擎 `board/glink.c`。驱动描述自己的链路和通道，然后调用 `darwin_glink_start()`、`_receive()`、`_send()`。 | `ipc { }` |
 | `board/mdt.h` | 高通拆分处理器固件镜像的方式：检查头文件、它的各个段、哪些要加载，以及每个段是否位于该处理器的内存中。 | 板子的 `adsp { }`、`wifi { }`（内存） |
