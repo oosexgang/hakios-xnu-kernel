@@ -193,6 +193,7 @@ K:	haptic-aw86927; haptic=
 IMAGES
 F:	tools/image.py
 F:	tools/opencore.sh
+F:	tools/package.py
 F:	arch/arm64/boot/mkboot.py
 F:	arch/arm64/boot/mkpayload.py
 F:	arch/arm64/boot/mkidentity.py
