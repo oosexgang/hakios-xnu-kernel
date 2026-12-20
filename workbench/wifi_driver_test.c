@@ -643,7 +643,7 @@ dsp_gives_up(void)
 	CHECK(error == ENOTCONN, "a message to a DSP that has given up is not sent: %d", error);
 	CHECK(mach_absolute_time() - began < 300000000ull, "and not waited for: %llu ms",
 	    (unsigned long long)(mach_absolute_time() - began) / 1000000);
-	link_stop();
+	link_end();
 	CHECK(!link_runs && !glink.up, "the link is down, its thread ended");
 }
 

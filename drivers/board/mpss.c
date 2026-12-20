@@ -125,6 +125,8 @@ DARWIN_DEFINE_SHARED_LOG(darwin_mpss_tell, leaving ? DARWIN_LOG_LOADER : DARWIN_
 #define REMOTE_LOUD             "THE MODEM"
 #define REMOTE_HOST             1               /* dt: qcom,remote-pid of qcom,smp2p-modem and qcom,glink/modem */
 #define REMOTE_CLIENT           IPCC_MPSS
+#define REMOTE_IMAGE            "modem"
+#define REMOTE_GLINK_BELL       true
 /*
  * The DSP's items (dt: qcom,smem of qcom,smp2p-modem, <435 428>: the item the DSP writes first, then
  * ours -- the Wi-Fi's <617 616> are in the same order; taken the other way round, the DSP made
@@ -208,16 +210,12 @@ step_firmware(void)
 	return true;
 }
 
-/* ---- step 3: the mailbox --------------------------------------------------------------------------- */
-
 /* ---- TrustZone, and stopping the DSP --------------------------------------------------------------- */
 
 static LCK_MTX_DECLARE(dsp_lock, &mpss_lock_group);     /* the DSP being started or stopped */
 static bool rails_asked;                /* our request for its rails stands (until it asks for its own, or is shut down) */
-static bool dsp_started;
 static bool buffer_shared;              /* the modem has been let into the buffer of board/rmtfs.c */
-static bool stopped_by_its_word;
-static volatile bool ending;            
+static volatile bool ending;            /* darwin_mpss_stop() has begun: no link is taken up any more */
 
 /* ... for the parts of the driver that are files of their own: waited before, if the step is a new one (board/bringup.h) */
 int32_t
@@ -238,6 +236,15 @@ rails_give_back(void)
 		rails(0);
 		rails_asked = false;
 	}
+}
+
+/* ... once the modem has asked for its own */
+static void
+own_power(void)
+{
+	lck_mtx_lock(&dsp_lock);
+	rails_give_back();
+	lck_mtx_unlock(&dsp_lock);
 }
 
 /* What was made ready around the modem for it, over: the IPA, and the buffer its files go through. */
@@ -261,17 +268,10 @@ dsp_shutdown(const char *why)
 	if (!leaving) {
 		link_stop();
 	}
-	stopped_by_its_word = dsp_ask_to_stop(leaving ? 2000 : 5000);
-	if (!darwin_mdt_stop(&image)) {
+	if (!remote_stop(&image)) {
 		return false;
 	}
-	printf("mpss: %u: THE MODEM IS SHUT DOWN\n", step);
 	surroundings_undo();
-	need(&ipcc);
-	wr(ipcc.base + IPCC_DISABLE, IPCC_MPSS << 16 | IPCC_SMP2P);
-	doorbells();
-	dsp_started = false;
-	mailbox_send("{class: image, res: load_state, name: modem, val: off}");
 	rails_give_back();
 	return true;
 }
@@ -332,33 +332,9 @@ static void glink_reset(void);
 static bool
 step_our_item(void)
 {
-	struct smem_partition header;
-	struct smp2p ours;
-	uint32_t cacheline = 0, size = 0, partition, ipa = 3;
+	uint32_t ipa = 3, ipa_item = 497, ipa_size = 0, ignored;
 
 	announce("look for an SMP2P item of ours (428) in our partition with the modem, make it if there is none, and fill it in");
-	partition = darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &cacheline, &size);
-	if (partition == 0 || !darwin_soc_smem_peek(partition, &header, sizeof(header))) {
-		printf("mpss: %u: there is no such partition\n", step);
-		return false;
-	}
-	dsp.area = darwin_soc_smem();
-	if (smp2p_find_ours(&dsp) != 0) {
-		printf("mpss: %u: item %u is there, at %#x: a kernel before this one made it, and it is used again\n", step,
-		    ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
-	} else {
-		if (!our_item_make(partition, ITEM_SMP2P_OURS, sizeof(struct smp2p))) {
-			return false;
-		}
-		if (smp2p_find_ours(&dsp) == 0) {
-			printf("mpss: %u: THE ITEM IS NOT FOUND where it was just made\n", step);
-			return false;
-		}
-		printf("mpss: %u: item %u made, at %#x\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
-	}
-	snprintf(last_write, sizeof(last_write), "step %u filled in our SMP2P item", step);
-	need(&ipcc);
-	dsp.doorbells = ipcc.base;
 	/*
 	 * A second word, "ipa" (dt: qcom,smp2p-ipa-1-out of qcom,smp2p-modem): the IPA driver's answer to the modem's question
 	 * whether the IPA's clock is on, as Linux's ipa_smp2p.c gives it: bit 0 "the answer is valid", bit 1 "the clock is on".
@@ -366,12 +342,9 @@ step_our_item(void)
 	 */
 	PE_parse_boot_argn("modem_ipa", &ipa, sizeof(ipa));
 	printf("mpss: %u: our word \"ipa\": %#x%s\n", step, ipa, ipa != 0 ? "" : ", so none");
-	if (!smp2p_fill(&dsp, (const struct smp2p_word[]){ { OUR_WORD_STOP, 0 }, { "ipa", ipa } }, ipa != 0 ? 2 : 1) ||
-	    !smp2p_ours(&dsp, &ours)) {
-		printf("mpss: %u: OUR ITEM DOES NOT READ BACK AS WRITTEN\n", step);
+	if (!our_words_ready((const struct smp2p_word[]){ { OUR_WORD_STOP, 0 }, { "ipa", ipa } }, ipa != 0 ? 2 : 1)) {
 		return false;
 	}
-	show_words("our item reads back", &ours);
 	/*
 	 * The IPA's item: SMEM_IPA_FILTER_TABLE (497), 0x9000 bytes (dt: qcom,ipa-q6-smem-size of ipa_smmu_ap), which
 	 * Android's IPA driver allocates in this partition at its probe (techpack/dataipa, ipa_smmu_ap_cb_probe():
@@ -381,19 +354,15 @@ step_our_item(void)
 	 * service, since it then went on to the unclocked IPA. Now that the IPA runs, made by default, zeroed
 	 * (modem_ipa_item=0: not; our SMMU context maps all of DDR, so the item needs no mapping of its own).
 	 */
-	{
-		uint32_t ipa_item = 497, ipa_size = 0;
-
-		PE_parse_boot_argn("modem_ipa_item", &ipa_item, sizeof(ipa_item));
-		if (ipa_item != 0) {
-			if (smem_item(ipa_item, &ipa_size) != 0) {
-				printf("mpss: %u: the IPA's item %u is there already (%u bytes)\n", step, ipa_item, ipa_size);
-			} else if (our_item_make(partition, ipa_item, 0x9000)) {
-				tell("mpss: %u: THE IPA'S ITEM %u MADE, 0x9000 bytes, zeroed (the modem's filter tables go there)\n", step, ipa_item);
-			} else {
-				printf("mpss: %u: the IPA's item %u could not be made\n", step, ipa_item);
-			}
-		}
+	PE_parse_boot_argn("modem_ipa_item", &ipa_item, sizeof(ipa_item));
+	if (ipa_item == 0) {
+		printf("mpss: %u: no item for the IPA (modem_ipa_item=0)\n", step);
+	} else if (smem_item(ipa_item, &ipa_size) != 0) {
+		printf("mpss: %u: the IPA's item %u is there already (%u bytes)\n", step, ipa_item, ipa_size);
+	} else if (our_item_make(darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &ignored, &ignored), ipa_item, 0x9000)) {
+		tell("mpss: %u: THE IPA'S ITEM %u MADE, 0x9000 bytes, zeroed (the modem's filter tables go there)\n", step, ipa_item);
+	} else {
+		printf("mpss: %u: the IPA's item %u could not be made\n", step, ipa_item);
 	}
 	glink_reset();
 	return true;
@@ -410,27 +379,20 @@ step_our_item(void)
 static bool
 step_start(void)
 {
-	struct smp2p words, last;
-	uint64_t started, now, ready_at = 0, limit;
-	uint32_t state = 0, rang, changes = 0, wait_seconds = 10;
-	bool have, up, spoke = false, handed_over = false;
+	struct smp2p before;
+	uint64_t started;
+	uint32_t wait_seconds = 10;
+	bool had, up, spoke;
 
 	if (!image.placed) {
 		printf("mpss: %u: the image is not in place\n", step);
 		return false;
 	}
 	PE_parse_boot_argn("modem_wait", &wait_seconds, sizeof(wait_seconds));
-	bzero(&last, sizeof(last));
-	have = dsp_words(&last);
+	had = dsp_words(&before);
 	announce("listen for the modem's doorbells, ask RPMh for its rails, tell the always-on processor that its image is "
 	    "loaded, and ask TrustZone to authenticate the image and let the DSP out of reset");
-	need(&ipcc);
-	for (unsigned i = 0; i < 8 && (rang = rd(ipcc.base + IPCC_RECEIVED)) != IPCC_NOBODY && rang >> 16 == IPCC_MPSS; i++) {
-		put(&ipcc, "heard", IPCC_CLEAR, rang);
-	}
-	put(&ipcc, "listened for", IPCC_ENABLE, IPCC_MPSS << 16 | IPCC_SMP2P);
-	put(&ipcc, "listened for", IPCC_ENABLE, IPCC_MPSS << 16 | IPCC_GLINK);
-	bzero(&doorbell, sizeof(doorbell));
+	remote_listen();
 	lck_mtx_lock(&dsp_lock);
 	{
 		uint32_t ipa_fw = 1;
@@ -443,102 +405,21 @@ step_start(void)
 	} else if (!(buffer_shared = darwin_rmtfs_share(true))) {
 		printf("mpss: %u: THE MODEM GETS NO BUFFER FOR ITS FILES: it is started all the same, and will offer little\n", step);
 	}
-	if (!(rails_asked = rails(384)) || !mailbox_send("{class: image, res: load_state, name: modem, val: on}")) {
-		rails_give_back();
-		surroundings_undo();
-		lck_mtx_unlock(&dsp_lock);
-		return false;
-	}
-	up = darwin_mdt_start(&image);
-	doorbell.since = started = now_us();
+	up = (rails_asked = rails(384)) && remote_start(&image, &started);
 	if (!up) {
-		mailbox_send("{class: image, res: load_state, name: modem, val: off}");
 		rails_give_back();
 		surroundings_undo();
-		lck_mtx_unlock(&dsp_lock);
-		return false;
 	}
-	dsp_started = true;
 	lck_mtx_unlock(&dsp_lock);
-	printf("mpss: %u: TRUSTZONE HAS AUTHENTICATED THE IMAGE AND LET THE MODEM OUT OF RESET; watching for %u s\n", step,
-	    wait_seconds);
-	limit = started + wait_seconds * 1000000ull;
-	for (;;) {
-		now = now_us();
-		if (now >= limit || !dsp_started) {
-			break;
-		}
-		doorbells();
-		spoke = spoke || doorbell.glink + doorbell.smp2p != 0;
-		if (dsp_words(&words) && (!have || memcmp(&words, &last, sizeof(words)) != 0)) {
-			char when[64];
-
-			snprintf(when, sizeof(when), "+%llu.%03llu ms: the DSP's item %s", (now - started) / 1000, (now - started) % 1000,
-			    have ? "changes" : "APPEARS");
-			if (changes++ < 40) {
-				show_words(when, &words);
-			}
-			last = words;
-			have = spoke = true;
-			dsp_listen(&words);
-			state = smp2p_state(&words);
-			if ((state & DSP_READY) && ready_at == 0) {
-				ready_at = now;
-				limit = now + 3000000ull;
-				printf("mpss: %u: THE MODEM SAYS IT IS UP: \"slave-kernel\" says %#x, %llu.%03llu ms after TrustZone started "
-				    "it\n", step, state, (now - started) / 1000, (now - started) % 1000);
-			}
-			if ((state & DSP_HANDOVER) && !handed_over) {
-				handed_over = true;
-				printf("mpss: %u: the DSP says it has asked for its own power (bit 2), %llu.%03llu ms after the start: ours is "
-				    "given back\n", step, (now - started) / 1000, (now - started) % 1000);
-				lck_mtx_lock(&dsp_lock);
-				rails_give_back();
-				lck_mtx_unlock(&dsp_lock);
-			}
-			if (state & DSP_FATAL) {
-				printf("mpss: %u: THE MODEM SAYS IT HAS GIVEN UP\n", step);
-				show_crash_reason();
-				break;
-			}
-		}
-		sleep_us(200);
-	}
-	printf("mpss: %u: the watch is over after %llu ms; its doorbells heard: GLINK %u, SMP2P %u\n", step,
-	    (now_us() - started) / 1000, doorbell.glink, doorbell.smp2p);
-	show_partition();
-	if (smp2p_ours(&dsp, &words)) {
-		show_words("our item (428) now", &words);
-	}
-	{
-		/* (what is at the bottom of our partition, entry by entry, as it is now) */
-		uint32_t cacheline = 0, size = 0, partition = darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &cacheline, &size);
-		struct smem_partition header;
-		struct smem_entry entry;
-
-		if (partition != 0 && darwin_soc_smem_peek(partition, &header, sizeof(header))) {
-			printf("mpss: %u: the partition's header: hosts %u and %u, size %#x, free from the bottom at +%#x, from the top at "
-			    "+%#x; the table's line size %u\n", step, header.host0, header.host1, header.size, header.free_uncached,
-			    header.free_cached, cacheline);
-			for (uint32_t at = sizeof(header), n = 0; at + sizeof(entry) <= header.size && n < 8; n++) {
-				darwin_soc_smem_peek(partition + at, &entry, sizeof(entry));
-				printf("mpss: %u:   +%#x: canary %#x item %u size %u padding %u/%u\n", step, at, entry.canary, entry.item,
-				    entry.size, entry.padding_data, entry.padding_header);
-				if (entry.canary != SMEM_CANARY) {
-					break;
-				}
-				at += sizeof(entry) + entry.padding_header + entry.size;
-			}
-		}
-	}
-	if (state & DSP_FATAL) {
+	if (!up) {
 		return false;
 	}
-	if (ready_at == 0) {
-		printf("mpss: %u: %s\n", step, spoke ? "THE MODEM RUNS BUT HAS NOT SAID \"UP\"" : "NOT A WORD FROM THE MODEM");
-		show_crash_reason();
-	}
-	return ready_at != 0;
+	printf("mpss: %u: TRUSTZONE HAS AUTHENTICATED THE IMAGE AND LET " REMOTE_LOUD " OUT OF RESET; watching for %u s\n", step,
+	    wait_seconds);
+	up = remote_watch(had ? &before : NULL, started, wait_seconds, 3, own_power, &spoke);
+	show_partition();
+	show_partition_bottom();
+	return up;
 }
 
 /* ---- GLINK ----------------------------------------------------------------------------------------------- */
@@ -552,21 +433,9 @@ static struct glink_channel glink_channels[CHANNELS] = {
 	[CHANNEL_QRTR] = { .name = "IPCRTR", .ours = 1, .intents = { { 0x800, 5 }, { 0x2000, 3 }, { 0x4400, 2 } } },
 };
 
-static LCK_MTX_DECLARE(glink_lock, &mpss_lock_group);
-static struct glink_link glink = {
-	.who = "mpss", .say = darwin_mpss_say, .us = SMEM_US, .them = REMOTE_HOST, .client = IPCC_MPSS,
-	.lock = &glink_lock, .channel = glink_channels, .channels = CHANNELS,
-};
-
-/* Our two marks to zero, before the modem starts: it reads our queue from the start when it comes up. */
-static void
-glink_reset(void)
-{
-	need(&ipcc);
-	glink.area = darwin_soc_smem();
-	glink.doorbells = ipcc.base;
-	darwin_glink_reset(&glink);
-}
+#define LINK_LOCKS              mpss_lock_group
+#define LINK_SAY                darwin_mpss_say
+#include "remoteproc_link.h"         /* GLINK, the QRTR router on it, and the thread that listens */
 
 /* ---- QRTR: the modem's services, and ports of ours on its router ------------------------------------- */
 
@@ -575,13 +444,6 @@ glink_reset(void)
  * and location (board/nas.c, board/loc.c) and what QMI helpers look up (board/qmi.c), through sys/board/qrtr.h. What we offer
  * the modem is below: its file systems, its files over TFTP, the service registry, the IPA's host side.
  */
-#include "qrtr_router.h"
-
-static LCK_MTX_DECLARE(qrtr_lock, &mpss_lock_group);    /* the router's tables */
-static LCK_MTX_DECLARE(qrtr_calling, &mpss_lock_group); /* held by the link's thread around a callback */
-static struct darwin_qrtr_router qrtr = {
-	.ops = DARWIN_QRTR_OPS, .link = &glink, .channel = CHANNEL_QRTR, .lock = &qrtr_lock, .calling = &qrtr_calling,
-};
 
 /* The modem's QRTR for the rest of the kernel: NULL until the link is up (sys/board/qrtr.h). */
 const struct darwin_qrtr_ops *
@@ -590,71 +452,19 @@ darwin_mpss_qrtr(void)
 	return glink.channel[CHANNEL_QRTR].open ? &qrtr.ops : NULL;
 }
 
-/* ---- the link's thread ----------------------------------------------------------------------------- */
-
-static volatile bool link_wanted, link_runs;
-
-/* Everything the modem says once it runs: its SMP2P item, its queue, and from that the datagrams, handed on from here. */
-static void
-link_thread(__unused void *parameter, __unused wait_result_t result)
-{
-	struct smp2p words, last;
-	struct glink_packet *packet;
-	unsigned from;
-	bool gave_up = false;
-
-	bzero(&last, sizeof(last));
-	dsp_words(&last);
-	while (link_wanted) {
-		sleep_us(1000);
-		doorbells();
-		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
-			last = words;
-			dsp_listen(&words);
-			if ((smp2p_state(&words) & DSP_FATAL) && !gave_up) {
-				gave_up = true;
-				darwin_glink_give_up(&glink);   /* (whoever waits for an intent of its would wait for nothing) */
-				printf("mpss: link: THE MODEM SAYS IT HAS GIVEN UP (\"slave-kernel\" = %#x)\n", smp2p_state(&words));
-				show_crash_reason();
-			}
-		}
-		while ((packet = darwin_glink_receive(&glink, &from)) != NULL) {
-			darwin_qrtr_input(&qrtr, packet->data, packet->length);
-			darwin_glink_free(packet);
-		}
-		darwin_qrtr_catch_up(&qrtr);
-	}
-	qrtr.thread = NULL;                             /* (the handle is no longer one once this thread ends) */
-	link_runs = false;
-	thread_terminate(current_thread());
-}
-
-/* The link given up, before the modem is stopped: Linux too takes GLINK down first and tells the modem nothing of it. */
+/* The link given up, and what the modem's files and questions came to while it was there. */
 static void
 link_stop(void)
 {
-	if (link_runs) {
-		link_wanted = false;
+	if (link_end()) {
 		const struct darwin_rmtfs_counts files = darwin_rmtfs_counts();
 		const struct darwin_tqftp_counts tftp = darwin_tqftp_counts();
 
-		/*
-		 * (longer than darwin_glink_send() waits for an intent: a callback that is sending when the link is taken down
-		 * returns before the link's memory and the modem's buffer go. At the run's end nothing waits for an
-		 * intent, and the thread ends within a few milliseconds)
-		 */
-		for (unsigned ms = 0; ms < 6000 && link_runs; ms++) {
-			sleep_ms(1);
-		}
-		printf("mpss: link: %s; GLINK said %u and heard %u messages, QRTR sent %u and received %u datagrams; its doorbells heard: "
-		    "GLINK %u, SMP2P %u; rmtfs: %u requests, %u reads (%u sectors), %u writes (%u sectors), %u refused\n", link_runs ?
-		    "THE THREAD DOES NOT END" : "down", glink.said, glink.heard, qrtr.out, qrtr.in, doorbell.glink, doorbell.smp2p,
-		    files.requests, files.reads, files.sectors_read, files.writes, files.sectors_written, files.refused);
+		printf("mpss: link: rmtfs: %u requests, %u reads (%u sectors), %u writes (%u sectors), %u refused\n", files.requests,
+		    files.reads, files.sectors_read, files.writes, files.sectors_written, files.refused);
 		printf("mpss: link: tftp: %u requests, %u served whole, %u refused; the registry: %u questions\n", tftp.requests,
 		    tftp.served, tftp.refused, darwin_servreg_questions());
 	}
-	darwin_glink_down(&glink);
-	darwin_qrtr_down(&qrtr);
 }
 
 /* ---- what the modem asks of us: its services, each a file of its own (board/mpss.h) ------------------------- */
@@ -685,56 +495,18 @@ services_stop(void)
 	darwin_ipa_qmi_stop();
 }
 
-/* ---- step 8: GLINK's queues, looked at -------------------------------------------------------------- */
-
-static bool
-step_queues(void)
-{
-	announce("find GLINK's descriptor and the two queues, and read what the modem has put into its own");
-	if (!darwin_glink_find(&glink)) {
-		printf("mpss: %u: GLINK's items are not all there, or not of a shape this knows (descriptor %#x, ours %#x of %u bytes, "
-		    "the DSP's %#x of %u)\n", step, glink.descriptor, glink.ours, glink.ours_size, glink.theirs, glink.theirs_size);
-		return false;
-	}
-	darwin_glink_show(&glink);
-	return true;
-}
-
 /* ---- step 9: GLINK, spoken -------------------------------------------------------------------------- */
 
 static bool
 step_link(void)
 {
-	thread_t thread;
-	uint64_t began;
-
-	if (!dsp_started || glink.descriptor == 0 || ending) {
+	if (!dsp_started || glink.descriptor == 0 || link_runs || ending) {
 		return false;
 	}
-	announce("take up GLINK with the modem: our version, then whatever its messages call for; a thread of ours listens "
-	    "from here on, every millisecond");
-	snprintf(last_write, sizeof(last_write), "step %u took up GLINK", step);
 	if (!services_start()) {
 		printf("mpss: %u: no port for the modem's file systems\n", step);
 	}
-	darwin_qrtr_start(&qrtr);
-	doorbell.since = began = now_us();
-	darwin_glink_start(&glink);
-	link_wanted = link_runs = true;
-	if (kernel_thread_start(link_thread, NULL, &thread) != KERN_SUCCESS) {
-		link_wanted = link_runs = false;
-		printf("mpss: %u: no thread\n", step);
-		return false;
-	}
-	thread_deallocate(thread);
-	for (unsigned ms = 0; ms < 5000 && !glink.channel[CHANNEL_QRTR].open && !glink.broken; ms++) {
-		sleep_ms(1);
-	}
-	sleep_ms(50);
-	printf("mpss: %u: %llu ms after our version: versions %s (features %#x); the channel \"IPCRTR\" is %s; the modem also "
-	    "opened \"%s\" \"%s\" \"%s\" \"%s\"\n", step, (now_us() - began) / 1000, glink.agreed ? "agreed" : "NOT AGREED", glink.features,
-	    glink.channel[CHANNEL_QRTR].open ? "OPEN" : "NOT OPEN", glink.others[0], glink.others[1], glink.others[2], glink.others[3]);
-	return glink.channel[CHANNEL_QRTR].open;
+	return link_take_up();
 }
 
 /* ---- step 10: QRTR ---------------------------------------------------------------------------------- */
