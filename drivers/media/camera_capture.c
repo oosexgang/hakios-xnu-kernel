@@ -136,20 +136,20 @@ camera_csid_reset(void)
 	for (unsigned r = 0; r < 4; r++) {
 		camera_put(camera_csid, "CSID", CSID_RDI0_CFG0 + 0x100 * r, 2, false);
 	}
-	for (unsigned camera_hw = 0; camera_hw < 2; camera_hw++) {
+	for (unsigned pass = 0; pass < 2; pass++) {
 		camera_put(camera_csid, "CSID", CSID_TOP_IRQ_CLEAR, 1, false);
 		camera_put(camera_csid, "CSID", CSID_IRQ_CMD, 1, false);
-		if (camera_hw) {
+		if (pass) {
 			camera_put(camera_csid, "CSID", CSID_TOP_IRQ_MASK, 1, false);
 			camera_put(camera_csid, "CSID", CSID_IRQ_CMD, 1, false);
 		}
-		camera_put(camera_csid, "CSID", CSID_RST_STROBES, camera_hw ? 0x1e : 0x1, false);
-		if (!camera_hw) {
+		camera_put(camera_csid, "CSID", CSID_RST_STROBES, pass ? 0x1e : 0x1, false);
+		if (!pass) {
 			camera_put(camera_csid, "CSID", CSID_TOP_IRQ_MASK, 1, false);
 			camera_put(camera_csid, "CSID", CSID_IRQ_CMD, 1, false);
 		}
 		if (!wait_reg(camera_csid, CSID_TOP_IRQ_STATUS, 1, 1, 100000)) {
-			say("camera: the CSID's %s reset does not finish (top irq %#x)\n", camera_hw ? "hardware" : "registers'",
+			say("camera: the CSID's %s reset does not finish (top irq %#x)\n", pass ? "hardware" : "registers'",
 			    rd(camera_csid + CSID_TOP_IRQ_STATUS));
 			camera_give_up("a CSID that does not reset");
 			return false;
