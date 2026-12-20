@@ -16,9 +16,29 @@
 #include "board.h"
 #include "mmio.h"
 #include "smem_alloc.h"
-#include "aop_mailbox.h"
 #include "cmd_db.h"
+#include "time.h"
+
+/*
+ * On the way back to the loader the other cores are stopped and nobody would wake a thread that sleeps: from then on these headers'
+ * waits burn the time. There is no way back from there, so the first to say so says it for all.
+ */
+static bool soc_leaving;
+
+static void
+soc_wait_us(uint32_t us)
+{
+	if (soc_leaving) {
+		spin_us(us);
+	} else {
+		sleep_us(us);
+	}
+}
+
+#define sleep_us soc_wait_us
+#include "aop_mailbox.h"
 #include "rpmh.h"
+#undef sleep_us
 #include "soc.h"
 
 static LCK_GRP_DECLARE(darwin_soc_lock_group, "darwin-soc");
@@ -116,6 +136,7 @@ darwin_soc_aop_send(const char *text, bool leaving)
 	bool was_open;
 
 	if (leaving) {
+		soc_leaving = true;
 		return aop_send(&soc_mailbox, text);    /* (which says so if it is not open) */
 	}
 	lck_mtx_lock(&darwin_aop_mailbox_lock);
@@ -163,9 +184,60 @@ darwin_soc_rpmh_ask(const uint32_t *addresses, const uint32_t *values, unsigned 
 {
 	static vm_offset_t sequencer;
 
+	soc_leaving |= leaving;
 	if (sequencer == 0 && darwin_board()->rpmh.rsc != 0) {
 		sequencer = ml_io_map(darwin_board()->rpmh.rsc, 0x10000);
 	}
 	return sequencer == 0 ? SOC_SAYS_NO_RPMH :
 	       darwin_rpmh_send_shared(sequencer, darwin_board()->rpmh.tcs_offset, addresses, values, count, leaving);
+}
+
+uint32_t
+darwin_soc_rpmh_address(const char *name)
+{
+	return darwin_cmd_db_address(darwin_soc_cmd_db(), darwin_board()->rpmh.cmd_db_size, name);
+}
+
+/* ---- a regulator of RPMh's ("VRM"): its registers, from its address (Linux qcom-rpmh-regulator.c) --------- */
+
+#define VRM_VOLTAGE             0x0             /* millivolts */
+#define VRM_ENABLE              0x4
+#define VRM_MODE                0x8
+#define VRM_MODE_LDO_HPM        7               /* a switching regulator's modes are others, and stay as they are */
+
+#define SOC_SAYS_NO_REGULATOR   "RPMh has no regulator of that name"
+
+const char *
+darwin_soc_regulator_on(const char *name, uint32_t millivolts, uint32_t *voted)
+{
+	const uint32_t at = darwin_soc_rpmh_address(name);
+	const uint32_t address[3] = { at + VRM_VOLTAGE, at + VRM_ENABLE, at + VRM_MODE };
+	const uint32_t value[3] = { millivolts, 1, VRM_MODE_LDO_HPM };
+	const char *problem;
+
+	/* (the kind of a resource is in bits 18:16 of its address: cmd-db.c's cmd_db_read_slave_id()) */
+	if (at == 0 || (at >> 16 & 0x7) != CMD_DB_VRM) {
+		return SOC_SAYS_NO_REGULATOR;
+	}
+	problem = darwin_soc_rpmh_ask(address, value, name[0] == 'l' || name[0] == 'L' ? 3 : 2, false);
+	if (problem == NULL || strcmp(problem, RPMH_SAYS_NO_ANSWER) == 0) {     /* (the words, not where they are) */
+		*voted = at;
+	}
+	return problem;
+}
+
+const char *
+darwin_soc_regulator_off(uint32_t *voted, bool leaving)
+{
+	const uint32_t address = *voted + VRM_ENABLE, off = 0;
+	const char *problem;
+
+	if (*voted == 0) {
+		return NULL;
+	}
+	problem = darwin_soc_rpmh_ask(&address, &off, 1, leaving);
+	if (problem == NULL) {
+		*voted = 0;
+	}
+	return problem;
 }

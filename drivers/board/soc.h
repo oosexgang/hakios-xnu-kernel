@@ -45,6 +45,22 @@ int darwin_soc_rail(const char *name, uint32_t level, uint32_t *address);
  */
 const char *darwin_soc_rpmh_ask(const uint32_t *addresses, const uint32_t *values, unsigned count, bool leaving);
 
+/* Where a resource of that name is in RPMh; 0: it has none, or there is no list. */
+uint32_t darwin_soc_rpmh_address(const char *name);
+
+/*
+ * A regulator on at so many millivolts, by its name in the list ("ldoc2"); an LDO in its high power mode. NULL: RPMh has done it; else
+ * what went wrong. *voted is its address from the moment the request is sent, for darwin_soc_regulator_off(): one that was not
+ * answered may be in force all the same.
+ */
+const char *darwin_soc_regulator_on(const char *name, uint32_t millivolts, uint32_t *voted);
+
+/*
+ * That vote withdrawn, if there is one: the enable alone, another may want the regulator on. NULL: done, or nothing to do, and *voted
+ * is 0; else what went wrong, and it can be asked again.
+ */
+const char *darwin_soc_regulator_off(uint32_t *voted, bool leaving);
+
 /* The readers of board/smem.h on the one area there is. */
 static inline bool __attribute__((unused))
 darwin_soc_smem_peek(uint64_t offset, void *to, uint32_t size)
