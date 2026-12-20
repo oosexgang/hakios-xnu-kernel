@@ -49,6 +49,7 @@
 #include <sys/board/bt.h>
 
 #define DARWIN_MMIO_SYNC        /* (each write reaches the device before the next line runs, as before) */
+#include "kernel.h"
 #include "firmware.h"
 #include "board.h"
 #include "log.h"
@@ -60,9 +61,6 @@
 #include "bt_wcn6750_qca.h"
 
 DARWIN_DEFINE_SAY(ml_get_interrupts_enabled())
-
-extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
-extern kern_return_t thread_terminate(thread_t thread);
 
 /* ---- where things are ---------------------------------------------------------------------------------------- */
 

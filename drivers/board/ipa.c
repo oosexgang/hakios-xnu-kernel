@@ -44,12 +44,9 @@
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 #include <sys/board/ipa.h>
+#include "kernel.h"
 #include "ipa_memory.h"
 #include "board.h"
-
-extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
-extern uint64_t kvtophys(vm_offset_t va);
-extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);
 
 static LCK_GRP_DECLARE(ipa_lock_group, "darwin-ipa");
 static LCK_MTX_DECLARE(ipa_lock, &ipa_lock_group);

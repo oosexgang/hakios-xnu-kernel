@@ -445,8 +445,6 @@ llcc_quiesce(void)
 #define PARK_BUSY               85              /* % busy of the least busy big core: every big core is taken */
 #define PARK_CALM               60              /* % busy of the least busy big core under which the small ones go again */
 #define PARK_CALM_TIMES         8               /* ... that many looks in a row (64 ms) */
-extern void sched_perfcontrol_update_recommended_cores(uint32_t recommended_cores);
-extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);    /* osfmk/arm64/machine_routines.c (patches/0002) */
 
 static struct {
 	uint32_t looks, unparked, parks;        /* since the last line in the log */
