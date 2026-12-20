@@ -109,8 +109,6 @@
 #include "text.h"
 
 /* What the Wi-Fi's DSP and this one both use (board/wifi.c). */
-extern lck_mtx_t darwin_aop_mailbox_lock;
-extern lck_mtx_t darwin_smem_alloc_lock;
 
 static LCK_GRP_DECLARE(adsp_lock_group, "darwin-adsp");
 
@@ -201,8 +199,7 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
 #define SMEM_US                 0
 #define SMEM_ADSP               2               /* dt: qcom,remote-pid of qcom,smp2p-adsp and qcom,glink/adsp */
 
-#include "smem.h"                    /* the area's structures, its partitions and their items */
-#include "smem_alloc.h"              /* an item made there */
+#include "soc.h"                     /* what the SoC's drivers share: that memory, the mailbox, RPMh */
 
 /*
  * The DSP's items (dt: qcom,smem of qcom,smp2p-adsp, <443 429>: the item the DSP writes first, then
@@ -213,47 +210,10 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
 #define ITEM_SMP2P_THEIRS       443
 #define ITEM_CRASH_REASON       423
 
-static const volatile uint8_t *smem;
-
-static bool
-smem_peek(uint64_t offset, void *to, uint32_t size)
-{
-	if (smem == NULL) {
-		smem = (const volatile uint8_t *)ml_io_map_unmappable(SMEM_PHYS, SMEM_SIZE, VM_WIMG_WCOMB);
-	}
-	return darwin_smem_peek(&(struct darwin_smem){ smem, SMEM_SIZE }, offset, to, size);
-}
-
-/* The area for board/smem.h, mapped if it was not yet. */
-static struct darwin_smem
-smem_area(void)
-{
-	uint8_t first;
-
-	(void)smem_peek(0, &first, sizeof(first));
-	return (struct darwin_smem){ smem, SMEM_SIZE };
-}
-
-static uint32_t
-smem_partition(uint16_t one, uint16_t other, uint32_t *cacheline, uint32_t *size)
-{
-	struct darwin_smem area = smem_area();
-
-	return darwin_smem_partition(&area, one, other, cacheline, size);
-}
-
-static unsigned
-smem_items(uint32_t partition, uint32_t cacheline, struct smem_item *found, unsigned max)
-{
-	struct darwin_smem area = smem_area();
-
-	return darwin_smem_items(&area, partition, cacheline, found, max);
-}
-
 static uint32_t
 smem_item(uint32_t item, uint32_t *size)
 {
-	struct darwin_smem area = smem_area();
+	const struct darwin_smem area = darwin_soc_smem();
 
 	return darwin_smem_item(&area, SMEM_US, SMEM_ADSP, item, size);
 }
@@ -263,15 +223,15 @@ show_partition(void)
 {
 	static struct smem_item found[256];
 	struct smem_partition header;
-	uint32_t cacheline = 0, size = 0, partition = smem_partition(SMEM_US, SMEM_ADSP, &cacheline, &size);
+	uint32_t cacheline = 0, size = 0, partition = darwin_soc_smem_partition(SMEM_US, SMEM_ADSP, &cacheline, &size);
 	unsigned count;
 	char line[320];
 
-	if (partition == 0 || !smem_peek(partition, &header, sizeof(header))) {
+	if (partition == 0 || !darwin_soc_smem_peek(partition, &header, sizeof(header))) {
 		printf("adsp: %u: there is no partition for us and the audio DSP (0 and 2)\n", step);
 		return;
 	}
-	count = smem_items(partition, cacheline, found, 256);
+	count = darwin_soc_smem_items(partition, cacheline, found, 256);
 	printf("adsp: %u: the partition for us and the audio DSP (0 and 2): at %#lx, %#x bytes, of which %#x free; %u items\n", step,
 	    SMEM_PHYS + partition, size, header.free_cached - header.free_uncached, count);
 	for (unsigned i = 0; i < count && i < 256;) {
@@ -297,7 +257,7 @@ static struct smp2p_side dsp = {
 static bool
 dsp_words(struct smp2p *words)
 {
-	dsp.area = smem_area();
+	dsp.area = darwin_soc_smem();
 	return smp2p_theirs(&dsp, words);
 }
 
@@ -320,7 +280,7 @@ show_crash_reason(void)
 		return;
 	}
 	bzero(text, sizeof(text));
-	smem_peek(at, text, size < sizeof(text) - 1 ? size : sizeof(text) - 1);
+	darwin_soc_smem_peek(at, text, size < sizeof(text) - 1 ? size : sizeof(text) - 1);
 	darwin_printable(text, sizeof(text), text, sizeof(text));
 	if (text[0] == 0) {
 		tell("adsp: %u: item %u, the DSP's last words (%u bytes): none\n", step, ITEM_CRASH_REASON, size);
@@ -332,10 +292,6 @@ show_crash_reason(void)
 /* ---- the doorbells, and the mailbox to the always-on processor (board/wifi.c, steps 2 and 7) ------ */
 
 #include "ipc.h"                     /* the doorbells' registers */
-#include "aop_mailbox.h"             /* a message to the always-on processor */
-
-static struct block aoss = { "mailbox", 0, 0x400 };              /* where: the SoC file's ipc { }, at the start */
-
 
 static struct block ipcc = { "ipcc", 0, 0x1000 };                /* where: the SoC file's ipc { }, at the start */
 
@@ -371,46 +327,15 @@ doorbells(void)
 	}
 }
 
-static struct aop_mailbox mailbox;       /* (its box: 0 until it is open) */
-
-/* The mailbox to the always-on processor opened, or found open (another driver's start, a kernel before this one). Under its lock. */
-static bool
-mailbox_open(void)
-{
-	const char *problem;
-	bool was_open;
-
-	need(&aoss);
-	need(&ipcc);
-	mailbox.at = aoss.base;
-	mailbox.size = aoss.size;
-	mailbox.doorbells = ipcc.base;
-	problem = aop_open(&mailbox, &was_open);
-	if (problem != NULL) {
-		printf("adsp: %u: %s\n", step, problem);
-		return false;
-	}
-	printf("adsp: %u: THE MAILBOX TO THE ALWAYS-ON PROCESSOR IS OPEN%s\n", step, was_open ? ", and was already" : "");
-	return true;
-}
-
-/* A message to the always-on processor, under the lock every driver that has one for it takes. */
+/* A message to the always-on processor (board/soc.c). */
 static bool
 mailbox_send(const char *text)
 {
-	const char *problem = AOP_SAYS_NOT_OPEN;
+	const char *problem;
 
-	if (!leaving) {
-		lck_mtx_lock(&darwin_aop_mailbox_lock);
-	}
-	if (mailbox.box != 0 || (!leaving && mailbox_open())) {
-		printf("adsp: %u: about to tell the always-on processor \"%s\"\n", step, text);
-		snprintf(last_write, sizeof(last_write), "step %u sent the always-on processor a message", step);
-		problem = aop_send(&mailbox, text);
-	}
-	if (!leaving) {
-		lck_mtx_unlock(&darwin_aop_mailbox_lock);
-	}
+	printf("adsp: %u: about to tell the always-on processor \"%s\"\n", step, text);
+	snprintf(last_write, sizeof(last_write), "step %u sent the always-on processor a message", step);
+	problem = darwin_soc_aop_send(text, leaving);
 	printf("adsp: %u: %s\n", step, problem == NULL ? "the always-on processor has taken it" : problem);
 	return problem == NULL;
 }
@@ -424,90 +349,30 @@ mailbox_send(const char *text)
  * while the DSP boots, until it says it has asked for its own (bit 2, "proxy-unvote"); without it
  * the DSP rang once and left "SFR Init: wdog or kernel error suspected." in its last words.
  *
- * A request goes to RPMh through the application processor's sequencer (dt: rsc@18200000, DRV 2,
- * qcom,tcs-offset 0xd00, qcom,tcs-config: TCSs 0 and 1 are for requests made at once), as Linux's
- * rpmh-rsc.c writes one: the command's message id, address and value into a TCS that is idle, the
- * command enabled and marked to be waited for, the TCS put in "active" mode and triggered, and its
- * bit in the status of completions looked for. A rail asked for by level is asked by position in
- * the list of its levels that the boot loader's command database keeps (cmd-db.c), the first
- * position at or above the level wanted.
+ * A rail asked for by level is asked by position in the list of its levels that the boot loader's command database keeps, the
+ * first position at or above the level wanted (board/soc.c).
  */
-#define CMD_DB_PHYS             (darwin_board()->rpmh.cmd_db)           /* the SoC file's rpmh { } */
-#define CMD_DB_SIZE             (darwin_board()->rpmh.cmd_db_size)
-
-#include "cmd_db.h"
-
-static const struct cmd_db_header *cmd_db;
-
-static struct block rsc = { "rsc", 0, 0x10000 };        /* where: the SoC file's rpmh { }, at the start */
-#define RSC_TCS_BASE            (darwin_board()->rpmh.tcs_offset)
-#define RSC_IRQ_STATUS          (RSC_TCS_BASE + 0x04)   /* a bit per TCS: done */
-#define RSC_IRQ_CLEAR           (RSC_TCS_BASE + 0x08)
-#define RSC_TCS(n)              (RSC_TCS_BASE + 672 * (n))
-#define TCS_WAIT_FOR_DONE       0x10
-#define TCS_CONTROL             0x14
-#define TCS_STATUS              0x18                    /* not zero: idle */
-#define TCS_ENABLED             0x1c
-#define TCS_COMMAND(c)          (0x30 + 20 * (c))       /* message id, address, value, status */
-#define TCS_ACTIVE_MODE         (1u << 16)
-#define TCS_TRIGGER             (1u << 24)
-#define MSGID_WRITE_WAITED      (8u | 1u << 8 | 1u << 16)       /* four bytes, an answer wanted, a write */
-#define RPMH_TCS                0                       /* the first of the two for requests made at once */
-
 /* The level position RPMh takes for that rail and level; -1: not found. */
 static int
 rail_position(const char *name, uint32_t level, uint32_t *address)
 {
-	uint16_t levels[16];
-	unsigned count = 0;
-	uint32_t at_rpmh;
-	char text[160];
-	int at;
+	const int position = darwin_soc_rail(name, level, address);
 
-	if (cmd_db == NULL) {
-		cmd_db = (const struct cmd_db_header *)ml_io_map_unmappable(CMD_DB_PHYS, CMD_DB_SIZE, VM_WIMG_WCOMB);
-	}
-	if (!darwin_cmd_db_valid(cmd_db)) {
-		printf("adsp: %u: the boot loader's command database is not there\n", step);
-		return -1;
-	}
-	at_rpmh = darwin_cmd_db_levels(cmd_db, CMD_DB_SIZE, name, levels, 16, &count);
-	if (at_rpmh == 0) {
+	if (*address == 0) {
 		printf("adsp: %u: RPMh has no \"%s\"\n", step, name);
-		return -1;
+	} else {
+		printf("adsp: %u: RPMh has %s at %#x; level %u is position %d of its list\n", step, name, *address, level, position);
 	}
-	at = snprintf(text, sizeof(text), "%s at %#x, levels:", name, at_rpmh);
-	for (unsigned l = 0; l < count; l++) {
-		at += snprintf(text + at, sizeof(text) - (size_t)at, " %u", levels[l]);
-	}
-	printf("adsp: %u: RPMh has %s\n", step, text);
-	for (unsigned l = 0; l < count; l++) {
-		if (levels[l] >= level) {
-			*address = at_rpmh;
-			return (int)l;
-		}
-	}
-	return -1;
+	return position;
 }
 
 /* The two rails at that level (Linux's proxy request), or given back (level 0). True: RPMh has said done. */
-static bool rails_locked(uint32_t level);
-
 static bool
 rails(uint32_t level)
 {
-	bool done;
-	if (!leaving) darwin_rpmh_lock();
-	done = rails_locked(level);
-	if (!leaving) darwin_rpmh_unlock();
-	return done;
-}
-
-static bool
-rails_locked(uint32_t level)
-{
 	static const char *const names[2] = { "lcx.lvl", "lmx.lvl" };
-	uint32_t addresses[2] = { 0, 0 }, values[2] = { 0, 0 }, done = 0;
+	uint32_t addresses[2] = { 0, 0 }, values[2] = { 0, 0 };
+	const char *problem;
 	uint64_t began;
 
 	for (unsigned r = 0; r < 2; r++) {
@@ -522,44 +387,15 @@ rails_locked(uint32_t level)
 		}
 		values[r] = (uint32_t)position;
 	}
-	need(&rsc);
-	/* (the boot loader leaves the trigger set after its last request, done: idle is what the status says) */
-	if (rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_STATUS) == 0) {
-		printf("adsp: %u: TCS %u of the sequencer is busy (status %#x, control %#x): the rails are not asked\n", step, RPMH_TCS,
-		    rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_STATUS), rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL));
-		return false;
-	}
-	printf("adsp: %u: about to ask RPMh, through TCS %u, for lcx.lvl (%#x) = %u and lmx.lvl (%#x) = %u (level %u%s)\n", step,
-	    RPMH_TCS, addresses[0], values[0], addresses[1], values[1], level, level == 0 ? ": given back" : "");
+	printf("adsp: %u: about to ask RPMh for lcx.lvl (%#x) = %u and lmx.lvl (%#x) = %u (level %u%s)\n", step, addresses[0], values[0],
+	    addresses[1], values[1], level, level == 0 ? ": given back" : "");
 	snprintf(last_write, sizeof(last_write), "step %u asked RPMh for the audio DSP's rails at level %u", step, level);
 	hold();
-	wr(rsc.base + RSC_IRQ_CLEAR, 1u << RPMH_TCS);
-	for (unsigned r = 0; r < 2; r++) {
-		wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(r), MSGID_WRITE_WAITED);
-		wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(r) + 4, addresses[r]);
-		wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(r) + 8, values[r]);
-	}
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_WAIT_FOR_DONE, 3);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_ENABLED, 3);
-	darwin_barrier();
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) & ~TCS_TRIGGER);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_ACTIVE_MODE);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_TRIGGER);
 	began = now_us();
-	while (now_us() - began < 100000) {
-		done = rd(rsc.base + RSC_IRQ_STATUS) & (1u << RPMH_TCS);
-		if (done) {
-			break;
-		}
-		sleep_us(50);
-	}
-	printf("adsp: %u: RPMh %s after %llu us; the commands' status %#x %#x, the TCS's %#x\n", step, done ? "HAS DONE IT" :
-	    "HAS NOT SAID DONE", now_us() - began, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(0) + 12),
-	    rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(1) + 12), rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_STATUS));
-	wr(rsc.base + RSC_IRQ_CLEAR, 1u << RPMH_TCS);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) & ~(TCS_TRIGGER | TCS_ACTIVE_MODE));
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_ENABLED, 0);
-	return done != 0;
+	problem = darwin_soc_rpmh_ask(addresses, values, 2, leaving);
+	printf("adsp: %u: RPMh %s after %llu us%s%s\n", step, problem == NULL ? "HAS DONE IT" : "HAS NOT DONE IT", now_us() - began,
+	    problem == NULL ? "" : ": ", problem == NULL ? "" : problem);
+	return problem == NULL;
 }
 
 /* ---- step 1: the shared memory --------------------------------------------------------------------- */
@@ -583,7 +419,7 @@ step_survey(void)
 	show_crash_reason();
 	need(&ipcc);
 	printf("adsp: %u: the doorbells say %#x\n", step, rd(ipcc.base + IPCC_RECEIVED));
-	return smem_partition(SMEM_US, SMEM_ADSP, &size, &size) != 0;
+	return darwin_soc_smem_partition(SMEM_US, SMEM_ADSP, &size, &size) != 0;
 }
 
 /* ---- step 2: the firmware -------------------------------------------------------------------------- */
@@ -833,13 +669,15 @@ fail:
 static bool
 step_mailbox(void)
 {
-	bool open;
+	const char *problem;
+	bool was_open;
 
 	announce("open the mailbox to the always-on processor, unless it is open: words of its message memory, and its doorbell");
-	lck_mtx_lock(&darwin_aop_mailbox_lock);
-	open = mailbox_open();
-	lck_mtx_unlock(&darwin_aop_mailbox_lock);
-	return open;
+	need(&ipcc);
+	problem = darwin_soc_aop_open(&was_open);
+	printf("adsp: %u: %s%s\n", step, problem == NULL ? "THE MAILBOX TO THE ALWAYS-ON PROCESSOR IS OPEN" : problem,
+	    problem == NULL && was_open ? ", and was already" : "");
+	return problem == NULL;
 }
 
 /* ---- TrustZone, and stopping the DSP --------------------------------------------------------------- */
@@ -897,7 +735,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
 	uint64_t took;
 
 	need(&ipcc);
-	dsp.area = smem_area();
+	dsp.area = darwin_soc_smem();
 	dsp.doorbells = ipcc.base;
 	printf("adsp: %u: about to ask the audio DSP to stop, in our word \"%s\", and to ring its SMP2P doorbell\n", step, OUR_WORD_STOP);
 	snprintf(last_write, sizeof(last_write), "step %u asked the audio DSP to stop", step);
@@ -1047,23 +885,17 @@ step_image(void)
 
 /* ---- step 6: our SMP2P item ------------------------------------------------------------------------ */
 
-static struct block smem_lock = { "shared memory's lock", 0, 0x1000 }; /* where: the SoC file's ipc { }, at the start */
-
-/* An item of ours made in the partition, in zeroes (board/smem_alloc.h), under the lock our drivers share for it. */
+/* An item of ours made in the partition, in zeroes. */
 static bool
 our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
 {
-	const struct darwin_smem area = smem_area();
-	uint32_t holder = 0;
+	uint32_t holder;
 	const char *problem;
 
-	need(&smem_lock);
-	printf("adsp: %u: about to take the shared memory's lock (%#x), make item %u of %u bytes in the partition, and release it\n",
-	    step, smem_lock.phys, item, bytes);
+	printf("adsp: %u: about to take the shared memory's lock, make item %u of %u bytes in the partition, and release it\n", step, item,
+	    bytes);
 	snprintf(last_write, sizeof(last_write), "step %u took the shared memory's lock", step);
-	lck_mtx_lock(&darwin_smem_alloc_lock);
-	problem = darwin_smem_make(&area, smem_lock.base, partition, (uint16_t)item, bytes, &holder);
-	lck_mtx_unlock(&darwin_smem_alloc_lock);
+	problem = darwin_soc_smem_make(partition, item, bytes, &holder);
 	if (problem != NULL) {
 		printf("adsp: %u: %s (the lock was processor %u's): nothing is written\n", step, problem, holder);
 	}
@@ -1080,12 +912,12 @@ step_our_item(void)
 	uint32_t cacheline = 0, size = 0, partition;
 
 	announce("look for an SMP2P item of ours (429) in our partition with the audio DSP, make it if there is none, and fill it in");
-	partition = smem_partition(SMEM_US, SMEM_ADSP, &cacheline, &size);
-	if (partition == 0 || !smem_peek(partition, &header, sizeof(header))) {
+	partition = darwin_soc_smem_partition(SMEM_US, SMEM_ADSP, &cacheline, &size);
+	if (partition == 0 || !darwin_soc_smem_peek(partition, &header, sizeof(header))) {
 		printf("adsp: %u: there is no such partition\n", step);
 		return false;
 	}
-	dsp.area = smem_area();
+	dsp.area = darwin_soc_smem();
 	if (smp2p_find_ours(&dsp) != 0) {
 		printf("adsp: %u: item %u is there, at %#lx: a kernel before this one made it, and it is used again\n", step,
 		    ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
@@ -1228,16 +1060,16 @@ step_start(void)
 	}
 	{
 		/* (what is at the bottom of our partition, entry by entry, as it is now) */
-		uint32_t cacheline = 0, size = 0, partition = smem_partition(SMEM_US, SMEM_ADSP, &cacheline, &size);
+		uint32_t cacheline = 0, size = 0, partition = darwin_soc_smem_partition(SMEM_US, SMEM_ADSP, &cacheline, &size);
 		struct smem_partition header;
 		struct smem_entry entry;
 
-		if (partition != 0 && smem_peek(partition, &header, sizeof(header))) {
+		if (partition != 0 && darwin_soc_smem_peek(partition, &header, sizeof(header))) {
 			printf("adsp: %u: the partition's header: hosts %u and %u, size %#x, free from the bottom at +%#x, from the top at "
 			    "+%#x; the table's line size %u\n", step, header.host0, header.host1, header.size, header.free_uncached,
 			    header.free_cached, cacheline);
 			for (uint32_t at = sizeof(header), n = 0; at + sizeof(entry) <= header.size && n < 8; n++) {
-				smem_peek(partition + at, &entry, sizeof(entry));
+				darwin_soc_smem_peek(partition + at, &entry, sizeof(entry));
 				printf("adsp: %u:   +%#x: canary %#x item %u size %u padding %u/%u\n", step, at, entry.canary, entry.item,
 				    entry.size, entry.padding_data, entry.padding_header);
 				if (entry.canary != SMEM_CANARY) {
@@ -1289,7 +1121,7 @@ static void
 glink_reset(void)
 {
 	need(&ipcc);
-	glink.area = smem_area();
+	glink.area = darwin_soc_smem();
 	glink.doorbells = ipcc.base;
 	darwin_glink_reset(&glink);
 }
@@ -2160,10 +1992,7 @@ darwin_adsp_init(void)
 		    "ipc { }): the DSP's supplies are asked for there, and the DSP is talked to through it\n");
 		return;
 	}
-	rsc.phys = board->rpmh.rsc;
-	aoss.phys = board->ipc.aoss;
 	ipcc.phys = board->ipc.ipcc;
-	smem_lock.phys = board->ipc.smem_lock;
 	adsp_firmware = board->adsp.firmware;
 	adsp_memory = board->adsp.memory;
 	adsp_memory_size = board->adsp.memory_size;
