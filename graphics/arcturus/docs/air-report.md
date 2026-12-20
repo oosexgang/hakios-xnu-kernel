@@ -1,5 +1,6 @@
 # AIR corpus report
 
+<!-- paths of the old layout -->
 > This was written with the first Metal driver (`components/metal/`), whose compiler front end is now
 > `graphics/arcturus/tools/mesa/air/`. The numbers are of the day they were taken; the checks it names by
 > `tools/air/` are in the history of `components/metal` unless `graphics/arcturus/tools/air/` has them.
@@ -173,3 +174,5 @@ The container's TYPE tag agrees with the module's own metadata on 456 of 456; 0 
 | 1 | `air.atomic.local.store.i32` |
 | 1 | `air.fast_fabs.v4f32` |
 | 1 | `air.fast_fmax.v2f32` |
+
+<!-- end -->

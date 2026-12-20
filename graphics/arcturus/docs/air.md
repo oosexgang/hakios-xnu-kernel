@@ -1,5 +1,6 @@
 # AIR → NIR: a Metal shader frontend for Mesa
 
+<!-- paths of the old layout -->
 > This was written with the first Metal driver (`components/metal/`), whose compiler front end is now
 > `graphics/arcturus/tools/mesa/air/`. The numbers are of the day they were taken; the checks it names by
 > `tools/air/` are in the history of `components/metal` unless `graphics/arcturus/tools/air/` has them.
@@ -5001,3 +5002,5 @@ file (a narrow type, and `ffma` through TGSI's `MAD`). Whether the Adreno agrees
 question and this file cannot answer it. Two things would make the meter honest and neither is
 this change: `collect_declarations` should fail loudly on a library it could not read, and the
 `tail -6` should be wide enough to show the line that says how much of the suite was judged.
+
+<!-- end -->
