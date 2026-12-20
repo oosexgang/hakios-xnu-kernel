@@ -181,8 +181,9 @@ struct firmware_pack_entry {
 	uint64_t offset, size;
 };
 
+/* The loader's pack of the phone's own firmware: how many files it has and its size; NULL where there is none. */
 static const uint8_t *
-firmware_pack_file(const char *name, uint64_t *size)
+firmware_pack(uint32_t *files, uint64_t *size)
 {
 	DTEntry map;
 	const void *value;
@@ -204,18 +205,57 @@ firmware_pack_file(const char *name, uint64_t *size)
 	if (head[0] != FIRMWARE_PACK_MAGIC || 16 + (uint64_t)head[1] * sizeof(struct firmware_pack_entry) > where[1]) {
 		return NULL;
 	}
-	for (uint32_t i = 0; i < head[1]; i++) {
+	*files = head[1];
+	*size = where[1];
+	return pack;
+}
+
+static const uint8_t *
+firmware_pack_file(const char *name, uint64_t *size)
+{
+	uint32_t files;
+	uint64_t pack_size;
+	const uint8_t *pack;
+
+	if ((pack = firmware_pack(&files, &pack_size)) == NULL) {
+		return NULL;
+	}
+	for (uint32_t i = 0; i < files; i++) {
 		const struct firmware_pack_entry *e = (const struct firmware_pack_entry *)(pack + 16) + i;
 
 		size_t n = strlen(name);
 		bool prefix = n != 0 && name[n - 1] == '*';    /* "focaltech_ts_fw*": the first that begins so */
 
-		if (e->offset > where[1] || e->size > where[1] - e->offset ||
+		if (e->offset > pack_size || e->size > pack_size - e->offset ||
 		    (prefix ? strncasecmp(e->name, name, n - 1) : strncasecmp(e->name, name, sizeof(e->name))) != 0) {
 			continue;
 		}
 		*size = e->size;
 		return pack + e->offset;
+	}
+	return NULL;
+}
+
+/* The files of the loader's pack one after the other, for a driver that tells by what is in them which is its own (board/
+ * touch_spi.c): the one at `index' from 0 on, NULL after the last. */
+const uint8_t *
+darwin_firmware_pack_file(uint32_t index, const char **name, uint64_t *size)
+{
+	uint32_t files;
+	uint64_t pack_size;
+	const uint8_t *pack;
+
+	if ((pack = firmware_pack(&files, &pack_size)) == NULL) {
+		return NULL;
+	}
+	for (uint32_t i = index; i < files; i++) {
+		const struct firmware_pack_entry *e = (const struct firmware_pack_entry *)(pack + 16) + i;
+
+		if (strnlen(e->name, sizeof(e->name)) < sizeof(e->name) && e->offset <= pack_size && e->size <= pack_size - e->offset) {
+			*name = e->name;
+			*size = e->size;
+			return pack + e->offset;
+		}
 	}
 	return NULL;
 }
@@ -227,34 +267,21 @@ firmware_pack_file(const char *name, uint64_t *size)
 const uint8_t *
 darwin_firmware_pack_only(const char *begins, const char *ends, const char **name, uint64_t *size, unsigned *count)
 {
-	DTEntry map;
-	const void *value;
-	unsigned int length;
-	const uint64_t *where;
+	uint32_t files;
+	uint64_t pack_size;
 	const uint8_t *pack, *found = NULL;
-	const uint32_t *head;
 	uint64_t found_size = 0;
 
 	*count = 0;
-	if (SecureDTLookupEntry(NULL, "/chosen/memory-map", &map) != kSuccess ||
-	    SecureDTGetProperty(map, "FirmwarePack", &value, &length) != kSuccess || length < 2 * sizeof(uint64_t)) {
+	if ((pack = firmware_pack(&files, &pack_size)) == NULL) {
 		return NULL;
 	}
-	where = value;
-	if (where[0] == 0 || where[1] < 4096) {
-		return NULL;
-	}
-	pack = (const uint8_t *)ml_static_ptovirt((vm_offset_t)where[0]);
-	head = (const uint32_t *)pack;
-	if (head[0] != FIRMWARE_PACK_MAGIC || 16 + (uint64_t)head[1] * sizeof(struct firmware_pack_entry) > where[1]) {
-		return NULL;
-	}
-	for (uint32_t i = 0; i < head[1]; i++) {
+	for (uint32_t i = 0; i < files; i++) {
 		const struct firmware_pack_entry *e = (const struct firmware_pack_entry *)(pack + 16) + i;
 		size_t n = strnlen(e->name, sizeof(e->name)), b = strlen(begins), t = strlen(ends);
 
 		if (n == sizeof(e->name) || n < b + t || strncasecmp(e->name, begins, b) != 0 ||
-		    strncasecmp(e->name + n - t, ends, t) != 0 || e->offset > where[1] || e->size > where[1] - e->offset) {
+		    strncasecmp(e->name + n - t, ends, t) != 0 || e->offset > pack_size || e->size > pack_size - e->offset) {
 			continue;
 		}
 		if (found != NULL && e->size == found_size && memcmp(found, pack + e->offset, (size_t)e->size) == 0) {
