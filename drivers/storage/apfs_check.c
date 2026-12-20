@@ -99,8 +99,6 @@
 
 #include "kernel.h"
 
-extern void apfs_stats_print(void);     /* bsd/miscfs/apfs/apfs_vfsops.c */
-
 /* how memory stands, for the progress line (osfmk/vm, bsd/vfs) */
 extern unsigned int vm_page_free_count, vm_page_wire_count, memorystatus_available_pages;
 extern long numvnodes;

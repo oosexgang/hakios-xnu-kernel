@@ -8,6 +8,7 @@
 #include <miscfs/apfs/apfs.h>
 #include <miscfs/apfs/apfs_rw.h>
 #include <sys/attr.h>
+#include <sys/board/storage.h>
 #include <sys/buf.h>
 #include <sys/disk.h>
 #include <sys/errno.h>

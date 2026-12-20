@@ -1336,8 +1336,6 @@ static const struct cdevsw ufs_cdevsw = {
  * so twenty seconds here is well inside both. Nothing else of the way out has happened yet: the
  * GPU, the DSPs and this kernel's transfer list are still as the run had them.
  */
-extern void apfs_rw_sync_all(void);    /* fs/apfs/apfs_rw.c */
-
 void
 darwin_var_save_on_return(void)
 {

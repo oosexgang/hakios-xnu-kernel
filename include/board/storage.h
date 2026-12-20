@@ -22,6 +22,13 @@ void darwin_ufs_report(const char *when);      /* where reading it has spent its
 
 bool darwin_virtio_blk_dev(dev_t dev);
 void darwin_sparse_report(void);               /* how many blocks were asked for that the image does not hold */
+
+/* ---- what is asked of APFS on them (fs/apfs) ---- */
+
+/* Every read-write volume's transaction committed, its files' pages first: the run is ending (darwin_var_save_on_return()). */
+void apfs_rw_sync_all(void);
+/* The breakdown of where the read-only driver's time went, straight to the log. */
+void apfs_stats_print(void);
 __END_DECLS
 
 #endif /* _SYS_BOARD_STORAGE_H_ */
