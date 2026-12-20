@@ -192,10 +192,7 @@ static LCK_GRP_DECLARE(wifi_lock_group, "darwin-wifi");
  */
 extern lck_mtx_t darwin_smmu_lock;
 
-static uint32_t last_step, pause_ms = 2200, fine, watch_seconds = 3;
-static uint32_t step;                   /* the one being performed */
-static uint32_t new_from;               /* the first of the steps that have not been seen to work: they wait */
-static char last_write[96] = "nothing written";
+static uint32_t last_step, watch_seconds = 3;
 
 /* As in board/adreno.c: every line goes to the log the loader reads from another core as well. */
 
@@ -346,63 +343,8 @@ darwin_wifi_option(const char *name)
 /* One access is one plain load or store (see board/adreno.c: the hypervisor carries some of them out). */
 #define DARWIN_MMIO_EXACT
 #include "mmio.h"
-
-/* A stretch of registers; mapped when a step first needs it. */
-struct block {
-	const char *name;
-	uint32_t phys, size;
-	vm_offset_t base;
-};
-
-static void
-need(struct block *b)
-{
-	if (b->base == 0) {
-		b->base = ml_io_map(b->phys, b->size);
-	}
-}
-
-/* Time for the loader to note what has just been said, where it is not yet known to be harmless. */
-static void
-hold(bool single_access)
-{
-	if (step >= new_from && pause_ms && (!single_access || fine)) {
-		sleep_ms(pause_ms);
-	}
-}
-
-/* What a step is about to do, in a line. */
-static void
-announce(const char *what)
-{
-	printf("wifi: step %u: %s\n", step, what);
-	hold(false);
-}
-
-static uint32_t
-get(struct block *b, const char *name, uint32_t offset)
-{
-	uint32_t value;
-
-	need(b);
-	if (step >= new_from && fine) {
-		printf("wifi: %u: about to read %s %s at %#x\n", step, b->name, name, b->phys + offset);
-		hold(true);
-	}
-	value = rd(b->base + offset);
-	printf("wifi: %u: %s %s (%#x) = %#x\n", step, b->name, name, b->phys + offset, value);
-	return value;
-}
-
-static void
-put(struct block *b, const char *name, uint32_t offset, uint32_t value)
-{
-	need(b);
-	printf("wifi: %u: about to write %s %s at %#x: %#x\n", step, b->name, name, b->phys + offset, value);
-	snprintf(last_write, sizeof(last_write), "step %u wrote %#x to %s %s at %#x", step, value, b->name, name, b->phys + offset);
-	hold(true);
-	wr(b->base + offset, value);
-}
+#define BRINGUP_OF              "wifi"
+#include "bringup.h"                 /* the steps, and registers read and written in them */
 
 /* ---- step 1: the shared memory area ------------------------------------------------------------------- */
 
@@ -2684,6 +2626,7 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 void
 darwin_wifi_init(void)
 {
+	uint32_t failed;
 	uint32_t on = 0, back = 0, done = 0;
 	uint64_t size = 0;
 	thread_t thread;
@@ -2763,16 +2706,7 @@ darwin_wifi_init(void)
 			new_from = known_from;
 		}
 	}
-	for (step = 1; step <= last_step; step++) {
-		if (!steps[step - 1]()) {
-			printf("wifi: step %u: FAILED; the steps after it are not attempted\n", step);
-			break;
-		}
-		printf("wifi: step %u: done\n", step);
-		done = step;
-	}
-	step = done;
-	new_from = STEPS + 1;                   /* (what follows has been announced) */
+	done = bringup_run(steps, last_step, 0, &failed);
 	steps_over(done);
 	printf("wifi: over after step %u; %s\n", done, last_write);
 	back = 0;
