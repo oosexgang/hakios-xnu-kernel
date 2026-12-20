@@ -283,6 +283,7 @@ F:	drivers/board/cell.c
 F:	drivers/board/ipa.c
 F:	drivers/board/ipa_memory.h
 F:	drivers/board/ipa_qmi.c
+F:	drivers/board/dms.c
 F:	drivers/board/gnss.c
 F:	drivers/board/loc.c
 F:	include/board/ipa.h
@@ -296,6 +297,7 @@ T:	workbench/servreg_test.c
 T:	workbench/tqftp_test.c
 T:	workbench/modem_service_model.h
 T:	workbench/nas_test.c
+T:	workbench/dms_test.c
 T:	workbench/gnss_test.c
 T:	workbench/loc_xtra_test.c
 T:	workbench/qmi/run.sh

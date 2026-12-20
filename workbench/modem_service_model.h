@@ -74,6 +74,7 @@ host_strnstr(const char *s, const char *find, size_t length)
 #define NODE            0u
 #define MODEM_PORT      0x77u
 static struct darwin_qrtr_router router;
+static void (*when_sent)(uint32_t to, const void *data, size_t length);         /* the modem's word on a datagram, if it has one */
 static struct sent { uint32_t from, to; size_t length; uint8_t data[8200]; } sent[32];
 static unsigned sent_count;
 static uint32_t offered_service, offered_instance, looked_up;
@@ -102,6 +103,9 @@ darwin_qrtr_send(struct darwin_qrtr_port *port, uint32_t node, uint32_t to, cons
 	s->to = to;
 	s->length = length;
 	memcpy(s->data, data, length);
+	if (when_sent != NULL) {
+		when_sent(to, data, length);
+	}
 	return 0;
 }
 
@@ -140,6 +144,18 @@ ports_open(void)
 }
 
 /* ---- the driver's side --------------------------------------------------------------------------------------- */
+
+/* (a test with files or a TrustZone of its own says so before it includes this) */
+#ifndef MODEM_HAS_FILES
+uint8_t *darwin_mpss_file(const char *name __unused, uint64_t *size __unused) { return NULL; }
+#endif
+#ifndef MODEM_HAS_TRUSTZONE
+int32_t darwin_mpss_trustzone(const char *what __unused, uint64_t function __unused, uint64_t arguments __unused,
+    uint64_t first __unused, uint64_t second __unused, uint64_t third __unused, uint64_t fourth __unused, uint64_t *answer __unused)
+{
+	return -1;
+}
+#endif
 
 static char told[8192];
 static unsigned aloud;                          /* lines for both logs (darwin_mpss_tell()) */

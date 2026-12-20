@@ -1831,30 +1831,16 @@ step_qrtr(void)
 /* ---- step 11: the modem's services: online, and what the network says ------------------------------ */
 
 /*
- * QMI, by hand: a message is a byte of flags (0 a request, 2 an answer, 4 a notice), a transaction
- * of two bytes, the message's number and the length of what follows, then TLVs (a type, a length
- * of two bytes, the value). The device management service (DMS, 2) is asked to put the modem
- * online -- message 0x2e, TLV 1 = 0 --: it starts in low power and stays there until somebody
- * does, which on Android is the RIL's first act. The network access service (NAS, 3) is then
+ * The device management service puts the modem online (board/dms.c). The network access service (NAS, 3) is then
  * asked, by board/nas.c, for the serving system (0x24: registered or not) and the signal (0x4f:
  * dBm, per radio); both are answers to questions, asked every second here and every two seconds
  * afterwards (modem=1), since no indication is asked for. What comes back is the kernel's to show:
  * sysctl kern.darwin.cellular_up, _registered, _bars, _dbm, _radio.
  */
-#define QMI_DMS                 2
 #define QMI_NAS                 3
-#define DMS_SET_OPERATING_MODE  0x002e
-#define DMS_GET_OPERATING_MODE  0x002d
-#define DMS_ONLINE              0
 
 static struct darwin_nas_client nas;
 static bool nas_opened;
-static struct darwin_qrtr_port *dms_port;
-static uint32_t dms_node, dms_port_number;      /* where DMS is; 0: not seen */
-static volatile uint32_t dms_answers;
-static volatile uint32_t dms_result, dms_error;
-static uint16_t dms_transaction;
-static uint32_t dms_waited_message;      /* the message whose answer dms_set_mode() waits for */
 static int cellular_up, cellular_registered, cellular_bars, cellular_dbm, cellular_radio;
 static char cellular_operator[40];               /* "MCC MNC name" of the serving network; "" when none */
 static char cellular_ip[20], cellular_gateway[20], cellular_dns[44];  /* the data session's addresses; "" until it is up */
@@ -1903,148 +1889,6 @@ nas_changed(__unused void *context, const struct darwin_nas_state *state)
 	tell("mpss: nas: %s%s%s (%u-%u); signal %s%d dBm (%s): %u bars\n", state->registered ? "REGISTERED WITH A NETWORK" : "not registered",
 	    state->operator_name[0] ? ", network " : "", state->operator_name, state->mcc, state->mnc,
 	    state->has_signal ? "" : "none read, ", state->has_signal ? state->dbm : 0, radio_name(state->radio_interface), state->bars);
-}
-
-/* A datagram for our DMS port: the answer to our one question. From the link's thread. */
-static void
-dms_receive(__unused void *context, __unused uint32_t node, __unused uint32_t port, const void *data, size_t length)
-{
-	const uint8_t *m = data;
-	uint32_t result = ~0u, error = ~0u;
-
-	if (length < 7 || m[0] != 2) {
-		return;
-	}
-	for (size_t at = 7; at + 3 <= length;) {
-		uint16_t size = (uint16_t)(m[at + 1] | m[at + 2] << 8);
-
-		if (m[at] == 2 && size == 4 && at + 7 <= length) {
-			result = (uint32_t)(m[at + 3] | m[at + 4] << 8);
-			error = (uint32_t)(m[at + 5] | m[at + 6] << 8);
-		}
-		at += 3 + size;
-	}
-	printf("mpss: dms: < message %#x, transaction %u: result %u, error %u\n", m[3] | m[4] << 8, m[1] | m[2] << 8, result, error);
-	if ((m[3] | m[4] << 8) == DMS_GET_OPERATING_MODE) {
-		/* the mode (TLV 1: 0 online, 1 low power, 3 offline, 6 persistent low power, 7 mode-only low power), why offline (TLV 0x10,
-		 * bits: host image, PRI image, PRI version, memory full), and whether the hardware restricts it (TLV 0x11) */
-		static const char *const modes[] = { "ONLINE", "LOW POWER", "factory test", "OFFLINE", "resetting", "shutting down",
-			"PERSISTENT LOW POWER", "mode-only low power", "network test" };
-		uint32_t mode = ~0u, reason = ~0u, restricted = ~0u;
-
-		for (size_t at = 7; at + 3 <= length;) {
-			uint16_t size = (uint16_t)(m[at + 1] | m[at + 2] << 8);
-
-			if (at + 3 + size > length) {
-				break;
-			}
-			if (m[at] == 1 && size >= 1) {
-				mode = m[at + 3];
-			} else if (m[at] == 0x10 && size >= 2) {
-				reason = (uint32_t)(m[at + 3] | m[at + 4] << 8);
-			} else if (m[at] == 0x11 && size >= 1) {
-				restricted = m[at + 3];
-			}
-			at += 3 + size;
-		}
-		tell("mpss: dms: THE MODEM'S OPERATING MODE IS %u (%s); offline reason %#x%s; hardware restricted %u\n", mode,
-		    mode < sizeof(modes) / sizeof(modes[0]) ? modes[mode] : "?", reason, reason == ~0u ? " (not told)" : "", restricted);
-	}
-	/*
-	 * Counted as the answer waited for only when it is that one -- its transaction and its message: a late answer to the
-	 * question of the mode (or to a request that timed out) is not to be taken for the answer to the request to go online.
-	 */
-	if ((uint16_t)(m[1] | m[2] << 8) != dms_transaction || (m[3] | m[4] << 8) != dms_waited_message) {
-		return;
-	}
-	dms_result = result;
-	dms_error = error;
-	dms_answers++;
-}
-
-static void
-dms_server(__unused void *context, bool arrived, uint32_t service, __unused uint32_t version, __unused uint32_t instance,
-    uint32_t node, uint32_t port)
-{
-	if (service != QMI_DMS) {
-		return;
-	}
-	if (arrived) {
-		dms_node = node;
-		dms_port_number = port;
-	} else if (node == dms_node && port == dms_port_number) {
-		dms_node = dms_port_number = 0;
-	}
-}
-
-/* DMS, once it is there, asked to put the modem online, and its answer waited for. */
-static bool
-dms_set_mode(uint32_t mode)
-{
-	uint8_t request[11] = { 0, 0, 0, DMS_SET_OPERATING_MODE & 0xff, DMS_SET_OPERATING_MODE >> 8, 4, 0, 1, 1, 0, (uint8_t)mode };
-	uint32_t before;
-	int error;
-
-	if (dms_port == NULL || dms_port_number == 0) {
-		return false;
-	}
-	{
-		/* first, what mode the modem is in and why (the answer is said by dms_receive()) */
-		uint8_t question[7] = { 0, 0, 0, DMS_GET_OPERATING_MODE & 0xff, DMS_GET_OPERATING_MODE >> 8, 0, 0 };
-
-		dms_transaction = (uint16_t)(dms_transaction + 1 == 0 ? 1 : dms_transaction + 1);
-		question[1] = (uint8_t)dms_transaction;
-		question[2] = (uint8_t)(dms_transaction >> 8);
-		dms_waited_message = DMS_GET_OPERATING_MODE;
-		before = dms_answers;
-		if (darwin_qrtr_send(dms_port, dms_node, dms_port_number, question, sizeof(question)) == 0) {
-			for (unsigned ms = 0; ms < 3000 && dms_answers == before; ms++) {
-				sleep_ms(1);
-			}
-		}
-	}
-	dms_transaction = (uint16_t)(dms_transaction + 1 == 0 ? 1 : dms_transaction + 1);
-	request[1] = (uint8_t)dms_transaction;
-	request[2] = (uint8_t)(dms_transaction >> 8);
-	dms_waited_message = DMS_SET_OPERATING_MODE;
-	before = dms_answers;
-	printf("mpss: %u: about to ask DMS (node %u port %u) for operating mode %u (0 online, 1 low power): message %#x\n", step, dms_node,
-	    dms_port_number, mode, DMS_SET_OPERATING_MODE);
-	snprintf(last_write, sizeof(last_write), "step %u asked the modem to go online", step);
-	hold(false);
-	error = darwin_qrtr_send(dms_port, dms_node, dms_port_number, request, sizeof(request));
-	if (error != 0) {
-		printf("mpss: %u: NOT SENT (%d)\n", step, error);
-		return false;
-	}
-	for (unsigned ms = 0; ms < 5000 && dms_answers == before; ms++) {
-		sleep_ms(1);
-	}
-	if (dms_answers == before) {
-		printf("mpss: %u: DMS DOES NOT ANSWER within 5 s\n", step);
-		return false;
-	}
-	tell("mpss: %u: mode %u: %s (result %u, error %u)\n", step, mode, dms_result == 0 ? "THE MODEM AGREES" : "THE MODEM REFUSES",
-	    dms_result, dms_error);
-	return dms_result == 0;
-}
-
-/*
- * Online. A modem that boots offline (as this one does) does not go straight online: Qualcomm's
- * allow offline -> low power -> online (ModemManager and qmicli users meet the same refusal, error
- * 52, and go the long way), so that is tried when the short way is refused.
- */
-static bool
-dms_online(void)
-{
-	if (dms_set_mode(DMS_ONLINE)) {
-		return true;
-	}
-	if (dms_error == 52 && dms_set_mode(1)) {
-		sleep_ms(2000);
-		return dms_set_mode(DMS_ONLINE);
-	}
-	return false;
 }
 
 /*
@@ -2769,8 +2613,7 @@ step_nas(void)
 	announce("look the modem's services up as they come (they take some 30 s): DMS asked to put the modem online as soon as it is "
 	    "there (modem_online=0: not), NAS asked for the serving system and the signal every second, until the modem is registered "
 	    "with a signal read or modem_nas_wait seconds (default 90) are over");
-	dms_port = darwin_qrtr_open(&qrtr.ops, dms_receive, dms_server, NULL);
-	if (dms_port == NULL || darwin_qrtr_lookup(dms_port, QMI_DMS, 0, 0) != 0) {
+	if (!darwin_dms_start(&qrtr)) {
 		printf("mpss: %u: no port for DMS\n", step);
 		return false;
 	}
@@ -2788,9 +2631,11 @@ step_nas(void)
 	wds_open();
 	began = now_us();
 	while (now_us() - began < wait_seconds * 1000000ull) {
-		if (online && !is_online && dms_port_number != 0 && now_us() - asked_online > 5000000ull) {
+		if (online && !is_online && darwin_dms_there() && now_us() - asked_online > 5000000ull) {
+			snprintf(last_write, sizeof(last_write), "step %u asked the modem to go online", step);
+			hold(false);
 			asked_online = now_us();
-			is_online = dms_online();       /* (asked again every five seconds until the modem agrees) */
+			is_online = darwin_dms_online();        /* (asked again every five seconds until the modem agrees) */
 		}
 		if (!probed && (is_online || now_us() - began > 40000000ull) && uim_port_number != 0 && nas2_port_number != 0) {
 			sleep_ms(2000);                 /* (the modem, just online, is given a moment) */
@@ -2854,7 +2699,7 @@ step_nas(void)
 		}
 	}
 	tell("mpss: %u: after %llu ms: DMS %s, the modem %s; NAS %s (node %u port %u), asked %u times, answered %u, %u changes; %s; "
-	    "signal %s%d dBm (%s), %u bars\n", step, (now_us() - began) / 1000, dms_port_number ? "there" : "NOT THERE", is_online ?
+	    "signal %s%d dBm (%s), %u bars\n", step, (now_us() - began) / 1000, darwin_dms_there() ? "there" : "NOT THERE", is_online ?
 	    "online" : "NOT PUT ONLINE", nas.connected ? "there" : "NOT THERE", nas.peer_node, nas.peer_port, nas_polls, nas.answers,
 	    nas_changes, registered ? "REGISTERED WITH A NETWORK" : nas.state.registered ? "registered" : "not registered",
 	    nas.state.has_signal ? "" : "none read, ", nas.state.has_signal ? nas.state.dbm : 0, radio_name(nas.state.radio_interface),
@@ -2913,10 +2758,7 @@ nas_stop(void)
 		nas_opened = false;
 	}
 	darwin_gnss_stop();
-	if (dms_port != NULL) {
-		darwin_qrtr_close(dms_port);
-		dms_port = NULL;
-	}
+	darwin_dms_stop();
 	services_stop();
 	cellular_up = cellular_registered = cellular_bars = cellular_dbm = cellular_radio = 0;
 }

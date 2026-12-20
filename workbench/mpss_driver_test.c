@@ -148,7 +148,11 @@ const struct darwin_board *darwin_board(void) { return &the_board; }
 #define get mpss_get
 #include "board/mpss.c"
 
-/* the modem's GNSS receiver (board/gnss.c): not opened here */
+/* the modem's mode and its GNSS receiver (board/dms.c, gnss.c): not opened here */
+bool darwin_dms_start(struct darwin_qrtr_router *router __unused) { return false; }
+void darwin_dms_stop(void) { }
+bool darwin_dms_there(void) { return false; }
+bool darwin_dms_online(void) { return false; }
 bool darwin_gnss_start(struct darwin_qrtr_router *router __unused) { return false; }
 void darwin_gnss_stop(void) { }
 void darwin_gnss_advance(void) { }

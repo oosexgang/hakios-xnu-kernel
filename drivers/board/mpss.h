@@ -9,6 +9,7 @@
  *
  * Every one of them is called from the link's one thread, but for its start and its stop. What we ask of the modem's own services:
  *
+ *   board/dms.c           its mode: put online
  *   board/gnss.c          its satellite receiver, for the GPS daemon
  */
 #ifndef DARWIN_MPSS_H
@@ -58,6 +59,15 @@ extern bool darwin_rmtfs_share(bool in);
 
 /* The registry's table read from /fw/image, before the service is offered. */
 extern void darwin_servreg_load(void);
+
+/*
+ * The modem's mode: the service looked up (false: no port), whether it is there, and the modem asked to go online, which waits for its
+ * answers, ten seconds and more if it does not give them; true: it agrees. Not from the link's thread.
+ */
+extern bool darwin_dms_start(struct darwin_qrtr_router *router);
+extern void darwin_dms_stop(void);
+extern bool darwin_dms_there(void);
+extern bool darwin_dms_online(void);
 
 /*
  * The satellite receiver: its service looked up (false: no port), and over. What the programs want of it goes to the modem from
