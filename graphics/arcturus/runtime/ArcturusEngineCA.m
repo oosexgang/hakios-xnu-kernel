@@ -17,49 +17,7 @@ struct hm_paths_stat {
 	char fillBy[96];
 };
 static struct hm_paths_stat hm_paths_stat;
-
-/* ============================================================================================================
- * The command buffer: arcturus-engine's, with Metal's handlers and slot bookkeeping around it
- * ============================================================================================================ */
-
-/*
- * Small bytes for a stage -- -setVertexBytes:, -setFragmentBytes:, -setBytes:, the path renderer's cut rectangles -- in
- * arenas of HM_ARENA_BYTES that a command buffer takes from a pool and gives back when it is freed, its GPU work done.
- * Each had a buffer of its own before, made through the kernel at about a millisecond: once path_blit's rectangles came
- * this way that was 25 buffers a frame, and every draw of the home screen paid 70 us for them on average
- * (logs/063415-run.log: 520 to 546 buffers made in 2 s, 45 before).
- */
-#define HM_ARENA_BYTES (64 * 1024)
 #define HM_ARENA_ALIGN 256          /* (as a constant buffer's binding wants it) */
-#define HM_ARENA_POOL 64
-static pthread_mutex_t hm_arena_lock = PTHREAD_MUTEX_INITIALIZER;
-static NSMutableArray *hm_arena_pool;
-
-/* an arena, retained: the pool's or a new one */
-static ArcturusBuffer *
-hm_arena_take(id<MTLDevice> device)
-{
-	ArcturusBuffer *arena = nil;
-
-	pthread_mutex_lock(&hm_arena_lock);
-	if ([hm_arena_pool count] != 0) {
-		arena = [[hm_arena_pool lastObject] retain];
-		[hm_arena_pool removeLastObject];
-	}
-	pthread_mutex_unlock(&hm_arena_lock);
-	return arena != nil ? arena : [device newBufferWithLength:HM_ARENA_BYTES options:0];
-}
-
-static void
-hm_arenas_give(NSArray *arenas)
-{
-	pthread_mutex_lock(&hm_arena_lock);
-	if (hm_arena_pool == nil) hm_arena_pool = [[NSMutableArray alloc] init];
-	for (ArcturusBuffer *arena in arenas) {
-		if ([hm_arena_pool count] < HM_ARENA_POOL) [hm_arena_pool addObject:arena];
-	}
-	pthread_mutex_unlock(&hm_arena_lock);
-}
 
 /*
  * metal_canary (a diagnostic: boot-arg metal_canary=1, or /private/var/tmp/arcturus-engine-canary present): every draw's
