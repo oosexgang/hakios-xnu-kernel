@@ -20,8 +20,6 @@
 /* the noise floor ath11k measures every signal against (ATH11K_DEFAULT_NOISE_FLOOR): it reports a signal as an SNR above it */
 #define LX_NOISE_FLOOR  (-95)
 
-int linuxkpi_debug_80211;			/* (which of the headers' own remarks are printed: none) */
-
 #define HEARD_MOST	128
 #define ELEMENTS_MOST	DARWIN_STA_ELEMENTS_MOST
 
@@ -149,5 +147,13 @@ radio_of(struct ieee80211_hw *hw)
 {
 	return (__containerof(hw, struct lx_radio, hw));
 }
+
+/* ---- lx_80211.c: what lx_sta.c asks the station to do ---- */
+
+int station_up(struct lx_radio *radio);
+void station_down(struct lx_radio *radio);
+int station_scan(struct lx_radio *radio, const uint8_t *name, unsigned name_length, bool quiet, const struct darwin_sta_scan *what);
+void station_leave(struct lx_radio *radio);
+int station_join(struct lx_radio *radio, const struct darwin_sta_join *what);
 
 #endif
