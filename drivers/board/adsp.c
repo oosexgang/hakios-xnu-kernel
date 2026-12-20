@@ -251,6 +251,7 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
 #define SMEM_ADSP               2               /* dt: qcom,remote-pid of qcom,smp2p-adsp and qcom,glink/adsp */
 
 #include "smem.h"                    /* the area's structures, its partitions and their items */
+#include "smem_alloc.h"              /* an item made there */
 
 /*
  * The DSP's items (dt: qcom,smem of qcom,smp2p-adsp, <443 429>: the item the DSP writes first, then
@@ -1195,71 +1196,26 @@ step_image(void)
 /* ---- step 6: our SMP2P item ------------------------------------------------------------------------ */
 
 static struct block smem_lock = { "shared memory's lock", 0, 0x1000 }; /* where: the SoC file's ipc { }, at the start */
-#define LOCK_OWNER              0x000
-#define LOCK_US                 1u
 
-/* Our item made in the partition, as Linux's qcom_smem_alloc_private() makes one (board/wifi.c: our_item_make()). */
+/* An item of ours made in the partition, in zeroes (board/smem_alloc.h), under the lock our drivers share for it. */
 static bool
-our_item_make(uint32_t partition)
+our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
 {
-	struct smem_partition header;
-	struct smem_entry entry;
-	const uint32_t item_size = (sizeof(struct smp2p) + 7) & ~7u, need_bytes = sizeof(entry) + item_size;
-	uint32_t owner = ~0u, at;
-	bool made = false;
+	const struct darwin_smem area = smem_area();
+	uint32_t holder = 0;
+	const char *problem;
 
-	lck_mtx_lock(&darwin_smem_alloc_lock);         /* (the Wi-Fi's start allocates under the same hardware lock) */
 	need(&smem_lock);
-	printf("adsp: %u: about to take the lock (%#x), write an entry for item %u with %u bytes behind it at the partition's mark, "
-	    "move the mark by %u, and release the lock\n", step, smem_lock.phys + LOCK_OWNER, ITEM_SMP2P_OURS, item_size, need_bytes);
+	printf("adsp: %u: about to take the shared memory's lock (%#x), make item %u of %u bytes in the partition, and release it\n",
+	    step, smem_lock.phys, item, bytes);
 	snprintf(last_write, sizeof(last_write), "step %u took the shared memory's lock", step);
-	for (uint32_t ms = 0; ms <= 1000; ms++) {
-		wr(smem_lock.base + LOCK_OWNER, LOCK_US);
-		owner = rd(smem_lock.base + LOCK_OWNER);
-		if (owner == LOCK_US) {
-			break;
-		}
-		sleep_ms(1);
-	}
-	if (owner != LOCK_US) {
-		printf("adsp: %u: THE LOCK IS HELD BY PROCESSOR %u AND STAYS SO FOR A SECOND: nothing is written\n", step, owner);
-		lck_mtx_unlock(&darwin_smem_alloc_lock);
-		return false;
-	}
-	if (!smem_peek(partition, &header, sizeof(header)) || header.free_uncached > header.free_cached ||
-	    header.free_cached > header.size) {
-		printf("adsp: %u: the partition's marks make no sense: nothing is written\n", step);
-		goto out;
-	}
-	for (at = sizeof(header); at < header.free_uncached;) {
-		if (!smem_peek(partition + at, &entry, sizeof(entry)) || entry.canary != SMEM_CANARY || entry.item == ITEM_SMP2P_OURS ||
-		    entry.size > header.size) {
-			break;
-		}
-		at += sizeof(entry) + entry.padding_header + entry.size;
-	}
-	if (at != header.free_uncached) {
-		printf("adsp: %u: the partition's entries do not end at its mark (+%#x, the mark is +%#x), or the item has appeared: "
-		    "nothing is written\n", step, at, header.free_uncached);
-		goto out;
-	}
-	if (at + need_bytes > header.free_cached) {
-		printf("adsp: %u: no room: %u bytes wanted, %u free: nothing is written\n", step, need_bytes, header.free_cached - at);
-		goto out;
-	}
-	smem_poke(partition + at, SMEM_CANARY | ITEM_SMP2P_OURS << 16);
-	smem_poke(partition + at + 4, item_size);
-	smem_poke(partition + at + 8, item_size - (uint32_t)sizeof(struct smp2p));
-	smem_poke(partition + at + 12, 0);
-	darwin_barrier();
-	smem_poke(partition + __offsetof(struct smem_partition, free_uncached), at + need_bytes);
-	darwin_barrier();
-	made = true;
-out:
-	wr(smem_lock.base + LOCK_OWNER, 0);
-	printf("adsp: %u: the lock is released (it reads %u)\n", step, rd(smem_lock.base + LOCK_OWNER));
+	lck_mtx_lock(&darwin_smem_alloc_lock);
+	problem = darwin_smem_make(&area, smem_lock.base, partition, (uint16_t)item, bytes, &holder);
 	lck_mtx_unlock(&darwin_smem_alloc_lock);
-	return made;
+	if (problem != NULL) {
+		printf("adsp: %u: %s (the lock was processor %u's): nothing is written\n", step, problem, holder);
+	}
+	return problem == NULL;
 }
 
 static void glink_reset(void);
@@ -1282,7 +1238,7 @@ step_our_item(void)
 		printf("adsp: %u: item %u is there, at %#lx: a kernel before this one made it, and it is used again\n", step,
 		    ITEM_SMP2P_OURS, SMEM_PHYS + our_item);
 	} else {
-		if (!our_item_make(partition)) {
+		if (!our_item_make(partition, ITEM_SMP2P_OURS, sizeof(struct smp2p))) {
 			return false;
 		}
 		our_item = our_item_find();
