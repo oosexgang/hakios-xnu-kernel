@@ -1,5 +1,5 @@
 /*
- * Touches and keys, from a driver of a controller to the queue behind /dev/darwin-touch (drivers/board/input.c). What that says to
+ * Touches and keys, from a driver of a controller to the queue behind /dev/darwin-touch (drivers/input/input.c). What that says to
  * programs, the kinds of a sample among it: sys/board/uapi/input.h.
  */
 #ifndef _SYS_BOARD_INPUT_H_

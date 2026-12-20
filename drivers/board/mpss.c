@@ -704,7 +704,7 @@ blocks_from_board(void)
 	return true;
 }
 
-/* Called while the system starts (drivers/board/input.c), after the Wi-Fi's start has been set going. */
+/* Called while the system starts (drivers/input/input.c), after the Wi-Fi's start has been set going. */
 void
 darwin_mpss_init(void)
 {

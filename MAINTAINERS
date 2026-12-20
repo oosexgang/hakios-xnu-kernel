@@ -117,10 +117,10 @@ D:	Documentation/features.md
 D:	arch/arm64/boot/dts/README.md
 
 BUTTONS AND INPUT
-F:	drivers/board/buttons.c
-F:	drivers/board/input.c
-F:	drivers/board/virtio_input.c
-F:	drivers/board/hid.c
+F:	drivers/input/buttons.c
+F:	drivers/input/input.c
+F:	drivers/input/virtio_input.c
+F:	drivers/input/hid.c
 F:	drivers/iokit/MiniIOHIDResource.cpp
 F:	include/board/Makefile
 F:	include/board/drivers.h
@@ -209,7 +209,7 @@ D:	Documentation/metal-plugin.md
 K:	gpu-a660; gpu=, metal=, metal_cpu=
 
 HAPTICS
-F:	drivers/board/haptic.c
+F:	drivers/input/haptic.c
 F:	drivers/iokit/BoardHaptics.cpp
 T:	workbench/haptic_driver_test.c
 K:	haptic-aw86927; haptic=
@@ -235,6 +235,7 @@ F:	Kconfig
 F:	drivers/Kconfig
 F:	drivers/board/Kconfig
 F:	drivers/virtio/Kconfig
+F:	drivers/input/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig
@@ -541,18 +542,18 @@ D:	CONTRIBUTING.md
 D:	Documentation/release.ru.md
 
 TOUCH SCREENS
-F:	drivers/board/goodix.c
-F:	drivers/board/fts.c
-F:	drivers/board/synaptics.c
-F:	drivers/board/fts_protocol.h
-F:	drivers/board/touch_spi.c
-F:	drivers/board/touch_spi_bus.h
-F:	drivers/board/touch_frame.h
-F:	drivers/board/synaptics_tcm.h
-F:	drivers/board/novatek_ts.h
-F:	drivers/board/ft5x06.c
-F:	drivers/board/ft5x06_report.h
-F:	drivers/board/synaptics_report.h
+F:	drivers/input/goodix.c
+F:	drivers/input/fts.c
+F:	drivers/input/synaptics.c
+F:	drivers/input/fts_protocol.h
+F:	drivers/input/touch_spi.c
+F:	drivers/input/touch_spi_bus.h
+F:	drivers/input/touch_frame.h
+F:	drivers/input/synaptics_tcm.h
+F:	drivers/input/novatek_ts.h
+F:	drivers/input/ft5x06.c
+F:	drivers/input/ft5x06_report.h
+F:	drivers/input/synaptics_report.h
 T:	workbench/touch_goodix_wiring_test.c
 T:	workbench/touch_goodix_poll_test.c
 T:	workbench/touch_reports_test.c

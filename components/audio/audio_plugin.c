@@ -1133,7 +1133,7 @@ begin_end_io_operation(__unused AudioServerPlugInDriverRef driver, __unused Audi
 /*
  * What Darwin plays on the actuator -- the haptics: the system's feedbacks and the ringer's vibration,
  * CoreHaptics' patterns, UIKit's feedbacks, as waveforms of one channel -- goes to the kernel's motor
- * driver (/dev/darwin-haptic, drivers/board/haptic.c, haptic=5), which plays Android's own
+ * driver (/dev/darwin-haptic, drivers/input/haptic.c, haptic=5), which plays Android's own
  * waveforms on the phone's motor by it. (Darwin plays on this device at all only because the device
  * tree says the phone's haptics are "closed-loop": see mkidentity.py.) Said the first time, and when
  * the actuator stops how often and how loud.

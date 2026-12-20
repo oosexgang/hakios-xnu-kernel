@@ -28,6 +28,7 @@ OVERLAY_PLACES=(
 	"security/amfi:libkern/amfi"
 	"drivers/board:bsd/dev/board"
 	"drivers/virtio:bsd/dev/board"
+	"drivers/input:bsd/dev/board"
 	"drivers/iokit:iokit/Kernel"
 	"include/uapi/board:bsd/sys/board/uapi"
 	"include/board:bsd/sys/board"

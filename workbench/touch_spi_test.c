@@ -1,5 +1,5 @@
 /*
- * The touch screen on SPI whose maker is found out by asking (drivers/board/touch_spi.c, with board/synaptics_tcm.h and
+ * The touch screen on SPI whose maker is found out by asking (drivers/input/touch_spi.c, with board/synaptics_tcm.h and
  * board/novatek_ts.h): the driver compiled as it is, its transfers answered by a model of a Synaptics TouchComm
  * controller or of a Novatek NT36xxx, which holds what is written to it, checks its firmware and runs only a right one.
  * What is tested: each is told from the other and from nobody, started, and its fingers posted; what a chip that cannot

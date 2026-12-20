@@ -1,5 +1,5 @@
 /*
- * The FT3658U driver's thread (drivers/board/fts.c) run as it is, against a model of the controller behind its SPI
+ * The FT3658U driver's thread (drivers/input/fts.c) run as it is, against a model of the controller behind its SPI
  * transfer, of the registers of the pins and the clock controller (they keep what is written), and of RPMh and its
  * command database (each request noted). What is tested: a finger whose reports stop is lifted after a quarter of a
  * second, however slowly the reads fail; the resets counted against the controller are forgotten after a minute without

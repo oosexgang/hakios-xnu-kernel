@@ -55,14 +55,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `bl_max` | bl_min= bl_max= the panel's numbers for the lowest and the highest brightness |
 | `bl_min` | bl_min= bl_max= the panel's numbers for the lowest and the highest brightness |
 
-### `drivers/board/buttons.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `buttons` | Only with boot-arg buttons=1, on a board that lists "buttons-pmic": where the arbiter is comes from the SoC file (spmi { }), which peripherals the keys are on from the board file (buttons { }). |
-| `buttons_steps` | buttons_steps=N stops after the first N: 1 map the arbiter and read its version (the first access to that block) 2 find the channels of the two peripherals (reads of the arbiter's tables) 3 ask each peripheral what it is (the first transfers on the bus) 4 read how the keys' inputs are set up, and wh… |
-| `touchscreen` | touchscreen=1, with no buttons= given: the keys too. |
-
 ### `drivers/board/display_scan.c`
 
 | Argument | What the source says |
@@ -82,36 +74,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | --- | --- |
 | `sensors` | sensors=1 (with adsp=1): the domain served, and with it the hub's registry and its chips' configuration. |
 
-### `drivers/board/ft5x06.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `ft5x06_steps` | ft5x06_steps=N stops after the first N, and what was powered for them is powered off again: 1 the pins as they were found (reads of the pin controller only) 2 the chip held in reset and its supplies switched on (RPMh, the analog supply's pin) 3 the reset let go, and the chip waited for 4 its mode, i… |
-| `ft5x06_trace` | ft5x06_trace=1: the first 40 touches' positions as the controller gives them, in the log. |
-| `touch_flip` | touch_flip=N bit 0 mirrors the touches left to right, bit 1 top to bottom (as the other touch drivers) |
-| `touchscreen` | touchscreen=-1 only looks: the pins as the firmware left them, and the identity read if the chip answers as it was left (unpowered or held in reset it does not, which is said). |
-
-### `drivers/board/fts.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `fts_spi_hz` | fts_spi_hz=N: the SPI clock, 1 to 12 MHz (default 12 MHz). |
-| `fts_trace` | fts_trace=1: the first 40 touches' positions as the controller gives them, in the log. |
-| `touch_flip` | touch_flip=N: bit 0 mirrors the touches left to right, bit 1 top to bottom. |
-| `touchscreen` | Only with touchscreen=1 on a board that lists "touch-ft3658u"; which serial engine, clocks, pins and supplies is the board file's touch { } (the numbers named in comments are the first phone's). |
-
-### `drivers/board/goodix.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `touch_fast_us` | — |
-| `touch_flip` | touch_flip: 1 = mirror left-right, 2 = mirror top-bottom |
-| `touch_lat` | With touch_lat=1 a line for every report read ("tl: c before US seen US read US": the look before, the look that found the line low, the report read), for measuring how long a touch takes to show (tools/latency.py). |
-| `touch_poll_us` | touch_poll_us=N: every N microseconds instead of 8000). |
-| `touch_rate` | touch_rate=480: the chip reports twice as often (a phone vendor's "game mode"; 240 otherwise) |
-| `touch_spi_hz` | touch_spi_hz=N: the bus at N Hz (Android's device tree gives the chip 5 MHz) |
-| `touchscreen` | Only with boot-arg touchscreen=1; touchscreen=-1 only looks: the clocks', pins' and straps' state as the firmware left them, in the log, and nothing powered, configured or sent. |
-
 ### `drivers/board/imu.c`
 
 | Argument | What the source says |
@@ -121,45 +83,11 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `orientation_hid` | orientation_hid=0 the orientation is followed and said all the same, but Darwin is not given it: hw.sensors.hid stays 0, backboardd's library makes no orientation service, and only the log hears of a turn, as before there was such a service. |
 | `sensors` | sensors=2 ... and, the identity being the LSM6DSO's, the chip reset (CTRL3_C), its output kept whole while it is read and the register address counting up across a read (BDU, IF_INC), and the accelerometer switched on at 104 Hz and the board's range (CTRL1_XL; the gyroscope too only for Darwin's mot… |
 
-### `drivers/board/input.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `tl_console` | tl_console=1: into the kernel's console as well. |
-| `touch_lat` | touch_lat=1: for measuring how long a touch takes to reach the panel, a line for every sample posted ("tl: p TYPE FINGER X Y at US", the time in microseconds of mach_absolute_time), to be matched with the window server's lines about reading it (userland/src/inject.c), drawing (eagl.c) and the displa… |
-
 ### `drivers/board/ssc.c`
 
 | Argument | What the source says |
 | --- | --- |
 | `sensors` | The phone's sensors, from Qualcomm's sensor hub (SSC, "Snapdragon Sensor Core"): boot-arg sensors=1, with the audio DSP up (adsp=1), on whose router the hub is QMI service 400. |
-
-### `drivers/board/synaptics.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `synaptics_geni` | offsets are published); synaptics_geni=1 tries them anyway, and any failure falls back to bitbang. |
-| `synaptics_spi_hz` | synaptics_spi_hz=N: the GENI SPI clock, 1 to 10 MHz (default 10 MHz). |
-| `synaptics_trace` | synaptics_trace=1: the first touches' positions and report heads, in the log. |
-| `touch_flip` | touch_flip=N: bit 0 mirrors the touches left to right, bit 1 top to bottom. |
-| `touchscreen` | touchscreen=-1 brings the controller up the same way and logs its reports and positions, but posts nothing: the bring-up look for this chip, whose identify answer is the first thing to prove. |
-
-### `drivers/board/touch_spi.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `touch_flip` | touch_flip=N: bit 0 mirrors the touches left to right, bit 1 top to bottom. |
-| `touch_fw` | The phone's firmware for the chip: the file the boot-arg touch_fw= names, else the one that can be meant of those the loader read from the vendor partition. |
-| `touch_maker` | touch_maker=NAME: whom to ask first, synaptics or novatek (nvt); the loader gives it from the phone's device tree. |
-| `touch_spi_hz` | touch_spi_hz=N: the SPI clock, 1 to 10 MHz (9.6 MHz otherwise). |
-| `touch_trace` | touch_trace=1: the first 40 touches' positions as the controller gives them, in the log. |
-| `touchscreen` | touchscreen=1: the controller started, its touches posted to /dev/darwin-touch; -1: only looked at |
-
-### `drivers/board/virtio_input.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `virtio_input` | Only with boot-arg virtio_input=1: the bus address is QEMU's and means nothing on the phone. |
 
 ### `drivers/iokit/BoardGPU.cpp`
 
@@ -347,15 +275,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `cam_settle` | cam_settle=N sets it instead. |
 | `cam_shutter` | for a look in other light, written the sensor's way: cam_shutter= LINES, cam_gain=N (OV02B10: 0x22, 16 is 1x; |
 | `cam_vblank` | LINES, cam_gain=N (OV02B10: 0x22, 16 is 1x; S5KHM2SD: 0x0204, 32 is 1x), cam_vblank=LINES (the frame that much longer: OV02B10 0x14/0x15; |
-
-### `drivers/board/haptic.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `haptic` | haptic=5 ... configured and loaded as for 3, and instead of the effect the motor for Darwin until the run ends: what Darwin plays on its "Actuator" device (the HAL plug-in's, components/audio/audio_plugin.c: the system's feedbacks and vibrations, CoreHaptics' patterns, UIKit's feedbacks) is written… |
-| `haptic_effect` | and one short effect played (haptic_effect=N, default 1: Android's effect 0) |
-| `haptic_settle` | haptic_settle=N: how much of Darwin's waveform, in frames at 48 kHz, is heard before a tap starts (its loudness says the tap's gain); 256 (5.3 ms of waveform) unless said. 0: by the clock only, SETTLE_US after the waveform's first write. |
-| `haptic_tap_gain` | haptic_tap_gain=N with 5: every tap at this one gain (1..0x80, Android's; more is taken as 0x80), whatever Darwin's loudness, and as the shortest of Android's short waveforms (1..10, by their lengths in the file), started as soon as Darwin's waveform is heard. 0, the default: taps as above. |
 
 ### `drivers/board/mic.c`
 
@@ -753,6 +672,87 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `ipcc_irq` | ipcc_irq=1 take the interrupt. |
+
+### `drivers/input/buttons.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `buttons` | Only with boot-arg buttons=1, on a board that lists "buttons-pmic": where the arbiter is comes from the SoC file (spmi { }), which peripherals the keys are on from the board file (buttons { }). |
+| `buttons_steps` | buttons_steps=N stops after the first N: 1 map the arbiter and read its version (the first access to that block) 2 find the channels of the two peripherals (reads of the arbiter's tables) 3 ask each peripheral what it is (the first transfers on the bus) 4 read how the keys' inputs are set up, and wh… |
+| `touchscreen` | touchscreen=1, with no buttons= given: the keys too. |
+
+### `drivers/input/ft5x06.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `ft5x06_steps` | ft5x06_steps=N stops after the first N, and what was powered for them is powered off again: 1 the pins as they were found (reads of the pin controller only) 2 the chip held in reset and its supplies switched on (RPMh, the analog supply's pin) 3 the reset let go, and the chip waited for 4 its mode, i… |
+| `ft5x06_trace` | ft5x06_trace=1: the first 40 touches' positions as the controller gives them, in the log. |
+| `touch_flip` | touch_flip=N bit 0 mirrors the touches left to right, bit 1 top to bottom (as the other touch drivers) |
+| `touchscreen` | touchscreen=-1 only looks: the pins as the firmware left them, and the identity read if the chip answers as it was left (unpowered or held in reset it does not, which is said). |
+
+### `drivers/input/fts.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `fts_spi_hz` | fts_spi_hz=N: the SPI clock, 1 to 12 MHz (default 12 MHz). |
+| `fts_trace` | fts_trace=1: the first 40 touches' positions as the controller gives them, in the log. |
+| `touch_flip` | touch_flip=N: bit 0 mirrors the touches left to right, bit 1 top to bottom. |
+| `touchscreen` | Only with touchscreen=1 on a board that lists "touch-ft3658u"; which serial engine, clocks, pins and supplies is the board file's touch { } (the numbers named in comments are the first phone's). |
+
+### `drivers/input/goodix.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `touch_fast_us` | — |
+| `touch_flip` | touch_flip: 1 = mirror left-right, 2 = mirror top-bottom |
+| `touch_lat` | With touch_lat=1 a line for every report read ("tl: c before US seen US read US": the look before, the look that found the line low, the report read), for measuring how long a touch takes to show (tools/latency.py). |
+| `touch_poll_us` | touch_poll_us=N: every N microseconds instead of 8000). |
+| `touch_rate` | touch_rate=480: the chip reports twice as often (a phone vendor's "game mode"; 240 otherwise) |
+| `touch_spi_hz` | touch_spi_hz=N: the bus at N Hz (Android's device tree gives the chip 5 MHz) |
+| `touchscreen` | Only with boot-arg touchscreen=1; touchscreen=-1 only looks: the clocks', pins' and straps' state as the firmware left them, in the log, and nothing powered, configured or sent. |
+
+### `drivers/input/haptic.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `haptic` | haptic=5 ... configured and loaded as for 3, and instead of the effect the motor for Darwin until the run ends: what Darwin plays on its "Actuator" device (the HAL plug-in's, components/audio/audio_plugin.c: the system's feedbacks and vibrations, CoreHaptics' patterns, UIKit's feedbacks) is written… |
+| `haptic_effect` | and one short effect played (haptic_effect=N, default 1: Android's effect 0) |
+| `haptic_settle` | haptic_settle=N: how much of Darwin's waveform, in frames at 48 kHz, is heard before a tap starts (its loudness says the tap's gain); 256 (5.3 ms of waveform) unless said. 0: by the clock only, SETTLE_US after the waveform's first write. |
+| `haptic_tap_gain` | haptic_tap_gain=N with 5: every tap at this one gain (1..0x80, Android's; more is taken as 0x80), whatever Darwin's loudness, and as the shortest of Android's short waveforms (1..10, by their lengths in the file), started as soon as Darwin's waveform is heard. 0, the default: taps as above. |
+
+### `drivers/input/input.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `tl_console` | tl_console=1: into the kernel's console as well. |
+| `touch_lat` | touch_lat=1: for measuring how long a touch takes to reach the panel, a line for every sample posted ("tl: p TYPE FINGER X Y at US", the time in microseconds of mach_absolute_time), to be matched with the window server's lines about reading it (userland/src/inject.c), drawing (eagl.c) and the displa… |
+
+### `drivers/input/synaptics.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `synaptics_geni` | offsets are published); synaptics_geni=1 tries them anyway, and any failure falls back to bitbang. |
+| `synaptics_spi_hz` | synaptics_spi_hz=N: the GENI SPI clock, 1 to 10 MHz (default 10 MHz). |
+| `synaptics_trace` | synaptics_trace=1: the first touches' positions and report heads, in the log. |
+| `touch_flip` | touch_flip=N: bit 0 mirrors the touches left to right, bit 1 top to bottom. |
+| `touchscreen` | touchscreen=-1 brings the controller up the same way and logs its reports and positions, but posts nothing: the bring-up look for this chip, whose identify answer is the first thing to prove. |
+
+### `drivers/input/touch_spi.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `touch_flip` | touch_flip=N: bit 0 mirrors the touches left to right, bit 1 top to bottom. |
+| `touch_fw` | The phone's firmware for the chip: the file the boot-arg touch_fw= names, else the one that can be meant of those the loader read from the vendor partition. |
+| `touch_maker` | touch_maker=NAME: whom to ask first, synaptics or novatek (nvt); the loader gives it from the phone's device tree. |
+| `touch_spi_hz` | touch_spi_hz=N: the SPI clock, 1 to 10 MHz (9.6 MHz otherwise). |
+| `touch_trace` | touch_trace=1: the first 40 touches' positions as the controller gives them, in the log. |
+| `touchscreen` | touchscreen=1: the controller started, its touches posted to /dev/darwin-touch; -1: only looked at |
+
+### `drivers/input/virtio_input.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `virtio_input` | Only with boot-arg virtio_input=1: the bus address is QEMU's and means nothing on the phone. |
 
 ### `iokit/Kernel/IOUserClient.cpp`
 

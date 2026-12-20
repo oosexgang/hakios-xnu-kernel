@@ -1,5 +1,5 @@
 /*
- * How the FocalTech FT3658U driver (drivers/board/fts.c) reads the controller over SPI: one read is
+ * How the FocalTech FT3658U driver (drivers/input/fts.c) reads the controller over SPI: one read is
  * four header bytes (the register, 0xa0, the length), three dummy bytes, the data and its CRC, and a
  * read whose CRC is wrong or whose status byte says busy is made again, three times at most. The
  * driver is compiled as it is into a host program and its SPI transfer is replaced by a model of the

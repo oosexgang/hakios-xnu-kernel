@@ -49,7 +49,7 @@ int darwin_bind_slow_core(unsigned n);
 
 /* The hypervisor's watchdog fed and the loader's heartbeat raised; true: the host has asked for the run's end (osfmk/arm64/loader_return.c). */
 bool darwin_sleep_alive(bool feed);
-/* The power button is held: the system wakes (drivers/board/buttons.c); and that it did, for that driver to report the press. */
+/* The power button is held: the system wakes (drivers/input/buttons.c); and that it did, for that driver to report the press. */
 bool darwin_buttons_power_down(void);
 extern volatile bool darwin_buttons_woke;
 __END_DECLS

@@ -1,5 +1,5 @@
 /*
- * The driver of a FocalTech FT5x06-family touch controller on I2C (drivers/board/ft5x06.c), run as it is against a
+ * The driver of a FocalTech FT5x06-family touch controller on I2C (drivers/input/ft5x06.c), run as it is against a
  * model of the SoC's pins with the chip on two of them: an I2C device (i2c_device_model.h) with the chip's mode,
  * identity and firmware version, and a report it puts out whole when its status register is read; it answers only
  * while it has its supplies and its reset is let go, and not for a while after either; RPMh and its command database
