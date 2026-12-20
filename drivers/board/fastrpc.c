@@ -49,6 +49,8 @@
 #include "kernel.h"
 #include "log.h"
 #include "time.h"
+#include "cache.h"
+#include "smmu_space.h"
 
 extern lck_mtx_t darwin_smmu_lock;
 
@@ -56,74 +58,7 @@ static LCK_GRP_DECLARE(frpc_lock_group, "darwin-fastrpc");
 
 DARWIN_DEFINE_LOG(tell, DARWIN_LOG_BOTH)
 
-/* ---- the DSP's view of our memory: stream 0x1803 of the SMMU (board/sound.c's way, for another stream) ---- */
-
-struct block {
-	const char *name;
-	uint32_t phys, size;
-	vm_offset_t base;
-};
-static struct block apps_smmu = { "apps smmu", 0x15000000, 0x2000, 0 };
-static struct block apps_smmu_second = { "apps smmu", 0, 0x1000, 0 };
-static struct block apps_smmu_context = { "apps smmu, the sensors' context", 0, 0x1000, 0 };
-
-static bool
-need(struct block *b)
-{
-	if (b->base == 0 && b->phys != 0) {
-		b->base = ml_io_map(b->phys, b->size);
-	}
-	return b->base != 0;
-}
-
-static uint32_t
-get(struct block *b, uint32_t offset)
-{
-	if (!need(b)) {
-		return 0;
-	}
-	return *(volatile uint32_t *)(b->base + offset);
-}
-
-static void
-put(struct block *b, uint32_t offset, uint32_t value)
-{
-	if (!need(b)) {
-		return;
-	}
-	*(volatile uint32_t *)(b->base + offset) = value;
-	__asm__ volatile ("dsb sy");
-}
-
-#define SMMU_SCR0               0x000
-#define SMMU_IDR0               0x020
-#define SMMU_IDR1               0x024
-#define SMMU_SGFSR              0x048
-#define SMMU_SMR(n)             (0x800 + 4 * (n))
-#define SMMU_S2CR(n)            (0xc00 + 4 * (n))
-#define SMMU_CBAR(n)            (4 * (n))
-#define SMMU_CBAR_STAGE_1       (1u << 16 | 3u << 8 | 0xfu << 12)
-#define SMMU_CBA2R(n)           (0x800 + 4 * (n))
-#define SMMU_CBA2R_64_BIT       1
-#define SMMU_CB_SCTLR           0x00
-#define SMMU_CB_TCR2            0x10
-#define SMMU_CB_TTBR0           0x20
-#define SMMU_CB_TTBR1           0x28
-#define SMMU_CB_TCR             0x30
-#define SMMU_CB_MAIR0           0x38
-#define SMMU_CB_MAIR1           0x3c
-#define SMMU_CB_FSR             0x58
-#define SMMU_CB_FAR             0x60
-#define SMMU_CB_FSYNR0          0x68
-#define SMMU_CB_TLBIASID        0x610
-#define SMMU_CB_TLBSYNC         0x7f0
-#define SMMU_CB_TLBSTATUS       0x7f4
-#define SMMU_SCTLR_ON           (1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 8 | 1u << 12)
-#define SMMU_TCR_39_BITS        (25u | 1u << 8 | 1u << 10 | 3u << 12 | 1u << 23)
-#define SMMU_TCR2               (1u | 1u << 4 | 7u << 15)
-#define SMMU_MAIR0              0xf404ff44
-#define SMMU_FSR_ALL            0xc00001fe
-#define PTE                     (3ull | 1ull << 6 | 2ull << 8 | 1ull << 10 | 1ull << 11)       /* as board/sound.c's */
+/* ---- the DSP's view of our memory: stream 0x1803 of the SMMU (board/smmu_space.h) ---------------------------- */
 
 #define FRPC_STREAM             0x1803
 #define FRPC_STREAM_BITS        (3ull << 32)    /* the stream's low bits (0x1803 & 0xf), where the DSP takes them from */
@@ -131,158 +66,21 @@ put(struct block *b, uint32_t offset, uint32_t value)
 #define POOL_PAGES              1024            /* 4 MB: the calls' arguments, and what the DSP asks for */
 #define CALL_BYTES              (512 * 1024)    /* the first of it: one call's arguments at a time */
 
-static struct {
-	bool found, on;
-	uint32_t page, pages, match, context, old_smr, old_s2cr, old_sctlr;
-	vm_offset_t tables;             /* the root, one of the second level, POOL_PAGES / 512 of the third */
-} space;
+static struct darwin_smmu_space space = { .who = "fastrpc", .say = tell, .stream = { { FRPC_STREAM, 0 } }, .streams = 1 };
 static vm_offset_t pool;                /* POOL_PAGES of ours */
 static uint32_t pool_used = CALL_BYTES; /* what apps_mem has given the DSP, behind the calls' part */
 
+/* The pool, made once and kept, behind FRPC_ADDRESSES. With darwin_smmu_lock held. */
 static bool
-space_find(void)
+pool_shown(void)
 {
-	bool used[256] = { false };
-	uint32_t scr0 = get(&apps_smmu, SMMU_SCR0), idr0 = get(&apps_smmu, SMMU_IDR0), idr1 = get(&apps_smmu, SMMU_IDR1);
-	uint32_t matches = idr0 & 0xff, contexts = idr1 & 0xff;
-
-	if (scr0 & 1u << 3) {
-		tell("fastrpc: this SMMU numbers its streams with 16 bits, which nothing here is written for\n");
-		return false;
-	}
-	space.page = idr1 >> 31 ? 0x10000 : 0x1000;
-	space.pages = 2u << (idr1 >> 28 & 7);
-	if (2 * space.pages * space.page != 0x100000) {
-		tell("fastrpc: the SMMU's layout is not a megabyte: its contexts are not looked for\n");
-		return false;
-	}
-	space.match = ~0u;
-	for (uint32_t n = 0; n < matches && SMMU_SMR(n) < 0xc00; n++) {
-		uint32_t smr = get(&apps_smmu, SMMU_SMR(n)), s2cr = get(&apps_smmu, SMMU_S2CR(n));
-		uint32_t stream = smr & 0x7fff, mask = smr >> 16 & 0x7fff;
-
-		if (smr >> 31) {
-			used[s2cr & 0xff] = true;
-			if (((stream ^ FRPC_STREAM) & ~mask) == 0) {
-				tell("fastrpc: match register %u covers stream %#x already (stream %#x mask %#x, s2cr %#x): it is "
-				    "somebody's, and is left alone\n", n, FRPC_STREAM, stream, mask, s2cr);
-				return false;
-			}
-		} else if (space.match == ~0u) {
-			space.match = n;
-			space.old_smr = smr;
-			space.old_s2cr = s2cr;
-		}
-	}
-	for (space.context = 0; space.context < contexts && used[space.context]; space.context++) {
-	}
-	if (space.match == ~0u || space.context >= contexts) {
-		tell("fastrpc: the SMMU has no match register or no context left\n");
-		return false;
-	}
-	apps_smmu_second.phys = apps_smmu.phys + space.page;
-	apps_smmu_context.phys = apps_smmu.phys + (space.pages + space.context) * space.page;
-	space.old_sctlr = get(&apps_smmu_context, SMMU_CB_SCTLR);
-	if (space.old_sctlr & 1) {
-		tell("fastrpc: context %u is switched on although no stream goes through it: left alone\n", space.context);
-		return false;
-	}
-	space.found = true;
-	return true;
-}
-
-static bool
-space_on(void)
-{
-	uint64_t *root, *second, table_root;
-	uint32_t thirds = POOL_PAGES / 512, smr = SMMU_SMR(space.match), s2cr = SMMU_S2CR(space.match);
-
-	if (kmem_alloc(kernel_map, &space.tables, (2 + thirds) * 4096, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) !=
+	if (pool == 0 && kmem_alloc(kernel_map, &pool, POOL_PAGES * 4096, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) !=
 	    KERN_SUCCESS) {
-		space.tables = 0;
+		pool = 0;
 		return false;
 	}
-	root = (uint64_t *)space.tables;
-	second = (uint64_t *)(space.tables + 4096);
-	root[FRPC_ADDRESSES >> 30 & 0x1ff] = kvtophys((vm_offset_t)second) | 3;
-	for (uint32_t t = 0; t < thirds; t++) {
-		uint64_t *third = (uint64_t *)(space.tables + (2 + t) * 4096);
-
-		second[((FRPC_ADDRESSES >> 21) & 0x1ff) + t] = kvtophys((vm_offset_t)third) | 3;
-		for (unsigned page = 0; page < 512; page++) {
-			third[page] = kvtophys(pool + 4096 * (512 * t + page)) | PTE;
-		}
-	}
-	for (vm_offset_t line = space.tables; line < space.tables + (2 + thirds) * 4096; line += 64) {
-		__asm__ volatile ("dc civac, %0" : : "r" (line));
-	}
-	__asm__ volatile ("dsb sy");
-	table_root = kvtophys(space.tables) | (uint64_t)space.context << 48;
-	put(&apps_smmu_context, SMMU_CB_SCTLR, 0);
-	put(&apps_smmu_second, SMMU_CBA2R(space.context), SMMU_CBA2R_64_BIT);
-	put(&apps_smmu_second, SMMU_CBAR(space.context), SMMU_CBAR_STAGE_1);
-	put(&apps_smmu_context, SMMU_CB_TCR2, SMMU_TCR2);
-	put(&apps_smmu_context, SMMU_CB_TCR, SMMU_TCR_39_BITS);
-	put(&apps_smmu_context, SMMU_CB_TTBR0, (uint32_t)table_root);
-	put(&apps_smmu_context, SMMU_CB_TTBR0 + 4, (uint32_t)(table_root >> 32));
-	put(&apps_smmu_context, SMMU_CB_TTBR1, 0);
-	put(&apps_smmu_context, SMMU_CB_TTBR1 + 4, 0);
-	put(&apps_smmu_context, SMMU_CB_MAIR0, SMMU_MAIR0);
-	put(&apps_smmu_context, SMMU_CB_MAIR1, 0);
-	put(&apps_smmu_context, SMMU_CB_FSR, SMMU_FSR_ALL);
-	put(&apps_smmu_context, SMMU_CB_TLBIASID, space.context);
-	put(&apps_smmu_context, SMMU_CB_TLBSYNC, 1);
-	for (unsigned ms = 0; get(&apps_smmu_context, SMMU_CB_TLBSTATUS) & 1; ms++) {
-		if (ms == 100) {
-			tell("fastrpc: the SMMU does not finish forgetting old translations\n");
-			return false;
-		}
-		sleep_ms(1);
-	}
-	put(&apps_smmu_context, SMMU_CB_SCTLR, SMMU_SCTLR_ON);
-	space.on = true;
-	put(&apps_smmu, s2cr, space.context);
-	put(&apps_smmu, smr, 1u << 31 | FRPC_STREAM);
-	if (get(&apps_smmu, smr) != (1u << 31 | FRPC_STREAM) || (get(&apps_smmu, s2cr) & 0x300ff) != space.context ||
-	    !(get(&apps_smmu_context, SMMU_CB_SCTLR) & 1)) {
-		tell("fastrpc: THE SMMU DID NOT TAKE WHAT WAS WRITTEN: stream %#x is not going through context %u\n", FRPC_STREAM,
-		    space.context);
-		return false;
-	}
-	tell("fastrpc: stream %#x goes through context %u of the SMMU (match register %u): %u KB of ours at %#llx for the DSP\n",
-	    FRPC_STREAM, space.context, space.match, POOL_PAGES * 4, FRPC_ADDRESSES);
-	return true;
-}
-
-static void
-space_faults(const char *when)
-{
-	uint32_t status, global;
-
-	if (!space.on) {
-		return;
-	}
-	status = get(&apps_smmu_context, SMMU_CB_FSR);
-	global = get(&apps_smmu, SMMU_SGFSR);
-	if ((status & SMMU_FSR_ALL) != 0 || global != 0) {
-		tell("fastrpc: %s: THE SMMU REFUSED THE DSP: context %u fsr %#x, far %#x%08x, fsynr0 %#x; sgfsr %#x\n", when, space.context,
-		    status, get(&apps_smmu_context, SMMU_CB_FAR + 4), get(&apps_smmu_context, SMMU_CB_FAR),
-		    get(&apps_smmu_context, SMMU_CB_FSYNR0), global);
-		put(&apps_smmu_context, SMMU_CB_FSR, status);
-	}
-}
-
-static void
-space_off(void)
-{
-	if (!space.on) {
-		return;
-	}
-	space_faults("at the end");
-	put(&apps_smmu, SMMU_SMR(space.match), space.old_smr);
-	put(&apps_smmu, SMMU_S2CR(space.match), space.old_s2cr);
-	put(&apps_smmu_context, SMMU_CB_SCTLR, space.old_sctlr);
-	space.on = false;
+	return darwin_smmu_map_kernel(&space, FRPC_ADDRESSES, pool, POOL_PAGES * 4096, SMMU_MEMORY) && darwin_smmu_find(&space) &&
+	       darwin_smmu_on(&space);
 }
 
 /* Where an address of the pool is for the DSP. */
@@ -290,15 +88,6 @@ static uint64_t
 dsp_address(vm_offset_t at)
 {
 	return FRPC_STREAM_BITS | (FRPC_ADDRESSES + (at - pool));
-}
-
-static void
-flush(vm_offset_t from, size_t length)
-{
-	for (vm_offset_t line = from & ~(vm_offset_t)63; line < from + length; line += 64) {
-		__asm__ volatile ("dc civac, %0" : : "r" (line));
-	}
-	__asm__ volatile ("dsb sy");
 }
 
 /* ---- calls into the DSP --------------------------------------------------------------------------------- */
@@ -412,7 +201,7 @@ frpc_call(uint32_t handle, uint32_t scalars, struct frpc_arg *args, bool kernel,
 		}
 		at += args[i].length;
 	}
-	flush(pool, at);
+	darwin_cache_flush(pool, pool + at);
 	frpc.sequence = frpc.sequence >= 255 ? 1 : frpc.sequence + 1;
 	frpc.context = (uint64_t)frpc.sequence << 4 | SENSORS_PD;
 	frpc.answered = false;
@@ -431,7 +220,7 @@ frpc_call(uint32_t handle, uint32_t scalars, struct frpc_arg *args, bool kernel,
 		}
 		sleep_ms(1);
 	}
-	flush(pool, at);
+	darwin_cache_flush(pool, pool + at);
 	for (uint32_t i = SCALARS_IN(scalars); i < n; i++) {
 		uint64_t *remote = (uint64_t *)(base + 16 * i);
 
@@ -974,10 +763,7 @@ frpc_thread(__unused void *parameter, __unused wait_result_t result)
 		tell("fastrpc: no /fw/sensors/manifest in the image: the sensors' domain has no files to read\n");
 	}
 	lck_mtx_lock(&darwin_smmu_lock);
-	if (kmem_alloc(kernel_map, &pool, POOL_PAGES * 4096, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		pool = 0;
-	}
-	error = pool != 0 && space_find() && space_on() ? 0 : ENOMEM;
+	error = pool_shown() ? 0 : ENOMEM;
 	lck_mtx_unlock(&darwin_smmu_lock);
 	if (error != 0) {
 		tell("fastrpc: no memory the DSP can see: the sensors' domain is not served\n");
@@ -985,11 +771,14 @@ frpc_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	in_packed = kalloc_data(NEXT_IN, Z_WAITOK | Z_ZERO);
 	out_packed = kalloc_data(NEXT_OUT, Z_WAITOK | Z_ZERO);
+	if (in_packed == NULL || out_packed == NULL) {
+		goto out;
+	}
 	for (unsigned i = 0; i < MAX_ARGS; i++) {
 		out[i] = kalloc_data(64 * 1024 + 264, Z_WAITOK | Z_ZERO);
-	}
-	if (in_packed == NULL || out_packed == NULL || out[MAX_ARGS - 1] == NULL) {
-		goto out;
+		if (out[i] == NULL) {
+			goto out;
+		}
 	}
 
 	/* attach to the sensors' domain: {our process} */
@@ -1000,7 +789,7 @@ frpc_thread(__unused void *parameter, __unused wait_result_t result)
 		error = frpc_call(HANDLE_PROCESS, SCALARS(0, 1, 0), args, true, &value);
 		tell("fastrpc: attach to the sensors' domain: %s (the DSP says %d)\n", error ? "NOT ANSWERED" : value ? "REFUSED" : "done",
 		    value);
-		space_faults("after the attach");
+		(void)darwin_smmu_faults(&space, "after the attach");
 		if (error != 0 || value != 0) {
 			goto out;
 		}
@@ -1134,6 +923,6 @@ darwin_fastrpc_dsp_down(void)
 		sleep_ms(10);
 	}
 	lck_mtx_lock(&darwin_smmu_lock);
-	space_off();
+	darwin_smmu_off(&space);
 	lck_mtx_unlock(&darwin_smmu_lock);
 }
