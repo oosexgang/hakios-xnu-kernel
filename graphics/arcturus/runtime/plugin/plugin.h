@@ -128,6 +128,9 @@ struct hm_main_timed {
 	uint64_t began;                 /* us; 0: not timed (not the main thread, or metal_fps off) */
 };
 
+#define HM_MAIN_TIMED(name) \
+	struct hm_main_timed hm_timed_ __attribute__((cleanup(hm_main_timed_end), unused)) = { (name), hm_main_timed_begin() }
+
 /* --- the private base classes, by name only ---------------------------------------------------------------- */
 
 /* The designated initialisers are the ones Apple's own driver sends to super (IOGPUMetalCommandQueue,
