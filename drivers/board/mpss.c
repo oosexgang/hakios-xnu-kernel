@@ -886,12 +886,8 @@ image_file(const char *name, uint64_t *size, uint64_t *ours)
 	return NULL;
 }
 
-#define MDT_HASH(flags)         (((flags) >> 24 & 7) == 2)
+#include "mdt.h"                     /* the header file and its segments, checked */
 #define MAX_SEGMENTS            48
-
-struct elf_segment {
-	uint32_t type, offset, vaddr, paddr, file_size, memory_size, flags, align;
-};
 
 static struct {
 	const uint8_t *header;
@@ -946,31 +942,31 @@ step_firmware(void)
 	image.header = header;
 	image.header_size = size;
 	image.header_ours = ours;
-	count = size >= 52 + 2 * 32 ? header[44] | header[45] << 8 : 0;
-	/* (the count first: it is 0 for a file too short for a header, whose first five bytes may not be there) */
-	if (count < 3 || memcmp(header, "\177ELF\1", 5) != 0 || count > MAX_SEGMENTS || 52 + 32 * count > size || size > PAGE_SIZE) {
-		uint8_t first[4] = { 0 };
-
-		memcpy(first, header, size < 4 ? size : 4);
-		printf("mpss: %u: fw/modem.mdt is not such a header (%02x %02x %02x %02x, %u segments, %llu bytes)\n", step, first[0],
-		    first[1], first[2], first[3], count, size);
+	count = mdt_segment_count(header, size, MAX_SEGMENTS, PAGE_SIZE);
+	if (count == 0) {
+		/* say which check it failed, where the file itself says */
+		printf("mpss: %u: modem.mdt is not such a header (%llu bytes, %u segments in its table, at most %u taken)\n", step,
+		    size, size >= 46 && memcmp(header, "\177ELF", 4) == 0 ? header[44] | header[45] << 8 : 0, MAX_SEGMENTS);
 		goto fail;
 	}
 	for (uint32_t i = 0; i < count; i++) {
 		char name[16];
 
-		memcpy(&segment, header + 52 + 32 * i, sizeof(segment));
-		if (MDT_HASH(segment.flags)) {
-			hashes = segment.file_size;
-		}
-		if (segment.type != 1 || MDT_HASH(segment.flags) || segment.memory_size == 0) {
+		mdt_segment(header, i, &segment);
+		if (!mdt_loaded(&segment)) {
 			continue;
 		}
-		if (segment.paddr < mpss_memory || segment.file_size > segment.memory_size ||
-		    (uint64_t)segment.paddr + segment.memory_size > (uint64_t)mpss_memory + MPSS_MEMORY_SIZE) {
-			printf("mpss: %u: segment %u (%#x, %#x bytes) is not within the DSP's memory\n", step, i, segment.paddr,
+		if (!mdt_within(&segment, mpss_memory, MPSS_MEMORY_SIZE)) {
+			printf("mpss: %u: segment %u (%#x, %#x bytes) is not within the modem's memory\n", step, i, segment.paddr,
 			    segment.memory_size);
 			goto fail;
+		}
+		for (uint32_t j = 0; j < image.segments; j++) {
+			if (!mdt_apart(segment.paddr - mpss_memory, segment.memory_size, image.segment[j].at, image.segment[j].memory_size)) {
+				printf("mpss: %u: segment %u (%#x, %#x bytes) is loaded over one before it\n", step, i, segment.paddr,
+				    segment.memory_size);
+				goto fail;
+			}
 		}
 		image.segment[image.segments].at = segment.paddr - mpss_memory;
 		image.segment[image.segments].file_size = segment.file_size;
@@ -996,7 +992,7 @@ step_firmware(void)
 		highest = segment.paddr + segment.memory_size > highest ? segment.paddr + segment.memory_size : highest;
 		image.segments++;
 	}
-	if (image.segments == 0 || lowest != mpss_memory || 52 + 32 * count + (uint64_t)hashes != size) {
+	if (image.segments == 0 || lowest != mpss_memory || !mdt_header_whole(header, count, size, &hashes)) {
 		printf("mpss: %u: not what TrustZone takes: %u segments to load, the lowest at %#x; the header file has %llu bytes, "
 		    "the header %u and the hashes %u\n", step, image.segments, lowest, size, 52 + 32 * count, hashes);
 		goto fail;
@@ -1907,6 +1903,7 @@ ipa_firmware_load(void)
 	vm_offset_t page = 0;
 	uint32_t count, loaded = 0, highest = 0, size;
 	int32_t result;
+	char fw[80] = "yupik_ipa_fws", path[96];
 	bool ok = false, taken = false;         /* taken: TrustZone has taken the header, and is to be told to forget the image */
 
 	PE_parse_boot_argn("modem_ipa_fw_at", &ipa_fw_memory, sizeof(ipa_fw_memory));
@@ -1921,35 +1918,30 @@ ipa_firmware_load(void)
 	if (!option("modem_ipa_smmu_off")) {
 		ipa_space_on();
 	}
-	{
-		/* the IPA's firmware file is SoC-specific (dt: qcom,firmware-name of qcom,ipa_fws; "yupik_ipa_fws"
-		 * on the first phone, something else on another SoC); soc_ipa_fw= overrides the name */
-		char fw[80], path[96];
-
-		strlcpy(fw, "yupik_ipa_fws", sizeof(fw));
-		PE_parse_boot_argn("soc_ipa_fw", fw, sizeof(fw));
-		snprintf(path, sizeof(path), "image/%s.mdt", fw);
-		header = root_file(path, &header_size);
-		if (header == NULL) {
-			printf("mpss: %u: no fw/%s: the IPA's firmware is not loaded\n", step, path);
-			goto out;
-		}
+	/* the IPA's firmware file is SoC-specific (dt: qcom,firmware-name of qcom,ipa_fws; "yupik_ipa_fws"
+	 * on the first phone, something else on another SoC); soc_ipa_fw= overrides the name, of every part of it */
+	PE_parse_boot_argn("soc_ipa_fw", fw, sizeof(fw));
+	snprintf(path, sizeof(path), "image/%s.mdt", fw);
+	header = root_file(path, &header_size);
+	if (header == NULL) {
+		printf("mpss: %u: no fw/%s: the IPA's firmware is not loaded\n", step, path);
+		goto out;
 	}
-	count = header_size >= 52 ? header[44] | header[45] << 8 : 0;
-	if (count == 0 || memcmp(header, "\177ELF\1", 5) != 0 || count > 8 || 52 + 32 * count > header_size) {
-		printf("mpss: %u: yupik_ipa_fws.mdt is not such a header (%u segments)\n", step, count);
+	count = mdt_segment_count(header, header_size, 8, PAGE_SIZE);
+	if (count == 0) {
+		printf("mpss: %u: fw/%s.mdt is not such a header (%llu bytes)\n", step, fw, header_size);
 		goto out;
 	}
 	/* (the image is relocatable, bit 27 of the flags: its addresses count from the lowest, which goes at the region's start) */
 	for (uint32_t i = 0; i < count; i++) {
-		memcpy(&segments[i], header + 52 + 32 * i, sizeof(segments[i]));
+		mdt_segment(header, i, &segments[i]);
 	}
 	{
 		uint32_t lowest = ~0u;
 		bool relocatable = false;
 
 		for (uint32_t i = 0; i < count; i++) {
-			if (segments[i].type == 1 && !MDT_HASH(segments[i].flags) && segments[i].memory_size != 0) {
+			if (mdt_loaded(&segments[i])) {
 				relocatable |= (segments[i].flags & (1u << 27)) != 0;
 				lowest = segments[i].paddr < lowest ? segments[i].paddr : lowest;
 			}
@@ -1961,21 +1953,19 @@ ipa_firmware_load(void)
 		}
 	}
 	for (uint32_t i = 0; i < count; i++) {
-		char name[48];
-
-		if (segments[i].type != 1 || MDT_HASH(segments[i].flags) || segments[i].memory_size == 0) {
+		if (!mdt_loaded(&segments[i])) {
 			continue;
 		}
-		if (segments[i].paddr < ipa_fw_memory || (uint64_t)segments[i].paddr + segments[i].memory_size > ipa_fw_memory + ipa_fw_size) {
+		if (!mdt_within(&segments[i], ipa_fw_memory, ipa_fw_size)) {
 			printf("mpss: %u: the IPA's segment %u (%#x, %#x bytes) is not within its memory\n", step, i, segments[i].paddr,
 			    segments[i].memory_size);
 			goto out;
 		}
 		if (segments[i].file_size != 0) {
-			snprintf(name, sizeof(name), "image/yupik_ipa_fws.b%02u", i);
-			segment_file[i] = root_file(name, &segment_size[i]);
+			snprintf(path, sizeof(path), "image/%s.b%02u", fw, i);
+			segment_file[i] = root_file(path, &segment_size[i]);
 			if (segment_file[i] == NULL || segment_size[i] != segments[i].file_size) {
-				printf("mpss: %u: fw/%s: %s\n", step, name, segment_file[i] == NULL ? "not there" : "not the size the header says");
+				printf("mpss: %u: fw/%s: %s\n", step, path, segment_file[i] == NULL ? "not there" : "not the size the header says");
 				goto out;
 			}
 		}
@@ -2010,7 +2000,7 @@ ipa_firmware_load(void)
 	for (uint32_t i = 0; i < count; i++) {
 		uint32_t at = segments[i].paddr - ipa_fw_memory;
 
-		if (segments[i].type != 1 || MDT_HASH(segments[i].flags) || segments[i].memory_size == 0) {
+		if (!mdt_loaded(&segments[i])) {
 			continue;
 		}
 		for (uint32_t b = 0; b < segments[i].memory_size; b++) {
@@ -2032,7 +2022,7 @@ ipa_firmware_load(void)
 	 * firmware runs (24 October: the modem's IPA_CTL task never answers, as if GSI answered nothing).
 	 */
 	for (uint32_t i = 0; i < count; i++) {
-		if (segments[i].type == 1 && !MDT_HASH(segments[i].flags) && segment_file[i] != NULL && segments[i].file_size >= 16 &&
+		if (mdt_loaded(&segments[i]) && segment_file[i] != NULL && segments[i].file_size >= 16 &&
 		    segments[i].vaddr >= 0x01e00000u && segments[i].vaddr < 0x01f00000u) {
 			struct block iram = { "ipa iram", segments[i].vaddr & ~0xfffu, 0x8000 };
 			uint32_t n = segments[i].file_size < 256 ? segments[i].file_size : 256, same = 0, first[4];
