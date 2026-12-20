@@ -91,6 +91,8 @@
  */
 #include "adreno.h"
 
+struct adreno_is adreno_is;
+
 const struct adreno_board_profile *adreno_profile;
 
 static uint32_t last_step, skip_steps, watch_seconds = 20;
@@ -462,7 +464,6 @@ static struct gpu_block gmu_blocks[12], gmu_log, gmu_hfi;
 static unsigned gmu_block_count;
 static const uint8_t *gmu_firmware;
 static uint64_t gmu_firmware_size;
-static bool gmu_space_is_on, gmu_runs, gmu_talks, core_is_on, rsc_awake, cx_off;
 static void gmu_post_mortem(void);
 
 static bool
@@ -512,7 +513,7 @@ step_gmu_space(void)
 	if (!adreno_smmu_layout()) {
 		return false;
 	}
-	gmu_space_is_on = true;         /* whatever of it has been written by the time something fails is taken back */
+	adreno_is.gmu_space_on = true;         /* whatever of it has been written by the time something fails is taken back */
 	return adreno_space_on(&gmu_space, GMU_MATCH, GMU_STREAM);
 }
 
@@ -613,7 +614,7 @@ step_gmu_start(void)
 	static const uint8_t priority[HFI_QUEUES] = { 10, 10, 40 };
 	uint32_t result = 0;
 
-	if (!adreno_cx_ready() || !gmu_space_is_on) {
+	if (!adreno_cx_ready() || !adreno_is.gmu_space_on) {
 		return false;
 	}
 	hfi = (volatile struct hfi_table *)adreno_block_uncached(&gmu_hfi);
@@ -654,7 +655,7 @@ step_gmu_start(void)
 		get(&rscc, "rsc_status0_drv0", RSCC_RSC_STATUS0_DRV0);
 		get(&rscc, "seq_busy_drv0", RSCC_SEQ_BUSY_DRV0);
 	}
-	rsc_awake = true;
+	adreno_is.rsc_awake = true;
 	put(&gmu, "cx_falnext_intf", GMU_CX_FALNEXT_INTF, 1);
 	put(&gmu, "cx_fal_intf", GMU_CX_FAL_INTF, 1);
 	put(&gmu, "general_7", GMU_GENERAL_7, 1);
@@ -675,7 +676,7 @@ step_gmu_start(void)
 	set(&gmu, "rpmh_ctrl", GMU_RPMH_CTRL, GMU_RPMH_CTRL_ALL);
 	put(&gmu, "gmu2host_intr_clr", GMU_GMU2HOST_INTR_CLR, 0xffffffff);
 
-	gmu_runs = true;
+	adreno_is.gmu_running = true;
 	put(&gmu, "cm3_sysreset", GMU_CM3_SYSRESET, 0);
 	for (int i = 0; i < 5000 && (result & GMU_STARTED_MASK) != GMU_STARTED && !(result & GMU_FAILED); i++) {
 		sleep_us(100);
@@ -710,7 +711,7 @@ step_gmu_queues(void)
 {
 	static const uint32_t program[5] = { 0xeaaae5a0, 0xe1a1ebab, 0xa2e0a581, 0xecac82e2, 0x0020edad };
 
-	if (!adreno_cx_ready() || !gmu_runs) {
+	if (!adreno_cx_ready() || !adreno_is.gmu_running) {
 		return false;
 	}
 	announce("enable the GPU's part of the always-on sequencer (pdc: a part of the SoC not "
@@ -755,7 +756,7 @@ programmed:
 	}
 	get(&gmu, "hfi_ctrl_status", GMU_HFI_CTRL_STATUS);
 	get(&gmu, "hfi_version_info", GMU_HFI_VERSION_INFO);
-	gmu_talks = true;
+	adreno_is.gmu_talking = true;
 	step_say("THE GMU'S MESSAGE QUEUES ARE UP\n");
 	return !adreno_space_faulted(&gmu_space);
 }
@@ -1001,7 +1002,7 @@ step_core_power(void)
 	}
 	speeds = adreno_profile->speeds;
 
-	if (!adreno_cx_ready() || !gmu_talks) {
+	if (!adreno_cx_ready() || !adreno_is.gmu_talking) {
 		return false;
 	}
 	if (!adreno_rpmh_resource("gfx.lvl", gfx, &gfx_levels) || !adreno_rpmh_resource("cx.lvl", cx, &cx_levels) ||
@@ -1068,7 +1069,7 @@ step_core_power(void)
 		sleep_us(100);
 		granted = rd(gmu.base + GMU_GMU2HOST_INTR_INFO);
 	}
-	core_is_on = true;                      /* asked for, at least: to be given back */
+	adreno_is.core_on = true;                      /* asked for, at least: to be given back */
 	put(&gmu, "gmu2host_intr_clr", GMU_GMU2HOST_INTR_CLR, GMU_CORE_GRANTED);
 	get(&gmu, "sptprac_pwr_clk_status", GMU_SPTPRAC_PWR_CLK_STATUS);
 	get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
@@ -1133,9 +1134,7 @@ static struct gpu_space second_space = {
 	.name = "the 3D core's second stream", .context = 2, .control = SMMU_SCTLR_SERVE_AFTER_FAULT,
 };
 #define SECOND_MATCH            2
-static bool second_space_is_on, second_stream_is_on;
 static struct gpu_block core_ring, core_sqe, core_scratch, core_target;
-static bool core_space_is_on, core_runs, zap_is_loaded;
 #define RING_WORDS              (CORE_RING_SIZE / 4)
 static uint32_t ring_at;                /* where the next word goes: the ring goes round */
 static uint32_t ring_sent;              /* up to where the core has been told to read */
@@ -1224,7 +1223,7 @@ step_core_space(void)
 	uint32_t stream1 = 1, private = 0;
 	uint64_t kernels;
 
-	if (!adreno_cx_ready() || !core_is_on) {
+	if (!adreno_cx_ready() || !adreno_is.core_on) {
 		return false;
 	}
 	PE_parse_boot_argn("adreno_stream1", &stream1, sizeof(stream1));
@@ -1250,7 +1249,7 @@ step_core_space(void)
 	adreno_to_memory(core_sqe.memory, core_sqe.size);
 
 	announce("give the SMMU's context 0 these tables and send the 3D core's requests (stream 0) through it");
-	core_space_is_on = true;
+	adreno_is.core_space_on = true;
 	if (!adreno_space_on(&core_space, CORE_MATCH, CORE_STREAM)) {
 		return false;
 	}
@@ -1258,12 +1257,12 @@ step_core_space(void)
 		if ((second_space.root = adreno_space_new_table(&second_space)) == NULL) {
 			return false;
 		}
-		second_space_is_on = true;
+		adreno_is.second_space_on = true;
 		if (!adreno_space_on(&second_space, SECOND_MATCH, 1)) {
 			return false;
 		}
 	} else if (stream1 == 1) {
-		second_stream_is_on = true;
+		adreno_is.second_stream_on = true;
 		if (!adreno_space_stream(&core_space, SECOND_MATCH, 1)) {
 			return false;
 		}
@@ -1315,7 +1314,7 @@ step_zap_load(void)
 	volatile uint8_t *memory;
 	uint64_t size = 0, header = 0, answer = ~0ull;
 
-	if (!adreno_cx_ready() || !core_is_on) {
+	if (!adreno_cx_ready() || !adreno_is.core_on) {
 		return false;
 	}
 	announce("ask TrustZone to give up a zap shader that a kernel before this one may have left");
@@ -1338,7 +1337,7 @@ step_zap_load(void)
 			return false;
 		}
 		printf("adreno: using the zap shader presumed to remain from before\n");
-		zap_is_loaded = true;
+		adreno_is.zap_loaded = true;
 		return true;
 	}
 	if (scm("where the image will be", SCM_64 | SCM_SIP | SCM_PAS_MEM_SETUP, SCM_THREE_VALUES, PAS_GPU, ZAP_MEMORY, 0x1000,
@@ -1349,7 +1348,7 @@ step_zap_load(void)
 			return false;
 		}
 		printf("adreno: using the zap shader presumed to remain from before\n");
-		zap_is_loaded = true;
+		adreno_is.zap_loaded = true;
 		return true;
 	}
 	/* (the memory is looked at only now: TrustZone has just said that it is not its own) */
@@ -1370,7 +1369,7 @@ step_zap_load(void)
 		return false;
 	}
 	step_say("TRUSTZONE HAS AUTHENTICATED AND STARTED THE ZAP SHADER\n");
-	zap_is_loaded = true;
+	adreno_is.zap_loaded = true;
 	return true;
 }
 
@@ -1428,7 +1427,7 @@ step_core_start(void)
 		                                  0xb601, 0xf810 };
 	uint32_t blind = 0;
 
-	if (!adreno_cx_ready() || !core_is_on || !core_space_is_on) {
+	if (!adreno_cx_ready() || !adreno_is.core_on || !adreno_is.core_space_on) {
 		return false;
 	}
 	announce("write the 3D core's registers as Linux does before it starts the command processor: the first writes "
@@ -1496,7 +1495,7 @@ step_core_start(void)
 
 	announce(blind ? "start the 3D core's command processor with its microcode nowhere" :
 	    "start the 3D core's command processor");
-	core_runs = true;
+	adreno_is.core_running = true;
 	put(&gpu, "cp_sqe_cntl", CP_SQE_CNTL, 1);
 	sleep_ms(20);
 	step_say("alive after it; status %#x, interrupts %#x, command processor: fault %#x, interrupts %#x, "
@@ -1509,7 +1508,7 @@ step_core_start(void)
 	if (blind) {
 		return adreno_space_faulted(&core_space);
 	}
-	if (second_space_is_on) {
+	if (adreno_is.second_space_on) {
 		sleep_ms(200);
 		return adreno_space_faulted(&second_space) | !adreno_space_faulted(&core_space);
 	}
@@ -1541,7 +1540,7 @@ step_core_commands(void)
 {
 	volatile uint32_t *scratch = (volatile uint32_t *)core_scratch.memory;
 
-	if (!adreno_cx_ready() || !core_runs) {
+	if (!adreno_cx_ready() || !adreno_is.core_running) {
 		return false;
 	}
 	announce("command the 3D core out of secure mode (it asks the zap shader), then to write a word into a page of ours");
@@ -1599,7 +1598,7 @@ step_frame(void)
 {
 	const volatile uint8_t *pixel;
 
-	if (!adreno_cx_ready() || !core_runs) {
+	if (!adreno_cx_ready() || !adreno_is.core_running) {
 		return false;
 	}
 	announce("make a picture's worth of memory for the 3D core (10 MB) and have it fill three bands of colour");
@@ -1751,7 +1750,6 @@ core_bus_halt(bool for_good)
 	return acknowledged;
 }
 
-static bool core_stuck;                 /* the 3D core has not finished what it was given, and is not waited for */
 static bool gpu_gx_lost;                /* the 3D core's half found without power or clock: gx_on() */
 
 static void
@@ -1762,43 +1760,43 @@ gpu_block_stop(void)
 
 	bringup.step = 0;
 	bringup.new_from = ~0u;
-	if (core_runs && core_is_on && !gpu_gx_lost) {
+	if (adreno_is.core_running && adreno_is.core_on && !gpu_gx_lost) {
 		/* (what the core looks like when it is given back: a GMU that then does not answer may have its reasons here) */
 		step_say("the 3D core before it is stopped: status %#x, interrupts %#x, ring read up to %u of %u; the GMU "
 		    "sees it busy: %#x\n", rd(gpu.base + RBBM_STATUS), rd(gpu.base + RBBM_INT_0_STATUS),
 		    rd(gpu.base + CP_RB_RPTR), ring_at, rd(gmu.base + GMU_AO_GPU_CX_BUSY_STATUS));
-		core_bus_halt(core_stuck);
+		core_bus_halt(adreno_is.core_stuck);
 		step_say("the GPU block's bus has been halted%s (rbbm_gbif_halt_ack %#x, gbif halt_ack %#x)\n",
-		    core_stuck ? ", the 3D core's side too, and stays so" : " and let go again",
+		    adreno_is.core_stuck ? ", the 3D core's side too, and stays so" : " and let go again",
 		    rd(gpu.base + RBBM_GBIF_HALT_ACK), rd(gbif.base + GBIF_HALT_ACK));
 	}
-	if (core_is_on) {
+	if (adreno_is.core_on) {
 		put(&gmu, "host2gmu_intr_set", GMU_HOST2GMU_INTR_SET, 1u << 31);
-		core_is_on = false;
+		adreno_is.core_on = false;
 	}
-	if (gmu_talks) {
+	if (adreno_is.gmu_talking) {
 		hfi_send("\"slumber\"", HFI_PREPARE_SLUMBER, slumber, 3);
 		if (!wait_for(&gmu, GMU_AO_GPU_CX_BUSY_STATUS, 1u << 23, 0, 100)) {
 			get(&gmu, "ao_gpu_cx_busy_status", GMU_AO_GPU_CX_BUSY_STATUS);
 		}
 		get(&gmu, "sptprac_pwr_clk_status", GMU_SPTPRAC_PWR_CLK_STATUS);
 		get(&adreno_gpucc, "gx_gdscr", GPUCC_GX_GDSCR);
-		gmu_talks = false;
+		adreno_is.gmu_talking = false;
 	}
-	if (gmu_runs) {
+	if (adreno_is.gmu_running) {
 		put(&gmu, "cm3_sysreset", GMU_CM3_SYSRESET, 1);
-		gmu_runs = false;
+		adreno_is.gmu_running = false;
 		gx_off();                               /* (a GMU that has slumbered has done it itself) */
-		core_runs = false;                      /* (no register of the 3D core is to be reached from here on) */
+		adreno_is.core_running = false;                      /* (no register of the 3D core is to be reached from here on) */
 	}
-	if (zap_is_loaded) {
+	if (adreno_is.zap_loaded) {
 		/* the next kernel loads its own: see step_zap_load() */
 		step_say("the zap shader: %s\n", zap_unload() ? "TrustZone has given it up" :
 		    "TRUSTZONE DOES NOT GIVE IT UP; the next kernel will find it there");
-		zap_is_loaded = false;
+		adreno_is.zap_loaded = false;
 	}
 	/* vendor's a6xx_rscc_sleep_sequence: the GMU's votes in RPMh are dropped, by the always-on sequencer */
-	if (rsc_awake && rd(rscc.base + RSCC_SEQ_MEM_0_DRV0) == 0xeaaae5a0) {
+	if (adreno_is.rsc_awake && rd(rscc.base + RSCC_SEQ_MEM_0_DRV0) == 0xeaaae5a0) {
 		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 1);
 		if (!wait_for(&rscc, RSCC_RSC_STATUS0_DRV0, RSCC_ASLEEP, RSCC_ASLEEP, 100)) {
 			step_say("the GMU's RPMh channel does not go to sleep\n");
@@ -1806,27 +1804,27 @@ gpu_block_stop(void)
 		get(&rscc, "rsc_status0_drv0", RSCC_RSC_STATUS0_DRV0);
 		put(&gmu, "rscc_control_req", GMU_RSCC_CONTROL_REQ, 0);
 	}
-	rsc_awake = false;
-	if (gmu_space_is_on) {
+	adreno_is.rsc_awake = false;
+	if (adreno_is.gmu_space_on) {
 		adreno_space_faulted(&gmu_space);
 		adreno_space_off(&gmu_space, GMU_MATCH);
-		gmu_space_is_on = false;
+		adreno_is.gmu_space_on = false;
 		power_off = true;
 	}
-	if (second_space_is_on) {
+	if (adreno_is.second_space_on) {
 		adreno_space_faulted(&second_space);
 		adreno_space_off(&second_space, SECOND_MATCH);
-		second_space_is_on = false;
+		adreno_is.second_space_on = false;
 	}
-	if (second_stream_is_on) {
+	if (adreno_is.second_stream_on) {
 		put(&adreno_smmu, "smr", SMMU_SMR(SECOND_MATCH), 0);
 		put(&adreno_smmu, "s2cr", SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
-		second_stream_is_on = false;
+		adreno_is.second_stream_on = false;
 	}
-	if (core_space_is_on) {
+	if (adreno_is.core_space_on) {
 		adreno_space_faulted(&core_space);
 		adreno_space_off(&core_space, CORE_MATCH);
-		core_space_is_on = core_runs = false;
+		adreno_is.core_space_on = adreno_is.core_running = false;
 	}
 	/*
 	 * And the CX half off again, as it was when the phone started: the GMU with all it remembers
@@ -1834,9 +1832,9 @@ gpu_block_stop(void)
 	 * a6xx_gmu_suspend). The switch takes votes; ours is all this withdraws.
 	 */
 	if (power_off && adreno_gpucc_answers()) {
-		cx_off = adreno_cx_power_off();
+		adreno_is.cx_off = adreno_cx_power_off();
 	}
-	if (cx_off) {
+	if (adreno_is.cx_off) {
 		adreno_gcc_clocks_back();
 	}
 }
@@ -1849,51 +1847,51 @@ gpu_block_stop(void)
 void
 darwin_adreno_quiesce(void)
 {
-	if (cx_off) {
+	if (adreno_is.cx_off) {
 		return;
 	}
-	if (gmu_runs) {
+	if (adreno_is.gmu_running) {
 		wr(gmu.base + GMU_CM3_SYSRESET, 1);
-		gmu_runs = false;
+		adreno_is.gmu_running = false;
 	}
-	if (core_runs) {
+	if (adreno_is.core_running) {
 		/*
-		 * (only while the 3D core has its power: a stop that a panic cut short after gx_off() leaves core_runs set, and a
+		 * (only while the 3D core has its power: a stop that a panic cut short after gx_off() leaves core_running set, and a
 		 * register of a block whose power is off hangs the bus)
 		 */
 		if (rd(adreno_gpucc.base + GPUCC_GX_GDSCR) & GDSC_POWER_ON) {
 			core_bus_halt(true);
 		}
-		core_runs = false;
+		adreno_is.core_running = false;
 	}
 	/*
 	 * (each stream's match taken away and its stream sent to fault, as space_off() does: a context with its SCTLR alone
 	 * cleared is one whose translation is skipped, and what the core or the GMU still writes would go to the physical
 	 * memory its addresses name -- somebody else's after the run)
 	 */
-	if (gmu_space_is_on) {
+	if (adreno_is.gmu_space_on) {
 		wr(adreno_smmu.base + SMMU_SMR(GMU_MATCH), 0);
 		wr(adreno_smmu.base + SMMU_S2CR(GMU_MATCH), SMMU_S2CR_FAULT);
 		wr(adreno_smmu.base + adreno_smmu_context(&gmu_space) + SMMU_CB_SCTLR, 0);
-		gmu_space_is_on = false;
+		adreno_is.gmu_space_on = false;
 	}
 	/* (the core's second stream goes through context 0 too: sent to fault before that context stops translating) */
-	if (second_stream_is_on) {
+	if (adreno_is.second_stream_on) {
 		wr(adreno_smmu.base + SMMU_SMR(SECOND_MATCH), 0);
 		wr(adreno_smmu.base + SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
-		second_stream_is_on = false;
+		adreno_is.second_stream_on = false;
 	}
-	if (core_space_is_on) {
+	if (adreno_is.core_space_on) {
 		wr(adreno_smmu.base + SMMU_SMR(CORE_MATCH), 0);
 		wr(adreno_smmu.base + SMMU_S2CR(CORE_MATCH), SMMU_S2CR_FAULT);
 		wr(adreno_smmu.base + adreno_smmu_context(&core_space) + SMMU_CB_SCTLR, 0);
-		core_space_is_on = false;
+		adreno_is.core_space_on = false;
 	}
-	if (second_space_is_on) {
+	if (adreno_is.second_space_on) {
 		wr(adreno_smmu.base + SMMU_SMR(SECOND_MATCH), 0);
 		wr(adreno_smmu.base + SMMU_S2CR(SECOND_MATCH), SMMU_S2CR_FAULT);
 		wr(adreno_smmu.base + adreno_smmu_context(&second_space) + SMMU_CB_SCTLR, 0);
-		second_space_is_on = false;
+		adreno_is.second_space_on = false;
 	}
 }
 
@@ -2044,9 +2042,9 @@ darwin_gpu_stop(void)
 			sleep_us(100);
 			waited++;
 		}
-		core_stuck = !darwin_gpu_done(gpu_fence);
+		adreno_is.core_stuck = !darwin_gpu_done(gpu_fence);
 		printf("adreno: the run is about to end: the GPU is given back (%s after %u us)\n",
-		    core_stuck ? "STILL AT WORK" : "it had finished what it was given", 100 * waited);
+		    adreno_is.core_stuck ? "STILL AT WORK" : "it had finished what it was given", 100 * waited);
 		gpu_block_stop();
 	}
 }
@@ -2077,7 +2075,7 @@ darwin_adreno_core_mhz(void)
 {
 	uint32_t hz;
 
-	if (!gpu_kept || !core_is_on) {
+	if (!gpu_kept || !adreno_is.core_on) {
 		return 0;
 	}
 	hz = adreno_measure(GPUCC_DEBUG_GX_GFX3D);
@@ -2885,7 +2883,7 @@ darwin_adreno_init(void)
 	done = bringup_run(steps, last_step, skip_steps, &failed);
 	PE_parse_boot_argn("adreno_keep", &keep, sizeof(keep));
 	if (keep) {
-		if (done >= 21 && failed == 0 && core_runs) {        /* (step 22 asked for and failed: a core not to be kept) */
+		if (done >= 21 && failed == 0 && adreno_is.core_running) {        /* (step 22 asked for and failed: a core not to be kept) */
 			gpu_free[0].start = GPU_ADDRESSES_START;
 			gpu_free[0].size = GPU_ADDRESSES_SIZE;
 			gpu_free_count = 1;
