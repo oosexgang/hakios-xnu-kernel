@@ -218,6 +218,26 @@ if command -v clang > /dev/null; then
 	check "(the tree as it was for what follows)" "$K/assemble.sh" --update "$T"
 fi
 
+# --- two directories of the repository that are one of the tree (the drivers' subsystems) ----------
+sed -i 's|^\t"crypto:osfmk/minicrypto"$|&\n\t"crypto/hash:osfmk/minicrypto"|; s|^\t"crypto:|\t"crypto/block:|' "$K/lib.sh"
+mkdir -p "$W/repo/crypto/block" "$W/repo/crypto/hash"
+printf 'int aes(void)\n{\n\treturn 1;\n}\n' > "$W/repo/crypto/block/aes.c"
+printf 'int sha(void)\n{\n\treturn 1;\n}\n' > "$W/repo/crypto/hash/sha.c"
+check "both are put in" "$K/assemble.sh" --update "$T"
+check "... side by side" test -f "$T/osfmk/minicrypto/aes.c" -a -f "$T/osfmk/minicrypto/sha.c"
+sed -i 's/return 1/return 2/' "$T/osfmk/minicrypto/sha.c"
+printf 'int des(void)\n{\n\treturn 1;\n}\n' > "$T/osfmk/minicrypto/des.c"
+check "work on one of them is exported" "$K/export.sh" "$T"
+check "... back to the directory it came from" grep -q 'return 2' "$W/repo/crypto/hash/sha.c"
+check "... and the other's file to its own" test -f "$W/repo/crypto/block/aes.c" -a ! -e "$W/repo/crypto/hash/aes.c"
+check "... a new file to the first of them" test -f "$W/repo/crypto/block/des.c"
+check "... and the repository verifies" "$K/verify.sh"
+cp "$W/repo/crypto/hash/sha.c" "$W/repo/crypto/block/sha.c"
+refuses "one name in both is refused" "two files of the repository are one of the tree: crypto/block/sha.c crypto/hash/sha.c" \
+	"$K/assemble.sh" --update "$T"
+rm -r "$W/repo/crypto"
+check "(the tree as it was for what follows)" "$K/assemble.sh" --update "$T"
+
 # --- what must be refused ------------------------------------------------------------------------
 sed -i 's/return 3/return 300/' "$T/c.c"
 refuses "a changed file no topic claims stops the export" "c.c" "$K/export.sh" "$T"

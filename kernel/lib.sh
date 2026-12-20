@@ -4,8 +4,9 @@
 # The kernel is kept as three things:
 #   UPSTREAM          which Apple release it is made from
 #   overlay/          the files Darwin adds, at their place in the XNU tree
-#   OVERLAY_PLACES    ... and the directories of the repository's top that hold one directory of the tree each, as
-#                     Linux's tree keeps its architecture, crypto and file systems (arch/arm64/kernel, crypto, fs/)
+#   OVERLAY_PLACES    ... and the directories of the repository's top whose files are one directory of the tree's, as
+#                     Linux's tree keeps its architecture, crypto, drivers and file systems (arch/arm64/kernel, crypto,
+#                     fs/); several of them can be the same one of the tree (the drivers' subsystems)
 #   patches/          the changes to Apple's own files, one patch a topic (patches/series)
 # and an "assembled tree" is a checkout of the release with the overlay copied in and the patches
 # applied: what is compiled, and where the kernel is worked on. It is a git repository of its own:
@@ -58,13 +59,20 @@ overlay_files() {
 }
 
 # place_of TREE-PATH: the place of OVERLAY_PLACES a file of the tree belongs to, as "REPOSITORY:TREE"; nothing for
-# a file that is kernel/overlay's
+# a file that is kernel/overlay's. Where several directories of the repository are one of the tree (the drivers'), the
+# file's is the one that has it; a file none of them has, made in the tree, goes to the first of them.
 place_of() {
-	local place
+	local place first=''
 	for place in "${OVERLAY_PLACES[@]}"; do
-		case "$1" in "${place#*:}"/*) echo "$place"; return 0 ;; esac
+		case "$1" in
+		"${place#*:}"/*)
+			[ -n "$first" ] || first=$place
+			[ ! -f "$REPO_DIR/${place%%:*}/${1#"${place#*:}"/}" ] || { echo "$place"; return 0; }
+			;;
+		esac
 	done
-	return 1
+	[ -z "$first" ] || echo "$first"
+	[ -n "$first" ]
 }
 
 # in_tree FILE: where a file is in the kernel's tree, given as the repository has it (drivers/board/thermal.c) or as the
@@ -149,8 +157,10 @@ assembled_tree() {
 	rm -f "$GIT_INDEX_FILE"
 	tree_git "$D" read-tree upstream
 	# (every file of the overlay at its place in the tree: hashed into the tree's objects, then put in the index)
-	local list=$D/.git/darwin-overlay-list
+	local list=$D/.git/darwin-overlay-list twice
 	overlay_files > "$list"
+	twice=$(cut -f2 "$list" | LC_ALL=C sort | uniq -d)
+	[ -z "$twice" ] || die "two files of the repository are one of the tree: $(grep -F "$(printf '\t')${twice%%$'\n'*}" "$list" | cut -f1 | tr '\n' ' ')"
 	cut -f1 "$list" | sed "s|^|$REPO_DIR/|" | git --git-dir="$D/.git" hash-object -w --stdin-paths > "$list.hashes"
 	cut -f1 "$list" | while IFS= read -r file; do
 		if [ -x "$REPO_DIR/$file" ]; then echo 100755; else echo 100644; fi
