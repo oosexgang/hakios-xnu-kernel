@@ -143,6 +143,14 @@ int rw_may_change(struct apfs_rwmount *rm, uint64_t blocks);
 int rw_vget(struct apfs_rwmount *rm, uint64_t id, vnode_t dvp, struct componentname *cnp, vnode_t *vpp);
 uint32_t rw_attr_from(struct vnode_attr *vap, enum vtype type, uint32_t dir_pclass, struct apfs_fs_attr *a);
 int rw_make(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, struct vnode_attr *vap, enum vtype type, const char *target);
+int rw_dev_read(void *ctx, uint64_t off, void *buf, size_t len);
+int rw_dev_write(void *ctx, uint64_t off, const void *buf, size_t len);
+int rw_dev_flush(void *ctx);
+void rw_cache_lock(void *ctx);
+void rw_cache_unlock(void *ctx);
+void rw_mark_dirty(struct apfs_rwmount *rm);
+int rw_commit(struct apfs_rwmount *rm, bool push);
+void rw_committer(void *arg, wait_result_t wr);       /* the mount's thread that commits an old enough transaction */
 
 /* ---- apfs_rw_xattr.c: extended attributes ---- */
 
