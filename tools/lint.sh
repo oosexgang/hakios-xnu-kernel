@@ -39,7 +39,9 @@ if command -v shellcheck > /dev/null; then
 		*) [ -f "$f" ] && head -1 "$f" | grep -qE '^#!(/bin/(ba)?sh|/usr/bin/env (ba)?sh)' && scripts+=("$f") ;;
 		esac
 	done < <(tools/files.py --others)
-	shellcheck -S warning "${scripts[@]}" build.config.* || failed=1
+	# (SC2218, "only defined later": version 0.11 says it of functions defined at the top of the same script, and a
+	# function called before it is there fails the first time the script runs)
+	shellcheck -S warning -e SC2218 "${scripts[@]}" build.config.* || failed=1
 else
 	echo "lint: no shellcheck on this machine: only the syntax was checked"
 fi

@@ -36,7 +36,7 @@ class Release(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir)
         self.repo = self.dir / 'repo'
-        for path in ('scripts/release.sh', 'tools/check-publishable.sh', 'tools/files.py', '.gitignore', 'build.config.release',
+        for path in ('scripts/release.sh', 'scripts/compat.sh', 'tools/check-publishable.sh', 'tools/files.py', '.gitignore', 'build.config.release',
                      'build.config.common'):
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, self.repo / path)
@@ -90,7 +90,7 @@ class Release(unittest.TestCase):
         self.assertEqual(files, sorted(tracked + ['.tracked-files']))
         some = subprocess.run(['python3', str(tree / 'tools/files.py'), '*.sh', 'drivers'], capture_output=True, text=True,
                               check=True).stdout.split()
-        self.assertEqual(some, ['drivers/board/x.c', 'scripts/release.sh', 'tools/check-publishable.sh'])
+        self.assertEqual(some, ['drivers/board/x.c', 'scripts/compat.sh', 'scripts/release.sh', 'tools/check-publishable.sh'])
         # without the list (a tree copied some other way): what is on disk, without the build's output
         (tree / '.tracked-files').unlink()
         files = subprocess.run(['python3', str(tree / 'tools/files.py')], capture_output=True, text=True, check=True).stdout.split()

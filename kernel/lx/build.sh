@@ -31,37 +31,24 @@
 # What comes out, in $XNUDEPS/build/ath11k (beside the kernel's tree, kernel/env.sh):
 #   src/ath11k/        the driver's files, untouched       freebsd/sys/   FreeBSD's, patched
 #   out/ath11k.o       the object for the kernel           out/stubs.txt  what is not there yet
-# Needs on this machine: curl, tar, xz, sha256sum (or macOS's shasum), patch, awk, clang, and the kernel's linker
+# Needs on this machine: curl, tar, xz, patch, awk, clang, and the kernel's linker
 # ($XNUDEPS/host/bin/ld64: kernel/build.sh first). The two archives are 150 and 253 MB and are kept.
 #
 # usage: kernel/lx/build.sh [fetch]        "fetch" stops when the driver's sources are there
 set -e
-# GNU coreutils where the Mac setup put them (~/darwin_kernel/env/bin), before the system's tools:
-# macOS's own sha256sum is the BSD one, which knows neither -c nor --quiet
+# GNU's tools where the Mac setup put them (~/darwin_kernel/env/bin), before the system's
 [ -d "$HOME/darwin_kernel/env/bin" ] && PATH=$HOME/darwin_kernel/env/bin:$PATH
-# the SHA-256 tool, in order: GNU coreutils by either name, then macOS's shasum (same output,
-# and -c - reads the check line; --quiet is GNU-only, so the output is thrown away instead)
-if [ -x "$HOME/darwin_kernel/env/bin/sha256sum" ]; then
-	SHA256SUM=("$HOME/darwin_kernel/env/bin/sha256sum")
-elif command -v gsha256sum > /dev/null; then
-	SHA256SUM=(gsha256sum)
-elif command -v shasum > /dev/null; then
-	SHA256SUM=(shasum -a 256)
-elif command -v sha256sum > /dev/null; then
-	SHA256SUM=(sha256sum)
-else
-	echo "lx/build.sh: no sha256sum, gsha256sum or shasum: the archives cannot be checked" >&2
-	exit 1
-fi
+ROOT=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+# shellcheck source=../../scripts/compat.sh
+source "$ROOT/scripts/compat.sh"
 sha256_check() {	# sha256_check HASH FILE
-	echo "$1  $2" | "${SHA256SUM[@]}" -c - > /dev/null || {
+	echo "$1  $2" | sha256sum -c --quiet - || {
 		echo "lx/build.sh: $2 is not the archive this script was written for (its SHA-256 differs)" >&2
 		exit 1
 	}
 }
 VERSION=7.0.14
 SHA256=de9999b784d2293f00d39c62d8f92a08ab8a54bc4e80ffd250a0c09cb07a0f98
-ROOT=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 # shellcheck source=../env.sh
 source "$ROOT/kernel/env.sh"
 B=$XNUDEPS/build/ath11k
@@ -102,7 +89,7 @@ FSYS="compat/linuxkpi sys arm64/include net net80211 netinet netinet6 vm kern to
 	security fs/pseudofs crypto opencrypto geom bsm isa cam rpc xdr x86/include ofed/include
 	dev/pci dev/ofw dev/fdt dev/acpica dev/usb dev/iicbus dev/backlight
 	contrib/ck/include contrib/dev/acpica/include contrib/libnv"
-PATCHES=$(cat "$W"/patches/*.patch 2>/dev/null | "${SHA256SUM[@]}" | cut -d' ' -f1)
+PATCHES=$(cat "$W"/patches/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1)
 if [ "$(cat freebsd/.release 2>/dev/null)" != "$FREEBSD $FREEBSD_SHA256 $PATCHES" ]; then
 	[ -f freebsd-$FREEBSD-src.txz ] || curl -sL --fail -o freebsd-$FREEBSD-src.txz \
 		https://download.freebsd.org/releases/amd64/$FREEBSD-RELEASE/src.txz

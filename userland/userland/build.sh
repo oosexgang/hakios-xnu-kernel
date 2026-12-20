@@ -77,6 +77,8 @@
 set -e
 cd "$(dirname "$(readlink -f "$0")")"
 source ../xnu-env.sh
+# shellcheck source=../../scripts/compat.sh
+source "../../scripts/compat.sh"
 
 # This script and its helpers are written for GNU userland (sed -i and \t in patterns, stat -c,
 # wc without padding, find -printf...).  On macOS put Homebrew's GNU coreutils/findutils/sed first
@@ -500,7 +502,7 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 	# (../../components/metal/tools/mk-mesa26.sh), which replace the Mesa 25 ones above when they have been built
 	M26=../xnu-deps/build/mesa26/out
 	if [ -f $M26/libdarwin-air.dylib ]; then
-		[ "$(cat $M26/built-from-air 2>/dev/null)" = "$(cat ../../components/metal/tools/mesa/air/* | shasum -a 256)" ] ||
+		[ "$(cat $M26/built-from-air 2>/dev/null)" = "$(cat ../../components/metal/tools/mesa/air/* | sha256sum)" ] ||
 			echo "build.sh: WARNING: ../../components/metal/tools/mesa/air/ changed since $M26/libdarwin-air.dylib was built (../../components/metal/tools/mk-mesa26.sh)"
 		cp $M26/libdarwin-air.dylib root/lib/
 		mkdir -p root/bin

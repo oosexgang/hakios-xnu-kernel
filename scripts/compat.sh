@@ -6,7 +6,9 @@
 # In perl, which both systems have. Only the forms the scripts use are there; another is refused, not guessed at.
 
 # sha256sum [-c] [--quiet] [--status] [FILE...]
-if ! command -v sha256sum > /dev/null; then
+# (newer versions of macOS have one by that name, BSD's, which checks no list: asked by what it does)
+if ! echo "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  /dev/null" |
+	command sha256sum -c --quiet - > /dev/null 2>&1; then
 	sha256sum() { shasum -a 256 "$@"; }
 fi
 

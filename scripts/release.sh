@@ -18,6 +18,8 @@
 set -euo pipefail
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 cd "$TOP"
+# shellcheck source=compat.sh
+source "$TOP/scripts/compat.sh"
 die() { echo "release.sh: $*" >&2; exit 1; }
 # the tarball's name, its folder, its compression: build.config.release (RELEASE_BUILD_CONFIG: another file of the top)
 DARWIN_TREE=$TOP

@@ -21,6 +21,8 @@ set -euo pipefail
 VERSION=25.0.7
 SHA256=592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../../../scripts/compat.sh
+source "$HERE/../../../scripts/compat.sh"
 : "${XNUDEPS:?set XNUDEPS (source kernel/env.sh)}"
 : "${THEOS:?set THEOS (source kernel/env.sh)}"
 IOS_ARCH=${IOS_ARCH:-arm64e}
@@ -32,21 +34,14 @@ B=$XNUDEPS/build/mesa
 mkdir -p "$B"
 cd "$B"
 
-hash256() {
-	if [ "$(uname -s)" = Darwin ]; then shasum -a 256 "$@"; else sha256sum "$@"; fi
-}
-check_hash256() {
-	if [ "$(uname -s)" = Darwin ]; then shasum -a 256 -c -s; else sha256sum -c --quiet; fi
-}
-
 # the patches of a build of the compiler; ir3-dump.patch is not one of them (it is the host's fixture writer,
 # applied by tools/kernels.mk to a copy of ir3_cmdline.c)
 PATCHES=(air-frontend.patch air-ir3.patch freedreno-darwin.patch darwin-sdk.patch ir3-round-default.patch
 	ir3-shift-split.patch ir3-ssbo-subdword.patch)
-STAMP=$(cd "$HERE/mesa" && cat "${PATCHES[@]}" | hash256 | cut -d' ' -f1)
+STAMP=$(cd "$HERE/mesa" && cat "${PATCHES[@]}" | sha256sum | cut -d' ' -f1)
 if [ ! -d mesa-$VERSION ] || [ "$(cat mesa-$VERSION/.darwin-patches 2>/dev/null)" != "$STAMP" ]; then
 	[ -f mesa-$VERSION.tar.xz ] || curl -sL --fail -o mesa-$VERSION.tar.xz https://archive.mesa3d.org/mesa-$VERSION.tar.xz
-	echo "$SHA256  mesa-$VERSION.tar.xz" | check_hash256
+	echo "$SHA256  mesa-$VERSION.tar.xz" | sha256sum -c --quiet
 	rm -rf mesa-$VERSION build-*
 	tar xJf mesa-$VERSION.tar.xz
 	for p in "${PATCHES[@]}"; do

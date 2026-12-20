@@ -15,10 +15,12 @@
 # Needs: git curl tar xz make cc flex bison m4 perl autoconf automake on Linux; Xcode's tools on macOS.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../../scripts/compat.sh
+source "$HERE/../../scripts/compat.sh"
 [ $# -eq 1 ] || { echo "usage: stage1.sh DIR" >&2; exit 1; }
 mkdir -p "$1"
 D=$(cd "$1" && pwd)
-JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.logicalcpu)}
+JOBS=${JOBS:-$(nproc)}
 MACOS_SDK_URL=https://github.com/joseluisq/macosx-sdks/releases/download/13.3/MacOSX13.3.sdk.tar.xz
 MACOS_SDK_SHA256=518e35eae6039b3f64e8025f4525c1c43786cc5cf39459d609852faf091e34be
 

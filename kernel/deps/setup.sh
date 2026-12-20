@@ -24,9 +24,11 @@
 #                                                   Apple's internal SDK has and the public one lacks
 set -e -o pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../../scripts/compat.sh
+source "$HERE/../../scripts/compat.sh"
 source "$HERE/../xnu-env.sh"
 cd "$XNUDEPS"
-JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
+JOBS=${JOBS:-$(nproc)}
 CCTOOLS=$THEOS/toolchain/linux/iphone/bin
 DARWIN_SDK=$THEOS/sdks/iPhoneOS16.5.sdk
 MACOS_SDK_URL=https://github.com/joseluisq/macosx-sdks/releases/download/13.3/MacOSX13.3.sdk.tar.xz
@@ -166,8 +168,7 @@ stage1_darwin() {
 	if [ ! -d MacOSX13.3.sdk/System/Library/Frameworks/Kernel.framework/Headers/DriverKit ]; then
 		log "downloading the macOS 13.3 SDK for its DriverKit headers"
 		curl -L --fail --retry 3 -s -o macos-sdk.tar.xz "$MACOS_SDK_URL" || die "download failed: $MACOS_SDK_URL"
-		# (macOS has shasum, not sha256sum)
-		echo "$MACOS_SDK_SHA256  macos-sdk.tar.xz" | shasum -a 256 -c - > /dev/null ||
+		echo "$MACOS_SDK_SHA256  macos-sdk.tar.xz" | sha256sum -c --quiet ||
 			die "$MACOS_SDK_URL is not the archive this was written with (its SHA-256 differs): not unpacked"
 		# bsdtar takes the member pattern as a glob without --wildcards
 		tar -xJf macos-sdk.tar.xz '*MacOSX13.3.sdk/System/Library/Frameworks/Kernel.framework*' ||

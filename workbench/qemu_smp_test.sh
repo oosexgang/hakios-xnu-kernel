@@ -11,6 +11,8 @@
 # Left out (exit 0, saying so) where there is no kernel, no QEMU, or no ld64.lld to build the root with.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../scripts/compat.sh
+source "$HERE/../scripts/compat.sh"
 KERNEL=${1:-}
 L=${XNU_CLANG_DIR:-$(dirname "$(command -v clang 2> /dev/null || echo /nonexistent/clang)")}
 if [ -z "$KERNEL" ] || [ ! -f "$KERNEL" ] || ! command -v qemu-system-aarch64 > /dev/null || [ ! -x "$L/ld64.lld" ]; then

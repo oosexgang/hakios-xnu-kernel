@@ -9,7 +9,7 @@ checks=0 failed=0
 check() { checks=$((checks + 1)); if [ "$2" != "$3" ]; then failed=$((failed + 1)); echo "FAIL: $1: \"$2\", not \"$3\""; fi; }
 
 # (none of them is there for `command -v')
-command() { if [ "${1:-}" = -v ]; then return 1; fi; builtin command "$@"; }
+command() { case "${1:-}" in -v|sha256sum) return 1 ;; esac; builtin command "$@"; }
 # shellcheck source=../scripts/compat.sh
 source "$HERE/../scripts/compat.sh"
 unset -f command

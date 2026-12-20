@@ -2,6 +2,7 @@
 # Build the on-device signer on Linux, outside both source trees.
 set -eu
 src=$(cd "$(dirname "$0")" && pwd)
+. "$src/../../scripts/compat.sh"
 : "${SDK:?set SDK to the absolute path of the iPhoneOS16.5 SDK}"
 : "${LD64:?set LD64 to the absolute path of the cctools linker}"
 out=${1:?usage: build-ios.sh NEW-OUTPUT-DIRECTORY}
