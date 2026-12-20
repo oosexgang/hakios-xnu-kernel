@@ -10,7 +10,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 - Pass them with `--boot-arg NAME=VALUE` to the boot tool, or in the loader's command line.
 - An argument that is not given leaves its feature off unless the text says otherwise: drivers of a phone's
   hardware do nothing until asked.
-- 5 arguments have no comment naming them yet and show "—".
+- 6 arguments have no comment naming them yet and show "—".
 - To document an argument, write a comment with `name=` in it next to where it is read, then run `make docs`.
 - Apple's own boot arguments (`debug=`, `serial=`, `-v` ...) work as in any XNU and are not listed.
 
@@ -36,7 +36,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `adreno_protect` | adreno_protect=0 leaves the protection off, as before. |
 | `adreno_return` | adreno_return=1 when all is over, go back to the loader instead of starting the system |
 | `adreno_skip` | "adreno=21 adreno_skip=0x1c00 adreno_pause=0 adreno_keep=1" asks for at length: the steps that only look (10 to 12) left out, no pauses, no watch. |
-| `adreno_speed` | adreno_speed=N step 17 asks the GMU for the 3D core's Nth speed: 1 315 MHz, 2 450 MHz, 3 550 MHz (the default: the most this phone's GPU is rated for) |
 | `adreno_stream1` | adreno_stream1=N step 18 leaves the core's second stream out (0) or gives it an empty context of its own (2): what the SMMU then records shows what the core asks for. |
 | `adreno_watch` | adreno_watch=S after the last step, say once a second for S seconds (default 20) that the machine is still alive, and what was written last |
 | `gpu` | gpu=1, on the phone and with the GPU's firmware in the small image: the GPU is started while the system starts and kept for the window server to draw with (the service DarwinGPU; "the GPU kept on" below). |
@@ -45,6 +44,12 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `gpu_private` | gpu_private=1: the ring and the page of fences for the core's privileged accesses alone, as Linux maps them (MSM_BO_MAP_PRIV): CP_APRIV_CNTL makes the ring's own fetches and writes privileged, and a program's command buffer, run unprivileged, then cannot write into the ring or forge a fence. |
 | `gpu_recover` | gpu_recover=1: a submission the core never finishes does not cost the rest of the run. |
 | `gpu_va` | gpu_va: 0 (the default) as it has always been. |
+
+### `drivers/gpu/adreno_gmu.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `adreno_speed` | — |
 
 ### `drivers/input/buttons.c`
 

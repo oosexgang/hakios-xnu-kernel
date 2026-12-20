@@ -210,6 +210,7 @@ in_memory(const void *table)
 #include "board/soc.h"
 const struct cmd_db_header *darwin_soc_cmd_db(void) { return NULL; }    /* (no list of RPMh's: these scenarios ask for no rail) */
 #include "board/adreno.c"
+#include "board/adreno_gmu.c"
 #include "board/adreno_firmware.c"
 #include "board/adreno_clock.c"
 #include "board/adreno_memory.c"
@@ -228,7 +229,7 @@ phone(void)
 	fake_delay_divisor = 100;
 	adreno_profile = adreno_profile_for_board();
 	CHECK(adreno_profile != NULL && blocks_of_board(), "the test's phone has a GPU and says where its blocks are");
-	CHECK(adreno_gcc.phys == GCC && adreno_gpucc.phys == GPUCC && gmu.phys == GMU && adreno_smmu.phys == SMMU,
+	CHECK(adreno_gcc.phys == GCC && adreno_gpucc.phys == GPUCC && adreno_gmu.phys == GMU && adreno_smmu.phys == SMMU,
 	    "the model is where the phone's SoC file puts the blocks");
 	bringup.pause_ms = 0;
 	*reg(GCC + GCC_GPU_CFG_AHB_CBCR) = CBCR_ENABLE;         /* (step 3: the clock controller's registers answer) */
