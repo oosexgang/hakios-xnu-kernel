@@ -2,6 +2,7 @@
  * What the parts of the modem's driver share. board/mpss.c starts the modem and keeps its link; what the modem asks of us over
  * that link, each a service of its own on the router (board/qrtr_router.h), is a file of its own:
  *
+ *   board/rmtfs.c         its file systems, which are partitions of the phone's storage
  *   board/tqftp.c         its files of configuration, over TFTP
  *   board/servreg.c       where its services are, for its own domains to find them
  *   board/ipa_qmi.c       what is where in the memory of the IPA, which moves packets between it and us
@@ -26,9 +27,18 @@ extern int darwin_mpss_tell(const char *format, ...) __printflike(1, 2);
 extern uint8_t *darwin_mpss_file(const char *name, uint64_t *size);
 
 /*
+ * A call to TrustZone (board/scm.h), said in the log before and after: `what' is asked, as in "to take the buffer back". The fourth
+ * argument is a value, or where the rest of them lie when there are more than four. Its status; 0: done, and *answer says what.
+ */
+extern int32_t darwin_mpss_trustzone(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second,
+    uint64_t third, uint64_t fourth, uint64_t *answer);
+
+/*
  * Each service: offered on ROUTER (false: no port was free for it), and over, with every port it had closed and its memory given back.
  * Over is not said from the link's thread.
  */
+extern bool darwin_rmtfs_start(struct darwin_qrtr_router *router);
+extern void darwin_rmtfs_stop(void);
 extern bool darwin_tqftp_start(struct darwin_qrtr_router *router);
 extern void darwin_tqftp_stop(void);
 extern bool darwin_servreg_start(struct darwin_qrtr_router *router);
@@ -37,10 +47,21 @@ extern void darwin_servreg_stop(void);
 extern bool darwin_ipa_qmi_start(struct darwin_qrtr_router *router, uint32_t memory_at);
 extern void darwin_ipa_qmi_stop(void);
 
+/*
+ * The modem's partitions read into memory, before the service is offered: how many of the four. And the buffer it reads and writes them
+ * through: the modem let into it before it starts, and out of it again when it is shut down; false: TrustZone has not done it.
+ */
+extern unsigned darwin_rmtfs_load(void);
+extern bool darwin_rmtfs_share(bool in);
+
 /* The registry's table read from /fw/image, before the service is offered. */
 extern void darwin_servreg_load(void);
 
 /* What has been asked for since the kernel started, for the log. */
+struct darwin_rmtfs_counts {
+	uint32_t requests, reads, writes, sectors_read, sectors_written, refused;
+};
+extern struct darwin_rmtfs_counts darwin_rmtfs_counts(void);
 struct darwin_tqftp_counts {
 	uint32_t requests, served, refused;
 };
