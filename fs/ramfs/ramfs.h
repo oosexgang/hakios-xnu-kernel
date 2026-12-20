@@ -146,4 +146,17 @@ struct ramfs_mount {
 extern int(**ramfs_vnodeop_p)(void *);
 extern int(**ramfs_fifoop_p)(void *);
 
+/* ---- ramfs_xattr.c ---- */
+
+int ramfs_getxattr(struct vnop_getxattr_args *ap);
+int ramfs_setxattr(struct vnop_setxattr_args *ap);
+int ramfs_removexattr(struct vnop_removexattr_args *ap);
+int ramfs_listxattr(struct vnop_listxattr_args *ap);
+
+/* ---- ramfs.c ---- */
+
+uint64_t ramfs_xattr_pages(size_t bytes);
+void ramfs_xattr_free(struct ramfs_xattr *xa);
+void ramfs_touch(struct ramfs_node *node, bool modified);
+
 #endif /* _MISCFS_RAMFS_RAMFS_H */
