@@ -27,7 +27,6 @@
 #define GLINK_INTENT_MOST       0x10000u        /* the largest buffer promised on request */
 #define GLINK_TRACE             60              /* messages written to the log from the start of a link */
 
-#define countof(array)          (sizeof(array) / sizeof((array)[0]))
 
 /* ---- the queues ---------------------------------------------------------------------------------------- */
 

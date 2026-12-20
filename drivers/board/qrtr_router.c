@@ -16,7 +16,6 @@
 #include "kernel.h"
 #include "qrtr_router.h"
 
-#define countof(array)          (sizeof(array) / sizeof((array)[0]))
 
 _Static_assert(__offsetof(struct darwin_qrtr_router, ops) == 0, "darwin_qrtr_open() finds the router by its ops");
 
