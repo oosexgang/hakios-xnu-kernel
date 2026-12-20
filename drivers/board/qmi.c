@@ -886,7 +886,7 @@ darwin_qmi_handle_init_transport(struct qmi_handle *qmi, size_t largest, const s
 	}
 	os_lock_init(&s->lock);
 	qmi->sock = (struct socket *)(void *)s;         /* before the port: callbacks may come at once */
-	s->port = transport->open(qmi_receive, qmi_server, s);
+	s->port = transport->open(transport, qmi_receive, qmi_server, s);
 	if (s->port == NULL) {
 		qmi->sock = NULL;
 		os_lock_destroy(&s->lock);

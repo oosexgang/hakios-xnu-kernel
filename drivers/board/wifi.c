@@ -1912,7 +1912,7 @@ qrtr_fresh(void)
 }
 
 static struct darwin_qrtr_port *
-qrtr_open(darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
+qrtr_open(const struct darwin_qrtr_ops *transport __unused, darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
 {
 	struct darwin_qrtr_port *port = NULL;
 
@@ -2400,7 +2400,7 @@ step_qrtr(void)
 	PE_parse_boot_argn("wifi_listen", &seconds, sizeof(seconds));
 	announce("listen for QRTR on the channel: the DSP's hello is answered with ours, its services are written down; and a "
 	    "port of ours looks the Wi-Fi firmware's service up, as the radio's driver will");
-	port = qrtr_open(wlfw_receive, wlfw_service, NULL);
+	port = qrtr_open(&qrtr_ops, wlfw_receive, wlfw_service, NULL);
 	if (port == NULL || qrtr_lookup(port, SERVICE_WLFW, 1, 0) != 0) {
 		printf("wifi: %u: no port\n", step);
 		return false;
