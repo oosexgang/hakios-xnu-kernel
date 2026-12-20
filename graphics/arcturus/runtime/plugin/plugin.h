@@ -941,10 +941,15 @@ void hm_fps_waited(double seconds); /* metal_fps: time in -waitUntilCompleted */
 void hm_fps_encoded(double seconds, BOOL held); /* metal_fps: a buffer's making to its commit */
 void hm_fps_commit(double seconds);
 
+/* sampling.m */
+extern volatile mach_port_t hm_sample_thread;
+extern uint64_t hm_draw_faults, hm_draw_faulted_calls;
+BOOL hm_sampling(void);
+void *hm_sampler(void *unused);
+void hm_sample_report(void);
+
 /* ArcturusEngineCA.m */
 extern struct hm_paths_stat hm_paths_stat;
-BOOL hm_sampling(void);
-void hm_sample_report(void);
 BOOL hm_timeline_on(void); /* metal_fps=timeline */
 void hm_prewarm_start(void);
 void hm_note_constants(const void *program, NSString *constants);
