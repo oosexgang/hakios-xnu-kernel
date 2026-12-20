@@ -56,11 +56,10 @@ cp -r "$REPO/tools" "$R/"
 cp -r "$REPO/arch/arm64/boot" "$R/arch/arm64/"
 # (the iPhone identity with nothing of Apple's in it: the one made from an IPSW is somebody's own)
 python3 "$R/arch/arm64/boot/mkidentity.py" --placeholder > "$R/arch/arm64/boot/identity.h"
-cp -r "$REPO"/drivers/board "$R/drivers/"
-mkdir -p "$R/include" && cp -r "$REPO/include/board" "$R/include/"
-mkdir -p "$W/kernel/bsd/dev"
-ln -sfn "$R/drivers/board" "$W/kernel/bsd/dev/board"   # (the drivers at their path in the kernel's tree, as the kernel includes them)
-mkdir -p "$W/kernel/bsd/sys" && ln -sfn "$R/include/board" "$W/kernel/bsd/sys/board"
+cp -r "$REPO/drivers" "$R/"
+mkdir -p "$R/include" "$R/kernel/overlay" && cp -r "$REPO/include/board" "$R/include/"
+cp "$REPO/kernel/lib.sh" "$REPO/kernel/UPSTREAM" "$R/kernel/"
+"$R/tools/kernel-view.sh" "$W/kernel"                  # (the drivers at their path in the kernel's tree, as the kernel includes them)
 cp -r "$REPO/workbench/fakekernel" "$R/workbench/"
 B="$R/tools/boards.py"
 
