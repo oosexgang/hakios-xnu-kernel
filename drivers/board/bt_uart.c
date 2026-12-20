@@ -20,24 +20,24 @@
 #include "mmio.h"
 #include "time.h"
 #include "log.h"
-#include "cmd_db.h"
+#include "soc.h"
 #include "spmi.h"
 #include "bt_hci.h"
 #include "bt_qca.h"
 #include "qcom_cc.h"
 
-static vm_offset_t se, gcc, tlmm, wrapper, db, rsc_base, enable_read, enable_write;
+static vm_offset_t se, gcc, tlmm, wrapper, enable_read, enable_write;
 static bool returning, enable_changed, uart_changed, pins_changed, rcg_changed;
-static uint32_t rail[8], rf_clock, saved_rcg[5], saved_pins[5];
+static uint32_t rail[8];                /* each supply's RPMh address while a vote of ours for it may be in force */
+static uint32_t saved_rcg[5], saved_pins[5];
 static struct darwin_cc gcc_cc = { .name = "gcc" };
 static struct darwin_cc_journal gcc_votes;      /* the votes clocks_on() added: dropped at cleanup */
-static unsigned rails_added;
-static bool rf_added;
+static bool rf_added;                   /* ... and so for the RF clock */
 #define W (&darwin_board()->bluetooth)
 #define DARWIN_TLMM tlmm
 #include "tlmm.h"
 
-/* RPMh's shared polling helper must spin, never sleep, when the other cores have been stopped. */
+/* A wait that spins, never sleeps, when the other cores have been stopped. */
 static void
 bt_wait_us(uint32_t us)
 {
@@ -47,9 +47,6 @@ bt_wait_us(uint32_t us)
 		sleep_us(us);
 	}
 }
-#define sleep_us bt_wait_us
-#include "rpmh.h"
-#undef sleep_us
 
 #define SE(r) (se + (r))
 #define RCG(r) (gcc + W->clock_source + (r))
@@ -60,24 +57,6 @@ bt_wait_us(uint32_t us)
 #define M_CANCELLED (1u << 4)
 #define M_ABORTED (1u << 5)
 #define S_ERRORS 0x3300002eu
-
-static bool
-rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
-{
-	const char *problem;
-
-	if (!returning) {
-		darwin_rpmh_lock();
-	}
-	problem = darwin_rpmh_send_rsc(rsc_base, darwin_board()->rpmh.tcs_offset, address, data, count);
-	if (!returning) {
-		darwin_rpmh_unlock();
-	}
-	if (problem) {
-		darwin_say("bt-uart: RPMh: %s\n", problem);
-	}
-	return problem == NULL;
-}
 
 static bool
 pmic_write(uint8_t reg, uint8_t value)
@@ -101,25 +80,18 @@ pmic_write(uint8_t reg, uint8_t value)
 static bool
 resources(void)
 {
-	const struct cmd_db_header *header = (const struct cmd_db_header *)db;
-
-	if (!darwin_cmd_db_valid(header)) {
+	if (darwin_soc_cmd_db() == NULL) {
 		darwin_say("bt-uart: invalid command database\n");
 		return false;
 	}
 	for (unsigned i = 0; i <= W->supply_count; i++) {
 		const char *name = i == W->supply_count ? W->rf_clock : W->supplies[i];
-		uint32_t address = darwin_cmd_db_address(header, darwin_board()->rpmh.cmd_db_size, name);
+		uint32_t address = darwin_soc_rpmh_address(name);
 
 		darwin_say("bt-uart: resource %s at %#x\n", name, address);
 		if (!address || ((address >> 16) & 15) != 4) {
 			darwin_say("bt-uart: resource is not VRM; stopping\n");
 			return false;
-		}
-		if (i == W->supply_count) {
-			rf_clock = address;
-		} else {
-			rail[i] = address;
 		}
 	}
 	return true;
@@ -217,25 +189,36 @@ inspect(void)
 	return resources();
 }
 
+/* The RF clock's buffer asked for, or given back (a resource of the regulators' kind, with no voltage); marked once the request is made. */
+static bool
+rf_clock_vote(bool on)
+{
+	const uint32_t enable = darwin_soc_rpmh_address(W->rf_clock) + 4, value = on;
+	const char *problem;
+
+	rf_added |= on;
+	problem = darwin_soc_rpmh_ask(&enable, &value, 1, returning);
+	if (problem != NULL) {
+		darwin_say("bt-uart: RPMh: %s\n", problem);
+	}
+	return problem == NULL;
+}
+
 static bool
 power_on(void)
 {
 	for (unsigned i = 0; i < W->supply_count; i++) {
-		uint32_t address[] = { rail[i], rail[i] + 4, rail[i] + 8 };
-		uint32_t value[] = { W->supply_mv[i], 1, 7 };
+		const char *problem;
 
 		darwin_say("bt-uart: supply %s %u mV on\n", W->supplies[i], W->supply_mv[i]);
-		/* Remember even an unacknowledged request: it may have reached the resource. */
-		rails_added = i + 1;
-		if (!rpmh_write(address, value, W->supplies[i][0] == 'L' ? 3 : 2)) {
+		problem = darwin_soc_regulator_on(W->supplies[i], W->supply_mv[i], &rail[i]);
+		if (problem != NULL) {
+			darwin_say("bt-uart: RPMh: %s\n", problem);
 			return false;
 		}
 	}
-	uint32_t address = rf_clock + 4, value = 1;
-
-	rf_added = true;
 	darwin_say("bt-uart: RF clock %s on\n", W->rf_clock);
-	if (!rpmh_write(&address, &value, 1)) {
+	if (!rf_clock_vote(true)) {
 		return false;
 	}
 	/* Controller power/reset timing from the vendor Bluetooth power sequence. */
@@ -766,17 +749,15 @@ bt_cleanup(void)
 		(void)darwin_cc_undo(&gcc_votes);
 	}
 	if (rf_added) {
-		uint32_t address = rf_clock + 4, zero = 0;
-
 		darwin_say("bt-uart: RF clock vote off\n");
-		(void)rpmh_write(&address, &zero, 1);
-		rf_added = false;
+		rf_added = !rf_clock_vote(false);
 	}
-	while (rails_added) {
-		uint32_t address = rail[--rails_added] + 4, zero = 0;
+	for (unsigned i = W->supply_count; i-- > 0;) {
+		if (rail[i] != 0) {
+			const char *problem = darwin_soc_regulator_off(&rail[i], returning);
 
-		darwin_say("bt-uart: supply %s enable vote off\n", W->supplies[rails_added]);
-		(void)rpmh_write(&address, &zero, 1);
+			darwin_say("bt-uart: supply %s enable vote %s\n", W->supplies[i], problem == NULL ? "off" : problem);
+		}
 	}
 }
 
@@ -883,9 +864,7 @@ bt_thread(__unused void *arg, __unused wait_result_t result)
 	wrapper = ml_io_map(W->wrapper, 0x1000);
 	gcc = ml_io_map(b->clocks.gcc, 0x60000);
 	tlmm = ml_io_map(b->pins.tlmm, TLMM_SIZE);
-	db = ml_io_map_wcomb(b->rpmh.cmd_db, b->rpmh.cmd_db_size);
-	rsc_base = ml_io_map(b->rpmh.rsc, 0x10000);
-	if (!se || !wrapper || !gcc || !tlmm || !db || !rsc_base) {
+	if (!se || !wrapper || !gcc || !tlmm) {
 		darwin_say("bt-uart: mapping failed\n");
 		goto done;
 	}
