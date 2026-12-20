@@ -169,9 +169,9 @@ phone(void)
 	boot_args = "";
 	fake_delay_divisor = 5;
 	need(&ipcc);
-	pause_ms = 0;
-	new_from = ~0u;
-	step = 9;
+	bringup.pause_ms = 0;
+	bringup.new_from = ~0u;
+	bringup.step = 9;
 }
 
 /* ---- the shared memory, laid out as a boot loader does (workbench/smem_test.c) ---------------------------- */

@@ -318,7 +318,7 @@ step_image(void)
 	}
 	announce("put the image's segments into the modem's memory (the board file's modem { }: memory of nobody's until TrustZone starts "
 	    "the modem), with zeroes where a segment is longer than its file, and read them back");
-	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#x", step, MPSS_MEMORY);
+	step_did("wrote the image at %#x", MPSS_MEMORY);
 	placed = darwin_mdt_place(&image);
 	darwin_mdt_release_files(&image);       /* (it is in the modem's memory now: what was read of the root, given back) */
 	step_say("%llu ms for that\n", (now_us() - began) / 1000);
@@ -360,7 +360,7 @@ step_our_item(void)
 	} else if (smem_item(ipa_item, &ipa_size) != 0) {
 		step_say("the IPA's item %u is there already (%u bytes)\n", ipa_item, ipa_size);
 	} else if (our_item_make(darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &ignored, &ignored), ipa_item, 0x9000)) {
-		tell("mpss: %u: THE IPA'S ITEM %u MADE, 0x9000 bytes, zeroed (the modem's filter tables go there)\n", step, ipa_item);
+		tell("mpss: %u: THE IPA'S ITEM %u MADE, 0x9000 bytes, zeroed (the modem's filter tables go there)\n", bringup.step, ipa_item);
 	} else {
 		step_say("the IPA's item %u could not be made\n", ipa_item);
 	}
@@ -539,7 +539,7 @@ step_cellular(void)
 	announce("look the modem's services up as they come (they take some 30 s): the modem asked to go online as soon as it can be "
 	    "(modem_online=0: not), the network and the signal asked after every second, until the phone is registered with a signal read "
 	    "or modem_nas_wait seconds (default 90) are over");
-	snprintf(last_write, sizeof(last_write), "step %u asked the modem to go online", step);
+	step_did("asked the modem to go online");
 	hold(false);
 	there = darwin_cellular_start(&qrtr, keep);
 	if (ipa_loaded) {
@@ -611,7 +611,7 @@ darwin_mpss_quiesce(void)
 		return;
 	}
 	leaving = true;
-	new_from = ~0u;
+	bringup.new_from = ~0u;
 	dsp_shutdown("the kernel is on its way back to the loader");
 }
 
@@ -622,7 +622,7 @@ run_steps(void)
 	const uint32_t done = bringup_run(steps, last_step, 0, &failed);
 
 	steps_over(done);
-	printf("mpss: over after step %u; %s\n", done, last_write);
+	printf("mpss: over after step %u; %s\n", done, bringup.last_write);
 }
 
 /*
@@ -671,14 +671,14 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	wait_for_image();
 	run_steps();
-	if (step == STEPS && dsp_started) {
+	if (bringup.step == STEPS && dsp_started) {
 		tell("mpss: THE MODEM IS UP AND LINKED, %llu ms after the kernel began on it (the root's waited for included): node %u, %u "
 		    "services; %s; it stays on, asked every two seconds\n", (now_us() - began) / 1000, qrtr.peer, darwin_qrtr_services(&qrtr),
 		    darwin_cellular_words(network, sizeof(network)));
 		darwin_cellular_watch();
 	} else {
-		tell("mpss: THE MODEM DID NOT COME UP: step %u failed (%s); see the kernel's own log for the steps\n", step + 1,
-		    last_write);
+		tell("mpss: THE MODEM DID NOT COME UP: step %u failed (%s); see the kernel's own log for the steps\n", bringup.step + 1,
+		    bringup.last_write);
 	}
 	thread_terminate(current_thread());
 }
@@ -721,9 +721,9 @@ darwin_mpss_init(void)
 		last_step = STEPS;
 		keep = true;
 		quiet = true;
-		pause_ms = 0;
+		bringup.pause_ms = 0;
 		listen_seconds = 1;
-		new_from = STEPS + 1;
+		bringup.new_from = STEPS + 1;
 		if (kernel_thread_start(whole_thread, NULL, &thread) != KERN_SUCCESS) {
 			printf("mpss: no thread: the modem is not brought up\n");
 			return;
@@ -736,11 +736,11 @@ darwin_mpss_init(void)
 		last_step = STEPS;
 	}
 	keep = darwin_boot_option("modem_keep");
-	new_from = last_step;
-	PE_parse_boot_argn("modem_new", &new_from, sizeof(new_from));
-	PE_parse_boot_argn("modem_pause", &pause_ms, sizeof(pause_ms));
-	printf("mpss: steps up to %u; those from %u on are new and wait %u ms after each announcement\n", last_step, new_from,
-	    pause_ms);
+	bringup.new_from = last_step;
+	PE_parse_boot_argn("modem_new", &bringup.new_from, sizeof(bringup.new_from));
+	PE_parse_boot_argn("modem_pause", &bringup.pause_ms, sizeof(bringup.pause_ms));
+	printf("mpss: steps up to %u; those from %u on are new and wait %u ms after each announcement\n", last_step, bringup.new_from,
+	    bringup.pause_ms);
 	/*
 	 * The image is on the root (85 MB: too much for the small image), which is not mounted yet: the
 	 * steps wait for it on a thread of their own, while the system goes on starting (sb_delay=N

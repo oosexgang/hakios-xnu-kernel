@@ -118,16 +118,16 @@ show_crash_reason(void)
 	uint32_t size = 0, at = smem_item(ITEM_CRASH_REASON, &size);
 
 	if (at == 0 || size == 0) {
-		tell(BRINGUP_OF ": %u: item %u, the DSP's last words: not there\n", step, ITEM_CRASH_REASON);
+		tell(BRINGUP_OF ": %u: item %u, the DSP's last words: not there\n", bringup.step, ITEM_CRASH_REASON);
 		return;
 	}
 	bzero(text, sizeof(text));
 	darwin_soc_smem_peek(at, text, size < sizeof(text) - 1 ? size : sizeof(text) - 1);
 	darwin_printable(text, sizeof(text), text, sizeof(text));
 	if (text[0] == 0) {
-		tell(BRINGUP_OF ": %u: item %u, the DSP's last words (%u bytes): none\n", step, ITEM_CRASH_REASON, size);
+		tell(BRINGUP_OF ": %u: item %u, the DSP's last words (%u bytes): none\n", bringup.step, ITEM_CRASH_REASON, size);
 	} else {
-		tell(BRINGUP_OF ": %u: " REMOTE_LOUD "'S LAST WORDS (item %u, %u bytes): \"%s\"\n", step, ITEM_CRASH_REASON, size, text);
+		tell(BRINGUP_OF ": %u: " REMOTE_LOUD "'S LAST WORDS (item %u, %u bytes): \"%s\"\n", bringup.step, ITEM_CRASH_REASON, size, text);
 	}
 }
 
@@ -140,7 +140,7 @@ our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
 
 	step_say("about to take the shared memory's lock, make item %u of %u bytes in the partition, and release it\n", item,
 	    bytes);
-	snprintf(last_write, sizeof(last_write), "step %u took the shared memory's lock", step);
+	step_did("took the shared memory's lock");
 	hold(true);
 	problem = darwin_soc_smem_make(partition, item, bytes, &holder);
 	if (problem != NULL) {
@@ -258,7 +258,7 @@ dsp_ask_to_stop(uint32_t bound_ms)
 	dsp.area = darwin_soc_smem();
 	dsp.doorbells = ipcc.base;
 	step_say("about to ask " REMOTE " to stop, in our word \"%s\", and to ring its SMP2P doorbell\n", OUR_WORD_STOP);
-	snprintf(last_write, sizeof(last_write), "step %u asked " REMOTE " to stop", step);
+	snprintf(bringup.last_write, sizeof(bringup.last_write), "step %u asked " REMOTE " to stop", bringup.step);
 	hold(true);
 	how = smp2p_ask_to_stop(&dsp, bound_ms, &state, &took);
 	step_say(REMOTE_LOUD " %s (after %llu.%03llu ms; its word \"%s\" is %#x)\n", smp2p_stop_text(how), took / 1000,
@@ -294,7 +294,7 @@ our_words_ready(const struct smp2p_word *words, uint32_t count)
 		}
 		step_say("item %u made, at %#x\n", ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
 	}
-	snprintf(last_write, sizeof(last_write), "step %u filled in our SMP2P item", step);
+	step_did("filled in our SMP2P item");
 	hold(true);
 	need(&ipcc);
 	dsp.doorbells = ipcc.base;
@@ -315,7 +315,7 @@ mailbox_send(const char *text)
 	const char *problem;
 
 	step_say("about to tell the always-on processor \"%s\"\n", text);
-	snprintf(last_write, sizeof(last_write), "step %u sent the always-on processor a message", step);
+	step_did("sent the always-on processor a message");
 	hold(true);
 	problem = darwin_soc_aop_send(text, leaving);
 	step_say("%s\n", problem == NULL ? "the always-on processor has taken it" : problem);
@@ -349,7 +349,7 @@ rpmh_ask(const char *what, const uint32_t *addresses, const uint32_t *values, un
 	const char *problem;
 	uint64_t began;
 
-	snprintf(last_write, sizeof(last_write), "step %u asked RPMh for %s", step, what);
+	step_did("asked RPMh for %s", what);
 	hold(false);
 	began = now_us();
 	problem = darwin_soc_rpmh_ask(addresses, values, count, leaving);
@@ -395,7 +395,7 @@ scm4(const char *what, uint64_t function, uint64_t arguments, uint64_t first, ui
 
 	function |= SCM_64 | SCM_SIP;
 	step_say("about to ask TrustZone %s: smc %#llx, arguments %#llx, %#llx, %#llx\n", what, function, first, second, third);
-	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
+	step_did("asked TrustZone %#llx(%#llx, %#llx)", function, first, second);
 	hold(true);
 	result = darwin_scm_call4(function, arguments, first, second, third, fourth, answer);
 	if (result == SCM_GAVE_UP) {

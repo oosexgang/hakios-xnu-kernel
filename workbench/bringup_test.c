@@ -76,7 +76,7 @@ static unsigned ran;
 static bool
 step_look(void)
 {
-	ran |= 1u << step;
+	ran |= 1u << bringup.step;
 	announce("look");
 	return get(&block, "status", 4) == 7;
 }
@@ -84,7 +84,7 @@ step_look(void)
 static bool
 step_write(void)
 {
-	ran |= 1u << step;
+	ran |= 1u << bringup.step;
 	announce("write");
 	put(&block, "enable", 8, 0x10);
 	return registers[2] == 0x10;
@@ -93,7 +93,7 @@ step_write(void)
 static bool
 step_fails(void)
 {
-	ran |= 1u << step;
+	ran |= 1u << bringup.step;
 	return false;
 }
 
@@ -106,14 +106,14 @@ a_new_step(void)
 	uint32_t failed = 9, done;
 
 	registers[1] = 7;
-	new_from = 2;
+	bringup.new_from = 2;
 	done = bringup_run(the_steps, 2, 0, &failed);
-	CHECK(done == 2 && failed == 0 && ran == (1u << 1 | 1u << 2) && step == 2, "both done: %u, %u", done, failed);
+	CHECK(done == 2 && failed == 0 && ran == (1u << 1 | 1u << 2) && bringup.step == 2, "both done: %u, %u", done, failed);
 	CHECK(waits == 1 && waited_ms == 2200, "one wait of 2200 ms: %u, %llu", waits, (unsigned long long)waited_ms);
 	CHECK(maps == 1 && watched == 2 && watching == 0, "mapped once, both accesses watched: %u, %u", maps, watched);
 	CHECK(strcmp(told, "part: step 1: look\npart: 1: clocks status (0x1f40004) = 0x7\npart: step 1: done\n"
 	    "part: step 2: write\npart: 2: about to write clocks enable at 0x1f40008: 0x10\npart: step 2: done\n") == 0, "said: %s", told);
-	CHECK(strcmp(last_write, "step 2 wrote 0x10 to clocks enable at 0x1f40008") == 0, "the last write: %s", last_write);
+	CHECK(strcmp(bringup.last_write, "step 2 wrote 0x10 to clocks enable at 0x1f40008") == 0, "the last write: %s", bringup.last_write);
 	waits = 0;
 	announce("after");
 	CHECK(waits == 0, "nothing waits after the last step");
@@ -123,9 +123,9 @@ a_new_step(void)
 static void
 every_access(void)
 {
-	fine = 1;
-	new_from = 0;
-	step = 5;
+	bringup.fine = 1;
+	bringup.new_from = 0;
+	bringup.step = 5;
 	(void)get(&block, "status", 4);
 	CHECK(waits == 1 && strncmp(told, "part: 5: about to read clocks status at 0x1f40004\n", told_at_access) == 0 && told_at_access > 0,
 	    "said before it is read: %s", told);
@@ -137,7 +137,7 @@ every_access(void)
 	(void)get(&block, "status", 4);
 	put(&block, "enable", 8, 3);
 	CHECK(told[0] == 0 && waits == 2 && registers[2] == 3, "silent: %s", told);
-	CHECK(strcmp(last_write, "step 5 wrote 0x1 to clocks enable at 0x1f40008") == 0, "and not the last write: %s", last_write);
+	CHECK(strcmp(bringup.last_write, "step 5 wrote 0x1 to clocks enable at 0x1f40008") == 0, "and not the last write: %s", bringup.last_write);
 	silent = false;
 	leaving = true;
 	announce("leave");
@@ -151,12 +151,12 @@ one_fails(void)
 	uint32_t failed = 9, done;
 
 	registers[1] = 7;
-	pause_ms = 0;
+	bringup.pause_ms = 0;
 	done = bringup_run(the_steps, 4, 1u << 2, &failed);
 	CHECK(done == 1 && failed == 3 && ran == (1u << 1 | 1u << 3), "the third fails: %u done, %u failed, %#x run", done, failed, ran);
 	CHECK(strstr(told, "part: step 3: FAILED; the steps after it are not attempted\n") != NULL, "said: %s", told);
 	registers[1] = 0;
-	CHECK(bringup_run(the_steps, 4, 0, &failed) == 0 && failed == 1 && step == 0, "the first fails: none done");
+	CHECK(bringup_run(the_steps, 4, 0, &failed) == 0 && failed == 1 && bringup.step == 0, "the first fails: none done");
 }
 
 int

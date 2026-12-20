@@ -11,6 +11,8 @@
  * and if it wants to:
  *   BRINGUP_LEAVING         true on the way back to the loader, where nothing waits
  *   BRINGUP_SILENT          true while accesses are repeated that have been said once: get() and put() say nothing
+ *   BRINGUP_SHARED          the name of its struct bringup, where the steps are in more files than one: one of them has
+ *                           struct bringup NAME = BRINGUP_INITIAL, and all of them go on with the same step
  *   BRINGUP_WATCH(what, physical) and BRINGUP_WATCHED()   called right before and right after every access
  */
 #ifndef DARWIN_BRINGUP_H
@@ -30,14 +32,27 @@
 #define BRINGUP_WATCHED()               ((void)0)
 #endif
 
-static uint32_t step;                   /* the one being performed, from 1 */
-static uint32_t new_from;               /* the first of the steps that have not been seen to work: they wait */
-static uint32_t pause_ms = 2200;        /* ... so long, after each announcement */
-static uint32_t fine;                   /* ... and before every single access as well */
-static char last_write[96] = "nothing written";         /* what the run says at its end that it did last */
+struct bringup {
+	uint32_t        step;                   /* the one being performed, from 1 */
+	uint32_t        new_from;               /* the first of the steps that have not been seen to work: they wait */
+	uint32_t        pause_ms;               /* ... so long, after each announcement */
+	uint32_t        fine;                   /* ... and before every single access as well */
+	char            last_write[96];         /* what the run says at its end that it did last */
+};
+#define BRINGUP_INITIAL                 { .pause_ms = 2200, .last_write = "nothing written" }
+
+#ifdef BRINGUP_SHARED
+extern struct bringup BRINGUP_SHARED;
+#define bringup                         BRINGUP_SHARED
+#else
+static struct bringup bringup = BRINGUP_INITIAL;
+#endif
 
 /* A line about the step being performed, with its number. */
-#define step_say(format, ...)           printf(BRINGUP_OF ": %u: " format, step, ##__VA_ARGS__)
+#define step_say(format, ...)           printf(BRINGUP_OF ": %u: " format, bringup.step, ##__VA_ARGS__)
+
+/* ... and what it did to the hardware, for the run's last line. */
+#define step_did(format, ...)           snprintf(bringup.last_write, sizeof(bringup.last_write), "step %u " format, bringup.step, ##__VA_ARGS__)
 
 /* A stretch of registers; mapped when a step first needs it. */
 struct block {
@@ -58,8 +73,8 @@ need(struct block *b)
 static void __attribute__((unused))
 hold(bool single_access)
 {
-	if (step >= new_from && pause_ms != 0 && (!single_access || fine) && !BRINGUP_LEAVING) {
-		sleep_ms(pause_ms);
+	if (bringup.step >= bringup.new_from && bringup.pause_ms != 0 && (!single_access || bringup.fine) && !BRINGUP_LEAVING) {
+		sleep_ms(bringup.pause_ms);
 	}
 }
 
@@ -67,7 +82,7 @@ hold(bool single_access)
 static void __attribute__((unused))
 announce(const char *what)
 {
-	printf(BRINGUP_OF ": step %u: %s\n", step, what);
+	printf(BRINGUP_OF ": step %u: %s\n", bringup.step, what);
 	hold(false);
 }
 
@@ -78,7 +93,7 @@ get(struct block *b, const char *name, uint32_t offset)
 	uint32_t value;
 
 	need(b);
-	if (step >= new_from && fine && !BRINGUP_SILENT) {
+	if (bringup.step >= bringup.new_from && bringup.fine && !BRINGUP_SILENT) {
 		step_say("about to read %s %s at %#x\n", b->name, name, b->phys + offset);
 		hold(true);
 	}
@@ -98,7 +113,7 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
 	need(b);
 	if (!BRINGUP_SILENT) {
 		step_say("about to write %s %s at %#x: %#x\n", b->name, name, b->phys + offset, value);
-		snprintf(last_write, sizeof(last_write), "step %u wrote %#x to %s %s at %#x", step, value, b->name, name, b->phys + offset);
+		step_did("wrote %#x to %s %s at %#x", value, b->name, name, b->phys + offset);
 		hold(true);
 	}
 	BRINGUP_WATCH(b->name, b->phys + offset);
@@ -116,20 +131,20 @@ bringup_run(bool (*const steps[])(void), uint32_t last, uint32_t skipped, uint32
 	uint32_t done = 0;
 
 	*failed = 0;
-	for (step = 1; step <= last; step++) {
-		if (step < 32 && (skipped & 1u << step)) {
+	for (bringup.step = 1; bringup.step <= last; bringup.step++) {
+		if (bringup.step < 32 && (skipped & 1u << bringup.step)) {
 			continue;
 		}
-		if (!steps[step - 1]()) {
-			printf(BRINGUP_OF ": step %u: FAILED; the steps after it are not attempted\n", step);
-			*failed = step;
+		if (!steps[bringup.step - 1]()) {
+			printf(BRINGUP_OF ": step %u: FAILED; the steps after it are not attempted\n", bringup.step);
+			*failed = bringup.step;
 			break;
 		}
-		printf(BRINGUP_OF ": step %u: done\n", step);
-		done = step;
+		printf(BRINGUP_OF ": step %u: done\n", bringup.step);
+		done = bringup.step;
 	}
-	step = done;
-	new_from = ~0u;
+	bringup.step = done;
+	bringup.new_from = ~0u;
 	return done;
 }
 

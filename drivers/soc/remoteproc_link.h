@@ -130,7 +130,7 @@ link_take_up(void)
 	}
 	announce("take up GLINK with " REMOTE ": our version into our queue and its doorbell, then whatever its messages call for (writes: our "
 	    "queue, our two marks in the descriptor, the doorbell); a thread of ours listens from here on");
-	snprintf(last_write, sizeof(last_write), "step %u took up GLINK", step);
+	snprintf(bringup.last_write, sizeof(bringup.last_write), "step %u took up GLINK", bringup.step);
 	darwin_qrtr_start(&qrtr);
 	doorbell.since = began = now_us();
 	darwin_glink_start(&glink);

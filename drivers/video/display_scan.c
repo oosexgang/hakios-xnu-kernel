@@ -177,11 +177,11 @@ probe_pipes(void)
 static void
 display_probe(void)
 {
-	uint32_t saved_fine = fine, line, frame, shown, counting, frames[2], lines[2], bus;
+	uint32_t saved_fine = bringup.fine, line, frame, shown, counting, frames[2], lines[2], bus;
 	uint64_t times[2];
 
-	step = new_from = 0;
-	fine = 1;
+	bringup.step = bringup.new_from = 0;
+	bringup.fine = 1;
 	disp_intf = (struct block){ "intf1", display->intf_page, 0x1000 };
 	announce("the display: has its clock controller its bus clock (gcc 0x127004; GCC answers always)");
 	if (get(&gcc, "disp_ahb_cbcr", GCC_DISP_AHB_CBCR) & CC_CBCR_OFF) {
@@ -271,8 +271,8 @@ display_probe(void)
 	}
 	probe_pipes();
 out:
-	fine = saved_fine;
-	new_from = 0;
+	bringup.fine = saved_fine;
+	bringup.new_from = 0;
 }
 
 /* ---- where the panel's refresh is ---------------------------------------------------------------------------- */

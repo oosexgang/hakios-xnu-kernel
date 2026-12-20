@@ -140,9 +140,9 @@ phone(void)
 	fake_delay_divisor = 5;
 	ipcc.phys = darwin_board()->ipc.ipcc;
 	need(&ipcc);                            /* (as step 7 leaves it) */
-	pause_ms = 0;
-	new_from = ~0u;
-	step = 9;
+	bringup.pause_ms = 0;
+	bringup.new_from = ~0u;
+	bringup.step = 9;
 }
 
 /* ---- the shared memory, laid out as a boot loader does (workbench/smem_test.c) ---------------------------- */

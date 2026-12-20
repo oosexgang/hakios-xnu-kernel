@@ -231,9 +231,9 @@ phone(void)
 	ipcc.phys = darwin_board()->ipc.ipcc;
 	need(&aoss);                            /* (as steps 2 and 7 leave them) */
 	need(&ipcc);
-	pause_ms = 0;
-	new_from = ~0u;
-	step = 11;
+	bringup.pause_ms = 0;
+	bringup.new_from = ~0u;
+	bringup.step = 11;
 }
 
 /* ---- the shared memory, laid out as a boot loader does (workbench/smem_test.c) ---------------------------- */
@@ -719,7 +719,7 @@ second_bus(void)
 		other[i].looked_at = namesake_looked;
 		model_channel(i == 0 ? 5 : i == 1 ? 6 : 12, &other[i], 4);
 	}
-	step = 4;
+	bringup.step = 4;
 	CHECK(step_rails(), "the survey made");
 	CHECK(logged("wifi: 4: arbiter version 0x70000000, 40 channels") && !logged("the supplies are not read"),
 	    "the second bus's own channels: %s", log_text);

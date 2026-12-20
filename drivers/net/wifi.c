@@ -757,7 +757,7 @@ dsp_shutdown(const char *why)
 			 */
 			darwin_lx_stop();
 		}
-		darwin_wlfw_stop(step);                /* (what the stand-in of step 15 has to say first, while there is a link) */
+		darwin_wlfw_stop(bringup.step);                /* (what the stand-in of step 15 has to say first, while there is a link) */
 		link_end();
 	}
 	if (!remote_stop(&image)) {
@@ -821,7 +821,7 @@ step_image(void)
 	}
 	announce("put the image's segments into the DSP's memory (memory of nobody's until TrustZone "
 	    "starts the DSP), with zeroes where a segment is longer than its file, and read them back");
-	snprintf(last_write, sizeof(last_write), "step %u wrote the image at %#llx", step, (uint64_t)WPSS_MEMORY);
+	step_did("wrote the image at %#llx", (uint64_t)WPSS_MEMORY);
 	hold(true);
 	return darwin_mdt_place(&image);
 }
@@ -1048,7 +1048,7 @@ step_exchange(void)
 	announce("have the exchange a WCN6750's driver has with the Wi-Fi firmware's service before it touches the radio, by "
 	    "hand in ath11k's order (board/wlfw.c): indications, capabilities both ways, the regulatory database and the "
 	    "board's data; nothing is written but datagrams");
-	return darwin_wlfw_exchange(step);
+	return darwin_wlfw_exchange(bringup.step);
 }
 
 /* ---- step 16: the radio's registers, looked at ------------------------------------------------------- */
@@ -1171,8 +1171,8 @@ step_registers(void)
 		at = chip < RADIO_WINDOW ? chip : (chip ^ RADIO_DATA_PATH) < RADIO_WINDOW ? RADIO_WINDOW + (chip & (RADIO_WINDOW - 1)) :
 		    2 * RADIO_WINDOW + (chip & (RADIO_WINDOW - 1));
 		step_say("about to read the radio's %s (the chip's %#x) at %#x\n", words[i].name, chip, radio.phys + at);
-		snprintf(last_write, sizeof(last_write), "step %u was reading the radio's registers at %#x", step, radio.phys + at);
-		sleep_ms(i == 0 ? pause_ms : 50);
+		step_did("was reading the radio's registers at %#x", radio.phys + at);
+		sleep_ms(i == 0 ? bringup.pause_ms : 50);
 		step_say("THE RADIO'S %s (%#x) = %#x\n", words[i].name, radio.phys + at, rd(radio.base + at));
 	}
 	darwin_io_unmap(radio.base, radio.size);
@@ -1240,7 +1240,7 @@ step_qrtr(void)
 void
 darwin_wifi_pause(void)
 {
-	sleep_ms(pause_ms);
+	sleep_ms(bringup.pause_ms);
 }
 
 /* ---- for the driver (board/lx.c): the firmware's processor, and files ------------------------------- */
@@ -1327,7 +1327,7 @@ darwin_wifi_quiesce(void)
 	}
 	leaving = true;
 	darwin_wifi_log_leave();
-	new_from = ~0u;                         /* (no pauses) */
+	bringup.new_from = ~0u;                         /* (no pauses) */
 	dsp_shutdown("the kernel is on its way back to the loader");
 }
 
@@ -1418,18 +1418,18 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 		thread_terminate(current_thread());
 	}
 	for (unsigned i = 0; i < sizeof(needed) && failed == 0; i++) {
-		step = needed[i];
+		bringup.step = needed[i];
 		if (ending) {
-			failed = step;                  /* (the run ends: not a step more) */
+			failed = bringup.step;                  /* (the run ends: not a step more) */
 			break;
 		}
-		if (step == 15) {
+		if (bringup.step == 15) {
 			tell("wifi: the radio's DSP is up and linked, %llu ms in; now the driver\n", (now_us() - began) / 1000);
 		}
-		if (steps[step - 1]()) {
-			done = step;
+		if (steps[bringup.step - 1]()) {
+			done = bringup.step;
 		} else {
-			failed = step;
+			failed = bringup.step;
 		}
 	}
 	last_step = needed[sizeof(needed) - 1];
@@ -1446,7 +1446,7 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 		darwin_wifi_log_show_kept();
 	}
 	steps_over(failed == 0 ? last_step : 0);
-	step = done;
+	bringup.step = done;
 	whole_runs = false;
 	thread_terminate(current_thread());
 }
@@ -1506,8 +1506,8 @@ darwin_wifi_init(void)
 			darwin_wifi_log_keep();
 		}
 		darwin_lx_net_early();
-		pause_ms = watch_seconds = 0;
-		new_from = STEPS + 1;
+		bringup.pause_ms = watch_seconds = 0;
+		bringup.new_from = STEPS + 1;
 		if (kernel_thread_start(whole_thread, NULL, &thread) != KERN_SUCCESS) {
 			whole_runs = false;
 			tell("wifi: no thread: the radio is not brought up\n");
@@ -1520,28 +1520,28 @@ darwin_wifi_init(void)
 	if (last_step > STEPS) {
 		last_step = STEPS;
 	}
-	new_from = last_step;
-	PE_parse_boot_argn("wifi_new", &new_from, sizeof(new_from));
-	PE_parse_boot_argn("wifi_pause", &pause_ms, sizeof(pause_ms));
-	PE_parse_boot_argn("wifi_fine", &fine, sizeof(fine));
+	bringup.new_from = last_step;
+	PE_parse_boot_argn("wifi_new", &bringup.new_from, sizeof(bringup.new_from));
+	PE_parse_boot_argn("wifi_pause", &bringup.pause_ms, sizeof(bringup.pause_ms));
+	PE_parse_boot_argn("wifi_fine", &bringup.fine, sizeof(bringup.fine));
 	PE_parse_boot_argn("wifi_watch", &watch_seconds, sizeof(watch_seconds));
 	PE_parse_boot_argn("wifi_dirty", &dirty, sizeof(dirty));
 
-	printf("wifi: steps up to %u; those from %u on are new and wait %u ms %s\n", last_step, new_from, pause_ms,
-	    fine ? "before every write and call" : "after each announcement");
+	printf("wifi: steps up to %u; those from %u on are new and wait %u ms %s\n", last_step, bringup.new_from, bringup.pause_ms,
+	    bringup.fine ? "before every write and call" : "after each announcement");
 	if (darwin_wifi_option("wifi_smmu") != 0) {
 		darwin_wifi_memory_look();
 		if (darwin_wifi_option("wifi_smmu") == 2 && last_step < 15) {
-			uint32_t known_from = new_from;
+			uint32_t known_from = bringup.new_from;
 
-			new_from = 0;                   /* (this is new: it waits as a new step does) */
+			bringup.new_from = 0;                   /* (this is new: it waits as a new step does) */
 			darwin_wifi_memory_try();
-			new_from = known_from;
+			bringup.new_from = known_from;
 		}
 	}
 	done = bringup_run(steps, last_step, 0, &failed);
 	steps_over(done);
-	printf("wifi: over after step %u; %s\n", done, last_write);
+	printf("wifi: over after step %u; %s\n", done, bringup.last_write);
 	back = 0;
 	if (PE_parse_boot_argn("wifi_return", &back, sizeof(back)) && back) {
 		printf("wifi: back to the loader (wifi_return)\n");
