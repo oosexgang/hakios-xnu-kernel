@@ -849,6 +849,25 @@ class Generate(Sandbox):
                       '.sound_pin = { 97, 100, 98, 99 }, .sound_function = 1, .tdm = 0 },',
                       boards.table_text(*boards.load()))
 
+    def test_the_modem_s_places_are_reserved_memory_apart(self):
+        path = self.dir / 'devices/phone/board.dts'
+        plain = path.read_text()
+
+        def modem(**changed):
+            places = {'memory': 0x8b800000, 'memory-size': 0xf600000, 'buffer': 0x9c700000, 'ipa-memory': 0x8b710000,
+                      'ipa-memory-size': 0xa000} | {key.replace('_', '-'): value for key, value in changed.items()}
+            return plain + '/ {\n\tmodem {\n' + ''.join(f'\t\t{key} = <{value:#x}>;\n' for key, value in places.items()) + \
+                '\t\tipa-firmware = "yupik_ipa_fws";\n\t};\n};\n'
+        for text, said in ((modem(memory=0), 'not 0'), (modem(buffer=0x9c700800), 'whole pages'),
+                           (modem(buffer=0x9a000000), 'three places apart'), (modem(ipa_memory=0x8b7fc000), 'three places apart'),
+                           (modem(buffer=0xfff00000), 'below 4 GB')):
+            path.write_text(text)
+            self.assertIn(said, self.problems())
+        path.write_text(modem())
+        self.assertEqual(self.problems(), '')
+        self.assertIn('.modem = { .memory = 0x8b800000, .memory_size = 0x0f600000, .buffer = 0x9c700000, .ipa_memory = 0x8b710000, '
+                      '.ipa_memory_size = 0x0000a000,\n\t\t\t.ipa_firmware = "yupik_ipa_fws" },', boards.table_text(*boards.load()))
+
     def test_the_cameras_are_described_one_table_a_sensor(self):
         path = self.dir / 'devices/phone/board.dts'
         plain = path.read_text()
@@ -1855,6 +1874,26 @@ class DeviceTree(Sandbox):
             touch@0 { spi-max-frequency = <1>; focaltech,reset-gpio = <&tlmm 105 0>; focaltech,irq-gpio = <&tlmm 81 0>;
                 focaltech,display-coords = <0 0 10800 24000>; }; }; };""")
         self.assertEqual(board['touch']['coordinates'], [10800, 24000])
+
+    def test_the_modem_and_the_ipa_are_found(self):
+        tree = """/ { reserved-memory {
+                mpss: mpss@8b800000 { reg = <0x0 0x8b800000 0x0 0xf600000>; };
+                cdsp: cdsp@9c700000 { reg = <0x0 0x9c700000 0x0 0x1e00000>; };
+                gsi: ipa_gsi@8b710000 { reg = <0x0 0x8b710000 0x0 0xa000>; }; };
+            soc { qcom,msm-imem@146a8000 { compatible = "qcom,msm-imem"; reg = <0x146a8000 0x1000>; };
+                qcom,mss@4080000 { qcom,firmware-name = "modem"; memory-region = <&mpss>; };
+                qcom,turing@a300000 { qcom,firmware-name = "cdsp"; memory-region = <&cdsp>; };
+                qcom,ipa_fws { qcom,firmware-name = "yupik_ipa_fws"; memory-region = <&gsi>; };
+                qcom,ipa@1e00000 { compatible = "qcom,ipa"; reg = <0x1e00000 0x84000 0x1e04000 0x23000>;
+                    reg-names = "ipa-base", "gsi-base"; }; }; };"""
+        soc, board, notes = devicetree.from_dts(tree)
+        self.assertEqual(board['modem'], {'memory': 0x8b800000, 'memory_size': 0xf600000, 'buffer': 0x9c700000,
+                                          'ipa_firmware': 'yupik_ipa_fws', 'ipa_memory': 0x8b710000, 'ipa_memory_size': 0xa000})
+        self.assertEqual((soc['ipa']['gsi'], soc['ipa']['imem']), (0x1e04000, 0x146a8000))
+        self.assertTrue(any('ipa-shared' in note for note in notes), 'what the tree does not say is said to be a guess')
+        # a piece missing: no half a modem { }, whose other half would be somebody's memory
+        soc, board, notes = devicetree.from_dts(tree.replace('"cdsp"', '"npu"'))
+        self.assertNotIn('modem', board)
 
     def test_a_key_that_is_not_on_a_pmic_is_left_to_be_filled_in(self):
         soc, board, notes = devicetree.from_dts('''/ { tlmm: pinctrl@f000000 { phandle = <0x10>; };

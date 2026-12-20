@@ -218,6 +218,21 @@ struct darwin_board {
 		uint32_t smem_lock;             /* the hardware lock that guards its allocations */
 	} ipc;
 
+	/* the IP accelerator, the modem's packets' way to memory (soc: ipa { }) */
+	struct {
+		uint32_t registers, shared;     /* its registers, and the memory of its own as the processors see it */
+		uint32_t gsi;                   /* the channels' engine in front of it */
+		uint32_t imem;                  /* the SoC's internal memory, some of which it uses */
+	} ipa;
+
+	/* the modem (board: modem { }): the memory the boot chain's tree keeps for it and for what goes with it */
+	struct {
+		uint32_t memory, memory_size;   /* the modem's image */
+		uint32_t buffer;                /* below 4 GB, for its file systems' sectors (board/mpss.c, rmtfs) */
+		uint32_t ipa_memory, ipa_memory_size;   /* the IPA's image */
+		const char *ipa_firmware;       /* that image's file, without .mdt */
+	} modem;
+
 	/* RPMh (soc: rpmh { }): the command database the firmware left, and this system's sequencer */
 	struct {
 		uint32_t cmd_db, cmd_db_size;

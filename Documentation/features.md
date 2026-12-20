@@ -29,7 +29,7 @@ the two the same. What each key means is in `arch/arm64/boot/dts/_template/soc.d
 | `virtio` | `virtio { }` | nothing | `virtio_net=1, virtio_input=1` |
 | `cpufreq-scmi` | `scmi-perf { }` | nothing | `scmi_perf=1` |
 | `bluetooth-wcn-uart` | `pins { }`; `clocks { }`; `rpmh { }`; `spmi { }`: `channels` | `bluetooth { }`: `serial-engine`, `wrapper`, `clocks`, `clock-source`, `vote-register`, `votes`, `uart-pins`, `uart-function`, `enable-ppid`, `sw-ctrl`, `supplies`, `supply-mv`, `rf-clock` | `bt=-1 looks; bt=1 powers and identifies; bt=2 then hands it to Darwin` |
-| `modem-sm7325` | nothing | nothing | `modem=1` |
+| `modem-sm7325` | `ipc { }`; `rpmh { }`; `smmu { }`: `ipa-stream`, `ipa-uc-stream`; `ipa { }` | `modem { }`: `memory`, `memory-size`, `buffer`, `ipa-firmware`, `ipa-memory`, `ipa-memory-size` | `modem=1` |
 | `imu-lsm6dso` | `pins { }` | `imu { }`: `sda`, `scl`, `interrupt`, `address`, `full-scale`, `mount` | `sensors=1 looks; sensors=2 follows the orientation` |
 | `imu-bmi160` | `pins { }` | `imu { }`: `sda`, `scl`, `interrupt`, `address`, `full-scale`, `mount` | `sensors=1 looks; sensors=2 follows the orientation` |
 | `touch-ft5x06` | `pins { }` | `touch-i2c { }`: `sda`, `scl`, `interrupt`, `reset`, `address`, `contacts`, `coordinates` | `touchscreen=-1 looks; touchscreen=1` |
@@ -43,8 +43,6 @@ features: a board has them by giving the section. `display-scan` follows a video
 `touch-ft5x06` needs `rpmh { }` in the SoC file as well when its `touch-i2c { }` names a regulator
 (`io-supply`, `analog-supply` with `analog-millivolts`): a supply that is always on is not named.
 
-"nothing" is what the checker asks for, not what the driver needs of the phone. `modem-sm7325` has
-where an SM7325 keeps its shared memory, its command database and the modem's memory in its code
-(`drivers/board/mpss.c`): it is for a phone on that chip with the same memory map. `battery-uefi`
-shows what the loader read from the firmware: with the loader here, `uefi-charger` in `loader { }`
-of the board file.
+"nothing" is what the checker asks for, not what the driver needs of the phone: `battery-uefi` shows
+what the loader read from the firmware (with the loader here, `uefi-charger` in `loader { }` of the
+board file).

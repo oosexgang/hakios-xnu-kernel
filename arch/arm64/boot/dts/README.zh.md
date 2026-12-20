@@ -6,8 +6,8 @@
 
 | 什么 | 在哪里 | 说明什么 |
 | --- | --- | --- |
-| **板级文件** | `NAME/board.dts`，旁边是手机的 README 和笔记 | 设备有什么：它的 SoC、可以启动的驱动（`features`）、面板亮度的控制（`backlight { }`）、温度下限（`thermal { }`）、存储中唯一允许写入的分区（`storage { }`）、按键、PMIC 的时钟、触摸控制器、手电筒、振动马达、运动传感器、功放、麦克风的编解码器、摄像头、音频 DSP、GPU、Wi-Fi 无线电和蓝牙（`buttons { }`、`rtc { }`、`touch { }`、`touch-i2c { }`、`torch { }`、`haptic { }`、`imu { }`、`speaker { }`、`mic { }`、每个带一张 `sensor@N { }` 表的 `camera { }`、`adsp { }`、`gpu { }`、`wifi { }`、`bluetooth { }`、`bt-wcn6750 { }`），告诉 Darwin 界面的屏幕信息（`screen { }`），加载器如何识别它（`loader { }`），它的 UEFI 在哪里运行（`uefi { }`），它的默认启动参数（`boot { }`）。 |
-| **SoC 文件** | `NAME/soc.dtsi` | 芯片的各个模块在哪里：中断控制器和核心（`platform { }`）、时钟控制器（`clocks { }`）、DSI 控制器（`display { }`）、它自己的引脚（`pins { }`）、PMIC 仲裁器（`spmi { }`）、SMMU（`smmu { }`）、摄像头子系统的模块（`camera { }`）、麦克风通路上的音频子系统模块（`lpass { }`）、通往其他处理器的途径（`ipc { }`）、RPMh（`rpmh { }`）、GPU 的模块（`adreno { }`）、温度传感器（`thermal { }`）、CPU 调频模块及其核心分组（`cpufreq { }`）、SCMI 性能 mailbox（`scmi-perf { }`），以及模拟器的 virtio 传输（`virtio { }`）。 |
+| **板级文件** | `NAME/board.dts`，旁边是手机的 README 和笔记 | 设备有什么：它的 SoC、可以启动的驱动（`features`）、面板亮度的控制（`backlight { }`）、温度下限（`thermal { }`）、存储中唯一允许写入的分区（`storage { }`）、按键、PMIC 的时钟、触摸控制器、手电筒、振动马达、运动传感器、功放、麦克风的编解码器、摄像头、音频 DSP、GPU、Wi-Fi 无线电和蓝牙（`buttons { }`、`rtc { }`、`touch { }`、`touch-i2c { }`、`torch { }`、`haptic { }`、`imu { }`、`speaker { }`、`mic { }`、每个带一张 `sensor@N { }` 表的 `camera { }`、`adsp { }`、`modem { }`、`gpu { }`、`wifi { }`、`bluetooth { }`、`bt-wcn6750 { }`），告诉 Darwin 界面的屏幕信息（`screen { }`），加载器如何识别它（`loader { }`），它的 UEFI 在哪里运行（`uefi { }`），它的默认启动参数（`boot { }`）。 |
+| **SoC 文件** | `NAME/soc.dtsi` | 芯片的各个模块在哪里：中断控制器和核心（`platform { }`）、时钟控制器（`clocks { }`）、DSI 控制器（`display { }`）、它自己的引脚（`pins { }`）、PMIC 仲裁器（`spmi { }`）、SMMU（`smmu { }`）、摄像头子系统的模块（`camera { }`）、麦克风通路上的音频子系统模块（`lpass { }`）、通往其他处理器的途径（`ipc { }`）、调制解调器数据通往内存的途径（`ipa { }`）、RPMh（`rpmh { }`）、GPU 的模块（`adreno { }`）、温度传感器（`thermal { }`）、CPU 调频模块及其核心分组（`cpufreq { }`）、SCMI 性能 mailbox（`scmi-perf { }`），以及模拟器的 virtio 传输（`virtio { }`）。 |
 
 `arch/arm64/boot/dts/_template/board.dts` 和 `arch/arm64/boot/dts/_template/soc.dtsi` 解释了每一个键；
 `arch/arm64/boot/dts/_template/README.md` 是设备包 README 的格式，`tools/boards.py new` 把它复制到新的设备包中。

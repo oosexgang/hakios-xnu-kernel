@@ -231,6 +231,18 @@
 		//                              // not a BQ: Linux's qti_battery_charger.c); left out: in uAh
 	// };
 
+	// The modem, for the feature "modem-sm7325": memory the phone's tree reserves, each the memory-region of the node
+	// with that qcom,firmware-name. Another phone's addresses here are somebody else's memory.
+	// modem {
+		// memory = <0x8b800000>;       // "modem": where its image goes
+		// memory-size = <0x0f600000>;
+		// buffer = <0x9c700000>;       // "cdsp": 2.5 MB of it carry the sectors of the modem's file systems (the
+		//                              // compute DSP is not started here)
+		// ipa-firmware = "yupik_ipa_fws"; // the IPA's image: the qcom,firmware-name that ends in ipa_fws
+		// ipa-memory = <0x8b710000>;   // ... and where it goes
+		// ipa-memory-size = <0xa000>;
+	// };
+
 	// The GPU, for the feature "gpu-a660" (Documentation/drivers.md). From the SoC's -gpu.dtsi in the Android device
 	// tree and the chip's entry in Linux's adreno-gpulist.h.
 	// gpu {
