@@ -187,7 +187,7 @@ cx_is_on(void)
 	return (rd(adreno_gpucc.base + GPUCC_CX_GDSCR) | rd(adreno_gpucc.base + GPUCC_CX_HW_CTRL)) & GDSC_POWER_ON;
 }
 
-bool adreno_cx_ours;                    /* step 4 switched CX on: gpu_block_stop() switches it off if a step failed */
+bool adreno_cx_ours;                    /* step 4 switched CX on: adreno_block_stop() switches it off if a step failed */
 
 /*
  * The switch hangs on the rail "cx.lvl", which is up for as long as the SoC runs at all; the
@@ -210,7 +210,7 @@ adreno_step_cx_power(void)
 		 * A kernel that kept the GPU for the system to use (adreno_keep) leaves it running when
 		 * its run ends. What it left -- the GMU's processor, the 3D core's power, the GMU's
 		 * votes in RPMh, the SMMU's contexts pointing into memory that is somebody else's now --
-		 * is taken down as gpu_block_stop() would have, and the start is from nothing.
+		 * is taken down as adreno_block_stop() would have, and the start is from nothing.
 		 */
 		step_say("CX is on already: an earlier kernel left the GPU block running; stopping it first\n");
 		adreno_stale_stop();
@@ -239,7 +239,7 @@ adreno_step_cx_power(void)
 	if (rd(adreno_gpucc.base + GPUCC_GX_GDSCR) & GDSC_POWER_ON) {
 		/*
 		 * The 3D core kept its power while the rest of the block lost it: an ending that went
-		 * wrong (a GMU that did not answer, before gpu_block_stop() switched the core off
+		 * wrong (a GMU that did not answer, before adreno_block_stop() switched the core off
 		 * itself). Such a core is where it was, in the middle of things, and does not take the
 		 * steps' commands (seen: step 21); switching it off from here has hung the whole phone
 		 * (seen once). Left alone: no GPU until the phone has been restarted.
@@ -286,7 +286,7 @@ static bool measure_clocks(void);
 
 /*
  * What of the global clock controller step 5 turned on itself (it was off when the phone started): given back by
- * gpu_block_stop() once CX is off, so the memory interconnect is not kept from its low power after the run.
+ * adreno_block_stop() once CX is off, so the memory interconnect is not kept from its low power after the run.
  */
 static struct {
 	bool pll_vote, memnoc, snoc, ddrss;
