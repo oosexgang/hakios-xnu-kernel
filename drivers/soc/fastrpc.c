@@ -1,6 +1,6 @@
 /*
  * FastRPC with the audio DSP's sensors domain: what Android's sscrpcd ("sscrpcd sensorspd") does, so that the sensor
- * hub (board/ssc.c) has its registry and finds its sensors.
+ * hub (drivers/sensors/ssc.c) has its registry and finds its sensors.
  * Boot-arg sensors=1 (with adsp=1): the domain served, and with it the hub's registry and its chips' configuration.
  *
  * The hub runs in a protection domain of its own on the audio DSP ("sensorspd", static: the DSP starts it). What it
@@ -25,7 +25,7 @@
  * and the DSP's calls into us are to three interfaces of ours, by the handle remotectl gave it for their names:
  *   0 remotectl (open, close), 1 apps_std (fopen_with_env, fread, fseek, fclose, fflush, opendir, readdir,
  *   closedir, stat: files read only), 2 apps_mem (request_map64: memory of ours given to the DSP).
- * The first two are board/fastrpc_local.c's, with the files.
+ * The first two are drivers/soc/fastrpc_local.c's, with the files.
  * The files are in the system image under /fw/sensors/ at Android's paths (firmware/redwood/fw/sensors: taken from
  * the phone, never published), listed in /fw/sensors/manifest.
  *
@@ -59,7 +59,7 @@ static LCK_GRP_DECLARE(frpc_lock_group, "darwin-fastrpc");
 
 DARWIN_DEFINE_LOG(tell, DARWIN_LOG_BOTH)
 
-/* ---- the DSP's view of our memory: a stream of the SMMU (board/smmu_space.h) ----------------------------------- */
+/* ---- the DSP's view of our memory: a stream of the SMMU (drivers/soc/smmu_space.h) ----------------------------------- */
 
 #define FRPC_STREAM             (darwin_board()->smmu.sensors_stream[0])        /* the SoC file's smmu { } */
 #define FRPC_STREAM_MASK        (darwin_board()->smmu.sensors_stream[1])
@@ -234,7 +234,9 @@ frpc_call(uint32_t handle, uint32_t scalars, struct frpc_arg *args, bool kernel,
 	return 0;
 }
 
-/* ---- the DSP's calls into us (board/fastrpc_local.h): memory for it, here, since it is a call to the DSP of its own --------- */
+/*
+ * ---- the DSP's calls into us (drivers/soc/fastrpc_local.h): memory for it, here, since it is a call to the DSP of its own ---------
+ */
 
 static uint32_t refused;                /* what it asked of us and was not given (the files' own: darwin_frpc_counts()) */
 

@@ -4,8 +4,8 @@
  * The modem's IPA driver and the application processor's agree on the IPA's local memory over QMI before the modem uses the IPA: the
  * application processor hosts service 0x31 instance 1 (the modem registers for an indication there, 0x20, and says when its driver is
  * up, 0x35), and asks the modem's service 0x31 instance 2 to initialize its driver (0x21) with where everything is in that memory
- * (board/ipa_memory.h), then tells it that all is complete (indication 0x22). Without this the modem's LTE downlink task dies on a
- * null pointer the moment the modem goes online (23 October: enl2_dl, three of three).
+ * (drivers/modem/ipa_memory.h), then tells it that all is complete (indication 0x22). Without this the modem's LTE downlink task dies
+ * on a null pointer the moment the modem goes online (23 October: enl2_dl, three of three).
  *
  * After it the modem asks for the IPA's configuration (0x27), has its uplink filter rules installed (0x23) and tells that they are
  * (0x24); Android's driver answers each with success and little else, and so does this one.

@@ -5,7 +5,7 @@
  *
  * Where the sequencer is and where its slot sets begin comes from the SoC file's rpmh { }
  * (darwin_board()->rpmh.rsc and tcs_offset); a resource's address comes from the command database
- * (board/cmd_db.h). The first slot set is taken to be an "active" one, as on every chip so far.
+ * (drivers/soc/cmd_db.h). The first slot set is taken to be an "active" one, as on every chip so far.
  *
  * The slot set is one for all its users: whoever sends takes darwin_rpmh_lock() around it (not on
  * the way back to the loader, when the other cores are stopped). It is left as it was found, also
@@ -120,7 +120,7 @@ darwin_rpmh_send_rsc(vm_offset_t rsc, uint32_t tcs_offset, const uint32_t *addre
 	           address, data, count);
 }
 
-/* the lock around the first slot set (board/soc.c) */
+/* the lock around the first slot set (drivers/soc/soc.c) */
 void darwin_rpmh_lock(void);
 void darwin_rpmh_unlock(void);
 

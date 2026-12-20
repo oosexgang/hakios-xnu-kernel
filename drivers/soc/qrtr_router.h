@@ -1,11 +1,11 @@
 /*
  * Qualcomm's IPC router on one of our links: datagrams between a port of ours and a port of another processor, and its name
  * service, which says where a service is. One router for each processor beside ours that carries QRTR over GLINK
- * (board/glink.h); board/qrtr_router.c is the code for all of them. What the rest of the kernel uses of it is the four calls
- * of sys/board/qrtr.h: &router->ops.
+ * (drivers/soc/glink.h); drivers/soc/qrtr_router.c is the code for all of them. What the rest of the kernel uses of it is the four
+ * calls of sys/board/qrtr.h: &router->ops.
  *
  * Protocol: Linux net/qrtr/af_qrtr.c, ns.c and smd.c. A datagram goes from a port of a node to a port of a node, one in each
- * GLINK packet, behind a header of eight words (board/qrtr_frame.h). When a link comes up each side says hello to the other's
+ * GLINK packet, behind a header of eight words (drivers/soc/qrtr_frame.h). When a link comes up each side says hello to the other's
  * control port and is told its services one by one ("new server": a service, an instance, a node, a port), and later their
  * going. We are node 1, Linux's default; the other side says who it is in what it sends.
  *
@@ -54,7 +54,7 @@ struct darwin_qrtr_router {
 	lck_mtx_t *lock;                        /* the tables below */
 	lck_mtx_t *calling;                     /* held by the link's thread around a callback */
 
-	/* board/qrtr_router.c's */
+	/* drivers/soc/qrtr_router.c's */
 	/* (the link's: a port closed from a callback does not wait for that callback. The thread clears it when it ends: a new
 	 * one at the same address must not be taken for it) */
 	thread_t thread;

@@ -1,7 +1,8 @@
 /*
  * The phone on its network: the modem put online, its SIM seen to, the registration and the signal asked for, a data session.
  *
- * The parts are files of their own: the modem's mode (board/dms.c), the SIM (uim.c), the data session (wds.c), the satellite receiver
+ * The parts are files of their own: the modem's mode (drivers/modem/dms.c), the SIM (uim.c), the data session (wds.c), the satellite
+ * receiver
  * (gnss.c), and the network access service's client (nas.c), which says whether a network has the phone and how strong it is: answers to
  * questions, asked every second while the modem comes up and every two seconds afterwards, as no indication is asked for. What comes back
  * is the system's to show: sysctl kern.darwin.cellular_up, _registered, _bars, _operator, _dbm, _radio.

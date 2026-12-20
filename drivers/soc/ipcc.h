@@ -1,7 +1,7 @@
 /*
  * The block through which the SoC's processors ring each other (Linux: drivers/mailbox/qcom-ipcc.c), by its interrupt: whoever talks to one
- * of them is told when it rings, instead of asking a thousand times a second whether it has (board/remoteproc_link.h). One line for all
- * of them, so the line and the register that says who rang are here, and not a driver's. The registers: board/ipc.h.
+ * of them is told when it rings, instead of asking a thousand times a second whether it has (drivers/soc/remoteproc_link.h). One line
+ * for all of them, so the line and the register that says who rang are here, and not a driver's. The registers: drivers/soc/ipc.h.
  *
  * Only if the SoC file says which interrupt it is (ipc { ipcc-interrupt }) and the kernel is asked to take it (ipcc_irq=1). Otherwise each
  * driver looks for its own processor's rings itself, as all did before: darwin_ipcc_listen() says ENXIO.

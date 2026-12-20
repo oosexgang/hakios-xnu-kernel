@@ -1,12 +1,12 @@
 /*
- * What the drivers of one Qualcomm SoC share (board/soc.h), and the locks around it:
+ * What the drivers of one Qualcomm SoC share (drivers/soc/soc.h), and the locks around it:
  *
  *   darwin_aop_mailbox_lock   the mailbox to the always-on processor: one message at a time
  *   darwin_smem_alloc_lock    items made in the shared memory: its hardware lock is taken under one number by all of our drivers, so it
  *                             does not keep two of them apart
  *   darwin_rsc_lock           RPMh's sequencer (slot set 0 of the RSC): one lock for all who ask RPMh for something, the touch's, the
  *                             radio's, the memory's, the modem's; two locks let two of them write one slot at once
- *   darwin_smmu_lock          a free match register and context of the SMMU, found and taken (board/smmu_space.c)
+ *   darwin_smmu_lock          a free match register and context of the SMMU, found and taken (drivers/soc/smmu_space.c)
  */
 #include <kern/locks.h>
 #include <mach/vm_param.h>

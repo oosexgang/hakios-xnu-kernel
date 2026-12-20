@@ -11,7 +11,7 @@
  * end in time are each said, and the command is cancelled, or aborted, unless it ended at the address. A
  * read the engine says is done before all its bytes came is said too, not taken as whole.
  *
- * The engine is set up (board/geni_se.h) when the bus is, and darwin_geni_i2c_release() puts back what
+ * The engine is set up (drivers/soc/geni_se.h) when the bus is, and darwin_geni_i2c_release() puts back what
  * was there. Its clock is the driver's to switch on first, at `source_hz', the engine's preset rate
  * `clock_select': 19.2 or 32 MHz, the rates Linux has the SCL's counts for.
  */

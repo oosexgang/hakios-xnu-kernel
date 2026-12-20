@@ -1,6 +1,6 @@
 /*
  * SMP2P: how two of the SoC's processors tell each other their state. Each side has an item in the
- * shared memory (board/smem.h) with up to sixteen named words of 32 bits; a side changes a word of
+ * shared memory (drivers/soc/smem.h) with up to sixteen named words of 32 bits; a side changes a word of
  * its own item and rings the other's SMP2P doorbell. The item's shape, once, for the drivers that
  * talk to another processor.
  *

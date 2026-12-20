@@ -1,5 +1,5 @@
 /*
- * The modem's GNSS receiver for the GPS daemon: what is between its location service (QMI LOC: board/loc.c) and the programs.
+ * The modem's GNSS receiver for the GPS daemon: what is between its location service (QMI LOC: drivers/modem/loc.c) and the programs.
  *
  * gpsd's device (darwin/userland/gnss_device.cpp) writes kern.darwin.gnss_run 1 when gpsd starts a session and 0 when it stops it, reads
  * kern.darwin.gnss once a second while it runs, and gives what it knows of the place and the time through kern.darwin.gnss_inject.
@@ -7,8 +7,8 @@
  * All of them answer ENODEV while the modem's location service is not there, so that gpsd's device knows there is no receiver rather than
  * no fix; kern.darwin.gnss_state is a line for people.
  *
- * Nothing is sent to the modem from a program's call: that is done by the modem's own thread (board/mpss.c, nas_thread()), which calls
- * darwin_gnss_advance() every two seconds, and at once when darwin_gnss_hurry() says that something has been asked for.
+ * Nothing is sent to the modem from a program's call: that is done by the modem's own thread (drivers/modem/mpss.c, nas_thread()),
+ * which calls darwin_gnss_advance() every two seconds, and at once when darwin_gnss_hurry() says that something has been asked for.
  */
 #include <sys/param.h>
 #include <sys/errno.h>

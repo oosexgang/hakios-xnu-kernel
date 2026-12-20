@@ -1,6 +1,7 @@
 /*
- * A client of one QMI service: a port of ours on a processor's QRTR router (board/qrtr_router.h), the service looked up there, and
- * requests to it. Its driver fills in who it is and what it does with an answer, and then only writes requests (board/qmi_message.h):
+ * A client of one QMI service: a port of ours on a processor's QRTR router (drivers/soc/qrtr_router.h), the service looked up there,
+ * and requests to it. Its driver fills in who it is and what it does with an answer, and then only writes requests
+ * (drivers/soc/qmi_message.h):
  *
  *	static void dms_answered(struct darwin_qmi_client *c, const struct qmi_message *m);
  *	static struct darwin_qmi_client dms = { .name = "dms", .service = 2, .answered = dms_answered };
@@ -30,7 +31,7 @@ struct darwin_qmi_client {
 	void (*arrived)(struct darwin_qmi_client *client);      /* the service is there; NULL: not told */
 	void (*left)(struct darwin_qmi_client *client);         /* ... and no more; NULL: not told */
 
-	/* board/qmi_client.c's */
+	/* drivers/soc/qmi_client.c's */
 	const struct darwin_qrtr_ops *ops;
 	struct darwin_qrtr_port *port;          /* NULL: not open */
 	volatile bool there;

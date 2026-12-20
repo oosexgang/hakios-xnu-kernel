@@ -1,6 +1,6 @@
 /*
  * GLINK: named channels of packets between us and one of the SoC's processors that runs a firmware of its own (the audio
- * DSP, the modem, the Wi-Fi DSP), over two queues in the shared memory. One engine, board/glink.c, for the drivers that
+ * DSP, the modem, the Wi-Fi DSP), over two queues in the shared memory. One engine, drivers/soc/glink.c, for the drivers that
  * had one each; a driver describes its link and its channels, and calls what is declared here.
  *
  * Protocol: Linux drivers/rpmsg/qcom_glink_native.c and qcom_glink_smem.c. What goes through the queues are messages of
@@ -49,7 +49,7 @@ struct glink_channel {
 		uint32_t size, count;
 	} intents[3];                           /* the buffers we promise once it is open: what a device tree calls qcom,intents */
 
-	/* board/glink.c's, under the link's lock */
+	/* drivers/soc/glink.c's, under the link's lock */
 	uint32_t theirs;                        /* the other side's number for it; 0: it has not opened it */
 	bool asked, acknowledged, open;         /* our open sent; acknowledged; both ways done and our intents told */
 	bool request_answered, request_granted; /* our last request for an intent */
@@ -72,14 +72,14 @@ struct glink_link {
 	const char *who;                        /* for the log: "adsp" */
 	int (*say)(const char *format, ...) __printflike(1, 2);         /* ... and the driver's way to it */
 	uint16_t us, them;                      /* the processors' numbers in the shared memory */
-	uint32_t client;                        /* ... and whose doorbell is rung (board/ipc.h) */
+	uint32_t client;                        /* ... and whose doorbell is rung (drivers/soc/ipc.h) */
 	lck_mtx_t *lock;                        /* the queues' marks and everything below; the driver's, of its own lock group */
 	struct glink_channel *channel;          /* those we answer; any other is left unanswered, as Linux leaves one */
 	unsigned channels;
 	struct darwin_smem area;                /* the shared memory, mapped */
 	vm_offset_t doorbells;                  /* IPCC, mapped */
 
-	/* board/glink.c's */
+	/* drivers/soc/glink.c's */
 	uint32_t descriptor, ours, ours_size, theirs, theirs_size;      /* where in the shared memory */
 	bool up;                                /* the queues are found and ours to use */
 	bool broken;                            /* something in their queue was not understood: nothing more is read */

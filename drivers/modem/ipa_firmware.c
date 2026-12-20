@@ -247,7 +247,7 @@ ipa_hardware_init(void)
  * and ipa-uc-stream of its microcontroller; 0x480 and 0x482 on an SM7325), where a stream nobody
  * matches faults, and the hypervisor grants no bypass
  * (tried on 24 October: the S2CR stayed "fault"). So, as the Wi-Fi's radio has, a space of its own
- * (board/smmu_space.h). The IPA, though, is shown memory as it is: the DDR from 0x80000000 (the
+ * (drivers/soc/smmu_space.h). The IPA, though, is shown memory as it is: the DDR from 0x80000000 (the
  * shared memory, the modem's memory, our buffers) onto itself, uncached, and 2 MB with the SoC's
  * internal memory at 0x146a8000 (Linux's ipa_mem_data: imem), as a device. Put back when the IPA
  * is stopped (modem_ipa_smmu_off=1: not done at all).
@@ -261,7 +261,7 @@ ipa_hardware_init(void)
  */
 #define IPA_DDR                 0x80000000ull   /* where DDR starts in the SoC's map (dt: memory): a gigabyte from here, as it is */
 #define IPA_IMEM                (darwin_board()->ipa.imem & ~0x1fffffu)  /* the 2 MB that hold the SoC's internal memory (the SoC file's ipa { }) */
-#define IPA_DDR_GIGABYTES       8               /* (the phone has 6 or 8 from 0x80000000: the data path's buffers, board/ipa.c, are anywhere) */
+#define IPA_DDR_GIGABYTES       8               /* (the phone has 6 or 8 from 0x80000000: the data path's buffers, drivers/modem/ipa.c, are anywhere) */
 
 static struct darwin_smmu_space ipa_space = { .who = "mpss: ipa", .say = darwin_mpss_say, .loud = darwin_mpss_tell, .streams = 2 };
 
@@ -438,7 +438,10 @@ darwin_ipa_firmware_load(void)
 	if (!darwin_boot_option("modem_ipa_raw")) {
 		ipa_memory_init();
 		ipa_hardware_init();
-		/* this processor's own channels and endpoints, and the IPA's tables, before the modem (board/ipa.c); then en1 on them */
+		/*
+		 * this processor's own channels and endpoints, and the IPA's tables, before the modem (drivers/modem/ipa.c); then en1
+		 * on them
+		 */
 		if (darwin_ipa_data_setup()) {
 			darwin_cell_attach();
 		}

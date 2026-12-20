@@ -9,7 +9,7 @@
  *	    .trustzone = scm, .pas = 1 };
  *
  *	image.memory = ..., image.memory_size = ...;            the memory the board reserves for it
- *	darwin_mdt_read(&image, "fw", "adsp")                   adsp.mdt and its adsp.bNN, found and checked (board/mdt.h)
+ *	darwin_mdt_read(&image, "fw", "adsp")                   adsp.mdt and its adsp.bNN, found and checked (drivers/soc/mdt.h)
  *	darwin_mdt_introduce(&image)                            TrustZone takes the header, and the place
  *	darwin_mdt_place(&image)                                the segments written there, and read back
  *	darwin_mdt_start(&image)                                TrustZone checks them and starts the processor
@@ -42,7 +42,7 @@ struct darwin_mdt_image {
 	const char *what;                       /* whose image it is, in words: "the audio DSP" */
 	int (*say)(const char *format, ...) __printflike(1, 2);
 	int (*loud)(const char *format, ...) __printflike(1, 2);        /* ... and what went wrong, which is read first */
-	/* one call to TrustZone (board/scm.h), said and paced as the driver does: its status, 0 done, and what it answers */
+	/* one call to TrustZone (drivers/soc/scm.h), said and paced as the driver does: its status, 0 done, and what it answers */
 	int32_t (*trustzone)(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third,
 	    uint64_t *answer);
 	uint32_t pas;                           /* TrustZone's number of the image (a device tree's qcom,pas-id) */

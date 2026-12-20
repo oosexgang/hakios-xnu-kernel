@@ -1,7 +1,7 @@
 /*
  * What rate a root clock generator of the global clock controller gives a serial engine, from its registers (Linux: drivers/clk/qcom/
  * clk-rcg2.c, calc_rate(); the sources are gcc_parent_map_0 of gcc-sc7280.c and its like). For the drivers on those engines: the touch
- * controllers' SPI (board/geni_spi.h) and the Bluetooth's UART (board/bt_wcn6750.c).
+ * controllers' SPI (drivers/soc/geni_spi.h) and the Bluetooth's UART (drivers/bluetooth/bt_wcn6750.c).
  */
 #ifndef DARWIN_RCG_H
 #define DARWIN_RCG_H

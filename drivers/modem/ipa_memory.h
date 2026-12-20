@@ -1,6 +1,7 @@
 /*
  * What is where in the IPA's local memory: the agreement between its two processors, which the modem is told over QMI
- * (board/ipa_qmi.c), the memory is made ready by before that (board/mpss.c), and our tables and headers lie by (board/ipa.c).
+ * (drivers/modem/ipa_qmi.c), the memory is made ready by before that (drivers/modem/mpss.c), and our tables and headers lie by
+ * (drivers/modem/ipa.c).
  *
  * It is IPA 4.11's, as Android's driver has it (ipa_4_11_mem_part) and Linux's (drivers/net/ipa/data/ipa_data-v4.11.c). Offsets are
  * in bytes from where the local memory begins inside the IPA's shared memory, which its register IPA_SHARED_MEM_SIZE says. Another

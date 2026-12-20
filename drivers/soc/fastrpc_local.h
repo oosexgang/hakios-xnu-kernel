@@ -1,7 +1,8 @@
 /*
- * What the DSP may call in us over FastRPC (board/fastrpc.c carries the calls): the interfaces a process on Android offers it, by the name
- * the DSP opens them with. Two of them are board/fastrpc_local.c's, remotectl and apps_std, the second a file system that can only be read;
- * the third, apps_mem, gives it memory, and is the carrier's.
+ * What the DSP may call in us over FastRPC (drivers/soc/fastrpc.c carries the calls): the interfaces a process on Android offers it, by
+ * the name
+ * the DSP opens them with. Two of them are drivers/soc/fastrpc_local.c's, remotectl and apps_std, the second a file system that can
+ * only be read; the third, apps_mem, gives it memory, and is the carrier's.
  *
  * A call's arguments are buffers: the first the method's plain words, the others its strings and sequences. Everything in them is the DSP's
  * word, of another processor with a firmware of its own: lengths, numbers and strings are checked here.

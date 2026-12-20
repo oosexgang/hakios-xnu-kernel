@@ -4,7 +4,7 @@
  * boot-arg asks for it.
  *
  * The modem ("MPSS", Android's "modem") is a Hexagon of its own inside the SoC, exactly as the
- * Wi-Fi's and the audio's are (board/wifi.c, board/adsp.c): it stays in reset until somebody
+ * Wi-Fi's and the audio's are (drivers/net/wifi.c, drivers/soc/adsp.c): it stays in reset until somebody
  * loads its signed image -- modem.mdt and modem.b00 to modem.b29 from /vendor/firmware_mnt/image
  * of its Android, 85 MB, in the system image under /fw (MODEM=1 SYSTEM=1 userland/build.sh, from
  * fw-modem/) -- into the 246 MB reserved for it and asks TrustZone to authenticate and start it.
@@ -12,11 +12,11 @@
  * "stopped"; GLINK for channels; QRTR on the channel "IPCRTR" for the modem's services, which
  * speak QMI (drivers/soc/qmi.c knows the protocol; here only two of its messages are made by
  * hand): the device management service is asked to put the modem online, and the network access
- * service what network it is on and how strong the signal is (board/nas.c). What this
+ * service what network it is on and how strong the signal is (drivers/modem/nas.c). What this
  * learns goes to sysctl kern.darwin.cellular_* for the rest of the system; calls, SMS and data
  * are for the steps after this one.
  *
- * The way is the modem's, which is the Wi-Fi DSP's: board/adsp.c's comments say why each
+ * The way is the modem's, which is the Wi-Fi DSP's: drivers/soc/adsp.c's comments say why each
  * thing is done so; this file is that one with the modem's numbers (dt: qcom,mss@4080000,
  * qcom,smp2p-modem, qcom,glink/modem, reserved-memory mpss@8b800000):
  *   - processor 1 in the shared memory; its SMP2P items 435 (its) and 428 (ours); its last words
@@ -48,7 +48,7 @@
  *              from here a thread of ours listens to the modem
  *  10  talks   QRTR on that channel: hello both ways, and the services the modem tells of
  *  11  talks   QMI: the modem put online, its SIM seen to, the network and the signal asked after until it
- *              is registered, and the data session brought up (board/cellular.c)
+ *              is registered, and the data session brought up (drivers/modem/cellular.c)
  *
  * What is started is stopped: when the steps are over (unless modem_keep=1, and then when the run
  * ends), and on a panic's way back to the loader. More boot-args: modem_new=K, modem_pause=MS,
@@ -59,7 +59,7 @@
  *
  *   modem_share_off=1          that buffer not given to the modem at all
  *   modem_no_tftp=1            none of the services beside its file systems: no TFTP, no registry, no IPA handshake
- *   modem_ipa_fw=0             the IPA not made ready: its firmware not loaded (board/ipa_firmware.c, with its own switches)
+ *   modem_ipa_fw=0             the IPA not made ready: its firmware not loaded (drivers/modem/ipa_firmware.c, with its own switches)
  *
  * Nothing here writes a clock or changes a pin. One request goes to RPMh (the two rails), as
  * Linux's remoteproc makes it; the SIM is not touched, no call is made, no data session opened.
@@ -93,11 +93,11 @@
 #include <sys/board/qrtr.h>
 #include <sys/sysctl.h>
 
-/* What the Wi-Fi's DSP and this one both use (board/wifi.c). */
+/* What the Wi-Fi's DSP and this one both use (drivers/net/wifi.c). */
 
 static LCK_GRP_DECLARE(mpss_lock_group, "darwin-mpss");
 
-static bool ipa_loaded;                 /* the IPA's firmware runs (board/ipa_firmware.c) */
+static bool ipa_loaded;                 /* the IPA's firmware runs (drivers/modem/ipa_firmware.c) */
 
 #define STEPS                   11
 
@@ -114,7 +114,7 @@ DARWIN_DEFINE_SHARED_LOG(darwin_mpss_tell, leaving ? DARWIN_LOG_LOADER : DARWIN_
 #define tell(...)       darwin_mpss_tell(__VA_ARGS__)
 #define printf          darwin_mpss_say
 
-/* ---- what the kernel starts, hears and stops it with (board/remoteproc.h) ----------------------------- */
+/* ---- what the kernel starts, hears and stops it with (drivers/soc/remoteproc.h) ----------------------------- */
 
 /* One access is one plain "ldr" or "str" in a function of its own (board/mmio.h; a host test puts its model behind them) */
 #define DARWIN_MMIO_EXACT
@@ -143,7 +143,7 @@ DARWIN_DEFINE_SHARED_LOG(darwin_mpss_tell, leaving ? DARWIN_LOG_LOADER : DARWIN_
  * The modem's logic runs from the chip's CX rail and its own MSS (the RPMh resources cx.lvl and mss.lvl), which the
  * boot loader leaves at retention (16). Linux and Android ask for level 384 while a DSP boots, until it says it has
  * asked for its own (bit 2, "proxy-unvote"); the audio DSP, started without it, rang once and left "SFR Init: wdog or
- * kernel error suspected." in its last words (board/adsp.c).
+ * kernel error suspected." in its last words (drivers/soc/adsp.c).
  */
 static bool
 rails(uint32_t level)
@@ -184,8 +184,8 @@ step_survey(void)
 #define PAS_MPSS                4               /* TrustZone's number for a modem's image, on every SoC (dt: qcom,pas-id) */
 
 /*
- * The image (board/mdt_loader.h), from the small image or the phone's partitions, else from the root file system: once that is mounted, so
- * the steps wait for it. TrustZone is told that the whole of the modem's memory is the image's, as Linux tells it.
+ * The image (drivers/soc/mdt_loader.h), from the small image or the phone's partitions, else from the root file system: once that is
+ * mounted, so the steps wait for it. TrustZone is told that the whole of the modem's memory is the image's, as Linux tells it.
  */
 static struct darwin_mdt_image image = { .who = "mpss", .what = "the modem", .say = darwin_mpss_say, .loud = darwin_mpss_tell,
 	.trustzone = scm, .pas = PAS_MPSS, .whole_memory = true };
@@ -214,7 +214,7 @@ step_firmware(void)
 
 static LCK_MTX_DECLARE(dsp_lock, &mpss_lock_group);     /* the DSP being started or stopped */
 static bool rails_asked;                /* our request for its rails stands (until it asks for its own, or is shut down) */
-static bool buffer_shared;              /* the modem has been let into the buffer of board/rmtfs.c */
+static bool buffer_shared;              /* the modem has been let into the buffer of drivers/modem/rmtfs.c */
 static volatile bool ending;            /* darwin_mpss_stop() has begun: no link is taken up any more */
 
 /* ... for the parts of the driver that are files of their own: waited before, if the step is a new one (board/bringup.h) */
@@ -373,7 +373,7 @@ step_our_item(void)
 /*
  * Android's kernel (this phone, dmesg): the IPA's firmware first, then modem.mdt and its segments
  * into 0x8b800000..0x9ae00000, "Power/Clock ready", and QRTR's "ready" after that. Here the modem
- * is watched for as the audio DSP is (board/adsp.c, step 7): its SMP2P item, its doorbells, its
+ * is watched for as the audio DSP is (drivers/soc/adsp.c, step 7): its SMP2P item, its doorbells, its
  * "slave-kernel" word, and its last words in item 421 if it gives up.
  */
 static bool
@@ -439,9 +439,9 @@ static struct glink_channel glink_channels[CHANNELS] = {
 /* ---- QRTR: the modem's services, and ports of ours on its router ------------------------------------- */
 
 /*
- * The router is board/qrtr_router.c's; here is which link it is on. Of the modem's services the rest of the kernel takes NAS
- * and location (board/nas.c, board/loc.c) and what QMI helpers look up (board/qmi.c), through sys/board/qrtr.h. What we offer
- * the modem is below: its file systems, its files over TFTP, the service registry, the IPA's host side.
+ * The router is drivers/soc/qrtr_router.c's; here is which link it is on. Of the modem's services the rest of the kernel takes NAS
+ * and location (drivers/modem/nas.c, drivers/modem/loc.c) and what QMI helpers look up (drivers/soc/qmi.c), through sys/board/qrtr.h.
+ * What we offer the modem is below: its file systems, its files over TFTP, the service registry, the IPA's host side.
  */
 
 /* The link given up, and what the modem's files and questions came to while it was there. */
@@ -459,7 +459,7 @@ link_stop(void)
 	}
 }
 
-/* ---- what the modem asks of us: its services, each a file of its own (board/mpss.h) ------------------------- */
+/* ---- what the modem asks of us: its services, each a file of its own (drivers/modem/mpss.h) ------------------------- */
 
 /* All of them offered; the partitions and the registry's table are read in step 2, the buffer shared in step 7. */
 static bool
@@ -523,7 +523,7 @@ step_qrtr(void)
 	return qrtr.hellos != 0;
 }
 
-/* ---- step 11: the modem on its network (board/cellular.c) -------------------------------------------- */
+/* ---- step 11: the modem on its network (drivers/modem/cellular.c) -------------------------------------------- */
 
 static bool keep;                       /* the DSP and the link stay up while the system runs (modem_keep, modem=1) */
 

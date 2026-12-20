@@ -1,5 +1,5 @@
 /*
- * What the DSP may call in us over FastRPC: remotectl and apps_std (board/fastrpc_local.h).
+ * What the DSP may call in us over FastRPC: remotectl and apps_std (drivers/soc/fastrpc_local.h).
  *
  * The files are taken from the phone and never published; they are in the system image under fw/sensors/, at Android's paths, and
  * fw/sensors/manifest lists them, a path a line, sorted, relative to fw/sensors/: what makes directories of them.

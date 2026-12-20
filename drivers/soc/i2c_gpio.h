@@ -9,7 +9,7 @@
  * is not at rest when it is taken, nothing is driven. 100 kHz at most; a device may hold the clock
  * low until it is ready.
  *
- * The file that includes this one has rd() and wr() (board/mmio.h) and the pins (board/tlmm.h).
+ * The file that includes this one has rd() and wr() (board/mmio.h) and the pins (drivers/soc/tlmm.h).
  */
 #ifndef DARWIN_I2C_GPIO_H
 #define DARWIN_I2C_GPIO_H

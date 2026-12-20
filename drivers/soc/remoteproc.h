@@ -4,7 +4,8 @@
  * always-on processor and the calls to TrustZone its start is made of. Each said in the log in the same words, whichever processor it
  * is. The three drivers had it written out, the modem's after the audio DSP's after the Wi-Fi's.
  *
- * After Linux's drivers/remoteproc/qcom_q6v5.c and qcom_q6v5_pas.c. The image is board/mdt_loader.h's, the link board/glink.h's.
+ * After Linux's drivers/remoteproc/qcom_q6v5.c and qcom_q6v5_pas.c. The image is drivers/soc/mdt_loader.h's, the link
+ * drivers/soc/glink.h's.
  *
  * For one processor a file: what is here is that file's own (static). It gives, before this:
  *   BRINGUP_OF, printf ...  what board/bringup.h wants, and that file included
@@ -12,7 +13,7 @@
  *   leaving                 true on the way back to the loader, where nobody is waited for
  *   REMOTE, REMOTE_LOUD     "the modem", "THE MODEM"
  *   REMOTE_HOST             its number in the shared memory (the device tree's qcom,remote-pid)
- *   REMOTE_CLIENT           its number at the doorbells (board/ipc.h)
+ *   REMOTE_CLIENT           its number at the doorbells (drivers/soc/ipc.h)
  *   REMOTE_IMAGE            its image's name to the always-on processor ("modem")
  *   REMOTE_GLINK_BELL       true if nobody listens for its ring for GLINK yet (the boot chain does for the Wi-Fi DSP's)
  *   ITEM_SMP2P_OURS, ITEM_SMP2P_THEIRS, ITEM_CRASH_REASON   its items there (qcom,smem, qcom,smem-id)
@@ -158,10 +159,10 @@ static struct {
 	uint32_t said;                          /* how many have been written to the log */
 	uint64_t since;
 	bool rang;                              /* since the link's thread last looked; by interrupt only */
-	bool by_interrupt;                      /* its rings come to remote_rang(), and nobody here looks for them (board/ipcc.h) */
+	bool by_interrupt;                      /* its rings come to remote_rang(), and nobody here looks for them (drivers/soc/ipcc.h) */
 } doorbell;
 
-/* It has rung: the link's thread is woken (board/remoteproc_link.h). From the interrupt. */
+/* It has rung: the link's thread is woken (drivers/soc/remoteproc_link.h). From the interrupt. */
 static void
 remote_rang(uint32_t signal)
 {
@@ -203,7 +204,7 @@ doorbells(void)
 
 /* ---- the conversation of single words (SMP2P) ---------------------------------------------------------- */
 
-/* Our half of it (board/smp2p_side.h). Its doorbell is ours to ring once ipcc is mapped. */
+/* Our half of it (drivers/soc/smp2p_side.h). Its doorbell is ours to ring once ipcc is mapped. */
 static struct smp2p_side dsp = {
 	.us = SMEM_US, .them = REMOTE_HOST, .our_item = ITEM_SMP2P_OURS, .their_item = ITEM_SMP2P_THEIRS, .client = REMOTE_CLIENT,
 };
@@ -308,7 +309,7 @@ our_words_ready(const struct smp2p_word *words, uint32_t count)
 
 /* ---- the always-on processor, and TrustZone -------------------------------------------------------------- */
 
-/* A message to the always-on processor (board/soc.c), which has to hear of an image before it is started. */
+/* A message to the always-on processor (drivers/soc/soc.c), which has to hear of an image before it is started. */
 static bool __attribute__((unused))
 mailbox_send(const char *text)
 {
@@ -324,7 +325,7 @@ mailbox_send(const char *text)
 
 /*
  * The position RPMh takes for a rail asked for by level: the first at or above it in the list of the rail's levels, which the boot
- * loader's command database keeps (board/soc.c). -1: not found.
+ * loader's command database keeps (drivers/soc/soc.c). -1: not found.
  */
 static int __attribute__((unused))
 rail_position(const char *name, uint32_t level, uint32_t *address)
@@ -384,8 +385,8 @@ rails_ask(const char *const names[2], uint32_t level)
 }
 
 /*
- * One call, as Linux makes these: one that may be preempted (board/scm.h). What TrustZone returns, 0 or an error of its own, and a word
- * of answer.
+ * One call, as Linux makes these: one that may be preempted (drivers/soc/scm.h). What TrustZone returns, 0 or an error of its own, and
+ * a word of answer.
  */
 static int32_t __attribute__((unused))
 scm4(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t fourth,
