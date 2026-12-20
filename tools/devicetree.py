@@ -468,6 +468,10 @@ def from_dts(text, panel=None):
             ipc['aoss'] = only_reg(node)[0]
         if 'qcom,ipcc' in compatible and only_reg(node)[0]:
             ipc['ipcc'] = only_reg(node)[0]
+            # (a shared interrupt, <0 N FLAGS> or <GIC_SPI N FLAGS>, of which cells() leaves the numbers)
+            line = re.match(r'\s*<\s*(?:0|0x0+|GIC_SPI)\s+(\w+)\s', node.props.get('interrupts') or '')
+            if line and cells(f'<{line[1]}>'):
+                ipc['ipcc_interrupt'] = cells(f'<{line[1]}>')[0]
         if 'qcom,smem' in compatible:
             region = referred(tree, node.props.get('memory-region'))
             if region is not None and only_reg(region)[0]:
@@ -687,7 +691,7 @@ def from_dts(text, panel=None):
                 uses['volume_up'] = gpios
     wanted = ('aoss', 'ipcc', 'smem', 'smem_size', 'smem_lock')
     if all(key in ipc for key in wanted):
-        soc['ipc'] = {key: ipc[key] for key in wanted}
+        soc['ipc'] = {key: ipc[key] for key in wanted + ('ipcc_interrupt',) if key in ipc}
     elif ipc:
         notes.append('the way to the other processors was not all found (missing: ' +
                      ', '.join(k for k in wanted if k not in ipc) + '): [ipc] is left out; fill it in from '

@@ -20,9 +20,11 @@
 #ifndef DARWIN_REMOTEPROC_H
 #define DARWIN_REMOTEPROC_H
 
+#include <kern/sched_prim.h>
 #include "bringup.h"
 #include "board.h"
 #include "ipc.h"
+#include "ipcc.h"
 #include "mdt_loader.h"
 #include "scm.h"
 #include "soc.h"
@@ -154,7 +156,19 @@ static struct {
 	uint32_t glink, smp2p;                  /* its rings heard, by kind */
 	uint32_t said;                          /* how many have been written to the log */
 	uint64_t since;
+	bool rang;                              /* since the link's thread last looked; by interrupt only */
+	bool by_interrupt;                      /* its rings come to remote_rang(), and nobody here looks for them (board/ipcc.h) */
 } doorbell;
+
+/* It has rung: the link's thread is woken (board/remoteproc_link.h). From the interrupt. */
+static void
+remote_rang(uint32_t signal)
+{
+	doorbell.glink += signal == IPCC_GLINK;
+	doorbell.smp2p += signal == IPCC_SMP2P;
+	__atomic_store_n(&doorbell.rang, true, __ATOMIC_SEQ_CST);
+	thread_wakeup((event_t)&doorbell);
+}
 
 /*
  * Who has rung us: each pending ring of this processor's is read and told that it has been heard, which is what an interrupt handler
@@ -164,6 +178,9 @@ static struct {
 static void __attribute__((unused))
 doorbells(void)
 {
+	if (doorbell.by_interrupt && !leaving) {
+		return;                         /* (on the way back to the loader no interrupt comes any more) */
+	}
 	for (unsigned i = 0; i < 8; i++) {
 		uint32_t who = rd(ipcc.base + IPCC_RECEIVED);
 
@@ -416,7 +433,8 @@ remote_listen(void)
 	if (REMOTE_GLINK_BELL) {
 		put(&ipcc, "listened for", IPCC_ENABLE, REMOTE_CLIENT << 16 | IPCC_GLINK);
 	}
-	bzero(&doorbell, sizeof(doorbell));
+	doorbell.glink = doorbell.smp2p = doorbell.said = 0;
+	doorbell.by_interrupt = doorbell.by_interrupt || darwin_ipcc_listen(REMOTE_CLIENT, remote_rang) == 0;    /* (it may never have been let go of) */
 }
 
 /*
@@ -454,6 +472,10 @@ remote_stop(struct darwin_mdt_image *image)
 	wr(ipcc.base + IPCC_DISABLE, REMOTE_CLIENT << 16 | IPCC_SMP2P);
 	if (REMOTE_GLINK_BELL) {
 		wr(ipcc.base + IPCC_DISABLE, REMOTE_CLIENT << 16 | IPCC_GLINK);
+	}
+	if (doorbell.by_interrupt && !leaving) {
+		darwin_ipcc_unlisten(REMOTE_CLIENT);
+		doorbell.by_interrupt = false;
 	}
 	doorbells();
 	dsp_started = false;

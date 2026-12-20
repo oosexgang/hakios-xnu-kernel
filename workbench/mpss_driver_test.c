@@ -127,6 +127,8 @@ static struct darwin_board the_board = {
 	.modem = { .memory = 0x8b800000, .memory_size = 0x0f600000, .buffer = 0x9c700000 } };
 const struct darwin_board *darwin_board(void) { return &the_board; }
 #include "board/nas.c"
+#include "board/ipcc.c"
+#undef CLIENTS
 #include "board/glink.c"                  /* (the engine, for the link of mpss.c) */
 #include "board/soc.c"
 #include "board/qrtr_router.c"

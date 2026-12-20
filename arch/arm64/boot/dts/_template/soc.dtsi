@@ -143,6 +143,8 @@
 	ipc {
 		aoss = <0x0c300000>;            // the always-on processor's mailbox: qcom,qmp-mbox (Linux: qcom,aoss-qmp), its reg
 		ipcc = <0x00408000>;            // qcom,ipcc, its reg: what the processors ring each other through
+		ipcc-interrupt = <229>;         // its interrupts, <GIC_SPI 229 ...>: the number alone (may be left out: without it, and
+		                                // without ipcc_irq=1, the rings are looked for)
 		smem = <0x80900000>;            // the memory they share: the memory-region of the qcom,smem node
 		smem-size = <0x200000>;         // ... and its size
 		smem-lock = <0x01f43000>;       // the lock on it: hwlocks = <&tcsr_mutex N> of the qcom,smem node, which is
