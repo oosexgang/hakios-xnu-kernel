@@ -26,8 +26,9 @@ void darwin_test_wr(vm_offset_t address, uint32_t value) { rsc_model_wr(address,
 static unsigned database_maps, locks, unlocks;
 static uint32_t database_at, database_size;
 
+#define VM_WIMG_WCOMB           6
 vm_offset_t
-ml_io_map_wcomb(vm_offset_t phys, vm_size_t size)
+ml_io_map_unmappable(vm_offset_t phys, vm_size_t size, unsigned int flags __unused)
 {
 	if (phys != database_at || size != database_size) {
 		rsc.elsewhere++;
@@ -38,8 +39,6 @@ ml_io_map_wcomb(vm_offset_t phys, vm_size_t size)
 }
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
-void darwin_rpmh_lock(void) { locks++; }
-void darwin_rpmh_unlock(void) { unlocks++; }
 /* the CPU frequency driver's own quiet (board/cpufreq.c), asked for before DDR's */
 static unsigned cpufreq_quiesced;
 void darwin_cpufreq_quiesce(void);
@@ -50,6 +49,12 @@ void darwin_ddr_quiesce(void);
 #pragma GCC diagnostic ignored "-Wformat"
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
+/* (the service's locks, counted: of them only RPMh's is taken for a vote) */
+#undef lck_mtx_lock
+#undef lck_mtx_unlock
+#define lck_mtx_lock(lock)      (locks++, pthread_mutex_lock(&(lock)->mutex))
+#define lck_mtx_unlock(lock)    (unlocks++, pthread_mutex_unlock(&(lock)->mutex))
+#include "board/soc.c"
 #include "board/ddr.c"
 
 static int failures;

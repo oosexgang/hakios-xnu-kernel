@@ -23,6 +23,7 @@
 #include "kernel.h"
 #include "board.h"
 #include "cmd_db.h"
+#include "soc.h"
 #include "log.h"
 #include "mmio.h"
 #include "rpmh.h"
@@ -52,10 +53,9 @@ struct cmd_db_bcm {                             /* a BCM's auxiliary data (Linux
 static void
 ddr_look(void)
 {
-	/* (memory, not registers: mapped so that reads of any size and alignment are allowed) */
-	const struct cmd_db_header *db = (const struct cmd_db_header *)ml_io_map_wcomb(darwin_board()->rpmh.cmd_db, CMD_DB_SIZE);
+	const struct cmd_db_header *const db = darwin_soc_cmd_db();
 
-	if (!darwin_cmd_db_valid(db)) {
+	if (db == NULL) {
 		tell("ddr: no command database\n");
 		return;
 	}
@@ -138,40 +138,28 @@ ddr_slots(void)
 #define BCM_ACV_APPS            8
 #define DDR_REST                1024            /* the vote left for the loader (ddr_rest=N); see darwin_ddr_quiesce() */
 
-static vm_offset_t ddr_rsc;
 static uint32_t ddr_mc0, ddr_sh0, ddr_acv;
 static bool ddr_voted;
-
-/* (bsd/dev/board/input.c: the RPMh command slots are the touch driver's and the Wi-Fi's too) */
-extern void darwin_rpmh_lock(void);
-extern void darwin_rpmh_unlock(void);
 
 /* What RPMh is told for the bus clock manager of that name; 0: the command database has none. */
 static uint32_t
 cmd_db_address(const char *name)
 {
-	const struct cmd_db_header *db = (const struct cmd_db_header *)ml_io_map_wcomb(darwin_board()->rpmh.cmd_db, CMD_DB_SIZE);
-	const struct cmd_db_entry *entry = darwin_cmd_db_find(db, CMD_DB_SIZE, name, CMD_DB_BCM, NULL);
+	const struct cmd_db_entry *const entry = darwin_cmd_db_find(darwin_soc_cmd_db(), CMD_DB_SIZE, name, CMD_DB_BCM, NULL);
 
 	return entry != NULL ? entry->address : 0;
 }
 
-/* A request through command slot set 0, and the wait until RPMh has done it (board/rpmh.h); what went wrong is said, and returned. */
+/* A request to RPMh, and the wait until it has done it; what went wrong is said, and returned. */
 static const char *
-ddr_rpmh_send(const uint32_t *address, const uint32_t *data, unsigned count)
+ddr_rpmh_send(const uint32_t *address, const uint32_t *data, unsigned count, bool leaving)
 {
-	const char *problem = darwin_rpmh_send_rsc(ddr_rsc, darwin_board()->rpmh.tcs_offset, address, data, count);
+	const char *problem = darwin_soc_rpmh_ask(address, data, count, leaving);
 
 	if (problem != NULL) {
 		tell("ddr: RPMh: %s\n", problem);
 	}
 	return problem;
-}
-
-static bool
-ddr_rpmh_write(const uint32_t *address, const uint32_t *data, unsigned count)
-{
-	return ddr_rpmh_send(address, data, count) == NULL;
 }
 
 static const char *
@@ -180,7 +168,7 @@ ddr_vote(uint32_t vote)
 	uint32_t address[3] = { ddr_mc0, ddr_sh0, ddr_acv };
 	uint32_t data[3] = { BCM_VOTE(vote, vote), BCM_VOTE(vote, vote), BCM_VOTE(0, BCM_ACV_APPS) };
 
-	return ddr_rpmh_send(address, data, 3);
+	return ddr_rpmh_send(address, data, 3, false);
 }
 
 static void
@@ -197,10 +185,7 @@ ddr_raise(void)
 		tell("ddr: no vote (MC0 %#x, SH0 %#x, ACV %#x, vote %u)\n", ddr_mc0, ddr_sh0, ddr_acv, vote);
 		return;
 	}
-	ddr_rsc = ml_io_map(darwin_board()->rpmh.rsc, RSC_SIZE);
-	darwin_rpmh_lock();
 	problem = ddr_vote(vote);
-	darwin_rpmh_unlock();
 	/*
 	 * A request without an answer was triggered all the same, and may well be in force: it is given back at the run's end
 	 * like one that was answered (else the loader and the next kernel run with the memory at its top)
@@ -226,7 +211,7 @@ darwin_ddr_quiesce(void)
 	PE_parse_boot_argn("ddr_rest", &rest, sizeof(rest));
 	rest = MIN(rest, 0x3fff);
 	data[0] = data[1] = rest != 0 ? BCM_VOTE(rest, rest) : BCM_COMMIT;     /* 0: no request */
-	done = ddr_rpmh_write(address, data, 2);
+	done = ddr_rpmh_send(address, data, 2, true) == NULL;
 	tell("ddr: memory bandwidth vote %u for the loader: %s\n", rest, done ? "done" : "FAILED");
 }
 
