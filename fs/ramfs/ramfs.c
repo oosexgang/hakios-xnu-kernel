@@ -272,7 +272,7 @@ struct ramfs_slab {
 static LCK_MTX_DECLARE(ramfs_slab_lock, &ramfs_lck_grp);
 static struct ramfs_slab **ramfs_slabs;         /* by base, ascending */
 static uint32_t ramfs_nslabs, ramfs_slabs_room;
-_Atomic uint64_t ramfs_slab_bytes;              /* pageable memory held for pages (the kernel's memory report) */
+static _Atomic uint64_t ramfs_slab_bytes;              /* pageable memory held for pages (the kernel's memory report) */
 
 /* the slab holding ADDR, by its base (ramfs_slab_lock held) */
 static struct ramfs_slab *
@@ -2810,7 +2810,7 @@ ramfs_offtoblk(struct vnop_offtoblk_args *ap)
 #define VOPFUNC int (*)(void *)
 
 int(**ramfs_vnodeop_p)(void *);
-const struct vnodeopv_entry_desc ramfs_vnodeop_entries[] = {
+static const struct vnodeopv_entry_desc ramfs_vnodeop_entries[] = {
 	{ .opve_op = &vnop_default_desc, .opve_impl = (VOPFUNC)vn_default_error },
 	{ .opve_op = &vnop_lookup_desc, .opve_impl = (VOPFUNC)ramfs_lookup },
 	{ .opve_op = &vnop_create_desc, .opve_impl = (VOPFUNC)ramfs_create },

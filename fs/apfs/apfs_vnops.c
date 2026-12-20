@@ -1237,7 +1237,7 @@ apfs_vnop_pathconf(struct vnop_pathconf_args *ap)
 #define VOPFUNC int (*)(void *)
 
 int(**apfs_vnodeop_p)(void *);
-const struct vnodeopv_entry_desc apfs_vnodeop_entries[] = {
+static const struct vnodeopv_entry_desc apfs_vnodeop_entries[] = {
 	{ .opve_op = &vnop_default_desc, .opve_impl = (VOPFUNC)vn_default_error },
 	{ .opve_op = &vnop_ioctl_desc, .opve_impl = (VOPFUNC)apfs_vnop_ioctl },
 	{ .opve_op = &vnop_lookup_desc, .opve_impl = (VOPFUNC)apfs_vnop_lookup },
