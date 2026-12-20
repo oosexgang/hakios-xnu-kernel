@@ -17,7 +17,7 @@ static unsigned namesake_reads;
 static uint32_t engine[0x1000], clocks[0x60000 / 4];
 static unsigned touches, mappings, unexpected, pmic_reads, tx_commands, read_starts, rpmh_count;
 static unsigned loopbacks, rx_cancels;
-static unsigned rpmh_locks, spmi_locks, lock_at_return, power_steps;
+static unsigned spmi_locks, lock_at_return, power_steps;
 static bool in_return, silent, wrong_protocol, stuck_clock, stuck_tx, bad_reset, short_version, cc_version, garbled;
 /* the engine's clocks off until the driver votes for them, and its registers read meanwhile (none is to be: such a read
  * can hang the bus); the engine's command cancelled or aborted, and started */
@@ -67,8 +67,17 @@ extern char log_text[];
 #define CHECK(c, ...) do { if (!(c)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #c); \
 	fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 
-void darwin_rpmh_lock(void) { rpmh_locks++; lock_at_return += in_return; }
-void darwin_rpmh_unlock(void) { CHECK(rpmh_locks > 0, "RPMh lock balanced"); rpmh_locks--; }
+/* somebody holds RPMh's lock (board/soc.c's): the driver, there is nobody else */
+extern struct fake_lock darwin_rsc_lock;
+static bool
+rpmh_locked(void)
+{
+	if (!lck_mtx_try_lock(&darwin_rsc_lock)) {
+		return true;
+	}
+	lck_mtx_unlock(&darwin_rsc_lock);
+	return false;
+}
 void darwin_spmi_lock(void) { spmi_locks++; lock_at_return += in_return; }
 void darwin_spmi_unlock(void) { CHECK(spmi_locks > 0, "SPMI lock balanced"); spmi_locks--; }
 
@@ -385,7 +394,8 @@ darwin_test_wr(vm_offset_t address, uint32_t value)
 		return;
 	}
 	if (address >= rsc.base && address < rsc.base + 0x2a0) {
-		CHECK(in_return || rpmh_locks == 1, "RPMh serialized");
+		lock_at_return += in_return && rpmh_locked();
+		CHECK(in_return || rpmh_locked(), "RPMh serialized");
 		if (address == rsc.base + 0x14 && (value & 1u << 24)) {
 			for (unsigned i = 0; i < 16; i++) {
 				if (!(rsc.enabled & 1u << i)) {
@@ -418,13 +428,15 @@ darwin_test_wr(vm_offset_t address, uint32_t value)
 }
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { mappings++; return phys == unmapped ? 0 : phys; }
-vm_offset_t ml_io_map_wcomb(vm_offset_t phys __unused, vm_size_t size __unused) { mappings++; return (vm_offset_t)DB; }
+vm_offset_t ml_io_map_unmappable(vm_offset_t phys __unused, vm_size_t size __unused, unsigned int flags __unused) { mappings++; return (vm_offset_t)DB; }
+#define VM_WIMG_WCOMB 6
 
 #pragma GCC diagnostic ignored "-Wformat"
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 /* Avoid collisions with the model headers' rsc/model variables. */
+#include "board/soc.c"
 #include "board/bt_uart.c"
 
 /* the RAM disks' files (board/image.c in the kernel): the model's firmware, in the directory the board names */
@@ -899,7 +911,7 @@ main(int argc, char **argv)
 		CHECK(!spmi.past_the_table, "%u reads of the first bus's part of the tables", spmi.past_the_table);
 	}
 	CHECK(!unexpected && !spmi.elsewhere && !model.elsewhere && !rsc.elsewhere, "all traffic inside declared register models");
-	CHECK(!rsc.changed_while_sent && !spmi.denied && !rpmh_locks && !spmi_locks && canary_whole(), "shared transports and database intact");
+	CHECK(!rsc.changed_while_sent && !spmi.denied && !rpmh_locked() && !spmi_locks && canary_whole(), "shared transports and database intact");
 	fprintf(stderr, "%-20s %s\n", scenario, failures ? "FAILED" : "ok");
 	return failures ? 1 : 0;
 }
