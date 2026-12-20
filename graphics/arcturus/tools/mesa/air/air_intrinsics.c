@@ -24,7 +24,20 @@
 #include <string.h>
 
 #include "nir_builtin_builder.h"
+#include "nir_format_convert.h"
 #include "util/u_math.h"
+
+/* air.{pack,unpack}.unorm4x8.srgb: the sRGB curve on the three colours of V, its
+ * alpha as it is (pack_float_to_srgb_unorm4x8 and unpack_unorm4x8_srgb_to_float) */
+static nir_def *
+air_srgb_rgb(struct air_ctx *c, nir_def *v, bool encode)
+{
+   nir_def *rgb = nir_trim_vector(&c->b, v, 3);
+   rgb = encode ? nir_format_linear_to_srgb(&c->b, nir_fsat(&c->b, rgb))
+                : nir_format_srgb_to_linear(&c->b, rgb);
+   return nir_vec4(&c->b, nir_channel(&c->b, rgb, 0), nir_channel(&c->b, rgb, 1),
+                   nir_channel(&c->b, rgb, 2), nir_channel(&c->b, v, 3));
+}
 
 /* the dot-separated parts of an air.* name, after "air." */
 #define AIR_MAX_PARTS 8
@@ -727,6 +740,8 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
        * into four extract_u8 and a divide.
        */
       r = nir_unpack_unorm_4x8(&c->b, a[0]);
+      if (n->num >= 3 && !strcmp(n->part[2], "srgb"))
+         r = air_srgb_rgb(c, r, false);
       if (air_nir_bit_size(c, in->base.type) == 16)
          r = nir_f2f16(&c->b, r);
    } else if (!strcmp(op, "pack") && n->num >= 3 &&
@@ -2571,6 +2586,12 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       return true;
    }
 
+   /* a level query names no layer: every one has the same levels */
+   if (!strcmp(t.op, "lod")) {
+      ncoord -= t.is_array;
+      t.is_array = false;
+   }
+
    /* sample, gather, read: a texture instruction, or an image load */
    nir_def *coord = tex_coord_and_layer(c, in, &t, n, &arg, ncoord);
    if (!coord)
@@ -2769,6 +2790,12 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
          srcs[nsrc++] = (nir_tex_src){ .src_type = nir_tex_src_offset,
                                        .src = nir_src_for_ssa(nir_u2u32(&c->b, offset)) };
       op = nir_texop_tg4;
+   } else if (!strcmp(t.op, "lod")) {
+      /* calculate_clamped_lod and calculate_unclamped_lod: the two components
+       * of NIR's query, picked below */
+      op = nir_texop_lod;
+      dest_type = nir_type_float32;
+      dest_bits = 32;
    } else {
       /* read: a fetch by integer coordinate, with a level or a sample. Neither
        * has to be a constant -- read_texture_2d_ms is called with a computed
@@ -2825,6 +2852,12 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
    nir_builder_instr_insert(&c->b, &tex_instr->instr);
 
    nir_def *res = &tex_instr->def;
+   if (op == nir_texop_lod) {
+      res = nir_channel(&c->b, res, strstr(n->part[0], "unclamped") != NULL);
+      if (value_type->kind == AIR_TYPE_HALF)
+         res = nir_f2f16(&c->b, res);
+      nir_comps = 1;
+   }
    unsigned want = air_nir_components(value_type);
    if (want < nir_comps)
       res = nir_trim_vector(&c->b, res, want);
@@ -2948,6 +2981,8 @@ air_translate_call(struct air_ctx *c, const struct air_inst *in, const char *nam
                return false;
             if (v->bit_size != 32)
                v = nir_f2f32(&c->b, v);
+            if (x8 && un && n.num >= 3 && !strcmp(n.part[2], "srgb"))
+               v = air_srgb_rgb(c, v, true);
             nir_def *r = x8 ? (un ? nir_pack_unorm_4x8(&c->b, v) : nir_pack_snorm_4x8(&c->b, v))
                             : (un ? nir_pack_unorm_2x16(&c->b, v) : nir_pack_snorm_2x16(&c->b, v));
             air_set(c, &in->base, air_val_ssa(c, r));
@@ -2958,6 +2993,8 @@ air_translate_call(struct air_ctx *c, const struct air_inst *in, const char *nam
             return false;
          nir_def *r = x8 ? (un ? nir_unpack_unorm_4x8(&c->b, w) : nir_unpack_snorm_4x8(&c->b, w))
                          : (un ? nir_unpack_unorm_2x16(&c->b, w) : nir_unpack_snorm_2x16(&c->b, w));
+         if (x8 && un && n.num >= 3 && !strcmp(n.part[2], "srgb"))
+            r = air_srgb_rgb(c, r, false);
          const unsigned want = air_nir_bit_size(c, in->base.type);
          if (want == 16)
             r = nir_f2f16(&c->b, r);
