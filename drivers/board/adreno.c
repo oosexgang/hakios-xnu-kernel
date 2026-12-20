@@ -118,11 +118,8 @@
 
 static const struct adreno_board_profile *gpu_profile;
 
-static uint32_t last_step, skip_steps, pause_ms = 2200, fine, watch_seconds = 20;
-static uint32_t step;                   /* the one being performed */
+static uint32_t last_step, skip_steps, watch_seconds = 20;
 static uint32_t speed_bin;              /* which of the GPUs of this kind the fuses say this is (step 2) */
-static uint32_t newest_step;            /* the highest one asked for: the one that has not been seen to work */
-static char last_write[96] = "nothing written";
 static bool quiet;                      /* repeating accesses that have been announced and seen to work: say nothing */
 
 /*
@@ -158,39 +155,6 @@ rd8(vm_offset_t address)
 	return value;
 }
 #endif
-
-/* A stretch of registers; mapped when a step first needs it. */
-struct block {
-	const char *name;
-	uint32_t phys, size;
-	vm_offset_t base;
-};
-
-static void
-need(struct block *b)
-{
-	if (b->base == 0) {
-		printf("adreno: %s is at %#x\n", b->name, b->phys);
-		b->base = ml_io_map(b->phys, b->size);
-	}
-}
-
-/* Time for the loader to note what has just been said, where it is not yet known to be harmless. */
-static void
-hold(bool single_access)
-{
-	if (step == newest_step && pause_ms && (!single_access || fine)) {
-		sleep_ms(pause_ms);
-	}
-}
-
-/* What a step is about to do, in a line. */
-static void
-announce(const char *what)
-{
-	printf("adreno: step %u: %s\n", step, what);
-	hold(false);
-}
 
 /*
  * A register whose block has no clock does not answer: the load waits for ever and its core with it (on this SoC a
@@ -260,42 +224,11 @@ watch(const char *name, uint32_t phys)
 	watch_since = mach_absolute_time();
 }
 
-static uint32_t
-get(struct block *b, const char *name, uint32_t offset)
-{
-	uint32_t value;
-
-	need(b);
-	watch(b->name, b->phys + offset);
-	if (quiet) {
-		value = rd(b->base + offset);
-		watch(NULL, 0);
-		return value;
-	}
-	if (step == newest_step) {
-		printf("adreno: %u: about to read %s %s at %#x\n", step, b->name, name, b->phys + offset);
-		hold(true);
-	}
-	value = rd(b->base + offset);
-	watch(NULL, 0);
-	printf("adreno: %u: %s %s (%#x) = %#x\n", step, b->name, name, b->phys + offset, value);
-	return value;
-}
-
-static void
-put(struct block *b, const char *name, uint32_t offset, uint32_t value)
-{
-	need(b);
-	if (!quiet) {
-		printf("adreno: %u: about to write %s %s at %#x: %#x\n", step, b->name, name, b->phys + offset, value);
-		snprintf(last_write, sizeof(last_write), "step %u wrote %#x to %s %s at %#x", step, value, b->name, name,
-		    b->phys + offset);
-		hold(true);
-	}
-	watch(b->name, b->phys + offset);
-	wr(b->base + offset, value);
-	watch(NULL, 0);
-}
+#define BRINGUP_OF              "adreno"
+#define BRINGUP_SILENT          quiet
+#define BRINGUP_WATCH(what, physical)   watch((what), (physical))
+#define BRINGUP_WATCHED()               watch(NULL, 0)
+#include "bringup.h"                 /* the steps, and registers read and written in them */
 
 /* Set bits of a register unless they are set. Returns what the register holds afterwards. */
 static uint32_t
@@ -412,7 +345,7 @@ get8(struct block *b, const char *name, uint32_t offset)
 	uint32_t value;
 
 	need(b);
-	if (step == newest_step) {
+	if (step >= new_from) {
 		printf("adreno: %u: about to read %s %s at %#x (a byte)\n", step, b->name, name, b->phys + offset);
 		hold(true);
 	}
@@ -3147,7 +3080,7 @@ gpu_block_stop(void)
 	bool power_off = cx_ours;               /* (also where a step failed before the GMU had its memory: steps 5 to 12) */
 
 	step = 0;
-	newest_step = ~0u;
+	new_from = ~0u;
 	if (core_runs && core_is_on && !gpu_gx_lost) {
 		/* (what the core looks like when it is given back: a GMU that then does not answer may have its reasons here) */
 		printf("adreno: %u: the 3D core before it is stopped: status %#x, interrupts %#x, ring read up to %u of %u; the GMU "
@@ -4051,7 +3984,7 @@ darwin_gpu_recover(void)
 	}
 	gpu_recoveries++;
 	step = 0;                               /* (the steps are over: no line of theirs waits for the loader any more) */
-	newest_step = ~0u;
+	new_from = ~0u;
 
 	wr(gpu.base + CP_SQE_CNTL, 3);
 	wr(gmu.base + GMU_PWR_COL_KEEPALIVE, 1);
@@ -4245,7 +4178,7 @@ display_probe(void)
 	uint32_t saved_fine = fine, line, frame, shown, counting, frames[2], lines[2], bus;
 	uint64_t times[2];
 
-	step = newest_step = 0;
+	step = new_from = 0;
 	fine = 1;
 	disp_intf = (struct block){ "intf1", display->intf_page, 0x1000 };
 	announce("the display: has its clock controller its bus clock (gcc 0x127004; GCC answers always)");
@@ -4400,7 +4333,7 @@ display_probe(void)
 	}
 out:
 	fine = saved_fine;
-	newest_step = 0;
+	new_from = 0;
 }
 
 /*
@@ -4636,23 +4569,12 @@ darwin_adreno_init(void)
 		last_step = STEPS;
 	}
 	PE_parse_boot_argn("adreno_watch", &watch_seconds, sizeof(watch_seconds));
-	for (newest_step = last_step; newest_step > 0 && (skip_steps & 1u << newest_step); newest_step--) {
+	for (new_from = last_step; new_from > 0 && (skip_steps & 1u << new_from); new_from--) {
 	}
 
 	printf("adreno: steps up to %u, without those in mask %#x; step %u is the new one and waits %u ms %s\n", last_step,
-	    skip_steps, newest_step, pause_ms, fine ? "before every access" : "after each announcement");
-	for (step = 1; step <= last_step; step++) {
-		if (skip_steps & 1u << step) {
-			continue;
-		}
-		if (!steps[step - 1]()) {
-			printf("adreno: step %u: FAILED; the steps after it are not attempted\n", step);
-			failed = step;
-			break;
-		}
-		printf("adreno: step %u: done\n", step);
-		done = step;
-	}
+	    skip_steps, new_from, pause_ms, fine ? "before every access" : "after each announcement");
+	done = bringup_run(steps, last_step, skip_steps, &failed);
 	PE_parse_boot_argn("adreno_keep", &keep, sizeof(keep));
 	if (keep) {
 		if (done >= 21 && failed == 0 && core_runs) {        /* (step 22 asked for and failed: a core not to be kept) */

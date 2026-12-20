@@ -354,7 +354,7 @@ static void
 stale_stop_measures_ahb(void)
 {
 	phone();
-	step = newest_step = 4;
+	step = new_from = 4;
 	*reg(GPUCC + GPUCC_CX_GDSCR) = GDSC_POWER_ON;
 	*reg(GPUCC + GPUCC_CX_GMU_CBCR) = CBCR_ENABLE;
 	*reg(GPUCC + GPUCC_HUB_AON_CBCR) = CBCR_ENABLE;
@@ -378,7 +378,7 @@ static void
 stale_stop_without_ahb(void)
 {
 	phone();
-	step = newest_step = 4;
+	step = new_from = 4;
 	*reg(GPUCC + GPUCC_CX_GDSCR) = GDSC_POWER_ON;
 	*reg(GPUCC + GPUCC_CX_GMU_CBCR) = CBCR_ENABLE;
 	*reg(GPUCC + GPUCC_HUB_AON_CBCR) = CBCR_ENABLE;
@@ -427,7 +427,7 @@ static void
 stop_with_cx_not_ours(void)
 {
 	phone();
-	step = newest_step = 4;
+	step = new_from = 4;
 	*reg(GPUCC + GPUCC_CX_GDSCR) = 0;
 	*reg(GPUCC + GPUCC_CX_HW_CTRL) = GDSC_POWER_ON;         /* (on by the other register, which a collapse does not change here) */
 	CHECK(step_cx_power(), "step 4 goes on with CX as it is");
@@ -441,7 +441,7 @@ static void
 queues(void)
 {
 	phone();
-	step = newest_step = 17;
+	step = new_from = 17;
 	hfi = calloc(1, HFI_QUEUE_AT(HFI_QUEUES));
 	for (unsigned i = 0; i < HFI_QUEUES; i++) {
 		hfi->queue[i].words = HFI_QUEUE_WORDS;
