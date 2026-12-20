@@ -36,7 +36,7 @@
 #include "mpss.h"
 #include "option.h"
 #include "qmi_message.h"
-#include <sys/board/input.h>
+#include <sys/board/storage.h>
 #include "scm.h"
 #include "text.h"
 #include "time.h"

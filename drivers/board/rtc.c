@@ -38,7 +38,6 @@
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>
 #include <sys/board/drivers.h>
-#include <sys/board/input.h>        /* darwin_spmi_lock(): one transfer at a time with the other drivers of PMICs */
 #include <sys/errno.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>

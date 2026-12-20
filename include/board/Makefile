@@ -7,12 +7,16 @@ include $(MakeInc_cmd)
 include $(MakeInc_def)
 
 # The headers of the board's drivers that another part of the kernel includes as well, as <sys/board/NAME.h>: iokit/Kernel has the
-# programs' side of these. Nothing is installed: they are the kernel's own.
+# programs' side of these, osfmk the processors'. Nothing is installed: they are the kernel's own. (What osfmk includes may not include
+# <sys/types.h>: Mach has a dev_t and a clock_t of its own.)
 EXPORT_MI_LIST = \
 	battery.h \
+	cpu.h \
+	display.h \
 	drivers.h \
 	gpu.h \
-	loader.h
+	loader.h \
+	storage.h
 
 EXPORT_MI_DIR = sys/board
 

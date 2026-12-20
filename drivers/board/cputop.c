@@ -14,6 +14,7 @@
 #include <kern/thread.h>
 #include <kern/clock.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/cpu.h>
 #include <sys/board/loader.h>
 
 #define CPUTOP_PROCS            640
@@ -119,7 +120,6 @@ cputop_thread(void *arg __unused, wait_result_t w __unused)
 	}
 }
 
-void darwin_cputop_start(void);
 void
 darwin_cputop_start(void)
 {

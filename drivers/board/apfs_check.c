@@ -85,8 +85,8 @@
 #include <sys/vnode.h>
 #include <sys/vnode_if.h>
 #include <sys/vnode_internal.h>
+#include <sys/board/storage.h>
 #include <sys/board/drivers.h>
-#include <sys/board/input.h>
 #include <sys/sysctl.h>
 #include <pexpert/pexpert.h>
 #include <libkern/OSAtomic.h>
@@ -100,7 +100,6 @@
 #include "kernel.h"
 
 extern void apfs_stats_print(void);     /* bsd/miscfs/apfs/apfs_vfsops.c */
-extern void darwin_sparse_report(void);
 
 /* how memory stands, for the progress line (osfmk/vm, bsd/vfs) */
 extern unsigned int vm_page_free_count, vm_page_wire_count, memorystatus_available_pages;

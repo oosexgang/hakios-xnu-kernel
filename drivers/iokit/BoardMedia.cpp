@@ -20,9 +20,9 @@
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSString.h>
 #include <sys/errno.h>
+#include <sys/board/storage.h>
 
 /* (declared for C in board/ufs.c, which the IOKit side's include paths do not reach) */
-extern "C" int darwin_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, int major, int minor);
 
 class IOMedia : public IOService
 {

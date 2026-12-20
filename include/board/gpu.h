@@ -8,7 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/cdefs.h>
-#include <sys/types.h>
+#include <stddef.h>
 
 __BEGIN_DECLS
 /* ---- bsd/dev/board/adreno.c ---- */
@@ -46,6 +46,9 @@ void darwin_gpu_ib(uint64_t ib[2]);
 void darwin_gpu_report(const char *why);
 bool darwin_gpu_recover(void);
 void darwin_gpu_stop(void);
+/* Its clock as its own counter measures it, 0 while it is not up; and, once a minute, a line about how warm it is, if it is in use. */
+uint32_t darwin_adreno_core_mhz(void);
+void darwin_adreno_minute(void);
 
 /* ---- iokit/Kernel/BoardGPU.cpp ---- */
 

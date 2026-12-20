@@ -50,8 +50,8 @@
 #include <sys/proc.h>
 #include <sys/sysctl.h>
 #include <sys/uio.h>
+#include <sys/board/storage.h>
 #include <sys/board/drivers.h>
-#include <sys/board/input.h>
 #include <libkern/crc.h>
 #include <vm/memory_types.h>
 #include "kernel.h"
@@ -91,7 +91,6 @@
 #define UFS_VAR_FIRST      3145728ULL
 
 /* iokit/Kernel/BoardMedia.cpp: an IOMedia "disk0" of BYTES */
-extern int darwin_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, int major, int minor);
 #define UFS_VAR_MINOR      BLOCK_MAX_PARTS
 
 struct loader_block_part {

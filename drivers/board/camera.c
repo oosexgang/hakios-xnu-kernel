@@ -88,7 +88,6 @@
 #include <sys/board/drivers.h>
 #include <sys/board/audio.h>
 #include <sys/board/camera.h>
-#include <sys/board/input.h>
 
 #include "firmware.h"
 #include "kernel.h"

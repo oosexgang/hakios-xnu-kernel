@@ -59,6 +59,7 @@ psci_smp_boot_cpu(void)
 #include <pexpert/device_tree.h>
 #include <pexpert/arm64/board_config.h>
 #include <vm/pmap.h>
+#include <sys/board/cpu.h>
 #include <sys/board/loader.h>
 
 #if defined(GENERIC_PSCI_SMP)
@@ -521,9 +522,6 @@ psci_smp_cpu_sleep(void)
 
 uint64_t psci_sleep_wake_at;            /* mach_absolute_time() of a wake asked for, 0: none */
 
-extern bool darwin_buttons_power_down(void);
-extern volatile bool darwin_buttons_woke;
-extern bool darwin_sleep_alive(bool feed);
 extern void gic_v3_irq_sleep_enter(void);
 extern void gic_v3_irq_sleep_exit(void);
 extern uint64_t wake_abstime;

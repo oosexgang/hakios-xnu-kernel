@@ -55,6 +55,7 @@
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>
+#include <sys/board/cpu.h>
 #include <sys/board/drivers.h>
 #include <sys/board/input.h>
 #include <sys/systm.h>
@@ -299,7 +300,6 @@ button_unread(const struct peripheral *p, struct button *b)
  * lock, which no processor that has gone can be holding. A press wakes the system; the poll thread then says it, so that
  * the screen comes on (the press may be over by the time the thread runs again).
  */
-bool darwin_buttons_power_down(void);
 volatile bool darwin_buttons_woke;
 
 bool

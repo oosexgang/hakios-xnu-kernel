@@ -38,6 +38,7 @@
 #include <sys/errno.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
+#include <sys/board/display.h>
 #include <sys/board/motion.h>
 #include <sys/board/qrtr.h>
 
@@ -46,7 +47,6 @@
 #include "time.h"
 
 /* the panel's automatic brightness (board/backlight.c): the light sensor's every reading goes there */
-extern void darwin_als_report(uint32_t millilux, const char *source);
 
 #define QMI_SSC                 400u
 #define SSC_CONTROL             0x20u

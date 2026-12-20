@@ -55,6 +55,9 @@
 #include <sys/errno.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
+#include <sys/board/gpu.h>
+#include <sys/board/display.h>
+#include <sys/board/cpu.h>
 #include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 
@@ -63,13 +66,6 @@
 #include "cpufreq_hw.h"
 #include "thermal_core.h"
 #include "log.h"
-
-extern void darwin_backlight_set_cap(uint32_t level);
-extern uint32_t darwin_adreno_core_mhz(void);
-extern int darwin_scmi_perf_domain(unsigned domain, uint32_t *found, uint32_t *top);
-extern int darwin_scmi_perf_set(unsigned domain, uint32_t level);
-extern bool darwin_cpufreq_governed(unsigned group, uint32_t *top);     /* board/cpufreq.c: its governor sets this group's row */
-extern void darwin_cpufreq_cap(unsigned group, uint32_t row);           /* ... no higher than this */
 
 #define say darwin_say
 

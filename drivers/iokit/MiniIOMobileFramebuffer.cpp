@@ -30,6 +30,8 @@
 #include <pexpert/pexpert.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
+#include <sys/board/display.h>
+#include <sys/board/cpu.h>
 #include <sys/board/loader.h>
 #include <sys/board/drivers.h>
 
@@ -174,7 +176,6 @@ static TUNABLE(uint32_t, gRefreshHz, "fb_hz", kFBRefreshHz);
  */
 static TUNABLE(uint32_t, gCalmHz, "fb_calm_hz", 60);
 #define CALM_AFTER_MS   3000                            /* (a list let go of runs on for two seconds) */
-extern "C" uint64_t darwin_touched_at(void);            /* board/cpufreq.c */
 static TUNABLE(uint32_t, gOnTheBeat, "fb_beat", 0);
 /*
  * Boot-arg fb_double=1: the frame is scaled into a copy in ordinary memory first and copied to the
@@ -213,8 +214,6 @@ static TUNABLE(uint32_t, gYUV, "fb_yuv", 1);
  * (the display driver's fps lines, 25 November). So 0 by default now; fb_small=1 binds them to the A55s again.
  */
 static TUNABLE(uint32_t, gSmallCores, "fb_small", 0);
-extern "C" unsigned darwin_slow_cores(void);           /* osfmk/arm64/psci_smp.c */
-extern "C" int darwin_bind_slow_core(unsigned n);
 
 static void
 bindDrawer(unsigned index, const char * who)
@@ -290,8 +289,6 @@ static TUNABLE(uint32_t, gFlip, "fb_flip", 1);
  */
 static TUNABLE(uint32_t, gScanout, "fb_scanout", 1);
 #define INTF_INTR_CLEAR         0x1c8
-extern "C" void darwin_mmio_watch(const char * name, uint32_t phys);
-extern "C" void darwin_cpufreq_frame(void);   /* board/adreno.c: "THE BUS HUNG" */
 #define CTL_INTF_FLUSH          0x110
 #define CTL_FLUSH_INTF          (1u << 31)              /* (dpu_hw_ctl.c: INTF_IDX, with CTL_INTF_FLUSH's bit for the interface) */
 class IOMobileFramebuffer;
@@ -335,9 +332,6 @@ recStep(void)
  * The model: a readout began at `start` (the counter said `frame`), they come every `period`, and a
  * line takes `line_ticks` to read out. It is kept up to date from the counters (scanObserve()).
  */
-extern "C" bool darwin_display_scan_start(void);
-extern "C" bool darwin_display_scan(uint32_t * frame, uint32_t * line);
-extern "C" bool darwin_display_scan_video(void);
 static TUNABLE(uint32_t, gScan, "fb_scan", 1);
 /* fb_scan_lead=US: the first lead from a frame's start to its target, 1000 to 8000 microseconds (default 2000) */
 static TUNABLE(uint32_t, gScanLeadUs, "fb_scan_lead", 2000);
@@ -443,9 +437,6 @@ struct rec_frame {
  * and darkened on its way to the panel, so that a new level can be shown at once from that copy, also
  * when no new frame comes.
  */
-extern "C" bool darwin_backlight_soft(void);
-extern "C" uint32_t darwin_backlight_dim(void);
-extern "C" void darwin_backlight_set_redraw(void (*redraw)(void));
 
 static inline uint32_t
 dimPixel(uint32_t pixel, uint32_t dim)
