@@ -176,7 +176,7 @@
 
 #include "kernel.h"
 #include "scm.h"
-#include "smmu.h"
+#include "smmu_space.h"
 #include "cache.h"
 #include "board.h"
 #include "time.h"
@@ -1264,7 +1264,7 @@ scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uin
  * image is gone: it was told of one by us, or by the kernel that left the DSP running.
  */
 static void radio_space_off(void);
-static void radio_stream_to_fault(void);
+static void radio_space_refuse(void);
 
 static bool
 dsp_shutdown(const char *why)
@@ -1293,7 +1293,7 @@ dsp_shutdown(const char *why)
 		/* (the radio may still be in mission mode, its receive buffers in memory that is not ours once the run is over: its
 		 * stream is sent to fault, not given back to translation that goes on, nor to the pass-through it was found in) */
 		if (ours) {
-			radio_stream_to_fault();
+			radio_space_refuse();
 		}
 		return false;
 	}
@@ -1841,7 +1841,7 @@ darwin_wifi_file(const char *name, uint64_t *size)
 	return image_file(name, size);
 }
 
-static void radio_space_faults(void);
+static void radio_space_look(void);
 
 /*
  * With wifi_lx: ath11k itself in place of the stand-in. Its qmi.c has the exchange, core.c asks
@@ -1927,7 +1927,7 @@ step_driver(uint32_t how)
 	    "hand the firmware to ath11k itself: its own exchange up to mission mode; the radio's registers are neither read "
 	    "nor written (wifi_lx=1), and nothing is written but datagrams");
 	error = darwin_lx_start();
-	radio_space_faults();
+	radio_space_look();
 	printf("wifi: %u: the driver's start returns %d\n", step, error);
 	return error == 0;
 }
@@ -2187,18 +2187,14 @@ smmu_look(void)
 
 /*
  * The boot chain sets nothing up for the radio's stream, and a stream nobody matches faults
- * (smmu_look()): before the radio can be given the address of a ring, the stream needs a match
- * register, a translation context and page tables, as board/adreno.c makes them in the GPU's
- * own SMMU -- there are the formats and the order of programming, and what the hypervisor does
- * with the global registers. Here they are found rather than known: the first match register
- * that is not valid, and the lowest context that no valid match register sends a stream
- * through and that is not switched on (Linux, too, takes the lowest free ones, on top of what
- * the boot chain left: dt "qcom,skip-init").
+ * (smmu_look()): before the radio can be given the address of a ring, it needs a space of its own
+ * (board/smmu_space.h): a match register, a translation context and page tables, the free ones
+ * looked for on top of what the boot chain left (dt "qcom,skip-init").
  *
  * The radio's addresses are where Android's tree puts them (dt: qcom,iommu-dma-addr-pool of
  * qcom,wcn6750: 256 MB from 0xa0000000), handed out upwards and never taken back; its faults
  * are recorded and do not stop it (dt: qcom,iommu-faults "stall-disable", "HUPCF"), and nobody
- * takes their interrupt: radio_space_faults() looks.
+ * takes their interrupt: radio_space_look() does.
  *
  * Everything written is put back when the DSP has been stopped, and on the way back to the
  * loader after a panic (radio_space_off()). A kernel that ends otherwise (or with wifi_dirty=1)
@@ -2214,13 +2210,6 @@ smmu_look(void)
  */
 #define RADIO_ADDRESSES         (darwin_board()->wifi.radio_addresses ? darwin_board()->wifi.radio_addresses : 0xa0000000ull)
 #define RADIO_ADDRESSES_SIZE    0x10000000u
-#define RADIO_TABLES            32              /* of 4K: the root, one of the second level, and 2 MB of addresses each other */
-#define RADIO_PTE               (3ull | 1ull << 6 | 2ull << 8 | 1ull << 10 | 1ull << 11) /* a page; for requests of either
-	                                                                                  * privilege; shared, accessed, not
-	                                                                                  * global: Linux's for a device */
-#define RADIO_PTE_DEVICE        (RADIO_PTE | 2ull << 2 | 1ull << 53 | 1ull << 54)  /* ... a device's registers: Linux's
-	                                                                                  * IOMMU_MMIO (MAIR entry 2), never
-	                                                                                  * executed */
 /*
  * Where the radio raises an interrupt by writing (its "MSI"): resource "msi_addr" of the device
  * tree's node for it, a register of the GIC that raises the SPI whose number is written; the
@@ -2228,280 +2217,60 @@ smmu_look(void)
  */
 #define RADIO_MSI_REGISTER      (darwin_board()->wifi.msi_register ? darwin_board()->wifi.msi_register : 0x17a10040ull)
 #define RADIO_FIRST_SPI         768u
-#define PTE_ADDRESS             0x0000fffffffff000ull
-#define SMMU_SGFSYNR0           0x050
-/* on; faults recorded, no interrupt, and a fault does not hold up the requests after it */
-#define SMMU_SCTLR_ON           (1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 8 | 1u << 12)
 
+static struct darwin_smmu_space radio_space = { .who = "wifi", .say = say, .loud = tell, .streams = 1, .take_over = true };
 static struct {
 	uint32_t wanted;                /* wifi_smmu */
-	bool found, on;
-	uint32_t page, pages;           /* of the SMMU's registers: a page's size, and how many before the contexts' */
-	uint32_t match, context;        /* the stream match register and the context taken for the radio */
-	uint32_t old_smr, old_s2cr, old_sctlr;
-	bool left_over;                 /* the match register (and its context) a kernel before left for the stream, taken over */
-	vm_offset_t tables;             /* RADIO_TABLES of them, the root first */
-	uint32_t table_count;
 	uint64_t next;                  /* of the radio's addresses, the first not handed out (from RADIO_ADDRESSES) */
-} radio_space;
-static struct block apps_smmu_second = { "apps smmu", 0, 0x1000 };              /* the second page: a word per context */
-static struct block apps_smmu_context = { "apps smmu, the radio's context", 0, 0x1000 };
+} radio_memory;
 
-static uint64_t *
-radio_table(uint32_t n)
-{
-	return (uint64_t *)(radio_space.tables + 4096 * n);
-}
-
-/* The table an entry of a higher table leads to; made if the entry is empty. */
-static uint64_t *
-radio_next(uint64_t *entry)
-{
-	uint64_t *table;
-
-	if (*entry & 1) {
-		for (uint32_t i = 0; i < radio_space.table_count; i++) {
-			if (kvtophys((vm_offset_t)radio_table(i)) == (*entry & PTE_ADDRESS)) {
-				return radio_table(i);
-			}
-		}
-		return NULL;
-	}
-	if (radio_space.table_count == RADIO_TABLES) {
-		return NULL;
-	}
-	table = radio_table(radio_space.table_count++);
-	*entry = kvtophys((vm_offset_t)table) | 3;
-	return table;
-}
-
-/* Our memory at `physical` behind the radio's addresses from `address` on; the SMMU reads the tables from memory. */
-static bool
-radio_enter(uint64_t address, uint64_t physical, uint64_t size, uint64_t attributes)
-{
-	if (radio_space.tables == 0) {
-		if (kmem_alloc(kernel_map, &radio_space.tables, round_page(4096 * RADIO_TABLES), KMA_KOBJECT | KMA_ZERO | KMA_DATA,
-		    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-			return false;
-		}
-		radio_space.table_count = 1;
-	}
-	for (uint64_t offset = 0; offset < size; offset += 4096) {
-		uint64_t at = address + offset, *level2 = radio_next(&radio_table(0)[at >> 30 & 0x1ff]);
-		uint64_t *level3 = level2 == NULL ? NULL : radio_next(&level2[at >> 21 & 0x1ff]);
-
-		if (level3 == NULL) {
-			printf("wifi: %u: no page table left for the radio's %#llx\n", step, at);
-			return false;
-		}
-		level3[at >> 12 & 0x1ff] = (physical + offset) | attributes;
-	}
-	darwin_cache_flush(radio_space.tables, radio_space.tables + 4096 * RADIO_TABLES);
-	darwin_barrier();
-	return true;
-}
-
-/*
- * Which match register and which context are free; nothing is written. Or the ones a kernel
- * before left for the radio's stream (see above): the stream is then sent to fault at once,
- * and they are taken as they are.
- */
+/* Where the radio's space is to be in the SMMU; with darwin_smmu_lock held, like what follows it. */
 static bool
 radio_space_find(void)
 {
-	bool used[256] = { false };
-	uint32_t scr0 = get(&apps_smmu, "scr0", SMMU_SCR0), idr0 = get(&apps_smmu, "idr0", SMMU_IDR0);
-	uint32_t idr1 = get(&apps_smmu, "idr1", SMMU_IDR1), matches = idr0 & 0xff, contexts = idr1 & 0xff;
-	uint32_t sees = 1u << 31 | RADIO_STREAM_MASK << 16 | RADIO_STREAM, covering = ~0u, left_context = ~0u;
-
-	if (scr0 & 1u << 3) {
-		printf("wifi: %u: this SMMU numbers its streams with 16 bits, which nothing here is written for\n", step);
-		return false;
-	}
-	radio_space.page = idr1 >> 31 ? 0x10000 : 0x1000;
-	radio_space.pages = 2u << (idr1 >> 28 & 7);
-	if (2 * radio_space.pages * radio_space.page != 0x100000) {    /* dt: "reg" of apps-smmu */
-		printf("wifi: %u: the SMMU says it has 2 x %u pages of %#x bytes, which is not the megabyte the device tree gives "
-		    "it: its contexts are not looked for\n", step, radio_space.pages, radio_space.page);
-		return false;
-	}
-	radio_space.match = ~0u;
-	for (uint32_t n = 0; n < matches && SMMU_SMR(n) < 0xc00; n++) {
-		uint32_t smr = rd(apps_smmu.base + SMMU_SMR(n)), s2cr = rd(apps_smmu.base + SMMU_S2CR(n));
-
-		if (smr >> 31) {
-			printf("wifi: %u: match register %u is in use: stream %#x mask %#x, s2cr %#x\n", step, n, smr & 0x7fff,
-			    smr >> 16 & 0x7fff, s2cr);
-			used[s2cr & 0xff] = true;
-			if (((smr ^ RADIO_STREAM) & ~(smr >> 16 | RADIO_STREAM_MASK) & 0x7fff) == 0 && covering == ~0u) {
-				covering = n;
-				radio_space.old_smr = smr;
-				radio_space.old_s2cr = s2cr;
-			}
-		} else if (radio_space.match == ~0u && covering == ~0u) {
-			radio_space.match = n;
-			radio_space.old_smr = smr;
-			radio_space.old_s2cr = s2cr;
-		}
-	}
-	if (covering != ~0u && radio_space.old_smr != sees) {
-		printf("wifi: %u: MATCH REGISTER %u COVERS THE RADIO'S STREAM already, and not as this would set it: it is "
-		    "somebody's, and nothing is written\n", step, covering);
-		return false;
-	}
-	if (covering != ~0u) {
-		printf("wifi: %u: MATCH REGISTER %u IS THE RADIO'S ALREADY (smr %#x, s2cr %#x), left by a kernel before this one: the "
-		    "stream is sent to fault, and the register taken over\n", step, covering, radio_space.old_smr,
-		    radio_space.old_s2cr);
-		put(&apps_smmu, "s2cr", SMMU_S2CR(covering), 2u << 16);
-		radio_space.match = covering;
-		radio_space.left_over = true;
-		if ((radio_space.old_s2cr >> 16 & 3) == 0 && (radio_space.old_s2cr & 0xff) < contexts) {
-			left_context = radio_space.old_s2cr & 0xff;     /* (its context with it: taken as one nobody's stream used) */
-		}
-	}
-	for (radio_space.context = 0; radio_space.context < contexts && used[radio_space.context]; radio_space.context++) {
-	}
-	radio_space.context = left_context != ~0u ? left_context : radio_space.context;
-	if (radio_space.match == ~0u || radio_space.context >= contexts) {
-		printf("wifi: %u: the SMMU has no match register or no context left\n", step);
-		radio_space.left_over = false;          /* (one taken over is left as it is now: faulting) */
-		return false;
-	}
-	apps_smmu_second.phys = apps_smmu.phys + radio_space.page;
-	apps_smmu_context.phys = apps_smmu.phys + (radio_space.pages + radio_space.context) * radio_space.page;
-	printf("wifi: %u: %s: match register %u (smr %#x, s2cr %#x) and context %u, whose registers are at %#x; the SMMU's "
-	    "pages are of %#x bytes, %u before the contexts'\n", step, radio_space.left_over ? "taken over" : "free",
-	    radio_space.match, radio_space.old_smr, radio_space.old_s2cr, radio_space.context, apps_smmu_context.phys,
-	    radio_space.page, radio_space.pages);
-	get(&apps_smmu_second, "cbar", SMMU_CBAR(radio_space.context));
-	get(&apps_smmu_second, "cba2r", SMMU_CBA2R(radio_space.context));
-	radio_space.old_sctlr = get(&apps_smmu_context, "sctlr", SMMU_CB_SCTLR);
-	get(&apps_smmu_context, "ttbr0, low", SMMU_CB_TTBR0);
-	get(&apps_smmu_context, "fsr", SMMU_CB_FSR);
-	if ((radio_space.old_sctlr & 1) && radio_space.context != left_context) {
-		printf("wifi: %u: CONTEXT %u IS SWITCHED ON although no stream is sent through it: it is somebody's, and is left "
-		    "alone\n", step, radio_space.context);
-		radio_space.left_over = false;
-		return false;
-	}
-	radio_space.found = true;
-	return true;
+	radio_space.stream[0].id = RADIO_STREAM;
+	radio_space.stream[0].mask = RADIO_STREAM_MASK;
+	return darwin_smmu_find(&radio_space);
 }
 
-/* What the SMMU has recorded of requests of the radio's that it could not serve. */
-static void
-radio_space_faults(void)
-{
-	uint32_t status, global;
-
-	if (!radio_space.on) {
-		return;
-	}
-	status = rd(apps_smmu_context.base + SMMU_CB_FSR);
-	global = rd(apps_smmu.base + SMMU_SGFSR);
-	if ((status & SMMU_FSR_ALL) == 0 && global == 0) {
-		printf("wifi: %u: the SMMU has refused the radio nothing (context %u: fsr %#x; sgfsr 0)\n", step, radio_space.context,
-		    status);
-		return;
-	}
-	tell("wifi: %u: THE SMMU HAS REFUSED A REQUEST: context %u: status %#x, address %#llx, syndrome %#x; the SMMU as a whole: "
-	    "status %#x, syndromes %#x %#x (the second names the stream)\n", step, radio_space.context, status,
-	    (uint64_t)rd(apps_smmu_context.base + SMMU_CB_FAR + 4) << 32 | rd(apps_smmu_context.base + SMMU_CB_FAR),
-	    rd(apps_smmu_context.base + SMMU_CB_FSYNR0), global, rd(apps_smmu.base + SMMU_SGFSYNR0),
-	    rd(apps_smmu.base + SMMU_SGFSYNR1));
-}
-
-/* The radio's stream through a context with our tables. */
 static bool
 radio_space_on(void)
 {
-	uint32_t smr = SMMU_SMR(radio_space.match), s2cr = SMMU_S2CR(radio_space.match), sees = 1u << 31 | RADIO_STREAM_MASK << 16 |
-	    RADIO_STREAM;
-	uint64_t root = kvtophys(radio_space.tables) | (uint64_t)radio_space.context << 48;     /* tagged with the context's number */
-
-	printf("wifi: %u: THE SMMU IS ABOUT TO BE WRITTEN: context %u gets page tables of ours (root %#llx) and is switched on, and "
-	    "match register %u sends stream %#x mask %#x through it; before: smr %#x, s2cr %#x, the context's sctlr %#x\n", step,
-	    radio_space.context, root & PTE_ADDRESS, radio_space.match, RADIO_STREAM, RADIO_STREAM_MASK, radio_space.old_smr,
-	    radio_space.old_s2cr, radio_space.old_sctlr);
 	sleep_ms(pause_ms);
-	put(&apps_smmu_context, "sctlr", SMMU_CB_SCTLR, 0);
-	put(&apps_smmu_second, "cba2r", SMMU_CBA2R(radio_space.context), SMMU_CBA2R_64_BIT);
-	put(&apps_smmu_second, "cbar", SMMU_CBAR(radio_space.context), SMMU_CBAR_STAGE_1);
-	put(&apps_smmu_context, "tcr2", SMMU_CB_TCR2, SMMU_TCR2);
-	put(&apps_smmu_context, "tcr", SMMU_CB_TCR, SMMU_TCR_39_BITS);
-	put(&apps_smmu_context, "ttbr0, low", SMMU_CB_TTBR0, (uint32_t)root);
-	put(&apps_smmu_context, "ttbr0, high", SMMU_CB_TTBR0 + 4, (uint32_t)(root >> 32));
-	put(&apps_smmu_context, "ttbr1, low", SMMU_CB_TTBR1, 0);
-	put(&apps_smmu_context, "ttbr1, high", SMMU_CB_TTBR1 + 4, 0);
-	put(&apps_smmu_context, "mair0", SMMU_CB_MAIR0, SMMU_MAIR0);
-	put(&apps_smmu_context, "mair1", SMMU_CB_MAIR1, 0);
-	put(&apps_smmu_context, "fsr", SMMU_CB_FSR, SMMU_FSR_ALL);
-	put(&apps_smmu_context, "tlbiasid", SMMU_CB_TLBIASID, radio_space.context);
-	put(&apps_smmu_context, "tlbsync", SMMU_CB_TLBSYNC, 1);
-	for (unsigned ms = 0; rd(apps_smmu_context.base + SMMU_CB_TLBSTATUS) & 1; ms++) {
-		if (ms == 100) {
-			printf("wifi: %u: the SMMU does not finish forgetting old translations\n", step);
-			return false;
-		}
-		sleep_ms(1);
-	}
-	put(&apps_smmu_context, "sctlr", SMMU_CB_SCTLR, SMMU_SCTLR_ON);
-	radio_space.on = true;                  /* (from here on there is something to take back) */
-	put(&apps_smmu, "s2cr", s2cr, radio_space.context);
-	put(&apps_smmu, "smr", smr, sees);
+	return darwin_smmu_on(&radio_space);
+}
 
-	/* the global ones are the hypervisor's to grant: see what it made of them */
-	if (get(&apps_smmu, "smr", smr) != sees || (get(&apps_smmu, "s2cr", s2cr) & 0x300ff) != radio_space.context ||
-	    (get(&apps_smmu_second, "cbar", SMMU_CBAR(radio_space.context)) & 0x30000) != (SMMU_CBAR_STAGE_1 & 0x30000) ||
-	    !(get(&apps_smmu_context, "sctlr", SMMU_CB_SCTLR) & 1) ||
-	    get(&apps_smmu_context, "ttbr0, low", SMMU_CB_TTBR0) != (uint32_t)root ||
-	    get(&apps_smmu_context, "ttbr0, high", SMMU_CB_TTBR0 + 4) != (uint32_t)(root >> 32)) {
-		printf("wifi: %u: THE SMMU DID NOT TAKE WHAT WAS WRITTEN: stream %#x is not going through context %u\n", step,
-		    RADIO_STREAM, radio_space.context);
-		return false;
-	}
-	get(&apps_smmu_context, "tcr", SMMU_CB_TCR);
-	get(&apps_smmu_context, "tcr2", SMMU_CB_TCR2);
-	get(&apps_smmu_second, "cba2r", SMMU_CBA2R(radio_space.context));
-	get(&apps_smmu, "sgfsr", SMMU_SGFSR);
-	printf("wifi: %u: THE RADIO'S STREAM GOES THROUGH CONTEXT %u of the SMMU, with our page tables\n", step, radio_space.context);
-	radio_space_faults();
-	return true;
+/* What the SMMU has refused the radio. */
+static void
+radio_space_look(void)
+{
+	lck_mtx_lock(&darwin_smmu_lock);
+	(void)darwin_smmu_faults(&radio_space, "so far");
+	lck_mtx_unlock(&darwin_smmu_lock);
 }
 
 /* The radio's stream to fault, its match left: whatever the radio still reaches for is neither translated nor passed through */
 static void
-radio_stream_to_fault(void)
+radio_space_refuse(void)
 {
-	if (!radio_space.on) {
-		return;
+	if (radio_space.on) {
+		printf("wifi: %u: the radio's stream is sent to fault (context %u): what it still reaches for goes nowhere\n", step,
+		    radio_space.context);
+		darwin_smmu_refuse(&radio_space);
 	}
-	printf("wifi: %u: the radio's stream is sent to fault (context %u): what it still reaches for goes nowhere\n", step,
-	    radio_space.context);
-	put(&apps_smmu, "s2cr", SMMU_S2CR(radio_space.match), 2u << 16);
 }
 
-/*
- * The stream goes nowhere again, and the context translates nothing: as they were found, or, if
- * a kernel before left them for the stream, invalid, faulting and off.
- */
+/* The stream goes nowhere again. On the way back to the loader no lock is taken. */
 static void
 radio_space_off(void)
 {
-	if (!radio_space.on && !radio_space.left_over) {
-		return;
+	if (!leaving) {
+		lck_mtx_lock(&darwin_smmu_lock);
 	}
-	radio_space_faults();
-	printf("wifi: %u: the radio's stream and context %u of the SMMU are put back %s\n", step, radio_space.context,
-	    radio_space.left_over ? "invalid and off (a kernel before left them)" : "as they were found");
-	put(&apps_smmu, "smr", SMMU_SMR(radio_space.match), radio_space.left_over ? 0 : radio_space.old_smr);
-	put(&apps_smmu, "s2cr", SMMU_S2CR(radio_space.match), radio_space.left_over ? 2u << 16 : radio_space.old_s2cr);
-	put(&apps_smmu_context, "sctlr", SMMU_CB_SCTLR, radio_space.left_over ? 0 : radio_space.old_sctlr);
-	get(&apps_smmu, "smr", SMMU_SMR(radio_space.match));
-	get(&apps_smmu, "s2cr", SMMU_S2CR(radio_space.match));
-	get(&apps_smmu_context, "sctlr", SMMU_CB_SCTLR);
-	radio_space.on = radio_space.left_over = false;
+	darwin_smmu_off(&radio_space);
+	if (!leaving) {
+		lck_mtx_unlock(&darwin_smmu_lock);
+	}
 }
 
 /*
@@ -2511,49 +2280,41 @@ radio_space_off(void)
 static bool
 radio_map(uint64_t physical, uint64_t size, uint64_t attributes, unsigned long long *address)
 {
+	bool shown = false;
+
 	/* (the size is the radio's driver's: held to the space before it is rounded or added, which could wrap) */
 	if (size > RADIO_ADDRESSES_SIZE) {
 		return false;
 	}
 	size = (size + 4095) & ~4095ull;
-	if (size > RADIO_ADDRESSES_SIZE - radio_space.next) {
+	if (size > RADIO_ADDRESSES_SIZE - radio_memory.next) {
 		return false;
 	}
-	*address = RADIO_ADDRESSES + radio_space.next;
-	radio_space.next += size;
+	*address = RADIO_ADDRESSES + radio_memory.next;
+	radio_memory.next += size;
 	if (whole) {
-		radio_space.wanted = 2;
+		radio_memory.wanted = 2;
 	}
-	if (radio_space.wanted != 2) {
+	if (radio_memory.wanted != 2) {
 		printf("wifi: %u: THE RADIO IS NOT SHOWN the %llu KB of ours at %#llx that the driver will know as %#llx: that takes "
 		    "a context of the SMMU (wifi_smmu=2)\n", step, size >> 10, physical, *address);
 		return true;
 	}
 	lck_mtx_lock(&darwin_smmu_lock);       /* (the sound may be looking for a free context at the same time) */
-	if ((!radio_space.found && !radio_space_find()) || !radio_enter(*address, physical, size, attributes)) {
-		lck_mtx_unlock(&darwin_smmu_lock);
-		if (radio_space.next == *address - RADIO_ADDRESSES + size) {
-			radio_space.next -= size;       /* (the addresses given back, for a try that comes after) */
-		}
-		return false;
-	}
-	printf("wifi: %u: the radio is to see %llu KB of ours (%#llx) at %#llx\n", step, size >> 10, physical, *address);
-	if (!radio_space.on) {
-		bool on = radio_space_on();
-
-		lck_mtx_unlock(&darwin_smmu_lock);
-		return on;
+	if (!radio_space.on && !radio_space_find()) {
+		radio_memory.next -= size;              /* (the addresses given back, for a try that comes after) */
+	} else if (darwin_smmu_map(&radio_space, *address, physical, size, attributes)) {
+		printf("wifi: %u: the radio is to see %llu KB of ours (%#llx) at %#llx\n", step, size >> 10, physical, *address);
+		shown = radio_space.on || radio_space_on();
 	}
 	lck_mtx_unlock(&darwin_smmu_lock);
-	put(&apps_smmu_context, "tlbiasid", SMMU_CB_TLBIASID, radio_space.context);
-	put(&apps_smmu_context, "tlbsync", SMMU_CB_TLBSYNC, 1);
-	return true;
+	return shown;
 }
 
 bool
 darwin_wifi_radio_map(uint64_t physical, uint64_t size, unsigned long long *address)
 {
-	return radio_map(physical, size, RADIO_PTE, address);
+	return radio_map(physical, size, SMMU_MEMORY, address);
 }
 
 /*
@@ -2569,7 +2330,7 @@ darwin_wifi_radio_msi(unsigned long long *address, uint32_t *data, uint32_t *fir
 	if (page == 0) {
 		tell("wifi: wifi_irq: THE RADIO'S SMMU CONTEXT GETS AN ENTRY for the GIC's register that raises an interrupt (%#llx), "
 		    "as a device's page\n", RADIO_MSI_REGISTER);
-		if (!radio_map(RADIO_MSI_REGISTER & ~4095ull, 4096, RADIO_PTE_DEVICE, &page)) {
+		if (!radio_map(RADIO_MSI_REGISTER & ~4095ull, 4096, SMMU_REGISTERS, &page)) {
 			page = 0;
 			return false;
 		}
@@ -2591,10 +2352,9 @@ radio_space_try(void)
 {
 	bool as_found;
 
-	if (!radio_space_find() || !radio_enter(RADIO_ADDRESSES, 0, 0, RADIO_PTE)) {
-		return;
-	}
-	as_found = radio_space_on();
+	lck_mtx_lock(&darwin_smmu_lock);
+	as_found = radio_space_find() && darwin_smmu_map(&radio_space, RADIO_ADDRESSES, 0, 0, SMMU_MEMORY) && radio_space_on();
+	lck_mtx_unlock(&darwin_smmu_lock);
 	sleep_ms(pause_ms);
 	radio_space_off();
 	printf("wifi: %u: %s\n", step, as_found ? "THE SMMU TOOK A CONTEXT FOR THE RADIO'S STREAM, and it has been taken back" :
@@ -3067,9 +2827,9 @@ darwin_wifi_init(void)
 
 	printf("wifi: steps up to %u; those from %u on are new and wait %u ms %s\n", last_step, new_from, pause_ms,
 	    fine ? "before every write and call" : "after each announcement");
-	if ((radio_space.wanted = darwin_wifi_option("wifi_smmu")) != 0) {
+	if ((radio_memory.wanted = darwin_wifi_option("wifi_smmu")) != 0) {
 		smmu_look();
-		if (radio_space.wanted == 2 && last_step < 15) {
+		if (radio_memory.wanted == 2 && last_step < 15) {
 			uint32_t known_from = new_from;
 
 			new_from = 0;                   /* (this is new: it waits as a new step does) */

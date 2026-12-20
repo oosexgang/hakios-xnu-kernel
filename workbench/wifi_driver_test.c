@@ -198,6 +198,7 @@ void loader_return(void) { }
 #include "board/board.c"
 #include "board/glink.c"                  /* (the engine, for the link of wifi.c) */
 #include "board/qrtr_router.c"
+#include "board/smmu_space.c"
 #define get wifi_get
 #include "board/wifi.c"
 #undef get
@@ -443,9 +444,9 @@ smmu_fresh(void)
 {
 	phone();
 	smmu_as_booted();
-	CHECK(radio_space_find() && radio_space.match == 8 && radio_space.context == 7, "match register %u, context %u",
-	    radio_space.match, radio_space.context);
-	CHECK(radio_enter(RADIO_ADDRESSES, 0, 0, RADIO_PTE) && radio_space_on(), "the radio's stream goes through context 7");
+	CHECK(radio_space_find() && radio_space.taken[0].match == 8 && radio_space.context == 7, "match register %u, context %u",
+	    radio_space.taken[0].match, radio_space.context);
+	CHECK(darwin_smmu_map(&radio_space, RADIO_ADDRESSES, 0, 0, SMMU_MEMORY) && radio_space_on(), "the radio's stream goes through context 7");
 	CHECK(matching_the_radio() == 1 && *smmu_reg(SMMU_AT + SMMU_SMR(8)) == SMR_RADIO, "one match register for the stream");
 	radio_space_off();
 	CHECK(*smmu_reg(SMMU_AT + SMMU_SMR(8)) == 0 && *smmu_reg(SMMU_AT + SMMU_S2CR(8)) == S2CR_FAULT &&
@@ -467,11 +468,11 @@ smmu_left_over(void)
 	*smmu_reg(SMMU_AT + SMMU_S2CR(8)) = 7;
 	*smmu_reg(CONTEXT_AT(7) + SMMU_CB_SCTLR) = SMMU_SCTLR_ON;
 	CHECK(radio_space_find(), "the SMMU has room for the radio: %s", log_text);
-	CHECK(radio_space.match == 8 && radio_space.context == 7, "register 8 and context 7 taken over, not %u and %u",
-	    radio_space.match, radio_space.context);
+	CHECK(radio_space.taken[0].match == 8 && radio_space.context == 7, "register 8 and context 7 taken over, not %u and %u",
+	    radio_space.taken[0].match, radio_space.context);
 	CHECK(*smmu_reg(SMMU_AT + SMMU_S2CR(8)) == S2CR_FAULT, "the stream faults at once: s2cr %#x",
 	    *smmu_reg(SMMU_AT + SMMU_S2CR(8)));
-	CHECK(radio_enter(RADIO_ADDRESSES, 0, 0, RADIO_PTE) && radio_space_on(), "the radio's stream goes through our context");
+	CHECK(darwin_smmu_map(&radio_space, RADIO_ADDRESSES, 0, 0, SMMU_MEMORY) && radio_space_on(), "the radio's stream goes through our context");
 	CHECK(matching_the_radio() == 1, "%u match registers for the radio's stream", matching_the_radio());
 	CHECK(*smmu_reg(SMMU_AT + SMMU_SMR(9)) == 0, "register 9 untouched: %#x", *smmu_reg(SMMU_AT + SMMU_SMR(9)));
 	CHECK(first_write(SMMU_AT + SMMU_S2CR(8)) >= 0 && smmu_log[first_write(SMMU_AT + SMMU_S2CR(8))].value == S2CR_FAULT &&
