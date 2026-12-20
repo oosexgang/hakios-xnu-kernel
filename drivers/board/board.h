@@ -31,7 +31,7 @@
  * here and nowhere else.
  */
 enum {
-	DARWIN_HAS_CPUFREQ_EPSS = 1u << 0,      /* CPU frequency through Qualcomm's EPSS (bsd/dev/board/cpufreq.c) */
+	DARWIN_HAS_CPUFREQ_EPSS = 1u << 0,      /* CPU frequency through Qualcomm's EPSS (drivers/board/cpufreq.c) */
 	DARWIN_HAS_DDR_RPMH     = 1u << 1,      /* memory bandwidth votes through RPMh (board/ddr.c) */
 	DARWIN_HAS_BATTERY_UEFI = 1u << 2,      /* the battery as the firmware reports it to the loader (board/battery.c) */
 	DARWIN_HAS_BUTTONS_PMIC = 1u << 3,      /* power and volume keys on the PMIC, through the SPMI arbiter (board/buttons.c) */
@@ -73,7 +73,7 @@ enum {
 	DARWIN_HAS_TOUCH_SYNAPTICS = 1u << 23,  /* a Synaptics TCM touch screen on SPI, wired as touch { } says (board/synaptics.c) */
 };
 
-/* how the panel's light is set (bsd/dev/board/backlight.c) */
+/* how the panel's light is set (drivers/board/backlight.c) */
 enum {
 	DARWIN_BACKLIGHT_NONE = 0,
 	DARWIN_BACKLIGHT_DCS  = 1,              /* MIPI DCS 0x51 through the SoC's DSI controller */

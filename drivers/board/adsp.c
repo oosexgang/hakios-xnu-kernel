@@ -626,8 +626,8 @@ apr_ask(uint8_t service, uint32_t opcode, const void *payload, uint32_t length, 
  * that a get does not use, and is answered with the property's number, its value and a result (0:
  * good). Only gets are sent from here: nothing is set, no limit, no current, no notice asked for.
  * With adsp=1 (battmgr=0: not) it is asked every BATTMGR_SECONDS while the DSP runs, and what it says
- * goes to bsd/dev/board/battery.c (darwin_battery_report()), and from there to the power source
- * that Darwin reads (iokit/Kernel/BoardBattery.cpp). battmgr=2: every property once, for the log.
+ * goes to drivers/board/battery.c (darwin_battery_report()), and from there to the power source
+ * that Darwin reads (drivers/iokit/BoardBattery.cpp). battmgr=2: every property once, for the log.
  * Between two rounds the USB port alone is asked about every half second, and a charger plugged in or
  * pulled out has a round made at once and two more after it (board/plug_watch_core.h): Darwin hears of it
  * within a second, not up to a round later (after the idea of the OnePlus Nord 2 port's piece 0703).
@@ -1124,7 +1124,7 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	thread_terminate(current_thread());
 }
 
-/* Called while the system starts (bsd/dev/board/drivers.c), after the Wi-Fi's start has been set going. */
+/* Called while the system starts (drivers/board/drivers.c), after the Wi-Fi's start has been set going. */
 void
 darwin_adsp_init(void)
 {

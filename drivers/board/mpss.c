@@ -10,7 +10,7 @@
  * fw-modem/) -- into the 246 MB reserved for it and asks TrustZone to authenticate and start it.
  * From there everything is conversation through the shared memory: SMP2P for "up", "given up",
  * "stopped"; GLINK for channels; QRTR on the channel "IPCRTR" for the modem's services, which
- * speak QMI (bsd/dev/board/qmi.c knows the protocol; here only two of its messages are made by
+ * speak QMI (drivers/board/qmi.c knows the protocol; here only two of its messages are made by
  * hand): the device management service is asked to put the modem online, and the network access
  * service what network it is on and how strong the signal is (board/nas.c). What this
  * learns goes to sysctl kern.darwin.cellular_* for the rest of the system; calls, SMS and data
@@ -704,7 +704,7 @@ blocks_from_board(void)
 	return true;
 }
 
-/* Called while the system starts (bsd/dev/board/input.c), after the Wi-Fi's start has been set going. */
+/* Called while the system starts (drivers/board/input.c), after the Wi-Fi's start has been set going. */
 void
 darwin_mpss_init(void)
 {

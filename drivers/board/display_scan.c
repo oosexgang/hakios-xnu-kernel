@@ -278,7 +278,7 @@ out:
 /* ---- where the panel's refresh is ---------------------------------------------------------------------------- */
 
 /*
- * Where the panel's own refresh is, for the display driver (iokit/Kernel/MiniIOMobileFramebuffer.cpp,
+ * Where the panel's own refresh is, for the display driver (drivers/iokit/MiniIOMobileFramebuffer.cpp,
  * boot-arg fb_scan). Renoir's panel is a command-mode one (redwood's a video one: darwin_display_scan_video() below) (the probe there, 30 October: intf1's
  * timing engine off, its frame counter counting 60.0 a second): at every tearing-effect edge of the
  * panel the display controller reads the framebuffer out to it, about 8.6 ms, its line counter going

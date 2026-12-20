@@ -364,7 +364,7 @@ struct loader_live {
 	volatile uint64_t crumb;        /* the last loader_checkpoint(n) passed, for a watching loader */
 	uint64_t magic3;                /* "XNULIVE3": what follows is there */
 	/* the physical address of the frame the panel shows, when the display driver shows frames by address (flipping,
-	 * iokit/Kernel/MiniIOMobileFramebuffer.cpp); 0: the firmware's framebuffer, as the loader knows it. "oem screenshot" */
+	 * drivers/iokit/MiniIOMobileFramebuffer.cpp); 0: the firmware's framebuffer, as the loader knows it. "oem screenshot" */
 	volatile uint64_t screen;
 	uint64_t magic4;                /* "XNULIVE4": what follows is there */
 	/* ...and the frame's own geometry when it is not of the panel's: width | height << 16 | bytes per row << 32 (a surface

@@ -2,7 +2,7 @@
  * Bluetooth: the side bluetoothd talks to, for a controller a driver of ours has brought up (include/board/bt.h).
  *
  * What bluetoothd opens, without BT_HCI_TRANSPORT in its environment (Darwin 27's as 16.7's):
- *   - the IORegistry service "bluetooth" (iokit/Kernel/BoardBluetooth.cpp): the address, and transport-encoding 3,
+ *   - the IORegistry service "bluetooth" (drivers/iokit/BoardBluetooth.cpp): the address, and transport-encoding 3,
  *     "H4BC";
  *   - for H4BC, the kernel control com.apple.uart.sk.bluetooth (PF_SYSTEM, SOCK_STREAM). On it: getsockopt
  *     0x40105412 gives the UUID of a Skywalk channel, which it opens (os_channel_create) and through which the

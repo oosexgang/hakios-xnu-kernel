@@ -9,7 +9,7 @@
  *
  * The date is read from the kernel's own version string, "Darwin Kernel Version 26.0.0: Wed Nov 18 10:00:00 UTC
  * 2026; root:...", where Apple's build (config/newvers.pl) writes what `date` said; kernel/build.sh has it said in
- * English and in UTC (KERNEL_BUILD_DATE). The kernel takes it as its floor (iokit/Kernel/GenericARMPE.cpp), and
+ * English and in UTC (KERNEL_BUILD_DATE). The kernel takes it as its floor (drivers/iokit/GenericARMPE.cpp), and
  * process 1 as the point no stamp of a volume may be more than ten years past (init/init.c), so the reading is kept
  * here, once, in plain C for both and for the host's test (workbench/init_test.c).
  */

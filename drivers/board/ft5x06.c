@@ -745,7 +745,7 @@ darwin_ft5x06_init(void)
 		return;
 	}
 	looking_only = enabled == -1;
-	/* (called only on a board that lists "touch-ft5x06": bsd/dev/board/drivers.c) */
+	/* (called only on a board that lists "touch-ft5x06": drivers/board/drivers.c) */
 	if (b == NULL || b->pins.tlmm == 0) {
 		say("ft5x06: disabled: the SoC file does not say where the pins are (pins { })\n");
 		return;

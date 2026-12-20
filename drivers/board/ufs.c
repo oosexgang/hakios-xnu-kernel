@@ -91,7 +91,7 @@
  */
 #define UFS_VAR_FIRST      3145728ULL
 
-/* iokit/Kernel/BoardMedia.cpp: an IOMedia "disk0" of BYTES */
+/* drivers/iokit/BoardMedia.cpp: an IOMedia "disk0" of BYTES */
 #define UFS_VAR_MINOR      BLOCK_MAX_PARTS
 
 struct loader_block_part {
@@ -2060,7 +2060,7 @@ darwin_ufs_init(void)
 		made++;
 	}
 	ufs_ready = true;
-	/* darwin, iOS's whole storage, as IOKit's disk0 (iokit/Kernel/BoardMedia.cpp: MobileGestalt's disk capacity) */
+	/* darwin, iOS's whole storage, as IOKit's disk0 (drivers/iokit/BoardMedia.cpp: MobileGestalt's disk capacity) */
 	for (uint32_t i = 0; i < ufs_parts; i++) {
 		if (!(ufs_page->part[i].flags & BLOCK_PART_UNIT) && strncmp((const char *)ufs_page->part[i].name, "darwin", 7) == 0) {
 			(void)darwin_media_publish("disk0", ufs_page->part[i].blocks * ufs_page->part[i].block_size,

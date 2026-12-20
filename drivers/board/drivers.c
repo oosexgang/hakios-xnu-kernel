@@ -245,7 +245,7 @@ static const struct {
 	PUT_AWAY(touch_spi),
 	PUT_AWAY(torch),               /* the flashlight off, if it was lit */
 	PUT_AWAY(backlight),           /* the panel's light back where the loader expects it */
-	PUT_AWAY(display),             /* the panel back on the firmware's framebuffer, the frame on it copied there (iokit/Kernel/MiniIOMobileFramebuffer.cpp) */
+	PUT_AWAY(display),             /* the panel back on the firmware's framebuffer, the frame on it copied there (drivers/iokit/MiniIOMobileFramebuffer.cpp) */
 	PUT_AWAY(thermal),             /* the processors' groups back at the rows they were found at */
 	PUT_AWAY(scmi_perf),           /* ... and, where the firmware sets them (SCMI), at the levels they were found at */
 	PUT_AWAY(camera),              /* the camera powered down, if it was powered up */

@@ -272,7 +272,7 @@ static LCK_GRP_DECLARE(battery_lock_group, "darwin-battery");
 static LCK_MTX_DECLARE(battery_report_lock, &battery_lock_group);
 
 /*
- * The firmware's reading as iOS's power source wants it (iokit/Kernel/BoardBattery.cpp): the charge judged by
+ * The firmware's reading as iOS's power source wants it (drivers/iokit/BoardBattery.cpp): the charge judged by
  * drivers/board/battery_core.h, the current the other way round (iOS's is more than 0 while the battery takes charge), and
  * charging only while charge goes in -- on a computer's port the phone can draw more than the port gives, and is
  * then on a charger and not charging, as iOS says of a battery on hold. Not while the audio DSP's battery manager
@@ -379,9 +379,9 @@ battery_poll(void)
 }
 
 /*
- * What the audio DSP's battery manager says (bsd/dev/board/adsp.c, with adsp=1 unless battmgr=0):
+ * What the audio DSP's battery manager says (drivers/board/adsp.c, with adsp=1 unless battmgr=0):
  * the values that Android shows, from where Android takes them. They are kept here for the sysctls
- * and passed on to the power source that Darwin reads (iokit/Kernel/BoardBattery.cpp).
+ * and passed on to the power source that Darwin reads (drivers/iokit/BoardBattery.cpp).
  */
 static int battery_design_uah, battery_cycles;  /* (and battery_full_uah, above) */
 

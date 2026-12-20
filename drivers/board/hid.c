@@ -4,7 +4,7 @@
  *
  * On an iPhone such a device is made in IOHIDFamily (IOHIDResource, IOHIDUserDevice), and the window server's event
  * system finds it there and reads its reports through the kernel's HID event drivers. None of that is here: the
- * stand-in for IOHIDResource (iokit/Kernel/MiniIOHIDResource.cpp) hands what it is given to this queue instead -- a
+ * stand-in for IOHIDResource (drivers/iokit/MiniIOHIDResource.cpp) hands what it is given to this queue instead -- a
  * device made, with its properties as the program wrote them (IOCFSerialize's XML, its report descriptor among them),
  * each input report it gives, its end -- and code of ours in backboardd (libdarwin.dylib, inject.c: hid_thread) reads
  * them and makes the device a HID service of the event system, its reports events.

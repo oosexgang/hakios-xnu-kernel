@@ -90,7 +90,7 @@ darwin_test_wr(vm_offset_t address, uint32_t value)
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 
-/* the driver's neighbours, which its start calls (bsd/dev/board/ddr.c, board/bench.c) */
+/* the driver's neighbours, which its start calls (drivers/board/ddr.c, board/bench.c) */
 static unsigned load_meters, memory_votes, benchmarks;
 static bool vote_with_cpufreq;
 void darwin_cpuload_start(void) { load_meters++; }

@@ -1,7 +1,7 @@
 /*
  * /dev/darwin-hid: the HID devices programs make through IOHIDUserDevice (bluetoothd, for a Bluetooth keyboard, mouse or
- * game controller), from the stand-in for IOHIDResource (iokit/Kernel/MiniIOHIDResource.cpp) to backboardd
- * (bsd/dev/board/hid.c). read(): whole records, each a struct darwin_hid_record and its LENGTH bytes, padded to 8.
+ * game controller), from the stand-in for IOHIDResource (drivers/iokit/MiniIOHIDResource.cpp) to backboardd
+ * (drivers/board/hid.c). read(): whole records, each a struct darwin_hid_record and its LENGTH bytes, padded to 8.
  */
 #ifndef _UAPI_BOARD_HID_H_
 #define _UAPI_BOARD_HID_H_

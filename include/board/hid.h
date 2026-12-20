@@ -1,6 +1,6 @@
 /*
- * /dev/darwin-hid inside the kernel: from the stand-in for IOHIDResource (iokit/Kernel/MiniIOHIDResource.cpp), which takes what programs
- * give, to the queue their reader empties (bsd/dev/board/hid.c). What the two say to programs: sys/board/uapi/hid.h.
+ * /dev/darwin-hid inside the kernel: from the stand-in for IOHIDResource (drivers/iokit/MiniIOHIDResource.cpp), which takes what programs
+ * give, to the queue their reader empties (drivers/board/hid.c). What the two say to programs: sys/board/uapi/hid.h.
  */
 #ifndef _SYS_BOARD_HID_H_
 #define _SYS_BOARD_HID_H_

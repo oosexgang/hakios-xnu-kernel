@@ -24,7 +24,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `adreno_blind` | adreno_blind=1: the command processor is started with its microcode at an address where nothing is. |
 | `adreno_dirty` | adreno_dirty=1 makes every ending a panic's in this respect, to see that work. |
 | `adreno_fine` | adreno_fine=1 the newest step waits like that before every single access |
-| `adreno_keep` | With boot-arg adreno_keep=1 the steps are not undone: the GPU block stays as step 21 leaves it, the 3D core powered and taking commands, and the service DarwinGPU (iokit/Kernel/BoardGPU.cpp) hands it to programs through the interface of Linux's msm driver, which is what Mesa's freedreno speaks. |
+| `adreno_keep` | With boot-arg adreno_keep=1 the steps are not undone: the GPU block stays as step 21 leaves it, the 3D core powered and taking commands, and the service DarwinGPU (drivers/iokit/BoardGPU.cpp) hands it to programs through the interface of Linux's msm driver, which is what Mesa's freedreno speaks. |
 | `adreno_only` | adreno_only=K step K alone (what steps 6 to 10 need, they check for themselves: within one session of the loader, power and clocks stay as an earlier run left them) |
 | `adreno_pause` | "adreno=21 adreno_skip=0x1c00 adreno_pause=0 adreno_keep=1" asks for at length: the steps that only look (10 to 12) left out, no pauses, no watch. |
 | `adreno_protect` | adreno_protect=0 leaves the protection off, as before. |
@@ -186,7 +186,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `fb_fps` | and second by second ("fps:" lines, fb_fps=1, the default): the frames shown in it, the time they moved (the frame-to-frame times under FRAME_PAUSE), the longest of those, how many were over 20 ms (a refresh missed at 60 a second) and over 34 (two missed) |
 | `fb_hz` | 60 Hz (boot-arg fb_hz=N: at N), with one colour mode, 8-bit RGB. |
 | `fb_queue` | By default two frames may wait (boot-arg fb_queue=1: one, as before): CoreAnimation draws on a clock of its own, and a SwapEnd held past its next tick makes that tick late, the clock going on from there (rc.jobs.fps: 28% of the frames over 16.7 ms with two, 33% with one). |
-| `fb_scan` | The panel's own refresh (boot-arg fb_scan, on by default; bsd/dev/board/adreno.c says where it is read from). |
+| `fb_scan` | The panel's own refresh (boot-arg fb_scan, on by default; drivers/board/adreno.c says where it is read from). |
 | `fb_scan_lead` | fb_scan_lead=US: the first lead from a frame's start to its target, 1000 to 8000 microseconds (default 2000) |
 | `fb_scanout` | fb_scanout (1 by default, with flipping): a frame that is the window server's one surface over the whole display, made in one piece for it (MiniIOSurfaceSetScanout), is not copied at all -- the pipe fetches the surface itself and its scaler stretches it to the panel, as Android's display driver show… |
 | `fb_small` | fb_small=0: the drawers anywhere, as before. |
@@ -538,7 +538,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 | Argument | What the source says |
 | --- | --- |
-| `wifi` | wifi=1 is all of it for whoever uses the phone: the steps that are needed (not the ones that only look), ath11k as step 15 for real, its station given to the rest of the kernel to ask (sys/board/sta.h: Darwin's Wi-Fi side does, through bsd/dev/board/apple80211.c), the network of fw/network joined if… |
+| `wifi` | wifi=1 is all of it for whoever uses the phone: the steps that are needed (not the ones that only look), ath11k as step 15 for real, its station given to the rest of the kernel to ask (sys/board/sta.h: Darwin's Wi-Fi side does, through drivers/board/apple80211.c), the network of fw/network joined if… |
 | `wifi_again` | wifi_again=1 start the DSP although the one before it was shut down without having acknowledged a stop: THAT HAS RESET THE PHONE, twice of two |
 | `wifi_ask` | wifi_ask=1 step 14 also asks that service a question (its capabilities) and writes down the beginning of an answer |
 | `wifi_dirty` | wifi_dirty=1 the DSP is not stopped: left as a kernel that died leaves it |

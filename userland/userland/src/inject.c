@@ -1081,7 +1081,7 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 /* ---- backboardd: the motion sensors, and the device's orientation from them ------------------------- */
 
 /*
- * The kernel has the phone's accelerometer, gyroscope and magnetometer from its sensor hub (bsd/dev/board/ssc.c,
+ * The kernel has the phone's accelerometer, gyroscope and magnetometer from its sensor hub (drivers/board/ssc.c,
  * boot-arg sensors=1): their latest samples in sysctl kern.darwin.motion, in Android's frame and units, as float
  * bits (include/uapi/board/motion.h). They become HID services of ours here, where an iPhone's sensor processor has them:
  *   - the device's orientation, {0x20, 0x8a} built in, which locationd's CLOrientationNotifier opens (an iPhone 11's
@@ -1694,7 +1694,7 @@ open_touch_device(void)
 
 /*
  * bluetoothd makes a device for a Bluetooth keyboard, mouse or game controller through IOHIDUserDevice, which the
- * kernel's stand-in for IOHIDResource hands on to /dev/darwin-hid (iokit/Kernel/MiniIOHIDResource.cpp,
+ * kernel's stand-in for IOHIDResource hands on to /dev/darwin-hid (drivers/iokit/MiniIOHIDResource.cpp,
  * drivers/board/hid.c): the device's properties (its report descriptor among them) and its input reports. Each
  * device becomes a HID service of ours here, with the usage of its first application collection, and each report
  * keyboard events: the keys of the keyboard page (7), the consumer page (0xc: volume, play) and the button page (9),

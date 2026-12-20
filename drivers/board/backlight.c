@@ -14,7 +14,7 @@
  *              components/brightness/inject_backlight.c from Darwin's display modes (the side button, the idle timer)
  *   lux        the ambient light in thousandths of a lux. Written: a reading of the "virtual" sensor
  *              (QEMU, tests, or user space with a sensor of its own); read: the light in use
- *   cap        the most it may show while the phone is hot (bsd/dev/board/thermal.c), 1000 otherwise
+ *   cap        the most it may show while the phone is hot (drivers/board/thermal.c), 1000 otherwise
  *   shown      what is on the panel now, 0 to 1000 (it moves towards the level, see bl_step())
  *   raw        the last number the panel was given (backend dcs)
  *   offset     the user's move of the automatic curve
@@ -29,7 +29,7 @@
  *          pattern" store, which Linux's display driver uses where it may not use memory. The
  *          controller is the one the firmware set the panel going with; nothing of its setup is
  *          changed, only a command added. Every read and write is behind the same checks of clocks as
- *          the display scan (bsd/dev/board/adreno.c): the display block's power switch and the bus
+ *          the display scan (drivers/board/adreno.c): the display block's power switch and the bus
  *          clock of its registers. A command that could not be sent is tried again a moment later;
  *          three in a row the controller does not report sent within 20 ms stop this backend for the
  *          run (but for one last try at the run's end, to leave the panel lit for the loader).
@@ -635,7 +635,7 @@ darwin_backlight_set_redraw(void (*redraw)(void))
 	soft_redraw = redraw;
 }
 
-/* the thermal limiter (bsd/dev/board/thermal.c): the most the panel may show, 0 to 1000 */
+/* the thermal limiter (drivers/board/thermal.c): the most the panel may show, 0 to 1000 */
 void
 darwin_backlight_set_cap(uint32_t level)
 {

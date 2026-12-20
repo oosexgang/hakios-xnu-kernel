@@ -1,7 +1,7 @@
 /*
- * How the battery is, as whoever knows says it: the audio DSP's battery manager (bsd/dev/board/adsp.c, with adsp=1), or the charger's
- * state that the loader shares. It is handed to bsd/dev/board/battery.c, which keeps it for the sysctls kern.darwin.battery_* and passes
- * it on to iokit/Kernel/BoardBattery.cpp, the power source that Darwin reads.
+ * How the battery is, as whoever knows says it: the audio DSP's battery manager (drivers/board/adsp.c, with adsp=1), or the charger's
+ * state that the loader shares. It is handed to drivers/board/battery.c, which keeps it for the sysctls kern.darwin.battery_* and passes
+ * it on to drivers/iokit/BoardBattery.cpp, the power source that Darwin reads.
  */
 #ifndef _SYS_BOARD_BATTERY_H_
 #define _SYS_BOARD_BATTERY_H_
@@ -38,7 +38,7 @@ void darwin_battery_source_lost(const char *why);
 int darwin_battery_temperature(void);
 bool darwin_battery_went_quiet(void);
 
-/* iokit/Kernel/BoardBattery.cpp: with every reading; the first one makes the service. One caller at a time. */
+/* drivers/iokit/BoardBattery.cpp: with every reading; the first one makes the service. One caller at a time. */
 void DarwinBatteryReport(const struct darwin_battery_state *state);
 __END_DECLS
 

@@ -5,7 +5,7 @@
  *   pm_test sleep           asks for system sleep at once (IOPMSleepSystem(), what powerd itself does), as root
  *   pm_test wake SECONDS    asks powerd for a wake so many seconds from now (IOPMSchedulePowerEvent(), kIOPMAutoWake):
  *                           powerd gives the root domain a date, which the kernel turns into the sleeping processor's
- *                           alarm (iokit/Kernel/GenericARMPE.cpp wakeSetting())
+ *                           alarm (drivers/iokit/GenericARMPE.cpp wakeSetting())
  *   pm_test cancel SECONDS  takes that wake back again (the same date: give the same SECONDS within the same second)
  *   pm_test debugwake SECONDS  a wake so many seconds after the next sleep, set on the root domain itself
  *                           (WakeRelativeToSleep, which IOPMrootDomain lets a root process set): the kernel's alarm

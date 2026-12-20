@@ -51,7 +51,7 @@ BOARD_HEADER = ROOT / 'drivers/board/board.h'
 # What `gen` writes, into one directory (--out; build/boards unless told otherwise). None of it is kept
 # in the repository: it is made from whichever device packages are there when something is built.
 OUT = ROOT / 'build/boards'
-KERNEL_TABLE = 'board_table.h'   # the kernel's table (bsd/dev/board/board.c includes it)
+KERNEL_TABLE = 'board_table.h'   # the kernel's table (drivers/board/board.c includes it)
 LOADER_TABLE = 'platforms.h'            # the loader's (arch/arm64/boot/src/platform.h includes it)
 USER_TABLE = 'user_boards.h'          # user space's (darwin/userland/)
 # Where else device packages are looked for, besides arch/arm64/boot/dts/: the directories of --devices and of
@@ -1006,7 +1006,7 @@ def table_text(socs, boards):
            '#ifndef _DARWIN_BOARD_TABLE_H',
            '#define _DARWIN_BOARD_TABLE_H',
            '',
-           '/* (struct darwin_board and the features are board/board.h, which bsd/dev/board/board.c includes first) */',
+           '/* (struct darwin_board and the features are board/board.h, which drivers/board/board.c includes first) */',
            '',
            'const struct darwin_board darwin_boards[] = {']
     for name in sorted(boards):

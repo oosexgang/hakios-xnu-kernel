@@ -1,5 +1,5 @@
 /*
- * What the battery's charge is shown as, from what a Qualcomm UEFI's charger drivers say (bsd/dev/board/battery.c):
+ * What the battery's charge is shown as, from what a Qualcomm UEFI's charger drivers say (drivers/board/battery.c):
  * the arithmetic alone, so that the host tests it (workbench/battery_driver_test.c).
  *
  * The firmware's own state of charge cannot always be believed. On redwood it said 15% in every run of a day while
@@ -116,7 +116,7 @@ bat_shown_tenths(int shown, int estimate, int gaining)
 
 /*
  * How long the charge lasts, or how long until the battery is full: what Darwin's power source says beside the
- * percentage (iokit/Kernel/BoardBattery.cpp: TimeRemaining, AvgTimeToEmpty, AvgTimeToFull, minutes), and until now
+ * percentage (drivers/iokit/BoardBattery.cpp: TimeRemaining, AvgTimeToEmpty, AvgTimeToFull, minutes), and until now
  * said nothing of. After the idea of the OnePlus Nord 2 port's piece 0701 (frxncyyy/ios-denniz), which says them from
  * its gauge's charge and average current; nothing of its code is here. The fuel gauges met so far give a charge and a
  * current of the moment and no average, so the average is kept here:

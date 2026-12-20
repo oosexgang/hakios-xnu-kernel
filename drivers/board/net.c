@@ -262,7 +262,7 @@ net_ioctl(ifnet_t ifp, u_long command, void *data)
 	case SIOCDELMULTI:
 		break;                          /* the link hands us everything anyway */
 	default:
-		/* what Darwin's Wi-Fi side asks of a radio's interface: bsd/dev/board/apple80211.c */
+		/* what Darwin's Wi-Fi side asks of a radio's interface: drivers/board/apple80211.c */
 		error = n->link->wireless ? darwin_apple80211_ioctl(command, data) : EOPNOTSUPP;
 		break;
 	}

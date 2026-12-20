@@ -95,7 +95,7 @@ void darwin_test_wr(vm_offset_t address, uint32_t value) { spmi_model_wr(address
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 
 /*
- * the battery's temperature, which the driver asks for (bsd/dev/board/battery.c in the kernel), and whether one known
+ * the battery's temperature, which the driver asks for (drivers/board/battery.c in the kernel), and whether one known
  * earlier in the run is no longer reported (its source gone quiet: the temperature is then -273 there as well)
  */
 static int battery_c = 30;
@@ -103,7 +103,7 @@ static bool battery_quiet;
 int darwin_battery_temperature(void) { return battery_c; }
 bool darwin_battery_went_quiet(void) { return battery_quiet; }
 
-/* the one lock of the bus is the buttons' driver's (bsd/dev/board/buttons.c) */
+/* the one lock of the bus is the buttons' driver's (drivers/board/buttons.c) */
 static pthread_mutex_t bus = PTHREAD_MUTEX_INITIALIZER;
 void darwin_spmi_lock(void) { pthread_mutex_lock(&bus); }
 void darwin_spmi_unlock(void) { pthread_mutex_unlock(&bus); }
