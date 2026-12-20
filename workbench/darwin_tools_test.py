@@ -97,11 +97,22 @@ class Arm64e(unittest.TestCase):
 
 class Pruned(unittest.TestCase):
     def test_what_a_pruned_image_leaves_out(self):
-        for rel in ('Applications/Setup.app/Setup', 'Applications/CollectionsPosterApp.app/x',
+        for rel in ('Applications/Bridge.app/Bridge', 'Applications/CollectionsPosterApp.app/x',
                     'System/Library/Isp/fw.bin', 'System/Library/Fonts/AppFonts/a.ttf',
                     'System/Library/CoreImage/PortraitFilters.cifilter/x.metallib',
                     'System/Library/PrivateFrameworks/CameraEffectsKit.framework/Assets.car'):
             self.assertTrue(mkimage26.pruned(rel), rel)
+
+    def test_an_image_for_ram_leaves_out_more(self):
+        """RAM_APPS=0, which is read when the tool starts: the setup assistant and the user's apps stay on the flash only"""
+        left = 'import mkimage26; print([mkimage26.pruned(f"Applications/{n}.app/{n}") for n in ("Setup", "Maps", "Bridge", "Preferences")])'
+        for ram_apps, expected in ((None, [False, False, True, False]), ('0', [True, True, True, False])):
+            environment = {k: v for k, v in os.environ.items() if k != 'RAM_APPS'}
+            if ram_apps is not None:
+                environment['RAM_APPS'] = ram_apps
+            said = subprocess.run([sys.executable, '-c', left], capture_output=True, text=True, env=environment,
+                                  cwd=Path(mkimage26.__file__).parent)
+            self.assertEqual(said.stdout.strip(), str(expected), said.stderr)
 
     def test_what_it_keeps(self):
         for rel in ('Applications/Preferences.app/Preferences', 'Applications/Maps.app/Maps', 'Applications/MapsLike.app/x',
