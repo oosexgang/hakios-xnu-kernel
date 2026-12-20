@@ -487,56 +487,27 @@ smem_item(uint32_t item, uint32_t *size)
 	return darwin_smem_item(&area, SMEM_US, SMEM_WPSS, item, size);
 }
 
-#include "smp2p.h"                   /* an SMP2P item's shape, and a word of it by name */
+#include "smp2p_side.h"              /* our half of the conversation with it: its words, and ours */
 
-/* The bits of the DSP's entry "slave-kernel" (dt: the interrupts of qcom,wpss@8a00000). */
-#define DSP_FATAL               (1u << 0)       /* "err-fatal": it has given up */
-#define DSP_READY               (1u << 1)       /* "err-ready": it is up, and would say so if it gave up */
-#define DSP_HANDOVER            (1u << 2)       /* "proxy-unvote": it has asked for its own power; ours is no longer needed */
-#define DSP_STOP_ACK            (1u << 3)
-#define DSP_SHUTDOWN_ACK        (1u << 7)
+/* Our half of the conversation with the Wi-Fi DSP (board/smp2p_side.h). Its doorbell is ours to ring once ipcc is mapped. */
+static struct smp2p_side dsp = {
+	.us = SMEM_US, .them = SMEM_WPSS, .our_item = ITEM_SMP2P_OURS, .their_item = ITEM_SMP2P_THEIRS, .client = IPCC_WPSS,
+};
 
-/* The DSP's SMP2P item as it is now, if there is one. */
+/* Its SMP2P item as it is now, if there is one. */
 static bool
 dsp_words(struct smp2p *words)
 {
-	static uint32_t at;                     /* (an item, once allocated, stays where it is) */
-	uint32_t size = 0;
-
-	if (at == 0) {
-		at = smem_item(ITEM_SMP2P_THEIRS, &size);
-		if (at == 0 || size < sizeof(*words)) {
-			at = 0;
-			return false;
-		}
-	}
-	return smem_peek(at, words, sizeof(*words)) && words->magic == SMP2P_MAGIC;
-}
-
-/* The word of the DSP's entry "slave-kernel". */
-static uint32_t
-dsp_state(const struct smp2p *words)
-{
-	int entry = smp2p_entry(words, "slave-kernel");
-
-	return entry < 0 ? 0 : words->entry[entry].value;
+	dsp.area = smem_area();
+	return smp2p_theirs(&dsp, words);
 }
 
 static void
 show_words(const char *prefix, const struct smp2p *words)
 {
-	char line[320];
-	int at = 0;
+	char line[400];
 
-	line[0] = 0;
-	for (unsigned i = 0; i < words->valid && i < 16 && at < (int)sizeof(line) - 40; i++) {
-		char name[sizeof(words->entry[i].name) + 1];
-
-		at += snprintf(line + at, sizeof(line) - (size_t)at, " %s = %#x;", darwin_printable(name, sizeof(name), words->entry[i].name,
-		    sizeof(words->entry[i].name)), words->entry[i].value);
-	}
-	printf("wifi: %u: %s: SMP2P version %u, features %#x, from processor %u to %u, flags %#x, %u of %u entries:%s\n", step, prefix,
-	    words->version & 0xff, words->version >> 8, words->local, words->remote, words->flags, words->valid, words->total, line);
+	printf("wifi: %u: %s: %s\n", step, prefix, smp2p_text(words, line, sizeof(line)));
 }
 
 /*
@@ -650,7 +621,6 @@ static struct block aoss = { "mailbox", 0, 0x400 };              /* where: the S
  * or GLINK, 2 SMP2P (dt: the mboxes of power-controller@c300000, qcom,smp2p-wpss, glink wpss).
  */
 static struct block ipcc = { "ipcc", 0, 0x1000 };                /* where: the SoC file's ipc { }, at the start */
-#define IPCC_WPSS               24u
 
 static bool
 step_mailbox(void)
@@ -1218,128 +1188,55 @@ mailbox_send(const char *text)
 /* ---- SMP2P, our half ----------------------------------------------------------------------------------- */
 
 /*
- * Our item (616) is made by step 10, in our partition with the DSP, and like everything in the
- * shared memory it then stays until the phone is restarted: a kernel after this one finds it.
- * Our entries in it (dt: the children of qcom,smp2p-wpss that are not interrupt controllers):
- * "master-kernel", whose bit 0 asks the DSP to stop (dt: "qcom,force-stop" of qcom,wpss@8a00000),
- * and "wlan", whose bit 0 is the radio driver's to tell the firmware that we sleep. A change is
- * followed by a ring of the DSP's SMP2P doorbell.
+ * Our item (616) is made by step 10, in our partition with the DSP, and like everything in the shared memory it then stays
+ * until the phone is restarted: a kernel after this one finds it. Our words in it (dt: the children of qcom,smp2p-wpss that
+ * are not interrupt controllers): "master-kernel", whose bit 0 asks the DSP to stop (dt: "qcom,force-stop" of
+ * qcom,wpss@8a00000), and "wlan", whose bit 0 is the radio driver's to tell the firmware that we sleep.
  */
-#define OUR_ENTRY_STOP          "master-kernel"
-#define OUR_ENTRY_RADIO         "wlan"
-#define DSP_STOP                (1u << 0)       /* of "master-kernel" */
+#define OUR_WORD_RADIO          "wlan"
 
 static void glink_reset(void);
 static void link_stop(void);
 
-static uint32_t our_item;               /* where our SMP2P item is in the area; 0: not looked for, or not there */
-static bool smp2p_agreed;               /* the DSP's item and ours have the same version: what follows applies */
-static bool smp2p_restart_acks;         /* ... and both sides have the feature */
-static bool smp2p_restart_acked;        /* the DSP's "restart done" as we have last answered it */
-
-static uint32_t
-our_item_find(void)
-{
-	uint32_t size = 0, at = smem_item(ITEM_SMP2P_OURS, &size);
-
-	return at != 0 && size >= sizeof(struct smp2p) ? at : 0;
-}
-
-/*
- * What Linux does when the DSP rings for SMP2P (smp2p.c: qcom_smp2p_intr), done instead whenever
- * the DSP's item is seen to have changed: agree on the features once, and answer a restart.
- */
+/* What its item asks of us, done, whenever it is seen to have changed: the features agreed on once, and a restart answered. */
 static void
 dsp_listen(const struct smp2p *theirs)
 {
-	struct smp2p ours;
+	unsigned did;
 
-	if (our_item == 0 || !smem_peek(our_item, &ours, sizeof(ours)) || ours.magic != SMP2P_MAGIC) {
-		return;
+	dsp.doorbells = ipcc.base;
+	did = smp2p_listen(&dsp, theirs);
+	if (did & SMP2P_DID_AGREE) {
+		printf("wifi: %u: the Wi-Fi DSP and we agree on SMP2P: restarts are %s\n", step, dsp.restart_acks ? "acknowledged" : "not acknowledged");
 	}
-	if (!smp2p_agreed) {
-		uint32_t features = (ours.version >> 8) & (theirs->version >> 8);
-
-		if ((theirs->version & 0xff) != (ours.version & 0xff)) {
-			return;
-		}
-		if (features != ours.version >> 8) {
-			printf("wifi: %u: about to write our item's features at %#lx: %#x (what both sides have)\n", step,
-			    SMEM_PHYS + our_item + SMP2P_AT_VERSION, features);
-			smem_poke(our_item + SMP2P_AT_VERSION, features << 8 | (ours.version & 0xff));
-		}
-		smp2p_restart_acks = features & SMP2P_RESTART_ACKS;
-		smp2p_agreed = true;
-		printf("wifi: %u: the DSP and we agree on SMP2P: version %u, features %#x\n", step, ours.version & 0xff, features);
-	}
-	if (smp2p_restart_acks && ((theirs->flags & SMP2P_RESTART_DONE) != 0) != smp2p_restart_acked) {
-		smp2p_restart_acked = !smp2p_restart_acked;
-		printf("wifi: %u: the DSP's flags say it has restarted (%#x): about to answer in our flags at %#lx (bit 1 = %u) and ring "
-		    "its SMP2P doorbell\n", step, theirs->flags, SMEM_PHYS + our_item + SMP2P_AT_FLAGS, smp2p_restart_acked);
-		smem_poke(our_item + SMP2P_AT_FLAGS, (ours.flags & ~SMP2P_RESTART_ACK) | (smp2p_restart_acked ? SMP2P_RESTART_ACK : 0));
-		darwin_barrier();
-		wr(ipcc.base + IPCC_SEND, IPCC_WPSS << 16 | IPCC_SMP2P);
+	if (did & SMP2P_DID_ACK_RESTART) {
+		printf("wifi: %u: the Wi-Fi DSP's flags say it has restarted (%#x): answered in ours (bit 1 = %u), and its doorbell rung\n", step,
+		    theirs->flags, dsp.restart_acked);
 	}
 }
 
 /*
- * Linux's qcom_q6v5_request_stop(): our bit "stop" set, the DSP's "stop ack" waited for (five
- * seconds there too), our bit taken back. It is asked of a DSP that says it is up and has said
- * neither that it has given up nor that it has stopped, through whatever item of ours is in the
- * shared memory -- this kernel's or, for a DSP left running by a kernel before, that kernel's.
- * True: the DSP has stopped by its own word, now or (its entry still says so) before.
+ * It is asked to stop in our word "master-kernel" before TrustZone takes it down, as Linux's qcom_q6v5_request_stop() does:
+ * through whatever item of ours is there, this kernel's or the one before's, whose DSP may still be running. True: it has
+ * stopped by its own word, now or before.
  */
 static bool
 dsp_ask_to_stop(uint32_t bound_ms)
 {
-	struct smp2p ours, theirs;
-	uint32_t at = our_item_find(), state, value_at;
-	uint64_t asked, now;
-	int entry = -1;
+	enum smp2p_stop how;
+	uint32_t state;
+	uint64_t took;
 
-	if (at == 0 || !smem_peek(at, &ours, sizeof(ours)) || ours.magic != SMP2P_MAGIC || (ours.version & 0xff) != SMP2P_VERSION ||
-	    (entry = smp2p_entry(&ours, OUR_ENTRY_STOP)) < 0) {
-		printf("wifi: %u: the DSP is not asked to stop first: there is no SMP2P item of ours to ask it with\n", step);
-		return false;
-	}
-	if (!dsp_words(&theirs) || smp2p_entry(&theirs, "slave-kernel") < 0) {
-		printf("wifi: %u: the DSP is not asked to stop first: its item has no entry to answer in\n", step);
-		return false;
-	}
-	state = dsp_state(&theirs);
-	if (state & DSP_STOP_ACK) {
-		printf("wifi: %u: the DSP is not asked to stop: its entry says %#x, that it has stopped when asked before\n", step, state);
-		return true;
-	}
-	if (!(state & DSP_READY) || (state & DSP_FATAL)) {
-		printf("wifi: %u: the DSP is not asked to stop first: its entry says %#x, not \"up\"\n", step, state);
-		return false;
-	}
-	value_at = at + SMP2P_AT_VALUE((uint32_t)entry);
-	printf("wifi: %u: about to ask the DSP to stop: bit 0 of our entry \"%s\" at %#lx (it holds %#x), and its SMP2P doorbell\n",
-	    step, OUR_ENTRY_STOP, SMEM_PHYS + value_at, ours.entry[entry].value);
-	snprintf(last_write, sizeof(last_write), "step %u asked the DSP to stop", step);
+	need(&ipcc);
+	dsp.area = smem_area();
+	dsp.doorbells = ipcc.base;
+	printf("wifi: %u: about to ask the Wi-Fi DSP to stop, in our word \"%s\", and to ring its SMP2P doorbell\n", step, OUR_WORD_STOP);
+	snprintf(last_write, sizeof(last_write), "step %u asked the Wi-Fi DSP to stop", step);
 	hold(true);
-	smem_poke(value_at, ours.entry[entry].value | DSP_STOP);
-	darwin_barrier();
-	wr(ipcc.base + IPCC_SEND, IPCC_WPSS << 16 | IPCC_SMP2P);
-	asked = now = now_us();
-	while (now - asked < bound_ms * 1000ull) {
-		if (dsp_words(&theirs) && (dsp_state(&theirs) & (DSP_STOP_ACK | DSP_FATAL))) {
-			break;
-		}
-		sleep_us(200);
-		now = now_us();
-	}
-	state = dsp_words(&theirs) ? dsp_state(&theirs) : 0;
-	printf("wifi: %u: %s after %llu.%03llu ms; its entry says %#x, its flags %#x\n", step, state & DSP_STOP_ACK ?
-	    "THE DSP ACKNOWLEDGES THE STOP" : "THE DSP DOES NOT ACKNOWLEDGE THE STOP", (now - asked) / 1000, (now - asked) % 1000, state,
-	    theirs.flags);
-	/* (taken back, as Linux does, before TrustZone is asked) */
-	smem_poke(value_at, ours.entry[entry].value & ~DSP_STOP);
-	darwin_barrier();
-	wr(ipcc.base + IPCC_SEND, IPCC_WPSS << 16 | IPCC_SMP2P);
-	return (state & DSP_STOP_ACK) != 0;
+	how = smp2p_ask_to_stop(&dsp, bound_ms, &state, &took);
+	printf("wifi: %u: THE WI-FI DSP %s (after %llu.%03llu ms; its word \"%s\" is %#x)\n", step, smp2p_stop_text(how), took / 1000, took % 1000,
+	    THEIR_WORD_STATE, state);
+	return smp2p_stopped(how);
 }
 
 /* ---- step 8: TrustZone takes the header ---------------------------------------------------------------- */
@@ -1570,7 +1467,6 @@ our_item_make(uint32_t partition, uint32_t item, uint32_t bytes)
 static bool
 step_our_item(void)
 {
-	static const char *const names[] = { OUR_ENTRY_STOP, OUR_ENTRY_RADIO };
 	struct smem_partition header;
 	struct smp2p ours;
 	uint32_t cacheline = 0, size = 0, partition;
@@ -1584,21 +1480,20 @@ step_our_item(void)
 	show_partition("us and the Wi-Fi DSP (0 and 13)", SMEM_US, SMEM_WPSS);
 	printf("wifi: %u: its items from the bottom end at +%#x, those from the top begin at +%#x\n", step, header.free_uncached,
 	    header.free_cached);
-	our_item = our_item_find();
-	if (our_item != 0) {
+	dsp.area = smem_area();
+	if (smp2p_find_ours(&dsp) != 0) {
 		printf("wifi: %u: item %u is there, at %#lx: a kernel before this one made it, and it is used again\n", step,
-		    ITEM_SMP2P_OURS, SMEM_PHYS + our_item);
+		    ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
 	} else {
 		announce("make the item: the SoC's lock for the shared memory (the first access to that block) around it");
 		if (!our_item_make(partition, ITEM_SMP2P_OURS, sizeof(struct smp2p))) {
 			return false;
 		}
-		our_item = our_item_find();
-		if (our_item == 0) {
+		if (smp2p_find_ours(&dsp) == 0) {
 			printf("wifi: %u: THE ITEM IS NOT FOUND where it was just made\n", step);
 			return false;
 		}
-		printf("wifi: %u: item %u made, at %#lx\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + our_item);
+		printf("wifi: %u: item %u made, at %#lx\n", step, ITEM_SMP2P_OURS, SMEM_PHYS + dsp.ours);
 		show_partition("us and the Wi-Fi DSP (0 and 13)", SMEM_US, SMEM_WPSS);
 	}
 
@@ -1606,28 +1501,9 @@ step_our_item(void)
 	    "the entries \"master-kernel\" and \"wlan\" at zero, feature bit 0, and last the version, which makes it valid; "
 	    "then the DSP's SMP2P doorbell, as Linux rings it");
 	snprintf(last_write, sizeof(last_write), "step %u filled in our SMP2P item", step);
-	for (uint32_t at = 0; at < sizeof(ours); at += 4) {
-		smem_poke(our_item + at, 0);
-	}
-	darwin_barrier();
-	smem_poke(our_item, SMP2P_MAGIC);
-	smem_poke(our_item + SMP2P_AT_PROCESSORS, SMEM_US | SMEM_WPSS << 16);
-	for (uint32_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-		uint32_t name[4] = { 0 };
-
-		strlcpy((char *)name, names[i], sizeof(name));
-		for (uint32_t word = 0; word < 4; word++) {
-			smem_poke(our_item + SMP2P_AT_NAME(i) + 4 * word, name[word]);
-		}
-	}
-	smem_poke(our_item + SMP2P_AT_COUNTS, 16 | (uint32_t)(sizeof(names) / sizeof(names[0])) << 16);
-	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8);
-	darwin_barrier();
-	smem_poke(our_item + SMP2P_AT_VERSION, SMP2P_RESTART_ACKS << 8 | SMP2P_VERSION);
-	darwin_barrier();
-	smp2p_agreed = smp2p_restart_acks = smp2p_restart_acked = false;
-	ring(IPCC_WPSS, IPCC_SMP2P, "the DSP's SMP2P doorbell");
-	if (!smem_peek(our_item, &ours, sizeof(ours)) || ours.magic != SMP2P_MAGIC || smp2p_entry(&ours, OUR_ENTRY_STOP) < 0) {
+	need(&ipcc);
+	dsp.doorbells = ipcc.base;
+	if (!smp2p_fill(&dsp, (const struct smp2p_word[]){ { OUR_WORD_STOP, 0 }, { OUR_WORD_RADIO, 0 } }, 2) || !smp2p_ours(&dsp, &ours)) {
 		printf("wifi: %u: OUR ITEM DOES NOT READ BACK AS WRITTEN\n", step);
 		return false;
 	}
@@ -1729,7 +1605,7 @@ step_start(void)
 			have = true;
 			spoke = true;
 			dsp_listen(&words);
-			state = dsp_state(&words);
+			state = smp2p_state(&words);
 			if ((state & DSP_READY) && ready_at == 0) {
 				ready_at = now;
 				limit = now + watch_seconds * 1000000ull;
@@ -1752,7 +1628,7 @@ step_start(void)
 	if (have) {
 		show_words("at the end of the watch the DSP's item says", &last);
 	}
-	if (our_item != 0 && smem_peek(our_item, &words, sizeof(words))) {
+	if (smp2p_ours(&dsp, &words)) {
 		show_words("and ours", &words);
 	}
 	rung = doorbell.glink + doorbell.smp2p != 0;
@@ -2612,12 +2488,12 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
 			last = words;
 			dsp_listen(&words);
-			if ((dsp_state(&words) & DSP_FATAL) && !gave_up) {
+			if ((smp2p_state(&words) & DSP_FATAL) && !gave_up) {
 				gave_up = true;
 				lck_mtx_lock(&glink_lock);
 				glink.stopping = true;          /* (whoever waits for an intent of its would wait for nothing) */
 				lck_mtx_unlock(&glink_lock);
-				printf("wifi: link: THE WI-FI DSP SAYS IT HAS GIVEN UP (\"slave-kernel\" = %#x)\n", dsp_state(&words));
+				printf("wifi: link: THE WI-FI DSP SAYS IT HAS GIVEN UP (\"slave-kernel\" = %#x)\n", smp2p_state(&words));
 				show_crash_reason();
 			}
 		}

@@ -421,7 +421,7 @@ beside the code, so the file named in each heading has the full explanation.
 | `modem_apn` | modem_apn=NAME: a session to that APN instead of the default profile. |
 | `modem_buffer` | (The RMTFS buffer has its own argument, modem_buffer.) |
 | `modem_data_wait` | — |
-| `modem_ipa` | Off unless modem_ipa=1 (valid, off) or 3 (on): with the entry the run of 23 October hung. |
+| `modem_ipa` | modem_ipa=0: no such word. |
 | `modem_ipa_fw` | modem_ipa_fw=0 leaves it out. |
 | `modem_ipa_fw_at` | modem_ipa_fw_at=ADDRESS chooses (0x8b700000 allows 0x1a000). |
 | `modem_ipa_item` | (modem_ipa_item=0: not; our SMMU context maps all of DDR, so the item needs no mapping of its own). |
