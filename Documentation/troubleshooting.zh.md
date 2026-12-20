@@ -255,7 +255,7 @@ Darwin 27 的库和小镜像，都是根据这个布局（arch/、fs/、componen
 | `imu: disabled: the board file does not say which pins the chip is on, its address, its range and how it is turned (imu { })` | 列入了该功能，但没有可用的 `imu { }`；`tools/boards.py check` 会拒绝这样的板子。 | 芯片的 I2C 线和中断（作为 SoC 的引脚），它的地址（其节点的 `reg`），它的量程，以及 `mount`（模板中有说明）。 |
 | `imu: nobody answers at 0x6a on the bus of gpioN/N` | 在这些引脚上，没有芯片应答它的地址。 | 检查引脚和地址（LSM6DSO：0x6a 或 0x6b，取决于 SA0 的接法；BMI160：0x68 或 0x69，取决于 SDO）。在大多数手机上，这颗芯片属于传感器 DSP，位于应用处理器不驱动的总线上：那样的话，这个驱动不适用于该手机。 |
 | `imu: the chip at 0x.. answers WHO_AM_I 0x..: NOT THE LSM6DSO'S 0x6c`（或 `CHIP_ID 0x..: NOT THE BMI160'S 0xd1`） | 有东西应答，但不是板子所列功能对应的芯片。 | 如果是两者中的另一个，就改为列入它的功能（`imu-lsm6dso`、`imu-bmi160`；向 BMI160 询问 LSM6DSO 的 identity 时，它会回答陀螺仪输出的一个字节，可能是任何数）。别的芯片（例如 BMI260 或 BMI270，它们不是换了编号的 BMI160）需要它自己的驱动；`sensors=2` 不会向它写入任何东西。 |
-| `imu: 0x7e <- 0x..., PMU_STATUS reads 0x..: NOT CARRIED OUT in N ms` | BMI160 接收了打开加速度计（0x11）或陀螺仪（0x15）的命令，但没有表明它在测量。 | 原因尚不清楚；驱动的等待时间和 PMU_STATUS 的含义来自记忆中的数据手册（`drivers/board/bmi160_core.h`），还没有在芯片上见过：请发送完整的 `imu:` 日志。 |
+| `imu: 0x7e <- 0x..., PMU_STATUS reads 0x..: NOT CARRIED OUT in N ms` | BMI160 接收了打开加速度计（0x11）或陀螺仪（0x15）的命令，但没有表明它在测量。 | 原因尚不清楚；驱动的等待时间和 PMU_STATUS 的含义来自记忆中的数据手册（`drivers/sensors/bmi160_core.h`），还没有在芯片上见过：请发送完整的 `imu:` 日志。 |
 | `imu: disabled: this board's board.dts lists both "imu-lsm6dso" and "imu-bmi160"` | 一个 `imu { }` 对应了两颗芯片；`tools/boards.py check` 会拒绝这样的板子。 | 只列入手机上有的那一颗。 |
 | `imu: ...: NOTHING MORE IS DONE with the chip in this run` | 某个字节没有得到应答，某次写入读回不一致，复位没有结束，或者总线不空闲。原因在这一行的开头。 | 对于总线不空闲：有别的东西在使用这些引脚（检查 SoC 的串行引擎没有配置在这些引脚上）。 |
 | 手机横放时显示 `imu: portrait (...)` | 板子的 `mount` 与芯片的实际朝向不符。 | 按各个方向拿着手机，读出同一行中芯片自己的数值，据此写出 `mount`。 |

@@ -74,21 +74,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | --- | --- |
 | `sensors` | sensors=1 (with adsp=1): the domain served, and with it the hub's registry and its chips' configuration. |
 
-### `drivers/board/imu.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `gyro_hid` | gyro_hid=0 the accelerometer's samples are given as ever, but the gyroscope is not switched on: it stays powered down (CTRL2_G as the reset leaves it, 0), hw.sensors.gyro stays 0, no sample carries rates and backboardd's library makes no gyroscope service. |
-| `motion_hid` | motion_hid=0 the samples themselves are not given to Darwin's motion stack: hw.sensors.motion stays 0 and backboardd's library makes no accelerometer service; the orientation is given as ever. |
-| `orientation_hid` | orientation_hid=0 the orientation is followed and said all the same, but Darwin is not given it: hw.sensors.hid stays 0, backboardd's library makes no orientation service, and only the log hears of a turn, as before there was such a service. |
-| `sensors` | sensors=2 ... and, the identity being the LSM6DSO's, the chip reset (CTRL3_C), its output kept whole while it is read and the register address counting up across a read (BDU, IF_INC), and the accelerometer switched on at 104 Hz and the board's range (CTRL1_XL; the gyroscope too only for Darwin's mot… |
-
-### `drivers/board/ssc.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `sensors` | The phone's sensors, from Qualcomm's sensor hub (SSC, "Snapdragon Sensor Core"): boot-arg sensors=1, with the audio DSP up (adsp=1), on whose router the hub is QMI service 400. |
-
 ### `drivers/iokit/BoardGPU.cpp`
 
 | Argument | What the source says |
@@ -753,6 +738,21 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `virtio_input` | Only with boot-arg virtio_input=1: the bus address is QEMU's and means nothing on the phone. |
+
+### `drivers/sensors/imu.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `gyro_hid` | gyro_hid=0 the accelerometer's samples are given as ever, but the gyroscope is not switched on: it stays powered down (CTRL2_G as the reset leaves it, 0), hw.sensors.gyro stays 0, no sample carries rates and backboardd's library makes no gyroscope service. |
+| `motion_hid` | motion_hid=0 the samples themselves are not given to Darwin's motion stack: hw.sensors.motion stays 0 and backboardd's library makes no accelerometer service; the orientation is given as ever. |
+| `orientation_hid` | orientation_hid=0 the orientation is followed and said all the same, but Darwin is not given it: hw.sensors.hid stays 0, backboardd's library makes no orientation service, and only the log hears of a turn, as before there was such a service. |
+| `sensors` | sensors=2 ... and, the identity being the LSM6DSO's, the chip reset (CTRL3_C), its output kept whole while it is read and the register address counting up across a read (BDU, IF_INC), and the accelerometer switched on at 104 Hz and the board's range (CTRL1_XL; the gyroscope too only for Darwin's mot… |
+
+### `drivers/sensors/ssc.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `sensors` | The phone's sensors, from Qualcomm's sensor hub (SSC, "Snapdragon Sensor Core"): boot-arg sensors=1, with the audio DSP up (adsp=1), on whose router the hub is QMI service 400. |
 
 ### `iokit/Kernel/IOUserClient.cpp`
 

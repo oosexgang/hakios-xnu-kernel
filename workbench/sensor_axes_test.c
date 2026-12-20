@@ -1,5 +1,5 @@
 /*
- * Host tests of the sensor axis/unit arithmetic (drivers/board/sensor_axes_core.h): workbench/run.sh
+ * Host tests of the sensor axis/unit arithmetic (drivers/sensors/sensor_axes_core.h): workbench/run.sh
  * builds this against the kernel's own header, so what is tested is what the kernel compiles.
  */
 #include <stdio.h>

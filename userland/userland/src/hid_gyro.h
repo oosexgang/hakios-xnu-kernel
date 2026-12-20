@@ -1,7 +1,7 @@
 /*
  * The gyroscope's rates, given to Darwin's motion stack the way an iPhone's motion processor gives them.
  *
- * The kernel reads the phone's gyroscope with its accelerometer (drivers/board/imu.c, sensors=2) and says the rates in
+ * The kernel reads the phone's gyroscope with its accelerometer (drivers/sensors/imu.c, sensors=2) and says the rates in
  * the same sample as the accelerometer's milli-g: hw.sensors.sample is "NUMBER TIME X Y Z GX GY GZ" for a read that has
  * them, the last three in milli-rad/s on Darwin's axes, and the five of before for one that has not; hw.sensors.gyro
  * says 1 while the samples carry them. On an iPhone the rates come from the motion processor as events of a HID service

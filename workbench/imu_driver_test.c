@@ -1,5 +1,5 @@
 /*
- * The motion sensor's driver itself (drivers/board/imu.c), run as a host program against the model of the
+ * The motion sensor's driver itself (drivers/sensors/imu.c), run as a host program against the model of the
  * SoC's pins with an LSM6DSO on them: an I2C device (i2c_device_model.h) with the chip's identity, its
  * control registers (a software reset puts them back as they come out of reset) and its twelve output
  * bytes, which a scenario sets as the chip would read them. What is tested: a look writes nothing; another

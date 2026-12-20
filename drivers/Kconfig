@@ -4,4 +4,5 @@
 source "drivers/board/Kconfig"
 source "drivers/virtio/Kconfig"
 source "drivers/input/Kconfig"
+source "drivers/sensors/Kconfig"
 source "drivers/iokit/Kconfig"

@@ -1,5 +1,5 @@
 /*
- * Host tests of the orientation detector (drivers/board/orientation_core.h): workbench/run.sh builds this
+ * Host tests of the orientation detector (drivers/sensors/orientation_core.h): workbench/run.sh builds this
  * against the kernel's own header, so what is tested is what the kernel compiles. The detector is fed
  * accelerometer samples in milli-g and asked which UIDeviceOrientation they are.
  */

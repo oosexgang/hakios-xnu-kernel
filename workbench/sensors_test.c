@@ -1,5 +1,5 @@
 /*
- * Host test of the motion-sensor pipeline (drivers/board/sensors_core.h): a raw accelerometer sample from a
+ * Host test of the motion-sensor pipeline (drivers/sensors/sensors_core.h): a raw accelerometer sample from a
  * chip, mounted turned on the board and in the chip's own counts, comes out as the right UIDeviceOrientation.
  * workbench/run.sh builds this against the kernel's own header.
  */

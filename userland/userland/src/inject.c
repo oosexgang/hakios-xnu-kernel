@@ -1081,7 +1081,7 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 /* ---- backboardd: the motion sensors, and the device's orientation from them ------------------------- */
 
 /*
- * The kernel has the phone's accelerometer, gyroscope and magnetometer from its sensor hub (drivers/board/ssc.c,
+ * The kernel has the phone's accelerometer, gyroscope and magnetometer from its sensor hub (drivers/sensors/ssc.c,
  * boot-arg sensors=1): their latest samples in sysctl kern.darwin.motion, in Android's frame and units, as float
  * bits (include/uapi/board/motion.h). They become HID services of ours here, where an iPhone's sensor processor has them:
  *   - the device's orientation, {0x20, 0x8a} built in, which locationd's CLOrientationNotifier opens (an iPhone 11's
