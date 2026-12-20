@@ -175,8 +175,12 @@ darwin_adsp_apr(uint8_t service, uint16_t port, uint32_t token __unused, uint32_
 	return false;
 }
 void darwin_adsp_apr_events(darwin_apr_events_t handler __unused) { }
-const uint8_t *darwin_adsp_fw_file(const char *name __unused, uint64_t *size __unused) { return NULL; }
-void darwin_adsp_fw_free(const uint8_t *data __unused, uint64_t size __unused) { }
+bool darwin_firmware_read(struct darwin_firmware *file, const char *root __unused, const char *name __unused, uint64_t most __unused)
+{
+	*file = (struct darwin_firmware){ 0 };
+	return false;
+}
+void darwin_firmware_release(struct darwin_firmware *file __unused) { }
 /*
  * the amplifiers never start, unless a scenario says they play (then they start, take any volume and stay healthy); a
  * start can be held until a scenario lets it go on, the stops are counted, and the least level under Android's asked for kept
