@@ -71,6 +71,7 @@ void darwin_spmi_unlock(void) { }
 #include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
+#include "board/camera_clock.c"
 #include "board/camera_power.c"
 static vm_offset_t smmu;                        /* where the board has it */
 #undef printf
@@ -439,10 +440,10 @@ macro_for_darwin(void)
 	device.address_b = SENSOR_ADDRESS;
 	arbiter();
 	rails_there();
-	camcc = b->camera.camcc;
-	gcc = b->clocks.gcc;
+	camera_camcc = b->camera.camcc;
+	camera_gcc = b->clocks.gcc;
 	smmu = b->smmu.apps;
-	*cell(camcc + TITAN_TOP_GDSCR) = GDSC_ON;
+	*cell(camera_camcc + TITAN_TOP_GDSCR) = GDSC_ON;
 	*cell(smmu + SMMU_IDR0) = 8;
 	*cell(smmu + SMMU_IDR1) = 6u << 28 | 8;
 	rcg_count = 0;
