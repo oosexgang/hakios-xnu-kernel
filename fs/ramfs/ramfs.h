@@ -146,7 +146,7 @@ struct ramfs_mount {
 extern int(**ramfs_vnodeop_p)(void *);
 extern int(**ramfs_fifoop_p)(void *);
 
-/* ---- ramfs.c: nodes, contents and the other operations ---- */
+/* ---- ramfs.c: nodes and file contents ---- */
 
 extern lck_grp_t ramfs_lck_grp;
 void ramfs_hash_insert(struct ramfs_mount *rm, struct ramfs_node *node);
@@ -167,6 +167,16 @@ int ramfs_grow_slots(struct ramfs_node *node, uint64_t index, bool can_wait);
 void ramfs_sync_mapping(vnode_t vp, struct ramfs_node *node);
 int ramfs_make(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, struct vnode_attr *vap, enum vtype type, const char *target);
 int ramfs_insert(vnode_t dvp, struct ramfs_node *node, struct componentname *cnp, vnode_t *vpp);
+void ramfs_reserve_slots(struct ramfs_mount *rm, struct ramfs_node *node, uint64_t index);
+void ramfs_track(struct ramfs_node *node);
+struct ramfs_dirent *ramfs_dirent_alloc(const char *name, size_t len);
+void ramfs_dir_add(struct ramfs_node *dir, struct ramfs_dirent *de, struct ramfs_node *node);
+void ramfs_dir_remove(struct ramfs_node *dir, struct ramfs_dirent *de);
+void ramfs_shrink_slots(struct ramfs_node *node);
+int ramfs_store(struct ramfs_node *node, uint64_t off, const void *src, size_t len, void **spare, bool can_wait);
+void ramfs_fetch(struct ramfs_node *node, uint64_t off, void *dst, size_t len);
+void ramfs_resize(struct ramfs_node *node, uint64_t size);
+void ramfs_refresh_cache(vnode_t vp, struct ramfs_node *node, uint64_t start, uint64_t end);
 
 /* ---- ramfs_xattr.c: extended attributes ---- */
 
