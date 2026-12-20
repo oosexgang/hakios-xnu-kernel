@@ -57,6 +57,8 @@
  *           to the host after the run (the first generation's xl camera): the camera subsystem's rails, PLL, clocks, SMMU
  *           and blocks without the sensor (capture_tpg() below)
  *   cam=4   the sensor's own frames that way, through its CSIPHY (capture_sensor() below)
+ *   cam=5   /dev/darwin-camera, a sensor's frames for Darwin's camera stack for as long as a program reads
+ *           (camera_darwin.c)
  *
  * Which sensor it works on is the board's: see camera_sensors_from_board() in camera_power.c.
  *
@@ -103,7 +105,7 @@ camera_give_up(const char *why)
  * and camera-s5khm2sd.tab out of the module files (userland/build.sh puts them into fw/ of the small
  * image). The sequence is Android's: power up, the chip ID, the initialisation ("init": the macro's
  * 108 writes, a soft reset and then its registers page by page; the wide one's 1441), the mode's own
- * table ("resN": boot-arg cam_mode=N, or the mode with the fewest pixels: the macro's 1600x1200 RAW10
+ * table ("resN": the one cam_mode names, or the mode with the fewest pixels: the macro's 1600x1200 RAW10
  * on one lane at 665.6 Mbit/s, 30 frames a second; the wide one's 1920x1080 RAW10 on three C-PHY
  * trios at 3.11 Gbit/s each, 120 frames a second); the sensor's CSIPHY, CSID-lite 0's RX from that
  * PHY and RDI 0, IFE-lite 0's write master as for cam=3; then "on", the frames, "off" (and its 30 ms),
@@ -123,7 +125,8 @@ capture_sensor(void)
 	if (!camera_tab_load()) {
 		return;
 	}
-	/* the mode: cam_mode=N, or the one with the fewest pixels */
+	/* boot-arg cam_mode=N: the sensor's mode N of its module file's table; else, or past its end, the one with the fewest
+	 * pixels */
 	if (!PE_parse_boot_argn("cam_mode", &mode_n, sizeof(mode_n)) || mode_n >= camera_tab->modes) {
 		mode_n = 0;
 		for (uint32_t m = 1; m < camera_tab->modes; m++) {
@@ -142,6 +145,7 @@ capture_sensor(void)
 	/* boot-arg cam_frames=N: how many frames are taken, 1 to 300 (default 8) */
 	(void)PE_parse_boot_argn("cam_frames", &wanted, sizeof(wanted));
 	wanted = wanted < 1 ? 1 : wanted > 300 ? 300 : wanted;
+	/* boot-arg cam_settle=N: the CSIPHY's settle count, in periods of its 300 MHz timer, instead of the module file's */
 	if (!PE_parse_boot_argn("cam_settle", &settle, sizeof(settle)) || settle == 0) {
 		settle = mode->settle;  /* (the module file's, for this mode) */
 	}
@@ -168,6 +172,7 @@ capture_sensor(void)
 	}
 	camera_show_paths("configured");
 	h = (struct camera_header *)camera_frames;
+	/* boot-arg cam_pattern=1: the sensor's own colour bars, where its module file has them, rather than its picture */
 	(void)PE_parse_boot_argn("cam_pattern", &pattern, sizeof(pattern));
 	/*
 	 * The picture's order is the one each sensor's module file gives its modes (resolutionData's
@@ -348,6 +353,11 @@ darwin_camera_init(void)
 {
 	thread_t thread;
 
+	/*
+	 * boot-arg cam=N: how far the cameras are taken (the list at the top of this file says more): 1 a look, reading only;
+	 * 2 the sensor powered up, its chip ID read, and down again; 3 the CSID's test pattern into memory; 4 the sensor's own
+	 * frames through its CSIPHY; 5 /dev/darwin-camera for Darwin's camera stack (camera_darwin.c); 0 or none: nothing
+	 */
 	if (!PE_parse_boot_argn("cam", &camera_level, sizeof(camera_level)) || camera_level == 0) {
 		return;
 	}
@@ -379,6 +389,7 @@ darwin_camera_init(void)
 	camera_level = camera_level > 5 ? 5 : camera_level;
 	uint32_t fake_n = 0;
 
+	/* boot-arg cam_fake=1 (with cam=5; for QEMU): /dev/darwin-camera without the phone's camera (camera_darwin.c) */
 	camera_fake = camera_level == 5 && PE_parse_boot_argn("cam_fake", &fake_n, sizeof(fake_n)) && fake_n != 0;
 	if (camera_level >= 3) {
 		/*

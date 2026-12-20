@@ -70,6 +70,7 @@ static TUNABLE(uint32_t, gRecStart, "rec_start", 0);
 static TUNABLE(uint32_t, gRecMegabytes, "rec_mb", 480);
 static TUNABLE(uint32_t, gRecRing, "rec_ring", 0);
 static TUNABLE(uint32_t, gRecStep, "rec_step", 3);
+/* boot-arg fb_diff=1: which pixels of the panel each frame changed (it costs: the panel's memory is slow to read) */
 static TUNABLE(uint32_t, gDiff, "fb_diff", 0);
 /*
  * Boot-arg fb_filter=0: the picture is scaled to the panel nearest neighbour, as it once was. The
@@ -90,6 +91,8 @@ static TUNABLE(uint32_t, gRefreshHz, "fb_hz", kFBRefreshHz);
  */
 static TUNABLE(uint32_t, gCalmHz, "fb_calm_hz", 60);
 #define CALM_AFTER_MS   3000                            /* (a list let go of runs on for two seconds) */
+/* boot-arg fb_beat=1: frames shown on a beat of the refresh rate, at an even pace; fb_beat=0, the default: as soon as
+ * the GPU is done with them (the swap queue in MiniIOMobileFramebuffer.h says more) */
 static TUNABLE(uint32_t, gOnTheBeat, "fb_beat", 0);
 /*
  * Boot-arg fb_double=1: the frame is scaled into a copy in ordinary memory first and copied to the
@@ -144,6 +147,7 @@ bindDrawer(unsigned index, const char * who)
 		IOLog("MiniIOMobileFramebuffer: %s anywhere: no slower core up for it\n", who);
 	}
 }
+/* boot-arg fb_queue=N: frames that may wait for the panel, 1 or 2 (the default, for the reason MiniIOMobileFramebuffer.h gives) */
 static TUNABLE(uint32_t, gQueue, "fb_queue", 2);
 static inline unsigned
 swapQueue(void)
@@ -157,7 +161,8 @@ swapQueue(void)
  * touch takes to show (tools/latency.py; the touch's own lines: drivers/input/input.c).
  */
 TUNABLE(uint32_t, gTouchLat, "touch_lat", 0);
-/* boot-arg fb_fps (1, the default): a line a second while something moves, the frames shown in it ("fps:") */
+/* boot-arg fb_fps=1, the default: a line a second while something moves, the frames shown in it ("fps:"), the time
+ * they moved, the longest of them, how many missed one refresh and how many two; fb_fps=0: none */
 static TUNABLE(uint32_t, gFps, "fb_fps", 1);
 /*
  * Flipping (boot-arg fb_flip, 1 by default where the board names the pipe the firmware scans its framebuffer out through,

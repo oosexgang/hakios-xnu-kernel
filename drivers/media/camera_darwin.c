@@ -73,7 +73,7 @@ static struct { uint32_t lines, gain, frame_lines; uint64_t from; } darwin_now, 
  */
 static uint32_t darwin_longest_lines;
 /*
- * What the frames are (boot-arg cam_pattern): 0 the sensor's picture; 1 colour bars -- the sensor's own,
+ * What the frames are (boot-arg cam_pattern=N): 0 the sensor's picture; 1 colour bars -- the sensor's own,
  * where its module file has a table for them (Android's "testPatternData"), else the CSID's; 2 the
  * CSID's colour bars (no sensor at all). The wide camera's module file has no colour bars of the
  * sensor's (its one test pattern table is empty), so cam_pattern=1 gives it the CSID's.
@@ -1013,6 +1013,7 @@ camera_serve_darwin(void)
 		say("camera: /dev/darwin-camera cannot be made\n");
 		return;
 	}
+	/* boot-arg cam_mode=N: the sensor's mode N of its module file's table; one that cannot be used, or none: its usual one */
 	(void)PE_parse_boot_argn("cam_mode", &mode_n, sizeof(mode_n));
 	if (!darwin_select(camera_hw_index, mode_n) && (mode_n == ~0u || !darwin_select(camera_hw_index, ~0u))) {
 		/*
