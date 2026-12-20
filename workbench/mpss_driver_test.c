@@ -148,15 +148,11 @@ const struct darwin_board *darwin_board(void) { return &the_board; }
 #define get mpss_get
 #include "board/mpss.c"
 
-/* the modem's GNSS client (board/loc.c): not opened here, so no session is started or stopped */
-int darwin_loc_client_open(struct darwin_loc_client *c __unused, const struct darwin_qrtr_ops *t __unused, void (*changed)(void *, const struct darwin_loc_state *) __unused, void *context __unused) { return ENODEV; }
-int darwin_loc_client_start(struct darwin_loc_client *c __unused) { return ENODEV; }
-int darwin_loc_client_hint(struct darwin_loc_client *c __unused, const struct darwin_gnss_hint *h __unused) { return ENODEV; }
-int darwin_loc_client_stop(struct darwin_loc_client *c __unused) { return ENODEV; }
-void darwin_loc_client_close(struct darwin_loc_client *c __unused) { }
-int darwin_loc_client_xtra_query(struct darwin_loc_client *c __unused) { return ENODEV; }
-int darwin_loc_client_xtra_part(struct darwin_loc_client *c __unused, uint32_t total __unused, uint16_t parts __unused,
-    uint16_t part __unused, const uint8_t *data __unused, uint16_t size __unused) { return ENODEV; }
+/* the modem's GNSS receiver (board/gnss.c): not opened here */
+bool darwin_gnss_start(struct darwin_qrtr_router *router __unused) { return false; }
+void darwin_gnss_stop(void) { }
+void darwin_gnss_advance(void) { }
+bool darwin_gnss_hurry(void) { return false; }
 #undef get
 #undef printf
 

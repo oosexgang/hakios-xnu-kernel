@@ -7,7 +7,9 @@
  *   board/servreg.c       where its services are, for its own domains to find them
  *   board/ipa_qmi.c       what is where in the memory of the IPA, which moves packets between it and us
  *
- * Every one of them is called from the link's one thread, but for its start and its stop.
+ * Every one of them is called from the link's one thread, but for its start and its stop. What we ask of the modem's own services:
+ *
+ *   board/gnss.c          its satellite receiver, for the GPS daemon
  */
 #ifndef DARWIN_MPSS_H
 #define DARWIN_MPSS_H
@@ -56,6 +58,15 @@ extern bool darwin_rmtfs_share(bool in);
 
 /* The registry's table read from /fw/image, before the service is offered. */
 extern void darwin_servreg_load(void);
+
+/*
+ * The satellite receiver: its service looked up (false: no port), and over. What the programs want of it goes to the modem from
+ * darwin_gnss_advance(), which the modem's thread calls every two seconds, and at once when darwin_gnss_hurry() says so (once for each time).
+ */
+extern bool darwin_gnss_start(struct darwin_qrtr_router *router);
+extern void darwin_gnss_stop(void);
+extern void darwin_gnss_advance(void);
+extern bool darwin_gnss_hurry(void);
 
 /* What has been asked for since the kernel started, for the log. */
 struct darwin_rmtfs_counts {

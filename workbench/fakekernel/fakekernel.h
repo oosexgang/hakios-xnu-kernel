@@ -27,6 +27,7 @@
 #undef __DEVOLATILE
 #define __DEVOLATILE(type, var) ((type)(uintptr_t)(volatile void *)(var))
 #define MIN(a, b)               ((a) < (b) ? (a) : (b))
+#define howmany(x, y)           (((x) + ((y) - 1)) / (y))
 #define MAX(a, b)               ((a) > (b) ? (a) : (b))
 
 typedef uintptr_t vm_offset_t;

@@ -229,8 +229,10 @@ darwin_loc_apply(struct darwin_loc_state *state, const void *frame, size_t lengt
 			}
 		}
 	}
-	if (data[0] == 4 && (message == LOC_INJECT_XTRA || message == LOC_INJECT_ORBITS) && next.xtra.part_status == 0)
-		next.xtra.parts_taken++;
+	if (data[0] == 4 && (message == LOC_INJECT_XTRA || message == LOC_INJECT_ORBITS)) {
+		next.xtra_answers++;
+		next.xtra.parts_taken += next.xtra.part_status == 0;
+	}
 	if (data[0] == 4 && message == LOC_EVENT_XTRA_WANTED) next.xtra.requests++;
 	if (report) {
 		/*

@@ -111,6 +111,7 @@ struct darwin_loc_state {
 	int32_t time_status;       /* and Inject UTC Time; -1: none yet */
 	uint32_t positions_given, times_given;
 	struct darwin_loc_xtra xtra;
+	uint32_t xtra_answers;     /* its indications on parts given, taken and not: whether part_status is of the last one sent */
 };
 
 /* Apply one complete QMI LOC frame. 1: state changed; 0: ignored; -1: malformed. */
