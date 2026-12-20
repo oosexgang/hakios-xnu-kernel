@@ -1,0 +1,42 @@
+/*
+ * What the drivers of one Qualcomm SoC share while each starts its own part beside the others: the memory its processors have
+ * in common (board/smem.h), the mailbox to the always-on processor (board/aop_mailbox.h), the boot loader's list of what RPMh
+ * can switch (board/cmd_db.h), and the locks around each. Where they are is in the SoC file: ipc { }, rpmh { }.
+ *
+ * Each is mapped by whoever asks first, and once for all.
+ */
+#ifndef DARWIN_BOARD_SOC_H
+#define DARWIN_BOARD_SOC_H
+
+#include "smem.h"
+
+struct cmd_db_header;
+
+/* The memory the processors share, for board/smem.h's readers; its `at' is NULL when it cannot be mapped (they find nothing then). */
+struct darwin_smem darwin_soc_smem(void);
+
+/*
+ * An item made in the partition at `partition' (darwin_smem_partition()), in zeroes, under the hardware's lock and ours. NULL: made;
+ * else why not, nothing is written, and *holder says which processor had the lock to the last.
+ */
+const char *darwin_soc_smem_make(uint32_t partition, uint32_t item, uint32_t bytes, uint32_t *holder);
+
+/* The mailbox to the always-on processor opened, unless it is. NULL: it is open, and *was_open says whether it was; else what went wrong. */
+const char *darwin_soc_aop_open(bool *was_open);
+
+/*
+ * A message to the always-on processor, the mailbox opened first if nobody has. NULL: it has been taken; else what went wrong. On
+ * the way back to the loader (`leaving') the other cores are stopped, so no lock is taken and nothing is opened any more.
+ */
+const char *darwin_soc_aop_send(const char *text, bool leaving);
+
+/* The list of what RPMh can switch, for board/cmd_db.h's readers; NULL: the boot loader has left none, or one nobody here can read. */
+const struct cmd_db_header *darwin_soc_cmd_db(void);
+
+/*
+ * A supply rail asked for by level: the position in its list of levels that RPMh is to be told, the first at or above `level', and
+ * in *address for what. -1: there is no such rail (*address is 0) or none of its levels is as high.
+ */
+int darwin_soc_rail(const char *name, uint32_t level, uint32_t *address);
+
+#endif /* DARWIN_BOARD_SOC_H */

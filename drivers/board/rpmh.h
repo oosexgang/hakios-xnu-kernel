@@ -120,7 +120,7 @@ darwin_rpmh_send_rsc(vm_offset_t rsc, uint32_t tcs_offset, const uint32_t *addre
 	           address, data, count);
 }
 
-/* the lock around the first slot set (bsd/dev/input.c) */
+/* the lock around the first slot set (board/soc.c) */
 void darwin_rpmh_lock(void);
 void darwin_rpmh_unlock(void);
 
