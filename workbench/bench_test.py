@@ -114,11 +114,11 @@ def payload_entries(data):
 
 class Bench(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        self.dir = Path(tempfile.mkdtemp()).resolve()     # (bench names files by their real paths)
         self.addCleanup(shutil.rmtree, self.dir)
         self.top = self.dir / 'checkout'
         for path in ('bench', 'kernel/env.sh', 'kernel/UPSTREAM', 'build.config.arm64', 'build.config.common',
-                     'build.config.bench', 'arch/arm64/boot/mkpayload.py', 'arch/arm64/boot/mkboot.py',
+                     'build.config.bench', 'scripts/compat.sh', 'arch/arm64/boot/mkpayload.py', 'arch/arm64/boot/mkboot.py',
                      'arch/arm64/boot/mkidentity.py', 'drivers/board/board.h'):
             (self.top / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, self.top / path)

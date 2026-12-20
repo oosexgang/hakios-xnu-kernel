@@ -38,6 +38,9 @@ python3 "$HERE/release_test.py" 2>&1 | tail -3 || failed=1
 python3 "$HERE/kconfig_test.py" 2>&1 | tail -3 || failed=1
 python3 "$HERE/bench_test.py" 2>&1 | tail -3 || failed=1
 
+echo "== what the scripts use of Linux's command line, for a Mac (scripts/compat.sh)"
+bash "$HERE/compat_test.sh" || failed=1
+
 echo "== boards (arch/arm64/boot/dts/, tools/boards.py)"
 python3 "$HERE/boards_test.py" 2>&1 | tail -3 || failed=1
 "$HERE/../tools/boards.py" check || failed=1
@@ -114,11 +117,11 @@ run backlight_test -I"$SRC" "$HERE/backlight_test.c"
 run thermal_test -I"$SRC" "$HERE/thermal_test.c"
 run synaptics_report_test -I"$SRC" "$HERE/synaptics_report_test.c"
 # the data volume's store (init/var_store.c), against libmini's header as on the phone, over a sparse file for the partition
-run var_store_test -I"$HERE/../lib/libmini" "$HERE/var_store_test.c"
+run var_store_test -I"$HERE/../lib/libmini" "$HERE/var_store_test.c" "$HERE/darwin_host.c"
 # files handed to the computer as a run makes them (init/to_bench.c), over a table of files of the test's
 run to_bench_test -I"$HERE/../lib/libmini" "$HERE/to_bench_test.c"
 # process 1 (init/init.c), the same way, its files under a directory of the test's and its children only noted
-run init_test -I"$HERE/../lib/libmini" "$HERE/init_test.c"
+run init_test -I"$HERE/../lib/libmini" "$HERE/init_test.c" "$HERE/darwin_host.c"
 
 # the loader's parts that are plain C, and the drivers themselves against models of the hardware, one scenario a process; on the host, then built for
 # aarch64 and run under qemu-aarch64 when both are there (apt: gcc-aarch64-linux-gnu qemu-user)

@@ -58,6 +58,8 @@ for v in BOARD DEFCONFIG CMDLINE PLAIN SECS FOLLOW FOLLOW_KEEP KERNEL RAMDISK HO
 done
 TOP=$PWD
 source kernel/env.sh
+# shellcheck source=scripts/compat.sh
+source scripts/compat.sh
 # shellcheck source=build.config.bench
 source "$DARWIN_TREE/build.config.bench"
 IOS=${IOS:-$(cd .. && pwd)/ios27}
@@ -68,7 +70,7 @@ PHONE=${XDG_RUNTIME_DIR:-/tmp}/darwin-phone
 # adb's server inherits every open descriptor: started during a run it would keep the run's lock (8)
 adb() { command adb "$@" 8>&-; }
 # one fastboot at a time (a run in one terminal, a screenshot in another)
-fb() { flock -w 90 "$PHONE.lock" timeout "${FB_TIMEOUT:-10}" fastboot "$@" 2>&1; }
+fb() { (flock -w 90 9 && timeout "${FB_TIMEOUT:-10}" fastboot "$@" 2>&1) 9> "$PHONE.lock"; }
 say() { echo "bench: $*"; }
 die() { echo "bench: $*" >&2; exit 1; }
 
@@ -240,7 +242,7 @@ resident_again() {
 	[ -s "$PHONE.ramdisk" ] || return 0
 	IFS=$'\t' read -r rwho rwhat rsize < "$PHONE.ramdisk"
 	rm -f "$PHONE.ramdisk"
-	if [ -f "$rwhat" ] && [ "$(stat -c %s "$rwhat")" = "$rsize" ] && [ "$rsize" -le $((64 << 20)) ] &&
+	if [ -f "$rwhat" ] && [ "$(($(wc -c < "$rwhat")))" = "$rsize" ] && [ "$rsize" -le $((64 << 20)) ] &&
 		fb oem ramdisk | grep -q OKAY && FB_TIMEOUT=600 fb stage "$rwhat" | grep -q OKAY; then
 		printf '%s\t%s\t%s\n' "$rwho" "$rwhat" "$rsize" > "$PHONE.ramdisk"
 		say "the loader was started anew: its resident image sent again ($rwhat)"
@@ -446,7 +448,7 @@ ramdisk() { # ramdisk [FILE|none]
 	set -- "${1:-$IOS/system.apfs}"
 	[ -f "$1" ] || die "no $1"
 	local t0 size dt
-	t0=$(date +%s); size=$(stat -c %s "$1")
+	t0=$(date +%s); size=$(($(wc -c < "$1")))
 	# fastboot sends a download's size in eight hex digits
 	[ "$size" -lt 4294967296 ] || die "$1 is $size bytes: over the 4 GiB - 1 one download can carry"
 	fb oem ramdisk | grep -q OKAY || die "the loader refused (no memory window?)"
