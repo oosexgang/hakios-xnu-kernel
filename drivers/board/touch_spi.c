@@ -31,8 +31,6 @@
 #include "synaptics_tcm.h"
 #include "novatek_ts.h"
 
-extern const uint8_t *darwin_firmware_pack_file(uint32_t index, const char **name, uint64_t *size);
-
 #define SPI_PIECE               2048            /* a longer write is made of pieces of this */
 static uint8_t spi_tx[SPI_PIECE + 8], spi_rx[SPI_PIECE + 8];
 static uint32_t flip, spi_hz = 9600000, trace;

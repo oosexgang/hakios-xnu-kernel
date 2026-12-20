@@ -15,9 +15,8 @@
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 
+#include "kernel.h"
 #include "log.h"
-
-extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
 
 /* (the loader's log as well: the kernel's own log of a run keeps only its end) */
 #define tell darwin_say

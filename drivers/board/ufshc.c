@@ -71,9 +71,6 @@
 #include "ufshc.h"
 #include "log.h"
 
-extern boolean_t pmap_valid_address(uint64_t addr);
-extern boolean_t ml_set_interrupts_enabled(boolean_t enable);
-
 #define UFSHC_PHYS          (hc_at)             /* where the loader says the controller is (its SoC file's platform { } ufs) */
 #define UFSHC_SIZE          0x3000
 
@@ -662,7 +659,6 @@ hc_ring(struct hc_slot *s)
  * included -- with reads in flight and this kernel's list in. The heartbeat stops, and the
  * loader (or the watchdog) must take it from there.
  */
-extern unsigned int cpu_broadcast_xcall(uint32_t *synch, boolean_t self_xcall, void (*func)(void *), void *parm);
 static uint32_t hc_hang_after;
 static volatile uint32_t hc_hanging;
 

@@ -3591,7 +3591,6 @@ darwin_gpu_space(uint64_t *used, uint32_t *live, uint64_t *largest, unsigned *ho
  * kernel does not manage (not memory it hands out: a carve-out, or a device's registers) is said, the first few of a
  * run: a 3D core writing where no memory answers would stop the bus behind it, every core of the SoC with it.
  */
-extern boolean_t pmap_valid_page(ppnum_t pn);
 static unsigned gpu_unmanaged_said;
 
 bool
