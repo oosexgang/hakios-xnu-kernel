@@ -1629,7 +1629,7 @@ static uint64_t ufs_cmp_mailbox_ns, ufs_cmp_native_ns, ufs_cmp_bytes, ufs_cmp_sp
 static bool
 ufs_compare_batch(const struct ufs_span *s, uint32_t n, const char *what, bool quiet)
 {
-	uint64_t at, t, ns, hx = 0xcbf29ce484222325ULL, hy = hx, bytes = 0, mailbox_ns, native_ns;
+	uint64_t at, t, hx = 0xcbf29ce484222325ULL, hy = hx, bytes = 0, mailbox_ns, native_ns;
 	bool same = true;
 	int e = 0;
 
@@ -1778,7 +1778,7 @@ ufs_native_check(void)
 	/* darwin: 32 spread megabytes, 256 scattered blocks, 32 pieces that begin and end inside a block */
 	if (going && (part = ufs_entry("darwin")) < BLOCK_MAX_PARTS && ufs_lun[part] != 0xff) {
 		struct ufs_span s[256];
-		uint64_t bytes = ufs_part_bytes(part), seed = 0x9e3779b97f4a7c15ULL, total = 0;
+		uint64_t bytes = ufs_part_bytes(part), seed = 0x9e3779b97f4a7c15ULL;
 
 		for (uint32_t k = 0; k < 32; k++) {
 			s[k] = (struct ufs_span){ part, (bytes - (1 << 20)) / 32 * k / 4096 * 4096, 1 << 20 };
@@ -1792,7 +1792,6 @@ ufs_native_check(void)
 		for (uint32_t k = 0; k < 32; k++) {
 			seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
 			s[k] = (struct ufs_span){ part, (seed >> 16) % (bytes - (2 << 20)), 1 + (seed >> 40) % (512 << 10) };
-			total += s[k].len;
 		}
 		going = going && ufs_compare_batch(s, 32, "unaligned pieces", false);
 	}

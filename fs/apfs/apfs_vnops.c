@@ -349,12 +349,9 @@ apfs_vnop_getattr(struct vnop_getattr_args *ap)
 	struct vnode_attr *vap = ap->a_vap;
 	struct apfs_mount *am = APFS_VP_MOUNT(vp);
 	struct apfs_node *an = APFS_VP(vp);
-	struct apfs_inode ino;
-	uint64_t size = 0;
-	int error;
+	struct apfs_inode ino = an->an_ino;
+	uint64_t size = an->an_size;
 
-	ino = an->an_ino;
-	size = an->an_size;
 	/*
 	 * A directory's count is of its entries (j_inode_val's nchildren): Apple's APFS says that and
 	 * "." and ".." as its links, and 32 bytes for each as its size. (Not 2 links: fts would take
