@@ -13,11 +13,11 @@ APFS AND THE RAM DISKS
 F:	fs/apfs/
 F:	fs/ramfs/
 F:	tools/apfs/
-F:	drivers/board/image.c
+F:	drivers/storage/image.c
 F:	drivers/board/firmware.h
 F:	drivers/board/firmware.c
-F:	drivers/board/apfs_check.c
-F:	drivers/board/sparse.c
+F:	drivers/storage/apfs_check.c
+F:	drivers/storage/sparse.c
 F:	include/board/storage.h
 T:	workbench/apfs_image_test.sh
 T:	workbench/image_file_test.c (run by workbench/apfs_image_test.sh)
@@ -246,6 +246,7 @@ F:	drivers/media/Kconfig
 F:	drivers/bluetooth/Kconfig
 F:	drivers/net/Kconfig
 F:	drivers/modem/Kconfig
+F:	drivers/storage/Kconfig
 F:	drivers/iokit/Kconfig
 F:	arch/arm64/Kconfig
 F:	fs/Kconfig
@@ -374,7 +375,7 @@ F:	tools/qemu/
 F:	tools/qemu-init/
 F:	drivers/virtio/virtio.c
 F:	drivers/virtio/virtio.h
-F:	drivers/board/virtio_blk.c
+F:	drivers/storage/virtio_blk.c
 F:	drivers/net/virtio_net.c
 F:	drivers/sound/virtio_sound.c
 T:	workbench/qemu_boot_test.sh (with a kernel: make qemu)
@@ -482,10 +483,10 @@ T:	workbench/crypto_vectors.c
 T:	workbench/crypto_vectors.py
 
 STORAGE
-F:	drivers/board/ufs.c
-F:	drivers/board/ufshc.c
-F:	drivers/board/ufshc.h
-F:	drivers/board/virtio_blk.c
+F:	drivers/storage/ufs.c
+F:	drivers/storage/ufshc.c
+F:	drivers/storage/ufshc.h
+F:	drivers/storage/virtio_blk.c
 F:	drivers/iokit/BoardMedia.cpp
 T:	workbench/ufs_driver_test.c
 T:	workbench/ufs_whitelist_test.c

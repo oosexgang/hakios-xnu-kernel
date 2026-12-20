@@ -414,7 +414,7 @@ Stated plainly, so nobody finds out the hard way:
   GPT entry in the board file's `storage { }`: both GUIDs, the first and last block, and the block from
   which writing is allowed. The loader serves a write only into a partition that is that entry in
   every field (`arch/arm64/boot/src/own_partition.c`), the kernel asks for one only there
-  (`drivers/board/ufs.c`), and the firmware bounds it to the partition. A board without
+  (`drivers/storage/ufs.c`), and the firmware bounds it to the partition. A board without
   `storage { }` is never written; reading works, the data volume lives in RAM.
 - **Renoir's own boot path** uses a loader and tools that are not in this repository yet
   (see "What is not in this repository" in [architecture.md](architecture.md)).

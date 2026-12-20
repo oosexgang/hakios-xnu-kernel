@@ -167,69 +167,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `trace_open` | darwin: boot-arg trace_open=name[,name...] (p_comm) puts every path such a process looks up -- open, stat, access, getattrlist all come through here -- and what came of it into the loader's log, to see which file a daemon looks for and does not find. |
 | `trace_open_path` | darwin: trace_open_path=SUBSTRING, only the paths with it (the 400 lines go further) |
 
-### `drivers/board/apfs_check.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `apfs_check` | apfs_check=7 the one mode that writes: replace bytes inside a file of the container on apfs_dev where they lie, with the kernel's own bsd/miscfs/apfs/apfs_write.c, and read them back out of a container opened again from nothing (apfs_write_check below) |
-| `apfs_chunk` | How much each read asks for: 64 KB, one compressed piece, unless boot-arg apfs_chunk says otherwise (up to 4 MB) -- a bigger read is one request whose pieces the driver can decompress on several processors at once. |
-| `apfs_contents` | apfs_contents=0: no file is read at all, only looked up and stat'ed -- how long the walk itself takes, the directories and the inodes. |
-| `apfs_depth` | apfs_depth=N go no deeper than N levels below where the walk starts (1 = only the entries of that directory; 0 = no limit). |
-| `apfs_dev` | apfs_dev=md1 the store volume (default rvblk0); its name must be DarwinStore |
-| `apfs_hash` | apfs_hash=0 reads every byte all the same and does not hash it (the sums are then not the ones to compare); hash_ticks is how long the hashing took otherwise. |
-| `apfs_max` | apfs_max=N stop after N entries (and say how memory stood on the way): for finding out what a walk that never comes back runs into |
-| `apfs_mnt` | apfs_mnt=/lib where to mount it for mode 6 (default /private/var/apfs-check) |
-| `apfs_skip` | apfs_skip=/a,/b directories not to go into, as paths inside the volume, comma separated. |
-| `apfs_store_len` | apfs_store_len=N how many bytes of payload (default 40000) |
-| `apfs_store_note` | apfs_store_note=N the writer's own number, kept in the header (default 0) |
-| `apfs_store_seed` | apfs_store_seed=N which pattern (default 1); a different seed is a different payload |
-| `apfs_subtree` | apfs_subtree=/usr walk only that part of the volume |
-| `apfs_threads` | apfs_threads=N how many, for mode 5 (default 4) |
-| `apfs_volume` | apfs_volume=ufs_darwin is the Darwin root container on the phone's flash (ufs=2 for the loader, bootcpu=7). |
-| `apfs_volume_at` | apfs_volume_at=DIR: where apfs_volume is mounted (default /System/Volumes/Darwin) |
-| `apfs_walkers` | apfs_walkers=N: one of N walkers; a subdirectory is left on the shared stack (par_push) |
-| `apfs_write_at` | apfs_write_at=N where in the file (default 0) |
-| `apfs_write_byte` | apfs_write_byte=N what to fill them with (default 0xa5) |
-| `apfs_write_len` | apfs_write_len=N how many bytes (default 4096, at most APFS_WRITE_MAX) |
-| `apfs_write_path` | apfs_write_path=/darwin/x the file in it, by path from the volume's root |
-
-### `drivers/board/sparse.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `apfs_sparse` | apfs_sparse=<offset>. |
-
-### `drivers/board/ufs.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `ufs_bench` | ufs_bench=1: what one request through the loader costs, by size. |
-| `ufs_check` | ufs_check=1 reads, once at start, the partitions there are images of in the ROM's firmware-update/ (bluetooth, xbl, tz, ...) through the same path and prints an FNV-1a hash of as many bytes as each image has: tools/ufs-survey.py compares those with the images and with what the loader read itself bef… |
-| `ufs_native` | ufs_native=1: through this kernel's own driver instead, its own transfer list in the controller for the run, if all is as expected; 2: only look; 3: a dry run -- the list in and out again, and in once more for the end of the run to take out, no command sent. |
-| `ufs_native_bench` | ufs_native_bench=1 (with ufs_native=1): what the flash gives with N reads in flight -- N threads each reading at random places of darwin, a size at a time -- MB/s and microseconds a read, for 1, 2, 4, 8, 16 and 31 threads. |
-| `ufs_native_check` | ufs_native_check=1: what this kernel's own driver reads is what the loader reads, byte for byte. |
-| `ufs_shared_pa` | page (ufs_shared_pa=) with the table of partitions, a request and an answer, and a buffer; this driver writes a request -- which partition, which blocks -- and core 0 reads them with that driver's ReadBlocks into the buffer (xnuloader/loader.c, block_poll). |
-| `ufs_var_native` | Its writes through this kernel's own driver into that window alone (ufs_var_native=0: through the loader), when the driver is in and knows darwin's unit. |
-| `ufs_workers` | ufs_workers=N: the requests that do not wait (read-ahead) served by N threads of this driver's own, up to 16 (default 4); 0: each in the thread that asks, as before. |
-| `ufs_write` | With ufs_write=1 one character device alone takes writes -- /dev/rufs_darwin, the port's own partition -- and in it only whole blocks from UFS_WRITE_FIRST on, past the Darwin volume and both cryptexes that the build writes from the computer (tools/darwin-write.py); that is where the data volume of D… |
-| `var_save_ms` | at most this long on the way out (var_save_ms=N) |
-
-### `drivers/board/ufshc.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `ufs_native_buffer` | ufs_native_buffer=BYTES: each slot's buffer, whole blocks up to 4 MB (default 256 KB). |
-| `ufs_native_hang` | ufs_native_hang=N (a test of the loader's side): once N reads are done, the thread that has just rung a doorbell stops the kernel -- every processor spinning with interrupts off, this one included -- with reads in flight and this kernel's list in. |
-| `ufs_native_leave` | ufs_native_leave=1 (a test): the list left in at the end, for the loader |
-| `ufs_native_slots` | ufs_native_slots=N: how many slots carry reads, 1 to 31 (default 31). |
-| `ufs_native_spin` | ufs_native_spin=US: how long a waiter looks at its slot before it sleeps, at most 5000 (default 40) |
-
-### `drivers/board/virtio_blk.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `virtio_blk` | Only with boot-arg virtio_blk=1: the bus address is QEMU's and means nothing on the phone. |
-
 ### `fs/apfs/apfs_vfsops.c`
 
 | Argument | What the source says |
@@ -722,6 +659,69 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `virtio_sound` | Only with boot-arg virtio_sound=1: the bus address is QEMU's and means nothing on the phone. |
+
+### `drivers/storage/apfs_check.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `apfs_check` | apfs_check=7 the one mode that writes: replace bytes inside a file of the container on apfs_dev where they lie, with the kernel's own bsd/miscfs/apfs/apfs_write.c, and read them back out of a container opened again from nothing (apfs_write_check below) |
+| `apfs_chunk` | How much each read asks for: 64 KB, one compressed piece, unless boot-arg apfs_chunk says otherwise (up to 4 MB) -- a bigger read is one request whose pieces the driver can decompress on several processors at once. |
+| `apfs_contents` | apfs_contents=0: no file is read at all, only looked up and stat'ed -- how long the walk itself takes, the directories and the inodes. |
+| `apfs_depth` | apfs_depth=N go no deeper than N levels below where the walk starts (1 = only the entries of that directory; 0 = no limit). |
+| `apfs_dev` | apfs_dev=md1 the store volume (default rvblk0); its name must be DarwinStore |
+| `apfs_hash` | apfs_hash=0 reads every byte all the same and does not hash it (the sums are then not the ones to compare); hash_ticks is how long the hashing took otherwise. |
+| `apfs_max` | apfs_max=N stop after N entries (and say how memory stood on the way): for finding out what a walk that never comes back runs into |
+| `apfs_mnt` | apfs_mnt=/lib where to mount it for mode 6 (default /private/var/apfs-check) |
+| `apfs_skip` | apfs_skip=/a,/b directories not to go into, as paths inside the volume, comma separated. |
+| `apfs_store_len` | apfs_store_len=N how many bytes of payload (default 40000) |
+| `apfs_store_note` | apfs_store_note=N the writer's own number, kept in the header (default 0) |
+| `apfs_store_seed` | apfs_store_seed=N which pattern (default 1); a different seed is a different payload |
+| `apfs_subtree` | apfs_subtree=/usr walk only that part of the volume |
+| `apfs_threads` | apfs_threads=N how many, for mode 5 (default 4) |
+| `apfs_volume` | apfs_volume=ufs_darwin is the Darwin root container on the phone's flash (ufs=2 for the loader, bootcpu=7). |
+| `apfs_volume_at` | apfs_volume_at=DIR: where apfs_volume is mounted (default /System/Volumes/Darwin) |
+| `apfs_walkers` | apfs_walkers=N: one of N walkers; a subdirectory is left on the shared stack (par_push) |
+| `apfs_write_at` | apfs_write_at=N where in the file (default 0) |
+| `apfs_write_byte` | apfs_write_byte=N what to fill them with (default 0xa5) |
+| `apfs_write_len` | apfs_write_len=N how many bytes (default 4096, at most APFS_WRITE_MAX) |
+| `apfs_write_path` | apfs_write_path=/darwin/x the file in it, by path from the volume's root |
+
+### `drivers/storage/sparse.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `apfs_sparse` | apfs_sparse=<offset>. |
+
+### `drivers/storage/ufs.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `ufs_bench` | ufs_bench=1: what one request through the loader costs, by size. |
+| `ufs_check` | ufs_check=1 reads, once at start, the partitions there are images of in the ROM's firmware-update/ (bluetooth, xbl, tz, ...) through the same path and prints an FNV-1a hash of as many bytes as each image has: tools/ufs-survey.py compares those with the images and with what the loader read itself bef… |
+| `ufs_native` | ufs_native=1: through this kernel's own driver instead, its own transfer list in the controller for the run, if all is as expected; 2: only look; 3: a dry run -- the list in and out again, and in once more for the end of the run to take out, no command sent. |
+| `ufs_native_bench` | ufs_native_bench=1 (with ufs_native=1): what the flash gives with N reads in flight -- N threads each reading at random places of darwin, a size at a time -- MB/s and microseconds a read, for 1, 2, 4, 8, 16 and 31 threads. |
+| `ufs_native_check` | ufs_native_check=1: what this kernel's own driver reads is what the loader reads, byte for byte. |
+| `ufs_shared_pa` | page (ufs_shared_pa=) with the table of partitions, a request and an answer, and a buffer; this driver writes a request -- which partition, which blocks -- and core 0 reads them with that driver's ReadBlocks into the buffer (xnuloader/loader.c, block_poll). |
+| `ufs_var_native` | Its writes through this kernel's own driver into that window alone (ufs_var_native=0: through the loader), when the driver is in and knows darwin's unit. |
+| `ufs_workers` | ufs_workers=N: the requests that do not wait (read-ahead) served by N threads of this driver's own, up to 16 (default 4); 0: each in the thread that asks, as before. |
+| `ufs_write` | With ufs_write=1 one character device alone takes writes -- /dev/rufs_darwin, the port's own partition -- and in it only whole blocks from UFS_WRITE_FIRST on, past the Darwin volume and both cryptexes that the build writes from the computer (tools/darwin-write.py); that is where the data volume of D… |
+| `var_save_ms` | at most this long on the way out (var_save_ms=N) |
+
+### `drivers/storage/ufshc.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `ufs_native_buffer` | ufs_native_buffer=BYTES: each slot's buffer, whole blocks up to 4 MB (default 256 KB). |
+| `ufs_native_hang` | ufs_native_hang=N (a test of the loader's side): once N reads are done, the thread that has just rung a doorbell stops the kernel -- every processor spinning with interrupts off, this one included -- with reads in flight and this kernel's list in. |
+| `ufs_native_leave` | ufs_native_leave=1 (a test): the list left in at the end, for the loader |
+| `ufs_native_slots` | ufs_native_slots=N: how many slots carry reads, 1 to 31 (default 31). |
+| `ufs_native_spin` | ufs_native_spin=US: how long a waiter looks at its slot before it sleeps, at most 5000 (default 40) |
+
+### `drivers/storage/virtio_blk.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `virtio_blk` | Only with boot-arg virtio_blk=1: the bus address is QEMU's and means nothing on the phone. |
 
 ### `drivers/video/backlight.c`
 

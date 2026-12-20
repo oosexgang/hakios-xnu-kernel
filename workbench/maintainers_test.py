@@ -81,8 +81,8 @@ class Readmes(unittest.TestCase):
 
 class TestsFor(unittest.TestCase):
     def test_patterns(self):
-        self.assertTrue(tests_for.covers('drivers/board/ufs.c', 'drivers/board/ufs.c'))
-        self.assertFalse(tests_for.covers('drivers/board/ufs.c', 'drivers/board/ufshc.c'))
+        self.assertTrue(tests_for.covers('drivers/storage/ufs.c', 'drivers/storage/ufs.c'))
+        self.assertFalse(tests_for.covers('drivers/storage/ufs.c', 'drivers/storage/ufshc.c'))
         self.assertTrue(tests_for.covers('fs/apfs/', 'fs/apfs/x/y.c'))
         self.assertFalse(tests_for.covers('fs/apfs/', 'fs/apfs_other.c'))
         self.assertTrue(tests_for.covers('build.config.*', 'build.config.bench'))

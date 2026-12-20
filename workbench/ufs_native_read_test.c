@@ -1,5 +1,5 @@
 /*
- * How the kernel's own UFS driver reads (drivers/board/ufshc.c, ufshc_read()), against a model of the
+ * How the kernel's own UFS driver reads (drivers/storage/ufshc.c, ufshc_read()), against a model of the
  * controller: its registers memory of the test's own, and a thread that, when slot 0's doorbell bit is
  * set, does what the command in the slot says -- a READ(10) of a unit of made-up bytes, into the buffers
  * its PRD table names -- answers in the slot's response, and clears the bit, at once or a while later.

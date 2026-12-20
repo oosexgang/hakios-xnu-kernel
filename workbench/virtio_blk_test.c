@@ -1,5 +1,5 @@
 /*
- * An emulator's disk (drivers/board/virtio_blk.c, on board/virtio.c), read as a file system and a program read it, against a model that does
+ * An emulator's disk (drivers/storage/virtio_blk.c, on board/virtio.c), read as a file system and a program read it, against a model that does
  * what the device does with a request's pieces (fakekernel/virtio_model.h).
  *
  *   virtio_blk_test SCENARIO
