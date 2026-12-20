@@ -216,6 +216,8 @@ in_memory(const void *table)
 #define get adreno_get
 #define set adreno_set
 #include "board/board.c"
+#include "board/soc.h"
+const struct cmd_db_header *darwin_soc_cmd_db(void) { return NULL; }    /* (no list of RPMh's: these scenarios ask for no rail) */
 #include "board/adreno.c"
 #undef get
 #undef set
