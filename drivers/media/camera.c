@@ -253,7 +253,7 @@ reset_pin(bool high)
 	wr(GPIO_CFG(hw->reset), CFG_OUTPUT | CFG_DRIVE_MA(2));         /* GPIO, no pull, 2 mA: Android's cam_sensor_active_* */
 }
 
-/* ---- I2C by hand (as in board/haptic.c) ---------------------------------------------------------- */
+/* ---- I2C by hand (as in drivers/input/haptic.c) ---------------------------------------------------------- */
 
 #include "i2c_gpio.h"                /* the two lines, a bit, a byte, the bus taken, given back, and freed of a stuck device */
 
@@ -297,7 +297,7 @@ bus_give_back(struct bus *b)
 /*
  * The bus taken for a transaction. A sensor stopped in the middle of a byte -- the camera switched
  * away from it between frames, its digital rail left on because the driver found it on -- goes on
- * holding the data line down: it is clocked out of that byte (board/i2c_gpio.h). This is what kept
+ * holding the data line down: it is clocked out of that byte (drivers/soc/i2c_gpio.h). This is what kept
  * the wide camera's bus (CCI 0 master 1) for the rest of a session once Camera.app had switched to
  * the front camera and back.
  */
@@ -347,7 +347,10 @@ i2c_transfer(struct bus *b, uint8_t address, const uint8_t *out, unsigned out_co
 	return answered;
 }
 
-/* ---- the PMIC arbiter (versions 5 to 8: board/spmi.h), for the PMIC GPIO of the PM8008i's reset: as in board/torch.c ------ */
+/*
+ * ---- the PMIC arbiter (versions 5 to 8: drivers/soc/spmi.h), for the PMIC GPIO of the PM8008i's reset: as in drivers/video/torch.c
+ * ------
+ */
 
 /* Where its blocks are: the SoC file's spmi { } (board/board.h). */
 #include "spmi.h"
@@ -1463,7 +1466,7 @@ healthy(void)
 #include "cmd_db.h"
 #include "soc.h"                     /* the list of what RPMh can switch, and requests to it */
 
-static vm_offset_t rsc;                 /* (only looked at: what is sent goes through board/soc.c) */
+static vm_offset_t rsc;                 /* (only looked at: what is sent goes through drivers/soc/soc.c) */
 
 static void
 show_rail(const char *name, uint32_t *address)
@@ -1853,7 +1856,7 @@ static vm_offset_t frames;
 static vm_offset_t keep;                /* memory in one piece, taken at boot (darwin_camera_init()) */
 static uint64_t keep_bytes;
 static uint64_t frames_bytes;
-/* what the IFEs see of memory (board/smmu_space.h) */
+/* what the IFEs see of memory (drivers/soc/smmu_space.h) */
 static struct darwin_smmu_space frames_space = { .who = "camera", .say = say, .streams = 1 };
 
 static bool

@@ -7,7 +7,7 @@
  * is built with that object when xnu-build.sh finds it). The object shows one name, lx_start(),
  * and asks for the calls of sys/board/lx.h, which are here: memory, time, threads, one lock
  * to sleep under, the kernel's options. What it asks of the radio itself -- its firmware's
- * files, its view of memory, the processor its firmware runs on -- is board/wifi.c's to
+ * files, its view of memory, the processor its firmware runs on -- is drivers/net/wifi.c's to
  * answer, which knows the phone.
  *
  * A kernel built without the object has the lx_start() at the end of this file, which says so.
@@ -82,7 +82,7 @@ lx_reserve_radio_pool(void)
 
 /*
  * In one physical piece, so that it can be mapped a second time without this processor's cache
- * in between (as board/adreno.c does with what it shares with the GPU); the first, cached
+ * in between (as drivers/gpu/adreno_memory.c does with what it shares with the GPU); the first, cached
  * view is written out and never used again.
  */
 void *
@@ -127,7 +127,7 @@ lx_os_radio_memory(unsigned long size, unsigned long long *address)
 /*
  * The driver maps what the radio's firmware says its registers are (qmi.c: the device-info
  * reply), and reads and writes there as the radio's: only inside the window the radio's
- * registers can be in (board/wifi.c) is that let through.
+ * registers can be in (drivers/net/wifi.c) is that let through.
  */
 void *
 lx_os_map_registers(unsigned long long physical, unsigned long size)

@@ -4,7 +4,7 @@
  * What is written goes two ways:
  *
  *   to a sink   a driver that plays it: the virtio sound device under QEMU
- *               (board/virtio_sound.c). On the phone there is none yet (board/speaker.c
+ *               (drivers/sound/virtio_sound.c). On the phone there is none yet (drivers/sound/speaker.c
  *               is where it begins).
  *
  *   into a recording, with boot-arg rec_sound=N: the first N seconds of sound are also kept
@@ -17,8 +17,8 @@
  *                 struct rec_header, then per write: struct rec_block, frames * 4 bytes
  *
  *               With rec_sound_fed=1 as well, the recording has instead what the speakers' guard
- *               let through (board/guard.c, on the phone): what reaches the amplifiers. With
- *               rec_sound_mic=1, what the main microphone hears (board/mic.c, mic=3), in both
+ *               let through (drivers/sound/guard.c, on the phone): what reaches the amplifiers. With
+ *               rec_sound_mic=1, what the main microphone hears (drivers/sound/mic.c, mic=3), in both
  *               channels; not with rec_sound_fed=1 too, which then has the recording (two streams
  *               in one file would be neither).
  *
@@ -80,7 +80,7 @@ static darwin_audio_sink_t audio_sink;
 
 static uint8_t *rec_base;
 static bool rec_fed;                    /* boot-arg rec_sound_fed=1: what the guard let through is recorded, not what was written */
-static bool rec_mic;                    /* boot-arg rec_sound_mic=1: what the microphone hears (board/mic.c) */
+static bool rec_mic;                    /* boot-arg rec_sound_mic=1: what the microphone hears (drivers/sound/mic.c) */
 static uint64_t rec_size, rec_used;
 static uint64_t rec_frames, rec_frames_max;
 

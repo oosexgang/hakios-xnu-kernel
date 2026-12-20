@@ -1,9 +1,9 @@
 /*
- * Bluetooth: the two queues between bluetoothd and the controller (board/bt_host.c), as data alone -- no locks, no
+ * Bluetooth: the two queues between bluetoothd and the controller (drivers/bluetooth/bt_host.c), as data alone -- no locks, no
  * hardware -- so that a test runs them on a host (workbench/bt_queue_test.c). The caller holds its lock around each.
  *
  *   a line   what bluetoothd wrote, bytes in the order they came, whole H4 packets taken from its front (and a
- *            run that cannot be a host's thrown away, board/bt_hci.h's bt_h4_from_host);
+ *            run that cannot be a host's thrown away, drivers/bluetooth/bt_hci.h's bt_h4_from_host);
  *   a ring   whole packets for bluetoothd, each put in whole or not at all, taken out whole in the order they came.
  */
 #ifndef BOARD_BT_QUEUE_H

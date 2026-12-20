@@ -10,6 +10,6 @@ config CAMERA_SM7325
 	select QCOM_TLMM
 	help
 	  The camera clock controller, CSIPHY, CSID and IFE, the sensors the board's camera { } wires, frames for Darwin
-	  (board/camera.c, the board's "camera-sm7325", cam=).
+	  (drivers/media/camera.c, the board's "camera-sm7325", cam=).
 
 endmenu

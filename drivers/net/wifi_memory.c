@@ -1,6 +1,7 @@
 /*
  * What the Wi-Fi radio sees of memory: its stream in the application processors' SMMU, a space of its own there, and the register by which
- * it raises its interrupts. For board/wifi.c, which starts its processor, and board/lx.c, whose driver gives it rings and buffers.
+ * it raises its interrupts. For drivers/net/wifi.c, which starts its processor, and drivers/net/lx.c, whose driver gives it rings and
+ * buffers.
  *
  *   wifi_smmu=1   the SMMU's registers read and the radio's stream looked for; nothing is written
  *   wifi_smmu=2   (what wifi=1 stands for) the radio is shown the memory its driver gives it
@@ -21,7 +22,7 @@
  * "iommus" of qcom,wcn6750; the SMMU is apps-smmu@15000000, an Arm MMU-500 like the GPU's).
  * Whether the boot chain leaves that stream passing untranslated, translated or faulting decides
  * what has to be made before the radio is given an address. This reads the SMMU's global
- * registers -- the ones the hypervisor answers for, see board/adreno.c -- and says which of
+ * registers -- the ones the hypervisor answers for, see drivers/gpu/adreno_memory.c -- and says which of
  * its stream match registers cover that stream. Nothing is written.
  */
 #define RADIO_STREAM            (darwin_board()->smmu.wifi_stream[0])      /* the SoC file's smmu { } */
@@ -43,7 +44,7 @@ darwin_wifi_memory_look(void)
 /*
  * The boot chain sets nothing up for the radio's stream, and a stream nobody matches faults
  * (darwin_wifi_memory_look()): before the radio can be given the address of a ring, it needs a space of its own
- * (board/smmu_space.h): a match register, a translation context and page tables, the free ones
+ * (drivers/soc/smmu_space.h): a match register, a translation context and page tables, the free ones
  * looked for on top of what the boot chain left (dt "qcom,skip-init").
  *
  * The radio's addresses are where Android's tree puts them (dt: qcom,iommu-dma-addr-pool of
@@ -126,7 +127,7 @@ darwin_wifi_memory_off(bool leaving)
 }
 
 /*
- * For the driver (board/lx.c): memory of ours that the radio is to see, at the address
+ * For the driver (drivers/net/lx.c): memory of ours that the radio is to see, at the address
  * returned. Without wifi_smmu=2 it has an address and the radio is shown nothing.
  */
 static bool

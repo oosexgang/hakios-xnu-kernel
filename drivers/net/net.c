@@ -9,9 +9,9 @@
  * IOKit object behind it is another matter: see userland/src/net_test.m.
  *
  * What carries the frames is a link driver's business; sys/board/net.h is all that the two
- * know of each other. The first link is QEMU's virtio network device (board/virtio_net.c).
+ * know of each other. The first link is QEMU's virtio network device (drivers/net/virtio_net.c).
  * There can be two interfaces: en0 for the Wi-Fi (or virtio), en1 for the modem's packets
- * through the IPA (board/cell.c); each has its link, its state and its thread.
+ * through the IPA (drivers/modem/cell.c); each has its link, its state and its thread.
  */
 #include <kern/clock.h>
 #include <kern/locks.h>

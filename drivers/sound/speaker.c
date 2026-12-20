@@ -6,7 +6,7 @@
  * set up over I2C -- the bus of the SoC's serial engine 3, GPIO 12 data and 13 clock, on which
  * Android's device tree and its running kernel have these two and nothing else -- and fed by
  * the SoC's first TDM interface ("MI2S 0": GPIO 97 bit clock, 100 frame sync, 99 data out),
- * which the audio DSP drives (board/sound.c). In Android's tree the amplifier at 0x35 is
+ * which the audio DSP drives (drivers/sound/sound.c). In Android's tree the amplifier at 0x35 is
  * "sound-channel 0" and takes slot 0 of the frame (the left channel), the one at 0x34 is
  * channel 1 and takes slot 1; neither has a reset pin.
  *
@@ -16,7 +16,7 @@
  *   speaker_probe=2    ... and asks the amplifiers who they are (I2C, below)
  *
  *   darwin_speaker_prepare() and the rest (sys/board/audio.h), for boot-arg sound=3 of
- *   board/sound.c: the amplifiers set up and run exactly as Android's own driver does it
+ *   drivers/sound/sound.c: the amplifiers set up and run exactly as Android's own driver does it
  *   (the vendor's open kernel, techpack/audio/asoc/codecs/aw88263s_m20: aw882xx_device.c,
  *   aw882xx_init.c and aw882xx_pid_2113_reg.h; the phone runs its version 2.0.0), with the
  *   registers' values from Android's own configuration file -- /vendor/etc/aw882xx_acf.bin of
@@ -52,9 +52,9 @@
  * and nothing more done but that. An amplifier counts as powered down only once 0x04 reads back
  * with both bits set; until it does, the power-down is tried again whenever the amplifiers are
  * stopped (darwin_speaker_stop()) and on a panic's way out (darwin_speaker_quiesce()), and
- * board/sound.c sends the DSP silence in place of Darwin's sound. What is not done, compared
+ * drivers/sound/sound.c sends the DSP silence in place of Darwin's sound. What is not done, compared
  * with Android: the DSP's Awinic algorithm, which protects the speakers with their calibration
- * (aw882xx_rx_switch); in its place the samples go through board/guard.c on their way here.
+ * (aw882xx_rx_switch); in its place the samples go through drivers/sound/guard.c on their way here.
  * The driver's monitor is done (darwin_speaker_monitor(), below): once a second the chips'
  * temperature and the battery's voltage, and the reduction that the file's table asks for at
  * either.
@@ -119,7 +119,7 @@ show_pin(unsigned pin, const char *what)
 static void
 show_pins(void)
 {
-	/* the sound's own pins, as the board has them (board/sound.c sets them up) */
+	/* the sound's own pins, as the board has them (drivers/sound/sound.c sets them up) */
 	static const char *const sound[4] = { "the sound's bit clock", "the sound's frame sync", "the sound's data in", "the sound's data out" };
 
 	show_pin(PIN_SDA, "I2C data");

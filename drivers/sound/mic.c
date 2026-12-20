@@ -3,7 +3,7 @@
  * mic { }, the LPASS blocks the SoC file's lpass { }. The numbers below were found on the first phone,
  * from Android's own live device tree, its mixer paths (fw-audio/android/) and the vendor's open kernel (techpack/audio: asoc/codecs/bolero/, asoc/codecs/wcd938x/,
  * soc/swr-mstr-ctrl.c, soc/pinctrl-lpi.c, dsp/q6afe.c, asoc/codecs/audio-ext-clk-up.c). Nothing
- * here happens unless boot-arg mic=N asks for it, with adsp=1 (board/adsp.c), which calls
+ * here happens unless boot-arg mic=N asks for it, with adsp=1 (drivers/soc/adsp.c), which calls
  * darwin_mic_dsp_up() once the DSP's audio services are up.
  *
  * The main microphone under Android (mixer paths "handset-mic" = "amic1", "audio-record"): the

@@ -26,7 +26,7 @@
  *   peaks      no sample above 3 dB under full scale at Android's level: a limiter that turns
  *              the level down at the sample that would go over (so none does) and lets it come
  *              back with a time constant of 43 ms
- *   monitor    a further reduction that the amplifiers' watch asks for (board/speaker.c:
+ *   monitor    a further reduction that the amplifiers' watch asks for (drivers/sound/speaker.c:
  *              Android's table for a cold amplifier, and a low battery)
  *
  * Before all that, a gain (sound_gain, at most 12 dB): Darwin's own processing for the iPhone X's

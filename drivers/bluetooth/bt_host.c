@@ -10,18 +10,18 @@
  *     (TIOCGETA, cfmakeraw, a speed, TIOCSETA: kept and given back);
  *   - /dev/btwake, /dev/btreset and /dev/btpoweroff, which it opens and writes to (nothing is behind them here).
  * A thread of ours carries the packets: what bluetoothd writes, a whole H4 packet at a time, to the controller --
- * or answered here instead (board/bt_hci.h: what a controller that is not Broadcom's or Apple's does not answer as
+ * or answered here instead (drivers/bluetooth/bt_hci.h: what a controller that is not Broadcom's or Apple's does not answer as
  * bluetoothd wants) -- and what the controller says, as bluetoothd is to see it, into the channel.
  *
  * After Darwin's MediaTek port (hakios-mt6768: redwood_btsk.c, redwood_mtkbt_skel.c) and the OnePlus Nord 2 port of
  * iOS built on it (frxncyyy/ios-denniz, piece 0721), both Apple Public Source License 2.0, as is this file.
  *
- * bt_quirks=BITS: what is answered or changed (board/bt_hci.h, default BT_Q_DEFAULT).
+ * bt_quirks=BITS: what is answered or changed (drivers/bluetooth/bt_hci.h, default BT_Q_DEFAULT).
  *
  * The thread waits in the controller's receive -- on its UART's interrupt -- for as long as nothing comes from either
  * side, and is woken (the controller's kick) when bluetoothd writes: no polling while Bluetooth is idle.
  *
- * A controller without kick (board/bt_uart.c) is looked at every 5 ms, as before.
+ * A controller without kick (drivers/bluetooth/bt_uart.c) is looked at every 5 ms, as before.
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
@@ -104,7 +104,7 @@ static LCK_GRP_DECLARE(bt_host_lck_grp, "board-bt");
 static LCK_MTX_DECLARE(bt_host_lock, &bt_host_lck_grp);
 
 /* what bluetoothd wrote, not sent yet (a line: whole packets, perhaps the start of one more), and the whole packets for
- * bluetoothd not in the channel yet (a ring): board/bt_queue.h, under bt_host_lock */
+ * bluetoothd not in the channel yet (a ring): drivers/bluetooth/bt_queue.h, under bt_host_lock */
 static uint8_t tx_bytes[16384], rx_bytes[32768];
 static struct bt_line tx_line = { tx_bytes, sizeof(tx_bytes), 0 };
 static struct bt_ring rx_ring_queue = { rx_bytes, sizeof(rx_bytes), 0, 0 };
