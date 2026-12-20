@@ -26,6 +26,7 @@
 
 /* ---- what the plug-in needs of Darwin's headers ------------------------------------------------ */
 
+#undef __unused
 #define __unused        __attribute__((unused))
 
 typedef uint8_t UInt8;

@@ -42,6 +42,7 @@ typedef bool BOOL;
 #define YES true
 #define NO false
 #define nil NULL
+#undef __unused
 #define __unused __attribute__((unused))
 
 struct test_method {
@@ -158,13 +159,22 @@ __asm__(".text\n.globl test_msgSend\n.type test_msgSend, @function\ntest_msgSend
 	"add $128, %rsp\npop %r9\npop %r8\npop %rcx\npop %rdx\npop %rsi\npop %rdi\npop %rbp\njmp *%r11\n"
 	".size test_msgSend, .-test_msgSend\n");
 #elif defined(__aarch64__)
-__asm__(".text\n.globl test_msgSend\n.type test_msgSend, %function\ntest_msgSend:\n"
+#ifdef __APPLE__                        /* (Mach-O: a C name has an underscore before it, and no type or size) */
+#define ASM_NAME(name)  "_" name
+#define ASM_TYPE        ".p2align 2\n"
+#define ASM_SIZE        ""
+#else
+#define ASM_NAME(name)  name
+#define ASM_TYPE        ".type test_msgSend, %function\n"
+#define ASM_SIZE        ".size test_msgSend, .-test_msgSend\n"
+#endif
+__asm__(".text\n.globl " ASM_NAME("test_msgSend") "\n" ASM_TYPE ASM_NAME("test_msgSend") ":\n"
 	"stp x29, x30, [sp, #-224]!\nmov x29, sp\nstp x0, x1, [sp, #16]\nstp x2, x3, [sp, #32]\nstp x4, x5, [sp, #48]\n"
 	"stp x6, x7, [sp, #64]\nstr x8, [sp, #80]\nstp q0, q1, [sp, #96]\nstp q2, q3, [sp, #128]\nstp q4, q5, [sp, #160]\n"
-	"stp q6, q7, [sp, #192]\nbl test_imp_of\nmov x16, x0\n"
+	"stp q6, q7, [sp, #192]\nbl " ASM_NAME("test_imp_of") "\nmov x16, x0\n"
 	"ldp x0, x1, [sp, #16]\nldp x2, x3, [sp, #32]\nldp x4, x5, [sp, #48]\nldp x6, x7, [sp, #64]\nldr x8, [sp, #80]\n"
 	"ldp q0, q1, [sp, #96]\nldp q2, q3, [sp, #128]\nldp q4, q5, [sp, #160]\nldp q6, q7, [sp, #192]\n"
-	"ldp x29, x30, [sp], #224\nbr x16\n.size test_msgSend, .-test_msgSend\n");
+	"ldp x29, x30, [sp], #224\nbr x16\n" ASM_SIZE);
 #else
 #error "objc_msgSend: no stand-in for this processor"
 #endif
