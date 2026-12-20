@@ -157,4 +157,46 @@ public:
 	    IOExternalMethodDispatch * dispatch, OSObject * target, void * reference) APPLE_KEXT_OVERRIDE;
 };
 
+/* ---- BoardGPU.cpp: the service, buffers, waiting for the core ---- */
+
+#define GPU_BUFFER_HOST         0x40000000u     /* in gpu_buffer.flags: a kDarwinHost buffer (never kept for another) */
+
+#define GPU_SUBMIT_CMDS         128
+#define GPU_IB_WORDS_MOST       0xfffffu        /* CP_INDIRECT_BUFFER's size field: 20 bits */
+
+#define GPU_SUBMIT_BOS          8192
+#define GPU_SHOWN_WAIT_MS       30              /* a submission waits for the display's copy of its surface this long at most */
+#define GPU_SUBMIT_BO_TRACK     0x8000u         /* a submission's buffer flag (Turnip's darwin transport): named for the surface's
+                                                 * "drawn" mark only, not to be pushed out of the cache here (the plugin does) */
+
+/*
+ * A surface is pushed out of the cache again for a submission this long after the last: 4 ms was 8 MB a submission,
+ * 2.4 GB/s on the home screen; 100 ms left a writer that does not say so stale for a tenth of a second, black or old
+ * blocks that flicker: one frame.
+ */
+#define GPU_PUSH_AGAIN_MS       16
+
+/* how long a program waits for its own last submission before its next (boot-arg gpu_fair_ms, read in BoardGPU.cpp) */
+#define gGPUFairMs darwin_gpu_fair_ms
+
+extern IOLock * gGPULock;
+extern bool gGPUReported;
+extern bool gGPUCached;
+extern uint64_t gGPUFairWaits, gGPUFairWaited;
+/* What the last seconds' submissions were and cost here, for the log. */
+struct gpu_stat {
+	uint64_t since, flushing, waiting, taking;      /* times of the processor's clock */
+	uint64_t flushed;                       /* bytes sent out of the cache */
+	uint32_t submissions, commands, buffers, surfaces, waits, over;
+	uint32_t made, given_again;             /* buffers of their own made for programs, and of those kept ones given again */
+	uint64_t making;                        /* ... and the time it took to make the others */
+	uint32_t shownWaits;                    /* submissions that waited for the display's copy of a surface they draw into */
+};
+extern struct gpu_stat gGPUStat;
+
+bool gpuRefusalSaid(void);
+void gpuOwnerNote(uint32_t fence, int pid);
+void gpuStopped(const char * why);
+bool gpuWait(uint32_t fence, uint64_t milliseconds);
+
 #endif /* _IOKIT_BOARDGPU_H */

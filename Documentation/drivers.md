@@ -41,7 +41,7 @@ needs its feature in the board's `features`.
 | `drivers/iokit/MiniIONetworkStack.cpp`, `BoardWLAN.cpp` | The registry entries by which Darwin finds network interfaces. | any |
 | `drivers/iokit/MiniIOReport.cpp` | IOReportHub: libIOReport's subscriptions to the drivers' reports (IOReporter), and their samples and deltas. The display reports the swaps it showed, the late ones and the ones given up, in the Field category. | any |
 | `drivers/iokit/BoardBattery.cpp` | The battery as Darwin looks for it (IOPMPowerSource). Fed by `drivers/power/battery.c` or the audio DSP. Says how long the charge lasts too (below). | any |
-| `drivers/iokit/BoardGPU.cpp` | The GPU for user space: the interface of Linux's msm DRM driver, as Mesa's freedreno speaks it. | any Adreno the kernel has started |
+| `drivers/iokit/BoardGPU.cpp`, `BoardGPUSubmit.cpp` | The GPU for user space: the interface of Linux's msm DRM driver, as Mesa's freedreno speaks it. | any Adreno the kernel has started |
 | `security/amfi/`, `kernel/overlay/bsd/kern/kern_minimac.c` | AMFI and Sandbox policies. | any |
 | `crypto/` | corecrypto: the digests, AES, ChaCha20-Poly1305 and the random numbers ([crypto.md](crypto.md)). | any |
 

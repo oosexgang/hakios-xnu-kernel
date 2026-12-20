@@ -215,6 +215,7 @@ F:	drivers/gpu/adreno_regs.h
 F:	drivers/gpu/gen8_regs.h
 F:	drivers/iokit/BoardGPU.cpp
 F:	drivers/iokit/BoardGPU.h
+F:	drivers/iokit/BoardGPUSubmit.cpp
 F:	include/uapi/board/gpu.h
 F:	drivers/iokit/MiniIOSurface.cpp
 F:	drivers/iokit/MiniIOSurface.h
