@@ -453,16 +453,6 @@ smem_area(void)
 }
 
 /* A word of the area, written in one store: other processors read there while we write. */
-static void
-smem_poke(uint32_t offset, uint32_t value)
-{
-	/* An offset that came from an item of another processor must not store outside the 2 MB mapping. */
-	if (smem == NULL || offset > SMEM_SIZE - 4) {
-		return;
-	}
-	wr((vm_offset_t)smem + offset, value);
-}
-
 static uint32_t
 smem_partition(uint16_t one, uint16_t other, uint32_t *cacheline, uint32_t *size)
 {
@@ -1650,496 +1640,32 @@ step_start(void)
 	return ready_at != 0 || spoke;
 }
 
-/* ---- GLINK ------------------------------------------------------------------------------------------- */
+/* ---- GLINK ----------------------------------------------------------------------------------------------- */
 
-/*
- * GLINK between us and the DSP is two queues of bytes in the shared memory and a descriptor
- * (Linux: qcom_glink_smem.c). Items of our partition with the DSP: 478 the descriptor, four
- * words; 479 our queue, which we write and the DSP reads (both made by the boot chain: they are
- * there before anything of ours runs); 480 the DSP's queue, which it makes when it starts. Each
- * side moves the head of its own queue and the tail of the other's, and rings the other's
- * GLINK doorbell when it has moved one. Our two marks are put to zero before the DSP starts
- * (step 10): it reads our queue from the start when it comes up.
- *
- * What goes through the queues (qcom_glink_native.c) are messages of eight bytes -- a command
- * and two parameters -- some with more behind them, each padded to eight: first the two sides'
- * versions, then channels by name, each side giving a channel a number of its own. To send on
- * a channel a side needs an "intent" of the other's: the other's promise of a buffer of some
- * size, with a number; a message names the intent it uses, and the receiver says when it is
- * done with it and whether it may be used again. A side without a fitting intent asks for one.
- *
- * The DSP opens three channels, and we answer one: "IPCRTR", which carries QRTR (below).
- */
-#define ITEM_GLINK_DESCRIPTOR   478
-#define ITEM_GLINK_OUR_QUEUE    479
-#define ITEM_GLINK_THEIR_QUEUE  480
-#include "glink_queue.h"             /* the descriptor's words, and the arithmetic of the two queues' marks */
+#include "glink.h"                  /* the engine: queues, channels, intents */
 
-#define GLINK_INTENT_REUSE      1u              /* the feature Linux offers over this transport */
-#define GLINK_CHANNEL           "IPCRTR"
-#define GLINK_US                1               /* our number for that channel */
+/* The DSP opens three channels, and we answer one: IPCRTR, which carries QRTR (dt: qcom,intents of qcom,wpss_qrtr). */
+enum { CHANNEL_QRTR, CHANNELS };
 
-struct glink_packet {                           /* a whole message from the channel, waiting for the link's thread */
-	struct glink_packet *next;
-	uint32_t length;
-	uint8_t data[];
+static struct glink_channel glink_channels[CHANNELS] = {
+	[CHANNEL_QRTR] = { .name = "IPCRTR", .ours = 1, .intents = { { 0x800, 5 }, { 0x2000, 3 }, { 0x4400, 2 } } },
 };
 
-static LCK_MTX_DECLARE(glink_lock, &wifi_lock_group);   /* the queues' marks and everything below */
-static struct {
-	uint32_t descriptor, ours, ours_size, theirs, theirs_size;      /* where in the shared memory */
-	bool up;                                /* the queues are found and ours to use */
-	bool broken;                            /* something in the DSP's queue was not understood: nothing more is read */
-	bool stopping;                          /* the DSP has given up, or the link is being taken down: nothing more is
-	                                         * sent, nor waited for */
-	uint32_t features;
-	bool agreed;                            /* the versions are settled */
-	uint32_t their_channel;                 /* the DSP's number for IPCRTR; 0: it has not opened it */
-	bool asked, acknowledged, open;         /* our open sent; acknowledged; both ways done and our intents told */
-	bool request_answered, request_granted; /* our last request for an intent */
-	struct {
-		uint32_t id, size;
-		bool there, in_use;
-	} their_intents[64];                    /* what we may send into */
-	struct {
-		uint32_t size, fill;
-		uint8_t *data;
-	} our_intents[24];                      /* what the DSP may send into; an intent's number is its place here + 1 */
-	uint32_t our_intent_count;
-	struct glink_packet *first, *last;      /* received, in order */
-	uint32_t said, heard, trace;            /* messages each way; how many more are written to the log */
-} glink;
+static LCK_MTX_DECLARE(glink_lock, &wifi_lock_group);
+static struct glink_link glink = {
+	.who = "wifi", .say = say, .us = SMEM_US, .them = SMEM_WPSS, .client = IPCC_WPSS,
+	.lock = &glink_lock, .channel = glink_channels, .channels = CHANNELS,
+};
 
-static uint32_t
-smem_word(uint32_t offset)
-{
-	/* An offset outside the 2 MB mapping reads as zero instead of loading from outside it. */
-	if (smem == NULL || offset > SMEM_SIZE - 4) {
-		return 0;
-	}
-	return rd((vm_offset_t)smem + offset);
-}
-
-/* The three items; false if one is missing or not of a shape this knows. */
-static bool
-glink_find(void)
-{
-	uint32_t size = 0;
-
-	glink.descriptor = smem_item(ITEM_GLINK_DESCRIPTOR, &size);
-	if (glink.descriptor == 0 || size != 32) {
-		return false;
-	}
-	glink.ours = smem_item(ITEM_GLINK_OUR_QUEUE, &glink.ours_size);
-	glink.theirs = smem_item(ITEM_GLINK_THEIR_QUEUE, &glink.theirs_size);
-	/* each item wholly inside the 2 MB mapping: the queues are indexed by remote-chosen head and tail words */
-	return glink.ours != 0 && glink.theirs != 0 && glink_queues_usable(glink.ours_size, glink.theirs_size) &&
-	       (uint64_t)glink.descriptor + 32 <= SMEM_SIZE && (uint64_t)glink.ours + glink.ours_size <= SMEM_SIZE &&
-	       (uint64_t)glink.theirs + glink.theirs_size <= SMEM_SIZE;
-}
-
-/* Our two marks to zero, if they are not: before the DSP starts (see above). */
+/* Our two marks to zero, before the Wi-Fi DSP starts: it reads our queue from the start when it comes up. */
 static void
 glink_reset(void)
 {
-	uint32_t size = 0, descriptor = smem_item(ITEM_GLINK_DESCRIPTOR, &size);
-
-	if (descriptor == 0 || size != 32) {
-		printf("wifi: %u: GLINK's descriptor (item %u) is not there: nothing to reset\n", step, ITEM_GLINK_DESCRIPTOR);
-		return;
-	}
-	printf("wifi: %u: GLINK's descriptor at %#lx: our queue read to %#x and written to %#x, the DSP's read to %#x and written "
-	    "to %#x\n", step, SMEM_PHYS + descriptor, smem_word(descriptor + GLINK_OUR_TAIL), smem_word(descriptor + GLINK_OUR_HEAD),
-	    smem_word(descriptor + GLINK_THEIR_TAIL), smem_word(descriptor + GLINK_THEIR_HEAD));
-	if (smem_word(descriptor + GLINK_OUR_HEAD) != 0 || smem_word(descriptor + GLINK_THEIR_TAIL) != 0) {
-		printf("wifi: %u: about to write our two marks there (+4, +8): 0\n", step);
-		hold(true);
-		smem_poke(descriptor + GLINK_OUR_HEAD, 0);
-		smem_poke(descriptor + GLINK_THEIR_TAIL, 0);
-		darwin_barrier();
-	}
-}
-
-/* How much of the DSP's queue is unread. */
-static uint32_t
-glink_waiting(void)
-{
-	uint32_t unread = glink_queue_unread(smem_word(glink.descriptor + GLINK_THEIR_HEAD),
-	    smem_word(glink.descriptor + GLINK_THEIR_TAIL), glink.theirs_size);
-
-	/* (the head read before the bytes it says are there: the DSP wrote them before it moved the head) */
-	darwin_barrier();
-	return unread;
-}
-
-static void
-glink_peek(void *to, uint32_t offset, uint32_t count)
-{
-	glink_queue_peek(smem + glink.theirs, glink.theirs_size, smem_word(glink.descriptor + GLINK_THEIR_TAIL), offset, to, count);
-}
-
-static void
-glink_advance(uint32_t count)
-{
-	/* (every byte of them read before the tail gives their room back to the DSP) */
-	darwin_barrier();
-	smem_poke(glink.descriptor + GLINK_THEIR_TAIL,
-	    glink_queue_after(smem_word(glink.descriptor + GLINK_THEIR_TAIL), count, glink.theirs_size));
-}
-
-/* How much we may write into our queue now. */
-static uint32_t
-glink_room(void)
-{
-	return glink_queue_room(smem_word(glink.descriptor + GLINK_OUR_HEAD), smem_word(glink.descriptor + GLINK_OUR_TAIL),
-	           glink.ours_size);
-}
-
-/* A message into our queue, in two pieces, padded to eight bytes; then our mark, and the DSP's doorbell. */
-static bool
-glink_put(const void *first, uint32_t first_length, const void *second, uint32_t second_length)
-{
-	volatile uint8_t *queue = (volatile uint8_t *)(uintptr_t)smem + glink.ours;
-	uint32_t head = smem_word(glink.descriptor + GLINK_OUR_HEAD), length = first_length + second_length;
-	uint32_t padded = (length + 7) & ~7u;
-
-	if (!glink.up || glink_room() < padded) {
-		return false;
-	}
-	(void)glink_queue_put(queue, glink.ours_size, head, first, first_length, second, second_length);
-	darwin_barrier();
-	smem_poke(glink.descriptor + GLINK_OUR_HEAD, glink_queue_after(head, padded, glink.ours_size));
-	darwin_barrier();
-	wr(ipcc.base + IPCC_SEND, IPCC_WPSS << 16 | IPCC_GLINK);
-	glink.said++;
-	return true;
-}
-
-static const char *
-glink_name(unsigned command)
-{
-	static const char *const names[] = {
-		"version", "version-ack", "open", "close", "open-ack", "intent", "done", "intent-request", "intent-request-ack",
-		"data", "10", "close-ack", "data-more", "read-notify", "done-reuse", "signals"
-	};
-
-	return command < sizeof(names) / sizeof(names[0]) ? names[command] : "?";
-}
-
-/* A short message of ours. */
-static void
-glink_say(unsigned command, uint32_t param1, uint32_t param2, const void *more, uint32_t more_length)
-{
-	struct glink_message message = { .command = (uint16_t)command, .param1 = (uint16_t)param1, .param2 = param2 };
-	bool sent = glink_put(&message, sizeof(message), more, more_length);
-
-	if (glink.trace > 0 || !sent) {
-		glink.trace -= glink.trace > 0;
-		printf("wifi: glink: > %s %u %#x%s\n", glink_name(command), param1, param2, sent ? "" : ": NO ROOM IN OUR QUEUE, not sent");
-	}
-}
-
-/* An intent of ours of that size: a buffer, and the DSP told of it. False: there are no more. */
-static bool
-glink_offer(uint32_t size)
-{
-	uint32_t words[2] = { size, glink.our_intent_count + 1 }, i = glink.our_intent_count;
-
-	if (i >= sizeof(glink.our_intents) / sizeof(glink.our_intents[0]) || size == 0 || size > 0x10000) {
-		return false;
-	}
-	/* A kept buffer of another size is given back before it is replaced: its pointer would be lost, and the memory with it. */
-	if (glink.our_intents[i].data != NULL && glink.our_intents[i].size != size) {
-		kfree_data(glink.our_intents[i].data, glink.our_intents[i].size);
-		glink.our_intents[i].data = NULL;
-	}
-	if (glink.our_intents[i].data == NULL) {
-		glink.our_intents[i].data = kalloc_data(size, Z_WAITOK | Z_ZERO);       /* (kept for good: a later link uses it again) */
-	}
-	if (glink.our_intents[i].data == NULL) {
-		return false;
-	}
-	glink.our_intents[i].size = size;
-	glink.our_intents[i].fill = 0;
-	glink.our_intent_count++;
-	glink_say(GLINK_INTENT, GLINK_US, 1, words, sizeof(words));
-	return true;
-}
-
-/*
- * Everything the DSP has put into its queue, taken out and acted on: Linux's
- * qcom_glink_native_rx(). With glink_lock held; whoever waits for something from the DSP calls
- * this, so it must not wait itself. Whole messages for the channel are left in a list for the
- * link's thread.
- */
-static void
-glink_pump(void)
-{
-	static const struct {
-		uint32_t size, count;
-	} intents[] = { { 0x800, 5 }, { 0x2000, 3 }, { 0x4400, 2 } };           /* dt: qcom,intents of qcom,wpss_qrtr */
-	struct glink_message message;
-	uint32_t words[4];
-	char name[33];
-
-	while (glink.up && !glink.broken) {
-		uint32_t waiting = glink_waiting(), length;
-		uint64_t whole;
-		uint32_t piece = 0;
-
-		if (waiting < sizeof(message)) {
-			return;
-		}
-		glink_peek(&message, 0, sizeof(message));
-		if (message.command == GLINK_DATA || message.command == GLINK_DATA_MORE) {
-			if (waiting < 16) {
-				return;
-			}
-			glink_peek(words, 8, 8);                /* the size of this piece, and what is still to come */
-			piece = words[0];
-		}
-		whole = glink_message_length(&message, piece);   /* (64 bits: the counts are the DSP's) */
-		length = whole > UINT32_MAX ? UINT32_MAX : (uint32_t)whole;
-		if (whole > glink.theirs_size - 8) {
-			printf("wifi: glink: A MESSAGE OF %u BYTES (%s %u %#x): not believed, and nothing more is read\n", length,
-			    glink_name(message.command), message.param1, message.param2);
-			glink.broken = true;
-			return;
-		}
-		length = (uint32_t)whole;               /* (it fits the queue now, and is at least eight) */
-		if (waiting < length) {
-			return;                                 /* (the rest of it is on its way) */
-		}
-		glink.heard++;
-		if (glink.trace > 0 && message.command != GLINK_DATA && message.command != GLINK_DATA_MORE) {
-			glink.trace--;
-			printf("wifi: glink: < %s %u %#x\n", glink_name(message.command), message.param1, message.param2);
-		}
-		switch (message.command) {
-		case GLINK_VERSION:
-			if (message.param1 == GLINK_VERSION_1) {
-				glink.features &= message.param2;
-			}
-			glink_advance(length);
-			glink_say(GLINK_VERSION_ACK, GLINK_VERSION_1, glink.features, NULL, 0);
-			break;
-		case GLINK_VERSION_ACK:
-			glink_advance(length);
-			if (message.param1 == GLINK_VERSION_1 && message.param2 == glink.features) {
-				glink.agreed = true;
-			} else if (message.param1 != 0) {
-				glink.features &= message.param2;
-				glink_say(GLINK_VERSION, GLINK_VERSION_1, glink.features, NULL, 0);
-			}
-			break;
-		case GLINK_OPEN:
-			bzero(name, sizeof(name));
-			glink_peek(name, sizeof(message), message.param2 < sizeof(name) - 1 ? message.param2 : sizeof(name) - 1);
-			glink_advance(length);
-			if (strcmp(name, GLINK_CHANNEL) != 0) {
-				printf("wifi: glink: the DSP opens \"%s\" as its channel %u: left unanswered, nobody here speaks it\n",
-				    darwin_printable(name, sizeof(name), name, sizeof(name)), message.param1);
-				break;
-			}
-			printf("wifi: glink: the DSP opens \"%s\" as its channel %u: acknowledged, and opened from our side as channel %u\n",
-			    name, message.param1, GLINK_US);
-			glink.their_channel = message.param1;
-			glink_say(GLINK_OPEN_ACK, glink.their_channel, 0, NULL, 0);
-			if (!glink.asked) {
-				bzero(name, sizeof(name));
-				strlcpy(name, GLINK_CHANNEL, sizeof(name));
-				glink_say(GLINK_OPEN, GLINK_US, sizeof(GLINK_CHANNEL), name, (sizeof(GLINK_CHANNEL) + 7) & ~7u);
-				glink.asked = true;
-			}
-			break;
-		case GLINK_OPEN_ACK:
-			glink_advance(length);
-			if (message.param1 == GLINK_US) {
-				glink.acknowledged = true;
-			}
-			break;
-		case GLINK_INTENT:
-			for (uint32_t i = 0; i < message.param2 && message.param1 == glink.their_channel; i++) {
-				glink_peek(words, 8 + 8 * i, 8);        /* a size and a number */
-				for (unsigned n = 0; n < sizeof(glink.their_intents) / sizeof(glink.their_intents[0]); n++) {
-					if (!glink.their_intents[n].there || glink.their_intents[n].id == words[1]) {
-						glink.their_intents[n].there = true;
-						glink.their_intents[n].in_use = false;
-						glink.their_intents[n].size = words[0];
-						glink.their_intents[n].id = words[1];
-						break;
-					}
-				}
-				if (glink.trace > 0) {
-					printf("wifi: glink:   the DSP will take %u bytes into its intent %u\n", words[0], words[1]);
-				}
-			}
-			glink_advance(length);
-			break;
-		case GLINK_DONE:
-		case GLINK_DONE_REUSE:
-			for (unsigned n = 0; n < sizeof(glink.their_intents) / sizeof(glink.their_intents[0]); n++) {
-				if (glink.their_intents[n].there && glink.their_intents[n].id == message.param2) {
-					glink.their_intents[n].in_use = false;
-					glink.their_intents[n].there = message.command == GLINK_DONE_REUSE;
-				}
-			}
-			glink_advance(length);
-			break;
-		case GLINK_INTENT_REQUEST:
-			glink_advance(length);
-			if (message.param1 == glink.their_channel) {
-				bool granted = glink_offer(message.param2);
-
-				glink_say(GLINK_INTENT_REQUEST_ACK, GLINK_US, granted, NULL, 0);
-			}
-			break;
-		case GLINK_INTENT_REQUEST_ACK:
-			glink_advance(length);
-			glink.request_answered = true;
-			glink.request_granted = message.param2 != 0;
-			break;
-		case GLINK_DATA:
-		case GLINK_DATA_MORE: {
-			uint32_t intent = message.param2 - 1;
-
-			if (message.param1 != glink.their_channel || intent >= glink.our_intent_count ||
-			    words[0] > glink.our_intents[intent].size - glink.our_intents[intent].fill) {
-				printf("wifi: glink: < data of %u bytes on channel %u for intent %u: NOT OURS OR TOO MUCH, dropped\n", words[0],
-				    message.param1, message.param2);
-				glink_advance(length);
-				break;
-			}
-			glink_peek(glink.our_intents[intent].data + glink.our_intents[intent].fill, 16, words[0]);
-			glink.our_intents[intent].fill += words[0];
-			glink_advance(length);
-			if (words[1] == 0) {
-				/* whole: into the list, and the intent is the DSP's to use again */
-				struct glink_packet *packet = kalloc_data(sizeof(*packet) + glink.our_intents[intent].fill, Z_WAITOK);
-
-				if (packet != NULL) {
-					packet->next = NULL;
-					packet->length = glink.our_intents[intent].fill;
-					memcpy(packet->data, glink.our_intents[intent].data, packet->length);
-					if (glink.last != NULL) {
-						glink.last->next = packet;
-					} else {
-						glink.first = packet;
-					}
-					glink.last = packet;
-				}
-				glink.our_intents[intent].fill = 0;
-				glink_say(GLINK_DONE_REUSE, GLINK_US, message.param2, NULL, 0);
-			}
-			break;
-		}
-		case GLINK_READ_NOTIFY:
-			glink_advance(length);
-			wr(ipcc.base + IPCC_SEND, IPCC_WPSS << 16 | IPCC_GLINK);
-			break;
-		case GLINK_CLOSE:
-			glink_advance(length);
-			glink_say(GLINK_CLOSE_ACK, message.param1, 0, NULL, 0);
-			if (glink.their_channel != 0 && message.param1 == glink.their_channel) {
-				printf("wifi: glink: THE DSP CLOSES \"%s\": closed from our side too, to be opened afresh\n", GLINK_CHANNEL);
-				/*
-				 * (as Linux's qcom_glink_rx_close(): our side closed as well, and nothing of the session kept -- its
-				 * intents are not the next one's, ours would be offered on top of the old ones until there is no
-				 * room for them, and an open that is not sent again is never acknowledged again)
-				 */
-				if (glink.asked) {
-					glink_say(GLINK_CLOSE, GLINK_US, 0, NULL, 0);
-				}
-				glink.open = false;
-				glink.their_channel = 0;
-				glink.asked = glink.acknowledged = false;
-				glink.request_answered = glink.request_granted = false;
-				bzero(glink.their_intents, sizeof(glink.their_intents));
-				glink.our_intent_count = 0;     /* (their buffers kept: offered again, as they are, once it is open) */
-			}
-			break;
-		case GLINK_CLOSE_ACK:
-		case GLINK_SIGNALS:
-			glink_advance(length);
-			break;
-		default:
-			printf("wifi: glink: A MESSAGE THIS DOES NOT KNOW (%u, %u, %#x): nothing more is read\n", message.command,
-			    message.param1, message.param2);
-			glink.broken = true;
-			return;
-		}
-		if (glink.their_channel != 0 && glink.acknowledged && !glink.open) {
-			glink.open = true;
-			printf("wifi: glink: THE CHANNEL \"%s\" IS OPEN both ways (ours %u, the DSP's %u); telling the DSP our intents\n",
-			    GLINK_CHANNEL, GLINK_US, glink.their_channel);
-			for (unsigned i = 0; i < sizeof(intents) / sizeof(intents[0]); i++) {
-				for (unsigned n = 0; n < intents[i].count; n++) {
-					glink_offer(intents[i].size);
-				}
-			}
-		}
-	}
-}
-
-/*
- * One whole message to the DSP on the channel (Linux's __qcom_glink_send(), for messages that
- * go in one piece). Waits, up to five seconds, for an intent of the DSP's that it fits and
- * for room in our queue, asking for the intent if there is none; and not at all once the DSP
- * has given up or the link is being taken down: a DSP that has died gives no intent back.
- */
-static int
-glink_send(const void *data, uint32_t length)
-{
-	struct {
-		struct glink_message message;
-		uint32_t size, left;
-	} header = { { GLINK_DATA, GLINK_US, 0 }, length, 0 };
-	bool asked = false, fits;
-	int found = -1;
-
-	lck_mtx_lock(&glink_lock);
-	if (glink.up && length + sizeof(header) + 8 > glink.ours_size - GLINK_RESERVE) {
-		lck_mtx_unlock(&glink_lock);
-		return EMSGSIZE;
-	}
-	for (unsigned waited = 0;; waited++) {
-		glink_pump();
-		if (!glink.up || !glink.open || glink.broken || glink.stopping) {
-			lck_mtx_unlock(&glink_lock);
-			return ENOTCONN;
-		}
-		found = -1;
-		fits = false;
-		for (unsigned n = 0; n < sizeof(glink.their_intents) / sizeof(glink.their_intents[0]); n++) {
-			if (!glink.their_intents[n].there || glink.their_intents[n].size < length) {
-				continue;
-			}
-			fits = true;                            /* (one that is in use comes back: that is waited for) */
-			if (!glink.their_intents[n].in_use && (found < 0 || glink.their_intents[n].size < glink.their_intents[found].size)) {
-				found = (int)n;
-			}
-		}
-		if (found >= 0 && glink_room() >= ((length + sizeof(header) + 7) & ~7u)) {
-			break;
-		}
-		if (!fits && !asked) {
-			glink.request_answered = false;
-			glink_say(GLINK_INTENT_REQUEST, GLINK_US, length, NULL, 0);
-			asked = true;
-		}
-		if (waited >= 5000 || (!fits && asked && glink.request_answered && !glink.request_granted)) {
-			lck_mtx_unlock(&glink_lock);
-			return found < 0 ? ENOBUFS : EAGAIN;
-		}
-		lck_mtx_unlock(&glink_lock);
-		sleep_ms(1);
-		lck_mtx_lock(&glink_lock);
-	}
-	glink.their_intents[found].in_use = true;
-	header.message.param2 = glink.their_intents[found].id;
-	glink_put(&header, sizeof(header), data, length);
-	lck_mtx_unlock(&glink_lock);
-	return 0;
+	need(&ipcc);
+	glink.area = smem_area();
+	glink.doorbells = ipcc.base;
+	hold(true);
+	darwin_glink_reset(&glink);
 }
 
 /* ---- QRTR -------------------------------------------------------------------------------------------- */
@@ -2205,7 +1731,7 @@ qrtr_out_packet(uint32_t type, uint32_t from_port, uint32_t to_node, uint32_t to
 	packet->to_node = to_node;
 	packet->to_port = to_port;
 	memcpy(packet + 1, data, length);
-	error = glink_send(packet, (uint32_t)sizeof(*packet) + padded);
+	error = darwin_glink_send(&glink, CHANNEL_QRTR, packet, (uint32_t)sizeof(*packet) + padded);
 	kfree_data(packet, sizeof(*packet) + padded);
 	qrtr_out += error == 0;
 	return error;
@@ -2478,6 +2004,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 {
 	struct smp2p words, last;
 	struct glink_packet *packet;
+	unsigned from;
 	bool gave_up = false;
 
 	bzero(&last, sizeof(last));
@@ -2490,29 +2017,16 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			dsp_listen(&words);
 			if ((smp2p_state(&words) & DSP_FATAL) && !gave_up) {
 				gave_up = true;
-				lck_mtx_lock(&glink_lock);
-				glink.stopping = true;          /* (whoever waits for an intent of its would wait for nothing) */
-				lck_mtx_unlock(&glink_lock);
+				darwin_glink_give_up(&glink);   /* (whoever waits for an intent of its would wait for nothing) */
 				printf("wifi: link: THE WI-FI DSP SAYS IT HAS GIVEN UP (\"slave-kernel\" = %#x)\n", smp2p_state(&words));
 				show_crash_reason();
 			}
 		}
-		for (;;) {
-			lck_mtx_lock(&glink_lock);
-			glink_pump();
-			packet = glink.first;
-			if (packet != NULL) {
-				glink.first = packet->next;
-				glink.last = glink.first == NULL ? NULL : glink.last;
-			}
-			lck_mtx_unlock(&glink_lock);
-			if (packet == NULL) {
-				break;
-			}
+		while ((packet = darwin_glink_receive(&glink, &from)) != NULL) {
 			lck_mtx_lock(&qrtr_calling);
 			qrtr_input(packet->data, packet->length);
 			lck_mtx_unlock(&qrtr_calling);
-			kfree_data(packet, sizeof(*packet) + packet->length);
+			darwin_glink_free(packet);
 		}
 		lck_mtx_lock(&qrtr_calling);
 		qrtr_fresh();
@@ -2528,17 +2042,12 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 static void
 link_stop(void)
 {
-	struct glink_packet *packet;
-
 	/* (first: a send that waits for an intent of the DSP's returns at once, and the thread finds nothing more to read) */
 	link_wanted = false;
-	lck_mtx_lock(&glink_lock);
-	glink.stopping = true;
-	glink.up = glink.open = false;
-	lck_mtx_unlock(&glink_lock);
+	darwin_glink_down(&glink);
 	if (link_runs) {
 		/*
-		 * (longer than the longest wait in the thread, glink_send()'s five seconds for an intent: a callback that is
+		 * (longer than the longest wait in the thread, darwin_glink_send()'s five seconds for an intent: a callback that is
 		 * sending when the link is taken down returns before the link's memory goes. With the link down it returns at
 		 * once, and the thread ends within a few milliseconds)
 		 */
@@ -2549,13 +2058,6 @@ link_stop(void)
 		    "heard: GLINK %u, SMP2P %u\n", link_runs ? "THE THREAD DOES NOT END" : "down", glink.said, glink.heard, qrtr_out,
 		    qrtr_in, doorbell.glink, doorbell.smp2p);
 	}
-	lck_mtx_lock(&glink_lock);
-	while ((packet = glink.first) != NULL) {
-		glink.first = packet->next;
-		kfree_data(packet, sizeof(*packet) + packet->length);
-	}
-	glink.last = NULL;
-	lck_mtx_unlock(&glink_lock);
 	lck_mtx_lock(&qrtr_lock);
 	bzero(qrtr_servers, sizeof(qrtr_servers));
 	qrtr_peer = 0;
@@ -2567,37 +2069,14 @@ link_stop(void)
 static bool
 step_queues(void)
 {
-	struct glink_message message;
-	uint32_t head, tail;
-
 	announce("find GLINK's descriptor and the two queues in the shared memory, and read what the DSP has put into its own "
 	    "(nothing is taken out)");
-	if (!glink_find()) {
+	if (!darwin_glink_find(&glink)) {
 		printf("wifi: %u: GLINK's items are not all there, or not of a shape this knows (descriptor %#x, ours %#x of %u bytes, "
 		    "the DSP's %#x of %u)\n", step, glink.descriptor, glink.ours, glink.ours_size, glink.theirs, glink.theirs_size);
 		return false;
 	}
-	head = smem_word(glink.descriptor + GLINK_THEIR_HEAD);
-	tail = smem_word(glink.descriptor + GLINK_THEIR_TAIL);
-	printf("wifi: %u: our queue: %u bytes at %#lx, written to %#x, read by the DSP to %#x; the DSP's: %u bytes at %#lx, written "
-	    "to %#x, read by us to %#x\n", step, glink.ours_size, SMEM_PHYS + glink.ours, smem_word(glink.descriptor + GLINK_OUR_HEAD),
-	    smem_word(glink.descriptor + GLINK_OUR_TAIL), glink.theirs_size, SMEM_PHYS + glink.theirs, head, tail);
-	for (uint32_t at = 0, shown = 0; at + sizeof(message) <= head && head < glink.theirs_size && tail == 0 && shown < 8; shown++) {
-		char name[33] = "";
-		uint32_t length = sizeof(message);
-
-		glink_peek(&message, at, sizeof(message));
-		if (message.command == GLINK_OPEN) {
-			glink_peek(name, at + 8, message.param2 < 32 ? message.param2 : 32);
-			length += message.param2;
-		}
-		printf("wifi: %u:   in the DSP's queue at %#x: %s %u %#x %s\n", step, at, glink_name(message.command), message.param1,
-		    message.param2, darwin_printable(name, sizeof(name), name, sizeof(name)));
-		if (message.command != GLINK_VERSION && message.command != GLINK_OPEN) {
-			break;                                  /* (how long the others are, the reading below knows) */
-		}
-		at += (length + 7) & ~7u;
-	}
+	darwin_glink_show(&glink);
 	return true;
 }
 
@@ -2616,17 +2095,9 @@ step_link(void)
 	    "(writes: our queue, our two marks in the descriptor, the doorbell); a thread of ours listens from here on, "
 	    "every millisecond");
 	snprintf(last_write, sizeof(last_write), "step %u took up GLINK", step);
-	lck_mtx_lock(&glink_lock);
-	glink.features = GLINK_INTENT_REUSE;
-	glink.agreed = glink.asked = glink.acknowledged = glink.open = glink.broken = glink.stopping = false;
-	glink.their_channel = glink.our_intent_count = glink.said = glink.heard = 0;
-	bzero(glink.their_intents, sizeof(glink.their_intents));
-	glink.trace = 60;
-	glink.up = true;
 	qrtr_hellos = qrtr_in = qrtr_out = 0;
 	doorbell.since = began = now_us();
-	glink_say(GLINK_VERSION, GLINK_VERSION_1, glink.features, NULL, 0);
-	lck_mtx_unlock(&glink_lock);
+	darwin_glink_start(&glink);
 	link_wanted = link_runs = true;
 	if (kernel_thread_start(link_thread, NULL, &thread) != KERN_SUCCESS) {
 		link_wanted = link_runs = false;
@@ -2635,14 +2106,14 @@ step_link(void)
 	}
 	link_thread_is = thread;
 	thread_deallocate(thread);
-	for (unsigned ms = 0; ms < 5000 && !glink.open && !glink.broken; ms++) {
+	for (unsigned ms = 0; ms < 5000 && !glink.channel[CHANNEL_QRTR].open && !glink.broken; ms++) {
 		sleep_ms(1);
 	}
 	sleep_ms(50);                                   /* (for the intents each side tells the other of, to be in the log) */
-	printf("wifi: %u: %llu ms after our version: versions %s (features %#x); the channel \"%s\" is %s\n", step,
-	    (now_us() - began) / 1000, glink.agreed ? "agreed" : "NOT AGREED", glink.features, GLINK_CHANNEL, glink.open ?
+	printf("wifi: %u: %llu ms after our version: versions %s (features %#x); the channel \"IPCRTR\" is %s\n", step,
+	    (now_us() - began) / 1000, glink.agreed ? "agreed" : "NOT AGREED", glink.features, glink.channel[CHANNEL_QRTR].open ?
 	    "OPEN" : "NOT OPEN");
-	return glink.open;
+	return glink.channel[CHANNEL_QRTR].open;
 }
 
 /* ---- step 14: QRTR ------------------------------------------------------------------------------------- */
@@ -2777,7 +2248,7 @@ step_exchange(void)
 {
 	uint32_t driver = 0;
 
-	if (!glink.open) {
+	if (!glink.channel[CHANNEL_QRTR].open) {
 		return false;
 	}
 	if ((driver = darwin_wifi_option("wifi_lx")) != 0) {
@@ -2923,7 +2394,7 @@ step_qrtr(void)
 	struct darwin_qrtr_port *port;
 	uint32_t ask = 0, seconds = 3, services = 0;
 
-	if (!glink.open) {
+	if (!glink.channel[CHANNEL_QRTR].open) {
 		return false;
 	}
 	PE_parse_boot_argn("wifi_listen", &seconds, sizeof(seconds));
@@ -3448,9 +2919,9 @@ radio_space_try(void)
 bool
 darwin_wifi_dsp_is_up(void)
 {
-	printf("wifi: %u: the driver asks for the firmware's processor: it %s\n", step, dsp_started && glink.open ? "has been up "
+	printf("wifi: %u: the driver asks for the firmware's processor: it %s\n", step, dsp_started && glink.channel[CHANNEL_QRTR].open ? "has been up "
 	    "since step 11, with the link of step 13" : "IS NOT UP");
-	return dsp_started && glink.open;
+	return dsp_started && glink.channel[CHANNEL_QRTR].open;
 }
 
 /*
