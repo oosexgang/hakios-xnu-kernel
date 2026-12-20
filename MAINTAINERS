@@ -413,6 +413,7 @@ TOOLS, CHECKS AND RELEASES
 F:	Makefile
 F:	tools/lint.sh
 F:	tools/check-links.py
+F:	tools/check-patches.py
 F:	tools/translations.py
 F:	tools/files.py
 F:	tools/check-publishable.sh

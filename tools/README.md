@@ -18,6 +18,7 @@ first lines; `make` lists the common ones.
 | `bootargs.py` | Finds every boot argument the kernel reads, with the comment that describes it, and writes `Documentation/boot-args.md` (`--write`; `--check` says whether it is current). |
 | `components.py` | Checks that `components` pins what the fetching scripts pin. |
 | `check-links.py` | Checks that every link and every repository path in the documentation points at something. |
+| `check-patches.py` | Checks that every hunk of `kernel/patches` has the lines its header counts, and that `series` names the patches there are: a merge can break the first without a conflict. |
 | `translations.py [--check]` | The documents' translations (`*.zh.md`): each one's original, the commit it was translated from, and how many commits have changed the original since; `--check` refuses one whose header names no original or no commit of the repository. |
 | `files.py [-z] [--others] [PATTERN...]` | The repository's files, as the checks go over them: `git ls-files` in a checkout; in a release's tree, which has no git, the list the release put there (`.tracked-files`), else what is on disk without build output. |
 | `check-publishable.sh` | Looks for what must never be published: binaries, firmware, Apple's shader code, home directories, keys. |

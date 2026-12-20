@@ -218,6 +218,24 @@ class Components(Sandbox):
         self.assertIn("pinned-in 'gone.sh' is not a file", self.problems(manifest(COMPONENT.replace('fetch.sh', 'gone.sh'))))
 
 
+class Patches(unittest.TestCase):
+    """tools/check-patches.py: a hunk's header counts the hunk's lines."""
+    GOOD = ('diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,3 @@ where\n one\n+new\n two\n@@ -9 +10 @@\n-old\n+newer\n'
+            '\\ No newline at end of file\ndiff --git a/g b/g\n--- a/g\n+++ b/g\n@@ -0,0 +1,2 @@\n+-- a line\n+++ another\n')
+
+    def test_a_patch_that_counts_its_lines_is_fine(self):
+        self.assertEqual(tool('check-patches').problems(self.GOOD), [])
+
+    def test_a_line_more_than_the_header_says_is_found(self):
+        # (what a merge of two branches leaves that each added one line to the same hunk)
+        text = self.GOOD.replace('+new\n', '+new\n+from the other branch\n')
+        self.assertEqual(tool('check-patches').problems(text), [(4, 'the hunk says -2 +3 lines and has -2 +4')])
+
+    def test_so_is_one_that_is_missing(self):
+        text = self.GOOD.replace(' two\n', '')
+        self.assertEqual(tool('check-patches').problems(text), [(4, 'the hunk says -2 +3 lines and has -1 +2')])
+
+
 class Repository(unittest.TestCase):
     def test_the_readmes_name_the_release_the_kernel_is_made_from(self):
         tag = re.search(r'(?m)^UPSTREAM_TAG=xnu-(\S+)$', (ROOT / 'kernel/UPSTREAM').read_text())[1]
@@ -378,7 +396,7 @@ class Repository(unittest.TestCase):
                                 f'{path.name}: {name} is read by nothing here')
 
     def test_this_repository_passes_both(self):
-        for name, arguments in (('check-links', []), ('components', ['check']), ('translations', ['--check'])):
+        for name, arguments in (('check-links', []), ('check-patches', []), ('components', ['check']), ('translations', ['--check'])):
             done = subprocess.run([str(ROOT / 'tools' / f'{name}.py')] + arguments, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
 
