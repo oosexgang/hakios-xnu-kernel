@@ -61,4 +61,4 @@ qemu-kernel.log
 /*.lock
 
 # ath11k text taken out at build time (tools/mk-wlfw.sh)
-/drivers/board/wlfw_ath11k.h
+/drivers/net/wlfw_ath11k.h

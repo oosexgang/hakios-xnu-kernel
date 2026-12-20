@@ -1,5 +1,5 @@
 /*
- * The Wi-Fi DSP's bring-up (drivers/board/wifi.c), compiled as it is into a host program, its parts that
+ * The Wi-Fi DSP's bring-up (drivers/net/wifi.c), compiled as it is into a host program, its parts that
  * need no TrustZone and no running DSP called one at a time: against a model of the apps SMMU, of the
  * doorbells (IPCC) and of the shared memory with GLINK's queues and the DSP's items in it, the DSP's side
  * of them played by the test. What is tested: a match register for the radio's stream that a kernel before

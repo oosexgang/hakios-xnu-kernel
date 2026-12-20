@@ -3,12 +3,12 @@
  *
  * On one side whatever does the scanning and the joining with a radio: the station logic over
  * ath11k on the phone (kernel/lx in the repository). On the other whoever wants a network: the
- * Apple80211 requests of Darwin's Wi-Fi side, answered in drivers/board/apple80211.c, and the
- * kernel's own join of the network it was given in a file (drivers/board/wifi.c). Frames do
+ * Apple80211 requests of Darwin's Wi-Fi side, answered in drivers/net/apple80211.c, and the
+ * kernel's own join of the network it was given in a file (drivers/net/wifi.c). Frames do
  * not pass here, and neither does "the link is up": those go through include/board/net.h,
  * which the station side calls itself.
  *
- * Between the two stands drivers/board/sta.c: one thread, on which every call into the station
+ * Between the two stands drivers/net/sta.c: one thread, on which every call into the station
  * side is made, one at a time, and what the last scan heard, kept for whoever asks.
  *
  * Nothing but C's own types here: the station side is not compiled as XNU's code.
@@ -133,7 +133,7 @@ unsigned darwin_sta_channels(struct darwin_sta_channel *channels, unsigned most)
 bool     darwin_sta_address(uint8_t *address);
 bool     darwin_sta_country(char code[3]);                            /* the regulatory country, a NUL after it */
 
-/* ---- the listener: drivers/board/apple80211.c ---- */
+/* ---- the listener: drivers/net/apple80211.c ---- */
 void     darwin_apple80211_event(enum darwin_sta_event event, int status);
 void     darwin_apple80211_summary(void);                              /* what was asked in this run, to the log */
 #endif

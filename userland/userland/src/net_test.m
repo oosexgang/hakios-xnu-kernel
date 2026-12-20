@@ -43,7 +43,7 @@
  *                         (21: a wrong passphrase) and how long it took. The network's name is
  *                         the kernel's (its SSID request) and is not printed.
  *
- * The interface QEMU's network gives (en0, drivers/board/net.c) has no IOKit object behind it,
+ * The interface QEMU's network gives (en0, drivers/net/net.c) has no IOKit object behind it,
  * and configd makes its network services out of those. (The phone's radio has one now:
  * drivers/iokit/BoardWLAN.cpp, and configd makes a "Wi-Fi" service of it by itself.) But the
  * plugin that does the configuring keeps its own list
@@ -619,7 +619,7 @@ wrongjoin(void)
 		return;
 	}
 	length = request.length;
-	/* the layout of Darwin 16.5 (drivers/board/apple80211.c of the kernel): version, mode, authentication lower and
+	/* the layout of Darwin 16.5 (drivers/net/apple80211.c of the kernel): version, mode, authentication lower and
 	 * upper, the name's length and the name, the access point (none: any), the key's version, length and kind (10:
 	 * a passphrase as typed), the key */
 	memset(assoc, 0, sizeof(assoc));

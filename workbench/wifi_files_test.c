@@ -1,5 +1,5 @@
 /*
- * What the phone gives its radio (drivers/board/wifi_files.c): the board's calibration among the files there are, the address, the
+ * What the phone gives its radio (drivers/net/wifi_files.c): the board's calibration among the files there are, the address, the
  * network. The files, the board's names and the loader's /chosen are this test; every file is as long as it is, so that a byte read past
  * one is seen.
  *
