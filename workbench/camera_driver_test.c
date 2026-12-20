@@ -309,7 +309,7 @@ static void
 pins(void)
 {
 	tlmm_model_at(darwin_board()->pins.tlmm);
-	tlmm = darwin_board()->pins.tlmm;
+	camera_tlmm = darwin_board()->pins.tlmm;
 	model.after_write = changed;
 	model.cfg[sda_pin] = model.cfg[scl_pin] = 1u << 2 | 3u;        /* (a serial engine's function, pulled up) */
 	lines();
@@ -427,7 +427,7 @@ macro_for_darwin(void)
 	b->rpmh.cmd_db_size = SIZE;
 	sda_pin = b->cameras.pmic_sda;
 	scl_pin = b->cameras.pmic_scl;
-	level = 5;
+	camera_level = 5;
 	CHECK(sensors_from_board(), "the board's sensors: %s", log_text);
 	pmic_bus.pins.sda = b->cameras.pmic_sda;
 	pmic_bus.pins.scl = b->cameras.pmic_scl;
@@ -514,13 +514,13 @@ long_frame_asked(void)
 		frames++;
 		long_ones += error == 0 && f.frame_lines == 0xfff0;
 	}
-	CHECK(error == 0 && long_ones == 2 && !broken, "two frames of 0xfff0 lines read: error %d, %u frames, %u of them long, %s", error,
-	    frames, long_ones, broken ? "the camera given up" : "the camera on");
+	CHECK(error == 0 && long_ones == 2 && !camera_broken, "two frames of 0xfff0 lines read: error %d, %u frames, %u of them long, %s", error,
+	    frames, long_ones, camera_broken ? "the camera given up" : "the camera on");
 	CHECK(!logged("no frame in its time"), "not given up: %s", log_text);
 	CHECK(fake_dev_close(NODE) == 0, "closed");
 	WAIT_FOR(logged("the frames for Darwin stopped (closed)"), 10000);
 	CHECK(logged("the frames for Darwin stopped (closed)"), "stopped at the close: %s", log_text);
-	give_up("the run is over");     /* (the camera's thread goes, as at a fault) */
+	camera_give_up("the run is over");     /* (the camera's thread goes, as at a fault) */
 	WAIT_FOR(serving_done, 10000);
 	CHECK(serving_done, "the camera's thread done");
 }
@@ -546,7 +546,7 @@ smmu_found_not_taken(void)
 	frames = (vm_offset_t)memory;
 	frames_bytes = sizeof(memory);
 	tables_refused = true;
-	CHECK(!smmu_up() && broken, "no memory for the tables: not set up");
+	CHECK(!smmu_up() && camera_broken, "no memory for the tables: not set up");
 	/* meanwhile the Wi-Fi driver takes the free match register for its stream, through context 1 */
 	*cell(smmu + SMMU_SMR(1)) = 1u << 31 | 1u << 16 | 0x1c00;
 	*cell(smmu + SMMU_S2CR(1)) = 1;
@@ -554,7 +554,7 @@ smmu_found_not_taken(void)
 	CHECK(*cell(smmu + SMMU_SMR(1)) == (1u << 31 | 1u << 16 | 0x1c00) && *cell(smmu + SMMU_S2CR(1)) == 1,
 	    "the Wi-Fi driver's match register as it set it: smr %#x, s2cr %#x", *cell(smmu + SMMU_SMR(1)), *cell(smmu + SMMU_S2CR(1)));
 	/* the next session: the next free one, taken, and put back at its end */
-	broken = false;
+	camera_broken = false;
 	tables_refused = false;
 	CHECK(smmu_up() && frames_space.taken[0].match == 2 && frames_space.context == 2 && (*cell(smmu + SMMU_SMR(2)) >> 31), "set up through match register %u, "
 	    "context %u: %s", frames_space.taken[0].match, frames_space.context, log_text);
@@ -581,7 +581,7 @@ two_switched_supplies(void)
 	model.cfg[107] = 1;             /* (an input, pulled down) */
 	model.cfg[108] = 3;             /* (an input, pulled up) */
 	find_pins();
-	CHECK(supply_on(&hw->vana) && supply_on(&hw->vdig) && (model.io[107] & 2) && (model.io[108] & 2) && !broken, "both on");
+	CHECK(supply_on(&hw->vana) && supply_on(&hw->vdig) && (model.io[107] & 2) && (model.io[108] & 2) && !camera_broken, "both on");
 	power_down();
 	CHECK(model.cfg[107] == 1 && !(model.io[107] & 2), "GPIO 107 as it was found: cfg %#x, io %#x", model.cfg[107], model.io[107]);
 	CHECK(model.cfg[108] == 3 && !(model.io[108] & 2), "GPIO 108 as it was found: cfg %#x, io %#x", model.cfg[108], model.io[108]);
@@ -643,14 +643,14 @@ second_bus(void)
 	CHECK(logged("camera: channel 9 is the PM8008i's reset GPIO (0x28a00); written by system 1, which is us"),
 	    "its channel on the second bus: %s", log_text);
 	CHECK(pgpio_found && pgpio_writable && pgpio_write != 0, "found, and this system's to write");
-	CHECK(pm8008_up() && !broken, "the PM8008i let out of reset: %s", log_text);
+	CHECK(pm8008_up() && !camera_broken, "the PM8008i let out of reset: %s", log_text);
 	CHECK(logged("the PM8008i is held in reset (GPIO 3 vin, pull, mode, source, enable: 01 04 00 00 00)"),
 	    "read as this bus's GPIO has it: %s", log_text);
 	CHECK(spmi_get(&pgpio_model, PGPIO_DIG_VIN_CTL) == 0 && spmi_get(&pgpio_model, PGPIO_DIG_PULL_CTL) == 5 &&
 	    spmi_get(&pgpio_model, PGPIO_MODE_CTL) == 1 && spmi_get(&pgpio_model, PGPIO_OUT_SOURCE_CTL) == 0x80 &&
 	    spmi_get(&pgpio_model, PGPIO_EN_CTL) == 0x80 && pgpio_model.writes == 5, "an output, high, as Android has it: %u writes",
 	    pgpio_model.writes);
-	leaving = true;
+	camera_leaving = true;
 	power_down();
 	CHECK(logged("the PM8008i's reset GPIO back as it was found"), "put back at the kernel's end: %s", log_text);
 	for (int i = 0; i < 5; i++) {
@@ -677,7 +677,7 @@ no_tables_no_frames(void)
 	int error;
 
 	board = "phone-video";
-	level = 5;
+	camera_level = 5;
 	CHECK(sensors_from_board(), "the board's sensors");
 	select_sensor(1);
 	pins();
