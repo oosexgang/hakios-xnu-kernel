@@ -164,6 +164,7 @@ void darwin_spmi_unlock(void) { }
 #include "board/soc.c"
 #include "board/smmu_space.c"
 #include "board/camera.c"
+#include "board/camera_clock.c"
 #include "board/camera_power.c"
 #undef printf
 #include "cmd_db_image.h"               /* (the command database the votes are looked up in) */
@@ -500,7 +501,7 @@ camcc_whitelist(void)
 {
 	CHECK(camera_sensors_from_board(), "the board's sensors");
 	select_sensor(1);
-	camcc = CAMCC_AT;
+	camera_camcc = CAMCC_AT;
 	const uint32_t allowed[] = { TITAN_TOP_GDSCR, MCLK_CMD_RCGR, MCLK_CFG_RCGR, MCLK_M, MCLK_N, MCLK_D, MCLK_CBCR, PLL2_BASE,
 		PLL2_BASE + PLL2_STATUS };
 	const uint32_t refused[] = { PLL2_BASE - 4, PLL2_BASE + PLL2_STATUS + 4, MCLK_D + 4, MCLK_CBCR + 4, TITAN_TOP_GDSCR + 4, 0 };
@@ -536,11 +537,11 @@ titan_top_power_domain(void)
 {
 	CHECK(camera_sensors_from_board(), "the board's sensors");
 	select_sensor(1);
-	camcc = CAMCC_AT;
+	camera_camcc = CAMCC_AT;
 	camcc_memory[TITAN_TOP_GDSCR / 4] = GDSC_ON;
-	CHECK(gdsc_on() && logged("the titan top power domain was on already") && camcc_writes == 0 && !gdsc_switched, "left: %s", log_text);
+	CHECK(camera_gdsc_on() && logged("the titan top power domain was on already") && camcc_writes == 0 && !camera_gdsc_switched, "left: %s", log_text);
 	camcc_memory[TITAN_TOP_GDSCR / 4] = GDSC_ON | GDSC_COLLAPSE;
-	CHECK(gdsc_on() && camcc_writes == 1 && gdsc_switched && camcc_memory[TITAN_TOP_GDSCR / 4] == GDSC_ON,
+	CHECK(camera_gdsc_on() && camcc_writes == 1 && camera_gdsc_switched && camcc_memory[TITAN_TOP_GDSCR / 4] == GDSC_ON,
 	    "on but asked to collapse: the collapse taken away (%#x)", camcc_memory[TITAN_TOP_GDSCR / 4]);
 }
 
@@ -556,17 +557,17 @@ mclk_put_back(void)
 
 	CHECK(camera_sensors_from_board(), "the board's sensors");
 	select_sensor(1);
-	camcc = CAMCC_AT;
+	camera_camcc = CAMCC_AT;
 	mclk_cmd_at = MCLK_CMD_RCGR;
 	mclk_cbcr_at = MCLK_CBCR;
 	pll2_mode_at = PLL2_BASE + PLL2_MODE;
 	for (unsigned r = 0; r < 4; r++) {
 		camcc_memory[MCLK_CFG_RCGR / 4 + r] = found[r];
 	}
-	CHECK(mclk_on(24000) && !camera_broken, "on at 24 MHz: %s", log_text);
+	CHECK(camera_mclk_on(24000) && !camera_broken, "on at 24 MHz: %s", log_text);
 	CHECK(mclk_taken[0] != found[0] && (mclk_taken[1] & 0xff) == 1, "PLL2's configuration taken: cfg %#x m %#x", mclk_taken[0],
 	    mclk_taken[1]);
-	mclk_off();
+	camera_mclk_off();
 	for (unsigned r = 0; r < 4; r++) {
 		CHECK(camcc_memory[MCLK_CFG_RCGR / 4 + r] == found[r], "register %u as found: %#x", r, camcc_memory[MCLK_CFG_RCGR / 4 + r]);
 		CHECK(mclk_taken[r] == found[r], "register %u taken by the last update as found: %#x, not %#x", r, mclk_taken[r], found[r]);
@@ -586,13 +587,13 @@ titan_rcg_put_back(void)
 
 	CHECK(camera_sensors_from_board(), "the board's sensors");
 	select_sensor(1);
-	camcc = CAMCC_AT;
+	camera_camcc = CAMCC_AT;
 	cfg = CAMERA.slow_ahb_rcg + 4;
 	camcc_garbled = cfg;
 	camcc_memory[cfg / 4] = found;
-	CHECK(!clocks_up() && camera_broken && logged("did not read back"), "refused: %s", log_text);
+	CHECK(!camera_clocks_up() && camera_broken && logged("did not read back"), "refused: %s", log_text);
 	CHECK(camcc_memory[cfg / 4] != found, "written");
-	clocks_down();
+	camera_clocks_down();
 	CHECK(camcc_memory[cfg / 4] == found, "put back as found: %#x", camcc_memory[cfg / 4]);
 }
 
@@ -692,7 +693,7 @@ csiphy_past_fourth(void)
 	board->cameras.sensors[1].csiphy = DARWIN_CAMERA_CLOCKS - 1;
 	CHECK(camera_sensors_from_board() && camera_sensors[1].csiphy == DARWIN_CAMERA_CLOCKS - 1, "taken: %s", log_text);
 	select_sensor(1);
-	camcc = CAMCC_AT;
+	camera_camcc = CAMCC_AT;
 	camcc_memory[TITAN_TOP_GDSCR / 4] = GDSC_ON;
 	/* (RPMh's database has no rails here: titan_up() stops at them, after the CSIPHY is mapped) */
 	board->rpmh.cmd_db_size = SIZE;
@@ -726,7 +727,7 @@ rpmh_there(void)
 	rsc_tcs_at = board->rpmh.tcs_offset;
 	CHECK(camera_sensors_from_board(), "the board's sensors");
 	select_sensor(1);               /* (the wide one: its lens motor's supply is ldoc9 at 2800 mV) */
-	camcc = CAMCC_AT;
+	camera_camcc = CAMCC_AT;
 }
 
 /* whether the last request sent `address' <- `value' */
@@ -788,23 +789,23 @@ rails_given_back(void)
 
 	rpmh_there();
 	rpmh_deaf = true;
-	CHECK(!rails(true) && rails_voted, "sent, not answered: voted all the same");
+	CHECK(!camera_rails(true) && camera_rails_voted, "sent, not answered: voted all the same");
 	from = rpmh_sends;
 	titan_down();
 	CHECK(rpmh_triggers == 2 && last_sent(from, CX_AT, 0) && last_sent(from, MX_AT, 0), "given back: %u requests", rpmh_triggers);
-	CHECK(rails_voted, "not answered: still to be given back");
+	CHECK(camera_rails_voted, "not answered: still to be given back");
 	rpmh_deaf = false;
 	camera_level = 5;
 	camera_tlmm = 0x1000;                  /* (what quiesce looks at to know the camera was started) */
 	from = rpmh_sends;
 	darwin_camera_quiesce();
-	CHECK(rpmh_triggers == 3 && last_sent(from, CX_AT, 0) && last_sent(from, MX_AT, 0) && !rails_voted,
+	CHECK(rpmh_triggers == 3 && last_sent(from, CX_AT, 0) && last_sent(from, MX_AT, 0) && !camera_rails_voted,
 	    "at the run's end, asked again and taken: %u requests", rpmh_triggers);
 	titan_down();
 	CHECK(rpmh_triggers == 3, "not again");
 	rpmh_busy = true;
 	camera_leaving = false;
-	CHECK(!rails(true) && !rails_voted, "the TCS busy: nothing sent, nothing voted");
+	CHECK(!camera_rails(true) && !camera_rails_voted, "the TCS busy: nothing sent, nothing voted");
 }
 
 /* a table with these modes (width, height, frames a second): one D-PHY lane each, RAW10 */

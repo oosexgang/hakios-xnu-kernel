@@ -27,6 +27,7 @@
 #include "firmware.h"
 #include "kernel.h"
 #include "smmu_space.h"
+#include "soc.h"
 #include "camera_regs.h"
 #include "cache.h"
 #include "board.h"
@@ -124,5 +125,24 @@ bool camera_pm8008_put(uint8_t address, uint16_t reg, uint8_t value, bool force)
 bool camera_ldo_on(unsigned n, unsigned mv);
 void camera_ldo_off(unsigned n);
 void camera_show_ldo(unsigned n);
+
+/* ---- camera_clock.c ---- */
+
+extern vm_offset_t camera_gcc, camera_camcc;            /* the two clock controllers, mapped */
+/* switched on by this driver, and so to be switched off by it: the camera subsystem's power, the sensor's clock, the rails' votes */
+extern bool camera_gdsc_switched, camera_mclk_switched, camera_rails_voted;
+
+bool camera_gdsc_on(void);
+void camera_gdsc_off(void);
+bool camera_mclk_on(uint32_t khz);      /* 19200, the crystal's, or 24000, of PLL2 */
+void camera_mclk_off(void);
+bool camera_rails(bool on);             /* CX and MX, asked of RPMh */
+bool camera_pll0_up(void);
+void camera_pll0_down(void);
+bool camera_clocks_up(void);            /* what CSID-lite, IFE-lite and the CSIPHY run on */
+void camera_clocks_down(void);
+/* nothing is written by these two: they say how it all is */
+void camera_show_clocks(void);
+void camera_look_around(void);
 
 #endif /* DARWIN_CAMERA_H */
