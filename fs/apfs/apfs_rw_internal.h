@@ -52,7 +52,6 @@
 
 extern lck_grp_t apfs_rw_grp;
 
-
 struct apfs_rwnode;
 
 struct apfs_rwmount {
@@ -129,5 +128,24 @@ struct apfs_rwnode {
 #define VSBW(rm) ((struct apfs_superblock *)(void *)(rm)->rm_v.vsb)
 
 extern int(**apfs_rw_vnodeop_p)(void *);
+
+/* ---- apfs_rw.c: the lock, the transaction, nodes and the vnode operations ---- */
+
+/* the mount's lock (rm_lock), taken in its caller's name: how often and how long each caller holds it is counted (rm_hold) */
+#define rw_lock(rm) rw_lock_at((rm), __func__)
+void rw_lock_at(struct apfs_rwmount *rm, const char *site);
+void rw_unlock(struct apfs_rwmount *rm);
+void rw_lock_shared(struct apfs_rwmount *rm);
+void rw_unlock_shared(struct apfs_rwmount *rm);
+void rw_begin(struct apfs_rwmount *rm);
+int rw_changed(struct apfs_rwmount *rm, int error, const char *what);
+int rw_may_change(struct apfs_rwmount *rm, uint64_t blocks);
+
+/* ---- apfs_rw_xattr.c: extended attributes ---- */
+
+int apfs_rw_getxattr(struct vnop_getxattr_args *ap);
+int apfs_rw_setxattr(struct vnop_setxattr_args *ap);
+int apfs_rw_removexattr(struct vnop_removexattr_args *ap);
+int apfs_rw_listxattr(struct vnop_listxattr_args *ap);
 
 #endif /* _MISCFS_APFS_APFS_RW_INTERNAL_H_ */
