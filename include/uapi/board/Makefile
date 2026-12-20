@@ -9,6 +9,7 @@ include $(MakeInc_def)
 # The half of a device's interface that programs see (include/board/uapi in the kernel's tree, include/uapi/board in the repository),
 # for the parts of the kernel that answer them.
 EXPORT_MI_LIST = \
+	gpu.h \
 	hid.h
 
 EXPORT_MI_DIR = sys/board/uapi
