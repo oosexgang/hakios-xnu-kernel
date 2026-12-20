@@ -623,19 +623,14 @@ out:
 /* ---- RPMh: the DSP's two rails, asked for while it boots ------------------------------------------------ */
 
 /*
- * The modem's logic and memories run from LPASS's own rails, LCX and LMX (dt: vdd_cx and
- * vdd_mx of qcom,lpass@3700000 are PM7325 L5 and L4 "level" regulators, RPMh resources cx.lvl and
- * mss.lvl), which the boot loader leaves at retention (16). Linux and Android ask for level 384
- * while the DSP boots, until it says it has asked for its own (bit 2, "proxy-unvote"); without it
- * the DSP rang once and left "SFR Init: wdog or kernel error suspected." in its last words.
+ * The modem's logic runs from the chip's CX rail and its own MSS (the RPMh resources cx.lvl and mss.lvl), which the
+ * boot loader leaves at retention (16). Linux and Android ask for level 384 while a DSP boots, until it says it has
+ * asked for its own (bit 2, "proxy-unvote"); the audio DSP, started without it, rang once and left "SFR Init: wdog or
+ * kernel error suspected." in its last words (board/adsp.c).
  *
- * A request goes to RPMh through the application processor's sequencer (dt: rsc@18200000, DRV 2,
- * qcom,tcs-offset 0xd00, qcom,tcs-config: TCSs 0 and 1 are for requests made at once), as Linux's
- * rpmh-rsc.c writes one: the command's message id, address and value into a TCS that is idle, the
- * command enabled and marked to be waited for, the TCS put in "active" mode and triggered, and its
- * bit in the status of completions looked for. A rail asked for by level is asked by position in
- * the list of its levels that the boot loader's command database keeps (cmd-db.c), the first
- * position at or above the level wanted.
+ * A request goes to RPMh through the application processor's sequencer (dt: rsc@18200000, DRV 2, qcom,tcs-offset
+ * 0xd00; board/rpmh.h). A rail asked for by level is asked by position in the list of its levels that the boot loader's
+ * command database keeps (board/cmd_db.h), the first position at or above the level wanted.
  */
 #define CMD_DB_PHYS_DEFAULT     0x80860000u   /* dt: reg of /reserved-memory/cmd_db */
 static uint32_t cmd_db_phys = CMD_DB_PHYS_DEFAULT;
@@ -646,19 +641,8 @@ static uint32_t cmd_db_phys = CMD_DB_PHYS_DEFAULT;
 static const struct cmd_db_header *cmd_db;
 
 static struct block rsc = { "rsc", 0x18220000, 0x10000 };
-#define RSC_TCS_BASE            0xd00
-#define RSC_IRQ_STATUS          (RSC_TCS_BASE + 0x04)   /* a bit per TCS: done */
-#define RSC_IRQ_CLEAR           (RSC_TCS_BASE + 0x08)
-#define RSC_TCS(n)              (RSC_TCS_BASE + 672 * (n))
-#define TCS_WAIT_FOR_DONE       0x10
-#define TCS_CONTROL             0x14
-#define TCS_STATUS              0x18                    /* not zero: idle */
-#define TCS_ENABLED             0x1c
-#define TCS_COMMAND(c)          (0x30 + 20 * (c))       /* message id, address, value, status */
-#define TCS_ACTIVE_MODE         (1u << 16)
-#define TCS_TRIGGER             (1u << 24)
-#define MSGID_WRITE_WAITED      (8u | 1u << 8 | 1u << 16)       /* four bytes, an answer wanted, a write */
-#define RPMH_TCS                0                       /* the first of the two for requests made at once */
+#define RSC_TCS_BASE            0xd00                   /* the first slot set, of the two for requests made at once */
+#include "rpmh.h"                    /* a request to RPMh, sent and waited for */
 
 /* The level position RPMh takes for that rail and level; -1: not found. */
 static int
@@ -696,128 +680,75 @@ rail_position(const char *name, uint32_t level, uint32_t *address)
 	return -1;
 }
 
+/*
+ * Those resources to RPMh through the sequencer's first slot set, under the lock every driver that asks takes; on the
+ * way back to the loader, interrupts off, only if nobody holds it (whoever does will not let it go). True: RPMh has
+ * said done.
+ */
+static bool
+rpmh_ask(const char *what, const uint32_t *addresses, const uint32_t *values, unsigned count)
+{
+	const char *problem;
+	uint64_t began;
+
+	need(&rsc);
+	if (!leaving) {
+		lck_mtx_lock(&darwin_rsc_lock);
+	} else if (!lck_mtx_try_lock(&darwin_rsc_lock)) {
+		printf("mpss: %u: the sequencer's lock is held: %s is not asked\n", step, what);
+		return false;
+	}
+	snprintf(last_write, sizeof(last_write), "step %u asked RPMh for %s", step, what);
+	hold();
+	began = now_us();
+	problem = darwin_rpmh_send_rsc(rsc.base, RSC_TCS_BASE, addresses, values, count);
+	lck_mtx_unlock(&darwin_rsc_lock);
+	printf("mpss: %u: RPMh %s after %llu us for %s%s%s\n", step, problem == NULL ? "HAS DONE IT" : "HAS NOT DONE IT",
+	    now_us() - began, what, problem == NULL ? "" : ": ", problem == NULL ? "" : problem);
+	return problem == NULL;
+}
+
 /* The two rails at that level (Linux's proxy request), or given back (level 0). True: RPMh has said done. */
 static bool
 rails(uint32_t level)
 {
 	static const char *const names[2] = { "cx.lvl", "mss.lvl" };
-	uint32_t addresses[2] = { 0, 0 }, values[2] = { 0, 0 }, done = 0;
-	uint64_t began;
+	uint32_t addresses[2] = { 0, 0 }, values[2] = { 0, 0 };
+	char what[48];
 
 	for (unsigned r = 0; r < 2; r++) {
-		int position = level == 0 ? 0 : rail_position(names[r], level, &addresses[r]);
+		int position = rail_position(names[r], level, &addresses[r]);
 
-		if (level == 0) {
-			rail_position(names[r], 0, &addresses[r]);
-		}
 		if (position < 0 || addresses[r] == 0) {
 			printf("mpss: %u: no position for %s at level %u: the rails are not asked\n", step, names[r], level);
 			return false;
 		}
-		values[r] = (uint32_t)position;
+		values[r] = level == 0 ? 0 : (uint32_t)position;
 	}
-	need(&rsc);
-	if (leaving) {
-		/* (on the way back to the loader, interrupts off: whoever holds the sequencer's lock will not let it go) */
-		if (!lck_mtx_try_lock(&darwin_rsc_lock)) {
-			printf("mpss: %u: the sequencer's lock is held: the rails at level %u are not asked\n", step, level);
-			return false;
-		}
-	} else {
-		lck_mtx_lock(&darwin_rsc_lock);
-	}
-	/* (the boot loader leaves the trigger set after its last request, done: idle is what the status says) */
-	if (rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_STATUS) == 0) {
-		printf("mpss: %u: TCS %u of the sequencer is busy (status %#x, control %#x): the rails are not asked\n", step, RPMH_TCS,
-		    rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_STATUS), rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL));
-		lck_mtx_unlock(&darwin_rsc_lock);
-		return false;
-	}
-	printf("mpss: %u: about to ask RPMh, through TCS %u, for cx.lvl (%#x) = %u and mss.lvl (%#x) = %u (level %u%s)\n", step,
-	    RPMH_TCS, addresses[0], values[0], addresses[1], values[1], level, level == 0 ? ": given back" : "");
-	snprintf(last_write, sizeof(last_write), "step %u asked RPMh for the modem's rails at level %u", step, level);
-	hold();
-	wr(rsc.base + RSC_IRQ_CLEAR, 1u << RPMH_TCS);
-	for (unsigned r = 0; r < 2; r++) {
-		wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(r), MSGID_WRITE_WAITED);
-		wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(r) + 4, addresses[r]);
-		wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(r) + 8, values[r]);
-	}
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_WAIT_FOR_DONE, 3);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_ENABLED, 3);
-	darwin_barrier();
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) & ~TCS_TRIGGER);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_ACTIVE_MODE);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_TRIGGER);
-	began = now_us();
-	while (now_us() - began < 100000) {
-		done = rd(rsc.base + RSC_IRQ_STATUS) & (1u << RPMH_TCS);
-		if (done) {
-			break;
-		}
-		sleep_us(50);
-	}
-	printf("mpss: %u: RPMh %s after %llu us; the commands' status %#x %#x, the TCS's %#x\n", step, done ? "HAS DONE IT" :
-	    "HAS NOT SAID DONE", now_us() - began, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(0) + 12),
-	    rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(1) + 12), rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_STATUS));
-	wr(rsc.base + RSC_IRQ_CLEAR, 1u << RPMH_TCS);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) & ~(TCS_TRIGGER | TCS_ACTIVE_MODE));
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_ENABLED, 0);
-	lck_mtx_unlock(&darwin_rsc_lock);
-	return done != 0;
+	printf("mpss: %u: about to ask RPMh for cx.lvl (%#x) = %u and mss.lvl (%#x) = %u (level %u%s)\n", step, addresses[0],
+	    values[0], addresses[1], values[1], level, level == 0 ? ": given back" : "");
+	snprintf(what, sizeof(what), "the modem's rails at level %u", level);
+	return rpmh_ask(what, addresses, values, 2);
 }
 
 /*
- * One command to RPMh through the sequencer, as rails() sends its two: a resource's address from
- * the command database and the word for it. True: RPMh has said done. The IPA's clock is such a
- * resource, a "bus clock manager" named IP0 (Linux's clk-rpmh.c: BCM votes are a word of commit
- * (bit 30), valid (bit 29) and a vote of 14 bits).
+ * One command to RPMh: a resource's address from the command database and the word for it. The IPA's clock is such a
+ * resource, a "bus clock manager" named IP0 (Linux's clk-rpmh.c: BCM votes are a word of commit (bit 30), valid
+ * (bit 29) and a vote of 14 bits).
  */
 static bool
 rpmh_command(const char *name, uint32_t value)
 {
-	uint32_t address = 0, done = 0;
-	uint64_t began;
+	uint32_t address = 0;
+	char what[48];
 
 	if (rail_position(name, 0, &address) < 0 || address == 0) {
 		printf("mpss: %u: RPMh has no \"%s\": nothing is asked\n", step, name);
 		return false;
 	}
-	need(&rsc);
-	lck_mtx_lock(&darwin_rsc_lock);
-	if (rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_STATUS) == 0) {
-		printf("mpss: %u: TCS %u of the sequencer is busy: \"%s\" is not asked\n", step, RPMH_TCS, name);
-		lck_mtx_unlock(&darwin_rsc_lock);
-		return false;
-	}
-	printf("mpss: %u: about to ask RPMh, through TCS %u, for %s (%#x) = %#x\n", step, RPMH_TCS, name, address, value);
-	snprintf(last_write, sizeof(last_write), "step %u asked RPMh for %s = %#x", step, name, value);
-	hold();
-	wr(rsc.base + RSC_IRQ_CLEAR, 1u << RPMH_TCS);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(0), MSGID_WRITE_WAITED);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(0) + 4, address);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(0) + 8, value);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_WAIT_FOR_DONE, 1);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_ENABLED, 1);
-	darwin_barrier();
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) & ~TCS_TRIGGER);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_ACTIVE_MODE);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) | TCS_TRIGGER);
-	began = now_us();
-	while (now_us() - began < 100000) {
-		done = rd(rsc.base + RSC_IRQ_STATUS) & (1u << RPMH_TCS);
-		if (done) {
-			break;
-		}
-		sleep_us(50);
-	}
-	printf("mpss: %u: RPMh %s after %llu us for %s; the command's status %#x\n", step, done ? "HAS DONE IT" : "HAS NOT SAID DONE",
-	    now_us() - began, name, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_COMMAND(0) + 12));
-	wr(rsc.base + RSC_IRQ_CLEAR, 1u << RPMH_TCS);
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL, rd(rsc.base + RSC_TCS(RPMH_TCS) + TCS_CONTROL) & ~(TCS_TRIGGER | TCS_ACTIVE_MODE));
-	wr(rsc.base + RSC_TCS(RPMH_TCS) + TCS_ENABLED, 0);
-	lck_mtx_unlock(&darwin_rsc_lock);
-	return done != 0;
+	printf("mpss: %u: about to ask RPMh for %s (%#x) = %#x\n", step, name, address, value);
+	snprintf(what, sizeof(what), "%s = %#x", name, value);
+	return rpmh_ask(what, &address, &value, 1);
 }
 
 #define BCM_VOTE(on, vote)      (1u << 30 | (uint32_t)(on) << 29 | ((vote) & 0x3fffu))
