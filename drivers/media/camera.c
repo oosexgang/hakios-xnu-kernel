@@ -646,6 +646,31 @@ csiphy_common(uint32_t lane_enable, bool cphy)
 	return true;
 }
 
+/*
+ * What is written to each lane or trio, in this order: where in its two blocks (the first's registers are the lane's, the second's the
+ * receiver's), and what. SETTLE and SETTLE_HIGH are the settle count's two bytes, which the sensor's module file gives.
+ */
+enum { LANE, RECEIVER, COMMON };                /* the block: the lane's, its receiver's, the whole PHY's */
+enum { SETTLE = 0x100, SETTLE_HIGH = 0x101 };   /* (no register's value: those are bytes) */
+struct csiphy_write {
+	uint8_t         block;
+	uint16_t        offset, value;
+};
+
+static bool
+csiphy_write(const struct csiphy_write *w, unsigned count, uint32_t lane, uint32_t receiver, unsigned settle)
+{
+	for (; count != 0; count--, w++) {
+		uint32_t base = w->block == LANE ? lane : w->block == RECEIVER ? receiver : 0;
+		uint32_t value = w->value == SETTLE ? settle & 0xff : w->value == SETTLE_HIGH ? (settle >> 8) & 0xff : w->value;
+
+		if (!camera_put(camera_csiphy, "CSIPHY", base + w->offset, value, true)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /* D-PHY: csiphy_2ph_v1_2_1_reg, every lane position (data lanes 0..3 and the clock lane) */
 static bool
 csiphy_dphy(unsigned settle)
@@ -654,29 +679,24 @@ csiphy_dphy(unsigned settle)
 	static const uint32_t lanes[5][2] = {
 		{ 0x000, 0x900 }, { 0x700, 0xc80 }, { 0x200, 0xa00 }, { 0x400, 0xb00 }, { 0x600, 0xc00 },
 	};
+	static const struct csiphy_write data[] = {
+		{ LANE, 0x30, 0x00 }, { RECEIVER, 0x00, 0x05 }, { RECEIVER, 0x08, 0x10 }, { RECEIVER, 0x04, 0x00 },
+		{ RECEIVER, 0x04, 0x07 }, { LANE, 0x04, 0x0c }, { LANE, 0x2c, 0x01 }, { LANE, 0x34, 0x07 },
+		{ LANE, 0x10, 0x02 }, { LANE, 0x1c, 0x08 }, { LANE, 0x3c, 0xb8 }, { LANE, 0x08, SETTLE },
+		{ LANE, 0x00, 0x8d }, { LANE, 0x38, 0xfe }, { LANE, 0x14, 0x60 }, { COMMON, 0x800, 0x02 },
+		{ COMMON, 0x884, 0x01 },
+	}, clock[] = {
+		{ LANE, 0x30, 0x00 }, { RECEIVER, 0x00, 0x05 }, { RECEIVER, 0x08, 0x10 }, { RECEIVER, 0x04, 0x00 },
+		{ RECEIVER, 0x04, 0x07 }, { LANE, 0x04, 0x0c }, { LANE, 0x2c, 0x01 }, { LANE, 0x34, 0x07 },
+		{ LANE, 0x10, 0x02 }, { LANE, 0x1c, 0x08 }, { LANE, 0x3c, 0xb8 }, { LANE, 0x08, SETTLE },
+		{ LANE, 0x00, 0x80 }, { LANE, 0x0c, 0xa5 }, { LANE, 0x38, 0x1f }, { LANE, 0x14, 0x60 },
+		{ LANE, 0x28, 0x04 }, { COMMON, 0x800, 0x02 }, { COMMON, 0x884, 0x01 },
+	};
 
-	for (unsigned l = 0; l < 5; l++) {
-		uint32_t b = lanes[l][0], m = lanes[l][1];
-		bool clock = l == 1;
+	for (unsigned l = 0; l < countof(lanes); l++) {
+		bool is_clock = l == 1;
 
-		if (!camera_put(camera_csiphy, "CSIPHY", b + 0x30, 0x00, true) || !camera_put(camera_csiphy, "CSIPHY", m + 0x0, 0x05,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", m + 0x8, 0x10, true) || !camera_put(camera_csiphy, "CSIPHY", m + 0x4, 0x00,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", m + 0x4, 0x07, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x04, 0x0c,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x2c, 0x01, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x34, 0x07,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x10, 0x02, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x1c, 0x08,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x3c, 0xb8, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x08,
-		    settle & 0xff, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x00, clock ? 0x80 : 0x8d, true) ||
-		    (clock && !camera_put(camera_csiphy, "CSIPHY", b + 0x0c, 0xa5, true)) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x38, clock ? 0x1f : 0xfe, true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x14, 0x60, true) ||
-		    (clock && !camera_put(camera_csiphy, "CSIPHY", b + 0x28, 0x04, true)) ||
-		    !camera_put(camera_csiphy, "CSIPHY", 0x800, 0x02, true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", 0x884, 0x01, true)) {
+		if (!csiphy_write(is_clock ? clock : data, is_clock ? countof(clock) : countof(data), lanes[l][0], lanes[l][1], settle)) {
 			return false;
 		}
 	}
@@ -692,52 +712,35 @@ static bool
 csiphy_cphy(unsigned settle, uint64_t bits_per_trio)
 {
 	static const uint32_t trios[3][2] = { { 0x100, 0x980 }, { 0x300, 0xa80 }, { 0x500, 0xb80 } };
+	static const struct csiphy_write receiver[] = {
+		{ RECEIVER, 0x10, 0x00 }, { RECEIVER, 0x14, 0x00 }, { RECEIVER, 0x18, 0x00 },
+		{ RECEIVER, 0x10, 0x08 }, { RECEIVER, 0x14, 0x08 }, { RECEIVER, 0x18, 0x1a },
+		{ RECEIVER, 0x0c, 0xaf },
+	}, trio[] = {
+		{ LANE, 0x5c, 0x46 }, { LANE, 0x68, 0xa0 }, { LANE, 0x04, 0x06 }, { LANE, 0x0c, SETTLE },
+		{ LANE, 0x08, SETTLE_HIGH }, { LANE, 0x14, 0x20 }, { LANE, 0x50, 0x00 }, { LANE, 0x88, 0x00 },
+		{ LANE, 0x8c, 0x7f }, { LANE, 0x90, 0x7f }, { LANE, 0x18, 0x3e }, { LANE, 0x1c, 0x41 },
+		{ LANE, 0x20, 0x41 }, { LANE, 0x24, 0x7f }, { LANE, 0x28, 0x00 }, { LANE, 0x2c, 0x00 },
+		{ LANE, 0x60, 0x02 }, { LANE, 0xcc, 0x41 }, { LANE, 0xdc, 0x50 }, { RECEIVER, 0x04, 0x20 },
+		{ RECEIVER, 0x08, 0x05 }, { RECEIVER, 0x00, 0x60 }, { RECEIVER, 0x2c, 0x35 },
+		{ RECEIVER, 0x30, 0x01 }, { COMMON, 0x800, 0x0e }, { COMMON, 0x884, 0x01 },
+	};
 	static const struct {
 		uint64_t        bandwidth;
 		uint8_t         r144, r164, r16c, rb4;  /* (rb4: 0 for none) */
 	} rates[3] = {
-		{ 5700000000ull, 0x32, 0x0b, 0x25, 0 }, { 7980000000ull, 0xb2, 0x33, 0x1d, 0x03 },
-		    { 10260000000ull, 0xb2, 0x33, 0x25, 0x02 },
+		{ 5700000000ull, 0x32, 0x0b, 0x25, 0 },
+		{ 7980000000ull, 0xb2, 0x33, 0x1d, 0x03 },
+		{ 10260000000ull, 0xb2, 0x33, 0x25, 0x02 },
 	};
 	unsigned r = 0;
 
-	for (unsigned t = 0; t < 3; t++) {
-		uint32_t b = trios[t][0], m = trios[t][1];
-
-		if (!camera_put(camera_csiphy, "CSIPHY", m + 0x10, 0x00, true) || !camera_put(camera_csiphy, "CSIPHY", m + 0x14, 0x00,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", m + 0x18, 0x00, true) || !camera_put(camera_csiphy, "CSIPHY", m + 0x10, 0x08,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", m + 0x14, 0x08, true) || !camera_put(camera_csiphy, "CSIPHY", m + 0x18, 0x1a,
-		    true) || !camera_put(camera_csiphy, "CSIPHY", m + 0x0c, 0xaf, true)) {
+	for (unsigned t = 0; t < countof(trios); t++) {
+		if (!csiphy_write(receiver, countof(receiver), trios[t][0], trios[t][1], settle)) {
 			return false;
 		}
 		spin_us(1);
-		if (!camera_put(camera_csiphy, "CSIPHY", b + 0x5c, 0x46, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x68, 0xa0,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x04, 0x06, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x0c,
-		    settle & 0xff, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x08, (settle >> 8) & 0xff, true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x14, 0x20, true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x50, 0x00, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x88, 0x00,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x8c, 0x7f, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x90, 0x7f,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x18, 0x3e, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x1c, 0x41,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x20, 0x41, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x24, 0x7f,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x28, 0x00, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0x2c, 0x00,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0x60, 0x02, true) || !camera_put(camera_csiphy, "CSIPHY", b + 0xcc, 0x41,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", b + 0xdc, 0x50, true) || !camera_put(camera_csiphy, "CSIPHY", m + 0x04, 0x20,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", m + 0x08, 0x05, true) || !camera_put(camera_csiphy, "CSIPHY", m + 0x00, 0x60,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", m + 0x2c, 0x35, true) || !camera_put(camera_csiphy, "CSIPHY", m + 0x30, 0x01,
-		    true) ||
-		    !camera_put(camera_csiphy, "CSIPHY", 0x800, 0x0e, true) || !camera_put(camera_csiphy, "CSIPHY", 0x884, 0x01,
-		    true)) {
+		if (!csiphy_write(trio, countof(trio), trios[t][0], trios[t][1], settle)) {
 			return false;
 		}
 	}
