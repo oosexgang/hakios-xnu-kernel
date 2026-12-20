@@ -136,15 +136,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `battmgr` | The properties' numbers are this phone's firmware's, read with battmgr=2 and checked against what Android shows at the same moment (dumpsys battery, /sys/class/power_supply/battery): up to 9 they are those of Linux's qcom_battmgr.c (sm8350), from there on one more property comes before the temperatu… |
 | `battmgr_plug` | battmgr_plug=MS: the port looked at every MS milliseconds instead (100 to 5000); battmgr_plug=0: the rounds alone, as before. |
 
-### `drivers/board/audio.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `out_mb` | /dev/darwin-out: files for the bench, in the same slot, with boot-arg out_mb=N and no rec_sound. |
-| `rec_sound` | into a recording, with boot-arg rec_sound=N: the first N seconds of sound are also kept in one piece of memory that is left in place when the kernel returns to the loader, which hands it to the host ("bench sound"; under QEMU, the monitor's pmemsave), where tools/sound.py makes a WAV file of it. |
-| `rec_sound_fed` | With rec_sound_fed=1 as well, the recording has instead what the speakers' guard let through (board/guard.c, on the phone): what reaches the amplifiers. |
-| `rec_sound_mic` | rec_sound_mic=1, what the main microphone hears (board/mic.c, mic=3), in both channels; not with rec_sound_fed=1 too, which then has the recording (two streams in one file would be neither). |
-
 ### `drivers/board/camera.c`
 
 | Argument | What the source says |
@@ -162,41 +153,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `cam_settle` | cam_settle=N sets it instead. |
 | `cam_shutter` | for a look in other light, written the sensor's way: cam_shutter= LINES, cam_gain=N (OV02B10: 0x22, 16 is 1x; |
 | `cam_vblank` | LINES, cam_gain=N (OV02B10: 0x22, 16 is 1x; S5KHM2SD: 0x0204, 32 is 1x), cam_vblank=LINES (the frame that much longer: OV02B10 0x14/0x15; |
-
-### `drivers/board/mic.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `mic` | here happens unless boot-arg mic=N asks for it, with adsp=1 (board/adsp.c), which calls darwin_mic_dsp_up() once the DSP's audio services are up. |
-| `mic_adc` | mic_adc=0 (ADC1 left off), mic_test=1 (no mic bias), mic_test=2 (ADC1's input held), |
-| `mic_input` | mic_input=N: TX SMIC MUX1's input (1 SWR_MIC0, Android's; 0 ZERO, a test) |
-| `mic_main` | clipped tone at about the bus clock / 560, whatever the microphone hears (mic_main=1 shows it). |
-| `mic_secs` | The main microphone listened to for mic_secs seconds (default 10, at most 600) the way Android records from it: the codec set up as wcd938x_bind() and wcd938x_init_reg() set it up (its interrupts as edges, the mic biases' 2750 mV, its bias and sleep registers); the DSP's side (a stream read through… |
-| `mic_tap` | mic_tap=1 with haptic=5 (the vibration motor from 2 s to 3 s of listening, once in a run: the motor's 175.5 Hz in the samples) |
-| `mic_test` | mic_adc=0 (ADC1 left off), mic_test=1 (no mic bias), mic_test=2 (ADC1's input held), |
-
-### `drivers/board/sound.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `sound` | unless boot-arg sound=N asks for it, with adsp=1 (board/adsp.c), which starts the DSP and calls darwin_sound_dsp_up() once its audio services are up. |
-| `sound_below` | and holds back as it would there -- with sound_below=720 (the amplifiers at -90 dB) what it does at the loudest can be seen in the log and the recording without a sound. |
-| `sound_gain` | sound_gain eighths of a dB of gain (default and most 96, 12 dB: Darwin's own processing keeps its top that far under full scale), a high-pass filter, three averages of the power at the speakers and a peak limiter. sound_guard_as=N, for a test: the guard reckons the amplifiers N eighths of a dB under… |
-| `sound_guard_as` | sound_guard_as=N, for a test: the guard reckons the amplifiers N eighths of a dB under Android's level (louder than they are) and holds back as it would there -- with sound_below=720 (the amplifiers at -90 dB) what it does at the loudest can be seen in the log and the recording without a sound. |
-| `sound_pause` | sound_pause=MS: the pause after each step is said, for the loader to note it (default 1000; 0: none) |
-| `sound_secs` | Held for sound_secs (default 3), then everything stopped and put back |
-
-### `drivers/board/speaker.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `speaker_probe` | ---- speaker_probe=N: a look ------------------------------------------------------------------------ |
-
-### `drivers/board/virtio_sound.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `virtio_sound` | Only with boot-arg virtio_sound=1: the bus address is QEMU's and means nothing on the phone. |
 
 ## Wi-Fi, Bluetooth, the modem and network
 
@@ -722,6 +678,50 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `sensors` | The phone's sensors, from Qualcomm's sensor hub (SSC, "Snapdragon Sensor Core"): boot-arg sensors=1, with the audio DSP up (adsp=1), on whose router the hub is QMI service 400. |
+
+### `drivers/sound/audio.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `out_mb` | /dev/darwin-out: files for the bench, in the same slot, with boot-arg out_mb=N and no rec_sound. |
+| `rec_sound` | into a recording, with boot-arg rec_sound=N: the first N seconds of sound are also kept in one piece of memory that is left in place when the kernel returns to the loader, which hands it to the host ("bench sound"; under QEMU, the monitor's pmemsave), where tools/sound.py makes a WAV file of it. |
+| `rec_sound_fed` | With rec_sound_fed=1 as well, the recording has instead what the speakers' guard let through (board/guard.c, on the phone): what reaches the amplifiers. |
+| `rec_sound_mic` | rec_sound_mic=1, what the main microphone hears (board/mic.c, mic=3), in both channels; not with rec_sound_fed=1 too, which then has the recording (two streams in one file would be neither). |
+
+### `drivers/sound/mic.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `mic` | here happens unless boot-arg mic=N asks for it, with adsp=1 (board/adsp.c), which calls darwin_mic_dsp_up() once the DSP's audio services are up. |
+| `mic_adc` | mic_adc=0 (ADC1 left off), mic_test=1 (no mic bias), mic_test=2 (ADC1's input held), |
+| `mic_input` | mic_input=N: TX SMIC MUX1's input (1 SWR_MIC0, Android's; 0 ZERO, a test) |
+| `mic_main` | clipped tone at about the bus clock / 560, whatever the microphone hears (mic_main=1 shows it). |
+| `mic_secs` | The main microphone listened to for mic_secs seconds (default 10, at most 600) the way Android records from it: the codec set up as wcd938x_bind() and wcd938x_init_reg() set it up (its interrupts as edges, the mic biases' 2750 mV, its bias and sleep registers); the DSP's side (a stream read through… |
+| `mic_tap` | mic_tap=1 with haptic=5 (the vibration motor from 2 s to 3 s of listening, once in a run: the motor's 175.5 Hz in the samples) |
+| `mic_test` | mic_adc=0 (ADC1 left off), mic_test=1 (no mic bias), mic_test=2 (ADC1's input held), |
+
+### `drivers/sound/sound.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `sound` | unless boot-arg sound=N asks for it, with adsp=1 (board/adsp.c), which starts the DSP and calls darwin_sound_dsp_up() once its audio services are up. |
+| `sound_below` | and holds back as it would there -- with sound_below=720 (the amplifiers at -90 dB) what it does at the loudest can be seen in the log and the recording without a sound. |
+| `sound_gain` | sound_gain eighths of a dB of gain (default and most 96, 12 dB: Darwin's own processing keeps its top that far under full scale), a high-pass filter, three averages of the power at the speakers and a peak limiter. sound_guard_as=N, for a test: the guard reckons the amplifiers N eighths of a dB under… |
+| `sound_guard_as` | sound_guard_as=N, for a test: the guard reckons the amplifiers N eighths of a dB under Android's level (louder than they are) and holds back as it would there -- with sound_below=720 (the amplifiers at -90 dB) what it does at the loudest can be seen in the log and the recording without a sound. |
+| `sound_pause` | sound_pause=MS: the pause after each step is said, for the loader to note it (default 1000; 0: none) |
+| `sound_secs` | Held for sound_secs (default 3), then everything stopped and put back |
+
+### `drivers/sound/speaker.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `speaker_probe` | ---- speaker_probe=N: a look ------------------------------------------------------------------------ |
+
+### `drivers/sound/virtio_sound.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `virtio_sound` | Only with boot-arg virtio_sound=1: the bus address is QEMU's and means nothing on the phone. |
 
 ### `drivers/video/backlight.c`
 

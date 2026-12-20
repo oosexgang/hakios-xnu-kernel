@@ -34,6 +34,7 @@ OVERLAY_PLACES=(
 	"drivers/cpufreq:bsd/dev/board"
 	"drivers/gpu:bsd/dev/board"
 	"drivers/video:bsd/dev/board"
+	"drivers/sound:bsd/dev/board"
 	"drivers/iokit:iokit/Kernel"
 	"include/uapi/board:bsd/sys/board/uapi"
 	"include/board:bsd/sys/board"

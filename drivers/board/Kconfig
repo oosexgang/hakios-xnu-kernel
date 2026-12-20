@@ -15,11 +15,6 @@ config INPUT_QUEUE
 	help
 	  /dev/darwin-touch, the queue every source of touches and keys feeds (board/input.c). Not a choice.
 
-config AUDIO_QUEUE
-	def_bool y
-	help
-	  /dev/darwin-audio, what Darwin plays, handed to a sink (board/audio.c). Not a choice.
-
 config NET_EN0
 	def_bool y
 	help
@@ -137,13 +132,6 @@ config MODEM_SM7325
 	  The modem started through TrustZone, its remote file system served from the storage, the SIM and the network's
 	  registration, the IPA's data path behind en1, the GNSS receiver through QMI LOC (board/mpss.c, board/ipa.c,
 	  board/nas.c, board/cell.c, board/loc.c, the board's "modem-sm7325", modem=1).
-
-config SPEAKER_AMPS
-	bool "A look at the speaker amplifiers on I2C"
-	default y
-	select QCOM_TLMM
-	help
-	  The amplifiers found on their bus and their state said (board/speaker.c, speaker_probe=).
 
 config CAMERA_SM7325
 	bool "The cameras on SM7325's camera blocks"

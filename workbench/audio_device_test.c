@@ -1,5 +1,5 @@
 /*
- * /dev/darwin-audio (drivers/board/audio.c), run as a host program: what Darwin plays goes to
+ * /dev/darwin-audio (drivers/sound/audio.c), run as a host program: what Darwin plays goes to
  * the driver that plays it, a recording keeps it with its time and never runs past its memory, a line says
  * what was played once the writer stops, and the volume Darwin sets is kept for the speakers' driver.
  *

@@ -211,7 +211,7 @@ test_ioctl(int fd, unsigned long request, ...)
 	ioctls++;
 	ioctl_below = v[0];
 	ioctl_muted = v[1];
-	/* (the kernel's own check: drivers/board/audio.c) */
+	/* (the kernel's own check: drivers/sound/audio.c) */
 	return v[0] > 120 * 8 ? (errno = EINVAL, -1) : 0;
 }
 
