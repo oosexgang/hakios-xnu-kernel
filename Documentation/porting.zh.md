@@ -367,10 +367,10 @@ tools/device.py add --from ../mido                                   # 或者从
   `camera { }` 中，驱动据此算出分频。对于触摸控制器、按键、闪光灯、振动马达和扬声器功放，这就是全部：一部这些
   部件接线不同的手机，只需填写板级文件中对应的节，不必修改驱动。[features.md](features.zh.md) 列出了每个功能需要
   什么。
-- **调制解调器**（`modem-sm7325`，`board/mpss.c`）的地址写在代码里：SM7325 上它所用的寄存器块、共享内存、命令
-  数据库和调制解调器保留内存的位置，各个镜像的 TrustZone 编号，以及 IPA 的 SMMU 流。它不要求任何文件中的任何
-  节，所以 `tools/boards.py status` 无法判断它是否适用：它只适用于使用这颗芯片、内存布局相同的手机
-  （[boot-args.md](boot-args.md) 中的 `soc_*` 启动参数可以给出其他地址，用于查看）。
+- **调制解调器**（`modem-sm7325`，`board/mpss.c`）的地址取自两个文件：SoC 文件的 `ipc { }`、`rpmh { }`、
+  `smmu { }` 和 `ipa { }` 说明各模块的位置，板级文件的 `modem { }` 说明手机为调制解调器镜像、IPA 镜像和调制解调器的
+  文件系统保留了哪些内存。`tools/boards.py new` 会在手机的设备树中找到它们。留在代码里的是 SM7325 的调制解调器及其
+  IPA（4.11）的启动顺序：其他芯片尚未试过。
 - **Darwin 的摄像头**（`components/camera/src/camera_device.c`，Darwin 16.5 那一代）按 iPhone X 的方式呈现两个
   摄像头（光学参数和格式，Darwin 的拍摄栈按它们匹配预设）。手机的哪个传感器是后置、哪个是前置，以及某个传感器
   的画面是否上下颠倒，由板子决定（`camera { }` 的 `darwin-sensor`、`darwin-front`，传感器的 `upside-down`）；
