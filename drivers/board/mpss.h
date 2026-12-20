@@ -32,9 +32,6 @@ extern int darwin_mpss_say(const char *format, ...) __printflike(1, 2);
 /* ... and one to both at any time: the few that say how it went. */
 extern int darwin_mpss_tell(const char *format, ...) __printflike(1, 2);
 
-/* A file of /fw, whole, in memory of *size bytes that the caller gives back (kfree_data()); NULL: not there, or not read. */
-extern uint8_t *darwin_mpss_file(const char *name, uint64_t *size);
-
 /*
  * A call to TrustZone (board/scm.h), said in the log before and after: `what' is asked, as in "to take the buffer back". The fourth
  * argument is a value, or where the rest of them lie when there are more than four. Its status; 0: done, and *answer says what.
