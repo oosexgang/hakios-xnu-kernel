@@ -2,8 +2,7 @@
  * minicrypto: the ChaCha20 block function (RFC 8439, section 2.3), for the kernel PRNG's per-CPU generators
  * (mc_provider.c) as Linux's random.c has it. Written from the RFC; the 32-bit block counter and 96-bit nonce
  * of its section 2.3, little-endian words. Checked at boot against the RFC's vectors (mc_chacha_selftest).
- *
- * Not a cipher for the kernel's crypto interface: chacha20-poly1305 stays refused there.
+ * mc_chachapoly.c makes a cipher of it.
  */
 #include <corecrypto/cc.h>
 #include <string.h>
@@ -34,6 +33,49 @@ put_le32(uint8_t *p, uint32_t v)
 	p[3] = (uint8_t)(v >> 24);
 }
 
+/* The twenty rounds over x[16], whose elements are words, or vectors with a word of each of four blocks. */
+#define ROUNDS(x) do { \
+	for (int round = 0; round < 10; round++) { \
+		QUARTER(x[0], x[4], x[8], x[12]);       /* columns */ \
+		QUARTER(x[1], x[5], x[9], x[13]); \
+		QUARTER(x[2], x[6], x[10], x[14]); \
+		QUARTER(x[3], x[7], x[11], x[15]); \
+		QUARTER(x[0], x[5], x[10], x[15]);      /* diagonals */ \
+		QUARTER(x[1], x[6], x[11], x[12]); \
+		QUARTER(x[2], x[7], x[8], x[13]); \
+		QUARTER(x[3], x[4], x[9], x[14]); \
+	} \
+} while (0)
+
+/* Four words in one register. The compiler makes it of whatever the machine has: NEON, SSE2, or four plain words. */
+typedef uint32_t words4 __attribute__((vector_size(16)));
+
+#define WIDE    4
+
+/* WIDE blocks from in[12] on */
+static void
+chacha20_wide(const uint32_t in[16], uint8_t *out)
+{
+	words4 x[16], start[16];
+
+	for (int i = 0; i < 16; i++) {
+		start[i] = (words4){ in[i], in[i], in[i], in[i] };
+	}
+	start[12] += (words4){ 0, 1, 2, 3 };
+	memcpy(x, start, sizeof(x));
+	ROUNDS(x);
+	for (int i = 0; i < 16; i++) {
+		x[i] += start[i];
+	}
+	for (int block = 0; block < WIDE; block++) {
+		for (int i = 0; i < 16; i++) {
+			put_le32(out + 64 * block + 4 * i, x[i][block]);
+		}
+	}
+	cc_clear(sizeof(x), x);
+	cc_clear(sizeof(start), start);
+}
+
 void
 mc_chacha20_blocks(const uint8_t key[32], uint32_t counter, const uint8_t nonce[12], uint8_t *out, size_t blocks)
 {
@@ -50,18 +92,13 @@ mc_chacha20_blocks(const uint8_t key[32], uint32_t counter, const uint8_t nonce[
 	for (int i = 0; i < 3; i++) {
 		in[13 + i] = le32(nonce + 4 * i);
 	}
+	for (; blocks >= WIDE; blocks -= WIDE, out += 64 * WIDE) {
+		chacha20_wide(in, out);
+		in[12] += WIDE;
+	}
 	for (; blocks > 0; blocks--, out += 64) {
 		memcpy(x, in, sizeof(x));
-		for (int round = 0; round < 10; round++) {
-			QUARTER(x[0], x[4], x[8], x[12]);       /* columns */
-			QUARTER(x[1], x[5], x[9], x[13]);
-			QUARTER(x[2], x[6], x[10], x[14]);
-			QUARTER(x[3], x[7], x[11], x[15]);
-			QUARTER(x[0], x[5], x[10], x[15]);      /* diagonals */
-			QUARTER(x[1], x[6], x[11], x[12]);
-			QUARTER(x[2], x[7], x[8], x[13]);
-			QUARTER(x[3], x[4], x[9], x[14]);
-		}
+		ROUNDS(x);
 		for (int i = 0; i < 16; i++) {
 			put_le32(out + 4 * i, x[i] + in[i]);
 		}
