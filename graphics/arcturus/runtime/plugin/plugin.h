@@ -802,6 +802,9 @@ void hmd_install(void);
 /* device.m */
 void hm_print_power(void);
 
+/* constants.m */
+unsigned hm_function_constants(id function, arcturus_engine_constant *out, unsigned max);
+
 /* ArcturusEngineCA.m */
 BOOL hm_fps_on(void);
 void hm_prewarm_start(void);
