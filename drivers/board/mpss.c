@@ -106,10 +106,7 @@ static void rmtfs_stop(void);
 
 #define STEPS                   11
 
-static uint32_t last_step, pause_ms = 2200, listen_seconds = 3;
-static uint32_t step;                   /* the one being performed */
-static uint32_t new_from;               /* the first of the steps that have not been seen to work: they wait */
-static char last_write[96] = "nothing written";
+static uint32_t last_step, listen_seconds = 3;
 static bool leaving;                    /* on the way back to the loader after a panic: no lock is taken, nothing sleeps */
 
 /*
@@ -134,20 +131,9 @@ option(const char *name)
 /* One access is one plain "ldr" or "str" in a function of its own (board/mmio.h; a host test puts its model behind them) */
 #define DARWIN_MMIO_EXACT
 #include "mmio.h"
-
-struct block {
-	const char *name;
-	uint32_t phys, size;
-	vm_offset_t base;
-};
-
-static void
-need(struct block *b)
-{
-	if (b->base == 0) {
-		b->base = ml_io_map(b->phys, b->size);
-	}
-}
+#define BRINGUP_OF              "mpss"
+#define BRINGUP_LEAVING         leaving
+#include "bringup.h"                 /* the steps, and registers read and written in them */
 
 /*
  * A block looked at once and given back after (give_back()): what need() maps stays mapped for good, and
@@ -168,42 +154,6 @@ give_back(struct block *b)
 		ml_io_unmap(trunc_page(b->base), round_page(b->size + (b->phys & PAGE_MASK)));
 		b->base = 0;
 	}
-}
-
-/* Time for the loader to note what has just been said, where it is not yet known to be harmless. */
-static void
-hold(void)
-{
-	if (step >= new_from && pause_ms && !leaving) {
-		sleep_ms(pause_ms);
-	}
-}
-
-static void
-announce(const char *what)
-{
-	printf("mpss: step %u: %s\n", step, what);
-	hold();
-}
-
-static uint32_t
-get(struct block *b, const char *name, uint32_t offset)
-{
-	uint32_t value;
-
-	need(b);
-	value = rd(b->base + offset);
-	printf("mpss: %u: %s %s (%#x) = %#x\n", step, b->name, name, b->phys + offset, value);
-	return value;
-}
-
-static void
-put(struct block *b, const char *name, uint32_t offset, uint32_t value)
-{
-	need(b);
-	printf("mpss: %u: about to write %s %s at %#x: %#x\n", step, b->name, name, b->phys + offset, value);
-	snprintf(last_write, sizeof(last_write), "step %u wrote %#x to %s %s at %#x", step, value, b->name, name, b->phys + offset);
-	wr(b->base + offset, value);
 }
 
 /* ---- the shared memory (board/wifi.c, step 1) --------------------------------------------------- */
@@ -391,7 +341,7 @@ rpmh_ask(const char *what, const uint32_t *addresses, const uint32_t *values, un
 	uint64_t began;
 
 	snprintf(last_write, sizeof(last_write), "step %u asked RPMh for %s", step, what);
-	hold();
+	hold(false);
 	began = now_us();
 	problem = darwin_soc_rpmh_ask(addresses, values, count, leaving);
 	printf("mpss: %u: RPMh %s after %llu us for %s%s%s\n", step, problem == NULL ? "HAS DONE IT" : "HAS NOT DONE IT",
@@ -3534,7 +3484,7 @@ dms_set_mode(uint32_t mode)
 	printf("mpss: %u: about to ask DMS (node %u port %u) for operating mode %u (0 online, 1 low power): message %#x\n", step, dms_node,
 	    dms_port_number, mode, DMS_SET_OPERATING_MODE);
 	snprintf(last_write, sizeof(last_write), "step %u asked the modem to go online", step);
-	hold();
+	hold(false);
 	error = darwin_qrtr_send(dms_port, dms_node, dms_port_number, request, sizeof(request));
 	if (error != 0) {
 		printf("mpss: %u: NOT SENT (%d)\n", step, error);
@@ -4921,18 +4871,9 @@ darwin_mpss_quiesce(void)
 static void
 run_steps(void)
 {
-	uint32_t done = 0;
+	uint32_t failed;
+	const uint32_t done = bringup_run(steps, last_step, 0, &failed);
 
-	for (step = 1; step <= last_step; step++) {
-		if (!steps[step - 1]()) {
-			printf("mpss: step %u: FAILED; the steps after it are not attempted\n", step);
-			break;
-		}
-		printf("mpss: step %u: done\n", step);
-		done = step;
-	}
-	step = done;
-	new_from = STEPS + 1;
 	steps_over(done);
 	printf("mpss: over after step %u; %s\n", done, last_write);
 }
