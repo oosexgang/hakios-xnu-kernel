@@ -117,6 +117,7 @@ void loader_return(void) { }
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"
 #include "board/glink.c"                  /* (the engine, for the link of adsp.c) */
+#include "board/qrtr_router.c"
 #define get adsp_get
 #include "board/adsp.c"
 #undef get
@@ -531,7 +532,7 @@ qrtr_hello_again(void)
 		dsp_says(GLINK_CLOSE_ACK, (uint16_t)glink.channel[CHANNEL_QRTR].ours, 0, NULL, 0);
 	}
 	CHECK(answered == 2, "both hellos answered: %u", answered);
-	CHECK(qrtr_hellos == 2, "two hellos heard: %u", qrtr_hellos);
+	CHECK(qrtr.hellos == 2, "two hellos heard: %u", qrtr.hellos);
 	link_stop();
 	CHECK(!link_runs, "the link's thread ended");
 }

@@ -1343,346 +1343,26 @@ glink_reset(void)
 	darwin_glink_reset(&glink);
 }
 
-/* ---- QRTR: hello, the services the DSP tells of, and ports of our own (board/mpss.c's, with the DSP's numbers) ---- */
+/* ---- QRTR: the audio DSP's services, and ports of ours on its router --------------------------------- */
 
 /*
- * Ports of our own on the audio DSP's router, for the QMI clients of the rest of the kernel (sys/board/qrtr.h): the
- * sensors' hub, Qualcomm's SSC, is one of the services this DSP offers (400, board/ssc.c). It is the modem's code
- * (board/mpss.c: why each thing is done so is said there), with what differs: no servers of ours to tell of (a lookup
- * of the DSP's is said and left unanswered, as before), and the link's thread also carries APR and the battery's
- * channel.
+ * The router is board/qrtr_router.c's; here is which link it is on. It is for the QMI clients of the rest of the kernel
+ * (sys/board/qrtr.h): the sensors' hub, Qualcomm's SSC, is one of the services this DSP offers (400, board/ssc.c). We offer
+ * it none; the link's thread also carries APR, the battery's channel and FastRPC.
  */
-#include "qrtr_frame.h"             /* the header in either version, its constants, and where the datagram is */
-#define DARWIN_QRTR_MAX         8192            /* the most a datagram holds, either way */
-#define QRTR_FIRST_PORT         0x4000u         /* where Linux begins numbering ports that ask for no number */
+#include "qrtr_router.h"
 
-struct darwin_qrtr_port {
-	uint32_t number;                        /* 0: free */
-	darwin_qrtr_receive_t receive;
-	darwin_qrtr_server_t server;
-	void *context;
-	struct {
-		uint32_t service, instance;     /* the instance as on the wire: version | instance << 8; 0: any */
-		bool asked;
-		bool fresh;                     /* not yet told of the services that were there before it */
-	} lookups[4];
-};
-
-static LCK_MTX_DECLARE(qrtr_lock, &adsp_lock_group);    /* the tables below */
+static LCK_MTX_DECLARE(qrtr_lock, &adsp_lock_group);    /* the router's tables */
 static LCK_MTX_DECLARE(qrtr_calling, &adsp_lock_group); /* held by the link's thread around a callback */
-static struct darwin_qrtr_port qrtr_ports[8];
-static struct {
-	uint32_t service, instance, node, port;
-	bool there;
-} qrtr_servers[64];
-static uint32_t qrtr_peer, qrtr_in, qrtr_out, qrtr_hellos, qrtr_lookups;
-static uint32_t qrtr_hello_answered;    /* the opening of "IPCRTR" (its count) whose hello has been answered; 0: none */
-static uint32_t qrtr_next_port = QRTR_FIRST_PORT;
-static thread_t link_thread_is;
-
-static int
-qrtr_out_packet(uint32_t type, uint32_t from_port, uint32_t to_node, uint32_t to_port, const void *data, uint32_t length)
-{
-	uint32_t padded = (length + 3) & ~3u;
-	struct qrtr_header *packet;
-	int error;
-
-	if (length == 0 || length > DARWIN_QRTR_MAX) {
-		return EMSGSIZE;
-	}
-	packet = kalloc_data(sizeof(*packet) + padded, Z_WAITOK | Z_ZERO);
-	if (packet == NULL) {
-		return ENOMEM;
-	}
-	packet->version = 1;
-	packet->type = type;
-	packet->from_node = QRTR_US;
-	packet->from_port = from_port;
-	packet->size = length;
-	packet->to_node = to_node;
-	packet->to_port = to_port;
-	memcpy(packet + 1, data, length);
-	error = darwin_glink_send(&glink, CHANNEL_QRTR, packet, (uint32_t)sizeof(*packet) + padded);
-	kfree_data(packet, sizeof(*packet) + padded);
-	qrtr_out += error == 0;
-	return error;
-}
-
-static bool
-qrtr_matches(uint32_t service, uint32_t instance, unsigned server)
-{
-	return qrtr_servers[server].there && qrtr_servers[server].service == service &&
-	       (instance == 0 || qrtr_servers[server].instance == instance);
-}
-
-/* Everybody who looked a service up is told that it has come, or gone. From the link's thread. */
-static void
-qrtr_tell(uint32_t service, uint32_t instance, uint32_t node, uint32_t port, bool arrived)
-{
-	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
-		for (unsigned l = 0; l < 4; l++) {
-			darwin_qrtr_server_t server = NULL;
-			void *context;
-
-			lck_mtx_lock(&qrtr_lock);
-			if (qrtr_ports[p].number != 0 && qrtr_ports[p].lookups[l].asked && !qrtr_ports[p].lookups[l].fresh &&
-			    qrtr_ports[p].lookups[l].service == service &&
-			    (qrtr_ports[p].lookups[l].instance == 0 || qrtr_ports[p].lookups[l].instance == instance)) {
-				server = qrtr_ports[p].server;
-			}
-			context = qrtr_ports[p].context;
-			lck_mtx_unlock(&qrtr_lock);
-			if (server != NULL) {
-				server(context, arrived, service, instance & 0xff, instance >> 8, node, port);
-			}
-		}
-	}
-}
-
-static void
-qrtr_control(const struct qrtr_header *header, const struct qrtr_control *control)
-{
-	struct qrtr_control hello = { .command = QRTR_HELLO };
-	int found = -1, error;
-	uint32_t opening;
-
-	switch (control->command) {
-	case QRTR_HELLO:
-		/*
-		 * (answered once each time the channel is opened: two that answer every hello never end. A DSP that closes
-		 * "IPCRTR" and opens it again starts its router afresh on it, says hello again, and until ours comes back
-		 * takes us for a node that is not there -- tells nothing, answers nothing -- as on the first opening)
-		 */
-		qrtr_hellos++;
-		lck_mtx_lock(&glink_lock);
-		opening = glink.channel[CHANNEL_QRTR].openings;
-		lck_mtx_unlock(&glink_lock);
-		if (opening == qrtr_hello_answered) {
-			break;
-		}
-		qrtr_hello_answered = opening;
-		error = qrtr_out_packet(QRTR_HELLO, QRTR_CONTROL, header->from_node, QRTR_CONTROL, &hello, sizeof(hello));
-		printf("adsp: qrtr: HELLO FROM NODE %u; ours to it: %s\n", header->from_node, error == 0 ? "SENT" : "NOT SENT");
-		break;
-	case QRTR_NEW_SERVER:
-		lck_mtx_lock(&qrtr_lock);
-		for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
-			if (qrtr_servers[i].there && qrtr_servers[i].node == control->words[2] && qrtr_servers[i].port == control->words[3]) {
-				found = (int)i;
-				break;
-			}
-			if (!qrtr_servers[i].there && found < 0) {
-				found = (int)i;
-			}
-		}
-		if (found >= 0) {
-			qrtr_servers[found].there = true;
-			qrtr_servers[found].service = control->words[0];
-			qrtr_servers[found].instance = control->words[1];
-			qrtr_servers[found].node = control->words[2];
-			qrtr_servers[found].port = control->words[3];
-		}
-		lck_mtx_unlock(&qrtr_lock);
-		printf("adsp: qrtr: a service: %u (%#x), version %u, instance %u, at node %u port %u\n", control->words[0],
-		    control->words[0], control->words[1] & 0xff, control->words[1] >> 8, control->words[2], control->words[3]);
-		qrtr_tell(control->words[0], control->words[1], control->words[2], control->words[3], true);
-		break;
-	case QRTR_DEL_SERVER:
-	case QRTR_BYE:
-		if (control->command == QRTR_BYE) {
-			printf("adsp: qrtr: BYE from node %u\n", header->from_node);
-		}
-		for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
-			bool gone;
-
-			lck_mtx_lock(&qrtr_lock);
-			gone = qrtr_servers[i].there && (control->command == QRTR_BYE ? qrtr_servers[i].node == header->from_node :
-			    qrtr_servers[i].node == control->words[2] && qrtr_servers[i].port == control->words[3]);
-			qrtr_servers[i].there = qrtr_servers[i].there && !gone;
-			lck_mtx_unlock(&qrtr_lock);
-			if (gone) {
-				printf("adsp: qrtr: service %u at node %u port %u has gone\n", qrtr_servers[i].service, qrtr_servers[i].node,
-				    qrtr_servers[i].port);
-				qrtr_tell(qrtr_servers[i].service, qrtr_servers[i].instance, qrtr_servers[i].node, qrtr_servers[i].port, false);
-			}
-		}
-		break;
-	case QRTR_NEW_LOOKUP:
-		/* the DSP looks for a service of ours (a protection domain's locator, say): there are none */
-		if (qrtr_lookups++ < 16) {
-			tell("adsp: qrtr: the DSP looks for service %u (%#x), instance %u: nobody here offers it\n", control->words[0],
-			    control->words[0], control->words[1]);
-		}
-		break;
-	default:
-		break;
-	}
-}
-
-/* A message from the channel: one datagram. From the link's thread, with qrtr_calling held. */
-static void
-qrtr_input(const uint8_t *data, uint32_t length)
-{
-	struct qrtr_header header;
-	darwin_qrtr_receive_t receive = NULL;
-	void *context = NULL;
-	uint32_t at;
-
-	switch (qrtr_frame(data, length, &header, &at)) {
-	case QRTR_FRAME_NO_DATAGRAM:
-		printf("adsp: qrtr: %u bytes that are no datagram (they begin %#x)\n", length, length ? data[0] : 0);
-		return;
-	case QRTR_FRAME_SIZE_WRONG:
-		printf("adsp: qrtr: a datagram of %u bytes in a message of %u: dropped\n", header.size, length);
-		return;
-	case QRTR_FRAME_OK:
-		break;
-	}
-	qrtr_in++;
-	if (qrtr_peer == 0) {
-		qrtr_peer = header.from_node;
-	}
-	if (header.type == QRTR_RESUME_TX) {
-		return;
-	}
-	if (header.confirm) {
-		struct qrtr_control resume = { .command = QRTR_RESUME_TX, .words = { header.to_node, header.to_port } };
-
-		qrtr_out_packet(QRTR_RESUME_TX, header.to_port, header.from_node, header.from_port, &resume, sizeof(resume));
-	}
-	if (header.to_port == QRTR_CONTROL || header.type == QRTR_HELLO || header.type == QRTR_BYE ||
-	    header.type == QRTR_NEW_SERVER || header.type == QRTR_DEL_SERVER || header.type == QRTR_NEW_LOOKUP) {
-		struct qrtr_control control = { 0 };
-
-		memcpy(&control, data + at, header.size < sizeof(control) ? header.size : sizeof(control));
-		qrtr_control(&header, &control);
-		return;
-	}
-	lck_mtx_lock(&qrtr_lock);
-	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
-		if (qrtr_ports[p].number == header.to_port && header.type == QRTR_DATA) {
-			receive = qrtr_ports[p].receive;
-			context = qrtr_ports[p].context;
-		}
-	}
-	lck_mtx_unlock(&qrtr_lock);
-	if (receive != NULL) {
-		receive(context, header.from_node, header.from_port, data + at, header.size);
-	} else if (qrtr_in <= 64) {
-		printf("adsp: qrtr: a datagram of %u bytes from node %u port %u to our port %u: nobody here listens there\n", header.size,
-		    header.from_node, header.from_port, header.to_port);
-	}
-}
-
-/* Lookups made since the last look are told of the services that were there before them. From the link's thread. */
-static void
-qrtr_fresh(void)
-{
-	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]); p++) {
-		for (unsigned l = 0; l < 4; l++) {
-			darwin_qrtr_server_t server;
-			uint32_t service, instance;
-			void *context;
-
-			lck_mtx_lock(&qrtr_lock);
-			if (qrtr_ports[p].number == 0 || !qrtr_ports[p].lookups[l].fresh) {
-				lck_mtx_unlock(&qrtr_lock);
-				continue;
-			}
-			qrtr_ports[p].lookups[l].fresh = false;
-			server = qrtr_ports[p].server;
-			service = qrtr_ports[p].lookups[l].service;
-			instance = qrtr_ports[p].lookups[l].instance;
-			context = qrtr_ports[p].context;
-			lck_mtx_unlock(&qrtr_lock);
-			for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]) && server != NULL; i++) {
-				if (qrtr_matches(service, instance, i)) {
-					server(context, true, qrtr_servers[i].service, qrtr_servers[i].instance & 0xff,
-					    qrtr_servers[i].instance >> 8, qrtr_servers[i].node, qrtr_servers[i].port);
-				}
-			}
-		}
-	}
-}
-
-static struct darwin_qrtr_port *
-qrtr_open(const struct darwin_qrtr_ops *transport __unused, darwin_qrtr_receive_t receive, darwin_qrtr_server_t server, void *context)
-{
-	struct darwin_qrtr_port *port = NULL;
-
-	lck_mtx_lock(&qrtr_lock);
-	for (unsigned p = 0; p < sizeof(qrtr_ports) / sizeof(qrtr_ports[0]) && port == NULL; p++) {
-		if (qrtr_ports[p].number == 0) {
-			port = &qrtr_ports[p];
-			bzero(port, sizeof(*port));
-			port->number = qrtr_next_port++;
-			port->receive = receive;
-			port->server = server;
-			port->context = context;
-		}
-	}
-	lck_mtx_unlock(&qrtr_lock);
-	return port;
-}
-
-static int
-qrtr_send(struct darwin_qrtr_port *port, uint32_t node, uint32_t to, const void *data, size_t length)
-{
-	if (port == NULL || port->number == 0 || length > DARWIN_QRTR_MAX) {
-		return EINVAL;
-	}
-	return qrtr_out_packet(QRTR_DATA, port->number, node, to, data, (uint32_t)length);
-}
-
-static int
-qrtr_lookup(struct darwin_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
-{
-	int error = ENOSPC;
-
-	lck_mtx_lock(&qrtr_lock);
-	for (unsigned l = 0; l < 4 && error != 0 && port != NULL && port->number != 0; l++) {
-		if (!port->lookups[l].asked) {
-			port->lookups[l].service = service;
-			port->lookups[l].instance = instance != 0 ? (version & 0xff) | instance << 8 : 0;
-			port->lookups[l].asked = true;
-			port->lookups[l].fresh = true;
-			error = 0;
-		}
-	}
-	lck_mtx_unlock(&qrtr_lock);
-	return error;
-}
-
-static void
-qrtr_close(struct darwin_qrtr_port *port)
-{
-	struct qrtr_control gone = { .command = QRTR_DEL_CLIENT, .words = { QRTR_US, port ? port->number : 0 } };
-	bool outside = current_thread() != link_thread_is;
-
-	if (port == NULL || port->number == 0) {
-		return;
-	}
-	if (outside) {
-		lck_mtx_lock(&qrtr_calling);            /* (a callback of the port's that is running ends first) */
-	}
-	lck_mtx_lock(&qrtr_lock);
-	port->number = 0;
-	lck_mtx_unlock(&qrtr_lock);
-	if (outside) {
-		lck_mtx_unlock(&qrtr_calling);
-	}
-	if (qrtr_peer != 0 && glink.channel[CHANNEL_QRTR].open) {
-		qrtr_out_packet(QRTR_DEL_CLIENT, gone.words[1], qrtr_peer, QRTR_CONTROL, &gone, sizeof(gone));
-	}
-}
-
-static const struct darwin_qrtr_ops qrtr_ops = { .open = qrtr_open, .send = qrtr_send, .lookup = qrtr_lookup, .close = qrtr_close };
+static struct darwin_qrtr_router qrtr = {
+	.ops = DARWIN_QRTR_OPS, .link = &glink, .channel = CHANNEL_QRTR, .lock = &qrtr_lock, .calling = &qrtr_calling,
+};
 
 /* The audio DSP's QRTR for the rest of the kernel: NULL until the link is up (sys/board/qrtr.h). */
 const struct darwin_qrtr_ops *
 darwin_adsp_qrtr(void)
 {
-	return glink.channel[CHANNEL_QRTR].open ? &qrtr_ops : NULL;
+	return glink.channel[CHANNEL_QRTR].open ? &qrtr.ops : NULL;
 }
 
 /* FastRPC's channel, for board/fastrpc.c: whether it is open both ways, and one message on it (may sleep). */
@@ -2215,7 +1895,6 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 	unsigned from = CHANNELS;
 	bool gave_up = false;
 
-	link_thread_is = current_thread();
 	bzero(&last, sizeof(last));
 	dsp_words(&last);
 	while (link_wanted) {
@@ -2239,9 +1918,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 		while ((packet = darwin_glink_receive(&glink, &from)) != NULL) {
 			if (from == CHANNEL_QRTR) {
-				lck_mtx_lock(&qrtr_calling);
-				qrtr_input(packet->data, packet->length);
-				lck_mtx_unlock(&qrtr_calling);
+				darwin_qrtr_input(&qrtr, packet->data, packet->length);
 			} else if (from == CHANNEL_PMIC) {
 				battmgr_input(packet->data, packet->length);
 			} else if (from == CHANNEL_FASTRPC) {
@@ -2251,10 +1928,9 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			}
 			darwin_glink_free(packet);
 		}
-		lck_mtx_lock(&qrtr_calling);
-		qrtr_fresh();
-		lck_mtx_unlock(&qrtr_calling);
+		darwin_qrtr_catch_up(&qrtr);
 	}
+	qrtr.thread = NULL;                             /* (the handle is no longer one once this thread ends) */
 	link_runs = false;
 	thread_terminate(current_thread());
 }
@@ -2269,13 +1945,10 @@ link_stop(void)
 		}
 		printf("adsp: link: %s; GLINK said %u and heard %u messages, QRTR sent %u and received %u datagrams, APR %u and %u "
 		    "packets; its doorbells heard: GLINK %u, SMP2P %u\n", link_runs ? "THE THREAD DOES NOT END" : "down", glink.said,
-		    glink.heard, qrtr_out, qrtr_in, apr_out, apr_in, doorbell.glink, doorbell.smp2p);
+		    glink.heard, qrtr.out, qrtr.in, apr_out, apr_in, doorbell.glink, doorbell.smp2p);
 	}
 	darwin_glink_down(&glink);
-	lck_mtx_lock(&qrtr_lock);
-	bzero(qrtr_servers, sizeof(qrtr_servers));
-	lck_mtx_unlock(&qrtr_lock);
-	qrtr_peer = 0;
+	darwin_qrtr_down(&qrtr);
 }
 
 /* ---- step 8: GLINK's queues, looked at -------------------------------------------------------------- */
@@ -2314,7 +1987,7 @@ step_link(void)
 	snprintf(last_write, sizeof(last_write), "step %u took up GLINK", step);
 	apr_in = apr_out = 0;
 	audio_up = false;
-	qrtr_hellos = qrtr_in = qrtr_out = qrtr_lookups = qrtr_hello_answered = 0;
+	darwin_qrtr_start(&qrtr);
 	doorbell.since = began = now_us();
 	darwin_glink_start(&glink);
 	link_wanted = link_runs = true;
@@ -2340,7 +2013,7 @@ step_link(void)
 static bool
 step_qrtr(void)
 {
-	unsigned services = 0;
+	unsigned services;
 
 	if (!glink.channel[CHANNEL_QRTR].open) {
 		return false;
@@ -2351,13 +2024,11 @@ step_qrtr(void)
 	for (unsigned ms = 0; ms < listen_seconds * 1000; ms++) {
 		sleep_ms(1);
 	}
-	for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
-		services += qrtr_servers[i].there;
-	}
+	services = darwin_qrtr_services(&qrtr);
 	printf("adsp: %u: after %u s: %s; the DSP is node %u and has told of %u services; it looked for %u of ours; QRTR received %u "
-	    "and sent %u datagrams\n", step, listen_seconds, qrtr_hellos ? "HELLO BOTH WAYS" : "NO HELLO FROM THE DSP", qrtr_peer,
-	    services, qrtr_lookups, qrtr_in, qrtr_out);
-	return qrtr_hellos != 0;
+	    "and sent %u datagrams\n", step, listen_seconds, qrtr.hellos ? "HELLO BOTH WAYS" : "NO HELLO FROM THE DSP", qrtr.peer,
+	    services, qrtr.lookups, qrtr.in, qrtr.out);
+	return qrtr.hellos != 0;
 }
 
 /* ---- step 11: APR ---------------------------------------------------------------------------------- */
@@ -2441,13 +2112,11 @@ darwin_adsp_stop(void)
 	darwin_mic_dsp_down();                 /* ... and the microphones' path: its stream, its votes and clocks, the codec */
 	lck_mtx_lock(&dsp_lock);
 	if (dsp_started) {
-		unsigned services = 0;
-		uint32_t node = qrtr_peer;
+		unsigned services;
+		uint32_t node = qrtr.peer;
 		bool down;
 
-		for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
-			services += qrtr_servers[i].there;
-		}
+		services = darwin_qrtr_services(&qrtr);
 		down = dsp_shutdown("the run is about to end");
 		/* (said again at the end: a long run's log keeps its beginning and its end, and the middle may be gone) */
 		tell("adsp: the audio DSP is off: it had been up%s (node %u, %u services; audio services %s), it %s, and TrustZone %s\n",
@@ -2493,24 +2162,22 @@ static void
 whole_thread(__unused void *parameter, __unused wait_result_t result)
 {
 	uint64_t began = now_us();
-	unsigned services = 0;
+	unsigned services;
 
 	/* (the firmware may be on the root file system, which is not mounted yet when this begins: a minute at most) */
 	for (unsigned waited = 0; waited < 300 && rootvnode == NULLVP; waited++) {
 		sleep_ms(200);
 	}
 	run_steps();
-	for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
-		services += qrtr_servers[i].there;
-	}
+	services = darwin_qrtr_services(&qrtr);
 	if (step == STEPS && dsp_started) {
 		tell("adsp: THE AUDIO DSP IS UP AND LINKED, its audio services up (APR), %llu ms after the kernel began on it (the "
-		    "root's waited for included): node %u, %u services; it stays on\n", (now_us() - began) / 1000, qrtr_peer, services);
+		    "root's waited for included): node %u, %u services; it stays on\n", (now_us() - began) / 1000, qrtr.peer, services);
 		darwin_sound_dsp_up();         /* (boot-arg sound=N: the speakers' path, board/sound.c) */
 		darwin_mic_dsp_up();           /* (boot-arg mic=N: the microphones' path, board/mic.c) */
 		battmgr_start();                /* (how the battery is, from the DSP; battmgr=0: not asked) */
 		darwin_fastrpc_dsp_up();        /* (boot-arg sensors=1: its sensors' domain served its files: board/fastrpc.c) */
-		darwin_ssc_dsp_up(&qrtr_ops);   /* (boot-arg sensors=1: the motion sensors, from its sensor hub: board/ssc.c) */
+		darwin_ssc_dsp_up(&qrtr.ops);   /* (boot-arg sensors=1: the motion sensors, from its sensor hub: board/ssc.c) */
 	} else {
 		tell("adsp: THE AUDIO DSP DID NOT COME UP: step %u failed (%s); see the kernel's own log for the steps\n", step + 1,
 		    last_write);
