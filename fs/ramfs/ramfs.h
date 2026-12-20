@@ -148,6 +148,9 @@ extern int(**ramfs_fifoop_p)(void *);
 
 /* ---- ramfs.c: nodes, contents and the other operations ---- */
 
+extern lck_grp_t ramfs_lck_grp;
+void ramfs_hash_insert(struct ramfs_mount *rm, struct ramfs_node *node);
+void ramfs_dirent_free(struct ramfs_dirent *de);
 uint64_t ramfs_xattr_pages(size_t bytes);
 void ramfs_xattr_free(struct ramfs_xattr *xa);
 void ramfs_touch(struct ramfs_node *node, bool modified);
