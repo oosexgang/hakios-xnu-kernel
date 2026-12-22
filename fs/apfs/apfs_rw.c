@@ -68,6 +68,7 @@ rw_dev_io(struct apfs_rwmount *rm, bool write, uint64_t off, void *buf, size_t l
 {
 	uint8_t *p = buf;
 
+	off += rm->rm_base;
 	if (off % rm->rm_devblock != 0 || len % rm->rm_devblock != 0) {
 		return EINVAL;
 	}

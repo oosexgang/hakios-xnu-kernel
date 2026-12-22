@@ -217,6 +217,10 @@ static void (*while_switching_in)(void);       /* (what happens elsewhere while 
 int ufshc_switch_in(bool prove __unused) { switched_in++; if (while_switching_in != NULL) { while_switching_in(); } return switch_in_error; }
 int ufshc_switch_out(const char *why __unused) { switched_out++; return 0; }
 bool ufshc_list_in(void) { return list_in; }
+static bool sim_standalone;
+static uint8_t *sim_lun0;
+static uint64_t sim_lun0_blocks;
+
 #define DARWIN_ON_ITS_UNIT 0x100000ull         /* (where darwin begins on its unit, as a GPT would say) */
 int
 ufshc_read(uint8_t lun __unused, uint64_t offset, uint8_t *dst, uint64_t len)
@@ -224,6 +228,13 @@ ufshc_read(uint8_t lun __unused, uint64_t offset, uint8_t *dst, uint64_t len)
 	native_reads++;
 	if (native_error != 0) {
 		return native_error;
+	}
+	if (sim_standalone && sim_lun0 != NULL) {
+		if (offset + len > sim_lun0_blocks * 4096) {
+			return EINVAL;
+		}
+		memcpy(dst, sim_lun0 + offset, (size_t)len);
+		return 0;
 	}
 	for (uint64_t i = 0; i < len; i++) {
 		dst[i] = made_up(2, offset - DARWIN_ON_ITS_UNIT + i);  /* (darwin's, part 2) */
@@ -233,10 +244,66 @@ ufshc_read(uint8_t lun __unused, uint64_t offset, uint8_t *dst, uint64_t len)
 void ufshc_report(const char *when __unused) {}
 /* (the same read, its caller spinning a while before it sleeps: here there is no waiting either way) */
 int ufshc_read_spin(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len, uint32_t spin_us __unused) { return ufshc_read(lun, offset, dst, len); }
-/* the data volume's writes (ufs_write=1 with the native driver): no controller here, so nothing may be written */
-int ufshc_set_write_window(uint8_t lun __unused, uint64_t first __unused, uint64_t end __unused) { return ENXIO; }
-bool ufshc_can_write(void) { return false; }
-int ufshc_write(uint8_t lun __unused, uint64_t offset __unused, const uint8_t *src __unused, uint64_t len __unused) { return EROFS; }
+/* the data volume's writes (ufs_write=1 with the native driver): controllable in standalone scenarios */
+static struct { uint8_t lun; uint64_t first, end; } sim_wins[8];
+static unsigned sim_win_count;
+static uint64_t sim_writes;
+static uint8_t sim_last_write[4096];
+static uint64_t sim_last_write_off;
+
+bool ufshc_init_standalone(uint64_t phys_addr, uint32_t spi_irq __unused) { return sim_standalone && phys_addr != 0; }
+bool ufshc_is_standalone(void) { return sim_standalone; }
+int
+ufshc_probe_lun(uint8_t lun, struct ufshc_lun_info *info)
+{
+	if (!sim_standalone || lun != 0 || sim_lun0 == NULL) {
+		return ENODEV;
+	}
+	bzero(info, sizeof(*info));
+	info->present = true;
+	info->block_size = 4096;
+	info->blocks = sim_lun0_blocks;
+	memcpy(info->vendor, "HOSTTEST", 8);
+	memcpy(info->product, "STANDALONE-UFS  ", 16);
+	return 0;
+}
+int ufshc_add_write_window(uint8_t lun, uint64_t first, uint64_t end)
+{
+	if (!sim_standalone || sim_win_count >= 8) {
+		return ENXIO;
+	}
+	sim_wins[sim_win_count].lun = lun;
+	sim_wins[sim_win_count].first = first;
+	sim_wins[sim_win_count].end = end;
+	sim_win_count++;
+	return 0;
+}
+int ufshc_set_write_window(uint8_t lun, uint64_t first, uint64_t end) { return ufshc_add_write_window(lun, first, end); }
+bool ufshc_can_write(void) { return sim_standalone && sim_win_count > 0; }
+int
+ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len)
+{
+	if (!sim_standalone || lun != 0 || offset % 4096 != 0 || len % 4096 != 0) {
+		return EROFS;
+	}
+	uint64_t lba = offset / 4096, blocks = len / 4096;
+	bool covered = false;
+
+	for (unsigned i = 0; i < sim_win_count; i++) {
+		if (sim_wins[i].lun == lun && lba >= sim_wins[i].first && blocks <= sim_wins[i].end - lba) {
+			covered = true;
+			break;
+		}
+	}
+	if (!covered || sim_lun0 == NULL || lba + blocks > sim_lun0_blocks) {
+		return EROFS;
+	}
+	memcpy(sim_lun0 + offset, src, (size_t)len);
+	sim_writes++;
+	sim_last_write_off = offset;
+	memcpy(sim_last_write, src, 4096);
+	return 0;
+}
 int ufshc_flush(uint8_t lun __unused) { return 0; }
 /* Settings' disk0 (BoardMedia.cpp) and the data volume's last commit (fs/apfs/apfs_rw.c): neither is here */
 int darwin_media_publish(const char *bsd_name __unused, uint64_t bytes __unused, uint32_t block_size __unused, int major __unused, int minor __unused) { return 0; }
@@ -1075,6 +1142,72 @@ a_request_that_waits(void)
 	    sizeof(data)) && ufs_async == 0, "served at once, not queued");
 }
 
+static void
+put_gpt_entry(uint8_t *e, uint64_t first, uint64_t last, const char *name)
+{
+	e[0] = 0xaf;
+	e[1] = 0x3d;
+	for (int i = 0; i < 8; i++) {
+		e[32 + i] = (uint8_t)(first >> (8 * i));
+		e[40 + i] = (uint8_t)(last >> (8 * i));
+	}
+	for (size_t i = 0; name[i] != 0 && i < 35; i++) {
+		e[56 + 2 * i] = (uint8_t)name[i];
+	}
+}
+
+static void
+standalone_gpt_and_root_rw(void)
+{
+	static uint8_t disk[64 * 4096], blk[4096], readback[4096];
+	uint8_t *hdr = disk + 4096, *ents = disk + 2 * 4096;
+	uint32_t writable = 0;
+	size_t resid = 0;
+
+	memset(disk, 0, sizeof(disk));
+	put_gpt_entry(ents + 0 * 128, 10, 15, "boot_a");
+	put_gpt_entry(ents + 1 * 128, 16, 23, "super");
+	put_gpt_entry(ents + 2 * 128, 24, 39, "darwin_root");
+	put_gpt_entry(ents + 3 * 128, 40, 59, "darwin_var");
+	memcpy(hdr, "EFI PART", 8);
+	hdr[8] = 0; hdr[9] = 0; hdr[10] = 1; hdr[11] = 0;
+	hdr[12] = 92;
+	hdr[72] = 2; /* partition_entries_lba */
+	hdr[80] = 4; /* num_entries */
+	hdr[84] = 128; /* entry_size */
+	uint32_t ecrc = ufs_crc32(ents, 4 * 128);
+	for (int i = 0; i < 4; i++) {
+		hdr[88 + i] = (uint8_t)(ecrc >> (8 * i));
+	}
+	uint32_t hcrc = ufs_crc32(hdr, 92);
+	for (int i = 0; i < 4; i++) {
+		hdr[16 + i] = (uint8_t)(hcrc >> (8 * i));
+	}
+
+	native_error = 0;
+	sim_standalone = true;
+	sim_lun0 = disk;
+	sim_lun0_blocks = 64;
+	boot_args = "ufs_standalone=1 ufs_hc=0x01d84000 ufs_irq=265 root_rw=1";
+	darwin_ufs_init();
+
+	CHECK(ufs_ready && ufs_standalone_mode && ufs_parts == 5,
+	    "standalone mode up without ufs_shared_pa (parts=%u, log=%s)", ufs_parts, log_text);
+	CHECK(fake_disk_open("ufs_boot_a", FREAD) == 0 && fake_disk_open("ufs_boot_a", FREAD | FWRITE) == EROFS,
+	    "boot_a read-only");
+	CHECK(fake_disk_open("ufs_super", FREAD | FWRITE) == EROFS, "super read-only");
+	CHECK(fake_disk_ioctl("ufs_super", DKIOCISWRITABLE, &writable) == 0 && writable == 0, "super not writable");
+	CHECK(fake_disk_write("ufs_super", 0, blk, 4096, &resid) == EROFS, "super block write refused");
+	CHECK(fake_disk_open("ufs_darwin_root", FREAD | FWRITE) == 0, "darwin_root opened RW");
+	CHECK(fake_disk_ioctl("ufs_darwin_root", DKIOCISWRITABLE, &writable) == 0 && writable == 1, "darwin_root writable");
+	memset(blk, 0xa7, sizeof(blk));
+	CHECK(fake_disk_write("ufs_darwin_root", 8, blk, 4096, &resid) == 0 && resid == 0, "darwin_root direct write");
+	CHECK(sim_writes == 1 && fake_disk_read("ufs_darwin_root", 8, readback, 4096, &resid) == 0 &&
+	    memcmp(blk, readback, 4096) == 0, "darwin_root readback matches");
+	CHECK(fake_disk_open("ufs_darwin_var", FREAD | FWRITE) == 0, "darwin_var opened RW");
+	CHECK(fake_disk_write("ufs_darwin_var", 0, blk, 4096, &resid) == 0 && resid == 0, "darwin_var direct write");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1094,6 +1227,7 @@ main(int argc, char **argv)
 		{ "a_request_that_waits", a_request_that_waits, 1 }, { "reference_names", reference_names, 1 }, { "the_writes_own_checks", the_writes_own_checks, 1 },
 		{ "reads_short_of_a_block", reads_short_of_a_block, 1 }, { "reads_that_follow", reads_that_follow, 1 }, { "its_devices", its_devices, 1 },
 		{ "the_report", the_report, 1 }, { "the_report_read_only", the_report_read_only, 1 }, { "one_past_the_last", one_past_the_last, 1 },
+		{ "standalone_gpt_and_root_rw", standalone_gpt_and_root_rw, 1 },
 	};
 
 	if (argc < 2) {

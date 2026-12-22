@@ -15,6 +15,8 @@
 __BEGIN_DECLS
 /* Every driver started, in order: bsd_init() calls it, when /dev is there. */
 void darwin_drivers_init(void);
+/* Prepare root/cryptex/var mounts, vnode cache, clock, and exec_inject before PID 1 /sbin/launchd. */
+void darwin_early_boot(void);
 /* A run ends in order: the processors that are at work for this kernel shut down. From a thread, which may wait. */
 void darwin_drivers_stop(void);
 /*

@@ -40,9 +40,9 @@ kernel_printf(const char *format, ...)
 /* ---- the disk: each byte says where it is --------------------------------------------------------------------------------- */
 
 #define SECTORS         1000u
-static bool silent, bad_status;
-static unsigned requests, most_pieces;
-
+static bool silent, bad_status, rw_sim;
+static uint8_t disk_buf[SECTORS * 512];
+static unsigned requests, most_pieces, flushes;
 static uint8_t
 byte_at(uint64_t offset)
 {
@@ -58,13 +58,29 @@ serve(uint16_t first)
 	uint32_t written = 0;
 	unsigned pieces = 1;
 
-	CHECK(piece->length == 16 && piece->flags == 1 && asked->type == 0, "a request to read: %u bytes, flags %#x", piece->length, piece->flags);
+	if (rw_sim && asked->type == 4) {
+		flushes++;
+		piece = model_piece(0, piece->next);
+		CHECK(piece->flags == 2 && piece->length == 1, "flush status");
+		*(uint8_t *)(uintptr_t)piece->address = bad_status ? 1 : 0;
+		requests++;
+		model_return(0, first, 1);
+		return;
+	}
+	CHECK(piece->length == 16 && piece->flags == 1 && (asked->type == 0 || (rw_sim && asked->type == 1)),
+	    "a request: type %u, %u bytes, flags %#x", asked->type, piece->length, piece->flags);
 	for (piece = model_piece(0, piece->next); piece->flags & 1; piece = model_piece(0, piece->next), pieces++) {
-		CHECK(piece->flags == 3 && pieces < 64, "a piece to write into: flags %#x", piece->flags);
-		for (uint32_t i = 0; i < piece->length; i++) {
-			((uint8_t *)(uintptr_t)piece->address)[i] = byte_at(at++);
+		if (asked->type == 1) {
+			CHECK(piece->flags == 1 && pieces < 64, "a piece to write out: flags %#x", piece->flags);
+			memcpy(disk_buf + at, (const void *)(uintptr_t)piece->address, piece->length);
+			at += piece->length;
+		} else {
+			CHECK(piece->flags == 3 && pieces < 64, "a piece to write into: flags %#x", piece->flags);
+			for (uint32_t i = 0; i < piece->length; i++) {
+				((uint8_t *)(uintptr_t)piece->address)[i] = rw_sim ? disk_buf[at++] : byte_at(at++);
+			}
+			written += piece->length;
 		}
-		written += piece->length;
 	}
 	CHECK(at <= SECTORS * 512, "past the end of the disk: %llu", (unsigned long long)at);
 	CHECK(piece->flags == 2 && piece->length == 1, "last the status");
@@ -194,6 +210,29 @@ empty_or_none(void)
 	CHECK(!(model.status & 4), "and the device was not told to begin");
 }
 
+static void
+write_rw(void)
+{
+	static uint8_t out[4096], in[4096];
+	uint32_t writable = 0;
+	size_t resid = 0;
+
+	rw_sim = true;
+	memset(disk_buf, 0, sizeof(disk_buf));
+	boot_args = "virtio_blk=1 virtio_blk_rw=1";
+	model.kind = 2;
+	model.config[0] = SECTORS;
+	darwin_virtio_blk_init();
+	CHECK(fake_disk_ioctl("rvblk0", DKIOCISWRITABLE, &writable) == 0 && writable == 1, "writable");
+	CHECK(fake_disk_open("rvblk0", FREAD | FWRITE) == 0, "opened RW");
+	for (size_t i = 0; i < sizeof(out); i++) {
+		out[i] = (uint8_t)(i * 13 + 7);
+	}
+	CHECK(fake_disk_write("rvblk0", 4, out, sizeof(out), &resid) == 0 && resid == 0, "wrote 4KB");
+	CHECK(fake_disk_read("rvblk0", 4, in, sizeof(in), &resid) == 0 && memcmp(out, in, sizeof(out)) == 0, "read back");
+	CHECK(fake_disk_ioctl("rvblk0", DKIOCSYNCHRONIZECACHE, NULL) == 0 && flushes == 1, "flushed");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -204,7 +243,8 @@ main(int argc, char **argv)
 			  { "read-raw", read_raw },
 			  { "goes-wrong", goes_wrong },
 			  { "another-first", another_first },
-			  { "empty-or-none", empty_or_none } };
+			  { "empty-or-none", empty_or_none },
+			  { "write-rw", write_rw } };
 
 	board = "qemu-virt";
 	for (unsigned i = 0; argc == 2 && i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {

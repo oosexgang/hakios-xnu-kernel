@@ -1,33 +1,19 @@
 #!/usr/bin/env python3
-"""The Darwin 26 system image (the RAM disk /dev/md0 the loader stages), arm64e code made runnable on a
-phone's ARMv8.2 cores: every arm64e Mach-O goes through pacstrip, the dyld shared cache is the one
-pacstrip rewrote (darwin26/dyld-strip).
+"""The Darwin 26/27 system image (APFS container 'System'), arm64e code made runnable on a phone's
+ARMv8.2 cores: every arm64e Mach-O goes through pacstrip and the dyld shared cache is taken
+from dyld-strip.
 
-usage: [IOS=DIR] [WALLPAPER=COLOUR] [METAL=1] mkimage26.py [--min | --prune] [--metal] OUT.apfs      (IOS: the unpacked IPSW, default ios27 beside the
-                                                              repository; darwin/tools/unpack.sh)
+usage: [IOS=DIR] [WALLPAPER=COLOUR] [METAL=1] mkimage26.py [--full | --prune | --min] [--stage0] [--metal] OUT.apfs
 
-  --min   only what proves the user space runs: launchd, dyld, the cache and a few programs of /bin
-          and /usr/bin; the rest of the system is left out
-  (default) the files select-system.py chooses (the rules of 16.5's image), applied to iOS 26/27
-  --prune the same, smaller for 6 GB of RAM (Documentation/ram-budget.md, scenario B): .loctable string
-          tables cut to English and Base, the heavy apps nothing at boot needs and the poster apps
-          left out, and Fonts/AppFonts
-  --metal with the system's Metal libraries (.metallib), which select-system.py leaves out, for a boot
-          with metal=1: CoreAnimation, Core Image and Metal Performance Shaders read their shaders from
-          them (the machine-learning ones excepted: METAL_LEFT_OUT). About 0.3 GB more: an image for the
-          flash (darwin/tools/darwin-write.py), past what one fastboot download takes into RAM; and so with
-          the frameworks' resources whole as well (flash_resource: models, tables; 2.6 GB more)
+  --full  (default) uncut iOS from $IOS/rootfs + cryptexes, preserving Apple's stock /sbin/launchd,
+          LaunchDaemons, LaunchAngels, System/Library/xpc/launchd.plist, localizations, frameworks,
+          fonts, and apps; stages hardware-bridge dylibs under /usr/lib/darwin and /etc/darwin-inject.conf
+          for in-kernel early boot (drivers/board/early_boot.c)
+  --prune RAM-budget pruned system via select-system.py + pruned() + .loctable/emoji trimming, with
+          stage0 as /sbin/launchd unless --stock-init is passed
+  --min   only what proves user space runs: launchd, dyld, cache, /bin and /usr/bin
 
-/System/Library/Extensions/DarwinMetal.bundle leads to /darwin/lib/DarwinMetal.bundle, the plug-in Metal opens
-when the kernel names it (boot-arg metal=1; graphics/arcturus/runtime, built by darwin/userland/metal.sh into the small image).
-
-/sbin/launchd is our stage0 ($OBJ/stage0, which darwin/userland/root26-darwin.sh builds: it mounts the small image
-on /darwin and runs its init), the real one /sbin/launchd.darwin. With LAUNCHDAEMONS=DIR (darwin/userland/root26-darwin.sh writes $IOS/jobs26)
-the jobs are in /System/Library/LaunchDaemons itself and in the launchd job cache
-System/Library/xpc/launchd.plist; without it /System/Library/LaunchDaemons leads to /darwin/LaunchDaemons,
-as on 16.5 (enough for the restore-mode boot of the first probes, not for a normal one).
-
-PACSTRIP=FILE: the pacstrip the arm64e files go through, by default arch/arm64/tools/pacstrip (darwin/userland/env.sh builds it).
+PACSTRIP=FILE: pacstrip binary (default arch/arm64/tools/pacstrip).
 """
 import importlib.util
 import os
@@ -263,77 +249,96 @@ def is_arm64e_macho(path):
     return False
 
 
-def selection(minimal):
+FULL_SKIP_TOP = {'.b', '.done', '.file', '.nofollow', '.resolve', '.fseventsd'}
+
+
+def selection(minimal, full=False):
     if minimal:
         chosen = [(rel, ROOT + '/' + rel) for rel in MIN_FILES if os.path.isfile(ROOT + '/' + rel)]
         for dp, dn, fns in os.walk(ROOT + '/private/etc'):     # the user database, and the rest of /etc
             for fn in fns:
-                full = os.path.join(dp, fn)
-                if os.path.isfile(full) and not os.path.islink(full):
-                    chosen.append((full[len(ROOT) + 1:], full))
+                fullp = os.path.join(dp, fn)
+                if os.path.isfile(fullp) and not os.path.islink(fullp):
+                    chosen.append((fullp[len(ROOT) + 1:], fullp))
         return chosen
-    spec = importlib.util.spec_from_file_location('sel', HERE + '/select-system.py')
-    sel = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sel)
-    # A launchd job is not usable without its executable. Framework-hosted daemons and large
-    # /usr programs otherwise fall through the 16.5 resource-size limits and leave clients waiting.
-    kept_files = set(KEPT_FILES)
-    if os.environ.get('METAL'):
-        kept_files.update(METAL_FILES)
-    jobs = os.environ.get('LAUNCHDAEMONS')
-    if jobs:
-        for name in sorted(os.listdir(jobs)):
-            if not name.endswith('.plist'):
-                continue
-            with open(os.path.join(jobs, name), 'rb') as f:
-                job = plistlib.load(f)
-            program = job.get('Program') or (job.get('ProgramArguments') or [None])[0]
-            if program and program.startswith('/') and not program.startswith((f'/{IMAGE_ROOT}/', f'/{stage0_root()}/')):
-                kept_files.add(program[1:])
     chosen = []
-    for dp, dn, fns in os.walk(ROOT):
-        for fn in fns:
-            full = os.path.join(dp, fn)
-            if os.path.islink(full) or not os.path.isfile(full) or fn.endswith(A2S):
-                continue
-            rel = full[len(ROOT) + 1:]
-            if rel.startswith(sel.STAGED_APPS):
-                rel = 'Applications/' + rel[len(sel.STAGED_APPS):]
-            elif rel.startswith('private/var/'):
-                continue
-            if sel.wanted_file(rel, os.path.getsize(full)) or rel in kept_files or \
-                    rel.startswith(KEPT_BUNDLES) or (os.environ.get('METAL') and metal_small(rel, os.path.getsize(full))) or \
-                    (METAL and rel.endswith('.metallib') and not rel.startswith(METAL_LEFT_OUT)) or \
-                    (METAL and flash_resource(sel, rel)):
-                chosen.append((rel, full))
+    if full:
+        staged_prefix = 'private/var/staged_system_apps/'
+        for dp, dn, fns in os.walk(ROOT):
+            if dp == ROOT:
+                dn[:] = [d for d in dn if d not in FULL_SKIP_TOP]
+            for fn in fns:
+                if dp == ROOT and fn in FULL_SKIP_TOP:
+                    continue
+                fullp = os.path.join(dp, fn)
+                if os.path.islink(fullp) or not os.path.isfile(fullp) or fn.endswith(A2S):
+                    continue
+                rel = fullp[len(ROOT) + 1:]
+                if rel.startswith(staged_prefix):
+                    rel = 'Applications/' + rel[len(staged_prefix):]
+                elif rel.startswith('private/var/'):
+                    continue
+                chosen.append((rel, fullp))
+    else:
+        spec = importlib.util.spec_from_file_location('sel', HERE + '/select-system.py')
+        sel = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sel)
+        # A launchd job is not usable without its executable. Framework-hosted daemons and large
+        # /usr programs otherwise fall through the 16.5 resource-size limits and leave clients waiting.
+        kept_files = set(KEPT_FILES)
+        if os.environ.get('METAL'):
+            kept_files.update(METAL_FILES)
+        jobs = os.environ.get('LAUNCHDAEMONS')
+        if jobs:
+            for name in sorted(os.listdir(jobs)):
+                if not name.endswith('.plist'):
+                    continue
+                with open(os.path.join(jobs, name), 'rb') as f:
+                    job = plistlib.load(f)
+                program = job.get('Program') or (job.get('ProgramArguments') or [None])[0]
+                if program and program.startswith('/') and not program.startswith((f'/{IMAGE_ROOT}/', f'/{stage0_root()}/')):
+                    kept_files.add(program[1:])
+        for dp, dn, fns in os.walk(ROOT):
+            for fn in fns:
+                fullp = os.path.join(dp, fn)
+                if os.path.islink(fullp) or not os.path.isfile(fullp) or fn.endswith(A2S):
+                    continue
+                rel = fullp[len(ROOT) + 1:]
+                if rel.startswith(sel.STAGED_APPS):
+                    rel = 'Applications/' + rel[len(sel.STAGED_APPS):]
+                elif rel.startswith('private/var/'):
+                    continue
+                if sel.wanted_file(rel, os.path.getsize(fullp)) or rel in kept_files or \
+                        rel.startswith(KEPT_BUNDLES) or (os.environ.get('METAL') and metal_small(rel, os.path.getsize(fullp))) or \
+                        (METAL and rel.endswith('.metallib') and not rel.startswith(METAL_LEFT_OUT)) or \
+                        (METAL and flash_resource(sel, rel)):
+                    chosen.append((rel, fullp))
     for sub, prefix, skip in (('os', 'System/Cryptexes/OS/', ('System/Library/Caches/com.apple.dyld/', 'System/DriverKit/')),
                               ('app', 'System/Cryptexes/App/', ())):
         base = f'{I}/cryptex/{sub}'
+        if not os.path.isdir(base):
+            continue
         for dp, dn, fns in os.walk(base):
             for fn in fns:
-                full = os.path.join(dp, fn)
-                if os.path.islink(full) or not os.path.isfile(full) or fn.endswith(A2S):
+                fullp = os.path.join(dp, fn)
+                if os.path.islink(fullp) or not os.path.isfile(fullp) or fn.endswith(A2S):
                     continue
-                rel = full[len(base) + 1:]
+                rel = fullp[len(base) + 1:]
                 if not rel.startswith(skip):
-                    chosen.append((prefix + rel, full))
+                    chosen.append((prefix + rel, fullp))
     return chosen
 
 
-def english_lprojs():
-    """
-    The English LANGUAGE.lproj directories of the bundles that went in, made where they are missing. Since iOS
-    16 most bundles keep every language's strings in one .loctable file, and the .lproj directories beside it are
-    empty: they are only how CoreFoundation knows which languages the bundle has. A walk of files never meets
-    an empty directory, so they were not in the image, and every string of such a bundle came out as its key --
-    SpringBoard's low battery alert said LOW_BATT_TITLE, ENABLE_LOW_POWER and CLOSE (select-system.py made
-    them for 16.5's image: KEEP_LANG).
-    """
-    keep = ('en', 'Base', 'English', 'en_US', 'en_GB')
+def lproj_dirs(keep=None):
+    """Create .lproj directories from ROOT matching keep (or all of them when keep is None)."""
     made = 0
     for dp, dn, fns in os.walk(ROOT):
+        if dp == ROOT:
+            dn[:] = [d for d in dn if d not in FULL_SKIP_TOP]
         for name in dn:
-            if not name.endswith('.lproj') or name[:-len('.lproj')] not in keep:
+            if not name.endswith('.lproj'):
+                continue
+            if keep is not None and name[:-len('.lproj')] not in keep:
                 continue
             full = os.path.join(dp, name)
             if os.path.islink(full):
@@ -351,6 +356,11 @@ def english_lprojs():
     return made
 
 
+def english_lprojs():
+    """The English LANGUAGE.lproj directories of the bundles that went in, made where they are missing."""
+    return lproj_dirs(('en', 'Base', 'English', 'en_US', 'en_GB'))
+
+
 def device_target(target):
     """a link's target as the phone resolves it: the extraction wrote 190 of the IPSW's absolute links with this
     machine's path to the rootfs in front (/home/.../ios27/rootfs/System/...), which on the phone is nothing --
@@ -361,17 +371,32 @@ def device_target(target):
     return target
 
 
-def links(minimal):
-    """the symbolic links of the root filesystem (all of them: they cost nothing)"""
+def links(minimal, full=False):
+    """the symbolic links of the root filesystem (and cryptexes in --full mode)"""
     out = []
     for dp, dn, fns in os.walk(ROOT):
+        if dp == ROOT:
+            dn[:] = [d for d in dn if d not in FULL_SKIP_TOP]
         for name in dn + fns:
-            full = os.path.join(dp, name)
-            if os.path.islink(full):
-                rel = full[len(ROOT) + 1:]
+            fullp = os.path.join(dp, name)
+            if os.path.islink(fullp):
+                rel = fullp[len(ROOT) + 1:]
                 if minimal and '/' in rel and not rel.startswith(('usr/lib/', 'System/Library/Frameworks/')):
                     continue
-                out.append((rel, device_target(os.readlink(full))))
+                out.append((rel, device_target(os.readlink(fullp))))
+    if full:
+        for sub, prefix, skip in (('os', 'System/Cryptexes/OS/', ('System/Library/Caches/com.apple.dyld/', 'System/DriverKit/')),
+                                  ('app', 'System/Cryptexes/App/', ())):
+            base = f'{I}/cryptex/{sub}'
+            if not os.path.isdir(base):
+                continue
+            for dp, dn, fns in os.walk(base):
+                for name in dn + fns:
+                    fullp = os.path.join(dp, name)
+                    if os.path.islink(fullp):
+                        rel = fullp[len(base) + 1:]
+                        if not rel.startswith(skip):
+                            out.append((prefix + rel, device_target(os.readlink(fullp))))
     return out
 
 
@@ -731,11 +756,86 @@ def write_job_cache(jobs):
     print(f'mkimage26: launchd job cache with {len(daemons)} jobs')
 
 
+def stage_hardware_bridges(stock_init):
+    """Place HAL/Metal plugins and inject configuration cleanly on rootfs for stock launchd, or symlink to /darwin."""
+    hal = os.path.join(WORK, 'System/Library/Audio/Plug-Ins/HAL/DarwinAudio.driver')
+    if not stock_init:
+        if not os.path.lexists(hal):
+            os.makedirs(os.path.dirname(hal), exist_ok=True)
+            os.symlink('/darwin/lib/DarwinAudio.driver', hal)
+        for name in ('DarwinMetal.bundle', 'ArcturusEngine.bundle'):
+            ext = os.path.join(WORK, 'System/Library/Extensions', name)
+            if not os.path.lexists(ext):
+                os.makedirs(os.path.dirname(ext), exist_ok=True)
+                os.symlink('/darwin/lib/' + name, ext)
+        return
+
+    bridge_src = None
+    for cand in (os.path.join(I, 'root26-darwin-tree', 'lib'), OBJ):
+        if os.path.isdir(cand):
+            bridge_src = cand
+            break
+    bridge_dst = os.path.join(WORK, 'usr/lib/darwin')
+    os.makedirs(bridge_dst, exist_ok=True)
+    if bridge_src:
+        for fn in sorted(os.listdir(bridge_src)):
+            sp = os.path.join(bridge_src, fn)
+            dp = os.path.join(bridge_dst, fn)
+            if fn.endswith('.dylib') and os.path.isfile(sp) and not os.path.lexists(dp):
+                shutil.copy2(sp, dp)
+                os.chmod(dp, 0o755)
+        for bname in ('ArcturusEngine.bundle', 'DarwinMetal.bundle', 'DarwinAudio.driver'):
+            sp = os.path.join(bridge_src, bname)
+            dp = os.path.join(bridge_dst, bname)
+            if os.path.lexists(sp) and not os.path.lexists(dp):
+                if os.path.islink(sp):
+                    os.symlink(os.readlink(sp), dp)
+                elif os.path.isdir(sp):
+                    shutil.copytree(sp, dp, symlinks=True)
+    if os.path.lexists(os.path.join(bridge_dst, 'DarwinAudio.driver')) and not os.path.lexists(hal):
+        os.makedirs(os.path.dirname(hal), exist_ok=True)
+        os.symlink('/usr/lib/darwin/DarwinAudio.driver', hal)
+    for bname in ('DarwinMetal.bundle', 'ArcturusEngine.bundle'):
+        ext = os.path.join(WORK, 'System/Library/Extensions', bname)
+        if os.path.lexists(os.path.join(bridge_dst, bname)) and not os.path.lexists(ext):
+            os.makedirs(os.path.dirname(ext), exist_ok=True)
+            os.symlink('/usr/lib/darwin/' + bname, ext)
+
+    # /etc/darwin-inject.conf read by kernel drivers/board/early_boot.c before PID 1 /sbin/launchd runs.
+    conf_src = os.environ.get('INJECT_CONF')
+    if not conf_src:
+        cand = os.path.join(I, 'root26-darwin-tree', 'etc', 'inject.conf')
+        if os.path.isfile(cand):
+            conf_src = cand
+    conf_dst = os.path.join(WORK, 'private/etc/darwin-inject.conf')
+    os.makedirs(os.path.dirname(conf_dst), exist_ok=True)
+    if conf_src and os.path.isfile(conf_src):
+        with open(conf_src, 'r', encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        out_lines = []
+        for ln in lines:
+            rewritten = ln.replace('/darwin/lib/', '/usr/lib/darwin/')
+            parts = rewritten.split()
+            if parts and parts[0].startswith('/usr/lib/darwin/'):
+                lib_rel = parts[0].lstrip('/')
+                if not os.path.isfile(os.path.join(WORK, lib_rel)):
+                    continue
+            out_lines.append(rewritten)
+        with open(conf_dst, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(out_lines) + ('\n' if out_lines else ''))
+    elif os.path.isfile(os.path.join(bridge_dst, 'libdarwin.dylib')):
+        with open(conf_dst, 'w', encoding='utf-8') as f:
+            f.write('/usr/lib/darwin/libdarwin.dylib backboardd containermanagerd containermanagerd_system\n')
+
+
 def main():
     global PRUNE, METAL
     minimal = '--min' in sys.argv
     PRUNE = '--prune' in sys.argv
-    METAL = '--metal' in sys.argv
+    full = not minimal and not PRUNE
+    METAL = '--metal' in sys.argv or full
+    stock_init = (full and '--stage0' not in sys.argv and os.environ.get('STAGE0_INIT') != '1') or \
+        ('--stock-init' in sys.argv)
     out = [a for a in sys.argv[1:] if not a.startswith('--')]
     if len(out) != 1:
         sys.exit(__doc__)
@@ -746,78 +846,67 @@ def main():
     if os.path.exists(WORK):
         shutil.rmtree(WORK)
     os.makedirs(WORK)
-    for d in ('dev', IMAGE_ROOT, 'private/var', 'private/preboot', 'private/etc', 'private/tmp', 'System/Library',
-              'sbin', 'usr/lib', CACHE_DIR):
+    for d in ('dev', 'private/var', 'private/preboot/Cryptexes/OS', 'private/preboot/Cryptexes/App',
+              'private/etc', 'private/tmp', 'System/Library', 'sbin', 'usr/lib', CACHE_DIR):
         os.makedirs(os.path.join(WORK, d), exist_ok=True)
-    if stage0_root() != IMAGE_ROOT:
-        print(f'mkimage26: this stage0 mounts the small image on /{stage0_root()}: a link to /{IMAGE_ROOT} there')
-        os.symlink(IMAGE_ROOT, os.path.join(WORK, stage0_root()))
-    chosen = list(dict(selection(minimal)).items())      # (one source for each path: the last)
+    if not stock_init:
+        os.makedirs(os.path.join(WORK, IMAGE_ROOT), exist_ok=True)
+        if stage0_root() != IMAGE_ROOT:
+            print(f'mkimage26: this stage0 mounts the small image on /{stage0_root()}: a link to /{IMAGE_ROOT} there')
+            os.symlink(IMAGE_ROOT, os.path.join(WORK, stage0_root()))
+    chosen = list(dict(selection(minimal, full=full)).items())      # (one source for each path: the last)
     if PRUNE:
         chosen = [(rel, src) for rel, src in chosen if not pruned(rel)]
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         stripped = sum(pool.map(place, chosen))
-    lprojs = english_lprojs()
+    lprojs = lproj_dirs(None) if full else english_lprojs()
     # an identity of this image, new at every build: var_store keeps LaunchServices' database across boots only while the
     # image on the flash is the one it was made under, as Darwin makes it again after an update and not otherwise
     # (init/var_store.c, launchservices_settle; init/init.c for a data volume on the flash)
-    with open(os.path.join(WORK, 'System/Library/CoreServices/DarwinImageID'), 'w') as f:
+    core_dir = os.path.join(WORK, 'System/Library/CoreServices')
+    os.makedirs(core_dir, exist_ok=True)
+    with open(os.path.join(core_dir, 'DarwinImageID'), 'w') as f:
         f.write(str(uuid.uuid4()).upper() + '\n')
-    # launchd: ours first (stage0), Apple's as launchd.darwin
-    os.replace(os.path.join(WORK, 'sbin/launchd'), os.path.join(WORK, 'sbin/launchd.darwin'))
-    shutil.copy2(STAGE0, os.path.join(WORK, 'sbin/launchd'))
-    for rel, target in links(minimal):
+    if not stock_init:
+        os.replace(os.path.join(WORK, 'sbin/launchd'), os.path.join(WORK, 'sbin/launchd.darwin'))
+        shutil.copy2(STAGE0, os.path.join(WORK, 'sbin/launchd'))
+    for rel, target in links(minimal, full=full):
         dst = os.path.join(WORK, rel)
         # (a link an earlier build left with the host's path in it is made again)
         if os.path.islink(dst) and os.readlink(dst) != target and device_target(os.readlink(dst)) == target:
             os.remove(dst)
-        if os.path.lexists(dst) or rel.startswith('System/Library/LaunchDaemons'):
+        if os.path.lexists(dst) or (not stock_init and rel.startswith('System/Library/LaunchDaemons')):
             continue
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         os.symlink(target, dst)
-    # the audio server's output device (root26-darwin.sh): the HAL loads plug-ins from this directory only
-    hal = os.path.join(WORK, 'System/Library/Audio/Plug-Ins/HAL/DarwinAudio.driver')
-    if not os.path.lexists(hal):
-        os.makedirs(os.path.dirname(hal), exist_ok=True)
-        os.symlink('/darwin/lib/DarwinAudio.driver', hal)
-    # Arcturus Engine plug-in: /System/Library/Extensions/DarwinMetal.bundle -> /darwin/lib/DarwinMetal.bundle (-> ArcturusEngine.bundle)
-    plugin = os.path.join(WORK, 'System/Library/Extensions/DarwinMetal.bundle')
-    if not os.path.lexists(plugin):
-        os.makedirs(os.path.dirname(plugin), exist_ok=True)
-        os.symlink('/darwin/lib/DarwinMetal.bundle', plugin)
-    arcturus_plugin = os.path.join(WORK, 'System/Library/Extensions/ArcturusEngine.bundle')
-    if not os.path.lexists(arcturus_plugin):
-        os.makedirs(os.path.dirname(arcturus_plugin), exist_ok=True)
-        os.symlink('/darwin/lib/ArcturusEngine.bundle', arcturus_plugin)
-    # the jobs are ours (/darwin/LaunchDaemons, from mkjobs.py), as on 16.5: Apple's own lists go
-    for rel in ('System/Library/NanoLaunchDaemons', 'System/Library/LaunchAngels', 'System/Library/xpc/launchd.plist'):
-        path = os.path.join(WORK, rel)
-        if os.path.isdir(path) and not os.path.islink(path):
-            shutil.rmtree(path)
-        elif os.path.lexists(path):
-            os.remove(path)
-    # LAUNCHDAEMONS=DIR: the jobs go into the system volume itself. Darwin 26's launchd counts a job as a
-    # system service (one that may claim an event stream: notifyd's com.apple.notifyd.matching) only when
-    # its plist was loaded from there; through the link to /darwin (another volume) none of them is.
-    ld = os.path.join(WORK, 'System/Library/LaunchDaemons')
-    if os.path.isdir(ld) and not os.path.islink(ld):
-        shutil.rmtree(ld)
-    jobs = os.environ.get('LAUNCHDAEMONS')
-    if jobs:
-        shutil.copytree(jobs, ld)
-        angels = angels_placed()
-        if angels:
-            la = os.path.join(WORK, 'System/Library/LaunchAngels')
-            os.makedirs(la, exist_ok=True)
-            moved = 0
-            for name in sorted(angels):
-                if os.path.exists(os.path.join(ld, name)):
-                    os.replace(os.path.join(ld, name), os.path.join(la, name))
-                    moved += 1
-            print(f'mkimage26: {moved} launch angels in System/Library/LaunchAngels')
-        write_job_cache(jobs)
-    elif not os.path.lexists(ld):
-        os.symlink('/darwin/LaunchDaemons', ld)
+    stage_hardware_bridges(stock_init)
+    if not stock_init:
+        # stage0 + init/ jobs mode: replace Apple's stock plists and launchd cache with mkjobs.py output
+        for rel in ('System/Library/NanoLaunchDaemons', 'System/Library/LaunchAngels', 'System/Library/xpc/launchd.plist'):
+            path = os.path.join(WORK, rel)
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            elif os.path.lexists(path):
+                os.remove(path)
+        ld = os.path.join(WORK, 'System/Library/LaunchDaemons')
+        if os.path.isdir(ld) and not os.path.islink(ld):
+            shutil.rmtree(ld)
+        jobs = os.environ.get('LAUNCHDAEMONS')
+        if jobs:
+            shutil.copytree(jobs, ld)
+            angels = angels_placed()
+            if angels:
+                la = os.path.join(WORK, 'System/Library/LaunchAngels')
+                os.makedirs(la, exist_ok=True)
+                moved = 0
+                for name in sorted(angels):
+                    if os.path.exists(os.path.join(ld, name)):
+                        os.replace(os.path.join(ld, name), os.path.join(la, name))
+                        moved += 1
+                print(f'mkimage26: {moved} launch angels in System/Library/LaunchAngels')
+            write_job_cache(jobs)
+        elif not os.path.lexists(ld):
+            os.symlink('/darwin/LaunchDaemons', ld)
     if not minimal:
         stock_wallpapers()
         if os.environ.get('WALLPAPER', 'stock') != 'stock':
@@ -828,7 +917,7 @@ def main():
         package_prefix()
         user_apps()
         modem_firmware()
-    for name in sorted(os.listdir(CACHE)):
+    for name in sorted(os.listdir(CACHE)) if os.path.isdir(CACHE) else []:
         if name.endswith(('.symbols', '.atlas')):
             continue
         os.link(os.path.join(CACHE, name), os.path.join(WORK, CACHE_DIR, name))
@@ -851,15 +940,18 @@ def main():
             print(f'mkimage26: sapd + SAP cache placed at /usr/local/sapd (from {sapd_dir})')
         else:
             print(f'mkimage26: SAPD_DIR={sapd_dir} has no sapd-ios/sap-cache; sapd left out', file=sys.stderr)
-    print(f'mkimage26: {len(chosen)} files ({stripped} arm64e Mach-Os rewritten by pacstrip), {lprojs} empty English '
-          f'.lproj directories, cache from {CACHE}')
-    subprocess.run([sys.executable, APFS, '-z', '-o', out[0], 'System=' + WORK], check=True)
+    print(f'mkimage26: {len(chosen)} files ({stripped} arm64e Mach-Os rewritten by pacstrip), {lprojs} '
+          f'.lproj directories, {"stock /sbin/launchd" if stock_init else "stage0 init"}, cache from {CACHE}')
+    apfs_cmd = [sys.executable, APFS, '-z', '-o', out[0]]
+    if full:
+        apfs_cmd += ['--slack', '16384']
+    apfs_cmd.append('System=' + WORK)
+    subprocess.run(apfs_cmd, check=True)
     if os.path.getsize(out[0]) > 0xffffffff:
-        if not METAL:
+        if not METAL and not full:
             raise SystemExit('System image exceeds fastboot\'s 4 GiB - 1 download limit')
-        # (--metal: an image for the flash, which has no such limit)
-        print(f'mkimage26: {os.path.getsize(out[0]) / 1e9:.2f} GB: for the flash only (darwin/tools/darwin-write.py), '
-              'past what one fastboot download takes into RAM')
+        # (--full / --metal: an image for persistent flash or disk, past fastboot's 4 GiB RAM download limit)
+        print(f'mkimage26: {os.path.getsize(out[0]) / 1e9:.2f} GB: persistent root image')
 
 
 if __name__ == '__main__':

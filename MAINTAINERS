@@ -103,6 +103,7 @@ F:	drivers/soc/soc.c
 F:	drivers/soc/soc.h
 F:	drivers/board/bringup.h
 F:	drivers/board/drivers.c
+F:	drivers/board/early_boot.c
 F:	samples/device-repo/
 T:	workbench/boards_test.py
 T:	workbench/device_test.py

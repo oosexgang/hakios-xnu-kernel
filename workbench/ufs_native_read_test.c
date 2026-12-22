@@ -58,7 +58,7 @@ static int failures;
 #define BUFFER          (16 * BLOCK)            /* a slot's buffer: sixteen blocks a command */
 #define MOST            8                       /* slots this test gives the driver at most */
 
-static volatile uint32_t registers[UFSHC_SIZE / 4];
+static _Alignas(4096) volatile uint32_t registers[UFSHC_SIZE / 4];
 static uint32_t utrd[MOST][8], ucd[MOST][(UCD_PRDT + 16 * 8) / 4];
 static uint8_t data[MOST][BUFFER];
 static volatile uint32_t take_back;
@@ -119,35 +119,93 @@ made_up(uint8_t lun, uint64_t at)
 	return (uint8_t)(at * 7 + at / BLOCK + lun * 31);
 }
 
-/* the command in a slot done: its READ(10) into the buffers its PRD table names, its answer in its response */
+static uint8_t written_block[BLOCK];
+static uint64_t written_lba;
+static uint8_t written_op;
+static volatile bool standalone_sim;
+static volatile int tur_ua_left;
+static uint32_t standalone_irq = 265;
+
+/* the command in a slot done: its READ(10)/(16)/SCSI probe/WRITE into/from PRDs, its answer in its response */
 static void
 do_slot(unsigned slot)
 {
-	const uint8_t *u = (const uint8_t *)ucd[slot];
-	uint8_t *r = (uint8_t *)ucd[slot] + UCD_RESPONSE;
-	uint32_t lba = (uint32_t)u[18] << 24 | u[19] << 16 | u[20] << 8 | u[21], blocks = (uint32_t)u[23] << 8 | u[24];
-	uint32_t entries = utrd[slot][7] & 0xffff;
-	uint64_t at = (uint64_t)lba * BLOCK;
+	uint32_t *s_utrd = standalone_sim ?
+	    (uint32_t *)((uintptr_t)(((uint64_t)REG(UFSHC_UTRLBAU) << 32) | REG(UFSHC_UTRLBA)) + 32u * slot) :
+	    utrd[slot];
+	uint32_t *s_ucd = standalone_sim ?
+	    (uint32_t *)(uintptr_t)(((uint64_t)s_utrd[5] << 32) | s_utrd[4]) :
+	    ucd[slot];
+	const uint8_t *u = (const uint8_t *)s_ucd;
+	uint8_t *r = (uint8_t *)s_ucd + UCD_RESPONSE;
+	uint8_t op = u[16];
+	uint64_t lba = op == 0x88 || op == 0x8a ?
+	    ((uint64_t)u[18] << 56 | (uint64_t)u[19] << 48 | (uint64_t)u[20] << 40 | (uint64_t)u[21] << 32 |
+	     (uint64_t)u[22] << 24 | (uint64_t)u[23] << 16 | (uint64_t)u[24] << 8 | u[25]) :
+	    ((uint64_t)u[18] << 24 | u[19] << 16 | u[20] << 8 | u[21]);
+	uint32_t blocks = op == 0x88 || op == 0x8a ?
+	    ((uint32_t)u[26] << 24 | u[27] << 16 | u[28] << 8 | u[29]) :
+	    ((uint32_t)u[23] << 8 | u[24]);
+	uint32_t entries = s_utrd[7] & 0xffff;
+	uint64_t at = lba * BLOCK;
+	uint8_t status = answer_status;
 
 	if (commands < 64) {
 		asked[commands].lun = u[2];
 		asked[commands].slot = (uint8_t)slot;
-		asked[commands].lba = lba;
+		asked[commands].lba = (uint32_t)lba;
 		asked[commands].blocks = blocks;
 	}
 	commands++;
-	for (uint32_t n = 0; n < entries; n++) {
-		const uint32_t *prd = ucd[slot] + (UCD_PRDT + 16 * n) / 4;
-		uint8_t *to = (uint8_t *)(uintptr_t)((uint64_t)prd[1] << 32 | prd[0]);
-
-		for (uint32_t i = 0; i <= prd[3]; i++) {
-			to[i] = made_up(u[2], at++);
-		}
-	}
 	memset(r, 0, 64);
 	r[0] = UPIU_RESPONSE;
 	r[3] = u[3];
-	r[7] = answer_status;
+	if (standalone_sim && op == 0x00) {
+		if (tur_ua_left > 0) {
+			tur_ua_left--;
+			status = 0x02;
+			r[34 + 2] = 0x06;       /* UNIT ATTENTION */
+		}
+	} else if (standalone_sim && op == 0x12 && entries > 0) {
+		const uint32_t *prd = s_ucd + UCD_PRDT / 4;
+		uint8_t *to = (uint8_t *)(uintptr_t)((uint64_t)prd[1] << 32 | prd[0]);
+
+		memset(to, 0, 36);
+		memcpy(to + 8, "MICRON  ", 8);
+		memcpy(to + 16, "MTFDKBA512UFS   ", 16);
+		memcpy(to + 32, "0001", 4);
+		r[1] = 0x20;
+	} else if (standalone_sim && op == 0x9e && (u[17] & 0x1f) == 0x10 && entries > 0) {
+		const uint32_t *prd = s_ucd + UCD_PRDT / 4;
+		uint8_t *to = (uint8_t *)(uintptr_t)((uint64_t)prd[1] << 32 | prd[0]);
+		uint64_t last = 1000000ULL - 1ULL;
+
+		memset(to, 0, 32);
+		for (int i = 0; i < 8; i++) {
+			to[i] = (uint8_t)(last >> (56 - 8 * i));
+		}
+		to[8] = (uint8_t)(BLOCK >> 24);
+		to[9] = (uint8_t)(BLOCK >> 16);
+		to[10] = (uint8_t)(BLOCK >> 8);
+		to[11] = (uint8_t)BLOCK;
+	} else if (op == 0x2a || op == 0x8a) {
+		const uint32_t *prd = s_ucd + UCD_PRDT / 4;
+		const uint8_t *from = (const uint8_t *)(uintptr_t)((uint64_t)prd[1] << 32 | prd[0]);
+
+		written_op = op;
+		written_lba = lba;
+		memcpy(written_block, from, BLOCK);
+	} else {
+		for (uint32_t n = 0; n < entries; n++) {
+			const uint32_t *prd = s_ucd + (UCD_PRDT + 16 * n) / 4;
+			uint8_t *to = (uint8_t *)(uintptr_t)((uint64_t)prd[1] << 32 | prd[0]);
+
+			for (uint32_t i = 0; i <= prd[3]; i++) {
+				to[i] = made_up(u[2], at++);
+			}
+		}
+	}
+	r[7] = status;
 	if (residual_given != 0) {
 		r[1] = 0x20;                    /* (underflow) */
 		r[12] = (uint8_t)(residual_given >> 24);
@@ -155,7 +213,7 @@ do_slot(unsigned slot)
 		r[14] = (uint8_t)(residual_given >> 8);
 		r[15] = (uint8_t)residual_given;
 	}
-	utrd[slot][2] = ocs_given;
+	s_utrd[2] = ocs_given;
 }
 
 static void *
@@ -165,6 +223,15 @@ controller(void *unused __unused)
 		uint32_t db;
 		unsigned slot;
 
+		if (standalone_sim && REG(UFSHC_HCE) == 1 && !(REG(UFSHC_HCS) & HCS_UCRDY)) {
+			REG(UFSHC_HCS) |= HCS_UCRDY | HCS_UTRLRDY;
+		}
+		if (standalone_sim && REG(UFSHC_UICCMD) == UIC_DME_LINKSTARTUP) {
+			REG(UFSHC_UICCMD) = 0;
+			REG(UFSHC_UICCMDARG2) = 0;
+			REG(UFSHC_HCS) |= HCS_DP | HCS_UTRLRDY;
+			REG(UFSHC_IS) |= IS_UCCS;
+		}
 		/* (held looked at before the doorbell and after it: a scenario holds the controller before it rings for it, and
 		 * lets go once the doorbell is as it wants it) */
 		if (__atomic_load_n(&held, __ATOMIC_ACQUIRE) || (db = __atomic_load_n(&REG(UFSHC_UTRLDBR), __ATOMIC_ACQUIRE)) == 0 ||
@@ -179,6 +246,10 @@ controller(void *unused __unused)
 		slot = backwards ? 31 - (unsigned)__builtin_clz(db) : (unsigned)__builtin_ctz(db);
 		do_slot(slot);
 		__atomic_and_fetch(&REG(UFSHC_UTRLDBR), ~(1u << slot), __ATOMIC_RELEASE);
+		if (standalone_sim && (REG(UFSHC_IE) & IS_UTRCS)) {
+			__atomic_or_fetch(&REG(UFSHC_IS), IS_UTRCS, __ATOMIC_RELEASE);
+			fake_spi_raise(standalone_irq + GIC_SPI_FIRST);
+		}
 	}
 	return NULL;
 }
@@ -625,6 +696,40 @@ no_read_before_the_proof(void)
 	CHECK(ufshc_read(0, 0, out, sizeof(out)) == 0 && commands == 1, "rung once proven");
 }
 
+static void
+standalone_irq_and_scsi(void)
+{
+	struct ufshc_lun_info info;
+	pthread_t thread;
+	static uint8_t buf[BLOCK];
+
+	REG(UFSHC_VER) = 0x300;
+	REG(UFSHC_CAP) = CAP_64AS | 31u;
+	REG(UFSHC_HCE) = 0;
+	REG(UFSHC_HCS) = 0;
+	standalone_sim = true;
+	tur_ua_left = 1;
+	threads_started = true;
+	pthread_create(&thread, NULL, controller, NULL);
+
+	CHECK(ufshc_init_standalone((uint64_t)(uintptr_t)registers, standalone_irq), "standalone cold init: %s", log_text);
+	CHECK(ufshc_is_standalone() && hc_irq_active && (REG(UFSHC_IE) & IS_UTRCS), "IRQ armed, no UEFI needed");
+	CHECK(ufshc_probe_lun(0, &info) == 0 && info.present, "SCSI LUN 0 probed past UNIT ATTENTION");
+	CHECK(info.block_size == BLOCK && info.blocks == 1000000ULL, "capacity parsed: %llu", (unsigned long long)info.blocks);
+	CHECK(strncmp(info.vendor, "MICRON", 6) == 0 && strncmp(info.product, "MTFDKBA512UFS", 13) == 0, "inquiry strings");
+
+	delay_us = 200;
+	CHECK(ufshc_read(0, 12 * BLOCK, buf, BLOCK) == 0 && is_unit(0, 12 * BLOCK, buf, BLOCK), "IRQ-woken READ(10)");
+	CHECK(hc_irq_count > 0, "IRQ fired: %llu", (unsigned long long)hc_irq_count);
+
+	CHECK(ufshc_add_write_window(0, 500, 600) == 0 && ufshc_add_write_window(0, 10000, 10100) == 0, "multi-window write");
+	memset(buf, 0x3c, sizeof(buf));
+	CHECK(ufshc_write(0, 500 * BLOCK, buf, BLOCK) == 0 && written_op == 0x2a && written_lba == 500, "WRITE(10) in window 1");
+	CHECK(ufshc_write(0, 10050 * BLOCK, buf, BLOCK) == 0 && written_lba == 10050, "WRITE(10) in window 2");
+	CHECK(ufshc_write(0, 700 * BLOCK, buf, BLOCK) == EPERM, "write outside windows blocked");
+	standalone_sim = false;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -634,6 +739,7 @@ main(int argc, char **argv)
 		{ "the_controller_refuses", the_controller_refuses }, { "proved", proved }, { "stuck_when_going_out", stuck_when_going_out }, { "reads_in_flight", reads_in_flight }, { "two_readers", two_readers }, { "a_slow_controller", a_slow_controller }, { "not_usable", not_usable },
 		{ "lost_when_going_out", lost_when_going_out }, { "a_short_read", a_short_read },
 		{ "cleared_slots_retired", cleared_slots_retired }, { "no_read_before_the_proof", no_read_before_the_proof },
+		{ "standalone_irq_and_scsi", standalone_irq_and_scsi },
 	};
 
 	if (argc < 2) {

@@ -65,16 +65,17 @@
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 #include <vm/memory_types.h>
 #include <sys/board/drivers.h>
+#include <sys/board/irq.h>
 #include "kernel.h"
 #include "cache.h"
 #include "mmio.h"
 #include "ufshc.h"
 #include "log.h"
 
-#define UFSHC_PHYS          (hc_at)             /* where the loader says the controller is (its SoC file's platform { } ufs) */
+#define UFSHC_PHYS          (hc_at)             /* where the board or loader says the controller is */
 #define UFSHC_SIZE          0x3000
 
-/* UFSHCI registers (JESD223). 0x38..0x48, the UIC error codes, clear when read: never read here. */
+/* UFSHCI registers (JESD223). 0x38..0x48, the UIC error codes, clear when read: only read on explicit fault checks. */
 #define UFSHC_CAP           0x00
 #define UFSHC_VER           0x08
 #define UFSHC_HCDDID        0x10
@@ -95,20 +96,32 @@
 #define UFSHC_UTMRLBAU      0x74
 #define UFSHC_UTMRLDBR      0x78
 #define UFSHC_UTMRLRSR      0x80
+#define UFSHC_UICCMD        0x90
+#define UFSHC_UICCMDARG1    0x94
+#define UFSHC_UICCMDARG2    0x98
+#define UFSHC_UICCMDARG3    0x9c
 
 #define CAP_NUTRS(c)        (((c) & 0x1f) + 1)
 #define CAP_64AS            (1u << 24)
 #define HCS_DP              (1u << 0)
 #define HCS_UTRLRDY         (1u << 1)
+#define HCS_UTMRLRDY        (1u << 2)
+#define HCS_UCRDY           (1u << 3)
+#define IS_UTRCS            (1u << 0)
+#define IS_UCCS             (1u << 10)
 #define IS_FATAL            ((1u << 2) | (1u << 11) | (1u << 12) | (1u << 16) | (1u << 17))  /* UE, DFES, UTPES, HCFES, SBFES */
+#define IE_ENABLE_MASK      (IS_UTRCS | IS_FATAL)
+#define UIC_DME_LINKSTARTUP 0x16u
+#define GIC_SPI_FIRST       32u
 
-/* the request descriptor's first word: command type, data direction */
+/* the request descriptor's first word: command type, data direction, interrupt bit */
 #define UTRD_CT_MASK        0xf0000000u
 #define UTRD_CT_UFS         (1u << 28)
 #define UTRD_DD_MASK        (3u << 25)
 #define UTRD_DD_NONE        (0u << 25)
-#define UTRD_DD_OUT         (1u << 25)          /* host to device: never */
+#define UTRD_DD_OUT         (1u << 25)
 #define UTRD_DD_IN          (2u << 25)
+#define UTRD_I              (1u << 24)
 #define OCS_SUCCESS         0x0
 #define OCS_INVALID         0xf
 
@@ -163,6 +176,11 @@ static bool hc_lost;                            /* this kernel's list was not se
 static uint32_t hc_slot_buffer = SLOT_BUFFER_DEFAULT;
 static uint32_t hc_lun_mask = 1;                /* the logical units reads may go to: LUN 0 */
 static bool hc_usable;
+static bool hc_standalone;                      /* true when kernel owns controller, DMA lists, link & IRQs directly */
+static bool hc_irq_active;                      /* GICv3 SPI attached for transfer completion */
+static uint32_t hc_irq_intid;
+static volatile uint32_t hc_irq_waiting;        /* slots currently awaiting IRQ wakeup */
+static uint64_t hc_irq_count;
 static uint32_t hc_leave;                       /* ufs_native_leave=1 (a test): the list left in at the end, for the loader */
 static volatile bool hc_in, hc_closed, hc_dead;
 static uint32_t hc_is_in, hc_cnr_in;            /* IS and UTRLCNR when this kernel's list went in */
@@ -315,31 +333,54 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, uint32_t lun_mask, bool any_comman
 }
 
 /*
- * Writes: one window of one logical unit, and nothing else. With ufs_write=1 the window is the data volume's stretch
- * of darwin (drivers/storage/ufs.c, ufshc_set_write_window), set once for the run and never moved; before it is set, and
- * outside it, every write is refused as it always was. Two commands only: WRITE(10) of whole blocks, all of them
- * inside the window, with no protection field, group or control bits (DPO and FUA may be set), its data direction
- * host to device and its UPIU's flags W alone; and SYNCHRONIZE CACHE(10) of that unit, no data, of the whole unit
- * (0, 0) or of blocks inside the window -- a flush, which changes nothing that is stored. WRITE(16), UNMAP, WRITE
- * SAME, FORMAT, WRITE BUFFER and the rest stay off the list, and so does every other unit, the well-known ones
- * above all. This is a second list, not a change of the first: hc_refusal is the read list as it was, and what
- * UEFI's slot 0 must hold is still judged by it alone.
+ * Writes: explicit LBA windows on logical units, nothing else. Each Darwin GPT partition that
+ * permits writes registers a window [first, end) once (ufshc_add_write_window / ufshc_set_write_window);
+ * before any window is registered, and outside every registered window, all writes are refused.
+ * WRITE(10) and WRITE(16) of whole blocks inside a window, plus SYNCHRONIZE CACHE(10), are permitted.
+ * UNMAP, WRITE SAME, FORMAT, WRITE BUFFER, well-known LUNs and Android/firmware partitions stay blocked.
  */
+#define MAX_WRITE_WINDOWS   8
+struct hc_write_window {
+	uint8_t lun;
+	uint64_t first;
+	uint64_t end;
+};
+static struct hc_write_window hc_write_windows[MAX_WRITE_WINDOWS];
+static uint32_t hc_write_window_count;
 static uint8_t hc_write_lun = 0xff;
-static uint64_t hc_write_first, hc_write_end;   /* the window: LBAs [first, end) of hc_write_lun; end 0: none */
+static uint64_t hc_write_first, hc_write_end;   /* primary window summary for sysctls/reporting */
 static uint64_t hc_writes, hc_write_bytes, hc_write_errors, hc_flushes, hc_write_wait_us;
 
+static bool
+hc_window_covers(const struct hc_write_window *wins, uint32_t count, uint8_t lun, uint64_t lba, uint64_t blocks)
+{
+	for (uint32_t i = 0; i < count; i++) {
+		if (wins[i].lun == lun && wins[i].end > wins[i].first && lba >= wins[i].first && lba < wins[i].end &&
+		    blocks <= wins[i].end - lba) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static const char *
-hc_write_refusal(const uint8_t *upiu, uint32_t dw0, uint8_t wlun, uint64_t first, uint64_t end)
+hc_write_refusal_wins(const uint8_t *upiu, uint32_t dw0, const struct hc_write_window *wins, uint32_t nwins)
 {
 	const uint8_t *cdb = upiu + 16;
 	uint32_t dd = dw0 & UTRD_DD_MASK;
 	uint64_t expected = (uint64_t)upiu[12] << 24 | (uint64_t)upiu[13] << 16 | (uint64_t)upiu[14] << 8 | upiu[15];
-	uint64_t lba = (uint64_t)cdb[2] << 24 | (uint64_t)cdb[3] << 16 | (uint64_t)cdb[4] << 8 | cdb[5];
-	uint64_t blocks = (uint64_t)cdb[7] << 8 | cdb[8];
 	uint8_t lun = upiu[2];
+	uint64_t lba = 0, blocks = 0;
+	bool lun_has_window = false;
 
-	if (wlun >= 8 || end <= first) {
+	for (uint32_t i = 0; i < nwins; i++) {
+		if (wins[i].lun < 8 && wins[i].end > wins[i].first) {
+			if (wins[i].lun == lun) {
+				lun_has_window = true;
+			}
+		}
+	}
+	if (nwins == 0) {
 		return "no window to write into";
 	}
 	if ((dw0 & UTRD_CT_MASK) != UTRD_CT_UFS) {
@@ -351,38 +392,64 @@ hc_write_refusal(const uint8_t *upiu, uint32_t dw0, uint8_t wlun, uint64_t first
 	if (upiu[4] & 0x0f) {
 		return "not the SCSI command set";
 	}
-	if ((lun & LUN_WELL_KNOWN) || lun != wlun) {
+	if ((lun & LUN_WELL_KNOWN) || lun >= 8 || !lun_has_window) {
 		return "not the logical unit writes go to";
 	}
 	switch (cdb[0]) {
 	case 0x2a:      /* WRITE(10) */
+	case 0x8a:      /* WRITE(16) */
 		if (dd != UTRD_DD_OUT || (upiu[1] & (UPIU_FLAG_READ | UPIU_FLAG_WRITE)) != UPIU_FLAG_WRITE) {
 			return "a write without data to the device, or with the R flag";
 		}
-		if ((cdb[1] & ~0x18u) != 0 || cdb[6] != 0 || cdb[9] != 0) {
-			return "a write with a protection field, a group or control bits";
+		if (cdb[0] == 0x2a) {
+			if ((cdb[1] & ~0x18u) != 0 || cdb[6] != 0 || cdb[9] != 0) {
+				return "a write with a protection field, a group or control bits";
+			}
+			lba = (uint64_t)cdb[2] << 24 | (uint64_t)cdb[3] << 16 | (uint64_t)cdb[4] << 8 | cdb[5];
+			blocks = (uint64_t)cdb[7] << 8 | cdb[8];
+		} else {
+			if ((cdb[1] & ~0x18u) != 0 || (cdb[14] & 0x1f) != 0 || cdb[15] != 0) {
+				return "a write with a protection field, a group or control bits";
+			}
+			lba = (uint64_t)cdb[2] << 56 | (uint64_t)cdb[3] << 48 | (uint64_t)cdb[4] << 40 |
+			    (uint64_t)cdb[5] << 32 | (uint64_t)cdb[6] << 24 | (uint64_t)cdb[7] << 16 |
+			    (uint64_t)cdb[8] << 8 | cdb[9];
+			blocks = (uint64_t)cdb[10] << 24 | (uint64_t)cdb[11] << 16 | (uint64_t)cdb[12] << 8 | cdb[13];
 		}
 		if (blocks == 0 || expected != blocks * BLOCK) {
 			return "a write whose length is not what the UPIU expects";
 		}
-		if (lba < first || lba >= end || blocks > end - lba) {
+		if (!hc_window_covers(wins, nwins, lun, lba, blocks)) {
 			return "a write outside the window";
 		}
 		return NULL;
 	case 0x35:      /* SYNCHRONIZE CACHE(10) */
+		lba = (uint64_t)cdb[2] << 24 | (uint64_t)cdb[3] << 16 | (uint64_t)cdb[4] << 8 | cdb[5];
+		blocks = (uint64_t)cdb[7] << 8 | cdb[8];
 		if (dd != UTRD_DD_NONE || expected != 0 || (upiu[1] & (UPIU_FLAG_READ | UPIU_FLAG_WRITE)) != 0) {
 			return "SYNCHRONIZE CACHE with data";
 		}
 		if (cdb[1] != 0 || cdb[6] != 0 || cdb[9] != 0) {
 			return "SYNCHRONIZE CACHE with flags, a group or control bits";
 		}
-		if (!(lba == 0 && blocks == 0) && (lba < first || lba >= end || blocks > end - lba)) {
+		if (!(lba == 0 && blocks == 0) && !hc_window_covers(wins, nwins, lun, lba, blocks)) {
 			return "SYNCHRONIZE CACHE outside the window";
 		}
 		return NULL;
 	default:
 		return "not a write on the list";
 	}
+}
+
+static const char *
+hc_write_refusal(const uint8_t *upiu, uint32_t dw0, uint8_t wlun, uint64_t first, uint64_t end)
+{
+	struct hc_write_window single = { .lun = wlun, .first = first, .end = end };
+
+	if (wlun >= 8 || end <= first) {
+		return "no window to write into";
+	}
+	return hc_write_refusal_wins(upiu, dw0, &single, 1);
 }
 
 static bool
@@ -393,7 +460,7 @@ ufshc_permitted(const uint8_t *upiu, uint32_t dw0)
 	if (why == NULL) {
 		return true;
 	}
-	wwhy = hc_write_refusal(upiu, dw0, hc_write_lun, hc_write_first, hc_write_end);
+	wwhy = hc_write_refusal_wins(upiu, dw0, hc_write_windows, hc_write_window_count);
 	if (wwhy == NULL) {
 		return true;
 	}
@@ -405,7 +472,7 @@ ufshc_permitted(const uint8_t *upiu, uint32_t dw0)
 }
 
 static void
-hc_make_read(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint32_t lba, uint32_t blocks)
+hc_make_read(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint64_t lba, uint32_t blocks)
 {
 	uint32_t bytes = blocks * BLOCK;
 
@@ -418,18 +485,34 @@ hc_make_read(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint32_t lba, uint32_t 
 	c->upiu[13] = (uint8_t)(bytes >> 16);
 	c->upiu[14] = (uint8_t)(bytes >> 8);
 	c->upiu[15] = (uint8_t)bytes;
-	c->upiu[16] = 0x28;                     /* READ(10) */
-	c->upiu[18] = (uint8_t)(lba >> 24);
-	c->upiu[19] = (uint8_t)(lba >> 16);
-	c->upiu[20] = (uint8_t)(lba >> 8);
-	c->upiu[21] = (uint8_t)lba;
-	c->upiu[23] = (uint8_t)(blocks >> 8);
-	c->upiu[24] = (uint8_t)blocks;
-	c->dw0 = UTRD_CT_UFS | UTRD_DD_IN;      /* no interrupt, no inline encryption */
+	if (lba > 0xffffffffULL || blocks > 0xffffu) {
+		c->upiu[16] = 0x88;             /* READ(16) */
+		c->upiu[18] = (uint8_t)(lba >> 56);
+		c->upiu[19] = (uint8_t)(lba >> 48);
+		c->upiu[20] = (uint8_t)(lba >> 40);
+		c->upiu[21] = (uint8_t)(lba >> 32);
+		c->upiu[22] = (uint8_t)(lba >> 24);
+		c->upiu[23] = (uint8_t)(lba >> 16);
+		c->upiu[24] = (uint8_t)(lba >> 8);
+		c->upiu[25] = (uint8_t)lba;
+		c->upiu[26] = (uint8_t)(blocks >> 24);
+		c->upiu[27] = (uint8_t)(blocks >> 16);
+		c->upiu[28] = (uint8_t)(blocks >> 8);
+		c->upiu[29] = (uint8_t)blocks;
+	} else {
+		c->upiu[16] = 0x28;             /* READ(10) */
+		c->upiu[18] = (uint8_t)(lba >> 24);
+		c->upiu[19] = (uint8_t)(lba >> 16);
+		c->upiu[20] = (uint8_t)(lba >> 8);
+		c->upiu[21] = (uint8_t)lba;
+		c->upiu[23] = (uint8_t)(blocks >> 8);
+		c->upiu[24] = (uint8_t)blocks;
+	}
+	c->dw0 = UTRD_CT_UFS | UTRD_DD_IN;
 }
 
 static void
-hc_make_write(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint32_t lba, uint32_t blocks)
+hc_make_write(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint64_t lba, uint32_t blocks)
 {
 	uint32_t bytes = blocks * BLOCK;
 
@@ -442,14 +525,86 @@ hc_make_write(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint32_t lba, uint32_t
 	c->upiu[13] = (uint8_t)(bytes >> 16);
 	c->upiu[14] = (uint8_t)(bytes >> 8);
 	c->upiu[15] = (uint8_t)bytes;
-	c->upiu[16] = 0x2a;                     /* WRITE(10) */
-	c->upiu[18] = (uint8_t)(lba >> 24);
-	c->upiu[19] = (uint8_t)(lba >> 16);
-	c->upiu[20] = (uint8_t)(lba >> 8);
-	c->upiu[21] = (uint8_t)lba;
-	c->upiu[23] = (uint8_t)(blocks >> 8);
-	c->upiu[24] = (uint8_t)blocks;
+	if (lba > 0xffffffffULL || blocks > 0xffffu) {
+		c->upiu[16] = 0x8a;             /* WRITE(16) */
+		c->upiu[18] = (uint8_t)(lba >> 56);
+		c->upiu[19] = (uint8_t)(lba >> 48);
+		c->upiu[20] = (uint8_t)(lba >> 40);
+		c->upiu[21] = (uint8_t)(lba >> 32);
+		c->upiu[22] = (uint8_t)(lba >> 24);
+		c->upiu[23] = (uint8_t)(lba >> 16);
+		c->upiu[24] = (uint8_t)(lba >> 8);
+		c->upiu[25] = (uint8_t)lba;
+		c->upiu[26] = (uint8_t)(blocks >> 24);
+		c->upiu[27] = (uint8_t)(blocks >> 16);
+		c->upiu[28] = (uint8_t)(blocks >> 8);
+		c->upiu[29] = (uint8_t)blocks;
+	} else {
+		c->upiu[16] = 0x2a;             /* WRITE(10) */
+		c->upiu[18] = (uint8_t)(lba >> 24);
+		c->upiu[19] = (uint8_t)(lba >> 16);
+		c->upiu[20] = (uint8_t)(lba >> 8);
+		c->upiu[21] = (uint8_t)lba;
+		c->upiu[23] = (uint8_t)(blocks >> 8);
+		c->upiu[24] = (uint8_t)blocks;
+	}
 	c->dw0 = UTRD_CT_UFS | UTRD_DD_OUT;
+}
+
+static void
+hc_make_inquiry(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint8_t alloc_len)
+{
+	bzero(c, sizeof(*c));
+	c->upiu[0] = UPIU_COMMAND;
+	c->upiu[1] = UPIU_FLAG_READ;
+	c->upiu[2] = lun;
+	c->upiu[3] = tag;
+	c->upiu[15] = alloc_len;
+	c->upiu[16] = 0x12;                     /* INQUIRY */
+	c->upiu[20] = alloc_len;
+	c->dw0 = UTRD_CT_UFS | UTRD_DD_IN;
+}
+
+static void
+hc_make_read_cap16(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint8_t alloc_len)
+{
+	bzero(c, sizeof(*c));
+	c->upiu[0] = UPIU_COMMAND;
+	c->upiu[1] = UPIU_FLAG_READ;
+	c->upiu[2] = lun;
+	c->upiu[3] = tag;
+	c->upiu[15] = alloc_len;
+	c->upiu[16] = 0x9e;                     /* SERVICE ACTION IN(16) */
+	c->upiu[17] = 0x10;                     /* READ CAPACITY(16) */
+	c->upiu[29] = alloc_len;
+	c->dw0 = UTRD_CT_UFS | UTRD_DD_IN;
+}
+
+static void
+hc_make_read_cap10(struct hc_cmd *c, uint8_t lun, uint8_t tag)
+{
+	bzero(c, sizeof(*c));
+	c->upiu[0] = UPIU_COMMAND;
+	c->upiu[1] = UPIU_FLAG_READ;
+	c->upiu[2] = lun;
+	c->upiu[3] = tag;
+	c->upiu[15] = 8;
+	c->upiu[16] = 0x25;                     /* READ CAPACITY(10) */
+	c->dw0 = UTRD_CT_UFS | UTRD_DD_IN;
+}
+
+static void
+hc_make_request_sense(struct hc_cmd *c, uint8_t lun, uint8_t tag, uint8_t alloc_len)
+{
+	bzero(c, sizeof(*c));
+	c->upiu[0] = UPIU_COMMAND;
+	c->upiu[1] = UPIU_FLAG_READ;
+	c->upiu[2] = lun;
+	c->upiu[3] = tag;
+	c->upiu[15] = alloc_len;
+	c->upiu[16] = 0x03;                     /* REQUEST SENSE */
+	c->upiu[20] = alloc_len;
+	c->dw0 = UTRD_CT_UFS | UTRD_DD_IN;
 }
 
 static void
@@ -593,8 +748,9 @@ static int
 hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes)
 {
 	uint32_t n = 0, back[8];
+	uint32_t dw0 = hc_irq_active ? (c->dw0 | UTRD_I) : c->dw0;
 
-	if (!ufshc_permitted(c->upiu, c->dw0)) {
+	if (!ufshc_permitted(c->upiu, dw0)) {
 		return EPERM;
 	}
 	hc_put(s->ucd, c->upiu, sizeof(c->upiu));
@@ -611,7 +767,7 @@ hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes)
 		prd[2] = 0;
 		prd[3] = len - 1;
 	}
-	s->utrd[0] = c->dw0;
+	s->utrd[0] = dw0;
 	s->utrd[1] = 0;
 	s->utrd[2] = OCS_INVALID;
 	s->utrd[3] = 0;
@@ -623,7 +779,7 @@ hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes)
 	for (int i = 0; i < 8; i++) {
 		back[i] = s->ucd[i];
 	}
-	if (memcmp(back, c->upiu, sizeof(back)) != 0 || s->utrd[0] != c->dw0 ||
+	if (memcmp(back, c->upiu, sizeof(back)) != 0 || s->utrd[0] != dw0 ||
 	    !ufshc_permitted((const uint8_t *)back, s->utrd[0])) {
 		hc_say("ufs: native: slot %u does not hold what was put in it: not rung\n", s->number);
 		hc_refused++;
@@ -632,7 +788,7 @@ hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes)
 	return 0;
 }
 
-/* The doorbell: only while this kernel's list is the one in, running, and the loader not taking it back */
+/* The doorbell: only while this kernel's list is the one in, running, and (in UEFI-coop mode) loader not taking it back */
 static int
 hc_ring(struct hc_slot *s)
 {
@@ -642,7 +798,8 @@ hc_ring(struct hc_slot *s)
 
 	lck_mtx_lock(&hc_lock);
 	istate = ml_set_interrupts_enabled(FALSE);
-	ok = hc_in && (hc_proven || s->number == SLOT_PROOF) && !hc_closed && !hc_dead && *hc_loader.take_back == 0 &&
+	ok = hc_in && (hc_proven || s->number == SLOT_PROOF) && !hc_closed && !hc_dead &&
+	    (hc_standalone || *hc_loader.take_back == 0) &&
 	    hc_read(UFSHC_UTRLBA) == hc_list_lo && hc_read(UFSHC_UTRLBAU) == hc_list_hi &&
 	    (hc_read(UFSHC_UTRLRSR) & 1) != 0 && (hc_read(UFSHC_UTRLDBR) & bit) == 0;
 	if (ok) {
@@ -745,6 +902,30 @@ hc_poller(__unused void *arg, __unused wait_result_t wr)
  * one at a time, and the one asking waits for each: asleep, the poller's wake-up and its own came to milliseconds a
  * request under iOS's load (a 4 KB read 7 ms, against the tenth of that the flash takes) -- they look longer.
  */
+static void
+hc_isr(__unused void *context, __unused uint32_t intid)
+{
+	uint32_t is = hc_read(UFSHC_IS);
+	uint32_t db = hc_read(UFSHC_UTRLDBR);
+	uint32_t waiting = __atomic_load_n(&hc_irq_waiting, __ATOMIC_ACQUIRE);
+	uint32_t done = waiting & ~db;
+
+	if (is != 0) {
+		hc_write(UFSHC_IS, is);
+	}
+	hc_irq_count++;
+	if (is & IS_FATAL) {
+		/* Wake all sleeping waiters so they notice the fault promptly. */
+		done = waiting;
+	}
+	if (done != 0) {
+		__atomic_fetch_and(&hc_irq_waiting, ~done, __ATOMIC_ACQ_REL);
+		for (uint32_t m = done; m != 0; m &= m - 1) {
+			wakeup(&hc_slots[__builtin_ctz(m)]);
+		}
+	}
+}
+
 static int
 hc_complete_spin(struct hc_slot *s, const char *what, bool tur, uint32_t spin_us)
 {
@@ -760,29 +941,56 @@ hc_complete_spin(struct hc_slot *s, const char *what, bool tur, uint32_t spin_us
 		__builtin_arm_yield();
 	}
 	if (hc_read(UFSHC_UTRLDBR) & bit) {
-		struct timespec second = { 1, 0 };
+		if (hc_irq_active) {
+			struct timespec slice = { 0, 50000000 }; /* 50 ms fallback if IRQ wakeup raced */
 
-		lck_mtx_lock(&hc_lock);
-		hc_sleeps++;
-		hc_waiting |= bit;
-		if (hc_poller_asleep) {
-			wakeup((void *)&hc_waiting);
-		}
-		while ((hc_done & bit) == 0) {
-			(void)msleep(s, &hc_lock, PRIBIO, "ufshc-io", &second);
-			us = hc_us_since(started);
-			if ((hc_done & bit) == 0 && us > TIMEOUT_MS * 1000ULL) {
-				hc_waiting &= ~bit;
-				lck_mtx_unlock(&hc_lock);
-				hc_say("ufs: native: slot %u (%s) not done in %u s (doorbell %08x, IS %08x, HCS %08x): "
-				    "this path is off from now on\n", s->number, what, TIMEOUT_MS / 1000, hc_read(UFSHC_UTRLDBR),
-				    hc_read(UFSHC_IS), hc_read(UFSHC_HCS));
-				hc_off();
-				return ETIMEDOUT;
+			lck_mtx_lock(&hc_lock);
+			hc_sleeps++;
+			__atomic_fetch_or(&hc_irq_waiting, bit, __ATOMIC_RELEASE);
+			while ((hc_read(UFSHC_UTRLDBR) & bit) != 0) {
+				us = hc_us_since(started);
+				if (us > TIMEOUT_MS * 1000ULL || (hc_read(UFSHC_IS) & IS_FATAL)) {
+					bool fatal = (hc_read(UFSHC_IS) & IS_FATAL) != 0;
+
+					__atomic_fetch_and(&hc_irq_waiting, ~bit, __ATOMIC_ACQ_REL);
+					lck_mtx_unlock(&hc_lock);
+					hc_say("ufs: native: slot %u (%s) failed/timed out (doorbell %08x, IS %08x, HCS %08x)\n",
+					    s->number, what, hc_read(UFSHC_UTRLDBR), hc_read(UFSHC_IS), hc_read(UFSHC_HCS));
+					hc_write(UFSHC_UTRLCLR, ~bit);
+					if (fatal) {
+						hc_write(UFSHC_IS, IS_FATAL);
+					}
+					return fatal ? EIO : ETIMEDOUT;
+				}
+				(void)msleep(s, &hc_lock, PRIBIO, "ufshc-irq", &slice);
 			}
+			__atomic_fetch_and(&hc_irq_waiting, ~bit, __ATOMIC_ACQ_REL);
+			lck_mtx_unlock(&hc_lock);
+		} else {
+			struct timespec second = { 1, 0 };
+
+			lck_mtx_lock(&hc_lock);
+			hc_sleeps++;
+			hc_waiting |= bit;
+			if (hc_poller_asleep) {
+				wakeup((void *)&hc_waiting);
+			}
+			while ((hc_done & bit) == 0) {
+				(void)msleep(s, &hc_lock, PRIBIO, "ufshc-io", &second);
+				us = hc_us_since(started);
+				if ((hc_done & bit) == 0 && us > TIMEOUT_MS * 1000ULL) {
+					hc_waiting &= ~bit;
+					lck_mtx_unlock(&hc_lock);
+					hc_say("ufs: native: slot %u (%s) not done in %u s (doorbell %08x, IS %08x, HCS %08x): "
+					    "this path is off from now on\n", s->number, what, TIMEOUT_MS / 1000,
+					    hc_read(UFSHC_UTRLDBR), hc_read(UFSHC_IS), hc_read(UFSHC_HCS));
+					hc_off();
+					return ETIMEDOUT;
+				}
+			}
+			hc_done &= ~bit;
+			lck_mtx_unlock(&hc_lock);
 		}
-		hc_done &= ~bit;
-		lck_mtx_unlock(&hc_lock);
 	}
 	darwin_barrier();
 	os_atomic_add(&hc_polls, polls, relaxed);
@@ -884,7 +1092,8 @@ ufshc_read_spin(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len, uint32
 {
 	struct {
 		struct hc_slot *slot;
-		uint32_t lba, blocks, skip, take;
+		uint64_t lba;
+		uint32_t blocks, skip, take;
 		uint8_t *to;
 	} q[SLOTS];
 	uint32_t head = 0, tail = 0, per = hc_slot_buffer / BLOCK;
@@ -911,16 +1120,11 @@ ufshc_read_spin(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len, uint32
 			if (blocks > per) {
 				blocks = per;
 			}
-			if (first + blocks > 0xffffffffULL) {
-				hc_give(s);
-				error = EINVAL;
-				break;
-			}
 			take = blocks * BLOCK - skip;
 			if (take > len) {
 				take = len;
 			}
-			hc_make_read(&c, lun, (uint8_t)s->number, (uint32_t)first, (uint32_t)blocks);
+			hc_make_read(&c, lun, (uint8_t)s->number, first, (uint32_t)blocks);
 			/* nothing of the buffer is left in a cache to be written back over what the controller writes */
 			FlushPoC_DcacheRegion((vm_offset_t)s->data, (size_t)blocks * BLOCK);
 			e = hc_place(s, &c, (uint32_t)blocks * BLOCK);
@@ -937,7 +1141,7 @@ ufshc_read_spin(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len, uint32
 				break;
 			}
 			q[tail % SLOTS].slot = s;
-			q[tail % SLOTS].lba = (uint32_t)first;
+			q[tail % SLOTS].lba = first;
 			q[tail % SLOTS].blocks = (uint32_t)blocks;
 			q[tail % SLOTS].skip = (uint32_t)skip;
 			q[tail % SLOTS].take = (uint32_t)take;
@@ -950,10 +1154,10 @@ ufshc_read_spin(uint8_t lun, uint64_t offset, uint8_t *dst, uint64_t len, uint32
 		/* the oldest one done, copied out, its slot free again */
 		if (head != tail) {
 			typeof(q[0]) *e = &q[head % SLOTS];
-			char what[48];
+			char what[64];
 			int r;
 
-			snprintf(what, sizeof(what), "LUN %u, blocks %u..%u", lun, e->lba, e->lba + e->blocks - 1);
+			snprintf(what, sizeof(what), "LUN %u, blocks %llu..%llu", lun, e->lba, e->lba + e->blocks - 1);
 			r = hc_complete_spin(e->slot, what, false, spin_us);
 			if (r == 0) {
 				FlushPoC_DcacheRegion((vm_offset_t)e->slot->data, (size_t)e->blocks * BLOCK);
@@ -983,13 +1187,18 @@ hc_write_selftest(void)
 {
 	static const struct {
 		uint8_t flags, lun, op, cdb1;
-		uint32_t lba, blocks, expected, dd;
+		uint64_t lba;
+		uint32_t blocks, expected, dd;
 		bool pass;
 		const char *what;
 	} cases[] = {
 		{ UPIU_FLAG_WRITE, 0, 0x2a, 0, 1000, 1, 4096, UTRD_DD_OUT, true, "WRITE(10) of the window's first block" },
 		{ UPIU_FLAG_WRITE, 0, 0x2a, 0, 1999, 1, 4096, UTRD_DD_OUT, true, "WRITE(10) of the window's last block" },
 		{ UPIU_FLAG_WRITE, 0, 0x2a, 0x08, 1500, 64, 64 * 4096, UTRD_DD_OUT, true, "WRITE(10) with FUA" },
+		{ UPIU_FLAG_WRITE, 0, 0x8a, 0, 1000, 1, 4096, UTRD_DD_OUT, true, "WRITE(16) inside the window" },
+		{ UPIU_FLAG_WRITE, 0, 0x8a, 0, 999, 1, 4096, UTRD_DD_OUT, false, "WRITE(16) before the window" },
+		{ UPIU_FLAG_WRITE, 0, 0x8a, 0, 2000, 1, 4096, UTRD_DD_OUT, false, "WRITE(16) after the window" },
+		{ UPIU_FLAG_WRITE, 0, 0x8a, 0, 1000, 2, 4096, UTRD_DD_OUT, false, "WRITE(16) with wrong expected bytes" },
 		{ 0, 0, 0x35, 0, 0, 0, 0, UTRD_DD_NONE, true, "SYNCHRONIZE CACHE(10) of the unit" },
 		{ 0, 0, 0x35, 0, 1200, 10, 0, UTRD_DD_NONE, true, "SYNCHRONIZE CACHE(10) of blocks in the window" },
 		{ UPIU_FLAG_WRITE, 0, 0x2a, 0, 999, 1, 4096, UTRD_DD_OUT, false, "WRITE(10) of the block before the window" },
@@ -1008,7 +1217,6 @@ hc_write_selftest(void)
 		{ UPIU_FLAG_READ, 0, 0x2a, 0, 1000, 1, 4096, UTRD_DD_OUT, false, "WRITE(10) with only the R flag" },
 		{ UPIU_FLAG_WRITE, 0, 0x2a, 0, 1000, 1, 4096, UTRD_DD_IN, false, "WRITE(10) with data from the device" },
 		{ UPIU_FLAG_WRITE, 0, 0x2a, 0, 1000, 1, 4096, UTRD_DD_MASK, false, "WRITE(10) with direction 3" },
-		{ UPIU_FLAG_WRITE, 0, 0x8a, 0, 1000, 1, 4096, UTRD_DD_OUT, false, "WRITE(16)" },
 		{ UPIU_FLAG_WRITE, 0, 0x42, 0, 0, 0, 24, UTRD_DD_OUT, false, "UNMAP" },
 		{ UPIU_FLAG_WRITE, 0, 0x41, 0, 1000, 1, 4096, UTRD_DD_OUT, false, "WRITE SAME(10)" },
 		{ UPIU_FLAG_WRITE, 0, 0x3b, 0, 0, 0, 4096, UTRD_DD_OUT, false, "WRITE BUFFER" },
@@ -1033,12 +1241,27 @@ hc_write_selftest(void)
 		upiu[15] = (uint8_t)cases[i].expected;
 		upiu[16] = cases[i].op;
 		upiu[17] = cases[i].cdb1;
-		upiu[18] = (uint8_t)(cases[i].lba >> 24);
-		upiu[19] = (uint8_t)(cases[i].lba >> 16);
-		upiu[20] = (uint8_t)(cases[i].lba >> 8);
-		upiu[21] = (uint8_t)cases[i].lba;
-		upiu[23] = (uint8_t)(cases[i].blocks >> 8);
-		upiu[24] = (uint8_t)cases[i].blocks;
+		if (cases[i].op == 0x8a) {
+			upiu[18] = (uint8_t)(cases[i].lba >> 56);
+			upiu[19] = (uint8_t)(cases[i].lba >> 48);
+			upiu[20] = (uint8_t)(cases[i].lba >> 40);
+			upiu[21] = (uint8_t)(cases[i].lba >> 32);
+			upiu[22] = (uint8_t)(cases[i].lba >> 24);
+			upiu[23] = (uint8_t)(cases[i].lba >> 16);
+			upiu[24] = (uint8_t)(cases[i].lba >> 8);
+			upiu[25] = (uint8_t)cases[i].lba;
+			upiu[26] = (uint8_t)(cases[i].blocks >> 24);
+			upiu[27] = (uint8_t)(cases[i].blocks >> 16);
+			upiu[28] = (uint8_t)(cases[i].blocks >> 8);
+			upiu[29] = (uint8_t)cases[i].blocks;
+		} else {
+			upiu[18] = (uint8_t)(cases[i].lba >> 24);
+			upiu[19] = (uint8_t)(cases[i].lba >> 16);
+			upiu[20] = (uint8_t)(cases[i].lba >> 8);
+			upiu[21] = (uint8_t)cases[i].lba;
+			upiu[23] = (uint8_t)(cases[i].blocks >> 8);
+			upiu[24] = (uint8_t)cases[i].blocks;
+		}
 		passed = hc_write_refusal(upiu, UTRD_CT_UFS | cases[i].dd, 0, 1000, 2000) == NULL;
 		if (passed != cases[i].pass) {
 			hc_say("ufs: native: the write list %s %s\n", passed ? "LETS THROUGH" : "refuses", cases[i].what);
@@ -1050,69 +1273,99 @@ hc_write_selftest(void)
 			right = false;
 		}
 	}
-	/* no window: nothing passes */
+	/* no window: nothing passes; plus 64-bit WRITE(16) and multi-window checks */
 	{
 		struct hc_cmd c;
+		struct hc_write_window wins[2] = {
+			{ .lun = 0, .first = 1000, .end = 2000 },
+			{ .lun = 0, .first = 0x100000000ULL, .end = 0x100000400ULL },
+		};
 
 		hc_make_write(&c, 0, 1, 1000, 1);
-		right &= hc_write_refusal(c.upiu, c.dw0, 0, 1000, 2000) == NULL;
+		right &= hc_write_refusal_wins(c.upiu, c.dw0, wins, 2) == NULL;
 		right &= hc_write_refusal(c.upiu, c.dw0, 0xff, 1000, 2000) != NULL;
 		right &= hc_write_refusal(c.upiu, c.dw0, 0, 0, 0) != NULL;
 		hc_make_write(&c, 0, 1, 2000, 1);
-		right &= hc_write_refusal(c.upiu, c.dw0, 0, 1000, 2000) != NULL;
+		right &= hc_write_refusal_wins(c.upiu, c.dw0, wins, 2) != NULL;
+		hc_make_write(&c, 0, 1, 0x100000100ULL, 4);
+		right &= hc_write_refusal_wins(c.upiu, c.dw0, wins, 2) == NULL;
+		hc_make_write(&c, 0, 1, 0x100000500ULL, 4);
+		right &= hc_write_refusal_wins(c.upiu, c.dw0, wins, 2) != NULL;
 		hc_make_sync(&c, 0, 1);
-		right &= hc_write_refusal(c.upiu, c.dw0, 0, 1000, 2000) == NULL;
+		right &= hc_write_refusal_wins(c.upiu, c.dw0, wins, 2) == NULL;
 		hc_make_sync(&c, 1, 1);
-		right &= hc_write_refusal(c.upiu, c.dw0, 0, 1000, 2000) != NULL;
+		right &= hc_write_refusal_wins(c.upiu, c.dw0, wins, 2) != NULL;
 	}
 	hc_say("ufs: native: the write list tried on %u commands made up and never sent, against a window made up: %s\n",
-	    (unsigned)(sizeof(cases) / sizeof(cases[0])) + 6, right ? "as it should" : "WRONG");
+	    (unsigned)(sizeof(cases) / sizeof(cases[0])) + 8, right ? "as it should" : "WRONG");
 	return right;
 }
 
 /*
- * The window writes may go to: LBAs [first, end) of logical unit lun. Once for the run: a second call is refused
- * unless it asks for the very same window. 0, or EPERM (the list's self-test went wrong, or another window).
+ * Register an allowed write window [first, end) on LUN lun. Up to MAX_WRITE_WINDOWS partitions
+ * (e.g. darwin_root + darwin_var) may be opened once for writing; Android/firmware partitions stay blocked.
  */
 int
-ufshc_set_write_window(uint8_t lun, uint64_t first, uint64_t end)
+ufshc_add_write_window(uint8_t lun, uint64_t first, uint64_t end)
 {
-	if (lun >= 8 || end <= first || end > 0x100000000ULL) {
+	if (lun >= 8 || end <= first) {
 		return EINVAL;
 	}
-	if (hc_write_end != 0) {
-		return hc_write_lun == lun && hc_write_first == first && hc_write_end == end ? 0 : EPERM;
+	for (uint32_t i = 0; i < hc_write_window_count; i++) {
+		if (hc_write_windows[i].lun == lun && hc_write_windows[i].first == first &&
+		    hc_write_windows[i].end == end) {
+			return 0;
+		}
 	}
-	if (!hc_write_selftest()) {
+	if (hc_write_window_count >= MAX_WRITE_WINDOWS) {
+		return ENOSPC;
+	}
+	if (hc_write_window_count == 0 && !hc_write_selftest()) {
 		hc_say("ufs: native: no window for writes: the write list is wrong\n");
 		return EPERM;
 	}
 	lck_mtx_lock(&hc_lock);
-	hc_write_lun = lun;
-	hc_write_first = first;
-	hc_write_end = end;
+	if (hc_write_window_count == 0) {
+		hc_write_lun = lun;
+		hc_write_first = first;
+		hc_write_end = end;
+	}
+	hc_write_windows[hc_write_window_count++] = (struct hc_write_window){
+		.lun = lun, .first = first, .end = end,
+	};
 	lck_mtx_unlock(&hc_lock);
-	hc_say("ufs: native: writes may go to LUN %u, blocks %llu..%llu (%llu MB), and nowhere else\n", lun, first, end - 1,
+	hc_say("ufs: native: writes may go to LUN %u, blocks %llu..%llu (%llu MB)\n", lun, first, end - 1,
 	    (end - first) * BLOCK >> 20);
 	return 0;
+}
+
+/* Single-window compatibility wrapper: registers the first window or checks it matches. */
+int
+ufshc_set_write_window(uint8_t lun, uint64_t first, uint64_t end)
+{
+	if (hc_write_window_count != 0) {
+		return hc_write_lun == lun && hc_write_first == first && hc_write_end == end ? 0 : EPERM;
+	}
+	return ufshc_add_write_window(lun, first, end);
 }
 
 bool
 ufshc_can_write(void)
 {
-	return hc_usable && hc_in && !hc_dead && !hc_closed && hc_write_end != 0;
+	return hc_usable && hc_in && !hc_dead && !hc_closed && hc_write_window_count != 0;
 }
 
 /*
  * Whole blocks [offset, offset + len) of logical unit lun written from src: a slot's buffer at a time, as many
  * slots in flight as are free; each one's command made, judged by both lists, put in the slot and rung -- it
- * must be inside the window, or it goes nowhere.
+ * must be inside a registered window, or it goes nowhere.
  */
 int
 ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len)
 {
 	struct hc_slot *q[SLOTS];
-	uint32_t qlba[SLOTS], qblocks[SLOTS];
+	uint64_t qlba[SLOTS];
+	uint32_t qblocks[SLOTS];
 	uint32_t head = 0, tail = 0, per = hc_slot_buffer / BLOCK;
 	uint64_t started = mach_absolute_time();
 	int error = 0;
@@ -1139,15 +1392,10 @@ ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len)
 			if (blocks > per) {
 				blocks = per;
 			}
-			if (first + blocks > 0xffffffffULL) {
-				hc_give(s);
-				error = EINVAL;
-				break;
-			}
 			memcpy(s->data, src, (size_t)blocks * BLOCK);
 			/* out of this core's cache before the controller reads it */
 			FlushPoC_DcacheRegion((vm_offset_t)s->data, (size_t)blocks * BLOCK);
-			hc_make_write(&c, lun, (uint8_t)s->number, (uint32_t)first, (uint32_t)blocks);
+			hc_make_write(&c, lun, (uint8_t)s->number, first, (uint32_t)blocks);
 			e = hc_place(s, &c, (uint32_t)blocks * BLOCK);
 			if (e == 0) {
 				e = hc_ring(s);
@@ -1158,7 +1406,7 @@ ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len)
 				break;
 			}
 			q[tail % SLOTS] = s;
-			qlba[tail % SLOTS] = (uint32_t)first;
+			qlba[tail % SLOTS] = first;
 			qblocks[tail % SLOTS] = (uint32_t)blocks;
 			tail++;
 			offset += blocks * BLOCK;
@@ -1166,10 +1414,10 @@ ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len)
 			len -= blocks * BLOCK;
 		}
 		if (head != tail) {
-			char what[56];
+			char what[64];
 			int r;
 
-			snprintf(what, sizeof(what), "a write of LUN %u, blocks %u..%u", lun, qlba[head % SLOTS],
+			snprintf(what, sizeof(what), "a write of LUN %u, blocks %llu..%llu", lun, qlba[head % SLOTS],
 			    qlba[head % SLOTS] + qblocks[head % SLOTS] - 1);
 			r = hc_complete_spin(q[head % SLOTS], what, false, 2000);
 			if (r == 0) {
@@ -1360,6 +1608,9 @@ ufshc_switch_in(bool prove)
 	if (!hc_usable || hc_dead || hc_closed) {
 		return ENXIO;
 	}
+	if (hc_standalone) {
+		return hc_in ? 0 : ENXIO;
+	}
 	lck_mtx_lock(&hc_lock);
 	if (hc_in) {
 		lck_mtx_unlock(&hc_lock);
@@ -1459,6 +1710,10 @@ ufshc_switch_out(const char *why)
 	uint64_t started;
 	boolean_t istate;
 
+	if (hc_standalone) {
+		return 0;
+	}
+
 	lck_mtx_lock(&hc_lock);
 	if (!hc_in) {
 		lck_mtx_unlock(&hc_lock);
@@ -1550,6 +1805,381 @@ SYSCTL_QUAD(_kern_darwin, OID_AUTO, ufs_native_write_errors, CTLFLAG_RD | CTLFLA
     "writes that failed");
 
 /* ---- the probe ---- */
+
+/* ---- standalone initialization and SCSI LUN probing (no UEFI / loader dependency) ---- */
+
+bool
+ufshc_is_standalone(void)
+{
+	return hc_standalone;
+}
+
+static bool
+hc_wait_reg(uint32_t reg, uint32_t mask, uint32_t want, uint32_t timeout_us)
+{
+	uint64_t t = mach_absolute_time();
+
+	while ((hc_read(reg) & mask) != want) {
+		if (hc_us_since(t) >= timeout_us) {
+			return false;
+		}
+		__builtin_arm_yield();
+	}
+	return true;
+}
+
+static int
+hc_uic_linkstartup(void)
+{
+	uint32_t status;
+
+	hc_write(UFSHC_IS, IS_UCCS);
+	hc_write(UFSHC_UICCMDARG1, 0);
+	hc_write(UFSHC_UICCMDARG2, 0);
+	hc_write(UFSHC_UICCMDARG3, 0);
+	hc_write(UFSHC_UICCMD, UIC_DME_LINKSTARTUP);
+	if (!hc_wait_reg(UFSHC_IS, IS_UCCS, IS_UCCS, 1000000)) {
+		return ETIMEDOUT;
+	}
+	hc_write(UFSHC_IS, IS_UCCS);
+	status = hc_read(UFSHC_UICCMDARG2) & 0xff;
+	return status == 0 ? 0 : EIO;
+}
+
+/* Issue one synchronous SCSI command (e.g. during LUN discovery), returning SCSI status & sense safely. */
+static int
+hc_scsi_cmd(uint8_t lun, const struct hc_cmd *c, uint32_t dma_bytes, uint8_t *out, uint32_t out_len,
+    uint8_t *scsi_status, uint8_t *sense_key)
+{
+	struct hc_slot *s = hc_take(true);
+	volatile const uint8_t *r;
+	uint32_t bit, ocs, moved;
+	uint64_t started;
+	int e;
+
+	if (scsi_status != NULL) {
+		*scsi_status = 0;
+	}
+	if (sense_key != NULL) {
+		*sense_key = 0;
+	}
+	if (s == NULL) {
+		return ENXIO;
+	}
+	if (dma_bytes > 0) {
+		bzero(s->data, dma_bytes);
+		FlushPoC_DcacheRegion((vm_offset_t)s->data, dma_bytes);
+	}
+	e = hc_place(s, c, dma_bytes);
+	if (e == 0) {
+		e = hc_ring(s);
+	}
+	if (e != 0) {
+		hc_give(s);
+		return e;
+	}
+	bit = 1u << s->number;
+	started = mach_absolute_time();
+	while (hc_read(UFSHC_UTRLDBR) & bit) {
+		if (hc_us_since(started) > TIMEOUT_MS * 1000ULL) {
+			hc_write(UFSHC_UTRLCLR, ~bit);
+			hc_say("ufs: standalone: SCSI op %02x on LUN %u timed out\n", c->upiu[16], lun);
+			return ETIMEDOUT;
+		}
+		__builtin_arm_yield();
+	}
+	darwin_barrier();
+	ocs = s->utrd[2] & 0xff;
+	r = (volatile const uint8_t *)s->ucd + UCD_RESPONSE;
+	if (ocs != OCS_SUCCESS || (r[0] & 0x3f) != UPIU_RESPONSE || r[3] != s->number || r[6] != 0) {
+		hc_say("ufs: standalone: LUN %u op %02x: OCS %x resp %02x/%02x\n", lun, c->upiu[16], ocs, r[0], r[6]);
+		hc_give(s);
+		return EIO;
+	}
+	if (scsi_status != NULL) {
+		*scsi_status = r[7];
+	}
+	if (sense_key != NULL && r[7] == 0x02) {
+		*sense_key = r[34 + 2] & 0x0f;
+	}
+	if (r[7] != 0) {
+		hc_give(s);
+		return r[7] == 0x02 ? EAGAIN : EIO;
+	}
+	if (out != NULL && out_len > 0 && dma_bytes > 0) {
+		FlushPoC_DcacheRegion((vm_offset_t)s->data, dma_bytes);
+		moved = dma_bytes;
+		if (r[1] & UPIU_FLAG_UNDERFLOW) {
+			uint32_t res = (uint32_t)r[12] << 24 | (uint32_t)r[13] << 16 | (uint32_t)r[14] << 8 | r[15];
+
+			moved = res < moved ? moved - res : 0;
+		}
+		if (moved > out_len) {
+			moved = out_len;
+		}
+		memcpy(out, s->data, moved);
+	}
+	hc_give(s);
+	return 0;
+}
+
+int
+ufshc_probe_lun(uint8_t lun, struct ufshc_lun_info *info)
+{
+	struct hc_cmd c;
+	uint8_t buf[64];
+	uint8_t status = 0, skey = 0;
+	uint64_t last_lba = 0;
+	uint32_t blk_sz = 0;
+	int e = 0;
+
+	if (lun >= 8 || info == NULL) {
+		return EINVAL;
+	}
+	bzero(info, sizeof(*info));
+	if (!hc_usable || !hc_in || hc_dead || hc_closed) {
+		return ENXIO;
+	}
+	/* Step 1: TEST UNIT READY with UNIT ATTENTION / NOT READY handling and REQUEST SENSE. */
+	for (int attempt = 0; attempt < 5; attempt++) {
+		hc_make_tur(&c, lun, 1);
+		e = hc_scsi_cmd(lun, &c, 0, NULL, 0, &status, &skey);
+		if (e == 0) {
+			break;
+		}
+		if (e == EAGAIN && status == 0x02) {
+			if (skey == 0) {
+				hc_make_request_sense(&c, lun, 1, 18);
+				(void)hc_scsi_cmd(lun, &c, 4096, buf, 18, NULL, NULL);
+				skey = buf[2] & 0x0f;
+			}
+			if (skey == 0x06 || skey == 0x02 || skey == 0x00) {
+				continue;
+			}
+			if (skey == 0x05) {
+				return ENODEV;  /* ILLEGAL REQUEST / invalid LUN */
+			}
+		}
+		return e;
+	}
+	if (e != 0) {
+		return e;
+	}
+	/* Step 2: INQUIRY (36 bytes): confirm direct-access LUN and grab vendor/product strings. */
+	bzero(buf, sizeof(buf));
+	hc_make_inquiry(&c, lun, 1, 36);
+	if ((e = hc_scsi_cmd(lun, &c, 4096, buf, 36, &status, &skey)) != 0) {
+		return e;
+	}
+	if (((buf[0] >> 5) & 7) != 0 || (buf[0] & 0x1f) != 0x00) {
+		return ENODEV;
+	}
+	memcpy(info->vendor, buf + 8, 8);
+	memcpy(info->product, buf + 16, 16);
+	memcpy(info->rev, buf + 32, 4);
+	/* Step 3: READ CAPACITY(16), falling back to READ CAPACITY(10) on older/emulated units. */
+	bzero(buf, sizeof(buf));
+	hc_make_read_cap16(&c, lun, 1, 32);
+	e = hc_scsi_cmd(lun, &c, 4096, buf, 32, &status, &skey);
+	if (e == 0) {
+		last_lba = (uint64_t)buf[0] << 56 | (uint64_t)buf[1] << 48 | (uint64_t)buf[2] << 40 |
+		    (uint64_t)buf[3] << 32 | (uint64_t)buf[4] << 24 | (uint64_t)buf[5] << 16 |
+		    (uint64_t)buf[6] << 8 | buf[7];
+		blk_sz = (uint32_t)buf[8] << 24 | (uint32_t)buf[9] << 16 | (uint32_t)buf[10] << 8 | buf[11];
+	} else {
+		hc_make_read_cap10(&c, lun, 1);
+		e = hc_scsi_cmd(lun, &c, 4096, buf, 8, &status, &skey);
+		if (e != 0) {
+			return e;
+		}
+		last_lba = (uint64_t)((uint32_t)buf[0] << 24 | (uint32_t)buf[1] << 16 | (uint32_t)buf[2] << 8 | buf[3]);
+		blk_sz = (uint32_t)buf[4] << 24 | (uint32_t)buf[5] << 16 | (uint32_t)buf[6] << 8 | buf[7];
+	}
+	if (blk_sz != BLOCK) {
+		return EINVAL;
+	}
+	info->present = true;
+	info->block_size = blk_sz;
+	info->blocks = last_lba + 1;
+	return 0;
+}
+
+bool
+ufshc_init_standalone(uint64_t phys_addr, uint32_t spi_irq)
+{
+	uint32_t cap, ver, hce, hcs, slots = 31, poll = 0;
+	uint32_t ucd_stride, tm_off, ucd_off, total_bytes;
+	vm_offset_t dma_va = 0, area;
+	uint64_t dma_pa;
+
+	if (!hc_whitelist_selftest()) {
+		return false;
+	}
+	if (phys_addr == 0 || (phys_addr & 0xfff)) {
+		hc_say("ufs: standalone: invalid host controller address %llx\n", phys_addr);
+		return false;
+	}
+	PE_parse_boot_argn("ufs_native_buffer", &hc_slot_buffer, sizeof(hc_slot_buffer));
+	if (hc_slot_buffer < BLOCK || hc_slot_buffer > (4u << 20) || hc_slot_buffer % BLOCK) {
+		hc_slot_buffer = SLOT_BUFFER_DEFAULT;
+	}
+	PE_parse_boot_argn("ufs_native_slots", &slots, sizeof(slots));
+	if (slots < 1 || slots > SLOTS - 1) {
+		slots = SLOTS - 1;
+	}
+	PE_parse_boot_argn("ufs_native_spin", &hc_spin_us, sizeof(hc_spin_us));
+	if (hc_spin_us > 5000) {
+		hc_spin_us = 5000;
+	}
+	/* boot-arg ufs_poll=1: poll UFSHC completion instead of using its GIC SPI interrupt */
+	PE_parse_boot_argn("ufs_poll", &poll, sizeof(poll));
+
+	hc_at = phys_addr;
+	hc = ml_io_map((vm_offset_t)phys_addr, UFSHC_SIZE);
+	ver = hc_read(UFSHC_VER);
+	cap = hc_read(UFSHC_CAP);
+	if (ver < 0x200 || ver >= 0x400 || CAP_NUTRS(cap) < SLOTS || (cap & CAP_64AS) == 0) {
+		hc_say("ufs: standalone: unsupported controller at %llx (VER %08x CAP %08x)\n", phys_addr, ver, cap);
+		return false;
+	}
+	/* Cold/warm UFSHCI bring-up (JESD223): enable host controller and run DME_LINKSTARTUP if link is down. */
+	hce = hc_read(UFSHC_HCE);
+	hcs = hc_read(UFSHC_HCS);
+	if ((hce & 1) == 0 || (hcs & HCS_DP) == 0) {
+		int link_err = ETIMEDOUT;
+
+		if (hce & 1) {
+			hc_write(UFSHC_HCE, 0);
+			(void)hc_wait_reg(UFSHC_HCE, 1, 0, 100000);
+		}
+		hc_write(UFSHC_HCE, 1);
+		if (!hc_wait_reg(UFSHC_HCE, 1, 1, 100000) || !hc_wait_reg(UFSHC_HCS, HCS_UCRDY, HCS_UCRDY, 100000)) {
+			hc_say("ufs: standalone: HCE enable timed out (HCE %08x HCS %08x)\n",
+			    hc_read(UFSHC_HCE), hc_read(UFSHC_HCS));
+			return false;
+		}
+		hc_write(UFSHC_IS, hc_read(UFSHC_IS));
+		for (int try = 0; try < 3; try++) {
+			link_err = hc_uic_linkstartup();
+			if (link_err == 0) {
+				break;
+			}
+		}
+		if (link_err != 0 || !hc_wait_reg(UFSHC_HCS, HCS_DP, HCS_DP, 500000)) {
+			hc_say("ufs: standalone: UIC DME_LINKSTARTUP failed (%d, HCS %08x)\n", link_err, hc_read(UFSHC_HCS));
+			return false;
+		}
+	}
+	/* Stop any inherited lists before programming our kernel-owned UTRL and UTMRL. */
+	if (hc_read(UFSHC_UTRLRSR) & 1) {
+		hc_write(UFSHC_UTRLRSR, 0);
+		if (!hc_wait_reg(UFSHC_UTRLRSR, 1, 0, 50000)) {
+			hc_say("ufs: standalone: UTRL did not stop\n");
+			return false;
+		}
+	}
+	if (hc_read(UFSHC_UTMRLRSR) & 1) {
+		hc_write(UFSHC_UTMRLRSR, 0);
+		(void)hc_wait_reg(UFSHC_UTMRLRSR, 1, 0, 50000);
+	}
+	hc_write(UFSHC_IE, 0);
+	hc_write(UFSHC_IS, hc_read(UFSHC_IS));
+	hc_write(UFSHC_UTRLCNR, hc_read(UFSHC_UTRLCNR));
+
+	/* Allocate kernel-owned UTRL (offset 0), UTMRL (offset 1024), and UCDs (offset 2048). */
+	ucd_stride = ((UCD_PRDT + 16u * (hc_slot_buffer / PRD_MAX + 2u) + 127u) & ~127u);
+	tm_off = 1024u;
+	ucd_off = 2048u;
+	total_bytes = (uint32_t)round_page(ucd_off + SLOTS * ucd_stride);
+	if (kmem_alloc_contig(kernel_map, &dma_va, total_bytes, PAGE_MASK, 0, 0,
+	    KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+		hc_say("ufs: standalone: no DMA memory for descriptor lists\n");
+		return false;
+	}
+	FlushPoC_DcacheRegion(dma_va, total_bytes);
+	dma_pa = kvtophys(dma_va);
+	area = ml_io_map_unmappable((vm_offset_t)(dma_pa & ~(uint64_t)PAGE_MASK), total_bytes, VM_WIMG_WCOMB) +
+	    (vm_offset_t)(dma_pa & PAGE_MASK);
+
+	hc_list_lo = (uint32_t)dma_pa;
+	hc_list_hi = (uint32_t)(dma_pa >> 32);
+	hc_lun_mask = 0xff;
+	hc_irq_active = false;
+	for (uint32_t i = 0; i < SLOTS; i++) {
+		struct hc_slot *s = &hc_slots[i];
+		struct hc_cmd c;
+
+		s->number = i;
+		s->utrd = (volatile uint32_t *)(area + 32u * i);
+		s->ucd = (volatile uint32_t *)(area + ucd_off + i * ucd_stride);
+		s->ucd_pa = dma_pa + ucd_off + (uint64_t)i * ucd_stride;
+		if (i >= 1 && i <= slots) {
+			vm_offset_t data = 0;
+
+			if (kmem_alloc_contig(kernel_map, &data, round_page(hc_slot_buffer), PAGE_MASK, 0, 0,
+			    KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+				hc_say("ufs: standalone: no memory for slot buffers\n");
+				return false;
+			}
+			s->data = (uint8_t *)data;
+			s->data_pa = kvtophys(data);
+			FlushPoC_DcacheRegion(data, hc_slot_buffer);
+		}
+		hc_make_tur(&c, 0, (uint8_t)i);
+		if (hc_place(s, &c, 0) != 0) {
+			hc_say("ufs: standalone: slot %u rejected initial TEST UNIT READY\n", i);
+			return false;
+		}
+	}
+
+	hc_write(UFSHC_UTRLBA, hc_list_lo);
+	hc_write(UFSHC_UTRLBAU, hc_list_hi);
+	hc_write(UFSHC_UTMRLBA, (uint32_t)(dma_pa + tm_off));
+	hc_write(UFSHC_UTMRLBAU, (uint32_t)((dma_pa + tm_off) >> 32));
+	hc_write(UFSHC_UTRLRSR, 1);
+	hc_write(UFSHC_UTMRLRSR, 1);
+	if (!hc_wait_reg(UFSHC_HCS, HCS_DP | HCS_UTRLRDY, HCS_DP | HCS_UTRLRDY, 50000) ||
+	    (hc_read(UFSHC_UTRLRSR) & 1) == 0) {
+		hc_say("ufs: standalone: transfer list failed to start (HCS %08x RSR %08x)\n",
+		    hc_read(UFSHC_HCS), hc_read(UFSHC_UTRLRSR));
+		return false;
+	}
+
+	if (spi_irq != 0 && poll == 0) {
+		uint32_t intid = spi_irq + GIC_SPI_FIRST;
+
+		hc_write(UFSHC_UTRIACR, 0);
+		hc_write(UFSHC_AHIT, 0);
+		if (gic_v3_spi_attach(intid, false, hc_isr, NULL) == KERN_SUCCESS) {
+			hc_irq_active = true;
+			hc_irq_intid = intid;
+			hc_write(UFSHC_IE, IE_ENABLE_MASK);
+		}
+	}
+	if (!hc_irq_active) {
+		thread_t th;
+
+		if (kernel_thread_start(hc_poller, NULL, &th) != KERN_SUCCESS) {
+			hc_say("ufs: standalone: failed to start poller thread\n");
+			return false;
+		}
+		thread_deallocate(th);
+	}
+	hc_nslots = slots;
+	hc_free = (uint32_t)(((1ULL << (slots + 1)) - 1) & ~1ULL);
+	hc_standalone = true;
+	hc_in = true;
+	hc_proven = true;
+	hc_usable = true;
+	hc_say("ufs: standalone: UFSHCI at %llx (VER %08x, %u slots, %u KB/slot, %s%s)\n",
+	    phys_addr, ver, slots, hc_slot_buffer >> 10,
+	    hc_irq_active ? "GICv3 SPI IRQ " : "polled",
+	    hc_irq_active ? "" : "");
+	if (hc_irq_active) {
+		hc_say("ufs: standalone: completion IRQ INTID %u (SPI %u) armed\n", hc_irq_intid, spi_irq);
+	}
+	return true;
+}
 
 /*
  * What the controller looks like as UEFI left it, and whether this kernel may put a list of its
@@ -1746,6 +2376,22 @@ darwin_ufs_quiesce(void)
 	}
 	hc_closed = true;
 	darwin_barrier();
+	if (hc_standalone) {
+		uint64_t t;
+
+		hc_in = false;
+		hc_write(UFSHC_IE, 0);
+		if (hc_irq_active) {
+			gic_v3_spi_mask(hc_irq_intid);
+		}
+		for (t = mach_absolute_time(); hc_read(UFSHC_UTRLDBR) != 0 && hc_us_since(t) < 1000000;) {
+			__builtin_arm_yield();
+		}
+		hc_write(UFSHC_UTRLRSR, 0);
+		hc_write(UFSHC_UTMRLRSR, 0);
+		hc_report("at the end", true);
+		return;
+	}
 	hc_say_late("ufs: native: at the end: entered with doorbell %08x, %u reads of this kernel's in flight, its list %s\n",
 	    hc_read(UFSHC_UTRLDBR), hc_in_flight, hc_in ? "in" : "out");
 	if (!hc_in && hc_read(UFSHC_UTRLBA) == hc_loader.uefi_lo && hc_read(UFSHC_UTRLBAU) == hc_loader.uefi_hi &&
