@@ -210,7 +210,8 @@
 		                                // needed once a board has a loader { } section
 		io-size = <0x3FC00000>;         // (these two are what the Snapdragon 7-series ports use)
 		ufs = <0x01D84000>;             // optional: the UFS host controller (the ufshc node's reg "ufs_mem"), for the
-		                                // loader's and the kernel's own requests to the storage (ufs_native=)
+		                                // loader's and the kernel's own requests to the storage
+		ufs-irq = <265>;                // optional: the UFS host controller's GIC SPI interrupt number (for IRQ completion)
 		gic-dist = <0x17A00000>;        // the arm,gic-v3 node's reg: its first entry
 		gic-redist = <0x17A60000>;      // ... its second
 		gic-redist-size = <0x100000>;   // optional: the redistributors' region; 1 MB (eight cores) if left out

@@ -278,15 +278,16 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
  
  #if DEBUG_BSDINIT
  #define bsd_init_kprintf(x, ...) kprintf("bsd_init: " x, ## __VA_ARGS__)
-@@ -1002,6 +1003,7 @@ bsd_init(void)
+@@ -1002,6 +1003,8 @@ bsd_init(void)
  
  		bsd_init_kprintf("calling devfs_kernel_mount\n");
  		devfs_kernel_mount(mounthere);
 +		darwin_drivers_init();          /* every driver of ours, in order (bsd/dev/board/drivers.c) */
++		darwin_early_boot();            /* root/cryptex/var mounts, vnodes, clock & inject before launchd */
  	}
  #endif /* DEVFS */
  
-@@ -1030,7 +1032,7 @@ bsd_init(void)
+@@ -1030,7 +1033,7 @@ bsd_init(void)
  
  			error = imageboot_pivot_image(dmgpath, IMAGEBOOT_DMG, "/System/Volumes/BaseSystem", "System/Volumes/macOS", rooted_dmg, skip_signature_check);
  			if (error) {
@@ -295,7 +296,7 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
  			} else {
  				IOSetImageBoot();
  			}
-@@ -1103,7 +1105,7 @@ bsdinit_task(void)
+@@ -1103,7 +1106,7 @@ bsdinit_task(void)
  	}
  #endif
  
@@ -791,7 +792,8 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	 */
 +	if (!may_manage) {
 +		posix_cred_t pcred = posix_cred_get(mycred);
-+
+ 
+-	persona_put(persona);
 +		if ((px_persona->pspi_flags & POSIX_SPAWN_PERSONA_UID) && px_persona->pspi_uid != pcred->cr_ruid &&
 +		    px_persona->pspi_uid != pcred->cr_uid && px_persona->pspi_uid != pcred->cr_svuid) {
 +			error = EPERM;
@@ -811,8 +813,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +			}
 +		}
 +	}
- 
--	persona_put(persona);
++
 +	if (persona) {
 +		persona_put(persona);
 +	}
@@ -1015,7 +1016,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	return error;
  }
  
-@@ -6724,16 +7016,145 @@ bad:
+@@ -6724,16 +7016,155 @@ bad:
   * Note:	The argument and environment vectors are user space pointers
   *		to arrays of user space pointers.
   */
@@ -1034,6 +1035,16 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +static char exec_inject_conf[4096];
 +SYSCTL_STRING(_kern, OID_AUTO, exec_inject, CTLFLAG_RW | CTLFLAG_LOCKED, exec_inject_conf, sizeof(exec_inject_conf),
 +    "LIBRARY NAME... [; LIBRARY NAME...]: programs started with the library inserted");
++
++void darwin_set_exec_inject(const char *conf);
++
++void
++darwin_set_exec_inject(const char *conf)
++{
++	if (conf != NULL) {
++		strlcpy(exec_inject_conf, conf, sizeof(exec_inject_conf));
++	}
++}
 +
 +static bool
 +exec_inject_env(struct image_params *imgp, char *env, size_t size)
@@ -1161,7 +1172,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	/*
  	 * Adjust space reserved for the path name by however much padding it
  	 * needs. Doing this here since we didn't know if this would be a 32-
-@@ -6897,6 +7318,113 @@ exec_extract_strings(struct image_params *imgp)
+@@ -6897,6 +7328,113 @@ exec_extract_strings(struct image_params *imgp)
  		imgp->ip_envc++;
  	}
  
@@ -1275,7 +1286,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	/* Save space for envv[] NULL terminator */
  	if (imgp->ip_argspace < new_ptr_size) {
  		error = E2BIG;
-@@ -7789,11 +8317,33 @@ handle_mac_transition:
+@@ -7789,11 +8327,33 @@ handle_mac_transition:
  	 * Also, ensure we always see a modified identity version (rdar://129775819).
  	 */
  	int previous_pid_version = proc_get_ro(p)->p_idversion;
@@ -1314,7 +1325,28 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	task_set_uniqueid(proc_task(p));
  
  	/*
-@@ -8767,6 +9317,11 @@ process_signature(proc_t p, struct image_params *imgp)
+@@ -8085,6 +8645,20 @@ load_init_program(proc_t p)
+ 	(void) memorystatus_init_at_boot_snapshot();
+ #endif /* CONFIG_MEMORYSTATUS */
+ 
++	{
++		char custom_init[128];
++
++		/* boot-arg init=PATH: override PID 1 executable instead of /sbin/launchd */
++		if (PE_parse_boot_arg_str("init", custom_init, sizeof(custom_init)) && custom_init[0] == '/') {
++			printf("load_init_program: attempting to load %s\n", custom_init);
++			error = load_init_program_at_path(p, (user_addr_t)scratch_addr, custom_init);
++			if (!error) {
++				return;
++			}
++			printf("load_init_program: failed loading %s: errno %d\n", custom_init, error);
++		}
++	}
++
+ #if DEBUG || DEVELOPMENT
+ 	/* Check for boot-arg suffix first */
+ 	char launchd_suffix[64];
+@@ -8767,6 +9341,11 @@ process_signature(proc_t p, struct image_params *imgp)
  	}
  
  done:

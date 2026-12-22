@@ -11,7 +11,8 @@
 #include <sys/mount.h>
 #include <sys/vnode.h>
 
-int apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, int volume, vfs_context_t ctx);
+int apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, uint32_t container, int volume,
+    bool owns_devvp, vfs_context_t ctx);
 bool apfs_rw_owns(mount_t mp);
 int apfs_rw_unmount(mount_t mp, int mntflags, vfs_context_t ctx);
 int apfs_rw_root(mount_t mp, vnode_t *vpp, vfs_context_t ctx);

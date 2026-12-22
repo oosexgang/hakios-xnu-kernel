@@ -393,6 +393,13 @@ def touch_wiring(tree, node):
     return touch
 
 
+def spi_interrupt(node):
+    """First GIC SPI number from a node's interrupts property (<0 N FLAGS> or <GIC_SPI N FLAGS>), or None."""
+    line = re.match(r'\s*<\s*(?:0|0x0+|GIC_SPI)\s+(\w+)\s', node.props.get('interrupts') or '')
+    found = cells(f'<{line[1]}>') if line else []
+    return found[0] if found else None
+
+
 def from_dts(text, panel=None):
     """What a device tree says of a board, and what it leaves open. Returns (soc_values, board_values, notes)."""
     tree = parse_dts(text)
@@ -419,9 +426,15 @@ def from_dts(text, panel=None):
             cpus.append((reg[-1] if reg else int(node.name.split('@')[1], 16), capacity[0] if capacity else 0, group))
         if re.fullmatch(r'ufshc@[0-9a-fA-F]+', node.name) and reg_named(node, 'ufs_mem'):
             platform['ufs'] = reg_named(node, 'ufs_mem')
+            irq = spi_interrupt(node)
+            if irq is not None:
+                platform['ufs_irq'] = irq
         elif 'qcom,ufshc' in compatible and 'ufs' not in platform:
             # Linux's: the host controller's registers are its first reg ("std" where they are named)
             platform['ufs'] = reg_named(node, 'std') or first_reg(node)
+            irq = spi_interrupt(node)
+            if irq is not None:
+                platform['ufs_irq'] = irq
         if node.name == 'psci' and strings(node.props.get('method')):
             platform['psci'] = strings(node.props['method'])[0]
         if reg_named(node, 'dsi_ctrl') and node.props.get('cell-index', '<0>').strip() in ('<0>', '<0x00>', '<0x0>'):
@@ -469,9 +482,9 @@ def from_dts(text, panel=None):
         if 'qcom,ipcc' in compatible and only_reg(node)[0]:
             ipc['ipcc'] = only_reg(node)[0]
             # (a shared interrupt, <0 N FLAGS> or <GIC_SPI N FLAGS>, of which cells() leaves the numbers)
-            line = re.match(r'\s*<\s*(?:0|0x0+|GIC_SPI)\s+(\w+)\s', node.props.get('interrupts') or '')
-            if line and cells(f'<{line[1]}>'):
-                ipc['ipcc_interrupt'] = cells(f'<{line[1]}>')[0]
+            irq = spi_interrupt(node)
+            if irq is not None:
+                ipc['ipcc_interrupt'] = irq
         if 'qcom,smem' in compatible:
             region = referred(tree, node.props.get('memory-region'))
             if region is not None and only_reg(region)[0]:

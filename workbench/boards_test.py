@@ -1332,12 +1332,15 @@ class Generate(Sandbox):
 
     def test_the_storage_controller_is_found_and_reaches_the_loader(self):
         soc, board, notes = devicetree.from_dts('''/ { soc { ufshc_mem: ufshc@1d84000 { compatible = "qcom,ufshc";
-            reg = <0x1d84000 0x3000>, <0x1d88000 0x8000>; reg-names = "ufs_mem", "ufs_ice"; }; }; };''')
+            reg = <0x1d84000 0x3000>, <0x1d88000 0x8000>; reg-names = "ufs_mem", "ufs_ice";
+            interrupts = <GIC_SPI 265 IRQ_TYPE_LEVEL_HIGH>; }; }; };''')
         self.assertEqual(soc['platform']['ufs'], 0x1d84000)
+        self.assertEqual(soc['platform']['ufs_irq'], 265)
         self.assertNotIn('.ufs = ', boards.platforms_text(*boards.load()))      # (this SoC file does not say)
-        self.soc('io-size = <0x3fc00000>;\n', 'io-size = <0x3fc00000>;\n\t\tufs = <0x1d84000>;\n')
+        self.soc('io-size = <0x3fc00000>;\n', 'io-size = <0x3fc00000>;\n\t\tufs = <0x1d84000>;\n\t\tufs-irq = <265>;\n')
         self.assertEqual(self.problems(), '')
         self.assertIn('.ufs = 0x01d84000', boards.platforms_text(*boards.load()))
+        self.assertIn('.platform = { .ufs = 0x01d84000, .ufs_irq = 265 },', boards.table_text(*boards.load()))
 
     def test_the_flashlight_needs_its_peripherals_and_a_tree_has_them(self):
         self.soc('\tthermal {', '\tspmi {\n\t\tcore = <0xc440000>;\n\t\tcnfg = <0xc40a000>;\n\t\tobserver = <0xe600000>;\n\t\tchannels = <0xc600000>;\n\t};\n\tthermal {')

@@ -45,6 +45,8 @@
 
 /* the request types we use */
 #define VIRTIO_BLK_T_IN         0
+#define VIRTIO_BLK_T_OUT        1
+#define VIRTIO_BLK_T_FLUSH      4
 #define VIRTIO_BLK_S_OK         0
 
 #define VIRTIO_BLK_SECTOR       512             /* virtio-blk counts in these, always */
@@ -80,7 +82,7 @@ struct blk_device {
 static LCK_GRP_DECLARE(blk_lck_grp, "darwin-virtio-blk");
 static LCK_MTX_DECLARE(blk_lock, &blk_lck_grp);         /* one request at a time */
 static struct blk_device blk_dev = { .device = { .name = "virtio-blk" } };
-static bool blk_ready;
+static bool blk_ready, blk_rw;
 static int blk_bmajor = -1, blk_cmajor = -1;
 
 /* One of this driver's devices: every request is a trip through the hypervisor */
@@ -92,11 +94,10 @@ darwin_virtio_blk_dev(dev_t dev)
 }
 
 /*
- * One read.  `data` is kernel memory that need not be page aligned and whose pages need
- * not be next to each other in physical memory, so it goes on the queue a page at a time.
+ * One I/O request (VIRTIO_BLK_T_IN, _OUT, or _FLUSH). `data` is kernel memory that need not be page aligned.
  */
 static int
-blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
+blk_io(struct blk_device *d, uint32_t type, uint64_t offset, void *data, size_t len)
 {
 	struct virtio_descriptor *piece = d->ring.descriptors;
 	vm_offset_t va = (vm_offset_t)data;
@@ -106,22 +107,19 @@ blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
 	uint64_t deadline;
 	int error = 0;
 
-	if (len == 0 || len > BLK_MAX_XFER) {
-		return EINVAL;
-	}
-	if ((offset % VIRTIO_BLK_SECTOR) != 0) {
-		return EINVAL;
-	}
-	if (offset / VIRTIO_BLK_SECTOR >= d->capacity ||
-	    (offset + len) / VIRTIO_BLK_SECTOR > d->capacity) {
-		return EINVAL;
+	if (type != VIRTIO_BLK_T_FLUSH) {
+		if (len == 0 || len > BLK_MAX_XFER || (offset % VIRTIO_BLK_SECTOR) != 0 ||
+		    (len % VIRTIO_BLK_SECTOR) != 0 || offset / VIRTIO_BLK_SECTOR >= d->capacity ||
+		    (offset + len) / VIRTIO_BLK_SECTOR > d->capacity) {
+			return EINVAL;
+		}
 	}
 
 	lck_mtx_lock(&blk_lock);
 
-	d->hdr->type = VIRTIO_BLK_T_IN;
+	d->hdr->type = type;
 	d->hdr->reserved = 0;
-	d->hdr->sector = offset / VIRTIO_BLK_SECTOR;
+	d->hdr->sector = type == VIRTIO_BLK_T_FLUSH ? 0 : offset / VIRTIO_BLK_SECTOR;
 	*d->status = 0xff;
 
 	/* descriptor 0: the header, which the device reads */
@@ -130,21 +128,25 @@ blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
 	idx = 1;
 
 	/* then the data, one descriptor per run of bytes inside a page */
-	while (done < len) {
-		vm_offset_t at = va + done;
-		size_t chunk = PAGE_SIZE - (at & PAGE_MASK);
+	if (type != VIRTIO_BLK_T_FLUSH) {
+		uint16_t dflags = VIRTIO_NEXT | (type == VIRTIO_BLK_T_IN ? VIRTIO_DEVICE_WRITES : 0);
 
-		if (chunk > len - done) {
-			chunk = len - done;
+		while (done < len) {
+			vm_offset_t at = va + done;
+			size_t chunk = PAGE_SIZE - (at & PAGE_MASK);
+
+			if (chunk > len - done) {
+				chunk = len - done;
+			}
+			if (idx >= 1 + BLK_MAX_DATA_DESC) {
+				lck_mtx_unlock(&blk_lock);
+				return EINVAL;
+			}
+			piece[idx] = (struct virtio_descriptor){ .address = kvtophys(at), .length = (uint32_t)chunk,
+				                                 .flags = dflags, .next = (uint16_t)(idx + 1) };
+			idx++;
+			done += chunk;
 		}
-		if (idx >= 1 + BLK_MAX_DATA_DESC) {
-			lck_mtx_unlock(&blk_lock);
-			return EINVAL;
-		}
-		piece[idx] = (struct virtio_descriptor){ .address = kvtophys(at), .length = (uint32_t)chunk,
-			                                 .flags = VIRTIO_DEVICE_WRITES | VIRTIO_NEXT, .next = (uint16_t)(idx + 1) };
-		idx++;
-		done += chunk;
 	}
 
 	/* last: the status byte, which the device writes */
@@ -152,7 +154,7 @@ blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
 	darwin_virtio_offer(&d->ring, 0);
 	darwin_virtio_notify(&d->ring);
 
-	/* wait for it to come back; a read off the host's disk should take microseconds */
+	/* wait for it to come back; a read/write off the host's disk should take microseconds */
 	clock_interval_to_deadline(10, NSEC_PER_SEC, &deadline);
 	for (;;) {
 		/* (the clock before the look: a thread held up between the two would give up on what has come meanwhile) */
@@ -162,12 +164,8 @@ blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
 			break;
 		}
 		if (late) {
-			/*
-			 * The request stays the device's (its descriptors on the ring, the caller's buffer behind them): nothing
-			 * more is asked of it, or the next request's descriptors would be taken for this one's when it ends.
-			 */
-			printf("virtio-blk: a read of %lu bytes at %llu went unanswered: the disk is given up on\n",
-			    (unsigned long)len, offset);
+			printf("virtio-blk: request type %u of %lu bytes at %llu went unanswered: the disk is given up on\n",
+			    type, (unsigned long)len, offset);
 			blk_ready = false;
 			lck_mtx_unlock(&blk_lock);
 			return EIO;
@@ -176,8 +174,8 @@ blk_read(struct blk_device *d, uint64_t offset, void *data, size_t len)
 	}
 
 	if (*d->status != VIRTIO_BLK_S_OK) {
-		printf("virtio-blk: a read of %lu bytes at %llu failed with status %u\n",
-		    (unsigned long)len, offset, *d->status);
+		printf("virtio-blk: request type %u of %lu bytes at %llu failed with status %u\n",
+		    type, (unsigned long)len, offset, *d->status);
 		error = EIO;
 	}
 	lck_mtx_unlock(&blk_lock);
@@ -192,7 +190,7 @@ blk_dev_open(__unused dev_t dev, int flags, __unused int devtype, __unused proc_
 	if (!blk_ready) {
 		return ENXIO;
 	}
-	if (flags & FWRITE) {
+	if ((flags & FWRITE) && !blk_rw) {
 		return EROFS;
 	}
 	return 0;
@@ -212,14 +210,15 @@ blk_dev_strategy(buf_t bp)
 	uint64_t offset;
 	size_t len;
 	int error;
+	bool write = !(buf_flags(bp) & B_READ);
 
 	if (!blk_ready) {
 		buf_seterror(bp, ENXIO);
 		buf_biodone(bp);
 		return;
 	}
-	if (!(buf_flags(bp) & B_READ)) {
-		buf_seterror(bp, EROFS);         /* this device never writes */
+	if (write && !blk_rw) {
+		buf_seterror(bp, EROFS);
 		buf_biodone(bp);
 		return;
 	}
@@ -245,7 +244,7 @@ blk_dev_strategy(buf_t bp)
 
 	error = 0;
 	{
-		uint8_t *dst = (uint8_t *)buf_dataptr(bp);
+		uint8_t *buf = (uint8_t *)buf_dataptr(bp);
 		size_t done = 0;
 
 		while (done < len && error == 0) {
@@ -254,7 +253,7 @@ blk_dev_strategy(buf_t bp)
 			if (chunk > BLK_MAX_XFER) {
 				chunk = BLK_MAX_XFER;
 			}
-			error = blk_read(d, offset + done, dst + done, chunk);
+			error = blk_io(d, write ? VIRTIO_BLK_T_OUT : VIRTIO_BLK_T_IN, offset + done, buf + done, chunk);
 			done += chunk;
 		}
 		buf_setresid(bp, (uint32_t)(buf_count(bp) - (error ? 0 : done)));
@@ -293,11 +292,20 @@ blk_dev_ioctl(__unused dev_t dev, u_long cmd, caddr_t data, __unused int fflag,
 		*(uint64_t *)data = d->capacity;
 		return 0;
 	case DKIOCISWRITABLE:
-		*(uint32_t *)data = 0;
+		*(uint32_t *)data = blk_rw ? 1 : 0;
 		return 0;
 	case DKIOCGETMAXBLOCKCOUNTREAD:
 		*(uint64_t *)data = BLK_MAX_XFER / VIRTIO_BLK_SECTOR;
 		return 0;
+	case DKIOCGETMAXBLOCKCOUNTWRITE:
+		if (!blk_rw) {
+			return ENOTTY;
+		}
+		*(uint64_t *)data = BLK_MAX_XFER / VIRTIO_BLK_SECTOR;
+		return 0;
+	case DKIOCSYNCHRONIZE:
+	case DKIOCSYNCHRONIZECACHE:
+		return blk_rw ? blk_io(d, VIRTIO_BLK_T_FLUSH, 0, NULL, 0) : 0;
 	default:
 		return ENOTTY;
 	}
@@ -339,9 +347,45 @@ blk_dev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 			break;                  /* (the end of the disk: what was read is the read) */
 		}
 		chunk = (size_t)MIN((uint64_t)chunk, end - offset);
-		error = blk_read(d, offset, (void *)bounce, chunk);
+		error = blk_io(d, VIRTIO_BLK_T_IN, offset, (void *)bounce, chunk);
 		if (error == 0) {
 			error = uiomove((caddr_t)bounce, (int)chunk, uio);
+		}
+	}
+	kmem_free(kernel_map, bounce, BLK_MAX_XFER);
+	return error;
+}
+
+static int
+blk_dev_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
+{
+	struct blk_device *d = &blk_dev;
+	vm_offset_t bounce = 0;
+	int error = 0;
+
+	if (!blk_ready) {
+		return ENXIO;
+	}
+	if (!blk_rw) {
+		return EROFS;
+	}
+	if (uio_offset(uio) < 0 || uio_offset(uio) % VIRTIO_BLK_SECTOR != 0 || uio_resid(uio) % VIRTIO_BLK_SECTOR != 0) {
+		return EINVAL;
+	}
+	if (kmem_alloc(kernel_map, &bounce, BLK_MAX_XFER, KMA_KOBJECT | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+		return ENOMEM;
+	}
+	while (uio_resid(uio) > 0 && error == 0) {
+		uint64_t offset = (uint64_t)uio_offset(uio), end = d->capacity * VIRTIO_BLK_SECTOR;
+		size_t chunk = (size_t)MIN((uint64_t)uio_resid(uio), (uint64_t)BLK_MAX_XFER);
+
+		if (offset >= end || chunk > end - offset) {
+			error = EINVAL;
+			break;
+		}
+		error = uiomove((caddr_t)bounce, (int)chunk, uio);
+		if (error == 0) {
+			error = blk_io(d, VIRTIO_BLK_T_OUT, offset, (void *)bounce, chunk);
 		}
 	}
 	kmem_free(kernel_map, bounce, BLK_MAX_XFER);
@@ -362,7 +406,7 @@ static const struct cdevsw blk_cdevsw = {
 	.d_open       = blk_dev_open,
 	.d_close      = blk_dev_close,
 	.d_read       = blk_dev_read,
-	.d_write      = eno_rdwrt,
+	.d_write      = blk_dev_write,
 	.d_ioctl      = blk_dev_ioctl,
 	.d_stop       = eno_stop,
 	.d_reset      = eno_reset,
@@ -403,10 +447,14 @@ void
 darwin_virtio_blk_init(void)
 {
 	struct blk_device *d = &blk_dev;
+	uint32_t rw = 0;
 
 	if (!darwin_virtio_wanted("virtio_blk", "virtio-blk")) {
 		return;
 	}
+	/* boot-arg virtio_blk_rw=1: allow direct writes to /dev/rvblk0 (default 0: read only) */
+	PE_parse_boot_argn("virtio_blk_rw", &rw, sizeof(rw));
+	blk_rw = rw != 0;
 	for (; darwin_virtio_find(&d->device, VIRTIO_ID_BLOCK); d->device.slot++) {
 		if (!blk_attach(d)) {
 			continue;

@@ -355,6 +355,15 @@ struct darwin_board {
 		uint64_t first_lba, blocks, write_first;
 	} storage;
 
+	/*
+	 * Platform controller addresses and interrupts exposed directly to the kernel (soc: platform { }),
+	 * so kernel storage drivers do not depend on the loader's private table.
+	 */
+	struct {
+		uint64_t ufs;                   /* UFSHCI register base physical address; 0: none */
+		uint32_t ufs_irq;               /* UFS GIC SPI number (0: polled / not said) */
+	} platform;
+
 	/* the flashlight's part on the PMIC (board: torch { }); a peripheral as in buttons { } */
 	struct {
 		uint16_t flash;                 /* the flash LED module */

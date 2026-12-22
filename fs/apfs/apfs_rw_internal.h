@@ -58,6 +58,8 @@ struct apfs_rwmount {
 	mount_t              rm_mp;
 	vnode_t              rm_devvp;
 	uint32_t             rm_devblock;       /* the device's block size: what buffers are counted in */
+	uint64_t             rm_base;           /* byte offset of the mounted APFS container on the device */
+	bool                 rm_owns_devvp;     /* true when apfs_rw_mount opened devvp; false for root mount */
 	/*
 	 * The lock: shared by what only reads the trees (a name looked up, an inode's attributes, a directory listed,
 	 * where a file's blocks are), exclusive for what changes them. A commit takes it exclusive to close the

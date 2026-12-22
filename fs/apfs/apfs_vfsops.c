@@ -1211,11 +1211,20 @@ apfs_mount_common(mount_t mp, vnode_t devvp, vfs_context_t ctx, uint32_t contain
 int
 apfs_mountroot(mount_t mp, vnode_t devvp, vfs_context_t ctx)
 {
-	uint32_t c = 0;
+	uint32_t c = 0, root_rw = 0, writable = 0;
 	int v = -1;
 
 	(void)PE_parse_boot_argn("apfs_root_c", &c, sizeof(c));
 	(void)PE_parse_boot_argn("apfs_root_v", &v, sizeof(v));
+	(void)PE_parse_boot_argn("root_rw", &root_rw, sizeof(root_rw));
+	if ((root_rw != 0 || !vfs_isrdonly(mp)) &&
+	    VNOP_IOCTL(devvp, DKIOCISWRITABLE, (caddr_t)&writable, 0, ctx) == 0 && writable != 0) {
+		if (apfs_rw_mount(mp, devvp, "root", c, v, false, ctx) == 0) {
+			vfs_clearflags(mp, MNT_RDONLY);
+			printf("apfs: root mounted directly read-write\n");
+			return 0;
+		}
+	}
 	return apfs_mount_common(mp, devvp, ctx, c, v);
 }
 
@@ -1236,7 +1245,13 @@ apfs_mount(mount_t mp, vnode_t devvp, user_addr_t data, vfs_context_t ctx)
 	int error;
 
 	if (vfs_isupdate(mp)) {
-		/* nothing about a mounted volume can change, least of all to read-write */
+		if (apfs_rw_owns(mp)) {
+			if (vfs_iswriteupgrade(mp)) {
+				vfs_clearflags(mp, MNT_RDONLY);
+			}
+			return 0;
+		}
+		/* read-only mount cannot be converted in place without rebooting with root_rw=1 */
 		return vfs_iswriteupgrade(mp) ? EROFS : 0;
 	}
 	bool rw = false;
@@ -1286,7 +1301,7 @@ apfs_mount(mount_t mp, vnode_t devvp, user_addr_t data, vfs_context_t ctx)
 	}
 	if (error == 0 && rw && !vfs_isrdonly(mp)) {
 		/* the volume to be written: its own layer (the device's iocount goes with it) */
-		error = apfs_rw_mount(mp, vp, path, volume, ctx);
+		error = apfs_rw_mount(mp, vp, path, container, volume, true, ctx);
 		kfree_data(path, MAXPATHLEN);
 		return error;
 	}

@@ -343,5 +343,108 @@ class BenchOut(unittest.TestCase):
         self.assertEqual(len(self.run_it(files, '--stages', '--most', '1')), 2)
 
 
+class FullSystemAndDataImages(unittest.TestCase):
+    """Uncut default system image (mkimage26.py --full) and RW Data volume (mkdata.py)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.ios = self.dir / 'ios27'
+        self.rootfs = self.ios / 'rootfs'
+        (self.ios / 'dyld-strip').mkdir(parents=True)
+        (self.ios / 'dyld-strip/dyld_shared_cache_arm64e').write_bytes(b'dyld')
+        (self.ios / 'cryptex/os/usr/lib').mkdir(parents=True)
+        (self.ios / 'cryptex/os/usr/lib/libcryptex_test.dylib').write_bytes(b'ctx')
+        (self.ios / 'cryptex/app/Library').mkdir(parents=True)
+        (self.ios / 'cryptex/app/Library/App.txt').write_text('app\n')
+
+        # Synthetic stock rootfs items that pruning/stage0 used to cut or overwrite
+        files = {
+            'sbin/launchd': b'STOCK_APPLE_LAUNCHD',
+            'usr/lib/dyld': b'dyld',
+            'Applications/Maps.app/Info.plist': b'maps',
+            'Applications/Wallpaper.app/App.metallib': b'metal',
+            'System/Library/Fonts/AppFonts/Custom.ttf': b'font',
+            'System/Library/LaunchDaemons/com.apple.notifyd.plist': plistlib.dumps({'Label': 'com.apple.notifyd'}),
+            'System/Library/LaunchDaemons/com.apple.CommCenter.plist': plistlib.dumps({'Label': 'com.apple.CommCenter'}),
+            'System/Library/LaunchAngels/com.apple.PosterBoard.plist': plistlib.dumps({'Label': 'com.apple.PosterBoard'}),
+            'System/Library/xpc/launchd.plist': plistlib.dumps({'LaunchDaemons': {'com.apple.notifyd': {}}}),
+            'System/Library/CoreServices/SystemVersion.plist': plistlib.dumps(
+                {'ProductVersion': '27.2', 'ProductBuildVersion': '24B119'}),
+        }
+        for rel, data in files.items():
+            p = self.rootfs / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+        (self.rootfs / 'Applications/Maps.app/fr.lproj').mkdir(parents=True)
+        (self.rootfs / 'etc').symlink_to('private/etc')
+
+        # Hardware bridge libs + inject.conf
+        (self.ios / 'root26-darwin-tree/lib').mkdir(parents=True)
+        (self.ios / 'root26-darwin-tree/lib/libdarwin.dylib').write_bytes(b'libdarwin')
+        (self.ios / 'root26-darwin-tree/etc').mkdir(parents=True)
+        (self.ios / 'root26-darwin-tree/etc/inject.conf').write_text(
+            '/darwin/lib/libdarwin.dylib backboardd\n'
+            '/darwin/lib/libmissing.dylib unusedproc\n'
+        )
+
+        # Dummy executable pacstrip
+        self.pacstrip = self.dir / 'pacstrip'
+        self.pacstrip.write_text('#!/bin/sh\ncp "$2" "$3"\n')
+        self.pacstrip.chmod(0o755)
+
+        # var.skel for mkdata.py
+        (self.ios / 'var.skel').write_text(
+            'd\t755\t0\t0\t/private/var/mobile\n'
+            'd\t755\t501\t501\t/private/var/mobile/Library\n'
+            'l\t/usr/share/zoneinfo\t/private/var/db/timezone/zoneinfo\n'
+        )
+
+    def test_mkimage26_defaults_to_uncut_full_and_stock_launchd(self):
+        work = self.dir / 'work-full'
+        out = self.dir / 'system-full.apfs'
+        env = dict(os.environ, IOS=str(self.ios), WORK=str(work), PACSTRIP=str(self.pacstrip), JB='0')
+        r = subprocess.run([sys.executable, str(ROOT / 'darwin/tools/mkimage26.py'), str(out)],
+                           env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(out.is_file())
+        self.assertEqual(out.read_bytes()[32:36], b'NXSB', 'valid APFS container')
+        self.assertEqual((work / 'sbin/launchd').read_bytes(), b'STOCK_APPLE_LAUNCHD')
+        self.assertFalse((work / 'sbin/launchd.darwin').exists(), 'stage0 must not replace stock launchd')
+        self.assertTrue((work / 'Applications/Maps.app/Info.plist').is_file(), 'uncut user app kept')
+        self.assertTrue((work / 'Applications/Maps.app/fr.lproj').is_dir(), 'non-English lproj kept')
+        self.assertTrue((work / 'Applications/Wallpaper.app/App.metallib').is_file(), 'metallib kept')
+        self.assertTrue((work / 'System/Library/Fonts/AppFonts/Custom.ttf').is_file(), 'AppFonts kept')
+        self.assertTrue((work / 'System/Library/LaunchAngels/com.apple.PosterBoard.plist').is_file())
+        self.assertTrue((work / 'System/Library/xpc/launchd.plist').is_file(), 'stock launchd cache kept')
+        self.assertTrue((work / 'System/Cryptexes/OS/usr/lib/libcryptex_test.dylib').is_file())
+        self.assertTrue((work / 'System/Cryptexes/App/Library/App.txt').is_file())
+        self.assertTrue((work / 'usr/lib/darwin/libdarwin.dylib').is_file())
+        conf = (work / 'private/etc/darwin-inject.conf').read_text()
+        self.assertEqual(conf.strip(), '/usr/lib/darwin/libdarwin.dylib backboardd')
+
+    def test_mkdata_populates_var_and_native_disabled_plist(self):
+        mkdata = load('mkdata')
+        tree = self.dir / 'data-tree'
+        tree.mkdir()
+        manifest, ndisabled = mkdata.build_data_tree(str(tree), str(self.ios))
+        self.assertEqual(ndisabled, 1)
+        disabled = plistlib.loads((tree / 'db/com.apple.xpc.launchd/disabled.plist').read_bytes())
+        self.assertEqual(disabled, {'com.apple.CommCenter': True})
+        self.assertEqual(plistlib.loads((tree / 'keybags/persona.kb').read_bytes())['UsePersonaManifestVersion'], 1)
+        mig = plistlib.loads((tree / 'mobile/Library/Preferences/com.apple.migration.plist').read_bytes())
+        self.assertEqual(mig['LastSystemVersion'], '24B119')
+        flags = plistlib.loads((tree / 'preferences/FeatureFlags/Domain/MobileTimerFlags.plist').read_bytes())
+        self.assertIs(flags['core_data']['Enabled'], True)
+        self.assertIn('mobile/Library', Path(manifest).read_text())
+
+        out = self.dir / 'data27.apfs'
+        r = subprocess.run([sys.executable, str(ROOT / 'darwin/tools/mkdata.py'), '--ios', str(self.ios),
+                            '--slack', '64', str(out)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(out.is_file())
+        self.assertEqual(out.read_bytes()[32:36], b'NXSB', 'valid RW Data APFS container')
+
+
 if __name__ == '__main__':
     unittest.main()

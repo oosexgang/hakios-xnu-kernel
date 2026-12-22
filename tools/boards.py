@@ -90,7 +90,7 @@ SOC_SCHEMA = {
     '': {'name': (str, True), 'description': (str, True)},
     'platform': {'io_base': (U64, False), 'io_size': (U64, False), 'gic_dist': (U64, True), 'gic_redist': (U64, True),
                  'gic_redist_size': (U64, False), 'gic_redist_stride': (U64, False), 'uart': (U64, False),
-                 'ufs': (U64, False),
+                 'ufs': (U64, False), 'ufs_irq': (int, False),
                  'cores': (int, True), 'core_shift': (int, True), 'small_cores': (int, False),
                  'psci': (('smc', 'hvc'), True), 'timeout_scale': (int, False)},
     'clocks': {'gcc': (int, True), 'gcc_disp_ahb_cbcr': (int, False), 'dispcc': (int, False),
@@ -1146,6 +1146,14 @@ def table_text(socs, boards):
         if own:
             out.append(f'\t\t.storage = {{ .first_lba = {own["first_lba"]}ULL, .blocks = {own["last_lba"] - own["first_lba"] + 1}ULL, '
                        f'.write_first = {own["write_first"]}ULL }},')
+        plat = soc.get('platform', {})
+        if plat.get('ufs') or plat.get('ufs_irq'):
+            fields = []
+            if plat.get('ufs'):
+                fields.append(f'.ufs = {plat["ufs"]:#010x}')
+            if plat.get('ufs_irq'):
+                fields.append(f'.ufs_irq = {plat["ufs_irq"]}')
+            out.append(f'\t\t.platform = {{ {", ".join(fields)} }},')
         bt = board.get('bluetooth')
         if bt:
             out.append('\t\t.bluetooth = {')
