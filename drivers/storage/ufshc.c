@@ -1439,33 +1439,52 @@ ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len)
 	return error;
 }
 
+static bool
+hc_slot_unit_attention(const struct hc_slot *s)
+{
+	const uint8_t *r = (const uint8_t *)s->ucd + UCD_RESPONSE;
+	uint32_t ocs = s->utrd[2] & 0xff;
+
+	return ocs == OCS_SUCCESS && (r[0] & 0x3f) == UPIU_RESPONSE && r[3] == s->number && r[6] == 0 &&
+	    r[7] == 0x02 && (r[34 + 2] & 0x0f) == 0x06;
+}
+
 /* The unit's write cache to the flash (SYNCHRONIZE CACHE(10)): what was written before it is stored when it is done */
 int
 ufshc_flush(uint8_t lun)
 {
-	struct hc_slot *s;
-	struct hc_cmd c;
-	int e;
+	int e = ENXIO;
 
 	if (!ufshc_can_write()) {
 		return ENXIO;
 	}
-	if ((s = hc_take(true)) == NULL) {
-		return ENXIO;
-	}
-	hc_make_sync(&c, lun, (uint8_t)s->number);
-	e = hc_place(s, &c, 0);
-	if (e == 0) {
-		e = hc_ring(s);
-	}
-	if (e == 0) {
-		e = hc_complete_spin(s, "SYNCHRONIZE CACHE", false, 5000);
-		if (e == 0) {
-			os_atomic_inc(&hc_flushes, relaxed);
+	for (unsigned attempt = 0; attempt < 2; attempt++) {
+		struct hc_slot *s;
+		struct hc_cmd c;
+		bool ua = false;
+
+		if ((s = hc_take(true)) == NULL) {
+			return ENXIO;
 		}
-	}
-	if (e != ETIMEDOUT) {
-		hc_give(s);
+		hc_make_sync(&c, lun, (uint8_t)s->number);
+		e = hc_place(s, &c, 0);
+		if (e == 0) {
+			e = hc_ring(s);
+		}
+		if (e == 0) {
+			e = hc_complete_spin(s, "SYNCHRONIZE CACHE", false, 5000);
+			if (e == 0) {
+				os_atomic_inc(&hc_flushes, relaxed);
+			} else if (e == EIO) {
+				ua = hc_slot_unit_attention(s);
+			}
+		}
+		if (e != ETIMEDOUT) {
+			hc_give(s);
+		}
+		if (e == 0 || !ua) {
+			break;
+		}
 	}
 	return e;
 }
