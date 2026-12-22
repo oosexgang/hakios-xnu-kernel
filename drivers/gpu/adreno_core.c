@@ -389,7 +389,7 @@ adreno_step_core_start(void)
 	}
 	if (adreno_is.second_space_on) {
 		sleep_ms(200);
-		return adreno_space_faulted(&adreno_second_space) | !adreno_space_faulted(&adreno_core_space);
+		return adreno_space_faulted(&adreno_second_space) || !adreno_space_faulted(&adreno_core_space);
 	}
 	if (adreno_space_faulted(&adreno_core_space)) {
 		return false;

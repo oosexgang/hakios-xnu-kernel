@@ -120,6 +120,7 @@ void DarwinGPUStart(void) {}
 void DarwinGPUStop(void) {}
 /* what the GPU's user clients hold, from BoardGPU.cpp (for the log at a fault): none here */
 int darwin_gpu_memory_report(char *out, size_t room) { if (room > 0) { out[0] = 0; } return 0; }
+void darwin_tl(const char *format, ...) __printflike(1, 2);
 void darwin_tl(const char *format __unused, ...) {}
 
 /* the small image's files: none, unless a scenario puts one there */

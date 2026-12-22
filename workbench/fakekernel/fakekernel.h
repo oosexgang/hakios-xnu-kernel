@@ -21,7 +21,7 @@
 #include <sys/types.h>
 
 #undef __printflike
-#define __printflike(a, b)      __attribute__((format(printf, a, b)))
+#define __printflike(a, b)      __attribute__((format(__printf__, a, b)))
 #undef __unused
 #define __unused                __attribute__((unused))
 #undef __DEVOLATILE
