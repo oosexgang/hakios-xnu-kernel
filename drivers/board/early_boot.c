@@ -16,6 +16,7 @@
 #include <sys/mount_internal.h>
 #include <sys/namei.h>
 #include <sys/param.h>
+#include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
@@ -23,6 +24,46 @@
 
 extern int desiredvnodes;
 void darwin_set_exec_inject(const char *conf);
+
+static struct {
+	bool     ran;
+	uint32_t enabled;
+	int      vnodes;
+	uint32_t clock_epoch;
+	bool     root_ok;
+	bool     root_rw;
+	bool     cryptex_os_ok;
+	bool     cryptex_app_ok;
+	bool     var_ok;
+	size_t   inject_bytes;
+	char     root_dev[64];
+	char     var_dev[64];
+	char     inject_path[128];
+} eb_diag;
+
+SYSCTL_DECL(_kern_darwin);
+
+static int
+eb_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
+{
+	char buf[512];
+	int n;
+
+	n = snprintf(buf, sizeof(buf),
+	    "ran=%d enabled=%u vnodes=%d epoch=%u root=%s(%s) cryptex_os=%d cryptex_app=%d var=%s(%d) inject=%s(%zu)",
+	    eb_diag.ran ? 1 : 0, eb_diag.enabled, eb_diag.vnodes, eb_diag.clock_epoch,
+	    eb_diag.root_ok ? eb_diag.root_dev : "ramdisk", eb_diag.root_rw ? "rw" : "ro",
+	    eb_diag.cryptex_os_ok ? 1 : 0, eb_diag.cryptex_app_ok ? 1 : 0,
+	    eb_diag.var_ok ? eb_diag.var_dev : "none", eb_diag.var_ok ? 1 : 0,
+	    eb_diag.inject_path[0] ? eb_diag.inject_path : "none", eb_diag.inject_bytes);
+	if (n < 0) {
+		return EINVAL;
+	}
+	return SYSCTL_OUT(req, buf, (size_t)n + 1);
+}
+
+SYSCTL_PROC(_kern_darwin, OID_AUTO, early_boot, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, eb_sysctl, "A",
+    "in-kernel early boot state for stock /sbin/launchd");
 
 /* Wait up to 3 s for /dev/NAME (stripping any ",c=N,v=M,rw" mount suffix) to appear in devfs. */
 static bool
@@ -174,6 +215,10 @@ eb_load_inject_conf(void)
 	VATTR_INIT(&va);
 	VATTR_WANTED(&va, va_data_size);
 	if (vnode_getattr(vp, &va, ctx) != 0 || va.va_data_size == 0 || va.va_data_size >= 4096) {
+		if (va.va_data_size >= 4096) {
+			printf("early-boot: %s too large (%llu >= 4096 bytes), skipped\n",
+			    chosen, (unsigned long long)va.va_data_size);
+		}
 		vnode_put(vp);
 		return;
 	}
@@ -232,8 +277,13 @@ eb_load_inject_conf(void)
 		}
 	}
 	flat[out] = 0;
+	if (i < (size_t)sz) {
+		printf("early-boot: %s rules truncated at %zu bytes\n", chosen, out);
+	}
 	if (out > 0) {
 		darwin_set_exec_inject(flat);
+		eb_diag.inject_bytes = out;
+		strlcpy(eb_diag.inject_path, chosen, sizeof(eb_diag.inject_path));
 		printf("early-boot: loaded %zu bytes of exec_inject rules from %s\n", out, chosen);
 	}
 out:
@@ -254,11 +304,21 @@ darwin_early_boot(void)
 
 	/* boot-arg early_boot=0: skip in-kernel root/var/cryptex/vnode/inject early setup */
 	PE_parse_boot_argn("early_boot", &enabled, sizeof(enabled));
+	eb_diag.ran = true;
+	eb_diag.enabled = enabled;
 	if (enabled == 0) {
 		return;
 	}
 	eb_tune_vnodes();
+	eb_diag.vnodes = desiredvnodes;
 	eb_init_clock();
+	{
+		clock_sec_t secs = 0;
+		clock_usec_t usecs = 0;
+
+		clock_get_calendar_microtime(&secs, &usecs);
+		eb_diag.clock_epoch = (uint32_t)secs;
+	}
 
 	PE_parse_boot_argn("root_rw", &root_rw, sizeof(root_rw));
 	/* boot-arg root_apfs=DEV: wait for /dev/DEV and switch root onto that APFS volume before launchd */
@@ -267,6 +327,9 @@ darwin_early_boot(void)
 
 		if (err != 0 && root_rw != 0) {
 			err = eb_mount_apfs("/mnt", root_dev, false);
+			if (err == 0) {
+				root_rw = 0;
+			}
 		}
 		if (err == 0) {
 			const char *outgoing = eb_dir_exists("/mnt/private/preboot", false) ? "private/preboot" : NULL;
@@ -274,6 +337,9 @@ darwin_early_boot(void)
 			if (outgoing != NULL) {
 				err = vfs_switch_root("/mnt", outgoing, 0);
 				if (err == 0) {
+					eb_diag.root_ok = true;
+					eb_diag.root_rw = (root_rw != 0);
+					strlcpy(eb_diag.root_dev, root_dev, sizeof(eb_diag.root_dev));
 					printf("early-boot: pivoted root onto /dev/%s (%s)\n", root_dev,
 					    root_rw ? "rw" : "ro");
 				} else {
@@ -290,6 +356,7 @@ darwin_early_boot(void)
 	    eb_dir_exists("/private/preboot/Cryptexes/OS", true)) {
 		int err = eb_mount_apfs("/private/preboot/Cryptexes/OS", cryptex_os, false);
 
+		eb_diag.cryptex_os_ok = (err == 0);
 		printf("early-boot: Cryptexes/OS (%s): %s (%d)\n", cryptex_os, err == 0 ? "mounted" : "failed", err);
 	}
 	/* boot-arg cryptex_app=DEV: APFS device[,c=N] mounted at /private/preboot/Cryptexes/App */
@@ -297,6 +364,7 @@ darwin_early_boot(void)
 	    eb_dir_exists("/private/preboot/Cryptexes/App", true)) {
 		int err = eb_mount_apfs("/private/preboot/Cryptexes/App", cryptex_app, false);
 
+		eb_diag.cryptex_app_ok = (err == 0);
 		printf("early-boot: Cryptexes/App (%s): %s (%d)\n", cryptex_app, err == 0 ? "mounted" : "failed", err);
 	}
 
@@ -308,6 +376,8 @@ darwin_early_boot(void)
 			int err = kernel_mount("ramfs", NULLVP, NULLVP, "/private/var", NULL, 0, MNT_LOCAL, KERNEL_MOUNT_NOAUTH,
 			    vfs_context_kernel());
 
+			eb_diag.var_ok = (err == 0);
+			strlcpy(eb_diag.var_dev, "ramfs", sizeof(eb_diag.var_dev));
 			printf("early-boot: /private/var (ramfs): %s (%d)\n", err == 0 ? "mounted" : "failed", err);
 		} else if (!have_var || (strcmp(var_dev, "none") != 0 && strcmp(var_dev, "0") != 0)) {
 			const char *target_dev = have_var ? var_dev : "ufs_darwin_var";
@@ -319,6 +389,8 @@ darwin_early_boot(void)
 				}
 				int err = eb_mount_apfs("/private/var", target_dev, true);
 
+				eb_diag.var_ok = (err == 0);
+				strlcpy(eb_diag.var_dev, target_dev, sizeof(eb_diag.var_dev));
 				printf("early-boot: /private/var (/dev/%s,rw): %s (%d)\n", target_dev,
 				    err == 0 ? "mounted" : "failed", err);
 			}
