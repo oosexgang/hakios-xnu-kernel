@@ -124,6 +124,7 @@ static uint64_t written_lba;
 static uint8_t written_op;
 static volatile bool standalone_sim;
 static volatile int tur_ua_left;
+static volatile int sync_ua_left;
 static uint32_t standalone_irq = 265;
 
 /* the command in a slot done: its READ(10)/(16)/SCSI probe/WRITE into/from PRDs, its answer in its response */
@@ -188,6 +189,12 @@ do_slot(unsigned slot)
 		to[9] = (uint8_t)(BLOCK >> 16);
 		to[10] = (uint8_t)(BLOCK >> 8);
 		to[11] = (uint8_t)BLOCK;
+	} else if (standalone_sim && op == 0x35) {
+		if (sync_ua_left > 0) {
+			sync_ua_left--;
+			status = 0x02;
+			r[34 + 2] = 0x06;       /* UNIT ATTENTION */
+		}
 	} else if (op == 0x2a || op == 0x8a) {
 		const uint32_t *prd = s_ucd + UCD_PRDT / 4;
 		const uint8_t *from = (const uint8_t *)(uintptr_t)((uint64_t)prd[1] << 32 | prd[0]);
@@ -727,6 +734,8 @@ standalone_irq_and_scsi(void)
 	CHECK(ufshc_write(0, 500 * BLOCK, buf, BLOCK) == 0 && written_op == 0x2a && written_lba == 500, "WRITE(10) in window 1");
 	CHECK(ufshc_write(0, 10050 * BLOCK, buf, BLOCK) == 0 && written_lba == 10050, "WRITE(10) in window 2");
 	CHECK(ufshc_write(0, 700 * BLOCK, buf, BLOCK) == EPERM, "write outside windows blocked");
+	sync_ua_left = 1;
+	CHECK(ufshc_flush(0) == 0 && sync_ua_left == 0 && hc_flushes == 1, "SYNCHRONIZE CACHE retries UNIT ATTENTION");
 	standalone_sim = false;
 }
 
