@@ -7,6 +7,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <sys/board/uapi/gpu.h>
 #include <sys/cdefs.h>
 #include <stddef.h>
 
