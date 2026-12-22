@@ -136,6 +136,7 @@ F:	include/uapi/board/Makefile
 F:	include/uapi/board/hid.h
 F:	include/uapi/board/input.h
 T:	workbench/buttons_driver_test.c
+T:	workbench/hid_queue_test.c
 T:	workbench/input_queue_test.c
 K:	buttons-pmic; buttons=
 
