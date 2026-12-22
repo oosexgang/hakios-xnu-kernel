@@ -136,9 +136,13 @@ int
 rw_dev_flush(void *ctx)
 {
 	struct apfs_rwmount *rm = ctx;
+	dk_synchronize_t req = { 0 };
 	uint64_t t0 = mach_absolute_time();
-	int error = VNOP_IOCTL(rm->rm_devvp, DKIOCSYNCHRONIZE, NULL, FWRITE, vfs_context_kernel());
+	int error = VNOP_IOCTL(rm->rm_devvp, DKIOCSYNCHRONIZE, (caddr_t)&req, FWRITE, vfs_context_kernel());
 
+	if (error == ENOTTY) {
+		error = VNOP_IOCTL(rm->rm_devvp, DKIOCSYNCHRONIZECACHE, NULL, FWRITE, vfs_context_kernel());
+	}
 	rm->rm_t_flush += rw_us(t0);
 	rm->rm_n_flush++;
 	return error;

@@ -231,6 +231,10 @@ write_rw(void)
 	CHECK(fake_disk_write("rvblk0", 4, out, sizeof(out), &resid) == 0 && resid == 0, "wrote 4KB");
 	CHECK(fake_disk_read("rvblk0", 4, in, sizeof(in), &resid) == 0 && memcmp(out, in, sizeof(out)) == 0, "read back");
 	CHECK(fake_disk_ioctl("rvblk0", DKIOCSYNCHRONIZECACHE, NULL) == 0 && flushes == 1, "flushed");
+	{
+		uint8_t sync_req[32] = { 0 };
+		CHECK(fake_disk_ioctl("rvblk0", DKIOCSYNCHRONIZE, sync_req) == 0 && flushes == 2, "flushed via DKIOCSYNCHRONIZE");
+	}
 }
 
 int
