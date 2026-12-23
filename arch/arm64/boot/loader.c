@@ -43,11 +43,13 @@
 #include "src/dsu_extents.c"      /* where the DSU image lies in userdata: Android's lp_metadata, read */
 #include "src/dsu_place.c"        /* the DSU image found on the phone, and read through its extents */
 #include "src/ufs_service.c"      /* ufs=2, the service itself: the storage's units and partitions listed, the kernel's requests answered */
+#include "src/uefi_fdt.c"         /* live UEFI Configuration Table FDT discovery & dynamic board synthesis */
 #include "src/charger_start.c"    /* the firmware's charger protocols found, the first reading (charger.c reads) */
 #include "src/othercore_start.c"  /* the kernel on another core: started through the firmware's power interface, watched */
 #include "src/watchdog.c"         /* the hypervisor's watchdog */
 #include "src/exception.c"        /* a fault of the loader into the log instead of onto the screen */
 #include "src/payload.c"          /* the payload: kernel, images and boot arguments, found and taken apart */
+#include "src/board_given.c"      /* OpenCore / UEFI dynamic board selection */
 #include "src/nvram.c"            /* the NVRAM image the kernel is given */
 #include "src/unit.c"             /* this unit's identity: serial numbers, ECID, addresses, from one seed */
 #include "src/window.c"           /* the kernel's memory: the firmware's map and the block chosen from it */
@@ -76,6 +78,7 @@ efi_main(efi_handle image, efi_system_table *st)
 	print("CurrentEL=%x MIDR=%x MMFR0=%x CNTFRQ=%d image=%x\n", READ_SYSREG(CurrentEL) >> 2, READ_SYSREG(MIDR_EL1),
 	    READ_SYSREG(ID_AA64MMFR0_EL1), READ_SYSREG(CNTFRQ_EL0), (uint64_t)(uintptr_t)&__ImageBase);
 
+	uefi_fdt_discover();
 	PLAT = &platform_qemu_virt;
 	if (EFI_ERROR(BS->locate_protocol(&gop_guid, NULL, (void **)&GOP)) || GOP->mode == NULL ||
 	    GOP->mode->info == NULL || GOP->mode->fb_base == 0) {
@@ -85,17 +88,16 @@ efi_main(efi_handle image, efi_system_table *st)
 		SCREEN.width = GOP->mode->info->width;
 		SCREEN.height = GOP->mode->info->height;
 		SCREEN.stride = GOP->mode->info->pixels_per_scanline * 4;
-		for (unsigned i = 0; i < sizeof(platforms) / sizeof(platforms[0]); i++)
-			if (platforms[i]->fb_base == SCREEN.base)
-				PLAT = platforms[i];
-		/* Only QEMU maps fw_cfg at 0x09020000. A real phone with an
-		 * unrecognized GOP base still has a usable firmware framebuffer;
-		 * don't probe QEMU MMIO just because no board profile matched. */
-		if (PLAT == &platform_qemu_virt && SCREEN.base == platform_qemu_virt.fb_base)
-			ramfb_phone_screen();
-		else if (PLAT == &platform_qemu_virt)
-			print("display: unknown framebuffer; keeping the firmware mode\n");
 		print("display %d x %d at %x\n", (uint64_t)SCREEN.width, (uint64_t)SCREEN.height, SCREEN.base);
+	}
+	platform_choose_early(SCREEN.base);
+	/* Only QEMU maps fw_cfg at 0x09020000. A real phone with an
+	 * unrecognized GOP base still has a usable firmware framebuffer;
+	 * don't probe QEMU MMIO just because no board profile matched. */
+	if (GOP != NULL && PLAT == &platform_qemu_virt && SCREEN.base == platform_qemu_virt.fb_base) {
+		ramfb_phone_screen();
+	} else if (GOP != NULL && PLAT == &platform_qemu_virt) {
+		print("display: unknown framebuffer; keeping the firmware mode\n");
 	}
 	print("platform %s\n", PLAT->name);
 

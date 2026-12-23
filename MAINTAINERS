@@ -321,6 +321,7 @@ F:	arch/arm64/boot/build.sh
 F:	bench
 F:	build.config.bench
 T:	workbench/loader_test.c
+T:	workbench/uefi_fdt_test.c
 T:	workbench/loader_window_test.c
 T:	workbench/loader_download_test.c
 T:	workbench/loader_dsu_test.c

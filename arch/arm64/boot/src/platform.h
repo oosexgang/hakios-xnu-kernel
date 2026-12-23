@@ -10,6 +10,7 @@ struct platform {
 	uint64_t gic_redist_stride;      /* the distance between redistributors, 0 = as GICR_TYPER says */
 	uint64_t uart;                   /* PL011, 0 if none */
 	uint64_t ufs;                    /* the UFS host controller's registers, 0 if the SoC file does not say */
+	uint32_t ufs_irq;                /* the UFS host controller's GIC SPI interrupt, 0 if not given */
 	int psci_hvc;                    /* the firmware's power interface is called with HVC, not SMC */
 	int log_other_cpu;               /* keep notes in the log partition while a kernel starts on another core */
 	int uefi_charger;                /* the firmware has Qualcomm's charger protocols: the battery is read through them */

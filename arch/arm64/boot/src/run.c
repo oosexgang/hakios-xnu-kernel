@@ -89,6 +89,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		print("no kernel in payload\n");
 		return 0;
 	}
+	platform_choose(&pi, SCREEN.base);
 	if (!have_checkpoint) {
 		checkpoint = pi.checkpoint;
 	}
@@ -500,6 +501,50 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	 * the kernel has no row for gets no access to anything of a phone
 	 */
 	dt_prop_str(&w, "darwin-board", plat->name);
+	if (plat == &platform_given && pi.board != NULL) {
+		dt_prop(&w, "opencore-board", pi.board, pi.board_size);
+	} else if (plat == &platform_uefi && uefi_board_text_len > 0) {
+		dt_prop(&w, "opencore-board", uefi_board_text, uefi_board_text_len);
+	}
+	dt_prop_u32(&w, "uefi-fdt-found", uefi_fdt.found ? 1u : 0u);
+	if (SCREEN.base != 0) {
+		dt_prop_u32(&w, "uefi-fb-present", 1u);
+		dt_prop_u64(&w, "uefi-fb-base", SCREEN.base);
+		dt_prop_u32(&w, "uefi-fb-width", SCREEN.width);
+		dt_prop_u32(&w, "uefi-fb-height", SCREEN.height);
+		dt_prop_u32(&w, "uefi-fb-stride", SCREEN.stride);
+	}
+	if (plat->uefi_charger || uefi_fdt.has_charger || charger_enabled) {
+		dt_prop_u32(&w, "uefi-charger", 1u);
+	}
+	if (plat->ufs != 0) {
+		dt_prop_u64(&w, "uefi-ufs-base", plat->ufs);
+	}
+	if (plat->ufs_irq != 0) {
+		dt_prop_u32(&w, "uefi-ufs-irq", plat->ufs_irq);
+	}
+	if (uefi_fdt.found) {
+		if (uefi_fdt.board_name[0] != 0) {
+			dt_prop_str(&w, "uefi-board-name", uefi_fdt.board_name);
+		}
+		if (uefi_fdt.model[0] != 0) {
+			dt_prop_str(&w, "uefi-board-desc", uefi_fdt.model);
+		}
+		if (uefi_fdt.soc[0] != 0) {
+			dt_prop_str(&w, "uefi-soc", uefi_fdt.soc);
+		}
+		if (uefi_fdt.cpufreq_epss != 0) {
+			dt_prop_u32(&w, "uefi-cpufreq-epss", (uint32_t)uefi_fdt.cpufreq_epss);
+		}
+		if (uefi_fdt.tlmm != 0) {
+			dt_prop_u32(&w, "uefi-tlmm", (uint32_t)uefi_fdt.tlmm);
+		}
+		if (uefi_fdt.virtio_mmio != 0) {
+			dt_prop_u32(&w, "uefi-virtio-mmio", (uint32_t)uefi_fdt.virtio_mmio);
+			dt_prop_u32(&w, "uefi-virtio-transports",
+			    uefi_fdt.virtio_transports ? uefi_fdt.virtio_transports : 32u);
+		}
+	}
 	/*
 	 * where the kernel is to start its other cores: the PAC keys first (secondary_cpu_entry), when the
 	 * kernel has keys (kernel_pac_setup()). Without, its own reset vector: a core without pointer
