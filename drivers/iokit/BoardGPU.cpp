@@ -1363,7 +1363,9 @@ DarwinGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint6
 			(void)memory->prepare();
 			memory->retain();
 		}
-		IOLog("DarwinGPU: a buffer of %llu bytes cannot be entered into the GPU's address space\n", size);
+		if (gpuRefusalSaid()) {
+			IOLog("DarwinGPU: a buffer of %llu bytes cannot be entered into the GPU's address space\n", size);
+		}
 		return NULL;
 	}
 	b->size = size;
@@ -1546,8 +1548,10 @@ DarwinGPUUserClient::gemNew(struct msm_gem_new * request)
 				kmem_free(kernel_map, probe, (vm_size_t) size);
 			}
 		}
-		blameSay("DarwinGPU: no memory for a buffer of %llu bytes (%u buffers, %llu MB with this client)\n", size, fBufferCount,
-		    fBufferBytes >> 20);
+		if (gpuRefusalSaid()) {
+			blameSay("DarwinGPU: no memory for a buffer of %llu bytes (%u buffers, %llu MB with this client)\n", size,
+			    fBufferCount, fBufferBytes >> 20);
+		}
 		return kIOReturnNoMemory;
 	}
 	IOLockLock(gGPULock);
@@ -1860,7 +1864,10 @@ DarwinGPUUserClient::userBuffer(struct darwin_user_memory * request)
 		memory = IOMemoryDescriptor::withAddressRange(request->address, request->size,
 		    pass == 0 ? kIODirectionInOut : kIODirectionOut, fTask);
 		if (memory == NULL) {
-			IOLog("DarwinGPU: pages at %#llx (%llu bytes) of the client's: no descriptor\n", request->address, request->size);
+			if (gpuRefusalSaid()) {
+				IOLog("DarwinGPU: pages at %#llx (%llu bytes) of the client's: no descriptor\n", request->address,
+				    request->size);
+			}
 			return kIOReturnNoMemory;
 		}
 		prepared = memory->prepare();
