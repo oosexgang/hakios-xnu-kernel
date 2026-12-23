@@ -49,7 +49,7 @@ OUT=$(mkdir -p "${1:-$HERE/build}" && cd "${1:-$HERE/build}" && pwd)
 "$CC" --target=aarch64-linux-android29 -O2 -g -Wall -Wextra -I "$UM" -o "$OUT/darwin-hapticd" \
 	"$HERE/../hapticd/hapticd.c" -ldl
 "$CC" --target=aarch64-linux-android29 -O2 -g -Wall -Wextra -I "$UM" -o "$OUT/darwin-wifid" \
-	"$HERE/../wifid/wifid.c" -ldl
+	"$HERE/../wifid/"{wifid,hal,station,country}.c -ldl
 "$CC" --target=aarch64-linux-android29 -O2 -g -Wall -Wextra -I "$UM" -o "$OUT/darwin-audiod" \
 	"$HERE/../audiod/audiod.c" -laaudio -lm
 "$CC" --target=aarch64-linux-android29 -O2 -g -Wall -Wextra -o "$OUT/darwin-standin" "$HERE/../standin/standin.c" -ldl

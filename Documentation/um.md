@@ -37,7 +37,7 @@ such processors with an older Linux cannot run it.
 | `arch/um/drivers/` (`bsd/dev/um/`) | The launcher's disks as `/dev/um_NAME` (`um_disk.c`); the touch screen and keys (`um_input.c`); the vibration motor's `/dev/darwin-haptic` (`um_haptic.c`); the Wi-Fi, `en0` and the station (`um_wifi.c`); the Bluetooth controller for bluetoothd (`um_bt.c`); the battery (`um_battery.c`) |
 | `arch/um/btd/Btd.java` | `darwin-btd`, the Bluetooth controller's host: Android's Bluetooth HAL, AIDL or HIDL, with HCI's packets carried to and from the kernel |
 | `arch/um/hapticd/hapticd.c` | `darwin-hapticd`, the vibration motor's host: Android's vibrator HAL, or what such a HAL drives |
-| `arch/um/wifid/wifid.c` | `darwin-wifid`, the Wi-Fi's host: the radio brought up through Android's Wi-Fi HAL, networks joined through a `wpa_supplicant` of the vendor's of its own |
+| `arch/um/wifid/` | `darwin-wifid` (`wifid.c`, `hal.c`, `station.c`, `country.c`), the Wi-Fi's host: the radio brought up through Android's Wi-Fi HAL, networks joined through a `wpa_supplicant` of the vendor's of its own |
 | `kernel/patches/0008-um.patch` | What arch/um changes in Apple's files of its own; its changes in the files of other topics are in those patches, each inside `#if DARWIN_UM` or `__BUILDING_XNU_LIB_UM__` |
 
 ## Building and running
