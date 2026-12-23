@@ -63,20 +63,34 @@ ramfs_mount(mount_t mp, __unused vnode_t devvp, __unused user_addr_t data, __unu
 	return 0;
 }
 
-/* Free a directory's subtree; every vnode is gone, so nothing else can be looking. */
+/*
+ * Free all that is below the directory TOP; every vnode is gone, so nothing else can be looking. By the directories'
+ * parents, not by calling itself: directories may lie thousands deep (mkdirat() needs no path), and the kernel's stack
+ * is 16 KB.
+ */
 static void
-ramfs_free_tree(struct ramfs_node *dir)
+ramfs_free_tree(struct ramfs_node *top)
 {
-	struct ramfs_dirent *de;
+	struct ramfs_node *dir = top;
 
-	while ((de = TAILQ_FIRST(&dir->rn_entries)) != NULL) {
-		struct ramfs_node *node = de->rd_node;
+	for (;;) {
+		struct ramfs_dirent *de = TAILQ_FIRST(&dir->rn_entries);
+		struct ramfs_node *node;
 
+		if (de == NULL) {
+			if (dir == top) {
+				return;
+			}
+			node = dir;             /* emptied: it goes, and its parent's next */
+			dir = node->rn_parent;
+			ramfs_node_free(node);
+			continue;
+		}
+		node = de->rd_node;
 		TAILQ_REMOVE(&dir->rn_entries, de, rd_link);
 		ramfs_dirent_free(de);
 		if (node->rn_type == VDIR) {
-			ramfs_free_tree(node);
-			ramfs_node_free(node);
+			dir = node;
 		} else if (--node->rn_nlink == 0) {
 			ramfs_node_free(node);
 		}
