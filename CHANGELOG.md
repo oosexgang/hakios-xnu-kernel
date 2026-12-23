@@ -10,6 +10,13 @@ tags yet, so the current work is one section.
   stays `darwin` (`darwin_board()`, `/dev/darwin-touch`), and the documents now use those names too. Licences, copyright
   lines and other people's repositories keep theirs.
 
+- **iOS as an Android GSI, built in layers.** The kernel can be compiled as a Linux program and run on the Linux an Android
+  phone already has: a system image DSU installs, the phone's own boot image and vendor partition untouched, the hardware
+  driven through Android's HALs. It comes from hakios-gsi (vcvkk). `arch/um/gsi/build.sh` makes it in six layers (Google's
+  image, the kernel, Android's side, the GPU, iOS out of your IPSW, the image), says beforehand what each still needs, and
+  takes any layer from another build. The kernel was built and linked for it from this tree; **a whole image from this tree
+  has not been built or booted yet**. ([gsi.md](Documentation/gsi.md), [um.md](Documentation/um.md))
+
 - **The kernel's cryptography, whole and faster.** AES-XTS, AES-GCM and ChaCha20-Poly1305 are there now: without the first
   the kernel stopped when swap was to be encrypted, without the others IPsec refused its modern ciphers. Everything runs in
   time that does not depend on the key, and with the processor's own instructions where it has them: SHA-256, which checks

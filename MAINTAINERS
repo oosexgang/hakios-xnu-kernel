@@ -9,6 +9,29 @@ tool belongs to a part. Areas are in alphabetical order.
 	D:	Documents that explain it
 	K:	The feature of a board, or the boot argument, that starts it
 
+ANDROID GSI
+F:	arch/um/
+F:	build.config.gsi
+F:	drivers/iokit/UmGpu.cpp
+F:	drivers/iokit/UmMali.cpp
+F:	arch/arm64/include/pexpert/UM.h
+F:	arch/arm64/configs/xnu/MASTER.arm64.um
+T:	workbench/gsi_layers_test.py
+T:	workbench/fbpixel_test.c
+T:	workbench/a64v80_test.c
+T:	workbench/a64simd_test.c
+T:	workbench/um_a53_test.c
+T:	workbench/um_atomics_test.c
+T:	workbench/um_fp16_test.c
+T:	workbench/um_idregs_test.c
+T:	workbench/um_jscvt_test.c
+T:	workbench/um_lse_test.c
+T:	workbench/um_objc_test.c
+T:	workbench/heartbeat_test.c
+D:	Documentation/gsi.md
+D:	Documentation/um.md
+K:	um_
+
 APFS AND THE RAM DISKS
 F:	fs/apfs/
 F:	fs/ramfs/
@@ -217,6 +240,7 @@ F:	include/board/gpu.h
 F:	drivers/gpu/adreno_profile.h
 F:	drivers/gpu/adreno_regs.h
 F:	drivers/gpu/gen8_regs.h
+F:	tools/gpuhang.py
 F:	drivers/iokit/BoardGPU.cpp
 F:	drivers/iokit/BoardGPU.h
 F:	drivers/iokit/BoardGPUSubmit.cpp

@@ -5,6 +5,7 @@ controller powered, identified and given its firmware by the kernel, then handed
 it for one of Apple's. Kernel: `drivers/bluetooth/bt_uart.c` (the controller), `bt_host.c` (what bluetoothd opens),
 `bt_hci.h`, `bt_qca.h`, `bt_queue.h` (the parts that are plain data), `drivers/iokit/BoardBluetooth.cpp` (the service).
 On redwood the WCN6750 runs through its own driver, `bt_wcn6750.c` (below), with this `bt_host.c`: there it pairs keyboards and game controllers.
+In the GSI (Documentation/um.md, "Bluetooth") the controller is Android's, behind its Bluetooth HAL: `arch/um/drivers/um_bt.c` is `bt_host.c`'s controller there, the packets carried by `darwin-btd`.
 
 ## How it fits together
 
@@ -188,7 +189,7 @@ between boots.
   there with no value, and so is MobileGestalt's `UserAssignedDeviceName`. `net_test`, which names an unnamed device
   "iPhone", reads the preferences instead (it used to read the store, took every device for unnamed and wrote
   "iPhone" over the user's name at each boot).
-- `devname_test [NAME]` (in `/redwood/bin`): sets the name as About does and reads it back from MobileGestalt,
+- `devname_test [NAME]` (in `/darwin/bin`): sets the name as About does and reads it back from MobileGestalt,
   configd and the preferences, with both entitlements.
 
 ### Boot arguments
@@ -204,7 +205,7 @@ between boots.
 | `bt_quirks=BITS` | What is answered or changed between `bluetoothd` and the controller (`drivers/bluetooth/bt_hci.h`). |
 | `bt_trace=N` | The first N packets each way in the log: `>` to the controller, `<` from it, `=` answered here. |
 
-`sysctl kern.darwin.bt_state`: 0 none, 1 coming up, 2 `bluetoothd`'s, 3 identified only, -1 failed.
+`sysctl kern.darwin.bt_state`: 0 none, 1 coming up, 2 `bluetoothd`'s, 3 identified only, -1 failed (`bt_host.c`'s, set by the controller's driver with `board_bt_set_state()`).
 
 ### The firmware
 

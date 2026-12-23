@@ -13,6 +13,9 @@ at their paths in the tree for the host's tests.
 | `arch/arm64/include/pexpert/` | `pexpert/pexpert/arm64/` | The machine's header (`BCM2837.h`). |
 | `arch/arm64/configs/` | `xnu/`: `config/` | `*_defconfig`: the boot arguments of each kind of run (`tools/defconfig.py`; `./bench` with `BENCH_DEFCONFIG`, `tools/qemu-kernel.sh --defconfig`). `xnu/`: the kernel's build configuration. |
 | `arch/arm64/tools/` | | `pacstrip` (arm64e made to run without pointer authentication), `a64census`. |
+| `arch/um/kernel/`, `arch/um/drivers/` | `osfmk/um/`, `bsd/dev/um/` | The kernel as a Linux process: what takes the machine's place, and its devices over Android's ([um.md](um.md)). |
+| `arch/um/`: `host/`, `stub/`, `gpud/`, `wifid/` ... | | Android's side of it: the launcher, the stub every process is, a daemon for each device. |
+| `arch/um/gsi/` | | The Android GSI, built a layer at a time ([gsi.md](gsi.md)). |
 | `drivers/`: `board/`, `soc/`, `input/`, `net/`, `gpu/` ... | `bsd/dev/board/` | The drivers, a directory for each kind, and what they share ([drivers/README.md](../drivers/README.md)). |
 | `drivers/iokit/` | `iokit/Kernel/` | The stand-ins for Apple's closed kernel extensions. |
 | `include/board/`, `include/external/` | `bsd/sys/board/`, `EXTERNAL_HEADERS/` | The headers user space shares; the headers of Apple's closed parts. |
@@ -23,7 +26,7 @@ at their paths in the tree for the host's tests.
 | `init/` | | The first programs Darwin runs: `stage0`, `init` (process 1 until Apple's launchd), `var_store`. |
 | `lib/libmini/` | | The small C library they are linked with. |
 | `components/` | | The parts that make a subsystem of Darwin work, a directory each: `metal` (with the second device in `metal/plugin`), `apple-id`, `sep`, `camera`, `audio`, `brightness`, `wallpaper`, `statusbar`, `tweaks`; `upstream.dts`, everything taken from elsewhere. |
-| `build.config.*` | | What a build is: `common`, `arm64` and `arm64.llvm` (the kernel), `loader`, `qemu` (the emulator), `darwin27` (the images), `bench` (a run on the phone), `release` (the sources published). |
+| `build.config.*` | | What a build is: `common`, `arm64` and `arm64.llvm` (the kernel), `loader`, `qemu` (the emulator), `darwin27` (the images), `gsi` (the Android GSI), `bench` (a run on the phone), `release` (the sources published). |
 | `bench` | | The phone on the bench: the resident loader, the images, a run, its log. |
 | `kernel/` | | Apple's release as it is pinned (`UPSTREAM`), the topic patches to its files (`patches/`), the two files of ours that belong nowhere else (`overlay/`), and the tools that assemble, export, check and build the tree (`assemble.sh`, `export.sh`, `verify.sh`, `syntax-check.sh`, `build.sh`). [kernel/README.md](../kernel/README.md). |
 | `darwin/` | | Darwin's user space: the tools that unpack an IPSW and build the images from it (`tools/`), and the inserted libraries (`userland/`). [darwin/README.md](../darwin/README.md). |

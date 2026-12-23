@@ -9,6 +9,8 @@
 | [porting-checklist.md](porting-checklist.md) | The same on one page: each step's command and what "done" looks like, from the device tree to the first boot. |
 | [building.md](building.md) | What each build needs and produces; what has been verified and where. |
 | [images.md](images.md) | One image for a phone: the loader, the kernel and the boot arguments in one file, booted with one command, kept in the phone's own repository; which iPhone Darwin is told it is, without Apple's data in it. |
+| [gsi.md](gsi.md) | iOS as an Android GSI: the image's layers, what each needs and makes, building it, where the code is. |
+| [um.md](um.md) | The kernel as a Linux process, which the GSI runs: processes, memory, the display, the GPU, each device over Android's HAL, what was measured on phones. |
 | [qemu.md](qemu.md) | The kernel in QEMU: booted as a phone boots it, its own root and shell; the network, a second disk, sound, input, processes, threads; what `make qemu` holds. |
 | [whats-new.ru.md](whats-new.ru.md) | In Russian: what changed in the last days, in a page, each with its document. |
 | [phone-test.ru.md](phone-test.ru.md) | In Russian: a day with the phone -- the runs in order, what each must say, Bluetooth step by step, what to send back. |

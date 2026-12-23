@@ -42,6 +42,7 @@ needs its feature in the board's `features`.
 | `drivers/iokit/MiniIOReport.cpp` | IOReportHub: libIOReport's subscriptions to the drivers' reports (IOReporter), and their samples and deltas. The display reports the swaps it showed, the late ones and the ones given up, in the Field category. | any |
 | `drivers/iokit/BoardBattery.cpp` | The battery as Darwin looks for it (IOPMPowerSource). Fed by `drivers/power/battery.c` or the audio DSP. Says how long the charge lasts too (below). | any |
 | `drivers/iokit/BoardGPU.cpp`, `BoardGPUSubmit.cpp` | The GPU for user space: the interface of Linux's msm DRM driver, as Mesa's freedreno speaks it. | any Adreno the kernel has started |
+| `drivers/iokit/UmGpu.cpp`, `UmMali.cpp` | The GPU of the kernel as a Linux process (`arch/um`, the Android GSI): Metal's calls carried to `darwin-gpud`, and a Mali through its kbase. In no phone's own kernel. | any Android phone `arch/um/gpud` drives |
 | `security/amfi/`, `kernel/overlay/bsd/kern/kern_minimac.c` | AMFI and Sandbox policies. | any |
 | `crypto/` | corecrypto: the digests, AES, ChaCha20-Poly1305 and the random numbers ([crypto.md](crypto.md)). | any |
 

@@ -521,7 +521,7 @@ one under QEMU, on softpipe, which is the phone's path with the CPU in place of 
    with the ir3 sampler fix of `components/metal/tools/mesa26/darwin.patch`) and `components/metal/tools/mk-metal-linux.sh`
    (out: `build/metal-linux/DarwinMetal.bundle`, `metal_props`, `metal_drv_test`).
 2. The system image with what Metal needs: `METAL=1 python3 darwin/tools/mkimage26.py OUT.apfs` (the MPS and
-   RenderBox metallibs, and the bundle's link to `/redwood/lib/DarwinMetal.bundle`), and the small image with the
+   RenderBox metallibs, and the bundle's link to `/darwin/lib/DarwinMetal.bundle`), and the small image with the
    two built files in its `lib/` and `metal_props on` before launchd.
 3. Boot with `--boot-arg gpu=1 --boot-arg metal=1 --boot-arg metal_profile=1`, the GPU firmware in place and the
    phone's package brought in before the kernel was built (`tools/device.py add NAME`). Confirm the GPU block
