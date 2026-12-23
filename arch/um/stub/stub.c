@@ -50,6 +50,7 @@
 #define MAP_ANONYMOUS           0x20
 #define FUTEX_WAIT              0       /* (shared, not FUTEX_PRIVATE: the kernel waits on the same words) */
 #define FUTEX_WAKE              1
+#define ENOMEM                  12
 #define EINVAL                  22
 #define ETIMEDOUT               110
 
@@ -356,29 +357,7 @@ futex_wake(volatile uint32_t *word)
 	sys(NR_futex, word, FUTEX_WAKE, 0x7fffffff);
 }
 
-static void
-apply_map(const struct um_op *op)
-{
-	if (op->va >= UM_USER_END || op->len > UM_USER_END - op->va) {
-		die("a mapping outside the process's range at", op->va);
-	}
-	/* (the memory's pages, the GPU's region's or the display's memory's: um_user.c's fill says which) */
-	const int fd = (op->off & UM_OFF_GPU) ? UM_FD_GPU : (op->off & UM_OFF_SCANOUT) ? UM_FD_SCANOUT : UM_FD_RAM;
-	long r = sys6(NR_mmap, (long)op->va, (long)op->len, op->prot, MAP_SHARED | MAP_FIXED, fd,
-	    (long)(op->off & ~(UM_OFF_GPU | UM_OFF_SCANOUT)));
-	if (r != (long)op->va) {
-		die("mmap failed at", op->va);
-	}
-}
-
-static void
-apply_unmap(const struct um_op *op)
-{
-	if (op->va >= UM_USER_END || op->len > UM_USER_END - op->va) {
-		die("an unmapping outside the process's range at", op->va);
-	}
-	sys(NR_munmap, op->va, op->len, 0);
-}
+#include "stubmap.h"
 
 static uint32_t
 trap_of(int sig)
