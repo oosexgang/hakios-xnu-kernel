@@ -789,6 +789,36 @@ test_poly1305(void)
 	}
 }
 
+/* Poly1305 two blocks at a time (a long piece) against one (pieces of 16 bytes), with the largest numbers there are too */
+static void
+test_poly1305_pairs(void)
+{
+	uint8_t key[32], text[16 * 40], whole[16], single[16];
+
+	for (int i = 0; i < 2000; i++) {
+		size_t n = next() % (sizeof(text) + 1);
+		struct mc_poly1305 p;
+
+		fill(key, sizeof(key));
+		fill(text, sizeof(text));
+		if (i % 4 == 0) {
+			memset(key, 0xff, sizeof(key));
+		}
+		if (i % 3 == 0) {
+			memset(text, 0xff, sizeof(text));
+		}
+		mc_poly1305_init(&p, key);
+		mc_poly1305_update(&p, text, n);
+		mc_poly1305_final(&p, whole);
+		mc_poly1305_init(&p, key);
+		for (size_t at = 0; at < n; at += 16) {
+			mc_poly1305_update(&p, text + at, n - at < 16 ? n - at : 16);
+		}
+		mc_poly1305_final(&p, single);
+		CHECK(memcmp(whole, single, 16) == 0, "poly1305, %zu bytes at once", n);
+	}
+}
+
 /* ChaCha20-Poly1305: RFC 8439's A.5 to decrypt, and what must be refused */
 static void
 test_chachapoly(void)
@@ -885,6 +915,7 @@ run(const char *name, struct mc_cpu cpu)
 	test_chacha_vectors();
 	test_chacha_wide();
 	test_poly1305();
+	test_poly1305_pairs();
 	test_chachapoly();
 	fflush(stdout);
 	test_bad_key();
