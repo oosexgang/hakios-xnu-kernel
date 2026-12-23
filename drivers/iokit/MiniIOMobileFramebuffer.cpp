@@ -2409,6 +2409,14 @@ IOMobileFramebuffer::presenter(void)
 	}
 }
 
+/* Whether a layer's destination DST, x, y, width, height, is all of the display (as none given is: drawLayer()). */
+bool
+IOMobileFramebuffer::wholeDisplay(const int32_t * dst) const
+{
+	return dst[2] <= 0 || dst[3] <= 0 || (dst[0] <= 0 && dst[1] <= 0 && (int64_t) dst[0] + dst[2] >= fDisplayWidth &&
+	       (int64_t) dst[1] + dst[3] >= fDisplayHeight);
+}
+
 /* A swap's surfaces onto the panel, once the GPU is done with them. */
 void
 IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
@@ -2634,24 +2642,30 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	if (scanned != NULL) {
 		layers = 1;
 	} else {
-	if (fBackBuffer == NULL) {
-		unsigned layersDrawn = 0;
-		bool whole = false;
+	/*
+	 * The first layer drawn (the video ones are, then the others from the bottom up: below) is put down as it is, the ones
+	 * after it over it by their alpha. So where that one does not reach, what was there before would show through them, or
+	 * stay for all to see: it is made black first. (Any layer over the whole display was taken to do, and the frame before
+	 * was seen through the window server's own, layer 1, beside a layer 0 smaller than the display.)
+	 */
+	unsigned layersDrawn = 0;
+	bool whole = false;
 
-		for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
-			MiniIOSurface * s = surfaces[layer];
+	for (unsigned layer = 0; layer < 2 * SWAP_LAYERS; layer++) {
+		MiniIOSurface * s = surfaces[layer % SWAP_LAYERS];
+
+		if (s != NULL && (layer < SWAP_LAYERS ? gYUV != 0 && s->info.planeCount == 2 :
+		    s->info.bytesPerElement == 4 && s->info.planeCount == 0) && layersDrawn++ == 0) {
 			int32_t dst[4];
 
-			if (s == NULL || swapWord(swap, SWAP_SURFACE(layer)) == 0) {
-				continue;
-			}
-			layersDrawn++;
-			memcpy(dst, swap + SWAP_DEST(layer), sizeof(dst));
-			whole = whole || (dst[0] <= 0 && dst[1] <= 0 && dst[2] >= (int32_t) fDisplayWidth &&
-			    dst[3] >= (int32_t) fDisplayHeight) ||
-			    (dst[2] <= 0 || dst[3] <= 0);
+			memcpy(dst, swap + SWAP_DEST(layer % SWAP_LAYERS), sizeof(dst));
+			whole = wholeDisplay(dst);
 		}
-		if (layersDrawn > 1 && fComposeBuffer == NULL) {
+	}
+	if (fBackBuffer == NULL) {
+		const bool together = layersDrawn > 1 || (layersDrawn == 1 && !whole);
+
+		if (together && fComposeBuffer == NULL) {
 			IOBufferMemoryDescriptor * memory = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut,
 			    (vm_size_t) fPanelHeight * fRowBytes, 64);
 
@@ -2659,18 +2673,19 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 				fComposeDescriptor = memory;
 				fComposeBuffer = (uint8_t *) memory->getBytesNoCopy();
 				bzero(fComposeBuffer, (size_t) fPanelHeight * fRowBytes);
-				IOLog("MiniIOMobileFramebuffer: frames of more than one layer are put together in RAM (%u KB)\n",
+				IOLog("MiniIOMobileFramebuffer: frames of more than one layer, or of one with a border, are put together in RAM (%u KB)\n",
 				    (unsigned) (((size_t) fPanelHeight * fRowBytes) >> 10));
 			}
 		}
-		if (layersDrawn > 1 && fComposeBuffer != NULL) {
+		if (together && fComposeBuffer != NULL) {
 			fComposing = true;
 			fBackBuffer = fComposeBuffer;
-			if (!whole) {
-				/* (no layer covers the screen: what none covers is black, not the frame before) */
-				bzero(fComposeBuffer, (size_t) fPanelHeight * fRowBytes);
-			}
 		}
+	}
+	const bool blackened = fBackBuffer != NULL && layersDrawn != 0 && !whole;
+
+	if (blackened) {
+		bzero(fBackBuffer, (size_t) fPanelHeight * fRowBytes);
 	}
 	/* fb_yuv: the video layers first, under the rest (see gYUV) */
 	for (unsigned layer = 0; gYUV != 0 && layer < SWAP_LAYERS; layer++) {
@@ -2702,8 +2717,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			}
 		}
 		if (sid == 0) {
-			/* the bottom layer taken away: nothing is shown, the screen is black */
-			if (layer == 0 && (set & 1) && fGraphics && !fOver) {        /* (fb_yuv: not over the video drawn) */
+			/*
+			 * the bottom layer taken away: nothing is shown, the screen is black -- but where another layer will cover all
+			 * of it, or the video drawn is there already (fb_yuv), or it was made so above
+			 */
+			if (layer == 0 && (set & 1) && fGraphics && !fOver && !whole && !blackened) {
 				/*
 				 * Plain aligned stores, not bzero: the panel's memory is device memory under the phone's
 				 * hypervisor, and bzero's DC ZVA and unaligned stores fault there ("Unaligned kernel data
