@@ -227,9 +227,13 @@ ramfs_clone_node(vnode_t svp, vnode_t dvp, struct componentname *cnp, struct vno
 	return ramfs_insert(dvp, node, cnp, vpp);
 }
 
-/* The names in DIR, each with its terminator, one after another: *COUNTP of them in *SIZEP bytes (NULL for none). */
-static char *
-ramfs_dir_names(struct ramfs_node *dir, uint32_t *countp, size_t *sizep)
+/*
+ * The names in DIR, each with its terminator, one after another: *COUNTP of them in *SIZEP bytes at *NAMESP (NULL for
+ * none). A directory has as many as it has: past KHEAP_MAX_SIZE (32 KB, some 1500 names) memory asked for with Z_NOFAIL
+ * is a panic, so there may be none, and that is ENOMEM.
+ */
+static int
+ramfs_dir_names(struct ramfs_node *dir, char **namesp, uint32_t *countp, size_t *sizep)
 {
 	struct ramfs_mount *rm = dir->rn_mount;
 	struct ramfs_dirent *de;
@@ -252,9 +256,10 @@ ramfs_dir_names(struct ramfs_node *dir, uint32_t *countp, size_t *sizep)
 				count++;
 			}
 			lck_mtx_unlock(&rm->rm_lock);
+			*namesp = buf;
 			*countp = count;
 			*sizep = have;
-			return buf;
+			return 0;
 		}
 		lck_mtx_unlock(&rm->rm_lock);
 		if (buf != NULL) {
@@ -262,12 +267,16 @@ ramfs_dir_names(struct ramfs_node *dir, uint32_t *countp, size_t *sizep)
 			buf = NULL;
 		}
 		if (want == 0) {
+			*namesp = NULL;
 			*countp = 0;
 			*sizep = 0;
-			return NULL;
+			return 0;
 		}
 		have = want + 256;      /* (room for a few more made meanwhile) */
-		buf = kalloc_data(have, Z_WAITOK | Z_NOFAIL);
+		buf = kalloc_data(have, Z_WAITOK);
+		if (buf == NULL) {
+			return ENOMEM;
+		}
 	}
 }
 
@@ -298,9 +307,12 @@ ramfs_clone_tree(vnode_t svp, vnode_t dvp, struct ramfs_node *top, uint32_t flag
 		struct ramfs_node *sdir = RAMFS_NODE(work->src);
 		uint32_t count = 0;
 		size_t size = 0;
-		char *names = error ? NULL : ramfs_dir_names(sdir, &count, &size);
-		char *name = names;
+		char *names = NULL, *name;
 
+		if (error == 0) {
+			error = ramfs_dir_names(sdir, &names, &count, &size);
+		}
+		name = names;
 		list = work->next;
 		for (uint32_t i = 0; i < count && error == 0; i++, name += strlen(name) + 1) {
 			struct componentname cn;
