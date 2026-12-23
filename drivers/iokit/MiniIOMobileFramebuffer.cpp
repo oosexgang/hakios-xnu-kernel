@@ -2216,11 +2216,83 @@ IOMobileFramebuffer::reportFrameTimes(void)
 	fFramePauses = fFrameLongest = 0;
 }
 
-/* SwapEnd: the swap is handed to the thread that puts frames on the panel, as soon as that has no other waiting. */
+/*
+ * The layers as SWAP leaves them: those it sets as it has them, those it clears empty, the others as they stand. The surface
+ * of a layer that stands is held for as long as it does: a program that let go of it leaves its picture on the display, and
+ * its number -- the next surfaces take the free ones in turn, a minute's worth of the window server's frames -- would be
+ * another program's picture by then. BEFORE: the surfaces that were there, for dropLayers() once the lock is given back.
+ * With the swaps' lock held.
+ */
 void
-IOMobileFramebuffer::present(const uint8_t * swap)
+IOMobileFramebuffer::takeLayers(const uint8_t * swap, const void * from, MiniIOSurface ** before)
+{
+	static const struct { uint32_t at, size; } words[] = {
+		{ SWAP_SURFACE(0), 4 }, { SWAP_SOURCE(0), 16 }, { SWAP_ENABLED(0), 4 }, { SWAP_DEST(0), 16 },
+	};
+	const uint32_t set = swapWord(swap, SWAP_LAYERS_SET), cleared = swapWord(swap, SWAP_LAYERS_CLEARED);
+
+	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
+		const bool empty = (cleared & (1u << layer)) != 0;
+
+		before[layer] = NULL;
+		if (!empty && (set & (1u << layer)) == 0) {
+			continue;
+		}
+		for (unsigned w = 0; w < sizeof(words) / sizeof(words[0]); w++) {
+			const uint32_t at = words[w].at + words[w].size * layer;
+
+			if (empty) {
+				bzero(fLayers + at, words[w].size);
+			} else {
+				memcpy(fLayers + at, swap + at, words[w].size);
+			}
+		}
+		const uint32_t sid = swapWord(fLayers, SWAP_SURFACE(layer));
+
+		before[layer] = fLayerSurfaces[layer];
+		fLayerSurfaces[layer] = sid != 0 ? MiniIOSurfaceCopy(sid) : NULL;
+		fLayerFrom[layer] = sid != 0 ? from : NULL;
+	}
+}
+
+void
+IOMobileFramebuffer::dropLayers(MiniIOSurface ** before)
+{
+	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
+		if (before[layer] != NULL) {
+			MiniIOSurfaceDrop(before[layer]);
+		}
+	}
+}
+
+/*
+ * A connection is closed, and the layers its swaps gave go with it: the window server that comes after one that died starts from
+ * an empty display and does not know of layers to clear. (What is on the panel stays until its first frame.)
+ */
+void
+IOMobileFramebuffer::layersOver(const void * from)
+{
+	MiniIOSurface * before[SWAP_LAYERS] = { NULL };
+
+	IOLockLock(fSwapLock);
+	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
+		if (fLayerFrom[layer] == from) {
+			bzero(fLayers + SWAP_SURFACE(layer), 4);
+			before[layer] = fLayerSurfaces[layer];
+			fLayerSurfaces[layer] = NULL;
+			fLayerFrom[layer] = NULL;
+		}
+	}
+	IOLockUnlock(fSwapLock);
+	dropLayers(before);
+}
+
+/* SwapEnd of the connection FROM: the swap is handed to the thread that puts frames on the panel, as soon as that has no other waiting. */
+void
+IOMobileFramebuffer::present(const uint8_t * swap, const void * from)
 {
 	AbsoluteTime deadline;
+	MiniIOSurface * before[SWAP_LAYERS];
 
 	uint64_t now = mach_absolute_time(), period, pause;
 
@@ -2246,25 +2318,9 @@ IOMobileFramebuffer::present(const uint8_t * swap)
 		}
 	}
 	unsigned slot = (fSwapFirst + fSwapsWaiting) % SWAP_QUEUE;
-	uint32_t set = swapWord(swap, SWAP_LAYERS_SET), cleared = swapWord(swap, SWAP_LAYERS_CLEARED);
 
 	/* the layers as this swap leaves them (fLayers), and the swap queued as all of them */
-	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
-		static const struct { uint32_t at, size; } words[] = {
-			{ SWAP_SURFACE(0), 4 }, { SWAP_SOURCE(0), 16 }, { SWAP_ENABLED(0), 4 }, { SWAP_DEST(0), 16 },
-		};
-		static const uint32_t stride[] = { 4, 16, 4, 16 };
-
-		for (unsigned w = 0; w < sizeof(words) / sizeof(words[0]); w++) {
-			uint32_t at = words[w].at + stride[w] * layer;
-
-			if (cleared & (1u << layer)) {
-				bzero(fLayers + at, words[w].size);
-			} else if (set & (1u << layer)) {
-				memcpy(fLayers + at, swap + at, words[w].size);
-			}
-		}
-	}
+	takeLayers(swap, from, before);
 	memcpy(fSwap[slot], swap, SWAP_SIZE);
 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 		memcpy(fSwap[slot] + SWAP_SURFACE(layer), fLayers + SWAP_SURFACE(layer), 4);
@@ -2277,15 +2333,15 @@ IOMobileFramebuffer::present(const uint8_t * swap)
 
 		memcpy(fSwap[slot] + SWAP_LAYERS_SET, &all, 4);
 	}
-	fSwapFresh[slot] = set & ~cleared;
+	fSwapFresh[slot] = swapWord(swap, SWAP_LAYERS_SET) & ~swapWord(swap, SWAP_LAYERS_CLEARED);
 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
-		uint32_t sid = swapWord(fSwap[slot], SWAP_SURFACE(layer));
-
-		fSwapSurfaces[slot][layer] = sid != 0 ? MiniIOSurfaceCopy(sid) : NULL;
+		/* (once more, for the presenter to let go of: what is held is found under its number) */
+		fSwapSurfaces[slot][layer] = fLayerSurfaces[layer] != NULL ? MiniIOSurfaceCopy(fLayerSurfaces[layer]->sid) : NULL;
 	}
 	fSwapsWaiting++;
 	IOLockWakeup(fSwapLock, fSwap, true);
 	IOLockUnlock(fSwapLock);
+	dropLayers(before);
 }
 
 void

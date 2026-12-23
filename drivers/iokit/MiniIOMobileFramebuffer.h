@@ -180,6 +180,8 @@ public:
 	 * queued here is made whole from this: every layer's surface and rectangles, SWAP_LAYERS_SET all of them.
 	 */
 	uint8_t         fLayers[SWAP_SIZE];
+	MiniIOSurface * fLayerSurfaces[SWAP_LAYERS];    /* ... their surfaces, each held while its layer stands */
+	const void *    fLayerFrom[SWAP_LAYERS];        /* ... and the connection whose swap gave it */
 	uint32_t        fShowFresh;                     /* show(): the layers the swap being shown gave anew */
 	unsigned        fSwapFirst, fSwapsWaiting;
 	/*
@@ -274,7 +276,10 @@ public:
 	virtual bool start(IOService * provider) APPLE_KEXT_OVERRIDE;
 	void publishModes(void);
 	MiniIOSurface * defaultSurface(void);
-	void present(const uint8_t * swap);
+	void present(const uint8_t * swap, const void * from);
+	void takeLayers(const uint8_t * swap, const void * from, MiniIOSurface ** before);
+	static void dropLayers(MiniIOSurface ** before);
+	void layersOver(const void * from);
 	void show(const uint8_t * swap, MiniIOSurface ** surfaces);
 	void presenter(void);
 	static void presenterMain(void * self, wait_result_t result);

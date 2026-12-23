@@ -87,6 +87,9 @@ IOMobileFramebufferUserClient::clientClose(void)
 	if (fVSyncCall != NULL) {
 		thread_call_cancel_wait(fVSyncCall);
 	}
+	if (fOwner != NULL) {
+		fOwner->layersOver(this);
+	}
 	if (!isInactive()) {
 		terminate();
 	}
@@ -100,6 +103,9 @@ IOMobileFramebufferUserClient::free(void)
 		thread_call_cancel_wait(fVSyncCall);
 		thread_call_free(fVSyncCall);
 		fVSyncCall = NULL;
+	}
+	if (fOwner != NULL) {
+		fOwner->layersOver(this);       /* (a swap that was on its way in while the connection was closed) */
 	}
 	for (unsigned i = 0; i < kFBNotifyTypes; i++) {
 		if (fPorts[i] != NULL) {
@@ -343,10 +349,10 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
 			uint8_t old[SWAP_SIZE];
 
 			memcpy(old, (const uint8_t *) args->structureInput + SWAP26_SHIFT, SWAP_SIZE);
-			fOwner->present(old);
+			fOwner->present(old, this);
 			return kIOReturnSuccess;
 		}
-		fOwner->present((const uint8_t *) args->structureInput);
+		fOwner->present((const uint8_t *) args->structureInput, this);
 		return kIOReturnSuccess;
 
 	case kFBMethodSwapWait:                         /* a swap is on the screen as soon as it is made */
