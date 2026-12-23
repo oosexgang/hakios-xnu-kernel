@@ -53,10 +53,11 @@ static int32_t ums_fd = -1;
 static bool ums_gone;
 static thread_call_t ums_call;
 static uint32_t ums_wanted_sent = ~0u, ums_streams;
-static volatile uint32_t ums_torch_level;
+static volatile uint32_t ums_torch_level, ums_torch_told;       /* as Darwin set it, and as darwin-sensord has it */
 static bool ums_torch_made;
 
-static void
+/* whether it was sent: a socket darwin-sensord has not emptied has no room, and it is said again at the next look */
+static bool
 ums_send(uint32_t op, uint32_t a0)
 {
 	struct ums_msg m = { .magic = UMS_MAGIC, .op = op, .a = { a0, 0 } };
@@ -65,6 +66,17 @@ ums_send(uint32_t op, uint32_t a0)
 	do {
 		r = um_linux_syscall(LNX_sendto, ums_fd, (long)&m, (long)sizeof(m), LNX_MSG_DONTWAIT | LNX_MSG_NOSIGNAL, 0, 0);
 	} while (r == -LNX_EINTR);
+	return r == (long)sizeof(m);
+}
+
+static void
+ums_torch_tell(void)
+{
+	const uint32_t level = ums_torch_level;
+
+	if (level != ums_torch_told && ums_send(UMS_TORCH, level)) {
+		ums_torch_told = level;
+	}
 }
 
 /* /dev/darwin-torch */
@@ -89,7 +101,7 @@ ums_torch_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	level = level > 1000 ? 1000 : level;
 	if (level != ums_torch_level) {
 		ums_torch_level = level;
-		ums_send(UMS_TORCH, level);
+		ums_torch_tell();
 		printf("um-sensors: the flashlight %s (%u)\n", level != 0 ? "on" : "off", level);
 	}
 	return 0;
@@ -186,10 +198,10 @@ ums_look(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	}
 	/* (Darwin's wish, passed on when it changes; the light while the display is lit, for its brightness) */
 	const uint32_t want = darwin_motion_wanted() | (darwin_backlight_lit() ? 1u << DARWIN_MOTION_LIGHT : 0);
-	if (want != ums_wanted_sent) {
+	if (want != ums_wanted_sent && ums_send(UMS_WANT, want)) {
 		ums_wanted_sent = want;
-		ums_send(UMS_WANT, want);
 	}
+	ums_torch_tell();
 	clock_interval_to_deadline((ums_streams & RATE_SENSORS) != 0 ? FAST_MS : SLOW_MS, NSEC_PER_MSEC, &deadline);
 	thread_call_enter_delayed(ums_call, deadline);
 }
