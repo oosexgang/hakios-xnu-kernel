@@ -93,6 +93,7 @@ K:	bluetooth-wcn-uart, bluetooth-wcn6750; bt=, bt_fw=, bt_quirks=, bt_baud=, bt_
 BOARDS AND DEVICE PACKAGES
 F:	arch/arm64/boot/dts/
 F:	tools/boards.py
+F:	tools/boarddata.py
 F:	tools/boardfile.py
 F:	tools/devicetree.py
 F:	tools/device.py
