@@ -27,6 +27,14 @@ tags yet, so the current work is one section.
   called done because of the network before it, and one late answer of Android's `wpa_supplicant` mixed up all that followed.
   Mended in `darwin-wifid`, which has a test now. **Not seen on a phone yet.** ([um.md](Documentation/um.md))
 
+- **The GSI's Android side, gone through part by part.** The launcher did not even build since a header had moved. A phone whose
+  processor limit cannot be set lost its thermal protection at the first look, one with cores switched off by the vendor's
+  daemon was never slowed down, and a dimmed screen got brighter as the phone got hot. One late answer from Android turned
+  the picture off for good; a slow vibration motor played a tap four times and a long vibration as hundreds of taps; a
+  lost microphone stayed lost; a page taken from a program could stay readable to it once it had 65530 mappings. `dsuput`
+  removes everything it installed and checks what it reads. Each part has a test now, over a phone made of files or a Linux
+  the test plays. **Not built with Android's NDK here and not seen on a phone yet.** ([um.md](Documentation/um.md))
+
 - **The GPU keeps nothing that is somebody else's.** In the GSI, large buffers the kernel makes ahead were given back to the
   phone's GPU driver only in part, and the GPU could still write pages that had gone to others; a buffer the GPU had refused
   could be given to a program, or its memory to the system too early. The GPU's client for programs has a test of its own now.
