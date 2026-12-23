@@ -106,6 +106,35 @@ struct clone_dir {
 	vnode_t           src, dst;     /* a directory and its clone, an iocount on each */
 };
 
+/*
+ * The names in the directory ID, into CN->buf (CN->room bytes of it, the caller's to give back whether or not this
+ * fails). Memory for them is asked for as what may not be there: with Z_NOFAIL anything over KHEAP_MAX_SIZE (32 KB) is
+ * a panic, and a directory's names have no limit. It is made larger until they all fit.
+ */
+static int
+clone_names_read(struct apfs_rwmount *rm, uint64_t id, struct clone_names *cn)
+{
+	size_t room = 32u << 10;
+
+	for (;;) {
+		int error;
+
+		*cn = (struct clone_names){ .buf = kalloc_data(room, Z_WAITOK), .room = room };
+		if (cn->buf == NULL) {
+			return ENOMEM;
+		}
+		rw_lock_shared(rm);
+		error = apfs_fs_readdir(&rm->rm_v, id, APFS_COOKIE_FIRST, clone_names_cb, cn);
+		rw_unlock_shared(rm);
+		if (error != 1 || !cn->more) {
+			return error == 1 ? 0 : error;
+		}
+		kfree_data(cn->buf, cn->room);
+		cn->buf = NULL;
+		room *= 2;
+	}
+}
+
 /* What is in SVP cloned into its new clone DVP, and so on down, a directory at a time (no recursion) */
 static int
 rw_clone_tree(struct apfs_rwmount *rm, vnode_t svp, vnode_t dvp, uint32_t flags, uid_t uid, gid_t gid)
@@ -119,17 +148,11 @@ rw_clone_tree(struct apfs_rwmount *rm, vnode_t svp, vnode_t dvp, uint32_t flags,
 	vnode_get(svp);
 	vnode_get(dvp);
 	while ((work = list) != NULL) {
-		struct clone_names cn = { .room = 1u << 20 };
+		struct clone_names cn = { .buf = NULL };
 
 		list = work->next;
-		cn.buf = kalloc_data(cn.room, Z_WAITOK | Z_NOFAIL);
 		if (error == 0) {
-			rw_lock_shared(rm);
-			error = apfs_fs_readdir(&rm->rm_v, NODE(work->src)->n_id, APFS_COOKIE_FIRST, clone_names_cb, &cn);
-			rw_unlock_shared(rm);
-			if (error == 1) {
-				error = cn.more ? E2BIG : 0;
-			}
+			error = clone_names_read(rm, NODE(work->src)->n_id, &cn);
 		}
 		for (size_t at = 0; error == 0 && at < cn.used; at += strlen(cn.buf + at) + 1) {
 			char *name = cn.buf + at;
@@ -188,7 +211,9 @@ rw_clone_tree(struct apfs_rwmount *rm, vnode_t svp, vnode_t dvp, uint32_t flags,
 				}
 			}
 		}
-		kfree_data(cn.buf, cn.room);
+		if (cn.buf != NULL) {
+			kfree_data(cn.buf, cn.room);
+		}
 		vnode_put(work->src);
 		vnode_put(work->dst);
 		kfree_type(struct clone_dir, work);

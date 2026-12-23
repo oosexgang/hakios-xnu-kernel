@@ -152,7 +152,10 @@ apfs_rw_listxattr(struct vnop_listxattr_args *ap)
 				kfree_data(lx.buf, lx.room);
 			}
 			lx.room = lx.used + 256;
-			lx.buf = kalloc_data(lx.room, Z_WAITOK | Z_NOFAIL);
+			lx.buf = kalloc_data(lx.room, Z_WAITOK);        /* (never Z_NOFAIL: a panic past 32 KB of names) */
+			if (lx.buf == NULL) {
+				return ENOMEM;
+			}
 		}
 	}
 	if (error == 0 && !told) {
