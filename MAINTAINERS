@@ -165,6 +165,7 @@ F:	include/uapi/board/hid.h
 F:	include/uapi/board/input.h
 T:	workbench/buttons_driver_test.c
 T:	workbench/hid_queue_test.c
+T:	workbench/hid_resource_test.cpp
 T:	workbench/input_queue_test.c
 K:	buttons-pmic; buttons=
 
@@ -261,6 +262,7 @@ F:	graphics/arcturus/
 T:	workbench/adreno_address_test.c
 T:	workbench/adreno_driver_test.c
 T:	workbench/board_test.c
+T:	workbench/iosurface_test.cpp
 T:	graphics/arcturus/Makefile (make -C graphics/arcturus test)
 D:	Documentation/metal-glass.md
 D:	Documentation/metal-plugin.md
@@ -604,6 +606,7 @@ F:	workbench/mutate.sh
 F:	workbench/sanitizers.sh
 F:	workbench/mutants.py
 F:	workbench/fakekernel/
+F:	workbench/fakeiokit/
 F:	workbench/fakevfs/
 F:	.github/
 F:	MAINTAINERS

@@ -19,6 +19,12 @@
 #include <sys/sysmacros.h>          /* makedev() and its parts: in <sys/types.h> elsewhere */
 #endif
 #include <sys/types.h>
+#include <sched.h>
+#include <errno.h>
+
+#ifdef __cplusplus              /* (a driver of drivers/iokit: ../fakeiokit) */
+extern "C" {
+#endif
 
 #undef __printflike
 #define __printflike(a, b)      __attribute__((format(__printf__, a, b)))
@@ -148,7 +154,6 @@ int kmem_alloc_contig(void *map, vm_offset_t *address, vm_size_t size, vm_offset
     int flags, int tag);
 int kmem_alloc(void *map, vm_offset_t *address, vm_size_t size, int flags, int tag);
 void kmem_free(void *map, vm_offset_t address, vm_size_t size);
-#include <sched.h>
 #define __builtin_arm_yield()           sched_yield()
 void IOSleep(unsigned int milliseconds);
 #define VM_WIMG_DEFAULT                 0       /* how memory is mapped (vm/memory_types.h): the host maps nothing */
@@ -218,6 +223,7 @@ void loader_log_putc(char c);
 void fake_sysctl_register(struct sysctl_oid *oid);
 int sysctl_io_number(struct sysctl_req *req, long long value, size_t size, void *pointer, int *changed);
 int sysctl_handle_int(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req);
+int sysctl_handle_string(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req);        /* (only read) */
 int fake_sysctl_out(struct sysctl_req *req, const void *data, size_t size);
 #define SYSCTL_OUT(req, p, l)   fake_sysctl_out(req, p, l)
 int fake_sysctl_in(struct sysctl_req *req, void *data, size_t size);
@@ -302,7 +308,6 @@ int fake_dev_close(const char *name);
  * it as a file system would, a request of whole sectors at a time (fake_disk_read()), and asks it what a
  * program asks a disk (fake_disk_ioctl()).
  */
-#include <errno.h>
 typedef struct proc *proc_t;
 typedef struct buf {
 	int flags, error;
@@ -456,4 +461,7 @@ void set(const char *name, uint32_t value);
 void set_as_root(const char *name, int32_t value);
 int try_as_root(const char *name, int32_t value);       /* the same, with what the sysctl's handler answered (an errno) */
 uint64_t get64(const char *name);                       /* a 64-bit counter (SYSCTL_QUAD) */
+#ifdef __cplusplus
+}
+#endif
 #endif

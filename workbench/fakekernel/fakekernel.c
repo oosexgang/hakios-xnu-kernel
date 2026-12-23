@@ -1112,6 +1112,12 @@ fake_sysctl_string SYSCTL_HANDLER_ARGS
 	return fake_sysctl_out(req, arg1, strlen(arg1) + 1);
 }
 
+int
+sysctl_handle_string(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req)
+{
+	return fake_sysctl_string(oidp, arg1, arg2, req);
+}
+
 uint32_t
 get(const char *name)
 {

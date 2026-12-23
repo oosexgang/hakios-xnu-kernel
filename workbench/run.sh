@@ -229,6 +229,19 @@ job "ramfs_test (host$SANITIZED)" scenario_test "" ramfs_test "$CC" -I"$HERE/fak
 [ -z "$AARCH64" ] || job "ramfs_test (aarch64, qemu-aarch64)" scenario_test qemu-aarch64 ramfs_test.a64 aarch64-linux-gnu-gcc -static \
 	-I"$HERE/fakevfs" "${DRIVER_FLAGS[@]}" "$HERE/ramfs_test.c" "$HERE/fakevfs/vfs.c" "$WORK/fakekernel.a64.o"
 
+# the drivers in C++ (drivers/iokit), against IOKit's stand-in (fakeiokit/, over the fake kernel); clang where there is one, which
+# is what the kernel is built with (its sanitizers and the fake kernel are then clang's too)
+CXX=${CXX:-$(command -v clang++ || echo c++)}
+read -ra CXX_SANITIZE <<< "$("$HERE/sanitizers.sh" "$CXX")"
+iokit_test() {
+	"$CXX" "${DRIVER_FLAGS[@]}" "${CXX_SANITIZE[@]}" -x c -c "$HERE/fakekernel/fakekernel.c" -o "$WORK/$1.fakekernel.o" &&
+		scenario_test "" "$1" "$CXX" -I"$HERE/fakeiokit" "${DRIVER_FLAGS[@]/-std=gnu11/-std=gnu++17}" -Wno-multichar \
+			-I"$WORK/kernel/iokit/Kernel" "${CXX_SANITIZE[@]}" "$HERE/$1.cpp" "$HERE/fakeiokit/fakeiokit.cpp" "$WORK/$1.fakekernel.o"
+}
+for test in iosurface_test hid_resource_test; do
+	job "$test (host${CXX_SANITIZE[0]:+, sanitizers})" iokit_test $test
+done
+
 # plain C without the fake kernel, a scenario a process, on the host under the sanitizers and under qemu-aarch64 as the
 # drivers' tests are, with the maths library: the cameras' picture processor of Darwin's capture device
 # (components/camera/src/camera_isp.c) as libdarwin-media builds it, the WPA2 handshake of the Wi-Fi driver's object
