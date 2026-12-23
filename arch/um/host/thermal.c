@@ -578,17 +578,13 @@ cooling_given_back(void)
 }
 
 /*
- * What a vendor's daemon holds back besides: the cores it took offline (Xiaomi's mi_thermald writes cpuN/online), and its
- * own limits on Xiaomi's kernels, thermal_message/cpu_limits -- a request of the kernel's of its own for each core, which
- * the daemon's stop leaves where it was (redwood: 1651 and 1862 MHz, from one run of Android's to the next of ours). "cpuN
- * F" there holds core N three rows of its table above F, and a row past the top is not taken at all: tried from the top
- * row down, four rows at most, until the group is at its top again.
+ * The cores a vendor's daemon took offline (Xiaomi's mi_thermald writes cpuN/online), online again: before the groups are
+ * looked for, as Linux says nothing of a policy whose cores are all offline (EBUSY) and it would never be held back.
  */
 static void
-vendor_limits_given_back(void)
+cores_given_back(void)
 {
-	static const char limits[] = "/sys/class/thermal/thermal_message/cpu_limits";
-	char text[160], path[96], online[256] = "";
+	char text[24], path[96], online[256] = "";
 	size_t at = 0;
 
 	for (int cpu = 1; cpu < 64; cpu++) {
@@ -606,6 +602,20 @@ vendor_limits_given_back(void)
 	if (online[0] != 0) {
 		say("umk: thermal: cores online again:%s\n", online);
 	}
+}
+
+/*
+ * The vendor's own limits on Xiaomi's kernels, thermal_message/cpu_limits: a request of the kernel's of its own for each
+ * core, which the daemon's stop leaves where it was (redwood: 1651 and 1862 MHz, from one run of Android's to the next of
+ * ours). "cpuN F" there holds core N three rows of its table above F, and a row past the top is not taken at all: tried
+ * from the top row down, four rows at most, until the group is at its top again.
+ */
+static void
+vendor_limits_given_back(void)
+{
+	static const char limits[] = "/sys/class/thermal/thermal_message/cpu_limits";
+	char text[160], path[96];
+
 	if (access(limits, W_OK) != 0) {
 		return;
 	}
@@ -702,6 +712,7 @@ thermal_main(int nargs, char **args)
 		say("umk: thermal: %s %s\n", daemons[i], stopped ? "stopped" : "not stopped in 3 s");
 	}
 	cooling_given_back();
+	cores_given_back();
 	groups_find();
 	sensors_find();
 	light_find();
