@@ -949,12 +949,12 @@ sf_flush(struct display *d)
 	while (d->sf_out[d->back]) {
 		uint32_t back;
 		const ssize_t got = sf_recv(d, &back, sizeof(back), 2000);
-		if (got == (ssize_t)sizeof(back) && back < 2) {
-			d->sf_out[back] = 0;
+		if (got == (ssize_t)sizeof(back)) {
+			/* (or a frame of the GPU's, or of the display's memory, said shown after its wait was given up) */
+			if (back < 2) {
+				d->sf_out[back] = 0;
+			}
 			continue;
-		}
-		if (got == (ssize_t)sizeof(back) && (back & SFSHOW_GPU_FRAME) != 0) {
-			continue;               /* (a frame of the GPU's said shown after sf_gpu_show() stopped waiting) */
 		}
 		if (got < 0 && errno == ETIMEDOUT && !slow_said) {
 			/* (SurfaceFlinger's buffers all held a while: the composer busy, or the display off) */
