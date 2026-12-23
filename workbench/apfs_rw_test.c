@@ -833,11 +833,32 @@ power(void)
 	unmounted();
 }
 
+static void
+into_a_mapping(void)
+{
+	uint8_t *data = bytes(20000, 3);
+	vnode_t buffer, file, link;
+
+	mounted();
+	buffer = made(root, "mapped", VREG);
+	file = made(root, "file", VREG);
+	link = made(root, "link", VLNK);
+	CHECK(wrote(buffer, 0, data, 20000, 0) == 20000 && wrote(file, 0, data, 20000, 0) == 20000, "written");
+	CHECK(set_attribute(file, "one", "1", 1, 0) == 0, "its attribute");
+	CHECK(synced(buffer) == 0, "on the disk");
+	copied_into(buffer, root, file, link);
+	vnode_put(buffer);
+	vnode_put(file);
+	vnode_put(link);
+	unmounted();
+	free(data);
+}
+
 static const struct { const char *name; void (*run)(void); } scenarios[] = {
 	{ "files", files }, { "holes", holes }, { "sizes", sizes }, { "names", names }, { "open_files", open_files },
 	{ "attributed", attributed }, { "clones", clones }, { "full", full }, { "small_writes", small_writes },
 	{ "synchronous", synchronous }, { "set_user_id", set_user_id }, { "failing", failing }, { "paged_out", paged_out },
-	{ "anything", anything }, { "power", power },
+	{ "anything", anything }, { "power", power }, { "into_a_mapping", into_a_mapping },
 };
 
 static bool

@@ -753,6 +753,26 @@ anything(void)
 	unmounted();
 }
 
+static void
+into_a_mapping(void)
+{
+	uint8_t *data = bytes(20000, 3);
+	vnode_t buffer, file, link;
+
+	mounted(0);
+	buffer = made(root, "mapped", VREG);
+	file = made(root, "file", VREG);
+	link = made(root, "link", VLNK);
+	CHECK(wrote(buffer, 0, data, 20000, 0) == 20000 && wrote(file, 0, data, 20000, 0) == 20000, "written");
+	CHECK(set_attribute(file, "one", "1", 1, 0) == 0, "its attribute");
+	copied_into(buffer, root, file, link);
+	vnode_put(buffer);
+	vnode_put(file);
+	vnode_put(link);
+	unmounted();
+	free(data);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -760,6 +780,7 @@ main(int argc, char **argv)
 		{ "files", files }, { "sizes", sizes }, { "full", full }, { "mappings", mappings }, { "names", names }, { "lives", lives },
 		{ "listed", listed }, { "attributed", attributed }, { "clones", clones }, { "cloned_trees", cloned_trees }, { "crowd", crowd },
 		{ "slabs", slabs }, { "deep", deep }, { "anything", anything },
+		{ "into_a_mapping", into_a_mapping },
 	};
 
 	for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {
