@@ -42,6 +42,7 @@
 #include <mach/vm_param.h>
 #include <miscfs/devfs/devfs.h>
 #include <pexpert/pexpert.h>
+#include <pexpert/device_tree.h>
 #include <sys/buf.h>
 #include <sys/conf.h>
 #include <sys/disk.h>
@@ -2411,13 +2412,35 @@ darwin_ufs_init(void)
 	memset(ufs_lun, 0xff, sizeof(ufs_lun));
 	has_shared = PE_parse_boot_argn("ufs_shared_pa", &pa, sizeof(pa)) && pa != 0;
 	PE_parse_boot_argn("ufs_standalone", &standalone_ask, sizeof(standalone_ask));
-	/* boot-arg ufs_hc=PA: physical address of UFS host controller (overrides board table platform.ufs) */
+	/* boot-arg ufs_hc=PA: physical address of UFS host controller (overrides board table & /chosen/uefi-ufs-base) */
 	if (!PE_parse_boot_argn("ufs_hc", &hc_pa, sizeof(hc_pa)) || hc_pa == 0) {
 		hc_pa = darwin_board() != NULL ? darwin_board()->platform.ufs : 0;
+		if (hc_pa == 0) {
+			DTEntry chosen;
+			const void *val;
+			unsigned int sz = 0;
+
+			if (SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
+			    SecureDTGetProperty(chosen, "uefi-ufs-base", &val, &sz) == kSuccess &&
+			    sz == sizeof(uint64_t)) {
+				memcpy(&hc_pa, val, sizeof(uint64_t));
+			}
+		}
 	}
-	/* boot-arg ufs_irq=N: GIC SPI interrupt number for UFSHC (overrides board table platform.ufs_irq) */
+	/* boot-arg ufs_irq=N: GIC SPI interrupt number for UFSHC (overrides board table & /chosen/uefi-ufs-irq) */
 	if (!PE_parse_boot_argn("ufs_irq", &hc_irq, sizeof(hc_irq))) {
 		hc_irq = darwin_board() != NULL ? darwin_board()->platform.ufs_irq : 0;
+		if (hc_irq == 0) {
+			DTEntry chosen;
+			const void *val;
+			unsigned int sz = 0;
+
+			if (SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
+			    SecureDTGetProperty(chosen, "uefi-ufs-irq", &val, &sz) == kSuccess &&
+			    sz == sizeof(uint32_t)) {
+				memcpy(&hc_irq, val, sizeof(uint32_t));
+			}
+		}
 	}
 	if (standalone_ask == 1 || (!has_shared && hc_pa != 0)) {
 		if (ufs_init_standalone(hc_pa, hc_irq)) {

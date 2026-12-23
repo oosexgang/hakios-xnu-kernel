@@ -676,8 +676,8 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `root_rw` | root_rw=1: allow direct RW block mounts of Darwin partitions (Android/firmware stays EROFS) |
 | `ufs_bench` | ufs_bench=1: what one request through the loader costs, by size. |
 | `ufs_check` | ufs_check=1 reads, once at start, the partitions there are images of in the ROM's firmware-update/ (bluetooth, xbl, tz, ...) through the same path and prints an FNV-1a hash of as many bytes as each image has: tools/ufs-survey.py compares those with the images and with what the loader read itself bef… |
-| `ufs_hc` | ufs_hc=PA: physical address of UFS host controller (overrides board table platform.ufs) |
-| `ufs_irq` | ufs_irq=N: GIC SPI interrupt number for UFSHC (overrides board table platform.ufs_irq) |
+| `ufs_hc` | ufs_hc=PA: physical address of UFS host controller (overrides board table & /chosen/uefi-ufs-base) |
+| `ufs_irq` | ufs_irq=N: GIC SPI interrupt number for UFSHC (overrides board table & /chosen/uefi-ufs-irq) |
 | `ufs_native` | ufs_native=1: through this kernel's own driver instead, its own transfer list in the controller for the run, if all is as expected; 2: only look; 3: a dry run -- the list in and out again, and in once more for the end of the run to take out, no command sent. |
 | `ufs_native_bench` | ufs_native_bench=1 (with ufs_native=1): what the flash gives with N reads in flight -- N threads each reading at random places of darwin, a size at a time -- MB/s and microseconds a read, for 1, 2, 4, 8, 16 and 31 threads. |
 | `ufs_native_check` | ufs_native_check=1: what this kernel's own driver reads is what the loader reads, byte for byte. |

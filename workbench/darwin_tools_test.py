@@ -446,5 +446,26 @@ class FullSystemAndDataImages(unittest.TestCase):
         self.assertEqual(out.read_bytes()[32:36], b'NXSB', 'valid RW Data APFS container')
 
 
+class DarwinFastbootTests(unittest.TestCase):
+    def test_dynamic_board_geometry_no_hardcoded_redwood(self):
+        df = load('darwin-fastboot')
+        with tempfile.TemporaryDirectory() as tmp:
+            dev_dir = Path(tmp) / 'dts' / 'custom-phone'
+            dev_dir.mkdir(parents=True)
+            (dev_dir / 'board.dts').write_text(
+                '/ {\n\tstorage {\n\t\tfirst-lba = <100>;\n\t\tlast-lba = <1099>;\n\t\twrite-first = <512>;\n\t};\n};\n'
+            )
+            img = Path(tmp) / 'sys.img'
+            img.write_bytes(b'\xaa' * 4096 + b'\x00' * 4096)
+            sparse_out = Path(tmp) / 'sys.sparse'
+            with mock.patch.dict(os.environ, {'DARWIN_DEVICES': tmp, 'DARWIN_BOARD': 'custom-phone'}):
+                total, write_first = df.partition_geometry()
+                self.assertEqual((total, write_first), (1000, 512))
+                df.sparse(str(img), str(sparse_out))
+            hdr = sparse_out.read_bytes()[:28]
+            magic, _, _, _, _, bs, tot_blk, chunks, _ = struct.unpack('<IHHHHIIII', hdr)
+            self.assertEqual((magic, bs, tot_blk, chunks), (0xed26ff3a, 4096, 1000, 3))
+
+
 if __name__ == '__main__':
     unittest.main()
