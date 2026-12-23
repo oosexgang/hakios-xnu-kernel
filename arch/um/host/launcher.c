@@ -554,6 +554,64 @@ top_app(void)
 	close(fd);
 }
 
+/*
+ * The programs umk starts beside itself for the phone's devices: which is asked for by its letter (-g PATH), none by its
+ * other one (-N), else the one of its name in umk's own directory. Those in Java are in the system's too, in a GSI.
+ */
+enum { GPUD, HAPTICD, WIFID, AUDIOD, CAMERAD, GNSSD, SENSORD, BTD, HOSTS };
+static struct host {
+	const char      with, without;
+	const char      *name, *in_system;
+	const char      *path;
+	bool            off;
+	char            beside[PATH_MAX];
+} hosts[HOSTS] = {
+	[GPUD] = { .with = 'g', .without = 'N', .name = "darwin-gpud" },
+	[HAPTICD] = { .with = 'v', .without = 'V', .name = "darwin-hapticd" },
+	[WIFID] = { .with = 'w', .without = 'W', .name = "darwin-wifid" },
+	[AUDIOD] = { .with = 'a', .without = 'A', .name = "darwin-audiod" },
+	[CAMERAD] = { .with = 'k', .without = 'K', .name = "darwin-camerad" },
+	[GNSSD] = { .with = 'p', .without = 'P', .name = "darwin-gnssd.dex", .in_system = "/system/framework/darwin-gnssd.dex" },
+	[SENSORD] = { .with = 'x', .without = 'X', .name = "darwin-sensord.dex",
+		.in_system = "/system/framework/darwin-sensord.dex" },
+	[BTD] = { .with = 'b', .without = 'B', .name = "darwin-btd.dex", .in_system = "/system/framework/darwin-btd.dex" },
+};
+
+/* a file in umk's own directory, as umk was started: into path */
+static const char *
+beside(char *path, size_t size, const char *umk, const char *name)
+{
+	const char *slash = strrchr(umk, '/');
+
+	snprintf(path, size, "%.*s%s", slash != NULL ? (int)(slash - umk + 1) : 0, umk, name);
+	return path;
+}
+
+/* an option of a host's: false, it is none */
+static bool
+host_option(int opt, const char *path)
+{
+	for (struct host *h = hosts; h < hosts + HOSTS; h++) {
+		if (opt == h->with || opt == h->without) {
+			h->path = opt == h->with ? path : h->path;
+			h->off |= opt == h->without;
+			return true;
+		}
+	}
+	return false;
+}
+
+/* where the host is; NULL: it was asked for that there be none */
+static const char *
+host_path(struct host *h, const char *umk)
+{
+	if (h->off || h->path != NULL) {
+		return h->off ? NULL : h->path;
+	}
+	(void)beside(h->beside, sizeof(h->beside), umk, h->name);
+	return h->in_system != NULL && access(h->beside, R_OK) != 0 ? h->in_system : h->beside;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -570,31 +628,8 @@ main(int argc, char **argv)
 	const char *drm = "/dev/dri/card0";
 	const char *identity = NULL;
 	int no_input = 0;
-	const char *gpud = NULL;
-	int no_gpu = 0;
 	int no_scanout = 0;
-	static char gpud_path[PATH_MAX];
-	const char *hapticd = NULL;
-	int no_haptic = 0;
-	static char hapticd_path[PATH_MAX];
-	const char *wifid = NULL;
-	int no_wifi = 0;
-	static char wifid_path[PATH_MAX];
-	const char *audiod = NULL;
-	int no_audio = 0;
-	static char audiod_path[PATH_MAX];
-	const char *camerad = NULL;
-	int no_camera = 0;
-	static char camerad_path[PATH_MAX];
-	const char *gnssd = NULL;
-	int no_gnss = 0;
-	static char gnssd_path[PATH_MAX];
-	const char *sensord = NULL;
-	int no_sensors = 0;
-	static char sensord_path[PATH_MAX];
-	const char *btd = NULL;
-	int no_bt = 0;
-	static char btd_path[PATH_MAX];
+	const char *path;
 
 	/* (umk's own process that keeps the phone from getting hot: thermal.c) */
 	if (argc >= 2 && strcmp(argv[1], "--thermal") == 0) {
@@ -603,22 +638,6 @@ main(int argc, char **argv)
 	say_to_kmsg();
 	while ((opt = getopt(argc, argv, "+m:c:s:r:R:d:D:F:GSI:ng:Nv:Vw:Wa:Ak:Kp:Px:Xb:B")) != -1) {
 		switch (opt) {
-		case 'g': gpud = optarg; break;
-		case 'N': no_gpu = 1; break;
-		case 'v': hapticd = optarg; break;
-		case 'V': no_haptic = 1; break;
-		case 'w': wifid = optarg; break;
-		case 'W': no_wifi = 1; break;
-		case 'a': audiod = optarg; break;
-		case 'A': no_audio = 1; break;
-		case 'k': camerad = optarg; break;
-		case 'K': no_camera = 1; break;
-		case 'p': gnssd = optarg; break;
-		case 'P': no_gnss = 1; break;
-		case 'x': sensord = optarg; break;
-		case 'X': no_sensors = 1; break;
-		case 'b': btd = optarg; break;
-		case 'B': no_bt = 1; break;
 		case 'I': identity = optarg; break;
 		case 'n': no_input = 1; break;
 		case 'F': drm = optarg; break;
@@ -632,6 +651,9 @@ main(int argc, char **argv)
 		case 'd': add_disk(optarg, 0); break;
 		case 'D': add_disk(optarg, 1); break;
 		default:
+			if (host_option(opt, optarg)) {
+				break;
+			}
 			fputs(usage, stderr);
 			return 2;
 		}
@@ -645,9 +667,7 @@ main(int argc, char **argv)
 	}
 	/* the stub: the kernel starts it by its full path, from wherever the launcher was started */
 	if (stub == NULL) {
-		const char *slash = strrchr(argv[0], '/');
-		snprintf(stub_path, sizeof(stub_path), "%.*sum-stub", slash != NULL ? (int)(slash - argv[0] + 1) : 0, argv[0]);
-		stub = stub_path;
+		stub = beside(stub_path, sizeof(stub_path), argv[0], "um-stub");
 	}
 	if (realpath(stub, stub_path) == NULL || access(stub_path, X_OK) != 0) {
 		say("umk: the stub %s: %s (-s)\n", stub, strerror(errno));
@@ -764,76 +784,28 @@ main(int argc, char **argv)
 		machine.ninputs = input_probe(machine.inputs, (int)(sizeof(machine.inputs) / sizeof(machine.inputs[0])),
 		    disp.width, disp.height);
 	}
-	/* the vibration motor's host, looking for the motor while the GPU's starts: darwin-hapticd beside the launcher unless
-	 * -v or -V */
-	if (!no_haptic) {
-		if (hapticd == NULL) {
-			const char *slash = strrchr(argv[0], '/');
-			snprintf(hapticd_path, sizeof(hapticd_path), "%.*sdarwin-hapticd",
-			    slash != NULL ? (int)(slash - argv[0] + 1) : 0, argv[0]);
-			hapticd = hapticd_path;
-		}
-		haptic_start(hapticd);
+	/* the vibration motor's, looking for the motor while the GPU's starts */
+	if ((path = host_path(&hosts[HAPTICD], argv[0])) != NULL) {
+		haptic_start(path);
 	}
-	/* the sound's host: darwin-audiod beside the launcher unless -a or -A */
-	if (!no_audio) {
-		if (audiod == NULL) {
-			const char *slash = strrchr(argv[0], '/');
-			snprintf(audiod_path, sizeof(audiod_path), "%.*sdarwin-audiod",
-			    slash != NULL ? (int)(slash - argv[0] + 1) : 0, argv[0]);
-			audiod = audiod_path;
-		}
-		audio_start(audiod);
+	if ((path = host_path(&hosts[AUDIOD], argv[0])) != NULL) {
+		audio_start(path);
 	}
-	/* the cameras' host: darwin-camerad beside the launcher unless -k or -K */
-	if (!no_camera) {
-		if (camerad == NULL) {
-			const char *slash = strrchr(argv[0], '/');
-			snprintf(camerad_path, sizeof(camerad_path), "%.*sdarwin-camerad",
-			    slash != NULL ? (int)(slash - argv[0] + 1) : 0, argv[0]);
-			camerad = camerad_path;
-		}
-		camera_start(camerad);
+	if ((path = host_path(&hosts[CAMERAD], argv[0])) != NULL) {
+		camera_start(path);
 	}
-	/* the GNSS receiver's host: darwin-gnssd.dex beside the launcher, else the system's, unless -p or -P */
-	if (!no_gnss) {
-		if (gnssd == NULL) {
-			const char *slash = strrchr(argv[0], '/');
-			snprintf(gnssd_path, sizeof(gnssd_path), "%.*sdarwin-gnssd.dex",
-			    slash != NULL ? (int)(slash - argv[0] + 1) : 0, argv[0]);
-			gnssd = access(gnssd_path, R_OK) == 0 ? gnssd_path : "/system/framework/darwin-gnssd.dex";
-		}
-		machine.gnss_given = java_start("GNSS receiver", gnssd, "darwin.Gnssd", GNSS_FD);
+	if ((path = host_path(&hosts[GNSSD], argv[0])) != NULL) {
+		machine.gnss_given = java_start("GNSS receiver", path, "darwin.Gnssd", GNSS_FD);
 	}
-	/* the sensors' host: darwin-sensord.dex likewise, unless -x or -X */
-	if (!no_sensors) {
-		if (sensord == NULL) {
-			const char *slash = strrchr(argv[0], '/');
-			snprintf(sensord_path, sizeof(sensord_path), "%.*sdarwin-sensord.dex",
-			    slash != NULL ? (int)(slash - argv[0] + 1) : 0, argv[0]);
-			sensord = access(sensord_path, R_OK) == 0 ? sensord_path : "/system/framework/darwin-sensord.dex";
-		}
-		machine.sensors_given = java_start("sensors", sensord, "darwin.Sensord", SENSORS_FD);
+	if ((path = host_path(&hosts[SENSORD], argv[0])) != NULL) {
+		machine.sensors_given = java_start("sensors", path, "darwin.Sensord", SENSORS_FD);
 	}
-	/* the Bluetooth controller's host: darwin-btd.dex likewise, unless -b or -B */
-	if (!no_bt) {
-		if (btd == NULL) {
-			const char *slash = strrchr(argv[0], '/');
-			snprintf(btd_path, sizeof(btd_path), "%.*sdarwin-btd.dex",
-			    slash != NULL ? (int)(slash - argv[0] + 1) : 0, argv[0]);
-			btd = access(btd_path, R_OK) == 0 ? btd_path : "/system/framework/darwin-btd.dex";
-		}
-		machine.bt_given = java_start("Bluetooth controller", btd, "darwin.Btd", BT_FD);
+	if ((path = host_path(&hosts[BTD], argv[0])) != NULL) {
+		machine.bt_given = java_start("Bluetooth controller", path, "darwin.Btd", BT_FD);
 	}
-	/* the Wi-Fi's host, bringing the radio up while the rest starts: darwin-wifid beside the launcher unless -w or -W */
-	if (!no_wifi) {
-		if (wifid == NULL) {
-			const char *slash = strrchr(argv[0], '/');
-			snprintf(wifid_path, sizeof(wifid_path), "%.*sdarwin-wifid", slash != NULL ? (int)(slash - argv[0] + 1) : 0,
-			    argv[0]);
-			wifid = wifid_path;
-		}
-		wifi_start(&machine, wifid);
+	/* the Wi-Fi's, bringing the radio up while the rest starts */
+	if ((path = host_path(&hosts[WIFID], argv[0])) != NULL) {
+		wifi_start(&machine, path);
 	}
 	/*
 	 * The display's memory (um_boot.h's struct um_display), before the GPU's host, which gives it the GPU too: room for
@@ -848,7 +820,7 @@ main(int argc, char **argv)
 			fd_to(sfd, UM_FD_SCANOUT);
 			scan_bytes = 4 * frame;
 		}
-	} else if (panel && !no_scanout && !no_gpu && disp.sf) {
+	} else if (panel && !no_scanout && !hosts[GPUD].off && disp.sf) {
 		/*
 		 * (a layer of SurfaceFlinger's: the memory one buffer of darwin-sfshow's, its frames shown as parts of it -- the
 		 * same four, each on the buffer's rows, which may be wider than the 256-byte ones and put a piece up to a megabyte
@@ -873,14 +845,8 @@ main(int argc, char **argv)
 			    "Arcturus Engine's, through kgsl, where gpud has the chip" : "reims-vgpu's", argv[i]);
 		}
 	}
-	if (!no_gpu) {
-		if (gpud == NULL) {
-			const char *slash = strrchr(argv[0], '/');
-			snprintf(gpud_path, sizeof(gpud_path), "%.*sdarwin-gpud", slash != NULL ? (int)(slash - argv[0] + 1) : 0,
-			    argv[0]);
-			gpud = gpud_path;
-		}
-		gpu_start(&machine, gpud, fb_width, fb_height, scan_bytes != 0, panel && disp.sf ? disp.sf_gpu : -1);
+	if ((path = host_path(&hosts[GPUD], argv[0])) != NULL) {
+		gpu_start(&machine, path, fb_width, fb_height, scan_bytes != 0, panel && disp.sf ? disp.sf_gpu : -1);
 	}
 	/* (the socket between gpud and the layer: gpud's now, where its GPU is OpenGL ES; of no use otherwise) */
 	if (panel && disp.sf && disp.sf_gpu >= 0) {
