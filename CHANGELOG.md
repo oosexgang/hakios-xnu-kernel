@@ -275,6 +275,18 @@ tags yet, so the current work is one section.
 
 ### Fixes
 
+- **The data volume, written and kept.** Both file systems iOS keeps its data in, APFS written by this kernel and the one in
+  memory, now run on the computer against a model of the kernel's page cache and, for APFS, a disk whose power
+  goes, and more than a dozen mistakes came out. On APFS: `fsync` said a file was safe when the disk had refused it; a write to a file opened with
+  `O_SYNC` failed with "Exec format error"; a write far past a file's end filled the volume with zeroes; thousands of
+  small writes in a second were "no space left" with 64 MB free; the room of removed files did not come back until
+  something else changed; cloning a directory stopped the kernel; a nearly empty volume could end up refusing every
+  write for good. In memory: a clone's extended attributes could make `/private/var` full until the next boot; cloning
+  a directory of 1500 names, and unmounting directories thousands deep, stopped the kernel; attributes over 32 KB
+  could not be read back. **Not run on a phone yet.**
+- **A touch screen, a modem and a board file that stumble.** A Synaptics touch controller that fails a read now and then
+  is no longer given up for good; the modem's data path does not stop sending at an event it does not know; and a
+  board given as text is held to the limits of a built-in one. Against models, **not on a phone yet**.
 - Orientation (`orientation_core.h`, `imu.c`): the zeros read before the chip's first sample were taken as gravity and
   every start said "face down" for most of a second (a stuck axis or free fall did the same); a phone held at about
   35 degrees flipped between face up and portrait many times a second (now a hold of about 4 degrees); and once the
