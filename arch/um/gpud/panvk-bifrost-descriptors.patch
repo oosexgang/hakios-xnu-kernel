@@ -1,0 +1,78 @@
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -405,13 +405,13 @@
+       .shaderUniformTexelBufferArrayNonUniformIndexing = true,
+       .shaderStorageTexelBufferArrayNonUniformIndexing = true,
+       .descriptorBindingUniformBufferUpdateAfterBind = PAN_ARCH >= 9,
+-      .descriptorBindingSampledImageUpdateAfterBind = PAN_ARCH >= 9,
+-      .descriptorBindingStorageImageUpdateAfterBind = PAN_ARCH >= 9,
++      .descriptorBindingSampledImageUpdateAfterBind = true,
++      .descriptorBindingStorageImageUpdateAfterBind = true,
+       .descriptorBindingStorageBufferUpdateAfterBind = PAN_ARCH >= 9,
+-      .descriptorBindingUniformTexelBufferUpdateAfterBind = PAN_ARCH >= 9,
+-      .descriptorBindingStorageTexelBufferUpdateAfterBind = PAN_ARCH >= 9,
+-      .descriptorBindingUpdateUnusedWhilePending = PAN_ARCH >= 9,
+-      .descriptorBindingPartiallyBound = PAN_ARCH >= 9,
++      .descriptorBindingUniformTexelBufferUpdateAfterBind = true,
++      .descriptorBindingStorageTexelBufferUpdateAfterBind = true,
++      .descriptorBindingUpdateUnusedWhilePending = true,
++      .descriptorBindingPartiallyBound = true,
+       .descriptorBindingVariableDescriptorCount = true,
+       .runtimeDescriptorArray = true,
+       .samplerFilterMinmax = PAN_ARCH >= 10,
+@@ -1100,10 +1100,9 @@
+       .shaderRoundingModeRTZFloat16 = true,
+       .shaderRoundingModeRTZFloat32 = true,
+       .shaderRoundingModeRTZFloat64 = false,
+-      .maxUpdateAfterBindDescriptorsInAllPools =
+-         PAN_ARCH >= 9 ? UINT32_MAX : 0,
++      .maxUpdateAfterBindDescriptorsInAllPools = UINT32_MAX,
+       /* VK_EXT_descriptor_indexing */
+-      .maxUpdateAfterBindDescriptorsInAllPools = PAN_ARCH >= 9 ? UINT32_MAX : 0,
++      .maxUpdateAfterBindDescriptorsInAllPools = UINT32_MAX,
+       .shaderUniformBufferArrayNonUniformIndexingNative = false,
+       .shaderSampledImageArrayNonUniformIndexingNative = false,
+       .shaderStorageBufferArrayNonUniformIndexingNative = false,
+@@ -1112,21 +1111,21 @@
+       .robustBufferAccessUpdateAfterBind = PAN_ARCH >= 9,
+       .quadDivergentImplicitLod = false,
+       .maxPerStageDescriptorUpdateAfterBindSamplers =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_SAMPLERS : 0,
++         MAX_PER_STAGE_SAMPLERS,
+       .maxPerStageDescriptorUpdateAfterBindUniformBuffers =
+          PAN_ARCH >= 9 ? MAX_PER_STAGE_UNIFORM_BUFFERS : 0,
+       .maxPerStageDescriptorUpdateAfterBindStorageBuffers =
+          PAN_ARCH >= 9 ? MAX_PER_STAGE_STORAGE_BUFFERS : 0,
+       .maxPerStageDescriptorUpdateAfterBindSampledImages =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_SAMPLED_IMAGES : 0,
++         MAX_PER_STAGE_SAMPLED_IMAGES,
+       .maxPerStageDescriptorUpdateAfterBindStorageImages =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_STORAGE_IMAGES : 0,
++         MAX_PER_STAGE_STORAGE_IMAGES,
+       .maxPerStageDescriptorUpdateAfterBindInputAttachments =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_INPUT_ATTACHMENTS : 0,
++         MAX_PER_STAGE_INPUT_ATTACHMENTS,
+       .maxPerStageUpdateAfterBindResources =
+-         PAN_ARCH >= 9 ? MAX_PER_STAGE_RESOURCES : 0,
++         MAX_PER_STAGE_RESOURCES,
+       .maxDescriptorSetUpdateAfterBindSamplers =
+-         PAN_ARCH >= 9 ? MAX_PER_SET_SAMPLERS : 0,
++         MAX_PER_SET_SAMPLERS,
+       .maxDescriptorSetUpdateAfterBindUniformBuffers =
+          PAN_ARCH >= 9 ? MAX_PER_SET_UNIFORM_BUFFERS : 0,
+       .maxDescriptorSetUpdateAfterBindUniformBuffersDynamic =
+@@ -1136,11 +1135,11 @@
+       .maxDescriptorSetUpdateAfterBindStorageBuffersDynamic =
+          PAN_ARCH >= 9 ? MAX_DYNAMIC_STORAGE_BUFFERS : 0,
+       .maxDescriptorSetUpdateAfterBindSampledImages =
+-         PAN_ARCH >= 9 ? MAX_PER_SET_SAMPLED_IMAGES : 0,
++         MAX_PER_SET_SAMPLED_IMAGES,
+       .maxDescriptorSetUpdateAfterBindStorageImages =
+-         PAN_ARCH >= 9 ? MAX_PER_SET_STORAGE_IMAGES : 0,
++         MAX_PER_SET_STORAGE_IMAGES,
+       .maxDescriptorSetUpdateAfterBindInputAttachments =
+-         PAN_ARCH >= 9 ? MAX_PER_SET_INPUT_ATTACHMENTS : 0,
++         MAX_PER_SET_INPUT_ATTACHMENTS,
+       .supportedDepthResolveModes = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT |
+                                     VK_RESOLVE_MODE_AVERAGE_BIT |
+                                     VK_RESOLVE_MODE_MIN_BIT |

@@ -1,0 +1,45 @@
+--- a/src/panfrost/compiler/bifrost/bifrost_compile.c
++++ b/src/panfrost/compiler/bifrost/bifrost_compile.c
+@@ -1993,6 +1993,12 @@
+ 
+    case nir_intrinsic_read_invocation: {
+       assert(instr->src[0].ssa->bit_size <= 32);
++      if (b->shader->quirks & BIFROST_LIMITED_CLPER) {
++         bi_clper_old_i32_to(b, dst, bi_src_index(&instr->src[0]),
++                            bi_src_index(&instr->src[1]));
++         break;
++      }
++
+       enum bi_inactive_result inactive_result = BI_INACTIVE_RESULT_ZERO;
+       enum bi_lane_op lane_op = BI_LANE_OP_NONE;
+       enum bi_subgroup subgroup =
+--- a/src/panfrost/compiler/bifrost/bifrost/bi_pack.c
++++ b/src/panfrost/compiler/bifrost/bifrost/bi_pack.c
+@@ -301,7 +301,7 @@
+ 
+ static struct bi_packed_tuple
+ bi_pack_tuple(bi_clause *clause, bi_tuple *tuple, bi_tuple *prev,
+-              bool first_tuple, mesa_shader_stage stage)
++              bool first_tuple, mesa_shader_stage stage, unsigned arch)
+ {
+    bi_assign_slots(tuple, prev);
+    tuple->regs.fau_idx = tuple->fau_idx;
+@@ -323,6 +323,9 @@
+       bi_get_src_new(tuple->add, &tuple->regs, sr_read + 1),
+       bi_get_src_new(tuple->add, &tuple->regs, sr_read + 2), 0);
+ 
++   if (arch == 6 && tuple->add && tuple->add->op == BI_OPCODE_WMASK)
++      add |= 0x40;
++
+    if (tuple->add) {
+       bi_instr *add = tuple->add;
+ 
+@@ -604,7 +607,7 @@
+    for (unsigned i = 0; i < clause->tuple_count; ++i) {
+       unsigned prev = ((i == 0) ? clause->tuple_count : i) - 1;
+       ins[i] = bi_pack_tuple(clause, &clause->tuples[i], &clause->tuples[prev],
+-                             i == 0, stage);
++                             i == 0, stage, ctx->arch);
+ 
+       bi_instr *add = clause->tuples[i].add;
+ 
