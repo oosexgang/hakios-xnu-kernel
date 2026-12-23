@@ -27,15 +27,22 @@ struct dt {
 	int depth;
 };
 
+/* the end, unless n bytes more fit */
+static void
+dt_room(const struct dt *w, size_t n)
+{
+	if ((size_t)(w->end - w->cur) < n) {
+		say("umk: the device tree does not fit\n");
+		exit(1);
+	}
+}
+
 static void
 dt_prop(struct dt *w, const char *name, const void *data, uint32_t len)
 {
 	uint32_t padded = (len + 3) & ~3u;
 
-	if (w->cur + 36 + padded > w->end) {
-		say("umk: the device tree does not fit\n");
-		exit(1);
-	}
+	dt_room(w, 36 + (size_t)padded);
 	memset(w->cur, 0, 36 + padded);
 	strncpy((char *)w->cur, name, 31);
 	memcpy(w->cur + 32, &len, 4);
@@ -54,6 +61,7 @@ dt_begin(struct dt *w, const char *name)
 	if (w->depth > 0) {
 		w->counts[w->depth - 1][1]++;
 	}
+	dt_room(w, 8);
 	w->counts[w->depth++] = (uint32_t *)w->cur;
 	memset(w->cur, 0, 8);
 	w->cur += 8;

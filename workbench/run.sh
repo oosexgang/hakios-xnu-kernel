@@ -293,6 +293,11 @@ um_image_test() {
 	"${UMK[@]}" -o "$WORK/um_image_test" "$HERE/um_image_test.c" "$HERE/../arch/um/host/image.c" && "$WORK/um_image_test"
 }
 job "um_image_test (host$SANITIZED)" um_image_test
+um_tree_test() {
+	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_tree_test" "$HERE/um_tree_test.c" "$HERE/../arch/um/host/tree.c" &&
+		"$WORK/um_tree_test"
+}
+job "um_tree_test (host$SANITIZED)" um_tree_test
 # ... and darwin-gpud's books of the buffers the phone's kgsl has (arch/um/gpud/kgsl_buffers.h)
 kgsl_buffers_test() {
 	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
