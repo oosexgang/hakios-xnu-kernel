@@ -1086,9 +1086,8 @@ apfs_vnop_getxattr(struct vnop_getxattr_args *ap)
 }
 
 struct apfs_lx_ctx {
-	struct uio *lx_uio;
-	size_t      lx_size;
-	int         lx_error;
+	char       *lx_buf;             /* NULL: only their length is asked for */
+	size_t      lx_size, lx_room;
 };
 
 static int
@@ -1100,16 +1099,13 @@ apfs_listxattr_cb(void *ctx, const char *name, size_t name_len,
 	if (apfs_xattr_hidden(name)) {
 		return 0;
 	}
-	if (lc->lx_uio == NULL) {
-		lc->lx_size += name_len + 1;
-		return 0;
+	if (lc->lx_buf != NULL && lc->lx_room - lc->lx_size >= name_len + 1) {
+		memcpy(lc->lx_buf + lc->lx_size, name, name_len + 1);
+	} else if (lc->lx_buf != NULL) {
+		return ERANGE;
 	}
-	if (uio_resid(lc->lx_uio) < (user_ssize_t)(name_len + 1)) {
-		lc->lx_error = ERANGE;
-		return EEXIST;
-	}
-	lc->lx_error = uiomove((caddr_t)(uintptr_t)name, (int)name_len + 1, lc->lx_uio);
-	return lc->lx_error ? EEXIST : 0;
+	lc->lx_size += name_len + 1;
+	return 0;
 }
 
 static int
@@ -1121,23 +1117,39 @@ apfs_vnop_listxattr(struct vnop_listxattr_args *ap)
 	int error;
 
 	bzero(&lc, sizeof(lc));
-	lc.lx_uio = ap->a_uio;
+	/* their length first: nothing on the volume changes, so the second pass finds the same names */
 	apfs_lock(am);
 	error = apfs_xattr_list(&am->am_vol, an->an_id, apfs_listxattr_cb, &lc);
 	apfs_unlock(am);
-	if (error == EEXIST) {
-		error = 0;
-	}
-	if (error == 0 && lc.lx_error != 0) {
-		return lc.lx_error;
-	}
 	if (error) {
 		return error;
 	}
-	if (ap->a_uio == NULL && ap->a_size != NULL) {
-		*ap->a_size = lc.lx_size;
+	if (ap->a_uio == NULL) {
+		if (ap->a_size != NULL) {
+			*ap->a_size = lc.lx_size;
+		}
+		return 0;
 	}
-	return 0;
+	if (lc.lx_size == 0) {
+		return 0;
+	}
+	if (uio_resid(ap->a_uio) < (user_ssize_t)lc.lx_size) {
+		return ERANGE;
+	}
+	lc.lx_room = lc.lx_size;
+	lc.lx_size = 0;
+	lc.lx_buf = kalloc_data(lc.lx_room, Z_WAITOK);
+	if (lc.lx_buf == NULL) {
+		return ENOMEM;
+	}
+	apfs_lock(am);
+	error = apfs_xattr_list(&am->am_vol, an->an_id, apfs_listxattr_cb, &lc);
+	apfs_unlock(am);
+	if (error == 0) {
+		error = uiomove(lc.lx_buf, (int)lc.lx_size, ap->a_uio);
+	}
+	kfree_data(lc.lx_buf, lc.lx_room);
+	return error;
 }
 
 /* ------------------------------------------------------------------ the rest */
