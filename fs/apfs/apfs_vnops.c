@@ -850,13 +850,20 @@ apfs_vnop_pagein(struct vnop_pagein_args *ap)
 #define APFS_DIRSIZ(namlen) \
 	((sizeof(struct dirent) - (MAXNAMLEN + 1)) + (((namlen) + 1 + 3) & ~3))
 
+/*
+ * What one call gives at most. The entries are gathered here and copied out once the volume's lock is let go of: a page
+ * of the reader's own buffer may be one of a file of this very volume (a private mapping of it), and bringing it in takes
+ * the lock (apfs_vnop_pagein). As much as vnode_readdir64() asks for: every call walks the directory from its start.
+ */
+#define APFS_READDIR_MAX        (32 * 1024)
+
 struct apfs_rd_ctx {
-	struct uio *rd_uio;
+	char       *rd_buf;
+	size_t      rd_used, rd_room;
 	off_t       rd_start;           /* where this call is to resume */
 	off_t       rd_pos;             /* where we are in the stream of entries */
 	int         rd_count;
 	bool        rd_full;
-	int         rd_error;
 };
 
 static int
@@ -875,15 +882,13 @@ apfs_vnop_readdir_one(struct apfs_rd_ctx *rc, const char *name, size_t name_len,
 	de.d_reclen = (uint16_t)APFS_DIRSIZ(name_len);
 
 	if (rc->rd_pos >= rc->rd_start) {
-		if (uio_resid(rc->rd_uio) < (user_ssize_t)de.d_reclen) {
+		if (rc->rd_room - rc->rd_used < de.d_reclen) {
 			rc->rd_full = true;
 			return EEXIST;      /* stop the walk: no room for this one */
 		}
 		memcpy(de.d_name, name, name_len);
-		rc->rd_error = uiomove((caddr_t)&de, de.d_reclen, rc->rd_uio);
-		if (rc->rd_error) {
-			return EEXIST;
-		}
+		memcpy(rc->rd_buf + rc->rd_used, &de, de.d_reclen);
+		rc->rd_used += de.d_reclen;
 		rc->rd_count++;
 	}
 	rc->rd_pos += de.d_reclen;
@@ -912,9 +917,16 @@ apfs_vnop_readdir(struct vnop_readdir_args *ap)
 	if (!vnode_isdir(vp)) {
 		return ENOTDIR;
 	}
+	if (uio_offset(ap->a_uio) < 0) {
+		return EINVAL;
+	}
 	bzero(&rc, sizeof(rc));
-	rc.rd_uio = ap->a_uio;
 	rc.rd_start = uio_offset(ap->a_uio);
+	rc.rd_room = (size_t)MIN((user_ssize_t)APFS_READDIR_MAX, uio_resid(ap->a_uio));
+	rc.rd_buf = kalloc_data(APFS_READDIR_MAX, Z_WAITOK);
+	if (rc.rd_buf == NULL) {
+		return ENOMEM;
+	}
 
 	/*
 	 * A directory's entries are a run of records in the tree with no index, so there is
@@ -944,9 +956,13 @@ apfs_vnop_readdir(struct vnop_readdir_args *ap)
 	if (error == EEXIST) {
 		error = 0;              /* we stopped it ourselves */
 	}
-	if (rc.rd_error != 0) {
-		return rc.rd_error;
+	if (error == 0 && rc.rd_full && rc.rd_count == 0) {
+		error = EINVAL;         /* (not one entry fits: with nothing said, the reader would ask for ever) */
 	}
+	if (error == 0 && rc.rd_used != 0) {
+		error = uiomove(rc.rd_buf, (int)rc.rd_used, ap->a_uio);
+	}
+	kfree_data(rc.rd_buf, APFS_READDIR_MAX);
 	if (error != 0) {
 		return error;
 	}
