@@ -1,7 +1,7 @@
 /*
  * A sampling profiler for one process (boot-arg darwin_prof=NAME, e.g. backboardd): about 1000 times a second each other
  * CPU running a thread of that process is interrupted (cpu_xcall) and the PC it was at is counted -- the user PC, or
- * the kernel PC when the thread was in the kernel. Every darwin_prof_secs (default 10) the log gets the 60 commonest PCs
+ * the kernel PC when the thread was in the kernel. Every darwin_prof_secs (default 10) the log gets the 100 commonest PCs
  * ("dprof: PC count": a user PC marked u, the return address beside it l, a kernel PC k, its caller's c) and the
  * process's images outside the shared cache with their load addresses and the cache's slide, so the PCs can be named
  * on the host (ipsw dyld a2s for the cache, nm for our own libraries). A cross-call waits while the CPU has interrupts
@@ -88,9 +88,10 @@ static struct {
 	uint32_t c_switch;
 	uint64_t at, cyc, ev[6];
 } pmu_last[PROF_CPUS];
-static struct {
+struct pmu_thread {
 	uint64_t tid, cycBig, cycSmall, ev[6], samples;
-} pmu_threads[PMU_THREADS];
+};
+static struct pmu_thread pmu_threads[PMU_THREADS];
 
 static void
 pmu_program(void)
@@ -178,26 +179,32 @@ pmu_report(void)
 		{ "inst", "L1I", "dTLBwalk", "iTLBwalk", "brMiss", "L3" },
 	};
 	const unsigned set = pmu_set == 2 ? 1 : 0;
+	static struct pmu_thread seen[PMU_THREADS];
+	boolean_t istate;
 
+	/* (interrupts off for the reason prof_report() has; written to the log only after, for that takes milliseconds) */
+	istate = ml_set_interrupts_enabled(FALSE);
 	lck_spin_lock(&prof_lock);
-	for (unsigned i = 0; i < PMU_THREADS && pmu_threads[i].tid != 0; i++) {
-		const uint64_t cyc = pmu_threads[i].cycBig + pmu_threads[i].cycSmall, inst = pmu_threads[i].ev[0] ? pmu_threads[i].ev[0] : 1;
+	memcpy(seen, pmu_threads, sizeof(seen));
+	bzero(pmu_threads, sizeof(pmu_threads));
+	lck_spin_unlock(&prof_lock);
+	ml_set_interrupts_enabled(istate);
+	for (unsigned i = 0; i < PMU_THREADS && seen[i].tid != 0; i++) {
+		const uint64_t cyc = seen[i].cycBig + seen[i].cycSmall, inst = seen[i].ev[0] ? seen[i].ev[0] : 1;
 
 		if (cyc < 20000000) {                  /* (under ~10 ms of a big core: not worth a line) */
 			continue;
 		}
 		/* per thousand instructions, and the stalls in tenths of a per cent of the cycles (set 1) */
 		darwin_tl("dpmu: tid %llu: %llu Mcycles (%llu on small cores), %llu Minst, IPC %llu.%02llu; per 1000 inst %s %llu, %s %llu, %s %llu; "
-		    "%s %llu, %s %llu%s (%llu samples)\n", pmu_threads[i].tid, cyc / 1000000, pmu_threads[i].cycSmall / 1000000,
-		    pmu_threads[i].ev[0] / 1000000, inst * 100 / (cyc ? cyc : 1) / 100, inst * 100 / (cyc ? cyc : 1) % 100,
-		    names[set][1], pmu_threads[i].ev[1] * 1000 / inst, names[set][2], pmu_threads[i].ev[2] * 1000 / inst,
-		    names[set][3], pmu_threads[i].ev[3] * 1000 / inst,
-		    names[set][4], set == 0 ? pmu_threads[i].ev[4] * 1000 / (cyc ? cyc : 1) : pmu_threads[i].ev[4] * 1000 / inst,
-		    names[set][5], set == 0 ? pmu_threads[i].ev[5] * 1000 / (cyc ? cyc : 1) : pmu_threads[i].ev[5] * 1000 / inst,
-		    set == 0 ? " (stalls per 1000 cycles)" : "", pmu_threads[i].samples);
+		    "%s %llu, %s %llu%s (%llu samples)\n", seen[i].tid, cyc / 1000000, seen[i].cycSmall / 1000000,
+		    seen[i].ev[0] / 1000000, inst * 100 / (cyc ? cyc : 1) / 100, inst * 100 / (cyc ? cyc : 1) % 100,
+		    names[set][1], seen[i].ev[1] * 1000 / inst, names[set][2], seen[i].ev[2] * 1000 / inst,
+		    names[set][3], seen[i].ev[3] * 1000 / inst,
+		    names[set][4], set == 0 ? seen[i].ev[4] * 1000 / (cyc ? cyc : 1) : seen[i].ev[4] * 1000 / inst,
+		    names[set][5], set == 0 ? seen[i].ev[5] * 1000 / (cyc ? cyc : 1) : seen[i].ev[5] * 1000 / inst,
+		    set == 0 ? " (stalls per 1000 cycles)" : "", seen[i].samples);
 	}
-	bzero(pmu_threads, sizeof(pmu_threads));
-	lck_spin_unlock(&prof_lock);
 }
 
 static void
@@ -267,7 +274,7 @@ prof_report(void)
 		uint64_t pc;
 		uint32_t count;
 	} top[100];
-	uint64_t samples, user;
+	uint64_t samples, user, lost;
 	boolean_t istate;
 
 	bzero(top, sizeof(top));
@@ -296,10 +303,11 @@ prof_report(void)
 	bzero(prof_pcs, PROF_SLOTS * sizeof(prof_pcs[0]));
 	samples = prof_samples;
 	user = prof_user;
-	prof_samples = prof_user = 0;
+	lost = prof_lost;
+	prof_samples = prof_user = prof_lost = 0;
 	lck_spin_unlock(&prof_lock);
 	ml_set_interrupts_enabled(istate);
-	darwin_tl("dprof: %s: %llu samples (%llu in user code), %llu lost\n", prof_name, samples, user, prof_lost);
+	darwin_tl("dprof: %s: %llu samples (%llu in user code), %llu lost\n", prof_name, samples, user, lost);
 	for (unsigned t = 0; t < 100 && top[t].count; t++) {
 		darwin_tl("dprof: %c %#llx %u\n", "ulkc"[((top[t].pc & 1) << 1) | ((top[t].pc & 2) >> 1)], top[t].pc & ~3ull,
 		    top[t].count);
