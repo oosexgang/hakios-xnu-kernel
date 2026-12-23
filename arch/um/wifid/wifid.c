@@ -604,7 +604,7 @@ network_read(struct umw_join *j)
 	}
 	name[strcspn(name, "\r")] = 0;
 	if (strlen(name) == 0 || strlen(name) > 32 || (phrase != NULL && strlen(phrase) > 64)) {
-		memset(text, 0, sizeof(text));
+		wipe(text, sizeof(text));
 		return false;
 	}
 	j->ssid_length = (uint8_t)strlen(name);
@@ -614,7 +614,7 @@ network_read(struct umw_join *j)
 		j->passphrase_length = (uint8_t)strlen(phrase);
 		memcpy(j->passphrase, phrase, j->passphrase_length);
 	}
-	memset(text, 0, sizeof(text));
+	wipe(text, sizeof(text));
 	return true;
 }
 
@@ -635,7 +635,7 @@ by_hand_run(void)
 		return 0;
 	}
 	error = do_join(0, &j);
-	memset(&j, 0, sizeof(j));
+	wipe(&j, sizeof(j));
 	say("join: %d\n", error);
 	if (error == UMW_E_OK) {
 		for (int i = 0; i < 4; i++) {
@@ -722,7 +722,7 @@ main(int argc, char **argv)
 	if (network_read(&standing)) {
 		say("a network is given to be joined (%s)\n", network_file);
 		tell(UMW_STANDING, 0, 0, &standing, sizeof(standing));
-		memset(&standing, 0, sizeof(standing));
+		wipe(&standing, sizeof(standing));
 	}
 	for (;;) {
 		struct pollfd p[2] = { { .fd = kernel, .events = POLLIN }, { .fd = event_socket, .events = POLLIN } };
@@ -744,6 +744,7 @@ main(int argc, char **argv)
 				request(&q.m, q.body);
 				memset(&q, 0, sizeof(q));
 			}
+			wipe(&q, sizeof(q));    /* (a join's has the passphrase) */
 		}
 		if (event_socket >= 0 && (p[1].revents & POLLIN)) {
 			char line[1024];

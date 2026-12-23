@@ -266,6 +266,9 @@ tell(uint32_t op, uint32_t seq, int32_t a0, const void *body, uint32_t length)
 	if (send(kernel, &q, sizeof(q.m) + length, MSG_NOSIGNAL) < 0 && errno == EPIPE) {
 		exit(0);
 	}
+	if (op == UMW_STANDING) {
+		wipe(q.body, length);
+	}
 }
 
 static int
@@ -491,11 +494,11 @@ do_join(uint32_t seq, const struct umw_join *j)
 		ok &= control_ok(command);
 		snprintf(command, sizeof(command), "SET_NETWORK %ld ieee80211w 1", id);
 		(void)control_ok(command);
-		memset(key, 0, sizeof(key));
+		wipe(key, sizeof(key));
 	} else {
 		ok = false;
 	}
-	memset(command, 0, sizeof(command));
+	wipe(command, sizeof(command));
 	snprintf(command, sizeof(command), "SELECT_NETWORK %ld", id);
 	if (!ok || !control_ok(command)) {
 		control_ok("REMOVE_NETWORK all");

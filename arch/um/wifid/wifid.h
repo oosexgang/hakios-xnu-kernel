@@ -16,6 +16,17 @@
 
 #define say(...)                fprintf(stderr, "darwin-wifid: " __VA_ARGS__)
 
+/* memory a passphrase or a key was in, before it goes out of use: a memset() there the compiler may leave out */
+static inline void
+wipe(void *what, size_t bytes)
+{
+	volatile uint8_t *p = what;
+
+	while (bytes-- > 0) {
+		*p++ = 0;
+	}
+}
+
 /* ---- wifid.c ---- */
 extern char ifname[IFNAMSIZ];           /* the radio's station interface, as Linux calls it */
 extern char how[32];                    /* what brought the radio up, for the log */
