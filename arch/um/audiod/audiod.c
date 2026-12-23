@@ -324,24 +324,40 @@ out_open(void)
  * no audio policy for it) filled the console with thousands of the same line. The wait doubles from 1 s to a minute
  * after each failure and is 0 again once a stream opens.
  */
-static bool
-out_retry(const struct timespec *now)
-{
-	static struct timespec next;
-	static int wait_s;
+struct retry {
+	struct timespec next;
+	int             wait_s;
+};
+static struct retry out_again;
 
-	if (now->tv_sec < next.tv_sec || (now->tv_sec == next.tv_sec && now->tv_nsec < next.tv_nsec)) {
+static bool
+retry_due(const struct retry *r)
+{
+	return since(&r->next) >= 0;
+}
+
+/* what came of asking: OPENED, or how long until it is asked again */
+static void
+retry_said(struct retry *r, bool opened, const char *which)
+{
+	if (opened) {
+		r->wait_s = 0;
+		return;
+	}
+	r->wait_s = r->wait_s == 0 ? 1 : r->wait_s >= 32 ? 60 : r->wait_s * 2;
+	clock_gettime(CLOCK_MONOTONIC, &r->next);
+	r->next.tv_sec += r->wait_s;
+	say("no %s stream: asked again in %d s\n", which, r->wait_s);
+}
+
+static bool
+out_retry(void)
+{
+	if (!retry_due(&out_again)) {
 		return false;
 	}
-	if (out_open()) {
-		wait_s = 0;
-		return true;
-	}
-	wait_s = wait_s == 0 ? 1 : wait_s >= 32 ? 60 : wait_s * 2;
-	next = *now;
-	next.tv_sec += wait_s;
-	say("no output stream: asked again in %d s\n", wait_s);
-	return false;
+	retry_said(&out_again, out_open(), "output");
+	return out != NULL;
 }
 
 /* the kernel's sound into the ring, at Darwin's volume */
@@ -375,6 +391,8 @@ put(const int16_t *frames, uint32_t count)
 
 static AAudioStream *in;
 static _Atomic bool in_lost;
+static bool listening;                                  /* the kernel listens, whether there is a stream or not (yet) */
+static struct retry in_again;
 static int in_channels, in_format;
 static _Atomic uint64_t heard, heard_lost;
 static _Atomic int heard_peak;
@@ -442,6 +460,16 @@ in_open(void)
 	in = open_stream(true, hear, &in_lost, &in_channels, &in_format);
 }
 
+/* the kernel listens and there is no stream: Android would not give one, or took it away (its audio server ended) */
+static void
+in_retry(void)
+{
+	if (listening && in == NULL && retry_due(&in_again)) {
+		in_open();
+		retry_said(&in_again, in != NULL, "input");
+	}
+}
+
 /* --- by hand ----------------------------------------------------------------------------------------------------- */
 
 static int
@@ -506,15 +534,16 @@ main(int argc, char **argv)
 	}
 	for (;;) {
 		struct pollfd pfd = { .fd = sock, .events = POLLIN };
-		const int ready = poll(&pfd, 1, out != NULL ? 500 : -1);
+		/* (a stream that is lost wakes nobody who waits for the kernel: looked at twice a second while there is one) */
+		const int ready = poll(&pfd, 1, out != NULL || listening ? 500 : -1);
 
 		if (atomic_load(&out_lost)) {
 			out_close("Android took it away");
 		}
 		if (in != NULL && atomic_load(&in_lost)) {
 			in_close("Android took it away");
-			in_open();
 		}
+		in_retry();
 		if (out != NULL && since(&last_sound) > IDLE_MS) {
 			out_close("no sound for 3 s");
 		}
@@ -537,7 +566,7 @@ main(int argc, char **argv)
 				break;
 			}
 			clock_gettime(CLOCK_MONOTONIC, &last_sound);
-			if (out == NULL && !out_retry(&last_sound)) {
+			if (out == NULL && !out_retry()) {
 				break;
 			}
 			put(msg.samples, msg.m.a[0]);
@@ -546,11 +575,12 @@ main(int argc, char **argv)
 			gain = msg.m.a[1] ? 0.0f : powf(10.0f, -(float)msg.m.a[0] / 160.0f);
 			break;
 		case UMA_LISTEN:
-			if (in == NULL) {
-				in_open();
-			}
+			listening = true;
+			in_again = (struct retry){ 0 };
+			in_retry();
 			break;
 		case UMA_DEAF:
+			listening = false;
 			in_close("Darwin stopped listening");
 			break;
 		}
