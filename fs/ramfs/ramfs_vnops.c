@@ -870,7 +870,8 @@ ramfs_readdir(struct vnop_readdir_args *ap)
 	}
 	lck_mtx_unlock(&rm->rm_lock);
 
-	error = used ? uiomove(buf, (int)used, uio) : 0;
+	/* (nothing read and no end told would be taken for the end: a buffer that not one entry fits in is an error) */
+	error = used ? uiomove(buf, (int)used, uio) : eof ? 0 : EINVAL;
 	kfree_data(buf, PAGE_SIZE);
 	if (!error) {
 		uio_setoffset(uio, pos);
