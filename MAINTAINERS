@@ -19,6 +19,7 @@ F:	arch/arm64/configs/xnu/MASTER.arm64.um
 T:	workbench/um_gpu_test.cpp
 T:	workbench/um_drivers_test.c
 T:	workbench/kgsl_buffers_test.cpp
+T:	workbench/kgsl_queue_test.cpp
 T:	workbench/wifid_test.c
 T:	workbench/audiod_test.c
 T:	workbench/fakeaaudio/

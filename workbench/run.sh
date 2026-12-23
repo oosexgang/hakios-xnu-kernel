@@ -325,6 +325,12 @@ kgsl_buffers_test() {
 		"$HERE/kgsl_buffers_test.cpp" -o "$WORK/kgsl_buffers_test" && "$WORK/kgsl_buffers_test"
 }
 job "kgsl_buffers_test (host${CXX_SANITIZE[0]:+, sanitizers})" kgsl_buffers_test
+# ... and its books of the submissions the GPU has not done (arch/um/gpud/kgsl_queue.h)
+kgsl_queue_test() {
+	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
+		"$HERE/kgsl_queue_test.cpp" -o "$WORK/kgsl_queue_test" && "$WORK/kgsl_queue_test"
+}
+job "kgsl_queue_test (host${CXX_SANITIZE[0]:+, sanitizers})" kgsl_queue_test
 
 # plain C without the fake kernel, a scenario a process, on the host under the sanitizers and under qemu-aarch64 as the
 # drivers' tests are, with the maths library: the cameras' picture processor of Darwin's capture device
