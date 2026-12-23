@@ -657,6 +657,21 @@ heard(const struct umh_msg *m)
 	heard_peak = m->a[0] > heard_peak ? m->a[0] : heard_peak;
 }
 
+/*
+ * A call of the motor's, begun at `before`, is over: now. What Darwin wrote meanwhile waits to be read, so that time is no
+ * pause of its waveform's -- a HAL that answers after 40 ms made two taps of one, and ended a vibration that went on.
+ */
+static uint64_t
+called(uint64_t before)
+{
+	const uint64_t now = now_us();
+
+	if (quiet_us <= heard_us) {
+		heard_us += now - before;
+	}
+	return now;
+}
+
 static void
 serve(int fd)
 {
@@ -681,11 +696,11 @@ serve(int fd)
 
 				motor_tap(peak, how, sizeof(how));
 				state = TAP;
-				since = now;
+				since = called(now);
 				tap_onset = onset_us;
 				if (++taps + vibrations <= TOLD_EVENTS) {
 					say("tap %u: Darwin's waveform peaks at %u of 32768: %s, %llu us after its first write\n",
-					    taps, peak, how, (unsigned long long)(now_us() - onset_us));
+					    taps, peak, how, (unsigned long long)(since - onset_us));
 				}
 				break;
 			}
@@ -695,6 +710,7 @@ serve(int fd)
 				if (motor_vibrate(true, playing)) {
 					state = VIBRATE;
 					since = followed = renewed = now;
+					(void)called(now);
 					heard_peak = 0;
 					if (taps + ++vibrations <= TOLD_EVENTS) {
 						say("vibration %u: Darwin goes on playing (peak %u): at %.2f\n", vibrations, peak,
@@ -723,11 +739,13 @@ serve(int fd)
 				if (peak != 0 && (s > playing + 0.06f || s + 0.06f < playing)) {
 					motor_strength(s);
 					playing = s;
+					now = called(now);
 				}
 			}
 			if (now - renewed >= RENEW_US) {
 				renewed = now;
 				(void)motor_vibrate(true, playing);
+				(void)called(now);
 			}
 			break;
 		}
