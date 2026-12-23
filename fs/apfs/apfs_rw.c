@@ -1327,7 +1327,8 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 		rw_lock(rm);
 		if ((error = rw_may_change(rm, 0, false)) == 0) {
 			rw_begin(rm);
-			error = rw_changed(rm, apfs_fs_truncate(&rm->rm_v, apfs_tnode->n_id, size), "truncating");
+			error = rw_changed(rm, apfs_fs_truncate(&rm->rm_v, apfs_tnode->n_id, size,
+			    !kauth_cred_issuser(vfs_context_ucred(ap->a_context))), "truncating");
 			map_drop(rm, apfs_tnode);
 		}
 		rw_unlock(rm);
@@ -1502,7 +1503,9 @@ apfs_rw_write(struct vnop_write_args *ap)
 		rw_lock(rm);
 		t0 = mach_absolute_time();
 		rw_begin(rm);
-		e = rw_changed(rm, apfs_fs_written(&rm->rm_v, apfs_tnode->n_id, (uint64_t)MAX(size, end)), "a write's length and time");
+		/* (by anybody but root: no longer run as its owner or its group, for it may not be what was made so) */
+		e = rw_changed(rm, apfs_fs_written(&rm->rm_v, apfs_tnode->n_id, (uint64_t)MAX(size, end),
+		    !kauth_cred_issuser(vfs_context_ucred(ap->a_context))), "a write's length and time");
 		rm->rm_t_wmeta += rw_us(t0);
 		rm->rm_n_wmeta++;
 		rw_unlock(rm);

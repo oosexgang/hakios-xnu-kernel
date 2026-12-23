@@ -533,7 +533,7 @@ cmd_ops(const char *path, int n, uint32_t seed, int per)
 					memset(M[i].data + M[i].size, 0, size - M[i].size);
 				}
 				M[i].size = size;
-				CHECK(apfs_fs_truncate(&v, M[i].id, size));
+				CHECK(apfs_fs_truncate(&v, M[i].id, size, false));
 			} else if (what < 63) {                                 /* rename */
 				int i = m_pick(0), d = m_pick(APFS_DT_DIR), t;
 				char name[48];
@@ -952,7 +952,7 @@ cmd_ops2(const char *path, int n, uint32_t seed, int per)
 						memset(I2[i].data + I2[i].size, 0, size - I2[i].size);
 					}
 					I2[i].size = size;
-					CHECK(apfs_fs_truncate(&v, I2[i].id, size));
+					CHECK(apfs_fs_truncate(&v, I2[i].id, size, false));
 					continue;
 				}
 				at = rnd() % (I2[i].size + 30000);
@@ -1379,7 +1379,7 @@ cmd_floor(const char *path)
 		fprintf(stderr, "floor: the first block, at the floor: %d, block %llu\n", err, (unsigned long long)p);
 		return 1;
 	}
-	if ((err = apfs_fs_written(&v, id, lblk * BS)) != 0 || (err = apfs_wvol_flush(&v)) != 0 ||
+	if ((err = apfs_fs_written(&v, id, lblk * BS, false)) != 0 || (err = apfs_wvol_flush(&v)) != 0 ||
 	    (err = apfs_w_commit(&w)) != 0) {
 		fprintf(stderr, "floor: commit after the refusal: %d (%s)\n", err, w.why ? w.why : "");
 		return 1;
@@ -1478,7 +1478,7 @@ cmd_fill(const char *path, int files)
 		maxmoves = w.moves > maxmoves ? w.moves : maxmoves;
 		if (full || apfs_w_queues_full(&w)) {
 			for (int k = 0; k < files; k++) {
-				if ((err = apfs_fs_written(&v, ids[k], sizes[k] * BS)) != 0) {
+				if ((err = apfs_fs_written(&v, ids[k], sizes[k] * BS, false)) != 0) {
 					fprintf(stderr, "fill: written: %d (%s)\n", err, w.why ? w.why : "");
 					return 1;
 				}

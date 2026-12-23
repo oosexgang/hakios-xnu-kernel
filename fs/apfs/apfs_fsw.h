@@ -153,14 +153,18 @@ int apfs_fs_rename(struct apfs_wvol *v, uint64_t sparent, const char *sname, siz
 int apfs_fs_map(struct apfs_wvol *v, uint64_t id, uint64_t lblk, uint64_t want, bool alloc, uint64_t *pblk,
     uint64_t *run);
 
-/* The length made SIZE: blocks past it given back, a hole after the old end (and the last block's tail zeroed) */
-int apfs_fs_truncate(struct apfs_wvol *v, uint64_t id, uint64_t size);
+/*
+ * The length made SIZE: blocks past it given back, a hole after the old end (and the last block's tail zeroed). For
+ * this and apfs_fs_written(), DROP_SETID: who does it is not the superuser, and the file is no longer run as its owner
+ * or its group.
+ */
+int apfs_fs_truncate(struct apfs_wvol *v, uint64_t id, uint64_t size, bool drop_setid);
 
 /* The length made SIZE when it is more, nothing else */
 int apfs_fs_grow(struct apfs_wvol *v, uint64_t id, uint64_t size);
 
 /* After a write through the page cache: the length made SIZE if that is more, the times and write generation moved */
-int apfs_fs_written(struct apfs_wvol *v, uint64_t id, uint64_t size);
+int apfs_fs_written(struct apfs_wvol *v, uint64_t id, uint64_t size, bool drop_setid);
 
 /* LEN bytes at OFF written (the file grown as needed), or read (zeroes for holes and past the end; *GOT the bytes) */
 int apfs_fs_write(struct apfs_wvol *v, uint64_t id, uint64_t off, const void *buf, uint64_t len);

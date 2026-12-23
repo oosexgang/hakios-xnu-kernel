@@ -1308,7 +1308,7 @@ apfs_fs_map(struct apfs_wvol *v, uint64_t id, uint64_t lblk, uint64_t want, bool
 }
 
 static int
-resize(struct apfs_wvol *v, uint64_t id, uint64_t size, bool shrink, bool touch_always)
+resize(struct apfs_wvol *v, uint64_t id, uint64_t size, bool shrink, bool touch_always, bool drop_setid)
 {
 	uint32_t bs = v->w->bs;
 	struct stream s;
@@ -1352,6 +1352,9 @@ resize(struct apfs_wvol *v, uint64_t id, uint64_t size, bool shrink, bool touch_
 	if (err == 0) {
 		i.ds.size = size;
 		i.has_ds = i.ds.size != 0 || i.ds.alloced_size != 0;
+		if (drop_setid) {
+			IV(&i)->mode &= (uint16_t)~06000;           /* (S_ISUID, S_ISGID) */
+		}
 		touch(v, &i, true);
 		err = ino_store(v, &i);
 	}
@@ -1361,21 +1364,21 @@ out:
 }
 
 int
-apfs_fs_truncate(struct apfs_wvol *v, uint64_t id, uint64_t size)
+apfs_fs_truncate(struct apfs_wvol *v, uint64_t id, uint64_t size, bool drop_setid)
 {
-	return resize(v, id, size, true, false);
+	return resize(v, id, size, true, false, drop_setid);
 }
 
 int
 apfs_fs_grow(struct apfs_wvol *v, uint64_t id, uint64_t size)
 {
-	return resize(v, id, size, false, false);
+	return resize(v, id, size, false, false, false);
 }
 
 int
-apfs_fs_written(struct apfs_wvol *v, uint64_t id, uint64_t size)
+apfs_fs_written(struct apfs_wvol *v, uint64_t id, uint64_t size, bool drop_setid)
 {
-	return resize(v, id, size, false, true);
+	return resize(v, id, size, false, true, drop_setid);
 }
 
 int
