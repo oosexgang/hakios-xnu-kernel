@@ -11,10 +11,7 @@
 #include <sys/board/cpu.h>
 #include <sys/board/gpu.h>
 #include <sys/board/loader.h>
-#include <sys/board/services.h>
 #include <sys/board/vm.h>
-#include <vm/vm_page.h>
-#include <vm/vm_compressor_xnu.h>  /* xnu-12377 split */
 
 /*
  * boot-arg hv_wdt_pet=1: the loader has armed the Qualcomm hypervisor's
@@ -31,64 +28,14 @@ static uint64_t beats;                  /* how many so far */
 
 #define MEMORY_REPORT_BEATS     6               /* a line about memory every so many heartbeats */
 
-extern unsigned int memorystatus_available_pages;
-/* (bsd/kern/kern_memorystatus.c, whose header is the BSD half's) */
-extern uint32_t memorystatus_get_idle_exit_page_shortage_threshold(void);
-extern uint32_t memorystatus_get_critical_page_shortage_threshold(void);
-extern uint32_t c_segment_pages_compressed;
-
-/*
- * Where the memory is, in megabytes: for reading a session's log afterwards. "available" is what
- * the kernel's own count says (free and file-backed): below the first threshold it kills idle
- * daemons, and once none is left and it is below the second, whatever is next in line -- the
- * window server included.
- */
-static void
-memory_line(char *buf, size_t len)
-{
-#define MB(pages)       ((unsigned int)(((uint64_t)(pages) * PAGE_SIZE) >> 20))
-	uint32_t surfaces = 0;
-	uint64_t surface_bytes = 0;
-
-	MiniIOSurfaceUsage(&surfaces, &surface_bytes);
-	snprintf(buf, len, "memory: free %u, files %u, programs %u, wired %u (%u surfaces %u, ramfs %u), compressor %u "
-	    "(holding %u) MB; available %u, kills below %u (the idle) and %u (anybody)\n",
-	    MB(vm_page_free_count), MB(vm_page_pageable_external_count), MB(vm_page_pageable_internal_count),
-	    MB(vm_page_wire_count), surfaces, (unsigned int)(surface_bytes >> 20),
-	    MB(os_atomic_load(&ramfs_pages_in_use, relaxed)),
-	    MB(VM_PAGE_COMPRESSOR_COUNT), MB(c_segment_pages_compressed),
-	    MB(memorystatus_available_pages),
-	    MB(memorystatus_get_idle_exit_page_shortage_threshold()),
-	    MB(memorystatus_get_critical_page_shortage_threshold()));
-#undef MB
-}
-
-/*
- * The surfaces their makers marked volatile, which are kept wired all the same (MiniIOSurface.cpp says why they are only
- * counted): said with the memory line once there are any, so a session's log shows whether giving them back would matter
- * -- above all when memory is short, which is when it would.
- */
-static void
-memory_volatile_surfaces(const char *when)
-{
-	uint32_t idle, marked;
-	uint64_t idle_bytes, marked_bytes;
-
-	MiniIOSurfaceVolatile(&idle, &idle_bytes, &marked, &marked_bytes);
-	if (marked != 0) {
-		printf("memory: %u surfaces marked volatile, %u MB, still wired; %u of them idle, %u MB%s\n", marked,
-		    (unsigned int)(marked_bytes >> 20), idle, (unsigned int)(idle_bytes >> 20), when);
-	}
-}
-
 static void
 memory_report(void)
 {
 	char line[256];
 
-	memory_line(line, sizeof(line));
+	darwin_memory_line(line, sizeof(line));
 	printf("%s", line);
-	memory_volatile_surfaces("");
+	darwin_memory_volatile("");
 	darwin_adreno_minute();                /* (and how warm the GPU is, if it is in use) */
 	{
 		/* (the addresses drivers' buffers come from: with them gone no memory helps, vm_kern.c) */
@@ -98,28 +45,6 @@ memory_report(void)
 		darwin_kmem_use(&own, &shared, &of);
 		darwin_tl("memory: addresses for buffers: %u and %u of %u MB each\n", own, shared, of);
 	}
-}
-
-/*
- * Memory short between two reports: below the first threshold, where the kernel starts killing idle daemons. The memory
- * line and the volatile surfaces then, at once, at most once a report's time, so that a session that thrashes shows what
- * was held when it did.
- */
-static void
-memory_short(void)
-{
-	static uint64_t said_at;
-	char line[256];
-
-	/* (0 available: not counted yet, early in the boot) */
-	if (memorystatus_available_pages == 0 || memorystatus_available_pages >= memorystatus_get_idle_exit_page_shortage_threshold() ||
-	    (said_at != 0 && beats - said_at < MEMORY_REPORT_BEATS)) {
-		return;
-	}
-	said_at = beats;
-	memory_line(line, sizeof(line));
-	printf("memory short: %s", line);
-	memory_volatile_surfaces(" (memory short)");
 }
 
 #ifndef hv_wdt_feed_smc                 /* (a test has no hypervisor: it counts) */
@@ -170,7 +95,7 @@ hv_wdt_pet(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	if (beats % MEMORY_REPORT_BEATS == 0) {
 		memory_report();
 	} else {
-		memory_short();
+		darwin_memory_short(MEMORY_REPORT_BEATS * HV_WDT_PET_SECONDS);   /* (at most once a report's time) */
 	}
 #if HAS_STD_PAC
 	if (beats == 1) {

@@ -20,6 +20,20 @@
  *
  * Anything else stays an undefined instruction (EXC_BAD_INSTRUCTION), as before. The first few
  * emulations of each kind are logged with the process and the address.
+ *
+ * The instruction is read as the processor fetched it (darwin_a64emu_fetch()): from a page the process may run but
+ * not read too -- an execute-only page, vm_protect(VM_PROT_EXECUTE), as JavaScriptCore makes the thunk that writes
+ * its JIT code where the processor has no fast JIT permissions; copyin(), whose reads are the process's own, could not
+ * read its RETAB, and the process ended on SIGILL at the first JIT compilation.
+ *
+ * JavaScriptCore's JIT code (the region tagged VM_MEMORY_JAVASCRIPT_JIT_EXECUTABLE_ALLOCATOR) has pointer
+ * authentication's instructions in every call through a signed pointer and every return, each a trap here on a
+ * processor without them: on redwood fib(27) took 0.8 s under the JIT and 27 ms in the interpreter. One of them done
+ * here there is made, in place, what pacstrip makes of the shared cache's (RETAA/RETAB RET, BRAA* BR, BLRAA* BLR,
+ * PAC* and AUT* NOP, PACGA EOR) -- the same meaning here, where no signature is made or checked -- so that it traps
+ * once (jit_patch()). Only that region, anonymous memory that JavaScriptCore alone writes, and only where the word is
+ * still the one done (a compare-and-swap: the JIT may have put other code there meanwhile). A processor fetches either
+ * word whole; both do the same. Boot-arg a64emu_jit=0: left as traps.
  */
 /*
  * The setters of a saved state are Apple's for kernels with DTrace or of DEVELOPMENT only (mach/arm/thread_status.h);
@@ -35,6 +49,12 @@
 #include <kern/misc_protos.h>
 #include <arm64/proc_reg.h>
 #include <machine/atomic.h>
+#include <mach/mach_vm.h>
+#include <mach/vm_region.h>
+#include <vm/vm_map_xnu.h>
+#include <arm/machine_routines.h>
+#include <arm/caches_internal.h>
+#include <pexpert/pexpert.h>
 
 #include "a64emu.h"
 
@@ -249,6 +269,111 @@ emulate(arm_context_t *context, uint32_t instr, unsigned *kind)
 	return false;
 }
 
+/* what the current map says of the address: its protection and its region's tag; false where it maps nothing there */
+static bool
+region_at(uint64_t address, vm_prot_t *protection, unsigned *tag)
+{
+	mach_vm_address_t addr = address;
+	mach_vm_size_t size = 0;
+	vm_region_extended_info_data_t info = {};
+	mach_msg_type_number_t count = VM_REGION_EXTENDED_INFO_COUNT;
+	mach_port_t object = MACH_PORT_NULL;
+
+	/* (the region at the address, or the next one: above it, a hole) */
+	if (mach_vm_region(current_map(), &addr, &size, VM_REGION_EXTENDED_INFO, (vm_region_info_t)&info, &count,
+	    &object) != KERN_SUCCESS || addr > address) {
+		return false;
+	}
+	*protection = info.protection;
+	*tag = info.user_tag;
+	return true;
+}
+
+/*
+ * The current process's instruction at pc, as the processor fetches it: where the process may read it, as it would
+ * (copyin()); else where its map lets it run what it cannot read (execute-only), from the page the tables map there.
+ * 0, or -1.
+ */
+int
+darwin_a64emu_fetch(uint64_t pc, uint32_t *instr)
+{
+	if (copyin((user_addr_t)pc, instr, sizeof(*instr)) == 0) {
+		return 0;
+	}
+	vm_prot_t protection;
+	unsigned tag;
+
+	if ((pc & 3) != 0 || !region_at(pc, &protection, &tag) || !(protection & VM_PROT_EXECUTE)) {
+		return -1;
+	}
+	const pmap_paddr_t pa = pmap_find_pa(current_map()->pmap, pc);
+	if (pa == 0) {
+		return -1;
+	}
+	*instr = (uint32_t)ml_phys_read_word((vm_offset_t)pa);
+	return 0;
+}
+
+/* (VM_MEMORY_JAVASCRIPT_JIT_EXECUTABLE_ALLOCATOR: JavaScriptCore's tag of its JIT region) */
+#define A64EMU_JIT_TAG          64
+static uint64_t jit_patched[EMU_KINDS];
+static int jit_mode = -1;               /* (boot-arg a64emu_jit, read at the first use) */
+
+/* instr, at pc in JavaScriptCore's JIT code and just done (kind), made what pacstrip makes it, in place */
+static void
+jit_patch(uint64_t pc, uint32_t instr, unsigned kind)
+{
+	const unsigned rn = (instr >> 5) & 31;
+	uint32_t to;
+
+	switch (kind) {
+	case EMU_RET:
+		to = 0xd65f03c0U;                       /* RET */
+		break;
+	case EMU_BR:
+		to = 0xd61f0000U | rn << 5;             /* BR Xn */
+		break;
+	case EMU_BLR:
+		to = 0xd63f0000U | rn << 5;             /* BLR Xn */
+		break;
+	case EMU_PAC:
+		to = 0xd503201fU;                       /* NOP */
+		break;
+	case EMU_PACGA:
+		to = 0xca000000U | (instr & 0x001f03ffU);       /* EOR Xd, Xn, Xm */
+		break;
+	default:
+		return;                                 /* (LDRAA's offset, FJCVTZS, RCPC2, SB: no one word does them) */
+	}
+	if (jit_mode < 0) {
+		int mode = 1;
+
+		(void)PE_parse_boot_argn("a64emu_jit", &mode, sizeof(mode));
+		jit_mode = mode != 0;
+	}
+	vm_prot_t protection;
+	unsigned tag;
+
+	if (!jit_mode || !region_at(pc, &protection, &tag) || tag != A64EMU_JIT_TAG || !(protection & VM_PROT_EXECUTE)) {
+		return;
+	}
+	const pmap_paddr_t pa = pmap_find_pa(current_map()->pmap, pc);
+	if (pa == 0) {
+		return;
+	}
+	uint32_t *const word = (uint32_t *)phystokv(pa);
+	if (!os_atomic_cmpxchg(word, instr, to, relaxed)) {
+		return;                                 /* (other code there now: the JIT's) */
+	}
+	CleanPoU_DcacheRegion((vm_offset_t)word, sizeof(*word));
+	InvalidatePoU_IcacheRegion((vm_offset_t)word, sizeof(*word));
+	const uint64_t n = os_atomic_inc_orig(&jit_patched[kind], relaxed);
+	if (n < 3 || n == 1000 || n == 1000000) {
+		printf("a64emu: pid %d: %s (%#x) at %#llx made %#x in place (JavaScriptCore's JIT code), %llu so far\n",
+		    task_pid(current_task()), emu_names[kind], instr, (unsigned long long)pc, to, (unsigned long long)n + 1);
+	}
+}
+
 bool
 darwin_a64emu(arm_context_t *context)
 {
@@ -261,9 +386,10 @@ darwin_a64emu(arm_context_t *context)
 		return false;
 	}
 	pc = get_saved_state_pc(ss);
-	if (copyin((user_addr_t)pc, &instr, sizeof(instr)) != 0 || !emulate(context, instr, &kind)) {
+	if (darwin_a64emu_fetch(pc, &instr) != 0 || !emulate(context, instr, &kind)) {
 		return false;
 	}
+	jit_patch(pc, instr, kind);
 	if (kind < EMU_KINDS) {
 		uint64_t n = os_atomic_inc_orig(&emu_count[kind], relaxed);
 

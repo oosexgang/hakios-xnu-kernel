@@ -173,6 +173,27 @@ diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  	if (!obj) {
  		return err;
  	}
+@@ -4933,9 +4957,19 @@ is_io_connect_unmap_memory_from_task
+ 
+ 	if (memory && (kIOReturnSuccess == err)) {
+ 		options = (options & ~kIOMapUserOptionsMask)
+-		    | kIOMapAnywhere | kIOMapReference;
++		    | kIOMapReference;
+ 
++		/*
++		 * Darwin: the mapping at that address, before any that would do. With kIOMapAnywhere the address was not looked
++		 * at: of a part of some memory that the task also has mapped whole (the GPU's view of an IOSurface, the pages
++		 * after the first), the whole one could come first: a third was then made over it and let go, and
++		 * the one to end stayed in client->mappings, its memory wired, until the client closed -- 160 MB of pictures in
++		 * cameracaptured after seven starts of Camera.
++		 */
+ 		map = memory->createMappingInTask( from_task, address, options );
++		if (!map) {
++			map = memory->createMappingInTask( from_task, address, options | kIOMapAnywhere );
++		}
+ 		memory->release();
+ 		if (map) {
+ 			IOLockLock( gIOObjectPortLock);
 diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
 --- a/iokit/KernelConfigTables.cpp
 +++ b/iokit/KernelConfigTables.cpp

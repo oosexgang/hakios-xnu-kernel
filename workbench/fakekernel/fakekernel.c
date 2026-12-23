@@ -132,6 +132,13 @@ clear_wait(thread_t thread __unused, wait_result_t result __unused)
 	return KERN_SUCCESS;
 }
 
+/* (every page a test gives a driver stands for the VM system's: fakekernel.h, ppnum_t; a test may have its own) */
+__attribute__((weak)) boolean_t
+pmap_valid_page(ppnum_t pn __unused)
+{
+	return TRUE;
+}
+
 void
 thread_wakeup(void *event __unused)
 {
@@ -467,7 +474,7 @@ memset_s(void *to, size_t room, int value, size_t length)
 
 struct kev_msg fake_last_event;
 unsigned fake_events;
-uint8_t fake_last_event_data[512];
+uint8_t fake_last_event_data[1024];
 uint32_t fake_last_event_length, fake_event_codes[16];
 
 int
@@ -815,6 +822,43 @@ clock_get_calendar_microtime(clock_sec_t *seconds, clock_usec_t *micro)
 	*seconds = (clock_sec_t)t.tv_sec;
 	*micro = (clock_usec_t)(t.tv_nsec / 1000);
 }
+void
+clock_get_calendar_nanotime(clock_sec_t *seconds, clock_nsec_t *nano)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_REALTIME, &t);
+	*seconds = (clock_sec_t)t.tv_sec;
+	*nano = (clock_nsec_t)t.tv_nsec;
+}
+
+static struct timespec started;
+
+__attribute__((constructor)) static void
+fake_kernel_started(void)
+{
+	clock_gettime(CLOCK_REALTIME, &started);
+}
+
+void
+clock_get_boottime_nanotime(clock_sec_t *seconds, clock_nsec_t *nano)
+{
+	*seconds = (clock_sec_t)started.tv_sec;
+	*nano = (clock_nsec_t)started.tv_nsec;
+}
+
+uint64_t
+mach_continuous_time(void)
+{
+	return mach_absolute_time();
+}
+
+uint64_t
+thread_tid(thread_t thread)
+{
+	return (uint64_t)(uintptr_t)thread;
+}
+
 bool ml_get_interrupts_enabled(void) { return false; }      /* (everything to the loader's log only) */
 
 /* a line at once, as the kernel's loader_log_line does it under its lock */

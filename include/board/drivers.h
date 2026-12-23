@@ -46,6 +46,20 @@ void darwin_ufs_init(void);            /* ufs=2 to xnuloader: the phone's storag
 void darwin_net_init(void);            /* en0, if there is something to carry its frames: sys/board/net.h */
 void darwin_display_scan_init(void);   /* display_probe=1, display_clocks=1: what the firmware left the display doing, in the log */
 void darwin_adreno_init(void);         /* adreno=N: the first N steps of waking the phone's GPU */
+#if DARWIN_UM
+/* arch/um (Documentation/um.md): each the phone's own, through the launcher or a daemon of Android's side */
+void darwin_um_disk_init(void);         /* /dev/um_NAME: the files the launcher was given as disks */
+void darwin_um_input_init(void);        /* the touch screen and the keys */
+void darwin_um_gpu_init(void);          /* arch/um/kernel/um_gpu.c: darwin-gpud's channels */
+void darwin_um_haptic_init(void);       /* darwin-hapticd's */
+void darwin_um_audio_init(void);        /* darwin-audiod's */
+void darwin_um_camera_init(void);       /* darwin-camerad's */
+void darwin_um_gnss_init(void);         /* darwin-gnssd's */
+void darwin_um_sensors_init(void);      /* darwin-sensord's */
+void darwin_um_wifi_init(void);         /* darwin-wifid's */
+void darwin_um_bt_init(void);           /* darwin-btd's */
+void darwin_um_battery_init(void);      /* Linux's power supply class */
+#endif
 void darwin_backlight_init(void);      /* backlight=N: the panel's light */
 void darwin_thermal_init(void);        /* thermal=N: held back when hot */
 void darwin_wifi_init(void);           /* wifi=1: the phone's Wi-Fi; wifi_step=N: the first N steps of it */

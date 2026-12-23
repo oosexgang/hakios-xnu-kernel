@@ -65,6 +65,10 @@ void delay_for_interval(uint32_t interval, uint32_t scale);     /* (scale: nanos
 typedef unsigned long clock_sec_t;
 typedef unsigned int clock_usec_t;
 void clock_get_calendar_microtime(clock_sec_t *seconds, clock_usec_t *micro);
+typedef unsigned int clock_nsec_t;
+void clock_get_calendar_nanotime(clock_sec_t *seconds, clock_nsec_t *nano);
+void clock_get_boottime_nanotime(clock_sec_t *seconds, clock_nsec_t *nano);   /* (this process's start) */
+uint64_t mach_continuous_time(void);
 
 /* locks (kern/locks.h): one a declaration, a mutex of the host's behind each */
 struct fake_lock { pthread_mutex_t mutex; };
@@ -130,6 +134,9 @@ typedef int boolean_t;
 #define PAGE_SIZE                       16384
 #define PAGE_SHIFT                      14
 #define PAGE_MASK                       (PAGE_SIZE - 1)
+/* a physical page's number (mach/vm_types.h); every page the tests hand a driver is the VM system's (osfmk/arm/pmap.c:
+ * pmap_valid_page, which the GPU's map asks of a page it is given) */
+typedef uint32_t ppnum_t;
 #define round_page(x)                   (((x) + PAGE_MASK) & ~(vm_offset_t)PAGE_MASK)
 #define KMA_ZERO                        0x1
 #define KMA_KOBJECT                     0x2
@@ -166,6 +173,7 @@ void thread_wakeup(void *event);
 kern_return_t kernel_thread_start(thread_continue_t fn, void *arg, thread_t *thread);
 void thread_deallocate(thread_t thread);
 thread_t current_thread(void);
+uint64_t thread_tid(thread_t thread);                  /* (the host's thread id) */
 kern_return_t clear_wait(thread_t thread, wait_result_t result);   /* a wait that was declared is taken back */
 /*
  * Called, if a test sets it, when a thread is about to declare a wait without a time: the moment between
@@ -425,8 +433,8 @@ struct kev_msg {
 int kev_post_msg(struct kev_msg *message);
 extern struct kev_msg fake_last_event;  /* (its data pointers are the poster's, gone once it returns) */
 extern unsigned fake_events;            /* how many were posted */
-/* what the last one carried, copied: its vectors one after another (at most 512 bytes), and the codes of the last 16 */
-extern uint8_t fake_last_event_data[512];
+/* what the last one carried, copied: its vectors one after another (at most 1024 bytes), and the codes of the last 16 */
+extern uint8_t fake_last_event_data[1024];
 extern uint32_t fake_last_event_length, fake_event_codes[16];
 
 /* for the tests (fakekernel.c) */

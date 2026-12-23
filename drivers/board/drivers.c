@@ -201,6 +201,19 @@ darwin_drivers_init(void)
 	}
 
 	/* storage that is not the phone's own */
+#if DARWIN_UM
+	darwin_um_disk_init();  /* /dev/um_NAME: the files the launcher was given as disks (bsd/dev/um/um_disk.c) */
+	darwin_um_input_init(); /* the touch screen and keys of the phone, from Linux's input devices (bsd/dev/um/um_input.c) */
+	darwin_um_gpu_init();   /* the GPU, darwin-gpud's channels (osfmk/um/um_gpu.c) */
+	darwin_um_haptic_init(); /* the phone's vibration motor, darwin-hapticd's (bsd/dev/um/um_haptic.c) */
+	darwin_um_audio_init();  /* the phone's sound and microphone, darwin-audiod's (bsd/dev/um/um_audio.c) */
+	darwin_um_camera_init(); /* the phone's cameras, darwin-camerad's (bsd/dev/um/um_camera.c) */
+	darwin_um_gnss_init();   /* the phone's GNSS receiver, darwin-gnssd's (bsd/dev/um/um_gnss.c) */
+	darwin_um_sensors_init(); /* the phone's sensors (the light), darwin-sensord's (bsd/dev/um/um_sensors.c) */
+	darwin_um_wifi_init();  /* the phone's Wi-Fi, darwin-wifid's, and en0 on it (bsd/dev/um/um_wifi.c) */
+	darwin_um_bt_init();    /* the phone's Bluetooth, darwin-btd's, for bluetoothd (bsd/dev/um/um_bt.c) */
+	darwin_um_battery_init(); /* the phone's battery, Linux's power supply class (bsd/dev/um/um_battery.c) */
+#endif
 	if (CONFIG_VIRTIO_BLK) {
 		darwin_virtio_blk_init();  /* /dev/rvblk0: a disk image of the host (QEMU) */
 	}

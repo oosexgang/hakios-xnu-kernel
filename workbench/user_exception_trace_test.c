@@ -50,7 +50,7 @@ static void task_lock(task_t task) { (void)task; }
 static void task_unlock(task_t task) { (void)task; }
 static void task_reference(task_t task) { (void)task; }
 static void task_deallocate(task_t task) { (void)task; }
-static uint64_t thread_tid(thread_t thread) { (void)thread; return 1; }
+#define thread_tid(thread)      ((void)(thread), (uint64_t)1)
 static void *get_bsdthread_info(thread_t thread) { (void)thread; return NULL; }
 void bsd_getthreadname(void *uth, char *buffer) { (void)uth; buffer[0] = 0; }
 static void vm_map_reference(vm_map_t map) { (void)map; }

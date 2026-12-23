@@ -241,6 +241,8 @@ class Tree(unittest.TestCase):
     def test_every_driver_started_has_its_symbol(self):
         k = kconfig.Kconfig()
         drivers = (ROOT / 'drivers/board/drivers.c').read_text()
+        # (arch/um's own, which stand for the phone's hardware there: no choice of a phone's kernel)
+        drivers = re.sub(r'^#if DARWIN_UM\n.*?^#endif\n', '', drivers, flags=re.M | re.S)
         used = set(re.findall(r'if \(CONFIG_([A-Z0-9_]+)\)', drivers))
         self.assertGreater(len(used), 20)
         self.assertTrue(used <= set(k.symbols), used - set(k.symbols))

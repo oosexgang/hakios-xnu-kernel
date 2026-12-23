@@ -446,11 +446,157 @@ prof_all_thread(__unused void *arg, __unused wait_result_t wr)
 	}
 }
 
+/*
+ * Boot-arg darwin_threads=NAME (e.g. backboardd): every darwin_threads_secs (default 2) the log gets each thread of
+ * that process -- blocked ones too, which hold no kernel stack where they block with a continuation, so a dump of the
+ * processors' stacks (um's kill -QUIT) does not show them -- with its state (TH_WAIT 1, TH_SUSP 2, TH_RUN 4), its
+ * priority, how long ago it last left a CPU, what it waits on (the event, and the continuation it goes on at), and
+ * where it is in its own code: the PC, LR and frames up its frame pointers its last way into the kernel saved
+ * ("dthreads:"). The process's images outside the shared cache, and the cache's slide, come once, as dprof's.
+ */
+#define THREADS_MAX     192
+#define THREADS_FRAMES  14
+static char threads_name[17];
+
+static void
+threads_line(vm_map_t map, thread_t th, uint64_t now)
+{
+	char line[640], tname[64];
+	int at = 0;
+	uint64_t ago = 0;
+
+	bzero(tname, sizeof(tname));
+	thread_get_thread_name(th, tname);
+	if (th->last_run_time != 0 && now > th->last_run_time) {
+		absolutetime_to_nanoseconds(now - th->last_run_time, &ago);
+	}
+	const processor_t runq = th->__runq.runq, last = th->last_processor;
+	at += snprintf(line + at, sizeof(line) - (size_t)at, "dthreads: %s tid %llu '%s' state %x pri %d/%d bucket %d mode %d "
+	    "flags %#x runq %d last %d ran %llu ms ago, waits on %#lx (%#lx)", threads_name, thread_tid(th), tname, th->state,
+	    th->sched_pri, th->base_pri, (int)th->th_sched_bucket, (int)th->sched_mode, th->sched_flags,
+	    runq != PROCESSOR_NULL ? runq->cpu_id : -1, last != PROCESSOR_NULL ? last->cpu_id : -1, ago / NSEC_PER_MSEC,
+	    (unsigned long)th->wait_event, (unsigned long)VM_KERNEL_UNSLIDE(th->continuation));
+	if (th->machine.upcb != NULL) {
+		const arm_saved_state64_t *ss = saved_state64(th->machine.upcb);
+		uint64_t fp = ss->fp;
+
+		at += snprintf(line + at, sizeof(line) - (size_t)at, ": pc %#llx lr %#llx sp %#llx fp %#llx |",
+		    ss->pc & 0x7fffffffffull, ss->lr & 0x7fffffffffull, ss->sp, fp);
+		for (int k = 0; k < THREADS_FRAMES && fp != 0 && (fp & 7) == 0 && at < (int)sizeof(line) - 24; k++) {
+			uint64_t frame[2];
+
+			if (vm_map_read_user(map, (vm_map_address_t)(fp & 0x7fffffffffull), frame, sizeof(frame)) != KERN_SUCCESS) {
+				break;
+			}
+			at += snprintf(line + at, sizeof(line) - (size_t)at, " %#llx", frame[1] & 0x7fffffffffull);
+			if (frame[0] <= fp) {
+				break;
+			}
+			fp = frame[0];
+		}
+	}
+	darwin_tl("%s\n", line);
+}
+
+static void
+threads_thread(__unused void *arg, __unused wait_result_t wr)
+{
+	uint32_t secs = 2;
+	bool imaged = false;
+
+	(void)PE_parse_boot_argn("darwin_threads_secs", &secs, sizeof(secs));
+	if (secs == 0) {
+		secs = 2;
+	}
+	for (;;) {
+		static thread_t list[THREADS_MAX];
+		task_t task = TASK_NULL, t;
+		unsigned n = 0;
+
+		delay_for_interval(secs * 1000, NSEC_PER_MSEC);
+		lck_mtx_lock(&tasks_threads_lock);
+		queue_iterate(&tasks, t, task_t, tasks) {
+			void *p = get_bsdtask_info(t);
+
+			if (p != NULL && strncmp(proc_name_address(p), threads_name, 16) == 0) {
+				task_reference(t);
+				task = t;
+				break;
+			}
+		}
+		lck_mtx_unlock(&tasks_threads_lock);
+		if (task == TASK_NULL) {
+			imaged = false;
+			continue;
+		}
+		if (!imaged) {
+			prof_images(task);
+			imaged = true;
+		}
+		task_lock(task);
+		thread_t th;
+		queue_iterate(&task->threads, th, thread_t, task_threads) {
+			if (n < THREADS_MAX) {
+				thread_reference(th);
+				list[n++] = th;
+			}
+		}
+		task_unlock(task);
+		vm_map_t map = get_task_map_reference(task);
+		const uint64_t now = mach_absolute_time();
+		darwin_tl("dthreads: %s: %u threads\n", threads_name, n);
+		/* (and who is on each CPU as they are looked at: what a runnable thread of theirs waits behind) */
+		for (int cpu = 0; cpu < PROF_CPUS && cpu <= ml_get_max_cpu_number(); cpu++) {
+			cpu_data_t *cd = cpu_datap(cpu);
+			processor_t pr = cpu_to_processor(cpu);
+			thread_t a = cd != NULL ? cd->cpu_active_thread : THREAD_NULL;
+			const char *who = "?";
+			char own[17];
+
+			if (a == THREAD_NULL || pr == PROCESSOR_NULL) {
+				continue;
+			}
+			if (a == pr->idle_thread) {
+				who = "idle";
+			} else {
+				task_t at = get_threadtask(a);
+				void *p = at != TASK_NULL ? get_bsdtask_info(at) : NULL;
+
+				if (at == kernel_task) {
+					who = "kernel_task";
+				} else if (p != NULL) {
+					strlcpy(own, proc_name_address(p), sizeof(own));
+					who = own;
+				}
+			}
+			darwin_tl("dthreads: cpu %d (pset %d, state %d, its pri %d): %s tid %llu pri %d/%d bucket %d state %x\n", cpu,
+			    (int)pr->processor_set->pset_id, (int)pr->state, pr->current_pri, who, thread_tid(a), a->sched_pri,
+			    a->base_pri, (int)a->th_sched_bucket, a->state);
+		}
+		for (unsigned i = 0; i < n; i++) {
+			if (map != VM_MAP_NULL) {
+				threads_line(map, list[i], now);
+			}
+			thread_deallocate(list[i]);
+		}
+		if (map != VM_MAP_NULL) {
+			vm_map_deallocate(map);
+		}
+		task_deallocate(task);
+	}
+}
+
+void darwin_prof_start(void);
+
 void
 darwin_prof_start(void)
 {
 	thread_t thread;
 
+	if (PE_parse_boot_arg_str("darwin_threads", threads_name, sizeof(threads_name)) && threads_name[0] != 0 &&
+	    kernel_thread_start_priority(threads_thread, NULL, BASEPRI_KERNEL, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	}
 	if (!PE_parse_boot_arg_str("darwin_prof", prof_name, sizeof(prof_name)) || prof_name[0] == 0) {
 		return;
 	}

@@ -140,6 +140,23 @@ diff --git a/osfmk/vm/vm_dyld_pager.c b/osfmk/vm/vm_dyld_pager.c
  	case DYLD_CHAINED_PTR_64:
  		fixupPage64(userVA, contents, link_info, segInfo, pageIndex, false);
  		break;
+diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
+--- a/osfmk/vm/vm_fault.c
++++ b/osfmk/vm/vm_fault.c
+@@ -9570,6 +9570,13 @@ is_page_wired(vm_page_t page)
+ kern_return_t
+ revalidate_text_page(task_t task, vm_map_offset_t code_addr)
+ {
++#if DARWIN_UM
++	/* (arch/um changes text pages on purpose before a process runs them, osfmk/um/um_user.c's
++	 * um_user_patch_text(): their signatures would find every one of them corrupt, and toss it) */
++	(void)task;
++	(void)code_addr;
++	return KERN_SUCCESS;
++#endif /* DARWIN_UM */
+ 	kern_return_t          kr;
+ 	vm_map_t               map;
+ 	vm_object_t            object = NULL;
 diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
 --- a/osfmk/vm/vm_kern.c
 +++ b/osfmk/vm/vm_kern.c
@@ -171,6 +188,58 @@ diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
 +	*shared_mb = (uint32_t)(used[1] >> 20);
 +	*of_mb = (uint32_t)(kmem_range_id_size(KMEM_RANGE_ID_DATA_PRIVATE) >> 20);
 +}
+diff --git a/osfmk/vm/vm_object.c b/osfmk/vm/vm_object.c
+--- a/osfmk/vm/vm_object.c
++++ b/osfmk/vm/vm_object.c
+@@ -2363,7 +2363,12 @@ page_is_paged_out(
+  */
+ #if DEVELOPMENT || DEBUG
+ int madvise_free_debug = 0;
+-int madvise_free_debug_sometimes = 1;
++/*
++ * darwin: 0, as on a phone's RELEASE kernel. iOS's own code is not tested against the zero-fill: caulk's
++ * consolidating_free_map (audiomxd's allocator) reads back a free-map node in a page it gave MADV_FREE and
++ * asserts on the zeros ("assertion failed: 24B119: caulk + 9152"); validation_disables=0x1000 had the same effect.
++ */
++int madvise_free_debug_sometimes = 0;
+ #else /* DEBUG */
+ int madvise_free_debug = 0;
+ int madvise_free_debug_sometimes = 0;
+@@ -2551,6 +2556,12 @@ deactivate_pages_in_object(
+ 						pmap_options |= PMAP_OPTIONS_SET_REUSABLE;
+ 					}
+ 				}
++#if DARWIN_UM
++				/* (arch/um: see vm_object_deactivate_pages()) */
++				if (flags & DEACTIVATE_REUSABLE) {
++					clear_refmod_mask = 0;
++				}
++#endif /* DARWIN_UM */
+ 				if (flags & DEACTIVATE_CLEAR_REFMOD) {
+ 					/*
+ 					 * The caller didn't clear the refmod bits in advance.
+@@ -2822,6 +2833,21 @@ vm_object_deactivate_pages(
+ 		if (reusable_page) {
+ 			pmap_clear_refmod_options |= PMAP_OPTIONS_SET_REUSABLE;
+ 		}
++#if DARWIN_UM
++		/*
++		 * (arch/um: a page made reusable keeps its mappings' access and modified bits. Clearing them takes
++		 * the page from the process's Linux mappings -- a request to the process, a quarter of a
++		 * millisecond on the Galaxy M21 -- and its next touch is a fault of a signal's cost, where a
++		 * processor's TLB invalidation and access-flag fault take nanoseconds and a microsecond: malloc
++		 * gives a page back and takes it again 16 KB at a time, some 800 pages a second of backboardd's
++		 * while the home screen moved, two seconds of the processors' in ten. The page is still reusable
++		 * and counted so; left modified, the pageout scan compresses it, where it would have dropped it
++		 * clean -- a write the process makes to it in between, which no fault now tells of, is kept.)
++		 */
++		if (reusable_page) {
++			pmap_clear_refmod_mask = 0;
++		}
++#endif /* DARWIN_UM */
+ 
+ 		refmod_cleared = pmap_clear_refmod_range_options(pmap, pmap_offset, pmap_offset + size, pmap_clear_refmod_mask, pmap_clear_refmod_options);
+ 		if (refmod_cleared) {
 diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
 --- a/osfmk/vm/vm_resident.c
 +++ b/osfmk/vm/vm_resident.c
@@ -201,7 +270,32 @@ diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
 diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
 --- a/osfmk/vm/vm_shared_region.c
 +++ b/osfmk/vm/vm_shared_region.c
-@@ -3331,7 +3331,7 @@ vm_shared_region_slide_page_v3(
+@@ -1937,6 +1937,10 @@ vm_shared_region_map_file_final(
+ 	mach_vm_offset_t   sfm_min_address,
+ 	mach_vm_offset_t   sfm_max_address);
+ 
++#if DARWIN_UM
++extern void um_lse_region_mapped(vm_map_t config_map, vm_map_t sr_map, int nfiles, struct _sr_file_mappings *files);
++#endif /* DARWIN_UM */
++
+ /*
+  * Establish some mappings of a file in the shared region.
+  * This is used by "dyld" via the shared_region_map_np() system call
+@@ -2108,6 +2112,13 @@ done:
+ 	}
+ 
+ 	if (kr == KERN_SUCCESS) {
++#if DARWIN_UM
++		/*
++		 * (arch/um: the region's holes, for the trampolines of the atomics a processor lacks, and its cache's
++		 * instructions, read through the config map: osfmk/um/um_lse.c)
++		 */
++		um_lse_region_mapped(shared_region->sr_config_map, sr_map, sr_file_mappings_count, sr_file_mappings);
++#endif /* DARWIN_UM */
+ 		vm_map_deallocate(shared_region->sr_config_map);
+ 		shared_region->sr_config_map = VM_MAP_NULL;
+ 	}
+@@ -3331,7 +3342,7 @@ vm_shared_region_slide_page_v3(
  				discriminator = __builtin_ptrauth_blend_discriminator((void*)(((uintptr_t)uservaddr) + pageOffset), discriminator);
  			}
  
@@ -210,7 +304,7 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
  #if CONFIG_SPTM
  				pmap_batch_sign_user_ptr(rebaseLocation, (void *)value, key, discriminator, jop_key);
  #else /* CONFIG_SPTM */
-@@ -3345,6 +3345,9 @@ vm_shared_region_slide_page_v3(
+@@ -3345,6 +3356,9 @@ vm_shared_region_slide_page_v3(
  			} else {
  				memcpy(rebaseLocation, &value, sizeof(value));
  			}
@@ -220,7 +314,7 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
  #endif /* __has_feature(ptrauth_calls) */
  		} else {
  			// The new value for a rebase is the low 51-bits of the threaded value plus the slide.
-@@ -3550,7 +3553,7 @@ vm_shared_region_slide_page_v5(
+@@ -3550,7 +3564,7 @@ vm_shared_region_slide_page_v5(
  				discriminator = __builtin_ptrauth_blend_discriminator((void*)(((uintptr_t)uservaddr) + pageOffset), discriminator);
  			}
  
@@ -229,7 +323,7 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
  #if CONFIG_SPTM
  				pmap_batch_sign_user_ptr(rebaseLocation, (void *)value, key, discriminator, jop_key);
  #else /* CONFIG_SPTM */
-@@ -3564,6 +3567,9 @@ vm_shared_region_slide_page_v5(
+@@ -3564,6 +3578,9 @@ vm_shared_region_slide_page_v5(
  			} else {
  				memcpy(rebaseLocation, &value, sizeof(value));
  			}

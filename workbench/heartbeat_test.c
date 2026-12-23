@@ -1,10 +1,12 @@
 /*
- * The kernel's heartbeat (arch/arm64/kernel/heartbeat.c), compiled as it is: when the watchdog is fed, when a line about
- * memory is said, and what a sleeping kernel does of it. The timer is the test's: it goes off when the test says so.
+ * The kernel's heartbeat (arch/arm64/kernel/heartbeat.c) and the lines about memory it says (arch/arm64/kernel/vm_bsd.c),
+ * compiled as they are: when the watchdog is fed, when a line about memory is said, and what a sleeping kernel does of
+ * it. The timer and the clock are the test's: the timer goes off when the test says so, ten seconds after the last.
  *
  *   heartbeat_test SCENARIO         one scenario a process
  */
 #include "fakekernel.h"
+#include <stdatomic.h>
 #include <sys/board/loader.h>
 
 static int failures;
@@ -33,6 +35,17 @@ static unsigned gpu_asked;
 void darwin_adreno_minute(void) { gpu_asked++; }
 void darwin_kmem_use(uint32_t *own, uint32_t *shared, uint32_t *of) { *own = 1, *shared = 2, *of = 3; }
 void darwin_tl(const char *format, ...) { (void)format; }
+int darwin_gpu_memory_report(char *out, size_t room) { return snprintf(out, room, "backboardd: 90 MB\nSpringBoard: 40 MB\n"); }
+
+/* the thread and the task that ask (vm_bsd.c) */
+static struct { unsigned options; } the_thread;
+static struct { uint32_t task_shared_region_slide; } the_task = { 0x1234000 };
+#define current_thread()                (&the_thread)
+#define current_task()                  (&the_task)
+#define TH_OPT_VMPRIV                   0x200
+static uint64_t the_time;                 /* the kernel's clock, nanoseconds */
+#define mach_absolute_time()            the_time
+#define nanoseconds_to_absolutetime(nanoseconds, result) (*(result) = (nanoseconds))
 
 /* the loader's side */
 static uint64_t shown;
@@ -54,10 +67,11 @@ console_printf(const char *format, ...)
 	va_end(list);
 	return n;
 }
-static thread_call_func_t timer;
+static thread_call_func_t the_timer;
+static void timer(thread_call_param_t p0, thread_call_param_t p1) { the_time += 10 * NSEC_PER_SEC; the_timer(p0, p1); }
 static unsigned entered;
 static uint64_t wanted;
-static thread_call_t test_allocate(thread_call_func_t function, thread_call_param_t p0) { (void)p0; timer = function; return (thread_call_t)&timer; }
+static thread_call_t test_allocate(thread_call_func_t function, thread_call_param_t p0) { (void)p0; the_timer = function; return (thread_call_t)&the_timer; }
 static void test_enter(thread_call_t call, uint64_t deadline) { (void)call; entered++, wanted = deadline; }
 static void test_deadline(uint32_t interval, uint32_t scale, uint64_t *deadline) { *deadline = (uint64_t)interval * scale; }
 #define thread_call_allocate            test_allocate
@@ -67,9 +81,15 @@ static void test_deadline(uint32_t interval, uint32_t scale, uint64_t *deadline)
 #define STARTUP(phase, rank, function)
 #define __startup_func
 #undef os_atomic_load
-#define os_atomic_load(pointer, order)  (*(pointer))            /* (of an _Atomic, which the fake kernel's is not for) */
+#undef os_atomic_store
+#undef os_atomic_xchg
+/* (of an _Atomic, which the fake kernel's are not for) */
+#define os_atomic_load(pointer, order)  (*(pointer))
+#define os_atomic_store(pointer, value, order) atomic_store((pointer), (value))
+#define os_atomic_xchg(pointer, value, order) atomic_exchange((pointer), (value))
 static unsigned fed;
 #define hv_wdt_feed_smc()               (fed++)
+#include "../arch/arm64/kernel/vm_bsd.c"
 #include "../arch/arm64/kernel/heartbeat.c"
 #undef printf
 
@@ -116,14 +136,14 @@ figures(void)
 
 #define MEGABYTES(pages)        ((unsigned)(((uint64_t)(pages) * PAGE_SIZE) >> 20))
 	ramfs_pages_in_use = 800;
-	memory_line(line, sizeof(line));
+	darwin_memory_line(line, sizeof(line));
 	snprintf(expected, sizeof(expected), "memory: free %u, files %u, programs %u, wired %u (7 surfaces 64, ramfs %u), compressor %u (holding "
 	    "%u) MB; available %u, kills below %u (the idle) and %u (anybody)\n", MEGABYTES(1000), MEGABYTES(2000), MEGABYTES(3000),
 	    MEGABYTES(4000), MEGABYTES(800), MEGABYTES(600), MEGABYTES(500), MEGABYTES(10000), MEGABYTES(5000), MEGABYTES(1500));
 	CHECK(strcmp(line, expected) == 0, "\n%s%s", line, expected);
 }
 
-/* short between two reports: said at once, and not again for a minute */
+/* short between two reports: said at once, with what the GPU's programs hold, and not again for a minute */
 static void
 memory_runs_short(void)
 {
@@ -134,14 +154,24 @@ memory_runs_short(void)
 	memorystatus_available_pages = 4999;
 	marked = 4;
 	timer(NULL, NULL);                              /* the third beat */
-	CHECK(times("memory short") == 2 && times("4 surfaces marked volatile, 4 MB, still wired; 2 of them idle, 2 MB (memory short)") == 1, "%s",
+	CHECK(times("memory short: memory: free") == 1 && times("memory short: backboardd: 90 MB\nmemory short: SpringBoard: 40 MB\n") == 1 && times("4 surfaces marked volatile, 4 MB, still wired; 2 of them idle, 2 MB (memory short)") == 1, "%s",
 	    said);
 	for (unsigned i = 4; i < 9; i++) {
 		timer(NULL, NULL);
 	}
-	CHECK(times("memory short: ") == 1 && times("memory: free") == 2, "%s", said);
+	CHECK(times("memory short: memory: free") == 1 && times("memory: free") == 2, "%s", said);
 	timer(NULL, NULL);                              /* the ninth */
-	CHECK(times("memory short: ") == 2, "%s", said);
+	CHECK(times("memory short: memory: free") == 2, "%s", said);
+}
+
+/* what the file systems and errtrace ask of the thread and the task they run on */
+static void
+the_asking_thread(void)
+{
+	CHECK(!darwin_vm_privileged(), "an ordinary thread");
+	the_thread.options = TH_OPT_VMPRIV | 1;
+	CHECK(darwin_vm_privileged(), "the pageout daemon");
+	CHECK(darwin_task_slide() == 0x1234000, "%#x", darwin_task_slide());
 }
 
 /* asleep no timer runs: the boot processor does the feeding itself, and learns that the host wants the end */
@@ -160,7 +190,7 @@ main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "beating", beating }, { "not_armed", not_armed }, { "figures", figures }, { "memory_runs_short", memory_runs_short },
-		{ "asleep", asleep },
+		{ "the_asking_thread", the_asking_thread }, { "asleep", asleep },
 	};
 
 	for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {

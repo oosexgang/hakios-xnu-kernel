@@ -6,6 +6,7 @@
 #define _SYS_BOARD_VM_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <sys/cdefs.h>
 
@@ -19,6 +20,15 @@ bool darwin_vm_privileged(void);
 uint32_t darwin_task_slide(void);
 /* The pages the file system in memory holds (fs/ramfs), for the heartbeat's line about memory. */
 extern _Atomic uint64_t ramfs_pages_in_use;
+
+/* ---- where the memory is, for the log ---- */
+
+/* One line, in megabytes, into BUF. */
+void darwin_memory_line(char *buf, size_t len);
+/* The surfaces their makers marked volatile, said once there are any; WHEN ends the line. */
+void darwin_memory_volatile(const char *when);
+/* When memory is short: the line, the volatile surfaces and what each of the GPU's programs holds, at most every GAP seconds. */
+void darwin_memory_short(uint32_t gap);
 __END_DECLS
 
 #endif /* _SYS_BOARD_VM_H_ */

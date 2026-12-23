@@ -82,7 +82,7 @@ diff --git a/bsd/conf/Makefile.arm64 b/bsd/conf/Makefile.arm64
 diff --git a/bsd/conf/files b/bsd/conf/files
 --- a/bsd/conf/files
 +++ b/bsd/conf/files
-@@ -108,6 +108,101 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
+@@ -108,6 +108,113 @@ bsd/dev/munge.c 			optional config_requires_u32_munging
  bsd/dev/unix_startup.c			standard
  
  bsd/dev/monotonic.c         optional config_cpu_counters
@@ -147,6 +147,18 @@ diff --git a/bsd/conf/files b/bsd/conf/files
 +bsd/dev/board/camera_power.c	standard
 +bsd/dev/board/camera_clock.c	standard
 +bsd/dev/board/mic.c	standard
++bsd/dev/um/um_disk.c	optional arch_um
++bsd/dev/um/um_input.c	optional arch_um
++bsd/dev/um/um_haptic.c	optional arch_um
++bsd/dev/um/um_audio.c	optional arch_um
++bsd/dev/um/um_camera.c	optional arch_um
++bsd/dev/um/um_gnss.c	optional arch_um
++bsd/dev/um/um_sensors.c	optional arch_um
++bsd/dev/um/um_wifi.c	optional arch_um
++bsd/dev/um/um_bt.c	optional arch_um
++bsd/dev/um/um_battery.c	optional arch_um
++bsd/dev/um/um_kgsl.c	optional arch_um
++bsd/dev/um/um_mali.c	optional arch_um
 +bsd/dev/board/wifi.c	standard
 +bsd/dev/board/wifi_files.c	standard
 +bsd/dev/board/wifi_log.c	standard
@@ -184,7 +196,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
  
  bsd/libkern/crc32.c			standard
  bsd/libkern/random.c			standard
-@@ -155,6 +250,29 @@ bsd/miscfs/devfs/devfs_vfsops.c		optional devfs
+@@ -155,6 +262,29 @@ bsd/miscfs/devfs/devfs_vfsops.c		optional devfs
  bsd/miscfs/mockfs/mockfs_fsnode.c	optional mockfs
  bsd/miscfs/mockfs/mockfs_vfsops.c	optional mockfs
  bsd/miscfs/mockfs/mockfs_vnops.c	optional mockfs
@@ -214,7 +226,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
  
  bsd/miscfs/routefs/routefs_ops.c	optional routefs
  
-@@ -380,6 +498,7 @@ bsd/security/audit/audit_syscalls.c		standard
+@@ -380,6 +510,7 @@ bsd/security/audit/audit_syscalls.c		standard
  bsd/security/audit/audit_worker.c		optional config_audit
  
  bsd/pthread/pthread_shims.c		standard
@@ -222,7 +234,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
  bsd/pthread/pthread_priority.c		standard
  bsd/pthread/pthread_workqueue.c		standard
  
-@@ -403,6 +522,7 @@ bsd/kern/kern_debug.c			standard
+@@ -403,6 +534,7 @@ bsd/kern/kern_debug.c			standard
  bsd/kern/kern_symfile.c			standard
  bsd/kern/kern_descrip.c			standard
  bsd/kern/kern_guarded.c			standard
@@ -255,6 +267,16 @@ diff --git a/config/MASTER b/config/MASTER
  options		FIFO		# fifo support			# <fifo>
  options		FDESC		# fdesc_fs support		# <fdesc>
  options		DEVFS		# devfs support			# <devfs>
+@@ -330,6 +332,9 @@ options   CONFIG_PMAP_PPL			# <config_pmap_ppl>
+ 
+ options   NOS_ARM_ASM			# <nos_arm_asm>
+ options   NOS_ARM_PMAP			# <nos_arm_pmap>
++# darwin: the kernel as a Linux process (osfmk/um/). (Nothing may follow the tag: doconf takes a line whose
++# <tag> is not last as one of every configuration.)
++options   ARCH_UM			# <um>
+ 
+ # support dynamic signing of code
+ #
 diff --git a/iokit/IOKit/IOCircularDataQueueImplementation.h b/iokit/IOKit/IOCircularDataQueueImplementation.h
 --- a/iokit/IOKit/IOCircularDataQueueImplementation.h
 +++ b/iokit/IOKit/IOCircularDataQueueImplementation.h
@@ -270,7 +292,7 @@ diff --git a/iokit/IOKit/IOCircularDataQueueImplementation.h b/iokit/IOKit/IOCir
 diff --git a/iokit/conf/files b/iokit/conf/files
 --- a/iokit/conf/files
 +++ b/iokit/conf/files
-@@ -80,6 +80,25 @@ iokit/Kernel/IOSubMemoryDescriptor.cpp			optional iokitcpp
+@@ -80,6 +80,27 @@ iokit/Kernel/IOSubMemoryDescriptor.cpp			optional iokitcpp
  iokit/Kernel/IOGuardPageMemoryDescriptor.cpp		optional iokitcpp
  
  iokit/Kernel/IOPlatformExpert.cpp			optional iokitcpp
@@ -283,6 +305,8 @@ diff --git a/iokit/conf/files b/iokit/conf/files
 +iokit/Kernel/MiniIOMobileFramebufferUserClient.cpp		optional iokitcpp
 +iokit/Kernel/BoardGPU.cpp				optional iokitcpp
 +iokit/Kernel/BoardGPUSubmit.cpp				optional iokitcpp
++iokit/Kernel/UmGpu.cpp					optional arch_um
++iokit/Kernel/UmMali.cpp					optional arch_um
 +iokit/Kernel/BoardWLAN.cpp			optional iokitcpp
 +iokit/Kernel/BoardBattery.cpp			optional iokitcpp
 +iokit/Kernel/BoardHaptics.cpp			optional iokitcpp
@@ -296,7 +320,7 @@ diff --git a/iokit/conf/files b/iokit/conf/files
  iokit/Kernel/IOPlatformIO.cpp				optional iokitcpp
  
  iokit/Kernel/IOCPU.cpp					optional iokitcpp
-@@ -111,8 +130,10 @@ iokit/Tests/TestServices/TestIODeviceMemoryRosetta.cpp optional iokitcpp
+@@ -111,8 +132,10 @@ iokit/Tests/TestServices/TestIODeviceMemoryRosetta.cpp optional iokitcpp
  iokit/Tests/TestServices/TestIOUserClient2022Entitlements.cpp optional iokitcpp
  iokit/Tests/TestServices/TestIOServiceUserNotification.cpp optional iokitcpp
  iokit/Tests/TestServices/TestIODataQueues.cpp optional iokitcpp
@@ -415,19 +439,25 @@ diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
  SUPPORTED_ARM64_MACHINE_CONFIGS = NONE
  else
 -SUPPORTED_ARM64_MACHINE_CONFIGS = T6000 T6020 T6030 T6031 T6041 T6050 T8101 T8103 T8112 T8122 T8132 T8142 VMAPPLE
-+SUPPORTED_ARM64_MACHINE_CONFIGS = BCM2837 T6000 T6020 T6030 T6031 T6041 T6050 T8101 T8103 T8112 T8122 T8132 T8142 VMAPPLE
++SUPPORTED_ARM64_MACHINE_CONFIGS = BCM2837 UM T6000 T6020 T6030 T6031 T6041 T6050 T8101 T8103 T8112 T8122 T8132 T8142 VMAPPLE
  
  SPTM_ENABLED_SOCS_MacOSX = t6000 t8112 t6020 t8122 t6030 t6031 t6041 t6050 t8132 t8142
  EXCLAVES_ENABLED_SOCS_MacOSX = t8142 t6050
-@@ -79,6 +79,7 @@ COMPONENT_LIST	= osfmk bsd libkern iokit pexpert libsa security san
+@@ -79,6 +79,13 @@ COMPONENT_LIST	= osfmk bsd libkern iokit pexpert libsa security san
  COMPONENT	= $(if $(word 2,$(subst /, ,$(RELATIVE_SOURCE_PATH))),$(word 2,$(subst /, ,$(RELATIVE_SOURCE_PATH))),$(firstword $(subst /, ,$(RELATIVE_SOURCE_PATH))))
  COMPONENT_IMPORT_LIST = $(filter-out $(COMPONENT),$(COMPONENT_LIST))
  
 +MACHINE_FLAGS_ARM64_BCM2837 = -DARM64_BOARD_CONFIG_BCM2837 -Xclang -target-feature -Xclang +pan
++# darwin: arch/um, the kernel as a Linux process (pexpert/arm64/UM.h, osfmk/um/)
++# (DARWIN_UM on the command line, not only from UM.h: the structures it adds fields to -- cpu_data_t, the
++# thread's machine state -- must be the same in every file, whatever that file includes first)
++# (-fno-stack-check: without -mkernel, which a library is built without, Apple's clang probes a big frame's pages by
++# calling ___chkstk_darwin, a function of user space's; the kernel's stacks are whole and wired)
++MACHINE_FLAGS_ARM64_UM = -DARM64_BOARD_CONFIG_UM -DDARWIN_UM=1 -fno-stack-check
  MACHINE_FLAGS_ARM64_T8101 = -DARM64_BOARD_CONFIG_T8101			-mcpu=apple-a14
  MACHINE_FLAGS_ARM64_T8103 = -DARM64_BOARD_CONFIG_T8103                  -mcpu=apple-a14
  MACHINE_FLAGS_ARM64_T6000 = -DARM64_BOARD_CONFIG_T6000			-mcpu=apple-a14
-@@ -1098,8 +1099,10 @@ LDFLAGS_KERNEL_RELEASEARM64     = \
+@@ -1098,8 +1105,10 @@ LDFLAGS_KERNEL_RELEASEARM64     = \
  	$(LDFLAGS_KERNEL_SEGARM64) \
  	$(LDFLAGS_KERNEL_STRIP_LTO)
  
@@ -440,7 +470,7 @@ diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
  
  LDFLAGS_KERNEL_DEVELOPMENTARM64     = \
  	$(LDFLAGS_KERNEL_GENARM64) \
-@@ -1148,10 +1151,14 @@ LDFILES_KERNEL_ONLY = $(TARGET)/all-kpi.exp $(TARGET)/all-alias.exp $(TARGET)/sy
+@@ -1148,10 +1157,14 @@ LDFILES_KERNEL_ONLY = $(TARGET)/all-kpi.exp $(TARGET)/all-alias.exp $(TARGET)/sy
  # Default runtime libraries to be linked with the kernel
  #
  LD_KERNEL_LIBS	   = -lcc_kext
@@ -455,8 +485,29 @@ diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
 +# Link binary support library.  darwin: BCM2837 is a non-Apple board with no closed
 +# KernelSupport lib$(CURRENT_MACHINE_CONFIG).os.*.a; its platform code is built into the kernel
 +# (GenericARMPE and the Darwin drivers), so skip the force_load for it.
-+ifeq ($(filter NONE BCM2837,$(CURRENT_MACHINE_CONFIG)),)
++ifeq ($(filter NONE BCM2837 UM,$(CURRENT_MACHINE_CONFIG)),)
          LDFLAGS_KERNEL_ONLY += -rdynamic -Wl,-force_load,$(KDKROOT)/System/Library/KernelSupport/lib$(CURRENT_MACHINE_CONFIG).os.$(CURRENT_KERNEL_CONFIG).a
+ endif
+ 
+diff --git a/makedefs/MakeInc.kernel b/makedefs/MakeInc.kernel
+--- a/makedefs/MakeInc.kernel
++++ b/makedefs/MakeInc.kernel
+@@ -181,10 +181,15 @@ endif
+ 	$(_v)$(TOUCH) $@
+ 
+ ifeq ($(BUILD_XNU_LIBRARY),1)
+-$(TARGET)/lib$(KERNEL_FILE_NAME).a: $(addprefix $(TARGET)/,$(foreach component,$(COMPONENT_LIST),$(component)/$(CURRENT_KERNEL_CONFIG)/$(component).libfilelist)) nonlto.o version.o lastkerneldataconst.o .LDFLAGS $(filter %/MakeInc.kernel,$(MAKEFILE_LIST))
++# Darwin arch/um: a kernel, whose C++ starts as a phone's does -- with the constructor that must be the last
++# one (libsa/lastkernelconstructor.c), last in the archive, which the link takes whole and in order.
++ifeq ($(XNU_LibFlavour),UM)
++XNU_LIB_LAST_FILES = lastkernelconstructor.o
++endif
++$(TARGET)/lib$(KERNEL_FILE_NAME).a: $(addprefix $(TARGET)/,$(foreach component,$(COMPONENT_LIST),$(component)/$(CURRENT_KERNEL_CONFIG)/$(component).libfilelist)) nonlto.o version.o lastkerneldataconst.o $(XNU_LIB_LAST_FILES) .LDFLAGS $(filter %/MakeInc.kernel,$(MAKEFILE_LIST))
+ 	@$(LOG_LIBTOOL) "$(@F)"
+ 	$(_v)$(CAT) $(filter %.libfilelist,$+) < /dev/null > archive.filelist
+-	$(_v)$(LIBTOOL) -static -csD -filelist archive.filelist version.o lastkerneldataconst.o -o $@
++	$(_v)$(LIBTOOL) -static -csD -filelist archive.filelist version.o lastkerneldataconst.o $(XNU_LIB_LAST_FILES) -o $@
+ 	$(_v)$(LN) $(call function_convert_build_config_to_objdir,$(CURRENT_BUILD_CONFIG))/lib$(KERNEL_FILE_NAME).a $(OBJROOT)/lib$(KERNEL_FILE_NAME).a
  endif
  
 diff --git a/makedefs/MakeInc.top b/makedefs/MakeInc.top
@@ -517,7 +568,7 @@ diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
  osfmk/arm64/bcopy.s standard
  osfmk/arm64/bzero.s standard
  osfmk/arm/caches.c		standard
-@@ -123,6 +123,18 @@ osfmk/arm64/corecrypto/sha256_compress_arm64.s	standard
+@@ -123,6 +123,38 @@ osfmk/arm64/corecrypto/sha256_compress_arm64.s	standard
  osfmk/arm64/x86_64_compat.c	standard
  
  osfmk/arm/counter.c	standard
@@ -526,11 +577,31 @@ diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
 +osfmk/arm64/loader_return.c	optional nos_arm_asm
 +osfmk/arm64/loader_log.c	optional nos_arm_asm
 +osfmk/arm64/heartbeat.c	optional nos_arm_asm
-+osfmk/arm64/user_stacks.c	optional nos_arm_asm
++osfmk/arm64/user_stacks.c	standard
 +osfmk/arm64/user_exception_trace.c	standard
 +osfmk/arm64/gic_v3_irq.c	optional nos_arm_asm
 +osfmk/arm64/psci_smp.c	optional nos_arm_asm
 +osfmk/arm64/a64emu.c	standard
++
++# darwin arch/um: the kernel as a Linux process (Documentation/um.md)
++osfmk/um/um_start.c		optional arch_um
++osfmk/um/um_data.c		optional arch_um
++osfmk/um/um_rt.c		optional arch_um
++osfmk/um/um_stubs.c		optional arch_um
++osfmk/um/um_gate.s		optional arch_um
++osfmk/um/um_console.c		optional arch_um
++osfmk/um/um_cpu.c		optional arch_um
++osfmk/um/um_trap.c		optional arch_um
++osfmk/um/um_mmu.c		optional arch_um
++osfmk/um/um_thread.c		optional arch_um
++osfmk/um/um_pcb.c		optional arch_um
++osfmk/um/um_copyio.c		optional arch_um
++osfmk/um/um_copyio_asm.s	optional arch_um
++osfmk/um/um_atomics.s		optional arch_um
++osfmk/um/um_smp.c		optional arch_um
++osfmk/um/um_user.c		optional arch_um
++osfmk/um/um_lse.c		optional arch_um
++osfmk/um/um_gpu.c		optional arch_um
 +osfmk/arm64/prof.c	standard
 +osfmk/arm64/vm_bsd.c	standard
  
@@ -559,13 +630,14 @@ diff --git a/osfmk/kern/kalloc.h b/osfmk/kern/kalloc.h
 diff --git a/pexpert/pexpert/arm64/Makefile b/pexpert/pexpert/arm64/Makefile
 --- a/pexpert/pexpert/arm64/Makefile
 +++ b/pexpert/pexpert/arm64/Makefile
-@@ -33,7 +33,8 @@ PRIVATE_KERNELFILES = \
+@@ -33,7 +33,9 @@ PRIVATE_KERNELFILES = \
  	H15.h \
  	H16.h \
  	H17.h \
 -	VMAPPLE.h
 +	VMAPPLE.h \
-+	BCM2837.h
++	BCM2837.h \
++	UM.h
  
  
  # Headers installed into System.framework/PrivateHeaders (userspace internal SDK only).

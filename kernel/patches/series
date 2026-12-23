@@ -33,3 +33,7 @@
 
 # File systems: the root in memory, APFS and ramfs registered, paths and attributes Darwin asks for.
 0007-vfs.patch                  bsd/vfs/ bsd/miscfs/ bsd/dev/memdev.c bsd/sys/disk_private.h
+
+# The kernel as a process of Linux (arch/um, MACHINE_CONFIG=UM): where it lies in a process, its stacks, what a
+# phone's EL1 has and a process has not. (What arch/um changes in the files of the topics above is in those.)
+0008-um.patch                   osfmk/mach/arm/ libkern/libkern/section_keywords.h bsd/dev/arm64/

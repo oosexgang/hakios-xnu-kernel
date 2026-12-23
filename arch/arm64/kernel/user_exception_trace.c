@@ -199,7 +199,7 @@ user_abort_trace(void)
 }
 
 /*
- * Boot-args ustacks=NAME ustacks_at=SECONDS [ustacks_ms=MILLISECONDS]: that long after boot
+ * Boot-args ustacks=NAME[,NAME...] ustacks_at=SECONDS [ustacks_ms=MILLISECONDS]: that long after boot
  * (and then periodically) print where every thread of every process called NAME is -- pc, lr
  * and the return addresses up the stack. Shows what a daemon that "does nothing" waits for.
  * ustacks_now(NAME) does it at once: under QEMU, "qemu/touch.py stacks NAME" on the host.
@@ -217,7 +217,7 @@ extern queue_head_t tasks;
 extern lck_mtx_t tasks_threads_lock;
 
 #define USTACKS_MAX_THREADS 96
-#define USTACKS_MAX_FRAMES  14
+#define USTACKS_MAX_FRAMES  24
 
 static char ustacks_name[32];
 static uint32_t ustacks_every;
@@ -417,6 +417,36 @@ ustacks_top(void)
 	}
 }
 
+/* The same, at once and on the caller's thread (for a driver's own watch: drivers/board/apple80211.c). */
+void ustacks_top_now(void);
+
+void
+ustacks_top_now(void)
+{
+	ustacks_top();
+}
+
+/* ustacks=A,B,C: any of the names (a process's name is at most MAXCOMLEN) */
+static bool
+ustacks_named(const char *name)
+{
+	const char *p = ustacks_name;
+
+	while (*p != '\0') {
+		const char *end = strchr(p, ',');
+		size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+
+		if (len != 0 && strlen(name) == len && strncmp(name, p, len) == 0) {
+			return true;
+		}
+		if (end == NULL) {
+			break;
+		}
+		p = end + 1;
+	}
+	return false;
+}
+
 static void
 ustacks_fire(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
@@ -432,7 +462,7 @@ ustacks_fire(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	queue_iterate(&tasks, task, task_t, tasks) {
 		struct proc *proc = get_bsdtask_info(task);
 
-		if (count < 8 && proc != NULL && strncmp(proc_name_address(proc), ustacks_name, sizeof(ustacks_name)) == 0) {
+		if (count < 8 && proc != NULL && ustacks_named(proc_name_address(proc))) {
 			task_reference(task);
 			found[count++] = task;
 		}

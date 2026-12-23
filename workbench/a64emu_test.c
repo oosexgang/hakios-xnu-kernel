@@ -4,7 +4,11 @@
  * and copyin()/copyout() are models of the kernel's: under 16 bytes they go a byte at a time, as _bcopyin and
  * _bcopyout do, so another thread can store (or look) between two of the bytes; copy{in,out}_atomic{32,64} are one
  * access, and refuse an address that is not a multiple of their size. Built for aarch64 and run under qemu-aarch64,
- * the emulator is also compared with the processor's own FJCVTZS and LDAPURS*.
+ * the emulator is also compared with the processor's own FJCVTZS and LDAPURS*. A part of the program's memory may be
+ * execute-only, which copyin() refuses and the map (mach_vm_region()) says it may run: the emulator reads its
+ * instruction from the memory itself (pmap_find_pa(), ml_phys_read_word()), as the processor fetched it. A part may be
+ * JavaScriptCore's JIT code, its region tagged so: there the emulator rewrites the instruction it did in the memory
+ * (phystokv()), and cleans and invalidates the caches over the word (counted).
  *
  *   a64emu_test SCENARIO            one scenario a process
  */
@@ -12,6 +16,7 @@
 
 #include "fakekernel.h"
 #include "mach/arm/thread_status.h"
+#include "mach/mach_vm.h"
 
 static task_t current_task(void) { return NULL; }
 static int task_pid(task_t task) { (void)task; return 42; }
@@ -50,6 +55,15 @@ poke32(user_addr_t address, uint32_t value)
 	memcpy(&user_mem[address - USER_BASE], &value, sizeof(value));
 }
 
+static uint32_t
+peek32(user_addr_t address)
+{
+	uint32_t value;
+
+	memcpy(&value, &user_mem[address - USER_BASE], sizeof(value));
+	return value;
+}
+
 /*
  * Another thread of the program. It stores other_value (other_size bytes) at other_at once a copy over that place has
  * gone other_after bytes into it; and it looks at the 8 bytes at watch_at after every byte a copy writes there.
@@ -72,11 +86,100 @@ other_thread(user_addr_t from, size_t done, bool writing)
 	}
 }
 
+/*
+ * The map: the program's memory one region, but for a part of it (xo_lo .. xo_hi, none where equal) the map says
+ * xo_prot of -- VM_PROT_EXECUTE alone, an execute-only page, which copyin() refuses -- and whose page the tables may
+ * not have (xo_unmapped), or which the map has a hole at (xo_hole: mach_vm_region() answers the region after it);
+ * the part is tagged xo_tag (64: JavaScriptCore's JIT), the rest of the memory 0. xo_readable: copyin() reads the part
+ * (the JIT's region as it is with fast JIT permissions, or one of R-X). At the region's lookup, the word at
+ * jit_rewrite_at may become jit_rewrite_to: the JIT putting other code there between the trap and the rewrite.
+ */
+static user_addr_t xo_lo, xo_hi, jit_rewrite_at;
+static vm_prot_t xo_prot;
+static unsigned xo_tag;
+static bool xo_unmapped, xo_hole, xo_readable;
+static uint32_t jit_rewrite_to;
+static unsigned phys_reads, dcache_cleans, icache_invalidations;
+static struct fake_vm_map the_map;
+
+vm_map_t current_map(void) { return &the_map; }
+
+kern_return_t
+mach_vm_region(vm_map_t map, mach_vm_address_t *address, mach_vm_size_t *size, int flavor, vm_region_info_t info,
+    mach_msg_type_number_t *count, mach_port_t *object_name)
+{
+	vm_region_extended_info_data_t *info_of = (vm_region_extended_info_data_t *)(void *)info;
+	const mach_vm_address_t at = *address;
+
+	if (map != &the_map || flavor != VM_REGION_EXTENDED_INFO || *count < VM_REGION_EXTENDED_INFO_COUNT ||
+	    !in_user(at, 1)) {
+		return KERN_INVALID_ADDRESS;
+	}
+	memset(info_of, 0, sizeof(*info_of));
+	*object_name = MACH_PORT_NULL;
+	if (jit_rewrite_at != 0) {
+		poke32(jit_rewrite_at, jit_rewrite_to);
+		jit_rewrite_at = 0;
+	}
+	if (at >= xo_lo && at < xo_hi) {
+		*address = xo_hole ? xo_hi : xo_lo;
+		*size = xo_hole ? USER_BASE + sizeof(user_mem) - xo_hi : xo_hi - xo_lo;
+		info_of->protection = xo_hole ? VM_PROT_READ | VM_PROT_EXECUTE : xo_prot;
+		info_of->user_tag = xo_hole ? 0 : xo_tag;
+	} else {
+		*address = USER_BASE;
+		*size = sizeof(user_mem);
+		info_of->protection = VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE;
+	}
+	*count = VM_REGION_EXTENDED_INFO_COUNT;
+	return KERN_SUCCESS;
+}
+
+/* (the memory's "physical" address: its offset in user_mem, above a base that is no user address) */
+#define PHYS_BASE       0x80000000ull
+
+pmap_paddr_t
+pmap_find_pa(void *pmap, uint64_t va)
+{
+	if (pmap != the_map.pmap || !in_user(va, 1) || (xo_unmapped && va >= xo_lo && va < xo_hi)) {
+		return 0;
+	}
+	return PHYS_BASE + (va - USER_BASE);
+}
+
+vm_offset_t phystokv(pmap_paddr_t pa) { return (vm_offset_t)&user_mem[pa - PHYS_BASE]; }
+
+/* (over the word written, and only it: counted where they are of the program's memory) */
+void
+CleanPoU_DcacheRegion(vm_offset_t va, size_t length)
+{
+	dcache_cleans += va >= (vm_offset_t)user_mem && va + length <= (vm_offset_t)user_mem + sizeof(user_mem);
+}
+
+void
+InvalidatePoU_IcacheRegion(vm_offset_t va, size_t length)
+{
+	icache_invalidations += va >= (vm_offset_t)user_mem && va + length <= (vm_offset_t)user_mem + sizeof(user_mem);
+}
+
+unsigned int
+ml_phys_read_word(vm_offset_t paddr)
+{
+	uint32_t word;
+
+	phys_reads++;
+	memcpy(&word, &user_mem[paddr - PHYS_BASE], sizeof(word));
+	return word;
+}
+
 static int
 user_copyin(user_addr_t from, void *to, size_t length)
 {
 	if (!in_user(from, length)) {
 		return EFAULT;
+	}
+	if (!xo_readable && from < xo_hi && from + length > xo_lo) {
+		return EFAULT;                  /* (execute-only: the process may not read it) */
 	}
 	for (size_t i = 0; i < length; i++) {
 		((uint8_t *)to)[i] = user_mem[from - USER_BASE + i];
@@ -167,6 +270,12 @@ thread_at(uint32_t instr)
 	poke32(CODE, instr);
 	other_at = watch_at = 0;
 	nseen = atomic_accesses = 0;
+	xo_lo = xo_hi = jit_rewrite_at = 0;
+	xo_prot = VM_PROT_EXECUTE;
+	xo_tag = 0;
+	xo_unmapped = xo_hole = xo_readable = false;
+	phys_reads = dcache_cleans = icache_invalidations = 0;
+	the_map.pmap = &the_map;
 }
 
 static bool
@@ -424,6 +533,138 @@ against_the_processor(void)
 }
 #endif
 
+/*
+ * RETAB and BLRAA X3, X4 on an execute-only page (JavaScriptCore's JIT write thunk, made VM_PROT_EXECUTE): done, the
+ * instruction read from the memory, not refused because copyin() is; and not done where the map does not let the
+ * process run the page, where the tables have no page there, or where the map has a hole -- the processor would not
+ * have fetched it. Readable code is read as before, by copyin(), not from the memory.
+ */
+static void
+execute_only(void)
+{
+	thread_at(0xd65f0fff);                  /* RETAB */
+	xo_lo = CODE & ~0xffull, xo_hi = xo_lo + 0x100;
+	X(30) = USER_BASE + 0x40;
+	CHECK(trap() && PC == USER_BASE + 0x40, "RETAB on an execute-only page: pc 0x%llx", (unsigned long long)PC);
+	CHECK(phys_reads == 1, "read from the memory %u times", phys_reads);
+
+	thread_at(0xd73f0864);                  /* BLRAA X3, X4 */
+	xo_lo = CODE, xo_hi = CODE + 4;
+	X(3) = USER_BASE + 0x80;
+	CHECK(trap() && PC == USER_BASE + 0x80 && X(30) == CODE + 4, "BLRAA there: pc 0x%llx lr 0x%llx",
+	    (unsigned long long)PC, (unsigned long long)X(30));
+
+	thread_at(0xd65f0fff);
+	xo_lo = CODE, xo_hi = CODE + 4, xo_prot = VM_PROT_READ;
+	CHECK(!trap() && PC == CODE, "a page the map does not let it run (nor copyin() read): not done");
+
+	thread_at(0xd65f0fff);
+	xo_lo = CODE, xo_hi = CODE + 4, xo_prot = VM_PROT_NONE;
+	CHECK(!trap() && PC == CODE, "a page the map lets it do nothing with: not done");
+
+	thread_at(0xd65f0fff);
+	xo_lo = CODE, xo_hi = CODE + 4, xo_unmapped = true;
+	CHECK(!trap() && PC == CODE && phys_reads == 0, "no page in the tables: not done, nothing read");
+
+	thread_at(0xd65f0fff);
+	xo_lo = CODE, xo_hi = CODE + 4, xo_hole = true;
+	CHECK(!trap() && PC == CODE && phys_reads == 0, "a hole of the map (the next region is above it): not done");
+
+	thread_at(0xd65f0fff);
+	X(30) = USER_BASE + 0x40;
+	CHECK(trap() && PC == USER_BASE + 0x40 && phys_reads == 0, "readable code: by copyin(), %u reads of the memory",
+	    phys_reads);
+}
+
+/*
+ * JavaScriptCore's JIT code (its region tagged 64, R-X, or the execute-only thunk): each pointer authentication
+ * instruction done there is rewritten in place as pacstrip has it, the words worked out from the ARM ARM's encodings
+ * here, not from the emulator's -- RETAB RET, BRAA X3, X4 BR X3, BLRAA X3, X4 BLR X3, BLRAAZ X7 BLR X7, PACIA and
+ * AUTIB NOP, PACGA X1, X2, X3 EOR X1, X2, X3 -- the caches cleaned and invalidated over the word once. Not in a
+ * region of another tag, not where the map does not let the process run it, not LDRAA or FJCVTZS (no one word),
+ * not where the JIT has put other code meanwhile, not with boot-arg a64emu_jit=0.
+ */
+static void
+jit_rewrite(void)
+{
+	static const struct {
+		const char *what;
+		uint32_t instr, want;
+	} rewrites[] = {
+		{ "RETAB", 0xd65f0fffu, 0xd65f03c0u },
+		{ "RETAA", 0xd65f0bffu, 0xd65f03c0u },
+		{ "BRAA X3, X4", 0xd71f0864u, 0xd61f0060u },
+		{ "BLRAA X3, X4", 0xd73f0864u, 0xd63f0060u },
+		{ "BLRAAZ X7", 0xd63f08ffu, 0xd63f00e0u },
+		{ "PACIA X5, X6", 0xdac100c5u, 0xd503201fu },
+		{ "AUTIB X5, X6", 0xdac114c5u, 0xd503201fu },
+		{ "PACGA X1, X2, X3", 0x9ac33041u, 0xca030041u },
+	};
+	const char *const were = boot_args;
+
+	jit_mode = -1;
+	for (unsigned i = 0; i < sizeof(rewrites) / sizeof(rewrites[0]); i++) {
+		thread_at(rewrites[i].instr);
+		xo_lo = CODE & ~0xffull, xo_hi = xo_lo + 0x100, xo_tag = 64, xo_prot = VM_PROT_READ | VM_PROT_EXECUTE;
+		xo_readable = true;
+		X(30) = X(3) = X(7) = USER_BASE + 0x40;
+		CHECK(trap(), "%s done", rewrites[i].what);
+		CHECK(peek32(CODE) == rewrites[i].want, "%s made %#x, not %#x", rewrites[i].what, peek32(CODE),
+		    rewrites[i].want);
+		CHECK(dcache_cleans == 1 && icache_invalidations == 1, "%s: %u cleans, %u invalidations", rewrites[i].what,
+		    dcache_cleans, icache_invalidations);
+	}
+
+	/* the execute-only thunk's RETAB: read from the memory, rewritten there */
+	thread_at(0xd65f0fffu);
+	xo_lo = CODE & ~0xffull, xo_hi = xo_lo + 0x100, xo_tag = 64;
+	X(30) = USER_BASE + 0x40;
+	CHECK(trap() && peek32(CODE) == 0xd65f03c0u, "the execute-only thunk's RETAB: %#x", peek32(CODE));
+
+	static const struct {
+		const char *what;
+		uint32_t instr;
+		unsigned tag;
+		vm_prot_t prot;
+	} kept[] = {
+		{ "RETAB in a region of another tag (63, JavaScriptCore's own data)", 0xd65f0fffu, 63, VM_PROT_READ | VM_PROT_EXECUTE },
+		{ "RETAB in the JIT's region where the map lets it be read and written, not run", 0xd65f0fffu, 64,
+		  VM_PROT_READ | VM_PROT_WRITE },
+		{ "LDRAA X1, [X0]", 0xf8200401u, 64, VM_PROT_READ | VM_PROT_EXECUTE },
+		{ "FJCVTZS W1, D0", 0x1e7e0001u, 64, VM_PROT_READ | VM_PROT_EXECUTE },
+	};
+	for (unsigned i = 0; i < sizeof(kept) / sizeof(kept[0]); i++) {
+		thread_at(kept[i].instr);
+		xo_lo = CODE & ~0xffull, xo_hi = xo_lo + 0x100, xo_tag = kept[i].tag, xo_prot = kept[i].prot;
+		xo_readable = true;
+		X(30) = USER_BASE + 0x40;
+		poke64(DATA, 0x1122334455667788ull);
+		(void)trap();
+		CHECK(peek32(CODE) == kept[i].instr && dcache_cleans == 0 && icache_invalidations == 0, "%s: %#x", kept[i].what,
+		    peek32(CODE));
+	}
+
+	/* the JIT put other code there between the trap and the rewrite: its stays */
+	thread_at(0xd65f0fffu);
+	xo_lo = CODE & ~0xffull, xo_hi = xo_lo + 0x100, xo_tag = 64, xo_prot = VM_PROT_READ | VM_PROT_EXECUTE;
+	xo_readable = true;
+	X(30) = USER_BASE + 0x40;
+	jit_rewrite_at = CODE, jit_rewrite_to = 0xd2800540u;   /* MOV X0, #42 */
+	CHECK(trap() && peek32(CODE) == 0xd2800540u && dcache_cleans == 0, "the JIT's new code kept: %#x", peek32(CODE));
+
+	/* boot-arg a64emu_jit=0 */
+	boot_args = "a64emu_jit=0";
+	jit_mode = -1;
+	thread_at(0xd65f0fffu);
+	xo_lo = CODE & ~0xffull, xo_hi = xo_lo + 0x100, xo_tag = 64, xo_prot = VM_PROT_READ | VM_PROT_EXECUTE;
+	xo_readable = true;
+	X(30) = USER_BASE + 0x40;
+	CHECK(trap() && PC == USER_BASE + 0x40 && peek32(CODE) == 0xd65f0fffu, "a64emu_jit=0: done, left: %#x",
+	    peek32(CODE));
+	boot_args = were;
+	jit_mode = -1;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -431,6 +672,7 @@ main(int argc, char **argv)
 		{ "acquire_load_whole", acquire_load_whole }, { "ldraa_load_whole", ldraa_load_whole },
 		{ "release_store_whole", release_store_whole }, { "unaligned_and_bad", unaligned_and_bad },
 		{ "pac_unallocated_left", pac_unallocated_left }, { "each_instruction", each_instruction },
+		{ "execute_only", execute_only }, { "jit_rewrite", jit_rewrite },
 #if defined(__aarch64__)
 		{ "against_the_processor", against_the_processor },
 #endif
