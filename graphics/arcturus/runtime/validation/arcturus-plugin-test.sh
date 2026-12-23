@@ -10,18 +10,20 @@ cd "$(dirname "$0")/../.."
 [ "$(uname)" = Darwin ] || { echo "metal-plugin-test: needs macOS (its Metal stands in for Darwin's)"; exit 0; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# (which sanitizer programs run under here: in the kernel's tree, its tests' own way to ask)
+sanitize=-fsanitize=address
+[ ! -x ../../workbench/sanitizers.sh ] || sanitize=$(../../workbench/sanitizers.sh clang)
 gpu=
 if [ -n "$GPU" ]; then
 	# the core for this Mac, as `make test` builds it, under the same sanitizer
-	for f in src/pm4.cpp src/gpu.cpp src/command.cpp src/compute.cpp src/texture.cpp src/render.cpp src/link.cpp src/compiler.cpp src/metallib.cpp src/c_api.cpp \
-		src/compile_adreno.cpp src/cpu_compile.cpp src/cpu_exec.cpp src/cpu_texture.cpp src/cpu_device.cpp src/cpu_render.cpp src/fake_gpu.cpp; do
-		clang++ -std=c++17 -O1 -g -fsanitize=address -Wall -Wextra -Werror -Iinclude -c "$f" -o "$tmp/$(basename "$f" .cpp).o"
+	for f in $(make -s --no-print-directory sources); do
+		clang++ -std=c++17 -O1 -g $sanitize -Wall -Wextra -Werror -Iinclude -c "$f" -o "$tmp/$(basename "$f" .cpp).o"
 	done
 	gpu="-DARCTURUS_ENGINE_GPU -Iinclude $tmp/*.o -lc++"
 	# with the core's fake GPU (ArcturusEngine.m's gpu()): command buffers and blits are tried too
 	export ARCTURUS_ENGINE_FAKE=1
 fi
-clang -O1 -g -fsanitize=address -Wall -Wno-unused-parameter -Iruntime -framework Foundation -framework Metal -lobjc \
+clang -O1 -g $sanitize -Wall -Wno-unused-parameter -Iruntime -framework Foundation -framework Metal -lobjc \
 	runtime/validation/arcturus_plugin_test.m runtime/ArcturusEngine.m runtime/darwin_metallib.c $gpu -o "$tmp/metal_test"
 files=
 if [ -n "$1" ]; then
