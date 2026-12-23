@@ -140,6 +140,7 @@ static LCK_MTX_DECLARE(umw_ask_lock, &umw_group);       /* one request at a time
 static struct umw_ready ready;                  /* as darwin-wifid said it last */
 static bool attached, radio, gone;              /* en0 and the station are made; the radio is there; darwin-wifid is gone */
 static bool powered, scanning, joining, joined;
+static bool lost_joining;                       /* the network being joined is lost already */
 static int last_error;
 static struct umw_joined joined_now;              /* the network joined or being joined, as last told */
 static uint32_t wait_seq;                       /* the request waited for (0: none) */
@@ -512,18 +513,30 @@ sta_join(const struct darwin_sta_join *what)
 	}
 	lck_spin_lock(&umw_lock);
 	joining = true;
-	joined = false;
+	joined = lost_joining = false;
 	bzero(&joined_now, sizeof(joined_now));
 	lck_spin_unlock(&umw_lock);
 	error = ask(UMW_JOIN, 0, &j, sizeof(j), NULL, 0, 60);
 	bzero(&j, sizeof(j));
 	lck_spin_lock(&umw_lock);
 	joining = false;
+	if (error == 0 && lost_joining) {
+		/* (joined, and lost again before this thread was here to say so: nobody would be told of the loss) */
+		error = last_error != 0 ? last_error : ECONNRESET;
+	}
 	joined = error == 0;
 	last_error = error;
 	lck_spin_unlock(&umw_lock);
 	if (error == 0) {
+		bool still;
+
 		darwin_net_link_state(true);
+		lck_spin_lock(&umw_lock);
+		still = joined;
+		lck_spin_unlock(&umw_lock);
+		if (!still) {
+			darwin_net_link_state(false);   /* (lost as the link came up: down is the last word) */
+		}
 	}
 	printf("um-wifi: a join: %d (%llu frames in, %llu out so far)\n", error, frames_in, frames_out);
 	return error;
@@ -746,6 +759,7 @@ note(const struct umw_note *n)
 			lck_spin_lock(&umw_lock);
 			bzero(&joined_now, sizeof(joined_now));
 			memcpy(&joined_now, n->body, length < sizeof(joined_now) ? length : sizeof(joined_now));
+			lost_joining = false;   /* (what was lost before this was the network before) */
 			lck_spin_unlock(&umw_lock);
 			if (n->m.seq == 0) {
 				printf("um-wifi: the station moved to another access point of the network\n");
@@ -758,6 +772,7 @@ note(const struct umw_note *n)
 		lck_spin_lock(&umw_lock);
 		was_joined = joined;
 		joined = false;
+		lost_joining = joining;
 		last_error = errno_of(n->m.a[0]);
 		lck_spin_unlock(&umw_lock);
 		if (was_joined) {
