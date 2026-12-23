@@ -55,6 +55,8 @@ as when it was one file.
 | `src/watchdog.c` | The hypervisor's watchdog. |
 | `src/exception.c` | A fault of the loader into the log instead of onto the screen. |
 | `src/payload.c` | The payload: kernel, images and boot arguments, found and taken apart. |
+| `src/uefi_fdt.c` | Live UEFI `EFI_DTB_GUID` flattened device tree parser and runtime `darwin-board 1` / `struct platform` synthesizer. |
+| `src/board_given.c` | Runtime board selection from payload `"board"` (`tools/boarddata.py`), built-in `platforms[]`, or live UEFI FDT. |
 | `src/nvram.c` | The NVRAM image the kernel is given. |
 | `src/unit.c` | This unit's identity: serial number, MLB serial, ECID, the Wi-Fi and Bluetooth addresses, the boot manifest's hash, all from one seed (`identity=` among the boot arguments, which `tools/identity.py` keeps per phone; a random one without it). |
 | `src/window.c` | The kernel's memory: the firmware's map and the block chosen from it. |

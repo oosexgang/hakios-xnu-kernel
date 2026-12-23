@@ -18,6 +18,8 @@ struct payload_info {
 	uint32_t identity_size;
 	const uint8_t *logo;            /* the boot logo (Darwin OpenCore's Kernel > BootLogo): "HKLOGO2", width, height, pixels */
 	uint32_t logo_size;
+	const uint8_t *board;           /* OpenCore board description ("darwin-board 1\n...", tools/boarddata.py) */
+	uint32_t board_size;
 	int usb_mode;
 };
 
@@ -232,6 +234,9 @@ parse_payload(struct payload_info *pi, int verbose)
 		} else if (str_eq(name, "bootlogo")) {
 			pi->logo = p + sizeof(*e);               /* shown instead of the log while the kernel starts (run.c) */
 			pi->logo_size = e->size;
+		} else if (str_eq(name, "board")) {
+			pi->board = p + sizeof(*e);              /* OpenCore's board text (board_given.c) */
+			pi->board_size = e->size;
 		} else if (str_eq(name, "usb")) {
 			pi->usb_mode = 1;                         /* stay in the loader and take commands over USB */
 		}
