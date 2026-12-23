@@ -36,12 +36,15 @@ void darwin_um_gnss_init(void);
 #define LNX_MSG_NOSIGNAL        0x4000
 
 #define FRESH_MS                3000
+#define TELL_MS                 2               /* a start or stop there was no room for is said again after this, */
+#define TELL_TRIES              50              /* ... so often, and then at each look at a fix */
 
 static LCK_GRP_DECLARE(umn_lck_grp, "um-gnss");
 static LCK_MTX_DECLARE(umn_lock, &umn_lck_grp);
 
 static int32_t umn_fd = -1;
 static bool umn_gone, umn_has_hal;
+static bool umn_wanted, umn_told;               /* gpsd's session: as it is to be, and as darwin-gnssd was last told */
 static struct umn_msg umn_last;                 /* the last fix */
 static uint64_t umn_last_ms;                    /* when it came (0: none yet) */
 static uint32_t umn_used, umn_seen;             /* satellites used in the fix, in view */
@@ -56,14 +59,14 @@ umn_ms(void)
 	return ns / 1000000;
 }
 
-/* (lock held) */
-static void
+/* (lock held) whether it was sent: a socket darwin-gnssd has not emptied has no room */
+static bool
 umn_send(const struct umn_msg *m)
 {
 	long r;
 
 	if (umn_gone) {
-		return;
+		return false;
 	}
 	do {
 		r = um_linux_syscall(LNX_sendto, umn_fd, (long)m, (long)sizeof(*m), LNX_MSG_DONTWAIT | LNX_MSG_NOSIGNAL, 0, 0);
@@ -71,6 +74,18 @@ umn_send(const struct umn_msg *m)
 	if (r != (long)sizeof(*m) && r != -LNX_EAGAIN) {
 		umn_gone = true;
 		printf("um-gnss: darwin-gnssd is gone (%ld): no more fixes\n", r);
+	}
+	return r == (long)sizeof(*m);
+}
+
+/* (lock held) the session's start or stop, said until it was sent: a receiver nobody stopped goes on, and drains */
+static void
+umn_tell(void)
+{
+	struct umn_msg m = { .magic = UMN_MAGIC, .op = UMN_RUN, .a = { umn_wanted ? 1 : 0, 0 } };
+
+	if (umn_told != umn_wanted && umn_send(&m)) {
+		umn_told = umn_wanted;
 	}
 }
 
@@ -124,6 +139,7 @@ umn_fix(struct darwin_gnss_fix *fix)
 {
 	lck_mtx_lock(&umn_lock);
 	umn_drain();
+	umn_tell();
 	if (umn_gone || !umn_has_hal) {
 		lck_mtx_unlock(&umn_lock);
 		return ENODEV;
@@ -152,11 +168,18 @@ umn_fix(struct darwin_gnss_fix *fix)
 static void
 umn_run(int on)
 {
-	struct umn_msg m = { .magic = UMN_MAGIC, .op = UMN_RUN, .a = { on ? 1 : 0, 0 } };
-
 	lck_mtx_lock(&umn_lock);
 	umn_drain();
-	umn_send(&m);
+	if (on && !umn_wanted) {
+		/* (what lay in the socket is the last session's: read now, it is as old as that, not new) */
+		umn_last_ms = 0;
+	}
+	umn_wanted = on != 0;
+	umn_tell();
+	for (unsigned tries = 0; umn_told != umn_wanted && !umn_gone && tries < TELL_TRIES; tries++) {
+		delay_for_interval(TELL_MS, NSEC_PER_MSEC);
+		umn_tell();
+	}
 	lck_mtx_unlock(&umn_lock);
 	printf("um-gnss: gpsd %s a session (%llu fixes so far, %u satellites in view)\n", on ? "starts" : "stops", umn_fixes,
 	    umn_seen);
@@ -169,7 +192,7 @@ umn_hint(const struct darwin_gnss_hint *hint)
 		.utc_ms = hint->utc_ms };
 
 	lck_mtx_lock(&umn_lock);
-	umn_send(&m);
+	(void)umn_send(&m);
 	lck_mtx_unlock(&umn_lock);
 }
 
