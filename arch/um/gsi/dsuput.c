@@ -1353,10 +1353,17 @@ grow_userdata(uint64_t mb)
 		die("%s: its file system is bigger than lp_metadata maps", u->piece);
 	}
 	if (want > had) {
-		uint64_t free_ = (uint64_t)fs.f_bavail * fs.f_bsize, spare = spare_room(&fs);
-		if (free_ < want - had + spare) {
+		uint64_t free_ = (uint64_t)fs.f_bavail * fs.f_bsize, spare = spare_room(&fs), more = want - had;
+		struct stat st;
+		/* (a -g that was stopped has allocated some of it, or all, already) */
+		if (fstat(fd, &st) != 0) {
+			pdie("%s", u->piece);
+		}
+		const uint64_t has = (uint64_t)st.st_blocks * 512;
+		more -= has <= had ? 0 : has - had < more ? has - had : more;
+		if (free_ < more + spare) {
 			die("/data has %llu MB free: %llu MB more are needed, with %llu MB left over",
-			    (unsigned long long)(free_ >> 20), (unsigned long long)((want - had) >> 20),
+			    (unsigned long long)(free_ >> 20), (unsigned long long)(more >> 20),
 			    (unsigned long long)(spare >> 20));
 		}
 	}
