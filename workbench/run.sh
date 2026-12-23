@@ -302,6 +302,10 @@ um_hosts_test() {
 	"${UMK[@]}" -o "$WORK/um_hosts_test" "$HERE/um_hosts_test.c" && "$WORK/um_hosts_test"
 }
 job "um_hosts_test (host$SANITIZED)" um_hosts_test
+um_thermal_test() {
+	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_thermal_test" "$HERE/um_thermal_test.c" && "$WORK/um_thermal_test"
+}
+job "um_thermal_test (host$SANITIZED)" um_thermal_test
 # ... and the stub's, which every process of the system starts as (arch/um/stub)
 um_stub_map_test() {
 	"${UMK[@]}" -o "$WORK/um_stub_map_test" "$HERE/um_stub_map_test.c" && "$WORK/um_stub_map_test"
