@@ -98,6 +98,23 @@ open_log(const char *file)
 	return open(file, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
 }
 
+/* what is in file, after what is in to; room is for reading it. How much there was */
+static off_t
+append(int to, const char *file, char *room, size_t size)
+{
+	const int from = open(file, O_RDONLY | O_CLOEXEC);
+	off_t all = 0;
+	ssize_t r;
+
+	while (from >= 0 && (r = read(from, room, size)) > 0 && write(to, room, (size_t)r) == r) {
+		all += r;
+	}
+	if (from >= 0) {
+		close(from);
+	}
+	return all;
+}
+
 /* the panel's state (-s), and the last lines, for showing them again when the panel is taken back */
 static struct {
 	int wanted, open, tries;
@@ -297,6 +314,7 @@ follow(const char *file, int screen, int pstore, const char *copy)
 	rotate(file);
 	int out = open_log(file), cp = -1;
 	off_t size = 0, cp_size = 0;
+	int turned = 0;                 /* whether FILE.1 is this boot's too */
 	struct timespec last = { 0 }, drawn = { 0 }, tried = { 0 };
 	unsigned long long us = 0;
 
@@ -343,6 +361,7 @@ follow(const char *file, int screen, int pstore, const char *copy)
 					fsync(out);
 					close(out);
 					rotate(file);
+					turned = 1;
 				}
 				out = open_log(file);
 				size = 0;
@@ -388,19 +407,17 @@ follow(const char *file, int screen, int pstore, const char *copy)
 				}
 				cp = open(copy, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 				if (cp >= 0) {
-					/* (what the file has so far, then the rest as it comes) */
+					/* (what the files have so far of this boot, then the rest as it comes) */
 					fchmod(cp, 0644);
 					if (out >= 0) {
 						fsync(out);
 					}
-					int from = open(file, O_RDONLY | O_CLOEXEC);
-					ssize_t r;
-					while (from >= 0 && (r = read(from, rec, sizeof(rec))) > 0 && write(cp, rec, (size_t)r) == r) {
-						cp_size += r;
+					if (turned) {
+						char old[512];
+						snprintf(old, sizeof(old), "%s.1", file);
+						cp_size += append(cp, old, rec, sizeof(rec));
 					}
-					if (from >= 0) {
-						close(from);
-					}
+					cp_size += append(cp, file, rec, sizeof(rec));
 				}
 			}
 			if (screen) {
