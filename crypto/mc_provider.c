@@ -15,13 +15,15 @@
  *   - AES-XTS (mc_aes_xts.c): the swap's and the compressor's encryption, volumes
  *   - AES-GCM (mc_aes_gcm.c, its hash in mc_ghash.c): IPsec
  *   - ChaCha20-Poly1305 (mc_chachapoly.c, mc_poly1305.c): IPsec
+ *   - CBC with ciphertext stealing (mc_cts.c): Kerberos for NFS
+ *   - RSA signatures verified (mc_rsa.c): a disk image's chunk list
  *
  * Refused: DES and 3DES, broken long ago, have descriptors whose every call
  * fails, because IPsec offers them and the kernel calls through those
  * pointers unchecked; an SA that asks for one is refused instead.
  *
- * NOT provided (function pointers left NULL; using them will fault): RSA.
- * Signature checks need it; the boot path to a ramdisk shell does not.
+ * Every pointer of the table is filled in: the kernel calls through most of
+ * them without looking.
  */
 #include <mach/mach_types.h>
 #include <kern/clock.h>
@@ -780,7 +782,13 @@ SECURITY_READ_ONLY_LATE(static struct crypto_functions) mc_funcs = {
 	.ccdes_key_is_weak_fn = mc_refused_des_key_is_weak,
 	.ccdes_key_set_odd_parity_fn = mc_refused_des_key_set_odd_parity,
 
+	.ccpad_cts3_encrypt_fn = mc_cts3_encrypt,
+	.ccpad_cts3_decrypt_fn = mc_cts3_decrypt,
+
 	.ccrng_fn = mc_ccrng,
+
+	.ccrsa_make_pub_fn = mc_rsa_make_pub,
+	.ccrsa_verify_pkcs1v15_fn = mc_rsa_verify_pkcs1v15,
 
 	.random_generate_fn = mc_random_generate,
 	.random_uniform_fn = mc_random_uniform,
@@ -822,6 +830,12 @@ mc_selftests(void)
 	if (failed == NULL) {
 		failed = mc_chachapoly_selftest();
 	}
+	if (failed == NULL) {
+		failed = mc_cts_selftest();
+	}
+	if (failed == NULL) {
+		failed = mc_rsa_selftest();
+	}
 	return failed;
 }
 
@@ -850,8 +864,8 @@ minicrypto_init(void)
 	}
 	/* The PRNG context is ours; the kernel only hands the pointer back to us. */
 	register_and_init_prng((struct cckprng_ctx *)(void *)&mc_prng, &mc_prng_funcs);
-	printf("minicrypto: registered (md5, sha1, sha2, hmac, aes-ecb/cbc/ctr/xts/gcm, chacha20-poly1305, hmac-drbg prng with chacha20 per CPU); no "
-	    "RSA; des and 3des refused\n");
+	printf("minicrypto: registered (md5, sha1, sha2, hmac, aes-ecb/cbc/cts/ctr/xts/gcm, chacha20-poly1305, rsa signatures verified, hmac-drbg "
+	    "prng with chacha20 per CPU); des and 3des refused\n");
 	printf("minicrypto: the processor's instructions for%s%s%s%s%s%s\n", mc_cpu.aes ? " aes" : "", mc_cpu.pmull ? " ghash" : "",
 	    mc_cpu.sha1 ? " sha1" : "", mc_cpu.sha256 ? " sha256" : "", mc_cpu.sha512 ? " sha512" : "",
 	    mc_cpu.aes || mc_cpu.sha1 || mc_cpu.sha256 ? "" : " nothing");

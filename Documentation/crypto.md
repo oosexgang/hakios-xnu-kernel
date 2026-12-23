@@ -18,19 +18,25 @@ system's protection.
 | `mc_aes_xts.c` | XTS | IEEE 1619, SP 800-38E | Swap, the compressor's store, volumes |
 | `mc_aes_gcm.c`, `mc_ghash.c` | GCM | SP 800-38D | IPsec |
 | `mc_chacha.c`, `mc_poly1305.c`, `mc_chachapoly.c` | ChaCha20-Poly1305 | RFC 8439 | IPsec (RFC 7634); ChaCha20 alone for the random generators |
+| `mc_cts.c` | CBC with ciphertext stealing, the last two blocks always changing places | RFC 3962, SP 800-38A's addendum (CS3) | Kerberos for NFS, in a kernel built with it |
+| `mc_rsa.c` | RSA signatures verified: PKCS #1 v1.5, keys of 1024 to 4096 bits | RFC 8017 | libkern's `rsa_verify_pkcs1v15()`: a disk image's chunk list, in a kernel built with it |
 | `mc_provider.c` | The table, the kernel's random numbers: HMAC-DRBG (SP 800-90A) with ChaCha20 per CPU | | Everything |
 | `mc_cpu.c` | Which of the processor's instructions there are (`ID_AA64ISAR0_EL1`) | | The above |
 
 **Refused:** DES and 3DES. Both are broken, and IPsec still offers them: each call fails, and what it should have written is
-zeroed. **Not there:** RSA and elliptic curves, so the kernel checks no signature itself.
+zeroed. **Not there:** elliptic curves, which the kernel's table has no place for, and anything that signs: there is no
+private key in the kernel. No pointer of the table is empty, so no caller finds a zero there and stops the kernel.
 
 ## How it is written
 
 - **No time that depends on a secret.** Nothing is looked up in memory at a place a key or a text decides, and no branch is
   taken on one: the cache and the branch predictor are shared with programs that can measure them. AES's S-box is computed
   by the processor, or a whole table is read for each byte; GHASH is a multiplication, not the usual table of multiples.
+  RSA is the exception and needs none of it: a public key, a signature and a digest are no secrets.
+- **A signature is compared, not read.** The one right encoding of the digest is built and must be what the signature gives,
+  byte for byte. Taking the padding and the ASN.1 apart instead is how verifiers have been made to accept forgeries.
 - **Two forms of each.** One in C, for any machine, and one in the processor's instructions where it has them. Both give
-  the same bytes. At boot the portable ones are tried first, then the processor's, on the standards' examples; the kernel
+  the same bytes. (RSA and ciphertext stealing have one, the second over AES in either.) At boot the portable ones are tried first, then the processor's, on the standards' examples; the kernel
   stops with the name of the one that failed, rather than run with a cipher that is wrong.
 - **What is misused is refused.** A key of a length the cipher does not have, a context with no key, calls out of their
   order, a nonce spent already, more text than a counter has room for: an error, and zeros where the text would have gone.
@@ -64,7 +70,10 @@ git clone --depth 1 https://github.com/C2SP/wycheproof
 workbench/crypto_vectors.py --xnu TREE --vectors wycheproof/testvectors_v1
 ```
 
-On 2026-12-20: 2037 of Wycheproof's checks and 10000 random ones against OpenSSL, through each form, none wrong. **Seen:** the host
+On 2026-12-20: 2037 of Wycheproof's checks and 10000 random ones against OpenSSL, through each form, none wrong. On
+2026-12-23, with ciphertext stealing and RSA: 24000 random ones through each form, and 3240 signatures by nine kinds of keys, one
+in nine right and the others wrong in eight ways (a bit changed, the padding, the digest not at the end, another text),
+none taken for the other. Wycheproof's RSA files are read too, and have not been run. **Seen:** the host
 tests, and a kernel that compiles with all of it. **Not seen yet:** a phone started with it.
 
 ## Adding one

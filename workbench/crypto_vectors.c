@@ -92,6 +92,37 @@ cv_aes_cbc(int decrypt, size_t key_len, const uint8_t *key, const uint8_t *iv, s
 	return rc ? rc : m->cbc(c, (cccbc_iv *)chain, len / 16, in, out);
 }
 
+/* in place, as the kernel's one caller has it */
+int
+cv_aes_cts(int decrypt, size_t key_len, const uint8_t *key, const uint8_t *iv, size_t len, const uint8_t *in, uint8_t *out)
+{
+	const struct ccmode_cbc *m = decrypt ? &mc_aes_cbc_decrypt : &mc_aes_cbc_encrypt;
+	cccbc_ctx_decl(m->size, c);
+	uint8_t chain[16];
+
+	memcpy(chain, iv, 16);
+	memcpy(out, in, len);
+	return m->init(m, c, key_len, key) ||
+	       (decrypt ? mc_cts3_decrypt : mc_cts3_encrypt)(m, c, (cccbc_iv *)chain, len, out, out) != len;
+}
+
+/* 0 for a right signature, 1 for a wrong one, 2 for a key that was refused */
+int
+cv_rsa(const char *digest, size_t digest_len, const uint8_t *value, size_t mod_len, const uint8_t *mod, size_t exp_len,
+    const uint8_t *exp, size_t sig_len, const uint8_t *sig)
+{
+	const uint8_t *oid = strcmp(digest, "sha1") == 0 ? CC_DIGEST_OID_SHA1 : strcmp(digest, "sha256") == 0 ?
+	    CC_DIGEST_OID_SHA256 : strcmp(digest, "sha384") == 0 ? CC_DIGEST_OID_SHA384 : CC_DIGEST_OID_SHA512;
+	ccrsa_pub_ctx_decl_nbits(4096, key);
+	bool valid;
+
+	ccrsa_ctx_n(key) = ccn_nof(4096);
+	if (mc_rsa_make_pub(key, exp_len, exp, mod_len, mod) != 0) {
+		return 2;
+	}
+	return mc_rsa_verify_pkcs1v15(key, oid, digest_len, value, sig_len, sig, &valid) != 0 || !valid;
+}
+
 int
 cv_hmac(const char *digest, size_t key_len, const uint8_t *key, size_t len, const uint8_t *in, uint8_t *out)
 {

@@ -23,6 +23,11 @@ tags yet, so the current work is one section.
   every page of a program, ten times as fast, AES twenty to a hundred, by its mode, ChaCha20-Poly1305 by half. Checked against the standards, Wycheproof's vectors and OpenSSL;
   **not started on a phone yet**. ([crypto.md](Documentation/crypto.md))
 
+- **No empty place in the kernel's table of ciphers.** Two calls had nothing behind them, and whoever made one stopped the
+  kernel: RSA signatures (`rsa_verify_pkcs1v15()`) are verified now, and CBC with ciphertext stealing, which Kerberos uses, is
+  there. Checked against OpenSSL, with forged signatures too; no kernel we build calls either yet.
+  ([crypto.md](Documentation/crypto.md))
+
 - **The GPU's shaders, compiled once.** A run from RAM starts with an empty `/var`, so the window server compiled every
   shader again while a finger was on the screen. The small image's jobs hand each compiled shader to the computer as it
   is made (`to_bench --watch`), and xnu-uefi's `run.sh` puts them into the next small image.

@@ -119,6 +119,10 @@ test_selftests(void)
 	CHECK(failed == NULL, "ChaCha20-Poly1305's boot self-test: %s", failed);
 	failed = mc_chacha_selftest();
 	CHECK(failed == NULL, "ChaCha20's boot self-test: %s", failed);
+	failed = mc_cts_selftest();
+	CHECK(failed == NULL, "CTS's boot self-test: %s", failed);
+	failed = mc_rsa_selftest();
+	CHECK(failed == NULL, "RSA's boot self-test: %s", failed);
 }
 
 /* RFC 8439 2.4.2: its sunscreen text under the keystream from counter 1, and blocks made in one call the same as
@@ -900,6 +904,126 @@ test_digest_forms(struct mc_cpu all)
 	}
 }
 
+/* RFC 3962 appendix B's lengths there and back, in place and not, in one call and after whole blocks in another; and what
+ * is refused: a text of a block or less, a mode with other blocks, a context without a key */
+static void
+test_cts(void)
+{
+	static const uint8_t key[16] = "chicken teriyaki";
+	static const char text[] = "I would like the General Gau's Chicken, please, and wonton soup.";
+	static const struct {
+		size_t n;
+		const char *want, *next;        /* next: what the following text would be chained to */
+	} vectors[] = {
+		{ 17, "c6353568f2bf8cb4d8a580362da7ff7f97", "c6353568f2bf8cb4d8a580362da7ff7f" },
+		{ 31, "fc00783e0efdb2c1d445d4c8eff7ed2297687268d6ecccc0c07b25e25ecfe5", "fc00783e0efdb2c1d445d4c8eff7ed22" },
+		{ 32, "39312523a78662d5be7fcbcc98ebf5a897687268d6ecccc0c07b25e25ecfe584", "39312523a78662d5be7fcbcc98ebf5a8" },
+		{ 47, "97687268d6ecccc0c07b25e25ecfe584b3fffd940c16a18c1b5549d2f838029e39312523a78662d5be7fcbcc98ebf5",
+		  "b3fffd940c16a18c1b5549d2f838029e" },
+		{ 64, "97687268d6ecccc0c07b25e25ecfe58439312523a78662d5be7fcbcc98ebf5a84807efe836ee89a526730dbc2f7bc840"
+		      "9dad8bbb96c4cdc03bc103e1a194bbd8", "4807efe836ee89a526730dbc2f7bc840" },
+	};
+	const struct ccmode_cbc *enc = &mc_aes_cbc_encrypt, *dec = &mc_aes_cbc_decrypt;
+	struct ccmode_cbc odd = mc_aes_cbc_encrypt;
+	cccbc_ctx_decl(enc->size, e);
+	cccbc_ctx_decl(dec->size, d);
+
+	enc->init(enc, e, 16, key);
+	dec->init(dec, d, 16, key);
+	for (size_t v = 0; v < sizeof(vectors) / sizeof(vectors[0]); v++) {
+		const size_t n = vectors[v].n;
+		uint8_t want[64], next[16], iv[16] = { 0 }, out[65], back[65];
+
+		unhex(vectors[v].want, want);
+		unhex(vectors[v].next, next);
+		memset(out, 0x55, sizeof(out));
+		memset(back, 0x55, sizeof(back));
+		CHECK(mc_cts3_encrypt(enc, e, (cccbc_iv *)iv, n, text, out) == n && memcmp(out, want, n) == 0, "%zu bytes", n);
+		CHECK(out[n] == 0x55 && memcmp(iv, next, 16) == 0, "%zu bytes: past the end, or the next chain", n);
+		memset(iv, 0, 16);
+		CHECK(mc_cts3_decrypt(dec, d, (cccbc_iv *)iv, n, out, back) == n && memcmp(back, text, n) == 0, "%zu bytes back", n);
+		CHECK(back[n] == 0x55 && memcmp(iv, next, 16) == 0, "%zu bytes back: past the end, or the next chain", n);
+		memset(iv, 0, 16);
+		CHECK(mc_cts3_decrypt(dec, d, (cccbc_iv *)iv, n, out, out) == n && memcmp(out, text, n) == 0, "%zu in place", n);
+	}
+	/* as Kerberos in the kernel calls it: whole blocks by CBC first, the rest by this with the chain CBC left */
+	{
+		uint8_t want[64], iv[16] = { 0 }, out[47];
+
+		unhex(vectors[3].want, want);
+		enc->cbc(e, (cccbc_iv *)iv, 1, text, out);
+		CHECK(mc_cts3_encrypt(enc, e, (cccbc_iv *)iv, 31, text + 16, out + 16) == 31 && memcmp(out, want, 47) == 0, "in two");
+	}
+	for (size_t n = 0; n <= 16; n++) {
+		uint8_t iv[16] = { 0 }, out[17], none[17] = { 0 };
+
+		memset(out, 0x55, sizeof(out));
+		CHECK(mc_cts3_encrypt(enc, e, (cccbc_iv *)iv, n, text, out) == 0 && memcmp(out, none, n) == 0 && out[n] == 0x55,
+		    "%zu bytes, not more than a block", n);
+		memset(out, 0x55, sizeof(out));
+		CHECK(mc_cts3_decrypt(dec, d, (cccbc_iv *)iv, n, text, out) == 0 && memcmp(out, none, n) == 0 && out[n] == 0x55,
+		    "%zu bytes back, not more than a block", n);
+	}
+	{
+		uint8_t iv[16] = { 0 }, out[40], none[40] = { 0 };
+
+		memset(out, 0x55, sizeof(out));
+		odd.block_size = 1;
+		CHECK(mc_cts3_encrypt(&odd, e, (cccbc_iv *)iv, 40, text, out) == 0 && memcmp(out, none, 40) == 0, "blocks of one byte");
+		memset(e, 0, enc->size);
+		memset(d, 0, dec->size);
+		memset(out, 0x55, sizeof(out));
+		CHECK(mc_cts3_encrypt(enc, e, (cccbc_iv *)iv, 40, text, out) == 0 && memcmp(out, none, 40) == 0, "no key");
+		memset(out, 0x55, sizeof(out));
+		CHECK(mc_cts3_decrypt(dec, d, (cccbc_iv *)iv, 40, text, out) == 0 && memcmp(out, none, 40) == 0, "no key, back");
+	}
+}
+
+/* What no RSA key and no signature is. (That the arithmetic is right, crypto_vectors.py holds against OpenSSL, with keys
+ * of every length; here the self-test's 2048 bits have to do.) */
+static void
+test_rsa_refuses(void)
+{
+	static const uint8_t f4[3] = { 1, 0, 1 }, two[1] = { 2 }, one[1] = { 1 }, none[1] = { 0 }, three[2] = { 0, 3 };
+	uint8_t m[513], sig[256] = { 0 }, digest[64] = { 0 };
+	bool valid = true;
+	ccrsa_pub_ctx_decl_nbits(4096, key);
+
+#define MAKE(e, elen, mod, mlen) (ccrsa_ctx_n(key) = ccn_nof(4096), mc_rsa_make_pub(key, elen, e, mlen, mod))
+	memset(m, 0xff, sizeof(m));
+	CHECK(MAKE(f4, 3, m, 256) == 0 && ccrsa_ctx_n(key) == 32 && key->pb_bitlen == 2048, "2048 bits");
+	CHECK(MAKE(three, 2, m, 512) == 0 && ccrsa_ctx_n(key) == 64, "4096 bits, an exponent with a zero before it");
+	CHECK(MAKE(f4, 3, m, 513) != 0, "4104 bits");
+	CHECK(MAKE(f4, 3, m, 127) != 0, "1016 bits");
+	CHECK(MAKE(f4, 3, m, 0) != 0, "no modulus");
+	CHECK(MAKE(f4, 0, m, 256) != 0, "no exponent");
+	CHECK(MAKE(none, 1, m, 256) != 0 && MAKE(one, 1, m, 256) != 0 && MAKE(two, 1, m, 256) != 0, "the exponents 0, 1 and 2");
+	CHECK(MAKE(m, 256, m, 256) != 0, "an exponent as large as the modulus");
+	ccrsa_ctx_n(key) = 16;
+	CHECK(mc_rsa_make_pub(key, 3, f4, 256, m) != 0, "a modulus larger than the context");
+	CHECK(mc_rsa_verify_pkcs1v15(key, CC_DIGEST_OID_SHA256, 32, digest, 256, sig, &valid) != 0 && !valid, "a refused key used");
+	m[255] = 0xfe;
+	CHECK(MAKE(f4, 3, m, 256) != 0, "an even modulus");
+	m[255] = 0xff;
+	memset(m, 0, 2);
+	CHECK(MAKE(f4, 3, m, 256) == 0 && key->pb_bitlen == 2032, "zeros before the modulus");
+	m[0] = m[1] = 0xff;
+
+	CHECK(MAKE(f4, 3, m, 256) == 0, "the key again");
+#define VERIFY(oid, dlen, slen, s) (valid = true, mc_rsa_verify_pkcs1v15(key, oid, dlen, digest, slen, s, &valid))
+	CHECK(VERIFY(CC_DIGEST_OID_SHA256, 32, 256, sig) == 0 && !valid, "a signature of zeros is a wrong one");
+	CHECK(VERIFY(CC_DIGEST_OID_SHA256, 32, 255, sig) != 0 && !valid, "a byte short");
+	CHECK(VERIFY(CC_DIGEST_OID_SHA256, 32, 0, sig) != 0 && !valid, "no signature");
+	CHECK(VERIFY(CC_DIGEST_OID_SHA256, 32, 256, m) != 0 && !valid, "as large as the modulus");
+	CHECK(VERIFY(CC_DIGEST_OID_SHA256, 0, 256, sig) != 0 && !valid, "no digest");
+	CHECK(VERIFY(CC_DIGEST_OID_SHA256, 65, 256, sig) != 0 && !valid, "a digest longer than any");
+	CHECK(VERIFY(NULL, 32, 256, sig) != 0 && !valid, "a digest with no name");
+	CHECK(VERIFY(NULL, 36, 256, sig) == 0 && !valid, "TLS 1.1's, which has none");
+	CHECK(VERIFY((const uint8_t *)"\x04\x05", 32, 256, sig) != 0 && !valid, "a name that is no OID");
+#undef VERIFY
+#undef MAKE
+}
+
 static void
 run(const char *name, struct mc_cpu cpu)
 {
@@ -917,6 +1041,8 @@ run(const char *name, struct mc_cpu cpu)
 	test_poly1305();
 	test_poly1305_pairs();
 	test_chachapoly();
+	test_cts();
+	test_rsa_refuses();
 	fflush(stdout);
 	test_bad_key();
 }

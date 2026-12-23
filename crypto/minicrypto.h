@@ -7,6 +7,8 @@
 
 #include <corecrypto/ccdigest.h>
 #include <corecrypto/ccmode_impl.h>      /* ccgcm_ctx */
+#include <corecrypto/ccrsa.h>            /* ccrsa_pub_ctx_t */
+#include <stdbool.h>
 
 extern const struct ccdigest_info mc_md5_di;
 extern const struct ccdigest_info mc_sha1_di;
@@ -35,6 +37,17 @@ extern const struct ccmode_gcm mc_aes_gcm_encrypt, mc_aes_gcm_decrypt;
 int mc_aes_gcm_init_with_iv(const struct ccmode_gcm *mode, ccgcm_ctx *ctx, size_t key_nbytes, const void *key, const void *iv);
 int mc_aes_gcm_inc_iv(const struct ccmode_gcm *mode, ccgcm_ctx *ctx, void *iv);
 const char *mc_aes_gcm_selftest(void);
+
+/* CBC with ciphertext stealing (mc_cts.c): how many bytes were written, 0 when refused */
+size_t mc_cts3_encrypt(const struct ccmode_cbc *cbc, cccbc_ctx *ctx, cccbc_iv *iv, size_t nbytes, const void *in, void *out);
+size_t mc_cts3_decrypt(const struct ccmode_cbc *cbc, cccbc_ctx *ctx, cccbc_iv *iv, size_t nbytes, const void *in, void *out);
+const char *mc_cts_selftest(void);
+
+/* RSA signatures verified (mc_rsa.c) */
+int mc_rsa_make_pub(ccrsa_pub_ctx_t pubk, size_t exp_nbytes, const uint8_t *exp, size_t mod_nbytes, const uint8_t *mod);
+int mc_rsa_verify_pkcs1v15(ccrsa_pub_ctx_t pubk, const uint8_t *oid, size_t digest_len, const uint8_t *digest, size_t sig_len,
+    const uint8_t *sig, bool *valid);
+const char *mc_rsa_selftest(void);
 
 /* ChaCha20's block function (RFC 8439 2.3): blocks of 64 bytes from counter on, into out */
 void mc_chacha20_blocks(const uint8_t key[32], uint32_t counter, const uint8_t nonce[12], uint8_t *out, size_t blocks);

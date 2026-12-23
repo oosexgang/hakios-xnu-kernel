@@ -5,7 +5,7 @@
 
 TREE is an assembled kernel tree (kernel/assemble.sh): corecrypto's headers and the few files of it the kernel has in
 source come from there. DIR has Wycheproof's JSON files (github.com/C2SP/wycheproof, testvectors_v1), which are not kept
-here: aes_gcm, chacha20_poly1305, aes_xts, aes_cbc_pkcs5 and hmac_sha*, each with _test.json at its end; what is missing
+here: aes_gcm, chacha20_poly1305, aes_xts, aes_cbc_pkcs5, hmac_sha* and rsa_signature_*_sha*, each with _test.json at its end; what is missing
 is said and skipped. The random cases need Python's `cryptography' package, and are skipped without it.
 
 Every case runs through the portable code and, on arm64, through the processor's instructions, and cut in two at a random
@@ -13,6 +13,7 @@ place. Exit status 1 when anything differs.
 """
 import argparse
 import ctypes
+import hashlib
 import json
 import pathlib
 import platform
@@ -78,6 +79,15 @@ class Kernel:
         out = ctypes.create_string_buffer(len(data) + 1)
         return None if self.lib.cv_aes_cbc(int(decrypt), *self._s(key), iv, *self._s(data), out) else out.raw[:len(data)]
 
+    def aes_cts(self, decrypt, key, iv, data):
+        out = ctypes.create_string_buffer(len(data) + 1)
+        return None if self.lib.cv_aes_cts(int(decrypt), *self._s(key), iv, *self._s(data), out) else out.raw[:len(data)]
+
+    def rsa(self, digest, data, modulus, exponent, signature):
+        """0 for a right signature, 1 for a wrong one, 2 for a key that was refused"""
+        return self.lib.cv_rsa(digest.encode(), *self._s(hashlib.new(digest, data).digest()), *self._s(modulus),
+                               *self._s(exponent), *self._s(signature))
+
     def hmac(self, digest, key, data):
         out = ctypes.create_string_buffer(64)
         return None if self.lib.cv_hmac(digest.encode(), *self._s(key), *self._s(data), out) else out.raw
@@ -95,7 +105,7 @@ def wycheproof(kernel, directory):
         for group in json.loads(path.read_text())["testGroups"]:
             for test in group["tests"]:
                 fields = {k: bytes.fromhex(v) for k, v in test.items()
-                          if k in ("key", "iv", "aad", "msg", "ct", "tag")}
+                          if k in ("key", "iv", "aad", "msg", "ct", "tag", "sig")}
                 yield group, test["tcId"], test["result"] == "valid", fields
                 kernel.cut = random.randrange(0, 80)
 
@@ -133,6 +143,16 @@ def wycheproof(kernel, directory):
         for group, case, valid, f in cases(f"hmac_{digest}"):
             got = kernel.hmac(digest, f["key"], f["msg"])[:group["tagSize"] // 8]
             check(f"hmac_{digest}", case, (got == f["tag"]) == valid, "the tag")
+
+    for name in sorted(p.name[:-len("_test.json")] for p in directory.glob("rsa_signature_*_sha*_test.json")):
+        digest = name.rsplit("_", 1)[1]
+        if digest not in ("sha1", "sha256", "sha384", "sha512") or int(name.split("_")[2]) > 4096:
+            continue            # the kernel has no other digest, and no room for longer keys
+        for group, case, valid, f in cases(name):
+            key = group["publicKey"]
+            got = kernel.rsa(digest, f["msg"], bytes.fromhex(key["modulus"]), bytes.fromhex(key["publicExponent"]), f["sig"])
+            # (its "acceptable" ones leave out the NULL after the digest's name: no signature today is made so)
+            check(name, case, (got == 0) == valid, "accepted" if got == 0 else "refused")
     return ran, wrong
 
 
@@ -170,6 +190,66 @@ def against_openssl(kernel, count):
         theirs = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor().update(blocks)
         check("aes_cbc", kernel.aes_cbc(False, key, iv, blocks) == theirs, len(key), len(blocks))
         check("aes_cbc", kernel.aes_cbc(True, key, iv, theirs) == blocks, "decrypt", len(key), len(blocks))
+        text = data(random.randrange(17, 300))
+        theirs = stealing(Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor(), text)
+        check("aes_cts", kernel.aes_cts(False, key, iv, text) == theirs, len(key), len(text))
+        check("aes_cts", kernel.aes_cts(True, key, iv, theirs) == text, "decrypt", len(key), len(text))
+    return ran, wrong
+
+
+def stealing(cbc, text):
+    """CS3 by its definition (SP 800-38A's addendum): zeros after the text, CBC, the last two blocks the other way round."""
+    last = (len(text) - 1) % 16 + 1
+    out = cbc.update(text + bytes(16 - last))
+    return out[:-32] + out[-16:] + out[-32:-16][:last]
+
+
+def signatures(kernel, count):
+    """Keys of every length OpenSSL makes, signatures of random texts, and each wrong in every way a stranger can try."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    digests = {"sha1": hashes.SHA1(), "sha256": hashes.SHA256(), "sha384": hashes.SHA384(), "sha512": hashes.SHA512()}
+    ran, wrong = 0, []
+    # (a length that is no whole number of bytes or words too, and the exponent 3, where a forged padding has worked before)
+    for bits, exponent in ((1024, 65537), (1024, 3), (1031, 65537), (1536, 65537), (2048, 65537), (2048, 3), (2049, 65537),
+                           (3072, 65537), (4096, 65537)):
+        key = rsa.generate_private_key(public_exponent=exponent, key_size=bits)
+        numbers = key.public_key().public_numbers()
+        bits = numbers.n.bit_length()       # (OpenSSL may make it a few shorter than it was asked for)
+        size = (bits + 7) // 8
+        modulus, e = numbers.n.to_bytes(size, "big"), numbers.e.to_bytes(3, "big")
+
+        def private(number):        # any number raised to the private exponent, for paddings OpenSSL would not write
+            return pow(number, key.private_numbers().d, numbers.n).to_bytes(size, "big")
+
+        for _ in range(count):
+            digest, text = random.choice(list(digests)), random.randbytes(random.randrange(0, 200))
+            good = key.sign(text, padding.PKCS1v15(), digests[digest])
+            block = pow(int.from_bytes(good, "big"), numbers.e, numbers.n).to_bytes(size, "big")
+            flipped = bytearray(good)
+            flipped[random.randrange(size)] ^= 1 << random.randrange(8)
+            padded = bytearray(block)
+            padded[random.randrange(size)] ^= 1 << random.randrange(8)
+            start = block.index(0, 2) + 1
+            info = block[start:]
+            shifted = (b"\0\1" + b"\xff" * 8 + b"\0" + info).ljust(size, b"\0")      # the 2006 forgery's block
+            no_null = info.replace(b"\5\0\4", b"\4", 1)
+            no_null = no_null[:1] + bytes([no_null[1] - 2]) + no_null[2:3] + bytes([no_null[3] - 2]) + no_null[4:]
+            no_null = (b"\0\1" + b"\xff" * (size - 3 - len(no_null)) + b"\0" + no_null)
+            for what, want, signature in (
+                    ("right", 0, good), ("a bit changed", 1, bytes(flipped)), ("a zero before it", 1, b"\0" + good),
+                    ("a byte short", 1, good[1:]), ("the modulus added", 1, (int.from_bytes(good, "big") + numbers.n)
+                                                    .to_bytes(size + 1, "big")[-size:]),
+                    ("a bit of the padding", 1, private(int.from_bytes(padded, "big") % numbers.n)),
+                    ("the digest not at the end", 1, private(int.from_bytes(shifted, "big"))),
+                    ("no NULL", 1, private(int.from_bytes(no_null, "big")))):
+                ran += 1
+                got = kernel.rsa(digest, text, modulus, e, signature)
+                if got != want:
+                    wrong.append(f"rsa {bits} bits, e {exponent}, {digest}: {what}: {got}, wanted {want}")
+            ran += 1
+            if kernel.rsa(digest, text + b"x", modulus, e, good) != 1:
+                wrong.append(f"rsa {bits} bits, e {exponent}, {digest}: another text's signature passed")
     return ran, wrong
 
 
@@ -194,7 +274,10 @@ def main():
             random.seed(args.seed)
             for what, (ran, wrong) in (
                     ("Wycheproof's", wycheproof(kernel, args.vectors) if args.vectors else (0, [])),
-                    ("random ones against OpenSSL's", against_openssl(kernel, args.random) if args.random else (0, []))):
+                    ("random ones against OpenSSL's", against_openssl(kernel, args.random) if args.random else (0, [])),
+                    # (plain C both times: once is enough)
+                    ("signatures of OpenSSL's keys", signatures(kernel, max(1, args.random // 50))
+                     if args.random and not on else (0, []))):
                 if ran:
                     print(f"crypto_vectors: {'instructions' if on else 'portable'}: {ran} {what}, {len(wrong)} wrong")
                 for line in wrong[:20]:
