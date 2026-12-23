@@ -1312,6 +1312,9 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 		}
 		rw_unlock(rm);
 		if (error) {
+			if (size < old) {
+				(void)ubc_setsize(vp, (off_t)old);      /* (as long as it still is) */
+			}
 			return error;
 		}
 		if (size > old) {
