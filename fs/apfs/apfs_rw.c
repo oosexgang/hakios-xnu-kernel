@@ -1268,6 +1268,26 @@ rw_zero_tail(vnode_t vp, off_t size, off_t end, int ioflag)
 	    (ioflag & ~(IO_TAILZEROFILL | IO_NOZEROVALID | IO_NOZERODIRTY)) | IO_HEADZEROFILL);
 }
 
+/*
+ * What VP has in the page cache and not on the disk, written there: 0, or the first error. (cluster_push returns how
+ * many clusters it had room for, not an error; it knows of what write(2) left, ubc_msync of every dirty page.)
+ */
+static int
+rw_push_file(struct apfs_rwmount *rm, vnode_t vp)
+{
+	int error = 0, e = 0;
+
+	if (!vnode_isreg(vp) || ubc_getsize(vp) == 0) {
+		return 0;
+	}
+	(void)cluster_push_err(vp, IO_SYNC, NULL, NULL, &error);
+	e = ubc_msync(vp, 0, ubc_getsize(vp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
+	if (e != 0) {
+		node_written(rm, NODE(vp));     /* (its pages are dirty still: the commit that follows tries once more) */
+	}
+	return error != 0 ? error : e;
+}
+
 /* ---- attributes, changed ---- */
 
 static uint64_t
@@ -1662,10 +1682,8 @@ apfs_rw_fsync(struct vnop_fsync_args *ap)
 {
 	vnode_t vp = ap->a_vp;
 	struct apfs_rwmount *rm = NODE(vp)->n_mount;
+	int error = rw_push_file(rm, vp), e;
 
-	if (vnode_isreg(vp)) {
-		(void)cluster_push(vp, IO_SYNC);
-	}
 	/*
 	 * fsync(2): the transaction committed. Not when the vnode is on its way out -- vclean asks every vnode it
 	 * recycles, and a commit for each was a commit for every file removed: its pages are on the device now, its
@@ -1674,9 +1692,10 @@ apfs_rw_fsync(struct vnop_fsync_args *ap)
 	if (ap->a_waitfor == MNT_WAIT && !vnode_isrecycled(vp) && !NODE(vp)->n_gone) {
 		rm->rm_fsyncs++;
 		rw_push_written(rm);
-		return rw_commit(rm, false);
+		e = rw_commit(rm, false);
+		error = error != 0 ? error : e;
 	}
-	return 0;
+	return error;           /* (the pages' own first: who asked must not take them for written) */
 }
 
 static int
@@ -1844,7 +1863,7 @@ apfs_rw_ioctl(struct vnop_ioctl_args *ap)
 	uint32_t *value = (uint32_t *)(void *)ap->a_data;
 	struct apfs_fs_inode st;
 	struct apfs_fs_attr a;
-	int error;
+	int error, e;
 
 	switch (ap->a_command) {
 	case RW_APFSIOC_MARK_PURGEABLE:
@@ -1857,12 +1876,11 @@ apfs_rw_ioctl(struct vnop_ioctl_args *ap)
 		return 0;
 	case F_FULLFSYNC:
 	case F_BARRIERFSYNC:
-		if (vnode_isreg(ap->a_vp)) {
-			(void)cluster_push(ap->a_vp, IO_SYNC);
-		}
+		error = rw_push_file(rm, ap->a_vp);
 		rm->rm_fsyncs++;
 		rw_push_written(rm);
-		return rw_commit(rm, false);
+		e = rw_commit(rm, false);
+		return error != 0 ? error : e;
 	case RAMFSIOC_GET_DOCID:
 	case RAMFSIOC_GET_GENCOUNT:
 		rw_lock_shared(rm);
