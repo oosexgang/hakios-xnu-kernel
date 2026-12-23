@@ -2,7 +2,8 @@
 """Every relative link in the repository's Markdown points at something that is there, and every
 `path` in backticks that looks like a file of this repository exists. A file of ours is named by its path
 here, not by the one it gets in the kernel's tree (bsd/dev/board/thermal.c), which a reader could not open;
-a line that speaks of the tree may say both. Part of `make lint`.
+a line that speaks of the tree may say both. And every #include by a relative path ("../../drivers/power/thermal_core.h")
+in a source that is built where it is kept, not in the kernel's tree, finds its file. Part of `make lint`.
 
 The first generation's documents (userland/) describe a workspace that is not this
 repository's layout and are left out. A document that has to name paths that no longer exist puts them
@@ -55,9 +56,24 @@ def ours(target, mapped):
     return None
 
 
+INCLUDE = re.compile(r'^\s*#\s*include\s+"(\.\.?/[^"]+)"')
+
+
+def includes(mapped):
+    """The relative #includes that find nothing. A source with a place in the kernel's tree is compiled there, where the
+    file may be Apple's, and the kernel's build says so; nothing here builds an Android program without the NDK"""
+    for name in files.listed(['*.c', '*.h', '*.cpp', '*.hpp', '*.m', '*.mm', '*.S'], root=ROOT):
+        if name.startswith(LEGACY) or any(name.startswith(repo + '/') for repo, _ in mapped):
+            continue
+        for number, line in enumerate((ROOT / name).read_text(errors='replace').split('\n'), 1):
+            found = INCLUDE.match(line)
+            if found and not (ROOT / name).parent.joinpath(found.group(1)).exists():
+                yield f'{name}:{number}: #include "{found.group(1)}", which is not there'
+
+
 def main():
-    problems = []
     mapped = places()
+    problems = list(includes(mapped))
     documents = files.listed(['*.md'], root=ROOT)
     outputs = made_here()
     for name in documents:
