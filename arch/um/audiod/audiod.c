@@ -160,7 +160,7 @@ lost(AAudioStream *stream, void *user, aaudio_result_t error)
 }
 
 static AAudioStream *
-open_stream(bool input, AAudioStream_dataCallback callback, _Atomic bool *gone)
+open_stream(bool input, AAudioStream_dataCallback callback, _Atomic bool *gone, int *its_channels, int *its_format)
 {
 	AAudioStreamBuilder *b;
 	AAudioStream *s = NULL;
@@ -184,6 +184,7 @@ open_stream(bool input, AAudioStream_dataCallback callback, _Atomic bool *gone)
 	}
 	AAudioStreamBuilder_setDataCallback(b, callback, NULL);
 	AAudioStreamBuilder_setErrorCallback(b, lost, gone);
+	atomic_store(gone, false);      /* (before there is a stream that can be lost) */
 	r = AAudioStreamBuilder_openStream(b, &s);
 	AAudioStreamBuilder_delete(b);
 	if (r != AAUDIO_OK) {
@@ -198,7 +199,9 @@ open_stream(bool input, AAudioStream_dataCallback callback, _Atomic bool *gone)
 		AAudioStream_close(s);
 		return NULL;
 	}
-	atomic_store(gone, false);
+	/* (before the start: the callback, a thread of Android's, may run before requestStart() is back) */
+	*its_channels = channels;
+	*its_format = format;
 	if ((r = AAudioStream_requestStart(s)) != AAUDIO_OK) {
 		say("the %s stream's start: %s\n", input ? "input" : "output", AAudio_convertResultToText(r));
 		AAudioStream_close(s);
@@ -307,12 +310,10 @@ out_open(void)
 	atomic_store(&ring_read, atomic_load(&ring_written));
 	ring_primed = false;
 	volumes_set();
-	out = open_stream(false, play, &out_lost);
+	out = open_stream(false, play, &out_lost, &out_channels, &out_format);
 	if (out == NULL) {
 		return false;
 	}
-	out_channels = AAudioStream_getChannelCount(out);
-	out_format = AAudioStream_getFormat(out);
 	out_opened++;
 	return true;
 }
@@ -438,11 +439,7 @@ in_open(void)
 	atomic_store(&heard, 0);
 	atomic_store(&heard_lost, 0);
 	atomic_store(&heard_peak, 0);
-	in = open_stream(true, hear, &in_lost);
-	if (in != NULL) {
-		in_channels = AAudioStream_getChannelCount(in);
-		in_format = AAudioStream_getFormat(in);
-	}
+	in = open_stream(true, hear, &in_lost, &in_channels, &in_format);
 }
 
 /* --- by hand ----------------------------------------------------------------------------------------------------- */
