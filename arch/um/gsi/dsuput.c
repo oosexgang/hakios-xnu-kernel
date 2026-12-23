@@ -45,8 +45,9 @@
  * old or the new, never half of one), and resize.f2fs (resize2fs) grows the file system to the file, fsck.f2fs
  * --dry-run (e2fsck -f -n) checking it after. Until lp_metadata is replaced the GSI boots with userdata as it was;
  * from then on with it the new size, its file system the old size until resized, and dsuput -g once more with the
- * same size finishes that part. The resizer rewrites the file system's own blocks in place: a stop during it may
- * leave it damaged, so a copy of userdata_gsi.img.0000 first is wise when iOS's data matters.
+ * same size finishes that part. The resizer rewrites the file system's own blocks in place: adb's session ending
+ * does not stop it, the phone's power going may leave it damaged, so a copy of
+ * userdata_gsi.img.0000 first is wise when iOS's data matters.
  *
  *   dsuput [-u USERDATA_MB] IMAGE       4096 MB of userdata if not given
  *   dsuput [-u USERDATA_MB] - SIZE      the image on standard input, SIZE bytes
@@ -290,12 +291,14 @@ fail(int err, const char *fmt, ...)
 static void
 on_signal(int sig)
 {
-	static const char said[] = "\ndsuput: stopped by a signal: what it had written is removed\n";
+	static const char undone[] = "\ndsuput: stopped by a signal: what it had written is removed\n";
+	static const char stopped[] = "\ndsuput: stopped by a signal: the same command again goes on from there\n";
+	const char *const said = tracking ? undone : stopped;
 
 	while (nmade > 0) {
 		unlink(made[--nmade]);
 	}
-	if (write(2, said, sizeof(said) - 1) < 0) {
+	if (write(2, said, strlen(said)) < 0) {
 		sig = 0;
 	}
 	_exit(128 + sig);
@@ -1459,6 +1462,11 @@ grow_userdata(uint64_t mb)
 		const char *const f2fs_check[] = { tools[FS_F2FS][0], "-f", "--dry-run", u->piece, NULL };
 		const char *const ext4_grow[] = { tools[FS_EXT4][1], u->piece, NULL };
 		const char *const ext4_check[] = { tools[FS_EXT4][0], "-f", "-n", u->piece, NULL };
+		/* (the resizer moves the file system's own blocks: adb's session gone, or a ^C, is no reason to stop it half
+		 * way. What is ignored here is ignored by the program it starts) */
+		signal(SIGHUP, SIG_IGN);
+		signal(SIGINT, SIG_IGN);
+		signal(SIGTERM, SIG_IGN);
 		if (run_tool(kind == FS_F2FS ? f2fs_grow : ext4_grow) != 0) {
 			die("%s: the %s not grown, and perhaps damaged where the resizer stopped: fsck it, or put back a copy",
 			    u->piece, what);
