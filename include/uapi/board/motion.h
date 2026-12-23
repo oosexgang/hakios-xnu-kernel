@@ -37,6 +37,7 @@
 #define DARWIN_MOTION_STEPS     5
 #define DARWIN_MOTION_PICKUP    6
 #define DARWIN_MOTION_SENSORS   7
+#define DARWIN_MOTION_LIT_ONLY  7       /* (kern.darwin.sensors_wanted's bit: the accelerometer and the light with the display lit) */
 
 struct darwin_motion_sample {
 	uint64_t time;                  /* mach_absolute_time() when the kernel had it */
@@ -68,6 +69,19 @@ struct darwin_motion_ring {
 		uint32_t v[3];
 		int32_t accuracy;
 	} sample[DARWIN_MOTION_SENSORS][DARWIN_MOTION_RING];
+};
+
+/*
+ * sysctl kern.darwin.motion_wait: the ring as kern.darwin.motion_ring gives it, once one of the sensors in `mask` has a
+ * count other than the caller's -- a sample it has not seen -- or once `timeout_ms` have gone by (10 s at most), so
+ * that a reader waits for the sensors instead of looking at them many times a second whether they have anything or
+ * not. The new value is this, the old one the ring.
+ */
+struct darwin_motion_wait {
+	uint32_t version;               /* DARWIN_MOTION_VERSION */
+	uint32_t mask;                  /* bit n: sensor n (DARWIN_MOTION_*) */
+	uint32_t timeout_ms;
+	uint32_t count[DARWIN_MOTION_SENSORS];  /* the counts the caller has seen */
 };
 
 #endif /* _UAPI_BOARD_MOTION_H_ */

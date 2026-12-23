@@ -372,6 +372,10 @@ darwin_thermal_init(void)
 	int32_t value;
 
 	PE_parse_boot_argn("thermal", &mode, sizeof(mode));
+#if DARWIN_UM
+	/* (arch/um: the launcher keeps the phone from getting hot, through Linux, with the same arithmetic -- arch/um/host/thermal.c) */
+	mode = 0;
+#endif
 	if (mode == 0) {
 		return;
 	}

@@ -185,16 +185,7 @@ static const struct supply {
 static vm_offset_t se, qup, gcc, tlmm;
 static int level;                       /* bt= */
 
-/*
- * sysctl kern.darwin.bt_state, what this driver has done with the controller: 0 nothing (bt=0, or another board), 1 its
- * bring-up under way, 2 it is Darwin's (bluetoothd may open it), 3 identified only (bt=1), -1 its bring-up failed and
- * it is powered down. Read by BlueTool's stand-in (darwin/userland/inject_bluetool.c), which answers bluetoothd's
- * "boot" and "init" by it: the controller is booted here, not by BlueTool.
- */
-static int bt_state;
-SYSCTL_DECL(_kern_darwin);
-SYSCTL_INT(_kern_darwin, OID_AUTO, bt_state, CTLFLAG_RD | CTLFLAG_LOCKED, &bt_state, 0,
-    "the Bluetooth controller: 0 none, 1 coming up, 2 Darwin's, 3 identified only, -1 failed");
+/* (what this driver has done with the controller is told to bt_host.c, sysctl kern.darwin.bt_state: board_bt_set_state) */
 static bool leaving;                    /* on the way back to the loader: no sleeping, no locks */
 static bool en_changed, pins_changed, uart_changed, rcg_changed;
 static uint32_t saved_pins[6], saved_rcg[5], saved_clk_sel;
@@ -1306,7 +1297,7 @@ bt_thread(__unused void *argument, __unused wait_result_t result)
 	}
 	if (level < 2) {
 		say("bt: identified (bt=1): powered down at the run's end\n");
-		bt_state = 3;
+		board_bt_set_state(3);
 		goto done;
 	}
 	if (fw) {
@@ -1338,15 +1329,15 @@ bt_thread(__unused void *argument, __unused wait_result_t result)
 		}
 	}
 	say("bt: the controller is Darwin's from here on\n");
-	bt_state = 2;
+	board_bt_set_state(2);
 	goto done;
 failed:
 	say("bt: bring-up stopped; the controller powered down\n");
 	power_down();
-	bt_state = -1;
+	board_bt_set_state(-1);
 done:
-	if (bt_state == 1) {
-		bt_state = level == -1 ? 0 : -1;        /* (bt=-1 only looked; otherwise it stopped before it began) */
+	if (board_bt_state() == 1) {
+		board_bt_set_state(level == -1 ? 0 : -1);        /* (bt=-1 only looked; otherwise it stopped before it began) */
 	}
 	thread_terminate(current_thread());
 }
@@ -1365,11 +1356,11 @@ darwin_bt_wcn6750_init(void)
 		level = 0;
 		return;
 	}
-	bt_state = 1;
+	board_bt_set_state(1);
 	if (kernel_thread_start(bt_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	} else {
-		bt_state = -1;
+		board_bt_set_state(-1);
 	}
 }
 

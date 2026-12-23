@@ -31,6 +31,7 @@
 #include <kern/clock.h>
 #include <kern/kalloc.h>
 #include <kern/locks.h>
+#include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <libkern/libkern.h>
 #include <mach/mach_time.h>
@@ -111,7 +112,9 @@ static struct {
 
 static void say_raw(unsigned s, uint32_t message, const uint8_t *data, size_t length);
 
-/* A sample into the latest and into the ring. With ssc_lock held. */
+static uint32_t ring_waiters;           /* readers waiting in kern.darwin.motion_wait (with ssc_lock) */
+
+/* A sample into the latest and into the ring, and whoever waits for one woken. With ssc_lock held. */
 static uint32_t
 keep_sample(unsigned s, uint64_t hub_time, const uint32_t v[3], int32_t accuracy)
 {
@@ -126,6 +129,9 @@ keep_sample(unsigned s, uint64_t hub_time, const uint32_t v[3], int32_t accuracy
 	ssc.ring.sample[s][at].time = now;
 	memcpy(ssc.ring.sample[s][at].v, v, sizeof(ssc.ring.sample[s][at].v));
 	ssc.ring.sample[s][at].accuracy = accuracy;
+	if (ring_waiters != 0) {
+		thread_wakeup(&ssc.ring);
+	}
 	return count;
 }
 
@@ -864,7 +870,7 @@ follow_wanted(uint32_t *now_active)
 {
 	uint32_t *active_bits = now_active;
 
-	uint32_t want = wanted;
+	uint32_t want = darwin_motion_wanted();
 
 	for (unsigned s = 0; s < DARWIN_MOTION_SENSORS; s++) {
 		bool on = (*active_bits >> s) & 1, should = ((want >> s) & 1) && ssc.sensor[s].found;
@@ -995,6 +1001,74 @@ darwin_ssc_dsp_down(void)
 	ssc.peer = 0;
 }
 
+/* ---- another source than the hub (sys/board/motion.h: arch/um's) ---------------------------------------------- */
+
+void
+darwin_motion_found(unsigned s, uint32_t rate_bits)
+{
+	if (s >= DARWIN_MOTION_SENSORS) {
+		return;
+	}
+	lck_mtx_lock(&ssc_lock);
+	ssc.motion.version = DARWIN_MOTION_VERSION;
+	ssc.motion.found |= 1u << s;
+	ssc.motion.rate[s] = rate_bits;
+	lck_mtx_unlock(&ssc_lock);
+}
+
+void
+darwin_motion_streaming(unsigned s, bool on)
+{
+	if (s >= DARWIN_MOTION_SENSORS) {
+		return;
+	}
+	lck_mtx_lock(&ssc_lock);
+	if (on) {
+		ssc.motion.streaming |= 1u << s;
+	} else {
+		ssc.motion.streaming &= ~(1u << s);
+	}
+	lck_mtx_unlock(&ssc_lock);
+}
+
+void
+darwin_motion_input(unsigned s, const uint32_t v[3], int32_t accuracy)
+{
+	uint32_t count;
+
+	if (s >= DARWIN_MOTION_SENSORS) {
+		return;
+	}
+	lck_mtx_lock(&ssc_lock);
+	count = keep_sample(s, 0, v, accuracy);
+	lck_mtx_unlock(&ssc_lock);
+	if (s == DARWIN_MOTION_LIGHT) {
+		long long millilux = milli(v[0]);
+
+		darwin_als_report(millilux < 0 ? 0 : millilux > 0xffffffffll ? 0xffffffffu : (uint32_t)millilux, "Android's");
+	}
+	if (count <= 2 && s == DARWIN_MOTION_PROXIMITY) {
+		tell("sensors: proximity %u: %s (reading %u)\n", count, v[0] ? "near" : "far", v[1]);
+	} else if (count <= 2) {
+		tell("sensors: %s sample %u: %s%lld.%03d %s%lld.%03d %s%lld.%03d, accuracy %d\n", kinds[s].name, count, MILLI(v[0]),
+		    MILLI(v[1]), MILLI(v[2]), accuracy);
+	}
+}
+
+uint32_t
+darwin_motion_wanted(void)
+{
+	uint32_t want = wanted;
+
+	if ((want >> DARWIN_MOTION_LIT_ONLY) & 1) {
+		want &= ~(1u << DARWIN_MOTION_LIT_ONLY);
+		if (!darwin_backlight_lit()) {
+			want &= ~(1u << DARWIN_MOTION_ACCEL | 1u << DARWIN_MOTION_LIGHT);
+		}
+	}
+	return want;
+}
+
 static int
 sysctl_motion SYSCTL_HANDLER_ARGS
 {
@@ -1019,7 +1093,7 @@ sysctl_sensors_wanted SYSCTL_HANDLER_ARGS
 	if (error != 0 || req->newptr == USER_ADDR_NULL) {
 		return error;
 	}
-	if (value < 0 || value >= (1 << DARWIN_MOTION_SENSORS)) {
+	if (value < 0 || value >= (1 << (DARWIN_MOTION_LIT_ONLY + 1))) {
 		return EINVAL;
 	}
 	wanted = (uint32_t)value;
@@ -1045,10 +1119,69 @@ sysctl_motion_ring SYSCTL_HANDLER_ARGS
 	return error;
 }
 
+/*
+ * The ring once the caller has something new in it (struct darwin_motion_wait): its reader waits for the sensors, not
+ * on a timer that looks at them whether they have anything or not -- backboardd's, fifty times a second, had been all
+ * its work with the display dark.
+ */
+static int
+sysctl_motion_wait SYSCTL_HANDLER_ARGS
+{
+	struct darwin_motion_wait w;
+	struct darwin_motion_ring *r;
+	uint64_t deadline;
+	int error;
+
+#pragma unused(oidp, arg1, arg2)
+	if (req->newptr == USER_ADDR_NULL || req->newlen != sizeof(w)) {
+		return EINVAL;
+	}
+	if ((error = SYSCTL_IN(req, &w, sizeof(w))) != 0) {
+		return error;
+	}
+	if (w.version != DARWIN_MOTION_VERSION) {
+		return EINVAL;
+	}
+	if ((r = kalloc_data(sizeof(*r), Z_WAITOK)) == NULL) {
+		return ENOMEM;
+	}
+	clock_interval_to_deadline(MIN(w.timeout_ms, 10000u), NSEC_PER_MSEC, &deadline);
+	lck_mtx_lock(&ssc_lock);
+	for (;;) {
+		bool news = false;
+
+		for (unsigned s = 0; s < DARWIN_MOTION_SENSORS; s++) {
+			news |= ((w.mask >> s) & 1) && ssc.ring.count[s] != w.count[s];
+		}
+		if (news || mach_absolute_time() >= deadline) {
+			break;
+		}
+		ring_waiters++;
+		wait_result_t waited = lck_mtx_sleep_deadline(&ssc_lock, LCK_SLEEP_DEFAULT, (event_t)&ssc.ring, THREAD_INTERRUPTIBLE,
+		    deadline);
+		ring_waiters--;
+		if (waited == THREAD_INTERRUPTED) {
+			error = EINTR;
+			break;
+		}
+	}
+	*r = ssc.ring;
+	lck_mtx_unlock(&ssc_lock);
+	r->version = DARWIN_MOTION_VERSION;
+	if (error == 0) {
+		error = SYSCTL_OUT(req, r, sizeof(*r));
+	}
+	kfree_data(r, sizeof(*r));
+	return error;
+}
+
 SYSCTL_DECL(_kern_darwin);
+SYSCTL_PROC(_kern_darwin, OID_AUTO, motion_wait, CTLTYPE_OPAQUE | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
+    sysctl_motion_wait, "S,darwin_motion_ring", "every sensor's last samples once the caller has some it has not seen (struct "
+    "darwin_motion_wait, sys/board/motion.h)");
 SYSCTL_PROC(_kern_darwin, OID_AUTO, motion_ring, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
     sysctl_motion_ring, "S,darwin_motion_ring", "every sensor's last samples (struct darwin_motion_ring, sys/board/motion.h)");
 SYSCTL_PROC(_kern_darwin, OID_AUTO, sensors_wanted, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
-    sysctl_sensors_wanted, "I", "the sensors that are to stream, a bit each (sys/board/motion.h)");
+    sysctl_sensors_wanted, "I", "the sensors that are to stream, a bit each, and DARWIN_MOTION_LIT_ONLY (sys/board/motion.h)");
 SYSCTL_PROC(_kern_darwin, OID_AUTO, motion, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0,
     sysctl_motion, "S,darwin_motion", "the motion sensors' latest samples (struct darwin_motion, sys/board/motion.h)");

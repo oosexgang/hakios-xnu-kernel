@@ -25,4 +25,9 @@ struct board_bt_controller {
 /* The Darwin side made, and a thread carrying packets for good: 0, or an errno (nothing is made then) */
 int board_bt_start(const struct board_bt_controller *controller);
 
+/* What the controller's driver has done with it, sysctl kern.darwin.bt_state (bt_host.c): 0 nothing, 1 coming up, 2
+ * Darwin's, 3 identified only, -1 failed; BlueTool's stand-in answers bluetoothd by it */
+void board_bt_set_state(int state);
+int board_bt_state(void);
+
 #endif /* _SYS_BOARD_BT_H */

@@ -18,6 +18,15 @@
  * MaxCapacity 100); the charges in mAh are AppleRawCurrentCapacity, AppleRawMaxCapacity (what the
  * gauge has learnt a full charge to be), NominalChargeCapacity and DesignCapacity.
  *
+ * Readings come every 5 s (the loader's cache, arch/um's), and each one handed on had every client of the service
+ * told (updateStatus(), which messages them when a property changed: the voltage changes at every reading). About a
+ * dozen of them -- SpringBoard, powerd, locationd, UserEventAgent, dasd, safetyalertsd and more -- then read its
+ * properties again, some one at a time: under the GSI about 40 reads every 5 s, the most of the kernel's IORegistry
+ * reads with the display dark. So a reading is
+ * handed on at once when what the clients go by changes -- the battery there, the charger, charging or full, the
+ * percentage, the charger's kind -- and otherwise once a minute (EVERY_NS), with the voltage, the current, the
+ * temperature and the minutes of then.
+ *
  * How long the charge lasts is said as a fuel gauge of Apple's says it, in minutes: TimeRemaining (-1 while it is
  * not known), and AvgTimeToEmpty and AvgTimeToFull, of which the one that does not apply, or is not known, is 65535.
  * The minutes are battery.c's (drivers/power/battery_core.h: the charge at the current averaged over a minute); with
@@ -26,6 +35,7 @@
  */
 
 #include <IOKit/IOLib.h>
+#include <kern/clock.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMPowerSource.h>
@@ -43,6 +53,13 @@ public:
 	void report(const struct darwin_battery_state * b);
 
 private:
+	struct told {
+		int32_t present, external, charging, full, percent, usb_type;
+	};
+	static constexpr uint64_t EVERY_NS = 60ull * NSEC_PER_SEC;
+	struct told told_last;
+	uint64_t told_at;               /* when the clients were last told (mach_absolute_time; 0 not yet) */
+	
 	void number(const char * key, long long value);
 	void flag(const char * key, bool value);
 	void object(const char * key, OSObject * value);
@@ -111,11 +128,26 @@ DarwinBattery::report(const struct darwin_battery_state * b)
 	bool charging = b->external && b->status == 1;          /* POWER_SUPPLY_STATUS_CHARGING */
 
 	percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+	{
+		const struct told now = { b->present != 0, b->external != 0, charging, b->external && (b->status == 4 || percent == 100),
+			                  percent, b->external ? b->usb_type : 0 };
+		const uint64_t at = mach_absolute_time();
+		uint64_t since_ns = 0;
+
+		if (told_at != 0) {
+			absolutetime_to_nanoseconds(at - told_at, &since_ns);
+			if (memcmp(&now, &told_last, sizeof(now)) == 0 && since_ns < EVERY_NS) {
+				return;
+			}
+		}
+		told_last = now;
+		told_at = at;
+	}
 	setBatteryInstalled(b->present != 0);
 	setExternalConnected(b->external != 0);
 	setExternalChargeCapable(b->external != 0);
 	setIsCharging(charging);
-	flag("FullyCharged", b->external && (b->status == 4 || percent == 100));    /* POWER_SUPPLY_STATUS_FULL */
+	flag("FullyCharged", told_last.full);    /* POWER_SUPPLY_STATUS_FULL, or 100% on a charger */
 	flag("AppleRawExternalConnected", b->external != 0);
 	setCurrentCapacity((unsigned) percent);
 	setMaxCapacity(100);

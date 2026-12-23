@@ -77,6 +77,30 @@ trace_sysctl SYSCTL_HANDLER_ARGS
 	return error;
 }
 SYSCTL_DECL(_kern_darwin);
+
+/*
+ * sysctl kern.darwin.bt_state, what the controller's driver has done with it (board_bt_set_state): 0 nothing (no
+ * controller, or bt=0), 1 its bring-up under way, 2 it is Darwin's (bluetoothd may open it), 3 identified only (bt=1),
+ * -1 its bring-up failed and it is powered down. Read by BlueTool's stand-in (darwin/userland/inject_bluetool.c), which
+ * answers bluetoothd's "boot" and "init" by it: the controller is booted by the kernel, or by Android's HAL under
+ * arch/um, not by BlueTool.
+ */
+static int bt_state;
+SYSCTL_INT(_kern_darwin, OID_AUTO, bt_state, CTLFLAG_RD | CTLFLAG_LOCKED, &bt_state, 0,
+    "the Bluetooth controller: 0 none, 1 coming up, 2 Darwin's, 3 identified only, -1 failed");
+
+void
+board_bt_set_state(int state)
+{
+	bt_state = state;
+}
+
+int
+board_bt_state(void)
+{
+	return bt_state;
+}
+
 SYSCTL_PROC(_kern_darwin, OID_AUTO, bt_trace, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, trace_sysctl, "I",
     "Bluetooth: the next N packets between bluetoothd and the controller said in the log (advertising reports left out)");
 

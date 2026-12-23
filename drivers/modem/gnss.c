@@ -43,6 +43,15 @@ static struct darwin_loc_state gnss_seen;               /* the last that the rec
 static volatile bool gnss_wanted;                       /* gpsd has a session */
 static volatile uint64_t gnss_linger_until;             /* now_us(): the receiver is kept on until then */
 static volatile bool gnss_poke;                         /* darwin_gnss_advance() is wanted now */
+/* a receiver other than the modem's, where there is one (sys/board/loc.h; arch/um's: bsd/dev/um/um_gnss.c) */
+static const struct darwin_gnss_source *gnss_source;
+
+void
+darwin_gnss_set_source(const struct darwin_gnss_source *source)
+{
+	gnss_source = source;
+	printf("loc: the receiver is %s\n", source != NULL ? source->name : "the modem's");
+}
 
 /* help for the receiver: the latest of each kind, until it is sent; under the lock */
 static struct gnss_help {
@@ -382,6 +391,16 @@ sysctl_gnss SYSCTL_HANDLER_ARGS
 #pragma unused(oidp, arg1, arg2)
 	struct darwin_gnss_fix fix;
 
+	if (gnss_source != NULL) {
+		int error;
+
+		bzero(&fix, sizeof(fix));
+		if ((error = gnss_source->fix(&fix)) != 0) {
+			return error;
+		}
+		fix.version = 2;
+		return SYSCTL_OUT(req, &fix, sizeof(fix));
+	}
 	if (!gnss_there()) {
 		return ENODEV;
 	}
@@ -405,6 +424,9 @@ sysctl_gnss_run SYSCTL_HANDLER_ARGS
 	}
 	gnss_wanted = value != 0;
 	gnss_poke = true;
+	if (gnss_source != NULL) {
+		gnss_source->run(value != 0);
+	}
 	return 0;
 }
 
@@ -426,6 +448,12 @@ sysctl_gnss_inject SYSCTL_HANDLER_ARGS
 	help = hint.kind == DARWIN_GNSS_HINT_POSITION ? &gnss_position : hint.kind == DARWIN_GNSS_HINT_TIME ? &gnss_time : NULL;
 	if (hint.version != 1 || help == NULL) {
 		return EINVAL;
+	}
+	if (gnss_source != NULL) {
+		if (hint.kind == DARWIN_GNSS_HINT_POSITION && gnss_source->hint != NULL) {
+			gnss_source->hint(&hint);
+		}
+		return 0;
 	}
 	lck_mtx_lock(&gnss_lock);
 	help->hint = hint;

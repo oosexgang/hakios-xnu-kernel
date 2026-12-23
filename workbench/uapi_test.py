@@ -44,6 +44,7 @@ LAYOUT = {
     'darwin_show': 24,
     'darwin_boot_progress': 8,
     'darwin_worked': 40,
+    'darwin_motion_wait': 40,
 }
 
 
