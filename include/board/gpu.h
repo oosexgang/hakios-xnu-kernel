@@ -26,7 +26,8 @@ extern uint32_t gpu_va;                 /* boot-arg gpu_va: 0 as before, 1 descr
 
 /* A page put at an address, and after the last of a buffer's the tables made seen. */
 bool darwin_gpu_map(uint64_t address, uint64_t phys, bool read_only);
-void darwin_gpu_mapped(void);
+/* ... false: the buffer whose pages came in was not entered (only where the GPU is elsewhere, below) */
+bool darwin_gpu_mapped(void);
 /* false: the SMMU's TLB did not say it had forgotten them -- the pages are to stay the GPU's, not go back */
 bool darwin_gpu_unmap(uint64_t address, uint64_t size);
 /* What this processor has written, out of its cache. */
@@ -42,14 +43,46 @@ extern uint32_t darwin_gpu_kept_seconds; /* sysctl kern.darwin.gpu_kept_seconds:
 
 /* How long it has worked since this was last asked, on how many submissions, and how many took under 0.1, 0.25, 0.5, 1, 2, 4 ms and longer. */
 void darwin_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7]);
-/* When a submission does not come back: where it is in its two levels of command buffers, all it has to say to the log, and a new start. */
-void darwin_gpu_ib(uint64_t ib[2]);
+/* When a submission does not come back: where it is in its two levels of command buffers (and the words of the first, 0 if not
+ * known), all it has to say to the log, and a new start. */
+void darwin_gpu_ib(uint64_t ib[2], uint32_t *words);
 void darwin_gpu_report(const char *why);
 bool darwin_gpu_recover(void);
 void darwin_gpu_stop(void);
 /* Its clock as its own counter measures it, 0 while it is not up; and, once a minute, a line about how warm it is, if it is in use. */
 uint32_t darwin_adreno_core_mhz(void);
 void darwin_adreno_minute(void);
+
+/*
+ * The GPU elsewhere: a program of another system has it and does to it what the functions above would (arch/um:
+ * darwin-gpud over Linux's kgsl, bsd/dev/um/um_kgsl.c). Once darwin_gpu_elsewhere() is called, each of them asks
+ * `far` instead -- but for the GPU's addresses, which are still given here, out of start..start + size (what the other
+ * side holds for them); and VA_START and VA_SIZE are answered as here, by boot-arg gpu_va.
+ */
+struct darwin_gpu_far {
+	bool (*ready)(void);
+	bool (*parameter)(uint32_t which, uint64_t *value);
+	bool (*map)(uint64_t address, uint64_t phys, bool read_only);
+	bool (*mapped)(void);
+	bool (*unmap)(uint64_t address, uint64_t size);
+	uint32_t (*submit)(const uint64_t *addresses, const uint32_t *words, uint32_t count);
+	bool (*done)(uint32_t fence);
+	uint32_t (*last)(void);
+	void (*worked)(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7]);
+	void (*report)(const char *why);
+	bool (*recover)(void);
+	void (*stop)(void);
+	/* the GPU's address of `size` bytes of memory from `phys` on that the other side has in the GPU's address space for
+	 * good, where it put them (arch/um: the display's memory); 0 if not such memory (may be NULL) */
+	uint64_t (*fixed)(uint64_t phys, uint64_t size);
+	/* the first command buffer of the oldest submission that is not done, the GPU's address and its words: what hangs
+	 * when nothing is done any more; false if it is not known (may be NULL) */
+	bool (*oldest)(uint64_t *address, uint32_t *words);
+};
+void darwin_gpu_elsewhere(const struct darwin_gpu_far *far, uint64_t start, uint64_t size);
+/* `size` bytes of memory from `phys` on, in the GPU's address space for good (darwin_gpu_far's fixed): their GPU address,
+ * which is not to be given back (darwin_gpu_unmap() and darwin_gpu_address_free() leave it); 0 if not such memory */
+uint64_t darwin_gpu_fixed(uint64_t phys, uint64_t size);
 
 /* ---- drivers/iokit/BoardGPU.cpp ---- */
 

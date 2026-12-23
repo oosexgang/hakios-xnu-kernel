@@ -1282,13 +1282,24 @@ IOSurfaceRootUserClient::lockCommon(uint32_t sid, uint32_t options, user_addr_t 
  * from the surface while backboardd's GPU work for it was still running -- the passes done by then in the JPEG, the
  * later ones not: Settings' card in the switcher without its title and account cell (29.11), and more often the
  * busier the GPU. The surface's own `drawn` is the submission (BoardGPU.cpp, as the display's driver waits for it).
+ *
+ * arch/um: reims-vgpu's writes carry no `drawn` -- the plug-in names a surface as it commits a buffer that writes it
+ * and retires it once it has written the copy back into the pixels (UmGpu.cpp's gpuWrites) -- so a lock waits for a
+ * write still named as well, as reims-vgpu's kext does on a Mac (RgfxAcceleratorLocks.cpp). Without it the same
+ * snapshots came with bands of black on a phone whose GPU is reims-vgpu's (the Pixel 7, 20.12: Settings opened on
+ * its snapshot without its title and account cell, and closed into it), the copy back 9 to 175 ms behind the commit.
  */
 static void
 surfaceSyncWithGPU(MiniIOSurface * s)
 {
 	const uint32_t fence = s->drawn;
+#if DARWIN_UM
+	const bool written = UmGpuSurfaceWritten(s, 0);
+#else
+	const bool written = true;
+#endif
 
-	if (fence == 0 || fence == s->cpuSynced) {
+	if (written && (fence == 0 || fence == s->cpuSynced)) {
 		return;
 	}
 	OSIncrementAtomic64((volatile SInt64 *) &gSurfaceLockSyncs);
@@ -1304,7 +1315,8 @@ surfaceSyncWithGPU(MiniIOSurface * s)
 			return;         /* (a GPU that does not answer: the rows as they are, as before) */
 		}
 	}
-	if (s->kpixels != NULL) {
+	/* (a GPU's own writes out of this processor's cache; reims-vgpu's copy back is this processor's already) */
+	if (s->kpixels != NULL && fence != 0 && fence != s->cpuSynced) {
 		surfaceMemoryWriteBack(s->kpixels, (vm_size_t) s->info.allocSize);
 	}
 	s->cpuSynced = fence;

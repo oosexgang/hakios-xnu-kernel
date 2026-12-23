@@ -514,6 +514,89 @@ zap_header_short(void)
 	free(file);
 }
 
+/*
+ * The GPU elsewhere (darwin_gpu_elsewhere(), as arch/um's um_kgsl.c gives it): every call goes to the far side's,
+ * with what it answers, and none touches the core's registers -- the addresses alone are given out here, out of the
+ * range the far side named, and VA_START and VA_SIZE are that range where gpu_va asks for them.
+ */
+static struct {
+	uint32_t ready, maps, mapped, unmaps, submits, dones, lasts, reports, recovers, stops;
+	uint64_t map_address, map_phys, submit_address;
+	uint32_t submit_words, submit_count;
+	bool map_read_only;
+} far_calls;
+
+static bool far_ready(void) { far_calls.ready++; return true; }
+static bool far_parameter(uint32_t which, uint64_t *value) { *value = 0x1000 + which; return true; }
+static bool
+far_map(uint64_t address, uint64_t phys, bool read_only)
+{
+	far_calls.maps++;
+	far_calls.map_address = address;
+	far_calls.map_phys = phys;
+	far_calls.map_read_only = read_only;
+	return true;
+}
+static bool far_mapped(void) { far_calls.mapped++; return false; }
+static bool far_unmap(uint64_t address, uint64_t size) { far_calls.unmaps++; return address != 0 && size != 0; }
+static uint32_t
+far_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count)
+{
+	far_calls.submits++;
+	far_calls.submit_address = addresses[0];
+	far_calls.submit_words = words[0];
+	far_calls.submit_count = count;
+	return 77;
+}
+static bool far_done(uint32_t fence) { far_calls.dones++; return fence <= 76; }
+static uint32_t far_last(void) { far_calls.lasts++; return 77; }
+static void far_worked(uint64_t *us, uint32_t *n, uint32_t by[7]) { *us = 1234; *n = 5; memset(by, 0, 7 * sizeof(by[0])); }
+static void far_report(const char *why) { (void)why; far_calls.reports++; }
+static bool far_recover(void) { far_calls.recovers++; return true; }
+static void far_stop(void) { far_calls.stops++; }
+
+static void
+far_gpu(void)
+{
+	static const struct darwin_gpu_far far = {
+		.ready = far_ready, .parameter = far_parameter, .map = far_map, .mapped = far_mapped, .unmap = far_unmap,
+		.submit = far_submit, .done = far_done, .last = far_last, .worked = far_worked, .report = far_report,
+		.recover = far_recover, .stop = far_stop,
+	};
+	const uint64_t start = 0x100000000ull, size = 0x100000000ull;
+	uint64_t value = 0, a, b, us = 0, ib[2] = {1, 1};
+	uint32_t words = 64, n = 0, by[7], left = 1;
+
+	boot_args = "gpu_va=1";
+	darwin_gpu_elsewhere(&far, start, size);
+	CHECK(darwin_gpu_ready() && far_calls.ready == 1, "ready is the far side's (%u calls)", far_calls.ready);
+	CHECK(darwin_gpu_parameter(0x0e, &value) && value == start, "VA_START is the far range's: %#llx", (unsigned long long)value);
+	CHECK(darwin_gpu_parameter(0x0f, &value) && value == size, "VA_SIZE is the far range's: %#llx", (unsigned long long)value);
+	CHECK(darwin_gpu_parameter(0x05, &value) && value == 0x1005, "another parameter is the far side's: %#llx",
+	    (unsigned long long)value);
+	a = darwin_gpu_address(3 * 4096);
+	b = darwin_gpu_address(4096);
+	CHECK(a >= start && a < start + size && b >= start && b < start + size && b > a, "addresses are given out of the far "
+	    "range: %#llx, %#llx", (unsigned long long)a, (unsigned long long)b);
+	CHECK(darwin_gpu_map(a, 0x80004000, true) && far_calls.maps == 1 && far_calls.map_address == a &&
+	    far_calls.map_phys == 0x80004000 && far_calls.map_read_only, "a map goes to the far side as it was asked");
+	CHECK(!darwin_gpu_mapped() && far_calls.mapped == 1, "mapped answers what the far side does (false here)");
+	CHECK(darwin_gpu_submit(&a, &words, 1) == 77 && far_calls.submit_address == a && far_calls.submit_words == 64 &&
+	    far_calls.submit_count == 1, "a submission goes to the far side, its fence what it gave");
+	CHECK(darwin_gpu_done(76) && !darwin_gpu_done(77) && far_calls.dones == 2, "done is the far side's");
+	CHECK(darwin_gpu_last() == 77, "the last fence is the far side's");
+	darwin_gpu_worked(&us, &n, by);
+	CHECK(us == 1234 && n == 5, "the GPU's time is the far side's: %llu us, %u", (unsigned long long)us, n);
+	darwin_gpu_ib(ib, &left);
+	CHECK(ib[0] == 0 && ib[1] == 0 && left == 0, "no command processor of ours to read");
+	CHECK(darwin_gpu_unmap(a, 3 * 4096) && far_calls.unmaps == 1, "an unmap goes to the far side");
+	darwin_gpu_address_free(a, 3 * 4096);
+	darwin_gpu_report("test");
+	CHECK(darwin_gpu_recover() && far_calls.reports == 1 && far_calls.recovers == 1, "reports and recovery are the far side's");
+	darwin_gpu_stop();
+	CHECK(far_calls.stops == 1, "stop is the far side's");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -524,6 +607,7 @@ main(int argc, char **argv)
 		{ "stop_as_asked_keeps_cx", stop_as_asked_keeps_cx },
 		{ "stop_with_cx_not_ours", stop_with_cx_not_ours }, { "short_answer", short_answer }, { "error_text", error_text },
 		{ "zap_header_short", zap_header_short },
+		{ "far_gpu", far_gpu },
 	};
 
 	if (argc < 2) {

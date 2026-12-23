@@ -86,6 +86,7 @@ enum {
 #define FRAME_TIMES             64                      /* milliseconds told apart between two frames */
 #define FRAME_PAUSE             90                      /* from so many on, nothing was moving: not a slow frame */
 #define SWAP_GPU_MS             500                     /* a frame the GPU has not drawn by then is shown as it is */
+#define SWAP_GPU_LATEST_MS      10000                   /* arch/um: ... unless it is the latest: then by this (show()) */
 #define SWAP_NEW_MS             33                      /* ... and one not yet given to the GPU at all is waited for this long (show()) */
 #define SHOWN_SLOTS             8                       /* the surfaces whose last shown submission is kept (fShown) */
 #define SWAP_HELD_MS            700                     /* a swap that cannot be taken by then is not shown at all */
@@ -93,7 +94,7 @@ enum {
 
 #define kFBDefaultWidth         1125
 #define kFBDefaultHeight        2436
-#define kFBDotsPerInch          458             /* the iPhone X's: other widths are given in proportion */
+#define kFBDotsPerInch          458             /* the iPhone X's: a screen not in dotsPerInch()'s table gets it in proportion */
 #define kFBNotGiven             0xffffffffu
 #define SWAP_QUEUE              2                       /* frames that may wait for the panel at most (fb_queue) */
 #define FLIP_BUFFERS            3
@@ -123,6 +124,7 @@ extern struct panel_scan gPanel;
 uint64_t micros(uint64_t absolute);
 uint64_t usToAbs(uint64_t us);
 uint32_t refreshHz(void);
+uint32_t dotsPerInch(uint32_t width, uint32_t height);
 void scanObserve(void);                 /* the panel's counters read once */
 uint64_t scanNextStart(uint64_t after); /* the first readout to begin at `after' or later */
 
@@ -149,7 +151,9 @@ public:
 	IOBufferMemoryDescriptor * fComposeDescriptor;
 	bool            fComposing;
 	uint32_t        fPanelWidth, fPanelHeight, fRowBytes;
-	uint32_t        fWidth, fHeight;        /* the display as user space sees it */
+	uint32_t        fWidth, fHeight;        /* the screen as user space draws it, its surfaces' size: the canvas */
+	/* the display as user space is told it is, the iPhone's: a layer's place on it (a swap's destination) is in these */
+	uint32_t        fDisplayWidth, fDisplayHeight;
 	MiniIOSurface * fDefaultSurface;
 	uint32_t        fSwapID;
 	uint32_t        fSwapsShown;
@@ -244,6 +248,10 @@ public:
 	MiniIOSurface * fPendingSurface;
 	uint32_t        fPipeSaved[13];
 	bool            fPipeScaled, fScanoutOK;
+#if DARWIN_UM
+	uint32_t        fUmPendingSeq;          /* the launcher's number for the frame flushed last (um_display_frame()) */
+	bool            fGpuShow;               /* scanout of the frames the GPU holds (um_display_gpu()), not of memory */
+#endif
 	uint32_t        fScaledW, fScaledH, fScaledStride;
 	uint32_t        fStatScanned, fStatFlushLate;
 	/* boot-arg fb_diff=1: which pixels of the panel each frame changed (it costs: the panel's memory is slow to read) */
@@ -301,6 +309,7 @@ public:
 	void flipSettle(void);
 	void flipShow(unsigned buffer);
 	void flipShowSurface(MiniIOSurface * s, uint64_t address);
+	bool flipTaken(void);
 	void pipeWrite(uint32_t offset, uint32_t value, const char * name);
 	void pipeScaled(MiniIOSurface * s);
 	void pipeUnscaled(void);

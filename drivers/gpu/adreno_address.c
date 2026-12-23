@@ -57,6 +57,8 @@ static struct {
 	uint64_t start, size;
 } gpu_free[1024];                       /* the addresses not in use, in order */
 static unsigned gpu_free_count;
+const struct darwin_gpu_far *adreno_far;         /* the GPU elsewhere (darwin_gpu_elsewhere()): every call goes there */
+static uint64_t gpu_far_start, gpu_far_size;
 static uint64_t gpu_va_used;            /* addresses handed out and not given back */
 static uint32_t gpu_va_live;            /* ... to how many buffers */
 static unsigned gpu_va_holes;           /* the most entries of gpu_free ever in use at once */
@@ -127,11 +129,56 @@ darwin_gpu_address(uint64_t size)
 	return 0;
 }
 
+uint64_t
+darwin_gpu_fixed(uint64_t phys, uint64_t size)
+{
+	return adreno_far != NULL && adreno_far->fixed != NULL ? adreno_far->fixed(phys, size) : 0;
+}
+
+/* (the GPU elsewhere: an address not out of the range given here is one of memory it has for good, darwin_gpu_fixed()) */
+static bool
+gpu_far_fixed(uint64_t address)
+{
+	return adreno_far != NULL && (address < gpu_far_start || address - gpu_far_start >= gpu_far_size);
+}
+
+/* VA_START and VA_SIZE of the GPU elsewhere, by boot-arg gpu_va as here; false: not answered */
+bool
+adreno_far_range(bool start, uint64_t *value)
+{
+	if (gpu_va == 0) {
+		return false;
+	}
+	*value = start ? gpu_far_start : gpu_far_size;
+	return true;
+}
+
+/*
+ * The GPU elsewhere (sys/board/gpu.h): from here on every darwin_gpu_* asks FAR, the addresses excepted, which are given
+ * out of START..START + SIZE; then DarwinGPU is started, as darwin_adreno_init() starts it on a phone.
+ */
+void
+darwin_gpu_elsewhere(const struct darwin_gpu_far *far, uint64_t start, uint64_t size)
+{
+	gpu_free[0].start = start;
+	gpu_free[0].size = size;
+	gpu_free_count = 1;
+	gpu_far_start = start;
+	gpu_far_size = size;
+	PE_parse_boot_argn("gpu_log", &gpu_log, sizeof(gpu_log));
+	PE_parse_boot_argn("gpu_va", &gpu_va, sizeof(gpu_va));
+	adreno_far = far;
+	DarwinGPUStart();
+}
+
 void
 darwin_gpu_address_free(uint64_t address, uint64_t size)
 {
 	unsigned at;
 
+	if (gpu_far_fixed(address)) {
+		return;
+	}
 	size = gpu_address_span(size);
 	for (at = 0; at < gpu_free_count && gpu_free[at].start < address; at++) {
 	}
@@ -205,6 +252,9 @@ static unsigned gpu_unmanaged_said;
 bool
 darwin_gpu_map(uint64_t address, uint64_t phys, bool read_only)
 {
+	if (adreno_far != NULL) {
+		return adreno_far->map(address, phys, read_only);
+	}
 	if (gpu_unmanaged_said < 8 && !pmap_valid_page((ppnum_t)(phys >> PAGE_SHIFT))) {
 		gpu_unmanaged_said++;
 		printf("adreno: gpu: %#llx mapped to %#llx%s, a page the kernel does not manage\n", address, phys,
@@ -213,17 +263,28 @@ darwin_gpu_map(uint64_t address, uint64_t phys, bool read_only)
 	return adreno_space_map(&adreno_core_space, address, phys, PTE_CORE | (read_only ? PTE_READ_ONLY : 0));
 }
 
-void
+bool
 darwin_gpu_mapped(void)
 {
+	if (adreno_far != NULL) {
+		return adreno_far->mapped();
+	}
 	adreno_space_commit(&adreno_core_space);
+	return true;
 }
 
 bool
 darwin_gpu_unmap(uint64_t address, uint64_t size)
 {
-	uint32_t context = adreno_smmu_context(&adreno_core_space);
+	uint32_t context;
 
+	if (gpu_far_fixed(address)) {
+		return true;
+	}
+	if (adreno_far != NULL) {
+		return adreno_far->unmap(address, size);
+	}
+	context = adreno_smmu_context(&adreno_core_space);
 	for (uint64_t offset = 0; offset < size; offset += 4096) {
 		adreno_space_map(&adreno_core_space, address + offset, 0, 0);
 	}

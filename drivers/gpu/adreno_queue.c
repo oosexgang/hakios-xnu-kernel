@@ -47,6 +47,10 @@ uint32_t gpu_log;                       /* boot-arg gpu_log=1: a line for every 
 void
 darwin_gpu_stop(void)
 {
+	if (adreno_far != NULL) {
+		adreno_far->stop();
+		return;
+	}
 	if (adreno_is.kept) {
 		uint32_t waited = 0;
 
@@ -73,7 +77,7 @@ darwin_adreno_stop(void)
 {
 	uint32_t dirty = 0;
 
-	if (adreno_is.kept && !(PE_parse_boot_argn("adreno_dirty", &dirty, sizeof(dirty)) && dirty)) {
+	if (adreno_far != NULL || (adreno_is.kept && !(PE_parse_boot_argn("adreno_dirty", &dirty, sizeof(dirty)) && dirty))) {
 		DarwinGPUStop();
 	}
 }
@@ -81,7 +85,7 @@ darwin_adreno_stop(void)
 bool
 darwin_gpu_ready(void)
 {
-	return adreno_is.kept;
+	return adreno_far != NULL ? adreno_far->ready() : adreno_is.kept;
 }
 
 /*
@@ -105,6 +109,10 @@ darwin_adreno_core_mhz(void)
 bool
 darwin_gpu_parameter(uint32_t which, uint64_t *value)
 {
+	if (adreno_far != NULL) {
+		/* (0x0e and 0x0f, VA_START and VA_SIZE: the addresses are given out here) */
+		return which == 0x0e || which == 0x0f ? adreno_far_range(which == 0x0e, value) : adreno_far->parameter(which, value);
+	}
 	if (adreno_profile == NULL) { return false; }
 	switch (which) {
 	case 0x01:                              /* GPU_ID: none, the chip ID says it */
@@ -215,6 +223,9 @@ darwin_gpu_done(uint32_t fence)
 {
 	volatile uint32_t *word = (volatile uint32_t *)(adreno_core_scratch.memory + GPU_FENCE_AT);
 
+	if (adreno_far != NULL) {
+		return adreno_far->done(fence);
+	}
 	adreno_to_memory((vm_offset_t)word, 4);
 	return (int32_t)(*word - fence) >= 0;
 }
@@ -222,7 +233,7 @@ darwin_gpu_done(uint32_t fence)
 uint32_t
 darwin_gpu_last(void)
 {
-	return gpu_fence;
+	return adreno_far != NULL ? adreno_far->last() : gpu_fence;
 }
 
 /* The core is to write down what time it is: at one end of submission `fence`. */
@@ -280,6 +291,10 @@ gpu_times(void)
 void
 darwin_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7])
 {
+	if (adreno_far != NULL) {
+		adreno_far->worked(microseconds, submissions, by);
+		return;
+	}
 	gpu_times();
 	*microseconds = gpu_ticks * 10 / 192;
 	*submissions = gpu_timed_count;
@@ -344,6 +359,9 @@ darwin_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 {
 	uint32_t wanted, room = 0;
 
+	if (adreno_far != NULL) {
+		return adreno_far->submit(addresses, words, count);
+	}
 	if (count > RING_WORDS / 4) {
 		return 0;               /* (more than the ring holds: and 26 + 4 x count wraps from 2^30 on) */
 	}
@@ -397,10 +415,21 @@ darwin_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 	return gpu_fence;
 }
 
-/* where the command processor is in its two levels of command buffers (the GPU's addresses; 0: in none) */
+/*
+ * where the command processor is in its two levels of command buffers (the GPU's addresses; 0: in none). Of a GPU
+ * elsewhere, whose registers are not ours to read, the command buffer of the oldest submission not done, and its words.
+ */
 void
-darwin_gpu_ib(uint64_t ib[2])
+darwin_gpu_ib(uint64_t ib[2], uint32_t *words)
 {
+	*words = 0;
+	if (adreno_far != NULL) {
+		ib[0] = ib[1] = 0;
+		if (adreno_far->oldest != NULL && !adreno_far->oldest(&ib[0], words)) {
+			ib[0] = 0;
+		}
+		return;
+	}
 	if (!adreno_is.kept || !gx_on("where the command processor is")) {
 		ib[0] = ib[1] = 0;
 		return;
@@ -413,8 +442,13 @@ darwin_gpu_ib(uint64_t ib[2])
 void
 darwin_gpu_report(const char *why)
 {
-	uint32_t context = adreno_smmu_context(&adreno_core_space);
+	uint32_t context;
 
+	if (adreno_far != NULL) {
+		adreno_far->report(why);
+		return;
+	}
+	context = adreno_smmu_context(&adreno_core_space);
 	if (!adreno_is.kept) {
 		printf("adreno: gpu: %s: the GPU has been given back: nothing of it is read\n", why);
 		return;
@@ -495,6 +529,9 @@ darwin_gpu_recover(void)
 {
 	uint32_t fence_status;
 
+	if (adreno_far != NULL) {
+		return adreno_far->recover();
+	}
 	if (!adreno_is.kept || !gpu_recover || adreno_is.core_lost) {
 		return false;
 	}

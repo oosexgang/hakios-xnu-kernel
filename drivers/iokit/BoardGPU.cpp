@@ -32,11 +32,50 @@
 
 #include "BoardGPU.h"
 
+#if DARWIN_UM
+extern "C" bool darwin_um_kgsl_cleaned(void);
+#endif
+
+/*
+ * Whether this processor's caches are cleaned for the GPU for the buffers it does not see as the kernel's (gemNew's, a
+ * program's own pages): under arch/um, where every mapping is of ordinary cached memory -- the write-combining gemNew
+ * asks for is not had, um_user.c maps the memory file as it is -- with a GPU kgsl gave no I/O coherence
+ * (darwin_um_kgsl_cleaned(): the A610, the A680). Then every page a core may have written goes out of the caches before
+ * a submission that names it, and what the GPU wrote into one the program sees is dropped from them once it is done
+ * (dropWritten()): a core fetches ahead what it may read, and the lines it has would be read in place of the GPU's.
+ * Asked once the GPU is there (DarwinGPUStart() comes after it).
+ */
+bool
+gpuCleaned(void)
+{
+#if DARWIN_UM
+	return darwin_um_kgsl_cleaned();
+#else
+	return false;
+#endif
+}
+
+/* SIZE bytes of MEMORY from byte FROM on out of this processor's caches, and dropped from them, by their physical addresses */
+void
+pushPhysical(IOMemoryDescriptor * memory, uint64_t from, uint64_t size)
+{
+	for (uint64_t offset = 0; offset < size;) {
+		IOByteCount length = 0;
+		addr64_t phys = memory->getPhysicalSegment(from + offset, &length, kIOMemoryMapperNone);
+
+		if (phys == 0 || length == 0) {
+			break;
+		}
+		length = MIN(length, size - offset);
+		flush_dcache64(phys, (unsigned) length, TRUE);
+		offset += length;
+	}
+}
+
 extern "C" {
 static void gpuSayWhose(void);
 }
 
-#define GPU_BUFFERS             8192            /* a client's, at most */
 #define GPU_BUFFER_MAX          (4ull << 30)    /* allow large game heaps (was 256 MiB) */
 
 /*
@@ -207,6 +246,12 @@ MiniIOSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds)
 	uint32_t fence = surface->drawn;
 	bool done = true;
 
+#if DARWIN_UM
+	/* (no GPU of BoardGPU's here: darwin-gpud's, whose writes retire through UmGpu.cpp, or the Mali's: UmMali.cpp) */
+	if (!UmGpuSurfaceWritten(surface, milliseconds) || !UmMaliSurfaceDrawn(surface, milliseconds)) {
+		return false;
+	}
+#endif
 	if (fence != 0 && gGPULock != NULL) {
 		IOLockLock(gGPULock);
 		done = !darwin_gpu_ready() || gpuWait(fence, milliseconds);
@@ -671,11 +716,44 @@ gpuTrim(thread_call_param_t unused0 __unused, thread_call_param_t unused1 __unus
 	thread_call_enter_delayed(gGPUTrimCall, deadline);
 }
 
+/* With the lock held: its own buffers by size, and how many of them are its own pages (userBuffer), for the report */
+const char *
+DarwinGPUUserClient::sizes(void) const
+{
+	static char text[224];  /* (as line()'s) */
+	uint32_t n[5] = { 0 }, pages = 0;
+	uint64_t bytes[5] = { 0 }, pageBytes = 0;
+
+	for (uint32_t i = 0; fBuffers != NULL && i < GPU_BUFFERS; i++) {
+		const struct gpu_buffer * b = &fBuffers[i];
+		unsigned k;
+
+		if (b->memory == NULL || b->surface != NULL) {
+			continue;
+		}
+		for (k = 0; k < 4 && b->size >= (1ull << (20 + 2 * k)); k++) {
+		}
+		n[k]++;
+		bytes[k] += b->size;
+		if (b->client) {
+			pages++;
+			pageBytes += b->size;
+		}
+	}
+	snprintf(text, sizeof(text), "%6s %-20s own by size: under 1 MB %u (%llu MB), to 4 MB %u (%llu), to 16 MB %u (%llu), "
+	    "to 64 MB %u (%llu), more %u (%llu); its own pages %u (%llu MB)", "", "", n[0], bytes[0] >> 20, n[1], bytes[1] >> 20,
+	    n[2], bytes[2] >> 20, n[3], bytes[3] >> 20, n[4], bytes[4] >> 20, pages, pageBytes >> 20);
+	return text;
+}
+
 /*
  * What the GPU's clients hold, for sysctl kern.darwin.gpu_memory (drivers/gpu/adreno_queue.c): a line a client -- its pid
- * and name, its buffers, the bytes of its own and of the surfaces it draws into, what it keeps for later --, the
- * totals, and the surfaces' (MiniIOSurfaceReport). Asked rarely: every buffer of every client is looked at.
+ * and name, its buffers, the bytes of its own and of the surfaces it draws into, what it keeps for later; for one that
+ * holds GPU_REPORT_SIZES or more of its own, a second line with those by size --, the totals, and the surfaces'
+ * (MiniIOSurfaceReport). Asked rarely: every buffer of every client is looked at.
  */
+#define GPU_REPORT_SIZES        (64ull << 20)   /* a client holding this much of its own: its buffers by size as well */
+
 extern "C" int
 darwin_gpu_memory_report(char * out, size_t room)
 {
@@ -703,6 +781,17 @@ darwin_gpu_memory_report(char * out, size_t room)
 		if (at < room) {
 			at += (size_t) snprintf(out + at, room - at, "%s\n", c->line(own, surfaces, buffers, kept));
 		}
+		if (at < room && own >= GPU_REPORT_SIZES) {
+			at += (size_t) snprintf(out + at, room - at, "%s\n", c->sizes());
+		}
+		/* (what its mappings keep of surfaces and buffers that are gone) */
+		uint32_t held[2];
+		uint64_t heldBytes[2];
+		MiniIOSurfaceHeld(c->task(), held, heldBytes);
+		if (at < room && held[0] + held[1] != 0) {
+			at += (size_t) snprintf(out + at, room - at, "%27s still maps %u surfaces' memory that are gone (%llu MB), and %u "
+			    "buffers' (%llu MB)\n", "", held[1], heldBytes[1] >> 20, held[0], heldBytes[0] >> 20);
+		}
 	}
 	if (at < room) {
 		at += (size_t) snprintf(out + at, room - at, "gpu: %u clients, own %llu MB, surfaces %llu MB, kept %llu MB; trimmed %llu MB so far\n",
@@ -715,6 +804,13 @@ darwin_gpu_memory_report(char * out, size_t room)
 		MiniIOSurfaceReport(&count, &bytes, &keptBytes);
 		at += (size_t) snprintf(out + at, room - at, "surfaces: %llu, %llu MB; %llu MB of memory kept for the next\n", count, bytes >> 20,
 		    keptBytes >> 20);
+		uint32_t held[2];
+		uint64_t heldBytes[2];
+		MiniIOSurfaceHeld(NULL, held, heldBytes);
+		if (at < room && held[0] + held[1] != 0) {
+			at += (size_t) snprintf(out + at, room - at, "still held by somebody: the memory of %u surfaces that are gone, %llu MB, "
+			    "and of %u of the GPU's buffers, %llu MB\n", held[1], heldBytes[1] >> 20, held[0], heldBytes[0] >> 20);
+		}
 		uint64_t syncs, waits, waited;
 		MiniIOSurfaceLockReport(&syncs, &waits, &waited);
 		if (at < room) {
@@ -725,9 +821,99 @@ darwin_gpu_memory_report(char * out, size_t room)
 	return (int) (at < room ? at : room - 1);
 }
 
-/* With the lock held: the program whose buffer ADDRESS (the GPU's) is in, said, and whether there was one */
+/*
+ * With the lock held, boot-arg gpu_hang_dump=1 (a diagnostic): the command buffer a GPU that does not answer is in, for
+ * the host to take apart, WORDS of it from ADDRESS on (the GPU's) into the log, eight a line after their place -- and,
+ * to DEPTH levels, what its packets run of this program's memory: the command buffers CP_INDIRECT_BUFFER calls and
+ * the state groups CP_SET_DRAW_STATE names, so that the draw it is in can be told. "gpu hang: ADDRESS AT/WORDS w0..w7".
+ */
+#define GPU_HANG_DUMP_MOST      (64 * 1024)     /* words, all levels together */
+#define GPU_HANG_DUMP_TARGETS   64
+
+void
+DarwinGPUUserClient::dump(uint64_t address, uint32_t words, uint32_t depth)
+{
+	static uint32_t dumped;
+	static uint64_t seen[GPU_HANG_DUMP_TARGETS];
+	static uint32_t seenCount;
+	uint32_t on = 0, w[8];
+	const struct gpu_buffer * b = NULL;
+
+	if (!PE_parse_boot_argn("gpu_hang_dump", &on, sizeof(on)) || on == 0) {
+		return;
+	}
+	if (depth == 0xffffffff) {              /* (a new report) */
+		dumped = seenCount = 0;
+		return;
+	}
+	for (uint32_t i = 0; fBuffers != NULL && i < GPU_BUFFERS && b == NULL; i++) {
+		if (fBuffers[i].memory != NULL && fBuffers[i].surface == NULL && address >= fBuffers[i].address &&
+		    address < fBuffers[i].address + fBuffers[i].size) {
+			b = &fBuffers[i];
+		}
+	}
+	for (uint32_t i = 0; i < seenCount; i++) {
+		if (seen[i] == address) {
+			return;
+		}
+	}
+	if (b == NULL || words == 0 || words > (b->size - (address - b->address)) / 4 || dumped + words > GPU_HANG_DUMP_MOST ||
+	    seenCount == GPU_HANG_DUMP_TARGETS) {
+		return;
+	}
+	seen[seenCount++] = address;
+	dumped += words;
+
+	uint32_t * all = (uint32_t *) IOMallocZeroData(words * 4);
+
+	if (all == NULL || b->memory->readBytes(address - b->address, all, words * 4) != words * 4) {
+		if (all != NULL) {
+			IOFreeData(all, words * 4);
+		}
+		return;
+	}
+	for (uint32_t at = 0; at < words; at += 8) {
+		bzero(w, sizeof(w));
+		bcopy(all + at, w, min(words - at, 8) * 4);
+		printf("gpu hang: %llx %05x/%05x %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned long long) address, at, words,
+		    w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+	}
+	/* (a6xx's packets: type 7 the CP's, its count in bits 0-13, its opcode in 16-22; type 4 registers, the count in bits 0-6) */
+	for (uint32_t at = 0; depth > 0 && at < words;) {
+		const uint32_t h = all[at];
+
+		if ((h >> 28) == 7) {
+			const uint32_t op = (h >> 16) & 0x7f, count = h & 0x3fff;
+			const uint32_t * p = all + at + 1;
+
+			if (at + 1 + count > words) {
+				break;
+			}
+			if (op == 0x3f && count >= 3) {                        /* CP_INDIRECT_BUFFER: address, size */
+				dump(p[0] | (uint64_t) p[1] << 32, p[2] & 0xfffff, depth - 1);
+			} else if (op == 0x43) {                                /* CP_SET_DRAW_STATE: count and flags, address */
+				for (uint32_t g = 0; g + 2 < count; g += 3) {
+					if ((p[g] & 0xffff) != 0) {
+						dump(p[g + 1] | (uint64_t) p[g + 2] << 32, p[g] & 0xffff, depth - 1);
+					}
+				}
+			}
+			at += 1 + count;
+		} else if ((h >> 28) == 4) {
+			at += 1 + (h & 0x7f);
+		} else {
+			at++;
+		}
+	}
+	IOFreeData(all, words * 4);
+}
+
+/*
+ * With the lock held: the program whose buffer ADDRESS (the GPU's) is in, said, and whether there was one. WORDS: of the
+ * command buffer there, 0 if not known
+ */
 bool
-DarwinGPUUserClient::says(uint64_t address, const char * which)
+DarwinGPUUserClient::says(uint64_t address, const char * which, uint32_t words)
 {
 	for (uint32_t i = 0; fBuffers != NULL && i < GPU_BUFFERS; i++) {
 		const struct gpu_buffer * b = &fBuffers[i];
@@ -736,6 +922,10 @@ DarwinGPUUserClient::says(uint64_t address, const char * which)
 			darwin_tl("DarwinGPU: %s at %#llx is %s's (pid %d): its buffer %u of %llu KB, %#llx into it%s; its submissions %u, the last %u\n",
 			    which, (unsigned long long) address, fName, fPid, i + 1, (unsigned long long) (b->size >> 10),
 			    (unsigned long long) (address - b->address), b->surface != NULL ? ", a surface's" : "", fSubmits, fLastFence);
+			if (words != 0 && b->surface == NULL) {
+				dump(0, 0, 0xffffffff);
+				dump(address, words, 2);
+			}
 			return true;
 		}
 	}
@@ -746,14 +936,15 @@ static void
 gpuSayWhose(void)
 {
 	uint64_t ib[2] = { 0, 0 };
+	uint32_t words = 0;
 	static const char * const which[2] = { "the first command buffer", "the second command buffer" };
 
-	darwin_gpu_ib(ib);
+	darwin_gpu_ib(ib, &words);
 	for (unsigned k = 0; k < 2; k++) {
 		bool said = false;
 
 		for (unsigned i = 0; i < GPU_CLIENTS && !said && ib[k] != 0; i++) {
-			said = gGPUClients[i] != NULL && gGPUClients[i]->says(ib[k], which[k]);
+			said = gGPUClients[i] != NULL && gGPUClients[i]->says(ib[k], which[k], k == 0 ? words : 0);
 		}
 		if (!said && ib[k] != 0) {
 			darwin_tl("DarwinGPU: %s at %#llx is in no client's buffers\n", which[k], (unsigned long long) ib[k]);
@@ -780,6 +971,7 @@ DarwinGPUUserClient::start(IOService * provider)
 		return false;
 	}
 	fBuffers = IONewZero(struct gpu_buffer, GPU_BUFFERS);
+	fWritten = gpuCleaned() ? IONewZero(uint32_t, GPU_BUFFERS) : NULL;   /* (none: fWrittenAll every time) */
 	fLeft = IONewZero(struct gpu_left, GPU_LEFT);
 	fLeftRoom = fLeft != NULL ? GPU_LEFT : 0;
 	fPid = proc_selfpid();
@@ -895,8 +1087,10 @@ DarwinGPUUserClient::freeBuffer(struct gpu_buffer * slot)
 		if (b->map != NULL) {
 			b->map->release();
 		}
-		if (b->memory != NULL) {
-			b->memory->release();
+		if (b->memory != NULL && b->surface == NULL) {
+			MiniIOSurfaceMemoryBack(b->memory, false);
+		} else if (b->memory != NULL) {
+			b->memory->release();           /* (the surface's, which has its own) */
 		}
 		if (b->surface != NULL) {
 			MiniIOSurfaceDrop(b->surface);
@@ -928,7 +1122,9 @@ DarwinGPUUserClient::reap(void)
 		if (left->map != NULL) {
 			left->map->release();
 		}
-		if (left->memory != NULL) {
+		if (left->memory != NULL && left->surface == NULL) {
+			MiniIOSurfaceMemoryBack(left->memory, false);
+		} else if (left->memory != NULL) {
 			left->memory->release();
 		}
 		if (left->surface != NULL) {
@@ -1011,6 +1207,10 @@ DarwinGPUUserClient::free(void)
 		IODelete(fBuffers, struct gpu_buffer, GPU_BUFFERS);
 		fBuffers = NULL;
 	}
+	if (fWritten != NULL) {
+		IODelete(fWritten, uint32_t, GPU_BUFFERS);
+		fWritten = NULL;
+	}
 	if (fTask != NULL) {
 		task_deallocate(fTask);
 		fTask = NULL;
@@ -1034,6 +1234,52 @@ DarwinGPUUserClient::buffer(uint32_t handle)
 		return NULL;
 	}
 	return &fBuffers[handle - 1];
+}
+
+/*
+ * gpuCleaned(), with the lock held: what the GPU wrote into the buffers the program sees, in the submissions done by now,
+ * dropped from this processor's caches -- the lines a core fetched while the GPU wrote, which would be read in place of
+ * the GPU's. After every wait that found the GPU done (a fence's, a buffer's): when a program reads what it had drawn.
+ */
+void
+DarwinGPUUserClient::dropWritten(void)
+{
+	const uint32_t n = fWrittenAll ? GPU_BUFFERS : fWrittenCount;
+	uint32_t kept = 0;
+	bool left = false;
+	uint64_t began;
+
+	if (n == 0 || fBuffers == NULL) {
+		return;
+	}
+	began = mach_absolute_time();
+	for (uint32_t i = 0; i < n; i++) {
+		const uint32_t at = fWrittenAll ? i : fWritten[i];
+		struct gpu_buffer * b = &fBuffers[at];
+
+		if (b->memory == NULL || b->gpuWrote == 0) {
+			continue;                               /* (given back since, or dropped already) */
+		}
+		if (!darwin_gpu_done(b->gpuWrote)) {
+			if (fWritten != NULL && kept < GPU_BUFFERS) {
+				fWritten[kept++] = at;          /* (kept <= i: the list is read ahead of where it is written) */
+			} else {
+				left = true;
+			}
+			continue;
+		}
+		b->gpuWrote = 0;
+		if (b->kernel != NULL) {
+			darwin_gpu_to_memory(b->kernel, b->flushSize ? b->flushSize : b->size);
+		} else {
+			pushPhysical(b->memory, 0, b->size);
+		}
+		gGPUStat.dropped += b->flushSize ? b->flushSize : b->size;
+		gGPUStat.drops++;
+	}
+	fWrittenCount = kept;
+	fWrittenAll = left;
+	gGPUStat.dropping += mach_absolute_time() - began;
 }
 
 /*
@@ -1065,13 +1311,25 @@ DarwinGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint6
 			break;
 		}
 	}
-	if (b == NULL || (b->address = darwin_gpu_address(size)) == 0) {
+	/*
+	 * Memory the GPU has for good (arch/um: the display's memory, where the window server's frames are made --
+	 * MiniIOSurfaceSetScanout()): at the address it has there, in one piece, nothing entered or given back
+	 * (darwin_gpu_fixed()). The pages past `length` are the memory's own that follow, not the last one again.
+	 */
+	uint64_t fixed = 0;
+	if (b != NULL && shift == 0) {
+		IOByteCount got = 0;
+		const addr64_t first = memory->getPhysicalSegment(from, &got, kIOMemoryMapperNone);
+
+		fixed = first != 0 && got >= size ? darwin_gpu_fixed(first, size) : 0;
+	}
+	if (b == NULL || (b->address = fixed != 0 ? fixed : darwin_gpu_address(size)) == 0) {
 		if (gpuRefusalSaid()) {
 			IOLog("DarwinGPU: no %s left for a buffer of %llu bytes\n", b ? "addresses" : "handles", size);
 		}
 		return NULL;
 	}
-	for (uint64_t offset = 0; offset < size && mapped; offset += 4096) {
+	for (uint64_t offset = 0; offset < size && mapped && fixed == 0; offset += 4096) {
 		IOByteCount got = 0;
 		addr64_t phys;
 
@@ -1094,7 +1352,8 @@ DarwinGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint6
 
 		mapped = phys != 0 && darwin_gpu_map(b->address + offset, phys, flags & MSM_BO_GPU_READONLY);
 	}
-	darwin_gpu_mapped();
+	/* (the buffer whose pages came in: entered, or, where the GPU is elsewhere, perhaps refused there) */
+	mapped = fixed != 0 || (darwin_gpu_mapped() && mapped);
 	if (!mapped) {
 		(void)darwin_gpu_unmap(b->address, size);
 		darwin_gpu_address_free(b->address, size);
@@ -1109,6 +1368,7 @@ DarwinGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint6
 	b->fence = 0;
 	b->flushSize = 0;
 	b->flushed = 0;
+	b->gpuWrote = 0;
 	b->surface = NULL;
 	b->map = NULL;
 	b->client = false;
@@ -1131,7 +1391,7 @@ DarwinGPUUserClient::dropKept(struct gpu_kept * k)
 			k->memory->retain();    /* (the 3D core may still reach them: the pages, and the addresses, stay its own) */
 		}
 	}
-	k->memory->release();
+	MiniIOSurfaceMemoryBack(k->memory, false);
 	k->memory = NULL;
 	fKeptBytes -= k->size;
 }
@@ -1352,6 +1612,29 @@ DarwinGPUUserClient::hostBuffer(struct darwin_host * request)
 }
 
 /*
+ * What a request says of a surface's pixels: where they start in the buffer (OFFSET, the surface's), their rows, size,
+ * FourCC and planes. Of a surface of several planes, plane 0's start and rows, as the GPU's side takes them: Arcturus
+ * lays a two-plane texture's first plane over these and is given the second's by the program (texture.hpp,
+ * SurfacePlane: "the kernel describes plane 0 alone"). The surface's own bytesPerRow is its maker's word and need not be
+ * plane 0's: the camera's 1654x1240 '420f' frames say 2516 bytes, and 1240 rows of that would run past the chroma plane's
+ * start (2077184), whose rows are 1664 (17.12).
+ */
+static void
+describePixels(MiniIOSurface * s, struct darwin_surface * request, uint64_t offset)
+{
+	request->offset = (uint32_t) offset;
+	request->rowBytes = s->info.bytesPerRow;
+	if (s->info.planeCount > 1) {
+		request->offset = (uint32_t) (offset + s->planes[0].offset);
+		request->rowBytes = s->planes[0].bytesPerRow;
+	}
+	request->width = s->info.width;
+	request->height = s->info.height;
+	request->pixelFormat = s->info.pixelFormat;
+	request->planes = s->info.planeCount;
+}
+
+/*
  * The memory of an IOSurface as a buffer: its pixels, from the page after the surface's shared
  * state on (MiniIOSurface.h). The surface is held for as long as the buffer is there. A surface
  * that is a buffer of this client's already is that buffer again, as with Linux's handles: so
@@ -1387,12 +1670,7 @@ DarwinGPUUserClient::surfaceBuffer(struct darwin_surface * request)
 	uint64_t mapped = round_page_64(size + 4 * (uint64_t)s->info.bytesPerRow) + PAGE_SIZE;
 
 	request->size = mapped;
-	request->offset = s->info.offset;
-	request->rowBytes = s->info.bytesPerRow;
-	request->width = s->info.width;
-	request->height = s->info.height;
-	request->pixelFormat = s->info.pixelFormat;
-	request->planes = s->info.planeCount;
+	describePixels(s, request, s->info.offset);
 	if (request->handle == kDarwinDescribe) {
 		request->handle = 0;
 		memory->release();
@@ -1413,7 +1691,8 @@ DarwinGPUUserClient::surfaceBuffer(struct darwin_surface * request)
 		MiniIOSurfaceDrop(s);
 	} else if ((b = newBuffer(s->memory, PAGE_SIZE, mapped, 0, &request->handle, 0, size)) != NULL) {
 		b->memory = memory;
-		b->kernel = s->kbase + PAGE_SIZE;
+		/* (a frame in the display's memory, arch/um: not cached anywhere -- nothing to push out of the cache for the GPU) */
+		b->kernel = s->scanoutPhys != 0 && darwin_gpu_fixed(s->scanoutPhys + PAGE_SIZE, size) != 0 ? NULL : s->kbase + PAGE_SIZE;
 		b->flushSize = size;
 		b->surface = s;
 		gGPUStat.surfaces++;
@@ -1457,11 +1736,7 @@ DarwinGPUUserClient::clientSurfaceBuffer(MiniIOSurface * s, struct darwin_surfac
 		request->size = round_page_64(length + 4 * (uint64_t) s->info.bytesPerRow) + PAGE_SIZE;
 		request->offset = (uint32_t) s->info.offset;
 	}
-	request->rowBytes = s->info.bytesPerRow;
-	request->width = s->info.width;
-	request->height = s->info.height;
-	request->pixelFormat = s->info.pixelFormat;
-	request->planes = s->info.planeCount;
+	describePixels(s, request, request->offset);
 	if (request->handle == kDarwinDescribe) {
 		request->handle = 0;
 		MiniIOSurfaceDrop(s);
@@ -1756,6 +2031,9 @@ DarwinGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments
 				fence = b->surface->drawn;
 			}
 			done = gpuWait(fence, patience);
+			if (done) {
+				dropWritten();
+			}
 			if (!done) {
 				ret = kIOReturnBusy;
 				if (patience == 0 && !(r.cpuPrep.op & MSM_PREP_NOSYNC)) {
@@ -1784,6 +2062,8 @@ DarwinGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments
 			if (patience == 0) {
 				waitOver(&r.waitFence.timeout, r.waitFence.fence);
 			}
+		} else {
+			dropWritten();
 		}
 		IOLockUnlock(gGPULock);
 		slowWait("fence", waitBegan);

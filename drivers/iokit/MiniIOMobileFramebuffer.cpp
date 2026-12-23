@@ -11,6 +11,19 @@
  */
 
 #include "MiniIOMobileFramebuffer.h"
+#if DARWIN_UM
+#include "../../osfmk/um/um_gpu.h"
+extern "C" uint32_t um_display_frame(void);
+extern "C" uint32_t um_display_hz(void);
+extern "C" uint32_t um_display_scanout(uint64_t phys, uint32_t width, uint32_t height, uint32_t stride);
+extern "C" uint32_t um_display_taken(void);
+extern "C" int um_display_scan_refused(void);
+extern "C" bool darwin_um_kgsl_scanout(void);
+extern "C" uint64_t um_display_memory(uint64_t * phys);
+extern "C" void darwin_um_gpu_init(void);
+extern "C" uint32_t um_display_gpu(uint32_t surface);
+extern "C" int um_display_gpu_ok(void);
+#endif
 
 /* darwin: once user space owns the console the kernel's IOLog reaches no log we can read: say it in the loader's */
 #define IOLog(...) darwin_tl(__VA_ARGS__)
@@ -29,7 +42,31 @@ uint8_t  gFBCalls[128];
  * scale in /chosen/display-scale -- and a swap scales the picture to the panel that is really there
  * (in QEMU the loader makes the panel exactly this size and nothing is scaled). Without the loader's
  * word it is the iPhone X's. Boot-args fbwidth= and fbheight= change the size reported (0: the panel's).
+ * What is drawn is the canvas (gFBCanvas below), the iPhone's width at the panel's shape; a swap's layers
+ * are placed in the display's size all the same (CoreAnimation's destination rectangles: 828 x 1792 for a
+ * surface of 828 x 1840), and the display's size is what is mapped onto the panel.
  */
+
+/*
+ * The pixels an inch of the iPhones' screens, which MobileGestalt holds the size against (24B119's table of screens in
+ * libMobileGestalt: a size with any other pitch is a screen of no class, "screen parameters are unexpected").
+ */
+static const struct { uint16_t width, height, ppi; } kFBPitches[] = {
+	{ 640, 1136, 326 }, { 750, 1334, 326 }, { 828, 1792, 326 }, { 1080, 2340, 476 }, { 1125, 2436, 458 },
+	{ 1170, 2532, 460 }, { 1179, 2556, 460 }, { 1206, 2622, 460 }, { 1242, 2688, 458 }, { 1260, 2736, 460 },
+	{ 1284, 2778, 458 }, { 1290, 2796, 460 }, { 1320, 2868, 460 },
+};
+
+uint32_t
+dotsPerInch(uint32_t width, uint32_t height)
+{
+	for (unsigned i = 0; i < sizeof(kFBPitches) / sizeof(kFBPitches[0]); i++) {
+		if (kFBPitches[i].width == width && kFBPitches[i].height == height) {
+			return kFBPitches[i].ppi;
+		}
+	}
+	return kFBDotsPerInch * width / kFBDefaultWidth;
+}
 
 static TUNABLE(uint32_t, gFBWidth, "fbwidth", kFBNotGiven);
 static TUNABLE(uint32_t, gFBHeight, "fbheight", kFBNotGiven);
@@ -42,6 +79,21 @@ static TUNABLE(uint32_t, gFBHeight, "fbheight", kFBNotGiven);
 static TUNABLE(uint32_t, gFBScale, "fbscale", 0);
 /* Boot-arg fbtrace=N: log the first N calls of every selector (default 3). */
 TUNABLE(uint32_t, gFBTrace, "fbtrace", 3);
+/*
+ * The canvas: the size user space draws the screen at, where it is not the display's (IOMobileFramebuffer.framework
+ * reads canvas-width and canvas-height off this service's provider, and CoreAnimation, UIKit and the rest lay the
+ * screen out at it -- what an iPhone Plus draws 1242 x 2208 with on a display of 1080 x 1920). A panel taller for its
+ * width than the iPhone's screen gets a canvas of the iPhone's width and the panel's shape, and the picture fills the
+ * panel at the same scale both ways instead of being stretched up and down; the display itself stays the iPhone's,
+ * which is what MobileGestalt knows the screen by. Boot-arg fbcanvas=1 asks for it, 0 for
+ * the display stretched as before; not given, arch/um has it and a phone that boots this kernel itself does not.
+ */
+#if DARWIN_UM
+#define kFBCanvas       1
+#else
+#define kFBCanvas       0
+#endif
+static TUNABLE(uint32_t, gFBCanvas, "fbcanvas", kFBCanvas);
 
 /*
  * A recording of the screen, for a machine one cannot look at while it runs (the phone is
@@ -202,7 +254,9 @@ static TUNABLE(uint32_t, gFlip, "fb_flip", 1);
  * display, made in one piece for it (MiniIOSurfaceSetScanout), is not copied at all -- the pipe fetches the surface
  * itself and its scaler stretches it to the panel, as Android's display driver shows its frames. The copy took the
  * presenter 2-4 ms of a frame on the A78s (its helpers on several of them at once, above the interface's threads) and
- * kept the kernel at a second of processor time in two; the phone ran at 85 C, its cores held at 1.2-1.5 GHz.
+ * kept the kernel at a second of processor time in two; the phone ran at 85 C, its cores held at 1.2-1.5 GHz. Under
+ * arch/um the surface is made in the display's memory, Android's, and the launcher's plane shows it (flipStart(); umk -S:
+ * no such memory, every frame copied).
  */
 static TUNABLE(uint32_t, gScanout, "fb_scanout", 1);
 #define INTF_INTR_CLEAR         0x1c8
@@ -222,6 +276,18 @@ micros(uint64_t absolute)
 uint32_t
 refreshHz(void)
 {
+#if DARWIN_UM
+	static uint32_t panelHz = UINT32_MAX;
+	if (panelHz == UINT32_MAX) {
+		uint32_t asked = 0;
+		const uint32_t hz = um_display_hz();
+
+		panelHz = !PE_parse_boot_argn("fb_hz", &asked, sizeof(asked)) && hz >= 30 && hz <= 240 ? hz : 0;
+	}
+	if (panelHz != 0) {
+		return panelHz;
+	}
+#endif
 	return gRefreshHz >= 1 && gRefreshHz <= 240 ? gRefreshHz : kFBRefreshHz;
 }
 static inline uint32_t
@@ -448,7 +514,7 @@ setNumber(OSDictionary * dict, const char * key, uint64_t value)
 /*
  * The modes of the display, the way CoreAnimation reads them (the properties TimingElements
  * and ColorElements; without a mode it draws nothing). One timing, the panel's size at
- * 60 Hz (boot-arg fb_hz=N: at N), with one colour mode, 8-bit RGB. The identifiers are what "the current mode"
+ * refreshHz() (60 Hz, boot-arg fb_hz=N: at N; under arch/um the panel's own), with one colour mode, 8-bit RGB. The identifiers are what "the current mode"
  * (block 0x40) answers with.
  */
 
@@ -464,13 +530,13 @@ IOMobileFramebuffer::publishModes(void)
 	 */
 	const uint32_t hz = refreshHz();
 	const uint32_t hSync = 32, hBack = 42, hFront = 8, vSync = 8, vBack = 42, vFront = 32;
-	const uint32_t hTotal = fWidth + hSync + hBack + hFront, vTotal = fHeight + vSync + vBack + vFront;
+	const uint32_t hTotal = fDisplayWidth + hSync + hBack + hFront, vTotal = fDisplayHeight + vSync + vBack + vFront;
 	const uint64_t pixelClock = (uint64_t) hTotal * vTotal * hz;
 	const uint32_t lineRate = (uint32_t) (((pixelClock << 16) / hTotal) / 1000);     /* kHz, 16.16 */
 	const uint32_t frameRate = hz << 16;                                            /* Hz, 16.16 */
 	uint32_t timingData[20] = {
-		0, hTotal, fWidth, hSync, hBack, hFront, lineRate, 1, 0,
-		vTotal, fHeight, vSync, vBack, vFront, frameRate, 1, 0,
+		0, hTotal, fDisplayWidth, hSync, hBack, hFront, lineRate, 1, 0,
+		vTotal, fDisplayHeight, vSync, vBack, vFront, frameRate, 1, 0,
 		(uint32_t) pixelClock, 13, 0,
 	};
 	uint8_t colorData[32] = { 8 };
@@ -509,7 +575,7 @@ IOMobileFramebuffer::publishModes(void)
 	}
 	colors->setObject(color);
 
-	setNumber(horizontal, "Active", fWidth);
+	setNumber(horizontal, "Active", fDisplayWidth);
 	setNumber(horizontal, "Total", hTotal);
 	setNumber(horizontal, "SyncWidth", hSync);
 	setNumber(horizontal, "BackPorch", hBack);
@@ -518,7 +584,7 @@ IOMobileFramebuffer::publishModes(void)
 	setNumber(horizontal, "PixelRepetition", 0);
 	setNumber(horizontal, "SyncRate", lineRate);
 	setNumber(horizontal, "PreciseSyncRate", lineRate);
-	setNumber(vertical, "Active", fHeight);
+	setNumber(vertical, "Active", fDisplayHeight);
 	setNumber(vertical, "Total", vTotal);
 	setNumber(vertical, "SyncWidth", vSync);
 	setNumber(vertical, "BackPorch", vBack);
@@ -534,7 +600,7 @@ IOMobileFramebuffer::publishModes(void)
 	setNumber(timing, "ScanInformation", 0);
 	setNumber(timing, "Score", 16346);
 	setNumber(timing, "AspectRatio", 13);
-	setNumber(timing, "PreciseAspectRatio", (uint64_t) fWidth * 65536 / fHeight);
+	setNumber(timing, "PreciseAspectRatio", (uint64_t) fDisplayWidth * 65536 / fDisplayHeight);
 	setNumber(timing, "ValidPixelEncodings", 1);
 	setNumber(timing, "MinimumVariableRefreshRate", 0);
 	setNumber(timing, "MaximumVariableRefreshRate", 0);
@@ -559,8 +625,8 @@ IOMobileFramebuffer::publishModes(void)
 	setProperty("TimingElements", timings);
 	setProperty("ColorElements", colors);
 	setProperty("DPTimingModeId", kFBTimingID, 32);
-	setProperty("DisplayWidth", fWidth, 32);
-	setProperty("DisplayHeight", fHeight, 32);
+	setProperty("DisplayWidth", fDisplayWidth, 32);
+	setProperty("DisplayHeight", fDisplayHeight, 32);
 	setProperty("PixelClock", pixelClock, 64);
 	attributes->setObject("ProductAttributes", product);
 	setProperty("DisplayAttributes", attributes);
@@ -649,6 +715,7 @@ IOMobileFramebuffer::start(IOService * provider)
 	}
 	fWidth = width ? width : fPanelWidth;
 	fHeight = height ? height : fPanelHeight;
+	const uint32_t pointScale = gFBScale != 0 ? gFBScale : ownScale;
 	if (gFBScale != 0 && gFBScale != ownScale) {
 		static const char * const places[][2] = { { "/chosen", "display-scale" }, { "/product", "artwork-scale-factor" } };
 		uint32_t scale = gFBScale;
@@ -665,12 +732,37 @@ IOMobileFramebuffer::start(IOService * provider)
 			}
 		}
 	}
+	fDisplayWidth = fWidth;
+	fDisplayHeight = fHeight;
+	if (gFBCanvas != 0 && fPanelWidth != 0 && fPanelHeight > fPanelWidth && fWidth != 0 && pointScale != 0) {
+		/* the panel's shape at the display's width, in whole points */
+		uint64_t tall = ((uint64_t) fWidth * fPanelHeight + fPanelWidth / 2) / fPanelWidth;
+
+		tall = (tall + pointScale / 2) / pointScale * pointScale;
+		if (tall > fHeight && tall < 2 * (uint64_t) fHeight) {
+			const uint32_t w = fWidth, h = (uint32_t) tall;
+
+			fHeight = h;
+			provider->setProperty("canvas-width", (void *) &w, sizeof(w));
+			provider->setProperty("canvas-height", (void *) &h, sizeof(h));
+		}
+	}
+	{
+		/* the panel, for what user space places in its pixels (components/island/inject_island.c) */
+		IORegistryEntry * chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+		const uint32_t panel[2] = { fPanelWidth, fPanelHeight };
+
+		if (chosen != NULL) {
+			chosen->setProperty("darwin-panel-size", (void *) panel, sizeof(panel));
+			chosen->release();
+		}
+	}
 	fColumn = IONewZero(uint32_t, fPanelWidth);
 	fColumnWeight = IONewZero(uint16_t, fPanelWidth);
 	fDiff = gDiff != 0;
 	fDiffLeft = fDiffTop = ~0u;
-	printf("MiniIOMobileFramebuffer: display %ux%u on a panel of %ux%u (%u bytes per row)\n", fWidth, fHeight,
-	    fPanelWidth, fPanelHeight, fRowBytes);
+	printf("MiniIOMobileFramebuffer: display %ux%u, drawn at %ux%u, on a panel of %ux%u (%u bytes per row)\n",
+	    fDisplayWidth, fDisplayHeight, fWidth, fHeight, fPanelWidth, fPanelHeight, fRowBytes);
 	flipStart();
 	if (fFlipCount != 0) {
 		gFlipping = this;
@@ -770,6 +862,58 @@ IOMobileFramebuffer::flipStart(void)
 
 	fFront = 0;
 	fPending = FLIP_NONE;
+#if DARWIN_UM
+	/*
+	 * arch/um: the display controller is Android's, the launcher's to tell (osfmk/um/um_boot.h's struct um_display): a
+	 * frame drawn here is the framebuffer's, which the launcher copies to the panel as before; the window server's one
+	 * surface over the display, made in the display's memory, it shows as it is, stretched by the panel's plane
+	 * (fb_scanout) -- the drawing and the copy (some 4 and 2 ms of a frame) are not done at all. That memory must be the
+	 * GPU's as well (darwin-gpud gave it kgsl): the window server's GPU draws the frames there.
+	 */
+	if (gScanout && !darwin_um_kgsl_scanout() && um_display_gpu_ok()) {
+		/*
+		 * The GPU is the phone's OpenGL ES (darwin-gpud) and the panel a layer of SurfaceFlinger's: the window server's
+		 * frames are drawn into buffers of Android's the GPU holds (um_gles.h's SURFACE), and one that is the whole of a
+		 * frame is shown as it is, that buffer given to the layer -- neither drawn here nor read back by the GPU. Any
+		 * other frame is drawn into the framebuffer as before.
+		 */
+		fFlipVirt[0] = fBase;
+		fFlipPhys[0] = vinfo.v_physaddr;
+		fFlipCount = 1;
+		fScanoutOK = true;
+		fGpuShow = true;
+		IOLog("MiniIOMobileFramebuffer: scanout: the window server's frames the GPU holds shown as they are, by the layer "
+		    "on SurfaceFlinger\n");
+		return;
+	}
+	/*
+	 * ... or reims-vgpu's (darwin-gpud's device over the phone's Vulkan): its bundle copies each frame the GPU drew back
+	 * from the frame's block into the frame's own pages, which are then the display's memory -- neither drawn here nor
+	 * copied on by the launcher and the layer.
+	 */
+	uint64_t displayBase = 0;
+	bool reims = false;
+
+	if (gScanout && !darwin_um_kgsl_scanout()) {
+		darwin_um_gpu_init();   /* (the device tree's /um-gpu read, where the accelerator has not yet) */
+		reims = um_gpu_region_size() != 0 && um_gpu_kind() == UMG_KIND_REIMS && um_display_memory(&displayBase) != 0;
+	}
+	if (!gScanout || !(darwin_um_kgsl_scanout() || reims)) {
+		IOLog("MiniIOMobileFramebuffer: scanout: %s: the frames are drawn into the framebuffer\n",
+		    !gScanout ? "fb_scanout=0" : "no display's memory the GPU's frames can be made in (umk -S, or no GPU)");
+		return;
+	}
+	if (MiniIOSurfaceSetScanout(fWidth, fHeight) == 0) {
+		return;
+	}
+	fFlipVirt[0] = fBase;
+	fFlipPhys[0] = vinfo.v_physaddr;
+	fFlipCount = 1;
+	fScanoutOK = true;
+	IOLog("MiniIOMobileFramebuffer: scanout: the window server's %ux%u frames shown from the display's memory by the "
+	    "launcher's plane%s\n", fWidth, fHeight, reims ? ", written there by reims-vgpu's bundle" : "");
+	return;
+#endif
 	if (!gFlip || board == NULL || board->display.scanout_pipe == 0 || board->display.ctl0 == 0 || board->display.flip_region == 0 ||
 	    vinfo.v_physaddr == 0) {
 		return;
@@ -969,6 +1113,21 @@ IOMobileFramebuffer::pipeUnscaled(void)
 	fPipeScaled = false;
 }
 
+/* whether the frame flushed last is on the panel: the flush's bit clear (the new address taken, at a refresh); arch/um, the
+ * launcher's flip to it done */
+bool
+IOMobileFramebuffer::flipTaken(void)
+{
+#if DARWIN_UM
+	return (int32_t) (um_display_taken() - fUmPendingSeq) >= 0;
+#else
+	darwin_mmio_watch("ctl0 CTL_FLUSH (flipTaken)", fCtlPhys + CTL_FLUSH);
+	const bool taken = (fCtlRegs[CTL_FLUSH / 4] & (1u << fFlipBit)) == 0;
+	darwin_mmio_watch(NULL, 0);
+	return taken;
+#endif
+}
+
 /*
  * The frame flushed last taken by the panel: waited for until the flush's bit clears (the hardware clears it as the new
  * address takes, at a refresh), then what was on the panel before it leaves it -- a surface of the window server's let
@@ -980,15 +1139,18 @@ IOMobileFramebuffer::pollFlipSettle(void)
 {
 	MiniIOSurface * drop = NULL;
 
+#if DARWIN_UM
+	if (fFlipQuiescing || fFlipLock == NULL || !fGraphics || fFlipCount == 0) {
+		return false;
+	}
+#else
 	if (fFlipQuiescing || fFlipLock == NULL || !fGraphics || fFlipCount == 0 || fCtlRegs == NULL) {
 		return false;
 	}
+#endif
 	IOLockLock(fFlipLock);
 	if (fPending != FLIP_NONE || fPendingSurface != NULL) {
-		darwin_mmio_watch("ctl0 CTL_FLUSH (pollFlipSettle)", fCtlPhys + CTL_FLUSH);
-		const bool taken = (fCtlRegs[CTL_FLUSH / 4] & (1u << fFlipBit)) == 0;
-		darwin_mmio_watch(NULL, 0);
-		if (taken) {
+		if (flipTaken()) {
 			if (fFrontSurface != NULL) {
 				OSDecrementAtomic((volatile SInt32 *) &fFrontSurface->shownReading);
 				drop = fFrontSurface;
@@ -1020,12 +1182,16 @@ IOMobileFramebuffer::flipSettle(void)
 		pending = fPending != FLIP_NONE || fPendingSurface != NULL;
 	}
 	if (pending) {
+		/* (arch/um: a frame drawn into the framebuffer, no surface on the panel or on its way there -- nothing hangs on
+		 * the launcher's flip, which copies the framebuffer as it is: not waited for, as before scanout) */
+#if DARWIN_UM
+		bool taken = fPendingSurface == NULL && fFrontSurface == NULL;
+#else
 		bool taken = false;
+#endif
 
 		for (uint32_t waited = 0; waited < 250 && !taken; waited++) {          /* (25 ms: three refreshes) */
-			darwin_mmio_watch("ctl0 CTL_FLUSH (flipSettle)", fCtlPhys + CTL_FLUSH);
-			taken = (fCtlRegs[CTL_FLUSH / 4] & (1u << fFlipBit)) == 0;
-			darwin_mmio_watch(NULL, 0);
+			taken = flipTaken();
 			if (!taken) {
 				delay_for_interval(100, NSEC_PER_USEC);
 			}
@@ -1054,6 +1220,10 @@ IOMobileFramebuffer::flipSettle(void)
 	}
 	/* the interface starved since the last look (its underrun): counted, and in the first frames after the first flips the
 	 * sign that the controller cannot fetch this kernel's memory -- flipping undone */
+	if (fIntfRegs == NULL) {
+		fFlipChecks++;
+		return;
+	}
 	darwin_mmio_watch("intf INTR_STATUS (flipSettle)", fIntfPhys + INTF_INTR_STATUS);
 	const uint32_t intr = fIntfRegs != NULL ? fIntfRegs[INTF_INTR_STATUS / 4] : 0;
 	darwin_mmio_watch(NULL, 0);
@@ -1111,6 +1281,18 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * ctl, uint32_t pipePhy
 void
 IOMobileFramebuffer::flipShow(unsigned buffer)
 {
+#if DARWIN_UM
+	/* (the framebuffer, which the launcher copies to the panel) */
+	const uint32_t seq = um_display_frame();
+
+	IOLockLock(fFlipLock);
+	fPending = seq != 0 ? buffer : FLIP_NONE;
+	fPendingSurface = NULL;
+	fUmPendingSeq = seq;
+	IOLockUnlock(fFlipLock);
+	fStatFlips++;
+	return;
+#endif
 	pipeUnscaled();
 	flushAddress(fPipeRegs, fCtlRegs, fPipePhys, fCtlPhys, fFlipPhys[buffer], fFlipBit, fIntfIndex);
 	if (!fFlipQuiescing && fFlipLock != NULL) {
@@ -1136,6 +1318,26 @@ IOMobileFramebuffer::flipShowSurface(MiniIOSurface * s, uint64_t address)
 		return;
 	}
 	OSIncrementAtomic((volatile SInt32 *) &held->shownReading);
+#if DARWIN_UM
+	/* (the launcher has the panel's plane fetch it, stretched -- or the layer on SurfaceFlinger show the GPU's buffer of
+	 * it: osfmk/um/um_console.c) */
+	const uint32_t seq = fGpuShow ? um_display_gpu(s->sid) :
+	    um_display_scanout(address, s->info.width, s->info.height, s->info.bytesPerRow);
+
+	if (seq == 0) {
+		OSDecrementAtomic((volatile SInt32 *) &held->shownReading);
+		MiniIOSurfaceDrop(held);
+		return;
+	}
+	IOLockLock(fFlipLock);
+	fPending = FLIP_NONE;
+	fPendingSurface = held;
+	fUmPendingSeq = seq;
+	IOLockUnlock(fFlipLock);
+	fStatFlips++;
+	fStatScanned++;
+	return;
+#endif
 	pipeScaled(held);
 	flushAddress(fPipeRegs, fCtlRegs, fPipePhys, fCtlPhys, address, fFlipBit, fIntfIndex);
 	if (!fFlipQuiescing && fFlipLock != NULL) {
@@ -1166,6 +1368,11 @@ IOMobileFramebuffer::scanoutOf(const uint8_t * swap, MiniIOSurface ** surfaces, 
 	if (!fScanoutOK || fRecBase != NULL || fDiff || s == NULL || swapWord(swap, SWAP_SURFACE(0)) == 0) {
 		return NULL;
 	}
+#if DARWIN_UM
+	if (um_display_scan_refused()) {
+		return NULL;            /* (the launcher's plane would not show one: every frame is drawn again) */
+	}
+#endif
 	for (unsigned layer = 1; layer < SWAP_LAYERS; layer++) {
 		if (swapWord(swap, SWAP_SURFACE(layer)) != 0) {
 			return NULL;
@@ -1177,9 +1384,17 @@ IOMobileFramebuffer::scanoutOf(const uint8_t * swap, MiniIOSurface ** surfaces, 
 	memcpy(src, swap + SWAP_SOURCE(0), sizeof(src));
 	memcpy(dst, swap + SWAP_DEST(0), sizeof(dst));
 	if (!((src[2] <= 0 || src[3] <= 0) || (src[0] == 0 && src[1] == 0 && src[2] == (int32_t) s->info.width && src[3] == (int32_t) s->info.height)) ||
-	    !((dst[2] <= 0 || dst[3] <= 0) || (dst[0] == 0 && dst[1] == 0 && dst[2] == (int32_t) fWidth && dst[3] == (int32_t) fHeight))) {
+	    !((dst[2] <= 0 || dst[3] <= 0) ||
+	    (dst[0] == 0 && dst[1] == 0 && dst[2] == (int32_t) fDisplayWidth && dst[3] == (int32_t) fDisplayHeight))) {
 		return NULL;
 	}
+#if DARWIN_UM
+	if (fGpuShow) {
+		/* (the buffer the GPU holds, which has no address here: flipShowSurface() tells the launcher the surface's number) */
+		*address = 0;
+		return s->gpuHeld ? s : NULL;
+	}
+#endif
 	*address = MiniIOSurfaceScanoutAddress(s);
 	return *address != 0 && (*address & 63) == 0 ? s : NULL;
 }
@@ -1764,8 +1979,8 @@ IOMobileFramebuffer::drawYUV(MiniIOSurface * s, const int32_t * src, const int32
 	}
 	if (dw <= 0 || dh <= 0) {
 		dx = dy = 0;
-		dw = (int32_t) fWidth;
-		dh = (int32_t) fHeight;
+		dw = (int32_t) fDisplayWidth;
+		dh = (int32_t) fDisplayHeight;
 	}
 	{
 		static unsigned told;
@@ -1794,7 +2009,8 @@ IOMobileFramebuffer::drawYUV(MiniIOSurface * s, const int32_t * src, const int32
 			return false;
 		}
 	}
-	if (!panelSpan(dx, dw, fWidth, fPanelWidth, &px0, &px1) || !panelSpan(dy, dh, fHeight, fPanelHeight, &py0, &py1)) {
+	if (!panelSpan(dx, dw, fDisplayWidth, fPanelWidth, &px0, &px1) ||
+	    !panelSpan(dy, dh, fDisplayHeight, fPanelHeight, &py0, &py1)) {
 		return false;
 	}
 	for (int32_t y = py0 > 0 ? py0 : 0; y < py1 && (uint32_t) y < fPanelHeight; y++) {
@@ -1848,8 +2064,8 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 	}
 	if (dw <= 0 || dh <= 0) {
 		dx = dy = 0;
-		dw = (int32_t) fWidth;
-		dh = (int32_t) fHeight;
+		dw = (int32_t) fDisplayWidth;
+		dh = (int32_t) fDisplayHeight;
 	}
 	if (sx < 0 || sy < 0 || (uint32_t) (sx + sw) > s->info.width || (uint32_t) (sy + sh) > s->info.height) {
 		return;
@@ -1860,7 +2076,8 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 		return;
 	}
 	/* the rectangle on the panel, and the part of it that is on the panel: none, nothing is drawn */
-	if (!panelSpan(dx, dw, fWidth, fPanelWidth, &px0, &px1) || !panelSpan(dy, dh, fHeight, fPanelHeight, &py0, &py1)) {
+	if (!panelSpan(dx, dw, fDisplayWidth, fPanelWidth, &px0, &px1) ||
+	    !panelSpan(dy, dh, fDisplayHeight, fPanelHeight, &py0, &py1)) {
 		return;
 	}
 	/*
@@ -2145,6 +2362,23 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
 		if (surfaces[layer] != NULL && !MiniIOSurfaceDrawn(surfaces[layer], SWAP_GPU_MS)) {
 			static unsigned unfinishedReports;
+#if DARWIN_UM
+			/*
+			 * darwin-gpud's GPU (UmGpu.cpp): a frame that makes its first pipelines -- the lock screen's first, say -- takes
+			 * seconds, and so does any on a phone busy with something else. Dropped, it left the panel black for good where
+			 * nothing was drawn after it. The latest frame is waited for, up to SWAP_GPU_LATEST_MS: one is dropped only for
+			 * a newer one waiting behind it.
+			 */
+			bool drawn = false;
+
+			for (unsigned waited = SWAP_GPU_MS; !drawn && waited < SWAP_GPU_LATEST_MS &&
+			    __atomic_load_n(&fSwapsWaiting, __ATOMIC_RELAXED) <= 1; waited += SWAP_GPU_MS) {
+				drawn = MiniIOSurfaceDrawn(surfaces[layer], SWAP_GPU_MS);
+			}
+			if (drawn) {
+				continue;
+			}
+#endif
 
 			if (unfinishedReports < 4) {
 				unfinishedReports++;
@@ -2314,7 +2548,8 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			}
 			layersDrawn++;
 			memcpy(dst, swap + SWAP_DEST(layer), sizeof(dst));
-			whole = whole || (dst[0] <= 0 && dst[1] <= 0 && dst[2] >= (int32_t) fWidth && dst[3] >= (int32_t) fHeight) ||
+			whole = whole || (dst[0] <= 0 && dst[1] <= 0 && dst[2] >= (int32_t) fDisplayWidth &&
+			    dst[3] >= (int32_t) fDisplayHeight) ||
 			    (dst[2] <= 0 || dst[3] <= 0);
 		}
 		if (layersDrawn > 1 && fComposeBuffer == NULL) {
@@ -2463,6 +2698,13 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	} else if (flipTo != FLIP_NONE) {
 		flipShow(flipTo);
 	}
+#if DARWIN_UM
+	/* (arch/um: the frame is in the framebuffer, which the launcher puts on the panel when told: osfmk/um/um_console.c;
+	 * with scanout, flipShow() and flipShowSurface() have told it) */
+	if (scanned == NULL && flipTo == FLIP_NONE) {
+		um_display_frame();
+	}
+#endif
 	if (fScanTarget != 0) {
 		uint64_t up = usToAbs(500), down = usToAbs(100), floor = usToAbs(1000), ceiling = usToAbs(8000);
 

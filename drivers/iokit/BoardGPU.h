@@ -46,6 +46,8 @@ struct gpu_buffer {
 	uint64_t                        flushSize;      /* what of it is pushed out of the cache, when not all (0: all) */
 	IOMemoryMap *                   map;            /* a kDarwinHost buffer's pages in the kernel (for the cache pushes) */
 	uint32_t                        flushed;        /* the submission (fFlushes) that last looked at it for the cache: once a submission */
+	uint32_t                        gpuWrote;       /* gpuCleaned(): the last submission that wrote it, the program seeing it, until
+	                                                 * its lines are dropped from the cache (dropWritten()); 0: none */
 };
 
 /*
@@ -63,6 +65,7 @@ struct gpu_left {
 	uint64_t                        address, size;
 	uint32_t                        fence, flags;
 };
+#define GPU_BUFFERS             8192            /* a client's, at most */
 #define GPU_LEFT                64
 /*
  * ...and as many as that again, and again, up to GPU_LEFT_MOST, rather than wait: with all GPU_LEFT taken the buffer given
@@ -109,6 +112,13 @@ class DarwinGPUUserClient : public IOUserClient
 	uint64_t                fBufferBytes;
 	uint32_t                fSubmits;
 	uint32_t                fFlushes;               /* submissions that pushed buffers out of the cache (gpu_buffer.flushed; never 0) */
+	/*
+	 * gpuCleaned(): the buffers whose gpuWrote is set (their indexes; one given back since stays until dropWritten() sees
+	 * it), GPU_BUFFERS of them; fWrittenAll: more than had room, every buffer is looked at
+	 */
+	uint32_t *              fWritten;
+	uint32_t                fWrittenCount;
+	bool                    fWrittenAll;
 	uint32_t                fStrangers;             /* requests that named a buffer the client does not have */
 	uint32_t                fLastFence;             /* this client's last submission */
 	bool                    fYields;                /* ... which the next waits for (gpu_fair_ms): not the window server */
@@ -129,6 +139,7 @@ class DarwinGPUUserClient : public IOUserClient
 	IOReturn userBuffer(struct darwin_user_memory * request);
 	void dropKept(struct gpu_kept * k);
 	void reap(void);
+	void dropWritten(void);
 	IOReturn gemNew(struct msm_gem_new * request);
 	IOReturn surfaceBuffer(struct darwin_surface * request);
 	IOReturn clientSurfaceBuffer(MiniIOSurface * s, struct darwin_surface * request, uint64_t began);
@@ -137,7 +148,8 @@ class DarwinGPUUserClient : public IOUserClient
 	IOReturn show(const struct darwin_show * request);
 
 public:
-	bool says(uint64_t address, const char * which);
+	bool says(uint64_t address, const char * which, uint32_t words);
+	task_t task(void) const { return fTask; }
 	void memoryUse(uint64_t * own, uint64_t * surfaces, uint32_t * buffers, uint64_t * kept) const;
 	const char * line(uint64_t own, uint64_t surfaces, uint32_t buffers, uint64_t kept)
 	{
@@ -147,6 +159,8 @@ public:
 		    own >> 20, surfaces >> 20, kept >> 20);
 		return text;
 	}
+	const char * sizes(void) const;
+	void dump(uint64_t address, uint32_t words, uint32_t depth);
 	uint64_t trimKept(uint64_t now, uint64_t age);
 	virtual bool initWithTask(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties) APPLE_KEXT_OVERRIDE;
 	virtual bool start(IOService * provider) APPLE_KEXT_OVERRIDE;
@@ -187,6 +201,8 @@ extern uint64_t gGPUFairWaits, gGPUFairWaited;
 struct gpu_stat {
 	uint64_t since, flushing, waiting, taking;      /* times of the processor's clock */
 	uint64_t flushed;                       /* bytes sent out of the cache */
+	uint64_t dropped, dropping;             /* gpuCleaned(): bytes the GPU wrote dropped from it after, and the time it took */
+	uint32_t drops;                         /* ... of how many buffers */
 	uint32_t submissions, commands, buffers, surfaces, waits, over;
 	uint32_t made, given_again;             /* buffers of their own made for programs, and of those kept ones given again */
 	uint64_t making;                        /* ... and the time it took to make the others */
@@ -194,6 +210,8 @@ struct gpu_stat {
 };
 extern struct gpu_stat gGPUStat;
 
+bool gpuCleaned(void);
+void pushPhysical(IOMemoryDescriptor * memory, uint64_t from, uint64_t size);
 bool gpuRefusalSaid(void);
 void gpuOwnerNote(uint32_t fence, int pid);
 void gpuStopped(const char * why);

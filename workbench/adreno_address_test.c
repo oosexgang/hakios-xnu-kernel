@@ -35,6 +35,8 @@ void darwin_test_wr(vm_offset_t address, uint32_t value);
 
 const struct adreno_board_profile *adreno_profile;
 bool adreno_quiet;
+uint32_t gpu_log;
+void DarwinGPUStart(void) { }      /* (the far GPU's user clients: adreno_driver_test.c) */
 struct bringup_state adreno_bringup = BRINGUP_INITIAL;
 struct adreno_is adreno_is;
 struct gpu_space adreno_core_space = { .name = "the 3D core", .context = 0 };

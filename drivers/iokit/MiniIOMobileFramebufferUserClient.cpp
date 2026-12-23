@@ -287,8 +287,8 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
 		if (args->scalarOutputCount < 2) {
 			return kIOReturnBadArgument;
 		}
-		out[0] = fOwner->fWidth;
-		out[1] = fOwner->fHeight;
+		out[0] = fOwner->fDisplayWidth;
+		out[1] = fOwner->fDisplayHeight;
 		args->scalarOutputCount = 2;
 		return kIOReturnSuccess;
 
@@ -304,7 +304,7 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
 		if (args->scalarOutputCount < 1) {
 			return kIOReturnBadArgument;
 		}
-		out[0] = kFBDotsPerInch * fOwner->fWidth / kFBDefaultWidth;
+		out[0] = dotsPerInch(fOwner->fDisplayWidth, fOwner->fDisplayHeight);
 		args->scalarOutputCount = 1;
 		return kIOReturnSuccess;
 

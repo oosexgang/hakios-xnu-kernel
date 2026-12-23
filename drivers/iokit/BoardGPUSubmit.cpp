@@ -17,6 +17,7 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 	uint64_t addresses[GPU_SUBMIT_CMDS];
 	uint32_t words[GPU_SUBMIT_CMDS], count = 0;
 	uint64_t began, nanos, again;
+	bool cleaned;
 	IOReturn ret = kIOReturnBadArgument;
 
 	if (request->nr_cmds == 0 || request->nr_cmds > GPU_SUBMIT_CMDS || request->nr_bos == 0 || request->nr_bos > GPU_SUBMIT_BOS) {
@@ -84,6 +85,7 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 	 * ordinary memory (gpu_cached=1).
 	 */
 	began = mach_absolute_time();
+	cleaned = gpuCleaned();
 	nanoseconds_to_absolutetime(GPU_PUSH_AGAIN_MS * NSEC_PER_MSEC, &again);
 	if (++fFlushes == 0) {
 		fFlushes = 1;
@@ -101,7 +103,7 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 		b->flushed = fFlushes;
 		if (b->surface != NULL) {
 			MiniIOSurface * s = b->surface;
-			uint32_t seed = s->shared()->seed;
+			uint32_t seed = s->cpuSeed();   /* (what the GPU writes is in no processor's cache) */
 
 			/* a snapshot of its maker's memory (MiniIOSurface.h): taken again only when the maker has written the
 			 * surface under a lock since, and then out of the cache; never merely because time has passed, which
@@ -120,24 +122,23 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 			}
 		} else if (b->client) {
 			/* the client's own pages are ordinary memory: out of the cache every time, by their physical addresses */
-			for (uint64_t offset = 0; offset < b->size;) {
-				IOByteCount length = 0;
-				addr64_t phys = b->memory->getPhysicalSegment(offset, &length, kIOMemoryMapperNone);
-
-				if (phys == 0 || length == 0) {
-					break;
-				}
-				length = MIN(length, b->size - offset);
-				flush_dcache64(phys, (unsigned) length, TRUE);
-				offset += length;
-			}
+			pushPhysical(b->memory, 0, b->size);
 			gGPUStat.flushed += b->size;
 			continue;
-		} else if (!(b->flags & GPU_BUFFER_HOST) && (!b->seen || !gGPUCached)) {
+		} else if (!(b->flags & GPU_BUFFER_HOST) && (!b->seen || !(gGPUCached || cleaned))) {
 			continue;               /* (a kDarwinHost buffer is the program's cached memory: pushed out every time) */
 		}
 		if (b->kernel == NULL) {
-			continue;               /* (a buffer of no kernel mapping: write-combined for the program, nothing cached) */
+			/*
+			 * (a buffer of no kernel mapping: write-combined for the program, nothing cached -- but where gpuCleaned(), the
+			 * program's mapping is of cached memory: out by its physical addresses. A surface's with none is the display's
+			 * memory, which nobody's cache holds.)
+			 */
+			if (cleaned && b->surface == NULL && b->seen) {
+				pushPhysical(b->memory, 0, b->size);
+				gGPUStat.flushed += b->size;
+			}
+			continue;
 		}
 		darwin_gpu_to_memory(b->kernel, b->flushSize ? b->flushSize : b->size);
 		gGPUStat.flushed += b->flushSize ? b->flushSize : b->size;
@@ -227,9 +228,28 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 
 		if (b != NULL) {
 			b->fence = request->fence;
+			/* (gpuCleaned(): what the GPU writes into a buffer the program sees is dropped from the cache once it is done) */
+			if (cleaned && b->surface == NULL && b->seen && ((flags & MSM_SUBMIT_BO_WRITE) != 0 ||
+			    (flags & (MSM_SUBMIT_BO_READ | MSM_SUBMIT_BO_WRITE)) == 0)) {
+				if (b->gpuWrote == 0) {
+					if (fWritten != NULL && fWrittenCount < GPU_BUFFERS) {
+						fWritten[fWrittenCount++] = (uint32_t) (b - fBuffers);
+					} else {
+						fWrittenAll = true;
+					}
+				}
+				b->gpuWrote = request->fence;
+			}
 			if (b->surface != NULL && ((flags & (MSM_SUBMIT_BO_WRITE | GPU_SUBMIT_BO_TRACK)) != 0 ||
 			    (flags & (MSM_SUBMIT_BO_READ | MSM_SUBMIT_BO_WRITE)) == 0)) {
 				b->surface->drawn = request->fence;
+				/*
+				 * ... and the seed moves, which is how whoever keeps something made from the pixels knows to make it
+				 * again: Camera's preview went round the first pictures of its four or five surfaces, the window
+				 * server sampling each through an RGBA8 copy made again when the seed moves, while the preview
+				 * scaler's GPU work put a new picture in them 30 times a second and the seed stayed 1 (17.12)
+				 */
+				MiniIOSurfaceSeedForGPU(b->surface);
 			}
 		}
 	}
@@ -257,6 +277,15 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 		uint64_t making;
 
 		absolutetime_to_nanoseconds(gGPUStat.making, &making);
+		if (gpuCleaned()) {
+			uint64_t dropping;
+
+			absolutetime_to_nanoseconds(gGPUStat.dropping, &dropping);
+			IOLog("DarwinGPU: the GPU sees no cache: %llu KB a submission out of it for the GPU in %llu us; %llu KB of %u "
+			    "buffers the GPU wrote dropped from it in %llu us\n", (gGPUStat.flushed >> 10) / gGPUStat.submissions,
+			    flushing / NSEC_PER_USEC / gGPUStat.submissions, gGPUStat.dropped >> 10, gGPUStat.drops,
+			    dropping / NSEC_PER_USEC);
+		}
 		IOLog("DarwinGPU: buffers: %u made in %llu us each, %u kept ones given again (%llu MB kept)\n", gGPUStat.made,
 		    gGPUStat.made ? making / NSEC_PER_USEC / gGPUStat.made : 0, gGPUStat.given_again, fKeptBytes >> 20);
 		IOLog("DarwinGPU: %u submissions in %llu ms: %u command buffers and %u buffers named, %llu KB out of the cache "

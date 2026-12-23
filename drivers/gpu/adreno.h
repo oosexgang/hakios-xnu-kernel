@@ -229,6 +229,12 @@ bool adreno_step_zap_load(void);
 extern struct block adreno_gmu, adreno_gbif, adreno_cx_misc, adreno_rscc, adreno_pdc;
 extern struct block adreno_core;        /* the 3D core's registers: they answer once step 17 has given it power */
 extern struct gpu_space adreno_gmu_space;       /* what the GMU's firmware reaches of our memory */
+/*
+ * The GPU elsewhere (darwin_gpu_elsewhere(): a Linux under this kernel drives it, arch/um): its calls, or NULL where
+ * this kernel has the GPU itself. adreno_far_range(): the addresses that one gives, for the client's own space.
+ */
+extern const struct darwin_gpu_far *adreno_far;
+bool adreno_far_range(bool start, uint64_t *value);
 #define GMU_MATCH               1               /* ... by this entry of the stream table; 0 is kept for the 3D core */
 extern uint32_t adreno_core_khz;        /* the speed the GMU was asked to run the 3D core at */
 

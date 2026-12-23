@@ -37,6 +37,11 @@
 
 #include "MiniIOSurfacePrivate.h"
 
+#if DARWIN_UM
+extern "C" uint64_t um_display_memory(uint64_t * phys);        /* osfmk/um/um_console.c */
+extern "C" uint32_t um_display_row(void);
+extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+#endif
 /* darwin: once user space owns the console the kernel's IOLog reaches no log we can read: say it in the loader's */
 #define IOLog(...) darwin_tl(__VA_ARGS__)
 
@@ -205,7 +210,100 @@ surfaceMemoryClear(thread_call_param_t unused0 __unused, thread_call_param_t unu
  */
 #define SCANOUT_SLOTS   4
 static uint32_t gScanoutWidth, gScanoutHeight;
+static uint32_t gScanoutRow;            /* (arch/um) the display's memory's rows, which its frames keep to; 0: any */
 static IOLock * gScanoutLock;
+/*
+ * Memory whose surface (or GPU buffer) is gone and that somebody still holds, a program's mapping of it as a rule: in no
+ * count, it was found only as the wired memory that neither the surfaces nor the GPU's buffers explained -- some 700 MB
+ * after 18 starts of Camera (17.12), the system thrashing. The place's own reference is the maker's, let go once it is
+ * the last one: looked at every MEMORY_HELD_MS for as long as there is any.
+ */
+#define MEMORY_HELD     256
+#define MEMORY_HELD_MS  1000
+static thread_call_t    gMemoryHeldLook;
+static struct {
+	IOMemoryDescriptor *    memory;
+	bool                    surface;
+} gMemoryHeld[MEMORY_HELD];
+
+/* With gSurfaceKeptLock held: what only its place here still holds, let go; how many are left */
+static unsigned
+memoryHeldSweep(void)
+{
+	unsigned left = 0;
+
+	for (unsigned i = 0; i < MEMORY_HELD; i++) {
+		if (gMemoryHeld[i].memory != NULL && gMemoryHeld[i].memory->getRetainCount() == 1) {
+			OSSafeReleaseNULL(gMemoryHeld[i].memory);
+		}
+		left += gMemoryHeld[i].memory != NULL;
+	}
+	return left;
+}
+
+static void
+memoryHeldLook(thread_call_param_t unused0 __unused, thread_call_param_t unused1 __unused)
+{
+	unsigned left;
+
+	IOLockLock(gSurfaceKeptLock);
+	left = memoryHeldSweep();
+	IOLockUnlock(gSurfaceKeptLock);
+	if (left != 0) {
+		AbsoluteTime deadline;
+
+		clock_interval_to_deadline(MEMORY_HELD_MS, kMillisecondScale, &deadline);
+		thread_call_enter_delayed(gMemoryHeldLook, deadline);
+	}
+}
+
+void
+MiniIOSurfaceMemoryBack(IOMemoryDescriptor * memory, bool surface)
+{
+	if (memory->getRetainCount() != 1 && gMemoryHeldLook != NULL) {
+		AbsoluteTime deadline;
+
+		IOLockLock(gSurfaceKeptLock);
+		(void) memoryHeldSweep();
+		for (unsigned i = 0; i < MEMORY_HELD && memory != NULL; i++) {
+			if (gMemoryHeld[i].memory == NULL) {
+				gMemoryHeld[i].memory = memory;
+				gMemoryHeld[i].surface = surface;
+				memory = NULL;
+			}
+		}
+		IOLockUnlock(gSurfaceKeptLock);
+		clock_interval_to_deadline(MEMORY_HELD_MS, kMillisecondScale, &deadline);
+		thread_call_enter_delayed(gMemoryHeldLook, deadline);
+	}
+	OSSafeReleaseNULL(memory);
+}
+
+void
+MiniIOSurfaceHeld(task_t task, uint32_t count[2], uint64_t bytes[2])
+{
+	count[0] = count[1] = 0;
+	bytes[0] = bytes[1] = 0;
+	if (gSurfaceKeptLock == NULL) {
+		return;
+	}
+	IOLockLock(gSurfaceKeptLock);
+	(void) memoryHeldSweep();
+	for (unsigned i = 0; i < MEMORY_HELD; i++) {
+		IOMemoryDescriptor * memory = gMemoryHeld[i].memory;
+		IOMemoryMap * map = NULL;
+
+		if (memory == NULL ||
+		    (task != NULL && (map = memory->createMappingInTask(task, 0, kIOMapAnywhere | kIOMapReference)) == NULL)) {
+			continue;
+		}
+		OSSafeReleaseNULL(map);
+		count[gMemoryHeld[i].surface]++;
+		bytes[gMemoryHeld[i].surface] += memory->getLength();
+	}
+	IOLockUnlock(gSurfaceKeptLock);
+}
+
 static struct {
 	IOMemoryDescriptor *            memory;
 	uint8_t *                       kernel;
@@ -354,7 +452,7 @@ surfaceMemoryBack(IOBufferMemoryDescriptor * memory)
 			return;
 		}
 	}
-	memory->release();
+	MiniIOSurfaceMemoryBack(memory, true);
 }
 
 void
@@ -428,6 +526,56 @@ MiniIOSurfaceSetScanout(uint32_t width, uint32_t height)
 		return 0;
 	}
 	gScanoutLock = IOLockAlloc();
+#if DARWIN_UM
+	/*
+	 * arch/um: the pieces are of the display's memory (osfmk/um/um_boot.h's struct um_display), Android's display's, which
+	 * the panel's plane fetches the frames from and the GPU draws into as the launcher and darwin-gpud have it -- not
+	 * the machine's, which neither can.
+	 */
+	{
+		uint64_t base = 0;
+		const uint64_t all = um_display_memory(&base);
+		uint8_t * kernel = all != 0 ? (uint8_t *) ml_io_map((vm_offset_t) base, (vm_size_t) all) : NULL;
+		/*
+		 * (a layer of SurfaceFlinger's: the memory is one buffer of Android's, a frame shown as a part of it -- each frame on
+		 * its rows, its first pixel, a page into its piece, at a row's start; and the pieces sized by the buffer's rows,
+		 * which the window server's frames of the display's size are given)
+		 */
+		const uint32_t row = um_display_row();
+		const vm_size_t rows = row != 0 && row > ((width * 4 + 255) & ~255u) ? row : ((width * 4 + 255) & ~255u);
+		const vm_size_t piece = row != 0 ? PAGE_SIZE + round_page(rows * (vm_size_t) height + 65536) : bytes;
+		uint64_t at = 0;
+
+		for (unsigned i = 0; kernel != NULL && i < SCANOUT_SLOTS; i++) {
+			while (row != 0 && (at + PAGE_SIZE) % row != 0 && at < all) {
+				at += PAGE_SIZE;
+			}
+			if (at + piece > all) {
+				break;
+			}
+			IOMemoryDescriptor * memory = IOMemoryDescriptor::withAddressRange(base + at, piece,
+			    kIODirectionInOut | kIOMemoryMapperNone, NULL);
+
+			if (memory == NULL) {
+				break;
+			}
+			gScanoutSlot[i].memory = memory;
+			gScanoutSlot[i].kernel = kernel + at;
+			gScanoutSlot[i].bytes = piece;
+			gScanoutSlot[i].holds = memory->getRetainCount();
+			gScanoutSlot[i].phys = base + at;
+			made++;
+			at += piece;
+		}
+		gScanoutRow = made != 0 ? row : 0;
+		IOLog("MiniIOSurface: scanout: %u pieces of %lu KB of the display's memory (%llu KB at %#llx) put aside for the window "
+		    "server's %ux%u frames%s\n", made, (unsigned long) (piece >> 10), (unsigned long long) (all >> 10),
+		    (unsigned long long) base, width, height, row != 0 ? ", on the rows of Android's buffer" : "");
+		gScanoutWidth = made != 0 ? width : 0;
+		gScanoutHeight = made != 0 ? height : 0;
+		return made;
+	}
+#endif
 	for (unsigned i = 0; i < SCANOUT_SLOTS; i++) {
 		uint64_t phys = 0;
 		void * kernel = NULL;
@@ -791,6 +939,22 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 		    : alignUp((uint64_t) ((width + ew - 1) / ew) * bpe, MINISURF_ROW_ALIGN);
 	}
 	/*
+	 * (arch/um, a layer of SurfaceFlinger's: a frame of the display's size is a part of Android's buffer, and its rows are
+	 * that buffer's -- where the window server asked for others, it is given the buffer's, which it reads back as any
+	 * surface's; they are as wide at least)
+	 */
+	if (gScanoutRow != 0 && wrapped == NULL && planeCount == 0 && bpe == 4 && width == gScanoutWidth &&
+	    height == gScanoutHeight && bpr != gScanoutRow && gScanoutRow >= (uint64_t) width * 4) {
+		static bool said;
+
+		if (!said) {
+			said = true;
+			IOLog("MiniIOSurface: the window server's %ux%u frames: %llu bytes a row, as Android's buffer has them "
+			    "(asked for %llu)\n", width, height, (unsigned long long) gScanoutRow, (unsigned long long) bpr);
+		}
+		bpr = gScanoutRow;
+	}
+	/*
 	 * A surface around its maker's memory gets a copy of that memory (`snapshot`, below) with four
 	 * rows to spare after it, and the GPU's side sizes its own copy of one the same way (BoardGPU.cpp
 	 * clientSurfaceBuffer): rows of the maker's bytesPerRow, which nothing above ties to the memory
@@ -848,6 +1012,13 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 		}
 	}
 
+	if (wrapped == NULL && planeCount == 0 && bpe == 4) {
+		char maker[32] = "";
+		OSString * frames = OSDynamicCast(OSString, props->getObject("IOSurfaceMemoryRegion"));
+
+		proc_selfname(maker, sizeof(maker));
+		s->displayFrame = strcmp(maker, "backboardd") == 0 && frames != NULL && frames->isEqualTo("PurpleGfxMem");
+	}
 	/* the window server's frames, the display's size: one piece below 4 GB, for the display controller (MiniIOSurfaceSetScanout) */
 	if (wrapped == NULL && planeCount == 0 && bpe == 4 && gScanoutWidth != 0 && width == gScanoutWidth && height == gScanoutHeight) {
 		char who[32] = "";
@@ -867,9 +1038,12 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 					IOLog("MiniIOSurface: scanout: piece %u let go at last: given again\n", i);
 				}
 			}
+			/* (and the GPU's buffer of it runs four rows and a page past the surface: BoardGPU.cpp surfaceBuffer) */
+			const uint64_t room = (uint64_t) PAGE_SIZE + round_page_64(round_page_64(alloc) + 4 * (uint64_t) bpr) + PAGE_SIZE;
+
 			for (unsigned i = 0; i < SCANOUT_SLOTS && s->memory == NULL; i++) {
 				if (gScanoutSlot[i].memory != NULL && !gScanoutSlot[i].busy &&
-				    gScanoutSlot[i].bytes >= (vm_size_t) PAGE_SIZE + alloc) {
+				    gScanoutSlot[i].bytes >= room) {
 					gScanoutSlot[i].busy = true;
 					s->memory = gScanoutSlot[i].memory;
 					s->memory->retain();
@@ -948,7 +1122,7 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 				return NULL;
 			}
 			memcpy(s->snapshot->getBytesNoCopy(), s->kpixels, alloc);
-			s->snapshotSeed = s->shared()->seed;
+			s->snapshotSeed = s->cpuSeed();
 		}
 	}
 
@@ -1162,6 +1336,18 @@ MiniIOSurfaceDrop(MiniIOSurface * s)
 	IOLockUnlock(gSurfaceLock);
 }
 
+void
+MiniIOSurfaceSeedForGPU(MiniIOSurface * s)
+{
+	if (s == NULL || gSurfaceLock == NULL) {
+		return;
+	}
+	IOLockLock(gSurfaceLock);
+	s->gpuSeeds++;
+	s->shared()->seed++;
+	IOLockUnlock(gSurfaceLock);
+}
+
 MiniIOSurface *
 MiniIOSurfaceCreateSimple(uint32_t width, uint32_t height, uint32_t pixelFormat)
 {
@@ -1250,6 +1436,7 @@ MiniIOSurfaceStart(IOService * provider)
 		gSurfaceTraceOf[0] = 0;
 	}
 	gSurfaceClearing = thread_call_allocate(surfaceMemoryClear, NULL);
+	gMemoryHeldLook = thread_call_allocate(memoryHeldLook, NULL);
 	root = OSTypeAlloc(IOCoreSurfaceRoot);
 	if (root == NULL || !root->init() || !root->attach(provider)) {
 		OSSafeReleaseNULL(root);
@@ -1271,7 +1458,7 @@ bool
 MiniIOSurface::refreshSnapshot(void)
 {
 	IOLockLock(snapshotLock);
-	uint32_t seed = shared()->seed;
+	uint32_t seed = cpuSeed();
 	bool changed = writers == 0 && seed != snapshotSeed;
 	if (changed) {
 		memcpy(snapshot->getBytesNoCopy(), kpixels, (size_t) info.allocSize);
