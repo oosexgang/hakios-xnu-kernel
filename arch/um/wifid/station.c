@@ -202,6 +202,17 @@ next_event(char *line, size_t room, int timeout_ms)
 	return true;
 }
 
+/* what has happened up to now, seen to before a request that waits for an event of its own */
+static void
+events_now(void)
+{
+	char line[1024];
+
+	while (next_event(line, sizeof(line), 0)) {
+		event(line);
+	}
+}
+
 /* the event's name and nothing of what follows it (a network's name may) */
 static void
 event_said(const char *line)
@@ -366,6 +377,7 @@ do_scan(uint32_t seq, const struct umw_scan *s)
 		at += snprintf(command + at, sizeof(command) - at, " ssid ");
 		hex_of(command + at, s->ssid, s->ssid_length);
 	}
+	events_now();                   /* (the end of a scan before this one is not this one's) */
 	if (control(command, reply, sizeof(reply)) < 0) {
 		return UMW_E_DOWN;
 	}
@@ -383,6 +395,8 @@ do_scan(uint32_t seq, const struct umw_scan *s)
 		} else if (strncmp(line, "CTRL-EVENT-SCAN-FAILED", 22) == 0) {
 			say("a scan failed (%.60s)\n", line);
 			return UMW_E_IO;
+		} else {
+			event(line);            /* (the network may be lost, or another access point taken, while the radio scans) */
 		}
 	}
 	if (!done) {
