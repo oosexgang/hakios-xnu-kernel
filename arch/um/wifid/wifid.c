@@ -338,12 +338,16 @@ supplicant_stop(void)
 	}
 	control_sockets_clean(true);
 	if (supplicant > 0) {
+		pid_t there = 0;
+
 		kill(supplicant, SIGTERM);
 		for (int i = 0; i < 30 && waitpid(supplicant, NULL, WNOHANG) == 0; i++) {
 			usleep(100000);
 		}
-		kill(supplicant, SIGKILL);
-		waitpid(supplicant, NULL, WNOHANG);
+		if (there == 0) {               /* (once waited for, its number may be another program's) */
+			kill(supplicant, SIGKILL);
+			waitpid(supplicant, NULL, 0);
+		}
 		supplicant = 0;
 	}
 }
@@ -390,10 +394,13 @@ supplicant_stop_stale(void)
 		}
 		say("a wpa_supplicant of a run before this one (%d) is stopped\n", pid);
 		kill(pid, SIGTERM);
-		for (int i = 0; i < 30 && kill(pid, 0) == 0; i++) {
+		bool there = true;
+		for (int i = 0; i < 30 && (there = kill(pid, 0) == 0); i++) {
 			usleep(100000);
 		}
-		kill(pid, SIGKILL);
+		if (there) {
+			kill(pid, SIGKILL);
+		}
 	}
 	closedir(d);
 }
@@ -444,6 +451,7 @@ supplicant_start(void)
 	if (chown(HOME, AID_WIFI, AID_WIFI) != 0 || chmod(HOME, 0770) != 0) {
 		say(HOME ": %s\n", strerror(errno));
 	}
+	supplicant_stop();              /* (the sockets to one that ended in the middle of a join) */
 	supplicant_stop_stale();
 	control_sockets_clean(false);
 	__system_property_get("ro.boot.wificountrycode", country);
