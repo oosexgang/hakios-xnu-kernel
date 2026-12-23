@@ -63,6 +63,7 @@ struct lnx_pollfd {
 #define UMI_DEVICES             8
 #define UMI_SLOTS               10
 #define UMI_RING                512
+#define UMI_KEPT                64              /* of it, for landings, liftings and keys: moves alone never fill it */
 #define UMI_KIND_TOUCH          1
 #define UMI_KIND_KEYS           2
 
@@ -102,7 +103,8 @@ umi_put(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 {
 	uint32_t tail = umi_tail;
 
-	if (tail - os_atomic_load(&umi_head, acquire) == UMI_RING) {
+	/* (a move not posted is made good by the next; a lifting not posted leaves a finger on the screen for good) */
+	if (tail - os_atomic_load(&umi_head, acquire) >= (type == DARWIN_TOUCH_MOVE ? UMI_RING - UMI_KEPT : UMI_RING)) {
 		umi_lost++;
 		return;
 	}
