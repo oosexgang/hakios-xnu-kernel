@@ -5,7 +5,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 OUT=${1:-$ROOT/apfs-work/apfs-wtest}
 SRC=""
-for d in ${APFS_SRC:-} "$ROOT/../kernel/overlay/bsd/miscfs/apfs"; do
+for d in ${APFS_SRC:-} "$ROOT/fs/apfs"; do
 	[ -f "$d/apfs_node.c" ] && { SRC=$d; break; }
 done
 [ -n "$SRC" ] || { echo "build-wtest.sh: no apfs_node.c (APFS_SRC=the kernel's bsd/miscfs/apfs)" >&2; exit 1; }
