@@ -106,6 +106,13 @@ IOHIDResourceDeviceUserClient::initWithTask(task_t owningTask, void * securityID
 		return false;
 	}
 	proc_selfname(fProcess, sizeof(fProcess));
+	/*
+	 * (one call at a time: made twice at once, a device and its number were made for each and one of them forgotten, and a
+	 * device taken away under a report on its way. IOUserClient.cpp reads these once the client is open.)
+	 */
+	setProperty(kIOUserClientDefaultLockingKey, kOSBooleanTrue);
+	setProperty(kIOUserClientDefaultLockingSetPropertiesKey, kOSBooleanTrue);
+	setProperty(kIOUserClientDefaultLockingSingleThreadExternalMethodKey, kOSBooleanTrue);
 	return true;
 }
 
@@ -176,24 +183,34 @@ IOHIDResourceDeviceUserClient::clientMemoryForType(UInt32 type, IOOptionBits * o
 	return kIOReturnSuccess;
 }
 
-/* a structure input: in the message, or (over 4 KB) a memory descriptor, read into a buffer of ours */
+/*
+ * a structure input: in the message, or (over 4 KB) a memory descriptor, read into a buffer of ours. `room`: what the buffer
+ * is freed with. (Its size was worked out again from the descriptor for that, and one of 4 GB and 100 bytes, whose length in
+ * 32 bits is 100, was allocated as 101 bytes and freed as 4 GB.)
+ */
 static uint8_t *
-structureInput(IOExternalMethodArguments * args, uint32_t * length, bool terminate)
+structureInput(IOExternalMethodArguments * args, uint32_t * length, vm_size_t * room, bool terminate)
 {
-	uint32_t n = args->structureInputDescriptor != NULL ? (uint32_t) args->structureInputDescriptor->getLength() :
+	const uint64_t size = args->structureInputDescriptor != NULL ? args->structureInputDescriptor->getLength() :
 	    args->structureInputSize;
+	const uint32_t n = (uint32_t) size;
 	uint8_t * bytes;
 
-	if (n == 0 || n > 64 * 1024 || (bytes = (uint8_t *) IOMallocData(n + 1)) == NULL) {
+	if (size == 0 || size > 64 * 1024 || (bytes = (uint8_t *) IOMallocData(n + 1)) == NULL) {
 		return NULL;
 	}
+	*room = n + 1;
 	if (args->structureInputDescriptor != NULL) {
-		if (args->structureInputDescriptor->prepare() != kIOReturnSuccess) {
-			IOFreeData(bytes, n + 1);
+		bool read = false;
+
+		if (args->structureInputDescriptor->prepare() == kIOReturnSuccess) {
+			read = args->structureInputDescriptor->readBytes(0, bytes, n) == n;
+			args->structureInputDescriptor->complete();
+		}
+		if (!read) {
+			IOFreeData(bytes, *room);
 			return NULL;
 		}
-		args->structureInputDescriptor->readBytes(0, bytes, n);
-		args->structureInputDescriptor->complete();
 	} else {
 		memcpy(bytes, args->structureInput, n);
 	}
@@ -206,6 +223,7 @@ IOReturn
 IOHIDResourceDeviceUserClient::create(IOExternalMethodArguments * args)
 {
 	uint32_t length = 0;
+	vm_size_t room = 0;
 	uint8_t * xml;
 	OSObject * parsed;
 	OSDictionary * properties;
@@ -215,7 +233,7 @@ IOHIDResourceDeviceUserClient::create(IOExternalMethodArguments * args)
 	if (fID != 0) {
 		return kIOReturnBusy;
 	}
-	if ((xml = structureInput(args, &length, true)) == NULL) {
+	if ((xml = structureInput(args, &length, &room, true)) == NULL) {
 		return kIOReturnBadArgument;
 	}
 	parsed = OSUnserializeXML((const char *) xml, length, &error);
@@ -225,8 +243,7 @@ IOHIDResourceDeviceUserClient::create(IOExternalMethodArguments * args)
 		    error != NULL ? error->getCStringNoCopy() : "not a dictionary");
 		OSSafeReleaseNULL(error);
 		OSSafeReleaseNULL(parsed);
-		IOFreeData(xml, args->structureInputDescriptor != NULL ? args->structureInputDescriptor->getLength() + 1 :
-		    args->structureInputSize + 1);
+		IOFreeData(xml, room);
 		return kIOReturnBadArgument;
 	}
 	{
@@ -246,24 +263,22 @@ IOHIDResourceDeviceUserClient::create(IOExternalMethodArguments * args)
 		    product, descriptor != NULL ? descriptor->getLength() : 0, length);
 	}
 	parsed->release();
-	IOFreeData(xml, args->structureInputDescriptor != NULL ? args->structureInputDescriptor->getLength() + 1 :
-	    args->structureInputSize + 1);
+	IOFreeData(xml, room);
 	return kIOReturnSuccess;
 }
 
 IOReturn
 IOHIDResourceDeviceUserClient::handleReport(IOExternalMethodArguments * args)
 {
-	uint32_t length = 0, size;
+	uint32_t length = 0;
+	vm_size_t room = 0;
 	uint64_t time = args->scalarInputCount >= 1 && args->scalarInput[0] != 0 ? args->scalarInput[0] : mach_absolute_time();
 	uint8_t * report;
 
 	if (fID == 0) {
 		return kIOReturnNotReady;
 	}
-	size = args->structureInputDescriptor != NULL ? (uint32_t) args->structureInputDescriptor->getLength() :
-	    args->structureInputSize;
-	if ((report = structureInput(args, &length, false)) == NULL) {
+	if ((report = structureInput(args, &length, &room, false)) == NULL) {
 		return kIOReturnBadArgument;
 	}
 	darwin_hid_post(DARWIN_HID_REPORT, fID, time, report, length);
@@ -271,7 +286,7 @@ IOHIDResourceDeviceUserClient::handleReport(IOExternalMethodArguments * args)
 		darwin_tl("hid: device %u: a report of %u bytes (%02x %02x %02x ...)\n", fID, length, report[0],
 		    length > 1 ? report[1] : 0, length > 2 ? report[2] : 0);
 	}
-	IOFreeData(report, size + 1);
+	IOFreeData(report, room);
 	return kIOReturnSuccess;
 }
 
