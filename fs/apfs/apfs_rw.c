@@ -1250,6 +1250,26 @@ apfs_rw_getattr(struct vnop_getattr_args *ap)
 	return 0;
 }
 
+/* ---- the page cache ---- */
+
+/*
+ * The file VP grows from SIZE to END: what the page cache holds in its last page behind SIZE made zeroes, since that is
+ * the file's from now on. A mapping can have written there (the page is mapped whole). Not in memory, there is nothing
+ * to do: on the disk a file's last block ends in zeroes, and what follows it is a hole.
+ */
+static int
+rw_zero_tail(vnode_t vp, off_t size, off_t end, int ioflag)
+{
+	if ((size & PAGE_MASK_64) == 0 || end <= size ||
+	    ubc_page_op(vp, size & ~(off_t)PAGE_MASK_64, 0, NULL, NULL) != KERN_SUCCESS) {
+		return 0;
+	}
+	return cluster_write(vp, NULL, size, MIN(end, (off_t)round_page_64(size)), size, (off_t)0,
+	    (ioflag & ~(IO_TAILZEROFILL | IO_NOZEROVALID | IO_NOZERODIRTY)) | IO_HEADZEROFILL);
+}
+
+/* ---- attributes, changed ---- */
+
 static uint64_t
 ns_of(struct timespec ts)
 {
@@ -1281,6 +1301,8 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 		if (size < old) {
 			/* the pages past the new end go first (their blocks are given back below) */
 			(void)ubc_setsize(vp, (off_t)size);
+		} else if ((error = rw_zero_tail(vp, (off_t)old, (off_t)size, 0)) != 0) {
+			return error;
 		}
 		rw_lock(rm);
 		if ((error = rw_may_change(rm, 0, false)) == 0) {
@@ -1425,10 +1447,12 @@ apfs_rw_write(struct vnop_write_args *ap)
 	off = uio_offset(uio);
 	end = off + uio_resid(uio);
 	lflag = ap->a_ioflag & ~(IO_TAILZEROFILL | IO_HEADZEROFILL | IO_NOZEROVALID | IO_NOZERODIRTY);
-	if (off > size) {
-		lflag |= IO_HEADZEROFILL;       /* (from the old end to where the write begins: zeroes) */
-	}
-	{
+	/*
+	 * Past the old end: zeroes to the end of its last page, and from the beginning of the write's first page to the write,
+	 * which cluster_write does by itself. What lies between is a hole. (With IO_HEADZEROFILL cluster_write would make
+	 * every page of it, and each would take its blocks: a byte a gigabyte on filled the volume.)
+	 */
+	if ((error = rw_zero_tail(vp, size, off, lflag)) == 0) {
 		uint64_t t0 = mach_absolute_time();
 
 		error = cluster_write(vp, uio, size, MAX(size, end), size, (off_t)0, lflag);
