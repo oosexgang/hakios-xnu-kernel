@@ -433,17 +433,23 @@ fb_dumper(void *arg)
 			display_picture(dump_display, picture);
 		}
 		const uint8_t *from = picture != NULL ? picture : dump_fb;
-		if (fd >= 0) {
-			size_t done = 0;
-			while (done < dump_bytes) {
-				const ssize_t n = write(fd, from + done, dump_bytes - done);
-				if (n <= 0) {
-					break;
-				}
-				done += (size_t)n;
+		size_t done = 0;
+		while (fd >= 0 && done < dump_bytes) {
+			const ssize_t n = write(fd, from + done, dump_bytes - done);
+			if (n <= 0) {
+				break;
 			}
+			done += (size_t)n;
+		}
+		if (fd >= 0) {
 			close(fd);
+		}
+		/* (all of it or none: a disk that is full leaves no picture that ends half way down) */
+		if (done == dump_bytes) {
 			(void)rename("fb.bgra.part", "fb.bgra");
+		} else {
+			say("umk: fb.req: the picture could not be written: %s\n", strerror(errno));
+			(void)unlink("fb.bgra.part");
 		}
 		free(picture);
 		(void)unlink("fb.req");
