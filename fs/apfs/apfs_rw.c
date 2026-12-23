@@ -506,7 +506,11 @@ rw_commit(struct apfs_rwmount *rm, bool push)
 	/* the writes, without the lock */
 	error = l != NULL ? apfs_w_io_write(&rm->rm_dev, rm->rm_w.bs, l) : 0;
 	rw_lock_at(rm, "rw_commit (after the writes)");
-	apfs_w_io_done(&rm->rm_w, l, error);
+	{
+		int e = apfs_w_io_done(&rm->rm_w, l, error);
+
+		error = error != 0 ? error : e;
+	}
 	if (error != 0) {
 		rm->rm_broken = true;
 		rm->rm_broken_why = "a commit's writes";

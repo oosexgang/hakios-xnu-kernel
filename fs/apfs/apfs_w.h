@@ -216,12 +216,13 @@ int apfs_w_commit(struct apfs_w *w);
 /*
  * Deferred commits on or off; a deferred commit's writes taken (NULL: none), written, and said to be done. apfs_w_io_write
  * reads the descriptor ring first, and writes nothing (EBUSY) when another writer has made a checkpoint live since
- * (struct apfs_wlive).
+ * (struct apfs_wlive). Said to be done without an error, what that transaction freed is free at once, for the one that
+ * is open; an error of apfs_w_io_done is the bitmaps' (nothing may be committed after it).
  */
 void apfs_w_set_deferred(struct apfs_w *w, bool on);
 struct apfs_wiolist *apfs_w_take_io(struct apfs_w *w);
 int apfs_w_io_write(const struct apfs_dev *dev, uint32_t bs, const struct apfs_wiolist *l);
-void apfs_w_io_done(struct apfs_w *w, struct apfs_wiolist *l, int err);
+int apfs_w_io_done(struct apfs_w *w, struct apfs_wiolist *l, int err);
 
 /* A virtual object identifier, from the container's nx_next_oid */
 uint64_t apfs_w_next_oid(struct apfs_w *w);

@@ -1733,13 +1733,20 @@ apfs_w_io_write(const struct apfs_dev *dev, uint32_t bs, const struct apfs_wioli
 	return err;
 }
 
-void
+int
 apfs_w_io_done(struct apfs_w *w, struct apfs_wiolist *l, int err)
 {
-	if (l != NULL && err == 0 && l->xid > w->durable) {
+	const bool newer = l != NULL && err == 0 && l->xid > w->durable;
+
+	if (newer) {
 		w->durable = l->xid;
 	}
 	io_free(l, w->bs);
+	/*
+	 * The blocks it freed, now. The commit gave back only those of the transactions before it, and with nothing
+	 * changed after it there is no other commit to give back its own: a volume emptied stayed full.
+	 */
+	return newer ? fq_flush(w, APFS_SFQ_MAIN) : 0;
 }
 
 int
