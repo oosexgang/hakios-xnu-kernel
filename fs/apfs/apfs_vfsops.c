@@ -169,12 +169,22 @@ apfs_device_held(dev_t rdev)
  */
 extern vnode_t rootvnode;
 
+/*
+ * Whether a mount is one of this layer's, whose private data is a struct apfs_mount: a volume mounted to be written is
+ * called "apfs" too, and its mount and its nodes are other structures (apfs_rw.h).
+ */
+static bool
+apfs_mount_is_ours(mount_t mp)
+{
+	return mp != NULL && strcmp(vfs_statfs(mp)->f_fstypename, "apfs") == 0 && !apfs_rw_owns(mp) && vfs_fsprivate(mp) != NULL;
+}
+
 static struct apfs_mount *
 apfs_stats_mount(void)
 {
 	mount_t mp = rootvnode != NULLVP ? vnode_mount(rootvnode) : NULL;
 
-	if (mp != NULL && strcmp(vfs_statfs(mp)->f_fstypename, "apfs") == 0 && vfs_fsprivate(mp) != NULL) {
+	if (apfs_mount_is_ours(mp)) {
 		return vfs_fsprivate(mp);
 	}
 	return apfs_the_mount;
@@ -687,8 +697,7 @@ apfs_sysctl_synthetic SYSCTL_HANDLER_ARGS
 		if (error) {
 			return error;
 		}
-		if (vnode_vtype(tvp) != VDIR || vnode_mount(tvp) == NULL ||
-		    strcmp(vfs_statfs(vnode_mount(tvp))->f_fstypename, "apfs") != 0) {
+		if (vnode_vtype(tvp) != VDIR || !apfs_mount_is_ours(vnode_mount(tvp))) {
 			vnode_put(tvp);
 			return ENOTDIR;
 		}
@@ -722,8 +731,7 @@ apfs_sysctl_synthetic SYSCTL_HANDLER_ARGS
 	if (error) {
 		goto out;
 	}
-	if (vnode_vtype(dvp) != VDIR || vnode_mount(dvp) == NULL ||
-	    strcmp(vfs_statfs(vnode_mount(dvp))->f_fstypename, "apfs") != 0 ||
+	if (vnode_vtype(dvp) != VDIR || !apfs_mount_is_ours(vnode_mount(dvp)) ||
 	    (tvp != NULLVP && vnode_mount(tvp) != vnode_mount(dvp))) {
 		vnode_put(dvp);
 		error = ENOTSUP;
