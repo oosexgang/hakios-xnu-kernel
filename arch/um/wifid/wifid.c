@@ -498,6 +498,7 @@ supplicant_start(void)
 		}
 		usleep(100000);
 	}
+	control_new();
 	if (command_socket < 0 || (event_socket = control_open("e")) < 0) {
 		say("the wpa_supplicant's control interface is not there after 10 s\n");
 		supplicant_said();

@@ -34,6 +34,7 @@ bool hal_up(void);
 /* ---- station.c: the wpa_supplicant's control interface, and the kernel's requests answered by it ---- */
 extern bool joined;
 
+void control_new(void);
 int control(const char *command, char *reply, size_t room);
 bool control_ok(const char *command);
 bool next_event(char *line, size_t room, int timeout_ms);

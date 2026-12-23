@@ -24,22 +24,64 @@
 
 /* ---- the control interface ---------------------------------------------------------------------------------------- */
 
-/* a command on the control interface, its reply into REPLY (NUL-ended); its length, or -1 */
-int
-control(const char *command, char *reply, size_t room)
+/*
+ * The next answer on the control interface into REPLY (NUL-ended): its length, or -1 when none comes. The interface has no
+ * numbers to tell one command's answer from another's: they come in the order of the commands. One that came too late would be
+ * read as the next command's, that one's as the one's after, and so for good. So after a wait in vain the next command goes out
+ * only behind a PING whose PONG has come: every answer before that is an old one.
+ */
+static bool behind;
+
+static int
+answer(char *reply, size_t room)
 {
 	struct pollfd p = { .fd = command_socket, .events = POLLIN };
 	ssize_t n;
 
-	if (command_socket < 0 || send(command_socket, command, strlen(command), 0) < 0) {
-		return -1;
-	}
 	if (poll(&p, 1, CONTROL_WAIT_MS) != 1 || (n = recv(command_socket, reply, room - 1, 0)) < 0) {
 		reply[0] = 0;
+		behind = true;
 		return -1;
 	}
 	reply[n] = 0;
 	return (int)n;
+}
+
+/* a command on the control interface, its reply into REPLY (NUL-ended); its length, or -1 */
+int
+control(const char *command, char *reply, size_t room)
+{
+	int n;
+
+	reply[0] = 0;
+	if (command_socket < 0) {
+		return -1;
+	}
+	if (behind) {
+		if (send(command_socket, "PING", 4, 0) < 0) {
+			return -1;
+		}
+		do {
+			if (answer(reply, room) < 0) {
+				return -1;
+			}
+		} while (strncmp(reply, "PONG", 4) != 0);
+		behind = false;
+	}
+	if (send(command_socket, command, strlen(command), 0) < 0) {
+		return -1;
+	}
+	do {
+		n = answer(reply, room);
+	} while (n >= 4 && strncmp(reply, "PONG", 4) == 0);     /* (of a PING before, that was not waited for either) */
+	return n;
+}
+
+/* a new wpa_supplicant's: nothing is owed on it */
+void
+control_new(void)
+{
+	behind = false;
 }
 
 bool
