@@ -84,6 +84,7 @@ installed is left out, and said.
 | `servreg_test.c` | The service registry's locator (`drivers/soc/servreg.c`) | The table out of the firmware's description files, one not of the shape, one cut short, more services than there is room for; a question with two answers, with none, with no name in it, one this does not know; every domain of a full table in one answer. |
 | `ipa_qmi_test.c` | The IPA's handshake with the modem (`drivers/modem/ipa_qmi.c`) | The request to initialize byte for byte, with and without the switches that change it; a late answer to the one before, a refusal, the modem's service gone and back; the indication sent once and only when both sides are ready; the filter rules' ids, and rules of another shape. |
 | `ipa_firmware_test.c` | The IPA made ready before the modem starts (`drivers/modem/ipa_firmware.c`), against a model of its registers, its memory and the SMMU's | No register touched with its clock off; its local memory zeroed to its end and no further, the canaries in their places; each way the load can fail, and nothing left on; its two streams through one context; the way back to the loader, without a lock. |
+| `apfs_rw_test.sh`, `apfs_rw_test.c` | APFS mounted to be written (`fs/apfs/apfs_rw*.c` and the writer under them), compiled as the kernel has it, over a disk in memory of `fakevfs/` that begins as an empty volume of `mkapfs.py`'s | Files with holes, cut and grown with a mapping on them; names moved, exchanged, linked; files removed while open; attributes to 1 MB; clones of files and trees; a volume filled and emptied; 40000 small writes; O_SYNC; each write of an fsync failing in turn, once or for good; the pageout daemon with the lock held; 12000 steps at random beside what each file must hold; and 60 times the power gone, with any part of what was not flushed on the disk. What every scenario leaves has to be whole to Apple's `fsck_apfs` as well, on a Mac. |
 | `ramfs_test.c` | The file system in memory (`fs/ramfs/`), unchanged, against the kernel's file system layer of `fakevfs/` | Files with holes, cut, grown to 32 GB and out of room; a mapping and `read()` seeing each other's writes; names moved, exchanged, linked, 20000 of them in a directory; a directory read while it is emptied; attributes past 32 KB; clones of files and trees; directories 5000 deep; and 60000 steps at random beside what each file must hold. After each, what the volume says is in use is counted again and every byte must come back. |
 | `ipa_driver_test.c` | This processor's data path through the IPA (`drivers/modem/ipa.c`), unchanged, against a model of the GSI's channels and event rings | The rings and tables as the hardware is told of them; packets sent and received through rings that fill and wrap; QMAP lengths that do not fit; events for nothing that was asked for, and events that were lost; no register read once it is stopped, no lock on a panic's way out; each way the setup can fail. |
 | `nas_test.c` | The QMI NAS parser (`drivers/modem/nas.c`), compiled as it is, given the serving system's answer as the modem sends it | The network's name (TLV 0x10) as it was sent, cut to what is kept; an escape, a line's end, a byte of UTF-8 or DEL in it a '?', and a zero the end of it, before it reaches the log or `kern.darwin.cellular_operator`. |
@@ -208,9 +209,12 @@ the test puts a model of the registers. A driver's `/dev` node is read and writt
 (`fake_dev_read()`, `fake_dev_write()`). The file that is tested is the file the kernel compiles.
 
 `fakevfs/` is the same for a file system: the kernel's vnodes, page cache, page lists and memory, as far as `fs/ramfs`
-asks for them, and stricter than a stand-in has to be. It stops the test where the kernel would panic or where only a
-phone would show it: memory given back with another size than it was asked for, more than 32 KB asked for with
-`Z_NOFAIL`, a wait for memory with a lock held that the pageout daemon takes, a vnode let go of twice.
+and the writable half of `fs/apfs` ask for them, and stricter than a stand-in has to be. It stops the test where the
+kernel would panic or where only a phone would show it: memory given back with another size than it was asked for, more
+than 32 KB asked for with `Z_NOFAIL`, a wait for memory with a lock held that the pageout daemon takes, a vnode let go
+of twice, a lock taken by the thread that has it. Under it lies a disk in memory (`struct fake_disk`), which can fail a
+write and, when the power goes (`fake_disk_crash()`), keeps of what was not flushed whatever chance says. What a
+program does with files is in `calls.h`, the same for the tests of both file systems.
 
 The models that several tests use are headers:
 

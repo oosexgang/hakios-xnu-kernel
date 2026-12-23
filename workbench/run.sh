@@ -157,6 +157,7 @@ job "place_kernel_test (kernel/host/llvm/place-kernel.py: the kernel ld64.lld li
 
 job "apfs_image_test (images of tools/apfs/mkapfs.py read back by the kernel's reader, and the drivers' firmware lookup in them)" \
 	"$HERE/apfs_image_test.sh"
+job "apfs_rw_test (APFS written by the kernel's own code over a disk in memory, and fsck_apfs on what it leaves)" "$HERE/apfs_rw_test.sh"
 
 qmi() { "$HERE/qmi/run.sh" 2>&1 | grep -v "said once"; }
 job "qmi (drivers/soc/qmi.c under the sanitizers)" qmi
