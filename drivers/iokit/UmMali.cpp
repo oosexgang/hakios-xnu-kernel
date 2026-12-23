@@ -934,6 +934,10 @@ maliWait(uint32_t seq, uint32_t ms, bool faults)
 	if (seq == 0) {
 		return kIOReturnSuccess;
 	}
+	if ((int32_t) (seq - um_mali_last()) > 0) {
+		/* (never given to the GPU, never done: a wait has one of gpud's channels, and few of these have them all) */
+		return kIOReturnBadArgument;
+	}
 	if (!um_mali_done(seq)) {
 		gMaliStat.waits++;
 		if (ms == 0 || !um_mali_wait(seq, ms)) {
