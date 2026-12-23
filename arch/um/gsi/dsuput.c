@@ -93,6 +93,10 @@
 #define SLOT META "dsu/"
 #define USERDATA "/dev/block/by-name/userdata"
 #define CHUNK (4u << 20)
+#ifndef USERDATA_LEAST
+#define USERDATA_LEAST 1024u            /* MB: the least -u and -g take (workbench/dsuput_test.c: less) */
+#endif
+#define USERDATA_MOST (1u << 30)
 
 /* liblp's format (system/core/fs_mgr/liblp/include/liblp/metadata_format.h), version 10.0 as libfiemap writes it */
 #define LP_GEOMETRY_MAGIC 0x616c4467u
@@ -286,6 +290,18 @@ fail(int err, const char *fmt, ...)
 }
 #define die(...) fail(0, __VA_ARGS__)
 #define pdie(...) fail(errno, __VA_ARGS__)
+
+/* a number of the command line's, digits alone (strtoull takes "-1" too, for the largest there is); 0 if it is none */
+static uint64_t
+number(const char *text)
+{
+	char *end;
+	unsigned long long n;
+
+	errno = 0;
+	n = strtoull(text, &end, 10);
+	return text[0] >= '0' && text[0] <= '9' && *end == 0 && errno == 0 ? n : 0;
+}
 
 /* killed mid-way (adb's session gone, ^C): what it had written goes, as on a failure */
 static void
@@ -1534,15 +1550,14 @@ main(int argc, char **argv)
 {
 	uint64_t userdata_mb = 4096, grow_mb = 0, size;
 	int opt, remove = 0, again = 0, in;
-	char *end;
 	const char *patch = NULL;
 
 	while ((opt = getopt(argc, argv, "erg:p:u:")) != -1) {
 		switch (opt) {
 		case 'g':
-			grow_mb = strtoull(optarg, &end, 10);
-			if (*end != 0 || grow_mb < 1024 || grow_mb > (1ULL << 30)) {
-				die("-g: at least 1024 (MB)");
+			grow_mb = number(optarg);
+			if (grow_mb < USERDATA_LEAST || grow_mb > USERDATA_MOST) {
+				die("-g: at least %u (MB)", USERDATA_LEAST);
 			}
 			break;
 		case 'p':
@@ -1555,9 +1570,9 @@ main(int argc, char **argv)
 			remove = 1;
 			break;
 		case 'u':
-			userdata_mb = strtoull(optarg, &end, 10);
-			if (*end != 0 || userdata_mb < 1024) {
-				die("-u: at least 1024 (MB)");
+			userdata_mb = number(optarg);
+			if (userdata_mb < USERDATA_LEAST || userdata_mb > USERDATA_MOST) {
+				die("-u: at least %u (MB)", USERDATA_LEAST);
 			}
 			break;
 		default:
@@ -1591,10 +1606,7 @@ main(int argc, char **argv)
 		size = (uint64_t)st.st_size;
 	} else if (argc - optind == 2 && strcmp(argv[optind], "-") == 0) {
 		in = 0;
-		size = strtoull(argv[optind + 1], &end, 10);
-		if (*end != 0) {
-			usage();
-		}
+		size = number(argv[optind + 1]);
 	} else {
 		usage();
 	}
@@ -1614,7 +1626,7 @@ main(int argc, char **argv)
 
 	uint64_t want = size + (userdata_mb << 20);
 	uint64_t free_ = (uint64_t)fs.f_bavail * fs.f_bsize, spare = spare_room(&fs);
-	if (free_ < want + spare) {
+	if (size > free_ || free_ < want + spare) {
 		die("/data has %llu MB free: %llu MB are needed, with %llu MB left over", (unsigned long long)(free_ >> 20),
 		    (unsigned long long)(want >> 20), (unsigned long long)(spare >> 20));
 	}
