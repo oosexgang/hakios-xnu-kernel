@@ -438,7 +438,15 @@ do_join(uint32_t seq, const struct umw_join *j)
 	leaving = true;
 	control_ok("DISCONNECT");
 	control_ok("REMOVE_NETWORK all");
-	joined = leaving = false;
+	/*
+	 * (what is still to be read is the network's before: Android's wpa_supplicant says CTRL-EVENT-CONNECTED on every
+	 * SIGNAL_POLL too, and one of those would be taken for this join's)
+	 */
+	joined = false;
+	events_now();
+	leaving = false;
+	memset(&current, 0, sizeof(current));
+	memset(joined_bssid, 0, sizeof(joined_bssid));
 	if (control("ADD_NETWORK", reply, sizeof(reply)) <= 0 || (id = strtol(reply, NULL, 10)) < 0 || !isdigit((unsigned char)reply[0])) {
 		return UMW_E_IO;
 	}
