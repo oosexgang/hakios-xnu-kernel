@@ -1935,6 +1935,20 @@ outside(MiniIOSurface * s, const char * what)
 }
 
 /*
+ * Whether a span of a layer's source, `at` and `length` long, is one of the `size` pixels its surface says it is. Added up in
+ * 64 bits, and no further than 2^24 pixels, so that what is worked out from it stays within 32 bits, and within 64 where it is
+ * multiplied by a panelSpan() (sample_at()). (No surface is that large: MiniIOSurface.cpp's MINISURF_MAX_DIMENSION. In 32 bits
+ * the rows read hung on that alone: one of 2^31 rows had a negative last row here, which holds() can take for one inside.)
+ */
+static bool
+layerSpan(int32_t at, int32_t length, uint32_t size)
+{
+	const uint64_t end = (uint64_t) (uint32_t) at + (uint32_t) length;
+
+	return at >= 0 && length > 0 && end <= size && end <= 1u << 24;
+}
+
+/*
  * A span of a layer's destination on the display, `at` and `length` long, as a span of the panel, [*p0, *p1). Worked out in
  * 64 bits, and a span more than 2^30 pixels off is not drawn: what is worked out from it (x - px0, px1 - px0) stays within
  * 32 bits, where a span of the client's numbers wrapped round onto the panel in 32 bits would read past the layer's rows
@@ -1995,7 +2009,7 @@ IOMobileFramebuffer::drawYUV(MiniIOSurface * s, const int32_t * src, const int32
 			    dw, dh);
 		}
 	}
-	if (sx < 0 || sy < 0 || (uint32_t) (sx + sw) > luma->width || (uint32_t) (sy + sh) > luma->height) {
+	if (!layerSpan(sx, sw, luma->width) || !layerSpan(sy, sh, luma->height)) {
 		return false;
 	}
 	/* (the luma rows read, and the chroma rows -- half as many, the last one again past its height -- in the surface's memory) */
@@ -2067,7 +2081,7 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 		dw = (int32_t) fDisplayWidth;
 		dh = (int32_t) fDisplayHeight;
 	}
-	if (sx < 0 || sy < 0 || (uint32_t) (sx + sw) > s->info.width || (uint32_t) (sy + sh) > s->info.height) {
+	if (!layerSpan(sx, sw, s->info.width) || !layerSpan(sy, sh, s->info.height)) {
 		return;
 	}
 	/* (the rows read are in the surface's memory: its last row's last pixel, four bytes a pixel, is) */
