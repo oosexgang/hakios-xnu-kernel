@@ -1071,7 +1071,7 @@ apfs_mount_common(mount_t mp, vnode_t devvp, vfs_context_t ctx, uint32_t contain
 			}
 			nx_size = bc * bs;
 			if (bs < 4096 || bc == 0 || bc > UINT64_MAX / bs || (nx_size % devblock) != 0 ||
-			    (devsize != 0 && dc->dc_base + nx_size > devsize)) {
+			    (devsize != 0 && nx_size > devsize - dc->dc_base)) {
 				printf("apfs: container %u: %llu blocks of %u do not fit the device\n", i,
 				    (unsigned long long)bc, bs);
 				error = EINVAL;
