@@ -2,6 +2,7 @@
 #ifndef FAKE_SYS_PRCTL_H
 #define FAKE_SYS_PRCTL_H
 
+#define PR_SET_PDEATHSIG 1
 #define PR_SET_NAME     15
 static inline int
 prctl(int option, ...)

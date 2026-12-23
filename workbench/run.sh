@@ -310,6 +310,10 @@ um_haptic_test() {
 	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_haptic_test" "$HERE/um_haptic_test.c" && "$WORK/um_haptic_test"
 }
 job "um_haptic_test (host$SANITIZED)" um_haptic_test
+um_display_test() {
+	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_display_test" "$HERE/um_display_test.c" && "$WORK/um_display_test"
+}
+job "um_display_test (host$SANITIZED)" um_display_test
 # ... and the stub's, which every process of the system starts as (arch/um/stub)
 um_stub_map_test() {
 	"${UMK[@]}" -o "$WORK/um_stub_map_test" "$HERE/um_stub_map_test.c" && "$WORK/um_stub_map_test"
