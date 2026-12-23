@@ -571,14 +571,14 @@ spareThread(void * parameter __unused, wait_result_t result __unused)
 
 			mapped = phys != 0 && darwin_gpu_map(address + offset, phys, false);
 			if (mapped && ((offset >> 12) + 1) % GPU_SPARE_RUN == 0 && offset + 4096 < size) {
-				darwin_gpu_mapped();
+				/* (the lock let go: the GPU elsewhere, arch/um, takes what has come so far as a buffer of its own) */
+				mapped = darwin_gpu_mapped();
 				IOLockUnlock(gGPULock);
 				IOLockLock(gGPULock);
-				mapped = darwin_gpu_ready();
+				mapped = mapped && darwin_gpu_ready();
 			}
 		}
-		if (mapped) {
-			darwin_gpu_mapped();
+		if (mapped && darwin_gpu_mapped()) {
 			slot->memory = memory;
 			slot->address = address;
 			gSpareMade++;
