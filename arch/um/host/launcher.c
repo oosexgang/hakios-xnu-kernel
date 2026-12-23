@@ -72,7 +72,6 @@
 #include <sys/syscall.h>
 #include <sys/system_properties.h>
 #include <time.h>
-#include <ucontext.h>
 #include <unistd.h>
 
 #include "um_boot.h"
@@ -92,6 +91,8 @@
 
 #include "clock.h"
 #include "display.h"
+#include "fault.h"
+#include "image.h"
 #include "input.h"
 #include "midr.h"
 #include "screen.h"
@@ -111,28 +112,6 @@
 #define GNSS_FD         122                     /* the kernel's end of the GNSS receiver's host's socket */
 #define SENSORS_FD      121                     /* the kernel's end of the sensors' host's socket */
 #define BT_FD           120                     /* the kernel's end of the Bluetooth controller's host's socket */
-
-/* --- Mach-O (mach-o/loader.h, mach-o/nlist.h) -------------------------------------------- */
-
-#define MH_MAGIC_64     0xFEEDFACFu
-#define LC_SYMTAB       0x2
-#define LC_UNIXTHREAD   0x5
-#define LC_SEGMENT_64   0x19
-
-struct mach_header_64 { uint32_t magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, reserved; };
-struct load_command { uint32_t cmd, cmdsize; };
-struct segment_command_64 {
-	uint32_t cmd, cmdsize; char segname[16];
-	uint64_t vmaddr, vmsize, fileoff, filesize;
-	uint32_t maxprot, initprot, nsects, flags;
-};
-struct section_64 {
-	char sectname[16], segname[16];
-	uint64_t addr, size;
-	uint32_t offset, align, reloff, nreloc, flags, reserved1, reserved2, reserved3;
-};
-struct symtab_command { uint32_t cmd, cmdsize, symoff, nsyms, stroff, strsize; };
-struct nlist_64 { uint32_t n_strx; uint8_t n_type, n_sect; uint16_t n_desc; uint64_t n_value; };
 
 /* --- boot_args (pexpert/pexpert/arm64/boot.h) ------------------------------------------- */
 
@@ -634,193 +613,6 @@ build_device_tree(struct dt *w, uint64_t ram_size, unsigned ncpus)
 
 	dt_end(w);
 	return (uint32_t)(w->cur - w->base);
-}
-
-/* --- the kernel's symbols, for a fault's report ----------------------------------------- */
-
-struct sym { uint64_t addr; const char *name; };
-static struct sym *syms;
-static size_t nsyms;
-static uint64_t text_lo, text_hi, static_lo, static_hi;
-
-static int
-sym_cmp(const void *a, const void *b)
-{
-	const struct sym *x = a, *y = b;
-
-	return x->addr < y->addr ? -1 : x->addr > y->addr;
-}
-
-static void
-load_symbols(const uint8_t *image, const struct symtab_command *st)
-{
-	const struct nlist_64 *nl = (const void *)(image + st->symoff);
-	const char *strs = (const char *)(image + st->stroff);
-
-	syms = calloc(st->nsyms, sizeof(*syms));
-	for (uint32_t i = 0; i < st->nsyms; i++) {
-		if ((nl[i].n_type & 0xe0) == 0 && (nl[i].n_type & 0x0e) == 0x0e && nl[i].n_strx < st->strsize) {
-			syms[nsyms].addr = nl[i].n_value;
-			syms[nsyms].name = strs + nl[i].n_strx;
-			nsyms++;
-		}
-	}
-	qsort(syms, nsyms, sizeof(*syms), sym_cmp);
-}
-
-/* (no libc in what follows: the kernel has the thread pointer, and Bionic's errno lives behind it) */
-static long
-raw_write(int fd, const void *buf, size_t n)
-{
-	register long x8 __asm__("x8") = SYS_write;
-	register long x0 __asm__("x0") = fd;
-	register long x1 __asm__("x1") = (long)buf;
-	register long x2 __asm__("x2") = (long)n;
-
-	__asm__ volatile ("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory");
-	return x0;
-}
-
-static __attribute__((noreturn)) void
-raw_exit(int code)
-{
-	register long x8 __asm__("x8") = SYS_exit_group;
-	register long x0 __asm__("x0") = code;
-
-	__asm__ volatile ("svc #0" :: "r"(x8), "r"(x0) : "memory");
-	__builtin_unreachable();
-}
-
-static void
-out(const char *s)
-{
-	size_t n = 0;
-
-	while (s[n]) {
-		n++;
-	}
-	raw_write(2, s, n);
-}
-
-static void
-out_hex(uint64_t v)
-{
-	char b[19] = "0x";
-
-	for (int i = 0; i < 16; i++) {
-		b[2 + i] = "0123456789abcdef"[(v >> (60 - 4 * i)) & 15];
-	}
-	b[18] = 0;
-	out(b);
-}
-
-static void
-out_sym(uint64_t pc)
-{
-	size_t lo = 0, hi = nsyms;
-
-	if (pc < static_lo || pc >= static_hi || nsyms == 0) {
-		return;
-	}
-	while (hi - lo > 1) {
-		size_t mid = (lo + hi) / 2;
-		if (syms[mid].addr <= pc) {
-			lo = mid;
-		} else {
-			hi = mid;
-		}
-	}
-	if (syms[lo].addr > pc) {
-		return;
-	}
-	out(" ");
-	out(syms[lo].name);
-	out("+");
-	out_hex(pc - syms[lo].addr);
-}
-
-static void
-on_fault(int sig, siginfo_t *si, void *ctx)
-{
-	ucontext_t *uc = ctx;
-	struct sigcontext *mc = &uc->uc_mcontext;
-	static const char *names[] = { [SIGILL] = "SIGILL", [SIGTRAP] = "SIGTRAP", [SIGBUS] = "SIGBUS",
-		                       [SIGFPE] = "SIGFPE", [SIGSEGV] = "SIGSEGV", [SIGSYS] = "SIGSYS" };
-
-	out("\numk: ");
-	out(sig < (int)(sizeof(names) / sizeof(names[0])) && names[sig] ? names[sig] : "signal");
-	out(" at pc ");
-	out_hex(mc->pc);
-	out_sym(mc->pc);
-	out("\n  address ");
-	out_hex((uint64_t)si->si_addr);
-	out("  lr ");
-	out_hex(mc->regs[30]);
-	out_sym(mc->regs[30]);
-	out("\n  sp ");
-	out_hex(mc->sp);
-	out("  pstate ");
-	out_hex(mc->pstate);
-	out("  tpidr ");
-	uint64_t tp;
-	__asm__ volatile ("mrs %0, TPIDR_EL0" : "=r"(tp));
-	out_hex(tp);
-	out("\n");
-	for (int i = 0; i < 30; i++) {
-		char n[8] = "  x00 ";
-		n[3] = (char)('0' + i / 10);
-		n[4] = (char)('0' + i % 10);
-		out(n);
-		out_hex(mc->regs[i]);
-		if (i % 3 == 2) {
-			out("\n");
-		}
-	}
-	/* the frame chain, as far as it stays in the stack it started in */
-	uint64_t fp = mc->regs[29], sp = mc->sp;
-	out("  frames:\n");
-	for (int i = 0; i < 24 && fp >= sp && fp < sp + (8 << 20) && !(fp & 7); i++) {
-		uint64_t *f = (uint64_t *)(uintptr_t)fp;
-		out("    ");
-		out_hex(f[1]);
-		out_sym(f[1]);
-		out("\n");
-		sp = fp;
-		fp = f[0];
-	}
-	/* and, for a frame chain that is no help (a jump to nowhere), what on the stack looks like the kernel's code */
-	out("  on the stack:\n");
-	sp = mc->sp;
-	for (int i = 0, n = 0; i < 512 && n < 16; i++) {
-		uint64_t v = ((uint64_t *)(uintptr_t)sp)[i];
-		if (v >= text_lo && v < text_hi) {
-			out("    sp+");
-			out_hex((uint64_t)i * 8);
-			out(" ");
-			out_hex(v);
-			out_sym(v);
-			out("\n");
-			n++;
-		}
-	}
-	raw_exit(128 + sig);
-}
-
-static void
-catch_faults(void)
-{
-	static uint8_t altstack[256 << 10];
-	stack_t ss = { .ss_sp = altstack, .ss_size = sizeof(altstack) };
-	struct sigaction sa;
-
-	sigaltstack(&ss, NULL);
-	memset(&sa, 0, sizeof(sa));
-	sa.sa_sigaction = on_fault;
-	sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
-	int sigs[] = { SIGILL, SIGTRAP, SIGBUS, SIGFPE, SIGSEGV, SIGSYS };
-	for (unsigned i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
-		sigaction(sigs[i], &sa, NULL);
-	}
 }
 
 /* --- the machine -------------------------------------------------------------------------- */
@@ -1889,49 +1681,8 @@ main(int argc, char **argv)
 	/* the image */
 	size_t isize;
 	uint8_t *image = read_file(argv[optind], &isize);
-	const struct mach_header_64 *mh = (const void *)image;
-	if (isize < sizeof(*mh) || mh->magic != MH_MAGIC_64) {
-		say("umk: %s is not a 64-bit Mach-O\n", argv[optind]);
-		return 1;
-	}
-	uint64_t entry = 0, img_hi = 0, gate_lo = 0, gate_hi = 0;
-	const struct symtab_command *symtab = NULL;
-	const uint8_t *lc = image + sizeof(*mh);
-	for (uint32_t i = 0; i < mh->ncmds; i++, lc += ((const struct load_command *)lc)->cmdsize) {
-		const struct load_command *c = (const void *)lc;
-		if (c->cmd == LC_SEGMENT_64) {
-			const struct segment_command_64 *s = (const void *)lc;
-			if (s->vmsize == 0) {
-				continue;
-			}
-			if (s->vmaddr < UM_KERNEL_LINK || s->vmaddr + s->vmsize > UM_DYNAMIC_END) {
-				say("umk: segment %.16s at 0x%llx is outside the static region\n", s->segname,
-				    (unsigned long long)s->vmaddr);
-				return 1;
-			}
-			if (s->vmaddr + s->vmsize > img_hi) {
-				img_hi = s->vmaddr + s->vmsize;
-			}
-			if (!strncmp(s->segname, "__TEXT_EXEC", 16)) {
-				text_lo = s->vmaddr;
-				text_hi = s->vmaddr + s->vmsize;
-			}
-			const struct section_64 *sec = (const void *)(s + 1);
-			for (uint32_t k = 0; k < s->nsects; k++) {
-				if (!strncmp(sec[k].sectname, "__um_gate", 16)) {
-					gate_lo = sec[k].addr;
-					gate_hi = sec[k].addr + sec[k].size;
-				}
-			}
-		} else if (c->cmd == LC_UNIXTHREAD) {
-			/* arm_thread_state64: x0..x28, fp, lr, sp, pc, after cmd, cmdsize, flavor, count */
-			memcpy(&entry, lc + 16 + 32 * 8, 8);
-		} else if (c->cmd == LC_SYMTAB) {
-			symtab = (const void *)lc;
-		}
-	}
-	if (entry == 0 || text_lo == 0 || gate_lo == 0) {
-		say("umk: the image has no entry, __TEXT_EXEC or __um_gate: not an arch/um kernel\n");
+	static struct kernel_image img;
+	if (!image_read(&img, image, isize, argv[optind])) {
 		return 1;
 	}
 
@@ -1979,16 +1730,10 @@ main(int argc, char **argv)
 		die("the physical aperture");
 	}
 
-	lc = image + sizeof(*mh);
-	for (uint32_t i = 0; i < mh->ncmds; i++, lc += ((const struct load_command *)lc)->cmdsize) {
-		const struct segment_command_64 *s = (const void *)lc;
-		if (s->cmd == LC_SEGMENT_64 && s->vmsize != 0 && s->filesize != 0) {
-			memcpy(PHYSMAP(s->vmaddr), image + s->fileoff, s->filesize);
-		}
-	}
+	image_place(&img, PHYSMAP(UM_KERNEL_BASE));
 
 	/* after the image: boot_args, the device tree, then the RAM disk (as the loader leaves them) */
-	uint64_t args_va = ROUND(img_hi), dt_va = args_va + PG, top_va = ROUND(dt_va + (1 << 20));
+	uint64_t args_va = ROUND(img.hi), dt_va = args_va + PG, top_va = ROUND(dt_va + (1 << 20));
 	if (ramdisk != NULL && load_image(ramdisk, &top_va, ram_size, &rd_pa, &rd_size) != 0) {
 		return 1;
 	}
@@ -2211,15 +1956,11 @@ main(int argc, char **argv)
 	    UM_FD_RAM, 0) != (void *)UM_KERNEL_BASE) {
 		die("the static region");
 	}
-	if (mprotect((void *)text_lo, text_hi - text_lo, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+	if (mprotect((void *)img.text_lo, img.text_hi - img.text_lo, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
 		die("the image's code");
 	}
-	__builtin___clear_cache((char *)text_lo, (char *)text_hi);
-	static_lo = UM_KERNEL_BASE;
-	static_hi = top_va;
-	if (symtab != NULL) {
-		load_symbols(image, symtab);
-	}
+	__builtin___clear_cache((char *)img.text_lo, (char *)img.text_hi);
+	fault_symbols(&img, UM_KERNEL_BASE, top_va);
 
 	ub.magic = UM_BOOT_MAGIC;
 	ub.boot_args = args_va;
@@ -2227,8 +1968,8 @@ main(int argc, char **argv)
 	ub.ram_size = ram_size;
 	ub.virt_base = UM_KERNEL_BASE;
 	ub.physmap_base = UM_PHYSMAP_BASE;
-	ub.gate_start = gate_lo;
-	ub.gate_end = gate_hi;
+	ub.gate_start = img.gate_lo;
+	ub.gate_end = img.gate_hi;
 	ub.stub_path = (uint64_t)(uintptr_t)stub_path;
 	ub.ncpus = ncpus;
 	ub.host_page_size = (uint32_t)sysconf(_SC_PAGESIZE);
@@ -2238,7 +1979,7 @@ main(int argc, char **argv)
 	ub.ram_fd = UM_FD_RAM;
 	ub.log_fd = UM_FD_LOG;
 	ub.launcher_pid = getpid();
-	ub.fault_report = (uint64_t)(uintptr_t)on_fault;
+	ub.fault_report = (uint64_t)(uintptr_t)fault_report;
 
 	uint8_t *fb = mmap(NULL, fb_bytes + PG, PROT_READ | PROT_WRITE, MAP_SHARED, UM_FD_RAM, (off_t)ram_size);
 	if (fb == MAP_FAILED) {
@@ -2261,9 +2002,9 @@ main(int argc, char **argv)
 	fb_dumper_start(fb, fb_bytes, panel ? &disp : NULL);
 
 	say("umk: %s: entry 0x%llx, static region to 0x%llx, %llu MB, %u cpus, timebase %llu Hz, \"%s\"\n",
-	    argv[optind], (unsigned long long)entry, (unsigned long long)top_va, (unsigned long long)ram_mb, ncpus,
+	    argv[optind], (unsigned long long)img.entry, (unsigned long long)top_va, (unsigned long long)ram_mb, ncpus,
 	    (unsigned long long)counter_frequency(), ba->commandLine);
-	catch_faults();
-	((void (*)(struct um_boot *))(uintptr_t)entry)(&ub);
+	fault_catch();
+	((void (*)(struct um_boot *))(uintptr_t)img.entry)(&ub);
 	return 1;
 }

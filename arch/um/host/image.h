@@ -1,0 +1,29 @@
+/*
+ * Darwin arch/um: the kernel's image, a 64-bit Mach-O (image.c).
+ */
+#ifndef _UM_HOST_IMAGE_H_
+#define _UM_HOST_IMAGE_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+struct kernel_image {
+	const uint8_t *file;            /* the file as it is, which stays the caller's */
+	size_t size;
+	uint64_t entry;                 /* (these are the kernel's addresses) */
+	uint64_t hi;                    /* past its last segment */
+	uint64_t text_lo, text_hi;      /* __TEXT_EXEC, its code */
+	uint64_t gate_lo, gate_hi;      /* __um_gate, from which alone it calls Linux */
+	uint32_t symbols, nsyms;        /* its symbols, in the file, and their names */
+	uint32_t names, names_size;
+};
+
+/* what is in the file, which name says the name of; false, and why is said: it is no kernel of arch/um's */
+bool image_read(struct kernel_image *image, const uint8_t *file, size_t size, const char *name);
+/* its segments into the memory: memory is where UM_KERNEL_BASE is seen */
+void image_place(const struct kernel_image *image, uint8_t *memory);
+/* symbol i, where it is a function or a variable of the kernel's: its name and address; else NULL */
+const char *image_symbol(const struct kernel_image *image, uint32_t i, uint64_t *address);
+
+#endif /* _UM_HOST_IMAGE_H_ */
