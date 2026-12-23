@@ -1,12 +1,16 @@
 /*
  * As much of the kernel's file system layer (sys/vnode.h, sys/mount.h, sys/ubc.h and what goes with them) as
- * fs/ramfs needs to run as a host program, beside fakekernel.h: the vnodes, the page cache and the memory are
- * vfs.c's here, and hold their users to the kernel's rules --
+ * fs/ramfs and the writable APFS (fs/apfs/apfs_rw*.c) need to run as host programs, beside fakekernel.h: the vnodes,
+ * the page cache, the cluster I/O under it, the disk and the memory are vfs.c's here, and hold their users to the
+ * kernel's rules --
  *
  *   - memory is given back with the size it was asked for with; what is over KHEAP_MAX_SIZE is never given to
  *     somebody who does not wait, and asking for it with Z_NOFAIL is a panic, as kalloc_large() has it;
  *   - an allocation that waits while a lock the pageout daemon takes is held is a panic (fake_no_waiting);
- *   - a vnode is reclaimed once nobody holds it and it was recycled, or at the unmount.
+ *   - a vnode is reclaimed once nobody holds it and it was recycled, or at the unmount;
+ *   - a lock taken again by the thread that has it is a panic;
+ *   - what was written to the disk is safe only once it was flushed: after a crash (fake_disk_crash) any of the rest
+ *     may be there or not.
  *
  * The headers of this directory each include this one. They come before fakekernel's (workbench/run.sh).
  */
@@ -73,17 +77,36 @@ extern uint64_t max_mem;
 /* ---- locks (kern/locks.h) ---- */
 
 typedef int lck_grp_t;
-typedef struct { pthread_rwlock_t lock; } lck_rw_t;
+typedef struct {
+	pthread_mutex_t mutex;
+	pthread_cond_t changed;
+	pthread_t owner;
+	int shared;
+	bool exclusive;
+} lck_rw_t;
 #define LCK_ATTR_NULL                   NULL
 #define lck_mtx_init(l, group, attr)    pthread_mutex_init(&(l)->mutex, NULL)
 #define lck_mtx_destroy(l, group)       pthread_mutex_destroy(&(l)->mutex)
-#define lck_rw_init(l, group, attr)     pthread_rwlock_init(&(l)->lock, NULL)
-#define lck_rw_destroy(l, group)        pthread_rwlock_destroy(&(l)->lock)
-#define lck_rw_lock_exclusive(l)        pthread_rwlock_wrlock(&(l)->lock)
-#define lck_rw_unlock_exclusive(l)      pthread_rwlock_unlock(&(l)->lock)
+#define lck_rw_init(l, group, attr)     (memset((l), 0, sizeof(lck_rw_t)), pthread_mutex_init(&(l)->mutex, NULL), pthread_cond_init(&(l)->changed, NULL))
+#define lck_rw_destroy(l, group)        fake_rw_destroyed(l)
+#define LCK_RW_TYPE_EXCLUSIVE           2
+void fake_rw_destroyed(lck_rw_t *lock);         /* (a panic when it is held) */
+void lck_rw_lock_exclusive(lck_rw_t *lock);
+void lck_rw_unlock_exclusive(lck_rw_t *lock);
+void lck_rw_lock_shared(lck_rw_t *lock);
+void lck_rw_unlock_shared(lck_rw_t *lock);
+bool lck_rw_try_lock(lck_rw_t *lock, int type);
+typedef struct fake_lock lck_spin_t;
+#define lck_spin_init(l, group, attr)   pthread_mutex_init(&(l)->mutex, NULL)
+#define lck_spin_destroy(l, group)      pthread_mutex_destroy(&(l)->mutex)
+/* (a mount's thread is not started: a test does its work when it wants it done, and the same every time) */
+#define kernel_thread_start(function, argument, thread) ((void)(function), (void)(argument), *(thread) = NULL, KERN_FAILURE)
+#undef thread_deallocate
+#define thread_deallocate(thread)       ((void)(thread))
 #define PINOD                           8
 #define PDROP                           0x400
-#define msleep(channel, lock, priority, why, time) ((void)(channel), lck_mtx_unlock(lock), (void)usleep(100))
+#define msleep(channel, lock, priority, why, time) \
+	((void)(channel), lck_mtx_unlock(lock), (void)usleep(100), ((priority) & PDROP) ? 0 : lck_mtx_lock(lock), (void)(time), 0)
 #define tsleep(channel, priority, why, ticks)   ((void)(channel), (void)usleep(100))
 #define nanotime(when)                  ((void)clock_gettime(CLOCK_REALTIME, (when)))
 /* the locks (up to 4) under which nothing may wait for memory: the pageout daemon takes them too */
@@ -96,11 +119,16 @@ typedef struct fake_vnode *vnode_t;
 typedef struct fake_mount *mount_t;
 typedef struct fake_vfs_context { uid_t uid; } *vfs_context_t;
 #define NULLVP                          ((vnode_t)NULL)
+extern struct fake_vfs_context fake_kernel_context, fake_current;       /* (whom kauth_cred_get() names: root, unless changed) */
+#define vfs_context_kernel()            (&fake_kernel_context)
+#define kauth_cred_get()                ((kauth_cred_t)(void *)&fake_current)
 #define vfs_context_ucred(context)      ((kauth_cred_t)(void *)(context))
 #define kauth_cred_issuser(cred)        (((vfs_context_t)(void *)(cred))->uid == 0)
 #define vfs_context_issuser(context)    ((context)->uid == 0)
 #define VTTOIF(type)    ((type) == VREG ? S_IFREG : (type) == VDIR ? S_IFDIR : (type) == VLNK ? S_IFLNK : (type) == VSOCK ? S_IFSOCK : \
 	(type) == VFIFO ? S_IFIFO : 0)
+#undef IFTOVT
+#define IFTOVT(mode)    (S_ISREG(mode) ? VREG : S_ISDIR(mode) ? VDIR : S_ISLNK(mode) ? VLNK : S_ISSOCK(mode) ? VSOCK : S_ISFIFO(mode) ? VFIFO : VNON)
 #undef IFTODT
 #define IFTODT(mode)    (((mode) & S_IFMT) >> 12)
 #undef DT_DIR
@@ -151,13 +179,14 @@ enum { LOOKUP, CREATE, DELETE, RENAME };
 #define FAKE_ATTRIBUTES(each) each(va_rdev) each(va_nlink) each(va_total_size) each(va_total_alloc) each(va_data_size) each(va_data_alloc) \
 	each(va_iosize) each(va_uid) each(va_gid) each(va_mode) each(va_flags) each(va_create_time) each(va_access_time) \
 	each(va_modify_time) each(va_change_time) each(va_fileid) each(va_linkid) each(va_fsid) each(va_filerev) each(va_gen) \
-	each(va_dataprotect_class) each(va_document_id) each(va_write_gencount) each(va_parentid) each(va_name) each(va_type)
+	each(va_dataprotect_class) each(va_document_id) each(va_write_gencount) each(va_parentid) each(va_name) each(va_type) \
+	each(va_extflags) each(va_clone_id) each(va_clone_refcnt) each(va_private_size)
 #define FAKE_BIT(name)  FAKE_BIT_##name,
 enum { FAKE_ATTRIBUTES(FAKE_BIT) FAKE_BITS };
 struct vnode_attr {
 	uint64_t        va_active, va_supported;
 	uint64_t        va_rdev, va_nlink, va_total_size, va_total_alloc, va_data_size, va_data_alloc, va_iosize, va_fileid, va_linkid,
-	    va_filerev, va_gen, va_parentid;
+	    va_filerev, va_gen, va_parentid, va_extflags, va_clone_id, va_clone_refcnt, va_private_size;
 	uint32_t        va_uid, va_gid, va_mode, va_flags, va_fsid, va_dataprotect_class, va_document_id, va_write_gencount;
 	struct timespec va_create_time, va_access_time, va_modify_time, va_change_time;
 	char           *va_name;
@@ -196,6 +225,12 @@ void *vnode_fsnode(vnode_t vp);
 void vnode_clearfsnode(vnode_t vp);
 enum vtype vnode_vtype(vnode_t vp);
 mount_t vnode_mount(vnode_t vp);
+#define vnode_isreg(vp)                 (vnode_vtype(vp) == VREG)
+#define vnode_isdir(vp)                 (vnode_vtype(vp) == VDIR)
+int vnode_isrecycled(vnode_t vp);
+#define VNODE_RETURNED                  0
+int vnode_iterate(mount_t mp, int flags, int (*call)(vnode_t vp, void *argument), void *argument);
+#define vn_getpath(vp, path, length)    ((void)(vp), (void)(path), (void)(length), ENOENT)
 void vnode_recycle(vnode_t vp);
 int vnode_isinuse(vnode_t vp, int count);
 #define VNODE_UPDATE_PARENT     1
@@ -215,7 +250,7 @@ typedef struct { int32_t val[2]; } fake_fsid_t;
 struct vfsstatfs {
 	uint64_t        f_bsize, f_iosize, f_blocks, f_bfree, f_bavail, f_bused, f_files, f_ffree;
 	fsid_t          f_fsid;
-	char            f_mntfromname[64], f_mntonname[64];
+	char            f_mntfromname[MAXPATHLEN], f_mntonname[MAXPATHLEN];
 };
 struct vfs_attr;
 struct vfsconf;
@@ -231,6 +266,7 @@ struct vfsops {
 struct fake_mount {
 	struct vfsstatfs mnt_vfsstat;
 	void           *fsprivate;
+	struct fake_disk *disk;                 /* (the test's to name: where cluster_* reads and writes) */
 	const struct vfsops *mnt_op;
 };
 #define vfs_fsprivate(mp)               ((mp)->fsprivate)
@@ -243,6 +279,12 @@ struct fake_mount {
 #undef MNT_FORCE
 #define MNT_FORCE                       0x80000
 #define FORCECLOSE                      2
+#undef MNT_WAIT
+#define MNT_WAIT                        1
+#define LK_NOWAIT                       1
+#define vfs_busy(mp, flags)             ((void)(mp), 0)
+#define vfs_unbusy(mp)                  ((void)(mp))
+#define vfs_typenum(mp)                 ((void)(mp), 21)
 int vflush(mount_t mp, vnode_t skip, int flags);
 #define ino64_t                         uint64_t
 
@@ -273,6 +315,9 @@ enum {
 	VOL_CAP_FMT_CASE_SENSITIVE = 0x100, VOL_CAP_FMT_CASE_PRESERVING = 0x200, VOL_CAP_FMT_FAST_STATFS = 0x400,
 	VOL_CAP_FMT_2TB_FILESIZE = 0x800, VOL_CAP_FMT_OPENDENYMODES = 0x1000, VOL_CAP_FMT_HIDDEN_FILES = 0x2000,
 	VOL_CAP_FMT_PATH_FROM_ID = 0x4000, VOL_CAP_FMT_DOCUMENT_ID = 0x80000, VOL_CAP_FMT_WRITE_GENERATION_COUNT = 0x100000,
+	VOL_CAP_FMT_CLONE_MAPPING = 0x800000,
+	ATTR_CMNEXT_PRIVATESIZE = 0x8, ATTR_CMNEXT_LINKID = 0x10, ATTR_CMNEXT_CLONEID = 0x100, ATTR_CMNEXT_EXT_FLAGS = 0x200,
+	ATTR_CMNEXT_CLONE_REFCNT = 0x1000,
 	VOL_CAP_INT_SEARCHFS = 0x1, VOL_CAP_INT_ATTRLIST = 0x2, VOL_CAP_INT_NFSEXPORT = 0x4, VOL_CAP_INT_READDIRATTR = 0x8,
 	VOL_CAP_INT_EXCHANGEDATA = 0x10, VOL_CAP_INT_COPYFILE = 0x20, VOL_CAP_INT_ALLOCATE = 0x40, VOL_CAP_INT_VOL_RENAME = 0x80,
 	VOL_CAP_INT_ADVLOCK = 0x100, VOL_CAP_INT_FLOCK = 0x200, VOL_CAP_INT_EXTENDED_SECURITY = 0x400, VOL_CAP_INT_USERACCESS = 0x800,
@@ -325,16 +370,88 @@ extern bool fake_privileged;
 /* for a test, a program's mapping of a file: the page at OFFSET, brought in if need be, and written to */
 uint8_t *fake_mapped(vnode_t vp, uint64_t offset, bool write);
 
-/* ---- the operations (sys/vnode_if.h): what each is called with, as far as ramfs looks ---- */
+#define PAGE_MASK_64                    ((unsigned long long)PAGE_MASK)
+#define round_page_64(x)                (((unsigned long long)(x) + PAGE_MASK_64) & ~PAGE_MASK_64)
+
+/* ---- I/O by the cluster (bsd/vfs/vfs_cluster.c): between the page cache and the blocks VNOP_BLOCKMAP names ---- */
+
+#define IO_SYNC                         0x0004
+#define IO_HEADZEROFILL                 0x0008
+#define IO_TAILZEROFILL                 0x0010
+#define IO_NOZEROVALID                  0x0020
+#define IO_NOZERODIRTY                  0x0040
+#define VNODE_READ                      1
+#define VNODE_WRITE                     2
+int cluster_read(vnode_t vp, struct uio *uio, off_t size, int flags);
+int cluster_write(vnode_t vp, struct uio *uio, off_t old_size, off_t new_size, off_t head, off_t tail, int flags);
+int cluster_push(vnode_t vp, int flags);         /* (what it returns is no error: how many clusters it had room for) */
+int cluster_push_err(vnode_t vp, int flags, int (*callback)(buf_t, void *), void *argument, int *error);
+int cluster_pagein(vnode_t vp, upl_t upl, uint32_t upl_offset, off_t offset, int size, off_t file_size, int flags);
+int cluster_pageout(vnode_t vp, upl_t upl, uint32_t upl_offset, off_t offset, int size, off_t file_size, int flags);
+extern void (*fake_writing)(vnode_t vp);        /* called by cluster_write() before it copies: what else happens meanwhile */
+extern bool fake_push_early;                    /* cluster_write() writes what it dirtied to the disk itself, as under load */
+
+/* ---- the disk (sys/buf.h, sys/disk.h): a device's vnode over memory ---- */
 
 typedef int64_t daddr64_t;
+struct fake_disk {
+	uint8_t *data;                          /* as a read has it */
+	uint8_t *safe;                          /* as it was when it was last flushed */
+	uint8_t *written;                       /* for each block, whether it was written since */
+	uint64_t size;
+	uint32_t block;                         /* bytes: 512 or 4096 */
+	uint64_t reads, writes, flushes;
+	uint64_t fail_write, fail_read;         /* the write (read) that many from now fails, EIO, and all after it; 0: none */
+	bool fail_once;                         /* ... it alone */
+};
+vnode_t fake_disk_vnode(struct fake_disk *disk);        /* (its size, data and block set; the rest made here) */
+/* the power gone: of what was not flushed each block is there or is not, by SEED; the disk goes on from that */
+void fake_disk_crash(struct fake_disk *disk, unsigned seed);
+typedef struct { uint64_t offset, length; uint32_t options; uint32_t reserved; } dk_synchronize_t;
+#define B_WRITE                         0
+buf_t buf_alloc(vnode_t vp);
+void buf_free(buf_t bp);
+#define buf_reset(bp, flag)             ((bp)->flags = (flag))
+#define buf_setblkno(bp, n)             ((bp)->blkno = (n))
+#define buf_setlblkno(bp, n)            ((void)(bp), (void)(n))
+#define buf_setcount(bp, n)             ((bp)->count = (n))
+#define buf_setdataptr(bp, p)           ((bp)->data = (void *)(p))
+#define buf_resid(bp)                   ((bp)->resid)
+#define buf_biowait(bp)                 ((bp)->error)
+#define vnode_startwrite(vp)            ((void)(vp))
+vnode_t buf_vnode(buf_t bp);
+#define buf_strategy(devvp, arguments)  ((void)(devvp), (void)(arguments), ENOTSUP)      /* (cluster_* here goes to the disk itself) */
+int VNOP_STRATEGY(buf_t bp);
+int VNOP_IOCTL(vnode_t vp, unsigned long command, caddr_t data, int flags, vfs_context_t context);
+#define VNOP_OPEN(vp, flags, context)   ((void)(vp), 0)
+#define VNOP_CLOSE(vp, flags, context)  ((void)(vp), 0)
+#define vnode_specrdev(vp)              ((void)(vp), 0x0e000001)
+int vnode_ref(vnode_t vp);
+void vnode_rele(vnode_t vp);
+#define vnode_getalways(vp)             vnode_get(vp)
+#ifndef F_FULLFSYNC
+#define F_FULLFSYNC                     51
+#endif
+#ifndef F_BARRIERFSYNC
+#define F_BARRIERFSYNC                  85
+#endif
+#ifndef _PC_XATTR_SIZE_BITS
+#define _PC_XATTR_SIZE_BITS             26
+#endif
+#ifndef UF_COMPRESSED
+#define UF_COMPRESSED                   0x20
+#endif
+
+/* ---- the operations (sys/vnode_if.h): what each is called with, as far as ramfs looks ---- */
+
 struct vnodeop_desc { int number; };
 struct vnodeopv_entry_desc { struct vnodeop_desc *opve_op; int (*opve_impl)(void *); };
 struct vnodeopv_desc { int (***opv_desc_vector_p)(void *); const struct vnodeopv_entry_desc *opv_desc_ops; };
 #define FAKE_OPERATIONS(each) each(default) each(lookup) each(create) each(mknod) each(open) each(close) each(getattr) each(setattr) \
 	each(read) each(write) each(ioctl) each(fsync) each(remove) each(link) each(rename) each(renamex) each(clonefile) each(mkdir) \
 	each(rmdir) each(symlink) each(readdir) each(readlink) each(inactive) each(reclaim) each(pathconf) each(mmap) each(mnomap) \
-	each(pagein) each(pageout) each(getxattr) each(setxattr) each(removexattr) each(listxattr) each(blktooff) each(offtoblk)
+	each(pagein) each(pageout) each(getxattr) each(setxattr) each(removexattr) each(listxattr) each(blktooff) each(offtoblk) \
+	each(blockmap) each(strategy)
 #define FAKE_DESC(name) extern struct vnodeop_desc vnop_##name##_desc;
 FAKE_OPERATIONS(FAKE_DESC)
 /* what VFS does with a file system's table when it is made known, and an operation asked of a vnode as VFS asks it */
@@ -344,6 +461,8 @@ int fake_vnop(vnode_t vp, int number, void *arguments);
 	fake_vnop((vp), vnop_##name##_desc.number, &(struct vnop_##name##_args){ .a_desc = &vnop_##name##_desc, __VA_ARGS__ })
 /* a vnode nobody holds, taken for another file as the system takes one that lay unused: what is dirty is written, then it is reclaimed */
 void fake_evict(vnode_t vp);
+/* the machine gone (a panic): every vnode of the volume and its pages forgotten, nothing written, no file system asked */
+void fake_vfs_crash(mount_t mp);
 int vn_default_error(void *arguments);
 #define nop_fsync vn_default_error
 
@@ -369,6 +488,9 @@ A(renamex, vnode_t a_fdvp; vnode_t a_fvp; struct componentname *a_fcnp; vnode_t 
 A(clonefile, vnode_t a_fvp; vnode_t a_dvp; vnode_t *a_vpp; struct componentname *a_cnp; struct vnode_attr *a_vap; uint32_t a_flags;);
 A(readdir, vnode_t a_vp; struct uio *a_uio; int a_flags; int *a_eofflag; int *a_numdirent;);
 A(readlink, vnode_t a_vp; struct uio *a_uio;);
+A(fsync, vnode_t a_vp; int a_waitfor;);
+A(blockmap, vnode_t a_vp; off_t a_foffset; size_t a_size; daddr64_t *a_bpn; size_t *a_run; void *a_poff; int a_flags;);
+A(strategy, buf_t a_bp;);
 A(inactive, vnode_t a_vp;);
 A(reclaim, vnode_t a_vp;);
 A(pathconf, vnode_t a_vp; int a_name; int32_t *a_retval;);

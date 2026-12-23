@@ -73,7 +73,92 @@ fake_kfree(void *memory, size_t size)
 	free(block);
 }
 
+/* ---- locks ---- */
+
+static bool
+rw_mine(lck_rw_t *lock)
+{
+	return lock->exclusive && pthread_equal(lock->owner, pthread_self());
+}
+
+void
+lck_rw_lock_exclusive(lck_rw_t *lock)
+{
+	pthread_mutex_lock(&lock->mutex);
+	if (rw_mine(lock)) {
+		panic("a lock taken by the thread that has it");
+	}
+	while (lock->exclusive || lock->shared != 0) {
+		pthread_cond_wait(&lock->changed, &lock->mutex);
+	}
+	lock->exclusive = true;
+	lock->owner = pthread_self();
+	pthread_mutex_unlock(&lock->mutex);
+}
+
+bool
+lck_rw_try_lock(lck_rw_t *lock, int type)
+{
+	bool got;
+
+	(void)type;
+	pthread_mutex_lock(&lock->mutex);
+	if ((got = !lock->exclusive && lock->shared == 0)) {
+		lock->exclusive = true;
+		lock->owner = pthread_self();
+	}
+	pthread_mutex_unlock(&lock->mutex);
+	return got;
+}
+
+void
+lck_rw_unlock_exclusive(lck_rw_t *lock)
+{
+	pthread_mutex_lock(&lock->mutex);
+	if (!rw_mine(lock)) {
+		panic("a lock let go of by a thread that does not have it");
+	}
+	lock->exclusive = false;
+	pthread_cond_broadcast(&lock->changed);
+	pthread_mutex_unlock(&lock->mutex);
+}
+
+void
+lck_rw_lock_shared(lck_rw_t *lock)
+{
+	pthread_mutex_lock(&lock->mutex);
+	if (rw_mine(lock)) {
+		panic("a lock shared by the thread that has it alone");
+	}
+	while (lock->exclusive) {
+		pthread_cond_wait(&lock->changed, &lock->mutex);
+	}
+	lock->shared++;
+	pthread_mutex_unlock(&lock->mutex);
+}
+
+void
+lck_rw_unlock_shared(lck_rw_t *lock)
+{
+	pthread_mutex_lock(&lock->mutex);
+	if (lock->shared-- <= 0) {
+		panic("a shared lock let go of that nobody has");
+	}
+	pthread_cond_broadcast(&lock->changed);
+	pthread_mutex_unlock(&lock->mutex);
+}
+
+void
+fake_rw_destroyed(lck_rw_t *lock)
+{
+	if (lock->exclusive || lock->shared != 0) {
+		panic("a lock destroyed that is held");
+	}
+}
+
 /* ---- vnodes ---- */
+
+struct fake_vfs_context fake_kernel_context, fake_current;
 
 struct page {
 	struct page *next;
@@ -89,8 +174,10 @@ struct fake_vnode {
 	void *fsnode;
 	uint32_t vid;
 	int count;
-	bool recycle, dead, pages_asked;
+	int used;                       /* (vnode_ref) */
+	bool recycle, dead;
 	off_t size;
+	struct fake_disk *disk;         /* of a device */
 	struct page *pages;
 };
 
@@ -191,7 +278,7 @@ vnode_put(vnode_t vp)
 	if (vp->dead || vp->count <= 0) {
 		panic("a vnode let go of that nobody holds");
 	}
-	if (--vp->count == 0) {
+	if (--vp->count == 0 && vp->disk == NULL) {
 		(void)VNOP(vp, inactive, .a_vp = vp);
 		if (vp->recycle && vp->count == 0) {
 			reclaim(vp);
@@ -217,6 +304,22 @@ fake_evict(vnode_t vp)
 	}
 }
 
+void
+fake_vfs_crash(mount_t mp)
+{
+	for (vnode_t vp = vnodes; vp != NULL; vp = vp->next) {
+		if (!vp->dead && vp->from.vnfs_mp == mp) {
+			for (struct page *page; (page = vp->pages) != NULL;) {
+				vp->pages = page->next;
+				free(page);
+			}
+			vp->dead = true;
+			vp->vid = 0;
+			fake_vnodes--;
+		}
+	}
+}
+
 int
 vflush(mount_t mp, vnode_t skip, int flags)
 {
@@ -233,6 +336,22 @@ vflush(mount_t mp, vnode_t skip, int flags)
 	return 0;
 }
 
+int
+vnode_iterate(mount_t mp, int flags, int (*call)(vnode_t vp, void *argument), void *argument)
+{
+	(void)flags;
+	for (vnode_t vp = vnodes; vp != NULL; vp = vp->next) {
+		if (!vp->dead && vp->from.vnfs_mp == mp && vnode_get(vp) == 0) {
+			(void)call(vp, argument);
+			vnode_put(vp);
+		}
+	}
+	return 0;
+}
+
+int vnode_isrecycled(vnode_t vp) { return vp->recycle; }
+int vnode_ref(vnode_t vp) { vp->used++; return 0; }
+void vnode_rele(vnode_t vp) { vp->used--; }
 uint32_t vnode_vid(vnode_t vp) { return vp->vid; }
 void *vnode_fsnode(vnode_t vp) { return vp->fsnode; }
 void vnode_clearfsnode(vnode_t vp) { vp->fsnode = NULL; }
@@ -392,7 +511,7 @@ ubc_setsize(vnode_t vp, off_t size)
 		}
 	}
 	vp->size = size;
-	return 1;
+	return 0;
 }
 
 int
@@ -444,4 +563,302 @@ fake_mapped(vnode_t vp, uint64_t offset, bool write)
 	}
 	page->dirty = page->dirty || write;
 	return page->data + (offset & PAGE_MASK);
+}
+
+/* ---- the disk ---- */
+
+struct disk_buf {
+	struct buf buf;                 /* (first: a buf_t is this) */
+	vnode_t vp;
+};
+
+vnode_t
+fake_disk_vnode(struct fake_disk *disk)
+{
+	vnode_t vp = calloc(1, sizeof(*vp));
+
+	disk->safe = malloc(disk->size);
+	memcpy(disk->safe, disk->data, disk->size);
+	disk->written = calloc(1, disk->size / disk->block);
+	vp->disk = disk;
+	vp->count = 1;
+	vp->from.vnfs_vtype = VBLK;
+	return vp;
+}
+
+static int
+disk_io(struct fake_disk *disk, bool write, uint64_t offset, void *data, size_t size)
+{
+	uint64_t *const fail = write ? &disk->fail_write : &disk->fail_read;
+
+	if (offset % disk->block != 0 || size % disk->block != 0 || offset + size > disk->size) {
+		panic("%zu bytes at %llu of a disk of %llu in blocks of %u", size, (unsigned long long)offset, (unsigned long long)disk->size, disk->block);
+	}
+	*(write ? &disk->writes : &disk->reads) += 1;
+	if (*fail != 0 && --*fail == 0) {
+		*fail = disk->fail_once ? 0 : 1;
+		return EIO;
+	}
+	if (write) {
+		memcpy(disk->data + offset, data, size);
+		memset(disk->written + offset / disk->block, 1, size / disk->block);
+	} else {
+		memcpy(data, disk->data + offset, size);
+	}
+	return 0;
+}
+
+void
+fake_disk_crash(struct fake_disk *disk, unsigned seed)
+{
+	for (uint64_t block = 0; block < disk->size / disk->block; block++) {
+		if (disk->written[block]) {
+			seed = seed * 1103515245u + 12345u;
+			if (seed & 0x10000) {
+				memcpy(disk->safe + block * disk->block, disk->data + block * disk->block, disk->block);
+			}
+			disk->written[block] = 0;
+		}
+	}
+	memcpy(disk->data, disk->safe, disk->size);
+}
+
+buf_t
+buf_alloc(vnode_t vp)
+{
+	struct disk_buf *bp = calloc(1, sizeof(*bp));
+
+	bp->vp = vp;
+	return &bp->buf;
+}
+
+void buf_free(buf_t bp) { free(bp); }
+vnode_t buf_vnode(buf_t bp) { return ((struct disk_buf *)(void *)bp)->vp; }
+
+int
+VNOP_STRATEGY(buf_t bp)
+{
+	struct fake_disk *disk = buf_vnode(bp)->disk;
+
+	bp->error = disk_io(disk, !(bp->flags & B_READ), (uint64_t)bp->blkno * disk->block, bp->data, bp->count);
+	return 0;
+}
+
+int
+VNOP_IOCTL(vnode_t vp, unsigned long command, caddr_t data, int flags, vfs_context_t context)
+{
+	struct fake_disk *disk = vp->disk;
+
+	(void)flags;
+	(void)context;
+	switch (command) {
+	case DKIOCGETBLOCKSIZE:
+		*(uint32_t *)(void *)data = disk->block;
+		return 0;
+	case DKIOCGETBLOCKCOUNT:
+		*(uint64_t *)(void *)data = disk->size / disk->block;
+		return 0;
+	case DKIOCSYNCHRONIZE:
+	case DKIOCSYNCHRONIZECACHE:
+		disk->flushes++;
+		for (uint64_t block = 0; block < disk->size / disk->block; block++) {
+			if (disk->written[block]) {
+				memcpy(disk->safe + block * disk->block, disk->data + block * disk->block, disk->block);
+				disk->written[block] = 0;
+			}
+		}
+		return 0;
+	}
+	return ENOTTY;
+}
+
+/* ---- the cluster ---- */
+
+void (*fake_writing)(vnode_t vp);
+bool fake_push_early;
+
+/* SIZE bytes from OFFSET of a file, between DATA and the blocks its file system says they are in */
+static int
+cluster_io(vnode_t vp, bool write, uint64_t offset, uint8_t *data, size_t size)
+{
+	while (size > 0) {
+		struct fake_disk *disk;
+		daddr64_t block = -2;
+		size_t run = 0;
+		int error = VNOP(vp, blockmap, .a_vp = vp, .a_foffset = (off_t)offset, .a_size = size, .a_bpn = &block, .a_run = &run,
+		    .a_flags = write ? VNODE_WRITE : VNODE_READ);
+
+		if (error != 0) {
+			return error;
+		}
+		if (block == -2 || run == 0 || run > size || (write && block == -1)) {
+			panic("%zu bytes at %llu to %s: block %lld, a run of %zu", size, (unsigned long long)offset, write ? "write" : "read",
+			    (long long)block, run);
+		}
+		if (block == -1) {
+			memset(data, 0, run);
+		} else {
+			disk = vnode_mount(vp)->disk;
+			if ((error = disk_io(disk, write, (uint64_t)block * disk->block, data, run)) != 0) {
+				return error;
+			}
+		}
+		data += run;
+		offset += run;
+		size -= run;
+	}
+	return 0;
+}
+
+/* a page to the disk: what is behind the file's end goes out as zeros, to the block's end */
+static int
+page_written(vnode_t vp, uint64_t offset, uint8_t *data, off_t size)
+{
+	size_t length = PAGE_SIZE;
+
+	if (offset + PAGE_SIZE > (uint64_t)size) {
+		length = (size_t)((uint64_t)size - offset);
+		memset(data + length, 0, PAGE_SIZE - length);
+		length = (length + 4095) & ~(size_t)4095;
+	}
+	return cluster_io(vp, true, offset, data, length);
+}
+
+static int
+page_read(vnode_t vp, uint64_t offset, uint8_t *data, off_t size)
+{
+	size_t length = offset + PAGE_SIZE > (uint64_t)size ? (size_t)((uint64_t)size - offset) : PAGE_SIZE;
+	int error = cluster_io(vp, false, offset, data, (length + 4095) & ~(size_t)4095);
+
+	memset(data + length, 0, PAGE_SIZE - length);
+	return error;
+}
+
+int
+cluster_read(vnode_t vp, struct uio *uio, off_t size, int flags)
+{
+	(void)flags;
+	while (uio_resid(uio) > 0 && uio_offset(uio) < size) {
+		const uint64_t offset = (uint64_t)uio_offset(uio), start = offset & ~(uint64_t)PAGE_MASK;
+		const size_t in = (size_t)(offset - start), length = (size_t)MIN((uint64_t)MIN(PAGE_SIZE - in, (size_t)uio_resid(uio)), (uint64_t)size - offset);
+		struct page *page = page_at(vp, start);
+		int error;
+
+		if (page == NULL) {
+			page = page_made(vp, start);
+			if ((error = page_read(vp, start, page->data, size)) != 0) {
+				page_dropped(vp, start);
+				return error;
+			}
+		}
+		if ((error = uiomove((caddr_t)page->data + in, (int)length, uio)) != 0) {
+			return error;
+		}
+	}
+	return 0;
+}
+
+/* (as cluster_write_copy() does it: with IO_HEADZEROFILL every page from HEAD on is made, zero; without it only the write's own) */
+int
+cluster_write(vnode_t vp, struct uio *uio, off_t old_size, off_t new_size, off_t head, off_t tail, int flags)
+{
+	struct uio nothing = { .offset = new_size };    /* (no uio: only the zeroes, from HEAD to the new end) */
+	const uint64_t first = (uint64_t)uio_offset(uio = uio != NULL ? uio : &nothing);
+	uint64_t zero = first & ~(uint64_t)PAGE_MASK;
+	int error = 0;
+
+	(void)tail;
+	if (fake_writing != NULL) {
+		fake_writing(vp);
+	}
+	if ((flags & IO_HEADZEROFILL) && head < (off_t)first) {
+		zero = (uint64_t)head;
+	} else if ((off_t)zero < old_size) {
+		zero = first;                   /* (the page has something of the file in it) */
+	}
+	while (error == 0 && (zero < first || uio_resid(uio) > 0)) {
+		const uint64_t at = zero < first ? zero : (uint64_t)uio_offset(uio), start = at & ~(uint64_t)PAGE_MASK;
+		struct page *page = page_at(vp, start);
+		const size_t in = (size_t)(at - start);
+
+		if (page == NULL) {
+			const bool whole = zero >= first && in == 0 && ((size_t)uio_resid(uio) >= PAGE_SIZE || (off_t)(at + (uint64_t)uio_resid(uio)) >= old_size);
+
+			page = page_made(vp, start);
+			if (!whole && (off_t)start < old_size && (error = page_read(vp, start, page->data, old_size)) != 0) {
+				page_dropped(vp, start);
+				break;
+			}
+		}
+		if (zero < first) {
+			const size_t length = (size_t)MIN((uint64_t)(PAGE_SIZE - in), first - zero);
+
+			memset(page->data + in, 0, length);
+			zero += length;
+		} else {
+			error = uiomove((caddr_t)page->data + in, (int)MIN((size_t)uio_resid(uio), PAGE_SIZE - in), uio);
+			if (error == 0 && uio_resid(uio) == 0 && uio_offset(uio) == new_size && new_size > old_size) {
+				memset(page->data + ((size_t)new_size - start), 0, PAGE_SIZE - ((size_t)new_size - start));
+			}
+		}
+		page->dirty = true;
+		if (fake_push_early && error == 0) {
+			page->dirty = (error = page_written(vp, start, page->data, MAX(old_size, uio_offset(uio)))) != 0;
+		}
+	}
+	return error;
+}
+
+int
+cluster_push(vnode_t vp, int flags)
+{
+	return cluster_push_err(vp, flags, NULL, NULL, NULL);
+}
+
+int
+cluster_push_err(vnode_t vp, int flags, int (*callback)(buf_t, void *), void *argument, int *errorp)
+{
+	int error = 0;
+
+	(void)callback;
+	(void)argument;
+	for (struct page *page = vp->pages; page != NULL && error == 0; page = page->next) {
+		if (page->dirty && (off_t)page->offset < vp->size && (error = page_written(vp, page->offset, page->data, vp->size)) == 0) {
+			page->dirty = false;
+		}
+	}
+	if (errorp != NULL) {
+		*errorp = error;
+	}
+	return flags & IO_SYNC ? 8 : 0;                 /* (MAX_CLUSTERS: the empty slots of the vnode's write-behind) */
+}
+
+int
+cluster_pagein(vnode_t vp, upl_t upl, uint32_t upl_offset, off_t offset, int size, off_t file_size, int flags)
+{
+	int error = offset >= file_size || size != PAGE_SIZE ? EINVAL : page_read(vp, (uint64_t)offset, upl->data + upl_offset, file_size);
+
+	if (!(flags & UPL_NOCOMMIT)) {
+		if (error) {
+			ubc_upl_abort_range(upl, upl_offset, (uint32_t)size, UPL_ABORT_ERROR | UPL_ABORT_FREE_ON_EMPTY);
+		} else {
+			ubc_upl_commit_range(upl, upl_offset, (uint32_t)size, UPL_COMMIT_CLEAR_DIRTY | UPL_COMMIT_FREE_ON_EMPTY);
+		}
+	}
+	return error;
+}
+
+int
+cluster_pageout(vnode_t vp, upl_t upl, uint32_t upl_offset, off_t offset, int size, off_t file_size, int flags)
+{
+	int error = offset >= file_size || size != PAGE_SIZE ? EINVAL : page_written(vp, (uint64_t)offset, upl->data + upl_offset, file_size);
+
+	if (!(flags & UPL_NOCOMMIT)) {
+		if (error) {
+			ubc_upl_abort_range(upl, upl_offset, (uint32_t)size, UPL_ABORT_FREE_ON_EMPTY);
+		} else {
+			ubc_upl_commit_range(upl, upl_offset, (uint32_t)size, UPL_COMMIT_CLEAR_DIRTY | UPL_COMMIT_FREE_ON_EMPTY);
+		}
+	}
+	return error;
 }
