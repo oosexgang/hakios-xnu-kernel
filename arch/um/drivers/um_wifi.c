@@ -410,6 +410,7 @@ ask(uint32_t op, int32_t a0, const void *body, uint32_t length, void *out, uint3
 	    0, 0)) < 0 && (r == -LNX_EINTR || r == -LNX_EAGAIN) && mach_absolute_time() < given_up) {
 		delay(1000);
 	}
+	memset_s(&q, sizeof(q), 0, sizeof(q));          /* (a passphrase may be in it) */
 	error = r == (long)(sizeof(q.m) + length) ? 0 : ENXIO;
 	clock_interval_to_deadline(seconds, NSEC_PER_SEC, &deadline);
 	lck_spin_lock(&umw_lock);
@@ -517,7 +518,7 @@ sta_join(const struct darwin_sta_join *what)
 	bzero(&joined_now, sizeof(joined_now));
 	lck_spin_unlock(&umw_lock);
 	error = ask(UMW_JOIN, 0, &j, sizeof(j), NULL, 0, 60);
-	bzero(&j, sizeof(j));
+	memset_s(&j, sizeof(j), 0, sizeof(j));
 	lck_spin_lock(&umw_lock);
 	joining = false;
 	if (error == 0 && lost_joining) {
@@ -803,8 +804,8 @@ note(const struct umw_note *n)
 			error = darwin_sta_ask_join_standing(&what);
 			printf("um-wifi: a network to join whenever the radio is on was given (%u bytes of name, %s): %d\n",
 			    what.ssid_length, what.security == DARWIN_STA_OPEN ? "open" : "WPA2/WPA3", error);
-			bzero(&j, sizeof(j));
-			bzero(&what, sizeof(what));
+			memset_s(&j, sizeof(j), 0, sizeof(j));
+			memset_s(&what, sizeof(what), 0, sizeof(what));
 		}
 		break;
 	case UMW_GONE:
@@ -873,7 +874,10 @@ umw_runs(__unused void *parameter, __unused wait_result_t result)
 			os_atomic_store(&frame_head, frame_head + 1, release);
 		}
 		while (note_head != os_atomic_load(&note_tail, acquire)) {
-			note(&notes[note_head % NOTES]);
+			struct umw_note *n = &notes[note_head % NOTES];
+
+			note(n);
+			memset_s(n->body, sizeof(n->body), 0, sizeof(n->body));         /* (a standing network's passphrase) */
 			os_atomic_store(&note_head, note_head + 1, release);
 		}
 		if (os_atomic_load(&linux_dead, acquire) && !said_dead) {
