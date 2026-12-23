@@ -55,6 +55,7 @@ typedef uint32_t mach_port_t;
 #define kIOReturnError                  FAKE_IORETURN(0x2bc)
 #define kIOReturnNoMemory               FAKE_IORETURN(0x2bd)
 #define kIOReturnNoResources            FAKE_IORETURN(0x2be)
+#define kIOReturnNotPrivileged          FAKE_IORETURN(0x2c1)
 #define kIOReturnNotPermitted           FAKE_IORETURN(0x2e2)
 #define kIOReturnBadArgument            FAKE_IORETURN(0x2c2)
 #define kIOReturnIPCError               FAKE_IORETURN(0x2c0)
@@ -299,6 +300,7 @@ std::string fake_serialized(const OSObject * object);
 #define kIOMemoryPageable               0x400u
 #define kIOMemoryPurgeable              0x80000u
 #define kIOMapAnywhere                  0x1u
+#define kIOMapDefaultCache              0u
 #define kIOMapInhibitCache              0x100u
 #define kIOMapOverwrite                 0x10000000u     /* (its address is not looked at here: the mapping is made anywhere) */
 #define kIOMapCopybackCache             0x300u
@@ -355,6 +357,15 @@ public:
 	vm_size_t getCapacity(void) const { return capacity; }
 	void setLength(vm_size_t size);
 	bool appendBytes(const void * from, vm_size_t size);    /* (as much of it as there is room for) */
+	void free(void) override;
+};
+/* a part of another's memory, which it holds */
+class IOSubMemoryDescriptor : public IOMemoryDescriptor
+{
+public:
+	IOMemoryDescriptor *    whole;
+
+	static IOSubMemoryDescriptor * withSubRange(IOMemoryDescriptor * of, IOByteCount offset, IOByteCount length, IOOptionBits options);
 	void free(void) override;
 };
 
@@ -466,6 +477,7 @@ struct IOExternalMethodArguments {
 	uint32_t                structureOutputDescriptorSize;
 };
 
+#define kIOClientPrivilegeAdministrator "root"
 class IOUserClient : public IOService
 {
 public:
@@ -479,6 +491,7 @@ public:
 	virtual IOReturn clientMemoryForType(UInt32, IOOptionBits *, IOMemoryDescriptor **) { return kIOReturnUnsupported; }
 	virtual IOService * getService(void) { return getProvider(); }
 
+	static IOReturn clientHasPrivilege(void * task, const char * privilege);        /* fake_uid */
 	static IOReturn copyObjectForPortNameInTask(task_t task, mach_port_name_t name, OSObject ** object);
 	static IOReturn copyPortNameForObjectInTask(task_t task, OSObject * object, mach_port_name_t * name);
 	static IOReturn sendAsyncResult64(OSAsyncReference64 reference, IOReturn result, io_user_reference_t args[], UInt32 count);

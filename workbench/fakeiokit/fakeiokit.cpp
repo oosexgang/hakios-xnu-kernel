@@ -843,6 +843,33 @@ IOBufferMemoryDescriptor::free(void)
 	IOMemoryDescriptor::free();
 }
 
+IOSubMemoryDescriptor *
+IOSubMemoryDescriptor::withSubRange(IOMemoryDescriptor * of, IOByteCount offset, IOByteCount length, IOOptionBits options)
+{
+	IOSubMemoryDescriptor * memory;
+
+	if (offset > of->length || length > of->length - offset) {
+		return NULL;
+	}
+	memory = new IOSubMemoryDescriptor();
+	memory->bytes = of->bytes + offset;
+	memory->length = length;
+	memory->options = options;
+	memory->task = of->task;
+	memory->writable = of->writable;
+	memory->own = of->own;
+	memory->whole = of;
+	of->retain();
+	return memory;
+}
+
+void
+IOSubMemoryDescriptor::free(void)
+{
+	whole->release();
+	IOMemoryDescriptor::free();
+}
+
 /* ---- services ---- */
 
 struct fake_plane {
@@ -1061,6 +1088,12 @@ IOService::updateReport(IOReportChannelList *, uint32_t, void *, void *)
 static mach_port_name_t next_name = 0x103;
 static std::map<mach_port_t, int> port_rights;
 std::vector<struct fake_message> fake_messages;
+
+IOReturn
+IOUserClient::clientHasPrivilege(void *, const char *)
+{
+	return fake_uid == 0 ? kIOReturnSuccess : kIOReturnNotPrivileged;
+}
 
 IOReturn
 IOUserClient::copyObjectForPortNameInTask(task_t task, mach_port_name_t name, OSObject ** object)

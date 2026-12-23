@@ -23,6 +23,11 @@ tags yet, so the current work is one section.
   receiver could be left running, a Wi-Fi that went down took a whole processor, and its passphrase stayed in memory.
   **Not seen on a phone yet.** ([um.md](Documentation/um.md))
 
+- **The GPU keeps nothing that is somebody else's.** In the GSI, large buffers the kernel makes ahead were given back to the
+  phone's GPU driver only in part, and the GPU could still write pages that had gone to others; a buffer the GPU had refused
+  could be given to a program, or its memory to the system too early. The GPU's client for programs has a test of its own now.
+  **Not seen on a phone yet.**
+
 - **The kernel's cryptography, whole and faster.** AES-XTS, AES-GCM and ChaCha20-Poly1305 are there now: without the first
   the kernel stopped when swap was to be encrypted, without the others IPsec refused its modern ciphers. Everything runs in
   time that does not depend on the key, and with the processor's own instructions where it has them: SHA-256, which checks

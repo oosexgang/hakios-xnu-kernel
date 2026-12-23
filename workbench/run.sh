@@ -239,7 +239,7 @@ iokit_test() {
 		scenario_test "" "$1" "$CXX" -I"$HERE/fakeiokit" "${DRIVER_FLAGS[@]/-std=gnu11/-std=gnu++17}" -Wno-multichar \
 			-I"$WORK/kernel/iokit/Kernel" "${CXX_SANITIZE[@]}" "$HERE/$1.cpp" "$HERE/fakeiokit/fakeiokit.cpp" "$WORK/$1.fakekernel.o"
 }
-for test in iosurface_test hid_resource_test ioreport_test framebuffer_test; do
+for test in iosurface_test hid_resource_test ioreport_test framebuffer_test board_gpu_test; do
 	job "$test (host${CXX_SANITIZE[0]:+, sanitizers})" iokit_test $test
 done
 # ... and the GPU's clients of arch/um, with the kernel's side of the Mali under them (arch/um/drivers/um_mali.c)
