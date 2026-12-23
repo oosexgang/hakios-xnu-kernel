@@ -2313,7 +2313,10 @@ IOMobileFramebuffer::present(const uint8_t * swap, const void * from)
 		    fSwapsWaiting >= swapQueue()) {
 			fStatLost++;                    /* (the GPU has stopped answering: the frame before is waiting for it) */
 			fReportLost++;
+			/* (its picture is not shown, but what it said of the layers holds for the swaps after it, which will not say it again) */
+			takeLayers(swap, from, before);
 			IOLockUnlock(fSwapLock);
+			dropLayers(before);
 			return;
 		}
 	}
