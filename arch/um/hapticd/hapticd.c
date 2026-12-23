@@ -389,6 +389,11 @@ hal_tap(uint32_t peak, char *how, size_t size)
 			snprintf(how, size, "%s, strength %d (%d ms)", effect == EFFECT_TICK ? "TICK" : "CLICK", strength, ms);
 			return;
 		}
+		if (r == DEAD_OBJECT) {
+			/* (its process ended and no other is there yet: nothing said against its effects, which the next tap asks for) */
+			snprintf(how, size, "nothing: the HAL is gone");
+			return;
+		}
 		/* (an effect or strength it says it has and has not: short vibrations from now on) */
 		say("hal: perform(%d, %d) refused (%d): taps are short vibrations from now on\n", effect, strength, r);
 		can &= ~UMH_CAN_EFFECTS;
