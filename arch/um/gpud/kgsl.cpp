@@ -48,6 +48,7 @@
 #include "msm_kgsl.h"
 #include "um_gpu.h"
 #include "kgsl_buffers.h"
+#include "kgsl_queue.h"
 
 /* Mesa's table of Adreno chips, and how far Arcturus Engine has gone with each (arch/um/gpud/arcturus-engine/) */
 #include "arcturus-engine/chip.hpp"
@@ -105,7 +106,6 @@ ChipSupport support;
 unsigned hangs;
 
 int kgsl = -1;
-unsigned context;
 uint8_t *ram;                           /* the machine's memory, mapped whole */
 uint64_t ram_phys, ram_bytes;
 volatile umg_kgsl_page *page;           /* the region */
@@ -300,7 +300,7 @@ open_gpu()
 }
 
 int
-make_context()
+make_context(unsigned int *context)
 {
 	struct kgsl_drawctxt_create c;
 	int r;
@@ -313,22 +313,20 @@ make_context()
 		say("no context: %s", strerror(-r));
 		return r;
 	}
-	context = c.drawctxt_id;
+	*context = c.drawctxt_id;
 	if (page)
 		page->contexts++;
 	return 0;
 }
 
 void
-drop_context()
+drop_context(unsigned int context)
 {
 	struct kgsl_drawctxt_destroy d;
 
 	memset(&d, 0, sizeof(d));
 	d.drawctxt_id = context;
-	if (context)
-		kioctl(IOCTL_KGSL_DRAWCTXT_DESTROY, &d);
-	context = 0;
+	kioctl(IOCTL_KGSL_DRAWCTXT_DESTROY, &d);
 }
 
 int
@@ -480,53 +478,99 @@ alias(const void *from, uint64_t to, uint64_t bytes)
 
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t moved = PTHREAD_COND_INITIALIZER;
-struct pending {
-	uint32_t fence;                 /* the kernel's number */
-	uint32_t timestamp;             /* kgsl's; 0: not given to the GPU (it failed): retired as soon as its turn comes */
-	uint64_t submitted_us;
-} pending[SLOTS];
-unsigned pending_head, pending_count;      /* the oldest, and how many */
 uint64_t ticks_all, retire_us_all, retire_max_us;
 uint32_t timed_all, by_all[7];
 
-bool
-timestamp_done(uint32_t retired, uint32_t ts)
-{
-	return (int32_t)(retired - ts) >= 0;
-}
+/* what kgsl_queue.h asks for (with the lock) */
+struct queue_os {
+	int create(unsigned int *context) { return make_context(context); }
+	void destroy(unsigned int context) { drop_context(context); }
 
-/* (with the lock) the oldest pending retired: its times added up, the page told */
-void
-retire_oldest()
-{
-	struct pending *p = &pending[pending_head % SLOTS];
-	volatile uint64_t *times = (volatile uint64_t *)(bookends + (p->fence % SLOTS) * SLOT_BYTES + SLOT_TIMES);
-	uint64_t begin = times[0], end = times[1], us = now_us() - p->submitted_us;
+	/* the kernel's command buffers, with ours around them */
+	int
+	give(unsigned int context, uint32_t fence, const umg_kgsl_ib *ibs, unsigned int count, uint32_t *timestamp)
+	{
+		struct kgsl_command_object cmds[MAX_IBS];
+		struct kgsl_gpu_command c;
+		const uint64_t slot = bookends_gpu + (fence % SLOTS) * SLOT_BYTES;
+		unsigned int n = 0;
+		int r;
 
-	if (p->timestamp && end > begin && end - begin < 19200000ull * 60) {
-		uint64_t t = end - begin, gpu_us = t * 10 / 192;
-		unsigned b = gpu_us < 100 ? 0 : gpu_us < 250 ? 1 : gpu_us < 500 ? 2 : gpu_us < 1000 ? 3 : gpu_us < 2000 ? 4 :
-			     gpu_us < 4000 ? 5 : 6;
-
-		ticks_all += t;
-		timed_all++;
-		by_all[b]++;
-		if (page) {
-			page->gpu_ticks = ticks_all;
-			page->timed_by[b] = by_all[b];
-			__atomic_store_n(&page->timed, timed_all, __ATOMIC_RELEASE);
+		memset(cmds, 0, sizeof(cmds));
+		cmds[n].gpuaddr = slot + SLOT_BEFORE;
+		cmds[n++].size = BEFORE_WORDS * 4;
+		for (unsigned int i = 0; i < count; i++) {
+			cmds[n].gpuaddr = ibs[i].address;
+			cmds[n++].size = (uint64_t)ibs[i].words * 4;
 		}
+		cmds[n].gpuaddr = slot + SLOT_AFTER;
+		cmds[n++].size = AFTER_WORDS * 4;
+		for (unsigned int i = 0; i < n; i++)
+			cmds[i].flags = KGSL_CMDLIST_IB;
+		memset(&c, 0, sizeof(c));
+		c.cmdlist = (uintptr_t)cmds;
+		c.cmdsize = sizeof(cmds[0]);
+		c.numcmds = n;
+		c.context_id = context;
+		r = kioctl(IOCTL_KGSL_GPU_COMMAND, &c);
+		*timestamp = c.timestamp;
+		return r;
 	}
-	retire_us_all += us;
-	if (us > retire_max_us)
-		retire_max_us = us;
-	if (page)
-		__atomic_store_n(&page->retired, p->fence, __ATOMIC_RELEASE);
-	times[0] = times[1] = 0;
-	pending_head++;
-	pending_count--;
-	pthread_cond_broadcast(&moved);
-}
+
+	int
+	retired(unsigned int context, uint32_t *timestamp)
+	{
+		struct kgsl_cmdstream_readtimestamp_ctxtid rd;
+		int r;
+
+		memset(&rd, 0, sizeof(rd));
+		rd.context_id = context;
+		rd.type = KGSL_TIMESTAMP_RETIRED;
+		r = kioctl(IOCTL_KGSL_CMDSTREAM_READTIMESTAMP_CTXTID, &rd);
+		*timestamp = rd.timestamp;
+		return r;
+	}
+
+	void
+	lost(uint32_t fence, int why, unsigned int count)
+	{
+		say("submission %u: %s: the context is gone, %u submissions lost", fence, strerror(-why), count);
+		if (page)
+			page->faults += count;
+		hang_seen();
+	}
+
+	/* its times added up, the page told */
+	void
+	finished(uint32_t fence, uint64_t given_us, bool ran)
+	{
+		volatile uint64_t *times = (volatile uint64_t *)(bookends + (fence % SLOTS) * SLOT_BYTES + SLOT_TIMES);
+		uint64_t begin = times[0], end = times[1], us = now_us() - given_us;
+
+		if (ran && end > begin && end - begin < 19200000ull * 60) {
+			uint64_t t = end - begin, gpu_us = t * 10 / 192;
+			unsigned b = gpu_us < 100 ? 0 : gpu_us < 250 ? 1 : gpu_us < 500 ? 2 : gpu_us < 1000 ? 3 : gpu_us < 2000 ? 4 :
+				     gpu_us < 4000 ? 5 : 6;
+
+			ticks_all += t;
+			timed_all++;
+			by_all[b]++;
+			if (page) {
+				page->gpu_ticks = ticks_all;
+				page->timed_by[b] = by_all[b];
+				__atomic_store_n(&page->timed, timed_all, __ATOMIC_RELEASE);
+			}
+		}
+		retire_us_all += us;
+		if (us > retire_max_us)
+			retire_max_us = us;
+		if (page)
+			__atomic_store_n(&page->retired, fence, __ATOMIC_RELEASE);
+		times[0] = times[1] = 0;
+		pthread_cond_broadcast(&moved);
+	}
+} the_queue_os;
+kgsl_queue<queue_os, SLOTS> queue(the_queue_os);        /* (with the lock) */
 
 void *
 retirer(void *)
@@ -534,105 +578,35 @@ retirer(void *)
 	pthread_mutex_lock(&lock);
 	while (!quit) {
 		struct kgsl_device_waittimestamp_ctxtid w;
-		struct kgsl_cmdstream_readtimestamp_ctxtid rd;
-		uint32_t ts;
+		decltype(queue)::waiting oldest;
 		int r;
 
-		if (!pending_count) {
+		if (!queue.oldest(&oldest)) {
 			pthread_cond_wait(&moved, &lock);
 			continue;
 		}
-		if (!pending[pending_head % SLOTS].timestamp) {
-			retire_oldest();
-			continue;
-		}
-		ts = pending[pending_head % SLOTS].timestamp;
 		memset(&w, 0, sizeof(w));
-		w.context_id = context;
-		w.timestamp = ts;
+		w.context_id = oldest.id;
+		w.timestamp = oldest.timestamp;
 		w.timeout = 100;
 		pthread_mutex_unlock(&lock);
 		r = kioctl(IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &w);
-		memset(&rd, 0, sizeof(rd));
-		rd.context_id = w.context_id;
-		rd.type = KGSL_TIMESTAMP_RETIRED;
 		pthread_mutex_lock(&lock);
-		if (kioctl(IOCTL_KGSL_CMDSTREAM_READTIMESTAMP_CTXTID, &rd) == 0)
-			while (pending_count && pending[pending_head % SLOTS].timestamp &&
-			       timestamp_done(rd.timestamp, pending[pending_head % SLOTS].timestamp))
-				retire_oldest();
-		if (r && r != -ETIMEDOUT && r != -EAGAIN && pending_count && pending[pending_head % SLOTS].timestamp == ts) {
-			/*
-			 * kgsl will not wait for it: the context is gone (a fault it gave up on: -EDEADLK) or the timestamp
-			 * is not one it knows. What was pending is lost, as a hang loses a submission on the phones; the next
-			 * submission makes a context anew.
-			 */
-			say("waiting for submission %u (kgsl %u): %s; %u submissions lost", pending[pending_head % SLOTS].fence, ts,
-			    strerror(-r), pending_count);
-			hang_seen();
-			while (pending_count) {
-				if (page)
-					page->faults++;
-				pending[pending_head % SLOTS].timestamp = 0;
-				retire_oldest();
-			}
-			drop_context();
-		}
+		queue.waited(oldest, r);
 	}
 	pthread_mutex_unlock(&lock);
 	return nullptr;
 }
 
-/*
- * The kernel's command buffers as submission fence, with ours around them. (With the lock.) 0, or -errno: then the
- * submission is retired at its turn without having run.
- */
+/* a submission of the kernel's (with the lock): 0, or -errno: then it is retired at its turn without having run */
 int
 submit(uint32_t fence, const umg_kgsl_ib *ibs, unsigned int count)
 {
-	struct kgsl_command_object cmds[MAX_IBS];
-	struct kgsl_gpu_command c;
-	unsigned int n = 0, slot = fence % SLOTS;
-	int r = 0;
+	int r;
 
-	memset(&c, 0, sizeof(c));
-	while (pending_count >= SLOTS - 1 && !quit)     /* the slot of our bookends is still in use */
+	while (queue.full() && !quit)
 		pthread_cond_wait(&moved, &lock);
-	if (count > MAX_IBS - 2)
-		r = -E2BIG;
-	if (!r && !context)
-		r = make_context();
-	if (!r) {
-		memset(cmds, 0, sizeof(cmds));
-		cmds[n].gpuaddr = bookends_gpu + slot * SLOT_BYTES + SLOT_BEFORE;
-		cmds[n].size = BEFORE_WORDS * 4;
-		cmds[n++].flags = KGSL_CMDLIST_IB;
-		for (unsigned int i = 0; i < count; i++) {
-			cmds[n].gpuaddr = ibs[i].address;
-			cmds[n].size = (uint64_t)ibs[i].words * 4;
-			cmds[n++].flags = KGSL_CMDLIST_IB;
-		}
-		cmds[n].gpuaddr = bookends_gpu + slot * SLOT_BYTES + SLOT_AFTER;
-		cmds[n].size = AFTER_WORDS * 4;
-		cmds[n++].flags = KGSL_CMDLIST_IB;
-		for (int attempt = 0; attempt < 2; attempt++) {
-			memset(&c, 0, sizeof(c));
-			c.cmdlist = (uintptr_t)cmds;
-			c.cmdsize = sizeof(cmds[0]);
-			c.numcmds = n;
-			c.context_id = context;
-			r = kioctl(IOCTL_KGSL_GPU_COMMAND, &c);
-			if (r != -EDEADLK && r != -EINVAL)
-				break;
-			/* the context was given up after a fault: a new one */
-			say("submission %u: %s: a new context", fence, strerror(-r));
-			drop_context();
-			if (make_context())
-				break;
-		}
-	}
-	pending[(pending_head + pending_count) % SLOTS] = { fence, r ? 0u : c.timestamp, now_us() };
-	pending_count++;
+	r = queue.submit(fence, ibs, count, now_us());
 	if (page)
 		__atomic_store_n(&page->submitted, fence, __ATOMIC_RELEASE);
 	pthread_cond_broadcast(&moved);
@@ -647,7 +621,7 @@ drain(unsigned int ms)
 {
 	uint64_t until = now_us() + ms * 1000ull;
 
-	while (pending_count && now_us() < until) {
+	while (queue.pending() && now_us() < until) {
 		struct timespec t;
 
 		clock_gettime(CLOCK_REALTIME, &t);
@@ -658,7 +632,7 @@ drain(unsigned int ms)
 		}
 		pthread_cond_timedwait(&moved, &lock, &t);
 	}
-	return pending_count ? -ETIMEDOUT : 0;
+	return queue.pending() ? -ETIMEDOUT : 0;
 }
 
 /* ---- the kernel's buffers ------------------------------------------------------------------------------------ */
@@ -711,7 +685,7 @@ serve_call(const umg_msg &m, const uint8_t *data)
 		break;
 	case UMG_KGSL_STOP:
 		if (drain(1000))
-			say("the kernel is going: %u submissions still pending", pending_count);
+			say("the kernel is going: %u submissions still pending", queue.pending());
 		buffers.release_all();
 		__atomic_store_n(&page->state, (uint32_t)UMG_KGSL_STOPPED, __ATOMIC_RELEASE);
 		say("the kernel is going: everything of its let go");
@@ -1003,7 +977,7 @@ kgsl_start(int ram_fd, void *ram_at, uint64_t phys, uint64_t bytes, int channels
 		close(kgsl);
 		return -1;
 	}
-	if (make_context() || make_bookends() || hold_addresses() || pthread_create(&t, nullptr, retirer, nullptr)) {
+	if (queue.make() || make_bookends() || hold_addresses() || pthread_create(&t, nullptr, retirer, nullptr)) {
 		close(kgsl);
 		return -1;
 	}
@@ -1015,7 +989,7 @@ kgsl_start(int ram_fd, void *ram_at, uint64_t phys, uint64_t bytes, int channels
 		pthread_cond_broadcast(&moved);
 		pthread_mutex_unlock(&lock);
 		pthread_join(t, nullptr);
-		drop_context();
+		queue.drop();
 		munmap((void *)(uintptr_t)VA_START, VA_SIZE);
 		close(kgsl);
 		return -1;
