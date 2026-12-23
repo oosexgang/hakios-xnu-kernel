@@ -472,6 +472,41 @@ channel_events(struct channel *ch, void (*each)(struct channel *, const struct e
 	return n;
 }
 
+/*
+ * How many of the ring's TREs the event finishes, and its slot. The hardware finishes a channel's in order, so an event for
+ * one says that those before it are done too: one more than an event that was never seen leaves room for. 0 for an
+ * event that is none of what is outstanding: it is said and changes nothing (counted as a transmission done, one such
+ * event made the ring look full for good, and nothing was sent again).
+ */
+static uint32_t
+event_finishes(struct channel *ch, const struct event *e, uint32_t *slot)
+{
+	/* (the place in 64 bits, checked before it is cut to 32: an address far above the ring is not a slot inside it) */
+	const uint64_t place = e->xfer >= ch->tre_ring.phys ? (e->xfer - ch->tre_ring.phys) / ELEMENT_SIZE : UINT64_MAX;
+	uint32_t count;
+
+	if (place >= ch->slots) {
+		if (ch->errors++ < 4) {
+			printf("ipa: %s: an event for TRE %#llx, outside the ring at %#llx\n", ch->name, e->xfer, ch->tre_ring.phys);
+		}
+		return 0;
+	}
+	*slot = (uint32_t)place;
+	count = (*slot - ch->done) % ch->slots + 1;     /* (slots: a power of two) */
+	if (count > ch->next - ch->done) {
+		if (ch->errors++ < 4) {
+			printf("ipa: %s: an event for slot %u, which is not outstanding (%u to %u are)\n", ch->name, *slot, ch->done % ch->slots,
+			    ch->next % ch->slots);
+		}
+		return 0;
+	}
+	if (count != 1 && ch->errors++ < 4) {
+		printf("ipa: %s: slot %u finished while slot %u was expected (code %u)\n", ch->name, *slot, ch->done % ch->slots, e->code);
+	}
+	ch->done += count;
+	return count;
+}
+
 /* ---- immediate commands ------------------------------------------------------------------------- */
 
 #define IPA_CMD_IP_V4_FILTER_INIT 0x3
@@ -488,15 +523,15 @@ struct command_done {
 };
 
 static void
-command_event(__unused struct channel *ch, const struct event *e, void *context)
+command_event(struct channel *ch, const struct event *e, void *context)
 {
 	struct command_done *waiting = context;
+	uint32_t slot;
 
-	if (e->xfer == waiting->tre) {
+	if (event_finishes(ch, e, &slot) != 0 && e->xfer == waiting->tre) {
 		waiting->done = true;
 		waiting->code = e->code;
 	}
-	command.done++;
 }
 
 /* One immediate command, waited for (up to 200 ms). The payload is copied into the slot's buffer. */
@@ -616,24 +651,12 @@ static void
 receive_event(struct channel *ch, const struct event *e, void *context)
 {
 	struct receive_context *rc = context;
-	/* (the place in 64 bits, checked before it is cut to 32: an address far above the ring is not a slot inside it) */
-	uint64_t place = e->xfer >= ch->tre_ring.phys ? (e->xfer - ch->tre_ring.phys) / ELEMENT_SIZE : UINT64_MAX;
-	uint32_t slot = place < ch->slots ? (uint32_t)place : UINT32_MAX, length = e->len;
+	uint32_t slot, length = e->len, finished = event_finishes(ch, e, &slot);
 	const uint8_t *buffer;
 
-	if (slot >= ch->slots) {
-		if (ch->errors++ < 4) {
-			printf("ipa: %s: an event for TRE %#llx, outside the ring at %#llx\n", ch->name, e->xfer, ch->tre_ring.phys);
-		}
+	if (finished == 0) {
 		return;
 	}
-	/* receives complete in order; ch->done is the next expected slot, ch->next the next to post (slots-1 ahead) */
-	if (slot != ch->done % ch->slots) {
-		if (ch->errors++ < 4) {
-			printf("ipa: %s: slot %u finished while slot %u was expected\n", ch->name, slot, ch->done % ch->slots);
-		}
-	}
-	ch->done++;
 	buffer = (const uint8_t *)slot_virt(ch, slot);
 	if (length > ch->buffer_size) {
 		length = ch->buffer_size;
@@ -652,13 +675,13 @@ receive_event(struct channel *ch, const struct event *e, void *context)
 			if (packet == 0 || at + 4 + packet > length || pad > packet) {
 				break;
 			}
-			if (cmd == 0) {
+			if (cmd == 0 && packet > pad) {
 				ch->packets++;
 				rc->packets++;
 				if (rc->receive != NULL) {
 					rc->receive((uint8_t)mux, buffer + at + 4, packet - pad);
 				}
-			} else if (trace) {
+			} else if (cmd != 0 && trace) {
 				printf("ipa: %s: a QMAP command (%u bytes) on mux %u\n", ch->name, packet, mux);
 			}
 			at += 4 + packet;
@@ -666,21 +689,19 @@ receive_event(struct channel *ch, const struct event *e, void *context)
 	} else {
 		ch->packets++;                          /* the LAN endpoint: looked at, dropped */
 	}
-	/* the slot posted again -- the one at the ring's next TRE, which is this one while the hardware finishes in order */
-	receive_post(ch, ch->next % ch->slots);
+	/* the slot posted again, and with it any before it whose event was not seen: the ring stays one short of full */
+	for (; finished > 0; finished--) {
+		receive_post(ch, ch->next % ch->slots);
+	}
 	channel_doorbell(ch);
 }
 
 static void
 transmit_event(struct channel *ch, const struct event *e, __unused void *context)
 {
-	uint64_t place = e->xfer >= ch->tre_ring.phys ? (e->xfer - ch->tre_ring.phys) / ELEMENT_SIZE : UINT64_MAX;
-	uint32_t slot = place < ch->slots ? (uint32_t)place : UINT32_MAX;
+	uint32_t slot;
 
-	if (slot != ch->done % ch->slots && ch->errors++ < 4) {
-		printf("ipa: %s: slot %u finished while slot %u was expected (code %u)\n", ch->name, slot, ch->done % ch->slots, e->code);
-	}
-	ch->done++;
+	(void)event_finishes(ch, e, &slot);
 }
 
 bool

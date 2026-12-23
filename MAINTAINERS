@@ -393,6 +393,7 @@ T:	workbench/cell_driver_test.c
 T:	workbench/mpss_driver_test.c
 T:	workbench/ipa_qmi_test.c
 T:	workbench/ipa_firmware_test.c
+T:	workbench/ipa_driver_test.c
 T:	workbench/rmtfs_test.c
 T:	workbench/servreg_test.c
 T:	workbench/tqftp_test.c
