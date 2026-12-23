@@ -23,7 +23,7 @@ struct darwin_camera_frame {
 	uint32_t        header_bytes;   /* this structure's size: the frame's bytes follow */
 	uint32_t        width, height;  /* pixels */
 	uint32_t        stride;         /* bytes from one line to the next */
-	uint32_t        format;         /* 1: MIPI RAW10, four pixels in five bytes */
+	uint32_t        format;         /* 1: MIPI RAW10, four pixels in five bytes; 2: NV12 */
 	uint32_t        bayer;          /* the order of a 2x2 cell: 0 RGGB, 1 GRBG, 2 GBRG, 3 BGGR */
 	uint32_t        black;          /* the black level, in 10-bit steps */
 	uint64_t        sequence;       /* the frame's number since the sensor started, from 1 */
@@ -48,6 +48,14 @@ struct darwin_camera_frame {
 	uint32_t        reserved;
 };
 
+/*
+ * Format 2 (arch/um, bsd/dev/um/um_camera.c): a picture Android's camera made, exposed, white balanced and focused by it
+ * -- `height' lines of luma, then height / 2 lines of interleaved Cb and Cr (full range, BT.601), all `stride' bytes
+ * apart: stride * height * 3 / 2 bytes. Darwin only crops, scales and turns it; the exposure and focus commands are
+ * taken and nothing comes of them, focus is DARWIN_CAMERA_NO_FOCUS and black 0.
+ */
+#define DARWIN_CAMERA_RAW10            1
+#define DARWIN_CAMERA_NV12             2
 #define DARWIN_CAMERA_NO_FOCUS 0xffffffffu
 #define DARWIN_CAMERA_NONE     0xff
 
@@ -58,6 +66,8 @@ enum {
 	DARWIN_CAMERA_SENSOR = 3,      /* another sensor: a which (as in the frames' header), b its mode (~0: the usual one);
 	                                 * the frames stop, everything goes down, and the next read starts the other one */
 	DARWIN_CAMERA_FOCUS = 4,       /* the lens to a: 0 (the furthest) to 1023, from the next frame or so */
+	DARWIN_CAMERA_WAKE = 5,        /* the read waiting for a frame (or, none waiting, the next) answers EAGAIN at once: its
+	                                 * reader is being stopped, and a read waits up to 15 s while a camera starts */
 };
 
 struct darwin_camera_command {

@@ -93,7 +93,7 @@ typedef struct {
 } mach_timebase_info_data_t;
 
 #define CF_MAGIC                0x43464f42      /* (a block, or anything else not made here, has none: never counted) */
-enum { T_STRING = 1, T_NUMBER, T_BOOLEAN, T_DICTIONARY, T_ARRAY, T_SET, T_POOL, T_PIXEL_BUFFER, T_CLOCK, T_OTHER, T_DERIVED };
+enum { T_STRING = 1, T_NUMBER, T_BOOLEAN, T_DICTIONARY, T_ARRAY, T_SET, T_POOL, T_PIXEL_BUFFER, T_CLOCK, T_OTHER, T_DERIVED, T_NULL };
 
 struct cf {
 	uint32_t        magic;
@@ -119,6 +119,7 @@ static void derived_finalize(struct cf *o);
 
 #define kCFStringEncodingUTF8   0x08000100
 #define kCVReturnSuccess        0
+#define kCVReturnWouldExceedAllocationThreshold (-6689)
 #define kCVAttachmentMode_ShouldPropagate 1
 #define kCMAttachmentMode_ShouldPropagate 1
 #define QOS_CLASS_USER_INTERACTIVE 0x21
@@ -126,6 +127,9 @@ static void derived_finalize(struct cf *o);
 #define CFSTR(s)                ({ static struct cf cfstr_ = CF_CONSTANT(T_STRING, .string = (s)); (CFStringRef)&cfstr_; })
 
 static struct cf true_object = CF_CONSTANT(T_BOOLEAN, .number = 1), false_object = CF_CONSTANT(T_BOOLEAN, .number = 0);
+static struct cf null_object = CF_CONSTANT(T_NULL);
+#define kCFNull                 ((CFTypeRef)&null_object)
+#define kCVPixelBufferPoolAllocationThresholdKey CFSTR("AllocationThreshold")
 #define kCFBooleanTrue          ((CFBooleanRef)&true_object)
 #define kCFBooleanFalse         ((CFBooleanRef)&false_object)
 static const int kCFTypeArrayCallBacks, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks, kCFTypeSetCallBacks;
@@ -559,6 +563,19 @@ CVPixelBufferPoolCreatePixelBuffer(CFAllocatorRef allocator, CVPixelBufferPoolRe
 	__atomic_add_fetch(&pool->outstanding, 1, __ATOMIC_RELAXED);
 	*out = b;
 	return kCVReturnSuccess;
+}
+
+/* (no more of the pool's than the threshold at once: the pictures the graph has not given back) */
+static CVReturn
+CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(CFAllocatorRef allocator, CVPixelBufferPoolRef pool, CFDictionaryRef aux,
+    CVPixelBufferRef *out)
+{
+	CFNumberRef most = CFDictionaryGetValue(aux, kCVPixelBufferPoolAllocationThresholdKey);
+
+	if (most != NULL && __atomic_load_n(&pool->outstanding, __ATOMIC_RELAXED) >= most->integer) {
+		return kCVReturnWouldExceedAllocationThreshold;
+	}
+	return CVPixelBufferPoolCreatePixelBuffer(allocator, pool, out);
 }
 
 static void CVPixelBufferRelease(CVPixelBufferRef b) { if (b != NULL) CFRelease(b); }

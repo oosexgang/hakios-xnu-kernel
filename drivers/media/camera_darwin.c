@@ -54,6 +54,7 @@ static const struct camera_tab_mode *darwin_mode;
 static uint32_t darwin_mode_n, darwin_line_ns;
 static volatile bool darwin_open, darwin_streaming, darwin_wanted;  /* open; frames coming; a read wants them */
 #define DARWIN_OPEN_CHANNEL        ((void *)(uintptr_t)&darwin_open)  /* what a wait on darwin_open sleeps on: its address */
+static bool darwin_woken;                       /* DARWIN_CAMERA_WAKE: the read waiting, or the next, answers EAGAIN (darwin_lock) */
 static uint64_t darwin_last_read, darwin_given, darwin_frames_done, darwin_writes_late;
 /*
  * Reads copying out of the ring now (camdev_read, which copies with darwin_lock let go): the ring is not freed
@@ -699,6 +700,9 @@ camdev_close(__unused dev_t dev, __unused int flags, __unused int type, __unused
 {
 	darwin_open = false;
 	darwin_wanted = false;
+	lck_mtx_lock(&darwin_lock);
+	darwin_woken = false;   /* (a wake no read took: the next opener's reads wait as they should) */
+	lck_mtx_unlock(&darwin_lock);
 	wakeup(DARWIN_OPEN_CHANNEL);
 	return 0;
 }
@@ -732,6 +736,12 @@ camdev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		}
 		if (b >= 0) {
 			break;
+		}
+		if (darwin_woken) {
+			/* (its reader is being stopped, and the capture graph's stop waits for this read) */
+			darwin_woken = false;
+			lck_mtx_unlock(&darwin_lock);
+			return EAGAIN;
 		}
 		if (darwin_ms() - since > (darwin_streaming ? 3000u : 15000u)) {      /* (the sensor's tables take seconds) */
 			lck_mtx_unlock(&darwin_lock);
@@ -884,6 +894,13 @@ camdev_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		darwin_ask.focus = c.a;
 		darwin_ask.focus_pending = true;
 		lck_mtx_unlock(&darwin_lock);
+		return 0;
+	}
+	if (c.command == DARWIN_CAMERA_WAKE) {
+		lck_mtx_lock(&darwin_lock);
+		darwin_woken = true;
+		lck_mtx_unlock(&darwin_lock);
+		wakeup(&darwin_frames_done);
 		return 0;
 	}
 	if (c.command == DARWIN_CAMERA_SENSOR) {

@@ -47,7 +47,162 @@ isp_frame_readable(const struct darwin_camera_frame *f)
 	 * one pixel into a group: (width + 3) / 4 groups of five bytes, one group more than cell() reads when the
 	 * width is one more than a multiple of 4.
 	 */
+	if (f->format == DARWIN_CAMERA_NV12) {
+		return f->width >= 4 && f->height >= 4 && (f->width & 1) == 0 && (f->height & 1) == 0 && f->stride >= f->width;
+	}
 	return f->format == 1 && f->width >= 4 && f->height >= 4 && f->stride >= ((uint64_t)f->width + 3) / 4 * 5;
+}
+
+size_t
+isp_frame_bytes(const struct darwin_camera_frame *f)
+{
+	return f->format == DARWIN_CAMERA_NV12 ? (size_t)f->stride * f->height * 3 / 2 : (size_t)f->stride * f->height;
+}
+
+/*
+ * Format 2: a picture Android's camera made (arch/um, sys/board/camera.h), exposed, white balanced and focused by it,
+ * full-range BT.601 NV12. Nothing of the above is done to it: it is only cropped as crop() crops the sensor's cells
+ * (its middle, in the picture's proportions, 1/zoom of it each way), scaled to the nearest pixel, turned where the
+ * camera is mounted the other way round, and taken to video range or to BGRA as the output wants. Its statistics are
+ * its colours', every 16th pixel each way, for the metadata; AE and the white balance leave it alone.
+ */
+static uint8_t nv12_y_video[256], nv12_c_video[256];
+
+static void
+nv12_tables(void)
+{
+	static bool made;
+
+	if (made) {
+		return;
+	}
+	for (int i = 0; i < 256; i++) {
+		nv12_y_video[i] = (uint8_t)(16 + (i * 219 + 127) / 255);
+		nv12_c_video[i] = (uint8_t)(128 + ((i - 128) * 224 + (i >= 128 ? 127 : -127)) / 255);
+	}
+	made = true;
+}
+
+static void
+nv12_crop(const struct isp *isp, const struct darwin_camera_frame *f, uint32_t width, uint32_t height, uint32_t *x0, uint32_t *y0,
+    uint32_t *cw, uint32_t *ch)
+{
+	const uint32_t w = f->width, h = f->height;
+	const float zoom = isp->zoom < 1 ? 1 : isp->zoom;
+
+	if ((uint64_t)width * h > (uint64_t)height * w) {
+		*cw = w;
+		*ch = (uint32_t)((uint64_t)w * height / width);
+	} else {
+		*ch = h;
+		*cw = (uint32_t)((uint64_t)h * width / height);
+	}
+	*cw = (uint32_t)(*cw / zoom) < 2 ? 2 : (uint32_t)(*cw / zoom) & ~1u;
+	*ch = (uint32_t)(*ch / zoom) < 2 ? 2 : (uint32_t)(*ch / zoom) & ~1u;
+	*x0 = ((w - *cw) / 2) & ~1u;
+	*y0 = ((h - *ch) / 2) & ~1u;
+}
+
+/* the frame's column or line for a picture's i-th of n */
+static uint32_t
+nv12_at(uint32_t i, uint32_t n, uint32_t from, uint32_t span, uint32_t whole, bool turned)
+{
+	uint32_t at = from + (uint32_t)((uint64_t)i * span / n);
+
+	at = at < whole ? at : whole - 1;
+	return turned ? whole - 1 - at : at;
+}
+
+/* rows [first_row, end_row) of a width x height picture: NV12, or BGRA where bgra is not NULL */
+static void
+nv12_render(const struct isp *isp, const struct darwin_camera_frame *f, const uint8_t *src, uint8_t *y, size_t y_stride,
+    uint8_t *uv, size_t uv_stride, uint8_t *bgra, size_t bgra_stride, uint32_t width, uint32_t height, uint32_t first_row,
+    uint32_t end_row, bool video_range)
+{
+	uint32_t x0, y0, cw, ch;
+	uint32_t *cols = width ? malloc(sizeof(*cols) * width) : NULL;
+	const uint8_t *chroma = src + (size_t)f->stride * f->height;
+
+	if (cols == NULL || height == 0) {
+		free(cols);
+		return;
+	}
+	nv12_tables();
+	nv12_crop(isp, f, width, height, &x0, &y0, &cw, &ch);
+	for (uint32_t x = 0; x < width; x++) {
+		cols[x] = nv12_at(x, width, x0, cw, f->width, isp->turned);
+	}
+	for (uint32_t r = bgra != NULL ? first_row : first_row & ~1u; r < end_row && r < height; r++) {
+		const uint32_t line = nv12_at(r, height, y0, ch, f->height, isp->turned);
+		const uint8_t *sl = src + (size_t)line * f->stride, *sc = chroma + (size_t)(line / 2) * f->stride;
+
+		if (bgra != NULL) {
+			uint8_t *o = bgra + (size_t)r * bgra_stride;
+
+			for (uint32_t x = 0; x < width; x++) {
+				const uint32_t c = cols[x] & ~1u;
+				const int32_t Y = sl[cols[x]] << 10, cb = sc[c] - 128, cr = sc[c + 1] - 128;
+				const int32_t R = (Y + 1436 * cr) >> 10, G = (Y - 352 * cb - 731 * cr) >> 10, B = (Y + 1815 * cb) >> 10;
+
+				o[4 * x] = (uint8_t)(B < 0 ? 0 : B > 255 ? 255 : B);
+				o[4 * x + 1] = (uint8_t)(G < 0 ? 0 : G > 255 ? 255 : G);
+				o[4 * x + 2] = (uint8_t)(R < 0 ? 0 : R > 255 ? 255 : R);
+				o[4 * x + 3] = 255;
+			}
+			continue;
+		}
+		uint8_t *oy = y + (size_t)r * y_stride;
+
+		for (uint32_t x = 0; x < width; x++) {
+			oy[x] = video_range ? nv12_y_video[sl[cols[x]]] : sl[cols[x]];
+		}
+		if ((r & 1) == 0) {
+			uint8_t *ouv = uv + (size_t)(r / 2) * uv_stride;
+
+			for (uint32_t x = 0; x < width; x += 2) {
+				const uint32_t c = cols[x] & ~1u;
+
+				ouv[x] = video_range ? nv12_c_video[sc[c]] : sc[c];
+				ouv[x + 1] = video_range ? nv12_c_video[sc[c + 1]] : sc[c + 1];
+			}
+		}
+	}
+	free(cols);
+}
+
+static void
+nv12_measure(const struct darwin_camera_frame *f, const uint8_t *src, struct isp_stats *s)
+{
+	const uint8_t *chroma = src + (size_t)f->stride * f->height;
+	double sum[3] = { 0 };
+	uint32_t n = 0;
+
+	memset(s, 0, sizeof(*s));
+	for (uint32_t r = 0; r < f->height; r += 16) {
+		for (uint32_t x = 0; x < f->width; x += 16) {
+			const int32_t Y = src[(size_t)r * f->stride + x], cb = chroma[(size_t)(r / 2) * f->stride + x] - 128;
+			const int32_t cr = chroma[(size_t)(r / 2) * f->stride + x + 1] - 128;
+			const int32_t R = Y + ((1436 * cr) >> 10), G = Y - ((352 * cb + 731 * cr) >> 10), B = Y + ((1815 * cb) >> 10);
+			const int32_t bin = Y * WHITE / 255 / 16;
+
+			sum[0] += R < 0 ? 0 : R > 255 ? 255 : R;
+			sum[1] += G < 0 ? 0 : G > 255 ? 255 : G;
+			sum[2] += B < 0 ? 0 : B > 255 ? 255 : B;
+			s->hist[bin < 64 ? bin : 63]++;
+			n++;
+		}
+	}
+	for (int c = 0; c < 3 && n > 0; c++) {
+		s->mean[c] = sum[c] / n * WHITE / 255;
+	}
+	s->cells = n;
+	for (uint32_t above = 0, b = 64; b-- > 0;) {
+		above += s->hist[b];
+		if ((uint64_t)above * 100 >= n) {
+			s->bright = (double)b * 16;
+			break;
+		}
+	}
 }
 
 /* where red and blue are in a cell (0 top left, 1 top right, 2 bottom left, 3 bottom right) */
@@ -140,6 +295,10 @@ static inline void lsc_at(const struct isp *isp, float u, float v, float g[3]);
 void
 isp_measure(const struct isp *isp, const struct darwin_camera_frame *f, const uint8_t *raw, struct isp_stats *s)
 {
+	if (f->format == DARWIN_CAMERA_NV12) {
+		nv12_measure(f, raw, s);
+		return;
+	}
 	uint32_t cells_w = f->width / 2, cells_h = f->height / 2;
 	double sum[3] = { 0, 0, 0 }, grey[2] = { 0, 0 }, neutral[2] = { 0, 0 };
 	float gains[3] = { 1, 1, 1 };
@@ -234,6 +393,9 @@ isp_measure(const struct isp *isp, const struct darwin_camera_frame *f, const ui
 bool
 isp_ae(struct isp *isp, const struct darwin_camera_frame *f, const struct isp_stats *s, struct darwin_camera_command *c)
 {
+	if (f->format == DARWIN_CAMERA_NV12) {
+		return false;   /* (Android's own auto exposure) */
+	}
 	double now = (double)f->exposure_lines * f->gain / f->gain_unity * isp->digital, ratio, want;
 	double target = 0.15 * WHITE, mean = s->mean[1] * isp->digital > 0.5 ? s->mean[1] * isp->digital : 0.5;
 	double bright = s->bright * isp->digital;
@@ -987,6 +1149,10 @@ isp_render_nv12(const struct isp *isp, const struct darwin_camera_frame *f, cons
 {
 	uint8_t line[2][3 * 8192];
 
+	if (f->format == DARWIN_CAMERA_NV12) {
+		nv12_render(isp, f, raw, y, y_stride, uv, uv_stride, NULL, 0, width, height, first_row, end_row, video_range);
+		return;
+	}
 	if (width > 8192) {
 		return;
 	}
@@ -1010,6 +1176,10 @@ isp_render_bgra(const struct isp *isp, const struct darwin_camera_frame *f, cons
 {
 	uint8_t line[3 * 8192];
 
+	if (f->format == DARWIN_CAMERA_NV12) {
+		nv12_render(isp, f, raw, NULL, 0, NULL, 0, out, stride, width, height, first_row, end_row, false);
+		return;
+	}
 	if (width > 8192) {
 		return;
 	}
@@ -1101,6 +1271,13 @@ void
 isp_render_full_nv12(const struct isp *isp, const struct darwin_camera_frame *f, const uint8_t *raw, uint8_t *y, size_t y_stride,
     uint8_t *uv, size_t uv_stride, uint32_t first_row, uint32_t end_row, bool video_range)
 {
+	if (f->format == DARWIN_CAMERA_NV12) {
+		struct isp whole = *isp;
+
+		whole.zoom = 1;
+		nv12_render(&whole, f, raw, y, y_stride, uv, uv_stride, NULL, 0, f->width, f->height, first_row, end_row, video_range);
+		return;
+	}
 	uint32_t width = f->width;
 	int colour[4];
 	struct pipe p;
@@ -1151,6 +1328,10 @@ void
 isp_render_still_nv12(const struct isp *isp, const struct darwin_camera_frame *f, const uint8_t *raw, uint8_t *y, size_t y_stride,
     uint8_t *uv, size_t uv_stride, uint32_t width, uint32_t height, uint32_t first_row, uint32_t end_row, bool video_range)
 {
+	if (f->format == DARWIN_CAMERA_NV12) {
+		nv12_render(isp, f, raw, y, y_stride, uv, uv_stride, NULL, 0, width, height, first_row, end_row, video_range);
+		return;
+	}
 	uint32_t x0, y0, cw, ch, fw = f->width;
 	int colour[4];
 	struct pipe p;

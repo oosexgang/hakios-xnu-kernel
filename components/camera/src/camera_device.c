@@ -429,6 +429,7 @@ format(const struct fmt *spec, bool binned, double fov)
 /* ---- the stream ------------------------------------------------------------------------------------- */
 
 #define HELD    3               /* the moving pictures kept from the pool after they are given (see deliver) */
+#define PICTURES_MOST   16      /* the moving pictures the graph may have at once, those kept included (see output_buffer) */
 
 struct output {
 	const char *    name;
@@ -531,6 +532,8 @@ struct stream {
 	bool            running;        /* the worker is to go on: false asks it to end */
 	bool            worker_started; /* there is a worker to be joined */
 	bool            worker_done;    /* the worker has ended, by itself or asked to: set by the worker alone, as it ends */
+	bool            reading;        /* (lock) the worker has the kernel's camera open, as reading_fd: a stop wakes its read */
+	int             reading_fd;
 	volatile bool   graph_running;  /* the capture graph has started this stream: frames may be given out */
 	int             torch;
 	uint64_t        frames, stills_given;
@@ -846,6 +849,10 @@ stream_set_property(CMBaseObjectRef o, CFStringRef key, CFTypeRef value)
 				CFTypeRef h = CFGetTypeID(values[i]) == CFDictionaryGetTypeID() ?
 				    CFDictionaryGetValue(values[i], CFSTR("PixelBufferHandler")) : NULL;
 
+				/* (the graph takes its handler away with a null; called as a block, cameracaptured died of it) */
+				if (h == kCFNull) {
+					h = NULL;
+				}
 				if (out->handler != NULL) {
 					CFRelease(out->handler);
 				}
@@ -1000,7 +1007,32 @@ output_buffer(struct output *out)
 		}
 		return NULL;
 	}
-	for (unsigned i = 0; CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &pb) != kCVReturnSuccess && i < HELD; i++) {
+	/*
+	 * A moving picture only while the graph has fewer than PICTURES_MOST. CoreVideo's pool grows for as long as it is
+	 * asked, and a graph that falls behind -- the GPU not answering, the system short of memory -- keeps every picture it
+	 * is given: 183 of them, 470 MB wired, after some seconds, which left the system shorter still (17.12). The frame is
+	 * not given out then, as an iPhone's camera drops one when the node's buffers are all in use.
+	 */
+	if (strcmp(out->name, "StillImage") != 0) {
+		static CFDictionaryRef most;
+
+		if (most == NULL) {
+			CFMutableDictionaryRef m = (CFMutableDictionaryRef)new_dict();
+
+			CFNumberRef n = number_i(PICTURES_MOST);
+			CFDictionarySetValue(m, kCVPixelBufferPoolAllocationThresholdKey, n);
+			CFRelease(n);
+			most = m;
+		}
+		if (CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(NULL, pool, most, &pb) == kCVReturnWouldExceedAllocationThreshold) {
+			if (out->refused++ % 300 == 0) {
+				say("%s: the graph has %d pictures it has not done with: this one is not given (%llu so)", out->name,
+				    PICTURES_MOST, (unsigned long long)out->refused);
+			}
+			return NULL;
+		}
+	}
+	for (unsigned i = 0; pb == NULL && CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &pb) != kCVReturnSuccess && i < HELD; i++) {
 		/* a pool that will not grow that far: the oldest picture kept is the one to have */
 		unsigned oldest = (out->held_next + i) % HELD;
 
@@ -1286,7 +1318,7 @@ still_queue(struct stream *s, struct output *out, const struct isp *isp, const s
 {
 	static dispatch_queue_t q;
 	static dispatch_once_t once;
-	size_t bytes = (size_t)f->stride * f->height;
+	size_t bytes = isp_frame_bytes(f);
 	struct still_job *j = calloc(1, sizeof(*j));
 
 	dispatch_once(&once, ^{
@@ -1630,6 +1662,10 @@ worker(void *context)
 		__atomic_store_n(&s->worker_done, true, __ATOMIC_RELEASE);
 		return NULL;
 	}
+	pthread_mutex_lock(&s->lock);
+	s->reading = true;
+	s->reading_fd = device;
+	pthread_mutex_unlock(&s->lock);
 	isp_init(&isp);
 	/* (where a frame's time goes, said every 60 frames: the read, the statistics and exposure, the focus, each output) */
 	mach_timebase_info_data_t tb;
@@ -1665,15 +1701,15 @@ worker(void *context)
 			}
 			/*
 			 * (a header that no buffer is to be sized from, or whose frame the ISP would read past the end of: anything
-			 * but RAW10, too small, or lines too short for their pixels -- any stride of at least the width was taken
+			 * but RAW10 or NV12, too small, or lines too short for their pixels -- any stride of at least the width was taken
 			 * here, where RAW10 takes five bytes for four pixels)
 			 */
 			if (head.header_bytes < sizeof(head) || head.header_bytes > 4096 || !isp_frame_readable(&head) ||
-			    (uint64_t)head.stride * head.height > (64u << 20)) {
+			    isp_frame_bytes(&head) > (64u << 20)) {
 				failures++;
 				continue;
 			}
-			bytes = head.header_bytes + (size_t)head.stride * head.height;
+			bytes = head.header_bytes + isp_frame_bytes(&head);
 			buffer = malloc(bytes);
 			if (buffer == NULL) {
 				say("no memory for a frame of %zu bytes", bytes);
@@ -1844,6 +1880,9 @@ worker(void *context)
 		}
 	}
 	free(buffer);
+	pthread_mutex_lock(&s->lock);
+	s->reading = false;
+	pthread_mutex_unlock(&s->lock);
 	close(device);
 	if (isp.tuning != NULL) {
 		/* (isp_load_tuning()'s: else a start of the camera's -- a turn to the other one -- leaves a tuning behind each time) */
@@ -1957,6 +1996,19 @@ stream_stop_locked(CMBaseObjectRef o)
 	}
 	pthread_mutex_unlock(&s->lock);
 	__atomic_store_n(&s->running, false, __ATOMIC_RELEASE);
+	/*
+	 * (its read, waiting for a frame, answers at once (DARWIN_CAMERA_WAKE): it waits up to 15 s while a camera starts, and
+	 * on a phone whose Android has no camera for ever in turn -- the graph's stop, and the XPC call that asked for it,
+	 * waited for the join past their time, and each ended the daemon: "_timedOutWaitingForOperationToComplete",
+	 * "FigXPCCommonServerTimeoutHandler". A kernel before the command answers EINVAL, and the join waits as before)
+	 */
+	pthread_mutex_lock(&s->lock);
+	if (s->reading) {
+		const struct darwin_camera_command wake = { .command = DARWIN_CAMERA_WAKE };
+
+		(void)write(s->reading_fd, &wake, sizeof(wake));
+	}
+	pthread_mutex_unlock(&s->lock);
 	if (s->worker_started) {
 		pthread_join(s->worker, NULL);
 		s->worker_started = false;

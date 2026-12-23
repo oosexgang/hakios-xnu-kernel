@@ -158,7 +158,7 @@ still(const struct frame *fr, struct picture *p, uint32_t first, uint32_t end)
 /* ---- scenarios ---------------------------------------------------------------------------------- */
 
 /*
- * The frames the processor takes: RAW10 only, at least 4x4, and lines of at least five bytes for every four pixels,
+ * The frames the processor takes: RAW10 (and NV12 where Android's camera made the picture), at least 4x4, and lines of at least five bytes for every four pixels,
  * the last group's whole. Everything a stride one byte shorter would have read past is refused, the widths one
  * more than a multiple of 4 among them, which need a group more than half the width's cells do.
  */
@@ -170,9 +170,22 @@ scenario_frames_taken(void)
 	CHECK(isp_frame_readable(&f), "the kernel's 4000x3000 frame, 16-byte lines");
 	f.format = 0;
 	CHECK(!isp_frame_readable(&f), "format 0");
-	f.format = 2;
-	CHECK(!isp_frame_readable(&f), "format 2");
-	f.format = 1;
+	f.format = 3;
+	CHECK(!isp_frame_readable(&f), "format 3");
+	/* the picture Android's camera made (DARWIN_CAMERA_NV12): even sides, and a line no shorter than its pixels */
+	f.format = DARWIN_CAMERA_NV12;
+	f.stride = 4000;
+	CHECK(isp_frame_readable(&f) && isp_frame_bytes(&f) == 4000u * 3000 * 3 / 2, "NV12 4000x3000: %zu bytes", isp_frame_bytes(&f));
+	f.stride = 3999;
+	CHECK(!isp_frame_readable(&f), "NV12, a line one byte short");
+	f.stride = 4008, f.width = 4001;
+	CHECK(!isp_frame_readable(&f), "NV12, an odd width");
+	f.width = 4000, f.height = 2999;
+	CHECK(!isp_frame_readable(&f), "NV12, an odd height");
+	f.height = 3000;
+	f.stride = 5008;
+	f.format = DARWIN_CAMERA_RAW10;
+	CHECK(isp_frame_bytes(&f) == 5008u * 3000, "RAW10: %zu bytes", isp_frame_bytes(&f));
 	for (uint32_t width = 1; width <= 4003; width += width < 40 ? 1 : 997) {
 		uint32_t least = (width + 3) / 4 * 5;
 

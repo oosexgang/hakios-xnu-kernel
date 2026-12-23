@@ -584,17 +584,47 @@ static crop_mode_fn original_set_crop_mode;
  * portrait (828x1792), by the rotation the graph gives it (setRotationDegrees:). Passed by, the Preview Scaler
  * scaled the landscape buffer into the portrait one and wrote only bands of it: the rest of each frame stayed the
  * YCbCr black of an unwritten buffer (fb_yuv's profile). The rotation is handed to the
- * Preview Scaler instead.
+ * Preview Scaler instead, and so is the mirroring, which the graph asks of the stitcher for the front camera.
  */
 typedef void (*rotation_fn)(id, SEL, int);
 static rotation_fn original_stitcher_rotation;
 static int stitcher_rotation = -1;
+typedef void (*flip_fn)(id, SEL, BOOL);
+static flip_fn original_stitcher_flips[2];
+static BOOL stitcher_flips[2];          /* horizontally, vertically */
+static id stitcher;                     /* whose they are (only compared): another graph's stitcher starts with none */
+
+static void
+stitcher_is(id self)
+{
+	if (self != stitcher) {
+		stitcher = self;
+		stitcher_flips[0] = stitcher_flips[1] = 0;
+	}
+}
 
 static void
 stitcher_set_rotation(id self, SEL sel, int degrees)
 {
+	stitcher_is(self);
 	stitcher_rotation = degrees;
 	original_stitcher_rotation(self, sel, degrees);
+}
+
+static void
+stitcher_set_flip_horizontal(id self, SEL sel, BOOL flip)
+{
+	stitcher_is(self);
+	stitcher_flips[0] = flip;
+	original_stitcher_flips[0](self, sel, flip);
+}
+
+static void
+stitcher_set_flip_vertical(id self, SEL sel, BOOL flip)
+{
+	stitcher_is(self);
+	stitcher_flips[1] = flip;
+	original_stitcher_flips[1](self, sel, flip);
 }
 
 static void
@@ -611,10 +641,20 @@ set_crop_mode(id self, SEL sel, int mode)
 		SEL rotate = sel_registerName("setRotationDegrees:");
 		int degrees = stitcher_rotation >= 0 ? stitcher_rotation : 90;
 
+		/*
+		 * The stitcher mirrors the camera's landscape buffer and then turns it, the Preview Scaler mirrors what it has
+		 * turned: across a quarter turn the one's "vertically" (the front camera's: 270 degrees, vertically) is the
+		 * other's "horizontally". Handed over as it was, it stood the front camera's preview on its head.
+		 */
+		const BOOL quarter = degrees % 180 != 0, across = stitcher_flips[quarter ? 1 : 0], down = stitcher_flips[quarter ? 0 : 1];
+
 		if (class_respondsToSelector(object_getClass(self), rotate)) {
 			((void (*)(id, SEL, int))objc_msgSend)(self, rotate, degrees);
-			say("darwin: cameracaptured: the Preview Scaler turns the camera's buffer by %d degrees (the stitcher's, which is "
-			    "passed by%s)\n", degrees, stitcher_rotation >= 0 ? "" : "; none given yet: 90");
+			((void (*)(id, SEL, BOOL))objc_msgSend)(self, sel_registerName("setFlipHorizontal:"), across);
+			((void (*)(id, SEL, BOOL))objc_msgSend)(self, sel_registerName("setFlipVertical:"), down);
+			say("darwin: cameracaptured: the Preview Scaler turns the camera's buffer by %d degrees%s%s (the stitcher's, which is "
+			    "passed by%s)\n", degrees, across ? ", mirrored across" : "", down ? ", mirrored down" : "",
+			    stitcher_rotation >= 0 ? "" : "; none given yet: 90");
 		} else {
 			say("darwin: cameracaptured: the Preview Scaler has no setRotationDegrees: the preview stays unturned\n");
 		}
@@ -624,10 +664,16 @@ set_crop_mode(id self, SEL sel, int mode)
 static void
 preview_path(void)
 {
-	IMP crop, rotation;
+	IMP crop, rotation, flip;
 
 	if (replace("BWPreviewStitcherNode", "setRotationDegrees:", "v@:i", (IMP)stitcher_set_rotation, &rotation)) {
 		original_stitcher_rotation = (rotation_fn)rotation;
+	}
+	if (replace("BWPreviewStitcherNode", "setFlipHorizontal:", "v@:B", (IMP)stitcher_set_flip_horizontal, &flip)) {
+		original_stitcher_flips[0] = (flip_fn)flip;
+	}
+	if (replace("BWPreviewStitcherNode", "setFlipVertical:", "v@:B", (IMP)stitcher_set_flip_vertical, &flip)) {
+		original_stitcher_flips[1] = (flip_fn)flip;
 	}
 
 	if (replace("BWPixelTransferNode", "setCropMode:", "v@:i", (IMP)set_crop_mode, &crop)) {

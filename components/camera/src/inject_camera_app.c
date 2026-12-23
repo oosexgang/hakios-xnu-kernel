@@ -7,14 +7,21 @@
  * information has no base zoom factor (cameracaptured's preview stitcher reads it as 0 too). The size came out
  * 0x0 at the layer's centre (a layer dump on com.darwin.layers): the frames
  * reached the image queue about 8 a second, cameracaptured and the window server did their work, and the preview
- * was black. A sublayer of the preview layer given an empty or NaN size takes the preview layer's bounds instead:
- * the picture fills the preview, as AVLayerVideoGravityResizeAspectFill would with one camera.
+ * was black. Such a sublayer is given its place here.
+ *
+ * Which place: the preview layer fills the screen (414x896 points), and the primary capture rect is the part of it that
+ * is taken -- Camera gives its aspect ratio and centre (3:4 across the screen between the two bars, for photographs), and
+ * the rest shows the over-capture. cameracaptured's preview stitcher would draw the frame into the primary capture rect
+ * of a picture of the whole layer; it is passed by (inject_capture.c), and the Preview Scaler after it makes the whole
+ * camera's frame 828x1792, whatever its shape. So that picture goes over the primary capture rect, where the frame has
+ * its own proportions again. Over the whole layer, as it was at first, a 3:4 frame came out 1.62 times too tall.
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <fcntl.h>
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -49,6 +56,39 @@ usable(rect r)
 	return isfinite(r.x) && isfinite(r.y) && isfinite(r.w) && isfinite(r.h) && r.w > 0 && r.h > 0;
 }
 
+typedef struct { double x, y; } point;
+
+/*
+ * Where in the preview layer LAYER the camera's frame goes: the primary capture rect, worked out as
+ * -[AVSpatialOverCaptureVideoPreviewLayer layoutSublayers] does for its dimming overlays -- the largest rect of 1 by the
+ * aspect ratio in the bounds, about the centre, whose x is along the layer's height and y along its width (the cameras'
+ * orientation). The bounds, where there is none.
+ */
+static bool
+picture_place(id layer, rect *place)
+{
+	SEL get = sel_registerName("getPrimaryCaptureRectWithCamerasMountedInLandscapeOrientation:center:aspectRatio:uniqueID:");
+	rect bounds = ((rect (*)(id, SEL))objc_msgSend)(layer, sel_registerName("bounds"));
+
+	if (!usable(bounds)) {
+		return false;
+	}
+	*place = bounds;
+	if (class_respondsToSelector(object_getClass(layer), get)) {
+		point centre = { 0, 0 };
+		double aspect = 0, w, h;
+
+		((void (*)(id, SEL, BOOL, point *, double *, long long *))objc_msgSend)(layer, get, 1, &centre, &aspect, NULL);
+		if (isfinite(centre.x) && isfinite(centre.y) && isfinite(aspect) && centre.x > 0 && centre.x < 1 && centre.y > 0 &&
+		    centre.y < 1 && aspect > 0) {
+			w = fmin(bounds.w, bounds.h / aspect);
+			h = w * aspect;
+			*place = (rect){ bounds.x + centre.y * bounds.w - w / 2, bounds.y + centre.x * bounds.h - h / 2, w, h };
+		}
+	}
+	return true;
+}
+
 static void (*original_set_bounds)(id, SEL, rect);
 static void (*original_set_frame)(id, SEL, rect);
 
@@ -68,7 +108,7 @@ fix(id self, rect *r, const char *what)
 {
 	static int told;
 	id super;
-	rect bounds;
+	rect place;
 
 	if (usable(*r) || preview_class == Nil) {
 		return false;
@@ -77,23 +117,24 @@ fix(id self, rect *r, const char *what)
 	if (super == nil || !is_preview(super)) {
 		return false;
 	}
-	bounds = ((rect (*)(id, SEL))objc_msgSend)(super, sel_registerName("bounds"));
-	if (!usable(bounds)) {
+	if (!picture_place(super, &place)) {
 		return false;
 	}
 	if (!told) {
 		told = 1;
-		say("darwin: Camera: the preview's picture layer was given %s %g,%g %gx%g: the preview layer's %gx%g instead\n", what,
-		    r->x, r->y, r->w, r->h, bounds.w, bounds.h);
+		say("darwin: Camera: the preview's picture layer was given %s %g,%g %gx%g: %g,%g %gx%g instead\n", what,
+		    r->x, r->y, r->w, r->h, place.x, place.y, place.w, place.h);
 	}
-	*r = bounds;
+	*r = place;
 	return true;
 }
 
 static void
 set_bounds(id self, SEL sel, rect r)
 {
-	(void)fix(self, &r, "bounds");
+	if (fix(self, &r, "bounds")) {
+		r.x = r.y = 0;          /* (a size alone: the place comes with the preview layer's layout) */
+	}
 	original_set_bounds(self, sel, r);
 }
 
@@ -105,39 +146,136 @@ set_frame(id self, SEL sel, rect r)
 }
 
 /*
- * And where AVFoundation gives the sublayer no size at all (it stays at its first, 0x0), at the preview layer's
- * layout: each sublayer without a usable size gets the preview layer's bounds, centred.
+ * And where AVFoundation gives the sublayer no size at all (it stays at its first, 0x0), at the preview layer's layout.
+ * A sublayer placed once is this library's to place from then on (`ours`): again at each layout, and when Camera moves
+ * the primary capture rect (from photographs' 3:4 to video's 9:16).
  */
+static void
+stretch(id layer)
+{
+	static int told;
+	SEL set = sel_registerName("setContentsGravity:");
+	CFStringRef now = (CFStringRef)((id (*)(id, SEL))objc_msgSend)(layer, sel_registerName("contentsGravity"));
+
+	if (now != NULL && CFEqual(now, CFSTR("resize"))) {
+		return;
+	}
+	if (told < 3) {
+		char was[40] = "none";
+
+		told++;
+		if (now != NULL) {
+			(void)CFStringGetCString(now, was, sizeof(was), kCFStringEncodingUTF8);
+		}
+		say("darwin: Camera: the preview's picture layer had the gravity %s: resize\n", was);
+	}
+	((void (*)(id, SEL, CFStringRef))objc_msgSend)(layer, set, CFSTR("resize"));
+}
+
+/*
+ * The bounds that cover SIZE of the preview: AVFoundation, for which the picture lies at its own size in pixels about the
+ * layer's middle, scales the layer by half for the screen's two pixels a point (and may turn it).
+ */
+static void
+through_transform(id layer, rect *size)
+{
+	struct { double a, b, c, d, tx, ty; } t = ((typeof(t) (*)(id, SEL))objc_msgSend)(layer, sel_registerName("affineTransform"));
+	double along = hypot(t.a, t.b), down = hypot(t.c, t.d), w = size->w, h = size->h;
+
+	if (!isfinite(along) || !isfinite(down) || along <= 0 || down <= 0) {
+		return;
+	}
+	if (fabs(t.b) > fabs(t.a)) {    /* a quarter turn: the layer's width goes down the screen */
+		w = size->h;
+		h = size->w;
+	}
+	size->w = w / along;
+	size->h = h / down;
+}
+
 typedef void (*layout_fn)(id, SEL);
 static layout_fn original_layouts[2];
 static Class layout_classes[2];
+static char ours;
 
 static void
 fix_sublayers(id self)
 {
 	static int told;
-	rect bounds = ((rect (*)(id, SEL))objc_msgSend)(self, sel_registerName("bounds"));
+	rect place;
 	id sublayers = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("sublayers"));
 	long count = sublayers != nil ? ((long (*)(id, SEL))objc_msgSend)(sublayers, sel_registerName("count")) : 0;
 
-	if (!usable(bounds)) {
+	if (!picture_place(self, &place)) {
 		return;
 	}
 	for (long i = 0; i < count; i++) {
 		id sub = ((id (*)(id, SEL, long))objc_msgSend)(sublayers, sel_registerName("objectAtIndex:"), i);
 		rect b = ((rect (*)(id, SEL))objc_msgSend)(sub, sel_registerName("bounds"));
-		struct { double x, y; } centre = { bounds.x + bounds.w / 2, bounds.y + bounds.h / 2 };
+		point at = ((point (*)(id, SEL))objc_msgSend)(sub, sel_registerName("position"));
+		point centre = { place.x + place.w / 2, place.y + place.h / 2 };
+		rect size = { 0, 0, place.w, place.h };
 
-		if (usable(b)) {
+		if (usable(b) && objc_getAssociatedObject(sub, &ours) == nil) {
 			continue;
 		}
-		if (told < 3) {
-			told++;
-			say("darwin: Camera: the preview's sublayer %s had bounds %g,%g %gx%g at layout: the preview's %gx%g instead\n",
-			    object_getClassName(sub), b.x, b.y, b.w, b.h, bounds.w, bounds.h);
+		/*
+		 * The whole picture over the whole place: the layer keeps the picture's own proportions otherwise (828x1792,
+		 * "resizeAspectFill"), as tall as before and cut off nowhere, over what is above and below the place.
+		 */
+		stretch(sub);
+		through_transform(sub, &size);
+		if (usable(b) && b.w == size.w && b.h == size.h && at.x == centre.x && at.y == centre.y) {
+			continue;
 		}
-		original_set_bounds(sub, sel_registerName("setBounds:"), (rect){ 0, 0, bounds.w, bounds.h });
-		((void (*)(id, SEL, typeof(centre)))objc_msgSend)(sub, sel_registerName("setPosition:"), centre);
+		if (told < 6) {
+			told++;
+			say("darwin: Camera: the preview's sublayer %s had bounds %g,%g %gx%g: now %gx%g, which is %gx%g at %g,%g of the "
+			    "preview\n", object_getClassName(sub), b.x, b.y, b.w, b.h, size.w, size.h, place.w, place.h, place.x, place.y);
+		}
+		objc_setAssociatedObject(sub, &ours, sub, OBJC_ASSOCIATION_ASSIGN);
+		original_set_bounds(sub, sel_registerName("setBounds:"), size);
+		((void (*)(id, SEL, point))objc_msgSend)(sub, sel_registerName("setPosition:"), centre);
+	}
+}
+
+/*
+ * AVFoundation puts the picture layer about the preview's middle and gives it its scale by these two, at the layout but
+ * also when the session's image queue changes, which is no layout: after a turn to the front camera the picture stayed
+ * there, 37 points too low and its last rows under the buttons.
+ */
+typedef void (*centre_fn)(id, SEL, long long);
+typedef void (*transforms_fn)(id, SEL);
+static centre_fn original_centre;
+static transforms_fn original_transforms;
+
+static void
+centre_sublayer(id self, SEL sel, long long which)
+{
+	original_centre(self, sel, which);
+	fix_sublayers(self);
+}
+
+static void
+update_transforms(id self, SEL sel)
+{
+	original_transforms(self, sel);
+	fix_sublayers(self);
+}
+
+/* every way of moving the primary capture rect goes through this one (AVFCapture, iOS 27.2) */
+typedef void (*set_primary_fn)(id, SEL, double, point, double, double, id);
+static set_primary_fn original_set_primary;
+
+static void
+set_primary(id self, SEL sel, double aspect, point centre, double true_video, double smart_framing, id field)
+{
+	original_set_primary(self, sel, aspect, centre, true_video, smart_framing, field);
+	if (pthread_main_np() != 0) {
+		fix_sublayers(self);
+	} else {
+		((void (*)(id, SEL, SEL, id, BOOL))objc_msgSend)(self, sel_registerName("performSelectorOnMainThread:withObject:waitUntilDone:"),
+		    sel_registerName("setNeedsLayout"), nil, 0);
 	}
 }
 
@@ -197,6 +335,29 @@ hook_layout(void)
 		layout_classes[i] = c;
 	}
 	{
+		Class c = objc_getClass("AVSpatialOverCaptureVideoPreviewLayer");
+		Method m = c != Nil ? class_getInstanceMethod(c, sel_registerName("_setPrimaryCaptureRectAspectRatio:centerPoint:"
+		    "trueVideoTransitionPercentComplete:smartFramingTransitionPercentComplete:smartFramingTransitionTargetFieldOfView:")) : NULL;
+
+		if (m != NULL) {
+			original_set_primary = (set_primary_fn)method_setImplementation(m, (IMP)set_primary);
+		} else {
+			say("darwin: Camera: no primary capture rect to follow: the preview's place changes only at its layout\n");
+		}
+	}
+	{
+		Class c = objc_getClass("AVCaptureVideoPreviewLayer");
+		Method centre = c != Nil ? class_getInstanceMethod(c, sel_registerName("centerSublayer:")) : NULL;
+		Method transforms = c != Nil ? class_getInstanceMethod(c, sel_registerName("_updatePreviewTransforms")) : NULL;
+
+		if (centre != NULL && transforms != NULL) {
+			original_centre = (centre_fn)method_setImplementation(centre, (IMP)centre_sublayer);
+			original_transforms = (transforms_fn)method_setImplementation(transforms, (IMP)update_transforms);
+		} else {
+			say("darwin: Camera: no centerSublayer: or _updatePreviewTransforms: the preview is off its place once the camera changes\n");
+		}
+	}
+	{
 		Class c = objc_getClass("AVCaptureVideoPreviewLayer");
 		SEL add = sel_registerName("addSublayer:"), insert = sel_registerName("insertSublayer:atIndex:");
 		Method a = c != Nil ? class_getInstanceMethod(c, add) : NULL, n = c != Nil ? class_getInstanceMethod(c, insert) : NULL;
@@ -237,5 +398,5 @@ camera_app_init(void)
 	original_set_bounds = (void (*)(id, SEL, rect))method_setImplementation(bounds, (IMP)set_bounds);
 	original_set_frame = (void (*)(id, SEL, rect))method_setImplementation(frame, (IMP)set_frame);
 	hook_layout();
-	say("darwin: Camera: a sublayer of the preview layer without a size takes the preview's\n");
+	say("darwin: Camera: the preview's picture goes over the primary capture rect\n");
 }
