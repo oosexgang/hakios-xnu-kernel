@@ -693,7 +693,7 @@ DarwinMaliUserClient::surfaceBuffer(struct mali_surface * r)
 	}
 	uint32_t handle;
 	struct mali_buffer * b = fClosed ? NULL : newHandle(&handle);
-	IOReturn ret = b == NULL ? kIOReturnNoResources : memory->prepare(kIODirectionInOut);
+	IOReturn ret = b == NULL ? kIOReturnNoResources : memory->prepare();   /* (as it was made: its maker may only read it) */
 
 	if (ret == kIOReturnSuccess) {
 		ret = enter(memory, from, shift, size, s->clientReadOnly, &b->gpu);
