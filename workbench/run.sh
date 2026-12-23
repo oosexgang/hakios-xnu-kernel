@@ -302,6 +302,11 @@ um_hosts_test() {
 	"${UMK[@]}" -o "$WORK/um_hosts_test" "$HERE/um_hosts_test.c" && "$WORK/um_hosts_test"
 }
 job "um_hosts_test (host$SANITIZED)" um_hosts_test
+# ... and the stub's, which every process of the system starts as (arch/um/stub)
+um_stub_map_test() {
+	"${UMK[@]}" -o "$WORK/um_stub_map_test" "$HERE/um_stub_map_test.c" && "$WORK/um_stub_map_test"
+}
+job "um_stub_map_test (host$SANITIZED)" um_stub_map_test
 # ... and darwin-gpud's books of the buffers the phone's kgsl has (arch/um/gpud/kgsl_buffers.h)
 kgsl_buffers_test() {
 	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
