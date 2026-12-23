@@ -165,10 +165,21 @@ IOSurfaceRootUserClient::addRef(MiniIOSurface * surface)
 	bzero(ref, sizeof(*ref));
 	ref->surface = surface;
 	ref->map = map;
-	if (surface->client != NULL && surface->clientTask != fTask) {
-		ref->pixelMap = surface->client->createMappingInTask(fTask, 0, kIOMapAnywhere);
-	}
 	surfaceHold(surface);
+	/*
+	 * The pixels of a surface around its maker's memory, seen from another program: to be written only where the maker can
+	 * write them -- asked for so of memory it may only read, no mapping was made, and the program was given the address in
+	 * the maker's own memory, where it has something else or nothing.
+	 */
+	if (surface->client != NULL && surface->clientTask != fTask) {
+		ref->pixelMap = surface->client->createMappingInTask(fTask, 0,
+		    kIOMapAnywhere | (surface->clientReadOnly ? kIOMapReadOnly : 0));
+		if (ref->pixelMap == NULL) {
+			IOLog("MiniIOSurface: cannot map the pixels of surface %u, another program's memory, into the client\n", surface->sid);
+			dropRef(ref);
+			return NULL;
+		}
+	}
 	return ref;
 }
 
@@ -557,6 +568,7 @@ IOSurfaceRootUserClient::methodLookup(IOExternalMethodArguments * args)
 	IOReturn ret = kIOReturnNotFound;
 	uint32_t sid;
 	struct minisurf_client_ref * ref;
+	bool added = false;
 
 	if (args->scalarInputCount < 1) {
 		return kIOReturnBadArgument;
@@ -569,9 +581,13 @@ IOSurfaceRootUserClient::methodLookup(IOExternalMethodArguments * args)
 		if (ref == NULL) {
 			ret = kIOReturnNoMemory;
 		}
+		added = ref != NULL;
 	}
 	if (ref != NULL) {
 		ret = returnSurface(ref, false, args);
+		if (ret != kIOReturnSuccess && added) {
+			dropRef(ref);           /* (not told of it, the client would never let it go) */
+		}
 	}
 	IOLockUnlock(gSurfaceLock);
 	return ret;
@@ -623,6 +639,9 @@ IOSurfaceRootUserClient::methodLookupFromPort(IOExternalMethodArguments * args)
 		ref = addRef(right->surface);
 	}
 	ret = ref ? returnSurface(ref, known, args) : kIOReturnNoMemory;
+	if (ref != NULL && ret != kIOReturnSuccess && !known) {
+		dropRef(ref);
+	}
 	IOLockUnlock(gSurfaceLock);
 	if (right->surface->traced) {
 		char procname[32] = "?";
