@@ -8,7 +8,9 @@
  *
  * A thread of Linux's (um_clone_thread(), as the timer's) waits on all of them in ppoll() and reads their events:
  * the touch screen's by the multi-touch protocol's slots (Documentation/input/multi-touch-protocol.rst), a contact's
- * landing, moves and lifting said once a report (SYN_REPORT) for what changed in it; a key's press and release. What
+ * landing, moves and lifting said once a report (SYN_REPORT) for what changed in it; a key's press and release. Where
+ * Linux says it lost events (SYN_DROPPED: nobody read them in time), what is down now is asked of the device. A device that
+ * goes -- a headset's keys, as it is switched off -- has everything lifted and is waited for no more. What
  * it makes of them goes into a ring, and the first processor is interrupted (UM_IRQ_INPUT); a thread call then posts
  * them as a phone's touch driver does (darwin_touch_post(): /dev/darwin-touch, which backboardd reads).
  * Positions are 0 to 65535 over the touch screen's range, as the phones' drivers give them.
@@ -74,6 +76,7 @@ struct lnx_input_absinfo {
 #define UMI_KEPT                64              /* of it, for landings, liftings and keys: moves alone never fill it */
 #define UMI_KIND_TOUCH          1
 #define UMI_KIND_KEYS           2
+#define UMI_GONE                ~0u             /* (a record's type: device `finger' is gone, for the log) */
 
 struct umi_device {
 	int32_t         fd;
@@ -352,11 +355,17 @@ umi_main(__unused void *arg)
 		}
 		const uint32_t before = umi_tail;
 		for (int i = 0; i < umi_count; i++) {
-			if (!(pfd[i].revents & LNX_POLLIN)) {
+			if (pfd[i].revents == 0) {
 				continue;
 			}
 			long got = um_linux_syscall(LNX_read, umi[i].fd, (long)ev, sizeof(ev), 0, 0, 0);
 
+			if (got <= 0 && got != -LNX_EINTR && got != -LNX_EAGAIN) {
+				/* (ENODEV: ppoll() would say so at once each time, and a processor do nothing else) */
+				pfd[i].fd = -1;
+				umi_lift(&umi[i]);
+				umi_put(UMI_GONE, (uint32_t)i, 0, 0);
+			}
 			for (long k = 0; got > 0 && k < got / (long)sizeof(ev[0]); k++) {
 				umi_event(&umi[i], &ev[k]);
 			}
@@ -377,6 +386,11 @@ umi_drain(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 		struct umi_record r = umi_ring[head % UMI_RING];
 
 		os_atomic_store(&umi_head, ++head, release);
+		if (r.type == UMI_GONE) {
+			printf("um-input: the %s of descriptor %d are gone\n", umi[r.finger].kind == UMI_KIND_TOUCH ?
+			    "touches" : "keys", umi[r.finger].fd);
+			continue;
+		}
 		darwin_touch_post(r.type, r.finger, r.x, r.y);
 	}
 }
