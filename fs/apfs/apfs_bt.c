@@ -260,8 +260,8 @@ rleaf_find(struct apfs_wtree *t, const void *key, uint32_t klen, struct rnode *r
 		if ((err = rnode_read(t, id, r, d == 0 ? NULL : &bd[(d - 1) & 1])) != 0) {
 			return err;
 		}
-		if (r->level == 0) {
-			return 0;
+		if (r->level == 0 || (d == 0 && r->nrec == 0)) {
+			return 0;               /* (a root with nothing under it: root_emptied()) */
 		}
 		if (r->nrec == 0) {
 			return EIO;
@@ -514,6 +514,17 @@ path_free(struct apfs_wtree *t, struct path *p)
 	}
 }
 
+/*
+ * A root with nothing under it is a leaf with nothing in it, whatever height the tree had before its last record went:
+ * left at that height it leads nowhere, and there is no leaf for the next record.
+ */
+static void
+root_emptied(struct apfs_enode *root)
+{
+	root->level = 0;
+	root->flags |= APFS_BTNODE_LEAF;
+}
+
 static int
 path_find(struct apfs_wtree *t, const void *key, uint32_t klen, struct path *p)
 {
@@ -537,6 +548,9 @@ path_find(struct apfs_wtree *t, const void *key, uint32_t klen, struct path *p)
 			return err;
 		}
 		n = p->node[d].n;
+		if (d == 0 && n->nrec == 0) {
+			root_emptied(n);        /* (a volume written before removals did it has such roots) */
+		}
 		if (n->level == 0) {
 			return 0;
 		}
@@ -950,6 +964,9 @@ apfs_bt_del(struct apfs_wtree *t, const void *key, uint32_t klen)
 		info_of(p)->bt_node_count--;
 		apfs_enode_remove(p->node[d - 1].n, p->idx[d - 1]);
 		tnode_free(t, tn);
+	}
+	if (d == 0 && p->node[0].n->nrec == 0) {
+		root_emptied(p->node[0].n);
 	}
 	{
 		int depth = p->depth;
