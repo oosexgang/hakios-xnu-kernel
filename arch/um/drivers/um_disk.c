@@ -141,6 +141,23 @@ umd_iov(struct umd *d, bool write, uint64_t offset, struct lnx_iovec *iov, int n
 	return 0;
 }
 
+/* what was written, on the storage: out of Linux's page cache, and out of the storage's own */
+static int
+umd_flush(struct umd *d)
+{
+	long r;
+
+	if (!d->writable) {
+		return 0;
+	}
+	while ((r = um_linux_syscall(LNX_fdatasync, d->fd, 0, 0, 0, 0, 0)) == -LNX_EINTR) {
+	}
+	if (r < 0) {
+		printf("um-disk: %s: not flushed: Linux error %ld\n", d->name, -r);
+	}
+	return r < 0 ? EIO : 0;
+}
+
 /*
  * The pages of a page cache's request (B_CLUSTER: its UPL's, from b_uploffset, as buf_map() would map them), as
  * iovecs on the physical aperture, the pages that follow each other there in one: how many, or 0 when a page has no
@@ -242,6 +259,10 @@ umd_strategy(buf_t bp)
 		error = umd_io(d, write, offset, (uint8_t *)mapped, (size_t)len);
 		buf_unmap(bp);
 	}
+	/* (DK_FEATURE_FORCE_UNIT_ACCESS: done once it is on the storage, not once Linux's page cache has it) */
+	if (error == 0 && write && buf_fua(bp)) {
+		error = umd_flush(d);
+	}
 	buf_setresid(bp, (uint32_t)(buf_count(bp) - (error ? 0 : len)));
 	if (error) {
 		buf_seterror(bp, error);
@@ -289,7 +310,7 @@ umd_ioctl(dev_t dev, u_long cmd, caddr_t data, __unused int fflag, __unused proc
 		return 0;
 	case DKIOCSYNCHRONIZE:
 	case DKIOCSYNCHRONIZECACHE:
-		return d->writable && um_linux_syscall(LNX_fdatasync, d->fd, 0, 0, 0, 0, 0) < 0 ? EIO : 0;
+		return umd_flush(d);
 	case DKIOCGETFEATURES:
 		*(uint32_t *)data = d->writable ? DK_FEATURE_FORCE_UNIT_ACCESS : 0;
 		return 0;
