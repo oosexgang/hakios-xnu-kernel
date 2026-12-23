@@ -1428,10 +1428,10 @@ flip(struct display *d)
 			break;
 		}
 	}
-	d->scan_on = 0;
 	if (err != 0) {
-		return err;
+		return err;             /* (the plane shows what it did, stretched as it was: scan_on as it was) */
 	}
+	d->scan_on = 0;
 	d->flip_pending = 1;
 	d->fb = f.fb_id;
 	const int done = flip_wait(d, 100);
@@ -1472,7 +1472,7 @@ display_flush(struct display *d)
 		}
 		d->flips = -1;
 		say("umk: display: page flips: %s; the buffer shown is drawn into\n", strerror(err));
-		if (d->nbuf == 2) {
+		if (d->nbuf == 2 || d->scan_on) {
 			d->fb = d->fbs[d->back];
 			const int e = set_mode(d);
 			if (e != 0) {
