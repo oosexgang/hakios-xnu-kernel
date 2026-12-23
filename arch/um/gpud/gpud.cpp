@@ -917,7 +917,9 @@ queue_create(Client *cl, const umg_msg &m, umg_msg &out, Call &c)
 		if (status == RGFX_STATUS_OK) {
 			cl->queues.push_back(q.obj_id);
 		} else {
-			for (size_t i = 0; i < watched.size(); i++) {
+			/* (its own, the last: the device refuses a number that a queue of the client's has, and that one's
+			 * completions are waited for still) */
+			for (size_t i = watched.size(); i-- > 0;) {
 				if (watched[i].client == cl && watched[i].obj_id == q.obj_id) {
 					watched.erase(watched.begin() + (long)i);
 					break;
