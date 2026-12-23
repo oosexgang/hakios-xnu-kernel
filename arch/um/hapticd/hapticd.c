@@ -24,7 +24,7 @@
  * /system/bin/ (the GSI puts this one there: arch/um/gsi/mkgsi.sh) or of /data/local/tmp/. A HAL that is there but
  * does not answer is said, and the next way tried.
  *
- *   darwin-hapticd [-b hal|ff|leds|timed]      umk's (launcher.c haptic_start()); -b: that way only
+ *   darwin-hapticd [-b hal|ff|leds|timed]      umk's (hosts.c haptic_start()); -b: that way only
  *   darwin-hapticd -t [-b ...]                 by hand, as root: what it finds, a tap, and a second later a
  *                                              vibration of 400 ms
  *

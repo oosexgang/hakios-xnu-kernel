@@ -22,6 +22,7 @@ such processors with an older Linux cannot run it.
 | --- | --- |
 | `arch/um/spike/` | The first look: a stub, a host, a guest; what a trap costs on a phone |
 | `arch/um/host/launcher.c` | `umk`, the launcher: an Android executable that makes the memory, loads the kernel, its device tree and disks, and starts its processors |
+| `arch/um/host/{image,fault,tree,hosts}.c` | `umk`'s parts: the kernel's Mach-O read and checked; a fault's report with its symbols; the device tree, made of `struct machine` (`machine.h`); the processes with the phone's devices, started and asked |
 | `arch/um/host/display.c` | The phone's panel through DRM, showing the machine's framebuffer, or a frame of the display's memory by a plane |
 | `arch/um/host/input.c` | The phone's touch screen and keys, found among Linux's input devices and taken from Android |
 | `arch/um/host/screen.c` | Lines of text on the panel: the debug boot log (`klog -s`), and why umk cannot start |
