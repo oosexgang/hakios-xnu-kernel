@@ -1730,6 +1730,10 @@ main(int argc, char **argv)
 		die("the physical aperture");
 	}
 
+	if (PA(img.hi) - UM_PHYS_BASE + (64ULL << 20) > ram_size) {
+		say("umk: %llu MB of memory is too little for this image\n", (unsigned long long)ram_mb);
+		return 1;
+	}
 	image_place(&img, PHYSMAP(UM_KERNEL_BASE));
 
 	/* after the image: boot_args, the device tree, then the RAM disk (as the loader leaves them) */

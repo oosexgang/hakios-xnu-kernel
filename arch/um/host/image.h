@@ -19,9 +19,10 @@ struct kernel_image {
 	uint32_t names, names_size;
 };
 
-/* what is in the file, which name says the name of; false, and why is said: it is no kernel of arch/um's */
+/* what is in the file, which name says the name of, all of it within the file; false, and why is said: it is no kernel of
+ * arch/um's, or not all of one */
 bool image_read(struct kernel_image *image, const uint8_t *file, size_t size, const char *name);
-/* its segments into the memory: memory is where UM_KERNEL_BASE is seen */
+/* its segments into the memory: memory is where UM_KERNEL_BASE is seen, with room up to the image's hi */
 void image_place(const struct kernel_image *image, uint8_t *memory);
 /* symbol i, where it is a function or a variable of the kernel's: its name and address; else NULL */
 const char *image_symbol(const struct kernel_image *image, uint32_t i, uint64_t *address);
