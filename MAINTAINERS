@@ -23,6 +23,7 @@ T:	workbench/wifid_test.c
 T:	workbench/audiod_test.c
 T:	workbench/fakeaaudio/
 T:	workbench/dsuput_test.c
+T:	workbench/um_image_test.c
 T:	workbench/fakelinux/
 T:	workbench/um_kept.h
 T:	workbench/gsi_layers_test.py

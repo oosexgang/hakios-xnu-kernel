@@ -287,6 +287,12 @@ dsuput_test() {
 		"$HERE/dsuput_test.c"
 }
 job "dsuput_test (host$SANITIZED)" dsuput_test
+# ... the launcher's files that are the build machine's as well (arch/um/host)
+UMK=("$CC" -std=gnu11 -Wall -Wextra -Werror -O2 "${SANITIZE[@]}" -I"$HERE/../arch/um/host" -I"$HERE/../arch/um/kernel")
+um_image_test() {
+	"${UMK[@]}" -o "$WORK/um_image_test" "$HERE/um_image_test.c" "$HERE/../arch/um/host/image.c" && "$WORK/um_image_test"
+}
+job "um_image_test (host$SANITIZED)" um_image_test
 # ... and darwin-gpud's books of the buffers the phone's kgsl has (arch/um/gpud/kgsl_buffers.h)
 kgsl_buffers_test() {
 	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
