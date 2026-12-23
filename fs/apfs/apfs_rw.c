@@ -1426,20 +1426,29 @@ apfs_rw_write(struct vnop_write_args *ap)
 	if (uio_resid(uio) == 0) {
 		return 0;
 	}
-	rw_lock(rm);
-	error = rm->rm_broken ? EROFS : (apfs_tnode->n_gone ? ENOENT : 0);
-	{
-		const uint64_t blocks = (uint64_t)uio_resid(uio) / 4096 + 1;
-
-		if (error == 0 && apfs_w_space(&rm->rm_w) < rw_need(rm, blocks, true)) {
-			error = rw_may_change(rm, blocks, true);
+	/* (blocks for whole pages: that is how they go out) */
+	promised = (uint64_t)(uio_resid(uio) / PAGE_SIZE + 2) * (PAGE_SIZE / 4096);
+	for (bool again = false;; again = true) {
+		rw_lock(rm);
+		error = rm->rm_broken ? EROFS : (apfs_tnode->n_gone ? ENOENT : 0);
+		if (error == 0 && apfs_w_space(&rm->rm_w) < rw_need(rm, promised, true)) {
+			/*
+			 * No room, with blocks promised to earlier writes: more than their pages take, when they were small and
+			 * went into the same ones. The pages sent out, what was promised is what they took, and it is known.
+			 */
+			if (!again && rm->rm_promised != 0) {
+				rw_unlock(rm);
+				(void)rw_commit(rm, true);
+				continue;
+			}
+			error = rw_may_change(rm, promised, true);
 		}
 		if (error == 0) {
-			promised = blocks;
-			rm->rm_promised += blocks;      /* (its pages get them as they go out: rw_commit's push says so) */
+			rm->rm_promised += promised;    /* (its pages get them as they go out: rw_commit's push says so) */
 		}
+		rw_unlock(rm);
+		break;
 	}
-	rw_unlock(rm);
 	if (error) {
 		return error;
 	}
