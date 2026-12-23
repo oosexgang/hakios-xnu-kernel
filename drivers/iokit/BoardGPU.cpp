@@ -1667,8 +1667,15 @@ DarwinGPUUserClient::surfaceBuffer(struct darwin_surface * request)
 	 * rows, and SpringBoard's 2622x1206 surfaces -- 1208 rows of 10496 bytes -- were refused for wanting
 	 * 14 KB more than they have; the pages past the end repeat the last one, as for a program's memory)
 	 */
-	uint64_t mapped = round_page_64(size + 4 * (uint64_t)s->info.bytesPerRow) + PAGE_SIZE;
+	/* (a row is no longer than the surface, whatever its maker said: of one without rows nothing ties the two together, and
+	 * four rows of 4 GB less a byte were sixteen gigabytes of the GPU's addresses, entered page by page under the lock) */
+	uint64_t mapped = round_page_64(size + 4 * MIN((uint64_t)s->info.bytesPerRow, size)) + PAGE_SIZE;
 
+	if (mapped > GPU_BUFFER_MAX) {
+		memory->release();
+		MiniIOSurfaceDrop(s);
+		return kIOReturnNoMemory;
+	}
 	request->size = mapped;
 	describePixels(s, request, s->info.offset);
 	if (request->handle == kDarwinDescribe) {
