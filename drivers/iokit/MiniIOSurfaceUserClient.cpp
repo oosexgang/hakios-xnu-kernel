@@ -351,6 +351,59 @@ IOSurfaceRootUserClient::methodInit(IOExternalMethodArguments * args)
 	return kIOReturnSuccess;
 }
 
+/*
+ * A request's structure in the kernel's own memory. One of up to 4 KB comes in the message, a copy already; a longer one as a
+ * descriptor of the program's memory, which the program's other threads can go on writing. Read where it lies, it changed
+ * between a check and what the check was for: a key whose terminating zero had been looked at and then taken away was read
+ * on past the end of the mapping, by OSUnserializeXML() as well. So it is copied once, before anything looks at it.
+ */
+#define REQUEST_MAX     (16u << 20)     /* (a surface's values with their colour profiles are some hundred KB) */
+
+IOReturn
+surfaceRequestCopy(const IOExternalMethodArguments * args, struct minisurf_request * request)
+{
+	IOMemoryDescriptor * from = args->structureInputDescriptor;
+
+	request->bytes = (const uint8_t *) args->structureInput;
+	request->size = args->structureInputSize;
+	request->copy = NULL;
+	if (from == NULL) {
+		return kIOReturnSuccess;
+	}
+	const uint64_t size = from->getLength();
+
+	if (size == 0 || size > REQUEST_MAX) {
+		return kIOReturnBadArgument;
+	}
+	request->copy = (uint8_t *) IOMallocData((vm_size_t) size);
+	if (request->copy == NULL) {
+		return kIOReturnNoMemory;
+	}
+	request->bytes = request->copy;
+	request->size = (size_t) size;
+	/* (held in place while it is read, which who made the descriptor has not done: is_io_connect_method()) */
+	bool read = false;
+
+	if (from->prepare() == kIOReturnSuccess) {
+		read = from->readBytes(0, request->copy, size) == size;
+		from->complete();
+	}
+	if (!read) {
+		surfaceRequestDone(request);
+		return kIOReturnVMError;
+	}
+	return kIOReturnSuccess;
+}
+
+void
+surfaceRequestDone(struct minisurf_request * request)
+{
+	if (request->copy != NULL) {
+		IOFreeData(request->copy, request->size);
+		request->copy = NULL;
+	}
+}
+
 /* The serialized object in a request, or NULL. */
 static OSObject *
 unserialize(const uint8_t * data, size_t size)
@@ -365,9 +418,7 @@ IOReturn
 IOSurfaceRootUserClient::methodCreate(IOExternalMethodArguments * args)
 {
 	IOReturn ret;
-	IOMemoryMap * inMap = NULL;
-	const uint8_t * in = (const uint8_t *) args->structureInput;
-	size_t inSize = args->structureInputSize;
+	struct minisurf_request request;
 	OSObject * obj;
 	OSDictionary * props;
 	MiniIOSurface * s;
@@ -378,16 +429,12 @@ IOSurfaceRootUserClient::methodCreate(IOExternalMethodArguments * args)
 		IOLog("MiniIOSurface: child surfaces are not supported (parent %llu)\n", args->scalarInput[0]);
 		return kIOReturnUnsupported;
 	}
-	if (args->structureInputDescriptor != NULL) {
-		inMap = args->structureInputDescriptor->map(kIOMapReadOnly);
-		if (inMap == NULL) {
-			return kIOReturnNoMemory;
-		}
-		in = (const uint8_t *) inMap->getVirtualAddress();
-		inSize = inMap->getLength();
+	ret = surfaceRequestCopy(args, &request);
+	if (ret != kIOReturnSuccess) {
+		return ret;
 	}
-	obj = unserialize(in, inSize);
-	OSSafeReleaseNULL(inMap);
+	obj = unserialize(request.bytes, request.size);
+	surfaceRequestDone(&request);
 	props = OSDynamicCast(OSDictionary, obj);
 	if (props == NULL) {
 		OSSafeReleaseNULL(obj);
@@ -994,9 +1041,7 @@ IOSurfaceRootUserClient::trapUnsupported(void * p1, void * p2, void * p3, void *
 IOReturn
 IOSurfaceRootUserClient::method(uint32_t selector, IOExternalMethodArguments * args)
 {
-	const uint8_t * in = (const uint8_t *) args->structureInput;
-	size_t inSize = args->structureInputSize;
-	IOMemoryMap * inMap = NULL;
+	struct minisurf_request request;
 	struct minisurf_client_ref * ref;
 	IOReturn ret;
 	static uint32_t calls_said;
@@ -1038,28 +1083,24 @@ IOSurfaceRootUserClient::method(uint32_t selector, IOExternalMethodArguments * a
 	case kSurfaceMethodRemoveValue:
 	case kSurfaceMethodSetBulkAttachments:
 	case kSurfaceMethodSetCoreVideoBridgedKeys:
-		if (args->structureInputDescriptor != NULL) {
-			inMap = args->structureInputDescriptor->map(kIOMapReadOnly);
-			if (inMap == NULL) {
-				return kIOReturnNoMemory;
-			}
-			in = (const uint8_t *) inMap->getVirtualAddress();
-			inSize = inMap->getLength();
+		ret = surfaceRequestCopy(args, &request);
+		if (ret != kIOReturnSuccess) {
+			return ret;
 		}
-		if (in == NULL) {
+		if (request.bytes == NULL) {
 			ret = kIOReturnBadArgument;
 		} else if (selector == kSurfaceMethodSetValue) {
-			ret = methodSetValue(args, in, inSize);
+			ret = methodSetValue(args, request.bytes, request.size);
 		} else if (selector == kSurfaceMethodCopyValue) {
-			ret = methodCopyValue(args, in, inSize);
+			ret = methodCopyValue(args, request.bytes, request.size);
 		} else if (selector == kSurfaceMethodRemoveValue) {
-			ret = methodRemoveValue(args, in, inSize);
+			ret = methodRemoveValue(args, request.bytes, request.size);
 		} else if (selector == kSurfaceMethodSetCoreVideoBridgedKeys) {
-			ret = methodSetBridgedKeys(in, inSize);
+			ret = methodSetBridgedKeys(request.bytes, request.size);
 		} else {
-			ret = methodSetBulkAttachments(in, inSize);
+			ret = methodSetBulkAttachments(request.bytes, request.size);
 		}
-		OSSafeReleaseNULL(inMap);
+		surfaceRequestDone(&request);
 		return ret;
 
 	case kSurfaceMethodSetPurgeable:                /* in: surface, new state; out: old state */

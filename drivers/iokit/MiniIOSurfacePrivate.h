@@ -94,6 +94,15 @@ MiniIOSurface * surfaceCreate(OSDictionary * props, IOReturn * error);
 void surfaceHold(MiniIOSurface * s);
 void surfaceUnhold(MiniIOSurface * s);
 
+/* A request's structure input, nobody else's to change (surfaceRequestCopy(); given back with surfaceRequestDone()) */
+struct minisurf_request {
+	const uint8_t * bytes;          /* NULL: the call had none */
+	size_t          size;
+	uint8_t *       copy;           /* ours, where it came as a descriptor */
+};
+IOReturn surfaceRequestCopy(const IOExternalMethodArguments * args, struct minisurf_request * request);
+void surfaceRequestDone(struct minisurf_request * request);
+
 /* What a Mach send right for a surface points at. Holds the surface while any right exists. */
 /*
  * IOSurfaceSharedEvent, the events processes signal each other's frames with (CoreAnimation, PosterKit): a value of 64 bits in a
