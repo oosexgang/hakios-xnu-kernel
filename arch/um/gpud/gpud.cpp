@@ -393,6 +393,7 @@ struct Client {
 	char name[64];
 	/* an 'RGFX' client's context */
 	bool has_context;
+	bool opening;                   /* one of its calls is making it (mu) */
 	uint32_t context, first_unit, units;
 	uint64_t window;                /* its window's address in the task (the region's size) */
 	std::vector<uint64_t> queues;   /* their obj_ids */
@@ -646,7 +647,9 @@ open_context(Call &c, Client *cl, const umg_msg &m, umg_msg &out)
 		return kIOReturnBadArgument;
 	}
 	{
-		std::lock_guard<std::mutex> g(mu);
+		/* (one call at a time makes it: a second would take a slot and a number of its own over the first's) */
+		std::unique_lock<std::mutex> g(mu);
+		mu_cv.wait(g, [cl] { return !cl->opening; });
 		if (!cl->has_context) {
 			const uint32_t want = spanAsked ? context_units : kRgfxContextOldSpanUnits;
 			uint32_t at = 0, number = 0;
@@ -662,6 +665,7 @@ open_context(Call &c, Client *cl, const umg_msg &m, umg_msg &out)
 			cl->context = number;
 			cl->first_unit = at;
 			cl->units = want;
+			cl->opening = true;
 		}
 	}
 	if (cl->window == 0) {
@@ -672,6 +676,8 @@ open_context(Call &c, Client *cl, const umg_msg &m, umg_msg &out)
 			std::lock_guard<std::mutex> g(mu);
 			rgfxContextSlotsGive(slots, cl->first_unit, cl->units);
 			rgfxContextNumberDrop(numbers, cl->context);
+			cl->opening = false;
+			mu_cv.notify_all();
 			return r != kIOReturnSuccess ? r : kIOReturnNoMemory;
 		}
 		cl->window = va;
@@ -680,6 +686,8 @@ open_context(Call &c, Client *cl, const umg_msg &m, umg_msg &out)
 		std::lock_guard<std::mutex> g(mu);
 		if (!cl->has_context) {
 			cl->has_context = true;
+			cl->opening = false;
+			mu_cv.notify_all();
 			say("context %u opened for %s (%d) at unit %u (%u units), window 0x%llx\n", cl->context, cl->name,
 			    cl->pid, cl->first_unit, cl->units, (unsigned long long)cl->window);
 		}
