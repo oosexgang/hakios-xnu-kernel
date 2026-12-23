@@ -2058,6 +2058,55 @@ IOMobileFramebuffer::drawYUV(MiniIOSurface * s, const int32_t * src, const int32
 }
 
 /*
+ * Blending, a row of the picture is mixed from two: room for rows of WIDTH pixels, one for everybody who draws them. False: there
+ * is none, and the layer is drawn by nearest neighbour.
+ */
+bool
+IOMobileFramebuffer::blendRows(uint32_t width)
+{
+	const unsigned helpers = sizeof(fHelperBlend) / sizeof(fHelperBlend[0]);
+	bool all;
+
+	if (fBlendRowSize >= width) {
+		return true;
+	}
+	if (fFlipQuiescing) {
+		return false;           /* (the way back to the loader: memory may be waited for, and nothing may wait there) */
+	}
+	/* (all of them of fBlendRowSize pixels, or none there: they are freed by that size) */
+	if (fBlendRow != NULL) {
+		IODelete(fBlendRow, uint32_t, fBlendRowSize);
+		fBlendRow = NULL;
+	}
+	for (unsigned i = 0; i < helpers; i++) {
+		if (fHelperBlend[i] != NULL) {
+			IODelete(fHelperBlend[i], uint32_t, fBlendRowSize);
+			fHelperBlend[i] = NULL;
+		}
+	}
+	fBlendRow = IONew(uint32_t, width);
+	all = fBlendRow != NULL;
+	for (unsigned i = 0; i + 1 < fThreads; i++) {
+		fHelperBlend[i] = IONew(uint32_t, width);
+		all = all && fHelperBlend[i] != NULL;
+	}
+	if (!all) {
+		if (fBlendRow != NULL) {
+			IODelete(fBlendRow, uint32_t, width);
+			fBlendRow = NULL;
+		}
+		for (unsigned i = 0; i < helpers; i++) {
+			if (fHelperBlend[i] != NULL) {
+				IODelete(fHelperBlend[i], uint32_t, width);
+				fHelperBlend[i] = NULL;
+			}
+		}
+	}
+	fBlendRowSize = all ? width : 0;
+	return all;
+}
+
+/*
  * Put a rectangle of a 32-bit surface on the screen. `dst` is in display coordinates; the
  * panel may be of another size, and the layer itself may be scaled: both are done in one
  * step, bilinear (or nearest neighbour: fb_filter=0).
@@ -2106,30 +2155,7 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 	if (cx1 <= cx0 || cy1 <= cy0) {
 		return;
 	}
-	/* (blending, a row of the picture mixed from two: room for it, for every one who draws rows) */
-	if (filter && fBlendRowSize < (uint32_t) sw) {
-		if (fBlendRow != NULL) {
-			IODelete(fBlendRow, uint32_t, fBlendRowSize);
-		}
-		for (unsigned i = 0; i + 1 < fThreads; i++) {
-			if (fHelperBlend[i] != NULL) {
-				IODelete(fHelperBlend[i], uint32_t, fBlendRowSize);
-			}
-		}
-		fBlendRowSize = (uint32_t) sw;
-		fBlendRow = IONew(uint32_t, fBlendRowSize);
-		for (unsigned i = 0; i + 1 < fThreads; i++) {
-			fHelperBlend[i] = IONew(uint32_t, fBlendRowSize);
-			if (fHelperBlend[i] == NULL && fBlendRow != NULL) {
-				IODelete(fBlendRow, uint32_t, fBlendRowSize);
-				fBlendRow = NULL;
-			}
-		}
-		if (fBlendRow == NULL) {
-			fBlendRowSize = 0;
-		}
-	}
-	filter = filter && fBlendRow != NULL;
+	filter = filter && blendRows((uint32_t) sw);
 	/* which pixel of a source row each pixel of a panel row takes: worked out once, not 2.6 million times */
 	for (int32_t x = cx0; x < cx1; x++) {
 		if (filter) {

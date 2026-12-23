@@ -284,6 +284,7 @@ public:
 	void presenter(void);
 	static void presenterMain(void * self, wait_result_t result);
 	void reportFrameTimes(void);
+	bool blendRows(uint32_t width);
 	void drawLayer(MiniIOSurface * s, const int32_t * src, const int32_t * dst);
 	bool drawYUV(MiniIOSurface * s, const int32_t * src, const int32_t * dst);
 	void drawRows(const struct RowJob * job, int32_t y0, int32_t y1, uint32_t * blendRow);
