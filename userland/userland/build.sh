@@ -227,6 +227,12 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 		$DYN -Wno-four-char-constants -framework CoreFoundation -framework IOSurface \
 			-framework IOKit -o obj/drawable_test src/drawable_test.c src/drawable.m
 		$DYN -o obj/rwtouch src/rwtouch.c
+		# JavaScriptCore's numbers, FJCVTZS's on a processor without JSCVT (src/js_test.c)
+		$DYN -framework JavaScriptCore -o obj/js_test src/js_test.c
+		# a process's JIT, and JavaScriptCore's: signed for it, if ldid is there (src/jit_test.c)
+		$DYN -framework JavaScriptCore -o obj/jit_test src/jit_test.c &&
+			{ ${LDID:-ldid} -Ssrc/jit_test.entitlements obj/jit_test 2>/dev/null ||
+			  echo "build.sh: no ldid: jit_test is unsigned, and the system gives it no JIT"; }
 		# the kernel's thermal pressure passed on to Darwin (src/thermald.c)
 		$DYN -o obj/thermald src/thermald.c
 		$DYN -framework CoreFoundation -framework AudioToolbox -framework AVFoundation -lobjc -o obj/sound_test ../../components/audio/sound_test.c

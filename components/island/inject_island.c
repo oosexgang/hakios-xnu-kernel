@@ -19,6 +19,7 @@
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CGGeometry.h>
+#include <IOKit/IOKitLib.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <libkern/OSCacheControl.h>
@@ -219,17 +220,60 @@ draw_black(void)
  * what the compact and minimal sizes are made from) and -[... _minimumScreenEdgeInset] (its distance from the top), both
  * by the artwork subtype: an unknown one -- this phone's identity, 1792 -- gets 94.67 x 36.67 points 11.33 below the
  * top, an iPhone 14 Pro's island on a screen of 414 x 896 points. This phone's camera is a round hole much nearer the
- * top. The pill is given in the panel's pixels (1080 x 2400, onto which the 414 x 896 points are stretched): boot-arg
- * island_px=TOP,WIDTH,HEIGHT, default 8,230,88, round a hole whose centre is some 52 pixels down.
+ * top. The pill is given in the panel's pixels: boot-arg island_px=TOP,WIDTH,HEIGHT, default 8,230,88, round a hole
+ * whose centre is some 52 pixels down on a panel of 1080 x 2400. They are made points by the screen's size in points
+ * over the panel's in pixels (the kernel's /chosen/darwin-panel-size): 414 x 920 points on that panel, the kernel's
+ * canvas of the panel's shape (MiniIOMobileFramebuffer.cpp), or 414 x 896 stretched onto it with boot-arg fbcanvas=0.
  */
 static double island_top = 8, island_width = 230, island_height = 88;
 static double points_x = 414.0 / 1080.0, points_y = 896.0 / 2400.0;
+
+/* points_x and points_y from the screen and the panel, once SpringBoard asks where the island goes (UIKit is up) */
+static void
+measure(void)
+{
+	static bool measured, missed;
+	uint32_t panel[2] = { 0, 0 };
+	char line[160];
+
+	if (measured) {
+		return;
+	}
+	io_registry_entry_t chosen = IORegistryEntryFromPath(MACH_PORT_NULL, "IODeviceTree:/chosen");
+	if (chosen) {
+		CFTypeRef size = IORegistryEntryCreateCFProperty(chosen, CFSTR("darwin-panel-size"), kCFAllocatorDefault, 0);
+		if (size != NULL && CFGetTypeID(size) == CFDataGetTypeID() && CFDataGetLength((CFDataRef)size) == sizeof(panel)) {
+			CFDataGetBytes((CFDataRef)size, CFRangeMake(0, sizeof(panel)), (UInt8 *)panel);
+		}
+		if (size != NULL) {
+			CFRelease(size);
+		}
+		IOObjectRelease(chosen);
+	}
+	id screen = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("UIScreen"), sel_registerName("mainScreen"));
+	CGRect bounds = screen != nil ? ((CGRect (*)(id, SEL))objc_msgSend)(screen, sel_registerName("bounds")) : CGRectZero;
+	if (panel[0] == 0 || panel[1] == 0 || bounds.size.width <= 0 || bounds.size.height <= 0) {
+		if (!missed) {
+			missed = true;
+			say("darwin: island: no panel size or no screen yet: points as on 414 x 896 over 1080 x 2400\n");
+		}
+		return;
+	}
+	measured = true;
+	points_x = bounds.size.width / panel[0];
+	points_y = bounds.size.height / panel[1];
+	snprintf(line, sizeof(line), "darwin: island: %.2f x %.2f points, %.2f below the top (%gx%g points on %ux%u pixels)\n",
+	         island_width * points_x, island_height * points_y, island_top * points_y, bounds.size.width,
+	         bounds.size.height, panel[0], panel[1]);
+	say(line);
+}
 
 static CGSize
 our_sensor_region_size(id self, SEL _cmd)
 {
 	(void)self;
 	(void)_cmd;
+	measure();
 	return CGSizeMake(island_width * points_x, island_height * points_y);
 }
 
@@ -238,6 +282,7 @@ our_minimum_screen_edge_inset(id self, SEL _cmd)
 {
 	(void)self;
 	(void)_cmd;
+	measure();
 	return island_top * points_y;
 }
 
@@ -266,8 +311,8 @@ place(const char *args)
 	}
 	method_setImplementation(size, (IMP)our_sensor_region_size);
 	method_setImplementation(inset, (IMP)our_minimum_screen_edge_inset);
-	snprintf(line, sizeof(line), "darwin: island: %.0f x %.0f pixels, %.0f below the top (%.2f x %.2f points, %.2f)\n",
-	         island_width, island_height, island_top, island_width * points_x, island_height * points_y, island_top * points_y);
+	snprintf(line, sizeof(line), "darwin: island: %.0f x %.0f pixels, %.0f below the top\n", island_width, island_height,
+	         island_top);
 	say(line);
 }
 

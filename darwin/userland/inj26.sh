@@ -40,12 +40,13 @@ esac
 [ -z "$SB_POSTER" ] || sed_inplace -e "s/0x1c507e0fcUL/${SB_POSTER}UL/" -e 's/"SBMainDisplayPolicyAggregator"/"SBPolicyAggregator"/' "$O/src/inject_sb.c"
 $DYN -dynamiclib -install_name /darwin/lib/libdarwin.dylib -framework CoreFoundation -framework IOKit -lobjc -o "$O/libdarwin.dylib" "$O/src/inject.c"
 # the status bar's clock past the hole punch: components/statusbar/inject_statusbar.c (16.5's statusbar.c checks 16.5's addresses)
+# SpringBoard's screen type for the canvas of the panel's shape: components/screen/inject_screen.c
 # (what it knows of each board, user_boards.h, is made from the device packages that are there now)
 "$RN/../tools/boards.py" gen --out "$O/boards" > /dev/null
 $DYN -fobjc-arc -c -o "$O/inject_shader_hud.o" "$RN/userland/inject_shader_hud.m"
-$DYN "${SB_DEFS[@]}" -DDARWIN_POSTER_SWITCHER=1 -dynamiclib -install_name /darwin/lib/libdarwin-sb.dylib -framework CoreFoundation -framework IOKit -framework Foundation -framework CoreGraphics -framework UIKit -framework QuartzCore -lobjc -F"$SDK/System/Library/PrivateFrameworks" -weak_framework CMPhoto -o "$O/libdarwin-sb.dylib" "$O/src/inject_sb.c" "$O/inject_shader_hud.o" -I"$O/boards" "$RN/../components/statusbar/inject_statusbar.c" "$RN/userland/heic_vt.c"
+$DYN "${SB_DEFS[@]}" -DDARWIN_POSTER_SWITCHER=1 -dynamiclib -install_name /darwin/lib/libdarwin-sb.dylib -framework CoreFoundation -framework IOKit -framework Foundation -framework CoreGraphics -framework UIKit -framework QuartzCore -lobjc -F"$SDK/System/Library/PrivateFrameworks" -weak_framework CMPhoto -o "$O/libdarwin-sb.dylib" "$O/src/inject_sb.c" "$O/inject_shader_hud.o" -I"$O/boards" "$RN/../components/statusbar/inject_statusbar.c" "$RN/../components/screen/inject_screen.c" "$RN/userland/heic_vt.c"
 # Camera.app's preview given a size where AVFoundation leaves it none (components/camera/src/inject_camera_app.c)
-$DYN -dynamiclib -install_name /darwin/lib/libdarwin-camapp.dylib -lobjc -o "$O/libdarwin-camapp.dylib" "$RN/../components/camera/src/inject_camera_app.c"
+$DYN -dynamiclib -install_name /darwin/lib/libdarwin-camapp.dylib -framework CoreFoundation -lobjc -o "$O/libdarwin-camapp.dylib" "$RN/../components/camera/src/inject_camera_app.c"
 # (libdarwin-statusbar.dylib, in every application, also names an uncaught exception on the console: darwin/userland/uncaught.c,
 # and has HEIC pictures decoded by VideoToolbox rather than its tile decoder, which fails here: darwin/userland/heic_vt.c --
 # in SpringBoard too, through libdarwin-sb.dylib), and has CoreBluetooth's barrier wait 100 ms at most, not for ever for
@@ -93,7 +94,7 @@ $DYN -dynamiclib -install_name /darwin/lib/libdarwin-setup.dylib -lobjc -o "$O/l
 $DYN -dynamiclib -install_name /darwin/lib/libdarwin-bluetool.dylib -o "$O/libdarwin-bluetool.dylib" "$RN/userland/inject_bluetool.c"
 # the Dynamic Island in SpringBoard: MobileGestalt's DeviceSupportsDynamicIsland answered yes, the island drawn black and
 # placed round the camera's hole (components/island/inject_island.c)
-$DYN -dynamiclib -install_name /darwin/lib/libdarwin-island.dylib -framework CoreFoundation -lobjc -Wl,-undefined,dynamic_lookup -o "$O/libdarwin-island.dylib" "$RN/../components/island/inject_island.c"
+$DYN -dynamiclib -install_name /darwin/lib/libdarwin-island.dylib -framework CoreFoundation -framework IOKit -lobjc -Wl,-undefined,dynamic_lookup -o "$O/libdarwin-island.dylib" "$RN/../components/island/inject_island.c"
 $DYN -dynamiclib -install_name /darwin/lib/libdarwin-backlight.dylib -framework CoreFoundation -lobjc -o "$O/libdarwin-backlight.dylib" "$RN/../components/brightness/inject_backlight.c"
 # the flashlight and the camera in cameracaptured, iOS 27's camera daemon: the kernel's /dev/darwin-torch and
 # /dev/darwin-camera (components/camera/src/inject_capture.c; the capture device and its picture processor are 16.5's,

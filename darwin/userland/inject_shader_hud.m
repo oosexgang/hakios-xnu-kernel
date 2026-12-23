@@ -3,6 +3,10 @@
  * Waits for the user to tap "Start" before triggering real stage/fold preloading in backboardd
  * via /private/var/tmp/arcturus_warmup.go, while passing all touches/swipes outside buttons through.
  * Disable via boot-arg arcturus_hud=0.
+ *
+ * Shown only once Arcturus Engine (backboardd's, graphics/arcturus/runtime/ArcturusEngineCA.m) has said in this boot
+ * that it has stages to read in and waits for Start: a phone whose GPU is not Arcturus Engine's (reims-vgpu's device,
+ * or none at all) has nothing for it to do, and gets no sheet.
  */
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -25,6 +29,25 @@ static void
 hud_log(const char *msg)
 {
 	write(STDERR_FILENO, msg, strlen(msg));
+}
+
+static BOOL read_warmup_status(uint32_t *doneOut, uint32_t *totalOut, int *runningOut, uint32_t *foldsOut, char *labelOut,
+    size_t labelCap);
+
+/* Arcturus Engine has stages to read in, said in this boot (a status of an earlier one, kept in /var, is not its word) */
+static BOOL
+warmup_waiting(void)
+{
+	struct stat st;
+	struct timeval boot;
+	size_t size = sizeof(boot);
+
+	if (stat(kWarmupStatusPath, &st) != 0) return NO;
+	if (sysctlbyname("kern.boottime", &boot, &size, NULL, 0) == 0 && st.st_mtimespec.tv_sec < boot.tv_sec) return NO;
+	uint32_t done = 0, total = 0, folds = 0;
+	int running = 0;
+	char label[64] = "";
+	return read_warmup_status(&done, &total, &running, &folds, label, sizeof(label)) && total > 0;
 }
 
 static BOOL
@@ -170,11 +193,14 @@ is_ui_display_window_class(const char *cls)
 - (void)tryPresentWithAttempt:(int)attempt
 {
 	UIWindow *topWin = [self topVisibleWindow];
-	if (topWin == nil) {
+	const BOOL waiting = warmup_waiting();
+	if (topWin == nil || !waiting) {
 		if (attempt < 480) {
 			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 				[self tryPresentWithAttempt:attempt + 1];
 			});
+		} else if (!waiting) {
+			hud_log("darwin: arcturus-hud: Arcturus Engine has no stages to read in (not this phone's GPU): no sheet\n");
 		} else {
 			hud_log("darwin: arcturus-hud: timed out waiting for SpringBoard UI window\n");
 		}

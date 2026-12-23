@@ -91,6 +91,20 @@ darwin_gl_library(void)
  * kernel's GPU driver makes a buffer of the surface's memory). The drivers that draw in memory
  * of their own with this processor are not asked: they refuse every time.
  */
+/* (Mesa's freedreno: the frame is drawn into a texture of the library's own and copied by the GPU; eagl.c blit_targets) */
+int
+darwin_gl_targets_in_place(void)
+{
+	return 0;
+}
+
+/* (the kernel's display driver waits for the GPU's work on a surface; Mesa holds work back, which frame_end() pushes) */
+int
+darwin_gl_frames_fenced(void)
+{
+	return 0;
+}
+
 int
 darwin_gl_surface_texture(struct darwin_gl *gl, uint32_t surface)
 {

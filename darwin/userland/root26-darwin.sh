@@ -58,6 +58,11 @@ pac_strip "$OBJ/rwtouch"
 # the read-write APFS volume tried through the system calls against a model (userland/src/apfsrw_test.c)
 $DYN -o "$OBJ/apfsrw_test" "$US/src/apfsrw_test.c"
 pac_strip "$OBJ/apfsrw_test"
+# DarwinMali as a program sees it, where the phone's GPU is a Mali (DARWIN_GPU=mali): buffers, a surface, the program's own
+# pages, the round trip (userland/src/mali_test.c; "mali_test now" from a shell, or boot-arg um_mali_usertest=1 and a job)
+$DYN -Wno-four-char-constants -framework CoreFoundation -framework IOKit -framework IOSurface -o "$OBJ/mali_test" \
+	"$US/src/mali_test.c"
+pac_strip "$OBJ/mali_test"
 # XTRA, Qualcomm's predicted orbits, fetched for the modem's GNSS receiver and given to the kernel (darwin/userland/xtra_fetch.m)
 $DYN -fobjc-arc -framework Foundation -o "$OBJ/xtra_fetch" "$RN/userland/xtra_fetch.m"
 pac_strip "$OBJ/xtra_fetch"
@@ -115,6 +120,8 @@ cp "$OBJ/rwtouch" "$T/bin/rwtouch"
 cp "$OBJ/cpu_test" "$T/bin/cpu_test"
 cp "$OBJ/apfsrw_test" "$T/bin/apfsrw_test"
 "$LDID" -S "$T/bin/apfsrw_test"
+cp "$OBJ/mali_test" "$T/bin/mali_test"
+"$LDID" -S "$T/bin/mali_test"
 cp "$OBJ/torch_test" "$T/bin/torch_test"
 cp "$OBJ/xtra_fetch" "$T/bin/xtra_fetch"
 cp "$OBJ/pm_test" "$T/bin/pm_test"

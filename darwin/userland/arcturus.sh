@@ -5,6 +5,9 @@
 #
 # Built from graphics/arcturus/runtime/plugin/*.m and runtime/ca_paths.c over out/ios/libarcturus-engine.a
 # (make ios MESA=1) and Mesa's compiler archives (graphics/arcturus/tools/mk-mesa.sh).
+#
+# ARCTURUS_IMAGE_ROOT: where the small image is mounted when that is not /darwin (a tree made before
+# the image was mounted there): the plug-in's stage cache seed and QuartzCore's metallib are looked for there.
 set -e
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=env.sh
@@ -21,10 +24,13 @@ MESA_LIBS=$(make -s -C "$M" -f "$TMPMK" IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" pr
 # the plug-in's parts, a file each, side by side
 PARTS=$(mktemp -d)
 trap 'rm -rf "$TMPMK" "$PARTS"' EXIT
+# (ARCTURUS_IMAGE_ROOT=DIR: where the plug-in finds the small image, when it is not /darwin)
+ROOT_DEF=()
+[ -z "${ARCTURUS_IMAGE_ROOT:-}" ] || ROOT_DEF=("-DHM_IMAGE_ROOT=\"$ARCTURUS_IMAGE_ROOT\"")
 pids=()
 for part in "$M"/runtime/plugin/*.m "$M/runtime/ca_paths.c"; do
 	# shellcheck disable=SC2086
-	$DYN -I"$M/include" -I"$M/runtime" -c -o "$PARTS/$(basename "$part").o" "$part" &
+	$DYN "${ROOT_DEF[@]}" -I"$M/include" -I"$M/runtime" -c -o "$PARTS/$(basename "$part").o" "$part" &
 	pids+=($!)
 	while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do sleep 0.05; done
 done

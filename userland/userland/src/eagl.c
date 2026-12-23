@@ -344,7 +344,9 @@ static int share_surfaces = 1;          /* boot-arg glcopy=1: 0 */
  * modules, the home screen's icons -- where CoreAnimation reads the picture it is drawing to draw
  * over it (EXT_shader_framebuffer_fetch, the colour matrix over what is behind: our vibrant program);
  * a texture of the library's own does not show that, as a copy by the processor did not (glcopy=1).
- * Boot-arg glblit=0: the surface's memory, as before.
+ * Boot-arg glblit=0: the surface's memory, as before -- and so by default where the library says its driver draws
+ * into such a texture as into any (darwin_gl_targets_in_place(): the phone's own, through darwin-gpud); glblit=1
+ * copies there too.
  */
 static int blit_targets = 1;
 /*
@@ -804,12 +806,19 @@ target_to_surface(struct eagl *e, struct image *image)
 		base = IOSurfaceGetBaseAddress(surface);
 		glPixelStorei(GL_PACK_ROW_LENGTH, (GLint)(row / 4));
 		glPixelStorei(GL_PACK_ALIGNMENT, 4);
-		if (!image->invert) {
-			glReadPixels(0, 0, image->width, image->height, GL_BGRA, GL_UNSIGNED_BYTE, base);
-		} else {
-			for (GLsizei y = 0; y < image->height; y++) {
-				glReadPixels(0, y, image->width, 1, GL_BGRA, GL_UNSIGNED_BYTE, base + row * (size_t)(image->height - 1 - y));
+		glReadPixels(0, 0, image->width, image->height, GL_BGRA, GL_UNSIGNED_BYTE, base);
+		if (image->invert) {
+			/* (read whole and turned over here: a read of each row is a wait for the GPU each, and where the library
+			   is gpud's, a call to it each) */
+			uint8_t *top = (uint8_t *)base, *bottom = top + row * (size_t)(image->height - 1);
+			uint8_t *spare = malloc(row);
+
+			for (; spare != NULL && top < bottom; top += row, bottom -= row) {
+				memcpy(spare, top, row);
+				memcpy(top, bottom, row);
+				memcpy(bottom, spare, row);
 			}
+			free(spare);
 		}
 		glPixelStorei(GL_PACK_ROW_LENGTH, 0);
 		IOSurfaceUnlock(surface, 0, NULL);
@@ -4178,12 +4187,15 @@ install(void)
 			}
 		}
 		share_surfaces = strstr(arguments, "glcopy=1") == NULL;
-		blit_targets = strstr(arguments, "glblit=0") == NULL;
-		sync_frames = strstr(arguments, "glsync=0") == NULL;
-		if (strstr(arguments, "glwait=0") != NULL || (strstr(arguments, "glwait=1") == NULL && display_waits())) {
+		blit_targets = strstr(arguments, "glblit=0") == NULL &&
+		    (strstr(arguments, "glblit=1") != NULL || !darwin_gl_targets_in_place());
+		sync_frames = strstr(arguments, "glsync=0") == NULL && !darwin_gl_frames_fenced();
+		if (strstr(arguments, "glwait=0") != NULL ||
+		    (strstr(arguments, "glwait=1") == NULL && (display_waits() || darwin_gl_frames_fenced()))) {
 			wait_for_frames = 0;
 		}
 		say("darwin-gl: a frame is waited for %s\n", wait_for_frames ? "here, before it is handed to the display" :
+		    darwin_gl_frames_fenced() ? "by the display, by a fence of the GPU's the library has made" :
 		    "by the display's driver, not here");
 		for (argument = arguments; (argument = strstr(argument, "glenv=")) != NULL; argument += 6) {
 			char setting[128];

@@ -354,6 +354,25 @@ steps_tick(void)
 	if (s->count == steps_state.seen) {
 		return;
 	}
+	/*
+	 * Where the record goes: the global at 0x10259e938 points at the motion thread's run loop, and is nil until locationd
+	 * has made that thread; steps_give() needs the coprocessor object too, which comes later still. A count already there
+	 * five seconds after locationd started, with the first still nil, ended locationd at this load (SIGSEGV, far 0: four
+	 * times in a row as the GSI booted, 17.12). Until both are there nothing is given and the count is not taken as seen:
+	 * the next second looks again, the count being cumulative.
+	 */
+	CFRunLoopRef *motion = *(CFRunLoopRef **)((uintptr_t)locationd_slide + 0x10259e938ULL);
+	CFRunLoopRef loop = motion != NULL ? *motion : NULL;
+	void *coprocessor = *(void **)((uintptr_t)locationd_slide + 0x10259bf80ULL);
+
+	if (loop == NULL || coprocessor == NULL) {
+		static int told;
+
+		if (told++ == 0) {
+			note("#hklocd,steps,not yet: motion thread %d coprocessor object %d", loop != NULL, coprocessor != NULL);
+		}
+		return;
+	}
 	steps_state.seen = s->count;
 	{
 		float f;
@@ -382,12 +401,8 @@ steps_tick(void)
 	steps_state.last_step = now;
 	steps_state.cadence = cadence;
 	{
-		CFRunLoopRef loop = **(CFRunLoopRef **)((uintptr_t)locationd_slide + 0x10259e938ULL);
 		double first = steps_state.walk_start, active = steps_state.active;
 
-		if (loop == NULL) {
-			return;
-		}
 		CFRunLoopPerformBlock(loop, kCFRunLoopDefaultMode, ^{ steps_give(count, now, first, cadence, stride, active); });
 		CFRunLoopWakeUp(loop);
 	}

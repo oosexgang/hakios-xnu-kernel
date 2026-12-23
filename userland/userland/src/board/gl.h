@@ -21,6 +21,20 @@ const char *darwin_gl_library(void);                           /* for the log */
 int darwin_gl_surface_texture(struct darwin_gl *gl, uint32_t surface);
 
 /*
+ * 1: a frame is best drawn straight into the texture that is its surface (darwin_gl_surface_texture()), not into one
+ * of the library's own that the GPU copies at the frame's end (eagl.c's blit_targets) -- the driver draws into such a
+ * texture as into any.
+ */
+int darwin_gl_targets_in_place(void);
+
+/*
+ * 1: the display waits for a frame's drawing itself, by a fence of the GPU's the library has the driver make (gpud's
+ * after each batch that draws, which SurfaceFlinger is given): a frame's end needs neither glFinish nor a fence pushed
+ * after the flush (eagl.c frame_end()).
+ */
+int darwin_gl_frames_fenced(void);
+
+/*
  * CoreAnimation draws a layer's pixels with one of ninety "functions" (a fragment shader each); these
  * are the names its Metal renderer has for them, four characters a function, in their order.
  */

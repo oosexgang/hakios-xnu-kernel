@@ -231,6 +231,25 @@ static struct {
 } kernel_sample;
 static void client_asks(long long interval);
 
+/* (a kernel without kern.darwin.motion_wait, which the main image's part looks for by number: the timer's way, as before) */
+#ifndef CTL_MAXNAME
+#define CTL_MAXNAME     12
+#endif
+__attribute__((unused)) static int
+sysctlnametomib(const char *n, int *mib, size_t *length)
+{
+	(void)n; (void)mib; (void)length;
+	errno = ENOENT;
+	return -1;
+}
+__attribute__((unused)) static int
+sysctl(int *mib, unsigned length, void *o, size_t *s, void *i, size_t is)
+{
+	(void)mib; (void)length; (void)o; (void)s; (void)i; (void)is;
+	errno = ENOENT;
+	return -1;
+}
+
 static int
 sysctlbyname(const char *n, void *o, size_t *s, void *i, size_t is)
 {

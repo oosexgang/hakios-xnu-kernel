@@ -1224,9 +1224,17 @@ mount_writable(void)
 			symlink(f[1], f[2]);
 		} else if (count == 6 && f[0][0] == 'f') {
 			/* a file of ours to start with (build.sh: the var/ directory): mode, owner, group, path, source in the image
-			 * -- to start with: on the volume kept on the flash, one that is there is what iOS made of it since */
-			if (var_is_apfs && stat(f[4], &st) == 0) {
-				files++;
+			 * -- to start with: on the volume kept on the flash, one that is there is what iOS made of it since. Not
+			 * so /private/var/darwin/: that is our code (libdarwin-store.dylib), nothing of iOS's makes it, and an
+			 * image's newer one must not be shadowed by the first image's. It is removed and made anew, not written
+			 * over: the vnode keeps the code signature it was first validated with, and the new code fails it. */
+			const int ours = strncmp(f[4], "/private/var/darwin/", 20) == 0;
+
+			if (var_is_apfs && ours) {
+				unlink(f[4]);
+			}
+			if (var_is_apfs && !ours && stat(f[4], &st) == 0) {
+				/* (kept: counted below, once) */
 			} else if (!copy_file(in_image(f[5]), f[4], (int)parse_number(f[1], 8), (int)parse_number(f[2], 10),
 			    (int)parse_number(f[3], 10))) {
 				printf("  %s: %s\n", f[4], strerror(errno));
@@ -1412,6 +1420,23 @@ path_join(char *out, size_t size, const char *a, const char *b)
 	return 1;
 }
 
+/*
+ * This system image's identity (IMAGE_ID) written where the next boot compares it (IMAGE_ID_KEPT): what lsd makes from
+ * now on is made under it.
+ */
+static void
+image_id_keep(void)
+{
+	char now[128];
+	int fd;
+
+	if (first_line(IMAGE_ID, now, sizeof(now)) && (fd = open(IMAGE_ID_KEPT, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0) {
+		(void)write(fd, now, strlen(now));
+		(void)write(fd, "\n", 1);
+		close(fd);
+	}
+}
+
 static int
 is_launchservices_file(const char *name)
 {
@@ -1485,11 +1510,7 @@ launchservices_for_this_image(void)
 	}
 	printf("  LaunchServices' database (%u files) left for lsd to make again: %s\n", count,
 	    !have_now ? "this system image has no identity" : "made under another system image");
-	if (have_now && (fd = open(IMAGE_ID_KEPT, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0) {
-		(void)write(fd, now, strlen(now));
-		(void)write(fd, "\n", 1);
-		close(fd);
-	}
+	image_id_keep();
 }
 
 static void
@@ -1538,9 +1559,15 @@ restore_var(void)
 		printf("  var_store did not run\n");
 	}
 moved:
-	/* the volume on the flash: what the store had is in it now, for good (it is not unpacked again) */
+	/*
+	 * the volume on the flash: what the store had is in it now, for good (it is not unpacked again). LaunchServices'
+	 * database, which lsd makes in it at this boot, is this system image's: without the image's identity kept beside it
+	 * the next boot took it for another image's and had lsd make it once more, minutes of a processor (11.12).
+	 */
 	if (var_is_apfs) {
 		int fd = open(VAR_APFS_MOVED, O_WRONLY | O_CREAT, 0644);
+
+		image_id_keep();
 
 		if (fd >= 0) {
 			close(fd);

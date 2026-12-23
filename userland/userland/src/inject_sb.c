@@ -50,6 +50,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
+#include <time.h>
 #include <unistd.h>
 
 /* where what is said goes: the standard error, which is the console's for SpringBoard (an application's is nowhere) */
@@ -76,16 +77,28 @@ say(const char *format, ...)
  * touch, a timer, the display link ...), when CoreAnimation's commit of what that turn changed
  * began and when it was done (our observers just before and after its own, of order 2000000), in
  * microseconds of mach_absolute_time, as the other "tl:" lines (tools/latency.py, tools/frames.py):
- *   tl: a WOKE COMMIT DONE
- * (a commit with nothing in it takes some microseconds; one that sends changes, a good deal more)
+ *   tl: a WOKE COMMIT DONE CPU CORE CORE2
+ * (a commit with nothing in it takes some microseconds; one that sends changes, a good deal more), and the main
+ * thread's own processor time across the turn, microseconds -- a turn much longer than that waited (for another
+ * process, a lock, a core) --, and the core it woke up on and the one it ended on (TPIDR_EL0's processor number)
  * In another program (LAYERS=NAME, root26-darwin.sh) the same, as "tl: o PID WOKE COMMIT DONE", for the turns that
  * took 4 ms or more or whose commit took 1 ms or more: where an application's own main thread held its frames back
  * (Settings' list stopped for 100 to 230 ms after a fling, the window server given nothing to draw)
  */
 #define CA_COMMIT_ORDER 2000000
-static uint64_t main_woke, commit_began;
+static uint64_t main_woke, commit_began, main_cpu_ns;
+static unsigned main_core;
 static bool main_other;
 static mach_timebase_info_data_t timebase;
+
+static unsigned
+core_now(void)
+{
+	uint64_t tpidr;
+
+	__asm__ volatile("mrs %0, TPIDR_EL0" : "=r"(tpidr));
+	return (unsigned)(tpidr & 0xfff);
+}
 
 static uint64_t
 now_us(void)
@@ -93,18 +106,24 @@ now_us(void)
 	return mach_absolute_time() * timebase.numer / timebase.denom / 1000;
 }
 
+static void traits_turn(uint64_t turn_us);
+
 static void
 main_loop_turn(__unused CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
 {
 	if (activity == kCFRunLoopAfterWaiting) {
 		main_woke = now_us();
+		main_cpu_ns = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+		main_core = core_now();
 	} else if (activity == kCFRunLoopBeforeWaiting && info == NULL) {
 		commit_began = now_us();
 	} else if (activity == kCFRunLoopBeforeWaiting && main_woke != 0) {
 		uint64_t done = now_us();
 
 		if (!main_other) {
-			say("tl: a %llu %llu %llu\n", main_woke, commit_began, done);
+			say("tl: a %llu %llu %llu %llu %u %u\n", main_woke, commit_began, done,
+			    (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - main_cpu_ns) / 1000, main_core, core_now());
+			traits_turn(done - main_woke);
 		} else if (done - main_woke >= 4000 || (commit_began >= main_woke && done - commit_began >= 1000)) {
 			say("tl: o %d %llu %llu %llu\n", getpid(), main_woke, commit_began, done);
 		}
@@ -514,7 +533,12 @@ battery_post_notifications(void)
 
 #define DARWIN_GL "/darwin/lib/libdarwin-gl.dylib"
 
-/* Does the window server draw with OpenGL ES? The same question, asked the same way, as opengl_es() in inject.c. */
+/*
+ * Does the window server draw on a GPU? With Metal when the accelerator names a Metal plug-in (boot-arg metal=1:
+ * MetalPluginName on IOAcceleratorES, MiniIOMobileFramebuffer.cpp -- the GSI's GPU, reims-vgpu's over the phone's
+ * Vulkan, has nothing else to be found by); with OpenGL ES otherwise, the same question, asked the same way, as
+ * opengl_es() in inject.c.
+ */
 static bool
 gpu_draws(void)
 {
@@ -523,6 +547,16 @@ gpu_draws(void)
 	const char *argument;
 	io_service_t gpu;
 
+	gpu = IOServiceGetMatchingService(0, IOServiceMatching("IOAcceleratorES"));
+	if (gpu != 0) {
+		CFTypeRef plugin = IORegistryEntryCreateCFProperty(gpu, CFSTR("MetalPluginName"), kCFAllocatorDefault, 0);
+
+		IOObjectRelease(gpu);
+		if (plugin != NULL) {
+			CFRelease(plugin);
+			return true;
+		}
+	}
 	if (access(DARWIN_GL, R_OK) != 0) {
 		return false;
 	}
@@ -828,6 +862,167 @@ prewarm_orb_view_shaders(id self, SEL selector)
 }
 
 /*
+ * Control Center's glass, kept from one presentation to the next (boot-arg cc_glass=0: as Apple has it, given back).
+ *
+ * iOS 26's glass is taken down from a view that is not visible, unless the view's trait InvisibilitySuppressesGlass
+ * says otherwise. Control Center's presentation provider (CCUIOverlayStatusBarPresentationProvider, and the slide-up
+ * one) sets it to 2 ("no") on each module's container at the start of a presentation -- the modules start out
+ * invisible and are to have their glass as they come in -- and back to 0 (as UIKit decides) when the dismissal is
+ * cleaned up, which with Control Center gone takes the glass of all of them down. So every dismissal took twelve
+ * containers' glass apart (some 55 ms of SpringBoard's main thread, 3 December, sb_traits=1) and every presentation
+ * built it again before its first frame (80-90 ms of the 230-270 between the touch and that frame). Apple's trade is
+ * memory for that time, on processors two to three times faster than these; here the time is the worse of the two.
+ * The value 0 that the cleanup sets (-cleanupForDismissal, which hands back what is left to do) is left out, to a view
+ * of Control Center's own: the containers keep 2, their glass stays, and the next presentation's 2 is no change at all. (Their window is hidden while Control Center is dismissed, so glass kept costs no drawing.)
+ */
+#define CC_PROVIDERS 2
+static const char *const cc_provider_names[CC_PROVIDERS] = { "CCUIOverlayStatusBarPresentationProvider", "CCUIOverlaySlideUpPresentationProvider" };
+static IMP cc_original_cleanups[CC_PROVIDERS];
+static void (*original_set_invisibility_suppresses_glass)(id, SEL, unsigned long long);
+static bool cc_cleaning_up;
+static unsigned cc_glass_kept;
+
+static bool
+is_control_centers(id view)
+{
+	return strncmp(object_getClassName(view), "CCUI", 4) == 0;
+}
+
+static void
+set_invisibility_suppresses_glass(id self, SEL selector, unsigned long long value)
+{
+	/* (in the cleanup itself, or from what it handed on to be done later: a view of Control Center's own either way) */
+	if (value == 0 && (cc_cleaning_up || is_control_centers(self))) {
+		if (cc_glass_kept++ < 13) {
+			say("darwin: Control Center: the glass of %s kept (%s; cc_glass=0 would take it down)\n", object_getClassName(self),
+			    cc_cleaning_up ? "in the cleanup" : "after it");
+		}
+		return;
+	}
+	original_set_invisibility_suppresses_glass(self, selector, value);
+}
+
+static id
+cc_cleanup(id self, SEL selector)
+{
+	/* (the nearest of the providers the object's class is or comes from: a subclass finds this in its superclass) */
+	for (Class c = object_getClass(self); c != NULL; c = class_getSuperclass(c)) {
+		for (unsigned i = 0; i < CC_PROVIDERS; i++) {
+			if (cc_original_cleanups[i] != NULL && c == objc_getClass(cc_provider_names[i])) {
+				id done;
+
+				cc_cleaning_up = true;
+				done = ((id (*)(id, SEL))cc_original_cleanups[i])(self, selector);
+				cc_cleaning_up = false;
+				return done;
+			}
+		}
+	}
+	return nil;
+}
+
+/*
+ * And its status bar, kept as well (boot-arg cc_statusbar=0: built for each presentation, as Apple has it). The header of
+ * Control Center (CCUIHeaderPocketView) holds the status bar it shows on top -- a CCUIStatusBar -- in its mode 1:
+ * -setMode:orientationHint: takes the old one away and makes a new one whenever the mode changes, and
+ * -[CCUIMainViewController _endDismissalWithUUID:animated:] sets mode 0 once Control Center is gone (and hidden). So each
+ * presentation's mode 1 made a status bar anew: made, registered with the status bar server as it went into the window,
+ * given all the server's data and laid out item by item -- a third of SpringBoard's turn between the touch and the
+ * first frame (waitstack=sbfull, 3 December: 31 % of 363 samples of nine openings). The mode 0 of the dismissal's end
+ * is left out: the header keeps its status bar, hidden with the rest of Control Center, and the next presentation's
+ * mode 1 is no change.
+ */
+static IMP cc_original_end_dismissal, cc_original_set_mode;
+static bool cc_ending_dismissal;
+static unsigned cc_modes_kept;
+
+static void
+cc_end_dismissal(id self, SEL selector, id uuid, bool animated)
+{
+	cc_ending_dismissal = true;
+	((void (*)(id, SEL, id, bool))cc_original_end_dismissal)(self, selector, uuid, animated);
+	cc_ending_dismissal = false;
+}
+
+static void
+cc_header_set_mode(id self, SEL selector, unsigned long long mode, long long hint)
+{
+	if (cc_ending_dismissal && mode == 0) {
+		if (cc_modes_kept++ < 3) {
+			say("darwin: Control Center: its status bar kept (cc_statusbar=0 would take it down)\n");
+		}
+		return;
+	}
+	((void (*)(id, SEL, unsigned long long, long long))cc_original_set_mode)(self, selector, mode, hint);
+}
+
+static void
+control_center_status_bar_kept(void)
+{
+	Method end = class_getInstanceMethod(objc_getClass("CCUIMainViewController"), sel_registerName("_endDismissalWithUUID:animated:"));
+	Method mode = class_getInstanceMethod(objc_getClass("CCUIHeaderPocketView"), sel_registerName("setMode:orientationHint:"));
+
+	if (boot_arg_is_set("cc_statusbar=0")) {
+		say("darwin: Control Center: its status bar is made again for each presentation (cc_statusbar=0)\n");
+		return;
+	}
+	if (end == NULL || mode == NULL || strcmp(method_getTypeEncoding(end), "v28@0:8@16B24") != 0 ||
+	    strcmp(method_getTypeEncoding(mode), "v32@0:8Q16q24") != 0) {
+		say("darwin: Control Center: -_endDismissalWithUUID:animated: %s, -[CCUIHeaderPocketView setMode:orientationHint:] %s: "
+		    "its status bar is made again for each presentation\n", end ? method_getTypeEncoding(end) : "not there",
+		    mode ? method_getTypeEncoding(mode) : "not there");
+		return;
+	}
+	cc_original_end_dismissal = method_setImplementation(end, (IMP)cc_end_dismissal);
+	cc_original_set_mode = method_setImplementation(mode, (IMP)cc_header_set_mode);
+	say("darwin: Control Center: its status bar is kept between presentations\n");
+}
+
+static void
+control_center_glass_kept(void)
+{
+	static bool done;
+	Method set = class_getInstanceMethod(objc_getClass("UIView"), sel_registerName("_setInvisibilitySuppressesGlass:"));
+	const char *types = set != NULL ? method_getTypeEncoding(set) : NULL;
+	unsigned found = 0;
+
+	if (done || objc_getClass(cc_provider_names[0]) == NULL) {
+		return;
+	}
+	done = true;
+	control_center_status_bar_kept();
+	if (boot_arg_is_set("cc_glass=0")) {
+		say("darwin: Control Center: its glass is taken down at each dismissal (cc_glass=0)\n");
+		return;
+	}
+	if (types == NULL || strcmp(types, "v24@0:8Q16") != 0) {
+		say("darwin: Control Center: -[UIView _setInvisibilitySuppressesGlass:] is %s: its glass is taken down as before\n",
+		    types ? types : "not there");
+		return;
+	}
+	for (unsigned i = 0; i < CC_PROVIDERS; i++) {
+		Class provider = objc_getClass(cc_provider_names[i]);
+		Method cleanup = provider != NULL ? class_getInstanceMethod(provider, sel_registerName("cleanupForDismissal")) : NULL;
+
+		/* (its own method, not one inherited: replacing an inherited one would replace it for the superclass too) */
+		if (cleanup == NULL || class_getSuperclass(provider) == NULL ||
+		    class_getInstanceMethod(class_getSuperclass(provider), sel_registerName("cleanupForDismissal")) == cleanup ||
+		    strcmp(method_getTypeEncoding(cleanup), "@16@0:8") != 0) {
+			continue;
+		}
+		cc_original_cleanups[i] = method_setImplementation(cleanup, (IMP)cc_cleanup);
+		found++;
+	}
+	if (found == 0) {
+		say("darwin: Control Center: no -cleanupForDismissal of its presentation providers: its glass is taken down as before\n");
+		return;
+	}
+	original_set_invisibility_suppresses_glass = (void (*)(id, SEL, unsigned long long))method_setImplementation(set,
+	    (IMP)set_invisibility_suppresses_glass);
+	say("darwin: Control Center: its glass is kept between presentations (%u of %u providers)\n", found, CC_PROVIDERS);
+}
+
+/*
  * SiriUIActivation arrives only when SpringBoard first wants Siri, which is after everything else
  * this library replaces at startup. So this waits for the class rather than for a named image: the
  * notifier runs once per image already loaded and once per image afterwards, and the first time the
@@ -838,6 +1033,7 @@ image_added(__unused const struct mach_header *header, __unused intptr_t image_s
 {
 	static bool tried;      /* (once: an address that did not match the first time will not match on a later image) */
 
+	control_center_glass_kept();         /* (ControlCenterUI: there from the start, but its classes are waited for as Siri's) */
 	if (tried || objc_getClass("SiriPresentationViewController") == NULL) {
 		return;
 	}
@@ -1248,6 +1444,197 @@ control_center_fades(const char *arguments)
 }
 
 /*
+ * Boot-arg sb_traits=1, with touch_lat=1 (a diagnostic): where SpringBoard's trait changes go. UIKit processes a view's
+ * changed traits when the view's layer is next laid out after they changed -- the view moved into a window or out of
+ * one, an override set --, in -[UIView _performPreLayoutUpdateOfLayer:], and that calls what was registered for them
+ * (iOS 26's glass registers there and rebuilds its views). (The processing itself, _processChangesFromOldTraits:...,
+ * is a direct method on 27.2, out of the runtime's reach; these two are not.) The time of each outermost such call
+ * is added up by the view's class, and at the end of a main loop turn of 100 ms and more the classes that took most
+ * are said, with the traits that had changed for the one call that took longest (as -_traitCollectionDidChangeInternal:
+ * was told them: its description's first two words are the collections before and after):
+ *   darwin: traits: a TURN ms turn: N calls, MS ms of it; CLASS COUNT/MS ms, ...
+ *   darwin: traits: longest CLASS MS ms: + TRAIT (now) - TRAIT (before) ...
+ */
+static bool traits_on;
+static unsigned traits_depth, traits_kinds, traits_calls;
+static struct { const char *name; unsigned calls; uint64_t us; } traits_by[64];
+static uint64_t traits_us, traits_longest_us;
+static const char *traits_longest_class;
+static CFTypeRef traits_old, traits_new, traits_pending_old, traits_pending_new;
+static unsigned traits_flags, traits_pending_flags;     /* the description's last five Bools, a hex digit each */
+static uint64_t traits_tokens[4], traits_pending_tokens[4];     /* and its set of changed trait tokens, as bits */
+static void (*original_pre_layout)(id, SEL, id);
+static void (*original_traits_changed)(id, SEL, const void *);
+
+static void
+traits_drop(CFTypeRef *a, CFTypeRef *b)
+{
+	if (*a != NULL) CFRelease(*a);
+	if (*b != NULL) CFRelease(*b);
+	*a = *b = NULL;
+}
+
+static void
+traits_changed(id self, SEL selector, const void *description)
+{
+	if (traits_depth != 0 && traits_pending_old == NULL && description != NULL) {
+		const id *words = description;
+
+		if (words[0] != nil && words[1] != nil) {
+			const uint8_t *flags = (const uint8_t *)description + 56;
+
+			traits_pending_old = CFRetain((CFTypeRef)words[0]);
+			traits_pending_new = CFRetain((CFTypeRef)words[1]);
+			traits_pending_flags = (unsigned)flags[0] << 16 | (unsigned)flags[1] << 12 | (unsigned)flags[2] << 8 | (unsigned)flags[3] << 4 | flags[4];
+			memcpy(traits_pending_tokens, &words[3], sizeof(traits_pending_tokens));
+		}
+	}
+	original_traits_changed(self, selector, description);
+}
+
+static void
+pre_layout(id self, SEL selector, id layer)
+{
+	if (traits_depth++ != 0) {
+		original_pre_layout(self, selector, layer);
+		traits_depth--;
+		return;
+	}
+	const uint64_t began = now_us();
+	original_pre_layout(self, selector, layer);
+	const uint64_t us = now_us() - began;
+	const char *name = object_getClassName(self);
+	unsigned k;
+
+	traits_depth--;
+	traits_calls++;
+	traits_us += us;
+	for (k = 0; k < traits_kinds && traits_by[k].name != name; k++) {
+	}
+	if (k == traits_kinds && traits_kinds < sizeof(traits_by) / sizeof(traits_by[0])) {
+		traits_by[traits_kinds++] = (typeof(traits_by[0])){ name, 0, 0 };
+	}
+	if (k < traits_kinds) {
+		traits_by[k].calls++;
+		traits_by[k].us += us;
+	}
+	if (us > traits_longest_us && traits_pending_old != NULL) {
+		traits_drop(&traits_old, &traits_new);
+		traits_old = traits_pending_old;
+		traits_new = traits_pending_new;
+		traits_flags = traits_pending_flags;
+		memcpy(traits_tokens, traits_pending_tokens, sizeof(traits_tokens));
+		traits_pending_old = traits_pending_new = NULL;
+		traits_longest_us = us;
+		traits_longest_class = name;
+	}
+	traits_drop(&traits_pending_old, &traits_pending_new);
+}
+
+/*
+ * The name of a trait token (a bit of the change's set): +[UITraitCollection _nameForTraitToken:], a direct method of
+ * 27.2's UIKitCore (the class, then the token -- an NSNumber of the bit's place --; no selector), called where 24B119 has it when its code is what was read
+ * there (its first instruction, pacibsp, is pacstrip's to rewrite: the next three are compared)
+ */
+#define NAME_FOR_TRAIT_TOKEN    0x1855d04a8UL
+
+static const char *
+trait_token_name(unsigned token, char *name, size_t size)
+{
+	const uint32_t *code = (const uint32_t *)(NAME_FOR_TRAIT_TOKEN + slide);
+	CFStringRef text;
+
+	if (slide == 0 || code[1] != 0xd10143ffu || code[2] != 0xa9034ff4u || code[3] != 0xa9047bfdu) {
+		snprintf(name, size, "#%u", token);
+		return name;
+	}
+	long value = token;
+	CFNumberRef number = CFNumberCreate(NULL, kCFNumberLongType, &value);
+
+	text = ((CFStringRef (*)(Class, CFNumberRef))(uintptr_t)code)(objc_getClass("UITraitCollection"), number);
+	CFRelease(number);
+	if (text == NULL || !CFStringGetCString(text, name, (CFIndex)size, kCFStringEncodingUTF8)) {
+		snprintf(name, size, "#%u?", token);
+	}
+	return name;
+}
+
+static void
+traits_turn(uint64_t turn_us)
+{
+	if (!traits_on || traits_calls == 0) {
+		return;
+	}
+	if (turn_us >= 100000) {
+		char line[1024];
+		int at = snprintf(line, sizeof(line), "darwin: traits: a %llu ms turn: %u calls, %llu ms of it;", (unsigned long long)turn_us / 1000,
+		    traits_calls, (unsigned long long)traits_us / 1000);
+
+		for (unsigned shown = 0; shown < 10; shown++) {
+			unsigned best = traits_kinds;
+
+			for (unsigned k = 0; k < traits_kinds; k++) {
+				if (traits_by[k].calls != 0 && (best == traits_kinds || traits_by[k].us > traits_by[best].us)) best = k;
+			}
+			if (best == traits_kinds || at >= (int)sizeof(line) - 1) break;
+			at += snprintf(line + at, sizeof(line) - (size_t)at, " %s %u/%.1f ms", traits_by[best].name, traits_by[best].calls,
+			    traits_by[best].us / 1000.0);
+			traits_by[best].calls = 0;
+		}
+		say("%s\n", line);
+		if (traits_old != NULL) {
+			static char change[2048], changed[1024];
+			CFStringRef text = (CFStringRef)((id (*)(id, SEL, id, id))objc_msgSend)((id)objc_getClass("UITraitCollection"),
+			    sel_registerName("_descriptionForChangeFromTraitCollection:toTraitCollection:"), (id)traits_old, (id)traits_new);
+			id set = ((id (*)(id, SEL, id))objc_msgSend)((id)traits_new, sel_registerName("changedTraitsFromTraitCollection:"), (id)traits_old);
+			CFStringRef set_text = set != nil ? (CFStringRef)SEND(id, set, "description") : NULL;
+
+			if (text == NULL || !CFStringGetCString(text, change, sizeof(change), kCFStringEncodingUTF8)) strlcpy(change, "?", sizeof(change));
+			if (set_text == NULL || !CFStringGetCString(set_text, changed, sizeof(changed), kCFStringEncodingUTF8)) strlcpy(changed, "?", sizeof(changed));
+			for (char *c = change; *c; c++) if (*c == '\n') *c = ' ';
+			for (char *c = changed; *c; c++) if (*c == '\n') *c = ' ';
+			char names[512] = "", name[128];
+			for (unsigned bit = 0; bit < 256; bit++) {
+				if (traits_tokens[bit / 64] >> (bit % 64) & 1) {
+					strlcat(names, " ", sizeof(names));
+					strlcat(names, trait_token_name(bit, name, sizeof(name)), sizeof(names));
+				}
+			}
+			snprintf(line, sizeof(line), "darwin: traits: longest %s %.1f ms: flags %05x tokens%s; change %s; changed %s",
+			    traits_longest_class, traits_longest_us / 1000.0, traits_flags, names, change, changed);
+			say("%s\n", line);
+		}
+	}
+	traits_drop(&traits_old, &traits_new);
+	traits_kinds = traits_calls = 0;
+	traits_us = traits_longest_us = 0;
+}
+
+static void
+trait_changes_timed(void)
+{
+	Class view = objc_getClass("UIView");
+	Method pre = class_getInstanceMethod(view, sel_registerName("_performPreLayoutUpdateOfLayer:"));
+	Method changed = class_getInstanceMethod(view, sel_registerName("_traitCollectionDidChangeInternal:"));
+	const char *pre_types = pre != NULL ? method_getTypeEncoding(pre) : NULL;
+	const char *changed_types = changed != NULL ? method_getTypeEncoding(changed) : NULL;
+
+	if (!boot_arg_is_set("sb_traits=1")) {
+		return;
+	}
+	/* (one object, and one pointer: anything else, and the calls would not be passed on as they came) */
+	if (pre_types == NULL || strcmp(pre_types, "v24@0:8@16") != 0 || changed_types == NULL || changed_types[0] != 'v' ||
+	    (strstr(changed_types, "@0:8^") == NULL && strstr(changed_types, "@0:8r^") == NULL)) {
+		say("darwin: traits: not timed (%s, %s)\n", pre_types ? pre_types : "no pre-layout update", changed_types ? changed_types : "no trait change");
+		return;
+	}
+	original_traits_changed = (void (*)(id, SEL, const void *))method_setImplementation(changed, (IMP)traits_changed);
+	original_pre_layout = (void (*)(id, SEL, id))method_setImplementation(pre, (IMP)pre_layout);
+	traits_on = true;
+	say("darwin: traits: timed by class\n");
+}
+
+/*
  * Open the tweak loader of the package manager's prefix, when there is one. Nothing here depends on
  * it: without a prefix (or without ElleKit in it) the file is not there and this does nothing.
  * Whether its tweaks are opened is the loader's to say: not with the boot-arg notweaks=1, nor in a
@@ -1581,6 +1968,20 @@ is_root_folder_view(id self)
 	return false;
 }
 
+/*
+ * (and a page's icon views kept as the whole home screen goes out of view: the cell visibility "none", 2, takes every
+ * icon view of a list away -- -[SBIconListView _updateVisibleIconViewsWithOldCellVisibility:...] -> removeAllIconViews
+ * -- and the next "some" makes them all anew. Control Center did that: once presented, -[SBHomeScreenController
+ * _controlCenterDidPresent:] adds the icon occlusion reason 4, the home screen's content goes "obscured" and its pages'
+ * cells "none"; the dismissal takes the reason away as it begins, and remade the icon views of every page (all cells
+ * prefetched, above) in the dismissal's turn -- -[SBIconListView _addIconViewsForIcons:metrics:], each icon's label,
+ * image and gesture recognizers: 57 % of a turn of 132 ms (waitstack=sbfull, 3 December). The pages keep their cells as
+ * they were; the content visibility, which pauses the widgets and the clock out of view, still goes to every icon.
+ * Boot-arg sb_keep_icons=0: as it was.)
+ */
+static bool keep_icons = true;
+static unsigned icons_kept;
+
 static void
 set_cell_visibility(id self, SEL selector, long cells, id visible, id prefetched)
 {
@@ -1604,6 +2005,18 @@ set_cell_visibility(id self, SEL selector, long cells, id visible, id prefetched
 			    prefetched ? ((unsigned long (*)(id, SEL))objc_msgSend)(prefetched, sel_registerName("count")) : 0ul);
 		}
 		prefetched = every_cell;
+		if (cells == 2 && keep_icons) {
+			const long now = ((long (*)(id, SEL))objc_msgSend)(self, sel_registerName("cellVisibility"));
+
+			if (now != 2) {
+				if (icons_kept++ < 4) {
+					say("darwin: the home screen: a page's icon views kept as it went out of view (cell visibility 2 -> %ld; "
+					    "sb_keep_icons=0: as it was)\n", now);
+				}
+				cells = now;
+				visible = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("visibleGridCellIndexes"));
+			}
+		}
 	}
 	original_set_cell_visibility(self, selector, cells, visible, prefetched);
 }
@@ -1731,6 +2144,8 @@ home_screen_pages(void)
 		say("darwin: the home screen's pages: as they were (methods not found)\n");
 		return;
 	}
+	keep_icons = !boot_arg(arguments, "sb_keep_icons=0") && class_respondsToSelector(list, sel_registerName("cellVisibility")) &&
+	    class_respondsToSelector(list, sel_registerName("visibleGridCellIndexes"));
 	every_cell = ((id (*)(Class, SEL, index_range))objc_msgSend)(index_set, sel_registerName("indexSetWithIndexesInRange:"),
 	    (index_range){ 0, 64 });
 	CFRetain((CFTypeRef)every_cell);
@@ -1962,6 +2377,7 @@ darwin_springboard_init(void)
 	display_link_rates();
 	focus_updates_off();
 	home_screen_pages();
+	trait_changes_timed();
 	/*
 	 * Everything the Metal driver says, it says with printf, and SpringBoard's standard output
 	 * goes nowhere -- so inside this process every refusal our driver prints has been invisible.

@@ -29,6 +29,7 @@
 #include <IOKit/IOKitLib.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <libkern/OSCacheControl.h>
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -1127,7 +1128,12 @@ static struct {
 	struct service *orientation_ours, *sensor_ours[3], *light_ours, *proximity_ours, *wake_ours;
 	uint32_t pickup_seen;           /* the kernel's pick-up count last taken */
 	int woke;                       /* a raise was said (Detected) and not yet put down (Dismissed) */
-	uint32_t flat_ticks;            /* how long the phone has lain flat since */
+	uint64_t flat_since;            /* when the phone came to lie flat since (ms; 0: it does not) */
+	uint64_t pickup_pending;        /* a pick-up with no fresh orientation to tell a lift from a turn over: when (ms; 0 none) */
+	uint64_t accel_at;              /* when the accelerometer's last sample was looked at (ms) */
+	uint64_t second_at;             /* when what is said once a second was last said (ms) */
+	bool second;                    /* this look says it */
+	bool lit_only;                  /* the kernel streams the accelerometer only with the display lit, asked (motion_wait is there) */
 	uint32_t light_seen, proximity_seen;    /* the kernel's counts last taken */
 	int near;                       /* the proximity last sent: 1 near, 0 far, -1 none yet */
 	int modes_seen;                 /* the proximity service's "modes" when it was last answered */
@@ -1140,6 +1146,13 @@ static struct {
 	uint32_t changes, sent[3], ticks;
 	int wanted;                     /* what kern.darwin.sensors_wanted was last set to (-1: not yet) */
 } motion = { .wanted = -1, .near = -1 };
+
+/* the time since the start, in ms (the bridge's clock: a raise's second flat, what is said once a second) */
+static uint64_t
+motion_ms(void)
+{
+	return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000;
+}
 
 static float
 float_of(uint32_t bits)
@@ -1209,7 +1222,7 @@ motion_light(const struct darwin_motion_ring *r)
 	uint32_t count = r->count[3];
 	IOHIDEventRef event;
 
-	if (motion.light == NULL || (count == motion.light_seen && (motion.ticks % 50 != 0 || motion.light_ours->report_interval <= 0))) {
+	if (motion.light == NULL || (count == motion.light_seen && (!motion.second || motion.light_ours->report_interval <= 0))) {
 		return;
 	}
 	if (count != motion.light_seen) {
@@ -1307,8 +1320,19 @@ send_wake(int notification)
 	}
 }
 
+/* (a lift, not the phone turned over on the table: it is not face down now) */
 static void
-motion_wake(const struct darwin_motion_ring *r)
+motion_raised(int orientation)
+{
+	if (orientation != 6) {
+		motion.woke = 1;
+		motion.flat_since = 0;
+		send_wake(1);
+	}
+}
+
+static void
+motion_wake(const struct darwin_motion_ring *r, uint64_t ms)
 {
 	uint32_t count = r->count[6];
 
@@ -1316,36 +1340,78 @@ motion_wake(const struct darwin_motion_ring *r)
 		bool first = motion.pickup_seen == 0 && motion.ticks < 5;
 
 		motion.pickup_seen = count;
-		if (!first && motion.current != 6) {
-			/* (not face down: a lift, not the phone turned over on the table) */
-			motion.woke = 1;
-			motion.flat_ticks = 0;
-			send_wake(1);
+		if (first) {
+			return;
 		}
+		if (ms - motion.accel_at > 500) {
+			/* the accelerometer stopped with the display (DARWIN_MOTION_LIT_ONLY): which way up the phone is once it runs again */
+			motion.pickup_pending = ms;
+			return;
+		}
+		motion_raised(motion.current);
 		return;
 	}
 	if (motion.woke) {
-		motion.flat_ticks = motion.current == 5 || motion.current == 6 ? motion.flat_ticks + 1 : 0;
-		if (motion.flat_ticks >= 50) {
+		if (motion.current != 5 && motion.current != 6) {
+			motion.flat_since = 0;
+		} else if (motion.flat_since == 0) {
+			motion.flat_since = ms;
+		} else if (ms - motion.flat_since >= 1000) {
 			motion.woke = 0;
 			send_wake(2);
 		}
 	}
 }
 
-/* 50 times a second: every sample the kernel has had since, to whoever asked for it; the orientation when it changes. */
+/* What the kernel is to stream (kern.darwin.sensors_wanted), told when it changes. */
 static void
-motion_tick(void)
+motion_want(void)
+{
+	/*
+	 * What the kernel streams: the accelerometer (the orientation) and the light sensor (the brightness), the step
+	 * counter and the pick-up gesture always (counted all day, as an iPhone's sensor processor counts them), the
+	 * gyroscope and the magnetometer while a client of theirs has asked for reports.
+	 */
+	int want = 1 << 0 | 1 << 3 | 1 << 5 | 1 << 6;
+
+	for (int s = 1; s < 3; s++) {
+		if (motion.sensor_ours[s] != NULL && motion.sensor_ours[s]->report_interval > 0) {
+			want |= 1 << s;
+		}
+	}
+	/*
+	 * The accelerometer for the orientation alone, and the light for the brightness: only while the display is lit,
+	 * where the kernel can be told so. A client of the accelerometer's samples, a raise not put down yet and a
+	 * pick-up that waits for the orientation want it in any case.
+	 */
+	if (motion.lit_only && (motion.sensor_ours[0] == NULL || motion.sensor_ours[0]->report_interval <= 0) && !motion.woke &&
+	    motion.pickup_pending == 0) {
+		want |= 1 << DARWIN_MOTION_LIT_ONLY;
+	}
+	if (motion.proximity_ours != NULL && motion.proximity_ours->detection_mode > 0) {
+		want |= 1 << 4;         /* (the proximity sensor's light is on only while somebody detects) */
+	}
+	if (want != motion.wanted && sysctlbyname("kern.darwin.sensors_wanted", NULL, NULL, &want, sizeof(want)) == 0) {
+		motion.wanted = want;
+	}
+}
+
+/*
+ * One look at the ring R: every sample the kernel has had since the last, to whoever asked for it; the orientation when
+ * it changes. True when a sensor that streams at a rate had samples.
+ */
+static bool
+motion_look(const struct darwin_motion_ring *r)
 {
 	static const char *const names[] = { "portrait", "upside down", "landscape left", "landscape right", "face up", "face down" };
-	static struct darwin_motion_ring r;
-	size_t size = sizeof(r);
+	const uint64_t ms = motion_ms();
 	double a[3] = { 0, 0, 0 };
-	bool have_accel = false;
+	bool have_accel = false, rated = false;
 	int now;
 
-	if (sysctlbyname("kern.darwin.motion_ring", &r, &size, NULL, 0) != 0 || size != sizeof(r) || r.version != 3) {
-		return;
+	motion.second = ms - motion.second_at >= 1000;
+	if (motion.second) {
+		motion.second_at = ms;
 	}
 	for (int i = 0; i < 4; i++) {
 		struct service *ours = i == 0 ? motion.orientation_ours : motion.sensor_ours[i - 1];
@@ -1356,40 +1422,22 @@ motion_tick(void)
 			    i == 2 ? "gyroscope" : "compass", ours->report_interval);
 		}
 	}
-	{
-		/*
-		 * What the kernel streams: the accelerometer always (the orientation), the light sensor always (the
-		 * brightness), the step counter and the pick-up gesture always (counted all day, as an iPhone's sensor
-		 * processor counts them), the gyroscope and the magnetometer while a client of theirs has asked for reports.
-		 */
-		int want = 1 << 0 | 1 << 3 | 1 << 5 | 1 << 6;
-
-		for (int s = 1; s < 3; s++) {
-			if (motion.sensor_ours[s] != NULL && motion.sensor_ours[s]->report_interval > 0) {
-				want |= 1 << s;
-			}
-		}
-		if (motion.proximity_ours != NULL && motion.proximity_ours->detection_mode > 0) {
-			want |= 1 << 4;         /* (the proximity sensor's light is on only while somebody detects) */
-		}
-		if (want != motion.wanted && sysctlbyname("kern.darwin.sensors_wanted", NULL, NULL, &want, sizeof(want)) == 0) {
-			motion.wanted = want;
-		}
-	}
 	motion.ticks++;
 	for (int s = 0; s < 3; s++) {
-		uint32_t count = r.count[s];
+		uint32_t count = r->count[s];
 
 		if (count - motion.seen[s] > DARWIN_MOTION_RING) {
 			motion.seen[s] = count - DARWIN_MOTION_RING;
 		}
 		for (uint32_t c = motion.seen[s] + 1; c <= count && count != motion.seen[s]; c++) {
-			const uint32_t *v = r.sample[s][(c - 1) % DARWIN_MOTION_RING].v;
-			uint64_t time = r.sample[s][(c - 1) % DARWIN_MOTION_RING].time;
+			const uint32_t *v = r->sample[s][(c - 1) % DARWIN_MOTION_RING].v;
+			uint64_t time = r->sample[s][(c - 1) % DARWIN_MOTION_RING].time;
 			double x = float_of(v[0]), y = float_of(v[1]), z = float_of(v[2]);
 			IOHIDEventRef event;
 
+			rated = true;
 			if (s == 0) {
+				motion.accel_at = ms;
 				x = -x / STANDARD_GRAVITY;
 				y = -y / STANDARD_GRAVITY;
 				z = -z / STANDARD_GRAVITY;
@@ -1414,11 +1462,19 @@ motion_tick(void)
 		}
 		motion.seen[s] = count;
 	}
-	motion_light(&r);
-	motion_proximity(&r);
-	motion_wake(&r);
-	if (motion.orientation == NULL || (!have_accel && motion.forced == 0 && motion.ticks % 50 != 0)) {
-		return;
+	motion_light(r);
+	motion_proximity(r);
+	motion_wake(r, ms);
+	if (motion.pickup_pending != 0 && (have_accel || ms - motion.pickup_pending > 2000)) {
+		/* (no sample in two seconds: no accelerometer to tell by, and no raise said) */
+		motion.pickup_pending = 0;
+		if (have_accel) {
+			motion_raised(orientation_of(a[0], a[1], a[2], motion.current));
+		}
+	}
+	motion_want();          /* (after the pick-up and the raise: the accelerometer at once for them) */
+	if (motion.orientation == NULL || (!have_accel && motion.forced == 0 && !motion.second)) {
+		return rated;
 	}
 	now = motion.forced != 0 ? motion.forced : have_accel ? orientation_of(a[0], a[1], a[2], motion.current) : motion.current;
 	/*
@@ -1427,7 +1483,7 @@ motion_tick(void)
 	 * LastOrientation" here, where there is none) and otherwise waits for the next event -- has it within a second,
 	 * as it would have had the processor's answer.
 	 */
-	if (now != 0 && (now != motion.current || motion.orientation_ours->asked != motion.asked_seen || motion.ticks % 50 == 0)) {
+	if (now != 0 && (now != motion.current || motion.orientation_ours->asked != motion.asked_seen || motion.second)) {
 		if (now != motion.current && motion.changes++ < 40) {
 			say("darwin: motion: the device is %s (acceleration %.2f %.2f %.2f g)\n", names[now - 1], a[0], a[1], a[2]);
 		}
@@ -1435,14 +1491,64 @@ motion_tick(void)
 		motion.asked_seen = motion.orientation_ours->asked;
 		send_orientation(now);
 	}
+	return rated;
 }
 
 /* The services, when the kernel has the sensors (the sysctl is there with sensors=1, and answers in any case). */
-/* (the motion timer's handler) */
+/* (the motion timer's handler, 50 times a second: a kernel without kern.darwin.motion_wait) */
 static void
 motion_tick_f(__unused void *context)
 {
-	motion_tick();
+	static struct darwin_motion_ring r;
+	size_t size = sizeof(r);
+
+	if (sysctlbyname("kern.darwin.motion_ring", &r, &size, NULL, 0) == 0 && size == sizeof(r) && r.version == 3) {
+		motion_look(&r);
+	}
+}
+
+/*
+ * The bridge where the kernel has kern.darwin.motion_wait: it sleeps until a sensor it reads has a sample it has not
+ * seen, or for a second (what is said once a second), and looks at most fifty times a second while a client takes a
+ * rate sensor's samples, ten times while the orientation alone takes the accelerometer's. With the display dark and
+ * nothing asked of the sensors it wakes once a second, where the timer had woken it fifty times.
+ */
+static void *
+motion_loop(void *mib_name)
+{
+	static struct darwin_motion_ring r;
+	const int *mib = mib_name;
+	uint32_t seen[DARWIN_MOTION_SENSORS] = { 0 };
+
+	pthread_setname_np("darwin.motion");
+	for (;;) {
+		struct darwin_motion_wait w = { 3, (1u << DARWIN_MOTION_SENSORS) - 1 - (1u << 5) /* (not the steps: locationd's) */, 1000, { 0 } };
+		size_t size = sizeof(r);
+		uint64_t began, least = 0, spent;
+
+		memcpy(w.count, seen, sizeof(w.count));
+		if (sysctl((int *)mib, (unsigned int)mib[CTL_MAXNAME], &r, &size, &w, sizeof(w)) != 0 || size != sizeof(r) || r.version != 3) {
+			if (errno != EINTR) {
+				sleep(1);       /* (whatever it is, not a loop that spins on it) */
+			}
+			continue;
+		}
+		memcpy(seen, r.count, sizeof(seen));
+		began = motion_ms();
+		if (motion_look(&r)) {
+			least = 100;
+			for (int s = 0; s < 3; s++) {
+				if (motion.sensor_ours[s] != NULL && motion.sensor_ours[s]->report_interval > 0) {
+					least = 20;
+				}
+			}
+		}
+		spent = motion_ms() - began;
+		if (spent < least) {
+			usleep((useconds_t)(least - spent) * 1000);
+		}
+	}
+	return NULL;
 }
 
 static void
@@ -1512,6 +1618,23 @@ ssc_motion_start(IOHIDEventSystemClientRef client)
 	    (void *)motion.sensor[0], (void *)motion.sensor[1], (void *)motion.sensor[2]);
 	if (motion.orientation == NULL) {
 		return;
+	}
+	{
+		/* (the name's numbers, and after them how many: motion_loop's sysctl() without the name looked up each time) */
+		static int mib[CTL_MAXNAME + 1];
+		size_t length = CTL_MAXNAME;
+		pthread_t thread;
+
+		if (sysctlnametomib("kern.darwin.motion_wait", mib, &length) == 0) {
+			mib[CTL_MAXNAME] = (int)length;
+			motion.lit_only = true;
+			if (pthread_create(&thread, NULL, motion_loop, mib) == 0) {
+				pthread_detach(thread);
+				say("darwin: motion: the sensors waited for (kern.darwin.motion_wait)\n");
+				return;
+			}
+			motion.lit_only = false;
+		}
 	}
 	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_queue_create("darwin.motion", NULL));
 	dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), NSEC_PER_SEC / 50, NSEC_PER_MSEC);
@@ -2182,7 +2305,15 @@ opengl_es(void)
 	void *library;
 	int wanted = -1, told = 0;
 
-	if (access(DARWIN_GL, R_OK) != 0) {
+	/* (beside this library, wherever the small image is mounted: /darwin/lib) */
+	char gl_path[256] = DARWIN_GL;
+	Dl_info self;
+
+	if (dladdr((const void *)opengl_es, &self) != 0 && self.dli_fname != NULL && strrchr(self.dli_fname, '/') != NULL) {
+		snprintf(gl_path, sizeof(gl_path), "%.*s/libdarwin-gl.dylib",
+		    (int)(strrchr(self.dli_fname, '/') - self.dli_fname), self.dli_fname);
+	}
+	if (access(gl_path, R_OK) != 0) {
 		return;                                 /* (an image built without it) */
 	}
 	if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0) {
@@ -2202,12 +2333,31 @@ opengl_es(void)
 			IOObjectRelease(gpu);
 		}
 	}
+	/*
+	 * arch/um: the accelerator says DarwinGLES where darwin-gpud's GPU is the phone's own OpenGL ES (a Mali whose
+	 * Vulkan is below Metal's needs): the library behind EAGLContext then sends its calls there (gl_gpud.c), and
+	 * Metal has no plug-in, so CoreAnimation takes its OpenGL ES renderer.
+	 */
+	if (!told) {
+		io_service_t accelerator = IOServiceGetMatchingService(0, IOServiceMatching("IOAcceleratorES"));
+
+		if (accelerator != 0) {
+			CFTypeRef gles = IORegistryEntryCreateCFProperty(accelerator, CFSTR("DarwinGLES"), kCFAllocatorDefault, 0);
+
+			if (gles != NULL) {
+				wanted = 1;
+				CFRelease(gles);
+				say("darwin: the phone's OpenGL ES through darwin-gpud: CoreAnimation draws with OpenGL ES\n");
+			}
+			IOObjectRelease(accelerator);
+		}
+	}
 	if (!wanted) {
 		say("darwin: %s: CoreAnimation keeps its software renderer\n", told ? "gl=0" : "no GPU to draw with");
 		return;
 	}
-	if ((library = dlopen(DARWIN_GL, RTLD_NOW)) == NULL) {
-		say("darwin: %s: %s\n", DARWIN_GL, dlerror());
+	if ((library = dlopen(gl_path, RTLD_NOW)) == NULL) {
+		say("darwin: %s: %s\n", gl_path, dlerror());
 		return;
 	}
 	gl_loaded = 1;
@@ -3113,6 +3263,123 @@ warmup_off_the_main_thread(uintptr_t cache, size_t cache_length)
 	vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ);
 }
 
+/*
+ * iOS 27's window server has no OpenGL ES road of its own. AccelServer::renderer() makes its context from
+ * CAMetalContextCreate()'s device or not at all -- and then Server::sw_renderer() draws on the processor
+ * (CA::OGL::SWContext) -- where 16.5's fell back to [EAGLContext initWithAPI:3] and CA::OGL::GLESContext. The
+ * GLESContext is all still in QuartzCore (CARenderer's -_initWithEAGLContext:options: makes one, through
+ * gles_new_context()). So where the library behind EAGLContext is the phone's OpenGL ES (gl_gpud.c, opengl_es()
+ * above), the ten words of renderer() from the device's question to new_metal_context() are written over with a call
+ * of ours that answers a GLESContext, and the rest of renderer() builds its CA::OGL::Renderer around that as it does
+ * around a Metal one. The display's device is never stored, and stays nil: nothing else of the window server's (its
+ * displays' contexts, its surfaces) takes Metal's road.
+ */
+#define CA27_RENDERER_DEVICE    0x184301bdcUL   /* AccelServer::renderer(): bl CAMetalContextCreate */
+#define CA27_GLES_NEW_CONTEXT   0x18459745cUL   /* gles_new_context(void *, void *, unsigned) */
+#define CA27_PUSH_SURFACE_FOUND 0x18434f8c0UL   /* Context::push_surface(): cbnz x8 (the surface is tracked) */
+
+static void *
+gles_context_for_the_window_server(void *server)
+{
+	static id eagl;
+	struct { uint32_t api, pad; void *eagl; } description = { 3, 0, NULL };
+	void *(*new_context)(void *, void *, unsigned) = (void *(*)(void *, void *, unsigned))ptrauth_sign_unauthenticated(
+	    (void *)(CA27_GLES_NEW_CONTEXT + slide), ptrauth_key_function_pointer, 0);
+	void *context;
+
+	(void)server;
+	if (eagl == nil) {
+		id (*make)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+		id (*init)(id, SEL, unsigned long) = (id (*)(id, SEL, unsigned long))objc_msgSend;
+
+		/* (kept for the life of the process: the renderer is) */
+		eagl = init(make((id)objc_getClass("EAGLContext"), sel_registerName("alloc")), sel_registerName("initWithAPI:"), 3);
+	}
+	if (eagl == nil) {
+		say("darwin: the window server's OpenGL ES: no EAGLContext; no renderer\n");
+		return NULL;
+	}
+	description.eagl = (void *)eagl;
+	context = new_context(&description, NULL, 0);
+	say("darwin: the window server draws with OpenGL ES: CA::OGL::GLESContext %p\n", context);
+	return context;
+}
+
+static void
+gles_window_server27(uintptr_t cache, size_t cache_length)
+{
+	static const uint32_t was[10] = {
+		0x940ee259,     /* bl CAMetalContextCreate */
+		0xf900a680,     /* str x0, [x20, #0x148] */
+		0xb4000a40,     /* cbz x0, no renderer */
+		0xb02efb05,     /* adrp x5, ... */
+		0x913880a5,     /* add x5, x5, ... ("com.apple.coreanimation.AccelServer") */
+		0xd2800001,     /* mov x1, #0 */
+		0x52800002,     /* mov w2, #0 */
+		0x52800003,     /* mov w3, #0 */
+		0x52800084,     /* mov w4, #4 */
+		0x9405e491,     /* bl new_metal_context */
+	};
+	const uintptr_t at = CA27_RENDERER_DEVICE + slide, ours = (uintptr_t)ptrauth_strip(
+	    (void *)&gles_context_for_the_window_server, ptrauth_key_function_pointer);
+	const uint32_t now[10] = {
+		0xaa1303e0,     /* mov x0, x19 (the server) */
+		0x580000d0,     /* ldr x16, ours (six words on) */
+		0xd63f0200,     /* blr x16 */
+		0x14000007,     /* b to str x0, [x19, #0x628]: the context */
+		0xd503201f, 0xd503201f, 0xd503201f,
+		(uint32_t)ours, (uint32_t)(ours >> 32),
+		0xd503201f,
+	};
+	const uint32_t *words = (const uint32_t *)at;
+	vm_address_t page = (vm_address_t)at & ~(vm_address_t)(vm_page_size - 1);
+	vm_size_t length = (vm_size_t)(((at + sizeof(now) + vm_page_size - 1) & ~(uintptr_t)(vm_page_size - 1)) - page);
+
+	if (at < cache || at + sizeof(now) > cache + cache_length || (CA27_GLES_NEW_CONTEXT + slide) + 8 > cache + cache_length) {
+		say("darwin: the window server's OpenGL ES: renderer() is not in this cache; left alone\n");
+		return;
+	}
+	if (memcmp(words, was, sizeof(was)) != 0 || ((const uint32_t *)(CA27_GLES_NEW_CONTEXT + slide))[0] != 0xb9400008 ||
+	    ((const uint32_t *)(CA27_GLES_NEW_CONTEXT + slide))[1] != 0x71000d1f) {
+		say("darwin: the window server's OpenGL ES: renderer() is not 27.2's (%#x %#x %#x); left alone\n", words[0],
+		    words[2], words[9]);
+		return;
+	}
+	if (vm_protect(mach_task_self(), page, length, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
+		say("darwin: the window server's OpenGL ES: renderer()'s page cannot be written; left alone\n");
+		return;
+	}
+	memcpy((void *)at, now, sizeof(now));
+	vm_protect(mach_task_self(), page, length, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+	sys_icache_invalidate((void *)at, sizeof(now));
+	say("darwin: the window server's renderer is to be OpenGL ES's (AccelServer::renderer() rewritten)\n");
+	/*
+	 * 27's Context::push_surface() asserts that the surface it is given is one of the context's tracked ones
+	 * ("context(%u) %s surface %p not found", then "found != slist->end ()"): every context of 27's tracks the
+	 * surfaces it makes (Context::track_surface()) -- all but GLESContext's surface of a display buffer, which
+	 * make_buffer_current() makes and keeps on a list of its own (and release_display_surface() frees without
+	 * untracking it). The search is a check only: what push_surface() does after it does not use it. So the branch
+	 * on its answer is made always "found".
+	 */
+	const uintptr_t check = CA27_PUSH_SURFACE_FOUND + slide;
+	vm_address_t check_page = (vm_address_t)check & ~(vm_address_t)(vm_page_size - 1);
+	const uint32_t found = 0x1400000f;      /* b to the push, as cbnz x8 does when found */
+
+	if (check + 4 > cache + cache_length || *(const uint32_t *)check != 0xb50001e8) {
+		say("darwin: the window server's OpenGL ES: push_surface() is not 27.2's (%#x); its check stays\n",
+		    check + 4 > cache + cache_length ? 0 : *(const uint32_t *)check);
+		return;
+	}
+	if (vm_protect(mach_task_self(), check_page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) !=
+	    KERN_SUCCESS) {
+		say("darwin: the window server's OpenGL ES: push_surface()'s page cannot be written; its check stays\n");
+		return;
+	}
+	*(uint32_t *)check = found;
+	vm_protect(mach_task_self(), check_page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+	sys_icache_invalidate((void *)check, 4);
+}
+
 __attribute__((constructor))
 static void
 darwin_init(void)
@@ -3210,6 +3477,9 @@ darwin_init(void)
 			}
 		}
 		opengl_es();
+		if (gl_loaded) {
+			gles_window_server27((uintptr_t)cache, length);
+		}
 		window_server_fixes();
 		/*
 		 * brightness_fixes() is not used for now: with it backboardd no longer took our touch

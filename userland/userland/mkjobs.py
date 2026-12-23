@@ -227,8 +227,8 @@ DENY = ('watchdog', 'CommCenter', 'wifi', 'WiFi', 'bluetooth', 'BTServer', 'loca
         'homed', 'routined', 'duetexpertd', 'com.apple.dmd', 'syncdefaultsd', 'photoanalysisd', 'avconferenced')
 
 # Darwin 26 and later (DARWIN_FW=.../darwin26, .../darwin27): its own list, not Darwin 16.5's. Only what has no hardware
-# here or must not run (baseband, Bluetooth, NFC, biometrics, the Secure Enclave, cameras, Wi-Fi until there is a driver,
-# firmware updates, restore and erase, the system watchdog); the 16.5 list's crash-loopers are let through
+# here or must not run (Bluetooth's old server, biometrics, the Secure Enclave, cameras, the Wi-Fi hardware the driver has
+# not got, firmware updates, restore and erase, the system watchdog); the 16.5 list's crash-loopers are let through
 # -- leaving com.apple.dmd out had appprotectiond and ScreenTimeAgent look it up 3000 times a minute each.
 # (A test for 26 alone gave 27, unpacked into its own directory, 16.5's list for two weeks: no dmd, so every App Intents
 # restriction check of linkd failed -- "Couldn't communicate with a helper application" --, no homed and no
@@ -238,8 +238,18 @@ if DARWIN_VERSION and int(DARWIN_VERSION.group(1)) >= 26:
     # (bluetoothd is allowed: with it denied, audiomxd looked up com.apple.bluetooth.xpc and
     # com.apple.BTAudioHALPlugin.xpc some 16000 times a second, all session long, and the home screen crawled;
     # syncdefaultsd and osanalyticshelper out again: 32 and 39 crashes in four minutes)
-    DENY = ('watchdog', 'CommCenter', 'wifi', 'WiFi', 'BTServer', 'softwareupdate', 'backupd',
-            'nfcd', 'biometrickitd', 'pearld', 'obliterat', 'storage_mounter', 'com.apple.fud', 'sepd', 'seputil',
+    # CommCenter, nfcd and Wi-Fi's analytics are let through now, on demand like the rest; each was tried on the phone
+    # (launchctl bootstrap of the job as --rest makes it) before it came out of this list. Kept out, they cost the
+    # idle phone the whole time: SpringBoard looked up com.apple.commcenter.xpc 546 times in 50 minutes, wifid
+    # com.apple.wifianalyticsd 200 times, passd com.apple.nfcd.hwmanager 9 times; with the jobs there, none in
+    # the minutes after. What 16.5's paragraph above says of CommCenter is 16.5's: iOS 27's says "Detected an
+    # unsupported non-baseband device", serves its clients and stays up (2 to 3 s of processor to start, then
+    # idle; started again on demand when stopped), and so does its helper, CommCenterMobileHelper. nfcd says "this device
+    # should have NFC !!! cache = 0, MG = 0, EDT = 0" and answers that there is no radio. wifianalyticsd asks
+    # for wifivelocityd once as it starts, which runs too. The Wi-Fi jobs still out are the ones for hardware
+    # the driver has not got (peer to peer, the access point, WAPI).
+    DENY = ('watchdog', 'wifip2pd', 'wifi.hostapd', 'wifi.wapic', 'BTServer', 'softwareupdate', 'backupd',
+            'biometrickitd', 'pearld', 'obliterat', 'storage_mounter', 'com.apple.fud', 'sepd', 'seputil',
             # (the cameras' hardware daemons; iOS 27's cameracaptured -- the capture stack and the flashlight's
             # server, mediaserverd's part on 16.5 -- is let through: ios/userland/inject_capture.c)
             'camerad', 'cameraispd', 'restore', 'jetsamproperties', 'usb', 'syncdefaultsd', 'osanalytics',
@@ -247,6 +257,11 @@ if DARWIN_VERSION and int(DARWIN_VERSION.group(1)) >= 26:
             # every run, saying nothing (cputop: 4.9 s of CPU in every 5 s), with the cores at 102-105 C; only Settings >
             # Battery's charts miss it. ALLOW=PerfPowerServices to have it back.)
             'PerfPowerServices')
+
+# Jobs left out by their whole label, where a word would take others with it: the cellular CommCenter
+# (com.apple.CommCenter.plist, for a device tree with a baseband node) has the same label as the one shipped,
+# com.apple.CommCenter-noncellular.plist, and --rest takes out the key that keeps it to a baseband.
+DENY_LABELS = ('com.apple.CommCenter',) if DARWIN_VERSION and int(DARWIN_VERSION.group(1)) >= 26 else ()
 
 # ALLOW="word ..." in the environment lets jobs through that DENY would stop: for trying one out
 DENY = tuple(word for word in DENY if word not in os.environ.get('ALLOW', '').split())
@@ -367,7 +382,8 @@ if rest:
         rest_jobs += [(angels, name) for name in sorted(os.listdir(angels))]
     for directory, name in rest_jobs:
         label = name[:-len('.plist')]
-        if not name.endswith('.plist') or label in labels or any(word in label for word in DENY):
+        if (not name.endswith('.plist') or label in labels or any(word in label for word in DENY) or
+                label in DENY_LABELS):
             continue
         with open(f'{directory}/{name}', 'rb') as f:
             job = plistlib.load(f)

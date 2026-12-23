@@ -68,6 +68,7 @@ static const char *sel_getName(SEL sel) { return (const char *)(void *)sel; }
 static Class object_getClass(id object) { return object->isa; }
 static Class class_getSuperclass(Class cls) { return cls->super; }
 static const char *method_getTypeEncoding(Method m) { return m->types; }
+static IMP method_setImplementation(Method m, IMP imp) { IMP was = m->imp; m->imp = imp; return was; }
 
 static Method
 class_getInstanceMethod(Class cls, SEL sel)

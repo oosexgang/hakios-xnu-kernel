@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 I = os.environ.get('IOS') or os.environ.get('DARWIN_FW') or os.path.join(os.path.dirname(REPO), 'ios27')  # the unpacked IPSW
-ROOT = I + '/rootfs'
+ROOT = os.path.realpath(I + '/rootfs')           # (a link to it as well: device_target() knows the real path)
 CACHE = I + '/dyld-strip'
 OBJ = os.environ.get('OBJ') or I + '/obj'           # what darwin/userland/root26-darwin.sh built: stage0
 APFS = REPO + '/tools/apfs/mkapfs.py'
