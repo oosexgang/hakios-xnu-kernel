@@ -52,6 +52,7 @@ enum {
 #define REPORT_SUBSCRIPTIONS    16              /* a client's subscriptions at once */
 #define REPORT_SNAPSHOTS        8               /* a subscription's snapshot tags at once (deltas) */
 #define REPORT_MAX_INTERESTS    (64 * 1024)     /* channels in one subscription */
+#define REPORT_MAX_DRIVERS      1024            /* drivers in one subscription: each is looked for among those before it */
 #define REPORT_MAX_ELEMENTS     (256 * 1024)    /* elements in one subscription's buffer (16 MB) */
 
 struct MiniReportInterest {
@@ -263,6 +264,14 @@ IOReportUserClient::configure(const void * bytes, size_t size, uint64_t * token)
 
 		for (d = 0; d < drivers && ids[d] != interests[i].driverID; d++) {
 		}
+		if (d == REPORT_MAX_DRIVERS) {
+			/* (made up: 64 K of them had the kernel compare numbers for seconds, with nothing able to stop it) */
+			IOFree(ids, sizeof(uint64_t) * count);
+			IOFree(channels, sizeof(uint32_t) * count);
+			subscription->driverCount = count;
+			drop(subscription);
+			return kIOReturnBadArgument;
+		}
 		if (d == drivers) {
 			ids[drivers++] = interests[i].driverID;
 		}
@@ -452,7 +461,14 @@ IOReportUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments 
 			if (copied == NULL) {
 				return kIOReturnNoMemory;
 			}
-			if (args->structureInputDescriptor->readBytes(0, copied, size) != size) {
+			/* (held in place while it is read: nobody has done that yet, and the kernel panics at a read of memory that is not) */
+			bool read = false;
+
+			if (args->structureInputDescriptor->prepare() == kIOReturnSuccess) {
+				read = args->structureInputDescriptor->readBytes(0, copied, size) == size;
+				args->structureInputDescriptor->complete();
+			}
+			if (!read) {
 				IOFree(copied, size);
 				return kIOReturnBadArgument;
 			}
