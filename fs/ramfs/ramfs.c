@@ -123,19 +123,25 @@ ramfs_node_alloc(struct ramfs_mount *rm, enum vtype type, struct vnode_attr *vap
  * may be held across that (it is not a spin lock), but the pageout daemon must never wait for the mount lock in
  * turn -- ramfs_pageout only tries it (darwin_vm_privileged), and the page stays dirty for another round.
  *
+ * That daemon also takes ramfs_slab_lock (a page of a mapping's that the file has none for yet), so nothing waits for
+ * memory with it held: what a new slab needs is allocated before.
+ *
  * wait=false: never wait for memory (the page-out path): a page never used of a slab (zero, untouched) or a slab
- * made without waiting.
+ * made without waiting. wait=true: a page given back before one never used, whose memory would be more.
  */
 #define RAMFS_SLAB_PAGES        128u    /* 2 MB a slab */
 struct ramfs_slab {
 	vm_offset_t base;
 	uint64_t    used[RAMFS_SLAB_PAGES / 64];        /* given out */
 	uint64_t    touched[RAMFS_SLAB_PAGES / 64];     /* given out before: to be zeroed when given out again */
-	uint32_t    nused;
+	uint32_t    nused, ntouched;                    /* how many of each (every page used was touched) */
+	TAILQ_ENTRY(ramfs_slab) fresh_link, back_link;
 };
 static LCK_MTX_DECLARE(ramfs_slab_lock, &ramfs_lck_grp);
 static struct ramfs_slab **ramfs_slabs;         /* by base, ascending */
 static uint32_t ramfs_nslabs, ramfs_slabs_room;
+static TAILQ_HEAD(, ramfs_slab) ramfs_slabs_fresh = TAILQ_HEAD_INITIALIZER(ramfs_slabs_fresh);  /* with a page never used */
+static TAILQ_HEAD(, ramfs_slab) ramfs_slabs_back = TAILQ_HEAD_INITIALIZER(ramfs_slabs_back);    /* with a page given back */
 static _Atomic uint64_t ramfs_slab_bytes;              /* pageable memory held for pages (the kernel's memory report) */
 
 /* the slab holding ADDR, by its base (ramfs_slab_lock held) */
@@ -159,38 +165,72 @@ ramfs_slab_of(vm_offset_t addr, uint32_t *at)
 	return NULL;
 }
 
-/* a free page of a slab with one, preferring one never used when WAIT is false (ramfs_slab_lock held) */
+/* a free page, from the first slab with one: no slab that is full is looked at (ramfs_slab_lock held) */
 static void *
 ramfs_slab_take(bool wait, bool *zero)
 {
-	for (int pass = 0; pass < 2; pass++) {
-		for (uint32_t i = ramfs_nslabs; i-- > 0;) {
-			struct ramfs_slab *slab = ramfs_slabs[i];
+	/* (a page given back wants zeroing, and touching it may wait for memory) */
+	struct ramfs_slab *slab = wait ? TAILQ_FIRST(&ramfs_slabs_back) : NULL;
+	const bool again = slab != NULL;
 
-			if (slab->nused == RAMFS_SLAB_PAGES) {
-				continue;
-			}
-			for (uint32_t w = 0; w < RAMFS_SLAB_PAGES / 64; w++) {
-				/* pass 0: never used (zero, nothing to do); pass 1: given back before */
-				uint64_t free = ~slab->used[w] & (pass == 0 ? ~slab->touched[w] : slab->touched[w]);
+	if (slab == NULL && (slab = TAILQ_FIRST(&ramfs_slabs_fresh)) == NULL) {
+		return NULL;
+	}
+	for (uint32_t w = 0; w < RAMFS_SLAB_PAGES / 64; w++) {
+		const uint64_t free = again ? slab->touched[w] & ~slab->used[w] : ~slab->touched[w];
 
-				if (free == 0) {
-					continue;
-				}
-				uint32_t bit = (uint32_t)__builtin_ctzll(free);
-
-				slab->used[w] |= 1ull << bit;
-				*zero = pass == 1;
-				slab->touched[w] |= 1ull << bit;
-				slab->nused++;
-				return (void *)(slab->base + (w * 64 + bit) * PAGE_SIZE);
-			}
+		if (free == 0) {
+			continue;
 		}
-		if (!wait) {
-			break;          /* (a page given back before would want zeroing, which may wait for memory) */
+		const uint32_t bit = (uint32_t)__builtin_ctzll(free);
+
+		slab->used[w] |= 1ull << bit;
+		slab->nused++;
+		if (!again) {
+			slab->touched[w] |= 1ull << bit;
+			if (++slab->ntouched == RAMFS_SLAB_PAGES) {
+				TAILQ_REMOVE(&ramfs_slabs_fresh, slab, fresh_link);
+			}
+		} else if (slab->nused == slab->ntouched) {
+			TAILQ_REMOVE(&ramfs_slabs_back, slab, back_link);
+		}
+		*zero = again;
+		return (void *)(slab->base + (w * 64 + bit) * PAGE_SIZE);
+	}
+	panic("ramfs: a slab listed with a page free has none");
+}
+
+/* room in the table for one slab more; false: no memory for it. The lock is held on entry and return, dropped to allocate */
+static bool
+ramfs_slabs_reserve(bool wait)
+{
+	while (ramfs_nslabs == ramfs_slabs_room) {
+		const uint32_t had = ramfs_slabs_room, room = had ? 2 * had : 64;
+		struct ramfs_slab **more, **old = NULL;
+
+		lck_mtx_unlock(&ramfs_slab_lock);
+		more = kalloc_type(struct ramfs_slab *, room, (wait ? Z_WAITOK : Z_NOWAIT) | Z_ZERO);
+		lck_mtx_lock(&ramfs_slab_lock);
+		if (more == NULL) {
+			return ramfs_nslabs < ramfs_slabs_room;
+		}
+		if (ramfs_slabs_room == had) {
+			old = ramfs_slabs;
+			if (old != NULL) {
+				memcpy(more, old, ramfs_nslabs * sizeof(*more));
+			}
+			ramfs_slabs = more;
+			ramfs_slabs_room = room;
+			more = NULL;
+		}
+		if (more != NULL) {
+			kfree_type(struct ramfs_slab *, room, more);    /* (somebody else made it larger meanwhile) */
+		}
+		if (old != NULL) {
+			kfree_type(struct ramfs_slab *, had, old);
 		}
 	}
-	return NULL;
+	return true;
 }
 
 void *
@@ -206,7 +246,7 @@ ramfs_page_alloc(bool wait)
 	lck_mtx_unlock(&ramfs_slab_lock);
 	if (page == NULL) {
 		/* a slab more: its memory is the VM's to give when touched, zero */
-		slab = wait ? kalloc_type(struct ramfs_slab, Z_WAITOK | Z_ZERO | Z_NOFAIL) : kalloc_type(struct ramfs_slab, Z_NOWAIT | Z_ZERO);
+		slab = kalloc_type(struct ramfs_slab, (wait ? Z_WAITOK : Z_NOWAIT) | Z_ZERO);
 		if (slab == NULL || kmem_alloc(kernel_map, &base, RAMFS_SLAB_PAGES * PAGE_SIZE,
 		    KMA_PAGEABLE | KMA_DATA_SHARED | (wait ? KMA_NONE : KMA_NOPAGEWAIT), VM_KERN_MEMORY_FILE) != KERN_SUCCESS) {
 			if (slab != NULL) {
@@ -216,23 +256,11 @@ ramfs_page_alloc(bool wait)
 		}
 		slab->base = base;
 		lck_mtx_lock(&ramfs_slab_lock);
-		if (ramfs_nslabs == ramfs_slabs_room) {
-			uint32_t room = ramfs_slabs_room ? 2 * ramfs_slabs_room : 64;
-			struct ramfs_slab **more = wait ? kalloc_type(struct ramfs_slab *, room, Z_WAITOK | Z_ZERO | Z_NOFAIL) :
-			    kalloc_type(struct ramfs_slab *, room, Z_NOWAIT | Z_ZERO);
-
-			if (more == NULL) {
-				lck_mtx_unlock(&ramfs_slab_lock);
-				kmem_free(kernel_map, base, RAMFS_SLAB_PAGES * PAGE_SIZE);
-				kfree_type(struct ramfs_slab, slab);
-				return NULL;
-			}
-			if (ramfs_slabs != NULL) {
-				memcpy(more, ramfs_slabs, ramfs_nslabs * sizeof(*more));
-				kfree_type(struct ramfs_slab *, ramfs_slabs_room, ramfs_slabs);
-			}
-			ramfs_slabs = more;
-			ramfs_slabs_room = room;
+		if (!ramfs_slabs_reserve(wait)) {
+			lck_mtx_unlock(&ramfs_slab_lock);
+			kmem_free(kernel_map, base, RAMFS_SLAB_PAGES * PAGE_SIZE);
+			kfree_type(struct ramfs_slab, slab);
+			return NULL;
 		}
 		uint32_t at = ramfs_nslabs;
 
@@ -242,12 +270,10 @@ ramfs_page_alloc(bool wait)
 		}
 		ramfs_slabs[at] = slab;
 		ramfs_nslabs++;
+		TAILQ_INSERT_TAIL(&ramfs_slabs_fresh, slab, fresh_link);
 		os_atomic_add(&ramfs_slab_bytes, (uint64_t)RAMFS_SLAB_PAGES * PAGE_SIZE, relaxed);
 		page = ramfs_slab_take(wait, &zero);
 		lck_mtx_unlock(&ramfs_slab_lock);
-		if (page == NULL) {
-			return NULL;
-		}
 	}
 	if (zero) {
 		bzero(page, PAGE_SIZE);
@@ -270,11 +296,22 @@ ramfs_page_free(void *page)
 	}
 	const uint32_t index = (uint32_t)((addr - slab->base) / PAGE_SIZE);
 
+	if ((slab->used[index / 64] & (1ull << (index % 64))) == 0) {
+		lck_mtx_unlock(&ramfs_slab_lock);
+		panic("ramfs: page %p given back twice", page);
+	}
 	slab->used[index / 64] &= ~(1ull << (index % 64));
-	if (--slab->nused == 0) {
+	if (slab->nused-- == slab->ntouched) {
+		TAILQ_INSERT_TAIL(&ramfs_slabs_back, slab, back_link);
+	}
+	if (slab->nused == 0) {
 		/* the whole slab back to the VM */
 		memmove(&ramfs_slabs[at], &ramfs_slabs[at + 1], (ramfs_nslabs - at - 1) * sizeof(*ramfs_slabs));
 		ramfs_nslabs--;
+		TAILQ_REMOVE(&ramfs_slabs_back, slab, back_link);
+		if (slab->ntouched < RAMFS_SLAB_PAGES) {
+			TAILQ_REMOVE(&ramfs_slabs_fresh, slab, fresh_link);
+		}
 		gone = slab;
 		os_atomic_sub(&ramfs_slab_bytes, (uint64_t)RAMFS_SLAB_PAGES * PAGE_SIZE, relaxed);
 	}
