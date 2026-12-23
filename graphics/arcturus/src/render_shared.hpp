@@ -24,7 +24,11 @@ struct Attachment {
     const Texture* resolve = nullptr;   // its resolveTexture and level (ColorAttachment::resolve)
     uint32_t resolveLevel = 0;
 };
-Attachment attachmentOf(const RenderPass& p, uint32_t i);
+inline Attachment attachmentOf(const RenderPass& p, uint32_t i) {
+    if (i == 0) return Attachment{p.color0, p.level, p.load, p.store, p.clearColor, p.slice, p.resolve, p.resolveLevel};
+    const ColorAttachment& c = p.more[i - 1];
+    return Attachment{c.texture, c.level, c.load, c.store, c.clearColor, c.slice, c.resolve, c.resolveLevel};
+}
 // the pass's window: the smallest of its attachments at their levels
 std::pair<uint32_t, uint32_t> windowOf(const RenderPass& pass);
 // whether its attachments are ones Metal and this engine draw into

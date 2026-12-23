@@ -1,4 +1,4 @@
-// What command_render.cpp and its neighbours ask of each other: render.cpp for what a pass in a command buffer needs
+// What command_render.cpp and its neighbours ask of each other: render_pass.cpp for what a pass in a command buffer needs
 // beside its draws, command.cpp and the C interface for what command_render.cpp keeps.
 //
 // SPDX-License-Identifier: MIT
@@ -15,7 +15,7 @@
 namespace arcturus::engine {
 
 namespace render {
-// render.cpp's: what a pass's start leaves in the registers, into REGS, for its draws not to write it again
+// render_pass.cpp's: what a pass's start leaves in the registers, into REGS, for its draws not to write it again
 void seedBatchStaticRegs(CommandBuffer::RegShadow& regs, const Options& o);
 // ... and the colour cache written out between two passes, everything's with CACHEFLUSH
 void flushCcu(pm4::Stream& stream, uint64_t table, bool cacheFlush);

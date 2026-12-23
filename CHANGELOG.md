@@ -668,8 +668,9 @@ tags yet, so the current work is one section.
 
 ### For whoever works on the project
 
-- **The graphics engine's renderer in three files.** `render.cpp` had 4790 lines; a pass's layout in tiles is now
-  `render_gmem.cpp`, joining draws into one pass `command_render.cpp`, and the packets every encoder writes `packets.hpp`.
+- **The graphics engine's renderer in four files.** `render.cpp` had 4790 lines; a pass's layout in tiles is now
+  `render_gmem.cpp`, its start, clears, tail and copies `render_pass.cpp`, joining draws into one pass
+  `command_render.cpp`, and the packets every encoder writes `packets.hpp`.
   Code moved, not changed. `make -C graphics/arcturus check` ends again on macOS 27, where programs with the address
   sanitizer hang.
 - `Kconfig`, `tools/kconfig.py` (check, list, config, header, savedefconfig) and the fragments of
