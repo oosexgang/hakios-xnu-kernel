@@ -335,7 +335,8 @@ linux_main(__unused void *arg)
 		if (ctl_at < n && (pfd[ctl_at].revents & (LNX_POLLIN | LNX_POLLHUP | LNX_POLLERR))) {
 			any |= linux_messages();
 		}
-		if (pk_at < n && (pfd[pk_at].revents & LNX_POLLIN)) {
+		/* (an interface that went down is an error on the socket until it is read: left there, ppoll() never sleeps again) */
+		if (pk_at < n && (pfd[pk_at].revents & (LNX_POLLIN | LNX_POLLERR | LNX_POLLHUP))) {
 			any |= linux_frames(pk);
 		}
 		if (any) {
