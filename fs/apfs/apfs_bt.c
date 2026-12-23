@@ -53,26 +53,92 @@ struct rnode {
 	const uint8_t *b;
 	uint32_t       nrec, toc, keys, end, ksize, vsize;
 	uint16_t       flags, level;
+	uint64_t       xid;
 };
 
+/*
+ * What a node reached from its parent must be (NULL for the root): its keys from the parent's separator of it on (LO)
+ * and before the next one (HI, NULL: none, the parent's own end); a physical node no newer than its parent (MAX_XID),
+ * which was written with it or after.
+ */
+struct bounds {
+	const uint8_t *lo, *hi;
+	uint32_t       lolen, hilen;
+	uint64_t       max_xid;
+};
+
+static int omap_find(struct apfs_wtree *omap, uint64_t oid, uint64_t *addr, uint64_t *xid);
+
+/*
+ * Where node ID of tree T is, and the newest transaction it may have been written in: a physical node's parent's (BD),
+ * a virtual one's object-map entry's
+ */
 static int
-rnode_read(struct apfs_wtree *t, uint64_t id, struct rnode *r)
+node_where(struct apfs_wtree *t, uint64_t id, const struct bounds *bd, uint64_t *addr, uint64_t *max_xid)
+{
+	*max_xid = bd != NULL ? bd->max_xid : t->w->xid;
+	if (t->physical) {
+		*addr = id;
+		return 0;
+	}
+	return omap_find(t->omap, id, addr, max_xid);
+}
+
+/*
+ * Is BLK node ID of tree T, at ADDR -- not another object in its place, nor what is left of one? Its header names it
+ * and its tree, and it is no newer than what points at it allows (MAX_XID). A node's block written over -- by a file's
+ * data, by another tree's node, by a second writer of the container -- is EIO here, before anything is read from it
+ * or built on it (and its checksum was found good as it was read: apfs_w_read_obj).
+ */
+static int
+node_check(struct apfs_wtree *t, uint64_t id, uint64_t addr, const uint8_t *blk, uint64_t max_xid)
+{
+	const struct apfs_obj_phys *o = (const struct apfs_obj_phys *)(const void *)blk;
+	const uint32_t type = o->o_type & APFS_OBJECT_TYPE_MASK, storage = o->o_type & APFS_OBJ_STORAGETYPE_MASK;
+
+	if (o->o_oid == (t->physical ? addr : id) && (type == APFS_OBJECT_TYPE_BTREE || type == APFS_OBJECT_TYPE_BTREE_NODE) &&
+	    storage == (t->physical ? APFS_OBJ_PHYSICAL : APFS_OBJ_VIRTUAL) && o->o_subtype == t->subtype && o->o_xid <= max_xid) {
+		return 0;
+	}
+	apfs_log("write: node 0x%llx of a tree (0x%x) at block %llu holds something else: oid 0x%llx, xid %llu (at most %llu), "
+	    "type 0x%x/0x%x\n", (unsigned long long)id, t->subtype, (unsigned long long)addr, (unsigned long long)o->o_oid,
+	    (unsigned long long)o->o_xid, (unsigned long long)max_xid, o->o_type, o->o_subtype);
+	t->w->why = "a node of a tree whose block holds something else (written over?)";
+	return EIO;
+}
+
+/* Are a node's first key K0 and last KN within what its parent says (BD)? */
+static int
+keys_check(struct apfs_wtree *t, uint64_t id, const struct bounds *bd, const uint8_t *k0, uint32_t k0l, const uint8_t *kn,
+    uint32_t knl)
+{
+	if ((bd->lo == NULL || t->cmp(bd->lo, bd->lolen, k0, k0l) <= 0) && (bd->hi == NULL || t->cmp(kn, knl, bd->hi, bd->hilen) < 0)) {
+		return 0;
+	}
+	apfs_log("write: node 0x%llx of a tree (0x%x): its keys are not those its parent says\n", (unsigned long long)id,
+	    t->subtype);
+	t->w->why = "a node of a tree whose keys are not those its parent says (written over?)";
+	return EIO;
+}
+
+static int rnode_rec(const struct rnode *r, uint32_t i, const uint8_t **k, uint32_t *kl, const uint8_t **v, uint32_t *vl);
+
+/* Node ID read where it lies, for reading only; BD: what its parent says of it (NULL: the root) */
+static int
+rnode_read(struct apfs_wtree *t, uint64_t id, struct rnode *r, const struct bounds *bd)
 {
 	uint32_t bs = t->w->bs, ts_off, ts_len;
-	uint64_t addr;
+	uint64_t addr, max_xid;
 	uint8_t *blk;
 	bool fixed;
 	int err;
 
-	if (t->physical) {
-		addr = id;
-	} else if ((err = apfs_omap_lookup(t->omap, id, &addr)) != 0) {
-		return err;
-	}
-	if ((err = apfs_w_read(t->w, addr, &blk)) != 0) {
+	if ((err = node_where(t, id, bd, &addr, &max_xid)) != 0 || (err = apfs_w_read_obj(t->w, addr, &blk)) != 0 ||
+	    (err = node_check(t, id, addr, blk, max_xid)) != 0) {
 		return err;
 	}
 	r->b = blk;
+	r->xid = rd64(blk + 16);
 	r->flags = rd16(blk + 32);
 	r->level = rd16(blk + 34);
 	r->nrec = rd32(blk + 36);
@@ -88,6 +154,36 @@ rnode_read(struct apfs_wtree *t, uint64_t id, struct rnode *r)
 		t->w->why = "a node of a tree that does not hold together";
 		return EIO;
 	}
+	if (bd != NULL) {
+		const uint8_t *k0, *kn, *v;
+		uint32_t k0l, knl, vl;
+
+		/* (a node a removal empties goes from its parent: an empty one under it is not one) */
+		if (r->nrec == 0 || rnode_rec(r, 0, &k0, &k0l, &v, &vl) != 0 || rnode_rec(r, r->nrec - 1, &kn, &knl, &v, &vl) != 0) {
+			t->w->why = "a node of a tree that does not hold together";
+			return EIO;
+		}
+		return keys_check(t, id, bd, k0, k0l, kn, knl);
+	}
+	return 0;
+}
+
+/* What node R says of its child I, under what R's own parent says of R (BD: NULL for the root) */
+static int
+rnode_child_bounds(const struct rnode *r, uint32_t i, const struct bounds *bd, struct bounds *out)
+{
+	const uint8_t *v;
+	uint32_t vl;
+
+	out->max_xid = r->xid;
+	if (rnode_rec(r, i, &out->lo, &out->lolen, &v, &vl) != 0) {
+		return EIO;
+	}
+	if (i + 1 < r->nrec) {
+		return rnode_rec(r, i + 1, &out->hi, &out->hilen, &v, &vl);
+	}
+	out->hi = bd != NULL ? bd->hi : NULL;
+	out->hilen = bd != NULL ? bd->hilen : 0;
 	return 0;
 }
 
@@ -152,6 +248,7 @@ static int
 rleaf_find(struct apfs_wtree *t, const void *key, uint32_t klen, struct rnode *r)
 {
 	uint64_t id = t->root;
+	struct bounds bd[2];
 	int err;
 
 	for (int d = 0; d < 12; d++) {
@@ -159,7 +256,8 @@ rleaf_find(struct apfs_wtree *t, const void *key, uint32_t klen, struct rnode *r
 		uint32_t kl, vl;
 		int at;
 
-		if ((err = rnode_read(t, id, r)) != 0) {
+		/* (what the parent said of this node, in bd[(d - 1) & 1]: good as long as the parent's block, until the commit) */
+		if ((err = rnode_read(t, id, r, d == 0 ? NULL : &bd[(d - 1) & 1])) != 0) {
 			return err;
 		}
 		if (r->level == 0) {
@@ -171,7 +269,8 @@ rleaf_find(struct apfs_wtree *t, const void *key, uint32_t klen, struct rnode *r
 		if ((err = rnode_floor(t, r, key, klen, &at)) != 0) {
 			return err;
 		}
-		if ((err = rnode_rec(r, at < 0 ? 0 : (uint32_t)at, &k, &kl, &v, &vl)) != 0 || v == NULL || vl < 8) {
+		if ((err = rnode_rec(r, at < 0 ? 0 : (uint32_t)at, &k, &kl, &v, &vl)) != 0 || v == NULL || vl < 8 ||
+		    rnode_child_bounds(r, at < 0 ? 0 : (uint32_t)at, d == 0 ? NULL : &bd[(d - 1) & 1], &bd[d & 1]) != 0) {
 			return EIO;
 		}
 		id = rd64(v);
@@ -249,6 +348,7 @@ apfs_cmp_fs(const uint8_t *a, uint32_t al, const uint8_t *b, uint32_t bl)
 struct tnode {
 	uint64_t          id;           /* the node's identifier (physical: its address) */
 	uint64_t          addr;
+	uint64_t          xid;          /* as read */
 	struct apfs_enode *n;
 	uint8_t          *data;
 };
@@ -278,32 +378,46 @@ tnode_new(struct apfs_wtree *t, struct tnode *tn)
 	return 0;
 }
 
-/* Node ID read: where it is, its records */
+/* Node ID read: where it is, its records; BD what its parent says of it (NULL: the root) */
 static int
-tnode_read(struct apfs_wtree *t, uint64_t id, struct tnode *tn)
+tnode_read(struct apfs_wtree *t, uint64_t id, struct tnode *tn, const struct bounds *bd)
 {
+	uint64_t max_xid;
 	uint8_t *blk;
 	int err;
 
 	tn->id = id;
-	if (t->physical) {
-		tn->addr = id;
-	} else if ((err = apfs_omap_lookup(t->omap, id, &tn->addr)) != 0) {
+	if ((err = node_where(t, id, bd, &tn->addr, &max_xid)) != 0) {
 		return err;
 	}
 	if ((err = tnode_new(t, tn)) != 0) {
 		return err;
 	}
-	if ((err = apfs_w_read(t->w, tn->addr, &blk)) != 0) {
+	if ((err = apfs_w_read_obj(t->w, tn->addr, &blk)) != 0 || (err = node_check(t, id, tn->addr, blk, max_xid)) != 0) {
 		tnode_free(t, tn);
 		return err;
 	}
+	tn->xid = rd64(blk + 16);
 	if (apfs_enode_load(tn->n, tn->data, blk, t->w->bs, t->key_size, t->val_size) != 0) {
 		tnode_free(t, tn);
 		t->w->why = "a node of a tree being changed does not read";
 		return EIO;
 	}
 	tn->n->room = 2 * t->w->bs;
+	if (bd != NULL) {
+		const struct apfs_enode *n = tn->n;
+
+		if (n->nrec == 0) {
+			tnode_free(t, tn);
+			t->w->why = "a node of a tree being changed does not read";
+			return EIO;
+		}
+		if ((err = keys_check(t, id, bd, apfs_enode_key(n, 0), n->rec[0].klen, apfs_enode_key(n, n->nrec - 1),
+		    n->rec[n->nrec - 1].klen)) != 0) {
+			tnode_free(t, tn);
+			return err;
+		}
+	}
 	return 0;
 }
 
@@ -404,18 +518,21 @@ static int
 path_find(struct apfs_wtree *t, const void *key, uint32_t klen, struct path *p)
 {
 	uint64_t id = t->root;
+	struct bounds bd[2];
 	int err;
 
 	memset(p, 0, sizeof(*p));
 	for (int d = 0;; d++) {
 		struct apfs_enode *n;
+		struct bounds *up = d == 0 ? NULL : &bd[(d - 1) & 1], *down = &bd[d & 1];
+		uint32_t i;
 
 		if (d >= MAX_DEPTH) {
 			p->depth = d - 1;
 			return EIO;
 		}
 		p->depth = d;
-		if ((err = tnode_read(t, id, &p->node[d])) != 0) {
+		if ((err = tnode_read(t, id, &p->node[d], up)) != 0) {
 			p->depth = d - 1;
 			return err;
 		}
@@ -426,8 +543,14 @@ path_find(struct apfs_wtree *t, const void *key, uint32_t klen, struct path *p)
 		if (n->nrec == 0) {
 			return EIO;
 		}
-		p->idx[d] = child_index(t, n, key, klen);
-		id = rd64(apfs_enode_val(n, p->idx[d]));
+		i = p->idx[d] = child_index(t, n, key, klen);
+		id = rd64(apfs_enode_val(n, i));
+		/* (what this node says of the child: its keys good as long as the path) */
+		down->max_xid = p->node[d].xid;
+		down->lo = apfs_enode_key(n, i);
+		down->lolen = n->rec[i].klen;
+		down->hi = i + 1 < n->nrec ? apfs_enode_key(n, i + 1) : up != NULL ? up->hi : NULL;
+		down->hilen = i + 1 < n->nrec ? n->rec[i + 1].klen : up != NULL ? up->hilen : 0;
 	}
 }
 
@@ -842,8 +965,8 @@ out:
 }
 
 static int
-walk_node(struct apfs_wtree *t, uint64_t id, const void *lo, uint32_t lolen, const void *hi, uint32_t hilen, apfs_bt_cb cb,
-    void *ctx, int depth)
+walk_node(struct apfs_wtree *t, uint64_t id, const struct bounds *bd, const void *lo, uint32_t lolen, const void *hi,
+    uint32_t hilen, apfs_bt_cb cb, void *ctx, int depth)
 {
 	struct rnode r;
 	uint32_t from = 0;
@@ -852,7 +975,7 @@ walk_node(struct apfs_wtree *t, uint64_t id, const void *lo, uint32_t lolen, con
 	if (depth >= MAX_DEPTH) {
 		return EIO;
 	}
-	if ((err = rnode_read(t, id, &r)) != 0) {
+	if ((err = rnode_read(t, id, &r, bd)) != 0) {
 		return err;
 	}
 	if (lo != NULL) {
@@ -892,11 +1015,13 @@ walk_node(struct apfs_wtree *t, uint64_t id, const void *lo, uint32_t lolen, con
 			break;
 		}
 		if (r.level > 0) {
-			if (v == NULL || vl < 8) {
+			struct bounds child;
+
+			if (v == NULL || vl < 8 || rnode_child_bounds(&r, i, bd, &child) != 0) {
 				err = EIO;
 				break;
 			}
-			err = walk_node(t, rd64(v), lo, lolen, hi, hilen, cb, ctx, depth + 1);
+			err = walk_node(t, rd64(v), &child, lo, lolen, hi, hilen, cb, ctx, depth + 1);
 		} else if (lo == NULL || t->cmp(k, kl, lo, lolen) >= 0) {
 			err = cb(ctx, k, kl, v, vl);
 		}
@@ -907,7 +1032,7 @@ walk_node(struct apfs_wtree *t, uint64_t id, const void *lo, uint32_t lolen, con
 int
 apfs_bt_walk(struct apfs_wtree *t, const void *lo, uint32_t lolen, const void *hi, uint32_t hilen, apfs_bt_cb cb, void *ctx)
 {
-	int err = walk_node(t, t->root, lo, lolen, hi, hilen, cb, ctx, 0);
+	int err = walk_node(t, t->root, NULL, lo, lolen, hi, hilen, cb, ctx, 0);
 
 	return err == -1 ? 0 : err;
 }
@@ -961,6 +1086,15 @@ omap_entries(struct apfs_wtree *omap, uint64_t oid, struct omap_find *f)
 int
 apfs_omap_lookup(struct apfs_wtree *omap, uint64_t oid, uint64_t *addr)
 {
+	uint64_t xid;
+
+	return omap_find(omap, oid, addr, &xid);
+}
+
+/* ...and the transaction of that entry: the object's own, which it may not be newer than */
+static int
+omap_find(struct apfs_wtree *omap, uint64_t oid, uint64_t *addr, uint64_t *xid)
+{
 	uint8_t key[16], kout[16], val[16];
 	uint32_t kl, vl;
 	int err;
@@ -980,6 +1114,7 @@ apfs_omap_lookup(struct apfs_wtree *omap, uint64_t oid, uint64_t *addr)
 		return err;
 	}
 	*addr = rd64(val + 8);
+	*xid = rd64(kout + 8);
 	return 0;
 }
 

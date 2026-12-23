@@ -59,10 +59,173 @@ rw_free(struct apfs_rwmount *rm)
 	kfree_type(struct apfs_rwmount, rm);
 }
 
+/* The first entry of a directory (rw_empty_trash) */
+struct rw_first {
+	char     name[256];
+	size_t   len;
+	uint64_t id;
+	uint8_t  dtype;
+	bool     found;
+};
+
+static int
+rw_first_cb(void *ctx, const char *name, size_t len, uint64_t id, uint8_t dtype, __unused uint64_t next)
+{
+	struct rw_first *f = ctx;
+
+	if (len >= sizeof(f->name)) {
+		return EINVAL;
+	}
+	memcpy(f->name, name, len);
+	f->name[len] = 0;
+	f->len = len;
+	f->id = id;
+	f->dtype = dtype;
+	f->found = true;
+	return -1;                      /* (the first is enough) */
+}
+
+static int
+rw_first(struct apfs_rwmount *rm, uint64_t dir, struct rw_first *f)
+{
+	int error;
+
+	f->found = false;
+	error = apfs_fs_readdir(&rm->rm_v, dir, APFS_COOKIE_FIRST, rw_first_cb, f);
+	return error == -1 ? 0 : error;
+}
+
+/*
+ * The mount's, the lock held: a volume with less than KEEP free has dirs_cleaner's trash emptied before iOS has it.
+ * Such a volume cannot begin iOS: what its boot tasks write is refused, and a boot task that dies of it (tzinit) is
+ * launchd's panic. The trash -- /private/var/dirs_cleaner, the /tmp, /var/run and /var/mobile/tmp of the runs before,
+ * a directory a run -- dirs_cleaner itself empties when the volume is short of room, but only once it has put this
+ * run's away, which takes room. Removed from the leaves up, one name at a time, until KEEP is free twice over or the
+ * trash is empty, committed whenever little is left (what a removal gives back is free once committed).
+ */
+static void
+rw_empty_trash(struct apfs_rwmount *rm, const char *path)
+{
+	const uint64_t enough = APFS_RW_RESERVE + 2 * rw_keep(rm), before = apfs_w_space(&rm->rm_w);
+	struct rw_first *f = kalloc_type(struct rw_first, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+	uint64_t trash, removed = 0;
+	uint8_t dtype;
+	int error;
+
+	if (apfs_fs_lookup(&rm->rm_v, APFS_ROOT_DIR_INO_NUM, "dirs_cleaner", 12, &trash, &dtype) != 0 ||
+	    dtype != APFS_DT_DIR) {
+		goto out;
+	}
+	while (apfs_w_space(&rm->rm_w) < enough && !rm->rm_broken) {
+		uint64_t dir = trash;
+		bool orphaned;
+
+		if ((apfs_w_space(&rm->rm_w) < 2 * APFS_RW_REMOVE_MIN || apfs_w_queues_full(&rm->rm_w) ||
+		    rm->rm_w.ndirty > APFS_RW_DIRTY_MAX) && rm->rm_dirty) {
+			rw_unlock(rm);
+			error = rw_commit(rm, false);
+			rw_lock(rm);
+			if (error != 0) {
+				break;
+			}
+			continue;
+		}
+		if (apfs_w_space(&rm->rm_w) < APFS_RW_REMOVE_MIN) {
+			break;                          /* (nothing to commit, and too little to go on with) */
+		}
+		/* down to a file, or to a directory with nothing in it */
+		for (;;) {
+			struct rw_first g;
+
+			if ((error = rw_first(rm, dir, f)) != 0 || !f->found || f->dtype != APFS_DT_DIR) {
+				break;
+			}
+			if ((error = rw_first(rm, f->id, &g)) != 0 || !g.found) {
+				break;
+			}
+			dir = f->id;
+		}
+		if (error != 0 || !f->found) {
+			break;                          /* (the trash is empty) */
+		}
+		rw_begin(rm);
+		if (rw_changed(rm, apfs_fs_remove(&rm->rm_v, dir, f->name, f->len, false, &orphaned),
+		    "emptying dirs_cleaner's trash") != 0) {
+			break;
+		}
+		removed++;
+	}
+	if (removed != 0) {
+		printf("apfs-rw: %s: %llu blocks free, too few for iOS to begin: %llu names of dirs_cleaner's trash removed, "
+		    "%llu free once committed\n", path, (unsigned long long)before, (unsigned long long)removed,
+		    (unsigned long long)apfs_w_space(&rm->rm_w));
+	}
+out:
+	kfree_type(struct rw_first, f);
+}
+
+/*
+ * apfs_grow=1: a container that ends before its device does is grown to the device's end when it is mounted read-write.
+ * The GSI's kernel (arch/um) does it unasked, a phone's own does not (apfs_grow=0): there the device is a partition, and
+ * what lies in it after the container is somebody's, whether this kernel knows it or not.
+ */
+#if DARWIN_UM
+#define APFS_GROW_DEFAULT       1
+#else
+#define APFS_GROW_DEFAULT       0
+#endif
+
+/*
+ * The mount's, the lock held: a container its device has outgrown grown to the device (apfs_w_grow), committed with
+ * what the mount does besides -- the GSI's data volume, a file of DSU's userdata that start.sh makes as big as the room
+ * there is, and bigger when there is more (arch/um/gsi/start.sh): the container in it the empty one the small image
+ * carries, 3 GB, until a mount finds the file bigger. Not grown, the volume is as it was. Only the device's first
+ * container is, and only with no other one behind it: several can lie back to back (apfs_rw_mount()), and the
+ * second would be written over.
+ */
+static void
+rw_grow(struct apfs_rwmount *rm, const char *path, vfs_context_t ctx)
+{
+	const uint64_t was = rm->rm_w.block_count;
+	uint64_t count = 0, blocks, now;
+	uint32_t grow = APFS_GROW_DEFAULT;
+	uint8_t *next;
+	bool another;
+	int error;
+
+	(void)PE_parse_boot_argn("apfs_grow", &grow, sizeof(grow));
+	if (grow == 0 || rm->rm_base != 0) {
+		return;
+	}
+	if (VNOP_IOCTL(rm->rm_devvp, DKIOCGETBLOCKCOUNT, (caddr_t)&count, 0, ctx) != 0) {
+		return;
+	}
+	blocks = count * rm->rm_devblock / 4096;
+	if (blocks <= was) {
+		return;
+	}
+	next = kalloc_data(4096, Z_WAITOK | Z_NOFAIL);
+	another = rw_dev_read(rm, was * 4096, next, 4096) != 0 || memcmp(next + 32, "NXSB", 4) == 0;
+	kfree_data(next, 4096);
+	if (another) {
+		printf("apfs-rw: %s: another container behind this one, or no reading there: not grown\n", path);
+		return;
+	}
+	if ((error = apfs_w_grow(&rm->rm_w, blocks, &now)) != 0) {
+		printf("apfs-rw: %s: the container not grown to its device, %llu blocks to %llu (%d, %s)\n", path,
+		    (unsigned long long)was, (unsigned long long)blocks, error, rm->rm_w.why != NULL ? rm->rm_w.why : "");
+	} else if (now > was) {
+		rw_mark_dirty(rm);
+		printf("apfs-rw: %s: the container grown to its device: %llu blocks to %llu, %llu free\n", path,
+		    (unsigned long long)was, (unsigned long long)now, (unsigned long long)apfs_w_space(&rm->rm_w));
+	}
+}
+
 /*
  * DEVVP mounted read-write: locate container CONTAINER (0 up), open VOLUME (-1: first valid unsealed
  * volume in the container), and purge any orphans left by an unclean shutdown. When owns_devvp is true,
- * opens DEVVP R/W and owns its iocount/close; for root mount (owns_devvp false), VFS owns DEVVP.
+ * opens DEVVP R/W and owns its close, and its iocount until the volume is mounted, traded for a usecount then (see
+ * apfs_mount()); for root mount (owns_devvp false), VFS owns DEVVP.
  */
 int
 apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, uint32_t container, int volume,
@@ -151,6 +314,7 @@ apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, uint32_t container, i
 	if (error == 0) {
 		error = apfs_w_open(&rm->rm_w, &rm->rm_dev);
 		apfs_w_set_deferred(&rm->rm_w, true);
+		rm->rm_w.data_floor = APFS_RW_RESERVE;
 		rm->rm_w.cache_lock = rw_cache_lock;
 		rm->rm_w.cache_unlock = rw_cache_unlock;
 		rm->rm_w.cache_ctx = &rm->rm_clock;
@@ -176,6 +340,19 @@ apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, uint32_t container, i
 		}
 	}
 	if (error == 0) {
+		rw_grow(rm, path, ctx);
+	}
+	if (error == 0 && apfs_w_space(&rm->rm_w) < APFS_RW_RESERVE + rw_keep(rm)) {
+		rw_empty_trash(rm, path);
+		rw_unlock(rm);
+		error = rw_commit(rm, false);
+		rw_lock(rm);
+	}
+	if (error == 0 && apfs_w_space(&rm->rm_w) < APFS_RW_RESERVE) {
+		/* (a volume let fill before the floor: the purge could not commit, and the mount would fail with it) */
+		printf("apfs-rw: %s: %llu blocks free: the orphans left for a mount with more room\n", path,
+		    (unsigned long long)apfs_w_space(&rm->rm_w));
+	} else if (error == 0) {
 		rw_begin(rm);
 		error = apfs_fs_orphans(&rm->rm_v, rw_purge_cb, rm);
 	}
@@ -193,15 +370,31 @@ apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, uint32_t container, i
 		return error;
 	}
 
+	if (owns_devvp) {
+		vnode_ref(devvp);
+		vnode_put(devvp);
+	}
 	vfs_setfsprivate(mp, rm);
 	vfs_setlocklocal(mp);
 	vfs_setextendedsecurity(mp);
+	/*
+	 * The volume's fsid as the read-only mount's (apfs_vfsops.c) and APFS's own: its disk's device number first, which
+	 * stat() gives as st_dev. vfs_getnewfsid()'s is makedev(nblkdev + the type's number, n), and APFS's number is
+	 * 'apfs': 0x8b000002, an st_dev below 0 for all of /private/var -- which FileProvider takes for none
+	 * (FileProviderResolver checks its user's home: "lstat succeeded but st_dev is invalid.", a fatal error each time
+	 * ResolverService started). The second half as apfs_vfsops.c's too: the type, the container, the volume.
+	 */
 	vfs_getnewfsid(mp);
 	sp = vfs_statfs(mp);
+	if ((int32_t)vnode_specrdev(devvp) > 0) {
+		sp->f_fsid.val[0] = (int32_t)vnode_specrdev(devvp);
+		sp->f_fsid.val[1] = (int32_t)((vfs_typenum(mp) & 0xff) | (container << 8) | ((uint32_t)rm->rm_volume << 20));
+	}
 	sp->f_bsize = 4096;
 	sp->f_iosize = 131072;
 	sp->f_blocks = rm->rm_w.block_count;
-	sp->f_bfree = sp->f_bavail = apfs_w_space(&rm->rm_w);
+	sp->f_bfree = rw_free_said(rm, true);
+	sp->f_bavail = rw_free_said(rm, false);
 	sp->f_bused = sp->f_blocks - sp->f_bfree;
 	sp->f_files = sp->f_blocks;
 	sp->f_ffree = sp->f_bfree;
@@ -248,9 +441,11 @@ apfs_rw_unmount(mount_t mp, int mntflags, vfs_context_t ctx)
 	}
 	lck_mtx_unlock(&rm->rm_wake);
 	error = rw_commit(rm, false);
-	printf("apfs-rw: unmounted: %llu commits (%llu ms in them, the longest %llu ms), %llu operations, %llu fsyncs%s\n",
+	printf("apfs-rw: unmounted: %llu commits (%llu ms in them, the longest %llu ms), %llu operations, %llu fsyncs, "
+	    "%llu files' pages pushed ahead of a commit%s\n",
 	    (unsigned long long)rm->rm_commits, (unsigned long long)rm->rm_commit_us / 1000,
 	    (unsigned long long)rm->rm_commit_us_max / 1000, (unsigned long long)rm->rm_ops, (unsigned long long)rm->rm_fsyncs,
+	    (unsigned long long)rm->rm_n_ordered,
 	    rm->rm_broken ? "; BROKEN, the last changes not written" : "");
 	lck_mtx_lock(&apfs_rw_list_lock);
 	for (struct apfs_rwmount **pp = &apfs_rw_mounts; *pp != NULL; pp = &(*pp)->rm_next) {
@@ -261,6 +456,8 @@ apfs_rw_unmount(mount_t mp, int mntflags, vfs_context_t ctx)
 	}
 	lck_mtx_unlock(&apfs_rw_list_lock);
 	if (rm->rm_owns_devvp) {
+		vnode_getalways(rm->rm_devvp);
+		vnode_rele(rm->rm_devvp);
 		(void)VNOP_CLOSE(rm->rm_devvp, FREAD | FWRITE, ctx);
 		vnode_put(rm->rm_devvp);
 	}
@@ -324,13 +521,14 @@ apfs_rw_vfs_getattr(mount_t mp, struct vfs_attr *fsap, __unused vfs_context_t ct
 {
 	struct apfs_rwmount *rm = RM(mp);
 	struct apfs_superblock *vsb;
-	uint64_t free, files, dirs;
+	uint64_t free, free_su, files, dirs;
 	uuid_t uuid;
 	char name[256];
 
 	rw_lock_shared(rm);
 	vsb = VSBW(rm);
-	free = apfs_w_space(&rm->rm_w);
+	free = rw_free_said(rm, false);
+	free_su = rw_free_said(rm, true);
 	files = vsb->apfs_num_files + vsb->apfs_num_symlinks + vsb->apfs_num_other_fsobjects;
 	dirs = vsb->apfs_num_directories;
 	memcpy(uuid, vsb->apfs_vol_uuid, sizeof(uuid));
@@ -344,7 +542,7 @@ apfs_rw_vfs_getattr(mount_t mp, struct vfs_attr *fsap, __unused vfs_context_t ct
 	VFSATTR_RETURN(fsap, f_bsize, 4096);
 	VFSATTR_RETURN(fsap, f_iosize, 131072);
 	VFSATTR_RETURN(fsap, f_blocks, rm->rm_w.block_count);
-	VFSATTR_RETURN(fsap, f_bfree, free);
+	VFSATTR_RETURN(fsap, f_bfree, free_su);
 	VFSATTR_RETURN(fsap, f_bavail, free);
 	VFSATTR_RETURN(fsap, f_bused, rm->rm_w.block_count - MIN(free, rm->rm_w.block_count));
 	VFSATTR_RETURN(fsap, f_files, rm->rm_w.block_count);
@@ -358,7 +556,7 @@ apfs_rw_vfs_getattr(mount_t mp, struct vfs_attr *fsap, __unused vfs_context_t ct
 		    VOL_CAP_FMT_JOURNAL_ACTIVE | VOL_CAP_FMT_SPARSE_FILES | VOL_CAP_FMT_ZERO_RUNS |
 		    (rm->rm_v.case_fold ? 0 : VOL_CAP_FMT_CASE_SENSITIVE) | VOL_CAP_FMT_CASE_PRESERVING | VOL_CAP_FMT_FAST_STATFS |
 		    VOL_CAP_FMT_2TB_FILESIZE | VOL_CAP_FMT_HIDDEN_FILES | VOL_CAP_FMT_PATH_FROM_ID | VOL_CAP_FMT_DOCUMENT_ID |
-		    VOL_CAP_FMT_WRITE_GENERATION_COUNT;
+		    VOL_CAP_FMT_WRITE_GENERATION_COUNT | VOL_CAP_FMT_CLONE_MAPPING;   /* (apfs_rw_getattr(): clone tracking) */
 		cap->capabilities[VOL_CAPABILITIES_INTERFACES] =
 		    VOL_CAP_INT_ATTRLIST | VOL_CAP_INT_ADVLOCK | VOL_CAP_INT_FLOCK | VOL_CAP_INT_EXTENDED_SECURITY |
 		    VOL_CAP_INT_EXTENDED_ATTR | VOL_CAP_INT_RENAME_SWAP | VOL_CAP_INT_RENAME_EXCL | VOL_CAP_INT_CLONE;
@@ -367,7 +565,7 @@ apfs_rw_vfs_getattr(mount_t mp, struct vfs_attr *fsap, __unused vfs_context_t ct
 		    VOL_CAP_FMT_JOURNAL_ACTIVE | VOL_CAP_FMT_NO_ROOT_TIMES | VOL_CAP_FMT_SPARSE_FILES | VOL_CAP_FMT_ZERO_RUNS |
 		    VOL_CAP_FMT_CASE_SENSITIVE | VOL_CAP_FMT_CASE_PRESERVING | VOL_CAP_FMT_FAST_STATFS | VOL_CAP_FMT_2TB_FILESIZE |
 		    VOL_CAP_FMT_OPENDENYMODES | VOL_CAP_FMT_HIDDEN_FILES | VOL_CAP_FMT_PATH_FROM_ID | VOL_CAP_FMT_DOCUMENT_ID |
-		    VOL_CAP_FMT_WRITE_GENERATION_COUNT;
+		    VOL_CAP_FMT_WRITE_GENERATION_COUNT | VOL_CAP_FMT_CLONE_MAPPING;
 		cap->valid[VOL_CAPABILITIES_INTERFACES] =
 		    VOL_CAP_INT_SEARCHFS | VOL_CAP_INT_ATTRLIST | VOL_CAP_INT_NFSEXPORT | VOL_CAP_INT_READDIRATTR |
 		    VOL_CAP_INT_EXCHANGEDATA | VOL_CAP_INT_COPYFILE | VOL_CAP_INT_ALLOCATE | VOL_CAP_INT_VOL_RENAME |
@@ -406,7 +604,9 @@ apfs_rw_vfs_getattr(mount_t mp, struct vfs_attr *fsap, __unused vfs_context_t ct
 		attr->validattr.volattr = ATTR_VOL_VALIDMASK;
 		attr->validattr.dirattr = ATTR_DIR_VALIDMASK;
 		attr->validattr.fileattr = ATTR_FILE_VALIDMASK;
-		attr->validattr.forkattr = 0;
+		/* (the extended common attributes, which go in forkattr: those apfs_rw_getattr() answers itself) */
+		attr->validattr.forkattr = ATTR_CMNEXT_PRIVATESIZE | ATTR_CMNEXT_LINKID | ATTR_CMNEXT_CLONEID | ATTR_CMNEXT_EXT_FLAGS |
+		    ATTR_CMNEXT_CLONE_REFCNT;
 		attr->nativeattr = attr->validattr;
 		VFSATTR_SET_SUPPORTED(fsap, f_attributes);
 	}

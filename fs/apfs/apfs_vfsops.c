@@ -1324,11 +1324,15 @@ apfs_mount(mount_t mp, vnode_t devvp, user_addr_t data, vfs_context_t ctx)
 		}
 		if (error == 0) {
 			/*
-			 * The iocount from the lookup is kept for as long as the volume is
-			 * mounted; apfs_unmount() closes and drops it.
+			 * The device is held for as long as the volume is mounted by a usecount, not by the lookup's
+			 * iocount: the shutdown unmounts /dev before / -- devfs's vflush reclaims every node no one
+			 * uses, and a node with an iocount left on it is one vnode_drain() waits on forever.
+			 * apfs_unmount() closes the device and drops the usecount.
 			 */
 			error = apfs_mount_common(mp, vp, ctx, container, volume);
 			if (error == 0) {
+				vnode_ref(vp);
+				vnode_put(vp);
 				APFS_MP(mp)->am_owns_devvp = true;
 				APFS_MP(mp)->am_shares_devvp = shared;
 				/* what mount(8) and df show as where it came from */
@@ -1382,6 +1386,9 @@ apfs_unmount(mount_t mp, int mntflags, vfs_context_t ctx)
 	lck_mtx_unlock(&apfs_pool_lock);
 	vfs_setfsprivate(mp, NULL);
 	if (am->am_owns_devvp && am->am_devvp != NULLVP) {
+		/* as dounmount() does for a device it mounted: an iocount for the close, even on a node devfs let go */
+		vnode_getalways(am->am_devvp);
+		vnode_rele(am->am_devvp);
 		if (!am->am_shares_devvp) {
 			(void)VNOP_CLOSE(am->am_devvp, FREAD, ctx);
 		}

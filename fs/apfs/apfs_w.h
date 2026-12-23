@@ -14,7 +14,8 @@
  * Blocks freed are held in the free queues until the transaction after the one that freed them begins, when they go
  * back to the bitmaps (the Linux driver's rule, and enough for a single writer: only the last checkpoint is ever
  * mounted, and a block freed in transaction N is one checkpoint N-1 used, not N). So the free queues on disk hold one
- * transaction's frees at most.
+ * transaction's frees, and of the main queue's older ones what the internal pool's queue had not the room to see
+ * back yet (the moves, below).
  *
  * What the reader keeps (apfs_lib's caches) is not changed here: after a commit a mount reads the container again.
  * Plain C, no kernel: the host tool tests it (tools/apfs/apfs-wtest.c) and apfsck judges what it writes.
@@ -35,7 +36,22 @@ struct apfs_wblk {
 	uint64_t          addr;
 	bool              dirty;
 	bool              fresh;        /* allocated in this transaction */
+	bool              checked;      /* its checksum found good (apfs_w_read_obj), as read from the device */
 	uint8_t          *data;
+};
+
+/*
+ * The container superblock a writer made live last (or found live when it opened): where in the descriptor ring, its
+ * checksum and xid. Before a commit writes anything the ring is read again: a superblock there newer than this one, or
+ * this one gone, is another writer's -- a second machine run on the same file, a second mount -- and the commit is
+ * refused (EBUSY) rather than written over what that writer's checkpoint holds.
+ */
+struct apfs_wlive {
+	uint64_t addr;
+	uint64_t sum;
+	uint64_t xid;
+	uint64_t ring_base;             /* the descriptor ring */
+	uint32_t ring_blocks;
 };
 
 /* The blocks a deferred commit leaves to be written (copies), in order: those before SUPER_FROM, a flush, the rest, a flush */
@@ -45,10 +61,11 @@ struct apfs_wio {
 };
 
 struct apfs_wiolist {
-	struct apfs_wio *v;
-	uint32_t         n, room;
-	uint32_t         super_from;    /* the first of the container superblock's writes */
-	uint64_t         xid;           /* the transaction they make live */
+	struct apfs_wio   *v;
+	uint32_t           n, room;
+	uint32_t           super_from;  /* the first of the container superblock's writes */
+	uint64_t           xid;         /* the transaction they make live */
+	struct apfs_wlive  was;         /* the live superblock they follow: still the newest in the ring, or nothing is written */
 };
 
 /* A free queue's entries, in memory: (xid, paddr) -> count, sorted */
@@ -66,9 +83,10 @@ struct apfs_wfq {
 
 /* A chunk-info block, in memory */
 struct apfs_wcib {
-	uint64_t addr;                  /* where it is now (a new block once changed) */
+	uint64_t addr;                  /* where it is now (a new block once changed; 0: none yet) */
 	uint8_t *data;
 	bool     dirty;
+	bool     fresh;                 /* its block the transaction's own: written where it is (apfs_w_grow) */
 };
 
 struct apfs_w {
@@ -91,6 +109,14 @@ struct apfs_w {
 	uint32_t          cib_count;
 	struct apfs_wblk **chunk_bm;    /* chunk i's bitmap, once read (or NULL) */
 	uint64_t          chunk_count;
+	/*
+	 * The blocks of the internal pool the commit will give back, into the pool's own free queue: a chunk bitmap or a
+	 * chunk-info block changed for each, which the commit writes to another block of the pool. The queue's tree has a
+	 * node limit the container's size sets (newfs_apfs's: one node up to 376 chunks, 47 GiB), and a commit that would
+	 * pass it fails: a writer commits before (apfs_w_queues_full), and blocks freed go back to the bitmaps only as
+	 * far as the changes they make leave room for (fq_flush).
+	 */
+	uint64_t          moves;
 	/* the blocks of the transaction */
 	struct apfs_wblk *hash[APFS_W_HASH];
 	struct apfs_wblk *blocks;               /* the one used last; the list goes on to the least lately used */
@@ -112,8 +138,14 @@ struct apfs_w {
 	bool                 defer;
 	struct apfs_wiolist *pending;
 	uint64_t             durable;
+	struct apfs_wlive    live;              /* the newest superblock in the ring, as far as this writer knows */
 	uint64_t          allocated, freed;     /* in this transaction, for the counts */
 	int64_t          *account;              /* when set: blocks allocated added to it, blocks freed taken off (a volume's) */
+	/*
+	 * Free blocks a file's data may not take (apfs_fs_map refuses with EDQUOT before it changes anything, and takes
+	 * no more than what is above it): the room the trees' own changes need, a removal's among them. 0: none.
+	 */
+	uint64_t          data_floor;
 	const char       *why;                  /* the last error's reason */
 };
 
@@ -123,6 +155,9 @@ void apfs_w_close(struct apfs_w *w);
 
 /* Block ADDR as the transaction sees it (its own copy if it has one); the pointer stays good until the commit */
 int apfs_w_read(struct apfs_w *w, uint64_t addr, uint8_t **out);
+
+/* ...an object's block: as read from the device, its checksum must be good (EIO otherwise); the transaction's own copy is not checked */
+int apfs_w_read_obj(struct apfs_w *w, uint64_t addr, uint8_t **out);
 
 /* A block allocated for metadata or data: its address, and a zeroed buffer marked to be written */
 int apfs_w_alloc(struct apfs_w *w, uint64_t *addr, uint8_t **out);
@@ -156,15 +191,33 @@ bool apfs_w_queues_full(struct apfs_w *w);
 uint64_t apfs_w_space(struct apfs_w *w);
 
 /*
+ * The container grown to BLOCKS blocks (its device's, when that is more than the container has): its last chunk
+ * filled, chunks added, all free, with their chunk-info blocks, the counts and the free queues' node limits those of a
+ * container made that size, and the internal pool -- three blocks for each chunk and chunk-info block -- moved whole
+ * to the start of what is added, the old one freed. As far as the space manager can say (its chunk-info addresses in
+ * its own object, the pool within one bitmap); not at all when what is added has not the room for the new pool.
+ * A transaction that has changed nothing yet but the bitmaps (apfs_w_open): the commit makes it live, the old size the
+ * live one until then. *NOW: the size from now on. An error: nothing changed.
+ */
+int apfs_w_grow(struct apfs_w *w, uint64_t blocks, uint64_t *now);
+
+/*
  * After a commit: the blocks held for reading again dropped down to KEEP of them, the least lately used first.
  * (Every block is clean after a commit, and nothing holds a pointer into one.)
  */
 void apfs_w_trim(struct apfs_w *w, uint64_t keep);
 
-/* The transaction written and made live; another begun (deferred: its writes left in w->pending) */
+/*
+ * The transaction written and made live; another begun (deferred: its writes left in w->pending). Not deferred, the
+ * descriptor ring is read first: EBUSY, nothing written, when another writer has made a checkpoint live since.
+ */
 int apfs_w_commit(struct apfs_w *w);
 
-/* Deferred commits on or off; a deferred commit's writes taken (NULL: none), written, and said to be done */
+/*
+ * Deferred commits on or off; a deferred commit's writes taken (NULL: none), written, and said to be done. apfs_w_io_write
+ * reads the descriptor ring first, and writes nothing (EBUSY) when another writer has made a checkpoint live since
+ * (struct apfs_wlive).
+ */
 void apfs_w_set_deferred(struct apfs_w *w, bool on);
 struct apfs_wiolist *apfs_w_take_io(struct apfs_w *w);
 int apfs_w_io_write(const struct apfs_dev *dev, uint32_t bs, const struct apfs_wiolist *l);

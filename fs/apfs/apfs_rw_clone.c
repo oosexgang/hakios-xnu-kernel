@@ -33,10 +33,10 @@ rw_clone_node(vnode_t svp, vnode_t dvp, struct componentname *cnp, struct vnode_
 		target = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_NOFAIL);
 	}
 	rw_lock(rm);
-	if ((error = rw_may_change(rm, 0)) != 0 || (error = apfs_fs_stat(&rm->rm_v, src->n_id, &st)) != 0) {
+	if ((error = rw_may_change(rm, 0, true)) != 0 || (error = apfs_fs_stat(&rm->rm_v, src->n_id, &st)) != 0) {
 		goto out;
 	}
-	if (src->n_type == VREG && (error = rw_may_change(rm, (st.alloced - st.sparse) / 4096)) != 0) {
+	if (src->n_type == VREG && (error = rw_may_change(rm, (st.alloced - st.sparse) / 4096, true)) != 0) {
 		goto out;
 	}
 	if (target != NULL && (error = apfs_fs_readlink(&rm->rm_v, src->n_id, target, MAXPATHLEN - 1, &tlen)) != 0) {

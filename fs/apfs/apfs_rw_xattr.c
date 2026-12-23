@@ -79,7 +79,7 @@ apfs_rw_setxattr(struct vnop_setxattr_args *ap)
 		xflags |= APFS_XATTR_REPLACE;
 	}
 	rw_lock(rm);
-	if ((error = rw_may_change(rm, size / 4096 + 1)) == 0) {
+	if ((error = rw_may_change(rm, size / 4096 + 1, true)) == 0) {
 		rw_begin(rm);
 		error = rw_changed(rm, apfs_fs_setxattr(&rm->rm_v, apfs_tnode->n_id, ap->a_name, data, (uint32_t)size, xflags),
 		    "setting an attribute");
@@ -102,7 +102,7 @@ apfs_rw_removexattr(struct vnop_removexattr_args *ap)
 		return ENOATTR;
 	}
 	rw_lock(rm);
-	if ((error = rw_may_change(rm, 0)) == 0) {
+	if ((error = rw_may_change(rm, 0, false)) == 0) {
 		rw_begin(rm);
 		error = rw_changed(rm, apfs_fs_removexattr(&rm->rm_v, apfs_tnode->n_id, ap->a_name), "removing an attribute");
 	}

@@ -13,6 +13,7 @@
 #include <libkern/libkern.h>
 #include <libkern/OSAtomic.h>
 #include <os/atomic_private.h>
+#include <pexpert/pexpert.h>
 #include <mach/vm_param.h>
 #include <sys/attr.h>
 #include <sys/board/storage.h>
@@ -47,6 +48,7 @@
 #define APFS_RW_KEEP_BLOCKS     16384           /* metadata blocks kept in memory between transactions (64 MB) */
 #define APFS_RW_DIRTY_MAX       4096            /* blocks a transaction may have changed before it is committed */
 #define APFS_RW_RESERVE         512             /* blocks an operation must find free (its metadata's worst case) */
+#define APFS_RW_REMOVE_MIN      128             /* ... but one that only takes away or renames: see rw_need() */
 #define APFS_RW_MAX_XATTR       (16u << 20)
 #define APFS_RW_IO_MAX          (1u << 20)      /* one device request */
 
@@ -79,10 +81,14 @@ struct apfs_rwmount {
 	uint64_t             rm_dirty_at;       /* since (mach_absolute_time): the first of them */
 	bool                 rm_commit_now;     /* it has grown too big to wait for its age */
 	bool                 rm_broken;         /* half of an operation is in it: never committed */
+	bool                 rm_full_said;      /* "full" logged once */
+	uint64_t             rm_promised;       /* blocks write(2) let through that no page-out has allocated yet */
 	const char          *rm_broken_why;
 	bool                 rm_stopping;
 	bool                 rm_committer_on;
 	struct apfs_rwnode **rm_hash;
+	struct apfs_rwnode  *rm_written;        /* (rm_nlock) the nodes written to or grown since the last commit */
+	uint64_t             rm_n_ordered;      /* their pushes ahead of a commit */
 	uint32_t             rm_mount_time, rm_last_mtime;
 	uint64_t             rm_commits, rm_commit_us, rm_commit_us_max, rm_ops, rm_fsyncs, rm_purged;
 	/* where the time goes (microseconds, counts): kern.apfs_rw */
@@ -111,6 +117,8 @@ struct apfs_rwnode {
 	uint32_t             n_state;
 	bool                 n_orphan;          /* its last name gone while it had this vnode: purged when that goes */
 	bool                 n_gone;            /* no inode any more */
+	bool                 n_written;         /* (rm_nlock) on rm_written, by n_wnext: see rw_push_written() */
+	struct apfs_rwnode  *n_wnext;
 	/*
 	 * Where its blocks are, the last few runs VNOP_BLOCKMAP found (pblk 0: a hole), under rm_map_spin: the page
 	 * cache's I/O finds them without the mount's lock. Dropped whenever the extents change other than by a
@@ -141,7 +149,9 @@ void rw_lock_shared(struct apfs_rwmount *rm);
 void rw_unlock_shared(struct apfs_rwmount *rm);
 void rw_begin(struct apfs_rwmount *rm);
 int rw_changed(struct apfs_rwmount *rm, int error, const char *what);
-int rw_may_change(struct apfs_rwmount *rm, uint64_t blocks);
+int rw_may_change(struct apfs_rwmount *rm, uint64_t blocks, bool grows);
+uint64_t rw_keep(struct apfs_rwmount *rm);              /* blocks kept free from all but the superuser's writes */
+uint64_t rw_free_said(struct apfs_rwmount *rm, bool su); /* what statfs says free: to anybody, or to the superuser */
 int rw_vget(struct apfs_rwmount *rm, uint64_t id, vnode_t dvp, struct componentname *cnp, vnode_t *vpp);
 uint32_t rw_attr_from(struct vnode_attr *vap, enum vtype type, uint32_t dir_pclass, struct apfs_fs_attr *a);
 int rw_make(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, struct vnode_attr *vap, enum vtype type, const char *target);

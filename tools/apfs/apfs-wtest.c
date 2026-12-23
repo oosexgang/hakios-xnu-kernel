@@ -15,9 +15,22 @@
  *                               files removed while "open" (orphans) and purged later; the contents and attributes
  *                               read back through the writer's own reading at the end, then IMAGE.census and
  *                               IMAGE.xattrs as for ops
+ *   apfs-wtest floor IMAGE      the data floor (apfs_w's DATA_FLOOR, 200 blocks under what is free): a file grown
+ *                               16 blocks at a time by apfs_fs_map until it is refused -- with EDQUOT, the data
+ *                               stopped at the floor, nothing half changed (the transaction commits); a block it has
+ *                               still mapped there; then the file removed and committed, the space back
  *   apfs-wtest repack IMAGE     every B-tree node of the image taken apart and put together again
  *                               (apfs_enode_load / apfs_enode_store), its checksum made anew, written back in place:
  *                               apfsck must find the image as sound as before
+ *   apfs-wtest twowriters IMAGE [ROUNDS] [direct]  two writers of the image at once (two runs of the machine on one
+ *                               file): in turns a file each and a commit (deferred, as the kernel's, unless direct);
+ *                               the second to commit after the other must be refused and write nothing, the first's
+ *                               files all read back
+ *   apfs-wtest walk IMAGE       every record of the volume's trees and the container's object map read through the
+ *                               writer's own reading (its checks of every node), a count for each or why it stopped;
+ *                               the image is not written
+ *   apfs-wtest purge IMAGE      what a mount after a crash does: the orphans purged and committed; one whose records do
+ *                               not read left where it is, nothing of it changed (said on stderr)
  *
  * Built by tools/apfs/build-wtest.sh from the kernel's own files.
  */
@@ -815,17 +828,6 @@ i2_drop(int i)
 	memset(&I2[i], 0, sizeof(I2[i]));
 }
 
-static int
-n2_find(int parent, const char *name)
-{
-	for (int n = 0; n < N_MAX; n++) {
-		if (N2[n].used && N2[n].parent == parent && strcmp(N2[n].name, name) == 0) {
-			return n;
-		}
-	}
-	return -1;
-}
-
 /* a name gone from the model: its inode's count, and the inode with it if that was the last (unless kept) */
 static void
 n2_remove(int n, bool keep)
@@ -1324,6 +1326,408 @@ cmd_ops2(const char *path, int n, uint32_t seed, int per)
 	return 0;
 }
 
+static int
+cmd_floor(const char *path)
+{
+	static struct apfs_w w;
+	static struct apfs_wvol v;
+	uint64_t id, p, run, space0, floor, lblk = 0, data_low = ~0ULL;
+	int err;
+
+	if (open_w(path, &w) != 0 || (err = apfs_wvol_open(&w, 0, &v)) != 0) {
+		return 1;
+	}
+	v.now = 1764400000ull * 1000000000ull;
+	if ((err = apfs_fs_create(&v, APFS_ROOT_DIR_INO_NUM, "floor", 0644, &id)) != 0) {
+		fprintf(stderr, "create: %d (%s)\n", err, w.why ? w.why : "");
+		return 1;
+	}
+	space0 = apfs_w_space(&w);
+	if (space0 < 1000) {
+		fprintf(stderr, "floor: the image has %llu blocks free, too few\n", (unsigned long long)space0);
+		return 1;
+	}
+	floor = w.data_floor = space0 - 200;
+	for (;;) {
+		const uint64_t before = apfs_w_space(&w);
+
+		err = apfs_fs_map(&v, id, lblk, 16, true, &p, &run);
+		if (err == EDQUOT) {
+			break;
+		}
+		if (err != 0 || p == 0 || run == 0) {
+			fprintf(stderr, "floor: map at %llu: %d (%s), block %llu, run %llu\n", (unsigned long long)lblk, err,
+			    w.why ? w.why : "", (unsigned long long)p, (unsigned long long)run);
+			return 1;
+		}
+		/* (what the data took: the free count less what the trees' nodes took meanwhile, at most) */
+		if (before - run < floor) {
+			fprintf(stderr, "floor: %llu blocks at %llu with %llu free: under the floor %llu\n",
+			    (unsigned long long)run, (unsigned long long)lblk, (unsigned long long)before,
+			    (unsigned long long)floor);
+			return 1;
+		}
+		data_low = before - run;
+		lblk += run;
+	}
+	if (apfs_w_space(&w) > floor) {
+		fprintf(stderr, "floor: refused with %llu free, above the floor %llu\n", (unsigned long long)apfs_w_space(&w),
+		    (unsigned long long)floor);
+		return 1;
+	}
+	if ((err = apfs_fs_map(&v, id, 0, 1, true, &p, &run)) != 0 || p == 0) {
+		fprintf(stderr, "floor: the first block, at the floor: %d, block %llu\n", err, (unsigned long long)p);
+		return 1;
+	}
+	if ((err = apfs_fs_written(&v, id, lblk * BS)) != 0 || (err = apfs_wvol_flush(&v)) != 0 ||
+	    (err = apfs_w_commit(&w)) != 0) {
+		fprintf(stderr, "floor: commit after the refusal: %d (%s)\n", err, w.why ? w.why : "");
+		return 1;
+	}
+	apfs_wvol_close(&v);
+	if ((err = apfs_wvol_open(&w, 0, &v)) != 0 || (err = apfs_fs_unlink(&v, APFS_ROOT_DIR_INO_NUM, "floor")) != 0 ||
+	    (err = apfs_wvol_flush(&v)) != 0 || (err = apfs_w_commit(&w)) != 0 || (err = apfs_w_commit(&w)) != 0) {
+		fprintf(stderr, "floor: the removal at the floor: %d (%s)\n", err, w.why ? w.why : "");
+		return 1;
+	}
+	const uint64_t after = apfs_w_space(&w);
+
+	printf("floor: %llu blocks free, floor %llu: %llu blocks of data, the lowest it left %llu; removed: %llu free\n",
+	    (unsigned long long)space0, (unsigned long long)floor, (unsigned long long)lblk, (unsigned long long)data_low,
+	    (unsigned long long)after);
+	apfs_wvol_close(&v);
+	apfs_w_close(&w);
+	close(fd_dev);
+	return after + 64 < space0 ? 1 : 0;
+}
+
+/* The container grown to BLOCKS (0: to the image's size) and committed */
+static int
+cmd_grow(const char *path, uint64_t blocks)
+{
+	static struct apfs_w w;
+	uint64_t was, now;
+	int err;
+
+	if (open_w(path, &w) != 0) {
+		return 1;
+	}
+	was = w.block_count;
+	if (blocks == 0) {
+		blocks = (uint64_t)lseek(fd_dev, 0, SEEK_END) / BS;
+	}
+	if ((err = apfs_w_grow(&w, blocks, &now)) != 0) {
+		fprintf(stderr, "grow: %d (%s)\n", err, w.why ? w.why : "");
+		return 1;
+	}
+	if (now != was && (err = apfs_w_commit(&w)) != 0) {
+		fprintf(stderr, "grow: commit: %d (%s)\n", err, w.why ? w.why : "");
+		return 1;
+	}
+	printf("grow: %llu blocks, %llu asked, %llu now; %llu free, pool %llu blocks at %llu\n", (unsigned long long)was,
+	    (unsigned long long)blocks, (unsigned long long)now, (unsigned long long)apfs_w_space(&w),
+	    (unsigned long long)((struct apfs_spaceman_phys *)(void *)w.sm)->sm_ip_block_count,
+	    (unsigned long long)((struct apfs_spaceman_phys *)(void *)w.sm)->sm_ip_base);
+	apfs_w_close(&w);
+	close(fd_dev);
+	return 0;
+}
+
+/*
+ * The volume filled with FILES files' blocks (mapped, not written) down to a floor, committing whenever the free queues
+ * say so, as the kernel does; then the files removed, and committed until everything is back: the free count as at the
+ * start, every chunk's bitmap changed on the way and given back over several transactions
+ */
+static int
+cmd_fill(const char *path, int files)
+{
+	static struct apfs_w w;
+	static struct apfs_wvol v;
+	uint64_t ids[64], sizes[64] = { 0 }, space0, maxmoves = 0, commits = 0, mapped = 0;
+	int err, f = 0;
+	bool full = false;
+
+	if (files < 1 || files > 64 || open_w(path, &w) != 0 || (err = apfs_wvol_open(&w, 0, &v)) != 0) {
+		return 1;
+	}
+	v.now = 1764400000ull * 1000000000ull;
+	space0 = apfs_w_space(&w);
+	w.data_floor = 4096;
+	for (f = 0; f < files; f++) {
+		char name[32];
+
+		snprintf(name, sizeof(name), "fill-%02d", f);
+		if ((err = apfs_fs_create(&v, APFS_ROOT_DIR_INO_NUM, name, 0644, &ids[f])) != 0) {
+			fprintf(stderr, "fill: create: %d (%s)\n", err, w.why ? w.why : "");
+			return 1;
+		}
+	}
+	for (f = 0; !full; f = (f + 1) % files) {
+		uint64_t p, run;
+
+		err = apfs_fs_map(&v, ids[f], sizes[f], 4096, true, &p, &run);
+		if (err == EDQUOT || err == ENOSPC) {
+			full = true;
+		} else if (err != 0 || run == 0) {
+			fprintf(stderr, "fill: map: %d (%s)\n", err, w.why ? w.why : "");
+			return 1;
+		} else {
+			sizes[f] += run;
+			mapped += run;
+		}
+		maxmoves = w.moves > maxmoves ? w.moves : maxmoves;
+		if (full || apfs_w_queues_full(&w)) {
+			for (int k = 0; k < files; k++) {
+				if ((err = apfs_fs_written(&v, ids[k], sizes[k] * BS)) != 0) {
+					fprintf(stderr, "fill: written: %d (%s)\n", err, w.why ? w.why : "");
+					return 1;
+				}
+			}
+			if ((err = apfs_wvol_flush(&v)) != 0 || (err = apfs_w_commit(&w)) != 0) {
+				fprintf(stderr, "fill: commit with %llu moves: %d (%s)\n", (unsigned long long)w.moves, err,
+				    w.why ? w.why : "");
+				return 1;
+			}
+			commits++;
+			apfs_wvol_close(&v);
+			if ((err = apfs_wvol_open(&w, 0, &v)) != 0) {
+				return 1;
+			}
+			v.now = 1764400000ull * 1000000000ull + commits;
+		}
+	}
+	printf("fill: %llu blocks free, %llu mapped in %d files, %llu commits, at most %llu moves; %llu free\n",
+	    (unsigned long long)space0, (unsigned long long)mapped, files, (unsigned long long)commits,
+	    (unsigned long long)maxmoves, (unsigned long long)apfs_w_space(&w));
+	commits = 0;
+	for (f = 0; f < files; f++) {
+		char name[32];
+
+		snprintf(name, sizeof(name), "fill-%02d", f);
+		if ((err = apfs_fs_unlink(&v, APFS_ROOT_DIR_INO_NUM, name)) != 0) {
+			fprintf(stderr, "fill: unlink: %d (%s)\n", err, w.why ? w.why : "");
+			return 1;
+		}
+	}
+	for (int i = 0; i < 200 && (w.fq[APFS_SFQ_MAIN].count != 0 || i < 2); i++) {
+		if ((err = apfs_wvol_flush(&v)) != 0 || (err = apfs_w_commit(&w)) != 0) {
+			fprintf(stderr, "fill: commit after the removal: %d (%s)\n", err, w.why ? w.why : "");
+			return 1;
+		}
+		commits++;
+		apfs_wvol_close(&v);
+		if ((err = apfs_wvol_open(&w, 0, &v)) != 0) {
+			return 1;
+		}
+	}
+	const uint64_t after = apfs_w_space(&w);
+
+	printf("fill: removed: %llu commits; %llu free, %u entries left in the main queue\n", (unsigned long long)commits,
+	    (unsigned long long)after, w.fq[APFS_SFQ_MAIN].count);
+	apfs_wvol_close(&v);
+	apfs_w_close(&w);
+	close(fd_dev);
+	return after + 64 < space0 ? 1 : 0;
+}
+
+/* (twowriters) what file ROUND of writer WHO holds: its length and its bytes */
+static uint64_t
+tw_size(int who, int round)
+{
+	return 3000 + (uint64_t)(who * 7919 + round * 104729) % 60000;
+}
+
+static uint8_t
+tw_byte(int who, int round, uint64_t at)
+{
+	return (uint8_t)((at * 131 + (uint64_t)who * 17 + (uint64_t)round * 29) >> 3);
+}
+
+/* A file of writer WHO made in its volume, the transaction committed as the kernel commits (DEFER: its writes after) */
+static int
+tw_round(struct apfs_w *w, const struct apfs_dev *dev, bool defer, int who, int round)
+{
+	static struct apfs_wvol v;
+	static uint8_t data[64000];
+	struct apfs_wiolist *l;
+	char name[32];
+	uint64_t id, size = tw_size(who, round);
+	int err;
+
+	if ((err = apfs_wvol_open(w, 0, &v)) != 0) {
+		return err;
+	}
+	v.now = 1764400000ull * 1000000000ull + (uint64_t)round;
+	for (uint64_t b = 0; b < size; b++) {
+		data[b] = tw_byte(who, round, b);
+	}
+	snprintf(name, sizeof(name), "w%d-%03d", who, round);
+	if ((err = apfs_fs_create(&v, APFS_ROOT_DIR_INO_NUM, name, 0644, &id)) != 0 ||
+	    (err = apfs_fs_write(&v, id, 0, data, size)) != 0 || (err = apfs_wvol_flush(&v)) != 0 ||
+	    (err = apfs_w_commit(w)) != 0) {
+		apfs_wvol_close(&v);
+		return err;
+	}
+	apfs_wvol_close(&v);
+	if (!defer) {
+		return 0;
+	}
+	l = apfs_w_take_io(w);
+	err = l != NULL ? apfs_w_io_write(dev, w->bs, l) : 0;
+	apfs_w_io_done(w, l, err);
+	return err;
+}
+
+/*
+ * Two writers of one container at once, as two runs of the machine on the same file would be: each opens the live
+ * checkpoint, then in turns each makes a file and commits (DEFER: as the kernel does, the writes through
+ * apfs_w_io_write). The second to commit after another's commit must be refused (EBUSY), and its commit write nothing:
+ * the first goes on, none of the refused one's files is there, and the first's read back as written -- but for those
+ * of the rounds in which the other still wrote: a file's data goes to the device as it is written, before any commit,
+ * and the two take the same free blocks. That only a lock on the device keeps from happening (the machine's
+ * launcher takes one); these are counted, not failed. apfsck then judges the image.
+ */
+static int
+cmd_twowriters(const char *path, int rounds, bool defer)
+{
+	static struct apfs_w w[2], r;
+	static struct apfs_wvol v;
+	static uint8_t back[64000];
+	struct apfs_dev dev = { .ctx = NULL, .read = dev_read, .write = dev_write };
+	int refused[2] = { -1, -1 }, err, bad = 0, overwritten = 0;
+
+	if ((fd_dev = open(path, O_RDWR)) < 0) {
+		perror(path);
+		return 1;
+	}
+	dev.size = (uint64_t)lseek(fd_dev, 0, SEEK_END);
+	for (int k = 0; k < 2; k++) {
+		if ((err = apfs_w_open(&w[k], &dev)) != 0) {
+			fprintf(stderr, "twowriters: open %d: %d (%s)\n", k, err, w[k].why ? w[k].why : "");
+			return 1;
+		}
+		apfs_w_set_deferred(&w[k], defer);
+	}
+	for (int round = 0; round < rounds; round++) {
+		for (int k = 0; k < 2; k++) {
+			if (refused[k] >= 0) {
+				continue;
+			}
+			err = tw_round(&w[k], &dev, defer, k, round);
+			if (err == EBUSY) {
+				refused[k] = round;
+			} else if (err != 0) {
+				fprintf(stderr, "twowriters: writer %d, round %d: %d (%s)\n", k, round, err, w[k].why ? w[k].why : "");
+				return 1;
+			}
+		}
+	}
+	apfs_w_close(&w[0]);
+	apfs_w_close(&w[1]);
+	if (refused[0] != -1 || refused[1] != 0) {
+		fprintf(stderr, "twowriters: the first writer refused at round %d, the second at %d (-1: never): the second's "
+		    "first commit, after the first's, must be refused, the first never\n", refused[0], refused[1]);
+		bad++;
+	}
+	/* what is there: the first's files, whole; none of the second's */
+	if ((err = apfs_w_open(&r, &dev)) != 0 || (err = apfs_wvol_open(&r, 0, &v)) != 0) {
+		fprintf(stderr, "twowriters: the image does not open after: %d (%s)\n", err, r.why ? r.why : "");
+		return 1;
+	}
+	for (int k = 0; k < 2; k++) {
+		for (int round = 0; round < rounds; round++) {
+			const bool kept = refused[k] < 0 || round < refused[k];
+			char name[32];
+			uint64_t id, got = 0, size = tw_size(k, round);
+			uint8_t dtype;
+
+			snprintf(name, sizeof(name), "w%d-%03d", k, round);
+			err = apfs_fs_lookup(&v, APFS_ROOT_DIR_INO_NUM, name, strlen(name), &id, &dtype);
+			if (k == 1 && err != ENOENT) {
+				fprintf(stderr, "twowriters: %s, the second writer's: %d, not ENOENT\n", name, err);
+				bad++;
+				continue;
+			}
+			if (k == 1 || !kept) {
+				continue;
+			}
+			if (err != 0 || (err = apfs_fs_read(&v, id, 0, back, size, &got)) != 0 || got != size) {
+				fprintf(stderr, "twowriters: %s: %d (%s), %llu of %llu bytes\n", name, err, r.why ? r.why : "",
+				    (unsigned long long)got, (unsigned long long)size);
+				bad++;
+				continue;
+			}
+			for (uint64_t b = 0; b < size; b++) {
+				if (back[b] != tw_byte(k, round, b)) {
+					/* (the other's data, written while it still wrote: what only a lock prevents) */
+					if (refused[1] >= 0 && round <= refused[1]) {
+						overwritten++;
+						break;
+					}
+					fprintf(stderr, "twowriters: %s: byte %llu is not what was written\n", name, (unsigned long long)b);
+					bad++;
+					break;
+				}
+			}
+		}
+	}
+	apfs_wvol_close(&v);
+	apfs_w_close(&r);
+	close(fd_dev);
+	printf("twowriters: %d rounds%s; the second writer refused at round %d; %d files written over by its data before "
+	    "that; %d wrong\n", rounds, defer ? " (deferred)" : "", refused[1], overwritten, bad);
+	return bad != 0;
+}
+
+static int
+walk_cb(void *ctx, const uint8_t *key, uint32_t klen, const uint8_t *val, uint32_t vlen)
+{
+	(void)key;
+	(void)klen;
+	(void)val;
+	(void)vlen;
+	(*(uint64_t *)ctx)++;
+	return 0;
+}
+
+static int
+cmd_walk(const char *path)
+{
+	static struct apfs_w w;
+	static struct apfs_wvol v;
+	struct {
+		const char *name;
+		struct apfs_wtree *t;
+	} trees[] = { { "container object map", &v.nx_omap }, { "volume object map", &v.omap }, { "file system", &v.fs },
+		      { "extent references", &v.extref } };
+	int err, bad = 0;
+
+	if (open_w(path, &w) != 0) {
+		return 1;
+	}
+	if ((err = apfs_wvol_open(&w, 0, &v)) != 0) {
+		fprintf(stderr, "walk: the volume: %d (%s)\n", err, w.why ? w.why : "");
+		return 1;
+	}
+	for (size_t i = 0; i < sizeof(trees) / sizeof(trees[0]); i++) {
+		uint64_t n = 0;
+
+		w.why = NULL;
+		err = apfs_bt_walk(trees[i].t, NULL, 0, NULL, 0, walk_cb, &n);
+		if (err != 0) {
+			printf("walk: %s: %llu records, then %s (%s)\n", trees[i].name, (unsigned long long)n, strerror(err),
+			    w.why ? w.why : "");
+		} else {
+			printf("walk: %s: %llu records\n", trees[i].name, (unsigned long long)n);
+		}
+		bad += err != 0;
+	}
+	apfs_wvol_close(&v);
+	apfs_w_close(&w);
+	close(fd_dev);
+	return bad != 0;
+}
+
 static struct apfs_wvol purge_v;
 
 static int
@@ -1360,8 +1764,14 @@ cmd_purge(const char *path)
 int
 main(int argc, char **argv)
 {
+	if (argc == 3 && strcmp(argv[1], "walk") == 0) {
+		return cmd_walk(argv[2]);
+	}
 	if (argc >= 3 && strcmp(argv[1], "purge") == 0) {
 		return cmd_purge(argv[2]);
+	}
+	if (argc >= 3 && strcmp(argv[1], "twowriters") == 0) {
+		return cmd_twowriters(argv[2], argc > 3 ? atoi(argv[3]) : 8, !(argc > 4 && strcmp(argv[4], "direct") == 0));
 	}
 	if (argc >= 5 && strcmp(argv[1], "ops2") == 0) {
 		return cmd_ops2(argv[2], atoi(argv[3]), (uint32_t)atoi(argv[4]), argc > 5 ? atoi(argv[5]) : 10);
@@ -1377,6 +1787,15 @@ main(int argc, char **argv)
 	}
 	if (argc >= 3 && strcmp(argv[1], "commit") == 0) {
 		return cmd_commit(argv[2], argc > 3 ? atoi(argv[3]) : 1);
+	}
+	if (argc >= 3 && strcmp(argv[1], "grow") == 0) {
+		return cmd_grow(argv[2], argc > 3 ? strtoull(argv[3], NULL, 0) : 0);
+	}
+	if (argc >= 3 && strcmp(argv[1], "fill") == 0) {
+		return cmd_fill(argv[2], argc > 3 ? atoi(argv[3]) : 4);
+	}
+	if (argc == 3 && strcmp(argv[1], "floor") == 0) {
+		return cmd_floor(argv[2]);
 	}
 	if (argc == 3 && strcmp(argv[1], "repack") == 0) {
 		return cmd_repack(argv[2]);

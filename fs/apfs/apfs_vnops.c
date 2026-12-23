@@ -706,10 +706,18 @@ apfs_vnop_read(struct vnop_read_args *ap)
 	return error;
 }
 
+/* (osfmk/arm/pmap: the physical aperture, one linear map of all of the memory) */
+extern vm_map_address_t phystokv(uint64_t pa);
+
 /*
  * Page in.  Everything goes through apfs_read_file rather than the cluster layer: a
  * compressed file has no block mapping at all, and a plain one is read out of the extents
  * just as cheaply here.
+ *
+ * The pages are written where the physical aperture has them, a run of them that follow each
+ * other in memory at a time, not through a mapping of the UPL in the kernel's map: on arch/um
+ * every page of a kernel mapping is a host mmap() to make and another to take away, made with
+ * the kernel pmap's lock held, which every other mapping of the kernel's then waits for.
  */
 static int
 apfs_vnop_pagein(struct vnop_pagein_args *ap)
@@ -720,7 +728,7 @@ apfs_vnop_pagein(struct vnop_pagein_args *ap)
 	upl_offset_t upl_offset = ap->a_pl_offset;
 	off_t offset = ap->a_f_offset;
 	struct apfs_inode ino;
-	vm_offset_t address = 0;
+	upl_page_info_t *pl = NULL;
 	uint64_t size = 0;
 	uint64_t t0 = apfs_ticks();
 	struct apfs_lock_proc *lp = NULL;
@@ -736,7 +744,7 @@ apfs_vnop_pagein(struct vnop_pagein_args *ap)
 	} else {
 		ino = APFS_VP(vp)->an_ino;
 		size = APFS_VP(vp)->an_size;
-		if (ubc_upl_map(upl, &address) != KERN_SUCCESS) {
+		if ((pl = ubc_upl_pageinfo(upl)) == NULL) {
 			error = ENOMEM;
 		}
 	}
@@ -763,43 +771,61 @@ apfs_vnop_pagein(struct vnop_pagein_args *ap)
 		}
 	}
 	end = offset + (off_t)ap->a_size;
-	for (at = offset; at < end;) {
-		uint8_t *dst = (uint8_t *)address + upl_offset + (at - offset);
-		size_t want, got = 0;
+	for (at = offset; at < end && error == 0;) {
+		/* the pages from here on that follow each other in memory */
+		const int first = (int)((upl_offset + (at - offset)) / PAGE_SIZE);
+		const ppnum_t pn = upl_phys_page(pl, first);
+		const off_t run_at = at;
+		off_t run_end = at + PAGE_SIZE;
+		uint8_t *run;
 
-		if ((uint64_t)at >= size) {
-			bzero(dst, (size_t)(end - at));         /* past the end of the file */
+		if (pn == 0) {
+			error = EIO;                            /* (a page the UPL does not have: cannot happen) */
 			break;
 		}
-		want = (size_t)MIN(end - at, (off_t)(size - (uint64_t)at));
-		os_atomic_inc(&am->am_nx.requests, relaxed);
-		apfs_lock(am);
-		if (at == offset) {
-			lp = lock_proc(am);
-			lp->pagein_calls++;
-			lp->pagein_bytes += ap->a_size;
+		while (run_end < end && upl_phys_page(pl, first + (int)((run_end - at) / PAGE_SIZE)) ==
+		    pn + (ppnum_t)((run_end - at) / PAGE_SIZE)) {
+			run_end += PAGE_SIZE;
 		}
-		error = apfs_read_file(&am->am_vol, &ino, &APFS_VP(vp)->an_cf, (uint64_t)at,
-		    dst, want, &got);
-		apfs_unlock(am);
-		os_atomic_dec(&am->am_nx.requests, relaxed);
-		if (error) {
-			break;
-		}
-		if (got == 0) {
-			bzero(dst, (size_t)(end - at));
-			break;
-		}
-		at += got;
-		/* the last page of the file: zero what lies past its end */
-		if ((uint64_t)at >= size && at < end) {
-			bzero((uint8_t *)address + upl_offset + (at - offset),
-			    (size_t)(end - at));
-			break;
+		run = (uint8_t *)phystokv(ptoa_64(pn));
+		for (; at < run_end;) {
+			size_t want, got = 0;
+
+			if ((uint64_t)at >= size) {
+				bzero(run + (at - run_at), (size_t)(run_end - at));     /* past the end of the file */
+				at = run_end;
+				break;
+			}
+			want = (size_t)MIN(run_end - at, (off_t)(size - (uint64_t)at));
+			os_atomic_inc(&am->am_nx.requests, relaxed);
+			apfs_lock(am);
+			if (lp == NULL) {
+				lp = lock_proc(am);
+				lp->pagein_calls++;
+				lp->pagein_bytes += ap->a_size;
+			}
+			error = apfs_read_file(&am->am_vol, &ino, &APFS_VP(vp)->an_cf, (uint64_t)at,
+			    run + (at - run_at), want, &got);
+			apfs_unlock(am);
+			os_atomic_dec(&am->am_nx.requests, relaxed);
+			if (error) {
+				break;
+			}
+			if (got == 0) {
+				bzero(run + (at - run_at), (size_t)(run_end - at));
+				at = run_end;
+				break;
+			}
+			at += got;
+			/* the last page of the file: zero what lies past its end */
+			if ((uint64_t)at >= size && at < run_end) {
+				bzero(run + (at - run_at), (size_t)(run_end - at));
+				at = run_end;
+				break;
+			}
 		}
 	}
 
-	ubc_upl_unmap(upl);
 	/* (the counts: without the lock, which would be taken for nothing else) */
 	if (lp != NULL) {
 		os_atomic_add(&lp->pagein_ticks, apfs_ticks() - t0, relaxed);

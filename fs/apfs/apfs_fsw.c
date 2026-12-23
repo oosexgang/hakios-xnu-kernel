@@ -345,8 +345,12 @@ ino_load(struct apfs_wvol *v, uint64_t id, struct ino *i)
 	if ((i->val = apfs_alloc(v->w->bs)) == NULL) {
 		return ENOMEM;
 	}
-	if ((err = apfs_bt_get(&v->fs, &key, 8, i->val, v->w->bs, &i->len)) != 0 ||
-	    (err = (i->len > v->w->bs ? EIO : ino_parse(i))) != 0) {
+	/* (a tree that does not read says why itself) */
+	if ((err = apfs_bt_get(&v->fs, &key, 8, i->val, v->w->bs, &i->len)) != 0) {
+		ino_free(v, i);
+		return err;
+	}
+	if ((err = (i->len > v->w->bs ? EIO : ino_parse(i))) != 0) {
 		ino_free(v, i);
 		return err == EIO ? fail(v, EIO, "an inode record that does not hold together") : err;
 	}
@@ -1049,6 +1053,12 @@ stream_fill(struct apfs_wvol *v, struct stream *s, uint64_t lblk, uint64_t want,
 	hs = h.logical / bs;
 	he = (h.logical + h.length) / bs;
 	n = MIN(want, he - lblk);
+	if (v->w->data_floor != 0) {
+		const uint64_t room = apfs_w_space(v->w);
+
+		/* (not below the floor: apfs_fs_map saw that there is something above it) */
+		n = MIN(n, room > v->w->data_floor ? room - v->w->data_floor : 1);
+	}
 	while ((err = apfs_w_alloc_run(v->w, n, &p)) == ENOSPC && n > 1) {
 		n = (n + 1) / 2;
 	}
@@ -1272,6 +1282,17 @@ apfs_fs_map(struct apfs_wvol *v, uint64_t id, uint64_t lblk, uint64_t want, bool
 		*pblk = e.phys == 0 ? 0 : e.phys + (lblk * bs - e.logical) / bs;
 		*run = MIN(want, (e.logical + e.length) / bs - lblk);
 		return 0;
+	}
+	if (v->w->data_floor != 0 && apfs_w_space(v->w) <= v->w->data_floor) {
+		struct apfs_fs_inode st;
+
+		/* blocks to be found, and only the floor's free: refused before anything changes (an error that is clean) */
+		if ((err = apfs_fs_stat(v, id, &st)) != 0) {
+			return err;
+		}
+		if (extent_at(v, st.stream, lblk * bs, &e) != 0 || e.phys == 0) {
+			return EDQUOT;
+		}
 	}
 	op_begin(v);
 	if ((err = ino_load(v, id, &i)) != 0) {

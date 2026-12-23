@@ -147,7 +147,8 @@ int apfs_fs_rename(struct apfs_wvol *v, uint64_t sparent, const char *sname, siz
 /*
  * Where block LBLK of regular file ID's contents is: *PBLK its block in the container (0: a hole, or past the
  * allocated end), *RUN how many blocks from there on lie one after another, at most WANT. With ALLOC, a hole or
- * what is past the end gets blocks (at most WANT, as many as lie together): for a write that follows.
+ * what is past the end gets blocks (at most WANT, as many as lie together): for a write that follows. Not below the
+ * container's data floor (apfs_w's DATA_FLOOR): with only that free, EDQUOT, and nothing changed.
  */
 int apfs_fs_map(struct apfs_wvol *v, uint64_t id, uint64_t lblk, uint64_t want, bool alloc, uint64_t *pblk,
     uint64_t *run);

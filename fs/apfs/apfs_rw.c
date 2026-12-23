@@ -252,6 +252,7 @@ rw_clean_error(int error)
 	case EPERM:
 	case ERANGE:
 	case EROFS:
+	case EDQUOT:            /* (apfs_fs_map: only the data floor free) */
 		return true;
 	default:
 		return false;
@@ -294,17 +295,66 @@ rw_changed(struct apfs_rwmount *rm, int error, const char *what)
 static int rw_push_cb(vnode_t vp, void *arg);
 
 /*
- * May an operation change the volume now, with BLOCKS of data besides? Called with the lock held exclusive, returns
- * with it so; when the transaction must be committed first (to give back what it freed, or because it has grown),
- * the lock is let go of meanwhile.
+ * Room, and who may use it. APFS is written by copying: a removal too needs free blocks, for the tree nodes it changes,
+ * and gives back its own only once committed; a volume let fill to the last block can take nothing away any more,
+ * not even mount (the orphans a run left purged at the mount), and iOS lives on with /private/var in memory. So:
+ *   - what may make the volume hold more (a name or a file made, a write, a copy, an extended attribute) leaves
+ *     KEEP free besides its own worst case (APFS_RW_RESERVE): 1 % of the volume, 8 to 64 MB -- unless the
+ *     superuser's, as UFS keeps its minfree: iOS's boot tasks are, and one that cannot write (tzinit) is a panic;
+ *     and counts the blocks earlier writes have been promised, which their pages take only as they go out
+ *     (rw_promised);
+ *   - what takes away, renames or changes attributes needs only APFS_RW_REMOVE_MIN: on a volume that is full it
+ *     goes on, a commit between whenever that is short, giving back what it takes away;
+ *   - the pages' own allocation (VNOP_BLOCKMAP, page-outs -- a mapping written to has passed no check) never takes
+ *     the last APFS_RW_RESERVE (apfs_w's data floor);
+ *   - and statfs says free what the first may use (f_bavail; f_bfree the superuser's), so that iOS sees the volume
+ *     full where its writes would be refused, and makes room as it does on a phone (dirs_cleaner's trash goes below
+ *     5 % free, 256 MB at least);
+ *   - a volume found at the mount with less than KEEP free has dirs_cleaner's trash emptied first (rw_empty_trash).
+ */
+uint64_t
+rw_keep(struct apfs_rwmount *rm)
+{
+	return MIN(MAX(rm->rm_w.block_count / 100, 2048), 16384);
+}
+
+/*
+ * Free blocks an operation needs, with BLOCKS of data besides: one that may make the volume hold more (GROWS) or not;
+ * the superuser's (SU) may have KEEP too
+ */
+static uint64_t
+rw_need_as(struct apfs_rwmount *rm, uint64_t blocks, bool grows, bool su)
+{
+	return grows ? APFS_RW_RESERVE + (su ? 0 : rw_keep(rm)) + rm->rm_promised + blocks : APFS_RW_REMOVE_MIN;
+}
+
+static uint64_t
+rw_need(struct apfs_rwmount *rm, uint64_t blocks, bool grows)
+{
+	return rw_need_as(rm, blocks, grows, grows && kauth_cred_issuser(kauth_cred_get()));
+}
+
+/* What statfs says free (the lock held, either way): to anybody, or to the superuser (SU) */
+uint64_t
+rw_free_said(struct apfs_rwmount *rm, bool su)
+{
+	const uint64_t space = apfs_w_space(&rm->rm_w), kept = rw_need_as(rm, 0, true, su);
+
+	return space > kept ? space - kept : 0;
+}
+
+/*
+ * May an operation change the volume now, with BLOCKS of data besides, one that may make it hold more (GROWS) or not?
+ * Called with the lock held exclusive, returns with it so; when the transaction must be committed first (to give back
+ * what it freed, or because it has grown), the lock is let go of meanwhile.
  */
 int
-rw_may_change(struct apfs_rwmount *rm, uint64_t blocks)
+rw_may_change(struct apfs_rwmount *rm, uint64_t blocks, bool grows)
 {
 	if (rm->rm_broken) {
 		return EROFS;
 	}
-	if (apfs_w_space(&rm->rm_w) < APFS_RW_RESERVE + blocks || apfs_w_queues_full(&rm->rm_w) ||
+	if (apfs_w_space(&rm->rm_w) < rw_need(rm, blocks, grows) || apfs_w_queues_full(&rm->rm_w) ||
 	    rm->rm_w.ndirty > 2 * APFS_RW_DIRTY_MAX) {
 		const char *site = rm->rm_hold_site;
 		int error;
@@ -318,11 +368,82 @@ rw_may_change(struct apfs_rwmount *rm, uint64_t blocks)
 		if (rm->rm_broken) {
 			return EROFS;
 		}
-		if (apfs_w_space(&rm->rm_w) < APFS_RW_RESERVE + blocks) {
+		if (apfs_w_space(&rm->rm_w) < rw_need(rm, blocks, grows)) {
+			if (!rm->rm_full_said) {
+				rm->rm_full_said = true;
+				printf("apfs-rw: %s full: %llu blocks free, %llu promised to writes, %llu kept for what takes "
+				    "away\n", vfs_statfs(rm->rm_mp)->f_mntfromname, (unsigned long long)apfs_w_space(&rm->rm_w),
+				    (unsigned long long)rm->rm_promised, (unsigned long long)rw_keep(rm));
+			}
 			return ENOSPC;
 		}
 	}
 	return 0;
+}
+
+/* NODE written to (write(2)) or grown (ftruncate): on rm_written, for the next commit to push its pages first */
+static void
+node_written(struct apfs_rwmount *rm, struct apfs_rwnode *node)
+{
+	lck_mtx_lock(&rm->rm_nlock);
+	if (!node->n_written) {
+		node->n_written = true;
+		node->n_wnext = rm->rm_written;
+		rm->rm_written = node;
+	}
+	lck_mtx_unlock(&rm->rm_nlock);
+}
+
+/* (rm_nlock) NODE off rm_written: its vnode on its way out (vclean pushes its pages itself) */
+static void
+node_unwritten(struct apfs_rwmount *rm, struct apfs_rwnode *node)
+{
+	if (node->n_written) {
+		for (struct apfs_rwnode **pp = &rm->rm_written; *pp != NULL; pp = &(*pp)->n_wnext) {
+			if (*pp == node) {
+				*pp = node->n_wnext;
+				break;
+			}
+		}
+		node->n_written = false;
+	}
+}
+
+/*
+ * The pages of the files written to or grown since the last commit, to the device before a commit closes the
+ * transaction (no lock held). A write(2) or an ftruncate puts the file's new length in the transaction at once,
+ * its blocks only as its pages go out (VNOP_BLOCKMAP): a commit in between -- an fsync of some other file -- would
+ * have the file that long and a hole, and a run that ends there (umk killed with Android, a panic) leaves it so:
+ * zeroes where its bytes were, read back as a cache SpringBoard draws from. Data first, then the metadata that
+ * says where it is (ext4's data=ordered). By fsync's commits, and the periodic one's (PUSH, which pushes every
+ * file anyway); not by rw_may_change()'s, which can come from under a page-out's busy pages.
+ */
+static void
+rw_push_written(struct apfs_rwmount *rm)
+{
+	for (int i = 0; i < 4096; i++) {        /* (the ones written meanwhile, at most this many: then the commit) */
+		struct apfs_rwnode *node;
+		vnode_t vp;
+		uint32_t vid;
+
+		lck_mtx_lock(&rm->rm_nlock);
+		if ((node = rm->rm_written) == NULL) {
+			lck_mtx_unlock(&rm->rm_nlock);
+			return;
+		}
+		rm->rm_written = node->n_wnext;
+		node->n_written = false;
+		vp = node->n_vp;
+		vid = node->n_vid;
+		lck_mtx_unlock(&rm->rm_nlock);
+		if (vp != NULLVP && vnode_getwithvid(vp, vid) == 0) {
+			if (ubc_getsize(vp) != 0) {
+				(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
+			}
+			vnode_put(vp);
+			rm->rm_n_ordered++;
+		}
+	}
 }
 
 /*
@@ -337,14 +458,20 @@ int
 rw_commit(struct apfs_rwmount *rm, bool push)
 {
 	struct apfs_wiolist *l;
-	uint64_t t0, ns;
+	uint64_t t0, ns, promised = 0;
 	int error;
 
 	if (push) {
+		/* (what writes had been promised before every file's pages went out has its blocks now) */
+		rw_lock_shared(rm);
+		promised = rm->rm_promised;
+		rw_unlock_shared(rm);
+		rw_push_written(rm);
 		(void)vnode_iterate(rm->rm_mp, 0, rw_push_cb, NULL);
 	}
 	lck_mtx_lock(&rm->rm_cmtx);
 	rw_lock(rm);
+	rm->rm_promised -= MIN(promised, rm->rm_promised);
 	if (rm->rm_broken || !rm->rm_dirty) {
 		error = rm->rm_broken ? EIO : 0;
 		rw_unlock(rm);
@@ -767,7 +894,7 @@ rw_make(vnode_t dvp, vnode_t *vpp, struct componentname *cnp, struct vnode_attr 
 		return ENAMETOOLONG;
 	}
 	rw_lock(rm);
-	if ((error = rw_may_change(rm, 0)) != 0 || (error = (dir->n_gone ? ENOENT : 0)) != 0 ||
+	if ((error = rw_may_change(rm, 0, true)) != 0 || (error = (dir->n_gone ? ENOENT : 0)) != 0 ||
 	    (error = apfs_fs_stat(&rm->rm_v, dir->n_id, &pst)) != 0) {
 		rw_unlock(rm);
 		return error;
@@ -841,7 +968,7 @@ apfs_rw_remove(struct vnop_remove_args *ap)
 		return EBUSY;
 	}
 	rw_lock(rm);
-	if ((error = rw_may_change(rm, 0)) == 0) {
+	if ((error = rw_may_change(rm, 0, false)) == 0) {
 		rw_begin(rm);
 		/* (the last name of a file: an orphan while its vnode lives -- see apfs_rw_inactive) */
 		uint64_t t0 = mach_absolute_time();
@@ -871,7 +998,7 @@ apfs_rw_rmdir(struct vnop_rmdir_args *ap)
 		return ENOTDIR;
 	}
 	rw_lock(rm);
-	if ((error = rw_may_change(rm, 0)) == 0) {
+	if ((error = rw_may_change(rm, 0, false)) == 0) {
 		rw_begin(rm);
 		error = apfs_fs_remove(&rm->rm_v, dir->n_id, ap->a_cnp->cn_nameptr, (size_t)ap->a_cnp->cn_namelen, false,
 		    &orphaned);
@@ -898,7 +1025,7 @@ apfs_rw_link(struct vnop_link_args *ap)
 		return ENAMETOOLONG;
 	}
 	rw_lock(rm);
-	if ((error = rw_may_change(rm, 0)) == 0) {
+	if ((error = rw_may_change(rm, 0, true)) == 0) {
 		rw_begin(rm);
 		error = (apfs_tnode->n_orphan || apfs_tnode->n_gone || dir->n_gone) ? ENOENT :
 		    apfs_fs_link(&rm->rm_v, apfs_tnode->n_id, dir->n_id, ap->a_cnp->cn_nameptr, (size_t)ap->a_cnp->cn_namelen);
@@ -921,7 +1048,7 @@ rw_rename(vnode_t fdvp, vnode_t fvp, struct componentname *fcnp, vnode_t tdvp, v
 		return ENAMETOOLONG;
 	}
 	rw_lock(rm);
-	if ((error = rw_may_change(rm, 0)) == 0) {
+	if ((error = rw_may_change(rm, 0, false)) == 0) {
 		rw_begin(rm);
 		error = (fdir->n_gone || tdir->n_gone) ? ENOENT :
 		    apfs_fs_rename(&rm->rm_v, fdir->n_id, fcnp->cn_nameptr, (size_t)fcnp->cn_namelen, tdir->n_id, tcnp->cn_nameptr,
@@ -985,9 +1112,29 @@ apfs_rw_renamex(struct vnop_renamex_args *ap)
 
 /* ---- attributes ---- */
 
+/* boot-arg apfs_rw_trace=NAME: what process NAME opens here, and how long it is (a cache a crash reads back, say) */
+static char apfs_rw_trace[32];
+static int apfs_rw_trace_on = -1;
+
 static int
-apfs_rw_open(__unused struct vnop_open_args *ap)
+apfs_rw_open(struct vnop_open_args *ap)
 {
+	if (apfs_rw_trace_on < 0) {
+		apfs_rw_trace_on = PE_parse_boot_arg_str("apfs_rw_trace", apfs_rw_trace, sizeof(apfs_rw_trace)) ? 1 : 0;
+	}
+	if (apfs_rw_trace_on > 0) {
+		char name[32], path[256];
+		int len = sizeof(path);
+
+		proc_selfname(name, sizeof(name));
+		if (strcmp(name, apfs_rw_trace) == 0) {
+			if (vn_getpath(ap->a_vp, path, &len) != 0) {
+				strlcpy(path, "?", sizeof(path));
+			}
+			printf("apfs-rw: %s opens %s (%lld bytes, mode %x)\n", name, path,
+			    vnode_isreg(ap->a_vp) ? (long long)ubc_getsize(ap->a_vp) : -1LL, ap->a_mode);
+		}
+	}
 	return 0;
 }
 
@@ -1076,6 +1223,20 @@ apfs_rw_getattr(struct vnop_getattr_args *ap)
 	VATTR_RETURN(vap, va_dataprotect_class, st.pclass);
 	VATTR_RETURN(vap, va_document_id, st.docid);
 	VATTR_RETURN(vap, va_write_gencount, st.gencount != 0 ? st.gencount : 1);
+	/*
+	 * Clone tracking (VOL_CAP_FMT_CLONE_MAPPING). A clone here is a copy with blocks of its own (rw_clone_node()),
+	 * and nothing else on this volume shares a block either (ref_put(): every extent has a reference count of 1),
+	 * so each regular file's data stream is a clone group of one: its own clone ID, a count of 1, and deleting it
+	 * frees all it has. spaceattributiond, which sizes the applications for Settings, will not run on a volume that
+	 * does not say this; without it launchd started it every ten seconds for ever, with its clients' messages
+	 * still waiting.
+	 */
+	VATTR_RETURN(vap, va_extflags, (apfs_tnode->n_type == VREG && st.sparse != 0) ? EF_IS_SPARSE : 0);
+	if (apfs_tnode->n_type == VREG) {
+		VATTR_RETURN(vap, va_clone_id, st.stream);
+		VATTR_RETURN(vap, va_clone_refcnt, 1);
+		VATTR_RETURN(vap, va_private_size, alloc);
+	}
 	VATTR_RETURN(vap, va_parentid, apfs_tnode->n_id == APFS_ROOT_DIR_INO_NUM ? APFS_ROOT_DIR_INO_NUM : st.parent);
 	if (VATTR_IS_ACTIVE(vap, va_name) && vap->va_name != NULL && apfs_tnode->n_id != APFS_ROOT_DIR_INO_NUM && st.name[0] != 0) {
 		/* (the primary link's: what fsgetpath() of a vnode vfs_vget made needs) */
@@ -1118,7 +1279,7 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 			(void)ubc_setsize(vp, (off_t)size);
 		}
 		rw_lock(rm);
-		if ((error = rw_may_change(rm, 0)) == 0) {
+		if ((error = rw_may_change(rm, 0, false)) == 0) {
 			rw_begin(rm);
 			error = rw_changed(rm, apfs_fs_truncate(&rm->rm_v, apfs_tnode->n_id, size), "truncating");
 			map_drop(rm, apfs_tnode);
@@ -1129,6 +1290,7 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 		}
 		if (size > old) {
 			(void)ubc_setsize(vp, (off_t)size);
+			node_written(rm, apfs_tnode);   /* (what is written into it next, through a mapping) */
 		}
 		VATTR_SET_SUPPORTED(vap, va_data_size);
 	}
@@ -1182,7 +1344,7 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 		return 0;
 	}
 	rw_lock(rm);
-	if ((error = rw_may_change(rm, 0)) == 0 && (error = (apfs_tnode->n_gone ? ENOENT : 0)) == 0) {
+	if ((error = rw_may_change(rm, 0, false)) == 0 && (error = (apfs_tnode->n_gone ? ENOENT : 0)) == 0) {
 		rw_begin(rm);
 		if ((mask & APFS_SET_FLAGS) && (a.bsd_flags & UF_TRACKED)) {
 			struct apfs_fs_inode st;
@@ -1223,6 +1385,7 @@ apfs_rw_write(struct vnop_write_args *ap)
 	struct apfs_rwnode *apfs_tnode = NODE(vp);
 	struct apfs_rwmount *rm = apfs_tnode->n_mount;
 	off_t size, off, end;
+	uint64_t promised = 0;
 	int lflag, error;
 
 	if (vnode_isdir(vp)) {
@@ -1236,8 +1399,16 @@ apfs_rw_write(struct vnop_write_args *ap)
 	}
 	rw_lock(rm);
 	error = rm->rm_broken ? EROFS : (apfs_tnode->n_gone ? ENOENT : 0);
-	if (error == 0 && apfs_w_space(&rm->rm_w) < APFS_RW_RESERVE + (uint64_t)uio_resid(uio) / 4096 + 1) {
-		error = rw_may_change(rm, (uint64_t)uio_resid(uio) / 4096 + 1);
+	{
+		const uint64_t blocks = (uint64_t)uio_resid(uio) / 4096 + 1;
+
+		if (error == 0 && apfs_w_space(&rm->rm_w) < rw_need(rm, blocks, true)) {
+			error = rw_may_change(rm, blocks, true);
+		}
+		if (error == 0) {
+			promised = blocks;
+			rm->rm_promised += blocks;      /* (its pages get them as they go out: rw_commit's push says so) */
+		}
 	}
 	rw_unlock(rm);
 	if (error) {
@@ -1278,6 +1449,11 @@ apfs_rw_write(struct vnop_write_args *ap)
 		if (error == 0) {
 			error = e;
 		}
+		node_written(rm, apfs_tnode);
+	} else {
+		rw_lock(rm);
+		rm->rm_promised -= MIN(promised, rm->rm_promised);      /* (nothing written: nothing to give blocks to) */
+		rw_unlock(rm);
 	}
 	if (error == 0 && (ap->a_ioflag & IO_SYNC)) {
 		error = cluster_push(vp, IO_SYNC);
@@ -1307,6 +1483,7 @@ rw_map(struct apfs_rwmount *rm, struct apfs_rwnode *apfs_tnode, uint64_t lblk, u
 		if (error == 0) {
 			rw_begin(rm);
 			error = rw_changed(rm, apfs_fs_map(&rm->rm_v, apfs_tnode->n_id, lblk, want, true, p, run), "allocating blocks");
+			error = error == EDQUOT ? ENOSPC : error;
 		}
 	} else {
 		rw_lock_shared(rm);
@@ -1423,6 +1600,7 @@ apfs_rw_pageout(struct vnop_pageout_args *ap)
 			rw_begin(rm);
 			error = rm->rm_broken ? EROFS :
 			    rw_changed(rm, apfs_fs_map(&rm->rm_v, apfs_tnode->n_id, b, end - b, true, &p, &run), "allocating blocks");
+			error = error == EDQUOT ? ENOSPC : error;
 			if (error == 0) {
 				map_put(rm, apfs_tnode, b, p, run);
 				b += run;
@@ -1455,6 +1633,7 @@ apfs_rw_fsync(struct vnop_fsync_args *ap)
 	 */
 	if (ap->a_waitfor == MNT_WAIT && !vnode_isrecycled(vp) && !NODE(vp)->n_gone) {
 		rm->rm_fsyncs++;
+		rw_push_written(rm);
 		return rw_commit(rm, false);
 	}
 	return 0;
@@ -1642,6 +1821,7 @@ apfs_rw_ioctl(struct vnop_ioctl_args *ap)
 			(void)cluster_push(ap->a_vp, IO_SYNC);
 		}
 		rm->rm_fsyncs++;
+		rw_push_written(rm);
 		return rw_commit(rm, false);
 	case RAMFSIOC_GET_DOCID:
 	case RAMFSIOC_GET_GENCOUNT:
@@ -1664,7 +1844,7 @@ apfs_rw_ioctl(struct vnop_ioctl_args *ap)
 		a.docid = *value;
 		a.gencount = *value;
 		rw_lock(rm);
-		if ((error = rw_may_change(rm, 0)) == 0) {
+		if ((error = rw_may_change(rm, 0, false)) == 0) {
 			rw_begin(rm);
 			error = rw_changed(rm, apfs_fs_setattr(&rm->rm_v, apfs_tnode->n_id,
 			    ap->a_command == RAMFSIOC_SET_DOCID ? APFS_SET_DOCID : APFS_SET_GENCOUNT, &a), "setting a number");
@@ -1730,6 +1910,7 @@ apfs_rw_reclaim(struct vnop_reclaim_args *ap)
 	lck_mtx_lock(&rm->rm_nlock);
 	apfs_tnode->n_vp = NULLVP;
 	apfs_tnode->n_vid = 0;
+	node_unwritten(rm, apfs_tnode);
 	node_unhash(rm, apfs_tnode);
 	lck_mtx_unlock(&rm->rm_nlock);
 	kfree_type(struct apfs_rwnode, apfs_tnode);

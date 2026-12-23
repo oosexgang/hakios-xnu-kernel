@@ -8,6 +8,12 @@
 #define SM(w)           ((struct apfs_spaceman_phys *)(void *)(w)->sm)
 #define NXSB(w)         ((struct apfs_nx_superblock *)(void *)(w)->nxsb)
 #define MAIN(w)         (&SM(w)->sm_dev[APFS_SD_MAIN])
+#ifndef MIN
+#define MIN(a, b)       ((a) < (b) ? (a) : (b))
+#endif
+#ifndef MAX
+#define MAX(a, b)       ((a) > (b) ? (a) : (b))
+#endif
 
 static int
 fail(struct apfs_w *w, int err, const char *why)
@@ -244,6 +250,37 @@ apfs_w_read(struct apfs_w *w, uint64_t addr, uint8_t **out)
 	return 0;
 }
 
+int
+apfs_w_read_obj(struct apfs_w *w, uint64_t addr, uint8_t **out)
+{
+	struct apfs_wblk *b;
+	bool check;
+	int err;
+
+	if ((err = apfs_w_read(w, addr, out)) != 0) {
+		return err;
+	}
+	/* (once a block: what the transaction has made or changed is sealed at the commit, not before) */
+	clk(w);
+	b = blk_find(w, addr);
+	check = b != NULL && !b->checked && !b->dirty && !b->fresh;
+	cul(w);
+	if (!check) {
+		return 0;
+	}
+	if (!apfs_checksum_ok(*out, w->bs)) {
+		apfs_log("write: block %llu: its checksum is wrong\n", (unsigned long long)addr);
+		w->why = "an object whose checksum is wrong (its block written over?)";
+		return EIO;
+	}
+	clk(w);
+	if ((b = blk_find(w, addr)) != NULL) {
+		b->checked = true;
+	}
+	cul(w);
+	return 0;
+}
+
 bool
 apfs_w_fresh(struct apfs_w *w, uint64_t addr)
 {
@@ -271,11 +308,10 @@ apfs_w_dirty(struct apfs_w *w, uint64_t addr)
 
 /* ---- the free queues ---- */
 
+/* Room in Q for one more entry */
 static int
-fq_add(struct apfs_wfq *q, apfs_xid_t xid, uint64_t paddr, uint64_t count)
+fq_room(struct apfs_wfq *q)
 {
-	uint32_t i = q->count;
-
 	if (q->count == q->room) {
 		uint32_t room = q->room ? q->room * 2 : 64;
 		struct apfs_wfq_ent *ent = apfs_alloc(room * sizeof(*ent));
@@ -289,6 +325,18 @@ fq_add(struct apfs_wfq *q, apfs_xid_t xid, uint64_t paddr, uint64_t count)
 		}
 		q->ent = ent;
 		q->room = room;
+	}
+	return 0;
+}
+
+static int
+fq_add(struct apfs_wfq *q, apfs_xid_t xid, uint64_t paddr, uint64_t count)
+{
+	uint32_t i = q->count;
+	int err;
+
+	if ((err = fq_room(q)) != 0) {
+		return err;
 	}
 	/* sorted by (xid, paddr): a new one goes in its place */
 	while (i > 0 && (q->ent[i - 1].xid > xid || (q->ent[i - 1].xid == xid && q->ent[i - 1].paddr > paddr))) {
@@ -452,6 +500,26 @@ chunk_bitmap(struct apfs_w *w, uint64_t chunk, struct apfs_wblk **out)
 	return 0;
 }
 
+/* A chunk bitmap changed: one more block of the pool the commit gives back, if it is one the live checkpoint has */
+static inline void
+bm_dirty(struct apfs_w *w, struct apfs_wblk *bm)
+{
+	if (!bm->dirty) {
+		bm->dirty = true;
+		w->moves += bm->addr != 0 && !bm->fresh;
+	}
+}
+
+/* ...and a chunk-info block */
+static inline void
+cib_dirty(struct apfs_w *w, struct apfs_wcib *cib)
+{
+	if (!cib->dirty) {
+		cib->dirty = true;
+		w->moves += cib->addr != 0 && !cib->fresh;
+	}
+}
+
 static inline bool
 bit_get(const uint8_t *bm, uint64_t i)
 {
@@ -491,10 +559,10 @@ mark_main(struct apfs_w *w, uint64_t addr, uint64_t count, bool on)
 			return fail(w, EIO, on ? "a block allocated twice" : "a block freed twice");
 		}
 		bit_set(bm->data, a % bpc, on);
-		bm->dirty = true;
+		bm_dirty(w, bm);
 		ci->ci_free_count += on ? -1 : 1;
 		ci->ci_xid = w->xid;
-		cib->dirty = true;
+		cib_dirty(w, cib);
 		MAIN(w)->sm_free_count += on ? (uint64_t)-1 : 1;
 	}
 	return 0;
@@ -538,11 +606,56 @@ sm64(struct apfs_w *w, uint32_t off)
 	return off + 8 <= w->sm_size ? (uint64_t *)(void *)(w->sm + off) : NULL;
 }
 
-/* The blocks the queue Q holds that the transaction about to begin may have again: back to their bitmap */
+/*
+ * Records the internal pool's free queue may hold within its node limit: a root alone, or a root over LIMIT - 1
+ * leaves (counted as records of 16-byte keys and 8-byte values, though the pool's are ghosts and take less)
+ */
+static uint64_t
+ip_queue_room(struct apfs_w *w)
+{
+	const uint64_t limit = SM(w)->sm_fq[APFS_SFQ_IP].sfq_tree_node_limit;
+
+	if (limit == 0) {
+		return UINT64_MAX / 4;
+	}
+	return limit == 1 ? (w->bs - 56 - 40) / 28 : (limit - 1) * ((w->bs - 56) / 28);
+}
+
+/* What giving back ADDR..+COUNT to the bitmaps would add to the moves (struct apfs_w): bitmaps and chunk-info blocks not yet changed */
+static uint64_t
+flush_moves(struct apfs_w *w, uint64_t addr, uint64_t count)
+{
+	const uint64_t bpc = SM(w)->sm_blocks_per_chunk, per = SM(w)->sm_chunks_per_cib;
+	uint64_t n = 0, last_cib = UINT64_MAX;
+
+	for (uint64_t c = addr / bpc; count != 0 && c <= (addr + count - 1) / bpc && c < w->chunk_count; c++) {
+		struct apfs_wcib *cib;
+		struct apfs_chunk_info *ci = chunk_info(w, c, &cib);
+		struct apfs_wblk *bm = w->chunk_bm[c];
+
+		if (ci == NULL) {
+			break;
+		}
+		if (bm != NULL ? !bm->dirty && bm->addr != 0 && !bm->fresh : ci->ci_bitmap_addr != 0) {
+			n++;
+		}
+		if (c / per != last_cib) {
+			last_cib = c / per;
+			n += !cib->dirty && cib->addr != 0 && !cib->fresh;
+		}
+	}
+	return n;
+}
+
+/*
+ * The blocks the queue Q holds that the transaction about to begin may have again: back to their bitmap -- the main
+ * queue's only as far as the bitmaps they change leave the pool's queue room at the commit, the rest kept for later
+ */
 static int
 fq_flush(struct apfs_w *w, int which)
 {
 	struct apfs_wfq *q = &w->fq[which];
+	const uint64_t room = ip_queue_room(w), budget = room > 64 ? room - 32 : room / 2;
 	uint32_t kept = 0;
 	int err;
 
@@ -551,6 +664,10 @@ fq_flush(struct apfs_w *w, int which)
 
 		/* (a block freed in transaction N is one N-1 used: free again once N is on the medium) */
 		if (e->xid > w->durable) {
+			q->ent[kept++] = *e;
+			continue;
+		}
+		if (which == APFS_SFQ_MAIN && w->moves != 0 && w->moves + flush_moves(w, e->paddr, e->count) > budget) {
 			q->ent[kept++] = *e;
 			continue;
 		}
@@ -622,6 +739,8 @@ apfs_w_open(struct apfs_w *w, const struct apfs_dev *dev)
 	nx = NXSB(w);
 	w->xid = nx->nx_next_xid;
 	w->durable = best_xid;
+	w->live = (struct apfs_wlive){ best, 0, best_xid, desc_base, desc_blocks };
+	memcpy(&w->live.sum, w->nxsb, 8);
 	if (w->xid != best_xid + 1) {
 		err = fail(w, EIO, "the live superblock's next xid is not its own plus one");
 		goto out;
@@ -989,6 +1108,247 @@ apfs_w_next_oid(struct apfs_w *w)
 	return NXSB(w)->nx_next_oid++;
 }
 
+/* ---- growing ---- */
+
+/* newfs_apfs's node limits of the free queues, for a container of so many chunks, so many blocks (apfsck holds to them) */
+static uint16_t
+ip_queue_limit(uint64_t chunks)
+{
+	uint64_t n = 3 * (chunks + 751) / 1127 - 1;
+
+	return (uint16_t)(n == 2 ? 3 : MIN(n, 0xffff));
+}
+
+static uint16_t
+main_queue_limit(uint64_t blocks)
+{
+	uint64_t n = blocks < 0x40000 ? 1 + (blocks - 1) / 4544 : blocks < 0x100000 ? 116 + (blocks - 261281) / 2272 : 512;
+
+	return (uint16_t)(n == 2 ? 3 : n);
+}
+
+/* The chunk bitmap for a chunk the transaction adds (all free: no bits, no block yet) */
+static struct apfs_wblk *
+bm_new(struct apfs_w *w)
+{
+	struct apfs_wblk *b = apfs_alloc(sizeof(*b));
+
+	if (b != NULL && (b->data = apfs_alloc(w->bs)) == NULL) {
+		apfs_free(b, sizeof(*b));
+		b = NULL;
+	}
+	return b;
+}
+
+int
+apfs_w_grow(struct apfs_w *w, uint64_t want, uint64_t *now)
+{
+	struct apfs_spaceman_phys *sm = SM(w);
+	struct apfs_spaceman_device *d = MAIN(w);
+	const uint64_t bpc = sm->sm_blocks_per_chunk, per = sm->sm_chunks_per_cib, old = w->block_count;
+	const uint64_t ip_old = sm->sm_ip_block_count, ip_base_old = sm->sm_ip_base;
+	const uint64_t old_chunks = w->chunk_count, old_cibs = w->cib_count;
+	uint64_t blocks = want, chunks, cibs, ip, max_chunks, max_cibs;
+	struct apfs_wcib *cib = NULL;
+	struct apfs_wblk **bms = NULL;
+	bool move_ip;
+	int err = 0;
+
+	*now = old;
+	if (want <= old) {
+		return 0;
+	}
+	if (bpc != (uint64_t)w->bs * 8 || per == 0 || d->sm_block_count != old || d->sm_cab_count != 0 ||
+	    d->sm_chunk_count != old_chunks || d->sm_cib_count != old_cibs || old_chunks == 0 ||
+	    d->sm_addr_offset > w->sm_size || w->fq[APFS_SFQ_IP].count != 0 || w->ndirty != 0) {
+		return fail(w, EINVAL, "a container this writer does not grow (or a transaction that changed something)");
+	}
+	/* what the space manager can say: its chunk-info blocks' addresses in its own object, the pool within its bitmap */
+	max_cibs = (w->sm_size - d->sm_addr_offset) / 8;
+	max_chunks = MIN(max_cibs * per, (uint64_t)sm->sm_ip_bm_size_in_blocks * w->bs * 8 / 3);
+	while (max_chunks != 0 && 3 * (max_chunks + (max_chunks + per - 1) / per) > MIN((uint64_t)sm->sm_ip_bm_size_in_blocks * w->bs * 8, bpc)) {
+		max_chunks--;
+	}
+	blocks = MIN(blocks, max_chunks * bpc);
+	if (blocks <= old) {
+		return 0;
+	}
+	chunks = (blocks + bpc - 1) / bpc;
+	cibs = (chunks + per - 1) / per;
+	ip = 3 * (chunks + cibs);
+	move_ip = ip > ip_old;
+	if ((move_ip && blocks - old < ip) || (!move_ip && (chunks != old_chunks || cibs != old_cibs))) {
+		return 0;                       /* (too little added to hold the pool it would need) */
+	}
+
+	/* what may fail, before anything changes: the memory, every chunk bitmap the pool holds read (and the last one) */
+	cib = apfs_alloc(cibs * sizeof(*cib));
+	bms = apfs_alloc(chunks * sizeof(*bms));
+	if (cib == NULL || bms == NULL || fq_room(&w->fq[APFS_SFQ_MAIN]) != 0) {
+		err = ENOMEM;
+		goto undo;
+	}
+	for (uint64_t c = old_cibs; c < cibs; c++) {
+		if ((cib[c].data = apfs_alloc(w->bs)) == NULL) {
+			err = ENOMEM;
+			goto undo;
+		}
+	}
+	for (uint64_t c = 0; c < old_chunks; c++) {
+		struct apfs_chunk_info *ci = chunk_info(w, c, NULL);
+		struct apfs_wblk *bm;
+
+		if (ci == NULL || (uint64_t)ci->ci_addr != c * bpc) {
+			err = fail(w, EIO, "the chunk-info blocks do not cover the container");
+			goto undo;
+		}
+		if ((move_ip && ci->ci_bitmap_addr != 0) || c == old_chunks - 1) {
+			if ((err = chunk_bitmap(w, c, &bm)) != 0) {
+				goto undo;
+			}
+			if (move_ip && bm->addr != 0 && (bm->addr < ip_base_old || bm->addr >= ip_base_old + ip_old || bm->fresh)) {
+				err = fail(w, EINVAL, "a chunk bitmap outside the internal pool: the container is not grown");
+				goto undo;
+			}
+		}
+	}
+	for (uint64_t c = 0; move_ip && c < old_cibs; c++) {
+		if (w->cib[c].addr < ip_base_old || w->cib[c].addr >= ip_base_old + ip_old || w->cib[c].fresh) {
+			err = fail(w, EINVAL, "a chunk-info block outside the internal pool: the container is not grown");
+			goto undo;
+		}
+	}
+	/* (the bitmaps of the chunks the new pool goes in, made now) */
+	for (uint64_t c = old / bpc; move_ip && c <= (old + ip - 1) / bpc; c++) {
+		if (c >= old_chunks && (bms[c] = bm_new(w)) == NULL) {
+			err = ENOMEM;
+			goto undo;
+		}
+	}
+
+	/* from here on nothing fails: the new chunks and chunk-info blocks */
+	memcpy(cib, w->cib, old_cibs * sizeof(*cib));
+	memcpy(bms, w->chunk_bm, old_chunks * sizeof(*bms));
+	apfs_free(w->cib, old_cibs * sizeof(*w->cib));
+	apfs_free(w->chunk_bm, old_chunks * sizeof(*w->chunk_bm));
+	w->cib = cib;
+	w->chunk_bm = bms;
+	w->cib_count = (uint32_t)cibs;
+	w->chunk_count = chunks;
+	for (uint64_t c = old_cibs; c < cibs; c++) {
+		((struct apfs_chunk_info_block *)(void *)cib[c].data)->cib_index = (uint32_t)c;
+	}
+	{
+		/* the last chunk, if it was short: the blocks past its end were no blocks, nor were their bits */
+		struct apfs_wcib *lc;
+		struct apfs_chunk_info *ci = chunk_info(w, old_chunks - 1, &lc);
+		struct apfs_wblk *bm = w->chunk_bm[old_chunks - 1];
+		const uint64_t n = MIN(bpc - ci->ci_block_count, blocks - old);
+
+		if (n != 0) {
+			for (uint64_t i = ci->ci_block_count; i < ci->ci_block_count + n; i++) {
+				bit_set(bm->data, i, false);
+			}
+			if (bm->addr != 0) {
+				bm_dirty(w, bm);
+			}
+			ci->ci_block_count += (uint32_t)n;
+			ci->ci_free_count += (uint32_t)n;
+			ci->ci_xid = w->xid;
+			cib_dirty(w, lc);
+			d->sm_free_count += n;
+		}
+	}
+	for (uint64_t c = old_chunks; c < chunks; c++) {
+		struct apfs_chunk_info_block *b = (struct apfs_chunk_info_block *)(void *)cib[c / per].data;
+		struct apfs_chunk_info *ci = &b->cib_chunk_info[c % per];
+		const uint64_t n = MIN(bpc, blocks - c * bpc);
+
+		ci->ci_xid = w->xid;
+		ci->ci_addr = (apfs_paddr_t)(c * bpc);
+		ci->ci_block_count = (uint32_t)n;
+		ci->ci_free_count = (uint32_t)n;
+		ci->ci_bitmap_addr = 0;
+		b->cib_chunk_info_count = (uint32_t)(c % per + 1);
+		cib_dirty(w, &cib[c / per]);
+		d->sm_free_count += n;
+	}
+	if (sm->sm_dev[APFS_SD_TIER2].sm_addr_offset == d->sm_addr_offset + 8 * old_cibs) {
+		sm->sm_dev[APFS_SD_TIER2].sm_addr_offset = (uint32_t)(d->sm_addr_offset + 8 * cibs);   /* (newfs_apfs's: right after) */
+	}
+	d->sm_block_count = blocks;
+	d->sm_chunk_count = chunks;
+	d->sm_cib_count = (uint32_t)cibs;
+
+	/*
+	 * The pool, to the start of what is added, the same block where it was in it: the bitmaps and chunk-info blocks
+	 * in it written there (none of them into the pool's free queue, the old pool given back whole to the main one,
+	 * from the next transaction on), its bitmap as it was
+	 */
+	if (move_ip) {
+		const uint64_t to = old;
+
+		(void)mark_main(w, to, ip, true);       /* (new blocks, their bitmaps made above: it cannot fail) */
+		(void)fq_add(&w->fq[APFS_SFQ_MAIN], w->xid, ip_base_old, ip_old);
+		for (uint64_t i = ip_old; i < ip; i++) {
+			bit_set(w->ipbm, i, false);
+		}
+		for (uint64_t c = 0; c < old_chunks; c++) {
+			struct apfs_chunk_info *ci = chunk_info(w, c, NULL);
+			struct apfs_wblk *bm = w->chunk_bm[c];
+
+			if (bm == NULL || bm->addr == 0) {
+				continue;
+			}
+			bm->addr = bm->addr - ip_base_old + to;
+			ci->ci_bitmap_addr = (apfs_paddr_t)bm->addr;
+			bm->fresh = true;
+			bm->dirty = true;
+		}
+		sm->sm_ip_base = to;
+		sm->sm_ip_block_count = ip;
+		for (uint64_t c = 0; c < cibs; c++) {
+			cib[c].addr = c < old_cibs ? cib[c].addr - ip_base_old + to : ip_alloc(w);
+			cib[c].fresh = true;
+			cib[c].dirty = true;
+		}
+		w->moves = 0;                   /* (all of the pool's are written where they are now) */
+	}
+	NXSB(w)->nx_block_count = blocks;
+	w->block_count = blocks;
+	{
+		const uint64_t vols = MIN((blocks * w->bs + (512ull << 20) - 1) / (512ull << 20), 100);
+
+		if (vols > NXSB(w)->nx_max_file_systems) {
+			NXSB(w)->nx_max_file_systems = (uint32_t)vols;
+		}
+	}
+	sm->sm_fq[APFS_SFQ_IP].sfq_tree_node_limit = MAX(sm->sm_fq[APFS_SFQ_IP].sfq_tree_node_limit, ip_queue_limit(chunks));
+	sm->sm_fq[APFS_SFQ_MAIN].sfq_tree_node_limit = MAX(sm->sm_fq[APFS_SFQ_MAIN].sfq_tree_node_limit, main_queue_limit(blocks));
+	*now = blocks;
+	return 0;
+
+undo:
+	if (cib != NULL) {
+		for (uint64_t c = old_cibs; c < cibs; c++) {
+			if (cib[c].data != NULL) {
+				apfs_free(cib[c].data, w->bs);
+			}
+		}
+		apfs_free(cib, cibs * sizeof(*cib));
+	}
+	if (bms != NULL) {
+		for (uint64_t c = old_chunks; c < chunks; c++) {
+			if (bms[c] != NULL) {
+				apfs_free(bms[c]->data, w->bs);
+				apfs_free(bms[c], sizeof(*bms[c]));
+			}
+		}
+		apfs_free(bms, chunks * sizeof(*bms));
+	}
+	return err;
+}
+
 /* ---- the commit ---- */
 
 /* The ephemeral objects written at the commit: their oid, type, subtype and contents */
@@ -1169,24 +1529,76 @@ apfs_w_queues_full(struct apfs_w *w)
 	/* (the records a node of 16-byte keys and 8-byte values holds, a root's, which has the least room) */
 	const uint64_t per = (w->bs - 56 - 40) / 28;
 
-	for (int q = 0; q < 2; q++) {
-		uint64_t limit = SM(w)->sm_fq[q].sfq_tree_node_limit, extra, need;
+	/*
+	 * The internal pool's: what of it stays until the commit (what a transaction not yet on the medium gave back), a
+	 * block for every chunk bitmap and chunk-info block the commit moves, and a margin for what one more change
+	 * moves besides
+	 */
+	{
+		uint64_t pending = 0;
 
-		if (limit == 0) {
-			continue;
+		for (uint32_t i = 0; i < w->fq[APFS_SFQ_IP].count; i++) {
+			pending += w->fq[APFS_SFQ_IP].ent[i].xid > w->durable;
 		}
-		/*
-		 * What the commit adds itself: the internal pool's queue a block for every chunk bitmap and chunk-info
-		 * block it moves; the main queue the old blocks of what is written anew (a margin). The main queue's tree
-		 * is kept to half its limit.
-		 */
-		extra = q == APFS_SFQ_IP ? w->chunk_count + w->cib_count + 8 : 512;
-		need = (w->fq[q].count + extra + per - 1) / per;
-		if (need > (q == APFS_SFQ_IP ? limit : (limit + 1) / 2)) {
+		if (pending + w->moves + 16 > ip_queue_room(w)) {
+			return true;
+		}
+	}
+	/* the main one's: the old blocks of what is written anew (a margin), its tree kept to half its limit */
+	{
+		const uint64_t limit = SM(w)->sm_fq[APFS_SFQ_MAIN].sfq_tree_node_limit;
+
+		if (limit != 0 && (w->fq[APFS_SFQ_MAIN].count + 512 + per - 1) / per > (limit + 1) / 2) {
 			return true;
 		}
 	}
 	return false;
+}
+
+/*
+ * Is LIVE still the newest container superblock of the descriptor ring, where this writer left it (struct apfs_wlive)?
+ * 0; EBUSY, *WHY why, when another writer has made a checkpoint of its own live since; or a read's error.
+ */
+static int
+live_check(const struct apfs_dev *dev, uint32_t bs, const struct apfs_wlive *live, const char **why)
+{
+	const uint32_t most = 64;       /* (blocks read at once) */
+	uint8_t *buf;
+	int err = 0;
+
+	if (live->ring_blocks == 0) {
+		return 0;
+	}
+	if ((buf = apfs_alloc((size_t)most * bs)) == NULL) {
+		return ENOMEM;
+	}
+	for (uint32_t i = 0; i < live->ring_blocks && err == 0; i += most) {
+		const uint32_t n = MIN(most, live->ring_blocks - i);
+
+		if ((err = dev->read(dev->ctx, (live->ring_base + i) * bs, buf, (size_t)n * bs)) != 0) {
+			break;
+		}
+		for (uint32_t k = 0; k < n; k++) {
+			const uint8_t *blk = buf + (size_t)k * bs;
+			const struct apfs_nx_superblock *nx = (const struct apfs_nx_superblock *)(const void *)blk;
+			uint64_t sum;
+
+			memcpy(&sum, blk, 8);
+			if (live->ring_base + i + k == live->addr && sum != live->sum) {
+				*why = "the live container superblock is not the one this writer left: another writer has the container";
+				err = EBUSY;
+				break;
+			}
+			if (sum != 0 && nx->nx_magic == APFS_NX_MAGIC && nx->nx_o.o_xid > live->xid &&
+			    (nx->nx_o.o_type & APFS_OBJECT_TYPE_MASK) == APFS_OBJECT_TYPE_NX_SUPERBLOCK && apfs_checksum_ok(blk, bs)) {
+				*why = "a container superblock newer than this writer's in the descriptor ring: another writer has the container";
+				err = EBUSY;
+				break;
+			}
+		}
+	}
+	apfs_free(buf, (size_t)most * bs);
+	return err;
 }
 
 static int
@@ -1286,10 +1698,17 @@ int
 apfs_w_io_write(const struct apfs_dev *dev, uint32_t bs, const struct apfs_wiolist *l)
 {
 	const uint32_t most = 64;       /* blocks one write takes, when they lie one after another */
-	uint8_t *run = apfs_alloc((size_t)most * bs);
-	int err = 0;
+	const char *why = NULL;
+	uint8_t *run;
+	int err;
 
-	if (run == NULL) {
+	/* (nothing of it over what another writer's checkpoint may hold) */
+	if ((err = live_check(dev, bs, &l->was, &why)) != 0) {
+		apfs_log("write: %s: transaction %llu not written\n", why != NULL ? why : "the descriptor ring does not read",
+		    (unsigned long long)l->xid);
+		return err;
+	}
+	if ((run = apfs_alloc((size_t)most * bs)) == NULL) {
 		return ENOMEM;
 	}
 	for (uint32_t i = 0; i < l->n && err == 0;) {
@@ -1328,6 +1747,7 @@ apfs_w_commit(struct apfs_w *w)
 {
 	struct apfs_nx_superblock *nx = NXSB(w);
 	struct apfs_spaceman_phys *sm = SM(w);
+	const struct apfs_wlive was = w->live;
 	struct ephs el;
 	struct eph *eph;
 	uint32_t neph = 0;
@@ -1335,8 +1755,23 @@ apfs_w_commit(struct apfs_w *w)
 	int err;
 
 	memset(&el, 0, sizeof(el));
+	/* (written now: not over what another writer's checkpoint may hold -- deferred, apfs_w_io_write asks) */
+	if (!w->defer) {
+		const char *why = NULL;
 
-	/* 1. the chunk bitmaps changed: each to a new block of the internal pool, the old one to its free queue */
+		if ((err = live_check(&w->dev, w->bs, &w->live, &why)) != 0) {
+			return why != NULL ? fail(w, err, why) : err;
+		}
+	}
+
+	/* 0. what the pool's queue holds from a transaction on the medium since: free again (the commit's writes may have it) */
+	if ((err = fq_flush(w, APFS_SFQ_IP)) != 0) {
+		return err;
+	}
+	/*
+	 * 1. the chunk bitmaps changed: each to a new block of the internal pool, the old one to its free queue (one the
+	 * transaction has already, where it is: apfs_w_grow's)
+	 */
 	for (uint64_t c = 0; c < w->chunk_count; c++) {
 		struct apfs_wblk *bm = w->chunk_bm[c];
 		struct apfs_wcib *cib;
@@ -1349,10 +1784,11 @@ apfs_w_commit(struct apfs_w *w)
 		if ((ci = chunk_info(w, c, &cib)) == NULL) {
 			return fail(w, EIO, "a chunk with no chunk-info entry");
 		}
-		if ((to = ip_alloc(w)) == 0) {
+		if (bm->fresh) {
+			to = bm->addr;
+		} else if ((to = ip_alloc(w)) == 0) {
 			return fail(w, ENOSPC, "the internal pool is full");
-		}
-		if (bm->addr != 0 && (err = fq_add(&w->fq[APFS_SFQ_IP], w->xid, bm->addr, 1)) != 0) {
+		} else if (bm->addr != 0 && (err = fq_add(&w->fq[APFS_SFQ_IP], w->xid, bm->addr, 1)) != 0) {
 			return err;
 		}
 		bm->addr = to;
@@ -1362,6 +1798,7 @@ apfs_w_commit(struct apfs_w *w)
 			return err;
 		}
 		bm->dirty = false;
+		bm->fresh = false;
 	}
 	/* 2. the chunk-info blocks changed: each to a new block of the pool */
 	for (uint32_t c = 0; c < w->cib_count; c++) {
@@ -1371,10 +1808,11 @@ apfs_w_commit(struct apfs_w *w)
 		if (!cib->dirty) {
 			continue;
 		}
-		if ((to = ip_alloc(w)) == 0) {
+		if (cib->fresh) {
+			to = cib->addr;
+		} else if ((to = ip_alloc(w)) == 0) {
 			return fail(w, ENOSPC, "the internal pool is full");
-		}
-		if ((err = fq_add(&w->fq[APFS_SFQ_IP], w->xid, cib->addr, 1)) != 0) {
+		} else if (cib->addr != 0 && (err = fq_add(&w->fq[APFS_SFQ_IP], w->xid, cib->addr, 1)) != 0) {
 			return err;
 		}
 		cib->addr = to;
@@ -1385,7 +1823,9 @@ apfs_w_commit(struct apfs_w *w)
 			return err;
 		}
 		cib->dirty = false;
+		cib->fresh = false;
 	}
+	w->moves = 0;
 	/* 3. the internal pool's bitmap, block by block, into the ring slot after the last (the old slot freed) */
 	for (uint32_t i = 0; i < sm->sm_ip_bm_size_in_blocks; i++) {
 		uint16_t *slot = sm16(w, sm->sm_ip_bitmap_offset + 2 * i);
@@ -1538,6 +1978,9 @@ apfs_w_commit(struct apfs_w *w)
 		if ((err = dev_write(w, desc_base + desc_at, w->nxsb)) != 0) {
 			goto out;
 		}
+		w->live.addr = desc_base + desc_at;
+		memcpy(&w->live.sum, w->nxsb, 8);
+		w->live.xid = w->xid;
 		/* ...and its copy in block zero, which only says where the rings are */
 		if ((err = dev_write(w, 0, w->nxsb)) != 0) {
 			goto out;
@@ -1550,6 +1993,7 @@ apfs_w_commit(struct apfs_w *w)
 	if (w->defer) {
 		if (w->pending != NULL) {
 			w->pending->xid = w->xid;
+			w->pending->was = was;
 		}
 	} else {
 		w->durable = w->xid;
