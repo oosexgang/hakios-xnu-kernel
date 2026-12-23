@@ -281,6 +281,12 @@ audiod_test() {
 		scenario_test "" audiod_test "$CC" "${flags[@]}" "$HERE/audiod_test.c" "$WORK/audiod_test.audiod.o" -lm
 }
 job "audiod_test (host$SANITIZED)" audiod_test
+# ... the program that puts the GSI on a phone's userdata, over a stand-in for the phone (arch/um/gsi)
+dsuput_test() {
+	scenario_test "" dsuput_test "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 "${SANITIZE[@]}" -I"$HERE/fakelinux" \
+		"$HERE/dsuput_test.c"
+}
+job "dsuput_test (host$SANITIZED)" dsuput_test
 # ... and darwin-gpud's books of the buffers the phone's kgsl has (arch/um/gpud/kgsl_buffers.h)
 kgsl_buffers_test() {
 	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
