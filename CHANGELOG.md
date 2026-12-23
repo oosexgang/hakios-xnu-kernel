@@ -23,6 +23,10 @@ tags yet, so the current work is one section.
   receiver could be left running, a Wi-Fi that went down took a whole processor, and its passphrase stayed in memory.
   **Not seen on a phone yet.** ([um.md](Documentation/um.md))
 
+- **The GSI's Wi-Fi says what is so.** A network lost while the phone scanned was shown as joined for good, a join could be
+  called done because of the network before it, and one late answer of Android's `wpa_supplicant` mixed up all that followed.
+  Mended in `darwin-wifid`, which has a test now. **Not seen on a phone yet.** ([um.md](Documentation/um.md))
+
 - **The GPU keeps nothing that is somebody else's.** In the GSI, large buffers the kernel makes ahead were given back to the
   phone's GPU driver only in part, and the GPU could still write pages that had gone to others; a buffer the GPU had refused
   could be given to a program, or its memory to the system too early. The GPU's client for programs has a test of its own now.

@@ -267,6 +267,12 @@ um_drivers_test() {
 			"$HERE/fakekernel/fakekernel.c" "$WORK/um_drivers_test.wifi.o" "${objects[@]}"
 }
 job "um_drivers_test (host$SANITIZED)" um_drivers_test
+# ... the Wi-Fi's host between the kernel and the phone's wpa_supplicant, both played by the test (arch/um/wifid/station.c)
+wifid_test() {
+	scenario_test "" wifid_test "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -DCONTROL_WAIT_MS=300 \
+		-I"$HERE/../arch/um/wifid" -I"$HERE/../arch/um/kernel" "$HERE/wifid_test.c" "$HERE/../arch/um/wifid/station.c"
+}
+job "wifid_test (host$SANITIZED)" wifid_test
 # ... and darwin-gpud's books of the buffers the phone's kgsl has (arch/um/gpud/kgsl_buffers.h)
 kgsl_buffers_test() {
 	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
