@@ -17,6 +17,7 @@
  * /dev/darwin-mic: what Darwin plays is only counted, and its input is silence, as on a phone with no sound.
  */
 #include <kern/clock.h>
+#include <kern/locks.h>
 #include <kern/thread_call.h>
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
@@ -86,9 +87,46 @@ uma_send(const void *m, size_t bytes)
 
 /* --- what Darwin plays ------------------------------------------------------------------------------------------- */
 
+static LCK_GRP_DECLARE(uma_lck_grp, "um-audio");
+static LCK_MTX_DECLARE(uma_tell_lock, &uma_lck_grp);
+static volatile bool uma_listening;             /* /dev/darwin-mic is open */
+static volatile bool uma_told;                  /* ... as darwin-audiod was last told */
+
+/*
+ * Whether darwin-audiod is to listen, said where it has changed. The socket is the one the sound goes through, and full is
+ * how it is while much is played: what it had no room for is said again, by the microphone's reads and the volume's call --
+ * or the microphone was silent for as long as it was open, or went on listening once it was closed.
+ */
+static void
+uma_tell(void)
+{
+	lck_mtx_lock(&uma_tell_lock);
+	if (uma_told != uma_listening) {
+		const bool listen = uma_listening;
+		struct uma_msg m = { .magic = UMA_MAGIC, .op = listen ? UMA_LISTEN : UMA_DEAF };
+
+		if (uma_send(&m, sizeof(m)) == 0) {
+			uma_told = listen;
+		}
+	}
+	lck_mtx_unlock(&uma_tell_lock);
+}
+
 static thread_call_t uma_volume_call;
 static volatile bool uma_volume_armed;
 static uint32_t uma_volume_told;        /* the generation of Darwin's volume last sent (0: none) */
+
+static void
+uma_volume_later(void)
+{
+	uint64_t deadline;
+
+	if (!uma_volume_armed && uma_volume_call != NULL) {
+		uma_volume_armed = true;
+		clock_interval_to_deadline(VOLUME_MS, NSEC_PER_MSEC, &deadline);
+		thread_call_enter_delayed(uma_volume_call, deadline);
+	}
+}
 
 /* Darwin's volume, sent when it has changed (not from the sink: audio.c holds its lock there, which this takes) */
 static void
@@ -104,6 +142,10 @@ uma_volume(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 		if (uma_send(&m, sizeof(m)) == 0) {
 			uma_volume_told = generation;
 		}
+	}
+	uma_tell();
+	if (uma_told != uma_listening && !uma_gone) {
+		uma_volume_later();
 	}
 }
 
@@ -131,13 +173,7 @@ uma_sink(const int16_t *frames, uint32_t count)
 		uma_sent += n;
 		taken += n;
 	}
-	if (!uma_volume_armed && uma_volume_call != NULL) {
-		uint64_t deadline;
-
-		uma_volume_armed = true;
-		clock_interval_to_deadline(VOLUME_MS, NSEC_PER_MSEC, &deadline);
-		thread_call_enter_delayed(uma_volume_call, deadline);
-	}
+	uma_volume_later();
 	return taken;
 }
 
@@ -147,7 +183,6 @@ static int16_t uma_ring[RING_FRAMES];
 static uint64_t ring_written, ring_read;        /* frames put into the ring, and taken (one reader: the I/O thread) */
 static bool ring_primed;                        /* the reader is RING_KEEP behind; false after it ran dry */
 static uint64_t ring_skipped, ring_dry, heard_lost;
-static volatile bool uma_listening;
 
 /* what has come from darwin-audiod since the last read, into the ring */
 static void
@@ -193,6 +228,9 @@ uma_mic_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	if (uio_resid(uio) < 2) {
 		return 0;
 	}
+	if (uma_told != uma_listening) {
+		uma_tell();
+	}
 	uma_take_heard();
 	want = (uint64_t)uio_resid(uio) / 2;
 	avail = ring_written - ring_read;
@@ -224,13 +262,11 @@ uma_mic_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 static int
 uma_mic_open(__unused dev_t dev, __unused int flags, __unused int type, __unused struct proc *p)
 {
-	struct uma_msg m = { .magic = UMA_MAGIC, .op = UMA_LISTEN };
-
 	if (!uma_listening) {
 		uma_listening = true;
 		ring_read = ring_written;
 		ring_primed = false;
-		(void)uma_send(&m, sizeof(m));
+		uma_tell();
 	}
 	return 0;
 }
@@ -239,11 +275,12 @@ uma_mic_open(__unused dev_t dev, __unused int flags, __unused int type, __unused
 static int
 uma_mic_close(__unused dev_t dev, __unused int flags, __unused int type, __unused struct proc *p)
 {
-	struct uma_msg m = { .magic = UMA_MAGIC, .op = UMA_DEAF };
-
 	if (uma_listening) {
 		uma_listening = false;
-		(void)uma_send(&m, sizeof(m));
+		uma_tell();
+		if (uma_told) {
+			uma_volume_later();
+		}
 		printf("um-audio: the microphone stops: %llu.%02llu s heard, %llu ms skipped, %llu reads short%s\n",
 		    ring_written / UMA_RATE, ring_written % UMA_RATE * 100 / UMA_RATE, ring_skipped * 1000 / UMA_RATE, ring_dry,
 		    heard_lost ? " (messages not understood)" : "");
