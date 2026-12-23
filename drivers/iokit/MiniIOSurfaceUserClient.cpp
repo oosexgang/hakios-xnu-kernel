@@ -171,7 +171,7 @@ IOSurfaceRootUserClient::addRef(MiniIOSurface * surface)
 	 * write them -- asked for so of memory it may only read, no mapping was made, and the program was given the address in
 	 * the maker's own memory, where it has something else or nothing.
 	 */
-	if (surface->client != NULL && surface->clientTask != fTask) {
+	if (surface->client != NULL && surface->clientTask != get_task_uniqueid(fTask)) {
 		ref->pixelMap = surface->client->createMappingInTask(fTask, 0,
 		    kIOMapAnywhere | (surface->clientReadOnly ? kIOMapReadOnly : 0));
 		if (ref->pixelMap == NULL) {

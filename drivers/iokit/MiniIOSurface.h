@@ -129,7 +129,7 @@ public:
 	 */
 	IOMemoryDescriptor *            client;
 	IOMemoryMap *                   clientMap;
-	task_t                          clientTask;     /* whose memory it is (not held: only compared) */
+	uint64_t                        clientTask;     /* whose memory it is: its unique id, as a task's address is given again */
 	mach_vm_address_t               clientAddress;  /* ... and where it is there */
 	/*
 	 * ... and its maker may only read it (a picture that is only shown: a file mapped read-only, say), so it was held

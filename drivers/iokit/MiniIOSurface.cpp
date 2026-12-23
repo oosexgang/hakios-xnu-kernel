@@ -1082,7 +1082,7 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 	s->values = OSDictionary::withCapacity(4);
 	s->kpixels = s->kbase + PAGE_SIZE;
 	if (wrapped != NULL) {
-		s->clientTask = current_task();
+		s->clientTask = get_task_uniqueid(current_task());
 		s->clientAddress = wrapped->unsigned64BitValue();
 		IOReturn held = kIOReturnNoMemory;
 
@@ -1090,7 +1090,7 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 		for (unsigned attempt = 0; attempt < 2 && held != kIOReturnSuccess; attempt++) {
 			OSSafeReleaseNULL(s->client);
 			s->client = IOMemoryDescriptor::withAddressRange(s->clientAddress, alloc,
-			    attempt == 0 ? kIODirectionInOut : kIODirectionOut, s->clientTask);
+			    attempt == 0 ? kIODirectionInOut : kIODirectionOut, current_task());
 			held = s->client != NULL ? s->client->prepare() : kIOReturnNoMemory;
 			s->clientReadOnly = attempt != 0;
 		}
