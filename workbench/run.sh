@@ -242,6 +242,17 @@ iokit_test() {
 for test in iosurface_test hid_resource_test ioreport_test framebuffer_test; do
 	job "$test (host${CXX_SANITIZE[0]:+, sanitizers})" iokit_test $test
 done
+# ... and the GPU's clients of arch/um, with the kernel's side of the Mali under them (arch/um/drivers/um_mali.c)
+um_gpu_test() {
+	local flags=(-DDARWIN_UM=1 -DKERNEL "${DRIVER_FLAGS[@]}")
+
+	"$CC" "${flags[@]}" "${CXX_SANITIZE[@]}" -c "$HERE/fakekernel/fakekernel.c" -o "$WORK/um_gpu_test.fakekernel.o" &&
+		"$CC" "${flags[@]}" "${CXX_SANITIZE[@]}" -c "$WORK/kernel/bsd/dev/um/um_mali.c" -o "$WORK/um_gpu_test.um_mali.o" &&
+		scenario_test "" um_gpu_test "$CXX" -I"$HERE/fakeiokit" "${flags[@]/-std=gnu11/-std=gnu++17}" -Wno-multichar \
+			-I"$WORK/kernel/iokit/Kernel" "${CXX_SANITIZE[@]}" "$HERE/um_gpu_test.cpp" "$HERE/fakeiokit/fakeiokit.cpp" \
+			"$WORK/um_gpu_test.fakekernel.o" "$WORK/um_gpu_test.um_mali.o"
+}
+job "um_gpu_test (host${CXX_SANITIZE[0]:+, sanitizers})" um_gpu_test
 
 # plain C without the fake kernel, a scenario a process, on the host under the sanitizers and under qemu-aarch64 as the
 # drivers' tests are, with the maths library: the cameras' picture processor of Darwin's capture device

@@ -59,11 +59,13 @@ typedef uint32_t mach_port_t;
 #define kIOReturnBadArgument            FAKE_IORETURN(0x2c2)
 #define kIOReturnIPCError               FAKE_IORETURN(0x2c0)
 #define kIOReturnUnsupported            FAKE_IORETURN(0x2c7)
+#define kIOReturnIOError                FAKE_IORETURN(0x2ca)
 #define kIOReturnVMError                FAKE_IORETURN(0x2c8)
 #define kIOReturnNotOpen                FAKE_IORETURN(0x2cd)
 #define kIOReturnBusy                   FAKE_IORETURN(0x2d5)
 #define kIOReturnTimeout                FAKE_IORETURN(0x2d6)
 #define kIOReturnNotReady               FAKE_IORETURN(0x2d8)
+#define kIOReturnNotWritable            FAKE_IORETURN(0x2da)
 #define kIOReturnNoSpace                FAKE_IORETURN(0x2db)
 #define kIOReturnAborted                FAKE_IORETURN(0x2eb)
 #define kIOReturnNotFound               FAKE_IORETURN(0x2f0)
@@ -84,6 +86,7 @@ static inline SInt32 OSIncrementAtomic(volatile void * p) { return __sync_fetch_
 static inline SInt32 OSDecrementAtomic(volatile void * p) { return __sync_fetch_and_sub((volatile SInt32 *) p, 1); }
 static inline SInt64 OSAddAtomic64(SInt64 n, volatile SInt64 * p) { return __sync_fetch_and_add(p, n); }
 static inline SInt64 OSIncrementAtomic64(volatile SInt64 * p) { return OSAddAtomic64(1, p); }
+#define OSCompareAndSwapPtr(old, now, p)        __sync_bool_compare_and_swap((p), (__typeof__(*(p))) (old), (now))
 static inline UInt32 OSBitAndAtomic(UInt32 mask, volatile UInt32 * p) { return __sync_fetch_and_and(p, mask); }
 
 /* ---- memory: each piece remembers its size ---- */
@@ -98,6 +101,8 @@ void fake_free(void * p, size_t size);
 #define IONew(type, count)              ((type *) fake_alloc(sizeof(type) * (count)))
 #define IONewZero(type, count)          IONew(type, (count))
 #define IODelete(p, type, count)        fake_free((p), sizeof(type) * (count))
+#define IONewData(type, count)          IONew(type, (count))
+#define IODeleteData(p, type, count)    IODelete((p), type, (count))
 /* how many more bytes the kernel will give for a buffer of IOKit's; and how many pieces of memory are out */
 extern uint64_t fake_memory_left;
 extern int fake_pieces;
@@ -288,11 +293,15 @@ std::string fake_serialized(const OSObject * object);
 #define kIODirectionIn                  1u              /* a device writes the memory */
 #define kIODirectionOut                 2u
 #define kIODirectionInOut               3u
+#define kIODirectionOutIn               3u
 #define kIOMemoryPhysicallyContiguous   0x10u
 #define kIOMemoryKernelUserShared       0x10000u
 #define kIOMemoryMapperNone             0x800u
+#define kIOMemoryPageable               0x400u
+#define kIOMemoryPurgeable              0x80000u
 #define kIOMapAnywhere                  0x1u
 #define kIOMapInhibitCache              0x100u
+#define kIOMapOverwrite                 0x10000000u     /* (its address is not looked at here: the mapping is made anywhere) */
 #define kIOMapCopybackCache             0x300u
 #define kIOMapWriteCombineCache         0x400u
 #define kIOMapReadOnly                  0x1000u
@@ -309,6 +318,7 @@ public:
 	bool            writable;
 	int             prepared;       /* how often: read or written while it is not, the kernel panics, and so does this */
 	bool            own;            /* the kernel's own memory, always there */
+	bool            readOnly;       /* prepared for reading alone: not prepared for writing as well until it is let go of */
 	/* for the tests: called after every readBytes(), the moment another thread of the program changes its memory */
 	void            (*afterRead)(IOMemoryDescriptor *);
 	unsigned        mapped;                 /* how often a mapping was asked for */
@@ -323,6 +333,13 @@ public:
 	IOMemoryMap * createMappingInTask(task_t into, mach_vm_address_t at, IOOptionBits options, mach_vm_size_t offset = 0,
 	    mach_vm_size_t size = 0);
 	IOMemoryMap * map(IOOptionBits options = 0) { return createMappingInTask(kernel_task, 0, options | kIOMapAnywhere); }
+};
+
+/* physical memory that is not the kernel's, and which fake_physical() has put there */
+class IODeviceMemory : public IOMemoryDescriptor
+{
+public:
+	static IODeviceMemory * withRange(uint64_t address, uint64_t size);
 };
 
 class IOBufferMemoryDescriptor : public IOMemoryDescriptor
@@ -412,6 +429,7 @@ public:
 	bool terminate(void) { inactive = true; return true; }
 	IOService * getProvider(void) const { return provider; }
 	static IOService * getResourceService(void);
+	static IOService * getPlatform(void);
 
 	const char * getName(void) const { return "a service"; }
 	/* the reports of a driver (IOReportFamily), which has none unless it says so */

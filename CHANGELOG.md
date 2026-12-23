@@ -47,6 +47,11 @@ tags yet, so the current work is one section.
   directories to the system volume took one mounted to be written for its own. The read-only half of the APFS driver has a
   test now, as the writable one had. Not run on a phone yet. ([workbench](workbench/README.md))
 
+- **The GSI's GPU clients keep to their own program.** One wrong number in a list of surfaces stopped the kernel; a
+  connection to the GPU that outlived its program could reach the memory of the next one; 48 waits for work that nobody gave
+  kept the GPU from everyone. A picture that may only be read can be a texture on a Mali now. Both clients have their first
+  test. Not run on a phone yet. ([workbench](workbench/README.md))
+
 - **The GPU's shaders, compiled once.** A run from RAM starts with an empty `/var`, so the window server compiled every
   shader again while a finger was on the screen. The small image's jobs hand each compiled shader to the computer as it
   is made (`to_bench --watch`), and xnu-uefi's `run.sh` puts them into the next small image.

@@ -16,6 +16,7 @@ F:	drivers/iokit/UmGpu.cpp
 F:	drivers/iokit/UmMali.cpp
 F:	arch/arm64/include/pexpert/UM.h
 F:	arch/arm64/configs/xnu/MASTER.arm64.um
+T:	workbench/um_gpu_test.cpp
 T:	workbench/gsi_layers_test.py
 T:	workbench/fbpixel_test.c
 T:	workbench/a64v80_test.c

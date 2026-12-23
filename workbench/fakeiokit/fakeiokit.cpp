@@ -591,13 +591,37 @@ IOMemoryDescriptor::withAddressRange(mach_vm_address_t address, mach_vm_size_t s
 	return memory;
 }
 
-IOReturn
-IOMemoryDescriptor::prepare(IOOptionBits)
+IODeviceMemory *
+IODeviceMemory::withRange(uint64_t address, uint64_t size)
 {
+	uint8_t * there = fake_at_physical(address, size);
+	IODeviceMemory * memory;
+
+	if (there == NULL) {
+		return NULL;
+	}
+	memory = new IODeviceMemory();
+	memory->bytes = there;
+	memory->length = size;
+	memory->options = kIODirectionInOut;
+	memory->writable = memory->own = true;
+	return memory;
+}
+
+IOReturn
+IOMemoryDescriptor::prepare(IOOptionBits direction)
+{
+	const bool to_write = ((direction != 0 ? direction : options) & kIODirectionIn) != 0;
+
+	if (prepared != 0 && readOnly && to_write) {
+		return kIOReturnNotWritable;
+	}
 	if (!own && !its_own(task, (uint64_t) (uintptr_t) bytes, length, writable)) {
 		return kIOReturnVMError;
 	}
-	__sync_add_and_fetch(&prepared, 1);
+	if (__sync_add_and_fetch(&prepared, 1) == 1) {
+		readOnly = !to_write && !own;
+	}
 	return kIOReturnSuccess;
 }
 
@@ -961,6 +985,18 @@ IOService::getResourceService(void)
 		resources->init();
 	}
 	return resources;
+}
+
+IOService *
+IOService::getPlatform(void)
+{
+	static IOService * platform;
+
+	if (platform == NULL) {
+		platform = new IOService();
+		platform->init();
+	}
+	return platform;
 }
 
 static std::map<uint64_t, IOService *> published;
