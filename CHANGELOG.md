@@ -20,7 +20,7 @@ tags yet, so the current work is one section.
 - **The kernel's cryptography, whole and faster.** AES-XTS, AES-GCM and ChaCha20-Poly1305 are there now: without the first
   the kernel stopped when swap was to be encrypted, without the others IPsec refused its modern ciphers. Everything runs in
   time that does not depend on the key, and with the processor's own instructions where it has them: SHA-256, which checks
-  every page of a program, ten times as fast, AES twenty to a hundred, by its mode. Checked against the standards, Wycheproof's vectors and OpenSSL;
+  every page of a program, ten times as fast, AES twenty to a hundred, by its mode, ChaCha20-Poly1305 by half. Checked against the standards, Wycheproof's vectors and OpenSSL;
   **not started on a phone yet**. ([crypto.md](Documentation/crypto.md))
 
 - **The GPU's shaders, compiled once.** A run from RAM starts with an empty `/var`, so the window server compiled every
@@ -668,6 +668,10 @@ tags yet, so the current work is one section.
 
 ### For whoever works on the project
 
+- **The graphics engine's renderer in three files.** `render.cpp` had 4790 lines; a pass's layout in tiles is now
+  `render_gmem.cpp`, joining draws into one pass `command_render.cpp`, and the packets every encoder writes `packets.hpp`.
+  Code moved, not changed. `make -C graphics/arcturus check` ends again on macOS 27, where programs with the address
+  sanitizer hang.
 - `Kconfig`, `tools/kconfig.py` (check, list, config, header, savedefconfig) and the fragments of
   `arch/arm64/configs/kconfig/`: every driver described, common to every Snapdragon or of a particular part; `make
   kconfig`, `make kconfig-check` (in `make check`). `tools/gen_headers.py` makes every header the build makes in one
