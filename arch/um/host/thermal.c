@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: keeping the phone from getting hot, as Darwin keeps a phone of its own (bsd/dev/board/thermal.c), in
+ * Darwin arch/um: keeping the phone from getting hot, as Darwin keeps a phone of its own (drivers/power/thermal.c), in
  * place of the vendor's daemon (Documentation/um.md, "Heat").
  *
  * Android holds a phone back by its skin: redwood's vendor daemon (mi_thermald) had the big cores at 1651 and 1862 of
@@ -15,7 +15,7 @@
  *     which use them too (redwood: at 95 and 100 C, and the battery's current limits), raise them again as they see fit;
  *   - then each second the hottest of the SoC's sensors (the thermal zones of its cores, GPU, DSP, memory, video, camera,
  *     modem subsystem and always-on block, not the thermistors of the board, the battery or the skin), and the arithmetic
- *     of Darwin's own (drivers/board/thermal_core.h): every group of cores (cpufreq policy) held back a row of its
+ *     of Darwin's own (drivers/power/thermal_core.h): every group of cores (cpufreq policy) held back a row of its
  *     table a second at or above the trip, given back a row a second at or below the clear, all the way down to its
  *     floor at once at critical; the floor the first row at 45% of its top speed or at 1 GHz, whichever is more (on
  *     redwood the rows native Darwin's board file gives, 1000, 1100 and 1100 MHz). Its scaling_max_freq is written,
@@ -40,7 +40,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "../../../drivers/board/thermal_core.h"
+#include "../../../drivers/power/thermal_core.h"
 #include "say.h"
 #include "thermal.h"
 
