@@ -1175,7 +1175,7 @@ hardware has the last word. Here so does the launcher: a process of its own (`um
   a second at or above 70 C, gives a row back a second at or below 62 C, and all the way to its floor at once at 95 C,
   through `scaling_max_freq`; the floor is the first row at 45 % of the policy's top speed or at 1 GHz, whichever is
   more (redwood: 1152, 1228 and 1324 MHz, the rows of native Darwin's board file). The panel's light is held to 60 %
-  of what it was when every policy is at its floor;
+  of what Darwin asks (its slider, its automatic brightness) when every policy is at its floor;
 - and when umk ends -- however: it waits on a pipe umk holds the other end of -- gives it all back: the limits at the
   top, the light, the daemons started again.
 

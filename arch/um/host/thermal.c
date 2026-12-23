@@ -19,7 +19,7 @@
  *     table a second at or above the trip, given back a row a second at or below the clear, all the way down to its
  *     floor at once at critical; the floor the first row at 45% of its top speed or at 1 GHz, whichever is more (on
  *     redwood the rows native Darwin's board file gives, 1000, 1100 and 1100 MHz). Its scaling_max_freq is written,
- *     Linux's own limit for a user; and the panel's light held to 60% of what it was when every group is at its floor.
+ *     Linux's own limit for a user; and the panel's light held to 60% of what Darwin asks when every group is at its floor.
  *
  * Boot-args (among umk's, as native Darwin has them): thermal=0 the phone's own, nothing stopped or written; thermal=1
  * the vendor's daemons stopped and the sensors read, nothing held back (native Darwin's default, its SoC's limits
@@ -446,47 +446,73 @@ read_hottest(unsigned *which, unsigned *silent)
 	return hottest;
 }
 
-/* the panel's light: the first backlight's, and what it was when this began */
+/*
+ * The panel's light, which this holds back when the SoC is at its hottest: the first backlight's, or the LED driver's that
+ * is one. It is not this one's alone: Darwin sets it meanwhile (display.c, or the composer for it), its slider, its automatic
+ * brightness, its display off. So what is wished of it is what was last found there that this had not put there.
+ */
 static char light_path[128];
-static uint32_t light_was, light_cap = 1000;
+static uint32_t light_wish, light_ours, light_cap = 1000;
+
+static bool
+light_read(uint32_t *value)
+{
+	char text[24];
+
+	if (light_path[0] == 0 || read_text(light_path, text, sizeof(text)) != 0) {
+		return false;
+	}
+	*value = (uint32_t)strtoul(text, NULL, 10);
+	return true;
+}
 
 static void
 light_find(void)
 {
-	DIR *dir = opendir("/sys/class/backlight");
-	struct dirent *de;
-	char text[24];
+	static const char *const classes[] = { "/sys/class/backlight", "/sys/class/leds" };
 
-	while (dir != NULL && (de = readdir(dir)) != NULL && light_path[0] == 0) {
-		if (de->d_name[0] == '.') {
-			continue;
+	for (unsigned c = 0; c < 2 && light_path[0] == 0; c++) {
+		DIR *dir = opendir(classes[c]);
+		struct dirent *de;
+
+		while (dir != NULL && (de = readdir(dir)) != NULL && light_path[0] == 0) {
+			uint32_t now;
+
+			if (de->d_name[0] == '.' || (c == 1 && strstr(de->d_name, "backlight") == NULL)) {
+				continue;
+			}
+			snprintf(light_path, sizeof(light_path), "%s/%s/brightness", classes[c], de->d_name);
+			if (!light_read(&now)) {
+				light_path[0] = 0;
+			}
 		}
-		snprintf(light_path, sizeof(light_path), "/sys/class/backlight/%s/brightness", de->d_name);
-		if (read_text(light_path, text, sizeof(text)) != 0) {
-			light_path[0] = 0;
-			continue;
+		if (dir != NULL) {
+			closedir(dir);
 		}
-		light_was = (uint32_t)strtoul(text, NULL, 10);
-	}
-	if (dir != NULL) {
-		closedir(dir);
 	}
 }
 
+/* the light at cap thousandths of what is wished of it: every look, as the wish may have changed; 1000: as wished */
 static void
 light_set(uint32_t cap)
 {
 	char text[24];
+	uint32_t now;
 
-	if (light_path[0] == 0 || cap == light_cap || light_was == 0) {
+	if ((cap == 1000 && light_cap == 1000) || !light_read(&now)) {
 		return;
 	}
-	/* (the panel dark is left dark) */
-	if (read_text(light_path, text, sizeof(text)) == 0 && strtoul(text, NULL, 10) == 0) {
+	if (light_cap == 1000 || now != light_ours) {
+		light_wish = now;
+		light_cap = 1000;
+	}
+	/* (the panel dark is left dark, and one held back is not made dark) */
+	if (now == 0 || cap == light_cap) {
 		return;
 	}
-	snprintf(text, sizeof(text), "%u", (uint32_t)((uint64_t)light_was * cap / 1000));
-	if (write_text(light_path, text) == 0) {
+	const uint32_t to = (uint32_t)((uint64_t)light_wish * cap / 1000);
+	snprintf(text, sizeof(text), "%u", to != 0 ? to : 1);
+	if (write_text(light_path, text) == 0 && light_read(&light_ours)) {
 		light_cap = cap;
 	}
 }
@@ -781,10 +807,7 @@ thermal_main(int nargs, char **args)
 	for (unsigned g = 0; g < ngroups; g++) {
 		group_set(&groups[g], groups[g].top);
 	}
-	if (light_cap != 1000 && light_path[0] != 0) {
-		snprintf(text, sizeof(text), "%u", light_was);
-		(void)write_text(light_path, text);
-	}
+	light_set(1000);
 	for (unsigned i = 0; i < ndaemons; i++) {
 		(void)__system_property_set("ctl.start", daemons[i]);
 	}
