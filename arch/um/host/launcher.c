@@ -58,7 +58,6 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
-#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,11 +65,9 @@
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
-#include <sys/system_properties.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -89,11 +86,11 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 
-#include "clock.h"
 #include "display.h"
 #include "fault.h"
 #include "image.h"
 #include "input.h"
+#include "machine.h"
 #include "midr.h"
 #include "screen.h"
 #include "say.h"
@@ -103,15 +100,6 @@
 #define ROUND(x)        (((x) + PG - 1) & ~(PG - 1))
 #define PA(va)          (UM_PHYS_BASE + ((va) - UM_KERNEL_BASE))
 #define PHYSMAP(va)     ((uint8_t *)(uintptr_t)(UM_PHYSMAP_BASE + ((va) - UM_KERNEL_BASE)))
-#define GPU_CHANNEL_FD  128                     /* the kernel's ends of the GPU's channels, UMG_CHANNELS from here */
-#define HAPTIC_FD       124                     /* the kernel's end of the vibration motor's socket */
-#define WIFI_FD         125                     /* the kernel's end of the Wi-Fi's host's socket */
-#define AUDIO_FD        126                     /* the kernel's end of the sound's host's socket */
-#define CAMERA_FD       127                     /* the kernel's end of the cameras' host's socket */
-#define CAMERA_MEM_FD   123                     /* the cameras' pictures (a memfd, the kernel's copy) */
-#define GNSS_FD         122                     /* the kernel's end of the GNSS receiver's host's socket */
-#define SENSORS_FD      121                     /* the kernel's end of the sensors' host's socket */
-#define BT_FD           120                     /* the kernel's end of the Bluetooth controller's host's socket */
 
 /* --- boot_args (pexpert/pexpert/arm64/boot.h) ------------------------------------------- */
 
@@ -129,192 +117,6 @@ struct boot_args {
 	uint64_t bootFlags, memSizeActual;
 };
 
-/* --- the device tree (Apple's format: arch/arm64/boot/src/devicetree.c) ------------------- */
-
-struct dt {
-	uint8_t *base, *cur, *end;
-	uint32_t *counts[16];
-	int depth;
-};
-
-static void
-dt_prop(struct dt *w, const char *name, const void *data, uint32_t len)
-{
-	uint32_t padded = (len + 3) & ~3u;
-
-	if (w->cur + 36 + padded > w->end) {
-		say("umk: the device tree does not fit\n");
-		exit(1);
-	}
-	memset(w->cur, 0, 36 + padded);
-	strncpy((char *)w->cur, name, 31);
-	memcpy(w->cur + 32, &len, 4);
-	memcpy(w->cur + 36, data, len);
-	w->cur += 36 + padded;
-	w->counts[w->depth - 1][0]++;
-}
-
-static void dt_str(struct dt *w, const char *name, const char *v) { dt_prop(w, name, v, (uint32_t)strlen(v) + 1); }
-static void dt_u32(struct dt *w, const char *name, uint32_t v) { dt_prop(w, name, &v, 4); }
-static void dt_u64(struct dt *w, const char *name, uint64_t v) { dt_prop(w, name, &v, 8); }
-
-static void
-dt_begin(struct dt *w, const char *name)
-{
-	if (w->depth > 0) {
-		w->counts[w->depth - 1][1]++;
-	}
-	w->counts[w->depth++] = (uint32_t *)w->cur;
-	memset(w->cur, 0, 8);
-	w->cur += 8;
-	dt_str(w, "name", name);
-}
-
-static void dt_end(struct dt *w) { w->depth--; }
-
-#define CONSOLE_PHANDLE 1
-#define SOC_BASE        0x200000000ULL          /* (no device is there: pexpert wants a SoC's base that is not 0) */
-
-/*
- * The NVRAM the kernel is given (IODTNVRAM, from /chosen): the loader's image, a valid header and an empty
- * "common" partition (arch/arm64/boot/src/nvram.c, which is written to be included).
- */
-#define NVRAM_BANK_SIZE 0x2000u
-static size_t str_len(const char *s) { return strlen(s); }
-#include "../../arm64/boot/src/nvram.c"
-
-/*
- * Which iPhone Darwin is told it runs on, and this unit's own serial number, ECID and addresses, as the Darwin loader
- * tells it (arch/arm64/boot/src/run.c), with the loader's own code. The identity is Apple's data and is not built in:
- * -I names the blob made from the user's own IPSW (arch/arm64/boot/mkidentity.py --blob). Without one, a placeholder:
- * the kernel starts, but MobileGestalt has no device identifier and waits for ever -- and lsd, backboardd and the
- * first frame with it.
- */
-struct identity_prop { const char *name; unsigned offset, length; };
-#define IDENTITY_PLATFORM_NAME  "unknown"
-#define IDENTITY_SCREEN_WIDTH   1125
-#define IDENTITY_SCREEN_HEIGHT  2436
-#define IDENTITY_SCREEN_SCALE   3
-static const struct identity_prop identity_root[] = { { "darwin-placeholder", 0, 0 } };
-static const struct identity_prop identity_product[] = { { "darwin-placeholder", 0, 0 } };
-static const struct identity_prop identity_haptics[] = { { "darwin-placeholder", 0, 0 } };
-static const struct identity_prop identity_camera[] = { { "darwin-placeholder", 0, 0 } };
-static const unsigned char identity_root_data[] = { 0 }, identity_product_data[] = { 0 }, identity_haptics_data[] = { 0 },
-    identity_camera_data[] = { 0 };
-
-/* the loader's print(): %s, and %d %u %x of 64-bit values */
-static void
-print(const char *format, ...)
-{
-	va_list ap;
-
-	va_start(ap, format);
-	fputs("umk: ", stderr);
-	for (const char *c = format; *c != '\0'; c++) {
-		if (*c != '%' || c[1] == '\0') {
-			fputc(*c, stderr);
-			continue;
-		}
-		switch (*++c) {
-		case 's': fputs(va_arg(ap, const char *), stderr); break;
-		case 'd':
-		case 'u': fprintf(stderr, "%llu", (unsigned long long)va_arg(ap, uint64_t)); break;
-		case 'x': fprintf(stderr, "%llx", (unsigned long long)va_arg(ap, uint64_t)); break;
-		default: fputc('%', stderr); fputc(*c, stderr); break;
-		}
-	}
-	va_end(ap);
-}
-
-#include "../../arm64/boot/src/identity_given.c"
-#include "../../arm64/boot/src/unit.c"
-
-static struct identity_view id;
-static struct unit_identity unit;
-static struct input_dev inputs[8];
-static int ninputs;
-
-/* the properties of one of the identity's sections; the screen is the framebuffer's: sRGB (devicetree.c dt_identity) */
-static void
-dt_identity(struct dt *w, const struct identity_set *s)
-{
-	for (uint32_t i = 0; i < s->count; i++) {
-		if (strcmp(s->props[i].name, "artwork-display-gamut") == 0) {
-			dt_prop(w, s->props[i].name, "sRGB", 5);
-			continue;
-		}
-		dt_prop(w, s->props[i].name, s->data + s->props[i].offset, s->props[i].length);
-	}
-}
-
-/* a string in a field of fixed size, the rest zeros */
-static void
-dt_padded(struct dt *w, const char *name, const char *value, uint32_t size)
-{
-	uint8_t field[64];
-
-	memset(field, 0, sizeof(field));
-	memcpy(field, value, strnlen(value, sizeof(field)));
-	dt_prop(w, name, field, size);
-}
-
-/*
- * Random bytes, without waiting: getrandom() waits for Linux's pool to be ready, which a Linux before 5.4 with no
- * source of its own may not be for minutes of a boot (Linux 4.4 under QEMU: umk stood here). Then /dev/urandom's,
- * which never waits. 0 when n bytes were had.
- */
-static int
-random_bytes(void *buf, size_t n)
-{
-	if (getrandom(buf, n, GRND_NONBLOCK) == (ssize_t)n) {
-		return 0;
-	}
-	const int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-	size_t got = 0;
-	if (fd >= 0) {
-		while (got < n) {
-			const ssize_t r = read(fd, (uint8_t *)buf + got, n - got);
-			if (r <= 0) {
-				break;
-			}
-			got += (size_t)r;
-		}
-		close(fd);
-	}
-	return got == n ? 0 : -1;
-}
-
-/*
- * The seed of this unit's identity: identity=<16 hex digits> among the boot-args (as on a phone); else one from this
- * Android's serial number, so that the system is the same device at every start; else a random one.
- */
-static uint64_t
-unit_seed(int argc, char **argv, int first, const char **from)
-{
-	uint64_t seed = 0;
-	char serial[PROP_VALUE_MAX] = "";
-
-	for (int i = first; i < argc; i++) {
-		if (unit_seed_from_args(argv[i], &seed)) {
-			*from = "identity=";
-			return seed;
-		}
-	}
-	if (__system_property_get("ro.serialno", serial) > 0 || __system_property_get("ro.boot.serialno", serial) > 0) {
-		seed = 0xcbf29ce484222325ULL;   /* FNV-1a, then the identity's own SplitMix64 spreads it */
-		for (const char *c = serial; *c != '\0'; c++) {
-			seed = (seed ^ (uint8_t)*c) * 0x100000001b3ULL;
-		}
-		*from = "this Android's serial number";
-		return seed;
-	}
-	if (random_bytes(&seed, sizeof(seed)) != 0) {
-		seed = (uint64_t)time(NULL) * 0x9e3779b97f4a7c15ULL;
-	}
-	*from = "a random one: another device at every start";
-	return seed;
-}
-
 static uint64_t
 counter_frequency(void)
 {
@@ -324,300 +126,10 @@ counter_frequency(void)
 	return f;
 }
 
-/* the RAM disk (-r) and the disks (-d, -D) */
-static uint64_t rd_pa, rd_size;         /* -r: /dev/md0 */
-static uint64_t rd1_pa, rd1_size;       /* -R: /dev/md1 */
-static struct {
-	const char *name;
-	uint64_t size;
-	int writable;
-} disks[UM_DISKS_MAX];
-static unsigned ndisks;
-static uint64_t gpu_region_size;        /* the GPU's region (gpu_start()); 0: no GPU */
-static uint32_t gpu_kind;               /* UMG_KIND_*: what gpud's hello said */
-static int haptic_by;                   /* what plays the vibration motor (haptic_answer(): UMH_BY_*); 0: nothing */
-static uint32_t audio_can;              /* what the sound's host can do (audio_answer(): UMA_CAN_*); 0: nothing */
-static int camera_given;                /* the cameras' host runs, and the kernel has CAMERA_FD and CAMERA_MEM_FD */
-static int gnss_given;                  /* the GNSS receiver's host runs, and the kernel has GNSS_FD */
-static int sensors_given;               /* the sensors' host runs, and the kernel has SENSORS_FD */
-static int bt_given;                    /* the Bluetooth controller's host runs, and the kernel has BT_FD */
-static int wifi_given;                  /* darwin-wifid was started, and the kernel has its socket on WIFI_FD */
-
-static uint32_t
-build_device_tree(struct dt *w, uint64_t ram_size, unsigned ncpus)
-{
-	uint8_t seed[64];
-
-	if (random_bytes(seed, sizeof(seed)) != 0) {
-		memset(seed, 0x5a, sizeof(seed));
-	}
-	dt_begin(w, "device-tree");
-	/* the iPhone's (model, compatible, target-type ...), which Darwin's user space looks its device up by */
-	if (id.given) {
-		dt_identity(w, &id.root);
-	} else {
-		dt_str(w, "compatible", "Darwin,um");
-		dt_str(w, "model", "Darwin,um");
-	}
-	dt_str(w, "platform-name", id.platform);
-	dt_padded(w, "serial-number", unit.serial, 32);
-	dt_padded(w, "mlb-serial-number", unit.mlb, 32);
-	dt_padded(w, "model-number", "MQAC2", 32);
-	dt_padded(w, "region-info", "LL/A", 32);
-	dt_padded(w, "regulatory-model-number", "A1865", 32);
-	dt_u32(w, "#address-cells", 2);
-	dt_u32(w, "#size-cells", 2);
-
-	dt_begin(w, "chosen");
-	dt_prop(w, "random-seed", seed, sizeof(seed));
-	dt_u64(w, "dram-base", UM_PHYS_BASE);
-	dt_u64(w, "dram-size", ram_size);
-	dt_u32(w, "debug-enabled", 1);
-	/* the iPhone's screen: what MobileGestalt answers its scale from, and the size the kernel's display reports */
-	dt_u32(w, "display-scale", id.scale);
-	uint32_t display_size[2] = { id.width, id.height };
-	dt_prop(w, "display-size", display_size, sizeof(display_size));
-	dt_u32(w, "display-rotation", 0);
-	/* the time now: the kernel has no clock of its own (clock.c) */
-	const long now = clock_start();
-	if (now > 0) {
-		dt_u64(w, "boot-epoch", (uint64_t)now);
-	}
-	/*
-	 * What iBoot reports about the phone, as the loader has it (run.c): MobileGestalt builds the device's
-	 * identifier from the serial number, the chip ID and the two addresses, and without one waits for ever
-	 */
-	static const uint8_t no_behavior[16];
-	dt_u64(w, "unique-chip-id", unit.ecid);
-	dt_u32(w, "chip-id", 0x8015);
-	dt_u32(w, "board-id", 0x06);
-	dt_prop(w, "mac-address-wifi0", unit.wifi_address, sizeof(unit.wifi_address));
-	dt_prop(w, "mac-address-bluetooth0", unit.bluetooth_address, sizeof(unit.bluetooth_address));
-	dt_prop(w, "boot-manifest-hash", unit.manifest_hash, sizeof(unit.manifest_hash));
-	dt_prop(w, "software-behavior", no_behavior, sizeof(no_behavior));
-	dt_str(w, "firmware-version", "iBoot-8422.100.650");
-	dt_u32(w, "certificate-production-status", 1);
-	dt_u32(w, "certificate-security-mode", 1);
-	dt_u32(w, "effective-production-status-ap", 1);
-	dt_u32(w, "effective-security-mode-ap", 1);
-	dt_u32(w, "secure-boot", 1);
-	dt_str(w, "crypto-hash-method", "sha2-384");
-	dt_u32(w, "security-domain", 1);
-	dt_u32(w, "production-cert", 1);
-	dt_u32(w, "development-cert", 0);
-	static uint8_t nvram_image[NVRAM_BANK_SIZE];
-	build_nvram_image(nvram_image);
-	dt_u32(w, "nvram-bank-size", NVRAM_BANK_SIZE);
-	dt_u32(w, "nvram-bank-count", 1);
-	dt_u32(w, "nvram-current-bank", 0);
-	dt_prop(w, "nvram-proxy-data", nvram_image, sizeof(nvram_image));
-	/* (libimage4 opens it as it starts, and stops its program without it: run.c) */
-	dt_begin(w, "manifest-properties");
-	dt_end(w);
-	dt_begin(w, "memory-map");
-	if (rd_size != 0) {
-		uint64_t rd[2] = { rd_pa, rd_size };    /* "RAMDisk" becomes /dev/md0 (IOFindBSDRoot) */
-		dt_prop(w, "RAMDisk", rd, sizeof(rd));
-	}
-	if (rd1_size != 0) {
-		uint64_t rd1[2] = { rd1_pa, rd1_size }; /* "RAMDisk1": /dev/md1, never the root (IOFindBSDRoot) */
-		dt_prop(w, "RAMDisk1", rd1, sizeof(rd1));
-	}
-	dt_end(w);
-	dt_end(w);
-
-	if (ndisks != 0) {
-		dt_begin(w, "um-disks");
-		for (unsigned i = 0; i < ndisks; i++) {
-			char name[16];
-
-			snprintf(name, sizeof(name), "disk%u", i);
-			dt_begin(w, name);
-			dt_str(w, "disk-name", disks[i].name);  /* ("name" is the node's own) */
-			dt_u32(w, "fd", UM_FD_DISK0 + i);
-			dt_u64(w, "size", disks[i].size);
-			dt_u32(w, "writable", (uint32_t)disks[i].writable);
-			dt_end(w);
-		}
-		dt_end(w);
-	}
-
-	/* the touch screen and the keys (input.c; bsd/dev/um/um_input.c) */
-	if (ninputs != 0) {
-		dt_begin(w, "um-input");
-		for (int i = 0; i < ninputs; i++) {
-			char name[16];
-
-			snprintf(name, sizeof(name), "input%d", i);
-			dt_begin(w, name);
-			dt_str(w, "input-name", inputs[i].name);
-			dt_u32(w, "fd", (uint32_t)inputs[i].fd);
-			dt_u32(w, "kind", inputs[i].kind);
-			dt_u32(w, "x-min", (uint32_t)inputs[i].x_min);
-			dt_u32(w, "x-max", (uint32_t)inputs[i].x_max);
-			dt_u32(w, "y-min", (uint32_t)inputs[i].y_min);
-			dt_u32(w, "y-max", (uint32_t)inputs[i].y_max);
-			dt_end(w);
-		}
-		dt_end(w);
-	}
-
-	/* the GPU (gpu_start(); osfmk/um/um_gpu.h, iokit/Kernel/UmGpu.cpp) */
-	if (gpu_region_size != 0) {
-		dt_begin(w, "um-gpu");
-		dt_u32(w, "channel-fd", GPU_CHANNEL_FD);
-		dt_u32(w, "channels", UMG_CHANNELS);
-		dt_u64(w, "region-phys", UMG_REGION_PHYS);
-		dt_u64(w, "region-size", gpu_region_size);
-		dt_u32(w, "kind", gpu_kind);
-		dt_end(w);
-	}
-
-	/* the vibration motor (haptic_answer(); osfmk/um/um_haptic.h, bsd/dev/um/um_haptic.c) */
-	if (haptic_by != UMH_BY_NONE) {
-		static const char *const by[] = UMH_BY_NAMES;
-
-		dt_begin(w, "um-haptic");
-		dt_u32(w, "fd", HAPTIC_FD);
-		dt_str(w, "by", by[haptic_by]);
-		dt_end(w);
-	}
-
-	/* the sound (audio_answer(); osfmk/um/um_audio.h, bsd/dev/um/um_audio.c) */
-	if (audio_can != 0) {
-		dt_begin(w, "um-audio");
-		dt_u32(w, "fd", AUDIO_FD);
-		dt_u32(w, "can", audio_can);
-		dt_end(w);
-	}
-
-	/* the sensors (java_start(); osfmk/um/um_sensors.h, bsd/dev/um/um_sensors.c) */
-	if (sensors_given) {
-		dt_begin(w, "um-sensors");
-		dt_u32(w, "fd", SENSORS_FD);
-		dt_end(w);
-	}
-
-	/* the Bluetooth controller (java_start(); osfmk/um/um_bt.h, bsd/dev/um/um_bt.c) */
-	if (bt_given) {
-		dt_begin(w, "um-bt");
-		dt_u32(w, "fd", BT_FD);
-		dt_end(w);
-	}
-
-	/* the GNSS receiver (java_start(); osfmk/um/um_gnss.h, bsd/dev/um/um_gnss.c) */
-	if (gnss_given) {
-		dt_begin(w, "um-gnss");
-		dt_u32(w, "fd", GNSS_FD);
-		dt_end(w);
-	}
-
-	/* the cameras (camera_answer(); osfmk/um/um_camera.h, bsd/dev/um/um_camera.c) */
-	if (camera_given) {
-		dt_begin(w, "um-camera");
-		dt_u32(w, "fd", CAMERA_FD);
-		dt_u32(w, "mem-fd", CAMERA_MEM_FD);
-		dt_end(w);
-	}
-
-	/* the Wi-Fi (wifi_start(); osfmk/um/um_wifi.h, bsd/dev/um/um_wifi.c) */
-	if (wifi_given) {
-		dt_begin(w, "um-wifi");
-		dt_u32(w, "fd", WIFI_FD);
-		dt_end(w);
-	}
-
-	dt_begin(w, "defaults");
-	dt_u32(w, "kern.vm_compressor", 2);     /* the compressor, as on a phone (run.c) */
-	dt_u32(w, "serial-device", CONSOLE_PHANDLE);
-	dt_end(w);
-
-	/* the product: screen class, artwork scale, name ... and its haptics, as on the iPhone */
-	dt_begin(w, "product");
-	if (id.given) {
-		dt_identity(w, &id.product);
-		dt_begin(w, "haptics");
-		dt_identity(w, &id.haptics);
-		dt_end(w);
-	}
-	/*
-	 * and its camera's flash, where darwin-sensord runs, which sets the camera server's torch (/dev/darwin-torch): with
-	 * it MobileGestalt's camera-flash, and Control Center's flashlight (run.c's, with torch=N)
-	 */
-	if (id.given && sensors_given) {
-		dt_begin(w, "camera");
-		for (uint32_t i = 0; i < id.camera.count; i++) {
-			if (strcmp(id.camera.props[i].name, "flash") == 0) {
-				dt_prop(w, "flash", id.camera.data + id.camera.props[i].offset, id.camera.props[i].length);
-				say("umk: the camera has a flash (MobileGestalt's camera-flash): the flashlight is darwin-sensord's\n");
-			}
-		}
-		dt_end(w);
-	}
-	dt_end(w);
-
-	/* no home button but the gesture (MobileGestalt's HomeButtonType; run.c) */
-	dt_begin(w, "buttons");
-	dt_u32(w, "home-button-type", 2);
-	dt_u32(w, "opposed-power-vol-buttons", 1);
-	dt_end(w);
-
-	dt_begin(w, "options");
-	dt_end(w);
-
-	uint64_t freq = counter_frequency();
-	dt_begin(w, "cpus");
-	for (unsigned i = 0; i < ncpus; i++) {
-		char name[16];
-
-		snprintf(name, sizeof(name), "cpu%u", i);
-		dt_begin(w, name);
-		dt_str(w, "device_type", "cpu");
-		dt_str(w, "state", i == 0 ? "running" : "waiting");
-		dt_u32(w, "reg", i);
-		dt_u32(w, "cpu-id", i);
-		dt_u64(w, "timebase-frequency", freq);
-		dt_u64(w, "fixed-frequency", freq);
-		dt_u64(w, "clock-frequency", 2000000000ULL);
-		dt_u64(w, "bus-frequency", 100000000ULL);
-		dt_u64(w, "memory-frequency", 100000000ULL);
-		dt_u64(w, "peripheral-frequency", 24000000ULL);
-		dt_u32(w, "cluster-type", 'P');
-		dt_end(w);
-	}
-	dt_end(w);
-
-	uint64_t ranges[3] = { 0, SOC_BASE, 0x10000000ULL };
-	dt_begin(w, "arm-io");
-	dt_str(w, "device_type", "darwin-um-io");
-	dt_prop(w, "ranges", ranges, sizeof(ranges));
-	dt_u32(w, "#address-cells", 2);
-	dt_u32(w, "#size-cells", 2);
-	dt_begin(w, "console");
-	dt_str(w, "device_type", "serial");
-	dt_str(w, "compatible", "darwin,um-console");
-	dt_u32(w, "AAPL,phandle", CONSOLE_PHANDLE);
-	dt_end(w);
-	/*
-	 * The cameras, where darwin-camerad runs: the iPhone's ISP node, of its properties only the camera at the back, as
-	 * the loader of a phone of Darwin's own leaves it with cam=5 (arch/arm64/boot/src/run.c) -- MobileGestalt looks
-	 * there (its still-camera and rear-facing-camera), and SpringBoard shows Camera.app only by them: without it there
-	 * was no Camera on the home screen. Neither a compatible nor a device_type: no driver matches it.
-	 */
-	if (camera_given) {
-		dt_begin(w, "isp");
-		dt_u32(w, "camera-rear", 1);
-		dt_end(w);
-	}
-	dt_end(w);
-
-	dt_end(w);
-	return (uint32_t)(w->cur - w->base);
-}
-
 /* --- the machine -------------------------------------------------------------------------- */
 
 static struct um_boot ub;
+static struct machine machine;
 
 static void
 die(const char *what)
@@ -681,7 +193,7 @@ add_disk(const char *arg, int writable)
 		say("umk: -d/-D NAME=PATH, NAME of 1 to 24 characters: %s\n", arg);
 		exit(2);
 	}
-	if (ndisks == UM_DISKS_MAX) {
+	if (machine.ndisks == UM_DISKS_MAX) {
 		say("umk: %u disks at most\n", UM_DISKS_MAX);
 		exit(2);
 	}
@@ -726,14 +238,14 @@ add_disk(const char *arg, int writable)
 	} else {
 		size = (uint64_t)st.st_size;
 	}
-	if (dup3(fd, UM_FD_DISK0 + (int)ndisks, O_CLOEXEC) != UM_FD_DISK0 + (int)ndisks) {
+	if (dup3(fd, UM_FD_DISK0 + (int)machine.ndisks, O_CLOEXEC) != UM_FD_DISK0 + (int)machine.ndisks) {
 		die("dup3");
 	}
 	close(fd);
-	disks[ndisks].name = strndup(arg, (size_t)(eq - arg));
-	disks[ndisks].size = size;
-	disks[ndisks].writable = writable;
-	ndisks++;
+	machine.disks[machine.ndisks].name = strndup(arg, (size_t)(eq - arg));
+	machine.disks[machine.ndisks].size = size;
+	machine.disks[machine.ndisks].writable = writable;
+	machine.ndisks++;
 }
 
 /* a RAM disk's image into the memory at *top_va (then past it): its place and size, as the loader leaves them */
@@ -989,14 +501,14 @@ gpu_start(const char *gpud, uint64_t ram_size, uint32_t width, uint32_t height, 
 		}
 		close(rfd);
 	}
-	gpu_region_size = m.a[0];
-	gpu_kind = (uint32_t)m.a[2];
+	machine.gpu_region_size = m.a[0];
+	machine.gpu_kind = (uint32_t)m.a[2];
 	/* (the setup socket stays open, the launcher's, until it ends: gpud then sees its end, and ends too) */
 	say("umk: GPU: darwin-gpud %d, %s, region %llu KB at 0x%llx, wire %llu, %d channels\n", pid,
-	    gpu_kind == UMG_KIND_KGSL ? "the phone's Adreno through kgsl" :
-	    gpu_kind == UMG_KIND_GLES ? "the phone's OpenGL ES" :
-	    gpu_kind == UMG_KIND_KBASE ? "the phone's Mali through kbase" : "reims-vgpu's device",
-	    (unsigned long long)(gpu_region_size >> 10), (unsigned long long)UMG_REGION_PHYS, (unsigned long long)m.a[1],
+	    machine.gpu_kind == UMG_KIND_KGSL ? "the phone's Adreno through kgsl" :
+	    machine.gpu_kind == UMG_KIND_GLES ? "the phone's OpenGL ES" :
+	    machine.gpu_kind == UMG_KIND_KBASE ? "the phone's Mali through kbase" : "reims-vgpu's device",
+	    (unsigned long long)(machine.gpu_region_size >> 10), (unsigned long long)UMG_REGION_PHYS, (unsigned long long)m.a[1],
 	    UMG_CHANNELS);
 	return;
 none:
@@ -1128,9 +640,9 @@ audio_answer(void)
 	} else if (dup3(audio_setup, AUDIO_FD, O_CLOEXEC) != AUDIO_FD) {
 		die("the sound's socket (dup3)");
 	} else {
-		audio_can = m.a[0] & (UMA_CAN_PLAY | UMA_CAN_LISTEN);
+		machine.audio_can = m.a[0] & (UMA_CAN_PLAY | UMA_CAN_LISTEN);
 		say("umk: sound: darwin-audiod %d%s%s, through Android's AAudio\n", audio_pid,
-		    (audio_can & UMA_CAN_PLAY) ? ", plays" : "", (audio_can & UMA_CAN_LISTEN) ? ", listens" : "");
+		    (machine.audio_can & UMA_CAN_PLAY) ? ", plays" : "", (machine.audio_can & UMA_CAN_LISTEN) ? ", listens" : "");
 	}
 	close(audio_setup);
 	audio_setup = -1;
@@ -1290,7 +802,7 @@ camera_answer(void)
 	    dup3(camera_mem, CAMERA_MEM_FD, O_CLOEXEC) != CAMERA_MEM_FD) {
 		die("the cameras' socket and memfd (dup3)");
 	} else {
-		camera_given = 1;
+		machine.camera_given = true;
 		say("umk: cameras: darwin-camerad %d, through Android's camera NDK\n", camera_pid);
 	}
 	close(camera_setup);
@@ -1343,7 +855,7 @@ wifi_start(const char *wifid)
 		say("umk: no Wi-Fi: dup3: %s\n", strerror(errno));
 		kill(pid, SIGKILL);
 	} else {
-		wifi_given = 1;
+		machine.wifi_given = true;
 		say("umk: Wi-Fi: darwin-wifid %d brings the radio up\n", pid);
 	}
 	close(sv[0]);
@@ -1369,8 +881,8 @@ haptic_answer(void)
 	} else if (dup3(haptic_setup, HAPTIC_FD, O_CLOEXEC) != HAPTIC_FD) {
 		die("the motor's socket (dup3)");
 	} else {
-		haptic_by = (int)m.a[0];
-		say("umk: vibration: darwin-hapticd %d, by %s%s%s\n", haptic_pid, by[haptic_by],
+		machine.haptic_by = (int)m.a[0];
+		say("umk: vibration: darwin-hapticd %d, by %s%s%s\n", haptic_pid, by[machine.haptic_by],
 		    (m.a[1] & UMH_CAN_EFFECTS) ? ", taps its own effects" : "",
 		    (m.a[1] & UMH_CAN_STRENGTH) ? ", strength following Darwin's" : "");
 	}
@@ -1738,15 +1250,16 @@ main(int argc, char **argv)
 
 	/* after the image: boot_args, the device tree, then the RAM disk (as the loader leaves them) */
 	uint64_t args_va = ROUND(img.hi), dt_va = args_va + PG, top_va = ROUND(dt_va + (1 << 20));
-	if (ramdisk != NULL && load_image(ramdisk, &top_va, ram_size, &rd_pa, &rd_size) != 0) {
+	if (ramdisk != NULL && load_image(ramdisk, &top_va, ram_size, &machine.rd_pa, &machine.rd_size) != 0) {
 		return 1;
 	}
-	if (ramdisk1 != NULL && load_image(ramdisk1, &top_va, ram_size, &rd1_pa, &rd1_size) != 0) {
+	if (ramdisk1 != NULL && load_image(ramdisk1, &top_va, ram_size, &machine.rd1_pa, &machine.rd1_size) != 0) {
 		return 1;
 	}
 	/* the touch screen and keys: with the panel, unless -n (without one, Android keeps them) */
 	if (panel && !no_input) {
-		ninputs = input_probe(inputs, (int)(sizeof(inputs) / sizeof(inputs[0])), disp.width, disp.height);
+		machine.ninputs = input_probe(machine.inputs, (int)(sizeof(machine.inputs) / sizeof(machine.inputs[0])),
+		    disp.width, disp.height);
 	}
 	/* the vibration motor's host, looking for the motor while the GPU's starts: darwin-hapticd beside the launcher unless
 	 * -v or -V */
@@ -1787,7 +1300,7 @@ main(int argc, char **argv)
 			    slash != NULL ? (int)(slash - argv[0] + 1) : 0, argv[0]);
 			gnssd = access(gnssd_path, R_OK) == 0 ? gnssd_path : "/system/framework/darwin-gnssd.dex";
 		}
-		gnss_given = java_start("GNSS receiver", gnssd, "darwin.Gnssd", GNSS_FD);
+		machine.gnss_given = java_start("GNSS receiver", gnssd, "darwin.Gnssd", GNSS_FD);
 	}
 	/* the sensors' host: darwin-sensord.dex likewise, unless -x or -X */
 	if (!no_sensors) {
@@ -1797,7 +1310,7 @@ main(int argc, char **argv)
 			    slash != NULL ? (int)(slash - argv[0] + 1) : 0, argv[0]);
 			sensord = access(sensord_path, R_OK) == 0 ? sensord_path : "/system/framework/darwin-sensord.dex";
 		}
-		sensors_given = java_start("sensors", sensord, "darwin.Sensord", SENSORS_FD);
+		machine.sensors_given = java_start("sensors", sensord, "darwin.Sensord", SENSORS_FD);
 	}
 	/* the Bluetooth controller's host: darwin-btd.dex likewise, unless -b or -B */
 	if (!no_bt) {
@@ -1807,7 +1320,7 @@ main(int argc, char **argv)
 			    slash != NULL ? (int)(slash - argv[0] + 1) : 0, argv[0]);
 			btd = access(btd_path, R_OK) == 0 ? btd_path : "/system/framework/darwin-btd.dex";
 		}
-		bt_given = java_start("Bluetooth controller", btd, "darwin.Btd", BT_FD);
+		machine.bt_given = java_start("Bluetooth controller", btd, "darwin.Btd", BT_FD);
 	}
 	/* the Wi-Fi's host, bringing the radio up while the rest starts: darwin-wifid beside the launcher unless -w or -W */
 	if (!no_wifi) {
@@ -1868,7 +1381,7 @@ main(int argc, char **argv)
 	}
 	/* (the socket between gpud and the layer: gpud's now, where its GPU is OpenGL ES; of no use otherwise) */
 	if (panel && disp.sf && disp.sf_gpu >= 0) {
-		disp.gpu_buffers = gpu_kind == UMG_KIND_GLES;
+		disp.gpu_buffers = machine.gpu_kind == UMG_KIND_GLES;
 		close(disp.sf_gpu);
 		disp.sf_gpu = -1;
 	}
@@ -1877,12 +1390,12 @@ main(int argc, char **argv)
 	 * which gpud gave it; reims-vgpu's bundle writes them there as it copies each back from its block. OpenGL ES's are
 	 * buffers of their own, and with no GPU the frames are drawn into the framebuffer)
 	 */
-	if (scan_bytes != 0 && (gpu_region_size == 0 || gpu_kind == UMG_KIND_GLES)) {
+	if (scan_bytes != 0 && (machine.gpu_region_size == 0 || machine.gpu_kind == UMG_KIND_GLES)) {
 		close(UM_FD_SCANOUT);
 		display_memory_drop(&disp);
 		scan_bytes = 0;
 		say("umk: display: its memory given back: %s, the frames are copied\n",
-		    gpu_region_size == 0 ? "no GPU" : "the GPU's frames are buffers of their own");
+		    machine.gpu_region_size == 0 ? "no GPU" : "the GPU's frames are buffers of their own");
 	}
 	haptic_answer();
 	audio_answer();
@@ -1890,15 +1403,11 @@ main(int argc, char **argv)
 	/* who the machine is: the iPhone (-I) and this unit */
 	size_t identity_size = 0;
 	uint8_t *identity_blob = identity != NULL ? read_file(identity, &identity_size) : NULL;
-	identity_choose(identity_blob, (uint32_t)identity_size, &id);
-	if (!id.given) {
-		print("identity: none given (-I): Darwin will wait for ever for its device's identifier\n");
-	}
-	const char *seed_from = "";
-	unit_from_seed(unit_seed(argc, argv, optind + 1, &seed_from), &unit);
-	print("identity: serial number %s, ECID %x (%s)\n", unit.serial, unit.ecid, seed_from);
-	struct dt w = { .base = PHYSMAP(dt_va), .cur = PHYSMAP(dt_va), .end = PHYSMAP(dt_va) + (1 << 20) };
-	uint32_t dt_len = build_device_tree(&w, ram_size, ncpus);
+	tree_identity(identity_blob, (uint32_t)identity_size, argc - optind - 1, argv + optind + 1);
+	machine.ram_size = ram_size;
+	machine.ncpus = ncpus;
+	machine.timebase = counter_frequency();
+	uint32_t dt_len = tree_build(&machine, PHYSMAP(dt_va), 1 << 20);
 	if (ramdisk == NULL && ramdisk1 == NULL) {
 		top_va = ROUND(dt_va + dt_len);
 	}
@@ -1939,7 +1448,7 @@ main(int argc, char **argv)
 		at += n;
 	}
 	/* the root is the RAM disk unless the boot-args say otherwise (arch/arm64/boot/src/run.c does the same) */
-	if (rd_size != 0 && !boot_arg_default(ba->commandLine, sizeof(ba->commandLine), &at, "rd=md0")) {
+	if (machine.rd_size != 0 && !boot_arg_default(ba->commandLine, sizeof(ba->commandLine), &at, "rd=md0")) {
 		return 1;
 	}
 	/*
@@ -1996,8 +1505,8 @@ main(int argc, char **argv)
 	ub.fb_phys = UM_PHYS_BASE + ram_size;
 	ub.fb_size = fb_bytes;
 	ub.fb_ctl = (uint64_t)(uintptr_t)fb_ctl;
-	ub.gpu_phys = gpu_region_size != 0 ? UMG_REGION_PHYS : 0;
-	ub.gpu_size = gpu_region_size;
+	ub.gpu_phys = machine.gpu_region_size != 0 ? UMG_REGION_PHYS : 0;
+	ub.gpu_size = machine.gpu_region_size;
 	ub.scanout_phys = scan_bytes != 0 ? UM_SCANOUT_PHYS : 0;
 	ub.scanout_size = scan_bytes;
 	if (panel) {
