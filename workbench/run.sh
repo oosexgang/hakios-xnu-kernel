@@ -273,6 +273,14 @@ wifid_test() {
 		-I"$HERE/../arch/um/wifid" -I"$HERE/../arch/um/kernel" "$HERE/wifid_test.c" "$HERE/../arch/um/wifid/station.c"
 }
 job "wifid_test (host$SANITIZED)" wifid_test
+# ... the sound's host, over a stand-in for Android's AAudio (arch/um/audiod)
+audiod_test() {
+	local flags=(-std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -I"$HERE/fakeaaudio" -I"$HERE/../arch/um/kernel")
+
+	"$CC" "${flags[@]}" -Dmain=audiod_main -c "$HERE/../arch/um/audiod/audiod.c" -o "$WORK/audiod_test.audiod.o" &&
+		scenario_test "" audiod_test "$CC" "${flags[@]}" "$HERE/audiod_test.c" "$WORK/audiod_test.audiod.o" -lm
+}
+job "audiod_test (host$SANITIZED)" audiod_test
 # ... and darwin-gpud's books of the buffers the phone's kgsl has (arch/um/gpud/kgsl_buffers.h)
 kgsl_buffers_test() {
 	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
