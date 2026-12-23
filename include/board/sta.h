@@ -93,6 +93,11 @@ struct darwin_sta_ops {
 	/* while a network is joined, every few seconds: how it is heard now, asked of the radio (it may sleep); true: the
 	 * signal or the rate changed since it was last asked. NULL: the radio cannot tell. */
 	bool (*quality)(void);
+	/*
+	 * The regulatory country Darwin's locale settled on (two capitals), for the radio to keep to: 0, or an errno. NULL:
+	 * the radio works its country out itself (a firmware that reads it off the access points it hears).
+	 */
+	int (*country)(const char code[2]);
 	uint8_t address[6];
 };
 
@@ -128,10 +133,20 @@ bool     darwin_sta_busy(void);                                        /* someth
 bool     darwin_sta_powered(void);
 /* the `index`th access point the last scan heard: true, or false when there are not that many */
 bool     darwin_sta_heard(unsigned index, struct darwin_sta_bss *bss);
+unsigned darwin_sta_heard_count(void);                                 /* how many the last scan heard */
+/*
+ * The beacon cache to be made fresh: when no scan has ended into it for `fresh_ms` and none is under way or asked for, a
+ * scan of every channel for it alone (Darwin not told) is asked for; not waited for.
+ */
+void     darwin_sta_cache_refresh(unsigned fresh_ms);
+/* the `index`th access point heard by any scan of late (the beacon cache; age_ms: since then), or false past the last */
+bool     darwin_sta_cached(unsigned index, struct darwin_sta_bss *bss);
 void     darwin_sta_state(struct darwin_sta_state *state);
 unsigned darwin_sta_channels(struct darwin_sta_channel *channels, unsigned most);
 bool     darwin_sta_address(uint8_t *address);
-bool     darwin_sta_country(char code[3]);                            /* the regulatory country, a NUL after it */
+/* the regulatory country, a NUL after it: Darwin's as it last set it, before that the radio's; false: none known */
+bool     darwin_sta_country(char code[3]);
+void     darwin_sta_ask_country(const char code[2]);                  /* Darwin's (wifid's locale), for the radio too */
 
 /* ---- the listener: drivers/net/apple80211.c ---- */
 void     darwin_apple80211_event(enum darwin_sta_event event, int status);

@@ -26,14 +26,20 @@
  * _performAssociation, _dispatchAsyncAssocEvent, _dispatchLinkChangedEvent).
  *
  * A join: ASSOCIATE (20) carries the network's name, perhaps its access point, and the
- * passphrase as typed (the framework does not make the key of it), and is answered at once;
- * when the station has joined or failed, event 9 says so, and ASSOCIATE_RESULT (21) gives the
+ * passphrase as typed (16.5's framework does not make the key of it; 27's may make it itself
+ * and send the key instead, 32 bytes of kind 6), and is answered at once;
+ * when the station has joined or failed, event 9 says so (with the block 27's framework reads, all 0:
+ * struct apple80211_assoc_done), and ASSOCIATE_RESULT (21) gives the
  * outcome as one of Apple80211's result numbers, which the framework turns into its errors:
  * 1 success, 21 "invalid PMK" (a wrong passphrase), 9 a timeout, 2 anything else.
  */
+#include <kern/clock.h>
 #include <kern/kalloc.h>
 #include <kern/locks.h>
+#include <kern/thread.h>
+#include <kern/thread_call.h>
 #include <libkern/libkern.h>
+#include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
 #include <sys/kauth.h>
@@ -79,7 +85,8 @@ type_name(int32_t type)
 		{ 106, "RSSI_BOUNDS" }, { 107, "ROAM" }, { 207, "CHANNELS_INFO" }, { 254, "HW_SUPPORTED_CHANNELS" },
 		/* (iOS 27's, read out of IO80211's gAppleIoucIndexToString) */
 		{ 96, "VIRTUAL_IF_ROLE" }, { 97, "VIRTUAL_IF_PARENT" }, { 115, "POWER_DEBUG_INFO" }, { 365, "DISPLAY_STATE" },
-		{ 383, "SET_PROPERTY" }, { 387, "COLOCATED_NETWORK_SCOPE_ID" }, { 471, "MOVING_NETWORK" }, { 473, "MIMO_CONFIG" },
+		{ 383, "SET_PROPERTY" }, { 386, "LQM_SUMMARY" }, { 387, "COLOCATED_NETWORK_SCOPE_ID" },
+		{ 390, "BEACON_SCAN_CACHE_REQ" }, { 471, "MOVING_NETWORK" }, { 473, "MIMO_CONFIG" },
 		{ 481, "HEARTBEAT" }, { 483, "EXTERNAL_POWER_STATE" }, { 485, "APP_STATE" }, { 512, "INFRA_ENUMERATED" },
 		{ 552, "DEVICE_TYPE_IN_DHCP_ALLOW" }, { 560, "PROTOCOL_CLEANUP_COMPLETE" }, { 563, "CONNECTION_ID" },
 		{ 564, "FILTER_MONITOR_EVENTS" }, { 571, "DEVICE_ORIENTATION" }, { 572, "ACCESSORY_STATE" },
@@ -160,7 +167,7 @@ struct apple80211_scan_result {
 	uint8_t elements[1024];
 };
 
-/* ASSOCIATE (20): 592 bytes; of what follows the key (the RSN element wifid built, flags) nothing is used */
+/* ASSOCIATE (20) as Darwin 16.5 has it: 592 bytes; of what follows the key (the RSN element wifid built, flags) nothing is used */
 struct apple80211_assoc {
 	uint32_t version;
 	uint16_t mode, auth_lower, auth_upper, unused_0;
@@ -173,19 +180,54 @@ struct apple80211_assoc {
 	uint8_t rest[0x250 - 0x88];
 };
 
+/*
+ * ASSOCIATE (20) as Darwin 27 has it: 656 bytes, and from the kinds of authentication on 4 bytes later than 16.5's --
+ * both kinds are words now (the upper one has bits past 16: 0x10000 and 0x20000 are SAE's with the longer keys), so the
+ * name's length is at 0x10, the access point at 0x34, the key's length, kind and bytes at 0x40, 0x44 and 0x4c. Read
+ * off _performAssociation of IO80211 27.2, which clears 0x290 bytes, writes the version (1) at 0, the mode as a half
+ * word at 4, the lower kind (1, open) at 8, the upper one at 0xc, CFData's length of the name at 0x10 and its bytes at
+ * 0x14; and either the key it makes of the passphrase itself (_Apple80211ParseWPAPassword: 32 bytes at 0x4c, then
+ * the length 32 and kind 6 at 0x40 together) or the passphrase as typed (kind 10 at 0x44, its bytes at 0x4c, its
+ * length at 0x40). Read with 16.5's layout, a phone's join of a network from Settings came in as "a name of 8 bytes,
+ * any access point, authentication 0/0x1, a key of 1 bytes of kind 32" -- the upper kind (8: WPA2 with a passphrase)
+ * taken for the name's length, the half word after the mode and the lower kind (1) for the two kinds, the key's version
+ * and length for its length and kind -- and refused as an enterprise network's (0x1): the lower kind is 1 in the joins
+ * _performAssociation makes, and read as the upper one it refused them all.
+ */
+struct apple80211_assoc27 {
+	uint32_t version;
+	uint16_t mode, unused_0;
+	uint32_t auth_lower, auth_upper;
+	uint32_t ssid_length;
+	uint8_t ssid[32];
+	uint8_t bssid[6], unused_1[2];
+	uint32_t key_version, key_length, key_cipher;
+	uint16_t key_flags, key_index;
+	uint8_t key[64];
+	uint8_t rest[0x290 - 0x8c];
+};
+
+/* a join as either asks for it */
+struct join_asked {
+	uint32_t auth_lower, auth_upper, ssid_length, key_length, key_cipher;
+	uint8_t ssid[32], bssid[6], key[64];
+};
+
 #define CIPHER_PMK              6
 #define CIPHER_PASSPHRASE       10
 
 /*
  * The kind of authentication a join asks for (auth_upper), a bit each. 2 and 8 are WPA and WPA2 with a passphrase
  * (apple80211_var.h), what the station does. The others below were read out of IO80211 and eapolclient of iOS 16.7 by
- * the OnePlus Nord 2 port; that Darwin 26 and 27 number them the same is not known. The layout of the request itself
- * is the same there up to the key (its kind at 0x40, the passphrase at 0x48).
+ * the OnePlus Nord 2 port. Darwin 27 numbers them the same: _performAssociation of 27.2 takes the kind from the RSN
+ * element's key management (AKM) -- 1 802.1X 0x4, 2 PSK 0x8, 3 FT-802.1X 0x80, 4 FT-PSK 0x10, 5 802.1X-SHA256 0x800,
+ * 6 PSK-SHA256 0x400, 8 SAE 0x1000, 9 FT-SAE 0x2000, 12 802.1X-SHA384 0x4000, 13 FT-802.1X-SHA384 0x8000, 24 and 25
+ * SAE's with the longer keys 0x10000 and 0x20000.
  */
 #define AUTH_UPPER_PASSPHRASE   (0x2u | 0x8u)
 
 static const struct {
-	uint16_t bits;
+	uint32_t bits;
 	const char *name, *why;
 } auth_unbuilt[] = {
 	{ 0x1000, "WPA3 Personal (SAE)", "the radio's firmware leaves SAE's exchange to the host, and the station has none" },
@@ -224,8 +266,31 @@ struct apple80211_link_changed {
 	uint8_t unused_3[4];
 };
 
+/*
+ * The end of a join (event 9) as Darwin 27 reads it. wifid of 27.2 asks for its joins with Apple80211AssociateAsync,
+ * and for those IO80211's __eventRead hands what follows the interface's name to __dispatchAsyncAssocEvent, which reads
+ * 0x21c bytes of it, however few came: ten records of 0x34 bytes (an access point's steps, their status and reasons:
+ * JOIN_STATUS_SUBSTATE_INFO), a status at 0x208 (only logged), an extended status at 0x210 (JOIN_EXTENDED_STATUS: 1000
+ * to 1010 are errors, anything else none), and at 0x214 the outcome, which is taken when the word at 0x218 is not 0;
+ * when it is 0 the framework asks for ASSOCIATE_RESULT (21) instead. With nothing after the name, it read the rest of
+ * its receive buffer, which is filled with 0xaa: the outcome 0xaaaaaaaa, which __errorForAssociateResult makes -3902,
+ * whether the station had joined or not. So the block goes, all 0, and the outcome is still ASSOCIATE_RESULT's.
+ * Read off __eventRead and __dispatchAsyncAssocEvent of IO80211 27.2.
+ */
+struct apple80211_assoc_done {
+	uint8_t substates[10][0x34];
+	uint32_t status, unused_0, extended_status, result, result_given;
+};
+
+_Static_assert(sizeof(struct apple80211_assoc_done) == 0x21c && offsetof(struct apple80211_assoc_done, extended_status) == 0x210 &&
+    offsetof(struct apple80211_assoc_done, result_given) == 0x218, "the end of a join as Darwin 27 reads it");
 _Static_assert(sizeof(struct apple80211_assoc) == 592 && offsetof(struct apple80211_assoc, key) == 0x48,
     "the association request as Darwin 16.5 has it");
+_Static_assert(sizeof(struct apple80211_assoc27) == 656 && offsetof(struct apple80211_assoc27, auth_lower) == 0x8 &&
+    offsetof(struct apple80211_assoc27, auth_upper) == 0xc && offsetof(struct apple80211_assoc27, ssid_length) == 0x10 &&
+    offsetof(struct apple80211_assoc27, bssid) == 0x34 && offsetof(struct apple80211_assoc27, key_length) == 0x40 &&
+    offsetof(struct apple80211_assoc27, key_cipher) == 0x44 && offsetof(struct apple80211_assoc27, key) == 0x4c,
+    "the association request as Darwin 27 has it");
 _Static_assert(sizeof(struct apple80211_link_changed) == 32 && offsetof(struct apple80211_link_changed, reason) == 0x14,
     "the link event as Darwin 16.5 reads it");
 _Static_assert(sizeof(struct apple80211_channels) == 4824, "the channel list as Darwin 16.5 has it");
@@ -274,6 +339,25 @@ static const char interface_name[16] = "en0";   /* (drivers/net/board/net.c make
 static LCK_GRP_DECLARE(apple80211_lock_group, "darwin-apple80211");
 static LCK_MTX_DECLARE(apple80211_lock, &apple80211_lock_group);
 static unsigned result_next;                    /* which of what the last scan heard a SCAN_RESULT request gets next */
+/*
+ * Where each reader of the beacon cache is (BEACON_SCAN_CACHE_REQ, 390): IO80211 reads it as it reads a scan's results,
+ * an access point a request until one is refused, in a loop on one thread -- and two of wifid's threads can be at it at
+ * once (Settings' query for its list, a scan that is to be served from the cache), so each thread has its own place.
+ */
+static struct {
+	uint64_t thread;
+	unsigned next;
+} cache_readers[4];
+static unsigned cache_reader_turn;
+static bool stuck_read;                 /* the last scan's results read to the end (a80211_stuck, below) */
+/*
+ * A reading of the beacon cache that finds nothing gone into it for CACHE_FRESH_MS asks for a scan of every channel for
+ * it (some 4 s) and is answered at once with what is there: Settings takes nothing older than 30 s from it, and its next
+ * look finds the scan's. Not waited for: the reading is on one of wifid's queues, and the known networks Settings asks
+ * for at the same time (4 s at most) were not answered behind it, and the list was not given. (A phone's radio keeps
+ * such a cache filled by itself, listening in the background.)
+ */
+#define CACHE_FRESH_MS  20000
 static uint32_t join_result;                    /* of the last join Darwin asked for: 0 while it runs, then Apple80211's number */
 
 /* ---- channels ---------------------------------------------------------------------------------------- */
@@ -330,6 +414,13 @@ give(const struct apple80211req *request, const void *data, size_t length)
 	       request->req_len);
 }
 
+/*
+ * Darwin 27's result is 2280 bytes, past the 1164 above: in it, when the access point was heard, at 0x8d0, in ns of
+ * CLOCK_MONOTONIC_RAW (mach_continuous_time) -- CoreWiFi's CWFScanResult takes its age from it (now, less it), not from
+ * age_ms. Left 0, every access point was days old, and Settings dropped them all from its list (older than 30 s).
+ */
+#define RESULT_HEARD_AT 0x8d0
+
 /* An access point in the form a scan's result has; the caller has said how much room for elements there is. */
 static int
 give_network(const struct apple80211req *request, const struct darwin_sta_bss *bss)
@@ -373,6 +464,14 @@ give_network(const struct apple80211req *request, const struct darwin_sta_bss *b
 	}
 	error = give(request, result, sizeof(*result));
 	kfree_data(result, sizeof(*result));
+	if (error == 0 && request->req_data != USER_ADDR_NULL && request->req_len >= RESULT_HEARD_AT + sizeof(uint64_t)) {
+		uint64_t now_ns, heard_ns;
+
+		absolutetime_to_nanoseconds(mach_continuous_time(), &now_ns);
+		heard_ns = (uint64_t)bss->age_ms * NSEC_PER_MSEC;
+		heard_ns = heard_ns < now_ns ? now_ns - heard_ns : 0;
+		error = copyout(&heard_ns, request->req_data + RESULT_HEARD_AT, sizeof(heard_ns));
+	}
 	return error;
 }
 
@@ -481,7 +580,12 @@ get(struct apple80211req *request)
 	case 5:                                 /* power save: off (APPLE80211_POWERSAVE_MODE_DISABLED); the radio's own is not told */
 		request->req_val = 0;
 		return 0;
-	case 51: {                              /* the regulatory country the radio keeps to: three bytes, the code and a NUL */
+	/*
+	 * The regulatory country the radio keeps to: three bytes, the code and a NUL. Not known (a radio of the world's rules
+	 * and nothing set yet), wifid's scan manager for Settings' scans had no channels ("UI-SCAN: Failed to get country code
+	 * for scan manager") and its locale manager no locale ("Error copying locale -3903").
+	 */
+	case 51: {
 		char code[3] = { 0 };
 
 		if (!darwin_sta_country(code) || request->req_len < 2) {
@@ -494,6 +598,41 @@ get(struct apple80211req *request)
 		request->req_val = (int32_t)join_result;
 		lck_mtx_unlock(&apple80211_lock);
 		return 0;
+	case 390: {                             /* what every scan heard of late, as SCAN_RESULT has it (age_ms: since) */
+		struct darwin_sta_bss *bss = kalloc_data(sizeof(*bss), Z_WAITOK);
+		uint64_t thread = thread_tid(current_thread());
+		unsigned index, i;
+		bool there;
+
+		if (bss == NULL) {
+			return ENOMEM;
+		}
+		lck_mtx_lock(&apple80211_lock);
+		for (i = 0; i < sizeof(cache_readers) / sizeof(cache_readers[0]) && cache_readers[i].thread != thread; i++) {
+		}
+		if (i == sizeof(cache_readers) / sizeof(cache_readers[0])) {
+			i = cache_reader_turn++ % (sizeof(cache_readers) / sizeof(cache_readers[0]));
+			cache_readers[i].thread = thread;
+			cache_readers[i].next = 0;
+		}
+		index = cache_readers[i].next++;
+		lck_mtx_unlock(&apple80211_lock);
+		if (index == 0) {
+			darwin_sta_cache_refresh(CACHE_FRESH_MS);       /* (a reading begins) */
+		}
+		there = darwin_sta_cached(index, bss);
+		if (!there) {
+			/* (that was all: this thread's next request begins again) */
+			lck_mtx_lock(&apple80211_lock);
+			if (cache_readers[i].thread == thread) {
+				cache_readers[i].thread = 0;
+			}
+			lck_mtx_unlock(&apple80211_lock);
+		}
+		error = there ? give_network(request, bss) : EIO;
+		kfree_data(bss, sizeof(*bss));
+		return error;
+	}
 	case 11: {                              /* what the last scan heard, one access point a request; EIO: that was all */
 		struct darwin_sta_bss *bss = kalloc_data(sizeof(*bss), Z_WAITOK);
 		unsigned index;
@@ -506,6 +645,7 @@ get(struct apple80211req *request)
 		index = result_next++;
 		lck_mtx_unlock(&apple80211_lock);
 		there = darwin_sta_heard(index, bss);
+		stuck_read = stuck_read || !there;
 		error = there ? give_network(request, bss) : EIO;
 		kfree_data(bss, sizeof(*bss));
 		return error;
@@ -676,10 +816,55 @@ out:
 	return error;
 }
 
+/*
+ * The join asked for, in whichever layout the request has: Darwin 27's when it is as long as one (656 bytes; 16.5's is
+ * 592). As much of it is read as comes before what is not used.
+ */
+static int
+join_read(const struct apple80211req *request, struct join_asked *asked)
+{
+	union {
+		struct apple80211_assoc old;
+		struct apple80211_assoc27 now;
+	} *in;
+	int error;
+
+	if (request->req_len < offsetof(struct apple80211_assoc, rest)) {
+		return EINVAL;
+	}
+	if ((in = kalloc_data(sizeof(*in), Z_WAITOK | Z_ZERO)) == NULL) {
+		return ENOMEM;
+	}
+	if (request->req_len >= sizeof(struct apple80211_assoc27)) {
+		if ((error = copyin(request->req_data, &in->now, offsetof(struct apple80211_assoc27, rest))) == 0) {
+			asked->auth_lower = in->now.auth_lower;
+			asked->auth_upper = in->now.auth_upper;
+			asked->ssid_length = in->now.ssid_length;
+			memcpy(asked->ssid, in->now.ssid, sizeof(asked->ssid));
+			memcpy(asked->bssid, in->now.bssid, sizeof(asked->bssid));
+			asked->key_length = in->now.key_length;
+			asked->key_cipher = in->now.key_cipher;
+			memcpy(asked->key, in->now.key, sizeof(asked->key));
+		}
+	} else if ((error = copyin(request->req_data, &in->old, offsetof(struct apple80211_assoc, rest))) == 0) {
+		asked->auth_lower = in->old.auth_lower;
+		asked->auth_upper = in->old.auth_upper;
+		asked->ssid_length = in->old.ssid_length;
+		memcpy(asked->ssid, in->old.ssid, sizeof(asked->ssid));
+		memcpy(asked->bssid, in->old.bssid, sizeof(asked->bssid));
+		asked->key_length = in->old.key_length;
+		asked->key_cipher = in->old.key_cipher;
+		memcpy(asked->key, in->old.key, sizeof(asked->key));
+	}
+	memset_s(in, sizeof(*in), 0, sizeof(*in));
+	kfree_data(in, sizeof(*in));
+	return error;
+}
+
 static int
 set_join(const struct apple80211req *request, char *said, size_t said_size)
 {
-	struct apple80211_assoc *asked;
+	struct join_asked *asked;
 	struct darwin_sta_join *what;
 	int error = 0, refused;
 
@@ -688,7 +873,7 @@ set_join(const struct apple80211req *request, char *said, size_t said_size)
 	}
 	asked = kalloc_data(sizeof(*asked), Z_WAITOK | Z_ZERO);
 	what = kalloc_data(sizeof(*what), Z_WAITOK | Z_ZERO);
-	if (asked == NULL || what == NULL || (error = copyin(request->req_data, asked, offsetof(struct apple80211_assoc, rest))) != 0) {
+	if (asked == NULL || what == NULL || (error = join_read(request, asked)) != 0) {
 		error = asked == NULL || what == NULL ? ENOMEM : error;
 		goto out;
 	}
@@ -767,6 +952,31 @@ set(const struct apple80211req *request, char *said, size_t said_size)
 	case 10:
 		return set_scan(request, said, said_size);
 	/*
+	 * The country wifid's locale manager settled on (struct apple80211_country_code_data: a version, then the code and a
+	 * NUL): kept, read back as the country, and the radio asked to keep to it. Refused, wifid set it again every few
+	 * seconds for as long as it ran.
+	 */
+	case 51: {
+		uint8_t given[8] = { 0 };
+		char code[2];
+
+		if (request->req_len < 6 || request->req_data == USER_ADDR_NULL ||
+		    copyin(request->req_data, given, request->req_len < sizeof(given) ? request->req_len : sizeof(given)) != 0) {
+			return EINVAL;
+		}
+		code[0] = (char)given[4];
+		code[1] = (char)given[5];
+		if (!((code[0] >= 'A' && code[0] <= 'Z') || (code[0] >= '0' && code[0] <= '9')) ||
+		    !((code[1] >= 'A' && code[1] <= 'Z') || (code[1] >= '0' && code[1] <= '9'))) {
+			snprintf(said, said_size, " (no country: %02x %02x %02x %02x %02x %02x)", given[0], given[1], given[2], given[3],
+			    given[4], given[5]);
+			return EINVAL;
+		}
+		snprintf(said, said_size, " (the country %c%c)", code[0], code[1]);
+		darwin_sta_ask_country(code);
+		return 0;
+	}
+	/*
 	 * What wifid tells the driver of the phone around it, to be taken and acted on as the driver can: the display on or
 	 * off (365), on a charger or not (483), the foreground application's state (485), the device's orientation (571),
 	 * accessories (572), a network that moves (471), how many antennas to use (473), a third party's real-time
@@ -792,6 +1002,16 @@ set(const struct apple80211req *request, char *said, size_t said_size)
 
 /* ---- events -------------------------------------------------------------------------------------------- */
 
+/* (milliseconds of the Mach clock -- the GSI's is the host's, since the phone started -- as wifid's own times are) */
+static unsigned long long
+now_ms(void)
+{
+	uint64_t ns;
+
+	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+	return ns / NSEC_PER_MSEC;
+}
+
 static void
 post(uint32_t code, const void *data, uint32_t length)
 {
@@ -809,9 +1029,27 @@ post(uint32_t code, const void *data, uint32_t length)
 	kev_post_msg(&message);
 }
 
-/* How the network joined is heard now, to wifid (event 39). */
+/*
+ * How often the link's quality is told. wifid takes each report a long way -- its link-quality manager, the usage
+ * analytics, a dozen requests of its own -- and on the GSI's processors that took it 1 to 7 s a report. Told every 2 s
+ * (the station side's tick, drivers/board/sta.c), the reports piled up on wifid's event socket faster than it read
+ * them, and the end of a scan (event 10, on the same socket, behind them) reached it 40 s late or not before the
+ * 45 s Settings waits for a scan: the list of other networks stayed empty. So a report goes when the signal has moved
+ * by LQM_STEP_DB or more and LQM_MIN_MS have passed since the last one, and every LQM_IDLE_MS anyway; the first
+ * LQM_FIRST after a join go every LQM_MIN_MS, moved or not: one told before wifid had set the link up to take it was
+ * lost, and with it the bars, while the signal held still.
+ */
+#define LQM_MIN_MS      10000
+#define LQM_IDLE_MS     30000
+#define LQM_STEP_DB     3
+#define LQM_FIRST       3
+static unsigned long long lqm_told_ms;          /* when it was last told (under apple80211_lock) */
+static int lqm_told_rssi;                       /* ... the signal then */
+static unsigned lqm_told_count;                 /* ... and how many times since the join */
+
+/* How the network joined is heard now, to wifid (event 39): at once (the link has just come up), or when it is due. */
 static void
-post_quality(void)
+post_quality(bool at_once)
 {
 	struct darwin_sta_state *state = kalloc_data(sizeof(*state), Z_WAITOK | Z_ZERO);
 	struct apple80211_lqm *lqm = kalloc_data(sizeof(*lqm), Z_WAITOK | Z_ZERO);
@@ -821,6 +1059,27 @@ post_quality(void)
 		darwin_sta_state(state);
 		if (state->phase == DARWIN_STA_JOINED && state->bss.rssi < 0) {
 			int noise = state->noise != 0 ? state->noise : NOISE_FLOOR;
+			unsigned long long now = now_ms(), since;
+			int moved;
+			bool due;
+
+			lck_mtx_lock(&apple80211_lock);
+			if (at_once) {
+				lqm_told_count = 0;
+			}
+			since = now - lqm_told_ms;
+			moved = state->bss.rssi > lqm_told_rssi ? state->bss.rssi - lqm_told_rssi : lqm_told_rssi - state->bss.rssi;
+			due = at_once || since >= LQM_IDLE_MS || (since >= LQM_MIN_MS && (moved >= LQM_STEP_DB ||
+			    lqm_told_count < LQM_FIRST));
+			if (due) {
+				lqm_told_ms = now;
+				lqm_told_rssi = state->bss.rssi;
+				lqm_told_count++;
+			}
+			lck_mtx_unlock(&apple80211_lock);
+			if (!due) {
+				goto out;
+			}
 
 			lqm->rssi_valid = 1;
 			lqm->rssi = state->bss.rssi;
@@ -839,6 +1098,7 @@ post_quality(void)
 			}
 		}
 	}
+out:
 	if (state != NULL) {
 		kfree_data(state, sizeof(*state));
 	}
@@ -848,15 +1108,87 @@ post_quality(void)
 }
 
 /* What the station side says has happened (drivers/wifi/board/sta.c calls this, on its thread or the station's). */
+/*
+ * Boot-arg a80211_stuck=SECONDS: from that long after boot on (1: from the start; the first minutes of a boot are busy
+ * with everything else starting, and wifid may not scan at all before someone asks), STUCK_MS after each scan's end was
+ * posted and every STUCK_MS after that -- at most STUCK_PER_SCAN times a scan, STUCK_TIMES a boot -- which processes have
+ * had the processor since the last time (ustacks_top_now()) and where every thread of wifid is (ustacks_now(), both
+ * osfmk/arm64/user_exception_trace.c), with whether the results have been read to the end (SCAN_RESULT's EIO) yet.
+ * wifid has been seen to read them at once and then take most of a minute over them before the scan's requester heard
+ * of it: on the GSI's four processors, busy all the time with backboardd (one of them), the kernel and the daemons that
+ * a boot starts, its dozen threads with work to do waited for one.
+ */
+extern void ustacks_now(const char *name);
+extern void ustacks_top_now(void);
+#define STUCK_MS        6000
+#define STUCK_PER_SCAN  6
+#define STUCK_TIMES     30
+static thread_call_t stuck_call;
+static unsigned stuck_told, stuck_again;
+
+static void
+stuck_check(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+{
+	if (stuck_again <= STUCK_PER_SCAN && stuck_told < STUCK_TIMES) {
+		uint64_t deadline;
+
+		stuck_told++;
+		printf("apple80211: %u ms after a scan's end, its results %s: who has had the processor, where wifid's threads are\n",
+		    STUCK_MS * stuck_again, stuck_read ? "read" : "not all read yet");
+		ustacks_top_now();
+		ustacks_now("wifid");
+		stuck_again++;
+		clock_interval_to_deadline(STUCK_MS, NSEC_PER_MSEC, &deadline);
+		thread_call_enter_delayed(stuck_call, deadline);
+	}
+}
+
+static void
+stuck_arm(void)
+{
+	static int on = -1;
+	clock_sec_t now_s, boot_s;
+	clock_nsec_t ns;
+	uint64_t deadline;
+
+	if (on < 0) {
+		on = 0;
+		(void)PE_parse_boot_argn("a80211_stuck", &on, sizeof(on));
+		if (on > 0) {
+			stuck_call = thread_call_allocate(stuck_check, NULL);
+		}
+	}
+	if (on <= 0 || stuck_call == NULL || stuck_told >= STUCK_TIMES) {
+		return;
+	}
+	/* (the Mach clock is the host's, running since the phone started; the calendar knows when this kernel did) */
+	clock_get_calendar_nanotime(&now_s, &ns);
+	clock_get_boottime_nanotime(&boot_s, &ns);
+	if (now_s < boot_s + (clock_sec_t)on) {
+		return;
+	}
+	stuck_read = false;
+	stuck_again = 1;
+	clock_interval_to_deadline(STUCK_MS, NSEC_PER_MSEC, &deadline);
+	thread_call_enter_delayed(stuck_call, deadline);
+}
+
 void
 darwin_apple80211_event(enum darwin_sta_event event, int status)
 {
 	static unsigned said;
 
-	if (said < 200) {
+	/*
+	 * (not the link's quality, asked every 2 s while a network is joined: the rest went unsaid after a few minutes; the end
+	 * of a scan always, with when: what wifid does after it is read off the requests that follow)
+	 */
+	if (event == DARWIN_STA_SCAN_DONE) {
+		printf("apple80211: the station says: a scan is over, %d, %u heard, @%llu ms\n", status, darwin_sta_heard_count(),
+		    now_ms());
+	} else if (said < 200 && event != DARWIN_STA_QUALITY) {
 		said++;
-		printf("apple80211: the station says: %s, %d\n", event == DARWIN_STA_POWER ? "power" : event == DARWIN_STA_SCAN_DONE ?
-		    "a scan is over" : event == DARWIN_STA_JOIN_DONE ? "a join is over" : "the link", status);
+		printf("apple80211: the station says: %s, %d\n", event == DARWIN_STA_POWER ? "power" : event == DARWIN_STA_JOIN_DONE ?
+		    "a join is over" : "the link", status);
 	}
 	switch (event) {
 	case DARWIN_STA_POWER:
@@ -866,6 +1198,7 @@ darwin_apple80211_event(enum darwin_sta_event event, int status)
 		lck_mtx_lock(&apple80211_lock);
 		result_next = 0;
 		lck_mtx_unlock(&apple80211_lock);
+		stuck_arm();
 		post(EVENT_SCAN_DONE, NULL, 0);
 		break;
 	case DARWIN_STA_JOIN_DONE:
@@ -880,7 +1213,11 @@ darwin_apple80211_event(enum darwin_sta_event event, int status)
 		lck_mtx_lock(&apple80211_lock);
 		join_result = status == 0 ? 1 : status == EAUTH ? 21 : status == ETIMEDOUT ? 9 : 2;
 		lck_mtx_unlock(&apple80211_lock);
-		post(EVENT_ASSOC_DONE, NULL, 0);
+		{
+			static const struct apple80211_assoc_done done;         /* (all 0: ask ASSOCIATE_RESULT) */
+
+			post(EVENT_ASSOC_DONE, &done, sizeof(done));
+		}
 		break;
 	case DARWIN_STA_LINK: {
 		struct apple80211_link_changed link = { .down = status != 1, .involuntary = status != 1 && status != 0,
@@ -902,12 +1239,12 @@ darwin_apple80211_event(enum darwin_sta_event event, int status)
 		post(EVENT_BSSID_CHANGED, NULL, 0);
 		post(EVENT_LINK_CHANGED, &link, sizeof(link));
 		if (status == 1) {
-			post_quality();
+			post_quality(true);
 		}
 		break;
 	}
 	case DARWIN_STA_QUALITY:
-		post_quality();
+		post_quality(false);
 		break;
 	}
 }
@@ -974,7 +1311,7 @@ darwin_apple80211_summary(void)
 errno_t
 darwin_apple80211_ioctl(u_long command, void *data)
 {
-	static unsigned said;
+	static unsigned said, scans_said;
 	struct apple80211req *request = data;
 	char who[32] = "?", what[200] = "";
 	bool is_set = command == SIOCSA80211;
@@ -991,12 +1328,15 @@ darwin_apple80211_ioctl(u_long command, void *data)
 	 */
 	error = !is_set ? get(request) : suser(kauth_cred_get(), NULL) != 0 ? EPERM : set(request, what, sizeof(what));
 	note(request, is_set, error);
-	/* (a request that is repeated for ever is said a few hundred times) */
-	if (said < 800) {
-		said++;
-		printf("apple80211: %s %s %d (%s), value %d, %u bytes%s: %s", who, is_set ? "sets" : "gets", request->req_type,
-		    type_name(request->req_type), request->req_val, request->req_len, what, error == 0 ? "answered\n" : error ==
-		    EOPNOTSUPP ? "REFUSED\n" : "");
+	/*
+	 * (a request that is repeated for ever is said a few hundred times; a scan, its results and the cache of them many
+	 * more, with the thread that asks -- the thread NSLog names, [pid:thread] -- and when)
+	 */
+	if (request->req_type == 10 || request->req_type == 11 || request->req_type == 86 || request->req_type == 90 ||
+	    request->req_type == 390 ? scans_said++ < 2000 : said++ < 800) {
+		printf("apple80211: %s[%llu] %s %d (%s), value %d, %u bytes%s @%llu ms: %s", who, (unsigned long long)thread_tid(current_thread()),
+		    is_set ? "sets" : "gets", request->req_type, type_name(request->req_type), request->req_val, request->req_len,
+		    what, now_ms(), error == 0 ? "answered\n" : error == EOPNOTSUPP ? "REFUSED\n" : "");
 		if (error != 0 && error != EOPNOTSUPP) {
 			printf("error %d\n", error);
 		}

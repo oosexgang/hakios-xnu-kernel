@@ -29,6 +29,8 @@ static int power_asked = -1;              /* (what the last power request asked 
 int darwin_sta_ask_power(bool on) { power_asked = on; return 0; }
 int darwin_sta_ask_leave(void) { leaves++; return 0; }
 bool darwin_sta_country(char code[3]) { code[0] = 'U'; code[1] = 'S'; code[2] = 0; return true; }
+static char country_asked[3];             /* (the country the radio was last asked to keep to) */
+void darwin_sta_ask_country(const char code[2]) { memcpy(country_asked, code, 2); }
 static bool join_by_darwin = true;         /* (whether the join told over is one Darwin asked for) */
 bool darwin_sta_join_by_darwin(void) { return join_by_darwin; }
 void darwin_sta_state(struct darwin_sta_state *out) { *out = state; }
@@ -42,6 +44,12 @@ darwin_sta_heard(unsigned index, struct darwin_sta_bss *bss)
 	*bss = heard[index];
 	return true;
 }
+
+unsigned darwin_sta_heard_count(void) { return heard_n; }
+bool darwin_sta_cached(unsigned index, struct darwin_sta_bss *bss) { return darwin_sta_heard(index, bss); }
+void darwin_sta_cache_refresh(unsigned fresh_ms) { (void)fresh_ms; }
+void ustacks_now(const char *name) { (void)name; }
+void ustacks_top_now(void) { }
 
 unsigned
 darwin_sta_channels(struct darwin_sta_channel *channels, unsigned most)
@@ -709,6 +717,77 @@ join_kinds_not_built(void)
 	CHECK(strstr(log_text, "A JOIN WITH A KEY OF KIND 2 (13 bytes) IS REFUSED") != NULL, "and said: %s", log_text);
 }
 
+/*
+ * a join as Darwin 27 asks for it -- 656 bytes, the kinds as words from 8 on -- is read as 27 lays it out: WPA2 with the
+ * key IO80211 made of the passphrase (32 bytes, kind 6) or with the passphrase as typed, the name and the access point
+ * where 27 puts them, SAE still refused; and its end is told with the block 27's framework reads, all 0, so that it
+ * asks ASSOCIATE_RESULT
+ */
+static void
+join_darwin27(void)
+{
+	static const uint8_t point[6] = { 2, 4, 6, 8, 10, 12 };
+	struct apple80211_assoc27 assoc;
+	struct apple80211req answered;
+	struct apple80211_assoc_done done;
+	uint8_t key[32];
+	bool zero;
+
+	memset(&assoc, 0, sizeof(assoc));
+	assoc.version = 1;
+	assoc.auth_lower = 1;
+	assoc.auth_upper = 8;
+	assoc.ssid_length = 5;
+	memcpy(assoc.ssid, "cabin", 5);
+	assoc.key_version = 1;
+	for (unsigned i = 0; i < sizeof(key); i++) {
+		key[i] = (uint8_t)(0xc0 + i);
+	}
+	assoc.key_length = 32;
+	assoc.key_cipher = CIPHER_PMK;
+	memcpy(assoc.key, key, sizeof(key));
+	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == 0, "asked: %s", printed);
+	CHECK(joins == 1 && asked_join.security == DARWIN_STA_WPA2_PSK && asked_join.ssid_length == 5 &&
+	    memcmp(asked_join.ssid, "cabin", 5) == 0 && asked_join.passphrase_length == 0 &&
+	    memcmp(asked_join.pmk, key, sizeof(key)) == 0, "WPA2 with the key, of that name");
+	CHECK(printed_has("a name of 5 bytes, any access point, authentication 0x1/0x8, a key of 32 bytes of kind 6"),
+	    "read as 27 lays it out: %s", printed);
+	CHECK(strstr(log_text, "IS REFUSED") == NULL, "nothing refused: %s", log_text);
+
+	memset(assoc.key, 0, sizeof(assoc.key));
+	assoc.key_cipher = CIPHER_PASSPHRASE;
+	assoc.key_length = 11;
+	memcpy(assoc.key, "secretpass1", 11);
+	memcpy(assoc.bssid, point, sizeof(point));
+	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == 0 && joins == 2 && asked_join.security == DARWIN_STA_WPA2_PSK &&
+	    asked_join.passphrase_length == 11 && memcmp(asked_join.passphrase, "secretpass1", 11) == 0 &&
+	    memcmp(asked_join.bssid, point, sizeof(point)) == 0, "the passphrase as typed, at the access point given");
+	CHECK(!printed_has("cabin") && !printed_has("secretpass1") && strstr(log_text, "cabin") == NULL &&
+	    strstr(log_text, "secretpass1") == NULL, "neither the name nor the passphrase in the log");
+
+	assoc.auth_upper = 0x1000;
+	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == EINVAL && joins == 2, "SAE alone: refused");
+	CHECK(strstr(log_text, "A JOIN OF WPA3 Personal (SAE) IS REFUSED (authentication 0x1000)") != NULL, "and said: %s",
+	    log_text);
+	assoc.auth_upper = 0x1000 | 0x8;
+	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == 0 && joins == 3, "SAE or WPA2: WPA2");
+	assoc.auth_upper = 8;
+	assoc.ssid_length = 33;
+	CHECK(request(true, 20, &assoc, sizeof(assoc), NULL) == EINVAL && joins == 3, "a name of 33 bytes");
+
+	darwin_apple80211_event(DARWIN_STA_JOIN_DONE, 0);
+	CHECK(fake_last_event.event_code == EVENT_ASSOC_DONE &&
+	    fake_last_event_length == 16 + sizeof(struct apple80211_assoc_done), "event 9: the name and the block: %u bytes",
+	    fake_last_event_length);
+	memcpy(&done, fake_last_event_data + 16, sizeof(done));
+	zero = done.result_given == 0 && done.result == 0 && done.extended_status == 0;
+	for (size_t i = 0; i < sizeof(done); i++) {
+		zero = zero && fake_last_event_data[16 + i] == 0;
+	}
+	CHECK(zero, "all 0, the word at 0x218 among them: the framework asks for the outcome");
+	CHECK(request(false, 21, NULL, 0, &answered) == 0 && answered.req_val == 1, "and is told: joined (%d)", answered.req_val);
+}
+
 /* what the card says it can do: WPA2 among it, and neither protected management frames (52) nor SAE (75), not done */
 static void
 capabilities(void)
@@ -724,6 +803,30 @@ capabilities(void)
 	    bits[52 / 8], bits[75 / 8]);
 }
 
+/* the country read (the code and a NUL), and the one wifid's locale sets (a version, then the code) passed to the radio;
+ * one that is not a code refused, and not passed */
+static void
+country(void)
+{
+	struct { uint32_t version; char code[4]; } given = { 1, "RU" };
+	char code[8];
+
+	memset(code, FILL, sizeof(code));
+	CHECK(request(false, 51, code, sizeof(code), NULL) == 0 && memcmp(code, "US", 3) == 0, "read: %.3s", code);
+	CHECK(untouched(code, 3, sizeof(code)), "3 bytes, no more");
+	CHECK(request(true, 51, &given, sizeof(given), NULL) == 0 && memcmp(country_asked, "RU", 2) == 0, "set: %.2s",
+	    country_asked);
+	CHECK(printed_has("(the country RU)"), "said");
+	memcpy(given.code, "de", 2);
+	CHECK(request(true, 51, &given, sizeof(given), NULL) == EINVAL, "not a code");
+	memcpy(given.code, "DE", 2);
+	CHECK(request(true, 51, &given, 4, NULL) == EINVAL, "no room for a code");
+	fake_uid = 501;
+	CHECK(request(true, 51, &given, sizeof(given), NULL) == EPERM, "another user's");
+	fake_uid = 0;
+	CHECK(memcmp(country_asked, "RU", 2) == 0, "none of those passed: %.2s", country_asked);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -734,6 +837,7 @@ main(int argc, char **argv)
 		{ "power_and_state", power_and_state }, { "channels_marked", channels_marked }, { "rssi_bounds", rssi_bounds }, { "link_changes", link_changes }, { "the_most_rates", the_most_rates },
 		{ "sets_by_root_alone", sets_by_root_alone }, { "scan_asked_while_read", scan_asked_while_read },
 		{ "join_not_darwins", join_not_darwins }, { "join_kinds_not_built", join_kinds_not_built }, { "capabilities", capabilities },
+		{ "country", country }, { "join_darwin27", join_darwin27 },
 	};
 
 	if (argc < 2) {

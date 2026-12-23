@@ -10,7 +10,7 @@
  * replaces it, as does a second join.
  *
  * What the last scan heard is kept here, so that it can be read without entering the station
- * side, and so is the list of channels.
+ * side, and so is the list of channels -- and what every scan has heard of late (the beacon cache).
  *
  * The network the kernel was given in a file is a standing request: joined at the start, and
  * again whenever the radio is turned back on (Settings' switch), until somebody asks for
@@ -68,10 +68,33 @@ static bool join_by_darwin;                     /* the join under way, or the la
  */
 #define QUALITY_MS      2000
 static bool sta_joined;                         /* a network is joined, as far as this thread knows */
+/*
+ * The country Darwin's locale settled on (wifid's COUNTRY_CODE: from the access points' beacons, the cell network, where
+ * the phone is), and the radio asked to keep to it where the station side can be asked (ops->country). wifid sets it
+ * every few seconds until it is taken, and again whenever its locale is looked at: the radio is asked only on a change.
+ */
+static char darwin_country[2];
+static bool asked_country;
+static char asked_country_code[2];
 static uint64_t quality_at;                     /* when it is asked next (0: not) */
 
 static struct darwin_sta_bss *heard;           /* by the last scan that came to an end */
 static unsigned heard_count;
+/*
+ * What every scan has heard of late: the beacon cache that Apple80211's BEACON_SCAN_CACHE_REQ (390) reads, which is
+ * how Settings fills its list of networks before (and whether or not) its own scans end. One scan's list replaces the
+ * last, and a scan covers only the channels it was asked for -- Settings asks for 2.4 GHz, then 5 GHz -- so the cache
+ * merges them: an access point is replaced by its latest hearing and kept CACHE_KEEP_MS after it. (Who reads it says
+ * how old is too old: wifid serves a scan from it only out of the last 30 s.) Emptied when the radio goes off.
+ */
+#define CACHE_MOST      128
+#define CACHE_KEEP_MS   (5 * 60 * 1000)
+static struct darwin_sta_bss *cache;
+static uint64_t cache_heard_ms[CACHE_MOST];     /* when each was heard, in ms of uptime */
+static unsigned cache_count;
+static uint64_t cache_merged_ms;                /* when a scan last ended into it (0: never) */
+static bool asked_refresh;                      /* a scan for the cache alone (darwin_sta_cache_refresh): Darwin not told */
+static bool scan_running;                       /* the thread is in a scan, Darwin's or the cache's */
 static struct darwin_sta_channel channels[CHANNELS_MOST];
 static unsigned channel_count;
 
@@ -84,6 +107,87 @@ heard_one(const struct darwin_sta_bss *bss, __unused void *context)
 		heard[heard_count++] = *bss;
 		lck_mtx_unlock(&sta_lock);
 	}
+}
+
+static uint64_t
+uptime_ms(void)
+{
+	uint64_t ns;
+
+	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+	return ns / NSEC_PER_MSEC;
+}
+
+/* An access point heard `at` (ms of uptime) into the beacon cache (sta_lock held): its latest hearing is what stays */
+static void
+cache_put(const struct darwin_sta_bss *bss, uint64_t at)
+{
+	unsigned i;
+
+	for (i = 0; i < cache_count && memcmp(cache[i].bssid, bss->bssid, sizeof(cache[i].bssid)) != 0; i++) {
+	}
+	if (i < cache_count && cache_heard_ms[i] > at) {
+		return;                 /* (heard since, by a scan that kept it longer) */
+	}
+	if (i == cache_count && cache_count < CACHE_MOST) {
+		cache_count++;
+	} else if (i == cache_count) {
+		i = 0;                  /* full: the one heard longest ago goes */
+		for (unsigned j = 1; j < cache_count; j++) {
+			i = cache_heard_ms[j] < cache_heard_ms[i] ? j : i;
+		}
+	}
+	cache[i] = *bss;
+	cache_heard_ms[i] = at;
+}
+
+/* What was heard too long ago, out of the beacon cache (sta_lock held) */
+static void
+cache_expire(uint64_t now)
+{
+	for (unsigned i = 0; i < cache_count;) {
+		if (now - cache_heard_ms[i] > CACHE_KEEP_MS) {
+			cache_count--;
+			cache[i] = cache[cache_count];
+			cache_heard_ms[i] = cache_heard_ms[cache_count];
+		} else {
+			i++;
+		}
+	}
+}
+
+/* What Darwin's scan that has just ended heard, into the beacon cache (the thread's, after ops->heard()) */
+static void
+cache_merge(void)
+{
+	uint64_t now = uptime_ms();
+
+	lck_mtx_lock(&sta_lock);
+	cache_expire(now);
+	for (unsigned h = 0; h < heard_count; h++) {
+		cache_put(&heard[h], now - (heard[h].age_ms < now ? heard[h].age_ms : now));
+	}
+	lck_mtx_unlock(&sta_lock);
+}
+
+/* One access point a scan for the cache alone heard (its ops->heard() callback): into the cache, not into `heard` */
+static void
+cache_one(const struct darwin_sta_bss *bss, __unused void *context)
+{
+	uint64_t now = uptime_ms();
+
+	lck_mtx_lock(&sta_lock);
+	cache_put(bss, now - (bss->age_ms < now ? bss->age_ms : now));
+	lck_mtx_unlock(&sta_lock);
+}
+
+/* A scan of either kind is over (sta_lock held) */
+static void
+scan_ended(void)
+{
+	scan_running = false;
+	cache_merged_ms = uptime_ms();
+	asked_refresh = false;          /* (any scan has made it fresh) */
 }
 
 /*
@@ -103,6 +207,13 @@ rejoin_later(void)
 	rejoin_at = deadline;
 }
 
+/* A country's two capitals; not Apple's codes for several at once (X0, XZ ...), nor the world's "00": no radio keeps to those */
+static bool
+country_real(const char code[2])
+{
+	return code[0] >= 'A' && code[0] <= 'Z' && code[0] != 'X' && code[1] >= 'A' && code[1] <= 'Z';
+}
+
 static void
 sta_runs(__unused void *parameter, __unused wait_result_t result)
 {
@@ -112,10 +223,12 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 	for (;;) {
 		const struct darwin_sta_ops *ops;
 		bool power = false, power_on = false, leave = false, do_join = false, do_rejoin = false, do_scan = false;
+		bool do_refresh = false, do_country = false;
+		char country[2] = { 0 };
 		int error = 0;
 
 		lck_mtx_lock(&sta_lock);
-		while (sta_ops == NULL || !(asked_power || asked_leave || asked_join || asked_scan)) {
+		while (sta_ops == NULL || !(asked_power || asked_leave || asked_join || asked_scan || asked_refresh || asked_country)) {
 			if (rejoin_at != 0 && sta_ops != NULL && mach_absolute_time() >= rejoin_at) {
 				rejoin_at = 0;
 				if (standing.ssid_length != 0 && sta_on) {
@@ -144,7 +257,7 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 				}
 			}
 		}
-		if (!(asked_power || asked_leave || asked_join || asked_scan)) {
+		if (!(asked_power || asked_leave || asked_join || asked_scan || asked_refresh || asked_country)) {
 			/* nothing asked: the quality tick (the wait above ends so only with a station side that has quality()) */
 			bool changed;
 
@@ -153,9 +266,10 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 			sta_calls = true;
 			lck_mtx_unlock(&sta_lock);
 			/*
-			 * Told every time, changed or not: wifid takes the link's quality as a running report, as Apple's drivers send
-			 * it every few seconds; told only on a change, a signal that held still was told once, 2 s after the join,
-			 * before wifid had set the link up to take it -- and the bars stayed at none.
+			 * Passed on every time, changed or not: what of it wifid is told, and when, is Apple80211's business
+			 * (drivers/board/apple80211.c, LQM_MIN_MS) -- told only on a change, a signal that held still was told once,
+			 * 2 s after the join, before wifid had set the link up to take it, and the bars stayed at none; told every
+			 * 2 s, wifid fell behind and a scan's end waited behind the reports.
 			 */
 			changed = ops->quality();
 			darwin_apple80211_event(DARWIN_STA_QUALITY, changed);
@@ -171,6 +285,10 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 			power = true;
 			power_on = asked_power_on;
 			asked_power = false;
+		} else if (asked_country) {
+			do_country = true;
+			memcpy(country, asked_country_code, sizeof(country));
+			asked_country = false;
 		} else if (asked_leave) {
 			leave = true;
 			asked_leave = false;
@@ -182,10 +300,15 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 			join = asked_join_what;
 			bzero(&asked_join_what, sizeof(asked_join_what));
 			asked_join = false;
-		} else {
+		} else if (asked_scan) {
 			do_scan = true;
 			scan = asked_scan_what;
 			asked_scan = false;
+			scan_running = true;
+		} else {
+			do_refresh = true;
+			asked_refresh = false;
+			scan_running = true;
 		}
 		sta_calls = true;
 		lck_mtx_unlock(&sta_lock);
@@ -221,6 +344,9 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 				asked_join_by_darwin = false;
 			}
 			lck_mtx_unlock(&sta_lock);
+		} else if (do_country) {
+			error = ops->country != NULL ? ops->country(country) : EOPNOTSUPP;
+			printf("wifi: the radio is to keep to %c%c, the country Darwin's locale has: %d\n", country[0], country[1], error);
 		} else if (leave) {
 			sta_joined = false;
 			ops->leave();
@@ -273,7 +399,25 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 			heard_count = 0;
 			lck_mtx_unlock(&sta_lock);
 			ops->heard(heard_one, NULL);
+			cache_merge();
+			lck_mtx_lock(&sta_lock);
+			scan_ended();
+			lck_mtx_unlock(&sta_lock);
 			darwin_apple80211_event(DARWIN_STA_SCAN_DONE, error);
+		} else if (do_refresh) {
+			/* every channel, the radio's own way; what was heard goes to the cache, `heard` stays Darwin's last scan's */
+			static const struct darwin_sta_scan every;
+
+			error = ops->scan(&every);
+			if (error == 0) {
+				lck_mtx_lock(&sta_lock);
+				cache_expire(uptime_ms());
+				lck_mtx_unlock(&sta_lock);
+				ops->heard(cache_one, NULL);
+			}
+			lck_mtx_lock(&sta_lock);
+			scan_ended();
+			lck_mtx_unlock(&sta_lock);
 		}
 
 		lck_mtx_lock(&sta_lock);
@@ -304,7 +448,7 @@ darwin_sta_attach(const struct darwin_sta_ops *ops)
 		 * once the radio is on), and the next station is not to act on any of that. A rejoin of the station gone is
 		 * not tried by the next either.
 		 */
-		asked_power = asked_scan = asked_join = asked_leave = false;
+		asked_power = asked_scan = asked_join = asked_leave = asked_country = false;
 		bzero(&asked_join_what, sizeof(asked_join_what));
 		rejoin_at = 0;
 		rejoining = false;
@@ -313,14 +457,18 @@ darwin_sta_attach(const struct darwin_sta_ops *ops)
 			standing = fallback;
 		}
 		bzero(&fallback, sizeof(fallback));
-		heard_count = channel_count = 0;
+		heard_count = channel_count = cache_count = 0;
+		asked_refresh = false;
 		lck_mtx_unlock(&sta_lock);
 		return;
 	}
 	if (heard == NULL) {
 		heard = kalloc_data(HEARD_MOST * sizeof(*heard), Z_WAITOK | Z_ZERO);
 	}
-	if (heard == NULL) {
+	if (cache == NULL) {
+		cache = kalloc_data(CACHE_MOST * sizeof(*cache), Z_WAITOK | Z_ZERO);
+	}
+	if (heard == NULL || cache == NULL) {
 		darwin_wifi_tell("wifi: no memory for what a scan hears: nobody can ask the radio for a network\n");
 		return;
 	}
@@ -343,6 +491,11 @@ darwin_sta_attach(const struct darwin_sta_ops *ops)
 	channel_count = count;
 	sta_ops = ops;
 	sta_on = true;
+	/* (a radio that comes again is asked for the country Darwin has, as the last one was) */
+	if (darwin_country[0] != 0 && ops->country != NULL && country_real(darwin_country)) {
+		memcpy(asked_country_code, darwin_country, sizeof(asked_country_code));
+		asked_country = true;
+	}
 	lck_mtx_unlock(&sta_lock);
 	thread_wakeup((event_t)&sta_ops);
 	darwin_apple80211_event(DARWIN_STA_POWER, 1);
@@ -513,6 +666,45 @@ darwin_sta_heard(unsigned index, struct darwin_sta_bss *bss)
 }
 
 void
+darwin_sta_cache_refresh(unsigned fresh_ms)
+{
+	lck_mtx_lock(&sta_lock);
+	if (sta_ops != NULL && sta_on && cache != NULL && (cache_merged_ms == 0 || uptime_ms() - cache_merged_ms >= fresh_ms) &&
+	    !asked_scan && !scan_running && !asked_refresh) {
+		asked_refresh = true;
+		thread_wakeup((event_t)&sta_ops);
+	}
+	lck_mtx_unlock(&sta_lock);
+}
+
+bool
+darwin_sta_cached(unsigned index, struct darwin_sta_bss *bss)
+{
+	uint64_t now = uptime_ms(), ago;
+	bool there;
+
+	lck_mtx_lock(&sta_lock);
+	if ((there = index < cache_count)) {
+		*bss = cache[index];
+		ago = now > cache_heard_ms[index] ? now - cache_heard_ms[index] : 0;
+		bss->age_ms = ago < UINT32_MAX ? (uint32_t)ago : UINT32_MAX;
+	}
+	lck_mtx_unlock(&sta_lock);
+	return there;
+}
+
+unsigned
+darwin_sta_heard_count(void)
+{
+	unsigned count;
+
+	lck_mtx_lock(&sta_lock);
+	count = heard_count;
+	lck_mtx_unlock(&sta_lock);
+	return count;
+}
+
+void
 darwin_sta_state(struct darwin_sta_state *state)
 {
 	const struct darwin_sta_ops *ops;
@@ -544,13 +736,28 @@ darwin_sta_channels(struct darwin_sta_channel *out, unsigned most)
 	return count;
 }
 
-/* The country whose rules the radio keeps to, as the station side says (two letters; "00", the world's, is no country). */
+/*
+ * The country whose rules the radio keeps to: the one Darwin set, once it has (what it set is what it reads back, as from
+ * a radio that took it); before that, the radio's as the station side says (two letters; "00", the world's, is no country).
+ */
 bool
 darwin_sta_country(char code[3])
 {
-	struct darwin_sta_state *state = kalloc_data(sizeof(*state), Z_WAITOK | Z_ZERO);
+	struct darwin_sta_state *state;
 	bool known = false;
 
+	lck_mtx_lock(&sta_lock);
+	if (darwin_country[0] != 0) {
+		code[0] = darwin_country[0];
+		code[1] = darwin_country[1];
+		code[2] = 0;
+		known = true;
+	}
+	lck_mtx_unlock(&sta_lock);
+	if (known) {
+		return true;
+	}
+	state = kalloc_data(sizeof(*state), Z_WAITOK | Z_ZERO);
 	if (state == NULL) {
 		return false;
 	}
@@ -563,6 +770,21 @@ darwin_sta_country(char code[3])
 	}
 	kfree_data(state, sizeof(*state));
 	return known;
+}
+
+void
+darwin_sta_ask_country(const char code[2])
+{
+	lck_mtx_lock(&sta_lock);
+	if (memcmp(darwin_country, code, sizeof(darwin_country)) != 0) {
+		memcpy(darwin_country, code, sizeof(darwin_country));
+		if (sta_ops != NULL && sta_ops->country != NULL && country_real(code)) {
+			memcpy(asked_country_code, code, sizeof(asked_country_code));
+			asked_country = true;
+		}
+	}
+	lck_mtx_unlock(&sta_lock);
+	thread_wakeup((event_t)&sta_ops);
 }
 
 bool
