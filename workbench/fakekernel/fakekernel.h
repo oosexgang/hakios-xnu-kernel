@@ -67,6 +67,7 @@ void absolutetime_to_nanoseconds(uint64_t abstime, uint64_t *result);
 void nanoseconds_to_absolutetime(uint64_t nanoseconds, uint64_t *result);
 void clock_interval_to_deadline(uint32_t interval, uint32_t scale, uint64_t *deadline);  /* now + interval x scale */
 void delay(int usec);
+void clock_delay_until(uint64_t deadline);
 void delay_for_interval(uint32_t interval, uint32_t scale);     /* (scale: nanoseconds a unit) */
 typedef unsigned long clock_sec_t;
 typedef unsigned int clock_usec_t;
@@ -115,6 +116,8 @@ thread_call_t thread_call_allocate(thread_call_func_t func, thread_call_param_t 
 #define thread_call_allocate_with_options(func, p0, priority, options) thread_call_allocate((func), (p0))
 bool thread_call_enter_delayed(thread_call_t call, uint64_t deadline);
 bool thread_call_cancel(thread_call_t call);
+bool thread_call_cancel_wait(thread_call_t call);              /* ... and one that runs now has ended */
+bool thread_call_free(thread_call_t call);                     /* (one that is still to come ends the test) */
 
 /* memory (kern/kalloc.h): the host's, zeroed */
 #define Z_WAITOK                        0
@@ -177,6 +180,7 @@ wait_result_t thread_block(thread_continue_t continuation);
 void thread_wakeup(void *event);
 kern_return_t kernel_thread_start(thread_continue_t fn, void *arg, thread_t *thread);
 void thread_deallocate(thread_t thread);
+void thread_set_thread_name(thread_t thread, const char *name);
 thread_t current_thread(void);
 uint64_t thread_tid(thread_t thread);                  /* (the host's thread id) */
 kern_return_t clear_wait(thread_t thread, wait_result_t result);   /* a wait that was declared is taken back */

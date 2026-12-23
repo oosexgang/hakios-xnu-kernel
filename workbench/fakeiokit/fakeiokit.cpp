@@ -30,10 +30,20 @@ struct held {
 uint64_t fake_memory_left = 1ull << 30;
 int fake_pieces;
 static std::map<void *, size_t> pieces;
+thread_local bool fake_no_waiting;
+
+static void
+may_wait(const char * what)
+{
+	if (fake_no_waiting) {
+		fake_panic("%s with preemption disabled", what);
+	}
+}
 
 void *
 fake_alloc(size_t size)
 {
+	may_wait("memory asked for");
 	void * p = size != 0 && size <= 1u << 30 ? calloc(1, size) : NULL;
 
 	if (p != NULL) {
@@ -106,6 +116,7 @@ mine(const IOLock * lock)
 void
 IOLockLock(IOLock * lock)
 {
+	may_wait("a lock taken");
 	if (mine(lock)) {
 		fake_panic("a lock taken twice by one thread");
 	}
@@ -147,6 +158,19 @@ IOLockSleepDeadline(IOLock * lock, void *, AbsoluteTime deadline, UInt32)
 	lock->owner = pthread_self();
 	lock->taken = true;
 	return error == 0 ? THREAD_AWAKENED : THREAD_TIMED_OUT;
+}
+
+int
+IOLockSleep(IOLock * lock, void *, UInt32)
+{
+	if (!mine(lock)) {
+		fake_panic("a sleep with a lock that is not held");
+	}
+	lock->taken = false;
+	pthread_cond_wait(&lock->woken, &lock->mutex);
+	lock->owner = pthread_self();
+	lock->taken = true;
+	return THREAD_AWAKENED;
 }
 
 /* (every sleeper of the lock looks again: which event it was is for its own condition to say) */
@@ -546,7 +570,17 @@ IOMemoryDescriptor::withAddressRange(mach_vm_address_t address, mach_vm_size_t s
 	IOMemoryDescriptor * memory;
 
 	if (task == NULL) {
-		return NULL;                    /* (physical memory: there is none) */
+		uint8_t * there = fake_at_physical(address, size);
+
+		if (there == NULL) {
+			return NULL;
+		}
+		memory = new IOMemoryDescriptor();
+		memory->bytes = there;
+		memory->length = size;
+		memory->options = options;
+		memory->writable = memory->own = true;
+		return memory;
 	}
 	memory = new IOMemoryDescriptor();
 	memory->bytes = (uint8_t *) (uintptr_t) address;
@@ -611,7 +645,9 @@ IOMemoryDescriptor::getPhysicalSegment(IOByteCount at, IOByteCount * got, IOOpti
 	if (got != NULL) {
 		*got = at < length ? length - at : 0;
 	}
-	return at < length ? (addr64_t) (uintptr_t) bytes + at : 0;
+	const IOBufferMemoryDescriptor * buffer = dynamic_cast<const IOBufferMemoryDescriptor *>(this);
+
+	return at >= length ? 0 : (buffer != NULL && buffer->physical != 0 ? buffer->physical : (addr64_t) (uintptr_t) bytes) + at;
 }
 
 IOMemoryMap *
@@ -693,11 +729,52 @@ IOBufferMemoryDescriptor::inTaskWithOptions(task_t task, IOOptionBits options, v
 	return memory;
 }
 
-/* (no memory of this process is known to be in one piece below 4 GB) */
-IOBufferMemoryDescriptor *
-IOBufferMemoryDescriptor::inTaskWithPhysicalMask(task_t, IOOptionBits, mach_vm_size_t, uint64_t)
+struct physical_range {
+	uint8_t *       bytes;
+	uint64_t        size;
+};
+static std::map<uint64_t, struct physical_range> physical_ranges;
+uint64_t fake_low_memory;
+
+void
+fake_physical(uint64_t address, void * bytes, uint64_t size)
 {
-	return NULL;
+	held lock;
+
+	physical_ranges[address] = physical_range { (uint8_t *) bytes, size };
+}
+
+uint8_t *
+fake_at_physical(uint64_t address, uint64_t size)
+{
+	held lock;
+	std::map<uint64_t, struct physical_range>::iterator at = physical_ranges.upper_bound(address);
+
+	if (at == physical_ranges.begin()) {
+		return NULL;
+	}
+	--at;
+	const uint64_t into = address - at->first;
+	return into <= at->second.size && size <= at->second.size - into ? at->second.bytes + into : NULL;
+}
+
+IOBufferMemoryDescriptor *
+IOBufferMemoryDescriptor::inTaskWithPhysicalMask(task_t task, IOOptionBits options, mach_vm_size_t size, uint64_t mask)
+{
+	static uint64_t next = 0xa0000000ull;
+	IOBufferMemoryDescriptor * memory;
+
+	if (mask >> 32 != 0) {
+		return inTaskWithOptions(task, options, (vm_size_t) size);
+	}
+	if (size > fake_low_memory || (memory = inTaskWithOptions(task, options, (vm_size_t) size)) == NULL) {
+		return NULL;
+	}
+	fake_low_memory -= size;
+	memory->physical = next;
+	next += round_page_64(size) + PAGE_SIZE;
+	fake_physical(memory->physical, memory->bytes, size);
+	return memory;
 }
 
 IOBufferMemoryDescriptor *
@@ -744,11 +821,101 @@ IOBufferMemoryDescriptor::free(void)
 
 /* ---- services ---- */
 
+struct fake_plane {
+	const char * name;
+};
+static const struct fake_plane device_tree = { "IODeviceTree" };
+const IORegistryPlane gIODTPlane = &device_tree;
+static std::map<std::string, IORegistryEntry *> nodes;
+static std::map<IORegistryEntry *, std::vector<IORegistryEntry *>> below;
+
 bool
-IOService::init(OSDictionary * from)
+IORegistryEntry::init(OSDictionary * from)
 {
 	properties = OSDictionary::withCapacity(4);
 	return from == NULL || properties->merge(from);
+}
+
+void
+IORegistryEntry::free(void)
+{
+	OSSafeReleaseNULL(properties);
+	OSObject::free();
+}
+
+bool
+IORegistryEntry::setProperty(const char * key, OSObject * value)
+{
+	return properties->setObject(key, value);
+}
+
+bool
+IORegistryEntry::setProperty(const char * key, const char * value)
+{
+	OSString * text = OSString::withCString(value);
+	const bool set = properties->setObject(key, text);
+
+	text->release();
+	return set;
+}
+
+bool
+IORegistryEntry::setProperty(const char * key, unsigned long long value, unsigned bits)
+{
+	OSNumber * number = OSNumber::withNumber(value, bits);
+	const bool set = properties->setObject(key, number);
+
+	number->release();
+	return set;
+}
+
+bool
+IORegistryEntry::setProperty(const char * key, void * bytes, unsigned length)
+{
+	OSData * data = OSData::withBytes(bytes, length);
+	const bool set = properties->setObject(key, data);
+
+	data->release();
+	return set;
+}
+
+bool
+IORegistryEntry::attachToParent(IORegistryEntry * parent, IORegistryPlane)
+{
+	held lock;
+
+	retain();
+	below[parent].push_back(this);
+	return true;
+}
+
+IORegistryEntry *
+IORegistryEntry::fromPath(const char * path, IORegistryPlane)
+{
+	held lock;
+	std::map<std::string, IORegistryEntry *>::iterator at = nodes.find(path);
+
+	if (at == nodes.end()) {
+		return NULL;
+	}
+	at->second->retain();
+	return at->second;
+}
+
+IORegistryEntry *
+fake_node(const char * path)
+{
+	IORegistryEntry * node = new IORegistryEntry();
+
+	node->init();
+	nodes[path] = node;
+	return node;
+}
+
+unsigned
+fake_children(const char * path)
+{
+	return (unsigned) below[nodes[path]].size();
 }
 
 bool
@@ -781,24 +948,7 @@ void
 IOService::free(void)
 {
 	OSSafeReleaseNULL(provider);
-	OSSafeReleaseNULL(properties);
-	OSObject::free();
-}
-
-bool
-IOService::setProperty(const char * key, OSObject * value)
-{
-	return properties->setObject(key, value);
-}
-
-bool
-IOService::setProperty(const char * key, const char * value)
-{
-	OSString * text = OSString::withCString(value);
-	const bool set = properties->setObject(key, text);
-
-	text->release();
-	return set;
+	IORegistryEntry::free();
 }
 
 IOService *
@@ -969,4 +1119,23 @@ IOUserClient::sendAsyncResult64(OSAsyncReference64 reference, IOReturn result, i
 	}
 	fake_messages.push_back(fake_message { port, result, std::vector<uint64_t>(args, args + count) });
 	return kIOReturnSuccess;
+}
+
+IOReturn
+IOUserClient::sendAsyncResult64WithOptions(OSAsyncReference64 reference, IOReturn result, io_user_reference_t args[], UInt32 count,
+    IOOptionBits)
+{
+	return sendAsyncResult64(reference, result, args, count);
+}
+
+void
+IOUserClient::setAsyncReference64(OSAsyncReference64 reference, mach_port_t port, mach_vm_address_t callback, io_user_reference_t refcon,
+    task_t task)
+{
+	if (task->id == 0) {
+		fake_panic("an answer made for a task that is gone");
+	}
+	reference[0] = port;
+	reference[1] = callback;
+	reference[2] = refcon;
 }

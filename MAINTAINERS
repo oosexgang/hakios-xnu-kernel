@@ -259,6 +259,7 @@ F:	drivers/iokit/MiniIOMobileFramebuffer.h
 F:	drivers/iokit/MiniIOMobileFramebufferUserClient.cpp
 F:	drivers/iokit/MiniIOAccelerator.cpp
 F:	graphics/arcturus/
+T:	workbench/framebuffer_test.cpp
 T:	workbench/adreno_address_test.c
 T:	workbench/adreno_driver_test.c
 T:	workbench/board_test.c

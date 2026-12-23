@@ -96,6 +96,7 @@ void fake_free(void * p, size_t size);
 #define IOMalloc(size)                  fake_alloc(size)
 #define IOFree(p, size)                 fake_free((p), (size))
 #define IONew(type, count)              ((type *) fake_alloc(sizeof(type) * (count)))
+#define IONewZero(type, count)          IONew(type, (count))
 #define IODelete(p, type, count)        fake_free((p), sizeof(type) * (count))
 /* how many more bytes the kernel will give for a buffer of IOKit's; and how many pieces of memory are out */
 extern uint64_t fake_memory_left;
@@ -107,8 +108,18 @@ IOLock * IOLockAlloc(void);
 void IOLockFree(IOLock * lock);
 void IOLockLock(IOLock * lock);
 void IOLockUnlock(IOLock * lock);
+int IOLockSleep(IOLock * lock, void * event, UInt32 interruptible);
 int IOLockSleepDeadline(IOLock * lock, void * event, AbsoluteTime deadline, UInt32 interruptible);
 void IOLockWakeup(IOLock * lock, void * event, bool one);
+/*
+ * Set by a test while a driver of this thread may not wait (the way back to the loader, a panic's: preemption is off there): a lock taken, a
+ * sleep and memory asked for end the test then, as the kernel does.
+ */
+extern thread_local bool fake_no_waiting;
+static inline void IODelay(unsigned us) { delay_for_interval(us, 1000); }
+static inline bool thread_call_enter(thread_call_t call) { return thread_call_enter_delayed(call, 0); }
+enum { kPEGraphicsMode = 1, kPEReleaseScreen = 4 };
+void PE_initialize_console(void * info, int what);      /* the kernel's text console told so: the test's */
 
 /* ---- tasks: a program, its memory and its ports ---- */
 struct fake_range {
@@ -211,6 +222,7 @@ public:
 	std::string bytes;
 
 	OSData(const void * p, size_t n) : bytes((const char *) p, n) {}
+	static OSData * withBytes(const void * p, unsigned n) { return new OSData(p, n); }
 	unsigned getLength(void) const { return (unsigned) bytes.size(); }
 	const void * getBytesNoCopy(void) const { return bytes.data(); }
 	void serializeTo(std::string & out) const override;
@@ -280,6 +292,7 @@ std::string fake_serialized(const OSObject * object);
 #define kIOMemoryKernelUserShared       0x10000u
 #define kIOMemoryMapperNone             0x800u
 #define kIOMapAnywhere                  0x1u
+#define kIOMapInhibitCache              0x100u
 #define kIOMapCopybackCache             0x300u
 #define kIOMapWriteCombineCache         0x400u
 #define kIOMapReadOnly                  0x1000u
@@ -320,6 +333,7 @@ public:
 	static IOBufferMemoryDescriptor * withOptions(IOOptionBits options, vm_size_t size, vm_offset_t alignment = 1);
 	static IOBufferMemoryDescriptor * withCapacity(vm_size_t size, IOOptionBits direction, bool contiguous = false);
 	vm_size_t       capacity;
+	uint64_t        physical;       /* asked for below 4 GB: where it is, by the numbers a device would be given; else 0 */
 
 	void * getBytesNoCopy(void) { return bytes; }
 	vm_size_t getCapacity(void) const { return capacity; }
@@ -327,6 +341,13 @@ public:
 	bool appendBytes(const void * from, vm_size_t size);    /* (as much of it as there is room for) */
 	void free(void) override;
 };
+
+/* physical memory that is not the kernel's: BYTES, a device's registers say, at ADDRESS (withAddressRange() of no task) */
+void fake_physical(uint64_t address, void * bytes, uint64_t size);
+/* what is at ADDRESS for SIZE bytes, there or in a buffer below 4 GB; NULL: nothing */
+uint8_t * fake_at_physical(uint64_t address, uint64_t size);
+/* how much there is below 4 GB for buffers in one piece: none, unless a test says so */
+extern uint64_t fake_low_memory;
 
 class IOMemoryMap : public OSObject
 {
@@ -350,24 +371,42 @@ public:
 #define kIOUserClientDefaultLockingSetPropertiesKey                     "IOUserClientDefaultLockingSetProperties"
 #define kIOUserClientDefaultLockingSingleThreadExternalMethodKey        "IOUserClientDefaultLockingSingleThreadExternalMethod"
 
-class IOService : public OSObject
+typedef const struct fake_plane * IORegistryPlane;
+extern const IORegistryPlane gIODTPlane;
+
+class IORegistryEntry : public OSObject
+{
+public:
+	OSDictionary *  properties;
+
+	virtual bool init(OSDictionary * properties);
+	virtual bool init(void) override { return init(NULL); }
+	virtual void free(void) override;
+	bool setProperty(const char * key, OSObject * value);
+	bool setProperty(const char * key, const char * value);
+	bool setProperty(const char * key, unsigned long long value, unsigned bits);
+	bool setProperty(const char * key, void * bytes, unsigned length);
+	OSObject * getProperty(const char * key) const { return properties != NULL ? properties->getObject(key) : NULL; }
+	void setName(const char *) {}
+	bool attachToParent(IORegistryEntry * parent, IORegistryPlane plane);
+	/* the device tree's node of that path (of those fake_node() made), returned; NULL: there is none */
+	static IORegistryEntry * fromPath(const char * path, IORegistryPlane plane);
+};
+/* a node of the device tree, there from now on; and how many nodes were put under it */
+IORegistryEntry * fake_node(const char * path);
+unsigned fake_children(const char * path);
+
+class IOService : public IORegistryEntry
 {
 public:
 	IOService *     provider;       /* held */
 	std::vector<IOService *> clients;       /* what is attached to it, held */
-	OSDictionary *  properties;
 	bool            inactive, registered;
 
-	virtual bool init(OSDictionary * properties);
-	virtual bool init(void) override { return init(NULL); }
 	virtual bool attach(IOService * to);
 	virtual void detach(IOService * from);
 	virtual bool start(IOService *) { return true; }
 	virtual void free(void) override;
-	bool setProperty(const char * key, OSObject * value);
-	bool setProperty(const char * key, const char * value);
-	OSObject * getProperty(const char * key) const { return properties != NULL ? properties->getObject(key) : NULL; }
-	void setName(const char *) {}
 	void registerService(void) { registered = true; }
 	bool isInactive(void) const { return inactive; }
 	bool terminate(void) { inactive = true; return true; }
@@ -426,9 +465,14 @@ public:
 	static IOReturn copyObjectForPortNameInTask(task_t task, mach_port_name_t name, OSObject ** object);
 	static IOReturn copyPortNameForObjectInTask(task_t task, OSObject * object, mach_port_name_t * name);
 	static IOReturn sendAsyncResult64(OSAsyncReference64 reference, IOReturn result, io_user_reference_t args[], UInt32 count);
+	static IOReturn sendAsyncResult64WithOptions(OSAsyncReference64 reference, IOReturn result, io_user_reference_t args[],
+	    UInt32 count, IOOptionBits options);
+	static void setAsyncReference64(OSAsyncReference64 reference, mach_port_t port, mach_vm_address_t callback,
+	    io_user_reference_t refcon, task_t task);
 	static IOReturn releaseNotificationPort(mach_port_t port);
 	static IOReturn releaseAsyncReference64(OSAsyncReference64 reference);
 };
+#define kIOUserNotifyOptionCanDrop      1u
 extern "C" mach_port_t ipc_port_copy_send_mqueue(mach_port_t port);
 
 /* the ports notifications go to: a new one, with one send right; the rights to it that are left; and what was sent to it */

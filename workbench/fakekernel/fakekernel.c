@@ -672,6 +672,7 @@ struct fake_thread_call {
 	thread_call_param_t p0;
 	uint64_t deadline;
 	unsigned generation;            /* entered again or cancelled: a waiting one runs only if it is still this */
+	unsigned to_come, running;
 	pthread_mutex_t lock;
 };
 
@@ -703,14 +704,21 @@ thread_call_main(void *p)
 
 		pthread_mutex_lock(&wait.call->lock);
 		still = wait.call->generation == wait.generation;
-		pthread_mutex_unlock(&wait.call->lock);
 		if (!still || now >= wait.call->deadline) {
+			wait.call->running += still;
+			wait.call->to_come -= !still;
+			pthread_mutex_unlock(&wait.call->lock);
 			break;
 		}
+		pthread_mutex_unlock(&wait.call->lock);
 		usleep(200);
 	}
 	if (still) {
 		wait.call->func(wait.call->p0, NULL);
+		pthread_mutex_lock(&wait.call->lock);
+		wait.call->running--;
+		wait.call->to_come--;
+		pthread_mutex_unlock(&wait.call->lock);
 	}
 	return NULL;
 }
@@ -725,6 +733,7 @@ thread_call_enter_delayed(thread_call_t call, uint64_t deadline)
 	pthread_mutex_lock(&call->lock);
 	call->generation++;
 	call->deadline = now + (deadline > now ? (deadline - now) / fake_delay_divisor : 0);
+	call->to_come++;
 	wait->call = call;
 	wait->generation = call->generation;
 	pthread_mutex_unlock(&call->lock);
@@ -739,6 +748,47 @@ thread_call_cancel(thread_call_t call)
 	pthread_mutex_lock(&call->lock);
 	call->generation++;
 	pthread_mutex_unlock(&call->lock);
+	return true;
+}
+
+bool
+thread_call_cancel_wait(thread_call_t call)
+{
+	bool runs;
+
+	thread_call_cancel(call);
+	do {
+		pthread_mutex_lock(&call->lock);
+		runs = call->running != 0;
+		pthread_mutex_unlock(&call->lock);
+		if (runs) {
+			usleep(200);
+		}
+	} while (runs);
+	return true;
+}
+
+bool
+thread_call_free(thread_call_t call)
+{
+	unsigned now, to_come;
+
+	pthread_mutex_lock(&call->lock);
+	now = call->generation;
+	to_come = call->to_come;
+	pthread_mutex_unlock(&call->lock);
+	/* (the threads of those that were cancelled look every 200 us: gone in a moment; one that was not stays) */
+	for (int i = 0; to_come != 0 && i < 1000; i++) {
+		usleep(200);
+		pthread_mutex_lock(&call->lock);
+		to_come = call->to_come;
+		pthread_mutex_unlock(&call->lock);
+	}
+	if (to_come != 0 || call->generation != now) {
+		fprintf(stderr, "FAIL: the kernel would panic: a thread call freed that is still to come\n");
+		_exit(3);
+	}
+	free(call);
 	return true;
 }
 
@@ -802,6 +852,19 @@ ml_get_topology_info(void)
 		topology.cpus[i].l2_access_penalty = (fake_small_cores >> i) & 1;
 	}
 	return &topology;
+}
+
+void
+clock_delay_until(uint64_t deadline)
+{
+	const uint64_t now = mach_absolute_time();
+
+	if (deadline > now) {
+		uint64_t nanoseconds = (deadline - now) / (fake_delay_divisor ? fake_delay_divisor : 1);
+		struct timespec t = { (time_t)(nanoseconds / 1000000000ull), (long)(nanoseconds % 1000000000ull) };
+
+		nanosleep(&t, NULL);
+	}
 }
 
 void
