@@ -15,6 +15,9 @@
  *   set DisplayBrightnessAuto      hw.backlight.auto
  *   copy DisplayBrightness         the light on the panel now (it moves when the brightness is automatic)
  *   copy DisplayBrightnessAuto     the kernel's switch
+ *   copy CBBrightnessControlAvailable  yes (these hooks are put in only where the kernel has a backlight): iOS 27's
+ *                                  Control Center asks it before it lets its slider set anything -- unanswered, the
+ *                                  slider sent nothing at all
  *
  * so the kernel decides, and every process sees the same values. Nothing else is touched. A method that is
  * not there, or whose types are not the expected ones, is left alone and said so on standard error. A class
@@ -102,9 +105,21 @@ trace_key(const char *what, int which, CFTypeRef key, CFTypeRef value)
 	}
 	if (number_of(value, &number)) {
 		snprintf(line, sizeof(line), "darwin-brightness: %s: %s %s %s = %g\n", process, class_names[which], what, k, number);
+	} else if (value != NULL) {
+		char d[160] = "?";
+		CFStringRef desc = CFCopyDescription(value);
+
+		if (desc != NULL) {
+			CFStringGetCString(desc, d, sizeof(d), kCFStringEncodingUTF8);
+			CFRelease(desc);
+		}
+		for (char *c = d; *c != '\0'; c++) {
+			*c = *c == '\n' ? ' ' : *c;
+		}
+		snprintf(line, sizeof(line), "darwin-brightness: %s: %s %s %s (not a number: %s)\n", process, class_names[which],
+		    what, k, d);
 	} else {
-		snprintf(line, sizeof(line), "darwin-brightness: %s: %s %s %s%s\n", process, class_names[which], what, k,
-		    value != NULL ? " (not a number)" : "");
+		snprintf(line, sizeof(line), "darwin-brightness: %s: %s %s %s\n", process, class_names[which], what, k);
 	}
 	say(line);
 }
@@ -115,6 +130,13 @@ to_kernel(CFTypeRef key, CFTypeRef value)
 {
 	double number;
 
+	/*
+	 * (iOS 27's Control Center sets DisplayBrightness as a dictionary, the level under "Brightness" with how to get
+	 * there beside it; iOS 16.5's as the number itself)
+	 */
+	if (value != NULL && CFGetTypeID(value) == CFDictionaryGetTypeID()) {
+		value = CFDictionaryGetValue((CFDictionaryRef)value, CFSTR("Brightness"));
+	}
 	if (!number_of(value, &number)) {
 		return;
 	}
@@ -155,6 +177,9 @@ from_kernel(CFTypeRef key)
 			return NULL;
 		}
 		return CFRetain(value ? kCFBooleanTrue : kCFBooleanFalse);
+	}
+	if (key_is(key, CFSTR("CBBrightnessControlAvailable"))) {
+		return CFRetain(kCFBooleanTrue);
 	}
 	return NULL;
 }

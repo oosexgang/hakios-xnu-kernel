@@ -36,6 +36,7 @@ void darwin_mmio_watch(const char *name, uint32_t physical);
 
 bool darwin_backlight_soft(void);              /* it is made in software: the display's driver keeps a copy of the frame to darken */
 uint32_t darwin_backlight_dim(void);           /* how much of a pixel to keep then, 256 for all of it */
+bool darwin_backlight_lit(void);              /* the display is lit, on or dimmed: not dark */
 void darwin_backlight_set_redraw(void (*redraw)(void));        /* ... and whom to tell when that changes */
 void darwin_backlight_set_cap(uint32_t level); /* the thermal limiter: the most the panel may show, 0 to 1000 */
 void darwin_als_report(uint32_t millilux, const char *source); /* a light sensor's reading */
