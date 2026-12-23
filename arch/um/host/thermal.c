@@ -47,6 +47,7 @@
 #define TH_FD           3               /* the child's end of the pipe: its read gives 0 once umk is gone */
 #define GROUPS          8
 #define ROWS            48
+#define NO_ROW          UINT32_MAX
 #define SENSORS         96
 #define DAEMONS         8
 #define FLOOR_PCT       45
@@ -228,7 +229,7 @@ static struct group {
 	int max_fd;                     /* its scaling_max_freq */
 	unsigned rows;
 	uint32_t khz[ROWS];             /* its table, slowest first */
-	uint32_t top, floor, row;       /* rows */
+	uint32_t top, floor, row;       /* rows; row NO_ROW: its limit was never taken */
 } groups[GROUPS];
 static unsigned ngroups;
 static uint32_t most;
@@ -296,7 +297,7 @@ groups_find(void)
 			say("umk: thermal: %s: %s: never held back\n", path, strerror(errno));
 			continue;
 		}
-		g->row = UINT32_MAX;
+		g->row = NO_ROW;
 		most = g->top - g->floor > most ? g->top - g->floor : most;
 		ngroups++;
 	}
@@ -664,7 +665,10 @@ groups_text(char *text, size_t size)
 
 	text[0] = 0;
 	for (unsigned g = 0; g < ngroups && at < size; g++) {
-		at += (size_t)snprintf(text + at, size - at, "%s%u", g ? " " : "", groups[g].khz[groups[g].row] / 1000);
+		const struct group *gr = &groups[g];
+
+		at += (size_t)(gr->row == NO_ROW ? snprintf(text + at, size - at, "%s?", g ? " " : "") :
+		    snprintf(text + at, size - at, "%s%u", g ? " " : "", gr->khz[gr->row] / 1000));
 	}
 	return text;
 }
