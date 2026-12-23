@@ -48,7 +48,7 @@ One core of an M1 Pro, 64 KB at a time, in MB/s. A phone's core is slower; nobod
 | AES-128-CTR | 126 | 218 | 3350 |
 | AES-128-XTS | none | 214 | 3120 |
 | AES-128-GCM | none | 164 | 4140 |
-| ChaCha20-Poly1305 | refused | 640 | the same |
+| ChaCha20-Poly1305 | refused | 715 | 910 |
 | SHA-1 | 236 | 236 | 2280 |
 | SHA-256 | 220 | 220 | 2190 |
 | SHA-512 | 337 | 337 | 1445 |

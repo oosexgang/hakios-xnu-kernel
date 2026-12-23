@@ -7,7 +7,12 @@
 #include <corecrypto/cc.h>
 #include <string.h>
 
+#include "mc_cpu.h"
 #include "minicrypto.h"
+
+#if MC_ARM64
+#include <arm_neon.h>
+#endif
 
 #define ROTL32(v, n)    (((v) << (n)) | ((v) >> (32 - (n))))
 
@@ -47,10 +52,69 @@ put_le32(uint8_t *p, uint32_t v)
 	} \
 } while (0)
 
+#define WIDE    4       /* blocks made at once */
+
+#if MC_ARM64
+/*
+ * The same with four blocks side by side, a register for each of the sixteen words. NEON is in every arm64 processor, so
+ * nothing is asked first. It has no rotation: by 16 bits it is the halves of a word changing places, by 8 a permutation of
+ * bytes, and the other two are a shift that is laid over another.
+ */
+#define QUARTER4(a, b, c, d) do { \
+	a = vaddq_u32(a, b); d = vreinterpretq_u32_u16(vrev32q_u16(vreinterpretq_u16_u32(veorq_u32(d, a)))); \
+	c = vaddq_u32(c, d); t = veorq_u32(b, c); b = vsriq_n_u32(vshlq_n_u32(t, 12), t, 20); \
+	a = vaddq_u32(a, b); d = vreinterpretq_u32_u8(vqtbl1q_u8(vreinterpretq_u8_u32(veorq_u32(d, a)), by8)); \
+	c = vaddq_u32(c, d); t = veorq_u32(b, c); b = vsriq_n_u32(vshlq_n_u32(t, 7), t, 25); \
+} while (0)
+
+/* Words I to I + 3 of the four blocks: a register holds one word of each, and is wanted with four words of one */
+static inline void
+put_words(uint8_t *out, uint32x4_t a, uint32x4_t b, uint32x4_t c, uint32x4_t d)
+{
+	uint64x2_t ab_low = vreinterpretq_u64_u32(vzip1q_u32(a, b)), ab_high = vreinterpretq_u64_u32(vzip2q_u32(a, b));
+	uint64x2_t cd_low = vreinterpretq_u64_u32(vzip1q_u32(c, d)), cd_high = vreinterpretq_u64_u32(vzip2q_u32(c, d));
+
+	vst1q_u8(out, vreinterpretq_u8_u64(vzip1q_u64(ab_low, cd_low)));
+	vst1q_u8(out + 64, vreinterpretq_u8_u64(vzip2q_u64(ab_low, cd_low)));
+	vst1q_u8(out + 128, vreinterpretq_u8_u64(vzip1q_u64(ab_high, cd_high)));
+	vst1q_u8(out + 192, vreinterpretq_u8_u64(vzip2q_u64(ab_high, cd_high)));
+}
+
+/* WIDE blocks from in[12] on */
+static void
+chacha20_wide(const uint32_t in[16], uint8_t *out)
+{
+	static const uint8_t by8_bytes[16] = { 3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14 };
+	static const uint32_t count[4] = { 0, 1, 2, 3 };
+	const uint8x16_t by8 = vld1q_u8(by8_bytes);
+	uint32x4_t x[16], t;
+
+	for (int i = 0; i < 16; i++) {
+		x[i] = vdupq_n_u32(in[i]);
+	}
+	x[12] = vaddq_u32(x[12], vld1q_u32(count));
+	for (int round = 0; round < 10; round++) {
+		QUARTER4(x[0], x[4], x[8], x[12]);
+		QUARTER4(x[1], x[5], x[9], x[13]);
+		QUARTER4(x[2], x[6], x[10], x[14]);
+		QUARTER4(x[3], x[7], x[11], x[15]);
+		QUARTER4(x[0], x[5], x[10], x[15]);
+		QUARTER4(x[1], x[6], x[11], x[12]);
+		QUARTER4(x[2], x[7], x[8], x[13]);
+		QUARTER4(x[3], x[4], x[9], x[14]);
+	}
+	for (int i = 0; i < 16; i++) {
+		x[i] = vaddq_u32(x[i], vdupq_n_u32(in[i]));
+	}
+	x[12] = vaddq_u32(x[12], vld1q_u32(count));
+	for (int i = 0; i < 16; i += 4) {
+		put_words(out + 4 * i, x[i], x[i + 1], x[i + 2], x[i + 3]);
+	}
+	cc_clear(sizeof(x), x);
+}
+#else
 /* Four words in one register. The compiler makes it of whatever the machine has: NEON, SSE2, or four plain words. */
 typedef uint32_t words4 __attribute__((vector_size(16)));
-
-#define WIDE    4
 
 /* WIDE blocks from in[12] on */
 static void
@@ -75,6 +139,7 @@ chacha20_wide(const uint32_t in[16], uint8_t *out)
 	cc_clear(sizeof(x), x);
 	cc_clear(sizeof(start), start);
 }
+#endif
 
 void
 mc_chacha20_blocks(const uint8_t key[32], uint32_t counter, const uint8_t nonce[12], uint8_t *out, size_t blocks)
