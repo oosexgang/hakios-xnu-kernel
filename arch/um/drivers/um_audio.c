@@ -183,6 +183,7 @@ static int16_t uma_ring[RING_FRAMES];
 static uint64_t ring_written, ring_read;        /* frames put into the ring, and taken (one reader: the I/O thread) */
 static bool ring_primed;                        /* the reader is RING_KEEP behind; false after it ran dry */
 static uint64_t ring_skipped, ring_dry, heard_lost;
+static LCK_MTX_DECLARE(uma_read_lock, &uma_lck_grp);    /* the ring, for the reader: anyone may open /dev/darwin-mic */
 
 /* what has come from darwin-audiod since the last read, into the ring */
 static void
@@ -218,16 +219,14 @@ uma_take_heard(void)
 	}
 }
 
+/* (uma_read_lock held) */
 static int
-uma_mic_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
+uma_hear(struct uio *uio)
 {
 	uint64_t avail, want;
 	int error = 0;
 	bool dry;
 
-	if (uio_resid(uio) < 2) {
-		return 0;
-	}
 	if (uma_told != uma_listening) {
 		uma_tell();
 	}
@@ -260,12 +259,28 @@ uma_mic_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 }
 
 static int
+uma_mic_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
+{
+	int error;
+
+	if (uio_resid(uio) < 2) {
+		return 0;
+	}
+	lck_mtx_lock(&uma_read_lock);
+	error = uma_hear(uio);
+	lck_mtx_unlock(&uma_read_lock);
+	return error;
+}
+
+static int
 uma_mic_open(__unused dev_t dev, __unused int flags, __unused int type, __unused struct proc *p)
 {
 	if (!uma_listening) {
 		uma_listening = true;
+		lck_mtx_lock(&uma_read_lock);
 		ring_read = ring_written;
 		ring_primed = false;
+		lck_mtx_unlock(&uma_read_lock);
 		uma_tell();
 	}
 	return 0;
