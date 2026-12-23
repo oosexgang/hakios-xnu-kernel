@@ -71,6 +71,7 @@ ramfs_copy_pages(struct ramfs_node *src, struct ramfs_node *dst)
 	return error;
 }
 
+/* The attributes NODE has, taken from it again, and from what it is charged. The mount lock is held. */
 static void
 ramfs_drop_xattrs(struct ramfs_node *node)
 {
@@ -80,6 +81,8 @@ ramfs_drop_xattrs(struct ramfs_node *node)
 		TAILQ_REMOVE(&node->rn_xattrs, xa, rx_link);
 		ramfs_xattr_free(xa);
 	}
+	node->rn_mount->rm_pages -= ramfs_xattr_pages(node->rn_xattr_bytes);
+	node->rn_xattr_bytes = 0;
 }
 
 static struct ramfs_xattr *
@@ -95,7 +98,9 @@ ramfs_xattr_at(struct ramfs_node *node, uint32_t index)
 
 /*
  * DST (nobody else's yet) gets a copy of SRC's extended attributes. Without WITH_ACL the ACL stays behind: VFS gives
- * the clone its own (the source's with CLONE_ACL, or what the target directory hands down).
+ * the clone its own (the source's with CLONE_ACL, or what the target directory hands down). They are charged to the
+ * mount as those set one by one are (ramfs_setxattr): what is taken away later is taken off that. After an error DST
+ * is left with what it has got, for ramfs_node_free.
  */
 static int
 ramfs_copy_xattrs(struct ramfs_node *src, struct ramfs_node *dst, bool with_acl)
@@ -124,16 +129,15 @@ ramfs_copy_xattrs(struct ramfs_node *src, struct ramfs_node *dst, bool with_acl)
 		fresh->rx_size = size;
 		if (size != 0 && (fresh->rx_data = kalloc_data(size, Z_WAITOK)) == NULL) {
 			ramfs_xattr_free(fresh);
-			ramfs_drop_xattrs(dst);
 			return ENOMEM;
 		}
 
 		lck_mtx_lock(&rm->rm_lock);
 		if (src->rn_xgen != gen) {
 			/* changed meanwhile: from the start again */
+			ramfs_drop_xattrs(dst);
 			lck_mtx_unlock(&rm->rm_lock);
 			ramfs_xattr_free(fresh);
-			ramfs_drop_xattrs(dst);
 			index = 0;
 			if (++tries > 64) {
 				return EAGAIN;
@@ -145,13 +149,24 @@ ramfs_copy_xattrs(struct ramfs_node *src, struct ramfs_node *dst, bool with_acl)
 		if (size != 0) {
 			memcpy(fresh->rx_data, xa->rx_data, size);
 		}
-		lck_mtx_unlock(&rm->rm_lock);
 		index++;
+		if (with_acl || strcmp(fresh->rx_name, KAUTH_FILESEC_XATTR) != 0) {
+			const uint64_t had = ramfs_xattr_pages(dst->rn_xattr_bytes);
+			const uint64_t need = ramfs_xattr_pages(dst->rn_xattr_bytes + namelen + size);
 
-		if (!with_acl && strcmp(fresh->rx_name, KAUTH_FILESEC_XATTR) == 0) {
-			ramfs_xattr_free(fresh);
-		} else {
+			if (need > had && rm->rm_pages + (need - had) > rm->rm_max_pages) {
+				lck_mtx_unlock(&rm->rm_lock);
+				ramfs_xattr_free(fresh);
+				return ENOSPC;
+			}
 			TAILQ_INSERT_TAIL(&dst->rn_xattrs, fresh, rx_link);
+			dst->rn_xattr_bytes += namelen + size;
+			rm->rm_pages += need - had;
+			fresh = NULL;
+		}
+		lck_mtx_unlock(&rm->rm_lock);
+		if (fresh != NULL) {
+			ramfs_xattr_free(fresh);
 		}
 	}
 }
