@@ -59,6 +59,7 @@ void darwin_um_camera_init(void);
 #define WAIT_MS                 3000            /* a camera running: no frame for this long, EAGAIN */
 #define START_MS                15000           /* ... starting (Android's open takes a second or so; its first, more) */
 #define LOOK_US                 4000
+#define STOP_TRIES              50              /* a stop there was no room for is said again, LOOK_US later, so often */
 
 static LCK_GRP_DECLARE(umc_lck_grp, "um-camera");
 static LCK_MTX_DECLARE(umc_lock, &umc_lck_grp);
@@ -87,14 +88,15 @@ umc_ms(void)
 	return ns / 1000000;
 }
 
-static void
+/* whether it was sent: a socket darwin-camerad has not emptied has no room */
+static bool
 umc_send(uint32_t op, uint32_t a0)
 {
 	struct umc_msg m = { .magic = UMC_MAGIC, .op = op, .a = { a0, 0, 0, 0 } };
 	long r;
 
 	if (umc_gone) {
-		return;
+		return false;
 	}
 	do {
 		r = um_linux_syscall(LNX_sendto, umc_fd, (long)&m, (long)sizeof(m), LNX_MSG_DONTWAIT | LNX_MSG_NOSIGNAL, 0, 0);
@@ -103,6 +105,7 @@ umc_send(uint32_t op, uint32_t a0)
 		umc_gone = true;
 		printf("um-camera: darwin-camerad is gone (%ld): no more frames\n", r);
 	}
+	return r == (long)sizeof(m);
 }
 
 /* (lock held) what darwin-camerad has said since the last look */
@@ -190,11 +193,11 @@ umc_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 			lck_mtx_unlock(&umc_read_lock);
 			return EIO;
 		}
-		if (umc_told && umc_cams > 0 && umc_running != (int)umc_wanted) {
+		/* (not sent: asked again at the next look, LOOK_US later) */
+		if (umc_told && umc_cams > 0 && umc_running != (int)umc_wanted && umc_send(UMC_START, umc_wanted)) {
 			umc_running = (int)umc_wanted;
 			umc_failed = false;
 			umc_started_at = umc_ms();
-			umc_send(UMC_START, umc_wanted);
 		}
 		if (umc_running >= 0 && (p = umc_newest(umc_given, &s)) >= 0) {
 			const uint8_t *from = umc_mem + (uint64_t)p * UMC_SLOT_BYTES;
@@ -222,6 +225,7 @@ umc_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		if (umc_failed) {
 			/* (the next read asks for it again) */
 			umc_running = -1;
+			umc_failed = false;
 			lck_mtx_unlock(&umc_lock);
 			lck_mtx_unlock(&umc_read_lock);
 			return EAGAIN;
@@ -317,7 +321,15 @@ umc_close(__unused dev_t dev, __unused int flags, __unused int type, __unused st
 {
 	lck_mtx_lock(&umc_lock);
 	if (umc_running >= 0) {
-		umc_send(UMC_STOP, 0);
+		bool sent = umc_send(UMC_STOP, 0);
+
+		for (unsigned tries = 0; !sent && !umc_gone && tries < STOP_TRIES; tries++) {
+			delay(LOOK_US);
+			sent = umc_send(UMC_STOP, 0);
+		}
+		if (!sent && !umc_gone) {
+			printf("um-camera: darwin-camerad takes no message: camera %d may still run\n", umc_running);
+		}
 		printf("um-camera: camera %d stopped: %llu frames read so far, %llu written over while copied\n", umc_running,
 		    umc_frames, umc_torn);
 		umc_running = -1;
