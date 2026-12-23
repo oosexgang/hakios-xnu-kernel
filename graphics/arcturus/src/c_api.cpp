@@ -30,18 +30,8 @@
 #include "arcturus-engine/a6xx.hpp"
 #include "arcturus-engine/metallib.hpp"
 #include "../validation/fixtures/null_fs_bc.hpp"
+#include "command_render.hpp"
 #include "arcturus-engine/texture.hpp"
-
-namespace arcturus::engine::drawstats {
-extern std::atomic<uint64_t> draws, wordsIn, regPackets, regPacketsKept, regsHeld, hintMisses, groupsSeen, groupsSameSeg, groupsSameContent,
-    groupsBuilt, wordsToGpu, joined, contentWords;
-extern std::atomic<uint64_t> builtBy[8], wordsBy[8], segWordsBy[8];
-extern uint32_t changed[0x10000], loads[256];
-extern std::atomic<uint64_t> staticOverlap;
-extern std::atomic<uint64_t> staticChecked, staticMismatch;
-extern std::mutex staticMismatchLock;
-extern std::string staticMismatchFirst;
-}  // namespace arcturus::engine::drawstats
 
 using namespace arcturus::engine;
 

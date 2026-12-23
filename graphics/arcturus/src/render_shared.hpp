@@ -10,6 +10,9 @@
 
 namespace arcturus::engine::render {
 
+constexpr uint32_t alignUp(uint32_t v, uint32_t a) { return (v + a - 1) / a * a; }
+constexpr uint32_t divUp(uint32_t v, uint32_t d) { return (v + d - 1) / d; }
+
 // a pass's colour attachment I, number 0 (RenderPass's own fields) and the others alike
 struct Attachment {
     const Texture* texture;

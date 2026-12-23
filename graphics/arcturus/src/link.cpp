@@ -22,6 +22,7 @@
 #include "arcturus-engine/render.hpp"
 
 #include "arcturus-engine/a6xx.hpp"
+#include "refusal.hpp"
 
 namespace arcturus::engine::render {
 
@@ -87,10 +88,7 @@ bool linkAdd(Linkage& l, uint8_t slot, uint32_t regid, uint8_t compmask, uint8_t
     return true;
 }
 
-bool refuse(std::string* why, const std::string& text) {
-    if (why != nullptr) *why = text;
-    return false;
-}
+using refusal::refuse;
 
 }  // namespace
 

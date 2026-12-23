@@ -81,7 +81,7 @@ A Mali, a PowerVR or a newer Adreno gets its speed from an executor of its own: 
 
 ## Key Capabilities
 
-### 1. Adaptive GMEM Tile & Sysmem Scheduler (`render.cpp`, `command.cpp`)
+### 1. Adaptive GMEM Tile & Sysmem Scheduler (`render_gmem.cpp`, `render.cpp`, `command_render.cpp`)
 - **Dual-Mode Pass Recording**: Records light/unknown passes efficiently without CPU overhead (`peakDraws` hysteresis + draw-tier classification `tier 0..3`) and automatically promotes bandwidth-heavy sysmem passes (`>= 2000 us`) via `CommandQueue::likeVerdict` once hardware completion telemetry confirms tile wins (`13–56` GMEM tiles vs DRAM blending).
 - **Zero-Redundancy Draw-State Grouping (`appendGrouped`)**: Extracts static pipeline/pass register groups once per draw signature (`STATICS`), deduplicates unchanged per-draw register packets via a thread-local `Mirror` cache (`value + gen`), and emits compact `CP_SET_DRAW_STATE` packets across binned tiles.
 - **Zeroed-Free Hot Table Slabs (`piece(..., zero=false)`)**: Allocates 256-byte aligned descriptor/timestamp slices inside 256 KB write-combined slabs and skips redundant whole-table `memset` over uncached WC memory on hot draw paths and `passStart`.
@@ -108,7 +108,7 @@ A Mali, a PowerVR or a newer Adreno gets its speed from an executor of its own: 
 |---|---|
 | `assets/` | Project branding & banners (`banner.jpg`, `banner.svg`) |
 | `include/arcturus-engine/` | Public C ABI (`arcturus_engine.h`) and internal C++ headers (`a6xx.hpp`, `pm4.hpp`, `gpu.hpp`, `command.hpp`, `render.hpp`, `compute.hpp`, `texture.hpp`, `compiler.hpp`, `target.hpp`, `cpu.hpp`, `kernel.hpp`, `metallib.hpp`, `fake_gpu.hpp`) |
-| `src/` | Core C++17 implementation (`render.cpp`, `command.cpp`, `compute.cpp`, `texture.cpp`, `compiler.cpp`, `link.cpp`, `metallib.cpp`, `pm4.cpp`, `gpu.cpp`, `iokit_transport.cpp`, `c_api.cpp`, `fake_gpu.cpp`), the Adreno's half of the compiler (`compile_adreno.cpp`) and the processor's executor (`cpu_*.cpp`) |
+| `src/` | Core C++17 implementation (`render.cpp` a draw's packets, `render_gmem.cpp` the tiles' layout, `command_render.cpp` draws joined into a pass, `command.cpp`, `compute.cpp`, `texture.cpp`, `compiler.cpp`, `link.cpp`, `metallib.cpp`, `pm4.cpp`, `gpu.cpp`, `iokit_transport.cpp`, `c_api.cpp`, `fake_gpu.cpp`), the Adreno's half of the compiler (`compile_adreno.cpp`) and the processor's executor (`cpu_*.cpp`) |
 | `runtime/` | Apple OS compositor/graphics runtime layer (the Metal plug-in in `plugin/`, a file a part, `plugin/plugin.h` first; `ArcturusEngine.m`, the small one the host test runs; `ArcturusEngine.plist`) and runtime integration checks (`runtime/validation/`) |
 | `validation/` | Host unit & regression validation suite (`render_test.cpp`, `a6xx_test.cpp`, `command_test.cpp`, `texture_test.cpp`, `ubwc_test.cpp`, etc.) plus IR/bitcode test fixtures |
 | `helper/` | Rust CLI & library (`arcturus-helper`) for `.stage`/`.kernel` cache inspection, pruning, warmup status, and live log analysis |

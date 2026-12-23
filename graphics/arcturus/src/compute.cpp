@@ -7,6 +7,8 @@
 #include "arcturus-engine/command.hpp"
 #include "arcturus-engine/cpu.hpp"
 #include "arcturus-engine/texture.hpp"
+#include "packets.hpp"
+#include "refusal.hpp"
 
 namespace arcturus::engine {
 
@@ -15,20 +17,9 @@ namespace compute {
 namespace {
 
 using namespace a6xx;
-
-std::string n(uint64_t v) { return std::to_string(v); }
-
-bool refuse(std::string* why, const std::string& text) {
-    *why = text;
-    return false;
-}
-
-void reg(pm4::Stream& st, uint32_t r, uint32_t v) { st.registers(r, &v, 1); }
-
-void reg64(pm4::Stream& st, uint32_t r, uint64_t a) {
-    uint32_t v[2] = {uint32_t(a), uint32_t(a >> 32)};
-    st.registers(r, v, 2);
-}
+using namespace packets;
+using refusal::n;
+using refusal::refuse;
 
 // CP_LOAD_STATE6_FRAG with the data already in GPU memory. The block is the compute shader's (program, constants,
 // IBOs) or, for the texture and sampler tables, SB6_CS_TEX, where ST6_SHADER means sampler descriptors of 16 bytes and
@@ -49,29 +40,6 @@ void loadDirect(pm4::Stream& st, a6xx_state_type type, uint32_t dstOff, uint32_t
     w.push_back(0);
     w.insert(w.end(), data, data + dwords);
     st.packet(CP_LOAD_STATE6_FRAG, w.data(), uint32_t(w.size()));
-}
-
-void event(pm4::Stream& st, vgt_event_type e) {
-    uint32_t w = eventWrite0(e, false);
-    st.packet(CP_EVENT_WRITE, &w, 1);
-}
-
-// an event that writes VALUE to ADDRESS when it has completed: how the GPU says the caches are flushed
-void eventTimestamp(pm4::Stream& st, vgt_event_type e, uint64_t address, uint32_t value, bool timestampBit) {
-    uint32_t w[4] = {eventWrite0(e, timestampBit), uint32_t(address), uint32_t(address >> 32), value};
-    st.packet(CP_EVENT_WRITE, w, 4);
-}
-
-// the command processor waits until the word at ADDRESS equals VALUE
-void waitForWord(pm4::Stream& st, uint64_t address, uint32_t value) {
-    uint32_t w[6] = {waitRegMem0(WRITE_EQ, POLL_MEMORY), uint32_t(address), uint32_t(address >> 32), value, ~0u, kDelayLoopCycles};
-    st.packet(CP_WAIT_REG_MEM, w, 6);
-}
-
-// ... or until it is at least VALUE
-void waitForWordAtLeast(pm4::Stream& st, uint64_t address, uint32_t value) {
-    uint32_t w[4] = {0, uint32_t(address), uint32_t(address >> 32), value};
-    st.packet(CP_WAIT_MEM_GTE, w, 4);
 }
 
 uint32_t log2u(uint32_t v) {

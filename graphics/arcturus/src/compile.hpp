@@ -18,6 +18,7 @@
 #include "nir.h"
 #include "nir_air.h"
 #include "util/ralloc.h"
+#include "refusal.hpp"
 
 namespace arcturus::engine {
 
@@ -80,8 +81,9 @@ Backend* adrenoBackend();      // compile_adreno.cpp
 Backend* processorBackend();   // cpu_compile.cpp
 Backend* backend();            // target()'s
 
+using refusal::refuse;
+
 // compiler.cpp's, which the executors' compilers use too
-bool refuse(std::string* why, const std::string& text);
 // the resources as the front end declared them, with the instructions' shape beside each (out.k.textures), and the name
 bool declareResources(const Translation& t, const KernelHome& out, std::string* why);
 // which of K's device buffer slots no argument declares (Kernel::ssboUndeclared), numSsbos given

@@ -121,11 +121,6 @@ unsigned stageCachePrune() { return 0; }   // (no compiler, no stages of its own
 
 #else
 
-bool refuse(std::string* why, const std::string& text) {
-    *why = text;
-    return false;
-}
-
 Backend* backend() { return target().executor == Executor::kProcessor ? processorBackend() : adrenoBackend(); }
 
 // ARCTURUS_ENGINE_PHASES=1: each phase of a stage's compile timed, on standard error (where a specialisation's time goes)

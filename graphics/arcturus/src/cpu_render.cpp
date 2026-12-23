@@ -24,6 +24,7 @@
 
 #include "arcturus-engine/compute.hpp"
 #include "arcturus-engine/cpu.hpp"
+#include "refusal.hpp"
 #include "render_shared.hpp"
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
@@ -44,11 +45,8 @@ constexpr float kGuard = 16384.0f;                   // a triangle reaching furt
 constexpr uint32_t kAttributeLanes = 4 * kMaxVertexAttributes, kFragmentOutputs = 40;
 constexpr uint32_t kVaryingWords = 4 * kMaxVaryings;
 
-std::string n(uint64_t v) { return std::to_string(v); }
-bool refuse(std::string* why, const std::string& text) {
-    if (why != nullptr) *why = text;
-    return false;
-}
+using refusal::n;
+using refusal::refuse;
 inline float floatOf(uint32_t u) {
     float f;
     memcpy(&f, &u, 4);

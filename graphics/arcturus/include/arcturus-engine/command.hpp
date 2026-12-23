@@ -374,7 +374,7 @@ public:
             used_ = 0;
             program.clear();
         }
-        // the last draw's program part (render.cpp: programPart) -- HLSQ_INVALIDATE_CMD, the stages' configuration and
+        // the last draw's program part (command_render.cpp: programPart) -- HLSQ_INVALIDATE_CMD, the stages' configuration and
         // program registers, the code's preloads --, its words: a draw of the same program leaves it out
         std::vector<uint32_t> program;
     private:
@@ -393,13 +393,13 @@ public:
     };
 
 private:
-    // the pass draws are joining (render.cpp: draw), closed by its tail before anything else is recorded or it is submitted
+    // the pass draws are joining (command_render.cpp: draw), closed by its tail before anything else is recorded or it is submitted
     struct OpenPass {
         RenderPass pass;
         render::Options options;
         uint64_t table;   // the GPU address of the pass's table: a piece (below), kept by the command buffer
-        RegShadow regs;   // what each register written in the pass holds (render.cpp: appendDeduped)
-        std::vector<uint8_t> staticKey;   // what decided the last draw's program-and-pass state (render.cpp: draw)
+        RegShadow regs;   // what each register written in the pass holds (command_render.cpp: appendDeduped)
+        std::vector<uint8_t> staticKey;   // what decided the last draw's program-and-pass state (command_render.cpp: draw)
         // A pass drawn in GMEM (gmemPlan and every draw gmemDrawOk) is recorded rather than streamed: its draws gather
         // in BODIES, deduplicated among themselves from nothing (BODY_REGS) since each tile replays them after the
         // tile's own register writes, and closePass puts them in the tiles.
@@ -427,10 +427,10 @@ private:
         size_t tuneIdx = ~size_t(0); // index in profiled_ so closePass updates tuneKey to the actual closed tier
         bool promoted = false;      // GMEM by what its like cost (CommandQueue::likeVerdict), its draws under the bar or not
         uint32_t fetches = 0;       // its draws that read their attachments (a framebuffer fetch): gmemWeight
-        uint32_t barriers = 0;      // ...those that had the fetch barrier (render.cpp:1709): in tiles a run's first, in sysmem each
+        uint32_t barriers = 0;      // ...those that had the fetch barrier (command_render.cpp: draw): in tiles a run's first, in sysmem each
         uint32_t missed = 0;        // attachments a draw needed that the plan had no bin for (GmemPlan::unplanned): it ended here
         uint32_t undefined = 0;     // attachments whose memory was undefined as the pass opened (Buffer::discarded): not loaded
-        // A pass in tiles: each draw's state in draw-state groups (render.cpp: appendGrouped) rather than inline -- the
+        // A pass in tiles: each draw's state in draw-state groups (command_render.cpp: appendGrouped) rather than inline -- the
         // command processor runs a group only for a draw it draws, so a tile reads a draw that misses it as a
         // CP_SET_DRAW_STATE of a few words and the draw, not as its hundred-odd words of registers and loads. For each
         // group: what each of its registers holds in the pass (sorted by register), and the words it was last set to.
@@ -467,12 +467,12 @@ private:
         std::vector<StaticGroup> statics;
         int lastStaticIdx = -1;
         uint64_t staticSet = 0;
-        bool nonStatic = false;     // a draw of the pass went into the groups by register: no static group after it (render.cpp)
+        bool nonStatic = false;     // a draw of the pass went into the groups by register: no static group after it (command_render.cpp)
         bool lastFetched = false;   // the last draw read its attachments (render::encodeInPass's AFTER_FETCH for the next)
         bool wroteSsbo = false;     // a shader wrote via UCHE/stib (needs CACHE_FLUSH_TS on close even before commit)
     };
     void closePass(bool flushCache = false);
-    // a draw's words onto a pass in tiles with its state in draw-state groups (render.cpp; OpenPass::DrawGroup)
+    // a draw's words onto a pass in tiles with its state in draw-state groups (command_render.cpp; OpenPass::DrawGroup)
     // (a draw's static state for appendGrouped: the place of its group in the pass's statics, or -1 and its words to make
     // one of, with its key and the key's hash)
     struct StaticUse {
@@ -537,7 +537,7 @@ private:
     std::atomic<Status> status_{kNotEnqueued};
     std::string error_;
     pm4::Stream stream_;
-    // a draw's own words before they join the pass (render.cpp: draw), kept from one draw to the next: made anew for
+    // a draw's own words before they join the pass (command_render.cpp: draw), kept from one draw to the next: made anew for
     // every draw, each grew from nothing a word at a time -- nine allocations for a draw's 350 words, and the phone's
     // allocator hands large frees back to the system (madvise), which the samples of a draw call showed beside them
     pm4::Stream drawBody_, drawBodySys_;

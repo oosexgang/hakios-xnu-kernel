@@ -41,13 +41,10 @@
 #include <chrono>
 
 #include "test.hpp"
+#include "../src/command_render.hpp"
 
 using namespace arcturus::engine;
 namespace kernels = arcturus::engine::kernels;
-
-namespace arcturus::engine::drawstats {
-extern std::atomic<uint64_t> builtBy[8], staticOverlap;   // (render.cpp: the static groups set, and registers both in one and elsewhere)
-}  // namespace arcturus::engine::drawstats
 
 namespace {
 struct Rig {

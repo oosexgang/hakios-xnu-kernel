@@ -1,6 +1,7 @@
 #include "arcturus-engine/command.hpp"
 #include "arcturus-engine/cpu.hpp"
 #include "arcturus-engine/texture.hpp"
+#include "command_render.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -24,8 +25,6 @@ constexpr uint32_t kFillHead = 64;                 // words written by CP_MEM_WR
 // size, each waited for before the next, the same copy is a row of small ones.
 constexpr uint32_t kMemcpyMax = 64 * 1024;
 }  // namespace
-
-void appendStream(pm4::Stream& to, const pm4::Stream& from);   // render.cpp's: a pass of its own onto the buffer's stream
 
 namespace {
 std::mutex gAddressLock;
@@ -600,11 +599,6 @@ SpareUses& spareUses() {
 }
 constexpr size_t kSpareUses = 4;
 }  // namespace
-
-namespace sparepass {
-void* take();
-void give(void* p, void (*destroy)(void*));
-}  // namespace sparepass
 
 CommandBuffer::~CommandBuffer() {
     // (a buffer never completed may be destroyed with the GPU still on it -- an error -- and its stamps are then not

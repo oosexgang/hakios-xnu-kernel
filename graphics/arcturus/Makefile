@@ -62,13 +62,17 @@ IOS_CXX   ?= $(XNUDEPS)/host/bin/xnu-clang++ -arch $(IOS_ARCH) -isysroot $(SDK) 
 IOS_AR    ?= llvm-ar --format=darwin rcs
 endif
 
-CORE      = src/pm4.cpp src/gpu.cpp src/command.cpp src/compute.cpp src/texture.cpp src/render.cpp src/link.cpp src/compiler.cpp src/metallib.cpp src/c_api.cpp \
+CORE      = src/pm4.cpp src/gpu.cpp src/command.cpp src/compute.cpp src/texture.cpp src/render.cpp src/render_gmem.cpp src/command_render.cpp src/link.cpp src/compiler.cpp src/metallib.cpp src/c_api.cpp \
 	    src/compile_adreno.cpp src/cpu_compile.cpp src/cpu_exec.cpp src/cpu_texture.cpp src/cpu_device.cpp src/cpu_render.cpp
-INTERNAL  = src/compile.hpp src/render_shared.hpp
+INTERNAL  = $(wildcard src/*.hpp)
 HOST      = $(CORE) src/fake_gpu.cpp
 TESTS     = $(wildcard validation/*_test.cpp) validation/main.cpp
 
-.PHONY: test tsan asan check compare ios darwin clean sweep helper helper-test
+# (what a build of the core for this machine takes, for a script that makes its own: runtime/validation/arcturus-plugin-test.sh)
+sources:
+	@echo $(HOST)
+
+.PHONY: sources test tsan asan check compare ios darwin clean sweep helper helper-test
 
 # (and the front end's archive: a test binary linked before the front end changed passed or failed for the old one)
 $(HOSTOUT)/tests: $(HOST) $(INTERNAL) $(TESTS) $(wildcard include/arcturus-engine/*.hpp) $(wildcard validation/fixtures/*.hpp) validation/test.hpp runtime/ca_paths.c runtime/ca_paths.h \

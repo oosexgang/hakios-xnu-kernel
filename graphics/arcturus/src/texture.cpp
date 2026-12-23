@@ -14,18 +14,16 @@
 #include "common/freedreno_dev_info.h"
 #endif
 
+#include "refusal.hpp"
+
 namespace arcturus::engine {
 
 namespace {
 
 using namespace a6xx;
 
-std::string n(uint64_t v) { return std::to_string(v); }
-
-bool refuse(std::string* why, const std::string& text) {
-    *why = text;
-    return false;
-}
+using refusal::n;
+using refusal::refuse;
 
 // The formats served, each with what fd6_format_table.c says of it: the .tex column (which is also the .rb one
 // for every format here, so one FMT serves the sampled and the storage descriptor), the swap (fd6_pipe2swap: WXYZ for
