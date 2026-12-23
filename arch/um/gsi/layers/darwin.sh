@@ -1,0 +1,76 @@
+# shellcheck shell=bash
+# Layer 4: iOS, out of the IPSW you have. Nothing of Apple's is in this repository or fetched here: darwin/tools/unpack.sh
+# unpacks the IPSW once, and this makes of it
+#
+#   system.apfs       the system volume, its arm64e code and the shared cache without pointer authentication (pacstrip)
+#   root26-ios.apfs   our small image, /darwin: init, the libraries put into iOS's processes, the launchd jobs, the Metal
+#                     plug-in where the gpu layer made one, the empty data volume
+#   flashboot.apfs    the RAM disk: stage0, which mounts the small image and starts init
+#   identity.idnt     which iPhone iOS is told it runs on, from the IPSW's device tree
+#
+# The scripts are the phones' (darwin/), told that there is no board: the hardware is Android's, so no phone's firmware goes
+# in, and no key or Wi-Fi network of this machine's (SHARE=1). They write beside the IPSW's files, where a phone's own
+# images are too: here into a directory of links to them, so that those stay as they are.
+layer_about() { echo "iOS from your IPSW: the system, our small image, the RAM disk, the identity"; }
+
+# what root26-darwin.sh, inj26.sh and mkimage26.py write under $IOS: never a link to the phone's
+WRITTEN='obj jobsrc jobs26 dyld-strip'
+layer_needs() {
+	need_file "$IOS/rootfs/System/Library/CoreServices/SystemVersion.plist" \
+		"the IPSW you have, unpacked: darwin/tools/unpack.sh IPSW $IOS (IOS=DIR, another place)"
+	need_file "$IOS/DeviceTree.bin" "$IOS/DeviceTree.bin: unpack.sh makes it, with ipsw"
+	need_tool python3
+	need "the kernel layer first: it makes the cross compiler" has_cross_compiler
+	need_tool "${LDID:-ldid}" "it signs our libraries"
+	need_tool "${MKAPFS:-mkapfs}" "apfsprogs' (github.com/linux-apfs/apfsprogs), for the empty data volume; MKAPFS=FILE"
+	if [ -s "$IOS/BuildManifest.plist" ] && [ "$(ios_build)" != "$GSI_FIPS_BUILD" ]; then
+		need "GSI_FIPS_BUILD and GSI_FIPS for iOS $(ios_build): these are $GSI_FIPS_BUILD's (darwin/tools/fips26.py)" false
+	fi
+}
+has_cross_compiler() {
+	(
+		# shellcheck source=../../../../kernel/env.sh
+		source "$DARWIN_TREE/kernel/env.sh"
+		test -x "$XNUDEPS/host/bin/xnu-clang"
+	)
+}
+ios_build() {
+	python3 -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["ProductBuildVersion"])' "$IOS/BuildManifest.plist"
+}
+
+layer_build() {
+	local from=$IOS work=$D/ios f plugin=- gpu
+	mkdir -p "$work"
+	for f in "$from"/*; do
+		case " $WRITTEN " in *" ${f##*/} "*) continue ;; esac
+		case ${f##*/} in *-tree | image-tree* | *.apfs | *.tmp) continue ;; esac
+		ln -sfn "$f" "$work/${f##*/}"
+	done
+	export IOS=$work BOARD='' SHARE=1 METAL=1
+	unset OBJ
+	# the shared cache without pointer authentication, once an IPSW (6 GB)
+	# shellcheck source=../../../../darwin/userland/env.sh
+	source "$DARWIN_TREE/darwin/userland/env.sh"
+	if [ ! -f "$work/dyld-strip/.done" ]; then
+		mkdir -p "$work/dyld-strip"
+		# shellcheck disable=SC2086  # (GSI_FIPS: the two values)
+		"$PACSTRIP" cache "$work/dyld-strip" "$work"/dyld/dyld_shared_cache_arm64e "$work"/dyld/dyld_shared_cache_arm64e.[0-9]* &&
+			python3 "$DARWIN_TREE/darwin/tools/fips26.py" "$work/dyld-strip" $GSI_FIPS || return 1
+		touch "$work/dyld-strip/.done"
+	fi
+	"$DARWIN_TREE/darwin/userland/inj26.sh" && "$DARWIN_TREE/darwin/userland/root26-darwin.sh" || return 1
+	LAUNCHDAEMONS=$work/jobs26 WORK=$work/image-tree python3 "$DARWIN_TREE/darwin/tools/mkimage26.py" --prune --metal \
+		"$D/system.apfs" || return 1
+	rm -rf "$work/image-tree"
+	mv "$work/flashboot.apfs" "$D/flashboot.apfs"
+	python3 "$DARWIN_TREE/arch/arm64/boot/mkidentity.py" --blob "$D/identity.idnt" "$work/DeviceTree.bin" || return 1
+	# (the plug-ins of the layer under this one, where it made them)
+	gpu=$(dir_of gpu)
+	if [ "$GSI_GPU" != none ]; then
+		plugin=$gpu/reims-graphics
+		if [ -f "$gpu/arcturus-engine/ArcturusEngine" ]; then
+			export ARCTURUS=$gpu/arcturus-engine/ArcturusEngine
+		fi
+	fi
+	VAR_MB=$GSI_VAR_MB "$GSI/mkroot.sh" "$work/root26-darwin-tree" "$plugin" "$D/root26-ios.apfs"
+}
