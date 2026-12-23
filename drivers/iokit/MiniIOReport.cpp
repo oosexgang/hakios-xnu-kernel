@@ -415,7 +415,8 @@ IOReportUserClient::update(uint64_t token, uint64_t tag)
 		for (int v = 0; before != NULL && v < values; v++) {
 			int64_t now = in[i].values.v[v], then = before->values.v[v];
 
-			out[i].values.v[v] = now >= then ? now - then : now;
+			/* (a value a driver says it has not got is a number too, the lowest: nothing is counted from it) */
+			out[i].values.v[v] = now >= then && then != kIOReportInvalidIntValue ? (uint64_t) now - (uint64_t) then : (uint64_t) now;
 		}
 	}
 	if (snapshot->count != got) {
