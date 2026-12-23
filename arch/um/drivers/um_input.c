@@ -27,6 +27,7 @@ extern long um_clone_thread(void *stack, void (*fn)(void *), void *arg);
 extern void um_cpu_raise_master(uint32_t bits);
 #define UM_IRQ_INPUT            0x4     /* (osfmk/um/um_cpu.h) */
 
+#define LNX_ioctl               29
 #define LNX_read                63
 #define LNX_ppoll               73
 #define LNX_rt_sigprocmask      135
@@ -44,6 +45,13 @@ struct lnx_pollfd {
 	int32_t         fd;
 	int16_t         events, revents;
 };
+struct lnx_input_absinfo {
+	int32_t         value, minimum, maximum, fuzz, flat, resolution;
+};
+#define EVIOC_READ(nr, size)    (2ul << 30 | (unsigned long)(size) << 16 | 'E' << 8 | (nr))
+#define EVIOCGMTSLOTS(size)     EVIOC_READ(0x0a, size)
+#define EVIOCGKEY(size)         EVIOC_READ(0x18, size)
+#define EVIOCGABS(axis)         EVIOC_READ(0x40 + (axis), sizeof(struct lnx_input_absinfo))
 #define EV_SYN                  0x00
 #define EV_KEY                  0x01
 #define EV_ABS                  0x03
@@ -76,15 +84,27 @@ struct umi_device {
 	struct {
 		int32_t         id;             /* the tracking ID, -1 if none */
 		int32_t         x, y;
+		uint32_t        at_x, at_y;     /* where it was last posted */
 		bool            down;           /* posted as down */
 		bool            changed;
+		bool            another;        /* the finger posted as down is lifted, and this is the next one's */
 	} c[UMI_SLOTS];
+	bool            dropped;                /* events were lost: what comes until the report's end is of before */
+	uint32_t        keys;                   /* the buttons posted as down, by their place in umi_keys */
 	bool            single_down;            /* (a touch screen without slots: ABS_X, ABS_Y, BTN_TOUCH) */
 };
 
 struct umi_record {
 	uint32_t        type, finger, x, y;
 };
+
+static const struct {
+	uint16_t        code;
+	uint16_t        button;
+} umi_keys[] = {
+	{ KEY_POWER, DARWIN_BUTTON_LOCK }, { KEY_VOLUMEUP, DARWIN_BUTTON_VOLUME_UP }, { KEY_VOLUMEDOWN, DARWIN_BUTTON_VOLUME_DOWN },
+};
+#define UMI_KEYS                (sizeof(umi_keys) / sizeof(umi_keys[0]))
 
 static struct umi_device umi[UMI_DEVICES];
 static int umi_count;
@@ -121,7 +141,7 @@ umi_scale(int32_t v, int32_t lo, int32_t hi)
 	if (v >= hi) {
 		return 65535;
 	}
-	return (uint32_t)((uint64_t)(v - lo) * 65535 / (uint64_t)(hi - lo));
+	return (uint32_t)((uint64_t)((int64_t)v - lo) * 65535 / (uint64_t)((int64_t)hi - lo));
 }
 
 static void
@@ -135,6 +155,14 @@ umi_report(struct umi_device *d)
 			continue;
 		}
 		c->changed = false;
+		if (c->another) {
+			/* (lifted and landed between two reports: two touches, not one that jumped) */
+			c->another = false;
+			c->down = false;
+			umi_put(DARWIN_TOUCH_UP, (uint32_t)s, c->at_x, c->at_y);
+		}
+		c->at_x = x;
+		c->at_y = y;
 		if (c->id >= 0 && !c->down) {
 			c->down = true;
 			umi_put(DARWIN_TOUCH_DOWN, (uint32_t)s, x, y);
@@ -148,14 +176,105 @@ umi_report(struct umi_device *d)
 }
 
 static void
+umi_key(struct umi_device *d, unsigned key, bool down)
+{
+	if (((d->keys >> key) & 1) != down) {
+		d->keys ^= 1u << key;
+		umi_put(down ? DARWIN_BUTTON_DOWN : DARWIN_BUTTON_UP, umi_keys[key].button, 0, 0);
+	}
+}
+
+/* the contact in slot S is finger ID's from here on (-1: nobody's) */
+static void
+umi_track(struct umi_device *d, int s, int32_t id)
+{
+	if (id >= 0 && id != d->c[s].id && d->c[s].down) {
+		d->c[s].another = true;
+	}
+	d->c[s].id = id;
+	d->c[s].changed = true;
+}
+
+/* everything of the device's lifted and let go */
+static void
+umi_lift(struct umi_device *d)
+{
+	for (int s = 0; s < UMI_SLOTS; s++) {
+		umi_track(d, s, -1);
+	}
+	d->single_down = false;
+	umi_report(d);
+	for (unsigned k = 0; k < UMI_KEYS; k++) {
+		umi_key(d, k, false);
+	}
+}
+
+/*
+ * Events were lost: what the device has down now, asked of it. A finger that stays where it is says nothing by itself, and
+ * neither does the slot the next events are of.
+ */
+static void
+umi_ask(struct umi_device *d)
+{
+	struct {
+		uint32_t        code;
+		int32_t         v[UMI_SLOTS];
+	} id = { .code = ABS_MT_TRACKING_ID }, x = { .code = ABS_MT_POSITION_X }, y = { .code = ABS_MT_POSITION_Y };
+	struct lnx_input_absinfo slot;
+
+	if (d->kind == UMI_KIND_KEYS) {
+		uint8_t down[(KEY_POWER | 7) / 8 + 1] = { 0 };
+
+		if (um_linux_syscall(LNX_ioctl, d->fd, (long)EVIOCGKEY(sizeof(down)), (long)down, 0, 0, 0) < 0) {
+			umi_lift(d);
+			return;
+		}
+		for (unsigned k = 0; k < UMI_KEYS; k++) {
+			umi_key(d, k, (down[umi_keys[k].code / 8] >> (umi_keys[k].code % 8)) & 1);
+		}
+		return;
+	}
+	for (int s = 0; s < UMI_SLOTS; s++) {
+		id.v[s] = -1;           /* (a slot the device has not) */
+		x.v[s] = d->c[s].x;
+		y.v[s] = d->c[s].y;
+	}
+	if (um_linux_syscall(LNX_ioctl, d->fd, (long)EVIOCGMTSLOTS(sizeof(id)), (long)&id, 0, 0, 0) < 0 ||
+	    um_linux_syscall(LNX_ioctl, d->fd, (long)EVIOCGMTSLOTS(sizeof(x)), (long)&x, 0, 0, 0) < 0 ||
+	    um_linux_syscall(LNX_ioctl, d->fd, (long)EVIOCGMTSLOTS(sizeof(y)), (long)&y, 0, 0, 0) < 0 ||
+	    um_linux_syscall(LNX_ioctl, d->fd, (long)EVIOCGABS(ABS_MT_SLOT), (long)&slot, 0, 0, 0) < 0) {
+		umi_lift(d);            /* (one without slots: the finger is found at its next landing) */
+		return;
+	}
+	for (int s = 0; s < UMI_SLOTS; s++) {
+		umi_track(d, s, id.v[s]);
+		d->c[s].x = x.v[s];
+		d->c[s].y = y.v[s];
+	}
+	d->slot = slot.value;
+	umi_report(d);
+}
+
+static void
 umi_event(struct umi_device *d, const struct lnx_input_event *e)
 {
+	if (e->type == EV_SYN && e->code == SYN_DROPPED) {
+		d->dropped = true;
+		return;
+	}
+	if (d->dropped) {
+		/* (Documentation/input/event-codes.rst: up to the next report's end, what comes is of before) */
+		if (e->type == EV_SYN && e->code == SYN_REPORT) {
+			d->dropped = false;
+			umi_ask(d);
+		}
+		return;
+	}
 	if (d->kind == UMI_KIND_KEYS) {
-		uint32_t button = e->code == KEY_POWER ? DARWIN_BUTTON_LOCK : e->code == KEY_VOLUMEUP ? DARWIN_BUTTON_VOLUME_UP :
-		    e->code == KEY_VOLUMEDOWN ? DARWIN_BUTTON_VOLUME_DOWN : 0;
-
-		if (e->type == EV_KEY && button != 0 && e->value != 2) {
-			umi_put(e->value ? DARWIN_BUTTON_DOWN : DARWIN_BUTTON_UP, button, 0, 0);
+		for (unsigned k = 0; k < UMI_KEYS; k++) {
+			if (e->type == EV_KEY && e->code == umi_keys[k].code && e->value != 2) {
+				umi_key(d, k, e->value != 0);
+			}
 		}
 		return;
 	}
@@ -169,8 +288,7 @@ umi_event(struct umi_device *d, const struct lnx_input_event *e)
 			break;
 		case ABS_MT_TRACKING_ID:
 			if (c != NULL) {
-				c->id = e->value;
-				c->changed = true;
+				umi_track(d, d->slot, e->value);
 			}
 			break;
 		case ABS_MT_POSITION_X:
@@ -209,13 +327,6 @@ umi_event(struct umi_device *d, const struct lnx_input_event *e)
 		break;
 	case EV_SYN:
 		if (e->code == SYN_REPORT) {
-			umi_report(d);
-		} else if (e->code == SYN_DROPPED) {
-			/* (events were lost: every contact lifted, and found again by its next report) */
-			for (int s = 0; s < UMI_SLOTS; s++) {
-				d->c[s].id = -1;
-				d->c[s].changed = true;
-			}
 			umi_report(d);
 		}
 		break;
