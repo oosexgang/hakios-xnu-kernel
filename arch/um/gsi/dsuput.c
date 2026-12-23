@@ -58,6 +58,7 @@
  * It prints the image's SHA-256, to compare with the file it was sent from.
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -682,6 +683,21 @@ restorecon(void)
 	}
 }
 
+/* whether name is an image of DSU's or a piece of one: X_gsi.img, X_gsi.img.NNNN */
+static int
+image_name(const char *name)
+{
+	const char *p = strstr(name, "_gsi.img");
+
+	if (p == NULL) {
+		return 0;
+	}
+	p += strlen("_gsi.img");
+	return *p == 0 || (*p == '.' && p[1] != 0 && strspn(p + 1, "0123456789") == strlen(p + 1));
+}
+
+static const char *slot_dir(char *buf, size_t n);
+
 static int
 remove_all(void)
 {
@@ -689,16 +705,33 @@ remove_all(void)
 	static const char *const files[] = {
 		META "install_status", META "one_shot_boot", META "active", META "lp_names",
 		SLOT "lp_metadata", SLOT "install_dir", SLOT "complete",
-		DATA_DIR "system_gsi.img", DATA_DIR "system_gsi.img.0000",
-		DATA_DIR "userdata_gsi.img", DATA_DIR "userdata_gsi.img.0000",
 	};
+	char dir[96], path[96 + 256];
 	int bad = 0;
+
+	/* (where the images are, asked before install_dir, which says it, is gone: gsid has them in a directory of the
+	 * slot's, as many as the GSI has partitions, each in as many pieces as the file system wants) */
+	slot_dir(dir, sizeof(dir));
 
 	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
 		if (unlink(files[i]) != 0 && errno != ENOENT) {
 			fprintf(stderr, "dsuput: %s: %s\n", files[i], strerror(errno));
 			bad = 1;
 		}
+	}
+	DIR *d = opendir(dir);
+	for (const struct dirent *e; d != NULL && (e = readdir(d)) != NULL;) {
+		if (!image_name(e->d_name)) {
+			continue;
+		}
+		snprintf(path, sizeof(path), "%s%s", dir, e->d_name);
+		if (unlink(path) != 0) {
+			fprintf(stderr, "dsuput: %s: %s\n", path, strerror(errno));
+			bad = 1;
+		}
+	}
+	if (d != NULL) {
+		closedir(d);
 	}
 	sync();
 	if (!bad) {
@@ -729,8 +762,6 @@ lp_read(uint8_t *blob, struct lp_header *h, const char *to)
 
 /* lp_metadata's partition i: its image file's extents (FIEMAP), which must be where lp_metadata says -- as gsid checks
  * before it maps them; im->name is name, im->size what lp_metadata maps */
-static const char *slot_dir(char *buf, size_t n);
-
 static void
 lp_image(const uint8_t *t, const struct lp_header *h, uint32_t i, struct image *im, char name[36])
 {
