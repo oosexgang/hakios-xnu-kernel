@@ -984,6 +984,9 @@ apfs_free_mount(struct apfs_mount *am)
 		kfree_data(am->am_iobuf[--am->am_iobuf_kept], am->am_iobuf_size);
 	}
 	apfs_nx_close(&am->am_nx);
+	if (am->am_devctx != NULL) {
+		kfree_type(struct apfs_devctx, am->am_devctx);
+	}
 	if (am->am_procs != NULL) {
 		kfree_data(am->am_procs, APFS_LOCK_PROCS * sizeof(am->am_procs[0]));
 	}
@@ -1041,6 +1044,7 @@ apfs_mount_common(mount_t mp, vnode_t devvp, vfs_context_t ctx, uint32_t contain
 		apfs_free_mount(am);
 		return ENOMEM;
 	}
+	am->am_devctx = dc;             /* (the mount's from here on: freed with it) */
 	dc->dc_devvp = devvp;
 	dc->dc_devblock = devblock;
 	{
@@ -1082,7 +1086,6 @@ apfs_mount_common(mount_t mp, vnode_t devvp, vfs_context_t ctx, uint32_t contain
 			kfree_data(sb, APFS_META_CHUNK);
 		}
 		if (error) {
-			kfree_type(struct apfs_devctx, dc);
 			apfs_free_mount(am);
 			return error;
 		}
@@ -1104,7 +1107,6 @@ apfs_mount_common(mount_t mp, vnode_t devvp, vfs_context_t ctx, uint32_t contain
 		if (error != EINVAL) {
 			printf("apfs: cannot read the container: %d\n", error);
 		}
-		kfree_type(struct apfs_devctx, dc);
 		apfs_free_mount(am);
 		return error;
 	}
@@ -1173,7 +1175,6 @@ apfs_mount_common(mount_t mp, vnode_t devvp, vfs_context_t ctx, uint32_t contain
 		apfs_unlock(am);
 		if (!got) {
 			printf("apfs: no readable volume with a root directory\n");
-			kfree_type(struct apfs_devctx, dc);
 			apfs_free_mount(am);
 			return EINVAL;
 		}
