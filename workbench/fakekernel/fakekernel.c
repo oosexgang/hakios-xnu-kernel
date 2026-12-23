@@ -872,10 +872,51 @@ SecureDTLookupEntry(const DTEntry search, const char *path, DTEntry *entry)
 	return kSuccess;
 }
 
+static struct {
+	const char *name;
+	const void *value;
+	unsigned int size;
+} fake_chosen_props[16];
+static unsigned fake_chosen_count;
+
+void
+fake_chosen_set(const char *name, const void *value, unsigned int size)
+{
+	for (unsigned i = 0; i < fake_chosen_count; i++) {
+		if (strcmp(fake_chosen_props[i].name, name) == 0) {
+			fake_chosen_props[i].value = value;
+			fake_chosen_props[i].size = size;
+			return;
+		}
+	}
+	if (fake_chosen_count < sizeof(fake_chosen_props) / sizeof(fake_chosen_props[0])) {
+		fake_chosen_props[fake_chosen_count].name = name;
+		fake_chosen_props[fake_chosen_count].value = value;
+		fake_chosen_props[fake_chosen_count].size = size;
+		fake_chosen_count++;
+	}
+}
+
+void
+fake_chosen_clear(void)
+{
+	fake_chosen_count = 0;
+}
+
 int
 SecureDTGetProperty(const DTEntry entry, const char *name, void const **value, unsigned int *size)
 {
-	if (entry != (DTEntry)&board || strcmp(name, "darwin-board") != 0 || board == NULL) {
+	if (entry != (DTEntry)&board) {
+		return kError;
+	}
+	for (unsigned i = 0; i < fake_chosen_count; i++) {
+		if (strcmp(fake_chosen_props[i].name, name) == 0) {
+			*value = fake_chosen_props[i].value;
+			*size = fake_chosen_props[i].size;
+			return kSuccess;
+		}
+	}
+	if (strcmp(name, "darwin-board") != 0 || board == NULL) {
 		return kError;
 	}
 	*value = board;

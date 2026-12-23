@@ -99,6 +99,7 @@ F:	tools/devicetree.py
 F:	tools/device.py
 F:	tools/qupclocks.py
 F:	drivers/board/board.c
+F:	drivers/board/opencore_import.c
 F:	drivers/board/board.h
 F:	drivers/soc/soc.c
 F:	drivers/soc/soc.h

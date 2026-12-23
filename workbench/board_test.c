@@ -342,12 +342,98 @@ almost_named(void)
 	CHECK(darwin_board() == NULL, "a name that begins like a board's is not that board");
 }
 
+static void
+opencore_board_import(void)
+{
+	static const char data[] =
+	    "darwin-board 1\n"
+	    "loader.name foreign-phone\n"
+	    "loader.ufs 0x1d84000\n"
+	    "name foreign-phone\n"
+	    "description Foreign Snapdragon Phone\n"
+	    "soc sm9999\n"
+	    "features cpufreq-epss battery-uefi imu-lsm6dso\n"
+	    "platform.ufs 0x1d84000\n"
+	    "platform.ufs_irq 265\n"
+	    "cpufreq.epss 0x18591000\n"
+	    "cpufreq.domain_cores[0] 4\n"
+	    "cpufreq.domain_cores[1] 4\n"
+	    "imu.sign[0] -1\n"
+	    "gpu.speeds_khz[2] 550000\n"
+	    "wifi.supply[0] vdd-cx\n"
+	    "future.unknown_field 12345\n";
+	const struct darwin_board *b;
+
+	board = NULL;
+	fake_chosen_set("opencore-board", data, (unsigned int)sizeof(data));
+	b = darwin_board();
+	CHECK(b != NULL, "imported runtime board from /chosen/opencore-board");
+	CHECK(b && strcmp(b->name, "foreign-phone") == 0 && strcmp(b->soc, "sm9999") == 0, "strings imported");
+	CHECK(darwin_board_has(DARWIN_HAS_CPUFREQ_EPSS) && darwin_board_has(DARWIN_HAS_BATTERY_UEFI) &&
+	    darwin_board_has(DARWIN_HAS_IMU_LSM6DSO), "features imported");
+	CHECK(b && b->platform.ufs == 0x1d84000ULL && b->platform.ufs_irq == 265, "UFS metadata imported");
+	CHECK(b && b->imu.sign[0] == -1 && b->gpu.speeds_khz[2] == 550000 && strcmp(b->wifi.supply[0], "vdd-cx") == 0,
+	    "signed ints, arrays, and fixed char strings imported");
+	CHECK(darwin_board_cpu_groups() == 2 && darwin_board_cpu_group_of(5) == 1, "CPU topology imported");
+	CHECK(strcmp(get_string("source"), "opencore-board") == 0, "hw.board.source is opencore-board");
+}
+
+static void
+opencore_board_bad_rejected(void)
+{
+	static const char bad_magic[] = "wrong-magic\nname x\n";
+	static const char bad_oob[] = "darwin-board 1\ngpu.speeds_khz[99] 100\n";
+	struct darwin_board tmp;
+
+	CHECK(!opencore_import_text(bad_magic, sizeof(bad_magic), &tmp), "wrong magic refused");
+	CHECK(!opencore_import_text(bad_oob, sizeof(bad_oob), &tmp), "out-of-bounds array index refused");
+	fake_chosen_set("opencore-board", bad_magic, (unsigned int)sizeof(bad_magic));
+	board = NULL;
+	CHECK(darwin_board() == NULL, "invalid /chosen/opencore-board yields NULL");
+}
+
+static void
+uefi_dt_synthesis(void)
+{
+	static const char uefi_name[] = "unknown-uefi-device";
+	static const char uefi_desc[] = "Generic UEFI ARM64";
+	static const char uefi_soc[] = "qcom-fdt";
+	uint32_t one = 1, irq = 277, epss = 0x18591000, tlmm = 0x0f100000;
+	uint64_t ufs = 0x1d84000ULL;
+	uint8_t doms[4] = { 4, 4, 0, 0 };
+	const struct darwin_board *b;
+
+	board = "unknown-uefi-device";
+	fake_chosen_set("uefi-fdt-found", &one, sizeof(one));
+	fake_chosen_set("uefi-board-name", uefi_name, sizeof(uefi_name));
+	fake_chosen_set("uefi-board-desc", uefi_desc, sizeof(uefi_desc));
+	fake_chosen_set("uefi-soc", uefi_soc, sizeof(uefi_soc));
+	fake_chosen_set("uefi-ufs-base", &ufs, sizeof(ufs));
+	fake_chosen_set("uefi-ufs-irq", &irq, sizeof(irq));
+	fake_chosen_set("uefi-charger", &one, sizeof(one));
+	fake_chosen_set("uefi-cpufreq-epss", &epss, sizeof(epss));
+	fake_chosen_set("uefi-cpufreq-domain-cores", doms, 2);
+	fake_chosen_set("uefi-tlmm", &tlmm, sizeof(tlmm));
+	fake_chosen_set("uefi-fb-present", &one, sizeof(one));
+
+	b = darwin_board();
+	CHECK(b != NULL, "synthesized board from /chosen/uefi-* properties");
+	CHECK(b && strcmp(b->name, "unknown-uefi-device") == 0 && b->platform.ufs == 0x1d84000ULL &&
+	    b->platform.ufs_irq == 277 && b->cpufreq.epss == 0x18591000 && b->pins.tlmm == 0x0f100000,
+	    "UEFI hardware addresses populated");
+	CHECK(darwin_board_has(DARWIN_HAS_BATTERY_UEFI) && darwin_board_has(DARWIN_HAS_CPUFREQ_EPSS) &&
+	    b && b->backlight.type == DARWIN_BACKLIGHT_SOFT, "UEFI features set");
+	CHECK(strcmp(get_string("source"), "uefi-fdt") == 0, "hw.board.source is uefi-fdt");
+}
+
 int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "known_phone", known_phone }, { "every_feature_said", every_feature_said }, { "features_cut_short", features_cut_short }, { "gpu_a642", gpu_a642 }, { "gpu_a642l", gpu_a642l },
 		{ "emulator", emulator }, { "unknown", unknown }, { "unnamed", unnamed }, { "almost_named", almost_named }, { "table", table },
+		{ "opencore_board_import", opencore_board_import }, { "opencore_board_bad_rejected", opencore_board_bad_rejected },
+		{ "uefi_dt_synthesis", uefi_dt_synthesis },
 	};
 
 	if (argc < 2) {

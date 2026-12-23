@@ -21,8 +21,11 @@
 #include "kernel.h"
 #include "board.h"
 #include "board_table.h"
+#include "opencore_import.c"
 
 static const struct darwin_board *found;
+static struct darwin_board dynamic_board;
+static const char *board_source = "none";
 static bool looked;
 
 /*
@@ -48,11 +51,20 @@ const struct darwin_board *
 darwin_board(void)
 {
 	if (!looked) {
-		/* (twice at once finds the same row twice: nothing to guard) */
-		for (unsigned i = 0; i < darwin_board_count; i++) {
-			if (loader_named(darwin_boards[i].name)) {
-				found = &darwin_boards[i];
-				break;
+		if (darwin_opencore_import(&dynamic_board)) {
+			found = &dynamic_board;
+			board_source = "opencore-board";
+		} else {
+			for (unsigned i = 0; i < darwin_board_count; i++) {
+				if (loader_named(darwin_boards[i].name)) {
+					found = &darwin_boards[i];
+					board_source = "built-in";
+					break;
+				}
+			}
+			if (found == NULL && darwin_uefi_import(&dynamic_board)) {
+				found = &dynamic_board;
+				board_source = "uefi-fdt";
 			}
 		}
 		looked = true;
@@ -151,6 +163,7 @@ sysctl_board SYSCTL_HANDLER_ARGS
 	case 0: text = board ? board->name : "unknown"; break;
 	case 1: text = board ? board->soc : "unknown"; break;
 	case 2: text = board ? board->description : "unknown"; break;
+	case 4: text = board_source; break;
 	default:
 		features_text(board, features, sizeof(features));
 		text = features;
@@ -163,3 +176,4 @@ SYSCTL_PROC(_hw_board, OID_AUTO, name, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOC
 SYSCTL_PROC(_hw_board, OID_AUTO, soc, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 1, sysctl_board, "A", "");
 SYSCTL_PROC(_hw_board, OID_AUTO, description, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 2, sysctl_board, "A", "");
 SYSCTL_PROC(_hw_board, OID_AUTO, features, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 3, sysctl_board, "A", "");
+SYSCTL_PROC(_hw_board, OID_AUTO, source, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 4, sysctl_board, "A", "");

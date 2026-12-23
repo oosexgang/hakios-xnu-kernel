@@ -70,6 +70,7 @@ fi
 mkdir -p "$XNUDEPS/boards"
 "$DARWIN_TREE/tools/gen_headers.py" --out "$XNUDEPS/boards" | sed 's/^/build.sh: /'
 update "$XNU_SRC/bsd/dev/board/board_table.h" < "$XNUDEPS/boards/board_table.h"
+update "$XNU_SRC/bsd/dev/board/board_fields.h" < "$XNUDEPS/boards/board_fields.h"
 # ... and the kernel's configuration, of KCONFIG_FRAGMENTS (build.config.arm64): which drivers are started
 update "$XNU_SRC/bsd/dev/board/kconfig.h" < "$XNUDEPS/boards/kconfig.h"
 
