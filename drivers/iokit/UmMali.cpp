@@ -390,6 +390,7 @@ DarwinMaliUserClient::initWithTask(task_t owningTask, void * securityID, UInt32 
 		return false;
 	}
 	fTask = owningTask;
+	task_reference(fTask);                  /* (the connection may outlive its program: a port is handed on) */
 	fPid = proc_selfpid();
 	proc_selfname(fName, sizeof(fName));
 	fBuffers = IONewZero(struct mali_buffer, MALI_BUFFERS);
@@ -481,6 +482,10 @@ DarwinMaliUserClient::free(void)
 		closeAll();
 		IODelete(fBuffers, struct mali_buffer, MALI_BUFFERS);
 		fBuffers = NULL;
+	}
+	if (fTask != NULL) {
+		task_deallocate(fTask);
+		fTask = NULL;
 	}
 	IOUserClient::free();
 }

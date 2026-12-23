@@ -172,6 +172,7 @@ UmGpuUserClient::initWithTask(task_t owningTask, void * securityID, UInt32 type,
 		return false;
 	}
 	fTask = owningTask;
+	task_reference(fTask);                  /* (tell() at the end, and the window, are its: it may have ended before) */
 	fType = type == kUmGpuTypeAccelerator || type == kUmGpuTypeSurfaces || type == UMG_GLES_CLIENT ? type : (type & 0xffff);
 	fId = __atomic_add_fetch(&gUmGpuNextClient, 1, __ATOMIC_RELAXED);
 	fPid = proc_selfpid();
@@ -234,6 +235,10 @@ UmGpuUserClient::free(void)
 		closeWindow();
 		IOLockFree(fWindowLock);
 		fWindowLock = NULL;
+	}
+	if (fTask != NULL) {
+		task_deallocate(fTask);
+		fTask = NULL;
 	}
 	IOUserClient::free();
 }
