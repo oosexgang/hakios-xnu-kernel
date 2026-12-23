@@ -1516,7 +1516,13 @@ apfs_rw_write(struct vnop_write_args *ap)
 		rw_unlock(rm);
 	}
 	if (error == 0 && (ap->a_ioflag & IO_SYNC)) {
-		error = cluster_push(vp, IO_SYNC);
+		/* (O_SYNC: on the disk when this returns, and so is the length that says it is there) */
+		int e;
+
+		error = rw_push_file(rm, vp);
+		rw_push_written(rm);
+		e = rw_commit(rm, false);
+		error = error != 0 ? error : e;
 	}
 	return error;
 }
