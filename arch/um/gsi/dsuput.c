@@ -63,6 +63,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -740,24 +741,60 @@ remove_all(void)
 	return bad;
 }
 
-/* lp_metadata as it is now, its header checked: its tables (after the geometry and the header in blob) */
+/* whether a table of lp_metadata's is of entries of that size, all of them within the tables */
+static int
+lp_table_fits(const struct lp_table *t, size_t entry, uint32_t tables)
+{
+	return t->entry_size == entry && t->offset <= tables && t->num_entries <= (tables - t->offset) / entry;
+}
+
+/* lp_metadata as it is now, dsuput's or libfiemap's, whole by its checksums: its tables (after the geometry and the
+ * header in blob, which has room for the largest); "to" is what for */
 static const uint8_t *
 lp_read(uint8_t *blob, struct lp_header *h, const char *to)
 {
 	int fd = open(SLOT "lp_metadata", O_RDONLY | O_CLOEXEC);
-	ssize_t n = fd < 0 ? -1 : read(fd, blob, LP_GEOMETRY_SIZE + LP_METADATA_MAX);
+	size_t n = 0;
+	uint8_t d[32];
 
-	if (n < (ssize_t)(LP_GEOMETRY_SIZE + sizeof(*h))) {
+	if (fd < 0) {
 		die("%s: nothing installed to %s", SLOT "lp_metadata", to);
 	}
+	n = read_full(fd, blob, LP_GEOMETRY_SIZE + LP_METADATA_MAX);
 	close(fd);
-	memcpy(h, blob + LP_GEOMETRY_SIZE, sizeof(*h));
-	if (h->magic != LP_HEADER_MAGIC || h->header_size < sizeof(*h) ||
-	    h->partitions.entry_size != sizeof(struct lp_partition) || h->extents.entry_size != sizeof(struct lp_extent) ||
-	    LP_GEOMETRY_SIZE + (size_t)h->header_size + h->tables_size > (size_t)n) {
-		die("%s: not lp_metadata as dsuput writes it", SLOT "lp_metadata");
+	if (n < LP_GEOMETRY_SIZE + sizeof(*h)) {
+		die("%s: only %zu bytes of it are there", SLOT "lp_metadata", n);
 	}
-	return blob + LP_GEOMETRY_SIZE + h->header_size;
+	memcpy(h, blob + LP_GEOMETRY_SIZE, sizeof(*h));
+	if (h->magic != LP_HEADER_MAGIC || h->major_version != 10 || h->header_size < sizeof(*h) ||
+	    h->header_size > n - LP_GEOMETRY_SIZE || h->tables_size > n - LP_GEOMETRY_SIZE - h->header_size ||
+	    !lp_table_fits(&h->partitions, sizeof(struct lp_partition), h->tables_size) ||
+	    !lp_table_fits(&h->extents, sizeof(struct lp_extent), h->tables_size) ||
+	    !lp_table_fits(&h->block_devices, sizeof(struct lp_block_device), h->tables_size)) {
+		die("%s: not lp_metadata as dsuput or libfiemap writes it", SLOT "lp_metadata");
+	}
+	/* (the header's own checksum is of the header with zeros in its place) */
+	uint8_t *const own = blob + LP_GEOMETRY_SIZE + offsetof(struct lp_header, header_checksum);
+	const uint8_t *const t = blob + LP_GEOMETRY_SIZE + h->header_size;
+	memset(own, 0, sizeof(h->header_checksum));
+	sha256(blob + LP_GEOMETRY_SIZE, h->header_size, d);
+	memcpy(own, h->header_checksum, sizeof(h->header_checksum));
+	if (memcmp(d, h->header_checksum, sizeof(d)) != 0) {
+		die("%s: damaged (its header is not what its checksum says)", SLOT "lp_metadata");
+	}
+	sha256(t, h->tables_size, d);
+	if (memcmp(d, h->tables_checksum, sizeof(d)) != 0) {
+		die("%s: damaged (its tables are not what their checksum says)", SLOT "lp_metadata");
+	}
+	for (uint32_t i = 0; i < h->partitions.num_entries; i++) {
+		struct lp_partition p;
+		memcpy(&p, t + h->partitions.offset + i * sizeof(p), sizeof(p));
+		if (p.first_extent_index > h->extents.num_entries ||
+		    p.num_extents > h->extents.num_entries - p.first_extent_index) {
+			die("%s: its partition %u has extents that are not in it", SLOT "lp_metadata", i);
+		}
+	}
+	return t;
 }
 
 /* lp_metadata's partition i: its image file's extents (FIEMAP), which must be where lp_metadata says -- as gsid checks
@@ -893,23 +930,9 @@ apply_patch(const char *path)
 {
 	static uint8_t blob[LP_GEOMETRY_SIZE + LP_METADATA_MAX];
 	struct lp_header h;
-	int fd = open(SLOT "lp_metadata", O_RDONLY | O_CLOEXEC);
-	ssize_t got = fd < 0 ? -1 : read(fd, blob, sizeof(blob));
-
-	if (got < (ssize_t)(LP_GEOMETRY_SIZE + sizeof(h))) {
-		die("%s: nothing installed to patch", SLOT "lp_metadata");
-	}
-	close(fd);
-	memcpy(&h, blob + LP_GEOMETRY_SIZE, sizeof(h));
-	if (h.magic != LP_HEADER_MAGIC || h.header_size < sizeof(h) || h.partitions.entry_size != sizeof(struct lp_partition) ||
-	    h.extents.entry_size != sizeof(struct lp_extent) ||
-	    h.block_devices.entry_size != sizeof(struct lp_block_device) ||
-	    LP_GEOMETRY_SIZE + (size_t)h.header_size + h.tables_size > (size_t)got) {
-		die("%s: not lp_metadata as libfiemap writes it", SLOT "lp_metadata");
-	}
+	const uint8_t *t = lp_read(blob, &h, "patch");
 
 	/* the system image's extents, and the device they are on: what first-stage init maps */
-	const uint8_t *t = blob + LP_GEOMETRY_SIZE + h.header_size;
 	struct span *map = NULL;
 	size_t nmap = 0;
 	uint64_t size = 0;
@@ -1266,8 +1289,7 @@ grow_userdata(uint64_t mb)
 
 	data_device(&fs, &block);
 	const uint8_t *t = lp_read(blob, &h, "make bigger");
-	if (h.partitions.num_entries < 1 || h.partitions.num_entries > 4 || h.block_devices.num_entries != 1 ||
-	    h.block_devices.entry_size != sizeof(b)) {
+	if (h.partitions.num_entries < 1 || h.partitions.num_entries > 4 || h.block_devices.num_entries != 1) {
 		die("%s: not as dsuput writes it", SLOT "lp_metadata");
 	}
 	memcpy(&g, blob, sizeof(g));
