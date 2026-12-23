@@ -253,6 +253,20 @@ um_gpu_test() {
 			"$WORK/um_gpu_test.fakekernel.o" "$WORK/um_gpu_test.um_mali.o"
 }
 job "um_gpu_test (host${CXX_SANITIZE[0]:+, sanitizers})" um_gpu_test
+# ... and its other drivers, which speak to Linux and Android's side (arch/um/drivers), Linux played by the test: a program of
+# all of them, the Wi-Fi's memory kept for the test to look through (um_kept.h)
+um_drivers_test() {
+	local driver flags=(-DDARWIN_UM=1 -DKERNEL "${DRIVER_FLAGS[@]}" "${SANITIZE[@]}") objects=()
+
+	for driver in disk input audio sensors camera gnss; do
+		"$CC" "${flags[@]}" -c "$WORK/kernel/bsd/dev/um/um_$driver.c" -o "$WORK/um_drivers_test.$driver.o" || return 1
+		objects+=("$WORK/um_drivers_test.$driver.o")
+	done
+	"$CC" "${flags[@]}" -include "$HERE/um_kept.h" -c "$WORK/kernel/bsd/dev/um/um_wifi.c" -o "$WORK/um_drivers_test.wifi.o" &&
+		scenario_test "" um_drivers_test "$CC" "${flags[@]}" -I"$WORK/kernel/osfmk/um" "$HERE/um_drivers_test.c" \
+			"$HERE/fakekernel/fakekernel.c" "$WORK/um_drivers_test.wifi.o" "${objects[@]}"
+}
+job "um_drivers_test (host$SANITIZED)" um_drivers_test
 
 # plain C without the fake kernel, a scenario a process, on the host under the sanitizers and under qemu-aarch64 as the
 # drivers' tests are, with the maths library: the cameras' picture processor of Darwin's capture device

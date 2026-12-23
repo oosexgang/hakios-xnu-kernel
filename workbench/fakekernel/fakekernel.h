@@ -114,6 +114,8 @@ thread_call_t thread_call_allocate(thread_call_func_t func, thread_call_param_t 
 #define THREAD_CALL_PRIORITY_HIGH       0
 #define THREAD_CALL_PRIORITY_KERNEL     1
 #define thread_call_allocate_with_options(func, p0, priority, options) thread_call_allocate((func), (p0))
+#define thread_call_allocate_with_priority(func, p0, priority) thread_call_allocate((func), (p0))
+bool thread_call_enter(thread_call_t call);                    /* (at once) */
 bool thread_call_enter_delayed(thread_call_t call, uint64_t deadline);
 bool thread_call_cancel(thread_call_t call);
 bool thread_call_cancel_wait(thread_call_t call);              /* ... and one that runs now has ended */
@@ -151,6 +153,7 @@ typedef uint32_t ppnum_t;
 #define KMA_KOBJECT                     0x2
 #define KMA_DATA                        0x4
 #define VM_KERN_MEMORY_IOKIT            1
+#define VM_KERN_MEMORY_FILE             0
 #define VM_KERN_MEMORY_DIAG             2
 extern void *kernel_map;
 int kmem_alloc_contig(void *map, vm_offset_t *address, vm_size_t size, vm_offset_t mask, int max_pnum, int pnum_mask,
@@ -176,6 +179,7 @@ int suser(kauth_cred_t cred, unsigned short *acflag);   /* 0 for root, else EPER
 
 void assert_wait(void *event, int interruptible);
 void assert_wait_timeout(void *event, int interruptible, uint32_t interval, uint64_t scale);
+void assert_wait_deadline(void *event, int interruptible, uint64_t deadline);  /* (as near as fake_delay_divisor says) */
 wait_result_t thread_block(thread_continue_t continuation);
 void thread_wakeup(void *event);
 kern_return_t kernel_thread_start(thread_continue_t fn, void *arg, thread_t *thread);
@@ -320,8 +324,14 @@ typedef struct buf {
 	uint32_t count, resid;
 	void *data;
 	volatile bool done;
+	/* a page cache's request (B_CLUSTER): the pages, from this offset on (sys/buf_internal.h) */
+	struct buf *b_real_bp;
+	struct fake_upl *upl;
+	uint32_t upl_offset;
 } *buf_t;
 #define B_READ                  0x00000001
+#define B_FUA                   0x00000400      /* (a write that is over once it is on the medium) */
+#define buf_fua(bp)             (((bp)->flags & B_FUA) != 0)
 #define B_ASYNC                 0x00000002      /* (a request whose asker does not wait: done from another thread, maybe) */
 int proc_pid(proc_t p);                 /* (fake_pid, whichever process it is) */
 #define buf_flags(bp)           ((bp)->flags)
@@ -363,6 +373,10 @@ struct bdevsw {
 #define DKIOCSYNCHRONIZE        0x80206416ul
 #define DKIOCSYNCHRONIZECACHE   0x20006416ul
 #define DKIOCGETPHYSICALBLOCKSIZE 0x4004644dul
+#define DKIOCGETMAXBYTECOUNTREAD 0x40086446ul
+#define DKIOCGETMAXBYTECOUNTWRITE 0x40086447ul
+#define DKIOCGETFEATURES        0x4004644cul
+#define DK_FEATURE_FORCE_UNIT_ACCESS 0x00000001
 int bdevsw_add(int index, const struct bdevsw *devsw);
 int bdevsw_remove(int index, const struct bdevsw *devsw);
 int cdevsw_add_with_bdev(int index, const struct cdevsw *devsw, int bdev);
@@ -375,10 +389,13 @@ int fake_disk_read(const char *name, uint64_t sector, void *data, size_t size, s
 /* the same, as a file system's read-ahead asks: B_ASYNC, not waited for -- REQUEST's done says when it is (-1: no such disk) */
 int fake_disk_read_async(const char *name, uint64_t sector, void *data, size_t size, struct buf *request);
 int fake_disk_write(const char *name, uint64_t sector, const void *data, size_t size, size_t *resid);
+/* a request the test has made up itself, but for its device: B_FUA, B_CLUSTER; answered as fake_disk_read() is */
+int fake_disk_request(const char *name, struct buf *request);
 int fake_disk_open(const char *name, int flags);
 int fake_disk_ioctl(const char *name, unsigned long cmd, void *data);
 
-/* the device tree, of which a driver asks only what the loader named the board (pexpert/device_tree.h) */
+/* the device tree, of which a driver asks only what the loader named the board (pexpert/device_tree.h; a test may have
+ * its own: both functions are weak) */
 typedef void *DTEntry;
 enum { kError = -1, kSuccess = 0 };
 int SecureDTLookupEntry(const DTEntry search, const char *path, DTEntry *entry);
@@ -418,6 +435,7 @@ mbuf_t mbuf_next(mbuf_t m);
 size_t mbuf_len(mbuf_t m);
 void *mbuf_data(mbuf_t m);
 void mbuf_freem(mbuf_t m);
+int mbuf_copydata(mbuf_t m, size_t offset, size_t length, void *to);
 typedef uint64_t user_addr_t;
 #undef USER_ADDR_NULL
 #define USER_ADDR_NULL                  ((user_addr_t)0)

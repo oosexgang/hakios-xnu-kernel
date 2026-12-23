@@ -69,7 +69,7 @@ struct recount_times_mach {
 static struct recount_times_mach recount_task_times(task_t task) { (void)task; return (struct recount_times_mach){ 0, 0 }; }
 queue_head_t tasks = { &tasks, &tasks };
 lck_mtx_t tasks_threads_lock = { PTHREAD_MUTEX_INITIALIZER };
-static void thread_call_enter(thread_call_t call) { (void)call; }
+#define thread_call_enter(call)         ((void)(call))
 static void clock_get_system_microtime(clock_sec_t *secs, clock_usec_t *usecs) { *secs = 0, *usecs = 0; }
 
 static size_t

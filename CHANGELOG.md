@@ -17,6 +17,12 @@ tags yet, so the current work is one section.
   takes any layer from another build. The kernel was built and linked for it from this tree; **a whole image from this tree
   has not been built or booted yet**. ([gsi.md](Documentation/gsi.md), [um.md](Documentation/um.md))
 
+- **The GSI's drivers, tried without a phone.** Disks, touch, sound, sensors, cameras, positions and Wi-Fi of the kernel that
+  runs as a Linux program had no test; a Linux played by the build machine found twelve faults, now mended. A write that had
+  to be on the storage could be lost with the power, a finger or the power key could stay down, a microphone, camera or
+  receiver could be left running, a Wi-Fi that went down took a whole processor, and its passphrase stayed in memory.
+  **Not seen on a phone yet.** ([um.md](Documentation/um.md))
+
 - **The kernel's cryptography, whole and faster.** AES-XTS, AES-GCM and ChaCha20-Poly1305 are there now: without the first
   the kernel stopped when swap was to be encrypted, without the others IPsec refused its modern ciphers. Everything runs in
   time that does not depend on the key, and with the processor's own instructions where it has them: SHA-256, which checks

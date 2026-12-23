@@ -87,6 +87,14 @@ assert_wait_timeout(void *event, int interruptible __unused, uint32_t interval, 
 	pthread_mutex_unlock(&big);
 }
 
+void
+assert_wait_deadline(void *event, int interruptible, uint64_t deadline)
+{
+	const uint64_t now = mach_absolute_time();
+
+	assert_wait_timeout(event, interruptible, 1, deadline > now ? (deadline - now) / fake_delay_divisor : 0);
+}
+
 /* for `woken', with `big' held, until the monotonic clock says `deadline' */
 static void
 wait_until(uint64_t deadline)
@@ -110,10 +118,13 @@ wait_until(uint64_t deadline)
 wait_result_t
 thread_block(thread_continue_t continuation __unused)
 {
+	wait_result_t result = THREAD_AWAKENED;
+
 	pthread_mutex_lock(&big);
 	while (wake_generation == wait_generation) {
 		if (wait_until_ns != 0) {
 			if (mach_absolute_time() >= wait_until_ns) {
+				result = THREAD_TIMED_OUT;
 				break;
 			}
 			wait_until(wait_until_ns);
@@ -122,7 +133,7 @@ thread_block(thread_continue_t continuation __unused)
 		}
 	}
 	pthread_mutex_unlock(&big);
-	return 0;
+	return result;
 }
 
 /* (a wait is only declared until thread_block(): taking it back is to do nothing) */
@@ -326,24 +337,32 @@ node_named(const char *name, bool disk, dev_t *dev)
 
 /* ---- block devices ---- */
 
+int
+fake_disk_request(const char *name, struct buf *request)
+{
+	const struct bdevsw *devsw;
+
+	if (!node_named(name, true, &request->dev)) {
+		return -1;
+	}
+	devsw = disks[major(request->dev) - CHAR_MAJORS];
+	if (devsw->d_strategy == NULL) {
+		return -1;
+	}
+	devsw->d_strategy(request);
+	return request->done ? request->error : -2;
+}
+
 static int
 disk_request(const char *name, int flags, uint64_t sector, void *data, size_t size, size_t *resid)
 {
 	struct buf request = { .flags = flags, .blkno = (int64_t)sector, .count = (uint32_t)size, .resid = (uint32_t)size, .data = data };
-	const struct bdevsw *devsw;
+	const int error = fake_disk_request(name, &request);
 
-	if (!node_named(name, true, &request.dev)) {
-		return -1;
-	}
-	devsw = disks[major(request.dev) - CHAR_MAJORS];
-	if (devsw->d_strategy == NULL) {
-		return -1;
-	}
-	devsw->d_strategy(&request);
-	if (resid != NULL) {
+	if (error != -1 && resid != NULL) {
 		*resid = request.resid;
 	}
-	return request.done ? request.error : -2;
+	return error;
 }
 
 int
@@ -743,6 +762,12 @@ thread_call_enter_delayed(thread_call_t call, uint64_t deadline)
 }
 
 bool
+thread_call_enter(thread_call_t call)
+{
+	return thread_call_enter_delayed(call, 0);
+}
+
+bool
 thread_call_cancel(thread_call_t call)
 {
 	pthread_mutex_lock(&call->lock);
@@ -978,7 +1003,7 @@ log_forget(void)
 
 /* The device tree as the loader leaves it: /chosen with darwin-board, the test's `board` with its end.
  * A test that sets `board` to NULL has a loader that named none. */
-int
+__attribute__((weak)) int
 SecureDTLookupEntry(const DTEntry search, const char *path, DTEntry *entry)
 {
 	(void)search;
@@ -1020,7 +1045,7 @@ fake_chosen_clear(void)
 	fake_chosen_count = 0;
 }
 
-int
+__attribute__((weak)) int
 SecureDTGetProperty(const DTEntry entry, const char *name, void const **value, unsigned int *size)
 {
 	if (entry != (DTEntry)&board) {

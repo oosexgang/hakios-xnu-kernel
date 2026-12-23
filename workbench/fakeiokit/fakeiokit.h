@@ -122,7 +122,6 @@ void IOLockWakeup(IOLock * lock, void * event, bool one);
  */
 extern thread_local bool fake_no_waiting;
 static inline void IODelay(unsigned us) { delay_for_interval(us, 1000); }
-static inline bool thread_call_enter(thread_call_t call) { return thread_call_enter_delayed(call, 0); }
 enum { kPEGraphicsMode = 1, kPEReleaseScreen = 4 };
 void PE_initialize_console(void * info, int what);      /* the kernel's text console told so: the test's */
 

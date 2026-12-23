@@ -14,7 +14,7 @@ static int failures;
 
 #define ETHER_ADDR_LEN          6
 struct fake_mbuf { const uint8_t *bytes; size_t length; };
-static int
+errno_t
 mbuf_copydata(mbuf_t packet, size_t offset, size_t length, void *out)
 {
 	if (offset + length > packet->length) {
