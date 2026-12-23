@@ -2380,7 +2380,7 @@ class Packages(Sandbox):
         out = self.dir / 'out'
         socs, found = boards.load()
         self.assertEqual(sorted(boards.write_generated(out, socs, found)),
-                         ['board_table.h', 'platforms.h', 'user_boards.h'])
+                         ['board_fields.h', 'board_table.h', 'platforms.h', 'user_boards.h'])
         stamp = (out / 'board_table.h').stat().st_mtime_ns
         self.assertEqual(boards.write_generated(out, socs, found), [])
         self.assertEqual((out / 'board_table.h').stat().st_mtime_ns, stamp)   # nothing to recompile for
@@ -2542,6 +2542,20 @@ class Repository(unittest.TestCase):
     def test_the_loader_has_its_fallback(self):
         # the loader names platform_qemu_virt: the machine whose display matches no board
         self.assertIn('static const struct platform platform_qemu_virt = {', boards.platforms_text(*boards.load()))
+
+    def test_boarddata_fields_and_serialization(self):
+        socs, boards_map = boards.load()
+        gen = boards.generated(socs, boards_map)
+        fields_h = gen[boards.FIELDS_TABLE]
+        self.assertIn('"platform.ufs"', fields_h)
+        self.assertIn('"platform.ufs_irq"', fields_h)
+        self.assertIn('"cameras.sensors[].vana.kind"', fields_h)
+        self.assertIn('"wifi.supply[]"', fields_h)
+        for name, b in boards_map.items():
+            text = boards.board_data_text(name, b, socs[name])
+            self.assertTrue(text.startswith(boards.boarddata.MAGIC + '\n'))
+            self.assertIn(f'loader.name {name}\n', text)
+            self.assertIn(f'name {name}\n', text)
 
 
 if __name__ == '__main__':

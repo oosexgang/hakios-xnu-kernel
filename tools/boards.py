@@ -40,6 +40,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import boarddata  # noqa: E402
 import boardfile  # noqa: E402
 from devicetree import compatibles, from_dts  # noqa: E402  (what a device tree says of a board: tools/devicetree.py)
 
@@ -53,6 +54,7 @@ BOARD_HEADER = ROOT / 'drivers/board/board.h'
 OUT = ROOT / 'build/boards'
 KERNEL_TABLE = 'board_table.h'   # the kernel's table (drivers/board/board.c includes it)
 LOADER_TABLE = 'platforms.h'            # the loader's (arch/arm64/boot/src/platform.h includes it)
+FIELDS_TABLE = 'board_fields.h'  # where each member of a row lies (drivers/board/opencore_import.c)
 USER_TABLE = 'user_boards.h'          # user space's (darwin/userland/)
 # Where else device packages are looked for, besides arch/arm64/boot/dts/: the directories of --devices and of
 # DARWIN_DEVICES (as PATH is written). A package is DIR/NAME/board.dts with DIR/NAME/soc.dtsi.
@@ -1374,7 +1376,22 @@ def user_boards_text(socs, boards):
 def generated(socs, boards):
     """What gen writes: {file name: text}."""
     return {KERNEL_TABLE: table_text(socs, boards), LOADER_TABLE: platforms_text(socs, boards),
-            USER_TABLE: user_boards_text(socs, boards)}
+            USER_TABLE: user_boards_text(socs, boards),
+            FIELDS_TABLE: boarddata.fields_header(BOARD_HEADER.read_text())}
+
+
+def board_data_text(name, board, soc):
+    """Serialize one board package into the darwin-board 1 text passed via /chosen/opencore-board."""
+    missing = boarddata.platform_missing(soc)
+    if missing:
+        raise SystemExit(f'{name}: soc.dtsi platform {{ }} is missing: {", ".join(missing)}')
+    rendered = table_text({name: soc}, {name: board})
+    start = rendered.index('\n\t{') + 1
+    end = rendered.index('\n\t},') + 4
+    row = rendered[start:end].rstrip(',')
+    lines = [boarddata.MAGIC] + boarddata.loader_lines(name, board, soc)
+    lines += boarddata.kernel_lines(BOARD_HEADER.read_text(), row, [f for _, f in feature_bits()])
+    return '\n'.join(lines) + '\n'
 
 
 def write_generated(out, socs, boards):
@@ -2046,6 +2063,9 @@ def main(arguments=None):
     commands.add_parser('features', help='Documentation/features.md: what each feature needs written down')
     commands.add_parser('gen', help='write the tables the code is built with').add_argument(
         '--out', type=Path, default=OUT, metavar='DIR', help='where (build/boards)')
+    data_cmd = commands.add_parser('data', help='write one board as darwin-board 1 payload data')
+    data_cmd.add_argument('board', metavar='BOARD')
+    data_cmd.add_argument('--out', type=Path, metavar='FILE', help='write to FILE instead of stdout')
     compare = commands.add_parser('compare', help='a board and its SoC file against a device tree')
     compare.add_argument('board', metavar='BOARD')
     compare.add_argument('--dts', type=Path, required=True, metavar='FILE', help=tree)
@@ -2120,8 +2140,17 @@ def main(arguments=None):
                              'that passes tools/boards.py check can turn on')
         print(status_text(options.board, boards[options.board], socs[options.board]), end='')
         return 0
-    if options.command in ('list', 'gen'):
+    if options.command in ('list', 'gen', 'data'):
         socs, boards = load()
+    if options.command == 'data':
+        if options.board not in boards:
+            raise SystemExit(f'no board "{options.board}" (tools/boards.py list)')
+        text = board_data_text(options.board, boards[options.board], socs[options.board])
+        if options.out:
+            options.out.write_text(text)
+        else:
+            print(text, end='')
+        return 0
     if options.command == 'list':
         for name, board in sorted(boards.items()):
             print(f'{name:12} {board["soc"]:10} {board["description"]}')
