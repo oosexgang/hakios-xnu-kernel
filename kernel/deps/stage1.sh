@@ -60,14 +60,17 @@ stage1_darwin() {
 	fetch libpthread https://github.com/apple-oss-distributions/libpthread.git \
 		a6c70ca0e544347a0377babf748f831577ec24f9        # libpthread-514.100.2
 	mkdir -p "$D/host/bin"
+	# (xcrun looks along PATH too, where kernel/env.sh puts the links made below of these tools: asked again, it would
+	# find its own answer of the last time, and migcom become a link to itself. So: the system's directories only.)
+	xcrun_path=/usr/bin:/bin:/usr/sbin:/sbin
 	for tool in mig migcom unifdef; do
-		path=$(/usr/bin/xcrun --sdk "${DARWIN_SDK:-iphoneos}" --find "$tool" 2> /dev/null) ||
+		path=$(PATH=$xcrun_path /usr/bin/xcrun --sdk "${DARWIN_SDK:-iphoneos}" --find "$tool" 2> /dev/null) ||
 			path=$(dirname "$(/usr/bin/xcrun --find mig)")/../libexec/$tool    # (migcom, beside mig)
 		[ -x "$path" ] || die "Xcode tool is missing: $path"
 		ln -sfn "$path" "$D/host/bin/$tool"
 	done
 	for tool in nm otool strip lipo libtool nmedit ctf_insert codesign_allocate install_name_tool ld; do
-		path=$(/usr/bin/xcrun --sdk "${DARWIN_SDK:-iphoneos}" --find "$tool") || die "Xcode does not provide $tool"
+		path=$(PATH=$xcrun_path /usr/bin/xcrun --sdk "${DARWIN_SDK:-iphoneos}" --find "$tool") || die "Xcode does not provide $tool"
 		[ -x "$path" ] || die "Xcode tool is missing: $path"
 		name=$tool
 		[ "$tool" != ld ] || name=ld64
