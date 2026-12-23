@@ -741,6 +741,10 @@ alloc_block(Call &c, Client *cl, uint64_t size, uint64_t align, uint64_t *offset
 		grant.offset = pin.offset;
 		grant.size = bytes;
 		r = post(RGFX_CMD_BLOCK_GRANT, &grant, sizeof(grant), nullptr);
+		if (r != kIOReturnSuccess) {
+			/* (out of the window again before it can be another process's) */
+			unmap_span(c, cl, pin.offset, bytes);
+		}
 	}
 	std::lock_guard<std::mutex> g(mu);
 	if (r == kIOReturnSuccess) {
