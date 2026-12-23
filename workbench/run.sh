@@ -221,6 +221,13 @@ for test in bt_uart_test bt_hci_test bt_qca_test bt_queue_test bt_host_test bt_w
 		aarch64-linux-gnu-gcc -static "${DRIVER_FLAGS[@]}" "$source" "$WORK/fakekernel.a64.o"
 done
 
+# the file system in memory (fs/ramfs), its files as the kernel compiles them, against the file system layer's stand-in
+# (fakevfs/, whose headers come before the fake kernel's: vnodes and the page cache it holds to the kernel's rules)
+job "ramfs_test (host$SANITIZED)" scenario_test "" ramfs_test "$CC" -I"$HERE/fakevfs" "${DRIVER_FLAGS[@]}" "${SANITIZE[@]}" \
+	"$HERE/ramfs_test.c" "$HERE/fakevfs/vfs.c" "$WORK/fakekernel.o"
+[ -z "$AARCH64" ] || job "ramfs_test (aarch64, qemu-aarch64)" scenario_test qemu-aarch64 ramfs_test.a64 aarch64-linux-gnu-gcc -static \
+	-I"$HERE/fakevfs" "${DRIVER_FLAGS[@]}" "$HERE/ramfs_test.c" "$HERE/fakevfs/vfs.c" "$WORK/fakekernel.a64.o"
+
 # plain C without the fake kernel, a scenario a process, on the host under the sanitizers and under qemu-aarch64 as the
 # drivers' tests are, with the maths library: the cameras' picture processor of Darwin's capture device
 # (components/camera/src/camera_isp.c) as libdarwin-media builds it, the WPA2 handshake of the Wi-Fi driver's object

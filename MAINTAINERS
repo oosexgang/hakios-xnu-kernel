@@ -43,6 +43,7 @@ F:	drivers/storage/apfs_check.c
 F:	drivers/storage/sparse.c
 F:	include/board/storage.h
 T:	workbench/apfs_image_test.sh
+T:	workbench/ramfs_test.c
 T:	workbench/image_file_test.c (run by workbench/apfs_image_test.sh)
 T:	workbench/sparse_driver_test.c
 T:	workbench/firmware_test.c
@@ -601,6 +602,7 @@ F:	workbench/mutate.sh
 F:	workbench/sanitizers.sh
 F:	workbench/mutants.py
 F:	workbench/fakekernel/
+F:	workbench/fakevfs/
 F:	.github/
 F:	MAINTAINERS
 T:	workbench/maintainers_test.py
