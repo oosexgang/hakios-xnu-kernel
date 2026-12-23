@@ -1355,8 +1355,14 @@ DarwinGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint6
 	/* (the buffer whose pages came in: entered, or, where the GPU is elsewhere, perhaps refused there) */
 	mapped = fixed != 0 || (darwin_gpu_mapped() && mapped);
 	if (!mapped) {
-		(void)darwin_gpu_unmap(b->address, size);
-		darwin_gpu_address_free(b->address, size);
+		if (darwin_gpu_unmap(b->address, size)) {
+			darwin_gpu_address_free(b->address, size);
+		} else {
+			/* (the 3D core may still reach those entered: the pages, and the addresses, stay its own -- wired once more,
+			 * as whoever called here lets go of what it wired) */
+			(void)memory->prepare();
+			memory->retain();
+		}
 		IOLog("DarwinGPU: a buffer of %llu bytes cannot be entered into the GPU's address space\n", size);
 		return NULL;
 	}
