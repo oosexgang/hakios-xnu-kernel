@@ -182,6 +182,8 @@ bool ml_get_interrupts_enabled(void);
  */
 bool fake_spi_raise(uint32_t intid);
 extern bool fake_spi_refuse;
+void fake_chosen_set(const char *name, const void *value, unsigned int size);
+void fake_chosen_clear(void);
 bool PE_parse_boot_argn(const char *name, void *value, int size);
 bool PE_parse_boot_arg_str(const char *name, char *value, int size);
 

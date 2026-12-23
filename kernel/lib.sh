@@ -113,7 +113,7 @@ die() { echo "${0##*/}: $*" >&2; exit 1; }
 # KCONFIG_FRAGMENTS: tools/gen_headers.py. The touch
 # firmware's header is matched by a pattern: a tree made before the drivers' files were renamed has it
 # under its older name, and it is still the build's, not a change of someone's.)
-TREE_EXCLUDES=(/BUILD/ /bsd/dev/board/focaltech_fw.h /bsd/dev/board/board_table.h /bsd/dev/board/kconfig.h '*.orig' '*.rej')
+TREE_EXCLUDES=(/BUILD/ /bsd/dev/board/focaltech_fw.h /bsd/dev/board/board_table.h /bsd/dev/board/board_fields.h /bsd/dev/board/kconfig.h '*.orig' '*.rej')
 
 # tree_excludes DIR: tell the tree's git which files are the build's. Written anew each time, so that
 # a tree made before the list grew learns of what was added.
