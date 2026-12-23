@@ -463,6 +463,7 @@ uint32_t get(const char *name);
 const char *get_string(const char *name);
 void set(const char *name, uint32_t value);
 void set_as_root(const char *name, int32_t value);
+int write_text(const char *name, const char *text);    /* a sysctl's text written as root would: what its handler answered */
 int try_as_root(const char *name, int32_t value);       /* the same, with what the sysctl's handler answered (an errno) */
 uint64_t get64(const char *name);                       /* a 64-bit counter (SYSCTL_QUAD) */
 #ifdef __cplusplus

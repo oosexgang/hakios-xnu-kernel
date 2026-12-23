@@ -221,6 +221,37 @@ entries(vnode_t dir, off_t *position, size_t room, unsigned *seen, bool *end)
 	return count;
 }
 
+static long
+target(vnode_t vp, char *into, size_t room)
+{
+	struct uio uio = { .base = into, .resid = room };
+	int error = VNOP(vp, readlink, .a_vp = vp, .a_uio = &uio, .a_context = asking);
+
+	return error ? -error : (long)(room - uio.resid);
+}
+
+/*
+ * Everything a program has copied out to it -- a directory's entries (DIR), a file's bytes and its attributes (FILE, with
+ * one called "one"), a link (LINK) -- into a buffer that is a private mapping of BUFFER, a file of the same volume: the copy
+ * faults, and the page comes in through the file system's own pagein, on the thread that copies.
+ */
+static void
+copied_into(vnode_t buffer, vnode_t dir, vnode_t file, vnode_t link)
+{
+	char into[PAGE_SIZE];
+	off_t position = 0;
+	bool end = false;
+
+	fake_buffer_of = buffer;
+	CHECK(entries(dir, &position, sizeof(into), NULL, &end) > 2, "a directory read");
+	CHECK(attributes(file, into, sizeof(into)) > 0, "attributes listed");
+	CHECK(attribute(file, "one", into, sizeof(into)) == 1, "an attribute");
+	CHECK(target(link, into, sizeof(into)) > 0, "a link");
+	CHECK(got(file, 0, into, 100) == 100, "a file");
+	CHECK(got(buffer, 0, into, 6) == 6, "the mapped file itself");
+	fake_buffer_of = NULLVP;
+}
+
 /* SIZE bytes, none of them zero (a page of zeros is a hole), different for each SEED */
 static uint8_t *
 bytes(size_t size, unsigned seed)

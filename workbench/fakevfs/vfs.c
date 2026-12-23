@@ -3,6 +3,7 @@
  * remembered, vnodes with their counts, a page cache of 16 KB pages a vnode.
  */
 #include "vfs.h"
+#include <stdarg.h>
 
 /* ---- memory ---- */
 
@@ -73,7 +74,69 @@ fake_kfree(void *memory, size_t size)
 	free(block);
 }
 
+/* ---- strings, and the calling thread ---- */
+
+int
+scnprintf(char *into, size_t size, const char *format, ...)
+{
+	va_list arguments;
+	int length;
+
+	va_start(arguments, format);
+	length = vsnprintf(into, size, format, arguments);
+	va_end(arguments);
+	return size == 0 ? 0 : MIN(length, (int)size - 1);
+}
+
+int
+copyinstr(user_addr_t from, char *into, size_t size, size_t *length)
+{
+	const char *text = (const char *)(uintptr_t)from;
+
+	if (text == NULL) {
+		return EFAULT;
+	}
+	*length = strnlen(text, size) + 1;
+	if (*length > size) {
+		return ENAMETOOLONG;
+	}
+	memcpy(into, text, *length);
+	return 0;
+}
+
+integer_t thread_kern_get_pri(thread_t thread) { (void)thread; return 31; }
+void thread_runnable_and_run_self(uint64_t *runnable, uint64_t *run) { *runnable = *run = 0; }
+
 /* ---- locks ---- */
+
+void
+fake_mtx_init(struct fake_lock *lock)
+{
+	pthread_mutexattr_t attributes;
+
+	pthread_mutexattr_init(&attributes);
+	pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_ERRORCHECK);
+	pthread_mutex_init(&lock->mutex, &attributes);
+	pthread_mutexattr_destroy(&attributes);
+}
+
+int
+fake_mtx_lock(struct fake_lock *lock)
+{
+	if (pthread_mutex_lock(&lock->mutex) != 0) {
+		panic("a mutex taken by the thread that has it");
+	}
+	return 0;
+}
+
+int
+fake_mtx_unlock(struct fake_lock *lock)
+{
+	if (pthread_mutex_unlock(&lock->mutex) != 0) {
+		panic("a mutex let go of by a thread that does not have it");
+	}
+	return 0;
+}
 
 static bool
 rw_mine(lck_rw_t *lock)
@@ -181,7 +244,18 @@ struct fake_vnode {
 	struct page *pages;
 };
 
+/* a name the name cache has */
+struct name {
+	struct name *next;
+	vnode_t dvp, vp;                /* (VP NULLVP: known not to be there) */
+	size_t length;
+	char text[];
+};
+
+static struct name *names;
 static vnode_t vnodes;
+vnode_t rootvnode, fake_buffer_of;
+int (*fake_path)(const char *path, vnode_t *vpp);
 static uint32_t last_vid;
 unsigned fake_vnodes, fake_vnode_refuse, fake_msyncs;
 bool fake_privileged;
@@ -235,9 +309,94 @@ vnode_create(int flavor, size_t size, void *parameters, vnode_t *vpp)
 	vp->next = vnodes;
 	vnodes = vp;
 	fake_vnodes++;
+	if (vp->from.vnfs_dvp != NULLVP && vp->from.vnfs_cnp != NULL && !(vp->from.vnfs_flags & VNFS_NOCACHE) &&
+	    (vp->from.vnfs_cnp->cn_flags & MAKEENTRY)) {
+		cache_enter(vp->from.vnfs_dvp, vp, vp->from.vnfs_cnp);
+	}
 	*vpp = vp;
 	return 0;
 }
+
+/* ---- the name cache ---- */
+
+static struct name **
+name_at(vnode_t dvp, const struct componentname *cnp)
+{
+	struct name **at = &names;
+
+	while (*at != NULL && ((*at)->dvp != dvp || (*at)->length != (size_t)cnp->cn_namelen ||
+	    memcmp((*at)->text, cnp->cn_nameptr, (size_t)cnp->cn_namelen) != 0)) {
+		at = &(*at)->next;
+	}
+	return at;
+}
+
+static void
+name_gone(struct name **at)
+{
+	struct name *name = *at;
+
+	*at = name->next;
+	free(name);
+}
+
+int
+cache_lookup(vnode_t dvp, vnode_t *vpp, struct componentname *cnp)
+{
+	struct name **at = name_at(dvp, cnp);
+
+	if (*at == NULL) {
+		return 0;
+	}
+	if ((*at)->vp != NULLVP) {
+		*vpp = (*at)->vp;
+		return vnode_get(*vpp) == 0 ? -1 : 0;
+	}
+	if (cnp->cn_nameiop == CREATE || cnp->cn_nameiop == RENAME) {
+		name_gone(at);
+		return 0;
+	}
+	return ENOENT;
+}
+
+void
+cache_enter(vnode_t dvp, vnode_t vp, struct componentname *cnp)
+{
+	struct name **at = name_at(dvp, cnp), *name;
+
+	if (*at != NULL) {
+		name_gone(at);
+	}
+	name = calloc(1, sizeof(*name) + (size_t)cnp->cn_namelen);
+	*name = (struct name){ .next = names, .dvp = dvp, .vp = vp, .length = (size_t)cnp->cn_namelen };
+	memcpy(name->text, cnp->cn_nameptr, name->length);
+	names = name;
+}
+
+static void
+names_forgotten(vnode_t vp, bool negative_only)
+{
+	for (struct name **at = &names; *at != NULL;) {
+		if (((*at)->dvp == vp && (!negative_only || (*at)->vp == NULLVP)) || (!negative_only && (*at)->vp == vp)) {
+			name_gone(at);
+		} else {
+			at = &(*at)->next;
+		}
+	}
+}
+
+void cache_purge(vnode_t vp) { names_forgotten(vp, false); }
+void cache_purge_negatives(vnode_t vp) { names_forgotten(vp, true); }
+
+int
+vnode_lookup(const char *path, int flags, vnode_t *vpp, vfs_context_t context)
+{
+	(void)flags;
+	(void)context;
+	return fake_path != NULL ? fake_path(path, vpp) : ENOENT;
+}
+
+/* ---- a vnode's end ---- */
 
 static void
 reclaim(vnode_t vp)
@@ -251,6 +410,7 @@ reclaim(vnode_t vp)
 		vp->pages = page->next;
 		free(page);
 	}
+	cache_purge(vp);
 	vp->dead = true;
 	vp->vid = 0;
 	fake_vnodes--;
@@ -313,6 +473,7 @@ fake_vfs_crash(mount_t mp)
 				vp->pages = page->next;
 				free(page);
 			}
+			cache_purge(vp);
 			vp->dead = true;
 			vp->vid = 0;
 			fake_vnodes--;
@@ -420,7 +581,9 @@ ubc_create_upl_kernel(vnode_t vp, off_t offset, int size, upl_t *upl, upl_page_i
 	made->vp = vp;
 	made->offset = (uint64_t)offset;
 	made->size = made->left = (uint32_t)size;
-	made->data = malloc((size_t)size);
+	if (posix_memalign((void **)&made->data, PAGE_SIZE, (size_t)size) != 0) {
+		abort();
+	}
 	memset(made->data, 0xa5, (size_t)size);
 	for (uint32_t at = 0; at < made->size; at += PAGE_SIZE) {
 		struct page *page = page_at(vp, made->offset + at);
@@ -435,6 +598,27 @@ ubc_create_upl_kernel(vnode_t vp, off_t offset, int size, upl_t *upl, upl_page_i
 	}
 	return KERN_SUCCESS;
 }
+
+bool upl_valid_page(upl_page_info_t *pl, int index) { return upl_page_present(pl, index); }
+
+/* (a number is 32 bits and a host's address may need more: numbers are counted from the first page anyone asked for) */
+static uint64_t aperture;
+
+ppnum_t
+fake_phys_page(upl_page_info_t *pl, int index)
+{
+	const uint64_t page = ((uint64_t)(uintptr_t)pl->data >> PAGE_SHIFT) + (uint64_t)index;
+
+	if (aperture == 0) {
+		aperture = page - (1u << 31);
+	}
+	if (index < 0 || (uint32_t)index >= pl->size / PAGE_SIZE || page - aperture > UINT32_MAX) {
+		panic("page %d of a page list of %u bytes", index, pl->size);
+	}
+	return (ppnum_t)(page - aperture);
+}
+
+vm_map_address_t fake_phystokv(uint64_t pa) { return pa + (aperture << PAGE_SHIFT); }
 
 bool upl_page_present(upl_page_info_t *pl, int index) { return page_at(pl->vp, pl->offset + (uint64_t)index * PAGE_SIZE) != NULL; }
 
@@ -565,6 +749,57 @@ fake_mapped(vnode_t vp, uint64_t offset, bool write)
 	return page->data + (offset & PAGE_MASK);
 }
 
+int
+fake_uiomove(caddr_t kernel, int n, struct uio *uio)
+{
+	if (fake_buffer_of != NULLVP) {
+		const struct page *page = page_at(fake_buffer_of, 0);
+
+		if (page != NULL && !page->dirty) {
+			page_dropped(fake_buffer_of, 0);
+		}
+		if (fake_mapped(fake_buffer_of, 0, false) == NULL) {
+			return EFAULT;
+		}
+	}
+	return (uiomove)(kernel, n, uio);
+}
+
+int
+cluster_copy_ubc_data(vnode_t vp, struct uio *uio, int *resid, int dirty)
+{
+	int error = 0;
+
+	(void)dirty;
+	while (*resid > 0 && error == 0) {
+		const uint64_t offset = (uint64_t)uio_offset(uio), start = offset & ~(uint64_t)PAGE_MASK;
+		const int length = (int)MIN((uint64_t)*resid, start + PAGE_SIZE - offset);
+		struct page *page = page_at(vp, start);
+
+		if (page == NULL) {
+			break;
+		}
+		if ((error = uiomove((caddr_t)page->data + (offset - start), length, uio)) == 0) {
+			*resid -= length;
+		}
+	}
+	return error;
+}
+
+int
+cluster_copy_upl_data(struct uio *uio, upl_t upl, int offset, int *resid)
+{
+	int error;
+
+	if (offset < 0 || *resid < 0 || (uint64_t)offset + (uint64_t)*resid > upl->size) {
+		panic("%d bytes at %d of a page list of %u", *resid, offset, upl->size);
+	}
+	if ((error = uiomove((caddr_t)upl->data + offset, *resid, uio)) == 0) {
+		*resid = 0;
+	}
+	return error;
+}
+
 /* ---- the disk ---- */
 
 struct disk_buf {
@@ -633,6 +868,29 @@ buf_alloc(vnode_t vp)
 }
 
 void buf_free(buf_t bp) { free(bp); }
+
+/* a block of metadata, read into memory of its own */
+int
+buf_meta_bread(vnode_t vp, daddr64_t block, int size, kauth_cred_t cred, buf_t *bpp)
+{
+	buf_t bp = buf_alloc(vp);
+
+	(void)cred;
+	bp->data = malloc((size_t)size);
+	bp->count = (uint32_t)size;
+	*bpp = bp;
+	if ((uint64_t)block >= vp->disk->size / vp->disk->block) {
+		return bp->error = ENXIO;               /* (a device answers for what it has not; the page cache's I/O is held to it) */
+	}
+	return bp->error = disk_io(vp->disk, false, (uint64_t)block * vp->disk->block, bp->data, (size_t)size);
+}
+
+void
+buf_brelse(buf_t bp)
+{
+	free(bp->data);
+	free(bp);
+}
 vnode_t buf_vnode(buf_t bp) { return ((struct disk_buf *)(void *)bp)->vp; }
 
 int

@@ -50,7 +50,7 @@ lock_proc(struct apfs_mount *am)
 		}
 	}
 	if (am->am_nprocs < APFS_LOCK_PROCS - 1) {
-		strlcpy(am->am_procs[am->am_nprocs].name, name, sizeof(name));
+		strlcpy(am->am_procs[am->am_nprocs].name, name, sizeof(am->am_procs[0].name));
 		lp = &am->am_procs[am->am_nprocs++];
 		goto out;
 	}
@@ -1085,6 +1085,7 @@ apfs_vnop_getxattr(struct vnop_getxattr_args *ap)
 	return error;
 }
 
+/* the names, each with its NUL: gathered with the volume's lock, copied out without it (as a directory's entries) */
 struct apfs_lx_ctx {
 	char       *lx_buf;             /* NULL: only their length is asked for */
 	size_t      lx_size, lx_room;

@@ -1,6 +1,6 @@
 /*
  * As much of the kernel's file system layer (sys/vnode.h, sys/mount.h, sys/ubc.h and what goes with them) as
- * fs/ramfs and the writable APFS (fs/apfs/apfs_rw*.c) need to run as host programs, beside fakekernel.h: the vnodes,
+ * fs/ramfs and APFS (fs/apfs, read only and to be written) need to run as host programs, beside fakekernel.h: the vnodes,
  * the page cache, the cluster I/O under it, the disk and the memory are vfs.c's here, and hold their users to the
  * kernel's rules --
  *
@@ -62,14 +62,17 @@ extern unsigned fake_refuse_waiting;            /* this many allocations from no
 #define KMA_DATA_SHARED         0x20
 #define KMA_NOPAGEWAIT          0x40
 #define VM_KERN_MEMORY_FILE     3
+/* (a count of 32 or 64 bits, declared _Atomic or not) */
+#define FAKE_COUNTER(pointer)           ((volatile __typeof__(+*(pointer)) *)(pointer))
 #undef os_atomic_sub
 #undef os_atomic_dec
-#define os_atomic_sub(pointer, value, order)    __atomic_sub_fetch((volatile uint64_t *)(pointer), (value), __ATOMIC_RELAXED)
-#define os_atomic_dec(pointer, order)           __atomic_sub_fetch((volatile uint64_t *)(pointer), 1, __ATOMIC_RELAXED)
+#define os_atomic_sub(pointer, value, order)    __atomic_sub_fetch(FAKE_COUNTER(pointer), (value), __ATOMIC_RELAXED)
+#define os_atomic_dec(pointer, order)           __atomic_sub_fetch(FAKE_COUNTER(pointer), 1, __ATOMIC_RELAXED)
 #undef os_atomic_add
 #undef os_atomic_inc
-#define os_atomic_add(pointer, value, order)    __atomic_add_fetch((volatile uint64_t *)(pointer), (value), __ATOMIC_RELAXED)
-#define os_atomic_inc(pointer, order)           __atomic_add_fetch((volatile uint64_t *)(pointer), 1, __ATOMIC_RELAXED)
+#define os_atomic_add(pointer, value, order)    __atomic_add_fetch(FAKE_COUNTER(pointer), (value), __ATOMIC_RELAXED)
+#define os_atomic_inc(pointer, order)           __atomic_add_fetch(FAKE_COUNTER(pointer), 1, __ATOMIC_RELAXED)
+#define os_atomic_inc_orig(pointer, order)      __atomic_fetch_add((pointer), 1, __ATOMIC_RELAXED)
 #define trunc_page_64(x)        ((uint64_t)(x) & ~(uint64_t)PAGE_MASK)
 extern uint64_t max_mem;
 #define TUNABLE(type, name, argument, value) type name __attribute__((unused)) = (value)
@@ -85,8 +88,15 @@ typedef struct {
 	bool exclusive;
 } lck_rw_t;
 #define LCK_ATTR_NULL                   NULL
-#define lck_mtx_init(l, group, attr)    pthread_mutex_init(&(l)->mutex, NULL)
+#define lck_mtx_init(l, group, attr)    fake_mtx_init(l)
 #define lck_mtx_destroy(l, group)       pthread_mutex_destroy(&(l)->mutex)
+#undef lck_mtx_lock
+#undef lck_mtx_unlock
+#define lck_mtx_lock(l)                 fake_mtx_lock(l)
+#define lck_mtx_unlock(l)               fake_mtx_unlock(l)
+void fake_mtx_init(struct fake_lock *lock);
+int fake_mtx_lock(struct fake_lock *lock);      /* (a panic when this thread has it; one LCK_MTX_DECLARE made waits for ever) */
+int fake_mtx_unlock(struct fake_lock *lock);
 #define lck_rw_init(l, group, attr)     (memset((l), 0, sizeof(lck_rw_t)), pthread_mutex_init(&(l)->mutex, NULL), pthread_cond_init(&(l)->changed, NULL))
 #define lck_rw_destroy(l, group)        fake_rw_destroyed(l)
 #define LCK_RW_TYPE_EXCLUSIVE           2
@@ -107,6 +117,10 @@ typedef struct fake_lock lck_spin_t;
 #define PDROP                           0x400
 #define msleep(channel, lock, priority, why, time) \
 	((void)(channel), lck_mtx_unlock(lock), (void)usleep(100), ((priority) & PDROP) ? 0 : lck_mtx_lock(lock), (void)(time), 0)
+#undef wakeup
+#undef wakeup_one
+#define wakeup(channel)                 ((void)(channel))       /* (no thread of a mount's sleeps: kernel_thread_start above) */
+#define wakeup_one(channel)             ((void)(channel))
 #define tsleep(channel, priority, why, ticks)   ((void)(channel), (void)usleep(100))
 #define nanotime(when)                  ((void)clock_gettime(CLOCK_REALTIME, (when)))
 /* the locks (up to 4) under which nothing may wait for memory: the pageout daemon takes them too */
@@ -121,6 +135,8 @@ typedef struct fake_vfs_context { uid_t uid; } *vfs_context_t;
 #define NULLVP                          ((vnode_t)NULL)
 extern struct fake_vfs_context fake_kernel_context, fake_current;       /* (whom kauth_cred_get() names: root, unless changed) */
 #define vfs_context_kernel()            (&fake_kernel_context)
+#define vfs_context_current()           (&fake_current)
+#define NOCRED                          ((kauth_cred_t)NULL)
 #define kauth_cred_get()                ((kauth_cred_t)(void *)&fake_current)
 #define vfs_context_ucred(context)      ((kauth_cred_t)(void *)(context))
 #define kauth_cred_issuser(cred)        (((vfs_context_t)(void *)(cred))->uid == 0)
@@ -174,6 +190,7 @@ struct componentname {
 enum { LOOKUP, CREATE, DELETE, RENAME };
 #define ISDOTDOT        0x2000
 #define ISLASTCN        0x8000
+#define MAKEENTRY       0x4000                  /* the name may go into the name cache */
 
 /* a vnode's attributes: which are asked for or set, and which the file system gave (sys/vnode.h) */
 #define FAKE_ATTRIBUTES(each) each(va_rdev) each(va_nlink) each(va_total_size) each(va_total_alloc) each(va_data_size) each(va_data_alloc) \
@@ -207,7 +224,8 @@ struct vnode_fsparam {
 	vnode_t         vnfs_dvp;
 	void           *vnfs_fsnode;
 	int           (**vnfs_vops)(void *);
-	int             vnfs_markroot;
+	int             vnfs_markroot, vnfs_marksystem;
+	dev_t           vnfs_rdev;
 	off_t           vnfs_filesize;
 	struct componentname *vnfs_cnp;
 	uint32_t        vnfs_flags;
@@ -227,6 +245,22 @@ enum vtype vnode_vtype(vnode_t vp);
 mount_t vnode_mount(vnode_t vp);
 #define vnode_isreg(vp)                 (vnode_vtype(vp) == VREG)
 #define vnode_isdir(vp)                 (vnode_vtype(vp) == VDIR)
+#define vnode_islnk(vp)                 (vnode_vtype(vp) == VLNK)
+#define vnode_isblk(vp)                 (vnode_vtype(vp) == VBLK)
+#define VT_OTHER                        0
+#define vnode_settag(vp, tag)           ((void)(vp))
+extern vnode_t rootvnode;                       /* (none, unless a test says which) */
+/* a path looked up from the system's root: the test says what is there (NULL: nothing) */
+extern int (*fake_path)(const char *path, vnode_t *vpp);
+int vnode_lookup(const char *path, int flags, vnode_t *vpp, vfs_context_t context);
+/*
+ * The name cache (bsd/vfs/vfs_cache.c), of every name entered: -1, the vnode with an iocount; ENOENT, known not to be
+ * there; 0, not known. vnode_create() enters a new vnode's name, and a vnode's names go with it.
+ */
+int cache_lookup(vnode_t dvp, vnode_t *vpp, struct componentname *cnp);
+void cache_enter(vnode_t dvp, vnode_t vp, struct componentname *cnp);
+void cache_purge(vnode_t vp);
+void cache_purge_negatives(vnode_t vp);
 int vnode_isrecycled(vnode_t vp);
 #define VNODE_RETURNED                  0
 int vnode_iterate(mount_t mp, int flags, int (*call)(vnode_t vp, void *argument), void *argument);
@@ -250,7 +284,7 @@ typedef struct { int32_t val[2]; } fake_fsid_t;
 struct vfsstatfs {
 	uint64_t        f_bsize, f_iosize, f_blocks, f_bfree, f_bavail, f_bused, f_files, f_ffree;
 	fsid_t          f_fsid;
-	char            f_mntfromname[MAXPATHLEN], f_mntonname[MAXPATHLEN];
+	char            f_fstypename[16], f_mntfromname[MAXPATHLEN], f_mntonname[MAXPATHLEN];
 };
 struct vfs_attr;
 struct vfsconf;
@@ -268,11 +302,21 @@ struct fake_mount {
 	void           *fsprivate;
 	struct fake_disk *disk;                 /* (the test's to name: where cluster_* reads and writes) */
 	const struct vfsops *mnt_op;
+	uint32_t        flags;                  /* MNT_* */
 };
 #define vfs_fsprivate(mp)               ((mp)->fsprivate)
 #define vfs_setfsprivate(mp, p)         ((mp)->fsprivate = (p))
 #define vfs_statfs(mp)                  (&(mp)->mnt_vfsstat)
 #define vfs_isupdate(mp)                0
+#define vfs_iswriteupgrade(mp)          0
+#define vfs_iskernelmount(mp)           ((void)(mp), true)      /* (the mount's data is a host's string) */
+#undef MNT_RDONLY
+#define MNT_RDONLY                      0x00000001
+#undef MNT_LOCAL
+#define MNT_LOCAL                       0x00001000
+#define vfs_setflags(mp, f)             ((void)((mp)->flags |= (f)))
+#define vfs_clearflags(mp, f)           ((void)((mp)->flags &= ~(uint32_t)(f)))
+#define vfs_isrdonly(mp)                (((mp)->flags & MNT_RDONLY) != 0)
 #define vfs_setlocklocal(mp)            ((void)(mp))
 #define vfs_setextendedsecurity(mp)     ((void)(mp))
 #define vfs_getnewfsid(mp)              ((mp)->mnt_vfsstat.f_fsid.val[0] = 7)
@@ -340,7 +384,7 @@ enum {
 
 /* ---- the page cache (sys/ubc.h): each vnode's pages, a page at a time ---- */
 
-typedef uint32_t upl_size_t;
+typedef uint32_t upl_size_t, upl_offset_t;
 typedef struct fake_upl *upl_t;
 typedef struct fake_upl upl_page_info_t;
 #define VM_PROT_WRITE                   2
@@ -367,6 +411,28 @@ int ubc_upl_abort_range(upl_t upl, uint32_t offset, uint32_t size, int flags);
 extern unsigned fake_msyncs;                    /* how often a file's mapping was asked for its changes */
 bool darwin_vm_privileged(void);
 extern bool fake_privileged;
+bool upl_valid_page(upl_page_info_t *pl, int index);
+#define ubc_upl_pageinfo(upl)           (upl)
+#define UBCINFOEXISTS(vp)               ((vp) != NULLVP)
+#define UPL_COMMIT_INACTIVATE           4
+#define UPL_COMMIT_WRITTEN_BY_KERNEL    8
+/* a page list's pages where the physical aperture has them: a physical address is the host's, a page's number is of that */
+#define upl_phys_page(pl, index)        fake_phys_page((pl), (index))
+#define phystokv(pa)                    fake_phystokv(pa)
+#define ptoa_64(pn)                     ((uint64_t)(pn) << PAGE_SHIFT)
+#define vm_map_address_t                uint64_t
+ppnum_t fake_phys_page(upl_page_info_t *pl, int index);
+vm_map_address_t fake_phystokv(uint64_t pa);
+int cluster_copy_ubc_data(vnode_t vp, struct uio *uio, int *resid, int dirty);         /* what the cache has, up to a page it has not */
+int cluster_copy_upl_data(struct uio *uio, upl_t upl, int offset, int *resid);
+/*
+ * A copy between the kernel and a program (sys/uio.h). FAKE_BUFFER_OF: the program's buffer is a private mapping of that
+ * file, its page not in memory, so every copy brings one in first -- through the file system, on the copying thread, as
+ * the fault it takes in copyout() does. Whoever copies with a lock held that a page-in takes finds it held.
+ */
+extern vnode_t fake_buffer_of;
+int fake_uiomove(caddr_t kernel, int n, struct uio *uio);
+#define uiomove(kernel, n, uio)         fake_uiomove((kernel), (n), (uio))
 /* for a test, a program's mapping of a file: the page at OFFSET, brought in if need be, and written to */
 uint8_t *fake_mapped(vnode_t vp, uint64_t offset, bool write);
 
@@ -418,6 +484,9 @@ void buf_free(buf_t bp);
 #define buf_setdataptr(bp, p)           ((bp)->data = (void *)(p))
 #define buf_resid(bp)                   ((bp)->resid)
 #define buf_biowait(bp)                 ((bp)->error)
+int buf_meta_bread(vnode_t vp, daddr64_t block, int size, kauth_cred_t cred, buf_t *bpp);
+void buf_brelse(buf_t bp);
+#define buf_markinvalid(bp)             ((void)(bp))
 #define vnode_startwrite(vp)            ((void)(vp))
 vnode_t buf_vnode(buf_t bp);
 #define buf_strategy(devvp, arguments)  ((void)(devvp), (void)(arguments), ENOTSUP)      /* (cluster_* here goes to the disk itself) */
@@ -465,6 +534,16 @@ void fake_evict(vnode_t vp);
 void fake_vfs_crash(mount_t mp);
 int vn_default_error(void *arguments);
 #define nop_fsync vn_default_error
+/* the calling thread, as the scheduler counts it (kern/thread.h) */
+typedef int fake_integer_t;
+#define integer_t                       fake_integer_t
+integer_t thread_kern_get_pri(thread_t thread);         /* (31) */
+void thread_runnable_and_run_self(uint64_t *runnable, uint64_t *run);           /* (none) */
+#define cpu_number()                    0
+
+#define CAST_DOWN(type, address)        ((type)(uintptr_t)(address))
+int scnprintf(char *into, size_t size, const char *format, ...) __attribute__((format(printf, 3, 4)));  /* what is in it, not what would be */
+int copyinstr(user_addr_t from, char *into, size_t size, size_t *length);
 
 #define A(name, ...) struct vnop_##name##_args { struct vnodeop_desc *a_desc; __VA_ARGS__ vfs_context_t a_context; }
 A(lookup, vnode_t a_dvp; vnode_t *a_vpp; struct componentname *a_cnp;);

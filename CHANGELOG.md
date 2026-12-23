@@ -42,6 +42,11 @@ tags yet, so the current work is one section.
   display's driver, until now without a test, has one that plays the window server and the panel. Not run on a phone yet.
   ([workbench](workbench/README.md))
 
+- **A program cannot hang the system volume any more.** Listing a file's attributes, or a directory by the old call, into
+  memory mapped from a file of the same volume made the kernel wait for a lock it held itself. A setting that adds
+  directories to the system volume took one mounted to be written for its own. The read-only half of the APFS driver has a
+  test now, as the writable one had. Not run on a phone yet. ([workbench](workbench/README.md))
+
 - **The GPU's shaders, compiled once.** A run from RAM starts with an empty `/var`, so the window server compiled every
   shader again while a finger was on the screen. The small image's jobs hand each compiled shader to the computer as it
   is made (`to_bench --watch`), and xnu-uefi's `run.sh` puts them into the next small image.

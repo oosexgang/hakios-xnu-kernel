@@ -1199,7 +1199,7 @@ get(const char *name)
 const char *
 get_string(const char *name)
 {
-	static char text[256];
+	static char text[32 * 1024];
 	struct sysctl_oid *oid = oid_named(name);
 	struct sysctl_req req = { NULL, 0, text, sizeof(text), 0 };
 
@@ -1232,6 +1232,15 @@ try_as_root(const char *name, int32_t value)
 {
 	struct sysctl_oid *oid = oid_named(name);
 	struct sysctl_req req = { &value, sizeof(value), NULL, 0, 0 };
+
+	return oid->handler(oid, oid->arg1, oid->arg2, &req);
+}
+
+int
+write_text(const char *name, const char *text)
+{
+	struct sysctl_oid *oid = oid_named(name);
+	struct sysctl_req req = { text, strlen(text), NULL, 0, 0 };
 
 	return oid->handler(oid, oid->arg1, oid->arg2, &req);
 }
