@@ -278,7 +278,7 @@ upcall(Call &c, uint32_t kind, const uint64_t *in, uint32_t nin, uint64_t *out, 
 	if (send(c.fd, &m, sizeof(m), MSG_NOSIGNAL) != (ssize_t)sizeof(m)) {
 		return kIOReturnNotReady;
 	}
-	umg_msg r;
+	umg_msg r = {};
 	if (recv(c.fd, &r, sizeof(r), 0) != (ssize_t)sizeof(r) || r.magic != UMG_MAGIC || r.op != UMG_UPRET) {
 		say("upcall %u: no answer from the kernel\n", kind);
 		return kIOReturnNotReady;
@@ -303,7 +303,7 @@ go_on(Call &c)
 		c.cancelled = true;
 		return false;
 	}
-	umg_msg r;
+	umg_msg r = {};
 	for (int waited = 0;; waited += 3) {
 		struct pollfd p = { c.fd, POLLIN, 0 };
 		if (poll(&p, 1, 3000) != 0) {
