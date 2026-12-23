@@ -352,7 +352,7 @@ ramfs_rename(struct vnop_rename_args *ap)
 			victim->rn_docid = 0;
 			victim->rn_bsdflags &= ~UF_TRACKED;
 		}
-		tde->rd_node = node;
+		ramfs_dirent_name(tde, node);
 		ramfs_touch(tdir, true);
 	} else {
 		ramfs_dir_add(tdir, spare, node);
@@ -440,8 +440,8 @@ ramfs_renamex(struct vnop_renamex_args *ap)
 			goto out;
 		}
 	}
-	fde->rd_node = tnode;
-	tde->rd_node = fnode;
+	ramfs_dirent_name(fde, tnode);
+	ramfs_dirent_name(tde, fnode);
 	if (fdir != tdir) {
 		if (fnode->rn_type == VDIR) {
 			fdir->rn_nlink--;
@@ -532,15 +532,8 @@ ramfs_getattr(struct vnop_getattr_args *ap)
 		 * number alone (fsgetpath() of a vnode vfs_vget made, which has no name of its own).
 		 */
 		if (VATTR_IS_ACTIVE(vap, va_name) && vap->va_name != NULL && node != rm->rm_root) {
-			struct ramfs_dirent *de;
-
-			TAILQ_FOREACH(de, &node->rn_parent->rn_entries, rd_link) {
-				if (de->rd_node == node) {
-					strlcpy(vap->va_name, de->rd_name, MAXPATHLEN);
-					VATTR_SET_SUPPORTED(vap, va_name);
-					break;
-				}
-			}
+			strlcpy(vap->va_name, node->rn_entry->rd_name, MAXPATHLEN);
+			VATTR_SET_SUPPORTED(vap, va_name);
 		}
 	}
 	lck_mtx_unlock(&rm->rm_lock);

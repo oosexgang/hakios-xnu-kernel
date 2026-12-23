@@ -19,6 +19,11 @@ ramfs_mount(mount_t mp, __unused vnode_t devvp, __unused user_addr_t data, __unu
 		return 0;
 	}
 	rm = kalloc_type(struct ramfs_mount, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+	rm->rm_names = kalloc_type(struct ramfs_dirent *, RAMFS_NAMES_SIZE, Z_WAITOK | Z_ZERO);
+	if (rm->rm_names == NULL) {
+		kfree_type(struct ramfs_mount, rm);
+		return ENOMEM;
+	}
 	lck_mtx_init(&rm->rm_lock, &ramfs_lck_grp, LCK_ATTR_NULL);
 	rm->rm_mp = mp;
 	rm->rm_next_ino = RAMFS_ROOT_INO + 1;
@@ -114,6 +119,7 @@ ramfs_unmount(mount_t mp, int mntflags, __unused vfs_context_t ctx)
 	vfs_setfsprivate(mp, NULL);
 	lck_mtx_destroy(&rm->rm_lock, &ramfs_lck_grp);
 	kfree_type(struct ramfs_node *, RAMFS_HASH_SIZE, rm->rm_hash);
+	kfree_type(struct ramfs_dirent *, RAMFS_NAMES_SIZE, rm->rm_names);
 	kfree_type(struct ramfs_mount, rm);
 	return 0;
 }

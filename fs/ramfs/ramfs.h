@@ -51,6 +51,9 @@ struct ramfs_dirent {
 	char              *rd_name;             /* rd_namelen bytes and a terminator */
 	uint32_t           rd_namelen;
 	uint64_t           rd_cookie;           /* where readdir finds it: the directory's count of entries made */
+	struct ramfs_node *rd_dir;              /* the directory it is in, */
+	uint32_t           rd_hash;             /* the hash of that and the name, */
+	struct ramfs_dirent *rd_hnext;          /* and the next entry in rm_names' chain of it */
 };
 
 /* An extended attribute: Darwin keeps container metadata, ACLs and much else in them. */
@@ -100,6 +103,7 @@ struct ramfs_node {
 
 	/* directory */
 	struct ramfs_node  *rn_parent;          /* NULL once the directory has been removed */
+	struct ramfs_dirent *rn_entry;          /* its own entry there (a directory has one name); NULL: the root */
 	TAILQ_HEAD(, ramfs_dirent) rn_entries;  /* in the order they were made: their cookies rising */
 	uint32_t            rn_nentries;
 	uint64_t            rn_cookies;         /* entries ever made in it; the next one's cookie is this and 2 */
@@ -136,9 +140,11 @@ struct ramfs_mount {
 	uint32_t            rm_mount_time;      /* when this was mounted, seconds: SPOTLIGHT_IOC_GET_MOUNT_TIME */
 	uint32_t            rm_last_mtime;      /* when anything here last changed, seconds: SPOTLIGHT_IOC_GET_LAST_MTIME */
 	struct ramfs_node **rm_hash;            /* every node by its number, for vfs_vget */
+	struct ramfs_dirent **rm_names;         /* every entry of every directory by its name, for a lookup */
 };
 
 #define RAMFS_HASH_SIZE         4096u       /* chains, a power of two */
+#define RAMFS_NAMES_SIZE        16384u      /* chains, a power of two: 128 KB of pointers a mount */
 
 #define RAMFS_MP(mp)    ((struct ramfs_mount *)vfs_fsprivate(mp))
 #define RAMFS_NODE(vp)  ((struct ramfs_node *)vnode_fsnode(vp))
@@ -170,6 +176,7 @@ int ramfs_insert(vnode_t dvp, struct ramfs_node *node, struct componentname *cnp
 void ramfs_reserve_slots(struct ramfs_mount *rm, struct ramfs_node *node, uint64_t index);
 void ramfs_track(struct ramfs_node *node);
 struct ramfs_dirent *ramfs_dirent_alloc(const char *name, size_t len);
+void ramfs_dirent_name(struct ramfs_dirent *de, struct ramfs_node *node);
 void ramfs_dir_add(struct ramfs_node *dir, struct ramfs_dirent *de, struct ramfs_node *node);
 void ramfs_dir_remove(struct ramfs_node *dir, struct ramfs_dirent *de);
 void ramfs_shrink_slots(struct ramfs_node *node);

@@ -546,23 +546,66 @@ ramfs_dirent_free(struct ramfs_dirent *de)
 	kfree_type(struct ramfs_dirent, de);
 }
 
+/*
+ * Entries by their names. A lookup went through the directory's list, name by name, with the mount's lock held -- and
+ * every lookup is made here, for the name cache is not used (ramfs_vget_locked): a directory of 20000 files, as caches
+ * and message attachments make them, took 10000 comparisons for each open() and as many again to make a file. Now all
+ * the mount's entries are in one table, by the hash (FNV-1a) of the directory's number and the name.
+ */
+static uint32_t
+ramfs_name_hash(const struct ramfs_node *dir, const char *name, size_t len)
+{
+	uint32_t hash = 2166136261u;
+
+	for (unsigned shift = 0; shift < 64; shift += 8) {
+		hash = (hash ^ (uint8_t)(dir->rn_ino >> shift)) * 16777619u;
+	}
+	for (size_t i = 0; i < len; i++) {
+		hash = (hash ^ (uint8_t)name[i]) * 16777619u;
+	}
+	return hash;
+}
+
+static struct ramfs_dirent **
+ramfs_name_chain(struct ramfs_mount *rm, uint32_t hash)
+{
+	return &rm->rm_names[(hash ^ hash >> 16) & (RAMFS_NAMES_SIZE - 1)];
+}
+
+/* DIR's entry of that name, or NULL. The mount lock is held. */
 struct ramfs_dirent *
 ramfs_dir_find(struct ramfs_node *dir, const char *name, size_t len)
 {
-	struct ramfs_dirent *de;
+	const uint32_t hash = ramfs_name_hash(dir, name, len);
+	struct ramfs_dirent *de = *ramfs_name_chain(dir->rn_mount, hash);
 
-	TAILQ_FOREACH(de, &dir->rn_entries, rd_link) {
-		if (de->rd_namelen == len && memcmp(de->rd_name, name, len) == 0) {
-			return de;
-		}
+	while (de != NULL && (de->rd_hash != hash || de->rd_dir != dir || de->rd_namelen != len || memcmp(de->rd_name, name, len) != 0)) {
+		de = de->rd_hnext;
 	}
-	return NULL;
+	return de;
+}
+
+/* The entry DE names NODE from now on. */
+void
+ramfs_dirent_name(struct ramfs_dirent *de, struct ramfs_node *node)
+{
+	de->rd_node = node;
+	if (node->rn_type == VDIR) {
+		node->rn_entry = de;
+	}
 }
 
 void
 ramfs_dir_add(struct ramfs_node *dir, struct ramfs_dirent *de, struct ramfs_node *node)
 {
-	de->rd_node = node;
+	struct ramfs_dirent **chain;
+
+	de->rd_dir = dir;
+	de->rd_hash = ramfs_name_hash(dir, de->rd_name, de->rd_namelen);
+	chain = ramfs_name_chain(dir->rn_mount, de->rd_hash);
+	de->rd_hnext = *chain;
+	*chain = de;
+	ramfs_dirent_name(de, node);
 	de->rd_cookie = 2 + dir->rn_cookies++;  /* (0 and 1 are . and ..) */
 	TAILQ_INSERT_TAIL(&dir->rn_entries, de, rd_link);
 	dir->rn_nentries++;
@@ -572,6 +615,12 @@ ramfs_dir_add(struct ramfs_node *dir, struct ramfs_dirent *de, struct ramfs_node
 void
 ramfs_dir_remove(struct ramfs_node *dir, struct ramfs_dirent *de)
 {
+	struct ramfs_dirent **link = ramfs_name_chain(dir->rn_mount, de->rd_hash);
+
+	while (*link != de) {
+		link = &(*link)->rd_hnext;
+	}
+	*link = de->rd_hnext;
 	TAILQ_REMOVE(&dir->rn_entries, de, rd_link);
 	dir->rn_nentries--;
 	ramfs_touch(dir, true);
