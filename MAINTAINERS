@@ -639,6 +639,7 @@ T:	workbench/touch_fts_thread_test.c
 T:	workbench/touch_spi_test.c
 T:	workbench/touch_ft5x06_test.c
 T:	workbench/synaptics_report_test.c
+T:	workbench/touch_synaptics_test.c
 K:	touch-goodix, touch-ft3658u, touch-spi, touch-synaptics, touch-ft5x06; touchscreen=
 
 WI-FI AND THE NETWORK

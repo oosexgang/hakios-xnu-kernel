@@ -771,26 +771,64 @@ syn_done(void)
 	__atomic_store_n(&busy, false, __ATOMIC_SEQ_CST);
 }
 
-static struct { unsigned failures, resets; uint64_t irq_low_since; } trouble;
+/*
+ * The recoveries made are forgotten after a minute without trouble, as fts.c's and ft5x06.c's are: counted for the whole
+ * run, three static discharges in a week turned the touch screen off until the next boot.
+ */
+#define TROUBLE_RECOVERIES      3
+#define TROUBLE_FORGOTTEN_US    (60 * 1000000ull)
+
+/* messages in a row that could not be read, recoveries made, since when a message waits, and the last trouble */
+static struct { unsigned failures, recoveries; uint64_t irq_low_since, last_us; } trouble;
+
+static void
+syn_heard(void)
+{
+	trouble.failures = 0;
+	if (trouble.recoveries != 0 && now_us() - trouble.last_us >= TROUBLE_FORGOTTEN_US) {
+		trouble.recoveries = 0;
+	}
+}
+
+/* The controller set up again, after a reset or as it is; false: it was often enough, or it does not answer. */
+static bool
+syn_recover(bool reset)
+{
+	syn_release();
+	trouble.last_us = now_us();
+	if (trouble.recoveries++ >= TROUBLE_RECOVERIES) {
+		return false;
+	}
+	if (reset) {
+		syn_reset();
+	}
+	if (!syn_probe()) {
+		return false;
+	}
+	trouble.failures = 0;
+	trouble.irq_low_since = 0;
+	return true;
+}
 
 /* One look; false: given up. Reports arrive on change, so a held finger
  * is silence, not a lift: only an UP report (or recovery) lifts. */
 static bool
 syn_poll(unsigned tick)
 {
+	bool restarted = false;
+
 	seen.polls++;
 	if (!gpio_get(PIN_INT)) {
 		if (trouble.irq_low_since == 0) {
 			trouble.irq_low_since = now_us();
 		}
-		for (unsigned i = 0; i < 8 && !gpio_get(PIN_INT); i++) {
+		for (unsigned i = 0; i < 8 && !restarted && !gpio_get(PIN_INT); i++) {
 			if (tcm_read_message()) {
-				trouble.failures = 0;
-				if (msg_code == TCM_REPORT_TOUCH) {
-					syn_report_touch(msg_payload, msg_length);
-				} else if (msg_code >= 0x10) {
-					tcm_dispatch();
-				}
+				syn_heard();
+				/* nobody asked who it is: it has begun anew (a discharge, a dip of its supply), and
+				 * whatever it was told since its last reset -- to report touches, too -- is gone */
+				restarted = msg_code == TCM_REPORT_IDENTIFY;
+				tcm_dispatch();
 			} else if (++trouble.failures >= 125) {
 				break;
 			}
@@ -798,21 +836,20 @@ syn_poll(unsigned tick)
 	} else {
 		trouble.irq_low_since = 0;
 	}
-	if (trouble.failures >= 125 ||
+	if (restarted) {
+		printf("synaptics: the controller has restarted by itself; previous recoveries %u/%u\n", trouble.recoveries,
+		    TROUBLE_RECOVERIES);
+		if (!syn_recover(false)) {
+			return false;
+		}
+	} else if (trouble.failures >= 125 ||
 	    (trouble.irq_low_since != 0 && now_us() - trouble.irq_low_since > 2000000 &&
 	    trouble.failures > 0)) {
-		syn_release();
-		printf("synaptics: %u consecutive unreadable messages; previous recoveries %u/3\n",
-		    trouble.failures, trouble.resets);
-		if (trouble.resets++ >= 3) {
+		printf("synaptics: %u consecutive unreadable messages; previous recoveries %u/%u\n",
+		    trouble.failures, trouble.recoveries, TROUBLE_RECOVERIES);
+		if (!syn_recover(true)) {
 			return false;
 		}
-		syn_reset();
-		if (!syn_probe()) {
-			return false;
-		}
-		trouble.failures = 0;
-		trouble.irq_low_since = 0;
 	}
 	if (tick % (60 * 125) == 0) {
 		printf("synaptics: polls %u, messages %u, touch reports %u, rejected %u, positions %u, IRQ %s\n",
