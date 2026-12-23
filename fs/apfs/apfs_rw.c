@@ -1808,6 +1808,9 @@ apfs_rw_readdir(struct vnop_readdir_args *ap)
 		}
 	}
 	rw_unlock_shared(rm);
+	if (error == 0 && ro.used == 0 && !eof) {
+		error = EINVAL;         /* (not one entry fits: with nothing said, the reader would ask for ever) */
+	}
 	if (error == 0 && ro.used) {
 		error = uiomove(ro.buf, (int)ro.used, uio);
 	}
