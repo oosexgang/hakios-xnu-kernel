@@ -91,6 +91,7 @@ void * fake_alloc(size_t size);
 void fake_free(void * p, size_t size);
 #define IOMallocData(size)              fake_alloc(size)
 #define IOMallocZeroData(size)          fake_alloc(size)
+#define IOMallocZero(size)              fake_alloc(size)
 #define IOFreeData(p, size)             fake_free((p), (size))
 #define IOMalloc(size)                  fake_alloc(size)
 #define IOFree(p, size)                 fake_free((p), (size))
@@ -317,8 +318,13 @@ public:
 	static IOBufferMemoryDescriptor * inTaskWithOptions(task_t task, IOOptionBits options, vm_size_t size, vm_offset_t alignment = 1);
 	static IOBufferMemoryDescriptor * inTaskWithPhysicalMask(task_t task, IOOptionBits options, mach_vm_size_t size, uint64_t mask);
 	static IOBufferMemoryDescriptor * withOptions(IOOptionBits options, vm_size_t size, vm_offset_t alignment = 1);
+	static IOBufferMemoryDescriptor * withCapacity(vm_size_t size, IOOptionBits direction, bool contiguous = false);
+	vm_size_t       capacity;
+
 	void * getBytesNoCopy(void) { return bytes; }
-	vm_size_t getCapacity(void) const { return (vm_size_t) length; }
+	vm_size_t getCapacity(void) const { return capacity; }
+	void setLength(vm_size_t size);
+	bool appendBytes(const void * from, vm_size_t size);    /* (as much of it as there is room for) */
 	void free(void) override;
 };
 
@@ -335,6 +341,8 @@ public:
 	mach_vm_size_t getLength(void) const { return size; }
 	void free(void) override;
 };
+
+#include "IOKit/IOReportTypes.h"
 
 /* ---- services and user clients ---- */
 #define kIOUserClientClassKey                                           "IOUserClientClass"
@@ -365,7 +373,17 @@ public:
 	bool terminate(void) { inactive = true; return true; }
 	IOService * getProvider(void) const { return provider; }
 	static IOService * getResourceService(void);
+
+	const char * getName(void) const { return "a service"; }
+	/* the reports of a driver (IOReportFamily), which has none unless it says so */
+	virtual IOReturn configureReport(IOReportChannelList * channels, uint32_t action, void * result, void * destination);
+	virtual IOReturn updateReport(IOReportChannelList * channels, uint32_t action, void * result, void * destination);
+	static OSDictionary * registryEntryIDMatching(uint64_t id, OSDictionary * table = NULL);
+	static IOService * copyMatchingService(OSDictionary * matching);
 };
+/* a service found by its registry entry ID, which is returned, until it is withdrawn (it is not held) */
+uint64_t fake_publish(IOService * service);
+void fake_withdraw(uint64_t id);
 typedef IOReturn (IOService::* IOTrap)(void *, void *, void *, void *, void *, void *);
 struct IOExternalTrap {
 	IOService *     object;

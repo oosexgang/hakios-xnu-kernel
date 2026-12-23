@@ -32,7 +32,7 @@ tags yet, so the current work is one section.
   devices from them and give them GPU buffers were read through for what a program could do to the kernel: a long request
   could be changed while the kernel read it, and read past its end; one of 4 GB and a little was given back with the wrong
   size; a surface's row length could ask the GPU for 16 GB of addresses; and a program could be given another program's
-  address for a picture. All of it is corrected, and those drivers have tests now, over a stand-in for IOKit. Not run on a
+  address for a picture; and asking for more than 170 of the drivers' reports at once stopped the kernel. All of it is corrected, and those drivers have tests now, over a stand-in for IOKit. Not run on a
   phone yet. ([workbench](workbench/README.md))
 
 - **The GPU's shaders, compiled once.** A run from RAM starts with an empty `/var`, so the window server compiled every

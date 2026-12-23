@@ -371,6 +371,7 @@ F:	drivers/iokit/MiniIOReport.cpp
 T:	workbench/cpufreq_driver_test.c
 T:	workbench/scmi_perf_test.c
 T:	workbench/ddr_driver_test.c
+T:	workbench/ioreport_test.cpp
 K:	cpufreq-epss, ddr-rpmh; cpufreq=, ddr=, membench=, cpuload=, cputop=
 
 MODEM

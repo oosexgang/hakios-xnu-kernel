@@ -686,7 +686,7 @@ IOBufferMemoryDescriptor::inTaskWithOptions(task_t task, IOOptionBits options, v
 	memset(bytes, 0, round_page(size));
 	memory = new IOBufferMemoryDescriptor();
 	memory->bytes = (uint8_t *) bytes;
-	memory->length = size;
+	memory->length = memory->capacity = size;
 	memory->options = options;
 	memory->task = task;
 	memory->writable = memory->own = true;
@@ -706,13 +706,37 @@ IOBufferMemoryDescriptor::withOptions(IOOptionBits options, vm_size_t size, vm_o
 	return inTaskWithOptions(kernel_task, options, size, alignment);
 }
 
+IOBufferMemoryDescriptor *
+IOBufferMemoryDescriptor::withCapacity(vm_size_t size, IOOptionBits direction, bool)
+{
+	return inTaskWithOptions(kernel_task, direction, size);
+}
+
+void
+IOBufferMemoryDescriptor::setLength(vm_size_t size)
+{
+	if (size > capacity) {
+		fake_panic("a buffer of %zu bytes said to be %zu long", (size_t) capacity, (size_t) size);
+	}
+	length = size;
+}
+
+bool
+IOBufferMemoryDescriptor::appendBytes(const void * from, vm_size_t size)
+{
+	size = MIN(size, capacity - (vm_size_t) length);
+	memcpy(bytes + length, from, size);
+	length += size;
+	return true;
+}
+
 void
 IOBufferMemoryDescriptor::free(void)
 {
 	{
 		held lock;
 
-		fake_memory_left += length;
+		fake_memory_left += capacity;
 	}
 	::free(bytes);
 	IOMemoryDescriptor::free();
@@ -787,6 +811,63 @@ IOService::getResourceService(void)
 		resources->init();
 	}
 	return resources;
+}
+
+static std::map<uint64_t, IOService *> published;
+
+uint64_t
+fake_publish(IOService * service)
+{
+	static uint64_t last = 0x100000200ull;
+	held lock;
+
+	published[++last] = service;
+	return last;
+}
+
+void
+fake_withdraw(uint64_t id)
+{
+	held lock;
+
+	published.erase(id);
+}
+
+OSDictionary *
+IOService::registryEntryIDMatching(uint64_t id, OSDictionary *)
+{
+	OSDictionary * matching = OSDictionary::withCapacity(1);
+	OSNumber * number = OSNumber::withNumber(id, 64);
+
+	matching->setObject("IORegistryEntryID", number);
+	number->release();
+	return matching;
+}
+
+IOService *
+IOService::copyMatchingService(OSDictionary * matching)
+{
+	OSNumber * id = OSDynamicCast(OSNumber, matching->getObject("IORegistryEntryID"));
+	held lock;
+	std::map<uint64_t, IOService *>::iterator at = published.find(id != NULL ? id->unsigned64BitValue() : 0);
+
+	if (at == published.end()) {
+		return NULL;
+	}
+	at->second->retain();
+	return at->second;
+}
+
+IOReturn
+IOService::configureReport(IOReportChannelList *, uint32_t, void *, void *)
+{
+	return kIOReturnUnsupported;
+}
+
+IOReturn
+IOService::updateReport(IOReportChannelList *, uint32_t, void *, void *)
+{
+	return kIOReturnUnsupported;
 }
 
 /* ---- ports ---- */
