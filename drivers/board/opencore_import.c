@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include "board_fields.h"
 
+#define OC_TEXT_MAX     32768u  /* (BOARD_GIVEN_MAX, arch/arm64/boot/src/board_given.c: the loader takes no longer one) */
+
 static char oc_strings[4096];
 static size_t oc_strings_used;
 
@@ -262,34 +264,80 @@ oc_apply_field(struct darwin_board *out, const char *key, size_t klen, const cha
 		return true;
 	}
 	case DARWIN_FIELD_CHARS: {
-		size_t copy = vlen < f->size ? vlen : (size_t)f->size - 1;
-
-		if (f->size == 0) {
+		/* (whole or not at all: a regulator's name cut short is another regulator's, or nobody's) */
+		if (vlen >= f->size) {
 			return false;
 		}
 		memset(dst, 0, f->size);
-		memcpy(dst, val, copy);
+		memcpy(dst, val, vlen);
 		return true;
 	}
 	}
 	return false;
 }
 
+#define OC_COUNT(array) (sizeof(array) / sizeof((array)[0]))
+
+/*
+ * What a row of the built-in table has because tools/boards.py checked it, and a text need not: that no count is larger
+ * than the array it counts, and that a camera counted is described. The drivers loop to these counts and follow these
+ * names as they are. NULL, or which value is wrong.
+ */
+static const char *
+oc_wrong(const struct darwin_board *b)
+{
+	unsigned cores = 0;
+
+	if (b->camera.mclk_count > OC_COUNT(b->camera.mclk_rcg)) {
+		return "camera.mclk_count";
+	}
+	if (b->camera.csiphy_count > OC_COUNT(b->camera.csiphy_branch)) {
+		return "camera.csiphy_count";
+	}
+	if (b->lpass.swr_tx_pin_count > OC_COUNT(b->lpass.swr_tx_pins)) {
+		return "lpass.swr_tx_pin_count";
+	}
+	if (b->bluetooth.supply_count > OC_COUNT(b->bluetooth.supplies)) {
+		return "bluetooth.supply_count";
+	}
+	for (unsigned i = 0; i < b->bluetooth.supply_count; i++) {
+		if (b->bluetooth.supplies[i] == NULL) {
+			return "bluetooth.supplies";
+		}
+	}
+	if (b->cameras.sensor_count > OC_COUNT(b->cameras.sensors)) {
+		return "cameras.sensor_count";
+	}
+	for (unsigned i = 0; i < b->cameras.sensor_count; i++) {
+		if (b->cameras.sensors[i].name == NULL || b->cameras.sensors[i].chip == NULL) {
+			return "cameras.sensors";
+		}
+	}
+	for (unsigned i = 0; i < OC_COUNT(b->cpufreq.domain_cores); i++) {
+		cores += b->cpufreq.domain_cores[i];
+	}
+	return cores > MAX_CPUS ? "cpufreq.domain_cores" : NULL;
+}
+
+/* A board's text into OUT: true, or false with why in the log -- the board is then looked for elsewhere. */
 static bool
 opencore_import_text(const char *text, size_t size, struct darwin_board *out)
 {
+	const char *wrong;
 	const char magic[] = "darwin-board 1";
 	size_t mlen = sizeof(magic) - 1;
 	size_t pos = 0;
 
-	if (text == NULL || size > 32768 || size < mlen) {
+	if (text == NULL) {
 		return false;
 	}
 	while (size > 0 && text[size - 1] == 0) {
 		size--;
 	}
-	if (size < mlen || memcmp(text, magic, mlen) != 0 ||
+	if (size > OC_TEXT_MAX || size < mlen || memcmp(text, magic, mlen) != 0 ||
 	    (size > mlen && text[mlen] != '\n' && text[mlen] != '\r')) {
+		darwin_say("board: the description given (%lu bytes) is not one of version 1, or over %u bytes: not used\n",
+		    (unsigned long)size, OC_TEXT_MAX);
 		return false;
 	}
 	memset(out, 0, sizeof(*out));
@@ -334,11 +382,17 @@ opencore_import_text(const char *text, size_t size, struct darwin_board *out)
 				oc_apply_features(out, val, vlen);
 			} else if (klen > 0) {
 				if (!oc_apply_field(out, key, klen, val, vlen)) {
+					darwin_say("board: the description given is not used: \"%.*s\" is no value for %.*s\n",
+					    (int)(vlen < 64 ? vlen : 64), val, (int)(klen < 64 ? klen : 64), key);
 					return false;
 				}
 			}
 		}
 		pos = end + 1;
+	}
+	if ((wrong = oc_wrong(out)) != NULL) {
+		darwin_say("board: the description given is not used: %s is more than there is room for, or not all given\n", wrong);
+		return false;
 	}
 	if (out->name == NULL || out->name[0] == 0) {
 		out->name = "opencore";

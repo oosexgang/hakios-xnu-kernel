@@ -20,6 +20,7 @@
 
 #include "kernel.h"
 #include "board.h"
+#include "log.h"
 #include "board_table.h"
 #include "opencore_import.c"
 

@@ -392,6 +392,96 @@ opencore_board_bad_rejected(void)
 	CHECK(darwin_board() == NULL, "invalid /chosen/opencore-board yields NULL");
 }
 
+/* what tools/boards.py would not have let into the table is not let in from a text either, and the log says what it was */
+static void
+opencore_board_limits(void)
+{
+	static const struct { const char *lines, *said; } bad[] = {
+		{ "camera.mclk_count 9\n", "camera.mclk_count" },
+		{ "camera.csiphy_count 9\n", "camera.csiphy_count" },
+		{ "lpass.swr_tx_pin_count 5\n", "lpass.swr_tx_pin_count" },
+		{ "bluetooth.supply_count 9\n", "bluetooth.supply_count" },
+		{ "bluetooth.supply_count 2\nbluetooth.supplies[0] ldob1\n", "bluetooth.supplies" },
+		{ "cameras.sensor_count 5\n", "cameras.sensor_count" },
+		{ "cameras.sensor_count 1\ncameras.sensors[0].name wide\n", "cameras.sensors" },
+		{ "cpufreq.domain_cores[0] 4\ncpufreq.domain_cores[1] 5\n", "cpufreq.domain_cores" },
+		/* eight letters where seven and an end fit: not cut to another regulator's name */
+		{ "wifi.supply[1] abcdefgh\n", "\"abcdefgh\" is no value for wifi.supply[1]" },
+		{ "platform.ufs_irq many\n", "\"many\" is no value for platform.ufs_irq" },
+		{ "cpufreq.domain_cores[0] 256\n", "\"256\" is no value for cpufreq.domain_cores[0]" },
+	};
+	static const char good[] = "darwin-board 1\ncamera.mclk_count 8\ncamera.csiphy_count 8\nlpass.swr_tx_pin_count 4\n"
+	    "bluetooth.supply_count 1\nbluetooth.supplies[0] ldob1\ncameras.sensor_count 1\ncameras.sensors[0].name wide\n"
+	    "cameras.sensors[0].chip imx582\ncpufreq.domain_cores[0] 4\ncpufreq.domain_cores[1] 4\nwifi.supply[1] abcdefg\n";
+	struct darwin_board b;
+	char text[256];
+
+	CHECK(opencore_import_text(good, sizeof(good), &b), "the most of each is taken: %s", log_text);
+	CHECK(strcmp(b.wifi.supply[1], "abcdefg") == 0 && strcmp(b.cameras.sensors[0].chip, "imx582") == 0, "as given");
+	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		int length = snprintf(text, sizeof(text), "darwin-board 1\n%s", bad[i].lines);
+
+		log_forget();
+		CHECK(!opencore_import_text(text, (size_t)length, &b), "%s is taken", bad[i].lines);
+		CHECK(logged(bad[i].said), "%s: the log says why: %s", bad[i].lines, log_text);
+	}
+	/* a text padded with zeros to more than the limit is as long as its letters; one letter past it is too long */
+	static char big[OC_TEXT_MAX + 64];
+
+	memset(big, '\n', sizeof(big));
+	memcpy(big, "darwin-board 1", 14);
+	memset(big + OC_TEXT_MAX, 0, 64);
+	CHECK(opencore_import_text(big, sizeof(big), &b), "%u letters and their padding", OC_TEXT_MAX);
+	big[OC_TEXT_MAX] = '\n';
+	CHECK(!opencore_import_text(big, sizeof(big), &b), "a letter more");
+}
+
+/*
+ * A good text spoilt at random, 20000 times: whatever becomes of it, what is taken keeps to the limits the drivers rely
+ * on, its strings end inside the pool, and the sanitizers find nothing read or written outside (the text is a block of
+ * its own length).
+ */
+static void
+opencore_board_spoilt(void)
+{
+	static const char good[] = "darwin-board 1\nname p\ndescription A phone\nsoc sm1\nfeatures cpufreq-epss adsp\n"
+	    "cpufreq.domain_cores[0] 4\ncpufreq.domain_cores[3] 4\ncamera.mclk_count 8\nlpass.swr_tx_pins[3] 9\n"
+	    "bluetooth.supply_count 1\nbluetooth.supplies[0] ldob1\ncameras.sensor_count 1\ncameras.sensors[0].name w\n"
+	    "cameras.sensors[0].chip imx582\nwifi.supply[2] ldoe2\nimu.sign[1] -1\ngpu.speeds_khz[4] 0x100\n";
+	uint32_t seed = 20261223;
+	unsigned taken = 0;
+
+	for (unsigned round = 0; round < 20000; round++) {
+		size_t length = sizeof(good) - 1;
+		char *text;
+		struct darwin_board b;
+
+		seed = seed * 1103515245u + 12345u;
+		if (seed >> 30 == 0) {
+			length = (seed >> 8) % length + 1;      /* cut short */
+		}
+		text = malloc(length);
+		memcpy(text, good, length);
+		for (unsigned n = (seed >> 16) % 4; n > 0; n--) {
+			seed = seed * 1103515245u + 12345u;
+			text[(seed >> 8) % length] = "0129x[]. \n\t-z\377"[(seed >> 24) % 15];
+		}
+		log_forget();
+		if (opencore_import_text(text, length, &b)) {
+			taken++;
+			CHECK(oc_wrong(&b) == NULL && oc_strings_used <= sizeof(oc_strings), "round %u", round);
+			CHECK(b.name != NULL && b.description != NULL && b.soc != NULL && strlen(b.name) < length, "round %u", round);
+		} else {
+			CHECK(logged("board: the description given"), "round %u: refused without a word", round);
+		}
+		free(text);
+		if (failures) {
+			break;
+		}
+	}
+	CHECK(taken > 2000 && taken < 18000, "%u of 20000 taken: the spoiling spoils neither all nor nothing", taken);
+}
+
 static void
 uefi_dt_synthesis(void)
 {
@@ -433,6 +523,7 @@ main(int argc, char **argv)
 		{ "known_phone", known_phone }, { "every_feature_said", every_feature_said }, { "features_cut_short", features_cut_short }, { "gpu_a642", gpu_a642 }, { "gpu_a642l", gpu_a642l },
 		{ "emulator", emulator }, { "unknown", unknown }, { "unnamed", unnamed }, { "almost_named", almost_named }, { "table", table },
 		{ "opencore_board_import", opencore_board_import }, { "opencore_board_bad_rejected", opencore_board_bad_rejected },
+		{ "opencore_board_limits", opencore_board_limits }, { "opencore_board_spoilt", opencore_board_spoilt },
 		{ "uefi_dt_synthesis", uefi_dt_synthesis },
 	};
 

@@ -903,6 +903,16 @@ logged(const char *text)
 	return found;
 }
 
+/* the log begun again, for a test that asks what one call said */
+void
+log_forget(void)
+{
+	pthread_mutex_lock(&big);
+	log_length = 0;
+	log_text[0] = 0;
+	pthread_mutex_unlock(&big);
+}
+
 /* The device tree as the loader leaves it: /chosen with darwin-board, the test's `board` with its end.
  * A test that sets `board` to NULL has a loader that named none. */
 int

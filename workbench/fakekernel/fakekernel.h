@@ -449,6 +449,7 @@ extern unsigned fake_delay_divisor;     /* a driver's waits are this many times 
 extern const char *boot_args;
 extern const char *board;               /* /chosen/darwin-board; NULL: the loader named none */
 bool logged(const char *text);
+void log_forget(void);         /* ... and the log begun again */
 uint32_t get(const char *name);
 const char *get_string(const char *name);
 void set(const char *name, uint32_t value);
