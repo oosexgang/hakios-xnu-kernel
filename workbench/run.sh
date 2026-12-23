@@ -267,6 +267,12 @@ um_drivers_test() {
 			"$HERE/fakekernel/fakekernel.c" "$WORK/um_drivers_test.wifi.o" "${objects[@]}"
 }
 job "um_drivers_test (host$SANITIZED)" um_drivers_test
+# ... and darwin-gpud's books of the buffers the phone's kgsl has (arch/um/gpud/kgsl_buffers.h)
+kgsl_buffers_test() {
+	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
+		"$HERE/kgsl_buffers_test.cpp" -o "$WORK/kgsl_buffers_test" && "$WORK/kgsl_buffers_test"
+}
+job "kgsl_buffers_test (host${CXX_SANITIZE[0]:+, sanitizers})" kgsl_buffers_test
 
 # plain C without the fake kernel, a scenario a process, on the host under the sanitizers and under qemu-aarch64 as the
 # drivers' tests are, with the maths library: the cameras' picture processor of Darwin's capture device

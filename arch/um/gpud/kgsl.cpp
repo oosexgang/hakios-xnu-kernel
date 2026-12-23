@@ -42,12 +42,12 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 
-#include <map>
 #include <vector>
 
 #define __user
 #include "msm_kgsl.h"
 #include "um_gpu.h"
+#include "kgsl_buffers.h"
 
 /* Mesa's table of Adreno chips, and how far Arcturus Engine has gone with each (arch/um/gpud/arcturus-engine/) */
 #include "arcturus-engine/chip.hpp"
@@ -663,99 +663,24 @@ drain(unsigned int ms)
 
 /* ---- the kernel's buffers ------------------------------------------------------------------------------------ */
 
-struct buffer {
-	uint64_t size;
-	unsigned int id;                /* kgsl's; 0: pages mapped, not yet taken (MAP without LAST so far) */
-	uint32_t runs;                  /* the mappings it was made of */
-};
-std::map<uint64_t, buffer> buffers;     /* by address (with the lock) */
-uint64_t buffer_bytes, mappings;
-
-bool
-in_range(uint64_t address, uint64_t size)
-{
-	return address >= VA_START && size && size <= VA_SIZE && address - VA_START <= VA_SIZE - size &&
-	       !((address | size) & (PAGE - 1));
-}
+/* what kgsl_buffers.h asks for: kgsl's requests, and this program's address space */
+struct buffer_os {
+	int alias(uint64_t phys, uint64_t address, uint64_t bytes) { return ::alias(ram + (phys - ram_phys), address, bytes); }
+	int import(uint64_t address, uint64_t bytes, bool read_only, unsigned int *id)
+	{
+		return ::import(address, bytes, read_only, id);
+	}
+	void release(unsigned int id) { free_object(id); }
+	int fresh(uint64_t address, uint64_t bytes) { return ::fresh(address, bytes); }
+} the_os;
+kgsl_buffers<buffer_os> buffers(the_os, VA_START, VA_SIZE);     /* (with the lock) */
 
 void
 tell_page()
 {
-	uint64_t taken = 0;
-
-	for (auto &b : buffers)
-		taken += b.second.id != 0;
-	page->buffers = taken;
-	page->buffer_bytes = buffer_bytes;
-	page->mappings = mappings;
-}
-
-/* (with the lock) a buffer's pages, runs of the machine's, from offset on; and with last, the buffer taken by kgsl */
-int
-do_map(uint64_t address, uint64_t size, uint64_t offset, uint32_t flags, const umg_kgsl_run *runs, uint32_t n)
-{
-	buffer &b = buffers[address];
-	uint64_t at = offset;
-	int r = 0;
-
-	if (b.id != 0)
-		return -EEXIST;
-	for (uint32_t i = 0; i < n && !r; i++) {
-		const umg_kgsl_run &run = runs[i];
-
-		if (run.phys < ram_phys || run.bytes == 0 || run.bytes > ram_bytes || run.phys - ram_phys > ram_bytes - run.bytes ||
-		    ((run.phys | run.bytes) & (PAGE - 1)) || !in_range(address + at, run.bytes)) {
-			r = -ERANGE;
-			break;
-		}
-		r = alias(ram + (run.phys - ram_phys), address + at, run.bytes);
-		at += run.bytes;
-		b.runs++;
-		mappings++;
-	}
-	if (!r && (flags & UMG_KGSL_LAST)) {
-		if (!in_range(address, size) || at != size)
-			r = -EINVAL;
-		else
-			r = import(address, size, flags & UMG_KGSL_READ_ONLY, &b.id);
-		if (!r) {
-			b.size = size;
-			buffer_bytes += size;
-		}
-	}
-	return r;
-}
-
-/* (with the lock) out of kgsl, and the addresses anonymous again */
-int
-do_unmap(uint64_t address, uint64_t size)
-{
-	auto it = buffers.find(address);
-
-	if (!in_range(address, size))
-		return -ERANGE;
-	if (it != buffers.end()) {
-		if (it->second.id != 0) {
-			free_object(it->second.id);
-			buffer_bytes -= it->second.size;
-			if (it->second.size > size)
-				size = it->second.size;
-		}
-		mappings -= it->second.runs;
-		buffers.erase(it);
-	}
-	return fresh(address, size);
-}
-
-void
-free_all()
-{
-	for (auto &b : buffers)
-		if (b.second.id != 0)
-			free_object(b.second.id);
-	buffers.clear();
-	buffer_bytes = mappings = 0;
-	fresh(VA_START, VA_SIZE);
+	page->buffers = buffers.taken();
+	page->buffer_bytes = buffers.bytes;
+	page->mappings = buffers.mappings;
 }
 
 /* ---- the kernel's calls -------------------------------------------------------------------------------------- */
@@ -774,11 +699,11 @@ serve_call(const umg_msg &m, const uint8_t *data)
 	switch (m.selector) {
 	case UMG_KGSL_MAP:
 		e = m.nscalars < 4 || m.bytes % sizeof(umg_kgsl_run) ? -EINVAL :
-		    do_map(m.a[0], m.a[1], m.a[2], (uint32_t)m.a[3], (const umg_kgsl_run *)data,
+		    buffers.map(m.a[0], m.a[1], m.a[2], (uint32_t)m.a[3], (const umg_kgsl_run *)data,
 			   m.bytes / (uint32_t)sizeof(umg_kgsl_run));
 		break;
 	case UMG_KGSL_UNMAP:
-		e = m.nscalars < 2 ? -EINVAL : do_unmap(m.a[0], m.a[1]);
+		e = m.nscalars < 2 ? -EINVAL : buffers.unmap(m.a[0], m.a[1]);
 		break;
 	case UMG_KGSL_SUBMIT:
 		e = m.nscalars < 2 || m.a[1] > UMG_KGSL_IBS || m.bytes != m.a[1] * sizeof(umg_kgsl_ib) ? -EINVAL :
@@ -787,7 +712,7 @@ serve_call(const umg_msg &m, const uint8_t *data)
 	case UMG_KGSL_STOP:
 		if (drain(1000))
 			say("the kernel is going: %u submissions still pending", pending_count);
-		free_all();
+		buffers.release_all();
 		__atomic_store_n(&page->state, (uint32_t)UMG_KGSL_STOPPED, __ATOMIC_RELEASE);
 		say("the kernel is going: everything of its let go");
 		e = 0;
@@ -1056,6 +981,8 @@ kgsl_start(int ram_fd, void *ram_at, uint64_t phys, uint64_t bytes, int channels
 	ram = (uint8_t *)ram_at;
 	ram_phys = phys;
 	ram_bytes = bytes;
+	buffers.ram_phys = phys;
+	buffers.ram_bytes = bytes;
 	as_uncoherent = getenv("DARWIN_KGSL_UNCOHERENT") != nullptr && strcmp(getenv("DARWIN_KGSL_UNCOHERENT"), "0") != 0;
 	if (open_gpu())
 		return -1;
@@ -1149,7 +1076,7 @@ kgsl_end()
 {
 	pthread_mutex_lock(&lock);
 	drain(1000);
-	free_all();
+	buffers.release_all();
 	if (skip_save_restore_was == 1)
 		set_skip_save_restore("1");
 	say("done: %u submissions timed, the GPU at work %" PRIu64 " ms; retired on average %" PRIu64 " us after they were "
