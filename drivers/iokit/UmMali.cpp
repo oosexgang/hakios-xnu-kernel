@@ -1077,7 +1077,7 @@ DarwinMaliUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 		break;
 	case kDarwinMaliStatus:
 		IOLockLock(gMaliLock);
-		ret = status(&r.status);
+		ret = fClosed ? kIOReturnNotOpen : status(&r.status);
 		IOLockUnlock(gMaliLock);
 		break;
 	case kDarwinMaliUpload:
