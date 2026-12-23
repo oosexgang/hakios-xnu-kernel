@@ -546,7 +546,7 @@ UmGpuUserClient::surfaceWrites(IOExternalMethodArguments * args)
 		memcpy(words, args->structureInput, size);
 	}
 	const uint64_t count = words[2];
-	if (size != (3 + 2 * count) * sizeof(uint64_t)) {
+	if (count > (kUmGpuWritesWords - 3) / 2 || size != (3 + 2 * count) * sizeof(uint64_t)) {
 		return kIOReturnBadArgument;
 	}
 	/* (first, the writes that have waited too long: a buffer whose retire never came) */
