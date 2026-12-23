@@ -1593,7 +1593,11 @@ xattr_set(struct apfs_wvol *v, uint64_t id, const char *name, const void *data, 
 	if (xrec_get(v, key, klen, old) == 0 && (old->flags & APFS_XATTR_DATA_STREAM)) {
 		err = xstream_free(v, &old->xs);
 	}
-	if (err == 0 && len <= APFS_XATTR_MAX_EMBEDDED_SIZE) {
+	/*
+	 * A resource fork is a stream however short it is: Apple's fsck_apfs calls an embedded one damage ("expected to be
+	 * stream based"). An empty one has no block to be a stream of.
+	 */
+	if (err == 0 && len <= APFS_XATTR_MAX_EMBEDDED_SIZE && (len == 0 || strcmp(name, "com.apple.ResourceFork") != 0)) {
 		uint16_t f = (uint16_t)(flags | APFS_XATTR_DATA_EMBEDDED), l = (uint16_t)len;
 
 		memcpy(val, &f, 2);
