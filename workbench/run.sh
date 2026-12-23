@@ -193,8 +193,9 @@ scenarios() {
 		echo "FAIL: $(basename "$binary") lists no scenario"
 		failed=1
 	fi
+	# (-k: a qemu-aarch64 whose program faults over and over again does not end on SIGTERM)
 	for scenario in $list; do
-		timeout 120 $runner "$binary" "$scenario" || { echo "FAIL: $(basename "$binary") $scenario"; failed=1; }
+		timeout -k 10 120 $runner "$binary" "$scenario" || { echo "FAIL: $(basename "$binary") $scenario"; failed=1; }
 	done
 }
 # built by the command given (which is told where to), then each of its scenarios: scenario_test RUNNER NAME COMPILER ARGUMENTS...
@@ -222,14 +223,57 @@ done
 
 # plain C without the fake kernel, a scenario a process, on the host under the sanitizers and under qemu-aarch64 as the
 # drivers' tests are, with the maths library: the cameras' picture processor of Darwin's capture device
-# (components/camera/src/camera_isp.c) as libdarwin-media builds it, and the WPA2 handshake of the Wi-Fi driver's object
-# (kernel/lx/src/lx_wpa.c), which needs nothing of the kernel's outside it
+# (components/camera/src/camera_isp.c) as libdarwin-media builds it, the WPA2 handshake of the Wi-Fi driver's object
+# (kernel/lx/src/lx_wpa.c), which needs nothing of the kernel's outside it, and the kernel's pixels in an fbdev
+# framebuffer's format (arch/um/host/fbpixel.h)
 PLAIN_FLAGS=(-std=gnu11 -Wall -Wextra -Werror -O2 -pthread)
-for test in camera_isp_test lx_wpa_test; do
+for test in camera_isp_test lx_wpa_test fbpixel_test; do
 	job "$test (host$SANITIZED)" scenario_test "" "$test" "$CC" "${PLAIN_FLAGS[@]}" "${SANITIZE[@]}" "$HERE/$test.c"
 	[ -z "$AARCH64" ] || job "$test (aarch64, qemu-aarch64)" scenario_test qemu-aarch64 "$test.a64" \
 		aarch64-linux-gnu-gcc -static "${PLAIN_FLAGS[@]}" "$HERE/$test.c"
 done
+
+# arch/um, the GSI's kernel, on an ARMv8.0 processor (a Cortex-A53 or A73): the LSE and RCpc instructions the stub does
+# when they trap (arch/um/stub/a64v80.h), its half-precision arithmetic, FMLAL, FCMA, dot product, RDM, SHA-512 and SHA-3
+# (a64fp16.h, a64simd.h: compiled by clang as the stub is, whose FP inside -mgeneral-regs-only GCC refuses), the kernel's
+# atomics (arch/um/kernel/um_atomics.s, its Mach-O names made ELF's and assembled by clang, the kernel's assembler), its ID
+# registers on a Linux before 4.11 (um_idregs.h) and the trampolines it puts in the shared cache's place of LSE's, LRCPC2's
+# and FJCVTZS's instructions and of the Cortex-A53's errata 843419 and 835769 (um_lse.h).
+# Built for aarch64 Linux and run under qemu-aarch64: as an ARMv8.0 core (-cpu cortex-a53), where the instructions trap,
+# and as one that has them (-cpu max). um_test NAME CPU...
+UM_TESTS="a64v80_test a64simd_test um_atomics_test um_lse_test um_jscvt_test um_fp16_test um_a53_test um_objc_test um_idregs_test"
+um_test() {
+	local name=$1 cpu; shift
+	local source=("$HERE/$name.c") flags=(-static -std=gnu11 -Wall -Wextra -Werror -O2 -pthread)
+	case $name in
+	um_atomics_test)
+		sed -E -e 's/___aarch64_/um_aarch64_/g' -e 's/(adrp[[:space:]]+x16, [A-Za-z0-9_]+)@PAGE$/\1/' \
+			-e 's/\[x16, ([A-Za-z0-9_]+)@PAGEOFF\]/[x16, :lo12:\1]/' "$HERE/../arch/um/kernel/um_atomics.s" > "$WORK/um_atomics.S"
+		clang --target=aarch64-linux-gnu -c "$WORK/um_atomics.S" -o "$WORK/um_atomics.o" || return 1
+		source+=("$WORK/um_atomics.o") ;;
+	a64v80_test) flags+=(-mgeneral-regs-only -mno-outline-atomics) ;;
+	a64simd_test)
+		clang --target=aarch64-linux-gnu -std=gnu11 -Wall -Wextra -Werror -O2 -mgeneral-regs-only -mno-outline-atomics \
+			-c "$HERE/$name.c" -o "$WORK/$name.o" || return 1
+		source=("$WORK/$name.o") ;;
+	esac
+	aarch64-linux-gnu-gcc "${flags[@]}" "${source[@]}" -o "$WORK/$name.a64" -lm || return 1
+	for cpu in "$@"; do
+		echo "-- qemu-aarch64 -cpu $cpu"
+		scenarios "$QEMU_A64 -cpu $cpu" "$WORK/$name.a64"
+	done
+}
+QEMU_A64=$(command -v qemu-aarch64 || command -v qemu-aarch64-static || true)
+if command -v aarch64-linux-gnu-gcc > /dev/null && command -v clang > /dev/null && [ -n "$QEMU_A64" ]; then
+	for test in $UM_TESTS; do
+		# (the ID registers the kernel makes of AT_HWCAP where Linux does not answer them, against processors that do)
+		cpus=(cortex-a53 max)
+		[ "$test" != um_idregs_test ] || cpus=(cortex-a53 cortex-a57 cortex-a55 cortex-a76 neoverse-n1 a64fx cortex-a710 max)
+		job "$test (aarch64, qemu-aarch64)" um_test "$test" "${cpus[@]}"
+	done
+else
+	echo "== (no aarch64-linux-gnu-gcc, clang or qemu-aarch64: arch/um's tests are left out: $UM_TESTS)"
+fi
 
 # the layer under the Wi-Fi driver (kernel/lx/src/lx_base.c): its work, timers, waits and memory on the host's threads, under
 # the sanitizers. The headers of FreeBSD's and LinuxKPI's it includes are empty files of the same names here, made from the
