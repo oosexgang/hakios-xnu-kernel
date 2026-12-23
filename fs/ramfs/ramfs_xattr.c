@@ -29,27 +29,41 @@ ramfs_getxattr(struct vnop_getxattr_args *ap)
 	struct ramfs_mount *rm = node->rn_mount;
 	struct ramfs_xattr *xa;
 	void *copy = NULL;
-	size_t size = 0;
+	size_t size = 0, room = 0;
 	int error = 0;
 
-	lck_mtx_lock(&rm->rm_lock);
-	xa = ramfs_xattr_find(node, ap->a_name);
-	if (xa == NULL) {
-		error = ENOATTR;
-	} else {
+	/*
+	 * Copied out after the lock is dropped: the attribute may be replaced meanwhile. The copy's memory is asked for
+	 * without the lock too, waiting: what does not wait is never given more than KHEAP_MAX_SIZE (32 KB), and an
+	 * attribute may be 16 MB. It is looked for again after that, and may have grown.
+	 */
+	for (;;) {
+		lck_mtx_lock(&rm->rm_lock);
+		xa = ramfs_xattr_find(node, ap->a_name);
+		if (xa == NULL) {
+			error = ENOATTR;
+			break;
+		}
 		size = xa->rx_size;
-		if (ap->a_uio != NULL) {
-			if ((size_t)uio_resid(ap->a_uio) < size) {
-				error = ERANGE;
-			} else if (size != 0) {
-				/* copied out after the lock is dropped: the attribute may be replaced meanwhile */
-				copy = kalloc_data(size, Z_NOWAIT);
-				if (copy == NULL) {
-					error = ENOMEM;
-				} else {
-					memcpy(copy, xa->rx_data, size);
-				}
-			}
+		if (ap->a_uio == NULL || size == 0) {
+			break;
+		}
+		if ((size_t)uio_resid(ap->a_uio) < size) {
+			error = ERANGE;
+			break;
+		}
+		if (size <= room) {
+			memcpy(copy, xa->rx_data, size);
+			break;
+		}
+		lck_mtx_unlock(&rm->rm_lock);
+		if (copy != NULL) {
+			kfree_data(copy, room);
+		}
+		room = size;
+		copy = kalloc_data(room, Z_WAITOK);
+		if (copy == NULL) {
+			return ENOMEM;
 		}
 	}
 	lck_mtx_unlock(&rm->rm_lock);
@@ -57,12 +71,12 @@ ramfs_getxattr(struct vnop_getxattr_args *ap)
 	if (!error) {
 		if (ap->a_uio == NULL) {
 			*ap->a_size = size;
-		} else if (copy != NULL) {
+		} else if (size != 0) {
 			error = uiomove(copy, (int)size, ap->a_uio);
 		}
 	}
 	if (copy != NULL) {
-		kfree_data(copy, size);
+		kfree_data(copy, room);
 	}
 	return error;
 }
@@ -166,7 +180,7 @@ ramfs_removexattr(struct vnop_removexattr_args *ap)
 	return 0;
 }
 
-/* The names, each with its terminator, one after another. */
+/* The names, each with its terminator, one after another (their copy made as a value's is, above). */
 int
 ramfs_listxattr(struct vnop_listxattr_args *ap)
 {
@@ -174,23 +188,39 @@ ramfs_listxattr(struct vnop_listxattr_args *ap)
 	struct ramfs_mount *rm = node->rn_mount;
 	struct ramfs_xattr *xa;
 	char *copy = NULL;
-	size_t total = 0, at = 0;
+	size_t total, room = 0;
 	int error = 0;
 
-	lck_mtx_lock(&rm->rm_lock);
-	TAILQ_FOREACH(xa, &node->rn_xattrs, rx_link) {
-		total += xa->rx_namelen + 1;
-	}
-	if (ap->a_uio != NULL && total != 0) {
+	for (;;) {
+		lck_mtx_lock(&rm->rm_lock);
+		total = 0;
+		TAILQ_FOREACH(xa, &node->rn_xattrs, rx_link) {
+			total += xa->rx_namelen + 1;
+		}
+		if (ap->a_uio == NULL || total == 0) {
+			break;
+		}
 		if ((size_t)uio_resid(ap->a_uio) < total) {
 			error = ERANGE;
-		} else if ((copy = kalloc_data(total, Z_NOWAIT)) == NULL) {
-			error = ENOMEM;
-		} else {
+			break;
+		}
+		if (total <= room) {
+			size_t at = 0;
+
 			TAILQ_FOREACH(xa, &node->rn_xattrs, rx_link) {
 				memcpy(copy + at, xa->rx_name, xa->rx_namelen + 1);
 				at += xa->rx_namelen + 1;
 			}
+			break;
+		}
+		lck_mtx_unlock(&rm->rm_lock);
+		if (copy != NULL) {
+			kfree_data(copy, room);
+		}
+		room = total;
+		copy = kalloc_data(room, Z_WAITOK);
+		if (copy == NULL) {
+			return ENOMEM;
 		}
 	}
 	lck_mtx_unlock(&rm->rm_lock);
@@ -198,12 +228,12 @@ ramfs_listxattr(struct vnop_listxattr_args *ap)
 	if (!error) {
 		if (ap->a_uio == NULL) {
 			*ap->a_size = total;
-		} else if (copy != NULL) {
+		} else if (total != 0) {
 			error = uiomove(copy, (int)total, ap->a_uio);
 		}
 	}
 	if (copy != NULL) {
-		kfree_data(copy, total);
+		kfree_data(copy, room);
 	}
 	return error;
 }
