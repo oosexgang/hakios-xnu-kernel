@@ -38,8 +38,8 @@ UM=$HERE/../kernel
 OUT=$(mkdir -p "${1:-$HERE/build}" && cd "${1:-$HERE/build}" && pwd)
 
 "$CC" --target=aarch64-linux-android29 -static -O2 -g -Wall -Wextra -Wno-unused-parameter -fno-stack-protector \
-	-I "$UM" -DUMK_BUILT="$(date +%s)" -o "$OUT/umk" "$HERE/launcher.c" "$HERE/display.c" "$HERE/input.c" \
-	"$HERE/tree.c" "$HERE/image.c" "$HERE/fault.c" "$HERE/clock.c" "$HERE/screen.c" "$HERE/say.c" "$HERE/thermal.c"
+	-I "$UM" -DUMK_BUILT="$(date +%s)" -o "$OUT/umk" \
+	"$HERE/"{launcher,hosts,tree,image,fault,display,screen,input,clock,thermal,say}.c
 
 "$CC" --target=aarch64-linux-android29 -static -O2 -Wall -Wextra -o "$OUT/secilc" "$HERE/../gsi/secilc.c"
 "$CC" --target=aarch64-linux-android29 -static -O2 -Wall -Wextra -o "$OUT/dsuput" "$HERE/../gsi/dsuput.c"

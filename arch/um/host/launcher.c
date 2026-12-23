@@ -57,44 +57,37 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-#include "um_boot.h"
-#include "um_gpu.h"
-#include "um_audio.h"
-#include "um_camera.h"
-#include "um_gnss.h"
-#include "um_sensors.h"
-#include "um_haptic.h"
-#include "um_wifi.h"
-#include <poll.h>
-#include <pthread.h>
-#include <sys/auxv.h>
-#include <sys/prctl.h>
-#include <sys/utsname.h>
-#include <sys/wait.h>
-
 #include "display.h"
 #include "fault.h"
+#include "hosts.h"
 #include "image.h"
 #include "input.h"
 #include "machine.h"
 #include "midr.h"
-#include "screen.h"
 #include "say.h"
+#include "screen.h"
 #include "thermal.h"
+#include "um_boot.h"
+#include "um_gpu.h"
 
 #define PG              16384ULL                /* the kernel's page */
 #define ROUND(x)        (((x) + PG - 1) & ~(PG - 1))
@@ -391,505 +384,6 @@ check_phone(struct display *d)
 		pause();
 	}
 }
-
-/* --- the GPU's host (arch/um/gpud; osfmk/um/um_gpu.h) ------------------------------------------------------ */
-
-/*
- * darwin-gpud started with the machine's memory and its ends of the channels (and the display's memory, which it gives
- * the GPU, where there is any: UM_FD_SCANOUT): what it answers, its region's memfd, becomes UM_FD_GPU. No GPU (and the
- * machine as without one) where it is not there, or it makes no device.
- */
-static void
-gpu_start(const char *gpud, uint64_t ram_size, uint32_t width, uint32_t height, int scanout, int sfshow)
-{
-	int setup[2], ch[UMG_CHANNELS][2];
-
-	if (access(gpud, X_OK) != 0) {
-		say("umk: no GPU: %s: %s\n", gpud, strerror(errno));
-		return;
-	}
-	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, setup) != 0) {
-		say("umk: no GPU: socketpair: %s\n", strerror(errno));
-		return;
-	}
-	/* (the launcher's end out of the way of UM_FD_GPU and the others the kernel is given by number) */
-	const int hi_setup = fcntl(setup[0], F_DUPFD_CLOEXEC, 200);
-	close(setup[0]);
-	setup[0] = hi_setup;
-	for (int i = 0; i < UMG_CHANNELS; i++) {
-		if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ch[i]) != 0) {
-			die("the GPU's channels");
-		}
-		/* (the kernel's ends where the device tree says) */
-		if (dup3(ch[i][0], GPU_CHANNEL_FD + i, O_CLOEXEC) != GPU_CHANNEL_FD + i) {
-			die("the GPU's channels (dup3)");
-		}
-		close(ch[i][0]);
-	}
-	char a_ram[24], a_phys[24], a_bytes[24], a_ch[16], a_w[16], a_h[16], a_scan[16];
-	snprintf(a_ram, sizeof(a_ram), "%d", UM_FD_RAM);
-	snprintf(a_phys, sizeof(a_phys), "0x%llx", (unsigned long long)UM_PHYS_BASE);
-	snprintf(a_bytes, sizeof(a_bytes), "0x%llx", (unsigned long long)ram_size);
-	snprintf(a_ch, sizeof(a_ch), "%d", UMG_CHANNELS);
-	snprintf(a_w, sizeof(a_w), "%u", width);
-	snprintf(a_h, sizeof(a_h), "%u", height);
-	snprintf(a_scan, sizeof(a_scan), "%d", UM_FD_SCANOUT);
-	const pid_t pid = fork();
-	if (pid < 0) {
-		say("umk: no GPU: fork: %s\n", strerror(errno));
-		return;
-	}
-	if (pid == 0) {
-		/* (out of the way first, then where gpud has them: none lands on another's place) */
-		int hi_setup = fcntl(setup[1], F_DUPFD, 400);
-		int hi[UMG_CHANNELS];
-		for (int i = 0; i < UMG_CHANNELS; i++) {
-			hi[i] = fcntl(ch[i][1], F_DUPFD, 400);
-		}
-		/* (and the socket to darwin-sfshow, the layer on SurfaceFlinger, for OpenGL ES's buffers: um_gles.h) */
-		const int hi_sf = sfshow >= 0 ? fcntl(sfshow, F_DUPFD, 400) : -1;
-		if (hi_setup < 0 || dup2(hi_setup, UMG_GPUD_SETUP_FD) != UMG_GPUD_SETUP_FD) {
-			_exit(127);
-		}
-		if (hi_sf >= 0 && dup2(hi_sf, UMG_GPUD_SFSHOW_FD) != UMG_GPUD_SFSHOW_FD) {
-			_exit(127);
-		}
-		for (int i = 0; i < UMG_CHANNELS; i++) {
-			if (hi[i] < 0 || dup2(hi[i], UMG_GPUD_CHANNEL_FD + i) != UMG_GPUD_CHANNEL_FD + i) {
-				_exit(127);
-			}
-		}
-		/* (its own process group: Android's kill of umk's leaves it, which then sees the setup socket end) */
-		setpgid(0, 0);
-		execl(gpud, "darwin-gpud", a_ram, a_phys, a_bytes, a_ch, a_w, a_h, scanout ? a_scan : (char *)NULL, (char *)NULL);
-		_exit(127);
-	}
-	close(setup[1]);
-	for (int i = 0; i < UMG_CHANNELS; i++) {
-		close(ch[i][1]);
-	}
-	/* its answer: the device made (a Vulkan driver's start takes a second or two), or not */
-	struct pollfd pfd = { .fd = setup[0], .events = POLLIN };
-	struct umg_msg m;
-	int rfd = -1;
-	union {
-		struct cmsghdr h;
-		char buf[CMSG_SPACE(sizeof(int))];
-	} cm;
-	struct iovec iov = { .iov_base = &m, .iov_len = sizeof(m) };
-	struct msghdr mh = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = cm.buf, .msg_controllen = sizeof(cm.buf) };
-	if (poll(&pfd, 1, 30000) != 1 || recvmsg(setup[0], &mh, MSG_CMSG_CLOEXEC) != (ssize_t)sizeof(m) ||
-	    m.magic != UMG_MAGIC) {
-		say("umk: no GPU: darwin-gpud did not answer\n");
-		goto none;
-	}
-	struct cmsghdr *h = CMSG_FIRSTHDR(&mh);
-	if (h != NULL && h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS) {
-		memcpy(&rfd, CMSG_DATA(h), sizeof(int));
-	}
-	if (m.op != UMG_HELLO || rfd < 0 || m.a[0] == 0 || m.a[0] > UMG_REGION_MAX || m.a[0] % PG != 0 ||
-	    m.a[2] > UMG_KIND_KBASE) {
-		say("umk: no GPU: darwin-gpud made no device (its log says why)\n");
-		goto none;
-	}
-	/* (every process's: the stub maps the region's pages from it) */
-	if (rfd == UM_FD_GPU) {
-		(void)fcntl(rfd, F_SETFD, 0);
-	} else {
-		if (dup3(rfd, UM_FD_GPU, 0) != UM_FD_GPU) {
-			die("the GPU's region (dup3)");
-		}
-		close(rfd);
-	}
-	machine.gpu_region_size = m.a[0];
-	machine.gpu_kind = (uint32_t)m.a[2];
-	/* (the setup socket stays open, the launcher's, until it ends: gpud then sees its end, and ends too) */
-	say("umk: GPU: darwin-gpud %d, %s, region %llu KB at 0x%llx, wire %llu, %d channels\n", pid,
-	    machine.gpu_kind == UMG_KIND_KGSL ? "the phone's Adreno through kgsl" :
-	    machine.gpu_kind == UMG_KIND_GLES ? "the phone's OpenGL ES" :
-	    machine.gpu_kind == UMG_KIND_KBASE ? "the phone's Mali through kbase" : "reims-vgpu's device",
-	    (unsigned long long)(machine.gpu_region_size >> 10), (unsigned long long)UMG_REGION_PHYS, (unsigned long long)m.a[1],
-	    UMG_CHANNELS);
-	return;
-none:
-	if (rfd >= 0) {
-		close(rfd);
-	}
-	close(setup[0]);
-	kill(pid, SIGKILL);
-	for (int i = 0; i < UMG_CHANNELS; i++) {
-		close(GPU_CHANNEL_FD + i);
-	}
-}
-
-/* --- the vibration motor's host (arch/um/hapticd; osfmk/um/um_haptic.h) ------------------------------------------ */
-
-static int haptic_setup = -1;           /* (the launcher's end of the socket, until darwin-hapticd has answered) */
-static pid_t haptic_pid;
-
-/* darwin-hapticd started with its end of their socket: it looks for the phone's motor while the GPU's host starts */
-static void
-haptic_start(const char *hapticd)
-{
-	int sv[2];
-
-	if (access(hapticd, X_OK) != 0) {
-		say("umk: no vibration: %s: %s\n", hapticd, strerror(errno));
-		return;
-	}
-	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
-		say("umk: no vibration: socketpair: %s\n", strerror(errno));
-		return;
-	}
-	const pid_t pid = fork();
-	if (pid < 0) {
-		say("umk: no vibration: fork: %s\n", strerror(errno));
-		close(sv[0]);
-		close(sv[1]);
-		return;
-	}
-	if (pid == 0) {
-		/* (nothing of the launcher's but stdin, stdout, stderr and its end, which is UMH_HAPTICD_FD) */
-		int hi = fcntl(sv[1], F_DUPFD, 400);
-
-		for (int fd = 3; fd < 400; fd++) {
-			close(fd);
-		}
-		if (hi < 0 || dup2(hi, UMH_HAPTICD_FD) != UMH_HAPTICD_FD) {
-			_exit(127);
-		}
-		close(hi);
-		/* (its own process group, as gpud's: it stops the motor itself once it sees umk's end gone) */
-		setpgid(0, 0);
-		execl(hapticd, "darwin-hapticd", (char *)NULL);
-		_exit(127);
-	}
-	close(sv[1]);
-	haptic_setup = fcntl(sv[0], F_DUPFD_CLOEXEC, 200);
-	close(sv[0]);
-	haptic_pid = pid;
-}
-
-/* --- the sound's host (arch/um/audiod; osfmk/um/um_audio.h) ------------------------------------------------------ */
-
-static int audio_setup = -1;            /* (the launcher's end of the socket, until darwin-audiod has answered) */
-static pid_t audio_pid;
-
-/* darwin-audiod started with its end of their socket; each end may hold a second of sound on its way */
-static void
-audio_start(const char *audiod)
-{
-	const int room = 256 * 1024;
-	int sv[2];
-
-	if (access(audiod, X_OK) != 0) {
-		say("umk: no sound: %s: %s\n", audiod, strerror(errno));
-		return;
-	}
-	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
-		say("umk: no sound: socketpair: %s\n", strerror(errno));
-		return;
-	}
-	(void)setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &room, sizeof(room));
-	(void)setsockopt(sv[1], SOL_SOCKET, SO_SNDBUF, &room, sizeof(room));
-	const pid_t pid = fork();
-	if (pid < 0) {
-		say("umk: no sound: fork: %s\n", strerror(errno));
-		close(sv[0]);
-		close(sv[1]);
-		return;
-	}
-	if (pid == 0) {
-		/* (nothing of the launcher's but stdin, stdout, stderr and its end, which is UMA_AUDIOD_FD) */
-		int hi = fcntl(sv[1], F_DUPFD, 400);
-
-		for (int fd = 3; fd < 400; fd++) {
-			close(fd);
-		}
-		if (hi < 0 || dup2(hi, UMA_AUDIOD_FD) != UMA_AUDIOD_FD) {
-			_exit(127);
-		}
-		close(hi);
-		/* (its own process group, as gpud's: it stops its streams itself once it sees umk's end gone) */
-		setpgid(0, 0);
-		execl(audiod, "darwin-audiod", (char *)NULL);
-		_exit(127);
-	}
-	close(sv[1]);
-	audio_setup = fcntl(sv[0], F_DUPFD_CLOEXEC, 200);
-	close(sv[0]);
-	audio_pid = pid;
-}
-
-/* its answer, at once: what it can do, and the socket the kernel's (AUDIO_FD); or nothing */
-static void
-audio_answer(void)
-{
-	struct pollfd pfd = { .fd = audio_setup, .events = POLLIN };
-	struct uma_msg m;
-
-	if (audio_setup < 0) {
-		return;
-	}
-	if (poll(&pfd, 1, 10000) != 1 || recv(audio_setup, &m, sizeof(m), 0) != (ssize_t)sizeof(m) ||
-	    m.magic != UMA_MAGIC || m.op != UMA_HELLO) {
-		say("umk: no sound: darwin-audiod did not answer\n");
-		kill(audio_pid, SIGKILL);
-	} else if ((m.a[0] & (UMA_CAN_PLAY | UMA_CAN_LISTEN)) == 0) {
-		say("umk: no sound: darwin-audiod can do nothing (its log says why)\n");
-	} else if (dup3(audio_setup, AUDIO_FD, O_CLOEXEC) != AUDIO_FD) {
-		die("the sound's socket (dup3)");
-	} else {
-		machine.audio_can = m.a[0] & (UMA_CAN_PLAY | UMA_CAN_LISTEN);
-		say("umk: sound: darwin-audiod %d%s%s, through Android's AAudio\n", audio_pid,
-		    (machine.audio_can & UMA_CAN_PLAY) ? ", plays" : "", (machine.audio_can & UMA_CAN_LISTEN) ? ", listens" : "");
-	}
-	close(audio_setup);
-	audio_setup = -1;
-}
-
-/* --- the GNSS receiver's host (arch/um/gnssd; osfmk/um/um_gnss.h) ------------------------------------------------- */
-
-/*
- * A host in Java -- darwin-gnssd, darwin-sensord: run by app_process with CLASSPATH its dex, as root (the HALs' callbacks
- * come to it through binder and hwbinder) -- with its end of their socket on fd 3; the kernel is given the other
- * (kernel_fd) at once: what the host found, it says later (its HELLO). 1, or 0 where it could not be started.
- */
-static int
-java_start(const char *what, const char *dex, const char *class_name, int kernel_fd)
-{
-	extern char **environ;
-	int sv[2];
-
-	if (access(dex, R_OK) != 0 || access("/system/bin/app_process", X_OK) != 0) {
-		say("umk: no %s: %s or app_process is not there\n", what, dex);
-		return 0;
-	}
-	size_t nenv = 0;
-	while (environ[nenv] != NULL) {
-		nenv++;
-	}
-	char **envp = calloc(nenv + 2, sizeof(*envp));
-	char *cp = malloc(strlen(dex) + 16);
-	if (envp == NULL || cp == NULL || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
-		say("umk: no %s: %s\n", what, strerror(errno));
-		free(envp);
-		free(cp);
-		return 0;
-	}
-	snprintf(cp, strlen(dex) + 16, "CLASSPATH=%s", dex);
-	size_t k = 0;
-	for (size_t i = 0; i < nenv; i++) {
-		if (strncmp(environ[i], "CLASSPATH=", 10) != 0) {
-			envp[k++] = environ[i];
-		}
-	}
-	envp[k++] = cp;
-	envp[k] = NULL;
-	char *const argv[] = { "app_process", "/system/bin", (char *)class_name, NULL };
-	const pid_t pid = fork();
-	if (pid < 0) {
-		say("umk: no %s: fork: %s\n", what, strerror(errno));
-		close(sv[0]);
-		close(sv[1]);
-		free(envp);
-		free(cp);
-		return 0;
-	}
-	if (pid == 0) {
-		int hi = fcntl(sv[1], F_DUPFD, 400);
-		sigset_t none;
-
-		sigemptyset(&none);
-		sigprocmask(SIG_SETMASK, &none, NULL);
-		for (int fd = 3; fd < 400; fd++) {
-			close(fd);
-		}
-		if (hi < 0 || dup2(hi, 3) != 3) {
-			_exit(127);
-		}
-		close(hi);
-		setpgid(0, 0);
-		execve("/system/bin/app_process", argv, envp);
-		_exit(127);
-	}
-	free(envp);
-	free(cp);
-	close(sv[1]);
-	if (dup3(sv[0], kernel_fd, O_CLOEXEC) != kernel_fd) {
-		die("a Java host's socket (dup3)");
-	}
-	close(sv[0]);
-	say("umk: %s: %s %d\n", what, class_name, pid);
-	return 1;
-}
-
-/* --- the cameras' host (arch/um/camerad; osfmk/um/um_camera.h) ---------------------------------------------------- */
-
-static int camera_setup = -1, camera_mem = -1;
-static pid_t camera_pid;
-
-/* darwin-camerad started with its end of their socket and the pictures' memfd, which the kernel maps too */
-static void
-camera_start(const char *camerad)
-{
-	int sv[2];
-
-	if (access(camerad, X_OK) != 0) {
-		say("umk: no cameras: %s: %s\n", camerad, strerror(errno));
-		return;
-	}
-	/* (out of the way of UM_FD_GPU and the rest, which are placed by number before camera_answer() takes this: at a low
-	 * number it was the GPU's region's place, taken over by it, and then closed as this) */
-	const int made = (int)syscall(SYS_memfd_create, "darwin-camera", 1u /* MFD_CLOEXEC */);
-	camera_mem = made >= 0 ? fcntl(made, F_DUPFD_CLOEXEC, 200) : -1;
-	if (made >= 0) {
-		close(made);
-	}
-	if (camera_mem < 0 || ftruncate(camera_mem, (off_t)UMC_MEM_BYTES) != 0) {
-		say("umk: no cameras: the pictures' memfd: %s\n", strerror(errno));
-		return;
-	}
-	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
-		say("umk: no cameras: socketpair: %s\n", strerror(errno));
-		return;
-	}
-	const pid_t pid = fork();
-	if (pid < 0) {
-		say("umk: no cameras: fork: %s\n", strerror(errno));
-		close(sv[0]);
-		close(sv[1]);
-		return;
-	}
-	if (pid == 0) {
-		/* (nothing of the launcher's but stdin, stdout, stderr, its end (UMC_CAMERAD_FD) and the memfd (UMC_MEM_FD)) */
-		int hi = fcntl(sv[1], F_DUPFD, 400), mem = fcntl(camera_mem, F_DUPFD, 401);
-
-		for (int fd = 3; fd < 400; fd++) {
-			close(fd);
-		}
-		if (hi < 0 || mem < 0 || dup2(hi, UMC_CAMERAD_FD) != UMC_CAMERAD_FD || dup2(mem, UMC_MEM_FD) != UMC_MEM_FD) {
-			_exit(127);
-		}
-		close(hi);
-		close(mem);
-		/* (its own process group, as gpud's: it closes the camera itself once it sees umk's end gone) */
-		setpgid(0, 0);
-		execl(camerad, "darwin-camerad", (char *)NULL);
-		_exit(127);
-	}
-	close(sv[1]);
-	camera_setup = fcntl(sv[0], F_DUPFD_CLOEXEC, 200);
-	close(sv[0]);
-	camera_pid = pid;
-}
-
-/* its answer, at once (which cameras there are it tells the kernel itself): the socket and the memfd the kernel's */
-static void
-camera_answer(void)
-{
-	struct pollfd pfd = { .fd = camera_setup, .events = POLLIN };
-	struct umc_msg m;
-
-	if (camera_setup < 0) {
-		return;
-	}
-	if (poll(&pfd, 1, 10000) != 1 || recv(camera_setup, &m, sizeof(m), 0) != (ssize_t)sizeof(m) ||
-	    m.magic != UMC_MAGIC || m.op != UMC_HELLO) {
-		say("umk: no cameras: darwin-camerad did not answer\n");
-		kill(camera_pid, SIGKILL);
-	} else if (dup3(camera_setup, CAMERA_FD, O_CLOEXEC) != CAMERA_FD ||
-	    dup3(camera_mem, CAMERA_MEM_FD, O_CLOEXEC) != CAMERA_MEM_FD) {
-		die("the cameras' socket and memfd (dup3)");
-	} else {
-		machine.camera_given = true;
-		say("umk: cameras: darwin-camerad %d, through Android's camera NDK\n", camera_pid);
-	}
-	close(camera_setup);
-	close(camera_mem);
-	camera_setup = camera_mem = -1;
-}
-
-/*
- * darwin-wifid started with its end of their socket, the kernel given the other (WIFI_FD) at once: the radio takes
- * seconds to come up, and darwin-wifid tells the kernel itself when it has (UMW_READY), or that there is none.
- */
-static void
-wifi_start(const char *wifid)
-{
-	int sv[2];
-
-	if (access(wifid, X_OK) != 0) {
-		say("umk: no Wi-Fi: %s: %s\n", wifid, strerror(errno));
-		return;
-	}
-	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
-		say("umk: no Wi-Fi: socketpair: %s\n", strerror(errno));
-		return;
-	}
-	const pid_t pid = fork();
-	if (pid < 0) {
-		say("umk: no Wi-Fi: fork: %s\n", strerror(errno));
-		close(sv[0]);
-		close(sv[1]);
-		return;
-	}
-	if (pid == 0) {
-		/* (nothing of the launcher's but stdin, stdout, stderr and its end, which is UMW_WIFID_FD) */
-		int hi = fcntl(sv[1], F_DUPFD, 400);
-
-		for (int fd = 3; fd < 400; fd++) {
-			close(fd);
-		}
-		if (hi < 0 || dup2(hi, UMW_WIFID_FD) != UMW_WIFID_FD) {
-			_exit(127);
-		}
-		close(hi);
-		/* (its own process group: it stops its wpa_supplicant itself once it sees umk's end gone) */
-		setpgid(0, 0);
-		execl(wifid, "darwin-wifid", (char *)NULL);
-		_exit(127);
-	}
-	close(sv[1]);
-	if (dup3(sv[0], WIFI_FD, O_CLOEXEC) != WIFI_FD) {
-		say("umk: no Wi-Fi: dup3: %s\n", strerror(errno));
-		kill(pid, SIGKILL);
-	} else {
-		machine.wifi_given = true;
-		say("umk: Wi-Fi: darwin-wifid %d brings the radio up\n", pid);
-	}
-	close(sv[0]);
-}
-
-/* its answer (the HAL it waits for a few seconds at most): the motor, and the socket the kernel's (HAPTIC_FD); or none */
-static void
-haptic_answer(void)
-{
-	static const char *const by[] = UMH_BY_NAMES;
-	struct pollfd pfd = { .fd = haptic_setup, .events = POLLIN };
-	struct umh_msg m;
-
-	if (haptic_setup < 0) {
-		return;
-	}
-	if (poll(&pfd, 1, 10000) != 1 || recv(haptic_setup, &m, sizeof(m), 0) != (ssize_t)sizeof(m) ||
-	    m.magic != UMH_MAGIC || m.op != UMH_HELLO) {
-		say("umk: no vibration: darwin-hapticd did not answer\n");
-		kill(haptic_pid, SIGKILL);
-	} else if (m.a[0] == UMH_BY_NONE || m.a[0] > UMH_BY_TIMED) {
-		say("umk: no vibration: darwin-hapticd found no motor (its log says why)\n");
-	} else if (dup3(haptic_setup, HAPTIC_FD, O_CLOEXEC) != HAPTIC_FD) {
-		die("the motor's socket (dup3)");
-	} else {
-		machine.haptic_by = (int)m.a[0];
-		say("umk: vibration: darwin-hapticd %d, by %s%s%s\n", haptic_pid, by[machine.haptic_by],
-		    (m.a[1] & UMH_CAN_EFFECTS) ? ", taps its own effects" : "",
-		    (m.a[1] & UMH_CAN_STRENGTH) ? ", strength following Darwin's" : "");
-	}
-	close(haptic_setup);
-	haptic_setup = -1;
-}
-
 
 /* ARG ("NAME=VALUE") at the end of the boot-args LINE, AT long, unless they have a NAME= already; false: no room */
 static bool
@@ -1218,6 +712,9 @@ main(int argc, char **argv)
 	const int panel = drm != NULL && (strcmp(drm, "sf") == 0 ? display_open(&disp, NULL, DISPLAY_SF) :
 	    display_open(&disp, sf_first ? "/dev/dri/card0" : drm,
 	    DISPLAY_DRM | DISPLAY_SF | DISPLAY_FBDEV | (sf_first ? DISPLAY_SF_FIRST : 0))) == 0;
+	machine.ram_size = ram_size;
+	machine.ncpus = ncpus;
+	machine.timebase = counter_frequency();
 	if (check_phone(panel ? &disp : NULL) != 0) {
 		return 1;
 	}
@@ -1330,7 +827,7 @@ main(int argc, char **argv)
 			    argv[0]);
 			wifid = wifid_path;
 		}
-		wifi_start(wifid);
+		wifi_start(&machine, wifid);
 	}
 	/*
 	 * The display's memory (um_boot.h's struct um_display), before the GPU's host, which gives it the GPU too: room for
@@ -1377,7 +874,7 @@ main(int argc, char **argv)
 			    argv[0]);
 			gpud = gpud_path;
 		}
-		gpu_start(gpud, ram_size, fb_width, fb_height, scan_bytes != 0, panel && disp.sf ? disp.sf_gpu : -1);
+		gpu_start(&machine, gpud, fb_width, fb_height, scan_bytes != 0, panel && disp.sf ? disp.sf_gpu : -1);
 	}
 	/* (the socket between gpud and the layer: gpud's now, where its GPU is OpenGL ES; of no use otherwise) */
 	if (panel && disp.sf && disp.sf_gpu >= 0) {
@@ -1397,16 +894,13 @@ main(int argc, char **argv)
 		say("umk: display: its memory given back: %s, the frames are copied\n",
 		    machine.gpu_region_size == 0 ? "no GPU" : "the GPU's frames are buffers of their own");
 	}
-	haptic_answer();
-	audio_answer();
-	camera_answer();
+	haptic_answer(&machine);
+	audio_answer(&machine);
+	camera_answer(&machine);
 	/* who the machine is: the iPhone (-I) and this unit */
 	size_t identity_size = 0;
 	uint8_t *identity_blob = identity != NULL ? read_file(identity, &identity_size) : NULL;
 	tree_identity(identity_blob, (uint32_t)identity_size, argc - optind - 1, argv + optind + 1);
-	machine.ram_size = ram_size;
-	machine.ncpus = ncpus;
-	machine.timebase = counter_frequency();
 	uint32_t dt_len = tree_build(&machine, PHYSMAP(dt_va), 1 << 20);
 	if (ramdisk == NULL && ramdisk1 == NULL) {
 		top_va = ROUND(dt_va + dt_len);
