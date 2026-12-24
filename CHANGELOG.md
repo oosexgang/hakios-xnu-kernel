@@ -16,7 +16,8 @@ tags yet, so the current work is one section.
   image, the kernel, Android's side, the GPU, iOS out of your IPSW, the image), says beforehand what each still needs, and
   takes any layer from another build. A whole image has been built from this tree, on a Mac, and `gsi/build.sh verify` reads
   one back and compares it with what went in; **no phone has booted one yet**. All of it is in `gsi/`, under names of its own: in hakios-gsi they begin with `um`,
-  and boot arguments, `/dev` names and images of the one are not the other's. ([gsi.md](Documentation/gsi.md), [gsi-internals.md](Documentation/gsi-internals.md))
+  and boot arguments, `/dev` names and images of the one are not the other's. ([gsi.md](Documentation/gsi.md), [gsi-internals.md](Documentation/gsi-internals.md)) `gsi/install.sh`
+  looks a phone over adb over, says all that stands in the way, puts the image there, starts it and fetches its logs.
 
 - **PVRTC textures look as they do on an iPhone.** Older games and apps keep their pictures so, and this GPU does not read
   them: the engine decodes them. At 2 bits a pixel one of the format's ways to store a block was only

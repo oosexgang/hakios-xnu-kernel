@@ -74,6 +74,24 @@ build/gsi/
 Layer 4 works in `4-darwin/ios/`, a directory of links to the unpacked IPSW. A phone's own images beside the IPSW stay as
 they are.
 
+## Onto a phone
+
+Where `/data` is on device-mapper, as stock firmware has it, DSU Sideloader installs the image. Where it is not, or a computer
+is at hand:
+
+```sh
+gsi/install.sh check         # what the phone is and what stands in the way, all of it at once; only reads
+gsi/install.sh put           # the same check, then the image, compared by its SHA-256 with what arrived; no reboot
+gsi/install.sh boot          # the GSI, once; the reboot after it is the phone's own system
+gsi/install.sh logs DIR      # while the GSI runs: all its logs. Back in the phone's own system: the kernel's
+gsi/install.sh remove        # the GSI and its data off the phone
+```
+
+It needs root on the phone and an unlocked bootloader. The room on `/data` is the image's (9.2 GB), 4 GB for iOS
+(`USERDATA_MB`), and what must stay free: a twentieth of `/data`, 2 GB at least; some 19 GB on a phone of 128. It writes files
+in `/data/gsi` and `/metadata/gsi` and no partition the phone boots from. The script has been run against a stand-in for a
+phone only.
+
 ## Where the code is
 
 | Where | What |
@@ -85,6 +103,7 @@ they are.
 | `gsi/image/mkgsi.sh`, `mkroot.sh` | Google's image changed; our small image made the GSI's |
 | `gsi/image/verify.py` | A finished image compared with what went into it |
 | `gsi/image/start.sh`, `darwin.rc`, `darwin.cil`, `secilc.c`, `klog.c` | What runs on the phone at boot |
+| `gsi/install.sh` | The image onto a phone over adb, by `dsuput`: the check before, the logs after |
 | `gsi/image/dsuput.c` | Installs the image where gsid will not ([gsi-internals.md](gsi-internals.md#without-gsid-dsuput)) |
 | `gsi/sdk.sh` | Finds the NDK and the SDK, on Linux and on a Mac |
 | `gsi/kernel/`, `drivers/`, `iokit/`, `pexpert/`, `config/` | Layer 1's own code; the rest of it is the kernel every phone has |

@@ -1358,7 +1358,8 @@ a phone without what it must have has it said on the panel, and darwin-launcher 
 gsid maps its images through device-mapper on `/data` and refuses a `/data` that is not on it (redwood's firmware:
 "Cannot map image: /data must be mounted on top of device-mapper"). First-stage init does not need that: it maps
 DSU's images from `/metadata/gsi/dsu` itself. `dsuput` (`dsuput.c`, run as root on the phone's own system) writes
-what gsid would, through the file system -- on an unencrypted `/data` the same bytes on the disk:
+what gsid would, through the file system -- on an unencrypted `/data` the same bytes on the disk. `gsi/install.sh`
+([gsi.md](gsi.md#onto-a-phone)) looks at the phone first and then does this:
 
 ```
 adb push OUT/dsuput /data/local/tmp/

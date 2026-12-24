@@ -150,6 +150,7 @@ job "qemu_helpers_test (what the QEMU boot test judges with (workbench/tone_in_w
 job "uapi_test (what the kernel says to programs, include/uapi)" python uapi_test
 job "bootargs_test (boot-args reference (tools/bootargs.py))" python bootargs_test
 job "gsi_layers_test (the GSI's layered build, gsi/build.sh and gsi/image/mkgsi.sh)" python gsi_layers_test
+job "gsi_install_test (the GSI onto a phone, gsi/install.sh)" python gsi_install_test
 
 job "porting_test (Documentation/porting.md on a made-up phone)" "$HERE/porting_test.sh"
 

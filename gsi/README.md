@@ -9,6 +9,7 @@ How to build an image: [Documentation/gsi.md](../Documentation/gsi.md). How it w
 | Here | Where it runs, or goes | What |
 | --- | --- | --- |
 | `build.sh`, `layers/`, `files.list`, `sdk.sh` | the computer that builds | The image, a layer at a time: `build.sh list`, `check`, or a layer's name. `../build.config.gsi` is its configuration |
+| `install.sh` | that computer, over adb | The image onto a phone: `check`, `put`, `boot`, `logs`, `remove` |
 | `kernel/` | `osfmk/gsi/` in the kernel's tree | What takes the machine's place: processors, interrupts, memory, processes, over Linux's threads, signals and mappings |
 | `drivers/` | `bsd/dev/gsi/` | The devices: disks, touch, sound, cameras, sensors, positions, Wi-Fi, Bluetooth, the battery, the GPU's memory |
 | `iokit/` | `iokit/Kernel/` | The GPU's service for Metal, and a Mali's |

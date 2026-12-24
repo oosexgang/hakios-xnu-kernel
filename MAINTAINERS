@@ -32,6 +32,7 @@ T:	workbench/gsi_display_test.c
 T:	workbench/fakelinux/
 T:	workbench/gsi_kept.h
 T:	workbench/gsi_layers_test.py
+T:	workbench/gsi_install_test.py
 T:	workbench/fbpixel_test.c
 T:	workbench/a64v80_test.c
 T:	workbench/a64simd_test.c
