@@ -530,6 +530,10 @@ public final class Btd {
 		} else {
 			say("no Bluetooth HAL (neither AIDL nor HIDL): no controller");
 		}
+		if (status == UMB_HAL_FAILED) {
+			/* (its controller may be on, its firmware half loaded: nobody else will switch it off) */
+			hal.close();
+		}
 		hello(status, status == UMB_OK ? hal.version() : 0);
 
 		if (testing) {
