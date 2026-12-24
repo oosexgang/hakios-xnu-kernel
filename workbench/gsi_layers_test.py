@@ -180,6 +180,15 @@ class Layers(unittest.TestCase):
         named = {r[1] for r in table()}
         self.assertEqual(host - named, {'dsuput'}, 'made, and not in files.list (dsuput: run on the phone\'s own Android)')
 
+    def test_what_a_layer_runs_may_be_run(self):
+        ran = 0
+        for layer in (GSI / 'layers').glob('*.sh'):
+            for top, path in re.findall(r'(?m)(?:^\s*|&& |\|\| |[A-Z_]+=\S+ )"\$(DARWIN_TREE|GSI)/([^" ]+\.sh)"', layer.read_text()):
+                script = {'DARWIN_TREE': GSI.parent, 'GSI': GSI}[top] / path
+                self.assertTrue(os.access(script, os.X_OK), f'{layer.name} runs {path}, which is not executable')
+                ran += 1
+        self.assertGreater(ran, 5)
+
     def test_what_the_builds_define_is_read(self):
         # (a macro renamed in the sources and not in the script is defined for nobody: the launcher's build time was 0)
         for script in sorted(GSI.glob('**/build.sh')):
