@@ -43,11 +43,13 @@ float smallToFloat(uint32_t v, uint32_t mantissa) {
 uint32_t floatToSmall(float f, uint32_t mantissa) {
     if (f != f) return (31u << mantissa) | 1;
     if (!(f > 0.0f)) return 0;
-    // through the half, whose exponent is the same, its fraction rounded to the shorter one; past the largest: the largest
-    const uint32_t h = half::ofFloat(f), drop = 10 - mantissa;
-    if (h >= 0x7c00u) return f == INFINITY ? 31u << mantissa : (31u << mantissa) - 1;
-    const uint32_t r = (h + (1u << (drop - 1)) - (((h >> drop) & 1) ^ 1)) >> drop;
-    return std::min(r, (31u << mantissa) - 1);
+    // rounded once, to the nearest, a half to the even one; past the largest: the largest
+    const uint32_t u = bitsOf(f), largest = (31u << mantissa) - 1, drop = 23 - mantissa;
+    if (f == INFINITY) return largest + 1;
+    if (u >= 143u << 23) return largest;
+    if (u < 113u << 23) return uint32_t(lrintf(f * float(1u << (14 + mantissa))));   // (below 2^-14: whole steps of the smallest)
+    const uint32_t v = u - (112u << 23);
+    return std::min((v + (1u << (drop - 1)) - (((v >> drop) & 1) ^ 1)) >> drop, largest);
 }
 
 struct SrgbTables {
@@ -1173,7 +1175,7 @@ void imageLoad(const TextureView& t, const uint32_t* x, const uint32_t* y, const
         return;
     }
     if (t.type == TextureType::k1DArray) return fetch(t, x, nullptr, nullptr, y, nullptr, smp, mask, out);
-    const bool deep = t.type == TextureType::k3D, layers = t.depth > 1 && !deep;
+    const bool deep = t.type == TextureType::k3D, layers = !deep && (t.depth > 1 || t.type == TextureType::k2DArray);
     fetch(t, x, t.type == TextureType::k1D ? nullptr : y, deep ? z : nullptr, layers ? z : nullptr, nullptr, smp, mask, out);
 }
 

@@ -182,3 +182,51 @@ TEST(processor_compares_with_never) {
         }
     }
 }
+
+// A slice past an array's last holds nothing, in an array of one slice as in one of two: a store there was dropped, and a
+// load read slice 0.
+TEST(processor_loads_nothing_past_an_arrays_last_slice) {
+    for (const uint32_t slices : {1u, 2u}) {
+        Levels t(TextureType::k2DArray, 2, slices);
+        memset(t.bytes.data(), 0xff, t.bytes.size());
+        Lanes x, y, z;
+        for (uint32_t i = 0; i < kLanes; i++) z.v[i] = i;
+        uint32_t out[4][kLanes];
+        cpu::imageLoad(t.view, x.v, y.v, z.v, nullptr, ~0u, out);
+        for (uint32_t i = 0; i < kLanes; i++) CHECK_EQ(levelRead(out, i), i < slices ? 255.0f : 0.0f);
+    }
+}
+
+// RG11B10Float's components take the nearest value they can hold, a value halfway the even one: on either side of every
+// half there is, by the smallest step a float has. (Through a half float first, a value just past the middle was put on it.)
+TEST(processor_rounds_the_short_floats_once) {
+    const auto stored = [](float v) {
+        uint32_t in[4][kLanes] = {}, word = 0;
+        const uint64_t at[kLanes] = {};
+        for (uint32_t c = 0; c < 4; c++) memcpy(&in[c][0], &v, 4);
+        cpu::encodeTexels(PixelFormat::kRG11B10Float, reinterpret_cast<uint8_t*>(&word), at, 1, in);
+        return word;
+    };
+    uint32_t wrong = 0;
+    for (const uint32_t mantissa : {6u, 5u}) {
+        const auto value = [mantissa](uint32_t v) {
+            const int e = int(v >> mantissa), m = int(v & ((1u << mantissa) - 1)), one = 1 << mantissa;
+            return e == 0 ? std::ldexp(float(m), -14 - int(mantissa)) : std::ldexp(float(one + m), e - 15 - int(mantissa));
+        };
+        const auto kept = [&](float v) { return mantissa == 6 ? stored(v) & 0x7ff : stored(v) >> 22; };
+        const uint32_t last = (31u << mantissa) - 1;
+        for (uint32_t v = 0; v < last; v++) {
+            const float middle = (value(v) + value(v + 1)) / 2;     // (exact: a bit more than either has)
+            wrong += kept(value(v)) != v;
+            wrong += kept(std::nextafter(middle, 0.0f)) != v;
+            wrong += kept(middle) != v + (v & 1);
+            wrong += kept(std::nextafter(middle, INFINITY)) != v + 1;
+        }
+        CHECK_EQ(kept(value(last)), last);
+        CHECK_EQ(kept(3.0e38f), last);
+        CHECK_EQ(kept(INFINITY), last + 1);
+        CHECK_EQ(kept(-1.0f), 0u);
+        CHECK(kept(NAN) > last + 1);
+    }
+    CHECK_EQ(wrong, 0u);
+}
