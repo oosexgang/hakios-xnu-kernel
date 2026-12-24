@@ -14,7 +14,8 @@
  * OFFSET, if that is. Else the latest of those: a time that has passed, nearer than any other this knows. Linux is set
  * to it. Then a thread keeps the file: when the clock is set (by the kernel, or by a vendor's daemon), and every hour.
  * A time set that is not plausible is put back (a few times; not a fight): Qualcomm's time_daemon, starting beside
- * umk with no offset of its own in the GSI's data, sets Linux's clock to the RTC's -- 1970.
+ * umk with no offset of its own in the GSI's data, sets Linux's clock to the RTC's -- 1970. LAST does not count for that:
+ * the clock may have been ahead (a date set by hand, for a day), and a time set back from it is then the right one.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -41,7 +42,7 @@
 #define DIR_KEPT        "/metadata/darwin"
 #define FILE_KEPT       DIR_KEPT "/clock"
 
-static long floor_time;         /* no time of day before this is plausible */
+static long floor_time;         /* no time of day before this is plausible: the launcher's build, DSU's installation */
 static long wall_less_boot;     /* the time of day less CLOCK_BOOTTIME's, as last known plausible */
 static int rtc_said;            /* (the RTC's absence said once) */
 
@@ -230,15 +231,13 @@ clock_start(void)
 	floor_time = UMK_BUILT;
 	long gsi = newest("/metadata/gsi", 3);
 	floor_time = gsi > floor_time ? gsi : floor_time;
-	if (have && last > floor_time) {
-		floor_time = last;
-	}
-	if (now < floor_time) {
-		if (have && rtc >= 0 && rtc + offset >= floor_time) {
+	const long latest = have && last > floor_time ? last : floor_time;
+	if (now < latest) {
+		if (have && rtc >= 0 && rtc + offset >= latest) {
 			chosen = rtc + offset;
 			from = "the RTC and the offset kept in " FILE_KEPT;
 		} else {
-			chosen = floor_time;
+			chosen = latest;
 			from = "the latest time known (the launcher's build, DSU's installation, " FILE_KEPT ")";
 		}
 		struct timespec ts = { .tv_sec = chosen, .tv_nsec = 0 };
