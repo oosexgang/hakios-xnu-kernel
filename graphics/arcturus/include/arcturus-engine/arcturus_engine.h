@@ -502,6 +502,11 @@ struct arcturus_engine_render_pass {
 	 * attachment's STORE_ACTION says whether its samples are kept besides (Store 1) or not (DontCare 0) */
 	arcturus_engine_texture *resolve[8];
 	unsigned resolve_level[8];
+	/* -setDepthBias:slopeScale:clamp:, each draw of triangles reads them: DEPTH_BIAS steps of the depth format,
+	 * DEPTH_BIAS_SLOPE times the depth's slope, DEPTH_BIAS_CLAMP the bound of the two together (0: none).
+	 * DEPTH_BIAS_STEP is how many of the format's steps one of DEPTH_BIAS is, for a depth kept in a finer format than
+	 * the one it was asked in (0: one) */
+	float depth_bias, depth_bias_slope, depth_bias_clamp, depth_bias_step;
 };
 
 /* One draw: PROGRAM over VERTEX_COUNT vertices from VERTEX_START, PRIMITIVE an MTLPrimitiveType (Point 0, Line 1,

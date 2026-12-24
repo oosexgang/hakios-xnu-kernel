@@ -325,6 +325,14 @@ struct DepthState {
     bool write = false;
 };
 
+// -setDepthBias:slopeScale:clamp:, what is added to a triangle's depth before it is tested and kept (not to a line's or a
+// point's): CONSTANT steps of the depth format at the triangle's largest depth, and SLOPE times the most the depth
+// changes from a pixel to the next; CLAMP the most the two may come to, above 0 or below it (0: no bound).
+struct DepthBias {
+    float constant = 0, slope = 0, clamp = 0;
+    bool any() const { return constant != 0 || slope != 0; }
+};
+
 // MTLDepthStencilDescriptor's stencil half, the encoder's state each draw reads, and -setStencilReferenceValue:. A
 // face's COMPARE is an MTLCompareFunction and its three operations MTLStencilOperations (Keep 0 .. DecrementWrap 7),
 // which are adreno_compare_func's and adreno_stencil_op's numbers; ENABLED false is Metal's default (no
@@ -363,6 +371,7 @@ struct Draw {
     Viewport viewport{};
     Scissor scissor{};                           // width 0: the whole target
     float blendColor[4] = {0, 0, 0, 0};          // -setBlendColorRed:green:blue:alpha: (RB_BLEND_*_F32), read by the BlendColor/BlendAlpha factors
+    DepthBias bias{};
     DepthState depth{};                          // -setDepthStencilState: (refused with a depth test and no depth attachment)
     StencilState stencil{};                      // ...its stencil half (refused enabled with no stencil attachment)
     // -setVisibilityResultMode:offset: over the pass's visibilityResultBuffer: VISIBILITY_MODE an MTLVisibilityResultMode

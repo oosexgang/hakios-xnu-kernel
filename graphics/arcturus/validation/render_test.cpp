@@ -5552,6 +5552,39 @@ TEST(a_draw_culls_as_its_cull_mode_and_winding_say) {
     expectRefusal(e.error, "cull mode 3, winding 0: MTLCullMode is 0 to 2, MTLWinding 0 or 1");
 }
 
+// A depth bias: the switch in GRAS_SU_CNTL and the three numbers, slope first; none of it for a draw without one, whatever
+// bound it names, and one that is no number is refused
+TEST(a_draw_biases_its_depth) {
+    using namespace a6xx;
+    Rig r;
+    auto t = target(r);
+    RenderPass pass;
+    pass.color0 = t.get();
+    auto words = [&](DepthBias bias, uint32_t out[4]) {
+        Draw d = wholeDraw();
+        d.bias = bias;
+        Encoded e(r, flatProgram(), pass, d);
+        CHECK(e.ok);
+        out[0] = e.reg(REG_A6XX_GRAS_SU_CNTL) & A6XX_GRAS_SU_CNTL_POLY_OFFSET;
+        out[1] = e.reg(REG_A6XX_GRAS_SU_POLY_OFFSET_SCALE);
+        out[2] = e.reg(REG_A6XX_GRAS_SU_POLY_OFFSET_OFFSET);
+        out[3] = e.reg(REG_A6XX_GRAS_SU_POLY_OFFSET_OFFSET_CLAMP);
+    };
+    uint32_t w[4];
+    words(DepthBias{2, 1.5f, 0.25f}, w);
+    CHECK_EQ(w[0], A6XX_GRAS_SU_CNTL_POLY_OFFSET);
+    CHECK_EQ(w[1], 0x3fc00000u);
+    CHECK_EQ(w[2], 0x40000000u);
+    CHECK_EQ(w[3], 0x3e800000u);
+    words(DepthBias{0, 0, 0.25f}, w);
+    CHECK_EQ(w[0] | w[1] | w[2] | w[3], 0u);
+    Draw bad = wholeDraw();
+    bad.bias.slope = NAN;
+    Encoded e(r, flatProgram(), pass, bad);
+    CHECK(!e.ok);
+    expectRefusal(e.error, "a depth bias that is not a finite number");
+}
+
 // A slice as a render target (sokol's cubemaprt draws each face of a cube): RB_MRT_BASE the face's memory, slices
 // sliceBytes apart; face 0 is the control (the texture's own address), and a face past the six is refused.
 TEST(a_draw_into_a_cube_face_aims_at_that_face) {

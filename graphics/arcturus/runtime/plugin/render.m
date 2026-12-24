@@ -502,15 +502,12 @@
 	_pass.blend_color[3] = alpha;
 }
 
-/* inert given the fixed state, each said once: there is no depth and no stencil, so a depth bias or a stencil reference
- * changes nothing a draw here could show */
-
+/* what each later draw of triangles adds to its depth */
 - (void)setDepthBias:(float)depthBias slopeScale:(float)slopeScale clamp:(float)clamp
 {
-	if (depthBias != 0.0f || slopeScale != 0.0f || clamp != 0.0f) {
-		HM_ONCE("a depth bias (%g, slope %g, clamp %g) was set; there is no depth attachment, so it is not applied\n",
-			(double)depthBias, (double)slopeScale, (double)clamp);
-	}
+	_pass.depth_bias = depthBias;
+	_pass.depth_bias_slope = slopeScale;
+	_pass.depth_bias_clamp = clamp;
 }
 
 /* the references each later draw compares against (Metal's are 32 bits; the plane is 8, and the test reads the low 8) */

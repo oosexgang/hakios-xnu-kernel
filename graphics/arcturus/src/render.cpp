@@ -966,6 +966,9 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             return refuse(why, "a blend colour with a non-finite channel (channel " + n(uint32_t(i)) + ")");
         }
     }
+    if (!std::isfinite(draw.bias.constant) || !std::isfinite(draw.bias.slope) || !std::isfinite(draw.bias.clamp)) {
+        return refuse(why, "a depth bias that is not a finite number");
+    }
     // the depth test is on when it can change anything: a compare other than Always, or a write (turnip's test_enable)
     if (draw.depth.compare > 7) {
         return refuse(why, "depth compare function " + n(draw.depth.compare) + ": MTLCompareFunction runs Never 0 to Always 7");
@@ -1540,18 +1543,20 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // reasoned: the negative y scale did suggest the opposite, and probe 9cu found every case inverted that way -- T1,
     // counter-clockwise in Metal's NDC, is removed by a back cull only with FRONT_CW set. The facing is judged before the
     // y flip; half-pixel rectangular lines (0x2010); filled polygons in VPC and PC;
-    // PC_RASTER_CNTL and VPC_UNKNOWN_9107 0; point size 1 with turnip's limits; polygon offsets 0; the four shading-rate
+    // PC_RASTER_CNTL and VPC_UNKNOWN_9107 0; point size 1 with turnip's limits; the draw's depth bias; the four shading-rate
     // registers 0 (has_legacy_pipeline_shading_rate); GRAS_SC_CNTL for sysmem (:3351-3380); PC_PRIMITIVE_CNTL_0 0 (the
     // first vertex provokes, no restart)
     if (o.rast) {
         reg(stream, REG_A6XX_GRAS_CL_CNTL, grasClCntl());
-        reg(stream, REG_A6XX_GRAS_SU_CNTL, grasSuCntl(draw.cullMode == 1, draw.cullMode == 2, draw.winding == 0));
+        reg(stream, REG_A6XX_GRAS_SU_CNTL, grasSuCntl(draw.cullMode == 1, draw.cullMode == 2, draw.winding == 0, 2, RECTANGULAR, draw.bias.any()));
         reg(stream, REG_A6XX_VPC_POLYGON_MODE, A6XX_VPC_POLYGON_MODE_MODE(POLYMODE6_TRIANGLES));
         reg(stream, REG_A6XX_PC_POLYGON_MODE, A6XX_PC_POLYGON_MODE_MODE(POLYMODE6_TRIANGLES));
         reg(stream, REG_A6XX_PC_RASTER_CNTL, 0);
         reg(stream, REG_A6XX_VPC_UNKNOWN_9107, 0);
         regs(stream, REG_A6XX_GRAS_SU_POINT_MINMAX, {grasSuPointMinmax(1, 0xffc0), grasSuPointSize(16)});
-        regs(stream, REG_A6XX_GRAS_SU_POLY_OFFSET_SCALE, {0, 0, 0});
+        // (the slope's scale, the constant in steps of GRAS_SU_DEPTH_BUFFER_INFO's format, the bound: tu6_emit_depth_bias)
+        const DepthBias bias = draw.bias.any() ? draw.bias : DepthBias{};
+        regs(stream, REG_A6XX_GRAS_SU_POLY_OFFSET_SCALE, {fui(bias.slope), fui(bias.constant), fui(bias.clamp)});
         reg(stream, REG_A6XX_RB_UNKNOWN_8A00, 0);
         reg(stream, REG_A6XX_RB_UNKNOWN_8A10, 0);
         reg(stream, REG_A6XX_RB_UNKNOWN_8A20, 0);

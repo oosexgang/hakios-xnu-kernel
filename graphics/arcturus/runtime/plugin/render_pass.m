@@ -211,6 +211,8 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 		MTLRenderPassDepthAttachmentDescriptor *da = [d depthAttachment];
 
 		pass->depth = [(ArcturusTexture *)depth darwinTexture];
+		/* (a step of Depth16Unorm, 2^-16, is 256 of a float's between a half and 1, where most of a depth buffer lies) */
+		pass->depth_bias_step = [depth pixelFormat] == MTLPixelFormatDepth16Unorm ? 256 : 1;
 		pass->depth_level = (unsigned)[da level];   /* the core refuses one past the texture's */
 		pass->depth_slice = (unsigned)[da slice];   /* a depth 2D array's layer (a shadow cascade); the core refuses one past them */
 		pass->depth_load_action = (unsigned)[da loadAction];

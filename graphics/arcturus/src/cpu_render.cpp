@@ -601,6 +601,7 @@ struct DrawJob {
     void setUp(uint32_t from, uint32_t to, uint32_t sides, uint32_t count, Piece* out) const;
     void clipped(Piece* out, const float* const p[3], const float* const dist[3], const float* const at[3], const float* flat, uint32_t primitive, bool line) const;
     void triangle(Piece* out, const float w[3][4], const float* const at[3], const float* flat, uint32_t primitive, bool line) const;
+    float biasOf(const Tri& t) const;
     void line(Piece* out, const float* p, const float* q, const float* const at[2], uint32_t primitive) const;
     void point(Piece* out, const float* p, float size, const float* at, uint32_t primitive) const;
     void window(const float* p, float w[4]) const;
@@ -969,6 +970,17 @@ void DrawJob::clipped(Piece* out, const float* const p[3], const float* const di
     }
 }
 
+// what the draw's depth bias comes to over T (DepthBias): the constant's step is that of a 32-bit float as large as the
+// triangle's largest depth, the last of its 23 bits
+float DrawJob::biasOf(const Tri& t) const {
+    const float d1 = t.z[1] - t.z[0], d2 = t.z[2] - t.z[0];
+    const float slope = std::max(std::fabs(d1 * t.l1x + d2 * t.l2x), std::fabs(d1 * t.l1y + d2 * t.l2y));
+    const float most = std::max({std::fabs(t.z[0]), std::fabs(t.z[1]), std::fabs(t.z[2])});
+    const float step = std::ldexp(1.0f, (most > 0 ? std::max(std::ilogb(most), -126) : -126) - 23);
+    const float by = d.bias.constant * step + d.bias.slope * slope;
+    return d.bias.clamp > 0 ? std::min(by, d.bias.clamp) : d.bias.clamp < 0 ? std::max(by, d.bias.clamp) : by;
+}
+
 void DrawJob::triangle(Piece* out, const float w[3][4], const float* const at[3], const float* flat, uint32_t primitive, bool line) const {
     int64_t x[3], y[3];
     for (uint32_t k = 0; k < 3; k++) {
@@ -999,6 +1011,10 @@ void DrawJob::triangle(Piece* out, const float w[3][4], const float* const at[3]
     t.l2x = float(-double(y[1] - y[0]) * r), t.l2y = float(double(x[1] - x[0]) * r);
     t.ox = float(x[0]) / float(kSub), t.oy = float(y[0]) / float(kSub);
     for (uint32_t k = 0; k < 3; k++) t.z[k] = w[k][2], t.w[k] = w[k][3], t.at[k] = at[k];
+    if (!line && d.bias.any()) {
+        const float by = biasOf(t);
+        for (float& z : t.z) z += by;
+    }
     t.level = t.w[0] == t.w[1] && t.w[0] == t.w[2];
     t.flat = flat;
     t.square = 0;
@@ -2232,6 +2248,7 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
         }
     }
     if (uint32_t(d.primitive) > 4) return refuse(why, "primitive " + n(uint32_t(d.primitive)) + ": MTLPrimitiveType runs Point 0 to TriangleStrip 4");
+    if (!std::isfinite(d.bias.constant) || !std::isfinite(d.bias.slope) || !std::isfinite(d.bias.clamp)) return refuse(why, "a depth bias that is not a finite number");
     if (d.cullMode > 2 || d.winding > 1) return refuse(why, "cull mode " + n(d.cullMode) + ", winding " + n(d.winding) + ": MTLCullMode is 0 to 2, MTLWinding 0 or 1");
     if (d.indirect != nullptr) {
         const uint64_t bytes = d.indexBuffer != nullptr ? 20 : 16;

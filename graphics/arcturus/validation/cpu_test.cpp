@@ -405,6 +405,35 @@ TEST(processor_tests_depth) {
     }
 }
 
+TEST(processor_biases_depth) {
+    Device d;
+    const uint32_t W = 16, H = 16;
+    // the depth at the middle of pixel (4, 4) of a triangle from depth A at the left to depth B at x = 32, drawn with BIAS
+    auto depth = [&](float a, float b, DepthBias bias, Primitive primitive = Primitive::kTriangle) {
+        Scene s(d, PixelFormat::kRGBA8Unorm, W, H, 1, PixelFormat::kDepth32Float);
+        s.draw.depth = DepthState{7, true};
+        s.draw.bias = bias;
+        s.draw.primitive = primitive;
+        Pipeline p;
+        const std::vector<Vertex> v = primitive == Primitive::kTriangle ? std::vector<Vertex>{at(0, 0, W, H, a), at(32, 0, W, H, b), at(0, 32, W, H, a)}
+                                                                        : std::vector<Vertex>{at(0, 4.5f, W, H, a), at(16, 4.5f, W, H, a)};
+        s.add(p, v);
+        finished(s.cb);
+        return s.pixels<float>(s.depth)[4 * W + 4];
+    };
+    const float ulp = std::ldexp(1.0f, -24);                    // a step of a float from a half up to 1
+    CHECK(depth(0.5f, 0.5f, {}) == 0.5f);
+    CHECK(depth(0.5f, 0.5f, {4, 0, 0}) == 0.5f + 4 * ulp);
+    CHECK(depth(0.5f, 0.5f, {4, 9, 0}) == 0.5f + 4 * ulp);      // (flat: no slope)
+    CHECK(depth(0.125f, 0.125f, {-4, 0, 0}) == 0.125f - ulp);   // (steps of a quarter's size)
+    const float plain = depth(0.25f, 0.75f, {}), slope = 0.5f / 32;
+    CHECK(std::fabs(depth(0.25f, 0.75f, {0, 2, 0}) - (plain + 2 * slope)) < 1e-6f);
+    CHECK(std::fabs(depth(0.25f, 0.75f, {0, 2, 0.01f}) - (plain + 0.01f)) < 1e-6f);
+    CHECK(std::fabs(depth(0.25f, 0.75f, {0, -2, -0.01f}) - (plain - 0.01f)) < 1e-6f);
+    CHECK(depth(1, 1, {0, 0, 0}) == 1 && depth(1, 1, {1000, 0, 0}) == 1);   // (never past the viewport's far end)
+    CHECK(depth(0.5f, 0.5f, {4000, 0, 0}, Primitive::kLine) == 0.5f);
+}
+
 TEST(processor_discards_and_writes_depth) {
     Device d;
     const uint32_t W = 64, H = 64;
