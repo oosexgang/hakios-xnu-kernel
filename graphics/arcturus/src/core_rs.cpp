@@ -6,6 +6,8 @@
 
 #ifdef ARCTURUS_ENGINE_RUST
 
+#include <cstdlib>
+
 #include "arcturus-engine/a6xx.hpp"
 #include "arcturus-engine/gpu.hpp"
 #include "arcturus-engine/metallib.hpp"
@@ -14,6 +16,7 @@
 #include "gpu_lists.hpp"
 #include "layout.hpp"
 #include "link.hpp"
+#include "pass_packets.hpp"
 #include "pvrtc.hpp"
 #include "rows.hpp"
 
@@ -180,6 +183,51 @@ Cut cutRust(const render::Rows& r) {
 bool nextRust(Cut* cut, Piece* out) { return arcturus_rs_rows_next(cut, out); }
 
 }  // namespace rows
+
+namespace pass_packets {
+namespace {
+
+static_assert(sizeof(Surface) == 40 && offsetof(Surface, format) == 16 && sizeof(Settle) == 24 && sizeof(Fill) == 72 && offsetof(Fill, value) == 40 &&
+                  sizeof(Copy) == 144 && offsetof(Copy, read) == 80 && offsetof(Copy, between) == 120 && sizeof(render::Rows) == 48 &&
+                  offsetof(render::Rows, height) == 40 && sizeof(arcturus_rs_rows_at) == 80,
+              "rust/src/pass_packets.rs");
+static_assert(render::kTableTimestampsAt == 0 && render::kTableDepthFlushAt == 16 && render::kDepthFlushValue == 5, "rust/src/pass_packets.rs: tail");
+
+// the packets WRITE puts into the words it is given, at the stream's end
+template <typename Write>
+void append(pm4::Stream& stream, Write write) {
+    uint32_t words[kMostWords] = {};
+    const size_t count = write(words, kMostWords);
+    if (count > kMostWords) abort();   // (a test holds every one of them to that many)
+    stream.appendWords(words, count);
+}
+
+}  // namespace
+
+void startRust(pm4::Stream& stream, uint32_t w, uint32_t h, uint64_t border, uint32_t what) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_pass_start(to, room, w, h, border, what); });
+}
+void tailRust(pm4::Stream& stream, uint64_t table, uint32_t what) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_pass_tail(to, room, table, what); });
+}
+void flushRust(pm4::Stream& stream, uint64_t table, bool cache) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_pass_flush(to, room, table, cache); });
+}
+void settleRust(pm4::Stream& stream, const Settle& s) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_settle(to, room, &s); });
+}
+void fillRust(pm4::Stream& stream, const Fill& f, const Settle& after) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_fill(to, room, &f, &after); });
+}
+void copyRust(pm4::Stream& stream, const Copy& c, const Settle& after) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_copy(to, room, &c, &after); });
+}
+void rowsRust(pm4::Stream& stream, const render::Rows* copies, size_t count) {
+    arcturus_rs_rows_at at = {};
+    for (bool more = true; more;) append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_rows(to, room, copies, count, &at, &more); });
+}
+
+}  // namespace pass_packets
 
 void pvrtc::decodeRust(const uint8_t* data, uint32_t w, uint32_t h, uint32_t bpp, uint8_t* rgba) {
     (void)arcturus_rs_pvrtc_decode(data, arcturus_rs_pvrtc_blocks_reached(w, h, bpp), w, h, bpp, rgba, size_t(w) * h);

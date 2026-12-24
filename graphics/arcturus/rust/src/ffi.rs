@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{gpu_lists, layout, link, metallib, pm4, pvrtc, rows, tiles};
+use crate::{gpu_lists, layout, link, metallib, pass_packets, pm4, pvrtc, rows, tiles};
 use core::ffi::c_char;
 use core::slice;
 
@@ -330,6 +330,90 @@ pub unsafe extern "C" fn arcturus_rs_rows_next(cut: *mut rows::Cut, out: *mut ro
     true
 }
 
+/// The packets `write` makes in the `room` words at `to`: how many words they are, more than `room` where they did not fit.
+///
+/// # Safety
+/// `to` has `room` words, and nobody else's meanwhile.
+unsafe fn packets(to: *mut u32, room: usize, write: impl FnOnce(&mut pm4::Words)) -> usize {
+    // SAFETY: the caller's word.
+    let mut words = pm4::Words::new(unsafe { given_mut(to, room) });
+    write(&mut words);
+    words.len()
+}
+
+/// [`pass_packets::start`].
+///
+/// # Safety
+/// As [`packets`].
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_pass_start(to: *mut u32, room: usize, width: u32, height: u32, border: u64, what: u32) -> usize {
+    // SAFETY: the caller's word.
+    unsafe { packets(to, room, |w| pass_packets::start(w, width, height, border, what)) }
+}
+
+/// [`pass_packets::tail`].
+///
+/// # Safety
+/// As [`packets`].
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_pass_tail(to: *mut u32, room: usize, table: u64, what: u32) -> usize {
+    // SAFETY: the caller's word.
+    unsafe { packets(to, room, |w| pass_packets::tail(w, table, what)) }
+}
+
+/// [`pass_packets::flush`].
+///
+/// # Safety
+/// As [`packets`].
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_pass_flush(to: *mut u32, room: usize, table: u64, cache: bool) -> usize {
+    // SAFETY: the caller's word.
+    unsafe { packets(to, room, |w| pass_packets::flush(w, table, cache)) }
+}
+
+/// [`pass_packets::settle`].
+///
+/// # Safety
+/// As [`packets`]; `after` is one.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_settle(to: *mut u32, room: usize, after: *const pass_packets::Settle) -> usize {
+    // SAFETY: the caller's word.
+    unsafe { packets(to, room, |w| pass_packets::settle(w, &*after)) }
+}
+
+/// [`pass_packets::fill`].
+///
+/// # Safety
+/// As [`packets`]; `fill` and `after` are one each.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_fill(to: *mut u32, room: usize, fill: *const pass_packets::Fill, after: *const pass_packets::Settle) -> usize {
+    // SAFETY: the caller's word.
+    unsafe { packets(to, room, |w| pass_packets::fill(w, &*fill, &*after)) }
+}
+
+/// [`pass_packets::copy`].
+///
+/// # Safety
+/// As [`packets`]; `copy` and `after` are one each.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_copy(to: *mut u32, room: usize, copy: *const pass_packets::Copy, after: *const pass_packets::Settle) -> usize {
+    // SAFETY: the caller's word.
+    unsafe { packets(to, room, |w| pass_packets::copy(w, &*copy, &*after)) }
+}
+
+/// [`pass_packets::rows`]: the words written; `more` false where these are the last.
+///
+/// # Safety
+/// As [`packets`]; `copies` has `count` of them, and `at` is zeros at first and then what the call before left.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_rows(to: *mut u32, room: usize, copies: *const rows::Rows, count: usize, at: *mut pass_packets::RowsAt, more: *mut bool) -> usize {
+    // SAFETY: the caller's word.
+    unsafe {
+        let (copies, at) = (given(copies, count), &mut *at);
+        packets(to, room, |w| more.write(pass_packets::rows(w, copies, at)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// (src/core_rs.hpp has the same sizes as static_asserts)
@@ -343,6 +427,9 @@ mod tests {
         assert_eq!((size_of::<crate::link::Input>(), size_of::<crate::link::Output>(), size_of::<crate::link::Linkage>()), (8, 4, 228));
         assert_eq!(size_of::<super::RsStages>(), 48);
         assert_eq!((size_of::<crate::rows::Cut>(), size_of::<crate::rows::Piece>()), (64, 48));
+        assert_eq!((size_of::<crate::rows::Rows>(), size_of::<crate::pass_packets::RowsAt>()), (48, 80));
+        assert_eq!((size_of::<crate::pass_packets::Surface>(), size_of::<crate::pass_packets::Settle>()), (40, 24));
+        assert_eq!((size_of::<crate::pass_packets::Fill>(), size_of::<crate::pass_packets::Copy>()), (72, 144));
         assert_eq!((size_of::<crate::layout::Format>(), size_of::<crate::layout::Level>(), size_of::<crate::layout::Plane>()), (20, 24, 16));
         assert_eq!(core::mem::offset_of!(super::RsFunction, air), 32);
         assert_eq!(core::mem::offset_of!(super::RsFunction, kind), 40);

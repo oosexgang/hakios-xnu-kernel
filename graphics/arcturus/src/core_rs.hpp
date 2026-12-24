@@ -19,6 +19,14 @@ namespace rows {
 struct Cut;           // (rows.hpp)
 struct Piece;
 }  // namespace rows
+namespace render {
+struct Rows;          // (render.hpp)
+}
+namespace pass_packets {
+struct Settle;        // (pass_packets.hpp)
+struct Fill;
+struct Copy;
+}  // namespace pass_packets
 }  // namespace arcturus::engine
 
 extern "C" {
@@ -110,6 +118,20 @@ void arcturus_rs_link(const arcturus_rs_stages* stages, arcturus::engine::Linkag
 void arcturus_rs_rows_cut(uint64_t from, uint64_t to, uint64_t from_pitch, uint64_t to_pitch, uint64_t width, uint32_t height, uint32_t bytes,
                           arcturus::engine::rows::Cut* out);
 bool arcturus_rs_rows_next(arcturus::engine::rows::Cut* cut, arcturus::engine::rows::Piece* out);
+
+// pass_packets.hpp's, one for one: the packets into the ROOM words at TO, and how many words they are -- more than ROOM
+// where they did not fit
+size_t arcturus_rs_pass_start(uint32_t* to, size_t room, uint32_t width, uint32_t height, uint64_t border, uint32_t what);
+size_t arcturus_rs_pass_tail(uint32_t* to, size_t room, uint64_t table, uint32_t what);
+size_t arcturus_rs_pass_flush(uint32_t* to, size_t room, uint64_t table, bool cache);
+size_t arcturus_rs_settle(uint32_t* to, size_t room, const arcturus::engine::pass_packets::Settle* after);
+size_t arcturus_rs_fill(uint32_t* to, size_t room, const arcturus::engine::pass_packets::Fill* fill, const arcturus::engine::pass_packets::Settle* after);
+size_t arcturus_rs_copy(uint32_t* to, size_t room, const arcturus::engine::pass_packets::Copy* copy, const arcturus::engine::pass_packets::Settle* after);
+// (as many rectangles as fit, from AT on: zeros at first, then what the call before left. MORE: there may be others)
+struct arcturus_rs_rows_at {
+    uint64_t words[10];
+};
+size_t arcturus_rs_rows(uint32_t* to, size_t room, const arcturus::engine::render::Rows* copies, size_t count, arcturus_rs_rows_at* at, bool* more);
 
 }  // extern "C"
 

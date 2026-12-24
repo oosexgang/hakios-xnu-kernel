@@ -1,8 +1,8 @@
 //! The Adreno command processor's packets (PM4) as the A6xx reads them: headers written and read back, and a stream
 //! cut into what one `CP_INDIRECT_BUFFER` takes. `include/arcturus-engine/pm4.hpp` says where the forms come from.
 //!
-//! The C++ `Stream` still writes the packets: a draw is some two hundred of them, and a call from C++ into here for
-//! each would cost more than the packet. It moves with the encoders that use it.
+//! [`Words`] writes packets for the encoders that are here. C++'s `Stream` writes a draw's: they are some two hundred, and
+//! a call from C++ into here for each would cost more than the packet. It moves with that encoder.
 
 /// The most registers one type-4 packet writes: its count has 7 bits, and Mesa keeps it below 0x7f.
 pub const MAX_TYPE4_COUNT: u32 = 0x7e;
@@ -91,6 +91,50 @@ pub fn run_end(words: &[u32], start: usize, max: usize) -> usize {
     words.len()
 }
 
+/// Packets written into memory of the caller's. What there is no room for is counted and not written, so that
+/// [`Words::len`] past the end says it was too little.
+#[derive(Debug)]
+pub struct Words<'a> {
+    to: &'a mut [u32],
+    len: usize,
+}
+
+impl<'a> Words<'a> {
+    /// No packet yet.
+    pub fn new(to: &'a mut [u32]) -> Self {
+        Words { to, len: 0 }
+    }
+    /// The words of the packets so far.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    /// Whether there is none.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    /// The words there is still room for.
+    pub fn room(&self) -> usize {
+        self.to.len().saturating_sub(self.len)
+    }
+    fn packet<const N: usize>(&mut self, header: u32, words: [u32; N]) {
+        if let Some([first, rest @ ..]) = self.to.get_mut(self.len..self.len + 1 + N) {
+            *first = header;
+            rest.copy_from_slice(&words);
+        }
+        self.len += 1 + N;
+    }
+    /// `values` into the registers from `reg` on.
+    pub fn registers<const N: usize>(&mut self, reg: u32, values: [u32; N]) {
+        const { assert!(N > 0 && N <= MAX_TYPE4_COUNT as usize) };
+        self.packet(type4(reg, N as u32), values);
+    }
+    /// `opcode` with `words` after it.
+    pub fn command<const N: usize>(&mut self, opcode: u32, words: [u32; N]) {
+        const { assert!(N <= MAX_TYPE7_COUNT as usize) };
+        self.packet(type7(opcode, N as u32), words);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +168,17 @@ mod tests {
             }
         }
         assert_eq!(decode(0), None);
+    }
+
+    #[test]
+    fn a_packet_without_room_is_counted_and_not_written() {
+        let mut memory = [9; 5];
+        let mut w = Words::new(&mut memory);
+        w.registers(0x8c17, [1, 2]);
+        assert_eq!((w.len(), w.room()), (3, 2));
+        w.command(0x26, [3, 4]);
+        assert_eq!((w.len(), w.room()), (6, 0));
+        assert_eq!(memory, [type4(0x8c17, 2), 1, 2, 9, 9]);
     }
 
     #[test]

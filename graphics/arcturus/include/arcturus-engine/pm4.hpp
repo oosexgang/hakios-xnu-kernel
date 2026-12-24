@@ -97,11 +97,12 @@ public:
     size_t capacity() const { return words_.capacity(); }
     void clear() { words_.clear(); }   // (the memory stays: a stream used again grows no more)
     void reserve(size_t words) { words_.reserve(words); }
-    void appendWords(const std::vector<uint32_t>& src) {
-        if (src.empty()) return;
+    void appendWords(const std::vector<uint32_t>& src) { appendWords(src.data(), src.size()); }
+    void appendWords(const uint32_t* src, size_t count) {
+        if (count == 0) return;
         const size_t at = words_.size();
-        if (at + src.size() > words_.capacity()) words_.reserve(std::max<size_t>(512, std::max(2 * words_.capacity(), at + src.size())));
-        words_.insert(words_.end(), src.begin(), src.end());
+        if (at + count > words_.capacity()) words_.reserve(std::max<size_t>(512, std::max(2 * words_.capacity(), at + count)));
+        words_.insert(words_.end(), src, src + count);
     }
     // the words' memory handed on, the stream left empty; and memory taken over, emptied: a command buffer's stream goes
     // back to its queue once its words are in the GPU's buffer, so that the next command buffer does not grow its own

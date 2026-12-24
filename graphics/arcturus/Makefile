@@ -82,7 +82,7 @@ IOS_CXX   ?= $(XNUDEPS)/host/bin/xnu-clang++ -arch $(IOS_ARCH) -isysroot $(SDK) 
 IOS_AR    ?= llvm-ar --format=darwin rcs
 endif
 
-CORE      = src/pm4.cpp src/gpu.cpp src/gpu_lists.cpp src/command.cpp src/compute.cpp src/texture.cpp src/layout.cpp src/pvrtc.cpp src/render.cpp src/render_pass.cpp src/render_gmem.cpp src/command_render.cpp src/command_copy.cpp src/rows.cpp src/link.cpp src/compiler.cpp src/shader_cache.cpp src/metallib.cpp src/core_rs.cpp src/c_api.cpp \
+CORE      = src/pm4.cpp src/gpu.cpp src/gpu_lists.cpp src/command.cpp src/compute.cpp src/texture.cpp src/layout.cpp src/pvrtc.cpp src/render.cpp src/render_pass.cpp src/render_gmem.cpp src/command_render.cpp src/command_copy.cpp src/rows.cpp src/pass_packets.cpp src/link.cpp src/compiler.cpp src/shader_cache.cpp src/metallib.cpp src/core_rs.cpp src/c_api.cpp \
 	    src/compile_adreno.cpp src/cpu_compile.cpp src/cpu_exec.cpp src/cpu_texture.cpp src/cpu_device.cpp src/cpu_render.cpp
 INTERNAL  = $(wildcard src/*.hpp)
 HOST      = $(CORE) src/fake_gpu.cpp

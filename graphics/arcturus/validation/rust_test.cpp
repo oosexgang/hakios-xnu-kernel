@@ -16,6 +16,7 @@
 #include "../src/gpu_lists.hpp"
 #include "../src/layout.hpp"
 #include "../src/link.hpp"
+#include "../src/pass_packets.hpp"
 #include "../src/pvrtc.hpp"
 #include "../src/rows.hpp"
 #include "arcturus-engine/a6xx.hpp"
@@ -347,6 +348,81 @@ TEST(rust_cuts_rows_as_cpp_does) {
     }
     CHECK_EQ(wrong, 0u);
     CHECK(together > 1000 && wide > 1000);
+}
+
+TEST(rust_writes_a_passs_packets_as_cpp_does) {
+    using namespace pass_packets;
+    std::mt19937_64 random(11);
+    uint32_t wrong = 0;
+    size_t most = 0;
+    // (both write on in a stream that has something in it, as a command buffer's has)
+    auto same = [&](auto cpp, auto rust) {
+        pm4::Stream a, b;
+        a.nop(3), b.nop(3);
+        cpp(a), rust(b);
+        wrong += a.words() != b.words();
+        return a.size() - 4;
+    };
+    auto fits = [&](size_t words) { most = std::max(most, words); };
+    // numbers of every size: a field cuts off what it has no room for, in both alike
+    auto word = [&] { return uint32_t(random() >> (32 + random() % 32)); };
+    auto surface = [&] {
+        Surface s;
+        s.at = random() >> random() % 40, s.flags = random() % 2 ? 0 : random() >> 16;
+        s.format = word(), s.swap = word(), s.tile = word(), s.pitch = word(), s.flagPitch = word(), s.kind = uint32_t(random() % 16);
+        return s;
+    };
+    for (int round = 0; round < 100000; round++) {
+        const uint64_t at = random() >> random() % 40;
+        const uint32_t w = word(), h = word(), start = uint32_t(random() % 256), tail = uint32_t(random() % 64);
+        Settle after{at, random() >> 16, word(), random() % 2 ? word() : 0};
+        Fill f;
+        f.to = surface(), f.w = w, f.h = h, f.between = word();
+        for (uint32_t& v : f.value) v = word();
+        Copy c;
+        c.from = surface(), c.to = surface();
+        for (uint32_t* v : {c.read, c.read + 2, c.write, c.write + 2, c.size}) v[0] = word(), v[1] = word();
+        c.between = word(), c.rotate = word(), c.samples = word(), c.average = random() % 2, c.filter = random() % 2;
+        if (round % 8 == 0) fits(same([&](auto& s) { startCpp(s, w, h, at, start); }, [&](auto& s) { startRust(s, w, h, at, start); }));
+        fits(same([&](auto& s) { tailCpp(s, at, tail); }, [&](auto& s) { tailRust(s, at, tail); }));
+        fits(same([&](auto& s) { flushCpp(s, at, tail & 1); }, [&](auto& s) { flushRust(s, at, tail & 1); }));
+        fits(same([&](auto& s) { settleCpp(s, after); }, [&](auto& s) { settleRust(s, after); }));
+        fits(same([&](auto& s) { fillCpp(s, f, after); }, [&](auto& s) { fillRust(s, f, after); }));
+        fits(same([&](auto& s) { copyCpp(s, c, after); }, [&](auto& s) { copyRust(s, c, after); }));
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(most > 200 && most <= kMostWords);
+    size_t longest = 0;
+    for (int round = 0; round < 3000; round++) {
+        std::vector<render::Rows> copies(random() % 5);
+        for (render::Rows& r : copies) {
+            r.bytes = 1u << random() % 5, r.width = random() % (random() % 4 == 0 ? 70000 : 300), r.height = uint32_t(random() % 30);
+            r.fromPitch = r.width * r.bytes + random() % 300, r.toPitch = (r.width * r.bytes + 63) / 64 * 64;
+            r.from = 0x123400000ull + random() % 999, r.to = 0x987600000ull + random() % 999;
+        }
+        longest = std::max(longest, same([&](auto& s) { rowsCpp(s, copies.data(), copies.size()); }, [&](auto& s) { rowsRust(s, copies.data(), copies.size()); }));
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(longest > 4 * kMostWords);   // (written a piece at a time, more than now and then)
+
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) {
+        auto time = [](const char* what, auto cpp, auto rust) {
+            double took[2];
+            for (int which = 0; which < 2; which++) {
+                pm4::Stream s;
+                const auto t0 = std::chrono::steady_clock::now();
+                for (int i = 0; i < 200000; i++) s.clear(), which == 0 ? cpp(s) : rust(s);
+                took[which] = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / 200000;
+            }
+            printf("  %s: %.0f ns by C++, %.0f ns by Rust\n", what, took[0], took[1]);
+        };
+        const Copy c;
+        const Settle after{64, 0, 1, 0};
+        time("a pass's start", [](auto& s) { startCpp(s, 9, 9, 64, 0xb5); }, [](auto& s) { startRust(s, 9, 9, 64, 0xb5); });
+        time("...within a command buffer", [](auto& s) { startCpp(s, 9, 9, 64, 0xb7); }, [](auto& s) { startRust(s, 9, 9, 64, 0xb7); });
+        time("a pass's tail", [](auto& s) { tailCpp(s, 64, 0x17); }, [](auto& s) { tailRust(s, 64, 0x17); });
+        time("a copy", [&](auto& s) { copyCpp(s, c, after); }, [&](auto& s) { copyRust(s, c, after); });
+    }
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {

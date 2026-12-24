@@ -10,6 +10,7 @@ const PITCHES: u64 = 0x20_0000;
 
 /// `height` rows of `width` texels of `bytes` each to be copied (render.hpp: `Rows`).
 #[derive(Clone, Copy, Debug)]
+#[repr(C)]
 pub struct Rows {
     /// the first row's address, and where it goes
     pub from: u64,
@@ -92,6 +93,11 @@ impl Rows {
             pad: 0,
         }
     }
+}
+
+impl Cut {
+    /// Nothing to cut.
+    pub const NONE: Cut = Cut { from: 0, to: 0, from_pitch: 0, to_pitch: 0, width: 0, done: 0, height: 0, bytes: 1, down: 1, pad: 0 };
 }
 
 impl Iterator for Cut {
