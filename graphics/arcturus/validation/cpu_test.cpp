@@ -3,6 +3,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1562,18 +1563,21 @@ TEST(processor_is_not_left_behind_by_who_commits) {
     for (uint32_t i = 0; i < 40; i++) {
         auto cb = d.queue->commandBuffer();
         for (uint32_t k = 0; k < 4; k++) cb->fill(*memory, 0, 32 << 20, uint8_t(i));
+        const auto before = std::chrono::steady_clock::now();
         cb->commit();
+        // (a commit waits a second at most, Transport::catchUp, and a machine with other work may take longer to draw)
+        const bool held = std::chrono::steady_clock::now() - before < std::chrono::seconds(1);
         all.push_back(cb);
+        // the jobs' own fences: a command buffer's status is told by another thread, which may come late to it
         uint32_t waiting = 0;
-        for (auto& c : all) waiting += c->status() != CommandBuffer::kCompleted;
-        most = std::max(most, waiting);
+        for (auto& c : all) waiting += d.gpu.wait(0, c->fenceNumber(), 0) != 0;
+        if (held) most = std::max(most, waiting);
     }
     for (auto& c : all) {
         c->waitUntilCompleted();
         CHECK(c->status() == CommandBuffer::kCompleted);
     }
-    // (one more may have run and not been told of yet)
-    CHECK(most <= Transport::kJobsAhead + 2);
+    CHECK(most <= Transport::kJobsAhead);
     CHECK_EQ(static_cast<const uint8_t*>(memory->contents())[123], 39u);
 }
 
