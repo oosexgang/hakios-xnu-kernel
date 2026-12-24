@@ -202,7 +202,8 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
 					stageIn.attributes[stageIn.num_attributes].buffer_index = (unsigned)[a bufferIndex];
 					stageIn.num_attributes++;
 				}
-				if (l != nil && [l stride] != 0) {
+				/* (a constant attribute's buffer may have a stride of 0: the same value for every thread) */
+				if (l != nil && ([l stride] != 0 || [l stepFunction] == MTLStepFunctionConstant)) {
 					stageIn.layouts[stageIn.num_layouts].buffer_index = (unsigned)i;
 					stageIn.layouts[stageIn.num_layouts].stride = (unsigned)[l stride];
 					stageIn.layouts[stageIn.num_layouts].step_function = (unsigned)[l stepFunction];
