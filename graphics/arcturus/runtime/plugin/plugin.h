@@ -609,6 +609,10 @@ void hm_heap_part_end(struct hm_heap_part *part);
 	dispatch_queue_t _completionQueue;       /* only where Apple's own ivar is missing */
 	dispatch_queue_t _deferred;              /* commits held for an event, in commit order; made on the first one */
 	long _deferring;                         /* commits on _deferred not yet made (atomic) */
+	pthread_mutex_t _placesLock;
+	CFMutableArrayRef _places;               /* command buffers enqueued and not committed yet, and those committed behind
+	                                          * them, in order; not retained: one let go of takes itself out */
+	BOOL _placing;                           /* ... a thread is committing the ones at the front */
 }
 - (id)device;
 - (instancetype)initWithDarwinDevice:(ArcturusDevice *)device descriptor:(id)descriptor;
@@ -616,6 +620,10 @@ void hm_heap_part_end(struct hm_heap_part *part);
 - (dispatch_queue_t)darwinCompletionQueue;
 - (BOOL)darwinDeferring;
 - (void)darwinDefer:(dispatch_block_t)commit;
+- (void)darwinPlace:(ArcturusCommandBuffer *)commandBuffer;
+- (BOOL)darwinPlaces;
+- (void)darwinCommitPlaced:(ArcturusCommandBuffer *)commandBuffer;
+- (void)darwinForget:(ArcturusCommandBuffer *)commandBuffer;
 @end
 
 @interface ArcturusCommandBuffer : _MTLCommandBuffer {
@@ -624,6 +632,8 @@ void hm_heap_part_end(struct hm_heap_part *part);
 	NSMutableArray *_scheduled, *_completed; /* handler blocks, copied to the heap */
 	NSError *_error;
 	BOOL _committed;
+	BOOL _enqueued;                          /* it has a place in its queue's order (-enqueue), taken before its commit */
+	BOOL _placeReady;                        /* (the queue's, under its _placesLock) committed, and waiting for its place's turn */
 	BOOL _completedTaken;                    /* (under @synchronized) darwinCompletedNow has taken _completed: a handler now is run at once */
 	BOOL _owesSlot;                          /* holds one of the queue's maxCommandBufferCount slots */
 	double _committedAt;                     /* host seconds, for the GPU times Metal reports */
@@ -644,6 +654,8 @@ void hm_heap_part_end(struct hm_heap_part *part);
 - (CFTimeInterval)GPUStartTime;
 - (void)addCompletedHandler:(MTLCommandBufferHandler)handler;
 - (void)darwinCompletedNow;
+- (void)darwinCommitNow;
+- (BOOL *)darwinPlaceReady;
 - (instancetype)initWithDarwinQueue:(ArcturusCommandQueue *)queue;
 - (void)darwinCanaryNote:(id)buffer offset:(uint64_t)offset stage:(unsigned)stage index:(unsigned)index;
 - (ArcturusBuffer *)darwinArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset;

@@ -73,6 +73,8 @@ HM_REFUSES_OUT_LOUD
 		}
 	}
 	_device = [device retain];
+	pthread_mutex_init(&_placesLock, NULL);
+	_places = CFArrayCreateMutable(NULL, 0, NULL);
 	HM_ONCE("a command queue takes %lu command buffers at a time (maxCommandBufferCount); each one waits on the queue's "
 		"semaphore in -[_MTLCommandBuffer initWithQueue:...], and this plug-in gives the slot back when the buffer "
 		"completes%s\n", (unsigned long)[self maxCommandBufferCount],
@@ -84,6 +86,10 @@ HM_REFUSES_OUT_LOUD
 {
 	if (_queue != NULL) {
 		arcturus_engine_queue_free(_queue);
+	}
+	if (_places != NULL) {
+		CFRelease(_places);     /* empty: a command buffer in it holds this queue */
+		pthread_mutex_destroy(&_placesLock);
 	}
 	[_device release];
 	[_completionQueue release];   /* only the plug-in's own copy; Apple's ivar is -[_MTLCommandQueue dealloc]'s */
@@ -207,6 +213,73 @@ HM_REFUSES_OUT_LOUD
 		commit();
 		__atomic_sub_fetch(&_deferring, 1, __ATOMIC_ACQ_REL);
 	});
+}
+
+/*
+ * -enqueue: a command buffer's place in the queue's order, taken before it is committed, so that several threads can
+ * fill one each and commit them as they finish. The engine runs a queue's buffers as they are committed to it: one
+ * committed while there is a place before it that has not been is kept here until it is at the front.
+ */
+- (void)darwinPlace:(ArcturusCommandBuffer *)commandBuffer
+{
+	pthread_mutex_lock(&_placesLock);
+	CFArrayAppendValue(_places, commandBuffer);
+	pthread_mutex_unlock(&_placesLock);
+}
+
+/* whether anything is in the way of a commit made now */
+- (BOOL)darwinPlaces
+{
+	pthread_mutex_lock(&_placesLock);
+	const BOOL any = CFArrayGetCount(_places) != 0 || _placing;
+	pthread_mutex_unlock(&_placesLock);
+	return any;
+}
+
+/* the committed ones at the front, one after another; by one thread at a time, the lock let go of meanwhile: a commit
+ * that fails runs its handlers, which may commit another */
+- (void)darwinAdvancePlaces
+{
+	pthread_mutex_lock(&_placesLock);
+	if (!_placing) {
+		_placing = YES;
+		while (CFArrayGetCount(_places) != 0) {
+			ArcturusCommandBuffer *first = (ArcturusCommandBuffer *)CFArrayGetValueAtIndex(_places, 0);
+
+			if (!*[first darwinPlaceReady]) break;
+			CFArrayRemoveValueAtIndex(_places, 0);
+			pthread_mutex_unlock(&_placesLock);
+			[first darwinCommitNow];
+			[first release];                /* -darwinCommitPlaced:'s */
+			pthread_mutex_lock(&_placesLock);
+		}
+		_placing = NO;
+	}
+	pthread_mutex_unlock(&_placesLock);
+}
+
+- (void)darwinCommitPlaced:(ArcturusCommandBuffer *)commandBuffer
+{
+	[self retain];
+	[commandBuffer retain];
+	pthread_mutex_lock(&_placesLock);
+	if (!CFArrayContainsValue(_places, (CFRange){ 0, CFArrayGetCount(_places) }, commandBuffer)) {
+		CFArrayAppendValue(_places, commandBuffer);     /* (it had no place: behind all that have) */
+	}
+	*[commandBuffer darwinPlaceReady] = YES;
+	pthread_mutex_unlock(&_placesLock);
+	[self darwinAdvancePlaces];
+	[self release];
+}
+
+/* let go of without a commit: those behind it wait for it no longer */
+- (void)darwinForget:(ArcturusCommandBuffer *)commandBuffer
+{
+	pthread_mutex_lock(&_placesLock);
+	const CFIndex at = CFArrayGetFirstIndexOfValue(_places, (CFRange){ 0, CFArrayGetCount(_places) }, commandBuffer);
+	if (at >= 0) CFArrayRemoveValueAtIndex(_places, at);
+	pthread_mutex_unlock(&_placesLock);
+	[self darwinAdvancePlaces];
 }
 
 @end

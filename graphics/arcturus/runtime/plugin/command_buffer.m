@@ -306,6 +306,9 @@ HM_REFUSES_OUT_LOUD
 
 - (void)dealloc
 {
+	if (_enqueued && !_committed) {
+		[_queue darwinForget:self];
+	}
 	[self darwinPaySlot];
 	if (_cb != NULL) {
 		arcturus_engine_cb_free(_cb);   /* one in flight is waited for inside; one completed is not */
@@ -336,8 +339,15 @@ HM_REFUSES_OUT_LOUD
 - (MTLCommandBufferErrorOption)errorOptions { return MTLCommandBufferErrorOptionNone; }
 
 /* Metal's own numbers, which arcturus_engine_status copies: not enqueued 0, enqueued 1, committed 2, scheduled 3,
- * completed 4, error 5 */
-- (MTLCommandBufferStatus)status { return (MTLCommandBufferStatus)arcturus_engine_cb_status(_cb); }
+ * completed 4, error 5. The engine knows of a commit once it is given it: one held for an event or for a place before
+ * it is committed all the same, and a program that asked would else read that it never was. */
+- (MTLCommandBufferStatus)status
+{
+	const MTLCommandBufferStatus status = (MTLCommandBufferStatus)arcturus_engine_cb_status(_cb);
+
+	if (status >= MTLCommandBufferStatusCommitted) return status;
+	return _committed ? MTLCommandBufferStatusCommitted : _enqueued ? MTLCommandBufferStatusEnqueued : status;
+}
 
 /* The status and the sentence are read before the lock is taken: with deferred recording they wait for the commit
  * still queued on the recording thread, and a commit that fails there completes the buffer on that thread, where
@@ -462,14 +472,17 @@ HM_REFUSES_OUT_LOUD
 
 /* --- ordering --- */
 
-/* Metal's -enqueue reserves this buffer's place in the queue's order before it is committed. arcturus-engine runs
- * command buffers in COMMIT order, so a buffer enqueued first and committed second runs second: said once, because
- * that is the one case where the order an application asked for is not the order it gets. */
+/* a place in the queue's order, before the commit (ArcturusCommandQueue's -darwinPlace:); once, and none after it */
 - (void)enqueue
 {
-	HM_ONCE("a command buffer was enqueued; this plug-in runs command buffers in the order they are COMMITTED, so a "
-		"place reserved by enqueue is not kept\n");
+	@synchronized (self) {
+		if (_committed || _enqueued) return;
+		_enqueued = YES;
+	}
+	[_queue darwinPlace:self];
 }
+
+- (BOOL *)darwinPlaceReady { return &_placeReady; }
 
 - (void)darwinTurnAtCommit:(id)texture
 {
@@ -480,15 +493,28 @@ HM_REFUSES_OUT_LOUD
 - (void)commit
 {
 	HM_MAIN_TIMED("commit");
-	BOOL met = YES;
+	const BOOL placed = _enqueued || [_queue darwinPlaces];
 
-	if (_committed) {
-		HM_ONCE("a command buffer was committed twice; ArcturusEngine ignores duplicate commits\n");
-		return;
-	}
 	@synchronized (self) {
+		if (_committed) {
+			HM_ONCE("a command buffer was committed twice; ArcturusEngine ignores duplicate commits\n");
+			return;
+		}
+		if (placed) _sent = dispatch_semaphore_create(0);       /* (it may reach the engine later, from another thread) */
 		_committed = YES;
 	}
+	if (placed) {
+		[_queue darwinCommitPlaced:self];
+	} else {
+		[self darwinCommitNow];
+	}
+}
+
+/* the commit itself, when nothing the queue is to run before it is still to come */
+- (void)darwinCommitNow
+{
+	BOOL met = YES;
+
 	const BOOL trackCommitTime = hm_fps_on() || hm_timeline_on() || hm_touch_lat_on() || hm_canary_on();
 	_committedAt = trackCommitTime ? hm_now() : 0.0;
 	if (hm_canary_on()) {
@@ -529,7 +555,7 @@ HM_REFUSES_OUT_LOUD
 		/* held: committed to the GPU from the queue's own serial queue once every value it waits for has come */
 		NSArray *waits = [_waits copy];
 
-		_sent = dispatch_semaphore_create(0);
+		if (_sent == NULL) _sent = dispatch_semaphore_create(0);
 		_wasHeld = YES;
 		[self retain];
 		const double heldAt = hm_now();
@@ -564,6 +590,7 @@ HM_REFUSES_OUT_LOUD
 
 		arcturus_engine_cb_commit(_cb, hm_completed, self);
 		if (began != 0.0) hm_fps_commit(hm_now() - began);
+		if (_sent != NULL) dispatch_semaphore_signal(_sent);
 	}
 	if (_canaryCount != 0) {
 		const uint32_t fence = arcturus_engine_cb_fence(_cb);

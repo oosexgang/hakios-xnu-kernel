@@ -417,6 +417,39 @@ order(id<MTLDevice> device, id<MTLCommandQueue> queue)
 	check("a hundred command buffers, in the order they were committed", ((uint8_t *)[b contents])[0] == 100 && ((uint8_t *)[b contents])[4095] == 100);
 	check("the shared event has the last value signalled", [event signaledValue] == 100);
 	[event release];
+
+	/* places kept with -enqueue: committed the other way round, by whoever has filled his first */
+	@autoreleasepool {
+		id<MTLCommandBuffer> cbs[4];
+
+		for (int i = 0; i < 4; i++) {
+			cbs[i] = [queue commandBuffer];
+			if (i < 3) [cbs[i] enqueue];
+		}
+		check("a command buffer that was enqueued says so", [cbs[0] status] == MTLCommandBufferStatusEnqueued && [cbs[3] status] == MTLCommandBufferStatusNotEnqueued);
+		for (int i = 3; i >= 0; i--) {          /* (the last without a place: behind all that have one) */
+			id<MTLBlitCommandEncoder> e = [cbs[i] blitCommandEncoder];
+
+			[e fillBuffer:b range:NSMakeRange(0, 4096) value:(uint8_t)(i + 1)];
+			[e endEncoding];
+			[cbs[i] commit];
+			if (i == 3) check("... and one behind them is committed, and waits", [cbs[3] status] == MTLCommandBufferStatusCommitted);
+		}
+		[cbs[3] waitUntilCompleted];
+		check("... and they run in the order of their places", ((uint8_t *)[b contents])[0] == 4 && [cbs[0] status] == MTLCommandBufferStatusCompleted);
+	}
+	@autoreleasepool {
+		id<MTLCommandBuffer> after = nil;
+
+		@autoreleasepool {
+			[[queue commandBuffer] enqueue];        /* let go of, never committed: its place goes with it */
+			after = [[queue commandBuffer] retain];
+			[after commit];
+		}
+		[after waitUntilCompleted];
+		check("a place whose command buffer is let go of holds nobody up", [after status] == MTLCommandBufferStatusCompleted);
+		[after release];
+	}
 	[b release];
 }
 
