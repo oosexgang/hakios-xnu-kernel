@@ -30,5 +30,6 @@ public class HwParcel {
 	public final void writeStatus(int status) { throw new RuntimeException("stub"); }
 	public final void verifySuccess() { throw new RuntimeException("stub"); }
 	public final void releaseTemporaryStorage() { throw new RuntimeException("stub"); }
+	public final void release() { throw new RuntimeException("stub"); }
 	public final void send() { throw new RuntimeException("stub"); }
 }

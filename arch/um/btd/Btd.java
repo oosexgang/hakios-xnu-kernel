@@ -204,6 +204,8 @@ public final class Btd {
 			} catch (Exception e) {
 				say("IBluetoothHci@1.0 call " + code + ": " + e);
 				return false;
+			} finally {
+				reply.release();
 			}
 		}
 

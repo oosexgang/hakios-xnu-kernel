@@ -225,6 +225,8 @@ public final class Gnssd {
 			} catch (Exception e) {
 				say("IGnss@1.0 call " + code + ": " + e);
 				return false;
+			} finally {
+				reply.release();
 			}
 		}
 

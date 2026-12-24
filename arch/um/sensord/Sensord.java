@@ -684,14 +684,17 @@ public final class Sensord {
 			for (int i = 0; i < PAYLOAD_BYTES; i += 4) {
 				b.putInt32(HIDL_PAYLOAD + i, e.i32(payload + i));
 			}
-			HwParcel req = new HwParcel();
+			HwParcel req = new HwParcel(), rep = new HwParcel();
 			req.writeInterfaceToken(IEVENT_QUEUE_CALLBACK);
 			req.writeBuffer(b);
 			try {
-				callback.transact(ON_EVENT, req, new HwParcel(), FLAG_ONEWAY);
+				callback.transact(ON_EVENT, req, rep, FLAG_ONEWAY);
+				req.releaseTemporaryStorage();
 			} catch (Exception x) {
 				new Thread(this::gone).start();
 				return;
+			} finally {
+				rep.release();
 			}
 			final Info s = byHandle.get(handle);
 			if (s != null && s.reporting() == ONE_SHOT && on.remove(handle) != null) {
@@ -1089,6 +1092,8 @@ public final class Sensord {
 				say("ISensors call " + code + ": " + e);
 				dead |= e instanceof android.os.DeadObjectException;
 				return false;
+			} finally {
+				rep.release();
 			}
 		}
 
