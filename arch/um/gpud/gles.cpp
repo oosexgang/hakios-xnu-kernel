@@ -313,14 +313,18 @@ draw(Context *c, const uint8_t *cmd, uint32_t bytes, bool elements)
 	return true;
 }
 
-/* one command: false where it is malformed (the batch stops there) */
+/*
+ * One command: false where it is malformed (the batch stops there). Its numbers, w, are a copy: the span is the process's to
+ * write, and a number is not to be another one after it was looked at. What there may be many of is read where it is, `all`.
+ */
 bool
-run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
+run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 {
-	const uint32_t op = ((const umg_gl_cmd *)cmd)->op;
-	const uint32_t *w = (const uint32_t *)(cmd + sizeof(umg_gl_cmd));
+	const uint32_t *all = (const uint32_t *)(cmd + sizeof(umg_gl_cmd));
 	const uint32_t nw = (bytes - (uint32_t)sizeof(umg_gl_cmd)) / 4;
-#define NEED(n) do { if (nw < (uint32_t)(n)) return false; } while (0)
+	uint32_t w[10] = {};
+	memcpy(w, all, 4 * (size_t)(nw < 10 ? nw : 10));
+#define NEED(n) do { if (nw < (uint64_t)(n)) return false; } while (0)
 	switch (op) {
 	case UMG_GL_ACTIVE_TEXTURE: NEED(1); glActiveTexture(w[0]); break;
 	case UMG_GL_BIND_TEXTURE: NEED(2); glBindTexture(w[0], texture(c, w[1])); break;
@@ -337,9 +341,9 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 		break;
 	case UMG_GL_DELETE_TEXTURES:
 		NEED(1);
-		NEED(1 + w[0]);
+		NEED(1 + (uint64_t)w[0]);
 		for (uint32_t i = 0; i < w[0]; i++) {
-			auto it = c->textures.find(w[1 + i]);
+			auto it = c->textures.find(all[1 + i]);
 			if (it != c->textures.end()) {
 				glDeleteTextures(1, &it->second);
 				c->texture_of.erase(it->second);
@@ -373,9 +377,9 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 	case UMG_GL_FLUSH: glFlush(); break;
 	case UMG_GL_GEN_TEXTURES:
 		NEED(1);
-		NEED(1 + w[0]);
+		NEED(1 + (uint64_t)w[0]);
 		for (uint32_t i = 0; i < w[0]; i++) {
-			(void)texture(c, w[1 + i]);
+			(void)texture(c, all[1 + i]);
 		}
 		break;
 	case UMG_GL_SCISSOR: NEED(4); glScissor((GLint)w[0], (GLint)w[1], (GLsizei)w[2], (GLsizei)w[3]); break;
@@ -465,8 +469,11 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 	case UMG_GL_UNIFORM_FV: {
 		NEED(3);
 		const uint32_t k = w[1], n = w[2];
+		if (k > 4) {
+			return false;
+		}
 		NEED(3 + (uint64_t)k * n);
-		const GLfloat *v = (const GLfloat *)&w[3];
+		const GLfloat *v = (const GLfloat *)&all[3];
 		switch (k) {
 		case 1: glUniform1fv((GLint)w[0], (GLsizei)n, v); break;
 		case 2: glUniform2fv((GLint)w[0], (GLsizei)n, v); break;
@@ -479,14 +486,17 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 	case UMG_GL_UNIFORM_1IV: {
 		NEED(2);
 		NEED(2 + (uint64_t)w[1]);
-		glUniform1iv((GLint)w[0], (GLsizei)w[1], (const GLint *)&w[2]);
+		glUniform1iv((GLint)w[0], (GLsizei)w[1], (const GLint *)&all[2]);
 		break;
 	}
 	case UMG_GL_UNIFORM_MATRIX_FV: {
 		NEED(4);
 		const uint32_t k = w[1], n = w[2];
+		if (k > 4) {
+			return false;
+		}
 		NEED(4 + (uint64_t)k * k * n);
-		const GLfloat *v = (const GLfloat *)&w[4];
+		const GLfloat *v = (const GLfloat *)&all[4];
 		switch (k) {
 		case 2: glUniformMatrix2fv((GLint)w[0], (GLsizei)n, w[3] ? GL_TRUE : GL_FALSE, v); break;
 		case 3: glUniformMatrix3fv((GLint)w[0], (GLsizei)n, w[3] ? GL_TRUE : GL_FALSE, v); break;
@@ -507,9 +517,9 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 	case UMG_GL_BIND_FRAMEBUFFER: NEED(2); glBindFramebuffer(w[0], framebuffer(c, w[1])); break;
 	case UMG_GL_DELETE_FRAMEBUFFERS:
 		NEED(1);
-		NEED(1 + w[0]);
+		NEED(1 + (uint64_t)w[0]);
 		for (uint32_t i = 0; i < w[0]; i++) {
-			auto it = c->framebuffers.find(w[1 + i]);
+			auto it = c->framebuffers.find(all[1 + i]);
 			if (it != c->framebuffers.end()) {
 				glDeleteFramebuffers(1, &it->second);
 				c->framebuffer_of.erase(it->second);
@@ -519,9 +529,9 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 		break;
 	case UMG_GL_GEN_FRAMEBUFFERS:
 		NEED(1);
-		NEED(1 + w[0]);
+		NEED(1 + (uint64_t)w[0]);
 		for (uint32_t i = 0; i < w[0]; i++) {
-			(void)framebuffer(c, w[1 + i]);
+			(void)framebuffer(c, all[1 + i]);
 		}
 		break;
 	case UMG_GL_FRAMEBUFFER_TEXTURE_2D:
@@ -564,7 +574,7 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 	case UMG_GL_INVALIDATE_FRAMEBUFFER:
 		NEED(2);
 		NEED(2 + (uint64_t)w[1]);
-		glInvalidateFramebuffer(w[0], (GLsizei)w[1], (const GLenum *)&w[2]);
+		glInvalidateFramebuffer(w[0], (GLsizei)w[1], (const GLenum *)&all[2]);
 		break;
 	case UMG_GL_SURFACE_TEXTURE:
 		NEED(2);
@@ -792,29 +802,30 @@ run(Context *c)
 	uint32_t at = 0, done = 0;
 	GLenum first_error = GL_NO_ERROR;
 	while (at + sizeof(umg_gl_cmd) <= c->bytes) {
-		const umg_gl_cmd *h = (const umg_gl_cmd *)(c->span + at);
-		if (h->bytes < sizeof(umg_gl_cmd) || h->bytes % 8 || h->bytes > c->bytes - at) {
-			say("context %u: a command of %u bytes at %u of %u: the batch stops\n", c->slot, h->bytes, at, c->bytes);
+		umg_gl_cmd h;
+		memcpy(&h, c->span + at, sizeof(h));
+		if (h.bytes < sizeof(umg_gl_cmd) || h.bytes % 8 || h.bytes > c->bytes - at) {
+			say("context %u: a command of %u bytes at %u of %u: the batch stops\n", c->slot, h.bytes, at, c->bytes);
 			break;
 		}
-		if (!run_one(c, c->span + at, h->bytes)) {
-			say("context %u: command %u (%s) of %u bytes malformed: the batch stops\n", c->slot, h->op, op_name(h->op),
-			    h->bytes);
+		if (!run_one(c, h.op, c->span + at, h.bytes)) {
+			say("context %u: command %u (%s) of %u bytes malformed: the batch stops\n", c->slot, h.op, op_name(h.op),
+			    h.bytes);
 			break;
 		}
 		/* (the driver's errors only where they are looked for: each glGetError costs) */
-		if (c->errors_said < 32 && (h->op == UMG_GL_LINK_PROGRAM || h->op == UMG_GL_TEX_IMAGE_2D ||
-		    h->op == UMG_GL_DRAW_ELEMENTS || h->op == UMG_GL_DRAW_ARRAYS || h->op == UMG_GL_FRAMEBUFFER_TEXTURE_2D)) {
+		if (c->errors_said < 32 && (h.op == UMG_GL_LINK_PROGRAM || h.op == UMG_GL_TEX_IMAGE_2D ||
+		    h.op == UMG_GL_DRAW_ELEMENTS || h.op == UMG_GL_DRAW_ARRAYS || h.op == UMG_GL_FRAMEBUFFER_TEXTURE_2D)) {
 			const GLenum e = glGetError();
 			if (e != GL_NO_ERROR) {
 				c->errors_said++;
-				say("context %u: error %#x after command %u (%s)\n", c->slot, e, h->op, op_name(h->op));
+				say("context %u: error %#x after command %u (%s)\n", c->slot, e, h.op, op_name(h.op));
 				if (first_error == GL_NO_ERROR) {
 					first_error = e;
 				}
 			}
 		}
-		at += h->bytes;
+		at += h.bytes;
 		done++;
 	}
 	c->out[0] = first_error;
