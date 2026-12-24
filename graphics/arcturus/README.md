@@ -131,7 +131,8 @@ make tsan            # Run suite under ThreadSanitizer
 make asan            # Run suite under AddressSanitizer
 ```
 
-`make compare-pvrtc` holds the PVRTC decoder to the GPU of a Mac with Apple silicon, which reads the format itself.
+`make compare-pvrtc` holds the PVRTC decoder to the GPU of a Mac with Apple silicon, which reads the format itself;
+`make compare-texels` holds every format the processor's executor reads, writes and draws into to the same GPU.
 
 On a Mac with a Mesa built for it, `make compare MESA=1` runs the same Metal source on the processor's device and on the Mac's own GPU, and compares expressions, kernels, textures and pictures.
 

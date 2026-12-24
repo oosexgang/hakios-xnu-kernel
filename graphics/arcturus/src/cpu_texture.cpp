@@ -12,20 +12,17 @@
 
 #include "arcturus-engine/cpu.hpp"
 #include "half.hpp"
+#include "texel.hpp"
 
 namespace arcturus::engine::cpu {
 
 namespace {
+using texel::bitsOf;
 
 typedef float __attribute__((may_alias)) f32;
 
 #define LANES for (uint32_t i = 0; i < kLanes; i++)
 
-inline uint32_t bitsOf(float f) {
-    uint32_t u;
-    memcpy(&u, &f, 4);
-    return u;
-}
 inline float floatOf(uint32_t u) {
     float f;
     memcpy(&f, &u, 4);
@@ -39,17 +36,6 @@ float smallToFloat(uint32_t v, uint32_t mantissa) {
     if (e == 31) return m ? NAN : INFINITY;
     if (e == 0) return float(m) * (mantissa == 6 ? 9.5367431640625e-7f : 1.9073486328125e-6f);
     return floatOf((e + 112) << 23 | m << (23 - mantissa));
-}
-uint32_t floatToSmall(float f, uint32_t mantissa) {
-    if (f != f) return (31u << mantissa) | 1;
-    if (!(f > 0.0f)) return 0;
-    // rounded once, to the nearest, a half to the even one; past the largest: the largest
-    const uint32_t u = bitsOf(f), largest = (31u << mantissa) - 1, drop = 23 - mantissa;
-    if (f == INFINITY) return largest + 1;
-    if (u >= 143u << 23) return largest;
-    if (u < 113u << 23) return uint32_t(lrintf(f * float(1u << (14 + mantissa))));   // (below 2^-14: whole steps of the smallest)
-    const uint32_t v = u - (112u << 23);
-    return std::min((v + (1u << (drop - 1)) - (((v >> drop) & 1) ^ 1)) >> drop, largest);
 }
 
 struct SrgbTables {
@@ -83,15 +69,10 @@ struct EncodeTable {
 };
 uint32_t toSrgb(float v) {
     static const EncodeTable t;
-    const float c = __builtin_fminf(__builtin_fmaxf(v, 0.0f), 1.0f);
+    const float c = __builtin_fminf(__builtin_fmaxf(v == v ? v : 0.0f, 0.0f), 1.0f);
     uint32_t i = t.guess[uint32_t(c * 4096.0f)];
     while (i < 255 && c >= t.edge[i]) i++;
     return i;
-}
-
-inline uint32_t unorm(float v, float most) { return uint32_t(__builtin_rintf(__builtin_fminf(__builtin_fmaxf(v, 0.0f), 1.0f) * most)); }
-inline uint32_t snorm(float v, float most) {
-    return uint32_t(int32_t(__builtin_rintf(__builtin_fminf(__builtin_fmaxf(v == v ? v : 0.0f, -1.0f), 1.0f) * most)));
 }
 
 // the texels' own bytes, one load a lane: the part that cannot be done for all lanes at once
@@ -172,14 +153,14 @@ void decodeChannels(Kind kind, const uint8_t* data, const uint64_t* at, uint32_t
     T raw[N][kLanes];
     gather<T, N>(data, at, mask, raw);
     typedef typename std::make_signed<T>::type S;
-    constexpr float kMost = float((uint64_t(1) << (8 * sizeof(T))) - 1), kMostSigned = float((uint64_t(1) << (8 * sizeof(T) - 1)) - 1);
+    constexpr uint32_t kMost = uint32_t(T(~T(0))), kMostSigned = kMost >> 1;
     for (uint32_t c = 0; c < N; c++) {
         uint32_t* __restrict d = out[c];
         f32* __restrict f = reinterpret_cast<f32*>(out[c]);
         const T* __restrict r = raw[c];
         switch (kind) {
-        case kUnorm: LANES f[i] = float(r[i]) * (1.0f / kMost); break;
-        case kSnorm: LANES f[i] = __builtin_fmaxf(float(S(r[i])) * (1.0f / kMostSigned), -1.0f); break;
+        case kUnorm: LANES f[i] = texel::fraction<kMost>(float(r[i])); break;
+        case kSnorm: LANES f[i] = __builtin_fmaxf(texel::fraction<kMostSigned>(float(S(r[i]))), -1.0f); break;
         case kUint: LANES d[i] = uint32_t(r[i]); break;
         case kSint: LANES d[i] = uint32_t(int32_t(S(r[i]))); break;
         default:
@@ -210,7 +191,7 @@ void decodeOdd(PixelFormat format, const uint8_t* data, const uint64_t* at, uint
         uint16_t h;
         uint32_t w;
         switch (format) {
-        case P::kA8Unorm: a = float(*p) * (1.0f / 255.0f); break;
+        case P::kA8Unorm: a = texel::fraction<255>(float(*p)); break;
         case P::kB5G6R5Unorm:
             memcpy(&h, p, 2);
             b = float(h & 31) / 31.0f, g = float(h >> 5 & 63) / 63.0f, r = float(h >> 11) / 31.0f;
@@ -236,20 +217,20 @@ void decodeOdd(PixelFormat format, const uint8_t* data, const uint64_t* at, uint
 template <typename T, uint32_t N>
 void encodeChannels(Kind kind, uint8_t* data, const uint64_t* at, uint32_t mask, const uint32_t in[4][kLanes], uint32_t channels) {
     T raw[N][kLanes];
-    constexpr float kMost = float((uint64_t(1) << (8 * sizeof(T))) - 1), kMostSigned = float((uint64_t(1) << (8 * sizeof(T) - 1)) - 1);
+    constexpr uint32_t kMost = uint32_t(T(~T(0))), kMostSigned = kMost >> 1;
     for (uint32_t c = 0; c < N; c++) {
         const uint32_t* __restrict s = in[c];
         const f32* __restrict f = reinterpret_cast<const f32*>(in[c]);
         T* __restrict r = raw[c];
         constexpr uint32_t kMax = sizeof(T) == 4 ? ~0u : (1u << (8 * sizeof(T) % 32)) - 1;
         switch (kind) {
-        case kUnorm: LANES r[i] = T(unorm(f[i], kMost)); break;
-        case kSnorm: LANES r[i] = T(snorm(f[i], kMostSigned)); break;
+        case kUnorm: LANES r[i] = T(texel::unorm(f[i], float(kMost))); break;
+        case kSnorm: LANES r[i] = T(texel::snorm(f[i], float(kMostSigned))); break;
         case kUint: LANES r[i] = T(std::min(s[i], kMax)); break;
         case kSint: LANES r[i] = T(std::max(std::min(int32_t(s[i]), int32_t(kMax >> 1)), int32_t(~(kMax >> 1)))); break;
         default:
             if constexpr (sizeof(T) == 2) {
-                LANES r[i] = half::ofFloat(f[i]);
+                LANES r[i] = T(texel::halfToward0(f[i]));
             } else {
                 LANES r[i] = T(s[i]);
             }
@@ -317,7 +298,7 @@ void storeHalves(uint8_t* at, uint64_t pitch, const uint32_t in[4][kLanes]) {
     uint16_t raw[4][kLanes];
     for (uint32_t c = 0; c < 4; c++) {
         const f32* __restrict f = reinterpret_cast<const f32*>(in[c]);
-        LANES raw[c][i] = half::ofFloat(f[i]);
+        LANES raw[c][i] = uint16_t(texel::halfToward0(f[i]));
     }
     for (uint32_t y = 0; y < 4; y++) {
         for (uint32_t x = 0; x < 8; x++) {
@@ -351,7 +332,7 @@ void decodeTexels(PixelFormat format, const uint8_t* data, const uint64_t* at, u
             LANES o[i] = t[raw[k][i]];
         }
         f32* a = reinterpret_cast<f32*>(out[3]);
-        LANES a[i] = float(raw[3][i]) * (1.0f / 255.0f);
+        LANES a[i] = texel::fraction<255>(float(raw[3][i]));
     } else {
         if (c.bits == 8) decodeWidth<uint8_t>(c, data, at, mask, out);
         else if (c.bits == 16) decodeWidth<uint16_t>(c, data, at, mask, out);
@@ -385,7 +366,7 @@ void encodeTexels(PixelFormat format, uint8_t* data, const uint64_t* at, uint32_
                 for (uint32_t k = 0; k < 3; k++) {
                     for (uint32_t m = mask; m != 0; m &= m - 1) {
                         const uint32_t i = uint32_t(__builtin_ctz(m));
-                        turned[k][i] = bitsOf(float(toSrgb(floatOf(turned[k][i]))) * (1.0f / 255.0f));
+                        turned[k][i] = bitsOf(texel::fraction<255>(float(toSrgb(floatOf(turned[k][i])))));
                     }
                 }
             }
@@ -414,13 +395,13 @@ void encodeTexels(PixelFormat format, uint8_t* data, const uint64_t* at, uint32_
         uint16_t h;
         uint32_t w;
         switch (format) {
-        case P::kA8Unorm: *p = uint8_t(unorm(a, 255.0f)); break;
-        case P::kB5G6R5Unorm: h = uint16_t(unorm(b, 31) | unorm(g, 63) << 5 | unorm(r, 31) << 11); memcpy(p, &h, 2); break;
-        case P::kBGR5A1Unorm: h = uint16_t(unorm(b, 31) | unorm(g, 31) << 5 | unorm(r, 31) << 10 | unorm(a, 1) << 15); memcpy(p, &h, 2); break;
-        case P::kRG11B10Float: w = floatToSmall(r, 6) | floatToSmall(g, 6) << 11 | floatToSmall(b, 5) << 22; memcpy(p, &w, 4); break;
+        case P::kA8Unorm: *p = uint8_t(texel::unorm(a, 255.0f)); break;
+        case P::kB5G6R5Unorm: h = uint16_t(texel::unorm(b, 31) | texel::unorm(g, 63) << 5 | texel::unorm(r, 31) << 11); memcpy(p, &h, 2); break;
+        case P::kBGR5A1Unorm: h = uint16_t(texel::unorm(b, 31) | texel::unorm(g, 31) << 5 | texel::unorm(r, 31) << 10 | texel::unorm(a, 1) << 15); memcpy(p, &h, 2); break;
+        case P::kRG11B10Float: w = texel::smallToward0(r, 6) | texel::smallToward0(g, 6) << 11 | texel::smallToward0(b, 5) << 22; memcpy(p, &w, 4); break;
         default:
             if (format == P::kBGR10A2Unorm) std::swap(r, b);
-            w = unorm(r, 1023) | unorm(g, 1023) << 10 | unorm(b, 1023) << 20 | unorm(a, 3) << 30;
+            w = texel::unorm(r, 1023) | texel::unorm(g, 1023) << 10 | texel::unorm(b, 1023) << 20 | texel::unorm(a, 3) << 30;
             memcpy(p, &w, 4);
             break;
         }
@@ -969,12 +950,12 @@ bool sampleBytes(const TextureView& t, const SamplerDesc& s, const Coordinates& 
         const uint32_t shift = one ? 0 : k == 3 ? 24 : 8 * (bgra ? 2 - k : k);
         f32* __restrict o = reinterpret_cast<f32*>(out[k]);
         if (whole) {
-            LANES o[i] = float(int32_t(texel[0][i] >> shift & 0xff)) * (1.0f / 255.0f);
+            LANES o[i] = texel::fraction<255>(float(int32_t(texel[0][i] >> shift & 0xff)));
             continue;
         }
         LANES {
-            const float a = float(int32_t(texel[0][i] >> shift & 0xff)) * (1.0f / 255.0f), b = float(int32_t(texel[1][i] >> shift & 0xff)) * (1.0f / 255.0f);
-            const float d = float(int32_t(texel[2][i] >> shift & 0xff)) * (1.0f / 255.0f), e = float(int32_t(texel[3][i] >> shift & 0xff)) * (1.0f / 255.0f);
+            const float a = texel::fraction<255>(float(int32_t(texel[0][i] >> shift & 0xff))), b = texel::fraction<255>(float(int32_t(texel[1][i] >> shift & 0xff)));
+            const float d = texel::fraction<255>(float(int32_t(texel[2][i] >> shift & 0xff))), e = texel::fraction<255>(float(int32_t(texel[3][i] >> shift & 0xff)));
             float v = a * w00[i];
             v = __builtin_fmaf(b, w10[i], v);
             v = __builtin_fmaf(d, w01[i], v);

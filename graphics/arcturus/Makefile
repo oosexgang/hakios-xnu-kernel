@@ -7,6 +7,7 @@
 #   make compare MESA=1  the processor's executor against this Mac's GPU: shaders, textures and pictures (macOS only;
 #                        $(HOSTOUT)/compare --speed: how long a phone's full-screen layers take)
 #   make compare-pvrtc   the PVRTC decoder against this Mac's GPU (Apple silicon)
+#   make compare-texels  the executor's texel formats against this Mac's GPU, bit for bit (Apple silicon)
 #   make check           the tests, then the Metal plug-in (runtime/plugin/) on this Mac, over the fake GPU and over the
 #                        processor (runtime/validation/arcturus-plugin-test.sh; macOS only)
 #   make ios             the library and the probe for iOS 16.5 on the phone (needs the iPhoneOS 16.5 SDK; THEOS
@@ -91,7 +92,7 @@ TESTS     = $(wildcard validation/*_test.cpp) validation/main.cpp
 sources:
 	@echo $(HOST)
 
-.PHONY: FORCE sources rust-test test tsan asan check compare compare-pvrtc ios darwin clean sweep helper helper-test
+.PHONY: FORCE sources rust-test test tsan asan check compare compare-pvrtc compare-texels ios darwin clean sweep helper helper-test
 
 out/rust/release/libarcturus_core.a: $(RUST_SOURCES)
 	$(RUN_CARGO) build --locked --offline --release --manifest-path rust/Cargo.toml --target-dir out/rust
@@ -144,6 +145,14 @@ $(HOSTOUT)/pvrtc: validation/metal/pvrtc.mm validation/pvrtc_blocks.hpp $(HOST) 
 
 compare-pvrtc: $(HOSTOUT)/pvrtc
 	$(HOSTOUT)/pvrtc
+
+# (the executor's texels held to this Mac's GPU, bit for bit: validation/metal/texels.mm; no compiler is needed)
+$(HOSTOUT)/texels: validation/metal/texels.mm $(HOST) $(INTERNAL) $(RUST_LIB)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fobjc-arc -pthread -o $@ validation/metal/texels.mm $(HOST) $(HOSTLIBS) -framework Metal -framework Foundation
+
+compare-texels: $(HOSTOUT)/texels
+	$(HOSTOUT)/texels
 
 compare: $(HOSTOUT)/compare
 	$(HOSTOUT)/compare

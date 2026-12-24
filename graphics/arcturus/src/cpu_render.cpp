@@ -27,6 +27,7 @@
 #include "half.hpp"
 #include "refusal.hpp"
 #include "render_shared.hpp"
+#include "texel.hpp"
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
@@ -1209,7 +1210,7 @@ void blendBytes(bool bgra, const Blend& b, const float* k, const uint32_t (*colo
     for (uint32_t c = 0; c < 4; c++) from[c] = reinterpret_cast<const f32*>(color[c]);
     if (b.on) {
         alignas(64) float dst[4][kLanes];
-        for (uint32_t c = 0; c < 4; c++) LANES dst[c][i] = float(int32_t(raw[i] >> shift[c] & 0xff)) * (1.0f / 255.0f);
+        for (uint32_t c = 0; c < 4; c++) LANES dst[c][i] = texel::fraction<255>(float(int32_t(raw[i] >> shift[c] & 0xff)));
         blended(b, ColorRange::kUnorm, k, color, second, dst, out);
         for (uint32_t c = 0; c < 4; c++) from[c] = out[c];
     }
@@ -1223,7 +1224,7 @@ void blendBytes(bool bgra, const Blend& b, const float* k, const uint32_t (*colo
     for (uint32_t c = 0; c < 4; c++) {
         if ((b.channels >> c & 1) == 0) continue;
         const f32* __restrict f = from[c];
-        LANES raw[i] |= uint32_t(int32_t(__builtin_rintf(__builtin_fminf(__builtin_fmaxf(f[i], 0.0f), 1.0f) * 255.0f))) << shift[c];
+        LANES raw[i] |= texel::unorm(f[i], 255.0f) << shift[c];
     }
 }
 

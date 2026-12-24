@@ -24,6 +24,12 @@ tags yet, so the current work is one section.
   without alpha could come out translucent. Every channel is now what an Apple GPU reads of the same blocks, checked against
   a Mac's, and decoding takes about half the time. **Not seen on a phone yet.**
 
+- **Drawing by the processor keeps colours as an Apple GPU does.** Where there is no Adreno, the processor's own executor
+  draws. A bright colour in a 16-bit float target became infinity there, and an effect that multiplied it by nothing could
+  leave a black pixel; it is the largest number now, as on an iPhone. The rest is a last bit: 16-bit and signed textures could read
+  just under what they hold, and some colours were rounded twice. All 39 formats are checked against a Mac's GPU, bit for
+  bit but for sRGB's curve and 5-bit targets, which that GPU has more coarsely. **Not seen on a phone yet.**
+
 - **The graphics engine begins to move to Rust.** The reader of Apple's shader libraries, the cutting of command
   streams, the lists of the GPU's memory, the layout of its tiles and the PVRTC decoder are in `graphics/arcturus/rust/`, behind the same interfaces, built with `RUST=1` and off without it. Both versions get
   the same bytes in the tests and have to give the same answer. It makes nothing faster to look at: what it is for is that a

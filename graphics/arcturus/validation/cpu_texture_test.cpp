@@ -197,9 +197,66 @@ TEST(processor_loads_nothing_past_an_arrays_last_slice) {
     }
 }
 
-// RG11B10Float's components take the nearest value they can hold, a value halfway the even one: on either side of every
-// half there is, by the smallest step a float has. (Through a half float first, a value just past the middle was put on it.)
-TEST(processor_rounds_the_short_floats_once) {
+// What an M1 Pro's GPU leaves of these numbers in a half's texel, by a write and by a draw (validation/metal/texels.mm)
+TEST(processor_cuts_halves_off_and_keeps_them_finite) {
+    const struct {
+        float value;
+        uint16_t half;
+    } known[] = {{0.5f, 0x3800}, {-0.0f, 0x8000}, {1.0f / 3, 0x3555}, {0.1f, 0x2e66}, {65504.0f, 0x7bff}, {65520.0f, 0x7bff}, {1e30f, 0x7bff}, {-1e30f, 0xfbff},
+                 {INFINITY, 0x7c00}, {-INFINITY, 0xfc00}, {NAN, 0x7e00}, {6e-5f, 0x03ee}, {5.9604644775390625e-8f, 1}, {5.9e-8f, 0}, {1.7e-7f, 2}, {1e-40f, 0}};
+    for (const auto& k : known) {
+        uint32_t in[4][kLanes] = {}, bits;
+        memcpy(&bits, &k.value, 4);
+        for (auto& c : in) for (uint32_t& v : c) v = bits;
+        uint16_t one = 0xaaaa, block[4 * 8 * 4] = {};
+        const uint64_t at[kLanes] = {};
+        cpu::encodeTexels(PixelFormat::kR16Float, reinterpret_cast<uint8_t*>(&one), at, 1, in);
+        CHECK_EQ(one, k.half);
+        cpu::storeHalves(reinterpret_cast<uint8_t*>(block), 64, in);   // (a drawn block's way)
+        for (uint16_t h : block) CHECK_EQ(h, k.half);
+    }
+}
+
+// A normalized texel is the float nearest to its fraction, so int(v * most) is what the texel holds, for every one there is;
+// and written back it is itself. What is no number, a signalling one among them, is 0.
+TEST(processor_normalizes_to_the_nearest_float) {
+    const struct {
+        PixelFormat format;
+        int32_t most;
+    } formats[] = {{PixelFormat::kR8Unorm, 255}, {PixelFormat::kR8Snorm, 127}, {PixelFormat::kR16Unorm, 65535}, {PixelFormat::kR16Snorm, 32767}};
+    for (const auto& f : formats) {
+        const bool wide = f.most > 255;
+        uint32_t wrong = 0;
+        for (uint32_t first = 0; first < (wide ? 65536u : 256u); first += kLanes) {
+            uint16_t texels[kLanes] = {}, back[kLanes] = {};
+            uint64_t at[kLanes];
+            uint32_t v[4][kLanes];
+            for (uint32_t i = 0; i < kLanes; i++) texels[i] = uint16_t(first + i), at[i] = 2 * i;
+            cpu::decodeTexels(f.format, reinterpret_cast<const uint8_t*>(texels), at, ~0u, v);
+            cpu::encodeTexels(f.format, reinterpret_cast<uint8_t*>(back), at, ~0u, v);
+            for (uint32_t i = 0; i < kLanes; i++) {
+                const int32_t held = f.most == 127 ? int8_t(texels[i]) : f.most == 32767 ? int16_t(texels[i]) : texels[i], n = std::max(held, -f.most);
+                float got;
+                memcpy(&got, &v[0][i], 4);
+                wrong += got != float(double(n) / f.most) || int32_t(got * float(f.most)) != n;
+                wrong += back[i] != (wide ? uint16_t(n) : uint8_t(n));
+            }
+        }
+        CHECK_EQ(wrong, 0u);
+        for (const uint32_t none : {0x7fc00000u, 0x7f800001u, 0xffc12345u}) {
+            uint32_t in[4][kLanes];
+            for (auto& c : in) for (uint32_t& x : c) x = none;
+            uint16_t texel = 0xffff;
+            const uint64_t at[kLanes] = {};
+            cpu::encodeTexels(f.format, reinterpret_cast<uint8_t*>(&texel), at, 1, in);
+            CHECK_EQ(texel, wide ? 0u : 0xff00u);
+        }
+    }
+}
+
+// RG11B10Float's components are cut off towards 0, as an Apple GPU cuts them (validation/metal/texels.mm): on either side of
+// every value there is, by the smallest step a float has.
+TEST(processor_cuts_the_short_floats_off) {
     const auto stored = [](float v) {
         uint32_t in[4][kLanes] = {}, word = 0;
         const uint64_t at[kLanes] = {};
@@ -219,8 +276,9 @@ TEST(processor_rounds_the_short_floats_once) {
             const float middle = (value(v) + value(v + 1)) / 2;     // (exact: a bit more than either has)
             wrong += kept(value(v)) != v;
             wrong += kept(std::nextafter(middle, 0.0f)) != v;
-            wrong += kept(middle) != v + (v & 1);
-            wrong += kept(std::nextafter(middle, INFINITY)) != v + 1;
+            wrong += kept(middle) != v;
+            wrong += kept(std::nextafter(middle, INFINITY)) != v;
+            wrong += kept(std::nextafter(value(v + 1), 0.0f)) != v;
         }
         CHECK_EQ(kept(value(last)), last);
         CHECK_EQ(kept(3.0e38f), last);
