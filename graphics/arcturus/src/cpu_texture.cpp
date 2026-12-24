@@ -757,6 +757,24 @@ void quadDifferences(const float* v, float* dx, float* dy) {
     }
 }
 
+// ...and of a cube, whose places are directions: D, how the direction changes, becomes how the place on the face each lane looks
+// at does, as if the face went on past its edges. (From the places themselves, a quad over an edge had its pixels a whole face
+// apart, and read the smallest level: a seam along every edge.)
+void slopesOnFace(const uint32_t* const at[3], float d[6][kLanes]) {
+    const f32 *x = reinterpret_cast<const f32*>(at[0]), *y = reinterpret_cast<const f32*>(at[1]), *z = reinterpret_cast<const f32*>(at[2]);
+    LANES {
+        const float v[3] = {x[i], y[i], z[i]}, ax = fabsf(v[0]), ay = fabsf(v[1]), az = fabsf(v[2]);
+        const uint32_t major = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2, one = major == 0 ? 2 : 0, two = major == 1 ? 2 : 1;
+        const float m = fabsf(v[major]), sign = v[major] < 0.0f ? -1.0f : 1.0f, o = m > 0.0f ? 0.5f / (m * m) : 0.0f;
+        for (uint32_t k = 0; k < 6; k += 3) {
+            const float s = d[k + one][i], t = d[k + two][i], grows = sign * d[k + major][i];
+            d[k][i] = (s * m - v[one] * grows) * o;
+            d[k + 1][i] = (t * m - v[two] * grows) * o;
+            d[k + 2][i] = 0.0f;
+        }
+    }
+}
+
 void coordinatesOf(const TextureView& t, const uint32_t* x, const uint32_t* y, const uint32_t* z, const uint32_t* layer, uint32_t dim, Coordinates* c) {
     if (dim == kTexDimCube) return toFace(reinterpret_cast<const f32*>(x), reinterpret_cast<const f32*>(y), reinterpret_cast<const f32*>(z), layer, std::max(6u, t.depth), c);
     memcpy(c->s, x, sizeof c->s);
@@ -770,6 +788,14 @@ void coordinatesOf(const TextureView& t, const uint32_t* x, const uint32_t* y, c
     } else {
         memset(c->layer, 0, sizeof c->layer);
     }
+}
+
+// how a quad's places change across it and down it: C's, or a cube's, which AT has as directions
+void differencesOf(const uint32_t* const at[3], bool cube, const Coordinates& c, float d[6][kLanes]) {
+    quadDifferences(cube ? reinterpret_cast<const f32*>(at[0]) : c.s, d[0], d[3]);
+    quadDifferences(cube ? reinterpret_cast<const f32*>(at[1]) : c.t, d[1], d[4]);
+    quadDifferences(cube ? reinterpret_cast<const f32*>(at[2]) : c.r, d[2], d[5]);
+    if (cube) slopesOnFace(at, d);
 }
 
 // a lane's texel by its own whole coordinates; outside the texture: zero
@@ -814,9 +840,7 @@ void sampleLod(const TextureView& t, const SamplerDesc& s, const uint32_t* const
     Coordinates c;
     coordinatesOf(t, at[0], at[1], at[2], nullptr, flags >> kTexDimShift & 7, &c);
     float d[6][kLanes], lod[kLanes];
-    quadDifferences(c.s, d[0], d[3]);
-    quadDifferences(c.t, d[1], d[4]);
-    quadDifferences(c.r, d[2], d[5]);
+    differencesOf(at, (flags >> kTexDimShift & 7) == kTexDimCube, c, d);
     const float* const p[6] = {d[0], d[1], d[2], d[3], d[4], d[5]};
     lodOf(t, p, lod);
     f32 *clamped = reinterpret_cast<f32*>(out[0]), *raw = reinterpret_cast<f32*>(out[1]);
@@ -1080,6 +1104,7 @@ void sample(const TextureView& t, const SamplerDesc& given, const TexCall& call,
             if (call.lod != nullptr) memcpy(lod, call.lod, sizeof lod);
         } else {
             float d[6][kLanes];
+            const uint32_t* const place[3] = {call.x, call.y, call.z};
             if (op == kTexGrad) {
                 for (uint32_t k = 0; k < 3; k++) {
                     if (call.dx[k]) memcpy(d[k], call.dx[k], sizeof d[k]);
@@ -1087,10 +1112,9 @@ void sample(const TextureView& t, const SamplerDesc& given, const TexCall& call,
                     if (call.dy[k]) memcpy(d[3 + k], call.dy[k], sizeof d[k]);
                     else memset(d[3 + k], 0, sizeof d[k]);
                 }
+                if (f.cube) slopesOnFace(place, d);
             } else {
-                quadDifferences(c.s, d[0], d[3]);
-                quadDifferences(c.t, d[1], d[4]);
-                quadDifferences(c.r, d[2], d[5]);
+                differencesOf(place, f.cube, c, d);
             }
             if (!s.normalizedCoordinates) {
                 for (uint32_t k = 0; k < 6; k++) {
