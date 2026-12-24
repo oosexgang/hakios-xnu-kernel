@@ -22,9 +22,13 @@ hm_refusal(id self, SEL sel, const char *how)
 	} seen[64];
 	static unsigned nseen;
 	static unsigned long beyond;
+	static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;      /* (encoders of several threads refuse at once) */
 	Class cls = object_getClass(self);
-	unsigned long *times = NULL;
+	unsigned long *times = NULL, now;
+	BOOL past;
 	char caller[256];
+
+	os_unfair_lock_lock(&lock);
 
 	for (unsigned i = 0; i < nseen; i++) {
 		if (seen[i].cls == cls && seen[i].sel == sel) {
@@ -41,14 +45,17 @@ hm_refusal(id self, SEL sel, const char *how)
 	if (times == NULL) {
 		times = &beyond;
 	}
-	if ((++*times & (*times - 1)) != 0) {
+	now = ++*times;
+	past = times == &beyond;
+	os_unfair_lock_unlock(&lock);
+	if ((now & (now - 1)) != 0) {
 		return;
 	}
 	hm_caller(caller, sizeof(caller));
 	hm_print("refused: -[%s %s] %s; asked by %s\n", class_getName(cls), sel_getName(sel), how, caller);
-	if (*times > 1) {
-		hm_print("  ... and that is the %lu'th time%s\n", *times,
-			 times == &beyond ? ", counting every pair past the 64 this keeps apart" : "");
+	if (now > 1) {
+		hm_print("  ... and that is the %lu'th time%s\n", now,
+			 past ? ", counting every pair past the 64 this keeps apart" : "");
 	}
 }
 

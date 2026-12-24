@@ -17,6 +17,7 @@
 #import <Metal/Metal.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -386,6 +387,33 @@ samplers(id<MTLDevice> device)
 	[sampler release];
 }
 
+void hm_refusal(id self, SEL sel, const char *how);
+
+/* selectors refused from eight threads at once, more of them than the plug-in keeps apart: said, and nothing written
+ * past what it keeps them in */
+static void
+refusals(void)
+{
+	const int devnull = open("/dev/null", O_WRONLY), said = dup(2);
+
+	fflush(stderr);
+	dup2(devnull, 2);                       /* (a thousand lines) */
+	dispatch_apply(8, dispatch_get_global_queue(0, 0), ^(size_t t) {
+		@autoreleasepool {
+			for (int i = 0; i < 400; i++) {
+				char name[32];
+
+				snprintf(name, sizeof(name), "refused%d", (int)(i + t) % 100);
+				hm_refusal([NSObject class], sel_registerName(name), "is a test's");
+			}
+		}
+	});
+	dup2(said, 2);
+	close(said);
+	close(devnull);
+	check("a hundred selectors refused from eight threads: no fault", YES);
+}
+
 NSArray *hm_refl_parse(const char *text);
 
 /* a set as a function's metadata tells it, and the encoder a program gets for it: where each [[id]] lies */
@@ -675,6 +703,7 @@ main(void)
 		views(device, queue);
 		samplers(device);
 		argument_buffers(device);
+		refusals();
 		drawables();
 		heaps(device);
 		order(device, queue);
