@@ -1156,19 +1156,6 @@ bool CommandBuffer::drawOnProcessor(const Program& program, const RenderPass& pa
     return true;
 }
 
-bool CommandBuffer::blit(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear,
-                         const render::Options& options) {
-    // A compressed texture's rows are its truth (Texture::staging): a copy reads them and writes them, and a draw that
-    // samples it after one wrote copies them into the compressed layout first (freshen)
-    if (src.staging() != nullptr || dst.staging() != nullptr) {
-        const bool ok = blitInto(src.staging() != nullptr ? *src.staging() : src, srcLevel, s, dst.staging() != nullptr ? *dst.staging() : dst, dstLevel, d,
-                                 linear, options);
-        if (ok && dst.staging() != nullptr) dst.markStale();
-        return ok;
-    }
-    return blitInto(src, srcLevel, s, dst, dstLevel, d, linear, options);
-}
-
 // the textures' compressed copies in, for a draw or a dispatch about to sample them (Texture::staging): each one whose
 // rows changed since the last copy, by the 2D engine, in a pass of its own before the work's
 bool CommandBuffer::freshen(const Bindings& b, const render::Options& options) {
@@ -1178,80 +1165,6 @@ bool CommandBuffer::freshen(const Bindings& b, const render::Options& options) {
         if (!blitInto(*t->staging(), 0, all, *t, 0, all, false, options)) {
             t->markStale();
             return false;
-        }
-    }
-    return true;
-}
-
-bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear,
-                             const render::Options& options) {
-    if (status_ > kEnqueued) {
-        return fail("blit after commit");
-    }
-    closePass(true);   // the copy reads what the draws before it wrote: their pass's tail first
-    std::string why;
-    // A copy of a level onto itself. Metal leaves it to the GPU, and an Apple GPU does it -- VectorKit (MapKit's snapshot
-    // service) copies its glyph textures onto themselves, in place and shifted by part of their width. The rectangle onto
-    // itself is nothing to do; overlapping ones go through a texture of their own, so the result is that of a memmove.
-    if (&src == &dst && srcLevel == dstLevel && s.slice == d.slice && s.x < d.x + d.w && d.x < s.x + s.w && s.y < d.y + d.h && d.y < s.y + s.h) {
-        const TextureLevel L = src.level(srcLevel);
-        if (uint64_t(s.x) + s.w > L.width || uint64_t(s.y) + s.h > L.height || uint64_t(d.x) + d.w > L.width || uint64_t(d.y) + d.h > L.height) {
-            return fail("a copy within one level whose rectangles fall outside it");
-        }
-        if (s.x == d.x && s.y == d.y && s.w == d.w && s.h == d.h && options.rotate2d == 0) {
-            return true;
-        }
-        TextureDesc between;
-        between.format = src.format();
-        between.width = s.w;
-        between.height = s.h;
-        std::shared_ptr<Texture> t = Texture::make(queue_.gpu(), between, &why);
-        if (t == nullptr) {
-            return fail("no texture to copy an overlapping rectangle through: " + why);
-        }
-        keep(t->buffer());
-        render::Options asItIs = options;      // (turned once, on its way back)
-        asItIs.rotate2d = 0;
-        return blit(src, srcLevel, s, *t, 0, render::BlitRect{0, 0, s.w, s.h}, false, asItIs) &&
-               blit(*t, 0, render::BlitRect{0, 0, s.w, s.h}, dst, dstLevel, d, linear, options);
-    }
-    if (recorder_ != nullptr) {
-        if (!recorder_->blit(src, srcLevel, s, dst, dstLevel, d, linear, options.rotate2d, &why)) return refuseWork(why);
-        counts_.copies++;
-        use(*src.buffer(), false);
-        use(*dst.buffer(), true);
-        keep(src.buffer());
-        keep(dst.buffer());
-        return true;
-    }
-    Piece table;
-    if (!piece(render::kTableBytes, &table, &why)) {
-        return fail(std::string("no memory for the copy's table: ") + why);
-    }
-    static thread_local pm4::Stream added;
-    added.clear();
-    if (!render::encodeBlit(added, src, srcLevel, s, dst, dstLevel, d, linear, table.gpuAddress(), table.contents(), &why, options)) {
-        return refuseWork(why);
-    }
-    counts_.copies++;
-    stampStart(kPassCopy, d.w, d.h);
-    appendStream(stream_, added);
-    stampEnd();
-    use(*src.buffer(), false);
-    use(*dst.buffer(), true);
-    keep(src.buffer());
-    keep(dst.buffer());
-    return true;
-}
-
-bool CommandBuffer::generateMipmaps(const Texture& t, const render::Options& options) {
-    // an array's or a cube's levels are every layer's
-    for (uint32_t z = 0; z < t.slices(); z++) {
-        for (uint32_t l = 1; l < t.levels(); l++) {
-            const TextureLevel a = t.level(l - 1), b = t.level(l);
-            if (!blit(t, l - 1, render::BlitRect{0, 0, a.width, a.height, z}, t, l, render::BlitRect{0, 0, b.width, b.height, z}, true, options)) {
-                return false;
-            }
         }
     }
     return true;
