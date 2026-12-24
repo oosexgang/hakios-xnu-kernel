@@ -114,6 +114,25 @@ TEST(processor_takes_a_cubes_gradients_as_the_directions) {
     }
 }
 
+// A level that is no number, or past every level, is one of the texture's all the same.
+TEST(processor_reads_a_level_that_is_no_number) {
+    Levels t(TextureType::k2D, 16, 1);
+    const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
+    const float asked[4] = {nan, inf, -inf, 3.0f}, expected[4] = {0.0f, 4.0f, 0.0f, 3.0f};
+    Lanes half, lod;
+    half.all(0.5f);
+    for (uint32_t i = 0; i < kLanes; i++) lod.set(i, asked[i & 3]);
+    for (const uint32_t filter : {1u, 2u}) {
+        SamplerDesc s;
+        s.mipFilter = filter;
+        cpu::TexCall c{};
+        c.flags = flagsOf(cpu::kTexLevel, kTexDim2D), c.x = half.v, c.y = half.v, c.lod = lod.v;
+        uint32_t out[4][kLanes];
+        cpu::sample(t.view, s, c, ~0u, out);
+        for (uint32_t i = 0; i < kLanes; i++) CHECK_EQ(levelRead(out, i), expected[i & 3]);
+    }
+}
+
 // Metal's sampler compares with Never unless it is told otherwise: nothing passes, and the depth itself is not the answer.
 TEST(processor_compares_with_never) {
     float depth = 0.5f;

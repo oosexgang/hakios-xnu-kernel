@@ -844,7 +844,7 @@ void sampleLod(const TextureView& t, const SamplerDesc& s, const uint32_t* const
     const float* const p[6] = {d[0], d[1], d[2], d[3], d[4], d[5]};
     lodOf(t, p, lod);
     f32 *clamped = reinterpret_cast<f32*>(out[0]), *raw = reinterpret_cast<f32*>(out[1]);
-    LANES raw[i] = lod[i], clamped[i] = std::min(std::max(std::max(lod[i], s.lodMinClamp), 0.0f), std::min(s.lodMaxClamp, float(t.levels - 1)));
+    LANES raw[i] = lod[i], clamped[i] = __builtin_fminf(__builtin_fmaxf(__builtin_fmaxf(lod[i], s.lodMinClamp), 0.0f), std::min(s.lodMaxClamp, float(t.levels - 1)));
 }
 
 namespace {
@@ -1129,7 +1129,8 @@ void sample(const TextureView& t, const SamplerDesc& given, const TexCall& call,
                 LANES lod[i] += b[i];
             }
         }
-        LANES lod[i] = std::min(std::max(lod[i], s.lodMinClamp), s.lodMaxClamp);
+        // (one that is no number is the first: as it was it went on to be made a whole one, which is nothing C++ defines)
+        LANES lod[i] = __builtin_fminf(__builtin_fmaxf(lod[i], s.lodMinClamp), s.lodMaxClamp);
     }
     uint32_t smaller = 0;   // the lanes filtered by minFilter
     LANES smaller |= uint32_t(lod[i] > 0.0f) << i;
