@@ -280,15 +280,28 @@ bool verify(const uint32_t* w, size_t count, std::string* why) {
     }
     if (!starts[h.mainAt]) return bad("where it starts");
     bool ended = false;
-    uint32_t depth = 0;
-    uint8_t kinds[64];
+    // the branches and loops this instruction is in. A jump goes on where its own side ends and nowhere else: what the
+    // interpreter keeps for each of them is then there when it comes to the end, and only a loop's end goes back, which is counted
+    enum : uint8_t { kThen, kOtherwise, kTurn };
+    struct Side {
+        uint8_t kind;
+        uint32_t body;                     // where it begins
+        std::vector<uint32_t> goesOn;      // where the jumps out of it said its end is
+    };
+    std::vector<Side> sides;
+    auto closes = [&](uint32_t at) {
+        for (uint32_t to : sides.back().goesOn) {
+            if (to != at) return false;
+        }
+        return true;
+    };
     for (uint32_t at = kHeaderWords; at < h.constantAt;) {
         const uint32_t op = w[at] & 0xffff;
         const char* s = kSignatures[op];
         const uint32_t* a = &w[at + 1];
-        if (at == h.mainAt && (!ended || depth != 0)) return bad("the part before its start has no end");
+        if (at == h.mainAt && (!ended || !sides.empty())) return bad("the part before its start has no end");
         ended = op == kEnd;
-        if (ended && depth != 0) return bad("ends inside a branch");
+        if (ended && !sides.empty()) return bad("ends inside a branch");
         for (uint32_t i = 0; s[i] != 0; i++) {
             const bool none = a[i] == kNoSlot;
             if ((s[i] == 'd' || s[i] == 's') && a[i] >= h.slots) return bad("a slot of " + std::string(kNames[op]));
@@ -299,15 +312,30 @@ bool verify(const uint32_t* w, size_t count, std::string* why) {
         bool ok = true;
         switch (op) {
         case kIf: case kLoop:
-            ok = depth < 64;
-            if (ok) kinds[depth++] = op == kLoop;
+            ok = sides.size() < 64;   // (Batch::frames)
+            if (!ok) break;
+            sides.push_back(Side{uint8_t(op == kIf ? kThen : kTurn), at + kLengths[op], {}});
+            if (op == kIf) sides.back().goesOn.push_back(a[1]);
             break;
-        case kElse: ok = depth != 0 && kinds[depth - 1] == 0; break;
-        case kEndIf: ok = depth != 0 && kinds[--depth] == 0; break;
-        case kEndLoop: ok = depth != 0 && kinds[--depth] == 1 && a[0] <= at; break;
+        case kElse:
+            ok = !sides.empty() && sides.back().kind == kThen && closes(at);
+            if (ok) sides.back() = Side{kOtherwise, at + kLengths[op], {a[0]}};
+            break;
+        case kEndIf:
+            ok = !sides.empty() && sides.back().kind != kTurn && closes(at);
+            if (!ok) break;
+            sides.pop_back();
+            // (its own place, which is no jump, or the end of what the whole branch is in)
+            if (a[0] != at) ok = !sides.empty();
+            if (ok && a[0] != at) sides.back().goesOn.push_back(a[0]);
+            break;
+        case kEndLoop:
+            ok = !sides.empty() && sides.back().kind == kTurn && closes(at) && a[0] == sides.back().body;
+            if (ok) sides.pop_back();
+            break;
         case kBreak: case kContinue: {
             ok = false;
-            for (uint32_t d = 0; d < depth; d++) ok = ok || kinds[d] == 1;
+            for (const Side& side : sides) ok = ok || side.kind == kTurn;
             break;
         }
         case kLoadUboConst: ok = a[1] < 32 && width(a[3]); break;

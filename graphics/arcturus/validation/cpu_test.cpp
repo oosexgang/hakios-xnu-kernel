@@ -874,6 +874,47 @@ TEST(processor_believes_no_program_it_has_not_checked) {
     CHECK(cb->error().find("compiled for a GPU") != std::string::npos);
 }
 
+// A jump of a program goes to the end of its own side of a branch, or it is refused: anywhere else the interpreter would come to
+// the end of a branch it is not in, or go round without a count of the turns.
+TEST(processor_believes_no_jump_out_of_its_branch) {
+    using namespace cpu;
+    std::string why;
+    struct Jump {
+        uint32_t word, right;
+    };
+    std::vector<Jump> jumps;
+    std::vector<uint32_t> starts;
+    Asm a;
+    auto op = [&](Op o, const std::vector<uint32_t>& v = {}) { starts.push_back(a.op(o, v)); return starts.back(); };
+    op(kConst, {0, 1});
+    const uint32_t loop = op(kLoop), first = op(kIf, {0, 0}), inner = op(kIf, {0, 0});
+    op(kBreak);
+    const uint32_t innerEnd = op(kEndIf, {0}), other = op(kElse, {0});
+    op(kMov, {1, 0});
+    const uint32_t end = op(kEndIf, {0}), again = op(kEndLoop, {loop + 1});
+    a.w[inner + 2] = innerEnd, a.w[innerEnd + 1] = other, a.w[first + 2] = other, a.w[other + 1] = end, a.w[end + 1] = again;
+    jumps = {{inner + 2, innerEnd}, {innerEnd + 1, other}, {first + 2, other}, {other + 1, end}, {end + 1, again}, {again + 1, loop + 1}};
+    std::vector<uint32_t> w = a.done();
+    CHECK(verify(w.data(), w.size(), &why));
+    for (const Jump& j : jumps) {
+        CHECK_EQ(w[j.word], j.right);
+        for (uint32_t to : starts) {
+            // (the end of a branch may also name itself: no jump)
+            const bool own = to + 1 == j.word && (w[to] & 0xffff) == kEndIf;
+            std::vector<uint32_t> bad = w;
+            bad[j.word] = to;
+            CHECK_EQ(verify(bad.data(), bad.size(), &why), to == j.right || own);
+        }
+    }
+    // a second other side
+    Asm b;
+    b.op(kConst, {0, 1});
+    const uint32_t from = b.op(kIf, {0, 0}), one = b.op(kElse, {0}), two = b.op(kElse, {0}), last = b.op(kEndIf, {0});
+    b.w[from + 2] = one, b.w[one + 1] = two, b.w[two + 1] = b.w[last + 1] = last;
+    const std::vector<uint32_t>& twice = b.done();
+    CHECK(!verify(twice.data(), twice.size(), &why));
+}
+
 // The short ways (cpu.hpp) against the long one: layers, triangles, colours, pictures and blends at random, into each of the
 // formats, drawn twice; not a byte may differ.
 TEST(processor_takes_short_ways_to_the_same_bytes) {
