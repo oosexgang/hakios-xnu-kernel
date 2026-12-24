@@ -72,5 +72,5 @@ make kconfig FRAGMENTS=qemu                      # check every file, then list
 ## 用户空间共用的头文件
 
 它们不是生成的，而是单独存放：`bsd/sys/board/uapi/` 是内核对程序说的内容，即其设备和 sysctl 的记录；`bsd/sys/board/` 是内核各部分
-之间说的内容。有一半属于程序的内核头文件会包含前者。程序按路径包含它。
+之间说的内容。有一半属于程序的内核头文件会包含前者。程序用 `-I bsd/sys` 构建，并包含 `board/uapi/input.h`。
 `tests/uapi_test.py` 用 C 和 C++ 分别单独编译每个头文件，并记录每条记录的大小。

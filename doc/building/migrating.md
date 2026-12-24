@@ -25,7 +25,7 @@ best merged with `git merge -X find-renames=40%`, which carries its changes to w
 | `Documentation/`, `MAINTAINERS`, `CHANGELOG.md` | `doc/`, by subject |
 | `CONTRIBUTING.md`, `SECURITY.md` | `.github/` |
 | `LICENSES/other/APSL-2.0`, `LICENSES/preferred/MIT` | `APPLE_LICENSE`, `LICENSE` |
-| `-I include/uapi` and `#include "board/input.h"` in a program | `#include` of `bsd/sys/board/uapi/input.h` by its path |
+| `-I include/uapi` and `#include "board/input.h"` in a program | `-I bsd/sys` and `#include "board/uapi/input.h"` |
 
 <!-- end -->
 

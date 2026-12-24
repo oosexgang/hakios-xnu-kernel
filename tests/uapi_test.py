@@ -96,7 +96,7 @@ class Uapi(unittest.TestCase):
                 self.assertIn(f'#include <sys/board/uapi/{header.name}>', kernel.read_text(), kernel)
 
     def test_no_copies(self):
-        # a program takes these by their path; a structure written again elsewhere goes its own way unnoticed
+        # a program takes these with -I bsd/sys (or by path); a structure written again elsewhere goes its own way unnoticed
         for directory in ('userland', 'bsd/dev/board', 'graphics'):
             for path in (ROOT / directory).rglob('*'):
                 if path.suffix not in ('.c', '.h', '.m', '.mm', '.cpp') or not path.is_file():

@@ -463,7 +463,7 @@ sed -n '/^\/\* ---- backboardd: the touch screen and the buttons/,/^\/\* ---- bi
 	"$HERE/../userland/userland/src/inject26.c" > "$WORK/inject26/inject26_input.c"
 if grep -q '^input_thread(' "$WORK/inject26/inject26_input.c"; then
 	job "backboard_input_test (host$SANITIZED)" scenario_test "" backboard_input_test "$CC" "${HOST_FLAGS[@]}" "${PLAIN_FLAGS[@]}" \
-		"${SANITIZE[@]}" -I"$WORK/inject26" -I"$HERE/../userland/userland/src" "$HERE/backboard_input_test.c"
+		"${SANITIZE[@]}" -I"$WORK/inject26" -I"$HERE/../userland/userland/src" -I"$HERE/../bsd/sys" "$HERE/backboard_input_test.c"
 else
 	echo "FAIL: no input part between the two lines in userland/userland/src/inject26.c"
 	failed=1
@@ -477,7 +477,7 @@ sed -n '/^\/\* ---- backboardd: the touch screen and the buttons/,/^\/\* ---- co
 	"$HERE/../userland/userland/src/inject.c" > "$WORK/inject/inject_input.c"
 if grep -q '^input_thread(' "$WORK/inject/inject_input.c"; then
 	job "backboard_input16_test (host$SANITIZED)" scenario_test "" backboard_input16_test "$CC" "${HOST_FLAGS[@]}" "${PLAIN_FLAGS[@]}" \
-		"${SANITIZE[@]}" -I"$WORK/inject" -I"$HERE/../userland/userland/src" "$HERE/backboard_input16_test.c"
+		"${SANITIZE[@]}" -I"$WORK/inject" -I"$HERE/../userland/userland/src" -I"$HERE/../bsd/sys" "$HERE/backboard_input16_test.c"
 else
 	echo "FAIL: no input part between the two lines in userland/userland/src/inject.c"
 	failed=1

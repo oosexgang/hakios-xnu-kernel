@@ -74,5 +74,5 @@ and `tests/drivers_kconfig_test.c` builds `drivers.c` with drivers turned off.
 
 Not made, but kept apart: `bsd/sys/board/uapi/` is what the kernel says to programs, the records of its devices and sysctls, and `bsd/sys/board/`
 is what its own parts say to each other. A kernel header that has a half for programs includes it. A program
-includes it by its path. `tests/uapi_test.py` compiles each on its own, in C and in
+is built with `-I bsd/sys` and includes `board/uapi/input.h`. `tests/uapi_test.py` compiles each on its own, in C and in
 C++, and holds the size of every record.

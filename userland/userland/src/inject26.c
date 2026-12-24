@@ -35,7 +35,7 @@
 #include <sys/ucontext.h>
 #include <unistd.h>
 
-#include "../../../bsd/sys/board/uapi/input.h"
+#include "board/uapi/input.h"
 
 #define PREFIX          "darwin: "
 #define PREFIX26        "darwin26: "

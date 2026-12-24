@@ -51,10 +51,10 @@
 #include <sys/ucontext.h>
 #include <unistd.h>
 
-#include "../../../bsd/sys/board/uapi/gl.h"
-#include "../../../bsd/sys/board/uapi/hid.h"
-#include "../../../bsd/sys/board/uapi/input.h"
-#include "../../../bsd/sys/board/uapi/motion.h"
+#include "board/gl.h"
+#include "board/uapi/hid.h"
+#include "board/uapi/input.h"
+#include "board/uapi/motion.h"
 
 extern const void *_dyld_get_shared_cache_range(size_t *length);
 
