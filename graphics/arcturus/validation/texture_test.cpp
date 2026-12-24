@@ -1372,3 +1372,23 @@ TEST(a_view_of_fewer_levels_keeps_the_stencil_plane) {
     CHECK_EQ(array->stencilOffset(), t->stencilOffset());
     CHECK_EQ(again->stencilOffset(), t->stencilOffset());
 }
+
+// a depth array's layers are tiled as a depth texture is: no rows for the processor to write
+TEST(a_depth_arrays_layers_are_not_rows) {
+    Rig r;
+    std::string why;
+    TextureDesc d;
+    d.type = TextureType::k2DArray;
+    d.format = PixelFormat::kDepth32Float;
+    d.width = d.height = 16;
+    d.depth = 3;
+    d.usage = kTextureUsageRead | kTextureUsageRenderTarget;
+    auto t = Texture::make(r.gpu, d, &why);
+    CHECK(t != nullptr);
+    if (t == nullptr) return;
+    std::vector<float> rows(16 * 16, 0.5f);
+    CHECK(!t->replaceSlices(0, 0, 0, 1, 16, 16, 1, rows.data(), 64, 1024, &why));
+    CHECK(has(why, "tiled"));
+    CHECK(!t->readSlices(0, 0, 0, 1, 16, 16, 1, rows.data(), 64, 1024, &why));
+    CHECK(has(why, "tiled"));
+}

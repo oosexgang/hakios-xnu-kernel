@@ -815,6 +815,9 @@ bool slicesFit(const Texture& t, uint32_t x, uint32_t y, uint32_t z, uint32_t w,
         t.type() != TextureType::kCubeArray) {
         return refuse(why, "slices of a texture that is not 3D, a 2D array or a cube");
     }
+    if (t.info().depth && !t.buffer()->bo().gpu().isProcessor()) {
+        return refuse(why, std::string("slices of a ") + t.info().name + " texture, which is tiled (TILE6_3): its bytes are not rows the CPU can address");
+    }
     if (t.contents() == nullptr) return refuse(why, "the texture's memory is mapped nowhere in this process");
     if (uint64_t(z) + d > t.depth() || d == 0) {
         return refuse(why, n(d) + " slices from " + n(z) + " of a " + (t.type() == TextureType::k3D ? "3D texture " : "2D array ") + n(t.depth()) +
