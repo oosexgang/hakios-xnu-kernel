@@ -1423,3 +1423,18 @@ TEST(a_cubes_faces_are_written_in_pvrtc) {
     CHECK(cube->sourceBytes(16, 16, 1, 0, 0, &bytes));
     CHECK_EQ(bytes, 16u * 8);
 }
+
+// the same sampler asked for twice is one sampler, and one that differs in anything another
+TEST(samplers_alike_are_one) {
+    std::string why;
+    SamplerDesc d;
+    d.lodMaxClamp = 7.25f;
+    Sampler a, b, c;
+    CHECK(makeSampler(d, &a, &why) && makeSampler(d, &b, &why));
+    CHECK_EQ(a.id, b.id);
+    d.rAddress = 2;
+    CHECK(makeSampler(d, &c, &why));
+    CHECK(c.id != a.id);
+    CHECK(samplerById(a.id) != nullptr && samplerById(a.id)->desc.rAddress == 0);
+    CHECK(samplerById(c.id) != nullptr && samplerById(c.id)->desc.rAddress == 2);
+}

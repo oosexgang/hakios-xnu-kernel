@@ -1,8 +1,10 @@
 #include "arcturus-engine/texture.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
+#include <map>
 #include <mutex>
 #include <unordered_map>
 #include <cstring>
@@ -441,6 +443,18 @@ std::mutex gIdLock;
 uint64_t gNextId = 1;
 std::unordered_map<uint64_t, std::weak_ptr<Texture>> gTextures;
 std::unordered_map<uint64_t, Sampler> gSamplers;
+// The samplers made, by what was asked for: a program that makes its samplers again each frame gets the ones it had,
+// and what is kept of them does not grow with it.
+using SamplerKey = std::array<uint32_t, 12>;
+std::map<SamplerKey, uint64_t> gSamplerIds;
+
+SamplerKey keyOf(const SamplerDesc& d) {
+    uint32_t least = 0, most = 0;
+    memcpy(&least, &d.lodMinClamp, sizeof least);
+    memcpy(&most, &d.lodMaxClamp, sizeof most);
+    return {d.minFilter, d.magFilter, d.mipFilter, d.sAddress, d.tAddress, d.rAddress, d.normalizedCoordinates ? 1u : 0u, least, most,
+            d.maxAnisotropy, d.compareFunction, d.borderColor};
+}
 }  // namespace
 
 std::shared_ptr<Texture> Texture::adopt(Texture* t) {
@@ -1560,8 +1574,10 @@ bool makeSampler(const SamplerDesc& d, Sampler* out, std::string* why) {
     out->desc = d;
     {
         std::lock_guard<std::mutex> g(gIdLock);
-        out->id = gNextId++;
-        gSamplers[out->id] = *out;
+        uint64_t& id = gSamplerIds[keyOf(d)];
+        if (id == 0) id = gNextId++;
+        out->id = id;
+        gSamplers.emplace(id, *out);
     }
     return true;
 }
