@@ -96,6 +96,15 @@ tags yet, so the current work is one section.
   with its GPU off iOS starts and draws this way, at 10 to 20 frames a second: usable, not smooth. Mali and other GPUs
   still have no driver of their own; where one goes is in [the engine's README](graphics/arcturus/README.md). The
   Adreno's machine code is what it was, on the 3398 iOS shaders compared before and after.
+- **Metal, nearer to what Apple's does.** Arcturus and its Metal plug-in were read through, and what they refused or left
+  out without a word is served: alpha to coverage and alpha to one, depth bias and clamp, wireframe, pipelines that
+  rasterize nothing, barriers between draws, level ranges for a bound sampler, views with a swizzle, copies between block
+  formats and of single slices, buffer fills at any byte. Command buffers run in the order they were enqueued, one may wait
+  for its own signal, and a heap has its memory back when a resource goes. Pictures that belong to a surface read through a
+  copy get what blits and shaders write. The plug-in the phone gets is the one the Mac tests now, on a pretended GPU and on
+  the processor; what a pipeline sets in the plug-in cannot be tried there, for it has no shader compiler.
+  **Not seen on a phone yet.**
+
 - **Drawing with the processor, faster and kinder to the phone.** A layer of one colour costs a tenth to a thirtieth of
   what it did on one core, an image or a gradient a third to a half; a blur costs what it did. The short ways
   give the same bytes as the long one, on 8000 pictures made at random. While the phone is hot the engine draws with
