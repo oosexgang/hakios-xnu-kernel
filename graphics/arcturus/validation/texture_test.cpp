@@ -1349,3 +1349,26 @@ TEST(a_stencil_view_reads_the_s8_plane) {
     auto depthOnly = Texture::make(r.gpu, z, &why);
     CHECK(depthOnly != nullptr && Texture::view(depthOnly, PixelFormat::kX32Stencil8, TextureType::k2D, 0, 1, 0, 1, &why) == nullptr);
 }
+
+// a view of fewer levels has the stencil plane where the texture has it: past every depth level, not past the view's own
+TEST(a_view_of_fewer_levels_keeps_the_stencil_plane) {
+    Rig r;
+    std::string why;
+    TextureDesc d;
+    d.format = PixelFormat::kDepth32FloatStencil8;
+    d.width = d.height = 64;
+    d.mipLevels = 4;
+    d.usage = kTextureUsageRead | kTextureUsageRenderTarget;
+    auto t = Texture::make(r.gpu, d, &why);
+    CHECK(t != nullptr);
+    if (t == nullptr) return;
+    const uint8_t same[4] = {2, 3, 4, 5};
+    auto fewer = Texture::view(t, d.format, TextureType::k2D, 0, 2, 0, 1, &why);
+    auto array = Texture::view(t, d.format, TextureType::k2DArray, 0, 1, 0, 1, &why);
+    auto again = fewer != nullptr ? Texture::swizzled(fewer, same, &why) : nullptr;
+    CHECK(fewer != nullptr && array != nullptr && again != nullptr);
+    if (fewer == nullptr || array == nullptr || again == nullptr) return;
+    CHECK_EQ(fewer->stencilOffset(), t->stencilOffset());
+    CHECK_EQ(array->stencilOffset(), t->stencilOffset());
+    CHECK_EQ(again->stencilOffset(), t->stencilOffset());
+}

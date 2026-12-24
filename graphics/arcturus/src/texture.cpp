@@ -590,6 +590,7 @@ uint64_t Texture::depthPlaneBytes() const {
 }
 uint64_t Texture::stencilOffset() const {
     if (!info_->stencil) return 0;
+    if (stencilAt_ != ~0ull) return stencilAt_;
     if (desc_.samples > 1) return depthPlaneBytes();
     if (desc_.mipLevels <= 1) return depthPlaneBytes();
     // past every depth level (textureBytes' order)
@@ -984,6 +985,7 @@ std::shared_ptr<Texture> Texture::swizzled(const std::shared_ptr<Texture>& textu
     std::shared_ptr<Texture> t = adopt(new Texture(p.buffer_, p.desc_, p.info_, p.pitch_, p.offset_, p.pitchAlign_, p.surface_));
     t->chroma_ = p.chroma_;
     t->layerPitch_ = p.layerPitch_;
+    t->stencilAt_ = p.stencilAt_;
     t->takeUbwc(p);
     // over the parent's: a component naming red reads what the parent's red reads
     for (int c = 0; c < 4; c++) t->swizzle_[c] = swizzle[c] < 2 ? swizzle[c] : p.swizzle_[swizzle[c] - 2];
@@ -1346,6 +1348,7 @@ std::shared_ptr<Texture> Texture::view(const std::shared_ptr<Texture>& parent, P
         d.mipLevels = levels;
         std::shared_ptr<Texture> t = adopt(new Texture(p.buffer_, d, info, p.pitch_, p.offset_, p.pitchAlign_));
         t->layerPitch_ = p.layerPitch_ != 0 ? p.layerPitch_ : (layered ? p.sliceBytes() : 0);
+        if (p.info().stencil) t->stencilAt_ = p.stencilOffset();
         return t;
     }
     // one level as a 2D texture: level L's rows, at its pitch, are a one-level 2D layout of their own (the TP reads a
@@ -1382,6 +1385,7 @@ std::shared_ptr<Texture> Texture::view(const std::shared_ptr<Texture>& parent, P
         d.mipLevels = levels;
         std::shared_ptr<Texture> t = adopt(new Texture(p.buffer_, d, info, p.pitch_, p.offset_, p.pitchAlign_));
         t->layerPitch_ = textureBytes(p.info(), p.width(), p.height(), p.levels());
+        if (p.info().stencil) t->stencilAt_ = p.stencilOffset();
         return t;
     }
     // ...and one level of it, the level's rows as the 2D view above
