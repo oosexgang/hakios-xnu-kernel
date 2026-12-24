@@ -52,6 +52,7 @@ enum {
    MODULE_CODE_VSTOFFSET = 13,
    MODULE_CODE_SOURCE_FILENAME = 16,
    MODULE_CODE_HASH = 17,
+   MODULE_CODE_GUIDLIST = 20,
 };
 
 /* type records */
@@ -581,6 +582,25 @@ expr_operands(struct reader *r, struct air_constant *c, unsigned n)
    return true;
 }
 
+/* a vector whose elements are all V (what an INTEGER or a FLOAT record of a vector type is: LLVM 23 writes a splat so),
+ * as the DATA record that spelled it out until then */
+static bool
+splat_constant(struct reader *r, const struct air_type *t, uint64_t v)
+{
+   if (t->count > 1024) /* (the count is the file's word: a record of two words must not ask for gigabytes) */
+      return fail(r, "a splat constant of %" PRIu64 " elements", t->count);
+   struct air_constant *c = new_constant(r, t, AIR_CONST_DATA);
+   if (!c)
+      return false;
+   c->data = rzalloc_array(r->m, uint64_t, MAX2(t->count, 1));
+   if (!c->data)
+      return fail(r, "no memory for a constant of %u elements", (unsigned)t->count);
+   c->num_elems = t->count;
+   for (unsigned i = 0; i < c->num_elems; i++)
+      c->data[i] = v;
+   return true;
+}
+
 static bool
 read_constants_block(struct reader *r)
 {
@@ -623,6 +643,11 @@ read_constants_block(struct reader *r)
       case CST_CODE_INTEGER:
          if (e.num_ops < 1)
             return fail(r, "INTEGER constant without a value");
+         if (cur->kind == AIR_TYPE_VECTOR) {
+            if (!splat_constant(r, cur, truncate_to(cur->elem, (uint64_t)decode_signed(e.ops[0]))))
+               return false;
+            break;
+         }
          if (!(c = new_constant(r, cur, AIR_CONST_INT)))
             return false;
          c->u = truncate_to(cur, (uint64_t)decode_signed(e.ops[0]));
@@ -632,6 +657,11 @@ read_constants_block(struct reader *r)
       case CST_CODE_FLOAT:
          if (e.num_ops < 1)
             return fail(r, "FLOAT constant without a value");
+         if (cur->kind == AIR_TYPE_VECTOR && air_type_is_float(cur->elem)) {
+            if (!splat_constant(r, cur, e.ops[0]))
+               return false;
+            break;
+         }
          if (!air_type_is_float(cur))
             return fail(r, "FLOAT constant of a non-float type");
          if (!(c = new_constant(r, cur, AIR_CONST_FLOAT)))
@@ -2180,6 +2210,7 @@ read_module_block(struct reader *r)
          break;
       case MODULE_CODE_VSTOFFSET:
       case MODULE_CODE_HASH:
+      case MODULE_CODE_GUIDLIST: /* the symbols' numbers, for ThinLTO: LLVM 23 writes them */
       case MODULE_CODE_GCNAME:
          break;
       default:
