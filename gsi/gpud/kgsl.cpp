@@ -995,10 +995,11 @@ kgsl_start(int ram_fd, void *ram_at, uint64_t phys, uint64_t bytes, int channels
 		close(kgsl);
 		return -1;
 	}
-	keep_state_across_preemption();
 	rfd = (int)syscall(SYS_memfd_create, "darwin-kgsl", 0);
 	if (rfd < 0 || ftruncate(rfd, REGION_BYTES)) {
 		say("the region: %s", strerror(errno));
+		if (rfd >= 0)
+			close(rfd);
 		return -1;      /* (the machine's memory still has its descriptor: reims-vgpu's device may yet be made) */
 	}
 	page = (volatile gsi_gpu_kgsl_page *)mmap(nullptr, REGION_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, rfd, 0);
@@ -1008,6 +1009,8 @@ kgsl_start(int ram_fd, void *ram_at, uint64_t phys, uint64_t bytes, int channels
 		close(rfd);
 		return -1;
 	}
+	/* (only now that the GPU is taken for certain: kgsl_end() gives the setting back, and is called for no other) */
+	keep_state_across_preemption();
 	page->version = GSI_GPU_KGSL_VERSION;
 	page->pid = (uint32_t)getpid();
 	page->chip_id = gpu.chip_id;
