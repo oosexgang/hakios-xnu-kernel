@@ -195,6 +195,8 @@ write_strings(Context *c)
 	}
 }
 
+void unmake(Context *c);
+
 bool
 make(Context *c)
 {
@@ -210,8 +212,7 @@ make(Context *c)
 	}
 	if (!eglMakeCurrent(display, c->pbuffer, c->pbuffer, c->egl)) {
 		say("context %u: eglMakeCurrent: %#x\n", c->slot, eglGetError());
-		eglDestroyContext(display, c->egl);
-		c->egl = EGL_NO_CONTEXT;
+		unmake(c);
 		return false;
 	}
 	/* the caller's rows come packed: no alignment, no row length, here or for what is read back */
@@ -235,6 +236,7 @@ unmake(Context *c)
 	if (c->egl != EGL_NO_CONTEXT) {
 		eglDestroyContext(display, c->egl);
 	}
+	c->pbuffer = EGL_NO_SURFACE;
 	c->egl = EGL_NO_CONTEXT;
 }
 
@@ -1177,8 +1179,21 @@ struct Client {
 };
 std::map<uint64_t, std::shared_ptr<Client>> clients;    /* (mu) */
 
+/* a context that has no thread (any more) let go: its window out of the task, its span the next one's */
 void
-destroy(Client *cl, int fd, bool in_task)
+drop(Context *c, int fd)
+{
+	const uint64_t in[1] = { 0 };
+	(void)upcall(fd, UMG_UP_RELEASE, in, 1, nullptr, 0);
+	/* (the span's pages back to the memfd's hole: what the next context finds there is zeros) */
+	madvise(c->span, UMG_GLES_SPAN, MADV_REMOVE);
+	std::lock_guard<std::mutex> g(mu);
+	spans[c->slot] = nullptr;
+	delete c;
+}
+
+void
+destroy(Client *cl, int fd)
 {
 	Context *c = cl->context;
 	if (c == nullptr) {
@@ -1187,20 +1202,10 @@ destroy(Client *cl, int fd, bool in_task)
 	cl->context = nullptr;
 	(void)ask(c, Context::STOP);
 	pthread_join(c->thread, nullptr);
-	if (in_task) {
-		const uint64_t in[1] = { 0 };
-		(void)upcall(fd, UMG_UP_RELEASE, in, 1, nullptr, 0);
-	}
 	say("context %u of %s (%d) gone: %llu runs, %llu draws, %llu MB uploaded, %llu MB read back\n", c->slot, cl->name,
 	    cl->pid, (unsigned long long)c->runs, (unsigned long long)c->draws, (unsigned long long)(c->uploaded >> 20),
 	    (unsigned long long)(c->read_back >> 20));
-	{
-		std::lock_guard<std::mutex> g(mu);
-		spans[c->slot] = nullptr;
-	}
-	/* (the span's pages back to the memfd's hole: what the next context finds there is zeros) */
-	madvise(c->span, UMG_GLES_SPAN, MADV_REMOVE);
-	delete c;
+	drop(c, fd);
 }
 
 int32_t
@@ -1243,25 +1248,24 @@ create(Client *cl, int fd, const umg_msg &m, umg_msg &out)
 	}
 	if (r != kSuccess) {
 		say("%s (%d): its span not mapped into it: %#x\n", cl->name, cl->pid, r);
-		std::lock_guard<std::mutex> g(mu);
-		spans[c->slot] = nullptr;
-		delete c;
+		drop(c, fd);
 		return r;
 	}
 	pthread_attr_t attr;
 	pthread_attr_init(&attr);
 	pthread_attr_setstacksize(&attr, 1024 * 1024);
-	pthread_create(&c->thread, &attr, context_main, c);
+	const int e = pthread_create(&c->thread, &attr, context_main, c);
 	pthread_attr_destroy(&attr);
+	if (e != 0) {
+		say("%s (%d): no thread for its context: %s\n", cl->name, cl->pid, strerror(e));
+		drop(c, fd);
+		return kNoResources;
+	}
 	r = ask(c, Context::CREATE);
 	if (r != kSuccess) {
 		(void)ask(c, Context::STOP);
 		pthread_join(c->thread, nullptr);
-		const uint64_t in[1] = { 0 };
-		(void)upcall(fd, UMG_UP_RELEASE, in, 1, nullptr, 0);
-		std::lock_guard<std::mutex> g(mu);
-		spans[c->slot] = nullptr;
-		delete c;
+		drop(c, fd);
 		return r;
 	}
 	cl->context = c;
@@ -1327,7 +1331,7 @@ channel_main(void *arg)
 			if (cl != nullptr) {
 				/* (a call that has it already finds its context gone, and lets go of it last) */
 				std::lock_guard<std::mutex> g(cl->calls);
-				destroy(cl.get(), fd, true);
+				destroy(cl.get(), fd);
 			}
 			out.ret = kSuccess;
 			break;
@@ -1367,7 +1371,7 @@ channel_main(void *arg)
 				break;
 			}
 			case UMG_GLES_DESTROY:
-				destroy(cl.get(), fd, true);
+				destroy(cl.get(), fd);
 				out.ret = kSuccess;
 				break;
 			case UMG_GLES_SURFACE: {
