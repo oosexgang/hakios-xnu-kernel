@@ -149,7 +149,8 @@ hm_surface_holds(IOSurfaceRef surface, MTLTextureDescriptor *descriptor)
  * The one gate a texture descriptor passes here, by hand. Metal's own validator (-[MTLTextureDescriptorInternal
  * validateWithDevice:]) is an assert that ends in abort(), like every validation context of this Metal, so it is never
  * called; and _MTLDevice has no -newTextureWithDescriptor: of its own to fall back on. What is served is what arcturus-engine's
- * texture.hpp serves: one 2D level, one slice, one sample, shared memory, read and/or written by a kernel. The type, the
+ * texture.hpp serves: 1D, 2D and 3D textures, cubes and arrays, with their levels, and multisample ones, all of it in
+ * shared memory. The type, the
  * pixel format and the usage bits go to arcturus_engine_texture_new as Metal's own numbers, so a format outside its table is
  * refused by the core with the format's name, and nothing here translates them a second time.
  */

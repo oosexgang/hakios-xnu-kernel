@@ -394,12 +394,11 @@ HM_REFUSES_OUT_LOUD
 	return nil;
 }
 
-/* A view is a second descriptor over the same memory. The one this plug-in makes is the view that changes nothing --
- * same format, type, every level, every slice -- which is what sokol-gfx asks for every image it samples (it binds
- * views, never images): such a view IS the texture under a second object, so it shares the parent's darwin texture and
- * keeps the parent alive. A view that reinterprets the format or picks out levels needs a descriptor of its own, which
- * arcturus-engine does not make yet; LOUD because of what a quiet nil did in the earlier plug-in: CoreAnimation's
- * update_image stored it, unchecked, over a texture it already had, and images composited as nothing. */
+/* A view is a second descriptor over the same memory: another format of the same size, some of the levels or slices, a
+ * swizzle (arcturus_engine_texture_new_view). One that changes nothing -- sokol-gfx asks for it of every image it
+ * samples, for it binds views and never images -- shares the parent's own. Either keeps the parent alive, and what cannot
+ * be made is refused out loud, because of what a quiet nil did in the earlier plug-in: CoreAnimation's update_image
+ * stored it, unchecked, over a texture it already had, and images composited as nothing. */
 /* the texture's slices, as Metal counts a view's: an array's layers, a cube's six faces (an array of cubes' too), one of
  * anything else, a 3D texture's planes among it */
 - (NSUInteger)darwinSlices

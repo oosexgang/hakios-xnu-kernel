@@ -652,7 +652,7 @@ public:
     // this kind of target) had the last time, which preferGmem's key takes in as a class (a frame of CoreAnimation is
     // the same passes in the same order as the one before it, light or heavy). 0 when not seen yet.
     uint32_t lastDraws(uint64_t kind, uint32_t ordinal);
-    // ...and the most it had in the times since its peak, the peak let go after 16 times below it: a pass that is heavy
+    // ...and the most it had in the times since its peak, the peak let go after 24 times below it: a pass that is heavy
     // only now and then (CoreAnimation's: light frames between the heavy ones of an animation) counts as heavy
     uint32_t peakDraws(uint64_t kind, uint32_t ordinal);
     void noteDraws(uint64_t kind, uint32_t ordinal, uint32_t draws);

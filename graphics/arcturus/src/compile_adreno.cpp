@@ -283,11 +283,6 @@ bool fixPrefetchSamplers(nir_shader* nir, ir3_shader_variant* v, std::string* na
     return true;
 }
 
-// A 16-bit screen-space derivative is taken at 32 bits. ir3 emits dsx and dsy at the source's own size, and on the
-// phone dsx.f16 returned the y derivative: probe 9u2's fwidth of y / 64, whose x derivative is 0, came out 1/32 in half
-// and 1/64 in float. CoreAnimation's rounded-rect coverage is fwidth of a half texcoord, and with the wrong one its
-// edges were noise. The value is widened, its derivative taken, and narrowed again; the same pass is in the fixture
-// writer (tools/mesa/ir3-dump.patch: lower_half_derivatives), so the fixtures are what compileStage makes.
 // load_point_coord as a load of a vec2 shader input at VARYING_SLOT_PNTC, one variable for every read of it
 bool lowerPointCoord(nir_builder* b, nir_intrinsic_instr* intr, void*) {
     if (intr->intrinsic != nir_intrinsic_load_point_coord) return false;
@@ -326,6 +321,11 @@ bool lowerUclz(nir_builder* b, nir_instr* instr, void*) {
     return true;
 }
 
+// A 16-bit screen-space derivative is taken at 32 bits. ir3 emits dsx and dsy at the source's own size, and on the
+// phone dsx.f16 returned the y derivative: probe 9u2's fwidth of y / 64, whose x derivative is 0, came out 1/32 in half
+// and 1/64 in float. CoreAnimation's rounded-rect coverage is fwidth of a half texcoord, and with the wrong one its
+// edges were noise. The value is widened, its derivative taken, and narrowed again; the same pass is in the fixture
+// writer (tools/mesa/ir3-dump.patch: lower_half_derivatives), so the fixtures are what compileStage makes.
 bool lowerHalfDerivative(nir_builder* b, nir_intrinsic_instr* intr, void*) {
     switch (intr->intrinsic) {
     case nir_intrinsic_ddx: case nir_intrinsic_ddx_fine: case nir_intrinsic_ddx_coarse:
