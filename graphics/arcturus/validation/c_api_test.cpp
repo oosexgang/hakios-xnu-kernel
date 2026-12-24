@@ -287,6 +287,52 @@ TEST(c_api_deferred_refusals_of_a_missing_argument_keep_their_order) {
 }
 
 namespace {
+// what one queue's recording thread does to a command buffer of another queue, whose own thread is held up meanwhile
+struct TwoQueues {
+    arcturus_engine_cb* other;
+    std::atomic<int> held{0}, go{0}, done{0};
+};
+void waitForGo(arcturus_engine_cb* cb, void* context) {
+    auto* t = static_cast<TwoQueues*>(context);
+    t->held = 1;
+    for (int i = 0; i < 5000 && t->go.load() == 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    arcturus_engine_cb_free(cb);
+}
+void failTheOther(arcturus_engine_cb* cb, void* context) {
+    auto* t = static_cast<TwoQueues*>(context);
+    arcturus_engine_cb_fail(t->other, "said on the other queue's thread");
+    t->done = 1;
+    arcturus_engine_cb_free(cb);
+}
+}  // namespace
+
+// Each queue that records deferred has a thread of its own. A handler run on one of them, that records into another queue's
+// command buffer, is a caller like any: its work is posted there, behind what was posted before it.
+TEST(c_api_one_queues_thread_records_nothing_for_another) {
+    arcturus_engine_device* d = arcturus_engine_open_fake();
+    arcturus_engine_queue *a = arcturus_engine_queue_new(d), *b = arcturus_engine_queue_new(d);
+    arcturus_engine_queue_set_deferred(a, 1);
+    arcturus_engine_queue_set_deferred(b, 1);
+    TwoQueues t;
+    arcturus_engine_cb *holds = arcturus_engine_cb_new(b), *says = arcturus_engine_cb_new(a);
+    t.other = arcturus_engine_cb_new(b);
+    arcturus_engine_cb_fail(holds, "refused");      // (one refused ends on the recording thread, and its handler runs there)
+    arcturus_engine_cb_commit(holds, waitForGo, &t);
+    for (int i = 0; i < 5000 && t.held.load() == 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    arcturus_engine_cb_fail(t.other, "said first");
+    arcturus_engine_cb_fail(says, "refused");
+    arcturus_engine_cb_commit(says, failTheOther, &t);
+    for (int i = 0; i < 5000 && t.done.load() == 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    t.go = 1;
+    CHECK_EQ(t.done.load(), 1);
+    CHECK(strcmp(arcturus_engine_cb_error(t.other), "said first") == 0);
+    arcturus_engine_cb_free(t.other);
+    arcturus_engine_queue_free(a);
+    arcturus_engine_queue_free(b);
+    arcturus_engine_close(d);
+}
+
+namespace {
 // the last owner of the queue let go inside a command buffer's completion, as the plug-in does when an application
 // released its MTLCommandQueue with a buffer still in flight (-[ArcturusCommandBuffer dealloc] releasing the queue
 // in hm_completed, on the queue's own waiting thread): MercuryPosterExtension's std::terminate, the queue's destructor

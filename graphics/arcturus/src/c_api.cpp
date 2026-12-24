@@ -72,19 +72,20 @@ public:
     }
     // until the jobs posted for one command buffer are done
     void drain(std::atomic<int>* pending) {
-        if (pending->load() == 0 || inWorker()) return;
+        if (pending->load() == 0 || mine()) return;
         reapRetired();
         std::unique_lock<std::mutex> g(m_);
         done_.wait(g, [&] { return pending->load() == 0; });
     }
     // until every job is done (before the caller records something itself)
     void drainAll() {
-        if (inWorker()) return;
+        if (mine()) return;
         reapRetired();
         std::unique_lock<std::mutex> g(m_);
         done_.wait(g, [&] { return q_.empty() && !busy_; });
     }
-    static bool inWorker() { return worker_; }
+    // whether this is its own thread: what is done there is done at once. (Another queue's thread is a caller like any)
+    bool mine() const { return worker_ == this; }
     // hand a Deferrer reference that would otherwise be dropped on its own worker thread to a graveyard, let go later
     // from a non-worker thread (reapRetired); joining a thread to itself would terminate the process
     static void retire(std::shared_ptr<Deferrer> d) {
@@ -95,6 +96,7 @@ private:
     static std::mutex& retireLock() { static std::mutex m; return m; }
     static std::vector<std::shared_ptr<Deferrer>>& retired() { static std::vector<std::shared_ptr<Deferrer>> v; return v; }
     static void reapRetired() {
+        if (worker_ != nullptr) return;   // (among them may be the one whose thread this is)
         std::vector<std::shared_ptr<Deferrer>> dead;
         { std::lock_guard<std::mutex> g(retireLock()); dead.swap(retired()); }
         // (cleared here, off any worker thread: each Deferrer's own thread is joined by this one, never by itself)
@@ -105,7 +107,7 @@ private:
         // Match the compositor's UI QoS so deferred recording and GPU submission stay on performance cores during animation.
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
-        worker_ = true;
+        worker_ = this;
         std::unique_lock<std::mutex> g(m_);
         for (;;) {
             more_.wait(g, [this] { return quit_ || !q_.empty(); });
@@ -125,10 +127,10 @@ private:
     std::condition_variable more_, done_;
     std::deque<Job> q_;
     bool busy_ = false, quit_ = false;
-    static thread_local bool worker_;
+    static thread_local const Deferrer* worker_;   // whose thread this is, if any's
     std::thread thread_;   // last: started once the members above exist
 };
-thread_local bool Deferrer::worker_ = false;
+thread_local const Deferrer* Deferrer::worker_ = nullptr;
 }  // namespace
 
 struct arcturus_engine_device {
@@ -179,7 +181,7 @@ struct arcturus_engine_program {
 namespace {
 // deferred recording: whether this call is to be posted rather than done here, and copies of what it names that outlive
 // the caller's (the handles are a shared_ptr each: a copy keeps the object alive whatever the caller frees meanwhile)
-bool deferring(arcturus_engine_cb* cb) { return cb->deferrer != nullptr && !Deferrer::inWorker(); }
+bool deferring(arcturus_engine_cb* cb) { return cb->deferrer != nullptr && !cb->deferrer->mine(); }
 void syncAll(arcturus_engine_cb* cb) { if (cb->deferrer != nullptr) cb->deferrer->drainAll(); }
 void syncOne(arcturus_engine_cb* cb) { if (cb->deferrer != nullptr) cb->deferrer->drain(cb->pending.get()); }
 template <class H>
@@ -943,7 +945,7 @@ arcturus_engine_queue* arcturus_engine_queue_new(arcturus_engine_device* d) {
 void arcturus_engine_queue_free(arcturus_engine_queue* q) {
     // (freed inside a deferred job's completion handler: the deferrer's reference to the graveyard, as arcturus_engine_cb_free
     // does, should it be the last; the CommandQueue itself goes with its last command buffer, wherever that is)
-    if (Deferrer::inWorker() && q->deferrer != nullptr) Deferrer::retire(std::move(q->deferrer));
+    if (q->deferrer != nullptr && q->deferrer->mine()) Deferrer::retire(std::move(q->deferrer));
     delete q;
 }
 
@@ -968,7 +970,7 @@ void arcturus_engine_cb_free(arcturus_engine_cb* cb) {
     if (s == CommandBuffer::kCommitted || s == CommandBuffer::kScheduled) {
         cb->cb->waitUntilCompleted();
     }
-    if (Deferrer::inWorker() && cb->deferrer != nullptr) {
+    if (cb->deferrer != nullptr && cb->deferrer->mine()) {
         // freed from inside a deferred job, on the deferrer's own thread: hand its reference to the graveyard so that
         // delete cb below cannot drop the last one here and join the worker thread to itself
         Deferrer::retire(std::move(cb->deferrer));
