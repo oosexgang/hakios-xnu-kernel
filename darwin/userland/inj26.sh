@@ -6,9 +6,8 @@ set -e
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=env.sh
 source "$RN/userland/env.sh"
-sed_inplace() {
-	if [ "$(uname -s)" = Darwin ]; then sed -i '' "$@"; else sed -i "$@"; fi
-}
+# shellcheck source=../../scripts/compat.sh
+source "$RN/../scripts/compat.sh"
 BUILD=${BUILD:-$(python3 -c "import plistlib, sys; print(plistlib.load(open(sys.argv[1], 'rb'))['ProductBuildVersion'])" "$IOS/BuildManifest.plist")}
 O=$OBJ
 mkdir -p "$O" "$O/src"

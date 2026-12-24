@@ -16,9 +16,8 @@ set -eo pipefail
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=env.sh
 source "$RN/userland/env.sh"
-sed_inplace() {
-	if [ "$(uname -s)" = Darwin ]; then sed -i '' "$@"; else sed -i "$@"; fi
-}
+# shellcheck source=../../scripts/compat.sh
+source "$RN/../scripts/compat.sh"
 T=$IOS/root26-darwin-tree
 JOBS=${JOBS-"
 	com.apple.notifyd com.apple.cfprefsd.xpc.daemon com.apple.cfprefsd.xpc.daemon.system com.apple.logd
@@ -590,7 +589,7 @@ PY
 # SETTINGS_NUDE=1: Preferences gets none of our injected libraries, to tell a white Settings screen that is
 # our doing from one that is the system's. Done after @apps is expanded, so it strips the explicit name too.
 if [ -n "${SETTINGS_NUDE:-}" ]; then
-	sed_inplace 's/ Preferences\b//g' "$T/etc/inject.conf"
+	sed_inplace -E 's/ Preferences( |$)/\1/g' "$T/etc/inject.conf"
 	sed_inplace '/\.dylib[[:space:]]*$/d' "$T/etc/inject.conf"
 	echo "root26-darwin.sh: Preferences gets none of our libraries (SETTINGS_NUDE)"
 fi

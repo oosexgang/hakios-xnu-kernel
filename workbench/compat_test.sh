@@ -39,5 +39,13 @@ exec 9>&-
 flock -w 5 "$W/lock" true; check "... until it is closed" $? 0
 flock -x "$W/lock" true 2> /dev/null; check "an option it does not have is refused" "$(($? != 0))" 1
 
+# (whichever sed is first on the PATH, and the system's own)
+for path in "$PATH" "/usr/bin:/bin:$PATH"; do
+	echo "one two" > "$W/words"
+	(PATH=$path; sed_inplace -e 's/two/three/' "$W/words"); check "a file changed in place" $? 0
+	check "... to what was asked" "$(cat "$W/words")" "one three"
+	check "... and no copy left" "$(cd "$W" && echo words*)" words
+done
+
 echo "compat_test: $checks checks, $failed failed"
 exit $((failed != 0))

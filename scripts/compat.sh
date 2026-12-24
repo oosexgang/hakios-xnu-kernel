@@ -60,3 +60,9 @@ if ! command -v flock > /dev/null; then
 		' -- "$@"
 	}
 fi
+
+# sed_inplace SED'S-ARGUMENTS... FILE: sed -i, whose argument GNU's takes in the same word and BSD's in the next. Asked of
+# the sed itself: a Mac may well have GNU's before its own on the PATH.
+sed_inplace() {
+	if sed --version > /dev/null 2>&1; then sed -i "$@"; else sed -i '' "$@"; fi
+}
