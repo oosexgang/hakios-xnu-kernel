@@ -620,6 +620,65 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `privs` | privs=0: only PRIV_WORK_INTERVAL, as before. |
 | `sandbox_blastdoor` | sandbox_blastdoor=0: no process is told it is sandboxed, as before (BlastDoor then stops at its start, and incoming messages are dropped). |
 
+## The Android GSI
+
+### `gsi/drivers/um_battery.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `um_battery` | um_battery=0: not read (Darwin then has no battery, as on a phone without one). |
+
+### `gsi/drivers/um_kgsl.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `um_kgsl_test` | um_kgsl_test=1: before DarwinGPU starts, two pages of the kernel's as the GPU's, a word written by the GPU into one of them and read back, submissions timed -- the whole road, without a program of the system's on it. |
+
+### `gsi/drivers/um_mali.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `um_mali_test` | um_mali_test=1: as the GPU is taken, the whole road without a program of the system's on it -- write-value jobs into the region, into kbase's memory and into two pages of the kernel's (half of them written by a core before), each word read back; then submissions timed. |
+
+### `gsi/kernel/um_gpu.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `um_trapstat` | (with boot-arg um_trapstat: when the call was sent, its answer seen by Linux's thread, the interrupt taken) |
+
+### `gsi/kernel/um_lse.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `um_a53` | um_a53: 0 never, 1 (the default) where the launcher says a processor is a Cortex-A53 (um_boot's errata), 2 whatever they are. um_objc: Objective-C's method cache read as a pair that may be torn (um_lse.h, um_lse_objc_site()): 0 never, 1 (the default) where the processors lack LSE2 (AT_HWCAP's USCAT)… |
+| `um_counter` | um_fp16=0, um_counter=0: of what um_lse does, not the halves, not the timer's reads) |
+| `um_fp16` | um_fp16=0, um_counter=0: of what um_lse does, not the halves, not the timer's reads) |
+| `um_lse` | um_lse: 0 never; 1 (the default) what the processors lack (AT_HWCAP: LSE, LRCPC, LRCPC2, JSCVT, FPHP) and the timer's trapped reads; 2 all five whatever they have, a test of the trampolines on processors that have them. um_a53: 0 never, 1 (the default) where the launcher says a processor is a Cortex… |
+| `um_lse_watch` | um_lse_watch=OFFSET: what is done with the page of the cache's code that has this offset, each fill -- kept here, as a fill cannot print with interrupts off, and printed by the refill's thread call; and how many code pages were filled in a pmap of no region with trampolines) |
+| `um_objc` | um_objc: Objective-C's method cache read as a pair that may be torn (um_lse.h, um_lse_objc_site()): 0 never, 1 (the default) where the processors lack LSE2 (AT_HWCAP's USCAT), 2 whatever they have. um_lse_watch=OFFSET: what is done with one page of the cache, each fill (below). |
+| `um_svc` | um_svc=0: the system calls stay SIGSYS, um_user.h's UM_SVC_*) |
+
+### `gsi/kernel/um_start.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `maxmem` | maxmem=MB: at most so much memory used, as in any XNU (xmaxmem); without it, as much as hw.memsize says |
+| `serial` | the console is the launcher's own output and input, there on every host: a serial console unless serial= says not |
+
+### `gsi/kernel/um_user.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `um_around` | The fault's neighbours, filled with it (boot-arg um_around: the window, in pages, aligned, that the faulting page is in): the pages of the window the tables already map for a read, with their access flag -- a page without one is the VM's to see touched (an access flag fault), and one the tables do n… |
+| `um_fullflush` | um_fullflush=1, a test: every invalidation takes all of the process's mappings) |
+| `um_kspin` | um_kspin the kernel's, for its process's next trap. |
+| `um_kspin_adapt` | um_kspin_adapt=0: um_kspin for every wait, as before. |
+| `um_nested_all` | um_nested_all=1: every process is asked, as before (and a process whose bits there was no memory for always is). |
+| `um_shadow` | um_shadow=1: what its TLB holds, as the kernel filled it |
+| `um_spin` | um_spin the process's, for the kernel's answer to its trap; um_kspin the kernel's, for its process's next trap. |
+| `um_text_once` | um_text_once=0: every fill reads its page through. |
+| `um_trapstat` | um_trapstat=SECONDS: its traps, counted |
+
 ## Storage and file systems
 
 ### `bsd/dev/memdev.c`
@@ -799,63 +858,6 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | Argument | What the source says |
 | --- | --- |
 | `stacks` | darwin_user_stacks() every thread of the programs named by boot-arg stacks="name name ..." |
-
-### `arch/um/drivers/um_battery.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `um_battery` | um_battery=0: not read (Darwin then has no battery, as on a phone without one). |
-
-### `arch/um/drivers/um_kgsl.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `um_kgsl_test` | um_kgsl_test=1: before DarwinGPU starts, two pages of the kernel's as the GPU's, a word written by the GPU into one of them and read back, submissions timed -- the whole road, without a program of the system's on it. |
-
-### `arch/um/drivers/um_mali.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `um_mali_test` | um_mali_test=1: as the GPU is taken, the whole road without a program of the system's on it -- write-value jobs into the region, into kbase's memory and into two pages of the kernel's (half of them written by a core before), each word read back; then submissions timed. |
-
-### `arch/um/kernel/um_gpu.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `um_trapstat` | (with boot-arg um_trapstat: when the call was sent, its answer seen by Linux's thread, the interrupt taken) |
-
-### `arch/um/kernel/um_lse.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `um_a53` | um_a53: 0 never, 1 (the default) where the launcher says a processor is a Cortex-A53 (um_boot's errata), 2 whatever they are. um_objc: Objective-C's method cache read as a pair that may be torn (um_lse.h, um_lse_objc_site()): 0 never, 1 (the default) where the processors lack LSE2 (AT_HWCAP's USCAT)… |
-| `um_counter` | um_fp16=0, um_counter=0: of what um_lse does, not the halves, not the timer's reads) |
-| `um_fp16` | um_fp16=0, um_counter=0: of what um_lse does, not the halves, not the timer's reads) |
-| `um_lse` | um_lse: 0 never; 1 (the default) what the processors lack (AT_HWCAP: LSE, LRCPC, LRCPC2, JSCVT, FPHP) and the timer's trapped reads; 2 all five whatever they have, a test of the trampolines on processors that have them. um_a53: 0 never, 1 (the default) where the launcher says a processor is a Cortex… |
-| `um_lse_watch` | um_lse_watch=OFFSET: what is done with the page of the cache's code that has this offset, each fill -- kept here, as a fill cannot print with interrupts off, and printed by the refill's thread call; and how many code pages were filled in a pmap of no region with trampolines) |
-| `um_objc` | um_objc: Objective-C's method cache read as a pair that may be torn (um_lse.h, um_lse_objc_site()): 0 never, 1 (the default) where the processors lack LSE2 (AT_HWCAP's USCAT), 2 whatever they have. um_lse_watch=OFFSET: what is done with one page of the cache, each fill (below). |
-| `um_svc` | um_svc=0: the system calls stay SIGSYS, um_user.h's UM_SVC_*) |
-
-### `arch/um/kernel/um_start.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `maxmem` | maxmem=MB: at most so much memory used, as in any XNU (xmaxmem); without it, as much as hw.memsize says |
-| `serial` | the console is the launcher's own output and input, there on every host: a serial console unless serial= says not |
-
-### `arch/um/kernel/um_user.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `um_around` | The fault's neighbours, filled with it (boot-arg um_around: the window, in pages, aligned, that the faulting page is in): the pages of the window the tables already map for a read, with their access flag -- a page without one is the VM's to see touched (an access flag fault), and one the tables do n… |
-| `um_fullflush` | um_fullflush=1, a test: every invalidation takes all of the process's mappings) |
-| `um_kspin` | um_kspin the kernel's, for its process's next trap. |
-| `um_kspin_adapt` | um_kspin_adapt=0: um_kspin for every wait, as before. |
-| `um_nested_all` | um_nested_all=1: every process is asked, as before (and a process whose bits there was no memory for always is). |
-| `um_shadow` | um_shadow=1: what its TLB holds, as the kernel filled it |
-| `um_spin` | um_spin the process's, for the kernel's answer to its trap; um_kspin the kernel's, for its process's next trap. |
-| `um_text_once` | um_text_once=0: every fill reads its page through. |
-| `um_trapstat` | um_trapstat=SECONDS: its traps, counted |
 
 ### `bsd/dev/arm/systemcalls.c`
 

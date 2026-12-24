@@ -1,5 +1,5 @@
 /*
- * The atomics an ARMv8.0 core lacks, as the stub does them (arch/um/stub/a64v80.h), compiled as they are. Built for
+ * The atomics an ARMv8.0 core lacks, as the stub does them (gsi/stub/a64v80.h), compiled as they are. Built for
  * aarch64 and run under qemu-aarch64 twice: with -cpu cortex-a53, an ARMv8.0 core, where every LSE and RCpc
  * instruction the test runs is an undefined instruction and the test's SIGILL handler hands it to the emulator as the
  * stub's does (a fault of its access unwound, given to a stand-in of the kernel that maps the page, the instruction run
@@ -21,7 +21,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-#include "../arch/um/stub/a64v80.h"
+#include "../gsi/stub/a64v80.h"
 
 #ifndef HWCAP_ATOMICS
 #define HWCAP_ATOMICS   (1 << 8)

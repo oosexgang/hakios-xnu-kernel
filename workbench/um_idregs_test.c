@@ -1,12 +1,12 @@
 /*
  * The ID registers arch/um's kernel is given on a Linux that does not answer its MRS of them (before 4.11:
- * arch/um/kernel/um_idregs.h), made of AT_HWCAP. Built for aarch64 and run under qemu-aarch64 as several processors
+ * gsi/kernel/um_idregs.h), made of AT_HWCAP. Built for aarch64 and run under qemu-aarch64 as several processors
  * (run.sh: an ARMv8.0 Cortex-A53 and A57 up to -cpu max), each of which answers the MRS itself, as Linux 4.11 and
  * later do: every field AT_HWCAP speaks of must be what the processor says, as far as AT_HWCAP can say it (an
  * ATOMIC of 3 is LSE's 2 there, a TS of 2 FlagM's 1). The pointer authentication's fields (which algorithm) are
  * not in AT_HWCAP and are left out; SSBS is 2 where AT_HWCAP says so. MPIDR_EL1 and REVIDR_EL1 as the processor
  * answers them there (qemu-aarch64 answers them as Linux does), MIDR_EL1 the launcher's. The instructions it decodes.
- * And the MIDR the launcher makes of /proc/cpuinfo (arch/um/host/midr.h), of the text of real phones' Linux; and whether
+ * And the MIDR the launcher makes of /proc/cpuinfo (gsi/host/midr.h), of the text of real phones' Linux; and whether
  * it finds a Cortex-A53 among the processors (um_boot's errata), by MIDR and by /proc/cpuinfo, as Linux's own lists of
  * the A53's errata name its cores (ARM's part 0xd03, Qualcomm's Kryo 2xx Silver 0x801; not the A55s, nor Kryo 3xx/4xx).
  *
@@ -18,8 +18,8 @@
 #include <string.h>
 #include <sys/auxv.h>
 
-#include "../arch/um/kernel/um_idregs.h"
-#include "../arch/um/host/midr.h"
+#include "../gsi/kernel/um_idregs.h"
+#include "../gsi/host/midr.h"
 
 static int failures;
 #define CHECK(cond, ...)                                                                                               \

@@ -1,5 +1,5 @@
 /*
- * The processes umk starts for the phone's devices (arch/um/host/hosts.c), compiled as it is. The test is every host too: run
+ * The processes umk starts for the phone's devices (gsi/host/hosts.c), compiled as it is. The test is every host too: run
  * under a host's name it looks at what it was given, and then answers, answers nonsense, says nothing or ends, as asked.
  *
  *   um_hosts_test                  the test
@@ -71,7 +71,7 @@ memory_file(void)
 #define access(path, how)               access(strcmp(path, "/system/bin/app_process") == 0 ? self : (path), how)
 #define execve(path, argv, envp)        execve(strcmp(path, "/system/bin/app_process") == 0 ? self : (path), argv, envp)
 #define HOST_ANSWER_MS                  400
-#include "../arch/um/host/hosts.c"
+#include "../gsi/host/hosts.c"
 #undef access
 
 /* ---- a host ---- */

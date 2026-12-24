@@ -37,7 +37,7 @@ help:
 	@echo "make arcturus       build and test graphics/arcturus + arcturus-helper"
 	@echo "make clean-out      remove out/target packaging outputs"
 	@echo "make kernel         build the kernel (kernel/build.sh; Documentation/building.md says what it needs)"
-	@echo "make gsi            iOS as an Android GSI, a layer at a time (arch/um/gsi/build.sh; Documentation/gsi.md)"
+	@echo "make gsi            iOS as an Android GSI, a layer at a time (gsi/build.sh; Documentation/gsi.md)"
 	@echo "make gsi-check      what each layer of the GSI still needs, all of it at once"
 	@echo "make loader         build the loader (arch/arm64/boot/build.sh: clang and lld)"
 	@echo "make kernel-check   compile every file and link the kernel with LLVM's tools, warnings shown (no theos)"
@@ -95,11 +95,11 @@ phone: device kernel loader
 # iOS as an Android GSI: LAYERS="kernel image" makes those again, else every layer that is not made yet, then the image
 .PHONY: gsi
 gsi:
-	arch/um/gsi/build.sh $(LAYERS)
+	gsi/build.sh $(LAYERS)
 
 .PHONY: gsi-check
 gsi-check:
-	arch/um/gsi/build.sh check $(LAYERS)
+	gsi/build.sh check $(LAYERS)
 
 .PHONY: loader
 loader:

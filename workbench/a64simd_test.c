@@ -1,6 +1,6 @@
 /*
  * The SIMD and floating-point instructions after ARMv8.0 an ARMv8.0 core lacks, as the stub does them, compiled as they
- * are: the half-precision arithmetic and FMLAL (arch/um/stub/a64fp16.h), FCMA, the dot product, RDM, SHA-512, SHA-3
+ * are: the half-precision arithmetic and FMLAL (gsi/stub/a64fp16.h), FCMA, the dot product, RDM, SHA-512, SHA-3
  * and FJCVTZS (a64simd.h). Built for aarch64 and run under qemu-aarch64:
  *
  *   -cpu max          the processor has them. Encodings are drawn at random within each class of the ARM ARM's
@@ -28,7 +28,7 @@
 #include <sys/mman.h>
 #include <ucontext.h>
 
-#include "../arch/um/stub/a64simd.h"
+#include "../gsi/stub/a64simd.h"
 
 #ifndef HWCAP_FPHP
 #define HWCAP_FPHP      (1 << 9)

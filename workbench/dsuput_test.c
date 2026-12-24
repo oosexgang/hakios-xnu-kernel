@@ -1,5 +1,5 @@
 /*
- * dsuput (arch/um/gsi/dsuput.c), compiled as it is: the GSI put on a phone's userdata. The test is the phone: its files are
+ * dsuput (gsi/image/dsuput.c), compiled as it is: the GSI put on a phone's userdata. The test is the phone: its files are
  * under a new directory, and its userdata is the blocks those files were allocated, in pieces that lie apart. What is
  * written to a file is read from userdata where its extents say, as first-stage init reads it, and lp_metadata is read here
  * by a reader of the test's own.
@@ -341,7 +341,7 @@ fake_execv(const char *tool, char *const argv[])
 #endif
 #define USERDATA_LEAST          1u
 #define main                    dsuput_main
-#include "../arch/um/gsi/dsuput.c"
+#include "../gsi/image/dsuput.c"
 #undef main
 #undef open
 #undef unlink
@@ -507,7 +507,7 @@ userdata_has_f2fs(uint64_t bytes, bool unmounted)
 	close(fd);
 }
 
-/* the patch from image to other (arch/um/gsi/mkpatch.py's) */
+/* the patch from image to other (gsi/image/mkpatch.py's) */
 static void
 patch_made(void)
 {

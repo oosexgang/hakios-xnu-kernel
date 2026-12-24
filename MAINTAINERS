@@ -10,12 +10,8 @@ tool belongs to a part. Areas are in alphabetical order.
 	K:	The feature of a board, or the boot argument, that starts it
 
 ANDROID GSI
-F:	arch/um/
+F:	gsi/
 F:	build.config.gsi
-F:	drivers/iokit/UmGpu.cpp
-F:	drivers/iokit/UmMali.cpp
-F:	arch/arm64/include/pexpert/UM.h
-F:	arch/arm64/configs/xnu/MASTER.arm64.um
 T:	workbench/um_gpu_test.cpp
 T:	workbench/um_drivers_test.c
 T:	workbench/kgsl_buffers_test.cpp

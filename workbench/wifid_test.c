@@ -1,5 +1,5 @@
 /*
- * darwin-wifid's talk with the wpa_supplicant for the kernel (arch/um/wifid/station.c), compiled as it is. The test is both of
+ * darwin-wifid's talk with the wpa_supplicant for the kernel (gsi/daemons/wifid/station.c), compiled as it is. The test is both of
  * them: a wpa_supplicant that answers in the order it was asked, late when it is told to, and says its events when they come,
  * and the kernel at the other end of the socket.
  *

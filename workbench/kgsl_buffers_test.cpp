@@ -1,5 +1,5 @@
 /*
- * darwin-gpud's books of the buffers kgsl has (arch/um/gpud/kgsl_buffers.h), compiled as gpud does. The test is kgsl and gpud's
+ * darwin-gpud's books of the buffers kgsl has (gsi/gpud/kgsl_buffers.h), compiled as gpud does. The test is kgsl and gpud's
  * address space: it holds which pages stand at which of the GPU's addresses, and for whom.
  */
 #include <stdio.h>

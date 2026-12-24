@@ -12,7 +12,7 @@ tags yet, so the current work is one section.
 
 - **iOS as an Android GSI, built in layers.** The kernel can be compiled as a Linux program and run on the Linux an Android
   phone already has: a system image DSU installs, the phone's own boot image and vendor partition untouched, the hardware
-  driven through Android's HALs. It comes from hakios-gsi (vcvkk). `arch/um/gsi/build.sh` makes it in six layers (Google's
+  driven through Android's HALs. It comes from hakios-gsi (vcvkk). `gsi/build.sh` makes it in six layers (Google's
   image, the kernel, Android's side, the GPU, iOS out of your IPSW, the image), says beforehand what each still needs, and
   takes any layer from another build. The kernel was built and linked for it from this tree; **a whole image from this tree
   has not been built or booted yet**. ([gsi.md](Documentation/gsi.md), [um.md](Documentation/um.md))

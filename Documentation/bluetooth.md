@@ -5,7 +5,7 @@ controller powered, identified and given its firmware by the kernel, then handed
 it for one of Apple's. Kernel: `drivers/bluetooth/bt_uart.c` (the controller), `bt_host.c` (what bluetoothd opens),
 `bt_hci.h`, `bt_qca.h`, `bt_queue.h` (the parts that are plain data), `drivers/iokit/BoardBluetooth.cpp` (the service).
 On redwood the WCN6750 runs through its own driver, `bt_wcn6750.c` (below), with this `bt_host.c`: there it pairs keyboards and game controllers.
-In the GSI (Documentation/um.md, "Bluetooth") the controller is Android's, behind its Bluetooth HAL: `arch/um/drivers/um_bt.c` is `bt_host.c`'s controller there, the packets carried by `darwin-btd`.
+In the GSI (Documentation/um.md, "Bluetooth") the controller is Android's, behind its Bluetooth HAL: `gsi/drivers/um_bt.c` is `bt_host.c`'s controller there, the packets carried by `darwin-btd`.
 
 ## How it fits together
 

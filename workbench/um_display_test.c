@@ -1,5 +1,5 @@
 /*
- * What umk puts on the panel (arch/um/host/display.c), compiled as it is, over a DRM device and a darwin-sfshow of the test's
+ * What umk puts on the panel (gsi/host/display.c), compiled as it is, over a DRM device and a darwin-sfshow of the test's
  * own. The device does as Linux's: a page flip changes the buffer and leaves the plane's source as it was, setting the mode
  * shows the buffer whole, a commit gives both. After each frame of the kernel's the test looks at the panel.
  */
@@ -344,7 +344,7 @@ fake_syscall(long n, ...)
 #define recv(fd, to, size, flags) fake_recv(to, size)
 #define send(fd, of, size, flags) fake_send(of, size)
 #define read(fd, to, size)      fake_read(fd, to, size)
-#include "../arch/um/host/display.c"
+#include "../gsi/host/display.c"
 
 static int
 ion_query(void *of)

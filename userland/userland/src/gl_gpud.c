@@ -1,9 +1,9 @@
 /*
  * The OpenGL ES library behind src/eagl.c under arch/um, where darwin-gpud's GPU is the phone's own OpenGL ES
- * (arch/um/kernel/um_gles.h): each gl* call is written down as a command in the context's span, which gpud maps into
+ * (gsi/kernel/um_gles.h): each gl* call is written down as a command in the context's span, which gpud maps into
  * this process, and the commands go to gpud in batches (IOConnectCallScalarMethod on the accelerator's client) --
  * when one wants an answer, when the span is full, at glFlush and glFinish. gpud carries them out on the phone's
- * driver (arch/um/gpud/gles.cpp).
+ * driver (gsi/gpud/gles.cpp).
  *
  * Nothing the caller points at crosses as a pointer: the pixels of a texture, the vertices of a draw (client-side
  * arrays: CoreAnimation draws with no buffer objects), a shader's text are copied into the command. What a call
@@ -502,7 +502,7 @@ darwin_gl_targets_in_place(void)
 	return 1;
 }
 
-/* (gpud has the phone's driver make a fence after each batch that draws: arch/um/gpud/gles.cpp frame_fence()) */
+/* (gpud has the phone's driver make a fence after each batch that draws: gsi/gpud/gles.cpp frame_fence()) */
 int
 darwin_gl_frames_fenced(void)
 {

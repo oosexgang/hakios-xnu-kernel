@@ -1,5 +1,5 @@
 /*
- * As much of Android's AAudio as darwin-audiod asks for (arch/um/audiod/audiod.c), for the build machine: the names and the
+ * As much of Android's AAudio as darwin-audiod asks for (gsi/daemons/audiod/audiod.c), for the build machine: the names and the
  * numbers of its public interface. What stands behind them is the test's (workbench/audiod_test.c).
  */
 #ifndef FAKE_AAUDIO_H

@@ -1,5 +1,5 @@
 /*
- * What darwin-hapticd plays on a phone's motor of what Darwin plays on its actuator (arch/um/hapticd/hapticd.c), compiled as
+ * What darwin-hapticd plays on a phone's motor of what Darwin plays on its actuator (gsi/daemons/hapticd/hapticd.c), compiled as
  * it is. The clock is the test's, as are the kernel's messages, each at its time, and the motor: an input device with force
  * feedback whose calls take as long as the test says.
  */
@@ -113,7 +113,7 @@ fake_write(int fd, const void *of, size_t size)
 #define ioctl(fd, what, of)             fake_ioctl(fd, what, of)
 #define write(fd, of, size)             fake_write(fd, of, size)
 #define main                            hapticd_main
-#include "../arch/um/hapticd/hapticd.c"
+#include "../gsi/daemons/hapticd/hapticd.c"
 #undef main
 
 /* ---- Darwin ---- */

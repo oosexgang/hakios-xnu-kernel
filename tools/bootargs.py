@@ -140,6 +140,7 @@ AREAS = [
     ('Wi-Fi, Bluetooth, the modem and network', (D + 'net/', D + 'bluetooth/', D + 'modem/', D + 'soc/qmi', K + 'BoardWLAN',
                                                  K + 'BoardBluetooth', K + 'MiniIONetworkStack',
                                                  'kernel/overlay/bsd/kern/kern_minimac')),
+    ('The Android GSI', ('gsi/',)),
     ('Storage and file systems', (D + 'storage/', 'fs/', 'bsd/miscfs/', 'bsd/dev/memdev', 'bsd/vfs/', K + 'BoardMedia')),
 ]
 REST = 'Kernel core, processes and diagnostics'

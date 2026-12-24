@@ -1,5 +1,5 @@
 /*
- * What a command of OpenGL ES may have the phone's driver read and write (arch/um/gpud/gles_wire.h), compiled as darwin-gpud does.
+ * What a command of OpenGL ES may have the phone's driver read and write (gsi/gpud/gles_wire.h), compiled as darwin-gpud does.
  * The test writes the commands as the library does (userland/userland/src/gl_gpud.c), and as it would not.
  */
 #include <stdio.h>

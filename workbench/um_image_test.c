@@ -1,5 +1,5 @@
 /*
- * The kernel's image as umk reads it (arch/um/host/image.c), compiled as it is: a small Mach-O made here, whole, then with
+ * The kernel's image as umk reads it (gsi/host/image.c), compiled as it is: a small Mach-O made here, whole, then with
  * one thing wrong at a time and cut every eight bytes. Its file ends where memory that may be read does, so that a read past
  * it is the end of the test.
  *

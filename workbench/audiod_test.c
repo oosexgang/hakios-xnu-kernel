@@ -1,5 +1,5 @@
 /*
- * darwin-audiod (arch/um/audiod/audiod.c), compiled as it is. The test is Android's AAudio under it (fakeaaudio/): streams
+ * darwin-audiod (gsi/daemons/audiod/audiod.c), compiled as it is. The test is Android's AAudio under it (fakeaaudio/): streams
  * that have the channels and the format they like, whose callback runs before requestStart() is back, that are refused and
  * taken away; and the kernel at the other end of the socket.
  *

@@ -57,10 +57,10 @@ scan -HI "Hak[i]OS" | grep -vE "^\./(LICENSES/|CHANGELOG\.md|boot/opencore/)|Cop
 tr '\0' '\n' < "$list" | grep -i "hak[i]os" | grep -v "^./boot/opencore/" | while read -r f; do echo "old name in path: $f"; done | grep . && bad=1
 # embedded byte arrays (a firmware turned into a header) above 64 rows; the Arcturus library's test fixtures are
 # the bitcode of its own kernels (graphics/arcturus/tools/kernels/*.ll, made by graphics/arcturus/Makefile), not someone else's;
-# arch/um/host/font8x16.h is a font's glyphs (Darwin console's, free for any use, its notice at its top)
+# gsi/host/font8x16.h is a font's glyphs (Darwin console's, free for any use, its notice at its top)
 for f in $(scan -lIE "0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x"); do
 	n=$(grep -cE "0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x" "$f")
-	case "$f" in ./graphics/arcturus/validation/fixtures/*_bc.hpp | ./arch/um/host/font8x16.h) continue ;; esac
+	case "$f" in ./graphics/arcturus/validation/fixtures/*_bc.hpp | ./gsi/host/font8x16.h) continue ;; esac
 	[ "$n" -gt 64 ] && say "byte array ($n rows): $f"
 done
 [ $bad = 0 ] && echo "nothing found"

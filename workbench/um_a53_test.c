@@ -1,5 +1,5 @@
 /*
- * The kernel's way round the Cortex-A53's errata 843419 and 835769 in the shared cache's code (arch/um/kernel/um_lse.h:
+ * The kernel's way round the Cortex-A53's errata 843419 and 835769 in the shared cache's code (gsi/kernel/um_lse.h:
  * um_lse_a53_site(), um_lse_moved()). Built for aarch64 and run under qemu-aarch64 (-cpu cortex-a53 and max).
  *
  * Which words of a page are taken, on pages made here word by word, each case labelled by hand from the errata's
@@ -23,7 +23,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "../arch/um/kernel/um_lse.h"
+#include "../gsi/kernel/um_lse.h"
 
 static int failures;
 #define CHECK(cond, ...)                                                                                               \

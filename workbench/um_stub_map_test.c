@@ -1,5 +1,5 @@
 /*
- * A process's mappings as its stub makes and takes them away (arch/um/stub/stubmap.h), under a Linux of the test's own that
+ * A process's mappings as its stub makes and takes them away (gsi/stub/stubmap.h), under a Linux of the test's own that
  * gives no more than so many: pages that follow each other in the memory are one mapping, a hole in one makes two, and at the
  * limit mmap() and such an munmap() fail as Linux's do. A page the kernel had taken away must be gone, whatever the count is.
  */
@@ -88,7 +88,7 @@ die(const char *what, uint64_t value)
 	died = true;
 }
 
-#include "../arch/um/stub/stubmap.h"
+#include "../gsi/stub/stubmap.h"
 
 /* ---- the test ---- */
 

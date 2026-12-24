@@ -1,5 +1,5 @@
 /*
- * mali_test: DarwinMali (drivers/iokit/UmMali.cpp, arch/um) as a program sees it -- the phone's Mali through darwin-gpud
+ * mali_test: DarwinMali (gsi/iokit/UmMali.cpp, arch/um) as a program sees it -- the phone's Mali through darwin-gpud
  * and kbase, without a driver of Metal's or GL's on it: Bifrost's write-value jobs, which need no shader.
  *
  *   mali_test             only where the boot-args have um_mali_usertest=1 (a job of rc.jobs can always run it)

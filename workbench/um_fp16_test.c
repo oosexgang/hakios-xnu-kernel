@@ -1,8 +1,8 @@
 /*
  * The trampolines the kernel puts in place of ARMv8.2's half-precision instructions on a core without them
- * (arch/um/kernel/um_fp16.h), and of the timer's reads it made traps (um_lse.h's um_lse_counter()). Built for aarch64
+ * (gsi/kernel/um_fp16.h), and of the timer's reads it made traps (um_lse.h's um_lse_counter()). Built for aarch64
  * and run under qemu-aarch64 twice: with -cpu cortex-a53, an ARMv8.0 core, where a trampoline must run without a trap (a
- * SIGILL fails the test) and is held against the stub's emulation of the instruction (arch/um/stub/a64fp16.h); and with
+ * SIGILL fails the test) and is held against the stub's emulation of the instruction (gsi/stub/a64fp16.h); and with
  * -cpu max, where the processor runs each instruction itself, against which both the trampoline and the emulation are
  * held -- the processor is the emulation's test, which the Cortex-A53's run then stands on.
  *
@@ -29,8 +29,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "../arch/um/kernel/um_lse.h"
-#include "../arch/um/stub/a64fp16.h"
+#include "../gsi/kernel/um_lse.h"
+#include "../gsi/stub/a64fp16.h"
 
 #ifndef HWCAP_FPHP
 #define HWCAP_FPHP      (1 << 9)

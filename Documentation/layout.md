@@ -13,9 +13,9 @@ at their paths in the tree for the host's tests.
 | `arch/arm64/include/pexpert/` | `pexpert/pexpert/arm64/` | The machine's header (`BCM2837.h`). |
 | `arch/arm64/configs/` | `xnu/`: `config/` | `*_defconfig`: the boot arguments of each kind of run (`tools/defconfig.py`; `./bench` with `BENCH_DEFCONFIG`, `tools/qemu-kernel.sh --defconfig`). `xnu/`: the kernel's build configuration. |
 | `arch/arm64/tools/` | | `pacstrip` (arm64e made to run without pointer authentication), `a64census`. |
-| `arch/um/kernel/`, `arch/um/drivers/` | `osfmk/um/`, `bsd/dev/um/` | The kernel as a Linux process: what takes the machine's place, and its devices over Android's ([um.md](um.md)). |
-| `arch/um/`: `host/`, `stub/`, `gpud/`, `wifid/` ... | | Android's side of it: the launcher, the stub every process is, a daemon for each device. |
-| `arch/um/gsi/` | | The Android GSI, built a layer at a time ([gsi.md](gsi.md)). |
+| `gsi/kernel/`, `gsi/drivers/` | `osfmk/um/`, `bsd/dev/um/` | The kernel as a Linux process: what takes the machine's place, and its devices over Android's ([um.md](um.md)). |
+| `gsi/`: `host/`, `stub/`, `gpud/`, `daemons/` | | Android's side of it: the launcher, the stub every process is, a daemon for each device. |
+| `gsi/`: `build.sh`, `layers/`, `files.list`, `image/` | | The image of all of it, built a layer at a time ([gsi.md](gsi.md)). |
 | `drivers/`: `board/`, `soc/`, `input/`, `net/`, `gpu/` ... | `bsd/dev/board/` | The drivers, a directory for each kind, and what they share ([drivers/README.md](../drivers/README.md)). |
 | `drivers/iokit/` | `iokit/Kernel/` | The stand-ins for Apple's closed kernel extensions. |
 | `include/board/`, `include/external/` | `bsd/sys/board/`, `EXTERNAL_HEADERS/` | The headers user space shares; the headers of Apple's closed parts. |

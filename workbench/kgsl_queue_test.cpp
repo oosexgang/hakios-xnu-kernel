@@ -1,5 +1,5 @@
 /*
- * darwin-gpud's books of the submissions kgsl has not done (arch/um/gpud/kgsl_queue.h), compiled as gpud does. The test is kgsl:
+ * darwin-gpud's books of the submissions kgsl has not done (gsi/gpud/kgsl_queue.h), compiled as gpud does. The test is kgsl:
  * contexts whose numbers are given again, timestamps of each one's own, and a GPU that hangs when it is told to.
  */
 #include <stdio.h>

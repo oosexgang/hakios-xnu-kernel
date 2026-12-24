@@ -1,5 +1,5 @@
 /*
- * The trampolines the kernel puts in place of an ARMv8.0 core's missing atomics (arch/um/kernel/um_lse.h): LSE's CAS,
+ * The trampolines the kernel puts in place of an ARMv8.0 core's missing atomics (gsi/kernel/um_lse.h): LSE's CAS,
  * CASP, LD<op>, ST<op> and SWP, and LRCPC2's LDAPUR, LDAPURS* and STLUR, as load- and store-exclusive loops. Built for
  * aarch64 and run under qemu-aarch64 twice: with -cpu cortex-a53, an ARMv8.0 core, where a trampoline must run without
  * a trap (any SIGILL fails the test); and with -cpu max, where the processor also runs each instruction itself. Both
@@ -23,7 +23,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "../arch/um/kernel/um_lse.h"
+#include "../gsi/kernel/um_lse.h"
 
 #ifndef HWCAP_ATOMICS
 #define HWCAP_ATOMICS   (1 << 8)

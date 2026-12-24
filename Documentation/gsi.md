@@ -1,7 +1,7 @@
 # The GSI, a layer at a time
 
 A system image that Android's DSU installs on an unlocked arm64 phone, with iOS 27's user space in it and nothing of the
-phone's own replaced: the kernel is this repository's XNU, compiled as a Linux program (`arch/um`), running on the Linux
+phone's own replaced: the kernel is this repository's XNU, compiled as a Linux program (`gsi/kernel/`), running on the Linux
 the phone already has. [um.md](um.md) says how that works and what the image does on a phone. This page is how to build it.
 
 Where it stands: the parts come from [hakios-gsi](https://github.com/oosexgang/hakios-gsi), where such images ran on
@@ -24,11 +24,11 @@ phones. In this tree the kernel has been built and linked for it, and the image'
 | Layer | Needs | Made by | Goes to |
 | --- | --- | --- | --- |
 | 0 base | `GSI_BASE=system.img`: `aosp_arm64`, unpacked, of the phone's vendor's Android release or a newer one | nothing: it is Google's | |
-| 1 kernel | the assembled tree (`kernel/assemble.sh`), what `kernel/build.sh` needs ([building.md](building.md)) | `kernel/build.sh`, `arch/um/host/link.sh` | `/system/darwin/` |
-| 2 host | Android's NDK; its SDK (a platform and build-tools) and a JDK | `arch/um/host/build.sh` | `/system/darwin/`, `/system/bin/`, `/system/framework/` |
-| 3 gpu | `GSI_GPU=gpud`, a built `reims-vgpu` (`REIMS`), a macOS SDK (`MACOS_SDK`) | `arch/um/gpud/build.sh`, `bundle.sh`, `turnip.sh` | `/system/bin/`, and the plug-in into layer 4's small image |
-| 4 darwin | the IPSW you have, unpacked (`darwin/tools/unpack.sh`), `ldid`, `mkapfs` | the phones' own scripts in `darwin/`, then `arch/um/gsi/mkroot.sh` | `/system/darwin/` |
-| 5 image | `debugfs`, `resize2fs`, `e2fsck`, `avbtool`, `openssl` | `arch/um/gsi/mkgsi.sh` | `build/gsi/5-image/` |
+| 1 kernel | the assembled tree (`kernel/assemble.sh`), what `kernel/build.sh` needs ([building.md](building.md)) | `kernel/build.sh`, `gsi/host/link.sh` | `/system/darwin/` |
+| 2 host | Android's NDK; its SDK (a platform and build-tools) and a JDK | `gsi/host/build.sh` | `/system/darwin/`, `/system/bin/`, `/system/framework/` |
+| 3 gpu | `GSI_GPU=gpud`, a built `reims-vgpu` (`REIMS`), a macOS SDK (`MACOS_SDK`) | `gsi/gpud/build.sh`, `bundle.sh`, `turnip.sh` | `/system/bin/`, and the plug-in into layer 4's small image |
+| 4 darwin | the IPSW you have, unpacked (`darwin/tools/unpack.sh`), `ldid`, `mkapfs` | the phones' own scripts in `darwin/`, then `gsi/image/mkroot.sh` | `/system/darwin/` |
+| 5 image | `debugfs`, `resize2fs`, `e2fsck`, `avbtool`, `openssl` | `gsi/image/mkgsi.sh` | `build/gsi/5-image/` |
 
 A layer takes nothing from another but the files it made. So a layer can be built on another machine, or taken from
 another build: put its files into its directory, and it counts as made.
@@ -36,11 +36,11 @@ another build: put its files into its directory, and it counts as made.
 ## Building
 
 ```sh
-arch/um/gsi/build.sh list            # the layers, their files, which are there
-arch/um/gsi/build.sh check           # what is still needed, for every layer at once
+gsi/build.sh list            # the layers, their files, which are there
+gsi/build.sh check           # what is still needed, for every layer at once
 darwin/tools/unpack.sh IPSW ../ios27 # once: the IPSW you have
 GSI_BASE=~/system.img make gsi       # every layer not made yet, then the image
-arch/um/gsi/build.sh kernel image    # after a change to the kernel: those two again
+gsi/build.sh kernel image    # after a change to the kernel: those two again
 ```
 
 `make gsi-check` is `check`. Nothing is downloaded, and nothing touches a phone. If something is missing, the build
@@ -68,20 +68,20 @@ they are.
 | Where | What |
 | --- | --- |
 | `build.config.gsi` | The configuration |
-| `arch/um/gsi/build.sh` | The layers in order: `list`, `check`, building |
-| `arch/um/gsi/layers/NAME.sh` | One layer: `layer_about`, `layer_needs`, `layer_build` |
-| `arch/um/gsi/files.list` | Every file the image gets, its layer, path, mode, owner and label. The one place a file is added |
-| `arch/um/gsi/mkgsi.sh`, `mkroot.sh` | Google's image changed; our small image made the GSI's |
-| `arch/um/gsi/start.sh`, `darwin.rc`, `darwin.cil`, `secilc.c`, `klog.c` | What runs on the phone at boot |
-| `arch/um/gsi/dsuput.c` | Installs the image where gsid will not ([um.md](um.md#without-gsid-dsuput)) |
-| `arch/um/sdk.sh` | Finds the NDK and the SDK, on Linux and on a Mac |
-| `arch/um/kernel/`, `arch/um/drivers/` | Layer 1's own code; the rest of it is the kernel every phone has |
-| `arch/um/host/`, `stub/`, `hapticd/` ... | Layer 2 |
-| `arch/um/gpud/` | Layer 3 |
+| `gsi/build.sh` | The layers in order: `list`, `check`, building |
+| `gsi/layers/NAME.sh` | One layer: `layer_about`, `layer_needs`, `layer_build` |
+| `gsi/files.list` | Every file the image gets, its layer, path, mode, owner and label. The one place a file is added |
+| `gsi/image/mkgsi.sh`, `mkroot.sh` | Google's image changed; our small image made the GSI's |
+| `gsi/image/start.sh`, `darwin.rc`, `darwin.cil`, `secilc.c`, `klog.c` | What runs on the phone at boot |
+| `gsi/image/dsuput.c` | Installs the image where gsid will not ([um.md](um.md#without-gsid-dsuput)) |
+| `gsi/sdk.sh` | Finds the NDK and the SDK, on Linux and on a Mac |
+| `gsi/kernel/`, `gsi/drivers/` | Layer 1's own code; the rest of it is the kernel every phone has |
+| `gsi/host/`, `stub/`, `hapticd/` ... | Layer 2 |
+| `gsi/gpud/` | Layer 3 |
 
 ## Adding to it
 
-- A daemon for another device: its directory in `arch/um/`, a line in `arch/um/host/build.sh`, a line in `files.list`, and
+- A daemon for another device: its directory in `gsi/`, a line in `gsi/host/build.sh`, a line in `files.list`, and
   what starts it in `start.sh`. The test says which of these was forgotten.
 - A layer: a file in `layers/`, its name in `build.sh`'s `LAYERS`.
 

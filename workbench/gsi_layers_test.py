@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The GSI's layered build (arch/um/gsi/), run through without an NDK, an IPSW, e2fsprogs or a phone.
+"""The GSI's layered build (gsi/), run through without an NDK, an IPSW, e2fsprogs or a phone.
 
 What the layers make cannot be made here; that they fit together can be seen: the table of the image's files against the
 builds that make them and the script that uses them on the phone, what `list' and `check' say with nothing installed,
@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GSI = ROOT / 'arch/um/gsi'
+GSI = ROOT / 'gsi'
 LAYERS = ['base', 'kernel', 'host', 'gpu', 'darwin', 'image']
 
 # debugfs and avbtool over a JSON file: PATH -> the file's bytes, mode, owner and label
@@ -170,9 +170,9 @@ class Layers(unittest.TestCase):
 
     def test_each_layer_makes_its_files(self):
         """every file of the table is named by a build of its layer, and what the host's build makes is in the table"""
-        made = {'kernel': [ROOT / 'arch/um/host/link.sh'], 'gpu': [GSI / 'layers/gpu.sh', ROOT / 'arch/um/gpud/turnip.sh'],
+        made = {'kernel': [ROOT / 'gsi/host/link.sh'], 'gpu': [GSI / 'layers/gpu.sh', ROOT / 'gsi/gpud/turnip.sh'],
                 'darwin': [GSI / 'layers/darwin.sh'],
-                'host': [ROOT / f'arch/um/{p}/build.sh' for p in ('host', 'stub', 'sfshow', 'gnssd', 'sensord', 'btd')]}
+                'host': [ROOT / f'gsi/{p}/build.sh' for p in ('host', 'stub', 'daemons/sfshow', 'daemons/gnssd', 'daemons/sensord', 'daemons/btd')]}
         for layer, f, *_ in table():
             self.assertTrue(any(f in p.read_text() for p in made[layer]), f'{layer}: nothing makes {f}')
         host = set(re.findall(r'"\$OUT/([\w.-]+)"', ''.join(p.read_text() for p in made['host'])))
@@ -183,7 +183,7 @@ class Layers(unittest.TestCase):
     def test_start_sh_uses_what_is_there(self):
         """the paths of the machine start.sh and darwin.rc give are the table's (or what mkgsi.sh puts itself)"""
         paths = {r[2] for r in table()} | {'/system/darwin/start.sh'}
-        text = (GSI / 'start.sh').read_text() + (GSI / 'darwin.rc').read_text()
+        text = (GSI / 'image/start.sh').read_text() + (GSI / 'image/darwin.rc').read_text()
         code = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('#'))
         self.assertIn('H=/system/darwin', code)
         used = set(re.findall(r'/system/(?:bin|framework)/darwin[\w./-]+', code))
@@ -239,7 +239,7 @@ class Layers(unittest.TestCase):
     # ---- sdk.sh
 
     def sdk(self, what, **env):
-        return self.run_(bash(), '-c', f'source {ROOT}/arch/um/sdk.sh; {what}', ok=None, **env)
+        return self.run_(bash(), '-c', f'source {ROOT}/gsi/sdk.sh; {what}', ok=None, **env)
 
     def test_the_newest_ndk_for_this_machine(self):
         host = os.uname().sysname.lower() + '-x86_64'
@@ -277,7 +277,7 @@ class Layers(unittest.TestCase):
     def test_an_image_without_a_gpu(self):
         self.fakes()
         out = self.tmp / 'gsi.img'
-        said = self.run_(bash(), GSI / 'mkgsi.sh', self.google(), out, self.machine())
+        said = self.run_(bash(), GSI / 'image/mkgsi.sh', self.google(), out, self.machine())
         self.assertIn('no darwin-gpud', said)
         text, raw = self.image(out)
         labels = {'system': 'u:object_r:system_file:s0', 'lib': 'u:object_r:system_lib_file:s0'}
@@ -289,7 +289,7 @@ class Layers(unittest.TestCase):
             e = raw['files'][path]
             self.assertEqual((e['mode'], e['uid'], e['gid'], e['label']), (mode, uid, gid, labels[label]), path)
         self.assertEqual(text['/system/bin/secilc.aosp'], 'aosp')
-        self.assertEqual(text['/system/darwin/start.sh'], (GSI / 'start.sh').read_text())
+        self.assertEqual(text['/system/darwin/start.sh'], (GSI / 'image/start.sh').read_text())
         rc = text['/system/etc/init/hw/init.rc']
         self.assertRegex(rc, r'    start darwin-kmsg\n    exec_start apexd-bootstrap\n    start x\n')
         net = text['/system/etc/init/netbpfload.rc'].splitlines()
@@ -299,25 +299,25 @@ class Layers(unittest.TestCase):
         self.assertIn('ro.adb.secure=0\nro.secure=0\n', text['/system/build.prop'])
         self.assertNotIn('service', text['/system/etc/init/hw/init.zygote64.rc'])
         self.assertNotIn('/system/etc/init/bootanim.rc', text)
-        self.assertIn((GSI / 'darwin.cil').read_text(), text['/system/etc/selinux/plat_sepolicy.cil'])
+        self.assertIn((GSI / 'image/darwin.cil').read_text(), text['/system/etc/selinux/plat_sepolicy.cil'])
         self.assertIn('com.android.build.system.os_version:17', raw['footer'])
 
     def test_a_missing_file_is_named_with_its_layer(self):
         self.fakes()
         m = self.machine()
         (m / 'umk').unlink()
-        said = self.run_(bash(), GSI / 'mkgsi.sh', self.google(), self.tmp / 'gsi.img', m, ok=False)
-        self.assertRegex(said, r'umk is missing \(arch/um/gsi/build.sh host makes it\)')
+        said = self.run_(bash(), GSI / 'image/mkgsi.sh', self.google(), self.tmp / 'gsi.img', m, ok=False)
+        self.assertRegex(said, r'umk is missing \(gsi/build.sh host makes it\)')
         self.assertFalse((self.tmp / 'gsi.img').exists())
 
     def test_an_update_changes_what_changed(self):
         self.fakes()
         first, second = self.tmp / 'first.img', self.tmp / 'second.img'
         m = self.machine(('must', 'may'))
-        self.run_(bash(), GSI / 'mkgsi.sh', self.google(), first, m)
+        self.run_(bash(), GSI / 'image/mkgsi.sh', self.google(), first, m)
         (m / 'kernel.um').write_text('a newer kernel')
         (m / 'darwin-gpud').unlink()
-        said = self.run_(bash(), GSI / 'mkgsi.sh', first, second, m, UPDATE='1')
+        said = self.run_(bash(), GSI / 'image/mkgsi.sh', first, second, m, UPDATE='1')
         was, now = self.image(first)[0], self.image(second)[0]
         self.assertEqual({p for p in was if now.get(p) != was[p]}, {'/system/darwin/kernel.um', '/system/bin/darwin-gpud'}, said)
         self.assertEqual(now['/system/darwin/kernel.um'], 'a newer kernel')
@@ -325,7 +325,7 @@ class Layers(unittest.TestCase):
     def test_the_debug_image(self):
         self.fakes()
         out = self.tmp / 'gsi.img'
-        self.run_(bash(), GSI / 'mkgsi.sh', self.google(), out, self.machine(), DARWIN_DEBUG='1')
+        self.run_(bash(), GSI / 'image/mkgsi.sh', self.google(), out, self.machine(), DARWIN_DEBUG='1')
         self.assertIn('/system/bin/darwin-klog -s -p -m /data/local/tmp/darwin/boot.log -f ', self.image(out)[0]['/system/etc/init/darwin.rc'])
 
     # ---- the last layer over the others' directories, as build.sh runs it

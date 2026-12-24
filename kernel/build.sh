@@ -231,7 +231,7 @@ xnumake() {
 }
 
 # arch/um's kernel runs on any phone's cores, ARMv8.0's too (a Cortex-A53 or A73): it is made without ARMv8.1's
-# atomics (LSE), each atomic a call of arch/um/kernel/um_atomics.s, which takes the instruction where the processor
+# atomics (LSE), each atomic a call of gsi/kernel/um_atomics.s, which takes the instruction where the processor
 # has it. So are the two libraries linked into it (section 3), compiled with the same flags.
 if [ "${MACHINE_CONFIG:-}" = UM ]; then
 	export XNU_CPU_FLAGS="${XNU_CPU_FLAGS:-} -march=armv8.2-a+nolse -moutline-atomics"
@@ -295,11 +295,11 @@ if [ "${XNU_WARNINGS:-0}" = 1 ]; then
 		log "no warning in Darwin' files (of those this build compiled)"
 	fi
 fi
-# arch/um's kernel is a library, which arch/um/host/build.sh links (RC_ProjectName=xnu_libraries among the arguments)
+# arch/um's kernel is a library, which gsi/host/build.sh links (RC_ProjectName=xnu_libraries among the arguments)
 if [ "$MACHINE_CONFIG" = UM ]; then
 	KF=$XNU_SRC/BUILD/obj/${KERNEL_CONFIG}_${ARCH_CONFIG}_${MACHINE_CONFIG}/lib$OBJECT.a
 	[ -f "$KF" ] || die "no $KF"
-	log "kernel library: $KF ($(wc -c < "$KF" | tr -d ' ') bytes); next: arch/um/host/build.sh"
+	log "kernel library: $KF ($(wc -c < "$KF" | tr -d ' ') bytes); next: gsi/host/build.sh"
 	exit 0
 fi
 KF=$XNU_SRC/BUILD/obj/$OBJECT

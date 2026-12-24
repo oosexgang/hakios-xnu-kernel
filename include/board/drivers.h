@@ -50,7 +50,7 @@ void darwin_adreno_init(void);         /* adreno=N: the first N steps of waking 
 /* arch/um (Documentation/um.md): each the phone's own, through the launcher or a daemon of Android's side */
 void darwin_um_disk_init(void);         /* /dev/um_NAME: the files the launcher was given as disks */
 void darwin_um_input_init(void);        /* the touch screen and the keys */
-void darwin_um_gpu_init(void);          /* arch/um/kernel/um_gpu.c: darwin-gpud's channels */
+void darwin_um_gpu_init(void);          /* gsi/kernel/um_gpu.c: darwin-gpud's channels */
 void darwin_um_haptic_init(void);       /* darwin-hapticd's */
 void darwin_um_audio_init(void);        /* darwin-audiod's */
 void darwin_um_camera_init(void);       /* darwin-camerad's */

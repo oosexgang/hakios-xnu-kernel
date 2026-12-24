@@ -1,5 +1,5 @@
 /*
- * The kernel's atomics of arch/um (arch/um/kernel/um_atomics.s), assembled from the same file for Linux: run.sh turns
+ * The kernel's atomics of arch/um (gsi/kernel/um_atomics.s), assembled from the same file for Linux: run.sh turns
  * its Mach-O names into ELF's (___aarch64_ -> um_aarch64_, sym@PAGEOFF -> :lo12:sym). Built for aarch64 and run under
  * qemu-aarch64 with -cpu cortex-a53 (ARMv8.0: the load- and store-exclusive loops alone) and -cpu max (both those and
  * ARMv8.1's instructions). Every helper, every size and order, over values whose upper bits are not the access's,

@@ -1,6 +1,6 @@
 #!/bin/bash
 # libdarwin-gl.dylib for iOS 26/27, arm64e, into $OBJ (darwin/userland/env.sh): OpenGL ES behind the window server's
-# EAGLContext (userland/userland/src/eagl.c), where darwin-gpud's GPU is the phone's own OpenGL ES (arch/um/kernel/
+# EAGLContext (userland/userland/src/eagl.c), where darwin-gpud's GPU is the phone's own OpenGL ES (gsi/kernel/
 # um_gles.h): the library under eagl.c is gl_gpud.c, which sends each call to gpud. The window server's libdarwin.dylib
 # loads it where the accelerator says DarwinGLES (inject.c, opengl_es()).
 # MESA_GL_XML: Khronos' gl.xml, for the table of eagl.c's (userland/userland/mkeagl.py); default: Mesa's, beside the
@@ -19,7 +19,7 @@ grep -o '^gl[A-Z][A-Za-z0-9]*(' "$US/src/gl_gpud.c" | tr -d '(' | sort -u > "$O/
 grep -o '^void gl[A-Z][A-Za-z0-9]*(' "$US/src/gl_gpud.c" | sed 's/^void //; s/($//' >> "$O/gl/exported-gl.txt"
 sort -u -o "$O/gl/exported-gl.txt" "$O/gl/exported-gl.txt"
 (cd "$US" && ./mkeagl.py src/eagl_slots.txt "$GL_XML" "$O/gl/exported-gl.txt" src/eagl.c) > "$O/gl/eagl_gen.h"
-$DYN -dynamiclib -install_name /darwin/lib/libdarwin-gl.dylib -I"$O/gl" -I"$US/src" -I"$IOS_REPO/arch/um/kernel" \
+$DYN -dynamiclib -install_name /darwin/lib/libdarwin-gl.dylib -I"$O/gl" -I"$US/src" -I"$IOS_REPO/gsi/kernel" \
 	-framework CoreFoundation -framework IOKit -framework IOSurface -lobjc -o "$O/libdarwin-gl.dylib" \
 	"$US/src/eagl.c" "$US/src/gl_gpud.c"
 pac_strip "$O/libdarwin-gl.dylib"

@@ -1,5 +1,5 @@
 /*
- * The device tree umk gives the kernel (arch/um/host/tree.c), compiled as it is with the boot loader's code it takes in, and
+ * The device tree umk gives the kernel (gsi/host/tree.c), compiled as it is with the boot loader's code it takes in, and
  * read back by a reader of the test's own: a machine with nothing but processors, one with everything there can be, the same
  * unit from the same serial number, and a tree that does not fit.
  */

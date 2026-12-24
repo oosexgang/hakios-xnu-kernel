@@ -178,7 +178,7 @@ out:
 /*
  * The mount's, the lock held: a container its device has outgrown grown to the device (apfs_w_grow), committed with
  * what the mount does besides -- the GSI's data volume, a file of DSU's userdata that start.sh makes as big as the room
- * there is, and bigger when there is more (arch/um/gsi/start.sh): the container in it the empty one the small image
+ * there is, and bigger when there is more (gsi/image/start.sh): the container in it the empty one the small image
  * carries, 3 GB, until a mount finds the file bigger. Not grown, the volume is as it was. Only the device's first
  * container is, and only with no other one behind it: several can lie back to back (apfs_rw_mount()), and the
  * second would be written over.

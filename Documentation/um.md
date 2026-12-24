@@ -20,39 +20,39 @@ such processors with an older Linux cannot run it.
 
 | Where | What |
 | --- | --- |
-| `arch/um/spike/` | The first look: a stub, a host, a guest; what a trap costs on a phone |
-| `arch/um/host/launcher.c` | `umk`, the launcher: an Android executable that makes the memory, loads the kernel, its device tree and disks, and starts its processors |
-| `arch/um/host/{image,fault,tree,hosts}.c` | `umk`'s parts: the kernel's Mach-O read and checked; a fault's report with its symbols; the device tree, made of `struct machine` (`machine.h`); the processes with the phone's devices, started and asked |
-| `arch/um/host/display.c` | The phone's panel through DRM, showing the machine's framebuffer, or a frame of the display's memory by a plane |
-| `arch/um/host/input.c` | The phone's touch screen and keys, found among Linux's input devices and taken from Android |
-| `arch/um/host/screen.c` | Lines of text on the panel: the debug boot log (`klog -s`), and why umk cannot start |
-| `arch/um/host/clock.c` | The time of day: Linux's clock made right where no Android framework sets it, kept in `/metadata/darwin/clock` |
-| `arch/um/host/thermal.c` | The phone's heat, kept down as native Darwin keeps it, in place of the vendor's thermal daemon |
-| `arch/um/gsi/` | The GSI, built a layer at a time by `build.sh` ([gsi.md](gsi.md)): `mkgsi.sh` makes the image from Google's; `darwin.rc`, `start.sh`, `darwin.cil`, `secilc.c`, `klog.c` go into it; `dsuput.c` installs it where gsid will not |
-| `arch/um/stub/stub.c` | `um-stub`, the stub every process of the system starts as (6 KB, freestanding) |
-| `arch/um/host/link.sh` | Links `kernel.um` from the kernel's library |
-| `arch/um/host/build.sh` | Builds `umk`, `um-stub` and the devices' daemons with Android's NDK and SDK (`arch/um/sdk.sh` finds them) |
-| `arch/arm64/configs/xnu/MASTER.arm64.um` (`config/`) | The machine configuration UM: arm64 without the machine's page tables (`nos_arm_pmap`), exception vectors, context switch and boot code (`nos_arm_asm`, `config_pmap_ppl`) |
-| `arch/arm64/include/pexpert/UM.h` (`pexpert/pexpert/arm64/`) | The board: no monitor, 4 KB pages for the kernel (the processes have 16 KB, as on the phones) |
-| `arch/um/kernel/` (`osfmk/um/`) | What takes the machine's place: start (`um_start.c`), processors and interrupts (`um_cpu.c`, `um_smp.c`), threads and context switch (`um_thread.c`, `um_pcb.c`), the kernel's own faults and copyio (`um_mmu.c`, `um_copyio*.c`), the processes (`um_user.c`, `um_user.h`: the protocol shared with the stub), Linux's system calls (`um_gate.s`, `um_linux.h`), the framebuffer's frames (`um_console.c`) |
-| `arch/um/drivers/` (`bsd/dev/um/`) | The launcher's disks as `/dev/um_NAME` (`um_disk.c`); the touch screen and keys (`um_input.c`); the vibration motor's `/dev/darwin-haptic` (`um_haptic.c`); the Wi-Fi, `en0` and the station (`um_wifi.c`); the Bluetooth controller for bluetoothd (`um_bt.c`); the battery (`um_battery.c`) |
-| `arch/um/btd/Btd.java` | `darwin-btd`, the Bluetooth controller's host: Android's Bluetooth HAL, AIDL or HIDL, with HCI's packets carried to and from the kernel |
-| `arch/um/hapticd/hapticd.c` | `darwin-hapticd`, the vibration motor's host: Android's vibrator HAL, or what such a HAL drives |
-| `arch/um/wifid/` | `darwin-wifid` (`wifid.c`, `hal.c`, `station.c`, `country.c`), the Wi-Fi's host: the radio brought up through Android's Wi-Fi HAL, networks joined through a `wpa_supplicant` of the vendor's of its own |
+| `gsi/spike/` | The first look: a stub, a host, a guest; what a trap costs on a phone |
+| `gsi/host/launcher.c` | `umk`, the launcher: an Android executable that makes the memory, loads the kernel, its device tree and disks, and starts its processors |
+| `gsi/host/{image,fault,tree,hosts}.c` | `umk`'s parts: the kernel's Mach-O read and checked; a fault's report with its symbols; the device tree, made of `struct machine` (`machine.h`); the processes with the phone's devices, started and asked |
+| `gsi/host/display.c` | The phone's panel through DRM, showing the machine's framebuffer, or a frame of the display's memory by a plane |
+| `gsi/host/input.c` | The phone's touch screen and keys, found among Linux's input devices and taken from Android |
+| `gsi/host/screen.c` | Lines of text on the panel: the debug boot log (`klog -s`), and why umk cannot start |
+| `gsi/host/clock.c` | The time of day: Linux's clock made right where no Android framework sets it, kept in `/metadata/darwin/clock` |
+| `gsi/host/thermal.c` | The phone's heat, kept down as native Darwin keeps it, in place of the vendor's thermal daemon |
+| `gsi/image/` | The image, the last layer of `gsi/build.sh` ([gsi.md](gsi.md)): `mkgsi.sh` makes the image from Google's; `darwin.rc`, `start.sh`, `darwin.cil`, `secilc.c`, `klog.c` go into it; `dsuput.c` installs it where gsid will not |
+| `gsi/stub/stub.c` | `um-stub`, the stub every process of the system starts as (6 KB, freestanding) |
+| `gsi/host/link.sh` | Links `kernel.um` from the kernel's library |
+| `gsi/host/build.sh` | Builds `umk`, `um-stub` and the devices' daemons with Android's NDK and SDK (`gsi/sdk.sh` finds them) |
+| `gsi/config/MASTER.arm64.um` (`config/`) | The machine configuration UM: arm64 without the machine's page tables (`nos_arm_pmap`), exception vectors, context switch and boot code (`nos_arm_asm`, `config_pmap_ppl`) |
+| `gsi/pexpert/UM.h` (`pexpert/pexpert/arm64/`) | The board: no monitor, 4 KB pages for the kernel (the processes have 16 KB, as on the phones) |
+| `gsi/kernel/` (`osfmk/um/`) | What takes the machine's place: start (`um_start.c`), processors and interrupts (`um_cpu.c`, `um_smp.c`), threads and context switch (`um_thread.c`, `um_pcb.c`), the kernel's own faults and copyio (`um_mmu.c`, `um_copyio*.c`), the processes (`um_user.c`, `um_user.h`: the protocol shared with the stub), Linux's system calls (`um_gate.s`, `um_linux.h`), the framebuffer's frames (`um_console.c`) |
+| `gsi/drivers/` (`bsd/dev/um/`) | The launcher's disks as `/dev/um_NAME` (`um_disk.c`); the touch screen and keys (`um_input.c`); the vibration motor's `/dev/darwin-haptic` (`um_haptic.c`); the Wi-Fi, `en0` and the station (`um_wifi.c`); the Bluetooth controller for bluetoothd (`um_bt.c`); the battery (`um_battery.c`) |
+| `gsi/daemons/btd/Btd.java` | `darwin-btd`, the Bluetooth controller's host: Android's Bluetooth HAL, AIDL or HIDL, with HCI's packets carried to and from the kernel |
+| `gsi/daemons/hapticd/hapticd.c` | `darwin-hapticd`, the vibration motor's host: Android's vibrator HAL, or what such a HAL drives |
+| `gsi/daemons/wifid/` | `darwin-wifid` (`wifid.c`, `hal.c`, `station.c`, `country.c`), the Wi-Fi's host: the radio brought up through Android's Wi-Fi HAL, networks joined through a `wpa_supplicant` of the vendor's of its own |
 | `kernel/patches/0008-um.patch` | What arch/um changes in Apple's files of its own; its changes in the files of other topics are in those patches, each inside `#if DARWIN_UM` or `__BUILDING_XNU_LIB_UM__` |
 
 ## Building and running
 
 ```
-arch/um/gsi/build.sh kernel host        # into build/gsi/1-kernel and build/gsi/2-host
+gsi/build.sh kernel host        # into build/gsi/1-kernel and build/gsi/2-host
 ```
 
 which is
 
 ```
 MACHINE_CONFIG=UM kernel/build.sh RC_ProjectName=xnu_libraries XNU_LibAllFiles=1 XNU_LibFlavour=UM
-arch/um/host/link.sh OUT
-arch/um/host/build.sh OUT
+gsi/host/link.sh OUT
+gsi/host/build.sh OUT
 ```
 
 `kernel/build.sh` makes the kernel as a static library (`$XNU_SRC/BUILD/obj/DEVELOPMENT_ARM64_UM/libmach.development.um.a`),
@@ -281,7 +281,7 @@ first): with the 60 Hz it said before, CoreAnimation drew at most 60 frames a se
 
 Where the phone has no DRM device -- Samsung's Exynos phones, whose display controller (DECON) is an fbdev device only
 the vendor's composer drives -- the picture goes the way Android's own does: a layer of SurfaceFlinger's above all others,
-which the vendor's composer puts on the panel, whatever drives it (`display.c`'s `sf_open()`, `arch/um/sfshow/`).
+which the vendor's composer puts on the panel, whatever drives it (`display.c`'s `sf_open()`, `gsi/daemons/sfshow/`).
 `darwin-sfshow`, a dex and a JNI library that the launcher runs with `app_process` as the graphics user (SurfaceFlinger
 lets that user make a layer at the top and switch the display on without asking system_server's permission service,
 which is not there), takes the built-in display's token (`SurfaceControl`'s, `DisplayControl`'s of `services.jar` from
@@ -358,7 +358,7 @@ and none of 293 frames without the clock, the date and the buttons; the same ima
 block, frames of the unlocking swipe still came with parts missing -- the icons, the dock, the wallpaper, the glass of
 the buttons --, in each of eight recordings, with the passes tiled or all in sysmem (`metal_gmem=0`): skipsaverestore
 leaves out more than the preamble sets, and for a pass in sysmem nothing says what. gpud turns kgsl's skipsaverestore
-off while it drives the GPU (arch/um/gpud/kgsl.cpp: given back when gpud ends after umk; after init's `stop darwin`,
+off while it drives the GPU (gsi/gpud/kgsl.cpp: given back when gpud ends after umk; after init's `stop darwin`,
 which kills both, only at the phone's next start), and kgsl saves and restores the whole state at a switch: none in
 eight recordings, the unlock's frames as fast (60 and 64 a second against 56 and 60 in the same boot). The figures that follow were taken that way, of frames handed over, not shown: redwood with Arcturus
 Engine drawing, the lock screen at 114 to 117 frames a second, 23 to 38 us of the driver's a frame, 3 ms waiting for
@@ -424,7 +424,7 @@ button: 0, and back to 70.
 The automatic brightness follows Android's ambient light sensor, and Darwin has the phone's other sensors too -- the
 accelerometer, the gyroscope, the magnetometer, the proximity, the step counter and the pick-up gesture -- as it has
 them from a phone's own sensor hub. `umk` starts `darwin-sensord` (`-x` its dex, found as gnssd's; `-X` none) with
-`app_process` and a socket (`arch/um/kernel/um_sensors.h`); the kernel (`arch/um/drivers/um_sensors.c`, `/um-sensors`) reads it
+`app_process` and a socket (`gsi/kernel/um_sensors.h`); the kernel (`gsi/drivers/um_sensors.c`, `/um-sensors`) reads it
 with a thread call -- every 10 ms while the accelerometer, gyroscope or magnetometer streams, so that each sample keeps
 its own time, every 250 ms otherwise -- and hands each sample to the sensor hub's driver as its own would be
 (`drivers/sensors/ssc.c`'s `darwin_motion_input()`: `kern.darwin.motion`, `kern.darwin.motion_ring`, the light to the
@@ -501,7 +501,7 @@ redwood, a fresh `/var`: the lock screen's flashlight and camera buttons there, 
 
 ## The GPU
 
-`darwin-gpud` (`arch/um/gpud/`) is the GPU's host: a process the launcher starts (`-g`) from Android's `/system/bin/`,
+`darwin-gpud` (`gsi/gpud/`) is the GPU's host: a process the launcher starts (`-g`) from Android's `/system/bin/`,
 where the linker gives it the system's libraries. It says HELLO on the launcher's socket with its region and a kind
 (`um_gpu.h`), and serves the kernel over SEQPACKET channels (`um_gpu.c`). Its kinds:
 
@@ -516,7 +516,7 @@ where the linker gives it the system's libraries. It says HELLO on the launcher'
   renderer, whose calls gpud runs on the vendor's driver ([OpenGL ES](#opengl-es)).
 - **The phone's Mali through kbase** (`UMG_KIND_KBASE`), Arcturus Engine's way for Arm's GPUs: gpud only puts memory
   into the GPU's address space and runs the job chains it is given (`kbase.cpp`); the kernel's side is
-  `arch/um/drivers/um_mali.c`. No Metal plug-in of this tree draws on it: Arcturus Engine's Mali backend is
+  `gsi/drivers/um_mali.c`. No Metal plug-in of this tree draws on it: Arcturus Engine's Mali backend is
   hakios-gsi's and is not here ([The Mali through kbase](#the-mali-through-kbase)).
 
 With `DARWIN_GPU=arcturus` (`start.sh` sets it), gpud opens `/dev/kgsl-3d0`. It checks the chip against Arcturus
@@ -536,7 +536,7 @@ the flags it gives back; where it does not, the kernel cleans the caches for the
 caches](#a-gpu-that-does-not-see-the-caches)). A buffer is as many mappings
 as runs: 29000 eight minutes after a start, so `start.sh` raises `vm.max_map_count`.
 
-The kernel's side is `arch/um/drivers/um_kgsl.c`. It hands `adreno.c`'s GPU calls (map, unmap, submit, done, recover;
+The kernel's side is `gsi/drivers/um_kgsl.c`. It hands `adreno.c`'s GPU calls (map, unmap, submit, done, recover;
 `darwin_gpu_elsewhere()`, `struct darwin_gpu_far`) to gpud as `UMG_CALL` messages. The GPU's addresses are the
 kernel's to give, in gpud's range. `BoardGPU`, the user client the plug-in speaks to, is as on a phone.
 `um_kgsl_test=1` tests the chain at the start: 64 words written by the GPU, 200 submissions waited for, 500 at
@@ -552,7 +552,7 @@ Metal makes the plug-in's path from `IOAcceleratorES`'s `MetalPluginName`: `/Sys
 
 The shaders are compiled in the processes, and under um that is slow. CoreAnimation's warm-up (its two uber shaders
 and their folds) took 576 s on redwood without a seed, against 28 s on Darwin's own phone, and the lock screen
-waited for it. Each stage compiled is kept in `/private/var/db/arcturus-engine-cache/UID`. `arch/um/gsi/cache-pull.sh`
+waited for it. Each stage compiled is kept in `/private/var/db/arcturus-engine-cache/UID`. `gsi/image/cache-pull.sh`
 reads them out of `var.apfs` on the phone through adb, in the GSI with umk stopped, a few hundred reads of the file.
 `mkroot.sh` `ARCTURUS_SEED=` bakes them into the small image's `share/arcturus-engine-cache`, where the plug-in looks
 after its own: the warm-up is then 10 s. A stage is found only by the compiler that made it (`compiler.cpp`: `kCacheBuild`),
@@ -602,7 +602,7 @@ with the caches' hazards (half written by the processor before, half read by it 
 right); the dropping after is not, there: the words a core read over and over while the GPU wrote come back right
 without it.
 
-Then the kernel publishes `DarwinMali` (`drivers/iokit/UmMali.cpp`), for programs that draw on the Mali themselves --
+Then the kernel publishes `DarwinMali` (`gsi/iokit/UmMali.cpp`), for programs that draw on the Mali themselves --
 a Mali plug-in, and `mali_test`. A program speaks Linux's panfrost DRM interface to it, each request a call
 of the user client whose selector is the request's number, its structure in and back, and ours past it:
 
@@ -651,7 +651,7 @@ minute later: a thread that slept in the channel waits for a processor behind th
 
 ### Which Adreno
 
-`darwin-gpud` decides by Mesa's table of Adrenos, the A3XX to the A8XX (`arch/um/gpud/arcturus-engine/chip_table.inc`,
+`darwin-gpud` decides by Mesa's table of Adrenos, the A3XX to the A8XX (`gsi/gpud/arcturus-engine/chip_table.inc`,
 from Mesa 25.0.7's `freedreno_devices.py`; its A8XX rows are Mesa 26.3.2's). A chip id finds its row as Mesa's
 `fd_dev_info_raw` does: the id itself, then a row whose patch level is any (`0xff`), then one whose speed bin is any
 (`0xffff` in bits 47..32), and, for a kgsl id with a speed bin no row names, the id without it.
@@ -730,7 +730,7 @@ make up for: metal2vulkan's buffers are device addresses. gpud says so (reims-vg
 (Mali-G72: the device is below the runtime's floor ...)") and makes no device; umk goes on without a GPU, the kernel
 has no Metal, `metal=1` notwithstanding, and CoreAnimation draws on the processors. Mesa's PanVK drives Bifrost and
 Valhall Malis through Linux's Panfrost and Panthor drivers; Samsung's kernels have Arm's kbase instead, and
-`arch/um/gpud/kbase/kbase_drm.c` answers Panfrost's interface over kbase's (a job manager kbase, interface 11) inside
+`gsi/gpud/kbase/kbase_drm.c` answers Panfrost's interface over kbase's (a job manager kbase, interface 11) inside
 PanVK's library (`panvk.sh`, `panvk.patch`). A buffer object is kbase memory at the same address for the processors and
 the GPU, shareable among the GPU's units: kbase leaves memory unshareable unless asked, and then what a shader core
 writes the tiler and the texture unit do not see within a job (the positions of the draw before are binned, descriptors
@@ -800,7 +800,7 @@ among its external resources) and then takes the stay as a sticky resource, whic
 kbase's `STICKY_RESOURCE_UNMAP` is a forced release that ends every reference at once, the soft job's too
 (`kbase_sticky_resource_release_force`). kbase's `MEM_SYNC` takes no user buffer, so the shim cleans and invalidates
 its lines itself (`DC CVAC`, `DC CIVAC`); `DARWIN_KBASE_NOUSERPTR=1` withholds the import, and the driver copies.
-`arch/um/gpud/kbase/kbase_probe.c` tells which memory a phone's kbase takes and what its GPU's writes show the
+`gsi/gpud/kbase/kbase_probe.c` tells which memory a phone's kbase takes and what its GPU's writes show the
 processors (ION and dma-buf heaps, udmabuf, the process's memory). On the M21 (kbase 11.35, no coherency with the
 system, no udmabuf and no dma-buf heaps) it took each ION heap and the process's memory, anonymous and a memfd's shared
 mapping alike, the GPU's writes read back in place; the process's memory without kbase's job, or with
@@ -808,7 +808,7 @@ mapping alike, the GPU's writes read back in place; the process's memory without
 the guest's pages in place: swiping between the home screen's pages, `darwin-gpud` spent 22 to 27 ms
 of processor time a frame, against 45 to 60 ms with the copies; the frames, 10 to 20 a second either way, are set by
 the heat there (at 62 to 70 C the cores were held back). The shim's own tests run on the host
-(`arch/um/gpud/kbase/test.sh`, a kbase of their own behind `/dev/mali0`, whose `STICKY_RESOURCE_UNMAP` is kbase's
+(`gsi/gpud/kbase/test.sh`, a kbase of their own behind `/dev/mali0`, whose `STICKY_RESOURCE_UNMAP` is kbase's
 forced release).
 Valhall's Malis (G57, G68, G77, G78, G710
 and later) and the Xclipses under drivers of Vulkan 1.3 are what can meet the floor as they are; none has run here yet
@@ -888,7 +888,7 @@ It finds the motor, first that answers of: the AIDL vibrator HAL (`android.hardw
 device with force feedback, `/sys/class/leds/vibrator`, `/sys/class/timed_output/vibrator` -- and says which. Where it
 found one the kernel gets the socket's other end (`/um-haptic`: `fd`, `by`), makes `/dev/darwin-haptic` and
 registers `AHSFirmwareReadyNotifier`, which Darwin's haptic server waits for; without one there is neither, as on a
-phone with no motor. Each write of Darwin's is one message (`arch/um/kernel/um_haptic.h`): how loud and how long, or
+phone with no motor. Each write of Darwin's is one message (`gsi/kernel/um_haptic.h`): how loud and how long, or
 silence after sound. `darwin-hapticd` makes taps and vibrations of them as `haptic.c` does: a tap the HAL's own effect
 (TICK for a soft waveform, CLICK for a loud one, its strength by the loudness), a vibration `on()` with
 `setAmplitude()` following Darwin's, until it stops. `darwin-hapticd -t` on the phone's own Android, as root, says what
@@ -900,7 +900,7 @@ effects CLICK..HEAVY_CLICK; its input device `awinic_haptic` (FF_CONSTANT, FF_GA
 Darwin's audio plug-in writes what it plays to `/dev/darwin-audio` (48 kHz, 16-bit stereo) and reads what it hears
 from `/dev/darwin-mic` (48 kHz mono); on a phone of its own a sink of the board's plays the one and the codec's driver
 fills the other. Here both are Android's: `umk` starts `darwin-audiod` (`-a`; beside it if not given, `-A` none) with
-one end of a `SOCK_SEQPACKET` socket (`arch/um/kernel/um_audio.h`), and the kernel (`arch/um/drivers/um_audio.c`, `/um-audio`:
+one end of a `SOCK_SEQPACKET` socket (`gsi/kernel/um_audio.h`), and the kernel (`gsi/drivers/um_audio.c`, `/um-audio`:
 `fd`, `can`) becomes the sink of `/dev/darwin-audio` -- each write one message, Darwin's volume after it when it
 changed -- and makes `/dev/darwin-mic`, whose opening and last close start and stop the listening and whose reads take
 what came back. `darwin-audiod` plays and records through AAudio, which is the audio server and the vendor's audio HAL
@@ -924,7 +924,7 @@ restarted: music's range -1/-1; after `darwin-audiod -t` (silence), 0/100 at 100
 Android's audio server does not start without its framework: before it publishes `media.audio_policy` it links to the
 death of `activity` and asks `sensor_privacy`, then for each track `appops`, and its threads ask `scheduling_policy`
 for their real-time priority -- all system_server's, and each waited for for ever (or until the server's watchdog ends
-it). `darwin-standin` (`arch/um/standin`), which init starts with the core services, registers them and answers the
+it). `darwin-standin` (`gsi/daemons/standin`), which init starts with the core services, registers them and answers the
 native side's few transactions: every uid active and at the top, every permission and operation allowed, no sensor
 privacy, no packages; `scheduling_policy` does what system_server does, SCHED_FIFO at 1 to 3 for the thread asked
 for. A name already registered (a phone whose own framework runs) is left alone. redwood, its framework stopped and its
@@ -955,7 +955,7 @@ each. `darwin-standin` answers `getNamesForUids` with an empty name for each uid
 Darwin's capture device (`components/camera/src/camera_device.c`, in cameracaptured) reads frames from
 `/dev/darwin-camera` and asks there for the other camera. On a phone of its own they are the sensor's RAW10 and Darwin
 makes pictures of them (`camera_isp.c`). Here `umk` starts `darwin-camerad` (`-k`; beside it if not given, `-K` none)
-with a socket and a memfd of three 8 MB places (`arch/um/kernel/um_camera.h`); the kernel (`arch/um/drivers/um_camera.c`,
+with a socket and a memfd of three 8 MB places (`gsi/kernel/um_camera.h`); the kernel (`gsi/drivers/um_camera.c`,
 `/um-camera`: `fd`, `mem-fd`) maps the memfd read only and makes `/dev/darwin-camera`. `darwin-camerad` asks Android's
 camera server through the camera NDK what cameras there are -- again every second, then every five, while there are
 none (the provider can come up after it) -- and runs the one Darwin wants with the preview template: Android's own auto
@@ -1026,7 +1026,7 @@ describing a two-plane surface by its first plane's rows (`BoardGPU.cpp`'s `desc
 the copy jetsam ended 250 processes, 45 of them for vm-page shortage, backboardd and cameracaptured among them; read in
 place it ended none; in another such start cameracaptured held 61 MB of the GPU's memory of its own. While the memory
 available is below jetsam's threshold for idle processes, the kernel says what holds it every ten seconds at most
-(`memory short:`, `arch/um/kernel/um_start.c`, as a phone's heartbeat does): its memory line, then each GPU client's
+(`memory short:`, `gsi/kernel/um_start.c`, as a phone's heartbeat does): its memory line, then each GPU client's
 buffers, its own counted by size once they pass 64 MB.
 
 ## The GNSS receiver
@@ -1036,10 +1036,10 @@ session runs, starts and stops sessions with `kern.darwin.gnss_run` and gives th
 (`kern.darwin.gnss_inject`). On a phone of its own those are the modem's receiver's (`drivers/modem/mpss.c`); here
 `mpss.c` is given another source (`sys/board/loc.h`'s `darwin_gnss_set_source()`), Android's: `umk` starts
 `darwin-gnssd` (`-p` its dex, beside it or in `/system/framework/` if not given; `-P` none) with `app_process`, one end
-of a `SOCK_SEQPACKET` socket on fd 3 (`arch/um/kernel/um_gnss.h`); the kernel (`arch/um/drivers/um_gnss.c`, `/um-gnss`: `fd`)
+of a `SOCK_SEQPACKET` socket on fd 3 (`gsi/kernel/um_gnss.h`); the kernel (`gsi/drivers/um_gnss.c`, `/um-gnss`: `fd`)
 has the other. `darwin-gnssd` is Java, the half of Android's location service that talks to the vendor's GNSS HAL,
 whichever it has. HIDL first: IGnss@1.0 over hwbinder, which every HIDL GNSS HAL serves (the 2.x ones too), its parcels
-through the framework's hidden `android.os.HwParcel` (`arch/um/gnssd/stubs/` declares it for the compiler alone), its
+through the framework's hidden `android.os.HwParcel` (`gsi/daemons/gnssd/stubs/` declares it for the compiler alone), its
 callback answering HIDL's own questions (its descriptors, ping) and every call that is not one-way. Else AIDL,
 `android.hardware.gnss.IGnss/default` from version 2 (Android 13's vendors on; version 1 has no sessions and comes with
 a HIDL 2.1 HAL): calls by transaction number in `IGnss.aidl`'s order, which only grows at its end (`setCallback` 1,
@@ -1069,8 +1069,8 @@ kernel control `com.apple.uart.sk.bluetooth` and its Skywalk pipe -- for a contr
 on the way answers or changes what a controller other than Broadcom's or Apple's does not answer as bluetoothd wants
 (`bt_hci.h`). On redwood natively the controller is the WCN6750 on a UART, which the kernel boots
 (`bt_wcn6750.c`, `bt=2`). Here it is Android's: `umk` starts `darwin-btd` (`-b` its dex, found as gnssd's; `-B` none)
-with `app_process`, one end of a `SOCK_SEQPACKET` socket on fd 3 (`arch/um/kernel/um_bt.h`), and the kernel
-(`arch/um/drivers/um_bt.c`, `/um-bt`: `fd`) is `bt_host.c`'s controller. `darwin-btd` takes the place of Android's
+with `app_process`, one end of a `SOCK_SEQPACKET` socket on fd 3 (`gsi/kernel/um_bt.h`), and the kernel
+(`gsi/drivers/um_bt.c`, `/um-bt`: `fd`) is `bt_host.c`'s controller. `darwin-btd` takes the place of Android's
 Bluetooth stack, which the GSI does not run, at the vendor's Bluetooth HAL -- which powers the controller, loads its
 firmware and keeps its transport: AIDL `android.hardware.bluetooth.IBluetoothHci/default` where the manifest declares
 it (Android 14's vendors on; transaction numbers in `IBluetoothHci.aidl`'s order, a VINTF-marked callback), else
@@ -1118,7 +1118,7 @@ domain and, on every vendor, a different HAL: what is the same on all of them is
   raises `UM_IRQ_WIFI`; a thread of the kernel's hands the frames to `en0` (`darwin_net_input()`) and the
   answers to whoever asked. Once the radio is up `en0` is attached (`darwin_net_attach()`, the interface's
   address) and the station is `sta.c`'s (`darwin_sta_attach()`): Darwin's `wifid` scans, joins and leaves through
-  `apple80211` as on the phones, the kernel asks `darwin-wifid` (`arch/um/kernel/um_wifi.h`), and iOS does DHCP and
+  `apple80211` as on the phones, the kernel asks `darwin-wifid` (`gsi/kernel/um_wifi.h`), and iOS does DHCP and
   everything above Ethernet itself. Frames `en0` sends go out on the packet socket.
 - The country the radio keeps to is the radio's own as Linux has it for its wiphy (`nl80211`'s `GET_REG`, what
   `iw reg get` shows for a self-managed radio: the one Android's Wi-Fi set last); "00", the world's, when it has none.
@@ -1158,7 +1158,7 @@ Android holds a phone back by how warm its skin and board are, through a daemon 
 through the kernel's cooling devices (`thermal-cpufreq-*`, `thermal-cluster-*`, `cpu-hotplug*`, `thermal-devfreq-*`;
 its own interface for the processors, `thermal_message/cpu_limits`, sets the same devices). Darwin on a phone of its own
 holds it back by the SoC's own sensors, from 70 C (`drivers/power/thermal.c`, `thermal=2`), and the SoC's limits
-hardware has the last word. Here so does the launcher: a process of its own (`umk --thermal`, `arch/um/host/thermal.c`)
+hardware has the last word. Here so does the launcher: a process of its own (`umk --thermal`, `gsi/host/thermal.c`)
 
 - stops init's services that run and have `thermal` in their name, not a HAL's and not a Pixel's
   `vendor.thermal.symlinks` (the one-shot after which alone init starts the thermal HAL: stopped as umk started, it never
@@ -1200,7 +1200,7 @@ the Android's serial number (`ro.serialno`), else a random one.
 
 ## The GSI
 
-`arch/um/gsi/build.sh` makes a system image DSU installs (DSU Sideloader, or `gsi_tool install`): Google's Android GSI
+`gsi/build.sh` makes a system image DSU installs (DSU Sideloader, or `gsi_tool install`): Google's Android GSI
 (`aosp_arm64`, of the release the phone's vendor is, or newer) with the machine in `/system/darwin`. How it is built, a
 layer at a time, and what each layer needs is [gsi.md](gsi.md); this is what the image does on a phone.
 
@@ -1226,7 +1226,7 @@ layer at a time, and what each layer needs is [gsi.md](gsi.md); this is what the
   is not rate-limited: apexd and init say why a boot fails there, before logd.
 - The time of day: Android's framework sets Linux's clock at every boot, and none runs here; on many phones
   (Qualcomm's) Linux's clock is then the RTC's, which counts from anywhere. umk keeps the time itself
-  (`arch/um/host/clock.c`): `/metadata/darwin/clock` holds the time of day less the RTC's and the latest time known.
+  (`gsi/host/clock.c`): `/metadata/darwin/clock` holds the time of day less the RTC's and the latest time known.
   At the start, Linux's time if it is plausible (not before umk was built, before DSU's installation -- the newest file
   of `/metadata/gsi` -- or before the latest time known); else the RTC's plus the offset kept; else the latest of
   those. When Darwin sets the time (timed, or Settings by hand), the kernel sets Linux's clock (`um_set_time()`), and
@@ -1237,7 +1237,7 @@ layer at a time, and what each layer needs is [gsi.md](gsi.md); this is what the
   boot and gives umk as `-D var:ufs_darwin_var=FILE`: init finds `/dev/ufs_darwin_var` as on a phone and, while the
   file holds no container, writes the empty volume the small image carries (`etc/var-apfs.tmpl`, which `mkroot.sh`
   makes at `VAR_MB`, 3072). The keychain is kept with the rest, as on the phones. Only one umk writes it: a disk given
-  with `-D` is taken under an exclusive lock (`flock`, `add_disk()` in `arch/um/host/launcher.c`), and a umk started
+  with `-D` is taken under an exclusive lock (`flock`, `add_disk()` in `gsi/host/launcher.c`), and a umk started
   while another still has the file -- a restart a few seconds after a kill, while the last commits -- waits up to 60 s
   for that one to end, then gives up rather than write beside it. A volume restarted that way without the lock (a test
   phone, kill and start 3 s apart) had all three of its trees end in blocks that held other nodes of later
@@ -1285,7 +1285,7 @@ layer at a time, and what each layer needs is [gsi.md](gsi.md); this is what the
   APFS's own are. `vfs_getnewfsid()`'s, which it had, is `makedev(nblkdev + the type's number, n)`, and APFS's number
   makes that 0x8b000002: an `st_dev` below 0 for all of `/private/var`, which FileProvider takes for none --
   ResolverService checks its user's home and ended at its every start ("lstat succeeded but st_dev is invalid.").
-  The page cache's reads and writes go from the pages where they lie (`arch/um/drivers/um_disk.c`): a `preadv` or
+  The page cache's reads and writes go from the pages where they lie (`gsi/drivers/um_disk.c`): a `preadv` or
   `pwritev` over the physical aperture, the UPL's pages as a controller's DMA would take them. They were mapped into
   the kernel first (`buf_map()`), a `mmap` of Linux's for each page and another to take it out -- and a mapping of
   the kernel's pmap that may write marks its page modified (`pmap_enter()`), which the commit of a page pushed in
@@ -1333,10 +1333,10 @@ Exynos's); the image's 9 GB and DSU's userdata free on `/data`.
 
 ### A phone nobody has a shell on
 
-`DARWIN_DEBUG=1 arch/um/gsi/mkgsi.sh ...` makes an image for a phone someone else tries and reports back on, without
+`DARWIN_DEBUG=1 gsi/image/mkgsi.sh ...` makes an image for a phone someone else tries and reports back on, without
 root (not for a release): `klog -s -p -m` (`klog.c`) as `darwin-kmsg`.
 
-- The kernel's log is on the panel (`arch/um/host/screen.c`, the 8x16 font of Darwin's console, 60 columns or more)
+- The kernel's log is on the panel (`gsi/host/screen.c`, the 8x16 font of Darwin's console, 60 columns or more)
   from the moment the DRM device is there, early in the boot: what init does (the action it is in, in the title), its
   failures in red. It lets the panel go when the vendor's composer starts and when umk takes it (umk says so in the
   kernel's log first: "darwin: umk takes the panel"), and takes it back when init reboots the phone, with why, in red,
@@ -1405,14 +1405,14 @@ about a thousand each of the dot product, BF16, SHA-512 and JavaScript's FJCVTZS
 of RDM. Done so far:
 
 - The system's LSE and RCpc instructions (CAS, CASP, LDADD .. LDUMIN, SWP, LDAPR, LDAPUR*, STLUR*) are done by the stub
-  when they trap (`arch/um/stub/a64v80.h`, from its `SIGILL` handler): decoded, made with the compiler's atomics of the
+  when they trap (`gsi/stub/a64v80.h`, from its `SIGILL` handler): decoded, made with the compiler's atomics of the
   same order (a load- and store-exclusive pair each), the result in the thread's registers, on to the next instruction.
   A fault of the access is the instruction's: the handler of `SIGSEGV` finds the emulation armed for the thread, takes
   it back to where it began (`a64v80_unwind`) and the kernel gets the fault as the instruction's, which it pages in
   and retries. A signal's cost each: on redwood about 1 us on its Cortex-A78 and 3 us on its A55, against 7 to 35 ns
   for the instruction itself, which only the code rewritten makes up for (below).
 - The half-precision arithmetic (FEAT_FP16: scalar, vector, by element, pairwise and across the lanes, the conversions,
-  FRECPE and the rest) and FMLAL/FMLSL (FEAT_FHM) are done by the stub too, after the atomics (`arch/um/stub/a64fp16.h`),
+  FRECPE and the rest) and FMLAL/FMLSL (FEAT_FHM) are done by the stub too, after the atomics (`gsi/stub/a64fp16.h`),
   on the single- and double-precision instructions ARMv8.0 has: each half widened bit for bit (a signalling NaN stays
   one), so that the processor's own instruction picks the NaN and raises the flags, and its result narrowed under the
   thread's FPCR (rounding mode, DN, FZ16). The fused ones (FMLA, FMADD, FRECPS, FRSQRTS) are computed in double rounded
@@ -1420,7 +1420,7 @@ of RDM. Done so far:
   Every register after one, FPSR's flags and NZCV too, is what a processor with them gives (`workbench/a64simd_test.c`,
   against QEMU's at random encodings, operands and FPCRs).
 - FCMA (FCADD, FCMLA), the dot product (SDOT, UDOT), RDM (SQRDMLAH, SQRDMLSH), SHA-512 and SHA-3 likewise
-  (`arch/um/stub/a64simd.h`): every Apple processor iOS 27 runs on has them. FCMA's lanes are the processor's own
+  (`gsi/stub/a64simd.h`): every Apple processor iOS 27 runs on has them. FCMA's lanes are the processor's own
   single- and double-precision additions and fused multiply-adds under the thread's FPCR (a half's as above), the rest
   integers as the ARM ARM has them. Of the SIMD and FP instructions in the cache's code that ARMv8.0 lacks (some 109
   thousand places) the two take all but 3 thousand: FJCVTZS, and BF16 and the int8 matrix multiplications (I8MM),
@@ -1438,20 +1438,20 @@ of RDM. Done so far:
   libBNNS; SME's streaming code in libBLAS, libLAPACK and libBNNS) is in libraries that choose their code by what the
   processor has; on redwood, whose cores lack all of it as well, no process has ended on one.
 - The kernel is built without them (`-march=armv8.2-a+nolse -moutline-atomics`, `kernel/build.sh` for `UM`): each atomic
-  is a call of `arch/um/kernel/um_atomics.s`, which takes the LSE instruction where the processors have it
+  is a call of `gsi/kernel/um_atomics.s`, which takes the LSE instruction where the processors have it
   (`__aarch64_have_lse_atomics`, from the launcher's `AT_HWCAP`, `um_boot.hwcap`) and its load- and store-exclusive
   loop where not. On redwood the kernel with the calls is as fast as the one with the instructions inline: Control
   Center's frames 62 to 78 a second with either, the shader warm-up 7.1 to 8.0 s with either (five starts each,
   alternated).
 - Linux before 4.11 does not answer a process's MRS of the processors' ID registers (`ID_AA64ISAR0_EL1` and the rest:
   what `commpage.c` tells the system the processors have); there the kernel's `SIGILL` gets the register made of
-  `AT_HWCAP` field by field (`arch/um/kernel/um_idregs.h`), as later Linux makes `AT_HWCAP` of them. `MIDR_EL1` is
+  `AT_HWCAP` field by field (`gsi/kernel/um_idregs.h`), as later Linux makes `AT_HWCAP` of them. `MIDR_EL1` is
   the first processor's as Linux's sysfs (from 4.7) or `/proc/cpuinfo` says it (the launcher's `um_boot.midr`,
-  `arch/um/host/midr.h`), `MPIDR_EL1` and `REVIDR_EL1` what 4.11 answers (`0x80000000`, 0). The kernel reads `MIDR_EL1`
+  `gsi/host/midr.h`), `MPIDR_EL1` and `REVIDR_EL1` what 4.11 answers (`0x80000000`, 0). The kernel reads `MIDR_EL1`
   first in `cpu_init()`, before the rest of its traps are set up, so that one handler is in place from the start
   (`um_traps_early()`).
 - umk no longer refuses such a phone; it says the processors lack the atomics.
-- The shared cache's code is rewritten as it is first run (`arch/um/kernel/um_lse.c`): each LSE instruction (CASP too)
+- The shared cache's code is rewritten as it is first run (`gsi/kernel/um_lse.c`): each LSE instruction (CASP too)
   and LRCPC2's LDAPUR and STLUR becomes a branch to a trampoline that does the same with ARMv8.0's exclusives
   (`um_lse.h`: a load- and store-exclusive loop, the registers it needs kept below Darwin's 128-byte red zone and given
   back, NZCV too where it compares, the instruction's acquire and release; CASP's pair that differs stored back as read,
@@ -1476,7 +1476,7 @@ of RDM. Done so far:
   of the cache's code (CoreGraphics, vImage, QuartzCore, libBNNS and the rest; 19,930 distinct words), and the stub's
   emulation of each costs a signal, several microseconds: on the Galaxy M21 a loop of pixels in halves held
   SpringBoard and iconservicesagent nine tenths of their time in the stub, and the traps were a quarter of all the
-  processors' time. Each becomes a branch to a trampoline (`arch/um/kernel/um_fp16.h`): a scalar one done in double
+  processors' time. Each becomes a branch to a trampoline (`gsi/kernel/um_fp16.h`): a scalar one done in double
   precision -- FCVT up, the operation, FCVT down: one rounding more, which for addition, subtraction, multiplication,
   division and the square root of halves gives the same half, and a fused multiply-add of halves is exact in double
   wherever that matters --, a vector one in single precision four lanes at a time (FCVTL, the operation, FCVTN), the
@@ -1516,7 +1516,7 @@ of RDM. Done so far:
   processor is an A53 (`um_boot.errata`, of each processor's `MIDR_EL1`, else `/proc/cpuinfo`'s processors; boot-arg
   `um_a53`: 0 never, 1 the default, 2 whatever the processors are). What a page's fill cannot see -- an ADRP at its
   end, a multiply-accumulate at its start -- is taken as the worst. The kernel's own image, linked by ld64, which has
-  no such fix, is fixed after the link (`arch/um/host/a53fix.c`, with the same code: 14 ADRPs and 851
+  no such fix, is fixed after the link (`gsi/host/a53fix.c`, with the same code: 14 ADRPs and 851
   multiply-accumulates moved into a section left for them, `__TEXT_EXEC,__a53fix`), for every phone.
   `workbench/um_a53_test.c` checks which words are taken against cases labelled from the errata's descriptions, and
   that a moved instruction does what it did. Under QEMU's Cortex-A53s (whose MIDR turns them on) the boot is as
@@ -1627,14 +1627,14 @@ fills once `wifid` is up, minutes after a boot), and the battery's charge and ch
 starts it; its GPU path is being tested. On an Adreno whose own Vulkan driver is below metal2vulkan's floor (an
 Adreno 740 under its Android 13 vendor's: no `shaderInt64`, `shaderOutputLayer`, `shaderOutputViewportIndex`,
 `shaderTessellationAndGeometryPointSize`), `darwin-gpud` takes Mesa's Turnip from `/system/lib64/`
-(`arch/um/gpud/turnip.sh`, by no loader: reims-vgpu's `os/linux/rt_driver.rs`); on redwood, Turnip forced
+(`gsi/gpud/turnip.sh`, by no loader: reims-vgpu's `os/linux/rt_driver.rs`); on redwood, Turnip forced
 (`$LOG/gpu-turnip`) draws the lock screen and home screen too. The first ARMv8.0 phone, a Galaxy M21 (Exynos 9611,
 Linux 4.14), shows iOS's lock screen with umk run as root on its own Android: 34 minutes after the start the first
 time, 7 minutes 20 s on a boot with the data kept, the picture through a layer of SurfaceFlinger's, CoreAnimation on
 its Mali-G72 through OpenGL ES (the Mali is below metal2vulkan's floor under its vendor's driver), the frames shown as the GPU drew them; with
 Mesa's PanVK beside `darwin-gpud` and `metal=1`, through Metal ([Samsung's GPUs](#samsungs-gpus)). The fbdev path of the display has met one phone, that
 M21, whose Exynos DECON it panicked; it leaves such a one alone now. It takes the framebuffer's format as its `fb_var_screeninfo` gives it -- 16, 24 or 32 bits a pixel, each channel
-at its offset and of its length (`arch/um/host/fbpixel.h`): MDSS's fbdev of the older Qualcomm phones (Linux 3.18 to
+at its offset and of its length (`gsi/host/fbpixel.h`): MDSS's fbdev of the older Qualcomm phones (Linux 3.18 to
 4.9) may be RGB565 or RGB888 -- XRGB copied, XBGR with red and blue swapped, the rest a pixel at a time; the text
 screen of a boot without the kernel's display likewise (`screen.c`). Under QEMU (`cirrus-vga`, its fbdev at 800x600
 RGB565, `umkopt=-F,/dev/no-drm`) the boot logo is in its video memory as drawn.

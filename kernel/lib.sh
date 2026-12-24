@@ -45,8 +45,11 @@ OVERLAY_PLACES=(
 	"include/uapi/board:bsd/sys/board/uapi"
 	"include/board:bsd/sys/board"
 	"include/external:EXTERNAL_HEADERS"
-	"arch/um/kernel:osfmk/um"
-	"arch/um/drivers:bsd/dev/um"
+	"gsi/kernel:osfmk/um"
+	"gsi/drivers:bsd/dev/um"
+	"gsi/iokit:iokit/Kernel"
+	"gsi/pexpert:pexpert/pexpert/arm64"
+	"gsi/config:config"
 )
 
 # overlay_view DIR: every file of the overlay at its path in the kernel's tree, as a link to the repository's file

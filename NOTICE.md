@@ -32,18 +32,18 @@ The Bluetooth controller's firmware is sent as Linux's Qualcomm Bluetooth driver
 forms, the segments of the vendor command 0xfc00, which answers a download mode leaves out): `drivers/bluetooth/bt_qca.h` is written
 from what that driver does, not from its code.
 
-## The Android GSI (`arch/um/`)
+## The Android GSI (`gsi/`)
 
 From [hakios-gsi](https://github.com/oosexgang/hakios-gsi), a fork of this repository, at `39b2010b`, written by vcvkk, with
 the kernel's parts, their hooks in `kernel/patches/`, the tests and what it changed in `fs/apfs/`, `userland/` and
-`components/`. It is under this repository's licences: what is compiled into the kernel (`arch/um/kernel/`,
-`arch/um/drivers/`) under the APSL-2.0, as the other overlay. In it, of others:
+`components/`. It is under this repository's licences: what is compiled into the kernel (`gsi/kernel/`,
+`gsi/drivers/`) under the APSL-2.0, as the other overlay. In it, of others:
 
-- `arch/um/gpud/msm_kgsl.h`: Linux's (GPL-2.0 WITH Linux-syscall-note, The Linux Foundation), an interface's header.
-- `arch/um/gpud/kbase/mali_kbase_uapi.h`: the numbers and structures of Arm's kbase interface, written out.
-- `arch/um/gpud/arcturus-engine/chip_table.inc` and the patches `arch/um/gpud/*.patch`: data of, and changes to, Mesa
+- `gsi/gpud/msm_kgsl.h`: Linux's (GPL-2.0 WITH Linux-syscall-note, The Linux Foundation), an interface's header.
+- `gsi/gpud/kbase/mali_kbase_uapi.h`: the numbers and structures of Arm's kbase interface, written out.
+- `gsi/gpud/arcturus-engine/chip_table.inc` and the patches `gsi/gpud/*.patch`: data of, and changes to, Mesa
   (MIT). Mesa itself is not here.
-- `arch/um/host/font8x16.h`: the font of Darwin's console, Ka-Ping Yee's, "may be freely used for any purpose".
+- `gsi/host/font8x16.h`: the font of Darwin's console, Ka-Ping Yee's, "may be freely used for any purpose".
 
 `reims-vgpu`, which `darwin-gpud` is built over, is a project of its own and not here.
 

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# build.config.gsi -- the GSI, as arch/um/gsi/build.sh makes it, a layer at a time (Documentation/gsi.md). Each value can
+# build.config.gsi -- the GSI, as gsi/build.sh makes it, a layer at a time (Documentation/gsi.md). Each value can
 # be given in the environment instead, and what is given there is kept.
 # shellcheck source=build.config.common
 . "$DARWIN_TREE/build.config.common"
@@ -17,7 +17,7 @@ export GSI_MACHINE=UM
 export GSI_KERNEL_MAKE="RC_ProjectName=xnu_libraries XNU_LibAllFiles=1 XNU_LibFlavour=UM"
 
 # layer 2: Android's NDK and SDK; unset, they are looked for where Android Studio and sdkmanager put them
-# (arch/um/sdk.sh: ANDROID_NDK, ANDROID_HOME, ~/Android/Sdk, ~/Library/Android/sdk)
+# (gsi/sdk.sh: ANDROID_NDK, ANDROID_HOME, ~/Android/Sdk, ~/Library/Android/sdk)
 export ANDROID_NDK=${ANDROID_NDK:-}
 
 # layer 3, which an image can be without: none (CoreAnimation draws on the processors), or gpud (Metal on the phone's

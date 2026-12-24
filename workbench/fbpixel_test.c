@@ -1,5 +1,5 @@
 /*
- * The kernel's pixels in an fbdev framebuffer's format (arch/um/host/fbpixel.h): which way display.c takes a format,
+ * The kernel's pixels in an fbdev framebuffer's format (gsi/host/fbpixel.h): which way display.c takes a format,
  * the value of a pixel in each and the bytes of a row. Every expected value is worked out by hand from the format's
  * channels (the comment beside it), not by the code under test.
  *
@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../arch/um/host/fbpixel.h"
+#include "../gsi/host/fbpixel.h"
 
 static int failures;
 

@@ -1,5 +1,5 @@
 /*
- * The drivers of arch/um that speak to Linux for Darwin (arch/um/drivers): the disks, the touch screen and the keys, the sound and
+ * The drivers of arch/um that speak to Linux for Darwin (gsi/drivers): the disks, the touch screen and the keys, the sound and
  * the microphone, the sensors and the flashlight, the cameras, the receiver of positions and the Wi-Fi, each compiled as it is
  * over the fake kernel. The test is Linux: um_linux_syscall() here has files with a page cache in front of the medium, sockets
  * that take so many messages and no more, input devices that lose events and go, and it counts what is asked of it.

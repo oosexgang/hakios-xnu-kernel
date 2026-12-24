@@ -242,7 +242,7 @@ iokit_test() {
 for test in iosurface_test hid_resource_test ioreport_test framebuffer_test board_gpu_test; do
 	job "$test (host${CXX_SANITIZE[0]:+, sanitizers})" iokit_test $test
 done
-# ... and the GPU's clients of arch/um, with the kernel's side of the Mali under them (arch/um/drivers/um_mali.c)
+# ... and the GPU's clients of arch/um, with the kernel's side of the Mali under them (gsi/drivers/um_mali.c)
 um_gpu_test() {
 	local flags=(-DDARWIN_UM=1 -DKERNEL "${DRIVER_FLAGS[@]}")
 
@@ -253,7 +253,7 @@ um_gpu_test() {
 			"$WORK/um_gpu_test.fakekernel.o" "$WORK/um_gpu_test.um_mali.o"
 }
 job "um_gpu_test (host${CXX_SANITIZE[0]:+, sanitizers})" um_gpu_test
-# ... and its other drivers, which speak to Linux and Android's side (arch/um/drivers), Linux played by the test: a program of
+# ... and its other drivers, which speak to Linux and Android's side (gsi/drivers), Linux played by the test: a program of
 # all of them, the Wi-Fi's memory kept for the test to look through (um_kept.h)
 um_drivers_test() {
 	local driver flags=(-DDARWIN_UM=1 -DKERNEL "${DRIVER_FLAGS[@]}" "${SANITIZE[@]}") objects=()
@@ -267,34 +267,34 @@ um_drivers_test() {
 			"$HERE/fakekernel/fakekernel.c" "$WORK/um_drivers_test.wifi.o" "${objects[@]}"
 }
 job "um_drivers_test (host$SANITIZED)" um_drivers_test
-# ... the Wi-Fi's host between the kernel and the phone's wpa_supplicant, both played by the test (arch/um/wifid/station.c)
+# ... the Wi-Fi's host between the kernel and the phone's wpa_supplicant, both played by the test (gsi/daemons/wifid/station.c)
 wifid_test() {
 	scenario_test "" wifid_test "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -DCONTROL_WAIT_MS=300 \
-		-I"$HERE/../arch/um/wifid" -I"$HERE/../arch/um/kernel" "$HERE/wifid_test.c" "$HERE/../arch/um/wifid/station.c"
+		-I"$HERE/../gsi/daemons/wifid" -I"$HERE/../gsi/kernel" "$HERE/wifid_test.c" "$HERE/../gsi/daemons/wifid/station.c"
 }
 job "wifid_test (host$SANITIZED)" wifid_test
-# ... the sound's host, over a stand-in for Android's AAudio (arch/um/audiod)
+# ... the sound's host, over a stand-in for Android's AAudio (gsi/daemons/audiod)
 audiod_test() {
-	local flags=(-std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -I"$HERE/fakeaaudio" -I"$HERE/../arch/um/kernel")
+	local flags=(-std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -I"$HERE/fakeaaudio" -I"$HERE/../gsi/kernel")
 
-	"$CC" "${flags[@]}" -Dmain=audiod_main -c "$HERE/../arch/um/audiod/audiod.c" -o "$WORK/audiod_test.audiod.o" &&
+	"$CC" "${flags[@]}" -Dmain=audiod_main -c "$HERE/../gsi/daemons/audiod/audiod.c" -o "$WORK/audiod_test.audiod.o" &&
 		scenario_test "" audiod_test "$CC" "${flags[@]}" "$HERE/audiod_test.c" "$WORK/audiod_test.audiod.o" -lm
 }
 job "audiod_test (host$SANITIZED)" audiod_test
-# ... the program that puts the GSI on a phone's userdata, over a stand-in for the phone (arch/um/gsi)
+# ... the program that puts the GSI on a phone's userdata, over a stand-in for the phone (gsi/image)
 dsuput_test() {
 	scenario_test "" dsuput_test "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 "${SANITIZE[@]}" -I"$HERE/fakelinux" \
 		"$HERE/dsuput_test.c"
 }
 job "dsuput_test (host$SANITIZED)" dsuput_test
-# ... the launcher's files that are the build machine's as well (arch/um/host)
-UMK=("$CC" -std=gnu11 -Wall -Wextra -Werror -O2 "${SANITIZE[@]}" -I"$HERE/../arch/um/host" -I"$HERE/../arch/um/kernel")
+# ... the launcher's files that are the build machine's as well (gsi/host)
+UMK=("$CC" -std=gnu11 -Wall -Wextra -Werror -O2 "${SANITIZE[@]}" -I"$HERE/../gsi/host" -I"$HERE/../gsi/kernel")
 um_image_test() {
-	"${UMK[@]}" -o "$WORK/um_image_test" "$HERE/um_image_test.c" "$HERE/../arch/um/host/image.c" && "$WORK/um_image_test"
+	"${UMK[@]}" -o "$WORK/um_image_test" "$HERE/um_image_test.c" "$HERE/../gsi/host/image.c" && "$WORK/um_image_test"
 }
 job "um_image_test (host$SANITIZED)" um_image_test
 um_tree_test() {
-	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_tree_test" "$HERE/um_tree_test.c" "$HERE/../arch/um/host/tree.c" &&
+	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_tree_test" "$HERE/um_tree_test.c" "$HERE/../gsi/host/tree.c" &&
 		"$WORK/um_tree_test"
 }
 job "um_tree_test (host$SANITIZED)" um_tree_test
@@ -319,26 +319,26 @@ um_display_test() {
 	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_display_test" "$HERE/um_display_test.c" && "$WORK/um_display_test"
 }
 job "um_display_test (host$SANITIZED)" um_display_test
-# ... and the stub's, which every process of the system starts as (arch/um/stub)
+# ... and the stub's, which every process of the system starts as (gsi/stub)
 um_stub_map_test() {
 	"${UMK[@]}" -o "$WORK/um_stub_map_test" "$HERE/um_stub_map_test.c" && "$WORK/um_stub_map_test"
 }
 job "um_stub_map_test (host$SANITIZED)" um_stub_map_test
-# ... and darwin-gpud's books of the buffers the phone's kgsl has (arch/um/gpud/kgsl_buffers.h)
+# ... and darwin-gpud's books of the buffers the phone's kgsl has (gsi/gpud/kgsl_buffers.h)
 kgsl_buffers_test() {
-	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
+	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../gsi/gpud" -I"$HERE/../gsi/kernel" \
 		"$HERE/kgsl_buffers_test.cpp" -o "$WORK/kgsl_buffers_test" && "$WORK/kgsl_buffers_test"
 }
 job "kgsl_buffers_test (host${CXX_SANITIZE[0]:+, sanitizers})" kgsl_buffers_test
-# ... and its books of the submissions the GPU has not done (arch/um/gpud/kgsl_queue.h)
+# ... and its books of the submissions the GPU has not done (gsi/gpud/kgsl_queue.h)
 kgsl_queue_test() {
-	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
+	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../gsi/gpud" -I"$HERE/../gsi/kernel" \
 		"$HERE/kgsl_queue_test.cpp" -o "$WORK/kgsl_queue_test" && "$WORK/kgsl_queue_test"
 }
 job "kgsl_queue_test (host${CXX_SANITIZE[0]:+, sanitizers})" kgsl_queue_test
-# ... and what a command of OpenGL ES may have the phone's driver read and write (arch/um/gpud/gles_wire.h)
+# ... and what a command of OpenGL ES may have the phone's driver read and write (gsi/gpud/gles_wire.h)
 gles_wire_test() {
-	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
+	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../gsi/gpud" -I"$HERE/../gsi/kernel" \
 		"$HERE/gles_wire_test.cpp" -o "$WORK/gles_wire_test" && "$WORK/gles_wire_test"
 }
 job "gles_wire_test (host${CXX_SANITIZE[0]:+, sanitizers})" gles_wire_test
@@ -347,7 +347,7 @@ job "gles_wire_test (host${CXX_SANITIZE[0]:+, sanitizers})" gles_wire_test
 # drivers' tests are, with the maths library: the cameras' picture processor of Darwin's capture device
 # (components/camera/src/camera_isp.c) as libdarwin-media builds it, the WPA2 handshake of the Wi-Fi driver's object
 # (kernel/lx/src/lx_wpa.c), which needs nothing of the kernel's outside it, and the kernel's pixels in an fbdev
-# framebuffer's format (arch/um/host/fbpixel.h)
+# framebuffer's format (gsi/host/fbpixel.h)
 PLAIN_FLAGS=(-std=gnu11 -Wall -Wextra -Werror -O2 -pthread)
 for test in camera_isp_test lx_wpa_test fbpixel_test; do
 	job "$test (host$SANITIZED)" scenario_test "" "$test" "$CC" "${PLAIN_FLAGS[@]}" "${SANITIZE[@]}" "$HERE/$test.c"
@@ -356,9 +356,9 @@ for test in camera_isp_test lx_wpa_test fbpixel_test; do
 done
 
 # arch/um, the GSI's kernel, on an ARMv8.0 processor (a Cortex-A53 or A73): the LSE and RCpc instructions the stub does
-# when they trap (arch/um/stub/a64v80.h), its half-precision arithmetic, FMLAL, FCMA, dot product, RDM, SHA-512 and SHA-3
+# when they trap (gsi/stub/a64v80.h), its half-precision arithmetic, FMLAL, FCMA, dot product, RDM, SHA-512 and SHA-3
 # (a64fp16.h, a64simd.h: compiled by clang as the stub is, whose FP inside -mgeneral-regs-only GCC refuses), the kernel's
-# atomics (arch/um/kernel/um_atomics.s, its Mach-O names made ELF's and assembled by clang, the kernel's assembler), its ID
+# atomics (gsi/kernel/um_atomics.s, its Mach-O names made ELF's and assembled by clang, the kernel's assembler), its ID
 # registers on a Linux before 4.11 (um_idregs.h) and the trampolines it puts in the shared cache's place of LSE's, LRCPC2's
 # and FJCVTZS's instructions and of the Cortex-A53's errata 843419 and 835769 (um_lse.h).
 # Built for aarch64 Linux and run under qemu-aarch64: as an ARMv8.0 core (-cpu cortex-a53), where the instructions trap,
@@ -370,7 +370,7 @@ um_test() {
 	case $name in
 	um_atomics_test)
 		sed -E -e 's/___aarch64_/um_aarch64_/g' -e 's/(adrp[[:space:]]+x16, [A-Za-z0-9_]+)@PAGE$/\1/' \
-			-e 's/\[x16, ([A-Za-z0-9_]+)@PAGEOFF\]/[x16, :lo12:\1]/' "$HERE/../arch/um/kernel/um_atomics.s" > "$WORK/um_atomics.S"
+			-e 's/\[x16, ([A-Za-z0-9_]+)@PAGEOFF\]/[x16, :lo12:\1]/' "$HERE/../gsi/kernel/um_atomics.s" > "$WORK/um_atomics.S"
 		clang --target=aarch64-linux-gnu -c "$WORK/um_atomics.S" -o "$WORK/um_atomics.o" || return 1
 		source+=("$WORK/um_atomics.o") ;;
 	a64v80_test) flags+=(-mgeneral-regs-only -mno-outline-atomics) ;;

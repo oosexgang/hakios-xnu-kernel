@@ -43,7 +43,7 @@
  * arch/um: the GPU is darwin-gpud's (osfmk/um/um_gpu.h), reims-vgpu's graphics device over the phone's Vulkan driver,
  * and the plug-in reims-vgpu's (RgfxMetalDevice), whose calls on this service's user clients go to gpud (UmGpu.cpp).
  * It is where the system image looks for ours, /System/Library/Extensions/DarwinMetal.bundle (a link into the small
- * image, /darwin/lib), which the GSI's small image has in its place (arch/um/gsi/mkroot.sh). With metal=1, and only
+ * image, /darwin/lib), which the GSI's small image has in its place (gsi/image/mkroot.sh). With metal=1, and only
  * where the launcher started gpud.
  */
 #undef kAcceleratorPluginClassName       /* (MiniDrivers.h's: the phone's own) */
@@ -51,7 +51,7 @@
 /*
  * ... or, where gpud's GPU is the phone's Adreno through kgsl (bsd/dev/um/um_kgsl.c: DarwinGPU then serves it, as on a
  * phone of Darwin's own), Arcturus Engine's plug-in: in the same bundle of the small image, one bundle within the
- * other (arch/um/gsi/mkroot.sh), the system image having that one link alone. Metal's path of this name is
+ * other (gsi/image/mkroot.sh), the system image having that one link alone. Metal's path of this name is
  * /System/Library/Extensions/DarwinMetal.bundle/ArcturusEngine.bundle.
  */
 #define kAcceleratorArcturusName       "DarwinMetal.bundle/ArcturusEngine"

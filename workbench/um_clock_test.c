@@ -1,5 +1,5 @@
 /*
- * The time of day under umk (arch/um/host/clock.c), compiled as it is, on a phone whose clock, RTC and timers are the test's.
+ * The time of day under umk (gsi/host/clock.c), compiled as it is, on a phone whose clock, RTC and timers are the test's.
  * Each scene is a boot of its own: what is kept from the boot before, then what happens to the clock, hour by hour.
  */
 #include <dirent.h>
@@ -177,7 +177,7 @@ fake_thread(pthread_t *th, const pthread_attr_t *attr, void *(*run)(void *), voi
 #define clock_settime(clock, ts)        fake_settime(clock, ts)
 #define time(t)                         fake_time(t)
 #define pthread_create                  fake_thread
-#include "../arch/um/host/clock.c"
+#include "../gsi/host/clock.c"
 #undef open
 #undef mkdir
 #undef rename

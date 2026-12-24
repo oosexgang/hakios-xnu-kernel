@@ -1,6 +1,6 @@
 /*
- * The GPU's user clients of arch/um: DarwinMali (drivers/iokit/UmMali.cpp) with the kernel's side of the phone's Mali under it
- * (arch/um/drivers/um_mali.c), and the clients of reims-vgpu's Metal (drivers/iokit/UmGpu.cpp), compiled as they are over the
+ * The GPU's user clients of arch/um: DarwinMali (gsi/iokit/UmMali.cpp) with the kernel's side of the phone's Mali under it
+ * (gsi/drivers/um_mali.c), and the clients of reims-vgpu's Metal (gsi/iokit/UmGpu.cpp), compiled as they are over the
  * stand-in for IOKit (fakeiokit/). The test is the programs, the surfaces, and darwin-gpud behind its channels: it holds a job to
  * the memory it was given until the job is done, and has no more channels than the kernel gets.
  *

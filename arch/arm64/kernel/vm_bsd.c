@@ -2,7 +2,7 @@
  * What the BSD half needs of the VM that its headers do not give it (sys/board/vm.h): for the file systems, whose
  * contents are pageable kernel memory, the compressor's to take when they lie cold, and for errtrace
  * (bsd/dev/arm/systemcalls.c), which does not see the task's insides. And where the memory is, for the log of either
- * port: a phone's heartbeat (heartbeat.c) says it, and arch/um's own timer (arch/um/kernel/um_start.c).
+ * port: a phone's heartbeat (heartbeat.c) says it, and arch/um's own timer (gsi/kernel/um_start.c).
  */
 #include <kern/clock.h>
 #include <kern/task.h>

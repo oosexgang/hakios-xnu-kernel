@@ -1,5 +1,5 @@
 /*
- * The kernel's CBZ in Objective-C's cache hits, on processors without LSE2 (arch/um/kernel/um_lse.h:
+ * The kernel's CBZ in Objective-C's cache hits, on processors without LSE2 (gsi/kernel/um_lse.h:
  * um_lse_objc_site()). Built for aarch64 and run under qemu-aarch64.
  *
  * sites: which words are taken, and what they become. The sequences are made word by word from the ARM ARM's
@@ -34,7 +34,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-#include "../arch/um/kernel/um_lse.h"
+#include "../gsi/kernel/um_lse.h"
 
 static int failures;
 #define CHECK(cond, ...)                                                                                               \

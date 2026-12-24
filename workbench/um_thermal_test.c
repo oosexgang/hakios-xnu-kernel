@@ -1,5 +1,5 @@
 /*
- * The process that keeps an Android phone cool under umk (arch/um/host/thermal.c), compiled as it is, on a phone made of
+ * The process that keeps an Android phone cool under umk (gsi/host/thermal.c), compiled as it is, on a phone made of
  * files: two groups of cores, the SoC's sensors and others, a cooling device the vendor's daemon left on, a panel's light.
  * Each time it has looked, the test looks at what it wrote, and says how warm it is next.
  */
@@ -239,7 +239,7 @@ fake_poll(int ms)
 #define pwrite(fd, p, n, off)   fake_pwrite(fd, p, n, off)
 #define poll(p, n, ms)          ((void)(p), fake_poll(ms))
 #define usleep(us)              ((void)(us))
-#include "../arch/um/host/thermal.c"
+#include "../gsi/host/thermal.c"
 #undef open
 #undef opendir
 #undef access
