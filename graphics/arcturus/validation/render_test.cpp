@@ -594,7 +594,7 @@ TEST(render_refuses_what_the_first_draw_does_not_serve_by_name) {
         ints.color0 = uint32.get();
         refused(r, p, ints, d, "hand_fs returns floats into R32Uint, which holds integers");
         Program ip = handProgram();
-        ip.fs.outputs[0].pad = kElemUint;
+        ip.fs.outputs[0].element = kElemUint;
         refused(r, ip, pass, d, "hand_fs returns integers into RGBA8Unorm, which holds floats");
         RenderPass nan = pass;
         nan.load = LoadAction::kClear;
@@ -3110,7 +3110,7 @@ TEST(a_draw_refuses_a_blend_it_cannot_serve) {
     RenderPass ints;
     ints.color0 = u.get();
     Program ip = handProgram();
-    ip.fs.outputs[0].pad = kElemUint;
+    ip.fs.outputs[0].element = kElemUint;
     ip.blend = ColorBlend{true, 0, 0, 1, 1, 1, 1, 0xf};
     refused(r, ip, ints, wholeDraw(), "blending into R32Uint: an integer format has no blend (Metal refuses the pipeline too)");
     // ...while the same program with the blend off draws there

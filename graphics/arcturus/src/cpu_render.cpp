@@ -2418,7 +2418,7 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
     uint32_t integers = 0;
     for (uint32_t k = 0; k < fs.numOutputs && k < kMaxStageOutputs; k++) {
         const uint32_t slot = fs.outputs[k].slot;
-        if (slot >= kFragResultData0 && slot < kFragResultData0 + kMaxColorOutputs && fs.outputs[k].pad != 0) integers |= 1u << (slot - kFragResultData0);
+        if (slot >= kFragResultData0 && slot < kFragResultData0 + kMaxColorOutputs && fs.outputs[k].element != 0) integers |= 1u << (slot - kFragResultData0);
     }
     j->rasterizes = program.rasterizes;
     j->toCoverage = program.alphaToCoverage && fs.colorRegid[0] != a6xx::kRegidNone && (integers & 1) == 0;

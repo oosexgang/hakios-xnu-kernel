@@ -87,7 +87,7 @@ TEST(stage_fixtures_carry_what_the_listings_say) {
     CHECK_EQ(ffs.numColorOutputs, 1u);
     CHECK_EQ(ffs.colorRegid[0], regid(0, 0));
     CHECK_EQ(ffs.outputs[0].slot, kFragData0);
-    CHECK_EQ(ffs.outputs[0].pad, 0u);        // the output's class: float
+    CHECK_EQ(ffs.outputs[0].element, 0u);        // the output's class: float
     CHECK_EQ(ffs.k.constlen, 0u);
     CHECK_EQ(ffs.k.instrlen, 1u);
     CHECK_EQ(ffs.k.numImmediates, 0u);       // the colour is four mov immediates, no const

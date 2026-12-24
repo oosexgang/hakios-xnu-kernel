@@ -711,7 +711,7 @@ namespace {
 // uint4 and int4 are both <4 x i32> in LLVM, and it does not read air.arg_type_name for outputs), so the classes are
 // float (kElemFloat) and integer (kElemUint, the class of the Uint formats, the only integer formats served). Indexed
 // by location: gl_varying_slot for a VS, gl_frag_result for an FS. The same walk is the fixture writer's
-// walk_output_classes, and the class travels in StageOutput::pad until render.hpp names the field.
+// walk_output_classes, and the class travels in StageOutput::element.
 // whether a stage writes memory a draw replayed tile by tile would write again: a store or an atomic on a device buffer
 // or on global memory, as the front end emits them (images are refused at the link)
 bool writesMemoryOf(nir_shader* nir) {
@@ -1500,7 +1500,7 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
     }
     uint8_t fsClass = kElemFloat;
     for (uint32_t i = 0; i < F.numOutputs; i++) {
-        if (F.outputs[i].slot == FRAG_RESULT_DATA0) fsClass = F.outputs[i].pad;
+        if (F.outputs[i].slot == FRAG_RESULT_DATA0) fsClass = F.outputs[i].element;
     }
     const uint8_t formatClass = format == nullptr || format->element == kElemFloat ? kElemFloat : kElemUint;
     if (format != nullptr && fsClass != formatClass) {

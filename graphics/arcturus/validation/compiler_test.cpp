@@ -462,11 +462,11 @@ std::shared_ptr<CompiledStage> compareStageWithFixture(const char* name, const S
     for (uint32_t i = 0; i < kMaxStageOutputs; i++) {
         const StageOutput& x = a.outputs[i];
         const StageOutput& y = b.outputs[i];
-        bool same = x.slot == y.slot && x.regid == y.regid && x.half == y.half && x.pad == y.pad;
+        bool same = x.slot == y.slot && x.regid == y.regid && x.half == y.half && x.element == y.element;
         CHECK(same);
         if (!same) {
-            std::fprintf(stderr, "  %s: output %u compiled {%u, 0x%02x, %u, %u}, fixture {%u, 0x%02x, %u, %u}\n", name, i, x.slot, x.regid, x.half, x.pad,
-                         y.slot, y.regid, y.half, y.pad);
+            std::fprintf(stderr, "  %s: output %u compiled {%u, 0x%02x, %u, %u}, fixture {%u, 0x%02x, %u, %u}\n", name, i, x.slot, x.regid, x.half, x.element,
+                         y.slot, y.regid, y.half, y.element);
         }
     }
     CHECK_EQ(a.numAttributes, b.numAttributes);
@@ -983,7 +983,7 @@ TEST(compiler_link_refuses_what_the_first_draw_does_not_serve) {
     CHECK(link(vs, m) != nullptr);
     // the colour class the other way: an integer output (what a uint4 return reads as) into the float format, and into R32Uint
     m = copyOf(fs);
-    m->stage.outputs[0].pad = kElemUint;
+    m->stage.outputs[0].element = kElemUint;
     CHECK(link(vs, m) == nullptr);
     expectRefusal(why, "the fragment stage tri_flat_fs returns integers into RGBA8Unorm, which holds floats");
     CHECK(link(vs, m, PixelFormat::kR32Uint) != nullptr);

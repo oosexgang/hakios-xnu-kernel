@@ -78,7 +78,7 @@ struct StageOutput {
     uint8_t slot;       // VARYING_SLOT_POS / VARYING_SLOT_VAR0 + k for a VS; FRAG_RESULT_DATA0 + n for an FS
     uint8_t regid;
     uint8_t half;       // SP_FS_OUTPUT_REG.HALF_PRECISION for an FS colour
-    uint8_t pad;
+    uint8_t element;    // the class of the declared type: kElemFloat, or kElemUint for any integer (0 is float)
 };
 
 // one of ir3_shader_variant::sampler_prefetch (ir3_shader.h:354-365): a texture sample the FS issues before its first

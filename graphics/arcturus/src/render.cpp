@@ -907,11 +907,11 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         }
         // the FS's colour class against the format's: floats into a unorm/float format, integers into a Uint one (the
         // hardware converts the raw register as the format says, so a mismatch is garbage on the phone, not an error).
-        // The class rides in StageOutput::pad of each FRAG_RESULT_DATA0 + i entry, as compiler.cpp's fillStage and the
+        // The class rides in StageOutput::element of each FRAG_RESULT_DATA0 + i entry, as compiler.cpp's fillStage and the
         // fixture writer put it there (linkProgram reads attachment 0's the same way)
         uint8_t fsClass = kElemFloat;
         for (uint32_t k = 0; k < fs.numOutputs && k < kMaxStageOutputs; k++) {
-            if (fs.outputs[k].slot == kFragResultData0 + i) fsClass = fs.outputs[k].pad;
+            if (fs.outputs[k].slot == kFragResultData0 + i) fsClass = fs.outputs[k].element;
         }
         const FormatInfo& f = t->info();
         uint8_t formatClass = f.element == kElemFloat ? kElemFloat : kElemUint;
@@ -929,7 +929,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // (tu6_emit_blend: "alpha-to-coverage is enabled but there are no color attachments")
     bool floats0 = fs.colorRegid[0] != kRegidNone;
     for (uint32_t k = 0; k < fs.numOutputs && k < kMaxStageOutputs; k++) {
-        if (fs.outputs[k].slot == kFragResultData0 && fs.outputs[k].pad != kElemFloat) floats0 = false;
+        if (fs.outputs[k].slot == kFragResultData0 && fs.outputs[k].element != kElemFloat) floats0 = false;
     }
     const bool toCoverage = program.alphaToCoverage && floats0, toOne = program.alphaToOne && floats0;
     const uint32_t handedMask = activeColorMask | (toCoverage ? 1u : 0u);
