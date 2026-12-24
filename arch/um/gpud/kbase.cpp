@@ -107,8 +107,11 @@ int region_fd = -1;
 uint8_t *region;                        /* the region, ours to read and write (not cached) */
 uint64_t region_bytes, region_gpu;
 void *region_cookie;                    /* kbase's mapping of it, which put it at region_gpu */
+void *tracking = MAP_FAILED;            /* kbase's tracking page */
 volatile umg_kbase_page *page;
 int stop_fd = -1;                       /* the event reader's end */
+pthread_t reader_thread;
+bool reading;                           /* there is one */
 
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t ended;                   /* a chain ended (CLOCK_MONOTONIC) */
@@ -272,7 +275,8 @@ open_gpu()
 		return r;
 	}
 	/* (the tracking page: its mapping makes the context this process's -- no allocation before) */
-	if (mmap(nullptr, PAGE, PROT_NONE, MAP_SHARED, kfd, (off_t)BASE_MEM_MAP_TRACKING_HANDLE) == MAP_FAILED) {
+	tracking = mmap(nullptr, PAGE, PROT_NONE, MAP_SHARED, kfd, (off_t)BASE_MEM_MAP_TRACKING_HANDLE);
+	if (tracking == MAP_FAILED) {
 		r = -errno;
 		say("the tracking page: %s", strerror(errno));
 		return r;
@@ -1260,6 +1264,45 @@ param(unsigned p)
 	return 0;
 }
 
+/*
+ * No Mali of kbase's for the kernel after all, and gpud goes on with another GPU: whatever of it there is let go. Each mapping
+ * of kbase's and of the region goes, not only their descriptors: one left would keep kbase's context, or the region's memory --
+ * 192 MB that nothing swaps out -- for as long as gpud runs.
+ */
+void
+give_up()
+{
+	if (reading) {
+		const uint64_t one = 1;
+
+		(void)!write(stop_fd, &one, sizeof(one));
+		pthread_join(reader_thread, nullptr);
+		reading = false;
+	}
+	if (stop_fd >= 0)
+		close(stop_fd);
+	if (page != nullptr) {
+		pthread_mutex_lock(&lock);
+		free_all();
+		pthread_mutex_unlock(&lock);
+	}
+	page = nullptr;
+	if (region != nullptr)
+		munmap(region, region_bytes);
+	region = nullptr;
+	if (region_cookie != nullptr)
+		munmap(region_cookie, region_bytes);
+	region_cookie = nullptr;
+	if (region_fd >= 0)
+		close(region_fd);
+	if (tracking != MAP_FAILED)
+		munmap(tracking, PAGE);
+	tracking = MAP_FAILED;
+	if (kfd >= 0)
+		close(kfd);
+	stop_fd = region_fd = kfd = -1;
+}
+
 } // namespace
 
 /*
@@ -1285,27 +1328,25 @@ kbase_start(void *ram_map, uint64_t phys, uint64_t bytes, int channels, int scan
 		return -1;
 	}
 	if (open_gpu()) {
-		if (kfd >= 0)
-			close(kfd);
-		kfd = -1;
+		give_up();
 		return -1;
 	}
 	region_fd = make_region(region_bytes, &from);
 	if (region_fd < 0) {
 		say("the region (%" PRIu64 " MB) not made: %s", region_bytes >> 20, strerror(-region_fd));
-		close(kfd);
+		give_up();
 		return -1;
 	}
 	void *own = mmap(nullptr, region_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, region_fd, 0);
+	if (own != MAP_FAILED)
+		region = (uint8_t *)own;
 	region_gpu = own != MAP_FAILED ? import_dmabuf(region_fd, region_bytes, &region_cookie, &e) : 0;
 	if (own == MAP_FAILED || region_gpu == 0) {
 		say("the region (%" PRIu64 " MB of %s) not the GPU's: %s", region_bytes >> 20, from,
 		    own == MAP_FAILED ? strerror(errno) : strerror(-e));
-		close(region_fd);
-		close(kfd);
+		give_up();
 		return -1;
 	}
-	region = (uint8_t *)own;
 	page = (volatile umg_kbase_page *)region;
 	memset((void *)page, 0, UMG_KBASE_PAGE);
 	page->magic = UMG_KBASE_MAGIC;
@@ -1334,14 +1375,14 @@ kbase_start(void *ram_map, uint64_t phys, uint64_t bytes, int channels, int scan
 	pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
 	pthread_cond_init(&ended, &ca);
 	stop_fd = eventfd(0, EFD_CLOEXEC);
-	pthread_t t;
-	pthread_create(&t, nullptr, reader, nullptr);
+	reading = pthread_create(&reader_thread, nullptr, reader, nullptr) == 0;
 
 	say("%s (GPU_ID %#" PRIx64 ", cores %#" PRIx64 ") through kbase %u.%u: the region %" PRIu64 " MB of %s at the GPU's "
 	    "%#" PRIx64, name, id, props[KBASE_GPUPROP_RAW_SHADER_PRESENT], kbase_major, kbase_minor,
 	    region_bytes >> 20, from, region_gpu);
 	if ((e = first_test())) {
 		say("the start's test failed (%s): no Mali of kbase's for the kernel", strerror(-e));
+		give_up();
 		return -1;
 	}
 	/* (the kernel's submissions are numbered from 1: the test's forgotten, none of them pending now) */
@@ -1355,6 +1396,7 @@ kbase_start(void *ram_map, uint64_t phys, uint64_t bytes, int channels, int scan
 	page->state = UMG_KBASE_READY;
 	for (int i = 0; i < channels; i++) {
 		pthread_attr_t attr;
+		pthread_t t;
 		pthread_attr_init(&attr);
 		pthread_attr_setstacksize(&attr, 256 * 1024);
 		pthread_create(&t, &attr, channel_main, (void *)(intptr_t)(UMG_GPUD_CHANNEL_FD + i));
