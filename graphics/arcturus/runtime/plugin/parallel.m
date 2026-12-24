@@ -62,6 +62,8 @@ HM_REFUSES_OUT_LOUD
 		pass.stencil_load_action = MTLLoadActionLoad;
 		for (unsigned i = 0; i < 7; i++) pass.more[i].load_action = MTLLoadActionLoad;
 	}
+	/* (nor does any of them resolve: that is once, at the end, and only if the store action by then still asks for it) */
+	memset(pass.resolve, 0, sizeof(pass.resolve));
 	pass.store_action = MTLStoreActionStore;
 	pass.depth_store_action = MTLStoreActionStore;
 	pass.stencil_store_action = MTLStoreActionStore;
