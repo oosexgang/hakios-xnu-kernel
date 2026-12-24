@@ -559,14 +559,14 @@ bool FakeGpu::checkIboDescriptors(uint64_t table, uint32_t nibo) {
             return false;
         }
         uint32_t type = fieldOf(d[2], A6XX_TEX_CONST_2_TYPE__MASK, A6XX_TEX_CONST_2_TYPE__SHIFT);
-        if (type == A6XX_TEX_2D || type == A6XX_TEX_3D) {
+        if (type == A6XX_TEX_1D || type == A6XX_TEX_2D || type == A6XX_TEX_3D) {
             if (!check2d(d, "IBO", i, false)) {
                 return false;
             }
             continue;
         }
         if (type != A6XX_TEX_BUFFER) {
-            fault(text("IBO %llu is of type %llu: not a buffer, a 2D or a 3D image descriptor", i, type));
+            fault(text("IBO %llu is of type %llu: not a buffer, a 1D, a 2D or a 3D image descriptor", i, type));
             return false;
         }
         uint64_t elements = fieldOf(d[1], A6XX_TEX_CONST_1_WIDTH__MASK, A6XX_TEX_CONST_1_WIDTH__SHIFT) |

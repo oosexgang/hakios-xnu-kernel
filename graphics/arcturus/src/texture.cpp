@@ -1045,6 +1045,10 @@ a6xx::TexConst Texture::storageDescriptor() const {
         d.dword[3] = A6XX_TEX_CONST_3_ARRAY_PITCH(uint32_t(sliceBytes())) | (is3d ? A6XX_TEX_CONST_3_MIN_LAYERSZ(uint32_t(sliceBytes())) : 0u);
         d.dword[5] = (d.dword[5] & ~A6XX_TEX_CONST_5_DEPTH__MASK) | A6XX_TEX_CONST_5_DEPTH(desc_.depth);
     }
+    if (desc_.type == TextureType::k1D) {
+        // one coordinate (stib.1d): the 1D type, as the sampled view has it (fdl6_tex_type)
+        d.dword[2] = (d.dword[2] & ~A6XX_TEX_CONST_2_TYPE__MASK) | A6XX_TEX_CONST_2_TYPE(A6XX_TEX_1D);
+    }
     if (desc_.type == TextureType::k1DArray) {
         // ir3 addresses an image by as many coordinates as it has (ir3_get_image_coords): a 1D array's are (x, layer),
         // a 2D store, so the view is the 2D image whose rows are the layers -- each one row, a slice apart

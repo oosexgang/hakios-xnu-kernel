@@ -887,6 +887,52 @@ TEST(an_image_kernel_stores_into_a_2d_array_or_a_3d_texture_through_a_layered_de
     CHECK(has(refused(r, texFillLike(), bind({}, {arr.get()})), "tex_fill addresses texture 0 as 2D image; texture 0 is of type 3"));
 }
 
+// a 1D texture is stored through a 1D descriptor, a 1D array through the 2D image whose rows are its layers (ir3 gives it
+// two coordinates); the twins, each kernel over the other shape or a 2D texture, are refused
+TEST(an_image_kernel_stores_into_a_1d_texture_and_a_1d_array) {
+    using namespace a6xx;
+    Rig r;
+    auto line = [&](TextureType type, uint32_t layers) {
+        TextureDesc d;
+        d.type = type;
+        d.format = PixelFormat::kRGBA32Uint;
+        d.width = 64;
+        d.height = 1;
+        d.depth = layers;
+        d.usage = kTextureUsageRead | kTextureUsageWrite;
+        std::string why;
+        auto t = Texture::make(*r.gpu, d, &why);
+        CHECK(t != nullptr);
+        if (t == nullptr) std::fprintf(stderr, "       %s\n", why.c_str());
+        return t;
+    };
+    auto one = line(TextureType::k1D, 1), arr = line(TextureType::k1DArray, 3);
+    auto flat = texture(r, PixelFormat::kRGBA32Uint, 64, 1);
+    if (one == nullptr || arr == nullptr) return;
+    Kernel oneK = texFillLike(), arrK = texFillLike();
+    oneK.textures[0].dim = arrK.textures[0].dim = kTexDim1D;
+    arrK.textures[0].isArray = 1;
+    const struct {
+        const Kernel* k;
+        const Texture* t;
+        uint32_t type, rows;
+        uint64_t pitch;
+    } cases[] = {{&oneK, one.get(), A6XX_TEX_1D, 1, one->bytesPerRow()}, {&arrK, arr.get(), A6XX_TEX_2D, 3, arr->sliceBytes()}};
+    for (const auto& c : cases) {
+        FakeGpu::Stats s = dispatched(r, *c.k, bind({}, {c.t}));
+        CHECK_EQ(s.lastDispatch.ibo.size(), size_t(1));
+        if (s.lastDispatch.ibo.empty()) continue;
+        const TexConst& d = s.lastDispatch.ibo[0];
+        CHECK_EQ(fieldOf(d.dword[2], A6XX_TEX_CONST_2_TYPE__MASK, A6XX_TEX_CONST_2_TYPE__SHIFT), c.type);
+        CHECK_EQ(fieldOf(d.dword[1], A6XX_TEX_CONST_1_WIDTH__MASK, A6XX_TEX_CONST_1_WIDTH__SHIFT), 64u);
+        CHECK_EQ(fieldOf(d.dword[1], A6XX_TEX_CONST_1_HEIGHT__MASK, A6XX_TEX_CONST_1_HEIGHT__SHIFT), c.rows);
+        CHECK_EQ(uint64_t(fieldOf(d.dword[2], A6XX_TEX_CONST_2_PITCH__MASK, A6XX_TEX_CONST_2_PITCH__SHIFT)), c.pitch);
+    }
+    CHECK(has(refused(r, oneK, bind({}, {arr.get()})), "tex_fill addresses texture 0 as 1D image; texture 0 is of type 1"));
+    CHECK(has(refused(r, arrK, bind({}, {one.get()})), "tex_fill addresses texture 0 as 1D array image; texture 0 is of type 0"));
+    CHECK(has(refused(r, oneK, bind({}, {flat.get()})), "tex_fill addresses texture 0 as 1D image; texture 0 is of type 2"));
+}
+
 TEST(a_dispatch_of_tex_copy_loads_the_texture_table_with_a_zero_slot_0_and_one_zero_sampler) {
     // in at [[texture(1)]]: TEX_CONST slot 1, slot 0 Gallium's zero dummy; out at [[texture(0)]]: IBO slot 0; no
     // sampler named, one zero TEX_SAMP loaded all the same for the isaml's s#0; NTEX = NSAMP = 3 > TEX_COUNT 2
