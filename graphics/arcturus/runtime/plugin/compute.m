@@ -215,19 +215,10 @@
 	}
 }
 
-/* The LOD clamps narrow a sampler's range per binding; on this GPU they are TEX_SAMP_1's MIN_LOD/MAX_LOD (Mesa
- * fd6_texture.cc:285-286), which arcturus-engine computes once per sampler state and the C interface takes no per-binding
- * variant of yet. So the sampler is bound as made, and the clamps are applied only when they ask for nothing the default
- * does not already give: a minimum of 0 and a maximum at or beyond 1000 (Metal's FLT_MAX default, far past any level a
- * one-level texture has). Anything narrower is said once, not silently dropped. */
+/* a sampler of this device with a level range in place of its own; anything else as it is, for the setter to refuse */
 - (void)setSamplerState:(id)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index
 {
-	if (!(lodMinClamp == 0.0f && lodMaxClamp >= 1000.0f)) {
-		HM_ONCE("a sampler was bound with LOD clamps %g..%g at index %lu; this plug-in binds the sampler as it was made and "
-			"does NOT apply per-binding clamps yet (the textures here have one level, which the clamps could only hide)\n",
-			(double)lodMinClamp, (double)lodMaxClamp, (unsigned long)index);
-	}
-	[self setSamplerState:sampler atIndex:index];
+	[self setSamplerState:hm_clamped(sampler, lodMinClamp, lodMaxClamp) atIndex:index];
 }
 
 - (void)setSamplerStates:(const id *)samplers lodMinClamps:(const float *)lodMinClamps lodMaxClamps:(const float *)lodMaxClamps withRange:(NSRange)range

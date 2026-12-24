@@ -532,11 +532,21 @@ void hm_heap_part_end(struct hm_heap_part *part);
 @interface ArcturusSamplerState : _MTLSamplerState {
 	arcturus_engine_sampler *_darwinSampler;
 	uint64_t _darwinUniqueIdentifier;   /* -[_MTLSamplerState uniqueIdentifier] is a nil-stub, and gpuResourceID is built on it */
+	ArcturusDevice *_darwinDevice;      /* (the base class retains it) */
+	MTLSamplerDescriptor *_darwinDescriptor;
+	NSMutableDictionary *_clamped;      /* the samplers like this one of other level ranges, by the range (-darwinClampedFrom:to:) */
 }
 - (instancetype)initWithDarwinDevice:(ArcturusDevice *)device sampler:(arcturus_engine_sampler *)sampler
 			  descriptor:(MTLSamplerDescriptor *)descriptor;
 - (arcturus_engine_sampler *)darwinSampler;
+- (id)darwinClampedFrom:(float)from to:(float)to;
 @end
+
+static inline id
+hm_clamped(id sampler, float from, float to)
+{
+	return [sampler isKindOfClass:[ArcturusSamplerState class]] ? [(ArcturusSamplerState *)sampler darwinClampedFrom:from to:to] : sampler;
+}
 
 @interface ArcturusComputePipelineState : _MTLComputePipelineState {
 	ArcturusDevice *_device;

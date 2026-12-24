@@ -373,14 +373,12 @@
 
 - (void)setVertexSamplerState:(id)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index
 {
-	(void)lodMinClamp; (void)lodMaxClamp;
-	[self setVertexSamplerState:sampler atIndex:index];
+	[self setVertexSamplerState:hm_clamped(sampler, lodMinClamp, lodMaxClamp) atIndex:index];
 }
 
 - (void)setFragmentSamplerState:(id)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index
 {
-	(void)lodMinClamp; (void)lodMaxClamp;
-	[self setFragmentSamplerState:sampler atIndex:index];
+	[self setFragmentSamplerState:hm_clamped(sampler, lodMinClamp, lodMaxClamp) atIndex:index];
 }
 
 - (void)setVertexTextures:(const id *)textures withRange:(NSRange)range
@@ -413,14 +411,16 @@
 
 - (void)setVertexSamplerStates:(const id *)samplers lodMinClamps:(const float *)lodMinClamps lodMaxClamps:(const float *)lodMaxClamps withRange:(NSRange)range
 {
-	(void)lodMinClamps; (void)lodMaxClamps;
-	[self setVertexSamplerStates:samplers withRange:range];
+	for (NSUInteger i = 0; i < range.length; i++) {
+		[self setVertexSamplerState:samplers[i] lodMinClamp:lodMinClamps[i] lodMaxClamp:lodMaxClamps[i] atIndex:range.location + i];
+	}
 }
 
 - (void)setFragmentSamplerStates:(const id *)samplers lodMinClamps:(const float *)lodMinClamps lodMaxClamps:(const float *)lodMaxClamps withRange:(NSRange)range
 {
-	(void)lodMinClamps; (void)lodMaxClamps;
-	[self setFragmentSamplerStates:samplers withRange:range];
+	for (NSUInteger i = 0; i < range.length; i++) {
+		[self setFragmentSamplerState:samplers[i] lodMinClamp:lodMinClamps[i] lodMaxClamp:lodMaxClamps[i] atIndex:range.location + i];
+	}
 }
 
 /* The SPI that binds a texture and its sampler in one message (QuartzCore's image passes send it): the two public

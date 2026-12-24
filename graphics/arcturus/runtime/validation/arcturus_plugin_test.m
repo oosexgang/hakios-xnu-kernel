@@ -363,6 +363,28 @@ views(id<MTLDevice> device, id<MTLCommandQueue> queue)
 	CFRelease(video);
 }
 
+/* the level range a sampler is bound with in place of its own, which the encoders ask the sampler for */
+@interface NSObject (ArcturusSamplers)
+- (id)darwinClampedFrom:(float)from to:(float)to;
+@end
+
+static void
+samplers(id<MTLDevice> device)
+{
+	MTLSamplerDescriptor *d = [[MTLSamplerDescriptor new] autorelease];
+
+	d.mipFilter = MTLSamplerMipFilterLinear;
+	d.lodMinClamp = 1;
+	d.lodMaxClamp = 4;
+	id<MTLSamplerState> sampler = [device newSamplerStateWithDescriptor:d];
+	d.lodMaxClamp = 100;                    /* (the sampler is what it was made as) */
+	id narrow = [(id)sampler darwinClampedFrom:2 to:3];
+	check("a sampler bound with the range it has is itself", [(id)sampler darwinClampedFrom:1 to:4] == sampler);
+	check("... with another, one of that range, and the same one again", narrow != nil && narrow != sampler &&
+	    [(id)sampler darwinClampedFrom:2 to:3] == narrow && [(id)sampler darwinClampedFrom:2 to:4] != narrow);
+	[sampler release];
+}
+
 /* a heap is a budget: what is let go of is there to be had again */
 static void
 heaps(id<MTLDevice> device)
@@ -527,6 +549,7 @@ main(void)
 		pictures(device, queue);
 		slices(device, queue);
 		views(device, queue);
+		samplers(device);
 		heaps(device);
 		order(device, queue);
 		[queue release];

@@ -82,6 +82,8 @@ HM_REFUSES_OUT_LOUD
 		return nil;
 	}
 	_darwinSampler = sampler;
+	_darwinDevice = device;
+	_darwinDescriptor = [descriptor copy];
 	_darwinUniqueIdentifier = hm_next_resource_id();
 	return self;
 }
@@ -91,10 +93,40 @@ HM_REFUSES_OUT_LOUD
 	if (_darwinSampler != NULL) {
 		arcturus_engine_sampler_free(_darwinSampler);   /* a dispatch copied its four words; nothing in flight points at it */
 	}
+	[_darwinDescriptor release];
+	[_clamped release];
 	[super dealloc];
 }
 
 - (arcturus_engine_sampler *)darwinSampler { return _darwinSampler; }
+
+/* This sampler with the levels FROM to TO in place of its own (-setSamplerState:lodMinClamp:lodMaxClamp:atIndex: and the
+ * render stages'). A range is a word of the hardware's sampler, so it is another sampler, made the first time the range
+ * is asked for and kept: an encoder binds with the same few every frame. One that streams its textures in and binds a
+ * range that follows does not fill the memory with them. Not one Metal's own would take: this one, as it is. */
+- (id)darwinClampedFrom:(float)from to:(float)to
+{
+	if (from == [_darwinDescriptor lodMinClamp] && to == [_darwinDescriptor lodMaxClamp]) {
+		return self;
+	}
+	@synchronized (self) {
+		NSArray *range = @[ @(from), @(to) ];
+		id made = [_clamped objectForKey:range];
+
+		if (made == nil) {
+			MTLSamplerDescriptor *d = [[_darwinDescriptor copy] autorelease];
+
+			[d setLodMinClamp:from];
+			[d setLodMaxClamp:to];
+			made = [[(id<MTLDevice>)_darwinDevice newSamplerStateWithDescriptor:d] autorelease];
+			if (made == nil) return self;           /* (said by the device, with the reason) */
+			if (_clamped == nil) _clamped = [[NSMutableDictionary alloc] init];
+			if ([_clamped count] >= 32) [_clamped removeAllObjects];
+			[_clamped setObject:made forKey:range];
+		}
+		return [[made retain] autorelease];
+	}
+}
 
 /* The base's -gpuResourceID is -gpuHandle is -uniqueIdentifier, and the last is a nil-stub: a sampler would have
  * gpuResourceID 0, which an argument-buffer encoder would write as a handle. uniqueIdentifier is answered from the
