@@ -12,6 +12,9 @@
 namespace arcturus::engine {
 struct PooledBo;      // (gpu.hpp)
 struct MsmSubmitBo;
+struct StageOutput;   // (render.hpp)
+struct StageInput;
+struct Linkage;
 }  // namespace arcturus::engine
 
 extern "C" {
@@ -50,6 +53,14 @@ struct arcturus_rs_level {
 struct arcturus_rs_plane {
     uint64_t pitch, bytes;
 };
+// the two stages of a link (ffi.rs: RsStages)
+struct arcturus_rs_stages {
+    const arcturus::engine::StageOutput* outputs;
+    const arcturus::engine::StageInput* inputs;
+    const uint32_t* colors;
+    uint32_t output_count, input_count, color_count, total_in, position, point_size;
+};
+static_assert(sizeof(arcturus_rs_stages) == 48, "rust/src/ffi.rs");
 static_assert(sizeof(arcturus_rs_format) == 20 && sizeof(arcturus_rs_level) == 24 && sizeof(arcturus_rs_plane) == 16, "rust/src/layout.rs");
 static_assert(sizeof(arcturus_rs_library) == 40 && offsetof(arcturus_rs_library, version) == 36, "rust/src/metallib.rs");
 static_assert(sizeof(arcturus_rs_function) == 48 && offsetof(arcturus_rs_function, air) == 32 && offsetof(arcturus_rs_function, kind) == 40,
@@ -87,6 +98,9 @@ uint64_t arcturus_rs_layout_bytes(arcturus_rs_format format, uint32_t width, uin
 arcturus_rs_plane arcturus_rs_layout_depth_plane(uint32_t bytes, uint32_t width, uint32_t height, uint32_t samples);
 arcturus_rs_plane arcturus_rs_layout_stencil_plane(uint32_t width, uint32_t height, uint32_t samples);
 bool arcturus_rs_layout_reach(uint64_t rows, uint64_t row, uint64_t bytes_per_row, uint64_t images, uint64_t bytes_per_image, uint64_t* out);
+
+// the link in OUT and 0 in refused[0], or link.hpp's LinkRefusal in REFUSED and OUT as it was
+void arcturus_rs_link(const arcturus_rs_stages* stages, arcturus::engine::Linkage* out, uint32_t refused[3]);
 
 }  // extern "C"
 

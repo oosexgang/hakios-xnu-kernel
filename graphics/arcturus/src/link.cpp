@@ -22,6 +22,7 @@
 #include "arcturus-engine/render.hpp"
 
 #include "arcturus-engine/a6xx.hpp"
+#include "link.hpp"
 #include "refusal.hpp"
 
 namespace arcturus::engine::render {
@@ -46,12 +47,6 @@ constexpr uint32_t kInterpOne = 3;
 // VPC_VARYING_PS_REPL_MODE's: the point sprite's S and T (a6xx.xml.h enum a6xx_varying_ps_repl_mode)
 constexpr uint32_t kPsReplS = 1;
 constexpr uint32_t kPsReplT = 2;
-
-std::string slotName(uint8_t slot) {
-    if (slot == kVaryingSlotPos) return "POS";
-    if (slot >= kVaryingSlotVar0) return "VAR" + std::to_string(slot - kVaryingSlotVar0);
-    return "slot " + std::to_string(slot);
-}
 
 // util_last_bit over a compmask: how many components the mask spans, counting from .x
 uint32_t lastBit(uint32_t mask) {
@@ -88,13 +83,9 @@ bool linkAdd(Linkage& l, uint8_t slot, uint32_t regid, uint8_t compmask, uint8_t
     return true;
 }
 
-using refusal::refuse;
-
 }  // namespace
 
-bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
-    if (vs.kind != kStageVertex) return refuse(why, std::string(vs.k.name ? vs.k.name : "the first stage") + " is not a vertex stage");
-    if (fs.kind != kStageFragment) return refuse(why, std::string(fs.k.name ? fs.k.name : "the second stage") + " is not a fragment stage");
+LinkRefusal linkCpp(const Stage& vs, const Stage& fs, Linkage* out) {
     Linkage l{};
     // --- ir3_link_shaders' walk: the FS's bary inputs (ir3_next_varying: compmask && bary, ir3_shader.h:1222-1229),
     // each within total_in (:1338-1346; an input past it is a varying ir3 allocated and then found unread), each
@@ -104,8 +95,7 @@ bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
         if (in.compmask == 0 || !in.bary) continue;
         if (in.inloc >= fs.totalIn) continue;
         if (uint32_t(in.inloc) + lastBit(in.compmask) > kMaxLocations) {
-            return refuse(why, "the fragment stage reads varying slot " + std::to_string(in.slot) + " (" + slotName(in.slot) + ") at location " +
-                                   std::to_string(in.inloc) + ", past the VPC's " + std::to_string(kMaxLocations));
+            return {LinkRefusal::kOutside, in.slot, in.inloc};
         }
         if (in.slot == kVaryingSlotPntc) {
             // no VS register: the VPC writes S and T for a point sprite, and the z and w a vec4 read would see as 0 and
@@ -113,7 +103,7 @@ bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
             // top left, as Vulkan's has, so T and not ONE_MINUS_T. On a primitive that is not a point Metal leaves
             // the value undefined.
             if (!linkAdd(l, in.slot, a6xx::kRegidNone, in.compmask, in.inloc)) {
-                return refuse(why, "the link holds " + std::to_string(kMaxStageOutputs) + " entries and the fragment stage reads more varyings than that");
+                return {LinkRefusal::kFull};
             }
             uint32_t loc = in.inloc;
             const uint32_t repl[2] = {kPsReplS, kPsReplT}, interp[2] = {kInterpZero, kInterpOne};
@@ -127,11 +117,10 @@ bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
         }
         int k = findOutput(vs, in.slot);
         if (k < 0) {
-            return refuse(why, "the fragment stage reads varying slot " + std::to_string(in.slot) + " (" + slotName(in.slot) +
-                                   "), which the vertex stage does not write");
+            return {LinkRefusal::kNotWritten, in.slot};
         }
         if (!linkAdd(l, in.slot, vs.outputs[k].regid, in.compmask, in.inloc)) {
-            return refuse(why, "the link holds " + std::to_string(kMaxStageOutputs) + " entries and the fragment stage reads more varyings than that");
+            return {LinkRefusal::kFull};
         }
         // VPC_VARYING_INTERP_MODE: INTERP_FLAT for each component of a flat input, at two bits per location
         // (tu_pipeline.cc tu6_emit_vpc_varying_modes; fd6_program.cc emit_interp_state); smooth is the zero
@@ -145,11 +134,11 @@ bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
     }
     // --- the position, appended at max_loc with every component (tu_pipeline.cc:938-950, fd6_program.cc:707-710)
     if (vs.positionRegid == a6xx::kRegidNone) {
-        return refuse(why, std::string(vs.k.name ? vs.k.name : "the vertex stage") + " writes no position: nothing to rasterize");
+        return {LinkRefusal::kNoPosition};
     }
     if (vs.positionRegid > 0xff) {
         // ir3_get_output_regid's HALF_REG_ID (0x100): a half-precision position has no place in SP_VS_OUT_REG's 8-bit regid
-        return refuse(why, std::string(vs.k.name ? vs.k.name : "the vertex stage") + " writes its position in a half register: not served");
+        return {LinkRefusal::kHalfPosition};
     }
     // varmask is the FS's varyings only: VPC_VAR_DISABLE is ~varmask and neither driver disables the position's
     // locations through it -- turnip builds the mask from the FS's bary inputs alone (tu_shader.cc:1790-1803), fd6
@@ -159,12 +148,11 @@ bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
     // (the position's four locations, and the point size's one after them, inside the VPC's too: past them linkAdd's
     // varmask[] ran off its four words into positionLoc, and the stride past what the VPC has)
     if (l.maxLoc + 4 + (vs.pointSizeRegid != a6xx::kRegidNone ? 1 : 0) > kMaxLocations) {
-        return refuse(why, "the fragment stage's varyings take " + std::to_string(l.maxLoc) + " of the VPC's " + std::to_string(kMaxLocations) +
-                               " locations: no room left for the position" + (vs.pointSizeRegid != a6xx::kRegidNone ? " and the point size" : ""));
+        return {LinkRefusal::kNoLocations, 0, l.maxLoc};
     }
     l.positionLoc = l.maxLoc;
     if (!linkAdd(l, kVaryingSlotPos, vs.positionRegid, 0xf, uint8_t(l.maxLoc))) {
-        return refuse(why, "the link holds " + std::to_string(kMaxStageOutputs) + " entries and has no room left for the position");
+        return {LinkRefusal::kFullForPosition};
     }
     for (uint32_t i = 0; i < 4; i++) l.varmask[i] = varyingsOnly[i];
     // --- the point size after it, one component, when the VS writes one (tu6_emit_vpc, tu_pipeline.cc:944-947): what a
@@ -172,7 +160,7 @@ bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
     if (vs.pointSizeRegid != a6xx::kRegidNone) {
         l.psizeLoc = l.maxLoc;
         if (!linkAdd(l, kVaryingSlotPsiz, uint8_t(vs.pointSizeRegid), 0x1, uint8_t(l.maxLoc))) {
-            return refuse(why, "the link holds " + std::to_string(kMaxStageOutputs) + " entries and has no room left for the point size");
+            return {LinkRefusal::kFullForPointSize};
         }
         for (uint32_t i = 0; i < 4; i++) l.varmask[i] = varyingsOnly[i];
     }
@@ -182,7 +170,50 @@ bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
     }
     // psReplMode is zero but for a [[point_coord]] input's (above); fd6 writes all eight registers so (render.hpp)
     *out = l;
-    return true;
+    return {};
+}
+
+namespace {
+
+std::string slotName(uint8_t slot) {
+    if (slot == kVaryingSlotPos) return "POS";
+    if (slot >= kVaryingSlotVar0) return "VAR" + std::to_string(slot - kVaryingSlotVar0);
+    return "slot " + std::to_string(slot);
+}
+
+// a refusal in words
+std::string words(const LinkRefusal& r, const Stage& vs) {
+    using refusal::n;
+    const std::string stage = vs.k.name ? vs.k.name : "the vertex stage", varying = "the fragment stage reads varying slot " + n(r.slot) + " (" + slotName(uint8_t(r.slot)) + ")",
+                      entries = "the link holds " + n(kMaxStageOutputs) + " entries and ";
+    switch (r.why) {
+        case LinkRefusal::kNone: break;
+        case LinkRefusal::kOutside: return varying + " at location " + n(r.at) + ", past the VPC's " + n(kMaxLocations);
+        case LinkRefusal::kNotWritten: return varying + ", which the vertex stage does not write";
+        case LinkRefusal::kFull: return entries + "the fragment stage reads more varyings than that";
+        case LinkRefusal::kNoPosition: return stage + " writes no position: nothing to rasterize";
+        case LinkRefusal::kHalfPosition: return stage + " writes its position in a half register: not served";
+        case LinkRefusal::kNoLocations:
+            return "the fragment stage's varyings take " + n(r.at) + " of the VPC's " + n(kMaxLocations) + " locations: no room left for the position" +
+                   (vs.pointSizeRegid != a6xx::kRegidNone ? " and the point size" : "");
+        case LinkRefusal::kFullForPosition: return entries + "has no room left for the position";
+        case LinkRefusal::kFullForPointSize: return entries + "has no room left for the point size";
+    }
+    return "the two stages do not link";
+}
+
+}  // namespace
+
+bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
+    using refusal::refuse;
+    if (vs.kind != kStageVertex) return refuse(why, std::string(vs.k.name ? vs.k.name : "the first stage") + " is not a vertex stage");
+    if (fs.kind != kStageFragment) return refuse(why, std::string(fs.k.name ? fs.k.name : "the second stage") + " is not a fragment stage");
+#ifdef ARCTURUS_ENGINE_RUST
+    const LinkRefusal refused = linkRust(vs, fs, out);
+#else
+    const LinkRefusal refused = linkCpp(vs, fs, out);
+#endif
+    return refused.why == LinkRefusal::kNone || refuse(why, words(refused, vs));
 }
 
 }  // namespace arcturus::engine::render

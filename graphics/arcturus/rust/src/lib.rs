@@ -12,6 +12,7 @@
 pub mod ffi;
 pub mod gpu_lists;
 pub mod layout;
+pub mod link;
 pub mod metallib;
 pub mod pm4;
 pub mod pvrtc;

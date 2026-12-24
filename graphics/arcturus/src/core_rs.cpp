@@ -13,6 +13,7 @@
 #include "gmem_tiles.hpp"
 #include "gpu_lists.hpp"
 #include "layout.hpp"
+#include "link.hpp"
 #include "pvrtc.hpp"
 
 namespace arcturus::engine {
@@ -102,6 +103,26 @@ arcturus_rs_plan planOf(const GmemPlan& p) {
 }
 
 }  // namespace
+
+static_assert(sizeof(Linkage) == 228 && offsetof(Linkage, cnt) == 128 && offsetof(Linkage, varmask) == 136 && offsetof(Linkage, positionLoc) == 152 &&
+                  offsetof(Linkage, interpMode) == 156 && offsetof(Linkage, mrtComponents) == 220 && offsetof(Linkage, psizeLoc) == 224 &&
+                  sizeof(StageInput) == 8 && sizeof(StageOutput) == 4 && kMaxStageOutputs == 32 && a6xx::kRegidNone == 0xfc,
+              "rust/src/link.rs");
+
+LinkRefusal linkRust(const Stage& vs, const Stage& fs, Linkage* out) {
+    const arcturus_rs_stages stages = {vs.outputs,
+                                       fs.inputs,
+                                       fs.colorRegid,
+                                       std::min(vs.numOutputs, kMaxStageOutputs),
+                                       std::min(fs.numInputs, kMaxStageInputs),
+                                       std::min(fs.numColorOutputs, kMaxColorOutputs),
+                                       fs.totalIn,
+                                       vs.positionRegid,
+                                       vs.pointSizeRegid};
+    uint32_t refused[3];
+    arcturus_rs_link(&stages, out, refused);
+    return {LinkRefusal::Why(refused[0]), refused[1], refused[2]};
+}
 
 bool gmemTilesRust(GmemPlan* plan, const uint32_t area[4]) {
     arcturus_rs_plan r = planOf(*plan);

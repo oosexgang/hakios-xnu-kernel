@@ -15,6 +15,7 @@
 #include "../src/gmem_tiles.hpp"
 #include "../src/gpu_lists.hpp"
 #include "../src/layout.hpp"
+#include "../src/link.hpp"
 #include "../src/pvrtc.hpp"
 #include "arcturus-engine/a6xx.hpp"
 #include "arcturus-engine/metallib.hpp"
@@ -287,6 +288,39 @@ TEST(rust_lays_out_a_texture_as_cpp_does) {
     }
     CHECK_EQ(wrong, 0u);
     CHECK(over > 1000);
+}
+
+TEST(rust_links_two_stages_as_cpp_does) {
+    using namespace render;
+    std::mt19937 random(9);
+    uint32_t wrong = 0, seen[9] = {};
+    for (int round = 0; round < 400000; round++) {
+        Stage vs{}, fs{};
+        // the vertex stage writes the first of the varyings, most often all the fragment stage reads
+        const uint32_t varyings = random() % 34, masks = random() % 3;
+        vs.outputs[0] = {0, uint8_t(random()), 0, 0};
+        for (uint32_t i = 0; i < varyings && i + 1 < kMaxStageOutputs; i++) vs.outputs[i + 1] = {uint8_t(32 + i), uint8_t(random() % 50 == 0 ? a6xx::kRegidNone : random()), 0, 0};
+        vs.numOutputs = std::min(varyings + 1 - (random() % 40 == 0), kMaxStageOutputs);
+        vs.positionRegid = random() % 20 == 0 ? a6xx::kRegidNone : random() % 0xfc + (random() % 20 == 0 ? 0x100 : 0);
+        vs.pointSizeRegid = random() % 2 ? a6xx::kRegidNone : random() % 0xfc;
+        uint32_t at = random() % 20 == 0 ? random() % 256 : 0;
+        for (uint32_t i = 0; i < varyings; i++) {
+            const uint8_t mask = masks == 0 ? 1 : masks == 1 ? 0xf : uint8_t(random() % (random() % 9 == 0 ? 256 : 16));
+            const uint8_t slot = random() % 30 == 0 ? 25 : uint8_t(32 + std::min(i, 30u));
+            fs.inputs[i] = {slot, 0, mask, uint8_t(at), 0, uint8_t(random() % 20 != 0), uint8_t(random() % 2), 0};
+            at += masks == 0 ? 1 : 4;
+        }
+        fs.numInputs = varyings, fs.totalIn = random() % 10 == 0 ? random() % 256 : at;
+        fs.numColorOutputs = random() % 9;
+        for (uint32_t& r : fs.colorRegid) r = random() % 4 == 0 ? a6xx::kRegidNone : random() % 200;
+        Linkage a, b;
+        memset(&a, 0x5a, sizeof a), memset(&b, 0x5a, sizeof b);
+        const LinkRefusal cpp = linkCpp(vs, fs, &a), rust = linkRust(vs, fs, &b);
+        wrong += cpp.why != rust.why || cpp.slot != rust.slot || cpp.at != rust.at || memcmp(&a, &b, sizeof a) != 0;
+        seen[cpp.why]++;
+    }
+    CHECK_EQ(wrong, 0u);
+    for (uint32_t why = 0; why < 9; why++) CHECK(seen[why] > 100);   // (each answer, more than now and then)
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {

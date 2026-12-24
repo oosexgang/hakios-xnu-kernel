@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{gpu_lists, layout, metallib, pm4, pvrtc, tiles};
+use crate::{gpu_lists, layout, link, metallib, pm4, pvrtc, tiles};
 use core::ffi::c_char;
 use core::slice;
 
@@ -265,6 +265,48 @@ pub unsafe extern "C" fn arcturus_rs_layout_reach(rows: u64, row: u64, bytes_per
     reach.is_some()
 }
 
+/// The two stages of a link, as C++ hands them over.
+#[repr(C)]
+pub struct RsStages {
+    outputs: *const link::Output,
+    inputs: *const link::Input,
+    colors: *const u32,
+    output_count: u32,
+    input_count: u32,
+    color_count: u32,
+    total_in: u32,
+    position: u32,
+    point_size: u32,
+}
+
+/// [`link::Stages::link`]: the link in `out`, or the refusal's three numbers in `refused` (0 first: none) and `out` as it was.
+///
+/// # Safety
+/// `stages` is one, its lists as long as it says; `out` and `refused` are theirs, and nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_link(stages: *const RsStages, out: *mut link::Linkage, refused: *mut [u32; 3]) {
+    // SAFETY: the caller's word, here and below.
+    let s = unsafe { &*stages };
+    let stages = unsafe {
+        link::Stages {
+            outputs: given(s.outputs, s.output_count as usize),
+            position: s.position,
+            point_size: s.point_size,
+            inputs: given(s.inputs, s.input_count as usize),
+            total_in: s.total_in,
+            colors: given(s.colors, s.color_count as usize),
+        }
+    };
+    let numbers = match stages.link() {
+        Ok(l) => {
+            unsafe { out.write(l) };
+            [0; 3]
+        }
+        Err(refusal) => refusal.numbers(),
+    };
+    unsafe { refused.write(numbers) };
+}
+
 #[cfg(test)]
 mod tests {
     /// (src/core_rs.hpp has the same sizes as static_asserts)
@@ -275,6 +317,8 @@ mod tests {
         assert_eq!(size_of::<crate::gpu_lists::Pooled>(), 32);
         assert_eq!(size_of::<crate::gpu_lists::SubmitBo>(), 16);
         assert_eq!(size_of::<crate::tiles::Plan>(), 152);
+        assert_eq!((size_of::<crate::link::Input>(), size_of::<crate::link::Output>(), size_of::<crate::link::Linkage>()), (8, 4, 228));
+        assert_eq!(size_of::<super::RsStages>(), 48);
         assert_eq!((size_of::<crate::layout::Format>(), size_of::<crate::layout::Level>(), size_of::<crate::layout::Plane>()), (20, 24, 16));
         assert_eq!(core::mem::offset_of!(super::RsFunction, air), 32);
         assert_eq!(core::mem::offset_of!(super::RsFunction, kind), 40);
