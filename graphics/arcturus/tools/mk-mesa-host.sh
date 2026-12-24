@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mesa for THIS machine (Linux) with the AIR front end in it: the build `make test MESA=1`, `make sweep MESA=1`
+# Mesa for THIS machine (Linux or macOS) with the AIR front end in it: the build `make test MESA=1`, `make sweep MESA=1`
 # and the fixture writers (tools/kernels.mk) compile and link against. The one that goes on the phone is
 # tools/mk-mesa.sh; both take the front end from tools/mesa/air, so what is tested here is what runs there.
 #
@@ -8,9 +8,10 @@
 #
 # What comes out, in build/: the archives the driver links (tools/compiler.mk), ir3_compiler (AIR -> NIR -> Adreno)
 # and air2nir (the front end alone). Only air-*.patch and ir3-*.patch are applied: the front end, its ir3 entry
-# point and ir3's fixes, as in the cross build; freedreno-darwin.patch is the Darwin build's alone.
+# point and ir3's fixes, as in the cross build. freedreno-darwin.patch and darwin-sdk.patch, which let freedreno's
+# compiler be built with no libdrm, are applied on a Mac as they are for the phone.
 #
-# XNUDEPS as makedefs/env.sh sets it. Needs meson, ninja, bison, flex, python3 with venv, libdrm (freedreno's).
+# XNUDEPS as makedefs/env.sh sets it. Needs meson, ninja, bison, flex, python3 with venv; on Linux libdrm (freedreno's).
 set -euo pipefail
 VERSION=25.0.7
 SHA256=592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
@@ -22,8 +23,10 @@ B=$XNUDEPS/build/mesa-host
 SRC=$B/mesa-$VERSION
 mkdir -p "$B"
 cd "$B"
-PATCHES=$(cd "$HERE/mesa" && cat air-*.patch ir3-round-default.patch ir3-shift-split.patch ir3-ssbo-subdword.patch | sha256sum | cut -d' ' -f1)
-if [ ! -d "$SRC" ] || [ "$(cat "$SRC/.darwin-patches" 2>/dev/null)" != "$PATCHES" ]; then
+PATCHES=(air-frontend.patch air-ir3.patch ir3-round-default.patch ir3-shift-split.patch ir3-ssbo-subdword.patch)
+[ "$(uname -s)" != Darwin ] || PATCHES+=(freedreno-darwin.patch darwin-sdk.patch)
+STAMP=$(cd "$HERE/mesa" && cat "${PATCHES[@]}" | sha256sum | cut -d' ' -f1)
+if [ ! -d "$SRC" ] || [ "$(cat "$SRC/.darwin-patches" 2>/dev/null)" != "$STAMP" ]; then
 	if [ ! -f mesa-$VERSION.tar.xz ]; then
 		# (the cross build may have it already)
 		if [ -f "$XNUDEPS/build/mesa/mesa-$VERSION.tar.xz" ]; then
@@ -35,7 +38,7 @@ if [ ! -d "$SRC" ] || [ "$(cat "$SRC/.darwin-patches" 2>/dev/null)" != "$PATCHES
 	echo "$SHA256  mesa-$VERSION.tar.xz" | sha256sum -c --quiet
 	rm -rf "$SRC" build
 	tar xJf mesa-$VERSION.tar.xz
-	for p in air-frontend.patch air-ir3.patch ir3-round-default.patch ir3-shift-split.patch ir3-ssbo-subdword.patch; do
+	for p in "${PATCHES[@]}"; do
 		patch -s --no-backup-if-mismatch -d "$SRC" -p1 < "$HERE/mesa/$p"
 	done
 	# glibc 2.43 and later declare C11's once_flag and call_once in <stdlib.h>, which clashes with Mesa 25.0's own
@@ -46,9 +49,12 @@ if [ ! -d "$SRC" ] || [ "$(cat "$SRC/.darwin-patches" 2>/dev/null)" != "$PATCHES
 		p = root + '/src/c11/threads.h'
 		s = open(p).read()
 		old = "typedef pthread_once_t  once_flag;\n#  define ONCE_FLAG_INIT PTHREAD_ONCE_INIT\n"
-		new = ("#  if defined(__GLIBC__) && __GLIBC_USE(ISOC23) && !defined(__cplusplus)\n"
-		       "#    define C11_LIBC_HAS_CALL_ONCE 1\n"
-		       "#  else\n"
+		new = ("#  ifdef __GLIBC_USE\n"
+		       "#    if __GLIBC_USE(ISOC23) && !defined(__cplusplus)\n"
+		       "#      define C11_LIBC_HAS_CALL_ONCE 1\n"
+		       "#    endif\n"
+		       "#  endif\n"
+		       "#  ifndef C11_LIBC_HAS_CALL_ONCE\n"
 		       "typedef pthread_once_t  once_flag;\n"
 		       "#    define ONCE_FLAG_INIT PTHREAD_ONCE_INIT\n"
 		       "#  endif\n")
@@ -65,8 +71,14 @@ if [ ! -d "$SRC" ] || [ "$(cat "$SRC/.darwin-patches" 2>/dev/null)" != "$PATCHES
 		    open(p, 'w').write(s)
 	PY
 	rm -rf "$SRC/src/compiler/air"
-	ln -s "$HERE/mesa/air" "$SRC/src/compiler/air"
-	echo "$PATCHES" > "$SRC/.darwin-patches"
+	echo "$STAMP" > "$SRC/.darwin-patches"
+fi
+# (at every run: the checkout may have moved since)
+ln -sfn "$HERE/mesa/air" "$SRC/src/compiler/air"
+[ "$(uname -s)" != Darwin ] || ln -sfn "$HERE/mesa/darwin-drm" "$SRC/src/darwin-drm"
+# (Mako and PyYAML: the cross build's environment when it has one)
+if [ ! -x venv/bin/python3 ] && "$XNUDEPS/build/mesa/venv/bin/python3" -c 'import mako, yaml, packaging' 2> /dev/null; then
+	ln -sfn "$XNUDEPS/build/mesa/venv" venv
 fi
 if [ ! -x venv/bin/python3 ]; then
 	python3 -m venv venv

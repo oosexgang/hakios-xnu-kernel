@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: MIT
 #
 #   make ir3-kernel      build out/host/ir3-kernel against a Mesa host build
-#   make fixtures        regenerate tests/fixtures/*.hpp from tools/kernels/*.asm
-#   make air-fixtures    regenerate tests/fixtures/*_air.hpp from tools/kernels/*.ll, with out/host/ir3_compiler:
+#   make fixtures        regenerate validation/fixtures/*.hpp from tools/kernels/*.asm
+#   make bc-fixtures     regenerate the *_bc.hpp there are (their bitcode, as llvm-as writes it)
+#   make air-fixtures    regenerate validation/fixtures/*_air.hpp from tools/kernels/*.ll, with out/host/ir3_compiler:
 #                        Mesa's ir3_compiler carrying tools/mesa/ir3-dump.patch, built here from the host build
 #
 # The tool links Mesa's ir3 assembler, so it needs a Mesa source tree and a
@@ -62,12 +63,14 @@ MESA_ARCHIVE_PATHS = \
 	src/util/blake3/libblake3.a \
 	src/c11/impl/libmesa_util_c11.a
 MESA_ARCHIVES = $(addprefix $(MESA_BUILD)/,$(MESA_ARCHIVE_PATHS))
-MESA_LIBS = -Wl,--start-group $(MESA_ARCHIVES) -Wl,--end-group -lz -lm -pthread
+# (Apple's linker looks through every archive again by itself, and knows no groups)
+MESA_GROUP = $(if $(filter Darwin,$(shell uname)),$(1),-Wl,--start-group $(1) -Wl,--end-group)
+MESA_LIBS = $(call MESA_GROUP,$(MESA_ARCHIVES)) -lz -lm -pthread
 
 KERNEL_ASM      = $(wildcard tools/kernels/*.asm)
 KERNEL_FIXTURES = $(patsubst tools/kernels/%.asm,validation/fixtures/%.hpp,$(KERNEL_ASM))
 
-.PHONY: ir3-kernel fixtures
+.PHONY: ir3-kernel fixtures bc-fixtures
 
 ir3-kernel: out/host/ir3-kernel
 
@@ -75,10 +78,11 @@ out/host/ir3-kernel: tools/ir3-kernel.cc include/arcturus-engine/kernel.hpp tool
 	@mkdir -p $(dir $@)
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -O1 -g -Iinclude $(MESA_DEFS) $(MESA_INC) -o $@ tools/ir3-kernel.cc $(MESA_LIBS)
 
-# The fixtures are in the repository. They are made again from their sources only where the Mesa host build is, which
-# `make fixtures` and `make air-fixtures` need; without it a source that merely looks newer (a fresh clone writes the
-# files in no particular order) leaves its fixture as it was committed, instead of stopping `make test` on a missing Mesa.
-ifneq ($(wildcard $(MESA_BUILD)/build.ninja),)
+# The fixtures are in the repository, and are made again only by `make fixtures`, `make air-fixtures` and `make bc-fixtures`,
+# asked for by name, where the Mesa host build is. A test that made its own reference again first would agree with
+# whatever the compiler does today (`make test MESA=1` did, for as long as the bitcode beside it was newer).
+FIXTURES_WANTED = $(filter fixtures air-fixtures bc-fixtures validation/fixtures/%,$(MAKECMDGOALS))
+ifneq ($(FIXTURES_WANTED),)
 validation/fixtures/%.hpp: tools/kernels/%.asm out/host/ir3-kernel
 	out/host/ir3-kernel --chip-id $(CHIP_ID) -o $@ $<
 endif
@@ -112,7 +116,8 @@ out/host/ir3-dump/ir3_cmdline.c: tools/mesa/ir3-dump.patch $(IR3_CMDLINE_C)
 
 # The compile runs in MESA_BUILD because the -I paths of its ninja line are relative to it; the object and the program
 # land here. $(CC) and $(CXX) stand in for the build's `ccache cc` and `c++`.
-out/host/ir3_compiler: out/host/ir3-dump/ir3_cmdline.c tools/kernels.mk
+# (and the front end's archive: one linked before the front end changed would write the old one's fixtures)
+out/host/ir3_compiler: out/host/ir3-dump/ir3_cmdline.c tools/kernels.mk $(wildcard $(MESA_BUILD)/src/compiler/air/libair.a)
 	@test -n "$(IR3_CMDLINE_ARGS)" || { echo "tools/kernels.mk: no compile line for ir3_cmdline.c in $(MESA_BUILD)/build.ninja"; exit 1; }
 	cd $(MESA_BUILD) && $(CC) $(IR3_CMDLINE_ARGS) -c $(abspath $<) -o $(abspath out/host/ir3-dump/ir3_cmdline.o)
 	cd $(MESA_BUILD) && $(CXX) -o $(abspath $@) $(abspath out/host/ir3-dump/ir3_cmdline.o) $(IR3_COMPILER_LINK_ARGS)
@@ -125,7 +130,7 @@ out/host/kernels/%.bc: tools/kernels/%.ll
 	@mkdir -p $(dir $@)
 	$(LLVM_AS) -o $@ $<
 
-ifneq ($(wildcard $(MESA_BUILD)/build.ninja),)
+ifneq ($(FIXTURES_WANTED),)
 validation/fixtures/%_air.hpp: out/host/kernels/%.bc tools/kernels/%.ll $(IR3_COMPILER)
 	$(IR3_COMPILER) --chip-id $(CHIP_ID) -o $@ -s tools/kernels/$*.ll -n $*_air $< > out/host/kernels/$*.listing
 endif

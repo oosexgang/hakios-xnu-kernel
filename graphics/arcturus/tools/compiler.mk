@@ -28,7 +28,7 @@ endif
 # The front end's own include dir: `#include "nir_air.h"` as the Mesa tools do.
 ARCTURUS_ENGINE_MESA_CXXFLAGS = $(MESA_DEFS) $(MESA_INC) -isystem $(MESA_SRC)/src/compiler/air
 # libair first in the group: it needs nir and util, nothing needs it but the driver.
-ARCTURUS_ENGINE_MESA_LIBS = -Wl,--start-group $(MESA_BUILD)/src/compiler/air/libair.a $(MESA_ARCHIVES) -Wl,--end-group -lz -lm -pthread
+ARCTURUS_ENGINE_MESA_LIBS = $(call MESA_GROUP,$(MESA_BUILD)/src/compiler/air/libair.a $(MESA_ARCHIVES)) -lz -lm -pthread
 
 # --- iOS ----------------------------------------------------------------------
 # The cross build: Mesa built for arm64 iOS by darwin's tools/mk-mesa.sh (meson

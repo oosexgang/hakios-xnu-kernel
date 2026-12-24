@@ -227,8 +227,11 @@ out/ios/arcturus-engine-tests: validation/main.cpp validation/render_test.cpp va
 		-framework IOKit -framework CoreFoundation -framework IOSurface -Wl,-U,_darwin_bench_mark
 
 # a kernel's bitcode as a header, for a probe that compiles it on the phone (our own kernels only: tools/kernels/*.ll)
+ifneq ($(FIXTURES_WANTED),)
 validation/fixtures/%_bc.hpp: out/host/kernels/%.bc tools/bc-header.py
 	python3 -I tools/bc-header.py $< $* > $@
+endif
+bc-fixtures: $(wildcard validation/fixtures/*_bc.hpp)
 
 helper:
 	$(RUN_CARGO) build --manifest-path helper/Cargo.toml --release

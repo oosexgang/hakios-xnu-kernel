@@ -1624,13 +1624,26 @@ TEST(a_cached_stage_that_does_not_hold_together_is_compiled_again) {
         closedir(dir);
     }
     CHECK(!file.empty());
-    // the file as compileStage wrote it, with N bytes at AT replaced
+    // the file as compileStage wrote it, with N bytes at AT replaced and the sum it ends with (shader_cache.cpp: sumOf) made
+    // right again: what is refused below is what the file says, and not that it was damaged
     auto patched = [&](long at, const void* bytes, size_t n) {
-        FILE* f = fopen(file.c_str(), "r+b");
+        std::string all;
+        FILE* f = fopen(file.c_str(), "rb");
         CHECK(f != nullptr);
         if (f == nullptr) return;
-        CHECK(fseek(f, at, SEEK_SET) == 0);
-        CHECK_EQ(fwrite(bytes, 1, n, f), n);
+        char part[4096];
+        for (size_t got; (got = fread(part, 1, sizeof(part), f)) != 0;) all.append(part, got);
+        fclose(f);
+        CHECK(all.size() > 8 && size_t(at) + n <= all.size() - 8);
+        if (all.size() <= 8 || size_t(at) + n > all.size() - 8) return;
+        memcpy(&all[size_t(at)], bytes, n);
+        uint64_t sum = 0xcbf29ce484222325ull;
+        for (size_t i = 0; i < all.size() - 8; i++) sum = (sum ^ uint8_t(all[i])) * 0x100000001b3ull;
+        memcpy(&all[all.size() - 8], &sum, 8);
+        f = fopen(file.c_str(), "wb");
+        CHECK(f != nullptr);
+        if (f == nullptr) return;
+        CHECK_EQ(fwrite(all.data(), 1, all.size(), f), all.size());
         fclose(f);
     };
     const long words = long(4 + sizeof(Stage));                       // (the magic, the Stage, then the words' count)
@@ -1646,17 +1659,20 @@ TEST(a_cached_stage_that_does_not_hold_together_is_compiled_again) {
         // a stage with a name of its own, good in every other way, in a file others may write: not taken
         auto c = compileStage(bc.data(), bc.size(), &why);   // (from the file written just now)
         CHECK(c != nullptr && c->name == first->name);
-        // (the file ends with the name and the listing, each after its length)
+        // (the file ends with the name and the listing, each after its length, and the sum)
         struct stat st;
         CHECK(stat(file.c_str(), &st) == 0);
-        const long at = long(st.st_size) - long(first->listing.size()) - 4 - long(first->name.size());
+        const long at = long(st.st_size) - 8 - long(first->listing.size()) - 4 - long(first->name.size());
         CHECK(!first->name.empty());
         if (!first->name.empty()) {
             const char other = first->name[0] == 'x' ? 'y' : 'x';
             patched(at, &other, 1);
             auto mine = compileStage(bc.data(), bc.size(), &why);
             CHECK(mine != nullptr && mine->name != first->name);   // (this user's own file: taken, the name with it)
+            // (written to again once it is open to others: the stage read while it was not is kept in memory, and stays good)
             CHECK(chmod(file.c_str(), 0666) == 0);
+            const char another = first->name[0] == 'z' ? 'w' : 'z';
+            patched(at, &another, 1);
             auto open = compileStage(bc.data(), bc.size(), &why);
             CHECK(open != nullptr && open->name == first->name);
         }
