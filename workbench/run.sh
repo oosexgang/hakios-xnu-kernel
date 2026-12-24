@@ -331,6 +331,12 @@ kgsl_queue_test() {
 		"$HERE/kgsl_queue_test.cpp" -o "$WORK/kgsl_queue_test" && "$WORK/kgsl_queue_test"
 }
 job "kgsl_queue_test (host${CXX_SANITIZE[0]:+, sanitizers})" kgsl_queue_test
+# ... and what a command of OpenGL ES may have the phone's driver read and write (arch/um/gpud/gles_wire.h)
+gles_wire_test() {
+	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../arch/um/gpud" -I"$HERE/../arch/um/kernel" \
+		"$HERE/gles_wire_test.cpp" -o "$WORK/gles_wire_test" && "$WORK/gles_wire_test"
+}
+job "gles_wire_test (host${CXX_SANITIZE[0]:+, sanitizers})" gles_wire_test
 
 # plain C without the fake kernel, a scenario a process, on the host under the sanitizers and under qemu-aarch64 as the
 # drivers' tests are, with the maths library: the cameras' picture processor of Darwin's capture device
