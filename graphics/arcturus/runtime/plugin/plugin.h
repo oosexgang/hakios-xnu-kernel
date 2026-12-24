@@ -565,7 +565,8 @@ hm_clamped(id sampler, float from, float to)
 	arcturus_engine_program *_program;
 	uint64_t _darwinUniqueIdentifier;   /* the base's uniqueIdentifier is a nil-stub; see the sampler */
 	/* an uber shader's specialisations (darwinProgramFor:): its fragment bitcode and constants, the constant buffer
-	 * whose bytes choose its path, and the programs compiled for each content seen (NSNull while one compiles) */
+	 * whose bytes choose its path, and the programs compiled for each content seen (NSNull while one compiles, a
+	 * string where the compiler refused it) */
 	NSData *_fsAir;
 	arcturus_engine_constant _fsConstants[64];
 	unsigned _fsConstantCount;
@@ -591,7 +592,7 @@ hm_clamped(id sampler, float from, float to)
 	uint64_t _specCompileNs;
 	uint32_t _specRecentNs[8];   /* the last 8 compiles' times (cheap: most of them under HM_SPEC_SYNC_US) */
 	/* (metal_fps) the draws since the last line: specialised, and drawn by the pipeline's own program -- the buffer missing or
-	 * short, the bytes that choose not known yet, the content's program compiling, HM_SPEC_MAX reached */
+	 * short, the bytes that choose not known yet, the content's program compiling, HM_SPEC_MAX reached, refused */
 	unsigned _specDraws[6];
 	/* what it is to CoreAnimation's path renderer (ca_paths.h): CA_PATH_NONE for every other pipeline */
 	unsigned _pathRole, _pathShift;

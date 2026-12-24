@@ -136,6 +136,17 @@ HM_REFUSES_OUT_LOUD
 	_specialised = [[NSMutableDictionary alloc] init];
 }
 
+/* the program for the BYTES that choose, whose hash is HASH, where the next draws look first; with _specLock held */
+- (void)darwinRemember:(arcturus_engine_program *)program bytes:(const void *)bytes hash:(uint64_t)hash
+{
+	if (_specLength > sizeof(_specFast[0].bytes)) return;
+	const unsigned slot = _specFastNext++ % (sizeof(_specFast) / sizeof(_specFast[0]));
+	_specFast[slot].hash = hash;
+	_specFast[slot].prog = program;
+	_specFast[slot].len = (uint8_t)_specLength;
+	memcpy(_specFast[slot].bytes, bytes, _specLength);
+}
+
 - (arcturus_engine_program *)darwinProgramFor:(arcturus_engine_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count
 {
 	static dispatch_queue_t compiling[HM_SPEC_QUEUES];
@@ -168,7 +179,7 @@ HM_REFUSES_OUT_LOUD
 		if (hm_fold_known(foldKey, fold, _specLength)) {
 			pthread_mutex_lock(&_specLock);
 			memcpy(_specFold, fold, _specLength);
-			_specFoldKnown = YES;
+			__atomic_store_n(&_specFoldKnown, YES, __ATOMIC_RELEASE);   /* (read without the lock below) */
 			pthread_mutex_unlock(&_specLock);
 			ask = NO;
 		}
@@ -207,11 +218,11 @@ HM_REFUSES_OUT_LOUD
 		fastHash = (fastHash ^ v) * 0x100000001b3ull;
 	}
 	arcturus_engine_program *found = _program;
-	BOOL start = NO, cheap = NO, capped = NO;
-	const BOOL useFast = _specLength <= 64;
+	BOOL start = NO, cheap = NO;
+	unsigned why = 3;
 
 	pthread_mutex_lock(&_specLock);
-	if (useFast) {
+	if (_specLength <= sizeof(_specFast[0].bytes)) {
 		for (unsigned i = 0; i < 32; i++) {
 			if (_specFast[i].prog != NULL && _specFast[i].hash == fastHash && _specFast[i].len == _specLength &&
 			    memcmp(_specFast[i].bytes, chosen, _specLength) == 0) {
@@ -228,13 +239,7 @@ HM_REFUSES_OUT_LOUD
 
 		if ([have isKindOfClass:[NSValue class]]) {
 			found = (arcturus_engine_program *)[have pointerValue];
-			if (useFast && found != _program) {
-				const unsigned slot = _specFastNext++ & 31u;
-				_specFast[slot].hash = fastHash;
-				_specFast[slot].prog = found;
-				_specFast[slot].len = (uint8_t)_specLength;
-				memcpy(_specFast[slot].bytes, chosen, _specLength);
-			}
+			if (found != _program) [self darwinRemember:found bytes:chosen hash:fastHash];
 		} else if (have == nil && [_specialised count] < HM_SPEC_MAX) {
 			[_specialised setObject:[NSNull null] forKey:key];
 			start = YES;
@@ -243,7 +248,9 @@ HM_REFUSES_OUT_LOUD
 			/* (most of the last 8: the first of a module is its translation, 0.15-1 s, and a few miss the stage cache) */
 			cheap = _specCompiled >= HM_SPEC_SYNC_AFTER && fast >= 6;
 		} else if (have == nil) {
-			capped = YES;
+			why = 4;
+		} else if (have != [NSNull null]) {
+			why = 5;
 		}
 		[key release];
 	}
@@ -266,18 +273,13 @@ HM_REFUSES_OUT_LOUD
 		if (p != NULL) {
 			const uint64_t ns = (uint64_t)(t1.tv_sec - t0.tv_sec) * 1000000000ull + (uint64_t)(t1.tv_nsec - t0.tv_nsec);
 			[_specialised setObject:[NSValue valueWithPointer:p] forKey:key];
-			if (useFast) {
-				const unsigned slot = _specFastNext++ & 31u;
-				_specFast[slot].hash = fastHash;
-				_specFast[slot].prog = p;
-				_specFast[slot].len = (uint8_t)_specLength;
-				memcpy(_specFast[slot].bytes, chosen, _specLength);
-			}
+			[self darwinRemember:p bytes:chosen hash:fastHash];
 			_specRecentNs[_specCompiled % 8] = (uint32_t)MIN(ns, (uint64_t)UINT32_MAX);
 			_specCompiled++;
 			_specCompileNs += ns;
+		} else {
+			[_specialised setObject:@"refused" forKey:key];   /* (drawn by the pipeline's own program from now on) */
 		}
-		/* (a refusal leaves its NSNull: that content is drawn by the pipeline's own program from now on) */
 		pthread_mutex_unlock(&_specLock);
 		if (p == NULL) {
 			hm_print("specialise: %s for its buffer %d: %s; its own program goes on for that content\n", arcturus_engine_program_name(_program),
@@ -287,6 +289,7 @@ HM_REFUSES_OUT_LOUD
 			return p;
 		}
 		start = NO;
+		why = 5;
 	}
 	if (start) {
 		/* (one the stage cache holds, from this boot or an earlier one, taken here and now: no compile, a file read, the
@@ -297,13 +300,7 @@ HM_REFUSES_OUT_LOUD
 		if (p != NULL) {
 			pthread_mutex_lock(&_specLock);
 			[_specialised setObject:[NSValue valueWithPointer:p] forKey:key];
-			if (useFast) {
-				const unsigned slot = _specFastNext++ & 31u;
-				_specFast[slot].hash = fastHash;
-				_specFast[slot].prog = p;
-				_specFast[slot].len = (uint8_t)_specLength;
-				memcpy(_specFast[slot].bytes, chosen, _specLength);
-			}
+			[self darwinRemember:p bytes:chosen hash:fastHash];
 			pthread_mutex_unlock(&_specLock);
 			[self darwinSpecSaid:0];
 			return p;
@@ -365,23 +362,19 @@ HM_REFUSES_OUT_LOUD
 			if (p != NULL) {
 				const uint64_t ns = (uint64_t)(t1.tv_sec - t0.tv_sec) * 1000000000ull + (uint64_t)(t1.tv_nsec - t0.tv_nsec);
 				[_specialised setObject:[NSValue valueWithPointer:p] forKey:key];
-				if (useFast) {
-					const unsigned slot = _specFastNext++ & 31u;
-					_specFast[slot].hash = fastHash;
-					_specFast[slot].prog = p;
-					_specFast[slot].len = (uint8_t)_specLength;
-					memcpy(_specFast[slot].bytes, [key bytes], _specLength);
-				}
+				[self darwinRemember:p bytes:[key bytes] hash:fastHash];
 				_specRecentNs[_specCompiled % 8] = (uint32_t)MIN(ns, (uint64_t)UINT32_MAX);
 				_specCompiled++;
 				_specCompileNs += ns;
+			} else {
+				[_specialised setObject:@"refused" forKey:key];
 			}
 			pthread_mutex_unlock(&_specLock);
 			[self release];
 		});
 	}
-	[self darwinSpecSaid:found != _program ? 0 : capped ? 4 : 3];
-	return found;
+	[self darwinSpecSaid:why];
+	return _program;
 }
 
 /* (metal_fps) a draw counted by how its program was chosen (see _specDraws), and every 600 of them a line */
@@ -397,9 +390,10 @@ HM_REFUSES_OUT_LOUD
 		return;
 	}
 	hm_print("specialise: %s: of %u draws %u specialised; by its own program %u (buffer missing or short), %u (the choosing bytes not "
-		 "known yet), %u (their program compiling), %u (%u contents, no more); %u compiled, %llu us each on average\n",
+		 "known yet), %u (their program compiling), %u (%u contents, no more), %u (their program refused); %u compiled, "
+		 "%llu us each on average\n",
 		 arcturus_engine_program_name(_program), all, _specDraws[0], _specDraws[1], _specDraws[2], _specDraws[3], _specDraws[4],
-		 HM_SPEC_MAX, _specCompiled, _specCompiled ? (unsigned long long)(_specCompileNs / _specCompiled / 1000) : 0ull);
+		 HM_SPEC_MAX, _specDraws[5], _specCompiled, _specCompiled ? (unsigned long long)(_specCompileNs / _specCompiled / 1000) : 0ull);
 	memset(_specDraws, 0, sizeof(_specDraws));
 	pthread_mutex_unlock(&_specLock);
 }
